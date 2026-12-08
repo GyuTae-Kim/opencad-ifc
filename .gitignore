@@ -4,3 +4,6 @@ dist/
 .DS_Store
 *.log
 .playwright-cli/
+
+# 전역 gitignore가 *.png를 무시해도 앱 아이콘은 넣는다
+!public/*.png
