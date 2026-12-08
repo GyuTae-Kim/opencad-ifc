@@ -28,7 +28,7 @@
   "OpenCAD 무료 IFC 뷰어": "OpenCAD free IFC viewer",
   "OpenCAD 무료 IFC 뷰어 | BIM 모델 열기·속성 편집": "OpenCAD Free IFC Viewer | Open BIM models and edit properties",
   "OpenCAD 오픈소스 프로젝트(MIT)": "An OpenCAD open-source project (MIT)",
-  "OpenCAD의 DWG·DXF, STEP, SketchUp, NC 무료 뷰어 화면": "Screens of the free OpenCAD viewers for DWG/DXF, STEP, SketchUp and NC",
+  "OpenCAD IFC 뷰어로 예제 2층 집을 열고 벽 하나를 고른 화면": "OpenCAD IFC viewer with the sample two-storey house open and one wall selected",
   "{0}개가 함께 씀": "Shared by {0}",
   "{0}개를 골랐습니다. 첫 요소의 속성을 보입니다. 고친 값은 고른 요소 모두에 적용됩니다.": "{0} selected. Showing the properties of the first one. Changes apply to every selected element.",
   "{0}개를 찾았습니다": "{0} found",

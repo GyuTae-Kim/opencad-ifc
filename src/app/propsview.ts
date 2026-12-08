@@ -76,7 +76,9 @@ export function propsView(info: ElementInfo, host: PropsHost, count = 1): HTMLEl
 }
 
 function setView(set: PropertySetView, host: PropsHost): HTMLElement {
-  const title = h('summary', { class: 'set-head' }, data(set.name || KIND_TEXT[set.kind], 'set-name'), h('span', { class: `kind ${set.kind}` }, KIND_TEXT[set.kind]));
+  const name = set.name || KIND_TEXT[set.kind];
+  // 이름이 종류 표기와 같으면(기본 속성) 종류 꼬리표를 다시 붙이지 않는다
+  const title = h('summary', { class: 'set-head' }, data(name, 'set-name'), name === KIND_TEXT[set.kind] ? null : h('span', { class: `kind ${set.kind}` }, KIND_TEXT[set.kind]));
   if (set.source === 'type') title.append(h('span', { class: 'badge type', title: '형식에 둔 값을 물려받았습니다' }, '형식에서'));
   if (set.sharedBy > 1) title.append(h('span', { class: 'badge shared' }, `${set.sharedBy}개가 함께 씀`));
   const table = h('table', { class: 'set-table' });

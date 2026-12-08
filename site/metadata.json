@@ -6,11 +6,11 @@
   "language": "ko",
   "locale": "ko_KR",
   "image": {
-    "url": "https://gyutae-kim.github.io/opencad-ifc/og-opencad.jpg",
+    "url": "https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg",
     "type": "image/jpeg",
     "width": 1200,
     "height": 630,
-    "alt": "OpenCAD의 DWG·DXF, STEP, SketchUp, NC 무료 뷰어 화면"
+    "alt": "OpenCAD IFC 뷰어로 예제 2층 집을 열고 벽 하나를 고른 화면"
   },
   "author": {
     "@type": "Person",

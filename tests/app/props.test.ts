@@ -22,7 +22,8 @@ describe('property panel', () => {
     expect(el.textContent).toContain('벽 형식 A');
     expect(el.textContent).toContain('1층');
     const sets = [...el.querySelectorAll<HTMLElement>('details.set:not(.classify-add)')];
-    expect(sets.map((s) => s.querySelector('.kind')!.textContent)).toEqual(['기본 속성', '속성 세트', '수량', '재질']);
+    // 기본 속성은 이름이 곧 종류라 꼬리표를 다시 붙이지 않는다
+    expect(sets.map((s) => s.querySelector('.kind')?.textContent ?? null)).toEqual([null, '속성 세트', '수량', '재질']);
     const pset = sets[1]!;
     expect(pset.querySelector('.badge.type')!.textContent).toBe('형식에서');
     expect(pset.querySelector('.badge.shared')!.textContent).toBe('3개가 함께 씀');
