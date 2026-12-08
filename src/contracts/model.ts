@@ -1,0 +1,70 @@
+import type { EntityRef, ExpressId, ModelId, SchemaId, TypeCode } from './ids';
+
+/** 화면에 처음 한 번 보내는 모형 색인(이전 가능한 typed array 위주) */
+export interface ModelIndexData {
+  model: ModelId;
+  schema: SchemaId;
+  name: string;
+  application?: string;
+  lengthUnit: { name: string; toMetre: number };
+  /** 장면 좌표 = 모형 좌표(m) − shift. 원점에서 먼 모형의 float32 정밀도 대응. BCF에서 되돌려 쓴다 */
+  shift: [number, number, number];
+  /** 공간 트리(IfcProject → Site → Building → Storey → Space → 요소). first/next는 자식 연결 목록, -1 = 없음 */
+  tree: { ids: Uint32Array; parent: Int32Array; first: Int32Array; next: Int32Array; cls: Uint16Array; flags: Uint8Array; names: string[] };
+  storeys: { node: number; id: ExpressId; name: string; elevation: number }[];
+  types: { id: ExpressId; cls: TypeCode; name: string; instances: Uint32Array }[];
+  classes: { cls: TypeCode; name: string; count: number }[];
+  layers: { name: string; elements: Uint32Array }[];
+  /** 모델 진단(작성 프로그램·단위·프록시 비율·층 미배정·수량 누락·원점 거리 등) */
+  diagnostics: { code: string; level: 'info' | 'warn' | 'error'; count?: number; detail?: string }[];
+}
+/** tree.flags 비트 */
+export const TREE_SPATIAL = 1, TREE_HAS_GEOMETRY = 2, TREE_OPENING = 4, TREE_SPACE = 8;
+
+export type PropValue =
+  | { k: 'text'; v: string }
+  | { k: 'num'; v: number; unit?: string }
+  | { k: 'bool'; v: boolean | null }
+  | { k: 'enum'; v: string[] }
+  | { k: 'list'; v: PropValue[] }
+  | { k: 'range'; lower?: number; upper?: number; unit?: string }
+  | { k: 'ref'; id: ExpressId; label: string }
+  | { k: 'none' };
+export interface PropertyView { id: ExpressId; name: string; description?: string; value: PropValue; entity: string; valueType?: string; editable: boolean }
+export interface PropertySetView {
+  id: ExpressId;
+  name: string;
+  kind: 'attributes' | 'pset' | 'qto' | 'material' | 'classification';
+  source: 'occurrence' | 'type';
+  /** 이 세트를 함께 쓰는 개체 수 */
+  sharedBy: number;
+  props: PropertyView[];
+}
+export interface ElementInfo {
+  ref: EntityRef;
+  guid: string;
+  cls: string;
+  name: string;
+  type?: { id: ExpressId; name: string; cls: string };
+  container?: { id: ExpressId; name: string };
+  sets: PropertySetView[];
+}
+export type Filter =
+  | { k: 'class'; cls: TypeCode[]; subtypes: boolean }
+  | { k: 'prop'; pset: string; prop: string; op: '=' | '!=' | '<' | '>' | '~' | 'exists'; value?: string | number | boolean }
+  | { k: 'attr'; name: 'Name' | 'Tag' | 'ObjectType' | 'GlobalId' | 'Description'; op: '=' | '~'; value: string }
+  | { k: 'storey'; ids: ExpressId[] }
+  | { k: 'and' | 'or'; of: Filter[] }
+  | { k: 'not'; of: Filter };
+export type PropPath =
+  | { attr: string }
+  | { pset: string; prop: string }
+  | { qto: string; q: string }
+  | { material: 'name' | 'thickness' }
+  | { cls: true }
+  | { storey: true }
+  | { type: true };
+export interface ScheduleSpec { filter: Filter; groupBy: PropPath[]; columns: PropPath[]; sum: PropPath[] }
+export interface ScheduleResult { header: string[]; rows: (string | number | null)[][]; totals: (number | null)[] }
+/** 속성별 색칠 결과: 값 → 요소 id들 */
+export interface ColorByResult { path: PropPath; groups: { label: string; ids: Uint32Array }[] }

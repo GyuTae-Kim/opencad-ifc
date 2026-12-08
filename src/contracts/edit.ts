@@ -1,0 +1,18 @@
+import type { ExpressId, ModelId } from './ids';
+
+/** Part 21 인자 원문 그대로: "'벽-01'" · "IFCLABEL('x')" · "#12" · "$" · "(#1,#2)" */
+export type RawArg = string;
+export type EditOp =
+  | { k: 'arg'; id: ExpressId; arg: number; before: RawArg; after: RawArg }
+  | { k: 'create' | 'delete'; id: ExpressId; type: string; args: RawArg[] }
+  | { k: 'header'; field: 'FILE_NAME' | 'FILE_DESCRIPTION'; before: RawArg[]; after: RawArg[] };
+export interface Transaction { label: string; ops: EditOp[]; elements: ExpressId[] }
+export interface PropInput { type: string /* IFCLABEL·IFCREAL·IFCLENGTHMEASURE… */; value: string | number | boolean | null }
+export type EditCommand =
+  | { c: 'setProp'; targets: ExpressId[]; pset: string; prop: string; value: PropInput; scope: 'occurrence' | 'type' }
+  | { c: 'deleteProp'; targets: ExpressId[]; pset: string; prop: string }
+  | { c: 'setAttr'; targets: ExpressId[]; attr: 'Name' | 'Description' | 'ObjectType' | 'Tag' | 'LongName'; value: string | null }
+  | { c: 'classify'; targets: ExpressId[]; system: { name: string; edition?: string; source?: string }; ref: { identification: string; name?: string; location?: string } }
+  | { c: 'unclassify'; targets: ExpressId[]; ref: ExpressId };
+export interface ChangeSummary { model: ModelId; label: string; elements: ExpressId[]; dirty: boolean; undo?: string; redo?: string }
+export interface SaveReport { bytes: number; created: number; modified: number; deleted: number; problems: { code: string; id?: ExpressId; message: string }[]; ms: number }
