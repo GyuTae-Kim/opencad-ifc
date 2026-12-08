@@ -17,3 +17,19 @@
 나중에 공용 패키지(`opencad-kernel`)로 떼어 STEP과 함께 쓸 계획입니다. 그 전까지 이 폴더를 고칠 때는
 같은 고침을 STEP에도 넣을지 함께 적습니다. IFC 쪽 필요로 덧붙이는 API(`span`·`argSpans`·`forEachRef`·
 `encodeStepString`·`formatReal` 등)는 덧붙이기만 해서 STEP 동작을 바꾸지 않습니다.
+
+## IFC 쪽 덧붙임(`part21.ts`, 파싱 담당 A — 2026-12-09)
+
+덧붙이기만 했고 기존 동작은 그대로입니다(`tests/kernel/part21.test.ts` 통과). 시험은 `tests/ifc/parse/part21-additions.test.ts`.
+STEP에 되돌려 넣을지: 모두 STEP 동작을 바꾸지 않는 선택 기능이라, 공용 패키지로 뗄 때 그대로 넣으면 됩니다.
+
+| 덧붙인 것 | 하는 일 |
+|---|---|
+| `new StepFile(bytes, opts?: StepFileOptions)` | `cacheLimit`(캐시 상한, 기본 400,000 — compact면 20,000), `onProgress(fraction)`(읽은 바이트 기준 약 1%마다, 끝에 1), `compact`(번호 찾기를 밀집 표·Map 대신 정렬 번호 이분 탐색으로 — 번호가 오름차순이면 추가 메모리 0), `decodeRaw(bytes)`(UTF-8이 아닌 따옴표 글 날 바이트 풀개 — 주면 CP949 추정·Latin-1 대신) |
+| `decodeStepString(b, s, e, legacy?, raw?)` | 다섯째 인자 `raw` — 위 `decodeRaw`와 같은 풀개(주지 않으면 예전과 같다) |
+| `get maxId` | 가장 큰 인스턴스 번호 |
+| `get dataRange` · `get headerRange` | DATA 구역 내용 [첫 `DATA;` 뒤, 마지막 DATA를 닫는 `ENDSEC` 첫 바이트) · HEADER 구역 내용. 없으면 [0, 0], 닫히지 않은 DATA는 끝이 파일 길이 |
+| `slot(id)` · `typeIndices()` · `COMPLEX_TYPE` | 색인 자리(파일 순서, `allIds()` 첨자)와 자리별 형식 이름 번호(`typeNames` 첨자, 복합은 `COMPLEX_TYPE`) — 개체 객체 없이 형별 색인을 만들려고 |
+| `span(id)` | 문장 전체 원본 바이트 [`#` 위치, `;` 다음). 이 때문에 개체당 4바이트(문장 시작 위치 배열)가 늘었다 |
+| `argSpans(id, maxArgs?)` | 단순 인스턴스의 맨 바깥 인자 바이트 [시작, 끝) 쌍(앞뒤 공백·주석 제외, 빈 인자는 시작 = 끝, `()`은 0개). 복합·없는 번호는 null. `maxArgs`면 앞 인자만 |
+| `forEachRef(id, cb(ref, argIndex))` | 값을 만들지 않고 인자 안 `#n`(과 `@n`)만 훑는다. 문자열·2진·주석 안은 건너뛴다. 복합 인스턴스는 부분마다 인자 번호를 이어 센다 |

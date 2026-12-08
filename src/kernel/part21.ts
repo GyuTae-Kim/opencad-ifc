@@ -120,11 +120,13 @@ function cp949(): TextDecoder | null {
  * 날 바이트 조각: UTF-8로, 아니면 파일이 CP949로 추정되면(legacy — cp949Guess) CP949로, 그 밖은 Latin-1로 읽는다.
  * 307차: 전에는 UTF-8이 아니면 늘 Latin-1이라 국내 CAD 도구가 이스케이프 없이 쓴 CP949 부품 이름 「거실」이 「°Å½Ç」로 깨졌다
  */
-function decodeRawBytes(bytes: Uint8Array, legacy?: () => boolean): string {
+function decodeRawBytes(bytes: Uint8Array, legacy?: () => boolean, raw?: (bytes: Uint8Array) => string): string {
   try {
     utf8Fatal ??= new TextDecoder('utf-8', { fatal: true });
     return utf8Fatal.decode(bytes);
   } catch {
+    // IFC 덧붙임: 호출자가 준 풀개(파일 단위 GB18030·CP949·windows-1252 추정 등)가 있으면 그것으로. 없으면 예전 그대로
+    if (raw) return raw(bytes);
     if (legacy?.())
       try {
         return cp949()!.decode(bytes);
@@ -225,8 +227,9 @@ function hexVal(c: number): number {
  * 문자열 본문(따옴표 안쪽 바이트)을 해독한다.
  * `''`→`'`, `\\`→`\`, `\S\c`(현재 ISO 8859 쪽의 c+128), `\P?\`(쪽 바꾸기), `\X\hh`, `\X2\…\X0\`, `\X4\…\X0\`,
  * 그 밖의 8비트 바이트는 UTF-8로(실패하면 Latin-1로 — legacy를 주면(StepFile) 파일이 CP949로 추정될 때 CP949로) 읽는다.
+ * IFC 덧붙임: raw를 주면 UTF-8이 아닌 날 바이트 조각은 legacy·Latin-1 대신 raw로 읽는다(주지 않으면 예전과 같다).
  */
-export function decodeStepString(b: Uint8Array, s: number, e: number, legacy?: () => boolean): string {
+export function decodeStepString(b: Uint8Array, s: number, e: number, legacy?: () => boolean, raw?: (bytes: Uint8Array) => string): string {
   let simple = true;
   for (let i = s; i < e; i++) {
     const c = b[i]!;
@@ -243,11 +246,11 @@ export function decodeStepString(b: Uint8Array, s: number, e: number, legacy?: (
   }
   let out = '';
   let page = 1;
-  let raw: number[] = [];
+  let pend: number[] = [];
   const flushRaw = () => {
-    if (raw.length) {
-      out += decodeRawBytes(Uint8Array.from(raw), legacy);
-      raw = [];
+    if (pend.length) {
+      out += decodeRawBytes(Uint8Array.from(pend), legacy, raw);
+      pend = [];
     }
   };
   let i = s;
@@ -255,7 +258,7 @@ export function decodeStepString(b: Uint8Array, s: number, e: number, legacy?: (
     const c = b[i]!;
     if (c === C_QUOTE) {
       // '' → '
-      raw.push(C_QUOTE);
+      pend.push(C_QUOTE);
       i += b[i + 1] === C_QUOTE ? 2 : 1;
       continue;
     }
@@ -265,13 +268,13 @@ export function decodeStepString(b: Uint8Array, s: number, e: number, legacy?: (
       continue;
     }
     if (c !== C_BSL) {
-      raw.push(c);
+      pend.push(c);
       i++;
       continue;
     }
     const d = b[i + 1];
     if (d === C_BSL) {
-      raw.push(C_BSL);
+      pend.push(C_BSL);
       i += 2;
       continue;
     }
@@ -332,12 +335,12 @@ export function decodeStepString(b: Uint8Array, s: number, e: number, legacy?: (
     }
     if (d === 0x4e /* N */ && b[i + 2] === C_BSL) {
       // 일부 내보내기가 쓰는 줄바꿈 표시
-      raw.push(0x0a);
+      pend.push(0x0a);
       i += 3;
       continue;
     }
     // 알 수 없는 지시는 글자 그대로
-    raw.push(c);
+    pend.push(c);
     i++;
   }
   flushRaw();
@@ -346,6 +349,26 @@ export function decodeStepString(b: Uint8Array, s: number, e: number, legacy?: (
 
 /** 지연 해석 캐시 상한(개체 수). 넘으면 비운다 */
 const CACHE_LIMIT = 400_000;
+/** IFC 덧붙임: compact 모드에서 cacheLimit을 주지 않았을 때의 캐시 상한 */
+const COMPACT_CACHE_LIMIT = 20_000;
+
+/** IFC 덧붙임: typeIndices()에서 복합 인스턴스를 나타내는 값 */
+export const COMPLEX_TYPE = 0xffffffff;
+
+/** IFC 덧붙임: StepFile 생성 선택 사항. 주지 않으면 예전과 똑같이 동작한다 */
+export interface StepFileOptions {
+  /** 지연 해석 캐시 상한(개체 수, 기본 400,000 — compact면 20,000) */
+  cacheLimit?: number;
+  /** 색인 진행률(0~1, 읽은 바이트 기준). 큰 파일에서 약 1%마다, 끝에 1 */
+  onProgress?: (fraction: number) => void;
+  /**
+   * 작은 메모리 모드: 번호 → 위치 찾기에 밀집 표(최대 번호 + 1칸)·Map 대신 정렬된 번호 이분 탐색을 쓴다
+   * (번호가 오름차순이면 추가 메모리 0, 아니면 개체당 4바이트). 캐시 상한 기본값도 낮춘다
+   */
+  compact?: boolean;
+  /** UTF-8이 아닌 따옴표 글 날 바이트 풀개(주면 CP949 추정·Latin-1 대신). decodeStepString의 raw */
+  decodeRaw?: (bytes: Uint8Array) => string;
+}
 
 export class StepParseError extends Error {}
 
@@ -368,8 +391,17 @@ export class StepFile {
   private starts: Uint32Array;
   private ends: Uint32Array;
   private types: Uint32Array;
+  /** IFC 덧붙임: 문장 첫 바이트(`#`) 위치 — span()이 `#n=…;` 전체를 돌려주려고 */
+  private stmts: Uint32Array;
   private dense: Int32Array | null = null;
   private sparse: Map<number, number> | null = null;
+  /** IFC 덧붙임(compact): 번호 오름차순 위치 순열(파일 순서가 이미 오름차순이면 null — ids를 그대로 이분 탐색) */
+  private order: Uint32Array | null = null;
+  private readonly cacheLimit: number;
+  private readonly rawDecode: ((bytes: Uint8Array) => string) | undefined;
+  private readonly maxIdValue: number;
+  private readonly dataSpan: readonly [number, number];
+  private readonly headerSpan: readonly [number, number];
   private typeLookup = new Map<string, number>();
   private byType: Map<number, number[]> | null = null;
   private complexParts: Map<number, string[]> | null = null;
@@ -380,13 +412,24 @@ export class StepFile {
   private legacy: boolean | undefined;
   private readonly isLegacy = (): boolean => (this.legacy ??= cp949Guess(this.bytes));
 
-  constructor(bytes: Uint8Array) {
+  constructor(bytes: Uint8Array, opts?: StepFileOptions) {
     this.bytes = bytes;
+    // IFC 덧붙임: 선택 사항(머리 해석 전에 정해야 머리 글에도 raw 풀개가 쓰인다)
+    this.rawDecode = opts?.decodeRaw;
+    this.cacheLimit = opts?.cacheLimit ?? (opts?.compact ? COMPACT_CACHE_LIMIT : CACHE_LIMIT);
+    const onProgress = opts?.onProgress;
+    const tick = Math.max(1 << 20, Math.ceil(bytes.length / 100));
+    let nextTick = tick;
+    let dataStart = -1;
+    let dataEnd = -1;
+    let headerStart = -1;
+    let headerEnd = -1;
     let cap = Math.max(1024, Math.ceil(bytes.length / 48));
     let ids = new Uint32Array(cap);
     let starts = new Uint32Array(cap);
     let ends = new Uint32Array(cap);
     let types = new Uint32Array(cap);
+    let stmts = new Uint32Array(cap);
     let n = 0;
     let skipped = 0;
     let maxId = 0;
@@ -458,14 +501,20 @@ export class StepFile {
           starts = grow(starts);
           ends = grow(ends);
           types = grow(types);
+          stmts = grow(stmts);
         }
         ids[n] = id;
         starts[n] = j;
         ends[n] = stmtEnd;
         types[n] = t;
+        stmts[n] = i;
         n++;
         if (id > maxId) maxId = id;
         i = stmtEnd + 1;
+        if (onProgress && i >= nextTick) {
+          nextTick = i + tick;
+          onProgress(Math.min(1, i / len));
+        }
         continue;
       }
       // 키워드 문장
@@ -479,6 +528,12 @@ export class StepFile {
       }
       const kw = latin1(b, i, k).toUpperCase();
       const stmtEnd = this.scanToSemicolon(k);
+      // IFC 덧붙임: 머리·DATA 구역 범위 기록(아래 구역 판정은 그대로)
+      if (kw === 'ENDSEC') {
+        if (section === 'data') dataEnd = i;
+        else if (section === 'header' && headerEnd < 0) headerEnd = i;
+      } else if (kw === 'DATA' && dataStart < 0) dataStart = Math.min(len, stmtEnd + 1);
+      else if (kw === 'HEADER' && headerStart < 0) headerStart = Math.min(len, stmtEnd + 1);
       if (kw === 'HEADER') section = 'header';
       else if (kw === 'DATA') section = 'data';
       else if (kw === 'ENDSEC') section = 'none';
@@ -515,12 +570,28 @@ export class StepFile {
     this.starts = starts = fit(starts);
     this.ends = ends = fit(ends);
     this.types = types = fit(types);
+    this.stmts = fit(stmts);
     this.count = n;
     this.skipped = skipped;
     // 끝 표시가 없으면 끊긴 파일(STEP 머리가 아예 없는 글은 해석기 앞에서 걸러진다)
     this.truncated = cut || (!ended && n > 0);
     this.header = header;
-    if (maxId <= n * 4 + 1_000_000) {
+    this.maxIdValue = maxId;
+    // DATA 구역이 닫히지 않았으면(잘린 파일) 끝까지
+    this.dataSpan = dataStart < 0 ? [0, 0] : [dataStart, dataEnd >= dataStart ? dataEnd : len];
+    this.headerSpan = headerStart < 0 ? [0, 0] : [headerStart, headerEnd >= headerStart ? headerEnd : headerStart];
+    if (opts?.compact) {
+      // IFC 덧붙임: 밀집 표·Map 없이 이분 탐색(같은 번호가 여럿이면 예전처럼 마지막 것)
+      let sorted = true;
+      for (let q = 1; q < n && sorted; q++) if (ids[q]! < ids[q - 1]!) sorted = false;
+      if (!sorted) {
+        const ord = new Uint32Array(n);
+        for (let q = 0; q < n; q++) ord[q] = q;
+        const idv = ids;
+        // 같은 번호는 파일 순서로(안정 정렬 — 마지막 것이 끝에 온다)
+        this.order = ord.sort((x, y) => idv[x]! - idv[y]! || x - y);
+      }
+    } else if (maxId <= n * 4 + 1_000_000) {
       const d = new Int32Array(maxId + 1).fill(-1);
       for (let q = 0; q < n; q++) d[ids[q]!] = q;
       this.dense = d;
@@ -529,6 +600,7 @@ export class StepFile {
       for (let q = 0; q < n; q++) m.set(ids[q]!, q);
       this.sparse = m;
     }
+    onProgress?.(1);
   }
 
   private skipComment(i: number): number {
@@ -586,7 +658,25 @@ export class StepFile {
 
   private indexOf(id: number): number {
     if (this.dense) return id < this.dense.length ? this.dense[id]! : -1;
-    return this.sparse!.get(id) ?? -1;
+    if (this.sparse) return this.sparse.get(id) ?? -1;
+    return this.searchId(id);
+  }
+
+  /** IFC 덧붙임(compact): 번호를 이분 탐색한다(같은 번호가 여럿이면 마지막 위치) */
+  private searchId(id: number): number {
+    const ids = this.ids;
+    const ord = this.order;
+    let lo = 0;
+    let hi = this.count;
+    // 번호 > id인 첫 자리
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (ids[ord ? ord[mid]! : mid]! <= id) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo === 0) return -1;
+    const q = ord ? ord[lo - 1]! : lo - 1;
+    return ids[q] === id ? q : -1;
   }
 
   /** 인스턴스가 있는지 */
@@ -702,7 +792,7 @@ export class StepFile {
     } catch {
       return undefined;
     }
-    if (this.cache.size >= CACHE_LIMIT) this.cache.clear();
+    if (this.cache.size >= this.cacheLimit) this.cache.clear();
     this.cache.set(id, ent);
     return ent;
   }
@@ -710,6 +800,190 @@ export class StepFile {
   /** 캐시를 비운다(큰 파일에서 단계 사이에) */
   clearCache(): void {
     this.cache.clear();
+  }
+
+  // ── IFC 덧붙임: 값을 만들지 않는 바이트 수준 조회(쓰기·역참조 색인용). 모두 원본 바이트 기준 ──
+
+  /** 가장 큰 인스턴스 번호(없으면 0) */
+  get maxId(): number {
+    return this.maxIdValue;
+  }
+
+  /** DATA 구역 내용 범위 [첫 `DATA;` 바로 뒤, 마지막 DATA 구역을 닫는 `ENDSEC` 첫 바이트). 닫히지 않았으면 끝은 파일 길이, DATA가 없으면 [0, 0] */
+  get dataRange(): readonly [number, number] {
+    return this.dataSpan;
+  }
+
+  /** HEADER 구역 내용 범위 [`HEADER;` 바로 뒤, 그 구역을 닫는 `ENDSEC` 첫 바이트). 없으면 [0, 0] */
+  get headerRange(): readonly [number, number] {
+    return this.headerSpan;
+  }
+
+  /** 인스턴스의 색인 자리(파일 순서 0…count-1, allIds()·typeIndices()의 첨자). 없으면 -1 */
+  slot(id: number): number {
+    return this.indexOf(id);
+  }
+
+  /** 자리별 형식 이름 번호(typeNames 첨자, 복합 인스턴스는 COMPLEX_TYPE). 내부 배열이므로 읽기만 한다 */
+  typeIndices(): Uint32Array {
+    return this.types;
+  }
+
+  /** 문장 전체의 원본 바이트 범위 [`#` 위치, `;` 다음) — 잘린 마지막 문장이면 끝은 파일 길이. 없으면 null */
+  span(id: number): readonly [number, number] | null {
+    const q = this.indexOf(id);
+    if (q < 0) return null;
+    return [this.stmts[q]!, Math.min(this.bytes.length, this.ends[q]! + 1)];
+  }
+
+  /**
+   * 단순 인스턴스의 맨 바깥 인자들 바이트 범위 [시작0, 끝0, 시작1, 끝1, …](끝은 배타, 앞뒤 공백·주석 제외 — 빈 인자는 시작 = 끝).
+   * maxArgs를 주면 그만큼만 훑는다(GlobalId처럼 앞 인자만 필요할 때). 복합 인스턴스·없는 번호는 null
+   */
+  argSpans(id: number, maxArgs = 0x7fffffff): Uint32Array | null {
+    const q = this.indexOf(id);
+    if (q < 0 || this.types[q] === COMPLEX) return null;
+    const b = this.bytes;
+    const e = this.ends[q]!;
+    let i = this.starts[q]!;
+    while (i < e && isKeyChar(b[i]!)) i++;
+    while (i < e && b[i] !== C_LP) {
+      if (b[i] === C_SLASH && b[i + 1] === C_STAR) i = this.skipComment(i);
+      else if (isSpace(b[i]!)) i++;
+      else return null;
+    }
+    if (i >= e) return null;
+    i++;
+    let out = new Uint32Array(Math.min(16, maxArgs * 2));
+    let n = 0;
+    const push = (s: number, t: number) => {
+      if (n + 2 > out.length) {
+        const g = new Uint32Array(out.length * 2);
+        g.set(out);
+        out = g;
+      }
+      out[n++] = s;
+      out[n++] = t;
+    };
+    let depth = 1;
+    let s = -1;
+    let last = -1;
+    let closed = false;
+    while (i < e) {
+      const c = b[i]!;
+      if (isSpace(c)) {
+        i++;
+        continue;
+      }
+      if (c === C_SLASH && b[i + 1] === C_STAR) {
+        i = this.skipComment(i);
+        continue;
+      }
+      if (depth === 1 && (c === C_COMMA || c === C_RP)) {
+        // 빈 목록 `()`은 인자 0개, `(,)`은 빈 인자 둘
+        if (c === C_COMMA || s >= 0 || n > 0) push(s < 0 ? i : s, s < 0 ? i : last);
+        s = -1;
+        if (c === C_RP || n >= maxArgs * 2) {
+          closed = true;
+          break;
+        }
+        i++;
+        continue;
+      }
+      if (s < 0) s = i;
+      if (c === C_QUOTE) i = this.skipString(i, e);
+      else if (c === C_DQUOTE) {
+        i++;
+        while (i < e && b[i] !== C_DQUOTE) i++;
+        i = Math.min(e, i + 1);
+      } else {
+        if (c === C_LP) depth++;
+        else if (c === C_RP) depth--;
+        i++;
+      }
+      last = i;
+    }
+    // 잘린 문장: 훑다 만 인자도 돌려준다
+    if (!closed && s >= 0) push(s, last);
+    return n === out.length ? out : out.slice(0, n);
+  }
+
+  /**
+   * 인자 안의 참조 `#n`을 StepValue를 만들지 않고 훑는다(cb(참조 번호, 맨 바깥 인자 번호)). 문자열·2진·주석 안은 건너뛴다.
+   * 복합 인스턴스는 부분마다 인자 번호를 이어 센다(빈 부분도 한 칸)
+   */
+  forEachRef(id: number, cb: (ref: number, arg: number) => void): void {
+    const q = this.indexOf(id);
+    if (q < 0) return;
+    const b = this.bytes;
+    const e = this.ends[q]!;
+    let i = this.starts[q]!;
+    const complex = this.types[q] === COMPLEX;
+    if (!complex) {
+      while (i < e && isKeyChar(b[i]!)) i++;
+      while (i < e && b[i] !== C_LP) i = b[i] === C_SLASH && b[i + 1] === C_STAR ? this.skipComment(i) : i + 1;
+    }
+    if (b[i] !== C_LP) return;
+    const argDepth = complex ? 2 : 1;
+    let depth = 0;
+    let arg = 0;
+    let parts = 0;
+    while (i < e) {
+      const c = b[i]!;
+      if (c === C_QUOTE) {
+        i = this.skipString(i, e);
+        continue;
+      }
+      if (c === C_DQUOTE) {
+        i++;
+        while (i < e && b[i] !== C_DQUOTE) i++;
+        i++;
+        continue;
+      }
+      if (c === C_SLASH && b[i + 1] === C_STAR) {
+        i = this.skipComment(i);
+        continue;
+      }
+      if (c === C_LP) {
+        depth++;
+        if (complex && depth === 2 && parts++ > 0) arg++;
+        i++;
+        continue;
+      }
+      if (c === C_RP) {
+        depth--;
+        i++;
+        if (depth === 0) return;
+        continue;
+      }
+      if (c === C_COMMA) {
+        if (depth === argDepth) arg++;
+        i++;
+        continue;
+      }
+      if (c === C_HASH || c === 0x40 /* @ — parseValue와 같게 */) {
+        let j = i + 1;
+        let ref = 0;
+        while (j < e && isDigit(b[j]!)) ref = ref * 10 + (b[j++]! - 0x30);
+        if (j > i + 1) cb(ref, arg);
+        i = j;
+        continue;
+      }
+      i++;
+    }
+  }
+
+  /** i의 여는 따옴표부터 닫는 따옴표 다음 위치(`''`는 글 안의 따옴표) */
+  private skipString(i: number, e: number): number {
+    const b = this.bytes;
+    i++;
+    while (i < e) {
+      if (b[i] === C_QUOTE) {
+        if (b[i + 1] === C_QUOTE) i += 2;
+        else return i + 1;
+      } else i++;
+    }
+    return e;
   }
 
   private parseAt(q: number): StepEntity {
@@ -799,7 +1073,7 @@ export class StepFile {
         } else j++;
       }
       this.pos = j + 1;
-      return decodeStepString(b, s, j, this.isLegacy);
+      return decodeStepString(b, s, j, this.isLegacy, this.rawDecode);
     }
     if (c === C_LP) return this.parseList();
     if (c === C_DOLLAR) {

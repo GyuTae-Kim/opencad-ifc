@@ -1,0 +1,195 @@
+(*
+   시험용 작은 IFC2X3 스키마 — 손으로 썼다. IFC4와 다른 점(IfcProject가 IfcObject 아래, IfcRelDefines가 RelatedObjects를 가짐,
+   분류 참조의 ItemReference, IfcOwnerHistory.ChangeAction 필수)을 시험하려고 IFC2x3 TC1과 같은 속성 이름·순서로 두었다.
+*)
+SCHEMA IFC2X3;
+
+TYPE IfcGloballyUniqueId = STRING; END_TYPE;
+TYPE IfcLabel = STRING; END_TYPE;
+TYPE IfcText = STRING; END_TYPE;
+TYPE IfcIdentifier = STRING; END_TYPE;
+TYPE IfcLengthMeasure = REAL; END_TYPE;
+TYPE IfcReal = REAL; END_TYPE;
+TYPE IfcBoolean = BOOLEAN; END_TYPE;
+TYPE IfcTimeStamp = INTEGER; END_TYPE;
+TYPE IfcStateEnum = ENUMERATION OF (READWRITE, READONLY, LOCKED, READWRITELOCKED, READONLYLOCKED); END_TYPE;
+TYPE IfcChangeActionEnum = ENUMERATION OF (NOCHANGE, MODIFIED, ADDED, DELETED, MODIFIEDADDED, MODIFIEDDELETED); END_TYPE;
+TYPE IfcElementCompositionEnum = ENUMERATION OF (COMPLEX, ELEMENT, PARTIAL); END_TYPE;
+TYPE IfcValue = SELECT (IfcLabel, IfcLengthMeasure, IfcReal, IfcBoolean, IfcText, IfcIdentifier); END_TYPE;
+TYPE IfcUnit = SELECT (IfcNamedUnit); END_TYPE;
+TYPE IfcClassificationNotationSelect = SELECT (IfcClassificationNotation, IfcClassificationReference); END_TYPE;
+
+ENTITY IfcPersonAndOrganization; END_ENTITY;
+ENTITY IfcApplication; END_ENTITY;
+ENTITY IfcNamedUnit ABSTRACT; END_ENTITY;
+ENTITY IfcRepresentationContext; END_ENTITY;
+ENTITY IfcUnitAssignment; END_ENTITY;
+ENTITY IfcObjectPlacement ABSTRACT; END_ENTITY;
+ENTITY IfcProductRepresentation; END_ENTITY;
+ENTITY IfcCalendarDate; END_ENTITY;
+ENTITY IfcClassificationNotation; END_ENTITY;
+
+ENTITY IfcOwnerHistory;
+  OwningUser : IfcPersonAndOrganization;
+  OwningApplication : IfcApplication;
+  State : OPTIONAL IfcStateEnum;
+  ChangeAction : IfcChangeActionEnum;
+  LastModifiedDate : OPTIONAL IfcTimeStamp;
+  LastModifyingUser : OPTIONAL IfcPersonAndOrganization;
+  LastModifyingApplication : OPTIONAL IfcApplication;
+  CreationDate : IfcTimeStamp;
+END_ENTITY;
+
+ENTITY IfcRoot
+ ABSTRACT SUPERTYPE OF (ONEOF(IfcObjectDefinition, IfcPropertyDefinition, IfcRelationship));
+  GlobalId : IfcGloballyUniqueId;
+  OwnerHistory : IfcOwnerHistory;
+  Name : OPTIONAL IfcLabel;
+  Description : OPTIONAL IfcText;
+ UNIQUE
+  UR1 : GlobalId;
+END_ENTITY;
+
+ENTITY IfcObjectDefinition
+ ABSTRACT SUPERTYPE OF (ONEOF(IfcObject, IfcTypeObject))
+ SUBTYPE OF (IfcRoot);
+ INVERSE
+  IsDecomposedBy : SET OF IfcRelDecomposes FOR RelatingObject;
+  Decomposes : SET [0:1] OF IfcRelDecomposes FOR RelatedObjects;
+  HasAssociations : SET OF IfcRelAssociates FOR RelatedObjects;
+END_ENTITY;
+
+ENTITY IfcObject
+ ABSTRACT SUPERTYPE OF (ONEOF(IfcProduct, IfcProject))
+ SUBTYPE OF (IfcObjectDefinition);
+  ObjectType : OPTIONAL IfcLabel;
+ INVERSE
+  IsDefinedBy : SET OF IfcRelDefines FOR RelatedObjects;
+END_ENTITY;
+
+ENTITY IfcProject SUBTYPE OF (IfcObject);
+  LongName : OPTIONAL IfcLabel;
+  Phase : OPTIONAL IfcLabel;
+  RepresentationContexts : SET [1:?] OF IfcRepresentationContext;
+  UnitsInContext : IfcUnitAssignment;
+END_ENTITY;
+
+ENTITY IfcProduct
+ ABSTRACT SUPERTYPE OF (ONEOF(IfcElement, IfcSpatialStructureElement))
+ SUBTYPE OF (IfcObject);
+  ObjectPlacement : OPTIONAL IfcObjectPlacement;
+  Representation : OPTIONAL IfcProductRepresentation;
+END_ENTITY;
+
+ENTITY IfcElement
+ ABSTRACT SUPERTYPE OF (ONEOF(IfcBuildingElement))
+ SUBTYPE OF (IfcProduct);
+  Tag : OPTIONAL IfcIdentifier;
+END_ENTITY;
+
+ENTITY IfcBuildingElement ABSTRACT SUPERTYPE OF (ONEOF(IfcWall)) SUBTYPE OF (IfcElement); END_ENTITY;
+ENTITY IfcWall SUPERTYPE OF (ONEOF(IfcWallStandardCase)) SUBTYPE OF (IfcBuildingElement); END_ENTITY;
+ENTITY IfcWallStandardCase SUBTYPE OF (IfcWall); END_ENTITY;
+
+ENTITY IfcSpatialStructureElement
+ ABSTRACT SUPERTYPE OF (ONEOF(IfcBuildingStorey))
+ SUBTYPE OF (IfcProduct);
+  LongName : OPTIONAL IfcLabel;
+  CompositionType : IfcElementCompositionEnum;
+END_ENTITY;
+
+ENTITY IfcBuildingStorey SUBTYPE OF (IfcSpatialStructureElement);
+  Elevation : OPTIONAL IfcLengthMeasure;
+END_ENTITY;
+
+ENTITY IfcRelationship
+ ABSTRACT SUPERTYPE OF (ONEOF(IfcRelAssociates, IfcRelConnects, IfcRelDecomposes, IfcRelDefines))
+ SUBTYPE OF (IfcRoot);
+END_ENTITY;
+
+ENTITY IfcRelDecomposes
+ ABSTRACT SUPERTYPE OF (ONEOF(IfcRelAggregates))
+ SUBTYPE OF (IfcRelationship);
+  RelatingObject : IfcObjectDefinition;
+  RelatedObjects : SET [1:?] OF IfcObjectDefinition;
+END_ENTITY;
+
+ENTITY IfcRelAggregates SUBTYPE OF (IfcRelDecomposes); END_ENTITY;
+
+ENTITY IfcRelConnects ABSTRACT SUPERTYPE OF (ONEOF(IfcRelContainedInSpatialStructure)) SUBTYPE OF (IfcRelationship); END_ENTITY;
+
+ENTITY IfcRelContainedInSpatialStructure SUBTYPE OF (IfcRelConnects);
+  RelatedElements : SET [1:?] OF IfcProduct;
+  RelatingStructure : IfcSpatialStructureElement;
+END_ENTITY;
+
+ENTITY IfcRelDefines
+ ABSTRACT SUPERTYPE OF (ONEOF(IfcRelDefinesByProperties, IfcRelDefinesByType))
+ SUBTYPE OF (IfcRelationship);
+  RelatedObjects : SET [1:?] OF IfcObject;
+END_ENTITY;
+
+ENTITY IfcRelDefinesByProperties SUPERTYPE OF (IfcRelOverridesProperties) SUBTYPE OF (IfcRelDefines);
+  RelatingPropertyDefinition : IfcPropertySetDefinition;
+END_ENTITY;
+
+ENTITY IfcRelOverridesProperties SUBTYPE OF (IfcRelDefinesByProperties);
+  OverridingProperties : SET [1:?] OF IfcProperty;
+END_ENTITY;
+
+ENTITY IfcRelDefinesByType SUBTYPE OF (IfcRelDefines);
+  RelatingType : IfcTypeObject;
+END_ENTITY;
+
+ENTITY IfcRelAssociates
+ SUPERTYPE OF (ONEOF(IfcRelAssociatesClassification))
+ SUBTYPE OF (IfcRelationship);
+  RelatedObjects : SET [1:?] OF IfcRoot;
+END_ENTITY;
+
+ENTITY IfcRelAssociatesClassification SUBTYPE OF (IfcRelAssociates);
+  RelatingClassification : IfcClassificationNotationSelect;
+END_ENTITY;
+
+ENTITY IfcPropertyDefinition ABSTRACT SUPERTYPE OF (ONEOF(IfcPropertySetDefinition)) SUBTYPE OF (IfcRoot); END_ENTITY;
+ENTITY IfcPropertySetDefinition ABSTRACT SUPERTYPE OF (ONEOF(IfcPropertySet)) SUBTYPE OF (IfcPropertyDefinition); END_ENTITY;
+
+ENTITY IfcPropertySet SUBTYPE OF (IfcPropertySetDefinition);
+  HasProperties : SET [1:?] OF IfcProperty;
+END_ENTITY;
+
+ENTITY IfcProperty ABSTRACT SUPERTYPE OF (ONEOF(IfcSimpleProperty));
+  Name : IfcIdentifier;
+  Description : OPTIONAL IfcText;
+END_ENTITY;
+
+ENTITY IfcSimpleProperty ABSTRACT SUPERTYPE OF (ONEOF(IfcPropertySingleValue)) SUBTYPE OF (IfcProperty); END_ENTITY;
+
+ENTITY IfcPropertySingleValue SUBTYPE OF (IfcSimpleProperty);
+  NominalValue : OPTIONAL IfcValue;
+  Unit : OPTIONAL IfcUnit;
+END_ENTITY;
+
+ENTITY IfcTypeObject SUBTYPE OF (IfcObjectDefinition);
+  ApplicableOccurrence : OPTIONAL IfcLabel;
+  HasPropertySets : OPTIONAL SET [1:?] OF IfcPropertySetDefinition;
+END_ENTITY;
+
+ENTITY IfcExternalReference ABSTRACT SUPERTYPE OF (ONEOF(IfcClassificationReference));
+  Location : OPTIONAL IfcLabel;
+  ItemReference : OPTIONAL IfcIdentifier;
+  Name : OPTIONAL IfcLabel;
+END_ENTITY;
+
+ENTITY IfcClassificationReference SUBTYPE OF (IfcExternalReference);
+  ReferencedSource : OPTIONAL IfcClassification;
+END_ENTITY;
+
+ENTITY IfcClassification;
+  Source : IfcLabel;
+  Edition : IfcLabel;
+  EditionDate : OPTIONAL IfcCalendarDate;
+  Name : IfcLabel;
+END_ENTITY;
+
+END_SCHEMA;
