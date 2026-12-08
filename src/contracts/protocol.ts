@@ -34,5 +34,7 @@ export type FromModel =
 export type ToGeom =
   | { t: 'job'; model: ModelId; job: number; schema: SchemaId; lengthToScene: number; angleToRad: number; closure: ArrayBuffer; products: ProductJob[] }
   | { t: 'cancel'; model: ModelId };
+/** 화면 → 형상 워커: 모델 워커와 잇는 포트(형상 워커 하나마다 MessageChannel 하나, 다른 쪽은 attachPool로 모델 워커에) */
+export type ToGeomFromApp = { t: 'port'; port: MessagePort };
 /** 형상 워커 → 화면(batch) / 모델 워커(jobDone, 포트) */
 export type FromGeom = { t: 'batch'; batch: GeometryBatch } | { t: 'jobDone'; job: number; ms: number };

@@ -7,11 +7,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite --port 4404",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && npm run check:seo && npm run check:i18n",
     "preview": "vite preview --port 4404",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "check:seo": "opencad-site check-seo",
+    "test:seo": "opencad-site test-seo",
+    "update:content-dates": "vite build && opencad-site update-content-dates",
+    "check:i18n": "opencad-site check-i18n",
+    "test:i18n": "vitest run tests/app/i18n.test.ts",
     "gen:schema": "node tools/schema/gen-schema.mjs"
   },
   "dependencies": {
