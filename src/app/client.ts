@@ -1,0 +1,417 @@
+/**
+ * 모델 워커 손님: 화면 → 모델 워커 메시지(ToModel)를 보내고, 워커 → 화면 메시지(FromModel)를 요청마다 약속(Promise)으로 돌려준다.
+ *
+ * - 요청 번호(req)마다 기다리는 곳을 둔다. progress는 그 요청의 진행 알림, result·changed·saved는 끝, error는 실패다.
+ * - open은 index(모형 색인)를 중간 알림으로 받고 geometryDone으로 끝난다. 형상 묶음(GeometryBatch)은 형상 워커가 화면에 바로 보내고
+ *   (FromGeom batch — 모델 워커가 대신 보내도 받는다), batch.model로 그 모형의 받는 곳에 넘긴다. geometryDone 뒤에 늦게 온 묶음도
+ *   같은 모형을 닫거나 다시 열기 전까지 받는다(두 워커의 메시지 차례는 서로 보장되지 않는다).
+ * - 취소: cancel 메시지를 보내고 기다리던 open을 곧 Cancelled로 끝낸다. 그 요청의 늦은 메시지와 그 모형의 묶음은 버린다.
+ * - 워커가 멈추면(onerror·messageerror, req 0 error) 기다리던 요청을 모두 실패로 끝내고 워커를 버린다 — 다음 요청이 새로 만든다.
+ * - 워커 만들기는 바꿔 끼울 수 있다(시험은 가짜 워커, 앱은 workers.ts). 형상 워커 묶음이 있으면 MessageChannel을 하나씩 만들어
+ *   한쪽 포트는 attachPool로 모델 워커에, 다른 쪽은 GeomPortMessage로 그 형상 워커에 준다.
+ */
+import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel } from '../contracts';
+import type { ColorByResult, ElementInfo, ScheduleResult } from '../contracts';
+
+/** 워커가 갖춰야 할 것(Worker의 일부 — 시험의 가짜 워커도 이 꼴) */
+export interface WorkerLike {
+  postMessage(message: unknown, transfer?: Transferable[]): void;
+  terminate(): void;
+  onmessage: ((ev: MessageEvent) => unknown) | null;
+  onerror: ((ev: ErrorEvent) => unknown) | null;
+  onmessageerror: ((ev: MessageEvent) => unknown) | null;
+}
+
+/**
+ * 화면 → 형상 워커: 모델 워커와 이을 포트(contracts에 없는 메시지 — 리드 통합 때 contracts/protocol.ts로 옮길 것).
+ * 형상 워커는 이 포트로 ToGeom을 받고 jobDone을 보내며, batch는 자기 postMessage로 화면에 보낸다
+ */
+export interface GeomPortMessage {
+  t: 'port';
+  port: MessagePort;
+}
+
+export interface ClientOptions {
+  /** 모델 워커 만들기(앱: workers.ts createModelWorker) */
+  createModelWorker: () => WorkerLike | Promise<WorkerLike>;
+  /** 형상 워커 묶음 만들기(없거나 빈 배열이면 모델 워커가 형상까지 맡는다고 본다) */
+  createGeomWorkers?: () => WorkerLike[] | Promise<WorkerLike[]>;
+  /** MessageChannel 만들기(시험에서 바꿔 끼운다) */
+  createChannel?: () => { port1: MessagePort; port2: MessagePort };
+}
+
+export type Stage = 'unpack' | 'index' | 'model' | 'geometry' | 'save';
+
+/** 워커가 알린 실패(code는 워커의 오류 열쇠) */
+export class ModelError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ModelError';
+  }
+}
+
+/** 사용자가 취소한 요청 */
+export class Cancelled extends Error {
+  constructor() {
+    super('취소했습니다');
+    this.name = 'Cancelled';
+  }
+}
+
+/** 워커를 만들지 못함(파일이 아직 없음·넣은 페이지가 막음 등) */
+export class WorkerUnavailable extends Error {
+  constructor(message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.name = 'WorkerUnavailable';
+  }
+}
+
+export interface OpenHandlers {
+  onProgress?: (stage: Stage, fraction: number) => void;
+  onIndex?: (data: ModelIndexData) => void;
+  onBatch?: (batch: GeometryBatch) => void;
+}
+
+export interface OpenResult {
+  index: ModelIndexData | null;
+  products: number;
+  failed: number;
+}
+
+interface Pending {
+  kind: 'open' | 'query' | 'edit' | 'save';
+  model?: ModelId;
+  resolve: (v: unknown) => void;
+  reject: (e: Error) => void;
+  progress?: (stage: Stage, fraction: number) => void;
+  index?: ModelIndexData | null;
+  onIndex?: (d: ModelIndexData) => void;
+}
+
+export class ModelClient {
+  private worker: WorkerLike | null = null;
+  private starting: Promise<WorkerLike> | null = null;
+  private pool: WorkerLike[] = [];
+  private seq = 0;
+  private readonly pending = new Map<number, Pending>();
+  /** 취소했거나 끝낸 요청(늦은 메시지를 버린다 — 오래된 것부터 잊는다) */
+  private readonly dropped = new Set<number>();
+  /** 모형별 형상 묶음 받는 곳 */
+  private readonly sinks = new Map<ModelId, (b: GeometryBatch) => void>();
+  private readonly changeListeners = new Set<(s: ChangeSummary) => void>();
+  private readonly crashListeners = new Set<(e: Error) => void>();
+
+  constructor(private readonly opts: ClientOptions) {}
+
+  /** 기다리는 요청이 있는지 */
+  get busy(): boolean {
+    return this.pending.size > 0;
+  }
+
+  /** 기다리는 open 요청 번호(없으면 0) */
+  get openReq(): number {
+    for (const [req, p] of this.pending) if (p.kind === 'open') return req;
+    return 0;
+  }
+
+  /** 워커를 미리 띄운다(첫 열기의 모듈 받기 시간을 줄인다). 못 만들면 조용히 — 열 때 다시 알린다 */
+  warm(): void {
+    this.ensure().catch(() => undefined);
+  }
+
+  /** 모형 열기. bytes는 워커로 넘어가(이전) 비워진다. 끝(geometryDone)에 풀린다 */
+  open(model: ModelId, name: string, bytes: ArrayBuffer, opts: { geometry: boolean }, handlers: OpenHandlers = {}): { req: number; done: Promise<OpenResult> } {
+    const req = ++this.seq;
+    if (handlers.onBatch) this.sinks.set(model, handlers.onBatch);
+    else this.sinks.delete(model);
+    const done = new Promise<OpenResult>((resolve, reject) => {
+      this.pending.set(req, {
+        kind: 'open',
+        model,
+        resolve: resolve as (v: unknown) => void,
+        reject,
+        progress: handlers.onProgress,
+        index: null,
+        onIndex: handlers.onIndex,
+      });
+    });
+    this.send(req, { t: 'open', req, model, name, bytes, opts }, [bytes]);
+    return { req, done };
+  }
+
+  query<T>(q: Query): Promise<T> {
+    return this.request<T>('query', (req) => ({ t: 'query', req, q }));
+  }
+  element(id: ExpressId): Promise<ElementInfo> {
+    return this.query<ElementInfo>({ q: 'element', id });
+  }
+  /** 조건에 맞는 요소 id(워커가 Uint32Array 또는 수 배열로 돌려준다고 본다) */
+  async search(filter: Filter): Promise<Uint32Array> {
+    const v = await this.query<Uint32Array | number[]>({ q: 'search', filter });
+    return v instanceof Uint32Array ? v : Uint32Array.from(v ?? []);
+  }
+  colorBy(path: PropPath): Promise<ColorByResult> {
+    return this.query<ColorByResult>({ q: 'colorBy', path });
+  }
+  schedule(spec: ScheduleSpec): Promise<ScheduleResult> {
+    return this.query<ScheduleResult>({ q: 'schedule', spec });
+  }
+  guids(ids: Uint32Array): Promise<string[]> {
+    return this.query<string[]>({ q: 'guids', ids });
+  }
+  async byGuid(guids: string[]): Promise<Uint32Array> {
+    const v = await this.query<Uint32Array | number[]>({ q: 'byGuid', guids });
+    return v instanceof Uint32Array ? v : Uint32Array.from(v ?? []);
+  }
+  raw(id: ExpressId): Promise<string> {
+    return this.query<string>({ q: 'raw', id });
+  }
+
+  /** 편집 명령 하나(끝은 changed) */
+  edit(cmd: EditCommand): Promise<ChangeSummary> {
+    return this.request<ChangeSummary>('edit', (req) => ({ t: 'edit', req, cmd }));
+  }
+  undo(): Promise<ChangeSummary> {
+    return this.request<ChangeSummary>('edit', (req) => ({ t: 'undo', req }));
+  }
+  redo(): Promise<ChangeSummary> {
+    return this.request<ChangeSummary>('edit', (req) => ({ t: 'redo', req }));
+  }
+
+  /** 저장(끝은 saved — 파일과 보고) */
+  save(opts: { zip: boolean; touchHeader: boolean }, onProgress?: (stage: Stage, fraction: number) => void): Promise<{ file: Blob; report: SaveReport }> {
+    return this.request<{ file: Blob; report: SaveReport }>('save', (req) => ({ t: 'save', req, opts }), onProgress);
+  }
+
+  /**
+   * 요청 취소(req가 없으면 기다리는 open). 워커에 cancel을 보내고 그 요청을 곧 Cancelled로 끝낸다.
+   * open을 취소하면 그 모형의 형상 묶음도 더 받지 않는다
+   */
+  cancel(req = this.openReq): void {
+    const p = this.pending.get(req);
+    if (!p) return;
+    this.pending.delete(req);
+    this.drop(req);
+    if (p.kind === 'open' && p.model !== undefined) this.sinks.delete(p.model);
+    try {
+      this.worker?.postMessage({ t: 'cancel', req } satisfies ToModel);
+    } catch {
+      /* 워커가 이미 없음 */
+    }
+    p.reject(new Cancelled());
+  }
+
+  /** 지금 모형을 닫는다(워커는 남긴다 — 다음 열기에 쓴다) */
+  close(model?: ModelId): void {
+    if (model === undefined) this.sinks.clear();
+    else this.sinks.delete(model);
+    for (const [req, p] of [...this.pending]) if (p.kind === 'open') this.cancel(req);
+    try {
+      this.worker?.postMessage({ t: 'close' } satisfies ToModel);
+    } catch {
+      /* 워커가 이미 없음 */
+    }
+  }
+
+  /** 요청하지 않은 변경 알림(다른 길로 바뀐 편집 등 — req가 기다리는 것이 아닐 때) */
+  onChanged(cb: (s: ChangeSummary) => void): () => void {
+    this.changeListeners.add(cb);
+    return () => this.changeListeners.delete(cb);
+  }
+
+  /** 워커가 멈췄을 때(기다리던 요청이 없어도 알린다 — 화면이 문서를 닫게) */
+  onCrash(cb: (e: Error) => void): () => void {
+    this.crashListeners.add(cb);
+    return () => this.crashListeners.delete(cb);
+  }
+
+  dispose(): void {
+    this.failAll(new Cancelled());
+    this.sinks.clear();
+    this.teardown();
+  }
+
+  private request<T>(kind: Pending['kind'], make: (req: number) => ToModel, progress?: (stage: Stage, fraction: number) => void): Promise<T> {
+    const req = ++this.seq;
+    const p = new Promise<T>((resolve, reject) => {
+      this.pending.set(req, { kind, resolve: resolve as (v: unknown) => void, reject, progress });
+    });
+    this.send(req, make(req));
+    return p;
+  }
+
+  private send(req: number, msg: ToModel, transfer?: Transferable[]): void {
+    this.ensure().then(
+      (w) => {
+        if (!this.pending.has(req)) return;
+        try {
+          w.postMessage(msg, transfer);
+        } catch (e) {
+          this.settle(req, (p) => p.reject(e instanceof Error ? e : new Error(String(e))));
+        }
+      },
+      (e: unknown) => this.settle(req, (p) => p.reject(e instanceof Error ? e : new WorkerUnavailable(String(e)))),
+    );
+  }
+
+  private settle(req: number, fn: (p: Pending) => void): void {
+    const p = this.pending.get(req);
+    if (!p) return;
+    this.pending.delete(req);
+    this.drop(req);
+    fn(p);
+  }
+
+  private drop(req: number): void {
+    this.dropped.add(req);
+    // 오래된 번호는 잊는다(번호는 늘 커지므로 앞의 것부터)
+    if (this.dropped.size > 256) for (const r of this.dropped) if (this.dropped.delete(r) && this.dropped.size <= 128) break;
+  }
+
+  private ensure(): Promise<WorkerLike> {
+    // 시작 중(형상 워커 묶음을 잇는 중 포함)이면 그 약속을 — attachPool보다 먼저 요청을 보내지 않게
+    if (this.starting) return this.starting;
+    if (this.worker) return Promise.resolve(this.worker);
+    const start = (async () => {
+      let w: WorkerLike;
+      try {
+        w = await this.opts.createModelWorker();
+      } catch (e) {
+        throw e instanceof WorkerUnavailable ? e : new WorkerUnavailable('이 페이지에서는 파일 해석 기능을 시작하지 못했습니다.', { cause: e });
+      }
+      this.wire(w);
+      this.worker = w;
+      await this.attachPool(w);
+      return w;
+    })();
+    this.starting = start;
+    start.then(
+      () => {
+        if (this.starting === start) this.starting = null;
+      },
+      () => {
+        if (this.starting === start) this.starting = null;
+      },
+    );
+    return start;
+  }
+
+  /** 형상 워커 묶음을 만들어 모델 워커와 잇는다(없으면 건너뛴다 — 모델 워커가 형상까지 맡는다) */
+  private async attachPool(model: WorkerLike): Promise<void> {
+    if (!this.opts.createGeomWorkers) return;
+    let workers: WorkerLike[] = [];
+    try {
+      workers = await this.opts.createGeomWorkers();
+    } catch {
+      return;
+    }
+    if (!workers.length) return;
+    const channel = this.opts.createChannel ?? (() => new MessageChannel());
+    const ports: MessagePort[] = [];
+    for (const g of workers) {
+      const ch = channel();
+      g.onmessage = (ev) => this.onGeom(ev.data);
+      g.onerror = (ev) => {
+        ev.preventDefault?.();
+      };
+      g.onmessageerror = null;
+      g.postMessage({ t: 'port', port: ch.port2 } satisfies GeomPortMessage, [ch.port2]);
+      ports.push(ch.port1);
+    }
+    this.pool = workers;
+    model.postMessage({ t: 'attachPool', ports } satisfies ToModel, ports);
+  }
+
+  private wire(w: WorkerLike): void {
+    const broken = (e: Error): void => {
+      if (this.worker !== w) return;
+      this.failAll(e);
+      this.teardown();
+      for (const cb of [...this.crashListeners]) cb(e);
+    };
+    w.onmessage = (ev) => {
+      const m = ev.data as { t?: string; req?: number };
+      if (!m || typeof m !== 'object') return;
+      if (m.t === 'batch') return this.onGeom(m);
+      if (m.t === 'error' && !m.req) return broken(new ModelError((m as { code?: string }).code ?? 'worker', (m as { message?: string }).message ?? '해석 기능이 멈췄습니다.'));
+      this.onModel(m as never);
+    };
+    w.onerror = (ev) => {
+      ev.preventDefault?.();
+      broken(new Error(ev.message || '해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).'));
+    };
+    w.onmessageerror = () => broken(new Error('해석 결과를 받지 못했습니다(메모리가 모자랄 수 있습니다).'));
+  }
+
+  private onGeom(m: unknown): void {
+    const msg = m as { t?: string; batch?: GeometryBatch };
+    if (msg?.t !== 'batch' || !msg.batch) return;
+    this.sinks.get(msg.batch.model)?.(msg.batch);
+  }
+
+  private onModel(m: import('../contracts').FromModel): void {
+    if (m.t === 'changed' && !this.pending.has(m.req)) {
+      if (!this.dropped.has(m.req)) for (const cb of [...this.changeListeners]) cb(m.summary);
+      return;
+    }
+    const p = this.pending.get(m.req);
+    if (!p) return;
+    switch (m.t) {
+      case 'progress':
+        p.progress?.(m.stage, m.fraction);
+        return;
+      case 'index':
+        p.index = m.data;
+        p.onIndex?.(m.data);
+        return;
+      case 'geometryDone':
+        this.settle(m.req, (q) => q.resolve({ index: q.index ?? null, products: m.products, failed: m.failed } satisfies OpenResult));
+        return;
+      case 'result':
+        // open이 형상 없이 끝날 때 result로 끝내도 받는다
+        this.settle(m.req, (q) => q.resolve(q.kind === 'open' ? ({ index: q.index ?? null, products: 0, failed: 0 } satisfies OpenResult) : m.value));
+        return;
+      case 'changed':
+        this.settle(m.req, (q) => q.resolve(m.summary));
+        for (const cb of [...this.changeListeners]) cb(m.summary);
+        return;
+      case 'saved':
+        this.settle(m.req, (q) => q.resolve({ file: m.file, report: m.report }));
+        return;
+      case 'error':
+        this.settle(m.req, (q) => q.reject(m.code === 'cancelled' ? new Cancelled() : new ModelError(m.code, m.message)));
+        return;
+    }
+  }
+
+  private failAll(e: Error): void {
+    const all = [...this.pending];
+    this.pending.clear();
+    for (const [req, p] of all) {
+      this.drop(req);
+      p.reject(e);
+    }
+  }
+
+  private teardown(): void {
+    const w = this.worker;
+    this.worker = null;
+    this.starting = null;
+    for (const g of this.pool) {
+      try {
+        g.terminate();
+      } catch {
+        /* 이미 끝남 */
+      }
+    }
+    this.pool = [];
+    try {
+      w?.terminate();
+    } catch {
+      /* 이미 끝남 */
+    }
+  }
+}

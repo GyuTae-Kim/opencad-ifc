@@ -1,0 +1,96 @@
+/**
+ * 파일 저장: 브라우저가 파일 시스템 접근(showSaveFilePicker)을 주면 고른 파일에 바로 쓰고(다음 저장은 같은 파일), 아니면 내려받기로 저장한다.
+ * 2D CAD(opencad-dwgdxf) save.ts의 꼴을 줄였다. 파일은 이 컴퓨터에서 만든다(서버 없음).
+ * 저장 보고(SaveReport)는 대화 상자로 보인다.
+ */
+import type { SaveReport } from '../contracts';
+import { data, dialogFrame, download, h, openDialog } from './dom';
+import { fmtBytes, fmtCount } from './format';
+
+/** 파일 시스템 접근 API 가운데 쓰는 부분 */
+export interface FileHandleLike {
+  name: string;
+  createWritable(): Promise<{ write(data: Blob): Promise<void>; close(): Promise<void> }>;
+}
+type SavePicker = (opt: { suggestedName?: string; types?: { description: string; accept: Record<string, string[]> }[] }) => Promise<FileHandleLike>;
+
+export interface SaveOutcome {
+  /** 쓴 길: 고른 파일 · 내려받기 · 사용자가 취소 */
+  via: 'handle' | 'download' | 'cancelled';
+  name: string;
+  handle?: FileHandleLike;
+  /** 고른 파일에 쓰지 못해 내려받기로 바꿨으면 그 까닭 */
+  fallback?: unknown;
+}
+
+function picker(): SavePicker | null {
+  const w = globalThis as { showSaveFilePicker?: SavePicker };
+  // 다른 사이트에 넣은 화면(iframe)에서는 막히므로 쓰지 않는다
+  if (typeof w.showSaveFilePicker !== 'function') return null;
+  try {
+    if (window.top !== window.self) return null;
+  } catch {
+    return null;
+  }
+  return w.showSaveFilePicker;
+}
+
+/**
+ * Blob 저장. handle이 있으면 그 파일에 바로(다시 묻지 않음), 없으면 고르기 창(가능하면) 또는 내려받기.
+ * 사용자가 고르기 창을 닫으면 cancelled
+ */
+export async function saveBlob(blob: Blob, name: string, handle?: FileHandleLike, zip = /\.ifczip$/i.test(name)): Promise<SaveOutcome> {
+  let h0 = handle;
+  if (!h0) {
+    const pick = picker();
+    if (pick) {
+      try {
+        h0 = await pick({ suggestedName: name, types: [zip ? { description: 'IFC ZIP', accept: { 'application/zip': ['.ifczip'] } } : { description: 'IFC', accept: { 'application/x-step': ['.ifc'] } }] });
+      } catch (e) {
+        if ((e as { name?: string })?.name === 'AbortError') return { via: 'cancelled', name };
+        h0 = undefined;
+      }
+    }
+  }
+  if (h0) {
+    try {
+      const w = await h0.createWritable();
+      await w.write(blob);
+      await w.close();
+      return { via: 'handle', name: h0.name, handle: h0 };
+    } catch (e) {
+      download(blob, name);
+      return { via: 'download', name, fallback: e };
+    }
+  }
+  download(blob, name);
+  return { via: 'download', name };
+}
+
+/** 저장 보고 대화 상자 */
+export function saveReportDialog(name: string, r: SaveReport, outcome: SaveOutcome): void {
+  const { dlg, body, foot, close } = dialogFrame('저장했습니다');
+  const rows: [string, string][] = [
+    ['파일', name],
+    ['크기', fmtBytes(r.bytes)],
+    ['새로 만든 엔터티', fmtCount(r.created)],
+    ['고친 엔터티', fmtCount(r.modified)],
+    ['지운 엔터티', fmtCount(r.deleted)],
+    ['걸린 시간', `${Math.round(r.ms)} ms`],
+  ];
+  const dl = h('dl', { class: 'report' });
+  for (const [k, v] of rows) dl.append(h('dt', {}, k), h('dd', {}, data(v)));
+  body.append(dl);
+  if (outcome.via === 'download') body.append(h('p', { class: 'note' }, outcome.fallback ? '고른 파일에 쓰지 못해 내려받기로 저장했습니다.' : '내려받기 폴더에 저장했습니다.'));
+  if (!r.created && !r.modified && !r.deleted) body.append(h('p', { class: 'note' }, '고친 것이 없어 원본과 같은 파일입니다.'));
+  if (r.problems.length) {
+    const list = h('ul', { class: 'problems' });
+    for (const p of r.problems.slice(0, 50)) list.append(h('li', {}, data(p.id ? `#${p.id} ` : ''), data(p.message)));
+    body.append(h('h3', {}, '확인할 것'), list);
+    if (r.problems.length > 50) body.append(h('p', { class: 'note' }, `그 밖 ${r.problems.length - 50}개`));
+  }
+  const ok = h('button', { type: 'button', class: 'primary' }, '확인');
+  ok.addEventListener('click', close);
+  foot.append(ok);
+  openDialog(dlg);
+}

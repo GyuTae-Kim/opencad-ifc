@@ -1,0 +1,196 @@
+/**
+ * 속성 패널: ElementInfo(속성·Pset·Qto·재질·분류)를 세트마다 표로 그린다.
+ * - 형식(IfcTypeObject)에서 물려받은 세트는 「형식에서」 표, 여러 요소가 함께 쓰는 세트는 함께 쓰는 수를 보인다.
+ * - 고칠 수 있는 값(editable)은 연필 단추로 그 자리에서 고친다 — Enter로 적용, Esc로 그만. 적용은 host.edit가 EditCommand로 바꿔 워커에 보낸다.
+ * - 분류 추가는 아래 작은 칸(체계 이름·코드·이름)으로 classify 명령을 만든다.
+ */
+import type { EditCommand, ElementInfo, PropInput, PropertySetView, PropertyView } from '../contracts';
+import { data, h, icon } from './dom';
+import { fmtValue, valueIsUi } from './format';
+
+export type AttrName = Extract<EditCommand, { c: 'setAttr' }>['attr'];
+const EDITABLE_ATTRS: readonly AttrName[] = ['Name', 'Description', 'ObjectType', 'Tag', 'LongName'];
+
+export interface PropsHost {
+  /** 편집 명령을 보낸다(성공하면 패널을 다시 그린다) */
+  edit(cmd: EditCommand): Promise<void>;
+  /** 글을 클립보드에 */
+  copy(text: string, what: string): void;
+  /** 고른 요소 전체(편집 대상 — 여럿이면 모두에 같은 값) */
+  targets(): number[];
+}
+
+export const KIND_TEXT: Record<PropertySetView['kind'], string> = {
+  attributes: '기본 속성',
+  pset: '속성 세트',
+  qto: '수량',
+  material: '재질',
+  classification: '분류',
+};
+
+/** 속성 값의 입력 형(IFC 정의형). 워커가 준 valueType이 있으면 그것 */
+export function inputType(p: PropertyView): string {
+  if (p.valueType) return p.valueType.toUpperCase();
+  switch (p.value.k) {
+    case 'num':
+      return 'IFCREAL';
+    case 'bool':
+      return 'IFCBOOLEAN';
+    default:
+      return 'IFCLABEL';
+  }
+}
+
+/** 입력 글 → PropInput 값(수 형이면 수로, 빈 글은 null). 수로 읽지 못하면 undefined */
+export function parseInput(p: PropertyView, text: string): PropInput['value'] | undefined {
+  const t = text.trim();
+  if (p.value.k === 'bool') return t === 'true' ? true : t === 'false' ? false : null;
+  if (p.value.k === 'num' || /REAL|MEASURE|INTEGER|NUMBER|RATIO/.test(inputType(p))) {
+    if (!t) return null;
+    const v = Number(t.replace(',', '.'));
+    return Number.isFinite(v) ? v : undefined;
+  }
+  return t === '' ? null : text;
+}
+
+/** 패널 본문(요소 하나). count는 고른 요소 수(여럿이면 안내를 단다) */
+export function propsView(info: ElementInfo, host: PropsHost, count = 1): HTMLElement {
+  const box = h('div', { class: 'props' });
+  if (count > 1) box.append(h('p', { class: 'note' }, `${count}개를 골랐습니다. 첫 요소의 속성을 보입니다. 고친 값은 고른 요소 모두에 적용됩니다.`));
+  const guidBtn = h('button', { type: 'button', class: 'icon-btn', title: 'GUID 복사', 'aria-label': 'GUID 복사' });
+  guidBtn.append(icon('copy', 14));
+  guidBtn.addEventListener('click', () => host.copy(info.guid, 'GUID'));
+  const head = h(
+    'div',
+    { class: 'props-head' },
+    h('div', { class: 'props-title' }, data(info.name || info.cls, 'pname')),
+    h('div', { class: 'props-cls' }, data(info.cls)),
+    h('div', { class: 'props-guid' }, h('span', { class: 'k' }, 'GUID'), data(info.guid, 'mono'), guidBtn),
+  );
+  if (info.type) head.append(h('div', { class: 'props-line' }, h('span', { class: 'k' }, '형식'), data(info.type.name || `#${info.type.id}`), h('span', { class: 'sub', translate: 'no' }, info.type.cls)));
+  if (info.container) head.append(h('div', { class: 'props-line' }, h('span', { class: 'k' }, '위치'), data(info.container.name || `#${info.container.id}`)));
+  box.append(head);
+  for (const set of info.sets) box.append(setView(set, host));
+  box.append(classifyForm(host));
+  return box;
+}
+
+function setView(set: PropertySetView, host: PropsHost): HTMLElement {
+  const title = h('summary', { class: 'set-head' }, data(set.name || KIND_TEXT[set.kind], 'set-name'), h('span', { class: `kind ${set.kind}` }, KIND_TEXT[set.kind]));
+  if (set.source === 'type') title.append(h('span', { class: 'badge type', title: '형식에 둔 값을 물려받았습니다' }, '형식에서'));
+  if (set.sharedBy > 1) title.append(h('span', { class: 'badge shared' }, `${set.sharedBy}개가 함께 씀`));
+  const table = h('table', { class: 'set-table' });
+  const body = h('tbody');
+  for (const p of set.props) body.append(propRow(set, p, host));
+  if (!set.props.length) body.append(h('tr', {}, h('td', { class: 'empty', colspan: 3 }, '값이 없습니다')));
+  table.append(body);
+  const det = h('details', { class: `set ${set.kind}`, open: true }, title, table);
+  return det;
+}
+
+function propRow(set: PropertySetView, p: PropertyView, host: PropsHost): HTMLElement {
+  const value = fmtValue(p.value);
+  const valCell = h('td', { class: 'v' }, valueIsUi(p.value) ? h('span', {}, value) : data(value));
+  const row = h('tr', {}, h('th', { scope: 'row', title: p.description ?? '' }, data(p.name)), valCell);
+  const cmd = editKind(set, p);
+  if (p.editable && cmd) {
+    const b = h('button', { type: 'button', class: 'icon-btn', title: '값 고치기', 'aria-label': '값 고치기' });
+    b.append(icon('edit', 14));
+    b.addEventListener('click', () => startEdit(set, p, valCell, host));
+    row.append(h('td', { class: 'act' }, b));
+  } else row.append(h('td', { class: 'act' }));
+  return row;
+}
+
+/** 이 속성을 어떤 명령으로 고치는지(없으면 null — 패널에서 고치지 않는다) */
+export function editKind(set: PropertySetView, p: PropertyView): 'attr' | 'prop' | null {
+  if (set.kind === 'attributes') return (EDITABLE_ATTRS as readonly string[]).includes(p.name) ? 'attr' : null;
+  if (set.kind === 'pset' || set.kind === 'qto') return 'prop';
+  return null;
+}
+
+/** 고친 값 → 편집 명령 */
+export function editCommand(set: PropertySetView, p: PropertyView, value: PropInput['value'], targets: number[]): EditCommand | null {
+  const kind = editKind(set, p);
+  if (kind === 'attr') return { c: 'setAttr', targets, attr: p.name as AttrName, value: value === null ? null : String(value) };
+  if (kind === 'prop') return { c: 'setProp', targets, pset: set.name, prop: p.name, value: { type: inputType(p), value }, scope: set.source };
+  return null;
+}
+
+function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, host: PropsHost): void {
+  const old = [...cell.childNodes];
+  let input: HTMLInputElement | HTMLSelectElement;
+  if (p.value.k === 'bool') {
+    const s = h('select', { 'aria-label': p.name }, h('option', { value: 'true' }, '예'), h('option', { value: 'false' }, '아니요'), h('option', { value: '' }, '알 수 없음'));
+    s.value = p.value.v === null ? '' : String(p.value.v);
+    input = s;
+  } else {
+    const i = h('input', { type: 'text', 'aria-label': p.name, class: 'edit-input' });
+    i.value = p.value.k === 'num' ? String(p.value.v) : fmtValue(p.value);
+    input = i;
+  }
+  const err = h('span', { class: 'edit-err', role: 'alert' });
+  const cancel = (): void => cell.replaceChildren(...old);
+  const apply = async (): Promise<void> => {
+    const v = parseInput(p, input.value);
+    if (v === undefined) {
+      err.textContent = '수를 넣어 주세요';
+      return;
+    }
+    const cmd = editCommand(set, p, v, host.targets());
+    if (!cmd) return cancel();
+    input.disabled = true;
+    try {
+      await host.edit(cmd);
+    } catch {
+      input.disabled = false;
+      err.textContent = '고치지 못했습니다';
+    }
+  };
+  input.addEventListener('keydown', (e) => {
+    const k = (e as KeyboardEvent).key;
+    if (k === 'Enter') {
+      e.preventDefault();
+      void apply();
+    } else if (k === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      cancel();
+    }
+  });
+  const ok = h('button', { type: 'button', class: 'mini' }, '적용');
+  ok.addEventListener('click', () => void apply());
+  const no = h('button', { type: 'button', class: 'mini' }, '취소');
+  no.addEventListener('click', cancel);
+  cell.replaceChildren(h('span', { class: 'edit' }, input, ok, no, err));
+  input.focus();
+}
+
+function classifyForm(host: PropsHost): HTMLElement {
+  const sys = h('input', { type: 'text', placeholder: '분류 체계(예: Uniclass 2015)', 'aria-label': '분류 체계' });
+  const code = h('input', { type: 'text', placeholder: '코드(예: Pr_20_93)', 'aria-label': '분류 코드' });
+  const name = h('input', { type: 'text', placeholder: '이름(선택)', 'aria-label': '분류 이름' });
+  const msg = h('span', { class: 'edit-err', role: 'status' });
+  const add = h('button', { type: 'button', class: 'mini' }, '분류 붙이기');
+  add.addEventListener('click', async () => {
+    if (!sys.value.trim() || !code.value.trim()) {
+      msg.textContent = '분류 체계와 코드를 넣어 주세요';
+      return;
+    }
+    const cmd: EditCommand = {
+      c: 'classify',
+      targets: host.targets(),
+      system: { name: sys.value.trim() },
+      ref: { identification: code.value.trim(), ...(name.value.trim() ? { name: name.value.trim() } : {}) },
+    };
+    add.disabled = true;
+    try {
+      await host.edit(cmd);
+    } catch {
+      msg.textContent = '분류를 붙이지 못했습니다';
+    } finally {
+      add.disabled = false;
+    }
+  });
+  return h('details', { class: 'set classify-add' }, h('summary', { class: 'set-head' }, '분류 추가'), h('div', { class: 'form-col' }, sys, code, name, h('div', {}, add, msg)));
+}

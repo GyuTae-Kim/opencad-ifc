@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest';
+import { buildFilter, condValue } from '../../src/app/filter';
+import { SceneBuilder, meshId, parseMeshId } from '../../src/app/scene';
+import { boxPlanes, planCutZ } from '../../src/app/section';
+import { colorGroups } from '../../src/app/colorby';
+import type { GeometryBatch, MeshBuffer } from '../../src/contracts';
+
+const buf = (key: string, closed = true): MeshBuffer => ({
+  key,
+  positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]),
+  normals: new Int8Array([0, 0, 127, 0, 0, 0, 127, 0, 0, 0, 127, 0]),
+  indices: new Uint32Array([0, 1, 2]),
+  closed,
+});
+const M = (tx: number) => Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, 0, 0, 1]);
+
+describe('SceneBuilder', () => {
+  it('turns pieces into meshes with contract ids and shares arrays between mapped items', () => {
+    const b = new SceneBuilder(1);
+    const batch: GeometryBatch = {
+      model: 1,
+      seq: 0,
+      meshes: [buf('door')],
+      products: [
+        { id: 11, pieces: [{ mesh: 'door', matrix: M(0), color: [1, 0, 0, 1] }], bbox: Float32Array.from([0, 0, 0, 1, 1, 0]), status: 'ok' },
+        { id: 12, pieces: [{ mesh: 'door', matrix: M(5), color: [1, 0, 0, 1] }, { mesh: 'door', color: [0, 0, 1, 0.4] }], bbox: Float32Array.from([5, 0, 0, 6, 1, 0]), status: 'partial' },
+      ],
+      warnings: [{ id: 12, code: 'boolean', detail: 'opening skipped' }],
+    };
+    const out = b.add(batch);
+    expect(out.map((m) => m.id)).toEqual(['1:11', '1:12', '1:12/1']);
+    expect(out[0]!.positions).toBe(out[1]!.positions); // 같은 배열 — 뷰어가 한 번만 올린다
+    expect(out[1]!.matrix![12]).toBe(5);
+    expect(out[2]!.color[3]).toBe(0.4);
+    expect(out[0]!.closed).toBe(true);
+    expect(b.meshesOf(12)).toEqual(['1:12', '1:12/1']);
+    expect(b.warnings).toHaveLength(1);
+    expect(b.bounds([11, 12])).toEqual([0, 0, 0, 6, 1, 0]);
+  });
+
+  it('waits for a mesh buffer that arrives in a later batch', () => {
+    const b = new SceneBuilder(2);
+    expect(b.add({ model: 2, seq: 0, meshes: [], products: [{ id: 5, pieces: [{ mesh: 'k', color: [1, 1, 1, 1] }], bbox: new Float32Array(6), status: 'ok' }], warnings: [] })).toEqual([]);
+    expect(b.pendingPieces).toBe(1);
+    const late = b.add({ model: 2, seq: 1, meshes: [buf('k', false)], products: [], warnings: [] });
+    expect(late.map((m) => m.id)).toEqual(['2:5']);
+    expect(late[0]!.doubleSided).toBe(true);
+    expect(b.pendingPieces).toBe(0);
+  });
+
+  it('records failed products', () => {
+    const b = new SceneBuilder(1);
+    b.add({ model: 1, seq: 0, meshes: [], products: [{ id: 9, pieces: [], bbox: new Float32Array(6), status: 'failed' }], warnings: [] });
+    expect(b.failed).toEqual([9]);
+    expect(b.bounds()).toBeNull();
+  });
+
+  it('parses mesh ids back to model and element', () => {
+    expect(meshId(3, 42)).toBe('3:42');
+    expect(meshId(3, 42, 2)).toBe('3:42/2');
+    expect(parseMeshId('3:42/2')).toEqual([3, 42]);
+    expect(parseMeshId('grid')).toBeNull();
+  });
+});
+
+describe('search filters', () => {
+  it('builds one filter or an and/or group and skips empty conditions', () => {
+    expect(buildFilter([])).toBeNull();
+    expect(buildFilter([{ k: 'attr', name: 'Name', op: '~', value: '  ' }])).toBeNull();
+    expect(buildFilter([{ k: 'class', cls: 5, subtypes: true }])).toEqual({ k: 'class', cls: [5], subtypes: true });
+    expect(
+      buildFilter(
+        [
+          { k: 'prop', pset: 'Pset_WallCommon', prop: 'IsExternal', op: '=', value: 'true' },
+          { k: 'storey', id: 4 },
+        ],
+        'or',
+      ),
+    ).toEqual({ k: 'or', of: [{ k: 'prop', pset: 'Pset_WallCommon', prop: 'IsExternal', op: '=', value: true }, { k: 'storey', ids: [4] }] });
+    expect(buildFilter([{ k: 'prop', pset: 'Q', prop: 'Area', op: 'exists', value: 'ignored' }])).toEqual({ k: 'prop', pset: 'Q', prop: 'Area', op: 'exists' });
+  });
+
+  it('turns numeric text into numbers for comparisons', () => {
+    expect(condValue('>', '2.5')).toBe(2.5);
+    expect(condValue('~', '2.5')).toBe('2.5');
+    expect(condValue('=', 'EI 60')).toBe('EI 60');
+  });
+});
+
+describe('sections and colours', () => {
+  it('makes six outward planes around a box', () => {
+    const p = boxPlanes([0, 0, 0, 10, 20, 3], 1);
+    expect(p).toHaveLength(6);
+    expect(p.find((x) => x.id === 'box+x')).toMatchObject({ normal: [1, 0, 0], offset: 11 });
+    expect(p.find((x) => x.id === 'box-z')).toMatchObject({ normal: [0, 0, -1], offset: 1 });
+  });
+
+  it('cuts a storey plan 1.2 m above its elevation in scene coordinates', () => {
+    expect(planCutZ({ node: 0, id: 1, name: '', elevation: 6 }, [0, 0, 2])).toBeCloseTo(5.2);
+  });
+
+  it('gives empty values grey at the end and the rest palette colours by size', () => {
+    const g = colorGroups({
+      path: { cls: true },
+      groups: [
+        { label: '', ids: Uint32Array.from([1, 2, 3, 4]) },
+        { label: 'A', ids: Uint32Array.from([5]) },
+        { label: 'B', ids: Uint32Array.from([6, 7]) },
+      ],
+    });
+    expect(g.map((x) => x.label)).toEqual(['B', 'A', '']);
+    expect(g[2]!.color).toEqual([0.62, 0.64, 0.67, 1]);
+    expect(g[0]!.color).not.toEqual(g[1]!.color);
+  });
+});

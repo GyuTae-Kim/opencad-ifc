@@ -1,0 +1,61 @@
+{
+  "title": "OpenCAD 무료 IFC 뷰어 | BIM 모델 열기·속성 편집",
+  "description": "IFC(BIM) 파일을 설치 없이 여는 무료 IFC 뷰어입니다. IFC2X3·IFC4·IFC4X3 모델의 공간 구조와 속성·수량을 살펴보고, 일람표를 CSV로 내보내고, 속성을 고쳐 저장하세요. 파일은 브라우저에서 처리합니다.",
+  "url": "https://gyutae-kim.github.io/opencad-ifc/",
+  "siteName": "OpenCAD IFC 뷰어",
+  "language": "ko",
+  "locale": "ko_KR",
+  "image": {
+    "url": "https://gyutae-kim.github.io/opencad-ifc/og-opencad.jpg",
+    "type": "image/jpeg",
+    "width": 1200,
+    "height": 630,
+    "alt": "OpenCAD의 DWG·DXF, STEP, SketchUp, NC 무료 뷰어 화면"
+  },
+  "author": {
+    "@type": "Person",
+    "name": "김규태 · Sean Kim",
+    "url": "https://gyutae-kim.github.io/"
+  },
+  "application": {
+    "name": "OpenCAD IFC 뷰어",
+    "alternateName": "OpenCAD 무료 IFC 뷰어",
+    "applicationCategory": "DesignApplication",
+    "operatingSystem": "Web browser",
+    "browserRequirements": "JavaScript와 WebGL2 지원 브라우저",
+    "isAccessibleForFree": true,
+    "license": "https://github.com/GyuTae-Kim/opencad-ifc/blob/main/LICENSE",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "KRW"
+    },
+    "featureList": [
+      "IFC2X3·IFC4·IFC4X3 BIM 모델 보기",
+      "공간 트리·클래스·층별 숨기기와 격리",
+      "속성·수량 확인과 속성별 색칠",
+      "일람표 CSV 내보내기와 속성 편집·저장"
+    ],
+    "sameAs": "https://github.com/GyuTae-Kim/opencad-ifc"
+  },
+  "breadcrumbs": [
+    {
+      "@type": "ListItem",
+      "position": 1,
+      "name": "김규태 · Sean Kim",
+      "item": "https://gyutae-kim.github.io/"
+    },
+    {
+      "@type": "ListItem",
+      "position": 2,
+      "name": "OpenCAD",
+      "item": "https://gyutae-kim.github.io/opencad"
+    },
+    {
+      "@type": "ListItem",
+      "position": 3,
+      "name": "OpenCAD IFC 뷰어",
+      "item": "https://gyutae-kim.github.io/opencad-ifc/"
+    }
+  ]
+}

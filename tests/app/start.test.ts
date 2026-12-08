@@ -1,0 +1,74 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from 'vitest';
+import { IfcApp, REPO_URL, TOOLS_URL } from '../../src/app/app';
+import { ModelClient } from '../../src/app/client';
+import { FakeWorker } from './fakes';
+
+function mountApp(): { app: IfcApp; root: HTMLElement } {
+  document.body.innerHTML = '<div id="app"></div>';
+  const root = document.getElementById('app')!;
+  const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new FakeWorker() }), noViewer: true });
+  app.mount();
+  return { app, root };
+}
+
+afterEach(() => {
+  document.body.innerHTML = '';
+});
+
+describe('start screen', () => {
+  it('shows the title, lead, drop zone and an open button for .ifc/.ifczip', () => {
+    const { root } = mountApp();
+    const card = root.querySelector('.start-card')!;
+    expect(card.querySelector('h1')!.textContent).toBe('IFC 건축 모델을 브라우저에서 열기');
+    expect(card.querySelector('.lead')!.textContent).toContain('IFC(BIM)');
+    expect(card.querySelector('.dropzone')).not.toBeNull();
+    const open = [...card.querySelectorAll('button')].find((b) => b.textContent === '파일 열기');
+    expect(open).toBeDefined();
+    const input = root.querySelector<HTMLInputElement>('input[type="file"]')!;
+    expect(input.accept).toBe('.ifc,.ifczip');
+  });
+
+  it('hides the sample button while no sample exists and the recent card while the list is empty', () => {
+    const { root } = mountApp();
+    const sample = [...root.querySelectorAll('button')].find((b) => b.textContent === '예제 열기')!;
+    expect(sample.hidden).toBe(true);
+    expect(root.querySelector<HTMLElement>('.recent')!.hidden).toBe(true);
+  });
+
+  it('states the privacy fact and the supported formats', () => {
+    const { root } = mountApp();
+    const facts = root.querySelector('.facts')!.textContent!;
+    expect(facts).toContain('파일은 이 브라우저 밖으로 나가지 않습니다.');
+    expect(facts).toContain('IFC2X3·IFC4·IFC4X3');
+  });
+
+  it('links the OpenCAD tool list and GitHub in the footer', () => {
+    const { root } = mountApp();
+    const links = [...root.querySelectorAll<HTMLAnchorElement>('.foot a')].map((a) => [a.textContent, a.getAttribute('href')]);
+    expect(links).toEqual([
+      ['OpenCAD 도구 목록', TOOLS_URL],
+      ['GitHub', REPO_URL],
+    ]);
+    expect(TOOLS_URL).toBe('https://gyutae-kim.github.io/opencad');
+    expect(REPO_URL).toBe('https://github.com/GyuTae-Kim/opencad-ifc');
+  });
+
+  it('ends the start card with the site-kit ad slot (hidden until ads may show)', () => {
+    const { root } = mountApp();
+    const card = root.querySelector('.start-card')!;
+    const ad = card.querySelector<HTMLElement>('.opencad-ad');
+    expect(ad).not.toBeNull();
+    expect(card.lastElementChild).toBe(ad);
+    expect(ad!.hidden).toBe(true);
+  });
+
+  it('keeps the workspace hidden and refuses non-IFC files', async () => {
+    const { app, root } = mountApp();
+    expect(root.querySelector<HTMLElement>('.work')!.hidden).toBe(true);
+    const ok = await app.openFile(new Blob(['x']), 'drawing.dwg');
+    expect(ok).toBe(false);
+    expect(root.querySelector('.toast.error')!.textContent).toContain('.ifc·.ifczip 파일만 열 수 있습니다.');
+    expect(root.querySelector<HTMLElement>('.start-screen')!.hidden).toBe(false);
+  });
+});

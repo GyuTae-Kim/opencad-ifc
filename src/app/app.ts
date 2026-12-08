@@ -1,0 +1,1482 @@
+/**
+ * OpenCAD IFC 앱 화면: 시작 화면(열기·끌어 놓기·최근 문서·안내·광고 자리)과 작업 화면(도구 막대·왼쪽 패널·3D 보기·오른쪽 패널·상태 막대).
+ *
+ * 흐름
+ * - 파일을 고르면 ModelClient.open으로 모델 워커에 넘긴다. index(공간 트리·클래스·형식·층·진단)가 오면 패널을 그리고,
+ *   형상 묶음(GeometryBatch)은 오는 대로 SceneBuilder가 그물로 바꿔 뷰어에 더한다(처음 것은 장면으로, 뒤 것은 setMesh 또는 모아서 다시 장면으로).
+ * - 3D 뷰어 코어는 열 때 나눠 받는다(core.ts). WebGL2가 없으면 패널만으로 살펴볼 수 있게 둔다.
+ * - 보이기·겉모습은 Visibility 상태 하나에서 제품마다 물어 뷰어에 건다(바뀐 그물만).
+ * - 편집은 edit 메시지(EditCommand), 되돌리기·다시 하기는 undo·redo, 저장은 save → 파일 시스템 접근 또는 내려받기.
+ * - src/ifc/*는 값으로 가져오지 않는다(형은 contracts에서만).
+ */
+import type { Mesh3d, Pick3d, PickEvent, MeasureResult, SectionState, Viewer3d } from 'opencad-viewer3d';
+import type { ViewName } from 'opencad-viewer3d/viewkeys';
+import { adSlot } from 'opencad-site-kit/ads';
+import { beginOpen, type InputKind, type OpenAttempt } from 'opencad-site-kit/analytics';
+import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
+import { Cancelled, ModelClient, ModelError, WorkerUnavailable, type OpenResult, type Stage } from './client';
+import { colorByDialog, colorGroups, legendView } from './colorby';
+import { loadViewerCore } from './core';
+import { exportName } from './csv';
+import { data, dialogFrame, h, icon, iconButton, isTextTarget, openDialog, setPressed, toast, type ToastAction, type ToastKind } from './dom';
+import { fmtBytes, fmtCount, fmtLength, unitSymbol } from './format';
+import { closeMenu, openMenu, tabs, type MenuItem } from './menu';
+import { classList, diagnosticsView, storeyList, typeList, type Diagnostic } from './panels';
+import { propsView } from './propsview';
+import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } from './recent';
+import { saveBlob, saveReportDialog, type FileHandleLike } from './save';
+import { scheduleDialog } from './schedule';
+import { SceneBuilder, parseMeshId } from './scene';
+import { boxMargin, boxPlanes, planCutZ, planPlane, type Box6 } from './section';
+import { SearchPanel } from './filter';
+import { uiText } from './screen';
+import { SAMPLE } from './sample';
+import { applyTheme, readStoredTheme, resolveTheme, safeLocalStorage, systemDark, writeStoredTheme, type Theme } from './theme';
+import { TreeModel } from './tree';
+import { TreeView } from './treeview';
+import { Visibility, type Look } from './visibility';
+import { createGeomWorkers, createModelWorker } from './workers';
+
+export const TOOLS_URL = 'https://gyutae-kim.github.io/opencad';
+export const REPO_URL = 'https://github.com/GyuTae-Kim/opencad-ifc';
+export const APP_NAME = 'OpenCAD IFC 뷰어';
+export const ACCEPT = '.ifc,.ifczip';
+/** 이보다 큰 파일은 메모리 경고 */
+export const LARGE_FILE = 300 * 1024 * 1024;
+
+const STAGE_TEXT: Record<Stage, string> = {
+  unpack: '압축 푸는 중',
+  index: '파일 읽는 중',
+  model: '모델 정리 중',
+  geometry: '형상 만드는 중',
+  save: '저장하는 중',
+};
+
+const VIEWS: [ViewName, string, string][] = [
+  ['seIso', '남동 등각', '7'],
+  ['top', '위', '5'],
+  ['front', '앞', '1'],
+  ['back', '뒤', '2'],
+  ['left', '왼쪽', '3'],
+  ['right', '오른쪽', '4'],
+  ['bottom', '아래', '6'],
+];
+
+export interface AppSnapshot {
+  ready: boolean;
+  busy: boolean;
+  docName: string | null;
+  schema: string | null;
+  elements: number;
+  products: number;
+  failed: number;
+  dirty: boolean;
+  selected: number[];
+}
+
+export interface AppOptions {
+  client?: ModelClient;
+  /** 시험에서 3D 뷰어를 만들지 않게 */
+  noViewer?: boolean;
+}
+
+/** Blob 바이트 읽기(Blob.arrayBuffer가 없는 옛 브라우저는 FileReader로) */
+export function readBytes(blob: Blob): Promise<ArrayBuffer> {
+  if (typeof blob.arrayBuffer === 'function') return blob.arrayBuffer();
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result as ArrayBuffer);
+    r.onerror = () => reject(r.error ?? new Error('read'));
+    r.readAsArrayBuffer(blob);
+  });
+}
+
+export class IfcApp {
+  readonly client: ModelClient;
+  private readonly startEl: HTMLElement;
+  private readonly workEl: HTMLElement;
+  private readonly toasts: HTMLElement;
+  private readonly recentList: HTMLElement;
+  private readonly recentCard: HTMLElement;
+  private readonly fileInput: HTMLInputElement;
+  // 작업 화면 칸
+  private readonly docNameEl: HTMLElement;
+  private readonly viewHost: HTMLElement;
+  private readonly busyEl: HTMLElement;
+  private readonly busyText: HTMLElement;
+  private readonly busyBar: HTMLProgressElement;
+  private readonly leftBody: { tree: HTMLElement; classes: HTMLElement; types: HTMLElement; storeys: HTMLElement; search: HTMLElement };
+  private readonly rightBody: { props: HTMLElement; diag: HTMLElement };
+  private readonly leftTabs: ReturnType<typeof tabs>;
+  private readonly rightTabs: ReturnType<typeof tabs>;
+  private readonly leftPanel: HTMLElement;
+  private readonly rightPanel: HTMLElement;
+  private readonly legendSlot: HTMLElement;
+  private readonly sectionBar: HTMLElement;
+  private readonly status: { schema: HTMLElement; unit: HTMLElement; count: HTMLElement; geom: HTMLElement; progress: HTMLProgressElement; sel: HTMLElement; iso: HTMLElement; measure: HTMLElement; dirty: HTMLElement; cancel: HTMLButtonElement };
+  private readonly btn: Record<'open' | 'fit' | 'views' | 'section' | 'measure' | 'xray' | 'color' | 'schedule' | 'undo' | 'redo' | 'save' | 'left' | 'right' | 'theme' | 'more', HTMLButtonElement>;
+
+  // 문서 상태
+  private docName: string | null = null;
+  private model = 0;
+  private index: ModelIndexData | null = null;
+  private tree: TreeModel | null = null;
+  private treeView: TreeView | null = null;
+  private search: SearchPanel | null = null;
+  private vis: Visibility = new Visibility(null);
+  private builder: SceneBuilder | null = null;
+  private result: OpenResult | null = null;
+  private busy = false;
+  private dirty = false;
+  private undoLabel: string | undefined;
+  private redoLabel: string | undefined;
+  private saveHandle: FileHandleLike | undefined;
+  private readonly selected = new Set<ExpressId>();
+  private primary: ExpressId | null = null;
+  private propsToken = 0;
+  private storeyOnly: ExpressId | null = null;
+  private planned: ExpressId | null = null;
+  private theme: Theme;
+  private readonly themeButtons: HTMLButtonElement[] = [];
+
+  // 뷰어
+  private viewer: Viewer3d | null = null;
+  private viewerStart: Promise<Viewer3d | null> | null = null;
+  private sceneSet = false;
+  private queue: Mesh3d[] = [];
+  private flushTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastFlush = 0;
+  private flushCost = 0;
+  private readonly shown = new Map<string, boolean>();
+  private readonly looks = new Map<string, string>();
+  private measuring = false;
+  private touchedView = false;
+  private cubeLabels: string[] | null = null;
+
+  constructor(
+    readonly root: HTMLElement,
+    private readonly opts: AppOptions = {},
+  ) {
+    this.client = opts.client ?? new ModelClient({ createModelWorker, createGeomWorkers });
+    this.theme = resolveTheme(readStoredTheme(safeLocalStorage()), systemDark());
+    applyTheme(this.theme);
+    this.toasts = h('div', { class: 'toasts', 'aria-live': 'polite' });
+    this.fileInput = h('input', { type: 'file', accept: ACCEPT, hidden: true, 'aria-hidden': 'true', tabindex: -1 });
+    this.fileInput.addEventListener('change', () => {
+      const f = this.fileInput.files?.[0];
+      this.fileInput.value = '';
+      if (f) void this.openFile(f, f.name);
+    });
+    this.recentList = h('ul', { class: 'recent-list', role: 'list', 'aria-labelledby': 'recent-title' });
+    this.recentCard = h('section', { class: 'recent', 'aria-labelledby': 'recent-title', hidden: true });
+    this.startEl = this.buildStart();
+
+    // 작업 화면
+    this.btn = {
+      open: iconButton('open', '열기', { hideLabel: true, title: '파일 열기 (Ctrl+O)' }),
+      fit: iconButton('fit', '전체 보기', { hideLabel: true, title: '전체 보기 (F)' }),
+      views: iconButton('views', '표준 뷰', { hideLabel: true }),
+      section: iconButton('section', '단면', { hideLabel: true }),
+      measure: iconButton('measure', '측정', { hideLabel: true, title: '거리 측정 (M)' }),
+      xray: iconButton('xray', 'X-ray', { hideLabel: true, title: '고른 것 밖을 투명하게 (X)' }),
+      color: iconButton('palette', '속성별 색칠', { hideLabel: true }),
+      schedule: iconButton('table', '일람표', { hideLabel: true, title: '일람표·수량 CSV' }),
+      undo: iconButton('undo', '되돌리기', { hideLabel: true, title: '되돌리기 (Ctrl+Z)' }),
+      redo: iconButton('redo', '다시 하기', { hideLabel: true, title: '다시 하기 (Ctrl+Shift+Z)' }),
+      save: iconButton('save', '저장', { hideLabel: true, title: '저장 (Ctrl+S)' }),
+      left: iconButton('panel', '왼쪽 패널', { hideLabel: true }),
+      right: iconButton('panelRight', '오른쪽 패널', { hideLabel: true }),
+      theme: iconButton(this.theme === 'dark' ? 'sun' : 'moon', '테마 바꾸기', { hideLabel: true, title: this.theme === 'dark' ? '밝은 테마' : '어두운 테마' }),
+      more: iconButton('more', '문서 메뉴', { hideLabel: true }),
+    };
+    for (const b of [this.btn.views, this.btn.section, this.btn.more]) {
+      b.setAttribute('aria-haspopup', 'menu');
+      b.setAttribute('aria-expanded', 'false');
+    }
+    this.themeButtons.push(this.btn.theme);
+    setPressed(this.btn.measure, false);
+    setPressed(this.btn.xray, false);
+    setPressed(this.btn.left, true);
+    setPressed(this.btn.right, true);
+    this.docNameEl = h('span', { class: 'doc-name', translate: 'no' });
+    const toolbar = h(
+      'div',
+      { class: 'toolbar', role: 'toolbar', 'aria-label': '도구' },
+      this.btn.open,
+      this.btn.save,
+      h('span', { class: 'tsep' }),
+      this.btn.undo,
+      this.btn.redo,
+      h('span', { class: 'tsep' }),
+      this.btn.fit,
+      this.btn.views,
+      this.btn.section,
+      this.btn.measure,
+      this.btn.xray,
+      this.btn.color,
+      this.btn.schedule,
+      h('span', { class: 'tsep' }),
+      this.btn.left,
+      this.btn.right,
+      this.btn.theme,
+      this.btn.more,
+    );
+    const top = h('header', { class: 'topbar work-top' }, h('span', { class: 'brand' }, icon('building', 18), h('span', { class: 'brand-name' }, 'IFC 뷰어')), this.docNameEl, toolbar, h('span', { class: 'lang-slot' }));
+
+    this.leftBody = { tree: h('div', { class: 'pane' }), classes: h('div', { class: 'pane' }), types: h('div', { class: 'pane' }), storeys: h('div', { class: 'pane' }), search: h('div', { class: 'pane' }) };
+    this.leftTabs = tabs(
+      [
+        { id: 'tree', label: '공간 트리', body: this.leftBody.tree },
+        { id: 'classes', label: '클래스', body: this.leftBody.classes },
+        { id: 'types', label: '타입', body: this.leftBody.types },
+        { id: 'storeys', label: '층', body: this.leftBody.storeys },
+        { id: 'search', label: '검색', body: this.leftBody.search },
+      ],
+      '모델 탐색',
+    );
+    const hideBtn = iconButton('eyeOff', '숨기기', { cls: 'mini', title: '고른 것 숨기기 (H)' });
+    const isoBtn = iconButton('isolate', '격리', { cls: 'mini', title: '고른 것만 보기 (I)' });
+    const allBtn = iconButton('eye', '모두 보이기', { cls: 'mini', title: '숨김·격리 풀기 (Shift+H)' });
+    hideBtn.addEventListener('click', () => this.hideSelected());
+    isoBtn.addEventListener('click', () => this.isolateSelected());
+    allBtn.addEventListener('click', () => this.showAll());
+    this.leftPanel = h('aside', { class: 'panel left', 'aria-label': '모델 탐색' }, h('div', { class: 'panel-acts' }, hideBtn, isoBtn, allBtn), this.leftTabs.el);
+
+    this.rightBody = { props: h('div', { class: 'pane' }), diag: h('div', { class: 'pane' }) };
+    this.rightTabs = tabs(
+      [
+        { id: 'props', label: '속성', body: this.rightBody.props },
+        { id: 'diag', label: '진단', body: this.rightBody.diag },
+      ],
+      '정보',
+    );
+    this.rightPanel = h('aside', { class: 'panel right', 'aria-label': '정보' }, this.rightTabs.el);
+    // 좁은 화면은 패널이 3D 보기를 덮으므로 처음에는 접어 둔다(도구 막대의 패널 단추로 연다)
+    if (typeof matchMedia === 'function' && matchMedia('(max-width: 759px)').matches) {
+      this.leftPanel.hidden = this.rightPanel.hidden = true;
+      setPressed(this.btn.left, false);
+      setPressed(this.btn.right, false);
+    }
+
+    this.viewHost = h('div', { class: 'viewport', tabindex: -1 });
+    this.busyText = h('span', { class: 'busy-text' }, '');
+    this.busyBar = h('progress', { max: 1, value: 0 });
+    const busyCancel = h('button', { type: 'button' }, '취소');
+    busyCancel.addEventListener('click', () => this.cancel());
+    this.busyEl = h('div', { class: 'busy', role: 'status', hidden: true }, h('div', { class: 'busy-card' }, this.busyText, this.busyBar, busyCancel));
+    this.legendSlot = h('div', { class: 'legend-slot' });
+    this.sectionBar = h('div', { class: 'section-bar', hidden: true });
+    const view = h('main', { class: 'view', 'aria-label': '3D 보기' }, this.viewHost, this.sectionBar, this.legendSlot, this.busyEl);
+
+    const cancel = h('button', { type: 'button', class: 'mini', hidden: true }, '취소');
+    cancel.addEventListener('click', () => this.cancel());
+    this.status = {
+      schema: h('span', { class: 'st', translate: 'no' }),
+      unit: h('span', { class: 'st' }),
+      count: h('span', { class: 'st' }),
+      geom: h('span', { class: 'st' }),
+      progress: h('progress', { max: 1, value: 0, hidden: true }),
+      sel: h('span', { class: 'st' }),
+      iso: h('span', { class: 'st iso', hidden: true }),
+      measure: h('span', { class: 'st measure', hidden: true }),
+      dirty: h('span', { class: 'st dirty', hidden: true }, '● 고친 내용 있음'),
+      cancel,
+    };
+    const s = this.status;
+    const statusBar = h('footer', { class: 'status', role: 'status' }, s.schema, s.unit, s.count, s.geom, s.progress, s.cancel, s.sel, s.iso, s.measure, s.dirty);
+    this.workEl = h('div', { class: 'work', hidden: true }, top, h('div', { class: 'main' }, this.leftPanel, view, this.rightPanel), statusBar);
+    this.wireToolbar();
+    this.viewHost.addEventListener('pointerdown', () => (this.touchedView = true));
+  }
+
+  /** 화면을 붙인다(시작 화면부터) */
+  mount(): void {
+    this.root.replaceChildren(this.startEl, this.workEl, this.toasts, this.fileInput);
+    this.root.addEventListener('dragover', (e) => {
+      if (!e.dataTransfer?.types.includes('Files')) return;
+      e.preventDefault();
+      this.root.classList.add('dragging');
+      void loadViewerCore().catch(() => undefined);
+    });
+    this.root.addEventListener('dragleave', (e) => {
+      if (e.target === this.root || !this.root.contains(e.relatedTarget as Node | null)) this.root.classList.remove('dragging');
+    });
+    this.root.addEventListener('drop', (e) => {
+      e.preventDefault();
+      this.root.classList.remove('dragging');
+      const files = [...(e.dataTransfer?.files ?? [])];
+      if (files.length) void this.openFirst(files);
+    });
+    document.addEventListener('keydown', (e) => this.onKey(e));
+    this.root.addEventListener('languagechange', () => this.relabelCube());
+    void this.refreshRecent();
+  }
+
+  /** 지금 상태(자동 확인용 복사본) */
+  snapshot(): AppSnapshot {
+    return {
+      ready: true,
+      busy: this.busy,
+      docName: this.docName,
+      schema: this.index?.schema ?? null,
+      elements: this.tree?.elementCount() ?? 0,
+      products: this.result?.products ?? this.builder?.products.size ?? 0,
+      failed: this.result?.failed ?? this.builder?.failed.length ?? 0,
+      dirty: this.dirty,
+      selected: [...this.selected],
+    };
+  }
+
+  get viewerRef(): Viewer3d | null {
+    return this.viewer;
+  }
+
+  // ───────────────────────── 시작 화면 ─────────────────────────
+
+  private buildStart(): HTMLElement {
+    const openBtn = h('button', { type: 'button', class: 'primary' }, icon('open', 18), h('span', {}, '파일 열기'));
+    openBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.chooseFile();
+    });
+    const sampleBtn = h('button', { type: 'button', class: 'secondary', hidden: !SAMPLE }, icon('sample', 18), h('span', {}, '예제 열기'));
+    sampleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void this.openSample();
+    });
+    const zone = h(
+      'div',
+      { class: 'dropzone' },
+      h('div', { class: 'dz-icon' }, icon('drop', 34)),
+      h('p', { class: 'dz-main fine-only' }, '.ifc·.ifczip 파일을 여기에 끌어다 놓으세요'),
+      h('p', { class: 'dz-sub fine-only' }, '창 어디에 놓아도 열립니다'),
+      h('p', { class: 'dz-main coarse-only' }, '.ifc·.ifczip 파일을 골라 여세요'),
+      h('div', { class: 'dz-actions' }, openBtn, sampleBtn),
+    );
+    zone.addEventListener('click', () => this.chooseFile());
+    const theme = iconButton(this.theme === 'dark' ? 'sun' : 'moon', '테마 바꾸기', { hideLabel: true, title: this.theme === 'dark' ? '밝은 테마' : '어두운 테마' });
+    theme.addEventListener('click', () => this.toggleTheme());
+    this.themeButtons.push(theme);
+    this.buildRecent();
+    return h(
+      'div',
+      { class: 'start-screen' },
+      h('header', { class: 'topbar start-top' }, h('span', { class: 'brand' }, icon('building', 18), h('span', { class: 'brand-name' }, APP_NAME)), h('span', { class: 'grow' }), theme, h('span', { class: 'lang-slot' })),
+      h(
+        'div',
+        { class: 'start' },
+        h(
+          'div',
+          { class: 'start-card' },
+          h('h1', {}, 'IFC 건축 모델을 브라우저에서 열기'),
+          h('p', { class: 'lead' }, '설치 없이 IFC(BIM) 모델을 열어 공간 구조와 속성을 살펴보고, 수량 일람표를 내보내고, 속성을 고쳐 저장하세요.'),
+          zone,
+          this.recentCard,
+          h(
+            'ul',
+            { class: 'facts', role: 'list' },
+            h('li', {}, h('b', {}, '지원 형식'), h('span', {}, 'IFC2X3·IFC4·IFC4X3 (확장자 .ifc, 압축 .ifczip)')),
+            h('li', {}, h('b', {}, '할 수 있는 일'), h('span', {}, '공간 트리·속성·수량 보기, 단면과 측정, 속성별 색칠, 일람표 CSV, 속성 편집과 저장')),
+            h('li', {}, h('span', { class: 'lock' }, icon('lock', 15)), h('b', {}, '파일은 이 브라우저 밖으로 나가지 않습니다.'), h('span', {}, '서버로 올리지 않고 이 컴퓨터에서 읽습니다.')),
+          ),
+          h('p', { class: 'keys fine-only' }, '왼쪽 끌기 돌리기 · 오른쪽 끌기 옮기기 · 휠 확대 · F 전체 보기 · 1~7 표준 뷰'),
+          h('p', { class: 'keys coarse-only' }, '한 손가락 끌기 돌리기 · 두 손가락 옮기기·확대'),
+          h(
+            'p',
+            { class: 'foot' },
+            h('span', {}, 'OpenCAD 오픈소스 프로젝트(MIT)'),
+            ' · ',
+            h('a', { href: TOOLS_URL, target: '_blank', rel: 'noopener noreferrer' }, 'OpenCAD 도구 목록'),
+            ' · ',
+            h('a', { href: REPO_URL, target: '_blank', rel: 'noopener noreferrer' }, 'GitHub'),
+          ),
+          // 시작 화면 광고 자리(opencad-site-kit/ads): 카드 끝. 「수집 안 함」을 고르지 않은 방문자에게 파일을 열기 전까지 보이고, 아니면 숨은 채
+          adSlot(),
+        ),
+      ),
+    );
+  }
+
+  private buildRecent(): void {
+    const clear = h('button', { type: 'button', class: 'mini', title: '최근 문서 목록을 모두 지웁니다(원래 파일은 그대로)' }, '모두 지우기');
+    clear.addEventListener('click', () => void forgetRecent(null).then(() => this.refreshRecent()));
+    this.recentCard.append(
+      h('div', { class: 'recent-head' }, h('h2', { id: 'recent-title' }, '최근 문서'), clear),
+      this.recentList,
+      h('p', { class: 'recent-note' }, '사본은 이 기기의 이 브라우저에만 저장되고, 서버로 보내지 않습니다.'),
+    );
+  }
+
+  private async refreshRecent(): Promise<void> {
+    const list = await listRecent();
+    this.recentList.replaceChildren(...list.map((e) => this.recentRow(e)));
+    this.recentCard.hidden = !list.length;
+  }
+
+  private recentRow(e: RecentEntry): HTMLElement {
+    const open = h('button', { type: 'button', class: 'recent-open' }, data(e.name, 'name'), h('span', { class: 'sub', translate: 'no' }, `${fmtBytes(e.size)} · ${new Date(e.time).toLocaleDateString()}`));
+    open.addEventListener('click', async () => {
+      const blob = await loadRecent(e.id);
+      if (!blob) {
+        this.notify('error', `"${e.name}" 사본을 찾지 못했습니다. 파일을 다시 골라 여세요.`);
+        await forgetRecent(e.id);
+        return void this.refreshRecent();
+      }
+      void this.openFile(blob, e.name, 'local', false);
+    });
+    const del = h('button', { type: 'button', class: 'icon-btn', title: '목록에서 빼기', 'aria-label': '목록에서 빼기' });
+    del.append(icon('close', 14));
+    del.addEventListener('click', () => void forgetRecent(e.id).then(() => this.refreshRecent()));
+    return h('li', { class: 'recent-row' }, open, del);
+  }
+
+  chooseFile(): void {
+    void loadViewerCore().catch(() => undefined);
+    this.client.warm();
+    this.fileInput.click();
+  }
+
+  async openSample(): Promise<boolean> {
+    if (!SAMPLE) return false;
+    return this.openUrl(SAMPLE.url, SAMPLE.name, 'sample');
+  }
+
+  /** 주소의 파일 열기(?open=) */
+  async openUrl(url: string, name?: string, input: InputKind = 'url'): Promise<boolean> {
+    let blob: Blob;
+    const fileName = name ?? (decodeURIComponent(new URL(url, document.baseURI).pathname.split('/').pop() || '') || 'model.ifc');
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(String(res.status));
+      blob = await res.blob();
+    } catch {
+      this.notify('error', '파일을 받지 못했습니다. 주소와 인터넷 연결을 확인해 주세요.');
+      return false;
+    }
+    return this.openFile(blob, fileName, input, false);
+  }
+
+  /** 여러 파일 가운데 첫 IFC를 연다(끌어 놓기·설치 앱·넣은 화면) */
+  async openFirst(files: readonly File[]): Promise<boolean> {
+    const f = files.find((x) => /\.(ifc|ifczip)$/i.test(x.name)) ?? files[0];
+    if (!f) return false;
+    if (files.length > 1) this.notify('info', '파일을 하나씩 엽니다. 첫 파일을 엽니다.');
+    return this.openFile(f, f.name);
+  }
+
+  /** 주소 인자 처리(?open=·?sample) */
+  async launch(search: string): Promise<void> {
+    const q = new URLSearchParams(search);
+    const url = q.get('open');
+    if (url) await this.openUrl(url);
+    else if (q.has('sample')) await this.openSample();
+  }
+
+  // ───────────────────────── 열기 ─────────────────────────
+
+  async openFile(file: Blob, name: string, input: InputKind = 'local', remember = true): Promise<boolean> {
+    const ext = /\.ifczip$/i.test(name) ? 'ifczip' : /\.ifc$/i.test(name) ? 'ifc' : '';
+    if (!ext) {
+      this.notify('error', '.ifc·.ifczip 파일만 열 수 있습니다.');
+      return false;
+    }
+    if (this.dirty && !window.confirm(uiText('저장하지 않은 편집이 있습니다. 버리고 새 파일을 열까요?'))) return false;
+    if (this.client.openReq) this.client.cancel();
+    const attempt = beginOpen(input, ext);
+    this.closeDoc();
+    this.docName = name;
+    this.model++;
+    const model = this.model;
+    this.builder = new SceneBuilder(model);
+    this.showWork();
+    this.docNameEl.textContent = name;
+    document.title = `${name} — ${APP_NAME}`;
+    this.setBusy(true, '파일 읽는 중', 0);
+    if (file.size > LARGE_FILE) this.notify('warn', `큰 파일입니다(${fmtBytes(file.size)}). 브라우저 메모리가 모자라면 열기가 멈출 수 있습니다.`);
+    void this.ensureViewer();
+    let bytes: ArrayBuffer;
+    try {
+      bytes = await readBytes(file);
+    } catch {
+      this.setBusy(false);
+      attempt.error('read_error');
+      this.notify('error', '파일을 읽지 못했습니다.');
+      this.showStart();
+      return false;
+    }
+    if (!bytes.byteLength) {
+      this.setBusy(false);
+      attempt.error('empty');
+      this.notify('error', '빈 파일입니다.');
+      this.showStart();
+      return false;
+    }
+    if (remember)
+      void rememberFile(file, name).then((ok) => {
+        if (ok) void this.refreshRecent();
+      });
+    const { done } = this.client.open(model, name, bytes, { geometry: true }, {
+      onProgress: (stage, f) => model === this.model && this.progress(stage, f),
+      onIndex: (d) => model === this.model && this.onIndex(d),
+      onBatch: (b) => model === this.model && this.onBatch(b),
+    });
+    return this.finishOpen(model, done, attempt);
+  }
+
+  private async finishOpen(model: number, done: Promise<OpenResult>, attempt: OpenAttempt): Promise<boolean> {
+    try {
+      const r = await done;
+      if (model !== this.model) return false;
+      if (!this.index && r.index) this.onIndex(r.index);
+      this.result = r;
+      attempt.success();
+      this.onGeometryDone(r);
+      return true;
+    } catch (e) {
+      if (model !== this.model) return false;
+      this.setBusy(false);
+      if (e instanceof Cancelled) {
+        this.notify('info', '열기를 취소했습니다.');
+        if (!this.index) this.showStart();
+        else this.onGeometryDone({ index: this.index, products: this.builder?.products.size ?? 0, failed: this.builder?.failed.length ?? 0 });
+        return false;
+      }
+      attempt.error(e instanceof ModelError && e.code === 'unsupported' ? 'unsupported' : 'parse_error');
+      this.notify('error', this.openErrorText(e));
+      if (!this.index) this.showStart();
+      return false;
+    }
+  }
+
+  private openErrorText(e: unknown): string {
+    if (e instanceof WorkerUnavailable) return e.message;
+    if (e instanceof ModelError) return `파일을 열지 못했습니다: ${e.message}`;
+    return '파일을 열지 못했습니다. IFC 파일이 맞는지 확인해 주세요.';
+  }
+
+  cancel(): void {
+    if (this.client.openReq) this.client.cancel();
+  }
+
+  private progress(stage: Stage, f: number): void {
+    const text = STAGE_TEXT[stage] ?? '';
+    if (!this.index) this.setBusy(true, text, f);
+    const s = this.status;
+    s.progress.hidden = false;
+    s.progress.value = Math.max(0, Math.min(1, f));
+    s.cancel.hidden = stage === 'save';
+    s.geom.textContent = text;
+  }
+
+  private setBusy(on: boolean, text = '', f = 0): void {
+    this.busy = on;
+    this.busyEl.hidden = !on;
+    if (on) {
+      this.busyText.textContent = text;
+      this.busyBar.value = Math.max(0, Math.min(1, f));
+    }
+  }
+
+  private onIndex(d: ModelIndexData): void {
+    this.index = d;
+    this.tree = new TreeModel(d.tree, d.classes);
+    this.vis = new Visibility(this.tree);
+    this.setBusy(false);
+    const s = this.status;
+    s.schema.textContent = d.schema;
+    s.unit.textContent = `단위 ${unitSymbol(d.lengthUnit.name)}`;
+    s.count.textContent = `요소 ${fmtCount(this.tree.elementCount())}개`;
+    this.renderLeft();
+    this.renderDiagnostics();
+    this.renderProps();
+    this.updateEditButtons();
+    // 형상이 이미 온 것(색인보다 먼저 온 묶음)에도 기본 숨김을 건다
+    this.applyVisibility();
+  }
+
+  private onBatch(b: GeometryBatch): void {
+    const builder = this.builder;
+    if (!builder) return;
+    const fresh = builder.add(b);
+    if (!fresh.length) return;
+    this.queue.push(...fresh);
+    this.scheduleFlush();
+  }
+
+  private onGeometryDone(r: OpenResult): void {
+    this.setBusy(false);
+    this.flush();
+    const s = this.status;
+    s.progress.hidden = true;
+    s.cancel.hidden = true;
+    s.geom.textContent = r.failed ? `형상 ${fmtCount(r.products)}개 · 실패 ${fmtCount(r.failed)}개` : `형상 ${fmtCount(r.products)}개`;
+    this.renderDiagnostics();
+    if (!this.touchedView && this.viewer && this.sceneSet) void this.viewer.fit();
+  }
+
+  /** 문서를 닫고 상태를 비운다(작업 화면은 그대로 — 부르는 쪽이 정한다) */
+  private closeDoc(): void {
+    this.client.close();
+    clearTimeout(this.flushTimer);
+    // 단면·층 평면(평행 투영)·측정·X-ray는 상태를 비우기 전에 끈다(층 평면을 끄는 길이 planned를 본다)
+    this.clearSection();
+    this.setMeasure(false);
+    setPressed(this.btn.xray, false);
+    this.treeView?.dispose();
+    this.search?.dispose();
+    this.treeView = null;
+    this.search = null;
+    this.index = null;
+    this.tree = null;
+    this.vis = new Visibility(null);
+    this.builder = null;
+    this.result = null;
+    this.dirty = false;
+    this.undoLabel = this.redoLabel = undefined;
+    this.saveHandle = undefined;
+    this.selected.clear();
+    this.primary = null;
+    this.storeyOnly = this.planned = null;
+    this.legendSlot.replaceChildren();
+    this.queue = [];
+    this.sceneSet = false;
+    this.shown.clear();
+    this.looks.clear();
+    this.touchedView = false;
+    this.viewer?.clear();
+    for (const el of Object.values(this.leftBody)) el.replaceChildren();
+    for (const el of Object.values(this.rightBody)) el.replaceChildren();
+    for (const k of ['schema', 'unit', 'count', 'geom', 'sel'] as const) this.status[k].textContent = '';
+    this.status.iso.hidden = true;
+    this.status.dirty.hidden = true;
+    this.status.progress.hidden = true;
+    this.status.cancel.hidden = true;
+  }
+
+  /** 문서를 닫고 시작 화면으로 */
+  closeToStart(): void {
+    if (this.dirty && !window.confirm(uiText('저장하지 않은 편집이 있습니다. 버리고 닫을까요?'))) return;
+    this.closeDoc();
+    this.docName = null;
+    document.title = APP_NAME;
+    this.showStart();
+  }
+
+  private showWork(): void {
+    this.startEl.hidden = true;
+    this.workEl.hidden = false;
+  }
+
+  private showStart(): void {
+    this.workEl.hidden = true;
+    this.startEl.hidden = false;
+    void this.refreshRecent();
+  }
+
+  // ───────────────────────── 3D 뷰어 ─────────────────────────
+
+  private ensureViewer(): Promise<Viewer3d | null> {
+    if (this.opts.noViewer) return Promise.resolve(null);
+    if (this.viewer) return Promise.resolve(this.viewer);
+    if (this.viewerStart) return this.viewerStart;
+    const start = (async (): Promise<Viewer3d | null> => {
+      let core: typeof import('./viewerkit');
+      try {
+        core = await loadViewerCore();
+      } catch {
+        this.notify('error', '3D 보기 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 열어 주세요.');
+        return null;
+      }
+      try {
+        const v = new core.Viewer3d(this.viewHost, { theme: this.theme, grid: false, viewCube: true, axes: true });
+        this.viewer = v;
+        this.cubeLabels = core.CUBE_FACES.map((f) => f.label);
+        this.relabelCube();
+        this.wireViewer(v);
+        return v;
+      } catch {
+        this.notify('warn', '3D 보기를 시작하지 못했습니다(WebGL2가 필요합니다). 패널로 모델을 살펴볼 수 있습니다.');
+        return null;
+      }
+    })();
+    this.viewerStart = start;
+    void start.then((v) => {
+      this.viewerStart = null;
+      if (v && this.builder?.meshes.length) {
+        this.queue = [];
+        this.sceneSet = false;
+        this.queue.push(...this.builder.meshes);
+        this.flush();
+      }
+    });
+    return start;
+  }
+
+  private relabelCube(): void {
+    if (!this.cubeLabels) return;
+    void loadViewerCore().then((core) => {
+      core.CUBE_FACES.forEach((f, i) => ((f as { label: string }).label = uiText(this.cubeLabels![i] ?? f.label)));
+    });
+  }
+
+  private wireViewer(v: Viewer3d): void {
+    v.onPick((p: Pick3d | null, e: PickEvent) => this.onPick(p, e));
+    v.onMeasure((m: MeasureResult | null) => this.onMeasure(m));
+    v.onSectionChange((s: SectionState | null) => this.onSection(s));
+    v.onContextLost(() => this.notify('warn', '그래픽 문맥을 잃었습니다. 브라우저가 되찾으면 다시 그립니다.'));
+    v.setMeasureFormat((m) => {
+      const u = this.index?.lengthUnit ?? { name: 'm', toMetre: 1 };
+      return [uiText(`거리 ${fmtLength(m.distance, u)}`), `ΔX ${fmtLength(m.dx, u)}  ΔY ${fmtLength(m.dy, u)}  ΔZ ${fmtLength(m.dz, u)}`];
+    });
+  }
+
+  private scheduleFlush(): void {
+    if (!this.viewer) return;
+    if (!this.sceneSet) return this.flush();
+    if (this.flushTimer !== undefined) return;
+    // 다시 장면을 세우는 값이 커지면 간격도 늘린다(최소 0.4초)
+    const wait = Math.max(400, this.flushCost * 4 - (performance.now() - this.lastFlush));
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = undefined;
+      this.flush();
+    }, wait);
+  }
+
+  /** 모인 그물을 뷰어에 넣는다: 처음은 장면으로, 적게 늘면 setMesh, 많이 늘면 장면을 다시(보기는 그대로) */
+  private flush(): void {
+    clearTimeout(this.flushTimer);
+    this.flushTimer = undefined;
+    const v = this.viewer;
+    const b = this.builder;
+    if (!v || !b || !this.queue.length) return;
+    const t0 = performance.now();
+    const fresh = this.queue.splice(0);
+    const total = b.meshes.length;
+    if (!this.sceneSet) {
+      v.setScene({ name: this.docName ?? '', units: 'm', meshes: [...b.meshes], lines: [] }, { incremental: true });
+      this.sceneSet = true;
+      this.resetApplied();
+    } else if (fresh.length * total < 4_000_000 && fresh.length < 2000) {
+      // setMesh는 장면 그물 목록을 복사하므로 (새 그물 × 전체)가 작을 때만
+      for (const m of fresh) v.setMesh(m);
+    } else {
+      v.setScene({ name: this.docName ?? '', units: 'm', meshes: [...b.meshes], lines: [] }, { keepView: true, incremental: true });
+      this.resetApplied();
+    }
+    this.applyVisibility();
+    this.applyLooks();
+    this.applyHighlight();
+    this.flushCost = performance.now() - t0;
+    this.lastFlush = performance.now();
+  }
+
+  /** 장면을 새로 세운 뒤(뷰어가 숨김·겉모습·강조를 풀었다) 기억한 값을 지운다 */
+  private resetApplied(): void {
+    this.shown.clear();
+    this.looks.clear();
+  }
+
+  /** 보이기 상태를 뷰어에 건다(바뀐 그물만) */
+  private applyVisibility(): void {
+    const v = this.viewer;
+    const b = this.builder;
+    if (!v || !b) return;
+    for (const [id, info] of b.products) {
+      const on = this.vis.visible(id);
+      for (const m of info.meshes) {
+        if ((this.shown.get(m) ?? true) === on) continue;
+        this.shown.set(m, on);
+        v.setItemVisible(m, on);
+      }
+    }
+  }
+
+  /** 겉모습(X-ray·색칠)을 뷰어에 건다(바뀐 그물만) */
+  private applyLooks(): void {
+    const v = this.viewer;
+    const b = this.builder;
+    if (!v || !b) return;
+    this.vis.selected = this.selected;
+    // 남길 것이 없는 X-ray는 뷰어 전체 X-ray 그리기로, 아니면 기본(면 + 모서리)
+    const mode = this.vis.xrayAll ? 'xray' : 'shadedEdges';
+    if (v.getRenderMode() !== mode) v.setRenderMode(mode);
+    const entries: [string, Look | null][] = [];
+    for (const [id, info] of b.products) {
+      const look = this.vis.look(id);
+      const key = look ? JSON.stringify(look) : '';
+      for (const m of info.meshes) {
+        if ((this.looks.get(m) ?? '') === key) continue;
+        if (key) this.looks.set(m, key);
+        else this.looks.delete(m);
+        entries.push([m, look]);
+      }
+    }
+    if (entries.length) v.setItemLooks(entries);
+  }
+
+  private applyHighlight(): void {
+    const v = this.viewer;
+    if (!v) return;
+    const ids = this.meshesFor(this.expandSelection());
+    v.highlight(ids.length ? ids : null);
+  }
+
+  /** 고른 것 + 공간 마디면 그 아래 요소들 */
+  private expandSelection(): ExpressId[] {
+    const t = this.tree;
+    const out: ExpressId[] = [];
+    for (const id of this.selected) {
+      const n = t ? t.nodeOf(id) : -1;
+      if (t && n >= 0 && t.t.flags[n]! & TREE_SPATIAL) out.push(...t.subtreeIds(n));
+      else out.push(id);
+    }
+    return out;
+  }
+
+  private meshesFor(ids: Iterable<ExpressId>): string[] {
+    const b = this.builder;
+    if (!b) return [];
+    const out: string[] = [];
+    for (const id of ids) out.push(...b.meshesOf(id));
+    return out;
+  }
+
+  private onPick(p: Pick3d | null, e: PickEvent): void {
+    if (this.measuring) return;
+    const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+    const hit = p ? parseMeshId(p.id) : null;
+    if (!hit || hit[0] !== this.model) {
+      if (!additive) this.select([], false);
+      return;
+    }
+    this.select([hit[1]], additive);
+    if (e.clicks === 2) this.fitTo([hit[1]]);
+  }
+
+  // ───────────────────────── 고르기 ─────────────────────────
+
+  /** 요소 고르기(additive면 더하거나 빼기) */
+  select(ids: readonly ExpressId[], additive = false): void {
+    if (!additive) this.selected.clear();
+    let last: ExpressId | null = null;
+    for (const id of ids) {
+      // 하나를 더해 고를 때 이미 고른 것이면 뺀다(Ctrl·⌘ 누르기)
+      if (additive && ids.length === 1 && this.selected.has(id)) this.selected.delete(id);
+      else {
+        this.selected.add(id);
+        last = id;
+      }
+    }
+    this.primary = last ?? (this.selected.size ? [...this.selected][this.selected.size - 1]! : null);
+    this.applyHighlight();
+    if (this.vis.xray) this.applyLooks();
+    if (this.treeView && this.tree && this.primary !== null) this.treeView.reveal(this.tree.nodeOf(this.primary));
+    else this.treeView?.redrawAll();
+    this.status.sel.textContent = this.selected.size ? `고른 것 ${fmtCount(this.selected.size)}개` : '';
+    this.renderProps();
+  }
+
+  private fitTo(ids: Iterable<ExpressId>): void {
+    const m = this.meshesFor(ids);
+    if (m.length) void this.viewer?.fitItems(m);
+  }
+
+  private selectedOrWarn(): ExpressId[] | null {
+    if (!this.selected.size) {
+      this.notify('info', '먼저 요소를 골라 주세요.');
+      return null;
+    }
+    return this.expandSelection();
+  }
+
+  hideSelected(): void {
+    const ids = this.selectedOrWarn();
+    if (!ids) return;
+    this.vis.hide(ids);
+    this.select([], false);
+    this.visChanged();
+  }
+
+  isolateSelected(): void {
+    const ids = this.selectedOrWarn();
+    if (!ids) return;
+    this.storeyOnly = null;
+    this.vis.isolate(ids, uiText('고른 것'));
+    this.visChanged();
+  }
+
+  showAll(): void {
+    this.vis.showAll();
+    this.storeyOnly = null;
+    if (this.planned !== null) this.planStorey(null);
+    this.visChanged();
+  }
+
+  private visChanged(): void {
+    this.applyVisibility();
+    this.applyLooks();
+    const iso = this.vis.isolated;
+    this.status.iso.hidden = !iso;
+    if (iso) {
+      const b = h('button', { type: 'button', class: 'mini' }, '모두 보이기');
+      b.addEventListener('click', () => this.showAll());
+      this.status.iso.replaceChildren(h('span', {}, '격리: '), data(this.vis.isolateLabel), ' ', b);
+    }
+    this.treeView?.redrawAll();
+    // 목록 체크·눌림을 새 상태로 — 초점이 든 목록은 다시 그리지 않는다(초점을 잃지 않게. 그 목록은 스스로 맞췄다)
+    const active = document.activeElement;
+    for (const id of ['classes', 'types', 'storeys'] as const) if (!this.leftBody[id].contains(active)) this.renderLeftTab(id);
+  }
+
+  setXray(on = !this.vis.xray): void {
+    this.vis.xray = on;
+    setPressed(this.btn.xray, on);
+    this.applyVisibility();
+    this.applyLooks();
+  }
+
+  // ───────────────────────── 패널 ─────────────────────────
+
+  private renderLeft(): void {
+    const t = this.tree;
+    const d = this.index;
+    if (!t || !d) return;
+    this.treeView?.dispose();
+    this.treeView = new TreeView(t, {
+      select: (n, additive) => this.select([t.t.ids[n]!], additive),
+      fit: (n) => this.fitTo(t.subtreeIds(n)),
+      toggleVisible: (n) => this.toggleNode(n),
+      isVisible: (n) => this.vis.visible(t.t.ids[n]!),
+      isSelected: (id) => this.selected.has(id),
+    });
+    this.leftBody.tree.replaceChildren(this.treeView.el);
+    this.search?.dispose();
+    this.search = new SearchPanel(d, {
+      search: (f: Filter) => this.client.search(f),
+      isolate: (ids, label) => {
+        this.storeyOnly = null;
+        this.vis.isolate(ids, uiText(label));
+        this.visChanged();
+        this.fitTo(ids);
+      },
+      selectIds: (ids) => this.select(Array.from(ids), false),
+      select: (id) => this.select([id], false),
+      tree: () => this.tree,
+    });
+    this.leftBody.search.replaceChildren(this.search.el);
+    for (const id of ['classes', 'types', 'storeys']) this.renderLeftTab(id);
+  }
+
+  private renderLeftTab(id: string): void {
+    const d = this.index;
+    const t = this.tree;
+    if (!d || !t) return;
+    if (id === 'classes')
+      this.leftBody.classes.replaceChildren(
+        classList(d.classes, {
+          classVisible: (cls: TypeCode) => !this.vis.hiddenClasses.has(cls),
+          setClassVisible: (cls, on) => {
+            this.vis.setClassVisible(cls, on);
+            this.visChanged();
+          },
+          selectClass: (cls) => this.select(t.idsOfClass(cls), false),
+        }),
+      );
+    else if (id === 'types')
+      this.leftBody.types.replaceChildren(
+        typeList(d.types, {
+          selectIds: (ids) => this.select(Array.from(ids), false),
+          hideIds: (ids, hide) => {
+            for (let i = 0; i < ids.length; i++) {
+              if (hide) this.vis.hidden.add(ids[i]!);
+              else this.vis.hidden.delete(ids[i]!);
+            }
+            this.visChanged();
+          },
+          idsVisible: (ids) => Array.from(ids).some((x) => !this.vis.hidden.has(x)),
+          className: (cls) => d.classes.find((c) => c.cls === cls)?.name ?? `#${cls}`,
+        }),
+      );
+    else if (id === 'storeys') {
+      const app = this;
+      this.leftBody.storeys.replaceChildren(
+        storeyList(d, {
+          selectStorey: (sid) => this.select([sid], false),
+          onlyStorey: (sid) => this.onlyStorey(sid),
+          planStorey: (sid) => this.planStorey(sid),
+          get storeyOnly() {
+            return app.storeyOnly;
+          },
+          get planned() {
+            return app.planned;
+          },
+        }),
+      );
+    }
+  }
+
+  private toggleNode(n: number): void {
+    const t = this.tree;
+    if (!t) return;
+    const ids = t.subtreeIds(n);
+    const on = !this.vis.visible(t.t.ids[n]!);
+    for (const id of ids) {
+      if (on) this.vis.hidden.delete(id);
+      else this.vis.hidden.add(id);
+    }
+    this.visChanged();
+  }
+
+  onlyStorey(id: ExpressId | null): void {
+    const t = this.tree;
+    if (!t) return;
+    if (id === null && this.planned !== null) return this.planStorey(null);
+    this.storeyOnly = id;
+    if (id === null) {
+      this.vis.showAll();
+    } else {
+      const n = t.nodeOf(id);
+      const s = this.index?.storeys.find((x) => x.id === id);
+      this.vis.isolate(n >= 0 ? t.subtreeIds(n) : [id], s?.name || `#${id}`);
+    }
+    this.visChanged();
+  }
+
+  /** 층 평면 보기: 그 층만 보이고 바닥 + 1.2 m 위를 잘라 위에서 평행 투영으로 본다(null = 끄기) */
+  planStorey(id: ExpressId | null): void {
+    const d = this.index;
+    const t = this.tree;
+    const v = this.viewer;
+    if (!d || !t) return;
+    if (id === null) {
+      this.planned = null;
+      v?.setSections(null);
+      v?.setProjection('perspective');
+      this.vis.showAll();
+      this.storeyOnly = null;
+      this.visChanged();
+      return;
+    }
+    const s = d.storeys.find((x) => x.id === id);
+    if (!s) return;
+    this.planned = id;
+    this.storeyOnly = id;
+    const n = t.nodeOf(id);
+    const ids = n >= 0 ? t.subtreeIds(n) : [id];
+    this.vis.isolate(ids, s.name || `#${id}`);
+    this.visChanged();
+    this.sectionBar.hidden = true;
+    if (v) {
+      const p = planPlane(planCutZ(s, d.shift));
+      v.setSections([{ normal: p.normal, offset: p.offset, id: p.id }]);
+      v.setProjection('orthographic');
+      void v.setView('top').then(() => this.fitTo(ids));
+    }
+  }
+
+  private renderDiagnostics(): void {
+    const d = this.index;
+    if (!d) return;
+    const list: Diagnostic[] = [...d.diagnostics];
+    const b = this.builder;
+    if (b?.failed.length) list.push({ code: 'geometryFailed', level: 'warn', count: b.failed.length });
+    if (b) {
+      const byCode = new Map<string, number>();
+      for (const w of b.warnings) byCode.set(w.code, (byCode.get(w.code) ?? 0) + 1);
+      for (const [code, count] of byCode) list.push({ code: 'geometryWarning', level: 'info', count, detail: code });
+    }
+    this.rightBody.diag.replaceChildren(
+      diagnosticsView(list, {
+        canSelect: (code) => code === 'geometryFailed',
+        selectFor: (code) => {
+          if (code === 'geometryFailed' && this.builder) this.select([...this.builder.failed], false);
+        },
+      }),
+    );
+  }
+
+  private renderProps(): void {
+    const box = this.rightBody.props;
+    const id = this.primary;
+    if (!this.index) return;
+    if (id === null) {
+      box.replaceChildren(h('p', { class: 'empty' }, '3D 보기나 트리에서 요소를 고르면 속성이 보입니다.'));
+      return;
+    }
+    const token = ++this.propsToken;
+    box.replaceChildren(h('p', { class: 'note' }, '속성을 불러오는 중…'));
+    this.client.element(id).then(
+      (info: ElementInfo) => {
+        if (token !== this.propsToken) return;
+        box.replaceChildren(
+          propsView(
+            info,
+            {
+              edit: (cmd) => this.edit(cmd),
+              copy: (text, what) => this.copy(text, what),
+              targets: () => {
+                const own = [...this.selected].filter((x) => !(this.tree && this.tree.flagsOf(x) & TREE_SPATIAL) || x === id);
+                return own.length ? own : [id];
+              },
+            },
+            this.selected.size,
+          ),
+        );
+      },
+      () => {
+        if (token !== this.propsToken) return;
+        box.replaceChildren(h('p', { class: 'empty' }, '속성을 불러오지 못했습니다.'));
+      },
+    );
+  }
+
+  private copy(text: string, what: string): void {
+    const done = (): void => void this.notify('info', `${what}를 복사했습니다.`, undefined, 2500);
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, () => this.notify('error', '클립보드에 복사하지 못했습니다.'));
+    else this.notify('error', '클립보드에 복사하지 못했습니다.');
+  }
+
+  // ───────────────────────── 편집·저장 ─────────────────────────
+
+  async edit(cmd: EditCommand): Promise<void> {
+    try {
+      const s = await this.client.edit(cmd);
+      this.afterChange(s);
+    } catch (e) {
+      this.notify('error', e instanceof ModelError ? `고치지 못했습니다: ${e.message}` : '고치지 못했습니다.');
+      throw e;
+    }
+  }
+
+  async undo(): Promise<void> {
+    if (!this.index || !this.undoLabel) return;
+    try {
+      this.afterChange(await this.client.undo());
+    } catch {
+      this.notify('error', '되돌리지 못했습니다.');
+    }
+  }
+
+  async redo(): Promise<void> {
+    if (!this.index || !this.redoLabel) return;
+    try {
+      this.afterChange(await this.client.redo());
+    } catch {
+      this.notify('error', '다시 하지 못했습니다.');
+    }
+  }
+
+  private afterChange(s: ChangeSummary): void {
+    this.dirty = s.dirty;
+    this.undoLabel = s.undo;
+    this.redoLabel = s.redo;
+    this.updateEditButtons();
+    // 이름이 바뀌었을 수 있다: 바뀐 요소 가운데 트리에 있는 것의 이름을 다시 받는다(많으면 앞 200개)
+    const t = this.tree;
+    if (t) {
+      const ids = s.elements.filter((id) => t.nodeOf(id) >= 0).slice(0, 200);
+      void Promise.all(ids.map((id) => this.client.element(id).then((info) => t.rename(id, info.name), () => undefined))).then(() => this.treeView?.redrawAll());
+    }
+    if (this.primary !== null) this.renderProps();
+  }
+
+  private updateEditButtons(): void {
+    const has = !!this.index;
+    this.btn.undo.disabled = !has || !this.undoLabel;
+    this.btn.redo.disabled = !has || !this.redoLabel;
+    this.btn.undo.title = this.undoLabel ? uiText(`되돌리기: ${this.undoLabel}`) : uiText('되돌리기 (Ctrl+Z)');
+    this.btn.redo.title = this.redoLabel ? uiText(`다시 하기: ${this.redoLabel}`) : uiText('다시 하기 (Ctrl+Shift+Z)');
+    this.status.dirty.hidden = !this.dirty;
+    this.docNameEl.classList.toggle('dirty', this.dirty);
+  }
+
+  async save(): Promise<void> {
+    const name = this.docName;
+    if (!this.index || !name || this.busy) return;
+    const zip = /\.ifczip$/i.test(name);
+    this.status.progress.hidden = false;
+    this.status.geom.textContent = STAGE_TEXT.save;
+    try {
+      const { file, report } = await this.client.save({ zip, touchHeader: this.dirty }, (stage, f) => this.progress(stage, f));
+      const out = await saveBlob(file, name, this.saveHandle, zip);
+      if (out.via === 'cancelled') return;
+      this.saveHandle = out.handle ?? this.saveHandle;
+      this.dirty = false;
+      this.updateEditButtons();
+      saveReportDialog(out.name, report, out);
+    } catch (e) {
+      this.notify('error', e instanceof ModelError ? `저장하지 못했습니다: ${e.message}` : '저장하지 못했습니다.');
+    } finally {
+      this.status.progress.hidden = true;
+      this.status.cancel.hidden = true;
+      if (this.result) this.status.geom.textContent = this.result.failed ? `형상 ${fmtCount(this.result.products)}개 · 실패 ${fmtCount(this.result.failed)}개` : `형상 ${fmtCount(this.result.products)}개`;
+    }
+  }
+
+  // ───────────────────────── 도구 ─────────────────────────
+
+  private wireToolbar(): void {
+    const b = this.btn;
+    b.open.addEventListener('click', () => this.chooseFile());
+    b.fit.addEventListener('click', () => void this.viewer?.fit());
+    b.views.addEventListener('click', () =>
+      openMenu(
+        b.views,
+        VIEWS.map(([name, label, key]) => ({ label, key, run: () => void this.viewer?.setView(name) })),
+        '표준 뷰',
+      ),
+    );
+    b.section.addEventListener('click', () => openMenu(b.section, this.sectionItems(), '단면'));
+    b.measure.addEventListener('click', () => this.setMeasure(!this.measuring));
+    b.xray.addEventListener('click', () => this.setXray());
+    b.color.addEventListener('click', () => this.index && colorByDialog((p) => this.colorBy(p)));
+    b.schedule.addEventListener('click', () => this.openSchedule());
+    b.undo.addEventListener('click', () => void this.undo());
+    b.redo.addEventListener('click', () => void this.redo());
+    b.save.addEventListener('click', () => void this.save());
+    b.left.addEventListener('click', () => this.togglePanel('left'));
+    b.right.addEventListener('click', () => this.togglePanel('right'));
+    b.theme.addEventListener('click', () => this.toggleTheme());
+    b.more.addEventListener('click', () =>
+      openMenu(
+        b.more,
+        [
+          { label: '파일 열기', key: 'Ctrl+O', run: () => this.chooseFile() },
+          { label: '저장', key: 'Ctrl+S', run: () => void this.save(), disabled: !this.index },
+          { label: '화면 그림 저장(PNG)', run: () => void this.saveImage(), disabled: !this.viewer },
+          'sep',
+          { label: '단축키', run: () => this.showKeys() },
+          { label: '문서 닫기', run: () => this.closeToStart() },
+        ],
+        '문서 메뉴',
+      ),
+    );
+  }
+
+  private sectionItems(): (MenuItem | 'sep')[] {
+    const cur = this.viewer?.section;
+    return [
+      { label: '단면 X', checked: cur?.axis === 'x', run: () => this.sectionAxis('x') },
+      { label: '단면 Y', checked: cur?.axis === 'y', run: () => this.sectionAxis('y') },
+      { label: '단면 Z(수평)', checked: cur?.axis === 'z', run: () => this.sectionAxis('z') },
+      { label: '섹션 박스(고른 것 둘레)', run: () => this.sectionBox() },
+      'sep',
+      { label: '단면 끄기', run: () => this.clearSection(), disabled: !cur },
+    ];
+  }
+
+  private sectionAxis(axis: 'x' | 'y' | 'z'): void {
+    const v = this.viewer;
+    if (!v) return;
+    if (this.planned !== null) this.planStorey(null);
+    v.setSectionAxis(axis, 0.5);
+    this.showSectionBar(axis);
+  }
+
+  private showSectionBar(axis: 'x' | 'y' | 'z'): void {
+    const v = this.viewer;
+    if (!v) return;
+    const slider = h('input', { type: 'range', min: 0, max: 1000, value: Math.round((v.section?.t ?? 0.5) * 1000), 'aria-label': '단면 위치' });
+    slider.addEventListener('input', () => v.setSectionPosition(Number(slider.value) / 1000));
+    const flip = h('button', { type: 'button', class: 'mini' }, '방향 뒤집기');
+    flip.addEventListener('click', () => v.setSectionAxis(axis, v.section?.t ?? 0.5, { flip: !v.section?.flip }));
+    const off = h('button', { type: 'button', class: 'mini' }, '단면 끄기');
+    off.addEventListener('click', () => this.clearSection());
+    this.sectionBar.replaceChildren(h('span', { class: 'sb-axis', translate: 'no' }, axis.toUpperCase()), slider, flip, off);
+    this.sectionBar.hidden = false;
+  }
+
+  private onSection(s: SectionState | null): void {
+    if (!s) {
+      this.sectionBar.hidden = true;
+      return;
+    }
+    const slider = this.sectionBar.querySelector('input[type="range"]') as HTMLInputElement | null;
+    if (slider && document.activeElement !== slider) slider.value = String(Math.round(s.t * 1000));
+  }
+
+  /** 섹션 박스: 고른 것(없으면 보이는 것 전체) 둘레 상자 밖을 잘라 낸다 */
+  sectionBox(): void {
+    const v = this.viewer;
+    const b = this.builder;
+    if (!v || !b) return;
+    if (this.planned !== null) this.planStorey(null);
+    const ids = this.selected.size ? this.expandSelection() : [...b.products.keys()].filter((id) => this.vis.visible(id));
+    const box = b.bounds(ids) as Box6 | null;
+    if (!box) return void this.notify('info', '상자를 만들 형상이 없습니다.');
+    v.setSections(boxPlanes(box, boxMargin(box)).map((p) => ({ normal: p.normal, offset: p.offset, id: p.id })));
+    const off = h('button', { type: 'button', class: 'mini' }, '섹션 박스 끄기');
+    off.addEventListener('click', () => this.clearSection());
+    this.sectionBar.replaceChildren(h('span', {}, '섹션 박스'), off);
+    this.sectionBar.hidden = false;
+    this.fitTo(ids);
+  }
+
+  clearSection(): void {
+    this.viewer?.setSections(null);
+    this.sectionBar.hidden = true;
+    if (this.planned !== null) {
+      this.planned = null;
+      this.viewer?.setProjection('perspective');
+    }
+  }
+
+  setMeasure(on: boolean): void {
+    this.measuring = on;
+    setPressed(this.btn.measure, on);
+    const v = this.viewer;
+    if (v) {
+      if (on) v.setMeasureSnap({ midpoints: true, edges: true });
+      v.setMeasureMode(on);
+      if (!on) v.clearMeasure();
+    }
+    this.status.measure.hidden = !on;
+    if (on) this.status.measure.textContent = uiText('두 점을 누르세요');
+  }
+
+  private onMeasure(m: MeasureResult | null): void {
+    if (!this.measuring) return;
+    const u = this.index?.lengthUnit ?? { name: 'm', toMetre: 1 };
+    this.status.measure.hidden = false;
+    this.status.measure.textContent = m ? uiText(`거리 ${fmtLength(m.distance, u)}`) : uiText('두 점을 누르세요');
+  }
+
+  private async colorBy(path: PropPath): Promise<void> {
+    const r = await this.client.colorBy(path);
+    const groups = colorGroups(r);
+    this.vis.setColors(groups);
+    this.applyLooks();
+    this.legendSlot.replaceChildren(
+      legendView(path, groups, {
+        selectIds: (ids) => this.select(Array.from(ids), false),
+        clear: () => this.clearColors(),
+      }),
+    );
+  }
+
+  clearColors(): void {
+    this.vis.clearColors();
+    this.applyLooks();
+    this.legendSlot.replaceChildren();
+  }
+
+  private openSchedule(): void {
+    const d = this.index;
+    if (!d) return;
+    scheduleDialog(
+      {
+        schedule: (spec) => this.client.schedule(spec),
+        save: (blob, name) => void saveBlob(blob, name),
+        docName: () => this.docName ?? 'model',
+        index: () => d,
+      },
+      (tail, ext) => exportName(this.docName ?? 'model', tail, ext),
+    );
+  }
+
+  private async saveImage(): Promise<void> {
+    const v = this.viewer;
+    if (!v) return;
+    try {
+      const blob = await v.toBlob('image/png');
+      await saveBlob(blob, exportName(this.docName ?? 'model', '', 'png'));
+    } catch {
+      this.notify('error', '그림을 저장하지 못했습니다.');
+    }
+  }
+
+  private showKeys(): void {
+    const { dlg, body, foot, close } = dialogFrame('단축키');
+    const rows: [string, string][] = [
+      ['F', '전체 보기'],
+      ['1~7', '표준 뷰'],
+      ['H', '고른 것 숨기기'],
+      ['I', '고른 것만 보기'],
+      ['Shift+H', '모두 보이기'],
+      ['X', 'X-ray'],
+      ['M', '거리 측정'],
+      ['Esc', '측정 끝내기·고르기 풀기'],
+      ['Ctrl+Z', '되돌리기'],
+      ['Ctrl+Shift+Z', '다시 하기'],
+      ['Ctrl+S', '저장'],
+      ['Ctrl+O', '파일 열기'],
+    ];
+    const dl = h('dl', { class: 'keys-list' });
+    for (const [k, v] of rows) dl.append(h('dt', { translate: 'no' }, k), h('dd', {}, v));
+    body.append(dl);
+    const ok = h('button', { type: 'button', class: 'primary' }, '닫기');
+    ok.addEventListener('click', close);
+    foot.append(ok);
+    openDialog(dlg);
+  }
+
+  private togglePanel(side: 'left' | 'right'): void {
+    const p = side === 'left' ? this.leftPanel : this.rightPanel;
+    p.hidden = !p.hidden;
+    setPressed(side === 'left' ? this.btn.left : this.btn.right, !p.hidden);
+  }
+
+  toggleTheme(): void {
+    this.setTheme(this.theme === 'dark' ? 'light' : 'dark');
+  }
+
+  setTheme(t: Theme | null): void {
+    writeStoredTheme(safeLocalStorage(), t);
+    this.theme = resolveTheme(t, systemDark());
+    applyTheme(this.theme);
+    this.viewer?.setTheme(this.theme);
+    for (const b of this.themeButtons) {
+      b.title = this.theme === 'dark' ? '밝은 테마' : '어두운 테마';
+      b.querySelector('svg')?.replaceWith(icon(this.theme === 'dark' ? 'sun' : 'moon'));
+    }
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (this.workEl.hidden || isTextTarget(e.target) || e.defaultPrevented) return;
+    if (document.querySelector('dialog[open]')) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const k = e.key.toLowerCase();
+    if (mod && k === 'z') {
+      e.preventDefault();
+      void (e.shiftKey ? this.redo() : this.undo());
+    } else if (mod && k === 'y') {
+      e.preventDefault();
+      void this.redo();
+    } else if (mod && k === 's') {
+      e.preventDefault();
+      void this.save();
+    } else if (mod && k === 'o') {
+      e.preventDefault();
+      this.chooseFile();
+    } else if (mod || e.altKey) return;
+    else if (k === 'escape') {
+      closeMenu();
+      if (this.measuring) this.setMeasure(false);
+      else if (this.selected.size) this.select([], false);
+    } else if (k === 'f') void this.viewer?.fit();
+    else if (k === 'h' && e.shiftKey) this.showAll();
+    else if (k === 'h') this.hideSelected();
+    else if (k === 'i') this.isolateSelected();
+    else if (k === 'x') this.setXray();
+    else if (k === 'm') this.setMeasure(!this.measuring);
+    else return;
+    e.preventDefault();
+  }
+
+  // ───────────────────────── 알림 ─────────────────────────
+
+  notify(kind: ToastKind, text: string, action?: ToastAction, ms = kind === 'error' ? 12000 : 6000): () => void {
+    return toast(this.toasts, kind, text, { action, ms });
+  }
+
+  /** 번역 사전을 받지 못함(i18n.ts) — 다시 시도 단추와 함께 */
+  loadFailed(e: unknown, retry: () => void): void {
+    console.error(e);
+    this.notify('warn', '고른 언어를 받지 못했습니다.', { label: '다시 시도', run: retry });
+  }
+
+  /** 새 판 알림(서비스 워커) */
+  offerUpdate(apply: () => void): void {
+    this.notify('info', '새 판이 있습니다.', { label: '새로 고침', run: apply }, 30000);
+  }
+}
