@@ -1,0 +1,372 @@
+/**
+ * 형상 계층 안의 삼각형 그물(float64)과 도구: 합치기·변환·뒤집기, 정확한 위치 용접, 꺾임 각 법선, 닫힘 판정,
+ * 2D 고리 삼각화(바깥·구멍 짝짓기).
+ */
+import { isClosedMesh, meshVolume, watertightness } from '../../kernel/analysis';
+import type { M4, V3 } from '../../kernel/math';
+import { triangulateRobust } from '../../kernel/tessellate';
+import { area2, pointInRing, type P2 } from './util';
+
+export class TriMesh {
+  /** 정점 xyz(float64) */
+  p: number[] = [];
+  /** 정점 법선 xyz(길이 1, 모르면 0) */
+  n: number[] = [];
+  i: number[] = [];
+  get vertexCount(): number {
+    return this.p.length / 3;
+  }
+  get triangleCount(): number {
+    return this.i.length / 3;
+  }
+  vertex(x: number, y: number, z: number, nx = 0, ny = 0, nz = 0): number {
+    this.p.push(x, y, z);
+    this.n.push(nx, ny, nz);
+    return this.p.length / 3 - 1;
+  }
+  tri(a: number, b: number, c: number): void {
+    this.i.push(a, b, c);
+  }
+  /** 다른 그물을 덧붙인다(행렬이 있으면 변환해서) */
+  append(m: TriMesh, mat?: M4 | null): void {
+    const base = this.p.length / 3;
+    if (!mat) {
+      for (const v of m.p) this.p.push(v);
+      for (const v of m.n) this.n.push(v);
+      for (const v of m.i) this.i.push(v + base);
+      return;
+    }
+    const t = transformMesh(m, mat);
+    for (const v of t.p) this.p.push(v);
+    for (const v of t.n) this.n.push(v);
+    for (const v of t.i) this.i.push(v + base);
+  }
+}
+
+/** 행렬로 변환한 새 그물. 법선은 역전치로, 거울 변환(행렬식 < 0)이면 감기를 뒤집는다 */
+export function transformMesh(m: TriMesh, mat: M4): TriMesh {
+  const out = new TriMesh();
+  const p = m.p;
+  const P = new Array<number>(p.length);
+  for (let k = 0; k < p.length; k += 3) {
+    const x = p[k]!, y = p[k + 1]!, z = p[k + 2]!;
+    P[k] = mat[0]! * x + mat[4]! * y + mat[8]! * z + mat[12]!;
+    P[k + 1] = mat[1]! * x + mat[5]! * y + mat[9]! * z + mat[13]!;
+    P[k + 2] = mat[2]! * x + mat[6]! * y + mat[10]! * z + mat[14]!;
+  }
+  out.p = P;
+  const nm = normalMatrix(mat);
+  const n = m.n;
+  const N = new Array<number>(n.length);
+  for (let k = 0; k < n.length; k += 3) {
+    const x = n[k]!, y = n[k + 1]!, z = n[k + 2]!;
+    const a = nm[0] * x + nm[3] * y + nm[6] * z;
+    const b = nm[1] * x + nm[4] * y + nm[7] * z;
+    const c = nm[2] * x + nm[5] * y + nm[8] * z;
+    const l = Math.hypot(a, b, c);
+    N[k] = l > 0 ? a / l : 0;
+    N[k + 1] = l > 0 ? b / l : 0;
+    N[k + 2] = l > 0 ? c / l : 0;
+  }
+  out.n = N;
+  if (nm[9] < 0) {
+    const I = m.i.slice();
+    for (let k = 0; k < I.length; k += 3) {
+      const t = I[k + 1]!;
+      I[k + 1] = I[k + 2]!;
+      I[k + 2] = t;
+    }
+    out.i = I;
+  } else out.i = m.i.slice();
+  return out;
+}
+
+/** 3×3 법선 행렬(역전치의 수반 행렬 꼴 — 배율은 정규화로 지운다)과 [9] = 행렬식 */
+function normalMatrix(m: M4): number[] {
+  const a = m[0]!, b = m[1]!, c = m[2]!;
+  const d = m[4]!, e = m[5]!, f = m[6]!;
+  const g = m[8]!, h = m[9]!, i = m[10]!;
+  // 열 우선 3×3 A의 여인수 행렬 = det·A^{-T}
+  const r = [e * i - f * h, f * g - d * i, d * h - e * g, c * h - b * i, a * i - c * g, b * g - a * h, b * f - c * e, c * d - a * f, a * e - b * d];
+  const det = a * (e * i - f * h) - d * (b * i - c * h) + g * (b * f - c * e);
+  // 여인수 행렬의 행 k = 원래 열들의 외적 — 열 우선으로 다시 놓는다
+  const out = [r[0]!, r[1]!, r[2]!, r[3]!, r[4]!, r[5]!, r[6]!, r[7]!, r[8]!, det];
+  if (det < 0) for (let k = 0; k < 9; k++) out[k] = -out[k]!;
+  return out;
+}
+
+export function flipMesh(m: TriMesh): void {
+  for (let k = 0; k < m.i.length; k += 3) {
+    const t = m.i[k + 1]!;
+    m.i[k + 1] = m.i[k + 2]!;
+    m.i[k + 2] = t;
+  }
+  for (let k = 0; k < m.n.length; k++) m.n[k] = -m.n[k]!;
+}
+
+export function signedVolume(m: TriMesh): number {
+  return meshVolume(m.p, m.i);
+}
+
+/** 경계 상자 [lo, hi] */
+export function bounds(p: ArrayLike<number>): [V3, V3] {
+  const lo: V3 = [Infinity, Infinity, Infinity];
+  const hi: V3 = [-Infinity, -Infinity, -Infinity];
+  for (let k = 0; k < p.length; k += 3)
+    for (let a = 0; a < 3; a++) {
+      const v = p[k + a]!;
+      if (v < lo[a]!) lo[a] = v;
+      if (v > hi[a]!) hi[a] = v;
+    }
+  return [lo, hi];
+}
+
+/**
+ * 위치가 비트까지 같은 정점끼리 같은 번호(열린 주소 해시). 형상 함수는 같은 점을 한 번 계산해 다시 쓰므로
+ * 면마다 따로 둔 정점(평면 음영)도 여기서 하나로 모인다.
+ */
+export function weldExact64(p: ArrayLike<number>): { ids: Int32Array; count: number; rep: Int32Array } {
+  const nv = Math.floor(p.length / 3);
+  let cap = 1;
+  while (cap < nv * 2) cap <<= 1;
+  const mask = cap - 1;
+  const table = new Int32Array(cap).fill(-1);
+  const ids = new Int32Array(nv);
+  const rep = new Int32Array(nv);
+  const f = new Float64Array(1);
+  const u = new Uint32Array(f.buffer);
+  const h32 = (v: number) => {
+    f[0] = v === 0 ? 0 : v;
+    return Math.imul(u[0]! ^ Math.imul(u[1]!, 0x9e3779b1), 0x85ebca6b);
+  };
+  let n = 0;
+  for (let k = 0; k < nv; k++) {
+    const x = p[k * 3]!, y = p[k * 3 + 1]!, z = p[k * 3 + 2]!;
+    let h = (h32(x) ^ Math.imul(h32(y), 0x27d4eb2f) ^ Math.imul(h32(z), 0x165667b1)) & mask;
+    for (;;) {
+      const t = table[h]!;
+      if (t < 0) {
+        table[h] = n;
+        rep[n] = k;
+        ids[k] = n++;
+        break;
+      }
+      const j = rep[t]! * 3;
+      if (p[j] === x && p[j + 1] === y && p[j + 2] === z) {
+        ids[k] = t;
+        break;
+      }
+      h = (h + 1) & mask;
+    }
+  }
+  return { ids, count: n, rep: rep.subarray(0, n) };
+}
+
+/** 용접한 정점 배열과 삼각형(넓이 0 — 같은 정점 둘 — 삼각형은 뺀다) */
+export function weldMesh(m: { p: ArrayLike<number>; i: ArrayLike<number> }): { pos: number[]; tris: number[] } {
+  const w = weldExact64(m.p);
+  const pos: number[] = new Array(w.count * 3);
+  for (let k = 0; k < w.count; k++) {
+    const j = w.rep[k]! * 3;
+    pos[k * 3] = m.p[j]!;
+    pos[k * 3 + 1] = m.p[j + 1]!;
+    pos[k * 3 + 2] = m.p[j + 2]!;
+  }
+  const tris: number[] = [];
+  for (let t = 0; t + 2 < m.i.length; t += 3) {
+    const a = w.ids[m.i[t]!]!, b = w.ids[m.i[t + 1]!]!, c = w.ids[m.i[t + 2]!]!;
+    if (a === b || b === c || c === a) continue;
+    tris.push(a, b, c);
+  }
+  return { pos, tris };
+}
+
+/**
+ * 용접된 삼각형 그물에 꺾임 각(기본 35°) 법선을 붙여 TriMesh로. 이웃 면 법선이 꺾임 각 안이면 넓이 가중 평균(매끈한 원기둥 옆면),
+ * 넘으면 정점을 나눠 면 법선(상자 모서리).
+ */
+export function withCreaseNormals(pos: ArrayLike<number>, tris: ArrayLike<number>, creaseDeg = 35): TriMesh {
+  const nt = Math.floor(tris.length / 3);
+  const nv = Math.floor(pos.length / 3);
+  const fn = new Float64Array(nt * 3); // 넓이 가중 면 법선
+  const fu = new Float64Array(nt * 3); // 단위 면 법선
+  for (let t = 0; t < nt; t++) {
+    const a = tris[t * 3]! * 3, b = tris[t * 3 + 1]! * 3, c = tris[t * 3 + 2]! * 3;
+    const ux = pos[b]! - pos[a]!, uy = pos[b + 1]! - pos[a + 1]!, uz = pos[b + 2]! - pos[a + 2]!;
+    const vx = pos[c]! - pos[a]!, vy = pos[c + 1]! - pos[a + 1]!, vz = pos[c + 2]! - pos[a + 2]!;
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    fn[t * 3] = x;
+    fn[t * 3 + 1] = y;
+    fn[t * 3 + 2] = z;
+    const l = Math.hypot(x, y, z);
+    if (l > 0) {
+      fu[t * 3] = x / l;
+      fu[t * 3 + 1] = y / l;
+      fu[t * 3 + 2] = z / l;
+    }
+  }
+  // 정점 → 삼각형 목록(CSR)
+  const cnt = new Int32Array(nv + 1);
+  for (let k = 0; k < nt * 3; k++) cnt[tris[k]! + 1]++;
+  for (let v = 0; v < nv; v++) cnt[v + 1] += cnt[v]!;
+  const fill = cnt.slice(0, nv);
+  const inc = new Int32Array(nt * 3);
+  for (let k = 0; k < nt * 3; k++) inc[fill[tris[k]!]++] = (k / 3) | 0;
+  const cosLim = Math.cos((creaseDeg * Math.PI) / 180);
+  const out = new TriMesh();
+  // (정점, 법선 비트) → 새 정점 번호: 같은 법선을 고른 모퉁이끼리 정점을 함께 쓴다
+  const memo = new Map<string, number>();
+  for (let t = 0; t < nt; t++) {
+    const ux = fu[t * 3]!, uy = fu[t * 3 + 1]!, uz = fu[t * 3 + 2]!;
+    for (let c = 0; c < 3; c++) {
+      const v = tris[t * 3 + c]!;
+      let x = 0, y = 0, z = 0;
+      let mask = '';
+      const s = cnt[v]!, e = cnt[v + 1]!;
+      // 이웃이 많은 정점(원뿔 꼭짓점 등)은 면 법선만 — 꺾임 비교가 제곱으로 늘지 않게
+      if (e - s > 256) {
+        x = ux;
+        y = uy;
+        z = uz;
+        mask = `f${t}`;
+      } else {
+        for (let k = s; k < e; k++) {
+          const f = inc[k]!;
+          if (fu[f * 3]! * ux + fu[f * 3 + 1]! * uy + fu[f * 3 + 2]! * uz >= cosLim) {
+            x += fn[f * 3]!;
+            y += fn[f * 3 + 1]!;
+            z += fn[f * 3 + 2]!;
+            mask += `${f},`;
+          }
+        }
+      }
+      const key = `${v}|${mask}`;
+      let id = memo.get(key);
+      if (id === undefined) {
+        const l = Math.hypot(x, y, z);
+        id = out.vertex(pos[v * 3]!, pos[v * 3 + 1]!, pos[v * 3 + 2]!, l > 0 ? x / l : ux, l > 0 ? y / l : uy, l > 0 ? z / l : uz);
+        memo.set(key, id);
+      }
+      out.i.push(id);
+    }
+  }
+  return out;
+}
+
+/** 위치·삼각형만 있는 그물을 용접하고 꺾임 법선을 붙인다 */
+export function finishMesh(m: { p: ArrayLike<number>; i: ArrayLike<number> }, creaseDeg = 35): TriMesh {
+  const w = weldMesh(m);
+  return withCreaseNormals(w.pos, w.tris, creaseDeg);
+}
+
+/**
+ * 닫힌 입체인지: 먼저 float32 비트 용접(빠름 — kernel isClosedMesh), 아니면 위치 격자 용접(kernel watertightness)으로
+ * 모든 모서리가 반대 방향 두 삼각형으로 짝지어지는지(스스로 맞닿은 모서리 — 들고 남이 같은 것 — 는 받는다)
+ */
+export function isWatertight(p: ArrayLike<number>, i: ArrayLike<number>): boolean {
+  if (i.length < 12) return false;
+  const f = Float32Array.from(p as ArrayLike<number>);
+  if (isClosedMesh(f, i)) return true;
+  const r = watertightness(p, i);
+  return r.triangles > 0 && r.open === 0 && r.bad === r.balanced;
+}
+
+// ── 2D 고리 삼각화 ──
+
+export interface Region {
+  /** 바깥 고리(반시계) */
+  outer: P2[];
+  /** 구멍(시계) */
+  holes: P2[][];
+}
+
+/**
+ * 영역 하나(바깥 + 구멍)를 삼각화: 점 번호(바깥 고리 점, 구멍 점 차례)로 된 반시계 삼각형.
+ * kernel triangulateRobust(earcut을 여러 각도로 시도, 폭 0 다리 풀기)를 쓴다.
+ */
+export function triangulateRegion(r: Region): number[] {
+  const xy: number[] = [];
+  const holes: number[] = [];
+  for (const p of r.outer) xy.push(p[0], p[1]);
+  for (const h of r.holes) {
+    if (h.length < 3) continue;
+    holes.push(xy.length / 2);
+    for (const p of h) xy.push(p[0], p[1]);
+  }
+  const nv = xy.length / 2;
+  if (nv < 3) return [];
+  let t: number[];
+  try {
+    t = triangulateRobust(xy, holes, nv);
+  } catch {
+    t = [];
+  }
+  // 반시계로 맞춘다
+  for (let k = 0; k + 2 < t.length; k += 3) {
+    const a = t[k]!, b = t[k + 1]!, c = t[k + 2]!;
+    const ar = (xy[b * 2]! - xy[a * 2]!) * (xy[c * 2 + 1]! - xy[a * 2 + 1]!) - (xy[c * 2]! - xy[a * 2]!) * (xy[b * 2 + 1]! - xy[a * 2 + 1]!);
+    if (ar < 0) {
+      t[k + 1] = c;
+      t[k + 2] = b;
+    }
+  }
+  return t;
+}
+
+/**
+ * 방향이 섞인 닫힌 고리들을 홀짝 포함 관계로 영역(바깥 반시계 + 구멍 시계)으로 묶는다.
+ * 고리를 넓이 큰 차례로 보며 자기를 품은 고리 수가 짝수면 바깥, 홀수면 가장 안쪽 품은 바깥의 구멍.
+ */
+export function nestRings(rings: P2[][], minArea = 0): Region[] {
+  const rs = rings
+    .filter((r) => r.length >= 3)
+    .map((r) => ({ r, a: area2(r) }))
+    .filter((x) => Math.abs(x.a) > minArea)
+    .sort((x, y) => Math.abs(y.a) - Math.abs(x.a));
+  const regions: Region[] = [];
+  const owner: (Region | null)[] = [];
+  for (let i = 0; i < rs.length; i++) {
+    const { r, a } = rs[i]!;
+    const probe = interiorProbe(r);
+    let d = 0;
+    let parent = -1;
+    for (let j = 0; j < i; j++) {
+      if (pointInRing(probe[0], probe[1], rs[j]!.r)) {
+        d++;
+        if (parent < 0 || Math.abs(rs[j]!.a) < Math.abs(rs[parent]!.a)) parent = j;
+      }
+    }
+    if (d % 2 === 0) {
+      const reg: Region = { outer: a < 0 ? r.slice().reverse() : r, holes: [] };
+      regions.push(reg);
+      owner.push(reg);
+    } else {
+      const host = parent >= 0 ? owner[parent] : null;
+      if (host) host.holes.push(a > 0 ? r.slice().reverse() : r);
+      owner.push(null);
+    }
+  }
+  return regions;
+}
+
+/** 고리 안쪽 점 하나(첫 변 가운데에서 안쪽으로 조금) — 꼭짓점이 다른 고리 위에 놓여도 판정이 흔들리지 않게 */
+function interiorProbe(r: P2[]): P2 {
+  const a = area2(r);
+  const s = Math.sign(a) || 1;
+  let best: P2 = r[0]!;
+  let bestLen = -1;
+  for (let i = 0; i < r.length; i++) {
+    const p = r[i]!;
+    const q = r[(i + 1) % r.length]!;
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (l > bestLen) {
+      bestLen = l;
+      // 반시계 고리의 안쪽 = 진행 방향 왼쪽
+      const nx = (-(q[1] - p[1]) / (l || 1)) * s;
+      const ny = ((q[0] - p[0]) / (l || 1)) * s;
+      const e = Math.min(l * 1e-3, Math.sqrt(Math.abs(a)) * 1e-4) || 1e-9;
+      best = [(p[0] + q[0]) / 2 + nx * e, (p[1] + q[1]) / 2 + ny * e];
+    }
+  }
+  return best;
+}
