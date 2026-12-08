@@ -29,20 +29,21 @@ BCF·여러 모델·IDS·버전 비교·DXF 평면 출력은 2단계로 미룹�
 
 | 모듈 | 폴더 | 담당 | 가져올 수 있는 것 |
 |---|---|---|---|
-| 공용 코드 | `src/kernel/` | 리드 | 없음. STEP 사본이며 덧붙이기만 합니다. `README.md` 참고 |
+| 공용 코드 | `src/kernel/` | 리드(`part21.ts`에 덧붙이는 API는 A) | 없음. STEP 사본이며 덧붙이기만 합니다. `README.md` 참고 |
 | 스키마 | `src/ifc/schema/`, `tools/schema/` | A | contracts |
 | 파싱 | `src/ifc/parse/` | A | kernel, schema, contracts |
 | 모델 | `src/ifc/model/` | B | parse, schema, contracts |
 | 형상 | `src/ifc/geom/` | C | kernel, parse, schema, contracts. viewer3d는 형식만 |
 | 쓰기 | `src/ifc/write/` | E | kernel, parse, schema, model, contracts |
 | 워커 | `src/worker/` | 리드 | `src/ifc/*` 전부 |
-| 화면 | `src/app/`, `index.html`, `site/`, `public/`, `tools/site*` | D | contracts, `worker/protocol` 형식, viewer3d, site-kit. `src/ifc/*`는 값으로 가져오지 않음 |
+| 화면 | `src/app/`, `index.html`, `site/`, `public/`, `tools/site*`, `vite.config.ts` | D | contracts, `worker/protocol` 형식, viewer3d, site-kit. `src/ifc/*`는 값으로 가져오지 않음 |
 
 시험은 같은 구조로 `tests/<모듈>/` 아래에 두고, 각 폴더 주인이 맡습니다.
 
 ## 함께 지킬 규칙
 
-- 자기 폴더 밖의 파일은 고치지 않습니다. `package.json`·`tsconfig.json`·`vite.config.ts`·`src/contracts/`도 마찬가지입니다. 필요한 것이 있으면 보고에 적습니다.
+- 자기 폴더 밖의 파일은 고치지 않습니다. `package.json`·`tsconfig.json`·`src/contracts/`는 리드만 고칩니다. 필요한 것이 있으면 보고에 적습니다.
+- 다른 모듈이 아직 없으면 경계 형식(`src/contracts`)에 맞춘 작은 시험용 대역(가짜 저장소·작은 스키마 표)을 자기 시험 폴더 안에 만들어 씁니다. 통합 때 리드가 실제 구현으로 바꿉니다.
 - 커밋하지 않습니다. 리드가 통합해서 커밋합니다.
 - 낮은 부하를 지킵니다. 시험은 자기 시험 파일만, 아래 꼴로 한 번에 하나씩 돌립니다.
   `nice -n 19 /usr/bin/lockf -k /private/tmp/claude-501/s/267902617853/scratchpad/opencad-node.lock npx vitest run tests/<자기 폴더>`
