@@ -64,7 +64,7 @@ describe('모델 색인', () => {
     expect(childIds(m.tree, 0)[0]).toBe(110);
     expect(m.storeys.map((x) => x.elevation)).toEqual([0, 3]);
     expect(m.types[0]!.name).toBe('Basic Wall 200');
-    expect(m.classes.find((c) => c.name === 'IFCDOOR')!.count).toBe(1);
+    expect(m.classes.find((c) => c.name === 'IfcDoor')!.count).toBe(1);
     expect(m.layers.map((l) => l.name)).toEqual(['A-DOOR', 'A-WALL']);
     expect(m.diagnostics.find((x) => x.code === 'uncontained')!.count).toBe(1);
     // 이전 가능한 값만(구조화 복제)

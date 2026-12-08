@@ -69,7 +69,7 @@ describe('속성별 색칠', () => {
 
   it('클래스·재질·층·타입·숫자 Qto', () => {
     const cls = colorBy(s, { cls: true });
-    expect(cls.groups[0]!.label).toBe('IFCWALL');
+    expect(cls.groups[0]!.label).toBe('IfcWall');
     expect(ids(cls.groups[0]!.ids)).toEqual([300, 301, 302, 350]);
     const mat = colorBy(s, { material: 'name' });
     expect(mat.groups[0]).toEqual({ label: 'Basic Wall 200', ids: Uint32Array.from([300, 301, 302]) });

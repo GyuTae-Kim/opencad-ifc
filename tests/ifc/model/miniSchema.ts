@@ -381,7 +381,9 @@ function build(id: SchemaId, defs: Def[]): SchemaTable {
     return chain.flatMap((t) => own[t]!);
   });
   const abstract = Uint8Array.from(defs.map((d) => (d[3] ? 1 : 0)));
-  return { id, names, parent, abstract, attrs, defined, enums, selects };
+  // 화면용 원래 표기(contracts SchemaTable.display) — 시험 표는 정의에 적은 표기 그대로
+  const display = defs.map((d) => d[0]);
+  return { id, names, display, parent, abstract, attrs, defined, enums, selects };
 }
 
 export function schemaApi(table: SchemaTable): SchemaApi {

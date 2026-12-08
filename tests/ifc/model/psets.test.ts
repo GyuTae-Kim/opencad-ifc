@@ -9,7 +9,7 @@ describe('속성 패널(IFC4)', () => {
     const info = elementInfo(s, 300, undefined, 7);
     expect(info.ref).toEqual({ model: 7, id: 300 });
     expect(info.guid).toBe('0000000000000000000300');
-    expect(info.cls).toBe('IFCWALL');
+    expect(info.cls).toBe('IfcWall');
     expect(info.name).toBe('墙-01');
     const attrs = info.sets[0]!;
     expect(attrs.kind).toBe('attributes');
@@ -28,7 +28,7 @@ describe('속성 패널(IFC4)', () => {
 
   it('타입·담은 공간', () => {
     const info = elementInfo(s, 300);
-    expect(info.type).toEqual({ id: 500, name: 'Basic Wall 200', cls: 'IFCWALLTYPE' });
+    expect(info.type).toEqual({ id: 500, name: 'Basic Wall 200', cls: 'IfcWallType' });
     expect(info.container).toEqual({ id: 130, name: 'Level 1' });
   });
 
@@ -139,7 +139,7 @@ describe('속성 패널(IFC4)', () => {
 
   it('타입 객체를 고르면 HasPropertySets와 타입 재질·분류가 자기 것', () => {
     const info = elementInfo(s, 500);
-    expect(info.cls).toBe('IFCWALLTYPE');
+    expect(info.cls).toBe('IfcWallType');
     expect(info.type).toBeUndefined();
     const p = set(info, 'Pset_WallCommon', 'occurrence')!;
     expect(p.props.map((x) => x.name)).toEqual(['IsExternal', 'FireRating', 'ThermalTransmittance', 'LoadBearing']);
@@ -158,8 +158,8 @@ describe('속성 패널(IFC2X3)', () => {
 
   it('타입 HasPropertySets(Pset·Qto) 물려받기, 같은 이름 Qto는 속성 단위로 합침', () => {
     const info = elementInfo(s, 300);
-    expect(info.cls).toBe('IFCWALLSTANDARDCASE');
-    expect(info.type).toEqual({ id: 500, name: 'Generic 8"', cls: 'IFCWALLTYPE' });
+    expect(info.cls).toBe('IfcWallStandardCase');
+    expect(info.type).toEqual({ id: 500, name: 'Generic 8"', cls: 'IfcWallType' });
     const pset = set(info, 'Pset_WallCommon', 'type')!;
     expect(prop(pset, 'IsExternal')!.value).toEqual({ k: 'bool', v: true });
     expect(prop(pset, 'Reference')!.value).toEqual({ k: 'text', v: 'Generic 8"' });

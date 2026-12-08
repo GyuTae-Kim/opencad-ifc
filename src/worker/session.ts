@@ -1,0 +1,307 @@
+/**
+ * 모델 워커의 본체(Worker 전역 없이 시험할 수 있게 따로 둔다). 화면(src/app/client.ts)이 보내는 ToModel을 받아
+ * 열기 → 색인(ModelIndexData) → 형상 묶음(GeometryBatch) → geometryDone 순서로 답하고, 질의·편집·저장을 처리한다.
+ *
+ * 1차 판은 형상 워커 묶음 없이 이 워커가 형상까지 만든다(화면은 geom.worker.ts가 없으면 그렇게 본다).
+ * 형상은 묶음마다 잠깐씩 쉬어 취소 메시지를 받을 틈을 둔다.
+ */
+import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, ModelId, ProductJob, Query, ToModel } from '../contracts';
+import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
+import { buildModelIndex, colorBy, elementInfo, invalidateModel, schedule, search } from '../ifc/model';
+import { buildProducts, planProductJob, readUnits, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
+import { Writer } from '../ifc/write';
+
+export type Post = (msg: FromModel | FromGeom, transfer?: Transferable[]) => void;
+
+/** 한 번에 만드는 제품 수와 한 묶음의 시간 상한(ms) — 넘으면 보내고 잠깐 쉰다 */
+const BATCH_PRODUCTS = 400;
+const BATCH_MS = 60;
+/** 이보다 먼 모형은 원점을 옮겨 float32 정밀도를 지킨다(m) */
+const SHIFT_LIMIT = 1000;
+
+/** 먼저 보일 클래스(큰 구조재) — 나머지는 뒤에, 공간은 맨 끝에 */
+const FIRST = ['IFCWALL', 'IFCSLAB', 'IFCCOLUMN', 'IFCBEAM', 'IFCROOF', 'IFCFOOTING', 'IFCCURTAINWALL', 'IFCSTAIR', 'IFCRAMP', 'IFCPLATE', 'IFCMEMBER'];
+/** 형상을 따로 만들지 않는 것: 개구부는 숙주에서 빼기만 한다 */
+const SKIP = ['IFCOPENINGELEMENT', 'IFCVOIDINGFEATURE'];
+
+interface Opened {
+  model: ModelId;
+  req: number;
+  store: IfcStore;
+  bytes: Uint8Array;
+  writer: Writer;
+  geom: GeomOptions;
+}
+
+export class ModelSession {
+  private doc: Opened | undefined;
+  private readonly cancelled = new Set<number>();
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(private readonly post: Post) {}
+
+  /** 메시지 하나를 받는다. 취소는 바로, 나머지는 받은 차례대로 처리한다 */
+  receive(msg: ToModel): Promise<void> {
+    if (msg.t === 'cancel') {
+      this.cancelled.add(msg.req);
+      return Promise.resolve();
+    }
+    if (msg.t === 'attachPool') return Promise.resolve(); // 1차 판은 형상 워커 묶음을 쓰지 않는다
+    this.queue = this.queue.then(() => this.handle(msg)).catch(() => undefined);
+    return this.queue;
+  }
+
+  private async handle(msg: Exclude<ToModel, { t: 'cancel' } | { t: 'attachPool' }>): Promise<void> {
+    const req = 'req' in msg ? msg.req : 0;
+    try {
+      switch (msg.t) {
+        case 'open':
+          return await this.open(msg.req, msg.model, msg.name, msg.bytes, msg.opts.geometry);
+        case 'query':
+          return this.post({ t: 'result', req, value: this.query(msg.q) }, transfersOf(this.lastTransfer));
+        case 'edit':
+          return this.edit(req, (w) => w.apply(msg.cmd as EditCommand));
+        case 'undo':
+          return this.edit(req, (w) => w.undo());
+        case 'redo':
+          return this.edit(req, (w) => w.redo());
+        case 'save':
+          return await this.save(req, msg.opts.zip, msg.opts.touchHeader);
+        case 'close':
+          return this.close();
+      }
+    } catch (e) {
+      this.post({ t: 'error', req, code: errorCode(e), message: errorMessage(e) });
+    }
+  }
+
+  private lastTransfer: ArrayBufferView | undefined;
+
+  private async open(req: number, model: ModelId, name: string, input: ArrayBuffer, geometry: boolean): Promise<void> {
+    this.close();
+    const progress = (stage: 'unpack' | 'index' | 'model' | 'geometry', fraction: number) => this.post({ t: 'progress', req, stage, fraction });
+    // 압축을 먼저 풀어 원본 바이트를 쥔다 — 저장(바이트 보존)에 그대로 쓴다
+    const unpacked = await unpackIfc(new Uint8Array(input), (f) => progress('unpack', f));
+    if (this.cancelled.has(req)) return this.finishCancel(req);
+    const opened = await openIfc(unpacked.bytes, { onProgress: (stage, f) => progress(stage, f) });
+    if (this.cancelled.has(req)) return this.finishCancel(req);
+    const store = opened.store;
+    const units = readUnits(store);
+    progress('model', 0);
+    const translation = (id: ExpressId): [number, number, number] | null => {
+      const pl = refOf(store.attr(id, 'ObjectPlacement'));
+      if (!pl) return null;
+      try {
+        const m = worldMatrix(store, pl);
+        return [m[12]! * units.lengthToMetre, m[13]! * units.lengthToMetre, m[14]! * units.lengthToMetre];
+      } catch {
+        return null;
+      }
+    };
+    const index = buildModelIndex(store, { model, name, placement: translation });
+    index.shift = sceneShift(store, translation);
+    for (const w of opened.warnings) index.diagnostics.push({ code: w.code, level: 'warn', detail: w.message });
+    progress('model', 1);
+    this.post({ t: 'index', req, data: index });
+    const writer = new Writer(store, unpacked.bytes, { model, fileName: name });
+    this.doc = { model, req, store, bytes: unpacked.bytes, writer, geom: { ...units, shift: index.shift, model } };
+    if (!geometry) {
+      this.post({ t: 'geometryDone', req, products: 0, failed: 0 });
+      return;
+    }
+    await this.geometry(req);
+  }
+
+  /** 제품 형상을 묶음으로 만들어 보낸다 */
+  private async geometry(req: number): Promise<void> {
+    const doc = this.doc!;
+    const ids = productOrder(doc.store);
+    let products = 0;
+    let failed = 0;
+    let seq = 0;
+    for (let i = 0; i < ids.length; ) {
+      if (this.cancelled.has(req) || this.doc !== doc) return this.finishCancel(req);
+      const start = now();
+      const jobs: ProductJob[] = [];
+      while (i < ids.length && jobs.length < BATCH_PRODUCTS && now() - start < BATCH_MS) {
+        const job = safe(() => planProductJob(doc.store, ids[i]!, doc.geom));
+        i++;
+        if (job) jobs.push(job);
+      }
+      if (jobs.length) {
+        const batch = safe(() => buildProducts(doc.store, jobs, doc.geom));
+        if (batch) {
+          batch.seq = seq++;
+          batch.model = doc.model;
+          products += batch.products.length;
+          for (const p of batch.products) if (p.status === 'failed') failed++;
+          this.post({ t: 'batch', batch }, batchTransfers(batch));
+        } else failed += jobs.length;
+      }
+      this.post({ t: 'progress', req, stage: 'geometry', fraction: ids.length ? i / ids.length : 1 });
+      await pause();
+    }
+    this.post({ t: 'geometryDone', req, products, failed });
+  }
+
+  private query(q: Query): unknown {
+    const doc = this.need();
+    this.lastTransfer = undefined;
+    switch (q.q) {
+      case 'element':
+        return elementInfo(doc.store, q.id, undefined, doc.model);
+      case 'search': {
+        // 저장소 내부 배열을 넘겨 버리지 않게 복사본을 옮긴다
+        const ids = search(doc.store, q.filter).slice();
+        this.lastTransfer = ids;
+        return ids;
+      }
+      case 'colorBy':
+        return colorBy(doc.store, q.path);
+      case 'schedule':
+        return schedule(doc.store, q.spec);
+      case 'guids':
+        return Array.from(q.ids, (id) => doc.store.guid(id) ?? '');
+      case 'byGuid': {
+        const ids = Uint32Array.from(q.guids, (g) => doc.store.byGuid(g));
+        this.lastTransfer = ids;
+        return ids;
+      }
+      case 'raw': {
+        const span = doc.store.rawSpan(q.id);
+        return span ? latin1.decode(doc.bytes.subarray(span[0], span[1])) : '';
+      }
+    }
+  }
+
+  private edit(req: number, run: (w: Writer) => ReturnType<Writer['apply']> | null): void {
+    const doc = this.need();
+    const summary = run(doc.writer);
+    // 편집이 덧층으로 들어갔으니 모델 색인(속성·검색 캐시)을 버린다
+    invalidateModel(doc.store);
+    this.post({
+      t: 'changed',
+      req,
+      summary: summary ?? { model: doc.model, label: '', elements: [], dirty: doc.writer.dirty, undo: undefined, redo: undefined },
+    });
+  }
+
+  private async save(req: number, zip: boolean, touchHeader: boolean): Promise<void> {
+    const doc = this.need();
+    this.post({ t: 'progress', req, stage: 'save', fraction: 0 });
+    const { blob, report } = await doc.writer.save({ zip, touchHeader });
+    this.post({ t: 'progress', req, stage: 'save', fraction: 1 });
+    this.post({ t: 'saved', req, file: blob, report });
+  }
+
+  private close(): void {
+    if (this.doc) resetGeometrySession(this.doc.store);
+    this.doc = undefined;
+  }
+
+  private finishCancel(req: number): void {
+    this.cancelled.delete(req);
+    this.post({ t: 'error', req, code: 'cancelled', message: '취소했습니다.' });
+  }
+
+  private need(): Opened {
+    if (!this.doc) throw Object.assign(new Error('열린 파일이 없습니다.'), { code: 'no-document' });
+    return this.doc;
+  }
+}
+
+const latin1 = new TextDecoder('latin1');
+
+function now(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+function pause(): Promise<void> {
+  return new Promise((r) => setTimeout(r, 0));
+}
+
+function safe<T>(f: () => T): T | null {
+  try {
+    return f();
+  } catch {
+    return null;
+  }
+}
+
+function refOf(v: unknown): number {
+  return v && typeof v === 'object' && 'id' in v && typeof (v as { id: unknown }).id === 'number' ? (v as { id: number }).id : 0;
+}
+
+/** 형상이 있을 제품을 보일 차례로: 큰 구조재 → 나머지 → 공간. 개구부는 뺀다 */
+export function productOrder(store: IfcStore): number[] {
+  const first: number[] = [];
+  const rest: number[] = [];
+  const spaces: number[] = [];
+  const skip = new Set<number>();
+  for (const name of SKIP) for (const id of safe(() => store.idsOf(name, true)) ?? []) skip.add(id);
+  const firstSet = new Set<number>();
+  for (const name of FIRST) for (const id of safe(() => store.idsOf(name, true)) ?? []) firstSet.add(id);
+  const spaceSet = new Set<number>(safe(() => store.idsOf('IFCSPACE', true)) ?? []);
+  for (const id of safe(() => store.idsOf('IFCPRODUCT', true)) ?? []) {
+    if (skip.has(id)) continue;
+    const rep = store.attr(id, 'Representation');
+    if (!rep || refOf(rep) === 0) continue;
+    if (firstSet.has(id)) first.push(id);
+    else if (spaceSet.has(id)) spaces.push(id);
+    else rest.push(id);
+  }
+  return [...first, ...rest, ...spaces];
+}
+
+/** 제품 배치 위치의 가운데가 원점에서 멀면 그만큼 옮긴다(1 m 단위로 반올림) */
+export function sceneShift(store: IfcStore, translation: (id: number) => [number, number, number] | null): [number, number, number] {
+  const lo = [Infinity, Infinity, Infinity];
+  const hi = [-Infinity, -Infinity, -Infinity];
+  let n = 0;
+  for (const id of safe(() => store.idsOf('IFCPRODUCT', true)) ?? []) {
+    const t = translation(id);
+    if (!t || !t.every(Number.isFinite)) continue;
+    for (let k = 0; k < 3; k++) {
+      lo[k] = Math.min(lo[k]!, t[k]!);
+      hi[k] = Math.max(hi[k]!, t[k]!);
+    }
+    if (++n > 5000) break; // 가운데를 잡는 데는 앞의 일부로 충분하다
+  }
+  if (!n) return [0, 0, 0];
+  const c = lo.map((v, k) => (v + hi[k]!) / 2);
+  if (Math.max(...c.map(Math.abs)) < SHIFT_LIMIT) return [0, 0, 0];
+  return [Math.round(c[0]!), Math.round(c[1]!), Math.round(c[2]!)];
+}
+
+/** 묶음의 큰 버퍼들(서로 다른 ArrayBuffer만 한 번씩) */
+export function batchTransfers(batch: GeometryBatch): Transferable[] {
+  const seen = new Set<ArrayBufferLike>();
+  const add = (v: ArrayBufferView | undefined) => {
+    if (v && v.buffer instanceof ArrayBuffer) seen.add(v.buffer);
+  };
+  for (const m of batch.meshes) {
+    add(m.positions);
+    add(m.normals);
+    add(m.indices);
+    add(m.edges);
+  }
+  for (const p of batch.products) {
+    add(p.bbox);
+    for (const piece of p.pieces) add(piece.matrix);
+  }
+  return [...seen] as Transferable[];
+}
+
+function transfersOf(v: ArrayBufferView | undefined): Transferable[] | undefined {
+  return v && v.buffer instanceof ArrayBuffer ? [v.buffer] : undefined;
+}
+
+function errorCode(e: unknown): string {
+  if (e instanceof IfcOpenError) return e.code;
+  if (e && typeof e === 'object' && 'code' in e && typeof (e as { code: unknown }).code === 'string') return (e as { code: string }).code;
+  return 'internal';
+}
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}

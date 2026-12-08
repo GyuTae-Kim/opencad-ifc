@@ -29,10 +29,10 @@ describe('start screen', () => {
     expect(input.accept).toBe('.ifc,.ifczip');
   });
 
-  it('hides the sample button while no sample exists and the recent card while the list is empty', () => {
+  it('shows the sample button (public/samples) and hides the recent card while the list is empty', () => {
     const { root } = mountApp();
     const sample = [...root.querySelectorAll('button')].find((b) => b.textContent === '예제 열기')!;
-    expect(sample.hidden).toBe(true);
+    expect(sample.hidden).toBe(false);
     expect(root.querySelector<HTMLElement>('.recent')!.hidden).toBe(true);
   });
 

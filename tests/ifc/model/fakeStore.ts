@@ -115,6 +115,9 @@ export class FakeStore implements EntityStore {
     }
     return this.guids.get(g) ?? 0;
   }
+  /** 편집 덧층(모델 시험은 쓰지 않음) */
+  setOverlay(): void {}
+
   relationsOf(id: ExpressId, relType?: TypeCode | string): readonly ExpressId[] {
     if (!this.rel) {
       const m = new Map<ExpressId, ExpressId[]>();

@@ -84,10 +84,10 @@ describe('공간 트리(IFC4)', () => {
     expect(types[0]!.name).toBe('Basic Wall 200');
     expect([...types[0]!.instances]).toEqual([300, 301, 302]);
     const classes = classList(s, st.products);
-    const wall = classes.find((c) => c.name === 'IFCWALL')!;
+    const wall = classes.find((c) => c.name === 'IfcWall')!;
     expect(wall.count).toBe(4);
     expect(wall.cls).toBe(s.schema.code('IfcWall'));
-    expect(classes.find((c) => c.name === 'IFCBUILDINGELEMENTPROXY')!.count).toBe(2);
+    expect(classes.find((c) => c.name === 'IfcBuildingElementProxy')!.count).toBe(2);
   });
 
   it('표현 층: 표현·사상 표현·형상 항목에서 제품으로', () => {

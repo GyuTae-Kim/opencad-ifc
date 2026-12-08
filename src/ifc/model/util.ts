@@ -85,12 +85,11 @@ export function nameOf(store: EntityStore, id: ExpressId): string {
   return textAttr(store, id, 'Name') || textAttr(store, id, 'LongName');
 }
 
-/**
- * 클래스 표시 이름. 스키마 표에는 대문자 이름만 있다(contracts SchemaTable.names) —
- * IfcWall 같은 원래 대소문자가 필요하면 스키마 표에 표시 이름을 더해야 한다(리드에게 요청)
- */
+/** 클래스 표시 이름: 스키마의 원래 표기(IfcWall — SchemaTable.display), 없으면 대문자 이름 */
 export function className(store: EntityStore, code: TypeCode): string {
-  return code >= 0 ? (store.schema.table.names[code] ?? '') : '';
+  if (code < 0) return '';
+  const t = store.schema.table;
+  return t.display?.[code] || t.names[code] || '';
 }
 
 export function classOf(store: EntityStore, id: ExpressId): string {
