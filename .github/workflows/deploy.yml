@@ -1,6 +1,6 @@
 name: Deploy to GitHub Pages
 
-# main에 들어오면 시험과 빌드를 거쳐 dist를 gh-pages 브랜치에 올린다(Pages 원천 = gh-pages)
+# main에 들어오면 시험을 거친 뒤 빌드해 dist를 gh-pages 브랜치에 올린다(Pages 원천 = gh-pages)
 on:
   push:
     branches: [main]
@@ -26,9 +26,13 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npx vitest run
 
-  build:
+  # 빌드와 게시를 한 작업에서 — 작업 사이에 dist를 artifact로 넘기지 않는다
+  deploy:
+    needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -36,26 +40,9 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci --no-audit --no-fund
+      # 형 검사 · vite 빌드 · 검색 정보 검사 · 다국어 검사
       - run: npm run build
       - run: npm run test:seo
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dist
-          path: dist
-          include-hidden-files: true
-          retention-days: 1
-
-  deploy:
-    needs: [test, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist
       - name: Publish dist to gh-pages
         uses: peaceiris/actions-gh-pages@v4
         with:
