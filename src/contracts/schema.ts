@@ -5,6 +5,8 @@ export interface SchemaTable {
   id: SchemaId;
   /** TypeCode → 대문자 엔터티 이름 */
   names: readonly string[];
+  /** TypeCode → 화면에 보일 원래 표기(IfcWall). EXPRESS의 대소문자 그대로 */
+  display: readonly string[];
   /** TypeCode → 상위형 TypeCode(-1 = 없음) */
   parent: Int16Array;
   /** TypeCode → 1이면 ABSTRACT */

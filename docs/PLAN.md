@@ -32,7 +32,7 @@ BCF·여러 모델·IDS·버전 비교·DXF 평면 출력은 2단계로 미룹�
 | 공용 코드 | `src/kernel/` | 리드(`part21.ts`에 덧붙이는 API는 A) | 없음. STEP 사본이며 덧붙이기만 합니다. `README.md` 참고 |
 | 스키마 | `src/ifc/schema/`, `tools/schema/` | A | contracts |
 | 파싱 | `src/ifc/parse/` | A | kernel, schema, contracts |
-| 모델 | `src/ifc/model/` | B | parse, schema, contracts |
+| 모델 | `src/ifc/model/` | B | parse, schema, contracts, `kernel/part21`(값 형식) |
 | 형상 | `src/ifc/geom/` | C | kernel, parse, schema, contracts. viewer3d는 형식만 |
 | 쓰기 | `src/ifc/write/` | E | kernel, parse, schema, model, contracts |
 | 워커 | `src/worker/` | 리드 | `src/ifc/*` 전부 |
