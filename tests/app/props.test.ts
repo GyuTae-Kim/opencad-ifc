@@ -24,6 +24,9 @@ describe('property panel', () => {
     const sets = [...el.querySelectorAll<HTMLElement>('details.set:not(.classify-add)')];
     // 기본 속성은 이름이 곧 종류라 꼬리표를 다시 붙이지 않는다
     expect(sets.map((s) => s.querySelector('.kind')?.textContent ?? null)).toEqual([null, '속성 세트', '수량', '재질']);
+    // 기본 속성 제목은 앱 글이라 번역층이 옮긴다(파일 글 칸 translate=no가 아님)
+    expect(sets[0]!.querySelector('.set-name')!.getAttribute('translate')).toBeNull();
+    expect(sets[1]!.querySelector('.set-name')!.getAttribute('translate')).toBe('no');
     const pset = sets[1]!;
     expect(pset.querySelector('.badge.type')!.textContent).toBe('형식에서');
     expect(pset.querySelector('.badge.shared')!.textContent).toBe('3개가 함께 씀');
