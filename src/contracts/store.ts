@@ -1,4 +1,5 @@
 import type { StepEntity, StepHeader, StepValue } from '../kernel/part21';
+import type { RawArg } from './edit';
 import type { AttrIndex, ExpressId, SchemaId, TypeCode } from './ids';
 import type { SchemaApi } from './schema';
 
@@ -25,7 +26,7 @@ export interface EntityStore {
   forEachRef(id: ExpressId, cb: (ref: ExpressId, arg: number) => void): void;
   /** 원본 바이트 범위(편집으로 새로 만든 것은 null) */
   rawSpan(id: ExpressId): readonly [number, number] | null;
-  /** 맨 바깥 인자들의 [시작, 끝] 쌍 */
+  /** 맨 바깥 인자들의 원본 바이트 반열림 구간 [시작, 끝) 쌍(앞뒤 공백 제외). 편집으로 새로 만든 것은 null */
   argSpans(id: ExpressId): Uint32Array | null;
   /** IfcRoot의 GlobalId(0번 인자) */
   guid(id: ExpressId): string | null;
@@ -33,4 +34,11 @@ export interface EntityStore {
   byGuid(g: string): ExpressId;
   /** 관계 역참조: 관계 엔터티의 RelatedObjects/RelatingX에서 대상 → 관계 id */
   relationsOf(id: ExpressId, relType?: TypeCode | string): readonly ExpressId[];
+  /**
+   * 편집 덧층(src/ifc/write가 바뀔 때마다 부른다). patched에 든 엔터티는 원본 대신 그 인자로 읽고(get·attr·type),
+   * created는 새 엔터티(has·idsOf·guid·byGuid에 나타남), deleted는 없는 것으로 본다. relationsOf는 원본 기준이어도 된다
+   */
+  setOverlay(patched: ReadonlyMap<ExpressId, OverlayEntity>, deleted: ReadonlySet<ExpressId>): void;
 }
+/** 편집 덧층의 엔터티 하나. args는 Part 21 인자 원문이며 한 글자가 원본 한 바이트인 바이트 글(Latin-1)이다. 새로 쓰는 글은 ASCII */
+export interface OverlayEntity { type: string; args: readonly RawArg[]; created: boolean }
