@@ -1,0 +1,95 @@
+# OpenCAD IFC 뷰어
+
+> **English:** A free IFC (BIM) program that runs entirely in the browser. Open IFC2X3, IFC4 and IFC4X3 models (`.ifc`, `.ifczip`),
+> browse the spatial tree, properties, quantities and materials, colour by property, export schedules to CSV, and edit names and
+> properties and save a valid IFC again. Files never leave your browser. The parser, geometry and writer are clean-room code written
+> from the public buildingSMART specifications. MIT licence.
+
+건축 BIM 파일(IFC, ISO 16739)을 설치 없이 브라우저에서 열고, 살펴보고, 고쳐 저장하는 프로그램입니다.
+파일은 서버로 보내지 않고 브라우저의 웹 워커에서 처리합니다. 파서·형상·저장기는 다른 IFC 라이브러리를 쓰지 않고
+buildingSMART의 공개 명세만 보고 새로 작성했습니다.
+
+**앱 주소:** https://gyutae-kim.github.io/opencad-ifc/
+
+함께 쓰는 저장소: [opencad-viewer3d](https://github.com/GyuTae-Kim/opencad-viewer3d)(3D 뷰어 코어) ·
+[opencad-site-kit](https://github.com/GyuTae-Kim/opencad-site-kit)(다국어·검색 정보·서비스 워커) ·
+[opencad-step](https://github.com/GyuTae-Kim/opencad-step) · [opencad-skp](https://github.com/GyuTae-Kim/opencad-skp) ·
+[opencad-nc](https://github.com/GyuTae-Kim/opencad-nc) · [opencad-dwgdxf](https://github.com/GyuTae-Kim/opencad-dwgdxf)
+
+## 할 수 있는 것
+
+- **열기**: IFC2X3 TC1, IFC4 ADD2 TC1, IFC4X3 ADD2 스키마의 `.ifc`와 `.ifczip`. 색인을 먼저 보내고 형상은 받는 대로 그립니다.
+  진행률과 취소가 있고, `\X2\…\X0\`·`\X4\` 꼴 중국어·한국어 문자열을 풀어 보여 줍니다. 원점에서 1 km 넘게 떨어진 모형은 화면 좌표를 옮겨 떨리지 않게 그립니다.
+- **형상**: 배치(IfcLocalPlacement), 단면 정의, 돌출·회전·쓸기, 면 B-rep·고급 B-rep, 삼각형·다각형 면 집합, 반복 형상(IfcMappedItem),
+  반공간 자르기, 개구부 뚫기(실패하면 자르지 않은 형상을 그대로 둠), 표면 양식 색
+- **살펴보기**: 공간 트리(대지·건물·층·실·요소), 클래스·타입·층 트리, 숨기기·격리·X-ray, 3D와 트리에서 서로 맞물리는 고르기
+- **속성**: 기본 속성, Pset, Qto(단위 포함), 타입에서 물려받은 속성, 재질과 재질 층, 분류, GUID 복사
+- **검색과 색칠**: 클래스·이름·속성 조건 검색, 속성 값별 색칠과 범례
+- **진단**: 스키마, 작성 프로그램, 단위, 프록시 비율, 층에 들지 않은 요소, 수량(Qto) 누락, 원점 거리
+- **일람표**: 클래스·층별로 묶어 개수와 수량 합계를 내고 CSV로 저장
+- **편집과 저장**: 이름·속성·분류를 고치고 되돌리기·다시 하기. 편집 없이 저장하면 원본과 바이트가 같고, 편집하면 고친 개체만 바뀝니다.
+  새 GUID는 IFC 22자 꼴로 만들고, 저장 전에 결과 파일을 다시 읽어 확인합니다.
+- **화면**: 한국어·영어·일본어·중국어(간체)·독일어, 밝은·어두운 테마, 터치 조작, 홈 화면에 추가하면 인터넷 없이도 열림
+- **예제**: 「예제 열기」나 `?sample`로 2층 집 예제(`public/samples/opencad-sample-house.ifc`, 벽 8·슬래브 3·창 12·문 1·실 2)를 엽니다.
+
+## 아직 안 되는 것
+
+- 면적·각도 측정, 섹션 박스 손잡이
+- BCF 이슈, 여러 모델 겹쳐 보기, IDS 검사, 버전 비교, DXF 평면 출력
+- 형상을 바꾸는 편집(요소 이동·추가·삭제). 지금은 이름·속성·분류만 고칩니다.
+- 아주 큰 모형용 형상 워커 여러 개. 지금은 워커 하나가 색인과 형상을 함께 맡습니다.
+
+납품이나 검토에 쓰는 모델은 원본 BIM 프로그램과 발주처 기준으로 다시 확인하십시오. buildingSMART 공식 제품이 아닌 개인 오픈소스 프로젝트입니다.
+
+## 개발
+
+CI와 같은 Node 22를 씁니다.
+
+```bash
+npm ci
+npm run dev         # http://localhost:4404/
+npm run typecheck
+npm test
+npm run build       # 형 검사, 빌드, 검색 정보와 다국어 검사
+```
+
+### 구조
+
+| 폴더 | 하는 일 |
+|---|---|
+| `src/kernel/` | Part 21 글 읽기 등 공용 코드(opencad-step 사본에 덧붙이기만 함 — `src/kernel/README.md`) |
+| `src/contracts/` | 모듈 사이 경계 형식(스키마 표, 개체 저장소, 모델 색인, 형상 묶음, 편집 명령, 워커 메시지) |
+| `src/ifc/schema/` | EXPRESS에서 만든 스키마 표(`generated/`)와 머리의 FILE_SCHEMA로 스키마 고르기 |
+| `src/ifc/parse/` | `.ifc`·`.ifczip` 열기, 개체 저장소, 역참조, 편집 덧층 |
+| `src/ifc/model/` | 공간 트리·타입·속성·수량·재질·분류·진단·검색·색칠·일람표 |
+| `src/ifc/geom/` | 배치·단면·돌출·회전·쓸기·B-rep·면 집합·사상 항목·불리언·개구부·색 |
+| `src/ifc/write/` | 원본 바이트를 보존하는 저장, 편집 기록, 문자열 부호화, GUID, 결과 확인 |
+| `src/worker/` | 모델 워커(`session.ts`): 열기 → 색인 → 형상 묶음 → 질의·편집·저장 |
+| `src/app/` | 화면(시작 화면, 작업 화면, 트리, 속성, 검색, 색칠, 일람표, 저장) |
+| `site/` | 검색 정보(`metadata.json`), 다국어 사전(`locales/`), 콘텐츠 수정일 |
+| `tools/` | 스키마 표 생성기, 예제 집 생성기, 공유 표지 배치, 사이트 설정 |
+
+### 스키마 표 다시 만들기
+
+buildingSMART가 공개한 EXPRESS 파일 세 개를 `.runtime/schema/`에 받은 뒤(저장소에는 넣지 않음) 실행합니다.
+받을 주소와 확인할 SHA-256은 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다.
+
+```bash
+npm run gen:schema
+```
+
+### 예제 집과 공유 표지
+
+```bash
+node tools/sample/make-sample.mjs       # public/samples/opencad-sample-house.ifc
+node tools/cover/make-cover.mjs <앱 화면 1440×900 PNG>   # .runtime/cover/cover.html → 1200×630 JPEG로 찍어 public/og-opencad-ifc.jpg
+```
+
+### 콘텐츠 수정일
+
+앱 기능이나 화면이 바뀌면 `npm run update:content-dates`로 `site/content-history.json`을 갱신합니다. 빠지면 빌드의 검색 정보 검사가 실패합니다.
+
+## 라이선스
+
+[MIT](LICENSE). 스키마 표의 출처는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있습니다.
+기여 방법은 [CONTRIBUTING.md](CONTRIBUTING.md), 보안 신고는 [SECURITY.md](SECURITY.md), 행동 강령은 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)를 보십시오.
