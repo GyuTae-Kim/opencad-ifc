@@ -1,0 +1,75 @@
+/**
+ * PropPath(속성 경로) 값 꺼내기: 색칠·일람표가 함께 쓴다.
+ * 숫자는 모형 단위로 맞춘 값(norm)을 쓰고, 단위 기호는 모형 단위의 것을 붙인다 — 같은 값이 같은 칸·같은 무리에 모이게.
+ */
+import type { EntityStore, ExpressId, PropPath } from '../../contracts';
+import { materialOf, propEntry } from './psets';
+import { storeyOf } from './spatial';
+import { typeObjectOf } from './types';
+import { modelUnits } from './units';
+import { decodeValue, valueLabel } from './values';
+import { attr, classOf, nameOf, withUnit } from './util';
+
+export interface PathValue {
+  label: string;
+  /** 숫자면 모형 단위 값 */
+  num?: number;
+  /** num의 단위 기호 */
+  unit?: string;
+}
+
+function numeric(store: EntityStore, v: number, unitType: string | undefined): PathValue {
+  const unit = unitType ? modelUnits(store).byType.get(unitType)?.symbol : undefined;
+  const pv: PathValue = { label: withUnit(v, unit), num: v };
+  if (unit) pv.unit = unit;
+  return pv;
+}
+
+/** 요소의 경로 값(없으면 undefined) */
+export function pathValue(store: EntityStore, id: ExpressId, path: PropPath): PathValue | undefined {
+  if ('attr' in path) {
+    const raw = attr(store, id, path.attr);
+    if (raw === undefined || raw === null) return undefined;
+    const t = store.type(id);
+    const def = store.schema.table.attrs[t]?.[store.schema.attrIndex(t, path.attr)];
+    const measure = def && (def.type.k === 'defined' || def.type.k === 'enum') ? def.type.name : undefined;
+    const d = decodeValue(store, raw, modelUnits(store), undefined, measure);
+    if (d.value.k === 'none' || d.value.k === 'ref') return d.value.k === 'ref' ? { label: d.value.label } : undefined;
+    if (d.value.k === 'num' && d.norm !== undefined) return numeric(store, d.norm, d.unitType);
+    const label = valueLabel(d.value);
+    return label ? { label } : undefined;
+  }
+  if ('pset' in path || 'qto' in path) {
+    const e = 'pset' in path ? propEntry(store, id, path.pset, path.prop) : propEntry(store, id, path.qto, path.q);
+    if (!e || e.view.value.k === 'none') return undefined;
+    if (e.norm !== undefined) return numeric(store, e.norm, e.unitType);
+    return e.label ? { label: e.label } : undefined;
+  }
+  if ('material' in path) {
+    const m = materialOf(store, id);
+    if (!m) return undefined;
+    if (path.material === 'name') return m.name ? { label: m.name } : undefined;
+    return m.thickness === undefined ? undefined : numeric(store, m.thickness, 'LENGTHUNIT');
+  }
+  if ('cls' in path) return { label: classOf(store, id) };
+  if ('storey' in path) {
+    const s = storeyOf(store, id);
+    return s ? { label: nameOf(store, s) || `#${s}` } : undefined;
+  }
+  if ('type' in path) {
+    const t = typeObjectOf(store, id);
+    return t ? { label: nameOf(store, t) || `#${t}` } : undefined;
+  }
+  return undefined;
+}
+
+/** 열 머리 글(화면 사전 열쇠가 되는 한국어 낱말 또는 IFC 이름) */
+export function pathHeader(path: PropPath): string {
+  if ('attr' in path) return path.attr;
+  if ('pset' in path) return `${path.pset}.${path.prop}`;
+  if ('qto' in path) return `${path.qto}.${path.q}`;
+  if ('material' in path) return path.material === 'name' ? '재질' : '재질 두께';
+  if ('cls' in path) return '클래스';
+  if ('storey' in path) return '층';
+  return '타입';
+}

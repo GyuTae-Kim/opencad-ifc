@@ -1,0 +1,578 @@
+/**
+ * 속성 패널 자료: 기본 속성(GlobalId·Name·Tag·PredefinedType…), Pset, Qto(단위 포함), 타입에서 물려받은 세트, 재질, 분류.
+ *
+ * - Pset·Qto는 IfcRelDefinesByProperties로 붙는다. 타입 객체의 세트는 IfcTypeObject.HasPropertySets(IFC2X3·IFC4)와
+ *   타입에 직접 건 IfcRelDefinesByProperties 둘 다 본다.
+ * - 같은 이름의 세트가 타입과 요소에 모두 있으면 요소 쪽 속성이 같은 이름의 타입 속성을 덮는다(IFC 규정).
+ *   패널에는 요소 세트를 그대로, 타입 세트는 덮이지 않은 속성만 「type」으로 보인다.
+ * - 재질은 요소에 없을 때 타입 것을 물려받는다. 분류는 둘 다 보인다.
+ */
+import type { ElementInfo, EntityStore, ExpressId, PropValue, PropertySetView, PropertyView } from '../../contracts';
+import { StepRef, type StepValue } from '../../kernel/part21';
+import { cacheOf } from './context';
+import { containerOf } from './spatial';
+import { typeIndex, typeObjectOf } from './types';
+import { modelUnits, QUANTITY_UNIT, readUnit, toModelUnit, type ModelUnits } from './units';
+import { decodeValue, valueLabel } from './values';
+import { attr, attrAny, classOf, idsOf, isA, nameOf, naturalCompare, numOf, ref, refs, str } from './util';
+
+/** 속성 하나와 검색·색칠용으로 미리 풀어 둔 값 */
+export interface PropEntry {
+  view: PropertyView;
+  /** 표시 글(단위 포함) */
+  label: string;
+  /** 숫자면 모형 단위로 맞춘 값 */
+  norm?: number;
+  /** 숫자의 단위 종류(LENGTHUNIT…) */
+  unitType?: string;
+  /** 논리 값이면 그 값 */
+  bool?: boolean | null;
+  /** 열거·목록 값의 낱말들(「=」 비교에 하나라도 맞으면 참) */
+  texts: string[];
+}
+
+export interface ParsedSet {
+  id: ExpressId;
+  name: string;
+  kind: 'pset' | 'qto';
+  entries: PropEntry[];
+  /** 소문자 속성 이름 → 속성 */
+  byName: Map<string, PropEntry>;
+}
+
+export interface PsetIndex {
+  /** 개체(요소·타입) → IfcRelDefinesByProperties로 붙은 세트 */
+  defs: Map<ExpressId, ExpressId[]>;
+  /** 세트 → 관계로 붙은 개체 수 */
+  sharedBy: Map<ExpressId, number>;
+  /** 개체 → IfcRelAssociatesMaterial의 RelatingMaterial */
+  materials: Map<ExpressId, ExpressId[]>;
+  /** 개체 → IfcRelAssociatesClassification의 RelatingClassification */
+  classes: Map<ExpressId, ExpressId[]>;
+  /** 재질·분류 → 관계로 붙은 개체 수 */
+  assocShare: Map<ExpressId, number>;
+  /** 타입 객체 → 세트(HasPropertySets + 관계) */
+  typeSets: Map<ExpressId, ExpressId[]>;
+  parsed: Map<ExpressId, ParsedSet | null>;
+  /** 재질 정의 → 풀어 둔 재질(여러 요소가 같은 층 세트를 쓴다) */
+  materialRead: Map<ExpressId, MaterialRead | null>;
+}
+
+const push = (m: Map<ExpressId, ExpressId[]>, k: ExpressId, v: ExpressId) => {
+  let l = m.get(k);
+  if (!l) m.set(k, (l = []));
+  if (!l.includes(v)) l.push(v);
+};
+
+export function psetIndex(store: EntityStore): PsetIndex {
+  const c = cacheOf(store);
+  return (c.psets ??= buildPsetIndex(store));
+}
+
+function buildPsetIndex(store: EntityStore): PsetIndex {
+  const defs = new Map<ExpressId, ExpressId[]>();
+  const sharedBy = new Map<ExpressId, number>();
+  for (const rel of idsOf(store, 'IfcRelDefinesByProperties')) {
+    const objs = refs(attr(store, rel, 'RelatedObjects'));
+    // IFC4는 RelatingPropertyDefinition이 세트 묶음(IfcPropertySetDefinitionSet)일 수 있다
+    for (const s of refs(attr(store, rel, 'RelatingPropertyDefinition'))) {
+      sharedBy.set(s, (sharedBy.get(s) ?? 0) + objs.length);
+      for (const o of objs) push(defs, o, s);
+    }
+  }
+  const assocShare = new Map<ExpressId, number>();
+  const assoc = (relType: string, relating: string, into: Map<ExpressId, ExpressId[]>) => {
+    for (const rel of idsOf(store, relType)) {
+      const m = ref(attr(store, rel, relating));
+      if (!m) continue;
+      const objs = refs(attr(store, rel, 'RelatedObjects'));
+      assocShare.set(m, (assocShare.get(m) ?? 0) + objs.length);
+      for (const o of objs) push(into, o, m);
+    }
+  };
+  const materials = new Map<ExpressId, ExpressId[]>();
+  assoc('IfcRelAssociatesMaterial', 'RelatingMaterial', materials);
+  const classes = new Map<ExpressId, ExpressId[]>();
+  assoc('IfcRelAssociatesClassification', 'RelatingClassification', classes);
+  return { defs, sharedBy, materials, classes, assocShare, typeSets: new Map(), parsed: new Map(), materialRead: new Map() };
+}
+
+/** 타입 객체의 세트 id들 */
+export function typeSetIds(store: EntityStore, type: ExpressId): ExpressId[] {
+  if (!type) return [];
+  const idx = psetIndex(store);
+  let l = idx.typeSets.get(type);
+  if (!l) {
+    l = refs(attr(store, type, 'HasPropertySets'));
+    for (const s of idx.defs.get(type) ?? []) if (!l.includes(s)) l.push(s);
+    idx.typeSets.set(type, l);
+  }
+  return l;
+}
+
+/** 세트 하나를 풀어 캐시한다(Pset·Qto가 아니면 null) */
+export function parsedSet(store: EntityStore, id: ExpressId): ParsedSet | null {
+  const idx = psetIndex(store);
+  let p = idx.parsed.get(id);
+  if (p === undefined) {
+    p = parseSet(store, id, modelUnits(store));
+    idx.parsed.set(id, p);
+  }
+  return p;
+}
+
+function entry(view: PropertyView, norm?: number, unitType?: string): PropEntry {
+  const v = view.value;
+  const e: PropEntry = { view, label: valueLabel(v), texts: [] };
+  if (norm !== undefined && Number.isFinite(norm)) e.norm = norm;
+  if (unitType) e.unitType = unitType;
+  if (v.k === 'bool') e.bool = v.v;
+  if (v.k === 'enum') e.texts = v.v;
+  else if (v.k === 'list') e.texts = v.v.map(valueLabel);
+  return e;
+}
+
+function parseSet(store: EntityStore, id: ExpressId, units: ModelUnits): ParsedSet | null {
+  if (!store.has(id)) return null;
+  const name = str(attr(store, id, 'Name'));
+  const entries: PropEntry[] = [];
+  let kind: ParsedSet['kind'] = 'pset';
+  if (isA(store, id, 'IfcPropertySet')) {
+    for (const p of refs(attr(store, id, 'HasProperties'))) parseProperty(store, p, units, '', entries, 0);
+  } else if (isA(store, id, 'IfcElementQuantity')) {
+    kind = 'qto';
+    for (const q of refs(attr(store, id, 'Quantities'))) parseQuantity(store, q, units, '', entries, 0);
+  } else if (isA(store, id, 'IfcPropertySetDefinition')) {
+    // 미리 정한 세트(IfcDoorLiningProperties 등): IfcRoot 뒤의 속성을 그대로 보인다
+    const t = store.type(id);
+    const defs = store.schema.table.attrs[t] ?? [];
+    for (let i = 4; i < defs.length; i++) {
+      const v = store.attr(id, i);
+      if (v === null || v === undefined || v instanceof StepRef) continue;
+      const def = defs[i]!;
+      const measure = def.type.k === 'defined' ? def.type.name : undefined;
+      const d = decodeValue(store, v, units, undefined, measure);
+      const view: PropertyView = { id, name: def.name, value: d.value, entity: classOf(store, id), editable: false };
+      if (measure) view.valueType = measure.toUpperCase();
+      entries.push(entry(view, d.norm, d.unitType));
+    }
+  } else return null;
+  const byName = new Map<string, PropEntry>();
+  for (const e of entries) if (!byName.has(e.view.name.toLowerCase())) byName.set(e.view.name.toLowerCase(), e);
+  return { id, name: name || classOf(store, id), kind, entries, byName };
+}
+
+function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, prefix: string, out: PropEntry[], depth: number): void {
+  if (!store.has(id) || depth > 8) return;
+  const own = str(attr(store, id, 'Name'));
+  const name = prefix ? `${prefix}.${own}` : own;
+  const description = str(attr(store, id, 'Description')) || undefined;
+  const entity = classOf(store, id);
+  const unitRef = ref(attr(store, id, 'Unit'));
+  const explicit = unitRef ? readUnit(store, unitRef) : undefined;
+  const make = (value: PropValue, valueType: string | undefined, editable: boolean, norm?: number, unitType?: string) => {
+    const view: PropertyView = { id, name, value, entity, editable };
+    if (description) view.description = description;
+    if (valueType) view.valueType = valueType;
+    out.push(entry(view, norm, unitType));
+  };
+  if (isA(store, id, 'IfcPropertySingleValue')) {
+    const d = decodeValue(store, attr(store, id, 'NominalValue'), units, explicit);
+    make(d.value, d.valueType, true, d.norm, d.unitType);
+  } else if (isA(store, id, 'IfcPropertyEnumeratedValue')) {
+    const vals = attr(store, id, 'EnumerationValues');
+    const ds = (Array.isArray(vals) ? vals : vals === null || vals === undefined ? [] : [vals as StepValue]).map((x) => decodeValue(store, x, units));
+    make({ k: 'enum', v: ds.map((d) => valueLabel(d.value)) }, ds[0]?.valueType, false);
+  } else if (isA(store, id, 'IfcPropertyBoundedValue')) {
+    const up = decodeValue(store, attr(store, id, 'UpperBoundValue'), units, explicit);
+    const lo = decodeValue(store, attr(store, id, 'LowerBoundValue'), units, explicit);
+    const value: PropValue = { k: 'range' };
+    if (lo.value.k === 'num') value.lower = lo.value.v;
+    if (up.value.k === 'num') value.upper = up.value.v;
+    const unit = up.value.k === 'num' ? up.value.unit : lo.value.k === 'num' ? lo.value.unit : undefined;
+    if (unit) value.unit = unit;
+    make(value, up.valueType ?? lo.valueType, false);
+  } else if (isA(store, id, 'IfcPropertyListValue')) {
+    const vals = attr(store, id, 'ListValues');
+    const ds = (Array.isArray(vals) ? vals : []).map((x) => decodeValue(store, x, units, explicit));
+    make({ k: 'list', v: ds.map((d) => d.value) }, ds[0]?.valueType, false);
+  } else if (isA(store, id, 'IfcPropertyTableValue')) {
+    const a = attr(store, id, 'DefiningValues');
+    const b = attr(store, id, 'DefinedValues');
+    const da = (Array.isArray(a) ? a : []).map((x) => decodeValue(store, x, units).value);
+    const db = (Array.isArray(b) ? b : []).map((x) => decodeValue(store, x, units).value);
+    const rows: PropValue[] = da.map((x, i) => ({ k: 'list', v: [x, db[i] ?? { k: 'none' }] }));
+    make({ k: 'list', v: rows }, undefined, false);
+  } else if (isA(store, id, 'IfcPropertyReferenceValue')) {
+    const r = ref(attr(store, id, 'PropertyReference'));
+    make(r ? { k: 'ref', id: r, label: refLabelOf(store, r) } : { k: 'none' }, undefined, false);
+  } else if (isA(store, id, 'IfcComplexProperty')) {
+    for (const p of refs(attr(store, id, 'HasProperties'))) parseProperty(store, p, units, name, out, depth + 1);
+  } else {
+    make({ k: 'none' }, undefined, false);
+  }
+}
+
+/** 참조 속성이 가리키는 것의 이름(재질·사람·표 등 Name이 없는 것도 있다) */
+function refLabelOf(store: EntityStore, id: ExpressId): string {
+  return nameOf(store, id) || str(attrAny(store, id, ['Identification', 'ItemReference', 'Location'])) || `${classOf(store, id)} #${id}`;
+}
+
+const QUANTITY_VALUE = ['LengthValue', 'AreaValue', 'VolumeValue', 'CountValue', 'WeightValue', 'TimeValue', 'NumberValue'];
+const QUANTITY_MEASURE: Record<string, string> = {
+  IFCQUANTITYLENGTH: 'IFCLENGTHMEASURE', IFCQUANTITYAREA: 'IFCAREAMEASURE', IFCQUANTITYVOLUME: 'IFCVOLUMEMEASURE',
+  IFCQUANTITYCOUNT: 'IFCCOUNTMEASURE', IFCQUANTITYWEIGHT: 'IFCMASSMEASURE', IFCQUANTITYTIME: 'IFCTIMEMEASURE',
+  IFCQUANTITYNUMBER: 'IFCNUMERICMEASURE',
+};
+
+function parseQuantity(store: EntityStore, id: ExpressId, units: ModelUnits, prefix: string, out: PropEntry[], depth: number): void {
+  if (!store.has(id) || depth > 8) return;
+  const own = str(attr(store, id, 'Name'));
+  const name = prefix ? `${prefix}.${own}` : own;
+  if (isA(store, id, 'IfcPhysicalComplexQuantity')) {
+    for (const q of refs(attr(store, id, 'HasQuantities'))) parseQuantity(store, q, units, name, out, depth + 1);
+    return;
+  }
+  const cls = classOf(store, id).toUpperCase();
+  const raw = numOf(attrAny(store, id, QUANTITY_VALUE));
+  const unitRef = ref(attr(store, id, 'Unit'));
+  const explicit = unitRef ? readUnit(store, unitRef) : undefined;
+  const unitType = explicit?.type || QUANTITY_UNIT[cls];
+  const unit = explicit ?? (unitType ? units.byType.get(unitType) : undefined);
+  const value: PropValue = Number.isFinite(raw) ? (unit?.symbol ? { k: 'num', v: raw, unit: unit.symbol } : { k: 'num', v: raw }) : { k: 'none' };
+  const view: PropertyView = { id, name, value, entity: cls, editable: false };
+  const description = str(attr(store, id, 'Description'));
+  if (description) view.description = description;
+  if (QUANTITY_MEASURE[cls]) view.valueType = QUANTITY_MEASURE[cls];
+  out.push(entry(view, Number.isFinite(raw) ? toModelUnit(units, raw, explicit) : undefined, unitType));
+}
+
+// ── 실효 속성(요소 → 타입 순서) ──
+
+function setNameMatches(want: string, name: string): boolean {
+  return want === '' || want === '*' || want.toLowerCase() === name.toLowerCase();
+}
+
+/**
+ * 요소의 실효 속성 값: 요소 세트에서 먼저 찾고 없으면 타입 세트에서.
+ * pset이 '' 또는 '*'이면 아무 세트나. 세트·속성 이름은 대소문자를 가리지 않는다. Qto도 같은 길로 찾는다
+ */
+export function propEntry(store: EntityStore, id: ExpressId, pset: string, prop: string): PropEntry | undefined {
+  const idx = psetIndex(store);
+  const key = prop.toLowerCase();
+  for (const sid of idx.defs.get(id) ?? []) {
+    const s = parsedSet(store, sid);
+    if (s && setNameMatches(pset, s.name)) {
+      const e = s.byName.get(key);
+      if (e) return e;
+    }
+  }
+  for (const sid of typeSetIds(store, typeObjectOf(store, id))) {
+    const s = parsedSet(store, sid);
+    if (s && setNameMatches(pset, s.name)) {
+      const e = s.byName.get(key);
+      if (e) return e;
+    }
+  }
+  return undefined;
+}
+
+/** Pset이나 Qto가 붙은 개체(요소 + 세트가 있는 타입의 인스턴스) — 속성 검색의 후보 */
+export function objectsWithSets(store: EntityStore): Set<ExpressId> {
+  const idx = psetIndex(store);
+  const out = new Set<ExpressId>(idx.defs.keys());
+  for (const [type, inst] of typeIndex(store).instances) if (typeSetIds(store, type).length) for (const i of inst) out.add(i);
+  return out;
+}
+
+/** 요소(또는 그 타입)에 IfcElementQuantity가 하나라도 있는지 */
+export function hasQuantities(store: EntityStore, id: ExpressId): boolean {
+  const idx = psetIndex(store);
+  const ids = (idx.defs.get(id) ?? []).concat(typeSetIds(store, typeObjectOf(store, id)));
+  return ids.some((s) => isA(store, s, 'IfcElementQuantity'));
+}
+
+// ── 재질 ──
+
+export interface MaterialInfo {
+  views: PropertySetView[];
+  /** 색칠·일람표용 이름(층 세트 이름 → 재질 이름들) */
+  name: string;
+  /** 층 세트의 두께 합(모형 길이 단위). 층 세트가 아니면 undefined */
+  thickness?: number;
+  source: 'occurrence' | 'type';
+}
+
+/** 요소의 재질(요소에 없으면 타입 것). 없으면 undefined */
+export function materialOf(store: EntityStore, id: ExpressId): MaterialInfo | undefined {
+  const idx = psetIndex(store);
+  let source: MaterialInfo['source'] = 'occurrence';
+  let mats = idx.materials.get(id);
+  if (!mats?.length) {
+    const t = typeObjectOf(store, id);
+    mats = t ? idx.materials.get(t) : undefined;
+    source = 'type';
+  }
+  if (!mats?.length) return undefined;
+  const units = modelUnits(store);
+  const views: PropertySetView[] = [];
+  const names: string[] = [];
+  let thickness: number | undefined;
+  for (const m of mats) {
+    let r = idx.materialRead.get(m);
+    if (r === undefined) idx.materialRead.set(m, (r = readMaterial(store, m, units) ?? null));
+    if (!r) continue;
+    views.push({ id: r.id, name: r.name, kind: 'material', source, sharedBy: idx.assocShare.get(m) ?? 1, props: r.props });
+    names.push(r.label);
+    if (r.thickness !== undefined) thickness = (thickness ?? 0) + r.thickness;
+  }
+  if (!views.length) return undefined;
+  const info: MaterialInfo = { views, name: names.join(', '), source };
+  if (thickness !== undefined) info.thickness = thickness;
+  return info;
+}
+
+export interface MaterialRead {
+  id: ExpressId;
+  name: string;
+  label: string;
+  props: PropertyView[];
+  thickness?: number;
+}
+
+function readMaterial(store: EntityStore, id: ExpressId, units: ModelUnits): MaterialRead | undefined {
+  if (!store.has(id)) return undefined;
+  const cls = classOf(store, id);
+  const text = (v: string): PropValue => ({ k: 'text', v });
+  const matName = (m: ExpressId) => str(attr(store, m, 'Name')) || (m ? `${classOf(store, m)} #${m}` : '');
+  if (isA(store, id, 'IfcMaterial')) {
+    const name = matName(id);
+    const props: PropertyView[] = [{ id, name: 'Name', value: text(name), entity: cls, editable: false }];
+    for (const a of ['Category', 'Description']) {
+      const v = str(attr(store, id, a));
+      if (v) props.push({ id, name: a, value: text(v), entity: cls, editable: false });
+    }
+    return { id, name, label: name, props };
+  }
+  // 층 세트 사용(IfcMaterialLayerSetUsage) → 층 세트
+  if (isA(store, id, 'IfcMaterialLayerSetUsage')) {
+    const r = readMaterial(store, ref(attr(store, id, 'ForLayerSet')), units);
+    return r ? { ...r } : undefined;
+  }
+  if (isA(store, id, 'IfcMaterialProfileSetUsage')) {
+    const r = readMaterial(store, ref(attr(store, id, 'ForProfileSet')), units);
+    return r ? { ...r } : undefined;
+  }
+  const layerRow = (layer: ExpressId): [PropertyView, number] => {
+    const m = ref(attr(store, layer, 'Material'));
+    const t = numOf(attr(store, layer, 'LayerThickness'));
+    const own = str(attr(store, layer, 'Name'));
+    const view: PropertyView = {
+      id: layer,
+      name: m ? matName(m) : own || `#${layer}`,
+      value: Number.isFinite(t) ? { k: 'num', v: t, unit: units.length.symbol } : { k: 'none' },
+      entity: classOf(store, layer),
+      valueType: 'IFCLENGTHMEASURE',
+      editable: false,
+    };
+    if (own && m) view.description = own;
+    return [view, Number.isFinite(t) ? t : 0];
+  };
+  if (isA(store, id, 'IfcMaterialLayerSet')) {
+    const props: PropertyView[] = [];
+    let total = 0;
+    const mats: string[] = [];
+    for (const l of refs(attr(store, id, 'MaterialLayers'))) {
+      const [v, t] = layerRow(l);
+      props.push(v);
+      mats.push(v.name);
+      total += t;
+    }
+    const setName = str(attr(store, id, 'LayerSetName'));
+    return { id, name: setName || cls, label: setName || mats.join(', '), props, thickness: total };
+  }
+  if (isA(store, id, 'IfcMaterialLayer')) {
+    const [v, t] = layerRow(id);
+    return { id, name: v.name, label: v.name, props: [v], thickness: t };
+  }
+  if (isA(store, id, 'IfcMaterialProfileSet')) {
+    const props: PropertyView[] = [];
+    const mats: string[] = [];
+    for (const p of refs(attr(store, id, 'MaterialProfiles'))) {
+      const m = ref(attr(store, p, 'Material'));
+      const prof = ref(attr(store, p, 'Profile'));
+      const profName = prof ? str(attr(store, prof, 'ProfileName')) : '';
+      const name = m ? matName(m) : str(attr(store, p, 'Name')) || `#${p}`;
+      const view: PropertyView = { id: p, name, value: profName ? text(profName) : { k: 'none' }, entity: classOf(store, p), editable: false };
+      const own = str(attr(store, p, 'Name'));
+      if (own && m) view.description = own;
+      props.push(view);
+      mats.push(name);
+    }
+    const setName = str(attr(store, id, 'Name'));
+    return { id, name: setName || cls, label: setName || mats.join(', '), props };
+  }
+  if (isA(store, id, 'IfcMaterialConstituentSet')) {
+    const props: PropertyView[] = [];
+    const mats: string[] = [];
+    for (const c of refs(attr(store, id, 'MaterialConstituents'))) {
+      const m = ref(attr(store, c, 'Material'));
+      const own = str(attr(store, c, 'Name'));
+      const mn = m ? matName(m) : '';
+      const fraction = numOf(attr(store, c, 'Fraction'));
+      const value: PropValue = Number.isFinite(fraction) ? { k: 'num', v: fraction } : mn && own ? text(mn) : { k: 'none' };
+      const view: PropertyView = { id: c, name: own || mn || `#${c}`, value, entity: classOf(store, c), editable: false };
+      if (own && mn) view.description = mn;
+      props.push(view);
+      mats.push(mn || own);
+    }
+    const setName = str(attr(store, id, 'Name'));
+    return { id, name: setName || cls, label: setName || mats.join(', '), props };
+  }
+  if (isA(store, id, 'IfcMaterialList')) {
+    const props: PropertyView[] = [];
+    const mats: string[] = [];
+    for (const m of refs(attr(store, id, 'Materials'))) {
+      const n = matName(m);
+      props.push({ id: m, name: 'Material', value: text(n), entity: classOf(store, m), editable: false });
+      mats.push(n);
+    }
+    return { id, name: cls, label: mats.join(', '), props };
+  }
+  return undefined;
+}
+
+// ── 분류 ──
+
+/** 분류 체계 이름: ReferencedSource를 거슬러 IfcClassification.Name까지(IFC4는 참조가 층층이 걸릴 수 있다) */
+function classificationSystem(store: EntityStore, id: ExpressId): string {
+  let cur = id;
+  for (let guard = 0; guard < 16 && cur; guard++) {
+    if (isA(store, cur, 'IfcClassification')) return str(attr(store, cur, 'Name'));
+    cur = ref(attr(store, cur, 'ReferencedSource'));
+  }
+  return '';
+}
+
+function classificationViews(store: EntityStore, ids: readonly ExpressId[], source: 'occurrence' | 'type'): PropertySetView[] {
+  const idx = psetIndex(store);
+  const out: PropertySetView[] = [];
+  const text = (v: string): PropValue => ({ k: 'text', v });
+  for (const c of ids) {
+    if (!store.has(c)) continue;
+    const cls = classOf(store, c);
+    const props: PropertyView[] = [];
+    const add = (name: string, v: string) => {
+      if (v) props.push({ id: c, name, value: text(v), entity: cls, editable: false });
+    };
+    let system = '';
+    if (isA(store, c, 'IfcClassificationReference')) {
+      // IFC2X3 ItemReference, IFC4 Identification
+      const idAttr = store.schema.attrIndex(store.type(c), 'Identification') >= 0 ? 'Identification' : 'ItemReference';
+      add(idAttr, str(attr(store, c, idAttr)));
+      add('Name', str(attr(store, c, 'Name')));
+      add('Location', str(attr(store, c, 'Location')));
+      add('Description', str(attr(store, c, 'Description')));
+      system = classificationSystem(store, c);
+    } else if (isA(store, c, 'IfcClassification')) {
+      system = str(attr(store, c, 'Name'));
+      add('Name', system);
+      add('Edition', str(attr(store, c, 'Edition')));
+      add('Source', str(attr(store, c, 'Source')));
+    } else continue;
+    out.push({ id: c, name: system || cls, kind: 'classification', source, sharedBy: idx.assocShare.get(c) ?? 1, props });
+  }
+  return out;
+}
+
+/** 요소의 분류(요소 + 타입). 색칠·일람표용 「체계: 번호」 글도 함께 */
+export function classificationsOf(store: EntityStore, id: ExpressId): PropertySetView[] {
+  const idx = psetIndex(store);
+  const own = idx.classes.get(id) ?? [];
+  const t = typeObjectOf(store, id);
+  const inherited = (t ? (idx.classes.get(t) ?? []) : []).filter((c) => !own.includes(c));
+  return classificationViews(store, own, 'occurrence').concat(classificationViews(store, inherited, 'type'));
+}
+
+// ── 기본 속성 ──
+
+/** 패널에 보이지 않는 연결 속성(형상·배치·이력은 다른 화면이 다룬다) */
+const HIDDEN_ATTRS = new Set(['OwnerHistory', 'ObjectPlacement', 'Representation', 'HasPropertySets', 'RepresentationMaps']);
+/** 편집 명령(setAttr)이 고칠 수 있는 속성 */
+export const EDITABLE_ATTRS = new Set(['Name', 'Description', 'ObjectType', 'Tag', 'LongName']);
+/** 이 세트의 이름(화면 사전 열쇠) */
+export const ATTRIBUTES_SET_NAME = '기본 속성';
+
+export function attributeSet(store: EntityStore, id: ExpressId, units: ModelUnits = modelUnits(store)): PropertySetView {
+  const t = store.type(id);
+  const defs = t >= 0 ? (store.schema.table.attrs[t] ?? []) : [];
+  const entity = classOf(store, id);
+  const props: PropertyView[] = [];
+  for (let i = 0; i < defs.length; i++) {
+    const def = defs[i]!;
+    if (HIDDEN_ATTRS.has(def.name)) continue;
+    const v = store.attr(id, i);
+    const editable = EDITABLE_ATTRS.has(def.name);
+    if (v instanceof StepRef || (Array.isArray(v) && v.some((x) => x instanceof StepRef))) continue;
+    if ((v === null || v === undefined) && !editable) continue;
+    const typeName = def.type.k === 'defined' || def.type.k === 'enum' || def.type.k === 'select' ? def.type.name : undefined;
+    const d = decodeValue(store, v, units, undefined, def.type.k === 'base' ? def.type.base : typeName);
+    const view: PropertyView = { id, name: def.name, value: d.value, entity, editable };
+    const vt = d.valueType ?? typeName?.toUpperCase() ?? (def.type.k === 'base' ? def.type.base : undefined);
+    if (vt) view.valueType = vt;
+    props.push(view);
+  }
+  return { id, name: ATTRIBUTES_SET_NAME, kind: 'attributes', source: 'occurrence', sharedBy: 1, props };
+}
+
+// ── 속성 패널 전체 ──
+
+function setView(s: ParsedSet, source: 'occurrence' | 'type', sharedBy: number, hide?: Set<string>): PropertySetView | null {
+  const props = s.entries.filter((e) => !hide?.has(e.view.name.toLowerCase())).map((e) => e.view);
+  if (hide && !props.length) return null;
+  return { id: s.id, name: s.name, kind: s.kind, source, sharedBy, props };
+}
+
+/** 요소 하나의 속성 패널 자료(contracts ElementInfo) */
+export function elementInfo(store: EntityStore, id: ExpressId, units: ModelUnits = modelUnits(store), model = 0): ElementInfo {
+  const idx = psetIndex(store);
+  const info: ElementInfo = {
+    ref: { model, id },
+    guid: store.guid(id) ?? str(attr(store, id, 'GlobalId')),
+    cls: classOf(store, id),
+    name: nameOf(store, id),
+    sets: [attributeSet(store, id, units)],
+  };
+  const type = typeObjectOf(store, id);
+  if (type) info.type = { id: type, name: nameOf(store, type), cls: classOf(store, type) };
+  const container = containerOf(store, id);
+  if (container) info.container = { id: container, name: nameOf(store, container) };
+
+  // 타입 객체를 고르면 그 타입의 세트(HasPropertySets 포함)가 자기 세트다
+  const ownIds = isA(store, id, 'IfcTypeObject') ? typeSetIds(store, id) : (idx.defs.get(id) ?? []);
+  const occ = ownIds.map((s) => parsedSet(store, s)).filter((s): s is ParsedSet => !!s);
+  const typeSets = typeSetIds(store, type)
+    .map((s) => parsedSet(store, s))
+    .filter((s): s is ParsedSet => !!s && !occ.some((o) => o.id === s.id));
+  const typeShare = type ? Math.max(1, typeIndex(store).instances.get(type)?.length ?? 0) : 1;
+  const views: PropertySetView[] = [];
+  for (const s of occ) {
+    const v = setView(s, 'occurrence', idx.sharedBy.get(s.id) ?? 1);
+    if (v) views.push(v);
+  }
+  for (const s of typeSets) {
+    // 같은 이름의 요소 세트가 덮은 속성은 뺀다
+    const hide = new Set<string>();
+    for (const o of occ) if (o.name.toLowerCase() === s.name.toLowerCase()) for (const k of o.byName.keys()) hide.add(k);
+    const v = setView(s, 'type', typeShare, hide.size ? hide : undefined);
+    if (v) views.push(v);
+  }
+  const rank = (v: PropertySetView) => (v.kind === 'pset' ? 0 : 1);
+  views.sort((a, b) => rank(a) - rank(b) || naturalCompare(a.name, b.name) || (a.source === b.source ? 0 : a.source === 'occurrence' ? -1 : 1));
+  info.sets.push(...views);
+
+  const mat = materialOf(store, id);
+  if (mat) info.sets.push(...mat.views);
+  info.sets.push(...classificationsOf(store, id));
+  return info;
+}
