@@ -1,0 +1,18 @@
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [Alignment-basedView]'),'2;1');
+FILE_NAME('road.ifc','2026-03-04T05:06:07',(''),(''),'Hand 2.0','Hand written','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPERSON($,'Lee',$,$,$,$,$,$);
+#2=IFCORGANIZATION($,'Civil',$,$,$);
+#3=IFCPERSONANDORGANIZATION(#1,#2,$);
+#4=IFCAPPLICATION(#2,'2.0','Hand App','HAND');
+#5=IFCOWNERHISTORY(#3,#4,$,.NOCHANGE.,$,$,$,1690000000);
+#10=IFCWALL('3Mx0UV7Hz3$wa0Y9gyGcM2',#5,'벽체',$,$,$,$,'X1',.SOLIDWALL.);
+#11=IFCPROPERTYSINGLEVALUE('LoadBearing',$,IFCBOOLEAN(.F.),$);
+#12=IFCPROPERTYSET('0lmrNpHzX9S8qZTwJgjZ0N',#5,'Pset_WallCommon',$,(#11));
+#13=IFCRELDEFINESBYPROPERTIES('2bS4mUmf5BSuy7oqqMWd6o',#5,$,$,(#10),#12);
+ENDSEC;
+END-ISO-10303-21;

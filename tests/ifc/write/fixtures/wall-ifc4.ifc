@@ -1,0 +1,23 @@
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');
+FILE_NAME('house.ifc','2026-02-03T04:05:06',('Park'),('Office'),'Hand 1.0','Hand written','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+
+DATA;
+#1=IFCPROJECT('1zZ$ngEOv6yP9DmnQcOr44',$,'House',$,$,$,$,$,$);
+#10=IFCWALL('18$JkHExbA9x6oTCSShz2D',$,'Wall-A',$,$,$,$,'A1',.STANDARD.);
+#11=IFCWALL('0YrnIuxXP8IxesfFA3AOlH',$,'Wall-B',$,$,$,$,'B1',.STANDARD.);
+#12=IFCDOOR('3w37qfLIX8L8RCJsDA$fSb',$,'Door-1',$,$,$,$,'D1',2.1,0.9,.DOOR.,.SINGLE_SWING_LEFT.,$);
+#13=IFCDOOR('2vQO4r9LT0qBTcwDWoYC7k',$,'Door-2',$,$,$,$,'D2',2.1,0.9,.DOOR.,.SINGLE_SWING_LEFT.,$);
+#20=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI30'),$);
+#21=IFCPROPERTYSET('12Yyh7R1zA6AqDd7sFmYxn',$,'Pset_WallCommon',$,(#20));
+#22=IFCRELDEFINESBYPROPERTIES('0QpCbusr14dhwF2rkLLKS2',$,$,$,(#10,#11),#21);
+#25=IFCPROPERTYSINGLEVALUE('HandicapAccessible',$,IFCBOOLEAN(.F.),$);
+#26=IFCPROPERTYSET('2ckIVtHv59iR6EBU4_Co94',$,'Pset_DoorCommon',$,(#25));
+#27=IFCRELDEFINESBYPROPERTIES('3HmQ7QzBn20P1IqnY99q$M',$,$,$,(#12),#26);
+#28=IFCRELDEFINESBYPROPERTIES('0JNBMY2jH96At7rIW6aX7I',$,$,$,(#13),#26);
+#30=IFCBUILDINGSTOREY('1hOSvn6df7F8_7GcBWlRGQ',$,'Level 1',$,$,$,$,'1F',.ELEMENT.,0.);
+ENDSEC;
+END-ISO-10303-21;

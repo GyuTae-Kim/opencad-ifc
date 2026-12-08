@@ -1,0 +1,544 @@
+/**
+ * 편집 명령(EditCommand) → 거래(Transaction).
+ *
+ * 속성 세트는 여러 요소가 함께 쓰는 일이 흔하다(IfcRelDefinesByProperties 하나에 요소 여럿, 타입의 HasPropertySets).
+ * 고르지 않은 요소의 값까지 바뀌지 않게, 세트를 쓰는 개체가 모두 대상일 때만 제자리에서 고치고
+ * 아니면 대상만 새 세트(속성 사본 포함)와 새 관계로 옮긴다(쓸 때 베끼기). 옛 관계에서 대상을 빼고, 비면 관계를 지운다.
+ * 속성 개체(IfcPropertySingleValue)도 다른 세트가 함께 쓰면 제자리에서 고치지 않고 새 속성으로 바꿔 끼운다.
+ *
+ * 원본에서 온 속성 개체는 세트에서 빠져도 지우지 않는다. 다른 개체(복합 속성·의존 관계 등)가 가리킬 수 있는데
+ * 그 역참조를 모두 알 수 없어서다 — 아무도 가리키지 않는 속성은 유효한 IFC다. 세션에서 만든 것은 지운다.
+ */
+import type { EditCommand, RawArg, Transaction } from '../../contracts/edit';
+import type { ExpressId } from '../../contracts/ids';
+import { StepTyped } from '../../kernel/part21';
+import { formatValue, optStrRaw, refListRaw, refRaw, strRaw } from './encode';
+import { EditError } from './errors';
+import type { OwnerHistories } from './ownerhistory';
+import { refOf, refsOf, textOf } from './raw';
+import { buildArgs, type ModelView, type TxBuilder } from './view';
+
+const REL_PROPS = 'IFCRELDEFINESBYPROPERTIES';
+const REL_TYPE = 'IFCRELDEFINESBYTYPE';
+const REL_CLASS = 'IFCRELASSOCIATESCLASSIFICATION';
+const PSET = 'IFCPROPERTYSET';
+const SINGLE = 'IFCPROPERTYSINGLEVALUE';
+
+/** 속성 세트를 다는 자리: 요소(관계로) 또는 타입(HasPropertySets로) */
+interface Holder {
+  kind: 'occ' | 'type';
+  id: ExpressId;
+}
+interface Users {
+  rels: ExpressId[];
+  occ: Set<ExpressId>;
+  types: Set<ExpressId>;
+}
+type PsetEdit = { kind: 'set'; prop: string; nominal: RawArg; type: string } | { kind: 'delete'; prop: string };
+
+class Ctx {
+  // 명령 하나 동안 쓰는 역참조 색인. 명령 안에서 낡아도 「함께 씀」을 더 많이 보는 쪽이라(지운 연결이 남음) 안전하다
+  private typeIdx: Map<ExpressId, ExpressId[]> | null = null;
+  private propIdx: Map<ExpressId, ExpressId[]> | null = null;
+
+  constructor(
+    readonly b: TxBuilder,
+    readonly oh: OwnerHistories,
+  ) {}
+
+  get v(): ModelView {
+    return this.b.view;
+  }
+
+  /** 세트 → 그것을 HasPropertySets에 둔 타입들 */
+  typeUsers(p: ExpressId): ExpressId[] {
+    if (!this.typeIdx) {
+      const m = new Map<ExpressId, ExpressId[]>();
+      for (const t of this.v.idsOf('IFCTYPEOBJECT')) for (const s of refsOf(this.v.attr(t, 'HasPropertySets'))) push(m, s, t);
+      this.typeIdx = m;
+    }
+    return this.typeIdx.get(p) ?? [];
+  }
+
+  /** 속성 → 그것을 HasProperties에 둔 세트들 */
+  psetsWithProp(x: ExpressId): ExpressId[] {
+    if (!this.propIdx) {
+      const m = new Map<ExpressId, ExpressId[]>();
+      const v = this.v;
+      for (const p of v.idsOf(PSET)) {
+        if (!v.state.patched.has(p)) {
+          // 손대지 않은 원본은 값을 만들지 않고 참조만 훑는다(세트가 수십만 개인 파일)
+          const hi = v.attrIndex(p, 'HasProperties');
+          v.store.forEachRef(p, (ref, arg) => {
+            if (arg === hi) push(m, ref, p);
+          });
+        } else for (const r of refsOf(v.attr(p, 'HasProperties'))) push(m, r, p);
+      }
+      this.propIdx = m;
+    }
+    return this.propIdx.get(x) ?? [];
+  }
+}
+
+function push(m: Map<ExpressId, ExpressId[]>, k: ExpressId, v: ExpressId): void {
+  let l = m.get(k);
+  if (!l) m.set(k, (l = []));
+  if (!l.includes(v)) l.push(v);
+}
+
+function unique(ids: readonly ExpressId[]): ExpressId[] {
+  return [...new Set(ids)];
+}
+
+// ── 찾기 ──
+
+function typeOf(v: ModelView, el: ExpressId): ExpressId {
+  for (const r of v.relationsOf(el, REL_TYPE)) if (refsOf(v.attr(r, 'RelatedObjects')).includes(el)) return refOf(v.attr(r, 'RelatingType'));
+  return 0;
+}
+
+function resolveHolders(ctx: Ctx, targets: readonly ExpressId[], scope: 'occurrence' | 'type'): Holder[] {
+  const v = ctx.v;
+  const out: Holder[] = [];
+  const seen = new Set<string>();
+  if (!targets.length) throw new EditError('target.empty', '고를 개체가 없습니다');
+  for (const t of targets) {
+    if (!v.has(t)) throw new EditError('target.missing', `#${t} 개체가 없습니다`, t);
+    let h: Holder;
+    if (v.isA(t, 'IFCTYPEOBJECT')) h = { kind: 'type', id: t };
+    else if (scope === 'type') {
+      const ty = typeOf(v, t);
+      if (!ty) throw new EditError('type.missing', `#${t}에 타입이 없습니다`, t);
+      h = { kind: 'type', id: ty };
+    } else {
+      if (!v.isA(t, 'IFCOBJECTDEFINITION')) throw new EditError('target.kind', `#${t} ${v.typeName(t)}에는 속성 세트를 달 수 없습니다`, t);
+      h = { kind: 'occ', id: t };
+    }
+    const key = `${h.kind}:${h.id}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(h);
+    }
+  }
+  return out;
+}
+
+function psetsOf(v: ModelView, h: Holder): ExpressId[] {
+  if (h.kind === 'type') return refsOf(v.attr(h.id, 'HasPropertySets'));
+  const out: ExpressId[] = [];
+  for (const r of v.relationsOf(h.id, REL_PROPS)) {
+    if (!refsOf(v.attr(r, 'RelatedObjects')).includes(h.id)) continue;
+    for (const p of refsOf(v.attr(r, 'RelatingPropertyDefinition'))) if (!out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
+function findPset(v: ModelView, h: Holder, name: string): ExpressId {
+  for (const p of psetsOf(v, h)) if (v.isA(p, PSET) && textOf(v.attr(p, 'Name')) === name) return p;
+  return 0;
+}
+
+function propNamed(v: ModelView, p: ExpressId, name: string): ExpressId {
+  for (const x of refsOf(v.attr(p, 'HasProperties'))) if (textOf(v.attr(x, 'Name')) === name) return x;
+  return 0;
+}
+
+function psetUsers(ctx: Ctx, p: ExpressId): Users {
+  const v = ctx.v;
+  const rels = v.relationsOf(p, REL_PROPS).filter((r) => refsOf(v.attr(r, 'RelatingPropertyDefinition')).includes(p));
+  const occ = new Set<ExpressId>();
+  for (const r of rels) for (const o of refsOf(v.attr(r, 'RelatedObjects'))) occ.add(o);
+  return { rels, occ, types: new Set(ctx.typeUsers(p)) };
+}
+
+/** 세트를 쓰는 개체가 모두 이 대상들인지(그러면 제자리에서 고친다) */
+function coveredBy(users: Users, hs: readonly Holder[]): boolean {
+  const occ = new Set(hs.filter((h) => h.kind === 'occ').map((h) => h.id));
+  const types = new Set(hs.filter((h) => h.kind === 'type').map((h) => h.id));
+  for (const o of users.occ) if (!occ.has(o)) return false;
+  for (const t of users.types) if (!types.has(t)) return false;
+  return true;
+}
+
+// ── 만들기 ──
+
+function newSingle(ctx: Ctx, name: string, nominal: RawArg): ExpressId {
+  return ctx.b.create(SINGLE, buildArgs(ctx.b.schema, SINGLE, { Name: strRaw(name), NominalValue: nominal }));
+}
+
+function newPset(ctx: Ctx, nameRaw: RawArg, descRaw: RawArg, props: readonly ExpressId[]): ExpressId {
+  const b = ctx.b;
+  return b.create(
+    PSET,
+    buildArgs(b.schema, PSET, {
+      GlobalId: strRaw(b.guid()),
+      OwnerHistory: ctx.oh.forNew(b),
+      Name: nameRaw,
+      Description: descRaw,
+      HasProperties: refListRaw(props),
+    }),
+  );
+}
+
+function newRelProps(ctx: Ctx, objects: readonly ExpressId[], p: ExpressId): void {
+  const b = ctx.b;
+  // 스키마 표가 RelatedObjects를 SET [1:1]로 적었으면(IFC4 첫 판) 대상마다 관계 하나
+  const s = b.schema;
+  const c = s.code(REL_PROPS);
+  const t = s.table.attrs[c]?.[s.attrIndex(c, 'RelatedObjects')]?.type;
+  const single = !!t && (t.k === 'set' || t.k === 'list' || t.k === 'array') && t.max === 1;
+  for (const group of single ? objects.map((o) => [o]) : [objects])
+    b.create(
+      REL_PROPS,
+      buildArgs(s, REL_PROPS, {
+        GlobalId: strRaw(b.guid()),
+        OwnerHistory: ctx.oh.forNew(b),
+        RelatedObjects: refListRaw(group),
+        RelatingPropertyDefinition: refRaw(p),
+      }),
+    );
+}
+
+/** 값 형식이 바뀌면 옛 단위는 맞지 않으므로 뺀다 */
+function unitFor(v: ModelView, x: ExpressId, newType: string): RawArg {
+  const old = v.attr(x, 'NominalValue');
+  if (old instanceof StepTyped && old.type !== newType.toUpperCase()) return '$';
+  return v.attrRaw(x, 'Unit') ?? '$';
+}
+
+/** 속성 x의 사본에 새 값을 넣는다 */
+function copySingleWith(ctx: Ctx, x: ExpressId, nominal: RawArg, type: string): ExpressId {
+  const v = ctx.v;
+  const args = v.raw(x)!.slice();
+  args[v.attrIndex(x, 'NominalValue')] = nominal;
+  const ui = v.attrIndex(x, 'Unit');
+  if (ui >= 0) args[ui] = unitFor(v, x, type);
+  return ctx.b.create(v.typeName(x), args);
+}
+
+function requireSingle(v: ModelView, x: ExpressId): void {
+  if (!v.isA(x, SINGLE)) throw new EditError('prop.kind', `#${x} ${v.typeName(x)}는 값 하나짜리 속성이 아니라 고칠 수 없습니다`, x);
+}
+
+/** 세트 p의 사본(속성 사본 포함)에 edit을 적용해 만든다. 속성이 하나도 남지 않으면 0 */
+function clonePset(ctx: Ctx, p: ExpressId, edit: PsetEdit): ExpressId {
+  const v = ctx.v;
+  const props: ExpressId[] = [];
+  let found = false;
+  for (const x of refsOf(v.attr(p, 'HasProperties'))) {
+    if (!found && textOf(v.attr(x, 'Name')) === edit.prop) {
+      found = true;
+      if (edit.kind === 'delete') continue;
+      requireSingle(v, x);
+      props.push(copySingleWith(ctx, x, edit.nominal, edit.type));
+      continue;
+    }
+    // 고르지 않은 요소와 속성 개체를 함께 쓰지 않게 모두 베낀다(인자 원문 그대로 — 단위·하위 속성 참조는 함께 쓴다)
+    props.push(ctx.b.create(v.typeName(x), v.raw(x)!.slice()));
+  }
+  if (edit.kind === 'set' && !found) props.push(newSingle(ctx, edit.prop, edit.nominal));
+  if (!props.length) return 0;
+  return newPset(ctx, v.attrRaw(p, 'Name') ?? '$', v.attrRaw(p, 'Description') ?? '$', props);
+}
+
+/** 대상들을 세트 p에서 떼고 p2(있으면)에 단다 */
+function detach(ctx: Ctx, hs: readonly Holder[], p: ExpressId, users: Users, p2: ExpressId): void {
+  const { b, v } = ctx;
+  const occ = hs.filter((h) => h.kind === 'occ').map((h) => h.id);
+  const occSet = new Set(occ);
+  for (const r of users.rels) {
+    const list = refsOf(v.attr(r, 'RelatedObjects'));
+    const kept = list.filter((x) => !occSet.has(x));
+    if (kept.length === list.length) continue;
+    // IFC4 IfcPropertySetDefinitionSet(세트 여럿을 한 관계로)는 대상을 빼면 다른 세트까지 떨어져 다루지 않는다
+    if (refsOf(v.attr(r, 'RelatingPropertyDefinition')).length > 1) throw new EditError('pset.set', `#${r}: 세트 묶음을 쓰는 관계는 고칠 수 없습니다`, r);
+    if (kept.length) b.setAttr(r, 'RelatedObjects', refListRaw(kept));
+    else b.remove(r);
+  }
+  if (p2 && occ.length) newRelProps(ctx, occ, p2);
+  for (const h of hs) {
+    if (h.kind !== 'type') continue;
+    const next = refsOf(v.attr(h.id, 'HasPropertySets')).flatMap((x) => (x === p ? (p2 ? [p2] : []) : [x]));
+    b.setAttr(h.id, 'HasPropertySets', next.length ? refListRaw(next) : '$');
+  }
+}
+
+/** 새 세트 p를 대상들에 단다 */
+function attach(ctx: Ctx, hs: readonly Holder[], p: ExpressId): void {
+  const occ = hs.filter((h) => h.kind === 'occ').map((h) => h.id);
+  if (occ.length) newRelProps(ctx, occ, p);
+  for (const h of hs) {
+    if (h.kind !== 'type') continue;
+    const list = refsOf(ctx.v.attr(h.id, 'HasPropertySets'));
+    if (!list.includes(p)) ctx.b.setAttr(h.id, 'HasPropertySets', refListRaw([...list, p]));
+  }
+}
+
+/** 세션에서 만든 속성이 어느 세트에도 남지 않으면 지운다 */
+function dropOrphanProp(ctx: Ctx, x: ExpressId): void {
+  const { b, v } = ctx;
+  if (!b.isCreated(x)) return;
+  // 세션에서 만든 속성은 세션에서 만든 세트만 가리킨다(원본은 새 번호를 모른다)
+  for (const [id, e] of v.state.patched) if (v.isTypeA(e.type, PSET) && refsOf(v.attr(id, 'HasProperties')).includes(x)) return;
+  b.remove(x);
+}
+
+/** 세트 p를 통째로 지운다(쓰는 개체가 모두 대상일 때) */
+function removePset(ctx: Ctx, p: ExpressId, users: Users): void {
+  const { b, v } = ctx;
+  for (const r of users.rels) {
+    if (refsOf(v.attr(r, 'RelatingPropertyDefinition')).length > 1) throw new EditError('pset.set', `#${r}: 세트 묶음을 쓰는 관계는 고칠 수 없습니다`, r);
+    b.remove(r);
+  }
+  for (const t of users.types) {
+    const next = refsOf(v.attr(t, 'HasPropertySets')).filter((x) => x !== p);
+    b.setAttr(t, 'HasPropertySets', next.length ? refListRaw(next) : '$');
+  }
+  const props = refsOf(v.attr(p, 'HasProperties'));
+  b.remove(p);
+  for (const x of props) dropOrphanProp(ctx, x);
+}
+
+// ── 명령 ──
+
+function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
+  const v = ctx.v;
+  if (!cmd.pset.trim() || !cmd.prop.trim()) throw new EditError('prop.name', '속성 세트 이름과 속성 이름이 있어야 합니다');
+  const nominal = formatValue(cmd.value, v.schema);
+  const type = String(cmd.value.type ?? '').toUpperCase();
+  const holders = resolveHolders(ctx, cmd.targets, cmd.scope);
+  // 먼저 모두 읽고(세트별로 묶기) 나서 쓴다
+  const groups = new Map<ExpressId, Holder[]>();
+  const missing: Holder[] = [];
+  for (const h of holders) {
+    const p = findPset(v, h, cmd.pset);
+    if (!p) missing.push(h);
+    else {
+      let g = groups.get(p);
+      if (!g) groups.set(p, (g = []));
+      g.push(h);
+    }
+  }
+  for (const [p, hs] of groups) {
+    const users = psetUsers(ctx, p);
+    if (!coveredBy(users, hs)) {
+      detach(ctx, hs, p, users, clonePset(ctx, p, { kind: 'set', prop: cmd.prop, nominal, type }));
+      continue;
+    }
+    const props = refsOf(v.attr(p, 'HasProperties'));
+    const x = propNamed(v, p, cmd.prop);
+    if (!x) {
+      ctx.b.setAttr(p, 'HasProperties', refListRaw([...props, newSingle(ctx, cmd.prop, nominal)]));
+      continue;
+    }
+    requireSingle(v, x);
+    if (ctx.psetsWithProp(x).some((q) => q !== p)) {
+      // 다른 세트도 이 속성 개체를 쓴다: 새 속성으로 바꿔 끼운다
+      const x2 = copySingleWith(ctx, x, nominal, type);
+      ctx.b.setAttr(p, 'HasProperties', refListRaw(props.map((q) => (q === x ? x2 : q))));
+    } else {
+      const unit = unitFor(v, x, type);
+      ctx.b.setAttr(x, 'NominalValue', nominal);
+      if (v.attrIndex(x, 'Unit') >= 0) ctx.b.setAttr(x, 'Unit', unit);
+    }
+  }
+  if (missing.length) attach(ctx, missing, newPset(ctx, strRaw(cmd.pset), '$', [newSingle(ctx, cmd.prop, nominal)]));
+}
+
+function deleteProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'deleteProp' }>): void {
+  const v = ctx.v;
+  const groups = new Map<ExpressId, Holder[]>();
+  for (const h of resolveHolders(ctx, cmd.targets, 'occurrence')) {
+    const p = findPset(v, h, cmd.pset);
+    if (!p || !propNamed(v, p, cmd.prop)) continue;
+    let g = groups.get(p);
+    if (!g) groups.set(p, (g = []));
+    g.push(h);
+  }
+  for (const [p, hs] of groups) {
+    const users = psetUsers(ctx, p);
+    if (!coveredBy(users, hs)) {
+      detach(ctx, hs, p, users, clonePset(ctx, p, { kind: 'delete', prop: cmd.prop }));
+      continue;
+    }
+    const x = propNamed(v, p, cmd.prop);
+    const rest = refsOf(v.attr(p, 'HasProperties')).filter((q) => q !== x);
+    // HasProperties는 SET [1:?]: 마지막 속성을 빼면 세트와 그 관계를 지운다
+    if (!rest.length) removePset(ctx, p, users);
+    else {
+      ctx.b.setAttr(p, 'HasProperties', refListRaw(rest));
+      dropOrphanProp(ctx, x);
+    }
+  }
+}
+
+const STRING_ATTRS = new Set(['Name', 'Description', 'ObjectType', 'Tag', 'LongName']);
+
+function setAttr(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setAttr' }>): void {
+  const v = ctx.v;
+  if (!STRING_ATTRS.has(cmd.attr)) throw new EditError('attr.unsupported', `고칠 수 없는 속성입니다: ${String(cmd.attr)}`);
+  if (!cmd.targets.length) throw new EditError('target.empty', '고를 개체가 없습니다');
+  for (const id of unique(cmd.targets)) {
+    if (!v.has(id)) throw new EditError('target.missing', `#${id} 개체가 없습니다`, id);
+    const def = v.attrDef(id, cmd.attr);
+    if (!def) throw new EditError('attr.missing', `#${id} ${v.typeName(id)}에는 ${cmd.attr} 속성이 없습니다`, id);
+    if (def.type.k === 'entity' || def.type.k === 'select' || def.type.k === 'enum' || def.type.k === 'list' || def.type.k === 'set' || def.type.k === 'array')
+      throw new EditError('attr.type', `#${id} ${cmd.attr}는 글자 속성이 아닙니다`, id);
+    if (cmd.value === null && !def.optional) throw new EditError('attr.required', `#${id} ${cmd.attr}는 비울 수 없습니다`, id);
+    ctx.b.setAttr(id, cmd.attr, optStrRaw(cmd.value));
+  }
+}
+
+function idAttrName(ctx: Ctx): string {
+  // IFC2X3 IfcExternalReference.ItemReference → IFC4부터 Identification
+  const s = ctx.b.schema;
+  const c = s.code('IFCCLASSIFICATIONREFERENCE');
+  return c >= 0 && s.attrIndex(c, 'Identification') >= 0 ? 'Identification' : 'ItemReference';
+}
+
+function findClassification(v: ModelView, system: { name: string; edition?: string }): ExpressId {
+  for (const c of v.idsOf('IFCCLASSIFICATION')) {
+    if (textOf(v.attr(c, 'Name')) !== system.name) continue;
+    if (system.edition != null && textOf(v.attr(c, 'Edition')) !== system.edition) continue;
+    return c;
+  }
+  return 0;
+}
+
+function findReference(ctx: Ctx, cls: ExpressId, ident: string): ExpressId {
+  const v = ctx.v;
+  const key = idAttrName(ctx);
+  for (const r of v.idsOf('IFCCLASSIFICATIONREFERENCE')) if (refOf(v.attr(r, 'ReferencedSource')) === cls && textOf(v.attr(r, key)) === ident) return r;
+  return 0;
+}
+
+/** 필수 글자 속성(IFC2X3 IfcClassification.Source·Edition)은 값이 없으면 빈 글로 채운다 */
+function optOrEmpty(ctx: Ctx, type: string, attr: string, s: string | undefined): RawArg {
+  if (s != null) return strRaw(s);
+  const sc = ctx.b.schema;
+  const c = sc.code(type);
+  const i = c >= 0 ? sc.attrIndex(c, attr) : -1;
+  return i >= 0 && !sc.table.attrs[c]![i]!.optional ? "''" : '$';
+}
+
+function classify(ctx: Ctx, cmd: Extract<EditCommand, { c: 'classify' }>): void {
+  const { b, v } = ctx;
+  const sys = cmd.system;
+  if (!sys.name?.trim()) throw new EditError('class.name', '분류 체계 이름이 있어야 합니다');
+  if (!cmd.ref.identification?.trim()) throw new EditError('class.code', '분류 코드가 있어야 합니다');
+  const targets = unique(cmd.targets);
+  if (!targets.length) throw new EditError('target.empty', '고를 개체가 없습니다');
+  for (const t of targets) {
+    if (!v.has(t)) throw new EditError('target.missing', `#${t} 개체가 없습니다`, t);
+    if (!v.isA(t, 'IFCROOT')) throw new EditError('target.kind', `#${t} ${v.typeName(t)}는 분류할 수 없습니다`, t);
+  }
+  let cls = findClassification(v, sys);
+  if (!cls) {
+    cls = b.create(
+      'IFCCLASSIFICATION',
+      buildArgs(b.schema, 'IFCCLASSIFICATION', {
+        Source: optOrEmpty(ctx, 'IFCCLASSIFICATION', 'Source', sys.source),
+        Edition: optOrEmpty(ctx, 'IFCCLASSIFICATION', 'Edition', sys.edition),
+        Name: strRaw(sys.name),
+      }),
+    );
+  }
+  let ref = findReference(ctx, cls, cmd.ref.identification);
+  if (!ref) {
+    ref = b.create(
+      'IFCCLASSIFICATIONREFERENCE',
+      buildArgs(b.schema, 'IFCCLASSIFICATIONREFERENCE', {
+        Location: optStrRaw(cmd.ref.location),
+        [idAttrName(ctx)]: strRaw(cmd.ref.identification),
+        Name: optStrRaw(cmd.ref.name),
+        ReferencedSource: refRaw(cls),
+      }),
+    );
+  }
+  const rels = v.relationsOf(ref, REL_CLASS).filter((r) => refOf(v.attr(r, 'RelatingClassification')) === ref);
+  const already = new Set<ExpressId>();
+  for (const r of rels) for (const o of refsOf(v.attr(r, 'RelatedObjects'))) already.add(o);
+  const todo = targets.filter((t) => !already.has(t));
+  if (!todo.length) return;
+  if (rels.length) {
+    const r = rels[0]!;
+    b.setAttr(r, 'RelatedObjects', refListRaw([...refsOf(v.attr(r, 'RelatedObjects')), ...todo]));
+    return;
+  }
+  b.create(
+    REL_CLASS,
+    buildArgs(b.schema, REL_CLASS, {
+      GlobalId: strRaw(b.guid()),
+      OwnerHistory: ctx.oh.forNew(b),
+      RelatedObjects: refListRaw(todo),
+      RelatingClassification: refRaw(ref),
+    }),
+  );
+}
+
+function unclassify(ctx: Ctx, cmd: Extract<EditCommand, { c: 'unclassify' }>): void {
+  const { b, v } = ctx;
+  if (!v.has(cmd.ref) || !(v.isA(cmd.ref, 'IFCCLASSIFICATIONREFERENCE') || v.isA(cmd.ref, 'IFCCLASSIFICATION')))
+    throw new EditError('class.ref', `#${cmd.ref}는 분류 참조가 아닙니다`, cmd.ref);
+  const drop = new Set(cmd.targets);
+  for (const r of v.relationsOf(cmd.ref, REL_CLASS)) {
+    if (refOf(v.attr(r, 'RelatingClassification')) !== cmd.ref) continue;
+    const list = refsOf(v.attr(r, 'RelatedObjects'));
+    const kept = list.filter((x) => !drop.has(x));
+    if (kept.length === list.length) continue;
+    if (kept.length) b.setAttr(r, 'RelatedObjects', refListRaw(kept));
+    else b.remove(r);
+  }
+}
+
+/** 인자를 고친 원본 IfcRoot에 세션 MODIFIED 이력을 단다 */
+function stampModified(ctx: Ctx): void {
+  const { b, v } = ctx;
+  const touched = new Set<ExpressId>();
+  for (const op of b.ops) {
+    if (op.k !== 'arg' || touched.has(op.id) || b.isCreated(op.id) || !v.has(op.id) || !v.isA(op.id, 'IFCROOT')) continue;
+    if (op.arg !== v.attrIndex(op.id, 'OwnerHistory')) touched.add(op.id);
+  }
+  for (const id of touched) ctx.oh.touch(b, id);
+}
+
+function labelOf(cmd: EditCommand): string {
+  switch (cmd.c) {
+    case 'setProp':
+      return `속성 설정: ${cmd.pset}.${cmd.prop}`;
+    case 'deleteProp':
+      return `속성 삭제: ${cmd.pset}.${cmd.prop}`;
+    case 'setAttr':
+      return `${cmd.attr} 바꾸기`;
+    case 'classify':
+      return `분류 지정: ${cmd.ref.identification}`;
+    case 'unclassify':
+      return '분류 해제';
+  }
+}
+
+/** 명령 하나를 거래로 만든다(builder의 사본 덧층에 이미 적용된 상태). 틀린 명령은 EditError */
+export function buildTransaction(b: TxBuilder, oh: OwnerHistories, cmd: EditCommand): Transaction {
+  const ctx = new Ctx(b, oh);
+  switch (cmd.c) {
+    case 'setProp':
+      setProp(ctx, cmd);
+      break;
+    case 'deleteProp':
+      deleteProp(ctx, cmd);
+      break;
+    case 'setAttr':
+      setAttr(ctx, cmd);
+      break;
+    case 'classify':
+      classify(ctx, cmd);
+      break;
+    case 'unclassify':
+      unclassify(ctx, cmd);
+      break;
+    default:
+      throw new EditError('command.unknown', `알 수 없는 편집 명령입니다: ${(cmd as { c?: string }).c}`);
+  }
+  stampModified(ctx);
+  return { label: labelOf(cmd), ops: b.ops, elements: unique(cmd.targets) };
+}
