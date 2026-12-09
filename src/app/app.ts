@@ -1303,7 +1303,7 @@ export class IfcApp {
    * 공유용 HTML로 저장(opencad-site-kit/share-html): 받는 사람이 아무 브라우저에서 이 앱으로 모형을 보는 HTML 한 파일.
    * 편집하지 않은 문서는 연 원본 바이트를 그대로, 편집한 문서는 「저장」이 만드는 바이트(원본이 .ifczip이면 .ifczip, 머리 시각 갱신)를 품는다.
    * 이름은 원본 이름 그대로(<이름>.html), 언어는 지금 화면 언어. 공유 모듈은 이때 나눠 받는다.
-   * 방문 통계: 공용 형식 목록(ExportFormat)에 html이 없어 세지 않는다.
+   * 방문 통계: 저장을 마치면(고르기 창 취소가 아니면) 내보내기 html로 센다(export_complete — 파일 이름·내용은 보내지 않음).
    */
   async saveShareHtml(): Promise<void> {
     const name = this.docName;
@@ -1328,7 +1328,9 @@ export class IfcApp {
       const html = await share.shareHtml({ app: 'ifc', name, data: new Uint8Array(await readBytes(file)), lang: screenLanguage() as ShareLanguage });
       if (model !== this.model) return;
       const out = await saveBlob(html, share.shareHtmlName(name));
-      if (out.via !== 'cancelled') this.notify('info', '공유용 HTML로 저장했습니다. 받는 사람이 원본 파일도 꺼낼 수 있습니다.');
+      if (out.via === 'cancelled') return;
+      trackExport('html');
+      this.notify('info', '공유용 HTML로 저장했습니다. 받는 사람이 원본 파일도 꺼낼 수 있습니다.');
     } catch (e) {
       if (model !== this.model) return;
       const code = (e as { name?: string; code?: string } | null)?.name === 'ShareHtmlError' ? (e as { code: string }).code : '';

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 /**
  * 「공유용 HTML로 저장」(opencad-site-kit/share-html): 문서 메뉴 자리·문서 없을 때 숨김, 이름(<원본>.html)·언어,
- * 넣는 바이트(편집 없음 = 연 원본, 편집함 = 「저장」 바이트 — .ifczip은 .ifczip으로), 오류 글.
+ * 넣는 바이트(편집 없음 = 연 원본, 편집함 = 「저장」 바이트 — .ifczip은 .ifczip으로), 오류 글, 내보내기 통계(html).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { trackExport } from 'opencad-site-kit/analytics';
 import { SHARE_HTML_MAX_BYTES } from 'opencad-site-kit/share-html';
 import { IfcApp, SHARE_HINT, SHARE_LIMIT, readBytes } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
@@ -13,11 +14,15 @@ import { FakeWorker, smallIndex, tick } from './fakes';
 const SOURCE = 'ISO-10303-21;\nHEADER;FILE_NAME(\'house.ifc\');ENDSEC;\nDATA;#1=IFCPROJECT(\'0\',$,\'집\',$,$,$,$,$,$);ENDSEC;\nEND-ISO-10303-21;\n';
 const REPORT = { bytes: 1, created: 0, modified: 1, deleted: 0, problems: [], ms: 1 };
 
+// 내보내기 통계(export_complete)는 site-kit trackExport가 보낸다 — 무엇을 세는지만 본다
+vi.mock('opencad-site-kit/analytics', async (importOriginal) => ({ ...(await importOriginal<typeof import('opencad-site-kit/analytics')>()), trackExport: vi.fn() }));
+
 let saved: { name: string; blob: Blob }[] = [];
 let lastBlob: Blob | null = null;
 
 beforeEach(() => {
   saved = [];
+  vi.mocked(trackExport).mockClear();
   // 받는 쪽 꼴을 쉽게 견주려고 gzip 없이(base64 원본 그대로) — 이 환경의 Blob에는 stream()이 없다
   vi.stubGlobal('CompressionStream', undefined);
   URL.createObjectURL = vi.fn((b: Blob) => ((lastBlob = b), 'blob:share')) as unknown as typeof URL.createObjectURL;
@@ -165,6 +170,35 @@ describe('share HTML file', () => {
     const { name, bytes } = await unpack(saved[0]!.blob);
     expect(name).toBe('tower.ifczip');
     expect(new TextDecoder().decode(bytes)).toBe('PK\u0003\u0004zipped edit');
+  });
+});
+
+describe('share HTML analytics', () => {
+  it('counts a finished save as an html export (export_complete), but not a cancelled save picker', async () => {
+    const { app, root } = await opened();
+    await share(app);
+    expect(vi.mocked(trackExport).mock.calls).toEqual([['html']]);
+    vi.mocked(trackExport).mockClear();
+    // 저장 고르기 창을 닫으면(취소) 세지도 알리지도 않는다
+    vi.stubGlobal(
+      'showSaveFilePicker',
+      vi.fn(async () => {
+        throw new DOMException('closed', 'AbortError');
+      }),
+    );
+    root.querySelector('.toasts')!.replaceChildren();
+    await share(app);
+    expect(trackExport).not.toHaveBeenCalled();
+    expect(root.querySelector('.toast')).toBeNull();
+    expect(saved).toHaveLength(1);
+  });
+
+  it('does not count a refused share', async () => {
+    const big = new Blob([SOURCE]);
+    Object.defineProperty(big, 'size', { value: SHARE_LIMIT + 1 });
+    const { app } = await opened('big.ifc', big);
+    await share(app);
+    expect(trackExport).not.toHaveBeenCalled();
   });
 });
 
