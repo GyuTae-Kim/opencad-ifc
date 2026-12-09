@@ -12,7 +12,8 @@
 import type { Mesh3d, Pick3d, PickEvent, MeasureResult, SectionState, Viewer3d } from 'opencad-viewer3d';
 import type { ViewName } from 'opencad-viewer3d/viewkeys';
 import { adSlot } from 'opencad-site-kit/ads';
-import { beginOpen, trackExport, type InputKind, type OpenAttempt } from 'opencad-site-kit/analytics';
+import { beginOpen, showAnalyticsSettings, trackExport, type InputKind, type OpenAttempt } from 'opencad-site-kit/analytics';
+import { isFramed } from 'opencad-site-kit/embed/app';
 import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
 import { Cancelled, ModelClient, ModelError, WorkerUnavailable, type OpenResult, type Stage } from './client';
 import { colorByDialog, colorGroups, legendView } from './colorby';
@@ -389,6 +390,8 @@ export class IfcApp {
             h('a', { href: TOOLS_URL, target: '_blank', rel: 'noopener noreferrer' }, 'OpenCAD 도구 목록'),
             ' · ',
             h('a', { href: REPO_URL, target: '_blank', rel: 'noopener noreferrer' }, 'GitHub'),
+            // 동의 상자 글이 「푸터나 앱 메뉴에서 변경」이라 파일을 열기 전(문서 메뉴가 없는 시작 화면)에도 바꿀 길. 넣은 화면(iframe)에서는 통계를 켜지 않아 뺀다
+            ...(isFramed() ? [] : [' · ', analyticsLink()]),
           ),
           // 시작 화면 광고 자리(opencad-site-kit/ads): 카드 끝. 「수집 안 함」을 고르지 않은 방문자에게 파일을 열기 전까지 보이고, 아니면 숨은 채
           adSlot(),
@@ -1248,6 +1251,7 @@ export class IfcApp {
           'sep',
           { label: '단축키', run: () => this.showKeys() },
           { label: '문서 닫기', run: () => this.closeToStart() },
+          ...(isFramed() ? [] : ['sep' as const, { label: '방문 통계 설정', run: showAnalyticsSettings }]),
         ],
         '문서 메뉴',
       ),
@@ -1483,4 +1487,11 @@ export class IfcApp {
   offerUpdate(apply: () => void): void {
     this.notify('info', '새 판이 있습니다.', { label: '새로 고침', run: apply }, 30000);
   }
+}
+
+/** 시작 화면 아래쪽 줄의 「방문 통계 설정」(링크처럼 보이는 단추 — 쪽을 떠나지 않고 설정 상자를 연다) */
+function analyticsLink(): HTMLButtonElement {
+  const b = h('button', { type: 'button', class: 'link-btn' }, '방문 통계 설정');
+  b.addEventListener('click', () => showAnalyticsSettings());
+  return b;
 }

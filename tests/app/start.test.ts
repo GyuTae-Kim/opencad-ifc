@@ -52,6 +52,10 @@ describe('start screen', () => {
     ]);
     expect(TOOLS_URL).toBe('https://gyutae-kim.github.io/opencad');
     expect(REPO_URL).toBe('https://github.com/GyuTae-Kim/opencad-ifc');
+    // 동의 상자 글(「푸터나 앱 메뉴에서 변경」)대로 파일을 열기 전에도 통계 설정을 바꿀 수 있다 — 링크 모양 단추(쪽을 떠나지 않음)
+    const settings = root.querySelector<HTMLButtonElement>('.foot button.link-btn');
+    expect(settings?.textContent).toBe('방문 통계 설정');
+    expect(settings?.type).toBe('button');
   });
 
   it('ends the start card with the site-kit ad slot (hidden until ads may show)', () => {
