@@ -16,6 +16,7 @@ import { beginOpen, showAnalyticsSettings, trackExport, type InputKind, type Ope
 import { isFramed } from 'opencad-site-kit/embed/app';
 import { openUrlFinalAllowed, openUrlInit, openUrlLink, resolveOpenUrl, type OpenUrlTarget } from 'opencad-site-kit/open-url';
 import type { ShareLanguage } from 'opencad-site-kit/share-html';
+import type { WeChatLanguage } from 'opencad-site-kit/wechat';
 import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
 import { Cancelled, ModelClient, ModelError, openErrorText, type OpenResult, type Stage } from './client';
 import { colorByDialog, colorGroups, legendView } from './colorby';
@@ -329,6 +330,34 @@ export class IfcApp {
     document.addEventListener('keydown', (e) => this.onKey(e));
     this.root.addEventListener('languagechange', () => this.relabelCube());
     void this.refreshRecent();
+    void this.showWeChatNotice();
+  }
+
+  /**
+   * 위챗 안 브라우저 알림 띠(opencad-site-kit/wechat — 그 안에서는 저장·내보내기가 막혀 「··· → 브라우저에서 열기」를 알린다).
+   * 첫 화면 크기를 아끼려고 위챗 사용자 에이전트일 때만 모듈을 나눠 받고, 다른 웹페이지에 넣은 화면(iframe)에서는 띄우지 않는다.
+   * 띠는 시작 카드 맨 위(파일 열기 단추 묶음 위). 글은 site-kit 것이라 번역층이 건드리지 않게 하고(translate="no"), 화면 언어를 바꾸면 그 언어로 다시 만든다
+   */
+  private async showWeChatNotice(): Promise<void> {
+    if (isFramed() || !/MicroMessenger/i.test(navigator.userAgent)) return;
+    let notice: typeof import('opencad-site-kit/wechat').weChatNotice;
+    try {
+      ({ weChatNotice: notice } = await import('opencad-site-kit/wechat'));
+    } catch {
+      return;
+    }
+    const card = this.startEl.querySelector('.start-card');
+    if (!card) return;
+    const place = (): void => {
+      const old = card.querySelector('.opencad-wechat-notice');
+      const bar = notice({ lang: screenLanguage() as WeChatLanguage });
+      if (!bar) return void old?.remove();
+      bar.setAttribute('translate', 'no');
+      if (old) old.replaceWith(bar);
+      else card.prepend(bar);
+    };
+    place();
+    this.root.addEventListener('languagechange', place);
   }
 
   /** 지금 상태(자동 확인용 복사본) */
