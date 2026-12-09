@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { IfcApp, REPO_URL, TOOLS_URL } from '../../src/app/app';
+import { CSV_TOOL_URL, IfcApp, REPO_URL, TOOLS_URL } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { FakeWorker } from './fakes';
 
@@ -56,6 +56,14 @@ describe('start screen', () => {
     const settings = root.querySelector<HTMLButtonElement>('.foot button.link-btn');
     expect(settings?.textContent).toBe('방문 통계 설정');
     expect(settings?.type).toBe('button');
+  });
+
+  it('links the in-app IFC CSV converter page (relative — the localization layer turns it into the language page)', () => {
+    const { root } = mountApp();
+    const link = [...root.querySelectorAll<HTMLAnchorElement>('.facts a')].find((a) => a.textContent === 'IFC CSV 변환');
+    expect(link?.getAttribute('href')).toBe(CSV_TOOL_URL);
+    expect(CSV_TOOL_URL).toBe('ifc-csv-converter/');
+    expect(link?.target).toBe('');
   });
 
   it('ends the start card with the site-kit ad slot (hidden until ads may show)', () => {

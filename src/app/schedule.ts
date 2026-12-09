@@ -1,44 +1,15 @@
 /**
  * 일람표 대화 상자: 대상(클래스) · 묶기 · 열 · 합계를 골라 워커 schedule 질의로 표를 받고, 미리 보기 뒤 CSV로 내려받는다.
- * CSV는 UTF-8 BOM과 수식 막기(csv.ts csvCell).
+ * CSV는 UTF-8 BOM과 수식 막기(csv.ts csvCell). 고르기 → 질의는 schedulespec.ts(IFC CSV 변환 쪽과 같은 함수)
  */
-import type { Filter, ModelIndexData, PropPath, ScheduleResult, ScheduleSpec } from '../contracts';
+import type { ModelIndexData, ScheduleResult, ScheduleSpec } from '../contracts';
 import { csvBlob, scheduleCsv } from './csv';
 import { data, dialogFrame, h, openDialog } from './dom';
-import { fmtCount, fmtNum, parsePath, summable } from './format';
+import { fmtCount, fmtNum } from './format';
+import { COLUMN_PRESETS, DEFAULT_COLUMNS, scheduleSpec } from './schedulespec';
 import { uiText } from './screen';
 
-/** 열 고르기에 미리 둔 경로 */
-export const COLUMN_PRESETS: [string, PropPath][] = [
-  ['Name', { attr: 'Name' }],
-  ['클래스', { cls: true }],
-  ['층', { storey: true }],
-  ['형식', { type: true }],
-  ['재질', { material: 'name' }],
-  ['GlobalId', { attr: 'GlobalId' }],
-  ['Tag', { attr: 'Tag' }],
-  ['ObjectType', { attr: 'ObjectType' }],
-];
-
-/** 쉼표로 나눈 경로 글 → 경로들(읽지 못한 것은 bad에) */
-export function parsePathList(text: string): { paths: PropPath[]; bad: string[] } {
-  const paths: PropPath[] = [];
-  const bad: string[] = [];
-  for (const part of text.split(/[,\n]/)) {
-    const s = part.trim();
-    if (!s) continue;
-    const p = parsePath(s);
-    if (p) paths.push(p);
-    else bad.push(s);
-  }
-  return { paths, bad };
-}
-
-/** 대상 클래스 → Filter(-1 = 모든 요소: 클래스 목록 전체) */
-export function scheduleFilter(cls: number, classes: ModelIndexData['classes'], subtypes = true): Filter {
-  if (cls >= 0) return { k: 'class', cls: [cls], subtypes };
-  return { k: 'class', cls: classes.map((c) => c.cls), subtypes: false };
-}
+export { COLUMN_PRESETS, parsePathList, scheduleFilter } from './schedulespec';
 
 export interface ScheduleHost {
   schedule(spec: ScheduleSpec): Promise<ScheduleResult>;
@@ -58,11 +29,11 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
   const group = h('select', { 'aria-label': '묶기' }, h('option', { value: '' }, '묶지 않음'));
   COLUMN_PRESETS.slice(1, 5).forEach(([name], i) => group.append(h('option', { value: i + 1 }, name)));
   const cols = h('div', { class: 'checks' });
-  const checks: [HTMLInputElement, PropPath][] = [];
-  COLUMN_PRESETS.forEach(([name, path], i) => {
+  const checks: HTMLInputElement[] = [];
+  COLUMN_PRESETS.forEach(([name], i) => {
     const c = h('input', { type: 'checkbox' });
-    c.checked = i < 3;
-    checks.push([c, path]);
+    c.checked = DEFAULT_COLUMNS.includes(i);
+    checks.push(c);
     cols.append(h('label', { class: 'inline' }, c, h('span', { translate: /^[A-Za-z]/.test(name) ? 'no' : null }, name)));
   });
   const extra = h('input', { type: 'text', placeholder: 'Pset_WallCommon.FireRating, Pset_WallCommon.IsExternal', 'aria-label': '열 더하기' });
@@ -85,19 +56,13 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
   const no = h('button', { type: 'button' }, '닫기');
   no.addEventListener('click', close);
   run.addEventListener('click', async () => {
-    const more = parsePathList(extra.value);
-    const sum = parsePathList(sums.value);
-    if (more.bad.length || sum.bad.length) {
-      msg.textContent = `읽지 못한 경로: ${[...more.bad, ...sum.bad].join(', ')}`;
+    const columns = checks.flatMap((c, i) => (c.checked ? [i] : []));
+    const spec: ScheduleSpec | string = scheduleSpec({ cls: Number(cls.value), group: Number(group.value || 0), columns, extra: extra.value, sums: sums.value }, index.classes);
+    // 읽지 못한 경로·빈 열은 화면 글
+    if (typeof spec === 'string') {
+      msg.textContent = spec;
       return;
     }
-    const columns = [...checks.filter(([c]) => c.checked).map(([, p]) => p), ...more.paths];
-    if (!columns.length) {
-      msg.textContent = '열을 하나 이상 골라 주세요';
-      return;
-    }
-    const groupBy = group.value ? [COLUMN_PRESETS[Number(group.value)]![1]] : [];
-    const spec: ScheduleSpec = { filter: scheduleFilter(Number(cls.value), index.classes), groupBy, columns, sum: sum.paths.filter(summable) };
     run.disabled = true;
     msg.textContent = '표를 만드는 중…';
     try {

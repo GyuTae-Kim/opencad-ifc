@@ -15,7 +15,7 @@ import { adSlot } from 'opencad-site-kit/ads';
 import { beginOpen, showAnalyticsSettings, trackExport, type InputKind, type OpenAttempt } from 'opencad-site-kit/analytics';
 import { isFramed } from 'opencad-site-kit/embed/app';
 import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
-import { Cancelled, ModelClient, ModelError, WorkerUnavailable, type OpenResult, type Stage } from './client';
+import { Cancelled, ModelClient, ModelError, openErrorText, type OpenResult, type Stage } from './client';
 import { colorByDialog, colorGroups, legendView } from './colorby';
 import { loadViewerCore } from './core';
 import { exportName } from './csv';
@@ -42,6 +42,8 @@ export const TOOLS_URL = 'https://gyutae-kim.github.io/opencad';
 export const REPO_URL = 'https://github.com/GyuTae-Kim/opencad-ifc';
 export const APP_NAME = 'OpenCAD IFC 뷰어';
 export const ACCEPT = '.ifc,.ifczip';
+/** 앱 안 도구 쪽(site/pages.mjs — 앱 뿌리 기준 상대 주소. 번역층이 화면 언어의 도구 쪽 주소로 바꾼다) */
+export const CSV_TOOL_URL = 'ifc-csv-converter/';
 /** 이보다 큰 파일은 메모리 경고 */
 export const LARGE_FILE = 300 * 1024 * 1024;
 
@@ -379,6 +381,8 @@ export class IfcApp {
             h('li', {}, h('b', {}, '지원 형식'), h('span', {}, 'IFC2X3·IFC4·IFC4X3 (확장자 .ifc, 압축 .ifczip)')),
             h('li', {}, h('b', {}, '할 수 있는 일'), h('span', {}, '공간 트리·속성·수량 보기, 단면과 측정, 속성별 색칠, 일람표 CSV, 속성 편집과 저장')),
             h('li', {}, h('span', { class: 'lock' }, icon('lock', 15)), h('b', {}, '파일은 이 브라우저 밖으로 나가지 않습니다.'), h('span', {}, '서버로 올리지 않고 이 컴퓨터에서 읽습니다.')),
+            // 도구 쪽(여러 파일 일람표 CSV). 다른 웹페이지에 넣은 화면(iframe)에서는 뷰어만 두려고 뺀다
+            ...(isFramed() ? [] : [h('li', {}, h('b', {}, '도구'), h('a', { href: CSV_TOOL_URL }, 'IFC CSV 변환'), h('span', {}, '여러 IFC 파일의 일람표를 CSV로 한꺼번에 받습니다'))]),
           ),
           h('p', { class: 'keys fine-only' }, '왼쪽 끌기 돌리기 · 오른쪽 끌기 옮기기 · 휠 확대 · F 전체 보기 · 1~7 표준 뷰'),
           h('p', { class: 'keys coarse-only' }, '한 손가락 끌기 돌리기 · 두 손가락 옮기기·확대'),
@@ -545,16 +549,10 @@ export class IfcApp {
         return false;
       }
       attempt.error(e instanceof ModelError && e.code === 'unsupported' ? 'unsupported' : 'parse_error');
-      this.notify('error', this.openErrorText(e));
+      this.notify('error', openErrorText(e));
       if (!this.index) this.showStart();
       return false;
     }
-  }
-
-  private openErrorText(e: unknown): string {
-    if (e instanceof WorkerUnavailable) return e.message;
-    if (e instanceof ModelError) return `파일을 열지 못했습니다: ${e.message}`;
-    return '파일을 열지 못했습니다. IFC 파일이 맞는지 확인해 주세요.';
   }
 
   cancel(): void {

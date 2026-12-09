@@ -69,6 +69,13 @@ export class WorkerUnavailable extends Error {
   }
 }
 
+/** 열기 실패 알림 글(앱 시작 화면 알림과 IFC CSV 변환 쪽 결과 줄이 같은 글을 쓴다) */
+export function openErrorText(e: unknown): string {
+  if (e instanceof WorkerUnavailable) return e.message;
+  if (e instanceof ModelError) return `파일을 열지 못했습니다: ${e.message}`;
+  return '파일을 열지 못했습니다. IFC 파일이 맞는지 확인해 주세요.';
+}
+
 export interface OpenHandlers {
   onProgress?: (stage: Stage, fraction: number) => void;
   onIndex?: (data: ModelIndexData) => void;
