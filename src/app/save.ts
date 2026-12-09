@@ -35,6 +35,20 @@ function picker(): SavePicker | null {
   return w.showSaveFilePicker;
 }
 
+/** 고르기 창의 파일 형식(이름의 확장자로 — 그림·일람표도 같은 저장 길을 쓴다) */
+const PICK_TYPES: Record<string, { description: string; accept: Record<string, string[]> }> = {
+  ifc: { description: 'IFC', accept: { 'application/x-step': ['.ifc'] } },
+  ifczip: { description: 'IFC ZIP', accept: { 'application/zip': ['.ifczip'] } },
+  png: { description: 'PNG', accept: { 'image/png': ['.png'] } },
+  csv: { description: 'CSV', accept: { 'text/csv': ['.csv'] } },
+};
+
+/** 이름에 맞는 고르기 창 형식(모르는 확장자는 IFC) */
+export function pickType(name: string, zip = /\.ifczip$/i.test(name)): { description: string; accept: Record<string, string[]> } {
+  if (zip) return PICK_TYPES.ifczip!;
+  return PICK_TYPES[/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? ''] ?? PICK_TYPES.ifc!;
+}
+
 /**
  * Blob 저장. handle이 있으면 그 파일에 바로(다시 묻지 않음), 없으면 고르기 창(가능하면) 또는 내려받기.
  * 사용자가 고르기 창을 닫으면 cancelled
@@ -45,7 +59,7 @@ export async function saveBlob(blob: Blob, name: string, handle?: FileHandleLike
     const pick = picker();
     if (pick) {
       try {
-        h0 = await pick({ suggestedName: name, types: [zip ? { description: 'IFC ZIP', accept: { 'application/zip': ['.ifczip'] } } : { description: 'IFC', accept: { 'application/x-step': ['.ifc'] } }] });
+        h0 = await pick({ suggestedName: name, types: [pickType(name, zip)] });
       } catch (e) {
         if ((e as { name?: string })?.name === 'AbortError') return { via: 'cancelled', name };
         h0 = undefined;

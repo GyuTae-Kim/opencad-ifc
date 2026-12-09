@@ -34,6 +34,12 @@ buildingSMART의 공개 명세만 보고 새로 작성했습니다.
 - **화면**: 한국어·영어·일본어·중국어(간체)·독일어, 밝은·어두운 테마, 터치 조작, 홈 화면에 추가하면 인터넷 없이도 열림
 - **예제**: 「예제 열기」나 `?sample`로 2층 집 예제(`public/samples/opencad-sample-house.ifc`, 벽 8·슬래브 3·창 12·문 1·실 2)를 엽니다.
 
+## 방문 통계
+
+공식 주소(gyutae-kim.github.io)에서는 다른 OpenCAD 앱과 같은 동의 상자를 띄우고 Google Analytics로 방문과 기능 사용(파일 열기 성공·실패, 저장·일람표 CSV·그림 내보내기)을 셉니다.
+파일 이름·내용·입력한 주소는 보내지 않습니다. 「수집 안 함」을 고르면 보내지 않고, 다른 웹페이지에 넣은 화면(iframe)과 로컬 실행에서는 켜지지 않습니다.
+설정과 이벤트는 [opencad-site-kit](https://github.com/GyuTae-Kim/opencad-site-kit)의 `OPENCAD_ANALYTICS`, 쿠키와 광고는 [개인정보 처리 안내](https://gyutae-kim.github.io/privacy.html)에 있습니다.
+
 ## 아직 안 되는 것
 
 - 면적·각도 측정. 섹션 박스는 고른 요소 둘레로만 만들고 손잡이로 크기를 바꾸지 못합니다.
