@@ -1,0 +1,197 @@
+// @vitest-environment jsdom
+/**
+ * 「공유용 HTML로 저장」(opencad-site-kit/share-html): 문서 메뉴 자리·문서 없을 때 숨김, 이름(<원본>.html)·언어,
+ * 넣는 바이트(편집 없음 = 연 원본, 편집함 = 「저장」 바이트 — .ifczip은 .ifczip으로), 오류 글.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SHARE_HTML_MAX_BYTES } from 'opencad-site-kit/share-html';
+import { IfcApp, SHARE_HINT, SHARE_LIMIT, readBytes } from '../../src/app/app';
+import { ModelClient } from '../../src/app/client';
+import { setScreenLanguage } from '../../src/app/screen';
+import { FakeWorker, smallIndex, tick } from './fakes';
+
+const SOURCE = 'ISO-10303-21;\nHEADER;FILE_NAME(\'house.ifc\');ENDSEC;\nDATA;#1=IFCPROJECT(\'0\',$,\'집\',$,$,$,$,$,$);ENDSEC;\nEND-ISO-10303-21;\n';
+const REPORT = { bytes: 1, created: 0, modified: 1, deleted: 0, problems: [], ms: 1 };
+
+let saved: { name: string; blob: Blob }[] = [];
+let lastBlob: Blob | null = null;
+
+beforeEach(() => {
+  saved = [];
+  // 받는 쪽 꼴을 쉽게 견주려고 gzip 없이(base64 원본 그대로) — 이 환경의 Blob에는 stream()이 없다
+  vi.stubGlobal('CompressionStream', undefined);
+  URL.createObjectURL = vi.fn((b: Blob) => ((lastBlob = b), 'blob:share')) as unknown as typeof URL.createObjectURL;
+  URL.revokeObjectURL = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    saved.push({ name: this.download, blob: lastBlob! });
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  setScreenLanguage('ko');
+  document.body.innerHTML = '';
+});
+
+async function opened(name = 'house.ifc', file: Blob = new Blob([SOURCE])) {
+  document.body.innerHTML = '<div id="app"></div>';
+  const root = document.getElementById('app')!;
+  const box: { worker?: FakeWorker } = {};
+  const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => (box.worker = new FakeWorker()) }), noViewer: true });
+  app.mount();
+  void app.openFile(file, name);
+  for (let i = 0; i < 10 && !box.worker?.last('open'); i++) await tick();
+  const w = box.worker!;
+  const req = w.last('open')!.req!;
+  w.emit({ t: 'index', req, data: smallIndex() });
+  w.emit({ t: 'geometryDone', req, products: 3, failed: 0 });
+  await tick();
+  return { app, root, w };
+}
+
+const moreButton = (root: HTMLElement): HTMLButtonElement => root.querySelector<HTMLButtonElement>('button[aria-label="문서 메뉴"]')!;
+
+function menuItems(root: HTMLElement): HTMLButtonElement[] {
+  moreButton(root).click();
+  return [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')];
+}
+
+async function until(test: () => unknown, rounds = 40): Promise<void> {
+  for (let i = 0; i < rounds && !test(); i++) await tick();
+}
+
+/** 받은 공유 HTML에서 품은 파일(이름·인코딩·바이트)과 요소 속성을 꺼낸다 */
+async function unpack(blob: Blob): Promise<{ doc: Document; name: string; encoding: string; bytes: Uint8Array }> {
+  const text = new TextDecoder().decode(await readBytes(blob));
+  const doc = new DOMParser().parseFromString(text, 'text/html');
+  const box = doc.getElementById('opencad-file')!;
+  return { doc, name: box.dataset.name!, encoding: box.dataset.encoding!, bytes: new Uint8Array(Buffer.from(box.textContent!.trim(), 'base64')) };
+}
+
+async function share(app: IfcApp): Promise<void> {
+  await app.saveShareHtml();
+}
+
+/** 이름 하나를 고쳐 문서를 편집한 상태로(dirty) */
+async function edit(app: IfcApp, w: FakeWorker): Promise<void> {
+  const editing = app.edit({ c: 'setAttr', targets: [10], attr: 'Name', value: '벽-02' });
+  await until(() => w.last('edit'));
+  w.emit({ t: 'changed', req: w.last('edit')!.req, summary: { model: 1, label: '이름', elements: [10], dirty: true, undo: '이름' } });
+  await editing;
+}
+
+describe('「공유용 HTML로 저장」 menu item', () => {
+  it('sits in the document menu after the picture export, with the hint as its tooltip', async () => {
+    const { root } = await opened();
+    const labels = menuItems(root).map((b) => b.querySelector('.menu-label')!.textContent);
+    expect(labels.slice(0, 4)).toEqual(['파일 열기', '저장', '화면 그림 저장(PNG)', '공유용 HTML로 저장']);
+    const item = [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.textContent === '공유용 HTML로 저장')!;
+    expect(item.title).toBe(SHARE_HINT);
+    expect(SHARE_HINT).toContain('받는 사람이 원본 파일도 꺼낼 수 있습니다.');
+    expect(item.disabled).toBe(false);
+  });
+
+  it('is not offered once the document is closed', async () => {
+    const { app, root } = await opened();
+    app.closeToStart();
+    const labels = menuItems(root).map((b) => b.querySelector('.menu-label')!.textContent);
+    expect(labels).not.toContain('공유용 HTML로 저장');
+    await app.saveShareHtml();
+    expect(saved).toEqual([]);
+  });
+
+  it('keeps the shared size limit in step with site-kit', () => {
+    expect(SHARE_LIMIT).toBe(SHARE_HTML_MAX_BYTES);
+  });
+});
+
+describe('share HTML file', () => {
+  it('saves <name>.html holding the opened original bytes for an unedited document (clicked from the menu)', async () => {
+    const { root, w } = await opened();
+    const item = menuItems(root).find((b) => b.textContent === '공유용 HTML로 저장')!;
+    item.click();
+    await until(() => saved.length);
+    expect(saved.map((s) => s.name)).toEqual(['house.ifc.html']);
+    expect(saved[0]!.blob.type).toBe('text/html;charset=utf-8');
+    const { doc, name, encoding, bytes } = await unpack(saved[0]!.blob);
+    expect(name).toBe('house.ifc');
+    expect(encoding).toBe('identity');
+    expect(bytes).toEqual(new Uint8Array(await readBytes(new Blob([SOURCE]))));
+    const viewer = doc.querySelector('opencad-viewer')!;
+    expect(viewer.getAttribute('app')).toBe('ifc');
+    expect(viewer.getAttribute('lang')).toBe('ko');
+    expect(viewer.hasAttribute('base')).toBe(false);
+    // 편집이 없으면 워커에 저장을 묻지 않는다
+    expect(w.last('save')).toBeUndefined();
+    expect(root.querySelector('.toast')!.textContent).toBe('공유용 HTML로 저장했습니다. 받는 사람이 원본 파일도 꺼낼 수 있습니다.');
+  });
+
+  it('uses the screen language for the share page', async () => {
+    const { app } = await opened();
+    setScreenLanguage('ja');
+    await share(app);
+    const { doc } = await unpack(saved[0]!.blob);
+    expect(doc.documentElement.lang).toBe('ja');
+    expect(doc.querySelector('opencad-viewer')!.getAttribute('lang')).toBe('ja');
+  });
+
+  it('embeds the bytes the app「저장」makes for an edited document (IFC, header time touched)', async () => {
+    const { app, w } = await opened();
+    await edit(app, w);
+    const sharing = share(app);
+    await until(() => w.last('save'));
+    const s = w.last('save')!;
+    expect(s.opts).toEqual({ zip: false, touchHeader: true });
+    w.emit({ t: 'saved', req: s.req, file: new Blob(['EDITED IFC']), report: REPORT });
+    await sharing;
+    const { name, bytes } = await unpack(saved[0]!.blob);
+    expect(saved[0]!.name).toBe('house.ifc.html');
+    expect(name).toBe('house.ifc');
+    expect(new TextDecoder().decode(bytes)).toBe('EDITED IFC');
+    // 공유는 저장이 아니다 — 고친 내용 표시는 그대로
+    expect(app.snapshot().dirty).toBe(true);
+  });
+
+  it('keeps an edited .ifczip as .ifczip (zip save) under its own name', async () => {
+    const { app, w } = await opened('tower.ifczip', new Blob(['PK\u0003\u0004zip']));
+    await edit(app, w);
+    const sharing = share(app);
+    await until(() => w.last('save'));
+    expect(w.last('save')!.opts).toEqual({ zip: true, touchHeader: true });
+    w.emit({ t: 'saved', req: w.last('save')!.req, file: new Blob(['PK\u0003\u0004zipped edit']), report: REPORT });
+    await sharing;
+    expect(saved[0]!.name).toBe('tower.ifczip.html');
+    const { name, bytes } = await unpack(saved[0]!.blob);
+    expect(name).toBe('tower.ifczip');
+    expect(new TextDecoder().decode(bytes)).toBe('PK\u0003\u0004zipped edit');
+  });
+});
+
+describe('share HTML errors', () => {
+  it('refuses an original larger than 200 MB without reading it', async () => {
+    const big = new Blob([SOURCE]);
+    Object.defineProperty(big, 'size', { value: SHARE_LIMIT + 1 });
+    const { app, root } = await opened('big.ifc', big);
+    await share(app);
+    expect(saved).toEqual([]);
+    expect(root.querySelector('.toast.error')!.textContent).toBe('200 MB보다 큰 파일은 공유용 HTML로 만들 수 없습니다.');
+  });
+
+  it('refuses an empty saved file and reports a failed save with the app save message', async () => {
+    const { app, root, w } = await opened();
+    await edit(app, w);
+    let sharing = share(app);
+    await until(() => w.last('save'));
+    w.emit({ t: 'saved', req: w.last('save')!.req, file: new Blob([]), report: REPORT });
+    await sharing;
+    expect(root.querySelector('.toast.error')!.textContent).toBe('빈 파일은 공유용 HTML로 만들 수 없습니다.');
+    const before = w.sent.length;
+    sharing = share(app);
+    await until(() => w.sent.length > before);
+    w.emit({ t: 'error', req: w.last('save')!.req, code: 'write', message: '쓰기 실패' });
+    await sharing;
+    expect(root.querySelector('.toast.error:last-child')!.textContent).toBe('저장하지 못했습니다: 쓰기 실패');
+    expect(saved).toEqual([]);
+  });
+});

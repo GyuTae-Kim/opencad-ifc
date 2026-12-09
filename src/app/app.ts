@@ -15,6 +15,7 @@ import { adSlot } from 'opencad-site-kit/ads';
 import { beginOpen, showAnalyticsSettings, trackExport, type InputKind, type OpenAttempt } from 'opencad-site-kit/analytics';
 import { isFramed } from 'opencad-site-kit/embed/app';
 import { openUrlFinalAllowed, openUrlInit, openUrlLink, resolveOpenUrl, type OpenUrlTarget } from 'opencad-site-kit/open-url';
+import type { ShareLanguage } from 'opencad-site-kit/share-html';
 import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
 import { Cancelled, ModelClient, ModelError, openErrorText, type OpenResult, type Stage } from './client';
 import { colorByDialog, colorGroups, legendView } from './colorby';
@@ -32,7 +33,7 @@ import { scheduleDialog } from './schedule';
 import { SceneBuilder, parseMeshId } from './scene';
 import { boxMargin, boxPlanes, planCutZ, planPlane, type Box6 } from './section';
 import { SearchPanel } from './filter';
-import { uiText } from './screen';
+import { screenLanguage, uiText } from './screen';
 import { SAMPLE } from './sample';
 import { applyTheme, readStoredTheme, resolveTheme, safeLocalStorage, systemDark, writeStoredTheme, type Theme } from './theme';
 import { TreeModel } from './tree';
@@ -48,6 +49,13 @@ export const ACCEPT = '.ifc,.ifczip';
 export const CSV_TOOL_URL = 'ifc-csv-converter/';
 /** 이보다 큰 파일은 메모리 경고 */
 export const LARGE_FILE = 300 * 1024 * 1024;
+/**
+ * 공유용 HTML에 넣을 수 있는 가장 큰 파일 — opencad-site-kit/share-html의 SHARE_HTML_MAX_BYTES와 같은 값(시험이 견준다).
+ * 그 모듈은 요소 원문을 품어 커서 쓸 때 나눠 받으므로 값만 여기 둔다. 이보다 큰 원본은 열 때 붙잡아 두지 않는다
+ */
+export const SHARE_LIMIT = 200 * 1024 * 1024;
+/** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
+export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
 const STAGE_TEXT: Record<Stage, string> = {
   unpack: '압축 푸는 중',
@@ -140,6 +148,8 @@ export class IfcApp {
   private sourceUrl: string | null = null;
   /** 받는 중인 주소 파일(다른 파일을 열거나 취소하면 멈춘다) */
   private download: AbortController | null = null;
+  /** 연 원본 파일(「공유용 HTML로 저장」 — 편집하지 않은 문서는 이 바이트 그대로). SHARE_LIMIT보다 크면 붙잡지 않는다 */
+  private docFile: Blob | null = null;
   private readonly selected = new Set<ExpressId>();
   private primary: ExpressId | null = null;
   private propsToken = 0;
@@ -547,6 +557,7 @@ export class IfcApp {
     this.closeDoc();
     this.docName = name;
     this.sourceUrl = source ?? null;
+    this.docFile = file.size <= SHARE_LIMIT ? file : null;
     this.model++;
     const model = this.model;
     this.builder = new SceneBuilder(model);
@@ -693,6 +704,7 @@ export class IfcApp {
     this.undoLabel = this.redoLabel = undefined;
     this.saveHandle = undefined;
     this.sourceUrl = null;
+    this.docFile = null;
     this.selected.clear();
     this.primary = null;
     this.storeyOnly = this.planned = null;
@@ -1276,9 +1288,53 @@ export class IfcApp {
     } catch (e) {
       this.notify('error', e instanceof ModelError ? `저장하지 못했습니다: ${e.message}` : '저장하지 못했습니다.');
     } finally {
-      this.status.progress.hidden = true;
-      this.status.cancel.hidden = true;
-      if (this.result) this.status.geom.textContent = this.result.failed ? `형상 ${fmtCount(this.result.products)}개 · 실패 ${fmtCount(this.result.failed)}개` : `형상 ${fmtCount(this.result.products)}개`;
+      this.saveDone();
+    }
+  }
+
+  /** 저장 진행을 걷고 상태 막대를 형상 글로 되돌린다 */
+  private saveDone(): void {
+    this.status.progress.hidden = true;
+    this.status.cancel.hidden = true;
+    if (this.result) this.status.geom.textContent = this.result.failed ? `형상 ${fmtCount(this.result.products)}개 · 실패 ${fmtCount(this.result.failed)}개` : `형상 ${fmtCount(this.result.products)}개`;
+  }
+
+  /**
+   * 공유용 HTML로 저장(opencad-site-kit/share-html): 받는 사람이 아무 브라우저에서 이 앱으로 모형을 보는 HTML 한 파일.
+   * 편집하지 않은 문서는 연 원본 바이트를 그대로, 편집한 문서는 「저장」이 만드는 바이트(원본이 .ifczip이면 .ifczip, 머리 시각 갱신)를 품는다.
+   * 이름은 원본 이름 그대로(<이름>.html), 언어는 지금 화면 언어. 공유 모듈은 이때 나눠 받는다.
+   * 방문 통계: 공용 형식 목록(ExportFormat)에 html이 없어 세지 않는다.
+   */
+  async saveShareHtml(): Promise<void> {
+    const name = this.docName;
+    if (!name) return;
+    const model = this.model;
+    const edited = this.dirty;
+    try {
+      const share = await import('opencad-site-kit/share-html');
+      let file: Blob;
+      if (edited) {
+        this.status.progress.hidden = false;
+        this.status.geom.textContent = STAGE_TEXT.save;
+        try {
+          file = (await this.client.save({ zip: /\.ifczip$/i.test(name), touchHeader: true }, (stage, f) => this.progress(stage, f))).file;
+        } finally {
+          this.saveDone();
+        }
+      } else if (this.docFile) file = this.docFile;
+      else throw new share.ShareHtmlError('too-large');
+      if (file.size > share.SHARE_HTML_MAX_BYTES) throw new share.ShareHtmlError('too-large');
+      // 원본 Blob은 여기서 읽는다(Blob.arrayBuffer가 없는 옛 브라우저도). 빈 파일·크기는 shareHtml이 다시 본다
+      const html = await share.shareHtml({ app: 'ifc', name, data: new Uint8Array(await readBytes(file)), lang: screenLanguage() as ShareLanguage });
+      if (model !== this.model) return;
+      const out = await saveBlob(html, share.shareHtmlName(name));
+      if (out.via !== 'cancelled') this.notify('info', '공유용 HTML로 저장했습니다. 받는 사람이 원본 파일도 꺼낼 수 있습니다.');
+    } catch (e) {
+      if (model !== this.model) return;
+      const code = (e as { name?: string; code?: string } | null)?.name === 'ShareHtmlError' ? (e as { code: string }).code : '';
+      if (code === 'empty') this.notify('error', '빈 파일은 공유용 HTML로 만들 수 없습니다.');
+      else if (code === 'too-large') this.notify('error', '200 MB보다 큰 파일은 공유용 HTML로 만들 수 없습니다.');
+      else this.notify('error', e instanceof ModelError ? `저장하지 못했습니다: ${e.message}` : '저장하지 못했습니다.');
     }
   }
 
@@ -1313,6 +1369,7 @@ export class IfcApp {
           { label: '파일 열기', key: 'Ctrl+O', run: () => this.chooseFile() },
           { label: '저장', key: 'Ctrl+S', run: () => void this.save(), disabled: !this.index },
           { label: '화면 그림 저장(PNG)', run: () => void this.saveImage(), disabled: !this.viewer },
+          ...(this.docName ? [{ label: '공유용 HTML로 저장', title: SHARE_HINT, run: () => void this.saveShareHtml() }] : []),
           // 주소로 연 문서만(끌어 놓기·파일 고르기로 연 문서는 주소가 없다)
           ...(this.sourceUrl ? [{ label: '링크 복사', run: () => this.copyLink() }] : []),
           'sep',
