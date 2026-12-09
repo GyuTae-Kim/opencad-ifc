@@ -35,12 +35,13 @@ function picker(): SavePicker | null {
   return w.showSaveFilePicker;
 }
 
-/** 고르기 창의 파일 형식(이름의 확장자로 — 그림·일람표도 같은 저장 길을 쓴다) */
+/** 고르기 창의 파일 형식(이름의 확장자로 — 그림·일람표·공유용 HTML도 같은 저장 길을 쓴다) */
 const PICK_TYPES: Record<string, { description: string; accept: Record<string, string[]> }> = {
   ifc: { description: 'IFC', accept: { 'application/x-step': ['.ifc'] } },
   ifczip: { description: 'IFC ZIP', accept: { 'application/zip': ['.ifczip'] } },
   png: { description: 'PNG', accept: { 'image/png': ['.png'] } },
   csv: { description: 'CSV', accept: { 'text/csv': ['.csv'] } },
+  html: { description: 'HTML', accept: { 'text/html': ['.html'] } },
 };
 
 /** 이름에 맞는 고르기 창 형식(모르는 확장자는 IFC) */

@@ -10,6 +10,8 @@ export interface MenuItem {
   disabled?: boolean;
   /** 단축키 표시(글 그대로) */
   key?: string;
+  /** 짧은 안내(툴팁) */
+  title?: string;
 }
 
 let openMenuEl: HTMLElement | null = null;
@@ -31,7 +33,7 @@ export function openMenu(anchor: HTMLElement, items: readonly (MenuItem | 'sep')
       menu.append(h('div', { class: 'menu-sep', role: 'separator' }));
       continue;
     }
-    const b = h('button', { type: 'button', class: 'menu-item', role: it.checked === undefined ? 'menuitem' : 'menuitemradio', tabindex: -1, disabled: !!it.disabled });
+    const b = h('button', { type: 'button', class: 'menu-item', role: it.checked === undefined ? 'menuitem' : 'menuitemradio', tabindex: -1, disabled: !!it.disabled, title: it.title });
     if (it.checked !== undefined) b.setAttribute('aria-checked', it.checked ? 'true' : 'false');
     b.append(h('span', { class: 'check', 'aria-hidden': 'true' }, it.checked ? '✓' : ''), h('span', { class: 'menu-label' }, it.label));
     if (it.key) b.append(h('span', { class: 'menu-key', translate: 'no' }, it.key));

@@ -425,5 +425,10 @@
   "http·https 주소의 파일만 열 수 있습니다.": "Nur Dateien unter http- oder https-URLs können geöffnet werden.",
   "다른 사이트의 파일은 https 주소만 열 수 있습니다.": "Dateien anderer Websites können nur über https-URLs geöffnet werden.",
   "사용자 이름이나 암호가 든 주소는 열 수 없습니다.": "URLs mit Benutzername oder Passwort können nicht geöffnet werden.",
-  "파일 주소가 다른 곳으로 넘겨져 받지 않았습니다.": "Die Datei-URL wurde an einen anderen Ort weitergeleitet; die Datei wurde nicht geladen."
+  "파일 주소가 다른 곳으로 넘겨져 받지 않았습니다.": "Die Datei-URL wurde an einen anderen Ort weitergeleitet; die Datei wurde nicht geladen.",
+  "공유용 HTML로 저장": "Als Freigabe-HTML speichern",
+  "받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.": "Speichert eine einzelne HTML-Datei, die Empfänger ohne Installation direkt im Browser ansehen können. Die Ansicht lädt die OpenCAD-App aus dem Internet. Die Datei ist unverändert enthalten, daher können Empfänger auch die Originaldatei herausholen.",
+  "공유용 HTML로 저장했습니다. 받는 사람이 원본 파일도 꺼낼 수 있습니다.": "Als Freigabe-HTML gespeichert. Empfänger können auch die Originaldatei herausholen.",
+  "빈 파일은 공유용 HTML로 만들 수 없습니다.": "Eine leere Datei kann nicht als Freigabe-HTML gespeichert werden.",
+  "200 MB보다 큰 파일은 공유용 HTML로 만들 수 없습니다.": "Dateien über 200 MB können nicht als Freigabe-HTML gespeichert werden."
 }
