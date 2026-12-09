@@ -379,6 +379,16 @@ select {
   color: var(--text-dim);
   font-size: 12px;
 }
+/* 아래쪽 줄의 「방문 통계 설정」: 링크와 같은 모양의 단추(쪽을 떠나지 않고 설정 상자를 연다) */
+.foot .link-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent-fg);
+  text-decoration: underline;
+  cursor: pointer;
+}
 .opencad-ad {
   margin-top: 16px;
 }
