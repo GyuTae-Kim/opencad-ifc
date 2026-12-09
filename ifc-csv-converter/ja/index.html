@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <base href="../">
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- localized-metadata:start --><title translate="no">IFC Excel変換 — BIMの数量・プロパティ集計表をCSVで無料抽出 | OpenCAD</title>
+    <link rel="canonical" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/ja/">
+    <link rel="sitemap" type="application/xml" href="https://gyutae-kim.github.io/opencad-ifc/sitemap.xml">
+    <meta name="description" content="IFC（BIM）ファイルの要素リストと数量（Qtoの面積・体積・長さ）・プロパティを、Excelでそのまま開けるCSV集計表として取り出す無料のWebツールです。クラス・階・タイプ・マテリアル別にまとめて個数と合計を出し、複数のファイルを一度に変換してZIPで取得できます。ファイルはサーバーに送らず、ブラウザで処理します。">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <meta name="author" content="Sean Kim">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="IFC Excel変換 — BIMの数量・プロパティ集計表をCSVで無料抽出 | OpenCAD">
+    <meta name="twitter:description" content="IFC（BIM）ファイルの要素リストと数量（Qtoの面積・体積・長さ）・プロパティを、Excelでそのまま開けるCSV集計表として取り出す無料のWebツールです。クラス・階・タイプ・マテリアル別にまとめて個数と合計を出し、複数のファイルを一度に変換してZIPで取得できます。ファイルはサーバーに送らず、ブラウザで処理します。">
+    <meta name="twitter:image" content="https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg">
+    <meta name="twitter:image:alt" content="OpenCAD IFC ビューアーで 2 階建てのサンプル住宅を開き、壁を 1 枚選んだ画面">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="OpenCAD IFC ビューアー">
+    <meta property="og:locale" content="ja_JP">
+    <meta property="og:title" content="IFC Excel変換 — BIMの数量・プロパティ集計表をCSVで無料抽出 | OpenCAD">
+    <meta property="og:description" content="IFC（BIM）ファイルの要素リストと数量（Qtoの面積・体積・長さ）・プロパティを、Excelでそのまま開けるCSV集計表として取り出す無料のWebツールです。クラス・階・タイプ・マテリアル別にまとめて個数と合計を出し、複数のファイルを一度に変換してZIPで取得できます。ファイルはサーバーに送らず、ブラウザで処理します。">
+    <meta property="og:url" content="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/ja/">
+    <meta property="og:image" content="https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg">
+    <meta property="og:image:secure_url" content="https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="OpenCAD IFC ビューアーで 2 階建てのサンプル住宅を開き、壁を 1 枚選んだ画面">
+    <link rel="alternate" hreflang="ko" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/">
+    <link rel="alternate" hreflang="en" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/">
+    <link rel="alternate" hreflang="ja" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/ja/">
+    <link rel="alternate" hreflang="zh-CN" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/zh-CN/">
+    <link rel="alternate" hreflang="de" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/de/">
+    <link rel="alternate" hreflang="x-default" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/">
+    <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/ja/#app","name":"OpenCAD IFC CSV変換","alternateName":"IFC Excel変換ツール","applicationCategory":"DesignApplication","applicationSubCategory":"IFC CSV変換ツール","operatingSystem":"Web browser","browserRequirements":"JavaScript対応ブラウザ","isAccessibleForFree":true,"license":"https://github.com/GyuTae-Kim/opencad-ifc/blob/main/LICENSE","offers":{"@type":"Offer","price":"0","priceCurrency":"KRW"},"featureList":["IFC2X3・IFC4・IFC4X3モデルの集計表をCSVで抽出","クラス・階・タイプ・マテリアル別のグループ化と個数","IFC数量セット（Qto）の合計とプロパティセット（Pset）の列","複数のファイルを順番に変換してZIPでダウンロード"],"sameAs":"https://github.com/GyuTae-Kim/opencad-ifc","url":"https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/ja/","description":"IFC（BIM）ファイルの要素リストと数量（Qtoの面積・体積・長さ）・プロパティを、Excelでそのまま開けるCSV集計表として取り出す無料のWebツールです。クラス・階・タイプ・マテリアル別にまとめて個数と合計を出し、複数のファイルを一度に変換してZIPで取得できます。ファイルはサーバーに送らず、ブラウザで処理します。","inLanguage":"ja","image":"https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg","author":{"@type":"Person","name":"Sean Kim","url":"https://gyutae-kim.github.io/ja/"},"dateModified":"2026-12-09T20:16:05Z"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Sean Kim","item":"https://gyutae-kim.github.io/ja/"},{"@type":"ListItem","position":2,"name":"OpenCAD","item":"https://gyutae-kim.github.io/ja/opencad"},{"@type":"ListItem","position":3,"name":"OpenCAD IFC ビューアー","item":"https://gyutae-kim.github.io/opencad-ifc/ja/"},{"@type":"ListItem","position":4,"name":"IFC CSV変換","item":"https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/ja/"}]}]}</script><!-- localized-metadata:end -->
+    <meta name="theme-color" content="#1d2229" />
+    <!-- 첫 그림 전 테마: 앱과 같은 저장 값(opencad-ifc.theme — 앱 index.html·src/app/theme.ts와 같은 열쇠), 없으면 시스템 설정. 머리 색도 앱과 같은 값 -->
+    <script>
+      (function () {
+        var t = null;
+        try {
+          t = localStorage.getItem('opencad-ifc.theme');
+        } catch (e) {}
+        if (t !== 'light' && t !== 'dark') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', t === 'dark' ? '#1d2229' : '#f4f5f7');
+      })();
+    </script>
+    <!-- 앱 뿌리의 파일(도구 쪽은 앱 뿌리 아래 한 단계 — 언어 쪽은 빌드가 넣는 base가 이 폴더를 가리킨다). 홈 화면 앱 정보는 앱 것을 그대로 쓴다 -->
+    <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+    <link rel="manifest" href="../ja/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="IFC ビューアー" />
+    <script type="module" crossorigin src="../assets/ifc-csv-converter-C-1ygILa.js"></script>
+    <link rel="modulepreload" crossorigin href="../assets/schedulespec-BdCdyMeO.js">
+    <link rel="stylesheet" crossorigin href="../assets/ifc-csv-converter-BPGRQ9pT.css">
+  </head>
+  <body>
+    <div id="app" class="cv-app">
+      <!-- 앱 뿌리(IFC 뷰어) 링크는 상대 주소 ../ — 빌드 번역기가 언어 쪽마다 그 쪽 주소에서 풀어 앱의 그 언어 주소로 바꾼다(opencad-site-kit #33) -->
+      <header class="cv-top">
+        <nav class="cv-crumbs" aria-label="パンくずリスト">
+          <a class="cv-brand" href="https://gyutae-kim.github.io/opencad-ifc/ja/">OpenCAD IFC ビューアー</a>
+          <span class="cv-sep" aria-hidden="true">›</span>
+          <span aria-current="page">CSV変換</span>
+        </nav>
+        <a class="btn cv-viewer-link" href="https://gyutae-kim.github.io/opencad-ifc/ja/">IFC ビューアーを開く</a>
+      </header>
+      <main class="cv-main"><nav data-static-languages aria-label="Language"><a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/" lang="ko" hreflang="ko">한국어</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/" lang="en" hreflang="en">English</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/ja/" lang="ja" hreflang="ja" aria-current="true">日本語</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/zh-CN/" lang="zh-CN" hreflang="zh-CN">简体中文</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/de/" lang="de" hreflang="de">Deutsch</a></nav>
+        <h1>IFC Excel（CSV）変換</h1>
+        <p class="cv-lead">IFC（BIM）ファイルの要素リストと数量・プロパティを集計表として取り出し、Excelでそのまま開けるCSVで保存します。クラス・階・タイプ・マテリアル別にまとめて個数と数量の合計を出し、複数のファイルを一度に変換できます。無料で、インストールや会員登録は不要です。ファイルはサーバーに送らず、このブラウザ内だけで処理します。</p>
+
+        <!-- 일람표 고르기: IFC 뷰어 「일람표」 대화 상자와 같은 이름·같은 처음 값(src/app/schedulespec.ts COLUMN_PRESETS — 값은 그 번호). 대상은 「모든 요소」 -->
+        <section class="cv-card cv-tool" aria-label="集計表の設定とファイル">
+          <fieldset class="cv-formats">
+            <legend>グループ化</legend>
+            <div class="cv-options">
+              <label class="cv-option"><input type="radio" name="group" value="0" checked /><span class="cv-option-text"><b>グループ化しない</b><span>要素ごとに1行並べた要素リスト</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="1" /><span class="cv-option-text"><b>クラス</b><span>IfcWall などのクラスごとに1行と個数</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="2" /><span class="cv-option-text"><b>階</b><span>階ごとに1行と個数</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="3" /><span class="cv-option-text"><b>タイプ</b><span>タイプごとに1行と個数</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="4" /><span class="cv-option-text"><b>マテリアル</b><span>マテリアルごとに1行と個数</span></span></label>
+            </div>
+          </fieldset>
+          <fieldset class="cv-formats">
+            <legend>列</legend>
+            <div class="cv-checks">
+              <label class="cv-check"><input type="checkbox" name="column" value="0" checked /><span translate="no">Name</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="1" checked /><span>クラス</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="2" checked /><span>階</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="3" /><span>タイプ</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="4" /><span>マテリアル</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="5" /><span translate="no">GlobalId</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="6" /><span translate="no">Tag</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="7" /><span translate="no">ObjectType</span></label>
+            </div>
+            <label class="cv-field"><span>列を追加</span><input type="text" id="cv-extra" name="extra" autocomplete="off" spellcheck="false" placeholder="Pset_WallCommon.FireRating, Pset_WallCommon.IsExternal" /></label>
+            <label class="cv-field"><span>合計</span><input type="text" id="cv-sums" name="sums" autocomplete="off" spellcheck="false" placeholder="Qto_WallBaseQuantities.NetVolume" /></label>
+            <p class="cv-hint">パスは「プロパティセット.プロパティ」の形でカンマ区切りで入力します。合計は Qto_ で始まる数量に使えます。</p>
+            <p class="cv-spec-msg" id="cv-spec-msg" role="alert"></p>
+          </fieldset>
+          <p class="cv-rerun" id="cv-rerun-box" hidden><button type="button" class="btn primary" id="cv-rerun">この設定で再変換</button></p>
+
+          <div class="cv-drop" id="cv-drop">
+            <p class="cv-drop-title">IFCファイルをここにドラッグ＆ドロップしてください</p>
+            <p class="cv-drop-sub">複数のファイルを一度に追加できます。ファイルごとにCSVファイルを1つ、このブラウザで作成します。</p>
+            <button type="button" class="btn primary" id="cv-pick" disabled>ファイルを選択</button>
+            <input type="file" id="cv-input" accept=".ifc,.ifczip" multiple hidden />
+          </div>
+          <p class="cv-status" id="cv-status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="cv-card cv-results" id="cv-results" aria-labelledby="cv-results-title" hidden>
+          <div class="cv-results-head">
+            <h2 id="cv-results-title"></h2>
+            <button type="button" class="btn" id="cv-change">設定を変更</button>
+          </div>
+          <ul class="cv-files" id="cv-files"></ul>
+          <p class="cv-alert" id="cv-alert" role="alert"></p>
+          <div class="cv-actions">
+            <button type="button" class="btn primary" id="cv-zip" disabled>すべてZIPでダウンロード</button>
+            <button type="button" class="btn" id="cv-more">ファイルを追加</button>
+            <button type="button" class="btn" id="cv-clear">リストを空にする</button>
+          </div>
+          <p class="cv-hint">クラスで絞り込んだり表をプレビューしたりするには、IFC ビューアーの「集計表」を使ってください。</p>
+        </section>
+
+        <ul class="cv-facts">
+          <li>IFC2X3・IFC4・IFC4X3で保存した.ifcファイルと、圧縮した.ifczipファイルを追加できます。</li>
+          <li>IFC ビューアーの「集計表」で対象を「すべての要素」にしてCSVで保存したものと同じファイルを作成します。</li>
+          <li>Excelでそのまま開けるCSVで保存します。Excelファイル（.xlsx）は作成しません。</li>
+        </ul>
+        <div class="cv-ad" id="cv-ad"></div>
+
+        <section class="cv-guide" aria-labelledby="cv-what-title">
+          <h2 id="cv-what-title">IFC集計表とは</h2>
+          <p>IFC（Industry Foundation Classes）は、BIMモデルをプログラム間でやり取りするための国際標準（ISO 16739）形式です。壁・スラブ・ドアなどの要素ごとに、クラス（IfcWallなど）と名前、属する階、タイプ、マテリアル、プロパティセットと数量セットが入っています。</p>
+          <p>集計表は、この情報を要素ごとに1行ずつ、またはクラス・階・タイプ・マテリアル別にまとめて1行ずつ並べた表です。まとめると、各行の個数の列に要素の数が入ります。まとめた行のほかの列は、値がすべて同じならその値を、異なる場合は異なる値を3つまでカンマでつないで書き、それ以上あれば「…」を付けます。</p>
+          <p>表にはファイルの空間ツリーにあるすべてのオブジェクトが入ります。壁・柱などの要素だけでなく、プロジェクト・敷地・建物・階・空間と開口（IfcOpeningElement）も1行ずつ入るので、要素だけを見たい場合はExcelでクラスの列を使って絞り込んでください。</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-qto-title">
+          <h2 id="cv-qto-title">数量はどこから来るのか</h2>
+          <p>面積・体積・長さなどの数量は、ファイルに入っているIFC数量セット（名前がQto_で始まるIfcElementQuantity。例：Qto_WallBaseQuantities）の値をそのまま使います。要素にその数量がなければ、要素のタイプに付いたセットから探します。</p>
+          <p>形状から面積や体積を別に計算することはありません。作成プログラムがIFCに書き出すときに数量セットを含めていなければ、数量の欄は空になります。その場合は、作成プログラムのIFC書き出し設定で基本数量（Base Quantities）を含める項目をオンにして、もう一度書き出してください。</p>
+          <p>数量はファイルの単位設定に合わせてモデル単位に換算し、列見出しに単位（例：m³）を付けます。「合計」欄に入れた数量はまとめた行ごとに足し、表の最後の合計行に全体を足します。個数はまとめた行ごとに個数の列に数えます。</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-pset-title">
+          <h2 id="cv-pset-title">プロパティセットと列の追加</h2>
+          <p>「列を追加」に Pset_WallCommon.FireRating のような「プロパティセット.プロパティ」のパスをカンマ区切りで入れると、その値が列として入ります。セット名とプロパティ名は大文字と小文字を区別せず、要素になければタイプのセットから探します。要素とタイプの両方に同じプロパティがあれば、要素の値を使います。</p>
+          <p>基本属性 Name・Description・ObjectType・Tag・GlobalId・LongName・PredefinedType と、クラス・階・タイプ・マテリアル・マテリアルの厚さも列として入れられます。数量を合計せずに行ごとに見たい場合は、Qto_ のパスを「列を追加」に入れてください。</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-storey-title">
+          <h2 id="cv-storey-title">階と空間</h2>
+          <p>階の列には、要素が属する階（IfcBuildingStorey）の名前が入ります。空間（IfcSpace）に属する要素はその空間がある階を使い、どの階にも属さない要素は欄が空になります。IFC4X3モデルでは施設部分（IfcFacilityPart）も階として扱います。</p>
+          <p>空間も1行ずつ入るので、グループ化を「クラス」にして合計に Qto_SpaceBaseQuantities.NetFloorArea を入れると、空間の床面積の合計がわかります。階ごとに分けて見るには、グループ化で「階」を選んでください。</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-use-title">
+          <h2 id="cv-use-title">こんなときに使います</h2>
+          <ul>
+            <li>韓国調達庁の施設事業のように、BIM成果品をIFCファイルで提出させる公共事業で、提出前に要素の階・タイプ・プロパティと数量セットが入っているか確認するとき</li>
+            <li>中国など海外事業のBIM納品審査で、受け取ったIFCモデルの要素数とプロパティを表にまとめるとき</li>
+            <li>数量算出（積算）の基礎資料として、タイプ別の個数と数量の合計をExcelでまとめるとき</li>
+            <li>複数の作成プログラムが書き出したIFCファイルを同じ列で比べるとき</li>
+          </ul>
+          <p>この表はファイルに入っている値をそのまま集めたものです。公式の積算・審査プログラムの代わりにはならないため、納品基準と照らし合わせて確認してください。</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-csv-title">
+          <h2 id="cv-csv-title">CSVファイル</h2>
+          <p>CSVはカンマで区切ったテキストファイルで、Excel・Googleスプレッドシート・Numbersでそのまま開けます。Excelが韓国語・中国語・日本語を文字化けさせないよう、UTF-8 BOMを付けて保存します。</p>
+          <p>セルの文字列が = + - @ などで始まるとExcelが数式として実行するおそれがあるため、先頭にアポストロフィ（'）を付けます。数値はそのままです。Excelファイル（.xlsx）が必要な場合は、Excelで開いてから名前を付けて保存してください。</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-faq-title">
+          <h2 id="cv-faq-title">よくある質問</h2>
+          <details>
+            <summary>IFCファイルをExcelに変換するには？</summary>
+            <p>グループ化と列を選んだあと、「ファイルを選択」で.ifc・.ifczipファイルを選ぶか、この画面にドラッグ＆ドロップすると、ファイルごとにCSVを作成します。完了したら「ファイルをダウンロード」を押してExcelで開いてください。インストールや会員登録は不要です。</p>
+          </details>
+          <details>
+            <summary>Excelファイル（.xlsx）でも取得できますか？</summary>
+            <p>このツールはExcelでそのまま開けるCSVだけを作成します。文字化けしないようUTF-8 BOMを付けているので、Excelで開いてから.xlsxで保存し直してください。</p>
+          </details>
+          <details>
+            <summary>面積・体積などの数量の欄が空になっています。</summary>
+            <p>このツールは形状から数量を計算せず、ファイルに入っている数量セット（Qto_）の値だけを使います。作成プログラムのIFC書き出し設定で基本数量（Base Quantities）を含める項目をオンにして、もう一度書き出してください。IFC ビューアーで要素を選び、プロパティパネルにQto_セットがあるか確認できます。</p>
+          </details>
+          <details>
+            <summary>タイプ別の数量の合計はどう出しますか？</summary>
+            <p>グループ化で「タイプ」を選び、「合計」欄に Qto_WallBaseQuantities.NetVolume のような「数量セット.数量」のパスを入れてください。タイプごとに個数と合計が1行ずつ入り、表の最後に全体の合計行が付きます。数量セットの名前はクラスごとに異なるため（壁は Qto_WallBaseQuantities、スラブは Qto_SlabBaseQuantities、空間は Qto_SpaceBaseQuantities など）、複数をカンマ区切りで入れられます。</p>
+          </details>
+          <details>
+            <summary>どのIFCバージョンを追加できますか？</summary>
+            <p>IFC2X3・IFC4・IFC4X3スキーマで保存した.ifcファイルと、それをZIPで圧縮した.ifczipファイルを追加できます。作成プログラムに関係なく、ファイル形式が合っていれば使えます。XML形式（ifcXML）は追加できません。</p>
+          </details>
+          <details>
+            <summary>IFCファイルはサーバーにアップロードされますか？</summary>
+            <p>いいえ。ファイルの読み込みと集計表の作成はすべてお使いのブラウザ内で行い、IFCファイルをサーバーに送ることはありません。</p>
+          </details>
+          <details>
+            <summary>複数のファイルを一度に変換できますか？</summary>
+            <p>はい。複数のファイルをまとめて追加すると、同じ設定で1つずつ順に変換します。1つずつダウンロードするか、「すべてZIPでダウンロード」でまとめて取得でき、ファイル名は元の名前の後ろに -schedule.csv を付けたものです。</p>
+          </details>
+          <details>
+            <summary>IFC ビューアーの集計表と何が違いますか？</summary>
+            <p>同じ計算と同じCSV書き出しを使います。IFC ビューアーでは対象のクラスで絞り込み、表をプレビューしてから保存でき、このツールは3D画面なしで複数のファイルからすべての要素の表をまとめて作成します。</p>
+          </details>
+        </section>
+      </main>
+      <footer class="cv-foot">
+        <nav aria-label="サイト内移動"><a href="https://gyutae-kim.github.io/opencad-ifc/ja/">IFC ビューアーを開く</a> · <a href="https://gyutae-kim.github.io/ja/opencad">OpenCAD ツール一覧</a> · <a href="https://gyutae-kim.github.io/ja/">開発者ポートフォリオ</a> · <a href="https://github.com/GyuTae-Kim/opencad-ifc" target="_blank" rel="noopener noreferrer">GitHub のソースコード</a></nav>
+      </footer>
+    </div>
+    <noscript>この変換ツールにはJavaScriptが必要です。</noscript>
+  </body>
+</html>

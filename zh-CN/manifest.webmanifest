@@ -1,0 +1,51 @@
+{
+  "name": "OpenCAD IFC 查看器",
+  "short_name": "IFC 查看器",
+  "description": "无需安装即可打开 IFC（BIM）文件的免费查看器。浏览空间结构、属性和工程量，将明细表导出为 CSV，并可编辑属性后保存。文件不会上传到服务器，只在浏览器中处理。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "../",
+  "display": "standalone",
+  "background_color": "#1d2229",
+  "theme_color": "#1d2229",
+  "icons": [
+    {
+      "src": "../icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "../icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "../icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/x-step": [
+          ".ifc"
+        ],
+        "application/zip": [
+          ".ifczip"
+        ]
+      }
+    }
+  ],
+  "launch_handler": {
+    "client_mode": [
+      "focus-existing",
+      "auto"
+    ]
+  }
+}

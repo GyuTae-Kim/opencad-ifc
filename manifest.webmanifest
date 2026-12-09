@@ -1,0 +1,51 @@
+{
+  "name": "OpenCAD IFC 뷰어",
+  "short_name": "IFC 뷰어",
+  "description": "IFC(BIM) 파일을 설치 없이 여는 무료 뷰어입니다. 공간 구조와 속성·수량을 살펴보고, 일람표를 CSV로 내보내고, 속성을 고쳐 저장합니다. 파일은 서버에 올리지 않고 브라우저에서 처리합니다.",
+  "lang": "ko",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1d2229",
+  "theme_color": "#1d2229",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/x-step": [
+          ".ifc"
+        ],
+        "application/zip": [
+          ".ifczip"
+        ]
+      }
+    }
+  ],
+  "launch_handler": {
+    "client_mode": [
+      "focus-existing",
+      "auto"
+    ]
+  }
+}

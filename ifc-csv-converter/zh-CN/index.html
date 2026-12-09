@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <base href="../">
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- localized-metadata:start --><title translate="no">IFC 转 Excel — 免费将 BIM 工程量与属性明细表导出为 CSV | OpenCAD</title>
+    <link rel="canonical" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/zh-CN/">
+    <link rel="sitemap" type="application/xml" href="https://gyutae-kim.github.io/opencad-ifc/sitemap.xml">
+    <meta name="description" content="免费的网页工具，可将 IFC（BIM）文件的构件列表、工程量（Qto 面积、体积、长度）和属性提取为可直接用 Excel 打开的 CSV 明细表。可按类、楼层、类型、材质分组统计数量与合计，一次转换多个文件并打包为 ZIP 下载。文件在浏览器中处理，不会发送到服务器。">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <meta name="author" content="Sean Kim">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="IFC 转 Excel — 免费将 BIM 工程量与属性明细表导出为 CSV | OpenCAD">
+    <meta name="twitter:description" content="免费的网页工具，可将 IFC（BIM）文件的构件列表、工程量（Qto 面积、体积、长度）和属性提取为可直接用 Excel 打开的 CSV 明细表。可按类、楼层、类型、材质分组统计数量与合计，一次转换多个文件并打包为 ZIP 下载。文件在浏览器中处理，不会发送到服务器。">
+    <meta name="twitter:image" content="https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg">
+    <meta name="twitter:image:alt" content="用 OpenCAD IFC 查看器打开两层示例住宅并选中一面墙的界面">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="OpenCAD IFC 查看器">
+    <meta property="og:locale" content="zh_CN">
+    <meta property="og:title" content="IFC 转 Excel — 免费将 BIM 工程量与属性明细表导出为 CSV | OpenCAD">
+    <meta property="og:description" content="免费的网页工具，可将 IFC（BIM）文件的构件列表、工程量（Qto 面积、体积、长度）和属性提取为可直接用 Excel 打开的 CSV 明细表。可按类、楼层、类型、材质分组统计数量与合计，一次转换多个文件并打包为 ZIP 下载。文件在浏览器中处理，不会发送到服务器。">
+    <meta property="og:url" content="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/zh-CN/">
+    <meta property="og:image" content="https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg">
+    <meta property="og:image:secure_url" content="https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="用 OpenCAD IFC 查看器打开两层示例住宅并选中一面墙的界面">
+    <link rel="alternate" hreflang="ko" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/">
+    <link rel="alternate" hreflang="en" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/">
+    <link rel="alternate" hreflang="ja" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/ja/">
+    <link rel="alternate" hreflang="zh-CN" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/zh-CN/">
+    <link rel="alternate" hreflang="de" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/de/">
+    <link rel="alternate" hreflang="x-default" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/">
+    <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/zh-CN/#app","name":"OpenCAD IFC CSV 转换","alternateName":"IFC 转 Excel 工具","applicationCategory":"DesignApplication","applicationSubCategory":"IFC CSV 转换工具","operatingSystem":"Web browser","browserRequirements":"支持 JavaScript 的浏览器","isAccessibleForFree":true,"license":"https://github.com/GyuTae-Kim/opencad-ifc/blob/main/LICENSE","offers":{"@type":"Offer","price":"0","priceCurrency":"KRW"},"featureList":["将 IFC2X3、IFC4、IFC4X3 模型的明细表导出为 CSV","按类、楼层、类型、材质分组与计数","IFC 工程量集（Qto）合计与属性集（Pset）列","依次转换多个文件并打包为 ZIP 下载"],"sameAs":"https://github.com/GyuTae-Kim/opencad-ifc","url":"https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/zh-CN/","description":"免费的网页工具，可将 IFC（BIM）文件的构件列表、工程量（Qto 面积、体积、长度）和属性提取为可直接用 Excel 打开的 CSV 明细表。可按类、楼层、类型、材质分组统计数量与合计，一次转换多个文件并打包为 ZIP 下载。文件在浏览器中处理，不会发送到服务器。","inLanguage":"zh-CN","image":"https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg","author":{"@type":"Person","name":"Sean Kim","url":"https://gyutae-kim.github.io/zh-CN/"},"dateModified":"2026-12-09T20:16:05Z"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Sean Kim","item":"https://gyutae-kim.github.io/zh-CN/"},{"@type":"ListItem","position":2,"name":"OpenCAD","item":"https://gyutae-kim.github.io/zh-CN/opencad"},{"@type":"ListItem","position":3,"name":"OpenCAD IFC 查看器","item":"https://gyutae-kim.github.io/opencad-ifc/zh-CN/"},{"@type":"ListItem","position":4,"name":"IFC CSV 转换","item":"https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/zh-CN/"}]}]}</script><!-- localized-metadata:end -->
+    <meta name="theme-color" content="#1d2229" />
+    <!-- 첫 그림 전 테마: 앱과 같은 저장 값(opencad-ifc.theme — 앱 index.html·src/app/theme.ts와 같은 열쇠), 없으면 시스템 설정. 머리 색도 앱과 같은 값 -->
+    <script>
+      (function () {
+        var t = null;
+        try {
+          t = localStorage.getItem('opencad-ifc.theme');
+        } catch (e) {}
+        if (t !== 'light' && t !== 'dark') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', t === 'dark' ? '#1d2229' : '#f4f5f7');
+      })();
+    </script>
+    <!-- 앱 뿌리의 파일(도구 쪽은 앱 뿌리 아래 한 단계 — 언어 쪽은 빌드가 넣는 base가 이 폴더를 가리킨다). 홈 화면 앱 정보는 앱 것을 그대로 쓴다 -->
+    <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+    <link rel="manifest" href="../zh-CN/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="IFC 查看器" />
+    <script type="module" crossorigin src="../assets/ifc-csv-converter-C-1ygILa.js"></script>
+    <link rel="modulepreload" crossorigin href="../assets/schedulespec-BdCdyMeO.js">
+    <link rel="stylesheet" crossorigin href="../assets/ifc-csv-converter-BPGRQ9pT.css">
+  </head>
+  <body>
+    <div id="app" class="cv-app">
+      <!-- 앱 뿌리(IFC 뷰어) 링크는 상대 주소 ../ — 빌드 번역기가 언어 쪽마다 그 쪽 주소에서 풀어 앱의 그 언어 주소로 바꾼다(opencad-site-kit #33) -->
+      <header class="cv-top">
+        <nav class="cv-crumbs" aria-label="面包屑导航">
+          <a class="cv-brand" href="https://gyutae-kim.github.io/opencad-ifc/zh-CN/">OpenCAD IFC 查看器</a>
+          <span class="cv-sep" aria-hidden="true">›</span>
+          <span aria-current="page">CSV 转换</span>
+        </nav>
+        <a class="btn cv-viewer-link" href="https://gyutae-kim.github.io/opencad-ifc/zh-CN/">打开 IFC 查看器</a>
+      </header>
+      <main class="cv-main"><nav data-static-languages aria-label="Language"><a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/" lang="ko" hreflang="ko">한국어</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/" lang="en" hreflang="en">English</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/ja/" lang="ja" hreflang="ja">日本語</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/zh-CN/" lang="zh-CN" hreflang="zh-CN" aria-current="true">简体中文</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/de/" lang="de" hreflang="de">Deutsch</a></nav>
+        <h1>IFC 转 Excel（CSV）</h1>
+        <p class="cv-lead">将 IFC（BIM）文件中的构件列表、工程量和属性提取为明细表，并保存为可直接用 Excel 打开的 CSV。可按类、楼层、类型或材质分组统计数量和工程量合计，并可一次转换多个文件。免费使用，无需安装或注册；文件不会发送到服务器，只在此浏览器中处理。</p>
+
+        <!-- 일람표 고르기: IFC 뷰어 「일람표」 대화 상자와 같은 이름·같은 처음 값(src/app/schedulespec.ts COLUMN_PRESETS — 값은 그 번호). 대상은 「모든 요소」 -->
+        <section class="cv-card cv-tool" aria-label="明细表设置与文件">
+          <fieldset class="cv-formats">
+            <legend>分组</legend>
+            <div class="cv-options">
+              <label class="cv-option"><input type="radio" name="group" value="0" checked /><span class="cv-option-text"><b>不分组</b><span>每个构件一行的构件列表</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="1" /><span class="cv-option-text"><b>类</b><span>每个类（如 IfcWall）一行并计数</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="2" /><span class="cv-option-text"><b>楼层</b><span>每个楼层一行并计数</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="3" /><span class="cv-option-text"><b>类型</b><span>每个类型一行并计数</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="4" /><span class="cv-option-text"><b>材质</b><span>每种材质一行并计数</span></span></label>
+            </div>
+          </fieldset>
+          <fieldset class="cv-formats">
+            <legend>列</legend>
+            <div class="cv-checks">
+              <label class="cv-check"><input type="checkbox" name="column" value="0" checked /><span translate="no">Name</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="1" checked /><span>类</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="2" checked /><span>楼层</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="3" /><span>类型</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="4" /><span>材质</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="5" /><span translate="no">GlobalId</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="6" /><span translate="no">Tag</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="7" /><span translate="no">ObjectType</span></label>
+            </div>
+            <label class="cv-field"><span>添加列</span><input type="text" id="cv-extra" name="extra" autocomplete="off" spellcheck="false" placeholder="Pset_WallCommon.FireRating, Pset_WallCommon.IsExternal" /></label>
+            <label class="cv-field"><span>合计</span><input type="text" id="cv-sums" name="sums" autocomplete="off" spellcheck="false" placeholder="Qto_WallBaseQuantities.NetVolume" /></label>
+            <p class="cv-hint">路径格式为“属性集.属性”，用逗号分隔。合计适用于以 Qto_ 开头的工程量。</p>
+            <p class="cv-spec-msg" id="cv-spec-msg" role="alert"></p>
+          </fieldset>
+          <p class="cv-rerun" id="cv-rerun-box" hidden><button type="button" class="btn primary" id="cv-rerun">按此设置重新转换</button></p>
+
+          <div class="cv-drop" id="cv-drop">
+            <p class="cv-drop-title">将 IFC 文件拖放到此处</p>
+            <p class="cv-drop-sub">可以一次添加多个文件。每个文件在此浏览器中生成一个 CSV 文件。</p>
+            <button type="button" class="btn primary" id="cv-pick" disabled>选择文件</button>
+            <input type="file" id="cv-input" accept=".ifc,.ifczip" multiple hidden />
+          </div>
+          <p class="cv-status" id="cv-status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="cv-card cv-results" id="cv-results" aria-labelledby="cv-results-title" hidden>
+          <div class="cv-results-head">
+            <h2 id="cv-results-title"></h2>
+            <button type="button" class="btn" id="cv-change">更改设置</button>
+          </div>
+          <ul class="cv-files" id="cv-files"></ul>
+          <p class="cv-alert" id="cv-alert" role="alert"></p>
+          <div class="cv-actions">
+            <button type="button" class="btn primary" id="cv-zip" disabled>全部下载为 ZIP</button>
+            <button type="button" class="btn" id="cv-more">添加更多文件</button>
+            <button type="button" class="btn" id="cv-clear">清空列表</button>
+          </div>
+          <p class="cv-hint">如需按类筛选或预览表格，请使用 IFC 查看器中的“明细表”。</p>
+        </section>
+
+        <ul class="cv-facts">
+          <li>可以添加以 IFC2X3、IFC4、IFC4X3 保存的 .ifc 文件和压缩的 .ifczip 文件。</li>
+          <li>生成的文件与在 IFC 查看器的“明细表”中将对象设为“所有构件”后保存的 CSV 相同。</li>
+          <li>保存为可直接用 Excel 打开的 CSV，不生成 Excel 文件（.xlsx）。</li>
+        </ul>
+        <div class="cv-ad" id="cv-ad"></div>
+
+        <section class="cv-guide" aria-labelledby="cv-what-title">
+          <h2 id="cv-what-title">什么是 IFC 明细表</h2>
+          <p>IFC（Industry Foundation Classes）是在不同程序之间交换 BIM 模型的国际标准（ISO 16739）格式。墙、楼板、门等每个构件都带有类（如 IfcWall）、名称、所在楼层、类型、材质、属性集和工程量集。</p>
+          <p>明细表把这些信息排成表格：每个构件一行，或按类、楼层、类型、材质分组后每组一行。分组时，每行的计数列中填入构件数量。分组行的其他列中，若值全部相同则显示该值，若不同则用逗号连接最多三个不同的值，更多时加上“…”。</p>
+          <p>表格包含文件空间树中的所有对象。除了墙、柱等构件，项目、场地、建筑、楼层、空间和洞口（IfcOpeningElement）也各占一行；如只需查看构件，请在 Excel 中按类列筛选。</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-qto-title">
+          <h2 id="cv-qto-title">工程量从何而来</h2>
+          <p>面积、体积、长度等工程量直接取自文件中的 IFC 工程量集（名称以 Qto_ 开头的 IfcElementQuantity，例如 Qto_WallBaseQuantities）。如果构件本身没有该工程量，则在构件类型所附的集中查找。</p>
+          <p>不会根据几何形状另行计算面积或体积。如果建模程序导出 IFC 时没有包含工程量集，工程量单元格将为空。此时请在建模程序的 IFC 导出设置中开启包含基本工程量（Base Quantities）的选项，然后重新导出。</p>
+          <p>工程量按文件的单位设置换算为模型单位，并在列标题中注明单位（例如 m³）。在“合计”中填写的工程量按每个分组行求和，并在表格末尾的合计行中汇总全部。计数按每个分组行填入计数列。</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-pset-title">
+          <h2 id="cv-pset-title">属性集与添加列</h2>
+          <p>在“添加列”中填写用逗号分隔的“属性集.属性”路径（例如 Pset_WallCommon.FireRating），其值就会作为列加入。属性集和属性名称不区分大小写；构件上没有时，会在其类型的属性集中查找。构件和类型都有同一属性时，使用构件的值。</p>
+          <p>基本属性 Name、Description、ObjectType、Tag、GlobalId、LongName、PredefinedType，以及类、楼层、类型、材质、材质厚度也可以作为列加入。若想逐行查看工程量而不求和，请把 Qto_ 路径填入“添加列”。</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-storey-title">
+          <h2 id="cv-storey-title">楼层与空间</h2>
+          <p>楼层列填入构件所在楼层（IfcBuildingStorey）的名称。位于空间（IfcSpace）中的构件使用该空间所在的楼层，不属于任何楼层的构件则留空。IFC4X3 模型中，设施部分（IfcFacilityPart）也按楼层处理。</p>
+          <p>空间也各占一行，因此将分组设为“类”并在合计中填入 Qto_SpaceBaseQuantities.NetFloorArea，即可查看空间地面面积之和。若要按楼层分开查看，请把分组设为“楼层”。</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-use-title">
+          <h2 id="cv-use-title">适用场景</h2>
+          <ul>
+            <li>在韩国调达厅设施项目等要求以 IFC 文件提交 BIM 成果的公共项目中，提交前确认构件的楼层、类型、属性和工程量集是否已填写</li>
+            <li>在中国等海外项目的 BIM 交付审查中，将收到的 IFC 模型的构件数量和属性整理成表</li>
+            <li>作为工程量计算（算量）的基础资料，在 Excel 中整理按类型的数量和工程量合计</li>
+            <li>用相同的列比较不同建模程序导出的 IFC 文件</li>
+          </ul>
+          <p>此表只是如实汇总文件中的值，不能代替正式的算量或审查软件，请对照交付标准进行核对。</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-csv-title">
+          <h2 id="cv-csv-title">CSV 文件</h2>
+          <p>CSV 是用逗号分隔单元格的文本文件，可以直接在 Excel、Google 表格和 Numbers 中打开。保存时带有 UTF-8 BOM，以免 Excel 把韩文、中文、日文显示成乱码。</p>
+          <p>单元格文本以 = + - @ 等字符开头时，Excel 可能会将其作为公式执行，因此会在前面加上单引号（'）。数字保持不变。如需 Excel 文件（.xlsx），请在 Excel 中打开后另存为。</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-faq-title">
+          <h2 id="cv-faq-title">常见问题</h2>
+          <details>
+            <summary>如何将 IFC 文件转换为 Excel？</summary>
+            <p>选好分组和列后，用“选择文件”选择 .ifc 或 .ifczip 文件，或将其拖放到此页面，即可为每个文件生成 CSV。完成后按“下载文件”，再用 Excel 打开。无需安装或注册。</p>
+          </details>
+          <details>
+            <summary>也能得到 Excel 文件（.xlsx）吗？</summary>
+            <p>本工具只生成可直接用 Excel 打开的 CSV。文件带有 UTF-8 BOM，不会出现乱码，用 Excel 打开后另存为 .xlsx 即可。</p>
+          </details>
+          <details>
+            <summary>面积、体积等工程量单元格为什么是空的？</summary>
+            <p>本工具不根据几何形状计算工程量，只使用文件中工程量集（Qto_）的值。请在建模程序的 IFC 导出设置中开启包含基本工程量（Base Quantities）的选项后重新导出。也可以在 IFC 查看器中选择构件，查看属性面板中是否有 Qto_ 集。</p>
+          </details>
+          <details>
+            <summary>如何按类型汇总工程量？</summary>
+            <p>将分组设为“类型”，并在“合计”中填写“工程量集.工程量”路径，例如 Qto_WallBaseQuantities.NetVolume。每个类型一行，含数量和合计，表格末尾附有总计行。工程量集名称因类而异（墙为 Qto_WallBaseQuantities，楼板为 Qto_SlabBaseQuantities，空间为 Qto_SpaceBaseQuantities 等），可以用逗号分隔填写多个。</p>
+          </details>
+          <details>
+            <summary>支持哪些 IFC 版本？</summary>
+            <p>可以添加以 IFC2X3、IFC4、IFC4X3 模式保存的 .ifc 文件，以及将其用 ZIP 压缩的 .ifczip 文件。与建模程序无关，只要文件格式符合即可。不支持 XML 形式（ifcXML）。</p>
+          </details>
+          <details>
+            <summary>IFC 文件会上传到服务器吗？</summary>
+            <p>不会。文件的读取和明细表的生成都在您使用的浏览器中完成，IFC 文件不会发送到服务器。</p>
+          </details>
+          <details>
+            <summary>可以一次转换多个文件吗？</summary>
+            <p>可以。一起添加多个文件时，会按相同设置依次逐个转换。可以逐个下载，也可以用“全部下载为 ZIP”一次获取；文件名为原名称后加上 -schedule.csv。</p>
+          </details>
+          <details>
+            <summary>与 IFC 查看器中的明细表有何不同？</summary>
+            <p>两者使用相同的计算和相同的 CSV 写入。在 IFC 查看器中可以按对象类筛选并预览表格后保存；本工具则无需 3D 画面，一次为多个文件生成所有构件的表格。</p>
+          </details>
+        </section>
+      </main>
+      <footer class="cv-foot">
+        <nav aria-label="站点导航"><a href="https://gyutae-kim.github.io/opencad-ifc/zh-CN/">打开 IFC 查看器</a> · <a href="https://gyutae-kim.github.io/zh-CN/opencad">OpenCAD 工具列表</a> · <a href="https://gyutae-kim.github.io/zh-CN/">开发者作品集</a> · <a href="https://github.com/GyuTae-Kim/opencad-ifc" target="_blank" rel="noopener noreferrer">GitHub 源代码</a></nav>
+      </footer>
+    </div>
+    <noscript>此转换工具需要 JavaScript。</noscript>
+  </body>
+</html>

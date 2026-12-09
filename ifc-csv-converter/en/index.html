@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <base href="../">
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- localized-metadata:start --><title translate="no">IFC to Excel converter — extract BIM quantity and property schedules to CSV for free | OpenCAD</title>
+    <link rel="canonical" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/">
+    <link rel="sitemap" type="application/xml" href="https://gyutae-kim.github.io/opencad-ifc/sitemap.xml">
+    <meta name="description" content="A free web tool that extracts the element list, quantities (Qto area, volume and length) and properties of IFC (BIM) files into CSV schedules that open directly in Excel. Group by class, storey, type or material for counts and totals, convert several files at once and download them as a ZIP. Files are processed in your browser and never sent to a server.">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <meta name="author" content="Sean Kim">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="IFC to Excel converter — extract BIM quantity and property schedules to CSV for free | OpenCAD">
+    <meta name="twitter:description" content="A free web tool that extracts the element list, quantities (Qto area, volume and length) and properties of IFC (BIM) files into CSV schedules that open directly in Excel. Group by class, storey, type or material for counts and totals, convert several files at once and download them as a ZIP. Files are processed in your browser and never sent to a server.">
+    <meta name="twitter:image" content="https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg">
+    <meta name="twitter:image:alt" content="OpenCAD IFC viewer with the sample two-storey house open and one wall selected">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="OpenCAD IFC Viewer">
+    <meta property="og:locale" content="en_US">
+    <meta property="og:title" content="IFC to Excel converter — extract BIM quantity and property schedules to CSV for free | OpenCAD">
+    <meta property="og:description" content="A free web tool that extracts the element list, quantities (Qto area, volume and length) and properties of IFC (BIM) files into CSV schedules that open directly in Excel. Group by class, storey, type or material for counts and totals, convert several files at once and download them as a ZIP. Files are processed in your browser and never sent to a server.">
+    <meta property="og:url" content="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/">
+    <meta property="og:image" content="https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg">
+    <meta property="og:image:secure_url" content="https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="OpenCAD IFC viewer with the sample two-storey house open and one wall selected">
+    <link rel="alternate" hreflang="ko" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/">
+    <link rel="alternate" hreflang="en" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/">
+    <link rel="alternate" hreflang="ja" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/ja/">
+    <link rel="alternate" hreflang="zh-CN" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/zh-CN/">
+    <link rel="alternate" hreflang="de" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/de/">
+    <link rel="alternate" hreflang="x-default" href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/">
+    <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/#app","name":"OpenCAD IFC CSV converter","alternateName":"IFC to Excel converter","applicationCategory":"DesignApplication","applicationSubCategory":"IFC CSV conversion tool","operatingSystem":"Web browser","browserRequirements":"Browsers with JavaScript support","isAccessibleForFree":true,"license":"https://github.com/GyuTae-Kim/opencad-ifc/blob/main/LICENSE","offers":{"@type":"Offer","price":"0","priceCurrency":"KRW"},"featureList":["Extract schedules of IFC2X3, IFC4 and IFC4X3 models to CSV","Grouping and counts by class, storey, type and material","IFC quantity set (Qto) totals and property set (Pset) columns","Convert several files in turn and download them as a ZIP"],"sameAs":"https://github.com/GyuTae-Kim/opencad-ifc","url":"https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/","description":"A free web tool that extracts the element list, quantities (Qto area, volume and length) and properties of IFC (BIM) files into CSV schedules that open directly in Excel. Group by class, storey, type or material for counts and totals, convert several files at once and download them as a ZIP. Files are processed in your browser and never sent to a server.","inLanguage":"en","image":"https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg","author":{"@type":"Person","name":"Sean Kim","url":"https://gyutae-kim.github.io/en/"},"dateModified":"2026-12-09T20:16:05Z"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Sean Kim","item":"https://gyutae-kim.github.io/en/"},{"@type":"ListItem","position":2,"name":"OpenCAD","item":"https://gyutae-kim.github.io/en/opencad"},{"@type":"ListItem","position":3,"name":"OpenCAD IFC Viewer","item":"https://gyutae-kim.github.io/opencad-ifc/en/"},{"@type":"ListItem","position":4,"name":"IFC CSV converter","item":"https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/"}]}]}</script><!-- localized-metadata:end -->
+    <meta name="theme-color" content="#1d2229" />
+    <!-- 첫 그림 전 테마: 앱과 같은 저장 값(opencad-ifc.theme — 앱 index.html·src/app/theme.ts와 같은 열쇠), 없으면 시스템 설정. 머리 색도 앱과 같은 값 -->
+    <script>
+      (function () {
+        var t = null;
+        try {
+          t = localStorage.getItem('opencad-ifc.theme');
+        } catch (e) {}
+        if (t !== 'light' && t !== 'dark') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', t === 'dark' ? '#1d2229' : '#f4f5f7');
+      })();
+    </script>
+    <!-- 앱 뿌리의 파일(도구 쪽은 앱 뿌리 아래 한 단계 — 언어 쪽은 빌드가 넣는 base가 이 폴더를 가리킨다). 홈 화면 앱 정보는 앱 것을 그대로 쓴다 -->
+    <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+    <link rel="manifest" href="../en/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="IFC Viewer" />
+    <script type="module" crossorigin src="../assets/ifc-csv-converter-C-1ygILa.js"></script>
+    <link rel="modulepreload" crossorigin href="../assets/schedulespec-BdCdyMeO.js">
+    <link rel="stylesheet" crossorigin href="../assets/ifc-csv-converter-BPGRQ9pT.css">
+  </head>
+  <body>
+    <div id="app" class="cv-app">
+      <!-- 앱 뿌리(IFC 뷰어) 링크는 상대 주소 ../ — 빌드 번역기가 언어 쪽마다 그 쪽 주소에서 풀어 앱의 그 언어 주소로 바꾼다(opencad-site-kit #33) -->
+      <header class="cv-top">
+        <nav class="cv-crumbs" aria-label="Breadcrumb">
+          <a class="cv-brand" href="https://gyutae-kim.github.io/opencad-ifc/en/">OpenCAD IFC Viewer</a>
+          <span class="cv-sep" aria-hidden="true">›</span>
+          <span aria-current="page">CSV converter</span>
+        </nav>
+        <a class="btn cv-viewer-link" href="https://gyutae-kim.github.io/opencad-ifc/en/">Open IFC Viewer</a>
+      </header>
+      <main class="cv-main"><nav data-static-languages aria-label="Language"><a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/" lang="ko" hreflang="ko">한국어</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/" lang="en" hreflang="en" aria-current="true">English</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/ja/" lang="ja" hreflang="ja">日本語</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/zh-CN/" lang="zh-CN" hreflang="zh-CN">简体中文</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/de/" lang="de" hreflang="de">Deutsch</a></nav>
+        <h1>IFC to Excel (CSV) converter</h1>
+        <p class="cv-lead">Extract the element list, quantities and properties of IFC (BIM) files into a schedule and save it as a CSV file that opens directly in Excel. Group by class, storey, type or material to get counts and quantity totals, and convert several files at once. Free, with no installation or sign-up; files are never sent to a server and are processed only in this browser.</p>
+
+        <!-- 일람표 고르기: IFC 뷰어 「일람표」 대화 상자와 같은 이름·같은 처음 값(src/app/schedulespec.ts COLUMN_PRESETS — 값은 그 번호). 대상은 「모든 요소」 -->
+        <section class="cv-card cv-tool" aria-label="Schedule settings and files">
+          <fieldset class="cv-formats">
+            <legend>Group by</legend>
+            <div class="cv-options">
+              <label class="cv-option"><input type="radio" name="group" value="0" checked /><span class="cv-option-text"><b>No grouping</b><span>An element list with one row per element</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="1" /><span class="cv-option-text"><b>Classes</b><span>One row and a count per class, such as IfcWall</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="2" /><span class="cv-option-text"><b>Storeys</b><span>One row and a count per storey</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="3" /><span class="cv-option-text"><b>Type</b><span>One row and a count per type</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="4" /><span class="cv-option-text"><b>Material</b><span>One row and a count per material</span></span></label>
+            </div>
+          </fieldset>
+          <fieldset class="cv-formats">
+            <legend>Columns</legend>
+            <div class="cv-checks">
+              <label class="cv-check"><input type="checkbox" name="column" value="0" checked /><span translate="no">Name</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="1" checked /><span>Classes</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="2" checked /><span>Storeys</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="3" /><span>Type</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="4" /><span>Material</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="5" /><span translate="no">GlobalId</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="6" /><span translate="no">Tag</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="7" /><span translate="no">ObjectType</span></label>
+            </div>
+            <label class="cv-field"><span>More columns</span><input type="text" id="cv-extra" name="extra" autocomplete="off" spellcheck="false" placeholder="Pset_WallCommon.FireRating, Pset_WallCommon.IsExternal" /></label>
+            <label class="cv-field"><span>Total</span><input type="text" id="cv-sums" name="sums" autocomplete="off" spellcheck="false" placeholder="Qto_WallBaseQuantities.NetVolume" /></label>
+            <p class="cv-hint">Enter paths as &quot;PropertySet.Property&quot;, separated by commas. Totals work on quantities whose set name starts with Qto_.</p>
+            <p class="cv-spec-msg" id="cv-spec-msg" role="alert"></p>
+          </fieldset>
+          <p class="cv-rerun" id="cv-rerun-box" hidden><button type="button" class="btn primary" id="cv-rerun">Convert again with these settings</button></p>
+
+          <div class="cv-drop" id="cv-drop">
+            <p class="cv-drop-title">Drag and drop IFC files here</p>
+            <p class="cv-drop-sub">You can add several files at once. One CSV file is created for each file, in this browser.</p>
+            <button type="button" class="btn primary" id="cv-pick" disabled>Choose files</button>
+            <input type="file" id="cv-input" accept=".ifc,.ifczip" multiple hidden />
+          </div>
+          <p class="cv-status" id="cv-status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="cv-card cv-results" id="cv-results" aria-labelledby="cv-results-title" hidden>
+          <div class="cv-results-head">
+            <h2 id="cv-results-title"></h2>
+            <button type="button" class="btn" id="cv-change">Change settings</button>
+          </div>
+          <ul class="cv-files" id="cv-files"></ul>
+          <p class="cv-alert" id="cv-alert" role="alert"></p>
+          <div class="cv-actions">
+            <button type="button" class="btn primary" id="cv-zip" disabled>Download all as ZIP</button>
+            <button type="button" class="btn" id="cv-more">Add more files</button>
+            <button type="button" class="btn" id="cv-clear">Clear list</button>
+          </div>
+          <p class="cv-hint">To filter by class or preview the table, use &quot;Schedule&quot; in the IFC Viewer.</p>
+        </section>
+
+        <ul class="cv-facts">
+          <li>Accepts .ifc files saved as IFC2X3, IFC4 or IFC4X3, and compressed .ifczip files.</li>
+          <li>Creates the same file as saving a CSV from &quot;Schedule&quot; in the IFC Viewer with &quot;All elements&quot; selected.</li>
+          <li>Saves a CSV file that opens directly in Excel. No Excel workbook (.xlsx) is created.</li>
+        </ul>
+        <div class="cv-ad" id="cv-ad"></div>
+
+        <section class="cv-guide" aria-labelledby="cv-what-title">
+          <h2 id="cv-what-title">What is an IFC schedule?</h2>
+          <p>IFC (Industry Foundation Classes) is the international standard format (ISO 16739) for exchanging BIM models between programs. Each element, such as a wall, slab or door, carries a class (IfcWall and so on), a name, the storey it belongs to, a type, materials, property sets and quantity sets.</p>
+          <p>A schedule lists this information as a table, either one row per element or one row per class, storey, type or material. When grouped, each row gets the number of elements in a count column. In the other columns of a grouped row, a value shared by all elements is shown as is; different values are listed, up to three, separated by commas, followed by &quot;…&quot; if there are more.</p>
+          <p>The table includes every object in the file's spatial tree. Besides elements such as walls and columns, the project, site, building, storeys, spaces and openings (IfcOpeningElement) also get a row each, so filter by the class column in Excel if you only want elements.</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-qto-title">
+          <h2 id="cv-qto-title">Where do the quantities come from?</h2>
+          <p>Quantities such as area, volume and length are taken as they are from the IFC quantity sets in the file (IfcElementQuantity sets whose names start with Qto_, for example Qto_WallBaseQuantities). If an element does not have the quantity, it is looked up in the sets attached to the element's type.</p>
+          <p>Areas and volumes are not calculated from the geometry. If the authoring program did not include quantity sets when exporting to IFC, the quantity cells stay empty. In that case, turn on the option to include base quantities in the authoring program's IFC export settings and export again.</p>
+          <p>Quantities are converted to the model units set in the file, and the unit (for example m³) is added to the column header. Quantities entered under &quot;Total&quot; are added up for each grouped row, and the grand total goes in a total row at the end of the table. Counts are given for each grouped row in the count column.</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-pset-title">
+          <h2 id="cv-pset-title">Property sets and extra columns</h2>
+          <p>Enter &quot;PropertySet.Property&quot; paths such as Pset_WallCommon.FireRating, separated by commas, under &quot;More columns&quot; to add their values as columns. Set and property names are not case-sensitive, and values missing on an element are looked up in the sets of its type. If both the element and its type have the same property, the element's value is used.</p>
+          <p>The basic attributes Name, Description, ObjectType, Tag, GlobalId, LongName and PredefinedType, as well as class, storey, type, material and material thickness, can also be added as columns. To see quantities per row without totals, enter Qto_ paths under &quot;More columns&quot;.</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-storey-title">
+          <h2 id="cv-storey-title">Storeys and spaces</h2>
+          <p>The storey column holds the name of the storey (IfcBuildingStorey) that contains the element. Elements contained in a space (IfcSpace) get the storey of that space, and elements not contained in any storey leave the cell empty. In IFC4X3 models, facility parts (IfcFacilityPart) are treated like storeys.</p>
+          <p>Spaces also get a row each, so grouping by class and entering Qto_SpaceBaseQuantities.NetFloorArea as a total gives the sum of the space floor areas. To split it by storey, group by storey.</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-use-title">
+          <h2 id="cv-use-title">When to use it</h2>
+          <ul>
+            <li>In public projects that require BIM deliverables as IFC files, such as facility projects of Korea's Public Procurement Service, to check before submission that storeys, types, properties and quantity sets of the elements are filled in</li>
+            <li>In BIM delivery reviews for projects abroad, such as in China, to tabulate the element counts and properties of the IFC models you receive</li>
+            <li>To prepare counts and quantity totals per type in Excel as base data for quantity take-off and cost estimating</li>
+            <li>To compare IFC files exported by different authoring programs using the same columns</li>
+          </ul>
+          <p>The table simply collects the values in the file. It does not replace official estimating or checking software, so verify it against the delivery requirements.</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-csv-title">
+          <h2 id="cv-csv-title">The CSV file</h2>
+          <p>CSV is a text file with cells separated by commas, and it opens directly in Excel, Google Sheets and Numbers. It is saved with a UTF-8 BOM so that Excel does not garble Korean, Chinese or Japanese text.</p>
+          <p>Cell text starting with characters such as = + - @ could be run as a formula by Excel, so an apostrophe (') is added in front. Numbers are left as they are. If you need an Excel workbook (.xlsx), open the file in Excel and use Save As.</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-faq-title">
+          <h2 id="cv-faq-title">Frequently asked questions</h2>
+          <details>
+            <summary>How do I convert an IFC file to Excel?</summary>
+            <p>Choose the grouping and columns, then pick .ifc or .ifczip files with &quot;Choose files&quot; or drop them on this page, and a CSV is created for each file. When it is done, select &quot;Download file&quot; and open the file in Excel. No installation or sign-up is needed.</p>
+          </details>
+          <details>
+            <summary>Can I get an Excel workbook (.xlsx) as well?</summary>
+            <p>This tool only creates CSV files that open directly in Excel. They carry a UTF-8 BOM so that text is not garbled, so you can open them in Excel and save them again as .xlsx.</p>
+          </details>
+          <details>
+            <summary>Why are quantity cells such as area and volume empty?</summary>
+            <p>This tool does not calculate quantities from the geometry; it only uses the values in the file's quantity sets (Qto_). Turn on the option to include base quantities in the authoring program's IFC export settings and export again. In the IFC Viewer, you can select an element and check whether the properties panel shows a Qto_ set.</p>
+          </details>
+          <details>
+            <summary>How do I get quantity totals per type?</summary>
+            <p>Group by type and enter a &quot;QuantitySet.Quantity&quot; path such as Qto_WallBaseQuantities.NetVolume under &quot;Total&quot;. Each type gets one row with its count and total, and a grand total row is added at the end of the table. Quantity set names differ by class (Qto_WallBaseQuantities for walls, Qto_SlabBaseQuantities for slabs, Qto_SpaceBaseQuantities for spaces and so on), and several paths can be entered separated by commas.</p>
+          </details>
+          <details>
+            <summary>Which IFC versions are supported?</summary>
+            <p>.ifc files saved with the IFC2X3, IFC4 or IFC4X3 schema, and .ifczip files that compress them as ZIP, can be added. Any authoring program works as long as the file format matches. The XML form (ifcXML) is not supported.</p>
+          </details>
+          <details>
+            <summary>Are IFC files uploaded to a server?</summary>
+            <p>No. Reading the files and building the schedules both happen in the browser you are using, and IFC files are never sent to a server.</p>
+          </details>
+          <details>
+            <summary>Can several files be converted at once?</summary>
+            <p>Yes. When several files are added together, they are converted one after another with the same settings. You can download them one at a time or all at once with &quot;Download all as ZIP&quot;; each file is named after the original with -schedule.csv appended.</p>
+          </details>
+          <details>
+            <summary>How is this different from the schedule in the IFC Viewer?</summary>
+            <p>Both use the same calculation and the same CSV writer. In the IFC Viewer you can filter by a target class and preview the table before saving; this tool builds tables of all elements from several files at once, without a 3D view.</p>
+          </details>
+        </section>
+      </main>
+      <footer class="cv-foot">
+        <nav aria-label="Site navigation"><a href="https://gyutae-kim.github.io/opencad-ifc/en/">Open IFC Viewer</a> · <a href="https://gyutae-kim.github.io/en/opencad">OpenCAD tools</a> · <a href="https://gyutae-kim.github.io/en/">Developer portfolio</a> · <a href="https://github.com/GyuTae-Kim/opencad-ifc" target="_blank" rel="noopener noreferrer">Source code on GitHub</a></nav>
+      </footer>
+    </div>
+    <noscript>This converter requires JavaScript.</noscript>
+  </body>
+</html>
