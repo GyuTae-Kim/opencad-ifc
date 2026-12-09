@@ -49,7 +49,7 @@ buildingSMART의 공개 명세만 보고 새로 작성했습니다.
 
 ## 방문 통계
 
-공식 주소(gyutae-kim.github.io)에서는 다른 OpenCAD 앱과 같은 동의 상자를 띄우고 Google Analytics로 방문과 기능 사용(파일 열기 성공·실패, 저장·일람표 CSV·그림 내보내기)을 셉니다.
+공식 주소(gyutae-kim.github.io)에서는 다른 OpenCAD 앱과 같은 동의 상자를 띄우고 Google Analytics로 방문과 기능 사용(파일 열기 성공·실패, 저장·일람표 CSV·그림·공유용 HTML 내보내기)을 셉니다.
 파일 이름·내용·입력한 주소는 보내지 않습니다. 「수집 안 함」을 고르면 보내지 않고, 다른 웹페이지에 넣은 화면(iframe)과 로컬 실행에서는 켜지지 않습니다.
 설정과 이벤트는 [opencad-site-kit](https://github.com/GyuTae-Kim/opencad-site-kit)의 `OPENCAD_ANALYTICS`, 쿠키와 광고는 [개인정보 처리 안내](https://gyutae-kim.github.io/privacy.html)에 있습니다.
 
