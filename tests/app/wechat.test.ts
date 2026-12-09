@@ -30,8 +30,10 @@ function mountApp(): { app: IfcApp; root: HTMLElement } {
   return { app, root };
 }
 
-async function settle(rounds = 10): Promise<void> {
-  for (let i = 0; i < rounds; i++) await tick();
+/** 띠 넣기가 끝날 때까지(모듈을 처음 받는 데 걸리는 시간이 환경마다 다르다) */
+async function settle(app: IfcApp): Promise<void> {
+  await app.weChatNoticeReady;
+  await tick();
 }
 
 const notice = (root: HTMLElement): HTMLElement | null => root.querySelector('.opencad-wechat-notice');
@@ -50,8 +52,8 @@ afterEach(() => {
 
 describe('WeChat notice', () => {
   it('stays away outside WeChat and does not even load the module', async () => {
-    const { root } = mountApp();
-    await settle();
+    const { app, root } = mountApp();
+    await settle(app);
     expect(notice(root)).toBeNull();
     expect(loads.wechat).toBe(0);
   });
@@ -59,16 +61,16 @@ describe('WeChat notice', () => {
   it('stays away inside a page that embeds the app (iframe), even in WeChat', async () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(WECHAT_UA);
     vi.mocked(isFramed).mockReturnValue(true);
-    const { root } = mountApp();
-    await settle();
+    const { app, root } = mountApp();
+    await settle(app);
     expect(notice(root)).toBeNull();
     expect(loads.wechat).toBe(0);
   });
 
   it('shows the bar at the top of the start card in WeChat, and closing keeps it away for the tab', async () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(WECHAT_UA);
-    const { root } = mountApp();
-    await settle();
+    const { app, root } = mountApp();
+    await settle(app);
     expect(loads.wechat).toBe(1);
     const bar = notice(root)!;
     expect(bar).not.toBeNull();
@@ -85,15 +87,15 @@ describe('WeChat notice', () => {
     expect(notice(root)).toBeNull();
     // 같은 탭에서 다시 열어도 띄우지 않는다
     const again = mountApp();
-    await settle();
+    await settle(again.app);
     expect(notice(again.root)).toBeNull();
   });
 
   it('follows the screen language and keeps the bar closed after a language change', async () => {
     vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(WECHAT_UA);
     setScreenLanguage('zh-CN');
-    const { root } = mountApp();
-    await settle();
+    const { app, root } = mountApp();
+    await settle(app);
     expect(notice(root)!.lang).toBe('zh-CN');
     expect(notice(root)!.textContent).toContain('在浏览器打开');
     expect(notice(root)!.querySelector('a')!.getAttribute('href')).toBe('https://gyutae-kim.github.io/opencad-dwgdxf/wechat/zh-CN/');

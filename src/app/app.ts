@@ -330,8 +330,11 @@ export class IfcApp {
     document.addEventListener('keydown', (e) => this.onKey(e));
     this.root.addEventListener('languagechange', () => this.relabelCube());
     void this.refreshRecent();
-    void this.showWeChatNotice();
+    this.weChatNoticeReady = this.showWeChatNotice();
   }
+
+  /** 위챗 알림 띠를 넣는 일이 끝나는 약속(위챗 밖이면 곧바로 — 자동 확인용) */
+  weChatNoticeReady: Promise<void> = Promise.resolve();
 
   /**
    * 위챗 안 브라우저 알림 띠(opencad-site-kit/wechat — 그 안에서는 저장·내보내기가 막혀 「··· → 브라우저에서 열기」를 알린다).
