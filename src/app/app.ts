@@ -12,7 +12,7 @@
 import type { Mesh3d, Pick3d, PickEvent, MeasureResult, SectionState, Viewer3d } from 'opencad-viewer3d';
 import type { ViewName } from 'opencad-viewer3d/viewkeys';
 import { adSlot } from 'opencad-site-kit/ads';
-import { beginOpen, type InputKind, type OpenAttempt } from 'opencad-site-kit/analytics';
+import { beginOpen, trackExport, type InputKind, type OpenAttempt } from 'opencad-site-kit/analytics';
 import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
 import { Cancelled, ModelClient, ModelError, WorkerUnavailable, type OpenResult, type Stage } from './client';
 import { colorByDialog, colorGroups, legendView } from './colorby';
@@ -1200,6 +1200,7 @@ export class IfcApp {
       const { file, report } = await this.client.save({ zip, touchHeader: this.dirty }, (stage, f) => this.progress(stage, f));
       const out = await saveBlob(file, name, this.saveHandle, zip);
       if (out.via === 'cancelled') return;
+      trackExport('ifc');
       this.saveHandle = out.handle ?? this.saveHandle;
       this.dirty = false;
       this.updateEditButtons();
@@ -1366,7 +1367,9 @@ export class IfcApp {
     scheduleDialog(
       {
         schedule: (spec) => this.client.schedule(spec),
-        save: (blob, name) => void saveBlob(blob, name),
+        save: (blob, name) => void saveBlob(blob, name).then((out) => {
+          if (out.via !== 'cancelled') trackExport('csv');
+        }),
         docName: () => this.docName ?? 'model',
         index: () => d,
       },
@@ -1379,7 +1382,8 @@ export class IfcApp {
     if (!v) return;
     try {
       const blob = await v.toBlob('image/png');
-      await saveBlob(blob, exportName(this.docName ?? 'model', '', 'png'));
+      const out = await saveBlob(blob, exportName(this.docName ?? 'model', '', 'png'));
+      if (out.via !== 'cancelled') trackExport('png');
     } catch {
       this.notify('error', '그림을 저장하지 못했습니다.');
     }
