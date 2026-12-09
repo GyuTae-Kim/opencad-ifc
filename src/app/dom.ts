@@ -146,14 +146,23 @@ export function closeDialog(dlg: HTMLDialogElement): void {
   dlg.remove();
 }
 
-/** 제목·본문·닫기 단추가 있는 대화 상자 틀. 돌려준 body에 내용을 넣는다 */
-export function dialogFrame(title: string, cls = ''): { dlg: HTMLDialogElement; body: HTMLElement; foot: HTMLElement; close: () => void } {
+/**
+ * 제목·본문·닫기 단추가 있는 대화 상자 틀. 돌려준 body에 내용을 넣는다.
+ * onClose: 어느 길로 닫든(닫기 단추·Esc·돌려준 close) 닫힌 뒤 한 번 부른다
+ */
+export function dialogFrame(title: string, cls = '', onClose?: () => void): { dlg: HTMLDialogElement; body: HTMLElement; foot: HTMLElement; close: () => void } {
   const dlg = h('dialog', { class: `dlg ${cls}`.trim(), 'aria-labelledby': 'dlg-title' });
   const body = h('div', { class: 'dlg-body' });
   const foot = h('div', { class: 'dlg-foot' });
   const x = h('button', { type: 'button', class: 'dlg-x', title: '닫기', 'aria-label': '닫기' });
   x.append(icon('close', 16));
-  const close = (): void => closeDialog(dlg);
+  let closed = false;
+  const close = (): void => {
+    closeDialog(dlg);
+    if (closed) return;
+    closed = true;
+    onClose?.();
+  };
   x.addEventListener('click', close);
   dlg.addEventListener('cancel', (e) => {
     e.preventDefault();

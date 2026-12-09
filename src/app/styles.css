@@ -177,6 +177,7 @@ button[aria-pressed='true'] {
   color: var(--text-dim);
 }
 input[type='text'],
+input[type='url'],
 select {
   background: var(--bg-input);
   border: 1px solid var(--border-input);
@@ -302,6 +303,22 @@ select {
 }
 .dz-actions button {
   padding: 8px 16px;
+}
+/* 「주소로 열기」: 파일 열기 곁의 작은 링크 모양 단추 */
+.dz-more {
+  margin: 10px 0 0;
+}
+.dz-more .link-btn {
+  border: none;
+  background: none;
+  padding: 2px 4px;
+  min-height: 24px;
+  font-size: 13px;
+  color: var(--accent-fg);
+  text-decoration: underline;
+}
+.dz-more .link-btn:hover:not(:disabled) {
+  background: none;
 }
 @media (pointer: coarse) {
   .fine-only {
@@ -1002,6 +1019,33 @@ select {
   gap: 8px;
   padding: 10px 16px;
   border-top: 1px solid var(--border-soft);
+}
+/* 파일 주소로 열기: 주소 칸(위에 이름), 확인 창의 주소 전체(고정폭 — 길면 아무 곳에서나 줄을 바꿔 가로로 넘치지 않게) */
+.url-field {
+  display: grid;
+  gap: 4px;
+}
+.url-field input {
+  width: 100%;
+  min-height: 32px;
+}
+.url-full {
+  margin: 0;
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-soft);
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.form-error {
+  margin: 0;
+  color: var(--danger);
+}
+.form-error:empty {
+  display: none;
 }
 .field {
   display: grid;
