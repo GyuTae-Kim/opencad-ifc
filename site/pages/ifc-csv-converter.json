@@ -1,0 +1,26 @@
+{
+  "title": "IFC 엑셀 변환 — BIM 수량·속성 일람표를 CSV로 무료 추출 | OpenCAD",
+  "description": "IFC(BIM) 파일의 요소 목록과 수량(Qto 면적·체적·길이)·속성을 엑셀에서 바로 열리는 CSV 일람표로 뽑는 무료 웹 도구입니다. 클래스·층·형식·재질별로 묶어 개수와 합계를 내고, 여러 파일을 한 번에 바꿔 ZIP으로 받을 수 있으며, 파일은 서버로 보내지 않고 브라우저에서 처리합니다.",
+  "application": {
+    "name": "OpenCAD IFC CSV 변환",
+    "alternateName": "IFC 엑셀 변환기",
+    "applicationCategory": "DesignApplication",
+    "applicationSubCategory": "IFC CSV 변환 도구",
+    "operatingSystem": "Web browser",
+    "browserRequirements": "JavaScript 지원 브라우저",
+    "isAccessibleForFree": true,
+    "license": "https://github.com/GyuTae-Kim/opencad-ifc/blob/main/LICENSE",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "KRW"
+    },
+    "featureList": [
+      "IFC2X3·IFC4·IFC4X3 모델의 일람표를 CSV로 추출",
+      "클래스·층·형식·재질별 묶기와 개수",
+      "IFC 수량 세트(Qto) 합계와 속성 세트(Pset) 열",
+      "여러 파일을 차례로 변환하고 ZIP으로 받기"
+    ],
+    "sameAs": "https://github.com/GyuTae-Kim/opencad-ifc"
+  }
+}

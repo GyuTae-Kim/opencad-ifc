@@ -1,18 +1,23 @@
 import { siteLocalization } from 'opencad-site-kit/i18n/localization-plugin';
-import { siteMetadata } from 'opencad-site-kit/seo/site-plugin';
+import { siteInputs, siteMetadata } from 'opencad-site-kit/seo/site-plugin';
 import { serviceWorker } from 'opencad-site-kit/pwa/sw-plugin';
 import { defineConfig } from 'vitest/config';
 import { offline, site } from './tools/site.mjs';
 
 /**
- * 앱(index.html → src/app/main.ts)과 워커(src/worker/*.worker.ts) 빌드, vitest 설정.
+ * 앱(index.html → src/app/main.ts)·앱 안 도구 쪽(ifc-csv-converter/index.html → src/convert/main.ts)과 워커(src/worker/*.worker.ts) 빌드, vitest 설정.
  * GitHub Pages 프로젝트 사이트(https://gyutae-kim.github.io/opencad-ifc/)에서 돌도록 상대 경로로 낸다.
  * 언어 페이지·검색 정보·언어별 앱 정보와 빌드 끝의 오프라인 서비스 워커(dist/sw.js)는 공용 도구(opencad-site-kit)가 tools/site.mjs 설정으로 만든다.
  */
 export default defineConfig({
   base: './',
   plugins: [siteLocalization(site), siteMetadata(site), serviceWorker(offline)],
-  build: { target: 'es2022', sourcemap: true },
+  build: {
+    target: 'es2022',
+    sourcemap: true,
+    // 입구: 앱 뿌리(index)와 도구 쪽(tools/site.mjs의 pages — IFC CSV 변환 ifc-csv-converter/index.html). 검색 정보·언어 쪽은 공용 사이트 도구가 쪽마다 만든다
+    rollupOptions: { input: siteInputs(site) },
+  },
   worker: { format: 'es' },
   // 워커만 쓰는 earcut을 처음부터 미리 묶어, 첫 해석 때 개발 서버가 페이지를 다시 읽지 않게 한다
   optimizeDeps: { include: ['earcut'] },

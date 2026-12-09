@@ -27,7 +27,16 @@ const ATTRS = ['title', 'aria-label', 'aria-description', 'placeholder', 'alt'];
 /** 로컬 개발 서버의 앱 뿌리(/opencad-ifc/ 아래로 띄우지 않으면 /) */
 const DEV_BASE = /^\/(?:2dcad-viewer|opencad-(?:dwgdxf|skp|step|nc|ifc))\//;
 
-export async function installLocalization(root: HTMLElement, failed?: (e: unknown, retry: () => void) => void): Promise<() => void> {
+/**
+ * 번역층을 세운다. options.page: 앱 안 도구 쪽(opencad-site-kit 「도구 쪽」 — resolvePages가 다듬은 쪽, IFC CSV 변환 ifc-csv-converter/).
+ * 언어를 바꿀 때 머리 정보(설명·대표 주소·og·구조화 자료)를 앱 뿌리가 아니라 그 쪽의 것으로 쓰고, 개발 서버에서도 주소를
+ * 그 쪽 언어 주소(languageUrl — 번역기가 개발 서버의 /ifc-csv-converter/en/도 안다)로 둔다
+ */
+export async function installLocalization(
+  root: HTMLElement,
+  failed?: (e: unknown, retry: () => void) => void,
+  options: { page?: { metadata: { url: string } } } = {},
+): Promise<() => void> {
   let language = currentLanguage(location.href);
   let want = language;
   const fail = (e: unknown, code: string): void => {
@@ -117,7 +126,7 @@ export async function installLocalization(root: HTMLElement, failed?: (e: unknow
   }
   let titleSource = sourceMessage(document.title);
   function metadata(): void {
-    const data = metadataForLanguage(language);
+    const data = metadataForLanguage(language, options.page?.metadata);
     document.documentElement.lang = language;
     setScreenLanguage(language);
     const originalName = metadataForLanguage('ko').siteName;
@@ -147,7 +156,8 @@ export async function installLocalization(root: HTMLElement, failed?: (e: unknow
     }
     if (next !== want) return;
     const url = new URL(languageUrl(location.href, next));
-    if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+    // 도구 쪽은 번역기가 개발 서버 주소(/ifc-csv-converter/en/)도 알아 languageUrl 그대로
+    if (!options.page && (location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
       const base = location.pathname.match(DEV_BASE)?.[0] ?? '/';
       url.pathname = base + (next === 'ko' ? '' : next + '/');
     }

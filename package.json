@@ -12,10 +12,10 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "check:seo": "opencad-site check-seo",
-    "test:seo": "opencad-site test-seo",
-    "update:content-dates": "vite build && opencad-site update-content-dates",
-    "check:i18n": "opencad-site check-i18n",
+    "check:seo": "opencad-site check-seo --site tools/site.mjs",
+    "test:seo": "opencad-site test-seo --site tools/site.mjs",
+    "update:content-dates": "vite build && opencad-site update-content-dates --site tools/site.mjs",
+    "check:i18n": "opencad-site check-i18n --site tools/site.mjs",
     "test:i18n": "vitest run tests/app/i18n.test.ts",
     "gen:schema": "node tools/schema/gen-schema.mjs"
   },
@@ -26,7 +26,7 @@
   "devDependencies": {
     "@types/node": "^26.6.5",
     "jsdom": "22.1.0",
-    "opencad-site-kit": "github:GyuTae-Kim/opencad-site-kit#5db7e64f8a9b4269193a93cf6368c30b3a971fa3",
+    "opencad-site-kit": "github:GyuTae-Kim/opencad-site-kit#abd97a63bb1d3e395a8c42de483a481c7d705a9d",
     "typescript": "^7.0.2",
     "vite": "^7.3.7",
     "vite-node": "^5.3.0",

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- site-metadata -->
+    <meta name="theme-color" content="#1d2229" />
+    <!-- 첫 그림 전 테마: 앱과 같은 저장 값(opencad-ifc.theme — 앱 index.html·src/app/theme.ts와 같은 열쇠), 없으면 시스템 설정. 머리 색도 앱과 같은 값 -->
+    <script>
+      (function () {
+        var t = null;
+        try {
+          t = localStorage.getItem('opencad-ifc.theme');
+        } catch (e) {}
+        if (t !== 'light' && t !== 'dark') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', t === 'dark' ? '#1d2229' : '#f4f5f7');
+      })();
+    </script>
+    <!-- 앱 뿌리의 파일(도구 쪽은 앱 뿌리 아래 한 단계 — 언어 쪽은 빌드가 넣는 base가 이 폴더를 가리킨다). 홈 화면 앱 정보는 앱 것을 그대로 쓴다 -->
+    <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+    <link rel="manifest" href="../manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="../apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="IFC 뷰어" />
+  </head>
+  <body>
+    <div id="app" class="cv-app">
+      <!-- 앱 뿌리(IFC 뷰어) 링크는 상대 주소 ../ — 빌드 번역기가 언어 쪽마다 그 쪽 주소에서 풀어 앱의 그 언어 주소로 바꾼다(opencad-site-kit #33) -->
+      <header class="cv-top">
+        <nav class="cv-crumbs" aria-label="이동 경로">
+          <a class="cv-brand" href="../">OpenCAD IFC 뷰어</a>
+          <span class="cv-sep" aria-hidden="true">›</span>
+          <span aria-current="page">CSV 변환</span>
+        </nav>
+        <a class="btn cv-viewer-link" href="../">IFC 뷰어 열기</a>
+      </header>
+      <main class="cv-main">
+        <h1>IFC 엑셀(CSV) 변환</h1>
+        <p class="cv-lead">IFC(BIM) 파일의 요소 목록과 수량·속성을 일람표로 뽑아 엑셀에서 바로 열리는 CSV로 저장합니다. 클래스·층·형식·재질별로 묶어 개수와 수량 합계를 내고, 여러 파일을 한 번에 바꿀 수 있습니다. 무료이며 설치·회원가입 없이, 파일은 서버로 보내지 않고 이 브라우저 안에서만 처리합니다.</p>
+
+        <!-- 일람표 고르기: IFC 뷰어 「일람표」 대화 상자와 같은 이름·같은 처음 값(src/app/schedulespec.ts COLUMN_PRESETS — 값은 그 번호). 대상은 「모든 요소」 -->
+        <section class="cv-card cv-tool" aria-label="일람표 설정과 파일">
+          <fieldset class="cv-formats">
+            <legend>묶기</legend>
+            <div class="cv-options">
+              <label class="cv-option"><input type="radio" name="group" value="0" checked /><span class="cv-option-text"><b>묶지 않음</b><span>요소마다 한 줄씩 늘어놓은 요소 목록</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="1" /><span class="cv-option-text"><b>클래스</b><span>IfcWall 같은 클래스마다 한 줄과 개수</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="2" /><span class="cv-option-text"><b>층</b><span>층마다 한 줄과 개수</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="3" /><span class="cv-option-text"><b>형식</b><span>형식(타입)마다 한 줄과 개수</span></span></label>
+              <label class="cv-option"><input type="radio" name="group" value="4" /><span class="cv-option-text"><b>재질</b><span>재질마다 한 줄과 개수</span></span></label>
+            </div>
+          </fieldset>
+          <fieldset class="cv-formats">
+            <legend>열</legend>
+            <div class="cv-checks">
+              <label class="cv-check"><input type="checkbox" name="column" value="0" checked /><span translate="no">Name</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="1" checked /><span>클래스</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="2" checked /><span>층</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="3" /><span>형식</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="4" /><span>재질</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="5" /><span translate="no">GlobalId</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="6" /><span translate="no">Tag</span></label>
+              <label class="cv-check"><input type="checkbox" name="column" value="7" /><span translate="no">ObjectType</span></label>
+            </div>
+            <label class="cv-field"><span>열 더하기</span><input type="text" id="cv-extra" name="extra" autocomplete="off" spellcheck="false" placeholder="Pset_WallCommon.FireRating, Pset_WallCommon.IsExternal" /></label>
+            <label class="cv-field"><span>합계</span><input type="text" id="cv-sums" name="sums" autocomplete="off" spellcheck="false" placeholder="Qto_WallBaseQuantities.NetVolume" /></label>
+            <p class="cv-hint">경로는 「속성 세트.속성」 꼴로 쉼표로 나눠 넣습니다. 합계는 Qto_로 시작하는 수량에 씁니다.</p>
+            <p class="cv-spec-msg" id="cv-spec-msg" role="alert"></p>
+          </fieldset>
+          <p class="cv-rerun" id="cv-rerun-box" hidden><button type="button" class="btn primary" id="cv-rerun">이 설정으로 다시 변환</button></p>
+
+          <div class="cv-drop" id="cv-drop">
+            <p class="cv-drop-title">IFC 파일을 여기에 끌어다 놓으세요</p>
+            <p class="cv-drop-sub">여러 파일을 한 번에 넣을 수 있습니다. 파일마다 CSV 파일 한 개를 이 브라우저에서 만듭니다.</p>
+            <button type="button" class="btn primary" id="cv-pick" disabled>파일 고르기</button>
+            <input type="file" id="cv-input" accept=".ifc,.ifczip" multiple hidden />
+          </div>
+          <p class="cv-status" id="cv-status" role="status" aria-live="polite"></p>
+        </section>
+
+        <section class="cv-card cv-results" id="cv-results" aria-labelledby="cv-results-title" hidden>
+          <div class="cv-results-head">
+            <h2 id="cv-results-title"></h2>
+            <button type="button" class="btn" id="cv-change">설정 바꾸기</button>
+          </div>
+          <ul class="cv-files" id="cv-files"></ul>
+          <p class="cv-alert" id="cv-alert" role="alert"></p>
+          <div class="cv-actions">
+            <button type="button" class="btn primary" id="cv-zip" disabled>모두 ZIP으로 받기</button>
+            <button type="button" class="btn" id="cv-more">파일 더 넣기</button>
+            <button type="button" class="btn" id="cv-clear">목록 비우기</button>
+          </div>
+          <p class="cv-hint">클래스를 골라 거르거나 표를 미리 보려면 IFC 뷰어의 「일람표」를 쓰세요.</p>
+        </section>
+
+        <ul class="cv-facts">
+          <li>IFC2X3·IFC4·IFC4X3로 저장한 .ifc 파일과 압축한 .ifczip 파일을 넣을 수 있습니다.</li>
+          <li>IFC 뷰어의 「일람표」에서 대상을 「모든 요소」로 두고 CSV로 저장한 것과 같은 파일을 만듭니다.</li>
+          <li>엑셀에서 바로 열리는 CSV로 저장합니다. 엑셀 파일(.xlsx)은 만들지 않습니다.</li>
+        </ul>
+        <div class="cv-ad" id="cv-ad"></div>
+
+        <section class="cv-guide" aria-labelledby="cv-what-title">
+          <h2 id="cv-what-title">IFC 일람표란</h2>
+          <p>IFC(Industry Foundation Classes)는 BIM 모델을 프로그램 사이에서 주고받는 국제 표준(ISO 16739) 형식입니다. 벽·슬래브·문 같은 요소마다 클래스(IfcWall 등)와 이름, 담긴 층, 형식(타입), 재질, 속성 세트와 수량 세트가 들어 있습니다.</p>
+          <p>일람표는 이 정보를 요소마다 한 줄씩, 또는 클래스·층·형식·재질별로 묶어 한 줄씩 늘어놓은 표입니다. 묶으면 줄마다 「개수」 열에 요소 수가 들어갑니다. 묶은 줄의 다른 열은 값이 모두 같으면 그 값을, 다르면 서로 다른 값을 세 개까지 쉼표로 이어 적고 더 있으면 「…」를 붙입니다.</p>
+          <p>표에는 파일의 공간 트리에 든 모든 개체가 들어갑니다. 벽·기둥 같은 요소뿐 아니라 프로젝트·대지·건물·층·실(공간)과 개구부(IfcOpeningElement)도 한 줄씩 들어가므로, 요소만 보려면 엑셀에서 클래스 열로 거르세요.</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-qto-title">
+          <h2 id="cv-qto-title">수량은 어디서 오나요</h2>
+          <p>면적·체적·길이 같은 수량은 파일에 든 IFC 수량 세트(이름이 Qto_로 시작하는 IfcElementQuantity, 예: Qto_WallBaseQuantities)의 값을 그대로 씁니다. 요소에 그 수량이 없으면 요소의 형식(타입)에 붙은 세트에서 찾습니다.</p>
+          <p>형상에서 면적이나 체적을 따로 계산하지 않습니다. 작성 프로그램이 IFC로 내보낼 때 수량 세트를 넣지 않았으면 수량 칸은 비어 있습니다. 이때는 작성 프로그램의 IFC 내보내기 설정에서 기본 수량(Base Quantities)을 넣는 항목을 켜고 다시 내보내세요.</p>
+          <p>수량은 파일의 단위 설정에 맞춰 모형 단위로 바꾸고, 열 머리에 단위(예: m³)를 붙입니다. 「합계」 칸에 넣은 수량은 묶은 줄마다 더하고, 표 끝의 「합계」 줄에 전체를 더합니다. 개수는 묶은 줄마다 「개수」 열에 셉니다.</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-pset-title">
+          <h2 id="cv-pset-title">속성 세트와 열 더하기</h2>
+          <p>「열 더하기」에 Pset_WallCommon.FireRating처럼 「속성 세트.속성」 경로를 쉼표로 나눠 넣으면 그 값이 열로 들어갑니다. 세트와 속성 이름은 대소문자를 가리지 않고, 요소에 없으면 형식(타입)의 세트에서 찾습니다. 요소와 형식에 같은 속성이 모두 있으면 요소의 값을 씁니다.</p>
+          <p>기본 속성 Name·Description·ObjectType·Tag·GlobalId·LongName·PredefinedType과 「클래스」「층」「형식」「재질」「재질 두께」도 열로 넣을 수 있습니다. 수량을 합계 없이 줄마다 보려면 Qto_ 경로를 「열 더하기」에 넣으세요.</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-storey-title">
+          <h2 id="cv-storey-title">층과 공간</h2>
+          <p>「층」 열에는 요소가 담긴 층(IfcBuildingStorey)의 이름이 들어갑니다. 실(IfcSpace)에 담긴 요소는 그 실이 속한 층을 쓰고, 어느 층에도 담기지 않은 요소는 칸이 비어 있습니다. IFC4X3 모델은 시설 부분(IfcFacilityPart)도 층처럼 씁니다.</p>
+          <p>실도 한 줄씩 들어가므로, 묶기를 「클래스」로 두고 합계에 Qto_SpaceBaseQuantities.NetFloorArea를 넣으면 실 바닥 면적의 합을 볼 수 있습니다. 층마다 나눠 보려면 묶기를 「층」으로 고르세요.</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-use-title">
+          <h2 id="cv-use-title">이런 때 씁니다</h2>
+          <ul>
+            <li>조달청 시설사업처럼 BIM 성과품을 IFC 파일로 내게 하는 공공 사업에서, 제출 전에 요소의 층·형식·속성과 수량 세트가 채워졌는지 확인할 때</li>
+            <li>중국 등 해외 사업의 BIM 납품 검토에서 받은 IFC 모델의 요소 수와 속성을 표로 정리할 때</li>
+            <li>물량 산출(적산)의 기초 자료로 형식별 개수와 수량 합계를 엑셀에서 정리할 때</li>
+            <li>여러 작성 프로그램이 낸 IFC 파일을 같은 열로 견줄 때</li>
+          </ul>
+          <p>이 표는 파일에 든 값을 그대로 모은 것입니다. 공식 적산·검토 프로그램을 대신하지 않으니 납품 기준과 대조해 확인하세요.</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-csv-title">
+          <h2 id="cv-csv-title">CSV 파일</h2>
+          <p>CSV는 쉼표로 칸을 나눈 글 파일로, 엑셀·Google 스프레드시트·Numbers에서 바로 열립니다. 엑셀이 한글·중국어·일본어를 깨뜨리지 않게 UTF-8 BOM을 붙여 저장합니다.</p>
+          <p>셀 글이 = + - @ 같은 글자로 시작하면 엑셀이 수식으로 실행할 수 있어 앞에 작은따옴표(')를 붙입니다. 수는 그대로 둡니다. 엑셀 파일(.xlsx)이 필요하면 엑셀에서 연 뒤 다른 이름으로 저장하세요.</p>
+        </section>
+
+        <section class="cv-guide" aria-labelledby="cv-faq-title">
+          <h2 id="cv-faq-title">자주 묻는 질문</h2>
+          <details>
+            <summary>IFC 파일을 엑셀로 바꾸려면 어떻게 하나요?</summary>
+            <p>묶기와 열을 고른 뒤 「파일 고르기」로 .ifc·.ifczip 파일을 고르거나 이 화면에 끌어다 놓으면 파일마다 CSV를 만듭니다. 다 되면 「내려받기」를 눌러 엑셀에서 여세요. 설치나 회원가입은 필요 없습니다.</p>
+          </details>
+          <details>
+            <summary>엑셀 파일(.xlsx)로도 받을 수 있나요?</summary>
+            <p>이 도구는 엑셀에서 바로 열리는 CSV만 만듭니다. 한글이 깨지지 않게 UTF-8 BOM을 붙였으니 엑셀에서 연 뒤 .xlsx로 다시 저장하면 됩니다.</p>
+          </details>
+          <details>
+            <summary>면적·체적 같은 수량 칸이 비어 있어요.</summary>
+            <p>이 도구는 형상에서 수량을 계산하지 않고 파일에 든 수량 세트(Qto_)의 값만 씁니다. 작성 프로그램의 IFC 내보내기 설정에서 기본 수량(Base Quantities)을 넣는 항목을 켜고 다시 내보내세요. IFC 뷰어에서 요소를 골라 속성 패널에 Qto_ 세트가 있는지 확인할 수 있습니다.</p>
+          </details>
+          <details>
+            <summary>형식별 수량 합계는 어떻게 내나요?</summary>
+            <p>묶기를 「형식」으로 고르고 「합계」 칸에 Qto_WallBaseQuantities.NetVolume처럼 「수량 세트.수량」 경로를 넣으세요. 형식마다 개수와 합계가 한 줄씩 들어가고, 표 끝에 전체 합계 줄이 붙습니다. 수량 세트 이름은 클래스마다 달라(벽 Qto_WallBaseQuantities, 슬래브 Qto_SlabBaseQuantities, 실 Qto_SpaceBaseQuantities 등) 여러 개를 쉼표로 나눠 넣을 수 있습니다.</p>
+          </details>
+          <details>
+            <summary>어느 IFC 판을 넣을 수 있나요?</summary>
+            <p>IFC2X3·IFC4·IFC4X3 스키마로 저장한 .ifc 파일과, 그것을 ZIP으로 압축한 .ifczip 파일을 넣을 수 있습니다. 작성 프로그램과 상관없이 파일 형식만 맞으면 됩니다. XML 꼴(ifcXML)은 넣을 수 없습니다.</p>
+          </details>
+          <details>
+            <summary>IFC 파일이 서버로 올라가나요?</summary>
+            <p>아니요. 파일 읽기와 일람표 만들기는 모두 사용 중인 브라우저 안에서 하며, IFC 파일을 서버로 보내지 않습니다.</p>
+          </details>
+          <details>
+            <summary>여러 파일을 한 번에 바꿀 수 있나요?</summary>
+            <p>네. 여러 파일을 함께 넣으면 같은 설정으로 하나씩 차례로 바꿉니다. 하나씩 내려받거나 「모두 ZIP으로 받기」로 한 번에 받을 수 있고, 파일 이름은 원래 이름 뒤에 -schedule.csv를 붙인 것입니다.</p>
+          </details>
+          <details>
+            <summary>IFC 뷰어의 일람표와 무엇이 다른가요?</summary>
+            <p>같은 계산과 같은 CSV 쓰기를 씁니다. IFC 뷰어에서는 대상 클래스를 골라 거르고 표를 미리 본 뒤 저장할 수 있고, 이 도구는 3D 화면 없이 모든 요소의 표를 여러 파일에서 한꺼번에 만듭니다.</p>
+          </details>
+        </section>
+      </main>
+      <footer class="cv-foot">
+        <nav aria-label="사이트 이동"><a href="../">IFC 뷰어 열기</a> · <a href="https://gyutae-kim.github.io/opencad">OpenCAD 도구 목록</a> · <a href="https://gyutae-kim.github.io/">개발자 포트폴리오</a> · <a href="https://github.com/GyuTae-Kim/opencad-ifc" target="_blank" rel="noopener noreferrer">GitHub 소스 코드</a></nav>
+      </footer>
+    </div>
+    <noscript>이 변환 도구는 JavaScript가 필요합니다.</noscript>
+    <script type="module" src="/src/convert/main.ts"></script>
+  </body>
+</html>
