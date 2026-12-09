@@ -14,6 +14,7 @@ import type { ViewName } from 'opencad-viewer3d/viewkeys';
 import { adSlot } from 'opencad-site-kit/ads';
 import { beginOpen, showAnalyticsSettings, trackExport, type InputKind, type OpenAttempt } from 'opencad-site-kit/analytics';
 import { isFramed } from 'opencad-site-kit/embed/app';
+import { openUrlFinalAllowed, openUrlInit, openUrlLink, resolveOpenUrl, type OpenUrlTarget } from 'opencad-site-kit/open-url';
 import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
 import { Cancelled, ModelClient, ModelError, openErrorText, type OpenResult, type Stage } from './client';
 import { colorByDialog, colorGroups, legendView } from './colorby';
@@ -22,6 +23,7 @@ import { exportName } from './csv';
 import { data, dialogFrame, h, icon, iconButton, isTextTarget, openDialog, setPressed, toast, type ToastAction, type ToastKind } from './dom';
 import { fmtBytes, fmtCount, fmtLength, unitSymbol } from './format';
 import { closeMenu, openMenu, tabs, type MenuItem } from './menu';
+import { REDIRECT_TEXT, REFUSAL_TEXT, addressDialog, confirmCrossOrigin, crossOriginFailText } from './openurl';
 import { classList, diagnosticsView, storeyList, typeList, type Diagnostic } from './panels';
 import { propsView } from './propsview';
 import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } from './recent';
@@ -134,6 +136,10 @@ export class IfcApp {
   private undoLabel: string | undefined;
   private redoLabel: string | undefined;
   private saveHandle: FileHandleLike | undefined;
+  /** 주소로 연 문서의 받은 주소(「링크 복사」). 끌어 놓기·파일 고르기로 연 문서는 null */
+  private sourceUrl: string | null = null;
+  /** 받는 중인 주소 파일(다른 파일을 열거나 취소하면 멈춘다) */
+  private download: AbortController | null = null;
   private readonly selected = new Set<ExpressId>();
   private primary: ExpressId | null = null;
   private propsToken = 0;
@@ -347,6 +353,12 @@ export class IfcApp {
       e.stopPropagation();
       void this.openSample();
     });
+    // 공개 파일 주소(GitHub 등)로 열기 — 파일 열기 곁에 작게
+    const urlBtn = h('button', { type: 'button', class: 'link-btn' }, icon('link', 15), h('span', {}, '주소로 열기'));
+    urlBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.chooseAddress();
+    });
     const zone = h(
       'div',
       { class: 'dropzone' },
@@ -355,6 +367,7 @@ export class IfcApp {
       h('p', { class: 'dz-sub fine-only' }, '창 어디에 놓아도 열립니다'),
       h('p', { class: 'dz-main coarse-only' }, '.ifc·.ifczip 파일을 골라 여세요'),
       h('div', { class: 'dz-actions' }, openBtn, sampleBtn),
+      h('p', { class: 'dz-more' }, urlBtn),
     );
     zone.addEventListener('click', () => this.chooseFile());
     const theme = iconButton(this.theme === 'dark' ? 'sun' : 'moon', '테마 바꾸기', { hideLabel: true, title: this.theme === 'dark' ? '밝은 테마' : '어두운 테마' });
@@ -380,7 +393,7 @@ export class IfcApp {
             { class: 'facts', role: 'list' },
             h('li', {}, h('b', {}, '지원 형식'), h('span', {}, 'IFC2X3·IFC4·IFC4X3 (확장자 .ifc, 압축 .ifczip)')),
             h('li', {}, h('b', {}, '할 수 있는 일'), h('span', {}, '공간 트리·속성·수량 보기, 단면과 측정, 속성별 색칠, 일람표 CSV, 속성 편집과 저장')),
-            h('li', {}, h('span', { class: 'lock' }, icon('lock', 15)), h('b', {}, '파일은 이 브라우저 밖으로 나가지 않습니다.'), h('span', {}, '서버로 올리지 않고 이 컴퓨터에서 읽습니다.')),
+            h('li', {}, h('span', { class: 'lock' }, icon('lock', 15)), h('b', {}, '파일은 이 브라우저 밖으로 나가지 않습니다.'), h('span', {}, '서버로 올리지 않고 이 컴퓨터에서 읽습니다. 주소로 여는 파일은 그 사이트에서 바로 받습니다.')),
             // 도구 쪽(여러 파일 일람표 CSV). 다른 웹페이지에 넣은 화면(iframe)에서는 뷰어만 두려고 뺀다
             ...(isFramed() ? [] : [h('li', {}, h('b', {}, '도구'), h('a', { href: CSV_TOOL_URL }, 'IFC CSV 변환'), h('span', {}, '여러 IFC 파일의 일람표를 CSV로 한꺼번에 받습니다'))]),
           ),
@@ -448,19 +461,57 @@ export class IfcApp {
     return this.openUrl(SAMPLE.url, SAMPLE.name, 'sample');
   }
 
-  /** 주소의 파일 열기(?open=) */
-  async openUrl(url: string, name?: string, input: InputKind = 'url'): Promise<boolean> {
-    let blob: Blob;
-    const fileName = name ?? (decodeURIComponent(new URL(url, document.baseURI).pathname.split('/').pop() || '') || 'model.ifc');
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(String(res.status));
-      blob = await res.blob();
-    } catch {
-      this.notify('error', '파일을 받지 못했습니다. 주소와 인터넷 연결을 확인해 주세요.');
+  /** 「주소로 열기」 대화 상자(직접 넣은 주소라 다른 사이트여도 확인 창 없이 받는다) */
+  chooseAddress(): HTMLDialogElement {
+    if (!this.opts.noViewer) void loadViewerCore().catch(() => undefined);
+    this.client.warm();
+    return addressDialog(document.baseURI, (raw) => void this.openUrl(raw));
+  }
+
+  /**
+   * 주소의 파일 열기(시작 주소 ?open=·「주소로 열기」·예제·자동 확인). 규칙은 opencad-site-kit/open-url:
+   * 같은 사이트는 지금처럼, 다른 사이트는 https만 쿠키·보낸 쪽 주소 없이 받고 GitHub 파일 쪽 주소는 원본 파일 주소로 바꾼다.
+   * ask면(시작 주소) 다른 사이트 파일은 받기 전에 확인 창을 띄우고, 취소하면 주소의 ?open을 지운다.
+   * 상대 주소는 쪽의 기준 주소로 푼다(언어 쪽은 <base href="../"> — 앱 뿌리 기준, 지금과 같음).
+   */
+  async openUrl(url: string, name?: string, input: InputKind = 'url', ask = false): Promise<boolean> {
+    const target = resolveOpenUrl(url, document.baseURI);
+    if (!target.ok) {
+      this.notify('error', REFUSAL_TEXT[target.reason]);
       return false;
     }
-    return this.openFile(blob, fileName, input, false);
+    if (ask && target.crossOrigin && !(await confirmCrossOrigin(target))) {
+      dropOpenParam();
+      return false;
+    }
+    return this.fetchAndOpen(target, url, name, input);
+  }
+
+  private async fetchAndOpen(target: OpenUrlTarget, raw: string, name: string | undefined, input: InputKind): Promise<boolean> {
+    this.download?.abort();
+    const ctl = new AbortController();
+    this.download = ctl;
+    let blob: Blob;
+    try {
+      const res = await fetch(target.url, { signal: ctl.signal, ...openUrlInit(target) });
+      if (!openUrlFinalAllowed(res.url, target, location.href)) {
+        this.notify('error', REDIRECT_TEXT);
+        return false;
+      }
+      if (!res.ok) throw new Error(String(res.status));
+      blob = await res.blob();
+    } catch (e) {
+      if (ctl.signal.aborted) return false;
+      if (target.crossOrigin && e instanceof TypeError) {
+        // 원래 주소(GitHub 파일 쪽 등)를 새 창에서 열어 내려받게 — 이 쪽 정보는 넘기지 않는다
+        const page = new URL(raw.trim(), document.baseURI).href;
+        this.notify('error', crossOriginFailText(target.host), { label: '원래 주소 열기', run: () => void window.open(page, '_blank', 'noopener') });
+      } else this.notify('error', '파일을 받지 못했습니다. 주소와 인터넷 연결을 확인해 주세요.');
+      return false;
+    } finally {
+      if (this.download === ctl) this.download = null;
+    }
+    return this.openFile(blob, name ?? fileNameOf(target.url), input, false, target.url);
   }
 
   /** 여러 파일 가운데 첫 IFC를 연다(끌어 놓기·설치 앱·넣은 화면) */
@@ -471,17 +522,18 @@ export class IfcApp {
     return this.openFile(f, f.name);
   }
 
-  /** 주소 인자 처리(?open=·?sample) */
+  /** 주소 인자 처리(?open=·?sample). 다른 사이트의 ?open= 파일은 받기 전에 묻는다 */
   async launch(search: string): Promise<void> {
     const q = new URLSearchParams(search);
     const url = q.get('open');
-    if (url) await this.openUrl(url);
+    if (url?.trim()) await this.openUrl(url, undefined, 'url', true);
     else if (q.has('sample')) await this.openSample();
   }
 
   // ───────────────────────── 열기 ─────────────────────────
 
-  async openFile(file: Blob, name: string, input: InputKind = 'local', remember = true): Promise<boolean> {
+  /** source: 주소로 받은 파일의 주소(「링크 복사」) */
+  async openFile(file: Blob, name: string, input: InputKind = 'local', remember = true, source?: string): Promise<boolean> {
     const ext = /\.ifczip$/i.test(name) ? 'ifczip' : /\.ifc$/i.test(name) ? 'ifc' : '';
     if (!ext) {
       this.notify('error', '.ifc·.ifczip 파일만 열 수 있습니다.');
@@ -489,9 +541,12 @@ export class IfcApp {
     }
     if (this.dirty && !window.confirm(uiText('저장하지 않은 편집이 있습니다. 버리고 새 파일을 열까요?'))) return false;
     if (this.client.openReq) this.client.cancel();
+    this.download?.abort();
+    this.download = null;
     const attempt = beginOpen(input, ext);
     this.closeDoc();
     this.docName = name;
+    this.sourceUrl = source ?? null;
     this.model++;
     const model = this.model;
     this.builder = new SceneBuilder(model);
@@ -556,6 +611,8 @@ export class IfcApp {
   }
 
   cancel(): void {
+    this.download?.abort();
+    this.download = null;
     if (this.client.openReq) this.client.cancel();
   }
 
@@ -635,6 +692,7 @@ export class IfcApp {
     this.dirty = false;
     this.undoLabel = this.redoLabel = undefined;
     this.saveHandle = undefined;
+    this.sourceUrl = null;
     this.selected.clear();
     this.primary = null;
     this.storeyOnly = this.planned = null;
@@ -1132,9 +1190,18 @@ export class IfcApp {
   }
 
   private copy(text: string, what: string): void {
-    const done = (): void => void this.notify('info', `${what}를 복사했습니다.`, undefined, 2500);
+    this.writeClipboard(text, `${what}를 복사했습니다.`);
+  }
+
+  private writeClipboard(text: string, doneText: string): void {
+    const done = (): void => void this.notify('info', doneText, undefined, 2500);
     if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, () => this.notify('error', '클립보드에 복사하지 못했습니다.'));
     else this.notify('error', '클립보드에 복사하지 못했습니다.');
+  }
+
+  /** 주소로 연 문서를 이 앱으로 바로 여는 공유 링크(지금 쪽 주소 + ?open=<받은 주소>)를 복사한다 */
+  copyLink(): void {
+    if (this.sourceUrl) this.writeClipboard(openUrlLink(location.href, this.sourceUrl), '링크를 복사했습니다.');
   }
 
   // ───────────────────────── 편집·저장 ─────────────────────────
@@ -1246,6 +1313,8 @@ export class IfcApp {
           { label: '파일 열기', key: 'Ctrl+O', run: () => this.chooseFile() },
           { label: '저장', key: 'Ctrl+S', run: () => void this.save(), disabled: !this.index },
           { label: '화면 그림 저장(PNG)', run: () => void this.saveImage(), disabled: !this.viewer },
+          // 주소로 연 문서만(끌어 놓기·파일 고르기로 연 문서는 주소가 없다)
+          ...(this.sourceUrl ? [{ label: '링크 복사', run: () => this.copyLink() }] : []),
           'sep',
           { label: '단축키', run: () => this.showKeys() },
           { label: '문서 닫기', run: () => this.closeToStart() },
@@ -1484,6 +1553,28 @@ export class IfcApp {
   /** 새 판 알림(서비스 워커) */
   offerUpdate(apply: () => void): void {
     this.notify('info', '새 판이 있습니다.', { label: '새로 고침', run: apply }, 30000);
+  }
+}
+
+/** 받은 주소의 파일 이름(경로 끝 — 풀 수 없는 %는 그대로) */
+function fileNameOf(url: string): string {
+  const last = new URL(url).pathname.split('/').pop() || '';
+  try {
+    return decodeURIComponent(last) || 'model.ifc';
+  } catch {
+    return last || 'model.ifc';
+  }
+}
+
+/** 시작 주소의 ?open 인자를 지운다(확인 창에서 취소 — 새로 고침이 다시 묻지 않게) */
+function dropOpenParam(): void {
+  const url = new URL(location.href);
+  if (!url.searchParams.has('open')) return;
+  url.searchParams.delete('open');
+  try {
+    history.replaceState(history.state, '', url.pathname + url.search + url.hash);
+  } catch {
+    /* 출처 없는 틀(다른 사이트에 넣은 화면)은 주소만 그대로 */
   }
 }
 
