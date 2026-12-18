@@ -81,6 +81,19 @@ export function openErrorText(e: unknown): string {
   return '파일을 열지 못했습니다. IFC 파일이 맞는지 확인해 주세요.';
 }
 
+/**
+ * 고치기 실패 알림 — 워커의 편집 오류 글(src/ifc/write)까지 화면 언어로 옮긴다(틀 {n} 자리의 번호·갇힌 파일 값은 그대로).
+ * 까닭을 먼저 옮긴 뒤 앞 글에 넣는다: 한 번에 옮기면 「{0}에 넣을 수 없는 수입니다: {1}」처럼 자리로 시작하는 까닭 틀이 앞 글까지 {0}로 잡았다
+ */
+export function editErrorText(e: unknown): string {
+  return e instanceof ModelError ? uiText(`고치지 못했습니다: ${uiText(e.message)}`) : '고치지 못했습니다.';
+}
+
+/** 저장 실패 알림(IFC·공유용 HTML 저장) — editErrorText와 같은 꼴 */
+export function saveErrorText(e: unknown): string {
+  return e instanceof ModelError ? uiText(`저장하지 못했습니다: ${uiText(e.message)}`) : '저장하지 못했습니다.';
+}
+
 export interface OpenHandlers {
   onProgress?: (stage: Stage, fraction: number) => void;
   onIndex?: (data: ModelIndexData) => void;

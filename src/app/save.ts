@@ -6,6 +6,7 @@
 import type { SaveReport } from '../contracts';
 import { data, dialogFrame, download, h, openDialog } from './dom';
 import { fmtBytes, fmtCount } from './format';
+import { uiText } from './screen';
 
 /** 파일 시스템 접근 API 가운데 쓰는 부분 */
 export interface FileHandleLike {
@@ -98,9 +99,10 @@ export function saveReportDialog(name: string, r: SaveReport, outcome: SaveOutco
   body.append(dl);
   if (outcome.via === 'download') body.append(h('p', { class: 'note' }, outcome.fallback ? '고른 파일에 쓰지 못해 내려받기로 저장했습니다.' : '내려받기 폴더에 저장했습니다.'));
   if (!r.created && !r.modified && !r.deleted) body.append(h('p', { class: 'note' }, '고친 것이 없어 원본과 같은 파일입니다.'));
+  // 문제 글은 워커가 쓴 한국어 원문(src/ifc/write) — 화면 언어로 옮기고 틀 자리의 번호·파일 값은 그대로 둔다
   if (r.problems.length) {
     const list = h('ul', { class: 'problems' });
-    for (const p of r.problems.slice(0, 50)) list.append(h('li', {}, data(p.id ? `#${p.id} ` : ''), data(p.message)));
+    for (const p of r.problems.slice(0, 50)) list.append(h('li', {}, data(p.id ? `#${p.id} ` : ''), data(uiText(p.message))));
     body.append(h('h3', {}, '확인할 것'), list);
     if (r.problems.length > 50) body.append(h('p', { class: 'note' }, `그 밖 ${r.problems.length - 50}개`));
   }

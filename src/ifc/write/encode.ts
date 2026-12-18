@@ -6,7 +6,7 @@
  */
 import type { PropInput, RawArg } from '../../contracts/edit';
 import type { BaseType, SchemaApi, SchemaTable } from '../../contracts/schema';
-import { EditError } from './errors';
+import { EditError, fileValue } from './errors';
 
 function hex(n: number, width: number): string {
   return n.toString(16).toUpperCase().padStart(width, '0');
@@ -155,7 +155,7 @@ function toNumber(v: string | number | boolean, type: string): number {
     const s = v.trim();
     if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s)) return Number(s);
   }
-  throw new EditError('value.number', `${type}에 넣을 수 없는 수입니다: ${String(v)}`);
+  throw new EditError('value.number', `${type}에 넣을 수 없는 수입니다: ${fileValue(String(v))}`);
 }
 
 function toLogical(v: string | number | boolean, type: string): 'T' | 'F' | 'U' {
@@ -167,7 +167,7 @@ function toLogical(v: string | number | boolean, type: string): 'T' | 'F' | 'U' 
     if (['F', 'FALSE', '.F.', '0'].includes(s)) return 'F';
     if (['U', 'UNKNOWN', '.U.'].includes(s)) return 'U';
   }
-  throw new EditError('value.logical', `${type}에 넣을 수 없는 논리값입니다: ${String(v)}`);
+  throw new EditError('value.logical', `${type}에 넣을 수 없는 논리값입니다: ${fileValue(String(v))}`);
 }
 
 function checkRange(type: string, n: number): void {
@@ -184,9 +184,9 @@ export function formatValue(v: PropInput, schema?: SchemaApi | null): RawArg {
   const t = String(v.type ?? '')
     .trim()
     .toUpperCase();
-  if (!/^IFC[A-Z0-9_]+$/.test(t)) throw new EditError('value.type', `값 형식 이름이 올바르지 않습니다: ${v.type}`);
+  if (!/^IFC[A-Z0-9_]+$/.test(t)) throw new EditError('value.type', `값 형식 이름이 올바르지 않습니다: ${fileValue(String(v.type))}`);
   const base = valueBaseType(t, schema);
-  if (!base) throw new EditError('value.type', `이 파일 스키마에서 쓸 수 없는 값 형식입니다: ${v.type}`);
+  if (!base) throw new EditError('value.type', `이 파일 스키마에서 쓸 수 없는 값 형식입니다: ${fileValue(String(v.type))}`);
   const value = v.value;
   let inner: string;
   switch (base) {
@@ -202,7 +202,7 @@ export function formatValue(v: PropInput, schema?: SchemaApi | null): RawArg {
     }
     case 'INTEGER': {
       const n = toNumber(value, t);
-      if (!Number.isSafeInteger(n)) throw new EditError('value.integer', `${t}에는 정수만 넣을 수 있습니다: ${String(value)}`);
+      if (!Number.isSafeInteger(n)) throw new EditError('value.integer', `${t}에는 정수만 넣을 수 있습니다: ${fileValue(String(value))}`);
       checkRange(t, n);
       inner = formatInteger(n);
       break;
@@ -221,7 +221,7 @@ export function formatValue(v: PropInput, schema?: SchemaApi | null): RawArg {
       break;
     }
     default:
-      throw new EditError('value.type', `쓸 수 없는 값 형식입니다: ${v.type}`);
+      throw new EditError('value.type', `쓸 수 없는 값 형식입니다: ${fileValue(String(v.type))}`);
   }
   return `${t}(${inner})`;
 }
