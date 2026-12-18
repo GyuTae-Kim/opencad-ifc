@@ -1127,12 +1127,9 @@ export class IfcApp {
   private toggleNode(n: number): void {
     const t = this.tree;
     if (!t) return;
-    const ids = t.subtreeIds(n);
-    const on = !this.vis.visible(t.t.ids[n]!);
-    for (const id of ids) {
-      if (on) this.vis.hidden.delete(id);
-      else this.vis.hidden.add(id);
-    }
+    const id = t.t.ids[n]!;
+    // 숨긴 클래스(실·개구부)의 요소는 줄의 보이기 단추로 그 요소만 따로 켠다(Visibility.setNodeVisible)
+    this.vis.setNodeVisible(id, t.subtreeIds(n), !this.vis.visible(id));
     this.visChanged();
   }
 

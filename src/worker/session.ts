@@ -5,7 +5,7 @@
  * 1차 판은 형상 워커 묶음 없이 이 워커가 형상까지 만든다(화면은 geom.worker.ts가 없으면 그렇게 본다).
  * 형상은 묶음마다 잠깐씩 쉬어 취소 메시지를 받을 틈을 둔다.
  */
-import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, ModelId, ProductJob, Query, ToModel } from '../contracts';
+import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, ModelId, ModelIndexData, ProductJob, Query, ToModel } from '../contracts';
 import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
 import { buildModelIndex, colorBy, elementInfo, invalidateModel, schedule, search } from '../ifc/model';
 import { buildProducts, planProductJob, readUnits, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
@@ -100,7 +100,19 @@ export class ModelSession {
     };
     const index = buildModelIndex(store, { model, name, placement: translation });
     index.shift = sceneShift(store, translation);
-    for (const w of opened.warnings) index.diagnostics.push({ code: w.code, level: 'warn', detail: w.message });
+    // 열기 경고: 글은 화면 표(panels DIAGNOSTIC_TEXT)가 코드로 고르고 언어마다 옮긴다. 경고의 한국어 문장은 넘기지 않고 개수와
+    // 파일 글(ZIP에서 연 항목 이름·파일 머리의 스키마 이름)만 둔다. 모델 진단이 이미 센 코드(잘린 파일)는 겹쳐 넣지 않는다
+    // (ZIP 경고·연 항목 이름은 먼저 푼 unpacked에 있다 — openIfc는 이미 푼 바이트를 받는다)
+    const counted = new Set(index.diagnostics.map((d) => d.code));
+    for (const w of [...unpacked.warnings, ...opened.warnings]) {
+      if (counted.has(w.code)) continue;
+      counted.add(w.code);
+      const d: ModelIndexData['diagnostics'][number] = { code: w.code, level: 'warn' };
+      if (w.count !== undefined) d.count = w.count;
+      const detail = w.code === 'zip-multiple' ? unpacked.entry : w.code === 'schema-alias' ? store.header.schemas.join(', ') : undefined;
+      if (detail) d.detail = detail;
+      index.diagnostics.push(d);
+    }
     progress('model', 1);
     this.post({ t: 'index', req, data: index });
     const writer = new Writer(store, unpacked.bytes, { model, fileName: name });

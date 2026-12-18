@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { SchemaError } from '../../../src/ifc/schema';
 import ifc4Generated from '../../../src/ifc/schema/generated/ifc4';
 import { IfcOpenError, openIfc, type OpenIfcOptions } from '../../../src/ifc/parse/open';
-import { crc32 } from '../../../src/kernel/archive';
 import { concat, enc, ifcText, loadMini } from './helpers';
+import { zip } from './zip';
 
 const WALLS = `#1=IFCPROJECT('0YvctVUKr0kugbFTf53O9L',$,'P',$,$,$,$,$,$);
 #2=IFCWALL('3vB2YO$MX4xv5uCqZZG05x',$,'Wall',$,$,$,$,$,.STANDARD.);
@@ -18,58 +18,6 @@ async function pipe(b: Uint8Array, stream: CompressionStream): Promise<Uint8Arra
 }
 const gzip = (b: Uint8Array) => pipe(b, new CompressionStream('gzip'));
 const deflateRaw = (b: Uint8Array) => pipe(b, new CompressionStream('deflate-raw'));
-
-interface ZipItem {
-  name: string;
-  data: Uint8Array;
-  /** 압축한 바이트(method 8) — 없으면 저장 */
-  packed?: Uint8Array;
-  method?: number;
-  flags?: number;
-}
-/** 작은 ZIP(저장·deflate) 만들기 */
-function zip(items: ZipItem[]): Uint8Array {
-  const locals: Uint8Array[] = [];
-  const centrals: Uint8Array[] = [];
-  let offset = 0;
-  for (const it of items) {
-    const name = enc(it.name);
-    const body = it.packed ?? it.data;
-    const method = it.method ?? (it.packed ? 8 : 0);
-    const crc = crc32(it.data);
-    const lh = new DataView(new ArrayBuffer(30));
-    lh.setUint32(0, 0x04034b50, true);
-    lh.setUint16(4, 20, true);
-    lh.setUint16(6, it.flags ?? 0, true);
-    lh.setUint16(8, method, true);
-    lh.setUint32(14, crc, true);
-    lh.setUint32(18, body.length, true);
-    lh.setUint32(22, it.data.length, true);
-    lh.setUint16(26, name.length, true);
-    locals.push(new Uint8Array(lh.buffer), name, body);
-    const ch = new DataView(new ArrayBuffer(46));
-    ch.setUint32(0, 0x02014b50, true);
-    ch.setUint16(4, 20, true);
-    ch.setUint16(6, 20, true);
-    ch.setUint16(8, it.flags ?? 0, true);
-    ch.setUint16(10, method, true);
-    ch.setUint32(16, crc, true);
-    ch.setUint32(20, body.length, true);
-    ch.setUint32(24, it.data.length, true);
-    ch.setUint16(28, name.length, true);
-    ch.setUint32(42, offset, true);
-    centrals.push(new Uint8Array(ch.buffer), name);
-    offset += 30 + name.length + body.length;
-  }
-  const cd = concat(...centrals);
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true);
-  end.setUint16(8, items.length, true);
-  end.setUint16(10, items.length, true);
-  end.setUint32(12, cd.length, true);
-  end.setUint32(16, offset, true);
-  return concat(...locals, cd, new Uint8Array(end.buffer));
-}
 
 async function failure(input: Uint8Array, opts: OpenIfcOptions = mini): Promise<IfcOpenError> {
   try {

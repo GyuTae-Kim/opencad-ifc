@@ -12,6 +12,7 @@
  */
 import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel } from '../contracts';
 import type { ColorByResult, ElementInfo, ScheduleResult } from '../contracts';
+import { uiText } from './screen';
 
 /** 워커가 갖춰야 할 것(Worker의 일부 — 시험의 가짜 워커도 이 꼴) */
 export interface WorkerLike {
@@ -69,10 +70,14 @@ export class WorkerUnavailable extends Error {
   }
 }
 
-/** 열기 실패 알림 글(앱 시작 화면 알림과 IFC CSV 변환 쪽 결과 줄이 같은 글을 쓴다) */
+/**
+ * 열기 실패 알림 글(앱 시작 화면 알림과 IFC CSV 변환 쪽 결과 줄이 같은 글을 쓴다).
+ * 워커 글(IfcOpenError·압축·스키마 — 한국어)은 틀 「파일을 열지 못했습니다: {0}」의 값이라 화면 번역층이 옮기지 않는다(값은 파일 글로 본다).
+ * 그래서 여기서 글 전체를 화면 언어로 옮긴다: uiText는 틀 안의 워커 글도 사전으로 옮기고, 사전에 없는 값(ZIP 항목 이름 등)은 그대로 둔다
+ */
 export function openErrorText(e: unknown): string {
-  if (e instanceof WorkerUnavailable) return e.message;
-  if (e instanceof ModelError) return `파일을 열지 못했습니다: ${e.message}`;
+  if (e instanceof WorkerUnavailable) return uiText(e.message);
+  if (e instanceof ModelError) return uiText(`파일을 열지 못했습니다: ${e.message}`);
   return '파일을 열지 못했습니다. IFC 파일이 맞는지 확인해 주세요.';
 }
 

@@ -3,7 +3,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { catalogs, languages, languageUrl, normalize, translate } from '../../site/i18n.mjs';
-import { appLiterals, jsonStrings } from './strings';
+import { ModelError, openErrorText } from '../../src/app/client';
+import { setScreenLanguage } from '../../src/app/screen';
+import { openIfc } from '../../src/ifc/parse/open';
+import { zip } from '../ifc/parse/zip';
+import { appLiterals, jsonStrings, koreanLiterals } from './strings';
+
+const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 
 const root = join(import.meta.dirname, '../..');
 const others = languages.filter((l) => l.code !== 'ko').map((l) => l.code);
@@ -29,6 +35,41 @@ function htmlStrings(): string[] {
   return [...new Set(out)];
 }
 
+/** 열기에 실패하면 워커가 보내는 글이 나는 파일(app/client.ts openErrorText가 화면 언어로 옮긴다) */
+const WORKER_MESSAGE_FILES = ['src/ifc/parse/open.ts', 'src/ifc/schema/index.ts', 'src/kernel/archive.ts', 'src/worker/model.worker.ts'];
+/**
+ * 그 파일의 한글 글 가운데 열기 실패 알림에 나지 않는 것: 스키마 표 내부·개발 판 글, 열기 경고(진단 표가 코드로 글을 고른다),
+ * STEP 쪽 압축 글(IFC 열기는 kernel unpackStep을 쓰지 않고 IFC 글로 먼저 거른다 — src/ifc/parse/open.ts)
+ */
+const NOT_SHOWN = new Set(
+  [
+    '스키마 표 {0}: {1}',
+    '알 수 없는 형 {0}',
+    '{0}의 상위형 번호 {1}',
+    '상속 순환 {0}',
+    '{0}: 재선언한 속성 {1}이(가) 상위형에 없습니다',
+    '역속성 {0}의 원천 {1}',
+    '지원하지 않는 스키마입니다: {0}',
+    '{0} 스키마 표가 아직 만들어지지 않았습니다. buildingSMART EXPRESS 파일을 .runtime/schema/에 두고 npm run gen:schema를 돌리십시오.',
+    '파일 머리에 FILE_SCHEMA가 없어 IFC4로 읽습니다. 속성이 어긋나 보이면 작성 프로그램에서 다시 내보내십시오.',
+    '{0}는 정식 판이 아니어서 가장 가까운 IFC4X3 스키마로 읽습니다. 일부 엔터티·속성이 다를 수 있습니다.',
+    'ZIP 안 IFC 파일 {0}개 가운데 가장 큰 {1}을(를) 열었습니다(나머지: {2}{3}).',
+    '파일이 끝까지 오지 않았습니다(잘린 파일). 읽은 데까지만 보여 줍니다.',
+    '문법 오류로 건너뛴 문장이 {0}개 있습니다.',
+    '앞부분만 풀고 멈췄습니다.',
+    'STEP-XML(ISO 10303-28, .stpx) 파일은 지원하지 않습니다. CAD 프로그램에서 STEP Part 21 형식(.stp·.step — AP242·AP214·AP203)으로 다시 내보내 여십시오.',
+    '이 브라우저는 압축 풀기(DecompressionStream)를 지원하지 않습니다. 압축을 푼 .stp 파일을 여십시오.',
+    'AES 암호',
+    '암호가 걸린 ZIP 항목({0})은 열 수 없습니다. 압축을 푼 .stp 파일을 여십시오.',
+    'ZIP 압축 방식 {0}{1}은(는) 지원하지 않습니다(저장·deflate만). 압축을 푼 .stp 파일을 여십시오.',
+    ' 외 {0}개',
+    ' 들어 있는 파일: {0}',
+    ' 빈 ZIP입니다.',
+    'ZIP 안에 STEP 파일(.stp·.step·.p21)이 없습니다.{0}',
+    'ZIP 안 STEP 파일 {0}개 가운데 가장 큰 {1}을(를) 열었습니다(나머지: {2}{3}).',
+  ].map(normalize),
+);
+
 describe('catalogs', () => {
   it('ship the same keys in every language with the same {n} slots', () => {
     const keys = Object.keys(catalogs.en!).sort();
@@ -53,6 +94,41 @@ describe('catalogs', () => {
       for (const code of others) if (!catalogs[code]![key]) missing.push(`${code}: ${key} (${files.join(', ')})`);
     }
     expect(missing).toEqual([]);
+  });
+
+  it('translate the worker messages an open failure shows (the toast and the CSV converter row)', () => {
+    const missing: string[] = [];
+    for (const file of WORKER_MESSAGE_FILES)
+      for (const text of koreanLiterals(readFileSync(join(root, file), 'utf8'))) {
+        const key = normalize(text);
+        if (NOT_SHOWN.has(key)) continue;
+        for (const code of others) if (!catalogs[code]![key]) missing.push(`${code}: ${key} (${file})`);
+      }
+    expect(missing).toEqual([]);
+  });
+
+  it('shows an open failure wholly in the screen language, keeping the file names in it', async () => {
+    const failure = async (bytes: Uint8Array): Promise<ModelError> => {
+      try {
+        await openIfc(bytes);
+      } catch (e) {
+        const { code, message } = e as { code: string; message: string };
+        return new ModelError(code, message);
+      }
+      throw new Error('opened');
+    };
+    const notIfc = await failure(enc('hello world'));
+    const noIfc = await failure(zip(['readme.txt', '도면.dwg', 'a.pdf', 'b.pdf', 'c.pdf', 'd.pdf', 'e.pdf', 'f.pdf'].map((name) => ({ name, data: enc('x') }))));
+    expect(openErrorText(notIfc)).toMatch(/^파일을 열지 못했습니다: IFC 파일이 아닙니다/);
+    setScreenLanguage('en');
+    try {
+      expect(openErrorText(notIfc)).toBe("Couldn't open the file: This is not an IFC file (the file does not start with ISO-10303-21). Open an .ifc or .ifczip file.");
+      expect(openErrorText(noIfc)).toBe("Couldn't open the file: There is no IFC file (.ifc) in the ZIP. Files in it: ⁨readme.txt⁩, ⁨도면.dwg⁩, ⁨a.pdf⁩, ⁨b.pdf⁩, ⁨c.pdf⁩, ⁨d.pdf⁩ and 2 more");
+      setScreenLanguage('de');
+      expect(openErrorText(notIfc)).not.toMatch(HANGUL);
+    } finally {
+      setScreenLanguage('ko');
+    }
   });
 
   it('translate the site metadata, the app manifest and the static intro', () => {

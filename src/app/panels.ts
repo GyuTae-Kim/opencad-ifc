@@ -96,34 +96,29 @@ export function storeyList(index: ModelIndexData, host: StoreyListHost): HTMLEle
 }
 
 /**
- * 진단 코드 → 한국어 글. 모델 모듈(src/ifc/model)이 내는 코드와 맞춘다(모르는 코드는 코드 그대로 보인다).
- * 개수(count)는 글 옆 숫자 칸, 세부(detail)는 파일 글 칸으로 따로 보인다
+ * 진단 코드 → 한국어 글. 진단을 내는 곳의 코드와 꼭 맞춘다(시험이 견준다 — 모르는 코드는 코드 그대로 보인다):
+ * 모델 진단(src/ifc/model/diagnostics.ts diagnose), 열기 경고(src/ifc/parse/open.ts — 워커 session.ts가 진단에 더한다),
+ * 형상(앱 renderDiagnostics의 geometryFailed·geometryWarning).
+ * 개수(count)는 글 옆 숫자 칸, 세부(detail)는 파일 글 칸(스키마·단위·ZIP 항목 이름 등)으로 따로 보인다
  */
 export const DIAGNOSTIC_TEXT: Record<string, string> = {
   schema: 'IFC 스키마',
   application: '작성 프로그램',
   lengthUnit: '길이 단위',
-  units: '단위',
   noUnits: '단위 정의가 없어 미터로 봅니다',
-  proxyRatio: '분류되지 않은 요소(IfcBuildingElementProxy) 비율',
-  proxies: '분류되지 않은 요소(IfcBuildingElementProxy)',
-  noStorey: '층에 배정되지 않은 요소',
-  unassigned: '층에 배정되지 않은 요소',
-  missingQto: '수량(Qto)이 없는 요소',
-  farOrigin: '원점에서 멀리 있는 모델(좌표를 옮겨 그립니다)',
-  originDistance: '원점까지 거리',
   truncated: '파일이 끝까지 오지 않았습니다(잘린 파일)',
-  duplicateGuid: 'GUID가 겹치는 요소',
-  invalidGuid: 'GUID 꼴이 틀린 요소',
-  unknownEntity: '스키마에 없는 엔터티',
-  parseError: '읽지 못한 줄',
-  noGeometry: '형상이 없는 요소',
-  noSpatial: '공간 구조(대지·건물·층)가 없습니다',
   noProject: 'IfcProject가 없습니다',
-  noStoreys: '층(IfcBuildingStorey)이 없습니다',
-  largeFile: '큰 파일입니다(메모리가 모자랄 수 있습니다)',
+  multipleProjects: 'IfcProject가 둘 이상입니다',
+  proxyRatio: '분류되지 않은 요소(IfcBuildingElementProxy) 비율',
+  uncontained: '층에 배정되지 않은 요소',
+  noQuantities: '수량(Qto)이 없는 요소',
+  farFromOrigin: '원점에서 멀리 떨어진 요소(좌표를 옮겨 그립니다)',
+  duplicateGuid: 'GUID가 겹치는 요소',
+  'schema-missing': '파일 머리에 FILE_SCHEMA가 없어 IFC4로 읽었습니다',
+  'schema-alias': '정식 판이 아닌 스키마라 가장 가까운 IFC4X3로 읽었습니다',
+  skipped: '문법 오류로 건너뛴 문장',
+  'zip-multiple': 'ZIP 안 IFC 파일 가운데 가장 큰 것을 열었습니다',
   geometryFailed: '형상을 만들지 못한 요소',
-  geometryPartial: '형상 일부만 만든 요소',
   geometryWarning: '형상 경고',
 };
 

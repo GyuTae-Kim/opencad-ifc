@@ -139,9 +139,17 @@ export async function unpackIfc(input: Uint8Array, onProgress?: (fraction: numbe
     const cands = (plain.length ? plain : packed).slice().sort((a, b) => zipRank(b) - zipRank(a));
     if (!cands.length) {
       if (entries.some((e) => XML_RE.test(e.name.trim()))) throw new IfcOpenError('ifcxml', IFCXML_MESSAGE);
+      // 앱이 문장 전체를 화면 언어로 옮기므로(client.ts openErrorText) 조각을 잇지 않고 문장마다 따로 쓴다
       const names = entries.map((e) => e.name);
-      const list = names.slice(0, 6).map(isolated).join(', ') + (names.length > 6 ? ` 외 ${names.length - 6}개` : '');
-      throw new IfcOpenError('zip-no-ifc', `ZIP 안에 IFC 파일(.ifc)이 없습니다.${names.length ? ` 들어 있는 파일: ${list}` : ' 빈 ZIP입니다.'}`);
+      const list = names.slice(0, 6).map(isolated).join(', ');
+      throw new IfcOpenError(
+        'zip-no-ifc',
+        !names.length
+          ? 'ZIP 안에 IFC 파일(.ifc)이 없습니다. 빈 ZIP입니다.'
+          : names.length > 6
+            ? `ZIP 안에 IFC 파일(.ifc)이 없습니다. 들어 있는 파일: ${list} 외 ${names.length - 6}개`
+            : `ZIP 안에 IFC 파일(.ifc)이 없습니다. 들어 있는 파일: ${list}`,
+      );
     }
     const pick = cands[0]!;
     if (cands.length > 1) {

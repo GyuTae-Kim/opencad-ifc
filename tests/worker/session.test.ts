@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { ElementInfo, FromGeom, FromModel, GeometryBatch, ModelIndexData } from '../../src/contracts';
 import { ModelSession } from '../../src/worker/session';
+import { zip } from '../ifc/parse/zip';
+
+const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 
 /** 22자 GlobalId(첫 글자 0) */
 const g = (n: number) => '0' + String(n).padStart(21, '0');
@@ -146,6 +149,21 @@ describe('model worker session (real parse · model · geom · write)', () => {
     again.out.length = 0;
     await again.session.receive({ t: 'query', req: 9, q: { q: 'element', id: 100 } });
     expect((again.out[0] as { value: ElementInfo }).value.name).toBe('外墙-01');
+  });
+
+  it('turns open warnings into coded diagnostics with file text only (two IFC files in a ZIP, an unofficial schema name)', async () => {
+    const h = harness();
+    const model = SAMPLE.replace("FILE_SCHEMA(('IFC4'));", "FILE_SCHEMA(('IFC4X1'));");
+    const bytes = zip([
+      { name: 'old/small.ifc', data: enc(SAMPLE.slice(0, 600)) },
+      { name: 'model.ifc', data: enc(model) },
+    ]);
+    await h.session.receive({ t: 'open', req: 3, model: 2, name: 'pack.ifczip', bytes: bytes.slice().buffer as ArrayBuffer, opts: { geometry: false } });
+    const index = (h.out.find((m) => m.t === 'index') as { data: ModelIndexData }).data;
+    expect(index.diagnostics.find((d) => d.code === 'zip-multiple')).toEqual({ code: 'zip-multiple', level: 'warn', count: 2, detail: 'model.ifc' });
+    expect(index.diagnostics.find((d) => d.code === 'schema-alias')).toEqual({ code: 'schema-alias', level: 'warn', detail: 'IFC4X1' });
+    // 워커의 한국어 문장은 진단에 싣지 않는다(화면 표가 코드로 글을 고르고 언어마다 옮긴다)
+    expect(index.diagnostics.filter((d) => /[가-힣]/.test(d.detail ?? ''))).toEqual([]);
   });
 
   it('reports a clear error for a non-IFC file and stops on cancel', async () => {
