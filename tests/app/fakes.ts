@@ -76,7 +76,7 @@ export function smallIndex(): ModelIndexData {
     layers: [],
     diagnostics: [
       { code: 'application', level: 'info', detail: 'Hand written' },
-      { code: 'noStorey', level: 'warn', count: 2 },
+      { code: 'uncontained', level: 'warn', count: 2 },
       { code: 'mysteryCode', level: 'error', detail: 'x' },
     ],
   };

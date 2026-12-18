@@ -3,7 +3,7 @@
  * 앱은 상태를 바꾼 뒤 visible(id)·look(id)로 제품마다 물어 뷰어에 건다(바뀐 것만 — 앱이 지난 값을 기억한다).
  *
  * - IfcSpace·개구부는 기본으로 숨긴다: 그 플래그(TREE_SPACE·TREE_OPENING)를 가진 마디의 클래스를 처음부터 숨긴 클래스에 넣는다
- *   (클래스 목록의 체크로 다시 켠다).
+ *   (클래스 목록의 체크로 다시 켠다). 트리 줄의 보이기 단추로는 그 요소 하나만 따로 켠다(shown — 클래스 체크를 바꾸면 풀린다).
  * - 격리가 있으면 그 밖은 숨긴다. X-ray를 켜면 숨기지 않고 옅게(고르기 안 됨) 그린다.
  * - 격리가 없을 때 X-ray는 고른 것 밖을 옅게 한다(고른 것이 없으면 모두 옅게).
  */
@@ -21,6 +21,8 @@ export interface Look {
 export class Visibility {
   readonly hidden = new Set<ExpressId>();
   readonly hiddenClasses = new Set<TypeCode>();
+  /** 숨긴 클래스에서 따로 보이게 한 요소(트리 줄의 보이기 단추 — setNodeVisible) */
+  readonly shown = new Set<ExpressId>();
   isolated: Set<ExpressId> | null = null;
   /** 격리 까닭(층만 보기·검색 결과 등 — 상태 막대 글) */
   isolateLabel = '';
@@ -37,8 +39,7 @@ export class Visibility {
   /** 요소가 보이는지(X-ray로 옅게 그리는 것도 보이는 것) */
   visible(id: ExpressId): boolean {
     if (this.hidden.has(id)) return false;
-    const cls = this.tree ? this.tree.clsOf(id) : -1;
-    if (cls >= 0 && this.hiddenClasses.has(cls)) return false;
+    if (this.classHidden(id)) return false;
     if (this.isolated && !this.isolated.has(id)) return this.xray;
     return true;
   }
@@ -69,6 +70,26 @@ export class Visibility {
     return this.xray && !this.isolated && !this.selected.size;
   }
 
+  /** 요소가 숨긴 클래스에 들어 숨는지(따로 보이게 한 요소는 아니다) */
+  classHidden(id: ExpressId): boolean {
+    const cls = this.tree ? this.tree.clsOf(id) : -1;
+    return cls >= 0 && this.hiddenClasses.has(cls) && !this.shown.has(id);
+  }
+
+  /**
+   * 트리 줄의 보이기·숨기기: 그 마디(id)와 아래 요소들(subtree — id 포함)의 숨김을 풀거나 건다.
+   * 켤 때 그 마디가 숨긴 클래스(실·개구부 등)에 들면 그 요소 하나만 따로 보이게 한다 — 층·벽 같은 위 마디를 켤 때
+   * 그 안의 실·개구부까지 한꺼번에 나오지는 않는다(아래 요소는 그대로 클래스 숨김)
+   */
+  setNodeVisible(id: ExpressId, subtree: Iterable<ExpressId>, on: boolean): void {
+    for (const x of subtree) {
+      if (on) this.hidden.delete(x);
+      else this.hidden.add(x);
+    }
+    if (!on) this.shown.delete(id);
+    else if (this.classHidden(id)) this.shown.add(id);
+  }
+
   hide(ids: Iterable<ExpressId>): void {
     for (const id of ids) this.hidden.add(id);
   }
@@ -80,7 +101,7 @@ export class Visibility {
     for (const id of this.isolated) this.hidden.delete(id);
   }
 
-  /** 숨김·격리를 모두 푼다(숨긴 클래스는 그대로 — 공간·개구부는 클래스 목록에서 켠다) */
+  /** 숨김·격리를 모두 푼다(숨긴 클래스는 그대로 — 공간·개구부는 클래스 목록에서 켠다. 트리에서 따로 켠 요소도 그대로) */
   showAll(): void {
     this.hidden.clear();
     this.isolated = null;
@@ -90,6 +111,8 @@ export class Visibility {
   setClassVisible(cls: TypeCode, on: boolean): void {
     if (on) this.hiddenClasses.delete(cls);
     else this.hiddenClasses.add(cls);
+    // 클래스 체크가 정한다: 그 클래스에서 따로 켠 요소는 풀린다(끄면 그 클래스가 모두 숨는다)
+    if (this.tree) for (const id of [...this.shown]) if (this.tree.clsOf(id) === cls) this.shown.delete(id);
   }
 
   setColors(groups: { ids: ArrayLike<number>; color: Rgba }[]): void {

@@ -123,4 +123,31 @@ describe('Visibility', () => {
     expect(v.visible(12)).toBe(true);
     expect(v.xrayAll).toBe(true);
   });
+
+  it('shows one element of a hidden class from its tree row, but not the hidden-class elements under a parent row', () => {
+    const d = smallIndex();
+    const m = new TreeModel(d.tree, d.classes);
+    const v = new Visibility(m);
+    const storey = m.nodeOf(4);
+    // 층을 끄고 다시 켜도 그 안의 실(클래스째 숨김)은 나오지 않는다
+    v.setNodeVisible(4, m.subtreeIds(storey), false);
+    expect(v.visible(10)).toBe(false);
+    v.setNodeVisible(4, m.subtreeIds(storey), true);
+    expect(v.visible(10)).toBe(true);
+    expect(v.visible(12)).toBe(false);
+    // 실 줄의 보이기 단추: 그 실만 켠다(클래스 체크는 그대로 꺼짐)
+    v.setNodeVisible(12, m.subtreeIds(m.nodeOf(12)), true);
+    expect(v.visible(12)).toBe(true);
+    expect(v.hiddenClasses.has(7)).toBe(true);
+    // 「모두 보이기」는 따로 켠 것을 그대로 두고, 줄에서 다시 끄면 클래스 숨김으로 돌아간다
+    v.showAll();
+    expect(v.visible(12)).toBe(true);
+    v.setNodeVisible(12, m.subtreeIds(m.nodeOf(12)), false);
+    v.showAll();
+    expect(v.visible(12)).toBe(false);
+    // 클래스 체크가 정한다: 따로 켠 것도 클래스를 끄면 숨는다
+    v.setNodeVisible(12, [12], true);
+    v.setClassVisible(7, false);
+    expect(v.visible(12)).toBe(false);
+  });
 });
