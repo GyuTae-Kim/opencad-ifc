@@ -13,7 +13,7 @@ import type { EditCommand, RawArg, Transaction } from '../../contracts/edit';
 import type { ExpressId } from '../../contracts/ids';
 import { StepTyped } from '../../kernel/part21';
 import { formatValue, optStrRaw, refListRaw, refRaw, strRaw } from './encode';
-import { EditError } from './errors';
+import { EditError, fileValue } from './errors';
 import type { OwnerHistories } from './ownerhistory';
 import { refOf, refsOf, textOf } from './raw';
 import { buildArgs, type ModelView, type TxBuilder } from './view';
@@ -376,7 +376,7 @@ const STRING_ATTRS = new Set(['Name', 'Description', 'ObjectType', 'Tag', 'LongN
 
 function setAttr(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setAttr' }>): void {
   const v = ctx.v;
-  if (!STRING_ATTRS.has(cmd.attr)) throw new EditError('attr.unsupported', `고칠 수 없는 속성입니다: ${String(cmd.attr)}`);
+  if (!STRING_ATTRS.has(cmd.attr)) throw new EditError('attr.unsupported', `고칠 수 없는 속성입니다: ${fileValue(String(cmd.attr))}`);
   if (!cmd.targets.length) throw new EditError('target.empty', '고를 개체가 없습니다');
   for (const id of unique(cmd.targets)) {
     if (!v.has(id)) throw new EditError('target.missing', `#${id} 개체가 없습니다`, id);
@@ -505,13 +505,13 @@ function stampModified(ctx: Ctx): void {
 function labelOf(cmd: EditCommand): string {
   switch (cmd.c) {
     case 'setProp':
-      return `속성 설정: ${cmd.pset}.${cmd.prop}`;
+      return `속성 설정: ${fileValue(`${cmd.pset}.${cmd.prop}`)}`;
     case 'deleteProp':
-      return `속성 삭제: ${cmd.pset}.${cmd.prop}`;
+      return `속성 삭제: ${fileValue(`${cmd.pset}.${cmd.prop}`)}`;
     case 'setAttr':
       return `${cmd.attr} 바꾸기`;
     case 'classify':
-      return `분류 지정: ${cmd.ref.identification}`;
+      return `분류 지정: ${fileValue(cmd.ref.identification)}`;
     case 'unclassify':
       return '분류 해제';
   }

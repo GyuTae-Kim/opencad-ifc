@@ -1,6 +1,7 @@
 /** 쓰기 시험 도우미: 시험 파일 읽기, 고정 시각·GUID의 Writer, 저장 바이트, SHA-256, 저장 결과 다시 읽기 */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { ExpressId } from '../../../src/contracts/ids';
 import { Writer, compressGuid, type SaveOptions, type WriterOptions } from '../../../src/ifc/write';
 import { StepRef, StepTyped, type StepValue } from '../../../src/kernel/part21';
@@ -11,7 +12,8 @@ export const NOW = Date.UTC(2026, 11, 8, 12, 0, 0);
 export const NOW_S = Math.floor(NOW / 1000);
 
 export function load(name: string): Uint8Array {
-  return new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
+  // import.meta.url은 jsdom 시험(tests/app)에서 파일 주소가 아니다 — 폴더 경로로 읽는다
+  return new Uint8Array(readFileSync(join(import.meta.dirname, 'fixtures', name)));
 }
 
 /** 차례대로 늘어나는 GUID(겹침·꼴 검사가 정해진 값으로 돌게) */
