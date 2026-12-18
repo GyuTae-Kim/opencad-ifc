@@ -9,9 +9,10 @@ const root = join(import.meta.dirname, '../..');
 const others = languages.filter((l) => l.code !== 'ko').map((l) => l.code);
 const HANGUL = /[가-힣]/;
 
-/** index.html의 한글 글 마디와 번역하는 속성·메타 글 */
+/** index.html(빌드가 <!-- start-guide --> 자리에 넣는 site/start-guide.html 포함)의 한글 글 마디와 번역하는 속성·메타 글 */
 function htmlStrings(): string[] {
-  const doc = new DOMParser().parseFromString(readFileSync(join(root, 'index.html'), 'utf8'), 'text/html');
+  const html = readFileSync(join(root, 'index.html'), 'utf8').replace('<!-- start-guide -->', () => readFileSync(join(root, 'site/start-guide.html'), 'utf8'));
+  const doc = new DOMParser().parseFromString(html, 'text/html');
   const out: string[] = [];
   const walk = (n: Node): void => {
     if (n.nodeType === Node.TEXT_NODE && HANGUL.test(n.nodeValue ?? '')) out.push(normalize(n.nodeValue!));
@@ -19,6 +20,8 @@ function htmlStrings(): string[] {
     for (const c of n.childNodes) walk(c);
   };
   walk(doc.body);
+  // 그림 설명(alt)도 언어 쪽마다 옮긴다
+  for (const img of doc.querySelectorAll('img[alt]')) if (HANGUL.test(img.getAttribute('alt')!)) out.push(normalize(img.getAttribute('alt')!));
   // noscript 안은 글 하나로 읽힌다
   for (const ns of doc.querySelectorAll('noscript')) if (HANGUL.test(ns.textContent ?? '')) out.push(normalize(ns.textContent!));
   const title = doc.querySelector('meta[name="apple-mobile-web-app-title"]')?.getAttribute('content');

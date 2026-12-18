@@ -391,6 +391,60 @@ select {
   color: var(--text-faint);
   font-size: 12px;
 }
+/* 시작 페이지 안내(site/start-guide.html — 예제로 따라 하기·결과 읽는 법·점검 순서·자주 보는 알림): 빌드가 최초 HTML에 넣은 절을 앱이 카드로 옮긴다 */
+.start-guide {
+  margin: 22px 0 0;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--border-soft);
+  font-size: 14px;
+  line-height: 1.65;
+}
+.start-guide h2 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  line-height: 1.4;
+}
+.start-guide h3 {
+  margin: 18px 0 6px;
+  font-size: 15px;
+}
+.start-guide p,
+.start-guide ol,
+.start-guide ul {
+  margin: 0 0 10px;
+}
+.start-guide ol,
+.start-guide ul {
+  padding-left: 22px;
+}
+.start-guide li + li {
+  margin-top: 4px;
+}
+.start-guide li b {
+  margin-right: 4px;
+}
+.start-guide a {
+  color: var(--accent-fg);
+}
+.start-guide .sg-open a {
+  font-weight: 600;
+}
+.start-guide figure {
+  margin: 12px 0 4px;
+}
+.start-guide img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+}
+.start-guide figcaption,
+.start-guide .sg-more {
+  margin-top: 6px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
 .foot {
   margin-top: 16px;
   color: var(--text-dim);

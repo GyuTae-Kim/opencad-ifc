@@ -416,6 +416,11 @@ export class IfcApp {
     theme.addEventListener('click', () => this.toggleTheme());
     this.themeButtons.push(theme);
     this.buildRecent();
+    // 시작 페이지 안내(site/start-guide.html — 예제로 따라 하기·결과 읽는 법·안 보일 때 점검): 빌드가 최초 HTML에 넣은 절을 떼어 카드의 꼬리 줄 앞으로 옮긴다.
+    // 앱이 뿌리를 갈아도(mount) 같은 글이 시작 화면에 남는다 — 언어 쪽은 이미 그 언어, 언어를 바꾸면 화면 번역층이 원문을 거꾸로 찾아 옮긴다.
+    // 없으면(시험·개발) 그대로. 다른 웹페이지에 넣은 화면(iframe)에서는 뷰어만 두려고 넣지 않는다(도구 줄과 같은 규칙)
+    const guide = document.getElementById('start-guide');
+    guide?.remove();
     return h(
       'div',
       { class: 'start-screen' },
@@ -441,6 +446,7 @@ export class IfcApp {
           ),
           h('p', { class: 'keys fine-only' }, '왼쪽 끌기 돌리기 · 오른쪽 끌기 옮기기 · 휠 확대 · F 전체 보기 · 1~7 표준 뷰'),
           h('p', { class: 'keys coarse-only' }, '한 손가락 끌기 돌리기 · 두 손가락 옮기기·확대'),
+          ...(guide && !isFramed() ? [guide] : []),
           h(
             'p',
             { class: 'foot' },

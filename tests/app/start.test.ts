@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CSV_TOOL_URL, IfcApp, REPO_URL, TOOLS_URL } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
@@ -64,6 +66,32 @@ describe('start screen', () => {
     expect(link?.getAttribute('href')).toBe(CSV_TOOL_URL);
     expect(CSV_TOOL_URL).toBe('ifc-csv-converter/');
     expect(link?.target).toBe('');
+  });
+
+  it('moves the static start guide (site/start-guide.html, put into index.html by the build) into the card before the footer', () => {
+    const guide = readFileSync(join(import.meta.dirname, '../../site/start-guide.html'), 'utf8');
+    document.body.innerHTML = `<div id="app"><main class="site-intro"><h1>OpenCAD IFC 뷰어</h1>${guide}</main></div>`;
+    const root = document.getElementById('app')!;
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new FakeWorker() }), noViewer: true });
+    app.mount();
+    expect(root.querySelector('.site-intro')).toBeNull();
+    const card = root.querySelector('.start-card')!;
+    const section = card.querySelector<HTMLElement>('#start-guide')!;
+    expect(section).not.toBeNull();
+    expect(document.querySelectorAll('#start-guide')).toHaveLength(1);
+    expect(section.nextElementSibling?.classList.contains('foot')).toBe(true);
+    // 광고 자리는 그대로 카드 끝(안내 글 뒤)
+    expect(card.lastElementChild?.classList.contains('opencad-ad')).toBe(true);
+    // 예제 → 공간 트리 → 벽 → 속성 → 수량 다섯 단계, 예제는 앱 뿌리 기준 ?sample(언어 쪽은 번역기가 그 언어 쪽 주소로 바꾼다)
+    expect(section.querySelectorAll('.sg-steps > li')).toHaveLength(5);
+    expect(section.querySelector('.sg-open a')!.getAttribute('href')).toBe('?sample');
+    expect(section.querySelector('img')!.getAttribute('src')).toBe('guide-sample-house-720.webp');
+    expect(section.querySelector('img')!.getAttribute('alt')).toContain('1F exterior wall E');
+  });
+
+  it('shows no start guide when the page has none (tests, development without the build step)', () => {
+    const { root } = mountApp();
+    expect(root.querySelector('#start-guide')).toBeNull();
   });
 
   it('ends the start card with the site-kit ad slot (hidden until ads may show)', () => {
