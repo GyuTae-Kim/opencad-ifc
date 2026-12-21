@@ -83,9 +83,11 @@ export function valueLabel(v: PropValue): string {
       // 목록 안의 목록(표 값 IfcPropertyTableValue의 「정의하는 값, 정의된 값」 줄)은 괄호로 묶는다 — 펼치면 어느 값이 짝인지 모른다
       return v.v.map((x) => (x.k === 'list' ? `(${valueLabel(x)})` : valueLabel(x))).join(', ');
     case 'range': {
-      const lo = v.lower === undefined ? '' : formatNumber(v.lower);
-      const hi = v.upper === undefined ? '' : formatNumber(v.upper);
-      return `${lo} – ${hi}${v.unit ? (v.unit === '°' ? v.unit : ' ' + v.unit) : ''}`.trim();
+      // 속성 칸(app format fmtValue)과 같은 「하한 ~ 상한 단위」 — 범례·일람표 글이 「10 – 30 °C」라 속성 칸 글로 찾지 못했다.
+      // 한쪽만 있으면 단위를 그 수에 붙인다(「10 °C ~」·「~ 30 °C」 — 전에는 「10 –  °C」처럼 빈칸 둘 뒤에 단위만 남았다)
+      if (v.lower !== undefined && v.upper !== undefined) return `${formatNumber(v.lower)} ~ ${withUnit(v.upper, v.unit)}`;
+      if (v.lower !== undefined) return `${withUnit(v.lower, v.unit)} ~`;
+      return v.upper !== undefined ? `~ ${withUnit(v.upper, v.unit)}` : '';
     }
     case 'ref':
       return v.label;

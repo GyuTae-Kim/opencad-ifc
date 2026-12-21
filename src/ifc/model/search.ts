@@ -4,7 +4,8 @@
  * - class: 클래스(하위형 포함 선택)
  * - prop: Pset·Qto 속성 비교. 요소 세트 → 타입 세트 순서의 실효 값. pset이 '' 또는 '*'이면 아무 세트나
  *   - 숫자: 모형 단위 값으로 비교(속성에 따로 단위가 붙어 있으면 맞춘 뒤 — 모형이 그 종류 단위를 정하지 않았으면 붙은 단위 그대로).
- *     글로 준 값('3000', '3000 mm')도 숫자로 읽는다. 범위 값의 '<'·'>'는 주어진 하한·상한 중 하나라도 맞으면 참
+ *     글로 준 값('3000', '3000 mm')도 숫자로 읽는다. 범위 값의 '<'·'>'는 주어진 하한·상한 중 하나라도 맞으면 참,
+ *     열거·목록 값의 '='·'<'·'>'는 낱낱의 값 중 하나라도 맞으면 참
  *   - 논리: true/false/yes/no/1/0/예/아니오 를 알아듣는다
  *   - 글: '='는 앞뒤 공백·대소문자 무시 같음, '~'는 대소문자 무시 포함
  *   - '!='는 그 속성이 있는 요소 중 다른 것(속성이 없는 요소는 뺀다), 'exists'는 값이 있는 것
@@ -52,6 +53,11 @@ function equals(e: PropEntry, value: string | number | boolean | undefined): boo
     const n = toNum(value);
     if (Number.isFinite(n)) return approxEq(e.norm, n);
   }
+  // 열거·목록 값은 숫자 하나라도 같으면 참(글 「30 mm」로도 아래 낱말 비교에서 맞는다)
+  if (e.nums) {
+    const n = toNum(value);
+    if (Number.isFinite(n) && e.nums.some((a) => approxEq(a, n))) return true;
+  }
   const want = fold(String(value ?? ''));
   if (e.texts.length && e.texts.some((t) => fold(t) === want)) return true;
   const v = e.view.value;
@@ -72,8 +78,9 @@ export function matchProp(e: PropEntry | undefined, op: Extract<Filter, { k: 'pr
     case '>': {
       const b = toNum(value);
       if (!Number.isFinite(b)) return false;
-      // 범위 값은 주어진 하한·상한 중 하나라도 맞으면 참(열거·목록의 「=」처럼) — 상한만 있는 범위(「– 30 °C」)도 비교한다
-      const as = e.bounds ?? [e.norm ?? toNum(e.label)];
+      // 범위 값은 주어진 하한·상한 중 하나라도 맞으면 참(열거·목록의 「=」처럼) — 상한만 있는 범위(「~ 30 °C」)도 비교한다.
+      // 열거·목록 값도 낱낱의 숫자 중 하나라도(표시 글의 첫 수만 읽으면 「10 mm, 30 mm」가 「> 20」에 빠졌다)
+      const as = e.bounds ?? e.nums ?? [e.norm ?? toNum(e.label)];
       return as.some((a) => Number.isFinite(a) && (op === '<' ? a < b : a > b));
     }
     case '~': {

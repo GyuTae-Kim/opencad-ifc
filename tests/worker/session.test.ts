@@ -209,6 +209,78 @@ describe('형상과 측정·Qto가 같은 길이 단위(4차)', () => {
   });
 });
 
+describe('개체를 만들거나 지운 편집의 저장 검사(5차)', () => {
+  // 저장 검사(validateOutput)가 기대 개체 수를 「저장소 개체 수 − 지운 수 + 만든 수」로 셌는데, 실제 저장소(parse)의 개체 수는 편집 덧층을 이미 따른다 —
+  // 만든·지운 개체를 두 번 세어, 속성을 더하거나 빼고 분류를 달거나 IFC2X3 이름을 바꾸기만 해도 저장 보고에
+  // 「확인할 것: 개체 수가 맞지 않습니다(예상 53, 실제 52)」가 떴고, 문제가 있다고 보아 저장한 지점을 기록하지 않았다
+  const saveOf = async (h: ReturnType<typeof harness>, req: number) => {
+    await h.session.receive({ t: 'save', req, opts: { zip: false, touchHeader: false } });
+    return h.out.filter((m): m is Extract<Msg, { t: 'saved' }> => m.t === 'saved').at(-1)!;
+  };
+
+  it('속성 빼기·더하기·분류 달기 뒤 저장에 거짓 경고가 없다', async () => {
+    const h = await openSample();
+    // 세트의 마지막 속성을 빼면 세트와 관계를 지운다
+    await h.session.receive({ t: 'edit', req: 2, cmd: { c: 'deleteProp', targets: [100], pset: 'Pset_WallCommon', prop: 'IsExternal' } });
+    let saved = await saveOf(h, 3);
+    expect(saved.report.deleted).toBeGreaterThan(0);
+    expect(saved.report.problems).toEqual([]); // 고치기 전: 지운 수를 두 번 빼 예상이 실제보다 적었다
+
+    await h.session.receive({
+      t: 'edit',
+      req: 4,
+      cmd: { c: 'setProp', targets: [100], pset: 'Pset_WallCommon', prop: 'Note', value: { type: 'IFCLABEL', value: '외벽 建筑 😀' }, scope: 'occurrence' },
+    });
+    saved = await saveOf(h, 5);
+    expect(saved.report.created).toBeGreaterThan(0);
+    expect(saved.report.problems).toEqual([]);
+
+    await h.session.receive({ t: 'edit', req: 6, cmd: { c: 'classify', targets: [200], system: { name: 'Uniclass 2015' }, ref: { identification: 'Pr_20_93' } } });
+    saved = await saveOf(h, 7);
+    expect(saved.report.problems).toEqual([]);
+    const reopened = await openSample(new TextDecoder().decode(await saved.file.arrayBuffer()));
+    reopened.out.length = 0;
+    await reopened.session.receive({ t: 'query', req: 8, q: { q: 'element', id: 100 } });
+    const pset = (reopened.out[0] as { value: ElementInfo }).value.sets.find((s) => s.name === 'Pset_WallCommon')!;
+    expect(pset.props.map((p) => [p.name, p.value])).toEqual([['Note', { k: 'text', v: '외벽 建筑 😀' }]]);
+  });
+
+  it('속성 하나를 더하기만 해도 — 「개체 수가 맞지 않습니다(예상 53, 실제 52)」가 뜨던 것', async () => {
+    const h = await openSample();
+    await h.session.receive({
+      t: 'edit',
+      req: 2,
+      cmd: { c: 'setProp', targets: [100], pset: 'Pset_WallCommon', prop: 'Note', value: { type: 'IFCLABEL', value: 'x' }, scope: 'occurrence' },
+    });
+    const saved = await saveOf(h, 3);
+    expect(saved.report).toMatchObject({ created: 1, deleted: 0, problems: [] });
+  });
+
+  it('저장한 지점을 기록해, 저장 뒤 되돌리면 「고친 내용 있음」이다', async () => {
+    const h = await openSample();
+    await h.session.receive({
+      t: 'edit',
+      req: 2,
+      cmd: { c: 'setProp', targets: [100], pset: 'Pset_WallCommon', prop: 'Note', value: { type: 'IFCLABEL', value: 'x' }, scope: 'occurrence' },
+    });
+    await saveOf(h, 3);
+    await h.session.receive({ t: 'undo', req: 4 });
+    const changed = h.out.filter((m): m is Extract<Msg, { t: 'changed' }> => m.t === 'changed').at(-1)!;
+    // 고치기 전: false — 저장한 파일에는 속성이 있는데 되돌린 상태를 원본과 같다고 보아 닫을 때 묻지 않았다
+    expect(changed.summary.dirty).toBe(true);
+  });
+
+  it('IFC2X3 이름 바꾸기(고친 이력 개체를 새로 만듦)도 거짓 경고가 없다', async () => {
+    const { readFileSync } = await import('node:fs');
+    const text = readFileSync(new URL('../ifc/write/fixtures/wall-ifc2x3.ifc', import.meta.url), 'utf8');
+    const h = await openSample(text);
+    await h.session.receive({ t: 'edit', req: 2, cmd: { c: 'setAttr', targets: [20], attr: 'Name', value: '외벽-01' } });
+    const saved = await saveOf(h, 3);
+    expect(saved.report.created).toBe(3);
+    expect(saved.report.problems).toEqual([]);
+  });
+});
+
 describe('sample house (public/samples)', () => {
   it('opens every element with geometry and the expected structure', async () => {
     const { readFileSync } = await import('node:fs');

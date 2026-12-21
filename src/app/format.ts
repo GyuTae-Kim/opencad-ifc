@@ -63,9 +63,11 @@ export function fmtValue(v: PropValue): string {
       // 목록 안의 목록(표 값의 한 줄)은 괄호로 묶는다(워커 valueLabel과 같은 꼴)
       return v.v.map((x) => (x.k === 'list' ? `(${fmtValue(x)})` : fmtValue(x))).join(', ');
     case 'range': {
-      const lo = v.lower === undefined ? '' : fmtNum(v.lower);
-      const hi = v.upper === undefined ? '' : fmtNum(v.upper);
-      return `${lo} ~ ${hi}${v.unit ? ` ${v.unit}` : ''}`.trim();
+      // 한쪽만 있으면 단위를 그 수에 붙인다(「10 °C ~」·「~ 30 °C」 — 전에는 「10 ~  °C」처럼 빈칸 둘 뒤에 단위만 남았다). 워커 valueLabel과 같은 꼴
+      const num = (n: number) => fmtValue(v.unit ? { k: 'num', v: n, unit: v.unit } : { k: 'num', v: n });
+      if (v.lower !== undefined && v.upper !== undefined) return `${fmtNum(v.lower)} ~ ${num(v.upper)}`;
+      if (v.lower !== undefined) return `${num(v.lower)} ~`;
+      return v.upper !== undefined ? `~ ${num(v.upper)}` : '';
     }
     case 'ref':
       return v.label || `#${v.id}`;

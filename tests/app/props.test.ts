@@ -111,6 +111,8 @@ describe('property panel', () => {
         { id: 135, name: 'Curve', value: { k: 'list', v: [{ k: 'list', v: [num(0, '°C'), num(100, 'W')] }, { k: 'list', v: [num(10, '°C'), num(200, 'W')] }] }, entity: 'IfcPropertyTableValue', editable: false },
         { id: 133, name: 'Temp', value: { k: 'range', lower: -10, upper: 30, unit: '°C' }, entity: 'IfcPropertyBoundedValue', editable: false },
         { id: 133, name: 'Temp.SetPointValue', value: num(21, '°C'), entity: 'IfcPropertyBoundedValue', editable: false },
+        { id: 138, name: 'MinOnly', value: { k: 'range', lower: 10, unit: '°C' }, entity: 'IfcPropertyBoundedValue', editable: false },
+        { id: 139, name: 'MaxOnly', value: { k: 'range', upper: 30, unit: '°C' }, entity: 'IfcPropertyBoundedValue', editable: false },
         { id: 137, name: 'Hardware.Handle', value: { k: 'text', v: 'Lever' }, entity: 'IfcPropertySingleValue', editable: false },
       ],
     });
@@ -120,6 +122,9 @@ describe('property panel', () => {
       ['Curve', '(0 °C, 100 W), (10 °C, 200 W)', false],
       ['Temp', '-10 ~ 30 °C', false],
       ['Temp.SetPointValue', '21 °C', false],
+      // 한쪽만 있는 범위는 단위를 그 수에 붙인다(5차 — 전에는 「10 ~  °C」 빈칸 둘 뒤에 단위가 홀로 남았다)
+      ['MinOnly', '10 °C ~', false],
+      ['MaxOnly', '~ 30 °C', false],
       ['Hardware.Handle', 'Lever', false],
     ]);
   });

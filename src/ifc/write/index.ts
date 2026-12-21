@@ -80,6 +80,8 @@ export class Writer {
   readonly base: FileBase;
   private readonly oh: OwnerHistories;
   private readonly baseMaxId: number;
+  /** 편집 전 개체 수 — 덧층을 받은 저장소의 count는 편집을 따라 바뀌어 저장 검사의 기준으로 쓰지 않는다 */
+  private readonly baseCount: number;
   private readonly now: () => number;
   private readonly appVersion: string;
 
@@ -91,6 +93,7 @@ export class Writer {
     this.base = new FileBase(store, bytes);
     this.journal = new EditJournal(this.base);
     this.baseMaxId = store.maxId;
+    this.baseCount = store.count;
     this.now = opts.now ?? Date.now;
     this.appVersion = opts.appVersion ?? WRITER_VERSION;
     this.oh = new OwnerHistories(ownerHistoryMode(store), { now: this.now, appVersion: this.appVersion, user: opts.user });
@@ -172,7 +175,7 @@ export class Writer {
     const sp = splice(this.base, ov, header);
     const problems = sp.problems.slice();
     if (this.store.truncated) problems.push({ code: 'source.truncated', message: '원본 파일이 잘려 있어 저장한 파일도 끝이 온전하지 않을 수 있습니다' });
-    if (opts.validate !== false && !ov.empty) problems.push(...validateOutput({ output: joinParts(sp.parts, sp.bytes), store: this.store, overlay: ov, source: this.bytes }));
+    if (opts.validate !== false && !ov.empty) problems.push(...validateOutput({ output: joinParts(sp.parts, sp.bytes), store: this.store, overlay: ov, baseCount: this.baseCount, source: this.bytes }));
     const parts = opts.zip ? zipStored(zipEntryName(this.opts.fileName), sp.parts, new Date(this.now())) : sp.parts;
     const blob = new Blob(parts as BlobPart[], { type: opts.zip ? 'application/zip' : 'application/x-step' });
     const report: SaveReport = { bytes: blob.size, created: sp.created, modified: sp.modified, deleted: sp.deleted, problems, ms: Math.round(clock() - t0) };

@@ -69,6 +69,11 @@ describe('단위', () => {
     expect(formatNumber(1234567)).toBe('1234567');
     expect(withUnit(90, '°')).toBe('90°');
     expect(withUnit(200, 'mm')).toBe('200 mm');
-    expect(valueLabel({ k: 'range', lower: 1, upper: 2, unit: 'K' })).toBe('1 – 2 K');
+    // 범위는 속성 칸(app format fmtValue)과 같은 「~」 꼴, 한쪽만 있으면 단위를 그 수에 붙인다(5차 — 전에는 「1 – 2 K」·「1 –  K」)
+    expect(valueLabel({ k: 'range', lower: 1, upper: 2, unit: 'K' })).toBe('1 ~ 2 K');
+    expect(valueLabel({ k: 'range', lower: 1, unit: 'K' })).toBe('1 K ~');
+    expect(valueLabel({ k: 'range', upper: 2, unit: 'K' })).toBe('~ 2 K');
+    expect(valueLabel({ k: 'range', lower: -10, upper: 30, unit: '°' })).toBe('-10 ~ 30°');
+    expect(valueLabel({ k: 'range', lower: 1, upper: 2 })).toBe('1 ~ 2');
   });
 });
