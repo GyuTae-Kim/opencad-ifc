@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IfcApp } from '../../src/app/app';
+import { ModelClient, type WorkerLike } from '../../src/app/client';
+import { scheduleCsv } from '../../src/app/csv';
 import { editCommand, inputType, parseInput, propsView, type PropsHost } from '../../src/app/propsview';
-import type { EditCommand } from '../../src/contracts';
+import type { EditCommand, PropPath, ScheduleResult, ToModel } from '../../src/contracts';
+import { ModelSession } from '../../src/worker/session';
 import { wallInfo } from './fakes';
 
 afterEach(() => {
@@ -132,5 +136,121 @@ describe('property panel', () => {
   it('notes a multi-selection', () => {
     const el = propsView(wallInfo(), host(), 3);
     expect(el.querySelector('.note')!.textContent).toContain('3개를 골랐습니다');
+  });
+});
+
+/** 모델 워커 대역: 메시지를 같은 스레드의 ModelSession(실제 해석·모델 색인·질의)에 넘긴다(답은 다음 시계 차례에) */
+class SessionWorker implements WorkerLike {
+  onmessage: ((ev: MessageEvent) => unknown) | null = null;
+  onerror: ((ev: ErrorEvent) => unknown) | null = null;
+  onmessageerror: ((ev: MessageEvent) => unknown) | null = null;
+  terminated = false;
+  private readonly session = new ModelSession((data) => {
+    setTimeout(() => {
+      if (!this.terminated) this.onmessage?.({ data } as MessageEvent);
+    }, 0);
+  });
+  postMessage(message: unknown): void {
+    void Promise.resolve().then(() => this.session.receive(message as ToModel));
+  }
+  terminate(): void {
+    this.terminated = true;
+  }
+}
+
+const gid = (n: number) => '0' + String(n).padStart(21, '0');
+/** 각도 단위가 도(IfcConversionBasedUnit DEGREE)인 IFC4: 형상 있는 벽 둘에 각도·범위·큰 정수·큰 길이 속성과 길이 수량 */
+const NUMBERS_IFC = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('numbers.ifc','2026-12-21T00:00:00',(''),(''),'OpenCAD','OpenCAD','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('${gid(1)}',$,'P',$,$,$,$,(#20),#10);
+#10=IFCUNITASSIGNMENT((#11,#13));
+#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#12=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);
+#13=IFCCONVERSIONBASEDUNIT(#14,.PLANEANGLEUNIT.,'DEGREE',#15);
+#14=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);
+#15=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#12);
+#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);
+#21=IFCAXIS2PLACEMENT3D(#22,$,$);
+#22=IFCCARTESIANPOINT((0.,0.,0.));
+#23=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#20,$,.MODEL_VIEW.,$);
+#24=IFCDIRECTION((0.,0.,1.));
+#30=IFCSITE('${gid(30)}',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);
+#40=IFCBUILDING('${gid(40)}',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$);
+#50=IFCBUILDINGSTOREY('${gid(50)}',$,'1F',$,$,$,$,$,.ELEMENT.,0.);
+#60=IFCRELAGGREGATES('${gid(60)}',$,$,$,#1,(#30));
+#61=IFCRELAGGREGATES('${gid(61)}',$,$,$,#30,(#40));
+#62=IFCRELAGGREGATES('${gid(62)}',$,$,$,#40,(#50));
+#100=IFCWALL('${gid(100)}',$,'W1',$,$,#102,#103,$,.STANDARD.);
+#101=IFCWALL('${gid(101)}',$,'W2',$,$,#102,#104,$,.STANDARD.);
+#102=IFCLOCALPLACEMENT($,#21);
+#103=IFCPRODUCTDEFINITIONSHAPE($,$,(#111));
+#104=IFCPRODUCTDEFINITIONSHAPE($,$,(#111));
+#111=IFCSHAPEREPRESENTATION(#23,'Body','SweptSolid',(#112));
+#112=IFCEXTRUDEDAREASOLID(#113,#21,#24,3000.);
+#113=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,5000.,200.);
+#120=IFCRELCONTAINEDINSPATIALSTRUCTURE('${gid(120)}',$,$,$,(#100,#101),#50);
+#130=IFCPROPERTYSET('${gid(130)}',$,'Pset_X',$,(#131,#133,#134,#135,#136));
+#131=IFCPROPERTYSINGLEVALUE('PitchAngle',$,IFCPLANEANGLEMEASURE(30.),$);
+#133=IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(1234567),$);
+#134=IFCPROPERTYSINGLEVALUE('Len',$,IFCLENGTHMEASURE(1234567.8),$);
+#135=IFCPROPERTYSINGLEVALUE('Huge',$,IFCLENGTHMEASURE(2.5E9),$);
+#136=IFCPROPERTYBOUNDEDVALUE('Range',$,IFCPLANEANGLEMEASURE(40.),IFCPLANEANGLEMEASURE(10.),$,$);
+#132=IFCRELDEFINESBYPROPERTIES('${gid(132)}',$,$,$,(#100,#101),#130);
+#140=IFCELEMENTQUANTITY('${gid(140)}',$,'Qto_WallBaseQuantities',$,$,(#141));
+#141=IFCQUANTITYLENGTH('Length',$,$,1234567.,$);
+#142=IFCRELDEFINESBYPROPERTIES('${gid(142)}',$,$,$,(#100,#101),#140);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+const until = async (ok: () => unknown): Promise<void> => {
+  for (let i = 0; i < 500 && !ok(); i++) await new Promise((r) => setTimeout(r, 2));
+};
+
+describe('number and angle text with the real model session', () => {
+  it('shows the same numbers and angle text in the property panel as the colour legend, the schedule preview and its CSV', async () => {
+    document.body.innerHTML = '<div id="app"></div>';
+    const root = document.getElementById('app')!;
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+    app.mount();
+    await expect(app.openFile(new Blob([NUMBERS_IFC]), 'numbers.ifc')).resolves.toBe(true);
+    app.select([100]);
+    await until(() => root.querySelector('.props-title'));
+    const panel = new Map([...root.querySelectorAll('.props tr')].map((r) => [r.querySelector('th')?.textContent, r.querySelector('td.v')?.textContent]));
+    // 6차: 전에는 각도만 「30 °」로 띄우고(범례·일람표 「30°」), 유효 숫자 6자리로 줄여 정수 자리를 바꿨다(1234567 → 1234570, 25억 → 2.500e+9)
+    const props = { PitchAngle: '30°', Range: '10 ~ 40°', Count: '1234567', Len: '1234568 mm', Huge: '2500000000 mm', Length: '1234567 mm' };
+    expect(Object.fromEntries(Object.keys(props).map((k) => [k, panel.get(k)]))).toEqual(props);
+    // 색칠 범례는 같은 값을 같은 글로 보인다(벽 둘이 한 무리)
+    const legend = async (path: PropPath): Promise<string[]> => {
+      await (app as unknown as { colorBy(p: PropPath): Promise<void> }).colorBy(path);
+      return [...root.querySelectorAll('.legend-item .ftext')].map((e) => e.textContent!);
+    };
+    for (const prop of ['PitchAngle', 'Range', 'Count', 'Len', 'Huge'] as const) expect(await legend({ pset: 'Pset_X', prop }), prop).toEqual([props[prop]]);
+    expect(await legend({ qto: 'Qto_WallBaseQuantities', q: 'Length' })).toEqual([props.Length]);
+    // 일람표 미리 보기의 수와 합계도 CSV처럼 정수 자리를 지킨다(전에는 합계 2469134가 미리 보기에서 2469130)
+    (app as unknown as { openSchedule(): void }).openSchedule();
+    const dlg = document.querySelector('dialog')!;
+    dlg.querySelectorAll<HTMLInputElement>('.checks input').forEach((c) => (c.checked = false));
+    dlg.querySelector<HTMLInputElement>('input[aria-label="열 더하기"]')!.value = 'Name, Pset_X.PitchAngle, Pset_X.Count, Pset_X.Len, Pset_X.Huge';
+    dlg.querySelector<HTMLInputElement>('input[aria-label="합계"]')!.value = 'Qto_WallBaseQuantities.Length';
+    const result = { value: null as ScheduleResult | null };
+    const ask = app.client.schedule.bind(app.client);
+    app.client.schedule = async (spec) => (result.value = await ask(spec));
+    [...dlg.querySelectorAll('button')].find((b) => b.textContent === '미리 보기')!.click();
+    await until(() => dlg.querySelector('table'));
+    const cells = (sel: string) => [...dlg.querySelectorAll(sel)].map((r) => [...r.children].map((c) => c.textContent));
+    expect(cells('thead tr')).toEqual([['Name', 'Pset_X.PitchAngle (°)', 'Pset_X.Count', 'Pset_X.Len (mm)', 'Pset_X.Huge (mm)', 'Qto_WallBaseQuantities.Length (mm)']]);
+    expect(cells('tbody tr').filter((r) => r[0]?.startsWith('W'))).toEqual([
+      ['W1', '30', '1234567', '1234568', '2500000000', '1234567'],
+      ['W2', '30', '1234567', '1234568', '2500000000', '1234567'],
+    ]);
+    expect(cells('tfoot tr')).toEqual([['합계', '', '', '', '', '2469134']]);
+    const csv = scheduleCsv(result.value!).split('\r\n');
+    expect(csv.filter((l) => l.startsWith('W1') || l.startsWith('합계'))).toEqual(['W1,30,1234567,1234567.8,2500000000,1234567', '합계,,,,,2469134']);
   });
 });

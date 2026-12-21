@@ -23,7 +23,7 @@ import { colorByDialog, colorGroups, legendView } from './colorby';
 import { loadViewerCore } from './core';
 import { exportName } from './csv';
 import { data, dialogFrame, h, icon, iconButton, isTextTarget, openDialog, setPressed, toast, type ToastAction, type ToastKind } from './dom';
-import { fmtBytes, fmtCount, fmtLength, unitSymbol } from './format';
+import { fmtBytes, fmtCount, fmtLength, readErrorText, unitSymbol } from './format';
 import { closeMenu, openMenu, tabs, type MenuItem } from './menu';
 import { REDIRECT_TEXT, REFUSAL_TEXT, addressDialog, confirmCrossOrigin, crossOriginFailText } from './openurl';
 import { classList, diagnosticsView, storeyList, typeList, type Diagnostic } from './panels';
@@ -55,6 +55,12 @@ export const LARGE_FILE = 300 * 1024 * 1024;
  * 그 모듈은 요소 원문을 품어 커서 쓸 때 나눠 받으므로 값만 여기 둔다. 이보다 큰 원본은 열 때 붙잡아 두지 않는다
  */
 export const SHARE_LIMIT = 200 * 1024 * 1024;
+/**
+ * 공유용 HTML 한도를 넘었을 때의 알림: 한도의 까닭(site-kit SHARE_HTML_MAX_BYTES 주석 — 받는 쪽 브라우저가 한 번에 풀어야 하고 메일·메신저로 보내기 어려운 크기)과
+ * 할 일까지. 6차: 전에는 「만들 수 없습니다」만이라 왜 안 되는지·어떻게 보낼지를 알 수 없었다
+ */
+export const SHARE_TOO_LARGE =
+  '200 MB보다 큰 파일은 공유용 HTML로 만들 수 없습니다(받는 사람의 브라우저가 파일 전체를 한 번에 풀어야 하고 메일·메신저로 보내기도 어렵습니다). 원본 파일을 그대로 보내 주세요.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -563,11 +569,15 @@ export class IfcApp {
     return this.openFile(blob, name ?? fileNameOf(target.url), input, false, target.url);
   }
 
-  /** 여러 파일 가운데 첫 IFC를 연다(끌어 놓기·설치 앱·넣은 화면) */
+  /**
+   * 여러 파일 가운데 첫 IFC를 연다(끌어 놓기·설치 앱·넣은 화면). 여럿이면 여는 파일의 이름을 알린다(SKP 526차와 같은 판단).
+   * 6차: 전에는 「첫 파일을 엽니다」라 앞에 IFC가 아닌 파일이 있으면 다른 파일을 열면서 첫 파일이라 했고, IFC가 하나도 없으면 그 글 뒤에 형식 오류가 겹쳤다
+   */
   async openFirst(files: readonly File[]): Promise<boolean> {
-    const f = files.find((x) => /\.(ifc|ifczip)$/i.test(x.name)) ?? files[0];
+    const ifc = files.find((x) => /\.(ifc|ifczip)$/i.test(x.name));
+    const f = ifc ?? files[0];
     if (!f) return false;
-    if (files.length > 1) this.notify('info', '파일을 하나씩 엽니다. 첫 파일을 엽니다.');
+    if (ifc && files.length > 1) this.notify('info', `파일 ${fmtCount(files.length)}개 가운데 "${ifc.name}"만 엽니다. 파일은 하나씩 엽니다.`);
     return this.openFile(f, f.name);
   }
 
@@ -609,10 +619,10 @@ export class IfcApp {
     let bytes: ArrayBuffer;
     try {
       bytes = await readBytes(file);
-    } catch {
+    } catch (e) {
       this.setBusy(false);
       attempt.error('read_error');
-      this.notify('error', '파일을 읽지 못했습니다.');
+      this.notify('error', readErrorText(e, file.size > LARGE_FILE));
       this.showStart();
       return false;
     }
@@ -1398,7 +1408,7 @@ export class IfcApp {
       if (model !== this.model) return;
       const code = (e as { name?: string; code?: string } | null)?.name === 'ShareHtmlError' ? (e as { code: string }).code : '';
       if (code === 'empty') this.notify('error', '빈 파일은 공유용 HTML로 만들 수 없습니다.');
-      else if (code === 'too-large') this.notify('error', '200 MB보다 큰 파일은 공유용 HTML로 만들 수 없습니다.');
+      else if (code === 'too-large') this.notify('error', SHARE_TOO_LARGE);
       else this.notify('error', saveErrorText(e));
     }
   }

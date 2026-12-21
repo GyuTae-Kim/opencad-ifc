@@ -122,8 +122,8 @@ export class FileQueue<T, R> {
     let data: ArrayBuffer;
     try {
       data = await readBytes(job.file);
-    } catch {
-      if (live()) fail(readFailure());
+    } catch (e) {
+      if (live()) fail(readFailure(e, job.file.size));
       return;
     }
     if (!live()) return;

@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { trackExport } from 'opencad-site-kit/analytics';
 import { SHARE_HTML_MAX_BYTES } from 'opencad-site-kit/share-html';
-import { IfcApp, SHARE_HINT, SHARE_LIMIT, readBytes } from '../../src/app/app';
+import { IfcApp, SHARE_HINT, SHARE_LIMIT, SHARE_TOO_LARGE, readBytes } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { setScreenLanguage } from '../../src/app/screen';
 import { FakeWorker, smallIndex, tick } from './fakes';
@@ -209,7 +209,11 @@ describe('share HTML errors', () => {
     const { app, root } = await opened('big.ifc', big);
     await share(app);
     expect(saved).toEqual([]);
-    expect(root.querySelector('.toast.error')!.textContent).toBe('200 MB보다 큰 파일은 공유용 HTML로 만들 수 없습니다.');
+    // 까닭(받는 쪽 브라우저가 한 번에 풂·보내기 어려운 크기 — site-kit SHARE_HTML_MAX_BYTES 주석)과 할 일을 함께(6차 — 전에는 「만들 수 없습니다」만)
+    expect(root.querySelector('.toast.error')!.textContent).toBe(SHARE_TOO_LARGE);
+    expect(SHARE_TOO_LARGE).toBe(
+      '200 MB보다 큰 파일은 공유용 HTML로 만들 수 없습니다(받는 사람의 브라우저가 파일 전체를 한 번에 풀어야 하고 메일·메신저로 보내기도 어렵습니다). 원본 파일을 그대로 보내 주세요.',
+    );
   });
 
   it('refuses an empty saved file and reports a failed save with the app save message', async () => {

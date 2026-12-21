@@ -6,7 +6,7 @@
  * - 저장 이름은 앱 일람표 「CSV 저장」과 같은 이름(app/csv.ts exportName — 「이름-schedule.csv」). ZIP 안에서는 같은 이름(대소문자 무시)을 「이름(2).csv」로 나눈다.
  * - 실패 안내는 앱 열기 알림과 같은 글(app/app.ts openFile·app/client.ts openErrorText).
  */
-import { fmtBytes, fmtCount } from '../app/format';
+import { fmtBytes, fmtCount, readErrorText } from '../app/format';
 import { COLUMN_PRESETS, DEFAULT_COLUMNS, GROUP_CHOICES, schedulePaths, type ScheduleChoice } from '../app/schedulespec';
 
 /** 이 쪽의 고르기(대상은 늘 모든 요소) */
@@ -144,9 +144,9 @@ export function admitFile(file: Pick<File, 'name'>): Failure | null {
   return ifcKind(file.name) ? null : { message: '.ifc·.ifczip 파일만 열 수 있습니다.', opened: false, kind: 'unsupported' };
 }
 
-/** 파일 바이트를 읽지 못했을 때(옮김·지움·메모리 — 앱 열기와 같은 글) */
-export function readFailure(): Failure {
-  return { message: '파일을 읽지 못했습니다.', opened: false, kind: 'read_error' };
+/** 파일 바이트를 읽지 못했을 때(옮김·지움·메모리 — 앱 열기와 같은 글: 큰 파일이거나 할당 실패면 메모리 까닭을 함께) */
+export function readFailure(e?: unknown, size = 0): Failure {
+  return { message: readErrorText(e, size > BIG_FILE_BYTES), opened: false, kind: 'read_error' };
 }
 
 /** 0바이트 파일(앱 열기와 같은 글) */

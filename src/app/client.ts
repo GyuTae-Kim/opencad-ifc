@@ -93,12 +93,18 @@ export function editErrorText(e: unknown): string {
 }
 
 /**
- * 속성 칸 실패 글: 해석 기능(워커)이 멈춰(메모리 부족 등 — 손님이 'crash'로 끝냄) 못 읽었으면 그 까닭을 editErrorText와 같은 꼴로 보인다.
- * 그 밖의 실패(워커 안 오류)는 엔진 글을 속성 칸에 내지 않고 짧게 둔다
+ * 속성 칸 실패 글: 해석 기능(워커)이 멈추거나(메모리 부족 등 — 손님이 'crash'로 끝냄) 메모리를 잡지 못해(워커가 'memory'로 알림) 못 읽었으면
+ * 그 까닭을 editErrorText와 같은 꼴로 보인다. 그 밖의 실패(워커 안 오류)는 엔진 글을 속성 칸에 내지 않고 짧게 둔다
  */
 export function propsErrorText(e: unknown): string {
-  return e instanceof ModelError && e.code === 'crash' ? uiText(`속성을 불러오지 못했습니다: ${uiText(e.message)}`) : '속성을 불러오지 못했습니다.';
+  return e instanceof ModelError && (e.code === 'crash' || e.code === 'memory') ? uiText(`속성을 불러오지 못했습니다: ${uiText(e.message)}`) : '속성을 불러오지 못했습니다.';
 }
+
+/**
+ * 워커가 메모리를 잡지 못했다고 알린 오류(session.ts 'memory' — 「Array buffer allocation failed」 등)의 화면 글. 엔진 글은 화면 언어가 아니라 cause에 둔다.
+ * 6차: 전에는 열기 알림이 「파일을 열지 못했습니다: Array buffer allocation failed」처럼 엔진 글만 보였다(사용자 원칙 2026-11-02: 기기가 못 잡으면 메모리 부족으로 알린다)
+ */
+export const OUT_OF_MEMORY = '브라우저 메모리가 모자랍니다.';
 
 /** 저장 실패 알림(IFC·공유용 HTML 저장) — editErrorText와 같은 꼴 */
 export function saveErrorText(e: unknown): string {
@@ -424,7 +430,9 @@ export class ModelClient {
         this.settle(m.req, (q) => q.resolve({ file: m.file, report: m.report }));
         return;
       case 'error':
-        this.settle(m.req, (q) => q.reject(m.code === 'cancelled' ? new Cancelled() : new ModelError(m.code, m.message)));
+        this.settle(m.req, (q) =>
+          q.reject(m.code === 'cancelled' ? new Cancelled() : m.code === 'memory' ? new ModelError('memory', OUT_OF_MEMORY, { cause: m.message }) : new ModelError(m.code, m.message)),
+        );
         return;
     }
   }

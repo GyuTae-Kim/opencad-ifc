@@ -1,9 +1,16 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ElementInfo, FromGeom, FromModel, GeometryBatch, ModelIndexData } from '../../src/contracts';
+import { openIfc } from '../../src/ifc/parse';
 import { ModelSession } from '../../src/worker/session';
 import { zip } from '../ifc/parse/zip';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+
+// 해석기는 그대로 쓰고, 메모리 부족 시험만 한 번 할당 실패를 던지게 한다
+vi.mock('../../src/ifc/parse', async (orig) => {
+  const m = await orig<typeof import('../../src/ifc/parse')>();
+  return { ...m, openIfc: vi.fn(m.openIfc) };
+});
 
 /** 22자 GlobalId(첫 글자 0) */
 const g = (n: number) => '0' + String(n).padStart(21, '0');
@@ -278,6 +285,28 @@ describe('개체를 만들거나 지운 편집의 저장 검사(5차)', () => {
     const saved = await saveOf(h, 3);
     expect(saved.report.created).toBe(3);
     expect(saved.report.problems).toEqual([]);
+  });
+});
+
+describe('out of memory', () => {
+  it('reports a failed allocation as code memory (the app shows the memory reason), other errors stay internal', async () => {
+    // 6차: 전에는 code internal이라 앱이 「파일을 열지 못했습니다: Array buffer allocation failed」처럼 엔진 글만 보였다
+    const fail = async (e: Error) => {
+      vi.mocked(openIfc).mockImplementationOnce(async () => {
+        throw e;
+      });
+      const { out, session } = harness();
+      await session.receive({ t: 'open', req: 1, model: 1, name: 'big.ifc', bytes: bytesOf(SAMPLE), opts: { geometry: true } });
+      return out.at(-1);
+    };
+    for (const message of ['Array buffer allocation failed', 'Map maximum size exceeded', 'Invalid string length', 'Invalid typed array length: 4294967296', 'Out of memory'])
+      expect(await fail(new RangeError(message)), message).toEqual({ t: 'error', req: 1, code: 'memory', message });
+    const internal = Object.assign(new Error('allocation size overflow'), { name: 'InternalError' });
+    expect(await fail(internal)).toEqual({ t: 'error', req: 1, code: 'memory', message: 'allocation size overflow' });
+    // 호출 깊이 넘침·엔진 버그 글은 메모리 까닭이 아니다
+    expect(await fail(new RangeError('Maximum call stack size exceeded'))).toMatchObject({ code: 'internal' });
+    expect(await fail(new RangeError('toFixed() digits argument must be between 0 and 100'))).toMatchObject({ code: 'internal' });
+    expect(await fail(new TypeError("Cannot read properties of undefined (reading 'x')"))).toMatchObject({ code: 'internal' });
   });
 });
 
