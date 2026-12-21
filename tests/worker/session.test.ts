@@ -519,4 +519,30 @@ describe('일람표의 층 줄 차례 — 층 목록·공간 트리와 같은 �
     await h.session.receive({ t: 'undo', req: 5 });
     expect((await scheduleOf(h, index, 6, byStorey)).rows.map((r) => r[0])).toEqual(['Ground', 'First', null]);
   });
+
+  it('클래스로 묶은 줄의 여러 층을 이은 층 칸도 층 목록 차례(높이를 모르는 층은 그 뒤, 넷 넘으면 낮은 셋과 「…」)(14차)', async () => {
+    const byClass = { groupBy: [{ cls: true as const }], columns: [{ storey: true as const }], sum: [] };
+    const slabRow = async (storeys: Parameters<typeof storeyRowsFile>[0]) => {
+      const h = await openSample(storeyRowsFile(storeys));
+      return (await scheduleOf(h, indexOf(h.out), 2, byClass)).rows;
+    };
+    // 전에는 요소(파일) 차례 「Annex, 2F, B1」
+    expect(
+      await slabRow([
+        { name: 'Annex', place: null, elev: '$' },
+        { name: '2F', place: 3000, elev: '3000.' },
+        { name: 'B1', place: -3000, elev: '-3000.' },
+      ]),
+    ).toEqual([['IfcSlab', 'B1, 2F, Annex', 4]]);
+    // 전에는 「Roof, 1F, Annex, …」
+    expect(
+      await slabRow([
+        { name: 'Roof', place: 6000, elev: '6000.' },
+        { name: '1F', place: 0, elev: '0.' },
+        { name: 'Annex', place: null, elev: '$' },
+        { name: 'B1', place: -3000, elev: '-3000.' },
+        { name: '2F', place: 3000, elev: '3000.' },
+      ]),
+    ).toEqual([['IfcSlab', 'B1, 1F, 2F, …', 6]]);
+  });
 });

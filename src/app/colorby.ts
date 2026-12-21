@@ -13,9 +13,13 @@ export interface ColorGroup {
   color: Rgba;
 }
 
-/** 결과 → 색 붙인 묶음(많은 것부터, 빈 값 「(값 없음)」은 맨 끝에 회색) */
+/**
+ * 결과 → 색 붙인 묶음. 워커가 정한 차례(개수 많은 것부터 — 같으면 수는 작은 것부터, 층은 층 목록 높이 차례)를 그대로 두고,
+ * 빈 값 「(값 없음)」만 맨 끝에 회색. 14차: 전에는 여기서 개수·글자순으로 다시 늘어놓아 층 범례의 높이 차례와
+ * 같은 개수인 수 무리의 차례(「200 mm」 · 「1000 mm」)가 흐트러졌다
+ */
 export function colorGroups(r: ColorByResult): ColorGroup[] {
-  const sorted = [...r.groups].sort((a, b) => (a.label === '' ? 1 : 0) - (b.label === '' ? 1 : 0) || b.ids.length - a.ids.length || a.label.localeCompare(b.label));
+  const sorted = [...r.groups].sort((a, b) => (a.label === '' ? 1 : 0) - (b.label === '' ? 1 : 0));
   let k = 0;
   return sorted.map((g) => ({ label: g.label, ids: g.ids, color: g.label === '' ? ([0.62, 0.64, 0.67, 1] as Rgba) : paletteColor(k++) }));
 }

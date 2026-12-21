@@ -3,15 +3,16 @@
  *
  * - groupBy가 없으면 제품마다 한 줄, 있으면 무리마다 한 줄(끝에 「개수」 열).
  * - 무리 줄의 columns 칸: 모두 같으면 그 값, 다르면 서로 다른 값을 3개까지 ', '로 잇고 넘으면 '…'.
+ *   서로 다른 값은 요소(파일) 차례로 모으되, 층 칸은 층 목록 높이 차례로 늘어놓는다(14차 — 「B1, 1F, 2F」).
  * - 합계는 모형 단위로 맞춘 숫자의 합(속성에 따로 단위가 붙은 수량도 모형 단위로 바꾼 뒤 더한다). 머리에 단위를 붙인다.
  *   모형이 그 종류 단위를 정하지 않아 속성에 붙은 단위 그대로인 값(units.scaleUnit)이 한 열에 다른 단위로 섞이면 머리 단위로 바꾼다.
  * - totals는 머리와 같은 길이: 합계 열과 개수 열만 숫자, 나머지는 null.
- * - 줄은 열 차례대로 견준다. 층 열은 층 이름 글자순이 아니라 층 목록·공간 트리와 같은 높이 차례(13차 — storeyRanks).
+ * - 줄은 열 차례대로 견준다. 층 열은 층 이름 글자순이 아니라 층 목록·공간 트리와 같은 높이 차례(13차 — spatial.ts storeyRanks).
  */
 import type { EntityStore, ExpressId, PropPath, ScheduleResult, ScheduleSpec } from '../../contracts';
 import { pathHeader, pathValue, type PathValue } from './paths';
 import { search } from './search';
-import { spatialTree } from './spatial';
+import { compareStorey, storeyRanks } from './spatial';
 import { convertUnit, type UnitInfo } from './units';
 import { naturalCompare } from './util';
 
@@ -25,11 +26,16 @@ function cellOf(v: PathValue | undefined): Cell {
   return v.num !== undefined ? v.num : v.label;
 }
 
-function mergeCells(values: Cell[]): Cell {
+/**
+ * 무리 줄의 한 칸. order를 주면 서로 다른 값을 그 차례로 늘어놓은 뒤 3개까지 보인다.
+ * 14차: 층 칸은 요소(파일) 차례라 여러 층을 이은 칸이 「1F, 2F, B1」처럼 층 줄·층 목록(B1 · 1F · 2F)과 다른 차례였다
+ */
+function mergeCells(values: Cell[], order?: (a: Cell, b: Cell) => number): Cell {
   const distinct: Cell[] = [];
   for (const v of values) if (v !== null && !distinct.includes(v)) distinct.push(v);
   if (!distinct.length) return null;
   if (distinct.length === 1) return distinct[0]!;
+  if (order) distinct.sort(order);
   const shown = distinct.slice(0, 3).map(String).join(', ');
   return distinct.length > 3 ? shown + ', …' : shown;
 }
@@ -39,34 +45,6 @@ function compareCells(a: Cell, b: Cell): number {
   if (a === null) return 1;
   if (b === null) return -1;
   if (typeof a === 'number' && typeof b === 'number') return a - b;
-  return naturalCompare(String(a), String(b));
-}
-
-/**
- * 층 표시 글(paths.ts pathValue — 이름, 없으면 「#번호」) → 층 목록(spatialTree storeys) 차례. 층 목록은 층 바닥의 모형 z 순(11·12차 — 낮은 층부터,
- * 높이를 모르는 층은 그 뒤)이다. 이름이 같은 층(건물 여럿의 「1F」)은 한 무리로 묶이므로 앞선 층의 차례를 쓴다
- */
-function storeyRanks(store: EntityStore): Map<string, number> {
-  const ranks = new Map<string, number>();
-  spatialTree(store).storeys.forEach((s, i) => {
-    const label = s.name || `#${s.id}`;
-    if (!ranks.has(label)) ranks.set(label, i);
-  });
-  return ranks;
-}
-
-/**
- * 층 칸 견주기: 아는 층은 층 목록 차례, 모르는 글(묶은 줄에서 여러 층을 이은 칸)은 그 뒤에 글자순, 빈칸은 맨 뒤.
- * 13차: 전에는 층 이름 글자순이라 층으로 묶은 일람표가 1F · 2F · B1 · Roof 차례였다(층 목록·트리는 B1 · 1F · 2F · Roof)
- */
-function compareStorey(a: Cell, b: Cell, ranks: Map<string, number>): number {
-  if (a === b) return 0;
-  if (a === null) return 1;
-  if (b === null) return -1;
-  const ra = ranks.get(String(a));
-  const rb = ranks.get(String(b));
-  if (ra !== undefined && rb !== undefined) return ra - rb;
-  if (ra !== undefined || rb !== undefined) return ra !== undefined ? -1 : 1;
   return naturalCompare(String(a), String(b));
 }
 
@@ -99,6 +77,11 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
       return s;
     });
 
+  // 줄 칸의 경로(묶기 열 · 열 · 합계 — 개수 열은 경로 없음). 층 열이 있을 때만 층 차례를 만든다(줄 차례와 무리 줄의 여러 층 칸)
+  const cellPaths = [...spec.groupBy, ...spec.columns];
+  const ranks = cellPaths.some((p) => 'storey' in p) ? storeyRanks(store) : null;
+  const byStorey = ranks ? (a: Cell, b: Cell) => compareStorey(a, b, ranks) : null;
+
   const rows: Cell[][] = [];
   const grouped = spec.groupBy.length > 0;
   if (!grouped) {
@@ -120,14 +103,11 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
       g.sums.push(sums);
     }
     for (const g of groups.values()) {
-      const merged = spec.columns.map((_, i) => mergeCells(g.cols.map((r) => r[i]!)));
+      const merged = spec.columns.map((p, i) => mergeCells(g.cols.map((r) => r[i]!), byStorey && 'storey' in p ? byStorey : undefined));
       rows.push([...g.key, ...merged, ...sumOf(g.sums), g.cols.length]);
     }
   }
-  // 줄 칸의 경로(묶기 열 · 열 · 합계 — 개수 열은 경로 없음). 층 열이 있을 때만 층 차례를 만든다
-  const cellPaths = [...spec.groupBy, ...spec.columns];
-  const ranks = cellPaths.some((p) => 'storey' in p) ? storeyRanks(store) : null;
-  const compareAt = cellPaths.map((p) => (ranks && 'storey' in p ? (a: Cell, b: Cell) => compareStorey(a, b, ranks) : compareCells));
+  const compareAt = cellPaths.map((p) => (byStorey && 'storey' in p ? byStorey : compareCells));
   rows.sort((a, b) => {
     for (let i = 0; i < a.length; i++) {
       const c = (compareAt[i] ?? compareCells)(a[i]!, b[i]!);

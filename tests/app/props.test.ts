@@ -254,3 +254,90 @@ describe('number and angle text with the real model session', () => {
     expect(csv.filter((l) => l.startsWith('W1') || l.startsWith('합계'))).toEqual(['W1,30,1234567,1234567.8,2500000000,1234567', '합계,,,,,2469134']);
   });
 });
+
+/**
+ * 층 다섯(파일 차례 1F · 2F · B1 · Roof · Annex — 높이 0 · 3 · −3 · 6 m · 모름)에 형상 있는 벽 3 · 2 · 2 · 1 · 1과 층 없는 벽 하나.
+ * 벽 둘에 내화 등급, 벽 둘에 같은 개수의 길이(1000 mm · 200 mm)
+ */
+function legendIfc(): string {
+  const storeys: [string, string, number][] = [
+    ['1F', '0.', 3],
+    ['2F', '3000.', 2],
+    ['B1', '-3000.', 2],
+    ['Roof', '6000.', 1],
+    ['Annex', '$', 1],
+  ];
+  const lines = [
+    `#1=IFCPROJECT('${gid(1)}',$,'P',$,$,$,$,(#20),#10);`,
+    '#10=IFCUNITASSIGNMENT((#11));',
+    '#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);",
+    '#21=IFCAXIS2PLACEMENT3D(#22,$,$);',
+    '#22=IFCCARTESIANPOINT((0.,0.,0.));',
+    "#23=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#20,$,.MODEL_VIEW.,$);",
+    '#24=IFCDIRECTION((0.,0.,1.));',
+    `#30=IFCSITE('${gid(30)}',$,'Site',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+    `#40=IFCBUILDING('${gid(40)}',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$);`,
+    `#60=IFCRELAGGREGATES('${gid(60)}',$,$,$,#1,(#30));`,
+    `#61=IFCRELAGGREGATES('${gid(61)}',$,$,$,#30,(#40));`,
+    `#62=IFCRELAGGREGATES('${gid(62)}',$,$,$,#40,(${storeys.map((_, i) => `#${1000 + 100 * i}`).join(',')}));`,
+    '#102=IFCLOCALPLACEMENT($,#21);',
+    '#103=IFCPRODUCTDEFINITIONSHAPE($,$,(#111));',
+    "#111=IFCSHAPEREPRESENTATION(#23,'Body','SweptSolid',(#112));",
+    '#112=IFCEXTRUDEDAREASOLID(#113,#21,#24,3000.);',
+    '#113=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,5000.,200.);',
+    `#900=IFCWALL('${gid(900)}',$,'W-Site',$,$,#102,#103,$,.STANDARD.);`,
+    `#901=IFCRELCONTAINEDINSPATIALSTRUCTURE('${gid(901)}',$,$,$,(#900),#40);`,
+    `#3000=IFCPROPERTYSET('${gid(3000)}',$,'Pset_WallCommon',$,(#3001));`,
+    "#3001=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('2HR'),$);",
+    `#3002=IFCRELDEFINESBYPROPERTIES('${gid(3002)}',$,$,$,(#1010,#1110),#3000);`,
+    `#3010=IFCPROPERTYSET('${gid(3010)}',$,'Pset_X',$,(#3011));`,
+    "#3011=IFCPROPERTYSINGLEVALUE('Len',$,IFCLENGTHMEASURE(1000.),$);",
+    `#3012=IFCRELDEFINESBYPROPERTIES('${gid(3012)}',$,$,$,(#1010),#3010);`,
+    `#3020=IFCPROPERTYSET('${gid(3020)}',$,'Pset_X',$,(#3021));`,
+    "#3021=IFCPROPERTYSINGLEVALUE('Len',$,IFCLENGTHMEASURE(200.),$);",
+    `#3022=IFCRELDEFINESBYPROPERTIES('${gid(3022)}',$,$,$,(#1011),#3020);`,
+  ];
+  storeys.forEach(([name, elev, n], i) => {
+    const s = 1000 + 100 * i;
+    lines.push(`#${s}=IFCBUILDINGSTOREY('${gid(s)}',$,'${name}',$,$,$,$,$,.ELEMENT.,${elev});`);
+    const walls = Array.from({ length: n }, (_, k) => s + 10 + k);
+    for (const w of walls) lines.push(`#${w}=IFCWALL('${gid(w)}',$,'W-${name}-${w - s - 10}',$,$,#102,#103,$,.STANDARD.);`);
+    lines.push(`#${s + 50}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${gid(s + 50)}',$,$,$,(${walls.map((w) => `#${w}`).join(',')}),#${s});`);
+  });
+  return `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('legend.ifc','2026-12-21T00:00:00',(''),(''),'OpenCAD','OpenCAD','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+${lines.join('\n')}
+ENDSEC;
+END-ISO-10303-21;
+`;
+}
+
+describe('colour legend order with the real model session (14차)', () => {
+  it('lists storeys from the lowest up like the schedule, keeps the worker order and puts elements without a value last as 「(값 없음)」', async () => {
+    document.body.innerHTML = '<div id="app"></div>';
+    const root = document.getElementById('app')!;
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+    app.mount();
+    await expect(app.openFile(new Blob([legendIfc()]), 'legend.ifc')).resolves.toBe(true);
+    const legend = async (path: PropPath): Promise<string[]> => {
+      await (app as unknown as { colorBy(p: PropPath): Promise<void> }).colorBy(path);
+      return [...root.querySelectorAll('.legend-item')].map((b) => `${b.querySelector('.ftext, .dim')!.textContent} ${b.querySelector('.count')!.textContent}`);
+    };
+    // 전에는 개수 · 글자순 [1F 3, 2F 2, B1 2, Annex 1, Roof 1, 값 없음 1] — 층 목록·일람표 층 줄(B1 · 1F · 2F · Roof · Annex)과 달랐다
+    expect(await legend({ storey: true })).toEqual(['B1 2', '1F 3', '2F 2', 'Roof 1', 'Annex 1', '(값 없음) 1']);
+    // 값 없는 요소는 개수가 많아도 맨 끝(전에는 [값 없음 8, 2HR 2] — 워커의 「값 없음」 글을 앱이 빈 값으로 알아보지 못해 팔레트 색·개수 차례로 섞임)
+    expect(await legend({ pset: 'Pset_WallCommon', prop: 'FireRating' })).toEqual(['2HR 2', '(값 없음) 8']);
+    // 같은 개수인 수는 작은 것부터(워커 차례 — 전에는 앱이 글자순으로 다시 늘어놓아 [1000 mm, 200 mm])
+    expect(await legend({ pset: 'Pset_X', prop: 'Len' })).toEqual(['200 mm 1', '1000 mm 1', '(값 없음) 8']);
+    // 「(값 없음)」은 화면 글(번역층이 옮김 — 파일 글 칸 translate="no" 밖)
+    const none = root.querySelector('.legend-item .dim')!;
+    expect(none.closest('[translate="no"]')).toBeNull();
+    expect(root.querySelectorAll('.legend-item .ftext')).toHaveLength(2);
+  });
+});
