@@ -71,6 +71,8 @@ export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 �
  * 13차: 전체 보기(단추·F)와 표준 뷰 메뉴도 아무 알림 없이 돌아왔다 — 같은 글로 알리고 글에 두 기능을 넣는다
  */
 export const TOOLS_NO_VIEWER = '3D 보기가 없어 전체 보기·표준 뷰·단면·측정을 쓸 수 없습니다(WebGL2가 필요합니다).';
+/** 「층 평면 DXF로 저장」 곁 안내(툴팁, 17차). 층 평면 보기에서만 쓸 수 있다는 것까지 */
+export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소를 자른 단면선을 IFC 클래스별 도면층의 DXF로 저장합니다. 층 목록에서 「평면」을 켜면 쓸 수 있습니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -1548,6 +1550,8 @@ export class IfcApp {
           { label: '저장', key: 'Ctrl+S', run: () => void this.save(), disabled: !this.index },
           { label: '화면 그림 저장(PNG)', run: () => void this.saveImage(), disabled: !this.viewer },
           ...(this.docName ? [{ label: '공유용 HTML로 저장', title: SHARE_HINT, run: () => void this.saveShareHtml() }] : []),
+          // 층 평면 보기가 켜졌을 때만(17차)
+          { label: '층 평면 DXF로 저장', title: PLAN_DXF_HINT, run: () => void this.savePlanDxf(), disabled: this.planned === null },
           // 주소로 연 문서만(끌어 놓기·파일 고르기로 연 문서는 주소가 없다)
           ...(this.sourceUrl ? [{ label: '링크 복사', run: () => this.copyLink() }] : []),
           'sep',
@@ -1761,6 +1765,43 @@ export class IfcApp {
       if (out.via !== 'cancelled') trackExport('png');
     } catch {
       this.notify('error', '그림을 저장하지 못했습니다.');
+    }
+  }
+
+  /**
+   * 층 평면 DXF로 저장(17차 — README 「아직 안 되는 것」 DXF 평면 출력): 층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소
+   * (그 층 격리 안 — 숨긴 것·숨긴 클래스(실·개구부)·X-ray로 옅게 그린 것 빼고)의 그물을 잘라 단면선을 DXF로 저장한다.
+   * 도면층은 IFC 클래스, 좌표는 모형 좌표(shift를 되돌림)·모형 길이 단위. 자르기·DXF 쓰기와 알림 글(dxf.ts·plancut.ts)은 이때 나눠 받는다(첫 화면 JS 밖).
+   * 이름은 <원본 이름>-<층 이름>-plan.dxf(exportName). 방문 통계: 저장을 마치면 내보내기 dxf로 센다
+   */
+  async savePlanDxf(): Promise<void> {
+    const d = this.index;
+    const t = this.tree;
+    const b = this.builder;
+    const s = d?.storeys.find((x) => x.id === this.planned);
+    if (!d || !t || !b || !s) return;
+    const model = this.model;
+    try {
+      const dxf = await import('./dxf');
+      if (model !== this.model) return;
+      if (this.client.openReq) return void this.notify('warn', dxf.PLAN_DXF_LOADING);
+      const vis = this.vis;
+      const plan = dxf.storeyPlanDxf(
+        b,
+        (id) => vis.visible(id) && !vis.ghosted(id),
+        (id) => {
+          const n = t.nodeOf(id);
+          return n >= 0 ? t.className(n) : '';
+        },
+        { z: planCutZ(s, d.shift), shift: d.shift, toMetre: d.lengthUnit.toMetre },
+      );
+      if (!plan) return void this.notify('warn', dxf.PLAN_DXF_EMPTY);
+      const out = await saveBlob(new Blob([plan.text], { type: 'image/vnd.dxf' }), exportName(this.docName ?? 'model', `${s.name || `#${s.id}`}-plan`, 'dxf'));
+      if (out.via === 'cancelled') return;
+      trackExport('dxf');
+      this.notify('info', dxf.planSavedText(plan.lines, plan.layers));
+    } catch (e) {
+      if (model === this.model) this.notify('error', saveErrorText(e));
     }
   }
 
