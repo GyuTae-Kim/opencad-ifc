@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { catalogs, languages, languageUrl, normalize, translate } from '../../site/i18n.mjs';
-import { ModelError, openErrorText } from '../../src/app/client';
-import { setScreenLanguage } from '../../src/app/screen';
+import { editErrorText, ModelError, openErrorText, saveErrorText } from '../../src/app/client';
+import { saveReportDialog } from '../../src/app/save';
+import { setScreenLanguage, uiText } from '../../src/app/screen';
+import type { EditCommand } from '../../src/contracts/edit';
 import { openIfc } from '../../src/ifc/parse/open';
 import { zip } from '../ifc/parse/zip';
+import { open } from '../ifc/write/helpers';
 import { appLiterals, jsonStrings, koreanLiterals } from './strings';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
@@ -37,6 +40,11 @@ function htmlStrings(): string[] {
 
 /** 열기에 실패하면 워커가 보내는 글이 나는 파일(app/client.ts openErrorText가 화면 언어로 옮긴다) */
 const WORKER_MESSAGE_FILES = ['src/ifc/parse/open.ts', 'src/ifc/schema/index.ts', 'src/kernel/archive.ts', 'src/worker/model.worker.ts'];
+/**
+ * 편집·저장 워커 글이 나는 폴더: 고치기·저장 실패 알림(app/client.ts editErrorText·saveErrorText), 저장 보고의 「확인할 것」(app/save.ts),
+ * 되돌리기·다시 하기 단추 설명의 명령 이름(app/app.ts)이 화면 언어로 옮긴다. 폴더의 한국어 글은 모두 화면에 날 수 있다(내부 오류도 알림 까닭으로)
+ */
+const WRITE_MESSAGE_DIR = 'src/ifc/write';
 /**
  * 그 파일의 한글 글 가운데 열기 실패 알림에 나지 않는 것: 스키마 표 내부·개발 판 글, 열기 경고(진단 표가 코드로 글을 고른다),
  * STEP 쪽 압축 글(IFC 열기는 kernel unpackStep을 쓰지 않고 IFC 글로 먼저 거른다 — src/ifc/parse/open.ts)
@@ -128,6 +136,82 @@ describe('catalogs', () => {
       expect(openErrorText(notIfc)).not.toMatch(HANGUL);
     } finally {
       setScreenLanguage('ko');
+    }
+  });
+
+  it('translate the worker messages an edit or a save shows (the toasts, the save report and the undo button)', () => {
+    const dir = join(root, WRITE_MESSAGE_DIR);
+    const missing: string[] = [];
+    let count = 0;
+    for (const file of readdirSync(dir).filter((f) => f.endsWith('.ts')))
+      for (const text of koreanLiterals(readFileSync(join(dir, file), 'utf8'))) {
+        count++;
+        const key = normalize(text);
+        for (const code of others) if (!catalogs[code]![key]) missing.push(`${code}: ${key} (${WRITE_MESSAGE_DIR}/${file})`);
+      }
+    expect(count).toBeGreaterThan(80);
+    expect(missing).toEqual([]);
+  });
+
+  it('shows an edit or save failure wholly in the screen language, keeping entered values in it', () => {
+    const { w } = open('wall-ifc4.ifc');
+    const failure = (cmd: EditCommand): ModelError => {
+      try {
+        w.apply(cmd);
+      } catch (e) {
+        const { code, message } = e as { code: string; message: string };
+        return new ModelError(code, message);
+      }
+      throw new Error('applied');
+    };
+    const noEntity = failure({ c: 'setAttr', targets: [999], attr: 'Name', value: 'x' });
+    // 넣은 값이 사전 낱말(「형식」 → Type)이어도 옮기지 않는다
+    const notNumber = failure({ c: 'setProp', targets: [10], pset: 'Pset_Custom', prop: 'Width', value: { type: 'IFCLENGTHMEASURE', value: '형식' }, scope: 'occurrence' });
+    const set = w.apply({ c: 'setProp', targets: [10], pset: '형식', prop: '분류', value: { type: 'IFCLABEL', value: 'v' }, scope: 'occurrence' });
+    const tooLarge = new ModelError('zip.too_large', 'ZIP64 없이 4 GB를 넘는 .ifczip은 만들 수 없습니다');
+    expect(editErrorText(noEntity)).toBe('고치지 못했습니다: #999 개체가 없습니다');
+    expect(editErrorText(new Error('x'))).toBe('고치지 못했습니다.');
+    setScreenLanguage('en');
+    try {
+      expect(editErrorText(noEntity)).toBe("Couldn't apply the change: Entity #999 does not exist");
+      // 자리로 시작하는 까닭 틀(「{0}에 넣을 수 없는 수입니다: {1}」)이 앞 글까지 삼키지 않는다
+      expect(editErrorText(notNumber)).toBe("Couldn't apply the change: This number can't be used for IFCLENGTHMEASURE: ⁨형식⁩");
+      expect(saveErrorText(tooLarge)).toBe("Couldn't save: An .ifczip larger than 4 GB can't be created without ZIP64");
+      // 되돌리기 단추 설명(app.ts updateEditButtons와 같은 꼴) — 속성 세트·속성 이름은 그대로
+      expect(uiText(`되돌리기: ${uiText(set.undo!)}`)).toBe('Undo: Set property: ⁨형식.분류⁩');
+      for (const code of ['ja', 'zh-CN', 'de']) {
+        setScreenLanguage(code);
+        for (const text of [editErrorText(noEntity), editErrorText(notNumber), saveErrorText(tooLarge), uiText(`되돌리기: ${uiText(set.undo!)}`)])
+          expect(text.replace(/⁨[^⁩]*⁩/g, ''), `${code}: ${text}`).not.toMatch(HANGUL);
+      }
+    } finally {
+      setScreenLanguage('ko');
+    }
+  });
+
+  it('shows the save report problems in the screen language', () => {
+    const report = {
+      bytes: 10,
+      created: 0,
+      modified: 1,
+      deleted: 0,
+      problems: [
+        { code: 'guid.duplicate', id: 12, message: '#12의 GlobalId 2O2Fr$t4X7Zf8NOew3FLOH가 겹칩니다' },
+        { code: 'parse.failed', message: '저장한 파일을 다시 읽지 못했습니다: IFC 파일이 아닙니다(파일 첫머리에 ISO-10303-21 표시가 없습니다). .ifc 또는 .ifczip 파일을 여십시오.' },
+      ],
+      ms: 3,
+    };
+    setScreenLanguage('en');
+    try {
+      saveReportDialog('house.ifc', report, { via: 'handle', name: 'house.ifc' });
+      const items = [...document.querySelectorAll('ul.problems li')].map((li) => li.textContent);
+      expect(items).toEqual([
+        '#12 The GlobalId 2O2Fr$t4X7Zf8NOew3FLOH of #12 is a duplicate',
+        "Couldn't read the saved file back: This is not an IFC file (the file does not start with ISO-10303-21). Open an .ifc or .ifczip file.",
+      ]);
+    } finally {
+      setScreenLanguage('ko');
+      document.querySelectorAll('dialog').forEach((d) => d.remove());
     }
   });
 

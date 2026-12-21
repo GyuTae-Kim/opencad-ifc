@@ -18,7 +18,7 @@ import { openUrlFinalAllowed, openUrlInit, openUrlLink, resolveOpenUrl, type Ope
 import type { ShareLanguage } from 'opencad-site-kit/share-html';
 import type { WeChatLanguage } from 'opencad-site-kit/wechat';
 import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
-import { Cancelled, ModelClient, ModelError, openErrorText, type OpenResult, type Stage } from './client';
+import { Cancelled, editErrorText, ModelClient, ModelError, openErrorText, saveErrorText, type OpenResult, type Stage } from './client';
 import { colorByDialog, colorGroups, legendView } from './colorby';
 import { loadViewerCore } from './core';
 import { exportName } from './csv';
@@ -1258,7 +1258,7 @@ export class IfcApp {
       const s = await this.client.edit(cmd);
       this.afterChange(s);
     } catch (e) {
-      this.notify('error', e instanceof ModelError ? `고치지 못했습니다: ${e.message}` : '고치지 못했습니다.');
+      this.notify('error', editErrorText(e));
       throw e;
     }
   }
@@ -1299,8 +1299,9 @@ export class IfcApp {
     const has = !!this.index;
     this.btn.undo.disabled = !has || !this.undoLabel;
     this.btn.redo.disabled = !has || !this.redoLabel;
-    this.btn.undo.title = this.undoLabel ? uiText(`되돌리기: ${this.undoLabel}`) : uiText('되돌리기 (Ctrl+Z)');
-    this.btn.redo.title = this.redoLabel ? uiText(`다시 하기: ${this.redoLabel}`) : uiText('다시 하기 (Ctrl+Shift+Z)');
+    // 명령 이름(워커 src/ifc/write labelOf — 속성·분류 값은 갇혀 있다)을 먼저 옮긴 뒤 틀에 넣는다(editErrorText와 같은 까닭)
+    this.btn.undo.title = this.undoLabel ? uiText(`되돌리기: ${uiText(this.undoLabel)}`) : uiText('되돌리기 (Ctrl+Z)');
+    this.btn.redo.title = this.redoLabel ? uiText(`다시 하기: ${uiText(this.redoLabel)}`) : uiText('다시 하기 (Ctrl+Shift+Z)');
     this.status.dirty.hidden = !this.dirty;
     this.docNameEl.classList.toggle('dirty', this.dirty);
   }
@@ -1321,7 +1322,7 @@ export class IfcApp {
       this.updateEditButtons();
       saveReportDialog(out.name, report, out);
     } catch (e) {
-      this.notify('error', e instanceof ModelError ? `저장하지 못했습니다: ${e.message}` : '저장하지 못했습니다.');
+      this.notify('error', saveErrorText(e));
     } finally {
       this.saveDone();
     }
@@ -1371,7 +1372,7 @@ export class IfcApp {
       const code = (e as { name?: string; code?: string } | null)?.name === 'ShareHtmlError' ? (e as { code: string }).code : '';
       if (code === 'empty') this.notify('error', '빈 파일은 공유용 HTML로 만들 수 없습니다.');
       else if (code === 'too-large') this.notify('error', '200 MB보다 큰 파일은 공유용 HTML로 만들 수 없습니다.');
-      else this.notify('error', e instanceof ModelError ? `저장하지 못했습니다: ${e.message}` : '저장하지 못했습니다.');
+      else this.notify('error', saveErrorText(e));
     }
   }
 

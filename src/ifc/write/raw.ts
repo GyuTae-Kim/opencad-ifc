@@ -8,7 +8,7 @@
 import type { ExpressId } from '../../contracts/ids';
 import type { RawArg } from '../../contracts/edit';
 import { decodeStepString, DERIVED, StepBinary, StepEnum, StepRef, StepTyped, type StepValue } from '../../kernel/part21';
-import { EditError } from './errors';
+import { EditError, fileValue } from './errors';
 
 /** 바이트 범위 → 바이트 글자 */
 export function bytesToRaw(b: Uint8Array, s: number, e: number): RawArg {
@@ -50,7 +50,7 @@ class Cursor {
     }
   }
   fail(what: string): never {
-    throw new EditError('raw.syntax', `인자 원문을 읽을 수 없습니다(${what} @${this.i}): ${this.s.slice(0, 80)}`);
+    throw new EditError('raw.syntax', `인자 원문을 읽을 수 없습니다(${what} @${this.i}): ${fileValue(this.s.slice(0, 80))}`);
   }
 }
 
@@ -124,7 +124,7 @@ function value(p: Cursor): StepValue {
   }
   if (isDigit(c) || c === 0x2d || c === 0x2b || c === 0x2e) {
     const m = /^[+-]?\d*\.?\d*(?:[eE][+-]?\d+)?/.exec(s.slice(p.i));
-    if (!m || !m[0] || !/\d/.test(m[0])) p.fail('수');
+    if (!m || !m[0] || !/\d/.test(m[0])) p.fail('숫자');
     p.i += m[0].length;
     return Number(m[0].endsWith('.') ? m[0] + '0' : m[0]);
   }
@@ -140,7 +140,7 @@ function value(p: Cursor): StepValue {
     }
     return new StepTyped(name, null);
   }
-  return p.fail('값');
+  return p.fail('인자 값');
 }
 
 /** 인자 원문 하나 → 해석한 값(kernel StepFile과 같은 꼴) */

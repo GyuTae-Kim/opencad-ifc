@@ -316,7 +316,8 @@ describe('분류', () => {
     w.apply({ c: 'classify', targets: [22], system: { name: 'OmniClass' }, ref: { identification: '23-13 11', name: 'Walls' } });
     // 이미 분류된 요소는 다시 더하지 않는다
     const s = w.apply({ c: 'classify', targets: [20], system: { name: 'Uniclass', edition: '2015' }, ref: { identification: 'EF_25_10' } });
-    expect(s.undo).toBe('분류 지정: 23-13 11');
+    // 분류 코드(입력 값)는 화면이 명령 이름을 옮길 때 옮기지 않게 FSI…PDI로 갇힌다
+    expect(s.undo).toBe('분류 지정: \u206823-13 11\u2069');
     const out = await saveBytes(w);
     const f = new StepFile(out);
     const r = reopen(out);
