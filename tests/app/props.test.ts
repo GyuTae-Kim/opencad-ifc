@@ -98,6 +98,32 @@ describe('property panel', () => {
     expect(h.edit).toHaveBeenCalledWith({ c: 'classify', targets: [10], system: { name: 'Uniclass 2015' }, ref: { identification: 'Pr_20_93', name: '벽' } });
   });
 
+  it('shows table rows in brackets, a range set point row, and no edit button inside a complex property', () => {
+    const info = wallInfo();
+    const num = (v: number, unit?: string) => (unit ? { k: 'num' as const, v, unit } : { k: 'num' as const, v });
+    info.sets.push({
+      id: 130,
+      name: 'Custom',
+      kind: 'pset',
+      source: 'occurrence',
+      sharedBy: 1,
+      props: [
+        { id: 135, name: 'Curve', value: { k: 'list', v: [{ k: 'list', v: [num(0, '°C'), num(100, 'W')] }, { k: 'list', v: [num(10, '°C'), num(200, 'W')] }] }, entity: 'IfcPropertyTableValue', editable: false },
+        { id: 133, name: 'Temp', value: { k: 'range', lower: -10, upper: 30, unit: '°C' }, entity: 'IfcPropertyBoundedValue', editable: false },
+        { id: 133, name: 'Temp.SetPointValue', value: num(21, '°C'), entity: 'IfcPropertyBoundedValue', editable: false },
+        { id: 137, name: 'Hardware.Handle', value: { k: 'text', v: 'Lever' }, entity: 'IfcPropertySingleValue', editable: false },
+      ],
+    });
+    const el = propsView(info, host());
+    const rows = [...el.querySelectorAll('details.pset')].at(-1)!.querySelectorAll('tr');
+    expect([...rows].map((r) => [r.querySelector('th')!.textContent, r.querySelector('td.v')!.textContent, !!r.querySelector('td.act button')])).toEqual([
+      ['Curve', '(0 °C, 100 W), (10 °C, 200 W)', false],
+      ['Temp', '-10 ~ 30 °C', false],
+      ['Temp.SetPointValue', '21 °C', false],
+      ['Hardware.Handle', 'Lever', false],
+    ]);
+  });
+
   it('notes a multi-selection', () => {
     const el = propsView(wallInfo(), host(), 3);
     expect(el.querySelector('.note')!.textContent).toContain('3개를 골랐습니다');

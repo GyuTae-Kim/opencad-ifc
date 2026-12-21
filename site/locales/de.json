@@ -228,6 +228,7 @@
   "속성별 색칠": "Nach Eigenschaft einfärben",
   "속성을 불러오는 중…": "Eigenschaften werden geladen …",
   "속성을 불러오지 못했습니다.": "Die Eigenschaften konnten nicht geladen werden.",
+  "속성을 불러오지 못했습니다: {0}": "Die Eigenschaften konnten nicht geladen werden: {0}",
   "수량": "Mengen",
   "수량(Qto)이 없는 요소": "Elemente ohne Mengen (Qto)",
   "수를 넣어 주세요": "Geben Sie eine Zahl ein",

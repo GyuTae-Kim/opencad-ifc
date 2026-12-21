@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { ATTRIBUTES_SET_NAME, elementInfo, materialOf, propEntry } from '../../../src/ifc/model';
+import { ATTRIBUTES_SET_NAME, elementInfo, materialOf, propEntry, schedule, search } from '../../../src/ifc/model';
+import { openIfc } from '../../../src/ifc/parse';
 import { ifc2x3, ifc4, prop, set } from './helpers';
 
 describe('속성 패널(IFC4)', () => {
@@ -188,5 +189,92 @@ describe('속성 패널(IFC2X3)', () => {
   it('IFC2X3 속성 이름으로 담은 공간', () => {
     expect(elementInfo(s, 301).container).toEqual({ id: 131, name: 'First' });
     expect(elementInfo(s, 341).container).toBeUndefined();
+  });
+});
+
+/**
+ * 인치 모형(IfcConversionBasedUnit INCH)에 단위가 따로 붙은 속성 값 꼴(실제 저장소 openIfc — 대역 표에 없는 IfcPropertyEnumeration을 쓴다).
+ * - #134 열거 값: 단위는 열거 정의 #141.Unit(mm) — 모형 단위(in)가 아니다
+ * - #135 표 값: 정의하는 값 DefiningUnit(°C), 정의된 값은 단위 없음(IfcPowerMeasure → 모형 기본 W)
+ * - #133 범위 값: 상한·하한·설정값(IFC4 SetPointValue)과 단위(°C), #136은 설정값만
+ * - #132 겹친 속성(IfcComplexProperty) 안의 값
+ */
+const INCH_PROPS = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('props.ifc','2026-12-21T00:00:00',(''),(''),'OpenCAD','OpenCAD','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#10);
+#10=IFCUNITASSIGNMENT((#11,#12));
+#13=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#14=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.0254),#13);
+#15=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#11=IFCCONVERSIONBASEDUNIT(#15,.LENGTHUNIT.,'INCH',#14);
+#12=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);
+#100=IFCWALL('0000000000000000000100',$,'Wall-01',$,$,$,$,$,.STANDARD.);
+#130=IFCPROPERTYSET('0000000000000000000130',$,'Custom',$,(#131,#132,#133,#134,#135,#136));
+#131=IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(.T.),$);
+#132=IFCCOMPLEXPROPERTY('Hardware',$,'HW',(#137,#138));
+#137=IFCPROPERTYSINGLEVALUE('Handle',$,IFCLABEL('Lever'),$);
+#138=IFCPROPERTYSINGLEVALUE('Weight',$,IFCMASSMEASURE(1.5),$);
+#133=IFCPROPERTYBOUNDEDVALUE('Temp',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(30.),IFCTHERMODYNAMICTEMPERATUREMEASURE(-10.),#140,IFCTHERMODYNAMICTEMPERATUREMEASURE(21.));
+#140=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);
+#134=IFCPROPERTYENUMERATEDVALUE('Thick',$,(IFCPOSITIVELENGTHMEASURE(20.)),#141);
+#141=IFCPROPERTYENUMERATION('Thicknesses',(IFCPOSITIVELENGTHMEASURE(20.),IFCPOSITIVELENGTHMEASURE(25.)),#142);
+#142=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#135=IFCPROPERTYTABLEVALUE('Curve',$,(IFCTHERMODYNAMICTEMPERATUREMEASURE(0.),IFCTHERMODYNAMICTEMPERATUREMEASURE(10.)),(IFCPOWERMEASURE(100.),IFCPOWERMEASURE(200.)),$,#140,$,$);
+#136=IFCPROPERTYBOUNDEDVALUE('SetOnly',$,$,$,$,IFCREAL(5.));
+#139=IFCRELDEFINESBYPROPERTIES('0000000000000000000139',$,$,$,(#100),#130);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+describe('단위가 따로 붙은 속성 값 꼴(인치 모형, 실제 저장소)', async () => {
+  const { store } = await openIfc(new TextEncoder().encode(INCH_PROPS));
+  const custom = () => set(elementInfo(store, 100), 'Custom')!;
+
+  it('열거 값은 열거 정의(IfcPropertyEnumeration)의 단위로 보인다 — 모형 단위(in)로 25.4배 틀리게 보이지 않는다', () => {
+    // 고치기 전: 「20 in」
+    expect(prop(custom(), 'Thick')!.value).toEqual({ k: 'enum', v: ['20 mm'] });
+    expect(search(store, { k: 'prop', pset: 'Custom', prop: 'Thick', op: '=', value: '20 mm' })).toEqual(Uint32Array.of(100));
+  });
+
+  it('표 값은 정의하는 값의 단위(DefiningUnit)를 쓰고, 줄마다 괄호로 묶어 짝을 보인다', () => {
+    // 고치기 전: 정의하는 값이 켈빈(K)으로, 표시 글은 「0 K, 100 W, 10 K, 200 W」로 펼쳐졌다
+    expect(prop(custom(), 'Curve')!.value).toEqual({
+      k: 'list',
+      v: [
+        { k: 'list', v: [{ k: 'num', v: 0, unit: '°C' }, { k: 'num', v: 100, unit: 'W' }] },
+        { k: 'list', v: [{ k: 'num', v: 10, unit: '°C' }, { k: 'num', v: 200, unit: 'W' }] },
+      ],
+    });
+    expect(propEntry(store, 100, 'Custom', 'Curve')!.label).toBe('(0 °C, 100 W), (10 °C, 200 W)');
+  });
+
+  it('범위 값의 설정값(SetPointValue)을 「이름.SetPointValue」 줄로 보이고 검색·일람표에 쓴다, 상한·하한이 없으면 빈 범위가 아니라 값 없음', () => {
+    const c = custom();
+    expect(c.props.map((p) => p.name)).toEqual(['IsExternal', 'Hardware.Handle', 'Hardware.Weight', 'Temp', 'Temp.SetPointValue', 'Thick', 'Curve', 'SetOnly', 'SetOnly.SetPointValue']);
+    expect(prop(c, 'Temp')!.value).toEqual({ k: 'range', lower: -10, upper: 30, unit: '°C' });
+    // 고치기 전: 설정값 21 °C가 어디에도 없었다
+    expect(prop(c, 'Temp.SetPointValue')!.value).toEqual({ k: 'num', v: 21, unit: '°C' });
+    expect(prop(c, 'Temp.SetPointValue')!.editable).toBe(false);
+    expect(search(store, { k: 'prop', pset: 'Custom', prop: 'Temp.SetPointValue', op: '>', value: 20 })).toEqual(Uint32Array.of(100));
+    const sch = schedule(store, { filter: { k: 'prop', pset: 'Custom', prop: 'IsExternal', op: '=', value: true }, groupBy: [], columns: [{ pset: 'Custom', prop: 'Temp.SetPointValue' }], sum: [] });
+    // 일람표·검색은 다른 숫자 속성처럼 모형 단위(온도 단위 지정이 없어 SI 켈빈)로 맞춘다
+    expect(sch.header).toEqual(['Custom.Temp.SetPointValue (K)']);
+    expect(sch.rows[0]![0]).toBeCloseTo(294.15, 9);
+    // 고치기 전: 상한·하한 없는 범위 { k: 'range' } — 패널에 「~」만 보였다
+    expect(prop(c, 'SetOnly')!.value).toEqual({ k: 'none' });
+    expect(prop(c, 'SetOnly.SetPointValue')!.value).toEqual({ k: 'num', v: 5 });
+  });
+
+  it('겹친 속성(IfcComplexProperty) 안의 값은 고치기 단추를 내지 않는다 — 고치면 그 이름의 새 속성이 세트에 더해졌다', () => {
+    const c = custom();
+    expect(prop(c, 'Hardware.Handle')!.value).toEqual({ k: 'text', v: 'Lever' });
+    expect(prop(c, 'Hardware.Handle')!.editable).toBe(false);
+    expect(prop(c, 'Hardware.Weight')!.editable).toBe(false);
+    expect(prop(c, 'IsExternal')!.editable).toBe(true);
   });
 });

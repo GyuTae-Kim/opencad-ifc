@@ -60,7 +60,8 @@ export function fmtValue(v: PropValue): string {
     case 'enum':
       return v.v.join(', ');
     case 'list':
-      return v.v.map(fmtValue).join(', ');
+      // 목록 안의 목록(표 값의 한 줄)은 괄호로 묶는다(워커 valueLabel과 같은 꼴)
+      return v.v.map((x) => (x.k === 'list' ? `(${fmtValue(x)})` : fmtValue(x))).join(', ');
     case 'range': {
       const lo = v.lower === undefined ? '' : fmtNum(v.lower);
       const hi = v.upper === undefined ? '' : fmtNum(v.upper);
