@@ -869,6 +869,47 @@ select {
 .sb-axis {
   font-weight: 700;
 }
+/* 섹션 박스 손잡이(9차): 면 가운데의 점 — 축 색(x 빨강 · y 초록 · z 파랑), 손가락은 크게 */
+.box-handles {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.bh {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  border: 2px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.35);
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+.bh.on {
+  cursor: grabbing;
+  box-shadow: 0 0 0 3px var(--accent);
+}
+.bh-x {
+  background: #e5484d;
+}
+.bh-y {
+  background: #30a46c;
+}
+.bh-z {
+  background: #3e63dd;
+}
+@media (pointer: coarse) {
+  .bh {
+    width: 28px;
+    height: 28px;
+    margin: -14px 0 0 -14px;
+  }
+}
 .legend-slot {
   position: absolute;
   left: 8px;

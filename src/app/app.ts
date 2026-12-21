@@ -31,6 +31,7 @@ import { propsView } from './propsview';
 import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } from './recent';
 import { saveBlob, saveReportDialog, type FileHandleLike } from './save';
 import type { MeasureKind, MeasureTool } from './measure';
+import type { SectionBoxTool } from './sectionbox';
 import { scheduleDialog } from './schedule';
 import { SceneBuilder, parseMeshId } from './scene';
 import { boxMargin, boxPlanes, planCutZ, planPlane, type Box6 } from './section';
@@ -77,7 +78,7 @@ const STAGE_TEXT: Record<Stage, string> = {
 const MEASURES: [MeasureKind, string, string, string][] = [
   ['distance', '거리 측정', 'M', '두 점을 누르세요'],
   ['angle', '각도 측정', 'A', '세 점을 누르세요(가운데 점이 꼭짓점)'],
-  ['area', '면적 측정', 'R', '잴 면을 누르세요(Shift를 누른 채 누르면 면을 더함)'],
+  ['area', '면적 측정', 'R', '잴 면을 누르세요(Shift를 누른 채 누르면 면을 더함, 터치는 누를 때마다 더함)'],
 ];
 
 const VIEWS: [ViewName, string, string][] = [
@@ -143,7 +144,9 @@ export class IfcApp {
   private readonly rightPanel: HTMLElement;
   private readonly legendSlot: HTMLElement;
   private readonly sectionBar: HTMLElement;
-  private readonly status: { schema: HTMLElement; unit: HTMLElement; count: HTMLElement; geom: HTMLElement; progress: HTMLProgressElement; sel: HTMLElement; iso: HTMLElement; measure: HTMLElement; dirty: HTMLElement; cancel: HTMLButtonElement };
+  /** 섹션 박스 손잡이 칸(3D 보기 위 — 손잡이는 섹션 박스 도구가 넣는다, 9차) */
+  private readonly boxLayer: HTMLElement;
+  private readonly status: { schema: HTMLElement; unit: HTMLElement; count: HTMLElement; geom: HTMLElement; progress: HTMLProgressElement; sel: HTMLElement; iso: HTMLElement; measure: HTMLElement; box: HTMLElement; dirty: HTMLElement; cancel: HTMLButtonElement };
   private readonly btn: Record<'open' | 'fit' | 'views' | 'section' | 'measure' | 'xray' | 'color' | 'schedule' | 'undo' | 'redo' | 'save' | 'left' | 'right' | 'theme' | 'more', HTMLButtonElement>;
 
   // 문서 상태
@@ -192,6 +195,8 @@ export class IfcApp {
   private measureKind: MeasureKind | null = null;
   /** 각도·면적 측정(뷰어와 함께 받는다) */
   private mtool: MeasureTool | null = null;
+  /** 섹션 박스 손잡이(뷰어와 함께 받는다, 9차) */
+  private boxTool: SectionBoxTool | null = null;
   private touchedView = false;
   private cubeLabels: string[] | null = null;
 
@@ -308,7 +313,8 @@ export class IfcApp {
     this.busyEl = h('div', { class: 'busy', role: 'status', hidden: true }, h('div', { class: 'busy-card' }, this.busyText, this.busyBar, busyCancel));
     this.legendSlot = h('div', { class: 'legend-slot' });
     this.sectionBar = h('div', { class: 'section-bar', hidden: true });
-    const view = h('main', { class: 'view', 'aria-label': '3D 보기' }, this.viewHost, this.sectionBar, this.legendSlot, this.busyEl);
+    this.boxLayer = h('div', { class: 'box-handles', hidden: true });
+    const view = h('main', { class: 'view', 'aria-label': '3D 보기' }, this.viewHost, this.boxLayer, this.sectionBar, this.legendSlot, this.busyEl);
 
     const cancel = h('button', { type: 'button', class: 'mini', hidden: true }, '취소');
     cancel.addEventListener('click', () => this.cancel());
@@ -321,11 +327,12 @@ export class IfcApp {
       sel: h('span', { class: 'st' }),
       iso: h('span', { class: 'st iso', hidden: true }),
       measure: h('span', { class: 'st measure', hidden: true }),
+      box: h('span', { class: 'st box', hidden: true }),
       dirty: h('span', { class: 'st dirty', hidden: true }, '● 고친 내용 있음'),
       cancel,
     };
     const s = this.status;
-    const statusBar = h('footer', { class: 'status', role: 'status' }, s.schema, s.unit, s.count, s.geom, s.progress, s.cancel, s.sel, s.iso, s.measure, s.dirty);
+    const statusBar = h('footer', { class: 'status', role: 'status' }, s.schema, s.unit, s.count, s.geom, s.progress, s.cancel, s.sel, s.iso, s.measure, s.box, s.dirty);
     this.workEl = h('div', { class: 'work', hidden: true }, top, h('div', { class: 'main' }, this.leftPanel, view, this.rightPanel), statusBar);
     this.wireToolbar();
     this.viewHost.addEventListener('pointerdown', () => (this.touchedView = true));
@@ -865,6 +872,10 @@ export class IfcApp {
         });
         // 면적 측정: 마우스·펜 아래 면 미리 강조(8차)
         this.mtool.watchHover(this.viewHost);
+        this.boxTool = new core.SectionBoxTool(v, this.boxLayer, {
+          status: (text) => this.boxStatus(text),
+          unit: () => this.index?.lengthUnit ?? { name: 'm', toMetre: 1 },
+        });
         // 뷰어를 받기 전에 고른 측정도 건다
         if (this.measureKind) this.setMeasure(this.measureKind);
         return v;
@@ -896,7 +907,9 @@ export class IfcApp {
   private wireViewer(v: Viewer3d): void {
     v.onPick((p: Pick3d | null, e: PickEvent) => this.onPick(p, e));
     v.onMeasure((m: MeasureResult | null) => this.onMeasure(m));
-    v.onSectionChange((s: SectionState | null) => this.onSection(s));
+    v.onSectionChange((s: SectionState | null, all: SectionState[]) => this.onSection(s, all));
+    // 섹션 박스 손잡이는 면 가운데의 화면 자리를 따른다(카메라·3D 보기 크기가 바뀐 그림마다)
+    v.onCameraChange(() => this.boxTool?.place());
     v.onContextLost(() => this.notify('warn', '그래픽 문맥을 잃었습니다. 브라우저가 되찾으면 다시 그립니다.'));
     // 측정 길이 글은 측정 도구가 만든다(8차 — 유효 숫자로 줄여 float32 그물의 끝자리 잡음을 걷는다). 도구는 이 알림 전에 만든다
     v.setMeasureFormat((m, core) => {
@@ -1019,8 +1032,9 @@ export class IfcApp {
   private onPick(p: Pick3d | null, e: PickEvent): void {
     const additive = e.ctrlKey || e.metaKey || e.shiftKey;
     if (this.measureKind) {
-      // 면적 측정은 누른 면을 잰다(고르기는 그대로 — 더하기 키면 면을 합계에 더하거나 뺀다, 8차). 거리·각도는 코어 측정 모드라 고르기 알림이 오지 않는다
-      if (this.measureKind === 'area') this.mtool?.pickFace(p, additive);
+      // 면적 측정은 누른 면을 잰다(고르기는 그대로 — 더하기 키면 면을 합계에 더하거나 뺀다, 8차). 거리·각도는 코어 측정 모드라 고르기 알림이 오지 않는다.
+      // 9차: 터치는 더하기 키가 없으므로 누를 때마다 더하고(이미 든 면이면 뺀다) 빈 곳을 누르면 지운다 — 거리·각도 측정이 터치로 누른 점을 차례로 모으는 것과 같다
+      if (this.measureKind === 'area') this.mtool?.pickFace(p, additive || (e.pointerType === 'touch' && !!p));
       return;
     }
     const hit = p ? parseMeshId(p.id) : null;
@@ -1533,7 +1547,9 @@ export class IfcApp {
     this.sectionBar.hidden = false;
   }
 
-  private onSection(s: SectionState | null): void {
+  private onSection(s: SectionState | null, all: readonly SectionState[] = []): void {
+    // 섹션 박스가 아니게 되면(축 단면·층 평면·끔·새 장면) 손잡이를 걷고, 아니면 손잡이 자리를 맞춘다
+    this.boxTool?.sync(all);
     if (!s) {
       this.sectionBar.hidden = true;
       return;
@@ -1542,7 +1558,10 @@ export class IfcApp {
     if (slider && document.activeElement !== slider) slider.value = String(Math.round(s.t * 1000));
   }
 
-  /** 섹션 박스: 고른 것(없으면 보이는 것 전체) 둘레 상자 밖을 잘라 낸다 */
+  /**
+   * 섹션 박스: 고른 것(없으면 보이는 것 전체) 둘레 상자 밖을 잘라 낸다. 9차: 여섯 면 가운데의 손잡이를 끌어 면을 옮기고(sectionbox.ts),
+   * 단면 막대의 「처음 크기로」는 만든 크기로 돌린다
+   */
   sectionBox(): void {
     const v = this.viewer;
     const b = this.builder;
@@ -1551,16 +1570,22 @@ export class IfcApp {
     const ids = this.selected.size ? this.expandSelection() : [...b.products.keys()].filter((id) => this.vis.visible(id));
     const box = b.bounds(ids) as Box6 | null;
     if (!box) return void this.notify('info', '상자를 만들 형상이 없습니다.');
-    v.setSections(boxPlanes(box, boxMargin(box)).map((p) => ({ normal: p.normal, offset: p.offset, id: p.id })));
+    const m = boxMargin(box);
+    const wide: Box6 = [box[0] - m, box[1] - m, box[2] - m, box[3] + m, box[4] + m, box[5] + m];
+    v.setSections(boxPlanes(wide).map((p) => ({ normal: p.normal, offset: p.offset, id: p.id })));
+    const reset = h('button', { type: 'button', class: 'mini' }, '처음 크기로');
+    reset.addEventListener('click', () => this.boxTool?.reset());
     const off = h('button', { type: 'button', class: 'mini' }, '섹션 박스 끄기');
     off.addEventListener('click', () => this.clearSection());
-    this.sectionBar.replaceChildren(h('span', {}, '섹션 박스'), off);
+    this.sectionBar.replaceChildren(h('span', {}, '섹션 박스'), reset, off);
     this.sectionBar.hidden = false;
+    this.boxTool?.set(wide);
     this.fitTo(ids);
   }
 
   clearSection(): void {
     this.viewer?.setSections(null);
+    this.boxTool?.off();
     this.sectionBar.hidden = true;
     if (this.planned !== null) {
       this.planned = null;
@@ -1596,6 +1621,12 @@ export class IfcApp {
     const kind = this.measureKind;
     this.status.measure.hidden = !kind;
     if (kind) this.status.measure.textContent = uiText(text ?? MEASURES.find((m) => m[0] === kind)![3]);
+  }
+
+  /** 섹션 박스 크기 글(한국어 원문 — null이면 감춘다) */
+  private boxStatus(text: string | null): void {
+    this.status.box.hidden = !text;
+    this.status.box.textContent = text ? uiText(text) : '';
   }
 
   private onMeasure(m: MeasureResult | null): void {
@@ -1661,6 +1692,7 @@ export class IfcApp {
       ['Shift+H', '모두 보이기'],
       ['X', 'X-ray'],
       ...MEASURES.map(([, label, key]): [string, string] => [key, label]),
+      ['Shift', '면적 측정에서 Shift를 누른 채 누르면 면을 더함(터치는 누를 때마다 더함)'],
       ['Esc', '측정 끝내기·고르기 풀기'],
       ['Ctrl+Z', '되돌리기'],
       ['Ctrl+Shift+Z', '다시 하기'],
@@ -1717,7 +1749,8 @@ export class IfcApp {
     } else if (mod || e.altKey) return;
     else if (k === 'escape') {
       closeMenu();
-      // 그리던 각도·면적이 있으면 그것만 지우고, 없으면 측정을 끝낸다(거리는 찍은 점을 코어가 먼저 지운다)
+      // 끌던 섹션 박스 면이 있으면 누르기 전 자리로(9차). 그리던 각도·면적이 있으면 그것만 지우고, 없으면 측정을 끝낸다(거리는 찍은 점을 코어가 먼저 지운다)
+      if (this.boxTool?.cancelDrag()) return void e.preventDefault();
       if (this.measureKind) {
         if (this.mtool?.cancel()) this.measureStatus(null);
         else this.setMeasure(null);
