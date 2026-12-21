@@ -34,7 +34,7 @@ import type { MeasureKind, MeasureTool } from './measure';
 import type { SectionBoxTool } from './sectionbox';
 import { scheduleDialog } from './schedule';
 import { SceneBuilder, parseMeshId } from './scene';
-import { boxMargin, boxPlanes, planCutZ, planPlane, type Box6 } from './section';
+import { boxMargin, boxPlanes, planCutZ, planPlane, sectionKind, type Box6 } from './section';
 import { SearchPanel } from './filter';
 import { screenLanguage, uiText } from './screen';
 import { SAMPLE } from './sample';
@@ -750,7 +750,10 @@ export class IfcApp {
   private onIndex(d: ModelIndexData): void {
     this.index = d;
     this.tree = new TreeModel(d.tree, d.classes);
+    // 파일을 읽는 동안(색인 전) 켠 X-ray는 새 보이기 상태에도 건다(10차 — 단추는 눌린 채 X-ray만 꺼져 한 번 더 눌러야 켜졌다)
+    const xray = this.vis.xray;
     this.vis = new Visibility(this.tree);
+    this.vis.xray = xray;
     this.setBusy(false);
     const s = this.status;
     s.schema.textContent = d.schema;
@@ -875,6 +878,7 @@ export class IfcApp {
         this.boxTool = new core.SectionBoxTool(v, this.boxLayer, {
           status: (text) => this.boxStatus(text),
           unit: () => this.index?.lengthUnit ?? { name: 'm', toMetre: 1 },
+          shift: () => this.index?.shift ?? [0, 0, 0],
         });
         // 뷰어를 받기 전에 고른 측정도 건다
         if (this.measureKind) this.setMeasure(this.measureKind);
@@ -1514,15 +1518,20 @@ export class IfcApp {
     );
   }
 
+  /**
+   * 단면 메뉴. 체크는 켜진 단면의 종류로 단다(10차 — section.ts sectionKind: 코어 section.axis는 섹션 박스의 첫 평면을 축 단면 x로,
+   * 층 평면을 z로 알려 「단면 X」·「단면 Z」에 체크가 붙었다). 층 평면 보기는 어느 항목도 아니다(층 목록 「평면」이 눌림)
+   */
   private sectionItems(): (MenuItem | 'sep')[] {
-    const cur = this.viewer?.section;
+    const all = this.viewer?.sections ?? [];
+    const kind = sectionKind(all);
     return [
-      { label: '단면 X', checked: cur?.axis === 'x', run: () => this.sectionAxis('x') },
-      { label: '단면 Y', checked: cur?.axis === 'y', run: () => this.sectionAxis('y') },
-      { label: '단면 Z(수평)', checked: cur?.axis === 'z', run: () => this.sectionAxis('z') },
-      { label: '섹션 박스(고른 것 둘레)', run: () => this.sectionBox() },
+      { label: '단면 X', checked: kind === 'x', run: () => this.sectionAxis('x') },
+      { label: '단면 Y', checked: kind === 'y', run: () => this.sectionAxis('y') },
+      { label: '단면 Z(수평)', checked: kind === 'z', run: () => this.sectionAxis('z') },
+      { label: '섹션 박스(고른 것 둘레)', checked: kind === 'box', run: () => this.sectionBox() },
       'sep',
-      { label: '단면 끄기', run: () => this.clearSection(), disabled: !cur },
+      { label: '단면 끄기', run: () => this.clearSection(), disabled: !all.length },
     ];
   }
 
@@ -1550,6 +1559,8 @@ export class IfcApp {
   private onSection(s: SectionState | null, all: readonly SectionState[] = []): void {
     // 섹션 박스가 아니게 되면(축 단면·층 평면·끔·새 장면) 손잡이를 걷고, 아니면 손잡이 자리를 맞춘다
     this.boxTool?.sync(all);
+    // 단면(축 단면·섹션 박스·층 평면)이 켜진 동안 단면 단추를 눌린 모양으로(측정 단추와 같게 — 10차)
+    this.btn.section.classList.toggle('on', all.length > 0);
     if (!s) {
       this.sectionBar.hidden = true;
       return;
@@ -1560,7 +1571,7 @@ export class IfcApp {
 
   /**
    * 섹션 박스: 고른 것(없으면 보이는 것 전체) 둘레 상자 밖을 잘라 낸다. 9차: 여섯 면 가운데의 손잡이를 끌어 면을 옮기고(sectionbox.ts),
-   * 단면 막대의 「처음 크기로」는 만든 크기로 돌린다
+   * 단면 막대의 「처음 크기로」는 만든 크기로 돌린다. 10차: 「범위 입력」은 여섯 면의 모형 좌표를 넣는 대화 상자(키보드·수치)
    */
   sectionBox(): void {
     const v = this.viewer;
@@ -1573,11 +1584,13 @@ export class IfcApp {
     const m = boxMargin(box);
     const wide: Box6 = [box[0] - m, box[1] - m, box[2] - m, box[3] + m, box[4] + m, box[5] + m];
     v.setSections(boxPlanes(wide).map((p) => ({ normal: p.normal, offset: p.offset, id: p.id })));
+    const typed = h('button', { type: 'button', class: 'mini' }, '범위 입력');
+    typed.addEventListener('click', () => this.boxTool?.openRange());
     const reset = h('button', { type: 'button', class: 'mini' }, '처음 크기로');
     reset.addEventListener('click', () => this.boxTool?.reset());
     const off = h('button', { type: 'button', class: 'mini' }, '섹션 박스 끄기');
     off.addEventListener('click', () => this.clearSection());
-    this.sectionBar.replaceChildren(h('span', {}, '섹션 박스'), reset, off);
+    this.sectionBar.replaceChildren(h('span', {}, '섹션 박스'), typed, reset, off);
     this.sectionBar.hidden = false;
     this.boxTool?.set(wide);
     this.fitTo(ids);
@@ -1590,6 +1603,9 @@ export class IfcApp {
     if (this.planned !== null) {
       this.planned = null;
       this.viewer?.setProjection('perspective');
+      // 층 목록 「평면」 눌림도 걷는다(10차 — 단면 메뉴 「단면 끄기」로 끈 뒤에도 눌려 보였다. 층 격리는 그대로라 「이 층만 보기」는 눌린 채).
+      // 초점이 든 목록은 다시 그리지 않는다(visChanged와 같은 규칙)
+      if (!this.leftBody.storeys.contains(document.activeElement)) this.renderLeftTab('storeys');
     }
   }
 

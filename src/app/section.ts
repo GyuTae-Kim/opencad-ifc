@@ -25,6 +25,31 @@ export function boxPlanes(b: Box6, margin = 0): PlaneSpec[] {
   ];
 }
 
+/** 섹션 박스 평면 id(boxPlanes 차례 +x −x +y −y +z −z — 코어 평면 번호와 같다) */
+export const BOX_IDS: readonly string[] = boxPlanes([0, 0, 0, 0, 0, 0]).map((p) => p.id);
+
+/** 코어 단면 목록이 섹션 박스(boxPlanes 차례의 여섯 평면)인지 */
+export function isBoxSections(all: readonly { id?: string }[]): boolean {
+  return all.length === BOX_IDS.length && all.every((s, i) => s.id === BOX_IDS[i]);
+}
+
+/** 층 평면 보기 평면 id(planPlane) */
+export const PLAN_ID = 'plan';
+
+/**
+ * 지금 켜진 단면의 종류(10차 — 단면 메뉴 체크): 축 단면 'x'·'y'·'z', 섹션 박스 'box', 층 평면 보기 'plan', 없으면 null.
+ * 코어는 setSections로 둔 평면도 법선이 ±축이면 축 단면으로 알려(SectionState.axis — 상자의 첫 평면 +x는 'x', 층 평면은 'z')
+ * 축만 보면 섹션 박스에 「단면 X」, 층 평면에 「단면 Z」가 체크되었다(9차까지). 앱이 단 평면 id(상자 box±·층 평면 plan)로 가르고,
+ * id 없는 평면 하나(setSectionAxis — 메뉴의 축 단면)만 축 단면으로 본다
+ */
+export function sectionKind(all: readonly { id?: string; axis?: 'x' | 'y' | 'z' | null }[]): 'x' | 'y' | 'z' | 'box' | 'plan' | null {
+  if (isBoxSections(all)) return 'box';
+  if (all.length !== 1) return null;
+  const s = all[0]!;
+  if (s.id === PLAN_ID) return 'plan';
+  return s.id === undefined ? (s.axis ?? null) : null;
+}
+
 /** 상자 크기에 맞춘 여유(가장 긴 변의 2%, 최소 5 cm) */
 export function boxMargin(b: Box6): number {
   return Math.max(0.05, 0.02 * Math.max(b[3] - b[0], b[4] - b[1], b[5] - b[2]));
@@ -43,5 +68,5 @@ export function planCutZ(storey: ModelIndexData['storeys'][number], shift: Model
 
 /** 층 평면 평면(위를 잘라 낸다) */
 export function planPlane(z: number): PlaneSpec {
-  return { id: 'plan', normal: [0, 0, 1], offset: z };
+  return { id: PLAN_ID, normal: [0, 0, 1], offset: z };
 }

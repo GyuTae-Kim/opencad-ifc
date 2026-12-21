@@ -8,12 +8,18 @@
  *   법선이 눈 쪽을 거의 바로 향하면 세로 끌기, 위로 끌면 눈 쪽). 맞은편 면과는 MIN_BOX_SIZE를 남겨 면끼리 넘어가지 않는다.
  * - 상자를 두는 동안 상태 막대에 상자 크기(X·Y·Z — 모형 길이 단위, 거리 측정 글과 같은 꼴 fmtMeasureLength)를 보이고 끄는 동안 맞춘다.
  *   Esc(cancelDrag)는 끌던 면을 누르기 전 자리로, reset은 처음 만든 크기로 돌린다.
+ * - 수치 입력(10차 — README 「아직 안 되는 것」 「키보드·수치 입력 없음」): 단면 막대 「범위 입력」이 여섯 면의 자리를 모형 좌표(모형 길이 단위)로 넣는
+ *   대화 상자를 연다(boxRangeDialog). 결정(2026-12-21 — 원칙: 이 앱의 다른 대화 상자·키보드 규칙과 같게): 손잡이에 초점을 주고 화살표로 옮기는 대신
+ *   「주소로 열기」(openurl.ts addressDialog)와 같은 꼴 — Enter·「적용」은 확인 뒤 닫고, 틀린 칸은 까닭을 상자 안(role=alert)에 보이며 그 칸에 초점·aria-invalid,
+ *   Esc·「취소」는 바꾸지 않고 닫는다. 손잡이는 눈 뒤·화면 밖이면 숨어 초점을 잃고, 화면에서 옮기는 쪽이 카메라마다 달라 화살표의 뜻이 서지 않는다.
+ *   대화 상자는 여섯 면 모두에 키보드만으로 닿고 값도 정확히 넣는다.
  * 3D 보기와 함께 나눠 받는다(viewerkit.ts — 첫 화면 JS 밖). 상태 막대 글은 한국어 원문으로 넘기고 앱이 화면 언어로 옮긴다.
  */
 import type { ProjectedPoint, Viewer3d } from 'opencad-viewer3d';
-import { h } from './dom';
+import { dialogFrame, h, openDialog } from './dom';
+import { lengthDecimals, unitSymbol } from './format';
 import { fmtMeasureLength, type LengthUnit } from './measure';
-import { boxPlanes, type Box6 } from './section';
+import { BOX_IDS, isBoxSections, type Box6 } from './section';
 
 /** 도구가 쓰는 뷰어 기능(Viewer3d의 일부 — 시험은 가짜로) */
 export type SectionBoxViewer = Pick<Viewer3d, 'project' | 'setSectionPosition' | 'sections'>;
@@ -23,16 +29,17 @@ export interface SectionBoxHost {
   status(text: string | null): void;
   /** 모형 길이 단위(contracts ModelIndexData.lengthUnit) */
   unit(): LengthUnit;
+  /** 장면 좌표 = 모형 좌표(m) − shift(contracts ModelIndexData.shift). 수치 입력(10차)은 모형 좌표로 보인다 */
+  shift(): Shift;
 }
+
+type Shift = readonly number[];
 
 type P3 = [number, number, number];
 type Project = (p: readonly number[]) => Pick<ProjectedPoint, 'x' | 'y' | 'depth' | 'behind'> | null;
 
 /** 면끼리 이만큼(장면 m — 1 cm)은 떨어져 있게 한다: 넘어가면 모든 것이 잘려 상자를 다시 찾기 어렵다 */
 export const MIN_BOX_SIZE = 0.01;
-
-/** 상자 평면 id(boxPlanes 차례) — 코어 단면이 이 차례의 여섯 평면일 때만 섹션 박스로 본다 */
-const FACE_IDS = boxPlanes([0, 0, 0, 0, 0, 0]).map((p) => p.id);
 
 /** 면 i(boxPlanes 차례)의 축(0 x · 1 y · 2 z) */
 export const faceAxis = (i: number): number => i >> 1;
@@ -89,9 +96,90 @@ export function boxSizeText(b: Box6, unit: LengthUnit): string {
   return `섹션 박스 X ${x} · Y ${y} · Z ${z}`;
 }
 
-/** 코어 단면 목록이 섹션 박스(boxPlanes 차례의 여섯 평면)인지 */
-function isBox(all: readonly { id?: string }[]): boolean {
-  return all.length === FACE_IDS.length && all.every((s, i) => s.id === FACE_IDS[i]);
+/**
+ * 수치 입력 칸 글(10차): 장면 좌표(축 axis)에 shift를 더한 모형 좌표를 모형 길이 단위로, 소수 자리는 층 높이 글(format.ts fmtLength)처럼
+ * 단위에 맞춰 줄이고(mm 1자리 · m 3자리 — 1879.9999…가 1880) 끝의 0은 뗀다
+ */
+export function faceInputText(scene: number, axis: number, unit: LengthUnit, shift: Shift): string {
+  const k = unit.toMetre > 0 ? unit.toMetre : 1;
+  return String(Number(((scene + (shift[axis] ?? 0)) / k).toFixed(lengthDecimals(k))));
+}
+
+/** 수치 입력 칸 글 → 장면 좌표(축 axis). 수가 아니면 null — 속성 칸 parseInput과 같은 읽기(앞뒤 빈칸, 쉼표 소수점) */
+export function faceFromInput(text: string, axis: number, unit: LengthUnit, shift: Shift): number | null {
+  const t = text.trim();
+  const v = t ? Number(t.replace(',', '.')) : NaN;
+  if (!Number.isFinite(v)) return null;
+  return v * (unit.toMetre > 0 ? unit.toMetre : 1) - (shift[axis] ?? 0);
+}
+
+/** 수치 입력 칸 차례(X 최소·최대, Y 최소·최대, Z 최소·최대)의 Box6 칸 */
+const INPUT_SLOTS = [0, 3, 1, 4, 2, 5] as const;
+
+/**
+ * 섹션 박스 범위 대화 상자(10차): 여섯 면의 자리를 모형 좌표로 보이고 받는다. 칸 이름은 줄 머리(X·Y·Z)와 칸 머리(최소·최대)를 잇는다(aria-labelledby).
+ * 보인 글 그대로인 칸은 그 면을 옮기지 않는다(보인 글의 반올림으로 면이 움직이지 않게). 맞은편 면과 MIN_BOX_SIZE(1 cm)는 남겨야 한다(손잡이 끌기와 같은 규칙).
+ * apply는 바꾼 Box6 칸 → 장면 좌표만 받는다
+ */
+export function boxRangeDialog(b: Box6, unit: LengthUnit, shift: Shift, apply: (changes: Map<number, number>) => void): HTMLDialogElement {
+  const { dlg, body, foot, close } = dialogFrame('섹션 박스 범위', 'box-dlg');
+  const shown = INPUT_SLOTS.map((s) => faceInputText(b[s], s % 3, unit, shift));
+  const inputs = INPUT_SLOTS.map((s, n) => {
+    const input = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', 'aria-labelledby': `bx-${'xyz'[s % 3]} bx-${n % 2 ? 'max' : 'min'}` });
+    input.value = shown[n]!;
+    return input;
+  });
+  const grid = h('div', { class: 'box-grid' }, h('span'), h('span', { id: 'bx-min', class: 'bx-head' }, '최소'), h('span', { id: 'bx-max', class: 'bx-head' }, '최대'));
+  for (let k = 0; k < 3; k++) grid.append(h('span', { id: `bx-${'xyz'[k]}`, class: 'bx-axis', translate: 'no' }, 'XYZ'[k]!), inputs[2 * k]!, inputs[2 * k + 1]!);
+  const msg = h('p', { class: 'form-error', role: 'alert' });
+  body.append(h('p', { class: 'hint' }, `여섯 면의 자리를 모형 좌표(${unitSymbol(unit.name)})로 넣습니다.`), grid, msg);
+  const fail = (text: string, bad: HTMLInputElement[], at: HTMLInputElement): void => {
+    msg.textContent = text;
+    for (const input of bad) input.setAttribute('aria-invalid', 'true');
+    at.focus();
+  };
+  const submit = (): void => {
+    const next = [...b] as Box6;
+    const changes = new Map<number, number>();
+    for (let n = 0; n < 6; n++) {
+      const input = inputs[n]!;
+      if (input.value === shown[n]) continue;
+      const s = INPUT_SLOTS[n]!;
+      const v = faceFromInput(input.value, s % 3, unit, shift);
+      if (v === null) return fail('수를 넣어 주세요', [input], input);
+      next[s] = v;
+      changes.set(s, v);
+    }
+    for (let k = 0; k < 3; k++) {
+      // 부동소수 꼬리(1.12 − 1.11 = 0.0100000…09)만큼은 받는다
+      if (next[k + 3]! - next[k]! >= MIN_BOX_SIZE - 1e-9) continue;
+      const pair = [inputs[2 * k]!, inputs[2 * k + 1]!];
+      return fail('최대가 최소보다 1 cm 이상 커야 합니다', pair, changes.has(k) ? pair[0]! : pair[1]!);
+    }
+    close();
+    if (changes.size) apply(changes);
+  };
+  for (const input of inputs) {
+    input.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      submit();
+    });
+    input.addEventListener('input', () => {
+      if (!msg.textContent) return;
+      msg.textContent = '';
+      for (const x of inputs) x.removeAttribute('aria-invalid');
+    });
+  }
+  const no = h('button', { type: 'button' }, '취소');
+  const ok = h('button', { type: 'button', class: 'primary' }, '적용');
+  no.addEventListener('click', close);
+  ok.addEventListener('click', submit);
+  foot.append(no, ok);
+  openDialog(dlg);
+  inputs[0]!.focus();
+  inputs[0]!.select();
+  return dlg;
 }
 
 export class SectionBoxTool {
@@ -108,7 +196,7 @@ export class SectionBoxTool {
     private readonly layer: HTMLElement,
     private readonly host: SectionBoxHost,
   ) {
-    this.handles = FACE_IDS.map((_, i) => {
+    this.handles = BOX_IDS.map((_, i) => {
       const el = h('div', { class: `bh bh-${'xyz'[faceAxis(i)]}`, title: '끌어서 섹션 박스 면 옮기기', hidden: true });
       el.addEventListener('pointerdown', (e) => this.down(e, i));
       el.addEventListener('pointermove', (e) => this.move(e));
@@ -151,6 +239,19 @@ export class SectionBoxTool {
     this.apply(this.first);
   }
 
+  /** 수치 입력(10차): 지금 상자로 범위 대화 상자를 연다. 적용하면 바꾼 면만 옮긴다(그 사이 섹션 박스를 껐으면 하지 않는다) */
+  openRange(): HTMLDialogElement | null {
+    const b = this.box;
+    if (!b) return null;
+    this.endDrag();
+    return boxRangeDialog(b, this.host.unit(), this.host.shift(), (changes) => {
+      if (!this.box) return;
+      const next = [...this.box] as Box6;
+      for (const [s, v] of changes) next[s] = v;
+      this.apply(next);
+    });
+  }
+
   /** Esc: 끄는 중이면 그 면을 누르기 전 자리로 돌리고 true */
   cancelDrag(): boolean {
     const d = this.drag;
@@ -163,7 +264,7 @@ export class SectionBoxTool {
   /** 코어 단면이 바뀜(모든 평면): 섹션 박스가 아니게 되었으면(다른 단면·끔·층 평면) 끝내고, 아니면 손잡이 자리를 맞춘다 */
   sync(all: readonly { id?: string }[]): void {
     if (!this.box) return;
-    if (!isBox(all)) return this.off();
+    if (!isBoxSections(all)) return this.off();
     this.place();
   }
 
@@ -203,7 +304,7 @@ export class SectionBoxTool {
   private down(e: PointerEvent, i: number): void {
     if (!this.box || this.drag || e.button > 0) return;
     // 앱이 단면을 바꾼 뒤 알림이 늦었으면(다른 단면) 끝낸다
-    if (!isBox(this.v.sections)) return this.off();
+    if (!isBoxSections(this.v.sections)) return this.off();
     e.preventDefault();
     e.stopPropagation();
     const el = this.handles[i]!;
