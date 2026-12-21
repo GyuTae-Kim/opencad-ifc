@@ -7,8 +7,8 @@
  */
 import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, ModelId, ModelIndexData, ProductJob, Query, ToModel } from '../contracts';
 import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
-import { buildModelIndex, colorBy, elementInfo, invalidateModel, schedule, search } from '../ifc/model';
-import { buildProducts, planProductJob, readUnits, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
+import { buildModelIndex, colorBy, elementInfo, invalidateModel, modelUnits, schedule, search } from '../ifc/model';
+import { buildProducts, planProductJob, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
 import { Writer } from '../ifc/write';
 
 export type Post = (msg: FromModel | FromGeom, transfer?: Transferable[]) => void;
@@ -86,7 +86,10 @@ export class ModelSession {
     const opened = await openIfc(unpacked.bytes, { onProgress: (stage, f) => progress(stage, f) });
     if (this.cancelled.has(req)) return this.finishCancel(req);
     const store = opened.store;
-    const units = readUnits(store);
+    // 형상 배율은 색인(lengthUnit — 측정 글이 장면 길이를 나눔)·속성·Qto와 같은 모형 단위 읽기로 정한다. 형상 쪽 도우미(geom readUnits)는
+    // IfcProject.UnitsInContext만 보고 환산 배율이 깨진 피트를 1(m)로 두어, 모형 단위와 어긋나면 측정 값이 3.28배(ft)·1000배(mm)로 보였다
+    const mu = modelUnits(store);
+    const units = { lengthToMetre: mu.toMetre, angleToRad: mu.angle.toSI };
     progress('model', 0);
     const translation = (id: ExpressId): [number, number, number] | null => {
       const pl = refOf(store.attr(id, 'ObjectPlacement'));

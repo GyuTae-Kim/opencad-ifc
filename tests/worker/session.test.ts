@@ -181,6 +181,34 @@ describe('model worker session (real parse · model · geom · write)', () => {
   });
 });
 
+describe('형상과 측정·Qto가 같은 길이 단위(4차)', () => {
+  // 형상 배율을 형상 쪽 도우미(IfcProject만 보고 배율이 깨진 환산 단위는 1)로 따로 읽어, 모형 단위(속성·Qto·측정 글)와 어긋났다.
+  // 측정 글은 장면 길이(m)를 모형 단위로 나누므로 높이 3000 ft 벽을 재면 3000 m → 「9842.520 ft」로 보였다
+  const FOOT_ZERO = SAMPLE.replace(
+    '#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    `#11=IFCCONVERSIONBASEDUNIT(#13,.LENGTHUNIT.,'FOOT',#14);
+#13=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);
+#14=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.),#15);
+#15=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`,
+  );
+  // IFC4는 IfcProject.UnitsInContext를 비워 둘 수 있다 — 모형 쪽은 파일의 단위 지정(mm)을 쓰고 형상 쪽은 1(m)로 두었다
+  const NO_PROJECT_UNITS = SAMPLE.replace("'Sample project',$,$,$,$,(#20),#10);", "'Sample project',$,$,$,$,(#20),$);");
+
+  it.each([
+    ['환산 배율이 0인 피트 단위', FOOT_ZERO, 'ft', 0.3048],
+    ['IfcProject에 단위 지정이 없는 mm 파일', NO_PROJECT_UNITS, 'mm', 0.001],
+  ])('%s: 벽 높이(3000)가 모형 단위로 그려진다', async (_, text, name, toMetre) => {
+    expect(text).not.toBe(SAMPLE);
+    const { out } = await openSample(text);
+    const index = (out.find((m) => m.t === 'index') as { data: ModelIndexData }).data;
+    expect(index.lengthUnit.name).toBe(name);
+    expect(index.lengthUnit.toMetre).toBeCloseTo(toMetre, 12);
+    const wall = out.filter((m): m is { t: 'batch'; batch: GeometryBatch } => m.t === 'batch').flatMap((m) => m.batch.products).find((p) => p.id === 100)!;
+    // 고치기 전: 3000(장면 m) — 측정하면 모형 단위로 3000 / toMetre
+    expect(wall.bbox[5]! - wall.bbox[2]!).toBeCloseTo(3000 * toMetre, 3);
+  });
+});
+
 describe('sample house (public/samples)', () => {
   it('opens every element with geometry and the expected structure', async () => {
     const { readFileSync } = await import('node:fs');

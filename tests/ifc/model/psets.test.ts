@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ATTRIBUTES_SET_NAME, elementInfo, materialOf, propEntry, schedule, search } from '../../../src/ifc/model';
+import { ATTRIBUTES_SET_NAME, elementInfo, materialOf, pathValue, propEntry, schedule, search } from '../../../src/ifc/model';
 import { openIfc } from '../../../src/ifc/parse';
 import { ifc2x3, ifc4, prop, set } from './helpers';
 
@@ -262,9 +262,9 @@ describe('단위가 따로 붙은 속성 값 꼴(인치 모형, 실제 저장소
     expect(prop(c, 'Temp.SetPointValue')!.editable).toBe(false);
     expect(search(store, { k: 'prop', pset: 'Custom', prop: 'Temp.SetPointValue', op: '>', value: 20 })).toEqual(Uint32Array.of(100));
     const sch = schedule(store, { filter: { k: 'prop', pset: 'Custom', prop: 'IsExternal', op: '=', value: true }, groupBy: [], columns: [{ pset: 'Custom', prop: 'Temp.SetPointValue' }], sum: [] });
-    // 일람표·검색은 다른 숫자 속성처럼 모형 단위(온도 단위 지정이 없어 SI 켈빈)로 맞춘다
-    expect(sch.header).toEqual(['Custom.Temp.SetPointValue (K)']);
-    expect(sch.rows[0]![0]).toBeCloseTo(294.15, 9);
+    // 모형(인치)에 온도 단위 지정이 없으니 일람표도 속성 칸처럼 붙은 단위(°C) 그대로 — 4차 전에는 SI 켈빈 「(K)」 294.15로 바꿨다
+    expect(sch.header).toEqual(['Custom.Temp.SetPointValue (°C)']);
+    expect(sch.rows[0]![0]).toBe(21);
     // 고치기 전: 상한·하한 없는 범위 { k: 'range' } — 패널에 「~」만 보였다
     expect(prop(c, 'SetOnly')!.value).toEqual({ k: 'none' });
     expect(prop(c, 'SetOnly.SetPointValue')!.value).toEqual({ k: 'num', v: 5 });
@@ -276,5 +276,93 @@ describe('단위가 따로 붙은 속성 값 꼴(인치 모형, 실제 저장소
     expect(prop(c, 'Hardware.Handle')!.editable).toBe(false);
     expect(prop(c, 'Hardware.Weight')!.editable).toBe(false);
     expect(prop(c, 'IsExternal')!.editable).toBe(true);
+  });
+});
+
+/**
+ * 모형(mm)이 정하지 않은 종류의 단위가 속성에 따로 붙은 값(4차, 실제 저장소 openIfc).
+ * - #100: 온도 21 °C·전력 5 kW(따로 붙은 단위), 범위 10 ~ 30 °C, 상한만 30 °C, 하한만 10 °C, 날짜(IfcDate) 범위
+ * - #200: 같은 「Temp」가 단위 없이 300(모형에 온도 단위가 없어 SI 켈빈)
+ * IFC 규정: 속성에 붙은 단위(IfcPropertySingleValue.Unit)가 전역 단위 지정을 덮고, 없을 때만 IfcProject.UnitsInContext의 단위를 쓴다 —
+ * 모형이 정하지 않은 종류의 「모형 단위」는 없으니 붙은 단위를 SI로 바꿀 까닭이 없다
+ */
+const OWN_UNIT_PROPS = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('units.ifc','2026-12-21T00:00:00',(''),(''),'OpenCAD','OpenCAD','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'P',$,$,$,$,$,#10);
+#10=IFCUNITASSIGNMENT((#11));
+#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);
+#20=IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.DEGREE_CELSIUS.);
+#21=IFCSIUNIT(*,.POWERUNIT.,.KILO.,.WATT.);
+#100=IFCWALL('0000000000000000000100',$,'Wall-01',$,$,$,$,$,.STANDARD.);
+#200=IFCWALL('0000000000000000000200',$,'Wall-02',$,$,$,$,$,.STANDARD.);
+#130=IFCPROPERTYSET('0000000000000000000130',$,'Custom',$,(#131,#132,#133,#134,#135,#136));
+#131=IFCPROPERTYSINGLEVALUE('Temp',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(21.),#20);
+#132=IFCPROPERTYSINGLEVALUE('Power',$,IFCPOWERMEASURE(5.),#21);
+#133=IFCPROPERTYBOUNDEDVALUE('Range',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(30.),IFCTHERMODYNAMICTEMPERATUREMEASURE(10.),#20,$);
+#134=IFCPROPERTYBOUNDEDVALUE('MaxOnly',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(30.),$,#20,$);
+#135=IFCPROPERTYBOUNDEDVALUE('MinOnly',$,$,IFCTHERMODYNAMICTEMPERATUREMEASURE(10.),#20,$);
+#136=IFCPROPERTYBOUNDEDVALUE('Valid',$,IFCDATE('2026-12-31'),IFCDATE('2026-01-01'),$,$);
+#139=IFCRELDEFINESBYPROPERTIES('0000000000000000000139',$,$,$,(#100),#130);
+#230=IFCPROPERTYSET('0000000000000000000230',$,'Custom',$,(#231));
+#231=IFCPROPERTYSINGLEVALUE('Temp',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(300.),$);
+#239=IFCRELDEFINESBYPROPERTIES('0000000000000000000239',$,$,$,(#200),#230);
+ENDSEC;
+END-ISO-10303-21;
+`;
+
+describe('모형이 정하지 않은 종류의 단위가 붙은 값(4차, 실제 저장소)', async () => {
+  const { store } = await openIfc(new TextEncoder().encode(OWN_UNIT_PROPS));
+  const custom = () => set(elementInfo(store, 100), 'Custom')!;
+  const find = (prop: string, op: '=' | '<' | '>' | '~', value: string | number) => Array.from(search(store, { k: 'prop', pset: 'Custom', prop, op, value }));
+  const temp = { pset: 'Custom', prop: 'Temp' };
+
+  it('속성 칸·색칠 범례·검색·일람표가 붙은 단위 그대로의 같은 값 — 21 °C가 294.15 K로, 5 kW가 5000 W로 바뀌지 않는다', () => {
+    expect(prop(custom(), 'Temp')!.value).toEqual({ k: 'num', v: 21, unit: '°C' });
+    expect(prop(custom(), 'Power')!.value).toEqual({ k: 'num', v: 5, unit: 'kW' });
+    // 색칠 범례 글(pathValue) — 고치기 전: 「294.15 K」·「5000 W」
+    expect(pathValue(store, 100, temp)).toMatchObject({ label: '21 °C', num: 21, unit: '°C' });
+    expect(pathValue(store, 100, { pset: 'Custom', prop: 'Power' })).toMatchObject({ label: '5 kW', num: 5, unit: 'kW' });
+    // 검색 — 고치기 전: 「= 21」·「< 25」·「= 5」가 아무것도 찾지 못했다
+    expect(find('Temp', '=', '21')).toEqual([100]);
+    expect(find('Temp', '<', 25)).toEqual([100]);
+    expect(find('Power', '=', 5)).toEqual([100]);
+    expect(find('Power', '>', 10)).toEqual([]);
+    const sch = schedule(store, { filter: { k: 'prop', pset: 'Custom', prop: 'Power', op: 'exists' }, groupBy: [], columns: [temp], sum: [{ pset: 'Custom', prop: 'Power' }] });
+    // 고치기 전: ['Custom.Temp (K)', 'Custom.Power (W)'], [294.15, 5000]
+    expect(sch.header).toEqual(['Custom.Temp (°C)', 'Custom.Power (kW)']);
+    expect(sch.rows).toEqual([[21, 5]]);
+    expect(sch.totals).toEqual([null, 5]);
+  });
+
+  it('같은 열에 단위가 다른 값이 섞이면 머리 단위로 바꿔 적는다(단위 없는 300은 SI 켈빈)', () => {
+    expect(pathValue(store, 200, temp)).toMatchObject({ label: '300 K', num: 300, unit: 'K' });
+    const sch = schedule(store, { filter: { k: 'prop', pset: 'Custom', prop: 'Temp', op: 'exists' }, groupBy: [], columns: [temp], sum: [] });
+    expect(sch.header).toEqual(['Custom.Temp (°C)']);
+    expect(sch.rows.map((r) => r[0])).toEqual([21, expect.closeTo(26.85, 9)]);
+  });
+
+  it('범위 값의 「<」·「>」는 주어진 상한·하한 중 하나라도 맞으면 — 하한만 읽어 「> 20」이 빠지고 상한만 있는 범위는 아무것에도 맞지 않던 것', () => {
+    expect(find('Range', '>', 20)).toEqual([100]); // 고치기 전: []
+    expect(find('Range', '<', 20)).toEqual([100]);
+    expect(find('Range', '>', 30)).toEqual([]);
+    expect(find('Range', '<', 10)).toEqual([]);
+    expect(find('MaxOnly', '>', 20)).toEqual([100]); // 고치기 전: [](표시 글 「– 30 °C」에서 숫자를 못 읽음)
+    expect(find('MaxOnly', '<', 35)).toEqual([100]); // 고치기 전: []
+    expect(find('MaxOnly', '<', 0)).toEqual([]);
+    expect(find('MinOnly', '>', 5)).toEqual([100]);
+    expect(find('MinOnly', '>', 20)).toEqual([]);
+  });
+
+  it('글(IfcDate 등)로 된 상한·하한도 보인다 — 숫자가 아니라고 버려 빈칸이던 것', () => {
+    // 고치기 전: { k: 'none' }
+    expect(prop(custom(), 'Valid')!.value).toEqual({ k: 'text', v: '2026-01-01 ~ 2026-12-31' });
+    expect(prop(custom(), 'Valid')!.valueType).toBe('IFCDATE');
+    expect(find('Valid', '~', '2026-12-31')).toEqual([100]);
+    expect(pathValue(store, 100, { pset: 'Custom', prop: 'Valid' })).toEqual({ label: '2026-01-01 ~ 2026-12-31' });
   });
 });

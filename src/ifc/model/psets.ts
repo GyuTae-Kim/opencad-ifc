@@ -12,8 +12,8 @@ import { StepRef, type StepValue } from '../../kernel/part21';
 import { cacheOf } from './context';
 import { containerOf } from './spatial';
 import { typeIndex, typeObjectOf } from './types';
-import { modelUnits, QUANTITY_UNIT, readUnit, toModelUnit, type ModelUnits } from './units';
-import { decodeValue, valueLabel } from './values';
+import { modelUnits, QUANTITY_UNIT, readUnit, scaleUnit, toModelUnit, type ModelUnits, type UnitInfo } from './units';
+import { decodeValue, valueLabel, type Decoded } from './values';
 import { attr, attrAny, classOf, idsOf, isA, nameOf, naturalCompare, numOf, ref, refs, str } from './util';
 
 /** 속성 하나와 검색·색칠용으로 미리 풀어 둔 값 */
@@ -25,6 +25,10 @@ export interface PropEntry {
   norm?: number;
   /** 숫자의 단위 종류(LENGTHUNIT…) */
   unitType?: string;
+  /** norm의 단위(모형 단위, 모형이 그 종류를 정하지 않았으면 속성에 붙은 단위) — 색칠 범례·일람표 머리 */
+  scale?: UnitInfo;
+  /** 범위 값(IfcPropertyBoundedValue)의 주어진 하한·상한(norm과 같은 척도) — 「<」·「>」 비교 */
+  bounds?: number[];
   /** 논리 값이면 그 값 */
   bool?: boolean | null;
   /** 열거·목록 값의 낱말들(「=」 비교에 하나라도 맞으면 참) */
@@ -121,11 +125,13 @@ export function parsedSet(store: EntityStore, id: ExpressId): ParsedSet | null {
   return p;
 }
 
-function entry(view: PropertyView, norm?: number, unitType?: string): PropEntry {
+/** num: 숫자 값의 맞춘 값·단위 종류·척도 단위(decodeValue 결과) */
+function entry(view: PropertyView, num?: Pick<Decoded, 'norm' | 'unitType' | 'scale'>): PropEntry {
   const v = view.value;
   const e: PropEntry = { view, label: valueLabel(v), texts: [] };
-  if (norm !== undefined && Number.isFinite(norm)) e.norm = norm;
-  if (unitType) e.unitType = unitType;
+  if (num?.norm !== undefined && Number.isFinite(num.norm)) e.norm = num.norm;
+  if (num?.unitType) e.unitType = num.unitType;
+  if (num?.scale) e.scale = num.scale;
   if (v.k === 'bool') e.bool = v.v;
   if (v.k === 'enum') e.texts = v.v;
   else if (v.k === 'list') e.texts = v.v.map(valueLabel);
@@ -154,7 +160,7 @@ function parseSet(store: EntityStore, id: ExpressId, units: ModelUnits): ParsedS
       const d = decodeValue(store, v, units, undefined, measure);
       const view: PropertyView = { id, name: def.name, value: d.value, entity: classOf(store, id), editable: false };
       if (measure) view.valueType = measure.toUpperCase();
-      entries.push(entry(view, d.norm, d.unitType));
+      entries.push(entry(view, d));
     }
   } else return null;
   const byName = new Map<string, PropEntry>();
@@ -172,15 +178,17 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
   const explicit = unitRef ? readUnit(store, unitRef) : undefined;
   // 겹친 속성(IfcComplexProperty) 안의 값은 고치지 않는다: 편집 명령(setProp)은 세트 바로 아래 속성만 이름으로 찾아,
   // 「Hardware.Handle」을 고치면 겹친 값은 그대로 두고 그 이름의 새 속성을 세트에 더해 파일에 없던 속성이 생겼다
-  const make = (value: PropValue, valueType: string | undefined, editable: boolean, norm?: number, unitType?: string) => {
+  const make = (value: PropValue, valueType: string | undefined, editable: boolean, num?: Decoded) => {
     const view: PropertyView = { id, name, value, entity, editable: editable && depth === 0 };
     if (description) view.description = description;
     if (valueType) view.valueType = valueType;
-    out.push(entry(view, norm, unitType));
+    const e = entry(view, num);
+    out.push(e);
+    return e;
   };
   if (isA(store, id, 'IfcPropertySingleValue')) {
     const d = decodeValue(store, attr(store, id, 'NominalValue'), units, explicit);
-    make(d.value, d.valueType, true, d.norm, d.unitType);
+    make(d.value, d.valueType, true, d);
   } else if (isA(store, id, 'IfcPropertyEnumeratedValue')) {
     const vals = attr(store, id, 'EnumerationValues');
     // 값의 단위는 열거 정의(IfcPropertyEnumeration.Unit)에 있다 — 있으면 모형 단위 대신 그것(없으면 측정 형의 모형 단위)
@@ -194,17 +202,30 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     const lo = decodeValue(store, attr(store, id, 'LowerBoundValue'), units, explicit);
     // IFC4부터 설정값(SetPointValue — 운전 설정값)이 붙는다(IFC2X3에는 속성이 없어 undefined). 범위 꼴에 자리가 없어 「이름.SetPointValue」 줄로 잇는다
     const sp = decodeValue(store, attr(store, id, 'SetPointValue'), units, explicit);
-    const value: PropValue = { k: 'range' };
-    if (lo.value.k === 'num') value.lower = lo.value.v;
-    if (up.value.k === 'num') value.upper = up.value.v;
-    const unit = up.value.k === 'num' ? up.value.unit : lo.value.k === 'num' ? lo.value.unit : undefined;
-    if (unit) value.unit = unit;
-    // 상한·하한이 모두 없으면(설정값만 있는 속성) 빈 범위 「~」가 아니라 값 없음
-    make(value.lower === undefined && value.upper === undefined ? { k: 'none' } : value, up.valueType ?? lo.valueType ?? sp.valueType, false);
+    const given = [lo, up].filter((d) => d.value.k !== 'none');
+    const valueType = up.valueType ?? lo.valueType ?? sp.valueType;
+    if (!given.length) {
+      // 상한·하한이 모두 없으면(설정값만 있는 속성) 빈 범위 「~」가 아니라 값 없음
+      make({ k: 'none' }, valueType, false);
+    } else if (given.every((d) => d.value.k === 'num')) {
+      const value: PropValue = { k: 'range' };
+      if (lo.value.k === 'num') value.lower = lo.value.v;
+      if (up.value.k === 'num') value.upper = up.value.v;
+      const unit = up.value.k === 'num' ? up.value.unit : lo.value.k === 'num' ? lo.value.unit : undefined;
+      if (unit) value.unit = unit;
+      const e = make(value, valueType, false);
+      // 「<」·「>」 검색은 주어진 하한·상한 중 하나라도 맞으면 참(search) — 표시 글에서 하한만 읽으면 「> 20」이 「10 – 30」을 빠뜨렸다
+      const bounds = given.map((d) => d.norm ?? NaN).filter(Number.isFinite);
+      if (bounds.length) e.bounds = bounds;
+    } else {
+      // 상한·하한은 IfcValue라 글(IfcLabel·IfcDate…)일 수도 있다 — 범위 꼴(contracts)은 숫자만 받아 버려지고 빈칸이 되었으니 속성 칸의 범위 꼴(「하한 ~ 상한」) 글로 보인다
+      const text = (d: Decoded) => valueLabel(d.value);
+      make({ k: 'text', v: `${text(lo)} ~ ${text(up)}`.trim() }, valueType, false);
+    }
     if (sp.value.k !== 'none') {
       const view: PropertyView = { id, name: `${name}.SetPointValue`, value: sp.value, entity, editable: false };
       if (sp.valueType) view.valueType = sp.valueType;
-      out.push(entry(view, sp.norm, sp.unitType));
+      out.push(entry(view, sp));
     }
   } else if (isA(store, id, 'IfcPropertyListValue')) {
     const vals = attr(store, id, 'ListValues');
@@ -260,12 +281,13 @@ function parseQuantity(store: EntityStore, id: ExpressId, units: ModelUnits, pre
   const explicit = unitRef ? readUnit(store, unitRef) : undefined;
   const unitType = explicit?.type || QUANTITY_UNIT[cls];
   const unit = explicit ?? (unitType ? units.byType.get(unitType) : undefined);
+  const scale = scaleUnit(units, explicit, unitType);
   const value: PropValue = Number.isFinite(raw) ? (unit?.symbol ? { k: 'num', v: raw, unit: unit.symbol } : { k: 'num', v: raw }) : { k: 'none' };
   const view: PropertyView = { id, name, value, entity: cls, editable: false };
   const description = str(attr(store, id, 'Description'));
   if (description) view.description = description;
   if (QUANTITY_MEASURE[cls]) view.valueType = QUANTITY_MEASURE[cls];
-  out.push(entry(view, Number.isFinite(raw) ? toModelUnit(units, raw, explicit) : undefined, unitType));
+  out.push(entry(view, Number.isFinite(raw) ? { norm: toModelUnit(units, raw, explicit), unitType, scale } : undefined));
 }
 
 // ── 실효 속성(요소 → 타입 순서) ──

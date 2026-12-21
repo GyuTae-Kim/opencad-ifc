@@ -3,7 +3,8 @@
  *
  * - class: 클래스(하위형 포함 선택)
  * - prop: Pset·Qto 속성 비교. 요소 세트 → 타입 세트 순서의 실효 값. pset이 '' 또는 '*'이면 아무 세트나
- *   - 숫자: 모형 단위 값으로 비교(속성에 따로 단위가 붙어 있으면 맞춘 뒤). 글로 준 값('3000', '3000 mm')도 숫자로 읽는다
+ *   - 숫자: 모형 단위 값으로 비교(속성에 따로 단위가 붙어 있으면 맞춘 뒤 — 모형이 그 종류 단위를 정하지 않았으면 붙은 단위 그대로).
+ *     글로 준 값('3000', '3000 mm')도 숫자로 읽는다. 범위 값의 '<'·'>'는 주어진 하한·상한 중 하나라도 맞으면 참
  *   - 논리: true/false/yes/no/1/0/예/아니오 를 알아듣는다
  *   - 글: '='는 앞뒤 공백·대소문자 무시 같음, '~'는 대소문자 무시 포함
  *   - '!='는 그 속성이 있는 요소 중 다른 것(속성이 없는 요소는 뺀다), 'exists'는 값이 있는 것
@@ -69,10 +70,11 @@ export function matchProp(e: PropEntry | undefined, op: Extract<Filter, { k: 'pr
       return !equals(e, value);
     case '<':
     case '>': {
-      const a = e.norm ?? toNum(e.label);
       const b = toNum(value);
-      if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
-      return op === '<' ? a < b : a > b;
+      if (!Number.isFinite(b)) return false;
+      // 범위 값은 주어진 하한·상한 중 하나라도 맞으면 참(열거·목록의 「=」처럼) — 상한만 있는 범위(「– 30 °C」)도 비교한다
+      const as = e.bounds ?? [e.norm ?? toNum(e.label)];
+      return as.some((a) => Number.isFinite(a) && (op === '<' ? a < b : a > b));
     }
     case '~': {
       const want = fold(String(value ?? ''));

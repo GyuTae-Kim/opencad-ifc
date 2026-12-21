@@ -4,11 +4,13 @@
  * - groupBy가 없으면 제품마다 한 줄, 있으면 무리마다 한 줄(끝에 「개수」 열).
  * - 무리 줄의 columns 칸: 모두 같으면 그 값, 다르면 서로 다른 값을 3개까지 ', '로 잇고 넘으면 '…'.
  * - 합계는 모형 단위로 맞춘 숫자의 합(속성에 따로 단위가 붙은 수량도 모형 단위로 바꾼 뒤 더한다). 머리에 단위를 붙인다.
+ *   모형이 그 종류 단위를 정하지 않아 속성에 붙은 단위 그대로인 값(units.scaleUnit)이 한 열에 다른 단위로 섞이면 머리 단위로 바꾼다.
  * - totals는 머리와 같은 길이: 합계 열과 개수 열만 숫자, 나머지는 null.
  */
 import type { EntityStore, ExpressId, PropPath, ScheduleResult, ScheduleSpec } from '../../contracts';
 import { pathHeader, pathValue, type PathValue } from './paths';
 import { search } from './search';
+import { convertUnit, type UnitInfo } from './units';
 import { naturalCompare } from './util';
 
 /** 화면 사전 열쇠(한국어 원문) */
@@ -41,13 +43,22 @@ function compareCells(a: Cell, b: Cell): number {
 export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult {
   const ids = search(store, spec.filter);
   const values = (paths: PropPath[], id: ExpressId) => paths.map((p) => pathValue(store, id, p));
-  // 열마다 처음 만난 숫자의 단위를 머리에 붙인다
+  // 열마다 처음 만난 숫자의 단위를 머리에 붙이고, 같은 종류의 다른 단위로 적힌 값(°C 열의 단위 없는 K 값 등)은 그 단위로 바꾼다
   const units: (string | undefined)[] = new Array(spec.columns.length + spec.sum.length).fill(undefined);
-  const noteUnits = (vals: (PathValue | undefined)[], offset: number) => {
-    vals.forEach((v, i) => {
-      if (v?.unit && units[offset + i] === undefined) units[offset + i] = v.unit;
+  const scales: (UnitInfo | undefined)[] = new Array(units.length).fill(undefined);
+  const align = (vals: (PathValue | undefined)[], offset: number): (PathValue | undefined)[] =>
+    vals.map((v, i) => {
+      const k = offset + i;
+      if (!v?.unit) return v;
+      if (units[k] === undefined) {
+        units[k] = v.unit;
+        scales[k] = v.scale;
+        return v;
+      }
+      const to = scales[k];
+      if (v.num === undefined || v.unit === units[k] || !v.scale || !to || v.scale.type !== to.type) return v;
+      return { ...v, num: convertUnit(v.num, v.scale, to) };
     });
-  };
   const sumOf = (vals: (PathValue | undefined)[][]): (number | null)[] =>
     spec.sum.map((_, i) => {
       let s: number | null = null;
@@ -62,10 +73,8 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
   const grouped = spec.groupBy.length > 0;
   if (!grouped) {
     for (const id of ids) {
-      const cols = values(spec.columns, id);
-      const sums = values(spec.sum, id);
-      noteUnits(cols, 0);
-      noteUnits(sums, spec.columns.length);
+      const cols = align(values(spec.columns, id), 0);
+      const sums = align(values(spec.sum, id), spec.columns.length);
       rows.push([...cols.map(cellOf), ...sums.map((v) => (v?.num !== undefined ? v.num : null))]);
     }
   } else {
@@ -75,10 +84,8 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
       const k = JSON.stringify(key);
       let g = groups.get(k);
       if (!g) groups.set(k, (g = { key, cols: [], sums: [] }));
-      const cols = values(spec.columns, id);
-      const sums = values(spec.sum, id);
-      noteUnits(cols, 0);
-      noteUnits(sums, spec.columns.length);
+      const cols = align(values(spec.columns, id), 0);
+      const sums = align(values(spec.sum, id), spec.columns.length);
       g.cols.push(cols.map(cellOf));
       g.sums.push(sums);
     }

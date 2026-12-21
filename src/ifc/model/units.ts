@@ -249,13 +249,30 @@ export function unitForMeasure(units: ModelUnits, measure: string): UnitInfo | u
 }
 
 /**
- * 값을 모형 단위로 맞춘다: 속성에 따로 단위(IfcPropertySingleValue.Unit 등)가 붙어 있으면 그 단위에서 모형 단위로 바꾼다.
+ * 숫자를 맞출 단위(검색 비교·색칠 범례·일람표의 척도). 모형(IfcUnitAssignment)이 그 종류 단위를 정했으면 모형 단위,
+ * 정하지 않았으면 속성에 따로 붙은 단위(from) 그대로, 둘 다 없으면 SI 기본 단위.
+ * IFC 규정상 붙은 단위가 전역 단위를 덮고, 전역 단위는 IfcProject.UnitsInContext가 정한 것뿐이다 — 모형에 온도 단위가 없는데
+ * 21 °C를 우리가 정한 SI 기본(켈빈)으로 바꾸면 속성 칸은 「21 °C」, 일람표는 「294.15 (K)」로 서로 달라 보였다
+ */
+export function scaleUnit(units: ModelUnits, from: UnitInfo | undefined, type?: string): UnitInfo | undefined {
+  const t = from?.type || type;
+  const model = t ? units.byType.get(t) : undefined;
+  return from?.id && !model?.id ? from : (model ?? from);
+}
+
+/** 값을 from 단위에서 to 단위로(SI를 거쳐 — 섭씨·화씨는 0점도 옮긴다) */
+export function convertUnit(v: number, from: UnitInfo, to: UnitInfo): number {
+  if (from.toSI === to.toSI && (from.offset ?? 0) === (to.offset ?? 0)) return v;
+  const si = v * from.toSI + (from.offset ?? 0);
+  return (si - (to.offset ?? 0)) / to.toSI;
+}
+
+/**
+ * 값을 척도 단위(scaleUnit)로 맞춘다: 속성에 따로 단위(IfcPropertySingleValue.Unit 등)가 붙어 있고 모형이 그 종류 단위를 정했으면 모형 단위로 바꾼다.
  * 일람표 합계·검색 비교가 같은 척도에서 이뤄지게 하려는 것
  */
 export function toModelUnit(units: ModelUnits, v: number, from: UnitInfo | undefined): number {
   if (!from || !from.id) return v;
-  const to = units.byType.get(from.type);
-  if (!to || to.id === from.id) return v;
-  const si = v * from.toSI + (from.offset ?? 0);
-  return (si - (to.offset ?? 0)) / to.toSI;
+  const to = scaleUnit(units, from)!;
+  return to.id === from.id ? v : convertUnit(v, from, to);
 }
