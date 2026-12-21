@@ -306,6 +306,9 @@ describe('out of memory', () => {
     // 호출 깊이 넘침·엔진 버그 글은 메모리 까닭이 아니다
     expect(await fail(new RangeError('Maximum call stack size exceeded'))).toMatchObject({ code: 'internal' });
     expect(await fail(new RangeError('toFixed() digits argument must be between 0 and 100'))).toMatchObject({ code: 'internal' });
+    // 음수 길이는 망가진 자료의 쓰레기 길이라 메모리 까닭이 아니다(SKP oom.ts와 같은 판단)
+    expect(await fail(new RangeError('Invalid typed array length: -1'))).toMatchObject({ code: 'internal' });
+    expect(await fail(new RangeError('Invalid array length: -12'))).toMatchObject({ code: 'internal' });
     expect(await fail(new TypeError("Cannot read properties of undefined (reading 'x')"))).toMatchObject({ code: 'internal' });
   });
 });
