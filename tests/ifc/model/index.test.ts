@@ -57,6 +57,8 @@ describe('모델 색인', () => {
     expect(m.application).toBe('Hand IFC Writer 1.0');
     expect(m.lengthUnit.name).toBe('mm');
     expect(m.lengthUnit.toMetre).toBeCloseTo(0.001, 12);
+    // 8차 면적 측정 글의 넓이 단위: 길이가 mm여도 모형이 정한 AREAUNIT(SQUARE_METRE)
+    expect(m.areaUnit).toEqual({ name: 'm²', toSquareMetre: 1 });
     expect(m.shift).toEqual([0, 0, 0]);
     expect(m.tree.ids.length).toBe(m.tree.parent.length);
     expect(m.tree.names.length).toBe(m.tree.ids.length);
@@ -75,5 +77,13 @@ describe('모델 색인', () => {
     const m = buildModelIndex(bare(), { model: 1, name: 'bare.ifc' });
     expect(m.name).toBe('bare.ifc');
     expect(m.application).toBeUndefined();
+    // 단위 지정이 없으면 속성 칸 Qto와 같은 SI 기본(m²)
+    expect(m.areaUnit).toEqual({ name: 'm²', toSquareMetre: 1 });
+  });
+
+  it('넓이 단위: 환산 단위(제곱피트)도 속성 칸 Qto와 같은 읽기(8차)', () => {
+    const m = buildModelIndex(ifc2x3(), { model: 2 });
+    expect(m.areaUnit!.name).toBe('ft²');
+    expect(m.areaUnit!.toSquareMetre).toBeCloseTo(0.09290304, 12);
   });
 });

@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 /**
  * 7차 각도·면적 측정: 도구(measure.ts)를 가짜 뷰어로, 앱(app.ts)을 가짜 뷰어·가짜 워커로 견준다.
+ * 8차: 측정 값의 유효 숫자(float32 그물 끝자리 잡음)·모형 넓이 단위(AREAUNIT)·여러 면 합계(더하기 키)·마우스 아래 면 미리 강조.
  * 가짜 뷰어는 측정 도구와 앱이 쓰는 기능만 흉내 내고(찍은 점·덧그림·면 강조·고르기 알림), 나머지 함수는 아무것도 하지 않는다.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Annotation3d, MeasureHoverSnap, MeasurePoint, Mesh3d, Pick3d, PickEvent, Viewer3d } from 'opencad-viewer3d';
+import type { Annotation3d, MeasureFormat, MeasureHoverSnap, MeasurePoint, MeasureResult, Mesh3d, Pick3d, PickEvent, Viewer3d } from 'opencad-viewer3d';
 import { IfcApp } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
-import { fmtAngle, fmtArea } from '../../src/app/format';
-import { MeasureTool, trianglesArea } from '../../src/app/measure';
+import { fmtLength } from '../../src/app/format';
+import { fmtAngle, fmtArea, fmtMeasureLength, fmtMeasured, measureAreaUnit, MeasureTool, meshToScene, trianglesArea, type AreaUnit } from '../../src/app/measure';
 import { setScreenLanguage } from '../../src/app/screen';
 // 다섯 언어 사전을 번역기에 넣는다(앱 번역층 대신)
 import '../../site/i18n.mjs';
@@ -29,10 +30,18 @@ class FakeViewer {
   points: MeasurePoint[] = [];
   notes: Annotation3d[] | null = null;
   preview: Pick3d | null = null;
+  /** 선분 강조(잰 면 테두리 — 장면 좌표로 되돌린 것) */
+  segs: number[] | null = null;
+  /** 화면 점 고르기(마우스 아래 면 미리 강조)가 돌려줄 것과 받은 자리 */
+  under: Pick3d | null = null;
+  picked: [number, number][] = [];
+  readonly canvas = document.createElement('canvas');
   measureMode = false;
   cleared = 0;
   hoverCbs = new Set<(s: MeasureHoverSnap | null) => void>();
   pickCb: ((p: Pick3d | null, e: PickEvent) => void) | null = null;
+  measureCb: ((m: MeasureResult | null) => void) | null = null;
+  format: MeasureFormat | null = null;
   get measurePoints(): MeasurePoint[] {
     return this.points.map((p) => ({ ...p }));
   }
@@ -46,6 +55,14 @@ class FakeViewer {
   setPickPreview(p: Pick3d | null): void {
     this.preview = p;
   }
+  setHighlightSegments(positions: Float32Array | null, opts: { origin?: readonly number[] } = {}): void {
+    const o = opts.origin ?? [0, 0, 0];
+    this.segs = positions ? [...positions].map((x, i) => x + o[i % 3]!) : null;
+  }
+  pick(x: number, y: number): Pick3d | null {
+    this.picked.push([x, y]);
+    return this.under;
+  }
   onMeasureHoverChange(cb: (s: MeasureHoverSnap | null) => void): () => void {
     this.hoverCbs.add(cb);
     return () => this.hoverCbs.delete(cb);
@@ -53,6 +70,13 @@ class FakeViewer {
   setMeasureMode(on: boolean): void {
     this.measureMode = on;
     if (!on) this.points = [];
+  }
+  onMeasure(cb: (m: MeasureResult | null) => void): () => void {
+    this.measureCb = cb;
+    return () => (this.measureCb = null);
+  }
+  setMeasureFormat(fn: MeasureFormat | null): void {
+    this.format = fn;
   }
   onPick(cb: (p: Pick3d | null, e: PickEvent) => void): () => void {
     this.pickCb = cb;
@@ -99,12 +123,49 @@ describe('number forms', () => {
     expect(fmtAngle(Math.PI / 2)).toBe('90°');
     expect(fmtAngle(Math.atan2(2, 3))).toBe('33.6901°');
     expect(fmtAngle(Math.PI / 2 - 1e-12)).toBe('90°');
-    const mm = { name: 'MILLIMETRE', toMetre: 0.001 };
-    // 정수 자리를 줄이지 않는다(속성 칸 fmtNum과 같은 꼴)
-    expect(fmtArea(6, mm)).toBe('6000000 mm²');
-    expect(fmtArea(5.9999999, mm)).toBe('6000000 mm²');
-    expect(fmtArea(8.1, { name: 'METRE', toMetre: 1 })).toBe('8.1 m²');
-    expect(fmtArea(1, { name: 'FOOT', toMetre: 0.3048 })).toBe('10.7639 ft²');
+    // 넓이 단위가 없는 색인(옛 워커·시험 대역)은 길이 단위의 제곱
+    const mm2 = measureAreaUnit({ name: 'MILLIMETRE', toMetre: 0.001 });
+    expect(mm2).toEqual({ name: 'mm²', toSquareMetre: 0.001 * 0.001 });
+    expect(fmtArea(6, mm2)).toBe('6000000 mm²');
+    expect(fmtArea(5.9999999, mm2)).toBe('6000000 mm²');
+    expect(fmtArea(8.1, measureAreaUnit({ name: 'METRE', toMetre: 1 }))).toBe('8.1 m²');
+    expect(fmtArea(1, measureAreaUnit({ name: 'FOOT', toMetre: 0.3048 }))).toBe('10.7639 ft²');
+  });
+
+  // 8차: 리드가 실제 WebGL로 잰 면적 글 「15360001 mm²」·「69960003 mm²」 — float32 그물에서 셈한 넓이의 끝자리 잡음을 정수 자리를 지키는 fmtNum이 드러냈다
+  it('rounds measured values to six significant digits, also in the integer part, unlike file values', () => {
+    const mm2 = measureAreaUnit({ name: 'mm', toMetre: 0.001 });
+    expect(fmtArea(15.360000839233408, mm2)).toBe('15360000 mm²');
+    expect(fmtArea(69.95999740600581, mm2)).toBe('69960000 mm²');
+    expect(fmtArea(15.360001983642633, { name: 'm²', toSquareMetre: 1 })).toBe('15.36 m²');
+    expect(fmtMeasured(1234567)).toBe('1234570');
+    expect(fmtMeasured(0.00123456789)).toBe('0.00123457');
+    // 지수 꼴(1e-9)로 쓰지 않는다
+    expect(fmtMeasured(1e-9)).toBe('0.000000001');
+    expect(fmtMeasured(-0.00004, 4)).toBe('0');
+    // 각도는 소수 4자리까지: 거의 나란한 두 팔의 잡음은 0°
+    expect(fmtAngle(1e-9)).toBe('0°');
+    expect(fmtAngle(Math.PI - 1e-9)).toBe('180°');
+    expect(fmtAngle((5.123456 * Math.PI) / 180)).toBe('5.1235°');
+    // 거리: 소수 자리는 단위 그대로(mm 1자리 · m 3자리), 유효 숫자를 넘는 소수는 걷는다
+    const mm = { name: 'mm', toMetre: 0.001 };
+    expect(fmtMeasureLength(3, mm)).toBe('3000.0 mm');
+    expect(fmtMeasureLength(15.3600004, mm)).toBe('15360.0 mm');
+    expect(fmtMeasureLength(123.45678, mm)).toBe('123457 mm');
+    expect(fmtMeasureLength(2.5, { name: 'm', toMetre: 1 })).toBe('2.500 m');
+    expect(fmtMeasureLength(-4e-8, mm)).toBe('0.0 mm');
+    // 파일 값(층 높이)은 6차대로 줄이지 않는다
+    expect(fmtLength(123.45678, mm)).toBe('123456.8 mm');
+    expect(fmtAngle((89.99999995 * Math.PI) / 180)).toBe('90°');
+  });
+
+  it('uses the model area unit from the index and falls back to the length unit squared when it is missing or broken', () => {
+    const mm = { name: 'mm', toMetre: 0.001 };
+    expect(measureAreaUnit(mm, { name: 'm²', toSquareMetre: 1 })).toEqual({ name: 'm²', toSquareMetre: 1 });
+    expect(measureAreaUnit(mm, { name: 'ft²', toSquareMetre: 0.09290304 }).name).toBe('ft²');
+    expect(measureAreaUnit(mm, { name: 'm²', toSquareMetre: 0 }).name).toBe('mm²');
+    expect(measureAreaUnit(mm, { name: '', toSquareMetre: 1 }).name).toBe('mm²');
+    expect(fmtArea(1, { name: 'ft²', toSquareMetre: 0.09290304 })).toBe('10.7639 ft²');
   });
 });
 
@@ -119,12 +180,28 @@ describe('trianglesArea', () => {
   });
 });
 
-function tool(unit = { name: 'MILLIMETRE', toMetre: 0.001 }, meshes: Record<string, Mesh3d> = {}) {
+function tool(unit: { name: string; toMetre: number } = { name: 'MILLIMETRE', toMetre: 0.001 }, meshes: Record<string, Mesh3d> = {}, area?: AreaUnit) {
   const v = new FakeViewer();
   const said: (string | null)[] = [];
-  const t = new MeasureTool(v, { status: (s) => said.push(s), unit: () => unit, mesh: (id) => meshes[id] });
+  const t = new MeasureTool(v, { status: (s) => said.push(s), units: () => ({ length: unit, area }), mesh: (id) => meshes[id] });
   return { v, t, said };
 }
+
+/** 선분 쌍(장면 좌표 xyz,xyz…)의 길이 합 */
+function segLength(segs: readonly number[]): number {
+  let sum = 0;
+  for (let i = 0; i + 5 < segs.length; i += 6) sum += Math.hypot(segs[i + 3]! - segs[i]!, segs[i + 4]! - segs[i + 1]!, segs[i + 5]! - segs[i + 2]!);
+  return sum;
+}
+
+describe('MeasureTool distance text', () => {
+  it('writes the core distance lines in the model length unit with float32 noise removed (8th round)', () => {
+    const { t } = tool({ name: 'mm', toMetre: 0.001 });
+    expect(t.distanceLines({ distance: 15.3600004, dx: 15.3600004, dy: -4e-8, dz: 0 })).toEqual(['거리 15360.0 mm', 'ΔX 15360.0 mm  ΔY 0.0 mm  ΔZ 0.0 mm']);
+    // 원점에서 먼 두 점(123 m) 사이 — 소수 자리 잡음은 걷고 mm 정수 자리까지
+    expect(t.distanceLines({ distance: 123.45678, dx: 0, dy: 0, dz: 123.45678 })[0]).toBe('거리 123457 mm');
+  });
+});
 
 describe('MeasureTool angle', () => {
   it('takes each point the core snapped, clears the core measure and shows the angle at the middle point', () => {
@@ -260,10 +337,115 @@ describe('MeasureTool area', () => {
     t.pickFace(hit(0));
     expect(v.notes).toBeNull();
   });
+
+  it('shows a float32 face in the model area unit without trailing noise (8th round)', () => {
+    // 4.8 m × 3.2 m 판(장면 m, float32) — 고치기 전 「면적 15360001 mm²」
+    const plate = (x: number, y: number, w: number, h: number): Mesh3d =>
+      ({ id: '1:20', color: [1, 1, 1, 1], positions: Float32Array.from([x, y, 0, x + w, y, 0, x + w, y + h, 0, x, y + h, 0]), indices: Uint32Array.from([0, 1, 2, 0, 2, 3]) }) as Mesh3d;
+    const at: Pick3d = { kind: 'mesh', id: '1:20', index: 0, point: [1, 1, 0] };
+    const mm = { name: 'mm', toMetre: 0.001 };
+    const a = tool(mm, { '1:20': plate(0, 0, 4.8, 3.2) }, { name: 'm²', toSquareMetre: 1 });
+    a.t.setKind('area');
+    a.t.pickFace(at);
+    expect(a.said.at(-1)).toBe('면적 15.36 m²');
+    expect(a.v.notes![0]!.label).toBe('15.36 m²');
+    // 넓이 단위가 없는 색인이면 mm²로 보이되 끝자리 잡음은 걷는다(고치기 전 「69959997 mm²」)
+    const b = tool(mm, { '1:20': plate(3.3, 1.7, 6.6, 10.6) });
+    b.t.setKind('area');
+    b.t.pickFace(at);
+    expect(b.said.at(-1)).toBe('면적 69960000 mm²');
+    // 피트 넓이 단위
+    const c = tool(mm, { '1:20': plate(0, 0, 4.8, 3.2) }, { name: 'ft²', toSquareMetre: 0.09290304 });
+    c.t.setKind('area');
+    c.t.pickFace(at);
+    expect(c.said.at(-1)).toBe('면적 165.334 ft²');
+  });
+
+  it('adds a face to the total with the add key, removes it when clicked again and outlines every measured face', () => {
+    const { v, t, said } = tool({ name: 'mm', toMetre: 0.001 }, { '1:10': mesh() }, { name: 'm²', toSquareMetre: 1 });
+    t.setKind('area');
+    t.pickFace(hit(2));
+    expect(said.at(-1)).toBe('면적 3 m²');
+    // L자 면의 테두리(둘레 8 m)
+    expect(segLength(v.segs!)).toBeCloseTo(8, 5);
+    // 더하기: 세운 면(1 m²)
+    t.pickFace(hit(6, { point: [0, 0.5, 0.5] }), true);
+    expect(said.at(-1)).toBe('면적 합계 4 m²(면 2개)');
+    expect(v.notes).toEqual([
+      { kind: 'point', a: [0.5, 0.5, 0], label: '3 m²' },
+      { kind: 'point', a: [0, 0.5, 0.5], label: '1 m²' },
+    ]);
+    expect(segLength(v.segs!)).toBeCloseTo(12, 5);
+    expect(v.preview).toMatchObject({ index: 6 });
+    // 더하기로 빈 곳·선을 누르면 그대로
+    t.pickFace(null, true);
+    t.pickFace({ kind: 'line', id: 'x', index: 0, point: [0, 0, 0] } as Pick3d, true);
+    expect(said.at(-1)).toBe('면적 합계 4 m²(면 2개)');
+    // 이미 든 면의 다른 삼각형을 더하기로 누르면 그 면을 뺀다
+    t.pickFace(hit(0), true);
+    expect(said.at(-1)).toBe('면적 1 m²');
+    expect(v.notes).toEqual([{ kind: 'point', a: [0, 0.5, 0.5], label: '1 m²' }]);
+    expect(segLength(v.segs!)).toBeCloseTo(4, 5);
+    t.pickFace(hit(5, { point: [0, 0.2, 0.2] }), true);
+    expect(said.at(-1)).toBeNull();
+    expect(v.notes).toBeNull();
+    expect(v.segs).toBeNull();
+    expect(t.cancel()).toBe(false);
+    // 더하기 없이 누르면 그 면만
+    t.pickFace(hit(2));
+    t.pickFace(hit(6), true);
+    t.pickFace(hit(6));
+    expect(said.at(-1)).toBe('면적 1 m²');
+    // Esc는 합계 전체를 지운다
+    t.pickFace(hit(2), true);
+    expect(t.cancel()).toBe(true);
+    expect(v.notes).toBeNull();
+    expect(v.segs).toBeNull();
+    expect(v.preview).toBeNull();
+  });
+
+  it('outlines the face in scene coordinates through the mesh origin and instance matrix', () => {
+    const scale = Float64Array.from([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 100, 200, 300, 1]);
+    expect(meshToScene({ origin: [1, 2, 3], matrix: scale }, [1, 1, 1])).toEqual([104, 206, 308]);
+    expect(meshToScene({ origin: [1, 2, 3] }, [1, 1, 1, 0, 0, 0])).toEqual([2, 3, 4, 1, 2, 3]);
+    const { v, t } = tool({ name: 'm', toMetre: 1 }, { '1:10': mesh({ matrix: scale, origin: [10, 0, 0] }) });
+    t.setKind('area');
+    t.pickFace(hit(0));
+    expect(segLength(v.segs!)).toBeCloseTo(16, 4);
+    // 첫 꼭짓점 (0, 0, 0) → 2 × (10, 0, 0) + (100, 200, 300)
+    const xs = v.segs!.filter((_, i) => i % 3 === 0);
+    expect(Math.min(...xs)).toBeCloseTo(120, 4);
+    expect(Math.max(...xs)).toBeCloseTo(124, 4);
+  });
+
+  it('previews the face under the pointer and goes back to the last measured face when it leaves', () => {
+    const { v, t } = tool({ name: 'm', toMetre: 1 }, { '1:10': mesh() });
+    t.setKind('area');
+    t.hoverFace(hit(6));
+    expect(v.preview).toMatchObject({ id: '1:10', index: 6 });
+    t.hoverFace(null);
+    expect(v.preview).toBeNull();
+    t.pickFace(hit(2));
+    t.hoverFace(hit(7));
+    expect(v.preview).toMatchObject({ index: 7 });
+    // 선·모르는 그물·잘린 면은 면이 아니다 — 잰 면으로 돌린다
+    t.hoverFace({ kind: 'edge', id: '1:10', index: 0, point: [0, 0, 0] } as Pick3d);
+    expect(v.preview).toMatchObject({ index: 2 });
+    t.hoverFace(hit(7, { id: '1:99' }));
+    expect(v.preview).toMatchObject({ index: 2 });
+    t.hoverFace(hit(-1, { section: true }));
+    expect(v.preview).toMatchObject({ index: 2 });
+    // 미리 강조는 잰 면·상태 막대를 바꾸지 않는다
+    expect(v.notes).toHaveLength(1);
+    // 각도 모드에서는 보지 않는다
+    t.setKind('angle');
+    t.hoverFace(hit(6));
+    expect(v.preview).toBeNull();
+  });
 });
 
 describe('measuring in the app', () => {
-  async function opened() {
+  async function opened(areaUnit?: AreaUnit) {
     document.body.innerHTML = '<div id="app"></div>';
     const root = document.getElementById('app')!;
     const box: { worker?: FakeWorker; fake?: FakeViewer } = {};
@@ -277,7 +459,7 @@ describe('measuring in the app', () => {
     for (let i = 0; i < 5 && !box.worker?.last('open'); i++) await tick();
     const w = box.worker!;
     const req = w.last('open')!.req!;
-    w.emit({ t: 'index', req, data: smallIndex() });
+    w.emit({ t: 'index', req, data: { ...smallIndex(), ...(areaUnit ? { areaUnit } : {}) } });
     const { positions, indices } = lMesh();
     const batch: GeometryBatch = {
       model: 1,
@@ -329,7 +511,7 @@ describe('measuring in the app', () => {
     key('r');
     // 면적은 코어 측정 모드가 아니라 고르기 알림으로 면을 잰다
     expect(fake.measureMode).toBe(false);
-    expect(status().textContent).toBe('잴 면을 누르세요');
+    expect(status().textContent).toBe('잴 면을 누르세요(Shift를 누른 채 누르면 면을 더함)');
     const e = { clicks: 1, button: 0, pointerType: 'mouse', altKey: false, ctrlKey: false, shiftKey: false, metaKey: false } as PickEvent;
     fake.pickCb!({ kind: 'mesh', id: '1:10', index: 1, point: [1, 0.5, 0] }, e);
     expect(status().textContent).toBe('면적 3000000 mm²');
@@ -341,6 +523,52 @@ describe('measuring in the app', () => {
     // 측정이 아니면 고르기
     fake.pickCb!({ kind: 'mesh', id: '1:10', index: 1, point: [1, 0.5, 0] }, e);
     expect(app.snapshot().selected).toEqual([10]);
+  });
+
+  it('adds faces with Shift, uses the model area unit from the index and previews the face under the mouse (8th round)', async () => {
+    const { app, root, fake, key, status } = await opened({ name: 'm²', toSquareMetre: 1 });
+    key('r');
+    const e = (shiftKey: boolean) => ({ clicks: 1, button: 0, pointerType: 'mouse', altKey: false, ctrlKey: false, shiftKey, metaKey: false }) as PickEvent;
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: 1, point: [1, 0.5, 0] }, e(false));
+    expect(status().textContent).toBe('면적 3 m²');
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: 5, point: [0, 0.5, 0.5] }, e(true));
+    expect(status().textContent).toBe('면적 합계 4 m²(면 2개)');
+    expect(app.snapshot().selected).toEqual([]);
+    // 마우스 아래 면: 포인터를 옮기면 프레임마다 한 번 골라 그 면을 미리 강조한다(누른 채 끌기는 보지 않는다)
+    const view = root.querySelector('.viewport')!;
+    const move = (x: number, y: number, buttons = 0): void => void view.dispatchEvent(new MouseEvent('pointermove', { clientX: x, clientY: y, buttons, bubbles: true }));
+    const frame = (): Promise<void> => new Promise((r) => requestAnimationFrame(() => r()));
+    fake.under = { kind: 'mesh', id: '1:10', index: 7, point: [5.2, 5.2, 0] };
+    move(10, 20, 1);
+    await frame();
+    expect(fake.picked).toEqual([]);
+    move(30, 40);
+    move(31, 41);
+    await frame();
+    await frame();
+    expect(fake.picked).toEqual([[31, 41]]);
+    expect(fake.preview).toMatchObject({ index: 7 });
+    view.dispatchEvent(new MouseEvent('pointerleave'));
+    expect(fake.preview).toMatchObject({ index: 5 });
+    // 다른 측정에서는 고르지 않는다
+    key('m');
+    move(50, 60);
+    await frame();
+    expect(fake.picked).toHaveLength(1);
+  });
+
+  it('writes the distance status and the core label through the measure tool (8th round)', async () => {
+    const { fake, key, status } = await opened();
+    key('m');
+    const m = { a: [0, 0, 0], b: [15.3600004, 0, 0], distance: 15.3600004, dx: 15.3600004, dy: 0, dz: 0 } as MeasureResult;
+    fake.measureCb!(m);
+    expect(status().textContent).toBe('거리 15360.0 mm');
+    expect(fake.format!({ ...m, units: 'm' } as Parameters<MeasureFormat>[0], { lines: ['core'] } as Parameters<MeasureFormat>[1])).toEqual([
+      '거리 15360.0 mm',
+      'ΔX 15360.0 mm  ΔY 0.0 mm  ΔZ 0.0 mm',
+    ]);
+    fake.measureCb!(null);
+    expect(status().textContent).toBe('두 점을 누르세요');
   });
 
   it('offers the three kinds in the measure button menu, switches between them and shows the keys', async () => {
@@ -381,7 +609,10 @@ describe('measuring in the app', () => {
     release();
     expect(status().textContent).toBe('Angle 90°');
     key('r');
+    expect(status().textContent).toBe('Click a face to measure (hold Shift to add more faces)');
     fake.pickCb!({ kind: 'mesh', id: '1:10', index: 0, point: [1, 0.5, 0] }, { clicks: 1 } as PickEvent);
     expect(status().textContent).toBe('Area 3000000 mm²');
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: 5, point: [0, 0.5, 0.5] }, { clicks: 1, shiftKey: true } as PickEvent);
+    expect(status().textContent).toBe('Total area 4000000 mm² (2 faces)');
   });
 });

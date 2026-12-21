@@ -59,24 +59,13 @@ export function unitSymbol(name: string): string {
   return table[n] ?? name;
 }
 
-/** 장면 길이(m) → 모델 단위 글(소수 자리는 단위에 맞춘다: mm 1자리, m 3자리) */
+/** 길이 글의 소수 자리(단위 m 배율 k에 맞춘다: mm 1자리, cm 2자리, m 3자리 — 측정 거리 글 measure.ts fmtMeasureLength도 같은 규칙) */
+export const lengthDecimals = (k: number): number => (k <= 0.001 ? 1 : k <= 0.01 ? 2 : 3);
+
+/** 장면 길이(m) → 모델 단위 글(소수 자리는 단위에 맞춘다: mm 1자리, m 3자리). 파일 값(층 높이)용 — 측정 값은 measure.ts fmtMeasureLength */
 export function fmtLength(metres: number, unit: { name: string; toMetre: number }): string {
   const k = unit.toMetre > 0 ? unit.toMetre : 1;
-  const sym = unitSymbol(unit.name);
-  const v = metres / k;
-  const dec = k <= 0.001 ? 1 : k <= 0.01 ? 2 : 3;
-  return `${v.toFixed(dec)} ${sym}`;
-}
-
-/** 각(라디안) → 도 글(「90°」 — 속성 칸의 각도 값과 같은 fmtNum 꼴, 기호는 붙여 씀). 7차 각도 측정 */
-export function fmtAngle(rad: number): string {
-  return withUnit((rad * 180) / Math.PI, '°');
-}
-
-/** 장면 넓이(m²) → 모형 길이 단위의 제곱 글(「8.1 m²」·「8100000 mm²」 — fmtNum 꼴, 정수 자리를 줄이지 않음). 7차 면적 측정 */
-export function fmtArea(m2: number, unit: { name: string; toMetre: number }): string {
-  const k = unit.toMetre > 0 ? unit.toMetre : 1;
-  return `${fmtNum(m2 / (k * k))} ${unitSymbol(unit.name)}²`;
+  return `${(metres / k).toFixed(lengthDecimals(k))} ${unitSymbol(unit.name)}`;
 }
 
 /** 속성 값 글. 단위가 있으면 붙인다 */
