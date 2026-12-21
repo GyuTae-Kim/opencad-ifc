@@ -115,7 +115,7 @@ describe('CSV maker with the real model worker session', () => {
       maker.release();
     });
 
-  it('writes storey rows from the lowest storey up like the storey list, with the same bytes as the app (13차)', async () => {
+  it('writes storey rows and multi-storey cells from the lowest storey up like the storey list, with the same bytes as the app (13·14차)', async () => {
     // 층 넷(파일 차례 Roof · 1F · B1 · 2F, 층 배치 높이 6 · 0 · −3 · 3 m)에 슬래브가 하나씩. 전에는 층 이름 글자순(1F · 2F · B1 · Roof)
     const g = (n: number) => '0' + String(n).padStart(21, '0');
     const storeys: [string, number][] = [
@@ -165,6 +165,11 @@ describe('CSV maker with the real model worker session', () => {
       const first = (await textOf(mine.blob)).split('\r\n').slice(1, 6).map((l) => l.split(',')[0]);
       expect(first, `묶기 ${t.group}`).toEqual(['B1', '1F', '2F', 'Roof', '']);
     }
+    // 14차: 클래스로 묶은 줄의 여러 층을 이은 층 칸도 낮은 층부터(전에는 요소(파일) 차례 「Roof, 1F, B1, …」), 앱과 같은 바이트
+    const byClass: ScheduleTarget = { group: 1, columns: [2], extra: '', sums: '' };
+    const mine = await convert(maker, file, 'storeys.ifc', byClass);
+    expect(await bytesOf(mine.blob)).toEqual(await bytesOf((await appCsv(file, 'storeys.ifc', byClass)).blob));
+    expect((await textOf(mine.blob)).split('\r\n').find((l) => l.startsWith('IfcSlab'))).toBe('IfcSlab,"B1, 1F, 2F, …",4');
     maker.release();
   });
 

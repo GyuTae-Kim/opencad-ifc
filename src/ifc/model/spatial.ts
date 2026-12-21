@@ -308,6 +308,35 @@ export function buildSpatialTree(store: EntityStore, opts: SpatialOptions = {}):
   };
 }
 
+/**
+ * 층 표시 글(paths.ts pathValue — 이름, 없으면 「#번호」) → 층 목록(spatialTree storeys) 차례. 층 목록은 층 바닥의 모형 z 순(11·12차 — 낮은 층부터,
+ * 높이를 모르는 층은 그 뒤)이다. 이름이 같은 층(건물 여럿의 「1F」)은 한 무리로 묶이므로 앞선 층의 차례를 쓴다.
+ * 일람표의 층 줄·층 칸(13·14차)과 층으로 색칠한 범례(14차)가 함께 쓴다
+ */
+export function storeyRanks(store: EntityStore): Map<string, number> {
+  const ranks = new Map<string, number>();
+  spatialTree(store).storeys.forEach((s, i) => {
+    const label = s.name || `#${s.id}`;
+    if (!ranks.has(label)) ranks.set(label, i);
+  });
+  return ranks;
+}
+
+/**
+ * 층 칸 견주기: 아는 층은 층 목록 차례, 모르는 글(묶은 줄에서 여러 층을 이은 칸)은 그 뒤에 글자순, 빈칸은 맨 뒤.
+ * 13차: 전에는 층 이름 글자순이라 층으로 묶은 일람표가 1F · 2F · B1 · Roof 차례였다(층 목록·트리는 B1 · 1F · 2F · Roof)
+ */
+export function compareStorey(a: string | number | null, b: string | number | null, ranks: Map<string, number>): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  const ra = ranks.get(String(a));
+  const rb = ranks.get(String(b));
+  if (ra !== undefined && rb !== undefined) return ra - rb;
+  if (ra !== undefined || rb !== undefined) return ra !== undefined ? -1 : 1;
+  return naturalCompare(String(a), String(b));
+}
+
 /** 제품의 층(조상 중 첫 IfcBuildingStorey/IfcFacilityPart). 없으면 0 */
 export function storeyOf(store: EntityStore, id: ExpressId): ExpressId {
   const t = spatialTree(store);

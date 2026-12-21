@@ -99,16 +99,17 @@ describe('sections and colours', () => {
     expect(planCutZ({ node: 0, id: 1, name: '', elevation: 6 }, [0, 0, 2])).toBeCloseTo(5.2);
   });
 
-  it('gives empty values grey at the end and the rest palette colours by size', () => {
+  it('keeps the worker order (storeys by height, not by size) with palette colours and puts empty values grey at the end', () => {
+    // 14차: 전에는 여기서 개수·글자순으로 다시 늘어놓아 워커가 정한 층 높이 차례(B1 · 1F)가 [1F, B1]로 흐트러졌다
     const g = colorGroups({
-      path: { cls: true },
+      path: { storey: true },
       groups: [
         { label: '', ids: Uint32Array.from([1, 2, 3, 4]) },
-        { label: 'A', ids: Uint32Array.from([5]) },
-        { label: 'B', ids: Uint32Array.from([6, 7]) },
+        { label: 'B1', ids: Uint32Array.from([5]) },
+        { label: '1F', ids: Uint32Array.from([6, 7]) },
       ],
     });
-    expect(g.map((x) => x.label)).toEqual(['B', 'A', '']);
+    expect(g.map((x) => x.label)).toEqual(['B1', '1F', '']);
     expect(g[2]!.color).toEqual([0.62, 0.64, 0.67, 1]);
     expect(g[0]!.color).not.toEqual(g[1]!.color);
   });
