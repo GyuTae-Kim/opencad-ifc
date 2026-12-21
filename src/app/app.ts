@@ -23,7 +23,7 @@ import { colorByDialog, colorGroups, legendView } from './colorby';
 import { loadViewerCore } from './core';
 import { exportName } from './csv';
 import { data, dialogFrame, h, icon, iconButton, isTextTarget, openDialog, setPressed, toast, type ToastAction, type ToastKind } from './dom';
-import { fmtBytes, fmtCount, fmtLength, readErrorText, unitSymbol } from './format';
+import { fmtBytes, fmtCount, readErrorText, unitSymbol } from './format';
 import { closeMenu, openMenu, tabs, type MenuItem } from './menu';
 import { REDIRECT_TEXT, REFUSAL_TEXT, addressDialog, confirmCrossOrigin, crossOriginFailText } from './openurl';
 import { classList, diagnosticsView, storeyList, typeList, type Diagnostic } from './panels';
@@ -77,7 +77,7 @@ const STAGE_TEXT: Record<Stage, string> = {
 const MEASURES: [MeasureKind, string, string, string][] = [
   ['distance', '거리 측정', 'M', '두 점을 누르세요'],
   ['angle', '각도 측정', 'A', '세 점을 누르세요(가운데 점이 꼭짓점)'],
-  ['area', '면적 측정', 'R', '잴 면을 누르세요'],
+  ['area', '면적 측정', 'R', '잴 면을 누르세요(Shift를 누른 채 누르면 면을 더함)'],
 ];
 
 const VIEWS: [ViewName, string, string][] = [
@@ -860,9 +860,11 @@ export class IfcApp {
         this.wireViewer(v);
         this.mtool = new core.MeasureTool(v, {
           status: (text) => this.measureStatus(text),
-          unit: () => this.index?.lengthUnit ?? { name: 'm', toMetre: 1 },
+          units: () => ({ length: this.index?.lengthUnit ?? { name: 'm', toMetre: 1 }, area: this.index?.areaUnit }),
           mesh: (id) => this.builder?.mesh(id),
         });
+        // 면적 측정: 마우스·펜 아래 면 미리 강조(8차)
+        this.mtool.watchHover(this.viewHost);
         // 뷰어를 받기 전에 고른 측정도 건다
         if (this.measureKind) this.setMeasure(this.measureKind);
         return v;
@@ -896,9 +898,10 @@ export class IfcApp {
     v.onMeasure((m: MeasureResult | null) => this.onMeasure(m));
     v.onSectionChange((s: SectionState | null) => this.onSection(s));
     v.onContextLost(() => this.notify('warn', '그래픽 문맥을 잃었습니다. 브라우저가 되찾으면 다시 그립니다.'));
-    v.setMeasureFormat((m) => {
-      const u = this.index?.lengthUnit ?? { name: 'm', toMetre: 1 };
-      return [uiText(`거리 ${fmtLength(m.distance, u)}`), `ΔX ${fmtLength(m.dx, u)}  ΔY ${fmtLength(m.dy, u)}  ΔZ ${fmtLength(m.dz, u)}`];
+    // 측정 길이 글은 측정 도구가 만든다(8차 — 유효 숫자로 줄여 float32 그물의 끝자리 잡음을 걷는다). 도구는 이 알림 전에 만든다
+    v.setMeasureFormat((m, core) => {
+      const lines = this.mtool?.distanceLines(m);
+      return lines ? [uiText(lines[0]), lines[1]] : core.lines;
     });
   }
 
@@ -1014,12 +1017,12 @@ export class IfcApp {
   }
 
   private onPick(p: Pick3d | null, e: PickEvent): void {
+    const additive = e.ctrlKey || e.metaKey || e.shiftKey;
     if (this.measureKind) {
-      // 면적 측정은 누른 면을 잰다(고르기는 그대로). 거리·각도는 코어 측정 모드라 고르기 알림이 오지 않는다
-      if (this.measureKind === 'area') this.mtool?.pickFace(p);
+      // 면적 측정은 누른 면을 잰다(고르기는 그대로 — 더하기 키면 면을 합계에 더하거나 뺀다, 8차). 거리·각도는 코어 측정 모드라 고르기 알림이 오지 않는다
+      if (this.measureKind === 'area') this.mtool?.pickFace(p, additive);
       return;
     }
-    const additive = e.ctrlKey || e.metaKey || e.shiftKey;
     const hit = p ? parseMeshId(p.id) : null;
     if (!hit || hit[0] !== this.model) {
       if (!additive) this.select([], false);
@@ -1597,9 +1600,8 @@ export class IfcApp {
 
   private onMeasure(m: MeasureResult | null): void {
     if (this.measureKind !== 'distance') return;
-    const u = this.index?.lengthUnit ?? { name: 'm', toMetre: 1 };
     this.status.measure.hidden = false;
-    this.status.measure.textContent = m ? uiText(`거리 ${fmtLength(m.distance, u)}`) : uiText('두 점을 누르세요');
+    this.status.measure.textContent = uiText((m && this.mtool?.distanceLines(m)[0]) || '두 점을 누르세요');
   }
 
   private async colorBy(path: PropPath): Promise<void> {

@@ -28,6 +28,8 @@ export function buildModelIndex(store: EntityStore, opts: BuildModelIndexOptions
     schema: store.schemaId,
     name: (project && nameOf(store, project)) || opts.name || '',
     lengthUnit: { name: units.length.symbol, toMetre: units.toMetre },
+    // 면적 측정 글의 단위(8차): 속성 칸 Qto 넓이와 같은 읽기 — 모형이 AREAUNIT을 정하지 않았으면 SI 기본(m²)
+    areaUnit: { name: units.area.symbol, toSquareMetre: units.area.toSI },
     // 원점에서 먼 모형의 shift는 배치를 아는 워커가 정한다
     shift: [0, 0, 0],
     tree: tree.tree,

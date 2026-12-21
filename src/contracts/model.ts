@@ -7,6 +7,11 @@ export interface ModelIndexData {
   name: string;
   application?: string;
   lengthUnit: { name: string; toMetre: number };
+  /**
+   * 넓이 단위(8차 — 선택 칸): IfcUnitAssignment의 AREAUNIT 기호(m²·ft²)와 m² 배율. 속성 칸 Qto 넓이와 같은 단위 읽기라 모형이 정하지 않았으면 SI 기본(m²).
+   * 이 칸이 없는 색인(옛 워커·시험 대역)은 길이 단위의 제곱으로 본다
+   */
+  areaUnit?: { name: string; toSquareMetre: number };
   /** 장면 좌표 = 모형 좌표(m) − shift. 원점에서 먼 모형의 float32 정밀도 대응. BCF에서 되돌려 쓴다 */
   shift: [number, number, number];
   /** 공간 트리(IfcProject → Site → Building → Storey → Space → 요소). first/next는 자식 연결 목록, -1 = 없음 */

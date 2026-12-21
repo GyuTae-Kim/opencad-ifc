@@ -210,6 +210,8 @@ describe('형상과 측정·Qto가 같은 길이 단위(4차)', () => {
     const index = (out.find((m) => m.t === 'index') as { data: ModelIndexData }).data;
     expect(index.lengthUnit.name).toBe(name);
     expect(index.lengthUnit.toMetre).toBeCloseTo(toMetre, 12);
+    // 8차: 모형이 넓이 단위(AREAUNIT)를 정하지 않았으면 면적 측정 글도 속성 칸 Qto 넓이와 같은 SI 기본(m²) — 길이 단위의 제곱이 아니다
+    expect(index.areaUnit).toEqual({ name: 'm²', toSquareMetre: 1 });
     const wall = out.filter((m): m is { t: 'batch'; batch: GeometryBatch } => m.t === 'batch').flatMap((m) => m.batch.products).find((p) => p.id === 100)!;
     // 고치기 전: 3000(장면 m) — 측정하면 모형 단위로 3000 / toMetre
     expect(wall.bbox[5]! - wall.bbox[2]!).toBeCloseTo(3000 * toMetre, 3);
