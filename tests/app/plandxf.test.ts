@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * 17차 층 평면 DXF(README 「아직 안 되는 것」 DXF 평면 출력): 그물 자르기·폴리선 잇기(plancut.ts), DXF 쓰기(dxf.ts), 앱 문서 메뉴 「층 평면 DXF로 저장」.
- * 만든 DXF는 저장소 밖 도구 없이 아래 작은 읽개(readDxf)로 다시 읽어 그룹 코드 짝·절 짝·표 차례·핸들 겹침·주인·도면층 정의·점 수를 본다.
+ * 만든 DXF는 저장소 밖 도구 없이 아래 작은 읽개(readDxf)로 다시 읽어 그룹 코드 짝·절 짝·R2000 필수 표·두 공간 블록·루트 사전·핸들 겹침·주인(330)·도면층 정의·점 수를 본다.
  * 예제 집(public/samples/opencad-sample-house.ifc)은 실제 모델 세션으로 열어 층마다 단면선 수·넓이·범위를 그 집을 지은 수(tools/sample/make-sample.mjs)와 견준다.
  */
 import { readFileSync } from 'node:fs';
@@ -37,7 +37,11 @@ interface DxfObject {
 interface DxfRead {
   header: Map<string, string[]>;
   tables: { name: string; handle: string; count: number; records: DxfObject[] }[];
+  blocks: DxfObject[];
   entities: DxfObject[];
+  objects: DxfObject[];
+  /** 모든 핸들(표·항목·블록·도형·객체) */
+  handles: string[];
 }
 
 const all = (o: DxfObject, code: number): string[] => o.codes.filter(([c]) => c === code).map(([, v]) => v);
@@ -46,12 +50,35 @@ const one = (o: DxfObject, code: number): string => {
   expect(v, `${o.type} ${code}`).toHaveLength(1);
   return v[0]!;
 };
+/** 표 항목의 핸들(DIMSTYLE은 105 — DXF Reference 「About Symbol Table Group Codes」) */
+const recordHandle = (o: DxfObject): string => {
+  expect(all(o, o.type === 'DIMSTYLE' ? 5 : 105), `${o.type} 다른 핸들 코드`).toEqual([]);
+  return one(o, o.type === 'DIMSTYLE' ? 105 : 5);
+};
+
+/** R2000 파일이 갖출 표(AutoCAD가 쓰는 차례 — LTYPE은 LAYER보다 앞)와 표마다 있어야 할 항목 이름 */
+const TABLES: [string, string[]][] = [
+  ['VPORT', ['*ACTIVE']],
+  ['LTYPE', ['ByBlock', 'ByLayer', 'Continuous']],
+  ['LAYER', ['0']],
+  ['STYLE', ['Standard']],
+  ['VIEW', []],
+  ['UCS', []],
+  ['APPID', ['ACAD']],
+  ['DIMSTYLE', ['Standard']],
+  ['BLOCK_RECORD', ['*Model_Space', '*Paper_Space']],
+];
 
 /**
- * DXF 글을 다시 읽어 짜임을 본다(틀리면 시험 실패): ASCII·CRLF, 줄 짝(그룹 코드 줄 · 값 줄), 그룹 코드는 정수, 실수 값은 지수 꼴 없음,
- * 절은 SECTION … ENDSEC 짝으로 HEADER → TABLES → ENTITIES 차례, 끝은 EOF, 표는 TABLE … ENDTAB 짝이고 LTYPE 표가 LAYER 표보다 앞,
- * 표의 70은 항목 수, 핸들(5)은 표·항목·도형마다 하나씩 겹치지 않는 16진수이며 모두 $HANDSEED보다 작고, 항목의 330은 그 표의 핸들,
- * 도형의 도면층(8)과 도면층의 선 종류(6)는 모두 표에 정의됨, LWPOLYLINE의 90은 10·20 점 수
+ * DXF 글을 다시 읽어 짜임을 본다(틀리면 시험 실패):
+ * - 글: ASCII·CRLF, 줄 짝(그룹 코드 줄 · 값 줄), 그룹 코드는 정수, 실수 값은 지수 꼴 없음, 끝은 EOF.
+ * - 절: SECTION … ENDSEC 짝으로 HEADER → TABLES → BLOCKS → ENTITIES → OBJECTS 차례.
+ * - 표: TABLE … ENDTAB 짝, 아홉 표(TABLES)가 그 차례로 모두, 머리는 5 핸들 · 330 0 · 100 AcDbSymbolTable · 70 항목 수,
+ *   항목은 핸들(DIMSTYLE만 105) · 330 그 표 · 100 AcDbSymbolTableRecord, 꼭 있어야 할 항목(*ACTIVE·ByBlock·ByLayer·Continuous·0·Standard·ACAD·두 공간).
+ * - 블록: 두 공간마다 BLOCK·ENDBLK 짝, 330은 그 이름의 BLOCK_RECORD, 100 AcDbEntity → AcDbBlockBegin/End, 8 0, 도면 공간은 67 1.
+ * - 도형: 330은 *Model_Space BLOCK_RECORD, 100 AcDbEntity 다음 AcDbPolyline/AcDbLine, 도면층(8)은 LAYER 표에, LWPOLYLINE의 90은 10·20 점 수.
+ * - 객체: 첫 객체는 루트 DICTIONARY(330 0), 사전마다 3·350 짝이고 350은 OBJECTS의 사전이며 그 사전의 330은 가리킨 사전, ACAD_GROUP 있음.
+ * - 핸들: 모두 하나씩 · 겹치지 않는 16진수 · $HANDSEED보다 작음, 0이 아닌 330은 모두 있는 핸들을 가리킴, 도면층의 선 종류(6)는 LTYPE 표에.
  */
 function readDxf(text: string): DxfRead {
   expect(/^[\x20-\x7e\r\n]*$/.test(text), 'ASCII').toBe(true);
@@ -86,20 +113,21 @@ function readDxf(text: string): DxfRead {
     i = j + 1;
   }
   expect(i, 'EOF 앞까지 절').toBe(pairs.length - 1);
-  expect(sections.map((s) => s.name)).toEqual(['HEADER', 'TABLES', 'ENTITIES']);
+  expect(sections.map((s) => s.name)).toEqual(['HEADER', 'TABLES', 'BLOCKS', 'ENTITIES', 'OBJECTS']);
+  const body = (name: string): [number, string][] => sections.find((s) => s.name === name)!.body;
   // 머리 변수
   const header = new Map<string, string[]>();
   let cur: string[] | null = null;
-  for (const [c, v] of sections[0]!.body) {
+  for (const [c, v] of body('HEADER')) {
     if (c === 9) header.set(v, (cur = []));
     else {
       expect(cur, `머리 ${c}`).not.toBeNull();
       cur!.push(v);
     }
   }
-  const objects = (body: [number, string][]): DxfObject[] => {
+  const objects = (b: [number, string][]): DxfObject[] => {
     const out: DxfObject[] = [];
-    for (const [c, v] of body) {
+    for (const [c, v] of b) {
       if (c === 0) out.push({ type: v, codes: [] });
       else {
         expect(out.length, `객체 밖 ${c}`).toBeGreaterThan(0);
@@ -111,10 +139,11 @@ function readDxf(text: string): DxfRead {
   // 표
   const tables: DxfRead['tables'] = [];
   let table: DxfRead['tables'][number] | null = null;
-  for (const o of objects(sections[1]!.body)) {
+  for (const o of objects(body('TABLES'))) {
     if (o.type === 'TABLE') {
       expect(table, '표 안 TABLE').toBeNull();
       table = { name: one(o, 2), handle: one(o, 5), count: Number(one(o, 70)), records: [] };
+      expect(one(o, 330), `${table.name} 표 주인`).toBe('0');
       expect(all(o, 100)).toEqual(['AcDbSymbolTable']);
     } else if (o.type === 'ENDTAB') {
       expect(table, 'ENDTAB 짝').not.toBeNull();
@@ -125,30 +154,43 @@ function readDxf(text: string): DxfRead {
       expect(o.type).toBe(table!.name);
       expect(one(o, 330), `${o.type} 주인`).toBe(table!.handle);
       expect(all(o, 100)[0]).toBe('AcDbSymbolTableRecord');
+      expect(all(o, 100)).toHaveLength(2);
       table!.records.push(o);
     }
   }
   expect(table, '끝난 표').toBeNull();
-  for (const t of tables) expect(t.records.length, `${t.name} 70`).toBe(t.count);
-  const names = tables.map((t) => t.name);
-  expect(names.indexOf('LTYPE'), 'LTYPE 표').toBeGreaterThanOrEqual(0);
-  expect(names.indexOf('LTYPE'), 'LTYPE 표가 LAYER 표보다 앞').toBeLessThan(names.indexOf('LAYER'));
-  const entities = objects(sections[2]!.body);
-  // 핸들
-  const handles = [...tables.flatMap((t) => [t.handle, ...t.records.map((r) => one(r, 5))]), ...entities.map((e) => one(e, 5))];
-  for (const h of handles) expect(h).toMatch(/^[0-9A-F]{1,16}$/);
-  expect(new Set(handles).size, '핸들 겹침').toBe(handles.length);
-  const seed = parseInt(header.get('$HANDSEED')![0]!, 16);
-  for (const h of handles) expect(parseInt(h, 16), `핸들 ${h} < $HANDSEED`).toBeLessThan(seed);
-  // 도면층·선 종류 정의
-  const ltypes = new Set(tables.find((t) => t.name === 'LTYPE')!.records.map((r) => one(r, 2)));
-  const layers = tables.find((t) => t.name === 'LAYER')!.records;
-  for (const l of layers) expect(ltypes.has(one(l, 6)), `${one(l, 2)} 선 종류`).toBe(true);
-  const layerNames = new Set(layers.map((l) => one(l, 2)));
-  expect(layerNames.has('0')).toBe(true);
+  expect(tables.map((t) => t.name), '표 차례').toEqual(TABLES.map(([n]) => n));
+  for (const [name, need] of TABLES) {
+    const t = tables.find((x) => x.name === name)!;
+    expect(t.records.length, `${name} 70`).toBe(t.count);
+    const names = t.records.map((r) => one(r, 2));
+    for (const n of need) expect(names, `${name} 표`).toContain(n);
+  }
+  const recordOf = (tableName: string, name: string): DxfObject => tables.find((t) => t.name === tableName)!.records.find((r) => one(r, 2) === name)!;
+  // 블록: 두 공간의 BLOCK·ENDBLK
+  const blocks = objects(body('BLOCKS'));
+  expect(blocks.map((o) => o.type)).toEqual(['BLOCK', 'ENDBLK', 'BLOCK', 'ENDBLK']);
+  for (let k = 0; k < blocks.length; k += 2) {
+    const [begin, end] = [blocks[k]!, blocks[k + 1]!];
+    const name = one(begin, 2);
+    const owner = recordHandle(recordOf('BLOCK_RECORD', name));
+    expect(one(begin, 330), `${name} BLOCK 주인`).toBe(owner);
+    expect(one(end, 330), `${name} ENDBLK 주인`).toBe(owner);
+    expect(all(begin, 100)).toEqual(['AcDbEntity', 'AcDbBlockBegin']);
+    expect(all(end, 100)).toEqual(['AcDbEntity', 'AcDbBlockEnd']);
+    for (const o of [begin, end]) {
+      expect(one(o, 8)).toBe('0');
+      expect(all(o, 67), `${name} 공간`).toEqual(name === '*Paper_Space' ? ['1'] : []);
+    }
+  }
+  expect(blocks.filter((o) => o.type === 'BLOCK').map((o) => one(o, 2))).toEqual(['*Model_Space', '*Paper_Space']);
+  // 도형
+  const model = recordHandle(recordOf('BLOCK_RECORD', '*Model_Space'));
+  const layerNames = new Set(tables.find((t) => t.name === 'LAYER')!.records.map((l) => one(l, 2)));
+  const entities = objects(body('ENTITIES'));
   for (const e of entities) {
     expect(['LINE', 'LWPOLYLINE']).toContain(e.type);
-    expect(all(e, 100)[0]).toBe('AcDbEntity');
+    expect(one(e, 330), '도형 주인 = *Model_Space').toBe(model);
     expect(layerNames.has(one(e, 8)), `도면층 ${one(e, 8)}`).toBe(true);
     if (e.type === 'LWPOLYLINE') {
       expect(all(e, 100)).toEqual(['AcDbEntity', 'AcDbPolyline']);
@@ -162,7 +204,35 @@ function readDxf(text: string): DxfRead {
       for (const c of [10, 20, 30, 11, 21, 31]) one(e, c);
     }
   }
-  return { header, tables, entities };
+  // 객체: 루트 사전과 그 안의 사전
+  const objs = objects(body('OBJECTS'));
+  expect(objs.every((o) => o.type === 'DICTIONARY')).toBe(true);
+  const root = objs[0]!;
+  expect(one(root, 330), '루트 사전 주인').toBe('0');
+  const dicts = new Map(objs.map((o) => [one(o, 5), o]));
+  for (const o of objs) {
+    expect(all(o, 100)).toEqual(['AcDbDictionary']);
+    const keys = all(o, 3), refs = all(o, 350);
+    expect(refs.length, '3·350 짝').toBe(keys.length);
+    for (const h of refs) expect(dicts.has(h) && one(dicts.get(h)!, 330), `사전 ${h} 주인`).toBe(one(o, 5));
+  }
+  expect(all(root, 3)).toContain('ACAD_GROUP');
+  // 핸들: 하나씩 · 겹치지 않음 · $HANDSEED보다 작음, 330은 있는 핸들
+  const handles = [
+    ...tables.flatMap((t) => [t.handle, ...t.records.map(recordHandle)]),
+    ...[...blocks, ...entities, ...objs].map((o) => one(o, 5)),
+  ];
+  for (const h of handles) expect(h).toMatch(/^[0-9A-F]{1,16}$/);
+  expect(new Set(handles).size, '핸들 겹침').toBe(handles.length);
+  const seed = parseInt(header.get('$HANDSEED')![0]!, 16);
+  for (const h of handles) expect(parseInt(h, 16), `핸들 ${h} < $HANDSEED`).toBeLessThan(seed);
+  const known = new Set(handles);
+  for (const o of [...tables.flatMap((t) => t.records), ...blocks, ...entities, ...objs])
+    for (const h of all(o, 330)) if (h !== '0') expect(known.has(h), `${o.type} 330 ${h}`).toBe(true);
+  // 도면층의 선 종류
+  const ltypes = new Set(tables.find((t) => t.name === 'LTYPE')!.records.map((r) => one(r, 2)));
+  for (const l of tables.find((t) => t.name === 'LAYER')!.records) expect(ltypes.has(one(l, 6)), `${one(l, 2)} 선 종류`).toBe(true);
+  return { header, tables, blocks, entities, objects: objs, handles };
 }
 
 /** LWPOLYLINE의 점들 */
@@ -299,8 +369,9 @@ describe('plan cut (pure)', () => {
     expect(area(points(d.entities[2]!))).toBeCloseTo(300 * 300, 3);
     const line = d.entities[3]!;
     expect([10, 20, 30, 11, 21, 31].map((c) => one(line, c))).toEqual(['6000.0', '0.0', '1200.0', '5000.0', '0.0', '1200.0']);
-    // 핸들: 선 종류 표·항목 2 + 도면층 표 1 + 도면층 4 + 도형 4 = 1~B → 다음 C
-    expect(d.header.get('$HANDSEED')).toEqual(['C']);
+    // 핸들: 표 9 + 항목(*ACTIVE 1 · 선 종류 3 · 도면층 4 · Standard 1 · ACAD 1 · Standard 1 · 두 공간 2) 13 + 블록 4 + 도형 4 + 사전 2 = 32개(1~20) → 다음 21
+    expect(d.handles).toHaveLength(32);
+    expect(d.header.get('$HANDSEED')).toEqual(['21']);
   });
 });
 

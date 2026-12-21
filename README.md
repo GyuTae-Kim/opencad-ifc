@@ -54,7 +54,8 @@ buildingSMART의 공개 명세만 보고 새로 작성했습니다.
   형상을 자른 단면선을 DXF로 저장합니다(`<원본 이름>-<층 이름>-plan.dxf` — 층 이름의 `/`·`:` 등은 `_`). AutoCAD 2000 판(R2000, AC1015) ASCII 하나이고,
   도면층은 IFC 클래스별(IfcWall·IfcDoor…), 단위는 모형 길이 단위(`$INSUNITS` — mm·cm·m·in·ft 등), 좌표는 원점 이동을 되돌린 모형 좌표, 높이는 절단 높이입니다.
   요소마다 잘린 선분을 이어 닫힌·열린 LWPOLYLINE으로 묶고(한 직선 위의 가운데 점은 뺌) 이을 데 없는 선분 하나는 LINE으로 씁니다.
-  절은 Autodesk 「DXF Reference」의 「Writing a DXF File」대로 HEADER·TABLES(LTYPE → LAYER)·ENTITIES·EOF만 쓰고(블록·OBJECTS 없음), 핸들은 겹치지 않고 `$HANDSEED`보다 작습니다.
+  짜임은 AutoCAD가 R2000 파일에 두는 필수 객체를 모두 갖춥니다(근거는 Autodesk 「DXF Reference」만): HEADER, TABLES(VPORT·LTYPE·LAYER·STYLE·VIEW·UCS·APPID·DIMSTYLE·BLOCK_RECORD),
+  `*Model_Space`·`*Paper_Space` 블록, 모형 공간 블록 기록을 주인(330)으로 단 도형, OBJECTS 루트 사전(빈 ACAD_GROUP 사전)과 EOF. 핸들은 겹치지 않고 `$HANDSEED`보다 작습니다.
   잘린 형상이 없으면 빈 파일을 만들지 않고 알립니다. 예제 집 1층은 벽 조각 11·문 1·창 6의 닫힌 사각형 18개(범위 0~10000 × 0~6000 mm, 높이 1200 mm)입니다.
 - **속성**: 기본 속성, Pset, Qto(단위 포함), 타입에서 물려받은 속성, 재질과 재질 층, 분류, GUID 복사.
   열거 값은 열거 정의(IfcPropertyEnumeration)의 단위로, 표 값(IfcPropertyTableValue)은 정의하는 값·정의된 값 각자의 단위로 보이고 줄마다 괄호로 묶습니다(`(0 °C, 100 W), (10 °C, 200 W)`).
