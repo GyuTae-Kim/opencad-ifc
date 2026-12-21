@@ -73,6 +73,8 @@ export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 �
 export const TOOLS_NO_VIEWER = '3D 보기가 없어 전체 보기·표준 뷰·단면·측정을 쓸 수 없습니다(WebGL2가 필요합니다).';
 /** 「층 평면 DXF로 저장」 곁 안내(툴팁, 17차). 층 평면 보기에서만 쓸 수 있다는 것까지 */
 export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소를 자른 단면선을 IFC 클래스별 도면층의 DXF로 저장합니다. 층 목록에서 「평면」을 켜면 쓸 수 있습니다.';
+/** 「단면 DXF로 저장」 곁 안내(툴팁, 18차). 쓸 수 있는 때(축 단면·섹션 박스)와 섹션 박스는 고른 면 하나로 상자 안만 자른다는 것까지 */
+export const SECTION_DXF_HINT = '단면 메뉴의 단면 X·Y·Z나 섹션 박스가 켜졌을 때 보이는 요소를 그 단면에서 자른 단면선을 IFC 클래스별 도면층의 DXF로 저장합니다. 섹션 박스는 고른 면 하나로 상자 안만 자릅니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -1552,6 +1554,8 @@ export class IfcApp {
           ...(this.docName ? [{ label: '공유용 HTML로 저장', title: SHARE_HINT, run: () => void this.saveShareHtml() }] : []),
           // 층 평면 보기가 켜졌을 때만(17차)
           { label: '층 평면 DXF로 저장', title: PLAN_DXF_HINT, run: () => void this.savePlanDxf(), disabled: this.planned === null },
+          // 축 단면·섹션 박스가 켜졌을 때만(18차)
+          { label: '단면 DXF로 저장', title: SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: !['x', 'y', 'z', 'box'].includes(sectionKind(this.viewer?.sections ?? []) ?? '') },
           // 주소로 연 문서만(끌어 놓기·파일 고르기로 연 문서는 주소가 없다)
           ...(this.sourceUrl ? [{ label: '링크 복사', run: () => this.copyLink() }] : []),
           'sep',
@@ -1771,35 +1775,68 @@ export class IfcApp {
   /**
    * 층 평면 DXF로 저장(17차 — README 「아직 안 되는 것」 DXF 평면 출력): 층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소
    * (그 층 격리 안 — 숨긴 것·숨긴 클래스(실·개구부)·X-ray로 옅게 그린 것 빼고)의 그물을 잘라 단면선을 DXF로 저장한다.
-   * 도면층은 IFC 클래스, 좌표는 모형 좌표(shift를 되돌림)·모형 길이 단위. 자르기·DXF 쓰기와 알림 글(dxf.ts·plancut.ts)은 이때 나눠 받는다(첫 화면 JS 밖).
-   * 이름은 <원본 이름>-<층 이름>-plan.dxf(exportName). 방문 통계: 저장을 마치면 내보내기 dxf로 센다
+   * 이름은 <원본 이름>-<층 이름>-plan.dxf(exportName)
    */
   async savePlanDxf(): Promise<void> {
     const d = this.index;
+    const s = d?.storeys.find((x) => x.id === this.planned);
+    if (!d || !s) return;
+    return this.saveCutDxf((dxf) => dxf.planJob(planCutZ(s, d.shift), s.name || `#${s.id}`, d.shift, d.lengthUnit.toMetre));
+  }
+
+  /**
+   * 단면 DXF로 저장(18차): 단면 메뉴의 축 단면(X·Y·Z)이면 그 평면에서, 섹션 박스면 고른 면(face — section.ts boxPlanes 차례)에서 상자 안만 보이는 요소를 자른다
+   * (dxf.ts sectionJob — 도면 축·이름은 그쪽). 섹션 박스에서 면을 주지 않으면 문서 메뉴 단추 아래에 면 메뉴(dxf.ts BOX_FACES)를 연다
+   */
+  async saveSectionDxf(face?: number): Promise<void> {
+    const v = this.viewer;
+    if (!v || !this.index) return;
+    if (face === undefined && sectionKind(v.sections) === 'box') {
+      const model = this.model;
+      try {
+        const dxf = await import('./dxf');
+        if (model !== this.model) return;
+        openMenu(this.btn.more, dxf.BOX_FACES.map(([i, label]) => ({ label, run: () => void this.saveSectionDxf(i) })), dxf.BOX_FACE_MENU);
+      } catch (e) {
+        if (model === this.model) this.notify('error', saveErrorText(e));
+      }
+      return;
+    }
+    return this.saveCutDxf((dxf, d) => dxf.sectionJob(v.sections, face ?? null, d.shift, d.lengthUnit.toMetre));
+  }
+
+  /**
+   * 층 평면·단면 DXF 저장의 공통 길(17·18차): 자르기·DXF 쓰기와 알림 글(dxf.ts·plancut.ts)은 이때 나눠 받는다(첫 화면 JS 밖).
+   * 자를 요소는 보이는 요소(숨긴 것·숨긴 클래스(실·개구부)·X-ray로 옅게 그린 것 빼고), 도면층은 IFC 클래스, 좌표는 모형 좌표(shift를 되돌림)·모형 길이 단위.
+   * 형상을 만드는 중이면 다 만든 뒤에 하라고 알리고, 잘린 형상이 없으면 빈 파일을 만들지 않고 알린다. 방문 통계: 저장을 마치면 내보내기 dxf로 센다
+   */
+  private async saveCutDxf(job: (dxf: typeof import('./dxf'), d: ModelIndexData) => import('./dxf').DxfJob | null): Promise<void> {
+    const d = this.index;
     const t = this.tree;
     const b = this.builder;
-    const s = d?.storeys.find((x) => x.id === this.planned);
-    if (!d || !t || !b || !s) return;
+    if (!d || !t || !b) return;
     const model = this.model;
     try {
       const dxf = await import('./dxf');
       if (model !== this.model) return;
       if (this.client.openReq) return void this.notify('warn', dxf.PLAN_DXF_LOADING);
+      const j = job(dxf, d);
+      if (!j) return;
       const vis = this.vis;
-      const plan = dxf.storeyPlanDxf(
+      const out = dxf.cutDxf(
         b,
         (id) => vis.visible(id) && !vis.ghosted(id),
         (id) => {
           const n = t.nodeOf(id);
           return n >= 0 ? t.className(n) : '';
         },
-        { z: planCutZ(s, d.shift), shift: d.shift, toMetre: d.lengthUnit.toMetre },
+        j.cut,
       );
-      if (!plan) return void this.notify('warn', dxf.PLAN_DXF_EMPTY);
-      const out = await saveBlob(new Blob([plan.text], { type: 'image/vnd.dxf' }), exportName(this.docName ?? 'model', `${s.name || `#${s.id}`}-plan`, 'dxf'));
-      if (out.via === 'cancelled') return;
+      if (!out) return void this.notify('warn', j.empty);
+      const saved = await saveBlob(new Blob([out.text], { type: 'image/vnd.dxf' }), exportName(this.docName ?? 'model', j.tail, 'dxf'));
+      if (saved.via === 'cancelled') return;
       trackExport('dxf');
-      this.notify('info', dxf.planSavedText(plan.lines, plan.layers));
+      this.notify('info', j.saved(out.lines, out.layers));
     } catch (e) {
       if (model === this.model) this.notify('error', saveErrorText(e));
     }

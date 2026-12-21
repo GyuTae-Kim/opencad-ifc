@@ -1,23 +1,25 @@
 // @vitest-environment jsdom
 /**
  * 17차 층 평면 DXF(README 「아직 안 되는 것」 DXF 평면 출력): 그물 자르기·폴리선 잇기(plancut.ts), DXF 쓰기(dxf.ts), 앱 문서 메뉴 「층 평면 DXF로 저장」.
- * 만든 DXF는 저장소 밖 도구 없이 아래 작은 읽개(readDxf)로 다시 읽어 그룹 코드 짝·절 짝·R2000 필수 표·두 공간 블록·루트 사전·핸들 겹침·주인(330)·도면층 정의·점 수를 본다.
- * 예제 집(public/samples/opencad-sample-house.ifc)은 실제 모델 세션으로 열어 층마다 단면선 수·넓이·범위를 그 집을 지은 수(tools/sample/make-sample.mjs)와 견준다.
+ * 18차: 축 단면(X·Y·Z)·섹션 박스 면 단면 DXF(도면 축·상자 사각형으로 자르기·sectionJob, 문서 메뉴 「단면 DXF로 저장」과 섹션 박스 면 메뉴),
+ * R2000 배치(ACAD_LAYOUT 사전·Model·Layout1 LAYOUT 객체·BLOCK_RECORD 340).
+ * 만든 DXF는 저장소 밖 도구 없이 아래 작은 읽개(readDxf)로 다시 읽어 그룹 코드 짝·절 짝·R2000 필수 표·두 공간 블록·루트 사전·배치·핸들 겹침·주인(330)·도면층 정의·점 수를 본다.
+ * 예제 집(public/samples/opencad-sample-house.ifc)은 실제 모델 세션으로 열어 층마다·단면마다 단면선 수·넓이·범위를 그 집을 지은 수(tools/sample/make-sample.mjs)와 견준다.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { trackExport } from 'opencad-site-kit/analytics';
 import type { Viewer3d } from 'opencad-viewer3d';
-import { IfcApp, PLAN_DXF_HINT, readBytes } from '../../src/app/app';
+import { IfcApp, PLAN_DXF_HINT, readBytes, SECTION_DXF_HINT } from '../../src/app/app';
 import { ModelClient, type WorkerLike } from '../../src/app/client';
 import { exportName } from '../../src/app/csv';
 import { closeMenu } from '../../src/app/menu';
-import { coordDecimals, dxfReal, insUnits, PLAN_DXF_EMPTY, planCounts, planDxf } from '../../src/app/dxf';
-import { cutPlan, joinSegments, planElements, type CutElement } from '../../src/app/plancut';
+import { BOX_DXF_EMPTY, BOX_FACE_MENU, BOX_FACES, coordDecimals, dxfReal, insUnits, PLAN_DXF_EMPTY, planCounts, planDxf, SECTION_DXF_EMPTY, sectionJob, sectionSavedText } from '../../src/app/dxf';
+import { clipSegments, cutPlan, joinSegments, planElements, type CutElement, type CutOptions } from '../../src/app/plancut';
 import { pickType } from '../../src/app/save';
 import { SceneBuilder } from '../../src/app/scene';
-import { planCutZ } from '../../src/app/section';
+import { BOX_IDS, boxPlanes, planCutZ } from '../../src/app/section';
 import { TreeModel } from '../../src/app/tree';
 import { Visibility } from '../../src/app/visibility';
 import type { FromModel, GeometryBatch, ModelIndexData, ToModel } from '../../src/contracts';
@@ -50,6 +52,32 @@ const one = (o: DxfObject, code: number): string => {
   expect(v, `${o.type} ${code}`).toHaveLength(1);
   return v[0]!;
 };
+/** 주인(330): 반응자 묶음(102 {ACAD_REACTORS … 102 }) 밖의 첫 330 */
+const ownerOf = (o: DxfObject): string => {
+  let inGroup = false;
+  for (const [c, v] of o.codes) {
+    if (c === 102) inGroup = v.startsWith('{');
+    else if (c === 330 && !inGroup) return v;
+  }
+  throw new Error(`${o.type} 주인 없음`);
+};
+/** 반응자 묶음(102 {ACAD_REACTORS … 102 })의 330들 */
+const reactorsOf = (o: DxfObject): string[] => {
+  const out: string[] = [];
+  let inGroup = false;
+  for (const [c, v] of o.codes) {
+    if (c === 102) inGroup = v === '{ACAD_REACTORS';
+    else if (c === 330 && inGroup) out.push(v);
+  }
+  return out;
+};
+/** 하위 클래스 표지(100 marker) 뒤부터 다음 100 앞까지의 칸(LAYOUT의 1·70은 AcDbPlotSettings와 AcDbLayout에 하나씩) */
+const sub = (o: DxfObject, marker: string): DxfObject => {
+  const at = o.codes.findIndex(([c, v]) => c === 100 && v === marker);
+  expect(at, `${o.type} ${marker}`).toBeGreaterThanOrEqual(0);
+  const end = o.codes.findIndex(([c], k) => k > at && c === 100);
+  return { type: `${o.type}/${marker}`, codes: o.codes.slice(at + 1, end < 0 ? undefined : end) };
+};
 /** 표 항목의 핸들(DIMSTYLE은 105 — DXF Reference 「About Symbol Table Group Codes」) */
 const recordHandle = (o: DxfObject): string => {
   expect(all(o, o.type === 'DIMSTYLE' ? 5 : 105), `${o.type} 다른 핸들 코드`).toEqual([]);
@@ -77,8 +105,10 @@ const TABLES: [string, string[]][] = [
  *   항목은 핸들(DIMSTYLE만 105) · 330 그 표 · 100 AcDbSymbolTableRecord, 꼭 있어야 할 항목(*ACTIVE·ByBlock·ByLayer·Continuous·0·Standard·ACAD·두 공간).
  * - 블록: 두 공간마다 BLOCK·ENDBLK 짝, 330은 그 이름의 BLOCK_RECORD, 100 AcDbEntity → AcDbBlockBegin/End, 8 0, 도면 공간은 67 1.
  * - 도형: 330은 *Model_Space BLOCK_RECORD, 100 AcDbEntity 다음 AcDbPolyline/AcDbLine, 도면층(8)은 LAYER 표에, LWPOLYLINE의 90은 10·20 점 수.
- * - 객체: 첫 객체는 루트 DICTIONARY(330 0), 사전마다 3·350 짝이고 350은 OBJECTS의 사전이며 그 사전의 330은 가리킨 사전, ACAD_GROUP 있음.
- * - 핸들: 모두 하나씩 · 겹치지 않는 16진수 · $HANDSEED보다 작음, 0이 아닌 330은 모두 있는 핸들을 가리킴, 도면층의 선 종류(6)는 LTYPE 표에.
+ * - 객체: 첫 객체는 루트 DICTIONARY(330 0), 사전마다 3·350 짝이고 350은 OBJECTS의 객체이며 그 객체의 주인(330)과 반응자는 가리킨 사전, 루트에 ACAD_GROUP·ACAD_LAYOUT.
+ * - 배치(18차 — DXF Reference 「LAYOUT」·「BLOCK_RECORD」): ACAD_LAYOUT 사전의 Model·Layout1이 LAYOUT 객체(100 AcDbPlotSettings → AcDbLayout, 칸마다 하나씩),
+ *   AcDbLayout의 330은 그 공간의 BLOCK_RECORD이고 그 BLOCK_RECORD의 340은 그 LAYOUT(70은 R2007부터라 없음), Model의 331은 VPORT *ACTIVE.
+ * - 핸들: 모두 하나씩 · 겹치지 않는 16진수 · $HANDSEED보다 작음, 0이 아닌 330·331·340·350은 모두 있는 핸들을 가리킴, 도면층의 선 종류(6)는 LTYPE 표에.
  */
 function readDxf(text: string): DxfRead {
   expect(/^[\x20-\x7e\r\n]*$/.test(text), 'ASCII').toBe(true);
@@ -204,19 +234,50 @@ function readDxf(text: string): DxfRead {
       for (const c of [10, 20, 30, 11, 21, 31]) one(e, c);
     }
   }
-  // 객체: 루트 사전과 그 안의 사전
+  // 객체: 루트 사전과 그 안의 사전·배치
   const objs = objects(body('OBJECTS'));
-  expect(objs.every((o) => o.type === 'DICTIONARY')).toBe(true);
+  for (const o of objs) expect(['DICTIONARY', 'LAYOUT']).toContain(o.type);
   const root = objs[0]!;
-  expect(one(root, 330), '루트 사전 주인').toBe('0');
-  const dicts = new Map(objs.map((o) => [one(o, 5), o]));
-  for (const o of objs) {
+  expect(root.type).toBe('DICTIONARY');
+  expect(all(root, 330), '루트 사전 주인').toEqual(['0']);
+  const byHandle = new Map(objs.map((o) => [one(o, 5), o]));
+  for (const o of objs.filter((x) => x.type === 'DICTIONARY')) {
     expect(all(o, 100)).toEqual(['AcDbDictionary']);
     const keys = all(o, 3), refs = all(o, 350);
     expect(refs.length, '3·350 짝').toBe(keys.length);
-    for (const h of refs) expect(dicts.has(h) && one(dicts.get(h)!, 330), `사전 ${h} 주인`).toBe(one(o, 5));
+    for (const h of refs) {
+      const t = byHandle.get(h);
+      expect(t && ownerOf(t), `객체 ${h} 주인`).toBe(one(o, 5));
+      expect(reactorsOf(t!), `객체 ${h} 반응자`).toEqual([one(o, 5)]);
+    }
   }
-  expect(all(root, 3)).toContain('ACAD_GROUP');
+  expect(all(root, 3)).toEqual(['ACAD_GROUP', 'ACAD_LAYOUT']);
+  // 배치: ACAD_LAYOUT 사전의 Model·Layout1 ↔ 두 공간의 BLOCK_RECORD
+  const layoutDict = byHandle.get(all(root, 350)[1]!)!;
+  expect(all(layoutDict, 3)).toEqual(['Model', 'Layout1']);
+  const layouts = objs.filter((o) => o.type === 'LAYOUT');
+  expect(layouts.map((l) => one(l, 5))).toEqual(all(layoutDict, 350));
+  const vport = recordHandle(recordOf('VPORT', '*ACTIVE'));
+  (
+    [
+      ['Model', '*Model_Space'],
+      ['Layout1', '*Paper_Space'],
+    ] as const
+  ).forEach(([name, space], tab) => {
+    const l = layouts[tab]!;
+    expect(all(l, 100)).toEqual(['AcDbPlotSettings', 'AcDbLayout']);
+    const plot = sub(l, 'AcDbPlotSettings');
+    for (const c of [1, 2, 4, 6, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 140, 141, 142, 143, 70, 72, 73, 74, 7, 75]) one(plot, c);
+    expect(one(plot, 2)).toBe('none_device');
+    const lay = sub(l, 'AcDbLayout');
+    for (const c of [70, 10, 20, 11, 21, 12, 22, 32, 14, 24, 34, 15, 25, 35, 146, 13, 23, 33, 16, 26, 36, 17, 27, 37, 76]) one(lay, c);
+    expect([one(lay, 1), one(lay, 71)]).toEqual([name, String(tab)]);
+    const rec = recordOf('BLOCK_RECORD', space);
+    expect(one(lay, 330), `${name} 공간`).toBe(recordHandle(rec));
+    expect(one(rec, 340), `${space} 배치`).toBe(one(l, 5));
+    expect(all(rec, 70), `${space} 70(R2007부터)`).toEqual([]);
+    expect(all(lay, 331), `${name} 뷰포트`).toEqual(tab === 0 ? [vport] : []);
+  });
   // 핸들: 하나씩 · 겹치지 않음 · $HANDSEED보다 작음, 330은 있는 핸들
   const handles = [
     ...tables.flatMap((t) => [t.handle, ...t.records.map(recordHandle)]),
@@ -228,7 +289,7 @@ function readDxf(text: string): DxfRead {
   for (const h of handles) expect(parseInt(h, 16), `핸들 ${h} < $HANDSEED`).toBeLessThan(seed);
   const known = new Set(handles);
   for (const o of [...tables.flatMap((t) => t.records), ...blocks, ...entities, ...objs])
-    for (const h of all(o, 330)) if (h !== '0') expect(known.has(h), `${o.type} 330 ${h}`).toBe(true);
+    for (const code of [330, 331, 340, 350]) for (const h of all(o, code)) if (h !== '0') expect(known.has(h), `${o.type} ${code} ${h}`).toBe(true);
   // 도면층의 선 종류
   const ltypes = new Set(tables.find((t) => t.name === 'LTYPE')!.records.map((r) => one(r, 2)));
   for (const l of tables.find((t) => t.name === 'LAYER')!.records) expect(ltypes.has(one(l, 6)), `${one(l, 2)} 선 종류`).toBe(true);
@@ -369,24 +430,134 @@ describe('plan cut (pure)', () => {
     expect(area(points(d.entities[2]!))).toBeCloseTo(300 * 300, 3);
     const line = d.entities[3]!;
     expect([10, 20, 30, 11, 21, 31].map((c) => one(line, c))).toEqual(['6000.0', '0.0', '1200.0', '5000.0', '0.0', '1200.0']);
-    // 핸들: 표 9 + 항목(*ACTIVE 1 · 선 종류 3 · 도면층 4 · Standard 1 · ACAD 1 · Standard 1 · 두 공간 2) 13 + 블록 4 + 도형 4 + 사전 2 = 32개(1~20) → 다음 21
-    expect(d.handles).toHaveLength(32);
-    expect(d.header.get('$HANDSEED')).toEqual(['21']);
+    // 핸들: 표 9 + 항목(*ACTIVE 1 · 선 종류 3 · 도면층 4 · Standard 1 · ACAD 1 · Standard 1 · 두 공간 2) 13 + 블록 4 + 도형 4 + 객체 5(사전 셋 · 배치 둘 — 18차) = 35개(1~23) → 다음 24
+    expect(d.handles).toHaveLength(35);
+    expect(d.header.get('$HANDSEED')).toEqual(['24']);
+    // 배치의 범위(18차): Model은 도면 범위, 미터법 용지(ISO A3 420 × 297 mm)
+    const model = sub(d.objects.find((o) => o.type === 'LAYOUT')!, 'AcDbLayout');
+    expect([14, 24, 34, 15, 25, 35].map((c) => one(model, c))).toEqual(['0.0', '0.0', '1200.0', '6000.0', '4000.0', '1200.0']);
+    const plot = sub(d.objects.find((o) => o.type === 'LAYOUT')!, 'AcDbPlotSettings');
+    expect([44, 45, 72].map((c) => one(plot, c))).toEqual(['420.0', '297.0', '1']);
+    // 영국식 단위(피트)면 ANSI A 용지 · 용지 단위 인치(0)
+    const ft = readDxf(planDxf(cut, 0.3048));
+    expect([44, 45, 72].map((c) => one(sub(ft.objects.find((o) => o.type === 'LAYOUT')!, 'AcDbPlotSettings'), c))).toEqual(['279.4', '215.9', '0']);
+  });
+});
+
+// ───────────────────────── 축 단면·섹션 박스(순수, 18차) ─────────────────────────
+
+/** 단면선의 점들을 소수 셋째 자리로 둥글린 「x,y」 모음 */
+const corners = (pts: readonly number[]): Set<string> => {
+  const out = new Set<string>();
+  for (let k = 0; k < pts.length; k += 2) out.add(`${Math.round(pts[k]! * 1000) / 1000},${Math.round(pts[k + 1]! * 1000) / 1000}`);
+  return out;
+};
+
+describe('section cut (pure)', () => {
+  it('puts X sections on Y·Z and Y sections on X·Z with the height up, writes them flat (elevation 0) and keeps the plan on X·Y', () => {
+    const el: CutElement = { id: 1, layer: 'IfcWall', meshes: [boxMesh(0, 0, 0, 4, 0.2, 3)] };
+    const cut = (o: Partial<CutOptions>) => cutPlan([el], { z: 0, shift: [0, 0, 0], toMetre: mm, ...o });
+    const x = cut({ axis: 0, z: 2 });
+    expect([x.axis, x.at, x.z]).toEqual([0, 2000, 0]);
+    expect(x.elements[0]!.lines.map((l) => [l.closed, corners(l.points)])).toEqual([[true, new Set(['0,0', '200,0', '200,3000', '0,3000'])]]);
+    expect(x.bounds!.map((v) => Math.round(v * 1000) / 1000)).toEqual([0, 0, 200, 3000]);
+    const y = cut({ axis: 1, z: 0.1 });
+    expect([y.axis, y.at, y.z]).toEqual([1, 100, 0]);
+    expect(corners(y.elements[0]!.lines[0]!.points)).toEqual(new Set(['0,0', '4000,0', '4000,3000', '0,3000']));
+    const z = cut({ axis: 2, z: 1.2 });
+    expect([z.axis, z.at, z.z]).toEqual([2, 1200, 1200]);
+    expect(corners(z.elements[0]!.lines[0]!.points)).toEqual(new Set(['0,0', '4000,0', '4000,200', '0,200']));
+    // 평면을 걸치지 않는 요소(상자)는 건너뛴다
+    expect(cut({ axis: 0, z: 5 }).elements).toEqual([]);
+    // DXF 높이: 수직 단면은 38·$EXTMIN/$EXTMAX z가 0
+    const d = readDxf(planDxf(x, mm));
+    expect(one(d.entities[0]!, 38)).toBe('0.0');
+    expect([d.header.get('$EXTMIN'), d.header.get('$EXTMAX')]).toEqual([['0.0', '0.0', '0.0'], ['200.0', '3000.0', '0.0']]);
+  });
+
+  it('follows the mesh matrix, origin and shift on the other axes too', () => {
+    // 17차 같은 그물(z축 90° 돌림 + 옮김): 모형(m) x 999~1001 · y 2000~2001 · z 0~1
+    const shift = [1000, 2000, 50];
+    const local = boxMesh(-0.5, -1, -0.5, 0.5, 1, 0.5);
+    const matrix = Float64Array.from([0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 1, 0, -49.5, 1]);
+    const el: CutElement = { id: 7, layer: 'IfcColumn', meshes: [{ positions: local.positions, indices: local.indices, matrix, origin: [0.5, 1, 0] }] };
+    const x = cutPlan([el], { z: 0, axis: 0, shift, toMetre: 1 });
+    expect(x.at).toBeCloseTo(1000, 9);
+    expect(x.bounds!.map((v) => Math.round(v * 1e6) / 1e6)).toEqual([2000, 0, 2001, 1]);
+    const y = cutPlan([el], { z: 0.5, axis: 1, shift, toMetre: 1 });
+    expect(y.at).toBeCloseTo(2000.5, 9);
+    expect(y.bounds!.map((v) => Math.round(v * 1e6) / 1e6)).toEqual([999, 0, 1001, 1]);
+    expect([x, y].map((c) => c.elements[0]!.lines.map((l) => [l.closed, l.points.length]))).toEqual([[[true, 8]], [[true, 8]]]);
+  });
+
+  it('clips segments to the section box face rectangle, keeping inner end points bit for bit', () => {
+    const r = [0, 0, 1, 1];
+    const inside = [0.1, 0.2, 0.3, 0.4];
+    expect(clipSegments(inside, r)).toEqual(inside);
+    expect(clipSegments([-1, 0.5, 2, 0.5], r)).toEqual([0, 0.5, 1, 0.5]);
+    expect(clipSegments([0.5, 0.5, 0.5, 3], r)).toEqual([0.5, 0.5, 0.5, 1]);
+    // 밖 · 경계 위 · 밖의 평행선
+    expect(clipSegments([2, 2, 3, 3], r)).toEqual([]);
+    expect(clipSegments([0, 0, 1, 0], r)).toEqual([0, 0, 1, 0]);
+    expect(clipSegments([-1, 2, 3, 2], r)).toEqual([]);
+    // 긴 벽을 상자 x 2~5 m로: 양 끝 변은 빠지고 두 긴 변만 열린 선으로 남는다(상자 경계를 따라 닫지 않음). 상자와 겹치지 않는 요소는 건너뛴다
+    const wall: CutElement = { id: 1, layer: 'IfcWall', meshes: [boxMesh(0, 0, 0, 10, 0.2, 3)], bbox: Float32Array.from([0, 0, 0, 10, 0.2, 3]) };
+    const far: CutElement = { id: 2, layer: 'IfcColumn', meshes: [boxMesh(20, 0, 0, 21, 1, 3)], bbox: Float32Array.from([20, 0, 0, 21, 1, 3]) };
+    const cut = cutPlan([wall, far], { z: 1.2, axis: 2, clip: [2, -1, 5, 1], shift: [0, 0, 0], toMetre: mm });
+    expect(cut.elements.map((e) => e.id)).toEqual([1]);
+    const lines = cut.elements[0]!.lines.map((l) => [l.closed, [...corners(l.points)].sort()]);
+    expect(lines.sort()).toEqual([
+      [false, ['2000,0', '5000,0']],
+      [false, ['2000,200', '5000,200']],
+    ]);
+    expect(cut.bounds!.map((v) => Math.round(v * 1000) / 1000)).toEqual([2000, 0, 5000, 200]);
+  });
+
+  it('picks the cut plane of the section that is on: axis sections (flipped or not) and one face of the section box', () => {
+    const k = mm;
+    const x = sectionJob([{ normal: [1, 0, 0], offset: 5, axis: 'x' }], null, [0, 0, 0], k)!;
+    expect([x.cut.axis, x.cut.z, x.cut.clip, x.tail, x.empty, x.saved(9, 3)]).toEqual([0, 5, undefined, 'section-X-5000', SECTION_DXF_EMPTY, sectionSavedText(9, 3)]);
+    // 「방향 뒤집기」(법선 −X)도 같은 평면, 원점 이동은 이름에 되돌림
+    const flipped = sectionJob([{ normal: [-1, 0, 0], offset: -5, axis: 'x' }], null, [100, 0, 0], k)!;
+    expect([flipped.cut.z, flipped.tail]).toEqual([5, 'section-X-105000']);
+    expect(sectionJob([{ normal: [0, 0, 1], offset: 1.2, axis: 'z' }], null, [0, 0, 0], k)!.tail).toBe('section-Z-1200');
+    // 층 평면·꺼짐은 단면 DXF가 아니다
+    expect(sectionJob([{ normal: [0, 0, 1], offset: 1.2, id: 'plan', axis: 'z' }], null, [0, 0, 0], k)).toBeNull();
+    expect(sectionJob([], null, [0, 0, 0], k)).toBeNull();
+    // 섹션 박스: 면 번호 = boxPlanes 차례(+x −x +y −y +z −z), 자를 사각형 = 상자의 다른 두 축(도면 축 차례)
+    const box = boxPlanes([0, 0, 0, 10, 6, 4.2]).map((p) => ({ normal: p.normal, offset: p.offset, id: p.id }));
+    const top = sectionJob(box, 4, [0, 0, 0], k)!;
+    expect([top.cut.axis, top.cut.z, top.cut.clip, top.tail, top.empty]).toEqual([2, 4.2, [0, 0, 10, 6], 'box-Zmax-4200', BOX_DXF_EMPTY]);
+    const left = sectionJob(box, 1, [0, 0, 0], k)!;
+    expect([left.cut.axis, left.cut.z, left.cut.clip, left.tail]).toEqual([0, 0, [0, 0, 6, 4.2], 'box-Xmin-0']);
+    expect(sectionJob(box, 2, [0, 0, 0], k)!.cut.clip).toEqual([0, 0, 10, 4.2]);
+    // 면을 주지 않거나 상자가 아니면 null
+    expect(sectionJob(box, null, [0, 0, 0], k)).toBeNull();
+    expect(sectionJob([{ normal: [1, 0, 0], offset: 5, axis: 'x' }], 4, [0, 0, 0], k)).toBeNull();
+    // 면 메뉴는 여섯 면을 한 번씩
+    expect(BOX_FACES.map(([i]) => i).sort()).toEqual(BOX_IDS.map((_, i) => i));
   });
 });
 
 // ───────────────────────── 예제 집(실제 모델 세션) ─────────────────────────
 
-/** 예제 집을 실제 모델 세션(해석·색인·형상)으로 열어 색인과 형상 묶음을 받는다 */
+/**
+ * 예제 집을 실제 모델 세션(해석·색인·형상)으로 열어 색인과 형상 묶음을 받는다.
+ * 18차: 형상은 제품마다 시간 한도(50 ms — src/ifc/geom/jobs.ts)가 있어 시험을 여럿 함께 돌리는 부하로 넘으면 개구부를 빼지 못한 벽이 나온다
+ * (경고 time-budget — 18차 첫 전체 실행에서 1층 남쪽 벽이 창 자리까지 통째로 잘림). 그 경고가 있으면 다시 연다(네 번까지)
+ */
 async function sampleScene(): Promise<{ index: ModelIndexData; builder: SceneBuilder }> {
   const buf = readFileSync(SAMPLE);
-  const posts: (FromModel | { t: 'batch'; batch: GeometryBatch })[] = [];
-  const session = new ModelSession((m) => void posts.push(m as FromModel));
-  await session.receive({ t: 'open', req: 1, model: 1, name: 'opencad-sample-house.ifc', bytes: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer, opts: { geometry: true } } as ToModel);
-  const index = (posts.find((m) => m.t === 'index') as { data: ModelIndexData }).data;
-  const builder = new SceneBuilder(1);
-  for (const m of posts) if (m.t === 'batch') builder.add((m as { batch: GeometryBatch }).batch);
-  return { index, builder };
+  for (let attempt = 0; ; attempt++) {
+    const posts: (FromModel | { t: 'batch'; batch: GeometryBatch })[] = [];
+    const session = new ModelSession((m) => void posts.push(m as FromModel));
+    await session.receive({ t: 'open', req: 1, model: 1, name: 'opencad-sample-house.ifc', bytes: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer, opts: { geometry: true } } as ToModel);
+    const index = (posts.find((m) => m.t === 'index') as { data: ModelIndexData }).data;
+    const builder = new SceneBuilder(1);
+    const batches = posts.filter((m) => m.t === 'batch').map((m) => (m as { batch: GeometryBatch }).batch);
+    for (const b of batches) builder.add(b);
+    if (attempt >= 4 || !batches.some((b) => b.warnings.some((w) => w.code === 'time-budget'))) return { index, builder };
+  }
 }
 
 /** 앱 층 평면 보기와 같은 보이기(그 층 격리 · 실·개구부 클래스 숨김)로 층을 잘라 DXF를 쓴다 */
@@ -431,6 +602,66 @@ describe('storey plan DXF of the sample house', () => {
   });
 });
 
+/** 앱과 같은 보이기(실·개구부 클래스 숨김, 격리 없음)로 sectionJob의 평면에서 잘라 DXF를 쓴다 */
+function sectionDxf(index: ModelIndexData, builder: SceneBuilder, cut: CutOptions): string {
+  const tree = new TreeModel(index.tree, index.classes);
+  const vis = new Visibility(tree);
+  const els = planElements(builder.products, builder.meshes, (id) => vis.visible(id) && !vis.ghosted(id), (id) => tree.className(tree.nodeOf(id)));
+  return planDxf(cutPlan(els, cut), cut.toMetre);
+}
+const shape = (d: DxfRead, layer: string): number[] => d.entities.filter((e) => one(e, 8) === layer).map((e) => Math.round(area(points(e))));
+
+describe('section DXF of the sample house (18차)', () => {
+  it('cuts X = 5000 mm on Y·Z: the south walls around the 1F window, the north walls, the window, both floor slabs and the roof', async () => {
+    const { index, builder } = await sampleScene();
+    const k = index.lengthUnit.toMetre;
+    const job = sectionJob([{ normal: [1, 0, 0], offset: 5000 * k - index.shift[0]!, axis: 'x' }], null, index.shift, k)!;
+    expect(job.tail).toBe('section-X-5000');
+    const d = readDxf(sectionDxf(index, builder, job.cut));
+    expect(d.entities.every((e) => e.type === 'LWPOLYLINE' && one(e, 70) === '1' && one(e, 90) === '4' && one(e, 38) === '0.0')).toBe(true);
+    // 벽 두께 200 × 높이: 1층 남쪽은 창(바닥 900~2100) 위아래 900씩, 1층 북쪽·2층 남북은 3000 통째
+    expect(shape(d, 'IfcWall').sort((a, b) => a - b)).toEqual([180_000, 180_000, 600_000, 600_000, 600_000]);
+    expect(shape(d, 'IfcWindow')).toEqual([60 * 1200]);
+    // 슬래브: 층 바닥 아래 200 × 집 폭 6000 둘, 지붕 200 × 6600(처마 300씩)
+    expect(shape(d, 'IfcSlab').sort((a, b) => a - b)).toEqual([1_200_000, 1_200_000, 1_320_000]);
+    expect([d.header.get('$EXTMIN'), d.header.get('$EXTMAX')]).toEqual([['-300.0', '-200.0', '0.0'], ['6300.0', '6200.0', '0.0']]);
+  });
+
+  it('cuts Y = 3000 mm on X·Z through the west and east windows of both storeys', async () => {
+    const { index, builder } = await sampleScene();
+    const k = index.lengthUnit.toMetre;
+    const job = sectionJob([{ normal: [0, -1, 0], offset: -(3000 * k - index.shift[1]!), axis: 'y' }], null, index.shift, k)!;
+    expect(job.tail).toBe('section-Y-3000');
+    const d = readDxf(sectionDxf(index, builder, job.cut));
+    expect([shape(d, 'IfcWall').length, shape(d, 'IfcWindow').length, shape(d, 'IfcSlab').length]).toEqual([8, 4, 3]);
+    expect(shape(d, 'IfcWall').every((a) => a === 180_000)).toBe(true);
+    expect(shape(d, 'IfcSlab').sort((a, b) => a - b)).toEqual([2_000_000, 2_000_000, 2_120_000]);
+    expect([d.header.get('$EXTMIN'), d.header.get('$EXTMAX')]).toEqual([['-300.0', '-200.0', '0.0'], ['10300.0', '6200.0', '0.0']]);
+  });
+
+  it('cuts the top face of a section box at 4200 mm and keeps only what lies inside the box (x up to 5000 mm): the walls crossing the box side stay open', async () => {
+    const { index, builder } = await sampleScene();
+    const k = index.lengthUnit.toMetre;
+    const sh = index.shift;
+    const box = boxPlanes([-1 - sh[0]!, -1 - sh[1]!, -1 - sh[2]!, 5000 * k - sh[0]!, 7 - sh[1]!, 4200 * k - sh[2]!]).map((p) => ({ normal: p.normal, offset: p.offset, id: p.id }));
+    const job = sectionJob(box, 4, sh, k)!;
+    expect(job.tail).toBe('box-Zmax-4200');
+    const d = readDxf(sectionDxf(index, builder, job.cut));
+    // 2층 벽: 남쪽 창 사이 조각 0~1750·3250~(5000), 북쪽 0~2250·3750~(5000), 서쪽 창 위아래 둘 — 동쪽 벽은 상자 밖. 창: 남·북·서 하나씩
+    const walls = d.entities.filter((e) => one(e, 8) === 'IfcWall');
+    expect([walls.length, shape(d, 'IfcWindow').length, d.entities.length]).toEqual([6, 3, 9]);
+    expect(walls.filter((e) => one(e, 70) === '0').map((e) => [one(e, 90), Math.max(...points(e).map(([x]) => x))])).toEqual([
+      ['4', 5000],
+      ['4', 5000],
+    ]);
+    expect(d.entities.every((e) => one(e, 38) === '4200.0')).toBe(true);
+    expect(d.header.get('$EXTMAX')![0]).toBe('5000.0');
+    // 상자 앞면(Y 최소)은 형상 밖이라 잘린 것이 없다
+    const front = sectionJob(box, 3, sh, k)!;
+    expect(cutPlan(planElements(builder.products, builder.meshes, () => true, () => 'X'), front.cut).elements).toEqual([]);
+  });
+});
+
 // ───────────────────────── 앱 문서 메뉴 ─────────────────────────
 
 /** 실제 모델 세션을 같은 스레드에서 돌리는 워커 대역(메시지는 다음 차례에 넘긴다) */
@@ -452,9 +683,11 @@ class SessionWorker implements WorkerLike {
   }
 }
 
-/** 층 평면에 쓰는 뷰어 기능만 흉내 낸 가짜(단면 평면 목록·투영·고르기 알림) — 나머지는 아무 일 없음 */
+/** 층 평면·단면에 쓰는 뷰어 기능만 흉내 낸 가짜(단면 평면 목록·투영·고르기 알림) — 나머지는 아무 일 없음 */
 class FakeViewer {
-  planes: { normal: number[]; offset: number; id?: string }[] = [];
+  planes: { normal: number[]; offset: number; id?: string; axis?: 'x' | 'y' | 'z' }[] = [];
+  /** 축 단면 0.5(범위 가운데)의 장면 좌표(18차 — 예제 집 범위 x −0.3~10.3 · y −0.3~6.3 · z −0.2~6.2 m의 가운데) */
+  mid = [5, 3, 3];
   readonly canvas = document.createElement('canvas');
   pickCb: unknown = null;
   get sections(): { normal: number[]; offset: number; id?: string }[] {
@@ -462,6 +695,19 @@ class FakeViewer {
   }
   setSections(list: readonly { normal: readonly number[]; offset: number; id?: string }[] | null): void {
     this.planes = (list ?? []).map((p) => ({ normal: [...p.normal], offset: p.offset, id: p.id }));
+  }
+  /** 축 단면(코어처럼 id 없이 축을 알린다 — section.ts sectionKind). 0.5만 쓴다(앱 메뉴) */
+  setSectionAxis(axis: 'x' | 'y' | 'z'): void {
+    const k = 'xyz'.indexOf(axis);
+    const normal = [0, 0, 0];
+    normal[k] = 1;
+    this.planes = [{ normal, offset: this.mid[k]!, axis }];
+  }
+  /** 평면 index를 축 좌표 value로(world — 섹션 박스 손잡이·범위 입력과 같은 부름) */
+  setSectionPosition(value: number, opts: { world?: boolean; index?: number } = {}): void {
+    const p = this.planes[opts.index ?? 0]!;
+    const k = p.normal.findIndex((v) => v !== 0);
+    p.offset = value * p.normal[k]!;
   }
   async setView(): Promise<void> {}
   onPick(cb: unknown): () => void {
@@ -498,10 +744,27 @@ function storeyChip(root: HTMLElement, storey: string, label: string): HTMLButto
   const row = [...root.querySelectorAll('.plist.storeys .plist-row')].find((r) => r.querySelector('.plist-name .ftext')?.textContent === storey)!;
   return [...row.querySelectorAll<HTMLButtonElement>('.chip')].find((b) => b.textContent === label)!;
 }
-/** 문서 메뉴를 열어 「층 평면 DXF로 저장」 항목을 찾는다(메뉴는 연 채로) */
-function dxfItem(root: HTMLElement): HTMLButtonElement {
+/** 문서 메뉴를 열어 「층 평면 DXF로 저장」(18차: 다른 항목도) 항목을 찾는다(메뉴는 연 채로) */
+function dxfItem(root: HTMLElement, label = '층 평면 DXF로 저장'): HTMLButtonElement {
   root.querySelector<HTMLButtonElement>('button[aria-label="문서 메뉴"]')!.click();
-  return [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === '층 평면 DXF로 저장')!;
+  return [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === label)!;
+}
+/** 단면 메뉴 항목을 누른다 */
+function sectionMenu(root: HTMLElement, label: string): void {
+  root.querySelector<HTMLButtonElement>('button[aria-label="단면"]')!.click();
+  [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === label)!.click();
+}
+/** 문서 메뉴를 고르는 실제 모델 세션·가짜 뷰어 앱(예제 집을 열고 형상을 다 받은 뒤) */
+async function sampleApp(): Promise<{ app: IfcApp; root: HTMLElement; fake: FakeViewer }> {
+  document.body.innerHTML = '<div id="app"></div>';
+  const root = document.getElementById('app')!;
+  const box: { fake?: FakeViewer } = {};
+  const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), viewer: () => asViewer((box.fake = new FakeViewer())) });
+  app.mount();
+  apps.push(app);
+  expect(await app.openFile(new Blob([readFileSync(SAMPLE)]), 'opencad-sample-house.ifc')).toBe(true);
+  for (let i = 0; i < 400 && !box.fake?.pickCb; i++) await new Promise((r) => setTimeout(r, 10));
+  return { app, root, fake: box.fake! };
 }
 
 describe('「층 평면 DXF로 저장」 in the document menu', () => {
@@ -557,5 +820,71 @@ describe('「층 평면 DXF로 저장」 in the document menu', () => {
     expect(saved).toEqual([]);
     expect(toasts(root)).toContain(PLAN_DXF_EMPTY);
     expect(vi.mocked(trackExport)).not.toHaveBeenCalled();
+  });
+});
+
+describe('「단면 DXF로 저장」 in the document menu (18차)', () => {
+  // 앱 시험의 단면은 개구부가 없는 자리(X 9000 mm · Z 5500 mm)를 자른다 — 앱 안 모델 세션도 시험 부하로 형상 시간 한도를 넘을 수 있어(sampleScene) 개구부를 뺐든 못 뺐든 같은 단면선이 되게
+  it('is usable only while an axis section or the section box is on and saves <name>-section-X-<position>.dxf of the axis section', async () => {
+    const { root, fake } = await sampleApp();
+    let item = dxfItem(root, '단면 DXF로 저장');
+    expect(item.disabled).toBe(true);
+    expect(item.title).toBe(SECTION_DXF_HINT);
+    closeMenu();
+    fake.mid[0] = 9;
+    sectionMenu(root, '단면 X');
+    expect(fake.planes).toEqual([{ normal: [1, 0, 0], offset: 9, axis: 'x' }]);
+    // 층 평면 DXF는 층 평면 보기에서만
+    expect(dxfItem(root).disabled).toBe(true);
+    closeMenu();
+    item = dxfItem(root, '단면 DXF로 저장');
+    expect(item.disabled).toBe(false);
+    item.click();
+    for (let i = 0; i < 200 && !saved.length; i++) await tick();
+    expect(saved.map((s) => s.name)).toEqual(['opencad-sample-house-section-X-9000.dxf']);
+    expect(saved[0]!.blob.type).toBe('image/vnd.dxf');
+    // 남북 벽 두 층(개구부 사이) 넷 · 슬래브 둘 · 지붕
+    const d = readDxf(new TextDecoder().decode(await readBytes(saved[0]!.blob)));
+    expect(d.entities.map((e) => one(e, 8)).sort()).toEqual(['IfcSlab', 'IfcSlab', 'IfcSlab', 'IfcWall', 'IfcWall', 'IfcWall', 'IfcWall']);
+    expect(vi.mocked(trackExport).mock.calls).toEqual([['dxf']]);
+    expect(toasts(root)).toContain('단면 DXF를 저장했습니다(단면선 7개 · 도면층 2개).');
+    // 층 평면 보기는 단면 DXF가 아니다
+    storeyChip(root, '1F', '평면').click();
+    expect(dxfItem(root, '단면 DXF로 저장').disabled).toBe(true);
+    closeMenu();
+    // 단면을 끄면 다시 누를 수 없다
+    sectionMenu(root, '단면 Y');
+    sectionMenu(root, '단면 끄기');
+    expect(dxfItem(root, '단면 DXF로 저장').disabled).toBe(true);
+  });
+
+  it('asks which face of the section box to cut, tells how to move the face when it crosses nothing, and saves the face cut inside the box', async () => {
+    const { root, fake } = await sampleApp();
+    sectionMenu(root, '섹션 박스(고른 것 둘레)');
+    expect(fake.planes.map((p) => p.id)).toEqual([...BOX_IDS]);
+    const pickFace = async (label: string): Promise<void> => {
+      dxfItem(root, '단면 DXF로 저장').click();
+      let menu: Element | null = null;
+      for (let i = 0; i < 200 && !menu; i++) {
+        await tick();
+        menu = document.querySelector(`.menu[aria-label="${BOX_FACE_MENU}"]`);
+      }
+      expect([...menu!.querySelectorAll('.menu-label')].map((l) => l.textContent)).toEqual(BOX_FACES.map(([, l]) => l));
+      [...menu!.querySelectorAll<HTMLButtonElement>('.menu-item')].find((b) => b.textContent === label)!.click();
+    };
+    // 처음 만든 상자는 형상 둘레에 여유가 있어 윗면이 형상을 지나지 않는다
+    await pickFace('Z 최대 면(위)');
+    for (let i = 0; i < 200 && !toasts(root).includes(BOX_DXF_EMPTY); i++) await tick();
+    expect(toasts(root)).toContain(BOX_DXF_EMPTY);
+    expect(saved).toEqual([]);
+    // 윗면을 5500 mm로 옮기면(손잡이·범위 입력과 같은 코어 부름) 2층 창 위의 벽 넷을 자른다(상자가 집 전체를 덮음)
+    fake.setSectionPosition(5.5, { world: true, index: 4 });
+    await pickFace('Z 최대 면(위)');
+    for (let i = 0; i < 200 && !saved.length; i++) await tick();
+    expect(saved.map((s) => s.name)).toEqual(['opencad-sample-house-box-Zmax-5500.dxf']);
+    const d = readDxf(new TextDecoder().decode(await readBytes(saved[0]!.blob)));
+    expect(d.entities.map((e) => [one(e, 8), one(e, 70), one(e, 38)])).toEqual(Array(4).fill(['IfcWall', '1', '5500.0']));
+    expect(toasts(root)).toContain('단면 DXF를 저장했습니다(단면선 4개 · 도면층 1개).');
+    expect(vi.mocked(trackExport).mock.calls).toEqual([['dxf']]);
   });
 });

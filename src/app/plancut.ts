@@ -1,16 +1,22 @@
 /**
- * 층 평면 단면선(17차 — README 「아직 안 되는 것」 DXF 평면 출력, 순수 — DOM·GL 없음): 층 평면 보기의 절단 평면(장면 z = 층 바닥 + 1.2 m,
- * section.ts planCutZ)으로 보이는 요소의 삼각형 그물을 잘라, 잘린 선분을 모형 좌표의 폴리선으로 잇는다. DXF 쓰기는 dxf.ts.
+ * 층 평면·단면 단면선(17차 — README 「아직 안 되는 것」 DXF 평면 출력, 순수 — DOM·GL 없음): 축에 수직인 절단 평면(층 평면 보기는 장면 z = 층 바닥 + 1.2 m,
+ * section.ts planCutZ — 18차부터 축 단면 X·Y·Z와 섹션 박스의 한 면도)으로 보이는 요소의 삼각형 그물을 잘라, 잘린 선분을 모형 좌표의 폴리선으로 잇는다. DXF 쓰기는 dxf.ts.
  *
  * - 삼각형마다 평면 위(잘라 내는 쪽)·아래로 갈린 두 변의 교점을 잇는다. 평면에 놓인 꼭짓점은 아래 쪽으로 센다(코어 단면 테두리 sectionSegments와 같은 가름).
  *   교점은 변의 두 끝점을 좌표 차례로 정해 앞 점에서 셈한다 — 같은 변을 쓰는 이웃 삼각형이(꼭짓점을 나눠 쓰든 같은 좌표로 겹쳐 두든) 돌아가는 방향과
  *   상관없이 비트까지 같은 점을 내어 이음이 끊기지 않는다. 코어 sectionSegments는 삼각형이 도는 방향으로 셈하고 float32로 돌려주어 이웃 끝점이
  *   1 ulp씩 어긋난다(화면 테두리에는 상관없지만 폴리선 이음에는 허용 오차가 더 든다).
+ * - 도면 축(18차 — DRAWING_AXES): 수평 단면(Z)은 X·Y, X 단면은 Y·Z, Y 단면은 X·Z가 도면 x·y다. 수직 단면은 높이(Z)를 위로 둔다 — IFC 세계 좌표는
+ *   Z가 위이고 건축 단면도·입면도는 높이를 위로 그린다. 그러면 X 단면은 3D 보기 표준 뷰 「오른쪽」(+X 쪽에서 봄 — 오른쪽이 +Y), Y 단면은 「앞」
+ *   (−Y 쪽에서 봄 — 오른쪽이 +X)과 같은 방향으로 놓이고(코어 VIEW_DIRS — AutoCAD 뷰 점과 같은 뜻), 도면 좌표가 그 두 축의 모형 좌표 그대로다
+ *   (부호를 뒤집지 않아 좌표를 그대로 읽는다). 단면 「방향 뒤집기」는 3D 보기에서 어느 쪽을 남길지만 바꾸고 같은 평면의 단면선은 같으므로 도면도 같다.
  * - 좌표: 장면(m — 그물 matrix·origin을 거친 세계 좌표) + shift → 모형(m) → 모형 길이 단위(toMetre로 나눔). 원점을 옮긴 모형도 파일 좌표 그대로.
+ * - 섹션 박스(18차): 상자의 한 면으로 자르고 그 면의 사각형(상자의 다른 두 축 범위) 밖 단면선은 잘라 낸다(clipSegments) — 상자 밖은 3D 보기에서도 잘려 보이지 않는다.
+ *   상자 경계에서 끊긴 단면은 열린 선으로 남고 경계를 따라 닫지 않는다(그 자리는 형상의 면이 아니다).
  * - 이음: 요소마다 끝점을 허용 오차(장면 좌표 크기의 float32 몇 ulp, 적어도 1 µm) 안에서 합치고 차수 2인 점을 따라 열린·닫힌 폴리선으로 잇는다.
  *   갈래 점(차수 3 이상)에서는 끊는다. 같은 두 점을 잇는 선분이 둘이면(한 요소의 두 조각이 맞닿은 면) 하나만 두고, 한 직선 위의 가운데 점은 뺀다
  *   (벽 면을 나눈 삼각형마다 생긴 짧은 선분이 한 변이 된다).
- * 크기로 자르지 않는다(삼각형·선분 수 한도 없음) — 요소 상자가 절단 높이를 걸치지 않으면 건너뛰기만 한다.
+ * 크기로 자르지 않는다(삼각형·선분 수 한도 없음) — 요소 상자가 절단 평면을 걸치지 않으면(섹션 박스는 상자와 겹치지 않아도) 건너뛰기만 한다.
  */
 import type { ExpressId } from '../contracts';
 
@@ -31,58 +37,114 @@ export interface CutElement {
   bbox?: ArrayLike<number>;
 }
 
-/** 단면선 하나: 모형 좌표 x, y 차례(점 points.length / 2개). closed면 끝 점에서 첫 점으로 닫힌다(닫힌 선은 점이 셋 이상) */
+/** 절단 평면 축(0 X · 1 Y · 2 Z) */
+export type CutAxis = 0 | 1 | 2;
+
+/** 절단 평면 축마다 도면 x·y가 되는 장면 축(18차): X 단면 → (Y, Z), Y 단면 → (X, Z), Z 단면(층 평면) → (X, Y) — 맨 위 주석 「도면 축」 */
+export const DRAWING_AXES: readonly (readonly [number, number])[] = [
+  [1, 2],
+  [0, 2],
+  [0, 1],
+];
+
+/** 단면선 하나: 도면 좌표(모형 좌표의 도면 축 DRAWING_AXES) x, y 차례(점 points.length / 2개). closed면 끝 점에서 첫 점으로 닫힌다(닫힌 선은 점이 셋 이상) */
 export interface PlanLine {
   points: number[];
   closed: boolean;
 }
 
 export interface PlanCut {
-  /** 절단 높이(모형 좌표 z, 모형 길이 단위) */
+  /** 도면 높이(DXF 38·30 — 모형 길이 단위): 수평 단면(Z)이면 절단 높이(모형 좌표 z), 수직 단면(X·Y — 도면 y가 이미 높이)이면 0 */
   z: number;
+  /** 절단 평면 축(18차)과 그 축의 절단 좌표(모형 좌표, 모형 길이 단위) */
+  axis: CutAxis;
+  at: number;
   /** 단면선이 생긴 요소(받은 차례) */
   elements: { id: ExpressId; layer: string; lines: PlanLine[] }[];
-  /** 모든 점의 상자 [minX, minY, maxX, maxY](모형 좌표, 점이 없으면 null) */
+  /** 모든 점의 상자 [minX, minY, maxX, maxY](도면 좌표, 점이 없으면 null) */
   bounds: [number, number, number, number] | null;
 }
 
 export interface CutOptions {
-  /** 절단 높이(장면 z, m — section.ts planCutZ) */
+  /** 절단 평면의 장면 좌표(m — 축 axis의 좌표. 층 평면은 장면 z, section.ts planCutZ) */
   z: number;
+  /** 절단 평면 축(18차 — 주지 않으면 2 = 수평 단면) */
+  axis?: CutAxis;
+  /** 섹션 박스(18차): 단면선을 이 사각형(장면 좌표 — 도면 축 차례 [u0, v0, u1, v1]) 안으로 자른다 */
+  clip?: readonly [number, number, number, number];
   /** 장면 = 모형(m) − shift(contracts ModelIndexData.shift) */
   shift: readonly number[];
   /** 모형 길이 단위의 m 배율(contracts ModelIndexData.lengthUnit.toMetre) */
   toMetre: number;
 }
 
-/** 장면 상자가 절단 높이를 걸치는지(float32 상자의 반올림을 덮게 0.1 mm 넉넉히) */
-function straddles(bbox: ArrayLike<number> | undefined, z: number): boolean {
+/** 장면 상자가 축 axis의 좌표 z(절단 평면)를 걸치는지(float32 상자의 반올림을 덮게 0.1 mm 넉넉히) */
+function straddles(bbox: ArrayLike<number> | undefined, z: number, axis: CutAxis): boolean {
   if (!bbox || bbox.length < 6) return true;
-  const lo = bbox[2]!, hi = bbox[5]!;
+  const lo = bbox[axis]!, hi = bbox[axis + 3]!;
   return !(z < lo - 1e-4 || z > hi + 1e-4);
 }
 
+/** 장면 상자가 섹션 박스 면의 사각형(도면 축 ua·va)과 겹치는지(같은 0.1 mm 넉넉히) */
+function overlaps(bbox: ArrayLike<number> | undefined, clip: readonly number[], ua: number, va: number): boolean {
+  if (!bbox || bbox.length < 6) return true;
+  return bbox[ua]! <= clip[2]! + 1e-4 && bbox[ua + 3]! >= clip[0]! - 1e-4 && bbox[va]! <= clip[3]! + 1e-4 && bbox[va + 3]! >= clip[1]! - 1e-4;
+}
+
 /**
- * 그물 하나를 장면 높이 z에서 자른 선분을 out에 더한다(세계 좌표 x0, y0, x1, y1 차례).
+ * 선분들(x0, y0, x1, y1 차례)을 사각형 r = [x0, y0, x1, y1] 안으로 자른다(18차 섹션 박스 — 매개변수 t로 네 변을 차례로 좁힘, 경계 위는 남김).
+ * 안에 있던 끝점은 그 값 그대로 둔다(비트까지 — 이웃 선분과의 이음이 끊기지 않게). 사각형 밖 선분은 뺀다
+ */
+export function clipSegments(seg: readonly number[], r: readonly number[]): number[] {
+  const out: number[] = [];
+  const [rx0, ry0, rx1, ry1] = [r[0]!, r[1]!, r[2]!, r[3]!];
+  for (let i = 0; i + 3 < seg.length; i += 4) {
+    const x0 = seg[i]!, y0 = seg[i + 1]!, x1 = seg[i + 2]!, y1 = seg[i + 3]!;
+    const dx = x1 - x0, dy = y1 - y0;
+    let t0 = 0, t1 = 1, keep = true;
+    // 변마다 p·t ≤ q(왼 · 오른 · 아래 · 위)
+    for (const [p, q] of [
+      [-dx, x0 - rx0],
+      [dx, rx1 - x0],
+      [-dy, y0 - ry0],
+      [dy, ry1 - y0],
+    ] as const) {
+      if (p === 0) {
+        if (q < 0) keep = false;
+        continue;
+      }
+      const t = q / p;
+      if (p < 0) t0 = Math.max(t0, t);
+      else t1 = Math.min(t1, t);
+    }
+    if (!keep || t0 > t1) continue;
+    out.push(t0 > 0 ? x0 + dx * t0 : x0, t0 > 0 ? y0 + dy * t0 : y0, t1 < 1 ? x0 + dx * t1 : x1, t1 < 1 ? y0 + dy * t1 : y1);
+  }
+  return out;
+}
+
+/**
+ * 그물 하나를 축 axis의 장면 좌표 z(절단 평면 — 기본 축 Z라 높이)에서 자른 선분을 out에 더한다(세계 좌표의 도면 축 DRAWING_AXES[axis] 값 u0, v0, u1, v1 차례).
  * 평면은 그물 좌표로 옮겨(세계 = M · (o + p) → 값 = (Mᵀ·평면) · [o + p, 1]) 삼각형마다 double로 센다
  */
-export function cutMesh(m: CutMesh, z: number, out: number[]): void {
+export function cutMesh(m: CutMesh, z: number, out: number[], axis: CutAxis = 2): void {
   const P = m.positions;
   const M = m.matrix;
   const o = m.origin;
-  // 세계 평면 [0, 0, 1, −z]를 그물 좌표로(planeToLocal과 같은 셈 — 열 우선)
-  let a = 0, b = 0, c = 1, w = -z;
+  const [ua, va] = DRAWING_AXES[axis]!;
+  // 세계 평면(축 axis 단위 법선, −z)을 그물 좌표로(planeToLocal과 같은 셈 — 열 우선: 열 j의 axis 행 − z × 3행)
+  let a = axis === 0 ? 1 : 0, b = axis === 1 ? 1 : 0, c = axis === 2 ? 1 : 0, w = -z;
   if (M) {
-    a = M[2]! - M[3]! * z;
-    b = M[6]! - M[7]! * z;
-    c = M[10]! - M[11]! * z;
-    w = M[14]! - M[15]! * z;
+    a = M[axis]! - M[3]! * z;
+    b = M[4 + axis]! - M[7]! * z;
+    c = M[8 + axis]! - M[11]! * z;
+    w = M[12 + axis]! - M[15]! * z;
   }
   const ox = o?.[0] ?? 0, oy = o?.[1] ?? 0, oz = o?.[2] ?? 0;
   w += a * ox + b * oy + c * oz;
-  // 그물 좌표 → 세계 x, y(행렬이 없으면 origin만 더한다)
-  const wx = (x: number, y: number, zz: number): number => (M ? M[0]! * (x + ox) + M[4]! * (y + oy) + M[8]! * (zz + oz) + M[12]! : x + ox);
-  const wy = (x: number, y: number, zz: number): number => (M ? M[1]! * (x + ox) + M[5]! * (y + oy) + M[9]! * (zz + oz) + M[13]! : y + oy);
+  // 그물 좌표 → 세계 좌표의 i 축 값(행렬이 없으면 origin만 더한다)
+  const world = (i: number, x: number, y: number, zz: number): number =>
+    M ? M[i]! * (x + ox) + M[4 + i]! * (y + oy) + M[8 + i]! * (zz + oz) + M[12 + i]! : i === 0 ? x + ox : i === 1 ? y + oy : zz + oz;
   /** 꼭짓점 j가 i보다 좌표 차례(x → y → z)로 앞인지 */
   const before = (j: number, i: number): boolean =>
     P[j]! < P[i]! || (P[j] === P[i] && (P[j + 1]! < P[i + 1]! || (P[j + 1] === P[i + 1] && P[j + 2]! < P[i + 2]!)));
@@ -94,7 +156,7 @@ export function cutMesh(m: CutMesh, z: number, out: number[]): void {
     const x = P[i]! + (P[j]! - P[i]!) * t;
     const y = P[i + 1]! + (P[j + 1]! - P[i + 1]!) * t;
     const zz = P[i + 2]! + (P[j + 2]! - P[i + 2]!) * t;
-    pt.push(wx(x, y, zz), wy(x, y, zz));
+    pt.push(world(ua, x, y, zz), world(va, x, y, zz));
   };
   const I = m.indices;
   const count = I ? Math.floor(I.length / 3) : Math.floor(P.length / 9);
@@ -213,27 +275,33 @@ function simplify(pts: [number, number][], closed: boolean, tol: number): PlanLi
 }
 
 /**
- * 보이는 요소를 장면 높이 z에서 자른 단면선(모형 좌표). 요소마다 그물을 모두 잘라 한데 잇는다(한 요소의 여러 조각·사상 항목도 한 폴리선으로).
+ * 보이는 요소를 축 axis의 장면 좌표 z에서 자른 단면선(도면 좌표 — 모형 좌표의 도면 축). 요소마다 그물을 모두 잘라 한데 잇는다(한 요소의 여러 조각·사상 항목도 한 폴리선으로).
+ * clip(섹션 박스 면의 사각형)을 주면 그 밖은 잘라 내고 상자와 겹치지 않는 요소는 건너뛴다.
  * 허용 오차는 장면 좌표 크기의 2⁻²⁰(float32 여덟 ulp)·적어도 1 µm — float32 그물의 T 이음(한쪽 면만 변을 나눔)에서 어긋난 끝점도 잇는다
  */
 export function cutPlan(elements: Iterable<CutElement>, opts: CutOptions): PlanCut {
   const k = opts.toMetre > 0 && Number.isFinite(opts.toMetre) ? opts.toMetre : 1;
-  const sx = opts.shift[0] ?? 0, sy = opts.shift[1] ?? 0, sz = opts.shift[2] ?? 0;
-  const result: PlanCut = { z: (opts.z + sz) / k, elements: [], bounds: null };
+  const axis = opts.axis ?? 2;
+  const [ua, va] = DRAWING_AXES[axis]!;
+  const su = opts.shift[ua] ?? 0, sv = opts.shift[va] ?? 0;
+  const at = (opts.z + (opts.shift[axis] ?? 0)) / k;
+  const clip = opts.clip;
+  const result: PlanCut = { z: axis === 2 ? at : 0, axis, at, elements: [], bounds: null };
   const b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
-  const seg: number[] = [];
+  const raw: number[] = [];
   for (const el of elements) {
-    if (!straddles(el.bbox, opts.z)) continue;
-    seg.length = 0;
-    for (const m of el.meshes) cutMesh(m, opts.z, seg);
+    if (!straddles(el.bbox, opts.z, axis) || (clip && !overlaps(el.bbox, clip, ua, va))) continue;
+    raw.length = 0;
+    for (const m of el.meshes) cutMesh(m, opts.z, raw, axis);
+    const seg = clip ? clipSegments(raw, clip) : raw;
     if (!seg.length) continue;
     let mag = 0;
     for (let i = 0; i < seg.length; i++) mag = Math.max(mag, Math.abs(seg[i]!));
     const tol = Math.max(1e-6, mag * 2 ** -20) / k;
     // 장면 → 모형 좌표(모형 길이 단위)
     for (let i = 0; i < seg.length; i += 2) {
-      seg[i] = (seg[i]! + sx) / k;
-      seg[i + 1] = (seg[i + 1]! + sy) / k;
+      seg[i] = (seg[i]! + su) / k;
+      seg[i + 1] = (seg[i + 1]! + sv) / k;
     }
     const lines = joinSegments(seg, tol);
     if (!lines.length) continue;
