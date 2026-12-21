@@ -64,8 +64,15 @@ export function csvBlob(text: string): Blob {
   return new Blob(['﻿', text], { type: 'text/csv;charset=utf-8' });
 }
 
-/** 내려받을 파일 이름(문서 이름 줄기 + 꼬리, 파일 시스템이 싫어하는 글자는 _) */
+/** 파일 이름 조각에서 파일 시스템이 싫어하는 글자를 _로 */
+const fileSafe = (s: string): string => s.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim();
+
+/**
+ * 내려받을 파일 이름(문서 이름 줄기 + 꼬리, 파일 시스템이 싫어하는 글자는 _). 17차: 꼬리에 파일 글(층 평면 DXF의 층 이름 — 「1/F」 등)이 들어
+ * 꼬리도 같은 규칙으로 다듬는다
+ */
 export function exportName(docName: string, tail: string, ext: string): string {
-  const stem = docName.replace(/\.(ifczip|ifc|zip)$/i, '').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim() || 'model';
-  return `${stem}${tail ? `-${tail}` : ''}.${ext}`;
+  const stem = fileSafe(docName.replace(/\.(ifczip|ifc|zip)$/i, '')) || 'model';
+  const t = fileSafe(tail);
+  return `${stem}${t ? `-${t}` : ''}.${ext}`;
 }

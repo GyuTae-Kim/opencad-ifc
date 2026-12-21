@@ -43,6 +43,8 @@ const PICK_TYPES: Record<string, { description: string; accept: Record<string, s
   png: { description: 'PNG', accept: { 'image/png': ['.png'] } },
   csv: { description: 'CSV', accept: { 'text/csv': ['.csv'] } },
   html: { description: 'HTML', accept: { 'text/html': ['.html'] } },
+  // 층 평면 DXF(17차)
+  dxf: { description: 'DXF', accept: { 'image/vnd.dxf': ['.dxf'] } },
 };
 
 /** 이름에 맞는 고르기 창 형식(모르는 확장자는 IFC) */
