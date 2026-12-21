@@ -4,9 +4,9 @@
  * 받기 설정·넘겨진 끝 주소, 실패 글, 시작 화면 「주소로 열기」, 문서 메뉴 「링크 복사」.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fileNameOf, IfcApp } from '../../src/app/app';
+import { fileNameOf, IfcApp, SHARE_LIMIT } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
-import { FakeWorker, tick } from './fakes';
+import { FakeWorker, smallIndex, tick } from './fakes';
 
 const GITHUB_PAGE = 'https://github.com/buildingSMART/Sample-Test-Files/blob/main/IFC4/duplex.ifc';
 const GITHUB_RAW = 'https://raw.githubusercontent.com/buildingSMART/Sample-Test-Files/main/IFC4/duplex.ifc';
@@ -324,5 +324,37 @@ describe('「링크 복사」 in the document menu', () => {
     void app.openFile(new Blob(['ISO-10303-21;']), 'local.ifc');
     await tick();
     expect(menuLabels(root)).not.toContain('링크 복사');
+  });
+});
+
+describe('「다시 열기」 after the file reader stops', () => {
+  it('downloads a file larger than 200 MB again from its address (the downloaded bytes are not held)', async () => {
+    // 7차: 주소로 받은 원본(메모리의 Blob)은 SHARE_LIMIT까지만 쥔다. 전에는 그보다 큰 파일이면 워커가 멈춘 뒤 「다시 열기」가 없었다 — 이제 그 주소에서 다시 받는다
+    const { app, root, box } = mountApp();
+    fetchMock.mockResolvedValue({
+      ...response('http://localhost:3000/models/tower.ifc'),
+      blob: async () => {
+        const b = new Blob(['ISO-10303-21;']);
+        Object.defineProperty(b, 'size', { value: SHARE_LIMIT + 1 });
+        return b;
+      },
+    });
+    const opening = app.openUrl('models/tower.ifc');
+    await until(() => box.worker?.last('open'));
+    const first = box.worker!;
+    const req = first.last('open')!.req!;
+    first.emit({ t: 'index', req, data: smallIndex() });
+    first.emit({ t: 'geometryDone', req, products: 3, failed: 0 });
+    await opening;
+    first.crash('out of memory');
+    await tick();
+    const again = [...root.querySelectorAll<HTMLButtonElement>('.toast-act')].find((b) => b.textContent === '다시 열기');
+    expect(again).toBeDefined();
+    again!.click();
+    await until(() => box.worker !== first && box.worker?.last('open'));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]![0]).toBe('http://localhost:3000/models/tower.ifc');
+    expect(box.worker!.last('open')).toMatchObject({ t: 'open', name: 'tower.ifc' });
+    expect(root.querySelector('.doc-name')!.textContent).toBe('tower.ifc');
   });
 });

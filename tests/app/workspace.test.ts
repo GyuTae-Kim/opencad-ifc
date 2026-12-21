@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { IfcApp } from '../../src/app/app';
+import { IfcApp, SHARE_LIMIT } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { FakeWorker, smallIndex, tick, wallInfo } from './fakes';
 
@@ -194,6 +194,33 @@ describe('workspace', () => {
       expect(box.worker!.last('open'), label).toMatchObject({ t: 'open', name: 'small.ifc' });
       document.body.innerHTML = '';
     }
+  });
+
+  it('offers to open a disk file larger than 200 MB again from its file handle', async () => {
+    // 7차: 연 원본을 SHARE_LIMIT(200 MB)까지만 쥐어, 고르기·끌어 놓기로 연 그보다 큰 파일은 워커가 멈춘 뒤 「다시 열기」가 없었다.
+    // 디스크 파일 손잡이(File)는 바이트를 메모리에 두지 않으므로 크기와 상관없이 쥔다
+    document.body.innerHTML = '<div id="app"></div>';
+    const root = document.getElementById('app')!;
+    const box: { worker?: FakeWorker; made: number } = { made: 0 };
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => (box.made++, (box.worker = new FakeWorker())) }), noViewer: true });
+    app.mount();
+    const big = new File(['ISO-10303-21;'], 'tower.ifc');
+    Object.defineProperty(big, 'size', { value: SHARE_LIMIT + 1 });
+    const opening = app.openFile(big, 'tower.ifc');
+    for (let i = 0; i < 5 && !box.worker?.last('open'); i++) await tick();
+    const req = box.worker!.last('open')!.req!;
+    box.worker!.emit({ t: 'index', req, data: smallIndex() });
+    box.worker!.emit({ t: 'geometryDone', req, products: 3, failed: 0 });
+    await opening;
+    box.worker!.crash('out of memory');
+    await tick();
+    const again = [...root.querySelectorAll<HTMLButtonElement>('.toast-act')].find((b) => b.textContent === '다시 열기');
+    expect(again).toBeDefined();
+    again!.click();
+    for (let i = 0; i < 5 && box.made < 2; i++) await tick();
+    await tick();
+    expect(box.made).toBe(2);
+    expect(box.worker!.last('open')).toMatchObject({ t: 'open', name: 'tower.ifc' });
   });
 
   it('cancels opening and returns to the start screen when no index arrived', async () => {
