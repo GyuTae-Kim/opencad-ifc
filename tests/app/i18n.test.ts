@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { catalogs, languages, languageUrl, normalize, translate } from '../../site/i18n.mjs';
-import { editErrorText, ModelClient, ModelError, openErrorText, saveErrorText } from '../../src/app/client';
+import { editErrorText, ModelClient, ModelError, openErrorText, propsErrorText, saveErrorText } from '../../src/app/client';
 import { saveReportDialog } from '../../src/app/save';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
 import type { EditCommand } from '../../src/contracts/edit';
@@ -148,13 +148,17 @@ describe('catalogs', () => {
     worker.crash('Uncaught RangeError: Array buffer allocation failed');
     const stopped = await done.catch((e: unknown) => e);
     expect(openErrorText(stopped)).toBe('파일을 열지 못했습니다: 해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).');
+    expect(propsErrorText(stopped)).toBe('속성을 불러오지 못했습니다: 해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).');
+    // 워커 안 오류(엔진 글)는 속성 칸에 내지 않는다
+    expect(propsErrorText(new ModelError('internal', "Cannot read properties of undefined (reading 'x')"))).toBe('속성을 불러오지 못했습니다.');
     setScreenLanguage('en');
     try {
       expect(openErrorText(stopped)).toBe("Couldn't open the file: The file reader stopped (memory may have run short).");
       expect(saveErrorText(stopped)).toBe("Couldn't save: The file reader stopped (memory may have run short).");
+      expect(propsErrorText(stopped)).toBe("Couldn't load the properties: The file reader stopped (memory may have run short).");
       for (const code of ['ja', 'zh-CN', 'de']) {
         setScreenLanguage(code);
-        for (const text of [openErrorText(stopped), editErrorText(stopped), saveErrorText(stopped)]) expect(text, `${code}: ${text}`).not.toMatch(HANGUL);
+        for (const text of [openErrorText(stopped), editErrorText(stopped), saveErrorText(stopped), propsErrorText(stopped)]) expect(text, `${code}: ${text}`).not.toMatch(HANGUL);
       }
     } finally {
       setScreenLanguage('ko');

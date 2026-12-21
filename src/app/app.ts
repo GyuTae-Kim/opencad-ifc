@@ -18,7 +18,7 @@ import { openUrlFinalAllowed, openUrlInit, openUrlLink, resolveOpenUrl, type Ope
 import type { ShareLanguage } from 'opencad-site-kit/share-html';
 import type { WeChatLanguage } from 'opencad-site-kit/wechat';
 import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
-import { Cancelled, editErrorText, ModelClient, ModelError, openErrorText, saveErrorText, type OpenResult, type Stage } from './client';
+import { Cancelled, editErrorText, ModelClient, ModelError, openErrorText, propsErrorText, saveErrorText, type OpenResult, type Stage } from './client';
 import { colorByDialog, colorGroups, legendView } from './colorby';
 import { loadViewerCore } from './core';
 import { exportName } from './csv';
@@ -1256,9 +1256,9 @@ export class IfcApp {
           ),
         );
       },
-      () => {
+      (e: unknown) => {
         if (token !== this.propsToken) return;
-        box.replaceChildren(h('p', { class: 'empty' }, '속성을 불러오지 못했습니다.'));
+        box.replaceChildren(h('p', { class: 'empty' }, propsErrorText(e)));
       },
     );
   }

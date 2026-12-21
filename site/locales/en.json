@@ -228,6 +228,7 @@
   "속성별 색칠": "Colour by property",
   "속성을 불러오는 중…": "Loading properties…",
   "속성을 불러오지 못했습니다.": "Couldn't load the properties.",
+  "속성을 불러오지 못했습니다: {0}": "Couldn't load the properties: {0}",
   "수량": "Quantities",
   "수량(Qto)이 없는 요소": "Elements without quantities (Qto)",
   "수를 넣어 주세요": "Enter a number",

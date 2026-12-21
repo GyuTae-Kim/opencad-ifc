@@ -170,8 +170,10 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
   const entity = classOf(store, id);
   const unitRef = ref(attr(store, id, 'Unit'));
   const explicit = unitRef ? readUnit(store, unitRef) : undefined;
+  // 겹친 속성(IfcComplexProperty) 안의 값은 고치지 않는다: 편집 명령(setProp)은 세트 바로 아래 속성만 이름으로 찾아,
+  // 「Hardware.Handle」을 고치면 겹친 값은 그대로 두고 그 이름의 새 속성을 세트에 더해 파일에 없던 속성이 생겼다
   const make = (value: PropValue, valueType: string | undefined, editable: boolean, norm?: number, unitType?: string) => {
-    const view: PropertyView = { id, name, value, entity, editable };
+    const view: PropertyView = { id, name, value, entity, editable: editable && depth === 0 };
     if (description) view.description = description;
     if (valueType) view.valueType = valueType;
     out.push(entry(view, norm, unitType));
@@ -181,17 +183,29 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     make(d.value, d.valueType, true, d.norm, d.unitType);
   } else if (isA(store, id, 'IfcPropertyEnumeratedValue')) {
     const vals = attr(store, id, 'EnumerationValues');
-    const ds = (Array.isArray(vals) ? vals : vals === null || vals === undefined ? [] : [vals as StepValue]).map((x) => decodeValue(store, x, units));
+    // 값의 단위는 열거 정의(IfcPropertyEnumeration.Unit)에 있다 — 있으면 모형 단위 대신 그것(없으면 측정 형의 모형 단위)
+    const enumRef = ref(attr(store, id, 'EnumerationReference'));
+    const enumUnit = enumRef ? ref(attr(store, enumRef, 'Unit')) : 0;
+    const unit = enumUnit ? readUnit(store, enumUnit) : undefined;
+    const ds = (Array.isArray(vals) ? vals : vals === null || vals === undefined ? [] : [vals as StepValue]).map((x) => decodeValue(store, x, units, unit));
     make({ k: 'enum', v: ds.map((d) => valueLabel(d.value)) }, ds[0]?.valueType, false);
   } else if (isA(store, id, 'IfcPropertyBoundedValue')) {
     const up = decodeValue(store, attr(store, id, 'UpperBoundValue'), units, explicit);
     const lo = decodeValue(store, attr(store, id, 'LowerBoundValue'), units, explicit);
+    // IFC4부터 설정값(SetPointValue — 운전 설정값)이 붙는다(IFC2X3에는 속성이 없어 undefined). 범위 꼴에 자리가 없어 「이름.SetPointValue」 줄로 잇는다
+    const sp = decodeValue(store, attr(store, id, 'SetPointValue'), units, explicit);
     const value: PropValue = { k: 'range' };
     if (lo.value.k === 'num') value.lower = lo.value.v;
     if (up.value.k === 'num') value.upper = up.value.v;
     const unit = up.value.k === 'num' ? up.value.unit : lo.value.k === 'num' ? lo.value.unit : undefined;
     if (unit) value.unit = unit;
-    make(value, up.valueType ?? lo.valueType, false);
+    // 상한·하한이 모두 없으면(설정값만 있는 속성) 빈 범위 「~」가 아니라 값 없음
+    make(value.lower === undefined && value.upper === undefined ? { k: 'none' } : value, up.valueType ?? lo.valueType ?? sp.valueType, false);
+    if (sp.value.k !== 'none') {
+      const view: PropertyView = { id, name: `${name}.SetPointValue`, value: sp.value, entity, editable: false };
+      if (sp.valueType) view.valueType = sp.valueType;
+      out.push(entry(view, sp.norm, sp.unitType));
+    }
   } else if (isA(store, id, 'IfcPropertyListValue')) {
     const vals = attr(store, id, 'ListValues');
     const ds = (Array.isArray(vals) ? vals : []).map((x) => decodeValue(store, x, units, explicit));
@@ -199,8 +213,15 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
   } else if (isA(store, id, 'IfcPropertyTableValue')) {
     const a = attr(store, id, 'DefiningValues');
     const b = attr(store, id, 'DefinedValues');
-    const da = (Array.isArray(a) ? a : []).map((x) => decodeValue(store, x, units).value);
-    const db = (Array.isArray(b) ? b : []).map((x) => decodeValue(store, x, units).value);
+    // 정의하는 값·정의된 값의 단위는 따로 붙는다(DefiningUnit·DefinedUnit). 없으면 측정 형의 모형 단위
+    const unitOf = (name: string) => {
+      const u = ref(attr(store, id, name));
+      return u ? readUnit(store, u) : undefined;
+    };
+    const ua = unitOf('DefiningUnit');
+    const ub = unitOf('DefinedUnit');
+    const da = (Array.isArray(a) ? a : []).map((x) => decodeValue(store, x, units, ua).value);
+    const db = (Array.isArray(b) ? b : []).map((x) => decodeValue(store, x, units, ub).value);
     const rows: PropValue[] = da.map((x, i) => ({ k: 'list', v: [x, db[i] ?? { k: 'none' }] }));
     make({ k: 'list', v: rows }, undefined, false);
   } else if (isA(store, id, 'IfcPropertyReferenceValue')) {

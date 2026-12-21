@@ -177,10 +177,10 @@ describe('workspace', () => {
       expect(app.snapshot().dirty, label).toBe(false);
       expect(root.querySelector<HTMLElement>('.st.dirty')!.hidden, label).toBe(true);
       expect(root.querySelector<HTMLButtonElement>('button[aria-label="되돌리기"]')!.disabled, label).toBe(true);
-      // 속성·고치기·저장은 문서 없는 새 워커에 묻지 않고 멈춘 까닭으로 끝난다
+      // 속성·고치기·저장은 문서 없는 새 워커에 묻지 않고 멈춘 까닭으로 끝난다(속성 칸도 「속성을 불러오지 못했습니다.」만이 아니라 까닭을)
       app.select([10]);
       await tick();
-      expect(root.querySelector('#panel-props')!.textContent, label).toBe('속성을 불러오지 못했습니다.');
+      expect(root.querySelector('#panel-props')!.textContent, label).toBe('속성을 불러오지 못했습니다: 해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).');
       await expect(app.edit({ c: 'setAttr', targets: [10], attr: 'Name', value: '벽-03' }), label).rejects.toThrow();
       await app.save();
       expect(errorToasts(root).slice(1), label).toEqual(['고치지 못했습니다: 해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).', '저장하지 못했습니다: 해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).']);

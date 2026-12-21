@@ -75,7 +75,8 @@ export function valueLabel(v: PropValue): string {
     case 'enum':
       return v.v.join(', ');
     case 'list':
-      return v.v.map(valueLabel).join(', ');
+      // 목록 안의 목록(표 값 IfcPropertyTableValue의 「정의하는 값, 정의된 값」 줄)은 괄호로 묶는다 — 펼치면 어느 값이 짝인지 모른다
+      return v.v.map((x) => (x.k === 'list' ? `(${valueLabel(x)})` : valueLabel(x))).join(', ');
     case 'range': {
       const lo = v.lower === undefined ? '' : formatNumber(v.lower);
       const hi = v.upper === undefined ? '' : formatNumber(v.upper);
