@@ -79,8 +79,16 @@ export class WorkerUnavailable extends Error {
  * 그래서 여기서 글 전체를 화면 언어로 옮긴다: uiText는 틀 안의 워커 글도 사전으로 옮기고, 사전에 없는 값(ZIP 항목 이름 등)은 그대로 둔다
  */
 export function openErrorText(e: unknown): string {
-  if (e instanceof WorkerUnavailable) return uiText(e.message);
-  if (e instanceof ModelError) return uiText(`파일을 열지 못했습니다: ${e.message}`);
+  return e instanceof WorkerUnavailable || e instanceof ModelError ? uiText(openErrorSource(e)) : openErrorSource(e);
+}
+
+/**
+ * openErrorText의 한국어 원문(화면 언어로 옮기기 전). IFC CSV 변환 쪽 결과 줄은 이 원문을 쥐고 화면 언어를 바꿀 때마다 다시 옮긴다(convert/tool.ts) —
+ * 16차: 전에는 옮긴 글을 쥐어, 한국어 화면에서 실패한 줄이 영어로 바꾼 뒤에도 「Couldn't open the file: IFC 파일이 아닙니다…」처럼 까닭이 한국어로 남았다
+ */
+export function openErrorSource(e: unknown): string {
+  if (e instanceof WorkerUnavailable) return e.message;
+  if (e instanceof ModelError) return `파일을 열지 못했습니다: ${e.message}`;
   return '파일을 열지 못했습니다. IFC 파일이 맞는지 확인해 주세요.';
 }
 

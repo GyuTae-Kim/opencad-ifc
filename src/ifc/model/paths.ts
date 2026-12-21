@@ -67,7 +67,10 @@ export function pathValue(store: EntityStore, id: ExpressId, path: PropPath): Pa
   return undefined;
 }
 
-/** 열 머리 글(화면 사전 열쇠가 되는 한국어 낱말 또는 IFC 이름) */
+/**
+ * 열 머리 글(화면 사전 열쇠가 되는 한국어 낱말 또는 IFC 이름). 경로 이름은 고르기·범례(app/format.ts pathLabel)와 같은 낱말 —
+ * 16차: 전에는 형식 경로만 목록 탭 이름 「타입」이라 「형식」을 골라도 머리가 「타입」(영어 화면 「Types」)이었다
+ */
 export function pathHeader(path: PropPath): string {
   if ('attr' in path) return path.attr;
   if ('pset' in path) return `${path.pset}.${path.prop}`;
@@ -75,5 +78,5 @@ export function pathHeader(path: PropPath): string {
   if ('material' in path) return path.material === 'name' ? '재질' : '재질 두께';
   if ('cls' in path) return '클래스';
   if ('storey' in path) return '층';
-  return '타입';
+  return '형식';
 }

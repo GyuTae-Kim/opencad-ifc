@@ -7,7 +7,7 @@ import { csvBlob, csvCell, exportName, headerWord, scheduleCsv, toCsv } from '..
 import { parsePath, pathLabel, summable } from '../../src/app/format';
 import { parsePathList, scheduleFilter, scheduleTable } from '../../src/app/schedule';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
-import type { ScheduleResult } from '../../src/contracts';
+import type { PropPath, ScheduleResult } from '../../src/contracts';
 
 describe('CSV cells', () => {
   it('quotes commas, quotes and line breaks', () => {
@@ -86,7 +86,7 @@ describe('schedule CSV', () => {
     expect(headerWord('Name')).toBeNull();
     setScreenLanguage('en');
     try {
-      expect(scheduleCsv(grouped, uiText).split('\r\n')).toEqual(['Storeys,Name,Pset_층.높이 (mm),Material thickness (mm),Count', '1층,"벽, 기둥",3000,200,2', 'Total,,,200,2', '']);
+      expect(scheduleCsv(grouped, uiText).split('\r\n')).toEqual(['Storey,Name,Pset_층.높이 (mm),Material thickness (mm),Count', '1층,"벽, 기둥",3000,200,2', 'Total,,,200,2', '']);
     } finally {
       setScreenLanguage('ko');
     }
@@ -117,6 +117,38 @@ describe('property paths', () => {
     expect(summable({ qto: 'Q', q: 'A' })).toBe(true);
     expect(summable({ attr: 'Name' })).toBe(false);
     expect(parsePathList('Name, Pset_A.B, ???')).toEqual({ paths: [{ attr: 'Name' }, { pset: 'Pset_A', prop: 'B' }], bad: ['???'] });
+  });
+
+  // 16차: 경로 이름은 한국어로만 읽어, 다른 언어 화면에서 고르기·범례·머리에 보이는 이름(「Storey」·「Materialdicke」)을 넣으면 「읽지 못한 경로」였다
+  it('reads the path names in the screen language as well as in Korean, ignoring case and extra spaces', () => {
+    const names: [string, string[]][] = [
+      ['en', ['Class', 'storey', 'TYPE', 'Material', 'material  thickness']],
+      ['de', ['Klasse', 'Geschoss', 'Typ', 'Material', 'Materialdicke']],
+      ['ja', ['クラス', '階', 'タイプ', 'マテリアル', 'マテリアルの厚さ']],
+      ['zh-CN', ['类', '楼层', '类型', '材质', '材质厚度']],
+    ];
+    const paths: PropPath[] = [{ cls: true }, { storey: true }, { type: true }, { material: 'name' }, { material: 'thickness' }];
+    try {
+      for (const [code, words] of names) {
+        setScreenLanguage(code);
+        expect(words.map(parsePath), code).toEqual(paths);
+        // 고르기·범례에 보이는 이름(pathLabel을 화면 언어로)을 그대로 넣어도 같은 경로
+        for (const p of paths) expect(parsePath(uiText(pathLabel(p))), `${code} ${pathLabel(p)}`).toEqual(p);
+        // 한국어 이름(목록 탭 이름 「타입」 포함)도 그대로 읽는다
+        expect(['클래스', '층', '형식', '재질', '재질 두께'].map(parsePath)).toEqual(paths);
+        expect(parsePath('타입')).toEqual({ type: true });
+        // 합계 칸: 재질 두께는 수량처럼 더한다
+        expect(parsePathList(words.slice(3).join(', ')).paths.filter(summable)).toEqual([{ material: 'thickness' }]);
+        // 속성 경로·IFC 속성 이름은 그대로(이름과 겹치지 않는다)
+        expect(parsePath('Pset_WallCommon.FireRating')).toEqual({ pset: 'Pset_WallCommon', prop: 'FireRating' });
+        expect(parsePath('ObjectType')).toEqual({ attr: 'ObjectType' });
+      }
+      // 다른 언어의 이름은 그 언어 화면에서만(사전을 받은 화면 언어 하나와 한국어)
+      setScreenLanguage('en');
+      expect(parsePath('Geschoss')).toBeNull();
+    } finally {
+      setScreenLanguage('ko');
+    }
   });
 
   it('builds the class filter for one class or all classes', () => {

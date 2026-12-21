@@ -14,6 +14,7 @@
 import { beginOpen, type ExportFormat, trackExport } from 'opencad-site-kit/analytics';
 import { download as saveBlob, h } from '../app/dom';
 import { fmtBytes, fmtCount } from '../app/format';
+import { uiText } from '../app/screen';
 import type { FileAdmit, FileQueue, Job, QueueHooks } from './queue';
 import { BIG_FILE_BYTES, bigFileNote, type Failure, readBytes, ZIP_TOO_LARGE, zipEntryNames } from './rules';
 
@@ -84,6 +85,8 @@ interface Row {
   bar?: HTMLProgressElement;
   /** 큰 파일 안내 */
   note?: HTMLElement;
+  /** 실패 글(화면 언어를 바꾸면 다시 쓴다) */
+  error?: HTMLElement;
 }
 
 /** 마지막으로 쓴 원문(번역층이 옮긴 뒤의 보이는 글과 견주지 않는다) */
@@ -201,6 +204,7 @@ export function mountFileTool<T, R extends ToolResult>(root: HTMLElement, spec: 
       row.shown = job.state;
       row.bar = undefined;
       row.note = undefined;
+      row.error = undefined;
       if (job.state === 'waiting') row.state.replaceChildren(h('span', {}, '기다리는 중'));
       else if (job.state === 'working') {
         row.bar = h('progress', { max: '1', value: '0', 'aria-labelledby': row.nameId });
@@ -215,8 +219,9 @@ export function mountFileTool<T, R extends ToolResult>(root: HTMLElement, spec: 
       const extra: HTMLElement[] = [];
       // 큰 파일은 앱처럼 미리 알린다(크기로 막지 않는다). 글은 아래에서 쓴다
       if ((job.state === 'waiting' || job.state === 'working') && job.file.size > BIG_FILE_BYTES) extra.push((row.note = h('p', { class: 'cv-file-note' })));
-      // 실패 글은 앱 열기 알림과 같은 글(워커가 준 까닭이 틀 자리에 들어간 글이면 번역층이 틀을 옮기고 까닭은 그대로)
-      if (job.state === 'failed' && job.failure) extra.push(h('p', { class: 'cv-file-error' }, job.failure.message));
+      // 실패 글은 앱 열기 알림과 같은 글. 워커가 준 까닭은 틀 「파일을 열지 못했습니다: {0}」의 자리 값이라 번역층이 옮기지 않으므로
+      // 원문을 화면 언어로 옮겨 쓰고(앱 openErrorText와 같이 uiText), 언어를 바꾸면 다시 쓴다(아래 languagechange)
+      if (job.state === 'failed' && job.failure) extra.push((row.error = h('p', { class: 'cv-file-error' }, uiText(job.failure.message))));
       // 경고가 있는 파일도 결과는 만들었으니 「완료」 — 그 아래에 경고를 모두 보인다
       const notes = job.state === 'done' && job.result ? (spec.notes?.(job.result) ?? []) : [];
       if (notes.length) extra.push(h('ul', { class: 'cv-file-warns', 'aria-label': '경고' }, ...notes.map(noteRow)));
@@ -369,6 +374,16 @@ export function mountFileTool<T, R extends ToolResult>(root: HTMLElement, spec: 
     drop.classList.remove('drag');
     addFiles([...(ev.dataTransfer?.files ?? [])]);
   });
+
+  // 화면 언어를 바꾸면(번역층 i18n.ts가 root에 알림) 실패 글을 새 언어로 — 16차: 전에는 처음 쓴 언어의 글(한국어 까닭·영어 틀)이 남았다
+  const relabel = () => {
+    for (const j of queue.jobs) {
+      const row = rows.get(j.id);
+      if (row?.error && j.failure) row.error.textContent = uiText(j.failure.message);
+    }
+  };
+  root.addEventListener('languagechange', relabel);
+  offs.push(() => root.removeEventListener('languagechange', relabel));
 
   paintPicker();
   pick.disabled = false;

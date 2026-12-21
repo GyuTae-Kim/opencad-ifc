@@ -180,7 +180,7 @@ describe('app words outside the file-text slots (15차)', () => {
     expect(root.querySelector('.legend-path')!.closest('[translate="no"]')).not.toBeNull();
     await colorBy({ storey: true });
     const path = root.querySelector('.legend-path')!;
-    expect(path.textContent).toBe('Storeys');
+    expect(path.textContent).toBe('Storey');
     expect(path.closest('[translate="no"]')).toBeNull();
     expect(leftovers(root.querySelector('.legend')!)).toEqual([]);
 
@@ -193,7 +193,7 @@ describe('app words outside the file-text slots (15차)', () => {
     button('Preview').click();
     for (let i = 0; i < 200 && button('Save CSV').disabled; i++) await new Promise((r) => setTimeout(r, 2));
     await tick();
-    expect([...dlg.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Storeys', 'Name', 'Classes', 'Storeys', 'Count']);
+    expect([...dlg.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Storey', 'Name', 'Class', 'Storey', 'Count']);
     expect(leftovers(dlg)).toEqual([]);
     expect(dlg.querySelector('tbody td')!.textContent).toBe('지하1층');
     app.closeToStart();
@@ -213,7 +213,101 @@ describe('app words outside the file-text slots (15차)', () => {
     // 전에는 연 때의 언어로 옮긴 「고른 것」을 파일 글 칸에 두어 독일어 화면에도 한국어로 남았다
     expect(root.querySelector('.st.iso')!.textContent).toContain('Auswahl');
     expect(leftovers(root.querySelector('.st.iso')!)).toEqual([]);
-    expect(root.querySelector('.legend-path')!.textContent).toBe('Geschosse');
+    expect(root.querySelector('.legend-path')!.textContent).toBe('Geschoss');
+    app.closeToStart();
+  });
+});
+
+/** 형상 있는 벽 둘(형식 「기본 벽」, 재질 층 세트 200 mm)이 「1층」에 든 작은 한국어 파일 */
+function layeredIfc(): string {
+  const lines = [
+    `#1=IFCPROJECT('${gid(1)}',$,'프로젝트',$,$,$,$,(#20),#10);`,
+    '#10=IFCUNITASSIGNMENT((#11));',
+    '#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);",
+    '#21=IFCAXIS2PLACEMENT3D(#22,$,$);',
+    '#22=IFCCARTESIANPOINT((0.,0.,0.));',
+    "#23=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#20,$,.MODEL_VIEW.,$);",
+    '#24=IFCDIRECTION((0.,0.,1.));',
+    '#102=IFCLOCALPLACEMENT($,#21);',
+    '#103=IFCPRODUCTDEFINITIONSHAPE($,$,(#111));',
+    "#111=IFCSHAPEREPRESENTATION(#23,'Body','SweptSolid',(#112));",
+    '#112=IFCEXTRUDEDAREASOLID(#113,#21,#24,3000.);',
+    '#113=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,5000.,200.);',
+    `#30=IFCSITE('${gid(30)}',$,'대지',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+    `#40=IFCBUILDING('${gid(40)}',$,'건물',$,$,$,$,$,.ELEMENT.,$,$,$);`,
+    `#60=IFCRELAGGREGATES('${gid(60)}',$,$,$,#1,(#30));`,
+    `#61=IFCRELAGGREGATES('${gid(61)}',$,$,$,#30,(#40));`,
+    `#62=IFCRELAGGREGATES('${gid(62)}',$,$,$,#40,(#100));`,
+    `#100=IFCBUILDINGSTOREY('${gid(100)}',$,'1층',$,$,$,$,$,.ELEMENT.,0.);`,
+    `#200=IFCWALL('${gid(200)}',$,'벽-1',$,$,#102,#103,$,.STANDARD.);`,
+    `#201=IFCWALL('${gid(201)}',$,'벽-2',$,$,#102,#103,$,.STANDARD.);`,
+    `#210=IFCWALLTYPE('${gid(210)}',$,'기본 벽',$,$,$,$,$,$,.STANDARD.);`,
+    `#211=IFCRELDEFINESBYTYPE('${gid(211)}',$,$,$,(#200,#201),#210);`,
+    `#150=IFCRELCONTAINEDINSPATIALSTRUCTURE('${gid(150)}',$,$,$,(#200,#201),#100);`,
+    "#700=IFCMATERIAL('콘크리트',$,$);",
+    '#702=IFCMATERIALLAYER(#700,200.,.F.,$,$,$,$);',
+    "#704=IFCMATERIALLAYERSET((#702),'벽 200',$);",
+    '#705=IFCMATERIALLAYERSETUSAGE(#704,.AXIS2.,.POSITIVE.,0.,$);',
+    `#706=IFCRELASSOCIATESMATERIAL('${gid(706)}',$,$,$,(#200,#201),#705);`,
+  ];
+  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('l.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
+}
+
+/** 16차: 경로 이름을 한국어로만 읽어, 다른 언어 화면에서는 보이는 이름을 넣어도 「읽지 못한 경로」였고 재질 두께 합계를 넣을 길이 없었다 */
+describe('path names typed in the screen language (16차)', () => {
+  it('reads the German names in the schedule columns and totals and heads every path column with the word that was picked, in the singular', async () => {
+    history.replaceState(null, '', '/de/');
+    document.body.innerHTML = '<div id="app"></div>';
+    const root = document.getElementById('app')!;
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+    app.mount();
+    dispose = await installLocalization(root);
+    await expect(app.openFile(new Blob([layeredIfc()]), 'l.ifc')).resolves.toBe(true);
+    (root.querySelector('[aria-label="Bauteilliste"]') as HTMLButtonElement).click();
+    await tick();
+    const dlg = document.querySelector('dialog')!;
+    // 고르기 이름은 단수(전에는 목록 탭 이름 「Klassen」·「Geschosse」)
+    expect([...dlg.querySelectorAll('.checks label')].map((l) => l.textContent).slice(1, 5)).toEqual(['Klasse', 'Geschoss', 'Typ', 'Material']);
+    dlg.querySelectorAll('select')[1]!.value = '3';
+    dlg.querySelectorAll<HTMLInputElement>('.checks input').forEach((c) => (c.checked = false));
+    dlg.querySelector<HTMLInputElement>('input[aria-label="Weitere Spalten"]')!.value = 'Name, geschoss, Klasse';
+    dlg.querySelector<HTMLInputElement>('input[aria-label="Summe"]')!.value = 'Materialdicke';
+    const button = (text: string) => [...dlg.querySelectorAll('button')].find((b) => b.textContent === text)!;
+    button('Vorschau').click();
+    for (let i = 0; i < 200 && button('CSV speichern').disabled; i++) await new Promise((r) => setTimeout(r, 2));
+    await tick();
+    // 전에는 「Nicht lesbare Pfade: geschoss, Klasse, Materialdicke」. 형식 머리는 고른 「Typ」(전에는 탭 이름 「Typen」)
+    expect([...dlg.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Typ', 'Name', 'Geschoss', 'Klasse', 'Materialdicke (mm)', 'Anzahl']);
+    expect([...dlg.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent))[0]).toEqual(['기본 벽', '벽-1, 벽-2', '1층', 'IfcWall', '400', '2']);
+    expect(dlg.querySelector('tfoot')!.textContent).toContain('Summe');
+    // 안내가 합계에 넣을 이름을 화면 언어로 알린다
+    expect(dlg.querySelector('.hint')!.textContent).toContain('„Materialdicke“');
+    expect(leftovers(dlg)).toEqual([]);
+    dlg.remove();
+    app.closeToStart();
+  });
+
+  it('colours by the material thickness typed in English in the custom path box', async () => {
+    history.replaceState(null, '', '/en/');
+    document.body.innerHTML = '<div id="app"></div>';
+    const root = document.getElementById('app')!;
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+    app.mount();
+    dispose = await installLocalization(root);
+    await expect(app.openFile(new Blob([layeredIfc()]), 'l.ifc')).resolves.toBe(true);
+    (root.querySelector('[aria-label="Colour by property"]') as HTMLButtonElement).click();
+    await tick();
+    const dlg = document.querySelector('dialog')!;
+    const sel = dlg.querySelector('select')!;
+    sel.value = 'custom';
+    sel.dispatchEvent(new Event('change'));
+    dlg.querySelector<HTMLInputElement>('input[aria-label="Property path"]')!.value = 'Material thickness';
+    [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'Apply colours')!.click();
+    for (let i = 0; i < 200 && !root.querySelector('.legend'); i++) await new Promise((r) => setTimeout(r, 2));
+    // 전에는 「Couldn't read the path.」
+    expect(root.querySelector('.legend-path')!.textContent).toBe('Material thickness');
+    expect([...root.querySelectorAll('.legend-item')].map((b) => [b.querySelector('.ftext, .dim')!.textContent, b.querySelector('.count')!.textContent])).toEqual([['200 mm', '2']]);
     app.closeToStart();
   });
 });

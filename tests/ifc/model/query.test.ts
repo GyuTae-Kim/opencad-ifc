@@ -110,7 +110,8 @@ describe('일람표', () => {
         { qto: 'Qto_WallBaseQuantities', q: 'Length' },
       ],
     });
-    expect(r.header).toEqual(['타입', 'Pset_WallCommon.FireRating', 'Qto_WallBaseQuantities.NetVolume (m³)', 'Qto_WallBaseQuantities.Length (mm)', COUNT_HEADER]);
+    // 16차: 형식 머리는 고르기·범례와 같은 「형식」(전에는 목록 탭 이름 「타입」)
+    expect(r.header).toEqual(['형식', 'Pset_WallCommon.FireRating', 'Qto_WallBaseQuantities.NetVolume (m³)', 'Qto_WallBaseQuantities.Length (mm)', COUNT_HEADER]);
     expect(r.rows).toHaveLength(2);
     expect(r.rows[0]![0]).toBe('Basic Wall 200');
     expect(r.rows[0]![1]).toBe('1h');
