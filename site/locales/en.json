@@ -1,6 +1,7 @@
 {
   "\"{0}\" 사본을 찾지 못했습니다. 파일을 다시 골라 여세요.": "Couldn't find the saved copy of \"{0}\". Please choose the file again.",
   "(값 없음)": "(no value)",
+  "(기타)": "(other)",
   ".ifc·.ifczip 파일만 열 수 있습니다.": "Only .ifc and .ifczip files can be opened.",
   ".ifc·.ifczip 파일을 골라 여세요": "Choose an .ifc or .ifczip file to open",
   ".ifc·.ifczip 파일을 여기에 끌어다 놓으세요": "Drop an .ifc or .ifczip file here",
@@ -42,6 +43,7 @@
   "같음": "equals",
   "개발자 포트폴리오": "Developer portfolio",
   "개인정보 처리 안내": "Privacy notice",
+  "개수": "Count",
   "거리 {0}": "Distance {0}",
   "거리 측정": "Measure distance",
   "거리·각도·면적 측정": "Measure distance, angle or area",
@@ -196,6 +198,7 @@
   "문서 닫기": "Close document",
   "문서 메뉴": "Document menu",
   "미리 보기": "Preview",
+  "미배정": "Unassigned",
   "밝은 테마": "Light theme",
   "방문 통계 설정": "Visit statistics settings",
   "방향 뒤집기": "Flip direction",

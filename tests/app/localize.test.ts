@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { IfcApp } from '../../src/app/app';
-import { ModelClient } from '../../src/app/client';
+import { ModelClient, type WorkerLike } from '../../src/app/client';
 import { installLocalization } from '../../src/app/i18n';
+import type { PropPath, ToModel } from '../../src/contracts';
+import { ModelSession } from '../../src/worker/session';
 import { FakeWorker, smallIndex, tick, wallInfo } from './fakes';
 
 const HANGUL = /[가-힣]/;
@@ -64,5 +66,154 @@ describe('localization layer', () => {
     expect(root.querySelector('.props-title')!.textContent).toBe('벽-01');
     expect(root.querySelector('.doc-name')!.textContent).toBe('건물.ifc');
     expect(root.querySelector('.status')!.textContent).toContain('3 with geometry · 1 failed');
+  });
+});
+
+/** 실제 모델 세션을 같은 스레드에서 돌리는 워커 대역(메시지는 다음 차례에 넘긴다) */
+class SessionWorker implements WorkerLike {
+  onmessage: ((ev: MessageEvent) => unknown) | null = null;
+  onerror: ((ev: ErrorEvent) => unknown) | null = null;
+  onmessageerror: ((ev: MessageEvent) => unknown) | null = null;
+  terminated = false;
+  private readonly session = new ModelSession((data) => {
+    setTimeout(() => {
+      if (!this.terminated) this.onmessage?.({ data } as MessageEvent);
+    }, 0);
+  });
+  postMessage(message: unknown): void {
+    void Promise.resolve().then(() => this.session.receive(message as ToModel));
+  }
+  terminate(): void {
+    this.terminated = true;
+  }
+}
+
+const gid = (n: number) => '0' + String(n).padStart(21, '0');
+
+/**
+ * 한국어 파일: 층 둘(1층 · 지하1층)에 형상 있는 벽 68개. 「공통.구분」 값은 파일 값 「기타」 셋과 서로 다른 65가지(모두 66가지 —
+ * 색칠은 63가지와 나머지 셋을 묶은 「기타」 무리), 층에 들지 않은 벽 하나(공간 트리 「미배정」 마디, 구분 값 없음)
+ */
+function koreanIfc(): string {
+  const lines = [
+    `#1=IFCPROJECT('${gid(1)}',$,'프로젝트',$,$,$,$,(#20),#10);`,
+    '#10=IFCUNITASSIGNMENT((#11));',
+    '#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);",
+    '#21=IFCAXIS2PLACEMENT3D(#22,$,$);',
+    '#22=IFCCARTESIANPOINT((0.,0.,0.));',
+    "#23=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#20,$,.MODEL_VIEW.,$);",
+    '#24=IFCDIRECTION((0.,0.,1.));',
+    `#30=IFCSITE('${gid(30)}',$,'대지',$,$,$,$,$,.ELEMENT.,$,$,$,$,$);`,
+    `#40=IFCBUILDING('${gid(40)}',$,'건물',$,$,$,$,$,.ELEMENT.,$,$,$);`,
+    `#60=IFCRELAGGREGATES('${gid(60)}',$,$,$,#1,(#30));`,
+    `#61=IFCRELAGGREGATES('${gid(61)}',$,$,$,#30,(#40));`,
+    `#62=IFCRELAGGREGATES('${gid(62)}',$,$,$,#40,(#1000,#1100));`,
+    `#1000=IFCBUILDINGSTOREY('${gid(1000)}',$,'1층',$,$,$,$,$,.ELEMENT.,0.);`,
+    `#1100=IFCBUILDINGSTOREY('${gid(1100)}',$,'지하1층',$,$,$,$,$,.ELEMENT.,-3000.);`,
+    '#102=IFCLOCALPLACEMENT($,#21);',
+    '#103=IFCPRODUCTDEFINITIONSHAPE($,$,(#111));',
+    "#111=IFCSHAPEREPRESENTATION(#23,'Body','SweptSolid',(#112));",
+    '#112=IFCEXTRUDEDAREASOLID(#113,#21,#24,3000.);',
+    '#113=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,5000.,200.);',
+    `#900=IFCWALL('${gid(900)}',$,'떠 있는 벽',$,$,#102,#103,$,.STANDARD.);`,
+  ];
+  const floors: number[][] = [[], []];
+  for (let i = 0; i < 68; i++) {
+    const w = 2000 + i * 10;
+    floors[i % 2]!.push(w);
+    lines.push(
+      `#${w}=IFCWALL('${gid(w)}',$,'벽-${i}',$,$,#102,#103,$,.STANDARD.);`,
+      `#${w + 1}=IFCPROPERTYSINGLEVALUE('구분',$,IFCLABEL('${i < 3 ? '기타' : `구분${i}`}'),$);`,
+      `#${w + 2}=IFCPROPERTYSET('${gid(w + 2)}',$,'공통',$,(#${w + 1}));`,
+      `#${w + 3}=IFCRELDEFINESBYPROPERTIES('${gid(w + 3)}',$,$,$,(#${w}),#${w + 2});`,
+    );
+  }
+  floors.forEach((ws, k) => lines.push(`#${1050 + 100 * k}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${gid(1050 + 100 * k)}',$,$,$,(${ws.map((w) => `#${w}`).join(',')}),#${1000 + 100 * k});`));
+  return `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('k.ifc','2026-12-21T00:00:00',(''),(''),'OpenCAD','OpenCAD','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+${lines.join('\n')}
+ENDSEC;
+END-ISO-10303-21;
+`;
+}
+
+/** 번역층을 세운 앱에 한국어 파일을 실제 모델 세션으로 연다(path: 언어 쪽 주소) */
+async function openKorean(path: string) {
+  history.replaceState(null, '', path);
+  document.body.innerHTML = '<div id="app"></div>';
+  const root = document.getElementById('app')!;
+  const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+  app.mount();
+  dispose = await installLocalization(root);
+  await expect(app.openFile(new Blob([koreanIfc()]), '한국어.ifc')).resolves.toBe(true);
+  const colorBy = (p: PropPath): Promise<void> => (app as unknown as { colorBy(p: PropPath): Promise<void> }).colorBy(p);
+  return { app, root, colorBy };
+}
+
+/** 15차: 영어·독일어 화면에서 번역층이 옮기지 않는 칸(파일 글 칸 translate="no")에 앱이 만든 한국어 글이 남던 자리 */
+describe('app words outside the file-text slots (15차)', () => {
+  it('shows the legend path, the 「기타」 group, the unassigned tree node and the schedule header words in English, apart from the same words as file values', async () => {
+    const { app, root, colorBy } = await openKorean('/en/');
+    // 공간 트리 「미배정」 마디(층에 들지 않은 요소를 모은 워커 마디): 화면 글, 클래스 칸은 비움(전에는 파일 글 칸의 「미배정」과 「#65535」)
+    const unassigned = [...root.querySelectorAll('.tree-row')].find((r) => r.querySelector('.name')!.textContent === 'Unassigned')!;
+    expect(unassigned).toBeDefined();
+    expect(unassigned.querySelector('.name')!.closest('[translate="no"]')).toBeNull();
+    expect(unassigned.querySelector('.cls')!.textContent).toBe('');
+
+    // 범례: 파일 값 「기타」(벽 셋)는 파일 글 그대로, 64가지를 넘어 묶은 나머지는 화면 글 「(기타)」 — 전에는 둘 다 파일 글 칸의 「기타」
+    await colorBy({ pset: '공통', prop: '구분' });
+    const items = [...root.querySelectorAll('.legend-item')].map((b) => [b.querySelector('.ftext, .dim')!.textContent, b.querySelector('.count')!.textContent, !!b.querySelector('[translate="no"]')]);
+    expect(items).toHaveLength(65);
+    expect(items[0]).toEqual(['기타', '3', true]);
+    expect(items.slice(-2)).toEqual([
+      ['(other)', '3', false],
+      ['(no value)', '1', false],
+    ]);
+    expect(items.filter(([label]) => label === '기타')).toHaveLength(1);
+    // 경로 이름: 「세트.속성」은 파일 글, 층은 화면 글(전에는 파일 글 칸의 「층」)
+    expect(root.querySelector('.legend-path')!.closest('[translate="no"]')).not.toBeNull();
+    await colorBy({ storey: true });
+    const path = root.querySelector('.legend-path')!;
+    expect(path.textContent).toBe('Storeys');
+    expect(path.closest('[translate="no"]')).toBeNull();
+    expect(leftovers(root.querySelector('.legend')!)).toEqual([]);
+
+    // 일람표 미리 보기(층으로 묶음): 머리의 층·클래스·개수가 영어(전에는 파일 글 칸의 「층」·「클래스」·「개수」), 층 이름·요소 이름은 파일 글
+    (root.querySelector('[aria-label="Schedule"]') as HTMLButtonElement).click();
+    await tick();
+    const dlg = document.querySelector('dialog')!;
+    dlg.querySelectorAll('select')[1]!.value = '2';
+    const button = (text: string) => [...dlg.querySelectorAll('button')].find((b) => b.textContent === text)!;
+    button('Preview').click();
+    for (let i = 0; i < 200 && button('Save CSV').disabled; i++) await new Promise((r) => setTimeout(r, 2));
+    await tick();
+    expect([...dlg.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Storeys', 'Name', 'Classes', 'Storeys', 'Count']);
+    expect(leftovers(dlg)).toEqual([]);
+    expect(dlg.querySelector('tbody td')!.textContent).toBe('지하1층');
+    app.closeToStart();
+  });
+
+  it('keeps the isolation reason and the legend path in the new language after switching languages (ko → de)', async () => {
+    const { app, root, colorBy } = await openKorean('/');
+    // 벽-0(#2000)을 골라 격리
+    app.select([2000]);
+    app.isolateSelected();
+    await colorBy({ storey: true });
+    expect(root.querySelector('.st.iso')!.textContent).toContain('고른 것');
+    root.querySelector<HTMLButtonElement>('.language-trigger')!.click();
+    document.querySelector<HTMLButtonElement>('[data-language="de"]')!.click();
+    for (let i = 0; i < 200 && document.documentElement.lang !== 'de'; i++) await new Promise((r) => setTimeout(r, 2));
+    await tick();
+    // 전에는 연 때의 언어로 옮긴 「고른 것」을 파일 글 칸에 두어 독일어 화면에도 한국어로 남았다
+    expect(root.querySelector('.st.iso')!.textContent).toContain('Auswahl');
+    expect(leftovers(root.querySelector('.st.iso')!)).toEqual([]);
+    expect(root.querySelector('.legend-path')!.textContent).toBe('Geschosse');
+    app.closeToStart();
   });
 });

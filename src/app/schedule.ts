@@ -3,7 +3,7 @@
  * CSV는 UTF-8 BOM과 수식 막기(csv.ts csvCell). 고르기 → 질의는 schedulespec.ts(IFC CSV 변환 쪽과 같은 함수)
  */
 import type { ModelIndexData, ScheduleResult, ScheduleSpec } from '../contracts';
-import { csvBlob, scheduleCsv } from './csv';
+import { csvBlob, headerWord, scheduleCsv } from './csv';
 import { data, dialogFrame, h, openDialog } from './dom';
 import { fmtCount, fmtNum } from './format';
 import { COLUMN_PRESETS, DEFAULT_COLUMNS, scheduleSpec } from './schedulespec';
@@ -77,7 +77,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
     }
   });
   save.addEventListener('click', () => {
-    if (result) host.save(csvBlob(scheduleCsv(result, uiText('합계'))), exportName('schedule', 'csv'));
+    if (result) host.save(csvBlob(scheduleCsv(result, uiText)), exportName('schedule', 'csv'));
   });
   foot.append(no, save, run);
   openDialog(dlg);
@@ -85,7 +85,15 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
 
 /** 결과 표(앞 PREVIEW_ROWS줄) */
 export function scheduleTable(r: ScheduleResult): HTMLElement {
-  const head = h('tr', {}, ...r.header.map((t) => h('th', { scope: 'col' }, data(t))));
+  // 머리의 화면 낱말(층·개수 등)은 번역층이 옮기고 단위 꼬리·속성 이름은 그대로(15차 — 전에는 모두 파일 글 칸이라 다른 언어 화면에서도 「층」·「개수」)
+  const head = h(
+    'tr',
+    {},
+    ...r.header.map((t) => {
+      const w = headerWord(t);
+      return h('th', { scope: 'col' }, ...(w ? [h('span', {}, w.word), w.unit] : [data(t)]));
+    }),
+  );
   const body = h('tbody');
   for (const row of r.rows.slice(0, PREVIEW_ROWS)) body.append(h('tr', {}, ...row.map((v) => h('td', { class: typeof v === 'number' ? 'num' : '' }, data(v === null ? '' : typeof v === 'number' ? fmtNum(v) : v)))));
   const table = h('table', { class: 'sched' }, h('thead', {}, head), body);

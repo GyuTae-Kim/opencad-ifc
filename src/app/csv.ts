@@ -29,12 +29,31 @@ export function toCsv(rows: readonly (readonly (string | number | null | undefin
   return rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
-/** 일람표 결과 → CSV 글(머리 줄, 본문, 합계가 있으면 끝에 「합계」 줄) */
-export function scheduleCsv(r: ScheduleResult, totalLabel = '합계'): string {
-  const rows: (string | number | null)[][] = [r.header, ...r.rows];
+/**
+ * 일람표 머리 가운데 워커가 쓴 화면 낱말(사전 열쇠 — ifc/model paths.ts pathHeader의 클래스·층·타입·재질·재질 두께, schedule.ts COUNT_HEADER).
+ * 속성 이름(Name 등 IFC 이름)·「세트.속성」 머리는 파일 글이라 이 낱말과 겹치지 않는다(속성 경로 머리에는 늘 점이 든다)
+ */
+const HEADER_WORDS = new Set(['클래스', '층', '타입', '재질', '재질 두께', '개수']);
+
+/** 머리 칸 → 화면 낱말과 단위 꼬리(「재질 두께 (mm)」 → 「재질 두께」 · 「 (mm)」). 파일 글 머리면 null */
+export function headerWord(cell: string): { word: string; unit: string } | null {
+  const m = /^(.*?)( \([^()]*\))?$/.exec(cell)!;
+  return HEADER_WORDS.has(m[1]!) ? { word: m[1]!, unit: m[2] ?? '' } : null;
+}
+
+/**
+ * 일람표 결과 → CSV 글(머리 줄, 본문, 합계가 있으면 끝에 「합계」 줄). text: 화면 글(머리의 화면 낱말·「합계」)을 화면 언어로(앱·변환 쪽은 uiText).
+ * 15차: 전에는 「합계」만 옮겨 영어 화면의 CSV 머리가 「층,클래스,…,개수」였다(속성 이름·파일 값은 그대로)
+ */
+export function scheduleCsv(r: ScheduleResult, text: (ko: string) => string = (ko) => ko): string {
+  const header = r.header.map((c) => {
+    const w = headerWord(c);
+    return w ? text(w.word) + w.unit : c;
+  });
+  const rows: (string | number | null)[][] = [header, ...r.rows];
   if (r.totals.some((t) => t !== null)) {
     const t: (string | number | null)[] = r.totals.map((x) => x);
-    if (t[0] === null || t[0] === undefined) t[0] = totalLabel;
+    if (t[0] === null || t[0] === undefined) t[0] = text('합계');
     rows.push(t);
   }
   return toCsv(rows);

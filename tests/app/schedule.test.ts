@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
+// 다섯 언어 사전을 번역기에 넣는다(화면 언어 글 uiText)
+import '../../site/i18n.mjs';
 import { readBytes } from '../../src/app/app';
-import { csvBlob, csvCell, exportName, scheduleCsv, toCsv } from '../../src/app/csv';
+import { csvBlob, csvCell, exportName, headerWord, scheduleCsv, toCsv } from '../../src/app/csv';
 import { parsePath, pathLabel, summable } from '../../src/app/format';
 import { parsePathList, scheduleFilter, scheduleTable } from '../../src/app/schedule';
+import { setScreenLanguage, uiText } from '../../src/app/screen';
 import type { ScheduleResult } from '../../src/contracts';
 
 describe('CSV cells', () => {
@@ -67,6 +70,32 @@ describe('schedule CSV', () => {
   it('names exports after the document', () => {
     expect(exportName('타워 A.ifczip', 'schedule', 'csv')).toBe('타워 A-schedule.csv');
     expect(exportName('a/b:c.ifc', '', 'png')).toBe('a_b_c.png');
+  });
+
+  // 15차: 워커가 쓴 머리 낱말(층·클래스·재질 두께·개수 — 사전 열쇠)은 파일 글 칸이라 다른 언어 화면의 미리 보기·CSV에도 한국어였다
+  it('puts the worker header words in the screen language and keeps property names and file values as they are', () => {
+    const grouped: ScheduleResult = {
+      header: ['층', 'Name', 'Pset_층.높이 (mm)', '재질 두께 (mm)', '개수'],
+      rows: [['1층', '벽, 기둥', 3000, 200, 2]],
+      totals: [null, null, null, 200, 2],
+    };
+    expect(headerWord('재질 두께 (mm)')).toEqual({ word: '재질 두께', unit: ' (mm)' });
+    expect(headerWord('개수')).toEqual({ word: '개수', unit: '' });
+    // 속성 경로 머리(점이 든 「세트.속성」)·IFC 속성 이름은 파일 글
+    expect(headerWord('Pset_층.높이 (mm)')).toBeNull();
+    expect(headerWord('Name')).toBeNull();
+    setScreenLanguage('en');
+    try {
+      expect(scheduleCsv(grouped, uiText).split('\r\n')).toEqual(['Storeys,Name,Pset_층.높이 (mm),Material thickness (mm),Count', '1층,"벽, 기둥",3000,200,2', 'Total,,,200,2', '']);
+    } finally {
+      setScreenLanguage('ko');
+    }
+    // 한국어 화면(앱 원문)은 그대로
+    expect(scheduleCsv(grouped).split('\r\n')[0]).toBe('층,Name,Pset_층.높이 (mm),재질 두께 (mm),개수');
+    // 미리 보기: 화면 낱말은 번역층이 옮기는 칸, 단위 꼬리는 글 그대로, 속성 경로 머리는 파일 글 칸(translate="no")
+    const th = [...scheduleTable(grouped).querySelectorAll('thead th')];
+    expect(th.map((c) => c.textContent)).toEqual(grouped.header);
+    expect(th.map((c) => !!c.querySelector('[translate="no"]'))).toEqual([false, true, true, false, false]);
   });
 
   it('previews the table with numbers right-aligned and a totals footer', () => {

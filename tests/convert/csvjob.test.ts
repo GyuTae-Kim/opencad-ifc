@@ -220,6 +220,8 @@ describe('CSV maker with the real model worker session', () => {
     const { maker } = harness();
     const mine = await convert(maker, SAMPLE, 'house.ifc', t);
     expect((await textOf(mine.blob)).split('\r\n').at(-2)).toMatch(/^Total,/);
+    // 15차: 머리의 화면 낱말(층·클래스·개수)도 화면 언어로(전에는 「층,클래스,…,개수」), 수량 경로·단위는 그대로
+    expect((await textOf(mine.blob)).split('\r\n')[0]).toBe('Storeys,Classes,Qto_SpaceBaseQuantities.NetFloorArea (m²),Count');
     expect(await bytesOf(mine.blob)).toEqual(await bytesOf((await appCsv(SAMPLE, 'house.ifc', t)).blob));
     maker.release();
   });
