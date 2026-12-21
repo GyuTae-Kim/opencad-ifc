@@ -93,8 +93,8 @@ export class CsvMaker {
       this.client.close(model);
     }
     if (!result.rows.length) throw new ConvertFailed(noRowsFailure());
-    // 앱 「CSV 저장」과 같은 바이트: UTF-8 BOM·CRLF·수식 막기, 합계 줄 글은 화면 언어
-    return { blob: csvBlob(scheduleCsv(result, uiText('합계'))), name: exportName(file.name, 'schedule', 'csv'), rows: result.rows.length, elements: elementCount(result, grouped), warnings };
+    // 앱 「CSV 저장」과 같은 바이트: UTF-8 BOM·CRLF·수식 막기, 머리의 화면 낱말·합계 줄 글은 화면 언어
+    return { blob: csvBlob(scheduleCsv(result, uiText)), name: exportName(file.name, 'schedule', 'csv'), rows: result.rows.length, elements: elementCount(result, grouped), warnings };
   }
 
   /** 돌던 해석을 멈춘다(워커를 끝낸다 — 다음 파일은 새 워커) */

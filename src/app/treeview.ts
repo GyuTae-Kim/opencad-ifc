@@ -100,7 +100,10 @@ export class TreeView {
       e.stopPropagation();
       this.host.toggleVisible(n);
     });
-    row.append(tw, eye, h('span', { class: 'cls', translate: 'no' }, m.className(n)), data(m.label(n), 'name'));
+    // 번호 0 마디는 워커가 층에 들지 않은 요소를 모은 「미배정」 마디(ifc/model spatial.ts UNASSIGNED_NAME — 파일 개체가 아님): 이름은 화면 글(번역층이 옮김),
+    // 클래스 칸은 비운다(15차 — 전에는 파일 글 칸이라 다른 언어 화면에서도 「미배정」이었고 클래스 칸에 「#65535」가 보였다)
+    const virtual = id === 0;
+    row.append(tw, eye, h('span', { class: 'cls', translate: 'no' }, virtual ? '' : m.className(n)), virtual ? h('span', { class: 'name' }, m.label(n)) : data(m.label(n), 'name'));
     row.addEventListener('click', (e) => {
       this.focusRow = i;
       this.host.select(n, e.ctrlKey || e.metaKey || e.shiftKey);

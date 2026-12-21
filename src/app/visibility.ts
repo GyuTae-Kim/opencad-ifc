@@ -26,6 +26,8 @@ export class Visibility {
   isolated: Set<ExpressId> | null = null;
   /** 격리 까닭(층만 보기·검색 결과 등 — 상태 막대 글) */
   isolateLabel = '';
+  /** 격리 까닭이 화면 글(「고른 것」·「검색 결과」 — 한국어 원문, 번역층이 옮김)인지. 아니면 파일 글(층 이름) */
+  isolateUi = false;
   xray = false;
   /** 속성별 색칠: 요소 → 색 */
   readonly colors = new Map<ExpressId, Rgba>();
@@ -94,9 +96,10 @@ export class Visibility {
     for (const id of ids) this.hidden.add(id);
   }
 
-  isolate(ids: Iterable<ExpressId>, label = ''): void {
+  isolate(ids: Iterable<ExpressId>, label = '', ui = false): void {
     this.isolated = new Set(ids);
     this.isolateLabel = label;
+    this.isolateUi = ui;
     // 격리한 것은 숨김에서 꺼낸다(숨긴 요소를 격리하면 아무것도 안 보이지 않게)
     for (const id of this.isolated) this.hidden.delete(id);
   }
@@ -106,6 +109,7 @@ export class Visibility {
     this.hidden.clear();
     this.isolated = null;
     this.isolateLabel = '';
+    this.isolateUi = false;
   }
 
   setClassVisible(cls: TypeCode, on: boolean): void {

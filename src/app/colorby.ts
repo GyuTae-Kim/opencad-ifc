@@ -14,6 +14,13 @@ export interface ColorGroup {
 }
 
 /**
+ * 워커가 64개를 넘는 값을 줄여 묶은 「기타」 무리의 글(ifc/model colorby.ts OTHER_LABEL — 파일 값이 될 수 없는 NUL 한 글자).
+ * 범례는 이 무리를 화면 글 「(기타)」로 보인다(15차 — 전에는 워커의 한국어 「기타」가 파일 글 칸이라 다른 언어 화면에서도 한국어였고,
+ * 실제 속성 값 「기타」와 가려지지 않았다)
+ */
+export const OTHER_GROUP = '\u0000';
+
+/**
  * 결과 → 색 붙인 묶음. 워커가 정한 차례(개수 많은 것부터 — 같으면 수는 작은 것부터, 층은 층 목록 높이 차례)를 그대로 두고,
  * 빈 값 「(값 없음)」만 맨 끝에 회색. 14차: 전에는 여기서 개수·글자순으로 다시 늘어놓아 층 범례의 높이 차례와
  * 같은 개수인 수 무리의 차례(「200 mm」 · 「1000 mm」)가 흐트러졌다
@@ -90,9 +97,13 @@ export function legendView(path: PropPath, groups: readonly ColorGroup[], host: 
   for (const g of groups) {
     const sw = h('span', { class: 'swatch', 'aria-hidden': 'true' });
     sw.style.background = cssColor(g.color);
-    const b = h('button', { type: 'button', class: 'legend-item', title: '이 값의 요소 고르기' }, sw, g.label === '' ? h('span', { class: 'dim' }, '(값 없음)') : data(g.label), h('span', { class: 'count' }, fmtCount(g.ids.length)));
+    const name = g.label === '' ? h('span', { class: 'dim' }, '(값 없음)') : g.label === OTHER_GROUP ? h('span', { class: 'dim' }, '(기타)') : data(g.label);
+    const b = h('button', { type: 'button', class: 'legend-item', title: '이 값의 요소 고르기' }, sw, name, h('span', { class: 'count' }, fmtCount(g.ids.length)));
     b.addEventListener('click', () => host.selectIds(g.ids));
     list.append(h('li', {}, b));
   }
-  return h('section', { class: 'legend', 'aria-label': '범례' }, h('div', { class: 'legend-head' }, h('strong', {}, '범례'), data(pathLabel(path), 'legend-path'), close), list);
+  // 경로 이름: 클래스·층·형식·재질은 화면 글(번역층이 옮김), 속성 이름·「세트.속성」은 파일 글(15차 — 전에는 모두 파일 글 칸이라 다른 언어 화면에서도 「층」)
+  const named = 'attr' in path || 'pset' in path || 'qto' in path;
+  const title = named ? data(pathLabel(path), 'legend-path') : h('span', { class: 'legend-path' }, pathLabel(path));
+  return h('section', { class: 'legend', 'aria-label': '범례' }, h('div', { class: 'legend-head' }, h('strong', {}, '범례'), title, close), list);
 }

@@ -1122,7 +1122,7 @@ export class IfcApp {
     const ids = this.selectedOrWarn();
     if (!ids) return;
     this.storeyOnly = null;
-    this.vis.isolate(ids, uiText('고른 것'));
+    this.vis.isolate(ids, '고른 것', true);
     this.visChanged();
   }
 
@@ -1141,7 +1141,9 @@ export class IfcApp {
     if (iso) {
       const b = h('button', { type: 'button', class: 'mini' }, '모두 보이기');
       b.addEventListener('click', () => this.showAll());
-      this.status.iso.replaceChildren(h('span', {}, '격리: '), data(this.vis.isolateLabel), ' ', b);
+      // 「고른 것」·「검색 결과」는 화면 글(번역층이 옮김 — 15차: 전에는 연 때의 언어로 옮겨 파일 글 칸에 두어 화면 언어를 바꾸면 그대로 남았다), 층 이름은 파일 글
+      const why = this.vis.isolateUi ? h('span', {}, this.vis.isolateLabel) : data(this.vis.isolateLabel);
+      this.status.iso.replaceChildren(h('span', {}, '격리: '), why, ' ', b);
     }
     this.treeView?.redrawAll();
     // 목록 체크·눌림을 새 상태로 — 초점이 든 목록은 다시 그리지 않는다(초점을 잃지 않게. 그 목록은 스스로 맞췄다)
@@ -1176,7 +1178,7 @@ export class IfcApp {
       search: (f: Filter) => this.client.search(f),
       isolate: (ids, label) => {
         this.storeyOnly = null;
-        this.vis.isolate(ids, uiText(label));
+        this.vis.isolate(ids, label, true);
         this.visChanged();
         this.fitTo(ids);
       },
