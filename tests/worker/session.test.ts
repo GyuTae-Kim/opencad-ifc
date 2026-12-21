@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ElementInfo, FromGeom, FromModel, GeometryBatch, ModelIndexData } from '../../src/contracts';
 import { openIfc } from '../../src/ifc/parse';
 import { ModelSession } from '../../src/worker/session';
+import { planCutZ } from '../../src/app/section';
 import { zip } from '../ifc/parse/zip';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
@@ -329,4 +330,89 @@ describe('sample house (public/samples)', () => {
     expect(products.filter((p) => p.status !== 'ok').map((p) => p.id)).toEqual([]);
     expect(out.at(-1)).toMatchObject({ t: 'geometryDone', failed: 0 });
   });
+});
+
+/**
+ * 두 층(1F·2F)에 바닥 슬래브가 하나씩 있는 IFC4(mm). building: 건물 배치 높이, place: 층 배치의 자기 높이(건물 기준),
+ * elev: 층 Elevation 속성 글($ = 없음), slab: 슬래브 윗면의 층 좌표 높이(슬래브는 그 아래로 두께 200 — 윗면이 층 바닥)
+ */
+function storeyFile(o: { building: number; place: [number, number]; elev: [string, string]; slab: [number, number] }): string {
+  const lines = [
+    `#1=IFCPROJECT('${g(1)}',$,'Storeys',$,$,$,$,(#20),#10);`,
+    '#10=IFCUNITASSIGNMENT((#11,#12));',
+    '#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    '#12=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);',
+    "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);",
+    '#21=IFCAXIS2PLACEMENT3D(#22,$,$);',
+    '#22=IFCCARTESIANPOINT((0.,0.,0.));',
+    "#23=IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,#20,$,.MODEL_VIEW.,$);",
+    '#24=IFCDIRECTION((0.,0.,1.));',
+    `#30=IFCSITE('${g(30)}',$,'Site',$,$,#31,$,$,.ELEMENT.,$,$,$,$,$);`,
+    '#31=IFCLOCALPLACEMENT($,#21);',
+    `#40=IFCBUILDING('${g(40)}',$,'Building',$,$,#41,$,$,.ELEMENT.,$,$,$);`,
+    '#41=IFCLOCALPLACEMENT(#31,#42);',
+    '#42=IFCAXIS2PLACEMENT3D(#43,$,$);',
+    `#43=IFCCARTESIANPOINT((0.,0.,${o.building}.));`,
+    `#80=IFCRELAGGREGATES('${g(80)}',$,$,$,#1,(#30));`,
+    `#81=IFCRELAGGREGATES('${g(81)}',$,$,$,#30,(#40));`,
+    `#82=IFCRELAGGREGATES('${g(82)}',$,$,$,#40,(#50,#60));`,
+    '#90=IFCRECTANGLEPROFILEDEF(.AREA.,$,#91,5000.,5000.);',
+    '#91=IFCAXIS2PLACEMENT2D(#92,$);',
+    '#92=IFCCARTESIANPOINT((2500.,2500.));',
+  ];
+  for (const i of [0, 1]) {
+    const s = 50 + 10 * i;
+    const p = 100 + 10 * i;
+    lines.push(
+      `#${s}=IFCBUILDINGSTOREY('${g(s)}',$,'${i + 1}F',$,$,#${s + 1},$,$,.ELEMENT.,${o.elev[i]});`,
+      `#${s + 1}=IFCLOCALPLACEMENT(#41,#${s + 2});`,
+      `#${s + 2}=IFCAXIS2PLACEMENT3D(#${s + 3},$,$);`,
+      `#${s + 3}=IFCCARTESIANPOINT((0.,0.,${o.place[i]}.));`,
+      `#${p}=IFCSLAB('${g(p)}',$,'Slab-${i + 1}',$,$,#${p + 1},#${p + 5},$,.FLOOR.);`,
+      `#${p + 1}=IFCLOCALPLACEMENT(#${s + 1},#${p + 2});`,
+      `#${p + 2}=IFCAXIS2PLACEMENT3D(#${p + 3},$,$);`,
+      `#${p + 3}=IFCCARTESIANPOINT((0.,0.,${o.slab[i] - 200}.));`,
+      `#${p + 5}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${p + 6}));`,
+      `#${p + 6}=IFCSHAPEREPRESENTATION(#23,'Body','SweptSolid',(#${p + 7}));`,
+      `#${p + 7}=IFCEXTRUDEDAREASOLID(#90,#21,#24,200.);`,
+      `#${130 + i}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${g(130 + i)}',$,$,$,(#${p}),#${s});`,
+    );
+  }
+  return `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('storeys.ifc','2026-12-21T00:00:00',(''),(''),'OpenCAD','OpenCAD','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+${lines.join('\n')}
+ENDSEC;
+END-ISO-10303-21;
+`;
+}
+
+describe('층 바닥 높이 — 층 목록·층 평면 절단·섹션 박스 「범위 입력」이 그려진 형상과 같은 모형 좌표(11차)', () => {
+  // 층마다 바닥 슬래브의 윗면(모형 z = 장면 + shift)이 그 층의 바닥이다: 층 목록 높이는 그 값, 층 평면은 그보다 1.2 m 위를 자른다
+  const cases: [string, Parameters<typeof storeyFile>[0], [number, number]][] = [
+    ['건물을 100 m 올려 둔 파일(층 배치는 건물 기준 0 · 3000, Elevation 0 · 3000)', { building: 100000, place: [0, 3000], elev: ['0.', '3000.'], slab: [0, 0] }, [100, 103]],
+    ['건물을 100 m 올리고 층 배치는 건물 원점 그대로, 층 높이는 Elevation과 요소 배치가 싣는 파일', { building: 100000, place: [0, 0], elev: ['0.', '3000.'], slab: [0, 3000] }, [100, 103]],
+    ['Elevation이 배치와 다른 기준(해발 50 m 더함)인 파일', { building: 0, place: [0, 3000], elev: ['50000.', '53000.'], slab: [0, 0] }, [0, 3]],
+    ['층 배치는 원점 그대로, Elevation이 층 높이를 싣는 파일', { building: 0, place: [0, 0], elev: ['0.', '3000.'], slab: [0, 3000] }, [0, 3]],
+    ['Elevation이 없는 파일', { building: 0, place: [0, 3000], elev: ['$', '$'], slab: [0, 0] }, [0, 3]],
+    ['Elevation이 없고 건물을 100 m 올려 둔 파일', { building: 100000, place: [0, 3000], elev: ['$', '$'], slab: [0, 0] }, [100, 103]],
+  ];
+  for (const [title, file, floors] of cases)
+    it(title, async () => {
+      const { out } = await openSample(storeyFile(file));
+      const index = (out.find((m) => m.t === 'index') as { data: ModelIndexData }).data;
+      const products = out.filter((m): m is { t: 'batch'; batch: GeometryBatch } => m.t === 'batch').flatMap((m) => m.batch.products);
+      const top = (id: number): number => products.find((p) => p.id === id)!.bbox[5]!;
+      expect(index.storeys.map((s) => s.name)).toEqual(['1F', '2F']);
+      index.storeys.forEach((s, i) => {
+        // 층 목록 높이 = 슬래브 윗면의 모형 z(섹션 박스 「범위 입력」 칸과 같은 기준 — 장면 + shift)
+        expect.soft(s.elevation, `${s.name} 층 높이`).toBeCloseTo(floors[i]!, 6);
+        expect.soft(s.elevation, `${s.name} 층 높이 = 슬래브 윗면`).toBeCloseTo(top(100 + 10 * i) + index.shift[2], 3);
+        expect.soft(planCutZ(s, index.shift), `${s.name} 평면 절단`).toBeCloseTo(top(100 + 10 * i) + 1.2, 3);
+      });
+    });
 });

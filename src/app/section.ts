@@ -59,8 +59,9 @@ export function boxMargin(b: Box6): number {
 export const PLAN_CUT_HEIGHT = 1.2;
 
 /**
- * 층 평면의 장면 z. 층 높이(elevation)는 모형 좌표 미터라고 본다(contracts 주석의 장면 = 모형(m) − shift) —
- * 다르게 오면 여기만 고친다
+ * 층 평면의 장면 z. 층 높이(elevation)는 층 바닥의 모형 z(m — contracts 주석의 장면 = 모형(m) − shift). 11차부터 모델(src/ifc/model/spatial.ts)이
+ * 층·건물 배치와 Elevation 속성을 견주어 형상과 같은 좌표로 정한다(10차까지는 Elevation 속성 그대로라 건물을 올린 파일에서 어긋났다).
+ * 높이를 모르면(NaN) NaN — 앱은 자르지 않고 알린다
  */
 export function planCutZ(storey: ModelIndexData['storeys'][number], shift: ModelIndexData['shift']): number {
   return storey.elevation - shift[2] + PLAN_CUT_HEIGHT;

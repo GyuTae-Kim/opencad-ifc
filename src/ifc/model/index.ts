@@ -15,7 +15,7 @@ export interface BuildModelIndexOptions {
   model: ModelId;
   /** 프로젝트 이름이 비었을 때 쓸 이름(파일 이름) */
   name?: string;
-  /** 제품의 세계 좌표 이동(m, shift 전). 층 높이 보충과 원점 거리 진단에 쓴다. 워커가 배치를 풀어 준다 */
+  /** 제품의 세계 좌표 이동(m, shift 전). 층 바닥 높이(모형 z — 11차)와 원점 거리 진단에 쓴다. 워커가 배치를 풀어 준다 */
   placement?: (id: ExpressId) => readonly [number, number, number] | null;
 }
 

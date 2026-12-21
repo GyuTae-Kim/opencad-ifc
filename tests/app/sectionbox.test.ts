@@ -12,7 +12,7 @@ import { boxSizeText, faceAxis, faceCenter, faceDragDistance, faceFromInput, fac
 import { setScreenLanguage } from '../../src/app/screen';
 // 다섯 언어 사전을 번역기에 넣는다(앱 번역층 대신)
 import '../../site/i18n.mjs';
-import type { GeometryBatch } from '../../src/contracts';
+import type { GeometryBatch, ModelIndexData } from '../../src/contracts';
 import { FakeWorker, smallIndex, tick } from './fakes';
 
 const apps: IfcApp[] = [];
@@ -110,6 +110,12 @@ class FakeViewer {
   project(p: readonly number[]): ProjectedPoint {
     return front(this.ox)(p);
   }
+  /** 코어처럼 keepView 없이 새 장면을 세우면 단면을 걷고 알린다(코어 viewer.ts setScene — 첫 형상 묶음이 오면 앱이 부른다) */
+  setScene(_scene: unknown, opts?: { keepView?: boolean }): void {
+    if (opts?.keepView || !this.planes.length) return;
+    this.planes = [];
+    this.emit();
+  }
   setSections(list: readonly { normal: readonly number[]; offset: number; id?: string }[] | null): void {
     this.planes = (list ?? []).map((p) => ({ normal: [...p.normal], offset: p.offset, id: p.id }));
     this.emit();
@@ -154,15 +160,22 @@ const asViewer = (f: FakeViewer): Viewer3d =>
 
 /**
  * 실제 앱(가짜 워커·가짜 뷰어)에 작은 모형을 연다. shift: 색인의 좌표 옮김(장면 = 모형(m) − shift),
- * beforeIndex: 색인이 오기 전(파일 읽는 중)에 할 일
+ * beforeIndex: 색인이 오기 전(파일 읽는 중)에 할 일. 11차: storeys는 색인의 층 목록을 바꾸고, viewer 'fail'은 3D 보기 시작 실패(WebGL2 없음 —
+ * 코어 생성자가 던짐), 'none'은 3D 보기 없이(noViewer), holdGeometry는 형상 묶음을 돌려준 sendGeometry()를 부를 때까지 미룬다
  */
-async function opened(opts: { shift?: [number, number, number]; beforeIndex?: () => void } = {}) {
+async function opened(
+  opts: { shift?: [number, number, number]; beforeIndex?: () => void; storeys?: ModelIndexData['storeys']; viewer?: 'fail' | 'none'; holdGeometry?: boolean } = {},
+) {
   document.body.innerHTML = '<div id="app"></div>';
   const root = document.getElementById('app')!;
   const box: { worker?: FakeWorker; fake?: FakeViewer } = {};
   const app = new IfcApp(root, {
     client: new ModelClient({ createModelWorker: () => (box.worker = new FakeWorker()) }),
-    viewer: () => asViewer((box.fake = new FakeViewer())),
+    viewer: () => {
+      if (opts.viewer === 'fail') throw new Error('WebGL2 context is not available');
+      return asViewer((box.fake = new FakeViewer()));
+    },
+    noViewer: opts.viewer === 'none',
   });
   app.mount();
   apps.push(app);
@@ -171,7 +184,7 @@ async function opened(opts: { shift?: [number, number, number]; beforeIndex?: ()
   const w = box.worker!;
   const req = w.last('open')!.req!;
   opts.beforeIndex?.();
-  w.emit({ t: 'index', req, data: { ...smallIndex(), ...(opts.shift ? { shift: opts.shift } : {}) } });
+  w.emit({ t: 'index', req, data: { ...smallIndex(), ...(opts.shift ? { shift: opts.shift } : {}), ...(opts.storeys ? { storeys: opts.storeys } : {}) } });
   const positions = Float32Array.from([0, 0, 0, 6, 0, 0, 6, 6, 1]);
   const batch: GeometryBatch = {
     model: 1,
@@ -180,9 +193,15 @@ async function opened(opts: { shift?: [number, number, number]; beforeIndex?: ()
     products: [{ id: 10, pieces: [{ mesh: 'wall', color: [1, 1, 1, 1] }], bbox: Float32Array.from([0, 0, 0, 6, 6, 1]), status: 'ok' }],
     warnings: [],
   };
-  w.emit({ t: 'batch', batch });
-  w.emit({ t: 'geometryDone', req, products: 1, failed: 0 });
-  for (let i = 0; i < 400 && !box.fake?.pickCb; i++) await new Promise((r) => setTimeout(r, 10));
+  const sendGeometry = async (): Promise<void> => {
+    w.emit({ t: 'batch', batch });
+    w.emit({ t: 'geometryDone', req, products: 1, failed: 0 });
+    await tick();
+  };
+  if (!opts.holdGeometry) await sendGeometry();
+  // 3D 보기가 서거나(가짜 뷰어가 고르기 알림을 받음) 시작 실패를 알릴 때까지
+  const settled = (): boolean => (opts.viewer ? toasts(root).some((t) => t.includes('3D 보기를 시작하지 못했습니다')) || opts.viewer === 'none' : !!box.fake?.pickCb);
+  for (let i = 0; i < 400 && !settled(); i++) await new Promise((r) => setTimeout(r, 10));
   await tick();
   const fake = box.fake!;
   const key = (k: string): void => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
@@ -207,8 +226,11 @@ async function opened(opts: { shift?: [number, number, number]; beforeIndex?: ()
     for (const [dx, dy] of moves) el.dispatchEvent(ev('pointermove', (x += dx), (y += dy)));
     if (up) el.dispatchEvent(ev('pointerup', x, y));
   };
-  return { app, root, fake, key, status, handles, menu, barButton, drag };
+  return { app, root, fake, key, status, handles, menu, barButton, drag, sendGeometry };
 }
+
+/** 알림 글들 */
+const toasts = (root: HTMLElement): string[] => [...root.querySelectorAll('.toast .toast-text')].map((t) => t.textContent ?? '');
 
 describe('section box handles in the app', () => {
   it('puts a handle on each face centre of the box around the selection and shows the size in the status bar', async () => {
@@ -461,5 +483,48 @@ describe('section box typed in numbers (10차)', () => {
     enter(inputs()[4]!);
     expect(dialog()).toBeNull();
     expect(fake.box()[2]).toBeCloseTo(1.11);
+  });
+});
+
+describe('storey plan chip is pressed only while the plan is really cut (11차)', () => {
+  /** 층 줄의 높이 글 */
+  const storeyHeight = (root: HTMLElement, storey: string): string =>
+    [...root.querySelectorAll('.plist.storeys .plist-row')].find((r) => r.querySelector('.plist-name .ftext')?.textContent === storey)!.querySelector('.plist-name .sub')!.textContent ?? '';
+
+  for (const viewer of ['fail', 'none'] as const)
+    it(`does not press 「평면」 and tells why without a 3D view (${viewer === 'fail' ? 'WebGL2 could not start' : 'no 3D view'})`, async () => {
+      const { root } = await opened({ viewer });
+      storeyChip(root, '2층', '평면').click();
+      // 전에는 칩이 눌리고 그 층만 격리됐지만 자르는 것은 없었다
+      expect.soft(storeyChip(root, '2층', '평면').getAttribute('aria-pressed'), '평면 칩').toBe('false');
+      expect.soft(storeyChip(root, '2층', '이 층만 보기').getAttribute('aria-pressed'), '층만 칩').toBe('false');
+      expect.soft(root.querySelector<HTMLElement>('.st.iso')!.hidden, '격리 글').toBe(true);
+      expect.soft(toasts(root), '알림').toContain('3D 보기가 없어 층 평면으로 자를 수 없습니다(WebGL2가 필요합니다).');
+    });
+
+  it('keeps the plan cut and the top view when the first geometry arrives after 「평면」 was pressed', async () => {
+    const { root, fake, sendGeometry } = await opened({ holdGeometry: true });
+    storeyChip(root, '2층', '평면').click();
+    expect(fake.planes).toEqual([{ normal: [0, 0, 1], offset: 4.2, id: 'plan' }]);
+    // 첫 형상 묶음은 새 장면이라 코어가 단면을 걷는다 — 앱이 층 평면을 다시 건다
+    await sendGeometry();
+    expect.soft(fake.planes, '첫 형상 뒤 평면').toEqual([{ normal: [0, 0, 1], offset: 4.2, id: 'plan' }]);
+    expect.soft(storeyChip(root, '2층', '평면').getAttribute('aria-pressed'), '평면 칩').toBe('true');
+    expect.soft(root.querySelector<HTMLButtonElement>('[aria-label="단면"]')!.classList.contains('on'), '단면 단추').toBe(true);
+  });
+
+  it('does not cut at an unknown storey height and shows no 「NaN」 height', async () => {
+    const { root, fake } = await opened({
+      storeys: [
+        { node: 3, id: 4, name: '1층', elevation: 0 },
+        { node: 7, id: 5, name: '2층', elevation: NaN },
+      ],
+    });
+    expect.soft(storeyHeight(root, '1층'), '1층 높이 글').toBe('0.0 mm');
+    expect.soft(storeyHeight(root, '2층'), '2층 높이 글').toBe('');
+    storeyChip(root, '2층', '평면').click();
+    expect.soft(fake.planes, '평면').toEqual([]);
+    expect.soft(storeyChip(root, '2층', '평면').getAttribute('aria-pressed'), '평면 칩').toBe('false');
+    expect.soft(toasts(root), '알림').toContain('이 층의 바닥 높이를 알 수 없어 층 평면으로 자를 수 없습니다.');
   });
 });
