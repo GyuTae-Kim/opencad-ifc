@@ -4,7 +4,7 @@
  */
 import type { EntityStore, PropValue } from '../../contracts';
 import { DERIVED, StepBinary, StepEnum, StepRef, StepTyped, type StepValue } from '../../kernel/part21';
-import { measureUnitType, toModelUnit, type ModelUnits, type UnitInfo } from './units';
+import { measureUnitType, scaleUnit, toModelUnit, type ModelUnits, type UnitInfo } from './units';
 import { formatNumber, refLabel, withUnit } from './util';
 
 /** 해독한 값과 비교용 정보 */
@@ -16,6 +16,8 @@ export interface Decoded {
   norm?: number;
   /** 숫자의 단위 종류(LENGTHUNIT…) */
   unitType?: string;
+  /** norm의 단위(모형 단위, 모형이 그 종류를 정하지 않았으면 속성에 붙은 단위 — units.scaleUnit) */
+  scale?: UnitInfo;
 }
 
 /** 논리 값 .T./.F./.U. */
@@ -49,7 +51,10 @@ export function decodeValue(
     const unitType = explicit?.type || (measure ? measureUnitType(measure) : undefined);
     const unit = explicit ?? (unitType ? units.byType.get(unitType) : undefined);
     const value: PropValue = unit?.symbol ? { k: 'num', v, unit: unit.symbol } : { k: 'num', v };
-    return { value, norm: toModelUnit(units, v, explicit), unitType };
+    const d: Decoded = { value, norm: toModelUnit(units, v, explicit), unitType };
+    const scale = scaleUnit(units, explicit, unitType);
+    if (scale) d.scale = scale;
+    return d;
   }
   if (typeof v === 'string') return { value: { k: 'text', v } };
   if (v instanceof StepEnum) {
