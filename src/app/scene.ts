@@ -86,6 +86,11 @@ export class SceneBuilder {
     return this.products.get(id)?.meshes ?? [];
   }
 
+  /** 그물 id의 그물(면적 측정 — 누른 면의 삼각형을 센다). 누를 때 한 번이라 따로 표를 두지 않고 찾는다 */
+  mesh(id: string): Mesh3d | undefined {
+    return this.meshes.find((m) => m.id === id);
+  }
+
   /** 여러 제품을 감싸는 상자 [minX, minY, minZ, maxX, maxY, maxZ](형상이 없으면 null) */
   bounds(ids?: Iterable<ExpressId>): [number, number, number, number, number, number] | null {
     const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity] as [number, number, number, number, number, number];

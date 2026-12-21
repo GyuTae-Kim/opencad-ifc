@@ -30,6 +30,7 @@ import { classList, diagnosticsView, storeyList, typeList, type Diagnostic } fro
 import { propsView } from './propsview';
 import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } from './recent';
 import { saveBlob, saveReportDialog, type FileHandleLike } from './save';
+import type { MeasureKind, MeasureTool } from './measure';
 import { scheduleDialog } from './schedule';
 import { SceneBuilder, parseMeshId } from './scene';
 import { boxMargin, boxPlanes, planCutZ, planPlane, type Box6 } from './section';
@@ -52,7 +53,7 @@ export const CSV_TOOL_URL = 'ifc-csv-converter/';
 export const LARGE_FILE = 300 * 1024 * 1024;
 /**
  * 공유용 HTML에 넣을 수 있는 가장 큰 파일 — opencad-site-kit/share-html의 SHARE_HTML_MAX_BYTES와 같은 값(시험이 견준다).
- * 그 모듈은 요소 원문을 품어 커서 쓸 때 나눠 받으므로 값만 여기 둔다. 이보다 큰 원본은 열 때 붙잡아 두지 않는다
+ * 그 모듈은 요소 원문을 품어 커서 쓸 때 나눠 받으므로 값만 여기 둔다. 주소로 받은 원본(메모리의 Blob)이 이보다 크면 열 때 붙잡아 두지 않는다
  */
 export const SHARE_LIMIT = 200 * 1024 * 1024;
 /**
@@ -71,6 +72,13 @@ const STAGE_TEXT: Record<Stage, string> = {
   geometry: '형상 만드는 중',
   save: '저장하는 중',
 };
+
+/** 측정 종류의 이름·단축키·첫 안내(상태 막대). 7차: 거리만 있던 측정에 각도·면적을 더했다 */
+const MEASURES: [MeasureKind, string, string, string][] = [
+  ['distance', '거리 측정', 'M', '두 점을 누르세요'],
+  ['angle', '각도 측정', 'A', '세 점을 누르세요(가운데 점이 꼭짓점)'],
+  ['area', '면적 측정', 'R', '잴 면을 누르세요'],
+];
 
 const VIEWS: [ViewName, string, string][] = [
   ['seIso', '남동 등각', '7'],
@@ -98,6 +106,8 @@ export interface AppOptions {
   client?: ModelClient;
   /** 시험에서 3D 뷰어를 만들지 않게 */
   noViewer?: boolean;
+  /** 시험에서 3D 뷰어 대신 쓸 가짜(뷰어 코어 조각은 그대로 받는다) */
+  viewer?: (host: HTMLElement) => Viewer3d;
 }
 
 /** Blob 바이트 읽기(Blob.arrayBuffer가 없는 옛 브라우저는 FileReader로) */
@@ -155,7 +165,10 @@ export class IfcApp {
   private sourceUrl: string | null = null;
   /** 받는 중인 주소 파일(다른 파일을 열거나 취소하면 멈춘다) */
   private download: AbortController | null = null;
-  /** 연 원본 파일(「공유용 HTML로 저장」 — 편집하지 않은 문서는 이 바이트 그대로). SHARE_LIMIT보다 크면 붙잡지 않는다 */
+  /**
+   * 연 원본 파일(「다시 열기」, 「공유용 HTML로 저장」 — 편집하지 않은 문서는 이 바이트 그대로). 디스크 파일 손잡이(File — 고르기·끌어 놓기·설치 앱·넣은 화면)는
+   * 바이트를 메모리에 두지 않으므로 크기와 상관없이 쥐고, 주소로 받은 Blob(바이트가 메모리에 있다)은 SHARE_LIMIT까지만 쥔다(7차 — 전에는 File도 200 MB까지만)
+   */
   private docFile: Blob | null = null;
   private readonly selected = new Set<ExpressId>();
   private primary: ExpressId | null = null;
@@ -175,7 +188,10 @@ export class IfcApp {
   private flushCost = 0;
   private readonly shown = new Map<string, boolean>();
   private readonly looks = new Map<string, string>();
-  private measuring = false;
+  /** 측정 중인 종류(null = 측정 안 함) */
+  private measureKind: MeasureKind | null = null;
+  /** 각도·면적 측정(뷰어와 함께 받는다) */
+  private mtool: MeasureTool | null = null;
   private touchedView = false;
   private cubeLabels: string[] | null = null;
 
@@ -204,7 +220,7 @@ export class IfcApp {
       fit: iconButton('fit', '전체 보기', { hideLabel: true, title: '전체 보기 (F)' }),
       views: iconButton('views', '표준 뷰', { hideLabel: true }),
       section: iconButton('section', '단면', { hideLabel: true }),
-      measure: iconButton('measure', '측정', { hideLabel: true, title: '거리 측정 (M)' }),
+      measure: iconButton('measure', '측정', { hideLabel: true, title: '거리·각도·면적 측정' }),
       xray: iconButton('xray', 'X-ray', { hideLabel: true, title: '고른 것 밖을 투명하게 (X)' }),
       color: iconButton('palette', '속성별 색칠', { hideLabel: true }),
       schedule: iconButton('table', '일람표', { hideLabel: true, title: '일람표·수량 CSV' }),
@@ -216,12 +232,11 @@ export class IfcApp {
       theme: iconButton(this.theme === 'dark' ? 'sun' : 'moon', '테마 바꾸기', { hideLabel: true, title: this.theme === 'dark' ? '밝은 테마' : '어두운 테마' }),
       more: iconButton('more', '문서 메뉴', { hideLabel: true }),
     };
-    for (const b of [this.btn.views, this.btn.section, this.btn.more]) {
+    for (const b of [this.btn.views, this.btn.section, this.btn.measure, this.btn.more]) {
       b.setAttribute('aria-haspopup', 'menu');
       b.setAttribute('aria-expanded', 'false');
     }
     this.themeButtons.push(this.btn.theme);
-    setPressed(this.btn.measure, false);
     setPressed(this.btn.xray, false);
     setPressed(this.btn.left, true);
     setPressed(this.btn.right, true);
@@ -314,6 +329,8 @@ export class IfcApp {
     this.workEl = h('div', { class: 'work', hidden: true }, top, h('div', { class: 'main' }, this.leftPanel, view, this.rightPanel), statusBar);
     this.wireToolbar();
     this.viewHost.addEventListener('pointerdown', () => (this.touchedView = true));
+    // 각도 측정: 코어가 캔버스 떼기에서 찍은 점을 그 뒤에 가져온다(캔버스 → 이 칸으로 올라오는 떼기)
+    this.viewHost.addEventListener('pointerup', () => this.mtool?.afterPointer());
   }
 
   /** 화면을 붙인다(시작 화면부터) */
@@ -606,7 +623,7 @@ export class IfcApp {
     this.closeDoc();
     this.docName = name;
     this.sourceUrl = source ?? null;
-    this.docFile = file.size <= SHARE_LIMIT ? file : null;
+    this.docFile = file instanceof File || file.size <= SHARE_LIMIT ? file : null;
     this.model++;
     const model = this.model;
     this.builder = new SceneBuilder(model);
@@ -675,7 +692,8 @@ export class IfcApp {
   /**
    * 모델 워커가 멈춤(메모리 부족 등 — client.ts onCrash): 워커가 쥔 문서(속성·검색·편집·저장의 바탕)와 저장하지 않은 편집이 없어졌다.
    * 그려 둔 모델·트리는 그대로 둔다(형상 중 멈춤 finishOpen과 같은 끝 — 받은 데까지 끝까지 본다). 편집 표시·되돌리기를 걷고 다시 열어야 쓸 수 있다고 알린다.
-   * 그 사이 속성·고치기·저장은 손님이 멈춘 까닭으로 끝낸다(새 워커에는 문서가 없다). 연 원본을 붙잡아 두었으면(SHARE_LIMIT 이하) 「다시 열기」로 그 바이트를 연다.
+   * 그 사이 속성·고치기·저장은 손님이 멈춘 까닭으로 끝낸다(새 워커에는 문서가 없다). 「다시 열기」는 붙잡아 둔 원본(docFile — 디스크 파일은 크기와 상관없이)을 열고,
+   * 주소로 받아 붙잡지 않은 큰 파일(SHARE_LIMIT 넘음)은 그 주소에서 다시 받는다(7차 — 전에는 200 MB 넘는 파일에 「다시 열기」가 없었다).
    * 열기를 마치기 전(색인 전·형상 중)이면 finishOpen이 열기 실패로 알린다
    */
   private workerStopped(): void {
@@ -687,12 +705,13 @@ export class IfcApp {
     this.updateEditButtons();
     const file = this.docFile;
     const source = this.sourceUrl ?? undefined;
+    const again = file ? () => void this.openFile(file, name, source ? 'url' : 'local', false, source) : source ? () => void this.openUrl(source, name) : null;
     this.notify(
       'error',
       lostEdits
         ? '해석 기능이 멈춰 저장하지 않은 편집을 잃었습니다(메모리가 모자랄 수 있습니다). 속성·검색·편집·저장은 파일을 다시 열어야 쓸 수 있습니다.'
         : '해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다). 속성·검색·편집·저장은 파일을 다시 열어야 쓸 수 있습니다.',
-      file ? { label: '다시 열기', run: () => void this.openFile(file, name, source ? 'url' : 'local', false, source) } : undefined,
+      again ? { label: '다시 열기', run: again } : undefined,
     );
   }
 
@@ -764,7 +783,7 @@ export class IfcApp {
     clearTimeout(this.flushTimer);
     // 단면·층 평면(평행 투영)·측정·X-ray는 상태를 비우기 전에 끈다(층 평면을 끄는 길이 planned를 본다)
     this.clearSection();
-    this.setMeasure(false);
+    this.setMeasure(null);
     setPressed(this.btn.xray, false);
     this.treeView?.dispose();
     this.search?.dispose();
@@ -834,11 +853,18 @@ export class IfcApp {
         return null;
       }
       try {
-        const v = new core.Viewer3d(this.viewHost, { theme: this.theme, grid: false, viewCube: true, axes: true });
+        const v = this.opts.viewer?.(this.viewHost) ?? new core.Viewer3d(this.viewHost, { theme: this.theme, grid: false, viewCube: true, axes: true });
         this.viewer = v;
         this.cubeLabels = core.CUBE_FACES.map((f) => f.label);
         this.relabelCube();
         this.wireViewer(v);
+        this.mtool = new core.MeasureTool(v, {
+          status: (text) => this.measureStatus(text),
+          unit: () => this.index?.lengthUnit ?? { name: 'm', toMetre: 1 },
+          mesh: (id) => this.builder?.mesh(id),
+        });
+        // 뷰어를 받기 전에 고른 측정도 건다
+        if (this.measureKind) this.setMeasure(this.measureKind);
         return v;
       } catch {
         this.notify('warn', '3D 보기를 시작하지 못했습니다(WebGL2가 필요합니다). 패널로 모델을 살펴볼 수 있습니다.');
@@ -988,7 +1014,11 @@ export class IfcApp {
   }
 
   private onPick(p: Pick3d | null, e: PickEvent): void {
-    if (this.measuring) return;
+    if (this.measureKind) {
+      // 면적 측정은 누른 면을 잰다(고르기는 그대로). 거리·각도는 코어 측정 모드라 고르기 알림이 오지 않는다
+      if (this.measureKind === 'area') this.mtool?.pickFace(p);
+      return;
+    }
     const additive = e.ctrlKey || e.metaKey || e.shiftKey;
     const hit = p ? parseMeshId(p.id) : null;
     if (!hit || hit[0] !== this.model) {
@@ -1427,7 +1457,17 @@ export class IfcApp {
       ),
     );
     b.section.addEventListener('click', () => openMenu(b.section, this.sectionItems(), '단면'));
-    b.measure.addEventListener('click', () => this.setMeasure(!this.measuring));
+    b.measure.addEventListener('click', () =>
+      openMenu(
+        b.measure,
+        [
+          ...MEASURES.map(([kind, label, key]): MenuItem => ({ label, key, checked: this.measureKind === kind, run: () => this.setMeasure(kind) })),
+          'sep',
+          { label: '측정 끝내기', key: 'Esc', run: () => this.setMeasure(null), disabled: !this.measureKind },
+        ],
+        '측정',
+      ),
+    );
     b.xray.addEventListener('click', () => this.setXray());
     b.color.addEventListener('click', () => this.index && colorByDialog((p) => this.colorBy(p)));
     b.schedule.addEventListener('click', () => this.openSchedule());
@@ -1525,21 +1565,38 @@ export class IfcApp {
     }
   }
 
-  setMeasure(on: boolean): void {
-    this.measuring = on;
-    setPressed(this.btn.measure, on);
+  /**
+   * 측정 종류를 고른다(null이면 끝낸다). 거리·각도는 코어 측정 모드(점 붙잡기 — 각도는 찍은 점을 measure.ts가 가져간다), 면적은 고르기 알림으로 면을 잰다.
+   * 종류를 바꾸면 그리던 측정은 지운다
+   */
+  setMeasure(kind: MeasureKind | null): void {
+    this.measureKind = kind;
+    this.btn.measure.classList.toggle('on', !!kind);
     const v = this.viewer;
     if (v) {
-      if (on) v.setMeasureSnap({ midpoints: true, edges: true });
-      v.setMeasureMode(on);
-      if (!on) v.clearMeasure();
+      const points = kind === 'distance' || kind === 'angle';
+      if (points) v.setMeasureSnap({ midpoints: true, edges: true });
+      v.setMeasureMode(points);
+      v.clearMeasure();
     }
-    this.status.measure.hidden = !on;
-    if (on) this.status.measure.textContent = uiText('두 점을 누르세요');
+    this.mtool?.setKind(kind);
+    this.measureStatus(null);
+  }
+
+  /** 같은 종류면 끝내고 아니면 그 종류로(단축키 M·A·R) */
+  private toggleMeasure(kind: MeasureKind): void {
+    this.setMeasure(this.measureKind === kind ? null : kind);
+  }
+
+  /** 측정 상태 막대 글(한국어 원문 — null이면 지금 종류의 첫 안내) */
+  private measureStatus(text: string | null): void {
+    const kind = this.measureKind;
+    this.status.measure.hidden = !kind;
+    if (kind) this.status.measure.textContent = uiText(text ?? MEASURES.find((m) => m[0] === kind)![3]);
   }
 
   private onMeasure(m: MeasureResult | null): void {
-    if (!this.measuring) return;
+    if (this.measureKind !== 'distance') return;
     const u = this.index?.lengthUnit ?? { name: 'm', toMetre: 1 };
     this.status.measure.hidden = false;
     this.status.measure.textContent = m ? uiText(`거리 ${fmtLength(m.distance, u)}`) : uiText('두 점을 누르세요');
@@ -1601,7 +1658,7 @@ export class IfcApp {
       ['I', '고른 것만 보기'],
       ['Shift+H', '모두 보이기'],
       ['X', 'X-ray'],
-      ['M', '거리 측정'],
+      ...MEASURES.map(([, label, key]): [string, string] => [key, label]),
       ['Esc', '측정 끝내기·고르기 풀기'],
       ['Ctrl+Z', '되돌리기'],
       ['Ctrl+Shift+Z', '다시 하기'],
@@ -1658,14 +1715,19 @@ export class IfcApp {
     } else if (mod || e.altKey) return;
     else if (k === 'escape') {
       closeMenu();
-      if (this.measuring) this.setMeasure(false);
-      else if (this.selected.size) this.select([], false);
+      // 그리던 각도·면적이 있으면 그것만 지우고, 없으면 측정을 끝낸다(거리는 찍은 점을 코어가 먼저 지운다)
+      if (this.measureKind) {
+        if (this.mtool?.cancel()) this.measureStatus(null);
+        else this.setMeasure(null);
+      } else if (this.selected.size) this.select([], false);
     } else if (k === 'f') void this.viewer?.fit();
     else if (k === 'h' && e.shiftKey) this.showAll();
     else if (k === 'h') this.hideSelected();
     else if (k === 'i') this.isolateSelected();
     else if (k === 'x') this.setXray();
-    else if (k === 'm') this.setMeasure(!this.measuring);
+    else if (k === 'm') this.toggleMeasure('distance');
+    else if (k === 'a') this.toggleMeasure('angle');
+    else if (k === 'r') this.toggleMeasure('area');
     else return;
     e.preventDefault();
   }
