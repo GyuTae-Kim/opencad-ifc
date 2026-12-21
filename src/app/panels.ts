@@ -73,7 +73,9 @@ export function storeyList(index: ModelIndexData, host: StoreyListHost): HTMLEle
     }
   };
   for (const s of sorted) {
-    const name = h('button', { type: 'button', class: 'plist-name', title: '이 층 고르기' }, data(s.name || `#${s.id}`), h('span', { class: 'sub', translate: 'no' }, fmtLength(s.elevation, index.lengthUnit)));
+    // 층 높이 = 층 바닥의 모형 z(섹션 박스 「범위 입력」과 같은 기준 — 11차). 모르면(NaN) 「NaN mm」 대신 비운다
+    const height = Number.isFinite(s.elevation) ? fmtLength(s.elevation, index.lengthUnit) : '';
+    const name = h('button', { type: 'button', class: 'plist-name', title: '이 층 고르기' }, data(s.name || `#${s.id}`), h('span', { class: 'sub', translate: 'no' }, height));
     name.addEventListener('click', () => host.selectStorey(s.id));
     const only = h('button', { type: 'button', class: 'chip' }, '이 층만 보기');
     setPressed(only, host.storeyOnly === s.id);

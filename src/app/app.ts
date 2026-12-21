@@ -63,6 +63,8 @@ export const SHARE_LIMIT = 200 * 1024 * 1024;
  */
 export const SHARE_TOO_LARGE =
   '200 MB보다 큰 파일은 공유용 HTML로 만들 수 없습니다(받는 사람의 브라우저가 파일 전체를 한 번에 풀어야 하고 메일·메신저로 보내기도 어렵습니다). 원본 파일을 그대로 보내 주세요.';
+/** 3D 보기 없이 층 「평면」을 눌렀을 때(11차 — 전에는 칩이 눌리고 그 층만 격리됐지만 자르는 것은 없었다) */
+export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 없습니다(WebGL2가 필요합니다).';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -897,6 +899,15 @@ export class IfcApp {
         this.queue.push(...this.builder.meshes);
         this.flush();
       }
+      // 서는 동안 누른 층 평면(11차): 섰으면 자르고(형상이 있으면 flush가 이미 잘랐다), 서지 못했으면 걷고 알린다
+      if (this.planned === null) return;
+      if (v) {
+        if (!this.sceneSet) this.cutPlan();
+      } else {
+        this.planned = null;
+        this.notify('warn', PLAN_NO_VIEWER);
+        if (!this.leftBody.storeys.contains(document.activeElement)) this.renderLeftTab('storeys');
+      }
     });
     return start;
   }
@@ -948,6 +959,8 @@ export class IfcApp {
       v.setScene({ name: this.docName ?? '', units: 'm', meshes: [...b.meshes], lines: [] }, { incremental: true });
       this.sceneSet = true;
       this.resetApplied();
+      // 새 장면(keepView 없이)은 코어가 단면을 걷고 시점을 돌린다 — 형상보다 먼저 누른 층 평면을 다시 건다(11차)
+      if (this.planned !== null) this.cutPlan();
     } else if (fresh.length * total < 4_000_000 && fresh.length < 2000) {
       // setMesh는 장면 그물 목록을 복사하므로 (새 그물 × 전체)가 작을 때만
       for (const m of fresh) v.setMesh(m);
@@ -1236,7 +1249,11 @@ export class IfcApp {
     this.visChanged();
   }
 
-  /** 층 평면 보기: 그 층만 보이고 바닥 + 1.2 m 위를 잘라 위에서 평행 투영으로 본다(null = 끄기) */
+  /**
+   * 층 평면 보기: 그 층만 보이고 바닥 + 1.2 m 위를 잘라 위에서 평행 투영으로 본다(null = 끄기).
+   * 11차: 자를 수 없으면 「평면」을 누르지 않고 까닭을 알린다 — 3D 보기가 없거나(WebGL2로 시작하지 못함) 층 바닥 높이를 모를 때.
+   * 3D 보기가 아직 서는 중이면 누르고 선 뒤에 자른다(서지 못하면 걷고 알림). 첫 형상 묶음(새 장면 — 코어가 단면을 걷음) 뒤에도 다시 자른다(flush)
+   */
   planStorey(id: ExpressId | null): void {
     const d = this.index;
     const t = this.tree;
@@ -1253,6 +1270,8 @@ export class IfcApp {
     }
     const s = d.storeys.find((x) => x.id === id);
     if (!s) return;
+    if (!v && !this.viewerStart) return void this.notify('warn', PLAN_NO_VIEWER);
+    if (!Number.isFinite(planCutZ(s, d.shift))) return void this.notify('warn', '이 층의 바닥 높이를 알 수 없어 층 평면으로 자를 수 없습니다.');
     this.planned = id;
     this.storeyOnly = id;
     const n = t.nodeOf(id);
@@ -1260,12 +1279,22 @@ export class IfcApp {
     this.vis.isolate(ids, s.name || `#${id}`);
     this.visChanged();
     this.sectionBar.hidden = true;
-    if (v) {
-      const p = planPlane(planCutZ(s, d.shift));
-      v.setSections([{ normal: p.normal, offset: p.offset, id: p.id }]);
-      v.setProjection('orthographic');
-      void v.setView('top').then(() => this.fitTo(ids));
-    }
+    this.cutPlan();
+  }
+
+  /** 누른 층 평면을 3D 보기에 건다(층 바닥 + 1.2 m 위를 잘라 위에서 평행 투영) */
+  private cutPlan(): void {
+    const d = this.index;
+    const t = this.tree;
+    const v = this.viewer;
+    const s = d?.storeys.find((x) => x.id === this.planned);
+    if (!d || !t || !v || !s) return;
+    const n = t.nodeOf(s.id);
+    const ids = n >= 0 ? t.subtreeIds(n) : [s.id];
+    const p = planPlane(planCutZ(s, d.shift));
+    v.setSections([{ normal: p.normal, offset: p.offset, id: p.id }]);
+    v.setProjection('orthographic');
+    void v.setView('top').then(() => this.fitTo(ids));
   }
 
   private renderDiagnostics(): void {
