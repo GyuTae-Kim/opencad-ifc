@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ElementInfo, FromGeom, FromModel, GeometryBatch, ModelIndexData } from '../../src/contracts';
+import type { ElementInfo, FromGeom, FromModel, GeometryBatch, ModelIndexData, ScheduleResult, ScheduleSpec } from '../../src/contracts';
 import { openIfc } from '../../src/ifc/parse';
 import { ModelSession } from '../../src/worker/session';
 import { planCutZ } from '../../src/app/section';
@@ -415,4 +415,108 @@ describe('층 바닥 높이 — 층 목록·층 평면 절단·섹션 박스 「
         expect.soft(planCutZ(s, index.shift), `${s.name} 평면 절단`).toBeCloseTo(top(100 + 10 * i) + 1.2, 3);
       });
     });
+});
+
+/**
+ * 층 여럿에 슬래브가 하나씩 든 IFC4(mm — 13차 일람표 층 차례). building: 건물 배치 높이, place: 층 배치의 건물 기준 높이(null = 층 배치 없음 $),
+ * elev: 층 Elevation 글($ = 없음). 슬래브 하나(Slab-Site)는 층이 아니라 건물에 바로 든다(층 칸이 빈 줄)
+ */
+function storeyRowsFile(storeys: { name: string; place: number | null; elev: string }[], building = 0): string {
+  const lines = [
+    `#1=IFCPROJECT('${g(1)}',$,'Storeys',$,$,$,$,(#20),#10);`,
+    '#10=IFCUNITASSIGNMENT((#11,#12));',
+    '#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    '#12=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);',
+    "#20=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#21,$);",
+    '#21=IFCAXIS2PLACEMENT3D(#22,$,$);',
+    '#22=IFCCARTESIANPOINT((0.,0.,0.));',
+    `#30=IFCSITE('${g(30)}',$,'Site',$,$,#31,$,$,.ELEMENT.,$,$,$,$,$);`,
+    '#31=IFCLOCALPLACEMENT($,#21);',
+    `#40=IFCBUILDING('${g(40)}',$,'Building',$,$,#41,$,$,.ELEMENT.,$,$,$);`,
+    '#41=IFCLOCALPLACEMENT(#31,#42);',
+    '#42=IFCAXIS2PLACEMENT3D(#43,$,$);',
+    `#43=IFCCARTESIANPOINT((0.,0.,${building}.));`,
+    `#80=IFCRELAGGREGATES('${g(80)}',$,$,$,#1,(#30));`,
+    `#81=IFCRELAGGREGATES('${g(81)}',$,$,$,#30,(#40));`,
+    `#82=IFCRELAGGREGATES('${g(82)}',$,$,$,#40,(${storeys.map((_, i) => `#${1000 + 20 * i}`).join(',')}));`,
+    `#900=IFCSLAB('${g(900)}',$,'Slab-Site',$,$,$,$,$,.FLOOR.);`,
+    `#901=IFCRELCONTAINEDINSPATIALSTRUCTURE('${g(901)}',$,$,$,(#900),#40);`,
+  ];
+  storeys.forEach((st, i) => {
+    const s = 1000 + 20 * i;
+    lines.push(`#${s}=IFCBUILDINGSTOREY('${g(s)}',$,'${st.name}',$,$,${st.place === null ? '$' : `#${s + 1}`},$,$,.ELEMENT.,${st.elev});`);
+    if (st.place !== null) lines.push(`#${s + 1}=IFCLOCALPLACEMENT(#41,#${s + 2});`, `#${s + 2}=IFCAXIS2PLACEMENT3D(#${s + 3},$,$);`, `#${s + 3}=IFCCARTESIANPOINT((0.,0.,${st.place}.));`);
+    lines.push(`#${s + 10}=IFCSLAB('${g(s + 10)}',$,'Slab-${st.name}',$,$,$,$,$,.FLOOR.);`, `#${s + 11}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${g(s + 11)}',$,$,$,(#${s + 10}),#${s});`);
+  });
+  return `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [ReferenceView]'),'2;1');
+FILE_NAME('storey-rows.ifc','2026-12-21T00:00:00',(''),(''),'OpenCAD','OpenCAD','');
+FILE_SCHEMA(('IFC4'));
+ENDSEC;
+DATA;
+${lines.join('\n')}
+ENDSEC;
+END-ISO-10303-21;
+`;
+}
+
+describe('일람표의 층 줄 차례 — 층 목록·공간 트리와 같은 높이 차례(13차)', () => {
+  /** 슬래브 일람표(질의 번호 req) */
+  const scheduleOf = async (h: ReturnType<typeof harness>, index: ModelIndexData, req: number, spec: Omit<ScheduleSpec, 'filter'>): Promise<ScheduleResult> => {
+    const slab = index.classes.find((c) => c.name.toUpperCase() === 'IFCSLAB')!.cls;
+    await h.session.receive({ t: 'query', req, q: { q: 'schedule', spec: { filter: { k: 'class', cls: [slab], subtypes: true }, ...spec } } });
+    return (h.out.find((m) => m.t === 'result' && m.req === req) as { value: ScheduleResult }).value;
+  };
+  const indexOf = (out: Msg[]): ModelIndexData => (out.find((m) => m.t === 'index') as { data: ModelIndexData }).data;
+  const byStorey = { groupBy: [{ storey: true as const }], columns: [{ attr: 'Name' }], sum: [] };
+
+  it('층으로 묶으면 낮은 층부터, 높이를 모르는 층은 그 뒤, 층이 없는 줄은 맨 뒤(묶지 않아도 층 열은 같은 차례)', async () => {
+    // 파일 차례도 이름 글자순(1F · 2F · Annex · B1 · Roof)도 높이 차례가 아니다
+    const h = await openSample(
+      storeyRowsFile([
+        { name: 'Roof', place: 6000, elev: '6000.' },
+        { name: '1F', place: 0, elev: '0.' },
+        { name: 'Annex', place: null, elev: '$' },
+        { name: 'B1', place: -3000, elev: '-3000.' },
+        { name: '2F', place: 3000, elev: '3000.' },
+      ]),
+    );
+    const index = indexOf(h.out);
+    expect(index.storeys.map((s) => s.name)).toEqual(['B1', '1F', '2F', 'Roof', 'Annex']);
+    // 전에는 층 이름 글자순 [1F, 2F, Annex, B1, Roof, 빈칸]
+    const grouped = await scheduleOf(h, index, 2, byStorey);
+    expect(grouped.rows.map((r) => r[0])).toEqual(['B1', '1F', '2F', 'Roof', 'Annex', null]);
+    expect(grouped.rows.map((r) => r[1])).toEqual(['Slab-B1', 'Slab-1F', 'Slab-2F', 'Slab-Roof', 'Slab-Annex', 'Slab-Site']);
+    const flat = await scheduleOf(h, index, 3, { groupBy: [], columns: [{ storey: true }, { attr: 'Name' }], sum: [] });
+    expect(flat.rows.map((r) => r[0])).toEqual(['B1', '1F', '2F', 'Roof', 'Annex', null]);
+    // 편집(이름 바꾸기) 뒤에도 같은 차례 — 바꾼 층 이름도 그 층 자리에
+    await h.session.receive({ t: 'edit', req: 4, cmd: { c: 'setAttr', targets: [1060], attr: 'Name', value: 'B1-Parking' } });
+    const edited = await scheduleOf(h, index, 5, byStorey);
+    expect(edited.rows.map((r) => r[0])).toEqual(['B1-Parking', '1F', '2F', 'Roof', 'Annex', null]);
+  });
+
+  it('건물을 올리고 Elevation을 거꾸로 적은 파일도 층 목록과 같은 차례, 편집 뒤에도 그대로', async () => {
+    // 층 배치(형상)는 Ground 100 m · First 103 m, Elevation은 Ground 9 m · First 0 m(다른 기준) — 층 목록은 층 배치 높이(11차)
+    const h = await openSample(
+      storeyRowsFile(
+        [
+          { name: 'First', place: 3000, elev: '0.' },
+          { name: 'Ground', place: 0, elev: '9000.' },
+        ],
+        100000,
+      ),
+    );
+    const index = indexOf(h.out);
+    expect(index.storeys.map((s) => [s.name, s.elevation])).toEqual([
+      ['Ground', 100],
+      ['First', 103],
+    ]);
+    expect((await scheduleOf(h, index, 2, byStorey)).rows.map((r) => r[0])).toEqual(['Ground', 'First', null]);
+    // 편집 뒤 캐시를 버려도(invalidateModel) 층 높이를 층 배치로 다시 센다 — 전에는 Elevation 기준으로 돌아가 [First, Ground]가 될 수 있었다
+    await h.session.receive({ t: 'edit', req: 3, cmd: { c: 'setAttr', targets: [1010], attr: 'Name', value: 'Slab-First-a' } });
+    expect((await scheduleOf(h, index, 4, byStorey)).rows.map((r) => r[0])).toEqual(['Ground', 'First', null]);
+    await h.session.receive({ t: 'undo', req: 5 });
+    expect((await scheduleOf(h, index, 6, byStorey)).rows.map((r) => r[0])).toEqual(['Ground', 'First', null]);
+  });
 });

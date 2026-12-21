@@ -56,9 +56,19 @@ function skipProduct(store: EntityStore, id: ExpressId): boolean {
   return isA(store, id, 'IfcPort') || isA(store, id, 'IfcStructuralItem') || isA(store, id, 'IfcStructuralActivity');
 }
 
+/**
+ * 저장소마다 처음 받은 배치 콜백(13차). 편집 뒤 캐시를 버리면(invalidateModel) 질의(일람표·검색·색칠)가 옵션 없이 트리를 다시 만들어
+ * 층 높이·차례가 Elevation 기준으로 돌아갔다(건물을 올리고 Elevation을 다른 기준으로 적은 파일: 색인 [L1 100, L2 103] → [L2 0, L1 9] — 12차가 셈).
+ * 일람표의 층 줄 차례가 층 높이를 쓰므로 같은 콜백으로 다시 만들어 색인의 층 목록과 같은 높이·차례를 지킨다. 편집은 배치를 바꾸지 않는다
+ */
+const placements = new WeakMap<EntityStore, NonNullable<SpatialOptions['placement']>>();
+
 export function spatialTree(store: EntityStore, opts: SpatialOptions = {}): SpatialTree {
+  if (opts.placement) placements.set(store, opts.placement);
   const c = cacheOf(store);
-  return (c.tree ??= buildSpatialTree(store, opts));
+  if (c.tree) return c.tree;
+  const placement = opts.placement ?? placements.get(store);
+  return (c.tree = buildSpatialTree(store, placement ? { ...opts, placement } : opts));
 }
 
 export function buildSpatialTree(store: EntityStore, opts: SpatialOptions = {}): SpatialTree {

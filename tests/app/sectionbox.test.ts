@@ -544,7 +544,8 @@ describe('storey plan chip is pressed only while the plan is really cut (11차)'
 });
 
 describe('section menu and measuring tell why without a 3D view (12차)', () => {
-  const NO_VIEW = '3D 보기가 없어 단면·측정을 쓸 수 없습니다(WebGL2가 필요합니다).';
+  // 13차: 전체 보기·표준 뷰도 같은 글로 알린다
+  const NO_VIEW = '3D 보기가 없어 전체 보기·표준 뷰·단면·측정을 쓸 수 없습니다(WebGL2가 필요합니다).';
   const measureButton = (root: HTMLElement): HTMLButtonElement => root.querySelector<HTMLButtonElement>('[aria-label="측정"]')!;
   const measureStatus = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>('.st.measure')!;
   const measureMenu = (root: HTMLElement, label: string): void => {
@@ -579,6 +580,25 @@ describe('section menu and measuring tell why without a 3D view (12차)', () => 
         expect.soft(toasts(root), how).toEqual([NO_VIEW]);
         expect.soft(measureButton(root).classList.contains('on'), `${how} 측정 단추`).toBe(false);
         expect.soft(measureStatus(root).hidden, `${how} 측정 안내`).toBe(true);
+      }
+    });
+
+  for (const viewer of ['fail', 'none'] as const)
+    it(`tells why for 「전체 보기」 (button and F) and every standard view (${viewer === 'fail' ? 'WebGL2 could not start' : 'no 3D view'}) (13차)`, async () => {
+      const { root, key } = await opened({ viewer });
+      const viewsMenu = (label: string): void => {
+        root.querySelector<HTMLButtonElement>('[aria-label="표준 뷰"]')!.click();
+        [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === label)!.click();
+      };
+      // 전에는 전체 보기·표준 뷰가 아무 알림 없이 돌아왔다(메뉴만 닫힘)
+      for (const [how, run] of [
+        ['F', () => key('f')],
+        ['전체 보기 단추', () => root.querySelector<HTMLButtonElement>('[aria-label="전체 보기"]')!.click()],
+        ...['남동 등각', '위', '앞', '뒤', '왼쪽', '오른쪽', '아래'].map((label): [string, () => void] => [`표준 뷰 ${label}`, () => viewsMenu(label)]),
+      ] as [string, () => void][]) {
+        clearToasts(root);
+        run();
+        expect.soft(toasts(root), how).toEqual([NO_VIEW]);
       }
     });
 

@@ -67,9 +67,10 @@ export const SHARE_TOO_LARGE =
 export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 없습니다(WebGL2가 필요합니다).';
 /**
  * 3D 보기 없이 단면 메뉴(축 단면·섹션 박스)나 측정을 골랐을 때 — 단면·측정이 함께 쓰는 글(12차). 전에는 단면 메뉴가 아무 일 없이 닫혔고,
- * 측정은 단추가 눌리고 상태 막대에 「두 점을 누르세요」가 떴지만 누를 3D 보기가 없었다
+ * 측정은 단추가 눌리고 상태 막대에 「두 점을 누르세요」가 떴지만 누를 3D 보기가 없었다.
+ * 13차: 전체 보기(단추·F)와 표준 뷰 메뉴도 아무 알림 없이 돌아왔다 — 같은 글로 알리고 글에 두 기능을 넣는다
  */
-export const TOOLS_NO_VIEWER = '3D 보기가 없어 단면·측정을 쓸 수 없습니다(WebGL2가 필요합니다).';
+export const TOOLS_NO_VIEWER = '3D 보기가 없어 전체 보기·표준 뷰·단면·측정을 쓸 수 없습니다(WebGL2가 필요합니다).';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -1508,11 +1509,11 @@ export class IfcApp {
   private wireToolbar(): void {
     const b = this.btn;
     b.open.addEventListener('click', () => this.chooseFile());
-    b.fit.addEventListener('click', () => void this.viewer?.fit());
+    b.fit.addEventListener('click', () => this.fitAll());
     b.views.addEventListener('click', () =>
       openMenu(
         b.views,
-        VIEWS.map(([name, label, key]) => ({ label, key, run: () => void this.viewer?.setView(name) })),
+        VIEWS.map(([name, label, key]) => ({ label, key, run: () => this.standardView(name) })),
         '표준 뷰',
       ),
     );
@@ -1575,13 +1576,25 @@ export class IfcApp {
   }
 
   /**
-   * 3D 보기가 없고 서는 중도 아니면(WebGL2로 시작하지 못함·3D 보기 없이 연 앱) 단면·측정을 쓸 수 없다고 알리고 true.
-   * 12차: 전에는 단면 메뉴가 아무 알림 없이 돌아오고, 측정은 단추가 눌리고 상태 막대 안내가 떴지만 잴 수 없었다
+   * 3D 보기가 없고 서는 중도 아니면(WebGL2로 시작하지 못함·3D 보기 없이 연 앱) 전체 보기·표준 뷰·단면·측정을 쓸 수 없다고 알리고 true.
+   * 12차: 전에는 단면 메뉴가 아무 알림 없이 돌아오고, 측정은 단추가 눌리고 상태 막대 안내가 떴지만 잴 수 없었다(13차: 전체 보기·표준 뷰도)
    */
   private toolsWithoutViewer(): boolean {
     if (this.viewer || this.viewerStart) return false;
     this.notify('warn', TOOLS_NO_VIEWER);
     return true;
+  }
+
+  /** 전체 보기(단추·F). 3D 보기가 없으면 까닭을 알린다(13차 — 전에는 아무 일 없이 돌아왔다) */
+  private fitAll(): void {
+    if (this.viewer) void this.viewer.fit();
+    else this.toolsWithoutViewer();
+  }
+
+  /** 표준 뷰 메뉴 항목. 3D 보기가 없으면 까닭을 알린다(13차 — 전에는 메뉴만 닫혔다) */
+  private standardView(name: ViewName): void {
+    if (this.viewer) void this.viewer.setView(name);
+    else this.toolsWithoutViewer();
   }
 
   private sectionAxis(axis: 'x' | 'y' | 'z'): void {
@@ -1822,7 +1835,7 @@ export class IfcApp {
         if (this.mtool?.cancel()) this.measureStatus(null);
         else this.setMeasure(null);
       } else if (this.selected.size) this.select([], false);
-    } else if (k === 'f') void this.viewer?.fit();
+    } else if (k === 'f') this.fitAll();
     else if (k === 'h' && e.shiftKey) this.showAll();
     else if (k === 'h') this.hideSelected();
     else if (k === 'i') this.isolateSelected();
