@@ -3,6 +3,7 @@
  * 장면 좌표는 미터(contracts ModelIndexData.shift 주석)라, 길이는 모델 길이 단위로 바꿔 보인다.
  */
 import type { PropPath, PropValue } from '../contracts';
+import { uiText } from './screen';
 
 /** 개수(천 단위 쉼표) */
 export function fmtCount(n: number): string {
@@ -125,17 +126,31 @@ export function pathKey(p: PropPath): string {
 const ATTRS = new Set(['Name', 'Description', 'ObjectType', 'Tag', 'GlobalId', 'LongName', 'PredefinedType']);
 
 /**
+ * 경로 이름(사전 열쇠 — 고르기·범례·일람표 머리에 보이는 낱말)과 그 경로. 「타입」은 목록 탭 이름이라 함께 읽는다(16차 전에는 일람표 머리도 「타입」)
+ */
+const PATH_NAMES: [string, PropPath][] = [
+  ['클래스', { cls: true }],
+  ['층', { storey: true }],
+  ['형식', { type: true }],
+  ['타입', { type: true }],
+  ['재질', { material: 'name' }],
+  ['재질 두께', { material: 'thickness' }],
+];
+
+/** 이름 견주기: 빈칸 하나로 줄이고 대소문자는 가리지 않는다(「material thickness」·「MATERIALDICKE」) */
+const nameKey = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/**
  * 글 → 속성 경로. 「Name」 같은 속성 이름, 「Pset_WallCommon.FireRating」(세트.속성), 「Qto_WallBaseQuantities.NetVolume」(Qto_로 시작하면 수량),
- * 「클래스」「층」「형식」「재질」. 풀 수 없으면 null
+ * 경로 이름 「클래스」「층」「형식」「재질」「재질 두께」 — 한국어 이름과 화면 언어로 보이는 이름(영어 「Storey」·「Material thickness」,
+ * 독일어 「Geschoss」·「Materialdicke」 등) 모두. 풀 수 없으면 null.
+ * 16차: 전에는 한국어 이름만 읽어, 다른 언어 화면에서는 고르기·범례에 보이는 이름을 넣어도 「읽지 못한 경로」였고 재질 두께 합계를 넣을 길이 없었다
  */
 export function parsePath(text: string): PropPath | null {
   const s = text.trim();
   if (!s) return null;
-  if (s === '클래스') return { cls: true };
-  if (s === '층') return { storey: true };
-  if (s === '형식') return { type: true };
-  if (s === '재질') return { material: 'name' };
-  if (s === '재질 두께') return { material: 'thickness' };
+  const key = nameKey(s);
+  for (const [ko, p] of PATH_NAMES) if (key === ko || key === nameKey(uiText(ko))) return { ...p };
   const dot = s.indexOf('.');
   if (dot > 0 && dot < s.length - 1) {
     const set = s.slice(0, dot).trim();

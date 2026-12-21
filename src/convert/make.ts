@@ -6,7 +6,7 @@
  * 표를 받으면 워커의 문서를 닫고(close), 기다리는 파일을 다 돌면(release) 워커를 놓는다 — 큰 모형 여럿을 차례로 넣어도 모형은 한 벌만.
  */
 import type { ModelIndexData, ScheduleResult } from '../contracts';
-import { Cancelled, ModelClient, ModelError, openErrorText, type Stage } from '../app/client';
+import { Cancelled, ModelClient, ModelError, openErrorSource, type Stage } from '../app/client';
 import { csvBlob, exportName, scheduleCsv } from '../app/csv';
 import { DIAGNOSTIC_TEXT } from '../app/panels';
 import { scheduleSpec } from '../app/schedulespec';
@@ -87,7 +87,8 @@ export class CsvMaker {
       result = await this.client.schedule(spec);
     } catch (e) {
       if (e instanceof ConvertFailed || e instanceof Cancelled) throw e;
-      throw new ConvertFailed({ message: openErrorText(e), opened: false, kind: openKind(e) });
+      // 글은 한국어 원문(결과 줄이 화면 언어로 옮긴다 — 언어를 바꾸면 다시)
+      throw new ConvertFailed({ message: openErrorSource(e), opened: false, kind: openKind(e) });
     } finally {
       // 워커의 문서를 놓는다(다음 파일을 읽는 사이 앞 모형을 쥐고 있지 않게 — 워커는 남겨 다음 파일에 쓴다)
       this.client.close(model);

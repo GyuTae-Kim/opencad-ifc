@@ -46,7 +46,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
     h('div', { class: 'field' }, h('span', {}, '열'), cols),
     h('label', { class: 'field' }, h('span', {}, '열 더하기'), extra),
     h('label', { class: 'field' }, h('span', {}, '합계'), sums),
-    h('p', { class: 'hint' }, '경로는 「속성 세트.속성」 꼴로 쉼표로 나눠 넣습니다. 합계는 Qto_로 시작하는 수량에 씁니다.'),
+    h('p', { class: 'hint' }, '경로는 「속성 세트.속성」 꼴로 쉼표로 나눠 넣습니다. 합계는 Qto_로 시작하는 수량과 「재질 두께」에 씁니다.'),
     msg,
     preview,
   );

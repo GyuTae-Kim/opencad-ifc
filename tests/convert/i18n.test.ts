@@ -10,9 +10,14 @@ import { resolvePages } from 'opencad-site-kit/seo/pages';
 import { catalogs, languages, languageUrl, normalize, translate } from '../../site/i18n.mjs';
 import metadata from '../../site/metadata.json' with { type: 'json' };
 import { pages } from '../../site/pages.mjs';
+import { ModelClient, type WorkerLike } from '../../src/app/client';
 import { installLocalization } from '../../src/app/i18n';
+import type { ToModel } from '../../src/contracts';
+import { CsvMaker } from '../../src/convert/make';
 import { type CsvWork, mountCsvConverter } from '../../src/convert/page';
 import { csvSummary, type CsvFile } from '../../src/convert/rules';
+import { openIfc } from '../../src/ifc/parse/open';
+import { ModelSession } from '../../src/worker/session';
 import { jsonStrings, koreanLiterals } from '../app/strings';
 
 const root = join(import.meta.dirname, '../..');
@@ -63,6 +68,25 @@ function leftovers(el: Element): string[] {
   };
   walk(el);
   return out;
+}
+
+/** 모델 워커 대역: 메시지를 같은 스레드의 ModelSession에 넘긴다(답은 다음 시계 차례에) */
+class SessionWorker implements WorkerLike {
+  onmessage: ((ev: MessageEvent) => unknown) | null = null;
+  onerror: ((ev: ErrorEvent) => unknown) | null = null;
+  onmessageerror: ((ev: MessageEvent) => unknown) | null = null;
+  terminated = false;
+  private readonly session = new ModelSession((data) => {
+    setTimeout(() => {
+      if (!this.terminated) this.onmessage?.({ data } as MessageEvent);
+    }, 0);
+  });
+  postMessage(message: unknown): void {
+    void Promise.resolve().then(() => this.session.receive(message as ToModel));
+  }
+  terminate(): void {
+    this.terminated = true;
+  }
 }
 
 let dispose: (() => void) | undefined;
@@ -156,5 +180,46 @@ describe('IFC CSV converter translations', () => {
       `${translate('경고', 'en')} ${translate('문법 오류로 건너뛴 문장', 'en')} 3`,
     ]);
     expect(app.querySelector('.cv-file-warns')!.getAttribute('aria-label')).toBe(translate('경고', 'en'));
+  });
+
+  // 16차: 결과 줄의 열기 실패 글을 그 때의 화면 언어로 옮겨 쥐어, 한국어 화면에서 실패한 줄이 영어로 바꾼 뒤에도
+  // 「Couldn't open the file: IFC 파일이 아닙니다…」(워커가 준 까닭은 틀 자리 값이라 번역층이 옮기지 않음)로 남았다
+  it('rewrites the open failure of a result row in the new language after switching languages (ko → en → de)', async () => {
+    history.replaceState(null, '', '/ifc-csv-converter/');
+    const doc = new DOMParser().parseFromString(pageHtml, 'text/html');
+    doc.querySelectorAll('script').forEach((s) => s.remove());
+    document.head.innerHTML = '<title></title><meta name="description" content=""><link rel="canonical" href="">';
+    const page = resolvePages(metadata, null, pages).find((p) => p.path === 'ifc-csv-converter/')!;
+    document.body.innerHTML = doc.body.innerHTML;
+    const app = document.getElementById('app')!;
+    // 진짜 변환기(모델 워커 본체를 같은 스레드에서)로 IFC가 아닌 파일을 넣는다
+    const maker = new CsvMaker(new ModelClient({ createModelWorker: () => new SessionWorker() }));
+    mountCsvConverter(app, maker);
+    dispose = await installLocalization(app, undefined, { page });
+    const input = app.querySelector<HTMLInputElement>('#cv-input')!;
+    Object.defineProperty(input, 'files', { value: [new File(['hello world'], 'bad.ifc')], configurable: true });
+    input.dispatchEvent(new Event('change'));
+    for (let i = 0; i < 400 && !app.querySelector('.cv-file-error'); i++) await new Promise((r) => setTimeout(r, 2));
+    const error = () => app.querySelector('.cv-file-error')!.textContent;
+    expect(error()).toMatch(/^파일을 열지 못했습니다: IFC 파일이 아닙니다/);
+    const switchTo = async (code: string) => {
+      app.querySelector<HTMLButtonElement>('.language-trigger')!.click();
+      document.querySelector<HTMLButtonElement>(`[data-language="${code}"]`)!.click();
+      for (let i = 0; i < 200 && document.documentElement.lang !== code; i++) await new Promise((r) => setTimeout(r, 2));
+      await new Promise((r) => setTimeout(r, 0));
+    };
+    await switchTo('en');
+    expect(error()).toBe("Couldn't open the file: This is not an IFC file (the file does not start with ISO-10303-21). Open an .ifc or .ifczip file.");
+    expect(leftovers(app)).toEqual([]);
+    // 영어 → 독일어도 영어 글이 남지 않고 새 언어로(워커 까닭도 사전 글)
+    const reason = await openIfc(new TextEncoder().encode('hello world')).then(
+      () => '',
+      (e: Error) => e.message,
+    );
+    await switchTo('de');
+    expect(error()).toBe(`Die Datei konnte nicht geöffnet werden: ${translate(reason, 'de')}`);
+    expect(error()).not.toMatch(HANGUL);
+    expect(leftovers(app)).toEqual([]);
+    maker.release();
   });
 });

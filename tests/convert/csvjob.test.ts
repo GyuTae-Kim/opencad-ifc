@@ -14,7 +14,7 @@ import { setScreenLanguage } from '../../src/app/screen';
 import type { ModelIndexData, ToModel } from '../../src/contracts';
 import { DIAGNOSTIC_TEXT } from '../../src/app/panels';
 import { CsvMaker, elementCount, OPEN_WARNINGS, openNotes } from '../../src/convert/make';
-import { ConvertFailed, type CsvFile, DEFAULT_TARGET, NO_ROWS, readBytes, type ScheduleTarget } from '../../src/convert/rules';
+import { ConvertFailed, type CsvFile, DEFAULT_TARGET, NO_ROWS, readBytes, type ScheduleTarget, targetProblem } from '../../src/convert/rules';
 import { zipStored } from '../../src/ifc/write/zip';
 import { ModelSession } from '../../src/worker/session';
 import { zip } from '../ifc/parse/zip';
@@ -221,8 +221,51 @@ describe('CSV maker with the real model worker session', () => {
     const mine = await convert(maker, SAMPLE, 'house.ifc', t);
     expect((await textOf(mine.blob)).split('\r\n').at(-2)).toMatch(/^Total,/);
     // 15차: 머리의 화면 낱말(층·클래스·개수)도 화면 언어로(전에는 「층,클래스,…,개수」), 수량 경로·단위는 그대로
-    expect((await textOf(mine.blob)).split('\r\n')[0]).toBe('Storeys,Classes,Qto_SpaceBaseQuantities.NetFloorArea (m²),Count');
+    expect((await textOf(mine.blob)).split('\r\n')[0]).toBe('Storey,Class,Qto_SpaceBaseQuantities.NetFloorArea (m²),Count');
     expect(await bytesOf(mine.blob)).toEqual(await bytesOf((await appCsv(SAMPLE, 'house.ifc', t)).blob));
+    maker.release();
+  });
+
+  // 16차: 경로 이름을 한국어로만 읽어 독일어 화면에서 「Materialdicke」·「Geschoss」를 넣으면 설정 칸이 「Nicht lesbare Pfade」로 막혔고,
+  // 형식 머리만 목록 탭 이름(「Typen」 — 다른 머리는 단수 「Material」·「Anzahl」)이었다
+  it('takes the path names in the screen language and heads the columns with the picked words like the app (16차)', async () => {
+    const g = (n: number) => '0' + String(n).padStart(21, '0');
+    const lines = [
+      `#1=IFCPROJECT('${g(1)}',$,'P',$,$,$,$,$,#10);`,
+      '#10=IFCUNITASSIGNMENT((#11));',
+      '#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      `#40=IFCBUILDING('${g(40)}',$,'B',$,$,$,$,$,.ELEMENT.,$,$,$);`,
+      `#60=IFCRELAGGREGATES('${g(60)}',$,$,$,#1,(#40));`,
+      `#62=IFCRELAGGREGATES('${g(62)}',$,$,$,#40,(#100));`,
+      `#100=IFCBUILDINGSTOREY('${g(100)}',$,'EG',$,$,$,$,$,.ELEMENT.,0.);`,
+      `#200=IFCWALL('${g(200)}',$,'W1',$,$,$,$,$,.STANDARD.);`,
+      `#201=IFCWALL('${g(201)}',$,'W2',$,$,$,$,$,.STANDARD.);`,
+      `#210=IFCWALLTYPE('${g(210)}',$,'Wand 240',$,$,$,$,$,$,.STANDARD.);`,
+      `#211=IFCRELDEFINESBYTYPE('${g(211)}',$,$,$,(#200,#201),#210);`,
+      `#150=IFCRELCONTAINEDINSPATIALSTRUCTURE('${g(150)}',$,$,$,(#200,#201),#100);`,
+      "#700=IFCMATERIAL('Beton',$,$);",
+      '#702=IFCMATERIALLAYER(#700,240.,.F.,$,$,$,$);',
+      "#704=IFCMATERIALLAYERSET((#702),'Wand',$);",
+      '#705=IFCMATERIALLAYERSETUSAGE(#704,.AXIS2.,.POSITIVE.,0.,$);',
+      `#706=IFCRELASSOCIATESMATERIAL('${g(706)}',$,$,$,(#200,#201),#705);`,
+    ];
+    const file = new TextEncoder().encode(
+      `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('w.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`,
+    );
+    setScreenLanguage('de');
+    // 묶기 「Typ」, 열 「Klasse」(미리 둔 열) · 「geschoss」(열 더하기), 합계 「Materialdicke」
+    const t: ScheduleTarget = { group: 3, columns: [1], extra: 'geschoss', sums: 'Materialdicke' };
+    expect(targetProblem(t)).toBeNull();
+    const { maker } = harness();
+    const mine = await convert(maker, file, 'w.ifc', t);
+    expect((await textOf(mine.blob)).split('\r\n')).toEqual(['Typ,Klasse,Geschoss,Materialdicke (mm),Anzahl', 'Wand 240,IfcWall,EG,480,2', ',"IfcProject, IfcBuilding, IfcBuildingStorey",,,3', 'Summe,,,480,5', '']);
+    // 앱 「일람표」 대화 상자에 같은 글을 넣은 「CSV 저장」과 같은 바이트
+    expect(await bytesOf(mine.blob)).toEqual(await bytesOf((await appCsv(file, 'w.ifc', t)).blob));
+    // 한국어 화면은 한국어 이름(머리도 고른 「형식」 — 전에는 「타입」)
+    setScreenLanguage('ko');
+    expect(targetProblem(t)).toBe('읽지 못한 경로: geschoss, Materialdicke');
+    const ko = await convert(maker, file, 'w.ifc', { ...t, extra: '층', sums: '재질 두께' });
+    expect((await textOf(ko.blob)).split('\r\n')[0]).toBe('형식,클래스,층,재질 두께 (mm),개수');
     maker.release();
   });
 
