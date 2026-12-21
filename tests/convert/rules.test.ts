@@ -81,6 +81,11 @@ describe('names, summary and failures', () => {
 
   it('uses the app open messages', () => {
     expect(readFailure()).toEqual({ message: '파일을 읽지 못했습니다.', opened: false, kind: 'read_error' });
+    // 큰 파일이나 할당 실패면 앱 열기처럼 메모리 까닭을 함께(6차)
+    const memory = { message: '파일을 읽지 못했습니다(브라우저 메모리가 모자랄 수 있습니다).', opened: false, kind: 'read_error' };
+    expect(readFailure(new DOMException('x', 'NotReadableError'), BIG_FILE_BYTES + 1)).toEqual(memory);
+    expect(readFailure(new RangeError('Array buffer allocation failed'), 10)).toEqual(memory);
+    expect(readFailure(new DOMException('x', 'NotReadableError'), BIG_FILE_BYTES)).toEqual({ message: '파일을 읽지 못했습니다.', opened: false, kind: 'read_error' });
     expect(emptyFailure()).toEqual({ message: '빈 파일입니다.', opened: false, kind: 'empty' });
     expect(noRowsFailure()).toMatchObject({ opened: true, kind: 'empty' });
     expect(convertFailure(new ConvertFailed({ message: 'x', opened: false, kind: 'unsupported' }))).toEqual({ message: 'x', opened: false, kind: 'unsupported' });

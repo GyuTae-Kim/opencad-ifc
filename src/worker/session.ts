@@ -311,8 +311,20 @@ function transfersOf(v: ArrayBufferView | undefined): Transferable[] | undefined
   return v && v.buffer instanceof ArrayBuffer ? [v.buffer] : undefined;
 }
 
+/**
+ * 브라우저가 메모리를 잡지 못한 오류: V8 「Array buffer allocation failed」·「Map maximum size exceeded」·「Invalid string length」·
+ * 「Invalid typed array length」, JavaScriptCore 「Out of memory」, Firefox InternalError 「allocation size overflow」. 호출 깊이 넘침과
+ * 다른 RangeError(엔진 버그 글)는 빼고, 화면(client.ts)이 'memory'를 「브라우저 메모리가 모자랍니다.」로 알린다
+ */
+const OUT_OF_MEMORY = /alloc|out of memory|maximum size|invalid (?:string|(?:typed )?array) length/i;
+/** 음수 길이(V8 `new Uint8Array(-1)` → 「Invalid typed array length: -1」)는 메모리와 상관없이 늘 나는 쓰레기 길이라 메모리가 아니다(SKP oom.ts와 같은 판단) */
+const NEGATIVE_LENGTH = /invalid (?:typed )?array length: -\d/i;
+
 function errorCode(e: unknown): string {
   if (e instanceof IfcOpenError) return e.code;
+  const name = (e as { name?: unknown } | null)?.name;
+  const message = errorMessage(e);
+  if ((name === 'RangeError' || name === 'InternalError') && OUT_OF_MEMORY.test(message) && !NEGATIVE_LENGTH.test(message)) return 'memory';
   if (e && typeof e === 'object' && 'code' in e && typeof (e as { code: unknown }).code === 'string') return (e as { code: string }).code;
   return 'internal';
 }

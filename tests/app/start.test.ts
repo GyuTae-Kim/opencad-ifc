@@ -2,9 +2,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CSV_TOOL_URL, IfcApp, REPO_URL, TOOLS_URL } from '../../src/app/app';
-import { ModelClient } from '../../src/app/client';
-import { FakeWorker } from './fakes';
+import '../../site/i18n.mjs';
+import { CSV_TOOL_URL, IfcApp, LARGE_FILE, REPO_URL, TOOLS_URL } from '../../src/app/app';
+import { ModelClient, ModelError, propsErrorText } from '../../src/app/client';
+import { setScreenLanguage } from '../../src/app/screen';
+import { FakeWorker, tick } from './fakes';
 
 function mountApp(): { app: IfcApp; root: HTMLElement } {
   document.body.innerHTML = '<div id="app"></div>';
@@ -110,5 +112,92 @@ describe('start screen', () => {
     expect(ok).toBe(false);
     expect(root.querySelector('.toast.error')!.textContent).toContain('.ifc·.ifczip 파일만 열 수 있습니다.');
     expect(root.querySelector<HTMLElement>('.start-screen')!.hidden).toBe(false);
+  });
+});
+
+/** 앱과 그 모델 워커 대역(열기 메시지를 본다) */
+function mountWithWorker(): { app: IfcApp; root: HTMLElement; box: { worker?: FakeWorker } } {
+  document.body.innerHTML = '<div id="app"></div>';
+  const root = document.getElementById('app')!;
+  const box: { worker?: FakeWorker } = {};
+  const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => (box.worker = new FakeWorker()) }), noViewer: true });
+  app.mount();
+  return { app, root, box };
+}
+
+const toasts = (root: HTMLElement): string[] => [...root.querySelectorAll('.toast .toast-text')].map((t) => `${t.parentElement!.classList[1]}: ${t.textContent}`);
+const files = (...names: string[]) => names.map((n) => new File(['ISO-10303-21;'], n));
+
+describe('opening several files at once (drop, installed app, embedded page)', () => {
+  it('names the one file it opens instead of calling it the first file', async () => {
+    // 끌어 놓기: 앞에 IFC가 아닌 파일이 있어도 첫 IFC를 열고 그 이름을 알린다(6차 — 전에는 「첫 파일을 엽니다」라 두 번째 파일을 열면서 첫 파일이라 했다)
+    const { root, box } = mountWithWorker();
+    const drop = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files: files('notes.txt', 'b.ifc', 'c.ifczip') } });
+    root.dispatchEvent(drop);
+    for (let i = 0; i < 10 && !box.worker?.last('open'); i++) await tick();
+    expect(box.worker!.last('open')!.name).toBe('b.ifc');
+    expect(toasts(root)).toEqual(['info: 파일 3개 가운데 "b.ifc"만 엽니다. 파일은 하나씩 엽니다.']);
+    // 설치 앱 파일 열기·넣은 화면이 넘긴 파일(openFirst)도 같은 글
+    const other = mountWithWorker();
+    void other.app.openFirst(files('a.ifc', 'b.ifc'));
+    for (let i = 0; i < 10 && !other.box.worker?.last('open'); i++) await tick();
+    expect(other.box.worker!.last('open')!.name).toBe('a.ifc');
+    expect(toasts(other.root)).toEqual(['info: 파일 2개 가운데 "a.ifc"만 엽니다. 파일은 하나씩 엽니다.']);
+  });
+
+  it('only refuses the type when none of the files is IFC (no "opening the first file" before it)', async () => {
+    const { app, root } = mountWithWorker();
+    await expect(app.openFirst(files('x.txt', 'y.pdf'))).resolves.toBe(false);
+    expect(toasts(root)).toEqual(['error: .ifc·.ifczip 파일만 열 수 있습니다.']);
+  });
+
+  it('says nothing extra for a single file', async () => {
+    const { app, root, box } = mountWithWorker();
+    void app.openFirst(files('a.ifc'));
+    for (let i = 0; i < 10 && !box.worker?.last('open'); i++) await tick();
+    expect(box.worker!.last('open')).toBeDefined();
+    expect(toasts(root)).toEqual([]);
+  });
+});
+
+describe('memory shortage when opening', () => {
+  it('tells the browser may lack memory when a large file (or a failed allocation) cannot be read', async () => {
+    // 6차: 전에는 늘 「파일을 읽지 못했습니다.」라 옮겨지거나 지워진 파일과 같은 글이었다(사용자 원칙 2026-11-02: 크기로 막지 않고 메모리 부족으로 알린다)
+    const unreadable = (size: number, error: Error) => {
+      const f = new File(['ISO-10303-21;'], 'a.ifc');
+      Object.defineProperty(f, 'size', { value: size });
+      Object.defineProperty(f, 'arrayBuffer', { value: () => Promise.reject(error) });
+      return f;
+    };
+    const cases: [File, string[]][] = [
+      [unreadable(2.5 * 2 ** 30, new DOMException('The requested file could not be read', 'NotReadableError')), ['warn: 큰 파일입니다(2.5 GB). 브라우저 메모리가 모자라면 열기가 멈출 수 있습니다.', 'error: 파일을 읽지 못했습니다(브라우저 메모리가 모자랄 수 있습니다).']],
+      [unreadable(1000, new RangeError('Array buffer allocation failed')), ['error: 파일을 읽지 못했습니다(브라우저 메모리가 모자랄 수 있습니다).']],
+      [unreadable(LARGE_FILE, new DOMException('moved', 'NotReadableError')), ['error: 파일을 읽지 못했습니다.']],
+    ];
+    for (const [file, want] of cases) {
+      const { app, root } = mountWithWorker();
+      await expect(app.openFile(file, 'a.ifc')).resolves.toBe(false);
+      expect(toasts(root)).toEqual(want);
+      expect(root.querySelector<HTMLElement>('.start-screen')!.hidden).toBe(false);
+    }
+  });
+
+  it('shows the out-of-memory reason when the model worker could not allocate (not the engine text)', async () => {
+    const { app, root, box } = mountWithWorker();
+    const opening = app.openFile(new Blob(['ISO-10303-21;']), 'a.ifc');
+    for (let i = 0; i < 10 && !box.worker?.last('open'); i++) await tick();
+    // 워커가 잡은 할당 실패(session.ts — Array buffer allocation failed 등)는 code memory로 온다
+    box.worker!.emit({ t: 'error', req: box.worker!.last('open')!.req, code: 'memory', message: 'Array buffer allocation failed' });
+    await expect(opening).resolves.toBe(false);
+    expect(toasts(root)).toEqual(['error: 파일을 열지 못했습니다: 브라우저 메모리가 모자랍니다.']);
+    const e = new ModelError('memory', '브라우저 메모리가 모자랍니다.');
+    expect(propsErrorText(e)).toBe('속성을 불러오지 못했습니다: 브라우저 메모리가 모자랍니다.');
+    setScreenLanguage('en');
+    try {
+      expect(propsErrorText(e)).toBe("Couldn't load the properties: The browser ran out of memory.");
+    } finally {
+      setScreenLanguage('ko');
+    }
   });
 });
