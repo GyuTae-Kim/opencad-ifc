@@ -511,7 +511,7 @@ describe('measuring in the app', () => {
     key('r');
     // 면적은 코어 측정 모드가 아니라 고르기 알림으로 면을 잰다
     expect(fake.measureMode).toBe(false);
-    expect(status().textContent).toBe('잴 면을 누르세요(Shift를 누른 채 누르면 면을 더함)');
+    expect(status().textContent).toBe('잴 면을 누르세요(Shift를 누른 채 누르면 면을 더함, 터치는 누를 때마다 더함)');
     const e = { clicks: 1, button: 0, pointerType: 'mouse', altKey: false, ctrlKey: false, shiftKey: false, metaKey: false } as PickEvent;
     fake.pickCb!({ kind: 'mesh', id: '1:10', index: 1, point: [1, 0.5, 0] }, e);
     expect(status().textContent).toBe('면적 3000000 mm²');
@@ -555,6 +555,48 @@ describe('measuring in the app', () => {
     move(50, 60);
     await frame();
     expect(fake.picked).toHaveLength(1);
+  });
+
+  it('adds every touched face to the total without Shift and clears the total on an empty touch (9th round)', async () => {
+    const { app, fake, key, status } = await opened({ name: 'm²', toSquareMetre: 1 });
+    key('r');
+    const touch = { clicks: 1, button: 0, pointerType: 'touch', altKey: false, ctrlKey: false, shiftKey: false, metaKey: false } as PickEvent;
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: 1, point: [1, 0.5, 0] }, touch);
+    expect(status().textContent).toBe('면적 3 m²');
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: 5, point: [0, 0.5, 0.5] }, touch);
+    expect(status().textContent).toBe('면적 합계 4 m²(면 2개)');
+    expect(fake.notes?.map((n) => n.label)).toEqual(['3 m²', '1 m²']);
+    // 이미 든 면을 다시 누르면 뺀다, 단면의 잘린 면은 합계를 두고 알린다
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: 6, point: [0, 0.2, 0.2] }, { ...touch, clicks: 2 });
+    expect(status().textContent).toBe('면적 3 m²');
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: 5, point: [0, 0.5, 0.5] }, touch);
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: -1, point: [0, 0, 0], section: true }, touch);
+    expect(status().textContent).toBe('단면의 잘린 면은 잴 수 없습니다. 형상의 면을 누르세요');
+    expect(fake.notes).toHaveLength(2);
+    // 빈 곳을 누르면 지우고 첫 안내로
+    fake.pickCb!(null, touch);
+    expect(fake.notes).toBeNull();
+    expect(status().textContent).toBe('잴 면을 누르세요(Shift를 누른 채 누르면 면을 더함, 터치는 누를 때마다 더함)');
+    // 마우스는 그대로 바꿔 잰다(더하기 키가 없으면 한 면)
+    const mouse = { ...touch, pointerType: 'mouse' };
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: 1, point: [1, 0.5, 0] }, mouse);
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: 5, point: [0, 0.5, 0.5] }, mouse);
+    expect(status().textContent).toBe('면적 1 m²');
+    expect(app.snapshot().selected).toEqual([]);
+    // 측정이 아니면 터치도 한 요소 고르기 그대로
+    key('r');
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: 1, point: [1, 0.5, 0] }, touch);
+    fake.pickCb!(null, touch);
+    expect(app.snapshot().selected).toEqual([]);
+  });
+
+  it('lists the Shift row for adding faces in the keys dialog (9th round)', async () => {
+    const { root } = await opened();
+    root.querySelector<HTMLButtonElement>('[aria-label="문서 메뉴"]')!.click();
+    [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.textContent === '단축키')!.click();
+    const rows = [...document.querySelectorAll('dialog .keys-list dt')].map((dt) => `${dt.textContent} ${dt.nextElementSibling!.textContent}`);
+    expect(rows).toContain('Shift 면적 측정에서 Shift를 누른 채 누르면 면을 더함(터치는 누를 때마다 더함)');
+    expect(rows.indexOf('R 면적 측정') + 1).toBe(rows.findIndex((r) => r.startsWith('Shift ')));
   });
 
   it('writes the distance status and the core label through the measure tool (8th round)', async () => {
@@ -609,7 +651,7 @@ describe('measuring in the app', () => {
     release();
     expect(status().textContent).toBe('Angle 90°');
     key('r');
-    expect(status().textContent).toBe('Click a face to measure (hold Shift to add more faces)');
+    expect(status().textContent).toBe('Click a face to measure (hold Shift to add more faces; on touch every tap adds one)');
     fake.pickCb!({ kind: 'mesh', id: '1:10', index: 0, point: [1, 0.5, 0] }, { clicks: 1 } as PickEvent);
     expect(status().textContent).toBe('Area 3000000 mm²');
     fake.pickCb!({ kind: 'mesh', id: '1:10', index: 5, point: [0, 0.5, 0.5] }, { clicks: 1, shiftKey: true } as PickEvent);
