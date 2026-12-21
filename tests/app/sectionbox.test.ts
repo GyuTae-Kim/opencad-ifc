@@ -8,7 +8,7 @@ import type { CameraState, Pick3d, PickEvent, ProjectedPoint, SectionState, View
 import { IfcApp } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { boxPlanes, type Box6 } from '../../src/app/section';
-import { boxSizeText, faceAxis, faceCenter, faceDragDistance, faceSign, faceSlot, MIN_BOX_SIZE, moveFace } from '../../src/app/sectionbox';
+import { boxSizeText, faceAxis, faceCenter, faceDragDistance, faceFromInput, faceInputText, faceSign, faceSlot, MIN_BOX_SIZE, moveFace } from '../../src/app/sectionbox';
 import { setScreenLanguage } from '../../src/app/screen';
 // 다섯 언어 사전을 번역기에 넣는다(앱 번역층 대신)
 import '../../site/i18n.mjs';
@@ -80,18 +80,30 @@ describe('section box faces (pure)', () => {
   });
 });
 
-/** 앱이 쓰는 뷰어 기능 가운데 단면·투영·카메라 알림만 흉내 낸 가짜 */
+/** 앱이 쓰는 뷰어 기능 가운데 단면·투영·카메라 알림·그리기 방식만 흉내 낸 가짜 */
 class FakeViewer {
   planes: { normal: number[]; offset: number; id?: string }[] = [];
   moves: [number, number][] = [];
   ox = 0;
+  mode = 'shadedEdges';
   readonly canvas = document.createElement('canvas');
   sectionCb: ((s: SectionState | null, all: SectionState[]) => void) | null = null;
   cameraCb: ((c: CameraState) => void) | null = null;
   pickCb: ((p: Pick3d | null, e: PickEvent) => void) | null = null;
+  /** 코어처럼 법선이 ±축이면 그 축을 axis로 알린다(setSections로 둔 상자·층 평면의 평면도 — 코어 makeSection) */
   get sections(): SectionState[] {
-    return this.planes.map((p) => ({ normal: [...p.normal], offset: p.offset, id: p.id }) as unknown as SectionState);
+    return this.planes.map((p) => {
+      const k = p.normal.findIndex((x, i) => Math.abs(x) === 1 && p.normal.every((y, j) => j === i || y === 0));
+      return { normal: [...p.normal], offset: p.offset, id: p.id, axis: k < 0 ? null : 'xyz'[k] } as unknown as SectionState;
+    });
   }
+  getRenderMode(): string {
+    return this.mode;
+  }
+  setRenderMode(m: string): void {
+    this.mode = m;
+  }
+  async setView(): Promise<void> {}
   get section(): SectionState | null {
     return this.sections[0] ?? null;
   }
@@ -140,59 +152,65 @@ const asViewer = (f: FakeViewer): Viewer3d =>
     get: (t, k) => (k in t ? Reflect.get(t, k, t) : typeof k === 'string' && !['then'].includes(k) ? () => undefined : undefined),
   }) as unknown as Viewer3d;
 
-describe('section box handles in the app', () => {
-  async function opened() {
-    document.body.innerHTML = '<div id="app"></div>';
-    const root = document.getElementById('app')!;
-    const box: { worker?: FakeWorker; fake?: FakeViewer } = {};
-    const app = new IfcApp(root, {
-      client: new ModelClient({ createModelWorker: () => (box.worker = new FakeWorker()) }),
-      viewer: () => asViewer((box.fake = new FakeViewer())),
-    });
-    app.mount();
-    apps.push(app);
-    void app.openFile(new Blob(['ISO-10303-21;']), 'small.ifc');
-    for (let i = 0; i < 5 && !box.worker?.last('open'); i++) await tick();
-    const w = box.worker!;
-    const req = w.last('open')!.req!;
-    w.emit({ t: 'index', req, data: smallIndex() });
-    const positions = Float32Array.from([0, 0, 0, 6, 0, 0, 6, 6, 1]);
-    const batch: GeometryBatch = {
-      model: 1,
-      seq: 0,
-      meshes: [{ key: 'wall', positions, normals: new Int8Array(positions.length), indices: Uint32Array.from([0, 1, 2]), closed: false }],
-      products: [{ id: 10, pieces: [{ mesh: 'wall', color: [1, 1, 1, 1] }], bbox: Float32Array.from([0, 0, 0, 6, 6, 1]), status: 'ok' }],
-      warnings: [],
+/**
+ * 실제 앱(가짜 워커·가짜 뷰어)에 작은 모형을 연다. shift: 색인의 좌표 옮김(장면 = 모형(m) − shift),
+ * beforeIndex: 색인이 오기 전(파일 읽는 중)에 할 일
+ */
+async function opened(opts: { shift?: [number, number, number]; beforeIndex?: () => void } = {}) {
+  document.body.innerHTML = '<div id="app"></div>';
+  const root = document.getElementById('app')!;
+  const box: { worker?: FakeWorker; fake?: FakeViewer } = {};
+  const app = new IfcApp(root, {
+    client: new ModelClient({ createModelWorker: () => (box.worker = new FakeWorker()) }),
+    viewer: () => asViewer((box.fake = new FakeViewer())),
+  });
+  app.mount();
+  apps.push(app);
+  void app.openFile(new Blob(['ISO-10303-21;']), 'small.ifc');
+  for (let i = 0; i < 5 && !box.worker?.last('open'); i++) await tick();
+  const w = box.worker!;
+  const req = w.last('open')!.req!;
+  opts.beforeIndex?.();
+  w.emit({ t: 'index', req, data: { ...smallIndex(), ...(opts.shift ? { shift: opts.shift } : {}) } });
+  const positions = Float32Array.from([0, 0, 0, 6, 0, 0, 6, 6, 1]);
+  const batch: GeometryBatch = {
+    model: 1,
+    seq: 0,
+    meshes: [{ key: 'wall', positions, normals: new Int8Array(positions.length), indices: Uint32Array.from([0, 1, 2]), closed: false }],
+    products: [{ id: 10, pieces: [{ mesh: 'wall', color: [1, 1, 1, 1] }], bbox: Float32Array.from([0, 0, 0, 6, 6, 1]), status: 'ok' }],
+    warnings: [],
+  };
+  w.emit({ t: 'batch', batch });
+  w.emit({ t: 'geometryDone', req, products: 1, failed: 0 });
+  for (let i = 0; i < 400 && !box.fake?.pickCb; i++) await new Promise((r) => setTimeout(r, 10));
+  await tick();
+  const fake = box.fake!;
+  const key = (k: string): void => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
+  const status = (): HTMLElement => root.querySelector<HTMLElement>('.st.box')!;
+  const handles = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>('.box-handles .bh')];
+  const menu = (label: string): void => {
+    root.querySelector<HTMLButtonElement>('[aria-label="단면"]')!.click();
+    // 체크된 항목은 글 앞에 ✓가 붙으므로 항목 이름 칸으로 찾는다
+    [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === label)!.click();
+  };
+  const barButton = (label: string): HTMLButtonElement => [...root.querySelectorAll<HTMLButtonElement>('.section-bar button')].find((b) => b.textContent === label)!;
+  /** 손잡이 i를 (dx, dy)만큼 끈다(놓지 않으면 up = false) */
+  const drag = (i: number, moves: [number, number][], up = true): void => {
+    const el = handles()[i]!;
+    const ev = (type: string, x: number, y: number): MouseEvent => {
+      const e = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true });
+      Object.defineProperty(e, 'pointerId', { value: 7 });
+      return e;
     };
-    w.emit({ t: 'batch', batch });
-    w.emit({ t: 'geometryDone', req, products: 1, failed: 0 });
-    for (let i = 0; i < 400 && !box.fake?.pickCb; i++) await new Promise((r) => setTimeout(r, 10));
-    await tick();
-    const fake = box.fake!;
-    const key = (k: string): void => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
-    const status = (): HTMLElement => root.querySelector<HTMLElement>('.st.box')!;
-    const handles = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>('.box-handles .bh')];
-    const menu = (label: string): void => {
-      root.querySelector<HTMLButtonElement>('[aria-label="단면"]')!.click();
-      [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.textContent === label)!.click();
-    };
-    const barButton = (label: string): HTMLButtonElement => [...root.querySelectorAll<HTMLButtonElement>('.section-bar button')].find((b) => b.textContent === label)!;
-    /** 손잡이 i를 (dx, dy)만큼 끈다(놓지 않으면 up = false) */
-    const drag = (i: number, moves: [number, number][], up = true): void => {
-      const el = handles()[i]!;
-      const ev = (type: string, x: number, y: number): MouseEvent => {
-        const e = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true });
-        Object.defineProperty(e, 'pointerId', { value: 7 });
-        return e;
-      };
-      let x = 400, y = 300;
-      el.dispatchEvent(ev('pointerdown', x, y));
-      for (const [dx, dy] of moves) el.dispatchEvent(ev('pointermove', (x += dx), (y += dy)));
-      if (up) el.dispatchEvent(ev('pointerup', x, y));
-    };
-    return { app, root, fake, key, status, handles, menu, barButton, drag };
-  }
+    let x = 400, y = 300;
+    el.dispatchEvent(ev('pointerdown', x, y));
+    for (const [dx, dy] of moves) el.dispatchEvent(ev('pointermove', (x += dx), (y += dy)));
+    if (up) el.dispatchEvent(ev('pointerup', x, y));
+  };
+  return { app, root, fake, key, status, handles, menu, barButton, drag };
+}
 
+describe('section box handles in the app', () => {
   it('puts a handle on each face centre of the box around the selection and shows the size in the status bar', async () => {
     const { fake, status, handles, menu } = await opened();
     expect(status().hidden).toBe(true);
@@ -281,5 +299,167 @@ describe('section box handles in the app', () => {
     const { status, menu } = await opened();
     menu('섹션 박스(고른 것 둘레)');
     expect(status().textContent).toBe('Section box X 6240.0 mm · Y 6240.0 mm · Z 1240.0 mm');
+  });
+});
+
+/** 단면 메뉴를 열어 항목 이름 → aria-checked(라디오 항목이 아니면 null, 막힌 항목은 'disabled')를 읽고 닫는다 */
+function readMenu(root: HTMLElement): Record<string, string | null> {
+  const btn = root.querySelector<HTMLButtonElement>('[aria-label="단면"]')!;
+  btn.click();
+  const out: Record<string, string | null> = {};
+  for (const b of document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')) out[b.querySelector('.menu-label')!.textContent!] = b.disabled ? 'disabled' : b.getAttribute('aria-checked');
+  btn.click();
+  return out;
+}
+
+/** 층 목록에서 그 층 줄의 칩(「이 층만 보기」·「평면」) — 목록은 다시 그려지므로 그때마다 찾는다 */
+function storeyChip(root: HTMLElement, storey: string, label: string): HTMLButtonElement {
+  const row = [...root.querySelectorAll('.plist.storeys .plist-row')].find((r) => r.querySelector('.plist-name .ftext')?.textContent === storey)!;
+  return [...row.querySelectorAll<HTMLButtonElement>('.chip')].find((b) => b.textContent === label)!;
+}
+
+describe('section state in the menu and the buttons (10차)', () => {
+  const none = { '단면 X': 'false', '단면 Y': 'false', '단면 Z(수평)': 'false', '섹션 박스(고른 것 둘레)': 'false' };
+
+  it('checks the axis section or the section box that is on, nothing in a storey plan, and lights the section button while a cut is on', async () => {
+    const { root, fake, menu } = await opened();
+    const lit = (): boolean => root.querySelector<HTMLButtonElement>('[aria-label="단면"]')!.classList.contains('on');
+    // 어긋남을 하나씩 세도록 soft로 본다
+    expect.soft(readMenu(root), '처음').toEqual({ ...none, '단면 끄기': 'disabled' });
+    expect.soft(lit(), '처음 단추').toBe(false);
+    menu('단면 Y');
+    expect.soft(readMenu(root), '축 단면').toEqual({ ...none, '단면 Y': 'true', '단면 끄기': null });
+    expect.soft(lit(), '축 단면 단추').toBe(true);
+    // 섹션 박스: 코어는 상자의 첫 평면(+x)을 축 단면 x로 알린다 — 「단면 X」가 아니라 「섹션 박스」에 체크
+    menu('섹션 박스(고른 것 둘레)');
+    expect(fake.sections[0]!.axis).toBe('x');
+    let m = readMenu(root);
+    expect.soft(m['단면 X'], '섹션 박스 중 단면 X').toBe('false');
+    expect.soft(m['섹션 박스(고른 것 둘레)'], '섹션 박스 중 섹션 박스').toBe('true');
+    expect.soft(lit(), '섹션 박스 단추').toBe(true);
+    // 층 평면 보기: 수평 평면 하나(코어는 축 단면 z로 알린다) — 축 단면도 섹션 박스도 아니다
+    storeyChip(root, '1층', '평면').click();
+    expect(fake.sections.map((s) => [s.id, s.axis])).toEqual([['plan', 'z']]);
+    expect(storeyChip(root, '1층', '평면').getAttribute('aria-pressed')).toBe('true');
+    m = readMenu(root);
+    expect.soft(m['단면 Z(수평)'], '층 평면 중 단면 Z').toBe('false');
+    expect.soft(m['단면 끄기'], '층 평면 중 단면 끄기').toBe(null);
+    expect.soft(lit(), '층 평면 단추').toBe(true);
+    // 단면 메뉴로 끄면 층 목록의 「평면」 눌림도 걷는다(층 격리는 그대로)
+    menu('단면 끄기');
+    expect(fake.planes).toEqual([]);
+    expect.soft(storeyChip(root, '1층', '평면').getAttribute('aria-pressed'), '끈 뒤 평면 칩').toBe('false');
+    expect.soft(storeyChip(root, '1층', '이 층만 보기').getAttribute('aria-pressed'), '끈 뒤 층만 칩').toBe('true');
+    expect.soft(root.querySelector<HTMLElement>('.st.iso')!.hidden, '끈 뒤 격리 글').toBe(false);
+    expect.soft(lit(), '끈 뒤 단추').toBe(false);
+    expect.soft(readMenu(root), '끈 뒤').toEqual({ ...none, '단면 끄기': 'disabled' });
+  });
+
+  it('keeps X-ray on when it was turned on while the file was still being read', async () => {
+    const xray = (): HTMLButtonElement => document.querySelector<HTMLButtonElement>('[aria-label="X-ray"]')!;
+    const { fake } = await opened({
+      beforeIndex: () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true })),
+    });
+    expect(xray().getAttribute('aria-pressed')).toBe('true');
+    // 고른 것이 없으니 뷰어 전체 X-ray 그리기
+    expect(fake.mode).toBe('xray');
+    // 한 번 누르면 단추와 X-ray가 함께 꺼진다
+    xray().click();
+    expect(xray().getAttribute('aria-pressed')).toBe('false');
+    expect(fake.mode).toBe('shadedEdges');
+  });
+});
+
+describe('section box typed in numbers (10차)', () => {
+  const dialog = (): HTMLDialogElement | null => document.querySelector<HTMLDialogElement>('dialog.box-dlg');
+  const inputs = (): HTMLInputElement[] => [...dialog()!.querySelectorAll<HTMLInputElement>('input')];
+  const enter = (el: HTMLElement): void => void el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  const dlgButton = (label: string): HTMLButtonElement => [...dialog()!.querySelectorAll<HTMLButtonElement>('.dlg-foot button')].find((b) => b.textContent === label)!;
+  const m = { name: 'METRE', toMetre: 1 };
+
+  it('writes a face in model coordinates of the model length unit and reads it back (pure)', () => {
+    expect(faceInputText(1.23456, 0, m, [0, 0, 0])).toBe('1.235');
+    expect(faceInputText(-0.0001, 2, m, [0, 0, 0])).toBe('0');
+    // 장면 = 모형(m) − shift: 보일 때 shift를 더한다(1879.9999… → 1880)
+    expect(faceInputText(-0.12, 1, mm, [0, 2, 0])).toBe('1880');
+    expect(faceFromInput('1880', 1, mm, [0, 2, 0])).toBeCloseTo(-0.12);
+    // 속성 칸과 같은 수 읽기(쉼표 소수점도)
+    expect(faceFromInput(' 1,5 ', 0, m, [0, 0, 0])).toBe(1.5);
+    expect(faceFromInput('', 0, m, [0, 0, 0])).toBeNull();
+    expect(faceFromInput('3 m', 0, m, [0, 0, 0])).toBeNull();
+  });
+
+  it('shows the six faces in model coordinates and moves only the faces typed in', async () => {
+    const { fake, status, menu, barButton } = await opened({ shift: [1, 2, 0] });
+    menu('섹션 박스(고른 것 둘레)');
+    barButton('범위 입력').click();
+    expect(dialog()!.querySelector('h2')!.textContent).toBe('섹션 박스 범위');
+    // 칸 이름은 줄(X·Y·Z)과 칸(최소·최대) 머리 글
+    const names = inputs().map((i) => i.getAttribute('aria-labelledby')!.split(' ').map((id) => document.getElementById(id)!.textContent).join(' '));
+    expect(names).toEqual(['X 최소', 'X 최대', 'Y 최소', 'Y 최대', 'Z 최소', 'Z 최대']);
+    // 장면 상자 [−0.12, −0.12, −0.12, 6.12, 6.12, 1.12](m)에 shift (1, 2, 0)을 더한 모형 좌표(mm)
+    expect(inputs().map((i) => i.value)).toEqual(['880', '7120', '1880', '8120', '-120', '1120']);
+    expect(dialog()!.textContent).toContain('여섯 면의 자리를 모형 좌표(mm)로 넣습니다.');
+    expect(document.activeElement).toBe(inputs()[0]);
+    // X 최대만 8000 mm(장면 7 m)로 — Enter. 다른 다섯 면은 옮기지 않는다
+    inputs()[1]!.value = '8000';
+    enter(inputs()[1]!);
+    expect(dialog()).toBeNull();
+    expect(fake.moves).toEqual([[0, 7]]);
+    expect(fake.box()).toEqual([-0.12, -0.12, -0.12, 7, 6.12, 1.12]);
+    expect(status().textContent).toBe('섹션 박스 X 7120.0 mm · Y 6240.0 mm · Z 1240.0 mm');
+    // 다시 열면 옮긴 자리. 「적용」 단추, 쉼표 소수점
+    barButton('범위 입력').click();
+    expect(inputs()[1]!.value).toBe('8000');
+    inputs()[4]!.value = '-50,5';
+    dlgButton('적용').click();
+    expect(dialog()).toBeNull();
+    expect(fake.moves.slice(1).map(([i]) => i)).toEqual([5]);
+    expect(fake.box()[2]).toBeCloseTo(-0.0505);
+    // 처음 크기로는 만든 상자로
+    barButton('처음 크기로').click();
+    expect(fake.box()).toEqual([-0.12, -0.12, -0.12, 6.12, 6.12, 1.12]);
+  });
+
+  it('keeps the dialog open with the reason on a wrong number and closes without a change on Esc or Cancel', async () => {
+    const { fake, menu, barButton } = await opened();
+    menu('섹션 박스(고른 것 둘레)');
+    barButton('범위 입력').click();
+    const msg = (): HTMLElement => dialog()!.querySelector<HTMLElement>('.form-error')!;
+    inputs()[2]!.value = '큰 값';
+    dlgButton('적용').click();
+    expect(dialog()).not.toBeNull();
+    expect(msg().textContent).toBe('수를 넣어 주세요');
+    expect(msg().getAttribute('role')).toBe('alert');
+    expect(inputs()[2]!.getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement).toBe(inputs()[2]);
+    // 고쳐 쓰면 까닭을 걷는다
+    inputs()[2]!.value = '0';
+    inputs()[2]!.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(msg().textContent).toBe('');
+    expect(inputs()[2]!.hasAttribute('aria-invalid')).toBe(false);
+    // 최대가 최소보다 1 cm 넘게 크지 않으면(Z 최소 1115 mm · 최대 1120 mm) 두고 알린다
+    inputs()[4]!.value = '1115';
+    enter(inputs()[4]!);
+    expect(msg().textContent).toBe('최대가 최소보다 1 cm 이상 커야 합니다');
+    expect([4, 5].map((k) => inputs()[k]!.getAttribute('aria-invalid'))).toEqual(['true', 'true']);
+    expect(document.activeElement).toBe(inputs()[4]);
+    expect(fake.moves).toEqual([]);
+    // Esc(대화 상자 cancel): 바꾸지 않고 닫는다
+    dialog()!.dispatchEvent(new Event('cancel', { cancelable: true }));
+    expect(dialog()).toBeNull();
+    // 「취소」도
+    barButton('범위 입력').click();
+    expect(inputs().map((i) => i.value)).toEqual(['-120', '6120', '-120', '6120', '-120', '1120']);
+    inputs()[0]!.value = '0';
+    dlgButton('취소').click();
+    expect(dialog()).toBeNull();
+    expect(fake.moves).toEqual([]);
+    // 맞은편과 정확히 1 cm는 받는다
+    barButton('범위 입력').click();
+    inputs()[4]!.value = '1110';
+    enter(inputs()[4]!);
+    expect(dialog()).toBeNull();
+    expect(fake.box()[2]).toBeCloseTo(1.11);
   });
 });

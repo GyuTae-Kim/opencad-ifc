@@ -903,6 +903,28 @@ select {
 .bh-z {
   background: #3e63dd;
 }
+/* 섹션 박스 범위(10차): X·Y·Z 줄 × 최소·최대 칸 */
+.box-grid {
+  display: grid;
+  grid-template-columns: auto 1fr 1fr;
+  gap: 6px 10px;
+  align-items: center;
+}
+.box-grid input {
+  min-width: 0;
+  min-height: 30px;
+  font-variant-numeric: tabular-nums;
+}
+.box-grid input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.bx-head {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.bx-axis {
+  font-weight: 700;
+}
 @media (pointer: coarse) {
   .bh {
     width: 28px;
