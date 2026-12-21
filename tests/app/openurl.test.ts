@@ -4,7 +4,7 @@
  * 받기 설정·넘겨진 끝 주소, 실패 글, 시작 화면 「주소로 열기」, 문서 메뉴 「링크 복사」.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { IfcApp } from '../../src/app/app';
+import { fileNameOf, IfcApp } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { FakeWorker, tick } from './fakes';
 
@@ -138,6 +138,30 @@ describe('?open= start address', () => {
       expect(root.querySelector('.toast.error')?.textContent, raw).toBe(text);
     }
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('names the document after the last path segment only, without control characters (RFC 6266 §4.3)', async () => {
+    // 끝 마디의 %2F를 풀면 경로(models/house.ifc)가 이름에 남았다 — 문서 이름·창 제목·워커에 넘긴 이름이 모두 마지막 마디
+    const { app, root, box } = mountApp();
+    const url = 'https://example.com/share/models%2Fhouse%0A.ifc';
+    fetchMock.mockResolvedValue(response(url));
+    void app.openUrl(url);
+    await until(() => box.worker?.last('open'));
+    expect(root.querySelector('.doc-name')!.textContent).toBe('house.ifc');
+    expect(document.title.startsWith('house.ifc — ')).toBe(true);
+    expect(box.worker!.last('open')!.name).toBe('house.ifc');
+    const cases: [string, string][] = [
+      ['https://example.com/a/tower.ifc', 'tower.ifc'],
+      ['https://example.com/a/b%5Cc%5Ctower.ifczip', 'tower.ifczip'],
+      ['https://example.com/a/..%2F..%2Fetc%2Fplan.ifc', 'plan.ifc'],
+      ['https://example.com/a/%20%09line%0D%0Abreak%7F%C2%85.ifc%00%20', 'linebreak.ifc'],
+      ['https://example.com/a/%ED%95%9C%EA%B8%80%20%EC%A7%91.ifc', '한글 집.ifc'],
+      ['https://example.com/a/100%25%2Fbad%zz.ifc', '100%25%2Fbad%zz.ifc'],
+      ['https://example.com/a/models%2F', 'model.ifc'],
+      ['https://example.com/a/%0A', 'model.ifc'],
+      ['https://example.com/', 'model.ifc'],
+    ];
+    for (const [u, name] of cases) expect(fileNameOf(u), u).toBe(name);
   });
 
   it('ignores an empty ?open= (blank keeps the start screen; ?sample still works)', async () => {

@@ -655,6 +655,8 @@ export class IfcApp {
       attempt.error(e instanceof ModelError && e.code === 'unsupported' ? 'unsupported' : 'parse_error');
       this.notify('error', openErrorText(e));
       if (!this.index) this.showStart();
+      // 색인 뒤(형상을 만들던 중) 실패해도 상태 막대의 진행 막대·취소 단추와 「형상 만드는 중」을 걷는다 — 취소처럼 받은 만큼으로 끝낸다
+      else this.onGeometryDone({ index: this.index, products: this.builder?.products.size ?? 0, failed: this.builder?.failed.length ?? 0 });
       return false;
     }
   }
@@ -1651,14 +1653,20 @@ export class IfcApp {
   }
 }
 
-/** 받은 주소의 파일 이름(경로 끝 — 풀 수 없는 %는 그대로) */
-function fileNameOf(url: string): string {
+/**
+ * 받은 주소의 파일 이름(경로 끝 — 풀 수 없는 %는 그대로). 푼 뒤에 생긴 경로 나눔(%2F·%5C → /·\)은 마지막 마디만 남기고 제어 글자(%0A 등)와
+ * 앞뒤 빈칸은 걷는다(RFC 6266 §4.3 — 이름의 폴더 정보는 믿지 않고 마지막 마디만, 제어 글자는 걷거나 바꾼다. SKP 524차와 같은 판단).
+ * 이 이름이 문서 이름·창 제목과 저장·내보내기·공유용 HTML 이름이 된다
+ */
+export function fileNameOf(url: string): string {
   const last = new URL(url).pathname.split('/').pop() || '';
+  let name = last;
   try {
-    return decodeURIComponent(last) || 'model.ifc';
+    name = decodeURIComponent(last);
   } catch {
-    return last || 'model.ifc';
+    /* 풀 수 없는 %는 그대로 */
   }
+  return name.split(/[\\/]/).pop()!.replace(/\p{Cc}/gu, '').trim() || 'model.ifc';
 }
 
 /** 시작 주소의 ?open 인자를 지운다(확인 창에서 취소 — 새로 고침이 다시 묻지 않게) */

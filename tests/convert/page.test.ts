@@ -60,7 +60,7 @@ function addFiles(root: HTMLElement, files: File[]): void {
   input.dispatchEvent(new Event('change'));
 }
 
-const csvOf = (name: string, rows = 3, elements = 5): CsvFile => ({ blob: new Blob(['﻿Name\r\n'], { type: 'text/csv;charset=utf-8' }), name, rows, elements });
+const csvOf = (name: string, rows = 3, elements = 5, warnings: CsvFile['warnings'] = []): CsvFile => ({ blob: new Blob(['\uFEFFName\r\n'], { type: 'text/csv;charset=utf-8' }), name, rows, elements, warnings });
 const row = (root: HTMLElement, i: number) => root.querySelectorAll<HTMLLIElement>('.cv-file')[i]!;
 
 let saved: { name: string; href: string }[] = [];
@@ -139,6 +139,47 @@ describe('IFC CSV converter page', () => {
     // 내려받기: 앱 일람표와 같은 이름
     row(root, 0).querySelector<HTMLButtonElement>('.cv-file-action button')!.click();
     expect(saved.map((s) => s.name)).toEqual(['집-schedule.csv']);
+  });
+
+  it('shows every open warning under a finished row (still 「완료」 with its download), file text untranslated', async () => {
+    const root = loadPage();
+    const { calls, work } = fakeMaker();
+    mountCsvConverter(root, work);
+    addFiles(root, [new File(['a'], 'a.ifczip'), new File(['b'], 'b.ifc')]);
+    await until(() => calls.length === 1);
+    calls[0]!.resolve(
+      csvOf('a-schedule.csv', 3, 5, [
+        { code: 'zip-multiple', text: 'ZIP 안 IFC 파일 가운데 가장 큰 것을 열었습니다', count: 2, detail: 'models/집.ifc' },
+        { code: 'skipped', text: '문법 오류로 건너뛴 문장', count: 1234 },
+        { code: 'truncated', text: '파일이 끝까지 오지 않았습니다(잘린 파일)' },
+      ]),
+    );
+    await until(() => calls.length === 2);
+    calls[1]!.resolve(csvOf('b-schedule.csv'));
+    await until(() => work.releases === 1);
+    const warned = row(root, 0);
+    expect(warned.dataset.state).toBe('done');
+    expect(warned.querySelector('.cv-file-state')!.textContent).toBe('완료');
+    expect(warned.querySelector('.cv-file-action button')!.textContent).toBe('내려받기');
+    const list = warned.querySelector('.cv-file-warns')!;
+    expect(list.getAttribute('aria-label')).toBe('경고');
+    expect([...list.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      '경고 ZIP 안 IFC 파일 가운데 가장 큰 것을 열었습니다 2 models/집.ifc',
+      '경고 문법 오류로 건너뛴 문장 1,234',
+      '경고 파일이 끝까지 오지 않았습니다(잘린 파일)',
+    ]);
+    const detail = list.querySelector('.cv-file-warn-detail')!;
+    expect(detail.getAttribute('translate')).toBe('no');
+    expect(detail.getAttribute('dir')).toBe('auto');
+    expect(list.querySelector('.cv-file-warn-count')!.getAttribute('translate')).toBe('no');
+    // 경고 없는 파일은 경고 목록이 없다
+    expect(row(root, 1).querySelector('.cv-file-warns')).toBeNull();
+    // 다시 변환하면(기다리는 중) 앞 결과의 경고를 걷는다
+    const byClass = root.querySelector<HTMLInputElement>('input[name="group"][value="1"]')!;
+    byClass.checked = true;
+    byClass.dispatchEvent(new Event('change'));
+    root.querySelector<HTMLButtonElement>('#cv-rerun')!.click();
+    expect(row(root, 0).querySelector('.cv-file-warns')).toBeNull();
   });
 
   it('refuses to start with unreadable paths or no column and shows the app dialog message', async () => {

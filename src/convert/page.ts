@@ -1,7 +1,7 @@
 /**
  * IFC CSV 변환 쪽 화면: ifc-csv-converter/index.html의 정적 틀에 몸(tool.ts — 파일 넣기·차례·결과 목록·ZIP·알림)을 붙인다.
  * 이 쪽 것: 일람표 고르기(묶기 name=group·열 name=column·열 더하기 #cv-extra·합계 #cv-sums — 앱 「일람표」 대화 상자와 같은 이름·처음 값),
- * 결과 줄의 「n줄 · 요소 n개 · 크기」.
+ * 결과 줄의 「n줄 · 요소 n개 · 크기」와 그 아래 열기 경고(앱 「진단」 탭과 같은 글).
  */
 import { h } from '../app/dom';
 import { fmtBytes } from '../app/format';
@@ -72,6 +72,7 @@ export function mountCsvConverter(root: HTMLElement, maker: CsvWork): CsvPage {
     title: (t) => [h('span', {}, RESULT_TITLE), ' · ', h('span', {}, '묶기'), ' ', h('span', {}, groupLabel(t.group))],
     summary: csvSummary,
     meta: (r) => fmtBytes(r.blob.size),
+    notes: (r) => r.warnings,
     zipName: () => ZIP_NAME,
     format: () => 'csv',
     abort: () => maker.cancel(),

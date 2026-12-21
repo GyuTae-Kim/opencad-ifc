@@ -134,7 +134,7 @@ describe('lazy converter loading', () => {
       return {
         make: async (file: File) => {
           made.push(file.name);
-          return { blob: new Blob(['x']), name: 'x.csv', rows: 1, elements: 1 };
+          return { blob: new Blob(['x']), name: 'x.csv', rows: 1, elements: 1, warnings: [] };
         },
         cancel: () => undefined,
         release: () => undefined,

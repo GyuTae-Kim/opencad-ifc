@@ -6,6 +6,7 @@
  *   설정이 틀렸으면(읽지 못한 경로·빈 열 — check) 넣기·다시 처리를 하지 않고 설정 칸 아래(#cv-spec-msg, role=alert)에 앱 대화 상자와 같은 글을 알린다.
  * - 파일 넣기: 고르기 단추·끌어 놓기(쪽 어디든). 차례로 처리한다(queue.ts). 목록 하나는 설정 하나(queue.target) — 처음 넣을 때 고른 설정.
  * - 결과: 파일마다 진행·완료·실패(앱 열기 알림과 같은 글 — rules.ts), 내려받기. 「모두 ZIP으로 받기」는 다 끝난 뒤에(같은 이름은 「이름(2)」).
+ *   읽을 때 난 경고(spec.notes)는 「완료」 줄 아래에 모두 보인다(경고가 있어도 결과는 만들었다).
  * - 화면 글은 한국어 원문이고 번역층(app/i18n.ts)이 화면 언어로 옮긴다. 파일 이름·크기는 translate="no" 마디에 따로 둔다.
  * - 알림: 상태 칸(role=status, 처음부터 빈 채 붙어 있음)은 시작과 끝만 알린다(파일마다 알리지 않는다). 오류 칸(role=alert)은 ZIP 실패만.
  * - 내려받기는 앱의 내려받기 길(app/dom.ts download — 앱 save.ts가 저장 창을 쓰지 못할 때 쓰는 길). 여러 파일을 받으니 파일마다 저장 창을 띄우지 않는다.
@@ -20,6 +21,13 @@ import { BIG_FILE_BYTES, bigFileNote, type Failure, readBytes, ZIP_TOO_LARGE, zi
 export interface ToolResult {
   blob: Blob;
   name: string;
+}
+
+/** 결과 줄 아래의 경고 하나: 글(옮김)·개수·파일 글(옮기지 않음) */
+export interface ToolNote {
+  text: string;
+  count?: number;
+  detail?: string;
 }
 
 /** 쪽마다 다른 것 */
@@ -44,6 +52,8 @@ export interface ToolSpec<T, R extends ToolResult> {
   summary?(result: R): string;
   /** 결과 줄의 옮기지 않는 글(크기) */
   meta(result: R): string;
+  /** 결과 줄 아래에 보일 경고(읽을 때 난 것 — 없으면 빈 배열) */
+  notes?(result: R): readonly ToolNote[];
   /** 「모두 ZIP으로 받기」 파일 이름 */
   zipName(target: T): string;
   /** 방문 통계의 내보낸 형식 */
@@ -90,6 +100,14 @@ export function need<T extends Element>(root: ParentNode, selector: string, page
   const el = root.querySelector<T>(selector);
   if (!el) throw new Error(`${page}: missing ${selector}`);
   return el;
+}
+
+/** 경고 한 줄: 「경고」·글(번역층이 옮긴다), 개수·파일 글(이름 등 — 옮기지 않고 방향을 가둔다) */
+function noteRow(n: ToolNote): HTMLLIElement {
+  const li = h('li', {}, h('b', {}, '경고'), ' ', h('span', {}, n.text));
+  if (n.count !== undefined) li.append(' ', h('span', { class: 'cv-file-warn-count', translate: 'no' }, fmtCount(n.count)));
+  if (n.detail) li.append(' ', h('span', { class: 'cv-file-warn-detail', translate: 'no', dir: 'auto' }, n.detail));
+  return li;
 }
 
 /** 파일 끝 확장자(방문 통계 file_format — 이름 자체는 보내지 않는다. IFC가 아니면 공용 통계가 other로) */
@@ -199,6 +217,9 @@ export function mountFileTool<T, R extends ToolResult>(root: HTMLElement, spec: 
       if ((job.state === 'waiting' || job.state === 'working') && job.file.size > BIG_FILE_BYTES) extra.push((row.note = h('p', { class: 'cv-file-note' })));
       // 실패 글은 앱 열기 알림과 같은 글(워커가 준 까닭이 틀 자리에 들어간 글이면 번역층이 틀을 옮기고 까닭은 그대로)
       if (job.state === 'failed' && job.failure) extra.push(h('p', { class: 'cv-file-error' }, job.failure.message));
+      // 경고가 있는 파일도 결과는 만들었으니 「완료」 — 그 아래에 경고를 모두 보인다
+      const notes = job.state === 'done' && job.result ? (spec.notes?.(job.result) ?? []) : [];
+      if (notes.length) extra.push(h('ul', { class: 'cv-file-warns', 'aria-label': '경고' }, ...notes.map(noteRow)));
       row.extra.replaceChildren(...extra);
     }
     if (row.note) setText(row.note, bigFileNote(job.file.size));
