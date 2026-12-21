@@ -115,6 +115,59 @@ describe('CSV maker with the real model worker session', () => {
       maker.release();
     });
 
+  it('writes storey rows from the lowest storey up like the storey list, with the same bytes as the app (13차)', async () => {
+    // 층 넷(파일 차례 Roof · 1F · B1 · 2F, 층 배치 높이 6 · 0 · −3 · 3 m)에 슬래브가 하나씩. 전에는 층 이름 글자순(1F · 2F · B1 · Roof)
+    const g = (n: number) => '0' + String(n).padStart(21, '0');
+    const storeys: [string, number][] = [
+      ['Roof', 6000],
+      ['1F', 0],
+      ['B1', -3000],
+      ['2F', 3000],
+    ];
+    const lines = [
+      `#1=IFCPROJECT('${g(1)}',$,'Storeys',$,$,$,$,$,#10);`,
+      '#10=IFCUNITASSIGNMENT((#11));',
+      '#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+      '#21=IFCAXIS2PLACEMENT3D(#22,$,$);',
+      '#22=IFCCARTESIANPOINT((0.,0.,0.));',
+      `#30=IFCSITE('${g(30)}',$,'Site',$,$,#31,$,$,.ELEMENT.,$,$,$,$,$);`,
+      '#31=IFCLOCALPLACEMENT($,#21);',
+      `#40=IFCBUILDING('${g(40)}',$,'Building',$,$,#41,$,$,.ELEMENT.,$,$,$);`,
+      '#41=IFCLOCALPLACEMENT(#31,#21);',
+      `#80=IFCRELAGGREGATES('${g(80)}',$,$,$,#1,(#30));`,
+      `#81=IFCRELAGGREGATES('${g(81)}',$,$,$,#30,(#40));`,
+      `#82=IFCRELAGGREGATES('${g(82)}',$,$,$,#40,(${storeys.map((_, i) => `#${100 + 10 * i}`).join(',')}));`,
+      ...storeys.flatMap(([name, z], i) => {
+        const s = 100 + 10 * i;
+        return [
+          `#${s}=IFCBUILDINGSTOREY('${g(s)}',$,'${name}',$,$,#${s + 1},$,$,.ELEMENT.,${z}.);`,
+          `#${s + 1}=IFCLOCALPLACEMENT(#41,#${s + 2});`,
+          `#${s + 2}=IFCAXIS2PLACEMENT3D(#${s + 3},$,$);`,
+          `#${s + 3}=IFCCARTESIANPOINT((0.,0.,${z}.));`,
+          `#${s + 5}=IFCSLAB('${g(s + 5)}',$,'Slab-${name}',$,$,$,$,$,.FLOOR.);`,
+          `#${s + 6}=IFCRELCONTAINEDINSPATIALSTRUCTURE('${g(s + 6)}',$,$,$,(#${s + 5}),#${s});`,
+        ];
+      }),
+    ];
+    const file = new TextEncoder().encode(
+      `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('storeys.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`,
+    );
+    const { maker } = harness();
+    for (const t of [
+      { group: 2, columns: [0], extra: '', sums: '' },
+      // 묶지 않고 층을 첫 열로(미리 둔 열은 작은 번호부터라 Name은 「열 더하기」로)
+      { group: 0, columns: [2], extra: 'Name', sums: '' },
+    ] as ScheduleTarget[]) {
+      const mine = await convert(maker, file, 'storeys.ifc', t);
+      const app = await appCsv(file, 'storeys.ifc', t);
+      expect(await bytesOf(mine.blob)).toEqual(await bytesOf(app.blob));
+      // 첫 열(층)이 낮은 층부터, 층이 없는 줄(프로젝트·대지·건물·층 자신)은 그 뒤
+      const first = (await textOf(mine.blob)).split('\r\n').slice(1, 6).map((l) => l.split(',')[0]);
+      expect(first, `묶기 ${t.group}`).toEqual(['B1', '1F', '2F', 'Roof', '']);
+    }
+    maker.release();
+  });
+
   it('lists every object of the spatial tree with the app header, BOM and CRLF', async () => {
     const { maker } = harness();
     const r = await convert(maker, SAMPLE, 'house.ifc');
