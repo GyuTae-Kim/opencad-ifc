@@ -65,6 +65,11 @@ export const SHARE_TOO_LARGE =
   '200 MB보다 큰 파일은 공유용 HTML로 만들 수 없습니다(받는 사람의 브라우저가 파일 전체를 한 번에 풀어야 하고 메일·메신저로 보내기도 어렵습니다). 원본 파일을 그대로 보내 주세요.';
 /** 3D 보기 없이 층 「평면」을 눌렀을 때(11차 — 전에는 칩이 눌리고 그 층만 격리됐지만 자르는 것은 없었다) */
 export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 없습니다(WebGL2가 필요합니다).';
+/**
+ * 3D 보기 없이 단면 메뉴(축 단면·섹션 박스)나 측정을 골랐을 때 — 단면·측정이 함께 쓰는 글(12차). 전에는 단면 메뉴가 아무 일 없이 닫혔고,
+ * 측정은 단추가 눌리고 상태 막대에 「두 점을 누르세요」가 떴지만 누를 3D 보기가 없었다
+ */
+export const TOOLS_NO_VIEWER = '3D 보기가 없어 단면·측정을 쓸 수 없습니다(WebGL2가 필요합니다).';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -899,6 +904,11 @@ export class IfcApp {
         this.queue.push(...this.builder.meshes);
         this.flush();
       }
+      // 서는 동안 고른 측정(12차): 서지 못했으면 단추 눌림·상태 막대 안내를 걷고 알린다(섰으면 위에서 이미 걸었다)
+      if (!v && this.measureKind) {
+        this.setMeasure(null);
+        this.notify('warn', TOOLS_NO_VIEWER);
+      }
       // 서는 동안 누른 층 평면(11차): 섰으면 자르고(형상이 있으면 flush가 이미 잘랐다), 서지 못했으면 걷고 알린다
       if (this.planned === null) return;
       if (v) {
@@ -1564,9 +1574,19 @@ export class IfcApp {
     ];
   }
 
+  /**
+   * 3D 보기가 없고 서는 중도 아니면(WebGL2로 시작하지 못함·3D 보기 없이 연 앱) 단면·측정을 쓸 수 없다고 알리고 true.
+   * 12차: 전에는 단면 메뉴가 아무 알림 없이 돌아오고, 측정은 단추가 눌리고 상태 막대 안내가 떴지만 잴 수 없었다
+   */
+  private toolsWithoutViewer(): boolean {
+    if (this.viewer || this.viewerStart) return false;
+    this.notify('warn', TOOLS_NO_VIEWER);
+    return true;
+  }
+
   private sectionAxis(axis: 'x' | 'y' | 'z'): void {
     const v = this.viewer;
-    if (!v) return;
+    if (!v) return void this.toolsWithoutViewer();
     if (this.planned !== null) this.planStorey(null);
     v.setSectionAxis(axis, 0.5);
     this.showSectionBar(axis);
@@ -1605,7 +1625,8 @@ export class IfcApp {
   sectionBox(): void {
     const v = this.viewer;
     const b = this.builder;
-    if (!v || !b) return;
+    if (!v) return void this.toolsWithoutViewer();
+    if (!b) return;
     if (this.planned !== null) this.planStorey(null);
     const ids = this.selected.size ? this.expandSelection() : [...b.products.keys()].filter((id) => this.vis.visible(id));
     const box = b.bounds(ids) as Box6 | null;
@@ -1640,9 +1661,10 @@ export class IfcApp {
 
   /**
    * 측정 종류를 고른다(null이면 끝낸다). 거리·각도는 코어 측정 모드(점 붙잡기 — 각도는 찍은 점을 measure.ts가 가져간다), 면적은 고르기 알림으로 면을 잰다.
-   * 종류를 바꾸면 그리던 측정은 지운다
+   * 종류를 바꾸면 그리던 측정은 지운다. 3D 보기가 서는 중이면 골라 두고 선 뒤 건다(서지 못하면 걷고 알림), 없으면 고르지 않고 알린다(12차)
    */
   setMeasure(kind: MeasureKind | null): void {
+    if (kind && this.toolsWithoutViewer()) return;
     this.measureKind = kind;
     this.btn.measure.classList.toggle('on', !!kind);
     const v = this.viewer;

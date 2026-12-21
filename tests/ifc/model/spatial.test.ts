@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { TREE_HAS_GEOMETRY, TREE_OPENING, TREE_SPACE, TREE_SPATIAL } from '../../../src/contracts';
 import { classList, containerOf, layerList, spatialTree, storeyOf, typeList, UNASSIGNED_CLS, UNASSIGNED_NAME } from '../../../src/ifc/model';
+import { FakeStore } from './fakeStore';
+import { IFC4_SAMPLE } from './fixtures';
 import { bare, childIds, ifc2x3, ifc4, ifc4x3, nodeOfId } from './helpers';
 
 describe('공간 트리(IFC4)', () => {
@@ -134,4 +136,37 @@ describe('공간 트리(IFC2X3·IFC4X3·프로젝트 없음)', () => {
     expect(st.tree.parent[0]).toBe(-1);
     expect(new Set(childIds(st.tree, 0))).toEqual(new Set([300, 301]));
   });
+});
+
+describe('층 사이에 층이 아닌 공간 구조가 낀 건물(12차)', () => {
+  // 건물 분해(#402)에 층과 실(건물에 바로 든 실)이 섞여 적힌 파일. #130 Level 1(0) · #131 Level 2(3000) · #132 높이 없음 · #141 Atrium · #142 Lobby(실)
+  const mixed = (members: string): FakeStore => {
+    const text = IFC4_SAMPLE.replace("#402=IFCRELAGGREGATES('0000000000000000000402',#5,$,$,#120,(#131,#130));", `#402=IFCRELAGGREGATES('0000000000000000000402',#5,$,$,#120,(${members}));`).replace(
+      '#140=IFCSPACE',
+      [
+        "#132=IFCBUILDINGSTOREY('0000000000000000000132',#5,'Level ?',$,$,$,$,$,.ELEMENT.,$);",
+        "#141=IFCSPACE('0000000000000000000141',#5,'Atrium',$,$,$,$,$,.ELEMENT.,.SPACE.,$);",
+        "#142=IFCSPACE('0000000000000000000142',#5,'Lobby',$,$,$,$,$,.ELEMENT.,.SPACE.,$);",
+      ]
+        // 분해에 든 것만 둔다(나머지는 「미배정」으로 가 층 목록에 섞이므로)
+        .filter((line) => members.split(',').includes(line.slice(0, line.indexOf('='))))
+        .concat('#140=IFCSPACE')
+        .join('\n'),
+    );
+    if (!text.includes(`(${members})`) || !text.includes('#141=')) throw new Error('시험 파일을 만들지 못함');
+    return new FakeStore(text);
+  };
+  // 층은 높이순, 높이를 모르는 층은 그 뒤, 층이 아닌 것은 맨 뒤에 파일 차례로 — 층 목록(storeys)과 같은 층 차례
+  const cases: [string, number[]][] = [
+    // 전에는 그대로 [131, 141, 130] — 트리에서 Level 2가 Level 1 위
+    ['#131,#141,#130', [130, 131, 141]],
+    ['#141,#131,#130', [130, 131, 141]],
+    ['#132,#142,#131,#141,#130', [130, 131, 132, 142, 141]],
+  ];
+  for (const [members, want] of cases)
+    it(`건물 분해 (${members})`, () => {
+      const st = spatialTree(mixed(members));
+      expect(childIds(st.tree, nodeOfId(st.tree, 120))).toEqual(want);
+      expect(st.storeys.map((r) => r.id)).toEqual(want.filter((id) => id < 140));
+    });
 });

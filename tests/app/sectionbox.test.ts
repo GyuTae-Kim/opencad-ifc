@@ -97,6 +97,11 @@ class FakeViewer {
       return { normal: [...p.normal], offset: p.offset, id: p.id, axis: k < 0 ? null : 'xyz'[k] } as unknown as SectionState;
     });
   }
+  /** 코어 측정 모드(12차 — 서는 동안 고른 측정이 선 뒤 걸리는지) */
+  measureMode = false;
+  setMeasureMode(on: boolean): void {
+    this.measureMode = on;
+  }
   getRenderMode(): string {
     return this.mode;
   }
@@ -161,10 +166,18 @@ const asViewer = (f: FakeViewer): Viewer3d =>
 /**
  * 실제 앱(가짜 워커·가짜 뷰어)에 작은 모형을 연다. shift: 색인의 좌표 옮김(장면 = 모형(m) − shift),
  * beforeIndex: 색인이 오기 전(파일 읽는 중)에 할 일. 11차: storeys는 색인의 층 목록을 바꾸고, viewer 'fail'은 3D 보기 시작 실패(WebGL2 없음 —
- * 코어 생성자가 던짐), 'none'은 3D 보기 없이(noViewer), holdGeometry는 형상 묶음을 돌려준 sendGeometry()를 부를 때까지 미룬다
+ * 코어 생성자가 던짐), 'none'은 3D 보기 없이(noViewer), holdGeometry는 형상 묶음을 돌려준 sendGeometry()를 부를 때까지 미룬다.
+ * 12차: whileStarting은 파일을 연 바로 뒤(3D 보기가 서는 중 — 뷰어 코어 조각을 받는 동안)에 할 일
  */
 async function opened(
-  opts: { shift?: [number, number, number]; beforeIndex?: () => void; storeys?: ModelIndexData['storeys']; viewer?: 'fail' | 'none'; holdGeometry?: boolean } = {},
+  opts: {
+    shift?: [number, number, number];
+    beforeIndex?: () => void;
+    storeys?: ModelIndexData['storeys'];
+    viewer?: 'fail' | 'none';
+    holdGeometry?: boolean;
+    whileStarting?: () => void;
+  } = {},
 ) {
   document.body.innerHTML = '<div id="app"></div>';
   const root = document.getElementById('app')!;
@@ -180,6 +193,7 @@ async function opened(
   app.mount();
   apps.push(app);
   void app.openFile(new Blob(['ISO-10303-21;']), 'small.ifc');
+  opts.whileStarting?.();
   for (let i = 0; i < 5 && !box.worker?.last('open'); i++) await tick();
   const w = box.worker!;
   const req = w.last('open')!.req!;
@@ -526,5 +540,61 @@ describe('storey plan chip is pressed only while the plan is really cut (11차)'
     expect.soft(fake.planes, '평면').toEqual([]);
     expect.soft(storeyChip(root, '2층', '평면').getAttribute('aria-pressed'), '평면 칩').toBe('false');
     expect.soft(toasts(root), '알림').toContain('이 층의 바닥 높이를 알 수 없어 층 평면으로 자를 수 없습니다.');
+  });
+});
+
+describe('section menu and measuring tell why without a 3D view (12차)', () => {
+  const NO_VIEW = '3D 보기가 없어 단면·측정을 쓸 수 없습니다(WebGL2가 필요합니다).';
+  const measureButton = (root: HTMLElement): HTMLButtonElement => root.querySelector<HTMLButtonElement>('[aria-label="측정"]')!;
+  const measureStatus = (root: HTMLElement): HTMLElement => root.querySelector<HTMLElement>('.st.measure')!;
+  const measureMenu = (root: HTMLElement, label: string): void => {
+    measureButton(root).click();
+    [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === label)!.click();
+  };
+  const pressM = (): void => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true, cancelable: true }));
+  /** 알림을 모두 닫는다(알림은 넷까지만 쌓인다) */
+  const clearToasts = (root: HTMLElement): void => root.querySelectorAll('.toast').forEach((t) => t.remove());
+
+  for (const viewer of ['fail', 'none'] as const)
+    it(`tells why for the section menu and the measures (${viewer === 'fail' ? 'WebGL2 could not start' : 'no 3D view'})`, async () => {
+      const { root, menu, key } = await opened({ viewer });
+      // 전에는 단면 메뉴가 아무 알림 없이 닫혔다
+      for (const item of ['단면 X', '단면 Y', '단면 Z(수평)', '섹션 박스(고른 것 둘레)']) {
+        clearToasts(root);
+        menu(item);
+        expect.soft(toasts(root), item).toEqual([NO_VIEW]);
+        expect.soft(root.querySelector<HTMLElement>('.section-bar')!.hidden, `${item} 단면 막대`).toBe(true);
+        expect.soft(root.querySelector('[aria-label="단면"]')!.classList.contains('on'), `${item} 단면 단추`).toBe(false);
+      }
+      // 전에는 측정 단추가 눌리고 상태 막대에 「두 점을 누르세요」가 떴지만 누를 3D 보기가 없었다
+      for (const [how, pick] of [
+        ['M', () => key('m')],
+        ['A', () => key('a')],
+        ['R', () => key('r')],
+        ['메뉴 거리 측정', () => measureMenu(root, '거리 측정')],
+        ['메뉴 면적 측정', () => measureMenu(root, '면적 측정')],
+      ] as [string, () => void][]) {
+        clearToasts(root);
+        pick();
+        expect.soft(toasts(root), how).toEqual([NO_VIEW]);
+        expect.soft(measureButton(root).classList.contains('on'), `${how} 측정 단추`).toBe(false);
+        expect.soft(measureStatus(root).hidden, `${how} 측정 안내`).toBe(true);
+      }
+    });
+
+  it('drops a measure picked while the 3D view was starting when it could not start, and tells why', async () => {
+    const { root } = await opened({ viewer: 'fail', whileStarting: pressM });
+    // 전에는 시작하지 못한 뒤에도 측정 단추가 눌리고 「두 점을 누르세요」가 남았다
+    expect.soft(measureButton(root).classList.contains('on'), '측정 단추').toBe(false);
+    expect.soft(measureStatus(root).hidden, '측정 안내').toBe(true);
+    expect.soft(toasts(root), '알림').toContain(NO_VIEW);
+  });
+
+  it('still keeps a measure picked while the 3D view was starting and turns it on once the view is up', async () => {
+    const { root, fake } = await opened({ whileStarting: pressM });
+    expect.soft(fake.measureMode, '측정 모드').toBe(true);
+    expect.soft(measureButton(root).classList.contains('on'), '측정 단추').toBe(true);
+    expect.soft(measureStatus(root).textContent, '측정 안내').toBe('두 점을 누르세요');
+    expect.soft(toasts(root), '알림').not.toContain(NO_VIEW);
   });
 });
