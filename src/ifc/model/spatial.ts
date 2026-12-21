@@ -167,21 +167,18 @@ export function buildSpatialTree(store: EntityStore, opts: SpatialOptions = {}):
   };
   const sortKey = new Map<ExpressId, number>();
   const orderChildren = (list: ExpressId[]): ExpressId[] => {
-    // 공간 구조를 먼저(층은 높이순), 그다음 요소는 클래스·이름 순
+    // 공간 구조를 먼저, 그다음 요소는 클래스·이름 순. 공간 구조는 층(높이순) → 높이를 모르는 층 → 층이 아닌 것(건물에 바로 든 실 등)이고
+    // 같은 무리 안에서는 파일 차례(안정 정렬). 12차: 전에는 층이 아닌 것을 어느 층과도 같다(0)고 견주어 비교가 앞뒤가 맞지 않았다 —
+    // 건물 분해에 층 사이로 실이 끼면(6 m 층, 실, 0 m 층) 정렬이 그대로 두어 트리에서 층이 높이 차례가 아니었다
     const spatial: ExpressId[] = [];
     const other: ExpressId[] = [];
     for (const ch of list) (isSpatial(store, ch) ? spatial : other).push(ch);
     for (const s of spatial) if (isStorey(store, s)) sortKey.set(s, elevationOf(s));
-    spatial.sort((a, b) => {
-      const ea = sortKey.get(a);
-      const eb = sortKey.get(b);
-      if (ea !== undefined && eb !== undefined && ea !== eb) {
-        if (Number.isNaN(ea)) return 1;
-        if (Number.isNaN(eb)) return -1;
-        return ea - eb;
-      }
-      return 0;
-    });
+    const rank = (id: ExpressId): number => {
+      const e = sortKey.get(id);
+      return e === undefined ? 2 : Number.isNaN(e) ? 1 : 0;
+    };
+    spatial.sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? sortKey.get(a)! - sortKey.get(b)! : 0));
     // 정렬 열쇠를 미리 한 번 읽는다(비교마다 속성을 풀지 않게). 대조기는 제어 문자를 무시하므로 클래스·이름을 따로 비교한다
     const key = new Map<ExpressId, [string, string]>();
     for (const o of other) key.set(o, [className(store, store.type(o)), nameOf(store, o)]);
