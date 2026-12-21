@@ -2,15 +2,35 @@
  * IFC CSV 변환 쪽의 변환기(첫 파일을 넣을 때 받는 몫 — page.ts lazyWork): 앱 열기와 같은 모델 워커(app/client.ts ModelClient·worker/session.ts)에
  * 파일을 형상 없이 열어(geometry: false — 색인만, 3D 화면·형상 워커를 만들지 않는다) 앱 「일람표」와 같은 질의(schedule)를 보내고,
  * 받은 표를 앱 「CSV 저장」과 같은 함수(app/csv.ts scheduleCsv·csvBlob, 이름은 exportName)로 CSV로 쓴다 — 같은 고르기면 앱과 같은 바이트.
+ * 읽을 때 난 열기 경고(ZIP 안 IFC 여러 개·스키마 별칭·건너뛴 문장·잘린 파일)는 결과(warnings)로 넘겨 결과 줄에 모두 보인다.
  * 표를 받으면 워커의 문서를 닫고(close), 기다리는 파일을 다 돌면(release) 워커를 놓는다 — 큰 모형 여럿을 차례로 넣어도 모형은 한 벌만.
  */
-import type { ScheduleResult } from '../contracts';
+import type { ModelIndexData, ScheduleResult } from '../contracts';
 import { Cancelled, ModelClient, ModelError, openErrorText, type Stage } from '../app/client';
 import { csvBlob, exportName, scheduleCsv } from '../app/csv';
+import { DIAGNOSTIC_TEXT } from '../app/panels';
 import { scheduleSpec } from '../app/schedulespec';
 import { uiText } from '../app/screen';
 import { createModelWorker } from '../app/workers';
-import { ConvertFailed, type CsvFile, type FailureKind, noRowsFailure, type ScheduleTarget } from './rules';
+import { ConvertFailed, type CsvFile, type FailureKind, noRowsFailure, type OpenNote, type ScheduleTarget } from './rules';
+
+/**
+ * 결과 줄에 넘기는 열기 경고의 코드: 워커(session.ts)가 모델 진단에 더하는 열기 경고(src/ifc/parse/open.ts OpenWarning — 잘린 파일은
+ * 모델 진단이 같은 코드 truncated로 먼저 센다). 단위·프록시 비율 같은 모델 점검은 앱 「진단」 탭 몫이라 넘기지 않는다
+ */
+export const OPEN_WARNINGS: readonly string[] = ['zip-multiple', 'schema-alias', 'schema-missing', 'truncated', 'skipped'];
+
+/** 모델 진단 → 결과 줄의 열기 경고(앱 「진단」 탭과 같은 글·개수·파일 글, 진단 차례 그대로) */
+export function openNotes(diagnostics: ModelIndexData['diagnostics']): OpenNote[] {
+  return diagnostics
+    .filter((d) => OPEN_WARNINGS.includes(d.code))
+    .map((d) => {
+      const n: OpenNote = { code: d.code, text: DIAGNOSTIC_TEXT[d.code] ?? d.code };
+      if (d.count !== undefined) n.count = d.count;
+      if (d.detail) n.detail = d.detail;
+      return n;
+    });
+}
 
 /** 워커 진행 단계 → 전체 진행 몫(압축 풀기·읽기·모델 정리, 끝 10%는 일람표) */
 const STAGE_SPAN: Readonly<Record<Stage, readonly [number, number]>> = {
@@ -46,6 +66,7 @@ export class CsvMaker {
     const model = ++this.model;
     let result: ScheduleResult;
     let grouped = false;
+    let warnings: OpenNote[] = [];
     try {
       const { done } = this.client.open(model, file.name, data, { geometry: false }, {
         onProgress: (stage, f) => {
@@ -55,6 +76,8 @@ export class CsvMaker {
       });
       const { index } = await done;
       if (!index) throw new Error('no index');
+      // 경고가 있어도 표는 만든다 — 결과 줄이 「완료」 아래에 모두 보인다(앱은 「진단」 탭에 보인다)
+      warnings = openNotes(index.diagnostics);
       // 대상은 앱 일람표의 「모든 요소」(이 파일의 클래스 목록 전체)
       const spec = scheduleSpec({ cls: -1, ...t }, index.classes);
       // 고르기는 넣기 전에 걸렀다(tool.ts check) — 그래도 틀리면 그 글
@@ -71,7 +94,7 @@ export class CsvMaker {
     }
     if (!result.rows.length) throw new ConvertFailed(noRowsFailure());
     // 앱 「CSV 저장」과 같은 바이트: UTF-8 BOM·CRLF·수식 막기, 합계 줄 글은 화면 언어
-    return { blob: csvBlob(scheduleCsv(result, uiText('합계'))), name: exportName(file.name, 'schedule', 'csv'), rows: result.rows.length, elements: elementCount(result, grouped) };
+    return { blob: csvBlob(scheduleCsv(result, uiText('합계'))), name: exportName(file.name, 'schedule', 'csv'), rows: result.rows.length, elements: elementCount(result, grouped), warnings };
   }
 
   /** 돌던 해석을 멈춘다(워커를 끝낸다 — 다음 파일은 새 워커) */

@@ -134,12 +134,27 @@ describe('IFC CSV converter translations', () => {
     Object.defineProperty(input, 'files', { value: [new File(['ISO'], '집.ifc'), new File(['x'], 'a.txt')], configurable: true });
     input.dispatchEvent(new Event('change'));
     for (let i = 0; i < 50 && !calls.length; i++) await new Promise((r) => setTimeout(r, 0));
-    calls[0]!({ blob: new Blob(['x']), name: '집-schedule.csv', rows: 12, elements: 34 });
+    calls[0]!({
+      blob: new Blob(['x']),
+      name: '집-schedule.csv',
+      rows: 12,
+      elements: 34,
+      warnings: [
+        { code: 'zip-multiple', text: 'ZIP 안 IFC 파일 가운데 가장 큰 것을 열었습니다', count: 2, detail: '집.ifc' },
+        { code: 'skipped', text: '문법 오류로 건너뛴 문장', count: 3 },
+      ],
+    });
     // 끝 알림(「Converted: 1, not converted: 1 (files: 2).」)까지
     for (let i = 0; i < 50 && !/^Converted/.test(app.querySelector('#cv-status')!.textContent ?? ''); i++) await new Promise((r) => setTimeout(r, 0));
     expect(app.querySelector('#cv-status')!.textContent).toBe('Converted: 1, not converted: 1 (files: 2).');
     expect(leftovers(app)).toEqual([]);
     expect(app.querySelector('.cv-file-meta')!.textContent).toContain('12 rows');
     expect(app.querySelector('.cv-file-name')!.textContent).toBe('집.ifc');
+    // 결과 줄 아래 경고도 옮기고(파일 글은 그대로)
+    expect([...app.querySelectorAll('.cv-file-warns li')].map((li) => li.textContent)).toEqual([
+      `${translate('경고', 'en')} ${translate('ZIP 안 IFC 파일 가운데 가장 큰 것을 열었습니다', 'en')} 2 집.ifc`,
+      `${translate('경고', 'en')} ${translate('문법 오류로 건너뛴 문장', 'en')} 3`,
+    ]);
+    expect(app.querySelector('.cv-file-warns')!.getAttribute('aria-label')).toBe(translate('경고', 'en'));
   });
 });

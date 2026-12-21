@@ -33,6 +33,16 @@ export function targetProblem(t: ScheduleTarget): string | null {
   return typeof paths === 'string' ? paths : null;
 }
 
+/** 열기 경고 하나(앱 「진단」 탭과 같은 글·개수·파일 글 — make.ts openNotes) */
+export interface OpenNote {
+  code: string;
+  /** 앱 진단 글(사전 원문 — 번역층이 옮긴다) */
+  text: string;
+  count?: number;
+  /** 파일 글(ZIP에서 연 항목 이름·파일 머리의 스키마 이름 — 옮기지 않는다) */
+  detail?: string;
+}
+
 /** 변환한 파일 하나(차례가 쥐는 결과) */
 export interface CsvFile {
   blob: Blob;
@@ -42,6 +52,8 @@ export interface CsvFile {
   rows: number;
   /** 표에 든 요소 수(묶으면 「개수」의 합) */
   elements: number;
+  /** 읽을 때 난 경고(ZIP 안 IFC 여러 개·스키마 별칭·건너뛴 문장·잘린 파일). 없으면 빈 배열 */
+  warnings: readonly OpenNote[];
 }
 
 /** 결과 줄의 요약(앱 일람표 미리 보기의 「n줄」, 상태 막대의 「요소 n개」와 같은 글) */

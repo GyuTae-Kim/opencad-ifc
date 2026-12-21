@@ -123,6 +123,9 @@ button, input { font: inherit; color: inherit; }
 .cv-ok { color: var(--ok); font-weight: 600; }
 .cv-err, .cv-file-error { color: var(--danger); font-weight: 600; }
 .cv-file-note { color: var(--text-dim); }
+.cv-file-warns { margin: 4px 0 0; padding: 0; list-style: none; font-size: 13.5px; }
+.cv-file-warns li { max-width: 40em; overflow-wrap: anywhere; }
+.cv-file-warn-count, .cv-file-warn-detail { color: var(--text-dim); }
 .cv-alert { margin: 8px 0 0; color: var(--danger); font-weight: 600; }
 .cv-alert:empty { display: none; }
 .cv-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }

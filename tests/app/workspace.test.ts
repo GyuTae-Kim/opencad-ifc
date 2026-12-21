@@ -105,6 +105,34 @@ describe('workspace', () => {
     expect(app.snapshot().selected).toEqual([]);
   });
 
+  it('clears the status progress bar, its cancel button and the stage text when opening fails after the index', async () => {
+    // 형상을 만들던 중 워커가 멈추거나(메모리) 실패를 알리면 진행 막대·취소 단추·「형상 만드는 중」이 그대로 남았다
+    const fails: [string, (w: FakeWorker, req: number) => void][] = [
+      ['worker crash', (w) => w.crash('out of memory')],
+      ['worker error', (w, req) => w.emit({ t: 'error', req, code: 'geometry', message: '형상을 만들지 못했습니다.' })],
+    ];
+    for (const [label, fail] of fails) {
+      const { root, w, req, opening } = await opened();
+      w.emit({ t: 'index', req, data: smallIndex() });
+      w.emit({ t: 'progress', req, stage: 'geometry', fraction: 0.5 });
+      const bar = root.querySelector<HTMLProgressElement>('.status progress')!;
+      const cancel = [...root.querySelectorAll<HTMLButtonElement>('.status button')].find((b) => b.textContent === '취소')!;
+      expect(bar.hidden, label).toBe(false);
+      expect(cancel.hidden, label).toBe(false);
+      expect(root.querySelector('.status')!.textContent, label).toContain('형상 만드는 중');
+      fail(w, req);
+      await expect(opening, label).resolves.toBe(false);
+      expect(root.querySelector('.toast.error'), label).not.toBeNull();
+      // 받은 색인은 그대로 보이고, 상태 막대는 받은 만큼(취소와 같은 끝)
+      expect(root.querySelector<HTMLElement>('.work')!.hidden, label).toBe(false);
+      expect(bar.hidden, label).toBe(true);
+      expect(cancel.hidden, label).toBe(true);
+      expect(root.querySelector('.status')!.textContent, label).not.toContain('형상 만드는 중');
+      expect(root.querySelector('.status')!.textContent, label).toContain('형상 0개');
+      document.body.innerHTML = '';
+    }
+  });
+
   it('cancels opening and returns to the start screen when no index arrived', async () => {
     const { app, root, w, opening } = await opened();
     app.cancel();

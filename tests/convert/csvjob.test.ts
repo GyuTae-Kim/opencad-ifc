@@ -12,10 +12,12 @@ import { exportName } from '../../src/app/csv';
 import { scheduleDialog } from '../../src/app/schedule';
 import { setScreenLanguage } from '../../src/app/screen';
 import type { ModelIndexData, ToModel } from '../../src/contracts';
-import { CsvMaker, elementCount } from '../../src/convert/make';
+import { DIAGNOSTIC_TEXT } from '../../src/app/panels';
+import { CsvMaker, elementCount, OPEN_WARNINGS, openNotes } from '../../src/convert/make';
 import { ConvertFailed, type CsvFile, DEFAULT_TARGET, NO_ROWS, readBytes, type ScheduleTarget } from '../../src/convert/rules';
 import { zipStored } from '../../src/ifc/write/zip';
 import { ModelSession } from '../../src/worker/session';
+import { zip } from '../ifc/parse/zip';
 
 const root = join(import.meta.dirname, '../..');
 const SAMPLE = readFileSync(join(root, 'public/samples/opencad-sample-house.ifc'));
@@ -216,6 +218,50 @@ describe('CSV maker with the real model worker session', () => {
     expect(none).toBeInstanceOf(ConvertFailed);
     expect((none as ConvertFailed).failure).toEqual({ message: NO_ROWS, opened: true, kind: 'empty' });
     maker.release();
+  });
+
+  it('passes every open warning to the result like the app 「진단」 tab (ZIP with several IFC files, schema alias, skipped statements, truncated file)', async () => {
+    const { maker } = harness();
+    const plain = await convert(maker, SAMPLE, 'house.ifc');
+    expect(plain.warnings).toEqual([]);
+    const text = new TextDecoder().decode(SAMPLE);
+    const enc = (s: string) => new TextEncoder().encode(s);
+    // ZIP 안 IFC 둘: 큰 것을 열고 경고(개수 2 · 연 항목 이름)
+    const two = await convert(maker, zip([{ name: 'small.ifc', data: fixture('wall-ifc4.ifc') }, { name: 'house.ifc', data: SAMPLE }]), 'two.ifczip');
+    expect(two.warnings).toEqual([{ code: 'zip-multiple', text: DIAGNOSTIC_TEXT['zip-multiple'], count: 2, detail: 'house.ifc' }]);
+    expect(two.rows).toBe(plain.rows);
+    // 정식 판이 아닌 스키마(IFC4X1 → IFC4X3) · 문법 오류로 건너뛴 문장 둘 · 끝 표시 없는(잘린) 파일 — 표는 만들고 경고를 모두
+    const odd = text
+      .replace("FILE_SCHEMA(('IFC4'));", "FILE_SCHEMA(('IFC4X1'));")
+      .replace('DATA;\n', 'DATA;\n#900001 IFCWALL;\n#=;\n')
+      .replace(/END-ISO-10303-21;\s*$/, '');
+    const r = await convert(maker, enc(odd), 'odd.ifc');
+    expect(r.rows).toBe(plain.rows);
+    expect(r.warnings).toEqual([
+      { code: 'truncated', text: DIAGNOSTIC_TEXT.truncated },
+      { code: 'schema-alias', text: DIAGNOSTIC_TEXT['schema-alias'], detail: 'IFC4X1' },
+      { code: 'skipped', text: DIAGNOSTIC_TEXT.skipped, count: 2 },
+    ]);
+    // FILE_SCHEMA가 없는 파일(IFC4로 읽음)
+    const bare = await convert(maker, enc(text.replace("FILE_SCHEMA(('IFC4'));", '')), 'bare.ifc');
+    expect(bare.warnings).toEqual([{ code: 'schema-missing', text: DIAGNOSTIC_TEXT['schema-missing'] }]);
+    maker.release();
+  });
+
+  it('passes exactly the open warning codes and leaves model checks to the app', () => {
+    // 열기 경고(src/ifc/parse/open.ts OpenWarning)와 같은 코드 — 새 경고가 생기면 결과 줄에도 넘긴다
+    const source = readFileSync(join(root, 'src/ifc/parse/open.ts'), 'utf8');
+    const union = /export interface OpenWarning \{\s*code: ([^;]+);/.exec(source)![1]!;
+    expect([...OPEN_WARNINGS].sort()).toEqual([...union.matchAll(/'([\w-]+)'/g)].map((m) => m[1]!).sort());
+    for (const code of OPEN_WARNINGS) expect(DIAGNOSTIC_TEXT[code], code).toBeTruthy();
+    expect(
+      openNotes([
+        { code: 'schema', level: 'info', detail: 'IFC4' },
+        { code: 'noUnits', level: 'warn' },
+        { code: 'skipped', level: 'warn', count: 3 },
+        { code: 'uncontained', level: 'warn', count: 2 },
+      ]),
+    ).toEqual([{ code: 'skipped', text: DIAGNOSTIC_TEXT.skipped, count: 3 }]);
   });
 
   it('counts elements from the count column when grouped', () => {
