@@ -112,7 +112,7 @@ describe('ModelClient', () => {
     expect(w.sent.filter((s) => s.msg.t === 'open')).toHaveLength(0);
   });
 
-  it('fails every pending request when the worker crashes and starts a new worker next time', async () => {
+  it('fails every pending request when the worker crashes, refuses requests until the next open and starts a new worker for it', async () => {
     const { client, workers, w } = setup();
     const crashed = vi.fn();
     client.onCrash(crashed);
@@ -121,24 +121,40 @@ describe('ModelClient', () => {
     await tick();
     const first = w();
     first.crash('out of memory');
-    await expect(a).rejects.toThrow('out of memory');
-    await expect(b).rejects.toThrow('out of memory');
+    // 화면 글(까닭)로 끝낸다 — 열기·고치기·저장 알림이 그 글을 그대로 보인다. 엔진 글은 cause에
+    await expect(a).rejects.toMatchObject({ name: 'ModelError', code: 'crash', message: '해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).', cause: 'out of memory' });
+    await expect(b).rejects.toThrow('해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).');
     expect(first.terminated).toBe(true);
     expect(crashed).toHaveBeenCalledTimes(1);
-    const c = client.element(2);
+    // 멈춘 워커가 쥔 문서는 없어졌다: 다음 열기 전의 질의·편집은 문서 없는 새 워커를 만들지 않고 같은 까닭으로 끝난다
+    await expect(client.element(2)).rejects.toThrow('해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).');
+    await expect(client.edit({ c: 'setAttr', targets: [10], attr: 'Name', value: 'x' })).rejects.toMatchObject({ code: 'crash' });
+    await tick();
+    expect(workers).toHaveLength(1);
+    const { req, done } = client.open(2, 'b.ifc', new ArrayBuffer(4), { geometry: false });
     await tick();
     expect(workers).toHaveLength(2);
-    w().emit({ t: 'result', req: w().last('query')!.req, value: 2 });
-    await expect(c).resolves.toBe(2);
+    expect(w().last('open')).toMatchObject({ req, model: 2, name: 'b.ifc' });
+    w().emit({ t: 'result', req, value: null });
+    await done;
+    const c = client.element(3);
+    await tick();
+    w().emit({ t: 'result', req: w().last('query')!.req, value: 3 });
+    await expect(c).resolves.toBe(3);
   });
 
-  it('treats a req-0 error as a worker crash', async () => {
+  it('treats a req-0 error and a message error as a worker crash with a screen text', async () => {
     const { client, w } = setup();
     const a = client.element(1);
     await tick();
     w().emit({ t: 'error', req: 0, code: 'fatal', message: 'dead' });
     await expect(a).rejects.toBeInstanceOf(ModelError);
+    await expect(a).rejects.toMatchObject({ code: 'fatal', message: '해석 기능이 멈췄습니다.', cause: 'dead' });
     expect(w().terminated).toBe(true);
+    const { done } = client.open(2, 'b.ifc', new ArrayBuffer(4), { geometry: false });
+    await tick();
+    w().onmessageerror?.({} as MessageEvent);
+    await expect(done).rejects.toMatchObject({ code: 'crash', message: '해석 결과를 받지 못했습니다(메모리가 모자랄 수 있습니다).' });
   });
 
   it('resolves edits and undo with the change summary and tells listeners about unsolicited changes', async () => {

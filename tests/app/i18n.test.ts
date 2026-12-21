@@ -3,13 +3,14 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { catalogs, languages, languageUrl, normalize, translate } from '../../site/i18n.mjs';
-import { editErrorText, ModelError, openErrorText, saveErrorText } from '../../src/app/client';
+import { editErrorText, ModelClient, ModelError, openErrorText, saveErrorText } from '../../src/app/client';
 import { saveReportDialog } from '../../src/app/save';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
 import type { EditCommand } from '../../src/contracts/edit';
 import { openIfc } from '../../src/ifc/parse/open';
 import { zip } from '../ifc/parse/zip';
 import { open } from '../ifc/write/helpers';
+import { FakeWorker, tick } from './fakes';
 import { appLiterals, jsonStrings, koreanLiterals } from './strings';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
@@ -134,6 +135,27 @@ describe('catalogs', () => {
       expect(openErrorText(noIfc)).toBe("Couldn't open the file: There is no IFC file (.ifc) in the ZIP. Files in it: ⁨readme.txt⁩, ⁨도면.dwg⁩, ⁨a.pdf⁩, ⁨b.pdf⁩, ⁨c.pdf⁩, ⁨d.pdf⁩ and 2 more");
       setScreenLanguage('de');
       expect(openErrorText(notIfc)).not.toMatch(HANGUL);
+    } finally {
+      setScreenLanguage('ko');
+    }
+  });
+
+  it('shows a stopped worker in the screen language when opening, editing or saving fails', async () => {
+    const worker = new FakeWorker();
+    const client = new ModelClient({ createModelWorker: () => worker });
+    const { done } = client.open(1, 'a.ifc', new ArrayBuffer(4), { geometry: false });
+    await tick();
+    worker.crash('Uncaught RangeError: Array buffer allocation failed');
+    const stopped = await done.catch((e: unknown) => e);
+    expect(openErrorText(stopped)).toBe('파일을 열지 못했습니다: 해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).');
+    setScreenLanguage('en');
+    try {
+      expect(openErrorText(stopped)).toBe("Couldn't open the file: The file reader stopped (memory may have run short).");
+      expect(saveErrorText(stopped)).toBe("Couldn't save: The file reader stopped (memory may have run short).");
+      for (const code of ['ja', 'zh-CN', 'de']) {
+        setScreenLanguage(code);
+        for (const text of [openErrorText(stopped), editErrorText(stopped), saveErrorText(stopped)]) expect(text, `${code}: ${text}`).not.toMatch(HANGUL);
+      }
     } finally {
       setScreenLanguage('ko');
     }

@@ -220,6 +220,20 @@ describe('CSV maker with the real model worker session', () => {
     maker.release();
   });
 
+  it('says the file reader stopped when the worker stops (not "check that it is an IFC file") and converts the next file with a new worker', async () => {
+    const { maker, workers } = harness();
+    const making = maker.make(fileOf(SAMPLE, 'big.ifc'), bufferOf(SAMPLE), DEFAULT_TARGET, () => undefined).catch((x: unknown) => x);
+    for (let i = 0; i < 10 && !workers[0]?.onerror; i++) await Promise.resolve();
+    workers[0]!.onerror!({ message: 'Uncaught RangeError: Array buffer allocation failed', preventDefault() {} } as unknown as ErrorEvent);
+    const e = await making;
+    expect(e).toBeInstanceOf(ConvertFailed);
+    expect((e as ConvertFailed).failure).toEqual({ message: '파일을 열지 못했습니다: 해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).', opened: false, kind: 'parse_error' });
+    const r = await convert(maker, SAMPLE, 'house.ifc');
+    expect(r.rows).toBeGreaterThan(0);
+    expect(workers).toHaveLength(2);
+    maker.release();
+  });
+
   it('passes every open warning to the result like the app 「진단」 tab (ZIP with several IFC files, schema alias, skipped statements, truncated file)', async () => {
     const { maker } = harness();
     const plain = await convert(maker, SAMPLE, 'house.ifc');

@@ -6,7 +6,9 @@
  *   (FromGeom batch — 모델 워커가 대신 보내도 받는다), batch.model로 그 모형의 받는 곳에 넘긴다. geometryDone 뒤에 늦게 온 묶음도
  *   같은 모형을 닫거나 다시 열기 전까지 받는다(두 워커의 메시지 차례는 서로 보장되지 않는다).
  * - 취소: cancel 메시지를 보내고 기다리던 open을 곧 Cancelled로 끝낸다. 그 요청의 늦은 메시지와 그 모형의 묶음은 버린다.
- * - 워커가 멈추면(onerror·messageerror, req 0 error) 기다리던 요청을 모두 실패로 끝내고 워커를 버린다 — 다음 요청이 새로 만든다.
+ * - 워커가 멈추면(onerror·messageerror, req 0 error) 기다리던 요청을 모두 까닭(ModelError 'crash' 등 — 화면 글)으로 끝내고 워커를 버린다.
+ *   그 워커가 쥔 문서도 없어졌으니 다음 열기 전의 질의·편집·저장은 새 워커(문서 없음 — 「열린 파일이 없습니다」)를 만들지 않고 같은 까닭으로 끝낸다.
+ *   다음 열기가 워커를 새로 만든다.
  * - 워커 만들기는 바꿔 끼울 수 있다(시험은 가짜 워커, 앱은 workers.ts). 형상 워커 묶음이 있으면 MessageChannel을 하나씩 만들어
  *   한쪽 포트는 attachPool로 모델 워커에, 다른 쪽은 GeomPortMessage로 그 형상 워커에 준다.
  */
@@ -43,13 +45,14 @@ export interface ClientOptions {
 
 export type Stage = 'unpack' | 'index' | 'model' | 'geometry' | 'save';
 
-/** 워커가 알린 실패(code는 워커의 오류 열쇠) */
+/** 워커가 알린 실패(code는 워커의 오류 열쇠). 워커가 멈춘 것도 이것으로(code 'crash' 등 — 글은 화면 글, 엔진 글은 cause) */
 export class ModelError extends Error {
   constructor(
     readonly code: string,
     message: string,
+    options?: { cause?: unknown },
   ) {
-    super(message);
+    super(message, options);
     this.name = 'ModelError';
   }
 }
@@ -71,7 +74,7 @@ export class WorkerUnavailable extends Error {
 }
 
 /**
- * 열기 실패 알림 글(앱 시작 화면 알림과 IFC CSV 변환 쪽 결과 줄이 같은 글을 쓴다).
+ * 열기 실패 알림 글(앱 시작 화면 알림과 IFC CSV 변환 쪽 결과 줄이 같은 글을 쓴다). 워커가 멈춘 것(메모리 부족 등)도 ModelError라 그 까닭을 보인다.
  * 워커 글(IfcOpenError·압축·스키마 — 한국어)은 틀 「파일을 열지 못했습니다: {0}」의 값이라 화면 번역층이 옮기지 않는다(값은 파일 글로 본다).
  * 그래서 여기서 글 전체를 화면 언어로 옮긴다: uiText는 틀 안의 워커 글도 사전으로 옮기고, 사전에 없는 값(ZIP 항목 이름 등)은 그대로 둔다
  */
@@ -128,6 +131,8 @@ export class ModelClient {
   private readonly sinks = new Map<ModelId, (b: GeometryBatch) => void>();
   private readonly changeListeners = new Set<(s: ChangeSummary) => void>();
   private readonly crashListeners = new Set<(e: Error) => void>();
+  /** 멈춘 워커의 까닭(다음 열기 전까지 — 질의·편집·저장을 새 워커에 보내지 않고 이것으로 끝낸다) */
+  private lost: Error | null = null;
 
   constructor(private readonly opts: ClientOptions) {}
 
@@ -150,6 +155,7 @@ export class ModelClient {
   /** 모형 열기. bytes는 워커로 넘어가(이전) 비워진다. 끝(geometryDone)에 풀린다 */
   open(model: ModelId, name: string, bytes: ArrayBuffer, opts: { geometry: boolean }, handlers: OpenHandlers = {}): { req: number; done: Promise<OpenResult> } {
     const req = ++this.seq;
+    this.lost = null;
     if (handlers.onBatch) this.sinks.set(model, handlers.onBatch);
     else this.sinks.delete(model);
     const done = new Promise<OpenResult>((resolve, reject) => {
@@ -247,7 +253,7 @@ export class ModelClient {
     return () => this.changeListeners.delete(cb);
   }
 
-  /** 워커가 멈췄을 때(기다리던 요청이 없어도 알린다 — 화면이 문서를 닫게) */
+  /** 워커가 멈췄을 때(기다리던 요청이 없어도 알린다 — 화면이 문서·편집을 잃었음을 알리게) */
   onCrash(cb: (e: Error) => void): () => void {
     this.crashListeners.add(cb);
     return () => this.crashListeners.delete(cb);
@@ -260,6 +266,7 @@ export class ModelClient {
   }
 
   private request<T>(kind: Pending['kind'], make: (req: number) => ToModel, progress?: (stage: Stage, fraction: number) => void): Promise<T> {
+    if (this.lost) return Promise.reject(this.lost);
     const req = ++this.seq;
     const p = new Promise<T>((resolve, reject) => {
       this.pending.set(req, { kind, resolve: resolve as (v: unknown) => void, reject, progress });
@@ -353,6 +360,7 @@ export class ModelClient {
   private wire(w: WorkerLike): void {
     const broken = (e: Error): void => {
       if (this.worker !== w) return;
+      this.lost = e;
       this.failAll(e);
       this.teardown();
       for (const cb of [...this.crashListeners]) cb(e);
@@ -361,14 +369,15 @@ export class ModelClient {
       const m = ev.data as { t?: string; req?: number };
       if (!m || typeof m !== 'object') return;
       if (m.t === 'batch') return this.onGeom(m);
-      if (m.t === 'error' && !m.req) return broken(new ModelError((m as { code?: string }).code ?? 'worker', (m as { message?: string }).message ?? '해석 기능이 멈췄습니다.'));
+      // 알림 글은 화면 글로(열기·고치기·저장 알림이 그대로 보인다). 워커·엔진 글(「Uncaught RangeError: …」)은 화면 언어가 아니라 cause에 둔다
+      if (m.t === 'error' && !m.req) return broken(new ModelError((m as { code?: string }).code ?? 'worker', '해석 기능이 멈췄습니다.', { cause: (m as { message?: string }).message }));
       this.onModel(m as never);
     };
     w.onerror = (ev) => {
       ev.preventDefault?.();
-      broken(new Error(ev.message || '해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).'));
+      broken(new ModelError('crash', '해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).', ev.message ? { cause: ev.message } : undefined));
     };
-    w.onmessageerror = () => broken(new Error('해석 결과를 받지 못했습니다(메모리가 모자랄 수 있습니다).'));
+    w.onmessageerror = () => broken(new ModelError('crash', '해석 결과를 받지 못했습니다(메모리가 모자랄 수 있습니다).'));
   }
 
   private onGeom(m: unknown): void {

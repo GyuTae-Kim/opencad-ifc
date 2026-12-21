@@ -178,6 +178,7 @@ export class IfcApp {
     private readonly opts: AppOptions = {},
   ) {
     this.client = opts.client ?? new ModelClient({ createModelWorker, createGeomWorkers });
+    this.client.onCrash(() => this.workerStopped());
     this.theme = resolveTheme(readStoredTheme(safeLocalStorage()), systemDark());
     applyTheme(this.theme);
     this.toasts = h('div', { class: 'toasts', 'aria-live': 'polite' });
@@ -659,6 +660,30 @@ export class IfcApp {
       else this.onGeometryDone({ index: this.index, products: this.builder?.products.size ?? 0, failed: this.builder?.failed.length ?? 0 });
       return false;
     }
+  }
+
+  /**
+   * 모델 워커가 멈춤(메모리 부족 등 — client.ts onCrash): 워커가 쥔 문서(속성·검색·편집·저장의 바탕)와 저장하지 않은 편집이 없어졌다.
+   * 그려 둔 모델·트리는 그대로 둔다(형상 중 멈춤 finishOpen과 같은 끝 — 받은 데까지 끝까지 본다). 편집 표시·되돌리기를 걷고 다시 열어야 쓸 수 있다고 알린다.
+   * 그 사이 속성·고치기·저장은 손님이 멈춘 까닭으로 끝낸다(새 워커에는 문서가 없다). 연 원본을 붙잡아 두었으면(SHARE_LIMIT 이하) 「다시 열기」로 그 바이트를 연다.
+   * 열기를 마치기 전(색인 전·형상 중)이면 finishOpen이 열기 실패로 알린다
+   */
+  private workerStopped(): void {
+    const name = this.docName;
+    if (!this.index || !this.result || !name) return;
+    const lostEdits = this.dirty;
+    this.dirty = false;
+    this.undoLabel = this.redoLabel = undefined;
+    this.updateEditButtons();
+    const file = this.docFile;
+    const source = this.sourceUrl ?? undefined;
+    this.notify(
+      'error',
+      lostEdits
+        ? '해석 기능이 멈춰 저장하지 않은 편집을 잃었습니다(메모리가 모자랄 수 있습니다). 속성·검색·편집·저장은 파일을 다시 열어야 쓸 수 있습니다.'
+        : '해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다). 속성·검색·편집·저장은 파일을 다시 열어야 쓸 수 있습니다.',
+      file ? { label: '다시 열기', run: () => void this.openFile(file, name, source ? 'url' : 'local', false, source) } : undefined,
+    );
   }
 
   cancel(): void {
