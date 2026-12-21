@@ -29,6 +29,8 @@ export interface PropEntry {
   scale?: UnitInfo;
   /** 범위 값(IfcPropertyBoundedValue)의 주어진 하한·상한(norm과 같은 척도) — 「<」·「>」 비교 */
   bounds?: number[];
+  /** 열거·목록 값 낱낱의 숫자(norm과 같은 척도) — 「=」·「<」·「>」에 하나라도 맞으면 참 */
+  nums?: number[];
   /** 논리 값이면 그 값 */
   bool?: boolean | null;
   /** 열거·목록 값의 낱말들(「=」 비교에 하나라도 맞으면 참) */
@@ -196,7 +198,7 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     const enumUnit = enumRef ? ref(attr(store, enumRef, 'Unit')) : 0;
     const unit = enumUnit ? readUnit(store, enumUnit) : undefined;
     const ds = (Array.isArray(vals) ? vals : vals === null || vals === undefined ? [] : [vals as StepValue]).map((x) => decodeValue(store, x, units, unit));
-    make({ k: 'enum', v: ds.map((d) => valueLabel(d.value)) }, ds[0]?.valueType, false);
+    withNums(make({ k: 'enum', v: ds.map((d) => valueLabel(d.value)) }, ds[0]?.valueType, false), ds);
   } else if (isA(store, id, 'IfcPropertyBoundedValue')) {
     const up = decodeValue(store, attr(store, id, 'UpperBoundValue'), units, explicit);
     const lo = decodeValue(store, attr(store, id, 'LowerBoundValue'), units, explicit);
@@ -230,7 +232,7 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
   } else if (isA(store, id, 'IfcPropertyListValue')) {
     const vals = attr(store, id, 'ListValues');
     const ds = (Array.isArray(vals) ? vals : []).map((x) => decodeValue(store, x, units, explicit));
-    make({ k: 'list', v: ds.map((d) => d.value) }, ds[0]?.valueType, false);
+    withNums(make({ k: 'list', v: ds.map((d) => d.value) }, ds[0]?.valueType, false), ds);
   } else if (isA(store, id, 'IfcPropertyTableValue')) {
     const a = attr(store, id, 'DefiningValues');
     const b = attr(store, id, 'DefinedValues');
@@ -253,6 +255,15 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
   } else {
     make({ k: 'none' }, undefined, false);
   }
+}
+
+/**
+ * 열거·목록 값의 숫자들을 검색용으로 단다. 표시 글(「10 mm, 30 mm」)만 두면 「= 30」은 단위를 붙여야만 맞고
+ * 「<」·「>」는 글 맨 앞 수(첫 값)만 비교했다 — 범위 값과 같은 「하나라도」 규칙으로 모형 단위 값을 비교한다
+ */
+function withNums(e: PropEntry, ds: readonly Decoded[]): void {
+  const nums = ds.map((d) => (d.value.k === 'num' ? (d.norm ?? NaN) : NaN)).filter(Number.isFinite);
+  if (nums.length) e.nums = nums;
 }
 
 /** 참조 속성이 가리키는 것의 이름(재질·사람·표 등 Name이 없는 것도 있다) */

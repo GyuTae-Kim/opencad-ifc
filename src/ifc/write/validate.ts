@@ -79,11 +79,16 @@ export interface ValidateInput {
   output: Uint8Array;
   store: EntityStore;
   overlay: OverlayState;
+  /**
+   * 편집 전 원본 개체 수(Writer가 만들 때 쥔 store.count). 실제 저장소(parse)의 count는 덧층(setOverlay)을 따라 이미 만든·지운 개체를 셈에 넣어,
+   * 그것으로 세면 두 번 세어 속성을 더하거나 빼기만 해도 「개체 수가 맞지 않습니다」가 떴다
+   */
+  baseCount: number;
   /** 원본 바이트(다시 읽을 수 없는 문장이 원본에도 있었는지 견줄 때만 쓴다) */
   source?: Uint8Array;
 }
 
-export function validateOutput({ output, store, overlay, source }: ValidateInput): Problem[] {
+export function validateOutput({ output, store, overlay, baseCount, source }: ValidateInput): Problem[] {
   const problems: Problem[] = [];
   const counts = new Map<string, number>();
   const add = (p: Problem) => {
@@ -105,7 +110,7 @@ export function validateOutput({ output, store, overlay, source }: ValidateInput
   }
   let created = 0;
   for (const e of overlay.patched.values()) if (e.created) created++;
-  const expected = store.count - overlay.deleted.size + created;
+  const expected = baseCount - overlay.deleted.size + created;
   if (f.count !== expected) add({ code: 'count.mismatch', message: `개체 수가 맞지 않습니다(예상 ${expected}, 실제 ${f.count})` });
 
   danglingRefs(output, (id) => f.has(id), (owner, ref) => add({ code: 'ref.dangling', id: owner || undefined, message: `#${owner}이 없는 개체 #${ref}를 가리킵니다` }));

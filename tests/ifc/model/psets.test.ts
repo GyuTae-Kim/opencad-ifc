@@ -366,3 +366,51 @@ describe('모형이 정하지 않은 종류의 단위가 붙은 값(4차, 실제
     expect(pathValue(store, 100, { pset: 'Custom', prop: 'Valid' })).toEqual({ label: '2026-01-01 ~ 2026-12-31' });
   });
 });
+
+/**
+ * 목록·열거 값의 숫자 검색과 한쪽만 있는 범위 글(5차, 실제 저장소 openIfc — mm 모형).
+ * - #141 목록 값(IfcPropertyListValue) 10·30 mm, #142 열거 값(IfcPropertyEnumeratedValue) 600·900 mm
+ * - #143 범위 10 ~ 30 °C, #144 하한만 10 °C, #145 상한만 30 °C
+ */
+const LIST_PROPS = OWN_UNIT_PROPS.replace('(#131,#132,#133,#134,#135,#136)', '(#141,#142,#143,#144,#145)').replace(
+  '#139=',
+  `#141=IFCPROPERTYLISTVALUE('Sizes',$,(IFCLENGTHMEASURE(10.),IFCLENGTHMEASURE(30.)),$);
+#142=IFCPROPERTYENUMERATEDVALUE('Widths',$,(IFCLENGTHMEASURE(600.),IFCLENGTHMEASURE(900.)),$);
+#143=IFCPROPERTYBOUNDEDVALUE('Range',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(30.),IFCTHERMODYNAMICTEMPERATUREMEASURE(10.),#20,$);
+#144=IFCPROPERTYBOUNDEDVALUE('MinOnly',$,$,IFCTHERMODYNAMICTEMPERATUREMEASURE(10.),#20,$);
+#145=IFCPROPERTYBOUNDEDVALUE('MaxOnly',$,IFCTHERMODYNAMICTEMPERATUREMEASURE(30.),$,#20,$);
+#139=`,
+);
+
+describe('목록·열거 값의 숫자 검색과 한쪽만 있는 범위 글(5차, 실제 저장소)', async () => {
+  const { store } = await openIfc(new TextEncoder().encode(LIST_PROPS));
+  const find = (prop: string, op: '=' | '!=' | '<' | '>', value: string | number) => Array.from(search(store, { k: 'prop', pset: 'Custom', prop, op, value }));
+
+  it('목록 값의 「=」·「<」·「>」는 값 하나라도 맞으면 — 「= 30」이 단위 없이는 아무것도 찾지 못하고 「<」·「>」는 첫 값만 비교하던 것', () => {
+    expect(prop(set(elementInfo(store, 100), 'Custom'), 'Sizes')!.value).toEqual({ k: 'list', v: [{ k: 'num', v: 10, unit: 'mm' }, { k: 'num', v: 30, unit: 'mm' }] });
+    expect(find('Sizes', '=', 30)).toEqual([100]); // 고치기 전: [](「30 mm」 글로만 맞았다)
+    expect(find('Sizes', '=', '10')).toEqual([100]); // 고치기 전: []
+    expect(find('Sizes', '=', '30 mm')).toEqual([100]);
+    expect(find('Sizes', '=', 20)).toEqual([]);
+    expect(find('Sizes', '!=', 30)).toEqual([]);
+    expect(find('Sizes', '>', 20)).toEqual([100]); // 고치기 전: [](첫 값 10만 비교)
+    expect(find('Sizes', '<', 20)).toEqual([100]);
+    expect(find('Sizes', '>', 30)).toEqual([]);
+    expect(find('Sizes', '<', 10)).toEqual([]);
+  });
+
+  it('열거 값도 같은 규칙(모형 단위 값으로 비교)', () => {
+    expect(find('Widths', '=', 900)).toEqual([100]); // 고치기 전: []
+    expect(find('Widths', '>', 800)).toEqual([100]); // 고치기 전: []
+    expect(find('Widths', '<', 600)).toEqual([]);
+  });
+
+  it('범위 글은 속성 칸과 같은 「~」 꼴 — 한쪽만 있으면 단위를 그 수에 붙인다(「10 –  °C」처럼 빈칸 둘 뒤에 단위가 홀로 남던 것)', () => {
+    expect(pathValue(store, 100, { pset: 'Custom', prop: 'Range' })).toMatchObject({ label: '10 ~ 30 °C' });
+    expect(pathValue(store, 100, { pset: 'Custom', prop: 'MinOnly' })).toMatchObject({ label: '10 °C ~' });
+    expect(pathValue(store, 100, { pset: 'Custom', prop: 'MaxOnly' })).toMatchObject({ label: '~ 30 °C' });
+    // 속성 칸에 보이는 글로 찾기 — 고치기 전: 범례·일람표 글이 「10 – 30 °C」라 속성 칸 글 「10 ~ 30 °C」로는 찾지 못했다
+    expect(find('Range', '=', '10 ~ 30 °C')).toEqual([100]);
+    expect(find('MinOnly', '=', '10 °C ~')).toEqual([100]);
+  });
+});
