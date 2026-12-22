@@ -35,7 +35,11 @@ export type PropValue =
   | { k: 'range'; lower?: number; upper?: number; unit?: string }
   | { k: 'ref'; id: ExpressId; label: string }
   | { k: 'none' };
-export interface PropertyView { id: ExpressId; name: string; description?: string; value: PropValue; entity: string; valueType?: string; editable: boolean }
+export interface PropertyView {
+  id: ExpressId; name: string; description?: string; value: PropValue; entity: string; valueType?: string; editable: boolean;
+  /** 값이 빈($) 속성에 어울리는 형: 같은 파일의 같은 세트·속성 이름의 값들이 모두 쓴 형(33차). 없거나 갈리면 없다 */
+  likely?: string;
+}
 export interface PropertySetView {
   id: ExpressId;
   name: string;

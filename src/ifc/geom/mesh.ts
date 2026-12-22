@@ -6,7 +6,7 @@ import { isClosedMesh, watertightness } from '../../kernel/analysis';
 import type { Rgba } from '../../contracts';
 import type { M4, V3 } from '../../kernel/math';
 import { triangulateRobust } from '../../kernel/tessellate';
-import { area2, pointInRing, type P2 } from './util';
+import { area2, farEps, pointInRing, type P2 } from './util';
 
 export class TriMesh {
   /** 정점 xyz(float64) */
@@ -339,10 +339,19 @@ export function mainTint(m: TriMesh, all = false): Rgba | null {
  */
 export function isWatertight(p: ArrayLike<number>, i: ArrayLike<number>): boolean {
   if (i.length < 12) return false;
-  const f = Float32Array.from(p as ArrayLike<number>);
-  if (isClosedMesh(f, i)) return true;
-  const r = watertightness(p, i);
-  return r.triangles > 0 && r.open === 0 && r.bad === r.balanced;
+  // 첫 정점에서 잰 좌표로 — 측량 좌표를 float32로 줄이면 0.5 m 격자에 모여 열린 그물도 닫혀 보일 수 있다(33차)
+  const at = Float64Array.from(p, (v, k) => v - p[k % 3]!);
+  if (isClosedMesh(Float32Array.from(at), i)) return true;
+  const sealed = (q: ArrayLike<number>, weld?: number): boolean => {
+    const r = watertightness(q, i, weld);
+    return r.triangles > 0 && r.open === 0 && r.bad === r.balanced;
+  };
+  if (sealed(at)) return true;
+  // 먼 좌표에서는 거의 나란한 면끼리 만나는 자리의 반올림이 불어나 이음매가 벌어진다(5000 km에서 0.1 mm 안팎). 좌표 크기의 1e-9로
+  // 한 번 더 붙여 본다. 틈이 격자의 금에 걸릴 수 있어 반 칸 옮긴 격자로도 본다
+  const weld = farEps(0, p) * 1e5;
+  const [lo, hi] = bounds(at);
+  return weld > Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 1e-7 && (sealed(at, weld) || sealed(at.map((v) => v + weld / 2), weld));
 }
 
 // ── 2D 고리 삼각화 ──

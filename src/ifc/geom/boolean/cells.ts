@@ -11,6 +11,7 @@
 import type { Rgba } from '../../../contracts';
 import type { V3 } from '../../../kernel/math';
 import { bounds, flipMesh, isWatertight, mainTint, signedVolume, TriMesh, weldMesh } from '../mesh';
+import { farEps } from '../util';
 import { type CutRegion, type Facet, OUT_OF_TIME, planarFaces, type Plane, subtractRegion } from './clip';
 
 /** 볼록 칸 = 그 면들 */
@@ -31,7 +32,7 @@ function meshCells(m: TriMesh, eps0: number, over: () => boolean): Cells | null 
   const { pos, tris } = weldMesh(m);
   if (!isWatertight(pos, tris)) return null;
   const [lo, hi] = bounds(pos);
-  const eps = Math.max(eps0, Math.max(...lo.map(Math.abs), ...hi.map(Math.abs)) * 1e-14);
+  const eps = farEps(eps0, [...lo, ...hi]);
   const size = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
   let volume = 0;
   for (let t = 0; t < tris.length; t += 3) volume += det(lo, at(pos, tris[t]!), at(pos, tris[t + 1]!), at(pos, tris[t + 2]!));

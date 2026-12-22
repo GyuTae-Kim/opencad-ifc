@@ -861,6 +861,9 @@ textarea {
   width: 100%;
   resize: vertical;
 }
+.edit-type {
+  max-width: 100%;
+}
 .edit-err {
   color: var(--danger);
   font-size: 12px;

@@ -1,7 +1,7 @@
 /**
  * IFC 곡선 → 꺾은선 점(곡선 자신의 좌표, 2D 곡선은 z = 0).
  * IfcPolyline, IfcIndexedPolyCurve(IfcLineIndex·IfcArcIndex — 세 점 호, Segments가 없으면 곧은 선),
- * IfcCompositeCurve(토막 SameSense), IfcTrimmedCurve(IfcLine·IfcCircle·IfcEllipse·꺾은선 바탕),
+ * IfcCompositeCurve(토막 SameSense, IFC4X3 IfcCurveSegment)·IfcGradientCurve(alignment.ts), IfcTrimmedCurve(IfcLine·IfcCircle·IfcEllipse·꺾은선 바탕),
  * IfcCircle·IfcEllipse(한 바퀴), IfcBSplineCurveWithKnots(+유리 — WeightsData를 가진 하위형), IfcOffsetCurve2D(꺾은선 띄움).
  */
 import type { ExpressId } from '../../contracts';
@@ -9,8 +9,9 @@ import { BSplineCurve } from '../../kernel/curves';
 import { add, cross, dot, invert, len, normalize, scale, sub, transformPoint, type V3 } from '../../kernel/math';
 import { expandKnots, NurbsCurve } from '../../kernel/nurbs';
 import { StepRef, StepTyped, type StepValue } from '../../kernel/part21';
+import { alignmentPath } from './alignment';
 import { placementMatrix } from './placement';
-import { argsOf, boolOf, cleanRing, enumOf, type Geo, listOf, numOf, numsOf, type P2, pointOf, refOf, refsOf } from './util';
+import { argsOf, boolOf, cleanRing, enumOf, farEps, type Geo, listOf, numOf, numsOf, type P2, pointOf, refOf, refsOf } from './util';
 
 const TWO_PI = Math.PI * 2;
 
@@ -85,6 +86,15 @@ function evalCurve(g: Geo, id: ExpressId): V3[] | null {
     case 'IFCINDEXEDPOLYCURVE':
       return indexedPolyCurve(g, a);
     case 'IFCCOMPOSITECURVE':
+    case 'IFCGRADIENTCURVE': {
+      // 정렬 곡선은 한 토막이라도 읽지 못하면 통째로 읽지 않는다(이어지지 않는 곡선이 된다)
+      const segs = refsOf(a[0]);
+      if (t === 'IFCCOMPOSITECURVE' && !segs.some((x) => s.typeName(x) === 'IFCCURVESEGMENT')) return compositeCurve(g, a);
+      const path = alignmentPath(g, id, (c) => curvePoints(g, c));
+      if (path) return path.stops(g.chord).map((d) => path.at(d).p);
+      g.warn('unsupported-curve', t);
+      return null;
+    }
     case 'IFCCOMPOSITECURVEONSURFACE':
       return compositeCurve(g, a);
     case 'IFCTRIMMEDCURVE':
@@ -115,6 +125,7 @@ function evalCurve(g: Geo, id: ExpressId): V3[] | null {
 
 function dedupe(pts: V3[], eps: number): V3[] {
   const out: V3[] = [];
+  if (pts.length) eps = farEps(eps, pts[0]!);
   for (const p of pts) {
     const q = out[out.length - 1];
     if (q && Math.abs(q[0] - p[0]) <= eps && Math.abs(q[1] - p[1]) <= eps && Math.abs(q[2] - p[2]) <= eps) continue;
@@ -125,6 +136,7 @@ function dedupe(pts: V3[], eps: number): V3[] {
 
 /** 이어 붙이기: 앞 토막 끝과 같은 첫 점은 뺀다 */
 function join(out: V3[], pts: readonly V3[], eps: number): void {
+  if (pts.length) eps = farEps(eps, pts[0]!);
   for (let k = 0; k < pts.length; k++) {
     const p = pts[k]!;
     const q = out[out.length - 1];
@@ -204,7 +216,7 @@ export function arc3(g: Geo, A: V3, B: V3, C: V3): V3[] {
 
 function compositeCurve(g: Geo, a: readonly StepValue[]): V3[] | null {
   // IfcCompositeCurve(Segments, SelfIntersect). 토막 IfcCompositeCurveSegment(Transition, SameSense, ParentCurve) —
-  // IFC4X3의 IfcSegment 상위형이 Transition을 갖고 순서는 같다. IFC4X3 IfcCurveSegment(정렬 곡선)는 아직 읽지 않는다
+  // IFC4X3의 IfcSegment 상위형이 Transition을 갖고 순서는 같다. IFC4X3 IfcCurveSegment(정렬 곡선)는 alignment.ts가 읽는다
   const out: V3[] = [];
   for (const sid of refsOf(a[0])) {
     const st = g.store.typeName(sid);

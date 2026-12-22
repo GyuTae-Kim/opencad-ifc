@@ -50,7 +50,7 @@ export function parseInput(p: PropertyView, text: string): { value?: PropInput['
   // IfcLogical은 「알 수 없음」도 값(.U.)이고 IfcBoolean에는 없어 값을 비운다(28차 — 전에는 둘 다 비워, 알 수 없음이던 IfcLogical이 형식까지 사라졌다)
   if (p.value.k === 'bool') return { value: t === 'true' ? true : t === 'false' ? false : inputType(p) === 'IFCLOGICAL' ? 'U' : null };
   if (!t) return { value: null };
-  if (p.value.k === 'num' || (p.value.k !== 'text' && /REAL|MEASURE|INTEGER|NUMBER|RATIO/.test(inputType(p)))) {
+  if (p.value.k === 'num' || (p.value.k !== 'text' && /REAL|MEASURE|INTEGER|NUMBER|RATIO/.test(inputType(p)) && inputType(p) !== 'IFCDESCRIPTIVEMEASURE')) {
     const { v: value, note } = readNumber(t, p.value.k === 'num' ? p.value.unit : undefined);
     return { value, note };
   }
@@ -153,33 +153,61 @@ export function editCommand(set: PropertySetView, p: PropertyView, value: PropIn
 /** 형식 값 안내의 id 차례(칸 여럿을 함께 열 수 있다) */
 let wideId = 0;
 
+/** 값이 빈 속성에 고를 수 있는 형. 파일이 빈 값($)에는 형을 적지 않아, 전에는 수와 예·아니요도 글(IfcLabel)로 적혔다(33차) */
+const PLAIN_TYPES: Record<string, string> = { IFCLABEL: '글', IFCBOOLEAN: '예/아니요', IFCREAL: '수', IFCINTEGER: '정수' };
+
+/** 값이 빈 속성에 사용자가 고른 형(세트·속성 이름마다) — 다음 요소를 고칠 때 이어 쓴다 */
+const picked = new Map<string, string>();
+
+/** 값이 빈 속성을 그 형의 빈 값으로 */
+function typedAs(p: PropertyView, valueType: string): PropertyView {
+  return { ...p, valueType, value: /^IFC(BOOLEAN|LOGICAL)$/.test(valueType) ? { k: 'bool', v: null } : { k: 'none' } };
+}
+
 function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, host: PropsHost, pencil: HTMLElement): void {
   // 이미 고치는 중이면 그 칸으로(30차 — 전에는 칸 위에 칸을 새로 열어 넣던 글이 사라지고, 취소하면 앞 칸이 다시 나왔다)
   const editing = cell.querySelector<HTMLElement>('input, select, textarea');
   if (editing) return editing.focus();
   const old = [...cell.childNodes];
-  let input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
-  let typed = (): string => input.value;
-  if (p.value.k === 'bool') {
-    const s = h('select', { 'aria-label': p.name }, h('option', { value: 'true' }, '예'), h('option', { value: 'false' }, '아니요'), h('option', { value: '' }, inputType(p) === 'IFCLOGICAL' ? '알 수 없음' : '(값 없음)'));
-    s.value = p.value.v === null ? '' : String(p.value.v);
-    input = s;
-  } else {
-    const text = p.value.k === 'num' ? String(p.value.v) : fmtValue(p.value);
-    // 줄바꿈이 든 글은 여러 줄 칸으로(28차 — 한 줄 칸은 브라우저가 줄바꿈을 지워, 한 글자만 고쳐도 모든 줄이 붙은 글이 IFC에 적혔다). Enter는 줄바꿈이고 Ctrl·⌘+Enter로 적용
-    input = /[\r\n]/.test(text) ? h('textarea', { 'aria-label': p.name, class: 'edit-input', rows: 3 }) : h('input', { type: 'text', 'aria-label': p.name, class: 'edit-input' });
-    input.value = text;
-    // 여러 줄 칸의 값은 줄바꿈이 LF로 고르다(HTML textarea) — 파일이 CR LF로 적었으면 그대로 돌려준다
-    if (text.includes('\r\n')) typed = () => input.value.replace(/\n/g, '\r\n');
+  // 형을 모르는 빈 값이면 형을 고르는 칸을 함께 둔다. 처음 값은 같은 파일에서 본 형, 앞에서 고른 형, 글의 차례
+  const key = `${set.name}/${p.name}`;
+  let kind: HTMLSelectElement | null = null;
+  if (p.value.k === 'none' && !p.valueType && editKind(set, p) === 'prop') {
+    const names = Object.keys(PLAIN_TYPES);
+    if (p.likely && !names.includes(p.likely)) names.unshift(p.likely);
+    kind = h('select', { 'aria-label': '값 형식', class: 'edit-type' }, ...names.map((n) => h('option', { value: n, ...(PLAIN_TYPES[n] ? {} : { translate: 'no' }) }, PLAIN_TYPES[n] ?? n)));
+    const last = picked.get(key);
+    kind.value = p.likely ?? (last && names.includes(last) ? last : 'IFCLABEL');
+    p = typedAs(p, kind.value);
   }
+  let input!: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+  let typed!: () => string;
+  /** 값을 넣는 칸을 만든다 */
+  const field = (): void => {
+    typed = () => input.value;
+    if (p.value.k === 'bool') {
+      const s = h('select', { 'aria-label': p.name }, h('option', { value: 'true' }, '예'), h('option', { value: 'false' }, '아니요'), h('option', { value: '' }, inputType(p) === 'IFCLOGICAL' ? '알 수 없음' : '(값 없음)'));
+      s.value = p.value.v === null ? '' : String(p.value.v);
+      input = s;
+    } else {
+      const text = p.value.k === 'num' ? String(p.value.v) : fmtValue(p.value);
+      // 줄바꿈이 든 글은 여러 줄 칸으로(28차 — 한 줄 칸은 브라우저가 줄바꿈을 지워, 한 글자만 고쳐도 모든 줄이 붙은 글이 IFC에 적혔다). Enter는 줄바꿈이고 Ctrl·⌘+Enter로 적용
+      input = /[\r\n]/.test(text) ? h('textarea', { 'aria-label': p.name, class: 'edit-input', rows: 3 }) : h('input', { type: 'text', 'aria-label': p.name, class: 'edit-input' });
+      input.value = text;
+      // 여러 줄 칸의 값은 줄바꿈이 LF로 고르다(HTML textarea) — 파일이 CR LF로 적었으면 그대로 돌려준다
+      if (text.includes('\r\n')) typed = () => input.value.replace(/\n/g, '\r\n');
+    }
+    input.addEventListener('input', check);
+    input.addEventListener('keydown', keys);
+  };
   const err = h('span', { class: 'edit-err', role: 'alert' });
   // 쉼표가 든 수 등을 어떻게 읽는지 적용하기 전에 보인다(26차)
   const said = h('span', { class: 'note', role: 'status' });
-  input.addEventListener('input', () => {
+  const check = (): void => {
     const r = parseInput(p, input.value);
     err.textContent = '';
     said.textContent = r.value === undefined ? '' : (r.note ?? '');
-  });
+  };
   const cancel = (): void => {
     cell.replaceChildren(...old);
     pencil.focus({ preventScroll: true });
@@ -203,18 +231,32 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
       err.textContent = '고치지 못했습니다';
     }
   };
-  input.addEventListener('keydown', (e) => {
-    const k = (e as KeyboardEvent).key;
+  const keys = (ev: Event): void => {
+    const e = ev as KeyboardEvent;
     // 한글·한자 입력기가 글자를 정하는 Enter·Esc는 입력기의 것
-    if ((e as KeyboardEvent).isComposing) return;
-    if (k === 'Enter' && (!(input instanceof HTMLTextAreaElement) || (e as KeyboardEvent).ctrlKey || (e as KeyboardEvent).metaKey)) {
+    if (e.isComposing) return;
+    if (e.key === 'Enter' && (!(input instanceof HTMLTextAreaElement) || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       void apply();
-    } else if (k === 'Escape') {
+    } else if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
       cancel();
     }
+  };
+  field();
+  kind?.addEventListener('keydown', keys);
+  kind?.addEventListener('change', () => {
+    picked.set(key, kind.value);
+    const was = input;
+    const text = p.value.k === 'bool' ? '' : was.value;
+    p = typedAs(p, kind.value);
+    field();
+    // 넣던 글은 새 칸에 남긴다
+    if (p.value.k !== 'bool') input.value = text;
+    if (wide) input.setAttribute('aria-describedby', wide.id);
+    was.replaceWith(input);
+    check();
   });
   const ok = h('button', { type: 'button', class: 'mini' }, '적용');
   ok.addEventListener('click', () => void apply());
@@ -224,7 +266,7 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   const wide = set.source === 'type' && set.sharedBy > 1 ? h('span', { class: 'note', id: `edit-wide-${++wideId}` }, `형식의 값이라 이 형식을 쓰는 요소 ${set.sharedBy}개가 모두 바뀝니다`) : null;
   // 초점이 칸으로 바로 가므로 화면 읽기에도 안내를 잇는다
   if (wide) input.setAttribute('aria-describedby', wide.id);
-  cell.replaceChildren(h('span', { class: 'edit' }, input, ok, no, wide, said, err));
+  cell.replaceChildren(h('span', { class: 'edit' }, kind, input, ok, no, wide, said, err));
   input.focus();
   // 단추와 안내까지 보이게 굴린다(29차 — 가로로 든 휴대폰에서 안내가 패널 아래로 가려져 형식을 쓰는 요소가 모두 바뀌는 줄 모르고 적용했다).
   // 번역층이 글을 바꾸면 줄 수가 달라지므로 그다음 마이크로태스크에서(menu.ts openMenu와 같게). 칸이 패널보다 크면 넣는 자리가 먼저다

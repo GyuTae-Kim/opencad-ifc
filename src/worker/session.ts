@@ -8,7 +8,8 @@
 import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, ModelId, ModelIndexData, ProductJob, Query, ToModel } from '../contracts';
 import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
 import { buildModelIndex, colorBy, elementInfo, invalidateModel, modelUnits, planSymbols, schedule, search } from '../ifc/model';
-import { buildProducts, planProductJob, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
+import { buildProducts, contextWcs, modelContext, planProductJob, productAnchor, productMatrix, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
+import { identity, transformPoint } from '../kernel/math';
 import { Writer } from '../ifc/write';
 
 export type Post = (msg: FromModel | FromGeom, transfer?: Transferable[]) => void;
@@ -18,6 +19,8 @@ const BATCH_PRODUCTS = 400;
 const BATCH_MS = 60;
 /** 이보다 먼 모형은 원점을 옮겨 float32 정밀도를 지킨다(m) */
 const SHIFT_LIMIT = 1000;
+/** 이동을 정하려고 자리를 보는 제품 수 */
+const SHIFT_SAMPLE = 256;
 
 /** 먼저 보일 클래스(큰 구조재) — 나머지는 뒤에, 공간은 맨 끝에 */
 const FIRST = ['IFCWALL', 'IFCSLAB', 'IFCCOLUMN', 'IFCBEAM', 'IFCROOF', 'IFCFOOTING', 'IFCCURTAINWALL', 'IFCSTAIR', 'IFCRAMP', 'IFCPLATE', 'IFCMEMBER'];
@@ -96,18 +99,22 @@ export class ModelSession {
     const mu = modelUnits(store);
     const units = { lengthToMetre: mu.toMetre, angleToRad: mu.angle.toSI };
     progress('model', 0);
+    const metres = (x: number, y: number, z: number): [number, number, number] => [x * units.lengthToMetre, y * units.lengthToMetre, z * units.lengthToMetre];
+    // 층 높이·원점 거리도 형상과 같은 좌표에서: 배치 앞에 모형 맥락의 WorldCoordinateSystem을 곱한다(33차)
+    const wcs = safe(() => contextWcs(store, modelContext(store)));
     const translation = (id: ExpressId): [number, number, number] | null => {
       const pl = refOf(store.attr(id, 'ObjectPlacement'));
-      if (!pl) return null;
-      try {
-        const m = worldMatrix(store, pl);
-        return [m[12]! * units.lengthToMetre, m[13]! * units.lengthToMetre, m[14]! * units.lengthToMetre];
-      } catch {
-        return null;
-      }
+      const m = pl ? safe(() => worldMatrix(store, pl)) : null;
+      const o = m && transformPoint(wcs ?? identity(), [m[12]!, m[13]!, m[14]!]);
+      return o && metres(...o);
     };
     const index = buildModelIndex(store, { model, name, placement: translation });
-    index.shift = sceneShift(store, translation);
+    index.shift = sceneShift(store, (id) => {
+      const p = safe(() => productAnchor(store, id));
+      return p && metres(...p);
+    });
+    // 배치는 원점인데 형상의 점에 먼 좌표를 적은 파일(제품마다 세지 않아 개수는 없다)
+    if (Math.hypot(...index.shift) > 10_000 && !index.diagnostics.some((d) => d.code === 'farFromOrigin')) index.diagnostics.push({ code: 'farFromOrigin', level: 'warn', detail: '10 km' });
     // 열기 경고: 글은 화면 표(panels DIAGNOSTIC_TEXT)가 코드로 고르고 언어마다 옮긴다. 경고의 한국어 문장은 넘기지 않고 개수와
     // 파일 글(ZIP에서 연 항목 이름·파일 머리의 스키마 이름)만 둔다. 모델 진단이 이미 센 코드(잘린 파일)는 겹쳐 넣지 않는다
     // (ZIP 경고·연 항목 이름은 먼저 푼 unpacked에 있다 — openIfc는 이미 푼 바이트를 받는다)
@@ -195,10 +202,7 @@ export class ModelSession {
         return planSymbols(
           doc.store,
           q.ids,
-          (id) => {
-            const pl = refOf(doc.store.attr(id, 'ObjectPlacement'));
-            return pl ? safe(() => worldMatrix(doc.store, pl)) : null;
-          },
+          (id) => (refOf(doc.store.attr(id, 'ObjectPlacement')) ? safe(() => productMatrix(doc.store, id)) : null),
           modelUnits(doc.store).toMetre,
         );
     }
@@ -286,22 +290,21 @@ export function productOrder(store: IfcStore): number[] {
   return [...first, ...rest, ...spaces];
 }
 
-/** 제품 배치 위치의 가운데가 원점에서 멀면 그만큼 옮긴다(1 m 단위로 반올림) */
-export function sceneShift(store: IfcStore, translation: (id: number) => [number, number, number] | null): [number, number, number] {
-  const lo = [Infinity, Infinity, Infinity];
-  const hi = [-Infinity, -Infinity, -Infinity];
-  let n = 0;
-  for (const id of safe(() => store.idsOf('IFCPRODUCT', true)) ?? []) {
-    const t = translation(id);
-    if (!t || !t.every(Number.isFinite)) continue;
-    for (let k = 0; k < 3; k++) {
-      lo[k] = Math.min(lo[k]!, t[k]!);
-      hi[k] = Math.max(hi[k]!, t[k]!);
-    }
-    if (++n > 5000) break; // 가운데를 잡는 데는 앞의 일부로 충분하다
+/**
+ * 형상이 원점에서 멀면 그만큼 옮긴다(1 m 단위로 반올림). anchor는 제품 형상의 한 점(m), 형상이 없으면 null.
+ * 형상이 있는 제품을 고르게 골라 축마다 가운데 값을 쓴다(33차). 배치 상자의 가운데로 정하면 원점에 놓인 건물·대지나 동떨어진 요소 하나 때문에
+ * 절반만 옮겨졌고(측량 좌표 177 km에서 화면 좌표가 16 mm씩 끊긴다), 형상의 점에 먼 좌표를 적은 파일은 옮겨지지 않았다
+ */
+export function sceneShift(store: IfcStore, anchor: (id: number) => [number, number, number] | null): [number, number, number] {
+  const ids = Array.from(safe(() => store.idsOf('IFCPRODUCT', true)) ?? []).filter((id) => refOf(store.attr(id, 'Representation')));
+  const at: [number, number, number][] = [];
+  // 가운데를 잡는 데는 일부로 충분하다
+  for (let i = 0, step = Math.max(1, ids.length / SHIFT_SAMPLE); i < ids.length; i += step) {
+    const p = anchor(ids[Math.floor(i)]!);
+    if (p?.every(Number.isFinite)) at.push(p);
   }
-  if (!n) return [0, 0, 0];
-  const c = lo.map((v, k) => (v + hi[k]!) / 2);
+  if (!at.length) return [0, 0, 0];
+  const c = [0, 1, 2].map((k) => at.map((p) => p[k]!).sort((a, b) => a - b)[at.length >> 1]!);
   if (Math.max(...c.map(Math.abs)) < SHIFT_LIMIT) return [0, 0, 0];
   return [Math.round(c[0]!), Math.round(c[1]!), Math.round(c[2]!)];
 }

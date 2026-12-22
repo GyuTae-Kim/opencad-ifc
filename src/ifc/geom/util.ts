@@ -8,6 +8,7 @@
 import type { EntityStore, ExpressId, SchemaId } from '../../contracts';
 import { StepEnum, StepRef, StepTyped, type StepValue } from '../../kernel/part21';
 import type { V3 } from '../../kernel/math';
+import type { Path } from './alignment';
 
 export type P2 = [number, number];
 
@@ -89,6 +90,13 @@ export function dirOf(store: EntityStore, id: ExpressId): V3 | null {
   return d[0] || d[1] || d[2] ? d : null;
 }
 
+/** 길이 비교 기준을 좌표 크기에 맞춘 것. 원점에서 먼 좌표(측량 좌표를 형상에 바로 적은 파일)는 반올림 잡음이 eps보다 크다(5000 km에서 1 nm) */
+export function farEps(eps: number, coords: ArrayLike<number>): number {
+  let big = 0;
+  for (let k = 0; k < coords.length; k++) big = Math.max(big, Math.abs(coords[k]!));
+  return Math.max(eps, big * 1e-14);
+}
+
 // ── 2D 점 도구 ──
 
 export function area2(pts: readonly P2[]): number {
@@ -107,9 +115,10 @@ export function pointInRing(x: number, y: number, ring: readonly P2[]): boolean 
   return inside;
 }
 
-/** 이웃한 같은 점(허용 eps)과 닫는 점을 뺀다 */
+/** 이웃한 같은 점(허용 eps — 먼 좌표면 farEps)과 닫는 점을 뺀다 */
 export function cleanRing(pts: P2[], eps: number): P2[] {
   const out: P2[] = [];
+  if (pts.length) eps = farEps(eps, pts[0]!);
   for (const p of pts) {
     const q = out[out.length - 1];
     if (q && Math.abs(q[0] - p[0]) <= eps && Math.abs(q[1] - p[1]) <= eps) continue;
@@ -209,10 +218,12 @@ export class Geo {
 export interface GeoCaches {
   profiles: Map<ExpressId, unknown>;
   curves: Map<ExpressId, unknown>;
+  /** 정렬 곡선의 길(alignment.ts) */
+  paths: Map<ExpressId, Path | null>;
 }
 
 export function newCaches(): GeoCaches {
-  return { profiles: new Map(), curves: new Map() };
+  return { profiles: new Map(), curves: new Map(), paths: new Map() };
 }
 
 export function now(): number {

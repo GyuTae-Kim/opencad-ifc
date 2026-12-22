@@ -15,8 +15,8 @@
  */
 import type { Rgba } from '../../../contracts';
 import type { V3 } from '../../../kernel/math';
-import { mainTint, type Region, triangulateRegion, type TriMesh, weldMesh, withCreaseNormals } from '../mesh';
-import { area2, type P2 } from '../util';
+import { bounds, mainTint, type Region, triangulateRegion, type TriMesh, weldMesh, withCreaseNormals } from '../mesh';
+import { area2, farEps, type P2 } from '../util';
 
 /** 반공간 n·x ≤ c(n은 R 바깥쪽 단위 법선) */
 export interface Plane {
@@ -101,9 +101,7 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
   const nv0 = pos.length / 3;
   if (!planes.length || !tris0.length) return null;
   // 원점에서 먼 좌표(형상을 세계 좌표로 쓴 파일)는 반올림 잡음이 커서 허용 거리를 좌표 크기에 맞춰 키운다
-  let big = 0;
-  for (let k = 0; k < pos.length; k++) big = Math.max(big, Math.abs(pos[k]!));
-  const eps = Math.max(eps0, big * 1e-14);
+  const eps = farEps(eps0, pos);
   const dist = (pi: number, v: number) => {
     const p = planes[pi]!;
     return p.n[0] * pos[v * 3]! + p.n[1] * pos[v * 3 + 1]! + p.n[2] * pos[v * 3 + 2]! - p.c;
@@ -395,7 +393,10 @@ function idRegions(rings: number[][], n: V3, pos: number[], eps: number): IdRegi
   const ul = Math.hypot(u[0], u[1], u[2]);
   u = [u[0] / ul, u[1] / ul, u[2] / ul];
   const v: V3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
-  const prj: P2i[][] = rings.map((r) => r.map((id) => [pos[id * 3]! * u[0] + pos[id * 3 + 1]! * u[1] + pos[id * 3 + 2]! * u[2], pos[id * 3]! * v[0] + pos[id * 3 + 1]! * v[1] + pos[id * 3 + 2]! * v[2], id] as P2i));
+  // 첫 정점에서 잰 좌표로 — 원점에서 재면 측량 좌표를 형상에 바로 적은 파일에서 넓이 문턱(좌표 크기의 제곱)이 5 mm 구멍까지 버린다(33차)
+  const o = (rings[0]?.[0] ?? 0) * 3;
+  const on = (id: number, d: V3) => (pos[id * 3]! - pos[o]!) * d[0] + (pos[id * 3 + 1]! - pos[o + 1]!) * d[1] + (pos[id * 3 + 2]! - pos[o + 2]!) * d[2];
+  const prj: P2i[][] = rings.map((r) => r.map((id) => [on(id, u), on(id, v), id] as P2i));
   let span = 0;
   for (const r of prj) for (const p of r) span = Math.max(span, Math.abs(p[0]), Math.abs(p[1]));
   return nestIdRings(prj, Math.max(eps * eps, span * span * 1e-18));
@@ -437,17 +438,13 @@ export function planarFaces(pos: number[], tris: number[], eps: number, tint?: r
     return x;
   };
   const nrm: (V3 | null)[] = new Array(nt);
-  const off = new Float64Array(nt);
   for (let t = 0; t < nt; t++) {
     const a = tris[t * 3]! * 3, b = tris[t * 3 + 1]! * 3, c = tris[t * 3 + 2]! * 3;
     const ux = pos[b]! - pos[a]!, uy = pos[b + 1]! - pos[a + 1]!, uz = pos[b + 2]! - pos[a + 2]!;
     const vx = pos[c]! - pos[a]!, vy = pos[c + 1]! - pos[a + 1]!, vz = pos[c + 2]! - pos[a + 2]!;
     const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
     const l = Math.hypot(x, y, z);
-    if (l > 0) {
-      nrm[t] = [x / l, y / l, z / l];
-      off[t] = (x * pos[a]! + y * pos[a + 1]! + z * pos[a + 2]!) / l;
-    } else nrm[t] = null;
+    nrm[t] = l > 0 ? [x / l, y / l, z / l] : null;
   }
   const edge = new Map<number, number>();
   for (let t = 0; t < nt; t++) {
@@ -460,7 +457,10 @@ export function planarFaces(pos: number[], tris: number[], eps: number, tint?: r
       if (other !== undefined) {
         if (tint && tint[t] !== tint[other]) continue;
         const n1 = nrm[other]!;
-        if (n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2] > 1 - 1e-12 && Math.abs(off[t]! - off[other]!) <= eps * 4) {
+        // 이웃의 셋째 정점이 이 평면에 놓이는지. 원점에서 잰 두 평면의 거리를 견주면 먼 좌표에서는 법선의 반올림이 좌표만큼 커져 한 면이 갈라진다(33차)
+        const w = tris.slice(other * 3, other * 3 + 3).find((v) => v !== a && v !== b)! * 3, p = a * 3;
+        const off = n0[0] * (pos[w]! - pos[p]!) + n0[1] * (pos[w + 1]! - pos[p + 1]!) + n0[2] * (pos[w + 2]! - pos[p + 2]!);
+        if (n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2] > 1 - 1e-12 && Math.abs(off) <= eps * 4) {
           const ra = find(t), rb = find(other);
           if (ra !== rb) parent[ra] = rb;
         }
@@ -804,8 +804,10 @@ export function convexPlanes(m: TriMesh, eps: number): Plane[] | null {
   const w = weldMesh(m);
   const pos = w.pos;
   const planes: Plane[] = [];
-  let size = 0;
-  for (let k = 0; k < pos.length; k++) size = Math.max(size, Math.abs(pos[k]!));
+  // 크기는 원점에서 잰 좌표가 아니라 그물의 크기로 — 좌표로 재면 측량 좌표를 형상에 바로 적은 상자의 면이 모두 「넓이 0」이 된다(33차)
+  const [lo, hi] = bounds(pos);
+  const size = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  const far = farEps(eps, pos);
   const tolN = 1e-9;
   for (let t = 0; t < w.tris.length; t += 3) {
     const a = w.tris[t]! * 3, b = w.tris[t + 1]! * 3, c = w.tris[t + 2]! * 3;
@@ -819,10 +821,12 @@ export function convexPlanes(m: TriMesh, eps: number): Plane[] | null {
     nz /= l;
     const cc = nx * pos[a]! + ny * pos[a + 1]! + nz * pos[a + 2]!;
     if (planes.some((p) => Math.abs(p.n[0] - nx) < tolN && Math.abs(p.n[1] - ny) < tolN && Math.abs(p.n[2] - nz) < tolN && Math.abs(p.c - cc) <= eps * 10)) continue;
+    // 먼 좌표에서는 한 면을 나눈 두 삼각형의 법선도 반올림만큼 다르다. 세 꼭짓점이 이미 있는 평면에 놓이면 같은 평면이다
+    if (far > eps && planes.some((p) => p.n[0] * nx + p.n[1] * ny + p.n[2] * nz > 1 - 1e-9 && [a, b, c].every((v) => Math.abs(p.n[0] * pos[v]! + p.n[1] * pos[v + 1]! + p.n[2] * pos[v + 2]! - p.c) <= far))) continue;
     planes.push({ n: [nx, ny, nz], c: cc });
   }
   if (planes.length < 4) return null;
-  const tol = Math.max(eps * 10, size * 1e-9);
+  const tol = Math.max(eps * 10, size * 1e-9, far);
   for (const p of planes)
     for (let v = 0; v < pos.length; v += 3) if (p.n[0] * pos[v]! + p.n[1] * pos[v + 1]! + p.n[2] * pos[v + 2]! - p.c > tol) return null;
   return planes;
@@ -876,9 +880,13 @@ export function isConvex(r: P2[]): boolean {
   const n = r.length;
   if (n < 3) return false;
   const s = Math.sign(area2(r));
-  let span = 0;
-  for (const p of r) span = Math.max(span, Math.abs(p[0]), Math.abs(p[1]));
-  const tol = span * span * 1e-12;
+  // 문턱은 고리의 크기와 좌표의 반올림으로 정한다. 좌표 크기의 제곱으로 재면 측량 좌표로 적은 단면은 어떤 오목한 고리도 볼록해진다(33차)
+  let span = 0, big = 0;
+  for (const p of r) {
+    span = Math.max(span, Math.abs(p[0] - r[0]![0]), Math.abs(p[1] - r[0]![1]));
+    big = Math.max(big, Math.abs(p[0]), Math.abs(p[1]));
+  }
+  const tol = span * (span * 1e-12 + big * 1e-15);
   for (let i = 0; i < n; i++) {
     const a = r[i]!, b = r[(i + 1) % n]!, c = r[(i + 2) % n]!;
     const cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);

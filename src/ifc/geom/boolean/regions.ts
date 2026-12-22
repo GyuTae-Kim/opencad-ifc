@@ -14,7 +14,7 @@ import { curveLoop2D } from '../curves';
 import type { PrismInfo } from '../extrude';
 import type { TriMesh } from '../mesh';
 import { placementMatrix } from '../placement';
-import { area2, argsOf, boolOf, type Geo, type P2, refOf } from '../util';
+import { area2, argsOf, boolOf, farEps, type Geo, type P2, refOf } from '../util';
 import { convexPartition, convexPlanes, convexRegion, type CutRegion, type Plane, transformPlane } from './clip';
 
 /** IfcPlane → (단위 법선, 평면 위 점의 c = n·o) */
@@ -66,7 +66,8 @@ function sidePlane(a: P2, b: P2, d: V3): Plane {
  * plane은 변의 옆 평면, ends는 기둥의 끝(모두 바깥 행렬까지 적용한 것).
  * outside면 기둥의 바깥 전체: 껍질 없이 기둥을 볼록 조각으로 나눈 것이 남길 덩이다(32차 — 구멍은 받지 않는다).
  */
-function prismRegion(outer: P2[], holes: P2[][], eps: number, plane: (a: P2, b: P2) => Plane, ends: Plane[], outside = false): CutRegion {
+function prismRegion(outer: P2[], holes: P2[][], eps0: number, plane: (a: P2, b: P2) => Plane, ends: Plane[], outside = false): CutRegion {
+  const eps = farEps(eps0, outer.flat());
   const planes = ends.slice();
   const caps = ends.map((_, i) => i);
   const lines: [P2, P2][] = [];
