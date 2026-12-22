@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import '../../site/i18n.mjs';
 import { ModelClient, type WorkerLike } from '../../src/app/client';
 import { exportName } from '../../src/app/csv';
+import { TreeModel } from '../../src/app/tree';
 import { scheduleDialog } from '../../src/app/schedule';
 import { setScreenLanguage } from '../../src/app/screen';
 import type { ModelIndexData, ToModel } from '../../src/contracts';
@@ -66,8 +67,8 @@ async function convert(maker: CsvMaker, bytes: Uint8Array, name: string, t: Sche
   return r;
 }
 
-/** 앱 「일람표」 대화 상자로 같은 고르기를 해 「CSV 저장」이 넘기는 파일(대상은 「모든 요소」) */
-async function appCsv(bytes: Uint8Array, name: string, t: ScheduleTarget): Promise<{ blob: Blob; name: string }> {
+/** 앱 「일람표」 대화 상자로 같은 고르기를 해 「CSV 저장」이 넘기는 파일. count = 상태 막대의 「요소 n개」 */
+async function appCsv(bytes: Uint8Array, name: string, t: ScheduleTarget): Promise<{ blob: Blob; name: string; count: number }> {
   const client = new ModelClient({ createModelWorker: () => new SessionWorker() });
   const { done } = client.open(1, name, bufferOf(bytes), { geometry: false });
   const index = (await done).index as ModelIndexData;
@@ -77,7 +78,8 @@ async function appCsv(bytes: Uint8Array, name: string, t: ScheduleTarget): Promi
     (tail, ext) => exportName(name, tail, ext),
   );
   const dlg = document.querySelector('dialog')!;
-  const [, group] = [...dlg.querySelectorAll('select')];
+  const [target, group] = [...dlg.querySelectorAll('select')];
+  target!.value = String(t.cls);
   group!.value = t.group ? String(t.group) : '';
   dlg.querySelectorAll<HTMLInputElement>('.checks input').forEach((c, i) => (c.checked = t.columns.includes(i)));
   dlg.querySelector<HTMLInputElement>('input[aria-label="열 더하기"]')!.value = t.extra;
@@ -89,7 +91,7 @@ async function appCsv(bytes: Uint8Array, name: string, t: ScheduleTarget): Promi
   save.click();
   client.dispose();
   dlg.remove();
-  return saved!;
+  return { ...saved!, count: new TreeModel(index.tree, index.classes).elementCount() };
 }
 
 afterEach(() => {
@@ -100,8 +102,9 @@ afterEach(() => {
 describe('CSV maker with the real model worker session', () => {
   const choices: [string, ScheduleTarget][] = [
     ['app defaults', DEFAULT_TARGET],
-    ['grouped by type with Pset column and Qto totals', { group: 3, columns: [0, 1], extra: 'Pset_WallCommon.IsExternal', sums: 'Qto_WallBaseQuantities.NetVolume, Qto_SpaceBaseQuantities.NetFloorArea' }],
-    ['grouped by storey with only an extra column', { group: 2, columns: [], extra: 'GlobalId', sums: '' }],
+    ['grouped by type with Pset column and Qto totals', { cls: -1, group: 3, columns: [0, 1], extra: 'Pset_WallCommon.IsExternal', sums: 'Qto_WallBaseQuantities.NetVolume, Qto_SpaceBaseQuantities.NetFloorArea' }],
+    ['grouped by storey with only an extra column', { cls: -1, group: 2, columns: [], extra: 'GlobalId', sums: '' }],
+    ['the spatial structure by class with the floor area', { cls: -2, group: 1, columns: [2], extra: '', sums: 'Qto_SpaceBaseQuantities.NetFloorArea' }],
   ];
 
   for (const [label, t] of choices)
@@ -155,26 +158,27 @@ describe('CSV maker with the real model worker session', () => {
     );
     const { maker } = harness();
     for (const t of [
-      { group: 2, columns: [0], extra: '', sums: '' },
+      { cls: -1, group: 2, columns: [0], extra: '', sums: '' },
       // 묶지 않고 층을 첫 열로(미리 둔 열은 작은 번호부터라 Name은 「열 더하기」로)
-      { group: 0, columns: [2], extra: 'Name', sums: '' },
+      { cls: -1, group: 0, columns: [2], extra: 'Name', sums: '' },
     ] as ScheduleTarget[]) {
       const mine = await convert(maker, file, 'storeys.ifc', t);
       const app = await appCsv(file, 'storeys.ifc', t);
       expect(await bytesOf(mine.blob)).toEqual(await bytesOf(app.blob));
-      // 첫 열(층)이 낮은 층부터, 층이 없는 줄(프로젝트·대지·건물·층 자신)은 그 뒤
+      // 첫 열(층)이 낮은 층부터(26차부터 프로젝트·대지·건물·층 자신은 「모든 요소」에 없다)
       const first = (await textOf(mine.blob)).split('\r\n').slice(1, 6).map((l) => l.split(',')[0]);
-      expect(first, `묶기 ${t.group}`).toEqual(['B1', '1F', '2F', 'Roof', '']);
+      expect(first, `묶기 ${t.group}`).toEqual(['B1', '1F', '2F', 'Roof', t.group ? '합계' : '']);
     }
     // 14차: 클래스로 묶은 줄의 여러 층을 이은 층 칸도 낮은 층부터(전에는 요소(파일) 차례 「Roof, 1F, B1, …」), 앱과 같은 바이트
-    const byClass: ScheduleTarget = { group: 1, columns: [2], extra: '', sums: '' };
+    const byClass: ScheduleTarget = { cls: -1, group: 1, columns: [2], extra: '', sums: '' };
     const mine = await convert(maker, file, 'storeys.ifc', byClass);
     expect(await bytesOf(mine.blob)).toEqual(await bytesOf((await appCsv(file, 'storeys.ifc', byClass)).blob));
     expect((await textOf(mine.blob)).split('\r\n').find((l) => l.startsWith('IfcSlab'))).toBe('IfcSlab,"B1, 1F, 2F, …",4');
     maker.release();
   });
 
-  it('lists every object of the spatial tree with the app header, BOM and CRLF', async () => {
+  // 26차: 전에는 「모든 요소」에 프로젝트·대지·건물·층·실 일곱도 들어 44줄이었다(상태 막대는 37개)
+  it('lists the elements the status bar counts, and the spatial structure as its own table, with the app header, BOM and CRLF', async () => {
     const { maker } = harness();
     const r = await convert(maker, SAMPLE, 'house.ifc');
     const bytes = await bytesOf(r.blob);
@@ -185,12 +189,19 @@ describe('CSV maker with the real model worker session', () => {
     expect(lines[0]).toBe('Name,클래스,층');
     expect(lines.length - 2).toBe(r.rows);
     expect(r.elements).toBe(r.rows);
-    // 예제 집: 벽 8 · 슬래브 3 · 창 12 · 문 1 · 실 2와 공간 구조(프로젝트·대지·건물·층 둘)
-    const classes = lines.slice(1, -1).map((l) => l.split(',')[1]);
-    const count = (c: string) => classes.filter((x) => x?.toUpperCase() === c).length;
-    expect([count('IFCWALL'), count('IFCSLAB'), count('IFCWINDOW'), count('IFCDOOR'), count('IFCSPACE')]).toEqual([8, 3, 12, 1, 2]);
-    expect([count('IFCPROJECT'), count('IFCSITE'), count('IFCBUILDING'), count('IFCBUILDINGSTOREY')]).toEqual([1, 1, 1, 2]);
+    // 예제 집: 벽 8 · 슬래브 3 · 창 12 · 문 1 · 개구부 13 = 상태 막대의 「요소 37개」
+    const classes = (csv: string) => {
+      const n = new Map<string, number>();
+      for (const l of csv.split('\r\n').slice(1, -1)) n.set(l.split(',')[1]!, (n.get(l.split(',')[1]!) ?? 0) + 1);
+      return Object.fromEntries(n);
+    };
+    expect(classes(text)).toEqual({ IfcWall: 8, IfcSlab: 3, IfcWindow: 12, IfcDoor: 1, IfcOpeningElement: 13 });
+    expect((await appCsv(SAMPLE, 'house.ifc', DEFAULT_TARGET)).count).toBe(r.elements);
     expect(text).not.toContain('합계');
+    // 공간 구조는 대상을 바꾸면 나온다(요소가 아니라서 요소 수는 두지 않는다)
+    const spaces = await convert(maker, SAMPLE, 'house.ifc', { ...DEFAULT_TARGET, cls: -2 });
+    expect(classes(await textOf(spaces.blob))).toEqual({ IfcProject: 1, IfcSite: 1, IfcBuilding: 1, IfcBuildingStorey: 2, IfcSpace: 2 });
+    expect([spaces.rows, spaces.elements]).toEqual([7, undefined]);
     maker.release();
   });
 
@@ -198,7 +209,7 @@ describe('CSV maker with the real model worker session', () => {
     const { maker } = harness();
     const flat = await convert(maker, SAMPLE, 'house.ifc');
     // 묶은 줄의 클래스 열은 늘 한 값(쉼표로 이은 칸이 생기지 않게)
-    const r = await convert(maker, SAMPLE, 'house.ifc', { group: 1, columns: [1], extra: '', sums: 'Qto_WallBaseQuantities.NetVolume' });
+    const r = await convert(maker, SAMPLE, 'house.ifc', { cls: -1, group: 1, columns: [1], extra: '', sums: 'Qto_WallBaseQuantities.NetVolume' });
     const lines = (await textOf(r.blob)).split('\r\n').slice(0, -1).map((l) => l.split(',').slice(1).join(','));
     expect(lines[0]).toBe('클래스,Qto_WallBaseQuantities.NetVolume (m³),개수');
     const total = lines.at(-1)!.split(',');
@@ -217,7 +228,7 @@ describe('CSV maker with the real model worker session', () => {
 
   it('labels the totals row in the screen language like the app', async () => {
     setScreenLanguage('en');
-    const t: ScheduleTarget = { group: 2, columns: [1], extra: '', sums: 'Qto_SpaceBaseQuantities.NetFloorArea' };
+    const t: ScheduleTarget = { cls: -2, group: 2, columns: [1], extra: '', sums: 'Qto_SpaceBaseQuantities.NetFloorArea' };
     const { maker } = harness();
     const mine = await convert(maker, SAMPLE, 'house.ifc', t);
     expect((await textOf(mine.blob)).split('\r\n').at(-2)).toMatch(/^Total,/);
@@ -255,11 +266,11 @@ describe('CSV maker with the real model worker session', () => {
     );
     setScreenLanguage('de');
     // 묶기 「Typ」, 열 「Klasse」(미리 둔 열) · 「geschoss」(열 더하기), 합계 「Materialdicke」
-    const t: ScheduleTarget = { group: 3, columns: [1], extra: 'geschoss', sums: 'Materialdicke' };
+    const t: ScheduleTarget = { cls: -1, group: 3, columns: [1], extra: 'geschoss', sums: 'Materialdicke' };
     expect(targetProblem(t)).toBeNull();
     const { maker } = harness();
     const mine = await convert(maker, file, 'w.ifc', t);
-    expect((await textOf(mine.blob)).split('\r\n')).toEqual(['Typ,Klasse,Geschoss,Materialdicke (mm),Anzahl', 'Wand 240,IfcWall,EG,480,2', ',"IfcProject, IfcBuilding, IfcBuildingStorey",,,3', 'Summe,,,480,5', '']);
+    expect((await textOf(mine.blob)).split('\r\n')).toEqual(['Typ,Klasse,Geschoss,Materialdicke (mm),Anzahl', 'Wand 240,IfcWall,EG,480,2', 'Summe,,,480,2', '']);
     // 앱 「일람표」 대화 상자에 같은 글을 넣은 「CSV 저장」과 같은 바이트
     expect(await bytesOf(mine.blob)).toEqual(await bytesOf((await appCsv(file, 'w.ifc', t)).blob));
     // 한국어 화면은 한국어 이름(머리도 고른 「형식」 — 전에는 「타입」)
@@ -301,13 +312,13 @@ describe('CSV maker with the real model worker session', () => {
     const file = new TextEncoder().encode(
       `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('w.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`,
     );
-    const t: ScheduleTarget = { group: 1, columns: [0], extra: 'BaseQuantities.NetVolume', sums: 'BaseQuantities.NetVolume' };
+    const t: ScheduleTarget = { cls: -1, group: 1, columns: [0], extra: 'BaseQuantities.NetVolume', sums: 'BaseQuantities.NetVolume' };
     const { maker } = harness();
     const mine = await convert(maker, file, 'w.ifc', t);
     expect((await textOf(mine.blob)).split('\r\n').filter((l) => /^(클래스|IfcWall|합계)/.test(l))).toEqual([
       '클래스,Name,BaseQuantities.NetVolume (m³),BaseQuantities.NetVolume (m³),개수',
       'IfcWallStandardCase,"A, B, C","3.6, 2.88",10.08,3',
-      '합계,,,10.08,5',
+      '합계,,,10.08,3',
     ]);
     expect(await bytesOf(mine.blob)).toEqual(await bytesOf((await appCsv(file, 'w.ifc', t)).blob));
     maker.release();
@@ -327,7 +338,7 @@ describe('CSV maker with the real model worker session', () => {
 
   it('converts the IFC2X3, IFC4 and IFC4X3 writer fixtures (elements outside the spatial structure too)', async () => {
     const { maker } = harness();
-    const ifc4 = await textOf((await convert(maker, fixture('wall-ifc4.ifc'), 'wall-ifc4.ifc', { group: 0, columns: [0, 1, 6], extra: 'Pset_WallCommon.FireRating', sums: '' })).blob);
+    const ifc4 = await textOf((await convert(maker, fixture('wall-ifc4.ifc'), 'wall-ifc4.ifc', { cls: -1, group: 0, columns: [0, 1, 6], extra: 'Pset_WallCommon.FireRating', sums: '' })).blob);
     expect(ifc4.split('\r\n')[0]).toBe('Name,클래스,Tag,Pset_WallCommon.FireRating');
     expect(ifc4).toContain('Wall-A,IfcWall,A1,EI30');
     expect(ifc4).toContain('Door-2,IfcDoor,D2,');

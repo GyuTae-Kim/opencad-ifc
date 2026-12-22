@@ -3,7 +3,7 @@
  * 장면 좌표는 미터(contracts ModelIndexData.shift 주석)라, 길이는 모델 길이 단위로 바꿔 보인다.
  */
 import type { PropPath, PropValue } from '../contracts';
-import { uiText } from './screen';
+import { screenLanguage, uiText } from './screen';
 
 /** 개수(천 단위 쉼표) */
 export function fmtCount(n: number): string {
@@ -26,6 +26,49 @@ export function fmtNum(v: number): string {
 function withUnit(v: number, unit?: string): string {
   if (!unit) return fmtNum(v);
   return unit === '°' || unit === '′' || unit === '″' ? fmtNum(v) + unit : `${fmtNum(v)} ${unit}`;
+}
+
+/** 수 글 읽기의 결과: 읽은 값 v(받지 않으면 없음)와 화면 글 note(쉼표·마침표를 어떻게 읽었는지, 받지 않으면 그 까닭) */
+export interface NumberText {
+  v?: number;
+  note?: string;
+}
+
+const PLAIN_NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i;
+
+/**
+ * 사람이 넣은 수 글 읽기(속성 고치기·섹션 박스 범위·검색의 크기 비교가 함께 쓴다). 화면이 스스로 보이는 꼴(fmtNum·String — 다섯 언어 모두 소수점은 마침표,
+ * 천 단위 쉼표 없음)과 그 뒤에 붙인 단위(unit)는 늘 그 값으로 읽는다. 쉼표는 화면 언어의 수 꼴을 따른다(브라우저 Intl): 한국어·영어·일본어·중국어는 천 단위,
+ * 독일어는 소수점. 쉼표가 있거나 독일어의 「1.234」처럼 달리 읽힐 수 있는 글은 어떻게 읽었는지 note로 알리고, 그 언어의 꼴이 아니면 넘겨짚지 않고 까닭을 알린다.
+ * 26차: 전에는 첫 쉼표를 언어와 상관없이 소수점으로 바꿔 「1,200」이 알림 없이 1.2로 IFC에 적혔다
+ */
+export function readNumber(text: string, unit = ''): NumberText {
+  // 전각 숫자·부호와 빼기 기호(U+2212)도 같은 글자로
+  const norm = (s: string): string => s.normalize('NFKC').replace(/\u2212/g, '-').trim();
+  let s = norm(text);
+  const u = norm(unit);
+  if (u && s.endsWith(u)) s = s.slice(0, -u.length).trim();
+  const decimalComma = (1.5).toLocaleString(screenLanguage()).includes(',');
+  if (PLAIN_NUMBER.test(s)) {
+    const v = Number(s);
+    if (!Number.isFinite(v)) return { note: '수를 넣어 주세요' };
+    return decimalComma && /^[-+]?[1-9]\d{0,2}\.\d{3}$/.test(s) ? { v, note: `마침표를 소수점으로 읽음: ${v}` } : { v };
+  }
+  if (decimalComma) {
+    if (/^[-+]?(?:\d*|[1-9]\d{0,2}(?:\.\d{3})+),\d+$/.test(s)) {
+      const v = Number(s.replace(/\./g, '').replace(',', '.'));
+      return { v, note: `쉼표를 소수점으로 읽음: ${v}` };
+    }
+    if (/^[-+]?[1-9]\d{0,2}(?:\.\d{3}){2,}$/.test(s)) {
+      const v = Number(s.replace(/\./g, ''));
+      return { v, note: `마침표를 천 단위로 읽음: ${v}` };
+    }
+  } else if (/^[-+]?[1-9]\d{0,2}(?:,\d{3})+(?:\.\d*)?$/.test(s)) {
+    const v = Number(s.replace(/,/g, ''));
+    return { v, note: `쉼표를 천 단위로 읽음: ${v}` };
+  }
+  if (!/^[-+]?[\d.,]*\d[\d.,]*$/.test(s)) return { note: '수를 넣어 주세요' };
+  return { note: decimalComma ? '소수점은 쉼표나 마침표 하나로 넣어 주세요(예: 1200,5)' : '쉼표는 천 단위에만 쓰고 소수점은 마침표로 넣어 주세요(예: 1,200.5)' };
 }
 
 /** 파일 크기(B·KB·MB·GB) */

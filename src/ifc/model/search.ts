@@ -2,6 +2,7 @@
  * 속성 조건 검색: contracts Filter → 맞는 제품 id(오름차순 Uint32Array).
  *
  * - class: 클래스(하위형 포함 선택)
+ * - tree: 공간 트리의 요소 또는 공간 구조(일람표의 「모든 요소」·「공간 구조」 — 상태 막대의 요소 수와 같은 표시 TREE_SPATIAL로 가른다)
  * - prop: Pset·Qto 속성 비교. 요소 세트 → 타입 세트 순서의 실효 값. pset이 '' 또는 '*'이면 아무 세트나
  *   - 숫자: 모형 단위 값으로 비교(속성에 따로 단위가 붙어 있으면 맞춘 뒤 — 모형이 그 종류 단위를 정하지 않았으면 붙은 단위 그대로).
  *     글로 준 값('3000', '3000 mm')도 숫자로 읽는다. 범위 값의 '<'·'>'는 주어진 하한·상한 중 하나라도 맞으면 참,
@@ -14,7 +15,7 @@
  * - and·or·not: not의 전체 집합은 모든 IfcProduct
  * 색인(속성 세트 연결·공간 트리·속성 값)은 처음 물을 때 만든다.
  */
-import type { EntityStore, Filter } from '../../contracts';
+import { TREE_SPATIAL, type EntityStore, type Filter } from '../../contracts';
 import { cacheOf } from './context';
 import { objectsWithSets, propEntry, type PropEntry } from './psets';
 import { descendants, spatialTree } from './spatial';
@@ -35,7 +36,8 @@ function toNum(v: string | number | boolean | undefined): number {
   if (typeof v === 'number') return v;
   if (typeof v !== 'string') return NaN;
   const s = v.trim();
-  return /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?/.test(s) ? parseFloat(s) : NaN;
+  // 쉼표가 든 수(「1,200」)는 앞의 1만 읽지 않는다(26차 — 화면이 읽어 수로 넘긴다)
+  return /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?(?![\d.]*,\d)/.test(s) ? parseFloat(s) : NaN;
 }
 
 function approxEq(a: number, b: number): boolean {
@@ -112,6 +114,10 @@ function evaluate(store: EntityStore, f: Filter): Uint32Array {
       let out: Uint32Array = new Uint32Array(0);
       for (const t of f.cls) if (t >= 0) out = union(out, sortedIds(store.idsOf(t, f.subtypes)));
       return out;
+    }
+    case 'tree': {
+      const { ids, flags } = spatialTree(store).tree;
+      return sortedIds(ids.filter((id, n) => id > 0 && !!(flags[n]! & TREE_SPATIAL) === f.spatial));
     }
     case 'prop': {
       const hits: number[] = [];

@@ -1,30 +1,30 @@
 /**
  * IFC CSV 변환 쪽(ifc-csv-converter/)의 일람표 고르기·이름·실패 안내 — 화면 없이 시험하는 순수 함수(쪽 첫 화면이 받는 가벼운 몫).
  *
- * - 일람표 고르기: 앱 「일람표」 대화 상자와 같은 묶기·열·열 더하기·합계(app/schedulespec.ts — 같은 이름·같은 처음 값). 대상은 늘 「모든 요소」
- *   (클래스 목록은 파일마다 달라 넣기 전에 고를 수 없다). 고르기 → 질의는 변환기(make.ts)가 파일의 클래스 목록으로 scheduleSpec을 불러 만든다.
+ * - 일람표 고르기: 앱 「일람표」 대화 상자와 같은 대상·묶기·열·열 더하기·합계(app/schedulespec.ts — 같은 이름·같은 처음 값). 대상은 「모든 요소」와
+ *   「공간 구조」만(클래스 목록은 파일마다 달라 넣기 전에 고를 수 없다). 고르기 → 질의는 변환기(make.ts)가 scheduleSpec을 불러 만든다.
  * - 저장 이름은 앱 일람표 「CSV 저장」과 같은 이름(app/csv.ts exportName — 「이름-schedule.csv」). ZIP 안에서는 같은 이름(대소문자 무시)을 「이름(2).csv」로 나눈다.
  * - 실패 안내는 앱 열기 알림과 같은 글(app/app.ts openFile·app/client.ts openErrorText).
  */
 import { fmtBytes, fmtCount, readErrorText } from '../app/format';
-import { COLUMN_PRESETS, DEFAULT_COLUMNS, GROUP_CHOICES, schedulePaths, type ScheduleChoice } from '../app/schedulespec';
+import { ALL_ELEMENTS, COLUMN_PRESETS, DEFAULT_COLUMNS, GROUP_CHOICES, schedulePaths, type ScheduleChoice, SPATIAL_STRUCTURE } from '../app/schedulespec';
 
-/** 이 쪽의 고르기(대상은 늘 모든 요소) */
-export type ScheduleTarget = Omit<ScheduleChoice, 'cls'>;
+/** 이 쪽의 고르기(대상 cls는 TARGET_CHOICES의 값 — 26차. 전에는 늘 모든 요소) */
+export type ScheduleTarget = ScheduleChoice;
 
-/** 처음 고른 설정: 앱 일람표 대화 상자의 처음 값(묶지 않음 · Name·클래스·층) */
-export const DEFAULT_TARGET: ScheduleTarget = { group: 0, columns: DEFAULT_COLUMNS, extra: '', sums: '' };
+/** 처음 고른 설정: 앱 일람표 대화 상자의 처음 값(모든 요소 · 묶지 않음 · Name·클래스·층) */
+export const DEFAULT_TARGET: ScheduleTarget = { cls: ALL_ELEMENTS, group: 0, columns: DEFAULT_COLUMNS, extra: '', sums: '' };
 
-/** 고르기 칸 값 → 설정(모르는 묶기 값은 묶지 않음, 모르는 열 번호는 뺀다 — 열은 작은 번호부터) */
-export function scheduleTarget(group: string | undefined, columns: readonly string[], extra: string, sums: string): ScheduleTarget {
+/** 고르기 칸 값 → 설정(모르는 대상은 모든 요소, 모르는 묶기 값은 묶지 않음, 모르는 열 번호는 뺀다 — 열은 작은 번호부터) */
+export function scheduleTarget(cls: string | undefined, group: string | undefined, columns: readonly string[], extra: string, sums: string): ScheduleTarget {
   const g = Number(group);
   const cols = [...new Set(columns.map(Number))].filter((i) => Number.isInteger(i) && i >= 0 && i < COLUMN_PRESETS.length).sort((a, b) => a - b);
-  return { group: GROUP_CHOICES.includes(g) ? g : 0, columns: cols, extra: extra.trim(), sums: sums.trim() };
+  return { cls: Number(cls) === SPATIAL_STRUCTURE ? SPATIAL_STRUCTURE : ALL_ELEMENTS, group: GROUP_CHOICES.includes(g) ? g : 0, columns: cols, extra: extra.trim(), sums: sums.trim() };
 }
 
 /** 두 설정이 같은 표를 만드는가(목록의 설정과 다르면 「다시 변환」 단추) */
 export function sameTarget(a: ScheduleTarget, b: ScheduleTarget): boolean {
-  return a.group === b.group && a.extra === b.extra && a.sums === b.sums && a.columns.length === b.columns.length && a.columns.every((c, i) => c === b.columns[i]);
+  return a.cls === b.cls && a.group === b.group && a.extra === b.extra && a.sums === b.sums && a.columns.length === b.columns.length && a.columns.every((c, i) => c === b.columns[i]);
 }
 
 /** 설정이 틀렸으면 앱 대화 상자와 같은 글(읽지 못한 경로·빈 열), 맞으면 null */
@@ -50,15 +50,15 @@ export interface CsvFile {
   name: string;
   /** 표의 줄 수(머리·합계 줄 빼고) */
   rows: number;
-  /** 표에 든 요소 수(묶으면 「개수」의 합) */
-  elements: number;
+  /** 표에 든 요소 수(묶으면 「개수」의 합). 대상이 공간 구조면 요소가 아니라서 두지 않는다 */
+  elements?: number;
   /** 읽을 때 난 경고(ZIP 안 IFC 여러 개·스키마 별칭·건너뛴 문장·잘린 파일). 없으면 빈 배열 */
   warnings: readonly OpenNote[];
 }
 
 /** 결과 줄의 요약(앱 일람표 미리 보기의 「n줄」, 상태 막대의 「요소 n개」와 같은 글) */
 export function csvSummary(r: Pick<CsvFile, 'rows' | 'elements'>): string {
-  return `${fmtCount(r.rows)}줄 · 요소 ${fmtCount(r.elements)}개`;
+  return r.elements === undefined ? `${fmtCount(r.rows)}줄` : `${fmtCount(r.rows)}줄 · 요소 ${fmtCount(r.elements)}개`;
 }
 
 /** 결과 칸 제목의 앞 글 */

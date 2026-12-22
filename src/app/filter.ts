@@ -4,7 +4,7 @@
  */
 import type { ExpressId, Filter, ModelIndexData, TypeCode } from '../contracts';
 import { data, h, icon, keepFocus } from './dom';
-import { fmtCount } from './format';
+import { fmtCount, readNumber } from './format';
 import type { TreeModel } from './tree';
 import { ROW_H, VList } from './vlist';
 
@@ -19,11 +19,18 @@ export type Cond =
 
 const NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
 
-/** 속성 조건의 값: 크기 비교·수 글이면 수, true·false면 참거짓, 아니면 글 */
+/** 크기 비교(보다 작음·보다 큼)인가 */
+const isOrder = (op: PropOp): boolean => op === '<' || op === '>';
+
+/**
+ * 속성 조건의 값: 크기 비교·수 글이면 수, true·false면 참거짓, 아니면 글. 크기 비교는 속성 고치기 칸과 같은 읽기(format.ts readNumber)로 쉼표도 읽는다
+ * (26차 — 전에는 「보다 큼 1,200」이 글로 넘어가 앞의 1만 읽었다)
+ */
 export function condValue(op: PropOp, text: string): string | number | boolean | undefined {
   if (op === 'exists') return undefined;
   const t = text.trim();
-  if ((op === '<' || op === '>' || op === '=' || op === '!=') && NUMBER.test(t)) return Number(t);
+  if ((isOrder(op) || op === '=' || op === '!=') && NUMBER.test(t)) return Number(t);
+  if (isOrder(op)) return readNumber(t).v ?? t;
   if ((op === '=' || op === '!=') && /^(true|false)$/i.test(t)) return t.toLowerCase() === 'true';
   return t;
 }
@@ -36,7 +43,11 @@ export function condFilter(c: Cond): Filter | null {
     case 'prop': {
       if (!c.pset.trim() || !c.prop.trim()) return null;
       const value = condValue(c.op, c.value);
-      return value === undefined ? { k: 'prop', pset: c.pset.trim(), prop: c.prop.trim(), op: c.op } : { k: 'prop', pset: c.pset.trim(), prop: c.prop.trim(), op: c.op, value };
+      const one = { k: 'prop', pset: c.pset.trim(), prop: c.prop.trim(), op: c.op } as const;
+      if (value === undefined) return one;
+      // 같음·다름은 글 속성과도 견주므로, 쉼표가 든 수는 넣은 글과 읽은 수 둘로 견준다(26차)
+      const n = (c.op === '=' || c.op === '!=') && typeof value === 'string' && value.includes(',') ? readNumber(value).v : undefined;
+      return n === undefined ? { ...one, value } : { k: c.op === '=' ? 'or' : 'and', of: [{ ...one, value }, { ...one, value: n }] };
     }
     case 'attr':
       return c.value.trim() ? { k: 'attr', name: c.name, op: c.op, value: c.value.trim() } : null;
@@ -141,7 +152,14 @@ export class SearchPanel {
   }
 
   async run(): Promise<void> {
-    const f = buildFilter(this.conds(), this.mode.value === 'or' ? 'or' : 'and');
+    const conds = this.conds();
+    // 크기 비교의 수를 화면 언어의 꼴로 읽지 못하면 앞 숫자만으로 찾지 않고 까닭을 알린다(26차)
+    const odd = conds.find((c) => c.k === 'prop' && isOrder(c.op) && /^[-+\d.,\s]+$/.test(c.value) && readNumber(c.value).v === undefined);
+    if (odd?.k === 'prop') {
+      this.status.textContent = readNumber(odd.value).note!;
+      return;
+    }
+    const f = buildFilter(conds, this.mode.value === 'or' ? 'or' : 'and');
     if (!f) {
       this.status.textContent = '조건을 넣어 주세요';
       return;

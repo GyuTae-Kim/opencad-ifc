@@ -6,7 +6,7 @@
  */
 import type { EditCommand, ElementInfo, PropInput, PropertySetView, PropertyView } from '../contracts';
 import { data, h, icon } from './dom';
-import { fmtValue, valueIsUi } from './format';
+import { fmtValue, readNumber, valueIsUi } from './format';
 
 export type AttrName = Extract<EditCommand, { c: 'setAttr' }>['attr'];
 const EDITABLE_ATTRS: readonly AttrName[] = ['Name', 'Description', 'ObjectType', 'Tag', 'LongName'];
@@ -41,16 +41,19 @@ export function inputType(p: PropertyView): string {
   }
 }
 
-/** 입력 글 → PropInput 값(수 형이면 수로, 빈 글은 null). 수로 읽지 못하면 undefined */
-export function parseInput(p: PropertyView, text: string): PropInput['value'] | undefined {
+/**
+ * 입력 글 → PropInput 값(수 형이면 수로, 빈 글은 null). 수로 읽지 못하면 값이 없고 note가 까닭이다. 읽은 수를 알려야 하는 글이면 note가 읽은 값(format.ts readNumber).
+ * 지금 값이 글이면 글로 둔다(26차 — 전에는 글로 적는 IfcDescriptiveMeasure도 이름의 MEASURE 때문에 수만 받았다)
+ */
+export function parseInput(p: PropertyView, text: string): { value?: PropInput['value']; note?: string } {
   const t = text.trim();
-  if (p.value.k === 'bool') return t === 'true' ? true : t === 'false' ? false : null;
-  if (p.value.k === 'num' || /REAL|MEASURE|INTEGER|NUMBER|RATIO/.test(inputType(p))) {
-    if (!t) return null;
-    const v = Number(t.replace(',', '.'));
-    return Number.isFinite(v) ? v : undefined;
+  if (p.value.k === 'bool') return { value: t === 'true' ? true : t === 'false' ? false : null };
+  if (!t) return { value: null };
+  if (p.value.k === 'num' || (p.value.k !== 'text' && /REAL|MEASURE|INTEGER|NUMBER|RATIO/.test(inputType(p)))) {
+    const { v: value, note } = readNumber(t, p.value.k === 'num' ? p.value.unit : undefined);
+    return { value, note };
   }
-  return t === '' ? null : text;
+  return { value: text };
 }
 
 /**
@@ -152,6 +155,13 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
     input = i;
   }
   const err = h('span', { class: 'edit-err', role: 'alert' });
+  // 쉼표가 든 수 등을 어떻게 읽는지 적용하기 전에 보인다(26차)
+  const said = h('span', { class: 'note', role: 'status' });
+  input.addEventListener('input', () => {
+    const r = parseInput(p, input.value);
+    err.textContent = '';
+    said.textContent = r.value === undefined ? '' : (r.note ?? '');
+  });
   const cancel = (): void => {
     cell.replaceChildren(...old);
     pencil.focus({ preventScroll: true });
@@ -160,12 +170,12 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   let sending = false;
   const apply = async (): Promise<void> => {
     if (sending) return;
-    const v = parseInput(p, input.value);
-    if (v === undefined) {
-      err.textContent = '수를 넣어 주세요';
+    const { value, note } = parseInput(p, input.value);
+    if (value === undefined) {
+      err.textContent = note ?? '';
       return;
     }
-    const cmd = editCommand(set, p, v, host.targets());
+    const cmd = editCommand(set, p, value, host.targets());
     if (!cmd) return cancel();
     sending = true;
     try {
@@ -192,7 +202,7 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   ok.addEventListener('click', () => void apply());
   const no = h('button', { type: 'button', class: 'mini' }, '취소');
   no.addEventListener('click', cancel);
-  cell.replaceChildren(h('span', { class: 'edit' }, input, ok, no, err));
+  cell.replaceChildren(h('span', { class: 'edit' }, input, ok, no, said, err));
   input.focus();
 }
 

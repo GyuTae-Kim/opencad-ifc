@@ -6,7 +6,7 @@ import type { ModelIndexData, ScheduleResult, ScheduleSpec } from '../contracts'
 import { csvBlob, headerWord, scheduleCsv } from './csv';
 import { data, dialogFrame, h, openDialog } from './dom';
 import { fmtCount, fmtNum } from './format';
-import { COLUMN_PRESETS, DEFAULT_COLUMNS, scheduleSpec } from './schedulespec';
+import { COLUMN_PRESETS, DEFAULT_COLUMNS, droppedSums, scheduleSpec, TARGET_CHOICES } from './schedulespec';
 import { uiText } from './screen';
 
 export { COLUMN_PRESETS, parsePathList, scheduleFilter } from './schedulespec';
@@ -24,7 +24,7 @@ const PREVIEW_ROWS = 200;
 export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ext: string) => string): void {
   const index = host.index();
   const { dlg, body, foot, close } = dialogFrame('일람표', 'wide');
-  const cls = h('select', { 'aria-label': '대상 클래스' }, h('option', { value: '-1' }, '모든 요소'));
+  const cls = h('select', { 'aria-label': '대상' }, ...TARGET_CHOICES.map(([value, name]) => h('option', { value }, name)));
   for (const c of [...index.classes].sort((a, b) => a.name.localeCompare(b.name))) cls.append(h('option', { value: c.cls, translate: 'no' }, c.name));
   const group = h('select', { 'aria-label': '묶기' }, h('option', { value: '' }, '묶지 않음'));
   COLUMN_PRESETS.slice(1, 5).forEach(([name], i) => group.append(h('option', { value: i + 1 }, name)));
@@ -43,6 +43,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
   const preview = h('div', { class: 'table-scroll' });
   body.append(
     h('label', { class: 'field' }, h('span', {}, '대상'), cls),
+    h('p', { class: 'hint' }, '「모든 요소」에는 프로젝트·대지·건물·층·실이 들지 않습니다. 실 면적표처럼 공간을 뽑으려면 「공간 구조」를 고르세요.'),
     h('label', { class: 'field' }, h('span', {}, '묶기'), group),
     h('div', { class: 'field' }, h('span', {}, '열'), cols),
     h('label', { class: 'field wide' }, h('span', {}, '열 더하기'), extra),
@@ -58,7 +59,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
   no.addEventListener('click', close);
   run.addEventListener('click', async () => {
     const columns = checks.flatMap((c, i) => (c.checked ? [i] : []));
-    const spec: ScheduleSpec | string = scheduleSpec({ cls: Number(cls.value), group: Number(group.value || 0), columns, extra: extra.value, sums: sums.value }, index.classes);
+    const spec: ScheduleSpec | string = scheduleSpec({ cls: Number(cls.value), group: Number(group.value || 0), columns, extra: extra.value, sums: sums.value });
     // 읽지 못한 경로·빈 열은 화면 글
     if (typeof spec === 'string') {
       msg.textContent = spec;
@@ -68,7 +69,8 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
     msg.textContent = '표를 만드는 중…';
     try {
       result = await host.schedule(spec);
-      msg.textContent = `${fmtCount(result.rows.length)}줄`;
+      const dropped = droppedSums(sums.value);
+      msg.replaceChildren(h('span', {}, `${fmtCount(result.rows.length)}줄`), ...(dropped ? [' · ', h('span', {}, dropped)] : []));
       preview.replaceChildren(scheduleTable(result));
       save.disabled = !result.rows.length;
     } catch {

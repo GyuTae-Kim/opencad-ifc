@@ -442,8 +442,12 @@ describe('section box typed in numbers (10차)', () => {
     // 장면 = 모형(m) − shift: 보일 때 shift를 더한다(1879.9999… → 1880)
     expect(faceInputText(-0.12, 1, mm, [0, 2, 0])).toBe('1880');
     expect(faceFromInput('1880', 1, mm, [0, 2, 0])).toBeCloseTo(-0.12);
-    // 속성 칸과 같은 수 읽기(쉼표 소수점도)
-    expect(faceFromInput(' 1,5 ', 0, m, [0, 0, 0])).toBe(1.5);
+    // 속성 칸과 같은 수 읽기(26차부터 쉼표는 화면 언어를 따른다 — 한국어는 천 단위, 독일어는 소수점)
+    expect(faceFromInput(' 1,500 ', 0, mm, [0, 0, 0])).toBe(1.5);
+    expect(faceFromInput('1,5', 0, m, [0, 0, 0])).toBeNull();
+    setScreenLanguage('de');
+    expect(faceFromInput('1,5', 0, m, [0, 0, 0])).toBe(1.5);
+    setScreenLanguage('ko');
     expect(faceFromInput('', 0, m, [0, 0, 0])).toBeNull();
     expect(faceFromInput('3 m', 0, m, [0, 0, 0])).toBeNull();
   });
@@ -461,16 +465,24 @@ describe('section box typed in numbers (10차)', () => {
     expect(dialog()!.textContent).toContain('여섯 면의 자리를 모형 좌표(mm)로 넣습니다.');
     expect(document.activeElement).toBe(inputs()[0]);
     // X 최대만 8000 mm(장면 7 m)로 — Enter. 다른 다섯 면은 옮기지 않는다
-    inputs()[1]!.value = '8000';
+    // 쉼표를 어떻게 읽는지 적용하기 전에 보인다(26차)
+    const said = (): HTMLElement => dialog()!.querySelector<HTMLElement>('.note')!;
+    expect(said().hidden).toBe(true);
+    inputs()[1]!.value = '8,000';
+    inputs()[1]!.dispatchEvent(new Event('input', { bubbles: true }));
+    expect([said().textContent, said().hidden]).toEqual(['쉼표를 천 단위로 읽음: 8000', false]);
     enter(inputs()[1]!);
     expect(dialog()).toBeNull();
     expect(fake.moves).toEqual([[0, 7]]);
     expect(fake.box()).toEqual([-0.12, -0.12, -0.12, 7, 6.12, 1.12]);
     expect(status().textContent).toBe('섹션 박스 X 7120.0 mm · Y 6240.0 mm · Z 1240.0 mm');
-    // 다시 열면 옮긴 자리. 「적용」 단추, 쉼표 소수점
+    // 다시 열면 옮긴 자리. 「적용」 단추. 한국어에서 소수점으로 쓴 쉼표는 넘겨짚지 않는다
     barButton('범위 입력').click();
     expect(inputs()[1]!.value).toBe('8000');
     inputs()[4]!.value = '-50,5';
+    dlgButton('적용').click();
+    expect(dialog()!.querySelector('.form-error')!.textContent).toBe('쉼표는 천 단위에만 쓰고 소수점은 마침표로 넣어 주세요(예: 1,200.5)');
+    inputs()[4]!.value = '-50.5';
     dlgButton('적용').click();
     expect(dialog()).toBeNull();
     expect(fake.moves.slice(1).map(([i]) => i)).toEqual([5]);

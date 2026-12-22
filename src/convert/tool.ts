@@ -45,6 +45,8 @@ export interface ToolSpec<T, R extends ToolResult> {
   same(a: T, b: T): boolean;
   /** 설정이 틀렸으면 알릴 글(넣기·다시 처리를 하지 않는다), 맞으면 null */
   check?(target: T): string | null;
+  /** 맞는 설정에서도 알릴 글(표를 만들며 뺀 것 등), 없으면 null */
+  remark?(target: T): string | null;
   /** 설정 칸의 입력(바뀌면 「다시 …」 단추를 다시 본다). 「설정 바꾸기」가 고른 것(없으면 첫 칸)으로 초점을 옮긴다 */
   inputs: readonly HTMLInputElement[];
   /** 결과 칸 제목(글 조각 — 옮길 낱말은 마디를 나눈다) */
@@ -166,11 +168,11 @@ export function mountFileTool<T, R extends ToolResult>(root: HTMLElement, spec: 
   const paintPicker = () => {
     rerunBox.hidden = !queue.jobs.length || spec.same(spec.selected(), queue.target);
   };
-  /** 지금 고른 설정(틀렸으면 설정 칸 아래에 알리고 null) */
+  /** 지금 고른 설정(틀렸으면 설정 칸 아래에 알리고 null). 맞아도 알릴 것이 있으면 같은 칸에 알린다 */
   const checked = (): T | null => {
     const target = spec.selected();
     const problem = spec.check?.(target) ?? null;
-    specMsg.textContent = problem ?? '';
+    specMsg.textContent = problem ?? spec.remark?.(target) ?? '';
     return problem ? null : target;
   };
 

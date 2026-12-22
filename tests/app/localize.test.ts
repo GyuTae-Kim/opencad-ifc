@@ -282,7 +282,7 @@ describe('path names typed in the screen language (16차)', () => {
     expect([...dlg.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent))[0]).toEqual(['기본 벽', '벽-1, 벽-2', '1층', 'IfcWall', '400', '2']);
     expect(dlg.querySelector('tfoot')!.textContent).toContain('Summe');
     // 안내가 합계에 넣을 이름을 화면 언어로 알린다
-    expect(dlg.querySelector('.hint')!.textContent).toContain('„Materialdicke“');
+    expect([...dlg.querySelectorAll('.hint')].at(-1)!.textContent).toContain('„Materialdicke“');
     expect(leftovers(dlg)).toEqual([]);
     dlg.remove();
     app.closeToStart();
