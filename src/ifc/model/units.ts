@@ -1,6 +1,7 @@
 /**
  * 단위: IfcProject.UnitsInContext(IfcUnitAssignment)를 읽어 단위 종류(LENGTHUNIT 등)마다 기호와 SI 환산 배율을 정한다.
- * IfcSIUnit(접두어 MILLI 등), IfcConversionBasedUnit(foot·inch·degree), IfcDerivedUnit(kg/m³ 등)을 다룬다.
+ * IfcSIUnit(접두어 MILLI 등), IfcConversionBasedUnit(foot·inch·degree), IfcDerivedUnit(kg/m³ 등), IfcMonetaryUnit(EUR),
+ * IfcContextDependentUnit(roll처럼 다른 단위로 바꿀 수 없는 것)을 다룬다.
  * 모형에 없는 종류는 SI 기본 단위로 본다(IFC 규정은 아니지만 대부분의 작성 프로그램이 그렇게 낸다).
  */
 import type { EntityStore, ExpressId } from '../../contracts';
@@ -9,7 +10,7 @@ import { cacheOf } from './context';
 import { attr, idsOf, isA, numOf, ref, refs, str } from './util';
 
 export interface UnitInfo {
-  /** IfcUnitEnum / IfcDerivedUnitEnum 값(LENGTHUNIT·MASSDENSITYUNIT…) */
+  /** IfcUnitEnum / IfcDerivedUnitEnum 값(LENGTHUNIT·MASSDENSITYUNIT…). 통화와 상황 단위는 「종류:이름」(MONETARYUNIT:EUR) — type이 같은 단위끼리만 바꿀 수 있다 */
   type: string;
   /** 화면 기호(mm·m²·ft·°) */
   symbol: string;
@@ -92,6 +93,26 @@ const MEASURE_UNIT: Record<string, string> = {
   IFCMOMENTOFINERTIAMEASURE: 'MOMENTOFINERTIAUNIT', IFCTORQUEMEASURE: 'TORQUEUNIT',
   IFCAREADENSITYMEASURE: 'AREADENSITYUNIT', IFCSPECIFICHEATCAPACITYMEASURE: 'SPECIFICHEATCAPACITYUNIT',
   IFCSOUNDPOWERMEASURE: 'SOUNDPOWERUNIT', IFCSOUNDPRESSUREMEASURE: 'SOUNDPRESSUREUNIT',
+  // 30차: 여기 없던 측정 형은 모형이 단위를 정했어도 속성 칸·일람표에 단위 없이 보였다
+  IFCMONETARYMEASURE: 'MONETARYUNIT',
+  IFCMODULUSOFELASTICITYMEASURE: 'MODULUSOFELASTICITYUNIT', IFCSHEARMODULUSMEASURE: 'SHEARMODULUSUNIT', IFCPLANARFORCEMEASURE: 'PLANARFORCEUNIT',
+  IFCLINEARMOMENTMEASURE: 'LINEARMOMENTUNIT', IFCLINEARSTIFFNESSMEASURE: 'LINEARSTIFFNESSUNIT', IFCROTATIONALSTIFFNESSMEASURE: 'ROTATIONALSTIFFNESSUNIT',
+  IFCMODULUSOFSUBGRADEREACTIONMEASURE: 'MODULUSOFSUBGRADEREACTIONUNIT', IFCMODULUSOFLINEARSUBGRADEREACTIONMEASURE: 'MODULUSOFLINEARSUBGRADEREACTIONUNIT',
+  IFCMODULUSOFROTATIONALSUBGRADEREACTIONMEASURE: 'MODULUSOFROTATIONALSUBGRADEREACTIONUNIT',
+  IFCSECTIONMODULUSMEASURE: 'SECTIONMODULUSUNIT', IFCSECTIONALAREAINTEGRALMEASURE: 'SECTIONAREAINTEGRALUNIT', IFCROTATIONALMASSMEASURE: 'ROTATIONALMASSUNIT',
+  IFCWARPINGCONSTANTMEASURE: 'WARPINGCONSTANTUNIT', IFCWARPINGMOMENTMEASURE: 'WARPINGMOMENTUNIT',
+  IFCACCELERATIONMEASURE: 'ACCELERATIONUNIT', IFCANGULARVELOCITYMEASURE: 'ANGULARVELOCITYUNIT', IFCROTATIONALFREQUENCYMEASURE: 'ROTATIONALFREQUENCYUNIT',
+  IFCCURVATUREMEASURE: 'CURVATUREUNIT', IFCINTEGERCOUNTRATEMEASURE: 'INTEGERCOUNTRATEUNIT',
+  IFCDYNAMICVISCOSITYMEASURE: 'DYNAMICVISCOSITYUNIT', IFCKINEMATICVISCOSITYMEASURE: 'KINEMATICVISCOSITYUNIT',
+  IFCTEMPERATUREGRADIENTMEASURE: 'TEMPERATUREGRADIENTUNIT', IFCTEMPERATURERATEOFCHANGEMEASURE: 'TEMPERATURERATEOFCHANGEUNIT',
+  IFCTHERMALADMITTANCEMEASURE: 'THERMALADMITTANCEUNIT', IFCTHERMALEXPANSIONCOEFFICIENTMEASURE: 'THERMALEXPANSIONCOEFFICIENTUNIT',
+  IFCHEATINGVALUEMEASURE: 'HEATINGVALUEUNIT', IFCVAPORPERMEABILITYMEASURE: 'VAPORPERMEABILITYUNIT', IFCMOISTUREDIFFUSIVITYMEASURE: 'MOISTUREDIFFUSIVITYUNIT',
+  IFCISOTHERMALMOISTURECAPACITYMEASURE: 'ISOTHERMALMOISTURECAPACITYUNIT', IFCMOLECULARWEIGHTMEASURE: 'MOLECULARWEIGHTUNIT',
+  IFCIONCONCENTRATIONMEASURE: 'IONCONCENTRATIONUNIT', IFCPHMEASURE: 'PHUNIT',
+  IFCSOUNDPOWERLEVELMEASURE: 'SOUNDPOWERLEVELUNIT', IFCSOUNDPRESSURELEVELMEASURE: 'SOUNDPRESSURELEVELUNIT',
+  IFCLUMINOUSINTENSITYDISTRIBUTIONMEASURE: 'LUMINOUSINTENSITYDISTRIBUTIONUNIT', IFCINDUCTANCEMEASURE: 'INDUCTANCEUNIT',
+  IFCMAGNETICFLUXMEASURE: 'MAGNETICFLUXUNIT', IFCMAGNETICFLUXDENSITYMEASURE: 'MAGNETICFLUXDENSITYUNIT', IFCELECTRICCONDUCTANCEMEASURE: 'ELECTRICCONDUCTANCEUNIT',
+  IFCRADIOACTIVITYMEASURE: 'RADIOACTIVITYUNIT', IFCABSORBEDDOSEMEASURE: 'ABSORBEDDOSEUNIT', IFCDOSEEQUIVALENTMEASURE: 'DOSEEQUIVALENTUNIT',
 };
 
 /** 수량 엔터티 → 단위 종류(Count·Number는 단위 없음) */
@@ -100,7 +121,7 @@ export const QUANTITY_UNIT: Record<string, string | undefined> = {
   IFCQUANTITYWEIGHT: 'MASSUNIT', IFCQUANTITYTIME: 'TIMEUNIT', IFCQUANTITYCOUNT: undefined, IFCQUANTITYNUMBER: undefined,
 };
 
-/** 모형에 지정이 없을 때 쓰는 SI 기본 단위 기호 */
+/** 모형에 지정이 없을 때 쓰는 SI 기본 단위 기호. IFC4 명세의 측정 형 설명(「Usually measured in …」)이 배수 붙은 단위(MJ/kg·kN·m²)를 적거나 정하지 않은 형은 넘겨짚지 않는다 */
 const SI_DEFAULT: Record<string, string> = {
   LENGTHUNIT: 'm', AREAUNIT: 'm²', VOLUMEUNIT: 'm³', PLANEANGLEUNIT: 'rad', MASSUNIT: 'kg', TIMEUNIT: 's',
   THERMODYNAMICTEMPERATUREUNIT: 'K', ELECTRICCURRENTUNIT: 'A', ELECTRICVOLTAGEUNIT: 'V', ELECTRICRESISTANCEUNIT: 'Ω',
@@ -111,6 +132,14 @@ const SI_DEFAULT: Record<string, string> = {
   THERMALRESISTANCEUNIT: 'm²·K/W', MASSFLOWRATEUNIT: 'kg/s', HEATFLUXDENSITYUNIT: 'W/m²', LINEARFORCEUNIT: 'N/m',
   MASSPERLENGTHUNIT: 'kg/m', MOMENTOFINERTIAUNIT: 'm⁴', TORQUEUNIT: 'N·m', AREADENSITYUNIT: 'kg/m²',
   SPECIFICHEATCAPACITYUNIT: 'J/(kg·K)', SOUNDPOWERUNIT: 'W', SOUNDPRESSUREUNIT: 'Pa',
+  MODULUSOFELASTICITYUNIT: 'N/m²', SHEARMODULUSUNIT: 'N/m²', PLANARFORCEUNIT: 'N/m²', LINEARMOMENTUNIT: 'N·m/m', LINEARSTIFFNESSUNIT: 'N/m',
+  ROTATIONALSTIFFNESSUNIT: 'N·m/rad', MODULUSOFSUBGRADEREACTIONUNIT: 'N/m³', MODULUSOFLINEARSUBGRADEREACTIONUNIT: 'N/m²',
+  SECTIONMODULUSUNIT: 'm³', SECTIONAREAINTEGRALUNIT: 'm⁵', ROTATIONALMASSUNIT: 'kg·m²', WARPINGCONSTANTUNIT: 'm⁶',
+  ACCELERATIONUNIT: 'm/s²', ROTATIONALFREQUENCYUNIT: '1/s', CURVATUREUNIT: 'rad/m', DYNAMICVISCOSITYUNIT: 'Pa·s', KINEMATICVISCOSITYUNIT: 'm²/s',
+  TEMPERATUREGRADIENTUNIT: 'K/m', TEMPERATURERATEOFCHANGEUNIT: 'K/s', THERMALADMITTANCEUNIT: 'W/(m²·K)', THERMALEXPANSIONCOEFFICIENTUNIT: '1/K',
+  VAPORPERMEABILITYUNIT: 'kg/(s·m·Pa)', MOISTUREDIFFUSIVITYUNIT: 'm³/s', ISOTHERMALMOISTURECAPACITYUNIT: 'm³/kg', MOLECULARWEIGHTUNIT: 'g/mol',
+  SOUNDPOWERLEVELUNIT: 'dB', SOUNDPRESSURELEVELUNIT: 'dB', INDUCTANCEUNIT: 'H', MAGNETICFLUXUNIT: 'Wb', MAGNETICFLUXDENSITYUNIT: 'T',
+  ELECTRICCONDUCTANCEUNIT: 'S', RADIOACTIVITYUNIT: 'Bq', ABSORBEDDOSEUNIT: 'Gy', DOSEEQUIVALENTUNIT: 'Sv',
 };
 
 /** 측정 형 이름(대소문자 무관) → 단위 종류. 단위가 없는 형(IfcLabel·IfcRatioMeasure…)은 undefined */
@@ -180,7 +209,7 @@ function superscript(n: number): string {
   return n < 0 ? '⁻' + s : s;
 }
 
-/** 단위 엔터티 하나를 읽는다(IfcSIUnit·IfcConversionBasedUnit·IfcDerivedUnit·IfcMonetaryUnit). 모르면 undefined */
+/** 단위 엔터티 하나를 읽는다(IfcSIUnit·IfcConversionBasedUnit·IfcDerivedUnit·IfcMonetaryUnit·IfcContextDependentUnit). 모르면 undefined */
 export function readUnit(store: EntityStore, id: ExpressId, depth = 0): UnitInfo | undefined {
   if (!store.has(id) || depth > 8) return undefined;
   const type = enumName(attr(store, id, 'UnitType'));
@@ -245,10 +274,19 @@ export function readUnit(store: EntityStore, id: ExpressId, depth = 0): UnitInfo
   if (isA(store, id, 'IfcMonetaryUnit')) {
     // IFC2X3은 Currency가 열거(.EUR.), IFC4는 문자열
     const c = attr(store, id, 'Currency');
-    return { type: 'MONETARYUNIT', symbol: c instanceof StepEnum ? c.value : str(c), toSI: 1, id };
+    const symbol = c instanceof StepEnum ? c.value : str(c);
+    // 통화끼리는 배율이 없다(30차 — 전에는 종류가 모두 MONETARYUNIT이라 900 USD가 유로 모형의 일람표에 900 EUR로 적혔다)
+    return { type: `${MONEY}:${symbol}`, symbol, toSI: 1, id };
+  }
+  if (isA(store, id, 'IfcContextDependentUnit')) {
+    // SI로 바꿀 수 없는 단위(30차 — 전에는 읽지 않아 「12 course」가 모형 길이 단위 「12 ft」로 보였다)
+    const symbol = str(attr(store, id, 'Name'));
+    return { type: `${type}:${symbol}`, symbol, toSI: 1, id };
   }
   return undefined;
 }
+
+const MONEY = 'MONETARYUNIT';
 
 function enumName(v: StepValue | undefined): string {
   return v instanceof StepEnum ? v.value : '';
@@ -273,7 +311,8 @@ export function readUnits(store: EntityStore): ModelUnits {
     for (const u of refs(attr(store, assignment, 'Units'))) {
       const info = readUnit(store, u);
       // 같은 종류가 둘이면 처음 것(규정 위반 파일)
-      if (info && info.type && !byType.has(info.type)) byType.set(info.type, info);
+      const kind = info?.type.startsWith(`${MONEY}:`) ? MONEY : info?.type;
+      if (info && kind && !byType.has(kind)) byType.set(kind, info);
     }
   }
   for (const t of Object.keys(SI_DEFAULT)) if (!byType.has(t)) byType.set(t, defaultUnit(t));

@@ -166,6 +166,6 @@ function bakeMapped(g: Geo, id: ExpressId): ItemMesh[] {
   if (!info) return [];
   const out: ItemMesh[] = [];
   for (const it of info.items)
-    for (const p of evalItem(g, it)) out.push({ mesh: transformMesh(p.mesh, info.m), prism: null, colorChain: [...(p.colorChain ?? []), it], ...(p.open ? { open: true } : {}) });
+    for (const p of evalItem(g, it)) out.push({ mesh: transformMesh(p.mesh, info.m), prism: p.prism ? { ...p.prism, m: mul(info.m, p.prism.m) } : null, colorChain: [...(p.colorChain ?? []), it], ...(p.open ? { open: true } : {}) });
   return out;
 }

@@ -1,10 +1,13 @@
 /**
- * 그물에서 볼록 영역 빼기(A − R, R = 평면 반공간들의 교집합)와 볼록 영역과의 교집합.
+ * 그물에서 영역 빼기(A − R)와 볼록 영역과의 교집합. R은 볼록 껍질(평면 반공간들의 교집합)에서 남길 볼록 덩이들을 뺀 것이다.
  *
  * 1. A의 삼각형을 R의 평면 차례로 나눈다: 평면 i 밖으로 나간 조각은 남기고(이미 R 밖), 안쪽 조각만 다음 평면으로 넘긴다.
  *    모든 평면 안쪽에 남은 조각(= A ∩ R의 겉면)은 버린다. A − R = ∪ᵢ (A ∩ in₁…in₍ᵢ₋₁₎ ∩ outᵢ)라 겹치는 조각이 없다.
  * 2. 잘린 자리를 막는다: 평면 i마다 원래 A의 단면 고리를 이어 다른 평면들의 반공간으로 자르고(3D Sutherland–Hodgman),
  *    고리를 포함 관계로 묶어 삼각화한다. 뚜껑 법선은 −nᵢ(R 안쪽 — 남은 재료 바깥).
+ * 3. 오목하거나 속이 빈 단면은 껍질 안에 남길 덩이(관의 심, ㄷ자의 오목한 데)가 있다(30차): 1에서 껍질 안에 남은 조각을 덩이마다 잘라 도로 살리고,
+ *    덩이의 평면에도 뚜껑을 만든다. 껍질과 덩이, 덩이와 덩이가 같은 평면에서 맞닿은 자리는 뚜껑 둘의 겹친 만큼이 서로 지워져 한 몸으로 이어진다.
+ *    조각을 하나씩 차례로 빼면 두 조각이 꼭짓점 하나로 맞닿은 중간 그물에서 단면 고리를 잇지 못해 열린 그물이 되었다.
  *
  * 점 분류는 거리 d = n·x − c가 eps보다 크면 밖, −eps보다 작으면 안, 그 사이는 「위」. 위 점은 R 안으로 친다 —
  * R을 eps만큼 키운 것과 같아, R 면과 같은 평면에 놓인 A의 면(벽 아랫면과 같은 높이의 문 개구부 등)이 얇은 막으로 남지 않는다.
@@ -18,6 +21,18 @@ import { area2, type P2 } from '../util';
 export interface Plane {
   n: V3;
   c: number;
+}
+
+/** 빼는 영역: shell의 평면들 안쪽에서 keep의 볼록 덩이들을 뺀 것. 번호 i는 planes[i], ~i는 그 평면을 뒤집은 것(안쪽 = n·x ≥ c) */
+export interface CutRegion {
+  planes: Plane[];
+  shell: number[];
+  keep: number[][];
+}
+
+/** 볼록 영역 하나 */
+export function convexRegion(planes: Plane[]): CutRegion {
+  return { planes, shell: planes.map((_, i) => i), keep: [] };
 }
 
 export function flipPlane(p: Plane): Plane {
@@ -61,7 +76,7 @@ export interface ClipResult {
  * 그 평면 위의 정점 가운데 변 안쪽에 놓인 것을 끼워 넣고(T자 메우기), 아주 가까운 정점을 하나로 모아(뚜껑 교점과 쪼갠 교점)
  * 닫힌 그물로 낸다.
  */
-export function subtractConvex(m: TriMesh, planes: Plane[], eps0: number): ClipResult | null {
+export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, eps0: number): ClipResult | null {
   const w = weldMesh(m);
   const pos = w.pos;
   const tris0 = w.tris;
@@ -75,8 +90,10 @@ export function subtractConvex(m: TriMesh, planes: Plane[], eps0: number): ClipR
     const p = planes[pi]!;
     return p.n[0] * pos[v * 3]! + p.n[1] * pos[v * 3 + 1]! + p.n[2] * pos[v * 3 + 2]! - p.c;
   };
-  // 겹침 없음: 어느 한 평면 밖에 모든 정점이 있다
-  for (let pi = 0; pi < planes.length; pi++) {
+  /** 부호 있는 번호(i 또는 ~i)의 거리 — 안쪽이 음수 */
+  const side = (ref: number, v: number) => (ref >= 0 ? dist(ref, v) : -dist(~ref, v));
+  // 겹침 없음: 껍질의 어느 한 평면 밖에 모든 정점이 있다
+  for (const pi of shell) {
     let allOut = true;
     for (let v = 0; v < nv0 && allOut; v++) if (dist(pi, v) <= eps) allOut = false;
     if (allOut) return null;
@@ -109,9 +126,10 @@ export function subtractConvex(m: TriMesh, planes: Plane[], eps0: number): ClipR
   let changed = false;
   for (let t = 0; t < tris0.length; t += 3) {
     const f = face.of[t / 3]!;
-    let poly = [tris0[t]!, tris0[t + 1]!, tris0[t + 2]!];
+    const tri = [tris0[t]!, tris0[t + 1]!, tris0[t + 2]!];
+    let poly = tri;
     let kept = false;
-    for (let pi = 0; pi < planes.length; pi++) {
+    for (const pi of shell) {
       let hasIn = false;
       let hasOut = false;
       for (let k = 0; k < poly.length; k++) {
@@ -151,25 +169,52 @@ export function subtractConvex(m: TriMesh, planes: Plane[], eps0: number): ClipR
       changed = true;
       touched[f] = 1;
     }
+    if (kept) continue;
+    // 껍질 안에 남은 조각에서 덩이 안에 드는 만큼은 살린다. 덩이의 평면에 놓인 면은 버리고 그 덩이의 뚜껑이 다시 만든다
+    for (const core of keep) {
+      let q = poly;
+      for (const ref of core) {
+        if (!q.some((v) => side(ref, v) < -eps)) q = [];
+        else q = clipPolygon(q, ref, side, crossing, eps);
+        if (q.length < 3) break;
+      }
+      if (q.length < 3) continue;
+      polys.push(q);
+      polyFace.push(f);
+      kept = q === tri; // 원래 삼각형이 통째로 한 덩이 안
+      if (kept) break;
+    }
     if (!kept) {
       changed = true;
       touched[f] = 1;
     }
   }
-  if (!changed) return null;
-  // 뚜껑 고리(정점 번호)
+  // 뚜껑 고리(정점 번호): 껍질의 단면과, 같은 평면에 놓인 덩이의 단면(flip: 덩이의 바깥 법선이 +n이라 뚜껑이 껍질 것과 반대쪽을 본다)
   let capsOk = true;
-  const caps: { pi: number; rings: number[][] }[] = [];
-  for (let pi = 0; pi < planes.length; pi++) {
-    const r = capRings(pi, planes, tris0, nv0, dist, crossing, eps);
+  const section = (ref: number, others: number[], d: (v: number) => number): number[][] => {
+    const r = capRings(ref, others, tris0, nv0, d, side, crossing, eps);
     if (!r.ok) capsOk = false;
-    if (r.rings.length) caps.push({ pi, rings: r.rings });
+    return r.rings;
+  };
+  const caps: { pi: number; rings: number[][]; kept: { rings: number[][]; flip: boolean }[] }[] = [];
+  for (let pi = 0; pi < planes.length; pi++) {
+    const rings = shell.includes(pi) ? section(pi, shell, (v) => dist(pi, v)) : [];
+    const kept: { rings: number[][]; flip: boolean }[] = [];
+    for (const core of keep)
+      for (const ref of core)
+        if (ref === pi || ref === ~pi) {
+          const r = section(ref, core, (v) => -side(ref, v));
+          if (r.length) kept.push({ rings: r, flip: ref >= 0 });
+        }
+    if (rings.length || kept.length) caps.push({ pi, rings, kept });
   }
+  // 겉면이 하나도 안 걸려도 뚜껑이 있으면 R이 재료 속에 통째로 든 빈 칸이다
+  if (!changed && !caps.length) return null;
   // 쓰인 정점마다 놓인 평면(버린 조각의 교점은 보지 않는다)
   const nv = pos.length / 3;
   const used = new Uint8Array(nv);
   for (const poly of polys) for (const v of poly) used[v] = 1;
-  for (const c of caps) for (const r of c.rings) for (const v of r) used[v] = 1;
+  for (const c of caps) for (const rings of [c.rings, ...c.kept.map((k) => k.rings)]) for (const r of rings) for (const v of r) used[v] = 1;
   const onList: (number[] | undefined)[] = new Array(nv);
   for (let v = 0; v < nv; v++)
     if (used[v])
@@ -204,7 +249,7 @@ export function subtractConvex(m: TriMesh, planes: Plane[], eps0: number): ClipR
     return out;
   };
   for (let i = 0; i < polys.length; i++) polys[i] = canon(polys[i]!);
-  for (const c of caps) c.rings = c.rings.map(canon).filter((r) => r.length >= 3);
+  for (const c of caps) for (const o of [c, ...c.kept]) o.rings = o.rings.map(canon).filter((r) => r.length >= 3);
   // T자 메우기: 평면마다 놓인 대표 정점
   const onPlane: number[][] = planes.map(() => []);
   for (let v = 0; v < nv; v++) if (rep[v] === v) for (const pi of onList[v] ?? []) onPlane[pi]!.push(v);
@@ -259,28 +304,51 @@ export function subtractConvex(m: TriMesh, planes: Plane[], eps0: number): ClipR
     if (!n || !retriangulateFace(list, n, pos, eps, outTris)) for (const poly of list) triangulateConvex(poly, hasCollinear(pos, poly), pos, outTris);
   }
   // 뚜껑 삼각화: 평면 좌표로 투영(뚜껑 법선 −n)
-  for (const { pi, rings } of caps) {
-    const n = planes[pi]!.n;
-    const ax: V3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-    const dn = ax[0] * n[0] + ax[1] * n[1] + ax[2] * n[2];
-    let u: V3 = [ax[0] - n[0] * dn, ax[1] - n[1] * dn, ax[2] - n[2] * dn];
-    const ul = Math.hypot(u[0], u[1], u[2]);
-    u = [u[0] / ul, u[1] / ul, u[2] / ul];
-    // v = (−n) × u — (u, v)가 −n 둘레 반시계
-    const vv: V3 = [-(n[1] * u[2] - n[2] * u[1]), -(n[2] * u[0] - n[0] * u[2]), -(n[0] * u[1] - n[1] * u[0])];
-    const prj: P2i[][] = rings.map((ring) =>
-      fill(ring).map((id) => [pos[id * 3]! * u[0] + pos[id * 3 + 1]! * u[1] + pos[id * 3 + 2]! * u[2], pos[id * 3]! * vv[0] + pos[id * 3 + 1]! * vv[1] + pos[id * 3 + 2]! * vv[2], id] as P2i),
-    );
-    let span = 0;
-    for (const r of prj) for (const p of r) span = Math.max(span, Math.abs(p[0]), Math.abs(p[1]));
-    for (const reg of nestIdRings(prj, Math.max(eps * eps, span * span * 1e-18))) {
-      const t = triangulateRegion(reg as unknown as Region);
-      const ids = [...reg.outer, ...reg.holes.filter((h) => h.length >= 3).flat()].map((p) => p[2]);
-      for (let k = 0; k < t.length; k += 3) outTris.push(ids[t[k]!]!, ids[t[k + 1]!]!, ids[t[k + 2]!]!);
+  for (const { pi, rings, kept } of caps) {
+    const N = flipPlane(planes[pi]!).n;
+    if (!kept.length) {
+      fillRegions(idRegions(rings.map(fill), N, pos, eps), outTris);
+      continue;
     }
+    // 껍질의 뚜껑과 덩이의 뚜껑을 방향 있는 변으로 더한다: 겹친 만큼은 변이 서로 지워지고 드러난 자리만 남는다
+    const list: number[][] = [];
+    for (const { rings: rs, flip } of [{ rings, flip: false }, ...kept])
+      for (const reg of idRegions(rs.map(fill), N, pos, eps))
+        for (const r of [reg.outer, ...reg.holes]) {
+          const ids = r.map((p) => p[2]);
+          list.push(flip ? ids.reverse() : ids);
+        }
+    if (!retriangulateFace(list, N, pos, eps, outTris, true)) capsOk = false;
   }
   const fin = compact(pos, outTris);
   return { mesh: withCreaseNormals(fin.pos, fin.tris), capsOk };
+}
+
+/** 법선 n인 평면 위의 정점 번호 고리들 → 평면 좌표(n 둘레 반시계) → 바깥·구멍 짝 */
+function idRegions(rings: number[][], n: V3, pos: number[], eps: number): IdRegion[] {
+  const ax: V3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const dn = ax[0] * n[0] + ax[1] * n[1] + ax[2] * n[2];
+  let u: V3 = [ax[0] - n[0] * dn, ax[1] - n[1] * dn, ax[2] - n[2] * dn];
+  const ul = Math.hypot(u[0], u[1], u[2]);
+  u = [u[0] / ul, u[1] / ul, u[2] / ul];
+  const v: V3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+  const prj: P2i[][] = rings.map((r) => r.map((id) => [pos[id * 3]! * u[0] + pos[id * 3 + 1]! * u[1] + pos[id * 3 + 2]! * u[2], pos[id * 3]! * v[0] + pos[id * 3 + 1]! * v[1] + pos[id * 3 + 2]! * v[2], id] as P2i));
+  let span = 0;
+  for (const r of prj) for (const p of r) span = Math.max(span, Math.abs(p[0]), Math.abs(p[1]));
+  return nestIdRings(prj, Math.max(eps * eps, span * span * 1e-18));
+}
+
+/** 영역들을 삼각화해 덧붙인다(signed면 거꾸로 돌던 영역은 뒤집어서). 못 나눈 영역이 있으면 false */
+function fillRegions(regions: IdRegion[], out: number[], signed = false): boolean {
+  let ok = true;
+  for (const reg of regions) {
+    const t = triangulateRegion(reg as unknown as Region);
+    if (!t.length) ok = false;
+    const ids = [...reg.outer, ...reg.holes.filter((h) => h.length >= 3).flat()].map((p) => p[2]);
+    const [b, c] = signed && reg.cw ? [2, 1] : [1, 2];
+    for (let k = 0; k < t.length; k += 3) out.push(ids[t[k]!]!, ids[t[k + b]!]!, ids[t[k + c]!]!);
+  }
+  return ok;
 }
 
 /**
@@ -345,8 +413,8 @@ function planarFaces(pos: number[], tris: number[], eps: number): { of: Int32Arr
   return { of, count: normal.length, normal };
 }
 
-/** 한 면의 조각들 → 경계 고리 → 평면 좌표 삼각화(법선 n 쪽 반시계). 고리를 잇지 못하면 false */
-function retriangulateFace(list: number[][], n: V3, pos: number[], eps: number, out: number[]): boolean {
+/** 한 면의 조각들 → 경계 고리 → 평면 좌표 삼각화(법선 n 쪽 반시계, signed면 거꾸로 돌던 고리는 반대쪽). 고리를 잇지 못하면 false */
+function retriangulateFace(list: number[][], n: V3, pos: number[], eps: number, out: number[], signed = false): boolean {
   const K = 2 ** 26;
   const cnt = new Map<number, number>();
   for (const poly of list)
@@ -371,39 +439,30 @@ function retriangulateFace(list: number[][], n: V3, pos: number[], eps: number, 
   const rings: number[][] = [];
   for (const start of [...next.keys()]) {
     while ((next.get(start)?.length ?? 0) > 0) {
-      const ring = [start];
+      // 지나온 정점에 다시 오면 그 사이를 고리 하나로 떼어 낸다(두 영역이 꼭짓점 하나로 맞닿아도 고리마다 단순하게)
+      const path = [start];
+      const at = new Map<number, number>([[start, 0]]);
       let cur = next.get(start)!.pop()!;
-      let guard = 0;
-      while (cur !== start && guard++ <= edges) {
-        ring.push(cur);
+      for (;;) {
+        const i = at.get(cur);
+        if (i !== undefined) {
+          const ring = path.splice(i);
+          for (const v of ring) at.delete(v);
+          if (ring.length >= 3) rings.push(ring);
+          if (!i) break;
+        }
+        at.set(cur, path.length);
+        path.push(cur);
         const l = next.get(cur);
         if (!l || !l.length) return false;
         cur = l.pop()!;
       }
-      if (cur !== start) return false;
-      if (ring.length >= 3) rings.push(ring);
     }
   }
-  const ax: V3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
-  const dn = ax[0] * n[0] + ax[1] * n[1] + ax[2] * n[2];
-  let u: V3 = [ax[0] - n[0] * dn, ax[1] - n[1] * dn, ax[2] - n[2] * dn];
-  const ul = Math.hypot(u[0], u[1], u[2]);
-  u = [u[0] / ul, u[1] / ul, u[2] / ul];
-  const v: V3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
-  const prj: P2i[][] = rings.map((r) => r.map((id) => [pos[id * 3]! * u[0] + pos[id * 3 + 1]! * u[1] + pos[id * 3 + 2]! * u[2], pos[id * 3]! * v[0] + pos[id * 3 + 1]! * v[1] + pos[id * 3 + 2]! * v[2], id] as P2i));
-  let span = 0;
-  for (const r of prj) for (const p of r) span = Math.max(span, Math.abs(p[0]), Math.abs(p[1]));
   const before = out.length;
-  for (const reg of nestIdRings(prj, Math.max(eps * eps, span * span * 1e-18))) {
-    const t = triangulateRegion(reg as unknown as Region);
-    if (!t.length) {
-      out.length = before;
-      return false;
-    }
-    const ids = [...reg.outer, ...reg.holes.filter((h) => h.length >= 3).flat()].map((p) => p[2]);
-    for (let k = 0; k < t.length; k += 3) out.push(ids[t[k]!]!, ids[t[k + 1]!]!, ids[t[k + 2]!]!);
-  }
-  return true;
+  if (fillRegions(idRegions(rings, n, pos, eps), out, signed)) return true;
+  out.length = before;
+  return false;
 }
 
 /** v가 선분 ab 안쪽(끝점에서 떨어진 곳)에 놓였으면 그 비율(0~1), 아니면 −1 */
@@ -481,7 +540,7 @@ export function intersectConvex(m: TriMesh, planes: Plane[], eps: number): ClipR
   let cur = m;
   let ok = true;
   for (const p of planes) {
-    const r = subtractConvex(cur, [flipPlane(p)], eps);
+    const r = subtractRegion(cur, convexRegion([flipPlane(p)]), eps);
     if (!r) continue;
     cur = r.mesh;
     if (!r.capsOk) ok = false;
@@ -491,19 +550,21 @@ export function intersectConvex(m: TriMesh, planes: Plane[], eps: number): ClipR
 
 type P2i = [number, number, number];
 
-/** 평면 pi에서 원래 A의 단면 고리를 잇고 다른 평면들의 반공간으로 잘라(3D) 정점 번호 고리로 */
+/** 평면 ref에서 원래 A의 단면 고리를 잇고 볼록 영역 others의 다른 평면들의 반공간으로 잘라(3D) 정점 번호 고리로. d는 버리는 쪽이 음수인 거리 */
 function capRings(
-  pi: number,
-  planes: Plane[],
+  ref: number,
+  others: number[],
   tris: number[],
   nv0: number,
-  dist: (pi: number, v: number) => number,
+  d: (v: number) => number,
+  side: (ref: number, v: number) => number,
   crossing: (pi: number, a: number, b: number) => number,
   eps: number,
 ): { rings: number[][]; ok: boolean } {
-  // 원래 A의 단면 선분: 위 점은 안(−)으로 — 쪼개기와 같은 규칙
-  const sgn = (v: number) => (dist(pi, v) > eps ? 1 : -1);
-  const on = (v: number) => Math.abs(dist(pi, v)) <= eps;
+  const pi = ref < 0 ? ~ref : ref;
+  // 원래 A의 단면 선분: 위 점은 버리는 쪽(−)으로 — 쪼개기와 같은 규칙
+  const sgn = (v: number) => (d(v) > eps ? 1 : -1);
+  const on = (v: number) => Math.abs(d(v)) <= eps;
   const pointOf = (a: number, b: number): number => {
     // 바뀌는 변: 안쪽 끝이 「위」 점이면 그 점, 아니면 교점
     const inner = sgn(a) < 0 ? a : b;
@@ -562,18 +623,19 @@ function capRings(
   const rings: number[][] = [];
   for (const loop of loops) {
     let poly = loop;
-    for (let pj = 0; pj < planes.length && poly.length >= 3; pj++) {
-      if (pj === pi) continue;
-      poly = clipPolygon(poly, pj, dist, crossing, eps);
+    for (const o of others) {
+      if (o === ref) continue;
+      if (poly.length < 3) break;
+      poly = clipPolygon(poly, o, side, crossing, eps);
     }
     if (poly.length >= 3) rings.push(poly);
   }
   return { rings, ok };
 }
 
-/** 정점 번호 다각형을 반공간 pj(d ≤ eps)로 자른다. 교점은 쪼개기와 같은 기억표(crossing)를 써서 같은 정점이 된다 */
-function clipPolygon(poly: number[], pj: number, dist: (pi: number, v: number) => number, crossing: (pi: number, a: number, b: number) => number, eps: number): number[] {
-  const ds = poly.map((v) => dist(pj, v));
+/** 정점 번호 다각형을 평면 ref의 안쪽(d ≤ eps)으로 자른다. 교점은 쪼개기와 같은 기억표(crossing)를 써서 같은 정점이 된다 */
+function clipPolygon(poly: number[], ref: number, side: (ref: number, v: number) => number, crossing: (pi: number, a: number, b: number) => number, eps: number): number[] {
+  const ds = poly.map((v) => side(ref, v));
   if (ds.every((d) => d <= eps)) return poly;
   const out: number[] = [];
   const n = poly.length;
@@ -582,7 +644,7 @@ function clipPolygon(poly: number[], pj: number, dist: (pi: number, v: number) =
     const da = ds[k]!, db = ds[(k + 1) % n]!;
     if (da <= eps) out.push(a);
     // 밖(> eps)과 안(< −eps) 사이만 교점 — 「위」 점이 끝이면 그 점이 곧 교점
-    if ((da > eps && db < -eps) || (da < -eps && db > eps)) out.push(crossing(pj, a, b));
+    if ((da > eps && db < -eps) || (da < -eps && db > eps)) out.push(crossing(ref < 0 ? ~ref : ref, a, b));
   }
   return out;
 }
@@ -590,6 +652,8 @@ function clipPolygon(poly: number[], pj: number, dist: (pi: number, v: number) =
 interface IdRegion {
   outer: P2i[];
   holes: P2i[][];
+  /** 바깥 고리가 시계 방향이던 것(반시계로 돌려 담는다) */
+  cw: boolean;
 }
 
 /** mesh.nestRings와 같은 홀짝 묶기(점에 정점 번호를 달고) */
@@ -611,7 +675,7 @@ function nestIdRings(rings: P2i[][], minArea: number): IdRegion[] {
         if (parent < 0 || Math.abs(rs[j]!.a) < Math.abs(rs[parent]!.a)) parent = j;
       }
     if (d % 2 === 0) {
-      const reg: IdRegion = { outer: a < 0 ? r.slice().reverse() : r, holes: [] };
+      const reg: IdRegion = { outer: a < 0 ? r.slice().reverse() : r, holes: [], cw: a < 0 };
       regions.push(reg);
       owner.push(reg);
     } else {
@@ -678,43 +742,48 @@ export function convexPlanes(m: TriMesh, eps: number): Plane[] | null {
   return planes;
 }
 
-/** 단순 다각형(구멍 없음, 반시계)을 볼록 조각들로(삼각화 뒤 이웃끼리 볼록이 유지되면 합친다 — Hertel–Mehlhorn) */
-export function convexPartition(ring: P2[]): P2[][] {
-  if (isConvex(ring)) return [ring];
+/**
+ * 단순 다각형(구멍 없음, 반시계)을 볼록 조각들로(점 번호): 삼각화 뒤 맞닿은 변을 하나씩 보며 볼록이 유지되면 두 조각을 합친다(Hertel–Mehlhorn).
+ * 조각의 변은 모두 다각형의 변이거나 이웃 조각과 똑같이 나누는 변이다.
+ */
+export function convexPartition(ring: P2[]): number[][] {
+  if (isConvex(ring)) return [ring.map((_, k) => k)];
+  const n = ring.length;
   const t = triangulateRegion({ outer: ring, holes: [] });
-  let polys: number[][] = [];
-  for (let k = 0; k < t.length; k += 3) polys.push([t[k]!, t[k + 1]!, t[k + 2]!]);
-  let merged = true;
-  while (merged) {
-    merged = false;
-    outer: for (let i = 0; i < polys.length; i++)
-      for (let j = i + 1; j < polys.length; j++) {
-        const m = mergeShared(polys[i]!, polys[j]!);
-        if (m && isConvex(m.map((k) => ring[k]!))) {
-          polys[i] = m;
-          polys = polys.filter((_, x) => x !== j);
-          merged = true;
-          break outer;
-        }
-      }
+  const polys: number[][] = [];
+  /** 변 a→b를 가진 삼각형 */
+  const of = new Map<number, number>();
+  for (let k = 0; k < t.length; k += 3) {
+    const tri = [t[k]!, t[k + 1]!, t[k + 2]!];
+    for (let e = 0; e < 3; e++) of.set(tri[e]! * n + tri[(e + 1) % 3]!, k / 3);
+    polys.push(tri);
   }
-  return polys.map((p) => p.map((k) => ring[k]!));
+  /** 삼각형이 지금 든 조각 */
+  const into = polys.map((_, k) => k);
+  for (const [k, i] of of) {
+    const a = Math.floor(k / n), b = k % n;
+    const j = of.get(b * n + a);
+    if (j === undefined || into[i] === into[j]) continue;
+    const p = into[i]!, q = into[j]!;
+    const m = joinAt(polys[p]!, polys[q]!, a, b);
+    if (!m || !isConvex(m.map((v) => ring[v]!))) continue;
+    polys[p] = m;
+    polys[q] = [];
+    for (let x = 0; x < into.length; x++) if (into[x] === q) into[x] = p;
+  }
+  return polys.filter((p) => p.length);
 }
 
-function mergeShared(a: number[], b: number[]): number[] | null {
-  for (let i = 0; i < a.length; i++) {
-    const p = a[i]!, q = a[(i + 1) % a.length]!;
-    for (let j = 0; j < b.length; j++) {
-      if (b[j] === q && b[(j + 1) % b.length] === p) {
-        // a: … p q …, b: … q p … → a의 q부터 p까지 + b의 p 다음부터 q 앞까지
-        const out: number[] = [];
-        for (let k = 0; k < a.length; k++) out.push(a[(i + 1 + k) % a.length]!);
-        for (let k = 2; k < b.length; k++) out.push(b[(j + k) % b.length]!);
-        return out;
-      }
-    }
-  }
-  return null;
+/** 변 p→q를 가진 조각 a와 q→p를 가진 조각 b를 그 변에서 잇는다 */
+function joinAt(a: number[], b: number[], p: number, q: number): number[] | null {
+  const i = a.findIndex((v, k) => v === p && a[(k + 1) % a.length] === q);
+  const j = b.findIndex((v, k) => v === q && b[(k + 1) % b.length] === p);
+  if (i < 0 || j < 0) return null;
+  const out: number[] = [];
+  // a: … p q …, b: … q p … → a의 q부터 p까지 + b의 p 다음부터 q 앞까지
+  for (let k = 0; k < a.length; k++) out.push(a[(i + 1 + k) % a.length]!);
+  for (let k = 2; k < b.length; k++) out.push(b[(j + k) % b.length]!);
+  return out;
 }
 
 export function isConvex(r: P2[]): boolean {

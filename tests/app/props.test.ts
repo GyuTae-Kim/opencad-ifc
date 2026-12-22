@@ -111,6 +111,28 @@ describe('property panel', () => {
     expect(log).toEqual(['{"block":"nearest"} 2 Dies ist ein Wert des Typs.', '넣는 칸']);
   });
 
+  // 30차: 안내의 id가 하나라, 칸 둘을 함께 열면 둘째 칸의 설명이 첫 칸의 안내를 가리켰다. 연 칸의 연필을 다시 누르면 넣던 글이 사라졌다
+  it('ties each open field to its own note, and keeps the typed text when the pencil of an open field is pressed again', () => {
+    const el = propsView(wallInfo(), host());
+    document.body.append(el);
+    const rows = [...el.querySelectorAll<HTMLElement>('details.pset tr')].filter((r) => r.querySelector('td.act button'));
+    expect(rows.length).toBeGreaterThan(1);
+    for (const r of rows) r.querySelector<HTMLButtonElement>('td.act button')!.click();
+    const field = (r: HTMLElement) => r.querySelector<HTMLInputElement | HTMLSelectElement>('td.v input, td.v select')!;
+    for (const r of rows) expect(r.contains(document.getElementById(field(r).getAttribute('aria-describedby')!))).toBe(true);
+    const [first, last] = [rows[0]!, rows.at(-1)!];
+    const input = field(first);
+    input.value = '90';
+    field(last).focus();
+    first.querySelector<HTMLButtonElement>('td.act button')!.click();
+    expect(field(first)).toBe(input);
+    expect(input.value).toBe('90');
+    expect(document.activeElement).toBe(input);
+    // Esc 한 번이면 처음 값으로
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(first.querySelector('td.v')!.textContent).toBe('1HR');
+  });
+
   // 29차: 두 세트의 열쇠가 같아, 둘째 세트를 고치면 접어 둔 첫 세트가 펼쳐지고 초점이 첫 세트로 갔다
   it('keeps the fold and the focus of two sets with the same name apart when the panel is drawn again', () => {
     const info = wallInfo();
