@@ -11,11 +11,11 @@
  */
 import type { EditCommand, RawArg, Transaction } from '../../contracts/edit';
 import type { ExpressId } from '../../contracts/ids';
-import { StepTyped } from '../../kernel/part21';
+import { StepEnum, StepTyped, type StepValue } from '../../kernel/part21';
 import { formatValue, optStrRaw, refListRaw, refRaw, strRaw } from './encode';
 import { EditError, fileValue } from './errors';
 import type { OwnerHistories } from './ownerhistory';
-import { refOf, refsOf, textOf } from './raw';
+import { parseRaw, refOf, refsIn, refsOf, textOf } from './raw';
 import { buildArgs, type ModelView, type TxBuilder } from './view';
 
 const REL_PROPS = 'IFCRELDEFINESBYPROPERTIES';
@@ -31,7 +31,9 @@ interface Holder {
 }
 interface Users {
   rels: ExpressId[];
+  /** 관계(RelatedObjects)로 쓰는 개체 — IFC4부터 타입도 들 수 있다 */
   occ: Set<ExpressId>;
+  /** HasPropertySets로 쓰는 타입 */
   types: Set<ExpressId>;
 }
 type PsetEdit = { kind: 'set'; prop: string; nominal: RawArg; type: string } | { kind: 'delete'; prop: string };
@@ -123,19 +125,28 @@ function resolveHolders(ctx: Ctx, targets: readonly ExpressId[], scope: 'occurre
   return out;
 }
 
+/** 관계가 다는 세트들. IFC4는 세트 묶음(IFCPROPERTYSETDEFINITIONSET((#1,#2)) — 형식 있는 목록)일 수 있다 */
+const defsOf = (v: ModelView, rel: ExpressId): ExpressId[] => refsIn(v.attr(rel, 'RelatingPropertyDefinition'));
+
+/** 속성 칸이 보이는 것과 같은 세트들(model/psets defs·typeSetIds): 타입은 HasPropertySets와 타입에 직접 건 관계 둘 다 */
 function psetsOf(v: ModelView, h: Holder): ExpressId[] {
-  if (h.kind === 'type') return refsOf(v.attr(h.id, 'HasPropertySets'));
-  const out: ExpressId[] = [];
+  const out: ExpressId[] = h.kind === 'type' ? refsOf(v.attr(h.id, 'HasPropertySets')) : [];
   for (const r of v.relationsOf(h.id, REL_PROPS)) {
     if (!refsOf(v.attr(r, 'RelatedObjects')).includes(h.id)) continue;
-    for (const p of refsOf(v.attr(r, 'RelatingPropertyDefinition'))) if (!out.includes(p)) out.push(p);
+    for (const p of defsOf(v, r)) if (!out.includes(p)) out.push(p);
   }
   return out;
 }
 
-function findPset(v: ModelView, h: Holder, name: string): ExpressId {
-  for (const p of psetsOf(v, h)) if (v.isA(p, PSET) && textOf(v.attr(p, 'Name')) === name) return p;
-  return 0;
+/**
+ * 고칠 세트: 속성 칸에서 고른 그 세트(set)가 달려 있으면 그것, 아니면 이름이 같은 세트 가운데 그 속성이 든 것(없으면 첫 것).
+ * 이름이 같은 세트가 둘인 파일이 있다 — 28차 전에는 늘 첫 세트를 골라, 둘째 세트의 값을 고치면 보이던 값은 그대로이고 첫 세트에 없던 속성이 생겼다
+ */
+function findPset(v: ModelView, h: Holder, name: string, prop: string, set = 0): ExpressId {
+  const all = psetsOf(v, h).filter((p) => v.isA(p, PSET));
+  if (set && all.includes(set)) return set;
+  const named = all.filter((p) => textOf(v.attr(p, 'Name')) === name);
+  return named.find((p) => propNamed(v, p, prop)) ?? named[0] ?? 0;
 }
 
 function propNamed(v: ModelView, p: ExpressId, name: string): ExpressId {
@@ -145,7 +156,7 @@ function propNamed(v: ModelView, p: ExpressId, name: string): ExpressId {
 
 function psetUsers(ctx: Ctx, p: ExpressId): Users {
   const v = ctx.v;
-  const rels = v.relationsOf(p, REL_PROPS).filter((r) => refsOf(v.attr(r, 'RelatingPropertyDefinition')).includes(p));
+  const rels = v.relationsOf(p, REL_PROPS).filter((r) => defsOf(v, r).includes(p));
   const occ = new Set<ExpressId>();
   for (const r of rels) for (const o of refsOf(v.attr(r, 'RelatedObjects'))) occ.add(o);
   return { rels, occ, types: new Set(ctx.typeUsers(p)) };
@@ -153,11 +164,8 @@ function psetUsers(ctx: Ctx, p: ExpressId): Users {
 
 /** 세트를 쓰는 개체가 모두 이 대상들인지(그러면 제자리에서 고친다) */
 function coveredBy(users: Users, hs: readonly Holder[]): boolean {
-  const occ = new Set(hs.filter((h) => h.kind === 'occ').map((h) => h.id));
-  const types = new Set(hs.filter((h) => h.kind === 'type').map((h) => h.id));
-  for (const o of users.occ) if (!occ.has(o)) return false;
-  for (const t of users.types) if (!types.has(t)) return false;
-  return true;
+  const ids = new Set(hs.map((h) => h.id));
+  return [...users.occ, ...users.types].every((id) => ids.has(id));
 }
 
 // ── 만들기 ──
@@ -244,20 +252,23 @@ function clonePset(ctx: Ctx, p: ExpressId, edit: PsetEdit): ExpressId {
 /** 대상들을 세트 p에서 떼고 p2(있으면)에 단다 */
 function detach(ctx: Ctx, hs: readonly Holder[], p: ExpressId, users: Users, p2: ExpressId): void {
   const { b, v } = ctx;
-  const occ = hs.filter((h) => h.kind === 'occ').map((h) => h.id);
-  const occSet = new Set(occ);
+  const ids = new Set(hs.map((h) => h.id));
+  const moved = new Set<ExpressId>();
   for (const r of users.rels) {
     const list = refsOf(v.attr(r, 'RelatedObjects'));
-    const kept = list.filter((x) => !occSet.has(x));
-    if (kept.length === list.length) continue;
-    // IFC4 IfcPropertySetDefinitionSet(세트 여럿을 한 관계로)는 대상을 빼면 다른 세트까지 떨어져 다루지 않는다
-    if (refsOf(v.attr(r, 'RelatingPropertyDefinition')).length > 1) throw new EditError('pset.set', `#${r}: 세트 묶음을 쓰는 관계는 고칠 수 없습니다`, r);
-    if (kept.length) b.setAttr(r, 'RelatedObjects', refListRaw(kept));
+    const out = list.filter((x) => ids.has(x));
+    if (!out.length) continue;
+    for (const x of out) moved.add(x);
+    // 세트 여럿을 한 관계로 단 것(IFC4 IfcPropertySetDefinitionSet)은 대상을 빼면 다른 세트까지 떨어지므로 그 세트들을 새 관계로 다시 단다
+    const others = defsOf(v, r).filter((q) => q !== p);
+    if (out.length < list.length) b.setAttr(r, 'RelatedObjects', refListRaw(list.filter((x) => !ids.has(x))));
     else b.remove(r);
+    for (const q of others) newRelProps(ctx, out, q);
   }
+  const occ = hs.map((h) => h.id).filter((id) => moved.has(id));
   if (p2 && occ.length) newRelProps(ctx, occ, p2);
   for (const h of hs) {
-    if (h.kind !== 'type') continue;
+    if (h.kind !== 'type' || !users.types.has(h.id)) continue;
     const next = refsOf(v.attr(h.id, 'HasPropertySets')).flatMap((x) => (x === p ? (p2 ? [p2] : []) : [x]));
     b.setAttr(h.id, 'HasPropertySets', next.length ? refListRaw(next) : '$');
   }
@@ -287,8 +298,9 @@ function dropOrphanProp(ctx: Ctx, x: ExpressId): void {
 function removePset(ctx: Ctx, p: ExpressId, users: Users): void {
   const { b, v } = ctx;
   for (const r of users.rels) {
-    if (refsOf(v.attr(r, 'RelatingPropertyDefinition')).length > 1) throw new EditError('pset.set', `#${r}: 세트 묶음을 쓰는 관계는 고칠 수 없습니다`, r);
-    b.remove(r);
+    const others = defsOf(v, r).filter((q) => q !== p);
+    if (others.length) b.setAttr(r, 'RelatingPropertyDefinition', `IFCPROPERTYSETDEFINITIONSET(${refListRaw(others)})`);
+    else b.remove(r);
   }
   for (const t of users.types) {
     const next = refsOf(v.attr(t, 'HasPropertySets')).filter((x) => x !== p);
@@ -297,6 +309,15 @@ function removePset(ctx: Ctx, p: ExpressId, users: Users): void {
   const props = refsOf(v.attr(p, 'HasProperties'));
   b.remove(p);
   for (const x of props) dropOrphanProp(ctx, x);
+}
+
+/** 지금 값이 넣은 값과 같은지(글자 꼴 — `1.50`과 `1.5`, 날 UTF-8과 \X2\ — 만 다르면 같다) */
+function sameValue(cur: StepValue | undefined, nominal: RawArg): boolean {
+  const next = parseRaw(nominal);
+  if (cur == null || next === null) return cur == null && next === null;
+  if (!(cur instanceof StepTyped) || !(next instanceof StepTyped) || cur.type !== next.type) return false;
+  const [a, b] = [cur.value, next.value];
+  return a instanceof StepEnum && b instanceof StepEnum ? a.value === b.value : a === b;
 }
 
 // ── 명령 ──
@@ -311,7 +332,7 @@ function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
   const groups = new Map<ExpressId, Holder[]>();
   const missing: Holder[] = [];
   for (const h of holders) {
-    const p = findPset(v, h, cmd.pset);
+    const p = findPset(v, h, cmd.pset, cmd.prop, cmd.set);
     if (!p) missing.push(h);
     else {
       let g = groups.get(p);
@@ -320,6 +341,9 @@ function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
     }
   }
   for (const [p, hs] of groups) {
+    const had = propNamed(v, p, cmd.prop);
+    // 고치지 않고 「적용」만 누른 값은 그대로 둔다 — 함께 쓰는 세트를 까닭 없이 베끼거나 원본 글자를 바꾸지 않게
+    if (had && v.isA(had, SINGLE) && sameValue(v.attr(had, 'NominalValue'), nominal)) continue;
     const users = psetUsers(ctx, p);
     if (!coveredBy(users, hs)) {
       detach(ctx, hs, p, users, clonePset(ctx, p, { kind: 'set', prop: cmd.prop, nominal, type }));
@@ -349,7 +373,7 @@ function deleteProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'deleteProp' }>): v
   const v = ctx.v;
   const groups = new Map<ExpressId, Holder[]>();
   for (const h of resolveHolders(ctx, cmd.targets, 'occurrence')) {
-    const p = findPset(v, h, cmd.pset);
+    const p = findPset(v, h, cmd.pset, cmd.prop);
     if (!p || !propNamed(v, p, cmd.prop)) continue;
     let g = groups.get(p);
     if (!g) groups.set(p, (g = []));
@@ -373,6 +397,15 @@ function deleteProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'deleteProp' }>): v
 }
 
 const STRING_ATTRS = new Set(['Name', 'Description', 'ObjectType', 'Tag', 'LongName']);
+/** 스키마에서 Name은 선택 속성이지만 WHERE 규칙이 꼭 있어야 한다고 적은 것(IfcProject HasName · IfcTypeObject NameRequired · IfcBuildingElementProxy HasObjectName) */
+const NAMED = ['IFCPROJECT', 'IFCTYPEOBJECT', 'IFCBUILDINGELEMENTPROXY'];
+
+/** 비우면 WHERE 규칙에 어긋나는 글자 속성인지: 위의 이름, PredefinedType이 USERDEFINED인 요소의 ObjectType(그 종류를 적는 자리) */
+function needed(v: ModelView, id: ExpressId, attr: string): boolean {
+  if (attr === 'Name') return NAMED.some((t) => v.isA(id, t));
+  const kind = attr === 'ObjectType' ? v.attr(id, 'PredefinedType') : undefined;
+  return kind instanceof StepEnum && kind.value === 'USERDEFINED';
+}
 
 function setAttr(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setAttr' }>): void {
   const v = ctx.v;
@@ -384,7 +417,9 @@ function setAttr(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setAttr' }>): void {
     if (!def) throw new EditError('attr.missing', `#${id} ${v.typeName(id)}에는 ${cmd.attr} 속성이 없습니다`, id);
     if (def.type.k === 'entity' || def.type.k === 'select' || def.type.k === 'enum' || def.type.k === 'list' || def.type.k === 'set' || def.type.k === 'array')
       throw new EditError('attr.type', `#${id} ${cmd.attr}는 글자 속성이 아닙니다`, id);
-    if (cmd.value === null && !def.optional) throw new EditError('attr.required', `#${id} ${cmd.attr}는 비울 수 없습니다`, id);
+    // 고치지 않고 「적용」만 누른 값은 원본 글자까지 그대로 둔다
+    if ((v.attr(id, cmd.attr) ?? null) === cmd.value) continue;
+    if (cmd.value === null && (!def.optional || needed(v, id, cmd.attr))) throw new EditError('attr.required', `#${id} ${cmd.attr}는 비울 수 없습니다`, id);
     ctx.b.setAttr(id, cmd.attr, optStrRaw(cmd.value));
   }
 }

@@ -38,6 +38,7 @@ export function colorTargets(store: EntityStore): ExpressId[] {
 export function colorBy(store: EntityStore, path: PropPath, maxGroups = MAX_GROUPS): ColorByResult {
   const groups = new Map<string, { ids: ExpressId[]; num?: number }>();
   const missing: ExpressId[] = [];
+  let logical = true;
   for (const id of colorTargets(store)) {
     const v = pathValue(store, id, path);
     // 파일 값의 NUL은 걷는다(보이지 않는 글자 — 「기타」 무리 글 OTHER_LABEL과 겹치지 않게)
@@ -46,6 +47,7 @@ export function colorBy(store: EntityStore, path: PropPath, maxGroups = MAX_GROU
       missing.push(id);
       continue;
     }
+    if (!v.logical) logical = false;
     let g = groups.get(label);
     if (!g) {
       g = { ids: [] };
@@ -70,6 +72,7 @@ export function colorBy(store: EntityStore, path: PropPath, maxGroups = MAX_GROU
     kept.push({ label: OTHER_LABEL, ids: rest.sort((a, b) => a - b), num: undefined });
   }
   const out: ColorByResult = { path, groups: kept.map((r) => ({ label: r.label, ids: Uint32Array.from(r.ids) })) };
+  if (logical && groups.size) out.logical = true;
   if (missing.length) out.groups.push({ label: NO_VALUE_LABEL, ids: Uint32Array.from(missing) });
   return out;
 }

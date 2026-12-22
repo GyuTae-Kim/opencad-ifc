@@ -123,7 +123,9 @@ export class OwnerHistories {
     if (!this.alive(b, this.added)) {
       const user = refRaw(this.person(b));
       const app = refRaw(this.application(b));
-      this.added = this.make(b, 'IFCOWNERHISTORY', { OwningUser: user, OwningApplication: app, ChangeAction: '.ADDED.', CreationDate: this.stamp() });
+      // IFC4 IfcOwnerHistory의 WHERE 규칙 CorrectChangeAction: LastModifiedDate가 없으면 ChangeAction은 NOTDEFINED·NOCHANGE만 — 28차 전에는 날짜 없이 ADDED로 적었다
+      const now = this.stamp();
+      this.added = this.make(b, 'IFCOWNERHISTORY', { OwningUser: user, OwningApplication: app, ChangeAction: '.ADDED.', LastModifiedDate: now, CreationDate: now });
     }
     return refRaw(this.added.id);
   }

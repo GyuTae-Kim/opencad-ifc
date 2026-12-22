@@ -4,8 +4,8 @@
  */
 import type { ModelIndexData, ScheduleResult, ScheduleSpec } from '../contracts';
 import { csvBlob, headerWord, scheduleCsv } from './csv';
-import { data, dialogFrame, h, openDialog } from './dom';
-import { fmtCount, fmtNum } from './format';
+import { data, dialogFrame, h, logicalText, openDialog } from './dom';
+import { fmtCount, fmtNum, logicalWords } from './format';
 import { COLUMN_PRESETS, DEFAULT_COLUMNS, droppedSums, scheduleSpec, TARGET_CHOICES } from './schedulespec';
 import { uiText } from './screen';
 
@@ -98,7 +98,7 @@ export function scheduleTable(r: ScheduleResult): HTMLElement {
     }),
   );
   const body = h('tbody');
-  for (const row of r.rows.slice(0, PREVIEW_ROWS)) body.append(h('tr', {}, ...row.map((v) => h('td', { class: typeof v === 'number' ? 'num' : '' }, data(v === null ? '' : typeof v === 'number' ? fmtNum(v) : v)))));
+  for (const row of r.rows.slice(0, PREVIEW_ROWS)) body.append(h('tr', {}, ...row.map((v, i) => h('td', { class: typeof v === 'number' ? 'num' : '' }, typeof v === 'string' && r.logical?.includes(i) ? logicalText(logicalWords(v)) : data(v === null ? '' : typeof v === 'number' ? fmtNum(v) : v)))));
   const table = h('table', { class: 'sched' }, h('thead', {}, head), body);
   if (r.totals.some((t) => t !== null)) table.append(h('tfoot', {}, h('tr', {}, ...r.totals.map((t, i) => h('td', { class: 'num' }, i === 0 && t === null ? '합계' : t === null ? '' : fmtNum(t))))));
   if (r.rows.length > PREVIEW_ROWS) return h('div', {}, table, h('p', { class: 'note' }, `앞 ${PREVIEW_ROWS}줄만 보입니다. CSV에는 모두 들어갑니다.`));

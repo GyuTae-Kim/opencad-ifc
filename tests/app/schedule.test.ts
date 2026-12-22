@@ -3,12 +3,13 @@ import { describe, expect, it } from 'vitest';
 // 다섯 언어 사전을 번역기에 넣는다(화면 언어 글 uiText)
 import '../../site/i18n.mjs';
 import { readBytes } from '../../src/app/app';
+import { colorGroups, legendView } from '../../src/app/colorby';
 import { csvBlob, csvCell, exportName, headerWord, scheduleCsv, toCsv } from '../../src/app/csv';
 import { parsePath, pathLabel, summable } from '../../src/app/format';
 import { parsePathList, scheduleDialog, scheduleFilter, scheduleTable } from '../../src/app/schedule';
 import { ALL_ELEMENTS, droppedSums, SPATIAL_STRUCTURE } from '../../src/app/schedulespec';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
-import type { PropPath, ScheduleResult } from '../../src/contracts';
+import type { ColorByResult, PropPath, ScheduleResult } from '../../src/contracts';
 
 describe('CSV cells', () => {
   it('quotes commas, quotes and line breaks', () => {
@@ -97,6 +98,19 @@ describe('schedule CSV', () => {
     const th = [...scheduleTable(grouped).querySelectorAll('thead th')];
     expect(th.map((c) => c.textContent)).toEqual(grouped.header);
     expect(th.map((c) => !!c.querySelector('[translate="no"]'))).toEqual([false, true, true, false, false]);
+  });
+
+  // 28차: 미리 보기는 속성 칸과 같은 화면 글, CSV는 화면 언어와 상관없는 TRUE·FALSE 그대로
+  it('previews logical columns with the words of the property panel and keeps TRUE and FALSE in the CSV', () => {
+    const r: ScheduleResult = { header: ['클래스', 'P.X', 'P.Text'], rows: [['IfcDoor', 'TRUE, FALSE', 'TRUE'], ['IfcWall', 'UNKNOWN', null]], totals: [null, null, null], logical: [1] };
+    const cells = [...scheduleTable(r).querySelectorAll('tbody td')];
+    expect(cells.map((c) => c.textContent)).toEqual(['IfcDoor', '예, 아니요', 'TRUE', 'IfcWall', '알 수 없음', '']);
+    // 화면 글은 낱말마다 번역층이 옮기는 칸, 글 값 「TRUE」는 파일 글 칸
+    expect(cells.map((c) => !!c.querySelector('[translate="no"]'))).toEqual([true, false, true, true, false, true]);
+    expect([...cells[1]!.querySelectorAll('span span')].map((x) => x.textContent)).toEqual(['예', '아니요']);
+    setScreenLanguage('en');
+    expect(scheduleCsv(r, uiText)).toBe('Class,P.X,P.Text\r\nIfcDoor,"TRUE, FALSE",TRUE\r\nIfcWall,UNKNOWN,\r\n');
+    setScreenLanguage('ko');
   });
 
   it('previews the table with numbers right-aligned and a totals footer', () => {
@@ -197,5 +211,19 @@ describe('property paths', () => {
     expect(await preview('Qto_A.B')).toBe('1줄');
     expect(asked).toEqual([[{ qto: 'Qto_A', q: 'B' }], [{ qto: 'Qto_A', q: 'B' }]]);
     dlg.remove();
+  });
+});
+
+// 28차: 같은 논리 값이 속성 칸은 「예」, 범례는 「TRUE」(파일 글 칸이라 어느 언어로도 옮기지 않음)였다
+describe('logical values in the legend', () => {
+  const texts = (r: ColorByResult): [string, boolean][] =>
+    [...legendView(r.path, colorGroups(r), { selectIds: () => {}, clear: () => {} }).querySelectorAll('.legend-item')].map((b) => [b.querySelector('.count')!.previousElementSibling!.textContent!, !!b.querySelector('[translate="no"]')]);
+  const one = Uint32Array.from([1]);
+  const path = { pset: 'Pset_WallCommon', prop: 'LoadBearing' };
+
+  it('uses the screen words of the property panel, and keeps file text such as a label "TRUE" as it is', () => {
+    const groups = ['TRUE', 'FALSE', 'UNKNOWN', ''].map((label) => ({ label, ids: one }));
+    expect(texts({ path, groups, logical: true })).toEqual([['예', false], ['아니요', false], ['알 수 없음', false], ['(값 없음)', false]]);
+    expect(texts({ path, groups })).toEqual([['TRUE', true], ['FALSE', true], ['UNKNOWN', true], ['(값 없음)', false]]);
   });
 });

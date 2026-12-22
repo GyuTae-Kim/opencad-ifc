@@ -3,14 +3,16 @@
  * 색은 visibility.ts Visibility.setColors로 상태에 두고 앱이 뷰어 겉모습(setItemLooks)으로 건다.
  */
 import type { ColorByResult, PropPath, Rgba } from '../contracts';
-import { data, dialogFrame, h, openDialog } from './dom';
-import { fmtCount, parsePath, pathLabel } from './format';
+import { data, dialogFrame, h, logicalText, openDialog } from './dom';
+import { fmtCount, logicalWords, parsePath, pathLabel } from './format';
 import { cssColor, paletteColor } from './visibility';
 
 export interface ColorGroup {
   label: string;
   ids: Uint32Array;
   color: Rgba;
+  /** 논리 값의 글(TRUE 등)이라 속성 칸과 같은 화면 글로 보인다 */
+  logical?: boolean;
 }
 
 /**
@@ -37,7 +39,7 @@ export function colorGroups(r: ColorByResult, before: readonly ColorGroup[] = []
       if (!used.has(cssColor(c))) return c;
     }
   };
-  return sorted.map((g) => ({ label: g.label, ids: g.ids, color: g.label === '' ? ([0.62, 0.64, 0.67, 1] as Rgba) : (kept.get(g.label) ?? next()) }));
+  return sorted.map((g) => ({ label: g.label, ids: g.ids, color: g.label === '' ? ([0.62, 0.64, 0.67, 1] as Rgba) : (kept.get(g.label) ?? next()), ...(r.logical ? { logical: true } : {}) }));
 }
 
 /** 미리 정한 경로(글 → 경로) */
@@ -106,7 +108,7 @@ export function legendView(path: PropPath, groups: readonly ColorGroup[], host: 
   for (const g of groups) {
     const sw = h('span', { class: 'swatch', 'aria-hidden': 'true' });
     sw.style.background = cssColor(g.color);
-    const name = g.label === '' ? h('span', { class: 'dim' }, '(값 없음)') : g.label === OTHER_GROUP ? h('span', { class: 'dim' }, '(기타)') : data(g.label);
+    const name = g.label === '' ? h('span', { class: 'dim' }, '(값 없음)') : g.label === OTHER_GROUP ? h('span', { class: 'dim' }, '(기타)') : g.logical ? logicalText(logicalWords(g.label)) : data(g.label);
     const b = h('button', { type: 'button', class: 'legend-item', title: '이 값의 요소 고르기' }, sw, name, h('span', { class: 'count' }, fmtCount(g.ids.length)));
     b.addEventListener('click', () => host.selectIds(g.ids));
     list.append(h('li', {}, b));

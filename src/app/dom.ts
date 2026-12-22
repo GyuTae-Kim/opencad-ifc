@@ -58,6 +58,11 @@ export function setPressed(b: HTMLElement, on: boolean): void {
   b.classList.toggle('on', on);
 }
 
+/** 논리 값 글(format.ts logicalWords) — 낱말마다 따로 두어 번역층이 옮긴다 */
+export function logicalText(words: readonly string[]): HTMLElement {
+  return h('span', {}, ...words.flatMap((w, i) => (i ? [', ', h('span', {}, w)] : [h('span', {}, w)])));
+}
+
 export type ToastKind = 'info' | 'warn' | 'error';
 export interface ToastAction {
   label: string;

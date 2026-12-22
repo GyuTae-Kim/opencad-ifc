@@ -216,7 +216,7 @@ export class IfcApp {
   /** 마지막 거리 측정 — 층 평면을 켜고 끌 때 상태 막대 글을 「평면 거리」·「거리」로 다시 쓴다(27차) */
   private measured: MeasureResult | null = null;
   /** 옮겨 넣은 상태 막대 글의 한국어 원문(say) */
-  private readonly said = new Map<HTMLElement, string>();
+  private readonly said = new Map<HTMLElement, () => string>();
   /** 각도·면적 측정(뷰어와 함께 받는다) */
   private mtool: MeasureTool | null = null;
   /** 섹션 박스 손잡이(뷰어와 함께 받는다, 9차) */
@@ -719,7 +719,7 @@ export class IfcApp {
         return false;
       }
       attempt.error(e instanceof ModelError && e.code === 'unsupported' ? 'unsupported' : 'parse_error');
-      this.notify('error', openErrorText(e));
+      this.notify('error', () => openErrorText(e));
       if (!this.index) this.showStart();
       // 색인 뒤(형상을 만들던 중) 실패해도 상태 막대의 진행 막대·취소 단추와 「형상 만드는 중」을 걷는다 — 취소처럼 받은 만큼으로 끝낸다
       else this.onGeometryDone({ index: this.index, products: this.builder?.products.size ?? 0, failed: this.builder?.failed.length ?? 0 });
@@ -957,18 +957,27 @@ export class IfcApp {
 
   /**
    * 연 채로 화면 언어를 바꾼 뒤(27차), 옮긴 글을 넣어 번역층이 원문을 모르는 자리를 새 언어로 다시 쓴다: 되돌리기·다시 하기 설명글,
-   * 상태 막대의 측정·섹션 박스 글, 캔버스에 그린 뷰 큐브 면 글과 거리 글상자(그릴 때마다 만든다)
+   * 상태 막대의 측정·섹션 박스 글, 캔버스에 그린 뷰 큐브 면 글과 거리 글상자(그릴 때마다 만든다). 28차: 떠 있는 오류 알림과 속성 칸 실패 글도
    */
   private relabel(): void {
     this.updateEditButtons();
-    for (const [el, ko] of this.said) el.textContent = uiText(ko);
+    for (const [el, text] of this.said) {
+      // 닫은 알림·새로 그린 속성 칸
+      if (this.root.contains(el)) el.textContent = text();
+      else this.said.delete(el);
+    }
     void this.relabelCube().then(() => this.viewer?.renderNow());
   }
 
-  /** 한국어 원문을 화면 언어로 넣고 원문을 기억한다(언어를 바꾸면 relabel이 다시 옮긴다) */
+  /** 화면 언어로 옮긴 글을 넣고 만드는 법을 기억한다(언어를 바꾸면 relabel이 다시 만든다) */
+  private sayWith(el: HTMLElement, text: () => string): void {
+    this.said.set(el, text);
+    el.textContent = text();
+  }
+
+  /** 한국어 원문을 화면 언어로(sayWith) */
   private say(el: HTMLElement, ko: string): void {
-    this.said.set(el, ko);
-    el.textContent = uiText(ko);
+    this.sayWith(el, () => uiText(ko));
   }
 
   private wireViewer(v: Viewer3d): void {
@@ -1429,7 +1438,9 @@ export class IfcApp {
       },
       (e: unknown) => {
         if (token !== this.propsToken) return;
-        box.replaceChildren(h('p', { class: 'empty' }, propsErrorText(e)));
+        const p = h('p', { class: 'empty' });
+        box.replaceChildren(p);
+        this.sayWith(p, () => propsErrorText(e));
       },
     );
   }
@@ -1456,7 +1467,7 @@ export class IfcApp {
       const s = await this.client.edit(cmd);
       this.afterChange(s);
     } catch (e) {
-      this.notify('error', editErrorText(e));
+      this.notify('error', () => editErrorText(e));
       throw e;
     }
   }
@@ -1559,7 +1570,7 @@ export class IfcApp {
       }
       saveReportDialog(out.name, report, out);
     } catch (e) {
-      this.notify('error', saveErrorText(e));
+      this.notify('error', () => saveErrorText(e));
     } finally {
       this.saveDone();
     }
@@ -1626,7 +1637,7 @@ export class IfcApp {
       const code = (e as { name?: string; code?: string } | null)?.name === 'ShareHtmlError' ? (e as { code: string }).code : '';
       if (code === 'empty') this.notify('error', '빈 파일은 공유용 HTML로 만들 수 없습니다.');
       else if (code === 'too-large') this.notify('error', SHARE_TOO_LARGE);
-      else this.notify('error', saveErrorText(e));
+      else this.notify('error', () => saveErrorText(e));
     }
   }
 
@@ -1751,6 +1762,8 @@ export class IfcApp {
   private onSection(s: SectionState | null, all: readonly SectionState[] = []): void {
     // 섹션 박스가 아니게 되면(축 단면·층 평면·끔·새 장면) 손잡이를 걷고, 아니면 손잡이 자리를 맞춘다
     this.boxTool?.sync(all);
+    // 잰 면의 넓이는 자르고 남은 부분이라 자르는 자리를 따라간다(28차)
+    this.mtool?.recut();
     // 단면(축 단면·섹션 박스·층 평면)이 켜진 동안 단면 단추를 눌린 모양으로(측정 단추와 같게 — 10차)
     this.btn.section.classList.toggle('on', all.length > 0);
     if (!s) {
@@ -1938,7 +1951,7 @@ export class IfcApp {
         if (model !== this.model) return;
         openMenu(this.btn.more, dxf.BOX_FACES.map(([i, label]) => ({ label, run: () => void this.saveSectionDxf(i) })), dxf.BOX_FACE_MENU);
       } catch (e) {
-        if (model === this.model) this.notify('error', saveErrorText(e));
+        if (model === this.model) this.notify('error', () => saveErrorText(e));
       }
       return;
     }
@@ -1993,7 +2006,7 @@ export class IfcApp {
       trackExport('dxf');
       this.notify('info', j.saved(out.counts));
     } catch (e) {
-      if (model === this.model) this.notify('error', saveErrorText(e));
+      if (model === this.model) this.notify('error', () => saveErrorText(e));
     }
   }
 
@@ -2090,8 +2103,14 @@ export class IfcApp {
 
   // ───────────────────────── 알림 ─────────────────────────
 
-  notify(kind: ToastKind, text: string, action?: ToastAction, ms = kind === 'error' ? 12000 : 6000): () => void {
-    return toast(this.toasts, kind, text, { action, ms });
+  /**
+   * 알림. text: 한국어 글(번역층이 옮기고 언어를 바꾸면 다시 옮긴다) 또는 이미 화면 언어로 옮긴 글을 만드는 함수(client.ts의 오류 글 — 까닭까지 옮긴다).
+   * 함수면 떠 있는 동안 화면 언어를 바꿀 때 다시 만든다(28차 — 전에는 앞 언어의 오류 글이 그대로 남았다)
+   */
+  notify(kind: ToastKind, text: string | (() => string), action?: ToastAction, ms = kind === 'error' ? 12000 : 6000): () => void {
+    const close = toast(this.toasts, kind, typeof text === 'string' ? text : text(), { action, ms });
+    if (typeof text !== 'string') this.said.set(this.toasts.lastElementChild!.querySelector<HTMLElement>('.toast-text')!, text);
+    return close;
   }
 
   /** 번역 사전을 받지 못함(i18n.ts) — 다시 시도 단추와 함께 */

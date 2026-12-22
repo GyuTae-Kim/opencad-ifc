@@ -3,7 +3,7 @@
  * 숫자는 모형 단위로 맞춘 값(norm)을 쓰고, 단위 기호는 그 척도 단위(모형 단위, 모형이 그 종류를 정하지 않았으면 속성에 붙은 단위)의 것을 붙인다
  * — 같은 값이 같은 칸·같은 무리에 모이고, 속성 칸과 같은 값·같은 단위로 보이게.
  */
-import type { EntityStore, ExpressId, PropPath } from '../../contracts';
+import type { EntityStore, ExpressId, PropPath, PropValue } from '../../contracts';
 import { materialOf, propEntry } from './psets';
 import { storeyOf } from './spatial';
 import { typeObjectOf } from './types';
@@ -19,7 +19,11 @@ export interface PathValue {
   unit?: string;
   /** num의 단위(일람표가 한 열에 섞인 단위를 머리 단위로 바꿀 때) */
   scale?: UnitInfo;
+  /** 논리 값(label은 TRUE·FALSE·UNKNOWN) — 같은 글의 글 값과 가려 범례·일람표 미리 보기가 화면 글로 보인다 */
+  logical?: true;
 }
+
+const labelled = (label: string, v: PropValue): PathValue => (v.k === 'bool' ? { label, logical: true } : { label });
 
 function numeric(v: number, scale: UnitInfo | undefined): PathValue {
   const unit = scale?.symbol || undefined;
@@ -41,13 +45,13 @@ export function pathValue(store: EntityStore, id: ExpressId, path: PropPath): Pa
     if (d.value.k === 'none' || d.value.k === 'ref') return d.value.k === 'ref' ? { label: d.value.label } : undefined;
     if (d.value.k === 'num' && d.norm !== undefined) return numeric(d.norm, d.scale);
     const label = valueLabel(d.value);
-    return label ? { label } : undefined;
+    return label ? labelled(label, d.value) : undefined;
   }
   if ('pset' in path || 'qto' in path) {
     const e = 'pset' in path ? propEntry(store, id, path.pset, path.prop) : propEntry(store, id, path.qto, path.q);
     if (!e || e.view.value.k === 'none') return undefined;
     if (e.norm !== undefined) return numeric(e.norm, e.scale);
-    return e.label ? { label: e.label } : undefined;
+    return e.label ? labelled(e.label, e.view.value) : undefined;
   }
   if ('material' in path) {
     const m = materialOf(store, id);

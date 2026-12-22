@@ -80,7 +80,8 @@ body {
 }
 button,
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: inherit;
 }
@@ -178,7 +179,8 @@ button[aria-pressed='true'] {
 }
 input[type='text'],
 input[type='url'],
-select {
+select,
+textarea {
   background: var(--bg-input);
   border: 1px solid var(--border-input);
   border-radius: 5px;
@@ -191,7 +193,8 @@ select {
 @media (pointer: coarse) {
   input[type='text'],
   input[type='url'],
-  select {
+  select,
+  textarea {
     font-size: 16px;
   }
   input::placeholder {
@@ -582,7 +585,8 @@ select {
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: transparent;
-  padding: 7px 9px;
+  /* 독일어 왼쪽 탭 다섯이 한 줄(패널 300px)에 든다(28차 — 9px일 때 4px 모자라 「Suche」만 둘째 줄이었다) */
+  padding: 7px;
   white-space: nowrap;
   color: var(--text-dim);
 }
@@ -846,6 +850,7 @@ select {
 }
 .edit-input {
   width: 100%;
+  resize: vertical;
 }
 .edit-err {
   color: var(--danger);

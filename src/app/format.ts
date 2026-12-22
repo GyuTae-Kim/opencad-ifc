@@ -118,6 +118,14 @@ export function fmtLength(metres: number, unit: { name: string; toMetre: number 
   return `${Math.abs(v) < 10 ** (6 - dec) ? fmtNum(v) : Number(v.toFixed(dec))} ${unitSymbol(unit.name)}`;
 }
 
+/** 논리 값의 화면 글(사전 열쇠). 파일 쪽 글 TRUE·FALSE·UNKNOWN(워커 valueLabel — 범례·일람표 칸)도 읽는다 */
+const LOGICAL: Record<string, string> = { TRUE: '예', FALSE: '아니요', UNKNOWN: '알 수 없음' };
+
+/** 논리 값만 담긴 범례·일람표 칸 글(「TRUE」·「TRUE, FALSE」) → 속성 칸과 같은 화면 글 조각(28차 — 전에는 같은 값이 속성 칸만 「예」) */
+export function logicalWords(label: string): string[] {
+  return label.split(', ').map((x) => LOGICAL[x] ?? x);
+}
+
 /** 속성 값 글. 단위가 있으면 붙인다 */
 export function fmtValue(v: PropValue): string {
   switch (v.k) {
@@ -126,7 +134,7 @@ export function fmtValue(v: PropValue): string {
     case 'num':
       return withUnit(v.v, v.unit);
     case 'bool':
-      return v.v === null ? '알 수 없음' : v.v ? '예' : '아니요';
+      return LOGICAL[v.v === null ? 'UNKNOWN' : v.v ? 'TRUE' : 'FALSE']!;
     case 'enum':
       return v.v.join(', ');
     case 'list':

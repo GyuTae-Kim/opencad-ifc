@@ -71,7 +71,54 @@ describe('property panel', () => {
     input.value = '2HR';
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await Promise.resolve();
-    expect(h.edit).toHaveBeenCalledWith({ c: 'setProp', targets: [10], pset: 'Pset_WallCommon', prop: 'FireRating', value: { type: 'IFCLABEL', value: '2HR' }, scope: 'type' });
+    expect(h.edit).toHaveBeenCalledWith({ c: 'setProp', targets: [10], pset: 'Pset_WallCommon', prop: 'FireRating', value: { type: 'IFCLABEL', value: '2HR' }, scope: 'type', set: 30 });
+  });
+
+  // 28차: 형식의 값을 고치면 고르지 않은 요소까지 바뀌는데 고치는 자리에는 알림이 없었다
+  it('says before applying that a type value changes every element of the type, and nothing for a value of the element', () => {
+    const el = propsView(wallInfo(), host());
+    document.body.append(el);
+    const open = (name: string): HTMLElement => {
+      const row = [...el.querySelectorAll('tr')].find((r) => r.querySelector('th')?.textContent === name)!;
+      row.querySelector<HTMLButtonElement>('td.act button')!.click();
+      return row;
+    };
+    expect(open('FireRating').querySelector('td.v')!.textContent).toContain('형식의 값이라 이 형식을 쓰는 요소 3개가 모두 바뀝니다');
+    expect(open('Name').querySelector('td.v')!.textContent).not.toContain('형식의 값');
+  });
+
+  // 28차: 한 줄 칸은 줄바꿈을 지우므로(HTML input 값 다듬기) 한 글자만 고쳐도 모든 줄이 붙은 글이 저장되었다
+  it('edits a text with line breaks in a multi-line field: Enter adds a line, Ctrl+Enter applies, CR LF stays CR LF', async () => {
+    const info = wallInfo();
+    info.sets[1]!.props[0]!.value = { k: 'text', v: '첫 줄\r\n둘째 줄' };
+    const h = host();
+    const el = propsView(info, h);
+    document.body.append(el);
+    const row = [...el.querySelectorAll('tr')].find((r) => r.querySelector('th')?.textContent === 'FireRating')!;
+    row.querySelector<HTMLButtonElement>('td.act button')!.click();
+    const area = row.querySelector<HTMLTextAreaElement>('textarea.edit-input')!;
+    expect(area.value).toBe('첫 줄\n둘째 줄');
+    area.value = '첫 줄\n셋째 줄';
+    area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(h.edit).not.toHaveBeenCalled();
+    area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+    await Promise.resolve();
+    expect(h.edit.mock.calls[0]![0]).toMatchObject({ c: 'setProp', prop: 'FireRating', value: { type: 'IFCLABEL', value: '첫 줄\r\n셋째 줄' } });
+  });
+
+  // 28차: 둘 다 「알 수 없음」이고 값을 비워($), IfcLogical의 알 수 없음(.U.)을 그대로 적용해도 값과 형식이 사라졌다
+  it('keeps UNKNOWN as a value of IfcLogical and clears IfcBoolean, naming the empty choice accordingly', () => {
+    const bool = (valueType: string) => ({ id: 9, name: 'X', value: { k: 'bool', v: null }, entity: 'IFCPROPERTYSINGLEVALUE', valueType, editable: true }) as const;
+    expect(parseInput(bool('IFCLOGICAL'), '')).toEqual({ value: 'U' });
+    expect(parseInput(bool('IFCBOOLEAN'), '')).toEqual({ value: null });
+    for (const [type, text] of [['IFCLOGICAL', '알 수 없음'], ['IFCBOOLEAN', '(값 없음)']] as const) {
+      const info = wallInfo();
+      info.sets[1]!.props[1] = bool(type);
+      const el = propsView(info, host());
+      const row = [...el.querySelectorAll('tr')].find((r) => r.querySelector('th')?.textContent === 'X')!;
+      row.querySelector<HTMLButtonElement>('td.act button')!.click();
+      expect([...row.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['예', '아니요', text]);
+    }
   });
 
   it('cancels an edit with Escape and keeps the old value', () => {

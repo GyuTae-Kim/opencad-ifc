@@ -5,7 +5,7 @@
  * 가짜 뷰어는 측정 도구와 앱이 쓰는 기능만 흉내 내고(찍은 점·덧그림·면 강조·고르기 알림), 나머지 함수는 아무것도 하지 않는다.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Annotation3d, MeasureFormat, MeasureHoverSnap, MeasurePoint, MeasureResult, Mesh3d, Pick3d, PickEvent, Viewer3d } from 'opencad-viewer3d';
+import type { Annotation3d, MeasureFormat, MeasureHoverSnap, MeasurePoint, MeasureResult, Mesh3d, Pick3d, PickEvent, SectionState, Viewer3d } from 'opencad-viewer3d';
 import { IfcApp } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { fmtLength, fmtNum } from '../../src/app/format';
@@ -36,6 +36,18 @@ class FakeViewer {
   under: Pick3d | null = null;
   picked: [number, number][] = [];
   readonly canvas = document.createElement('canvas');
+  /** 켜진 단면(28차 — 잰 면을 자른다) */
+  sections: SectionState[] = [];
+  private sectionCb: ((s: SectionState | null, all: SectionState[]) => void) | null = null;
+  onSectionChange(cb: (s: SectionState | null, all: SectionState[]) => void): () => void {
+    this.sectionCb = cb;
+    return () => (this.sectionCb = null);
+  }
+  /** 코어 단면이 바뀐 것처럼: 자르는 평면들(normal·p > offset 쪽이 잘린다) */
+  cut(...planes: [normal: [number, number, number], offset: number][]): void {
+    this.sections = planes.map(([normal, offset]) => ({ normal, offset, axis: null, t: 0.5 }) as unknown as SectionState);
+    this.sectionCb?.(this.sections[0] ?? null, this.sections);
+  }
   measureMode = false;
   cleared = 0;
   hoverCbs = new Set<(s: MeasureHoverSnap | null) => void>();
@@ -422,6 +434,61 @@ describe('MeasureTool area', () => {
     expect(Math.max(...xs)).toBeCloseTo(124, 4);
   });
 
+  // 28차: 섹션 박스로 가린 뒤에도 자르기 전 넓이라, 보이는 4.5 m²에 「면적 10.2 m²」라고 적었다
+  it('measures only the visible part of a face cut by sections, says so, and follows the planes as they move', () => {
+    const { v, t, said } = tool({ name: 'm', toMetre: 1 }, { '1:10': mesh() });
+    t.setKind('area');
+    // x > 1.5를 자른다: 띠 1.5 × 1 + 칸 1 × 1
+    v.cut([[1, 0, 0], 1.5]);
+    t.pickFace(hit(2));
+    expect(said.at(-1)).toBe('보이는 부분 면적 2.5 m²');
+    expect(v.notes).toEqual([{ kind: 'point', a: [0.5, 0.5, 0], label: '2.5 m²' }]);
+    // 테두리도 잘린 자리에서 닫힌다: 1.5 + 1 + 0.5 + 1 + 1 + 2
+    expect(segLength(v.segs!)).toBeCloseTo(7, 5);
+    expect(Math.max(...v.segs!.filter((_, i) => i % 3 === 0))).toBeCloseTo(1.5, 5);
+    // 코어 미리 강조는 잘리기 전 면 전체를 칠하므로 두지 않는다. 가리킨 잘린 면도 보이는 부분의 테두리만(떠나면 걷는다)
+    expect(v.preview).toBeNull();
+    v.cut([[1, 0, 0], 1.5], [[0, 0, 1], 0.5]);
+    t.hoverFace(hit(6, { point: [0, 0.5, 0.2] }));
+    expect(v.preview).toBeNull();
+    expect(segLength(v.segs!)).toBeCloseTo(7 + 3, 5);
+    t.hoverFace(null);
+    expect(segLength(v.segs!)).toBeCloseTo(7, 5);
+    // 상자처럼 여러 평면: 0.25 ≤ x ≤ 1.5 · y ≤ 0.5(누른 점은 남는 쪽)
+    v.cut([[1, 0, 0], 1.5], [[-1, 0, 0], -0.25], [[0, 1, 0], 0.5]);
+    t.recut();
+    expect(said.at(-1)).toBe('보이는 부분 면적 0.625 m²');
+    expect(segLength(v.segs!)).toBeCloseTo(3.5, 5);
+    // 누른 점이 잘려 나가면 글은 남은 부분 안으로 옮긴다
+    v.cut([[-1, 0, 0], -1.5]);
+    t.recut();
+    expect(said.at(-1)).toBe('보이는 부분 면적 0.5 m²');
+    const at = v.notes![0]!.a;
+    expect(at[0] > 1.5 && at[0] < 2 && at[1] > 0 && at[1] < 1).toBe(true);
+    // 더한 면(x = 0의 세운 면)이 통째로 잘리면 글 없이 합계에 0으로 든다
+    t.pickFace(hit(6, { point: [0, 0.5, 0.5] }), true);
+    expect(said.at(-1)).toBe('보이는 부분 면적 합계 0.5 m²(면 2개)');
+    expect(v.notes).toHaveLength(1);
+    // 면과 만나지 않는 평면과 면 위에 놓인 평면(층 평면이 바닥 면에 닿는 때)은 자르지 않은 것과 같다
+    v.cut([[1, 0, 0], 5], [[0, 0, -1], 0]);
+    t.recut();
+    expect(said.at(-1)).toBe('면적 합계 4 m²(면 2개)');
+    v.cut();
+    t.recut();
+    expect(said.at(-1)).toBe('면적 합계 4 m²(면 2개)');
+    expect(segLength(v.segs!)).toBeCloseTo(12, 5);
+  });
+
+  it('cuts the face in scene coordinates through the mesh origin and instance matrix', () => {
+    const scale = Float64Array.from([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 100, 200, 300, 1]);
+    const { v, t, said } = tool({ name: 'm', toMetre: 1 }, { '1:10': mesh({ matrix: scale, origin: [10, 0, 0] }) });
+    t.setKind('area');
+    // 장면 x 120~124의 띠와 120~122의 칸을 x = 123에서 자른다
+    v.cut([[1, 0, 0], 123]);
+    t.pickFace(hit(0, { point: [121, 201, 300] }));
+    expect(said.at(-1)).toBe('보이는 부분 면적 10 m²');
+  });
+
   it('previews the face under the pointer and goes back to the last measured face when it leaves', () => {
     const { v, t } = tool({ name: 'm', toMetre: 1 }, { '1:10': mesh() });
     t.setKind('area');
@@ -652,6 +719,20 @@ describe('measuring in the app', () => {
     key('a');
     corner();
     expect(status().textContent).toBe('각도 120.925°');
+  });
+
+  it('measures the face again when a section is switched on, moved or off in the app (28차)', async () => {
+    const { fake, key, status } = await opened();
+    key('r');
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: 2, point: [0.5, 0.5, 0] }, { clicks: 1 } as PickEvent);
+    const whole = status().textContent!;
+    expect(whole).toMatch(/^면적 /);
+    fake.cut([[1, 0, 0], 1.5]);
+    const cut = status().textContent!;
+    expect(cut).toMatch(/^보이는 부분 면적 /);
+    expect(parseFloat(cut.replace(/^\D+/, '')) / parseFloat(whole.replace(/^\D+/, ''))).toBeCloseTo(2.5 / 3, 6);
+    fake.cut();
+    expect(status().textContent).toBe(whole);
   });
 
   it('offers the three kinds in the measure button menu, switches between them and shows the keys', async () => {
