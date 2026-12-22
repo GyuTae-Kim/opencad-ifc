@@ -1,11 +1,13 @@
 /**
- * 층 평면·단면 DXF 쓰기(17차, 순수 — DOM 없음): 단면선(plancut.ts PlanCut)을 AutoCAD 2000 판(R2000, $ACADVER AC1015) ASCII DXF 글 하나로.
+ * 층 평면·단면 DXF 쓰기(17차, 순수 — DOM 없음): 단면선(plancut.ts PlanCut)과 19차부터 해치·너머 모서리(beyond.ts)를 AutoCAD 2000 판(R2000, $ACADVER AC1015) ASCII DXF 글 하나로.
  * 앱은 「층 평면 DXF로 저장」·「단면 DXF로 저장」(18차)을 누를 때 이 모듈(자르기 plancut.ts와 앱 장면에서 DXF 글까지 잇는 cutDxf, 지금 켜진 단면에서
- * 자를 평면을 고르는 sectionJob, 알림·메뉴 글 포함)을 나눠 받는다 — 첫 화면 JS 밖.
+ * 자를 평면을 고르는 sectionJob, 알림·메뉴 글, 19차 beyond.ts 포함)을 나눠 받는다 — 첫 화면 JS 밖.
  *
  * 짜임 — R13 이상(AC1015) 파일이라 AutoCAD가 쓰는 꼴의 필수 객체를 모두 둔다(17차 리드 검토: 「Writing a DXF File」의 「빼도 된다」는 R12 무렵 꼴에
  * 기대는 글이라 R2000 머리를 단 파일에는 믿지 않는다 — BLOCK_RECORD 표·*Model_Space/*Paper_Space 블록·OBJECTS 루트 사전·도형 주인이 없으면 열기를 거부할 수 있음):
  * - HEADER: $ACADVER AC1015 · $DWGCODEPAGE · $EXTMIN/$EXTMAX · $INSUNITS · $MEASUREMENT · $HANDSEED(쓴 핸들 최댓값 + 1).
+ * - CLASSES(19차): 이 파일에 쓰는 클래스 객체 셋(ACDBDICTIONARYWDFLT · ACDBPLACEHOLDER · LAYOUT) — 1 DXF 이름 · 2 C++ 이름 · 3 응용 프로그램 · 90 · 280 · 281
+ *   (OpenCAD DWG 앱 src/io/dxf/writer.ts writeClasses·classes.ts — AutoCAD가 저장한 DXF에서 확인한 값. 91 개수는 R2004부터).
  * - TABLES: VPORT(*ACTIVE — 도면 범위 가운데를 봄) · LTYPE(ByBlock·ByLayer·Continuous) · LAYER(0 + 클래스별) · STYLE(Standard) · VIEW·UCS(빈 표) ·
  *   APPID(ACAD) · DIMSTYLE(Standard) · BLOCK_RECORD(*Model_Space·*Paper_Space). 표 머리는 0 TABLE · 2 이름 · 5 핸들 · 330 0 · 100 AcDbSymbolTable · 70 항목 수,
  *   항목은 5 핸들(DIMSTYLE만 105) · 330 그 표의 핸들 · 100 AcDbSymbolTableRecord · 100 하위 표지 · 2 이름 · 70 플래그.
@@ -21,32 +23,53 @@
  *   331 마지막 활성 뷰포트(Model만 — VPORT *ACTIVE). AcDbPlotSettings 칸과 값은 OpenCAD DWG 앱이 AutoCAD 기본 서식을 따라 정한 새 도면 꼴
  *   (src/io/dxf/wobjects.ts plotSettings — R2004 전 판의 칸 차례, src/core/newdoc.ts — 플롯 장치 none_device, 미터법 ISO A3 420 × 297 mm · 영국식 ANSI A,
  *   플래그 Model 1712 · Layout1 688, 플롯 종류 Model 0 · Layout1 5, 표준 축척 Model 0 · Layout1 16)를 그대로 따른다. 소유 사전에는 그 주인을 반응자(102)로 둔다.
+ *   19차 나머지 필수 사전: ACAD_MLINESTYLE(Standard 다중선 스타일 — ±0.5 두 줄 BYLAYER), 빈 ACAD_PLOTSETTINGS, ACAD_PLOTSTYLENAME(기본값이 있는 사전
+ *   ACDBDICTIONARYWDFLT — Normal 자리 표시 ACDBPLACEHOLDER가 기본값 340)과 도면층마다 370 선가중치 · 390 플롯 스타일(그 Normal). OpenCAD DWG 앱이
+ *   「필수 항목(없으면 만든다)」으로 두는 꼴과 값 그대로(WRITER_NOTES.md · wcontext.ts · wobjects.ts · wtables.ts layer). 플롯 스타일 방식은 색 종속($PSTYLEMODE 1 — 그 앱 기본값).
+ * 도면층(19차): 단면선은 클래스 이름(17차 그대로), 너머 모서리는 <클래스>-MBND, 잘린 면 해치는 <클래스>-PATT. 미국 CAD 표준(NCS — AIA 「CAD Layer Guidelines」)의
+ *   단면·상세 도면층 끝 이름 MBND(Material beyond section cut)·PATT(Textures and hatch patterns)·MCUT(Material cut by section)를 따른다(검색 요지 — 표준 글은 읽지 못했다).
+ *   결정(2026-12-22): 단면선 도면층에는 MCUT를 붙이지 않는다(17·18차 파일로 만든 도면층 설정이 그대로 듣게). 너머 선은 진한 회색 8·선가중치 0.13 mm,
+ *   해치는 옅은 회색 9 — 검정·흰 바탕 어느 쪽에서도 단면선(클래스 색·기본 선가중치)이 두드러지게.
+ * 해치(19차 — DXF Reference 「HATCH」·「Boundary Path Data」): 100 AcDbHatch · 10/20/30(고도) · 210/220/230 · 2 SOLID · 70 1(단색) · 71 0(연관 없음) · 91 경계 수 ·
+ *   경계마다 92(1 바깥 + 2 폴리선, 구멍은 16 + 2) · 72 0 · 73 1 · 93 점 수 · 10/20 · 97 0 · 75 0 · 76 1 · 98 0. 무늬 해치(ANSI31 등)는 도면 축척에 맞춘 무늬 크기를
+ *   골라야 하는데 저장할 때는 축척을 모르므로 축척과 상관없는 단색으로 채운다(CAD에서 그 도면층의 해치를 골라 무늬를 바꿀 수 있다).
+ * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 단면선.
  * 근거는 Autodesk 「DXF Reference」(AutoCAD DXF 도움말)만 — 읽은 쪽: 「Writing a DXF File」(LTYPE 표는 LAYER 표보다 앞, 끝은 EOF),
  * 「HEADER Section Group Codes」($ACADVER AC1015 = AutoCAD 2000, $HANDSEED = 다음에 쓸 핸들, $INSUNITS 0 단위 없음 · 1 in · 2 ft · 4 mm · 5 cm · 6 m ·
  * 7 km · 10 yd · 14 dm …, $MEASUREMENT 0 영국식 · 1 미터법), 「About Symbol Table Group Codes」(표 머리 0/2/5/100 AcDbSymbolTable/70, LTYPE 표는 늘 LAYER 표보다 앞,
- * 표 끝 ENDTAB, DIMSTYLE 핸들은 5가 아니라 105), 18차 「LAYOUT」·「BLOCK_RECORD」. 핸들은 겹치지 않는 16진수(1부터 차례로).
+ * 표 끝 ENDTAB, DIMSTYLE 핸들은 5가 아니라 105), 18차 「LAYOUT」·「BLOCK_RECORD」, 19차 「HATCH」·「Boundary Path Data」. 핸들은 겹치지 않는 16진수(1부터 차례로).
  * 이어진 단면선(점 셋 이상이거나 닫힘)은 LWPOLYLINE(90 점 수 · 70 닫힘 1 · 38 높이 · 10/20 점), 선분 하나는 LINE(10/20/30 · 11/21/31).
  * 높이는 PlanCut.z — 수평 단면은 절단 높이, 수직 단면(X·Y — 도면 y가 높이)은 0.
  * 글은 ASCII만(도면층 이름은 IFC 클래스 이름 — 그 밖 글자는 _) · 줄 끝 CRLF · 그룹 코드는 AutoCAD가 쓰는 꼴처럼 세 칸 오른쪽 맞춤.
  * 좌표는 모형 좌표(원점 이동 shift를 되돌린 파일 좌표)·모형 길이 단위이고, 소수 자리는 10 µm까지(mm 2자리, m 5자리 — 장면 그물이 float32라 그 아래는 잡음).
  */
 import type { ExpressId } from '../contracts';
+import { beyondSteps } from './beyond';
 import { fmtCount, lengthDecimals } from './format';
-import { cutPlan, DRAWING_AXES, planElements, type CutAxis, type CutOptions, type PlanCut, type SceneMesh } from './plancut';
+import { cutPlan, DRAWING_AXES, growBounds, planElements, type CutAxis, type CutOptions, type PlanCut, type PlanLine, type SceneMesh } from './plancut';
 import { BOX_IDS, sectionKind } from './section';
 
-/** 절단 높이에서 잘린 형상이 없을 때(빈 도면을 저장하지 않는다) */
-export const PLAN_DXF_EMPTY = '이 층의 절단 높이(바닥 + 1.2 m)에서 잘린 형상이 없어 DXF를 만들지 않았습니다.';
+/** 절단 높이와 그 아래에 그릴 형상이 없을 때(빈 도면을 저장하지 않는다). 19차: 잘린 형상이 없어도 아래로 보이는 모서리가 있으면 저장한다 */
+export const PLAN_DXF_EMPTY = '이 층의 절단 높이(바닥 + 1.2 m)와 그 아래에 보이는 형상이 없어 DXF를 만들지 않았습니다.';
 /** 형상을 아직 만드는 중일 때(받은 데까지만 자르지 않는다) */
 export const PLAN_DXF_LOADING = '형상을 다 만든 뒤에 DXF로 저장할 수 있습니다.';
-/** 저장한 뒤 알림(단면선 = LWPOLYLINE·LINE 도형 수) */
-export const planSavedText = (lines: number, layers: number): string => `층 평면 DXF를 저장했습니다(단면선 ${fmtCount(lines)}개 · 도면층 ${fmtCount(layers)}개).`;
-/** 축 단면이 보이는 형상을 지나지 않을 때(18차) */
-export const SECTION_DXF_EMPTY = '이 단면에서 잘린 형상이 없어 DXF를 만들지 않았습니다.';
-/** 고른 섹션 박스 면이 형상을 지나지 않을 때(18차 — 처음 만든 상자는 형상 둘레에 여유를 두어 어느 면도 형상을 지나지 않는다: 면을 옮기는 길까지) */
-export const BOX_DXF_EMPTY = '고른 섹션 박스 면에서 잘린 형상이 없어 DXF를 만들지 않았습니다. 손잡이를 끌거나 「범위 입력」으로 그 면을 형상 안으로 옮겨 주세요.';
+/** 만드는 데 오래 걸릴 때(1초 — 큰 모형의 너머 모서리, 19차) */
+export const DXF_WORKING = 'DXF를 만드는 중입니다. 큰 모형은 시간이 걸립니다.';
+/** 도형 수: 단면선·너머 모서리(LWPOLYLINE·LINE)와 해치(HATCH), 도형이 놓인 도면층 수 */
+export interface DrawingCounts {
+  lines: number;
+  fills: number;
+  beyond: number;
+  layers: number;
+}
+/** 저장한 뒤 알림 */
+export const planSavedText = (c: DrawingCounts): string => `층 평면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 도면층 ${fmtCount(c.layers)}개).`;
+/** 축 단면과 그 너머에 그릴 형상이 없을 때(18차) */
+export const SECTION_DXF_EMPTY = '이 단면과 그 너머에 보이는 형상이 없어 DXF를 만들지 않았습니다.';
+/** 고른 섹션 박스 면과 상자 안에 그릴 형상이 없을 때(18차 — 19차부터 처음 만든 상자의 면은 형상을 지나지 않아도 그 면에서 본 입면도·평면도를 저장한다) */
+export const BOX_DXF_EMPTY = '고른 섹션 박스 면과 상자 안에 보이는 형상이 없어 DXF를 만들지 않았습니다. 손잡이를 끌거나 「범위 입력」으로 상자를 형상에 맞춰 주세요.';
 /** 단면 DXF를 저장한 뒤 알림(18차) */
-export const sectionSavedText = (lines: number, layers: number): string => `단면 DXF를 저장했습니다(단면선 ${fmtCount(lines)}개 · 도면층 ${fmtCount(layers)}개).`;
+export const sectionSavedText = (c: DrawingCounts): string => `단면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 도면층 ${fmtCount(c.layers)}개).`;
 /** 섹션 박스에서 자를 면을 고르는 메뉴 이름(18차) */
 export const BOX_FACE_MENU = '자를 섹션 박스 면';
 /**
@@ -117,9 +140,28 @@ const CLASS_COLORS: Record<string, number> = {
 };
 const LAYER_COLORS = [5, 30, 40, 140, 200, 210, 9, 6, 2];
 
+/** 너머 모서리·해치 도면층 꼬리(19차 — 맨 위 주석 「도면층」)와 그 색·선가중치(100분의 1 mm, −3 = 기본값) */
+export const BEYOND_LAYER = '-MBND';
+export const HATCH_LAYER = '-PATT';
+const layerOf = (cls: string, tail = ''): string => (layerName(cls) || '0') + tail;
+/** PlanCut의 도형이 놓일 도면층 이름들(그리는 차례 — 해치 · 너머 · 단면선) */
+const layersOf = (cut: PlanCut): string[] => [
+  ...(cut.fills ?? []).map((e) => layerOf(e.layer, HATCH_LAYER)),
+  ...(cut.beyond ?? []).map((e) => layerOf(e.layer, BEYOND_LAYER)),
+  ...cut.elements.map((e) => layerOf(e.layer)),
+];
+
+/** 이 파일에 쓰는 클래스 객체(CLASSES 절 — 맨 위 주석): DXF 이름 · C++ 이름 */
+const CLASSES = [
+  ['ACDBDICTIONARYWDFLT', 'AcDbDictionaryWithDefault'],
+  ['ACDBPLACEHOLDER', 'AcDbPlaceHolder'],
+  ['LAYOUT', 'AcDbLayout'],
+] as const;
+
 /**
- * 층 평면·단면 단면선 → DXF 글. toMetre: 모형 길이 단위의 m 배율($INSUNITS·$MEASUREMENT와 소수 자리, 배치의 용지 단위).
- * 도면층은 「0」과 단면선이 있는 클래스(이름 차례), 도형은 요소 차례(같은 요소의 선은 이은 차례). 절 차례는 HEADER · TABLES · BLOCKS · ENTITIES · OBJECTS · EOF
+ * 층 평면·단면 단면선(19차: 해치·너머 모서리도) → DXF 글. toMetre: 모형 길이 단위의 m 배율($INSUNITS·$MEASUREMENT와 소수 자리, 배치의 용지 단위).
+ * 도면층은 「0」과 도형이 있는 도면층(이름 차례), 도형은 해치 · 너머 모서리 · 단면선 차례로 요소 차례(같은 요소의 선은 이은 차례).
+ * 절 차례는 HEADER · CLASSES · TABLES · BLOCKS · ENTITIES · OBJECTS · EOF
  */
 export function planDxf(cut: PlanCut, toMetre: number): string {
   const dec = coordDecimals(toMetre);
@@ -167,10 +209,27 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   const layoutDict = handle();
   const modelLayout = handle();
   const paperLayout = handle();
+  const mlineDict = handle();
+  const mlineStandard = handle();
+  const plotSettingsDict = handle();
+  const plotStyleDict = handle();
+  const plotStyleNormal = handle();
 
-  const layers = [...new Set(cut.elements.map((e) => layerName(e.layer) || '0'))].filter((n) => n !== '0').sort();
+  const layers = [...new Set(layersOf(cut))].filter((n) => n !== '0').sort();
   const b = cut.bounds ?? [0, 0, 0, 0];
   const z = r(cut.z);
+  put(0, 'SECTION');
+  put(2, 'CLASSES');
+  for (const [name, cpp] of CLASSES) {
+    put(0, 'CLASS');
+    put(1, name);
+    put(2, cpp);
+    put(3, 'ObjectDBX Classes');
+    put(90, 0);
+    put(280, 0);
+    put(281, 0);
+  }
+  put(0, 'ENDSEC');
   put(0, 'SECTION');
   put(2, 'TABLES');
   // 뷰포트: 처음 열 때 도면 범위 가운데를 범위보다 조금 크게 본다(41 = 화면 가로세로 비)
@@ -202,8 +261,11 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   let spare = 0;
   for (const name of ['0', ...layers]) {
     record('LAYER', t, 'AcDbLayerTableRecord', name);
-    put(62, name === '0' ? 7 : (CLASS_COLORS[name] ?? LAYER_COLORS[spare++ % LAYER_COLORS.length]!));
+    const beyond = name.endsWith(BEYOND_LAYER);
+    put(62, name === '0' ? 7 : beyond ? 8 : name.endsWith(HATCH_LAYER) ? 9 : (CLASS_COLORS[name] ?? LAYER_COLORS[spare++ % LAYER_COLORS.length]!));
     put(6, 'Continuous');
+    put(370, beyond ? 13 : -3);
+    put(390, plotStyleNormal);
   }
   put(0, 'ENDTAB');
   // 글자 모양 Standard(높이 0 = 정하지 않음, 너비 비 1, 글꼴 txt)
@@ -266,64 +328,99 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
 
   put(0, 'SECTION');
   put(2, 'ENTITIES');
-  for (const e of cut.elements) {
-    const name = layerName(e.layer) || '0';
-    for (const l of e.lines) {
-      const p = l.points;
-      const line = p.length === 4 && !l.closed;
-      put(0, line ? 'LINE' : 'LWPOLYLINE');
-      put(5, handle());
-      put(330, model);
-      put(100, 'AcDbEntity');
-      put(8, name);
-      if (line) {
-        put(100, 'AcDbLine');
-        put(10, r(p[0]!));
-        put(20, r(p[1]!));
-        put(30, z);
-        put(11, r(p[2]!));
-        put(21, r(p[3]!));
-        put(31, z);
-        continue;
-      }
-      put(100, 'AcDbPolyline');
-      put(90, p.length / 2);
-      put(70, l.closed ? 1 : 0);
-      put(38, z);
-      for (let i = 0; i + 1 < p.length; i += 2) {
-        put(10, r(p[i]!));
-        put(20, r(p[i + 1]!));
-      }
+  /** 모형 공간 도형 머리(핸들 · 주인 · 도면층 · 하위 표지) */
+  const entity = (type: string, layer: string, marker: string): void => {
+    put(0, type);
+    put(5, handle());
+    put(330, model);
+    put(100, 'AcDbEntity');
+    put(8, layer);
+    put(100, marker);
+  };
+  const vertices = (p: readonly number[]): void => {
+    for (let i = 0; i + 1 < p.length; i += 2) {
+      put(10, r(p[i]!));
+      put(20, r(p[i + 1]!));
     }
-  }
+  };
+  const draw = (l: PlanLine, layer: string): void => {
+    const p = l.points;
+    if (p.length === 4 && !l.closed) {
+      entity('LINE', layer, 'AcDbLine');
+      put(10, r(p[0]!));
+      put(20, r(p[1]!));
+      put(30, z);
+      put(11, r(p[2]!));
+      put(21, r(p[3]!));
+      put(31, z);
+      return;
+    }
+    entity('LWPOLYLINE', layer, 'AcDbPolyline');
+    put(90, p.length / 2);
+    put(70, l.closed ? 1 : 0);
+    put(38, z);
+    vertices(p);
+  };
+  for (const e of cut.fills ?? [])
+    for (const region of e.regions) {
+      entity('HATCH', layerOf(e.layer, HATCH_LAYER), 'AcDbHatch');
+      put(10, '0.0');
+      put(20, '0.0');
+      put(30, z);
+      put(210, '0.0');
+      put(220, '0.0');
+      put(230, '1.0');
+      put(2, 'SOLID');
+      put(70, 1);
+      put(71, 0);
+      put(91, region.length);
+      region.forEach((p, i) => {
+        put(92, i ? 18 : 3);
+        put(72, 0);
+        put(73, 1);
+        put(93, p.length / 2);
+        vertices(p);
+        put(97, 0);
+      });
+      put(75, 0);
+      put(76, 1);
+      put(98, 0);
+    }
+  for (const e of cut.beyond ?? []) for (const l of e.lines) draw(l, layerOf(e.layer, BEYOND_LAYER));
+  for (const e of cut.elements) for (const l of e.lines) draw(l, layerOf(e.layer));
   put(0, 'ENDSEC');
 
-  // 객체: 루트 사전 안에 빈 ACAD_GROUP 사전과 ACAD_LAYOUT 사전(281 1 = 같은 이름은 있는 것을 둠), 배치 Model·Layout1(18차)
+  // 객체: 루트 사전 안에 빈 ACAD_GROUP·ACAD_PLOTSETTINGS와 ACAD_LAYOUT(배치 Model·Layout1 — 18차)·ACAD_MLINESTYLE·ACAD_PLOTSTYLENAME 사전(19차)
   put(0, 'SECTION');
   put(2, 'OBJECTS');
-  put(0, 'DICTIONARY');
-  put(5, root);
-  put(330, 0);
-  put(100, 'AcDbDictionary');
-  put(281, 1);
-  put(3, 'ACAD_GROUP');
-  put(350, group);
-  put(3, 'ACAD_LAYOUT');
-  put(350, layoutDict);
-  put(0, 'DICTIONARY');
-  put(5, group);
-  owned(root);
-  put(100, 'AcDbDictionary');
-  put(281, 1);
-  put(0, 'DICTIONARY');
-  put(5, layoutDict);
-  owned(root);
-  put(100, 'AcDbDictionary');
-  put(281, 1);
-  put(3, 'Model');
-  put(350, modelLayout);
-  put(3, 'Layout1');
-  put(350, paperLayout);
+  /** 사전(281 1 = 같은 이름은 있는 것을 둠). 루트(주인 0)만 반응자가 없다. fallback은 기본값이 있는 사전의 기본 객체 */
+  const dictionary = (h: string, owner: string, entries: readonly (readonly [string, string])[], fallback?: string): void => {
+    put(0, fallback ? 'ACDBDICTIONARYWDFLT' : 'DICTIONARY');
+    put(5, h);
+    if (owner === '0') put(330, 0);
+    else owned(owner);
+    put(100, 'AcDbDictionary');
+    put(281, 1);
+    for (const [name, ref] of entries) {
+      put(3, name);
+      put(350, ref);
+    }
+    if (!fallback) return;
+    put(100, 'AcDbDictionaryWithDefault');
+    put(340, fallback);
+  };
+  dictionary(root, '0', [
+    ['ACAD_GROUP', group],
+    ['ACAD_LAYOUT', layoutDict],
+    ['ACAD_MLINESTYLE', mlineDict],
+    ['ACAD_PLOTSETTINGS', plotSettingsDict],
+    ['ACAD_PLOTSTYLENAME', plotStyleDict],
+  ]);
+  dictionary(group, root, []);
+  dictionary(layoutDict, root, [
+    ['Model', modelLayout],
+    ['Layout1', paperLayout],
+  ]);
   const metric = measurement(insUnits(toMetre)) === 1;
   const far = dxfReal(1e20, dec);
   for (const [h, name, space, tab] of [[modelLayout, 'Model', model, 0], [paperLayout, 'Layout1', paper, 1]] as const) {
@@ -374,6 +471,28 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
     put(330, space);
     if (isModel) put(331, vport);
   }
+  dictionary(mlineDict, root, [['Standard', mlineStandard]]);
+  put(0, 'MLINESTYLE');
+  put(5, mlineStandard);
+  owned(mlineDict);
+  put(100, 'AcDbMlineStyle');
+  put(2, 'Standard');
+  put(70, 0);
+  put(3, '');
+  put(62, 256);
+  put(51, '90.0');
+  put(52, '90.0');
+  put(71, 2);
+  for (const offset of ['0.5', '-0.5']) {
+    put(49, offset);
+    put(62, 256);
+    put(6, 'BYLAYER');
+  }
+  dictionary(plotSettingsDict, root, []);
+  dictionary(plotStyleDict, root, [['Normal', plotStyleNormal]], plotStyleNormal);
+  put(0, 'ACDBPLACEHOLDER');
+  put(5, plotStyleNormal);
+  owned(plotStyleDict);
   put(0, 'ENDSEC');
   put(0, 'EOF');
 
@@ -399,30 +518,57 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   hput(70, units);
   hput(9, '$MEASUREMENT');
   hput(70, measurement(units));
+  hput(9, '$PSTYLEMODE');
+  hput(290, 1);
   hput(9, '$HANDSEED');
   hput(5, next.toString(16).toUpperCase());
   hput(0, 'ENDSEC');
   return [...head, ...body].join('\r\n') + '\r\n';
 }
 
-/** 단면선 수(LWPOLYLINE·LINE 도형 수)와 도형이 놓인 도면층 수 */
-export function planCounts(cut: PlanCut): { lines: number; layers: number } {
-  return { lines: cut.elements.reduce((n, e) => n + e.lines.length, 0), layers: new Set(cut.elements.map((e) => layerName(e.layer) || '0')).size };
+/** 너머 모서리를 이만큼(ms) 만들 때마다 화면에 차례를 넘긴다 */
+const SLICE_MS = 50;
+
+/** 도형 수와 도형이 놓인 도면층 수 */
+export function planCounts(cut: PlanCut): DrawingCounts {
+  return {
+    lines: cut.elements.reduce((n, e) => n + e.lines.length, 0),
+    fills: (cut.fills ?? []).reduce((n, e) => n + e.regions.length, 0),
+    beyond: (cut.beyond ?? []).reduce((n, e) => n + e.lines.length, 0),
+    layers: new Set(layersOf(cut)).size,
+  };
 }
 
 /**
- * 앱 장면(SceneBuilder의 products·meshes)에서 층 평면·단면 DXF 글까지: include(id)가 참인 요소를 cut(절단 평면 — 섹션 박스는 면의 사각형 clip까지)에서 잘라 DXF로.
- * 잘린 단면선이 없으면 null(앱이 그 DxfJob의 empty 글을 알린다)
+ * 앱 장면(SceneBuilder의 products·meshes)에서 층 평면·단면 DXF 글까지: include(id)가 참인 요소를 cut(절단 평면 — 섹션 박스는 면의 사각형 clip까지)에서 자르고
+ * 그 너머로 보이는 모서리를 더해(19차) DXF로. 그릴 것이 없으면 null(앱이 그 DxfJob의 empty 글을 알린다).
+ * 너머 모서리는 큰 모형에서 몇 초 걸리므로 SLICE_MS마다 화면에 차례를 넘기고, 그때 live()가 거짓이면(문서를 바꿈) 그치고 null
  */
-export function cutDxf(
+export async function cutDxf(
   scene: { products: ReadonlyMap<ExpressId, { meshes: readonly string[]; bbox: ArrayLike<number> }>; meshes: readonly SceneMesh[] },
   include: (id: ExpressId) => boolean,
   layer: (id: ExpressId) => string,
   cut: CutOptions,
-): { text: string; lines: number; layers: number } | null {
-  const plan = cutPlan(planElements(scene.products, scene.meshes, include, layer), cut);
-  const count = planCounts(plan);
-  return count.lines ? { text: planDxf(plan, cut.toMetre), ...count } : null;
+  live: () => boolean = () => true,
+): Promise<{ text: string; counts: DrawingCounts } | null> {
+  const elements = planElements(scene.products, scene.meshes, include, layer);
+  const plan = cutPlan(elements, cut);
+  const steps = beyondSteps(elements, cut);
+  for (let from = performance.now(); ; ) {
+    const s = steps.next();
+    if (s.done) {
+      Object.assign(plan, s.value);
+      break;
+    }
+    if (performance.now() - from < SLICE_MS) continue;
+    await new Promise((r) => setTimeout(r));
+    if (!live()) return null;
+    from = performance.now();
+  }
+  // 범위: 너머 모서리까지(해치는 단면선 안쪽이라 넓히지 않는다)
+  for (const e of plan.beyond!) for (const l of e.lines) growBounds((plan.bounds ??= [Infinity, Infinity, -Infinity, -Infinity]), l.points);
+  const counts = planCounts(plan);
+  return counts.lines + counts.beyond ? { text: planDxf(plan, cut.toMetre), counts } : null;
 }
 
 /** 저장할 DXF 하나(18차 — 앱 saveCutDxf가 받는다): 자를 평면, 파일 이름 꼬리(<원본 이름>-<꼬리>.dxf), 잘린 형상이 없을 때 알림, 저장한 뒤 알림 */
@@ -430,7 +576,7 @@ export interface DxfJob {
   cut: CutOptions;
   tail: string;
   empty: string;
-  saved: (lines: number, layers: number) => string;
+  saved: (c: DrawingCounts) => string;
 }
 
 /** 층 평면 DXF(17차): 절단 높이 z(장면 — section.ts planCutZ), 이름 <원본 이름>-<층 이름>-plan.dxf */
@@ -449,7 +595,8 @@ export interface SectionPlaneLike {
 /**
  * 지금 켜진 단면에서 자를 평면(18차 — 「단면 DXF로 저장」). face가 null이면 축 단면(X·Y·Z — 평면 하나), 아니면 섹션 박스의 그 면(section.ts boxPlanes 차례 번호)을
  * 상자의 다른 두 축 범위(clip)로. 켜진 단면이 그 종류가 아니면(그 사이 바꾸거나 껐으면) null.
- * 평면의 축 좌표는 offset ÷ normal[축](±1 — 「방향 뒤집기」로 법선이 −축이어도 같은 좌표). 이름 꼬리는 section-X-<좌표> · box-Zmax-<좌표>
+ * 평면의 축 좌표는 offset ÷ normal[축](±1 — 「방향 뒤집기」로 법선이 −축이어도 같은 좌표), 잘라 낸 쪽(19차 CutOptions.side)은 법선의 부호
+ * (코어 규칙 normal·p > offset 쪽을 잘라 낸다 — 상자 면은 바깥쪽)이고 섹션 박스는 맞은편 면까지의 깊이만 너머로 본다. 이름 꼬리는 section-X-<좌표> · box-Zmax-<좌표>
  * (모형 좌표·모형 길이 단위, 소수는 층 높이 글처럼 단위에 맞춰 줄임)
  */
 export function sectionJob(all: readonly SectionPlaneLike[], face: number | null, shift: readonly number[], toMetre: number): DxfJob | null {
@@ -462,7 +609,7 @@ export function sectionJob(all: readonly SectionPlaneLike[], face: number | null
     if (axis === null) return null;
     const z = coord(all[0], axis);
     if (!Number.isFinite(z)) return null;
-    return { cut: { z, axis, shift, toMetre }, tail: `section-${'XYZ'[axis]}-${pos(z, axis)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText };
+    return { cut: { z, axis, side: all[0]!.normal[axis]! < 0 ? -1 : 1, shift, toMetre }, tail: `section-${'XYZ'[axis]}-${pos(z, axis)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText };
   }
   if (kind !== 'box' || !Number.isInteger(face) || face < 0 || face >= BOX_IDS.length) return null;
   // 상자 [x0, y0, z0, x1, y1, z1](장면 좌표): 평면 i는 축 i >> 1의 최대(짝수)·최소(홀수) 쪽
@@ -473,7 +620,7 @@ export function sectionJob(all: readonly SectionPlaneLike[], face: number | null
   const [ua, va] = DRAWING_AXES[axis]!;
   const z = box[axis + (face % 2 ? 0 : 3)]!;
   return {
-    cut: { z, axis, clip: [box[ua]!, box[va]!, box[ua + 3]!, box[va + 3]!], shift, toMetre },
+    cut: { z, axis, side: face % 2 ? -1 : 1, depth: box[axis + 3]! - box[axis]!, clip: [box[ua]!, box[va]!, box[ua + 3]!, box[va + 3]!], shift, toMetre },
     tail: `box-${'XYZ'[axis]}${face % 2 ? 'min' : 'max'}-${pos(z, axis)}`,
     empty: BOX_DXF_EMPTY,
     saved: sectionSavedText,

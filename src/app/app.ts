@@ -72,9 +72,9 @@ export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 �
  */
 export const TOOLS_NO_VIEWER = '3D 보기가 없어 전체 보기·표준 뷰·단면·측정을 쓸 수 없습니다(WebGL2가 필요합니다).';
 /** 「층 평면 DXF로 저장」 곁 안내(툴팁, 17차). 층 평면 보기에서만 쓸 수 있다는 것까지 */
-export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소를 자른 단면선을 IFC 클래스별 도면층의 DXF로 저장합니다. 층 목록에서 「평면」을 켜면 쓸 수 있습니다.';
-/** 「단면 DXF로 저장」 곁 안내(툴팁, 18차). 쓸 수 있는 때(축 단면·섹션 박스)와 섹션 박스는 고른 면 하나로 상자 안만 자른다는 것까지 */
-export const SECTION_DXF_HINT = '단면 메뉴의 단면 X·Y·Z나 섹션 박스가 켜졌을 때 보이는 요소를 그 단면에서 자른 단면선을 IFC 클래스별 도면층의 DXF로 저장합니다. 섹션 박스는 고른 면 하나로 상자 안만 자릅니다.';
+export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소를 자른 단면선과 해치, 그 아래로 보이는 모서리를 IFC 클래스별 도면층의 DXF로 저장합니다. 층 목록에서 「평면」을 켜면 쓸 수 있습니다.';
+/** 「단면 DXF로 저장」 곁 안내(툴팁, 18차). 쓸 수 있는 때(축 단면·섹션 박스)와 섹션 박스는 고른 면 하나에서 상자 안만 그린다는 것까지 */
+export const SECTION_DXF_HINT = '단면 메뉴의 단면 X·Y·Z나 섹션 박스가 켜졌을 때 보이는 요소를 그 단면에서 자른 단면선과 해치, 그 너머로 보이는 모서리를 IFC 클래스별 도면층의 DXF로 저장합니다. 섹션 박스는 고른 면 하나에서 상자 안만 그립니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -209,6 +209,8 @@ export class IfcApp {
   private mtool: MeasureTool | null = null;
   /** 섹션 박스 손잡이(뷰어와 함께 받는다, 9차) */
   private boxTool: SectionBoxTool | null = null;
+  /** 층 평면·단면 DXF를 만드는 중(19차 — 큰 모형은 나눠 만들어 그 사이 다시 누를 수 있다) */
+  private dxfBusy = false;
   private touchedView = false;
   private cubeLabels: string[] | null = null;
 
@@ -1774,7 +1776,7 @@ export class IfcApp {
 
   /**
    * 층 평면 DXF로 저장(17차 — README 「아직 안 되는 것」 DXF 평면 출력): 층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소
-   * (그 층 격리 안 — 숨긴 것·숨긴 클래스(실·개구부)·X-ray로 옅게 그린 것 빼고)의 그물을 잘라 단면선을 DXF로 저장한다.
+   * (그 층 격리 안 — 숨긴 것·숨긴 클래스(실·개구부)·X-ray로 옅게 그린 것 빼고)의 그물을 잘라 단면선(19차: 해치·아래로 보이는 모서리도)을 DXF로 저장한다.
    * 이름은 <원본 이름>-<층 이름>-plan.dxf(exportName)
    */
   async savePlanDxf(): Promise<void> {
@@ -1808,7 +1810,7 @@ export class IfcApp {
   /**
    * 층 평면·단면 DXF 저장의 공통 길(17·18차): 자르기·DXF 쓰기와 알림 글(dxf.ts·plancut.ts)은 이때 나눠 받는다(첫 화면 JS 밖).
    * 자를 요소는 보이는 요소(숨긴 것·숨긴 클래스(실·개구부)·X-ray로 옅게 그린 것 빼고), 도면층은 IFC 클래스, 좌표는 모형 좌표(shift를 되돌림)·모형 길이 단위.
-   * 형상을 만드는 중이면 다 만든 뒤에 하라고 알리고, 잘린 형상이 없으면 빈 파일을 만들지 않고 알린다. 방문 통계: 저장을 마치면 내보내기 dxf로 센다
+   * 형상을 만드는 중이면 다 만든 뒤에 하라고 알리고, 그릴 형상이 없으면 빈 파일을 만들지 않고 알린다. 방문 통계: 저장을 마치면 내보내기 dxf로 센다
    */
   private async saveCutDxf(job: (dxf: typeof import('./dxf'), d: ModelIndexData) => import('./dxf').DxfJob | null): Promise<void> {
     const d = this.index;
@@ -1821,22 +1823,34 @@ export class IfcApp {
       if (model !== this.model) return;
       if (this.client.openReq) return void this.notify('warn', dxf.PLAN_DXF_LOADING);
       const j = job(dxf, d);
-      if (!j) return;
+      if (!j || this.dxfBusy) return;
       const vis = this.vis;
-      const out = dxf.cutDxf(
-        b,
-        (id) => vis.visible(id) && !vis.ghosted(id),
-        (id) => {
-          const n = t.nodeOf(id);
-          return n >= 0 ? t.className(n) : '';
-        },
-        j.cut,
-      );
+      this.dxfBusy = true;
+      let hush: (() => void) | undefined;
+      const wait = setTimeout(() => (hush = this.notify('info', dxf.DXF_WORKING, undefined, 600_000)), 1000);
+      const out = await dxf
+        .cutDxf(
+          b,
+          (id) => vis.visible(id) && !vis.ghosted(id),
+          (id) => {
+            const n = t.nodeOf(id);
+            return n >= 0 ? t.className(n) : '';
+          },
+          j.cut,
+          () => b === this.builder,
+        )
+        .finally(() => {
+          clearTimeout(wait);
+          hush?.();
+          this.dxfBusy = false;
+        });
+      // 문서를 닫기만 하면 model은 그대로라 장면으로 가린다
+      if (b !== this.builder) return;
       if (!out) return void this.notify('warn', j.empty);
       const saved = await saveBlob(new Blob([out.text], { type: 'image/vnd.dxf' }), exportName(this.docName ?? 'model', j.tail, 'dxf'));
       if (saved.via === 'cancelled') return;
       trackExport('dxf');
-      this.notify('info', j.saved(out.lines, out.layers));
+      this.notify('info', j.saved(out.counts));
     } catch (e) {
       if (model === this.model) this.notify('error', saveErrorText(e));
     }
