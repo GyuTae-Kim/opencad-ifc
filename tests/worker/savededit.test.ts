@@ -154,3 +154,49 @@ describe('고친 뒤 저장한 글 — 고른 것만 바뀐다(28차)', () => {
     expect((await f.lines()).find((l) => l.startsWith('#11='))).toMatch(/#\d+,\$,\$,\$/);
   });
 });
+
+describe('여러 요소를 함께 고칠 때의 단위(34차)', () => {
+  /** 벽 둘의 폭: #10은 모형 단위(mm) 200, #11은 m로 적은 0.24. #12의 세트에는 그 속성이 없고 #13에는 세트가 없다 */
+  const UNITS = FILE.replace(/#20=[\s\S]*#60=.*\n/, '')
+    .replace(`#6=IFCPROJECT('${g(6)}',#5,'P',$,$,$,$,$,$);`, `#6=IFCPROJECT('${g(6)}',#5,'P',$,$,$,$,$,#8);\n#7=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#8=IFCUNITASSIGNMENT((#7));\n#9=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);`)
+    .replace(
+      'ENDSEC;\nEND-ISO',
+      [
+        `#13=IFCWALL('${g(13)}',#5,'W4',$,$,$,$,$,$);`,
+        ...[
+          [10, "'Width',$,IFCLENGTHMEASURE(200.),$"],
+          [11, "'Width',$,IFCLENGTHMEASURE(0.24),#9"],
+          [12, "'Other',$,IFCREAL(1.),$"],
+        ].flatMap(([w, p], i) => [
+          `#${20 + i}=IFCPROPERTYSINGLEVALUE(${p});`,
+          `#${30 + i}=IFCPROPERTYSET('${g(30 + i)}',#5,'Dim',$,(#${20 + i}));`,
+          `#${40 + i}=IFCRELDEFINESBYPROPERTIES('${g(40 + i)}',#5,$,$,(#${w}),#${30 + i});`,
+        ]),
+        'ENDSEC;\nEND-ISO',
+      ].join('\n'),
+    );
+  /** 네 벽의 폭: 수와 보이는 단위 */
+  const widths = async (f: Awaited<ReturnType<typeof open>>): Promise<string[]> => {
+    const out: string[] = [];
+    for (const id of [10, 11, 12, 13]) for (const s of (await f.info(id)).sets) for (const p of s.props) if (p.name === 'Width' && p.value.k === 'num') out.push(`${p.value.v} ${p.value.unit}`);
+    return out;
+  };
+
+  it('넣은 수는 속성 칸에 보이던 단위의 값으로 고른 요소 모두에 적힌다 — 300 mm가 뒤의 벽에서 300 m가 되지 않는다', async () => {
+    const f = await open(UNITS);
+    await f.type(10, 'Width', '300', [11, 12, 13, 10]);
+    expect(await widths(f)).toEqual(['300 mm', '300 mm', '300 mm', '300 mm']);
+    expect((await f.lines()).filter((l) => l.includes("'Width'")).map((l) => l.replace(/^#\d+=/, ''))).toEqual(Array(4).fill("IFCPROPERTYSINGLEVALUE('Width',$,IFCLENGTHMEASURE(300.),$);"));
+  });
+
+  it('보이던 단위가 속성에 따로 붙은 것(m)이면 그 단위도 함께 적는다. 하나만 고르면 전과 같고, 같은 값은 바꾸지 않는다', async () => {
+    const f = await open(UNITS);
+    await f.type(11, 'Width', '0.5', [10, 12, 13, 11]);
+    expect(await widths(f)).toEqual(['0.5 m', '0.5 m', '0.5 m', '0.5 m']);
+    const one = await open(UNITS);
+    await one.type(11, 'Width', '0.24');
+    expect((await one.lines()).join('\n')).toBe(UNITS);
+    await one.type(11, 'Width', '0.3');
+    expect(await widths(one)).toEqual(['200 mm', '0.3 m']);
+  });
+});

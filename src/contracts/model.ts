@@ -43,7 +43,8 @@ export interface PropertyView {
 export interface PropertySetView {
   id: ExpressId;
   name: string;
-  kind: 'attributes' | 'pset' | 'qto' | 'material' | 'classification';
+  /** map: 지도 좌표(34차 — ifc/model/georef.ts). 파일에 적힌 세트가 아니라 배치 원점에서 셈한 값이라 고치지 않는다 */
+  kind: 'attributes' | 'pset' | 'qto' | 'material' | 'classification' | 'map';
   source: 'occurrence' | 'type';
   /** 이 세트를 함께 쓰는 개체 수 */
   sharedBy: number;

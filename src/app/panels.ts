@@ -115,6 +115,7 @@ export const DIAGNOSTIC_TEXT: Record<string, string> = {
   uncontained: '층에 배정되지 않은 요소',
   noQuantities: '수량(Qto)이 없는 요소',
   farFromOrigin: '원점에서 멀리 떨어진 요소(좌표를 옮겨 그립니다)',
+  mapScale: '지도 좌표 변환의 배율이 길이 단위의 비와 다릅니다(속성 칸의 지도 좌표를 확인해 주세요)',
   duplicateGuid: 'GUID가 겹치는 요소',
   'schema-missing': '파일 머리에 FILE_SCHEMA가 없어 IFC4로 읽었습니다',
   'schema-alias': '정식 판이 아닌 스키마라 가장 가까운 IFC4X3로 읽었습니다',

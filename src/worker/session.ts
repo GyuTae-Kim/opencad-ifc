@@ -7,7 +7,7 @@
  */
 import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, ModelId, ModelIndexData, ProductJob, Query, ToModel } from '../contracts';
 import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
-import { buildModelIndex, colorBy, elementInfo, invalidateModel, modelUnits, planSymbols, schedule, search } from '../ifc/model';
+import { buildModelIndex, colorBy, elementInfo, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, schedule, search } from '../ifc/model';
 import { buildProducts, contextWcs, modelContext, planProductJob, productAnchor, productMatrix, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
 import { identity, transformPoint } from '../kernel/math';
 import { Writer } from '../ifc/write';
@@ -34,6 +34,8 @@ interface Opened {
   bytes: Uint8Array;
   writer: Writer;
   geom: GeomOptions;
+  /** 제품 배치의 원점(파일 길이 단위, WorldCoordinateSystem 포함). 배치가 없으면 null */
+  origin: (id: ExpressId) => [number, number, number] | null;
 }
 
 export class ModelSession {
@@ -102,10 +104,13 @@ export class ModelSession {
     const metres = (x: number, y: number, z: number): [number, number, number] => [x * units.lengthToMetre, y * units.lengthToMetre, z * units.lengthToMetre];
     // 층 높이·원점 거리도 형상과 같은 좌표에서: 배치 앞에 모형 맥락의 WorldCoordinateSystem을 곱한다(33차)
     const wcs = safe(() => contextWcs(store, modelContext(store)));
-    const translation = (id: ExpressId): [number, number, number] | null => {
+    const origin = (id: ExpressId): [number, number, number] | null => {
       const pl = refOf(store.attr(id, 'ObjectPlacement'));
       const m = pl ? safe(() => worldMatrix(store, pl)) : null;
-      const o = m && transformPoint(wcs ?? identity(), [m[12]!, m[13]!, m[14]!]);
+      return m && transformPoint(wcs ?? identity(), [m[12]!, m[13]!, m[14]!]);
+    };
+    const translation = (id: ExpressId): [number, number, number] | null => {
+      const o = origin(id);
       return o && metres(...o);
     };
     const index = buildModelIndex(store, { model, name, placement: translation });
@@ -131,7 +136,7 @@ export class ModelSession {
     progress('model', 1);
     this.post({ t: 'index', req, data: index });
     const writer = new Writer(store, unpacked.bytes, { model, fileName: name });
-    this.doc = { model, req, store, bytes: unpacked.bytes, writer, geom: { ...units, shift: index.shift, model } };
+    this.doc = { model, req, store, bytes: unpacked.bytes, writer, geom: { ...units, shift: index.shift, model }, origin };
     if (!geometry) {
       this.post({ t: 'geometryDone', req, products: 0, failed: 0 });
       return;
@@ -175,8 +180,14 @@ export class ModelSession {
     const doc = this.need();
     this.lastTransfer = undefined;
     switch (q.q) {
-      case 'element':
-        return elementInfo(doc.store, q.id, undefined, doc.model);
+      case 'element': {
+        const info = elementInfo(doc.store, q.id, undefined, doc.model);
+        // 지도 변환이 있는 파일이면 배치 원점의 지도 좌표를 끝에 붙인다(34차 — 화면·측정·DXF는 모형 좌표 그대로)
+        const map = mapConversion(doc.store, modelContext(doc.store));
+        const at = map && doc.origin(q.id);
+        if (at) info.sets.push(mapSet(doc.store, map, at));
+        return info;
+      }
       case 'search': {
         // 저장소 내부 배열을 넘겨 버리지 않게 복사본을 옮긴다
         const ids = search(doc.store, q.filter).slice();
