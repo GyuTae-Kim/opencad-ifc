@@ -131,6 +131,14 @@ export interface OpenResult {
   failed: number;
 }
 
+/** 만든 저장 파일: 보고, 파일에 든 편집 상태의 번호(rev), 앞서 연(또는 디스크에 쓴) 파일과 다른지(edited) */
+export interface SavedFile {
+  file: Blob;
+  report: SaveReport;
+  rev: number;
+  edited: boolean;
+}
+
 interface Pending {
   kind: 'open' | 'query' | 'edit' | 'save';
   model?: ModelId;
@@ -238,9 +246,13 @@ export class ModelClient {
     return this.request<ChangeSummary>('edit', (req) => ({ t: 'redo', req }));
   }
 
-  /** 저장(끝은 saved — 파일과 보고) */
-  save(opts: { zip: boolean; touchHeader: boolean }, onProgress?: (stage: Stage, fraction: number) => void): Promise<{ file: Blob; report: SaveReport }> {
-    return this.request<{ file: Blob; report: SaveReport }>('save', (req) => ({ t: 'save', req, opts }), onProgress);
+  /** 저장할 파일 만들기(끝은 saved — 파일과 보고). 디스크에 쓴 뒤 markSaved를 불러야 저장한 것이 된다 */
+  save(opts: { zip: boolean; touchHeader: boolean }, onProgress?: (stage: Stage, fraction: number) => void): Promise<SavedFile> {
+    return this.request<SavedFile>('save', (req) => ({ t: 'save', req, opts }), onProgress);
+  }
+  /** save가 준 번호(rev)의 파일을 디스크에 썼다. 그 뒤에도 고친 내용이 남았는지를 준다 */
+  markSaved(rev: number): Promise<boolean> {
+    return this.request<boolean>('query', (req) => ({ t: 'markSaved', req, rev }));
   }
 
   /**
@@ -439,7 +451,7 @@ export class ModelClient {
         for (const cb of [...this.changeListeners]) cb(m.summary);
         return;
       case 'saved':
-        this.settle(m.req, (q) => q.resolve({ file: m.file, report: m.report }));
+        this.settle(m.req, (q) => q.resolve({ file: m.file, report: m.report, rev: m.rev, edited: m.edited } satisfies SavedFile));
         return;
       case 'error':
         this.settle(m.req, (q) =>

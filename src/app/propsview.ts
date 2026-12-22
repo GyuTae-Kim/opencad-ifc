@@ -53,6 +53,25 @@ export function parseInput(p: PropertyView, text: string): PropInput['value'] | 
   return t === '' ? null : text;
 }
 
+/**
+ * 속성 칸(box — 굴리는 칸)의 표를 새 것으로 바꾼다. 같은 요소를 다시 그린 것이면(고친 뒤·되돌리기) 굴림과 접어 둔 세트를 남기고,
+ * 칸 안에 있던 초점은 같은 속성의 「값 고치기」 단추로 옮긴다(그 줄이 없어졌으면 그 세트의 이름 줄). 24차 — 전에는 고칠 때마다 맨 위로 튀고
+ * 접은 세트가 다시 펼쳐지고 초점이 문서로 빠졌다
+ */
+export function replaceProps(box: HTMLElement, view: HTMLElement): void {
+  const active = box.contains(document.activeElement) ? document.activeElement! : null;
+  const row = active?.closest('tr')?.dataset.at;
+  const set = active?.closest('details')?.dataset.at;
+  const folds = new Map([...box.querySelectorAll('details')].map((d) => [d.dataset.at, d.open]));
+  const top = box.scrollTop;
+  for (const d of view.querySelectorAll('details')) d.open = folds.get(d.dataset.at) ?? d.open;
+  box.replaceChildren(view);
+  box.scrollTop = top;
+  if (!active) return;
+  const at = (tag: 'tr' | 'details', key: string | undefined): HTMLElement | undefined => [...view.querySelectorAll(tag)].find((e) => e.dataset.at === key);
+  (at('tr', row)?.querySelector('button') ?? at('details', set)?.querySelector('summary') ?? view.querySelector('button'))?.focus({ preventScroll: true });
+}
+
 /** 패널 본문(요소 하나). count는 고른 요소 수(여럿이면 안내를 단다) */
 export function propsView(info: ElementInfo, host: PropsHost, count = 1): HTMLElement {
   const box = h('div', { class: 'props' });
@@ -87,19 +106,19 @@ function setView(set: PropertySetView, host: PropsHost): HTMLElement {
   for (const p of set.props) body.append(propRow(set, p, host));
   if (!set.props.length) body.append(h('tr', {}, h('td', { class: 'empty', colspan: 3 }, '값이 없습니다')));
   table.append(body);
-  const det = h('details', { class: `set ${set.kind}`, open: true }, title, table);
+  const det = h('details', { class: `set ${set.kind}`, open: true, 'data-at': `${set.kind}/${set.source}/${set.name}` }, title, table);
   return det;
 }
 
 function propRow(set: PropertySetView, p: PropertyView, host: PropsHost): HTMLElement {
   const value = fmtValue(p.value);
   const valCell = h('td', { class: 'v' }, valueIsUi(p.value) ? h('span', {}, value) : data(value));
-  const row = h('tr', {}, h('th', { scope: 'row', title: p.description ?? '' }, data(p.name)), valCell);
+  const row = h('tr', { 'data-at': `${set.kind}/${set.source}/${set.name}/${p.name}` }, h('th', { scope: 'row', title: p.description ?? '' }, data(p.name)), valCell);
   const cmd = editKind(set, p);
   if (p.editable && cmd) {
     const b = h('button', { type: 'button', class: 'icon-btn', title: '값 고치기', 'aria-label': '값 고치기' });
     b.append(icon('edit', 14));
-    b.addEventListener('click', () => startEdit(set, p, valCell, host));
+    b.addEventListener('click', () => startEdit(set, p, valCell, host, b));
     row.append(h('td', { class: 'act' }, b));
   } else row.append(h('td', { class: 'act' }));
   return row;
@@ -120,7 +139,7 @@ export function editCommand(set: PropertySetView, p: PropertyView, value: PropIn
   return null;
 }
 
-function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, host: PropsHost): void {
+function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, host: PropsHost, pencil: HTMLElement): void {
   const old = [...cell.childNodes];
   let input: HTMLInputElement | HTMLSelectElement;
   if (p.value.k === 'bool') {
@@ -133,8 +152,14 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
     input = i;
   }
   const err = h('span', { class: 'edit-err', role: 'alert' });
-  const cancel = (): void => cell.replaceChildren(...old);
+  const cancel = (): void => {
+    cell.replaceChildren(...old);
+    pencil.focus({ preventScroll: true });
+  };
+  // 보내는 동안 칸을 끄지 않는다(끄면 초점이 문서로 빠진다) — 다시 누른 것만 넘긴다
+  let sending = false;
   const apply = async (): Promise<void> => {
+    if (sending) return;
     const v = parseInput(p, input.value);
     if (v === undefined) {
       err.textContent = '수를 넣어 주세요';
@@ -142,16 +167,18 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
     }
     const cmd = editCommand(set, p, v, host.targets());
     if (!cmd) return cancel();
-    input.disabled = true;
+    sending = true;
     try {
       await host.edit(cmd);
     } catch {
-      input.disabled = false;
+      sending = false;
       err.textContent = '고치지 못했습니다';
     }
   };
   input.addEventListener('keydown', (e) => {
     const k = (e as KeyboardEvent).key;
+    // 한글·한자 입력기가 글자를 정하는 Enter·Esc는 입력기의 것
+    if ((e as KeyboardEvent).isComposing) return;
     if (k === 'Enter') {
       e.preventDefault();
       void apply();
@@ -175,7 +202,9 @@ function classifyForm(host: PropsHost): HTMLElement {
   const name = h('input', { type: 'text', placeholder: '이름(선택)', 'aria-label': '분류 이름' });
   const msg = h('span', { class: 'edit-err', role: 'status' });
   const add = h('button', { type: 'button', class: 'mini' }, '분류 붙이기');
+  let sending = false;
   add.addEventListener('click', async () => {
+    if (sending) return;
     if (!sys.value.trim() || !code.value.trim()) {
       msg.textContent = '분류 체계와 코드를 넣어 주세요';
       return;
@@ -186,14 +215,14 @@ function classifyForm(host: PropsHost): HTMLElement {
       system: { name: sys.value.trim() },
       ref: { identification: code.value.trim(), ...(name.value.trim() ? { name: name.value.trim() } : {}) },
     };
-    add.disabled = true;
+    sending = true;
     try {
       await host.edit(cmd);
     } catch {
       msg.textContent = '분류를 붙이지 못했습니다';
     } finally {
-      add.disabled = false;
+      sending = false;
     }
   });
-  return h('details', { class: 'set classify-add' }, h('summary', { class: 'set-head' }, '분류 추가'), h('div', { class: 'form-col' }, sys, code, name, h('div', {}, add, msg)));
+  return h('details', { class: 'set classify-add', 'data-at': '+' }, h('summary', { class: 'set-head' }, '분류 추가'), h('div', { class: 'form-col' }, sys, code, name, h('div', {}, add, msg)));
 }

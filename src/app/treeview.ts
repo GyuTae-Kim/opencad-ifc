@@ -40,26 +40,40 @@ export class TreeView {
     this.vlist.reset(model.rows.length);
   }
 
+  /**
+   * 줄을 새로 만들어도 트리 안에 있던 초점을 탭 멈춤 줄에 남긴다(24차 — 전에는 줄을 누르거나 Enter로 고르면 누른 줄이 새 줄로 바뀌며
+   * 초점이 문서로 빠져, 화살표 키가 이어지지 않았다)
+   */
+  private draw(run: () => void): void {
+    const had = this.list.contains(document.activeElement);
+    run();
+    if (had) this.vlist.shown.get(this.focusRow)?.focus({ preventScroll: true });
+  }
+
   /** 펼침·이름·고르기·보이기가 바뀐 뒤 다시 그린다 */
   refresh(): void {
     this.focusRow = Math.min(this.focusRow, Math.max(0, this.model.rows.length - 1));
-    this.vlist.reset(this.model.rows.length);
+    this.draw(() => this.vlist.reset(this.model.rows.length));
   }
 
   /** 마디를 보이게(조상을 펼치고 굴린다) — 3D에서 고른 것을 트리에서 찾을 때 */
   reveal(node: number): void {
     if (node < 0) return;
-    if (this.model.reveal(node)) this.vlist.reset(this.model.rows.length);
-    const r = this.model.rowOf(node);
-    if (r < 0) return;
-    this.focusRow = r;
-    this.vlist.scrollTo(r);
-    this.redrawAll();
+    this.draw(() => {
+      if (this.model.reveal(node)) this.vlist.reset(this.model.rows.length);
+      const r = this.model.rowOf(node);
+      if (r < 0) return;
+      this.focusRow = r;
+      this.vlist.scrollTo(r);
+      this.redrawAll();
+    });
   }
 
   /** 지금 보이는 줄만 다시 그린다(고르기·보이기 바뀜) */
   redrawAll(): void {
-    for (const i of [...this.vlist.shown.keys()]) this.vlist.redraw(i);
+    this.draw(() => {
+      for (const i of [...this.vlist.shown.keys()]) this.vlist.redraw(i);
+    });
   }
 
   dispose(): void {
@@ -98,6 +112,7 @@ export class TreeView {
     eye.append(icon(vis ? 'eye' : 'eyeOff', 15));
     eye.addEventListener('click', (e) => {
       e.stopPropagation();
+      this.focusRow = i;
       this.host.toggleVisible(n);
     });
     // 번호 0 마디는 워커가 층에 들지 않은 요소를 모은 「미배정」 마디(ifc/model spatial.ts UNASSIGNED_NAME — 파일 개체가 아님): 이름은 화면 글(번역층이 옮김),

@@ -116,6 +116,13 @@ export function isTextTarget(t: EventTarget | null): boolean {
   return !!el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
 }
 
+/** box 안을 다시 그려도(draw) 그 안에 있던 키보드 초점을 같은 차례의 단추에 남긴다(24차) */
+export function keepFocus(box: HTMLElement, draw: () => void): void {
+  const at = [...box.querySelectorAll('button')].findIndex((b) => b === document.activeElement);
+  draw();
+  if (at >= 0) box.querySelectorAll('button')[at]?.focus({ preventScroll: true });
+}
+
 /** Blob을 파일로 내려받기 */
 export function download(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);

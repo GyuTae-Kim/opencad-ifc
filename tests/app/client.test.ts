@@ -187,9 +187,15 @@ describe('ModelClient', () => {
     w().emit({ t: 'progress', req: s.req, stage: 'save', fraction: 0.3 });
     const file = new Blob(['ISO-10303-21;']);
     const report = { bytes: 13, created: 0, modified: 1, deleted: 0, problems: [], ms: 5 };
-    w().emit({ t: 'saved', req: s.req, file, report });
-    await expect(p).resolves.toEqual({ file, report });
+    w().emit({ t: 'saved', req: s.req, file, report, rev: 4, edited: true });
+    await expect(p).resolves.toEqual({ file, report, rev: 4, edited: true });
     expect(onProgress).toHaveBeenCalledWith('save', 0.3);
+    // 디스크에 쓴 뒤 그 번호를 알리고, 그 뒤에도 고친 내용이 남았는지를 받는다(24차)
+    const left = client.markSaved(4);
+    await tick();
+    expect(w().last('markSaved')).toMatchObject({ rev: 4 });
+    w().emit({ t: 'result', req: w().last('markSaved')!.req, value: true });
+    await expect(left).resolves.toBe(true);
   });
 
   it('wires a geometry pool: one port pair per geometry worker, attachPool to the model worker, batches from geometry workers', async () => {

@@ -10,7 +10,10 @@ export type ToModel =
   | { t: 'query'; req: number; q: Query }
   | { t: 'edit'; req: number; cmd: EditCommand }
   | { t: 'undo' | 'redo'; req: number }
+  /** 파일을 만들기만 한다. touchHeader: 고친 문서면 머리의 시각·프로그램 이름을 지금 것으로(고치지 않은 문서는 연 파일과 같은 바이트) */
   | { t: 'save'; req: number; opts: { zip: boolean; touchHeader: boolean } }
+  /** saved가 준 번호(rev)의 파일을 디스크에 썼다 — 답(result)은 그 뒤에도 고친 내용이 남았는지(24차) */
+  | { t: 'markSaved'; req: number; rev: number }
   | { t: 'cancel'; req: number }
   | { t: 'close' };
 export type Query =
@@ -30,7 +33,8 @@ export type FromModel =
   | { t: 'geometryDone'; req: number; products: number; failed: number }
   | { t: 'result'; req: number; value: unknown }
   | { t: 'changed'; req: number; summary: ChangeSummary }
-  | { t: 'saved'; req: number; file: Blob; report: SaveReport }
+  /** rev: 파일에 든 편집 상태의 번호, edited: 앞서 연(또는 디스크에 쓴) 파일과 다른지 */
+  | { t: 'saved'; req: number; file: Blob; report: SaveReport; rev: number; edited: boolean }
   | { t: 'error'; req: number; code: string; message: string };
 /** 모델 워커 → 형상 워커(MessagePort) */
 export type ToGeom =

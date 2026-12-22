@@ -60,13 +60,19 @@ export function unitSymbol(name: string): string {
   return table[n] ?? name;
 }
 
-/** 길이 글의 소수 자리(단위 m 배율 k에 맞춘다: mm 1자리, cm 2자리, m 3자리 — 측정 거리 글 measure.ts fmtMeasureLength도 같은 규칙) */
+/** 길이 글의 소수 자리(단위 m 배율 k에 맞춘다: mm 1자리, cm 2자리, m 3자리 — 섹션 박스 「범위 입력」과 측정 거리 글 measure.ts fmtMeasureLength) */
 export const lengthDecimals = (k: number): number => (k <= 0.001 ? 1 : k <= 0.01 ? 2 : 3);
 
-/** 장면 길이(m) → 모델 단위 글(소수 자리는 단위에 맞춘다: mm 1자리, m 3자리). 파일 값(층 높이)용 — 측정 값은 measure.ts fmtMeasureLength */
+/**
+ * 장면 길이(m) → 모델 단위 글. 파일 값(층 높이)용 — 측정 값은 measure.ts fmtMeasureLength.
+ * 24차: 수를 속성 칸과 같은 꼴(fmtNum)로 적는다 — 전에는 같은 층 높이가 층 목록에서만 「3000.0 mm」였다. 유효 숫자 6자리를 넘는 큰 값도
+ * 단위의 소수 자리(lengthDecimals)까지는 줄이지 않는다
+ */
 export function fmtLength(metres: number, unit: { name: string; toMetre: number }): string {
   const k = unit.toMetre > 0 ? unit.toMetre : 1;
-  return `${(metres / k).toFixed(lengthDecimals(k))} ${unitSymbol(unit.name)}`;
+  const v = metres / k;
+  const dec = lengthDecimals(k);
+  return `${Math.abs(v) < 10 ** (6 - dec) ? fmtNum(v) : Number(v.toFixed(dec))} ${unitSymbol(unit.name)}`;
 }
 
 /** 속성 값 글. 단위가 있으면 붙인다 */

@@ -19,15 +19,15 @@ import type { ShareLanguage } from 'opencad-site-kit/share-html';
 import type { WeChatLanguage } from 'opencad-site-kit/wechat';
 import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
 import { Cancelled, editErrorText, ModelClient, ModelError, openErrorText, propsErrorText, saveErrorText, type OpenResult, type Stage } from './client';
-import { colorByDialog, colorGroups, legendView } from './colorby';
+import { colorByDialog, colorGroups, legendView, type ColorGroup } from './colorby';
 import { loadViewerCore } from './core';
 import { exportName } from './csv';
-import { data, dialogFrame, h, icon, iconButton, isTextTarget, openDialog, setPressed, toast, type ToastAction, type ToastKind } from './dom';
+import { data, dialogFrame, h, icon, iconButton, isTextTarget, keepFocus, openDialog, setPressed, toast, type ToastAction, type ToastKind } from './dom';
 import { fmtBytes, fmtCount, readErrorText, unitSymbol } from './format';
 import { closeMenu, openMenu, tabs, type MenuItem } from './menu';
 import { REDIRECT_TEXT, REFUSAL_TEXT, addressDialog, confirmCrossOrigin, crossOriginFailText } from './openurl';
 import { classList, diagnosticsView, storeyList, typeList, type Diagnostic } from './panels';
-import { propsView } from './propsview';
+import { propsView, replaceProps } from './propsview';
 import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } from './recent';
 import { saveBlob, saveReportDialog, type FileHandleLike, type SaveOutcome } from './save';
 import type { MeasureKind, MeasureTool } from './measure';
@@ -192,6 +192,10 @@ export class IfcApp {
   private readonly selected = new Set<ExpressId>();
   private primary: ExpressId | null = null;
   private propsToken = 0;
+  /** 속성 칸에 보이는 요소(같은 요소를 다시 읽는 동안은 앞 표를 둔다) */
+  private propsOf: ExpressId | null = null;
+  /** 켜 둔 색칠(범례) */
+  private colored: { path: PropPath; groups: ColorGroup[] } | null = null;
   private storeyOnly: ExpressId | null = null;
   private planned: ExpressId | null = null;
   private theme: Theme;
@@ -679,13 +683,14 @@ export class IfcApp {
       this.showStart();
       return false;
     }
-    if (remember)
-      void rememberFile(file, name).then((ok) => {
-        if (ok) void this.refreshRecent();
-      });
     const { done } = this.client.open(model, name, bytes, { geometry: true }, {
       onProgress: (stage, f) => model === this.model && this.progress(stage, f),
-      onIndex: (d) => model === this.model && this.onIndex(d),
+      onIndex: (d) => {
+        if (model !== this.model) return;
+        this.onIndex(d);
+        // 최근 문서에는 IFC로 읽은 파일만 둔다(24차 — 전에는 읽기 전에 넣어, 열리지 않은 파일도 목록에 남았다)
+        if (remember) void rememberFile(file, name).then((ok) => ok && void this.refreshRecent());
+      },
       onBatch: (b) => model === this.model && this.onBatch(b),
     });
     return this.finishOpen(model, done, attempt);
@@ -833,8 +838,9 @@ export class IfcApp {
     this.docFile = null;
     this.sourceStale = false;
     this.selected.clear();
-    this.primary = null;
+    this.primary = this.propsOf = null;
     this.storeyOnly = this.planned = null;
+    this.colored = null;
     this.legendSlot.replaceChildren();
     this.queue = [];
     this.sceneSet = false;
@@ -1152,6 +1158,15 @@ export class IfcApp {
   private visChanged(): void {
     this.applyVisibility();
     this.applyLooks();
+    this.renderIsolated();
+    this.treeView?.redrawAll();
+    // 목록 체크·눌림을 새 상태로 — 초점이 든 목록은 다시 그리지 않는다(초점을 잃지 않게. 그 목록은 스스로 맞췄다)
+    const active = document.activeElement;
+    for (const id of ['classes', 'types', 'storeys'] as const) if (!this.leftBody[id].contains(active)) this.renderLeftTab(id);
+  }
+
+  /** 상태 막대의 격리 글 */
+  private renderIsolated(): void {
     const iso = this.vis.isolated;
     this.status.iso.hidden = !iso;
     if (iso) {
@@ -1161,10 +1176,6 @@ export class IfcApp {
       const why = this.vis.isolateUi ? h('span', {}, this.vis.isolateLabel) : data(this.vis.isolateLabel);
       this.status.iso.replaceChildren(h('span', {}, '격리: '), why, ' ', b);
     }
-    this.treeView?.redrawAll();
-    // 목록 체크·눌림을 새 상태로 — 초점이 든 목록은 다시 그리지 않는다(초점을 잃지 않게. 그 목록은 스스로 맞췄다)
-    const active = document.activeElement;
-    for (const id of ['classes', 'types', 'storeys'] as const) if (!this.leftBody[id].contains(active)) this.renderLeftTab(id);
   }
 
   setXray(on = !this.vis.xray): void {
@@ -1367,16 +1378,20 @@ export class IfcApp {
     const box = this.rightBody.props;
     const id = this.primary;
     if (!this.index) return;
+    const token = ++this.propsToken;
+    // 같은 요소를 다시 읽는 동안(고친 뒤·되돌리기)은 앞 표를 그대로 둔다(24차 — 전에는 고칠 때마다 비웠다 채워 굴림이 맨 위로 튀었다)
+    const same = id === this.propsOf;
+    this.propsOf = id;
     if (id === null) {
       box.replaceChildren(h('p', { class: 'empty' }, '3D 보기나 트리에서 요소를 고르면 속성이 보입니다.'));
       return;
     }
-    const token = ++this.propsToken;
-    box.replaceChildren(h('p', { class: 'note' }, '속성을 불러오는 중…'));
+    if (!same) box.replaceChildren(h('p', { class: 'note' }, '속성을 불러오는 중…'));
     this.client.element(id).then(
       (info: ElementInfo) => {
         if (token !== this.propsToken) return;
-        box.replaceChildren(
+        replaceProps(
+          box,
           propsView(
             info,
             {
@@ -1452,9 +1467,35 @@ export class IfcApp {
     const t = this.tree;
     if (t) {
       const ids = s.elements.filter((id) => t.nodeOf(id) >= 0).slice(0, 200);
-      void Promise.all(ids.map((id) => this.client.element(id).then((info) => t.rename(id, info.name), () => undefined))).then(() => this.treeView?.redrawAll());
+      void Promise.all(
+        ids.map((id) =>
+          this.client.element(id).then(
+            (info) => {
+              t.rename(id, info.name);
+              if (t === this.tree) this.renameStorey(id, info.name);
+            },
+            () => undefined,
+          ),
+        ),
+      ).then(() => {
+        this.treeView?.redrawAll();
+        this.search?.redraw();
+      });
     }
     if (this.primary !== null) this.renderProps();
+    void this.recolor();
+  }
+
+  /** 층의 이름이 바뀌었으면 층 탭·상태 막대의 격리 글·검색의 층 고르기도 새 이름으로(24차 — 전에는 다시 열 때까지 앞 이름이었다. 층 평면 DXF의 이름도 이 값) */
+  private renameStorey(id: ExpressId, name: string): void {
+    const s = this.index?.storeys.find((x) => x.id === id);
+    if (!s || s.name === name) return;
+    s.name = name;
+    this.search?.renameStorey(id, name);
+    keepFocus(this.leftBody.storeys, () => this.renderLeftTab('storeys'));
+    if (this.storeyOnly !== id) return;
+    this.vis.isolateLabel = name || `#${id}`;
+    this.renderIsolated();
   }
 
   private updateEditButtons(): void {
@@ -1472,21 +1513,24 @@ export class IfcApp {
     const name = this.docName;
     if (!this.index || !name || this.busy) return;
     const zip = /\.ifczip$/i.test(name);
-    const edited = this.dirty;
     const b = this.builder;
     this.status.progress.hidden = false;
     this.status.geom.textContent = STAGE_TEXT.save;
     try {
-      const { file, report } = await this.client.save({ zip, touchHeader: this.dirty }, (stage, f) => this.progress(stage, f));
+      const { file, report, rev, edited } = await this.client.save({ zip, touchHeader: true }, (stage, f) => this.progress(stage, f));
       const out = await saveBlob(file, name, this.saveHandle, zip);
       if (out.via === 'cancelled') return;
       trackExport('ifc');
       // 저장하는 사이 문서를 닫거나 다른 파일을 열었으면 그 문서의 상태는 건드리지 않는다
       if (b === this.builder) {
         this.saveHandle = out.handle ?? this.saveHandle;
-        this.dirty = false;
-        this.updateEditButtons();
         void this.keepSaved(file, out, edited);
+        // 고친 내용이 남았는지는 워커의 편집 기록이 정한다(24차): 파일을 만들고 디스크에 쓰는 사이 더 고쳤으면 고친 채로 남는다. 워커가 멈췄으면 남은 편집도 없다
+        const dirty = await this.client.markSaved(rev).catch(() => false);
+        if (b === this.builder) {
+          this.dirty = dirty;
+          this.updateEditButtons();
+        }
       }
       saveReportDialog(out.name, report, out);
     } catch (e) {
@@ -1777,19 +1821,34 @@ export class IfcApp {
   }
 
   private async colorBy(path: PropPath): Promise<void> {
-    const r = await this.client.colorBy(path);
-    const groups = colorGroups(r);
+    this.paint(path, colorGroups(await this.client.colorBy(path)));
+  }
+
+  /** 고친 뒤 켜 둔 색칠을 새 값으로 다시(24차 — 전에는 색칠을 다시 고를 때까지 범례와 색이 앞 값이었다). 남은 값의 색은 그대로 */
+  private async recolor(): Promise<void> {
+    const path = this.colored?.path;
+    if (!path) return;
+    const r = await this.client.colorBy(path).catch(() => null);
+    // 그 사이 색칠을 끄거나 다른 기준으로 바꿨으면(문서를 닫은 것 포함) 그대로 둔다
+    if (r && this.colored?.path === path) this.paint(path, colorGroups(r, this.colored.groups));
+  }
+
+  private paint(path: PropPath, groups: ColorGroup[]): void {
+    this.colored = { path, groups };
     this.vis.setColors(groups);
     this.applyLooks();
-    this.legendSlot.replaceChildren(
-      legendView(path, groups, {
-        selectIds: (ids) => this.select(Array.from(ids), false),
-        clear: () => this.clearColors(),
-      }),
-    );
+    const slot = this.legendSlot;
+    const top = slot.querySelector('.legend-list')?.scrollTop ?? 0;
+    const legend = legendView(path, groups, {
+      selectIds: (ids) => this.select(Array.from(ids), false),
+      clear: () => this.clearColors(),
+    });
+    keepFocus(slot, () => slot.replaceChildren(legend));
+    slot.querySelector('.legend-list')!.scrollTop = top;
   }
 
   clearColors(): void {
+    this.colored = null;
     this.vis.clearColors();
     this.applyLooks();
     this.legendSlot.replaceChildren();

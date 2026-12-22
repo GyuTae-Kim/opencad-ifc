@@ -63,8 +63,6 @@ export interface SaveOptions {
   zip?: boolean;
   /** 다시 읽어 검사(기본 참). 편집이 없으면 하지 않는다 */
   validate?: boolean;
-  /** 문제가 없으면 저장한 것으로 표시(기본 참) */
-  markSaved?: boolean;
 }
 
 function timeStamp(ms: number): string {
@@ -142,8 +140,9 @@ export class Writer {
     return tx ? this.summary(tx.label, tx.elements) : null;
   }
 
-  markSaved(): void {
-    this.journal.markSaved();
+  /** save가 준 번호(rev)의 파일을 디스크에 썼다 — 이것을 불러야 저장한 것으로 친다 */
+  markSaved(rev?: number): void {
+    this.journal.markSaved(rev);
   }
 
   /** 지금 덧층을 읽는 보기(화면 질의·시험) */
@@ -159,8 +158,13 @@ export class Writer {
     return changeLines(this.changes());
   }
 
-  async save(opts: SaveOptions = {}): Promise<{ blob: Blob; report: SaveReport }> {
+  /**
+   * 저장할 파일을 만든다. 만들기만 한 것은 저장이 아니다(24차 — 전에는 여기서 저장한 것으로 표시해, 공유용 HTML을 만들거나 저장 창을 닫은 뒤
+   * 다른 것을 고쳤다 되돌리면 저장하지 않은 고침이 「고친 내용 없음」이 되었다). rev는 이 파일에 든 상태의 번호
+   */
+  async save(opts: SaveOptions = {}): Promise<{ blob: Blob; report: SaveReport; rev: number }> {
     const t0 = clock();
+    const rev = this.journal.rev;
     const ov = this.journal.overlay;
     const header = new Map<HeaderField, readonly RawArg[]>(ov.header);
     if (opts.touchHeader) {
@@ -179,7 +183,6 @@ export class Writer {
     const parts = opts.zip ? zipStored(zipEntryName(this.opts.fileName), sp.parts, new Date(this.now())) : sp.parts;
     const blob = new Blob(parts as BlobPart[], { type: opts.zip ? 'application/zip' : 'application/x-step' });
     const report: SaveReport = { bytes: blob.size, created: sp.created, modified: sp.modified, deleted: sp.deleted, problems, ms: Math.round(clock() - t0) };
-    if (opts.markSaved !== false && !problems.length) this.journal.markSaved();
-    return { blob, report };
+    return { blob, report, rev };
   }
 }

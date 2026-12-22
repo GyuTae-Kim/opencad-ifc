@@ -557,7 +557,7 @@ describe('storey plan chip is pressed only while the plan is really cut (11차)'
         { node: 7, id: 5, name: '2층', elevation: NaN },
       ],
     });
-    expect.soft(storeyHeight(root, '1층'), '1층 높이 글').toBe('0.0 mm');
+    expect.soft(storeyHeight(root, '1층'), '1층 높이 글').toBe('0 mm');
     expect.soft(storeyHeight(root, '2층'), '2층 높이 글').toBe('');
     storeyChip(root, '2층', '평면').click();
     expect.soft(fake.planes, '평면').toEqual([]);

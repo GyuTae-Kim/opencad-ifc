@@ -3,7 +3,7 @@
  * 결과는 「결과만 보기」(3D 격리)·「모두 고르기」로 쓴다. 조건 → Filter 바꾸기(buildFilter)는 순수 함수로 따로 둔다.
  */
 import type { ExpressId, Filter, ModelIndexData, TypeCode } from '../contracts';
-import { data, h, icon } from './dom';
+import { data, h, icon, keepFocus } from './dom';
 import { fmtCount } from './format';
 import type { TreeModel } from './tree';
 import { ROW_H, VList } from './vlist';
@@ -87,6 +87,12 @@ export class SearchPanel {
     private readonly host: SearchHost,
   ) {
     this.rows = h('div', { class: 'conds' });
+    // 글 칸의 Enter = 「찾기」(24차 — 전에는 아무 일도 없었다). 입력기가 글자를 정하는 Enter는 넘긴다
+    this.rows.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing || (e.target as HTMLInputElement).type !== 'text') return;
+      e.preventDefault();
+      void this.run();
+    });
     this.mode = h('select', { 'aria-label': '조건 묶기' }, h('option', { value: 'and' }, '모두 만족'), h('option', { value: 'or' }, '하나라도 만족'));
     const add = h('button', { type: 'button', class: 'mini' }, '조건 더하기');
     add.addEventListener('click', () => this.addRow());
@@ -148,10 +154,22 @@ export class SearchPanel {
     }
   }
 
+  /** 층 이름을 고친 뒤 층 고르기 칸의 글을 맞춘다(고른 층은 그대로) */
+  renameStorey(id: ExpressId, name: string): void {
+    for (const o of this.rows.querySelectorAll<HTMLOptionElement>(`.cond-storey option[value="${id}"]`)) o.textContent = name || `#${id}`;
+  }
+
   show(ids: Uint32Array): void {
     this.ids = ids;
     this.status.textContent = ids.length ? `${fmtCount(ids.length)}개를 찾았습니다` : '맞는 요소가 없습니다';
     this.vlist.reset(ids.length);
+  }
+
+  /** 보이는 결과 줄을 다시 그린다(이름을 고친 뒤) */
+  redraw(): void {
+    keepFocus(this.results, () => {
+      for (const i of [...this.vlist.shown.keys()]) this.vlist.redraw(i);
+    });
   }
 
   dispose(): void {
@@ -194,7 +212,7 @@ export class SearchPanel {
       box.append(name, op, value);
       return () => ({ k: 'attr', name: name.value as AttrName, op: op.value === '=' ? '=' : '~', value: value.value });
     }
-    const sel = h('select', { 'aria-label': '층' });
+    const sel = h('select', { class: 'cond-storey', 'aria-label': '층' });
     for (const s of [...this.index.storeys].sort((a, b) => b.elevation - a.elevation)) sel.append(h('option', { value: s.id, translate: 'no' }, s.name || `#${s.id}`));
     box.append(sel);
     return () => (sel.value === '' ? null : { k: 'storey', id: Number(sel.value) });

@@ -164,12 +164,23 @@ export interface JournalChange {
 /** 되돌리기 기록 상한(넘으면 오래된 것부터 버린다 — 덧층에는 편집이 그대로 남는다) */
 const UNDO_LIMIT = 500;
 
+/** 기록 한 칸: 거래와, 그 거래까지 적용한 상태의 번호(확정할 때마다 새 번호 — 되돌렸다 다시 해도 같다) */
+interface Step extends Transaction {
+  readonly rev: number;
+}
+
 export class EditJournal {
   private state: OverlayState;
-  private readonly undoStack: Transaction[] = [];
-  private readonly redoStack: Transaction[] = [];
-  /** 저장한 때의 되돌리기 깊이(-1 = 되돌리기로는 저장 상태에 닿을 수 없다) */
-  private savedDepth = 0;
+  private readonly undoStack: Step[] = [];
+  private readonly redoStack: Step[] = [];
+  /** 다 되돌린 상태의 번호(0 = 연 파일. 상한을 넘겨 버린 거래가 있으면 그 거래까지의 상태) */
+  private floor = 0;
+  private lastRev = 0;
+  /**
+   * 디스크에 있는 상태의 번호(0 = 연 파일). 24차: 전에는 되돌리기 깊이로 견주어, 저장한 고침을 되돌리고 다른 것을 고치면
+   * 깊이가 같다고 저장한 것으로 알았다
+   */
+  private savedRev = 0;
   /** 덧층이 바뀐 뒤(확정·되돌리기·다시 하기) */
   onChange?: (change: JournalChange) => void;
 
@@ -185,8 +196,13 @@ export class EditJournal {
     return this.state;
   }
 
+  /** 지금 상태의 번호 */
+  get rev(): number {
+    return this.peekUndo()?.rev ?? this.floor;
+  }
+
   get dirty(): boolean {
-    return this.undoStack.length !== this.savedDepth;
+    return this.rev !== this.savedRev;
   }
 
   canUndo(): boolean {
@@ -195,10 +211,10 @@ export class EditJournal {
   canRedo(): boolean {
     return this.redoStack.length > 0;
   }
-  peekUndo(): Transaction | undefined {
+  peekUndo(): Step | undefined {
     return this.undoStack[this.undoStack.length - 1];
   }
-  peekRedo(): Transaction | undefined {
+  peekRedo(): Step | undefined {
     return this.redoStack[this.redoStack.length - 1];
   }
   /** 되돌릴 수 있는 거래들(오래된 것부터) */
@@ -227,11 +243,8 @@ export class EditJournal {
   commit(tx: Transaction): void {
     if (!tx.ops.length) return;
     this.state = this.run(tx.ops);
-    this.undoStack.push({ label: tx.label, ops: tx.ops.slice(), elements: tx.elements.slice() });
-    if (this.undoStack.length > this.limit) {
-      this.undoStack.shift();
-      this.savedDepth = this.savedDepth > 0 ? this.savedDepth - 1 : -1;
-    }
+    this.undoStack.push({ label: tx.label, ops: tx.ops.slice(), elements: tx.elements.slice(), rev: ++this.lastRev });
+    if (this.undoStack.length > this.limit) this.floor = this.undoStack.shift()!.rev;
     this.redoStack.length = 0;
     this.onChange?.({ dir: 'do', tx, overlay: this.state });
   }
@@ -257,7 +270,8 @@ export class EditJournal {
     return tx;
   }
 
-  markSaved(): void {
-    this.savedDepth = this.undoStack.length;
+  /** 이 번호의 상태를 디스크에 썼다(그 사이 더 고쳤으면 고친 채로 남는다) */
+  markSaved(rev = this.rev): void {
+    this.savedRev = rev;
   }
 }

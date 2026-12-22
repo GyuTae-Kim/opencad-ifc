@@ -3,11 +3,11 @@ import { EditError, EditJournal, FileBase, type JournalChange } from '../../../s
 import { FakeStore } from './fakestore';
 import { load } from './helpers';
 
-function setup() {
+function setup(limit?: number) {
   const bytes = load('wall-ifc4.ifc');
   const store = new FakeStore(bytes);
   const base = new FileBase(store, bytes);
-  const j = new EditJournal(base);
+  const j = new EditJournal(base, limit);
   const changes: JournalChange['dir'][] = [];
   j.onChange = (c) => changes.push(c.dir);
   return { base, j, changes };
@@ -40,6 +40,30 @@ describe('EditJournal', () => {
     expect(j.dirty).toBe(false);
     expect(j.overlay.patched.get(10)?.args[2]).toBe("'X'");
     expect(changes).toEqual(['do', 'undo', 'redo']);
+  });
+
+  it('저장한 상태는 되돌리기 깊이가 아니라 그 상태로 견준다(24차)', () => {
+    const { j } = setup(2);
+    const name = (from: string, to: string) => j.commit({ label: to, ops: [{ k: 'arg', id: 10, arg: 2, before: `'${from}'`, after: `'${to}'` }], elements: [] });
+    name('Wall-A', 'A');
+    j.markSaved();
+    j.undo();
+    name('Wall-A', 'C'); // 깊이는 저장한 때와 같지만 다른 고침이다
+    expect(j.dirty).toBe(true);
+    // 상한(2)을 넘겨 오래된 거래를 버린 뒤: 맨 아래가 저장한 상태면 거기까지 되돌렸을 때만 고친 것이 없다
+    j.markSaved();
+    name('C', 'D');
+    name('D', 'E');
+    j.undo();
+    expect(j.dirty).toBe(true);
+    j.undo();
+    expect([j.canUndo(), j.dirty]).toEqual([false, false]);
+    // 저장한 상태를 버렸으면 다 되돌려도 고친 채다
+    name('C', 'F');
+    name('F', 'G');
+    name('G', 'H');
+    while (j.canUndo()) j.undo();
+    expect(j.dirty).toBe(true);
   });
 
   it('원본과 같아지면 덧층에서 빠진다', () => {
