@@ -91,8 +91,9 @@ export interface PlanCut {
   fills?: { id: ExpressId; layer: string; regions: number[][][] }[];
   /** 절단 평면 너머로 보이는 모서리(19차 beyond.ts — 가려진 선은 뺐다) */
   beyond?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
-  /** 층 평면의 문 열림(20차 doorswing.ts)과 절단 높이 위의 보·지붕 모서리(20차 beyond.ts — 아래에서 올려다봐 보이는 것만) */
-  swings?: { id: ExpressId; layer: string; leaves: SwingLeaf[] }[];
+  /** 층 평면의 문 열림(20차 doorswing.ts — 22차 marks는 미닫이·접이문의 짝마다 그린 선들)·계단 오름 화살표(22차 planmarks.ts)와 절단 높이 위의 보·지붕 모서리(20차 beyond.ts — 아래에서 올려다봐 보이는 것만) */
+  swings?: { id: ExpressId; layer: string; leaves: SwingLeaf[]; marks?: PlanLine[][] }[];
+  climbs?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
   overhead?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
 }
 

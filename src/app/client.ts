@@ -222,7 +222,7 @@ export class ModelClient {
   raw(id: ExpressId): Promise<string> {
     return this.query<string>({ q: 'raw', id });
   }
-  /** 층 평면 DXF의 덧그림 자료(20차 — 문 열림 호 · 절단 높이 위의 보·지붕) */
+  /** 층 평면 DXF의 덧그림 자료(20차 — 문 열림 · 절단 높이 위의 보·지붕) */
   planSymbols(ids: Uint32Array): Promise<PlanSymbols> {
     return this.query<PlanSymbols>({ q: 'planSymbols', ids });
   }

@@ -36,7 +36,8 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
     checks.push(c);
     cols.append(h('label', { class: 'inline' }, c, h('span', { translate: /^[A-Za-z]/.test(name) ? 'no' : null }, name)));
   });
-  const extra = h('input', { type: 'text', placeholder: 'Pset_WallCommon.FireRating, Pset_WallCommon.IsExternal', 'aria-label': '열 더하기' });
+  // 보기 글은 휴대폰 폭에서도 끝까지 보이게 경로 하나만(22차 — 전에는 둘이라 다섯 언어 모두 잘렸다). 쉼표로 여럿 넣는 법은 아래 안내에 있다
+  const extra = h('input', { type: 'text', placeholder: 'Pset_WallCommon.FireRating', 'aria-label': '열 더하기' });
   const sums = h('input', { type: 'text', placeholder: 'Qto_WallBaseQuantities.NetVolume', 'aria-label': '합계' });
   const msg = h('p', { class: 'note', role: 'status' });
   const preview = h('div', { class: 'table-scroll' });
@@ -44,8 +45,8 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
     h('label', { class: 'field' }, h('span', {}, '대상'), cls),
     h('label', { class: 'field' }, h('span', {}, '묶기'), group),
     h('div', { class: 'field' }, h('span', {}, '열'), cols),
-    h('label', { class: 'field' }, h('span', {}, '열 더하기'), extra),
-    h('label', { class: 'field' }, h('span', {}, '합계'), sums),
+    h('label', { class: 'field wide' }, h('span', {}, '열 더하기'), extra),
+    h('label', { class: 'field wide' }, h('span', {}, '합계'), sums),
     h('p', { class: 'hint' }, '경로는 「속성 세트.속성」 꼴로 쉼표로 나눠 넣습니다. 합계는 Qto_로 시작하는 수량과 「재질 두께」에 씁니다.'),
     msg,
     preview,
