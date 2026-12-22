@@ -250,7 +250,7 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     make({ k: 'list', v: rows }, undefined, false);
   } else if (isA(store, id, 'IfcPropertyReferenceValue')) {
     const r = ref(attr(store, id, 'PropertyReference'));
-    make(r ? { k: 'ref', id: r, label: refLabelOf(store, r) } : { k: 'none' }, undefined, false);
+    make(r ? { k: 'ref', id: r, label: refLabelOf(store, r, units) } : { k: 'none' }, undefined, false);
   } else if (isA(store, id, 'IfcComplexProperty')) {
     for (const p of refs(attr(store, id, 'HasProperties'))) parseProperty(store, p, units, name, out, depth + 1);
   } else {
@@ -274,9 +274,36 @@ function setScale(e: PropEntry, ds: readonly Decoded[]): void {
   if (scale) e.scale = scale;
 }
 
-/** 참조 속성이 가리키는 것의 이름(재질·사람·표 등 Name이 없는 것도 있다) */
-function refLabelOf(store: EntityStore, id: ExpressId): string {
-  return nameOf(store, id) || str(attrAny(store, id, ['Identification', 'ItemReference', 'Location'])) || `${classOf(store, id)} #${id}`;
+/**
+ * 참조 속성이 가리키는 것의 이름. Name이 없는 것은 제 속성으로 적는다(30차 — 전에는 사람·주소·재질 층·날짜가 「IfcPerson #70」처럼 번호로만 보였다).
+ * 고를 수 있는 것은 IfcObjectReferenceSelect(IFC2X3은 날짜·시각도)
+ */
+function refLabelOf(store: EntityStore, id: ExpressId, units: ModelUnits): string {
+  return nameOf(store, id) || ownLabel(store, id, units) || str(attrAny(store, id, ['Identification', 'Id', 'ItemReference', 'Location'])) || `${classOf(store, id)} #${id}`;
+}
+
+function ownLabel(store: EntityStore, id: ExpressId, units: ModelUnits): string {
+  const of = (name: string): string => str(attr(store, id, name));
+  const at = (name: string): ExpressId => ref(attr(store, id, name));
+  const two = (name: string): string => String(numOf(attr(store, id, name)) || 0).padStart(2, '0');
+  const join = (l: string[], by: string): string => l.filter(Boolean).join(by);
+  if (isA(store, id, 'IfcPerson')) return join([of('GivenName'), of('FamilyName')], ' ');
+  if (isA(store, id, 'IfcPersonAndOrganization')) return join([at('ThePerson'), at('TheOrganization')].map((x) => (x ? refLabelOf(store, x, units) : '')), ', ');
+  if (isA(store, id, 'IfcAddress')) {
+    // 앞 셋(Purpose·Description·UserDefinedPurpose) 뒤의 글과 글 목록(우편 주소의 줄·도시·나라, 전화·전자 우편)
+    const n = store.schema.table.attrs[store.type(id)]?.length ?? 0;
+    const parts: string[] = [];
+    for (let i = 3; i < n; i++) {
+      const v = store.attr(id, i);
+      if (Array.isArray(v)) parts.push(...v.map(str));
+      else if (typeof v === 'string') parts.push(v);
+    }
+    return join(parts, ', ');
+  }
+  if (isA(store, id, 'IfcCalendarDate')) return `${numOf(attr(store, id, 'YearComponent'))}-${two('MonthComponent')}-${two('DayComponent')}`;
+  if (isA(store, id, 'IfcLocalTime')) return `${two('HourComponent')}:${two('MinuteComponent')}`;
+  if (isA(store, id, 'IfcDateAndTime')) return join([at('DateComponent'), at('TimeComponent')].map((x) => (x ? refLabelOf(store, x, units) : '')), ' ');
+  return readMaterial(store, id, units)?.label ?? '';
 }
 
 const QUANTITY_VALUE = ['LengthValue', 'AreaValue', 'VolumeValue', 'CountValue', 'WeightValue', 'TimeValue', 'NumberValue'];

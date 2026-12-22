@@ -838,6 +838,10 @@ textarea {
   border-top: 1px solid var(--border-soft);
   word-break: break-word;
 }
+/* 줄바꿈이 든 값은 줄대로(30차 — 전에는 한 줄로 붙어 보였다) */
+.set-table td.v {
+  white-space: pre-line;
+}
 .set-table th {
   width: 42%;
   font-weight: 400;
@@ -968,6 +972,8 @@ textarea {
 .box-handles {
   position: absolute;
   inset: 0;
+  /* 손잡이끼리의 앞뒤(z-index)를 이 층 안에 가둔다: 단면 막대·범례·패널이 손잡이 위에 온다(30차 — 좁은 보기에서 손잡이가 「섹션 박스 끄기」를 덮어 눌러도 꺼지지 않았다) */
+  isolation: isolate;
   overflow: hidden;
   pointer-events: none;
 }

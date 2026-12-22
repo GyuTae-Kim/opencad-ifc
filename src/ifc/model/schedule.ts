@@ -6,6 +6,7 @@
  *   서로 다른 값은 요소(파일) 차례로 모으되, 층 칸은 층 목록 높이 차례로 늘어놓는다(14차 — 「B1, 1F, 2F」).
  * - 합계는 모형 단위로 맞춘 숫자의 합(속성에 따로 단위가 붙은 수량도 모형 단위로 바꾼 뒤 더한다). 머리에 단위를 붙인다.
  *   모형이 그 종류 단위를 정하지 않아 속성에 붙은 단위 그대로인 값(units.scaleUnit)이 한 열에 다른 단위로 섞이면 머리 단위로 바꾼다.
+ *   바꿀 수 없는 단위(다른 통화, IfcContextDependentUnit)의 값은 제 단위를 붙인 글로 적고 더하지 않는다(30차).
  * - totals는 머리와 같은 길이: 합계 열과 개수 열만 숫자, 나머지는 null.
  * - 줄은 열 차례대로 견준다. 층 열은 층 이름 글자순이 아니라 층 목록·공간 트리와 같은 높이 차례(13차 — spatial.ts storeyRanks).
  */
@@ -14,12 +15,15 @@ import { pathHeader, pathValue, type PathValue } from './paths';
 import { search } from './search';
 import { compareStorey, storeyRanks } from './spatial';
 import { convertUnit, type UnitInfo } from './units';
-import { formatNumber, naturalCompare } from './util';
+import { formatNumber, naturalCompare, withUnit as numberUnit } from './util';
 
 /** 화면 사전 열쇠(한국어 원문) */
 export const COUNT_HEADER = '개수';
 
 type Cell = string | number | null;
+
+/** 열 머리의 단위로 맞춘 값. foreign: 머리 단위로 바꿀 수 없는 수(label에 제 단위가 붙어 있다) */
+type Aligned = PathValue & { foreign?: number };
 
 function cellOf(v: PathValue | undefined): Cell {
   if (!v) return null;
@@ -61,7 +65,7 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
   // 열마다 처음 만난 숫자의 단위를 머리에 붙이고, 같은 종류의 다른 단위로 적힌 값(°C 열의 단위 없는 K 값 등)은 그 단위로 바꾼다
   const units: (string | undefined)[] = new Array(spec.columns.length + spec.sum.length).fill(undefined);
   const scales: (UnitInfo | undefined)[] = new Array(units.length).fill(undefined);
-  const align = (vals: (PathValue | undefined)[], offset: number): (PathValue | undefined)[] =>
+  const align = (vals: (PathValue | undefined)[], offset: number): (Aligned | undefined)[] =>
     vals.map((v, i) => {
       const k = offset + i;
       if (!v?.unit) return v;
@@ -71,8 +75,10 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
         return v;
       }
       const to = scales[k];
-      if (v.num === undefined || v.unit === units[k] || !v.scale || !to || v.scale.type !== to.type) return v;
-      return { ...v, num: convertUnit(v.num, v.scale, to) };
+      if (v.num === undefined || v.unit === units[k]) return v;
+      if (v.scale && to && v.scale.type === to.type) return { ...v, num: convertUnit(v.num, v.scale, to) };
+      const { num, ...rest } = v;
+      return { ...rest, foreign: num };
     });
   // 논리 값 열: 값이 하나라도 있고 모두 논리 값인 열(묶기 열 · 열). 미리 보기만 화면 글로 바꾸고 칸 글은 TRUE·FALSE 그대로다(28차)
   const kinds: (boolean | undefined)[] = [];
@@ -80,14 +86,21 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
     vals.forEach((v, i) => v && (kinds[offset + i] = kinds[offset + i] !== false && !!v.logical));
     return vals;
   };
-  const sumOf = (vals: (PathValue | undefined)[][]): (number | null)[] =>
+  const sumOf = (vals: (Aligned | undefined)[][]): Cell[] =>
     spec.sum.map((_, i) => {
       let s: number | null = null;
+      // 머리 단위로 바꿀 수 없는 값은 단위마다 따로 더해 「1200 EUR, 900 USD」로 적는다
+      const others = new Map<string, number>();
       for (const row of vals) {
-        const n = row[i]?.num;
+        const v = row[i];
+        const n = v?.num;
         if (n !== undefined && Number.isFinite(n)) s = (s ?? 0) + n;
+        if (v?.foreign !== undefined && Number.isFinite(v.foreign)) others.set(v.unit!, (others.get(v.unit!) ?? 0) + v.foreign);
       }
-      return s;
+      if (!others.size) return s;
+      const parts = [...others].map(([u, x]) => numberUnit(x, u));
+      if (s !== null) parts.unshift(numberUnit(s, units[spec.columns.length + i]));
+      return parts.join(', ');
     });
 
   // 줄 칸의 경로(묶기 열 · 열 · 합계 — 개수 열은 경로 없음). 층 열이 있을 때만 층 차례를 만든다(줄 차례와 무리 줄의 여러 층 칸)
@@ -101,10 +114,10 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
     for (const id of ids) {
       const cols = align(note(values(spec.columns, id), 0), 0);
       const sums = align(values(spec.sum, id), spec.columns.length);
-      rows.push([...cols.map(cellOf), ...sums.map((v) => (v?.num !== undefined ? v.num : null))]);
+      rows.push([...cols.map(cellOf), ...sums.map((v) => (v?.num !== undefined ? v.num : v?.foreign !== undefined ? v.label : null))]);
     }
   } else {
-    const groups = new Map<string, { key: Cell[]; cols: Cell[][]; sums: (PathValue | undefined)[][] }>();
+    const groups = new Map<string, { key: Cell[]; cols: Cell[][]; sums: (Aligned | undefined)[][] }>();
     for (const id of ids) {
       const key = note(values(spec.groupBy, id), 0).map((v) => (v ? v.label : null));
       const k = JSON.stringify(key);
@@ -143,6 +156,11 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
     let s: number | null = null;
     for (const r of rows) {
       const v = r[sumStart + i];
+      // 단위가 섞여 더할 수 없는 열은 합계를 비운다 — 더할 수 있는 줄만의 합을 전체처럼 보이지 않게
+      if (typeof v === 'string') {
+        s = null;
+        break;
+      }
       if (typeof v === 'number') s = (s ?? 0) + v;
     }
     totals[sumStart + i] = s;

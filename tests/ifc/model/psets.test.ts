@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ATTRIBUTES_SET_NAME, elementInfo, materialOf, pathValue, propEntry, schedule, search } from '../../../src/ifc/model';
 import { openIfc } from '../../../src/ifc/parse';
+import { fmtValue } from '../../../src/app/format';
 import de from '../../../site/locales/de.json';
 import en from '../../../site/locales/en.json';
 import ja from '../../../site/locales/ja.json';
@@ -517,5 +518,77 @@ describe('검색에 넣은 글과 속성 칸에 보이는 값(27차, 실제 저�
         expect.soft(find('Flag', '!=', w), `다름 ${w}`).toBe('123'.replace(who, ''));
       }
     expect.soft(find('Flag', '~', '1')).toBe('');
+  });
+});
+
+// 30차: 손으로 답을 셈한 작은 파일 — 피트 · 제곱야드 · 리터 · 유로 모형에 단위가 따로 붙은 수량·속성
+describe('단위가 여럿 섞인 수량·속성(30차)', () => {
+  const NEAR = { FOOT: ['LENGTHUNIT', 'IFCLENGTHMEASURE(0.3048)', '#40'], 'SQUARE YARD': ['AREAUNIT', 'IFCAREAMEASURE(0.83612736)', '#41'], LITRE: ['VOLUMEUNIT', 'IFCVOLUMEMEASURE(0.001)', '#42'], HOUR: ['TIMEUNIT', 'IFCTIMEMEASURE(3600.)', '#44'] };
+  const mixed = (schema = 'IFC4', money = "'EUR'", refs = '', more: string[] = []): Uint8Array => {
+    const conv = Object.entries(NEAR).map(([name, [kind, v, si]], i) => `#${12 + 2 * i}=IFCCONVERSIONBASEDUNIT(#50,.${kind}.,'${name}',#${13 + 2 * i});\n#${13 + 2 * i}=IFCMEASUREWITHUNIT(${v},${si});\n`);
+    const own = schema === 'IFC2X3' ? '#5' : '$';
+    const set = (id: number, cls: string, name: string, items: string[], wall: number): string =>
+      items.map((x, i) => `#${id * 100 + i}=${x};\n`).join('') +
+      `#${id}=${cls}('0000000000000000000${id}',${own},'${name}',$,${cls === 'IFCPROPERTYSET' ? '' : '$,'}(${items.map((_, i) => `#${id * 100 + i}`).join(',')}));\n#${id + 50}=IFCRELDEFINESBYPROPERTIES('0000000000000000000${id + 50}',${own},$,$,(#${wall}),#${id});\n`;
+    return new TextEncoder().encode(
+      `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('u.ifc','2026-12-22T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;\n` +
+        `#1=IFCPERSON($,'Kim','Ga',$,$,$,$,$);\n#2=IFCORGANIZATION($,'Org',$,$,$);\n#3=IFCPERSONANDORGANIZATION(#1,#2,$);\n#4=IFCAPPLICATION(#2,'1','A','A');\n#5=IFCOWNERHISTORY(#3,#4,$,.NOCHANGE.,$,$,$,1700000000);\n` +
+        `#10=IFCPROJECT('0000000000000000000010',${own},'P',$,$,$,$,$,#11);\n#11=IFCUNITASSIGNMENT((#12,#14,#16,#18,#22,#26));\n#22=IFCMONETARYUNIT(${money});\n` +
+        conv.join('') +
+        `#26=IFCDERIVEDUNIT((#27,#28),.MODULUSOFELASTICITYUNIT.,$);\n#27=IFCDERIVEDUNITELEMENT(#45,1);\n#28=IFCDERIVEDUNITELEMENT(#46,-2);\n` +
+        `#40=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#41=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);\n#42=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);\n#44=IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.);\n#45=IFCSIUNIT(*,.FORCEUNIT.,$,.NEWTON.);\n#46=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#50=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);\n` +
+        `#60=IFCCONTEXTDEPENDENTUNIT(#50,.USERDEFINED.,'roll');\n#61=IFCMONETARYUNIT(${money.replace('EUR', 'USD')});\n#64=IFCCONTEXTDEPENDENTUNIT(#50,.LENGTHUNIT.,'course');\n` +
+        [100, 110].map((id) => `#${id}=IFCWALL('0000000000000000000${id}',${own},'${id}',$,$,$,$,$${schema === 'IFC2X3' ? '' : ',.STANDARD.'});\n`).join('') +
+        set(200, 'IFCELEMENTQUANTITY', 'Q', [`IFCQUANTITYLENGTH('Length',$,$,10.${schema === 'IFC2X3' ? '' : ',$'})`, `IFCQUANTITYAREA('Area',$,$,9.${schema === 'IFC2X3' ? '' : ',$'})`, `IFCQUANTITYVOLUME('Volume',$,$,500.${schema === 'IFC2X3' ? '' : ',$'})`, `IFCQUANTITYTIME('Time',$,$,2.${schema === 'IFC2X3' ? '' : ',$'})`, `IFCQUANTITYCOUNT('Rolls',$,#60,4.${schema === 'IFC2X3' ? '' : ',$'})`, `IFCQUANTITYLENGTH('Courses',$,#64,12.${schema === 'IFC2X3' ? '' : ',$'})`], 100) +
+        set(210, 'IFCELEMENTQUANTITY', 'Q', [`IFCQUANTITYLENGTH('Length',$,#46,3048.${schema === 'IFC2X3' ? '' : ',$'})`, `IFCQUANTITYAREA('Area',$,#41,8.3612736${schema === 'IFC2X3' ? '' : ',$'})`, `IFCQUANTITYVOLUME('Volume',$,#42,0.25${schema === 'IFC2X3' ? '' : ',$'})`, `IFCQUANTITYTIME('Time',$,#44,5400.${schema === 'IFC2X3' ? '' : ',$'})`, `IFCQUANTITYCOUNT('Rolls',$,#60,2.${schema === 'IFC2X3' ? '' : ',$'})`, `IFCQUANTITYLENGTH('Courses',$,$,3.${schema === 'IFC2X3' ? '' : ',$'})`], 110) +
+        set(220, 'IFCPROPERTYSET', 'P', [`IFCPROPERTYSINGLEVALUE('Cost',$,IFCMONETARYMEASURE(1200.),$)`, `IFCPROPERTYSINGLEVALUE('E',$,IFCMODULUSOFELASTICITYMEASURE(210000.),$)`, `IFCPROPERTYSINGLEVALUE('Load',$,IFCPLANARFORCEMEASURE(5.),$)`, `IFCPROPERTYSINGLEVALUE('Heat',$,IFCHEATINGVALUEMEASURE(5.),$)`, ...more], 100) +
+        set(230, 'IFCPROPERTYSET', 'P', [`IFCPROPERTYSINGLEVALUE('Cost',$,IFCMONETARYMEASURE(900.),#61)`], 110) +
+        refs +
+        'ENDSEC;\nEND-ISO-10303-21;\n',
+    );
+  };
+  const labels = async (bytes: Uint8Array, id: number, name: string) => {
+    const { store } = await openIfc(bytes);
+    return Object.fromEntries(set(elementInfo(store, id), name)!.props.map((p) => [p.name, fmtValue(p.value)]));
+  };
+  const walls = (store: Awaited<ReturnType<typeof openIfc>>['store']) => ({ k: 'class' as const, cls: [store.schema.code('IfcWall')], subtypes: true });
+  const q = (name: string) => ({ qto: 'Q', q: name });
+
+  it('통화 · 상황 단위(IfcContextDependentUnit) · 명세의 나머지 측정 형도 단위를 붙인다 — 12 course를 모형 길이 단위의 「12 ft」로 읽지 않는다', async () => {
+    for (const [schema, money] of [['IFC4', "'EUR'"], ['IFC2X3', '.EUR.']] as const) {
+      const bytes = mixed(schema, money);
+      expect(await labels(bytes, 100, 'Q')).toEqual({ Length: '10 ft', Area: '9 yd²', Volume: '500 L', Time: '2 h', Rolls: '4 roll', Courses: '12 course' });
+      expect(await labels(bytes, 110, 'Q')).toEqual({ Length: '3048 mm', Area: '8.36127 m²', Volume: '0.25 m³', Time: '5400 s', Rolls: '2 roll', Courses: '3 ft' });
+      // 모형이 정한 단위(EUR · N/mm²), 정하지 않은 하중은 명세의 N/m², 명세가 배수 단위로만 적은 발열량은 넘겨짚지 않는다
+      expect(await labels(bytes, 100, 'P')).toEqual({ Cost: '1200 EUR', E: '210000 N/mm²', Load: '5 N/m²', Heat: '5' });
+      expect(await labels(bytes, 110, 'P')).toEqual({ Cost: '900 USD' });
+    }
+  });
+
+  it('일람표 합계는 모형 단위로 바꿔 더하고, 바꿀 수 없는 단위(다른 통화 · course와 ft)는 섞어 더하지 않는다', async () => {
+    const { store } = await openIfc(mixed());
+    const sum = [q('Length'), q('Area'), q('Volume'), q('Time'), q('Rolls'), { pset: 'P', prop: 'Cost' }, q('Courses')];
+    const flat = schedule(store, { filter: walls(store), groupBy: [], columns: [{ attr: 'Name' }], sum });
+    expect(flat.header).toEqual(['Name', 'Q.Length (ft)', 'Q.Area (yd²)', 'Q.Volume (L)', 'Q.Time (h)', 'Q.Rolls (roll)', 'P.Cost (EUR)', 'Q.Courses (course)']);
+    const round = (r: (string | number | null)[]) => r.map((v) => (typeof v === 'number' ? Number(v.toFixed(9)) : v));
+    expect(flat.rows.map(round)).toEqual([
+      ['100', 10, 9, 500, 2, 4, 1200, 12],
+      ['110', 10, 10, 250, 1.5, 2, '900 USD', '3 ft'],
+    ]);
+    expect(round(flat.totals)).toEqual([null, 20, 19, 750, 3.5, 6, null, null]);
+    const grouped = schedule(store, { filter: walls(store), groupBy: [{ cls: true }], columns: [{ pset: 'P', prop: 'Cost' }], sum });
+    expect(grouped.rows.map(round)).toEqual([['IfcWall', '1200, 900 USD', 20, 19, 750, 3.5, 6, '1200 EUR, 900 USD', '12 course, 3 ft', 2]]);
+    expect(round(grouped.totals)).toEqual([null, null, 20, 19, 750, 3.5, 6, null, null, 2]);
+  });
+
+  it('참조 값(IfcPropertyReferenceValue)은 사람 · 조직 · 주소 · 재질 층 · 날짜의 글로 보인다 — 「IfcPerson #1」 같은 번호가 아니라', async () => {
+    const at = (name: string, id: number) => `IFCPROPERTYREFERENCEVALUE('${name}',$,$,#${id})`;
+    const common = `#73=IFCPOSTALADDRESS($,$,$,$,('1 Main St'),$,'Seoul',$,$,'KR');\n#76=IFCTELECOMADDRESS($,$,$,('02-1'),$,$,('a@b.kr'),$${'%s'});\n`;
+    const ifc4Refs = common.replace('%s', ',$') + `#74=IFCMATERIAL('Steel',$,$);\n#75=IFCMATERIALLAYERSET((#77),'LS',$);\n#77=IFCMATERIALLAYER(#74,0.5,$,$,$,$,$);\n#78=IFCPERSON('p-7',$,$,$,$,$,$,$);\n`;
+    const who = [at('Who', 1), at('Both', 3), at('Post', 73), at('Tel', 76)];
+    const people = { Who: 'Ga Kim', Both: 'Ga Kim, Org', Post: '1 Main St, Seoul, KR', Tel: '02-1, a@b.kr' };
+    expect(await labels(mixed('IFC4', "'EUR'", ifc4Refs, [...who, at('Layers', 75), at('Layer', 77), at('Id', 78)]), 100, 'P')).toMatchObject({ ...people, Layers: 'LS', Layer: 'Steel', Id: 'p-7' });
+    const old = common.replace('%s', '') + `#80=IFCDATEANDTIME(#81,#82);\n#81=IFCCALENDARDATE(5,3,2026);\n#82=IFCLOCALTIME(9,30,$,$,$);\n`;
+    expect(await labels(mixed('IFC2X3', '.EUR.', old, [...who, at('When', 80), at('Day', 81)]), 100, 'P')).toMatchObject({ ...people, When: '2026-03-05 09:30', Day: '2026-03-05' });
   });
 });

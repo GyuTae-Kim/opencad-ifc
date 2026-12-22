@@ -150,7 +150,13 @@ export function editCommand(set: PropertySetView, p: PropertyView, value: PropIn
   return null;
 }
 
+/** 형식 값 안내의 id 차례(칸 여럿을 함께 열 수 있다) */
+let wideId = 0;
+
 function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, host: PropsHost, pencil: HTMLElement): void {
+  // 이미 고치는 중이면 그 칸으로(30차 — 전에는 칸 위에 칸을 새로 열어 넣던 글이 사라지고, 취소하면 앞 칸이 다시 나왔다)
+  const editing = cell.querySelector<HTMLElement>('input, select, textarea');
+  if (editing) return editing.focus();
   const old = [...cell.childNodes];
   let input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
   let typed = (): string => input.value;
@@ -215,7 +221,7 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   const no = h('button', { type: 'button', class: 'mini' }, '취소');
   no.addEventListener('click', cancel);
   // 형식의 값은 고르지 않은 요소까지 바뀌므로 적용하기 전에 알린다(28차 — 요소 세트는 고른 요소만 바뀐다)
-  const wide = set.source === 'type' && set.sharedBy > 1 ? h('span', { class: 'note', id: 'edit-wide' }, `형식의 값이라 이 형식을 쓰는 요소 ${set.sharedBy}개가 모두 바뀝니다`) : null;
+  const wide = set.source === 'type' && set.sharedBy > 1 ? h('span', { class: 'note', id: `edit-wide-${++wideId}` }, `형식의 값이라 이 형식을 쓰는 요소 ${set.sharedBy}개가 모두 바뀝니다`) : null;
   // 초점이 칸으로 바로 가므로 화면 읽기에도 안내를 잇는다
   if (wide) input.setAttribute('aria-describedby', wide.id);
   cell.replaceChildren(h('span', { class: 'edit' }, input, ok, no, wide, said, err));
