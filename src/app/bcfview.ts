@@ -1,0 +1,513 @@
+/**
+ * 오른쪽 패널의 「이슈」 탭(38차): BCF 파일을 열어 주제·댓글·시점을 보이고, 시점을 누르면 그 카메라·단면·보이기·색·고른 요소로 3D 보기를 맞춘다.
+ * 지금 화면으로 새 이슈와 댓글을 만들어 .bcf로 저장한다. 파일과 좌표 셈은 bcf.ts, 앱에 손대는 일은 BcfHost로만 한다. 탭을 열거나 BCF 파일을 고를 때 나눠 받는다.
+ */
+import type { Viewer3d } from 'opencad-viewer3d';
+import { TREE_OPENING, TREE_SPACE, TREE_SPATIAL, type ExpressId, type Rgba } from '../contracts';
+import { BcfFile, colorKey, fromViewer, toViewer, type BcfShot, type BcfTopic, type BcfVersion, type BcfView, type BcfVisibility, type NewShot, type V3 } from './bcf';
+import { data, dialogFrame, h, icon, openDialog, type ToastKind } from './dom';
+import { fmtCount } from './format';
+import type { SceneBuilder } from './scene';
+import { BOX_IDS, boxPlanes, type Box6, type PlaneSpec } from './section';
+import { uiText } from './screen';
+import { safeLocalStorage } from './theme';
+import type { TreeModel } from './tree';
+import { defaultHiddenClasses, type Visibility } from './visibility';
+import './bcf.css';
+
+type Cut = Pick<PlaneSpec, 'normal' | 'offset'>;
+
+/** 이 화면이 앱에서 쓰는 것 */
+export interface BcfHost {
+  viewer(): Viewer3d | null;
+  tree(): TreeModel | null;
+  builder(): SceneBuilder | null;
+  vis(): Visibility;
+  shift(): V3;
+  selected(): readonly ExpressId[];
+  /** 3D 보기의 화면비(가로 ÷ 세로) */
+  aspect(): number;
+  docName(): string;
+  guids(ids: Uint32Array): Promise<string[]>;
+  byGuid(guids: string[]): Promise<Uint32Array>;
+  select(ids: readonly ExpressId[]): void;
+  /** 층 평면·단면·격리·숨김·X-ray·색칠을 걷고 원근 투영으로 */
+  reset(): void;
+  /** 바꾼 보이기 상태(vis)를 화면에 건다 */
+  refresh(): void;
+  /** 단면 평면들을 건다(축 하나·섹션 박스면 그 도구로) */
+  cut(planes: readonly Cut[] | Box6): void;
+  read(file: Blob): Promise<ArrayBuffer>;
+  /** 3D 보기의 그림(PNG, 긴 변 maxSide 이하) */
+  image(maxSide: number): Promise<Blob>;
+  /** 좁은 화면에서 패널을 접어 3D 보기를 드러낸다. 접었으면 true */
+  peek(): boolean;
+  /** 이슈 탭을 연다 */
+  open(): void;
+  /** 시점을 보는 동안 3D 보기 아래에 띄우는 막대(null이면 걷는다) */
+  bar(el: HTMLElement | null): void;
+  /** 저장하지 않은 이슈가 있는지 */
+  dirty(on: boolean): void;
+  notify(kind: ToastKind, text: string): void;
+  /** 파일로 저장한다. 고르기 창을 닫았으면 false */
+  save(blob: Blob, name: string): Promise<boolean>;
+  exportName(ext: string): string;
+}
+
+/** 저장하는 그림의 긴 변(3.0 문서의 한도) */
+const SNAPSHOT_SIDE = 1500;
+/** 이보다 많은 요소를 적으면 알린다(명세 — 받는 프로그램이 느려진다) */
+const MANY_COMPONENTS = 1000;
+const AUTHOR_KEY = 'opencad-ifc-bcf-author';
+
+const isGuid = (g: string): boolean => /^[0-3][\w$]{21}$/.test(g);
+
+/** 날짜 글 → 화면 글. 3.0은 시간대가 없으면 UTC다 */
+function when(text: string, version: string, time: boolean): string {
+  const d = new Date(version === '3.0' && /T[\d:.]+$/.test(text) ? `${text}Z` : text);
+  if (Number.isNaN(d.getTime())) return text;
+  return d.toLocaleString(undefined, time ? { dateStyle: 'short', timeStyle: 'short' } : { dateStyle: 'medium' });
+}
+
+/** 날짜 칸(YYYY-MM-DD) → 이 기기 시간대의 그날 0시(다른 프로그램에서도 같은 날로 읽히게 시간대를 적는다) */
+export function dueDate(day: string): string {
+  if (!day) return '';
+  const off = -new Date(`${day}T00:00:00`).getTimezoneOffset();
+  const two = (n: number): string => String(Math.floor(Math.abs(n))).padStart(2, '0');
+  return `${day}T00:00:00${off < 0 ? '-' : '+'}${two(off / 60)}:${two(off % 60)}`;
+}
+
+/** 여섯 평면이 축에 나란한 상자면 그 상자(섹션 박스로 되살린다) */
+export function boxOf(planes: readonly { normal: readonly number[]; offset: number }[]): Box6 | null {
+  if (planes.length !== BOX_IDS.length) return null;
+  const box: number[] = [];
+  for (const want of boxPlanes([0, 0, 0, 0, 0, 0])) {
+    const p = planes.find((x) => want.normal.every((n, i) => Math.abs(n - x.normal[i]!) < 1e-9));
+    if (!p) return null;
+    box.push(p.offset);
+  }
+  const [x1, x0, y1, y0, z1, z0] = box as Box6;
+  return -x0 < x1 && -y0 < y1 && -z0 < z1 ? [0 - x0, 0 - y0, 0 - z0, x1, y1, z1] : null;
+}
+
+/** 지금 보이기 상태 → BCF 보이기. 적게 적히는 쪽을 바탕으로 삼는다(명세 — 숨긴 것이 적으면 모두 보이기 + 숨긴 것) */
+function visibilityOf(host: BcfHost): { base: Omit<BcfVisibility, 'except'>; except: ExpressId[] } {
+  const [vis, tree] = [host.vis(), host.tree()!];
+  const groups = { plain: [] as [number, boolean][], space: [] as [number, boolean][], opening: [] as [number, boolean][] };
+  for (const id of host.builder()!.products.keys()) {
+    const f = tree.flagsOf(id);
+    groups[f & TREE_SPACE ? 'space' : f & TREE_OPENING ? 'opening' : 'plain'].push([id, vis.visible(id) && !vis.ghosted(id)]);
+  }
+  const except: ExpressId[] = [];
+  const base = (list: [number, boolean][], tie: boolean): boolean => {
+    const on = list.filter((x) => x[1]).length;
+    const mostly = on * 2 === list.length ? tie : on * 2 > list.length;
+    for (const [id, seen] of list) if (seen !== mostly) except.push(id);
+    return mostly;
+  };
+  return { base: { all: base(groups.plain, true), spaces: base(groups.space, false), openings: base(groups.opening, false) }, except };
+}
+
+/** BCF 보이기를 앱 상태에 건다. 보일 것이 하나도 없으면(다른 모형의 이슈) 걸지 않고 false */
+function applyVisibility(host: BcfHost, v: BcfVisibility, idOf: (guid: string) => ExpressId): boolean {
+  const [vis, tree] = [host.vis(), host.tree()!];
+  const flip = new Set<ExpressId>();
+  for (const g of v.except) {
+    const id = idOf(g);
+    const n = id ? tree.nodeOf(id) : -1;
+    if (n < 0 || tree.t.flags[n]! & TREE_SPATIAL) flip.add(id);
+    // 부분이 있는 요소는 담는 것만 적으므로 부분에도 건다(구멍은 따로 정한다)
+    else for (const x of tree.subtreeIds(n)) if (x === id || !(tree.flagsOf(x) & (TREE_OPENING | TREE_SPACE))) flip.add(x);
+  }
+  const on: ExpressId[] = [];
+  const off: ExpressId[] = [];
+  const classes = new Map<number, boolean>();
+  for (let n = 0; n < tree.size; n++) {
+    const f = tree.t.flags[n]!;
+    if (f & TREE_SPATIAL && !(f & TREE_SPACE)) continue;
+    const id = tree.t.ids[n]!;
+    const special = f & TREE_SPACE ? v.spaces : f & TREE_OPENING ? v.openings : null;
+    if (special !== null) classes.set(tree.t.cls[n]!, special);
+    ((special ?? v.all) !== flip.has(id) ? on : off).push(id);
+  }
+  const shapes = host.builder()!.products;
+  if (shapes.size && !on.some((id) => shapes.has(id))) return false;
+  for (const [cls, seen] of classes) vis.setClassVisible(cls, seen);
+  if (v.all) {
+    vis.hide(off.filter((id) => !vis.classHidden(id)));
+    for (const id of on) if (vis.classHidden(id)) vis.shown.add(id);
+  } else vis.isolate(on, '이슈 시점', true, on);
+  return true;
+}
+
+export class BcfPanel {
+  readonly el = h('div', { class: 'issues' });
+  private readonly input = h('input', { type: 'file', accept: '.bcf,.bcfzip', hidden: true, 'aria-hidden': 'true', tabindex: -1 });
+  private file: BcfFile | null = null;
+  private name = '';
+  private topic: BcfTopic | null = null;
+  private dirty = false;
+  private urls: string[] = [];
+  /** 시점을 보기 전에 숨겨 둔 클래스(「시점 끄기」가 되돌린다) */
+  private before: number[] | null = null;
+  private token = 0;
+
+  constructor(private readonly host: BcfHost) {
+    this.input.addEventListener('change', () => {
+      const f = this.input.files?.[0];
+      this.input.value = '';
+      if (f) void this.host.read(f).then((b) => this.load(new Uint8Array(b), f.name), () => this.failed());
+    });
+    this.draw();
+  }
+
+  /** 모형을 닫을 때 */
+  close(): void {
+    this.token++;
+    this.file = this.topic = this.before = null;
+    this.setDirty(false);
+    this.host.bar(null);
+    this.draw();
+  }
+
+  async load(bytes: Uint8Array, name: string): Promise<boolean> {
+    if (this.dirty && !window.confirm(uiText('저장하지 않은 이슈가 있습니다. 버리고 다른 BCF 파일을 열까요?'))) return false;
+    const token = ++this.token;
+    let file: BcfFile;
+    try {
+      file = await BcfFile.open(bytes);
+    } catch {
+      this.failed();
+      return false;
+    }
+    if (token !== this.token) return false;
+    this.file = file;
+    this.name = name;
+    this.topic = null;
+    this.setDirty(false);
+    this.draw();
+    if (file.broken) this.host.notify('warn', `이슈 ${fmtCount(file.broken)}개는 읽지 못했습니다. 저장해도 파일에 그대로 남습니다.`);
+    if (!file.writable) this.host.notify('warn', '이 BCF 파일의 판은 2.1·3.0이 아니어서 읽을 수 있는 만큼만 보입니다. 이슈와 댓글은 더할 수 없습니다.');
+    return true;
+  }
+
+  private failed(): void {
+    this.host.notify('error', 'BCF 파일을 읽지 못했습니다. 파일이 손상되었거나 BCF 파일이 아닙니다.');
+  }
+
+  private setDirty(on: boolean): void {
+    this.dirty = on;
+    this.host.dirty(on);
+  }
+
+  // ───────────────────────── 화면 ─────────────────────────
+
+  private draw(): void {
+    for (const u of this.urls.splice(0)) URL.revokeObjectURL(u);
+    this.el.replaceChildren(this.input, ...(this.topic ? this.detail(this.topic) : this.list()));
+  }
+
+  private button(label: string, run: () => void, attrs: Record<string, string | boolean> = {}): HTMLButtonElement {
+    const b = h('button', { type: 'button', class: 'mini', ...attrs }, label);
+    b.addEventListener('click', run);
+    return b;
+  }
+
+  private list(): HTMLElement[] {
+    const f = this.file;
+    const acts = h(
+      'div',
+      { class: 'issue-acts' },
+      this.button('BCF 열기', () => this.input.click()),
+      this.button('새 이슈', () => this.newTopic(), { disabled: !!f && !f.writable }),
+      this.button('BCF 저장', () => void this.save(), { disabled: !this.dirty }),
+    );
+    if (!f?.topics.length) {
+      return [acts, h('p', { class: 'empty' }, 'BCF 파일(.bcf·.bcfzip)의 이슈와 시점을 여기서 봅니다. 「새 이슈」는 지금 보는 화면과 고른 요소를 담습니다.')];
+    }
+    const rows = f.topics.map((t) => {
+      const b = h('button', { type: 'button', class: 'issue-row' }, data(t.title || t.guid, 'name'), this.tags(t));
+      b.addEventListener('click', () => this.show(t));
+      return h('li', {}, b);
+    });
+    const head = h('p', { class: 'note issue-file' }, this.name ? data(this.name) : null, this.name ? ' · ' : null, h('span', {}, `이슈 ${fmtCount(f.topics.length)}개`), ' · ', h('span', { translate: 'no' }, `BCF ${f.version}`));
+    return [acts, head, h('ul', { class: 'issue-list', role: 'list' }, ...rows)];
+  }
+
+  /** 목록 줄 아래의 상태·종류·담당·댓글 수 */
+  private tags(t: BcfTopic): HTMLElement {
+    return h(
+      'span',
+      { class: 'issue-tags' },
+      ...[t.status, t.type].filter(Boolean).map((x) => h('span', { class: 'badge' }, data(x))),
+      t.assignedTo ? data(t.assignedTo, 'dim') : null,
+      t.comments.length ? h('span', { class: 'dim' }, `댓글 ${fmtCount(t.comments.length)}개`) : null,
+    );
+  }
+
+  private show(t: BcfTopic | null): void {
+    const last = this.topic;
+    this.topic = t;
+    this.draw();
+    // 누른 줄·단추가 없어지므로 초점을 새 화면의 첫 단추로(목록으로 돌아가면 보던 이슈의 줄로)
+    const rows = [...this.el.querySelectorAll<HTMLElement>('.issue-row')];
+    (t ? this.el.querySelector<HTMLElement>('.issue-back') : rows[this.file!.topics.indexOf(last!)])?.focus({ preventScroll: !!t });
+    if (t) this.el.scrollIntoView?.({ block: 'start' });
+  }
+
+  private detail(t: BcfTopic): HTMLElement[] {
+    const v = this.file!.version;
+    const back = this.button('이슈 목록', () => this.show(null), { class: 'mini issue-back' });
+    back.prepend(icon('chevronRight', 14));
+    const rows: [string, string][] = [
+      ['상태', t.status],
+      ['종류', t.type],
+      ['우선순위', t.priority],
+      ['단계', t.stage],
+      ['담당', t.assignedTo],
+      ['기한', t.due && when(t.due, v, false)],
+      ['이름표', t.labels.join(', ')],
+      ['만든 사람', t.author],
+      ['만든 날짜', t.created && when(t.created, v, true)],
+    ];
+    const body = h('tbody', {}, ...rows.filter((r) => r[1]).map(([k, x]) => h('tr', {}, h('th', { scope: 'row' }, k), h('td', {}, data(x)))));
+    const pinned = new Set(t.comments.map((c) => c.view).filter(Boolean));
+    const out = [
+      h('div', { class: 'issue-acts' }, back, this.button('BCF 저장', () => void this.save(), { disabled: !this.dirty })),
+      h('h3', { class: 'issue-title' }, data(t.title || t.guid)),
+      h('table', { class: 'set-table rel-table' }, body),
+      t.description ? h('p', { class: 'issue-text' }, data(t.description)) : null,
+      // 댓글이 가리키는 시점은 그 댓글에 둔다
+      ...t.shots.filter((s) => !pinned.has(s.guid)).map((s) => this.shotView(t, s)),
+      t.others ? h('p', { class: 'note' }, `링크·문서·관련 이슈 같은 항목 ${fmtCount(t.others)}개는 여기 보이지 않지만, 저장해도 파일에 그대로 남습니다.`) : null,
+      ...t.comments.map((c) => {
+        const s = c.view && t.shots.find((x) => x.guid === c.view);
+        return h('div', { class: 'issue-comment' }, h('div', { class: 'dim' }, data(c.author), ' · ', data(when(c.date, v, true))), c.text ? h('p', { class: 'issue-text' }, data(c.text)) : null, s ? this.shotView(t, s) : null);
+      }),
+      this.file!.writable ? this.commentForm(t) : null,
+    ];
+    return out.filter((x) => x !== null);
+  }
+
+  /** 시점: 그림(있으면)과 「시점 보기」 */
+  private shotView(t: BcfTopic, s: BcfShot): HTMLElement {
+    const bytes = this.file!.data(t, s.snapshot);
+    const go = this.file!.data(t, s.file) ? this.button('시점 보기', () => void this.go(t, s)) : null;
+    if (!bytes) return h('div', { class: 'issue-shot' }, go);
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: bytes[0] === 0xff ? 'image/jpeg' : 'image/png' }));
+    this.urls.push(url);
+    return h('div', { class: 'issue-shot' }, h('img', { src: url, alt: '시점 그림', loading: 'lazy' }), go);
+  }
+
+  private authorField(): HTMLInputElement {
+    return h('input', { type: 'text', value: safeLocalStorage()?.getItem(AUTHOR_KEY) ?? '', autocomplete: 'name' });
+  }
+
+  private keepAuthor(name: string): void {
+    try {
+      safeLocalStorage()?.setItem(AUTHOR_KEY, name);
+    } catch {
+      /* 저장소가 가득 참 등 — 다음에 다시 적는다 */
+    }
+  }
+
+  private commentForm(t: BcfTopic): HTMLElement {
+    const text = h('textarea', { rows: 3, 'aria-label': '댓글' });
+    const author = this.authorField();
+    const shot = h('input', { type: 'checkbox' });
+    const msg = h('p', { class: 'edit-err', role: 'status' });
+    const ok = h('button', { type: 'submit', class: 'mini' }, '댓글 달기');
+    const form = h('form', { class: 'issue-form' }, text, h('label', { class: 'field' }, h('span', {}, '작성자'), author), h('label', { class: 'issue-check' }, shot, h('span', {}, '지금 보는 화면 담기')), msg, ok);
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const [body, who] = [text.value.trim(), author.value.trim()];
+      if (!body || !who) return void (msg.textContent = '댓글과 작성자를 적어 주세요.');
+      ok.disabled = true;
+      void this.capture(shot.checked).then((s) => {
+        if (this.topic !== t) return;
+        this.keepAuthor(who);
+        this.file!.addComment(t, who, body, s);
+        this.setDirty(true);
+        this.draw();
+        this.el.querySelector<HTMLElement>('textarea')?.focus({ preventScroll: true });
+      });
+    });
+    return form;
+  }
+
+  private newTopic(): void {
+    const { dlg, body, foot, close } = dialogFrame('새 이슈', 'issue-dlg');
+    const text = (label: string, options?: string[]): HTMLInputElement => {
+      const x = h('input', { type: 'text' });
+      const id = `issue-${label}`;
+      if (options?.length) x.setAttribute('list', id);
+      body.append(h('label', { class: 'field' }, h('span', {}, label), x), ...(options?.length ? [h('datalist', { id }, ...options.map((o) => h('option', { value: o })))] : []));
+      return x;
+    };
+    const field = <T extends HTMLElement>(label: string, x: T): T => {
+      body.append(h('label', { class: 'field' }, h('span', {}, label), x));
+      return x;
+    };
+    const f = this.file;
+    const title = text('제목');
+    const status = text('상태', f?.options('TopicStatuses') ?? ['Open', 'Closed']);
+    const type = text('종류', f?.options('TopicTypes') ?? ['Issue', 'Clash', 'Request']);
+    const assignedTo = text('담당', f?.options('Users'));
+    const due = field('기한', h('input', { type: 'date' }));
+    const description = field('설명', h('textarea', { rows: 3 }));
+    const author = field('작성자', this.authorField());
+    // 연 파일이 있으면 그 판을 지킨다
+    const version = f ? null : field('BCF 판', h('select', {}, h('option', { value: '2.1' }, '2.1'), h('option', { value: '3.0' }, '3.0')));
+    const shot = h('input', { type: 'checkbox' });
+    shot.checked = true;
+    const msg = h('p', { class: 'edit-err', role: 'status' });
+    body.append(h('label', { class: 'issue-check' }, shot, h('span', {}, '지금 보는 화면 담기')), h('p', { class: 'hint' }, '화면의 시점·단면·보이는 요소·색과 고른 요소, 그림을 함께 적습니다.'), msg);
+    const no = h('button', { type: 'button' }, '취소');
+    no.addEventListener('click', close);
+    const ok = h('button', { type: 'button', class: 'primary' }, '이슈 만들기');
+    ok.addEventListener('click', async () => {
+      const [name, who] = [title.value.trim(), author.value.trim()];
+      if (!name || !who) return void (msg.textContent = '제목과 작성자를 적어 주세요.');
+      ok.disabled = true;
+      const token = this.token;
+      const [s, project] = await Promise.all([this.capture(shot.checked), this.project()]);
+      if (token !== this.token) return close();
+      this.keepAuthor(who);
+      this.file ??= BcfFile.create((version?.value ?? '2.1') as BcfVersion);
+      const t = this.file.addTopic({ title: name, type: type.value.trim(), status: status.value.trim(), assignedTo: assignedTo.value.trim(), due: dueDate(due.value), description: description.value.trim(), author: who }, s, { name: this.host.docName(), project });
+      this.setDirty(true);
+      close();
+      this.show(t);
+    });
+    foot.append(no, ok);
+    openDialog(dlg);
+    title.focus();
+  }
+
+  /** 이 모형의 IfcProject GlobalId */
+  private async project(): Promise<string> {
+    const root = this.host.tree()?.t.ids[0];
+    const [g] = root ? await this.host.guids(Uint32Array.of(root)).catch(() => ['']) : [''];
+    return g && isGuid(g) ? g : '';
+  }
+
+  private async save(): Promise<void> {
+    if (!this.file) return;
+    try {
+      const name = this.name || this.host.exportName('bcf');
+      if (!(await this.host.save(await this.file.blob(), name))) return;
+      this.name = name;
+      this.setDirty(false);
+      this.draw();
+    } catch {
+      this.host.notify('error', 'BCF 파일을 저장하지 못했습니다.');
+    }
+  }
+
+  // ───────────────────────── 시점 ─────────────────────────
+
+  /** 지금 화면을 시점으로 담는다 */
+  private async capture(on: boolean): Promise<NewShot | null> {
+    const { host } = this;
+    const v = host.viewer();
+    const b = host.builder();
+    if (!on || !v || !b || !host.tree()) return null;
+    const shift = host.shift();
+    const center = middle(b.bounds() as Box6 | null);
+    const seen = visibilityOf(host);
+    const groups = new Map<string, { color: Rgba; ids: number[] }>();
+    for (const [id, color] of host.vis().colors) {
+      if (!b.products.has(id)) continue;
+      const k = colorKey(color);
+      const g = groups.get(k) ?? { color, ids: [] };
+      g.ids.push(id);
+      groups.set(k, g);
+    }
+    const planes = v.sections.map((s) => {
+      const n = s.normal as V3;
+      const k = s.offset - (n[0] * center[0] + n[1] * center[1] + n[2] * center[2]);
+      return { at: center.map((c, i) => c + n[i]! * k + shift[i]!) as V3, dir: [...n] as V3 };
+    });
+    const camera = fromViewer(v.getCamera(), shift, host.aspect());
+    const lists = [[...host.selected()], seen.except, ...[...groups.values()].map((g) => g.ids)];
+    const image = await host.image(SNAPSHOT_SIDE).then(async (x) => new Uint8Array(await host.read(x))).catch(() => null);
+    const flat = await host.guids(Uint32Array.from(lists.flat())).catch(() => [] as string[]);
+    let at = 0;
+    const [selected, except, ...painted] = lists.map((l) => flat.slice(at, (at += l.length)).filter(isGuid));
+    if (Math.max(selected!.length, except!.length, ...painted.map((p) => p.length)) > MANY_COMPONENTS) this.host.notify('info', `요소를 ${fmtCount(MANY_COMPONENTS)}개 넘게 적은 시점입니다. 다른 프로그램에서 느리게 열릴 수 있습니다.`);
+    const colors = [...groups.values()].map((g, i) => ({ color: g.color, guids: painted[i]! })).filter((g) => g.guids.length);
+    return { view: { camera, planes, selected: selected!, visibility: { ...seen.base, except: except! }, colors, drawings: 0 }, image };
+  }
+
+  /** 시점으로 간다: 보이기·색·단면·고른 요소·카메라 */
+  private async go(t: BcfTopic, s: BcfShot): Promise<void> {
+    const { host } = this;
+    const view = this.file!.view(t, s);
+    const v = host.viewer();
+    if (!v || !host.tree() || !host.builder()) return host.notify('warn', '3D 보기가 없어 시점을 볼 수 없습니다(WebGL2가 필요합니다).');
+    if (!view) return host.notify('error', '시점 파일을 읽지 못했습니다.');
+    const all = [...new Set([...view.selected, ...(view.visibility?.except ?? []), ...view.colors.flatMap((c) => c.guids)])];
+    const token = ++this.token;
+    const found = all.length ? await host.byGuid(all).catch(() => new Uint32Array(all.length)) : new Uint32Array(0);
+    if (token !== this.token) return;
+    const ids = new Map(all.map((g, i) => [g, found[i]!]));
+    const idOf = (g: string): ExpressId => ids.get(g) ?? 0;
+    const vis = host.vis();
+    this.before ??= [...vis.hiddenClasses];
+    host.reset();
+    this.hideClasses(defaultHiddenClasses(host.tree()!));
+    const shown = !view.visibility || applyVisibility(host, view.visibility, idOf);
+    vis.setColors(view.colors.map((c) => ({ color: c.color, ids: c.guids.map(idOf).filter(Boolean) })));
+    host.refresh();
+    const picked = view.selected.map(idOf).filter(Boolean);
+    host.select(picked);
+    const shift = host.shift();
+    const planes = view.planes.map((p): Cut => {
+      const k = Math.hypot(...p.dir);
+      const normal = p.dir.map((x) => x / k) as V3;
+      return { normal, offset: normal.reduce((n, x, i) => n + x * (p.at[i]! - shift[i]!), 0) };
+    });
+    host.cut(boxOf(planes) ?? planes);
+    const b = host.builder()!;
+    if (view.camera) void v.flyTo(toViewer(view.camera, shift, host.aspect(), (b.bounds(picked) ?? b.bounds()) as Box6 | null));
+    const title = h('span', { class: 'legend-path' }, data(t.title || t.guid));
+    const back = this.button('이슈 보기', () => {
+      host.open();
+      this.el.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+    });
+    host.bar(h('div', { class: 'issue-bar' }, title, back, this.button('시점 끄기', () => this.leave())));
+    // 접은 패널의 단추에 있던 초점은 3D 보기 위의 막대로
+    if (host.peek()) back.focus({ preventScroll: true });
+    this.say(view, all.length - all.filter(idOf).length, shown);
+  }
+
+  /** 시점에서 그대로 옮기지 못한 것을 알린다 */
+  private say(view: BcfView, missing: number, shown: boolean): void {
+    const { host } = this;
+    if (!shown) host.notify('warn', '시점에서 보이게 한 요소가 이 모형에 하나도 없어 모두 보입니다. 다른 모형의 이슈일 수 있습니다.');
+    else if (missing) host.notify('warn', `시점이 가리키는 요소 ${fmtCount(missing)}개가 이 모형에 없습니다.`);
+    if (!view.camera) host.notify('warn', '시점에 카메라가 없어 보는 자리는 그대로 두었습니다.');
+    if (view.planes.length > BOX_IDS.length) host.notify('warn', `단면은 ${BOX_IDS.length}개까지 자릅니다. 나머지 ${fmtCount(view.planes.length - BOX_IDS.length)}개는 자르지 않았습니다.`);
+    if (view.drawings) host.notify('info', `시점에 그린 선·그림 ${fmtCount(view.drawings)}개는 3D 보기에 그리지 않습니다. 시점 그림에서 볼 수 있습니다.`);
+  }
+
+  private hideClasses(classes: Iterable<number>): void {
+    const vis = this.host.vis();
+    vis.hiddenClasses.clear();
+    vis.shown.clear();
+    for (const c of classes) vis.hiddenClasses.add(c);
+  }
+
+  /** 시점을 걷고 보기 전에 숨겨 둔 클래스로 돌린다 */
+  private leave(): void {
+    const { host } = this;
+    host.reset();
+    this.hideClasses(this.before ?? []);
+    this.before = null;
+    host.refresh();
+    host.select([]);
+    host.bar(null);
+  }
+}
+
+const middle = (b: Box6 | null): V3 => (b ? [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2] : [0, 0, 0]);

@@ -59,7 +59,12 @@
  *   선 무늬가 꺾인 자리마다 다시 시작하지 않게 70에 128을 더한다. 선 종류 CENTER의 무늬(그음 31.75 · 띔 6.35 · 그음 6.35 · 띔 6.35, 영국식 1.25 · 0.25 · 0.25 · 0.25)는 DASHED처럼 흔히 쓰는 값이고
  *   원문은 읽지 않았다($LTSCALE이 같아 실제 길이 635 · 127 · 127 · 127 mm). 결정(2026-12-23): 꼬리 GRID는 격자라는 뜻으로 붙였다 — 구조 격자의 표준 도면층 이름은 확인하지 못했다. 색은 빨강 1 · 0.13 mm.
  *   그릴 격자가 없으면 표 항목과 $LTSCALE을 두지 않아 파일이 전과 바이트까지 같다.
- * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 절단 높이 위 → 문 열림 → 계단 오름 → 단면선 → 격자 축선 → 방 글자 → 축 이름.
+ *   38차: 단면에도 넣는다 — 세로 단면(X·Y)은 자른 평면과 만나는 축을 세로선으로 긋고 이름을 위아래에, 수평 단면(Z)은 층 평면처럼(griddraw.ts).
+ * 격자 치수(38차): 층 평면에서 이웃한 축 사이와 전체를 IfcGrid-DIMS 도면층에(초록 3 · 0.13 mm). 결정(2026-12-23): DIMENSION 객체가 아니라 LINE과 TEXT로 낸다 —
+ *   DIMENSION은 치수 그림을 담은 이름 없는 블록(2)과 종류(70)·정의점(13·14)·각도(50)·치수 스타일을 서로 맞게 함께 적어야 하는데(「Common Dimension Group Codes」·「Linear and Rotated
+ *   Dimension Group Codes」의 검색 요지 — 쪽은 열리지 않아 표를 읽지 못했다) AutoCAD로 열어 확인할 수 없어, 어긋나면 파일 전체가 안 열릴 수 있다. 그래서 축을 옮겨도 값이 따라 바뀌지는 않는다.
+ *   꼬리 DIMS는 치수를 이르는 흔한 이름으로 붙였고 표준 글은 확인하지 않았다.
+ * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 절단 높이 위 → 문 열림 → 계단 오름 → 단면선 → 격자 축선 → 치수선 → 방 글자 → 축 이름 → 치수 값.
  * 근거는 Autodesk 「DXF Reference」(AutoCAD DXF 도움말)만 — 읽은 쪽: 「Writing a DXF File」(LTYPE 표는 LAYER 표보다 앞, 끝은 EOF),
  * 「HEADER Section Group Codes」($ACADVER AC1015 = AutoCAD 2000, $HANDSEED = 다음에 쓸 핸들, $INSUNITS 0 단위 없음 · 1 in · 2 ft · 4 mm · 5 cm · 6 m ·
  * 7 km · 10 yd · 14 dm …, $MEASUREMENT 0 영국식 · 1 미터법), 「About Symbol Table Group Codes」(표 머리 0/2/5/100 AcDbSymbolTable/70, LTYPE 표는 늘 LAYER 표보다 앞,
@@ -75,7 +80,8 @@ import { doorSwings, swingPoints } from './doorswing';
 import { fmtCount, lengthDecimals } from './format';
 import { cutPlan, DRAWING_AXES, growBounds, planElements, type CutAxis, type CutOptions, type PlanCut, type PlanLine, type SceneMesh } from './plancut';
 import { stairClimbs } from './planmarks';
-import { gridAxes, roomTexts, type TextLine } from './roomtext';
+import { gridAxes, gridCuts } from './griddraw';
+import { roomTexts, type TextLine } from './roomtext';
 import { BOX_IDS, PLAN_CUT_HEIGHT, planCutZ, sectionKind } from './section';
 import type { TreeModel } from './tree';
 
@@ -95,14 +101,17 @@ export interface DrawingCounts {
   overhead: number;
   /** 글자를 넣은 방 수(36차) */
   rooms: number;
-  /** 격자 축선 수(37차 — 있을 때만) */
+  /** 글자가 들어갈 자리가 없어 뺀 방 수(38차 — 있을 때만) */
+  tight?: number;
+  /** 격자 축선 수(37차 — 있을 때만)와 축 사이 치수의 값 수(38차 — 치수가 있을 때만) */
   grids?: number;
+  dims?: number;
   layers: number;
 }
 /** 저장한 뒤 알림 */
 export const planSavedText = (c: DrawingCounts): string =>
   c.grids
-    ? `층 평면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 문 열림 ${fmtCount(c.swings)}개 · 계단 오름 ${fmtCount(c.climbs)}개 · 위쪽 파선 ${fmtCount(c.overhead)}개 · 방 글자 ${fmtCount(c.rooms)}개 · 격자 축선 ${fmtCount(c.grids)}개 · 도면층 ${fmtCount(c.layers)}개).`
+    ? `층 평면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 문 열림 ${fmtCount(c.swings)}개 · 계단 오름 ${fmtCount(c.climbs)}개 · 위쪽 파선 ${fmtCount(c.overhead)}개 · 방 글자 ${fmtCount(c.rooms)}개 · 격자 축선 ${fmtCount(c.grids)}개 · 치수 ${fmtCount(c.dims ?? 0)}개 · 도면층 ${fmtCount(c.layers)}개).`
     : `층 평면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 문 열림 ${fmtCount(c.swings)}개 · 계단 오름 ${fmtCount(c.climbs)}개 · 위쪽 파선 ${fmtCount(c.overhead)}개 · 방 글자 ${fmtCount(c.rooms)}개 · 도면층 ${fmtCount(c.layers)}개).`;
 /** 축 단면과 그 너머에 그릴 형상이 없을 때(18차) */
 export const SECTION_DXF_EMPTY = '이 단면과 그 너머에 보이는 형상이 없어 DXF를 만들지 않았습니다.';
@@ -110,9 +119,13 @@ export const SECTION_DXF_EMPTY = '이 단면과 그 너머에 보이는 형상�
 export const BOX_DXF_EMPTY = '고른 섹션 박스 면과 상자 안에 보이는 형상이 없어 DXF를 만들지 않았습니다. 손잡이를 끌거나 「범위 입력」으로 상자를 형상에 맞춰 주세요.';
 /** 단면 DXF를 저장한 뒤 알림(18차) */
 export const sectionSavedText = (c: DrawingCounts): string =>
-  c.rooms
+  c.grids
+    ? `단면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 방 글자 ${fmtCount(c.rooms)}개 · 격자 축선 ${fmtCount(c.grids)}개 · 도면층 ${fmtCount(c.layers)}개).`
+    : c.rooms
     ? `단면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 방 글자 ${fmtCount(c.rooms)}개 · 도면층 ${fmtCount(c.layers)}개).`
     : `단면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 도면층 ${fmtCount(c.layers)}개).`;
+/** 글자를 넣지 못한 방이 있을 때의 알림(38차) */
+export const tightText = (n: number): string => `방 ${fmtCount(n)}개는 글자가 들어갈 자리가 없어 번호·이름을 넣지 않았습니다.`;
 /** 섹션 박스에서 자를 면을 고르는 메뉴 이름(18차) */
 export const BOX_FACE_MENU = '자를 섹션 박스 면';
 /**
@@ -195,6 +208,8 @@ export const CLIMB_LAYER = '-SYMB';
 export const ROOM_LAYER = '-IDEN';
 /** 격자 축선 도면층 꼬리(37차) */
 export const GRID_LAYER = '-GRID';
+/** 격자 치수 도면층 꼬리(38차) */
+export const DIM_LAYER = '-DIMS';
 /** 꼬리마다 색·선가중치·선 종류(꼬리가 없으면 단면선 — 클래스 색·기본 선가중치·실선) */
 const TAILS: readonly (readonly [string, number, number, string])[] = [
   [BEYOND_LAYER, 8, 13, 'Continuous'],
@@ -204,6 +219,7 @@ const TAILS: readonly (readonly [string, number, number, string])[] = [
   [CLIMB_LAYER, 2, 13, 'Continuous'],
   [ROOM_LAYER, 7, -3, 'Continuous'],
   [GRID_LAYER, 1, 13, 'CENTER'],
+  [DIM_LAYER, 3, 13, 'Continuous'],
 ];
 /** 파선의 그음 한 토막이 실제로 차지할 길이(m) */
 const DASH_METRES = 0.254;
@@ -217,7 +233,7 @@ const layersOf = (cut: PlanCut): string[] => [
   ...(cut.climbs ?? []).map((e) => layerOf(e.layer, CLIMB_LAYER)),
   ...cut.elements.map((e) => layerOf(e.layer)),
   ...(cut.rooms ?? []).map((e) => layerOf(e.layer, ROOM_LAYER)),
-  ...(cut.grids ?? []).flatMap((e) => [layerOf(e.layer, GRID_LAYER), ...(e.tags.length ? [layerOf(e.layer, ROOM_LAYER)] : [])]),
+  ...(cut.grids ?? []).flatMap((e) => [layerOf(e.layer, GRID_LAYER), ...(e.tags.length ? [layerOf(e.layer, ROOM_LAYER)] : []), ...(e.dims ? [layerOf(e.layer, DIM_LAYER)] : [])]),
 ];
 
 /** 방 글자의 글자 모양 이름 */
@@ -376,7 +392,7 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   put(0, 'ENDTAB');
   // 글자 모양 Standard(높이 0 = 정하지 않음, 너비 비 1, 글꼴 txt)
   const rooms = cut.rooms ?? [];
-  const styles = [['Standard', 'txt'], ...(rooms.length || grids.some((e) => e.tags.length) ? [[ROOM_STYLE, 'arial.ttf']] : [])] as [string, string][];
+  const styles = [['Standard', 'txt'], ...(rooms.length || grids.some((e) => e.tags.length || e.dims) ? [[ROOM_STYLE, 'arial.ttf']] : [])] as [string, string][];
   t = table('STYLE', styles.length);
   for (const [name, font] of styles) {
     record('STYLE', t, 'AcDbTextStyleTableRecord', name);
@@ -517,14 +533,21 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   for (const e of cut.climbs ?? []) for (const l of e.lines) draw(l, layerOf(e.layer, CLIMB_LAYER));
   for (const e of cut.elements) for (const l of e.lines) draw(l, layerOf(e.layer));
   for (const e of grids) for (const l of e.lines) draw(l, layerOf(e.layer, GRID_LAYER), 128);
-  for (const e of [...rooms, ...grids.map((g): { layer: string; lines: TextLine[] } => ({ layer: g.layer, lines: g.tags }))])
-    for (const l of e.lines) {
-      entity('TEXT', layerOf(e.layer, ROOM_LAYER), 'AcDbText');
-      put(10, r(l.x - l.width / 2));
-      put(20, r(l.y - l.height / 2));
+  for (const e of grids) for (const l of e.dims?.lines ?? []) draw(l, layerOf(e.layer, DIM_LAYER));
+  const texts: [string, TextLine[]][] = [
+    ...rooms.map((e): [string, TextLine[]] => [layerOf(e.layer, ROOM_LAYER), e.lines]),
+    ...grids.map((e): [string, TextLine[]] => [layerOf(e.layer, ROOM_LAYER), e.tags]),
+    ...grids.map((e): [string, TextLine[]] => [layerOf(e.layer, DIM_LAYER), e.dims?.texts ?? []]),
+  ];
+  for (const [layer, list] of texts)
+    for (const l of list) {
+      entity('TEXT', layer, 'AcDbText');
+      put(10, r(l.turn ? l.x + l.height / 2 : l.x - l.width / 2));
+      put(20, r(l.turn ? l.y - l.width / 2 : l.y - l.height / 2));
       put(30, z);
       put(40, r(l.height));
       put(1, dxfText(l.text));
+      if (l.turn) put(50, '90.0');
       put(7, ROOM_STYLE);
       put(72, 1);
       put(11, r(l.x));
@@ -680,6 +703,7 @@ const SLICE_MS = 50;
 /** 도형 수와 도형이 놓인 도면층 수 */
 export function planCounts(cut: PlanCut): DrawingCounts {
   const grids = (cut.grids ?? []).reduce((n, e) => n + e.lines.length, 0);
+  const dims = (cut.grids ?? []).reduce((n, e) => n + (e.dims?.texts.length ?? 0), 0);
   return {
     lines: cut.elements.reduce((n, e) => n + e.lines.length, 0),
     fills: (cut.fills ?? []).reduce((n, e) => n + e.regions.length, 0),
@@ -688,7 +712,9 @@ export function planCounts(cut: PlanCut): DrawingCounts {
     climbs: (cut.climbs ?? []).length,
     overhead: (cut.overhead ?? []).reduce((n, e) => n + e.lines.length, 0),
     rooms: (cut.rooms ?? []).length,
+    ...(cut.tight ? { tight: cut.tight } : {}),
     ...(grids ? { grids } : {}),
+    ...(dims ? { dims } : {}),
     layers: new Set(layersOf(cut)).size,
   };
 }
@@ -750,8 +776,10 @@ export async function cutDxf(
   }
   const said = symbols || !spaces.length ? extra : await named?.(Uint32Array.from(spaces, (e) => e.id));
   if (!live()) return null;
-  if (said?.rooms) plan.rooms = roomTexts(spaces, cut, said);
-  if (cut.grids?.length) plan.grids = gridAxes(cut.grids, cut);
+  if (said?.rooms) {
+    const { texts, tight } = roomTexts(spaces, cut, said);
+    Object.assign(plan, { rooms: texts, tight });
+  }
   // 범위: 너머 모서리·문 열림·계단 오름·절단 높이 위까지(해치는 단면선 안쪽이라 넓히지 않는다)
   const grow = (p: readonly number[]): void => growBounds((plan.bounds ??= [Infinity, Infinity, -Infinity, -Infinity]), p);
   for (const e of [...plan.beyond!, ...(plan.overhead ?? []), ...(plan.climbs ?? [])]) for (const l of e.lines) grow(l.points);
@@ -759,8 +787,13 @@ export async function cutDxf(
     for (const l of e.leaves) grow(swingPoints(l));
     for (const l of (e.marks ?? []).flat()) grow(l.points);
   }
-  for (const l of (plan.grids ?? []).flatMap((e) => e.lines)) grow(l.points);
-  for (const l of [...(plan.rooms ?? []).flatMap((e) => e.lines), ...(plan.grids ?? []).flatMap((e) => e.tags)]) grow([l.x - l.width / 2, l.y - l.height / 2, l.x + l.width / 2, l.y + l.height / 2]);
+  // 격자(층 평면이면 치수까지): 단면의 축선은 형상의 도면 범위를 가로지른다
+  if (cut.grids?.length && plan.bounds) plan.grids = symbols ? gridAxes(cut.grids, cut, coordDecimals(cut.toMetre)) : gridCuts(cut.grids, cut, plan.bounds);
+  for (const l of (plan.grids ?? []).flatMap((e) => [...e.lines, ...(e.dims?.lines ?? [])])) grow(l.points);
+  for (const l of [...(plan.rooms ?? []).flatMap((e) => e.lines), ...(plan.grids ?? []).flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])])]) {
+    const [w, h] = l.turn ? [l.height / 2, l.width / 2] : [l.width / 2, l.height / 2];
+    grow([l.x - w, l.y - h, l.x + w, l.y + h]);
+  }
   const counts = planCounts(plan);
   return counts.lines + counts.beyond + counts.overhead ? { text: planDxf(plan, cut.toMetre), counts } : null;
 }
@@ -811,9 +844,10 @@ export interface SectionPlaneLike {
  * 상자의 다른 두 축 범위(clip)로. 켜진 단면이 그 종류가 아니면(그 사이 바꾸거나 껐으면) null.
  * 평면의 축 좌표는 offset ÷ normal[축](±1 — 「방향 뒤집기」로 법선이 −축이어도 같은 좌표), 잘라 낸 쪽(19차 CutOptions.side)은 법선의 부호
  * (코어 규칙 normal·p > offset 쪽을 잘라 낸다 — 상자 면은 바깥쪽)이고 섹션 박스는 맞은편 면까지의 깊이만 너머로 본다. 이름 꼬리는 section-X-<좌표> · box-Zmax-<좌표>
- * (모형 좌표·모형 길이 단위, 소수는 층 높이 글처럼 단위에 맞춰 줄임)
+ * (모형 좌표·모형 길이 단위, 소수는 층 높이 글처럼 단위에 맞춰 줄임). grids(38차)는 지금 보이는 격자
  */
-export function sectionJob(all: readonly SectionPlaneLike[], face: number | null, shift: readonly number[], toMetre: number): DxfJob | null {
+export function sectionJob(all: readonly SectionPlaneLike[], face: number | null, shift: readonly number[], toMetre: number, grids?: readonly GridLines[]): DxfJob | null {
+  const lines = grids?.length ? { grids } : {};
   const kind = sectionKind(all);
   const k = toMetre > 0 && Number.isFinite(toMetre) ? toMetre : 1;
   const coord = (p: SectionPlaneLike | undefined, a: number): number => (p ? p.offset / p.normal[a]! : NaN);
@@ -823,7 +857,7 @@ export function sectionJob(all: readonly SectionPlaneLike[], face: number | null
     if (axis === null) return null;
     const z = coord(all[0], axis);
     if (!Number.isFinite(z)) return null;
-    return { cut: { z, axis, side: all[0]!.normal[axis]! < 0 ? -1 : 1, shift, toMetre }, tail: `section-${'XYZ'[axis]}-${pos(z, axis)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText };
+    return { cut: { z, axis, side: all[0]!.normal[axis]! < 0 ? -1 : 1, shift, toMetre, ...lines }, tail: `section-${'XYZ'[axis]}-${pos(z, axis)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText };
   }
   if (kind !== 'box' || !Number.isInteger(face) || face < 0 || face >= BOX_IDS.length) return null;
   // 상자 [x0, y0, z0, x1, y1, z1](장면 좌표): 평면 i는 축 i >> 1의 최대(짝수)·최소(홀수) 쪽
@@ -834,7 +868,7 @@ export function sectionJob(all: readonly SectionPlaneLike[], face: number | null
   const [ua, va] = DRAWING_AXES[axis]!;
   const z = box[axis + (face % 2 ? 0 : 3)]!;
   return {
-    cut: { z, axis, side: face % 2 ? -1 : 1, depth: box[axis + 3]! - box[axis]!, clip: [box[ua]!, box[va]!, box[ua + 3]!, box[va + 3]!], shift, toMetre },
+    cut: { z, axis, side: face % 2 ? -1 : 1, depth: box[axis + 3]! - box[axis]!, clip: [box[ua]!, box[va]!, box[ua + 3]!, box[va + 3]!], shift, toMetre, ...lines },
     tail: `box-${'XYZ'[axis]}${face % 2 ? 'min' : 'max'}-${pos(z, axis)}`,
     empty: BOX_DXF_EMPTY,
     saved: sectionSavedText,

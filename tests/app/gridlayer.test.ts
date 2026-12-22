@@ -55,6 +55,38 @@ describe('grid axes in the 3D view', () => {
     expect(v.setItemLooks.mock.lastCall![0]).toEqual([['grid:7', { pickable: false, matrix: null }]]);
   });
 
+  // 저장한 그림에도 화면에 보이는 이름만, 같은 자리에 그림 배율로 그린다(38차)
+  it('draws the names seen on screen into a saved picture at its own scale, and leaves the picture alone when none is seen', async () => {
+    const calls: unknown[][] = [];
+    const ctx = new Proxy({ measureText: (t: string) => ({ width: 7 * t.length }) } as Record<string, unknown>, {
+      get: (o, k: string) => o[k] ?? ((...a: unknown[]) => void calls.push([k, ...a])),
+      set: () => true,
+    });
+    const drawn = new Blob(['drawn']);
+    let size: number[] = [];
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 2 * W, height: 2 * H }));
+    const get = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as never);
+    const out = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (this: HTMLCanvasElement, ok) {
+      size = [this.width, this.height];
+      ok(drawn);
+    });
+    try {
+      const shot = new Blob(['shot']);
+      own.load([G], false);
+      own.show(() => false);
+      expect([await own.stamp(shot), calls.length]).toEqual([shot, 0]);
+      own.show(() => true);
+      v.sections = [{ normal: [1, 0, 0], offset: 2 }]; // x 2보다 오른쪽(2와 A의 오른쪽 끝)은 잘렸다
+      expect(await own.stamp(shot)).toBe(drawn);
+      expect([size, calls.filter((c) => c[0] === 'scale')]).toEqual([[800, 600], [['scale', 2, 2]]]);
+      expect(calls.filter((c) => c[0] === 'fillText').map(([, text, x, y]) => `${text} ${x},${y}`)).toEqual(['A 50,200.5', '1 100,250.5', '1 100,50.5', 'R 150,150.5']);
+    } finally {
+      vi.unstubAllGlobals();
+      get.mockRestore();
+      out.mockRestore();
+    }
+  });
+
   it('slides a name along its axis to the edge when its end is off the screen, and hides a name on top of another', () => {
     own.load([G], false);
     zoom = 1.25; // A의 오른쪽 끝 x 437, 세로 축의 위 끝 y −12

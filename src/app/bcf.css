@@ -1,0 +1,117 @@
+/* 이슈 탭(38차 — bcfview.ts와 함께 받는다) */
+.issues {
+  padding: 0 8px 12px;
+}
+.issue-acts {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 0 6px;
+  background: var(--bg-panel);
+}
+.issue-back .icon {
+  transform: scaleX(-1);
+}
+.issue-file {
+  margin: 0 0 4px;
+  word-break: break-word;
+}
+.issue-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.issue-row {
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: start;
+  word-break: break-word;
+}
+.issue-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  font-size: 12px;
+}
+.issue-title {
+  margin: 4px 0;
+  font-size: 15px;
+  word-break: break-word;
+}
+.issue-text {
+  margin: 6px 0;
+  white-space: pre-line;
+  word-break: break-word;
+}
+.issue-shot {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin: 6px 0;
+}
+.issue-shot img {
+  max-width: 100%;
+  max-height: 240px;
+  border: 1px solid var(--border-soft);
+  border-radius: 6px;
+}
+.issue-comment {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-soft);
+  font-size: 13px;
+}
+.issue-form {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+.issue-form textarea,
+.issue-form .field,
+.issue-dlg .field > :last-child {
+  width: 100%;
+}
+.issue-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.issue-form .edit-err,
+.issue-dlg .edit-err {
+  margin: 0;
+}
+.issue-form .edit-err:empty,
+.issue-dlg .edit-err:empty {
+  display: none;
+}
+/* 시점을 보는 동안 3D 보기 왼쪽 아래(범례 아래)에 뜨는 막대 */
+.issue-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+.issue-bar .legend-path {
+  flex: 1 1 100%;
+}
+/* 좁은 화면에서는 알림(시점의 요소가 모형에 없다 등)이 막대의 단추를 덮지 않게 그 위로 올린다 */
+@media (max-width: 1099px) {
+  :has(.issue-bar) > .toasts {
+    bottom: 132px;
+  }
+}

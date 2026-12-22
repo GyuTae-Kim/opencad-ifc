@@ -47,6 +47,9 @@ const PICK_TYPES: Record<string, { description: string; accept: Record<string, s
   html: { description: 'HTML', accept: { 'text/html': ['.html'] } },
   // 층 평면 DXF(17차)
   dxf: { description: 'DXF', accept: { 'image/vnd.dxf': ['.dxf'] } },
+  // 이슈(38차)
+  bcf: { description: 'BCF', accept: { 'application/zip': ['.bcf'] } },
+  bcfzip: { description: 'BCF', accept: { 'application/zip': ['.bcfzip'] } },
 };
 
 /** 이름에 맞는 고르기 창 형식(모르는 확장자는 IFC) */

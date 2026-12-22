@@ -176,9 +176,9 @@ export function fixedWhy(p: PropertyView): string {
     case 'IFCPROPERTYLISTVALUE':
       return '값의 형이 섞였거나 비어 있어 줄로 나눠 고칠 수 없는 목록입니다.';
     case 'IFCPROPERTYBOUNDEDVALUE':
-      return p.bounds ? '설정값은 위의 범위 줄에서 함께 고칩니다.' : '하한·상한이 비었거나 수가 아니거나 형이 섞인 범위 값이라 고칠 수 없습니다.';
+      return p.bounds ? '설정값은 위의 범위 줄에서 함께 고칩니다.' : '하한·상한이 비었거나 한 줄로 적을 수 없거나 형이 섞인 범위 값이라 고칠 수 없습니다.';
     case 'IFCPROPERTYTABLEVALUE':
-      return '표 값이라 여기서 고칠 수 없습니다.';
+      return '두 열의 줄 수가 다르거나 비었거나 한 열에 형이 섞인 표 값이라 고칠 수 없습니다.';
     case 'IFCPROPERTYREFERENCEVALUE':
       return '다른 개체를 가리키는 값이라 여기서 고칠 수 없습니다.';
     case 'IFCPROPERTYSINGLEVALUE':
@@ -198,6 +198,7 @@ export function editKind(set: PropertySetView, p: PropertyView): 'attr' | 'prop'
 export function editCommand(set: PropertySetView, p: PropertyView, value: PropInput['value'], targets: number[]): EditCommand | null {
   const kind = editKind(set, p);
   if (kind === 'attr') return { c: 'setAttr', targets, attr: p.name as AttrName, value: value === null ? null : String(value) };
+  if (kind === 'prop' && p.table) return { c: 'setProp', targets, pset: set.name, prop: p.name, value: { type: p.table.types[0], defined: p.table.types[1], value, of: 'table' }, scope: set.source, set: set.id };
   const many = p.bounds ? 'range' : p.choices ? 'enum' : p.value.k === 'list' ? 'list' : null;
   if (kind === 'prop') return { c: 'setProp', targets, pset: set.name, prop: p.name, value: { type: inputType(p), value, ...(many ? { of: many } : {}) }, scope: set.source, set: set.id };
   return null;
@@ -206,16 +207,39 @@ export function editCommand(set: PropertySetView, p: PropertyView, value: PropIn
 /** 범위 값(37차)의 칸 이름 — PropertyView.bounds 차례 */
 const BOUND_TEXT = ['하한', '상한', '설정값'];
 
-/** 범위 값의 칸들(빈칸은 없는 값) → 적을 값. 적을 수 없으면 note가 까닭 */
-export function parseBounds(texts: readonly string[], unit?: string): { value?: (number | null)[]; note?: string } {
-  const read = texts.map((t) => (t.trim() ? readNumber(t, unit) : { v: null, note: undefined }));
+/** 범위 값의 칸들(빈칸은 없는 값) → 적을 값. 적을 수 없으면 note가 까닭. words(38차)면 날짜·시간·이름 같은 글이라 적은 그대로다 */
+export function parseBounds(texts: readonly string[], unit?: string, words = false): { value?: (number | string | null)[]; note?: string } {
+  const read = texts.map((t): { v?: number | string | null; note?: string } => (!t.trim() ? { v: null } : words ? { v: t.trim() } : readNumber(t, unit)));
   const bad = read.find((r) => r.v === undefined);
   if (bad) return { note: bad.note };
   const value = read.map((r) => r.v!);
   if (value.every((v) => v === null)) return { note: '이 속성은 값이 하나 이상 있어야 합니다' };
   const [lower, upper] = value;
-  if (lower != null && upper != null && lower > upper) return { note: '하한이 상한보다 큽니다' };
+  if (!words && lower != null && upper != null && lower > upper) return { note: '하한이 상한보다 큽니다' };
   return { value, note: read.find((r) => r.note)?.note };
+}
+
+/** 표 값(38차)의 열 이름 — PropertyView.table 차례 */
+const COLUMN_TEXT = ['정의하는 값', '정의된 값'];
+
+/** 표 값의 줄들(두 칸 다 빈 줄은 뺀다) → 적을 값(줄마다 두 값을 이은 목록) */
+export function parseTable(rows: readonly (readonly string[])[], table: NonNullable<PropertyView['table']>): { value?: (number | string)[]; note?: string } {
+  const value: (number | string)[] = [];
+  let note: string | undefined;
+  for (const row of rows) {
+    const texts = row.map((t) => t.trim());
+    if (!texts.some(Boolean)) continue;
+    if (!texts.every(Boolean)) return { note: '한 줄의 두 칸을 모두 채워 주세요' };
+    for (const [i, t] of texts.entries()) {
+      const r: { v?: number | string; note?: string } = typeof table.rows[0]![i] === 'number' ? readNumber(t, table.units[i]) : { v: t };
+      if (r.v === undefined) return { note: r.note };
+      note ??= r.note;
+      value.push(r.v);
+    }
+  }
+  const keys = value.filter((_, i) => i % 2 === 0);
+  if (new Set(keys).size < keys.length) return { note: '정의하는 값이 겹칩니다' };
+  return { value, note };
 }
 
 /** 형식 값 안내의 id 차례(칸 여럿을 함께 열 수 있다) */
@@ -276,10 +300,34 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
     b.addEventListener('keydown', (e) => keys(e));
     return b;
   });
-  const group = bounds.length
-    ? h('span', { class: 'edit-bounds', role: 'group', 'aria-label': p.name }, ...bounds.map((b, i) => h('label', {}, h('span', {}, BOUND_TEXT[i]!), b, unit ? h('span', { class: 'sub', translate: 'no' }, unit) : null)))
-    : p.choices ? h('span', { class: 'edit-choices', role: 'group', 'aria-label': p.name }, ...p.choices.map((c, i) => h('label', {}, boxes[i]!, data(c.label)))) : null;
-  const read = (): { value?: PropInput['value']; note?: string } => (bounds.length ? parseBounds(bounds.map((b) => b.value), unit) : p.choices ? { value: p.choices.filter((_, i) => boxes[i]!.checked).map((c) => c.value) } : parseInput(p, typed()));
+  // 표 값은 줄마다 두 칸(38차). 두 칸을 모두 비운 줄은 빠진다
+  const cells: HTMLInputElement[][] = [];
+  const grid = p.table ? h('span', { class: 'edit-table', role: 'group', 'aria-label': p.name }, ...COLUMN_TEXT.map((t, i) => h('span', { class: 'sub' }, h('span', {}, t), p.table!.units[i] ? h('span', { translate: 'no' }, ` (${p.table!.units[i]})`) : null))) : null;
+  const addRow = (row: readonly (number | string)[]): void => {
+    const n = cells.length + 1;
+    const pair = COLUMN_TEXT.map((t, i) => {
+      const b = h('input', { type: 'text', class: 'edit-input', 'aria-label': `${t} ${n}` });
+      b.value = String(row[i] ?? '');
+      b.addEventListener('input', () => check());
+      b.addEventListener('keydown', (e) => keys(e));
+      return b;
+    });
+    cells.push(pair);
+    if (more.parentNode) more.before(...pair);
+    else grid!.append(...pair);
+  };
+  const more = h('button', { type: 'button', class: 'mini' }, '줄 추가');
+  more.addEventListener('click', () => {
+    addRow([]);
+    cells[cells.length - 1]![0]!.focus();
+  });
+  p.table?.rows.forEach(addRow);
+  grid?.append(more);
+  const words = bounds.length > 0 && p.bounds!.some((v) => typeof v === 'string');
+  const group = grid ?? (bounds.length
+    ? h('span', { class: words ? 'edit-bounds words' : 'edit-bounds', role: 'group', 'aria-label': p.name }, ...bounds.map((b, i) => h('label', {}, h('span', {}, BOUND_TEXT[i]!), b, unit ? h('span', { class: 'sub', translate: 'no' }, unit) : null)))
+    : p.choices ? h('span', { class: 'edit-choices', role: 'group', 'aria-label': p.name }, ...p.choices.map((c, i) => h('label', {}, boxes[i]!, data(c.label)))) : null);
+  const read = (): { value?: PropInput['value']; note?: string } => (p.table ? parseTable(cells.map((r) => r.map((b) => b.value)), p.table) : bounds.length ? parseBounds(bounds.map((b) => b.value), unit, words) : p.choices ? { value: p.choices.filter((_, i) => boxes[i]!.checked).map((c) => c.value) } : parseInput(p, typed()));
   /** 값을 넣는 칸을 만든다 */
   const field = (): void => {
     typed = () => input.value;
@@ -303,7 +351,7 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   // 쉼표가 든 수 등을 어떻게 읽는지 적용하기 전에 보인다(26차)
   const said = h('span', { class: 'note', role: 'status' });
   const check = (): void => {
-    const r = bounds.length ? read() : parseInput(p, input.value);
+    const r = bounds.length || p.table ? read() : parseInput(p, input.value);
     err.textContent = '';
     said.textContent = r.value === undefined ? '' : (r.note ?? '');
   };
@@ -343,12 +391,13 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
       cancel();
     }
   };
-  if (bounds.length) input = bounds[0]!;
+  if (p.table) input = cells[0]![0]!;
+  else if (bounds.length) input = bounds[0]!;
   else if (boxes.length) input = boxes.find((b) => b.checked) ?? boxes[0]!;
   else field();
   // 목록 값은 넣는 꼴을, 열거 값은 파일의 목록에 없는 지금 값을 알린다(적용하면 그 값이 빠진다)
   const lost = p.choices && p.value.k === 'enum' ? p.value.v.filter((x) => !p.choices!.some((c) => c.label === x)) : [];
-  const tip = p.value.k === 'list' ? h('span', { class: 'note' }, '한 줄에 값 하나씩 넣습니다') : lost.length ? h('span', { class: 'note' }, h('span', {}, '지금 값 가운데 고를 값 목록에 없는 것:'), ' ', data(lost.join(', '))) : null;
+  const tip = p.table ? h('span', { class: 'note' }, '줄을 지우려면 두 칸을 모두 비웁니다') : p.value.k === 'list' ? h('span', { class: 'note' }, '한 줄에 값 하나씩 넣습니다') : lost.length ? h('span', { class: 'note' }, h('span', {}, '지금 값 가운데 고를 값 목록에 없는 것:'), ' ', data(lost.join(', '))) : null;
   kind?.addEventListener('keydown', keys);
   kind?.addEventListener('change', () => {
     picked.set(key, kind.value);

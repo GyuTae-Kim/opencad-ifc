@@ -139,7 +139,7 @@ describe('property panel', () => {
       const { cell, button } = show({ entity: 'IfcPropertyBoundedValue' });
       expect([button.title, button.getAttribute('aria-expanded')]).toEqual(['고칠 수 없는 까닭', 'false']);
       button.click();
-      expect([cell.querySelector('.why')!.textContent, button.getAttribute('aria-expanded')]).toEqual(['하한·상한이 비었거나 수가 아니거나 형이 섞인 범위 값이라 고칠 수 없습니다.', 'true']);
+      expect([cell.querySelector('.why')!.textContent, button.getAttribute('aria-expanded')]).toEqual(['하한·상한이 비었거나 한 줄로 적을 수 없거나 형이 섞인 범위 값이라 고칠 수 없습니다.', 'true']);
       button.click();
       expect([cell.querySelector('.why')!.textContent, button.getAttribute('aria-expanded')]).toEqual(['', 'false']);
       const kinds = ['IfcPropertyEnumeratedValue', 'IfcPropertyListValue', 'IfcPropertyTableValue', 'IfcPropertyReferenceValue', 'IfcPropertySingleValue', 'IfcDoorLiningProperties'];
@@ -180,6 +180,48 @@ describe('property panel', () => {
       expect(parseBounds(['3', 'x', '1']).value).toBeUndefined();
       expect(parseBounds(['3', '3']).value).toEqual([3, 3]);
       expect(fixedWhy({ id: 1, name: 'P.SetPointValue', value: { k: 'num', v: 1 }, entity: 'IfcPropertyBoundedValue', editable: false, bounds: [] })).toBe('설정값은 위의 범위 줄에서 함께 고칩니다.');
+    });
+
+    // 38차
+    const enter = (e: Element): void => void e.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    it('edits a range of dates as written, and keeps the order rule to numbers', async () => {
+      const { h, cell, button } = show({ value: { k: 'text', v: '2026-01-01 ~ 2026-12-31' }, valueType: 'IFCDATE', entity: 'IfcPropertyBoundedValue', editable: true, bounds: ['2026-01-01', '2026-12-31', null] });
+      button.click();
+      const fields = [...cell.querySelectorAll('input')];
+      expect(fields.map((x) => x.value)).toEqual(['2026-01-01', '2026-12-31', '']);
+      fields[1]!.value = ' 2027-06-30 ';
+      enter(fields[1]!);
+      await vi.waitFor(() => expect(h.edit).toHaveBeenCalledTimes(1));
+      expect(h.edit.mock.calls[0]![0]).toMatchObject({ value: { type: 'IFCDATE', value: ['2026-01-01', '2027-06-30', null], of: 'range' } });
+      // 자정을 넘는 시간, 숫자처럼 보이는 이름
+      expect(parseBounds(['22:00:00', '06:00:00'], undefined, true).value).toEqual(['22:00:00', '06:00:00']);
+      expect([parseBounds(['10', '9'], undefined, true).value, parseBounds(['10', '9']).note]).toEqual([['10', '9'], '하한이 상한보다 큽니다']);
+    });
+
+    it('edits a table row by row: changes, adds and drops rows, and refuses half rows and repeated keys', async () => {
+      const { h, cell, button } = show({ value: { k: 'list', v: [] }, entity: 'IfcPropertyTableValue', editable: true, table: { types: ['IFCLABEL', 'IFCLENGTHMEASURE'], units: ['', 'mm'], rows: [['A', 10], ['B', 20.5]] } });
+      button.click();
+      const fields = (): HTMLInputElement[] => [...cell.querySelectorAll('input')];
+      expect(fields().map((x) => [x.getAttribute('aria-label'), x.value])).toEqual([['정의하는 값 1', 'A'], ['정의된 값 1', '10'], ['정의하는 값 2', 'B'], ['정의된 값 2', '20.5']]);
+      expect([...cell.querySelectorAll('.edit-table > .sub')].map((x) => x.textContent)).toEqual(['정의하는 값', '정의된 값 (mm)']);
+      expect([cell.querySelector('.note')!.textContent, document.activeElement]).toEqual(['줄을 지우려면 두 칸을 모두 비웁니다', fields()[0]]);
+      const add = [...cell.querySelectorAll('button')].find((b) => b.textContent === '줄 추가')!;
+      add.click();
+      // 새 줄은 단추 앞에 붙고 초점이 간다
+      expect([fields().length, document.activeElement === fields()[4], add.previousElementSibling === fields()[5]]).toEqual([6, true, true]);
+      const err = (): string => cell.querySelector('.edit-err')!.textContent!;
+      fields()[4]!.value = 'B';
+      enter(fields()[4]!);
+      await vi.waitFor(() => expect(err()).toBe('한 줄의 두 칸을 모두 채워 주세요'));
+      fields()[5]!.value = '30 mm';
+      enter(fields()[5]!);
+      await vi.waitFor(() => expect(err()).toBe('정의하는 값이 겹칩니다'));
+      fields()[4]!.value = 'C';
+      fields()[2]!.value = '';
+      fields()[3]!.value = '';
+      enter(fields()[5]!);
+      await vi.waitFor(() => expect(h.edit).toHaveBeenCalledTimes(1));
+      expect(h.edit.mock.calls[0]![0]).toMatchObject({ c: 'setProp', prop: 'P', value: { type: 'IFCLABEL', defined: 'IFCLENGTHMEASURE', value: ['A', 10, 'C', 30], of: 'table' } });
     });
   });
 

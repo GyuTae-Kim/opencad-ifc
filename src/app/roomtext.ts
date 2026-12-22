@@ -1,18 +1,19 @@
 /**
- * DXF의 글자: 층 평면·단면의 방 글자와 층 평면의 격자 축 이름(37차 — 맨 아래 gridAxes).
- * 방 글자(36차 — README 「아직 안 되는 것」 DXF의 글자, 순수 — DOM·GL 없음): 방(IfcSpace)의 번호·이름·면적을 방 안에 놓는다. DXF 쓰기는 dxf.ts.
+ * 층 평면·단면 DXF의 방 글자(36차 — README 「아직 안 되는 것」 DXF의 글자, 순수 — DOM·GL 없음): 방(IfcSpace)의 번호·이름·면적을 방 안에 놓는다. DXF 쓰기는 dxf.ts.
  *
  * - 글: 번호(Name) · 이름(LongName) · 면적 한 줄씩(명세 「IfcSpace」 — 번호가 있으면 Name, 다 적은 이름은 LongName. 워커 plansymbols.ts가 읽는다).
  *   면적은 파일의 수량(NetFloorArea, 없으면 GrossFloorArea)이면 그 이름을 앞에 적고, 없으면 절단 높이에서 자른 윤곽의 넓이(구멍을 뺌, 유효 숫자 다섯 자리 — 장면 그물이 float32라 그 아래는 잡음)를 「자른 윤곽」으로 적는다 — 어느 쪽인지 도면에서 알 수 있게.
  * - 자리: 글자 상자가 방의 변에 걸리지 않고 들어가는 곳 가운데 방의 무게 중심에 가장 가까운 곳. 상자 높이의 가로 띠에서 변이 지나는 x 범위를 빼면 남는 틈이
  *   그대로 상자가 들어갈 자리라, 오목한 방·기둥 구멍이 난 방에서도 글자가 방 밖이나 구멍에 놓이지 않는다. 들어갈 곳이 없으면 글자를 줄인다.
+ *   38차: 가장 작은 글자(4 mm)도 들어가지 않는 방, 섹션 박스가 스쳐 조금만 남긴 방(글자가 5 cm — 1:100 종이에서 0.5 mm — 보다 작아져야 하는 곳)은 글자를 빼고 그 수를 알린다.
+ *   상자에 잘리지 않은 좁은 방(설비 샤프트)은 전처럼 줄여 넣는다.
  * - 단면(37차): 세로로 자른 방은 자른 윤곽 안에 번호·이름만 놓는다(면적은 바닥에서 본 넓이다). 섹션 박스면 상자 안에 남은 윤곽에 놓는다.
  * - 글자 너비는 글꼴을 모르므로 넉넉히 잡는다(TrueType의 대문자 높이가 TEXT 높이 — 라틴 글자 0.85배, 한글·한자·가나 1.45배).
  */
-import type { ExpressId, GridLines, PlanSymbols } from '../contracts';
+import type { ExpressId, PlanSymbols } from '../contracts';
 import { groupLoops, loopArea, traceLoops } from './beyond';
 import { fmtNum } from './format';
-import { cutMesh, DRAWING_AXES, drawingSign, joinSegments, joinTol, straddles, type CutElement, type CutOptions, type PlanLine } from './plancut';
+import { cutMesh, DRAWING_AXES, drawingSign, joinSegments, joinTol, straddles, type CutElement, type CutOptions } from './plancut';
 import { uiText } from './screen';
 
 /** 글자 높이(m — 1:100 종이에서 2 mm), 면적 줄의 비, 줄 사이(높이의 비) */
@@ -22,6 +23,8 @@ const GAP = 0.6;
 /** 들어갈 곳이 없을 때 줄여 보는 걸음과 가장 작은 비 */
 const SHRINK = 0.8;
 const LEAST = 0.02;
+/** 섹션 박스에 잘린 방에서 줄이기를 그치는 비(38차 — 마지막 걸음이 0.26, 글자 5 cm) */
+const CUT_LEAST = 0.3;
 
 /** 글 한 줄: 도면 좌표의 가운데 점, 글자 높이·어림한 너비(모형 길이 단위) */
 export interface TextLine {
@@ -30,6 +33,8 @@ export interface TextLine {
   y: number;
   height: number;
   width: number;
+  /** 90도 돌려 아래에서 위로 읽는 글(38차 — 세로 치수). 너비는 읽는 쪽으로 잰다 */
+  turn?: boolean;
 }
 
 export interface RoomText {
@@ -39,7 +44,7 @@ export interface RoomText {
 }
 
 /** 글자 높이 1에 견준 너비(어림) */
-const widthOf = (s: string): number => [...s].reduce((n, c) => n + (/[\u1100-\u11ff\u2e80-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\uff00-\uff60]|[\ud800-\udbff]/.test(c) ? 1.45 : 0.85), 0);
+export const widthOf = (s: string): number => [...s].reduce((n, c) => n + (/[\u1100-\u11ff\u2e80-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\uff00-\uff60]|[\ud800-\udbff]/.test(c) ? 1.45 : 0.85), 0);
 
 /** 영역(바깥 고리, 구멍…)의 넓이와 무게 중심 */
 function middle(region: readonly number[][]): [number, number] {
@@ -121,8 +126,8 @@ function clipLoop(p: number[], box: readonly number[]): number[] {
   return p;
 }
 
-/** 방들(elements — 실만)을 절단 평면에서 잘라 글자를 놓는다. 그 평면에 걸치지 않는 방과 글이 없는 방은 뺀다 */
-export function roomTexts(elements: Iterable<CutElement>, cut: CutOptions, symbols: Pick<PlanSymbols, 'rooms' | 'areaUnit'>): RoomText[] {
+/** 방들(elements — 실만)을 절단 평면에서 잘라 글자를 놓는다. 그 평면에 걸치지 않는 방과 글이 없는 방은 뺀다. tight: 글자가 들어갈 자리가 없어 뺀 방 수(38차) */
+export function roomTexts(elements: Iterable<CutElement>, cut: CutOptions, symbols: Pick<PlanSymbols, 'rooms' | 'areaUnit'>): { texts: RoomText[]; tight: number } {
   const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
   const axis = cut.axis ?? 2;
   const [ua, va] = DRAWING_AXES[axis]!;
@@ -133,10 +138,12 @@ export function roomTexts(elements: Iterable<CutElement>, cut: CutOptions, symbo
   const box = c4 && xs ? [xs[0]!, (c4[1] + sv) / k, xs[1]!, (c4[3] + sv) / k] : null;
   const said = new Map((symbols.rooms ?? []).map((r) => [r.id, r]));
   const out: RoomText[] = [];
+  let tight = 0;
   for (const el of elements) {
     const room = said.get(el.id);
     if (!room || !straddles(el.bbox, cut.z, axis)) continue;
     const regions: number[][][] = [];
+    let trimmed = false;
     for (const m of el.meshes) {
       const seg: number[] = [];
       cutMesh(m, cut.z, seg, axis);
@@ -144,6 +151,7 @@ export function roomTexts(elements: Iterable<CutElement>, cut: CutOptions, symbo
       for (let i = 0; i < seg.length; i++) seg[i] = i % 2 ? (seg[i]! + sv) / k : (seg[i]! + su) / ku;
       const loops = m.closed ? traceLoops(seg, tol) : joinSegments(seg, tol).filter((l) => l.closed).map((l) => l.points);
       const inside = box ? loops.map((l) => clipLoop(l, box)).filter((l) => l.length >= 6 && Math.abs(loopArea(l)) > tol * tol) : loops;
+      trimmed ||= !!box && loops.some((l) => l.some((v, i) => (i % 2 ? v < box[1]! - tol || v > box[3]! + tol : v < box[0]! - tol || v > box[2]! + tol)));
       regions.push(...groupLoops(inside, m.closed === true));
     }
     const size = (r: readonly number[][]): number => r.reduce((a, p, i) => a + Math.abs(loopArea(p)) * (i ? -1 : 1), 0);
@@ -160,9 +168,12 @@ export function roomTexts(elements: Iterable<CutElement>, cut: CutOptions, symbo
     const at = middle(region);
     let scale = 1;
     let c = seat(region, wide * 1.1, tall * 1.1, at);
-    while (!c && scale > LEAST) c = seat(region, wide * 1.1 * (scale *= SHRINK), tall * 1.1 * scale, at);
-    // 가장 작은 글자도 들어가지 않는 틈새 방은 방 안의 한 점에 그 크기로
-    c ??= seat(region, unitH * 1e-3, unitH * 1e-3, at) ?? at;
+    const least = trimmed ? CUT_LEAST : LEAST;
+    while (!c && scale > least) c = seat(region, wide * 1.1 * (scale *= SHRINK), tall * 1.1 * scale, at);
+    if (!c) {
+      tight++;
+      continue;
+    }
     const lines: TextLine[] = [];
     let y = c[1] + (tall * scale) / 2;
     for (const [text, s] of rows) {
@@ -172,54 +183,5 @@ export function roomTexts(elements: Iterable<CutElement>, cut: CutOptions, symbo
     }
     out.push({ id: el.id, layer: el.layer, lines });
   }
-  return out;
-}
-
-/** 격자 하나의 도면: 축선과 축 이름 */
-export interface GridText {
-  id: ExpressId;
-  layer: string;
-  lines: PlanLine[];
-  tags: TextLine[];
-}
-
-/** 축 이름의 글자 높이(m — 1:100 종이에서 3 mm) */
-const TAG = 0.3;
-
-/**
- * 격자 축선(장면 좌표)을 위에서 본 도면 좌표로 옮기고, 축 이름을 축선의 양 끝 바깥에 놓는다(닫힌 원은 시작점 바깥에 한 번). 이름이 빈 축은 선만 그린다.
- * 위에서 보면 점이 되는 축(세워 놓은 격자)은 뺀다
- */
-export function gridAxes(grids: readonly GridLines[], cut: Pick<CutOptions, 'shift' | 'toMetre'>): GridText[] {
-  const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
-  const out: GridText[] = [];
-  for (const g of grids) {
-    const lines: PlanLine[] = [];
-    const tags: TextLine[] = [];
-    for (const { tag, points } of g.axes) {
-      const p = points.filter((_, i) => i % 3 < 2).map((v, i) => (v + (cut.shift[i % 2] ?? 0)) / k);
-      const n = p.length;
-      const far = (i: number, j: number): number => Math.hypot(p[i]! - p[j]!, p[i + 1]! - p[j + 1]!);
-      if (!p.some((_, i) => i % 2 === 0 && far(i, 0) > 1e-3 / k)) continue;
-      const closed = n > 6 && far(0, n - 2) <= 1e-6 / k;
-      lines.push({ points: closed ? p.slice(0, -2) : p, closed });
-      if (!tag) continue;
-      const height = TAG / k;
-      const width = widthOf(tag) * height;
-      const put = (at: number, dx: number, dy: number): void => {
-        const l = Math.hypot(dx, dy) || 1;
-        const off = Math.max(width, height) * 0.75;
-        tags.push({ text: tag, x: p[at]! + (dx / l) * off, y: p[at + 1]! + (dy / l) * off, height, width });
-      };
-      // 닫힌 원은 맞은편 점에서 멀어지는 쪽
-      const m = Math.floor(n / 4) * 2;
-      if (closed) put(0, p[0]! - p[m]!, p[1]! - p[m + 1]!);
-      else {
-        put(0, p[0]! - p[2]!, p[1]! - p[3]!);
-        put(n - 2, p[n - 2]! - p[n - 4]!, p[n - 1]! - p[n - 3]!);
-      }
-    }
-    if (lines.length) out.push({ id: g.id, layer: 'IfcGrid', lines, tags });
-  }
-  return out;
+  return { texts: out, tight };
 }

@@ -12,7 +12,7 @@
 import type { EditCommand, PropInput, RawArg, Skipped, Transaction } from '../../contracts/edit';
 import type { ExpressId } from '../../contracts/ids';
 import { StepEnum, StepTyped, type StepValue } from '../../kernel/part21';
-import { formatValue, optStrRaw, refListRaw, refRaw, strRaw } from './encode';
+import { formatValue, optStrRaw, refListRaw, refRaw, strRaw, valueBaseType } from './encode';
 import { EditError, fileValue } from './errors';
 import type { OwnerHistories } from './ownerhistory';
 import { parseRaw, refOf, refsIn, refsOf, textOf } from './raw';
@@ -22,13 +22,16 @@ const REL_PROPS = 'IFCRELDEFINESBYPROPERTIES';
 const REL_TYPE = 'IFCRELDEFINESBYTYPE';
 const REL_CLASS = 'IFCRELASSOCIATESCLASSIFICATION';
 const PSET = 'IFCPROPERTYSET';
-/** 값의 꼴 → 속성 클래스와 값이 든 속성들(36차 — 열거·목록 값, 37차 — 범위 값의 하한·상한·설정값) */
+/** 값의 꼴 → 속성 클래스와 값이 든 속성들(36차 — 열거·목록 값, 37차 — 범위 값의 하한·상한·설정값, 38차 — 표 값의 두 열) */
 const SHAPE = {
   one: ['IFCPROPERTYSINGLEVALUE', 'NominalValue'],
   enum: ['IFCPROPERTYENUMERATEDVALUE', 'EnumerationValues'],
   list: ['IFCPROPERTYLISTVALUE', 'ListValues'],
   range: ['IFCPROPERTYBOUNDEDVALUE', 'LowerBoundValue', 'UpperBoundValue', 'SetPointValue'],
+  table: ['IFCPROPERTYTABLEVALUE', 'DefiningValues', 'DefinedValues'],
 } as const;
+/** 단위가 든 속성들. 표 값은 열마다 따로다 */
+const unitsAt = (shape: keyof typeof SHAPE): readonly string[] => (shape === 'table' ? ['DefiningUnit', 'DefinedUnit'] : shape === 'enum' ? [] : ['Unit']);
 
 /** 속성 세트를 다는 자리: 요소(관계로) 또는 타입(HasPropertySets로) */
 interface Holder {
@@ -42,19 +45,21 @@ interface Users {
   /** HasPropertySets로 쓰는 타입 */
   types: Set<ExpressId>;
 }
-/** 속성 하나에 적을 것. nominal: 값이 든 속성마다 하나(범위 값은 둘이나 셋). unit: 넣은 수의 단위 — 없으면 속성마다 제 단위를 지킨다. from: 새로 만드는 열거 속성이 따를 고를 값 목록(EnumerationReference) */
+/** 속성 하나에 적을 것. nominal: 값이 든 속성마다 하나(범위 값은 둘이나 셋, 표 값은 둘). units: 넣은 수의 단위(unitsAt 차례) — 없으면 속성마다 제 단위를 지킨다. from: 새로 만드는 열거 속성이 따를 고를 값 목록(EnumerationReference) */
 interface Put {
   shape: keyof typeof SHAPE;
   prop: string;
   nominal: RawArg[];
   type: string;
-  unit?: RawArg;
+  defined?: string;
+  units?: RawArg[];
   from?: RawArg;
 }
 type PsetEdit = ({ kind: 'set' } & Put) | { kind: 'delete'; prop: string };
-/** 값의 IFC 형과 파일에 적을 글 */
+/** 값의 IFC 형(표 값이면 defined가 둘째 열의 형)과 파일에 적을 글 */
 interface Typed {
   type: string;
+  defined?: string;
   nominal: RawArg[];
 }
 
@@ -230,7 +235,7 @@ function cells(put: Put): [string, RawArg][] {
 
 function newProp(ctx: Ctx, put: Put): ExpressId {
   const cls = SHAPE[put.shape][0];
-  const rest: Record<string, RawArg> = put.shape === 'enum' ? { EnumerationReference: put.from ?? '$' } : { Unit: put.unit ?? '$' };
+  const rest: Record<string, RawArg> = put.shape === 'enum' ? { EnumerationReference: put.from ?? '$' } : Object.fromEntries(unitsAt(put.shape).map((at, i) => [at, put.units?.[i] ?? '$']));
   return ctx.b.create(cls, buildArgs(ctx.b.schema, cls, { Name: strRaw(put.prop), ...Object.fromEntries(cells(put)), ...rest }));
 }
 
@@ -267,17 +272,20 @@ function newRelProps(ctx: Ctx, objects: readonly ExpressId[], p: ExpressId): voi
     );
 }
 
-/** 값 형식이 바뀌면 옛 단위는 맞지 않으므로 뺀다 */
-function unitFor(v: ModelView, x: ExpressId, newType: string, shape: Put['shape']): RawArg {
-  const old = firstTyped(v, x, shape);
-  if (old && old.type !== newType.toUpperCase()) return '$';
-  return v.attrRaw(x, 'Unit') ?? '$';
+/** 속성 x의 단위들(unitsAt 차례). 값 형식이 바뀌면 옛 단위는 맞지 않으므로 뺀다 */
+function unitsFor(v: ModelView, x: ExpressId, next: Pick<Typed, 'type' | 'defined'>, shape: Put['shape']): RawArg[] {
+  const old = typesOf(v, x, shape);
+  return unitsAt(shape).map((at, i) => (old[i] && old[i] !== (i ? next.defined! : next.type).toUpperCase() ? '$' : (v.attrRaw(x, at) ?? '$')));
 }
 
-/** 속성 x의 값(목록이면 첫 값, 범위면 적힌 첫 값) */
-function firstTyped(v: ModelView, x: ExpressId, shape: Put['shape']): StepTyped | null {
-  const old = SHAPE[shape].slice(1).flatMap((at) => v.attr(x, at) ?? []);
-  return old[0] instanceof StepTyped ? old[0] : null;
+/** 속성 x에 적힌 값의 형(목록이면 첫 값, 범위면 적힌 첫 값, 표 값이면 열마다). 값이 없으면 빈 글 */
+function typesOf(v: ModelView, x: ExpressId, shape: Put['shape']): string[] {
+  const first = (ats: readonly string[]): string => {
+    const old = ats.flatMap((at) => v.attr(x, at) ?? [])[0];
+    return old instanceof StepTyped ? old.type : '';
+  };
+  const ats = SHAPE[shape].slice(1);
+  return shape === 'table' ? ats.map((at) => first([at])) : [first(ats)];
 }
 
 /** 속성 x의 사본에 새 값을 넣는다 */
@@ -285,8 +293,8 @@ function copyPropWith(ctx: Ctx, x: ExpressId, put: Put): ExpressId {
   const v = ctx.v;
   const args = v.raw(x)!.slice();
   for (const [at, raw] of cells(put)) args[v.attrIndex(x, at)] = raw;
-  const ui = v.attrIndex(x, 'Unit');
-  if (ui >= 0) args[ui] = put.unit ?? unitFor(v, x, put.type, put.shape);
+  const units = put.units ?? unitsFor(v, x, put, put.shape);
+  unitsAt(put.shape).forEach((at, i) => (args[v.attrIndex(x, at)] = units[i]!));
   return ctx.b.create(v.typeName(x), args);
 }
 
@@ -393,7 +401,8 @@ function kindOf(type: string): string {
 }
 
 /** 넣은 값 → 값이 든 속성마다의 글 */
-function rawValues(v: ModelView, { type, value, of }: PropInput): RawArg[] {
+function rawValues(v: ModelView, { type, value, of, defined }: PropInput): RawArg[] {
+  if (of === 'table') return [type, defined!].map((t, at) => formatValue({ type: t, value: (value as (string | number)[]).filter((_, i) => i % 2 === at) }, v.schema));
   return (of === 'range' ? (value as (number | null)[]) : [value]).map((x) => formatValue({ type, value: x }, v.schema));
 }
 
@@ -402,10 +411,13 @@ function rawValues(v: ModelView, { type, value, of }: PropInput): RawArg[] {
  * (35차 — 전에는 늘 보인 속성의 형으로 바꿔, 함께 고른 IfcText·IfcIdentifier가 IfcLabel이, 정수가 IfcReal이 되었다)
  */
 function typedFor(v: ModelView, x: ExpressId, value: PropInput, next: Typed, shape: Put['shape']): Typed {
-  const old = x && next.nominal.some((raw) => raw !== '$') ? firstTyped(v, x, shape) : null;
-  if (!old || old.type === next.type || kindOf(old.type) !== kindOf(next.type)) return next;
+  if (!x || next.nominal.every((raw) => raw === '$')) return next;
+  const old = typesOf(v, x, shape);
+  const keep = (i: number, type: string): string => (old[i] && kindOf(old[i]) === kindOf(type) ? old[i] : type);
+  const own = { type: keep(0, next.type), ...(next.defined ? { defined: keep(1, next.defined) } : {}) };
+  if (own.type === next.type && own.defined === next.defined) return next;
   try {
-    return { type: old.type, nominal: rawValues(v, { ...value, type: old.type }) };
+    return { ...own, nominal: rawValues(v, { ...value, ...own }) };
   } catch (e) {
     if (e instanceof EditError) return next;
     throw e;
@@ -459,22 +471,32 @@ function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
   if (Array.isArray(value) !== !!many) throw new EditError('value.type', `값 형식 이름이 올바르지 않습니다: ${fileValue(String(cmd.value.type))}`);
   const empty = Array.isArray(value) && !value.length;
   if (many === 'range') {
-    const [lower = null, upper = null] = value as (number | null)[];
+    const [lower = null, upper = null] = value as (number | string | null)[];
     if ((value as unknown[]).every((x) => x === null)) throw new EditError('value.empty', '이 속성은 값이 하나 이상 있어야 합니다');
     // 수이면 상한이 하한보다 커야 한다(명세 IfcPropertyBoundedValue의 비공식 규칙). 같은 값(폭 없는 범위)은 둔다
-    if (lower !== null && upper !== null && Number(lower) > Number(upper)) throw new EditError('value.order', '하한이 상한보다 큽니다');
+    if (lower !== null && upper !== null && valueBaseType(cmd.value.type, v.schema) !== 'STRING' && Number(lower) > Number(upper)) throw new EditError('value.order', '하한이 상한보다 큽니다');
   }
   // 값이 하나도 없는 열거·목록은 파일에 「$」로 적는다(IFC4 선택 속성). IFC2X3은 하나 이상 있어야 한다
   else if (empty && !v.schema.table.attrs[v.schema.code(cls)]?.[v.schema.attrIndex(v.schema.code(cls), at)]?.optional) throw new EditError('value.empty', '이 속성은 값이 하나 이상 있어야 합니다');
-  const next: Typed = { type: String(cmd.value.type ?? '').trim().toUpperCase(), nominal: empty ? ['$'] : rawValues(v, cmd.value) };
+  if (many === 'table') {
+    const list = value as (string | number)[];
+    if (list.length % 2 || !cmd.value.defined || list.some((x) => x === null || x === '')) throw new EditError('value.row', '표 값은 줄마다 두 칸을 모두 채워야 합니다');
+    // 정의하는 값은 겹치지 않는다(명세 IfcPropertyTableValue — LIST OF UNIQUE)
+    if (new Set(list.filter((_, i) => i % 2 === 0)).size * 2 < list.length) throw new EditError('value.unique', '정의하는 값이 겹칩니다');
+  }
+  const next: Typed = {
+    type: String(cmd.value.type ?? '').trim().toUpperCase(),
+    ...(many === 'table' ? { defined: cmd.value.defined!.trim().toUpperCase() } : {}),
+    nominal: empty ? SHAPE[shape].slice(1).map(() => '$') : rawValues(v, cmd.value),
+  };
   const holders = propHolders(ctx, cmd);
   // 넣은 수는 속성 칸에 보인 단위의 값이다. 함께 고른 다른 요소의 속성은 단위가 다르거나 없을 수 있어 그 단위도 같이 적는다
   // (34차 — 전에는 수만 적어, 200 mm 벽과 0.24 m 벽을 함께 골라 300을 넣으면 뒤의 벽이 300 m가 되었다)
   const shown = cmd.set && next.nominal.some((raw) => raw !== '$') && v.has(cmd.set) && v.isA(cmd.set, PSET) ? propNamed(v, cmd.set, cmd.prop) : 0;
-  const unit = shown && shape !== 'enum' && v.isA(shown, cls) ? unitFor(v, shown, next.type, shape) : undefined;
+  const units = shown && shape !== 'enum' && v.isA(shown, cls) ? unitsFor(v, shown, next, shape) : undefined;
   const from = cmd.set && shape === 'enum' ? (v.attrRaw(propNamed(v, cmd.set, cmd.prop), 'EnumerationReference') ?? '$') : '$';
   if (shape === 'enum' && from === '$') throw new EditError('prop.choice', '고를 값 목록이 없는 속성입니다');
-  const fresh: Put = { shape, prop: cmd.prop, ...next, unit, from };
+  const fresh: Put = { shape, prop: cmd.prop, ...next, units, from };
   // 먼저 모두 읽고(세트별로 묶기) 나서 쓴다
   const groups = new Map<ExpressId, Holder[]>();
   const missing: Holder[] = [];
@@ -504,7 +526,7 @@ function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
     const hs = groups.get(p)!;
     const had = propNamed(v, p, cmd.prop);
     // 고치지 않고 「적용」만 누른 값은 그대로 둔다 — 함께 쓰는 세트를 까닭 없이 베끼거나 원본 글자를 바꾸지 않게
-    if (had && (cells(put).every(([a, raw]) => sameValue(v.attr(had, a), raw)) || (many === 'enum' && sameChoice(v.attr(had, at), put.nominal[0]!))) && (!unit || unit === (v.attrRaw(had, 'Unit') ?? '$'))) continue;
+    if (had && (cells(put).every(([a, raw]) => sameValue(v.attr(had, a), raw)) || (many === 'enum' && sameChoice(v.attr(had, at), put.nominal[0]!))) && (!units || unitsAt(shape).every((a, i) => units[i] === (v.attrRaw(had, a) ?? '$')))) continue;
     const users = psetUsers(ctx, p);
     if (!coveredBy(users, hs)) {
       detach(ctx, hs, p, users, clonePset(ctx, p, { kind: 'set', ...put }));
@@ -521,9 +543,9 @@ function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
       const x2 = copyPropWith(ctx, x, put);
       ctx.b.setAttr(p, 'HasProperties', refListRaw(props.map((q) => (q === x ? x2 : q))));
     } else {
-      const own = unit ?? unitFor(v, x, put.type, shape);
+      const own = units ?? unitsFor(v, x, put, shape);
       for (const [a, raw] of cells(put)) ctx.b.setAttr(x, a, raw);
-      if (v.attrIndex(x, 'Unit') >= 0) ctx.b.setAttr(x, 'Unit', own);
+      unitsAt(shape).forEach((a, i) => ctx.b.setAttr(x, a, own[i]!));
     }
   }
   // 요소들은 새 세트 하나를 함께 쓰고, 형식에는 하나씩 단다(IFC2X3은 한 세트를 두 형식의 HasPropertySets에 둘 수 없다 — IfcPropertySetDefinition.DefinesType SET [0:1])
