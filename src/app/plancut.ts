@@ -22,6 +22,7 @@
  */
 import type { ExpressId } from '../contracts';
 import type { SwingLeaf } from './doorswing';
+import type { RoomText } from './roomtext';
 
 /** 자를 그물 하나(뷰어 Mesh3d의 일부 — 세계 = matrix · (origin + position)) */
 export interface CutMesh {
@@ -95,6 +96,8 @@ export interface PlanCut {
   swings?: { id: ExpressId; layer: string; leaves: SwingLeaf[]; marks?: PlanLine[][] }[];
   climbs?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
   overhead?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
+  /** 층 평면의 방 번호·이름·면적(36차 roomtext.ts) */
+  rooms?: RoomText[];
 }
 
 export interface CutOptions {

@@ -100,6 +100,22 @@ export function editErrorText(e: unknown): string {
   return e instanceof ModelError ? uiText(`고치지 못했습니다: ${uiText(e.message)}`) : '고치지 못했습니다.';
 }
 
+/** 고치지 않고 건너뛴 까닭(contracts Skipped.code)의 글 */
+const SKIP_WHY: Record<string, string> = {
+  'prop.kind': '값의 종류가 다른 속성입니다(값 하나·열거·목록·범위 등)',
+  'prop.choice': '고른 값이 그 속성의 고를 값 목록에 없습니다',
+  'attr.missing': '이 속성이 없는 클래스입니다',
+  'attr.required': '비울 수 없는 속성입니다',
+};
+
+/** 고른 것 가운데 일부만 고쳤다는 알림(36차): 고른 수, 고치지 않은 수, 까닭(여럿이면 까닭마다 수) */
+export function skippedText(s: Pick<ChangeSummary, 'elements' | 'skipped'>): string {
+  const list = s.skipped ?? [];
+  const n = new Set(list.flatMap((x) => x.ids)).size;
+  const why = list.map((x) => uiText(SKIP_WHY[x.code] ?? x.code) + (list.length > 1 ? ` (${x.ids.length})` : '')).join(' · ');
+  return uiText(`고른 ${s.elements.length}개 가운데 ${n}개는 고치지 않았습니다: ${why}`);
+}
+
 /**
  * 속성 칸 실패 글: 해석 기능(워커)이 멈추거나(메모리 부족 등 — 손님이 'crash'로 끝냄) 메모리를 잡지 못해(워커가 'memory'로 알림) 못 읽었으면
  * 그 까닭을 editErrorText와 같은 꼴로 보인다. 그 밖의 실패(워커 안 오류)는 엔진 글을 속성 칸에 내지 않고 짧게 둔다

@@ -18,7 +18,7 @@ import { openUrlFinalAllowed, openUrlInit, openUrlLink, resolveOpenUrl, type Ope
 import type { ShareLanguage } from 'opencad-site-kit/share-html';
 import type { WeChatLanguage } from 'opencad-site-kit/wechat';
 import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
-import { Cancelled, editErrorText, ModelClient, ModelError, openErrorText, propsErrorText, saveErrorText, type OpenResult, type Stage } from './client';
+import { Cancelled, editErrorText, ModelClient, ModelError, openErrorText, propsErrorText, saveErrorText, skippedText, type OpenResult, type Stage } from './client';
 import { colorByDialog, colorGroups, legendView, type ColorGroup } from './colorby';
 import { loadViewerCore } from './core';
 import { exportName } from './csv';
@@ -72,7 +72,7 @@ export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 �
  */
 export const TOOLS_NO_VIEWER = '3D 보기가 없어 전체 보기·표준 뷰·단면·측정을 쓸 수 없습니다(WebGL2가 필요합니다).';
 /** 「층 평면 DXF로 저장」 곁 안내(툴팁, 17차). 층 평면 보기에서만 쓸 수 있다는 것까지 */
-export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소를 자른 단면선과 해치, 그 아래로 보이는 모서리, 문 열림, 계단 오름 화살표, 위쪽의 보·지붕(파선)을 IFC 클래스별 도면층의 DXF로 저장합니다. 층 목록에서 「평면」을 켜면 쓸 수 있습니다.';
+export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소를 자른 단면선과 해치, 그 아래로 보이는 모서리, 문 열림, 계단 오름 화살표, 위쪽의 보·지붕(파선), 방의 번호·이름·면적을 IFC 클래스별 도면층의 DXF로 저장합니다. 층 목록에서 「평면」을 켜면 쓸 수 있습니다.';
 /** 「단면 DXF로 저장」 곁 안내(툴팁, 18차). 쓸 수 있는 때(축 단면·섹션 박스)와 섹션 박스는 고른 면 하나에서 상자 안만 그린다는 것까지 */
 export const SECTION_DXF_HINT = '단면 메뉴의 단면 X·Y·Z나 섹션 박스가 켜졌을 때 보이는 요소를 그 단면에서 자른 단면선과 해치, 그 너머로 보이는 모서리를 IFC 클래스별 도면층의 DXF로 저장합니다. 섹션 박스는 고른 면 하나에서 상자 안만 그립니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
@@ -1471,6 +1471,7 @@ export class IfcApp {
     try {
       const s = await this.client.edit(cmd);
       this.afterChange(s);
+      this.saySkipped(s);
     } catch (e) {
       this.notify('error', () => editErrorText(e));
       throw e;
@@ -1493,6 +1494,13 @@ export class IfcApp {
     } catch {
       this.notify('error', '다시 하지 못했습니다.');
     }
+  }
+
+  /** 함께 고른 요소 가운데 고치지 않은 것이 있으면 그 수와 까닭을 알린다(36차 — 전에는 하나라도 섞이면 고치기 전체를 거절했다). 단추로 그 요소만 고른다 */
+  private saySkipped(s: ChangeSummary): void {
+    if (!s.skipped?.length) return;
+    const ids = [...new Set(s.skipped.flatMap((x) => x.ids))];
+    this.notify('warn', () => skippedText(s), { label: '고치지 않은 요소 고르기', run: () => this.select(ids, false) }, 15000);
   }
 
   private afterChange(s: ChangeSummary): void {
@@ -2004,6 +2012,8 @@ export class IfcApp {
           // 문 열림·위쪽 보·지붕(20차): 모델 워커가 멈췄으면(따로 알렸다) 그것만 빼고 저장한다
           j.symbols && ((ids) => this.client.planSymbols(ids).catch(() => null)),
           j.above && { include: (id) => j.above!.ids.has(id) && vis.outside(id), top: j.above.top },
+          // 방 글자(36차): 실 클래스는 기본으로 숨어 있으므로 클래스를 숨긴 것과 상관없이, 그 방을 따로 숨겼거나 격리 밖이면 뺀다
+          j.symbols && ((id) => !vis.hidden.has(id) && !vis.ghosted(id) && (!vis.isolated || vis.isolated.has(id))),
         )
         .finally(() => {
           clearTimeout(wait);

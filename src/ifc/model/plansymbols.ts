@@ -1,5 +1,5 @@
 /**
- * 층 평면 DXF의 덧그림 자료(20차 — README 「아직 안 되는 것」 문 열림 호 · 절단 평면 위쪽): 보이는 요소 가운데 여닫이·미닫이·접이(22차) 문의 여는 방식·너비·배치 축과,
+ * 층 평면 DXF의 덧그림 자료(36차부터 방의 번호·이름·면적도, 20차 — README 「아직 안 되는 것」 문 열림 호 · 절단 평면 위쪽): 보이는 요소 가운데 여닫이·미닫이·접이(22차) 문의 여는 방식·너비·배치 축과,
  * 절단 높이 위를 파선으로 그릴 보·지붕. 그리는 셈은 화면 쪽(src/app/doorswing.ts·dxf.ts)이 한다.
  *
  * 근거: buildingSMART IFC4 ADD2 TC1 「IfcDoor」·「IfcDoorTypeOperationEnum」(IFC2X3은 IfcDoorStyle·IfcDoorStyleOperationEnum — 이름이 같다).
@@ -9,9 +9,10 @@
  */
 import type { DoorSwing, EntityStore, ExpressId, PlanSymbols } from '../../contracts';
 import { StepEnum } from '../../kernel/part21';
-import { typeSetIds } from './psets';
+import { propEntry, typeSetIds } from './psets';
 import { typeObjectOf } from './types';
-import { attr, isA, numOf, ref, refs } from './util';
+import { modelUnits } from './units';
+import { attr, isA, numOf, ref, refs, str } from './util';
 
 const enumOf = (store: EntityStore, id: ExpressId, name: string): string => {
   const v = id ? attr(store, id, name) : undefined;
@@ -46,10 +47,23 @@ function isRoof(store: EntityStore, id: ExpressId): boolean {
   return false;
 }
 
+/**
+ * 방의 바닥 면적: 순면적(NetFloorArea)이 먼저, 없으면 총면적(GrossFloorArea) — 명세 「Qto_SpaceBaseQuantities」의 이름(IFC2X3 BaseQuantities도 같은 이름).
+ * 넓이 단위가 붙은 0보다 큰 값만
+ */
+function floorArea(store: EntityStore, id: ExpressId): { name: string; text: string } | undefined {
+  for (const name of ['NetFloorArea', 'GrossFloorArea']) {
+    const e = propEntry(store, id, '*', name);
+    if (e && e.unitType === 'AREAUNIT' && e.norm! > 0) return { name, text: e.label };
+  }
+  return undefined;
+}
+
 /** matrixOf: 요소 배치의 세계 행렬(열 우선 4×4 — 방향만 쓴다. 풀지 못하면 null), toMetre: 모형 길이 단위의 m 배율 */
 export function planSymbols(store: EntityStore, ids: Iterable<ExpressId>, matrixOf: (id: ExpressId) => ArrayLike<number> | null, toMetre: number): PlanSymbols {
   const doors: DoorSwing[] = [];
   const overhead: ExpressId[] = [];
+  const rooms: NonNullable<PlanSymbols['rooms']> = [];
   for (const id of ids) {
     if (!store.has(id)) continue;
     if (isA(store, id, 'IfcDoor')) {
@@ -58,7 +72,15 @@ export function planSymbols(store: EntityStore, ids: Iterable<ExpressId>, matrix
       if (!m) continue;
       const width = numOf(attr(store, id, 'OverallWidth')) * toMetre;
       doors.push({ id, operation, width: width > 0 ? width : 0, split: leftShare(store, typeObjectOf(store, id)), x: [m[0]!, m[1]!], y: [m[4]!, m[5]!] });
+    } else if (isA(store, id, 'IfcSpace')) {
+      const area = floorArea(store, id);
+      rooms.push({ id, number: str(attr(store, id, 'Name')).trim(), name: str(attr(store, id, 'LongName')).trim(), ...(area ? { area } : {}) });
     } else if (isA(store, id, 'IfcBeam') || isRoof(store, id)) overhead.push(id);
   }
-  return { doors, overhead: Uint32Array.from(overhead) };
+  const out: PlanSymbols = { doors, overhead: Uint32Array.from(overhead) };
+  if (rooms.length) {
+    const { symbol, toSI } = modelUnits(store).area;
+    Object.assign(out, { rooms, areaUnit: { symbol, toSI } });
+  }
+  return out;
 }

@@ -49,14 +49,19 @@
  * 미닫이·접이문(22차 doorswing.ts): 화살표·지그재그를 LINE·LWPOLYLINE으로 여닫이와 같은 -SWNG 도면층에.
  * 계단 오름(22차 planmarks.ts): 층 평면에서 그 층 바닥에서 올라가는 계단의 화살표를 <클래스>-SYMB 도면층에(계단 색 2 · 0.13 mm). 결정(2026-12-22): 꼬리 SYMB는 기호라는 뜻으로 붙였다 —
  *   오름 화살표만 따로 두는 표준 이름은 찾지 못했다. 화살표만 끄고 싶으면 이 도면층을 끈다.
- * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 절단 높이 위 → 문 열림 → 계단 오름 → 단면선.
+ * 방 글자(36차 roomtext.ts): 층 평면에서 방(IfcSpace)의 번호·이름·면적을 IfcSpace-IDEN 도면층에 TEXT로 한 줄씩. 꼬리 IDEN은 미국 CAD 표준에서 번호·이름표를 이르는 이름이다
+ *   (A-AREA-IDEN·A-FLOR-IDEN 「방 번호·이름」 — 검색 요지). 3D 보기에서 방(IfcSpace)은 기본으로 숨어 있으므로 클래스를 숨겼어도 넣고, 그 방을 따로 숨겼거나 격리 밖이면 뺀다.
+ *   TEXT는 가운데 맞춤(72 1 · 73 2 — 이때 자리는 둘째 맞춤점 11·21이고 첫 점 10·20은 AutoCAD가 다시 셈한다: DXF Reference 「TEXT」 검색 요지), 하위 표지 AcDbText 둘,
+ *   글자 모양은 한글이 든 TrueType을 쓰게 Room(arial.ttf)을 따로 둔다 — 방이 없으면 이 표 항목도 두지 않아 파일이 전과 바이트까지 같다.
+ *   이 판(R2000)의 글은 코드 페이지 글자라 ASCII 밖 글자는 \U+XXXX로 적는다(OpenCAD DWG 앱 src/io/dxf/tagwriter.ts와 같은 꼴).
+ * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 절단 높이 위 → 문 열림 → 계단 오름 → 단면선 → 방 글자.
  * 근거는 Autodesk 「DXF Reference」(AutoCAD DXF 도움말)만 — 읽은 쪽: 「Writing a DXF File」(LTYPE 표는 LAYER 표보다 앞, 끝은 EOF),
  * 「HEADER Section Group Codes」($ACADVER AC1015 = AutoCAD 2000, $HANDSEED = 다음에 쓸 핸들, $INSUNITS 0 단위 없음 · 1 in · 2 ft · 4 mm · 5 cm · 6 m ·
  * 7 km · 10 yd · 14 dm …, $MEASUREMENT 0 영국식 · 1 미터법), 「About Symbol Table Group Codes」(표 머리 0/2/5/100 AcDbSymbolTable/70, LTYPE 표는 늘 LAYER 표보다 앞,
  * 표 끝 ENDTAB, DIMSTYLE 핸들은 5가 아니라 105), 18차 「LAYOUT」·「BLOCK_RECORD」, 19차 「HATCH」·「Boundary Path Data」. 핸들은 겹치지 않는 16진수(1부터 차례로).
  * 이어진 단면선(점 셋 이상이거나 닫힘)은 LWPOLYLINE(90 점 수 · 70 닫힘 1 · 38 높이 · 10/20 점), 선분 하나는 LINE(10/20/30 · 11/21/31).
  * 높이는 PlanCut.z — 수평 단면은 절단 높이, 수직 단면(X·Y — 도면 y가 높이)은 0.
- * 글은 ASCII만(도면층 이름은 IFC 클래스 이름 — 그 밖 글자는 _) · 줄 끝 CRLF · 그룹 코드는 AutoCAD가 쓰는 꼴처럼 세 칸 오른쪽 맞춤.
+ * 글은 ASCII만(도면층 이름은 IFC 클래스 이름 — 그 밖 글자는 _, 방 글자는 \U+XXXX) · 줄 끝 CRLF · 그룹 코드는 AutoCAD가 쓰는 꼴처럼 세 칸 오른쪽 맞춤.
  * 좌표는 모형 좌표(원점 이동 shift를 되돌린 파일 좌표)·모형 길이 단위이고, 소수 자리는 10 µm까지(mm 2자리, m 5자리 — 장면 그물이 float32라 그 아래는 잡음).
  */
 import type { ExpressId, ModelIndexData, PlanSymbols } from '../contracts';
@@ -65,6 +70,7 @@ import { doorSwings, swingPoints } from './doorswing';
 import { fmtCount, lengthDecimals } from './format';
 import { cutPlan, DRAWING_AXES, growBounds, planElements, type CutAxis, type CutOptions, type PlanCut, type PlanLine, type SceneMesh } from './plancut';
 import { stairClimbs } from './planmarks';
+import { roomTexts } from './roomtext';
 import { BOX_IDS, PLAN_CUT_HEIGHT, planCutZ, sectionKind } from './section';
 import type { TreeModel } from './tree';
 
@@ -82,11 +88,13 @@ export interface DrawingCounts {
   swings: number;
   climbs: number;
   overhead: number;
+  /** 글자를 넣은 방 수(36차) */
+  rooms: number;
   layers: number;
 }
 /** 저장한 뒤 알림 */
 export const planSavedText = (c: DrawingCounts): string =>
-  `층 평면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 문 열림 ${fmtCount(c.swings)}개 · 계단 오름 ${fmtCount(c.climbs)}개 · 위쪽 파선 ${fmtCount(c.overhead)}개 · 도면층 ${fmtCount(c.layers)}개).`;
+  `층 평면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 문 열림 ${fmtCount(c.swings)}개 · 계단 오름 ${fmtCount(c.climbs)}개 · 위쪽 파선 ${fmtCount(c.overhead)}개 · 방 글자 ${fmtCount(c.rooms)}개 · 도면층 ${fmtCount(c.layers)}개).`;
 /** 축 단면과 그 너머에 그릴 형상이 없을 때(18차) */
 export const SECTION_DXF_EMPTY = '이 단면과 그 너머에 보이는 형상이 없어 DXF를 만들지 않았습니다.';
 /** 고른 섹션 박스 면과 상자 안에 그릴 형상이 없을 때(18차 — 19차부터 처음 만든 상자의 면은 형상을 지나지 않아도 그 면에서 본 입면도·평면도를 저장한다) */
@@ -171,6 +179,8 @@ export const SWING_LAYER = '-SWNG';
 export const OVERHEAD_LAYER = '-OVHD';
 /** 계단 오름 화살표 도면층 꼬리(22차) */
 export const CLIMB_LAYER = '-SYMB';
+/** 방 글자 도면층 꼬리(36차) */
+export const ROOM_LAYER = '-IDEN';
 /** 꼬리마다 색·선가중치·선 종류(꼬리가 없으면 단면선 — 클래스 색·기본 선가중치·실선) */
 const TAILS: readonly (readonly [string, number, number, string])[] = [
   [BEYOND_LAYER, 8, 13, 'Continuous'],
@@ -178,6 +188,7 @@ const TAILS: readonly (readonly [string, number, number, string])[] = [
   [SWING_LAYER, 3, 13, 'Continuous'],
   [OVERHEAD_LAYER, 8, 13, 'DASHED'],
   [CLIMB_LAYER, 2, 13, 'Continuous'],
+  [ROOM_LAYER, 7, -3, 'Continuous'],
 ];
 /** 파선의 그음 한 토막이 실제로 차지할 길이(m) */
 const DASH_METRES = 0.254;
@@ -190,7 +201,25 @@ const layersOf = (cut: PlanCut): string[] => [
   ...(cut.swings ?? []).map((e) => layerOf(e.layer, SWING_LAYER)),
   ...(cut.climbs ?? []).map((e) => layerOf(e.layer, CLIMB_LAYER)),
   ...cut.elements.map((e) => layerOf(e.layer)),
+  ...(cut.rooms ?? []).map((e) => layerOf(e.layer, ROOM_LAYER)),
 ];
+
+/** 방 글자의 글자 모양 이름 */
+const ROOM_STYLE = 'Room';
+
+/**
+ * TEXT의 글(36차): 줄바꿈 등 제어 글자는 빈칸으로, ASCII 밖은 \U+XXXX로. AutoCAD가 달리 읽는 글(「%%」 특수 글자, 「\U+」·「\M+」, 「^」)은 적힌 그대로 보이게 바꾼다
+ * (「%%%」가 % 하나, 「^ 」가 ^ — OpenCAD DWG 앱 tagwriter.ts caret)
+ */
+export function dxfText(s: string): string {
+  const u = (c: string): string => `\\U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}`;
+  return s
+    .replace(/[\x00-\x1f\x7f]+/g, ' ')
+    .replace(/%{2,}/g, (m) => '%%%'.repeat(m.length))
+    .replace(/\\(?=[UM]\+)/gi, u)
+    .replace(/\^/g, '^ ')
+    .replace(/[^\x20-\x7e]/g, u);
+}
 
 /** 이 파일에 쓰는 클래스 객체(CLASSES 절 — 맨 위 주석): DXF 이름 · C++ 이름 */
 const CLASSES = [
@@ -324,14 +353,18 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   }
   put(0, 'ENDTAB');
   // 글자 모양 Standard(높이 0 = 정하지 않음, 너비 비 1, 글꼴 txt)
-  t = table('STYLE', 1);
-  record('STYLE', t, 'AcDbTextStyleTableRecord', 'Standard');
-  put(40, '0.0');
-  put(41, '1.0');
-  put(50, '0.0');
-  put(71, 0);
-  put(42, '2.5');
-  put(3, 'txt');
+  const rooms = cut.rooms ?? [];
+  const styles = [['Standard', 'txt'], ...(rooms.length ? [[ROOM_STYLE, 'arial.ttf']] : [])] as [string, string][];
+  t = table('STYLE', styles.length);
+  for (const [name, font] of styles) {
+    record('STYLE', t, 'AcDbTextStyleTableRecord', name);
+    put(40, '0.0');
+    put(41, '1.0');
+    put(50, '0.0');
+    put(71, 0);
+    put(42, '2.5');
+    put(3, font);
+  }
   put(0, 'ENDTAB');
   // 빈 뷰·UCS 표
   for (const name of ['VIEW', 'UCS']) {
@@ -460,6 +493,22 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   }
   for (const e of cut.climbs ?? []) for (const l of e.lines) draw(l, layerOf(e.layer, CLIMB_LAYER));
   for (const e of cut.elements) for (const l of e.lines) draw(l, layerOf(e.layer));
+  for (const e of rooms)
+    for (const l of e.lines) {
+      entity('TEXT', layerOf(e.layer, ROOM_LAYER), 'AcDbText');
+      put(10, r(l.x - l.width / 2));
+      put(20, r(l.y - l.height / 2));
+      put(30, z);
+      put(40, r(l.height));
+      put(1, dxfText(l.text));
+      put(7, ROOM_STYLE);
+      put(72, 1);
+      put(11, r(l.x));
+      put(21, r(l.y));
+      put(31, z);
+      put(100, 'AcDbText');
+      put(73, 2);
+    }
   put(0, 'ENDSEC');
 
   // 객체: 루트 사전 안에 빈 ACAD_GROUP·ACAD_PLOTSETTINGS와 ACAD_LAYOUT(배치 Model·Layout1 — 18차)·ACAD_MLINESTYLE·ACAD_PLOTSTYLENAME 사전(19차)
@@ -613,6 +662,7 @@ export function planCounts(cut: PlanCut): DrawingCounts {
     swings: (cut.swings ?? []).reduce((n, e) => n + e.leaves.length + (e.marks ?? []).length, 0),
     climbs: (cut.climbs ?? []).length,
     overhead: (cut.overhead ?? []).reduce((n, e) => n + e.lines.length, 0),
+    rooms: (cut.rooms ?? []).length,
     layers: new Set(layersOf(cut)).size,
   };
 }
@@ -624,6 +674,7 @@ export function planCounts(cut: PlanCut): DrawingCounts {
  * symbols(20차 — 층 평면만: 자른 요소 id들의 덧그림 자료를 워커에서 받는 길)를 주면 문 열림과 절단 높이 위의 보·지붕 모서리를 더한다(받지 못하면 null — 빼고 그린다).
  * 22차: 층 평면이면 계단 오름 화살표도 더한다(장면 형상만 쓴다).
  * above(21차)는 그 보·지붕을 다른 층에서도 찾는 범위: include가 참이고 맨 아래가 장면 높이 top보다 낮은 것(맨 위 주석)
+ * rooms(36차)는 글자를 넣을 방(IfcSpace)인지 — 보이는 요소가 아니어도 된다. 방만 있고 그릴 형상이 없으면 전처럼 null
  */
 export async function cutDxf(
   scene: { products: ReadonlyMap<ExpressId, { meshes: readonly string[]; bbox: ArrayLike<number> }>; meshes: readonly SceneMesh[] },
@@ -633,6 +684,7 @@ export async function cutDxf(
   live: () => boolean = () => true,
   symbols?: (ids: Uint32Array) => Promise<PlanSymbols | null>,
   above?: { include: (id: ExpressId) => boolean; top: number },
+  rooms?: (id: ExpressId) => boolean,
 ): Promise<{ text: string; counts: DrawingCounts } | null> {
   const elements = planElements(scene.products, scene.meshes, include, layer);
   const plan = cutPlan(elements, cut);
@@ -653,7 +705,8 @@ export async function cutDxf(
   Object.assign(plan, seen);
   // 다른 층의 것(21차): 이 층에 그릴 요소가 없으면 찾지 않는다(위층 보만 든 도면을 만들지 않는다)
   const others = above && elements.length ? planElements(scene.products, scene.meshes, above.include, layer).filter((e) => !e.empty && e.bbox![5]! > cut.z && e.bbox![2]! < above.top) : [];
-  const extra = await symbols?.(Uint32Array.from([...elements, ...others], (e) => e.id));
+  const spaces = rooms ? planElements(scene.products, scene.meshes, (id) => layer(id) === 'IfcSpace' && rooms(id), layer) : [];
+  const extra = await symbols?.(Uint32Array.from(new Set([...elements, ...others, ...spaces].map((e) => e.id))));
   if (!live()) return null;
   if (symbols) plan.climbs = stairClimbs(elements, cut, cut.z - PLAN_CUT_HEIGHT);
   if (extra) {
@@ -666,6 +719,7 @@ export async function cutDxf(
       : { beyond: [] };
     if (!over) return null;
     plan.overhead = over.beyond;
+    if (extra.rooms) plan.rooms = roomTexts(spaces, cut, extra);
   }
   // 범위: 너머 모서리·문 열림·계단 오름·절단 높이 위까지(해치는 단면선 안쪽이라 넓히지 않는다)
   const grow = (p: readonly number[]): void => growBounds((plan.bounds ??= [Infinity, Infinity, -Infinity, -Infinity]), p);
@@ -674,6 +728,7 @@ export async function cutDxf(
     for (const l of e.leaves) grow(swingPoints(l));
     for (const l of (e.marks ?? []).flat()) grow(l.points);
   }
+  for (const e of plan.rooms ?? []) for (const l of e.lines) grow([l.x - l.width / 2, l.y - l.height / 2, l.x + l.width / 2, l.y + l.height / 2]);
   const counts = planCounts(plan);
   return counts.lines + counts.beyond + counts.overhead ? { text: planDxf(plan, cut.toMetre), counts } : null;
 }

@@ -45,6 +45,12 @@ export interface PropertyView {
   id: ExpressId; name: string; description?: string; value: PropValue; entity: string; valueType?: string; editable: boolean;
   /** 값이 빈($) 속성에 어울리는 형: 같은 파일의 같은 세트·속성 이름의 값들이 모두 쓴 형(33차). 없거나 갈리면 없다 */
   likely?: string;
+  /** likely가 단위 있는 형이면 그 단위(모형 단위 — 36차) */
+  likelyUnit?: string;
+  /** 고를 값이 정해진 속성(IfcPropertyEnumeratedValue)의 고를 값(EnumerationReference)과 지금 고른 것인지(36차) */
+  choices?: { label: string; value: string | number; on: boolean }[];
+  /** 겹친 속성(IfcComplexProperty) 안의 값이라 고치지 않는다 */
+  nested?: boolean;
 }
 export interface PropertySetView {
   id: ExpressId;
@@ -119,4 +125,8 @@ export interface PlanSymbols {
   doors: DoorSwing[];
   /** 절단 높이 위를 파선으로 그릴 요소(보·지붕) */
   overhead: Uint32Array;
+  /** 방(IfcSpace)의 번호(Name)·이름(LongName)과 파일에 적힌 바닥 면적(수량 이름과 속성 칸과 같은 글 — 없으면 화면이 자른 윤곽에서 셈한다). 방이 없으면 없다(36차) */
+  rooms?: { id: ExpressId; number: string; name: string; area?: { name: string; text: string } }[];
+  /** 모형의 넓이 단위(rooms와 함께) */
+  areaUnit?: { symbol: string; toSI: number };
 }

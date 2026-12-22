@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { editCommand, parseInput } from '../../src/app/propsview';
-import type { EditCommand, ElementInfo, FromModel } from '../../src/contracts';
+import type { ChangeSummary, EditCommand, ElementInfo, FromModel } from '../../src/contracts';
 import { ModelSession } from '../../src/worker/session';
 
 const g = (n: number): string => '0' + String(n).padStart(21, '0');
@@ -315,5 +315,123 @@ describe('여러 요소와 형식을 함께 고친다(35차)', () => {
     await f.edit({ c: 'classify', targets: [10, 11, 12], system: { name: 'Uni' }, ref: { identification: 'Pr_20' } });
     const rels = (await f.lines()).filter((l) => l.includes('IFCRELASSOCIATESCLASSIFICATION'));
     expect(rels.map((l) => /\((#[\d,#]+)\),#\d+\);$/.exec(l)![1])).toEqual(['#11,#12', '#10']);
+  });
+});
+
+/**
+ * 36차: 벽 #10~#17의 같은 세트·같은 이름 속성 Finish가 값 하나(#10·#11), 열거(#12·#13 목록 A, #14 목록 B), 목록(#15), 범위(#16)로 섞이고 #17에는 세트가 없다.
+ * #18은 층(Tag 없음)
+ */
+const shapes = (schema = 'IFC4'): string => {
+  const x3 = schema === 'IFC2X3';
+  const props = [
+    "IFCPROPERTYSINGLEVALUE('Finish',$,IFCLABEL('Paint'),$)",
+    "IFCPROPERTYSINGLEVALUE('Finish',$,IFCLABEL('Tile'),$)",
+    "IFCPROPERTYENUMERATEDVALUE('Finish',$,(IFCLABEL('Paint')),#90)",
+    "IFCPROPERTYENUMERATEDVALUE('Finish',$,(IFCLABEL('Paint'),IFCLABEL('Tile')),#90)",
+    "IFCPROPERTYENUMERATEDVALUE('Finish',$,(IFCLABEL('Paint')),#91)",
+    "IFCPROPERTYLISTVALUE('Finish',$,(IFCLABEL('Paint'),IFCLABEL('Tile')),$)",
+    "IFCPROPERTYBOUNDEDVALUE('Finish',$,IFCREAL(2.),IFCREAL(1.),$" + (x3 ? ')' : ',$)'),
+  ];
+  return [
+    `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('a.ifc','2026-12-23T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;`,
+    `#6=IFCPROJECT('${g(6)}',$,'P',$,$,$,$,$,$);`,
+    ...[10, 11, 12, 13, 14, 15, 16, 17].map((n) => `#${n}=IFCWALL('${g(n)}',$,'W${n}',$,$,$,$,'t'${x3 ? '' : ',$'});`),
+    `#18=IFCBUILDINGSTOREY('${g(18)}',$,'1F',$,$,$,$,$,.ELEMENT.,0.);`,
+    ...props.map((t, i) => `#${70 + i}=${t};\n#${40 + i}=IFCPROPERTYSET('${g(40 + i)}',$,'Pset_Finish',$,(#${70 + i}));\n#${50 + i}=IFCRELDEFINESBYPROPERTIES('${g(50 + i)}',$,$,$,(#${10 + i}),#${40 + i});`),
+    "#90=IFCPROPERTYENUMERATION('PEnum_A',(IFCLABEL('Paint'),IFCLABEL('Tile'),IFCLABEL('Wood')),$);",
+    "#91=IFCPROPERTYENUMERATION('PEnum_B',(IFCLABEL('Paint'),IFCLABEL('Stone')),$);",
+    'ENDSEC;\nEND-ISO-10303-21;\n',
+  ].join('\n');
+};
+
+describe('고칠 수 없는 것이 섞인 고치기와 열거·목록 값(36차)', () => {
+  type Doc = Awaited<ReturnType<typeof open>>;
+  const ALL = [10, 11, 12, 13, 14, 15, 16, 17];
+  /** 속성 칸에서 고치는 길 그대로: 보이는 칸(shown)의 속성에 값을 넣어 targets를 고친다 */
+  const put = async (f: Doc, shown: number, value: string | string[], targets: number[]): Promise<ChangeSummary> => {
+    const s = (await f.info(shown)).sets.find((x) => x.name === 'Pset_Finish')!;
+    return ((await f.edit(editCommand(s, s.props[0]!, value, targets)!)) as { summary: ChangeSummary }).summary;
+  };
+  const finish = async (f: Doc): Promise<string[]> => (await f.lines()).filter((l) => l.includes("'Finish'")).map((l) => l.replace(/^(#\d+)=IFCPROPERTY(.)[A-Z]*\('Finish',\$,/, '$1$2 ').replace(/IFCLABEL/g, ''));
+
+  it('값의 종류가 다른 속성은 건너뛰고 나머지를 고치며, 건너뛴 요소와 까닭을 알린다. 되돌리기 한 번이면 원본이다', async () => {
+    for (const schema of ['IFC2X3', 'IFC4']) {
+      const f = await open(shapes(schema));
+      const s = await put(f, 10, 'Wood', ALL);
+      expect(s.elements).toEqual(ALL);
+      expect(s.skipped).toEqual([{ code: 'prop.kind', ids: [12, 13, 14, 15, 16] }]);
+      expect((await finish(f)).filter((l) => l.includes('S '))).toEqual(["#70S ('Wood'),$);", "#71S ('Wood'),$);", expect.stringMatching(/^#\d+S \('Wood'\),\$\);$/)]);
+      expect(await f.value(17, 'Finish')).toEqual(['Wood']);
+      const lines = await f.lines();
+      for (const n of [72, 73, 74, 75, 76]) expect(shapes(schema)).toContain(lines.find((l) => l.startsWith(`#${n}=`))!);
+      const back = ((await f.undo()) as { summary: ChangeSummary }).summary;
+      expect([back.skipped, back.undo]).toEqual([undefined, undefined]);
+      expect((await f.lines()).join('\n')).toBe(shapes(schema));
+    }
+  });
+
+  it('고칠 수 있는 것이 하나도 없으면 전처럼 거절하고 아무것도 바꾸지 않는다', async () => {
+    const f = await open(shapes());
+    const cmd: EditCommand = { c: 'setProp', targets: [12, 16], pset: 'Pset_Finish', prop: 'Finish', value: { type: 'IFCLABEL', value: 'Wood' }, scope: 'occurrence' };
+    await expect(f.edit(cmd)).rejects.toThrow('#72 IFCPROPERTYENUMERATEDVALUE는 값 하나짜리 속성이 아니라 고칠 수 없습니다');
+    expect((await f.lines()).join('\n')).toBe(shapes());
+  });
+
+  it('속성이 없는 클래스가 섞인 기본 속성도 나머지를 고치고 알린다. 비울 수 없는 것도 같다', async () => {
+    const f = await open(shapes());
+    const tag = ((await f.edit({ c: 'setAttr', targets: [10, 18, 11], attr: 'Tag', value: 'N' })) as { summary: ChangeSummary }).summary;
+    expect(tag.skipped).toEqual([{ code: 'attr.missing', ids: [18] }]);
+    expect((await f.lines()).filter((l) => /^#1[018]=/.test(l)).map((l) => l.includes("'N'"))).toEqual([true, true, false]);
+    await expect(f.edit({ c: 'setAttr', targets: [18], attr: 'Tag', value: 'N' })).rejects.toThrow('#18 IFCBUILDINGSTOREY에는 Tag 속성이 없습니다');
+  });
+
+  it('열거 값은 파일의 고를 값 목록으로 보이고, 고른 값이 그대로 적힌다. 여럿을 골라도 된다', async () => {
+    const f = await open(shapes());
+    const p = (await f.info(12)).sets.find((x) => x.name === 'Pset_Finish')!.props[0]!;
+    expect([p.editable, p.choices]).toEqual([true, [{ label: 'Paint', value: 'Paint', on: true }, { label: 'Tile', value: 'Tile', on: false }, { label: 'Wood', value: 'Wood', on: false }]]);
+    expect((await put(f, 12, ['Tile', 'Wood'], [12])).skipped).toBeUndefined();
+    expect((await finish(f))[2]).toBe("#72E (('Tile'),('Wood')),#90);");
+    // 다시 열어도 같다
+    const again = await open((await f.lines()).join('\n'));
+    expect((await again.info(12)).sets.find((x) => x.name === 'Pset_Finish')!.props[0]!.value).toEqual({ k: 'enum', v: ['Tile', 'Wood'] });
+    // 차례만 다르게 고르면 바꾸지 않는다
+    const same = await open(shapes());
+    await put(same, 13, ['Tile', 'Paint'], [13]);
+    expect((await same.lines()).join('\n')).toBe(shapes());
+  });
+
+  it('함께 고른 요소의 고를 값 목록에 그 값이 없으면 그 요소는 건너뛰고, 속성이 없는 요소에는 같은 목록을 가리키는 속성을 새로 만든다', async () => {
+    const f = await open(shapes());
+    const s = await put(f, 12, ['Wood'], [13, 14, 10, 17, 12]);
+    expect(s.skipped).toEqual([{ code: 'prop.choice', ids: [14] }, { code: 'prop.kind', ids: [10] }]);
+    expect((await finish(f)).filter((l) => l.includes('E '))).toEqual(["#72E (('Wood')),#90);", "#73E (('Wood')),#90);", "#74E (('Paint')),#91);", expect.stringMatching(/^#\d+E \(\('Wood'\)\),#90\);$/)]);
+    // 목록 B에도 있는 값이면 건너뛰지 않는다
+    expect((await put(f, 12, ['Paint'], [14, 12])).skipped).toBeUndefined();
+  });
+
+  it('열거·목록의 값을 모두 비우면 IFC4는 「$」로 적고, 값이 하나 이상 있어야 하는 IFC2X3은 거절한다', async () => {
+    const f = await open(shapes());
+    await put(f, 12, [], [12]);
+    await put(f, 15, [], [15]);
+    expect([(await finish(f))[2], (await finish(f))[5]]).toEqual(['#72E $,#90);', '#75L $,$);']);
+    const old = await open(shapes('IFC2X3'));
+    await expect(put(old, 12, [], [12])).rejects.toThrow('이 속성은 값이 하나 이상 있어야 합니다');
+    await expect(put(old, 15, [], [15])).rejects.toThrow('이 속성은 값이 하나 이상 있어야 합니다');
+    expect((await old.lines()).join('\n')).toBe(shapes('IFC2X3'));
+  });
+
+  it('목록 값은 한 줄에 값 하나로 고친다. 수는 보이던 단위로 읽고 제 형으로 적는다', async () => {
+    const f = await open(shapes());
+    const p = (await f.info(15)).sets.find((x) => x.name === 'Pset_Finish')!.props[0]!;
+    expect(parseInput(p, 'Wood\n\n  Oak veneer \r\nStone')).toEqual({ value: ['Wood', 'Oak veneer', 'Stone'] });
+    await put(f, 15, ['Wood', 'Stone'], [15]);
+    expect((await finish(f))[5]).toBe("#75L (('Wood'),('Stone')),$);");
+    const nums = await open(shapes().replace("(IFCLABEL('Paint'),IFCLABEL('Tile')),$)", '(IFCLENGTHMEASURE(1.),IFCLENGTHMEASURE(2.5)),#92)').replace('#90=', '#92=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#90='));
+    const list = (await nums.info(15)).sets.find((x) => x.name === 'Pset_Finish')!;
+    expect(parseInput(list.props[0]!, '1.5\n3 mm')).toEqual({ value: [1.5, 3], note: undefined });
+    expect(parseInput(list.props[0]!, '1.5\nabc').value).toBeUndefined();
+    await nums.edit(editCommand(list, list.props[0]!, [1.5, 3], [15])!);
+    expect((await nums.lines()).find((l) => l.startsWith('#75='))).toBe("#75=IFCPROPERTYLISTVALUE('Finish',$,(IFCLENGTHMEASURE(1.5),IFCLENGTHMEASURE(3.)),#92);");
   });
 });

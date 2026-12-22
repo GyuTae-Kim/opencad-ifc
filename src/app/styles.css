@@ -864,6 +864,21 @@ textarea {
 .edit-type {
   max-width: 100%;
 }
+/* 고를 값이 정해진 속성(열거)의 확인란 */
+.edit-choices {
+  width: 100%;
+  max-height: 40vh;
+  overflow: auto;
+}
+.edit-choices label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-height: 26px;
+}
+.why {
+  display: block;
+}
 .edit-err {
   color: var(--danger);
   font-size: 12px;
@@ -1156,6 +1171,11 @@ textarea {
 }
 .toast-text {
   flex: 1;
+}
+/* 단추 글이 길면(독일어) 줄을 바꿔 알림 글이 한 낱말 너비로 눌리지 않게 한다(36차) */
+.toast-act {
+  max-width: 45%;
+  white-space: normal;
 }
 .toast-close {
   border: none;

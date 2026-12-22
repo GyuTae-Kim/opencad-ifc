@@ -8,6 +8,7 @@ import { ModelClient } from '../../src/app/client';
 import { closeMenu, openMenu } from '../../src/app/menu';
 import { setScreenLanguage } from '../../src/app/screen';
 import type { Visibility } from '../../src/app/visibility';
+import type { Skipped } from '../../src/contracts';
 import { FakeWorker, smallIndex, tick, wallInfo, until } from './fakes';
 import { LocalWorker } from './localworker';
 
@@ -95,6 +96,27 @@ describe('workspace', () => {
     // 고르면 트리가 그 줄을 펼쳐 보이고, 바뀐 이름으로 그린다
     app.select([10]);
     expect(root.querySelector('[role="treeitem"][aria-selected="true"] .name')!.textContent).toBe('벽-02');
+  });
+
+  it('says how many of the picked elements an edit left out and why, and picks only those with the button (36차)', async () => {
+    const { app, root, w, req } = await opened();
+    w.emit({ t: 'index', req, data: smallIndex() });
+    w.emit({ t: 'geometryDone', req, products: 3, failed: 0 });
+    await tick();
+    app.select([10, 11, 12]);
+    const edit = async (skipped?: Skipped[]): Promise<void> => {
+      const editing = app.edit({ c: 'setAttr', targets: [10, 11, 12], attr: 'Tag', value: 'T' });
+      await tick();
+      w.emit({ t: 'changed', req: w.last('edit')!.req, summary: { model: 1, label: '속성', elements: [10, 11, 12], dirty: true, undo: '속성', ...(skipped ? { skipped } : {}) } });
+      await editing;
+    };
+    const said = (): string[] => [...root.querySelectorAll('.toast-text')].map((e) => e.textContent!);
+    await edit();
+    expect(said()).toEqual([]);
+    await edit([{ code: 'attr.missing', ids: [11, 12] }]);
+    expect(said()).toEqual(['고른 3개 가운데 2개는 고치지 않았습니다: 이 속성이 없는 클래스입니다']);
+    [...root.querySelectorAll<HTMLButtonElement>('.toast button')].find((b) => b.textContent === '고치지 않은 요소 고르기')!.click();
+    expect(app.snapshot().selected.sort()).toEqual([11, 12]);
   });
 
   it('hides, isolates and shows all through the visibility state', async () => {

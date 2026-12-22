@@ -177,7 +177,7 @@ function checkRange(type: string, n: number): void {
 
 /**
  * 속성 값 → 형식 있는 인자 원문: `IFCLABEL('…')`·`IFCREAL(1.5)`·`IFCBOOLEAN(.T.)`·`IFCLENGTHMEASURE(2.)`·`IFCCOUNTMEASURE(3)`, 값 없음은 `$`.
- * INTEGER·REAL·NUMBER는 그 형의 기본형(스키마 정의형)을 따른다
+ * INTEGER·REAL·NUMBER는 그 형의 기본형(스키마 정의형)을 따른다. 값이 목록이면 같은 형의 값들을 묶은 목록
  */
 export function formatValue(v: PropInput, schema?: SchemaApi | null): RawArg {
   if (v.value === null || v.value === undefined) return '$';
@@ -187,6 +187,7 @@ export function formatValue(v: PropInput, schema?: SchemaApi | null): RawArg {
   if (!/^IFC[A-Z0-9_]+$/.test(t)) throw new EditError('value.type', `값 형식 이름이 올바르지 않습니다: ${fileValue(String(v.type))}`);
   const base = valueBaseType(t, schema);
   if (!base) throw new EditError('value.type', `이 파일 스키마에서 쓸 수 없는 값 형식입니다: ${fileValue(String(v.type))}`);
+  if (Array.isArray(v.value)) return `(${v.value.map((value) => formatValue({ type: t, value }, schema)).join(',')})`;
   const value = v.value;
   let inner: string;
   switch (base) {

@@ -209,6 +209,13 @@ function superscript(n: number): string {
   return n < 0 ? '⁻' + s : s;
 }
 
+/** 단위 기호의 a제곱. 넓이·부피 단위는 이미 지수가 있어 곱한다(cm²의 제곱 = cm⁴ — 36차 전에는 「cm²²」) */
+function raised(symbol: string, a: number): string {
+  if (a === 1) return symbol;
+  const own = SUPER.indexOf(symbol.slice(-1));
+  return own > 0 ? symbol.slice(0, -1) + superscript(own * a) : symbol + superscript(a);
+}
+
 /** 단위 엔터티 하나를 읽는다(IfcSIUnit·IfcConversionBasedUnit·IfcDerivedUnit·IfcMonetaryUnit·IfcContextDependentUnit). 모르면 undefined */
 export function readUnit(store: EntityStore, id: ExpressId, depth = 0): UnitInfo | undefined {
   if (!store.has(id) || depth > 8) return undefined;
@@ -262,9 +269,7 @@ export function readUnit(store: EntityStore, id: ExpressId, depth = 0): UnitInfo
       const e = numOf(attr(store, el, 'Exponent'));
       if (!u || !Number.isFinite(e) || e === 0) continue;
       toSI *= u.toSI ** e;
-      const a = Math.abs(e);
-      const s = u.symbol + (a === 1 ? '' : superscript(a));
-      (e > 0 ? num : den).push(s);
+      (e > 0 ? num : den).push(raised(u.symbol, Math.abs(e)));
     }
     let symbol = num.join('·') || '1';
     if (den.length) symbol += '/' + (den.length > 1 ? `(${den.join('·')})` : den[0]);

@@ -5,10 +5,10 @@ import '../../site/i18n.mjs';
 import { IfcApp, readBytes } from '../../src/app/app';
 import { ModelClient, type WorkerLike } from '../../src/app/client';
 import { scheduleCsv } from '../../src/app/csv';
-import { editCommand, inputType, parseInput, propsView, replaceProps, withSameType, type PropsHost } from '../../src/app/propsview';
+import { editCommand, fixedWhy, inputType, parseInput, propsView, replaceProps, withSameType, type PropsHost } from '../../src/app/propsview';
 import { fmtValue, readNumber } from '../../src/app/format';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
-import type { EditCommand, PropPath, ScheduleResult, ToModel } from '../../src/contracts';
+import type { EditCommand, PropertyView, PropPath, ScheduleResult, ToModel } from '../../src/contracts';
 import { ModelSession } from '../../src/worker/session';
 import { wallInfo, until } from './fakes';
 
@@ -87,12 +87,74 @@ describe('property panel', () => {
     expect(h.edit).toHaveBeenCalledWith({ c: 'setProp', targets: [10], pset: 'Pset_WallCommon', prop: 'FireRating', value: { type: 'IFCLABEL', value: '2HR' }, scope: 'type', set: 30 });
   });
 
+  // 36차: 열거·목록 값, 고칠 수 없는 까닭
+  describe('values that are not a single one', () => {
+    const show = (p: Partial<PropertyView>) => {
+      const info = wallInfo();
+      info.sets[1]!.props = [{ id: 31, name: 'P', value: { k: 'none' }, entity: 'IfcPropertyEnumeratedValue', editable: false, ...p }];
+      const h = host();
+      const el = propsView(info, h);
+      document.body.append(el);
+      const cell = el.querySelector<HTMLElement>('details.pset td.v')!;
+      const button = el.querySelector<HTMLButtonElement>('details.pset td.act button')!;
+      return { h, cell, button };
+    };
+    const choices = ['NEW', 'EXISTING', 'DEMOLISH'].map((v) => ({ label: v, value: v, on: v === 'NEW' }));
+
+    it('offers the listed values as checkboxes and writes the ticked ones with Enter', async () => {
+      const { h, cell, button } = show({ value: { k: 'enum', v: ['NEW'] }, valueType: 'IFCLABEL', editable: true, choices });
+      button.click();
+      const group = cell.querySelector('[role="group"]')!;
+      expect(group.getAttribute('aria-label')).toBe('P');
+      const boxes = [...group.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+      expect(boxes.map((b) => [b.closest('label')!.textContent, b.checked])).toEqual([['NEW', true], ['EXISTING', false], ['DEMOLISH', false]]);
+      expect(document.activeElement).toBe(boxes[0]);
+      expect(cell.querySelector('.edit-input')).toBeNull();
+      boxes[0]!.click();
+      boxes[2]!.click();
+      boxes[2]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await vi.waitFor(() => expect(h.edit).toHaveBeenCalledTimes(1));
+      expect(h.edit.mock.calls[0]![0]).toMatchObject({ c: 'setProp', prop: 'P', value: { type: 'IFCLABEL', value: ['DEMOLISH'], of: 'enum' } });
+    });
+
+    it('says which current values are not in the list, since applying drops them', () => {
+      const { cell, button } = show({ value: { k: 'enum', v: ['NEW', 'OTHER'] }, valueType: 'IFCLABEL', editable: true, choices });
+      button.click();
+      expect(cell.querySelector('.note')!.textContent).toBe('지금 값 가운데 고를 값 목록에 없는 것: OTHER');
+    });
+
+    it('edits a list one value per line', async () => {
+      const { h, cell, button } = show({ value: { k: 'list', v: [{ k: 'num', v: 1, unit: 'mm' }, { k: 'num', v: 2.5, unit: 'mm' }] }, valueType: 'IFCLENGTHMEASURE', entity: 'IfcPropertyListValue', editable: true });
+      button.click();
+      const area = cell.querySelector<HTMLTextAreaElement>('textarea')!;
+      expect([area.value, cell.querySelector('.note')!.textContent]).toEqual(['1\n2.5', '한 줄에 값 하나씩 넣습니다']);
+      area.value = '1\n3\n4.5\n';
+      area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
+      await vi.waitFor(() => expect(h.edit).toHaveBeenCalledTimes(1));
+      expect(h.edit.mock.calls[0]![0]).toMatchObject({ value: { type: 'IFCLENGTHMEASURE', value: [1, 3, 4.5], of: 'list' } });
+    });
+
+    it('opens and closes the reason why a value cannot be edited, for each kind', () => {
+      const { cell, button } = show({ entity: 'IfcPropertyBoundedValue' });
+      expect([button.title, button.getAttribute('aria-expanded')]).toEqual(['고칠 수 없는 까닭', 'false']);
+      button.click();
+      expect([cell.querySelector('.why')!.textContent, button.getAttribute('aria-expanded')]).toEqual(['하한·상한이 있는 범위 값이라 여기서 고칠 수 없습니다.', 'true']);
+      button.click();
+      expect([cell.querySelector('.why')!.textContent, button.getAttribute('aria-expanded')]).toEqual(['', 'false']);
+      const kinds = ['IfcPropertyEnumeratedValue', 'IfcPropertyListValue', 'IfcPropertyTableValue', 'IfcPropertyReferenceValue', 'IfcPropertySingleValue', 'IfcDoorLiningProperties'];
+      const why = kinds.map((entity) => fixedWhy({ id: 1, name: 'P', value: { k: 'none' }, entity, editable: false }));
+      expect(new Set(why).size).toBe(kinds.length);
+      setScreenLanguage('en');
+      for (const w of why) expect(uiText(w), w).not.toBe(w);
+    });
+  });
+
   // 33차: 값이 빈 속성은 파일에 형이 없어 수와 예·아니요도 IFCLABEL로 적혔다
   describe('a property without a value', () => {
-    const open = (name: string, likely?: string) => {
+    const open = (name: string, likely?: string, likelyUnit?: string) => {
       const info = wallInfo();
       const p = info.sets[1]!.props[0]!;
-      info.sets[1]!.props = [{ id: p.id, name, value: { k: 'none' }, entity: p.entity, editable: true, ...(likely ? { likely } : {}) }];
+      info.sets[1]!.props = [{ id: p.id, name, value: { k: 'none' }, entity: p.entity, editable: true, ...(likely ? { likely } : {}), ...(likelyUnit ? { likelyUnit } : {}) }];
       const h = host();
       const el = propsView(info, h);
       document.body.append(el);
@@ -130,6 +192,12 @@ describe('property panel', () => {
       open('Empty C').pick('IFCINTEGER');
       expect(open('Empty C').kind.value).toBe('IFCINTEGER');
       expect(open('Empty C', 'IFCBOOLEAN').kind.value).toBe('IFCBOOLEAN');
+    });
+
+    it('puts the unit of the number in front of the type, where a narrow phone field still shows it (36차)', () => {
+      const e = open('Empty F', 'IFCTHERMALTRANSMITTANCEMEASURE', 'W/(m²·K)');
+      expect([...e.kind.options].map((o) => o.textContent)).toEqual(['W/(m²·K) · IFCTHERMALTRANSMITTANCEMEASURE', '글', '예/아니요', '수', '정수']);
+      expect(e.kind.value).toBe('IFCTHERMALTRANSMITTANCEMEASURE');
     });
 
     it('leaves values that have a type, and the attributes of the element, as they were', () => {
@@ -308,7 +376,7 @@ describe('property panel', () => {
     });
     const el = propsView(info, host());
     const rows = [...el.querySelectorAll('details.pset')].at(-1)!.querySelectorAll('tr');
-    expect([...rows].map((r) => [r.querySelector('th')!.textContent, r.querySelector('td.v')!.textContent, !!r.querySelector('td.act button')])).toEqual([
+    expect([...rows].map((r) => [r.querySelector('th')!.textContent, r.querySelector('td.v')!.textContent, !!r.querySelector('td.act button[title="값 고치기"]')])).toEqual([
       ['Curve', '(0 °C, 100 W), (10 °C, 200 W)', false],
       ['Temp', '-10 ~ 30 °C', false],
       ['Temp.SetPointValue', '21 °C', false],
