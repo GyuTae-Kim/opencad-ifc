@@ -122,6 +122,55 @@ export function defaultUnit(type: string): UnitInfo {
   return { type, symbol: SI_DEFAULT[type] ?? '', toSI: 1, id: 0 };
 }
 
+/** 글로 넣을 수 있는 단위의 기호(배율은 SI_NAME·CONVERSION에서) — 그 밖의 종류는 모형·속성에 적힌 기호만 읽는다 */
+const TYPED_UNITS: Record<string, string> = {
+  LENGTHUNIT: 'm ft in yd mi', AREAUNIT: 'm² ft² in² yd² ac mi²', VOLUMEUNIT: 'm³ L ft³ in³ yd³ gal', PLANEANGLEUNIT: 'rad ° gon',
+  MASSUNIT: 'g t lb oz ton', TIMEUNIT: 's min h d wk yr', THERMODYNAMICTEMPERATUREUNIT: 'K °C', PRESSUREUNIT: 'Pa psi', FORCEUNIT: 'N lbf kip',
+  POWERUNIT: 'W', ENERGYUNIT: 'J', FREQUENCYUNIT: 'Hz', ELECTRICCURRENTUNIT: 'A', ELECTRICVOLTAGEUNIT: 'V',
+};
+
+/** 단위 글 견주기: 「m²」 = 「m2」 = 「m^2」 = 「㎡」, 빈칸은 걷는다 */
+const unitKey = (s: string): string => s.normalize('NFKC').replace(/[\s^]/g, '');
+
+/** 종류마다 넣을 수 있는 단위 글과 그 단위(처음 물을 때 만든다) */
+const typedTables = new Map<string, [string, UnitInfo][]>();
+function typedTable(type: string): [string, UnitInfo][] {
+  let list = typedTables.get(type);
+  if (list) return list;
+  typedTables.set(type, (list = []));
+  const known = (TYPED_UNITS[type] ?? '').split(' ');
+  const put = (name: string, symbol: string, toSI: number): void => void list!.push([unitKey(name), { type, symbol, toSI, id: 0 }]);
+  for (const [sym, pow, scale] of Object.values(SI_NAME)) {
+    if (!known.includes(sym)) continue;
+    put(sym, sym, scale);
+    if (sym === '°C') list[list.length - 1]![1].offset = 273.15;
+    // 길이·넓이·부피에 메가 이상은 쓰지 않는다 — 「MM」이 Mm인지 mm인지 갈리지 않게
+    else for (const [f, prefix] of Object.values(PREFIX)) if (f <= 1e3 || !sym.startsWith('m')) put(prefix + sym, prefix + sym, f ** pow * scale);
+  }
+  for (const [name, [sym, toSI]] of Object.entries(CONVERSION)) {
+    if (!known.includes(sym)) continue;
+    put(name, sym, toSI);
+    put(sym, sym, toSI);
+  }
+  if (type === 'LENGTHUNIT') for (const q of ['"', '”', '″']) put(q, 'in', 0.0254);
+  if (type === 'LENGTHUNIT') for (const q of ["'", '’', '′']) put(q, 'ft', 0.3048);
+  return list;
+}
+
+/**
+ * 사람이 넣은 단위 글(검색 「보다 큼 1 m」의 「m」) → 그 단위. to는 견줄 값의 척도 단위(종류를 정한다)이고 그 기호와 같으면 to 그대로.
+ * 대소문자는 뜻이 하나일 때만 가리지 않는다(「MM」 → mm, 「mpa」는 MPa인지 mPa인지 몰라 읽지 않음). 모르는 단위면 undefined
+ */
+export function typedUnit(text: string, to: UnitInfo): UnitInfo | undefined {
+  const want = unitKey(text);
+  if (want === unitKey(to.symbol)) return to;
+  const table = typedTable(to.type);
+  const exact = table.find(([k]) => k === want);
+  if (exact) return exact[1];
+  const loose = table.filter(([k]) => k.toLowerCase() === want.toLowerCase());
+  return loose.length && loose.every(([, u]) => u.toSI === loose[0]![1].toSI) ? loose[0]![1] : undefined;
+}
+
 const SUPER = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
 function superscript(n: number): string {
   const s = String(Math.abs(n))

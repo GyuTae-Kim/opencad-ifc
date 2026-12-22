@@ -330,6 +330,17 @@ describe('number and angle text with the real model session', () => {
     expect(await find('=', '1,234,567')).toBe('2개를 찾았습니다');
     expect(await find('!=', '1,234,567')).toBe('맞는 요소가 없습니다');
     expect(await find('>', '1,2')).toBe('쉼표는 천 단위에만 쓰고 소수점은 마침표로 넣어 주세요(예: 1,200.5)');
+    // 27차: 채우다 만 줄은 빼고 찾지 않고 알린다(전에는 나머지 조건의 결과가 나왔다)
+    const half = '속성 조건 줄에 빈칸이 있습니다. 채우거나 그 줄을 빼 주세요';
+    expect(await find('=', '')).toBe(half);
+    field('속성 세트').value = '';
+    expect(await find('=', '3')).toBe(half);
+    [...panel.querySelectorAll('button')].find((b) => b.textContent === '조건 더하기')!.click();
+    [...panel.querySelectorAll<HTMLInputElement>('[aria-label="찾을 글"]')].at(-1)!.value = 'wall';
+    expect(await find('=', '3')).toBe(half);
+    // 손대지 않은 줄은 그대로 넘어간다
+    field('속성 이름').value = '';
+    expect(await find('=', '')).toMatch(/개를 찾았습니다|맞는 요소가 없습니다/);
     app.closeToStart();
   });
 

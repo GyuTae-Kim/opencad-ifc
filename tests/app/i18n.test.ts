@@ -96,6 +96,14 @@ describe('catalogs', () => {
     }
   });
 
+  it('translate the names the 3D view core puts on its canvases (27차)', () => {
+    // 전에는 뷰 큐브 설명글이 사전에 없어 네 언어 화면에서 한국어로 떴다
+    const core = readFileSync(join(root, 'node_modules/opencad-viewer3d/src/viewer.ts'), 'utf8');
+    const names = [...core.matchAll(/(?:\.title = |setAttribute\('(?:title|aria-label)', )'([^']*[가-힣][^']*)'/g)].map((m) => normalize(m[1]!));
+    expect(names.length).toBeGreaterThan(1);
+    expect(others.flatMap((l) => names.filter((t) => HANGUL.test(translate(t, l))).map((t) => `${l}: ${t}`))).toEqual([]);
+  });
+
   it('keep one word per BIM term in each language (21차)', () => {
     /**
      * 낱말 → 언어마다 쓰는 말. 같은 낱말이 자리마다 다르게 옮겨지면(중국어 스키마 = 架构·模式, 일본어 작성 프로그램 = 作成アプリケーション·作成ソフト·作成プログラム) 여기서 걸린다.

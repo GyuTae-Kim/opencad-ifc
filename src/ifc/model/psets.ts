@@ -25,7 +25,7 @@ export interface PropEntry {
   norm?: number;
   /** 숫자의 단위 종류(LENGTHUNIT…) */
   unitType?: string;
-  /** norm의 단위(모형 단위, 모형이 그 종류를 정하지 않았으면 속성에 붙은 단위) — 색칠 범례·일람표 머리 */
+  /** norm·bounds·nums의 단위(모형 단위, 모형이 그 종류를 정하지 않았으면 속성에 붙은 단위) — 색칠 범례·일람표 머리, 검색에 단위를 붙인 수 */
   scale?: UnitInfo;
   /** 범위 값(IfcPropertyBoundedValue)의 주어진 하한·상한(norm과 같은 척도) — 「<」·「>」 비교 */
   bounds?: number[];
@@ -219,6 +219,7 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
       // 「<」·「>」 검색은 주어진 하한·상한 중 하나라도 맞으면 참(search) — 표시 글에서 하한만 읽으면 「> 20」이 「10 – 30」을 빠뜨렸다
       const bounds = given.map((d) => d.norm ?? NaN).filter(Number.isFinite);
       if (bounds.length) e.bounds = bounds;
+      setScale(e, given);
     } else {
       // 상한·하한은 IfcValue라 글(IfcLabel·IfcDate…)일 수도 있다 — 범위 꼴(contracts)은 숫자만 받아 버려지고 빈칸이 되었으니 속성 칸의 범위 꼴(「하한 ~ 상한」) 글로 보인다
       const text = (d: Decoded) => valueLabel(d.value);
@@ -264,6 +265,13 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
 function withNums(e: PropEntry, ds: readonly Decoded[]): void {
   const nums = ds.map((d) => (d.value.k === 'num' ? (d.norm ?? NaN) : NaN)).filter(Number.isFinite);
   if (nums.length) e.nums = nums;
+  setScale(e, ds);
+}
+
+/** 범위·열거·목록 값의 척도 단위(검색에 단위를 붙여 넣은 수를 맞출 때 — 27차) */
+function setScale(e: PropEntry, ds: readonly Decoded[]): void {
+  const scale = ds.find((d) => d.scale)?.scale;
+  if (scale) e.scale = scale;
 }
 
 /** 참조 속성이 가리키는 것의 이름(재질·사람·표 등 Name이 없는 것도 있다) */

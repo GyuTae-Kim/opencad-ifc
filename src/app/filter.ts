@@ -22,17 +22,33 @@ const NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
 /** 크기 비교(보다 작음·보다 큼)인가 */
 const isOrder = (op: PropOp): boolean => op === '<' || op === '>';
 
+/** 「1,200 mm」 → 수 글 「1,200」, 그 뒤 단위 글 「mm」, 다듬은 글(전각 글자·빼기 기호 U+2212는 보통 글자로). 수로 시작하지 않으면 수 글이 글 전체다 */
+function splitUnit(text: string): [string, string, string] {
+  const s = text.normalize('NFKC').replace(/\u2212/g, '-').trim();
+  const m = /^([-+]?[\d.,]*\d[\d.,]*(?:e[-+]?\d+)?)\s*([^\s\d].*)?$/is.exec(s);
+  return m ? [m[1]!, m[2] ?? '', s] : [s, '', s];
+}
+
 /**
- * 속성 조건의 값: 크기 비교·수 글이면 수, true·false면 참거짓, 아니면 글. 크기 비교는 속성 고치기 칸과 같은 읽기(format.ts readNumber)로 쉼표도 읽는다
- * (26차 — 전에는 「보다 큼 1,200」이 글로 넘어가 앞의 1만 읽었다)
+ * 속성 조건의 값. 크기 비교는 속성 고치기 칸과 같은 읽기(format.ts readNumber)로 읽은 수이고, 단위를 붙였으면 「1200 mm」 꼴 글(워커가 그 단위로 비교 — 27차).
+ * 같음·다름·포함은 넣은 글 그대로 보낸다: 수 속성이면 워커가 수로 읽고, 글 속성이면 글로 견준다
+ * (27차 — 전에는 「007」을 7로, 「1.10」을 1.1로 바꿔 보내 글로 적힌 번호를 찾지 못하고 다른 번호를 찾았다)
  */
-export function condValue(op: PropOp, text: string): string | number | boolean | undefined {
+export function condValue(op: PropOp, text: string): string | number | undefined {
   if (op === 'exists') return undefined;
-  const t = text.trim();
-  if ((isOrder(op) || op === '=' || op === '!=') && NUMBER.test(t)) return Number(t);
-  if (isOrder(op)) return readNumber(t).v ?? t;
-  if ((op === '=' || op === '!=') && /^(true|false)$/i.test(t)) return t.toLowerCase() === 'true';
-  return t;
+  if (!isOrder(op)) return text.trim();
+  const [num, unit, s] = splitUnit(text);
+  if (NUMBER.test(num)) return unit ? s : Number(num);
+  const v = readNumber(num).v;
+  return v === undefined ? s : unit ? `${v} ${unit}` : v;
+}
+
+/** 채우다 만 조건 줄인지: 속성 조건의 칸(세트·이름·값) 가운데 일부만 비었다. 모두 빈 줄은 손대지 않은 줄이라 뺀다 */
+export function halfFilled(c: Cond): boolean {
+  if (c.k !== 'prop') return false;
+  const cells = c.op === 'exists' ? [c.pset, c.prop] : [c.pset, c.prop, c.value];
+  const blank = cells.filter((x) => !x.trim()).length;
+  return blank > 0 && blank < cells.length;
 }
 
 /** 한 조건 → Filter(쓸 수 없는 조건이면 null — 빈 속성 이름 등) */
@@ -46,8 +62,8 @@ export function condFilter(c: Cond): Filter | null {
       const one = { k: 'prop', pset: c.pset.trim(), prop: c.prop.trim(), op: c.op } as const;
       if (value === undefined) return one;
       // 같음·다름은 글 속성과도 견주므로, 쉼표가 든 수는 넣은 글과 읽은 수 둘로 견준다(26차)
-      const n = (c.op === '=' || c.op === '!=') && typeof value === 'string' && value.includes(',') ? readNumber(value).v : undefined;
-      return n === undefined ? { ...one, value } : { k: c.op === '=' ? 'or' : 'and', of: [{ ...one, value }, { ...one, value: n }] };
+      const n = (c.op === '=' || c.op === '!=') && c.value.includes(',') ? condValue('<', c.value)! : value;
+      return n === value ? { ...one, value } : { k: c.op === '=' ? 'or' : 'and', of: [{ ...one, value }, { ...one, value: n }] };
     }
     case 'attr':
       return c.value.trim() ? { k: 'attr', name: c.name, op: c.op, value: c.value.trim() } : null;
@@ -153,10 +169,15 @@ export class SearchPanel {
 
   async run(): Promise<void> {
     const conds = this.conds();
+    // 채우다 만 줄은 빼고 찾지 않고 알린다(27차 — 전에는 알림 없이 그 줄이 빠져 나머지 조건의 결과가 나왔다)
+    if (conds.some(halfFilled)) {
+      this.status.textContent = '속성 조건 줄에 빈칸이 있습니다. 채우거나 그 줄을 빼 주세요';
+      return;
+    }
     // 크기 비교의 수를 화면 언어의 꼴로 읽지 못하면 앞 숫자만으로 찾지 않고 까닭을 알린다(26차)
-    const odd = conds.find((c) => c.k === 'prop' && isOrder(c.op) && /^[-+\d.,\s]+$/.test(c.value) && readNumber(c.value).v === undefined);
-    if (odd?.k === 'prop') {
-      this.status.textContent = readNumber(odd.value).note!;
+    const odd = conds.map((c) => (c.k === 'prop' && isOrder(c.op) ? splitUnit(c.value)[0] : '')).find((t) => /^[-+\d.,\s]+$/.test(t) && readNumber(t).v === undefined);
+    if (odd) {
+      this.status.textContent = readNumber(odd).note!;
       return;
     }
     const f = buildFilter(conds, this.mode.value === 'or' ? 'or' : 'and');

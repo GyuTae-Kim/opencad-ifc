@@ -219,9 +219,58 @@ select {
 .grow {
   flex: 1;
 }
-.lang-slot {
+/* 공용 언어 고르기(opencad-site-kit language-menu — convert.css와 같은 꼴). 목록은 body에 붙는다.
+   27차 — 전에는 이 규칙이 CSV 변환 쪽에만 있어, 앱에서 누르면 목록이 단추 아래가 아니라 화면 맨 아래에 한 줄로 붙고 화면이 밀려 머리 막대가 사라졌다 */
+.language-control {
+  flex: none;
   margin-left: auto;
-  display: inline-flex;
+}
+.language-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 32px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+.language-trigger:hover,
+.language-trigger[aria-expanded='true'] {
+  background: var(--bg-hover);
+}
+.language-control-floating {
+  position: fixed;
+  top: 8px;
+  right: 12px;
+  z-index: 100;
+}
+.language-list {
+  position: fixed;
+  z-index: 10001;
+  width: 184px;
+  padding: 4px;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.language-list button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+}
+.language-list button:hover,
+.language-list button:focus {
+  background: var(--bg-hover);
+}
+.language-list button[aria-checked='true']::after {
+  content: '✓';
 }
 .doc-name {
   font-weight: 600;
@@ -236,6 +285,7 @@ select {
 }
 .toolbar {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 2px;
   overflow-x: auto;
@@ -1277,6 +1327,12 @@ select {
 }
 
 /* 좁은 화면: 패널이 3D 보기 위에 겹친다(도구 막대의 패널 단추로 연다) */
+/* 도구 막대가 한 줄에 다 보이게 앱 이름을 걷고 파일 이름을 줄인다(27차 — 전에는 태블릿 폭에서 끝의 단추 서넛이 표시 없이 가로 스크롤 밖에 있었다) */
+@media (max-width: 899px) {
+  .work-top .brand-name {
+    display: none;
+  }
+}
 @media (max-width: 759px) {
   .panel.left,
   .panel.right {
@@ -1295,11 +1351,17 @@ select {
   }
   .doc-name,
   .brand-name,
+  .work-top .brand,
   .toolbar .tsep {
     display: none;
   }
+  .work-top {
+    gap: 4px;
+    padding: 6px;
+  }
   /* 도구 단추를 두 줄로 접는다(21차 — 전에는 X-ray 뒤의 단추 여섯 — 색칠·일람표·패널 둘·테마·문서 메뉴 — 이 표시 없이 가로 스크롤 밖에 있었다) */
   .toolbar {
+    flex: 0 1 auto;
     flex-wrap: wrap;
   }
   /* 뒤에 붙는 글(측정 안내·격리·섹션 박스)도 화면 안에서 줄을 바꾼다 */

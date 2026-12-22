@@ -46,6 +46,8 @@ export interface MeasureHost {
   units(): { length: LengthUnit; area?: AreaUnit | null };
   /** 그물 id → 장면에 넣은 그물(없으면 undefined) */
   mesh(id: string): Mesh3d | undefined;
+  /** 층 평면 보기인지(27차 — 거리·각도를 평면에서 잰다) */
+  plan?(): boolean;
 }
 
 /**
@@ -173,9 +175,14 @@ export class MeasureTool {
     private readonly host: MeasureHost,
   ) {}
 
-  /** 거리 측정 글 두 줄(코어 setMeasureFormat — 첫 줄은 한국어 원문 「거리 …」라 앱이 옮긴다, 둘째 줄은 ΔX·ΔY·ΔZ). 8차: 유효 숫자로 줄인 측정 길이 */
+  /**
+   * 거리 측정 글 두 줄(코어 setMeasureFormat — 첫 줄은 한국어 원문 「거리 …」라 앱이 옮긴다, 둘째 줄은 ΔX·ΔY·ΔZ). 8차: 유효 숫자로 줄인 측정 길이.
+   * 층 평면 보기에서는 위에서 본 수평 거리(27차): 붙잡은 두 점의 높이가 바닥·창턱·절단면으로 서로 달라도 화면에는 보이지 않아,
+   * 전에는 너비 36 in 창이 「39.917 in」였다. 층 평면 DXF에서 같은 두 점을 잰 값과 같다
+   */
   distanceLines(m: { distance: number; dx: number; dy: number; dz: number }): [string, string] {
     const u = this.host.units().length;
+    if (this.host.plan?.()) return [`평면 거리 ${fmtMeasureLength(Math.hypot(m.dx, m.dy), u)}`, `ΔX ${fmtMeasureLength(m.dx, u)}  ΔY ${fmtMeasureLength(m.dy, u)}`];
     return [`거리 ${fmtMeasureLength(m.distance, u)}`, `ΔX ${fmtMeasureLength(m.dx, u)}  ΔY ${fmtMeasureLength(m.dy, u)}  ΔZ ${fmtMeasureLength(m.dz, u)}`];
   }
 
@@ -227,16 +234,24 @@ export class MeasureTool {
     this.addPoint([last.point[0], last.point[1], last.point[2]]);
   }
 
+  /** 층 평면 보기에서는 각의 점들을 첫 점 높이로 모은다(27차 — 붙잡은 점의 높이가 달라도 위에서 본 각) */
+  private level(p: readonly number[]): P3 {
+    return [p[0]!, p[1]!, this.pts[0] && this.host.plan?.() ? this.pts[0][2] : p[2]!];
+  }
+
   /** 각도 점 하나를 더한다(세 점이 다 찼으면 새 각을 시작한다). 앞 점과 같은 자리면 버린다 */
-  addPoint(p: P3): void {
+  addPoint(at: P3): void {
     if (this.kind !== 'angle') return;
     if (this.pts.length >= 3) this.pts = [];
+    const p = this.level(at);
     const prev = this.pts[this.pts.length - 1];
     if (prev && same(prev, p)) return;
     this.pts.push(p);
     this.draw(null);
     const [a, v, c] = this.pts;
-    this.host.status(!v ? '꼭짓점을 누르세요' : !c ? '끝점을 누르세요' : `각도 ${fmtAngle(angleAt(v, a!, c))}`);
+    if (!v || !c) return this.host.status(v ? '끝점을 누르세요' : '꼭짓점을 누르세요');
+    const deg = fmtAngle(angleAt(v, a!, c));
+    this.host.status(this.host.plan?.() ? `평면 각도 ${deg}` : `각도 ${deg}`);
   }
 
   /**
@@ -307,7 +322,7 @@ export class MeasureTool {
 
   private hover(s: MeasureHoverSnap | null): void {
     if (this.kind !== 'angle' || !this.pts.length || this.pts.length >= 3) return;
-    this.draw(s ? s.point : null);
+    this.draw(s ? this.level(s.point) : null);
   }
 
   /** 찍은 점과 미리 보기 점(마우스·펜 커서 아래 붙잡은 점)을 덧그림으로 */

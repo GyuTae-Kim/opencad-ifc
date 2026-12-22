@@ -216,6 +216,33 @@ describe('app words outside the file-text slots (15차)', () => {
     expect(root.querySelector('.legend-path')!.textContent).toBe('Geschoss');
     app.closeToStart();
   });
+
+  it('keeps the language button in the bar of the screen on show and rewrites the undo and redo names while a document is open (27차)', async () => {
+    const { app, root } = await openKorean('/');
+    const bar = (): string => root.querySelector('.language-control')!.closest('header')!.className;
+    const pick = async (code: string): Promise<void> => {
+      root.querySelector<HTMLButtonElement>('.language-trigger')!.click();
+      document.querySelector<HTMLButtonElement>(`[data-language="${code}"]`)!.click();
+      await until(() => document.documentElement.lang === code);
+      await tick();
+    };
+    // 전에는 문서를 연 동안에도 숨은 시작 화면의 막대에 있었다
+    expect(bar()).toContain('work-top');
+    for (const value of ['가', '나']) await app.edit({ c: 'setAttr', targets: [2000], attr: 'Name', value });
+    await app.undo();
+    const titles = (): string[] => ['Undo', 'Redo'].map((n) => root.querySelector<HTMLElement>(`[aria-label="${{ en: n, de: n === 'Undo' ? 'Rückgängig' : 'Wiederholen', ja: n === 'Undo' ? '元に戻す' : 'やり直し' }[document.documentElement.lang]}"]`)!.title);
+    await pick('de');
+    // 전에는 「Rückgängig: Name 바꾸기」처럼 안쪽 이름이 앞 언어로 남았다
+    expect(titles()).toEqual(['Rückgängig: Name ändern', 'Wiederholen: Name ändern']);
+    await pick('ja');
+    for (const t of titles()) expect(t).not.toMatch(/[가-힣]|Name ändern/);
+    await pick('ko');
+    expect(root.querySelector<HTMLElement>('[aria-label="되돌리기"]')!.title).toBe('되돌리기: Name 바꾸기');
+    await app.undo();
+    app.closeToStart();
+    await tick();
+    expect(bar()).toContain('start-top');
+  });
 });
 
 /** 형상 있는 벽 둘(형식 「기본 벽」, 재질 층 세트 200 mm)이 「1층」에 든 작은 한국어 파일 */
