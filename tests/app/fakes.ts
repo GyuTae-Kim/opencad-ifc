@@ -36,6 +36,14 @@ export class FakeWorker implements WorkerLike {
 export const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
 /**
+ * 조건이 참이 될 때까지 기다린다(30초가 넘으면 그 조건을 적어 실패). 20차: 전에는 짧은 틱을 정한 번수(5~500)만 기다려, 다른 작업으로 바쁜 기계에서
+ * 압축·모듈 받기처럼 스레드 밖에서 끝나는 일이 그 번수 안에 끝나지 않으면 실패했다. 시계는 Date다(performance.now를 멈춘 시험에서도 쓴다)
+ */
+export async function until(ok: () => unknown, ms = 30_000): Promise<void> {
+  for (const end = Date.now() + ms; !ok(); await tick()) if (Date.now() > end) throw new Error(`기다린 조건이 되지 않았다: ${String(ok)}`);
+}
+
+/**
  * 작은 모형: 프로젝트 → 대지 → 건물 → 1층(벽·문·실) / 2층(슬래브)
  * 마디 번호: 0 프로젝트, 1 대지, 2 건물, 3 1층, 4 벽, 5 문, 6 실(IfcSpace), 7 2층, 8 슬래브
  */

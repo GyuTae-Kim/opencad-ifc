@@ -63,6 +63,7 @@ export {
 } from './psets';
 export { COUNT_HEADER, schedule } from './schedule';
 export { matchProp, search } from './search';
+export { planSymbols } from './plansymbols';
 export {
   containerOf,
   descendants,

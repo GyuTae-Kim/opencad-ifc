@@ -6,7 +6,7 @@ import '../../site/i18n.mjs';
 import { CSV_TOOL_URL, IfcApp, LARGE_FILE, REPO_URL, TOOLS_URL } from '../../src/app/app';
 import { ModelClient, ModelError, propsErrorText } from '../../src/app/client';
 import { setScreenLanguage } from '../../src/app/screen';
-import { FakeWorker, tick } from './fakes';
+import { FakeWorker, until } from './fakes';
 
 function mountApp(): { app: IfcApp; root: HTMLElement } {
   document.body.innerHTML = '<div id="app"></div>';
@@ -135,13 +135,13 @@ describe('opening several files at once (drop, installed app, embedded page)', (
     const drop = new Event('drop', { bubbles: true, cancelable: true });
     Object.defineProperty(drop, 'dataTransfer', { value: { types: ['Files'], files: files('notes.txt', 'b.ifc', 'c.ifczip') } });
     root.dispatchEvent(drop);
-    for (let i = 0; i < 10 && !box.worker?.last('open'); i++) await tick();
+    await until(() => box.worker?.last('open'));
     expect(box.worker!.last('open')!.name).toBe('b.ifc');
     expect(toasts(root)).toEqual(['info: 파일 3개 가운데 "b.ifc"만 엽니다. 파일은 하나씩 엽니다.']);
     // 설치 앱 파일 열기·넣은 화면이 넘긴 파일(openFirst)도 같은 글
     const other = mountWithWorker();
     void other.app.openFirst(files('a.ifc', 'b.ifc'));
-    for (let i = 0; i < 10 && !other.box.worker?.last('open'); i++) await tick();
+    await until(() => other.box.worker?.last('open'));
     expect(other.box.worker!.last('open')!.name).toBe('a.ifc');
     expect(toasts(other.root)).toEqual(['info: 파일 2개 가운데 "a.ifc"만 엽니다. 파일은 하나씩 엽니다.']);
   });
@@ -155,7 +155,7 @@ describe('opening several files at once (drop, installed app, embedded page)', (
   it('says nothing extra for a single file', async () => {
     const { app, root, box } = mountWithWorker();
     void app.openFirst(files('a.ifc'));
-    for (let i = 0; i < 10 && !box.worker?.last('open'); i++) await tick();
+    await until(() => box.worker?.last('open'));
     expect(box.worker!.last('open')).toBeDefined();
     expect(toasts(root)).toEqual([]);
   });
@@ -186,7 +186,7 @@ describe('memory shortage when opening', () => {
   it('shows the out-of-memory reason when the model worker could not allocate (not the engine text)', async () => {
     const { app, root, box } = mountWithWorker();
     const opening = app.openFile(new Blob(['ISO-10303-21;']), 'a.ifc');
-    for (let i = 0; i < 10 && !box.worker?.last('open'); i++) await tick();
+    await until(() => box.worker?.last('open'));
     // 워커가 잡은 할당 실패(session.ts — Array buffer allocation failed 등)는 code memory로 온다
     box.worker!.emit({ t: 'error', req: box.worker!.last('open')!.req, code: 'memory', message: 'Array buffer allocation failed' });
     await expect(opening).resolves.toBe(false);

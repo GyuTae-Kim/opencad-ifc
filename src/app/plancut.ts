@@ -21,6 +21,7 @@
  * 크기로 자르지 않는다(삼각형·선분 수 한도 없음) — 요소 상자가 절단 평면을 걸치지 않으면(섹션 박스는 상자와 겹치지 않아도) 건너뛰기만 한다.
  */
 import type { ExpressId } from '../contracts';
+import type { SwingLeaf } from './doorswing';
 
 /** 자를 그물 하나(뷰어 Mesh3d의 일부 — 세계 = matrix · (origin + position)) */
 export interface CutMesh {
@@ -90,6 +91,9 @@ export interface PlanCut {
   fills?: { id: ExpressId; layer: string; regions: number[][][] }[];
   /** 절단 평면 너머로 보이는 모서리(19차 beyond.ts — 가려진 선은 뺐다) */
   beyond?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
+  /** 층 평면의 문 열림(20차 doorswing.ts)과 절단 높이 위의 보·지붕 모서리(20차 beyond.ts — 아래에서 올려다봐 보이는 것만) */
+  swings?: { id: ExpressId; layer: string; leaves: SwingLeaf[] }[];
+  overhead?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
 }
 
 export interface CutOptions {

@@ -6,7 +6,7 @@ import { scheduleCsv } from '../../src/app/csv';
 import { editCommand, inputType, parseInput, propsView, type PropsHost } from '../../src/app/propsview';
 import type { EditCommand, PropPath, ScheduleResult, ToModel } from '../../src/contracts';
 import { ModelSession } from '../../src/worker/session';
-import { wallInfo } from './fakes';
+import { wallInfo, until } from './fakes';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -207,10 +207,6 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;
 `;
-
-const until = async (ok: () => unknown): Promise<void> => {
-  for (let i = 0; i < 500 && !ok(); i++) await new Promise((r) => setTimeout(r, 2));
-};
 
 describe('number and angle text with the real model session', () => {
   it('shows the same numbers and angle text in the property panel as the colour legend, the schedule preview and its CSV', async () => {

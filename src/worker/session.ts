@@ -7,7 +7,7 @@
  */
 import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, ModelId, ModelIndexData, ProductJob, Query, ToModel } from '../contracts';
 import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
-import { buildModelIndex, colorBy, elementInfo, invalidateModel, modelUnits, schedule, search } from '../ifc/model';
+import { buildModelIndex, colorBy, elementInfo, invalidateModel, modelUnits, planSymbols, schedule, search } from '../ifc/model';
 import { buildProducts, planProductJob, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
 import { Writer } from '../ifc/write';
 
@@ -186,6 +186,16 @@ export class ModelSession {
         const span = doc.store.rawSpan(q.id);
         return span ? latin1.decode(doc.bytes.subarray(span[0], span[1])) : '';
       }
+      case 'planSymbols':
+        return planSymbols(
+          doc.store,
+          q.ids,
+          (id) => {
+            const pl = refOf(doc.store.attr(id, 'ObjectPlacement'));
+            return pl ? safe(() => worldMatrix(doc.store, pl)) : null;
+          },
+          modelUnits(doc.store).toMetre,
+        );
     }
   }
 

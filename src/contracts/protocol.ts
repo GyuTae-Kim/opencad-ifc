@@ -20,7 +20,9 @@ export type Query =
   | { q: 'schedule'; spec: ScheduleSpec }
   | { q: 'guids'; ids: Uint32Array }
   | { q: 'byGuid'; guids: string[] }
-  | { q: 'raw'; id: ExpressId };
+  | { q: 'raw'; id: ExpressId }
+  /** 층 평면 DXF의 덧그림 자료(PlanSymbols) — 보이는 요소 ids 가운데서(20차) */
+  | { q: 'planSymbols'; ids: Uint32Array };
 /** 모델 워커 → 화면 */
 export type FromModel =
   | { t: 'progress'; req: number; stage: 'unpack' | 'index' | 'model' | 'geometry' | 'save'; fraction: number }

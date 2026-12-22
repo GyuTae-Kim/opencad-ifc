@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { IfcApp, SHARE_LIMIT } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
-import { FakeWorker, smallIndex, tick, wallInfo } from './fakes';
+import { FakeWorker, smallIndex, tick, wallInfo, until } from './fakes';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -18,7 +18,7 @@ async function opened() {
   });
   app.mount();
   const opening = app.openFile(new Blob(['ISO-10303-21;']), 'small.ifc');
-  for (let i = 0; i < 5 && !box.worker?.last('open'); i++) await tick();
+  await until(() => box.worker?.last('open'));
   const w = box.worker!;
   const req = w.last('open')!.req!;
   return { app, root, w, req, opening, box };
@@ -188,7 +188,7 @@ describe('workspace', () => {
       // 「다시 열기」: 붙잡아 둔 원본 바이트로 새 워커에 같은 이름으로 연다
       const again = [...root.querySelectorAll<HTMLButtonElement>('.toast-act')].find((b) => b.textContent === '다시 열기')!;
       again.click();
-      for (let i = 0; i < 5 && box.made < 2; i++) await tick();
+      await until(() => box.made >= 2);
       await tick();
       expect(box.made, label).toBe(2);
       expect(box.worker!.last('open'), label).toMatchObject({ t: 'open', name: 'small.ifc' });
@@ -207,7 +207,7 @@ describe('workspace', () => {
     const big = new File(['ISO-10303-21;'], 'tower.ifc');
     Object.defineProperty(big, 'size', { value: SHARE_LIMIT + 1 });
     const opening = app.openFile(big, 'tower.ifc');
-    for (let i = 0; i < 5 && !box.worker?.last('open'); i++) await tick();
+    await until(() => box.worker?.last('open'));
     const req = box.worker!.last('open')!.req!;
     box.worker!.emit({ t: 'index', req, data: smallIndex() });
     box.worker!.emit({ t: 'geometryDone', req, products: 3, failed: 0 });
@@ -217,7 +217,7 @@ describe('workspace', () => {
     const again = [...root.querySelectorAll<HTMLButtonElement>('.toast-act')].find((b) => b.textContent === '다시 열기');
     expect(again).toBeDefined();
     again!.click();
-    for (let i = 0; i < 5 && box.made < 2; i++) await tick();
+    await until(() => box.made >= 2);
     await tick();
     expect(box.made).toBe(2);
     expect(box.worker!.last('open')).toMatchObject({ t: 'open', name: 'tower.ifc' });

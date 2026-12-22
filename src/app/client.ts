@@ -13,7 +13,7 @@
  *   한쪽 포트는 attachPool로 모델 워커에, 다른 쪽은 GeomPortMessage로 그 형상 워커에 준다.
  */
 import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel } from '../contracts';
-import type { ColorByResult, ElementInfo, ScheduleResult } from '../contracts';
+import type { ColorByResult, ElementInfo, PlanSymbols, ScheduleResult } from '../contracts';
 import { uiText } from './screen';
 
 /** 워커가 갖춰야 할 것(Worker의 일부 — 시험의 가짜 워커도 이 꼴) */
@@ -221,6 +221,10 @@ export class ModelClient {
   }
   raw(id: ExpressId): Promise<string> {
     return this.query<string>({ q: 'raw', id });
+  }
+  /** 층 평면 DXF의 덧그림 자료(20차 — 문 열림 호 · 절단 높이 위의 보·지붕) */
+  planSymbols(ids: Uint32Array): Promise<PlanSymbols> {
+    return this.query<PlanSymbols>({ q: 'planSymbols', ids });
   }
 
   /** 편집 명령 하나(끝은 changed) */

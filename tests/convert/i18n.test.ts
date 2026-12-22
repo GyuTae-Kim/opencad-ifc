@@ -19,6 +19,7 @@ import { csvSummary, type CsvFile } from '../../src/convert/rules';
 import { openIfc } from '../../src/ifc/parse/open';
 import { ModelSession } from '../../src/worker/session';
 import { jsonStrings, koreanLiterals } from '../app/strings';
+import { until } from '../app/fakes';
 
 const root = join(import.meta.dirname, '../..');
 const others = languages.filter((l) => l.code !== 'ko').map((l) => l.code);
@@ -157,7 +158,7 @@ describe('IFC CSV converter translations', () => {
     const input = app.querySelector<HTMLInputElement>('#cv-input')!;
     Object.defineProperty(input, 'files', { value: [new File(['ISO'], '집.ifc'), new File(['x'], 'a.txt')], configurable: true });
     input.dispatchEvent(new Event('change'));
-    for (let i = 0; i < 50 && !calls.length; i++) await new Promise((r) => setTimeout(r, 0));
+    await until(() => calls.length);
     calls[0]!({
       blob: new Blob(['x']),
       name: '집-schedule.csv',
@@ -169,7 +170,7 @@ describe('IFC CSV converter translations', () => {
       ],
     });
     // 끝 알림(「Converted: 1, not converted: 1 (files: 2).」)까지
-    for (let i = 0; i < 50 && !/^Converted/.test(app.querySelector('#cv-status')!.textContent ?? ''); i++) await new Promise((r) => setTimeout(r, 0));
+    await until(() => /^Converted/.test(app.querySelector('#cv-status')!.textContent ?? ''));
     expect(app.querySelector('#cv-status')!.textContent).toBe('Converted: 1, not converted: 1 (files: 2).');
     expect(leftovers(app)).toEqual([]);
     expect(app.querySelector('.cv-file-meta')!.textContent).toContain('12 rows');
@@ -199,13 +200,13 @@ describe('IFC CSV converter translations', () => {
     const input = app.querySelector<HTMLInputElement>('#cv-input')!;
     Object.defineProperty(input, 'files', { value: [new File(['hello world'], 'bad.ifc')], configurable: true });
     input.dispatchEvent(new Event('change'));
-    for (let i = 0; i < 400 && !app.querySelector('.cv-file-error'); i++) await new Promise((r) => setTimeout(r, 2));
+    await until(() => app.querySelector('.cv-file-error'));
     const error = () => app.querySelector('.cv-file-error')!.textContent;
     expect(error()).toMatch(/^파일을 열지 못했습니다: IFC 파일이 아닙니다/);
     const switchTo = async (code: string) => {
       app.querySelector<HTMLButtonElement>('.language-trigger')!.click();
       document.querySelector<HTMLButtonElement>(`[data-language="${code}"]`)!.click();
-      for (let i = 0; i < 200 && document.documentElement.lang !== code; i++) await new Promise((r) => setTimeout(r, 2));
+      await until(() => document.documentElement.lang === code);
       await new Promise((r) => setTimeout(r, 0));
     };
     await switchTo('en');

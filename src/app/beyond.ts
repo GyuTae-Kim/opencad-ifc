@@ -19,6 +19,7 @@
  *   경계는 허용 오차만큼 넓혀 판단하되 끊는 자리는 넓히지 않은 교점이라 도면 좌표가 0.1 mm씩 어긋나지 않는다.
  */
 import earcut from 'earcut';
+import type { ExpressId } from '../contracts';
 import { weldExact64 } from '../ifc/geom/mesh';
 import {
   clipSegments,
@@ -321,9 +322,10 @@ export function lookBeyond(elements: readonly CutElement[], opts: CutOptions): B
 
 /**
  * 보이는 요소의 해치 영역과 너머 모서리(PlanCut의 fills·beyond — 도면 좌표). opts는 cutPlan에 준 것 그대로.
- * 요소마다 모서리를 잇는다(차례는 받은 요소 차례). 요소·모서리 묶음마다 쉴 자리를 내어(yield) 부르는 쪽이 나눠 돌릴 수 있다
+ * 요소마다 모서리를 잇는다(차례는 받은 요소 차례). 요소·모서리 묶음마다 쉴 자리를 내어(yield) 부르는 쪽이 나눠 돌릴 수 있다.
+ * only를 주면 그 요소들만 너머 모서리를 그리고 가린다(20차 층 평면 절단 높이 위의 보·지붕 — 다른 요소는 잘린 면과 단면선만 가린다)
  */
-export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions): Generator<undefined, Beyond, undefined> {
+export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, only?: ReadonlySet<ExpressId>): Generator<undefined, Beyond, undefined> {
   const axis = opts.axis ?? 2;
   const side = cutSide(opts);
   const [ua, va] = DRAWING_AXES[axis]!;
@@ -391,7 +393,7 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions):
     if (clip && !overlaps(el.bbox, clip, ua, va)) return;
     const b = el.bbox;
     if (b && b.length >= 6 && Math.max(side * (z - b[axis]!), side * (z - b[axis + 3]!)) < -EPS) return;
-    if (!el.empty) kept.push(n);
+    if (!el.empty && (!only || only.has(el.id))) kept.push(n);
     if (!straddles(b, z, axis)) return;
     const regions: number[][][] = [];
     for (const m of el.meshes) {

@@ -13,7 +13,7 @@ import { setScreenLanguage } from '../../src/app/screen';
 // 다섯 언어 사전을 번역기에 넣는다(앱 번역층 대신)
 import '../../site/i18n.mjs';
 import type { GeometryBatch, ModelIndexData } from '../../src/contracts';
-import { FakeWorker, smallIndex, tick } from './fakes';
+import { FakeWorker, smallIndex, tick, until } from './fakes';
 
 const apps: IfcApp[] = [];
 
@@ -194,7 +194,7 @@ async function opened(
   apps.push(app);
   void app.openFile(new Blob(['ISO-10303-21;']), 'small.ifc');
   opts.whileStarting?.();
-  for (let i = 0; i < 5 && !box.worker?.last('open'); i++) await tick();
+  await until(() => box.worker?.last('open'));
   const w = box.worker!;
   const req = w.last('open')!.req!;
   opts.beforeIndex?.();
@@ -215,7 +215,7 @@ async function opened(
   if (!opts.holdGeometry) await sendGeometry();
   // 3D 보기가 서거나(가짜 뷰어가 고르기 알림을 받음) 시작 실패를 알릴 때까지
   const settled = (): boolean => (opts.viewer ? toasts(root).some((t) => t.includes('3D 보기를 시작하지 못했습니다')) || opts.viewer === 'none' : !!box.fake?.pickCb);
-  for (let i = 0; i < 400 && !settled(); i++) await new Promise((r) => setTimeout(r, 10));
+  await until(() => settled());
   await tick();
   const fake = box.fake!;
   const key = (k: string): void => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));

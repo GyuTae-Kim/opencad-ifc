@@ -18,6 +18,7 @@ import { ConvertFailed, type CsvFile, DEFAULT_TARGET, NO_ROWS, readBytes, type S
 import { zipStored } from '../../src/ifc/write/zip';
 import { ModelSession } from '../../src/worker/session';
 import { zip } from '../ifc/parse/zip';
+import { until } from '../app/fakes';
 
 const root = join(import.meta.dirname, '../..');
 const SAMPLE = readFileSync(join(root, 'public/samples/opencad-sample-house.ifc'));
@@ -84,7 +85,7 @@ async function appCsv(bytes: Uint8Array, name: string, t: ScheduleTarget): Promi
   const button = (text: string) => [...dlg.querySelectorAll('button')].find((b) => b.textContent === text)!;
   button('미리 보기').click();
   const save = button('CSV 저장');
-  for (let i = 0; i < 200 && save.disabled; i++) await new Promise((r) => setTimeout(r, 2));
+  await until(() => !save.disabled);
   save.click();
   client.dispose();
   dlg.remove();
