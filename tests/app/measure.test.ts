@@ -799,7 +799,7 @@ describe('measuring in the app', () => {
   // 35차: 지도 변환이 있는 파일에서 찍은 점의 지도 좌표(측정 값은 그대로)
   it('shows the map coordinates of the last picked point for distance and angle, and hides them when the points go away', async () => {
     // 동 = 200000 − y, 북 = 500000 + x, 높이 = 10 + z(m)
-    const { app, root, fake, key, status, release } = await opened(undefined, { unit: 'm', digits: 3, rows: [[0, -1, 0, 200000], [1, 0, 0, 500000], [0, 0, 1, 10]] });
+    const { app, root, fake, key, status, release } = await opened(undefined, { unit: 'm', toMetre: 1, digits: 3, rows: [[0, -1, 0, 200000], [1, 0, 0, 500000], [0, 0, 1, 10]] });
     const map = root.querySelector<HTMLElement>('.st.map')!;
     const shown = (): string | null => (map.hidden ? null : map.textContent);
     key('m');

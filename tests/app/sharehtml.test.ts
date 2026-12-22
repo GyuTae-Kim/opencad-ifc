@@ -93,7 +93,7 @@ describe('「공유용 HTML로 저장」 menu item', () => {
   it('sits in the document menu after the picture export, with the hint as its tooltip', async () => {
     const { root } = await opened();
     const labels = menuItems(root).map((b) => b.querySelector('.menu-label')!.textContent);
-    expect(labels.slice(0, 4)).toEqual(['파일 열기', '저장', '화면 그림 저장(PNG)', '공유용 HTML로 저장']);
+    expect(labels.slice(0, 5)).toEqual(['파일 열기', '다른 IFC 겹쳐 보기', '저장', '화면 그림 저장(PNG)', '공유용 HTML로 저장']);
     const item = [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.textContent === '공유용 HTML로 저장')!;
     expect(item.title).toBe(SHARE_HINT);
     expect(SHARE_HINT).toContain('받는 사람이 원본 파일도 꺼낼 수 있습니다.');

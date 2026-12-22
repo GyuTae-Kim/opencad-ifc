@@ -37,6 +37,7 @@ import type { IdsPanel } from './idsview';
 import type { ResultHost } from './results';
 import type { GridLayer } from './gridlayer';
 import type { MeasureKind, MeasureTool } from './measure';
+import type { Overlays } from './overlay';
 import type { SectionBoxTool } from './sectionbox';
 import { SceneBuilder, parseMeshId } from './scene';
 import { boxMargin, boxPlanes, planCutZ, planPlane, sectionKind, type Box6, type PlaneSpec } from './section';
@@ -56,6 +57,7 @@ export const ACCEPT = '.ifc,.ifczip';
 /** BCF 이슈 파일 이름(38차) */
 const BCF_NAME = /\.bcf(zip)?$/i;
 const IDS_NAME = /\.ids$/i;
+const IFC_NAME = /\.(ifc|ifczip)$/i;
 /** 앱 안 도구 쪽(site/pages.mjs — 앱 뿌리 기준 상대 주소. 번역층이 화면 언어의 도구 쪽 주소로 바꾼다) */
 export const CSV_TOOL_URL = 'ifc-csv-converter/';
 /** 이보다 큰 파일은 메모리 경고 */
@@ -79,6 +81,8 @@ export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 �
  * 13차: 전체 보기(단추·F)와 표준 뷰 메뉴도 아무 알림 없이 돌아왔다 — 같은 글로 알리고 글에 두 기능을 넣는다
  */
 export const TOOLS_NO_VIEWER = '3D 보기가 없어 전체 보기·표준 뷰·단면·측정을 쓸 수 없습니다(WebGL2가 필요합니다).';
+/** 「다른 IFC 겹쳐 보기」 곁 안내(툴팁, 42차) */
+export const OVERLAY_HINT = '연 모형 위에 다른 IFC 파일을 보기만으로 얹습니다. 여러 개를 고를 수 있고, 파일에 적힌 모형 좌표 그대로 겹칩니다.';
 /** 「층 평면 DXF로 저장」 곁 안내(툴팁, 17차). 층 평면 보기에서만 쓸 수 있다는 것까지 */
 export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소를 자른 단면선과 해치, 그 아래로 보이는 모서리, 문 열림, 계단 오름 화살표, 위쪽의 보·지붕(파선), 방의 번호·이름·면적을 IFC 클래스별 도면층의 DXF로 저장합니다. 층 목록에서 「평면」을 켜면 쓸 수 있습니다.';
 /** 「단면 DXF로 저장」 곁 안내(툴팁, 18차). 쓸 수 있는 때(축 단면·섹션 박스)와 섹션 박스는 고른 면 하나에서 상자 안만 그린다는 것까지 */
@@ -125,7 +129,7 @@ export interface AppSnapshot {
 
 export interface AppOptions {
   client?: ModelClient;
-  /** 시험에서 비교 탭이 앞 판을 읽을 손님 */
+  /** 시험에서 비교 탭이 앞 판을, 겹쳐 보기가 얹을 파일을 읽을 손님 */
   otherClient?: () => ModelClient;
   /** 시험에서 3D 뷰어를 만들지 않게 */
   noViewer?: boolean;
@@ -171,6 +175,8 @@ export class IfcApp {
   private readonly legendSlot: HTMLElement;
   /** 이슈의 시점을 보는 동안 뜨는 막대(범례 아래 — 38차) */
   private readonly issueSlot: HTMLElement;
+  /** 겹친 파일의 목록 자리(범례 위 — 42차) */
+  private readonly overSlot: HTMLElement;
   private readonly sectionBar: HTMLElement;
   /** 섹션 박스 손잡이 칸(3D 보기 위 — 손잡이는 섹션 박스 도구가 넣는다, 9차) */
   private readonly boxLayer: HTMLElement;
@@ -240,6 +246,9 @@ export class IfcApp {
   private gridSets: LineSet3d[] = [];
   /** 비교 탭이 장면에 얹은 앞 판의 요소(41차) */
   private extra: Extra | null = null;
+  /** 겹친 파일들(42차 — 처음 겹칠 때 나눠 받는다) */
+  private overlay: Overlays | null = null;
+  private overlayStart: Promise<Overlays | null> | null = null;
   /** 섹션 박스 손잡이(뷰어와 함께 받는다, 9차) */
   private boxTool: SectionBoxTool | null = null;
   /** 층 평면·단면 DXF를 만드는 중(19차 — 큰 모형은 나눠 만들어 그 사이 다시 누를 수 있다) */
@@ -269,9 +278,11 @@ export class IfcApp {
     this.toasts = h('div', { class: 'toasts', 'aria-live': 'polite' });
     this.fileInput = h('input', { type: 'file', accept: ACCEPT, hidden: true, 'aria-hidden': 'true', tabindex: -1 });
     this.fileInput.addEventListener('change', () => {
-      const f = this.fileInput.files?.[0];
+      const files = [...(this.fileInput.files ?? [])];
       this.fileInput.value = '';
-      if (f) void this.openFile(f, f.name);
+      // 여럿을 고르는 창은 겹쳐 보기가 연 것이다(chooseOver)
+      if (this.fileInput.multiple) void this.layOver(files);
+      else if (files[0]) void this.openFile(files[0], files[0].name);
     });
     this.recentList = h('ul', { class: 'recent-list', role: 'list', 'aria-labelledby': 'recent-title' });
     this.recentCard = h('section', { class: 'recent', 'aria-labelledby': 'recent-title', hidden: true });
@@ -377,10 +388,11 @@ export class IfcApp {
     this.busyEl = h('div', { class: 'busy', role: 'status', hidden: true }, h('div', { class: 'busy-card' }, this.busyText, this.busyBar, busyCancel));
     this.legendSlot = h('div', { class: 'legend-box' });
     this.issueSlot = h('div');
+    this.overSlot = h('div', { class: 'legend-box' });
     this.sectionBar = h('div', { class: 'section-bar', hidden: true });
     this.boxLayer = h('div', { class: 'box-handles', hidden: true });
     this.gridTags = h('div', { class: 'grid-tags', 'aria-hidden': 'true' });
-    const view = h('main', { class: 'view', 'aria-label': '3D 보기' }, this.viewHost, this.gridTags, this.boxLayer, this.sectionBar, h('div', { class: 'legend-slot' }, this.legendSlot, this.issueSlot), this.busyEl);
+    const view = h('main', { class: 'view', 'aria-label': '3D 보기' }, this.viewHost, this.gridTags, this.boxLayer, this.sectionBar, h('div', { class: 'legend-slot' }, this.overSlot, this.legendSlot, this.issueSlot), this.busyEl);
 
     const cancel = h('button', { type: 'button', class: 'mini', hidden: true }, '취소');
     cancel.addEventListener('click', () => this.cancel());
@@ -601,6 +613,7 @@ export class IfcApp {
   chooseFile(): void {
     void loadViewerCore().catch(() => undefined);
     this.client.warm();
+    this.fileInput.multiple = false;
     this.fileInput.click();
   }
 
@@ -667,18 +680,23 @@ export class IfcApp {
    * 6차: 전에는 「첫 파일을 엽니다」라 앞에 IFC가 아닌 파일이 있으면 다른 파일을 열면서 첫 파일이라 했고, IFC가 하나도 없으면 그 글 뒤에 형식 오류가 겹쳤다
    */
   async openFirst(files: readonly File[]): Promise<boolean> {
-    const ifc = files.find((x) => /\.(ifc|ifczip)$/i.test(x.name));
+    const ifc = files.find((x) => IFC_NAME.test(x.name));
     // 모형 위에서 보는 것: 이슈(BCF)와 요구(IDS). 모형과 함께 놓으면 모형을 연 뒤에 하나씩 연다(38차)
-    const over = [BCF_NAME, IDS_NAME].flatMap((name) => files.find((x) => name.test(x.name)) ?? []);
-    if (ifc && over.length) {
-      let ok = await this.openFirst(files.filter((x) => !over.includes(x)));
-      for (const x of over) ok &&= await this.openFile(x, x.name);
+    const above = [BCF_NAME, IDS_NAME].flatMap((name) => files.find((x) => name.test(x.name)) ?? []);
+    if (ifc && above.length) {
+      let ok = await this.openFirst(files.filter((x) => !above.includes(x)));
+      for (const x of above) ok &&= await this.openFile(x, x.name);
       return ok;
     }
-    const f = ifc ?? over[0] ?? files[0];
+    const f = ifc ?? above[0] ?? files[0];
     if (!f) return false;
-    if (ifc && files.length > 1) this.notify('info', `파일 ${fmtCount(files.length)}개 가운데 "${ifc.name}"만 엽니다. 파일은 하나씩 엽니다.`);
-    return this.openFile(f, f.name);
+    const opened = this.openFile(f, f.name);
+    // 나머지 IFC는 연 모형 위에 겹쳐 볼 수 있다(42차). 그 사이 다른 파일을 열었으면 얹지 않는다
+    const rest = files.filter((x) => x !== ifc && IFC_NAME.test(x.name));
+    const model = opened.then((ok) => (ok ? this.model : 0));
+    const over = { label: '나머지 겹쳐 보기', run: () => void model.then((m) => (m && m === this.model ? this.layOver(rest) : 0)) };
+    if (ifc && files.length > 1) this.notify('info', `파일 ${fmtCount(files.length)}개 가운데 "${ifc.name}"만 엽니다. 파일은 하나씩 엽니다.`, rest.length ? over : undefined, 15000);
+    return opened;
   }
 
   /** 주소 인자 처리(?open=·?sample). 다른 사이트의 ?open= 파일은 받기 전에 묻는다 */
@@ -880,7 +898,7 @@ export class IfcApp {
     this.restage(v);
   }
 
-  /** 격자나 앞 판의 요소를 얹고 걷을 때 장면을 다시 세운다(보기와 단면은 그대로) */
+  /** 격자나 앞 판의 요소, 다른 파일을 얹고 걷을 때 장면을 다시 세운다(보기와 단면은 그대로) */
   private restage(v: Viewer3d): void {
     const first = !this.sceneSet;
     v.setScene(this.scene(), first ? { incremental: true } : { keepView: true, incremental: true });
@@ -895,8 +913,23 @@ export class IfcApp {
   /** 뷰어에 줄 장면 */
   private scene(): Scene3d {
     const { gridSets, extra } = this;
-    const b = gridSets.length || extra ? this.builder!.bounds() : null;
-    return { name: this.docName ?? '', units: 'm', meshes: [...this.builder!.meshes, ...(extra?.meshes ?? [])], lines: [...gridSets, ...(extra?.lines ?? [])], ...(b ? { bounds: { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] } } : {}) };
+    const over = this.overlay?.meshes() ?? [];
+    const b = gridSets.length || extra || over.length ? this.wholeBox() : null;
+    return {
+      name: this.docName ?? '',
+      units: 'm',
+      meshes: [...this.builder!.meshes, ...(extra?.meshes ?? []), ...over],
+      lines: [...gridSets, ...(extra?.lines ?? [])],
+      ...(b ? { bounds: { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] } } : {}),
+      // 멀리 있는 겹친 파일은 장면 범위(단면이 오가는 폭·측정 자릿수)에 들지 않으므로, 그리는 깊이는 보이는 것에서 센다
+      ...(over.length ? { fitRange: 'visible' } : {}),
+    };
+  }
+
+  /** 단면이 오가는 범위: 첫 모형과 그 가까이에 겹친 파일들 */
+  private wholeBox(): Box6 | null {
+    const own = this.builder!.bounds();
+    return this.overlay ? this.overlay.bounds(own) : own;
   }
 
   /** 층 평면에 그릴 격자(37차 — GridLayer.forPlan). 층 평면이 아니면 없다 */
@@ -924,6 +957,7 @@ export class IfcApp {
     this.gridLayer?.clear();
     this.gridSets = [];
     this.extra = null;
+    this.overlay?.clear();
     this.issuePanel?.close();
     this.comparePanel?.close();
     this.idsPanel?.close();
@@ -999,7 +1033,7 @@ export class IfcApp {
         this.mtool = new core.MeasureTool(v, {
           status: (text) => this.measureStatus(text),
           units: () => ({ length: this.index?.lengthUnit ?? { name: 'm', toMetre: 1 }, area: this.index?.areaUnit }),
-          mesh: (id) => this.builder?.mesh(id),
+          mesh: (id) => this.builder?.mesh(id) ?? this.overlay?.mesh(id),
           plan: () => this.planned !== null,
           map: () => this.index?.map,
           mapped: (text) => this.mapStatus(text),
@@ -1143,6 +1177,7 @@ export class IfcApp {
     this.shown.clear();
     this.looks.clear();
     this.comparePanel?.dress(true);
+    this.overlay?.dress(true);
   }
 
   /** 보이기 상태를 뷰어에 건다(바뀐 그물만) */
@@ -1187,13 +1222,14 @@ export class IfcApp {
       }
     }
     if (entries.length) v.setItemLooks(entries);
+    this.overlay?.dress();
   }
 
   private applyHighlight(): void {
     const v = this.viewer;
     if (!v) return;
     const all = this.expandSelection();
-    const ids = [...this.meshesFor(all), ...this.gridsFor(all)];
+    const ids = [...this.meshesFor(all), ...this.gridsFor(all), ...(this.overlay?.highlighted() ?? [])];
     v.highlight(ids.length ? ids : null);
   }
 
@@ -1232,7 +1268,11 @@ export class IfcApp {
     }
     const hit = p ? parseMeshId(p.id) : null;
     if (!hit || hit[0] !== this.model) {
-      if (!additive) this.select([], false);
+      // 겹친 파일의 요소는 하나만, 첫 모형의 것과 섞지 않고 고른다(42차)
+      const over = !!p && !!this.overlay?.owns(p.id);
+      if (!additive) this.select([], false, over ? p!.id : '');
+      else if (over) this.notify('info', '겹친 파일의 요소는 다른 것과 함께 고를 수 없습니다.');
+      if (over && e.clicks === 2) void this.viewer?.fitItems(this.overlay!.highlighted());
       return;
     }
     this.select([hit[1]], additive);
@@ -1241,8 +1281,9 @@ export class IfcApp {
 
   // ───────────────────────── 고르기 ─────────────────────────
 
-  /** 요소 고르기(additive면 더하거나 빼기) */
-  select(ids: readonly ExpressId[], additive = false): void {
+  /** 요소 고르기(additive면 더하거나 빼기). over는 겹친 파일에서 고른 그물 id — 첫 모형의 것을 고르면 풀린다 */
+  select(ids: readonly ExpressId[], additive = false, over = ''): void {
+    this.overlay?.pick(over);
     if (!additive) this.selected.clear();
     let last: ExpressId | null = null;
     for (const id of ids) {
@@ -1258,7 +1299,7 @@ export class IfcApp {
     if (this.vis.xray) this.applyLooks();
     if (this.treeView && this.tree && this.primary !== null) this.treeView.reveal(this.tree.nodeOf(this.primary));
     else this.treeView?.redrawAll();
-    this.status.sel.textContent = this.selected.size ? `고른 것 ${fmtCount(this.selected.size)}개` : '';
+    this.status.sel.textContent = this.selected.size ? `고른 것 ${fmtCount(this.selected.size)}개` : this.overlay?.picked ? '겹친 파일의 요소 1개' : '';
     this.renderProps();
   }
 
@@ -1284,7 +1325,7 @@ export class IfcApp {
 
   private selectedOrWarn(): ExpressId[] | null {
     if (!this.selected.size) {
-      this.notify('info', '먼저 요소를 골라 주세요.');
+      this.notify('info', this.overlay?.picked ? '겹친 파일의 요소는 따로 숨기거나 격리할 수 없습니다. 「겹친 파일」 목록에서 파일을 통째로 숨길 수 있습니다.' : '먼저 요소를 골라 주세요.');
       return null;
     }
     return this.expandSelection();
@@ -1548,6 +1589,7 @@ export class IfcApp {
     const inside = !same && box.contains(document.activeElement);
     this.propsOf = id;
     if (id === null) {
+      if (this.overlay?.show(box)) return;
       box.replaceChildren(h('p', { class: 'empty' }, '3D 보기나 트리에서 요소를 고르면 속성이 보입니다.'));
       return;
     }
@@ -1840,6 +1882,8 @@ export class IfcApp {
         b.more,
         [
           { label: '파일 열기', key: 'Ctrl+O', run: () => this.chooseFile() },
+          // 형상을 다 만든 뒤에(단면의 범위와 자리를 첫 모형과 견준다)
+          { label: '다른 IFC 겹쳐 보기', title: OVERLAY_HINT, run: () => this.chooseOver(), disabled: !this.index || !!this.client.openReq },
           { label: '저장', key: 'Ctrl+S', run: () => void this.save(), disabled: !this.index },
           { label: '화면 그림 저장(PNG)', run: () => void this.saveImage(), disabled: !this.viewer },
           ...(this.docName ? [{ label: '공유용 HTML로 저장', title: SHARE_HINT, run: () => void this.saveShareHtml() }] : []),
@@ -1946,13 +1990,19 @@ export class IfcApp {
     if (!v) return void this.toolsWithoutViewer();
     if (!b) return;
     if (this.planned !== null) this.planStorey(null);
-    const ids = this.selected.size ? this.expandSelection() : [...b.products.keys()].filter((id) => this.vis.visible(id));
-    const box = b.bounds(ids) as Box6 | null;
+    // 겹친 파일에서 고른 것이 있으면 그 둘레, 고른 것이 없으면 보이는 겹친 파일까지 감싼다(42차)
+    const over = this.overlay?.pickedBox();
+    const all = !this.selected.size && !over;
+    const ids = over ? [] : all ? [...b.products.keys()].filter((id) => this.vis.visible(id)) : this.expandSelection();
+    const own = ids.length ? b.bounds(ids) : null;
+    const box = over ?? (all && this.overlay ? this.overlay.bounds(own, true) : own);
     if (!box) return void this.notify('info', '상자를 만들 형상이 없습니다.');
     const m = boxMargin(box);
     const wide: Box6 = [box[0] - m, box[1] - m, box[2] - m, box[3] + m, box[4] + m, box[5] + m];
     this.useBox(wide);
-    this.fitTo(ids);
+    const seen = over ? this.overlay!.highlighted() : all ? (this.overlay?.seen() ?? []) : [];
+    if (seen.length) void v.fitItems([...this.meshesFor(ids), ...seen]);
+    else this.fitTo(ids);
   }
 
   /** 섹션 박스를 그 크기로 켠다(단면 막대·손잡이까지) */
@@ -2296,6 +2346,66 @@ export class IfcApp {
     return !!this.narrow?.matches && (this.showPanel('right', false), true);
   }
 
+  // ───────────────────────── 다른 IFC 겹쳐 보기 ─────────────────────────
+
+  /** 겹칠 파일을 고르는 창(여럿을 고를 수 있다 — fileInput의 change가 layOver로 넘긴다) */
+  chooseOver(): void {
+    if (!this.index || this.client.openReq) return;
+    this.fileInput.multiple = true;
+    this.fileInput.click();
+  }
+
+  /** 다른 IFC를 연 모형 위에 보기만으로 얹는다(42차). 얹은 파일 수를 준다 */
+  async layOver(files: readonly File[]): Promise<number> {
+    const ifc = files.filter((f) => IFC_NAME.test(f.name));
+    if (ifc.length < files.length) this.notify('error', '.ifc·.ifczip 파일만 열 수 있습니다.');
+    if (!ifc.length || !this.index) return 0;
+    const model = this.model;
+    const [v, layers] = await Promise.all([this.ensureViewer(), this.layers()]);
+    if (model !== this.model || !this.index || !layers) return 0;
+    if (!v) {
+      this.notify('warn', '3D 보기가 없어 다른 파일을 겹쳐 볼 수 없습니다(WebGL2가 필요합니다).');
+      return 0;
+    }
+    return layers.add(ifc);
+  }
+
+  private layers(): Promise<Overlays | null> {
+    return (this.overlayStart ??= import('./overlay').then(
+      ({ Overlays }) => {
+        const o = (this.overlay = new Overlays({
+          viewer: () => this.viewer,
+          first: () => (this.index && this.builder ? { index: this.index, box: this.builder.bounds() } : null),
+          client: this.opts.otherClient,
+          read: readBytes,
+          unread: (e, file) => readErrorText(e, file.size > LARGE_FILE),
+          stageText: (stage) => STAGE_TEXT[stage],
+          stage: () => this.restageAll(),
+          ghost: () => this.vis.xray && !this.vis.xrayAll,
+          unpick: () => this.select([], false),
+          say: (el, text) => this.sayWith(el, text),
+          copy: (text, what) => this.copy(text, what),
+          notify: (kind, text, action) => void this.notify(kind, text, action, action ? 15000 : undefined),
+          home: this.btn.more,
+        }));
+        this.overSlot.replaceChildren(o.el);
+        return o;
+      },
+      () => {
+        this.overlayStart = null;
+        this.notify('error', '겹쳐 보기 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
+        return null;
+      },
+    ));
+  }
+
+  /** 얹은 것이 바뀌어 장면을 다시 세운다. 찍던 측정 점은 장면과 함께 지워진다 */
+  private restageAll(): void {
+    if (!this.viewer || !this.builder) return;
+    this.restage(this.viewer);
+    if (this.measureKind) this.setMeasure(this.measureKind);
+  }
+
   // ───────────────────────── 앞 판과 비교 · IDS 검사 ─────────────────────────
 
   /** 결과 목록 탭(비교·IDS)이 앱에서 쓰는 것 */
@@ -2339,10 +2449,7 @@ export class IfcApp {
           viewer: () => this.viewer,
           stage: (extra) => {
             this.extra = extra;
-            if (!this.viewer || !this.builder) return;
-            this.restage(this.viewer);
-            // 장면을 다시 세우면 찍던 점이 지워진다
-            if (this.measureKind) this.setMeasure(this.measureKind);
+            this.restageAll();
           },
           only: () => (this.vis.isolated && !this.vis.xray ? this.vis.isolateLabel : null),
         }));
@@ -2462,7 +2569,7 @@ export class IfcApp {
       if (this.measureKind) {
         if (this.mtool?.cancel()) this.measureStatus(null);
         else this.setMeasure(null);
-      } else if (this.selected.size) this.select([], false);
+      } else if (this.selected.size || this.overlay?.picked) this.select([], false);
     } else if (k === 'f') this.fitAll();
     else if (k === 'h' && e.shiftKey) this.showAll();
     else if (k === 'h') this.hideSelected();

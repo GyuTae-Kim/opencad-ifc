@@ -57,6 +57,16 @@ function around(w: P3): number[] {
   const t = 1 - c;
   return [t * x * x + c, t * x * y + s * z, t * x * z - s * y, t * x * y - s * z, t * y * y + c, t * y * z + s * x, t * x * z + s * y, t * y * z - s * x, t * z * z + c];
 }
+/** 세 점이 놓인 틀(축 셋: a→b, 세 점의 평면 안, 그 평면의 수직). 거의 한 줄에 있으면 null */
+function frame(a: P3, b: P3, c: P3): number[] | null {
+  const [u, v] = [b, c].map((p) => [p[0] - a[0], p[1] - a[1], p[2] - a[2]] as P3) as [P3, P3];
+  const n = cross(u, v);
+  const [l, m] = [Math.hypot(...u), Math.hypot(...n)];
+  if (!(m > 1e-3 * l * l)) return null;
+  const [x, z] = [u.map((w) => w / l) as P3, n.map((w) => w / m) as P3];
+  return [...x, ...cross(z, x), ...z];
+}
+const cross = (a: P3, b: P3): P3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const apart = (a: readonly number[], b: readonly number[]): number => Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!);
 /** 두 축 묶음의 가장 큰 차이 */
 export const twist = (a: readonly number[], b: readonly number[]): number => Math.max(...[0, 3, 6].map((k) => Math.hypot(a[k]! - b[k]!, a[k + 1]! - b[k + 1]!, a[k + 2]! - b[k + 2]!)));
@@ -81,12 +91,19 @@ export function commonMotion(seen: readonly Seen[]): Motion | null {
   };
   /** 돌아간 각까지 맞는지: 배치의 원점이 모두 한 수직선 위에 있는 파일(벽의 자리를 형상의 Position에 적는 프로그램)은 원점만으로 회전을 알 수 없다 */
   const turned = (s: Seen, r: readonly number[]): number => (s.at ? twist(join(r, s.at[0]), s.at[1]) : 0);
-  // 몇 요소를 기준으로 삼아, 저마다의 회전(배치의 축 · 멀리 있는 요소를 본 방향 · 돌지 않음)을 다른 요소들이 따르는지 센다. 엄한 기준부터
+  /** 기울인 파일(42차): a와 far를 잇는 선에서 가장 먼 요소까지 셋이 놓인 틀을 앞뒤로 견준 회전. 요소의 배치가 없으면 수직축 둘레가 아닌 회전은 이것으로만 안다 */
+  const tipped = (a: Seen, far: Seen): number[][] => {
+    const wide = (s: Seen): number => Math.hypot(...cross([far.p[0] - a.p[0], far.p[1] - a.p[1], far.p[2] - a.p[2]], [s.p[0] - a.p[0], s.p[1] - a.p[1], s.p[2] - a.p[2]]));
+    const side = seen.reduce((x, s) => (wide(s) > wide(x) ? s : x), a);
+    const [f, g] = [frame(a.p, far.p, side.p), frame(a.q, far.q, side.q)];
+    return f && g ? [join(g, flip(f))] : [];
+  };
+  // 몇 요소를 기준으로 삼아, 저마다의 회전(배치의 축 · 멀리 있는 요소를 본 방향 · 형상의 점만 있으면 세 요소가 놓인 틀 · 돌지 않음)을 다른 요소들이 따르는지 센다. 엄한 기준부터
   let best: Guess | null = null;
   const guesses: Omit<Guess, 'in'>[] = spread(seen, 8).flatMap((a) => {
     const far = seen.reduce((x, s) => (Math.hypot(s.p[0] - a.p[0], s.p[1] - a.p[1]) > Math.hypot(x.p[0] - a.p[0], x.p[1] - a.p[1]) ? s : x), a);
     const yaw = Math.atan2(far.q[1] - a.q[1], far.q[0] - a.q[0]) - Math.atan2(far.p[1] - a.p[1], far.p[0] - a.p[0]);
-    return [ONE, ...(a.at ? [join(a.at[1], flip(a.at[0]))] : []), ...(far === a ? [] : [around([0, 0, yaw])])].map((r) => ({ r, p: a.p, q: a.q }));
+    return [ONE, ...(a.at ? [join(a.at[1], flip(a.at[0]))] : tipped(a, far)), ...(far === a ? [] : [around([0, 0, yaw])])].map((r) => ({ r, p: a.p, q: a.q }));
   });
   for (const [slack, angle] of [[() => NEAR, 5 * TURN], [() => LOOSE, LOOSE], [(d: number) => LOOSE + LOOSE * d, 2 * LOOSE]] as [(d: number) => number, number][]) {
     for (const g of guesses) {

@@ -1,0 +1,59 @@
+/* 겹친 파일의 목록(42차 — overlay.ts). 범례와 같은 자리·같은 상자 */
+.legend.over {
+  overflow: auto;
+}
+.over summary {
+  cursor: pointer;
+}
+.over .hint {
+  margin: 0;
+  padding: 4px 8px 6px;
+}
+.over-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 4px;
+}
+.over-row .legend-item {
+  display: grid;
+  justify-items: start;
+  gap: 0;
+  text-align: left;
+}
+.over-row .over-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.over-row > progress,
+.over-row > .note {
+  grid-column: 2 / 4;
+  width: 100%;
+  margin: 0 0 2px;
+  padding: 0 4px;
+}
+/* 감춘 파일은 눈 아이콘만으로 가르지 않게 이름도 흐리게 */
+.over-row:has(> [aria-pressed='false']) .over-name {
+  color: var(--text-dim);
+}
+.over-from {
+  overflow-wrap: anywhere;
+}
+.over-row .sub {
+  margin: 0;
+}
+/* 접고 펼 수 있다는 표시(머리가 flex라 기본 세모가 나오지 않는다) */
+.over summary::after {
+  content: '';
+  margin: 0 4px 0 auto;
+  width: 6px;
+  height: 6px;
+  border: solid var(--text-dim);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+.over [open] > summary::after {
+  transform: translateY(-2px) rotate(45deg);
+}
