@@ -26,6 +26,7 @@ export const KIND_TEXT: Record<PropertySetView['kind'], string> = {
   qto: '수량',
   material: '재질',
   classification: '분류',
+  map: '지도 좌표(배치 원점)',
 };
 
 /** 속성 값의 입력 형(IFC 정의형). 워커가 준 valueType이 있으면 그것 */

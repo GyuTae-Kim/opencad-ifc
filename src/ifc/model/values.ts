@@ -30,6 +30,18 @@ function logical(e: StepEnum): boolean | null | undefined {
 }
 
 /**
+ * 도·분·초·백만분의 일 초(IfcCompoundPlaneAngleMeasure — 대지의 위도·경도) → 「-50° 58′ 33.1104″」. 부호는 모든 자리가 같아야 하므로 앞에 하나만 적는다
+ * (0도보다 작은 각은 도 자리가 0이라 분·초가 부호를 진다). 부호가 섞였거나 분·초가 넘친 값은 넘겨짚지 않고 빈 글(적힌 수 그대로 보인다). 34차
+ */
+function degrees(v: readonly StepValue[]): string {
+  const n = v.map(Number);
+  const [d = NaN, m = NaN, s = NaN, micro = 0] = n.map(Math.abs);
+  if (v.length > 4 || !v.every(Number.isInteger) || !(m < 60 && s < 60 && micro < 1e6)) return '';
+  if (n.some((x) => x < 0) && n.some((x) => x > 0)) return '';
+  return `${n.some((x) => x < 0) ? '-' : ''}${d}° ${m}′ ${Number(`${s}.${String(micro).padStart(6, '0')}`)}″`;
+}
+
+/**
  * 값 하나를 해독한다.
  * explicit: 속성에 따로 붙은 단위(IfcPropertySingleValue.Unit·IfcPhysicalSimpleQuantity.Unit). 없으면 측정 형으로 모형 단위를 고른다.
  * measure: 형식 없이 숫자만 온 값의 측정 형(엔터티 속성 정의에서 온 것: IfcBuildingStorey.Elevation → IFCLENGTHMEASURE)
@@ -64,6 +76,8 @@ export function decodeValue(
   }
   if (v instanceof StepRef) return { value: { k: 'ref', id: v.id, label: refLabel(store, v.id) } };
   if (v instanceof StepBinary) return { value: { k: 'text', v: v.hex } };
+  const angle = Array.isArray(v) && measure && /^IfcCompoundPlaneAngleMeasure$/i.test(measure) ? degrees(v) : '';
+  if (angle) return { value: { k: 'text', v: angle } };
   if (Array.isArray(v)) return { value: { k: 'list', v: v.map((x) => decodeValue(store, x, units, explicit, measure).value) } };
   return { value: { k: 'none' } };
 }

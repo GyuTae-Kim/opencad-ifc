@@ -34,6 +34,25 @@ describe('CSV cells', () => {
     expect(csvCell('=HYPERLINK("x")')).toBe(`"'=HYPERLINK(""x"")"`);
   });
 
+  it('leaves texts made of numbers with units alone, and still blocks everything that could be a formula (34차)', () => {
+    // 영하 온도의 범위 · 음수 목록 · 묶은 값 · 지하층 이름 — 파일에 없던 '가 붙지 않는다
+    for (const [text, cell] of [
+      ['-5 ~ 30 °C', '-5 ~ 30 °C'],
+      ['-5 °C ~', '-5 °C ~'],
+      ['-0.5, 1.2', '"-0.5, 1.2"'],
+      ['-50 mm, -25 mm', '"-50 mm, -25 mm"'],
+      ['-1.5 m³/s', '-1.5 m³/s'],
+      ['-10%', '-10%'],
+      ['-1F', '-1F'],
+      ['+3.5 kN·m', '+3.5 kN·m'],
+      ['-1층', '-1층'],
+    ])
+      expect(csvCell(text!)).toBe(cell);
+    // 함수 · 셀 이름 · 연산 · 다른 프로그램이나 파일을 가리키는 글은 수로 시작해도 막는다
+    for (const text of ['-5+SUM(A1)', '-5 (A1)', '+1-1', '-1*A1', '-A1', '-B1F', '-5/A', '-1:3', "-1!A1", '-1|calc', '-5 [x]', '+5;A1', '-1F2', '@1', '=-5', '-5 ~ =1', '-5, @A1', '-5 °C\n=1', '-"5"'])
+      expect(csvCell(text).replace(/^"/, '')).toMatch(/^'/);
+  });
+
   it('writes numbers without float noise and empty cells for null', () => {
     expect(csvCell(0.1 + 0.2)).toBe('0.3');
     expect(csvCell(-12.5)).toBe('-12.5');

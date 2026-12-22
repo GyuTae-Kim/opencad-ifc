@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Filter } from '../../../src/contracts';
-import { colorBy, COUNT_HEADER, invalidateModel, isSpatial, NO_VALUE_LABEL, OTHER_LABEL, schedule, search, spatialTree } from '../../../src/ifc/model';
+import { parsePath } from '../../../src/app/format';
+import { colorBy, COUNT_HEADER, invalidateModel, isSpatial, NO_VALUE_LABEL, OTHER_LABEL, pathValue, schedule, search, spatialTree } from '../../../src/ifc/model';
+import { FakeStore } from './fakeStore';
+import { IFC4_SAMPLE } from './fixtures';
 import { ifc2x3, ifc4 } from './helpers';
 
 const ids = (a: Uint32Array) => [...a];
@@ -35,6 +38,19 @@ describe('속성 조건 검색', () => {
     expect(ids(search(s, { k: 'prop', pset: 'Custom_Props', prop: 'Finish', op: '=', value: 'oak' }))).toEqual([310]);
     expect(ids(search(s, { k: 'prop', pset: 'Custom_Props', prop: 'Hardware.Handle', op: '~', value: 'LEV' }))).toEqual([310]);
     expect(ids(search(s, { k: 'prop', pset: '*', prop: 'LoadBearing', op: 'exists' }))).toEqual([300, 301, 302]);
+  });
+
+  it('이름에 점이 든 세트도 찾는다 — 「세트.속성」 글은 첫 점에서 나뉘어 온다(34차)', () => {
+    const dotted = new FakeStore(IFC4_SAMPLE.replace("'Custom_Props'", "'Custom v1.2'"));
+    const at = (text: string) => pathValue(dotted, 310, parsePath(text)!)?.label;
+    expect(parsePath('Custom v1.2.Width')).toEqual({ pset: 'Custom v1', prop: '2.Width' });
+    expect(at('Custom v1.2.Width')).toBe('900 mm');
+    // 겹친 속성은 점이 들지 않은 세트에서도, 든 세트에서도 그대로
+    expect(at('Custom v1.2.Hardware.Handle')).toBe(pathValue(s, 310, parsePath('Custom_Props.Hardware.Handle')!)?.label);
+    expect(ids(search(dotted, { k: 'prop', pset: 'Custom v1', prop: '2.Width', op: '=', value: 900 }))).toEqual([310]);
+    // 없는 이름은 그대로 없다
+    expect(at('Custom v1.3.Width')).toBeUndefined();
+    expect(at('Custom v1.2')).toBeUndefined();
   });
 
   it('클래스(하위형)·속성·층·논리 조합', () => {

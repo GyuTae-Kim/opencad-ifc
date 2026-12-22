@@ -190,7 +190,8 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
   };
   if (isA(store, id, 'IfcPropertySingleValue')) {
     const d = decodeValue(store, attr(store, id, 'NominalValue'), units, explicit);
-    make(d.value, d.valueType, true, d);
+    // 도·분·초로 보이는 각은 목록이라 글 칸에서 고치지 않는다
+    make(d.value, d.valueType, d.valueType !== 'IFCCOMPOUNDPLANEANGLEMEASURE', d);
   } else if (isA(store, id, 'IfcPropertyEnumeratedValue')) {
     const vals = attr(store, id, 'EnumerationValues');
     // 값의 단위는 열거 정의(IfcPropertyEnumeration.Unit)에 있다 — 있으면 모형 단위 대신 그것(없으면 측정 형의 모형 단위)
@@ -344,9 +345,22 @@ function setNameMatches(want: string, name: string): boolean {
 
 /**
  * 요소의 실효 속성 값: 요소 세트에서 먼저 찾고 없으면 타입 세트에서.
- * pset이 '' 또는 '*'이면 아무 세트나. 세트·속성 이름은 대소문자를 가리지 않는다. Qto도 같은 길로 찾는다
+ * pset이 '' 또는 '*'이면 아무 세트나. 세트·속성 이름은 대소문자를 가리지 않는다. Qto도 같은 길로 찾는다.
+ * 「세트.속성」 글은 첫 점에서 나뉘어 온다 — 그 이름으로 없으면 세트 이름에 점이 든 것으로 보고 다음 점에서 다시 나눈다
+ * (34차 — 전에는 「Set v1.2」의 「Width」가 일람표·색칠에서 알림 없이 빈칸이었다)
  */
 export function propEntry(store: EntityStore, id: ExpressId, pset: string, prop: string): PropEntry | undefined {
+  let e = namedEntry(store, id, pset, prop);
+  while (!e && pset && pset !== '*' && prop.includes('.')) {
+    const dot = prop.indexOf('.');
+    pset += `.${prop.slice(0, dot)}`;
+    prop = prop.slice(dot + 1);
+    e = namedEntry(store, id, pset, prop);
+  }
+  return e;
+}
+
+function namedEntry(store: EntityStore, id: ExpressId, pset: string, prop: string): PropEntry | undefined {
   const idx = psetIndex(store);
   const key = prop.toLowerCase();
   for (const sid of idx.defs.get(id) ?? []) {

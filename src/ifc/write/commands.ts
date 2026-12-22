@@ -36,7 +36,8 @@ interface Users {
   /** HasPropertySets로 쓰는 타입 */
   types: Set<ExpressId>;
 }
-type PsetEdit = { kind: 'set'; prop: string; nominal: RawArg; type: string } | { kind: 'delete'; prop: string };
+/** unit: 넣은 수의 단위(setProp) — 없으면 속성마다 제 단위를 지킨다 */
+type PsetEdit = { kind: 'set'; prop: string; nominal: RawArg; type: string; unit?: RawArg } | { kind: 'delete'; prop: string };
 
 class Ctx {
   // 명령 하나 동안 쓰는 역참조 색인. 명령 안에서 낡아도 「함께 씀」을 더 많이 보는 쪽이라(지운 연결이 남음) 안전하다
@@ -170,8 +171,8 @@ function coveredBy(users: Users, hs: readonly Holder[]): boolean {
 
 // ── 만들기 ──
 
-function newSingle(ctx: Ctx, name: string, nominal: RawArg): ExpressId {
-  return ctx.b.create(SINGLE, buildArgs(ctx.b.schema, SINGLE, { Name: strRaw(name), NominalValue: nominal }));
+function newSingle(ctx: Ctx, name: string, nominal: RawArg, unit: RawArg = '$'): ExpressId {
+  return ctx.b.create(SINGLE, buildArgs(ctx.b.schema, SINGLE, { Name: strRaw(name), NominalValue: nominal, Unit: unit }));
 }
 
 function newPset(ctx: Ctx, nameRaw: RawArg, descRaw: RawArg, props: readonly ExpressId[]): ExpressId {
@@ -215,12 +216,12 @@ function unitFor(v: ModelView, x: ExpressId, newType: string): RawArg {
 }
 
 /** 속성 x의 사본에 새 값을 넣는다 */
-function copySingleWith(ctx: Ctx, x: ExpressId, nominal: RawArg, type: string): ExpressId {
+function copySingleWith(ctx: Ctx, x: ExpressId, nominal: RawArg, type: string, unit?: RawArg): ExpressId {
   const v = ctx.v;
   const args = v.raw(x)!.slice();
   args[v.attrIndex(x, 'NominalValue')] = nominal;
   const ui = v.attrIndex(x, 'Unit');
-  if (ui >= 0) args[ui] = unitFor(v, x, type);
+  if (ui >= 0) args[ui] = unit ?? unitFor(v, x, type);
   return ctx.b.create(v.typeName(x), args);
 }
 
@@ -238,13 +239,13 @@ function clonePset(ctx: Ctx, p: ExpressId, edit: PsetEdit): ExpressId {
       found = true;
       if (edit.kind === 'delete') continue;
       requireSingle(v, x);
-      props.push(copySingleWith(ctx, x, edit.nominal, edit.type));
+      props.push(copySingleWith(ctx, x, edit.nominal, edit.type, edit.unit));
       continue;
     }
     // 고르지 않은 요소와 속성 개체를 함께 쓰지 않게 모두 베낀다(인자 원문 그대로 — 단위·하위 속성 참조는 함께 쓴다)
     props.push(ctx.b.create(v.typeName(x), v.raw(x)!.slice()));
   }
-  if (edit.kind === 'set' && !found) props.push(newSingle(ctx, edit.prop, edit.nominal));
+  if (edit.kind === 'set' && !found) props.push(newSingle(ctx, edit.prop, edit.nominal, edit.unit));
   if (!props.length) return 0;
   return newPset(ctx, v.attrRaw(p, 'Name') ?? '$', v.attrRaw(p, 'Description') ?? '$', props);
 }
@@ -328,6 +329,10 @@ function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
   const nominal = formatValue(cmd.value, v.schema);
   const type = String(cmd.value.type ?? '').toUpperCase();
   const holders = resolveHolders(ctx, cmd.targets, cmd.scope);
+  // 넣은 수는 속성 칸에 보인 단위의 값이다. 함께 고른 다른 요소의 속성은 단위가 다르거나 없을 수 있어 그 단위도 같이 적는다
+  // (34차 — 전에는 수만 적어, 200 mm 벽과 0.24 m 벽을 함께 골라 300을 넣으면 뒤의 벽이 300 m가 되었다)
+  const shown = cmd.set && nominal !== '$' && v.has(cmd.set) && v.isA(cmd.set, PSET) ? propNamed(v, cmd.set, cmd.prop) : 0;
+  const unit = shown && v.isA(shown, SINGLE) ? unitFor(v, shown, type) : undefined;
   // 먼저 모두 읽고(세트별로 묶기) 나서 쓴다
   const groups = new Map<ExpressId, Holder[]>();
   const missing: Holder[] = [];
@@ -343,30 +348,30 @@ function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
   for (const [p, hs] of groups) {
     const had = propNamed(v, p, cmd.prop);
     // 고치지 않고 「적용」만 누른 값은 그대로 둔다 — 함께 쓰는 세트를 까닭 없이 베끼거나 원본 글자를 바꾸지 않게
-    if (had && v.isA(had, SINGLE) && sameValue(v.attr(had, 'NominalValue'), nominal)) continue;
+    if (had && v.isA(had, SINGLE) && sameValue(v.attr(had, 'NominalValue'), nominal) && (!unit || unit === (v.attrRaw(had, 'Unit') ?? '$'))) continue;
     const users = psetUsers(ctx, p);
     if (!coveredBy(users, hs)) {
-      detach(ctx, hs, p, users, clonePset(ctx, p, { kind: 'set', prop: cmd.prop, nominal, type }));
+      detach(ctx, hs, p, users, clonePset(ctx, p, { kind: 'set', prop: cmd.prop, nominal, type, unit }));
       continue;
     }
     const props = refsOf(v.attr(p, 'HasProperties'));
     const x = propNamed(v, p, cmd.prop);
     if (!x) {
-      ctx.b.setAttr(p, 'HasProperties', refListRaw([...props, newSingle(ctx, cmd.prop, nominal)]));
+      ctx.b.setAttr(p, 'HasProperties', refListRaw([...props, newSingle(ctx, cmd.prop, nominal, unit)]));
       continue;
     }
     requireSingle(v, x);
     if (ctx.psetsWithProp(x).some((q) => q !== p)) {
       // 다른 세트도 이 속성 개체를 쓴다: 새 속성으로 바꿔 끼운다
-      const x2 = copySingleWith(ctx, x, nominal, type);
+      const x2 = copySingleWith(ctx, x, nominal, type, unit);
       ctx.b.setAttr(p, 'HasProperties', refListRaw(props.map((q) => (q === x ? x2 : q))));
     } else {
-      const unit = unitFor(v, x, type);
+      const own = unit ?? unitFor(v, x, type);
       ctx.b.setAttr(x, 'NominalValue', nominal);
-      if (v.attrIndex(x, 'Unit') >= 0) ctx.b.setAttr(x, 'Unit', unit);
+      if (v.attrIndex(x, 'Unit') >= 0) ctx.b.setAttr(x, 'Unit', own);
     }
   }
-  if (missing.length) attach(ctx, missing, newPset(ctx, strRaw(cmd.pset), '$', [newSingle(ctx, cmd.prop, nominal)]));
+  if (missing.length) attach(ctx, missing, newPset(ctx, strRaw(cmd.pset), '$', [newSingle(ctx, cmd.prop, nominal, unit)]));
 }
 
 function deleteProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'deleteProp' }>): void {

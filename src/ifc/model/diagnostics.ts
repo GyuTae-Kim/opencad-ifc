@@ -14,13 +14,15 @@
  * | uncontained | 공간 구조에 담기지 않은 요소(「미배정」) |
  * | noQuantities | IfcElementQuantity가 하나도 없는 요소 |
  * | farFromOrigin | 원점에서 10 km 넘게 떨어진 제품(placement 콜백이 있을 때만) |
+ * | mapScale | IfcMapConversion의 배율이 모형·지도 길이 단위의 비와 다르거나, 두 단위가 다른데 없다 |
  * | duplicateGuid | 같은 GlobalId를 쓰는 개체 |
  */
 import type { EntityStore, ExpressId, ModelIndexData } from '../../contracts';
+import { mapConversion } from './georef';
 import { hasQuantities } from './psets';
 import { spatialTree } from './spatial';
 import { modelUnits } from './units';
-import { attr, idsOf, isA, ref, str } from './util';
+import { attr, idsOf, isA, numOf, ref, str } from './util';
 
 export type Diagnostic = ModelIndexData['diagnostics'][number];
 
@@ -96,6 +98,12 @@ export function diagnose(store: EntityStore, opts: DiagnoseOptions = {}): Diagno
       if (p && Math.hypot(p[0], p[1], p[2]) > limit) far++;
     }
     if (far) out.push({ code: 'farFromOrigin', level: 'warn', count: far, detail: `${limit / 1000} km` });
+  }
+
+  const map = mapConversion(store);
+  if (map?.odd) {
+    const given = numOf(attr(store, map.id, 'Scale'));
+    out.push({ code: 'mapScale', level: 'warn', detail: `${units.length.symbol} → ${map.unit.symbol}, Scale = ${Number.isFinite(given) ? given : '$'}` });
   }
 
   const seen = new Map<string, number>();

@@ -47,6 +47,7 @@ export function buildModelIndex(store: EntityStore, opts: BuildModelIndexOptions
 export { invalidateModel } from './context';
 export { applicationName, diagnose, type DiagnoseOptions, type Diagnostic } from './diagnostics';
 export { colorBy, colorTargets, MAX_GROUPS, NO_VALUE_LABEL, OTHER_LABEL } from './colorby';
+export { mapConversion, mapSet, toMap, type MapConversion } from './georef';
 export { layerList } from './layers';
 export { pathHeader, pathValue, type PathValue } from './paths';
 export {
