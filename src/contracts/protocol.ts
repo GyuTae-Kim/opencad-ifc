@@ -1,6 +1,7 @@
 import type { ChangeSummary, EditCommand, SaveReport } from './edit';
 import type { GeometryBatch, ProductJob } from './geometry';
 import type { ExpressId, ModelId, SchemaId } from './ids';
+import type { IdsFacet, IdsNeed } from './idscheck';
 import type { Filter, ModelIndexData, PropPath, ScheduleSpec } from './model';
 
 /** 화면 → 모델 워커 */
@@ -31,7 +32,11 @@ export type Query =
   /** 두 판 견주기(39차): 요소마다의 견줄 자료(ElementDigest[]). ids가 비면 지문의 기억을 버린다 */
   | { q: 'digest'; ids: Uint32Array }
   /** 두 판 견주기: 요소마다 만든 형상(ShapeSamples) */
-  | { q: 'shapes'; ids: Uint32Array };
+  | { q: 'shapes'; ids: Uint32Array }
+  /** IDS 검사(40차): 대상 조건에 맞을 수 있는 것을 형으로 추린다(IdsCandidates) */
+  | { q: 'idsFind'; applies: IdsFacet[] }
+  /** IDS 검사: 추린 것 가운데 ids를 대상 조건과 요구에 댄다(IdsChecked). needs가 없으면 대상이 있으면 안 되는 요구 */
+  | { q: 'idsCheck'; ids: Uint32Array; applies: IdsFacet[]; needs: IdsNeed[] | null };
 /** 모델 워커 → 화면 */
 export type FromModel =
   | { t: 'progress'; req: number; stage: 'unpack' | 'index' | 'model' | 'geometry' | 'save'; fraction: number }

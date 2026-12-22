@@ -32,6 +32,8 @@ import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } 
 import { saveBlob, saveReportDialog, type FileHandleLike, type SaveOutcome } from './save';
 import type { BcfPanel } from './bcfview';
 import type { ComparePanel } from './compareview';
+import type { IdsPanel } from './idsview';
+import type { ResultHost } from './results';
 import type { GridLayer } from './gridlayer';
 import type { MeasureKind, MeasureTool } from './measure';
 import type { SectionBoxTool } from './sectionbox';
@@ -52,6 +54,7 @@ export const APP_NAME = 'OpenCAD IFC 뷰어';
 export const ACCEPT = '.ifc,.ifczip';
 /** BCF 이슈 파일 이름(38차) */
 const BCF_NAME = /\.bcf(zip)?$/i;
+const IDS_NAME = /\.ids$/i;
 /** 앱 안 도구 쪽(site/pages.mjs — 앱 뿌리 기준 상대 주소. 번역층이 화면 언어의 도구 쪽 주소로 바꾼다) */
 export const CSV_TOOL_URL = 'ifc-csv-converter/';
 /** 이보다 큰 파일은 메모리 경고 */
@@ -155,7 +158,7 @@ export class IfcApp {
   private readonly busyText: HTMLElement;
   private readonly busyBar: HTMLProgressElement;
   private readonly leftBody: { tree: HTMLElement; classes: HTMLElement; types: HTMLElement; storeys: HTMLElement; search: HTMLElement };
-  private readonly rightBody: { props: HTMLElement; issues: HTMLElement; compare: HTMLElement; diag: HTMLElement };
+  private readonly rightBody: { props: HTMLElement; issues: HTMLElement; compare: HTMLElement; ids: HTMLElement; diag: HTMLElement };
   private readonly leftTabs: ReturnType<typeof tabs>;
   private readonly rightTabs: ReturnType<typeof tabs>;
   private readonly leftPanel: HTMLElement;
@@ -241,6 +244,8 @@ export class IfcApp {
   /** 비교 탭(39차). 탭을 처음 열 때 나눠 받는다 */
   private comparePanel: ComparePanel | null = null;
   private compareStart: Promise<void> | null = null;
+  private idsPanel: IdsPanel | null = null;
+  private idsStart: Promise<IdsPanel | null> | null = null;
   private issuePanel: BcfPanel | null = null;
   private issuesDirty = false;
   /** 지금 속성 칸에 이 요소가 걸린 이슈를 보인다(이슈 탭을 처음 열 때도 부른다) */
@@ -337,16 +342,17 @@ export class IfcApp {
     allBtn.addEventListener('click', () => this.showAll());
     this.leftPanel = h('aside', { class: 'panel left', 'aria-label': '모델 탐색' }, h('div', { class: 'panel-acts' }, hideBtn, isoBtn, allBtn), this.leftTabs.el);
 
-    this.rightBody = { props: h('div', { class: 'pane' }), issues: h('div', { class: 'pane' }), compare: h('div', { class: 'pane' }), diag: h('div', { class: 'pane' }) };
+    this.rightBody = { props: h('div', { class: 'pane' }), issues: h('div', { class: 'pane' }), compare: h('div', { class: 'pane' }), ids: h('div', { class: 'pane' }), diag: h('div', { class: 'pane' }) };
     this.rightTabs = tabs(
       [
         { id: 'props', label: '속성', body: this.rightBody.props },
         { id: 'issues', label: '이슈', body: this.rightBody.issues },
         { id: 'compare', label: '비교', body: this.rightBody.compare },
+        { id: 'ids', label: 'IDS', body: this.rightBody.ids },
         { id: 'diag', label: '진단', body: this.rightBody.diag },
       ],
       '정보',
-      (id) => void (id === 'issues' ? this.issues() : id === 'compare' && this.compare()),
+      (id) => void (id === 'issues' ? this.issues() : id === 'compare' ? this.compare() : id === 'ids' && this.ids()),
     );
     this.rightPanel = h('aside', { class: 'panel right', 'aria-label': '정보' }, this.rightTabs.el);
     // 좁은 화면은 패널이 3D 보기를 덮으므로 처음에는 접어 둔다(도구 막대의 패널 단추로 연다)
@@ -657,10 +663,14 @@ export class IfcApp {
    */
   async openFirst(files: readonly File[]): Promise<boolean> {
     const ifc = files.find((x) => /\.(ifc|ifczip)$/i.test(x.name));
-    const bcf = files.find((x) => BCF_NAME.test(x.name));
-    // 모형과 이슈를 함께 놓으면 모형을 연 뒤 이슈를 연다(38차)
-    if (ifc && bcf) return (await this.openFirst(files.filter((x) => x !== bcf))) && this.openIssues(bcf, bcf.name);
-    const f = ifc ?? bcf ?? files[0];
+    // 모형 위에서 보는 것: 이슈(BCF)와 요구(IDS). 모형과 함께 놓으면 모형을 연 뒤에 하나씩 연다(38차)
+    const over = [BCF_NAME, IDS_NAME].flatMap((name) => files.find((x) => name.test(x.name)) ?? []);
+    if (ifc && over.length) {
+      let ok = await this.openFirst(files.filter((x) => !over.includes(x)));
+      for (const x of over) ok &&= await this.openFile(x, x.name);
+      return ok;
+    }
+    const f = ifc ?? over[0] ?? files[0];
     if (!f) return false;
     if (ifc && files.length > 1) this.notify('info', `파일 ${fmtCount(files.length)}개 가운데 "${ifc.name}"만 엽니다. 파일은 하나씩 엽니다.`);
     return this.openFile(f, f.name);
@@ -679,6 +689,7 @@ export class IfcApp {
   /** source: 주소로 받은 파일의 주소(「링크 복사」) */
   async openFile(file: Blob, name: string, input: InputKind = 'local', remember = true, source?: string): Promise<boolean> {
     if (BCF_NAME.test(name)) return this.openIssues(file, name);
+    if (IDS_NAME.test(name)) return this.openIds(file, name);
     const ext = /\.ifczip$/i.test(name) ? 'ifczip' : /\.ifc$/i.test(name) ? 'ifc' : '';
     if (!ext) {
       this.notify('error', '.ifc·.ifczip 파일만 열 수 있습니다.');
@@ -903,6 +914,7 @@ export class IfcApp {
     this.gridSets = [];
     this.issuePanel?.close();
     this.comparePanel?.close();
+    this.idsPanel?.close();
     this.result = null;
     this.setDirty(false);
     this.undoLabel = this.redoLabel = undefined;
@@ -1626,6 +1638,7 @@ export class IfcApp {
     if (this.primary !== null) this.renderProps();
     void this.recolor();
     this.comparePanel?.changed();
+    this.idsPanel?.changed();
   }
 
   /** 층의 이름이 바뀌었으면 층 탭·상태 막대의 격리 글·검색의 층 고르기도 새 이름으로(24차 — 전에는 다시 열 때까지 앞 이름이었다. 층 평면 DXF의 이름도 이 값) */
@@ -2267,35 +2280,44 @@ export class IfcApp {
     return !!this.narrow?.matches && (this.showPanel('right', false), true);
   }
 
-  // ───────────────────────── 앞 판과 비교 ─────────────────────────
+  // ───────────────────────── 앞 판과 비교 · IDS 검사 ─────────────────────────
+
+  /** 결과 목록 탭(비교·IDS)이 앱에서 쓰는 것 */
+  private results(): ResultHost {
+    return {
+      client: this.client,
+      index: () => this.index,
+      drawn: () => this.builder?.products.keys() ?? [],
+      read: readBytes,
+      select: (ids, fit) => {
+        this.select(ids);
+        if (fit) this.fitTo(ids);
+      },
+      isolate: (ids, label) => this.isolate(ids, label),
+      paint: (groups, legend) => this.paint(null, groups, legend),
+      unpaint: () => this.clearColors(),
+      issue: (ids, title, description) => {
+        // 이슈의 시점에 이 요소만 고른 것으로 적히게 한다
+        this.select(ids);
+        void this.issues().then((p) => p?.compose(title, description));
+      },
+      narrow: () => !!this.narrow?.matches,
+      peek: () => {
+        this.peek();
+        // 누른 단추가 접힌 패널에 있으니 초점은 패널을 다시 여는 단추로
+        this.btn.right.focus();
+      },
+      notify: (kind, text) => void this.notify(kind, text),
+      save: async (blob, name) => (await saveBlob(blob, name)).via !== 'cancelled',
+      exportName: (ext, tail) => exportName(this.docName ?? 'model', tail, ext),
+    };
+  }
 
   /** 「비교」 탭을 나눠 받아 채운다(39차) */
   private compare(): Promise<void> {
     return (this.compareStart ??= import('./compareview').then(
       ({ ComparePanel }) => {
-        const p = (this.comparePanel = new ComparePanel({
-          client: this.client,
-          other: this.opts.otherClient,
-          index: () => this.index,
-          drawn: () => this.builder?.products.keys() ?? [],
-          read: readBytes,
-          select: (ids, fit) => {
-            this.select(ids);
-            if (fit) this.fitTo(ids);
-          },
-          isolate: (ids, label) => this.isolate(ids, label),
-          paint: (groups, legend) => this.paint(null, groups, legend),
-          unpaint: () => this.clearColors(),
-          narrow: () => !!this.narrow?.matches,
-          peek: () => {
-            this.peek();
-            // 누른 단추가 접힌 패널에 있으니 초점은 패널을 다시 여는 단추로
-            this.btn.right.focus();
-          },
-          notify: (kind, text) => void this.notify(kind, text),
-          save: async (blob, name) => (await saveBlob(blob, name)).via !== 'cancelled',
-          exportName: (ext, tail) => exportName(this.docName ?? 'model', tail, ext),
-        }));
+        const p = (this.comparePanel = new ComparePanel({ ...this.results(), other: this.opts.otherClient }));
         this.rightBody.compare.replaceChildren(p.el);
       },
       () => {
@@ -2303,6 +2325,35 @@ export class IfcApp {
         this.notify('error', '비교 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
       },
     ));
+  }
+
+  /** 「IDS」 탭을 나눠 받아 채운다(40차) */
+  private ids(): Promise<IdsPanel | null> {
+    return (this.idsStart ??= import('./idsview').then(
+      ({ IdsPanel }) => {
+        const p = (this.idsPanel = new IdsPanel(this.results()));
+        this.rightBody.ids.replaceChildren(p.el);
+        return p;
+      },
+      () => {
+        this.idsStart = null;
+        this.notify('error', 'IDS 검사 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
+        return null;
+      },
+    ));
+  }
+
+  /** 끌어 놓은 IDS 요구 파일을 지금 모형에 댄다(40차) */
+  private async openIds(file: Blob, name: string): Promise<boolean> {
+    if (!this.index) {
+      this.notify('info', '먼저 IFC 파일을 연 뒤에 IDS 파일을 여세요. IDS에는 요구만 있고 모형은 없습니다.');
+      return false;
+    }
+    if (this.rightPanel.hidden) this.togglePanel('right');
+    this.rightTabs.select('ids');
+    const model = this.model;
+    const panel = await this.ids();
+    return !!panel && model === this.model && panel.load(file, name);
   }
 
   private showKeys(): void {
