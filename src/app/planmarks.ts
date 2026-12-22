@@ -8,7 +8,9 @@
  *   닫힌 입체가 아니면 위아래를 가르지 못하므로 수평면을 다 센다(밑면까지 섞이면 아래 조건에 걸려 그리지 않는다).
  * - 결정(2026-12-22 — 원칙: 확실하지 않으면 그리지 않음): 층 바닥과 절단 높이 사이에 디딤면이 셋 이상이고, 단 높이가 50~300 mm로 고르며(같은 명세의 RiserHeight:
  *   「한 계단참 사이의 단 높이는 모두 같은 것으로 본다」 — 10% 또는 10 mm까지 봐줌), 디딤면 가운데가 100~1500 mm씩 45° 넘게 꺾이지 않고 나아가고, 절단 높이 아래에 그 단들 말고 이어지는 수평면이 없을 때만 그린다.
- *   낱개 디딤판(판마다 다른 요소)·두 단짜리·꺾인 계단참이 절단 높이 아래에 든 계단은 그리지 않는다.
+ *   낱개 디딤판(판마다 다른 요소)·두 단짜리는 그리지 않는다.
+ * - 계단참(23차): 45° 넘게 꺾이는 디딤면은 계단참일 때만 이어 그린다. 결정(2026-12-22 — 원칙: 확실하지 않으면 그리지 않음): 넓이가 디딤면 가운데값의 1.5배 이상이고 그 앞에 곧은 단이 둘 이상이며,
+ *   꺾인 뒤의 단도 위의 조건(고른 단 높이·비슷한 넓이)대로 이어질 때다. 여느 디딤면에서 꺾이면 단이 아니라 다른 판이 섞인 것일 수 있어 그리지 않는다.
  * - 그림: 첫 디딤면의 앞 끝에서 절단 높이 바로 아래 디딤면의 가운데까지 디딤면 가운데를 잇는 선과 그 끝의 화살촉. 절단 높이 위의 단은 층 평면에 그려지지 않으므로 화살표도 거기서 끝난다.
  *   결정(2026-12-22): 화살표는 늘 오르는 쪽을 가리킨다. 나라·사무소마다 「그 층에서 가는 쪽」으로 그리기도 하지만(검색 요지), 여기서 그리는 것은 그 층 바닥에서 올라가는 계단뿐이라 두 관례가 같은 쪽이다.
  */
@@ -83,10 +85,11 @@ export function stairClimbs(elements: readonly CutElement[], cut: CutOptions, fl
     if (steps.length < 3) continue;
     const moves = steps.slice(1).map((s, i) => ({ rise: s.z - steps[i]!.z, x: s.x - steps[i]!.x, y: s.y - steps[i]!.y }));
     const rise = median(moves.map((m) => m.rise));
+    const landing = median(steps.map((s) => s.area)) * 1.5;
     const sure = moves.every((m, i) => {
       const run = Math.hypot(m.x, m.y), p = moves[i - 1];
       return (
-        m.rise > 0.05 && m.rise < 0.3 && Math.abs(m.rise - rise) <= Math.max(0.01, rise * 0.1) && run > 0.1 && run < 1.5 && (!p || m.x * p.x + m.y * p.y >= Math.SQRT1_2 * run * Math.hypot(p.x, p.y))
+        m.rise > 0.05 && m.rise < 0.3 && Math.abs(m.rise - rise) <= Math.max(0.01, rise * 0.1) && run > 0.1 && run < 1.5 && (!p || m.x * p.x + m.y * p.y >= Math.SQRT1_2 * run * Math.hypot(p.x, p.y) || (i > 1 && steps[i]!.area >= landing))
       );
     });
     // 뺀 작은 면이 마지막 단 위에 더 있으면(좁아지며 이어지는 단·난간) 어디까지 오르는지 알 수 없다

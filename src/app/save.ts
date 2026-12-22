@@ -12,6 +12,8 @@ import { uiText } from './screen';
 export interface FileHandleLike {
   name: string;
   createWritable(): Promise<{ write(data: Blob): Promise<void>; close(): Promise<void> }>;
+  /** 디스크 파일(바이트를 메모리에 두지 않는다 — 큰 파일을 저장한 뒤 이 문서의 원본으로 쥔다) */
+  getFile?(): Promise<Blob>;
 }
 type SavePicker = (opt: { suggestedName?: string; types?: { description: string; accept: Record<string, string[]> }[] }) => Promise<FileHandleLike>;
 

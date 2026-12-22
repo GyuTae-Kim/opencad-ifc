@@ -178,6 +178,11 @@ button, input { font: inherit; color: inherit; }
 @media (max-width: 340px) {
   .cv-options { grid-template-columns: 1fr; }
 }
+/* 손가락 기기: 아이폰 Safari가 누른 칸을 확대하지 않게 글은 16px, 보기 글만 전과 같은 크기(23차 — 앱 styles.css와 같은 까닭) */
+@media (pointer: coarse) {
+  .cv-field input { font-size: 16px; }
+  .cv-field input::placeholder { font-size: 13px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .cv-drop { transition: none; }
 }

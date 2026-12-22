@@ -1569,6 +1569,28 @@ describe('arrows up the stairs in the storey plan (pure, 22차)', () => {
     expect(path.slice(-2)).toEqual([-0.8, 0]);
   });
 
+  /** 네 단 +X · 계단참(1 m × depth) · 그 뒤 두 단(i번째 단의 평면 상자 next) — 1.2 m 아래에 일곱 */
+  const landed = (next: (i: number) => [number, number, number, number], depth: number, extra = 0): CutMesh[] => [
+    ...treads(4),
+    solid(boxMesh(4 * G, 0, 5 * R - 0.05, 4 * G + 1, depth, 5 * R)),
+    ...[0, 1].map((i) => {
+      const [x0, y0, x1, y1] = next(i), z = (6 + i) * R + extra;
+      return solid(boxMesh(x0, y0, z - 0.05, x1, y1, z));
+    }),
+  ];
+
+  it('goes on over a landing that turns below the cut, when the steps go on after it (23차)', () => {
+    // 전에는 계단참에서 꺾이면 화살표가 없었다. 디딤면 가운데 → 계단참 가운데 → 다음 디딤면 가운데
+    const quarter = climb(stair(landed((i) => [4 * G, 1 + i * G, 4 * G + 1, 1 + (i + 1) * G], 1)))!;
+    expect(quarter[0]).toEqual([0, 0.5, 1.62, 0.5, 1.62, 1.42]);
+    // 되돌아 오르는 계단(두 줄이 나란하고 계단참이 두 줄 너비)
+    const half = climb(stair(landed((i) => [(3 - i) * G, 1.1, (4 - i) * G, 2.1], 2.1)))!;
+    expect(half[0]).toEqual([0, 0.5, 0.98, 0.5, 1.62, 1.05, 0.98, 1.6, 0.7, 1.6]);
+    // 화살촉은 꺾인 뒤의 쪽을 가리킨다
+    expect(half[1]!.slice(2, 4)).toEqual([0.7, 1.6]);
+    expect(half[1]![0]).toBeGreaterThan(0.7);
+  });
+
   it('draws nothing where the way up is not certain', () => {
     // 네 단 뒤에 +Y로 꺾여 너비 w로 이어지는 계단
     const turned = (w: number): CutMesh[] =>
@@ -1577,7 +1599,10 @@ describe('arrows up the stairs in the storey plan (pure, 22차)', () => {
       'two steps': treads(2),
       'uneven risers': treads(16, (i) => (i + 1) * R + (i === 3 ? 0.04 : 0)),
       'a pile of slabs that does not move on': Array.from({ length: 8 }, (_, i) => solid(boxMesh(0, 0, (i + 1) * R - 0.05, 1, 1, (i + 1) * R))),
-      'a landing that turns 90° below the cut': turned(1),
+      'a turn on an ordinary tread, not on a landing': turned(1),
+      // 계단참(1×1 m) 앞에 단이 하나뿐이거나, 계단참 뒤의 단 높이가 다르면 이어지는지 알 수 없다
+      'a landing right after the first step': [...treads(1), solid(boxMesh(G, 0, 2 * R - 0.05, G + 1, 1, 2 * R)), ...[2, 3].map((i) => solid(boxMesh(G, 1 + (i - 2) * G, (i + 1) * R - 0.05, G + 1, 1 + (i - 1) * G, (i + 1) * R)))],
+      'another riser after the landing': landed((i) => [4 * G, 1 + i * G, 4 * G + 1, 1 + (i + 1) * G], 1, 0.04),
       'steps that go on much narrower after the turn': turned(0.25),
       'undersides mixed in (not a closed solid)': treads(16).map((m) => ({ ...m, closed: false })),
       'treads above the cut only': treads(16, (i) => 1.3 + (i + 1) * R),

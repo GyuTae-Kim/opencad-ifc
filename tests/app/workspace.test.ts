@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IfcApp, SHARE_LIMIT } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { closeMenu, openMenu } from '../../src/app/menu';
@@ -224,12 +225,99 @@ describe('workspace', () => {
     expect(box.worker!.last('open')).toMatchObject({ t: 'open', name: 'tower.ifc' });
   });
 
+  it('opens the saved file, not the one before the edits, with 「다시 열기」 after a save (23차)', async () => {
+    // 전에는 처음 연 파일을 다시 열어, 저장까지 한 고침이 사라진 모형이 나왔다. 200 MB를 넘으면 메모리의 Blob 대신 저장한 디스크 파일을 쥐고, 그것도 없으면 단추를 두지 않는다
+    const cases: [string, number, boolean, string | null][] = [
+      ['small', 10, false, 'SAVED EDIT'],
+      ['large, written to a chosen file', SHARE_LIMIT + 1, true, 'DISK FILE'],
+      ['large, downloaded', SHARE_LIMIT + 1, false, null],
+    ];
+    for (const [label, size, chosen, want] of cases) {
+      const { app, root, w, req, opening, box } = await opened();
+      w.emit({ t: 'index', req, data: smallIndex() });
+      w.emit({ t: 'geometryDone', req, products: 3, failed: 0 });
+      await opening;
+      const editing = app.edit({ c: 'setAttr', targets: [10], attr: 'Name', value: '벽-02' });
+      await tick();
+      w.emit({ t: 'changed', req: w.last('edit')!.req, summary: { model: 1, label: '이름', elements: [10], dirty: true, undo: '이름' } });
+      await editing;
+      vi.stubGlobal('showSaveFilePicker', chosen ? async () => ({ name: 'small.ifc', createWritable: async () => ({ write: async () => {}, close: async () => {} }), getFile: async () => new Blob(['DISK FILE']) }) : undefined);
+      URL.createObjectURL = () => 'blob:x';
+      const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+      const saving = app.save();
+      await until(() => w.last('save'));
+      const file = new Blob(['SAVED EDIT']);
+      Object.defineProperty(file, 'size', { value: size });
+      w.emit({ t: 'saved', req: w.last('save')!.req, file, report: { bytes: 1, created: 0, modified: 1, deleted: 0, problems: [], ms: 1 } });
+      await saving;
+      await tick();
+      w.crash('out of memory');
+      await tick();
+      const again = [...root.querySelectorAll<HTMLButtonElement>('.toast-act')].find((b) => b.textContent === '다시 열기');
+      expect(!!again, label).toBe(want !== null);
+      if (again) {
+        again.click();
+        await until(() => box.made >= 2 && box.worker!.last('open'));
+        expect(new TextDecoder().decode(box.worker!.last('open')!.bytes as ArrayBuffer), label).toBe(want);
+      }
+      vi.unstubAllGlobals();
+      click.mockRestore();
+      document.body.innerHTML = '';
+    }
+  });
+
   it('cancels opening and returns to the start screen when no index arrived', async () => {
     const { app, root, w, opening } = await opened();
     app.cancel();
     await expect(opening).resolves.toBe(false);
     expect(w.last('cancel')).toBeDefined();
     expect(root.querySelector<HTMLElement>('.start-screen')!.hidden).toBe(false);
+  });
+});
+
+describe('panels on a narrow screen (23차)', () => {
+  const setup = async (narrow: boolean) => {
+    let turn: ((e: { matches: boolean }) => void) | undefined;
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: narrow && q.includes('max-width: 759px'), addEventListener: (_: string, f: (e: { matches: boolean }) => void) => q.includes('759px') && (turn = f) }));
+    const { root } = await opened();
+    vi.unstubAllGlobals();
+    const btn = (label: string): HTMLButtonElement => root.querySelector<HTMLButtonElement>(`.toolbar button[aria-label="${label}"]`)!;
+    // [왼쪽 보임, 왼쪽 단추 눌림, 오른쪽 보임, 오른쪽 단추 눌림]
+    const now = (): boolean[] => [['왼쪽 패널', '.panel.left'], ['오른쪽 패널', '.panel.right']].flatMap(([label, sel]) => [!root.querySelector<HTMLElement>(sel!)!.hidden, btn(label!).getAttribute('aria-pressed') === 'true']);
+    return { now, press: (label: string): boolean[] => (btn(label).click(), now()), turn: (matches: boolean): boolean[] => (turn!({ matches }), now()) };
+  };
+  const LEFT = [true, true, false, false], RIGHT = [false, false, true, true], BOTH = [true, true, true, true], NONE = [false, false, false, false];
+
+  it('folds the other panel when one is opened, because both cover the same place', async () => {
+    // 전에는 속성(오른쪽)을 연 채 「왼쪽 패널」을 누르면 단추는 눌리는데 패널은 속성 밑에 가려졌다
+    const { now, press } = await setup(true);
+    expect([now(), press('오른쪽 패널'), press('왼쪽 패널'), press('오른쪽 패널'), press('오른쪽 패널')]).toEqual([NONE, RIGHT, LEFT, RIGHT, NONE]);
+  });
+
+  it('keeps both side by side on a wide screen and only the right one once the screen turns narrow', async () => {
+    const { now, press, turn } = await setup(false);
+    expect([now(), press('왼쪽 패널'), press('왼쪽 패널'), turn(true), turn(false)]).toEqual([BOTH, RIGHT, BOTH, RIGHT, RIGHT]);
+  });
+});
+
+describe('text size of the fields on a touch device (23차)', () => {
+  it('is 16px in the app and on the CSV converter page (smaller text makes iPhone Safari zoom in), with the hint text at its old size', () => {
+    // 규칙이 뒤의 같은 세기 규칙에 지지 않는지까지: 글자를 넣는 칸의 글자 크기는 손가락 기기 묶음이 맨 끝에 정한다
+    const wants: [string, string[]][] = [
+      ['src/app/styles.css', ["input[type='text']", "input[type='url']", 'select']],
+      ['src/convert/convert.css', ['.cv-field input']],
+    ];
+    for (const [file, fields] of wants) {
+      const css = readFileSync(file, 'utf8').replace(/\/\*[^]*?\*\//g, '');
+      const at = [...css.matchAll(/@media \(pointer: coarse\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)].find((m) => m[1]!.includes('16px'));
+      expect(at, file).toBeDefined();
+      const rules = (text: string): [string[], string][] => [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => [m[1]!.split(',').map((s) => s.trim()), m[2]!]);
+      const touch = rules(at![1]!);
+      for (const f of fields) expect(touch.some(([s, d]) => s.includes(f) && /font-size: 16px/.test(d)), `${file} ${f}`).toBe(true);
+      expect(touch.some(([s, d]) => s.some((x) => x.endsWith('input::placeholder')) && /font-size: 13px/.test(d)), `${file} 보기 글`).toBe(true);
+      const later = rules(css.slice(at!.index + at![0].length)).filter(([s, d]) => /font(-size)?:/.test(d) && s.some((x) => /(^|[ >])(input|select)\b(?!::)/.test(x)));
+      expect(later, file).toEqual([]);
+    }
   });
 });
 
