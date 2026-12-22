@@ -107,15 +107,18 @@ export function commonMotion(seen: readonly Seen[]): Motion | null {
     const reach = Math.max(1, ...list.map((s) => apart(s.p, p)));
     const mids = turns.map((r) => median(list.map((s) => off(s, { r, p, q }))) + reach * median(list.filter((s) => s.at).map((s) => turned(s, r))));
     const r: number[] = turns[mids.findIndex((v) => v <= 1.2 * Math.min(...mids) + NEAR / 10)]!;
-    best = { r, p, q, in: seen.filter((s) => off(s, { r, p, q }) <= LOOSE && turned(s, r) <= LOOSE) };
+    // 조금 옮기거나 두꺼워진 요소(2 mm 안)가 가운데를 끌지 않게, 어긋남의 가운데 값에서 멀리 벗어난 것은 다음 번에 뺀다
+    const wide = Math.min(LOOSE, Math.max(NEAR, 5 * median(list.map((s) => off(s, { r, p, q })))));
+    best = { r, p, q, in: seen.filter((s) => off(s, { r, p, q }) <= wide && turned(s, r) <= LOOSE) };
     if (best.in.length < enough) return null;
   }
   const { r, p, q } = best;
   const placed = best.in.filter((s) => s.at);
   const near = Math.min(LOOSE, Math.max(NEAR, 3 * median(best.in.map((s) => off(s, best!)))));
-  const turn = Math.min(LOOSE, Math.max(TURN, 3 * median(placed.map((s) => turned(s, r)))));
-  const still = twist(r, ONE) <= turn && best.in.every((s) => apart(s.p, s.q) <= near);
-  if (still && near === NEAR && turn === TURN) return null;
+  // 형상의 점만 본 것이면 축을 견줄 수 없다: 모형의 끝에서 near만큼도 벌어지지 않는 각은 돌지 않은 것이다(반올림의 어긋남이 1e-6 rad쯤의 회전으로 읽힌다)
+  const turn = Math.min(LOOSE, Math.max(TURN, placed.length ? 3 * median(placed.map((s) => turned(s, r))) : near / Math.max(1, ...best.in.map((s) => apart(s.p, p)))));
+  const still = twist(r, ONE) <= turn && best.in.every((s) => apart(s.p, carryPoint({ r, from: p, to: q } as Motion, ...s.p)) <= near);
+  if (still && near === NEAR && (turn === TURN || !placed.length)) return null;
   return { ...(still ? { r: ONE, from: [0, 0, 0], to: [0, 0, 0] } : { r, from: p, to: q }), near, turn, still, points: placed.length * 2 < best.in.length };
 }
 

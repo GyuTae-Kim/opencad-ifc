@@ -356,6 +356,24 @@ describe('모형 전체의 이동(41차)', () => {
     expect([Math.abs(x! - 100) < 2e-3, Math.abs(y!) < 2e-3, Math.abs(z!) < 2e-3]).toEqual([true, true, true]);
   });
 
+  it.each<[string, Opts]>([['mm 첫째 자리', { digits: 1 }], ['mm 둘째 자리', { digits: 2 }], ['m 넷째 자리', { unit: 'm', digits: 4 }], ['m 다섯째 자리', { unit: 'm', digits: 5 }]])('형상의 점을 %s까지 적은 파일은 넓이와 부피가 그만큼 달라져도 그대로다(옮기고 돌린 파일도)', async (_, cut) => {
+    // 비스듬한 얇은 벽: 점의 0.05 mm가 두께에 바로 든다
+    const thin = Array.from({ length: 24 }, (_, i): Part => ({ g: 20 + i, name: `얇은 벽 ${i}`, at: [(i % 6) * 3100.37 + 0.21, Math.floor(i / 6) * 2700.73, 0], turn: 7.3 * i, size: [2000 + 137 * i, 50, 2500] }));
+    const to = thin.map((p) => (p.g === 25 ? { ...p, size: [p.size![0], 52, 2500] as [number, number, number] } : p));
+    for (const go of [{}, { spin: 23.5, move: [12345, 6789, 0] as [number, number, number] }]) {
+      const r = await compare(file(thin, { inPoints: true }), file(to, { inPoints: true, ...cut, ...go }));
+      expect([r.rows.map((x) => x.name), !!r.whole && !r.whole.motion.still]).toEqual([['얇은 벽 5'], 'spin' in go]);
+    }
+    // 옮기기만 한 파일은 반올림의 어긋남을 회전으로 적지 않는다
+    const by = await compare(file(thin, { inPoints: true }), file(thin, { inPoints: true, ...cut, move: [12345, 6789, 0] }));
+    expect([by.rows.length, moved(by).map((x) => x.split(':')[0])]).toEqual([0, ['이동']]);
+  });
+
+  it('0.1 mm보다 적게 두꺼워진 판은 반올림이 아니라 바뀐 것이다', async () => {
+    const plate = (d: number): string => file(but(2, { size: [3000, d, 3000] }), { inPoints: true });
+    expect((await compare(plate(0.85), plate(0.9))).rows.map((x) => [x.name, x.diffs.some((d) => d.word === '부피')])).toEqual([['벽 2', true]]);
+  });
+
   it('측량 좌표를 끊은 파일에서도 정말 옮긴 벽(10 mm)과 늘인 벽(20 mm)은 바뀐 것이다', async () => {
     const to = alter(22, { at: [2 * 5000 + 1234.5 + 10, 2 * 7000 - 321.25, 0] }).map((p) => (p.g === 26 ? { ...p, size: [3686, 200, 2700] as [number, number, number] } : p));
     const r = await compare(file(HOUSE, { inPoints: true, move: FAR, spin: 30 }), file(to, { inPoints: true, move: FAR, spin: 30, unit: 'm', digits: 3 }));

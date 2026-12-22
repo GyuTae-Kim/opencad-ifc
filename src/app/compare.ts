@@ -95,8 +95,10 @@ const LOOK_SHAPES = 40;
 /** 전체 이동으로 보는 끝: 함께 옮겨지지 않은 요소가 이만큼까지(하나는 늘 봐준다), 그 가운데 제자리에 남은 요소는 이만큼까지 */
 const APART = 0.1;
 const STAYED = 0.01;
-/** 두 형상이 맞는지 차례로 넓혀 보는 거리(m) */
-const LEVELS = [NEAR, 2.5e-4, 5e-4, 1e-3, LOOSE];
+/** 두 형상이 맞는지 차례로 넓혀 보는 거리(m). 맞은 거리의 1.5배까지 같은 자리로 본다(0.1 mm로 적은 파일은 요소에 따라 0.1 mm를 조금 넘게 어긋난다) */
+const LEVELS = [NEAR / 2, NEAR, 2.5e-4, 5e-4, 1e-3, LOOSE];
+/** 꼭짓점이 모두 맞는 두 형상의 넓이·부피가 점의 반올림으로 달라졌다고 보는 끝(0.85 mm 판이 0.9 mm가 된 것은 반올림이 아니다) */
+const ROUNDED = 0.01;
 /** 원점에서 이보다 먼 모형은 기준점을 모형 가운데로 적는다(m) */
 const FAR = 1e4;
 
@@ -272,8 +274,8 @@ export async function compareModels(now: Side, old: Side, length: (metres: numbe
     const m = found ?? { r: [1, 0, 0, 0, 1, 0, 0, 0, 1], from: [0, 0, 0], to: [0, 0, 0], near: NEAR, turn: TURN, still: true, points: true };
     const need = shapes.map(([p, q]) => LEVELS.find((e) => fits(p.points, q.points, relative(m, p, q), e)) ?? Infinity).sort((p, q) => p - q);
     const level = need[Math.floor(0.6 * (need.length - 1))] ?? Infinity;
-    if (level === Infinity || (!found && level === NEAR)) return null;
-    return level > NEAR ? { ...m, near: Math.min(LOOSE, Math.max(m.near, 1.5 * level)) } : m;
+    if (level === Infinity || (!found && 1.5 * level <= NEAR)) return null;
+    return { ...m, near: Math.min(LOOSE, Math.max(m.near, 1.5 * level)) };
   }
 
   /** 존·시스템·그룹의 구성원: 더해지고 빠진 것(적힌 차례는 보지 않는다) */
@@ -455,9 +457,10 @@ function diffShapes(was: Shape | null, now: Shape | null, wasAt: At, atNow: At, 
   if (!old || !now) return [...moved(atOld, atNow, length, close, turning), { kind: 'shape', word: '정의가 다름(형상을 다 만들지 못해 견주지 못함)', before: null, after: '' }];
   // 원점의 차이만큼 옮겨 견준다
   const d = [0, 1, 2].map((k) => old.origin[k]! - now.origin[k]!) as [number, number, number];
-  // 점을 반올림해 적은 파일은 넓이와 부피도 그만큼(모서리 길이 × 거리, 넓이 × 거리) 다르다
-  const slack = close > NEAR ? close : 0;
-  const alike = near(old.area, now.area, 1e-5, slack * Math.max(old.rim, now.rim)) && near(old.volume, now.volume, 1e-5, slack * Math.max(old.area, now.area));
+  // 점을 반올림해 적은 파일은 넓이와 부피도 그만큼(모서리 길이 × 거리, 넓이 × 거리) 다르다. 자릿수가 다른 파일로 보이지 않으면 1%까지만
+  const slack = (bound: number, of: number): number => Math.min(close * bound, close > NEAR ? Infinity : ROUNDED * of);
+  const [rim, area] = [Math.max(old.rim, now.rim), Math.max(old.area, now.area)];
+  const alike = near(old.area, now.area, 1e-5, slack(rim, area)) && near(old.volume, now.volume, 1e-5, slack(area, Math.max(Math.abs(old.volume), Math.abs(now.volume))));
   if (alike && fits(old.points, now.points, (x, y, z) => [x + d[0], y + d[1], z + d[2]], close)) return [];
   if (alike) {
     // 상자의 모서리만큼 옮기거나(원점은 그대로 두고 점을 옮겨 적은 파일), 배치의 차이만큼 옮기고 돌리면 맞는지
