@@ -9,7 +9,7 @@
  * - 편집은 edit 메시지(EditCommand), 되돌리기·다시 하기는 undo·redo, 저장은 save → 파일 시스템 접근 또는 내려받기.
  * - src/ifc/*는 값으로 가져오지 않는다(형은 contracts에서만).
  */
-import type { Mesh3d, Pick3d, PickEvent, MeasureResult, SectionState, Viewer3d } from 'opencad-viewer3d';
+import type { LineSet3d, Mesh3d, Pick3d, PickEvent, MeasureResult, Scene3d, SectionState, Viewer3d } from 'opencad-viewer3d';
 import type { ViewName } from 'opencad-viewer3d/viewkeys';
 import { adSlot } from 'opencad-site-kit/ads';
 import { beginOpen, showAnalyticsSettings, trackExport, type InputKind, type OpenAttempt } from 'opencad-site-kit/analytics';
@@ -17,7 +17,7 @@ import { isFramed } from 'opencad-site-kit/embed/app';
 import { openUrlFinalAllowed, openUrlInit, openUrlLink, resolveOpenUrl, type OpenUrlTarget } from 'opencad-site-kit/open-url';
 import type { ShareLanguage } from 'opencad-site-kit/share-html';
 import type { WeChatLanguage } from 'opencad-site-kit/wechat';
-import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
+import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type GridLines, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
 import { Cancelled, editErrorText, ModelClient, ModelError, openErrorText, propsErrorText, saveErrorText, skippedText, type OpenResult, type Stage } from './client';
 import { colorByDialog, colorGroups, legendView, type ColorGroup } from './colorby';
 import { loadViewerCore } from './core';
@@ -30,6 +30,7 @@ import { classList, diagnosticsView, storeyList, typeList, type Diagnostic } fro
 import { propsView, replaceProps, withSameType } from './propsview';
 import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } from './recent';
 import { saveBlob, saveReportDialog, type FileHandleLike, type SaveOutcome } from './save';
+import type { GridLayer } from './gridlayer';
 import type { MeasureKind, MeasureTool } from './measure';
 import type { SectionBoxTool } from './sectionbox';
 import { scheduleDialog } from './schedule';
@@ -74,7 +75,7 @@ export const TOOLS_NO_VIEWER = '3D 보기가 없어 전체 보기·표준 뷰·�
 /** 「층 평면 DXF로 저장」 곁 안내(툴팁, 17차). 층 평면 보기에서만 쓸 수 있다는 것까지 */
 export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소를 자른 단면선과 해치, 그 아래로 보이는 모서리, 문 열림, 계단 오름 화살표, 위쪽의 보·지붕(파선), 방의 번호·이름·면적을 IFC 클래스별 도면층의 DXF로 저장합니다. 층 목록에서 「평면」을 켜면 쓸 수 있습니다.';
 /** 「단면 DXF로 저장」 곁 안내(툴팁, 18차). 쓸 수 있는 때(축 단면·섹션 박스)와 섹션 박스는 고른 면 하나에서 상자 안만 그린다는 것까지 */
-export const SECTION_DXF_HINT = '단면 메뉴의 단면 X·Y·Z나 섹션 박스가 켜졌을 때 보이는 요소를 그 단면에서 자른 단면선과 해치, 그 너머로 보이는 모서리를 IFC 클래스별 도면층의 DXF로 저장합니다. 섹션 박스는 고른 면 하나에서 상자 안만 그립니다.';
+export const SECTION_DXF_HINT = '단면 메뉴의 단면 X·Y·Z나 섹션 박스가 켜졌을 때 보이는 요소를 그 단면에서 자른 단면선과 해치, 그 너머로 보이는 모서리, 방의 번호·이름을 IFC 클래스별 도면층의 DXF로 저장합니다. 섹션 박스는 고른 면 하나에서 상자 안만 그립니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -160,6 +161,8 @@ export class IfcApp {
   private readonly sectionBar: HTMLElement;
   /** 섹션 박스 손잡이 칸(3D 보기 위 — 손잡이는 섹션 박스 도구가 넣는다, 9차) */
   private readonly boxLayer: HTMLElement;
+  /** 격자 축 이름 칸(3D 보기 위 — 이름은 GridLayer가 넣는다, 37차) */
+  private readonly gridTags: HTMLElement;
   private readonly status: { schema: HTMLElement; unit: HTMLElement; count: HTMLElement; geom: HTMLElement; progress: HTMLProgressElement; sel: HTMLElement; iso: HTMLElement; measure: HTMLElement; map: HTMLElement; box: HTMLElement; dirty: HTMLElement; cancel: HTMLButtonElement };
   private readonly btn: Record<'open' | 'fit' | 'views' | 'section' | 'measure' | 'xray' | 'color' | 'schedule' | 'undo' | 'redo' | 'save' | 'left' | 'right' | 'theme' | 'more', HTMLButtonElement>;
 
@@ -219,6 +222,9 @@ export class IfcApp {
   private readonly said = new Map<HTMLElement, () => string>();
   /** 각도·면적 측정(뷰어와 함께 받는다) */
   private mtool: MeasureTool | null = null;
+  /** 격자 축선(37차)과 장면에 넣은 선 묶음 — 형상을 다 만든 뒤에 넣는다 */
+  private gridLayer: GridLayer | null = null;
+  private gridSets: LineSet3d[] = [];
   /** 섹션 박스 손잡이(뷰어와 함께 받는다, 9차) */
   private boxTool: SectionBoxTool | null = null;
   /** 층 평면·단면 DXF를 만드는 중(19차 — 큰 모형은 나눠 만들어 그 사이 다시 누를 수 있다) */
@@ -342,7 +348,8 @@ export class IfcApp {
     this.legendSlot = h('div', { class: 'legend-slot' });
     this.sectionBar = h('div', { class: 'section-bar', hidden: true });
     this.boxLayer = h('div', { class: 'box-handles', hidden: true });
-    const view = h('main', { class: 'view', 'aria-label': '3D 보기' }, this.viewHost, this.boxLayer, this.sectionBar, this.legendSlot, this.busyEl);
+    this.gridTags = h('div', { class: 'grid-tags', 'aria-hidden': 'true' });
+    const view = h('main', { class: 'view', 'aria-label': '3D 보기' }, this.viewHost, this.gridTags, this.boxLayer, this.sectionBar, this.legendSlot, this.busyEl);
 
     const cancel = h('button', { type: 'button', class: 'mini', hidden: true }, '취소');
     cancel.addEventListener('click', () => this.cancel());
@@ -816,7 +823,40 @@ export class IfcApp {
     s.cancel.hidden = true;
     s.geom.textContent = r.failed ? `형상 ${fmtCount(r.products)}개 · 실패 ${fmtCount(r.failed)}개` : `형상 ${fmtCount(r.products)}개`;
     this.renderDiagnostics();
+    this.drawGrids();
     if (!this.touchedView && this.viewer && this.sceneSet) void this.viewer.fit();
+  }
+
+  /**
+   * 격자 축선을 장면에 넣는다(37차 — 형상을 다 만든 뒤 한 번). 장면 범위는 형상만으로 주어 단면·측정·전체 보기가 격자가 없을 때와 같게 한다.
+   * 형상이 하나도 없는 파일은 격자만으로 장면을 세운다
+   */
+  private drawGrids(): void {
+    const grids = this.index?.grids;
+    const v = this.viewer;
+    const b = this.builder;
+    if (!grids || !v || !b || !this.gridLayer || this.gridSets.length || this.client.openReq) return;
+    this.gridSets = this.gridLayer.load(grids, !b.meshes.length);
+    const first = !this.sceneSet;
+    v.setScene(this.scene(), first ? { incremental: true } : { keepView: true, incremental: true });
+    this.sceneSet = true;
+    this.resetApplied();
+    if (first && this.planned !== null) this.cutPlan();
+    this.applyVisibility();
+    this.applyLooks();
+    this.applyHighlight();
+  }
+
+  /** 뷰어에 줄 장면 */
+  private scene(): Scene3d {
+    const b = this.gridSets.length ? this.builder!.bounds() : null;
+    return { name: this.docName ?? '', units: 'm', meshes: [...this.builder!.meshes], lines: [...this.gridSets], ...(b ? { bounds: { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] } } : {}) };
+  }
+
+  /** 층 평면에 그릴 격자(37차 — GridLayer.forPlan). 층 평면이 아니면 없다 */
+  private planGrids(): GridLines[] {
+    const s = this.index?.storeys.find((x) => x.id === this.planned);
+    return (s && this.tree && this.gridLayer?.forPlan(this.index!.storeys, s, this.tree, this.vis, this.storeyOnly === s.id)) || [];
   }
 
   /** 문서를 닫고 상태를 비운다(작업 화면은 그대로 — 부르는 쪽이 정한다) */
@@ -835,6 +875,8 @@ export class IfcApp {
     this.tree = null;
     this.vis = new Visibility(null);
     this.builder = null;
+    this.gridLayer?.clear();
+    this.gridSets = [];
     this.result = null;
     this.setDirty(false);
     this.undoLabel = this.redoLabel = undefined;
@@ -910,6 +952,7 @@ export class IfcApp {
           map: () => this.index?.map,
           mapped: (text) => this.mapStatus(text),
         });
+        this.gridLayer = new core.GridLayer(v, this.gridTags);
         // 면적 측정: 마우스·펜 아래 면 미리 강조(8차)
         this.mtool.watchHover(this.viewHost);
         this.boxTool = new core.SectionBoxTool(v, this.boxLayer, {
@@ -934,6 +977,7 @@ export class IfcApp {
         this.queue.push(...this.builder.meshes);
         this.flush();
       }
+      if (v) this.drawGrids();
       // 서는 동안 고른 측정(12차): 서지 못했으면 단추 눌림·상태 막대 안내를 걷고 알린다(섰으면 위에서 이미 걸었다)
       if (!v && this.measureKind) {
         this.setMeasure(null);
@@ -988,7 +1032,10 @@ export class IfcApp {
     v.onMeasure((m: MeasureResult | null) => this.onMeasure(m));
     v.onSectionChange((s: SectionState | null, all: SectionState[]) => this.onSection(s, all));
     // 섹션 박스 손잡이는 면 가운데의 화면 자리를 따른다(카메라·3D 보기 크기가 바뀐 그림마다)
-    v.onCameraChange(() => this.boxTool?.place());
+    v.onCameraChange(() => {
+      this.boxTool?.place();
+      this.gridLayer?.place();
+    });
     v.onContextLost(() => this.notify('warn', '그래픽 문맥을 잃었습니다. 브라우저가 되찾으면 다시 그립니다.'));
     // 측정 길이 글은 측정 도구가 만든다(8차 — 유효 숫자로 줄여 float32 그물의 끝자리 잡음을 걷는다). 도구는 이 알림 전에 만든다
     v.setMeasureFormat((m, core) => {
@@ -1020,7 +1067,7 @@ export class IfcApp {
     const fresh = this.queue.splice(0);
     const total = b.meshes.length;
     if (!this.sceneSet) {
-      v.setScene({ name: this.docName ?? '', units: 'm', meshes: [...b.meshes], lines: [] }, { incremental: true });
+      v.setScene(this.scene(), { incremental: true });
       this.sceneSet = true;
       this.resetApplied();
       // 새 장면(keepView 없이)은 코어가 단면을 걷고 시점을 돌린다 — 형상보다 먼저 누른 층 평면을 다시 건다(11차)
@@ -1029,7 +1076,7 @@ export class IfcApp {
       // setMesh는 장면 그물 목록을 복사하므로 (새 그물 × 전체)가 작을 때만
       for (const m of fresh) v.setMesh(m);
     } else {
-      v.setScene({ name: this.docName ?? '', units: 'm', meshes: [...b.meshes], lines: [] }, { keepView: true, incremental: true });
+      v.setScene(this.scene(), { keepView: true, incremental: true });
       this.resetApplied();
     }
     this.applyVisibility();
@@ -1058,6 +1105,11 @@ export class IfcApp {
         v.setItemVisible(m, on);
       }
     }
+    if (!this.gridSets.length) return;
+    // 층 평면에서는 절단 높이 바로 아래로 옮겨 바닥에 가리지 않게
+    const s = this.index?.storeys.find((x) => x.id === this.planned);
+    const plan = s && new Set(this.planGrids().map((g) => g.id));
+    this.gridLayer?.show((id) => (plan ? plan.has(id) : this.vis.visible(id)), s && planCutZ(s, this.index!.shift) - 0.001);
   }
 
   /** 겉모습(X-ray·색칠)을 뷰어에 건다(바뀐 그물만) */
@@ -1086,7 +1138,8 @@ export class IfcApp {
   private applyHighlight(): void {
     const v = this.viewer;
     if (!v) return;
-    const ids = this.meshesFor(this.expandSelection());
+    const all = this.expandSelection();
+    const ids = [...this.meshesFor(all), ...this.gridsFor(all)];
     v.highlight(ids.length ? ids : null);
   }
 
@@ -1108,6 +1161,11 @@ export class IfcApp {
     const out: string[] = [];
     for (const id of ids) out.push(...b.meshesOf(id));
     return out;
+  }
+
+  /** 그 가운데 격자의 선 묶음 */
+  private gridsFor(ids: readonly ExpressId[]): string[] {
+    return this.gridSets.filter((_, i) => ids.includes(this.index!.grids![i]!.id)).map((g) => g.id);
   }
 
   private onPick(p: Pick3d | null, e: PickEvent): void {
@@ -1150,8 +1208,23 @@ export class IfcApp {
     this.renderProps();
   }
 
+  /** 존·시스템·그룹에 든 요소를 함께 고른다(37차). 보던 요소(id)는 맨 뒤에 두어 속성 칸이 그대로 그 요소를 보인다 */
+  private async selectGroup(group: ExpressId, id: ExpressId): Promise<void> {
+    const model = this.model;
+    try {
+      const ids = await this.client.members(group);
+      if (model !== this.model) return;
+      this.select(ids.includes(id) ? [...ids.filter((x) => x !== id), id] : ids);
+      this.notify('info', `${fmtCount(ids.length)}개를 함께 골랐습니다. 「격리」로 이것만 볼 수 있고, 일람표의 대상에서 「지금 고른 요소」를 고를 수 있습니다.`);
+    } catch (e) {
+      if (model === this.model) this.notify('error', () => propsErrorText(e));
+    }
+  }
+
   private fitTo(ids: Iterable<ExpressId>): void {
-    const m = this.meshesFor(ids);
+    let m = this.meshesFor(ids);
+    // 격자만 골랐을 때는 그 축선에(층처럼 형상이 있는 것은 형상에만 맞춘다)
+    if (!m.length) m = this.gridsFor([...ids]);
     if (m.length) void this.viewer?.fitItems(m);
   }
 
@@ -1176,7 +1249,7 @@ export class IfcApp {
     if (!ids) return;
     this.leavePlan(ids);
     this.storeyOnly = null;
-    this.vis.isolate(ids, '고른 것', true);
+    this.vis.isolate(ids, '고른 것', true, this.selected);
     this.visChanged();
   }
 
@@ -1414,6 +1487,8 @@ export class IfcApp {
     const token = ++this.propsToken;
     // 같은 요소를 다시 읽는 동안(고친 뒤·되돌리기)은 앞 표를 그대로 둔다(24차 — 전에는 고칠 때마다 비웠다 채워 굴림이 맨 위로 튀었다)
     const same = id === this.propsOf;
+    // 관계에서 다른 요소로 옮겨 가면(37차) 초점을 새 표의 같은 자리에 둔다 — 칸을 비우면 초점이 문서로 빠진다
+    const inside = !same && box.contains(document.activeElement);
     this.propsOf = id;
     if (id === null) {
       box.replaceChildren(h('p', { class: 'empty' }, '3D 보기나 트리에서 요소를 고르면 속성이 보입니다.'));
@@ -1425,7 +1500,9 @@ export class IfcApp {
       return own.length ? own : [id];
     };
     this.client.element(id).then(
-      (info: ElementInfo) => {
+      async (info: ElementInfo) => {
+        // 관계 칸은 3D 뷰어 조각에 든다. 받지 못했으면(따로 알렸다) 그 칸만 뺀다
+        const kit = info.relations && (await loadViewerCore().catch(() => null));
         if (token !== this.propsToken) return;
         replaceProps(
           box,
@@ -1438,8 +1515,10 @@ export class IfcApp {
               reach: () => withSameType(this.index?.types ?? [], targets()),
             },
             this.selected.size,
+            kit && kit.relationsView(info.relations!, { select: (ids) => this.select(ids), selectGroup: (g) => void this.selectGroup(g, id) }),
           ),
         );
+        if (inside) (box.querySelector<HTMLElement>('.relations summary') ?? box.querySelector('button'))?.focus({ preventScroll: true });
       },
       (e: unknown) => {
         if (token !== this.propsToken) return;
@@ -1775,6 +1854,8 @@ export class IfcApp {
   private onSection(s: SectionState | null, all: readonly SectionState[] = []): void {
     // 섹션 박스가 아니게 되면(축 단면·층 평면·끔·새 장면) 손잡이를 걷고, 아니면 손잡이 자리를 맞춘다
     this.boxTool?.sync(all);
+    // 잘려 나간 축선의 이름은 걷는다(37차)
+    this.gridLayer?.place();
     // 잰 면의 넓이는 자르고 남은 부분이라 자르는 자리를 따라간다(28차)
     this.mtool?.recut();
     // 단면(축 단면·섹션 박스·층 평면)이 켜진 동안 단면 단추를 눌린 모양으로(측정 단추와 같게 — 10차)
@@ -1926,6 +2007,7 @@ export class IfcApp {
         }),
         docName: () => this.docName ?? 'model',
         index: () => d,
+        selected: () => [...new Set(this.expandSelection())],
       },
       (tail, ext) => exportName(this.docName ?? 'model', tail, ext),
     );
@@ -1954,7 +2036,7 @@ export class IfcApp {
     const s = d?.storeys.find((x) => x.id === this.planned);
     const t = this.tree;
     if (!d || !s || !t) return;
-    return this.saveCutDxf((dxf) => dxf.planJob(planCutZ(s, d.shift), s.name || `#${s.id}`, d.shift, d.lengthUnit.toMetre, this.storeyOnly === s.id ? dxf.storeyAbove(d, t, s.id) : undefined));
+    return this.saveCutDxf((dxf) => dxf.planJob(planCutZ(s, d.shift), s.name || `#${s.id}`, d.shift, d.lengthUnit.toMetre, this.storeyOnly === s.id ? dxf.storeyAbove(d, t, s.id) : undefined, this.planGrids()));
   }
 
   /**
@@ -2012,8 +2094,9 @@ export class IfcApp {
           // 문 열림·위쪽 보·지붕(20차): 모델 워커가 멈췄으면(따로 알렸다) 그것만 빼고 저장한다
           j.symbols && ((ids) => this.client.planSymbols(ids).catch(() => null)),
           j.above && { include: (id) => j.above!.ids.has(id) && vis.outside(id), top: j.above.top },
-          // 방 글자(36차): 실 클래스는 기본으로 숨어 있으므로 클래스를 숨긴 것과 상관없이, 그 방을 따로 숨겼거나 격리 밖이면 뺀다
-          j.symbols && ((id) => !vis.hidden.has(id) && !vis.ghosted(id) && (!vis.isolated || vis.isolated.has(id))),
+          // 방 글자(36차 — 37차부터 단면에도): 실 클래스는 기본으로 숨어 있으므로 클래스를 숨긴 것과 상관없이, 그 방을 따로 숨겼거나 격리 밖이면 뺀다
+          (id) => !vis.hidden.has(id) && !vis.ghosted(id) && (!vis.isolated || vis.isolated.has(id)),
+          (ids) => this.client.planSymbols(ids).catch(() => null),
         )
         .finally(() => {
           clearTimeout(wait);

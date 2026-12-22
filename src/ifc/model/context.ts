@@ -13,6 +13,8 @@ export interface ModelCache {
   tree?: SpatialTree;
   types?: TypeIndex;
   psets?: PsetIndex;
+  /** 존·시스템·그룹 → 든 요소들(relations.ts) */
+  groups?: Map<number, number[]>;
   /** 검색 attr 조건용: 속성 이름 → (id → 값) */
   attrs?: Map<string, Map<number, string>>;
 }

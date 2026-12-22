@@ -24,6 +24,8 @@ export class Visibility {
   /** 숨긴 클래스에서 따로 보이게 한 요소(트리 줄의 보이기 단추 — setNodeVisible) */
   readonly shown = new Set<ExpressId>();
   isolated: Set<ExpressId> | null = null;
+  /** 격리하는 동안만 보이게 한 숨긴 클래스의 요소(37차 — 사용자가 하나하나 고른 실. 격리를 풀면 다시 숨는다) */
+  private lifted = new Set<ExpressId>();
   /** 격리 까닭(층만 보기·검색 결과 등 — 상태 막대 글) */
   isolateLabel = '';
   /** 격리 까닭이 화면 글(「고른 것」·「검색 결과」 — 한국어 원문, 번역층이 옮김)인지. 아니면 파일 글(층 이름) */
@@ -80,7 +82,7 @@ export class Visibility {
   /** 요소가 숨긴 클래스에 들어 숨는지(따로 보이게 한 요소는 아니다) */
   classHidden(id: ExpressId): boolean {
     const cls = this.tree ? this.tree.clsOf(id) : -1;
-    return cls >= 0 && this.hiddenClasses.has(cls) && !this.shown.has(id);
+    return cls >= 0 && this.hiddenClasses.has(cls) && !this.shown.has(id) && !this.lifted.has(id);
   }
 
   /**
@@ -101,8 +103,10 @@ export class Visibility {
     for (const id of ids) this.hidden.add(id);
   }
 
-  isolate(ids: Iterable<ExpressId>, label = '', ui = false): void {
+  /** own: 사용자가 바로 고른 요소들 — 숨긴 클래스(실)라도 격리하는 동안 보인다(37차 — 존의 실을 함께 고르고 「고른 것만 보기」를 누르면 빈 화면이었다) */
+  isolate(ids: Iterable<ExpressId>, label = '', ui = false, own: Iterable<ExpressId> = []): void {
     this.isolated = new Set(ids);
+    this.lifted = new Set(own);
     this.isolateLabel = label;
     this.isolateUi = ui;
     // 격리한 것은 숨김에서 꺼낸다(숨긴 요소를 격리하면 아무것도 안 보이지 않게)
@@ -112,6 +116,7 @@ export class Visibility {
   /** 숨김·격리를 모두 푼다(숨긴 클래스는 그대로 — 공간·개구부는 클래스 목록에서 켠다. 트리에서 따로 켠 요소도 그대로) */
   showAll(): void {
     this.hidden.clear();
+    this.lifted.clear();
     this.isolated = null;
     this.isolateLabel = '';
     this.isolateUi = false;

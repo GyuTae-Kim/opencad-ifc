@@ -26,9 +26,13 @@ export interface ModelIndexData {
   types: { id: ExpressId; cls: TypeCode; name: string; instances: Uint32Array }[];
   classes: { cls: TypeCode; name: string; count: number }[];
   layers: { name: string; elements: Uint32Array }[];
+  /** 격자(IfcGrid)의 축선(37차 — 축선이 있는 파일만) */
+  grids?: GridLines[];
   /** 모델 진단(작성 프로그램·단위·프록시 비율·층 미배정·수량 누락·원점 거리 등) */
   diagnostics: { code: string; level: 'info' | 'warn' | 'error'; count?: number; detail?: string }[];
 }
+/** 격자(IfcGrid) 하나: 축마다 이름(AxisTag — 비었으면 빈 글)과 꺾은선의 점(장면 좌표 xyz 차례) */
+export interface GridLines { id: ExpressId; axes: { tag: string; points: number[] }[] }
 /** tree.flags 비트 */
 export const TREE_SPATIAL = 1, TREE_HAS_GEOMETRY = 2, TREE_OPENING = 4, TREE_SPACE = 8;
 
@@ -49,6 +53,8 @@ export interface PropertyView {
   likelyUnit?: string;
   /** 고를 값이 정해진 속성(IfcPropertyEnumeratedValue)의 고를 값(EnumerationReference)과 지금 고른 것인지(36차) */
   choices?: { label: string; value: string | number; on: boolean }[];
+  /** 고칠 수 있는 범위 값(IfcPropertyBoundedValue)의 하한·상한과 설정값(37차 — 없는 값은 null, 설정값을 적을 수 없는 IFC2X3이면 둘뿐). 설정값 줄이면 빈 목록 — 위의 범위 줄에서 함께 고친다 */
+  bounds?: (number | null)[];
   /** 겹친 속성(IfcComplexProperty) 안의 값이라 고치지 않는다 */
   nested?: boolean;
 }
@@ -62,6 +68,30 @@ export interface PropertySetView {
   sharedBy: number;
   props: PropertyView[];
 }
+/**
+ * 요소에 적힌 관계 한 갈래(37차). whole·parts는 모음(IfcRelAggregates), nestIn·nested는 끼움(IfcRelNests), host·openings·fillers는 구멍(IfcRelVoidsElement·IfcRelFillsElement),
+ * spans·spanned는 여러 층 참조(IfcRelReferencedInSpatialStructure), zone·system·group은 IfcRelAssignsToGroup, document는 IfcRelAssociatesDocument
+ */
+export interface RelationView {
+  kind: 'whole' | 'parts' | 'nestIn' | 'nested' | 'host' | 'openings' | 'fillers' | 'spans' | 'spanned' | 'zone' | 'system' | 'group' | 'document';
+  items: RelationItem[];
+}
+export interface RelationItem {
+  id: ExpressId;
+  /** 이름(비었으면 빈 글 — 화면이 번호로 보인다) */
+  name: string;
+  cls: string;
+  /** 옮겨 가 고를 수 있는 요소(제품) */
+  go?: true;
+  /** 존·시스템·그룹에 든 요소 수(안에 든 그룹의 것까지) */
+  members?: number;
+  /** 고른 요소가 바로 든 것이 아니라 그 그룹을 담은 그룹 */
+  outer?: true;
+  /** 형식에 건 문서 */
+  typed?: true;
+  /** 문서의 번호·자리 등 이름 밖의 글 */
+  detail?: string;
+}
 export interface ElementInfo {
   ref: EntityRef;
   guid: string;
@@ -70,8 +100,12 @@ export interface ElementInfo {
   type?: { id: ExpressId; name: string; cls: string };
   container?: { id: ExpressId; name: string };
   sets: PropertySetView[];
+  /** 요소에 적힌 관계(37차 — 없으면 두지 않는다) */
+  relations?: RelationView[];
 }
 export type Filter =
+  /** 고른 요소들(37차 — 일람표의 「고른 요소」) */
+  | { k: 'ids'; ids: ExpressId[] }
   | { k: 'class'; cls: TypeCode[]; subtypes: boolean }
   /** 공간 트리의 마디(26차): spatial이 참이면 공간 구조(프로젝트·대지·건물·층·실 — TREE_SPATIAL), 거짓이면 요소(그 밖의 모든 제품 — 상태 막대의 「요소」) */
   | { k: 'tree'; spatial: boolean }

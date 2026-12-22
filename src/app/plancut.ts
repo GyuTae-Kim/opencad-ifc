@@ -20,9 +20,9 @@
  *   (벽 면을 나눈 삼각형마다 생긴 짧은 선분이 한 변이 된다).
  * 크기로 자르지 않는다(삼각형·선분 수 한도 없음) — 요소 상자가 절단 평면을 걸치지 않으면(섹션 박스는 상자와 겹치지 않아도) 건너뛰기만 한다.
  */
-import type { ExpressId } from '../contracts';
+import type { ExpressId, GridLines } from '../contracts';
 import type { SwingLeaf } from './doorswing';
-import type { RoomText } from './roomtext';
+import type { GridText, RoomText } from './roomtext';
 
 /** 자를 그물 하나(뷰어 Mesh3d의 일부 — 세계 = matrix · (origin + position)) */
 export interface CutMesh {
@@ -96,8 +96,10 @@ export interface PlanCut {
   swings?: { id: ExpressId; layer: string; leaves: SwingLeaf[]; marks?: PlanLine[][] }[];
   climbs?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
   overhead?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
-  /** 층 평면의 방 번호·이름·면적(36차 roomtext.ts) */
+  /** 층 평면의 방 번호·이름·면적(36차 roomtext.ts — 37차부터 단면에도 번호·이름) */
   rooms?: RoomText[];
+  /** 층 평면의 격자 축선과 축 이름(37차 roomtext.ts gridAxes) */
+  grids?: GridText[];
 }
 
 export interface CutOptions {
@@ -115,6 +117,8 @@ export interface CutOptions {
   shift: readonly number[];
   /** 모형 길이 단위의 m 배율(contracts ModelIndexData.lengthUnit.toMetre) */
   toMetre: number;
+  /** 층 평면에 함께 그릴 격자(37차 — 장면 좌표의 축선) */
+  grids?: readonly GridLines[];
 }
 
 /** 장면 상자가 축 axis의 좌표 z(절단 평면)를 걸치는지(float32 상자의 반올림을 덮게 0.1 mm 넉넉히) */

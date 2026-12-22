@@ -876,8 +876,58 @@ textarea {
   align-items: center;
   min-height: 26px;
 }
+/* 범위 값(37차): 하한·상한·설정값을 한 줄씩 */
+.edit-bounds {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+}
+.edit-bounds label {
+  display: grid;
+  grid-template-columns: minmax(3.2em, auto) 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
 .why {
   display: block;
+}
+/* 관계(37차) */
+.rel-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.rel-go {
+  border: none;
+  background: transparent;
+  padding: 0;
+  min-height: 22px;
+  color: var(--accent-fg);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-word;
+}
+.rel-detail {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.rel-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.set-table.rel-table th {
+  width: 34%;
+}
+@media (pointer: coarse) {
+  .rel-go {
+    min-width: 28px;
+    min-height: 28px;
+  }
 }
 .edit-err {
   color: var(--danger);
@@ -985,6 +1035,29 @@ textarea {
 }
 .sb-axis {
   font-weight: 700;
+}
+/* 격자 축 이름(37차): 축 끝의 동그란 글상자. 누르기는 3D 보기로 지나간다 */
+.grid-tags {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+  overflow: hidden;
+  pointer-events: none;
+}
+.grid-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  min-width: 22px;
+  padding: 0 5px;
+  border: 1px solid rgb(74 128 217);
+  border-radius: 11px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+  white-space: nowrap;
 }
 /* 섹션 박스 손잡이(9차): 면 가운데의 점 — 축 색(x 빨강 · y 초록 · z 파랑), 손가락은 크게 */
 .box-handles {

@@ -251,6 +251,11 @@ export class ModelClient {
     return this.query<PlanSymbols>({ q: 'planSymbols', ids });
   }
 
+  /** 존·시스템·그룹에 든 요소들(37차) */
+  members(id: ExpressId): Promise<ExpressId[]> {
+    return this.query<ExpressId[]>({ q: 'members', id });
+  }
+
   /** 편집 명령 하나(끝은 changed) */
   edit(cmd: EditCommand): Promise<ChangeSummary> {
     return this.request<ChangeSummary>('edit', (req) => ({ t: 'edit', req, cmd }));

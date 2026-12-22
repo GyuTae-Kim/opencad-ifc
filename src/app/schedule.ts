@@ -16,7 +16,12 @@ export interface ScheduleHost {
   save(blob: Blob, name: string): void;
   docName(): string;
   index(): ModelIndexData;
+  /** 고른 요소(층 같은 공간 구조를 골랐으면 그 아래까지) */
+  selected?(): number[];
 }
+
+/** 대상 칸의 「지금 고른 요소」 값(37차) */
+const SELECTED = -3;
 
 /** 미리 보기에 보이는 줄 수(CSV에는 모두) */
 const PREVIEW_ROWS = 200;
@@ -25,6 +30,9 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
   const index = host.index();
   const { dlg, body, foot, close } = dialogFrame('일람표', 'wide');
   const cls = h('select', { 'aria-label': '대상' }, ...TARGET_CHOICES.map(([value, name]) => h('option', { value }, name)));
+  // 존·시스템으로 함께 고른 요소만 뽑을 수 있게(37차 — 고른 것이 없으면 두지 않는다)
+  const own = host.selected?.() ?? [];
+  if (own.length) cls.append(h('option', { value: SELECTED }, `지금 고른 요소 ${fmtCount(own.length)}개`));
   for (const c of [...index.classes].sort((a, b) => a.name.localeCompare(b.name))) cls.append(h('option', { value: c.cls, translate: 'no' }, c.name));
   const group = h('select', { 'aria-label': '묶기' }, h('option', { value: '' }, '묶지 않음'));
   COLUMN_PRESETS.slice(1, 5).forEach(([name], i) => group.append(h('option', { value: i + 1 }, name)));
@@ -68,6 +76,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
       msg.textContent = spec;
       return;
     }
+    if (Number(cls.value) === SELECTED) spec.filter = { k: 'ids', ids: own };
     making = true;
     msg.textContent = '표를 만드는 중…';
     try {

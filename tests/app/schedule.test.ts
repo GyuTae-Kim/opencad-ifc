@@ -255,6 +255,32 @@ describe('property paths', () => {
     dlg.remove();
   });
 
+  // 37차: 존·시스템으로 함께 고른 요소만
+  it('offers the picked elements as the scope, only when some are picked', async () => {
+    const asked: unknown[] = [];
+    const open = (selected?: () => number[]): HTMLElement => {
+      document.querySelector('dialog')?.remove();
+      scheduleDialog({ schedule: async (spec) => (asked.push(spec.filter), { header: ['Name'], rows: [['W']], totals: [null] }), save: () => undefined, docName: () => 'a.ifc', index: () => ({ classes: [] }) as never, selected }, () => 'x.csv');
+      return document.querySelector('dialog')!;
+    };
+    const names = (d: HTMLElement): (string | null)[] => [...d.querySelector<HTMLSelectElement>('select[aria-label="대상"]')!.options].map((o) => o.textContent);
+    const plain = names(open());
+    expect(names(open(() => []))).toEqual(plain);
+    const dlg = open(() => [12, 10]);
+    expect(names(dlg)).toEqual([...plain, '지금 고른 요소 2개']);
+    const scope = dlg.querySelector<HTMLSelectElement>('select[aria-label="대상"]')!;
+    const preview = [...dlg.querySelectorAll('button')].find((b) => b.textContent === '미리 보기')!;
+    preview.click();
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    await vi.waitFor(() => expect(dlg.querySelector('table.sched')).not.toBeNull());
+    scope.value = scope.options[scope.options.length - 1]!.value;
+    preview.click();
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+    expect(asked[0]).not.toEqual(asked[1]);
+    expect(asked[1]).toEqual({ k: 'ids', ids: [12, 10] });
+    dlg.remove();
+  });
+
   // 31차: 전에는 표를 만드는 동안 「미리 보기」를 꺼서 초점이 문서로 빠졌다
   it('keeps the focus on the preview button while the table is being made and does not ask twice', async () => {
     const answers: ((r: ScheduleResult) => void)[] = [];

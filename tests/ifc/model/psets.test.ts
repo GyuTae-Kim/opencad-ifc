@@ -186,8 +186,10 @@ describe('값이 빈 속성에 어울리는 형', async () => {
   // 36차: 파일 안에 본이 없으면 표준 세트의 형(buildingSMART 명세의 세트 쪽)을 쓴다
   it('표준 세트의 속성 형과 넣을 수의 단위: 읽어 확인한 세트의 이름만, 파일에서 본 형이 먼저', async () => {
     const units = "#5=IFCPROJECT('0000000000000000000005',$,'P',$,$,$,$,$,#6);\n#6=IFCUNITASSIGNMENT((#7,#8));\n#7=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#8=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);\n";
-    const file = text.slice(0, text.indexOf('#10=')) + units + [10, 20, 30, 40].map(wall).join('') +
+    const file = text.slice(0, text.indexOf('#10=')) + units + [10, 20, 30, 40, 50, 60].map(wall).join('') +
       pset(100, 'Pset_WallCommon', [['ThermalTransmittance', '$'], ['LoadBearing', '$'], ['Reference', '$'], ['Status', '$'], ['Colour', '$']]) +
+      pset(500, 'Pset_StairCommon', [['NumberOfRiser', '$'], ['RiserHeight', '$'], ['NosingLength', '$'], ['HasNonSkidSurface', '$'], ['Finish', '$']]) +
+      pset(600, 'Pset_CoveringCommon', [['Finish', '$'], ['FlammabilityRating', '$']]) +
       pset(200, 'Pset_SpaceCommon', [['NetPlannedArea', '$'], ['Reference', '$']]) +
       pset(300, 'Acme_WallCommon', [['LoadBearing', '$'], ['Span', '$']]) +
       pset(400, 'PSET_BEAMCOMMON', [['Span', '$'], ['LoadBearing', "IFCLABEL('yes')"]]) +
@@ -196,6 +198,9 @@ describe('값이 빈 속성에 어울리는 형', async () => {
     const likely = (id: number, name: string) => set(elementInfo(store, id), name)!.props.map((p) => [p.name, p.likely, p.likelyUnit]);
     expect(likely(10, 'Pset_WallCommon')).toEqual([['ThermalTransmittance', 'IFCTHERMALTRANSMITTANCEMEASURE', 'W/(m²·K)'], ['LoadBearing', 'IFCBOOLEAN', undefined], ['Reference', 'IFCIDENTIFIER', undefined], ['Status', undefined, undefined], ['Colour', undefined, undefined]]);
     expect(likely(20, 'Pset_SpaceCommon')).toEqual([['NetPlannedArea', 'IFCAREAMEASURE', 'm²'], ['Reference', 'IFCIDENTIFIER', undefined]]);
+    // 37차: 계단·마감
+    expect(likely(50, 'Pset_StairCommon')).toEqual([['NumberOfRiser', 'IFCCOUNTMEASURE', undefined], ['RiserHeight', 'IFCPOSITIVELENGTHMEASURE', 'mm'], ['NosingLength', 'IFCLENGTHMEASURE', 'mm'], ['HasNonSkidSurface', 'IFCBOOLEAN', undefined], ['Finish', 'IFCTEXT', undefined]]);
+    expect(likely(60, 'Pset_CoveringCommon')).toEqual([['Finish', 'IFCTEXT', undefined], ['FlammabilityRating', 'IFCLABEL', undefined]]);
     expect(likely(30, 'Acme_WallCommon').map((x) => x[1])).toEqual([undefined, undefined]);
     expect(likely(40, 'PSET_BEAMCOMMON')).toEqual([['Span', 'IFCPOSITIVELENGTHMEASURE', 'mm'], ['LoadBearing', undefined, undefined]]);
   });

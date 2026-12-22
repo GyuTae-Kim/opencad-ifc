@@ -512,6 +512,65 @@ describe('after an edit or a choice (24차, sample house with the real model wor
   });
 });
 
+describe('relationships of the element (37차, sample house with the real model worker)', () => {
+  const text = readFileSync('public/samples/opencad-sample-house.ifc', 'latin1');
+  const guid = (n: number): string => `'2${String(n).padStart(21, '0')}'`;
+  /** 존 #9300에 실 둘과 1층 남쪽 벽 */
+  const zoned = (): string => {
+    const rooms = [...text.matchAll(/^#(\d+)=IFCSPACE\(/gm)].map((m) => Number(m[1]));
+    const at = text.lastIndexOf('ENDSEC;');
+    return `${text.slice(0, at)}#9300=IFCZONE(${guid(9300)},$,'Let A',$,$,$);\n#9301=IFCRELASSIGNSTOGROUP(${guid(9301)},$,$,$,(${[...rooms, wallId('1F exterior wall S')].map((i) => `#${i}`).join()}),$,#9300);\n${text.slice(at)}`;
+  };
+  const start = async () => {
+    document.body.innerHTML = '<div id="app"></div>';
+    const root = document.getElementById('app')!;
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new LocalWorker() }), noViewer: true });
+    app.mount();
+    await expect(app.openFile(new Blob([zoned()]), 'house.ifc')).resolves.toBe(true);
+    const title = (): string | undefined => root.querySelector('.props-title')?.textContent ?? undefined;
+    const button = (text: string): HTMLButtonElement | undefined => [...root.querySelectorAll<HTMLButtonElement>('.relations button')].find((b) => b.textContent === text);
+    return { app, root, title, button };
+  };
+
+  it('goes from the wall through its opening to the door and back with the focus kept in the panel, and shows nothing for a slab', async () => {
+    const { app, root, title, button } = await start();
+    app.select([wallId('1F exterior wall S')]);
+    await until(() => root.querySelector('.relations'));
+    const door = root.querySelector<HTMLButtonElement>('[data-at="relations/fillers"] button')!;
+    const name = door.textContent!;
+    door.focus();
+    door.click();
+    await until(() => title() === name);
+    expect(document.activeElement).toBe(root.querySelector('.relations summary'));
+    expect(root.querySelector('[data-at="relations/host"] th')!.textContent).toBe('구멍이 난 요소');
+    button('1F exterior wall S')!.click();
+    await until(() => title() === '1F exterior wall S');
+    app.select([577]);
+    await until(() => title() !== undefined && title() !== '1F exterior wall S');
+    expect(root.querySelector('.relations')).toBeNull();
+  });
+
+  it('selects the elements of the zone together, keeps showing the one it started from, and isolates the rooms too', async () => {
+    const { app, root, title, button } = await start();
+    const room = Number(/^#(\d+)=IFCSPACE\(/m.exec(text)![1]);
+    app.select([room]);
+    await until(() => button('요소 3개 함께 고르기'));
+    const was = title();
+    button('요소 3개 함께 고르기')!.click();
+    await until(() => app.snapshot().selected.length === 3);
+    expect(app.snapshot().selected.at(-1)).toBe(room);
+    await until(() => title() === was);
+    expect([...root.querySelectorAll('.toast .toast-text')].some((t) => t.textContent!.startsWith('3개를 함께 골랐습니다.'))).toBe(true);
+    // 실은 클래스째 숨어 있지만 함께 고른 것이므로 격리하는 동안 보인다
+    const eye = (): boolean => (app as unknown as { vis: Visibility }).vis.visible(room);
+    expect(eye()).toBe(false);
+    app.isolateSelected();
+    expect(eye()).toBe(true);
+    app.showAll();
+    expect(eye()).toBe(false);
+  });
+});
+
 describe('leaving the page with unsaved edits (25차)', () => {
   /** 탭 닫기·새로 고침·다른 쪽으로 가기: 브라우저가 물을지 */
   const asks = (): boolean => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));

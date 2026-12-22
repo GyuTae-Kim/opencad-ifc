@@ -9,6 +9,7 @@
  * 21차: 다른 층에 든 바로 위의 보·지붕(storeyAbove — 층 격리로만 안 보이는 것, 바로 위층 절단 높이까지, 층 사이 바닥 슬래브가 가림).
  * 22차: 미닫이·접이문의 여는 쪽 표시(doorswing.ts)와 계단 오름 화살표(planmarks.ts — 디딤면의 높이 차례, 확실하지 않은 계단은 그리지 않음).
  * 36차: 방 번호·이름·면적 글자(roomtext.ts — 오목한 방·구멍·작은 샤프트에서도 방 안, 수량이 없으면 자른 윤곽 넓이, 방이 없으면 전과 같은 글).
+ * 37차: 격자 축선과 축 이름(gridAxes·IfcGrid-GRID·CENTER), 단면의 방 번호·이름. 격자가 없으면 전과 같은 글.
  * 만든 DXF는 저장소 밖 도구 없이 아래 작은 읽개(readDxf)로 다시 읽어 그룹 코드 짝·절 짝·R2000 필수 표·두 공간 블록·루트 사전·배치·핸들 겹침·주인(330)·도면층 정의·점 수를 본다.
  * 예제 집(public/samples/opencad-sample-house.ifc)은 실제 모델 세션으로 열어 층마다·단면마다 단면선 수·넓이·범위를 그 집을 지은 수(tools/sample/make-sample.mjs)와 견준다.
  */
@@ -23,7 +24,7 @@ import { exportName } from '../../src/app/csv';
 import { closeMenu } from '../../src/app/menu';
 import { groupLoops, lookBeyond, traceLoops } from '../../src/app/beyond';
 import { doorSwings, swingPoints } from '../../src/app/doorswing';
-import { BEYOND_LAYER, BOX_DXF_EMPTY, BOX_FACE_MENU, BOX_FACES, CLIMB_LAYER, coordDecimals, cutDxf, dxfReal, dxfText, DXF_WORKING, HATCH_LAYER, insUnits, OVERHEAD_LAYER, PLAN_DXF_EMPTY, planCounts, planDxf, planJob, ROOM_LAYER, storeyAbove, SECTION_DXF_EMPTY, sectionJob, sectionSavedText, SWING_LAYER, type DrawingCounts, type DxfJob } from '../../src/app/dxf';
+import { BEYOND_LAYER, BOX_DXF_EMPTY, BOX_FACE_MENU, BOX_FACES, CLIMB_LAYER, coordDecimals, cutDxf, dxfReal, dxfText, DXF_WORKING, GRID_LAYER, HATCH_LAYER, insUnits, OVERHEAD_LAYER, PLAN_DXF_EMPTY, planCounts, planDxf, planJob, planSavedText, ROOM_LAYER, storeyAbove, SECTION_DXF_EMPTY, sectionJob, sectionSavedText, SWING_LAYER, type DrawingCounts, type DxfJob } from '../../src/app/dxf';
 import { clipSegments, cutPlan, joinSegments, planElements, type CutElement, type CutMesh, type CutOptions } from '../../src/app/plancut';
 import { arrow, stairClimbs } from '../../src/app/planmarks';
 import { encodeStepString } from '../../src/ifc/write/encode';
@@ -254,7 +255,8 @@ function readDxf(text: string): DxfRead {
       const n = Number(one(e, 90));
       expect(all(e, 10)).toHaveLength(n);
       expect(all(e, 20)).toHaveLength(n);
-      expect(['0', '1']).toContain(one(e, 70));
+      // 128(선 무늬를 꼭짓점마다 다시 시작하지 않음)은 격자 축선만(37차)
+      expect(one(e, 8).endsWith(GRID_LAYER) ? ['128', '129'] : ['0', '1']).toContain(one(e, 70));
       one(e, 38);
     } else if (e.type === 'HATCH') {
       expect(all(e, 100)).toEqual(['AcDbEntity', 'AcDbHatch']);
@@ -384,7 +386,7 @@ function hatchLoops(e: DxfObject): [number, number][][] {
   return loops;
 }
 /** 도면층 꼬리가 tail인 도형(단면선은 꼬리가 없다) */
-const TAILS = [BEYOND_LAYER, HATCH_LAYER, SWING_LAYER, OVERHEAD_LAYER, CLIMB_LAYER, ROOM_LAYER];
+const TAILS = [BEYOND_LAYER, HATCH_LAYER, SWING_LAYER, OVERHEAD_LAYER, CLIMB_LAYER, ROOM_LAYER, GRID_LAYER];
 const onLayers = (d: DxfRead, tail: string): DxfObject[] => d.entities.filter((e) => (tail ? one(e, 8).endsWith(tail) : !TAILS.some((t) => one(e, 8).endsWith(t))));
 
 /** LWPOLYLINE의 점들 */
@@ -1648,7 +1650,7 @@ interface Room {
   areas?: Record<string, number>;
 }
 const boxRing = (x: number, y: number, w: number, d: number): number[][] => [[x, y], [x + w, y], [x + w, y + d], [x, y + d]];
-function roomFile(rooms: Room[], areaUnit = 'IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)'): Uint8Array {
+function roomFile(rooms: Room[], areaUnit = 'IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)', extra: string[] = []): Uint8Array {
   let n = 100;
   const lines: string[] = [];
   const add = (t: string): number => (lines.push(`#${n}=${t};`), n++);
@@ -1683,6 +1685,7 @@ function roomFile(rooms: Room[], areaUnit = 'IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_ME
     `#23=IFCRELCONTAINEDINSPATIALSTRUCTURE(${g(23)},$,$,$,(#${wall}),#20);`,
     ...(ids.length ? [`#24=IFCRELAGGREGATES(${g(24)},$,$,$,#20,(${ids.map((i) => `#${i}`).join()}));`] : []),
     ...lines,
+    ...extra,
     'ENDSEC;\nEND-ISO-10303-21;\n',
   ];
   return new TextEncoder().encode(out.join('\n'));
@@ -1799,7 +1802,119 @@ describe('room numbers, names and areas in the storey plan (36차)', () => {
   });
 });
 
+// ───────────────────────── 격자 축선과 단면의 방 이름(37차) ─────────────────────────
+
+/**
+ * 격자 둘(mm). #9000: (1000, 500)에 놓고 A(y 0)·B(y 4000)·1(x 0)·2(x 3000)는 끝없는 직선, C는 꺾은 축 (0,0)-(1500,1000)-(3000,4000).
+ * #9001: (10000, 0)에 놓고 반지름 2000인 원 R과 가운데를 지나는 이름 없는 세로 축
+ */
+const gridLinesOf = (g: (n: number) => string): string[] => [
+  '#9100=IFCCARTESIANPOINT((1000.,500.,0.));\n#9101=IFCAXIS2PLACEMENT3D(#9100,$,$);\n#9102=IFCLOCALPLACEMENT($,#9101);\n#9103=IFCCARTESIANPOINT((10000.,0.,0.));\n#9104=IFCAXIS2PLACEMENT3D(#9103,$,$);\n#9105=IFCLOCALPLACEMENT($,#9104);',
+  '#9110=IFCDIRECTION((1.,0.));\n#9111=IFCDIRECTION((0.,1.));\n#9112=IFCVECTOR(#9110,1.);\n#9113=IFCVECTOR(#9111,1.);',
+  '#9120=IFCCARTESIANPOINT((0.,0.));\n#9121=IFCCARTESIANPOINT((0.,4000.));\n#9122=IFCCARTESIANPOINT((3000.,0.));\n#9123=IFCCARTESIANPOINT((1500.,1000.));\n#9124=IFCCARTESIANPOINT((3000.,4000.));',
+  '#9130=IFCLINE(#9120,#9112);\n#9131=IFCLINE(#9121,#9112);\n#9132=IFCLINE(#9120,#9113);\n#9133=IFCLINE(#9122,#9113);\n#9134=IFCPOLYLINE((#9120,#9123,#9124));\n#9135=IFCAXIS2PLACEMENT2D(#9120,$);\n#9136=IFCCIRCLE(#9135,2000.);',
+  ...["'A',#9130", "'B',#9131", "'1',#9132", "'2',#9133", "'C',#9134", "'R',#9136", '$,#9132'].map((a, i) => `#${9140 + i}=IFCGRIDAXIS(${a},.T.);`),
+  `#9000=IFCGRID(${g(9000)},$,'격자',$,$,#9102,$,(#9140,#9141),(#9142,#9143),(#9144),$);\n#9001=IFCGRID(${g(9001)},$,'둥근 격자',$,$,#9105,$,(#9145),(#9146),$,$);`,
+];
+
+describe('grid axes in the storey plan and room names in sections (37차)', () => {
+  const guid = (n: number): string => `'${String(n).padStart(22, '0')}'`;
+  const texts = (d: DxfRead, tail: string): [string, number, number][] => onLayers(d, tail).map((e) => [one(e, 1).replace(/\\U\+([0-9A-F]{4})/g, (_, x: string) => String.fromCharCode(parseInt(x, 16))), Math.round(Number(one(e, 11))), Math.round(Number(one(e, 21)))]);
+  const scene = (extra: string[]) => openScene(roomFile([{ number: '101', name: '거실', ring: boxRing(101, 0, 6, 4), areas: { NetFloorArea: 24 } }], undefined, extra));
+  const draw = async ({ index, builder, symbols }: Scene, job: DxfJob, rooms: boolean) => {
+    const tree = new TreeModel(index.tree, index.classes);
+    const cls = (id: number): string => tree.className(tree.nodeOf(id));
+    return (await cutDxf(builder, (id) => cls(id) !== 'IfcSpace', cls, job.cut, undefined, job.symbols && symbols, undefined, () => true, rooms ? symbols : undefined))!;
+  };
+  const plan = (s: Scene, grids = s.index.grids): Promise<{ text: string; counts: DrawingCounts }> => draw(s, planJob(planCutZ(s.index.storeys[0]!, s.index.shift), '1F', s.index.shift, 1e-3, undefined, grids), false);
+
+  it('draws the axes as centre lines with their names at both ends, where the columns stand', async () => {
+    const out = await plan(await scene(gridLinesOf(guid)));
+    const d = readDxf(out.text);
+    const axes = onLayers(d, GRID_LAYER);
+    // 끝없는 축은 다른 축과 만나는 데서 1 m 더. 세로로 맞은편까지 간다
+    expect(axes.filter((e) => e.type === 'LWPOLYLINE').map((e) => [one(e, 70), Number(one(e, 90))])).toEqual([['128', 3], ['129', 720]]);
+    const straight = axes.filter((e) => e.type === 'LINE').map((e) => [10, 20, 11, 21].map((c) => Math.round(Number(one(e, c)))));
+    expect(straight).toEqual([[0, 500, 5000, 500], [0, 4500, 5000, 4500], [1000, -500, 1000, 5500], [4000, -500, 4000, 5500], [10000, -3000, 10000, 3000]]);
+    expect(points(axes.find((e) => e.type === 'LWPOLYLINE')!).map((p) => p.map(Math.round))).toEqual([[1000, 500], [2500, 1500], [4000, 4500]]);
+    // 이름은 끝에서 글자 높이의 0.75배 바깥, 원은 한 번, 이름 없는 축은 선만
+    const tags = texts(d, 'IfcGrid-IDEN');
+    expect(tags.filter(([t]) => 'AB12'.includes(t))).toEqual([['A', -225, 500], ['A', 5225, 500], ['B', -225, 4500], ['B', 5225, 4500], ['1', 1000, -725], ['1', 1000, 5725], ['2', 4000, -725], ['2', 4000, 5725]]);
+    expect(tags.filter(([t]) => 'CR'.includes(t)).map(([t]) => t)).toEqual(['C', 'C', 'R']);
+    expect(out.counts).toMatchObject({ grids: 7, rooms: 1 });
+    expect(planSavedText(out.counts)).toContain('방 글자 1개 · 격자 축선 7개 · 도면층');
+    const layer = d.tables.find((t) => t.name === 'LAYER')!.records.find((r) => one(r, 2) === `IfcGrid${GRID_LAYER}`)!;
+    expect([one(layer, 62), one(layer, 6)]).toEqual(['1', 'CENTER']);
+    const type = d.tables.find((t) => t.name === 'LTYPE')!.records.find((r) => one(r, 2) === 'CENTER')!;
+    expect([one(type, 73), one(type, 40), all(type, 49)]).toEqual(['4', '50.8', ['31.75', '-6.35', '6.35', '-6.35']]);
+    // 도면 범위에 축 이름까지 든다
+    expect(Number(d.header.get('$EXTMIN')![0])).toBeLessThan(-225);
+  });
+
+  it('leaves the DXF of a file without grids as it was, byte for byte', async () => {
+    const none = await scene([]);
+    expect('grids' in none.index).toBe(false);
+    const text = (await plan(none)).text;
+    expect((await plan(none, [])).text).toBe(text);
+    expect(/CENTER|GRID|IfcGrid/.test(text)).toBe(false);
+    // 격자가 있어도 그릴 격자가 없으면 같다(숨긴 격자)
+    expect((await plan(await scene(gridLinesOf(guid)), [])).text).toBe(text);
+  });
+
+  it('writes the number and name, not the floor area, of the rooms a vertical section cuts, inside the cut outline', async () => {
+    const s = await scene([]);
+    const job = (axis: 'x' | 'y', at: number, flip = 1): DxfJob => sectionJob([{ normal: axis === 'x' ? [flip, 0, 0] : [0, flip, 0], offset: flip * (at - s.index.shift[axis === 'x' ? 0 : 1]!), axis }], null, s.index.shift, 1e-3)!;
+    // 방 x 101~107 × y 0~4 m, 높이 2.5 m(벽은 x 100~140 · y 0~0.2). X 단면의 가로는 Y, Y 단면은 X. 거꾸로 보면 가로 부호가 바뀐다
+    for (const [cut, cx] of [[job('x', 104), 2000], [job('x', 104, -1), -2000], [job('y', 0.1), -104000], [job('y', 0.1, -1), 104000]] as const) {
+      const out = await draw(s, cut, true);
+      const got = texts(readDxf(out.text), 'IfcSpace-IDEN');
+      expect(got.map(([t]) => t)).toEqual(['101', '거실']);
+      for (const [, x, y] of got) expect([Math.abs(x - cx) < 1500, y > 0 && y < 2500], `${cx}: ${x}, ${y}`).toEqual([true, true]);
+      expect(sectionSavedText(out.counts)).toContain('방 글자 1개');
+    }
+    // 방에 닿지 않는 자리와 방을 묻지 않은 저장은 글자가 없고 서로 같은 꼴
+    const past = await draw(s, job('x', 110), true);
+    expect([past.counts.rooms, past.text.includes('TEXT\r\n'), sectionSavedText(past.counts).includes('방 글자')]).toEqual([0, false, false]);
+    expect((await draw(s, job('x', 110), false)).text).toBe(past.text);
+  });
+
+  it('keeps the room names inside the section box, and leaves out rooms the box does not reach', async () => {
+    const s = await scene([]);
+    const sh = s.index.shift;
+    const face = (x0: number, x1: number): DxfJob => sectionJob(boxPlanes([x0 - sh[0]!, -1 - sh[1]!, -1 - sh[2]!, x1 - sh[0]!, 1 - sh[1]!, 2 - sh[2]!]).map((p) => ({ normal: p.normal, offset: p.offset, id: p.id })), 2, sh, 1e-3)!;
+    const got = async (job: DxfJob) => texts(readDxf((await draw(s, job, true))!.text), 'IfcSpace-IDEN');
+    // 상자가 방의 x 105~107 m만 남긴다(면 Y 최대 = 1 m에서 자름)
+    const kept = await got(face(105, 109));
+    expect(kept.map(([t]) => t)).toEqual(['101', '거실']);
+    for (const [, x] of kept) expect(Math.abs(x) > 105000 && Math.abs(x) < 107000, String(x)).toBe(true);
+    expect(await got(face(108, 112))).toEqual([]);
+  });
+});
+
 describe('「층 평면 DXF로 저장」 in the document menu', () => {
+  it('draws the grid of the nearest storey in every storey plan, and not one the user hid (37차)', async () => {
+    const guid = (n: number): string => `'2${String(n).padStart(21, '0')}'`;
+    const house = readFileSync(SAMPLE, 'latin1');
+    const at = house.lastIndexOf('ENDSEC;');
+    // 층에 들지 않은 격자는 모든 층에, 1층에 든 격자는 1층과(2층에 제 격자가 없으므로) 2층에
+    const one1F = `#9200=IFCRELCONTAINEDINSPATIALSTRUCTURE(${guid(9200)},$,$,$,(#9000,#9001),#50);\n`;
+    const { app, root } = await sampleApp(new Uint8Array(Buffer.from(`${house.slice(0, at)}${gridLinesOf(guid).join('\n').replace(/'격자'|'둥근 격자'/g, "'G'")}\n${one1F}${house.slice(at)}`, 'latin1')));
+    expect(root.querySelectorAll('.grid-tags .grid-tag')).toHaveLength(11);
+    const lines = async (): Promise<string | undefined> => (await app.savePlanDxf(), /격자 축선 (\d+)개/.exec(toasts(root).at(-1)!)?.[1]);
+    storeyChip(root, '1F', '평면').click();
+    expect(await lines()).toBe('7');
+    storeyChip(root, '2F', '평면').click();
+    expect(await lines()).toBe('7');
+    app.select([9000]);
+    app.hideSelected();
+    expect(await lines()).toBe('2');
+    const grids = [...root.querySelectorAll('ul.plist[aria-label="클래스"] .plist-row')].find((r) => r.textContent!.includes('IfcGrid'))!;
+    grids.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    expect(await lines()).toBeUndefined();
+    app.closeToStart();
+    expect(root.querySelectorAll('.grid-tag')).toHaveLength(0);
+  });
+
   it('is usable only while a storey plan is on and saves <name>-<storey>-plan.dxf of the cut storey', async () => {
     const { app, root, fake } = await sampleApp();
     expect(app.snapshot().products).toBeGreaterThan(20);
@@ -1925,7 +2040,7 @@ describe('「단면 DXF로 저장」 in the document menu (18차)', () => {
     expect(onLayers(d, '').map((e) => one(e, 8)).sort()).toEqual(['IfcSlab', 'IfcSlab', 'IfcSlab', 'IfcWall', 'IfcWall', 'IfcWall', 'IfcWall']);
     expect(vi.mocked(trackExport).mock.calls).toEqual([['dxf']]);
     // 너머(−X 쪽): 서쪽 벽의 창 구멍 둘(층마다)
-    expect(toasts(root)).toContain('단면 DXF를 저장했습니다(단면선 7개 · 해치 7개 · 너머 선 2개 · 도면층 5개).');
+    expect(toasts(root)).toContain('단면 DXF를 저장했습니다(단면선 7개 · 해치 7개 · 너머 선 2개 · 방 글자 2개 · 도면층 6개).');
     // 층 평면 보기는 단면 DXF가 아니다
     storeyChip(root, '1F', '평면').click();
     expect(dxfItem(root, '단면 DXF로 저장').disabled).toBe(true);
@@ -1970,7 +2085,7 @@ describe('「단면 DXF로 저장」 in the document menu (18차)', () => {
     const d = readDxf(new TextDecoder().decode(await readBytes(saved[0]!.blob)));
     expect(onLayers(d, '').map((e) => [one(e, 8), one(e, 70), one(e, 38)])).toEqual(Array(4).fill(['IfcWall', '1', '5500.0']));
     // 창 위(5100 mm)를 자르므로 아래로 보이는 것이 없다: 창·문턱은 벽 단면이, 벽 밑 슬래브의 변도 벽 단면이 가린다
-    expect(toasts(root)).toContain('단면 DXF를 저장했습니다(단면선 4개 · 해치 4개 · 너머 선 0개 · 도면층 2개).');
+    expect(toasts(root)).toContain('단면 DXF를 저장했습니다(단면선 4개 · 해치 4개 · 너머 선 0개 · 방 글자 1개 · 도면층 3개).');
     expect(vi.mocked(trackExport).mock.calls).toEqual([['dxf'], ['dxf']]);
   });
 });
