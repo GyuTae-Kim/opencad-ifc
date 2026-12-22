@@ -9,6 +9,7 @@
  *   planarFace라 강조한 면(setPickPreview)과 잰 면이 같다. 삼각형 수 한도 없이 면 전체를 센다(크기로 자르지 않는다).
  *   8차: Shift·Ctrl·⌘를 누른 채 누르면 면을 합계에 더하고 이미 든 면이면 뺀다(앱 고르기의 더하기 규칙과 같다). 잰 면마다 그 넓이 글과 테두리 강조
  *   (setHighlightSegments)를 두고 상태 막대는 합계를 보인다. 마우스·펜 아래 면은 미리 강조한다(watchHover → hoverFace).
+ *   28차: 단면·섹션 박스·층 평면으로 잘렸으면 잘리고 남은(보이는) 부분만 재고 상태 막대에 그렇게 적는다. 자르는 자리를 옮기면 다시 잰다(recut).
  * 값은 장면 좌표(m)에서 셈해 거리는 모형 길이 단위, 각도는 도, 면적은 모형 넓이 단위(8차 — AREAUNIT)로 보이고, float32 그물의 끝자리 잡음은 유효 숫자로 걷는다(8차).
  * 3D 보기와 함께 나눠 받는다(viewerkit.ts — 첫 화면 JS 밖: 수 꼴과 포인터 미리 강조도 그래서 여기 둔다).
  * 상태 막대 글은 한국어 원문으로 넘기고(null = 그 모드의 첫 안내) 앱이 화면 언어로 옮긴다.
@@ -24,7 +25,7 @@ type P3 = [number, number, number];
 /** 측정 도구가 쓰는 뷰어 기능(Viewer3d의 일부 — 시험은 가짜로) */
 export type MeasureViewer = Pick<
   Viewer3d,
-  'measurePoints' | 'clearMeasure' | 'setAnnotations' | 'setPickPreview' | 'setHighlightSegments' | 'onMeasureHoverChange' | 'pick' | 'canvas'
+  'measurePoints' | 'clearMeasure' | 'setAnnotations' | 'setPickPreview' | 'setHighlightSegments' | 'onMeasureHoverChange' | 'pick' | 'canvas' | 'sections'
 >;
 
 /** 길이 단위(contracts ModelIndexData.lengthUnit — 이름은 기호나 MILLIMETRE 같은 이름) */
@@ -133,17 +134,91 @@ export function trianglesArea(positions: ArrayLike<number>, indices: ArrayLike<n
   return sum;
 }
 
+/** 자르는 평면(코어 SectionState의 일부 — normal·p > offset 쪽이 잘려 보이지 않는다) */
+export interface CutPlane {
+  normal: readonly number[];
+  offset: number;
+}
+
+/** 평면 위로 보는 거리(장면 m): float32 그물의 끝자리 잡음으로 자르는 평면에 놓인 면이 반쯤 잘리지 않게 */
+const ON_PLANE = 1e-6;
+
+const above = (c: CutPlane, x: number, y: number, z: number): number => c.normal[0]! * x + c.normal[1]! * y + c.normal[2]! * z - c.offset;
+
+/** 볼록 다각형(장면 좌표 xyz…)을 평면들로 잘라 남는 쪽. 남는 것이 없으면 빈 목록. 두 점이면 선분을 자른다 */
+export function clipPolygon(poly: readonly number[], planes: readonly CutPlane[]): number[] {
+  let p = [...poly];
+  for (const c of planes) {
+    const out: number[] = [];
+    // 선분(점 둘)은 한 번만 걷고, 다각형은 끝점에서 첫 점으로 돌아온다
+    const n = p.length;
+    for (let i = 0; i < n; i += 3) {
+      const d = above(c, p[i]!, p[i + 1]!, p[i + 2]!);
+      if (d <= ON_PLANE) out.push(p[i]!, p[i + 1]!, p[i + 2]!);
+      const j = (i + 3) % n;
+      if (n === 6 && j === 0) break;
+      const e = above(c, p[j]!, p[j + 1]!, p[j + 2]!);
+      if (d <= ON_PLANE !== e <= ON_PLANE) {
+        const t = d / (d - e);
+        for (let k = 0; k < 3; k++) out.push(p[i + k]! + (p[j + k]! - p[i + k]!) * t);
+      }
+    }
+    p = out;
+    if (p.length < Math.min(n, 9)) return [];
+  }
+  return p;
+}
+
+/**
+ * 면(장면 좌표 삼각형 xyz×3…)과 테두리 변을 평면들로 잘라 보이는 부분의 넓이·테두리(잘린 자리의 변 포함)·글 자리(가장 큰 조각의 가운데)를 낸다(28차).
+ * 전에는 섹션 박스로 반을 넘게 가린 면도 자르기 전 넓이로 재어, 보이는 4.5 m²에 「10.2 m²」라고 적었다
+ */
+export function clipFace(tris: readonly number[], edges: readonly number[], planes: readonly CutPlane[]): { m2: number; edges: number[]; at: P3 | null } {
+  let m2 = 0, best = 0;
+  let at: P3 | null = null;
+  const lines: number[] = [];
+  for (let i = 0; i + 5 < edges.length; i += 6) lines.push(...clipPolygon(edges.slice(i, i + 6), planes));
+  for (let i = 0; i + 8 < tris.length; i += 9) {
+    const tri = tris.slice(i, i + 9);
+    const p = clipPolygon(tri, planes);
+    if (p.length < 9) continue;
+    const fan: number[] = [];
+    for (let k = 1; k * 3 + 3 < p.length; k++) fan.push(0, k, k + 1);
+    const area = trianglesArea(p, fan, Array(fan.length / 3).keys());
+    m2 += area;
+    if (area > best) {
+      best = area;
+      const n = p.length / 3;
+      at = [0, 1, 2].map((k) => p.reduce((s, x, q) => (q % 3 === k ? s + x : s), 0) / n) as P3;
+    }
+    // 잘린 자리의 변: 이 삼각형을 가로지르는 평면 위에 두 끝이 놓인 변
+    for (const c of planes) {
+      const ds = [0, 3, 6].map((k) => above(c, tri[k]!, tri[k + 1]!, tri[k + 2]!));
+      if (Math.max(...ds) <= ON_PLANE || Math.min(...ds) >= -ON_PLANE) continue;
+      for (let k = 0; k < p.length; k += 3) {
+        const q = (k + 3) % p.length;
+        if (Math.abs(above(c, p[k]!, p[k + 1]!, p[k + 2]!)) <= ON_PLANE && Math.abs(above(c, p[q]!, p[q + 1]!, p[q + 2]!)) <= ON_PLANE) lines.push(p[k]!, p[k + 1]!, p[k + 2]!, p[q]!, p[q + 1]!, p[q + 2]!);
+      }
+    }
+  }
+  return { m2, edges: lines, at };
+}
+
 /** 면적 합계에 든 면 하나 */
 interface MeasuredFace {
   /** 그물 id와 면 삼각형(더하기로 그 면을 다시 누르면 뺀다) */
   id: string;
   tris: readonly number[];
-  /** 넓이(장면 m²) */
+  /** 자르기 전 면의 넓이(장면 m²)와 테두리 변(장면 좌표 xyz,xyz…) */
+  whole: { m2: number; edges: number[] };
+  /** 보이는 부분의 넓이·테두리 변(cut: 단면에 잘려 whole과 다름) */
   m2: number;
-  /** 누른 고르기(면 미리 강조·넓이 글 자리) */
-  pick: Pick3d;
-  /** 테두리 변(장면 좌표 xyz,xyz…) */
   edges: number[];
+  cut: boolean;
+  /** 누른 고르기(면 미리 강조) */
+  pick: Pick3d;
+  /** 넓이 글 자리: 누른 점(잘려 보이지 않으면 남은 부분 안) */
+  at: P3;
 }
 
 /** 그물 좌표의 점들(xyz…) → 장면 좌표(Mesh3d: 장면 = origin + position, matrix가 있으면 matrix · (origin + position)) */
@@ -168,6 +243,8 @@ export class MeasureTool {
   private faces: MeasuredFace[] = [];
   /** 면적: 지금 미리 강조한 고르기의 열쇠(마우스를 옮길 때 같은 삼각형이면 다시 그리지 않는다) */
   private previewKey = '';
+  /** 면적: 포인터 아래 잘린 면의 보이는 테두리(없으면 빈 목록) */
+  private hoverEdges: number[] = [];
   private hoverOff: (() => void) | null = null;
 
   constructor(
@@ -264,20 +341,66 @@ export class MeasureTool {
       if (!add) this.reset();
       return this.host.status('단면의 잘린 면은 잴 수 없습니다. 형상의 면을 누르세요');
     }
-    const m = p?.kind === 'mesh' ? this.host.mesh(p.id) : undefined;
-    const face = p && m ? planarFace(m.positions, m.indices, p.index, Infinity) : null;
-    if (!p || !m || !face) {
+    const face = p && this.faceAt(p, Infinity);
+    if (!p || !face) {
       if (add && this.faces.length) return;
       this.reset();
       return this.host.status(null);
     }
     const at = add ? this.faces.findIndex((f) => f.id === p.id && f.tris.includes(p.index)) : -1;
     if (at >= 0) this.faces.splice(at, 1);
-    else {
-      const f: MeasuredFace = { id: p.id, tris: face.tris, m2: trianglesArea(m.positions, m.indices, face.tris, m.matrix), pick: { ...p, point: [p.point[0], p.point[1], p.point[2]] }, edges: meshToScene(m, face.edges) };
-      this.faces = add ? [...this.faces, f] : [f];
-    }
+    else this.faces = add ? [...this.faces, face] : [face];
     this.show();
+  }
+
+  /** 고른 그물 면(같은 평면에서 변을 맞대고 이어진 삼각형 — max개까지)과 그 보이는 부분. 그물 면이 아니면 null */
+  private faceAt(p: Pick3d, max?: number): MeasuredFace | null {
+    const m = p.kind === 'mesh' ? this.host.mesh(p.id) : undefined;
+    const face = m && planarFace(m.positions, m.indices, p.index, max);
+    if (!m || !face) return null;
+    const at: P3 = [p.point[0], p.point[1], p.point[2]];
+    const whole = { m2: trianglesArea(m.positions, m.indices, face.tris, m.matrix), edges: meshToScene(m, face.edges) };
+    const f: MeasuredFace = { id: p.id, tris: face.tris, whole, ...whole, cut: false, pick: { ...p, point: at }, at };
+    this.cut(f);
+    return f;
+  }
+
+  /** 단면·섹션 박스·층 평면이 바뀐 뒤(앱 onSection): 잰 면의 보이는 부분을 다시 잰다(28차) */
+  recut(): void {
+    this.previewKey = '';
+    if (!this.faces.length) return;
+    for (const f of this.faces) this.cut(f);
+    this.show();
+  }
+
+  /** 잰 면을 지금 자르는 평면들로 잘라 보이는 부분의 넓이·테두리·글 자리를 정한다 */
+  private cut(f: MeasuredFace): void {
+    f.m2 = f.whole.m2;
+    f.edges = f.whole.edges;
+    f.cut = false;
+    f.at = f.pick.point as P3;
+    const all = this.v.sections;
+    const m = this.host.mesh(f.id);
+    if (!m || !all.length) return;
+    const pts: number[] = [];
+    for (const t of f.tris) {
+      for (let k = 0; k < 3; k++) {
+        const v = (m.indices ? m.indices[t * 3 + k]! : t * 3 + k) * 3;
+        pts.push(m.positions[v]!, m.positions[v + 1]!, m.positions[v + 2]!);
+      }
+    }
+    const tris = meshToScene(m, pts);
+    // 면을 지나거나 통째로 가리는 평면만 셈한다(꼭짓점이 모두 남는 쪽이면 이 면과 상관없다)
+    const planes = all.filter((c) => {
+      for (let i = 0; i < tris.length; i += 3) if (above(c, tris[i]!, tris[i + 1]!, tris[i + 2]!) > ON_PLANE) return true;
+      return false;
+    });
+    if (!planes.length) return;
+    const left = clipFace(tris, f.whole.edges, planes);
+    f.m2 = left.m2;
+    f.edges = left.edges;
+    f.cut = true;
+    if (left.at && planes.some((c) => above(c, f.at[0], f.at[1], f.at[2]) > ON_PLANE)) f.at = left.at;
   }
 
   /**
@@ -301,23 +424,40 @@ export class MeasureTool {
     const u = this.host.units();
     const unit = measureAreaUnit(u.length, u.area);
     this.preview(last.pick);
-    this.v.setAnnotations(faces.map((f): Annotation3d => ({ kind: 'point', a: f.pick.point, label: fmtArea(f.m2, unit) })));
-    // 테두리: 첫 점을 원점으로 둔 상대 좌표(float32 정밀도 — 코어 SegmentHighlightOptions.origin)
-    const all = faces.flatMap((f) => f.edges);
+    // 통째로 잘려 보이지 않는 면은 글을 띄우지 않는다(합계에는 0으로 남고, 자르기를 풀면 다시 보인다)
+    this.v.setAnnotations(faces.filter((f) => f.m2 > 0).map((f): Annotation3d => ({ kind: 'point', a: f.at, label: fmtArea(f.m2, unit) })));
+    this.outline();
+    const sum = faces.reduce((s, f) => s + f.m2, 0);
+    const area = fmtArea(sum, unit);
+    const n = faces.length;
+    // 잘린 면이 있으면 자르기 전 면 전체가 아님을 그 자리에서 알린다
+    if (faces.some((f) => f.cut)) this.host.status(n > 1 ? `보이는 부분 면적 합계 ${area}(면 ${n}개)` : `보이는 부분 면적 ${area}`);
+    else this.host.status(n > 1 ? `면적 합계 ${area}(면 ${n}개)` : `면적 ${area}`);
+  }
+
+  /** 잰 면과 가리킨 잘린 면(hoverEdges)의 테두리. 첫 점을 원점으로 둔 상대 좌표(float32 정밀도 — 코어 SegmentHighlightOptions.origin) */
+  private outline(): void {
+    const all = [...this.faces.map((f) => f.edges), this.hoverEdges].flat();
     const base: P3 = [all[0] ?? 0, all[1] ?? 0, all[2] ?? 0];
     const rel = new Float32Array(all.length);
     for (let i = 0; i < all.length; i++) rel[i] = all[i]! - base[i % 3]!;
     this.v.setHighlightSegments(rel.length >= 6 ? rel : null, { origin: base });
-    const sum = faces.reduce((s, f) => s + f.m2, 0);
-    this.host.status(faces.length > 1 ? `면적 합계 ${fmtArea(sum, unit)}(면 ${faces.length}개)` : `면적 ${fmtArea(sum, unit)}`);
   }
 
-  /** 면 미리 강조(같은 그물·삼각형이면 다시 그리지 않는다) */
+  /**
+   * 면 미리 강조(같은 그물·삼각형이면 다시 그리지 않는다). 28차: 코어 미리 강조는 단면과 상관없이 자르기 전 면 전체를 칠하므로,
+   * 잘린 면은 칠하지 않고 보이는 부분의 테두리만 그린다(잰 면이면 이미 그린 테두리)
+   */
   private preview(p: Pick3d | null): void {
     const key = p ? `${p.id}#${p.index}` : '';
     if (key === this.previewKey) return;
     this.previewKey = key;
-    this.v.setPickPreview(p);
+    const f = p && this.v.sections.length ? this.faceAt(p) : null;
+    this.v.setPickPreview(f?.cut ? null : p);
+    const edges = f?.cut && !this.faces.some((x) => x.id === f.id && x.tris.includes(p!.index)) ? f.edges : [];
+    if (!edges.length && !this.hoverEdges.length) return;
+    this.hoverEdges = edges;
+    this.outline();
   }
 
   private hover(s: MeasureHoverSnap | null): void {
@@ -339,6 +479,7 @@ export class MeasureTool {
     this.pts = [];
     this.faces = [];
     this.previewKey = '';
+    this.hoverEdges = [];
     this.v.setAnnotations(null);
     this.v.setPickPreview(null);
     this.v.setHighlightSegments(null);

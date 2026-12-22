@@ -74,6 +74,12 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
       if (v.num === undefined || v.unit === units[k] || !v.scale || !to || v.scale.type !== to.type) return v;
       return { ...v, num: convertUnit(v.num, v.scale, to) };
     });
+  // 논리 값 열: 값이 하나라도 있고 모두 논리 값인 열(묶기 열 · 열). 미리 보기만 화면 글로 바꾸고 칸 글은 TRUE·FALSE 그대로다(28차)
+  const kinds: (boolean | undefined)[] = [];
+  const note = (vals: (PathValue | undefined)[], offset: number): (PathValue | undefined)[] => {
+    vals.forEach((v, i) => v && (kinds[offset + i] = kinds[offset + i] !== false && !!v.logical));
+    return vals;
+  };
   const sumOf = (vals: (PathValue | undefined)[][]): (number | null)[] =>
     spec.sum.map((_, i) => {
       let s: number | null = null;
@@ -93,18 +99,18 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
   const grouped = spec.groupBy.length > 0;
   if (!grouped) {
     for (const id of ids) {
-      const cols = align(values(spec.columns, id), 0);
+      const cols = align(note(values(spec.columns, id), 0), 0);
       const sums = align(values(spec.sum, id), spec.columns.length);
       rows.push([...cols.map(cellOf), ...sums.map((v) => (v?.num !== undefined ? v.num : null))]);
     }
   } else {
     const groups = new Map<string, { key: Cell[]; cols: Cell[][]; sums: (PathValue | undefined)[][] }>();
     for (const id of ids) {
-      const key = values(spec.groupBy, id).map((v) => (v ? v.label : null));
+      const key = note(values(spec.groupBy, id), 0).map((v) => (v ? v.label : null));
       const k = JSON.stringify(key);
       let g = groups.get(k);
       if (!g) groups.set(k, (g = { key, cols: [], sums: [] }));
-      const cols = align(values(spec.columns, id), 0);
+      const cols = align(note(values(spec.columns, id), spec.groupBy.length), 0);
       const sums = align(values(spec.sum, id), spec.columns.length);
       g.cols.push(cols.map(cellOf));
       g.sums.push(sums);
@@ -142,5 +148,6 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
     totals[sumStart + i] = s;
   }
   if (grouped) totals[header.length - 1] = ids.length;
-  return { header, rows, totals };
+  const logical = kinds.flatMap((k, i) => (k ? [i] : []));
+  return { header, rows, totals, ...(logical.length ? { logical } : {}) };
 }

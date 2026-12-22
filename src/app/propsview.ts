@@ -47,7 +47,8 @@ export function inputType(p: PropertyView): string {
  */
 export function parseInput(p: PropertyView, text: string): { value?: PropInput['value']; note?: string } {
   const t = text.trim();
-  if (p.value.k === 'bool') return { value: t === 'true' ? true : t === 'false' ? false : null };
+  // IfcLogical은 「알 수 없음」도 값(.U.)이고 IfcBoolean에는 없어 값을 비운다(28차 — 전에는 둘 다 비워, 알 수 없음이던 IfcLogical이 형식까지 사라졌다)
+  if (p.value.k === 'bool') return { value: t === 'true' ? true : t === 'false' ? false : inputType(p) === 'IFCLOGICAL' ? 'U' : null };
   if (!t) return { value: null };
   if (p.value.k === 'num' || (p.value.k !== 'text' && /REAL|MEASURE|INTEGER|NUMBER|RATIO/.test(inputType(p)))) {
     const { v: value, note } = readNumber(t, p.value.k === 'num' ? p.value.unit : undefined);
@@ -138,21 +139,25 @@ export function editKind(set: PropertySetView, p: PropertyView): 'attr' | 'prop'
 export function editCommand(set: PropertySetView, p: PropertyView, value: PropInput['value'], targets: number[]): EditCommand | null {
   const kind = editKind(set, p);
   if (kind === 'attr') return { c: 'setAttr', targets, attr: p.name as AttrName, value: value === null ? null : String(value) };
-  if (kind === 'prop') return { c: 'setProp', targets, pset: set.name, prop: p.name, value: { type: inputType(p), value }, scope: set.source };
+  if (kind === 'prop') return { c: 'setProp', targets, pset: set.name, prop: p.name, value: { type: inputType(p), value }, scope: set.source, set: set.id };
   return null;
 }
 
 function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, host: PropsHost, pencil: HTMLElement): void {
   const old = [...cell.childNodes];
-  let input: HTMLInputElement | HTMLSelectElement;
+  let input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+  let typed = (): string => input.value;
   if (p.value.k === 'bool') {
-    const s = h('select', { 'aria-label': p.name }, h('option', { value: 'true' }, '예'), h('option', { value: 'false' }, '아니요'), h('option', { value: '' }, '알 수 없음'));
+    const s = h('select', { 'aria-label': p.name }, h('option', { value: 'true' }, '예'), h('option', { value: 'false' }, '아니요'), h('option', { value: '' }, inputType(p) === 'IFCLOGICAL' ? '알 수 없음' : '(값 없음)'));
     s.value = p.value.v === null ? '' : String(p.value.v);
     input = s;
   } else {
-    const i = h('input', { type: 'text', 'aria-label': p.name, class: 'edit-input' });
-    i.value = p.value.k === 'num' ? String(p.value.v) : fmtValue(p.value);
-    input = i;
+    const text = p.value.k === 'num' ? String(p.value.v) : fmtValue(p.value);
+    // 줄바꿈이 든 글은 여러 줄 칸으로(28차 — 한 줄 칸은 브라우저가 줄바꿈을 지워, 한 글자만 고쳐도 모든 줄이 붙은 글이 IFC에 적혔다). Enter는 줄바꿈이고 Ctrl·⌘+Enter로 적용
+    input = /[\r\n]/.test(text) ? h('textarea', { 'aria-label': p.name, class: 'edit-input', rows: 3 }) : h('input', { type: 'text', 'aria-label': p.name, class: 'edit-input' });
+    input.value = text;
+    // 여러 줄 칸의 값은 줄바꿈이 LF로 고르다(HTML textarea) — 파일이 CR LF로 적었으면 그대로 돌려준다
+    if (text.includes('\r\n')) typed = () => input.value.replace(/\n/g, '\r\n');
   }
   const err = h('span', { class: 'edit-err', role: 'alert' });
   // 쉼표가 든 수 등을 어떻게 읽는지 적용하기 전에 보인다(26차)
@@ -170,7 +175,7 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   let sending = false;
   const apply = async (): Promise<void> => {
     if (sending) return;
-    const { value, note } = parseInput(p, input.value);
+    const { value, note } = parseInput(p, typed());
     if (value === undefined) {
       err.textContent = note ?? '';
       return;
@@ -189,7 +194,7 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
     const k = (e as KeyboardEvent).key;
     // 한글·한자 입력기가 글자를 정하는 Enter·Esc는 입력기의 것
     if ((e as KeyboardEvent).isComposing) return;
-    if (k === 'Enter') {
+    if (k === 'Enter' && (!(input instanceof HTMLTextAreaElement) || (e as KeyboardEvent).ctrlKey || (e as KeyboardEvent).metaKey)) {
       e.preventDefault();
       void apply();
     } else if (k === 'Escape') {
@@ -202,7 +207,9 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   ok.addEventListener('click', () => void apply());
   const no = h('button', { type: 'button', class: 'mini' }, '취소');
   no.addEventListener('click', cancel);
-  cell.replaceChildren(h('span', { class: 'edit' }, input, ok, no, said, err));
+  // 형식의 값은 고르지 않은 요소까지 바뀌므로 적용하기 전에 알린다(28차 — 요소 세트는 고른 요소만 바뀐다)
+  const wide = set.source === 'type' && set.sharedBy > 1 ? h('span', { class: 'note' }, `형식의 값이라 이 형식을 쓰는 요소 ${set.sharedBy}개가 모두 바뀝니다`) : null;
+  cell.replaceChildren(h('span', { class: 'edit' }, input, ok, no, wide, said, err));
   input.focus();
 }
 

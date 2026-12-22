@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+// 다섯 언어 사전을 번역기에 넣는다(앱 번역층 대신)
+import '../../site/i18n.mjs';
 import { IfcApp, SHARE_LIMIT } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { closeMenu, openMenu } from '../../src/app/menu';
+import { setScreenLanguage } from '../../src/app/screen';
 import type { Visibility } from '../../src/app/visibility';
 import { FakeWorker, smallIndex, tick, wallInfo, until } from './fakes';
 import { LocalWorker } from './localworker';
@@ -194,6 +197,39 @@ describe('workspace', () => {
       expect(box.made, label).toBe(2);
       expect(box.worker!.last('open'), label).toMatchObject({ t: 'open', name: 'small.ifc' });
       document.body.innerHTML = '';
+    }
+  });
+
+  // 28차: 까닭까지 옮긴 오류 글(client.ts)은 번역층이 원문을 몰라, 언어를 바꿔도 떠 있던 알림과 속성 칸이 앞 언어로 남았다
+  it('rewrites error notices on screen and the failed property panel when the screen language changes', async () => {
+    const { app, root, w, req, opening } = await opened();
+    const change = async (l: string): Promise<void> => {
+      setScreenLanguage(l);
+      root.dispatchEvent(new CustomEvent('languagechange', { detail: l }));
+      await tick();
+    };
+    try {
+      w.emit({ t: 'index', req, data: smallIndex() });
+      w.emit({ t: 'geometryDone', req, products: 3, failed: 0 });
+      await opening;
+      w.crash('out of memory');
+      await tick();
+      app.select([10]);
+      await tick();
+      await app.edit({ c: 'setAttr', targets: [10], attr: 'Name', value: '벽-03' }).catch(() => {});
+      await app.save();
+      const shown = (): string[] => [...errorToasts(root).slice(1), root.querySelector('#panel-props')!.textContent!];
+      const en = ["Couldn't apply the change: The file reader stopped (memory may have run short).", "Couldn't save: The file reader stopped (memory may have run short).", "Couldn't load the properties: The file reader stopped (memory may have run short)."];
+      await change('en');
+      expect(shown()).toEqual(en);
+      await change('de');
+      expect(shown().filter((t) => /[가-힣]|file reader/.test(t))).toEqual([]);
+      await change('ko');
+      expect(shown()[0]).toBe('고치지 못했습니다: 해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).');
+      await change('en');
+      expect(shown()).toEqual(en);
+    } finally {
+      setScreenLanguage('ko');
     }
   });
 

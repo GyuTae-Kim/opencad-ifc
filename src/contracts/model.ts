@@ -72,9 +72,20 @@ export type PropPath =
   | { storey: true }
   | { type: true };
 export interface ScheduleSpec { filter: Filter; groupBy: PropPath[]; columns: PropPath[]; sum: PropPath[] }
-export interface ScheduleResult { header: string[]; rows: (string | number | null)[][]; totals: (number | null)[] }
+export interface ScheduleResult {
+  header: string[];
+  rows: (string | number | null)[][];
+  totals: (number | null)[];
+  /** 값이 모두 논리 값(TRUE·FALSE·UNKNOWN 글)인 열 번호 — 미리 보기가 속성 칸과 같은 화면 글(예·아니요)로 보인다. CSV는 글 그대로(28차) */
+  logical?: number[];
+}
 /** 속성별 색칠 결과: 값 → 요소 id들 */
-export interface ColorByResult { path: PropPath; groups: { label: string; ids: Uint32Array }[] }
+export interface ColorByResult {
+  path: PropPath;
+  groups: { label: string; ids: Uint32Array }[];
+  /** 값이 모두 논리 값(TRUE·FALSE·UNKNOWN 글)이다 — 범례가 속성 칸과 같은 화면 글(예·아니요)로 보인다(28차) */
+  logical?: boolean;
+}
 
 /** 여닫이·미닫이·접이 문 하나(20차 층 평면 DXF의 문 열림 — 미닫이·접이는 22차) */
 export interface DoorSwing {

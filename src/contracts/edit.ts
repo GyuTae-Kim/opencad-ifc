@@ -9,7 +9,8 @@ export type EditOp =
 export interface Transaction { label: string; ops: EditOp[]; elements: ExpressId[] }
 export interface PropInput { type: string /* IFCLABEL·IFCREAL·IFCLENGTHMEASURE… */; value: string | number | boolean | null }
 export type EditCommand =
-  | { c: 'setProp'; targets: ExpressId[]; pset: string; prop: string; value: PropInput; scope: 'occurrence' | 'type' }
+  /** set: 속성 칸에서 고른 세트의 번호 — 이름이 같은 세트가 여럿이어도 그 세트를 고친다(그 세트가 없는 대상은 이름으로 찾는다) */
+  | { c: 'setProp'; targets: ExpressId[]; pset: string; prop: string; value: PropInput; scope: 'occurrence' | 'type'; set?: ExpressId }
   | { c: 'deleteProp'; targets: ExpressId[]; pset: string; prop: string }
   | { c: 'setAttr'; targets: ExpressId[]; attr: 'Name' | 'Description' | 'ObjectType' | 'Tag' | 'LongName'; value: string | null }
   | { c: 'classify'; targets: ExpressId[]; system: { name: string; edition?: string; source?: string }; ref: { identification: string; name?: string; location?: string } }

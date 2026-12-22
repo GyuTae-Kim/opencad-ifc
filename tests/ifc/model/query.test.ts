@@ -80,6 +80,20 @@ describe('속성별 색칠', () => {
       ['TRUE', [300]],
       [NO_VALUE_LABEL, [140, 310, 320, 340, 350, 360]],
     ]);
+    // 28차: 논리 값만 든 결과임을 알려 범례가 속성 칸과 같은 화면 글로 보인다(글 값은 아니다)
+    expect(r.logical).toBe(true);
+    expect('logical' in colorBy(s, { attr: 'Name' })).toBe(false);
+    expect('logical' in colorBy(s, { pset: 'Pset_WallCommon', prop: 'FireRating' })).toBe(false);
+  });
+
+  it('일람표도 논리 값만 든 열을 알리고(묶기 열 · 열), 칸 글은 TRUE·FALSE 그대로다(28차)', () => {
+    const ext = { pset: 'Pset_WallCommon', prop: 'IsExternal' };
+    const flat = schedule(s, { filter: { k: 'class', cls: [s.schema.code('IfcWall')], subtypes: true }, groupBy: [], columns: [{ attr: 'Name' }, ext], sum: [] });
+    expect(flat.logical).toEqual([1]);
+    expect(new Set(flat.rows.map((r) => r[1]))).toEqual(new Set(['TRUE', 'FALSE', null]));
+    const grouped = schedule(s, { filter: { k: 'class', cls: [s.schema.code('IfcWall')], subtypes: true }, groupBy: [ext], columns: [{ attr: 'Name' }, ext], sum: [] });
+    expect(grouped.logical).toEqual([0, 2]);
+    expect('logical' in schedule(s, { filter: { k: 'class', cls: [s.schema.code('IfcWall')], subtypes: true }, groupBy: [], columns: [{ attr: 'Name' }], sum: [] })).toBe(false);
   });
 
   it('클래스·재질·층·타입·숫자 Qto', () => {

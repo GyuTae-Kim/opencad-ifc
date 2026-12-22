@@ -14,7 +14,7 @@ import type { StepValue } from '../../kernel/part21';
 import { strRaw } from './encode';
 import { EditError } from './errors';
 import type { BaseSource, HeaderField, OverlayEntity, OverlayState } from './journal';
-import { bytesToRaw, parseRaw, refsOf } from './raw';
+import { bytesToRaw, parseRaw, refsIn } from './raw';
 import { headerArgSpans, stmtBounds, stmtType } from './scan';
 
 interface BaseEntry {
@@ -209,7 +209,8 @@ export class ModelView {
       const args = parsedArgs(e);
       for (let i = 0; i < defs.length; i++) {
         if (!REL_SLOT.test(defs[i]!.name)) continue;
-        for (const t of refsOf(args[i])) {
+        // 세트 묶음(IFCPROPERTYSETDEFINITIONSET((#1,#2)))처럼 형식 있는 목록 안도 본다
+        for (const t of refsIn(args[i])) {
           let l = map.get(t);
           if (!l) map.set(t, (l = []));
           if (!l.includes(rid)) l.push(rid);
