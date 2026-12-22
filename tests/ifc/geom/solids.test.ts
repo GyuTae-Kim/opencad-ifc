@@ -386,6 +386,33 @@ describe('면 모임', () => {
     expect(closedOf(batch)).toEqual([true]);
   });
 
+  it('측량 좌표를 바로 적은 작은 닫힌 면 모임·면 입체는 바깥을 본다(32차 — 원점에서 센 부피는 반올림 잡음에 부호가 뒤집혔다)', () => {
+    const num = (x: number) => (Number.isInteger(x) ? `${x}.` : String(x));
+    const outwardFaces = [[4, 3, 2, 1], [5, 6, 7, 8], [1, 2, 6, 5], [2, 3, 7, 6], [3, 4, 8, 7], [4, 1, 5, 8]];
+    for (const shift of [[3500000.12, 5400000.5, 250], [-512345.67, 4123456.78, 900]] as [number, number, number][])
+      for (const size of [0.05, 0.1]) {
+        const at = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]].map((q) => `(${q.map((x, k) => num(shift[k]! + x * size)).join(',')})`);
+        const faceSet = `#103=IFCTRIANGULATEDFACESET(#104,$,.T.,(${outwardFaces.map((f) => `(${f[0]},${f[1]},${f[2]}),(${f[0]},${f[2]},${f[3]})`).join(',')}),$);\n#104=IFCCARTESIANPOINTLIST3D((${at.join(',')}));`;
+        const brep = `#103=IFCFACETEDBREP(#104);\n#104=IFCCLOSEDSHELL((${outwardFaces.map((_, i) => `#${110 + i}`).join(',')}));\n${outwardFaces.map((f, i) => `#${110 + i}=IFCFACE((#${120 + i}));\n#${120 + i}=IFCFACEOUTERBOUND(#${130 + i},.T.);\n#${130 + i}=IFCPOLYLOOP((${f.map((v) => `#${140 + v}`).join(',')}));\n`).join('')}${at.map((c, i) => `#${141 + i}=IFCCARTESIANPOINT(${c});\n`).join('')}`;
+        for (const items of [faceSet, brep]) close(volumeOf(run(product(items, '#103', { repType: 'Tessellation' }), 'IFC4', { shift }).batch), size ** 3, 1e-3);
+      }
+  });
+
+  it('면을 모두 안쪽으로 적은 닫힌 면 모임은 뒤집어 읽고, 열린 면 모임은 적은 대로 둔다(32차)', () => {
+    const points = '#104=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(1.,1.,0.),(0.,1.,0.),(0.,0.,1.),(1.,0.,1.),(1.,1.,1.),(0.,1.,1.)));';
+    const inward = [[1, 2, 3, 4], [8, 7, 6, 5], [5, 6, 2, 1], [6, 7, 3, 2], [7, 8, 4, 3], [8, 5, 1, 4]];
+    const tri = (q: number[][]) => `#103=IFCTRIANGULATEDFACESET(#104,$,.T.,(${q.map((f) => `(${f[0]},${f[1]},${f[2]}),(${f[0]},${f[2]},${f[3]})`).join(',')}),$);\n${points}`;
+    const poly = `#103=IFCPOLYGONALFACESET(#104,.T.,(${inward.map((_, i) => `#${107 + i}`).join(',')}),$);\n${inward.map((f, i) => `#${107 + i}=IFCINDEXEDPOLYGONALFACE((${f.join(',')}));\n`).join('')}${points}`;
+    for (const items of [tri(inward), poly]) {
+      const { batch } = run(product(items, '#103', { repType: 'Tessellation' }));
+      close(volumeOf(batch), 1, 1e-6);
+      expect(closedOf(batch)).toEqual([true]);
+    }
+    const open = run(product(tri(inward.slice(0, 1)), '#103', { repType: 'Tessellation' })).batch;
+    expect(Array.from(meshOf(open, productOf(open).pieces[0]!.mesh).normals.subarray(0, 3)).map(Math.sign)).toEqual([0, 0, 1]);
+    expect(closedOf(open)).toEqual([false]);
+  });
+
   it('IfcIndexedPolygonalFaceWithVoids 넓이', () => {
     const { batch } = run(
       product(

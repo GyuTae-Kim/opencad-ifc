@@ -13,8 +13,9 @@
  * R을 eps만큼 키운 것과 같아, R 면과 같은 평면에 놓인 A의 면(벽 아랫면과 같은 높이의 문 개구부 등)이 얇은 막으로 남지 않는다.
  * 한 변의 교점은 (평면, 작은 번호, 큰 번호)로 기억해 이웃 삼각형과 단면 고리가 같은 정점을 쓴다.
  */
+import type { Rgba } from '../../../contracts';
 import type { V3 } from '../../../kernel/math';
-import { type Region, triangulateRegion, type TriMesh, weldMesh, withCreaseNormals } from '../mesh';
+import { mainTint, type Region, triangulateRegion, type TriMesh, weldMesh, withCreaseNormals } from '../mesh';
 import { area2, type P2 } from '../util';
 
 /** 반공간 n·x ≤ c(n은 R 바깥쪽 단위 법선) */
@@ -87,9 +88,14 @@ export interface ClipResult {
  *
  * surface(31차)는 R의 겉면이다. 주면 뚜껑과 함께 그 평면에서 더한다: 뚜껑이 난 자리는 지워지고 A 밖에 드러난 겉면만 남아 A와 R이 한 몸이 된다(합집합).
  * over가 참이 되면 OUT_OF_TIME을 던진다.
+ *
+ * 면마다 색이 다른 A(TriMesh.tint)는 색이 다른 면을 한 면으로 묶지 않고, 낸 삼각형마다 제 면의 색을 준다(32차). 새로 생긴 면에는
+ * 색을 정한 글이 명세에 없어 A에서 가장 넓게 쓴 색(번호가 없는 면은 항목 색으로 친다)을 준다.
  */
 export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, eps0: number, surface: Facet[] = [], over?: () => boolean): ClipResult | null {
-  const w = weldMesh(m);
+  const dropped = m.tint ? new Set<number>() : undefined;
+  const w = weldMesh(m, dropped);
+  const tint = m.tint?.filter((_, t) => !dropped!.has(t));
   const pos = w.pos;
   const tris0 = w.tris;
   const nv0 = pos.length / 3;
@@ -130,7 +136,7 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     mm.set(key, id);
     return id;
   };
-  const face = planarFaces(pos, tris0, eps);
+  const face = planarFaces(pos, tris0, eps, tint);
   const polys: number[][] = [];
   const polyFace: number[] = [];
   const touched = new Uint8Array(face.count);
@@ -298,6 +304,11 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     return grew ? out : poly;
   };
   const outTris: number[] = [];
+  /** 낸 삼각형마다 색 */
+  const outTint: (Rgba | null)[] | undefined = tint && [];
+  const faceTint: (Rgba | null)[] = [];
+  tint?.forEach((c, t) => (faceTint[face.of[t]!] = c));
+  const fresh = tint ? mainTint(m, true) : null;
   // 면마다: 손대지 않은 면은 원래 삼각형, 손댄 면은 조각들의 경계(안쪽 변은 서로 지워진다)를 고리로 이어 다시 삼각화. 뚜껑도 그 평면에서 삼각화
   const filled: number[][] = polys.map((poly, i) => {
     const f = fill(poly);
@@ -312,18 +323,22 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     if (!l) byFace.set(f, (l = []));
     l.push(filled[i]!);
   }
-  for (let t = 0; t < tris0.length; t += 3) if (!touched[face.of[t / 3]!]) outTris.push(rep[tris0[t]!]!, rep[tris0[t + 1]!]!, rep[tris0[t + 2]!]!);
+  for (let t = 0; t < tris0.length; t += 3)
+    if (!touched[face.of[t / 3]!]) {
+      outTris.push(rep[tris0[t]!]!, rep[tris0[t + 1]!]!, rep[tris0[t + 2]!]!);
+      outTint?.push(tint![t / 3]!);
+    }
   /** 다시 삼각화할 자리: 손댄 면(pieces가 있음)과 뚜껑. 고리를 잇지 못한 면은 n이 없다(조각 그대로 낸다) */
-  const patches: { n: V3 | null; rings: number[][]; signed: boolean; pieces: number[][] | null }[] = [];
+  const patches: { n: V3 | null; rings: number[][]; signed: boolean; pieces: number[][] | null; tint: Rgba | null }[] = [];
   for (const [f, list] of byFace) {
     const n = face.normal[f];
     const r = n ? traceRings(edgesOf(list)) : null;
-    patches.push({ n: r?.ok ? n! : null, rings: r?.ok ? r.rings : [], signed: false, pieces: list });
+    patches.push({ n: r?.ok ? n! : null, rings: r?.ok ? r.rings : [], signed: false, pieces: list, tint: faceTint[f] ?? null });
   }
   for (const { pi, rings, kept } of caps) {
     const N = flipPlane(planes[pi]!).n; // 뚜껑 법선 −n
     if (!kept.length) {
-      patches.push({ n: N, rings: rings.map(fill), signed: false, pieces: null });
+      patches.push({ n: N, rings: rings.map(fill), signed: false, pieces: null, tint: fresh });
       continue;
     }
     // 껍질의 뚜껑과 덩이의 뚜껑을 방향 있는 변으로 더한다: 겹친 만큼은 변이 서로 지워지고 드러난 자리만 남는다
@@ -335,7 +350,7 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
           list.push(flip ? ids.reverse() : ids);
         }
     const r = traceRings(edgesOf(list));
-    if (r.ok) patches.push({ n: N, rings: r.rings, signed: true, pieces: null });
+    if (r.ok) patches.push({ n: N, rings: r.rings, signed: true, pieces: null, tint: fresh });
     else capsOk = false;
   }
   // 새로 생긴 정점 가운데 지나는 고리마다 곧은 변 가운데에 놓인 것은 뺀다(31차 — 조각을 나누다 원래 면의 바깥 변까지 찍은 점이다.
@@ -350,21 +365,26 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     for (const p of patches) {
       const before = outTris.length;
       const rings = thin ? p.rings.map((r) => r.filter((v) => corner[v])).filter((r) => r.length >= 3) : p.rings;
-      if (p.n && fillRegions(idRegions(rings, p.n, pos, eps), outTris, p.signed, eps)) continue;
-      if (thin && p.n) return false;
-      if (p.pieces) {
-        outTris.length = before;
-        for (const poly of p.pieces) triangulateConvex(poly, hasCollinear(pos, poly), pos, outTris);
-      } else capsOk = false;
+      if (!p.n || !fillRegions(idRegions(rings, p.n, pos, eps), outTris, p.signed, eps)) {
+        if (thin && p.n) return false;
+        if (p.pieces) {
+          outTris.length = before;
+          for (const poly of p.pieces) triangulateConvex(poly, hasCollinear(pos, poly), pos, outTris);
+        } else capsOk = false;
+      }
+      for (let t = before; outTint && t < outTris.length; t += 3) outTint.push(p.tint);
     }
     return true;
   };
   if (!emit(true)) {
     outTris.length = whole;
+    if (outTint) outTint.length = whole / 3;
     emit(false);
   }
-  const fin = compact(pos, outTris);
-  return { mesh: withCreaseNormals(fin.pos, fin.tris), capsOk };
+  const fin = compact(pos, outTris, outTint);
+  const mesh = withCreaseNormals(fin.pos, fin.tris);
+  if (fin.tint) mesh.tint = fin.tint;
+  return { mesh, capsOk };
 }
 
 /** 법선 n인 평면 위의 정점 번호 고리들 → 평면 좌표(n 둘레 반시계) → 바깥·구멍 짝 */
@@ -403,9 +423,9 @@ function fillRegions(regions: IdRegion[], out: number[], signed: boolean, eps: n
 
 /**
  * 같은 평면에서 변으로 이어진 삼각형끼리 한 면으로 묶는다(합집합 찾기). 면 번호·면 법선.
- * 넓이 0 삼각형은 홀로 둔다(법선 없음 — 다시 삼각화하지 않고 조각 그대로 낸다).
+ * 넓이 0 삼각형은 홀로 둔다(법선 없음 — 다시 삼각화하지 않고 조각 그대로 낸다). tint를 주면 색이 다른 삼각형은 묶지 않는다.
  */
-export function planarFaces(pos: number[], tris: number[], eps: number): { of: Int32Array; count: number; normal: (V3 | null)[] } {
+export function planarFaces(pos: number[], tris: number[], eps: number, tint?: readonly (Rgba | null)[]): { of: Int32Array; count: number; normal: (V3 | null)[] } {
   const nt = tris.length / 3;
   const parent = new Int32Array(nt);
   for (let i = 0; i < nt; i++) parent[i] = i;
@@ -438,6 +458,7 @@ export function planarFaces(pos: number[], tris: number[], eps: number): { of: I
       // 이웃은 같은 변을 거꾸로 쓴다
       const other = edge.get(b * K + a);
       if (other !== undefined) {
+        if (tint && tint[t] !== tint[other]) continue;
         const n1 = nrm[other]!;
         if (n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2] > 1 - 1e-12 && Math.abs(off[t]! - off[other]!) <= eps * 4) {
           const ra = find(t), rb = find(other);
@@ -570,14 +591,16 @@ function triangulateConvex(poly: number[], center: boolean, pos: number[], out: 
   }
 }
 
-/** 쓰인 정점만 남기고 번호를 다시 매긴다(같은 정점 둘을 가진 삼각형은 뺀다) */
-function compact(pos: number[], tris: number[]): { pos: number[]; tris: number[] } {
+/** 쓰인 정점만 남기고 번호를 다시 매긴다(같은 정점 둘을 가진 삼각형은 색과 함께 뺀다) */
+function compact(pos: number[], tris: number[], tint?: (Rgba | null)[]): { pos: number[]; tris: number[]; tint?: (Rgba | null)[] } {
   const map = new Int32Array(pos.length / 3).fill(-1);
   const out: number[] = [];
   const T: number[] = [];
+  const C: (Rgba | null)[] = [];
   for (let k = 0; k + 2 < tris.length; k += 3) {
     const a = tris[k]!, b = tris[k + 1]!, c = tris[k + 2]!;
     if (a === b || b === c || c === a) continue;
+    if (tint) C.push(tint[k / 3]!);
     for (const v of [a, b, c]) {
       if (map[v]! < 0) {
         map[v] = out.length / 3;
@@ -586,7 +609,7 @@ function compact(pos: number[], tris: number[]): { pos: number[]; tris: number[]
       T.push(map[v]!);
     }
   }
-  return { pos: out, tris: T };
+  return tint ? { pos: out, tris: T, tint: C } : { pos: out, tris: T };
 }
 
 /** A ∩ R: 평면마다 바깥 반공간을 빼 나간다 */

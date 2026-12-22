@@ -335,6 +335,18 @@ describe('돌출이 아닌 오목한 입체의 빼기·교집합·합집합(31�
     sound(op('INTERSECTION', HOST, lathe(120, 200, rect(0.4, 0.5, -1, 1))), solid(lathe(120, 200, rect(0.4, 0.5, 0, 1))));
   });
 
+  it('오목한 경계의 반공간과의 교집합은 경계 안쪽만 남긴다(32차)', () => {
+    const bounded = (ring: number[][], agree: string) => `#120=IFCPOLYGONALBOUNDEDHALFSPACE(#121,${agree},#4,#126);\n#121=IFCPLANE(#122);\n#122=IFCAXIS2PLACEMENT3D(#123,$,$);\n#123=IFCCARTESIANPOINT((0.,0.,1.5));\n${polyline(126, 200, ring)}\n`;
+    const both = (ring: number[][], agree: string, v: number, box: number[], area?: number, a = HOST) => sound(op('INTERSECTION', a, bounded(ring, agree)), v, box, area);
+    both(ELL, '.T.', 1.5 * 1.5, [-1, -1, 0, 1, 0.5, 1.5], 3 + 7 * 1.5);
+    both(ELL.slice().reverse(), '.F.', 1.5 * 0.5, [-1, -1, 1.5, 1, 0.5, 2], 3 + 7 * 0.5);
+    // ㄷ자가 좁은 상자를 두 덩이로 나눈다(경계는 상자 밖까지)
+    const U = [[-2, -3], [2, -3], [2, 3], [1, 3], [1, -1], [-1, -1], [-1, 3], [-2, 3]];
+    both(U, '.T.', 2 * 1.5, [-2, 0, 0, 2, 1, 1.5], 2 * (2 + 4 * 1.5), boxAt(110, [-2, 0, 0], [2, 1, 2]));
+    // 볼록한 경계는 전처럼
+    both([[-1, -1], [1, -1], [1, 1], [-1, 1]], '.T.', 6, [-1, -1, 0, 1, 1, 1.5], 8 + 12);
+  });
+
   it('합집합은 겹친 곳을 한 번만 센다: 겹침·맞닿음·속에 듦·꿰뚫음의 부피와 겉넓이', () => {
     const union = (b: string, v: number, box: number[], area?: number, a = HOST) => sound(op('UNION', a, b), v, box, area);
     union(boxAt(120, [1, 1, 1], [3, 3, 3]), 32 + 8 - 1, [-2, -2, 0, 3, 3, 3], 64 + 24 - 6);

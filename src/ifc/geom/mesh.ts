@@ -2,7 +2,7 @@
  * 형상 계층 안의 삼각형 그물(float64)과 도구: 합치기·변환·뒤집기, 정확한 위치 용접, 꺾임 각 법선, 닫힘 판정,
  * 2D 고리 삼각화(바깥·구멍 짝짓기).
  */
-import { isClosedMesh, meshVolume, watertightness } from '../../kernel/analysis';
+import { isClosedMesh, watertightness } from '../../kernel/analysis';
 import type { Rgba } from '../../contracts';
 import type { M4, V3 } from '../../kernel/math';
 import { triangulateRobust } from '../../kernel/tessellate';
@@ -15,8 +15,7 @@ export class TriMesh {
   n: number[] = [];
   i: number[] = [];
   /**
-   * 삼각형마다 색(IfcIndexedColourMap이 붙은 면 모임만, null = 항목 색). 자르기·합치기 같은 셈은 이 값을 넘기지 않는다 —
-   * 새 그물에는 없다(그때 쓸 색은 jobs.ts가 정한다)
+   * 삼각형마다 색(IfcIndexedColourMap이 붙은 면 모임만, null = 항목 색). 자르기(boolean/clip.ts)도 이 값을 넘긴다(32차)
    */
   tint?: (Rgba | null)[];
   get vertexCount(): number {
@@ -115,8 +114,18 @@ export function flipMesh(m: TriMesh): void {
   for (let k = 0; k < m.n.length; k++) m.n[k] = -m.n[k]!;
 }
 
-export function signedVolume(m: TriMesh): number {
-  return meshVolume(m.p, m.i);
+/** 부호 있는 부피. 첫 정점에서 센다 — 원점에서 세면 측량 좌표를 형상에 바로 적은 파일의 작은 입체가 반올림 잡음에 묻혀 부호가 뒤집힌다(32차) */
+export function signedVolume({ p, i }: TriMesh): number {
+  if (i.length < 3) return 0;
+  let s = 0;
+  const [ox, oy, oz] = [p[i[0]! * 3]!, p[i[0]! * 3 + 1]!, p[i[0]! * 3 + 2]!];
+  for (let t = 0; t + 2 < i.length; t += 3) {
+    const [a, b, c] = [i[t]! * 3, i[t + 1]! * 3, i[t + 2]! * 3];
+    const bx = p[b]! - ox, by = p[b + 1]! - oy, bz = p[b + 2]! - oz;
+    const cx = p[c]! - ox, cy = p[c + 1]! - oy, cz = p[c + 2]! - oz;
+    s += (p[a]! - ox) * (by * cz - bz * cy) - (p[a + 1]! - oy) * (bx * cz - bz * cx) + (p[a + 2]! - oz) * (bx * cy - by * cx);
+  }
+  return s / 6;
 }
 
 /** 경계 상자 [lo, hi] */
@@ -300,19 +309,27 @@ export function paintVertices(m: TriMesh, base: Rgba): { mesh: TriMesh; colors: 
   return { mesh: out, colors };
 }
 
-/** 삼각형 색 가운데 가장 넓게 쓴 것(없으면 null) — 그물 전체를 한 색으로 볼 때(목록·잘린 뒤) */
-export function mainTint(m: TriMesh): Rgba | null {
-  const area = new Map<Rgba, number>();
+/**
+ * 삼각형 색 가운데 가장 넓게 쓴 것(없으면 null) — 그물 전체를 한 색으로 볼 때(목록·잘라 새로 생긴 면).
+ * all이면 색이 없는 삼각형도 한 색(항목 색 = null)으로 함께 센다
+ */
+export function mainTint(m: TriMesh, all = false): Rgba | null {
+  const area = new Map<Rgba | null, number>();
   for (let t = 0; m.tint && t < m.tint.length; t++) {
-    const c = m.tint[t];
-    if (!c) continue;
+    const c = m.tint[t] ?? null;
+    if (!c && !all) continue;
     const [a, b, d] = [m.i[t * 3]! * 3, m.i[t * 3 + 1]! * 3, m.i[t * 3 + 2]! * 3];
     const u = [m.p[b]! - m.p[a]!, m.p[b + 1]! - m.p[a + 1]!, m.p[b + 2]! - m.p[a + 2]!] as const;
     const v = [m.p[d]! - m.p[a]!, m.p[d + 1]! - m.p[a + 1]!, m.p[d + 2]! - m.p[a + 2]!] as const;
     area.set(c, (area.get(c) ?? 0) + Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]));
   }
   let best: Rgba | null = null;
-  for (const [c, s] of area) if (!best || s > area.get(best)!) best = c;
+  let most = -1;
+  for (const [c, s] of area)
+    if (s > most) {
+      best = c;
+      most = s;
+    }
   return best;
 }
 

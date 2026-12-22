@@ -2,12 +2,12 @@
  * IfcBooleanResult·IfcBooleanClippingResult(Operator, FirstOperand, SecondOperand).
  * - DIFFERENCE: 둘째 피연산자를 자르기 영역들로 바꿔(반공간·돌출·볼록 그물) 첫째에서 차례로 뺀다. 그 밖의 닫힌 그물(회전·쓸기·면으로 적은
  *   오목한 입체)은 볼록 칸으로 나누어 뺀다(cells.ts — 31차). 못 바꾸면 첫째를 그대로 두고 알린다.
- * - INTERSECTION: 둘째가 볼록하면 그 안만 남기고, 아니면 볼록 칸으로 나눈다. 못 하면 첫째 그대로 두고 알린다.
+ * - INTERSECTION: 둘째가 볼록하거나 반공간(오목한 경계도 — 32차)이면 그 안만 남기고, 아니면 볼록 칸으로 나눈다. 못 하면 첫째 그대로 두고 알린다.
  * - UNION: 볼록 칸으로 나누어 한 몸으로 만든다(31차 — 전에는 두 그물을 함께 내어 겹친 부피가 두 번 세어지고 속에 면이 남았다). 못 하면 두 그물을
  *   함께 내고 알린다(겉에서 보이는 모양은 같다).
  */
 import type { ExpressId } from '../../../contracts';
-import { TriMesh } from '../mesh';
+import { isWatertight, TriMesh } from '../mesh';
 import { argsOf, enumOf, type Geo, refOf } from '../util';
 import { type BooleanOp, meshBoolean } from './cells';
 import { type CutRegion, intersectConvex, OUT_OF_TIME, subtractRegion } from './clip';
@@ -50,6 +50,9 @@ export function booleanResult(g: Geo, id: ExpressId, evalItem: (g: Geo, id: Expr
       return r.mesh;
     }
     if (half) {
+      const r = subtractRegion(A, halfSpaceRegion(g, second, true)!, g.eps);
+      if (!r) return A;
+      if (r.capsOk && (!r.mesh.triangleCount || isWatertight(r.mesh.p, r.mesh.i))) return r.mesh;
       g.warn('boolean-unsupported', `INTERSECTION #${id}`);
       return A;
     }

@@ -5,14 +5,14 @@
  * IfcIndexedColourMap이 붙었으면 면 차례대로 삼각형마다 색을 단다(TriMesh.tint).
  *
  * 인자: IfcTriangulatedFaceSet(Coordinates, Normals, Closed, CoordIndex, PnIndex) — IFC4 첫 판은 다섯째가 NormalIndex(목록의 목록)라
- * 숫자 목록일 때만 PnIndex로 본다. IFC4X3도 같은 순서다. IfcPolygonalFaceSet(Coordinates, Closed, Faces, PnIndex).
+ * 숫자 목록일 때만 PnIndex로 본다. IFC4X3은 Closed가 Normals 앞으로 갔지만 CoordIndex·PnIndex의 자리는 같다. IfcPolygonalFaceSet(Coordinates, Closed, Faces, PnIndex).
  */
 import type { ExpressId, Rgba } from '../../contracts';
 import type { V3 } from '../../kernel/math';
 import type { MeshOut } from '../../kernel/tessellate';
 import { triangulateFace } from './brep';
 import { pointList } from './curves';
-import { finishMesh, type TriMesh } from './mesh';
+import { finishMesh, flipMesh, isWatertight, signedVolume, type TriMesh } from './mesh';
 import { faceColours } from './styles';
 import { argsOf, type Geo, listOf, numOf, numsOf, refOf, refsOf } from './util';
 
@@ -55,7 +55,7 @@ export function triangulatedFaceSet(g: Geo, id: ExpressId): TriMesh | null {
   }
   if (bad) g.warn('bad-index', `#${id}`);
   if (!I.length) return null;
-  return finishMesh({ p: P, i: I }, undefined, colour ? tint : undefined);
+  return outward(finishMesh({ p: P, i: I }, undefined, colour ? tint : undefined));
 }
 
 export function polygonalFaceSet(g: Geo, id: ExpressId): TriMesh | null {
@@ -88,5 +88,11 @@ export function polygonalFaceSet(g: Geo, id: ExpressId): TriMesh | null {
   }
   if (bad) g.warn('bad-index', `#${id}`);
   if (!soup.indices.length) return null;
-  return finishMesh({ p: soup.positions, i: soup.indices }, undefined, colour ? tint : undefined);
+  return outward(finishMesh({ p: soup.positions, i: soup.indices }, undefined, colour ? tint : undefined));
+}
+
+/** 닫힌 면 모임은 면이 바깥을 본다(IfcTriangulatedFaceSet.Closed). 모두 안쪽으로 적은 파일은 뒤집는다 — 닫힌 그물은 바깥 면만 그린다 */
+function outward(m: TriMesh): TriMesh {
+  if (signedVolume(m) < 0 && isWatertight(m.p, m.i)) flipMesh(m);
+  return m;
 }
