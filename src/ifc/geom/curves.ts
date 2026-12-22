@@ -409,11 +409,15 @@ function bspline(g: Geo, t: string, a: readonly StepValue[]): V3[] | null {
 }
 
 function offsetCurve(g: Geo, a: readonly StepValue[]): V3[] | null {
-  // IfcOffsetCurve2D(BasisCurve, Distance, SelfIntersect): 진행 방향 왼쪽(접선의 직교 보완)으로 띄운다
+  // IfcOffsetCurve2D(BasisCurve, Distance, SelfIntersect)
   const pts = curvePoints(g, refOf(a[0]));
   const d = numOf(a[1]);
-  if (!pts || !Number.isFinite(d)) return null;
-  const closed = pts.length > 2 && len(sub(pts[0]!, pts[pts.length - 1]!)) <= g.eps;
+  return pts && Number.isFinite(d) ? offsetPoints(pts, d, g.eps) : null;
+}
+
+/** 꺾은선을 진행 방향 왼쪽(접선의 직교 보완 — xy 평면)으로 d만큼 띄운다. 모퉁이는 맞대기, 닫힌 선은 닫힌 채 */
+export function offsetPoints(pts: readonly V3[], d: number, eps: number): V3[] {
+  const closed = pts.length > 2 && len(sub(pts[0]!, pts[pts.length - 1]!)) <= eps;
   const P = closed ? pts.slice(0, -1) : pts.slice();
   const n = P.length;
   const out: V3[] = [];

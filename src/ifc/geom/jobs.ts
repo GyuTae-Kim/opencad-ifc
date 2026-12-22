@@ -13,7 +13,7 @@ import { evalItem, type ItemMesh, mappedInfo } from './items';
 import { bounds, isWatertight, mainTint, paintVertices, TriMesh, transformMesh } from './mesh';
 import { Packer } from './pack';
 import { det3 } from './placement';
-import { classColor, DEFAULT_COLOR, faceColours, itemStyle, layerColor, partColor, partNames } from './styles';
+import { classColor, DEFAULT_COLOR, hasFaceColours, itemStyle, layerColor, partColor, partNames } from './styles';
 import { Geo, type GeoCaches, type GeomOptions, newCaches, now } from './util';
 
 interface MapMesh {
@@ -55,6 +55,7 @@ export function buildProducts(store: EntityStore, jobs: readonly ProductJob[], c
   for (const job of jobs) {
     const g = new Geo(store, ctx, session.caches);
     g.deadline = now() + (ctx.budgetMs ?? 50);
+    for (const w of job.warnings ?? []) g.warn(w.code, w.detail);
     let pg: ProductGeometry;
     try {
       pg = buildOne(g, job, session, packer, pending);
@@ -72,8 +73,6 @@ export function buildProducts(store: EntityStore, jobs: readonly ProductJob[], c
 interface Colored extends ItemMesh {
   color: Rgba;
   style?: ExpressId;
-  /** 면마다 색이 다른 그물이 잘려 그 색을 잃으면 쓸 색(가장 넓게 쓴 색) */
-  main?: Rgba;
 }
 
 function colorKey(c: Rgba): string {
@@ -122,7 +121,7 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
       // 묶음은 사상 안의 값(스타일·부분 이름)으로만 나눈다 — 같은 키의 그물은 어느 제품에서나 같은 항목이다.
       // 면마다 색이 다른 면 모임은 따로 두고, 색 번호가 없는 면의 색까지 키에 넣는다
       const names = partNames(store, it);
-      const key = faceColours(store, it) ? `f${it}:${colorKey(color)}` : own ? `s${own.style}` : names ? `p${JSON.stringify(names)}` : 'w';
+      const key = hasFaceColours(store, it) ? `f${it}:${colorKey(color)}` : own ? `s${own.style}` : names ? `p${JSON.stringify(names)}` : 'w';
       let gr = groups.get(key);
       if (!gr) groups.set(key, (gr = { items: [], color, ...(own ? { style: own.style } : {}) }));
       gr.items.push(it);
@@ -179,8 +178,7 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
         const part = chain.find((ci) => partColor(store, job.id, ci) !== undefined);
         if (part) c = partOr(part, color);
       }
-      const main = mainTint(p.mesh);
-      hosts.push({ mesh: m ? transformMesh(p.mesh, m) : p.mesh, prism: m ? null : (p.prism ?? null), color: c, ...(main ? { main } : {}), ...(st ? { style: st } : {}), ...(p.open ? { open: true } : {}) });
+      hosts.push({ mesh: m ? transformMesh(p.mesh, m) : p.mesh, prism: m ? null : (p.prism ?? null), color: c, ...(st ? { style: st } : {}), ...(p.open ? { open: true } : {}) });
     }
     return parts.length;
   };
@@ -206,11 +204,10 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
   const byColor = new Map<string, { mesh: TriMesh; color: Rgba; style?: ExpressId; open: boolean }>();
   for (const h of hosts) {
     if (!h.mesh.triangleCount) continue;
-    // 면마다 색이 다른 그물은 따로 둔다. 개구부로 잘려 그 색을 잃었으면 가장 넓게 쓴 색 하나로
-    const color = h.mesh.tint ? h.color : (h.main ?? h.color);
-    const key = h.mesh.tint ? `f${byColor.size}` : colorKey(color);
+    // 면마다 색이 다른 그물은 따로 둔다
+    const key = h.mesh.tint ? `f${byColor.size}` : colorKey(h.color);
     let e = byColor.get(key);
-    if (!e) byColor.set(key, (e = { mesh: new TriMesh(), color, open: false, ...(h.style ? { style: h.style } : {}) }));
+    if (!e) byColor.set(key, (e = { mesh: new TriMesh(), color: h.color, open: false, ...(h.style ? { style: h.style } : {}) }));
     e.mesh.append(h.mesh);
     if (h.open) e.open = true;
   }

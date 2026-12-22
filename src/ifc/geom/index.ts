@@ -5,7 +5,8 @@
  */
 export { planProductJob } from './product';
 export { buildProducts, resetGeometrySession } from './jobs';
-export { worldMatrix, axis2Placement3D, axis2Placement2D, placementMatrix, transformOperator, toScene } from './placement';
+export { worldMatrix } from './objectplacement';
+export { axis2Placement3D, axis2Placement2D, placementMatrix, transformOperator, toScene } from './placement';
 export { chooseBody, productBody, contextWcs, readUnits, type BodyChoice } from './context';
 export { resolveItemColors, itemStyle, styleColor, materialColor, layerColor, classColor, DEFAULT_COLOR } from './styles';
 export { curvePoints, curveLoop2D } from './curves';

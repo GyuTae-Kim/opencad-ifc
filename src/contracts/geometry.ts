@@ -43,4 +43,6 @@ export interface ProductJob {
   openings: { items: ExpressId[]; rel: Float64Array }[];
   /** 항목별 색(스타일 → 재질 → 클래스 기본색 순서로 모델 워커가 정한 것) */
   colors: [item: ExpressId, rgba: Rgba][];
+  /** 배치를 읽다 난 경고(순환·읽지 못한 격자나 선형 배치) — 형상 경고와 함께 알린다 */
+  warnings?: { code: string; detail?: string }[];
 }

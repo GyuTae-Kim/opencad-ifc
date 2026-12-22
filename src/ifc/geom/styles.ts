@@ -212,6 +212,15 @@ export function faceColours(store: EntityStore, faceSet: ExpressId): ((face: num
   return (face) => colours[(idx[face] ?? 0) - 1] ?? null;
 }
 
+/** 항목이나 불리언·CSG의 피연산자 가운데 면마다 색을 가진 면 모임이 있는지 — 공유 그물을 항목 색마다 따로 둔다 */
+export function hasFaceColours(store: EntityStore, item: ExpressId, depth = 0): boolean {
+  if (!index(store).faceColours.size || !item || depth > 32) return false;
+  const t = store.typeName(item);
+  if (t === 'IFCBOOLEANRESULT' || t === 'IFCBOOLEANCLIPPINGRESULT') return refsOf(argsOf(store, item).slice(1, 3)).some((x) => hasFaceColours(store, x, depth + 1));
+  if (t === 'IFCCSGSOLID') return hasFaceColours(store, refOf(argsOf(store, item)[0]), depth + 1);
+  return !!faceColours(store, item);
+}
+
 /** 재질 고르기 결과 → IfcMaterial 목록 */
 function materialsOf(store: EntityStore, sel: ExpressId, depth = 0): ExpressId[] {
   if (!sel || depth > 6) return [];

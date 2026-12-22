@@ -8,8 +8,9 @@
  *
  * meshBoolean은 두 그물 가운데 삼각형이 적은 쪽을 칸으로 나누고 다른 쪽 그물을 그 칸들로 자른다(벽 하나에 고리 하나를 빼면 벽을 나눈다).
  */
+import type { Rgba } from '../../../contracts';
 import type { V3 } from '../../../kernel/math';
-import { bounds, flipMesh, isWatertight, signedVolume, TriMesh, weldMesh } from '../mesh';
+import { bounds, flipMesh, isWatertight, mainTint, signedVolume, TriMesh, weldMesh } from '../mesh';
 import { type CutRegion, type Facet, OUT_OF_TIME, planarFaces, type Plane, subtractRegion } from './clip';
 
 /** 볼록 칸 = 그 면들 */
@@ -148,6 +149,7 @@ export type BooleanOp = 'DIFFERENCE' | 'INTERSECTION' | 'UNION';
 /**
  * 두 닫힌 그물의 불리언. 어느 쪽도 칸으로 나눌 수 없거나 결과가 닫히지 않으면 null(부르는 쪽이 원래 모양을 두고 알린다).
  * over가 참이 되면 OUT_OF_TIME을 던진다.
+ * 면마다 색(tint)은 A의 것만 남는다. A를 칸으로 나눈 길은 A의 면을 새로 만들어 짝이 없으니 A에서 가장 넓게 쓴 색 하나로 둔다.
  */
 export function meshBoolean(op: BooleanOp, a: TriMesh, b: TriMesh, eps: number, over: () => boolean): TriMesh | null {
   const [al, ah] = bounds(a.p), [bl, bh] = bounds(b.p);
@@ -183,6 +185,10 @@ export function meshBoolean(op: BooleanOp, a: TriMesh, b: TriMesh, eps: number, 
       r = new TriMesh();
       r.append(x ? x.mesh : m);
       if (!x && op === 'UNION') r.append(other);
+    }
+    if (m !== a) {
+      delete r.tint;
+      if (a.tint) r.tint = new Array<Rgba | null>(r.triangleCount).fill(mainTint(a, true));
     }
     if (!r.triangleCount || isWatertight(r.p, r.i)) return r;
   }

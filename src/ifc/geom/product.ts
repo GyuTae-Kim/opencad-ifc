@@ -5,14 +5,15 @@
 import type { EntityStore, ExpressId, ProductJob } from '../../contracts';
 import { invert, mul, type M4 } from '../../kernel/math';
 import { contextWcs, productBody } from './context';
-import { toScene, worldMatrix } from './placement';
+import { type PlacementSink, worldMatrix } from './objectplacement';
+import { toScene } from './placement';
 import { resolveItemColors } from './styles';
-import { attrNamed, type GeomOptions, refOf } from './util';
+import { attrNamed, type GeomOptions, refOf, type Warning } from './util';
 
 /** 제품 배치의 파일 단위 세계 행렬(WCS 포함 여부는 opts.applyWcs) */
-function fileWorld(store: EntityStore, productId: ExpressId, context: ExpressId, opts: GeomOptions): M4 {
+function fileWorld(store: EntityStore, productId: ExpressId, context: ExpressId, opts: GeomOptions, sink?: PlacementSink): M4 {
   const placement = refOf(attrNamed(store, productId, 'ObjectPlacement', 5));
-  const w = worldMatrix(store, placement);
+  const w = worldMatrix(store, placement, sink);
   const wcs = opts.applyWcs === false ? null : contextWcs(store, context);
   return wcs ? mul(wcs, w) : w;
 }
@@ -21,7 +22,8 @@ function fileWorld(store: EntityStore, productId: ExpressId, context: ExpressId,
 export function planProductJob(store: EntityStore, productId: ExpressId, ctx: GeomOptions): ProductJob | null {
   const body = productBody(store, productId);
   if (!body || !body.items.length) return null;
-  const W = fileWorld(store, productId, body.context, ctx);
+  const warnings: Warning[] = [];
+  const W = fileWorld(store, productId, body.context, ctx, { warn: (code, detail) => warnings.push(detail ? { code, detail } : { code }) });
   const k = ctx.lengthToMetre > 0 ? ctx.lengthToMetre : 1;
   const world = toScene(W, k, ctx.shift ?? [0, 0, 0]);
   const openings: ProductJob['openings'] = [];
@@ -42,5 +44,5 @@ export function planProductJob(store: EntityStore, productId: ExpressId, ctx: Ge
     const Wo = fileWorld(store, op, ob.context, ctx);
     openings.push({ items: ob.items, rel: mul(inv, Wo) });
   }
-  return { id: productId, world, items: body.items, openings, colors: resolveItemColors(store, productId, body.items, body.rep) };
+  return { id: productId, world, items: body.items, openings, colors: resolveItemColors(store, productId, body.items, body.rep), ...(warnings.length ? { warnings } : {}) };
 }

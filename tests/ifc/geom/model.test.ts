@@ -127,6 +127,101 @@ ${product(`#103=IFCBLOCK(#4,1.,1.,1.);`, '#103', { placement: '#30', repType: 'C
     expect(Array.from(productOf(batch).bbox).map((x) => Math.round(x * 1e9) / 1e9)).toEqual([3, 0, 1, 4, 1, 2]);
   });
 
+  describe('격자 배치·선형 배치·변환 연산자(32차)', () => {
+    const num = (x: number) => (Number.isInteger(x) ? `${x}.` : `${x}`);
+    const pt = (id: number, ...c: number[]) => `#${id}=IFCCARTESIANPOINT((${c.map(num).join(',')}));\n`;
+    const dir = (id: number, ...c: number[]) => pt(id, ...c).replace('CARTESIANPOINT', 'DIRECTION');
+    const line = (id: number, ...pts: number[][]) => `#${id}=IFCPOLYLINE((${pts.map((_, i) => `#${id + 1 + i}`).join(',')}));\n${pts.map((p, i) => pt(id + 1 + i, ...p)).join('')}`;
+    /** 국소 (0,0,0)~(1,2,3) 상자를 배치 #30에 놓은 제품의 장면 상자 */
+    const boxOf = (body: string, schema: 'IFC4' | 'IFC4X3' = 'IFC4', item = '#103=IFCBLOCK(#4,1.,2.,3.);\n', placement = '#30') => {
+      const { batch } = run(body + product(item, '#103', { placement, repType: 'CSG' }), schema);
+      return { box: Array.from(productOf(batch).bbox).map((x) => Math.round(x * 1e4) / 1e4 + 0), warn: batch.warnings.map((w) => w.code), status: productOf(batch).status };
+    };
+    const at = (body: string, schema?: 'IFC4' | 'IFC4X3') => {
+      const r = boxOf(body, schema);
+      expect(r.warn).toEqual([]);
+      return r.box;
+    };
+    /** 90° 돌고 (100,0,0)으로 옮긴 배치 #20 */
+    const TURNED = `#20=IFCLOCALPLACEMENT($,#21);\n#21=IFCAXIS2PLACEMENT3D(#22,#2,#8);\n${pt(22, 100, 0, 0)}`;
+
+    /** 축 A(#41)와 1(#42)의 격자, 교점 배치 #30 */
+    const grid = (a: string, b: string, o: { at?: string; sense?: string; axes?: string; off?: string; ref?: string; rel?: string } = {}) =>
+      `#40=IFCGRID('gg',$,$,$,$,${o.at ?? '#7'},$,(#41),(#42),$,$);\n#41=IFCGRIDAXIS('A',#50,${o.sense ?? '.T.'});\n#42=IFCGRIDAXIS('1',#60,.T.);\n${a}${b}` +
+      `#30=IFCGRIDPLACEMENT(${o.rel ?? ''}#31,${o.ref ?? '$'});\n#31=IFCVIRTUALGRIDINTERSECTION((${o.axes ?? '#41,#42'}),(${o.off ?? '0.,0.'}));\n`;
+    const A = line(50, [0, 1], [10, 1]);
+    const ONE = line(60, [3, -5], [3, 5]);
+
+    it('격자: PlacementRefDirection이 없으면 x축은 첫 축의 접선(SameSense 거꾸로면 반대쪽)', () => {
+      expect(at(grid(A, ONE))).toEqual([3, 1, 0, 4, 3, 3]);
+      expect(at(grid(A, ONE, { axes: '#42,#41' }))).toEqual([1, 1, 0, 3, 2, 3]);
+      expect(at(grid(A, ONE, { sense: '.F.' }))).toEqual([2, -1, 0, 3, 1, 3]);
+      // 방향을 적으면 그 방향, 띄움은 진행 방향 왼쪽이 양수
+      expect(at(grid(A, ONE, { axes: '#42,#41', ref: '#3' }))).toEqual([3, 1, 0, 4, 3, 3]);
+      expect(at(grid(A, ONE, { off: '0.5,1.,2.' }))).toEqual([2, 1.5, 2, 3, 3.5, 5]);
+    });
+
+    it('격자: 축이 IfcLine·잘린 직선·IfcIndexedPolyCurve·원호여도 교점에 놓는다', () => {
+      const ray = (id: number, o: number[], d: number[]) => `#${id}=IFCLINE(#${id + 1},#${id + 2});\n${pt(id + 1, ...o)}#${id + 2}=IFCVECTOR(#${id + 3},1.);\n${dir(id + 3, ...d)}`;
+      const cut = `#60=IFCTRIMMEDCURVE(#65,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(9.)),.T.,.PARAMETER.);\n${ray(65, [3, -5], [0, 1])}`;
+      expect(at(grid(ray(50, [0, 1], [1, 0]), cut))).toEqual([3, 1, 0, 4, 3, 3]);
+      expect(at(grid('#50=IFCINDEXEDPOLYCURVE(#51,$,.F.);\n#51=IFCCARTESIANPOINTLIST2D(((0.,1.),(10.,1.)));\n', ONE))).toEqual([3, 1, 0, 4, 3, 3]);
+      // 반지름 5의 호와 +X 축: 교점 (5,0), 접선 +Y. 왼쪽(안쪽)으로 1 띄우면 (4,0)
+      const arc = `#50=IFCTRIMMEDCURVE(#51,(#52),(#53),.T.,.CARTESIAN.);\n#51=IFCCIRCLE(#9,5.);\n${pt(52, 0, -5)}${pt(53, 0, 5)}`;
+      const axis = line(60, [0, 0], [10, 0]);
+      expect(at(grid(arc, axis))).toEqual([3, 0, 0, 5, 1, 3]);
+      expect(at(grid(arc, axis, { off: '1.,0.', ref: '#3' }))).toEqual([4, 0, 0, 5, 2, 3]);
+    });
+
+    it('격자의 배치 위에 놓는다(IFC4X3의 PlacementRelTo도 두 번 곱하지 않는다)', () => {
+      expect(at(TURNED + grid(A, ONE, { at: '#20' }))).toEqual([97, 3, 0, 99, 4, 3]);
+      expect(at(TURNED + grid(A, ONE, { at: '#20', rel: '#20,' }), 'IFC4X3')).toEqual([97, 3, 0, 99, 4, 3]);
+    });
+
+    /** IfcLinearPlacement #30: 곡선 #70을 따라 잰 자리 */
+    const along = (s: string, basis: string, o: { off?: string; axes?: string; rel?: string; cart?: string } = {}) =>
+      `#30=IFCLINEARPLACEMENT(${o.rel ?? '$'},#31,${o.cart ?? '$'});\n#31=IFCAXIS2PLACEMENTLINEAR(#32,${o.axes ?? '$,$'});\n#32=IFCPOINTBYDISTANCEEXPRESSION(${s},${o.off ?? '$,$,$'},#70);\n${basis}`;
+    const BEND = line(70, [0, 0, 0], [10, 0, 0], [10, 20, 0]);
+    const far = (d: number) => `IFCLENGTHMEASURE(${num(d)})`;
+
+    it('선형 배치: 꺾은선을 따라 잰 거리·띄움·방향·부모 배치', () => {
+      expect(at(along(far(4), BEND), 'IFC4X3')).toEqual([4, 0, 0, 5, 2, 3]);
+      expect(at(along(far(15), BEND), 'IFC4X3')).toEqual([8, 5, 0, 10, 6, 3]);
+      expect(at(along(far(10), BEND), 'IFC4X3')).toEqual([10, 0, 0, 11, 2, 3]); // 꺾인 자리는 앞 토막의 접선
+      expect(at(along(far(4), BEND, { off: '1.,2.,0.5' }), 'IFC4X3')).toEqual([4.5, 1, 2, 5.5, 3, 5]); // 왼쪽 1, 위 2, 앞 0.5
+      expect(at(along(far(4), BEND, { axes: '#2,#8' }), 'IFC4X3')).toEqual([2, 0, 0, 4, 1, 3]); // 곡선 틀에서 읽는 RefDirection
+      expect(at(TURNED + along(far(4), BEND, { rel: '#20' }), 'IFC4X3')).toEqual([98, 4, 0, 100, 5, 3]);
+      // 오르막 3:4 — z축은 접선을 담은 수직면 안
+      expect(at(along(far(5), line(70, [0, 0, 0], [8, 0, 6])), 'IFC4X3')).toEqual([2.2, 0, 3, 4.8, 2, 6]);
+      // 반지름 10의 4분의 1 원호 끝
+      const arc = `#70=IFCINDEXEDPOLYCURVE(#71,(IFCARCINDEX((1,2,3))),.F.);\n#71=IFCCARTESIANPOINTLIST2D(((0.,0.),(${10 * Math.SQRT1_2},${10 - 10 * Math.SQRT1_2}),(10.,10.)));\n`;
+      expect(at(along(far(5 * Math.PI), arc), 'IFC4X3')).toEqual([8, 10, 0, 10, 11, 3]);
+    });
+
+    it('선형 배치: CartesianPosition이 있으면 그 자리, 읽지 못하는 바탕 곡선이면 부모 자리에 두고 알린다', () => {
+      const gradient = '#70=IFCGRADIENTCURVE((),.F.,$,$);\n';
+      const cart = `#33=IFCAXIS2PLACEMENT3D(#34,$,$);\n${pt(34, 7, 0, 0)}`;
+      expect(at(along(far(4), gradient, { cart: '#33' }) + cart, 'IFC4X3')).toEqual([7, 0, 0, 8, 2, 3]);
+      const r = boxOf(TURNED + along(far(4), gradient, { rel: '#20' }), 'IFC4X3');
+      expect(r).toEqual({ box: [98, 0, 0, 100, 1, 3], warn: ['linear-placement'], status: 'partial' });
+      // 한 토막만 읽히는 복합 곡선은 길이가 어긋나니 쓰지 않는다 — 같은 곡선을 두 번째로 쓰는 배치도
+      const part = `#70=IFCCOMPOSITECURVE((#71,#72),.F.);\n#71=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#73);\n#72=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#80);\n#73=IFCGRADIENTCURVE((),.F.,$,$);\n${line(80, [0, 0, 0], [10, 0, 0])}`;
+      const store = new FakeStore(ifc('IFC4X3', BASE + along(far(4), part) + '#35=IFCLINEARPLACEMENT($,#31,$);\n'));
+      const warns: string[] = [];
+      for (const id of [30, 35]) expect(worldMatrix(store, id, { warn: (c) => warns.push(c) })[12]).toBe(0);
+      expect(warns).toEqual(['linear-placement', 'linear-placement']);
+    });
+
+    it('3D 변환 연산자에 Axis2가 없으면 y축은 (0,1,0)의 투영(IfcSecondProjAxis)', () => {
+      const mapped = (op: string) => boxOf('', 'IFC4', `#103=IFCMAPPEDITEM(#150,#104);\n#150=IFCREPRESENTATIONMAP(#4,#151);\n#151=IFCSHAPEREPRESENTATION(#6,'Body','CSG',(#152));\n#152=IFCBLOCK(#4,1.,2.,3.);\n#104=IFCCARTESIANTRANSFORMATIONOPERATOR3D(${op});\n${dir(160, -1, 0, 0)}${dir(161, 0, 0, -1)}${dir(162, 0.8, 0.6, 0)}${dir(163, 0, -1, 0)}`, '#7').box;
+      expect(mapped('#160,$,#1,$,$')).toEqual([-1, 0, 0, 0, 2, 3]); // x 거울
+      expect(mapped('$,$,#1,$,#161')).toEqual([0, 0, -3, 1, 2, 0]); // z 거울
+      expect(mapped('#160,#163,#1,$,$')).toEqual([-1, -2, 0, 0, 0, 3]); // Axis2까지 적은 180° 회전
+      expect(mapped('#162,$,#1,$,$')).toEqual([-1.2, 0, 0, 0.8, 2.2, 3]); // 36.87° 회전
+      expect(mapped('#8,$,#1,$,$')).toEqual([-2, 0, 0, 0, 1, 3]); // x축이 +Y(투영이 남지 않음) → 오른손
+    });
+  });
+
   it('mm 단위 파일 → 미터 장면, shift 빼기', () => {
     const body = `
 #40=IFCPROJECT('gp',$,'P',$,$,$,$,(#5),#41);
@@ -408,15 +503,82 @@ describe('색', () => {
       expect([plain.left, plain.batch.meshes[0]!.colors]).toEqual([['0 1 0 1'], undefined]);
     });
 
-    it('사상으로 놓은 면 모임, 개구부에 잘려 면의 짝을 잃은 면 모임', () => {
+    it('사상으로 놓은 면 모임', () => {
       const mapped = `#103=IFCMAPPEDITEM(#400,$);\n#400=IFCREPRESENTATIONMAP(#4,#401);\n#401=IFCSHAPEREPRESENTATION(#6,'Body','Tessellation',(#410));\n${tri(410)}`;
       expect(faces(mapped, map(byTri, '$', 410))).toMatchObject({ left: ['1 0 0 1'], right: ['0 0 1 1'] });
-      // 자른 뒤에는 가장 넓게 쓴 색 하나(여기서는 빨강 7면·파랑 3면)
-      const hole = `\n#190=IFCRELVOIDSELEMENT('gv',$,$,$,#100,#600);\n#600=IFCOPENINGELEMENT('go',$,'O',$,$,#7,#601,$,$);\n#601=IFCPRODUCTDEFINITIONSHAPE($,$,(#602));\n#602=IFCSHAPEREPRESENTATION(#6,'Body','CSG',(#603));\n#603=IFCBLOCK(#604,0.5,0.5,5.);\n#604=IFCAXIS2PLACEMENT3D(#605,$,$);\n#605=IFCCARTESIANPOINT((0.25,0.25,-1.));`;
-      const cut = faces(tri(), map(byQuad.flatMap((_, i) => (i < 7 ? [1, 1] : [2, 2]))) + hole);
-      expect([cut.left, cut.right]).toEqual([['1 0 0 1'], ['1 0 0 1']]);
-      close(volumeOf(cut.batch), 2 - 0.25, 1e-6);
-      expect(cut.batch.meshes.map((m) => m.closed)).toEqual([true]);
+    });
+
+    it('사상으로 함께 쓰는 불리언도 색 번호 없는 면은 제품마다 제 항목 색(32차)', () => {
+      // 표가 붙은 면 모임 − 멀리 떨어진 상자. 왼쪽만 빨강이고 오른쪽은 번호가 없다
+      const shared = `#400=IFCREPRESENTATIONMAP(#4,#401);\n#401=IFCSHAPEREPRESENTATION(#6,'Body','CSG',(#402));\n#402=IFCBOOLEANRESULT(.DIFFERENCE.,#410,#403);\n#403=IFCBLOCK(#404,1.,1.,1.);\n#404=IFCAXIS2PLACEMENT3D(#405,$,$);\n#405=IFCCARTESIANPOINT((9.,9.,9.));\n${tri(410)}`;
+      const item = '#103=IFCMAPPEDITEM(#400,$);\n';
+      const second = `\n#500=IFCDOOR('g5',$,'D',$,$,#7,#501,$);\n#501=IFCPRODUCTDEFINITIONSHAPE($,$,(#502));\n#502=IFCSHAPEREPRESENTATION(#6,'Body','MappedRepresentation',(#503));\n#503=IFCMAPPEDITEM(#400,$);`;
+      const { batch } = run(product(item, '#103', { cls: 'IFCWALL', repType: 'MappedRepresentation' }) + shared + map(byTri.map((c) => (c === 2 ? 0 : 1)), '$', 410) + second, 'IFC4', { budgetMs: 1e6 }, [100, 500]);
+      const rights = [100, 500].map((id) => {
+        const m = meshOf(batch, batch.products.find((p) => p.id === id)!.pieces[0]!.mesh);
+        const cols = new Set<string>();
+        for (let t = 0; t < m.indices.length; t += 3) if ([0, 1, 2].reduce((s, k) => s + m.positions[m.indices[t + k]! * 3]!, 0) > 3) cols.add(Array.from(m.colors!.subarray(m.indices[t]! * 4, m.indices[t]! * 4 + 3)).map((x) => x.toFixed(3)).join(' '));
+        return [...cols];
+      });
+      expect(rights.map((r) => r.length)).toEqual([1, 1]);
+      expect(rights[0]).not.toEqual(rights[1]);
+    });
+
+    /** 색마다 겉넓이 */
+    const areas = (batch: ReturnType<typeof faces>['batch']) => {
+      const out: Record<string, number> = {};
+      for (const piece of productOf(batch).pieces) {
+        const m = meshOf(batch, piece.mesh);
+        for (let t = 0; t < m.indices.length; t += 3) {
+          const [a, b, c] = [0, 1, 2].map((k) => Array.from(m.positions.subarray(m.indices[t + k]! * 3, m.indices[t + k]! * 3 + 3))) as [number[], number[], number[]];
+          const [u, v] = [b, c].map((p) => p.map((x, i) => x - a[i]!)) as [number[], number[]];
+          const col = (m.colors ? Array.from(m.colors.subarray(m.indices[t]! * 4, m.indices[t]! * 4 + 4)) : piece.color).map((x) => Number(x.toFixed(3))).join(' ');
+          out[col] = (out[col] ?? 0) + Math.hypot(u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!) / 2;
+        }
+      }
+      return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, Math.round(v * 1e4) / 1e4]));
+    };
+    const RED = '1 0 0 1';
+    const BLUE = '0 0 1 1';
+    const GREEN = '0 1 0 1';
+    /** 윗면 두 장(3·4번째)만 파랑: 빨강 8, 파랑 2 */
+    const LID = Q.map((_, i) => (i === 2 || i === 3 ? 2 : 1));
+    /** (x0, y0)에서 0.5×0.5로 위아래를 꿰뚫는 개구부 */
+    const hole = (id: number, x0: number, y0: number) => `\n#${id}=IFCRELVOIDSELEMENT('gv${id}',$,$,$,#100,#${id + 1});\n#${id + 1}=IFCOPENINGELEMENT('go${id}',$,'O',$,$,#7,#${id + 2},$,$);\n#${id + 2}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${id + 3}));\n#${id + 3}=IFCSHAPEREPRESENTATION(#6,'Body','CSG',(#${id + 4}));\n#${id + 4}=IFCBLOCK(#${id + 5},0.5,0.5,5.);\n#${id + 5}=IFCAXIS2PLACEMENT3D(#${id + 6},$,$);\n#${id + 6}=IFCCARTESIANPOINT((${x0},${y0},-1.));`;
+    const sound = (batch: ReturnType<typeof faces>['batch'], volume: number) => {
+      close(volumeOf(batch), volume, 1e-6);
+      expect(batch.meshes.map((m) => m.closed)).toEqual([true]);
+      expect(batch.warnings).toEqual([]);
+    };
+
+    it('개구부로 잘려도 면마다 제 색이 남고, 새로 생긴 면은 가장 넓게 쓴 색(32차)', () => {
+      for (const [items, idx] of [[tri(), LID.flatMap((c) => [c, c])], [poly, LID]] as const) {
+        const one = faces(items, map([...idx]) + hole(600, 0.75, 0.25)).batch;
+        expect(areas(one)).toEqual({ [RED]: 8 - 0.25 + 2, [BLUE]: 2 - 0.25 });
+        sound(one, 2 - 0.25);
+        const two = faces(items, map([...idx]) + hole(600, 0.5, 0.25) + hole(620, 1, 0.25)).batch; // 색 경계에서 맞닿은 둘
+        expect(areas(two)).toEqual({ [RED]: 8 - 0.5 + 3, [BLUE]: 2 - 0.5 });
+        sound(two, 2 - 0.5);
+      }
+    });
+
+    it('번호가 없는 면이 가장 넓으면 새 면은 항목 색 — 작은 한 면의 색으로 물들지 않는다', () => {
+      const green = `\n#70=IFCSTYLEDITEM(#103,(#200),$);${style(200, '0.,1.,0.')}`;
+      const { batch } = faces(tri(), map(Q.flatMap((_, i) => (i === 8 ? [1, 1] : [0, 0]))) + green + hole(600, 0.75, 0.25));
+      expect(areas(batch)).toEqual({ [RED]: 1, [GREEN]: 9 - 0.5 + 2 });
+      sound(batch, 2 - 0.25);
+    });
+
+    it('불리언의 첫째 피연산자: 반공간으로 자른 면 모임도 면마다 색, 빼는 쪽의 색은 옮지 않는다', () => {
+      const lid = LID.flatMap((c) => [c, c]);
+      const half = `\n#130=IFCHALFSPACESOLID(#131,.T.);\n#131=IFCPLANE(#132);\n#132=IFCAXIS2PLACEMENT3D(#133,$,$);\n#133=IFCCARTESIANPOINT((0.,0.,0.5));`;
+      const { batch } = faces(`#103=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#410,#130);\n${tri(410)}${half}`, map(lid, '$', 410));
+      expect(areas(batch)).toEqual({ [RED]: 3 + 2, [BLUE]: 2 }); // 위 절반: 옆 6 × 0.5 + 새 바닥 2, 윗면 2
+      sound(batch, 1);
+      const block = '\n#140=IFCBLOCK(#4,2.,1.,0.5);';
+      const other = faces(`#103=IFCBOOLEANRESULT(.DIFFERENCE.,#140,#410);\n${tri(410)}${block.replace('0.5)', '3.)')}`, map(lid, '$', 410) + `\n#70=IFCSTYLEDITEM(#103,(#200),$);${style(200, '0.,1.,0.')}`);
+      expect(areas(other.batch)).toEqual({ [GREEN]: 2 * 2 + 6 * 2 });
+      sound(other.batch, 4);
     });
   });
 });
