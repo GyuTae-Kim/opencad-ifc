@@ -20,9 +20,11 @@ interface Opts {
   at?: string;
   site?: string;
   wcs?: string;
+  /** 진북 방향의 비 */
+  north?: string;
   extra?: string[];
 }
-async function open({ schema = 'IFC4', unit = MM, at = '4000.,3000.,2500.', site = '$,$', wcs = '0.,0.,0.', extra = [] }: Opts) {
+async function open({ schema = 'IFC4', unit = MM, at = '4000.,3000.,2500.', site = '$,$', wcs = '0.,0.,0.', north, extra = [] }: Opts) {
   const text = `ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION((''),'2;1');
@@ -34,7 +36,8 @@ DATA;
 #2=IFCCARTESIANPOINT((0.,0.,0.));
 #3=IFCAXIS2PLACEMENT3D(#2,$,$);
 #4=IFCCARTESIANPOINT((${wcs}));
-#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#6,$);
+#5=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#6,${north ? '#8' : '$'});
+${north ? `#8=IFCDIRECTION((${north}));` : ''}
 #6=IFCAXIS2PLACEMENT3D(#4,$,$);
 #7=IFCUNITASSIGNMENT((#80));
 ${unit}
@@ -158,6 +161,14 @@ describe('지도 좌표(IfcMapConversion)', () => {
     const angle = await open({ ...at, extra: rigid('IFCPLANEANGLEMEASURE(1.)', 'IFCPLANEANGLEMEASURE(2.)') });
     const other = await open({ ...at, unit: MM, extra: rigid('IFCLENGTHMEASURE(200000.)', 'IFCLENGTHMEASURE(500000.)', '#90') });
     for (const x of [angle, other]) expect([await x.map(40), x.index.map]).toEqual([[undefined, undefined, undefined], undefined]);
+  });
+
+  it('진북은 +Y에서 시계 반대로 잰 각이고, 없거나 +Y 그대로거나 방향이 아니면 싣지 않는다(42차)', async () => {
+    const at = async (north?: string, schema = 'IFC4'): Promise<number | undefined> => (await open({ schema, north })).index.north;
+    expect([await at(), await at('0.,1.'), await at('0.,2.'), await at('0.,0.')]).toEqual([undefined, undefined, undefined, undefined]);
+    expect(await at('-0.5,0.8660254037844386')).toBeCloseTo(30, 9);
+    expect([await at('1.,0.'), await at('0.,-1.', 'IFC2X3')].map((v) => Math.abs(v!))).toEqual([90, 180]);
+    expect(await at('1.,0.')).toBe(-90);
   });
 
   it('지도 변환이 없는 파일(IFC2X3 포함)의 속성 칸은 전과 같다', async () => {

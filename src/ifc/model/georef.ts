@@ -88,7 +88,17 @@ const mapDigits = (m: MapConversion): number => (m.unit.toSI <= 0.001 ? 1 : m.un
 export function sceneMap(store: EntityStore, m: MapConversion, shift: readonly [number, number, number]): NonNullable<ModelIndexData['map']> {
   const k = 1 / modelUnits(store).length.toSI;
   const rows = mapRows(store, m).map((r) => [r[0] * k, r[1] * k, r[2] * k, (r[0] * shift[0] + r[1] * shift[1] + r[2] * shift[2]) * k + r[3]]) as MapRows;
-  return { unit: m.unit.symbol, digits: mapDigits(m), rows };
+  return { unit: m.unit.symbol, toMetre: m.unit.toSI, digits: mapDigits(m), rows };
+}
+
+/**
+ * 진북이 모형의 +Y에서 시계 반대로 돌아간 각(도). 없거나 +Y 그대로면 undefined.
+ * IFC4.3 IfcGeometricRepresentationContext 쪽(42차에 읽음): TrueNorth는 모형 xy 평면의 방향이고 없으면 [0, 1]이다. IfcMapConversion이 있으면 참고일 뿐이라 그 변환이 앞선다
+ */
+export function trueNorth(store: EntityStore, context: ExpressId): number | undefined {
+  const r = attr(store, ref(attr(store, context, 'TrueNorth')), 'DirectionRatios');
+  const [x, y] = Array.isArray(r) ? r.map(numOf) : [];
+  return (x || y) && Number.isFinite(x! + y!) ? (Math.atan2(-x!, y!) * 180) / Math.PI || undefined : undefined;
 }
 
 /** 이 세트의 이름(화면 사전 열쇠 — app/propsview KIND_TEXT.map과 같은 글) */

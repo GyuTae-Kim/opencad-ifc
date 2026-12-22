@@ -112,6 +112,18 @@ describe('ModelClient', () => {
     expect(w.sent.filter((s) => s.msg.t === 'open')).toHaveLength(0);
   });
 
+  it('terminates a worker that arrives after dispose (an overlaid file removed while it starts, 42차)', async () => {
+    let make!: (w: FakeWorker) => void;
+    const client = new ModelClient({ createModelWorker: () => new Promise<FakeWorker>((r) => (make = r)) });
+    const { done } = client.open(1, 'a.ifc', new ArrayBuffer(4), { geometry: false });
+    client.dispose();
+    await expect(done).rejects.toBeInstanceOf(Cancelled);
+    const w = new FakeWorker();
+    make(w);
+    await tick();
+    expect([w.terminated, w.sent]).toEqual([true, []]);
+  });
+
   it('fails every pending request when the worker crashes, refuses requests until the next open and starts a new worker for it', async () => {
     const { client, workers, w } = setup();
     const crashed = vi.fn();

@@ -366,12 +366,18 @@ export class ModelClient {
     // 시작 중(형상 워커 묶음을 잇는 중 포함)이면 그 약속을 — attachPool보다 먼저 요청을 보내지 않게
     if (this.starting) return this.starting;
     if (this.worker) return Promise.resolve(this.worker);
-    const start = (async () => {
+    let start: Promise<WorkerLike> | null = null;
+    start = (async () => {
       let w: WorkerLike;
       try {
         w = await this.opts.createModelWorker();
       } catch (e) {
         throw e instanceof WorkerUnavailable ? e : new WorkerUnavailable('이 페이지에서는 파일 해석 기능을 시작하지 못했습니다.', { cause: e });
+      }
+      // 워커를 받는 사이 손님을 버렸으면(겹치던 파일을 걷음 — 42차) 늦게 온 워커도 끝낸다
+      if (this.starting !== start) {
+        w.terminate();
+        throw new Cancelled();
       }
       this.wire(w);
       this.worker = w;

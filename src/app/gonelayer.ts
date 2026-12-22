@@ -79,20 +79,39 @@ export class GoneLayer {
   }
 
   /** ids의 형상을 앞 판에서 옮겨 와 장면에 얹는다. 멈췄으면 false */
-  async load(client: ModelClient, ids: readonly ExpressId[], rooms: ReadonlySet<ExpressId>, shift: P3, m: Motion | undefined, progress: (f: number) => void, stopped: () => boolean): Promise<boolean> {
-    const from = sourceShift(shift, m);
-    const b = new SceneBuilder(0);
-    for (let i = 0; i < ids.length; i += CHUNK) {
-      const batch = await client.query<GeometryBatch>({ q: 'meshes', ids: Uint32Array.from(ids.slice(i, i + CHUNK)), shift: from });
-      if (stopped()) return false;
-      b.add(batch);
-      progress(Math.min(1, (i + CHUNK) / ids.length));
+  async load(client: ModelClient, ids: readonly ExpressId[], rooms: ReadonlySet<ExpressId>, shift: P3, m: Motion | undefined | ((id: ExpressId) => Motion | undefined), progress: (f: number) => void, stopped: () => boolean): Promise<boolean> {
+    // 동마다 다르게 옮겨졌으면(42차) 이동이 같은 것끼리 따로 옮겨 온다
+    const sets = new Map<Motion | undefined, { ids: ExpressId[]; b: SceneBuilder }>();
+    for (const id of ids) {
+      const own = typeof m === 'function' ? m(id) : m;
+      const set = sets.get(own) ?? { ids: [], b: new SceneBuilder(0) };
+      sets.set(own, set);
+      set.ids.push(id);
+    }
+    let done = 0;
+    for (const [own, set] of sets) {
+      const from = sourceShift(shift, own);
+      for (let i = 0; i < set.ids.length; i += CHUNK) {
+        const some = set.ids.slice(i, i + CHUNK);
+        const batch = await client.query<GeometryBatch>({ q: 'meshes', ids: Uint32Array.from(some), shift: from });
+        if (stopped()) return false;
+        set.b.add(batch);
+        progress((done += some.length) / ids.length);
+      }
     }
     this.parts.clear();
     this.picked = 0;
+    const extra: Extra = { meshes: [], lines: [] };
+    for (const [own, set] of sets) this.lay(extra, set.ids, set.b, own, rooms);
+    this.on = true;
+    this.host.stage(extra.meshes.length ? extra : null);
+    return true;
+  }
+
+  /** 옮겨 온 형상 b를 이동 m만큼 옮겨 extra에 놓는다 */
+  private lay(extra: Extra, ids: readonly ExpressId[], b: SceneBuilder, m: Motion | undefined, rooms: ReadonlySet<ExpressId>): void {
     const r = m && !m.still ? m.r : null;
     const turn = r && Float64Array.from([r[0]!, r[1]!, r[2]!, 0, r[3]!, r[4]!, r[5]!, 0, r[6]!, r[7]!, r[8]!, 0, 0, 0, 0, 1]);
-    const extra: Extra = { meshes: [], lines: [] };
     const meshes = new Map(b.meshes.map((x) => [x.id, x]));
     for (const id of ids) {
       const own: string[] = [];
@@ -120,9 +139,6 @@ export class GoneLayer {
       };
       this.parts.set(id, { ids: own, room: rooms.has(id), at: seg.length ? [mid(0), mid(1), mid(2)] : null });
     }
-    this.on = true;
-    this.host.stage(extra.meshes.length ? extra : null);
-    return true;
   }
 
   show(on: boolean): void {

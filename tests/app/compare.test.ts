@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 /** 앞 판과 비교(39차 — compare.ts·compareview.ts·src/ifc/compare.ts). 두 판의 IFC는 손으로 적었고, 요소마다의 자료는 진짜 모델 워커 본체(ModelSession)가 낸다 */
-import type { Scene3d, Viewer3d } from 'opencad-viewer3d';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { IfcApp, readBytes } from '../../src/app/app';
@@ -12,150 +11,14 @@ import { facing, GoneLayer, type Extra } from '../../src/app/gonelayer';
 import { parseMeshId } from '../../src/app/scene';
 import type { ModelIndexData, ShapeSamples } from '../../src/contracts';
 import { until } from './fakes';
+import { asViewer, client, file, G, HOUSE, range, Seen3d, utf8, type Opts, type Part } from './house';
 import { LocalWorker } from './localworker';
-
-const G = (n: number): string => String(n).padStart(22, '0');
-
-/** 부재 하나(mm). hole은 벽 안 개구부의 왼쪽 자리 */
-interface Part {
-  g: number;
-  name?: string;
-  cls?: string;
-  /** 0이면 층에 넣지 않는다 */
-  storey?: 0 | 1 | 2;
-  type?: string;
-  at?: [number, number, number];
-  /** 평면에서 돌린 각(도) */
-  turn?: number;
-  size?: [number, number, number];
-  hole?: number;
-  /** 배치는 두고 돌출 입체만 올린 높이 */
-  lift?: number;
-  /** 크기가 같은 부재끼리 형상 하나를 나눠 쓴다(IfcMappedItem) */
-  mapped?: boolean;
-  /** 형상 자리에 점 하나만 적는다(만들 수 없는 형상) */
-  dot?: number;
-  /** 형상을 면으로 적는다(BREP) */
-  faces?: boolean;
-  props?: [string, string][];
-  qty?: number;
-  material?: string;
-  /** GlobalId를 그대로 적는다 */
-  guid?: string;
-}
-interface Opts {
-  /** 첫 번호와 간격(내보낼 때마다 번호가 다른 파일) */
-  from?: number;
-  by?: number;
-  unit?: 'mm' | 'm';
-  /** 좌표에 더할 끝자리 */
-  noise?: number;
-  storeyZ?: number;
-  /** 모형 전체를 옮긴 자리(mm)와 수직축으로 돌린 각(도)·x축으로 기울인 각. 층 배치에 적거나(기본), inPoints면 배치는 원점에 두고 형상의 점에 적는다 */
-  move?: [number, number, number];
-  spin?: number;
-  tilt?: number;
-  inPoints?: boolean;
-  /** 부재의 배치는 모두 층의 원점이고, 자리는 돌출 입체의 Position에 적는다 */
-  inSolids?: boolean;
-  /** 좌표의 소수 자릿수(적는 단위에서) */
-  digits?: number;
-  /** 격자 축: 이름과 두 점(mm) */
-  axes?: [tag: string, x0: number, y0: number, x1: number, y1: number][];
-  /** 존: 이름과 구성원의 g */
-  zones?: { g: number; name: string; has: number[]; cls?: string }[];
-}
 
 const PARTS: Part[] = [
   { g: 1, name: '벽 1', size: [4000, 200, 3000], hole: 1000, type: '외벽', props: [['FireRating', "IFCLABEL('F30')"], ['Width', 'IFCPOSITIVELENGTHMEASURE(L200)']], qty: 11.25, material: '콘크리트' },
   { g: 2, name: '벽 2', at: [6000, 0, 0], size: [3333.3333333333, 200, 3000] },
   { g: 3, name: '기둥', cls: 'IFCCOLUMN', at: [1000, 5000, 0], size: [400, 400, 3000], storey: 2 },
 ];
-
-function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', noise = 0, storeyZ = 3000, move = [0, 0, 0], spin = 0, tilt = 0, inPoints = false, inSolids = false, digits, axes, zones }: Opts = {}): string {
-  const lines: string[] = [];
-  let n = from;
-  const add = (t: string): string => {
-    lines.push(`#${n}=${t};`);
-    n += by;
-    return `#${n - by}`;
-  };
-  const real = (v: number): string => (Number.isInteger(v) ? `${v}.` : String(v));
-  const cutTo = (v: number): number => (digits === undefined ? v : Number(v.toFixed(digits)));
-  const L = (v: number): string => real(cutTo(unit === 'm' ? Number((v / 1000).toPrecision(15)) : v + (v ? noise : 0)));
-  /** 모형 전체의 이동을 점에 */
-  const whole = ([x, y, z]: readonly number[]): number[] => {
-    const [a, b] = [(spin * Math.PI) / 180, (tilt * Math.PI) / 180];
-    const [v, w] = [y! * Math.cos(b) - z! * Math.sin(b), y! * Math.sin(b) + z! * Math.cos(b)];
-    return [x! * Math.cos(a) - v * Math.sin(a) + move[0], x! * Math.sin(a) + v * Math.cos(a) + move[1], w + move[2]];
-  };
-  const pt = (p: readonly number[]): string => add(`IFCCARTESIANPOINT((${p.map(L)}))`);
-  const dir = (p: readonly number[]): string => add(`IFCDIRECTION((${p.map(real)}))`);
-  const axis = (p: readonly number[], turn = 0): string => add(`IFCAXIS2PLACEMENT3D(${pt(p)},${turn ? dir([0, 0, 1]) : '$'},${turn ? dir([Math.cos((turn * Math.PI) / 180), Math.sin((turn * Math.PI) / 180), 0]) : '$'})`);
-  const place = (rel: string, p: readonly number[], turn = 0): string => add(`IFCLOCALPLACEMENT(${rel},${axis(p, turn)})`);
-  const ctx = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,${axis([0, 0, 0])},$)`);
-  const units = add(`IFCUNITASSIGNMENT((${add(`IFCSIUNIT(*,.LENGTHUNIT.,${unit === 'm' ? '$' : '.MILLI.'},.METRE.)`)},${add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)')},${add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')}))`);
-  const project = add(`IFCPROJECT('${G(900)}',$,'P',$,$,$,$,(${ctx}),${units})`);
-  const box = ([w, d, h]: readonly number[], x = 0, z = 0, o: readonly number[] = [0, 0, 0], turn = 0): string => add(`IFCEXTRUDEDAREASOLID(${add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${add(`IFCAXIS2PLACEMENT2D(${pt([x + w! / 2, d! / 2])},$)`)},${L(w!)},${L(d!)})`)},${axis([o[0]!, o[1]!, o[2]! + z], turn)},${dir([0, 0, 1])},${L(h!)})`);
-  const brep = ([w, d, h]: readonly number[], to = (q: readonly number[]): readonly number[] => q): string => {
-    const v = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => pt(to([i & 1 ? w! : 0, i & 2 ? d! : 0, i & 4 ? h! : 0])));
-    const f = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]].map((r) => add(`IFCFACE((${add(`IFCFACEOUTERBOUND(${add(`IFCPOLYLOOP((${r.map((i) => v[i]!)}))`)},.T.)`)}))`));
-    return add(`IFCFACETEDBREP(${add(`IFCCLOSEDSHELL((${f}))`)})`);
-  };
-  const shape = (item: string, type = 'SweptSolid'): string => add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${add(`IFCSHAPEREPRESENTATION(${ctx},'Body','${type}',(${item}))`)}))`);
-  const maps = new Map<string, string>();
-  const mapped = (size: readonly number[]): string => {
-    const key = String(size);
-    if (!maps.has(key)) maps.set(key, add(`IFCREPRESENTATIONMAP(${axis([0, 0, 0])},${add(`IFCSHAPEREPRESENTATION(${ctx},'Body','SweptSolid',(${box(size)}))`)})`));
-    return add(`IFCMAPPEDITEM(${maps.get(key)},${add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,${pt([0, 0, 0])},1.,$)`)})`);
-  };
-  const base = inPoints || (!spin && !tilt && !move.some(Boolean)) ? '$' : (() => {
-    const [o, x, z] = [whole([0, 0, 0]), whole([1, 0, 0]), whole([0, 0, 1])];
-    return add(`IFCLOCALPLACEMENT($,${add(`IFCAXIS2PLACEMENT3D(${pt(o)},${dir(z.map((v, k) => v - o[k]!))},${dir(x.map((v, k) => v - o[k]!))})`)})`);
-  })();
-  const storeys = [1, 2].map((i) => {
-    const p = place(base, [0, 0, i === 1 || inPoints ? 0 : storeyZ]);
-    return { p, id: add(`IFCBUILDINGSTOREY('${G(900 + i)}',$,'${i}층',$,$,${p},$,$,.ELEMENT.,${L(i === 1 ? 0 : storeyZ)})`), has: [] as string[] };
-  });
-  let rel = 950;
-  const link = (cls: string, rest: string): string => add(`${cls}('${G(rel++)}',$,$,$,${rest})`);
-  link('IFCRELAGGREGATES', `${project},(${storeys.map((s) => s.id)})`);
-  const own = new Map<number, string>();
-  for (const p of parts) {
-    const s = storeys[(p.storey || 1) - 1]!;
-    const at = place(s.p, inPoints || inSolids ? [0, 0, 0] : (p.at ?? [0, 0, 0]), inPoints || inSolids ? 0 : p.turn);
-    const size = p.size ?? [1000, 200, 3000];
-    /** 형상을 모형 좌표의 점으로 바로 적는다(돌린 부재까지) */
-    const spot = (q: readonly number[]): number[] => {
-      const a = ((p.turn ?? 0) * Math.PI) / 180;
-      const o = p.at ?? [0, 0, 0];
-      return whole([o[0] + q[0]! * Math.cos(a) - q[1]! * Math.sin(a), o[1] + q[0]! * Math.sin(a) + q[1]! * Math.cos(a), o[2] + q[2]! + (p.storey === 2 ? storeyZ : 0)]);
-    };
-    const id = add(`${p.cls ?? 'IFCWALL'}('${p.guid ?? G(p.g)}',$,'${p.name ?? ''}',$,$,${at},${p.dot !== undefined ? shape(pt([p.dot, 0, 0])) : p.mapped ? shape(mapped(size), 'MappedRepresentation') : p.faces || inPoints ? shape(brep(size, inPoints ? spot : undefined), 'Brep') : shape(box(size, 0, p.lift, inSolids ? p.at : undefined, inSolids ? p.turn : 0))},$,$)`);
-    if (p.storey !== 0) s.has.push(id);
-    own.set(p.g, id);
-    if (p.hole !== undefined) {
-      const o = add(`IFCOPENINGELEMENT('${G(500 + p.g)}',$,'개구부',$,$,${place(at, [0, 0, 0])},${shape(box([900, size[1]!, 2100], p.hole))},$,.OPENING.)`);
-      link('IFCRELVOIDSELEMENT', `${id},${o}`);
-    }
-    if (p.type) link('IFCRELDEFINESBYTYPE', `(${id}),${add(`IFCWALLTYPE('${G(600 + p.g)}',$,'${p.type}',$,$,$,$,$,$,.STANDARD.)`)}`);
-    if (p.props) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCPROPERTYSET('${G(700 + p.g)}',$,'Pset_WallCommon',$,(${p.props.map(([k, v]) => add(`IFCPROPERTYSINGLEVALUE('${k}',$,${v.replace(/L([\d.]+)/, (_, x: string) => L(Number(x)))},$)`))}))`)}`);
-    if (p.qty) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCELEMENTQUANTITY('${G(800 + p.g)}',$,'Qto_WallBaseQuantities',$,$,(${add(`IFCQUANTITYAREA('NetSideArea',$,$,${real(p.qty)},$)`)}))`)}`);
-    if (p.material) link('IFCRELASSOCIATESMATERIAL', `(${id}),${add(`IFCMATERIAL('${p.material}',$,$)`)}`);
-  }
-  if (axes) {
-    const list = axes.map(([tag, x0, y0, x1, y1]) => add(`IFCGRIDAXIS('${tag}',${add(`IFCPOLYLINE((${[[x0, y0, 0], [x1, y1, 0]].map((q) => pt((inPoints ? whole(q) : q).slice(0, 2)))}))`)},.T.)`));
-    const curves = add(`IFCSHAPEREPRESENTATION(${ctx},'FootPrint','GeometricCurveSet',(${add(`IFCGEOMETRICCURVESET((${pt([0, 0])}))`)}))`);
-    storeys[0]!.has.push(add(`IFCGRID('${G(990)}',$,'격자',$,$,${place(storeys[0]!.p, [0, 0, 0])},${add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${curves}))`)},(${list.slice(0, -1)}),(${list.slice(-1)}),$,.RECTANGULAR.)`));
-  }
-  for (const z of zones ?? []) own.set(z.g, add(z.cls ? `${z.cls}('${G(z.g)}',$,'${z.name}',$,$${z.cls === 'IFCZONE' ? ',$' : ''})` : `IFCZONE('${G(z.g)}',$,'${z.name}',$,$,$)`));
-  for (const z of zones ?? []) if (z.has.length) link('IFCRELASSIGNSTOGROUP', `(${z.has.map((g) => own.get(g)!)}),$,${own.get(z.g)}`);
-  for (const s of storeys) if (s.has.length) link('IFCRELCONTAINEDINSPATIALSTRUCTURE', `(${s.has}),${s.id}`);
-  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('a.ifc','2026-12-23T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
-}
-
-const client = (): ModelClient => new ModelClient({ createModelWorker: () => new LocalWorker() });
-const utf8 = (s: string): ArrayBuffer => new TextEncoder().encode(s).buffer as ArrayBuffer;
 
 async function side(text: string): Promise<Side & { client: ModelClient; index: ModelIndexData }> {
   const c = client();
@@ -265,18 +128,9 @@ describe('두 판 견주기', () => {
   });
 });
 
-/** 짝이 넉넉한 모형(mm): 두 층에 네 개씩, 하나는 비스듬하다 */
-const HOUSE: Part[] = Array.from({ length: 8 }, (_, i) => ({
-  g: 20 + i,
-  name: `벽 ${i}`,
-  storey: i < 4 ? 1 : 2,
-  at: [(i % 4) * 5000 + 1234.5, (i % 3) * 7000 - 321.25, 0],
-  size: [3000 + i * 111, 200, 2700],
-  ...(i === 5 ? { turn: 33 } : {}),
-}));
 const alter = (g: number, to: Partial<Part>): Part[] => HOUSE.map((p) => (p.g === g ? { ...p, ...to } : p));
 /** 모형 전체의 이동 줄들 */
-const moved = (r: Comparison): string[] => (r.whole ? (r.whole.motion.still ? ['반올림'] : wholeDiffs(r.whole.motion, (m) => fmtLength(m, { name: 'MILLIMETRE', toMetre: 0.001 })).map((d) => `${d.word}: ${d.before === null ? '' : `${d.before} → `}${d.after}`)) : []);
+const moved = (r: Pick<Comparison, 'whole'>): string[] => (r.whole ? (r.whole.motion.still ? ['반올림'] : wholeDiffs(r.whole.motion, (m) => fmtLength(m, { name: 'MILLIMETRE', toMetre: 0.001 })).map((d) => `${d.word}: ${d.before === null ? '' : `${d.before} → `}${d.after}`)) : []);
 
 describe('모형 전체의 이동(41차)', () => {
   const M: [number, number, number] = [10000, -2500, 300];
@@ -301,6 +155,34 @@ describe('모형 전체의 이동(41차)', () => {
   it('기울인 회전', async () => {
     const r = await compare(file(HOUSE), file(HOUSE, { tilt: 10, spin: 20 }));
     expect([moved(r)[0]!.startsWith('회전(기울임 포함): 22.3'), r.rows.map(said)]).toEqual([true, []]);
+  });
+
+  it.each<[string, Opts, Opts]>([
+    ['그대로 적은 파일', {}, {}],
+    ['mm 첫째 자리', {}, { digits: 1 }],
+    ['m 셋째 자리', {}, { unit: 'm', digits: 3 }],
+    ['측량 좌표의 m 다섯째 자리', { move: [312345678.125, 4123456789.375, 45000] }, { unit: 'm', digits: 5 }],
+  ])('형상의 점에 적은 파일을 기울여 돌려도 한 번만 알린다: %s(42차)', async (_, was, cut) => {
+    const [x, y, z] = was.move ?? [0, 0, 0];
+    const go: Opts = { inPoints: true, tilt: 10, spin: 20, ...cut, move: [x + 700, y - 300, z + 50] };
+    // 기울이는 것은 원점 둘레라, 측량 좌표로 옮긴 앞 판도 같은 자리의 모형을 기울인 것이다
+    const [a, b] = [file(HOUSE, { inPoints: true, ...was }), file(HOUSE, go)];
+    const r = await compare(a, b);
+    expect([moved(r)[0]?.startsWith('회전(기울임 포함): 22.3'), r.rows.map(said)]).toEqual([true, []]);
+    // 벽 하나를 더 옮기면 그것만 바뀐 것이다
+    const one = await compare(a, file(alter(22, { at: [2 * 5000 + 1234.5 + 60, 2 * 7000 - 321.25 + 80, 0] }), go));
+    expect(one.rows.map((q) => [q.name, q.diffs.map((d) => d.word)])).toEqual([['벽 2', ['이동']]]);
+    expect(Math.abs(parseFloat(one.rows[0]!.diffs[0]!.after) * (cut.unit ? 1000 : 1) - 100)).toBeLessThan(3);
+  });
+
+  it('점을 다르게 적은 파일에서도 돌린 요소는 회전을 적는다(42차)', async () => {
+    // 상자는 반 바퀴 돌려도 모양이 같아, 모서리만 보면 옮기기만 한 것으로 보인다
+    const to = alter(22, { turn: 180 });
+    const said2 = async (cut: Opts): Promise<string[]> => (await compare(file(HOUSE), file(to.map((p) => ({ ...p, ...(cut.unit ? {} : { faces: p.g === 22 }) })), cut))).rows.flatMap((r) => said(r).slice(1));
+    expect(await said2({ unit: 'm' })).toEqual(['벽 2', 'place 회전: 180°']);
+    expect(await said2({})).toEqual(['벽 2', 'place 회전: 180°']);
+    // 배치는 두고 형상만 옮긴 것은 전처럼 이동이다
+    expect((await compare(file(HOUSE), file(alter(22, { lift: 250 })))).rows.flatMap((r) => said(r).slice(1))).toEqual(['벽 2', 'place 이동: 250 mm']);
   });
 
   it.each([false, true])('옮기고 돌린 뒤 벽 하나를 더 옮기고 하나는 늘이고 하나는 제자리에 두면 그것들만 바뀐 것이다(형상의 점: %s)', async (inPoints) => {
@@ -395,6 +277,102 @@ describe('모형 전체의 이동(41차)', () => {
   });
 });
 
+type Blocks = NonNullable<Opts['blocks']>;
+/** 세 동에 벽 여섯 개씩, 현장에 다섯 개 */
+const TOWN: Part[] = Array.from({ length: 23 }, (_, i) => ({ g: 20 + i, name: `W${i}`, at: [(i % 3) * 4000 + Math.floor(i / 6) * 30000 + 12.5 + 1.37 * i, Math.floor((i % 6) / 3) * 5000 + (i % 2) * 700 + 0.83 * i, 0], size: [2000 + 70 * i, 200, 2700] }));
+const six = (k: number): number[] => Array.from({ length: 6 }, (_, i) => 20 + 6 * k + i);
+const town = (...to: Partial<Blocks[number]>[]): Blocks => ['가동', '나동', '다동'].map((name, k) => ({ g: 920 + 10 * k, name, has: six(k), ...to[k] }));
+
+describe('동마다 다르게 옮겨진 파일(42차)', () => {
+  const but = (g: number, to: Partial<Part>): Part[] => TOWN.map((p) => (p.g === g ? { ...p, ...to } : p));
+  /** 동마다 [이름, 이동, 함께/견준] */
+  const parts = (r: Comparison): [string, string[], string][] => (r.parts ?? []).map((p) => [p.cls === 'IfcSite' ? '현장' : p.name, moved({ whole: p }), `${p.together}/${p.of}`]);
+  const NOW = town({ move: [1000, 0, 0] }, {}, { move: [0, -500, 0], spin: 90 });
+
+  // 셋째: 다동에서 함께 옮겨진 것 / 견준 것. 점에만 적은 파일에서는 모양까지 바뀐 벽이 어디로 갔는지 알 수 없어 세지 않는다
+  it.each<[string, Opts, Opts, string]>([
+    ['배치에 적은 파일', {}, {}, '6/6'],
+    ['형상의 점에 적은 파일', { inPoints: true }, { inPoints: true }, '5/5'],
+    ['미터로 바꾼 파일', {}, { unit: 'm' }, '6/6'],
+    ['배치에 적던 것을 점에 적은 파일', { storeyZ: 0 }, { inPoints: true, storeyZ: 0 }, '5/6'],
+  ])('옮겨진 동마다 한 번씩만 알리고 나머지만 센다: %s', async (_, was, cut, all) => {
+    const r = await compare(file(TOWN, { blocks: town(), ...was }), file(but(33, { size: [2910, 200, 3000] }), { blocks: NOW, ...cut }));
+    const m = cut.unit === 'm';
+    expect([r.whole, parts(r).map(([n, d, c]) => [n, m ? d.length : d, c])]).toEqual([undefined, [
+      ['가동', m ? 1 : ['이동: X 1000 mm · Y 0 mm · Z 0 mm'], '6/6'],
+      ['다동', m ? 2 : ['회전(위에서 볼 때 반시계 방향): 90°', '기준점: X 0 mm · Y 0 mm · Z 0 mm → X 0 mm · Y -500 mm · Z 0 mm'], all],
+    ]]);
+    // 다동의 벽 하나만 높아졌다. 층·동·대지의 줄은 없다
+    const high = r.rows.map((x) => [x.name, x.diffs.filter((d) => d.kind === 'shape').map((d) => d.word), x.part?.name]);
+    expect(high).toEqual([['W13', ['크기', '부피'], '다동']]);
+  });
+
+  it('옮긴 동 안에서 더 옮긴 벽은 그 차이만, 제자리에 남은 벽은 그렇다고 적는다', async () => {
+    const wide = (stay: number | null): Part[] => Array.from({ length: 110 }, (_, i) => ({ g: 20 + i, name: `W${i}`, at: [(i % 10) * 3000 - (i === stay ? 1000 : 0), Math.floor(i / 10) * 3000 + (i === 7 && stay !== null ? 40 : 0), 0] }));
+    const blocks = (x: number): Blocks => [{ g: 920, name: '가동', has: Array.from({ length: 105 }, (_, i) => 20 + i), move: [x, 0, 0] }];
+    const r = await compare(file(wide(null), { blocks: blocks(0) }), file(wide(50), { blocks: blocks(1000) }));
+    expect([parts(r), r.rows.map((x) => [...said(x).slice(1), x.part?.name])]).toEqual([
+      [['가동', ['이동: X 1000 mm · Y 0 mm · Z 0 mm'], '103/105']],
+      [['W7', 'place 이동: 40 mm', '가동'], ['W50', 'place 제자리에 남음(동과 함께 옮겨지지 않음): ', '가동']],
+    ]);
+  });
+
+  it('동은 그대로고 현장 부재만 옮긴 파일, 모두 함께 옮기고 한 동만 다르게 옮긴 파일', async () => {
+    const land = TOWN.map((p, i) => (i >= 18 ? { ...p, at: [p.at![0], p.at![1] + 800, 0] as [number, number, number] } : p));
+    const r = await compare(file(TOWN, { blocks: town() }), file(land, { blocks: town() }));
+    expect([parts(r), r.rows, r.whole]).toEqual([[['현장', ['이동: X 0 mm · Y 800 mm · Z 0 mm'], '5/5']], [], undefined]);
+    // 60개 가운데 여섯뿐이면 전체 이동으로 보는 끝(10%) 안이다. 그 동만 앞 판에서 잰 이동을 따로 적는다
+    const many: Part[] = Array.from({ length: 60 }, (_, i) => ({ g: 20 + i, name: `W${i}`, at: [(i % 10) * 3000, Math.floor(i / 10) * 4000, 0] }));
+    const two = (x: number): Blocks => [{ g: 920, name: '가동', has: Array.from({ length: 54 }, (_, i) => 20 + i) }, { g: 930, name: '나동', has: Array.from({ length: 6 }, (_, i) => 74 + i), move: [x, 0, 0] }];
+    const all = await compare(file(many, { blocks: two(0) }), file(many, { blocks: two(250), move: [0, 9000, 0] }));
+    expect([moved(all), parts(all), all.rows]).toEqual([['이동: X 0 mm · Y 9000 mm · Z 0 mm'], [['나동', ['이동: X 250 mm · Y 9000 mm · Z 0 mm'], '6/6']], []]);
+  });
+
+  it('요소가 넷뿐인 동, 동 안의 몇 개만 옮긴 파일, 다른 동으로 옮겨 넣은 요소는 묶지 않는다', async () => {
+    const few = (x: number): Blocks => [{ g: 920, name: '가동', has: [20, 21, 22, 23], move: [x, 0, 0] }, { g: 930, name: '나동', has: six(1) }];
+    const r = await compare(file(TOWN, { blocks: few(0) }), file(TOWN, { blocks: few(700) }));
+    expect([r.parts, r.rows.filter((x) => x.cls === 'IfcWall').map(said)]).toEqual([undefined, [0, 1, 2, 3].map((i) => ['changed', `W${i}`, 'place 이동: 700 mm'])]);
+    const half = await compare(file(TOWN, { blocks: town() }), file(TOWN.map((p, i) => (i < 4 ? { ...p, at: [p.at![0] + 700, p.at![1], 0] as [number, number, number] } : p)), { blocks: town() }));
+    expect([half.parts, half.rows.length]).toEqual([undefined, 4]);
+    // W0을 나동으로 옮겨 넣고 가동을 옮겼다
+    const other = town({ has: six(0).slice(1), move: [1000, 0, 0] }, { has: [20, ...six(1)] });
+    const s = await compare(file(TOWN, { blocks: town() }), file(TOWN, { blocks: other }));
+    expect([parts(s).map((p) => [p[0], p[2]]), s.rows.map((x) => [x.name, x.diffs.map((d) => d.kind)])]).toEqual([[['가동', '5/5']], [['W0', ['storey']]]]);
+  });
+
+  it('통째로 옮긴 파일과 그대로인 파일은 동을 나눠 적지 않는다', async () => {
+    const old = file(TOWN, { blocks: town() });
+    const [same, all] = [await compare(old, file(TOWN, { blocks: town(), from: 900 })), await compare(old, file(TOWN, { blocks: town(), move: [5000, 0, 0], spin: 30 }))];
+    expect([same.whole, same.parts, same.rows]).toEqual([undefined, undefined, []]);
+    expect([moved(all)[0], all.parts, all.rows]).toEqual(['회전(위에서 볼 때 반시계 방향): 30°', undefined, []]);
+  });
+
+  it('요소가 넷뿐인 동과 어느 동에도 들지 않은 것은, 다른 동에서 알게 된 자릿수만큼은 같은 자리로 본다', async () => {
+    const small = (x: number): Blocks => [{ g: 920, name: '가동', has: [...six(0), ...six(1)], move: [x, 0, 0] }, { g: 930, name: '나동', has: [32, 33, 34, 35] }];
+    const at: [number, number, number] = [312345678.125, 4123456789.375, 45000];
+    const [a, b] = [file(TOWN, { blocks: small(0), move: at }), file(but(33, { at: [1, 2, 0] }), { blocks: small(3000), move: at, unit: 'm', digits: 3 })];
+    const r = await compare(a, b);
+    expect([parts(r).filter(([, d]) => d[0] !== '반올림').map((p) => p[0]), r.rows.map((x) => x.name)]).toEqual([['가동'], ['W13']]);
+  });
+
+  it.each<[string, Opts]>([['m 셋째 자리', { unit: 'm', digits: 3 }], ['m 다섯째 자리', { unit: 'm', digits: 5 }], ['mm 첫째 자리', { digits: 1 }]])('측량 좌표를 %s까지 적은 파일에서도 옮긴 동은 한 번만 나온다', async (_, cut) => {
+    const FAR: [number, number, number] = [312345678.125, 4123456789.375, 45000];
+    for (const inPoints of [false, true]) {
+      // 동의 이동은 동의 원점이 기준이라, 옮기고 돌린 동만 다르다
+      const [a, b] = [file(TOWN, { blocks: town(), move: FAR, inPoints }), file(TOWN, { blocks: NOW, move: FAR, inPoints, ...cut })];
+      const r = await compare(a, b);
+      expect([inPoints, r.rows.map(said), parts(r).filter(([, d]) => d[0] !== '반올림').map((p) => p[0])]).toEqual([inPoints, [], ['가동', '다동']]);
+      const [x, y] = r.parts!.find((p) => p.name === '가동')!.motion.to.map((v, k) => v - r.parts!.find((p) => p.name === '가동')!.motion.from[k]!);
+      expect([Math.abs(x! - 1) < 3e-3, Math.abs(y!) < 3e-3]).toEqual([true, true]);
+    }
+  });
+
+  it('CSV는 동마다의 이동을 모형 전체 다음 줄에 적는다', () => {
+    const p = { cls: 'IfcBuilding', guid: G(920), name: '가동' } as NonNullable<Comparison['parts']>[number];
+    expect(comparisonCsv([], (ko) => ko, [], [[p, [{ kind: 'place', word: '이동', before: null, after: 'X 1 m' }]]]).split('\r\n')[1]).toBe(`동 전체,IfcBuilding,가동,${G(920)},,자리,이동,,X 1 m`);
+  });
+});
+
 describe('격자 축선과 묶음(41차)', () => {
   type Axes = NonNullable<Opts['axes']>;
   const GRID: Axes = [['A', 0, -1000, 0, 21000], ['B', 6000, -1000, 6000, 21000], ['C', 12000, -1000, 12000, 21000], ['1', -1000, 0, 13000, 0]];
@@ -431,71 +409,6 @@ describe('격자 축선과 묶음(41차)', () => {
     expect(gone.rows.map(said)).toEqual([['removed', '묶음']]);
   });
 });
-
-/** 장면·보이기·겉모습·맞춤만 적어 두는 뷰어 대역 */
-class Seen3d {
-  scene: Scene3d | null = null;
-  shown = new Map<string, boolean>();
-  looks = new Map<string, { opacity?: number; pickable?: boolean } | null>();
-  fits: string[][] = [];
-  sections: unknown[] = [];
-  ready = false;
-  setScene(s: Scene3d): void {
-    this.scene = s;
-    this.shown.clear();
-    this.looks.clear();
-  }
-  setItemVisible(id: string, on: boolean): void {
-    this.shown.set(id, on);
-  }
-  setItemLooks(list: [string, { opacity?: number } | null][]): void {
-    for (const [id, l] of list) this.looks.set(id, l);
-  }
-  async fitItems(ids: string[]): Promise<void> {
-    this.fits.push([...ids]);
-  }
-  camera = { yaw: 0, pitch: 0.5 };
-  getCamera(): { yaw: number; pitch: number } {
-    return this.camera;
-  }
-  setCamera(c: { yaw: number; pitch: number }): void {
-    this.camera = c;
-  }
-  flyTo(c: { yaw: number; pitch: number }): void {
-    this.camera = c;
-  }
-  fitBounds = { min: [0, 0, 0], max: [0, 0, 0] };
-  onPick(): () => void {
-    this.ready = true;
-    return () => undefined;
-  }
-  /** 앞 판에서 옮겨 온 것 */
-  gone(): string[] {
-    return [...this.scene!.meshes, ...this.scene!.lines!].map((x) => x.id).filter((id) => id.startsWith('gone:'));
-  }
-  /** 보이는 빠진 것 */
-  seen(): string[] {
-    return this.gone().filter((id) => this.shown.get(id) !== false);
-  }
-}
-const asViewer = (f: Seen3d): Viewer3d => new Proxy(f, { get: (t, k) => (k in t ? (typeof Reflect.get(t, k) === 'function' ? (Reflect.get(t, k) as () => void).bind(t) : Reflect.get(t, k)) : typeof k === 'string' && k !== 'then' ? () => undefined : undefined) }) as unknown as Viewer3d;
-/** 그린 것들의 범위(모형 좌표 mm, 0.1 mm까지) */
-function range(e: Pick<Extra, 'meshes' | 'lines'>, shift: readonly number[], of: 'meshes' | 'lines' = 'meshes'): number[] {
-  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
-  for (const m of e[of]) {
-    const o = m.origin ?? [0, 0, 0];
-    const t = ('matrix' in m && m.matrix) || [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-    for (let i = 0; i < m.positions.length; i += 3) {
-      const [x, y, z] = [0, 1, 2].map((k) => m.positions[i + k]! + o[k]!) as [number, number, number];
-      for (let k = 0; k < 3; k++) {
-        const v = t[k]! * x + t[k + 4]! * y + t[k + 8]! * z + t[k + 12]! + shift[k]!;
-        box[k] = Math.min(box[k]!, v);
-        box[k + 3] = Math.max(box[k + 3]!, v);
-      }
-    }
-  }
-  return box.map((v) => Math.round(v * 1e4) / 10 + 0);
-}
 
 describe('빠진 것의 형상(41차 — gonelayer.ts)', () => {
   /** old에만 있는 부재 g를 옮겨 온 것과, 그것이 그대로 있는 now의 형상 범위 */
@@ -725,6 +638,59 @@ describe('비교 탭', () => {
       await until(() => button('빠진 것 보기'));
       expect([view.gone().length, button('빠진 것 보기').getAttribute('aria-pressed')]).toEqual([80, 'true']);
     });
+  });
+
+  it('동마다 옮겨진 파일은 옮겨진 동마다 위에 적고, 빠진 것은 그 동이 옮겨 간 자리에 놓는다(42차)', async () => {
+    const view = new Seen3d();
+    const now = TOWN.filter((p) => p.g !== 24).map((p) => (p.g === 34 ? { ...p, at: [p.at![0] + 60, p.at![1] + 80, 0] as [number, number, number] } : p));
+    const { app, el, button, pick, lines } = await start(file(now, { blocks: town({ move: [1000, 0, 0] }, {}, { move: [0, -500, 0], spin: 90 }) }), client, view);
+    pick(file(TOWN, { blocks: town() }));
+    await until(() => lines().length);
+    expect(lines()).toEqual(['바뀐 것|W14|IfcWall|다동 1층|자리', '빠진 것|W4|IfcWall|가동 1층']);
+    const box = el.querySelector<HTMLDetailsElement>('.compare-whole')!;
+    expect([box.open, box.querySelector('summary')!.textContent, [...box.querySelectorAll('.compare-block')].map((b) => b.textContent)]).toEqual([true, '따로 옮겨진 동·현장 2개', [
+      '가동 (견준 요소 5개 가운데 5개)이동X 1000 mm · Y 0 mm · Z 0 mm',
+      '다동 (견준 요소 6개 가운데 5개)회전(위에서 볼 때 반시계 방향)90°기준점X 0 mm · Y 0 mm · Z 0 mm → X 0 mm · Y -500 mm · Z 0 mm',
+    ]]);
+    // 가동의 빠진 벽(W4: 앞 판의 자리에서 1 m 옆)
+    const W4 = TOWN[4]!;
+    const [x, y] = [W4.at![0] + 1000, W4.at![1]];
+    const extra = { meshes: view.scene!.meshes.filter((m) => m.id.startsWith('gone:')), lines: [] };
+    range(extra, (app as unknown as { index: ModelIndexData }).index.shift).forEach((v, k) => expect(Math.abs(v - [x, y, 0, x + W4.size![0], y + 200, 2700][k]!)).toBeLessThan(0.2));
+    button('CSV 저장').click();
+    await until(() => saved);
+    expect(saved!.text.split('\r\n').slice(1, 5).map((l) => l.split(',').slice(0, 7).join())).toEqual([
+      `동 전체,IfcBuilding,가동,${G(920)},,자리,이동`,
+      `동 전체,IfcBuilding,다동,${G(940)},,자리,회전(위에서 볼 때 반시계 방향)`,
+      `동 전체,IfcBuilding,다동,${G(940)},,자리,기준점`,
+      `바뀐 것,IfcWall,W14,${G(34)},다동 1층,자리,이동`,
+    ]);
+    const row = el.querySelector<HTMLButtonElement>('.compare-row')!;
+    row.click();
+    button('이슈로 적기', row.nextElementSibling!).click();
+    await until(() => document.querySelector('dialog'));
+    expect(document.querySelector('dialog textarea') && document.querySelector<HTMLTextAreaElement>('dialog textarea')!.value.split('\n').slice(-3)).toEqual(['이동: 100 mm', '동 전체 다동 — 회전(위에서 볼 때 반시계 방향): 90°', '동 전체 다동 — 기준점: X 0 mm · Y 0 mm · Z 0 mm → X 0 mm · Y -500 mm · Z 0 mm']);
+  });
+
+  it('모형 전체와 다르게 옮겨진 동은 앞 판의 자리에서 잰 이동이라고 적고, 그 밖에 달라진 것이 없으면 그렇다고 적는다(42차)', async () => {
+    const many: Part[] = Array.from({ length: 60 }, (_, i) => ({ g: 20 + i, name: `W${i}`, at: [(i % 10) * 3000, Math.floor(i / 10) * 4000, 0] }));
+    const two = (x: number): Blocks => [{ g: 920, name: '가동', has: Array.from({ length: 54 }, (_, i) => 20 + i) }, { g: 930, name: '', has: Array.from({ length: 6 }, (_, i) => 74 + i), move: [x, 0, 0] }];
+    const { el, pick } = await start(file(many, { blocks: two(250), move: [0, 9000, 0] }));
+    pick(file(many, { blocks: two(0) }));
+    await until(() => el.querySelector('.compare-block'));
+    const [all, one] = [...el.querySelectorAll('.compare-whole')];
+    expect(all!.textContent).toContain('모형 전체가 함께 옮겨졌습니다(견준 요소 60개 가운데 54개)');
+    expect([one!.querySelector('summary')!.textContent, one!.querySelector('.note')!.textContent!.includes('앞 판의 자리에서 잰 것입니다'), one!.querySelector('.compare-block')!.textContent]).toEqual(['따로 옮겨진 동·현장 1개', true, `${G(930)} (견준 요소 6개 가운데 6개)이동X 250 mm · Y 9000 mm · Z 0 mm`]);
+    expect(el.textContent).toContain('함께 옮겨진 것 말고는 달라진 것이 없습니다.');
+  });
+
+  it('한 동은 옮기고 나머지는 자릿수만 달라진 파일은 자릿수를 한 줄로 알린다(42차)', async () => {
+    const { el, pick } = await start(file(TOWN, { blocks: town({ move: [1000, 0, 0] }), digits: 0 }));
+    pick(file(TOWN, { blocks: town() }));
+    await until(() => el.querySelector('.compare-block'));
+    expect([...el.querySelectorAll('.compare-block > .note')].map((b) => b.textContent)).toEqual(['가동 (견준 요소 6개 가운데 6개)']);
+    expect([...el.querySelectorAll('p.note')].filter((p) => p.textContent!.startsWith('두 판의 좌표를 적은 자릿수가 다릅니다.'))).toHaveLength(1);
+    expect(el.textContent).toContain('함께 옮겨진 것 말고는 달라진 것이 없습니다.');
   });
 
   it('모형 전체가 옮겨진 파일은 위에 한 번 알리고, 자리가 바뀐 줄의 이슈 글과 CSV에도 적는다', async () => {

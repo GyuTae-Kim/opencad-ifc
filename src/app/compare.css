@@ -83,6 +83,19 @@
 .compare-whole > .note {
   margin: 0 0 4px;
 }
+/* 저마다 옮겨진 동들(42차) */
+.compare-whole > summary {
+  cursor: pointer;
+}
+.compare-block + .compare-block {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.compare-block > .note {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 /* 범례의 「빠진 것」: 3D 보기처럼 옅은 면과 점선 테두리(gonelayer.ts의 색) */
 .legend-gone {
   display: flex;

@@ -7,7 +7,7 @@
  */
 import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, ModelId, ModelIndexData, ProductJob, Query, ToModel } from '../contracts';
 import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
-import { buildModelIndex, colorBy, elementInfo, groupLists, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search } from '../ifc/model';
+import { buildModelIndex, colorBy, elementInfo, groupLists, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search, trueNorth } from '../ifc/model';
 import { buildProducts, contextWcs, gridLines, modelContext, planProductJob, productAnchor, productMatrix, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
 import { identity, transformPoint } from '../kernel/math';
 import { digest, drawnShapes, shapeSamples, type Prints } from '../ifc/compare';
@@ -127,6 +127,8 @@ export class ModelSession {
     });
     const map = safe(() => mapConversion(store, modelContext(store)));
     if (map) index.map = sceneMap(store, map, index.shift);
+    const north = safe(() => trueNorth(store, modelContext(store)));
+    if (north) index.north = north;
     const grids = safe(() => gridLines(store, { ...units, shift: index.shift }));
     if (grids?.length) index.grids = grids;
     // 배치는 원점인데 형상의 점에 먼 좌표를 적은 파일(제품마다 세지 않아 개수는 없다)

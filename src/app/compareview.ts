@@ -6,7 +6,7 @@
 import { trackExport } from 'opencad-site-kit/analytics';
 import { TREE_OPENING, type ExpressId, type GroupMembers, type ModelIndexData } from '../contracts';
 import { ModelClient, openErrorText } from './client';
-import { CHANGES, comparisonCsv, compareModels, STATES, wholeDiffs, type Change, type Comparison, type Diff, type Row, type Side } from './compare';
+import { BLOCKS, CHANGES, comparisonCsv, compareModels, STATES, wholeDiffs, type Block, type Change, type Comparison, type Diff, type Row, type Side, type Whole } from './compare';
 import { csvBlob } from './csv';
 import { data, h, logicalText } from './dom';
 import { fmtCount, fmtLength, logicalWords } from './format';
@@ -28,6 +28,8 @@ export interface CompareHost extends ResultHost {
 
 /** 「달라진 것만 보기」의 격리 이름 */
 const ONLY = '달라진 것';
+/** 따로 옮겨진 동이 이보다 많으면 접어 둔다 */
+const OPEN_BLOCKS = 5;
 
 const LOGICAL = /^(TRUE|FALSE|UNKNOWN)?$/;
 
@@ -157,8 +159,9 @@ export class ComparePanel {
     const lost = r.rows.filter((x) => x.was && !x.group);
     if (!lost.length || !this.host.viewer()) return false;
     say('빠진 것의 형상을 가져오는 중');
+    const parts = new Map(lost.map((x) => [x.was!, x.part?.motion]));
     try {
-      return await this.gone.load(job.client, lost.map((x) => x.was!), new Set(lost.filter((x) => x.cls === 'IfcSpace').map((x) => x.was!)), index.shift, r.whole?.motion, progress, () => job.stop);
+      return await this.gone.load(job.client, lost.map((x) => x.was!), new Set(lost.filter((x) => x.cls === 'IfcSpace').map((x) => x.was!)), index.shift, (id) => parts.get(id) ?? r.whole?.motion, progress, () => job.stop);
     } catch {
       return false;
     }
@@ -219,6 +222,7 @@ export class ComparePanel {
       acts.append(see);
     }
     const whole = r.whole && this.whole(r.whole);
+    const parts = r.parts ? this.blocks(r.parts, r.whole) : [];
     const head = h('p', { class: 'note compare-file' }, h('span', {}, '앞 판'), ' ', data(this.file!.name), ' · ', h('span', {}, `그대로 ${fmtCount(r.same)}개`));
     const { list, more, show } = longList((x: Row) => this.row(x));
     const found = h('p', { class: 'note', role: 'status' });
@@ -227,7 +231,7 @@ export class ComparePanel {
       rows = this.rows();
       only.disabled = !present(rows).length;
       show(rows);
-      found.textContent = !r.rows.length ? (r.whole && !r.whole.motion.still ? '함께 옮겨진 것 말고는 달라진 것이 없습니다.' : '두 판에서 달라진 것이 없습니다.') : rows.length < r.rows.length ? (rows.length ? `맞는 것 ${fmtCount(rows.length)}개` : '맞는 것이 없습니다') : '';
+      found.textContent = !r.rows.length ? ([r.whole, ...(r.parts ?? [])].some((w) => w && !w.motion.still) ? '함께 옮겨진 것 말고는 달라진 것이 없습니다.' : '두 판에서 달라진 것이 없습니다.') : rows.length < r.rows.length ? (rows.length ? `맞는 것 ${fmtCount(rows.length)}개` : '맞는 것이 없습니다') : '';
     };
     const [added, removed, changed] = (['added', 'removed', 'changed'] as const).map((s) => fmtCount(count(s)));
     const chips = ([['added', `더해진 것 ${added}개`], ['removed', `빠진 것 ${removed}개`], ['changed', `바뀐 것 ${changed}개`]] as const).map(([s, label]) => {
@@ -245,24 +249,47 @@ export class ComparePanel {
     });
     redraw();
     this.el.replaceChildren(
-      ...[this.input, acts, head, whole ?? null, ...notes, r.rows.length ? h('div', { class: 'compare-acts', role: 'group', 'aria-label': '달라진 것 거르기' }, ...chips) : null, r.rows.length > 1 ? this.tools(r, redraw) : null, found, count('removed') && !this.host.viewer() ? note('빠진 것은 앞 판에만 있어 3D 보기에는 나오지 않습니다.') : null, list, more].filter((x) => x !== null),
+      ...[this.input, acts, head, whole ?? null, ...parts, ...notes, r.rows.length ? h('div', { class: 'compare-acts', role: 'group', 'aria-label': '달라진 것 거르기' }, ...chips) : null, r.rows.length > 1 ? this.tools(r, redraw) : null, found, count('removed') && !this.host.viewer() ? note('빠진 것은 앞 판에만 있어 3D 보기에는 나오지 않습니다.') : null, list, more].filter((x) => x !== null),
     );
   }
 
   /** 모형 전체의 이동(41차): 목록의 자리와 형상은 이것을 뺀 차이다 */
   private whole(w: NonNullable<Comparison['whole']>): HTMLElement {
-    const [diffs, near] = [this.moved(), fmtLength(w.motion.near, this.host.index()!.lengthUnit)];
-    if (w.motion.still) return h('p', { class: 'note' }, `두 판의 좌표를 적은 자릿수가 다릅니다. ${near}까지 어긋난 것은 같은 자리로 보았습니다.`);
+    if (w.motion.still) return h('p', { class: 'note' }, `두 판의 좌표를 적은 자릿수가 다릅니다. ${this.near(w)}까지 어긋난 것은 같은 자리로 보았습니다.`);
     return h(
       'div',
       { class: 'compare-whole' },
       h('p', { class: 'note' }, `모형 전체가 함께 옮겨졌습니다(견준 요소 ${fmtCount(w.of)}개 가운데 ${fmtCount(w.together)}개). 아래의 자리와 형상은 이 이동을 뺀 차이입니다.`),
-      h('table', { class: 'set-table rel-table' }, h('tbody', {}, ...diffs.map(line))),
+      h('table', { class: 'set-table rel-table' }, h('tbody', {}, ...this.moved(w).map(line))),
     );
   }
 
-  private moved(): Diff[] {
-    const w = this.result?.whole;
+  /** 저마다 옮겨진 동들(42차). 동이 많으면 접어 둔다. 자릿수만 다른 동은 하나씩 적지 않고 한 줄로 */
+  private blocks(all: NonNullable<Comparison['parts']>, whole: Whole | undefined): HTMLElement[] {
+    const [parts, still] = [all.filter((p) => !p.motion.still), all.filter((p) => p.motion.still).sort((p, q) => q.motion.near - p.motion.near)[0]];
+    const also = !!whole && !whole.motion.still;
+    const box = h(
+      'details',
+      { class: 'compare-whole', open: parts.length <= OPEN_BLOCKS },
+      h('summary', {}, `따로 옮겨진 동·현장 ${fmtCount(parts.length)}개`),
+      h('p', { class: 'note' }, also ? '이 이동은 모형 전체의 이동에 더한 것이 아니라 앞 판의 자리에서 잰 것입니다. 거기 든 요소의 자리와 형상은 이 이동을 뺀 차이입니다.' : '거기 든 요소의 자리와 형상은 아래의 이동을 뺀 차이입니다.'),
+      ...parts.map((p) =>
+        h(
+          'div',
+          { class: 'compare-block' },
+          h('p', { class: 'note' }, p.cls === 'IfcSite' ? h('span', {}, '동에 들지 않은 현장 부재') : data(p.name || p.guid), ' ', h('span', {}, `(견준 요소 ${fmtCount(p.of)}개 가운데 ${fmtCount(p.together)}개)`)),
+          h('table', { class: 'set-table rel-table' }, h('tbody', {}, ...this.moved(p).map(line))),
+        ),
+      ),
+    );
+    return [...(still && !whole ? [this.whole(still)] : []), ...(parts.length ? [box] : [])];
+  }
+
+  private near(w: Whole): string {
+    return fmtLength(w.motion.near, this.host.index()!.lengthUnit);
+  }
+
+  private moved(w: Whole | undefined = this.result?.whole): Diff[] {
     return w && !w.motion.still ? wholeDiffs(w.motion, (m) => fmtLength(m, this.host.index()!.lengthUnit)) : [];
   }
 
@@ -332,8 +359,9 @@ export class ComparePanel {
     const at = (text: string): string => (!text ? uiText('(없음)') : LOGICAL.test(text) ? uiText(logicalWords(text)[0]!) : text);
     const say = (d: Diff): string => `${[d.word && uiText(d.word), d.name].filter(Boolean).join(' ')}${d.before === null && !d.after ? '' : ': '}${d.before === null ? d.after : `${at(d.before)} → ${at(d.after)}`}`;
     const title = `${uiText(STATES[r.state])}: ${r.name || r.guid}`;
-    // 자리의 차이는 모형 전체의 이동을 뺀 것이라 그 이동도 함께 적는다
-    const whole = r.diffs.some((d) => d.kind === 'place') ? this.moved().map((d) => `${uiText('모형 전체')} — ${say(d)}`) : [];
+    // 자리의 차이는 모형 전체(따로 옮겨진 동이면 그 동)의 이동을 뺀 것이라 그 이동도 함께 적는다
+    const of = r.part ? `${uiText(BLOCKS[r.part.cls])}${r.part.cls === 'IfcSite' ? '' : ` ${r.part.name || r.part.guid}`}` : uiText('모형 전체');
+    const whole = r.diffs.some((d) => d.kind === 'place') ? this.moved(r.part ?? this.result?.whole).map((d) => `${of} — ${say(d)}`) : [];
     this.host.issue(await this.ids(r), title, [`${uiText('앞 판과 비교')} — ${this.file!.name}`, [r.cls, r.storey].filter(Boolean).join(' · '), `GlobalId ${r.guid}`, ...r.diffs.map(say), ...whole].filter(Boolean).join('\n'));
   }
 
@@ -346,7 +374,7 @@ export class ComparePanel {
 
   private async saveCsv(): Promise<void> {
     try {
-      if (await this.host.save(csvBlob(comparisonCsv(this.rows(), uiText, this.moved())), this.host.exportName('csv', uiText('비교')))) trackExport('csv');
+      if (await this.host.save(csvBlob(comparisonCsv(this.rows(), uiText, this.moved(), (this.result!.parts ?? []).map((p) => [p, this.moved(p)]))), this.host.exportName('csv', uiText('비교')))) trackExport('csv');
     } catch {
       this.host.notify('error', 'CSV 파일을 저장하지 못했습니다.');
     }
@@ -363,6 +391,19 @@ function line(d: Diff): HTMLElement {
 /** 지금 모형에 있는 요소의 번호(존·시스템·그룹은 뺀다) */
 const present = (rows: readonly Row[]): ExpressId[] => rows.filter((r) => r.id && !r.group).map((r) => r.id);
 
+/** 구조 자료의 마디마다 그것이 든 가장 가까운 동(IfcBuilding), 없으면 현장(IfcSite) */
+function blocksOf({ tree: t, classes }: ModelIndexData): (node: number) => number {
+  const code = (name: string): number => classes.find((c) => c.name === name)?.cls ?? -1;
+  const [building, site] = [code('IfcBuilding'), code('IfcSite')];
+  return (node) => {
+    let n = node;
+    while (n >= 0 && t.cls[n] !== building) n = t.parent[n]!;
+    if (n >= 0) return n;
+    for (n = node; n >= 0 && t.cls[n] !== site; ) n = t.parent[n]!;
+    return n;
+  };
+}
+
 /** 견줄 것: 공간 트리의 요소(개구부는 뚫린 요소의 형상으로 본다. 번호가 0인 마디는 「미배정」 묶음이다)와 존·시스템·그룹(41차) */
 export async function sideOf(client: ModelClient, d: ModelIndexData): Promise<Side> {
   const lists = await client.query<GroupMembers[]>({ q: 'groups' });
@@ -370,12 +411,18 @@ export async function sideOf(client: ModelClient, d: ModelIndexData): Promise<Si
   const members = Uint32Array.from(new Set(lists.flatMap((g) => Array.from(g.members))));
   const [guids, names] = await Promise.all([client.guids(ids), client.guids(members)]);
   const guid = new Map(Array.from(members, (id, i) => [id, names[i]!]));
-  const { shift } = d;
+  const { shift, tree } = d;
+  const block = blocksOf(d);
+  const at = new Map(Array.from(tree.ids, (id, n) => [id, block(n)]));
+  const tops = [...new Set(at.values())].filter((n) => n >= 0);
+  const named = await client.guids(Uint32Array.from(tops, (n) => tree.ids[n]!));
+  const blocks = new Map(tops.map((n, i): [number, Block] => [n, { cls: d.classes.find((c) => c.cls === tree.cls[n])!.name as Block['cls'], guid: named[i]!, name: tree.names[n]! }]));
   return {
     ids,
     guids,
     query: (q) => client.query(q),
     grids: new Map(d.grids?.map((g) => [g.id, g.axes.map((a) => ({ tag: a.tag, points: a.points.map((v, i) => v + shift[i % 3]!) }))])),
+    blocks: Array.from(ids, (id) => blocks.get(at.get(id) ?? -1)),
     groups: new Map(lists.map((g) => [g.id, { ids: Array.from(g.members), guids: Array.from(g.members, (id) => guid.get(id)!) }])),
   };
 }

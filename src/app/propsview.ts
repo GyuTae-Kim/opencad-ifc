@@ -21,6 +21,8 @@ export interface PropsHost {
   targets(): number[];
   /** 편집 대상과, 그것들의 형식을 함께 쓰는 요소를 모두 센 수(형식의 값을 고칠 때 바뀌는 범위) */
   reach(): number;
+  /** 고치지 않는 파일의 요소면(42차 — 겹친 파일) 맨 위에 둘 줄. 값을 고치는 단추와 「분류 추가」를 두지 않는다 */
+  view?: HTMLElement;
 }
 
 export const KIND_TEXT: Record<PropertySetView['kind'], string> = {
@@ -93,7 +95,7 @@ export function replaceProps(box: HTMLElement, view: HTMLElement): void {
 
 /** 패널 본문(요소 하나). count는 고른 요소 수(여럿이면 안내를 단다 — 함께 고른 공간 구조는 고치는 대상이 아니라 그 수를 뺀다) */
 export function propsView(info: ElementInfo, host: PropsHost, count = 1, relations?: HTMLElement | null): HTMLElement {
-  const box = h('div', { class: 'props' });
+  const box = h('div', { class: 'props' }, host.view);
   if (count > 1) {
     // 35차 전에는 층·실을 함께 골라도 「모두에 적용」이라 했다
     const n = host.targets().length;
@@ -122,7 +124,7 @@ export function propsView(info: ElementInfo, host: PropsHost, count = 1, relatio
     box.append(setView(set, host, nth ? `${at}#${nth + 1}` : at));
   }
   if (relations) box.append(relations);
-  box.append(classifyForm(host));
+  if (!host.view) box.append(classifyForm(host));
   return box;
 }
 
@@ -146,6 +148,7 @@ function propRow(set: PropertySetView, p: PropertyView, host: PropsHost, at: str
   const value = fmtValue(p.value);
   const valCell = h('td', { class: 'v' }, valueIsUi(p.value) ? h('span', {}, value) : data(value));
   const row = h('tr', { 'data-at': `${at}/${p.name}` }, h('th', { scope: 'row', title: p.description ?? '' }, nameData(p.name)), valCell);
+  if (host.view) return row;
   const cmd = editKind(set, p);
   if (p.editable && cmd) {
     const b = h('button', { type: 'button', class: 'icon-btn', title: '값 고치기', 'aria-label': '값 고치기' });
