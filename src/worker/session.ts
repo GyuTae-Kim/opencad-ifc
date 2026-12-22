@@ -7,10 +7,10 @@
  */
 import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, ModelId, ModelIndexData, ProductJob, Query, ToModel } from '../contracts';
 import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
-import { buildModelIndex, colorBy, elementInfo, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search } from '../ifc/model';
+import { buildModelIndex, colorBy, elementInfo, groupLists, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search } from '../ifc/model';
 import { buildProducts, contextWcs, gridLines, modelContext, planProductJob, productAnchor, productMatrix, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
 import { identity, transformPoint } from '../kernel/math';
-import { digest, shapeSamples, type Prints } from '../ifc/compare';
+import { digest, drawnShapes, shapeSamples, type Prints } from '../ifc/compare';
 import { Writer } from '../ifc/write';
 
 type IdsQuery = Extract<Query, { q: 'idsFind' | 'idsCheck' }>;
@@ -69,7 +69,7 @@ export class ModelSession {
         case 'query': {
           const { q } = msg;
           const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : this.query(q);
-          return this.post({ t: 'result', req, value }, transfersOf(this.lastTransfer));
+          return this.post({ t: 'result', req, value }, q.q === 'meshes' ? batchTransfers(value as GeometryBatch) : transfersOf(this.lastTransfer));
         }
         case 'edit':
           return this.edit(req, (w) => w.apply(msg.cmd as EditCommand));
@@ -251,6 +251,10 @@ export class ModelSession {
         this.lastTransfer = made.points;
         return made;
       }
+      case 'groups':
+        return groupLists(doc.store);
+      case 'meshes':
+        return drawnShapes(doc.store, q.ids, doc.geom, q.shift);
     }
   }
 

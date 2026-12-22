@@ -152,9 +152,9 @@ class Reader {
         g.others.push(...from.others);
         continue;
       }
-      // 「a-z」. 맨 끝의 「-」와 빼기(-[ )는 범위가 아니다
+      // 「a-z」. 맨 끝의 「-」와 빼기(-[ )는 범위가 아니다. 「a--[b]」의 앞 「-」는 묶음의 맨 끝 글자이고 뒤 「-」가 빼기다(charClassSub — 41차)
       const next = this.s[this.at + 1];
-      if (this.s[this.at] !== '-' || next === ']' || next === '[' || next === undefined || (c === '-' && this.at - 1 === first)) {
+      if (this.s[this.at] !== '-' || next === ']' || next === '[' || next === undefined || (next === '-' && this.s[this.at + 2] === '[') || (c === '-' && this.at - 1 === first)) {
         g.set += literal(from);
         continue;
       }

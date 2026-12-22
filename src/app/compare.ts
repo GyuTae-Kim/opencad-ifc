@@ -6,11 +6,14 @@
  *   단위가 다르면 SI로 바꾼 값이 상대 1e-7 안
  * - 자리: 이동 0.1 mm · 축의 방향 1e-6 안
  * - 형상: 정의가 같거나, 정의가 달라도 만든 꼭짓점이 0.1 mm 안에서 모두 맞고 넓이·부피가 같으면 같은 형상
+ * - 41차: 모형 전체가 함께 옮겨 간 이동(wholemove.ts)은 한 번만 알리고 뺀다. 좌표를 반올림해 적은 파일이면 그 어긋남까지(많아야 2 mm) 같은 자리로 본다
  */
 import type { DigestValue, ElementDigest, ExpressId, Query, ShapeSample, ShapeSamples } from '../contracts';
+import { diffAxes, type Axis } from './compareaxes';
 import { toCsv } from './csv';
+import { angleOf, carryPlace, carryPoint, commonMotion, LOOSE, NEAR, spin, spread, TURN, twist, undo, type Motion, type P3, type Seen } from './wholemove';
 
-export type Change = 'name' | 'type' | 'storey' | 'values' | 'quantity' | 'place' | 'shape';
+export type Change = 'name' | 'type' | 'storey' | 'values' | 'quantity' | 'place' | 'shape' | 'axes' | 'members';
 
 /** 갈래와 화면 이름(목록 거르기·CSV의 차례) */
 export const CHANGES: [Change, string][] = [
@@ -21,9 +24,11 @@ export const CHANGES: [Change, string][] = [
   ['quantity', '수량'],
   ['place', '자리'],
   ['shape', '형상'],
+  ['axes', '축선'],
+  ['members', '구성원'],
 ];
 
-/** 바뀐 것 하나. word는 화면 낱말(사전 열쇠), name은 파일 글(「세트.속성」). before가 null이면 앞뒤가 아니라 달라진 만큼(after)이다 */
+/** 바뀐 것 하나. word는 화면 낱말(사전 열쇠), name은 파일 글(「세트.속성」, word 뒤에 붙는 축 이름). before가 null이면 앞뒤가 아니라 달라진 만큼(after)이다 */
 export interface Diff {
   kind: Change;
   word?: string;
@@ -41,6 +46,17 @@ export interface Row {
   name: string;
   storey: string;
   diffs: Diff[];
+  /** 존·시스템·그룹(3D에는 그 구성원으로 보인다) */
+  group?: true;
+  /** 앞 판에서의 번호(빠진 것만 — 그 형상을 옮겨 올 때) */
+  was?: ExpressId;
+}
+
+/** 모형 전체의 이동: 함께 옮겨 간 요소 수와 형상을 견준 요소 수 */
+export interface Whole {
+  motion: Motion;
+  together: number;
+  of: number;
 }
 
 export interface Comparison {
@@ -53,6 +69,8 @@ export interface Comparison {
   unpaired: { now: number; old: number };
   /** 짝이 너무 적다(번호를 새로 매겨 내보냈거나 다른 모형) */
   strangers: boolean;
+  /** 모형 전체가 옮겨졌거나 좌표의 반올림이 다르면(41차) — 줄의 자리·형상은 이것을 뺀 차이다 */
+  whole?: Whole;
 }
 
 /** 견줄 한쪽 */
@@ -60,6 +78,10 @@ export interface Side {
   ids: ArrayLike<ExpressId>;
   guids: readonly string[];
   query<T>(q: Query): Promise<T>;
+  /** 격자의 축선(모형 좌표 m) */
+  grids?: ReadonlyMap<ExpressId, readonly Axis[]>;
+  /** 존·시스템·그룹이 바로 담은 것의 번호와 GlobalId(ids에도 묶음의 번호가 든다) */
+  groups?: ReadonlyMap<ExpressId, { ids: readonly ExpressId[]; guids: readonly string[] }>;
 }
 
 /** 한 번에 묻는 요소 수(사이사이 화면과 다른 질의가 끼어든다)와, 한 번에 형상을 만드는 수 */
@@ -67,9 +89,16 @@ const CHUNK = 400;
 const SHAPES = 20;
 /** 짝이 작은 쪽 요소 수의 이만큼도 안 되면 알린다 */
 const FEW = 0.1;
-/** 같은 자리로 보는 거리(m)와 축 방향의 차이 */
-const NEAR = 1e-4;
-const TURN = 1e-6;
+/** 모형 전체의 이동을 찾으려고 먼저 보는 짝의 수와, 그 가운데 형상을 만들어 보는 수 */
+const LOOK = 200;
+const LOOK_SHAPES = 40;
+/** 전체 이동으로 보는 끝: 함께 옮겨지지 않은 요소가 이만큼까지(하나는 늘 봐준다), 그 가운데 제자리에 남은 요소는 이만큼까지 */
+const APART = 0.1;
+const STAYED = 0.01;
+/** 두 형상이 맞는지 차례로 넓혀 보는 거리(m) */
+const LEVELS = [NEAR, 2.5e-4, 5e-4, 1e-3, LOOSE];
+/** 원점에서 이보다 먼 모형은 기준점을 모형 가운데로 적는다(m) */
+const FAR = 1e4;
 
 /** 견준다. stopped()가 참이 되면 null */
 export async function compareModels(now: Side, old: Side, length: (metres: number) => string, progress: (f: number) => void, stopped: () => boolean): Promise<Comparison | null> {
@@ -103,29 +132,80 @@ export async function compareModels(now: Side, old: Side, length: (metres: numbe
     name: d.name,
     storey: d.storey?.[1] ?? '',
     diffs,
+    ...(s.groups?.has(s.ids[i]!) ? { group: true as const } : {}),
+    ...(state === 'removed' ? { was: s.ids[i]! } : {}),
   });
 
-  const changed: [at: number, Row][] = [];
+  const samples = async (s: Side, at: readonly number[]): Promise<(Shape | null)[]> => {
+    const made: ShapeSamples = await s.query({ q: 'shapes', ids: Uint32Array.from(at, (i) => s.ids[i]!) });
+    return at.map((_, j) => cut(made, j));
+  };
+
+  const motion = await findMotion();
+  /** 바뀐 짝: 자리·형상의 차이는 그대로 본 것(plain)과 전체 이동을 뺀 것(rest) 둘 다 쥐었다가 다 세고 나서 고른다 */
+  const kept: { at: number; row: Row; plain: Diff[]; rest: Diff[] }[] = [];
+  /** 전체 이동을 따른 요소·제자리에 남은 요소·견준 요소. 형상이 없는 것(층·건물·조립품)은 옮겨졌을 때만 따른 것으로 센다 */
+  const count = { along: 0, stayed: 0, of: 0, bare: 0, bareAlong: 0, bareStayed: 0 };
   await step(pairs, async (part) => {
     const [x, y] = await Promise.all([digests(now, part.map((p) => p[0])), digests(old, part.map((p) => p[1]))]);
     const diffs = part.map((_, k) => diffValues(y[k]!, x[k]!));
+    const plain: Diff[][] = part.map(() => []);
+    const rest: Diff[][] = part.map(() => []);
     /** 형상을 만들어 봐야 하는 짝 */
     const look: number[] = [];
+    const settle = (k: number, base: Diff[], less: Diff[] | null): void => {
+      const [p, q] = [y[k]!, x[k]!];
+      plain[k] = base;
+      if (!motion || !less) return;
+      const shifted = less.some((d) => d.kind === 'place');
+      const still = !moved(p.at, q.at, length).length;
+      const shapeOnly = less.filter((d) => d.kind !== 'place');
+      if (!p.shape || !q.shape) {
+        // 형상이 없는 것이 그 자리에 있는 것은 뜻이 없다(형상의 점만 옮겨 적은 파일)
+        if (p.at && q.at) count[still ? 'bareStayed' : shifted ? 'bare' : 'bareAlong']++;
+        rest[k] = still ? shapeOnly : less;
+        return;
+      }
+      // 점을 옮겨 적은 파일에서 모양까지 바뀐 요소는 어디로 갔는지 알 수 없다(그대로인 배치는 자리를 말해 주지 않는다)
+      if (motion.points && still && shapeOnly.length) return void (rest[k] = shapeOnly);
+      const stood = shifted && !motion.still && !(motion.points ? base.length : base.some((d) => d.kind === 'place'));
+      count.of++;
+      if (!shifted) count.along++;
+      else if (stood) count.stayed++;
+      rest[k] = stood ? [STOOD, ...base] : less;
+    };
     part.forEach((_, k) => {
       const [p, q] = [y[k]!, x[k]!];
-      if (p.shape === q.shape && p.shape !== '?') diffs[k]!.push(...moved(p.at, q.at, length));
-      else if (p.shape && q.shape) look.push(k);
-      else diffs[k]!.push(...moved(p.at, q.at, length), { kind: 'shape', word: q.shape ? '형상이 생김' : '형상이 없어짐', before: null, after: '' });
+      const plan = (at: At, n = NEAR, t = TURN): Diff[] => moved(at, q.at, length, n, t);
+      const gone: Diff[] = !p.shape === !q.shape ? [] : [{ kind: 'shape', word: q.shape ? '형상이 생김' : '형상이 없어짐', before: null, after: '' }];
+      if (p.shape && q.shape && (p.shape !== q.shape || p.shape === '?')) look.push(k);
+      else settle(k, [...plan(p.at), ...gone], motion && [...plan(p.at && carryPlace(motion, p.at), motion.near, motion.turn), ...gone]);
     });
     for (let i = 0; i < look.length && !stopped(); i += SHAPES) {
       const few = look.slice(i, i + SHAPES);
-      const ask = (s: Side, side: 0 | 1): Promise<ShapeSamples> => s.query({ q: 'shapes', ids: Uint32Array.from(few, (k) => s.ids[part[k]![side]]!) });
-      const [m, n] = await Promise.all([ask(now, 0), ask(old, 1)]);
-      few.forEach((k, j) => diffs[k]!.push(...diffShapes(cut(n, j), cut(m, j), y[k]!.at, x[k]!.at, length)));
+      const [m, n] = await Promise.all([samples(now, few.map((k) => part[k]![0])), samples(old, few.map((k) => part[k]![1]))]);
+      few.forEach((k, j) => settle(k, diffShapes(n[j]!, m[j]!, y[k]!.at, x[k]!.at, length), motion && diffShapes(n[j]!, m[j]!, y[k]!.at, x[k]!.at, length, motion)));
       progress((done + (part.length * i) / look.length) / total);
     }
-    part.forEach(([i], k) => diffs[k]!.length && changed.push([i, row('changed', now, i, x[k]!, diffs[k]!)]));
+    for (const [k, [i, j]] of part.entries()) {
+      const [a, b] = [old.grids?.get(old.ids[j]!), now.grids?.get(now.ids[i]!)];
+      if (a || b) {
+        const [p, q] = [y[k]!.at, x[k]!.at];
+        // 격자가 통째로 옮겨졌으면 축은 격자 안에서 견준다(자리 한 줄로 알렸다)
+        const own = (d: readonly Diff[]): Motion | null => (p && q && d.some((e) => e.kind === 'place') ? between(p, q) : null);
+        const axes = (m: Motion | null): Diff[] => diffAxes(a ?? [], b ?? [], (v) => (m ? carryPoint(m, ...v) : v), length, motion?.near ?? NEAR);
+        const base = axes(own(plain[k]!));
+        plain[k]!.push(...base);
+        const less = motion ? axes(own(rest[k]!) ?? motion) : [];
+        rest[k]!.push(...(less.length && !base.length ? [STOOD] : less));
+      }
+      const [g, h] = [old.groups?.get(old.ids[j]!), now.groups?.get(now.ids[i]!)];
+      if (g && h) diffs[k]!.push(...(await diffMembers(g, h)));
+      if (diffs[k]!.length || plain[k]!.length || rest[k]!.length) kept.push({ at: i, row: row('changed', now, i, x[k]!, diffs[k]!), plain: plain[k]!, rest: rest[k]! });
+    }
   });
+  const whole = motion && follows() ? { motion, together: count.along || count.bareAlong, of: count.of || count.bare + count.bareAlong + count.bareStayed } : undefined;
+  const changed: [at: number, Row][] = kept.map(({ at, row: r, plain, rest }): [number, Row] => [at, { ...r, diffs: [...r.diffs, ...(whole ? rest : plain)] }]).filter(([, r]) => r.diffs.length);
   await step(added, async (part) => {
     const d = await digests(now, part);
     part.forEach((i, k) => changed.push([i, row('added', now, i, d[k]!)]));
@@ -144,9 +224,90 @@ export async function compareModels(now: Side, old: Side, length: (metres: numbe
     matched: pairs.length,
     same: pairs.length - rows.filter((r) => r.state === 'changed').length,
     unpaired: { now: now.guids.length - pairs.length - added.length, old: old.guids.length - pairs.length - removed.length },
-    strangers: pairs.length < FEW * Math.min(now.guids.length, old.guids.length),
+    strangers: pairs.filter(([i]) => !now.groups?.has(now.ids[i]!)).length < FEW * Math.min(...[now, old].map((s) => s.guids.length - (s.groups?.size ?? 0))),
+    ...(whole ? { whole } : {}),
   };
+
+  /**
+   * 모형 전체(거의 모든 요소)가 그 이동을 따랐는지: 따르지 않은 것이 하나이거나 10% 안이고, 제자리에 남은 것이 1% 안이고, 따른 것이 둘(층·건물까지 세어) 이상.
+   * 한 동이나 몇 층만 옮기면 나머지가 제자리에 남으므로 전체 이동이 아니다. 요소 하나만 옮긴 것도 아니다
+   */
+  function follows(): boolean {
+    const [along, of, stayed] = count.of ? [count.along, count.of, count.stayed] : [count.bareAlong, count.bare + count.bareAlong + count.bareStayed, count.bareStayed];
+    return count.along + count.bareAlong >= 2 && of - along <= Math.max(1, APART * of) && stayed <= STAYED * of;
+  }
+
+  /** 짝의 일부로 모형 전체의 이동을 찾는다(없으면 null — 전과 같은 길로 견준다) */
+  async function findMotion(): Promise<Motion | null> {
+    const some = spread(pairs, LOOK);
+    if (!some.length) return null;
+    const [x, y] = await Promise.all([digests(now, some.map((p) => p[0])), digests(old, some.map((p) => p[1]))]);
+    const seen: Seen[] = [];
+    const odd: number[] = [];
+    let stay = 0;
+    const solid = some.filter((_, k) => y[k]!.shape && x[k]!.shape).length;
+    some.forEach((_, k) => {
+      const [p, q] = [y[k]!, x[k]!];
+      if (p.shape && q.shape && (p.shape !== q.shape || p.shape === '?')) return void odd.push(k);
+      if (!p.at || !q.at) return;
+      const still = !moved(p.at, q.at, length).length;
+      if (still && p.shape) stay++;
+      // 형상이 없는 층·건물은 옮겨졌을 때만 증거다(형상의 점만 옮겨 적은 파일에서는 배치가 모두 그대로다)
+      if (!still || p.shape || !solid) seen.push({ p: p.at.slice(9) as P3, q: q.at.slice(9) as P3, at: [p.at, q.at] });
+    });
+    // 제자리에 있는 것이 이만큼이면 더 볼 것 없다
+    if (stay > Math.max(1, APART * solid)) return null;
+    const shapes: [old: Shape, now: Shape][] = [];
+    const few = spread(odd, LOOK_SHAPES);
+    for (let i = 0; i < few.length && !stopped(); i += SHAPES) {
+      const part = few.slice(i, i + SHAPES);
+      const [m, n] = await Promise.all([samples(now, part.map((k) => some[k]![0])), samples(old, part.map((k) => some[k]![1]))]);
+      part.forEach((_, j) => n[j] && m[j] && near(n[j]!.area, m[j]!.area, 0.05) && shapes.push([n[j]!, m[j]!]));
+    }
+    const middle = (s: Shape): P3 => [0, 1, 2].map((k) => s.origin[k]! + s.mid[k]!) as P3;
+    seen.push(...shapes.map(([p, q]) => ({ p: middle(p), q: middle(q) })));
+    const found = commonMotion(seen);
+    if (found ? !found.points : shapes.length * 2 < seen.length) return found;
+    // 형상의 점으로 찾은 이동은 꼭짓점까지 맞아야 한다(크기가 똑같이 바뀐 요소들도 가운데는 함께 옮겨 간다). 반올림한 파일이면 맞는 거리까지 넓혀 본다
+    const m = found ?? { r: [1, 0, 0, 0, 1, 0, 0, 0, 1], from: [0, 0, 0], to: [0, 0, 0], near: NEAR, turn: TURN, still: true, points: true };
+    const need = shapes.map(([p, q]) => LEVELS.find((e) => fits(p.points, q.points, relative(m, p, q), e)) ?? Infinity).sort((p, q) => p - q);
+    const level = need[Math.floor(0.6 * (need.length - 1))] ?? Infinity;
+    if (level === Infinity || (!found && level === NEAR)) return null;
+    return level > NEAR ? { ...m, near: Math.min(LOOSE, Math.max(m.near, 1.5 * level)) } : m;
+  }
+
+  /** 존·시스템·그룹의 구성원: 더해지고 빠진 것(적힌 차례는 보지 않는다) */
+  async function diffMembers(g: { ids: readonly ExpressId[]; guids: readonly string[] }, h: { ids: readonly ExpressId[]; guids: readonly string[] }): Promise<Diff[]> {
+    const only = (p: typeof g, q: typeof g): ExpressId[] => {
+      const has = new Set(['', ...q.guids]);
+      return p.ids.filter((_, i) => !has.has(p.guids[i]!));
+    };
+    const names = async (s: Side, ids: ExpressId[]): Promise<string> => {
+      const d = await s.query<ElementDigest[]>({ q: 'digest', ids: Uint32Array.from(ids) });
+      return d.map((x) => x.name || x.cls).join(', ');
+    };
+    const [out, into] = [only(g, h), only(h, g)];
+    return [
+      ...(out.length ? [{ kind: 'members' as const, word: '빠진 구성원', before: null, after: await names(old, out) }] : []),
+      ...(into.length ? [{ kind: 'members' as const, word: '더해진 구성원', before: null, after: await names(now, into) }] : []),
+    ];
+  }
 }
+
+/** 모형 전체의 이동을 바뀐 칸 꼴로: 돌지 않았으면 옮긴 만큼, 돌았으면 각과 기준점(원점 — 거기서 먼 모형이면 가운데의 1 m 단위 점)이 간 곳 */
+export function wholeDiffs(m: Motion, length: (metres: number) => string): Diff[] {
+  const point = (p: readonly number[]): string => p.map((v, k) => `${'XYZ'[k]} ${length(Math.abs(v) < NEAR / 2 ? 0 : v)}`).join(' · ');
+  if (twist(m.r, [1, 0, 0, 0, 1, 0, 0, 0, 1]) <= m.turn) return [{ kind: 'place', word: '이동', before: null, after: point(m.to.map((v, k) => v - m.from[k]!)) }];
+  const { deg, upright } = angleOf(m.r);
+  const at: P3 = Math.hypot(...m.from) < FAR ? [0, 0, 0] : (m.from.map(Math.round) as P3);
+  return [
+    { kind: 'place', word: upright ? '회전(위에서 볼 때 반시계 방향)' : '회전(기울임 포함)', before: null, after: `${Number(deg.toFixed(3))}°` },
+    { kind: 'place', word: '기준점', before: point(at), after: point(carryPoint(m, ...at)) },
+  ];
+}
+
+/** 모형 전체가 옮겨졌는데 이 요소만 앞 판의 자리에 있다 */
+const STOOD: Diff = { kind: 'place', word: '제자리에 남음(전체와 함께 옮겨지지 않음)', before: null, after: '' };
 
 /** GlobalId → 차례(겹치거나 빈 것은 뺀다)와 겹친 것 */
 function unique(guids: readonly string[]): { at: Map<string, number>; twice: Set<string> } {
@@ -231,12 +392,12 @@ type At = readonly number[] | null;
 const far = (a: readonly number[], b: readonly number[], from = 0): number => Math.hypot(a[from]! - b[from]!, a[from + 1]! - b[from + 1]!, a[from + 2]! - b[from + 2]!);
 
 /** 배치의 차이: 원점이 옮겨 간 거리와 돌아간 각 */
-function moved(old: At, now: At, length: (m: number) => string): Diff[] {
+function moved(old: At, now: At, length: (m: number) => string, close = NEAR, turn = TURN): Diff[] {
   if (!old || !now) return [];
   const out: Diff[] = [];
   const d = far(old, now, 9);
-  if (d > NEAR) out.push({ kind: 'place', word: '이동', before: null, after: length(d) });
-  if (Math.max(far(old, now), far(old, now, 3), far(old, now, 6)) > TURN) {
+  if (d > close) out.push({ kind: 'place', word: '이동', before: null, after: length(d) });
+  if (Math.max(far(old, now), far(old, now, 3), far(old, now, 6)) > turn) {
     let trace = 0;
     for (let i = 0; i < 9; i++) trace += old[i]! * now[i]!;
     out.push({ kind: 'place', word: '회전', before: null, after: `${Number((Math.acos(Math.max(-1, Math.min(1, (trace - 1) / 2))) * (180 / Math.PI)).toFixed(3))}°` });
@@ -245,7 +406,40 @@ function moved(old: At, now: At, length: (m: number) => string): Diff[] {
 }
 
 interface Shape extends ShapeSample {
-  points: Float32Array;
+  points: ArrayLike<number> & { readonly length: number };
+}
+
+/** 앞 판의 배치 p가 지금 배치 q로 간 이동 */
+const between = (p: readonly number[], q: readonly number[]): Motion => ({
+  r: [0, 1, 2].flatMap((k) => [0, 1, 2].map((i) => p[k]! * q[i]! + p[k + 3]! * q[i + 3]! + p[k + 6]! * q[i + 6]!)),
+  from: p.slice(9) as P3,
+  to: q.slice(9) as P3,
+  near: NEAR,
+  turn: TURN,
+  still: false,
+  points: false,
+});
+
+/** 옮긴 형상(원점도 함께 옮기고, 원점에서 본 점은 돌리기만 한다) */
+function carried(m: Motion, s: Shape): Shape {
+  if (m.still) return s;
+  const points = new Float64Array(s.points.length);
+  const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < points.length; i += 3) {
+    const p = spin(m.r, s.points[i]!, s.points[i + 1]!, s.points[i + 2]!);
+    points.set(p, i);
+    p.forEach((v, k) => ((box[k] = Math.min(box[k]!, v)), (box[k + 3] = Math.max(box[k + 3]!, v))));
+  }
+  return { ...s, points, box, origin: carryPoint(m, ...s.origin) };
+}
+
+/** 앞 판 형상의 점(그 원점에서 본)을 옮겨 지금 형상의 원점에서 본 점으로 */
+function relative(m: Motion, p: Shape, q: Shape): (x: number, y: number, z: number) => P3 {
+  const o = carryPoint(m, ...p.origin);
+  return (x, y, z) => {
+    const v = spin(m.r, x, y, z);
+    return [v[0] + o[0] - q.origin[0], v[1] + o[1] - q.origin[1], v[2] + o[2] - q.origin[2]];
+  };
 }
 
 const cut = (s: ShapeSamples, i: number): Shape | null => {
@@ -253,31 +447,39 @@ const cut = (s: ShapeSamples, i: number): Shape | null => {
   return m ? { ...m, points: s.points.subarray(m.from, m.to) } : null;
 };
 
-/** 정의가 다른 두 형상(모형 좌표)의 차이 */
-function diffShapes(old: Shape | null, now: Shape | null, atOld: At, atNow: At, length: (m: number) => string): Diff[] {
-  if (!old || !now) return [...moved(atOld, atNow, length), { kind: 'shape', word: '정의가 다름(형상을 다 만들지 못해 견주지 못함)', before: null, after: '' }];
+/** 정의가 다른 두 형상(모형 좌표)의 차이. m을 주면 앞 판을 그만큼 옮긴 뒤의 차이 */
+function diffShapes(was: Shape | null, now: Shape | null, wasAt: At, atNow: At, length: (m: number) => string, m?: Motion): Diff[] {
+  const old = m && was ? carried(m, was) : was;
+  const atOld = m && wasAt ? carryPlace(m, wasAt) : wasAt;
+  const [close, turning] = [m?.near ?? NEAR, m?.turn ?? TURN];
+  if (!old || !now) return [...moved(atOld, atNow, length, close, turning), { kind: 'shape', word: '정의가 다름(형상을 다 만들지 못해 견주지 못함)', before: null, after: '' }];
   // 원점의 차이만큼 옮겨 견준다
   const d = [0, 1, 2].map((k) => old.origin[k]! - now.origin[k]!) as [number, number, number];
-  const alike = near(old.area, now.area, 1e-5) && near(old.volume, now.volume, 1e-5);
-  if (alike && fits(old.points, now.points, (x, y, z) => [x + d[0], y + d[1], z + d[2]])) return [];
+  // 점을 반올림해 적은 파일은 넓이와 부피도 그만큼(모서리 길이 × 거리, 넓이 × 거리) 다르다
+  const slack = close > NEAR ? close : 0;
+  const alike = near(old.area, now.area, 1e-5, slack * Math.max(old.rim, now.rim)) && near(old.volume, now.volume, 1e-5, slack * Math.max(old.area, now.area));
+  if (alike && fits(old.points, now.points, (x, y, z) => [x + d[0], y + d[1], z + d[2]], close)) return [];
   if (alike) {
     // 상자의 모서리만큼 옮기거나(원점은 그대로 두고 점을 옮겨 적은 파일), 배치의 차이만큼 옮기고 돌리면 맞는지
     const t = [0, 1, 2].map((k) => now.box[k]! - old.box[k]!) as [number, number, number];
-    if (fits(old.points, now.points, (x, y, z) => [x + t[0], y + t[1], z + t[2]])) return [{ kind: 'place', word: '이동', before: null, after: length(Math.hypot(t[0] - d[0], t[1] - d[1], t[2] - d[2])) }];
-    const turn = moved(atOld, atNow, length);
-    if (turn.length && fits(old.points, now.points, carry(atOld!, atNow!, old.origin, now.origin))) return turn;
+    if (fits(old.points, now.points, (x, y, z) => [x + t[0], y + t[1], z + t[2]], close)) return [{ kind: 'place', word: '이동', before: null, after: length(Math.hypot(t[0] - d[0], t[1] - d[1], t[2] - d[2])) }];
+    const turn = moved(atOld, atNow, length, close, turning);
+    if (turn.length && fits(old.points, now.points, carry(atOld!, atNow!, old.origin, now.origin), close)) return turn;
   }
   const size = (s: Shape): string => [0, 1, 2].map((k) => length(s.box[k + 3]! - s.box[k]!)).join(' × ');
   const cube = (v: number): string => `${Number(v.toPrecision(6))} m³`;
-  const out: Diff[] = [...moved(atOld, atNow, length)];
-  const [p, q] = [size(old), size(now)];
+  const out: Diff[] = [...moved(atOld, atNow, length, close, turning)];
+  // 통째로 돌린 파일이면 두 상자가 덜 비스듬한 쪽(상자가 작은 쪽)의 축으로 크기를 적는다
+  const bulk = (s: Shape): number => [0, 1, 2].reduce((v, k) => v * (s.box[k + 3]! - s.box[k]!), 1);
+  const back = m && was ? carried(undo(m), now) : null;
+  const [p, q] = back && bulk(was!) + bulk(back) < bulk(old) + bulk(now) ? [size(was!), size(back)] : [size(old), size(now)];
   if (p !== q) out.push({ kind: 'shape', word: '크기', before: p, after: q });
   if (old.volume && now.volume && !near(old.volume, now.volume, 1e-5)) out.push({ kind: 'shape', word: '부피', before: cube(old.volume), after: cube(now.volume) });
   if (!out.some((x) => x.kind === 'shape')) out.push({ kind: 'shape', word: '모양이 다름', before: null, after: '' });
   return out;
 }
 
-const near = (a: number, b: number, rel: number): boolean => Math.abs(a - b) <= rel * Math.max(Math.abs(a), Math.abs(b)) + 1e-9;
+const near = (a: number, b: number, rel: number, more = 0): boolean => Math.abs(a - b) <= rel * Math.max(Math.abs(a), Math.abs(b)) + 1e-9 + more;
 
 /** 앞 판의 배치에 놓인 점을 지금 배치로 옮기는 셈 */
 function carry(from: readonly number[], to: readonly number[], a: readonly number[], b: readonly number[]): (x: number, y: number, z: number) => [number, number, number] {
@@ -289,7 +491,7 @@ function carry(from: readonly number[], to: readonly number[], a: readonly numbe
 }
 
 /** 두 꼭짓점 모음이 서로 맞는지(옮긴 앞 판의 점마다 지금의 점이, 지금의 점마다 앞 판의 점이 가까이 있는지) */
-function fits(old: Float32Array, now: Float32Array, move: (x: number, y: number, z: number) => [number, number, number]): boolean {
+function fits(old: ArrayLike<number>, now: ArrayLike<number>, move: (x: number, y: number, z: number) => [number, number, number], close: number): boolean {
   const a = new Float64Array(old.length);
   let most = 0;
   for (let i = 0; i < old.length; i += 3) {
@@ -298,7 +500,7 @@ function fits(old: Float32Array, now: Float32Array, move: (x: number, y: number,
     most = Math.max(most, Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2]));
   }
   // 아주 큰 요소는 float32 그물의 끝자리만큼 더 봐준다
-  const eps = NEAR + most * 2 ** -21;
+  const eps = close + most * 2 ** -21;
   return covers(a, now, eps) && covers(now, a, eps);
 }
 
@@ -343,14 +545,16 @@ function covers(grid: ArrayLike<number>, points: ArrayLike<number>, eps: number)
 
 export const STATES: Record<Row['state'], string> = { added: '더해진 것', removed: '빠진 것', changed: '바뀐 것' };
 
-/** 목록 → CSV 글: 바뀐 것은 바뀐 칸마다 한 줄. text는 화면 글을 화면 언어로 */
-export function comparisonCsv(rows: readonly Row[], text: (ko: string) => string): string {
+/** 목록 → CSV 글: 바뀐 것은 바뀐 칸마다 한 줄. text는 화면 글을 화면 언어로. 모형 전체의 이동(whole)은 맨 앞에 */
+export function comparisonCsv(rows: readonly Row[], text: (ko: string) => string, whole: readonly Diff[] = []): string {
   const words = new Map(CHANGES);
   const out: string[][] = [['상태', '클래스', '이름', 'GlobalId', '층', '갈래', '바뀐 칸', '앞 판', '지금 판'].map(text)];
+  const line = (head: string[], d: Diff): string[] => [...head, text(words.get(d.kind)!), [d.word && text(d.word), d.name].filter(Boolean).join(' '), d.before ?? '', d.after];
+  for (const d of whole) out.push(line([text('모형 전체'), '', '', '', ''], d));
   for (const r of rows) {
     const head = [text(STATES[r.state]), r.cls, r.name, r.guid, r.storey];
     if (!r.diffs.length) out.push([...head, '', '', '', '']);
-    for (const d of r.diffs) out.push([...head, text(words.get(d.kind)!), d.name ?? text(d.word!), d.before ?? '', d.after]);
+    for (const d of r.diffs) out.push(line(head, d));
   }
   return toCsv(out);
 }

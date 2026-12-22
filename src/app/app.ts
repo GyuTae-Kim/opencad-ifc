@@ -32,6 +32,7 @@ import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } 
 import { saveBlob, saveReportDialog, type FileHandleLike, type SaveOutcome } from './save';
 import type { BcfPanel } from './bcfview';
 import type { ComparePanel } from './compareview';
+import type { Extra } from './gonelayer';
 import type { IdsPanel } from './idsview';
 import type { ResultHost } from './results';
 import type { GridLayer } from './gridlayer';
@@ -148,6 +149,8 @@ export class IfcApp {
   private readonly startEl: HTMLElement;
   private readonly workEl: HTMLElement;
   private readonly toasts: HTMLElement;
+  /** 알림의 자리를 내는 일을 걸었는지(41차 — toastroom.ts) */
+  private toastRoom = false;
   private readonly recentList: HTMLElement;
   private readonly recentCard: HTMLElement;
   private readonly fileInput: HTMLInputElement;
@@ -235,6 +238,8 @@ export class IfcApp {
   /** 격자 축선(37차)과 장면에 넣은 선 묶음 — 형상을 다 만든 뒤에 넣는다 */
   private gridLayer: GridLayer | null = null;
   private gridSets: LineSet3d[] = [];
+  /** 비교 탭이 장면에 얹은 앞 판의 요소(41차) */
+  private extra: Extra | null = null;
   /** 섹션 박스 손잡이(뷰어와 함께 받는다, 9차) */
   private boxTool: SectionBoxTool | null = null;
   /** 층 평면·단면 DXF를 만드는 중(19차 — 큰 모형은 나눠 만들어 그 사이 다시 누를 수 있다) */
@@ -872,6 +877,11 @@ export class IfcApp {
     const b = this.builder;
     if (!grids || !v || !b || !this.gridLayer || this.gridSets.length || this.client.openReq) return;
     this.gridSets = this.gridLayer.load(grids, !b.meshes.length);
+    this.restage(v);
+  }
+
+  /** 격자나 앞 판의 요소를 얹고 걷을 때 장면을 다시 세운다(보기와 단면은 그대로) */
+  private restage(v: Viewer3d): void {
     const first = !this.sceneSet;
     v.setScene(this.scene(), first ? { incremental: true } : { keepView: true, incremental: true });
     this.sceneSet = true;
@@ -884,8 +894,9 @@ export class IfcApp {
 
   /** 뷰어에 줄 장면 */
   private scene(): Scene3d {
-    const b = this.gridSets.length ? this.builder!.bounds() : null;
-    return { name: this.docName ?? '', units: 'm', meshes: [...this.builder!.meshes], lines: [...this.gridSets], ...(b ? { bounds: { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] } } : {}) };
+    const { gridSets, extra } = this;
+    const b = gridSets.length || extra ? this.builder!.bounds() : null;
+    return { name: this.docName ?? '', units: 'm', meshes: [...this.builder!.meshes, ...(extra?.meshes ?? [])], lines: [...gridSets, ...(extra?.lines ?? [])], ...(b ? { bounds: { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] } } : {}) };
   }
 
   /** 층 평면에 그릴 격자(37차 — GridLayer.forPlan). 층 평면이 아니면 없다 */
@@ -912,6 +923,7 @@ export class IfcApp {
     this.builder = null;
     this.gridLayer?.clear();
     this.gridSets = [];
+    this.extra = null;
     this.issuePanel?.close();
     this.comparePanel?.close();
     this.idsPanel?.close();
@@ -972,6 +984,8 @@ export class IfcApp {
       let core: typeof import('./viewerkit');
       try {
         core = await loadViewerCore();
+        if (!this.toastRoom) core.toastRoom(this.toasts, this.rightPanel.parentElement!, this.workEl.lastElementChild as HTMLElement);
+        this.toastRoom = true;
       } catch {
         this.notify('error', '3D 보기 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 열어 주세요.');
         return null;
@@ -1128,6 +1142,7 @@ export class IfcApp {
   private resetApplied(): void {
     this.shown.clear();
     this.looks.clear();
+    this.comparePanel?.dress(true);
   }
 
   /** 보이기 상태를 뷰어에 건다(바뀐 그물만) */
@@ -1143,6 +1158,7 @@ export class IfcApp {
         v.setItemVisible(m, on);
       }
     }
+    this.comparePanel?.dress();
     if (!this.gridSets.length) return;
     // 층 평면에서는 절단 높이 바로 아래로 옮겨 바닥에 가리지 않게
     const s = this.index?.storeys.find((x) => x.id === this.planned);
@@ -2317,7 +2333,19 @@ export class IfcApp {
   private compare(): Promise<void> {
     return (this.compareStart ??= import('./compareview').then(
       ({ ComparePanel }) => {
-        const p = (this.comparePanel = new ComparePanel({ ...this.results(), other: this.opts.otherClient }));
+        const p = (this.comparePanel = new ComparePanel({
+          ...this.results(),
+          other: this.opts.otherClient,
+          viewer: () => this.viewer,
+          stage: (extra) => {
+            this.extra = extra;
+            if (!this.viewer || !this.builder) return;
+            this.restage(this.viewer);
+            // 장면을 다시 세우면 찍던 점이 지워진다
+            if (this.measureKind) this.setMeasure(this.measureKind);
+          },
+          only: () => (this.vis.isolated && !this.vis.xray ? this.vis.isolateLabel : null),
+        }));
         this.rightBody.compare.replaceChildren(p.el);
       },
       () => {

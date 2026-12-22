@@ -136,9 +136,3 @@
 .issue-bar .legend-path {
   flex: 1 1 100%;
 }
-/* 좁은 화면에서는 알림(시점의 요소가 모형에 없다 등)이 막대의 단추를 덮지 않게 그 위로 올린다 */
-@media (max-width: 1099px) {
-  :has(.issue-bar) > .toasts {
-    bottom: 132px;
-  }
-}
