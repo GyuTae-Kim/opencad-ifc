@@ -5,9 +5,10 @@
  * 편집은 덧층(journal.ts)에만 쌓이고, 저장소에 setOverlay가 있으면 바뀔 때마다 넘겨 get·has가 편집을 보게 한다.
  * 저장은 원본 바이트를 옮기며 고친 곳만 바꾼다(splice.ts) — 편집 없이 저장하거나 모두 되돌리면 원본과 바이트가 같다.
  */
-import type { ChangeSummary, EditCommand, RawArg, SaveReport } from '../../contracts/edit';
+import type { ChangeSummary, EditCommand, RawArg, SaveReport, Transaction } from '../../contracts/edit';
 import type { ExpressId, ModelId } from '../../contracts/ids';
 import type { EntityStore } from '../../contracts/store';
+import { nameOf } from '../model/util';
 import { buildTransaction } from './commands';
 import { strRaw } from './encode';
 import { newGuid } from './guid';
@@ -111,15 +112,21 @@ export class Writer {
     return this.journal.canRedo();
   }
 
-  private summary(label: string, elements: readonly ExpressId[]): ChangeSummary {
-    return {
+  private summary(tx: Transaction): ChangeSummary {
+    const s: ChangeSummary = {
       model: this.opts.model ?? 0,
-      label,
-      elements: elements.slice(),
+      label: tx.label,
+      elements: tx.elements.slice(),
       dirty: this.journal.dirty,
       undo: this.journal.peekUndo()?.label,
       redo: this.journal.peekRedo()?.label,
     };
+    // 바뀐 이름은 여기서 한 번에 준다(25차 — 전에는 화면이 요소마다 물어 앞 200개까지만 새 이름이었다)
+    const v = this.view();
+    const names = new Map<ExpressId, string>();
+    for (const o of tx.ops) if (o.k === 'arg' && (o.arg === v.attrIndex(o.id, 'Name') || o.arg === v.attrIndex(o.id, 'LongName'))) names.set(o.id, nameOf(this.store, o.id));
+    if (names.size) s.names = names;
+    return s;
   }
 
   /** 편집 명령 하나를 적용한다. 틀린 명령은 EditError를 던지고 아무것도 바꾸지 않는다. 바뀔 것이 없으면 기록에 남기지 않는다 */
@@ -127,17 +134,17 @@ export class Writer {
     const b = new TxBuilder(this.store, this.journal.overlay, this.baseMaxId, this.opts.newGuid ?? newGuid);
     const tx = buildTransaction(b, this.oh, cmd);
     this.journal.commit(tx);
-    return this.summary(tx.label, tx.elements);
+    return this.summary(tx);
   }
 
   undo(): ChangeSummary | null {
     const tx = this.journal.undo();
-    return tx ? this.summary(tx.label, tx.elements) : null;
+    return tx ? this.summary(tx) : null;
   }
 
   redo(): ChangeSummary | null {
     const tx = this.journal.redo();
-    return tx ? this.summary(tx.label, tx.elements) : null;
+    return tx ? this.summary(tx) : null;
   }
 
   /** save가 준 번호(rev)의 파일을 디스크에 썼다 — 이것을 불러야 저장한 것으로 친다 */

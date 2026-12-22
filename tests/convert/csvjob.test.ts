@@ -270,6 +270,49 @@ describe('CSV maker with the real model worker session', () => {
     maker.release();
   });
 
+  // 25차: 합계 칸은 이름이 Qto_로 시작하는 세트만 받아, IFC2X3의 「BaseQuantities」는 알림 없이 표에서 빠졌다. 묶은 줄의 수 칸은 단위를 바꾼 값의 끝자리 잡음까지 이었다
+  it('adds up quantities of an IFC2X3 file whose set is not called Qto_…, and joins numbers without rounding noise', async () => {
+    const g = (n: number) => '0' + String(n).padStart(21, '0');
+    const wall = (id: number, name: string, volume: string) => [
+      `#${id}=IFCWALLSTANDARDCASE('${g(id)}',#5,'${name}',$,$,$,$,$);`,
+      `#${id + 1}=IFCQUANTITYVOLUME('NetVolume',$,${volume});`,
+      `#${id + 2}=IFCELEMENTQUANTITY('${g(id + 2)}',#5,'BaseQuantities',$,$,(#${id + 1}));`,
+      `#${id + 3}=IFCRELDEFINESBYPROPERTIES('${g(id + 3)}',#5,$,$,(#${id}),#${id + 2});`,
+    ];
+    const lines = [
+      "#1=IFCPERSON($,'P',$,$,$,$,$,$);",
+      "#2=IFCORGANIZATION($,'O',$,$,$);",
+      '#3=IFCPERSONANDORGANIZATION(#1,#2,$);',
+      "#4=IFCAPPLICATION(#2,'1','Hand','H');",
+      '#5=IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,1700000000);',
+      `#10=IFCPROJECT('${g(10)}',#5,'P',$,$,$,$,$,#11);`,
+      '#11=IFCUNITASSIGNMENT((#12,#13));',
+      '#12=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      '#13=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);',
+      '#14=IFCSIUNIT(*,.VOLUMEUNIT.,.DECI.,.CUBIC_METRE.);',
+      `#20=IFCBUILDINGSTOREY('${g(20)}',#5,'EG',$,$,$,$,$,.ELEMENT.,0.);`,
+      `#21=IFCRELAGGREGATES('${g(21)}',#5,$,$,#10,(#20));`,
+      `#22=IFCRELCONTAINEDINSPATIALSTRUCTURE('${g(22)}',#5,$,$,(#100,#110,#120),#20);`,
+      // 3.6 m³ · 2880 dm³ · 3600 dm³
+      ...wall(100, 'A', '$,3.6'),
+      ...wall(110, 'B', '#14,2880.'),
+      ...wall(120, 'C', '#14,3600.'),
+    ];
+    const file = new TextEncoder().encode(
+      `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('w.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`,
+    );
+    const t: ScheduleTarget = { group: 1, columns: [0], extra: 'BaseQuantities.NetVolume', sums: 'BaseQuantities.NetVolume' };
+    const { maker } = harness();
+    const mine = await convert(maker, file, 'w.ifc', t);
+    expect((await textOf(mine.blob)).split('\r\n').filter((l) => /^(클래스|IfcWall|합계)/.test(l))).toEqual([
+      '클래스,Name,BaseQuantities.NetVolume (m³),BaseQuantities.NetVolume (m³),개수',
+      'IfcWallStandardCase,"A, B, C","3.6, 2.88",10.08,3',
+      '합계,,,10.08,5',
+    ]);
+    expect(await bytesOf(mine.blob)).toEqual(await bytesOf((await appCsv(file, 'w.ifc', t)).blob));
+    maker.release();
+  });
+
   it('reads .ifczip like the app and names the CSV after the document', async () => {
     const { maker } = harness();
     const plain = await convert(maker, SAMPLE, 'house.ifc');

@@ -135,7 +135,8 @@ describe('property panel', () => {
 
   it('notes a multi-selection', () => {
     const el = propsView(wallInfo(), host(), 3);
-    expect(el.querySelector('.note')!.textContent).toContain('3개를 골랐습니다');
+    // 25차: 「첫 요소」라고 적었는데 보이는 것은 마지막에 고른 요소(IfcApp.select의 primary)다
+    expect(el.querySelector('.note')!.textContent).toContain('3개를 골랐습니다. 마지막에 고른 요소의 속성을 보입니다');
   });
 });
 

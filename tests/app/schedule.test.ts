@@ -115,7 +115,10 @@ describe('property paths', () => {
     expect(parsePath('nonsense')).toBeNull();
     expect(pathLabel({ qto: 'Q', q: 'A' })).toBe('Q.A');
     expect(summable({ qto: 'Q', q: 'A' })).toBe(true);
+    // 수량 세트 이름이 Qto_로 시작하지 않는 파일(IFC2X3의 BaseQuantities 등)도 더한다(25차)
+    expect(summable({ pset: 'BaseQuantities', prop: 'NetVolume' })).toBe(true);
     expect(summable({ attr: 'Name' })).toBe(false);
+    expect(summable({ material: 'name' })).toBe(false);
     expect(parsePathList('Name, Pset_A.B, ???')).toEqual({ paths: [{ attr: 'Name' }, { pset: 'Pset_A', prop: 'B' }], bad: ['???'] });
   });
 

@@ -2,7 +2,7 @@
  * 일람표: 조건(Filter)에 맞는 제품을 groupBy 경로로 무리 지어 열(columns)과 합계(sum)를 낸다.
  *
  * - groupBy가 없으면 제품마다 한 줄, 있으면 무리마다 한 줄(끝에 「개수」 열).
- * - 무리 줄의 columns 칸: 모두 같으면 그 값, 다르면 서로 다른 값을 3개까지 ', '로 잇고 넘으면 '…'.
+ * - 무리 줄의 columns 칸: 모두 같으면 그 값, 다르면 서로 다른 값을 3개까지 ', '로 잇고 넘으면 '…'. 수는 표시 글(formatNumber)이 같으면 같은 값이다.
  *   서로 다른 값은 요소(파일) 차례로 모으되, 층 칸은 층 목록 높이 차례로 늘어놓는다(14차 — 「B1, 1F, 2F」).
  * - 합계는 모형 단위로 맞춘 숫자의 합(속성에 따로 단위가 붙은 수량도 모형 단위로 바꾼 뒤 더한다). 머리에 단위를 붙인다.
  *   모형이 그 종류 단위를 정하지 않아 속성에 붙은 단위 그대로인 값(units.scaleUnit)이 한 열에 다른 단위로 섞이면 머리 단위로 바꾼다.
@@ -14,7 +14,7 @@ import { pathHeader, pathValue, type PathValue } from './paths';
 import { search } from './search';
 import { compareStorey, storeyRanks } from './spatial';
 import { convertUnit, type UnitInfo } from './units';
-import { naturalCompare } from './util';
+import { formatNumber, naturalCompare } from './util';
 
 /** 화면 사전 열쇠(한국어 원문) */
 export const COUNT_HEADER = '개수';
@@ -28,15 +28,22 @@ function cellOf(v: PathValue | undefined): Cell {
 
 /**
  * 무리 줄의 한 칸. order를 주면 서로 다른 값을 그 차례로 늘어놓은 뒤 3개까지 보인다.
- * 14차: 층 칸은 요소(파일) 차례라 여러 층을 이은 칸이 「1F, 2F, B1」처럼 층 줄·층 목록(B1 · 1F · 2F)과 다른 차례였다
+ * 14차: 층 칸은 요소(파일) 차례라 여러 층을 이은 칸이 「1F, 2F, B1」처럼 층 줄·층 목록(B1 · 1F · 2F)과 다른 차례였다.
+ * 25차: 수를 배정밀도 글 그대로 이어 단위를 바꾼 값이 「3.6, 2.880000000000001」로, 끝자리 잡음만 다른 같은 값이 「3.6, 3.6000000000000005」로 보였다
  */
 function mergeCells(values: Cell[], order?: (a: Cell, b: Cell) => number): Cell {
   const distinct: Cell[] = [];
-  for (const v of values) if (v !== null && !distinct.includes(v)) distinct.push(v);
+  const text = (v: Cell): string => (typeof v === 'number' ? formatNumber(v) : String(v));
+  const seen = new Set<string>();
+  for (const v of values) {
+    if (v === null || seen.has(text(v))) continue;
+    seen.add(text(v));
+    distinct.push(v);
+  }
   if (!distinct.length) return null;
   if (distinct.length === 1) return distinct[0]!;
   if (order) distinct.sort(order);
-  const shown = distinct.slice(0, 3).map(String).join(', ');
+  const shown = distinct.slice(0, 3).map(text).join(', ');
   return distinct.length > 3 ? shown + ', …' : shown;
 }
 

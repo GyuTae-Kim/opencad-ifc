@@ -734,7 +734,7 @@ export class IfcApp {
     const name = this.docName;
     if (!this.index || !this.result || !name) return;
     const lostEdits = this.dirty;
-    this.dirty = false;
+    this.setDirty(false);
     this.undoLabel = this.redoLabel = undefined;
     this.updateEditButtons();
     const file = this.docFile;
@@ -831,7 +831,7 @@ export class IfcApp {
     this.vis = new Visibility(null);
     this.builder = null;
     this.result = null;
-    this.dirty = false;
+    this.setDirty(false);
     this.undoLabel = this.redoLabel = undefined;
     this.saveHandle = undefined;
     this.sourceUrl = null;
@@ -1459,28 +1459,16 @@ export class IfcApp {
   }
 
   private afterChange(s: ChangeSummary): void {
-    this.dirty = s.dirty;
+    this.setDirty(s.dirty);
     this.undoLabel = s.undo;
     this.redoLabel = s.redo;
     this.updateEditButtons();
-    // 이름이 바뀌었을 수 있다: 바뀐 요소 가운데 트리에 있는 것의 이름을 다시 받는다(많으면 앞 200개)
-    const t = this.tree;
-    if (t) {
-      const ids = s.elements.filter((id) => t.nodeOf(id) >= 0).slice(0, 200);
-      void Promise.all(
-        ids.map((id) =>
-          this.client.element(id).then(
-            (info) => {
-              t.rename(id, info.name);
-              if (t === this.tree) this.renameStorey(id, info.name);
-            },
-            () => undefined,
-          ),
-        ),
-      ).then(() => {
-        this.treeView?.redrawAll();
-        this.search?.redraw();
-      });
+    // 바뀐 이름은 워커가 한 번에 준다(25차 — 전에는 요소마다 물어 앞 200개까지만 새 이름이었다)
+    if (s.names && this.tree) {
+      this.tree.rename(s.names);
+      for (const [id, name] of s.names) this.renameStorey(id, name);
+      this.treeView?.redrawAll();
+      this.search?.redraw();
     }
     if (this.primary !== null) this.renderProps();
     void this.recolor();
@@ -1496,6 +1484,17 @@ export class IfcApp {
     if (this.storeyOnly !== id) return;
     this.vis.isolateLabel = name || `#${id}`;
     this.renderIsolated();
+  }
+
+  /**
+   * 고친 내용이 있는지를 정한다. 있는 동안만 beforeunload를 들어 탭을 닫거나 새로 고칠 때 브라우저가 묻게 한다(25차 — 전에는 묻지 않고 고침을 버렸다).
+   * 늘 들어 두지 않는다: MDN 「beforeunload」는 저장하지 않은 것이 있을 때만 듣고 필요 없으면 떼라고 하고, web.dev 「Back/forward cache」는 이 듣기가
+   * 전에는 뒤로 가기 캐시를 막았다며 같은 꼴을 권한다
+   */
+  private setDirty(on: boolean): void {
+    this.dirty = on;
+    if (on) window.addEventListener('beforeunload', askBeforeLeaving);
+    else window.removeEventListener('beforeunload', askBeforeLeaving);
   }
 
   private updateEditButtons(): void {
@@ -1528,7 +1527,7 @@ export class IfcApp {
         // 고친 내용이 남았는지는 워커의 편집 기록이 정한다(24차): 파일을 만들고 디스크에 쓰는 사이 더 고쳤으면 고친 채로 남는다. 워커가 멈췄으면 남은 편집도 없다
         const dirty = await this.client.markSaved(rev).catch(() => false);
         if (b === this.builder) {
-          this.dirty = dirty;
+          this.setDirty(dirty);
           this.updateEditButtons();
         }
       }
@@ -2072,10 +2071,24 @@ export class IfcApp {
     this.notify('warn', '고른 언어를 받지 못했습니다.', { label: '다시 시도', run: retry });
   }
 
-  /** 새 판 알림(서비스 워커) */
+  /**
+   * 새 판 알림(서비스 워커). 고친 내용이 있으면 새 판으로 바꾸기 전에 묻는다(25차 — 전에는 묻지 않고 다시 읽어 고침을 버렸다). 바꾼 뒤 다시 읽을 때
+   * 브라우저가 묻게 두면, 거기서 취소한 화면은 새 판의 서비스 워커 밑에 앞 판 코드로 남아 아직 받지 않은 묶음을 못 받을 수 있다
+   */
   offerUpdate(apply: () => void): void {
-    this.notify('info', '새 판이 있습니다.', { label: '새로 고침', run: apply }, 30000);
+    const run = (): void => {
+      if (this.dirty && !window.confirm(uiText('저장하지 않은 편집이 있습니다. 버리고 새로 고칠까요?'))) return;
+      window.removeEventListener('beforeunload', askBeforeLeaving);
+      apply();
+    };
+    this.notify('info', '새 판이 있습니다.', { label: '새로 고침', run }, 30000);
   }
+}
+
+/** 떠나기 전에 브라우저가 묻게 한다(글은 브라우저가 정한다). returnValue는 preventDefault를 모르는 옛 브라우저(Chrome·Edge 119 전)용 — MDN 「beforeunload」 */
+function askBeforeLeaving(e: BeforeUnloadEvent): void {
+  e.preventDefault();
+  e.returnValue = true;
 }
 
 /**

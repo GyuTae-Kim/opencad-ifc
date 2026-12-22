@@ -82,15 +82,12 @@ describe('workspace', () => {
     const editing = app.edit({ c: 'setAttr', targets: [10], attr: 'Name', value: '벽-02' });
     await tick();
     const e = w.last('edit')!;
-    w.emit({ t: 'changed', req: e.req, summary: { model: 1, label: '이름', elements: [10], dirty: true, undo: '이름' } });
+    // 바뀐 이름은 답에 함께 온다(25차 — 전에는 요소마다 다시 물었다)
+    w.emit({ t: 'changed', req: e.req, summary: { model: 1, label: '이름', elements: [10], dirty: true, undo: '이름', names: new Map([[10, '벽-02']]) } });
     await editing;
     expect(root.querySelector<HTMLElement>('.st.dirty')!.hidden).toBe(false);
     expect(root.querySelector<HTMLButtonElement>('button[aria-label="되돌리기"]')!.disabled).toBe(false);
-    await tick();
-    const q = w.last('query')!;
-    expect(q.q).toEqual({ q: 'element', id: 10 });
-    w.emit({ t: 'result', req: q.req, value: { ...wallInfo(), name: '벽-02' } });
-    await tick();
+    expect(w.last('query')).toBeUndefined();
     expect(app.snapshot().dirty).toBe(true);
     // 고르면 트리가 그 줄을 펼쳐 보이고, 바뀐 이름으로 그린다
     app.select([10]);
@@ -432,6 +429,125 @@ describe('after an edit or a choice (24차, sample house with the real model wor
     press(field, 'Enter');
     await until(() => note().includes('찾았습니다'));
     expect(note()).toBe('1개를 찾았습니다');
+  });
+});
+
+describe('leaving the page with unsaved edits (25차)', () => {
+  /** 탭 닫기·새로 고침·다른 쪽으로 가기: 브라우저가 물을지 */
+  const asks = (): boolean => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const house = async () => {
+    document.body.innerHTML = '<div id="app"></div>';
+    const app = new IfcApp(document.getElementById('app')!, { client: new ModelClient({ createModelWorker: () => new LocalWorker() }), noViewer: true });
+    app.mount();
+    const open = (): Promise<boolean> => app.openFile(new Blob([readFileSync('public/samples/opencad-sample-house.ifc')]), 'house.ifc');
+    await open();
+    return { app, open, rename: (value: string) => app.edit({ c: 'setAttr', targets: [wallId('1F exterior wall S')], attr: 'Name', value }) };
+  };
+
+  it('asks only while there is something unsaved, and does not listen at all otherwise', async () => {
+    const add = vi.spyOn(window, 'addEventListener');
+    vi.stubGlobal('showSaveFilePicker', async () => ({ name: 'house.ifc', createWritable: async () => ({ write: async () => {}, close: async () => {} }) }));
+    const say = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      const { app, open, rename } = await house();
+      const at: [string, boolean][] = [['열었을 때', asks()]];
+      expect(add.mock.calls.map(([type]) => String(type)).filter((type) => type === 'beforeunload')).toEqual([]);
+      const then = async (label: string, run: () => unknown): Promise<void> => {
+        await run();
+        at.push([label, asks()]);
+      };
+      await then('고침', () => rename('A'));
+      await then('더 고침', () => rename('B'));
+      await then('모두 되돌림', async () => (await app.undo(), await app.undo()));
+      await then('다시 함', () => app.redo());
+      await then('저장', () => app.save());
+      await then('저장한 뒤 되돌림', () => app.undo());
+      await then('다른 파일을 엶', open);
+      await then('고침(새 문서)', () => rename('C'));
+      await then('닫음', () => app.closeToStart());
+      expect(at).toEqual([
+        ['열었을 때', false],
+        ['고침', true],
+        ['더 고침', true],
+        ['모두 되돌림', false],
+        ['다시 함', true],
+        ['저장', false],
+        ['저장한 뒤 되돌림', true],
+        ['다른 파일을 엶', false],
+        ['고침(새 문서)', true],
+        ['닫음', false],
+      ]);
+    } finally {
+      add.mockRestore();
+      say.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('asks before switching to a new app version, and only once', async () => {
+    const say = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    try {
+      const { app, rename } = await house();
+      const reload = vi.fn();
+      const press = (): void => {
+        app.offerUpdate(reload);
+        [...document.querySelectorAll<HTMLButtonElement>('.toast-act')].filter((b) => b.textContent === '새로 고침').at(-1)!.click();
+      };
+      press();
+      expect([say.mock.calls.length, reload.mock.calls.length]).toEqual([0, 1]);
+      await rename('A');
+      press();
+      expect([say.mock.calls.length, reload.mock.calls.length, asks()]).toEqual([1, 1, true]);
+      say.mockReturnValue(true);
+      press();
+      // 여기서 버린다고 답했으므로 다시 읽을 때 브라우저가 또 묻지 않는다
+      expect([say.mock.calls.length, reload.mock.calls.length, asks()]).toEqual([2, 2, false]);
+      // 다시 읽기 전에 더 고치면 다시 묻는다
+      await rename('B');
+      expect(asks()).toBe(true);
+      await app.undo();
+      await app.undo();
+    } finally {
+      say.mockRestore();
+    }
+  });
+});
+
+describe('names after an edit of many elements (25차)', () => {
+  it('shows the new name of every element, not only of the first 200, and the old ones again after an undo', async () => {
+    const N = 203;
+    const g = (n: number): string => `'${String(n).padStart(22, '0')}'`;
+    const walls = Array.from({ length: N }, (_, i) => 1000 + i);
+    const lines = [
+      `#1=IFCPROJECT(${g(1)},$,'P',$,$,$,$,$,$);`,
+      `#2=IFCBUILDING(${g(2)},$,'B',$,$,$,$,$,.ELEMENT.,$,$,$);`,
+      `#3=IFCBUILDINGSTOREY(${g(3)},$,'1F',$,$,$,$,$,.ELEMENT.,0.);`,
+      `#4=IFCRELAGGREGATES(${g(4)},$,$,$,#1,(#2));`,
+      `#5=IFCRELAGGREGATES(${g(5)},$,$,$,#2,(#3));`,
+      `#6=IFCRELCONTAINEDINSPATIALSTRUCTURE(${g(6)},$,$,$,(${walls.map((id) => `#${id}`).join(',')}),#3);`,
+      ...walls.map((id, i) => `#${id}=IFCWALL(${g(id)},$,'W${i}',$,$,$,$,$,.STANDARD.);`),
+    ];
+    const text = `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
+    document.body.innerHTML = '<div id="app"></div>';
+    const worker = new LocalWorker();
+    const sent = vi.spyOn(worker, 'postMessage');
+    const app = new IfcApp(document.getElementById('app')!, { client: new ModelClient({ createModelWorker: () => worker }), noViewer: true });
+    app.mount();
+    await app.openFile(new Blob([text]), 'many.ifc');
+    const tree = (app as unknown as { tree: { nodeOf(id: number): number; label(n: number): string } }).tree;
+    const names = (): string[] => walls.map((id) => tree.label(tree.nodeOf(id)));
+    const before = names();
+    expect(before.at(-1)).toBe(`W${N - 1}`);
+    sent.mockClear();
+    await app.edit({ c: 'setAttr', targets: walls, attr: 'Name', value: 'New' });
+    expect(new Set(names())).toEqual(new Set(['New']));
+    await app.undo();
+    expect(names()).toEqual(before);
+    // 이름이 비면 클래스 이름
+    await app.edit({ c: 'setAttr', targets: walls, attr: 'Name', value: null });
+    expect(new Set(names())).toEqual(new Set(['IfcWall']));
+    // 요소마다 묻지 않는다
+    expect(sent.mock.calls.map(([m]) => (m as { t: string }).t)).toEqual(['edit', 'undo', 'edit']);
   });
 });
 

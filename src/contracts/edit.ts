@@ -14,5 +14,14 @@ export type EditCommand =
   | { c: 'setAttr'; targets: ExpressId[]; attr: 'Name' | 'Description' | 'ObjectType' | 'Tag' | 'LongName'; value: string | null }
   | { c: 'classify'; targets: ExpressId[]; system: { name: string; edition?: string; source?: string }; ref: { identification: string; name?: string; location?: string } }
   | { c: 'unclassify'; targets: ExpressId[]; ref: ExpressId };
-export interface ChangeSummary { model: ModelId; label: string; elements: ExpressId[]; dirty: boolean; undo?: string; redo?: string }
+export interface ChangeSummary {
+  model: ModelId;
+  label: string;
+  elements: ExpressId[];
+  dirty: boolean;
+  undo?: string;
+  redo?: string;
+  /** 이 편집(되돌리기·다시 하기)으로 이름이 바뀐 개체와 새 이름(Name, 비었으면 LongName) — 바뀐 이름이 없으면 두지 않는다(25차) */
+  names?: Map<ExpressId, string>;
+}
 export interface SaveReport { bytes: number; created: number; modified: number; deleted: number; problems: { code: string; id?: ExpressId; message: string }[]; ms: number }

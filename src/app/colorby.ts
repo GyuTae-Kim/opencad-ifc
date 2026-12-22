@@ -69,7 +69,7 @@ export function colorByDialog(run: (path: PropPath) => Promise<void>): void {
   const { dlg, body, foot, close } = dialogFrame('속성별 색칠');
   const pick = pathPicker('색칠 기준');
   const msg = h('p', { class: 'note', role: 'status' });
-  body.append(h('label', { class: 'field' }, h('span', {}, '기준'), pick.el), h('p', { class: 'hint' }, '직접 입력은 「속성 세트.속성」 꼴입니다. 수량은 Qto_로 시작하는 세트 이름을 씁니다.'), msg);
+  body.append(h('label', { class: 'field' }, h('span', {}, '기준'), pick.el), h('p', { class: 'hint' }, '직접 입력은 「속성 세트.속성」 꼴입니다. 수량도 같은 꼴로 넣습니다(예: BaseQuantities.NetVolume).'), msg);
   const ok = h('button', { type: 'button', class: 'primary' }, '색칠하기');
   const no = h('button', { type: 'button' }, '취소');
   no.addEventListener('click', close);

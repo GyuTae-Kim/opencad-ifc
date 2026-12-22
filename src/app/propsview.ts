@@ -75,7 +75,7 @@ export function replaceProps(box: HTMLElement, view: HTMLElement): void {
 /** 패널 본문(요소 하나). count는 고른 요소 수(여럿이면 안내를 단다) */
 export function propsView(info: ElementInfo, host: PropsHost, count = 1): HTMLElement {
   const box = h('div', { class: 'props' });
-  if (count > 1) box.append(h('p', { class: 'note' }, `${count}개를 골랐습니다. 첫 요소의 속성을 보입니다. 고친 값은 고른 요소 모두에 적용됩니다.`));
+  if (count > 1) box.append(h('p', { class: 'note' }, `${count}개를 골랐습니다. 마지막에 고른 요소의 속성을 보입니다. 고친 값은 고른 요소 모두에 적용됩니다.`));
   const guidBtn = h('button', { type: 'button', class: 'icon-btn', title: 'GUID 복사', 'aria-label': 'GUID 복사' });
   guidBtn.append(icon('copy', 14));
   guidBtn.addEventListener('click', () => host.copy(info.guid, 'GUID'));

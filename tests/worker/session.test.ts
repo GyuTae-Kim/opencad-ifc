@@ -142,8 +142,10 @@ describe('model worker session (real parse · model · geom · write)', () => {
     expect(new TextDecoder().decode(await saved.file.arrayBuffer())).toBe(SAMPLE);
 
     await h.session.receive({ t: 'edit', req: 6, cmd: { c: 'setAttr', targets: [100], attr: 'Name', value: '外墙-01' } });
-    const changed = h.out.find((m) => m.t === 'changed') as { summary: { dirty: boolean; undo?: string } };
+    const changed = h.out.find((m) => m.t === 'changed') as { summary: { dirty: boolean; undo?: string; names?: Map<number, string> } };
     expect(changed.summary.dirty).toBe(true);
+    // 바뀐 이름은 답에 함께 온다(25차)
+    expect(changed.summary.names).toEqual(new Map([[100, '外墙-01']]));
     await h.session.receive({ t: 'query', req: 7, q: { q: 'element', id: 100 } });
     expect((h.out.at(-1) as { value: ElementInfo }).value.name).toBe('外墙-01');
 
@@ -279,6 +281,8 @@ describe('개체를 만들거나 지운 편집의 저장 검사(5차)', () => {
     const changed = h.out.filter((m): m is Extract<Msg, { t: 'changed' }> => m.t === 'changed').at(-1)!;
     // 고치기 전: false — 저장한 파일에는 속성이 있는데 되돌린 상태를 원본과 같다고 보아 닫을 때 묻지 않았다
     expect(changed.summary.dirty).toBe(true);
+    // 속성만 바뀌었으면 이름을 싣지 않는다
+    expect(changed.summary).not.toHaveProperty('names');
   });
 
   it('IFC2X3 이름 바꾸기(고친 이력 개체를 새로 만듦)도 거짓 경고가 없다', async () => {

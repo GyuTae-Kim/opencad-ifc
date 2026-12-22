@@ -153,7 +153,7 @@ export class TreeModel {
   }
 
   /** 이름을 바꾼다(편집 뒤 — 같은 요소가 여러 마디면 모두) */
-  rename(id: ExpressId, name: string): void {
-    for (let i = 0; i < this.size; i++) if (this.t.ids[i] === id) this.t.names[i] = name;
+  rename(names: ReadonlyMap<ExpressId, string>): void {
+    for (let i = 0; i < this.size; i++) this.t.names[i] = names.get(this.t.ids[i]!) ?? this.t.names[i]!;
   }
 }
