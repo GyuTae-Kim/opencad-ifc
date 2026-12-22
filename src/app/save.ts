@@ -54,16 +54,41 @@ export function pickType(name: string, zip = /\.ifczip$/i.test(name)): { descrip
 }
 
 /**
+ * 누른 지 5초쯤 지나면 브라우저가 고르기 창을 막는다(사용자 누름의 시효 — showSaveFilePicker가 SecurityError로 거절). 만드는 데 오래 걸린 파일은
+ * 다 만든 뒤 「저장」을 다시 누르게 해 그 누름으로 고르기 창(choose)을 연다. 닫으면 AbortError(취소와 같다).
+ * 20차: 전에는 큰 모형의 DXF가 묻지도 알리지도 않고 내려받기 폴더에 저장됐다(Chrome에서 확인)
+ */
+function chooseWhenReady(name: string, choose: () => Promise<FileHandleLike>): Promise<FileHandleLike> {
+  return new Promise((resolve, reject) => {
+    const { dlg, body, foot, close } = dialogFrame('파일을 다 만들었습니다', '', () => reject(Object.assign(new Error('closed'), { name: 'AbortError' })));
+    body.append(h('p', {}, data(name)), h('p', { class: 'note' }, '만드는 데 시간이 걸려 저장 창을 바로 열지 못했습니다. 「저장」을 누르면 저장할 곳을 고릅니다.'));
+    const cancel = h('button', { type: 'button' }, '취소');
+    cancel.addEventListener('click', close);
+    const save = h('button', { type: 'button', class: 'primary' }, '저장');
+    save.addEventListener('click', () => {
+      resolve(choose());
+      close();
+    });
+    foot.append(cancel, save);
+    openDialog(dlg);
+  });
+}
+
+/**
  * Blob 저장. handle이 있으면 그 파일에 바로(다시 묻지 않음), 없으면 고르기 창(가능하면) 또는 내려받기.
- * 사용자가 고르기 창을 닫으면 cancelled
+ * 사용자가 고르기 창을 닫으면 cancelled. 만드는 데 오래 걸려 고르기 창이 막히면 chooseWhenReady로 다시 묻는다
  */
 export async function saveBlob(blob: Blob, name: string, handle?: FileHandleLike, zip = /\.ifczip$/i.test(name)): Promise<SaveOutcome> {
   let h0 = handle;
   if (!h0) {
     const pick = picker();
     if (pick) {
+      const choose = (): Promise<FileHandleLike> => pick({ suggestedName: name, types: [pickType(name, zip)] });
       try {
-        h0 = await pick({ suggestedName: name, types: [pickType(name, zip)] });
+        h0 = await choose().catch((e: unknown) => {
+          if ((e as { name?: string })?.name === 'SecurityError' && navigator.userActivation?.isActive === false) return chooseWhenReady(name, choose);
+          throw e;
+        });
       } catch (e) {
         if ((e as { name?: string })?.name === 'AbortError') return { via: 'cancelled', name };
         h0 = undefined;

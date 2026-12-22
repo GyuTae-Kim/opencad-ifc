@@ -9,7 +9,7 @@ import { SHARE_HTML_MAX_BYTES } from 'opencad-site-kit/share-html';
 import { IfcApp, SHARE_HINT, SHARE_LIMIT, SHARE_TOO_LARGE, readBytes } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { setScreenLanguage } from '../../src/app/screen';
-import { FakeWorker, smallIndex, tick } from './fakes';
+import { FakeWorker, smallIndex, tick, until } from './fakes';
 
 const SOURCE = 'ISO-10303-21;\nHEADER;FILE_NAME(\'house.ifc\');ENDSEC;\nDATA;#1=IFCPROJECT(\'0\',$,\'집\',$,$,$,$,$,$);ENDSEC;\nEND-ISO-10303-21;\n';
 const REPORT = { bytes: 1, created: 0, modified: 1, deleted: 0, problems: [], ms: 1 };
@@ -46,7 +46,7 @@ async function opened(name = 'house.ifc', file: Blob = new Blob([SOURCE])) {
   const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => (box.worker = new FakeWorker()) }), noViewer: true });
   app.mount();
   void app.openFile(file, name);
-  for (let i = 0; i < 10 && !box.worker?.last('open'); i++) await tick();
+  await until(() => box.worker?.last('open'));
   const w = box.worker!;
   const req = w.last('open')!.req!;
   w.emit({ t: 'index', req, data: smallIndex() });
@@ -60,10 +60,6 @@ const moreButton = (root: HTMLElement): HTMLButtonElement => root.querySelector<
 function menuItems(root: HTMLElement): HTMLButtonElement[] {
   moreButton(root).click();
   return [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')];
-}
-
-async function until(test: () => unknown, rounds = 40): Promise<void> {
-  for (let i = 0; i < rounds && !test(); i++) await tick();
 }
 
 /** 받은 공유 HTML에서 품은 파일(이름·인코딩·바이트)과 요소 속성을 꺼낸다 */

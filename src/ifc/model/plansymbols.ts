@@ -1,0 +1,64 @@
+/**
+ * 층 평면 DXF의 덧그림 자료(20차 — README 「아직 안 되는 것」 문 열림 호 · 절단 평면 위쪽): 보이는 요소 가운데 여닫이 문의 여는 방식·너비·배치 축과,
+ * 절단 높이 위를 파선으로 그릴 보·지붕. 그리는 셈은 화면 쪽(src/app/doorswing.ts·dxf.ts)이 한다.
+ *
+ * 근거: buildingSMART IFC4 ADD2 TC1 「IfcDoor」·「IfcDoorTypeOperationEnum」(IFC2X3은 IfcDoorStyle·IfcDoorStyleOperationEnum — 여닫이 이름이 같다).
+ * - 여는 방식은 타입(IfcDoorType·IfcDoorStyle)의 OperationType, 타입이 정하지 않았으면 문의 OperationType(「타입이 없을 때만 문의 값을 쓴다」).
+ *   결정(2026-12-22 — 원칙: 파일이 적은 뜻을 버리지 않음): 타입이 NOTDEFINED인데 문이 스스로 여는 방식을 적었으면 문의 값을 쓴다.
+ * - 문짝은 늘 문 배치의 +Y 쪽으로 열리고, 왼쪽·오른쪽은 +Y를 바라볼 때다. OverallWidth는 배치의 X 방향 길이.
+ */
+import type { DoorSwing, EntityStore, ExpressId, PlanSymbols } from '../../contracts';
+import { StepEnum } from '../../kernel/part21';
+import { typeSetIds } from './psets';
+import { typeObjectOf } from './types';
+import { attr, isA, numOf, ref, refs } from './util';
+
+const enumOf = (store: EntityStore, id: ExpressId, name: string): string => {
+  const v = id ? attr(store, id, name) : undefined;
+  return v instanceof StepEnum ? v.value : '';
+};
+
+/** 종류(OperationType·PredefinedType): 타입이 정한 값, 타입이 없거나 NOTDEFINED면 요소의 값 */
+const kindOf = (store: EntityStore, id: ExpressId, name: string): string => {
+  const set = enumOf(store, typeObjectOf(store, id), name);
+  return (set !== 'NOTDEFINED' && set) || enumOf(store, id, name);
+};
+
+/** 두 짝 문의 왼쪽 짝 너비 비(IfcDoorPanelProperties의 PanelPosition LEFT·RIGHT와 PanelWidth). 한쪽만 적었으면 나머지, 없으면 반반 */
+function leftShare(store: EntityStore, type: ExpressId): number {
+  for (const set of typeSetIds(store, type)) {
+    if (!isA(store, set, 'IfcDoorPanelProperties')) continue;
+    const w = numOf(attr(store, set, 'PanelWidth'));
+    const at = enumOf(store, set, 'PanelPosition');
+    if (w > 0 && w < 1 && (at === 'LEFT' || at === 'RIGHT')) return at === 'LEFT' ? w : 1 - w;
+  }
+  return 0.5;
+}
+
+/** 지붕인지: IfcRoof, 지붕 슬래브(PredefinedType ROOF — 타입이 정했으면 타입의 것), IfcRoof를 이루는 부재 */
+function isRoof(store: EntityStore, id: ExpressId): boolean {
+  if (isA(store, id, 'IfcSlab') && kindOf(store, id, 'PredefinedType') === 'ROOF') return true;
+  for (let cur = id, guard = 0; cur && guard < 64; guard++) {
+    if (isA(store, cur, 'IfcRoof')) return true;
+    const rel: ExpressId | undefined = [...store.relationsOf(cur, 'IfcRelAggregates')].find((r) => refs(attr(store, r, 'RelatedObjects')).includes(cur));
+    cur = rel ? ref(attr(store, rel, 'RelatingObject')) : 0;
+  }
+  return false;
+}
+
+/** matrixOf: 요소 배치의 세계 행렬(열 우선 4×4 — 방향만 쓴다. 풀지 못하면 null), toMetre: 모형 길이 단위의 m 배율 */
+export function planSymbols(store: EntityStore, ids: Iterable<ExpressId>, matrixOf: (id: ExpressId) => ArrayLike<number> | null, toMetre: number): PlanSymbols {
+  const doors: DoorSwing[] = [];
+  const overhead: ExpressId[] = [];
+  for (const id of ids) {
+    if (!store.has(id)) continue;
+    if (isA(store, id, 'IfcDoor')) {
+      const operation = kindOf(store, id, 'OperationType');
+      const m = /SWING/.test(operation) ? matrixOf(id) : null;
+      if (!m) continue;
+      const width = numOf(attr(store, id, 'OverallWidth')) * toMetre;
+      doors.push({ id, operation, width: width > 0 ? width : 0, split: leftShare(store, typeObjectOf(store, id)), x: [m[0]!, m[1]!], y: [m[4]!, m[5]!] });
+    } else if (isA(store, id, 'IfcBeam') || isRoof(store, id)) overhead.push(id);
+  }
+  return { doors, overhead: Uint32Array.from(overhead) };
+}

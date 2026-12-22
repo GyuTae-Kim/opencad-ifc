@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fileNameOf, IfcApp, SHARE_LIMIT } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
-import { FakeWorker, smallIndex, tick } from './fakes';
+import { FakeWorker, smallIndex, tick, until } from './fakes';
 
 const GITHUB_PAGE = 'https://github.com/buildingSMART/Sample-Test-Files/blob/main/IFC4/duplex.ifc';
 const GITHUB_RAW = 'https://raw.githubusercontent.com/buildingSMART/Sample-Test-Files/main/IFC4/duplex.ifc';
@@ -28,10 +28,6 @@ function mountApp(): { app: IfcApp; root: HTMLElement; box: { worker?: FakeWorke
 /** 받기 응답 대역(url = 넘겨진 끝 주소 — Response.url) */
 function response(url = '', status = 200): { ok: boolean; status: number; url: string; blob: () => Promise<Blob> } {
   return { ok: status >= 200 && status < 300, status, url, blob: async () => new Blob(['ISO-10303-21;']) };
-}
-
-async function until(test: () => unknown, rounds = 30): Promise<void> {
-  for (let i = 0; i < rounds && !test(); i++) await tick();
 }
 
 const dialog = (): HTMLDialogElement | null => document.querySelector('dialog');

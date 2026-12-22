@@ -5,7 +5,7 @@ import { ModelClient, type WorkerLike } from '../../src/app/client';
 import { installLocalization } from '../../src/app/i18n';
 import type { PropPath, ToModel } from '../../src/contracts';
 import { ModelSession } from '../../src/worker/session';
-import { FakeWorker, smallIndex, tick, wallInfo } from './fakes';
+import { FakeWorker, smallIndex, tick, wallInfo, until } from './fakes';
 
 const HANGUL = /[가-힣]/;
 
@@ -48,7 +48,7 @@ describe('localization layer', () => {
     expect(root.querySelector('h1')!.textContent).toBe('Open IFC building models in your browser');
 
     const opening = app.openFile(new Blob(['ISO-10303-21;']), '건물.ifc');
-    for (let i = 0; i < 5 && !box.worker?.last('open'); i++) await tick();
+    await until(() => box.worker?.last('open'));
     const w = box.worker!;
     const req = w.last('open')!.req!;
     w.emit({ t: 'progress', req, stage: 'geometry', fraction: 0.5 });
@@ -191,7 +191,7 @@ describe('app words outside the file-text slots (15차)', () => {
     dlg.querySelectorAll('select')[1]!.value = '2';
     const button = (text: string) => [...dlg.querySelectorAll('button')].find((b) => b.textContent === text)!;
     button('Preview').click();
-    for (let i = 0; i < 200 && button('Save CSV').disabled; i++) await new Promise((r) => setTimeout(r, 2));
+    await until(() => !button('Save CSV').disabled);
     await tick();
     expect([...dlg.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Storey', 'Name', 'Class', 'Storey', 'Count']);
     expect(leftovers(dlg)).toEqual([]);
@@ -208,7 +208,7 @@ describe('app words outside the file-text slots (15차)', () => {
     expect(root.querySelector('.st.iso')!.textContent).toContain('고른 것');
     root.querySelector<HTMLButtonElement>('.language-trigger')!.click();
     document.querySelector<HTMLButtonElement>('[data-language="de"]')!.click();
-    for (let i = 0; i < 200 && document.documentElement.lang !== 'de'; i++) await new Promise((r) => setTimeout(r, 2));
+    await until(() => document.documentElement.lang === 'de');
     await tick();
     // 전에는 연 때의 언어로 옮긴 「고른 것」을 파일 글 칸에 두어 독일어 화면에도 한국어로 남았다
     expect(root.querySelector('.st.iso')!.textContent).toContain('Auswahl');
@@ -275,7 +275,7 @@ describe('path names typed in the screen language (16차)', () => {
     dlg.querySelector<HTMLInputElement>('input[aria-label="Summe"]')!.value = 'Materialdicke';
     const button = (text: string) => [...dlg.querySelectorAll('button')].find((b) => b.textContent === text)!;
     button('Vorschau').click();
-    for (let i = 0; i < 200 && button('CSV speichern').disabled; i++) await new Promise((r) => setTimeout(r, 2));
+    await until(() => !button('CSV speichern').disabled);
     await tick();
     // 전에는 「Nicht lesbare Pfade: geschoss, Klasse, Materialdicke」. 형식 머리는 고른 「Typ」(전에는 탭 이름 「Typen」)
     expect([...dlg.querySelectorAll('thead th')].map((th) => th.textContent)).toEqual(['Typ', 'Name', 'Geschoss', 'Klasse', 'Materialdicke (mm)', 'Anzahl']);
@@ -304,7 +304,7 @@ describe('path names typed in the screen language (16차)', () => {
     sel.dispatchEvent(new Event('change'));
     dlg.querySelector<HTMLInputElement>('input[aria-label="Property path"]')!.value = 'Material thickness';
     [...dlg.querySelectorAll('button')].find((b) => b.textContent === 'Apply colours')!.click();
-    for (let i = 0; i < 200 && !root.querySelector('.legend'); i++) await new Promise((r) => setTimeout(r, 2));
+    await until(() => root.querySelector('.legend'));
     // 전에는 「Couldn't read the path.」
     expect(root.querySelector('.legend-path')!.textContent).toBe('Material thickness');
     expect([...root.querySelectorAll('.legend-item')].map((b) => [b.querySelector('.ftext, .dim')!.textContent, b.querySelector('.count')!.textContent])).toEqual([['200 mm', '2']]);

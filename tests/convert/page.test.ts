@@ -12,6 +12,7 @@ import { COLUMN_PRESETS, DEFAULT_COLUMNS, GROUP_CHOICES, groupLabel } from '../.
 import { type CsvWork, mountCsvConverter } from '../../src/convert/page';
 import { BIG_FILE_BYTES, ConvertFailed, type CsvFile, readBytes, type ScheduleTarget } from '../../src/convert/rules';
 import { zipEntries, zipEntryData } from '../../src/kernel/archive';
+import { until } from '../app/fakes';
 
 const html = readFileSync(join(import.meta.dirname, '../../ifc-csv-converter/index.html'), 'utf8');
 
@@ -49,10 +50,6 @@ function fakeMaker() {
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
-async function until(ok: () => boolean): Promise<void> {
-  for (let i = 0; i < 100 && !ok(); i++) await tick();
-  expect(ok()).toBe(true);
-}
 
 function addFiles(root: HTMLElement, files: File[]): void {
   const input = root.querySelector<HTMLInputElement>('#cv-input')!;

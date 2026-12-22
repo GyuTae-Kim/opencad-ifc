@@ -14,7 +14,7 @@ import { setScreenLanguage } from '../../src/app/screen';
 // 다섯 언어 사전을 번역기에 넣는다(앱 번역층 대신)
 import '../../site/i18n.mjs';
 import type { GeometryBatch } from '../../src/contracts';
-import { FakeWorker, smallIndex, tick } from './fakes';
+import { FakeWorker, smallIndex, tick, until } from './fakes';
 
 /** 만든 앱(문서 keydown을 듣는다 — 다음 시험의 키를 먼저 받아 막지 않게 시험 끝에 닫는다) */
 const apps: IfcApp[] = [];
@@ -456,7 +456,7 @@ describe('measuring in the app', () => {
     app.mount();
     apps.push(app);
     void app.openFile(new Blob(['ISO-10303-21;']), 'small.ifc');
-    for (let i = 0; i < 5 && !box.worker?.last('open'); i++) await tick();
+    await until(() => box.worker?.last('open'));
     const w = box.worker!;
     const req = w.last('open')!.req!;
     w.emit({ t: 'index', req, data: { ...smallIndex(), ...(areaUnit ? { areaUnit } : {}) } });
@@ -471,7 +471,7 @@ describe('measuring in the app', () => {
     w.emit({ t: 'batch', batch });
     w.emit({ t: 'geometryDone', req, products: 1, failed: 0 });
     // 뷰어 코어 조각(import)을 받고 가짜 뷰어를 만들 때까지
-    for (let i = 0; i < 400 && !box.fake?.pickCb; i++) await new Promise((r) => setTimeout(r, 10));
+    await until(() => box.fake?.pickCb);
     await tick();
     const fake = box.fake!;
     const key = (k: string): void => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
