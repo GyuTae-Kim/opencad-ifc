@@ -478,8 +478,14 @@ export class BcfPanel {
     this.fillSlot();
   }
 
-  /** 새 이슈를 만드는 창. 이슈(t)를 주면 그 칸을 고치는 창 */
-  private form(t: BcfTopic | null = null): void {
+  /** 다른 탭의 결과(비교·IDS 검사)로 새 이슈 창을 연다(40차). 고른 요소와 지금 화면은 만들 때 담는다 */
+  compose(title: string, description: string): void {
+    if (this.file && !this.file.writable) return this.host.notify('warn', '연 BCF 파일의 판은 2.1·3.0이 아니어서 이슈를 더할 수 없습니다.');
+    this.form(null, { title, description });
+  }
+
+  /** 새 이슈를 만드는 창(filled: 미리 채울 글). 이슈(t)를 주면 그 칸을 고치는 창 */
+  private form(t: BcfTopic | null = null, filled?: Pick<TopicEdit, 'title' | 'description'>): void {
     const { dlg, body, foot, close } = dialogFrame(t ? '이슈 고치기' : '새 이슈', 'issue-dlg');
     const text = (label: string, options?: string[]): HTMLInputElement => {
       const x = h('input', { type: 'text' });
@@ -512,6 +518,7 @@ export class BcfPanel {
     const inputs = { title, status, type, priority, assignedTo, due, description };
     const read = (): TopicEdit => Object.fromEntries(Object.entries(inputs).map(([k, x]) => [k, x.value.trim()])) as unknown as TopicEdit;
     if (t) for (const k of Object.keys(inputs) as (keyof TopicEdit)[]) inputs[k].value = k === 'due' ? dayOf(t.due, f!.version) : t[k];
+    if (filled) [title.value, description.value] = [filled.title, filled.description];
     // 칸이 글을 다듬으므로(줄바꿈·날짜의 시각) 파일 글이 아니라 처음 칸에 든 글과 견준다
     const was = read();
     const no = h('button', { type: 'button' }, '취소');
@@ -527,6 +534,7 @@ export class BcfPanel {
       const made = this.file.addTopic({ ...now, due: dueDate(now.due), author: who }, s, { name: this.host.docName(), project });
       this.changed(made);
       close();
+      if (filled) this.host.open();
       this.show(made);
     };
     const apply = (at: BcfTopic, to: Partial<TopicEdit>, who: string): void => {

@@ -4,46 +4,22 @@
  * 형상은 정의가 다른 요소만 양쪽에서 만들어 견준다. 탭을 열 때 나눠 받는다.
  */
 import { trackExport } from 'opencad-site-kit/analytics';
-import { TREE_OPENING, type ExpressId, type ModelIndexData, type Rgba } from '../contracts';
+import { TREE_OPENING, type ExpressId, type ModelIndexData } from '../contracts';
 import { ModelClient, openErrorText } from './client';
-import type { ColorGroup } from './colorby';
 import { CHANGES, comparisonCsv, compareModels, STATES, type Change, type Comparison, type Diff, type Row, type Side } from './compare';
 import { csvBlob } from './csv';
-import { data, h, logicalText, type ToastKind } from './dom';
+import { data, h, logicalText } from './dom';
 import { fmtCount, fmtLength, logicalWords } from './format';
+import { action, foldRow, longList, paintResults, type ResultHost } from './results';
 import { uiText } from './screen';
-import { cssColor } from './visibility';
 import { createModelWorker } from './workers';
-import './compare.css';
 
 /** 이 화면이 앱에서 쓰는 것 */
-export interface CompareHost {
-  client: ModelClient;
+export interface CompareHost extends ResultHost {
   /** 앞 판을 읽을 손님(시험에서 바꿔 끼운다) */
   other?: () => ModelClient;
-  index(): ModelIndexData | null;
-  /** 형상이 있는 요소 */
-  drawn(): Iterable<ExpressId>;
-  read(file: Blob): Promise<ArrayBuffer>;
-  /** 요소들을 고르고(fit이면 그리로 간다) */
-  select(ids: readonly ExpressId[], fit: boolean): void;
-  isolate(ids: readonly ExpressId[], label: string): void;
-  paint(groups: ColorGroup[], legend: HTMLElement): void;
-  unpaint(): void;
-  /** 패널이 3D 보기를 덮는 좁은 화면인지와, 패널을 접는 일 */
-  narrow(): boolean;
-  peek(): void;
-  notify(kind: ToastKind, text: string | (() => string)): void;
-  save(blob: Blob, name: string): Promise<boolean>;
-  exportName(ext: string, tail: string): string;
 }
 
-const LIST_ROWS = 200;
-const COLORS: [Row['state'] | 'same', string, Rgba][] = [
-  ['added', STATES.added, [0.18, 0.62, 0.34, 1]],
-  ['changed', STATES.changed, [0.93, 0.55, 0.13, 1]],
-  ['same', '그대로인 것', [0.74, 0.76, 0.79, 1]],
-];
 const LOGICAL = /^(TRUE|FALSE|UNKNOWN)?$/;
 
 export class ComparePanel {
@@ -107,7 +83,7 @@ export class ComparePanel {
     const job = (this.running = { client: this.host.other?.() ?? new ModelClient({ createModelWorker }), stop: false, edited: false });
     const text = h('span', { role: 'status' }, '앞 판을 읽는 중');
     const bar = h('progress', { max: 1, value: 0, 'aria-label': '견주기 진행' });
-    const cancel = this.button('취소', () => this.finish());
+    const cancel = action('취소', () => this.finish());
     this.el.replaceChildren(this.input, h('div', { class: 'compare-run' }, text, bar, cancel));
     cancel.focus();
     try {
@@ -134,15 +110,9 @@ export class ComparePanel {
 
   // ───────────────────────── 화면 ─────────────────────────
 
-  private button(label: string, run: () => void, attrs: Record<string, string | boolean> = {}): HTMLButtonElement {
-    const b = h('button', { type: 'button', class: 'mini', ...attrs }, label);
-    b.addEventListener('click', run);
-    return b;
-  }
-
   private draw(): void {
     const r = this.result;
-    const open = this.button(r ? '다른 앞 판 고르기' : '앞 판 고르기', () => this.input.click());
+    const open = action(r ? '다른 앞 판 고르기' : '앞 판 고르기', () => this.input.click());
     if (!r) {
       return this.el.replaceChildren(
         this.input,
@@ -152,50 +122,33 @@ export class ComparePanel {
     }
     const count = (s: Row['state']): number => r.rows.filter((x) => x.state === s).length;
     const acts = h('div', { class: 'compare-acts' }, open);
-    const only = this.button('달라진 것만 보기', () => this.host.isolate(present(rows), '달라진 것'), { title: '아래에 보이는 것만 3D 보기에 남깁니다' });
+    const only = action('달라진 것만 보기', () => this.host.isolate(present(rows), '달라진 것'), { title: '아래에 보이는 것만 3D 보기에 남깁니다' });
     if (r.rows.length) {
       acts.append(
-        this.button('색으로 보기', () => this.paint(), { title: '더해진 것과 바뀐 것을 3D 보기에서 색으로 가릅니다' }),
+        action('색으로 보기', () => this.paint(), { title: '더해진 것과 바뀐 것을 3D 보기에서 색으로 가릅니다' }),
         only,
-        this.button('CSV 저장', () => void this.saveCsv(), { title: '아래에 보이는 줄을 CSV 파일에 적습니다' }),
+        action('CSV 저장', () => void this.saveCsv(), { title: '아래에 보이는 줄을 CSV 파일에 적습니다' }),
       );
     }
     const note = (text: string): HTMLElement => h('p', { class: 'note' }, text);
     const notes = [
-      this.stale ? h('p', { class: 'note' }, '견준 뒤에 고친 내용은 들어 있지 않습니다.', ' ', this.button('다시 견주기', () => void this.run(this.file!))) : null,
+      this.stale ? h('p', { class: 'note' }, '견준 뒤에 고친 내용은 들어 있지 않습니다.', ' ', action('다시 견주기', () => void this.run(this.file!))) : null,
       r.strangers ? note('GlobalId가 같은 요소가 거의 없습니다. 내보낼 때마다 GlobalId를 새로 붙이는 프로그램의 파일이거나 다른 모형이면 짝을 맞출 수 없어, 대부분이 더해진 것과 빠진 것으로 나옵니다.') : null,
       r.unpaired.now || r.unpaired.old ? note(`GlobalId가 겹치거나 비어 짝을 맞추지 못한 요소: 지금 ${fmtCount(r.unpaired.now)}개, 앞 판 ${fmtCount(r.unpaired.old)}개. 목록에 넣지 않았습니다.`) : null,
     ];
     const head = h('p', { class: 'note compare-file' }, h('span', {}, '앞 판'), ' ', data(this.file!.name), ' · ', h('span', {}, `그대로 ${fmtCount(r.same)}개`));
-    const list = h('ul', { class: 'compare-list', role: 'list' });
-    const more = h('div');
+    const { list, more, show } = longList((x: Row) => this.row(x));
     const found = h('p', { class: 'note', role: 'status' });
     let rows: Row[] = [];
-    let most = LIST_ROWS;
-    const fill = (): void => {
-      list.append(...rows.slice(list.childElementCount, most).map((x) => this.row(x)));
-      const left = rows.length - most;
-      if (left <= 0) return more.replaceChildren();
-      more.replaceChildren(
-        this.button(`다음 ${fmtCount(Math.min(left, LIST_ROWS))}개 보기(남은 ${fmtCount(left)}개)`, () => {
-          const at = most;
-          most += LIST_ROWS;
-          fill();
-          list.children[at]?.querySelector('button')?.focus();
-        }),
-      );
-    };
     const redraw = (): void => {
       rows = this.rows();
-      most = LIST_ROWS;
       only.disabled = !present(rows).length;
-      list.replaceChildren();
-      fill();
+      show(rows);
       found.textContent = !r.rows.length ? '두 판에서 달라진 것이 없습니다.' : rows.length < r.rows.length ? (rows.length ? `맞는 것 ${fmtCount(rows.length)}개` : '맞는 것이 없습니다') : '';
     };
     const [added, removed, changed] = (['added', 'removed', 'changed'] as const).map((s) => fmtCount(count(s)));
     const chips = ([['added', `더해진 것 ${added}개`], ['removed', `빠진 것 ${removed}개`], ['changed', `바뀐 것 ${changed}개`]] as const).map(([s, label]) => {
-      const b = this.button(
+      const b = action(
         label,
         () => {
           const on = this.state !== s;
@@ -242,21 +195,14 @@ export class ComparePanel {
 
   private row(r: Row): HTMLElement {
     const words = CHANGES.filter(([k]) => r.diffs.some((d) => d.kind === k)).map((c) => c[1]);
-    const b = h(
-      'button',
-      { type: 'button', class: 'compare-row', 'aria-expanded': 'false' },
-      h('span', { class: 'compare-line' }, h('span', { class: `badge ${r.state}` }, STATES[r.state]), data(r.name || r.guid, 'name')),
-      h('span', { class: 'compare-line dim' }, h('span', { class: 'cls', translate: 'no' }, r.cls), r.storey ? data(r.storey) : null, ...words.map((w) => h('span', { class: 'compare-word' }, w))),
+    return foldRow(
+      [
+        h('span', { class: 'compare-line' }, h('span', { class: `badge ${r.state}` }, STATES[r.state]), data(r.name || r.guid, 'name')),
+        h('span', { class: 'compare-line dim' }, h('span', { class: 'cls', translate: 'no' }, r.cls), r.storey ? data(r.storey) : null, ...words.map((w) => h('span', { class: 'compare-word' }, w))),
+      ],
+      () => this.detail(r),
+      () => void (r.id && this.host.select([r.id], true)),
     );
-    const li = h('li', {}, b);
-    b.addEventListener('click', () => {
-      const open = li.childElementCount === 1;
-      b.setAttribute('aria-expanded', String(open));
-      if (!open) return void li.lastElementChild!.remove();
-      li.append(this.detail(r));
-      if (r.id) this.host.select([r.id], true);
-    });
-    return li;
   }
 
   private detail(r: Row): HTMLElement {
@@ -267,28 +213,23 @@ export class ComparePanel {
       'div',
       { class: 'compare-detail' },
       h('table', { class: 'set-table rel-table' }, h('tbody', {}, ...r.diffs.map(line), h('tr', {}, h('th', { scope: 'row', translate: 'no' }, 'GlobalId'), h('td', {}, data(r.guid))))),
-      r.id && this.host.narrow() ? this.button('3D에서 보기', () => this.host.peek()) : null,
+      h('div', { class: 'compare-acts' }, r.id && this.host.narrow() ? action('3D에서 보기', () => this.host.peek()) : null, action('이슈로 적기', () => this.issue(r), { title: '이 줄의 내용과 지금 보는 화면으로 새 이슈를 만듭니다' })),
     );
   }
 
   // ───────────────────────── 색·저장 ─────────────────────────
 
+  /** 이 줄로 새 이슈 창을 연다(40차). 앞 판에만 있는 요소는 고를 것이 없어 글에만 적는다 */
+  private issue(r: Row): void {
+    const at = (text: string): string => (!text ? uiText('(없음)') : LOGICAL.test(text) ? uiText(logicalWords(text)[0]!) : text);
+    const lines = r.diffs.map((d) => `${d.name ?? uiText(d.word!)}: ${d.before === null ? '' : `${at(d.before)} → `}${at(d.after)}`);
+    const title = `${uiText(STATES[r.state])}: ${r.name || r.guid}`;
+    this.host.issue(r.id ? [r.id] : [], title, [`${uiText('앞 판과 비교')} — ${this.file!.name}`, [r.cls, r.storey].filter(Boolean).join(' · '), `GlobalId ${r.guid}`, ...lines].filter(Boolean).join('\n'));
+  }
+
   private paint(): void {
     const of = (s: Row['state']): ExpressId[] => present(this.result!.rows.filter((r) => r.state === s));
-    const [added, changed] = [of('added'), of('changed')];
-    if (!added.length && !changed.length) return;
-    const own = new Set([...added, ...changed]);
-    const ids = { added, changed, same: [...this.host.drawn()].filter((id) => !own.has(id)) } as Record<string, ExpressId[]>;
-    const groups = COLORS.map(([s, label, color]): ColorGroup => ({ label, ids: Uint32Array.from(ids[s]!), color })).filter((g) => g.ids.length);
-    const item = (g: ColorGroup): HTMLElement => {
-      const swatch = h('span', { class: 'swatch', 'aria-hidden': 'true' });
-      swatch.style.background = cssColor(g.color);
-      const b = h('button', { type: 'button', class: 'legend-item', title: '이 값의 요소 고르기' }, swatch, h('span', {}, g.label), h('span', { class: 'count' }, fmtCount(g.ids.length)));
-      b.addEventListener('click', () => this.host.select([...g.ids], false));
-      return h('li', {}, b);
-    };
-    const legend = h('section', { class: 'legend', 'aria-label': '범례' }, h('div', { class: 'legend-head' }, h('strong', {}, '범례'), h('span', { class: 'legend-path' }, '앞 판과 비교'), this.button('색칠 끄기', () => this.host.unpaint())), h('ul', { class: 'legend-list', role: 'list' }, ...groups.map(item)));
-    this.host.paint(groups, legend);
+    paintResults(this.host, '앞 판과 비교', [[STATES.added, [0.18, 0.62, 0.34, 1], of('added')], [STATES.changed, [0.93, 0.55, 0.13, 1], of('changed')]], '그대로인 것');
   }
 
   private async saveCsv(): Promise<void> {

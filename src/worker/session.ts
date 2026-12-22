@@ -5,7 +5,7 @@
  * 1차 판은 형상 워커 묶음 없이 이 워커가 형상까지 만든다(화면은 geom.worker.ts가 없으면 그렇게 본다).
  * 형상은 묶음마다 잠깐씩 쉬어 취소 메시지를 받을 틈을 둔다.
  */
-import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, ModelId, ModelIndexData, ProductJob, Query, ToModel } from '../contracts';
+import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, ModelId, ModelIndexData, ProductJob, Query, ToModel } from '../contracts';
 import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
 import { buildModelIndex, colorBy, elementInfo, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search } from '../ifc/model';
 import { buildProducts, contextWcs, gridLines, modelContext, planProductJob, productAnchor, productMatrix, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
@@ -13,6 +13,7 @@ import { identity, transformPoint } from '../kernel/math';
 import { digest, shapeSamples, type Prints } from '../ifc/compare';
 import { Writer } from '../ifc/write';
 
+type IdsQuery = Extract<Query, { q: 'idsFind' | 'idsCheck' }>;
 export type Post = (msg: FromModel | FromGeom, transfer?: Transferable[]) => void;
 
 /** 한 번에 만드는 제품 수와 한 묶음의 시간 상한(ms) — 넘으면 보내고 잠깐 쉰다 */
@@ -65,8 +66,11 @@ export class ModelSession {
       switch (msg.t) {
         case 'open':
           return await this.open(msg.req, msg.model, msg.name, msg.bytes, msg.opts.geometry);
-        case 'query':
-          return this.post({ t: 'result', req, value: this.query(msg.q) }, transfersOf(this.lastTransfer));
+        case 'query': {
+          const { q } = msg;
+          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : this.query(q);
+          return this.post({ t: 'result', req, value }, transfersOf(this.lastTransfer));
+        }
         case 'edit':
           return this.edit(req, (w) => w.apply(msg.cmd as EditCommand));
         case 'undo':
@@ -183,7 +187,21 @@ export class ModelSession {
     this.post({ t: 'geometryDone', req, products, failed });
   }
 
-  private query(q: Query): unknown {
+  /** IDS 검사(40차): 셈은 처음 쓸 때 나눠 받는다 */
+  private async ids(q: IdsQuery): Promise<IdsCandidates | IdsChecked> {
+    const { idsCheck, idsFind } = await import('../ifc/ids/check');
+    const { store } = this.need();
+    if (q.q === 'idsFind') {
+      const found = idsFind(store, q.applies);
+      this.lastTransfer = found.ids;
+      return found;
+    }
+    const checked = idsCheck(store, q.ids, q.applies, q.needs);
+    this.lastTransfer = checked.applied;
+    return checked;
+  }
+
+  private query(q: Exclude<Query, IdsQuery>): unknown {
     const doc = this.need();
     this.lastTransfer = undefined;
     switch (q.q) {

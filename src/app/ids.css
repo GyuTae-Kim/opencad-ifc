@@ -1,0 +1,24 @@
+/* IDS 검사 탭(40차 — idsview.ts와 함께 받는다. 목록의 꼴은 compare.css) */
+.badge.ids-fail {
+  background: color-mix(in srgb, #d63d38 22%, transparent);
+  color: var(--text);
+}
+.badge.ids-pass {
+  background: color-mix(in srgb, #2e9e57 22%, transparent);
+  color: var(--text);
+}
+.badge.ids-unsure,
+.badge.ids-version {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.ids-miss {
+  font-weight: 600;
+}
+/* 요구를 펼치면 그 안에 어긋난 요소의 목록이 이어진다 */
+.ids .compare-detail .compare-list {
+  width: 100%;
+  box-sizing: border-box;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--border-soft);
+}

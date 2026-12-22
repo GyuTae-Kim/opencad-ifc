@@ -299,6 +299,25 @@ describe('비교 탭', () => {
     expect([button('빠진 것 1개').getAttribute('aria-pressed'), lines(), !!button('다시 견주기')]).toEqual(['true', ['빠진 것|기둥|IfcColumn|2층'], true]);
   });
 
+  it('줄에서 새 이슈 창을 열면 바뀐 칸이 설명에 차 있고 그 요소가 골라진다(40차)', async () => {
+    const { app, el, button, pick, lines } = await start(file(but(1, { name: '벽 하나', props: undefined })));
+    pick(file([...PARTS, { g: 7, name: '없어진 벽' }]));
+    await until(() => lines().length);
+    const ask = async (i: number): Promise<(string | number)[]> => {
+      const row = el.querySelectorAll<HTMLButtonElement>('.compare-list > li > .compare-row')[i]!;
+      row.click();
+      button('이슈로 적기', row.nextElementSibling!).click();
+      await until(() => document.querySelector('dialog'));
+      const dlg = document.querySelector('dialog')!;
+      const got = [...dlg.querySelectorAll<HTMLInputElement>('input[type=text], textarea')].map((x) => x.value).filter(Boolean);
+      button('취소', dlg).click();
+      return [...got, app.snapshot().selected.length];
+    };
+    expect(await ask(0)).toEqual(['바뀐 것: 벽 하나', `앞 판과 비교 — old.ifc\nIfcWall · 1층\nGlobalId ${G(1)}\n이름: 벽 1 → 벽 하나\nPset_WallCommon.FireRating: F30 → (없음)\nPset_WallCommon.Width: 200 mm → (없음)`, 1]);
+    // 앞 판에만 있는 요소는 고를 것이 없다
+    expect(await ask(1)).toEqual(['빠진 것: 없어진 벽', `앞 판과 비교 — old.ifc\nIfcWall · 1층\nGlobalId ${G(7)}`, 0]);
+  });
+
   it('견준 뒤에 고치면 알리고, 다시 견주면 고친 내용이 든다', async () => {
     const { app, el, button, pick, lines } = await start(file(PARTS));
     pick(file(PARTS));
