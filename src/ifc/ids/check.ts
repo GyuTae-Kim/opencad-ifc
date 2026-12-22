@@ -11,7 +11,7 @@ import { DERIVED, StepBinary, StepEnum, StepRef, StepTyped, type StepValue } fro
 import { cacheOf, type ModelCache } from '../model/context';
 import { psetIndex, typeSetIds } from '../model/psets';
 import { typeObjectOf } from '../model/types';
-import { defaultUnit, modelUnits, readUnit, unitForMeasure, type UnitInfo } from '../model/units';
+import { modelUnits, readUnit, siSymbol, unitForMeasure, type UnitInfo } from '../model/units';
 import { attr, attrAny, classOf, idsOf, isA, nameOf, ref, refs, str, withUnit } from '../model/util';
 import { IFC2X3_NAMES } from './ifc2x3';
 import { tester, Unsure, type IfcValue, type Tester } from './value';
@@ -88,7 +88,7 @@ class Checker {
       const changed = u.toSI !== 1 || !!u.offset;
       // 배율을 곱하며 생긴 끝자리(2.4000000000000004)만 없앤다 — 범위 제한은 오차 없이 견준다
       const si = changed ? Number((v * u.toSI + (u.offset ?? 0)).toPrecision(15)) : v;
-      return [{ k: 'real', type, v, si, shown: withUnit(v, u.symbol) + (changed ? ` = ${withUnit(si, defaultUnit(own.type).symbol)}` : '') }];
+      return [{ k: 'real', type, v, si, shown: withUnit(v, u.symbol) + (changed ? ` = ${withUnit(si, siSymbol(own.type))}` : '') }];
     }
     const name = enumOf(v);
     if (base === 'BOOLEAN' || base === 'LOGICAL') {

@@ -4,7 +4,7 @@
  * 근거: buildingSMART IFC4 ADD2 TC1 「IfcZone」(실·부분 실·다른 존을 IfcRelAssignsToGroup으로 묶고, 한 실이 여러 존에 들 수 있으며 존은 층층이 나뉘지 않을 수 있다).
  * 결정(2026-12-23 — 원칙: 트리·속성 칸에 이미 보이는 것은 되풀이하지 않음): 공간 구조끼리의 모음(건물 → 층 → 실)은 트리와 「위치」 줄이 보이므로 넣지 않는다.
  */
-import type { EntityStore, ExpressId, RelationItem, RelationView } from '../../contracts';
+import type { EntityStore, ExpressId, GroupMembers, RelationItem, RelationView } from '../../contracts';
 import { cacheOf } from './context';
 import { isSpatial, skipProduct } from './spatial';
 import { typeObjectOf } from './types';
@@ -46,6 +46,11 @@ export function groupMembers(store: EntityStore, group: ExpressId): ExpressId[] 
     }
   cache.set(group, (out = [...found]));
   return out;
+}
+
+/** 모형의 존·시스템·그룹마다 바로 담은 것(41차 — 두 판 견주기) */
+export function groupLists(store: EntityStore): GroupMembers[] {
+  return Array.from(idsOf(store, 'IfcGroup'), (id) => ({ id, members: Uint32Array.from(inGroup(store, id).filter((x) => store.has(x))) }));
 }
 
 /** 요소가 든 그룹들: 바로 든 것 다음에 그것을 담은 그룹 */

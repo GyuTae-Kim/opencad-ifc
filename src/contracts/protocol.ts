@@ -33,6 +33,10 @@ export type Query =
   | { q: 'digest'; ids: Uint32Array }
   /** 두 판 견주기: 요소마다 만든 형상(ShapeSamples) */
   | { q: 'shapes'; ids: Uint32Array }
+  /** 두 판 견주기: 존·시스템·그룹마다 바로 담은 것(GroupMembers[] — 41차) */
+  | { q: 'groups' }
+  /** 두 판 견주기: 앞 판에만 있는 요소의 그릴 형상(GeometryBatch — 41차). shift는 형상의 원점(모형 좌표 m). 형상 없이 연 모형에만 쓴다 */
+  | { q: 'meshes'; ids: Uint32Array; shift: [number, number, number] }
   /** IDS 검사(40차): 대상 조건에 맞을 수 있는 것을 형으로 추린다(IdsCandidates) */
   | { q: 'idsFind'; applies: IdsFacet[] }
   /** IDS 검사: 추린 것 가운데 ids를 대상 조건과 요구에 댄다(IdsChecked). needs가 없으면 대상이 있으면 안 되는 요구 */

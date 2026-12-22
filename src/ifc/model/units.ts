@@ -147,9 +147,15 @@ export function measureUnitType(measure: string): string | undefined {
   return MEASURE_UNIT[measure.toUpperCase()];
 }
 
+const MOLAR = 'MOLECULARWEIGHTUNIT';
+
+/** 분자량만 SI의 배수다: 명세의 형 설명이 「Usually measured in g/mole」이라 단위가 없는 18은 0.018 kg/mol이다(41차 — 전에는 기호는 g/mol로 보이면서 셈은 18 kg/mol로 했다) */
 export function defaultUnit(type: string): UnitInfo {
-  return { type, symbol: SI_DEFAULT[type] ?? '', toSI: 1, id: 0 };
+  return { type, symbol: SI_DEFAULT[type] ?? '', toSI: type === MOLAR ? 1e-3 : 1, id: 0 };
 }
+
+/** SI로 바꾼 값의 단위 기호 */
+export const siSymbol = (type: string): string => (type === MOLAR ? 'kg/mol' : (SI_DEFAULT[type] ?? ''));
 
 /** 글로 넣을 수 있는 단위의 기호(배율은 SI_NAME·CONVERSION에서) — 그 밖의 종류는 모형·속성에 적힌 기호만 읽는다 */
 const TYPED_UNITS: Record<string, string> = {

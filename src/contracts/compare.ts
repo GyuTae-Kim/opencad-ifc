@@ -1,3 +1,5 @@
+import type { ExpressId } from './ids';
+
 /** 두 판의 모델 견주기(39차): 모델 워커가 요소마다 내는 견줄 자료. 셈은 src/ifc/compare.ts, 견주기는 화면 쪽 src/app/compare.ts */
 
 /** 견줄 값 하나: 세트 갈래, 세트 이름(기본 속성은 빈 글), 속성 이름, 보일 글, 수뿐인 값이면 적힌 수들과 단위, SI로 바꾼 수들 */
@@ -18,7 +20,7 @@ export interface ElementDigest {
   shape: string;
 }
 
-/** 만든 형상 하나: points의 [from, to), 원점, 상자([x0, y0, z0, x1, y1, z1] − origin), 넓이(m²), 부피(m³ — 닫힌 입체가 아니면 0) */
+/** 만든 형상 하나: points의 [from, to), 원점, 상자([x0, y0, z0, x1, y1, z1] − origin), 넓이(m²), 부피(m³ — 닫힌 입체가 아니면 0), 겉면의 넓이 중심(− origin)과 삼각형 변의 길이 합(m — 41차) */
 export interface ShapeSample {
   from: number;
   to: number;
@@ -26,6 +28,14 @@ export interface ShapeSample {
   box: number[];
   area: number;
   volume: number;
+  mid: [number, number, number];
+  rim: number;
+}
+
+/** 존·시스템·그룹 하나가 바로 담은 것(안에 든 그룹은 그 그룹 하나로 — 41차) */
+export interface GroupMembers {
+  id: ExpressId;
+  members: Uint32Array;
 }
 
 /** 만든 형상들: points는 요소마다의 꼭짓점을 이은 것(모형 좌표 m − origin). 형상을 끝까지 만들지 못한 요소는 null */

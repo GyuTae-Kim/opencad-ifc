@@ -84,6 +84,11 @@ describe('XSD 패턴', () => {
     expect(ok('\\p{IsHangulSyllables}+', '벽체', '壁')).toEqual([true, false]);
     expect(ok('[+\\-]?a-b', '-a-b', 'a-b', 'ab')).toEqual([true, true, false]);
     expect(ok('[a-]', '-', 'b')).toEqual([true, false]);
+    // 끝의 「-」 글자 뒤에 오는 빼기(XSD 1.0 부록 F의 charClassSub — 41차)
+    expect(ok('[a--[b]]', 'a', '-', 'b', '[')).toEqual([true, true, false, false]);
+    expect(ok('[a-c\\d--[b5]]', 'a', '-', '4', 'b', '5')).toEqual([true, true, true, false, false]);
+    expect(ok('[^a--[b]]', 'c', 'a', '-', 'b')).toEqual([true, false, false, false]);
+    expect(ok('[+--[+]]', '-', '+')).toEqual([true, false]);
   });
   it('XSD에 없는 꼴과 모르는 블록은 옮기지 않는다', () => {
     for (const p of ['a+?', '(?:a)', '(?=a)', '(a)\\1', '\\bA', 'a{2,1}', 'a{,2}', '[]', '[b-a]', '(a', 'a)', '*a', '\\p{IsNoSuch}', '\\p{Foo}', 'a[']) expect([p, xsdPattern(p)]).toEqual([p, null]);
@@ -254,6 +259,11 @@ describe('속성', () => {
 });
 
 describe('속성 세트와 수량', () => {
+  it('단위가 없는 분자량은 명세의 g/mol로, IDS의 값은 kg/mol로 읽는다(41차)', async () => {
+    const body = pset([single('IFCMOLECULARWEIGHTMEASURE(18.)')]);
+    const of = (value: string): string => property(value, 'IFCMOLECULARWEIGHTMEASURE', '', 'Pset_A', 'P');
+    expect(await walls(body, [of('0.018'), of('18')])).toEqual([true, '#100: value 18 g/mol = 0.018 kg/mol']);
+  });
   it('세트·이름은 대소문자까지, 자료형은 적힌 형 그대로, 값은 비지 않아야 한다', async () => {
     const body = pset([single("IFCLABEL('F30')"), single('$', '$', 'Q'), single("IFCLABEL('')", '$', 'E'), single('IFCINTEGER(3)', '$', 'N'), single('IFCLOGICAL(.U.)', '$', 'U')]);
     const of = (name: string, value?: string, type?: string, attrs = ''): string => property(value, type, attrs, 'Pset_A', name);

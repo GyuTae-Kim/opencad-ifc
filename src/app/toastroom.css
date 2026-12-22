@@ -1,0 +1,28 @@
+/* 알림의 자리(41차 — toastroom.ts가 --toast-room에 알림 높이를 적는다) */
+.panel.right {
+  margin-bottom: var(--toast-room, 0);
+}
+/* 오른쪽 패널이 있으면 그 폭 안에 */
+:has(> .work:not([hidden]) .panel.right:not([hidden])) > .toasts {
+  max-width: calc(var(--panel-r) - 24px);
+}
+/* 좁은 화면에서는 패널이 3D 보기에 겹치고(왼쪽 패널도 알림 아래에 든다), 패널이 접혀 있으면 범례·이슈 막대가 알림 위로 비킨다 */
+@media (max-width: 1099px) {
+  .main:not(:has(> .panel.right:not([hidden]))) .legend-slot {
+    bottom: calc(8px + var(--toast-room, 0px));
+  }
+}
+@media (max-width: 759px) {
+  .panel.left,
+  .panel.right {
+    margin-bottom: 0;
+    bottom: var(--toast-room, 0);
+  }
+  /* 패널 옆으로 비어져 나온 범례가 알림 밑에 깔리지 않게, 패널이 열려 있어도 함께 비킨다 */
+  .main .legend-slot {
+    bottom: calc(8px + var(--toast-room, 0px));
+  }
+  :has(> .work:not([hidden]) .panel.right:not([hidden])) > .toasts {
+    max-width: calc(min(88vw, 360px) - 24px);
+  }
+}

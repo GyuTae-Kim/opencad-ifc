@@ -84,8 +84,8 @@ export function foldRow(lines: (Node | null)[], detail: () => HTMLElement, opene
   return li;
 }
 
-/** 결과를 3D 보기에 칠한다: 앞 갈래들에 들지 않은 그려진 요소는 모두 마지막 갈래(rest)로 */
-export function paintResults(host: ResultHost, name: string, sets: [label: string, color: Rgba, ids: readonly ExpressId[]][], rest: string): void {
+/** 결과를 3D 보기에 칠한다: 앞 갈래들에 들지 않은 그려진 요소는 모두 마지막 갈래(rest)로. more는 범례 끝에 더할 줄 */
+export function paintResults(host: ResultHost, name: string, sets: [label: string, color: Rgba, ids: readonly ExpressId[]][], rest: string, more?: HTMLElement): void {
   const own = new Set(sets.flatMap((s) => s[2]));
   if (!own.size) return;
   const all: typeof sets = [...sets, [rest, [0.74, 0.76, 0.79, 1], [...host.drawn()].filter((id) => !own.has(id))]];
@@ -98,5 +98,5 @@ export function paintResults(host: ResultHost, name: string, sets: [label: strin
     return h('li', {}, b);
   };
   const head = h('div', { class: 'legend-head' }, h('strong', {}, '범례'), h('span', { class: 'legend-path' }, name), action('색칠 끄기', () => host.unpaint()));
-  host.paint(groups, h('section', { class: 'legend', 'aria-label': '범례' }, head, h('ul', { class: 'legend-list', role: 'list' }, ...groups.map(item))));
+  host.paint(groups, h('section', { class: 'legend', 'aria-label': '범례' }, head, h('ul', { class: 'legend-list', role: 'list' }, ...groups.map(item), more ?? null)));
 }

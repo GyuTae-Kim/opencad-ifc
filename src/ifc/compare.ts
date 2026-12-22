@@ -6,10 +6,10 @@
  *   지문이 같으면 형상을 만들지 않는다. 다르면(정의가 바뀌었거나 수의 반올림·표현 방식만 다르거나) 그 요소만 형상을 만들어 꼭짓점을 견준다
  * - 색(스타일)·층(IfcPresentationLayerAssignment)·관계는 견주지 않는다
  */
-import type { DigestValue, ElementDigest, EntityStore, ExpressId, MeshBuffer, PropValue, ShapeSample, ShapeSamples } from '../contracts';
+import type { DigestValue, ElementDigest, EntityStore, ExpressId, GeometryBatch, MeshBuffer, PropValue, ShapeSample, ShapeSamples } from '../contracts';
 import { transformPoint } from '../kernel/math';
 import { StepBinary, StepEnum, StepRef, StepTyped, type StepValue } from '../kernel/part21';
-import { buildProducts, planProductJob, productMatrix, resetGeometrySession, type GeomOptions } from './geom';
+import { buildProducts, planProductJob, productAnchor, productMatrix, resetGeometrySession, type GeomOptions } from './geom';
 import { attributeSet, classificationsOf, effectiveSets, forgetSets, materialOf, modelUnits, storeyOf, typeObjectOf, valueLabel, type ModelUnits, type PropEntry } from './model';
 import { classOf, nameOf } from './model/util';
 
@@ -184,6 +184,19 @@ function shapePrint(store: EntityStore, id: ExpressId, opts: GeomOptions, prints
 
 // ───────────────────────── 형상 ─────────────────────────
 
+/** 요소들의 그릴 형상(41차 — 앞 판에만 있는 요소를 3D에 옅게 보일 때). 나눠 쓰는 그물은 그것을 처음 쓰는 묶음에만 실리므로, 화면은 이어 부른 것을 함께 쥔다 */
+export function drawnShapes(store: EntityStore, ids: ArrayLike<ExpressId>, geom: GeomOptions, shift: [number, number, number]): GeometryBatch {
+  const opts: GeomOptions = { ...geom, shift };
+  const jobs = Array.from(ids).flatMap((id) => {
+    try {
+      return planProductJob(store, id, opts) ?? [];
+    } catch {
+      return [];
+    }
+  });
+  return buildProducts(store, jobs, opts);
+}
+
 /** 요소마다 형상을 만들어 꼭짓점·상자·넓이·부피를 낸다. 화면에 보낸 그물의 기록과 섞이지 않게 앞뒤로 형상 기록을 비운다(다 그린 뒤에만 부른다) */
 export function shapeSamples(store: EntityStore, ids: ArrayLike<ExpressId>, geom: GeomOptions): ShapeSamples {
   resetGeometrySession(store);
@@ -213,9 +226,10 @@ export function shapeSamples(store: EntityStore, ids: ArrayLike<ExpressId>, geom
 }
 
 function sample(store: EntityStore, id: ExpressId, geom: GeomOptions, shared: Map<string, MeshBuffer>): { points: number[]; shape: Omit<ShapeSample, 'from' | 'to'> } | null {
-  // 원점을 요소 가까이에 두어 float32 그물의 끝자리가 두 판에서 다르게 끊기지 않게 한다
-  const place = placeOf(store, id, geom);
-  const origin = (place ? place.slice(9).map(Math.round) : [...geom.shift]) as [number, number, number];
+  // 원점을 형상 가까이에 두어 float32 그물의 끝자리가 두 판에서 다르게 끊기지 않게 한다.
+  // 배치는 원점이고 측량 좌표를 형상의 점에 적은 파일도 있어 형상의 첫 점을 본다(41차 — 배치만 보던 때는 4 000 km에서 0.25 m씩 끊겼다)
+  const near = productAnchor(store, id)?.map((v) => v * geom.lengthToMetre) ?? placeOf(store, id, geom)?.slice(9);
+  const origin = (near ? near.map(Math.round) : [...geom.shift]) as [number, number, number];
   const opts: GeomOptions = { ...geom, shift: origin, budgetMs: BUDGET_MS, edges: false };
   const job = planProductJob(store, id, opts);
   if (!job) return null;
@@ -226,6 +240,8 @@ function sample(store: EntityStore, id: ExpressId, geom: GeomOptions, shared: Ma
   const points: number[] = [];
   let area = 0;
   let volume = 0;
+  let rim = 0;
+  const mid: [number, number, number] = [0, 0, 0];
   /** 닫힌 입체인지(아니면 부피가 기준점에 따라 달라져 뜻이 없다) */
   let closed = true;
   for (const piece of batch.products[0]!.pieces) {
@@ -247,7 +263,10 @@ function sample(store: EntityStore, id: ExpressId, geom: GeomOptions, shared: Ma
       const [ux, uy, uz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
       const [wx, wy, wz] = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
       const n = [uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx] as const;
-      area += Math.hypot(...n) / 2;
+      const own = Math.hypot(...n) / 2;
+      area += own;
+      rim += Math.hypot(ux, uy, uz) + Math.hypot(wx, wy, wz) + Math.hypot(wx - ux, wy - uy, wz - uz);
+      for (let k = 0; k < 3; k++) mid[k]! += (own * (a[k]! + b[k]! + c[k]!)) / 3;
       volume += (a[0] * n[0] + a[1] * n[1] + a[2] * n[2]) / 6;
     }
   }
@@ -258,5 +277,7 @@ function sample(store: EntityStore, id: ExpressId, geom: GeomOptions, shared: Ma
     if (x < box[k]!) box[k] = x;
     if (x > box[k + 3]!) box[k + 3] = x;
   }
-  return { points, shape: { origin, box, area, volume: closed ? volume : 0 } };
+  // 넓이가 없는 형상이면 상자의 가운데
+  const at = mid.map((v, k) => (area > 0 ? v / area : (box[k]! + box[k + 3]!) / 2)) as [number, number, number];
+  return { points, shape: { origin, box, area, volume: closed ? volume : 0, mid: at, rim } };
 }
