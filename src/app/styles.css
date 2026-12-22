@@ -877,11 +877,11 @@ select {
 .section-bar {
   position: absolute;
   top: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  /* left 50%만으로는 너비가 보기의 반으로 잘려 휴대폰에서 단추 글이 한 글자씩 세로로 접혔다(21차): 글 너비대로, 넘치면 줄째로 접는다 */
-  width: max-content;
-  max-width: calc(100% - 16px);
+  left: 8px;
+  /* 뷰 큐브(오른쪽 위 112px, 가장자리에서 8px)의 왼쪽 칸 안에서 가운데 — 전에는 휴대폰이나 두 패널을 연 창에서 막대가 큐브의 위 반을 덮었다(24차). 글 너비대로, 넘치면 줄째로 접는다 */
+  right: 128px;
+  width: fit-content;
+  margin: 0 auto;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -898,6 +898,8 @@ select {
 }
 .section-bar input[type='range'] {
   width: 200px;
+  /* 축 이름과 한 줄에 */
+  max-width: calc(100% - 24px);
 }
 .sb-axis {
   font-weight: 700;

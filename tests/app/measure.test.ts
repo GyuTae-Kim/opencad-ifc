@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Annotation3d, MeasureFormat, MeasureHoverSnap, MeasurePoint, MeasureResult, Mesh3d, Pick3d, PickEvent, Viewer3d } from 'opencad-viewer3d';
 import { IfcApp } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
-import { fmtLength } from '../../src/app/format';
+import { fmtLength, fmtNum } from '../../src/app/format';
 import { fmtAngle, fmtArea, fmtMeasureLength, fmtMeasured, measureAreaUnit, MeasureTool, meshToScene, trianglesArea, type AreaUnit } from '../../src/app/measure';
 import { setScreenLanguage } from '../../src/app/screen';
 // 다섯 언어 사전을 번역기에 넣는다(앱 번역층 대신)
@@ -154,8 +154,9 @@ describe('number forms', () => {
     expect(fmtMeasureLength(123.45678, mm)).toBe('123457 mm');
     expect(fmtMeasureLength(2.5, { name: 'm', toMetre: 1 })).toBe('2.500 m');
     expect(fmtMeasureLength(-4e-8, mm)).toBe('0.0 mm');
-    // 파일 값(층 높이)은 6차대로 줄이지 않는다
+    // 파일 값(층 높이)은 6차대로 줄이지 않고, 꼴은 속성 칸과 같다(24차 — 전에는 「3000.0 mm」·「9.843 ft」)
     expect(fmtLength(123.45678, mm)).toBe('123456.8 mm');
+    expect([fmtLength(3, mm), fmtLength(2.7, mm), fmtLength(0, mm), fmtLength(3, { name: 'FOOT', toMetre: 0.3048 }), fmtLength(-1.25, { name: 'METRE', toMetre: 1 })]).toEqual(['3000 mm', '2700 mm', '0 mm', `${fmtNum(3 / 0.3048)} ft`, '-1.25 m']);
     expect(fmtAngle((89.99999995 * Math.PI) / 180)).toBe('90°');
   });
 

@@ -39,6 +39,8 @@ export function openMenu(anchor: HTMLElement, items: readonly (MenuItem | 'sep')
     if (it.key) b.append(h('span', { class: 'menu-key', translate: 'no' }, it.key));
     b.addEventListener('click', () => {
       closeMenu();
+      // 누른 항목은 메뉴와 함께 없어지므로 초점을 메뉴를 연 단추로 돌린다(24차 — 전에는 문서로 빠졌다. 항목이 대화 상자를 열면 닫은 뒤 여기로 돌아온다)
+      anchor.focus({ preventScroll: true });
       it.run();
     });
     buttons.push(b);
@@ -67,7 +69,7 @@ export function openMenu(anchor: HTMLElement, items: readonly (MenuItem | 'sep')
     else if (e.key === 'End') focusAt(enabled.length - 1);
     else if (e.key === 'Escape' || e.key === 'Tab') {
       closeMenu();
-      if (e.key === 'Escape') anchor.focus();
+      anchor.focus({ preventScroll: true });
     } else return;
     e.preventDefault();
   };

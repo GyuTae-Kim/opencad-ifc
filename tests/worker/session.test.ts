@@ -273,7 +273,8 @@ describe('개체를 만들거나 지운 편집의 저장 검사(5차)', () => {
       req: 2,
       cmd: { c: 'setProp', targets: [100], pset: 'Pset_WallCommon', prop: 'Note', value: { type: 'IFCLABEL', value: 'x' }, scope: 'occurrence' },
     });
-    await saveOf(h, 3);
+    await h.session.receive({ t: 'markSaved', req: 30, rev: (await saveOf(h, 3)).rev });
+    expect(h.out.at(-1)).toEqual({ t: 'result', req: 30, value: false });
     await h.session.receive({ t: 'undo', req: 4 });
     const changed = h.out.filter((m): m is Extract<Msg, { t: 'changed' }> => m.t === 'changed').at(-1)!;
     // 고치기 전: false — 저장한 파일에는 속성이 있는데 되돌린 상태를 원본과 같다고 보아 닫을 때 묻지 않았다

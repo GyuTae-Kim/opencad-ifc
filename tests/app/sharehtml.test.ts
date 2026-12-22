@@ -3,6 +3,7 @@
  * 「공유용 HTML로 저장」(opencad-site-kit/share-html): 문서 메뉴 자리·문서 없을 때 숨김, 이름(<원본>.html)·언어,
  * 넣는 바이트(편집 없음 = 연 원본, 편집함 = 「저장」 바이트 — .ifczip은 .ifczip으로), 오류 글, 내보내기 통계(html).
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { trackExport } from 'opencad-site-kit/analytics';
 import { SHARE_HTML_MAX_BYTES } from 'opencad-site-kit/share-html';
@@ -11,6 +12,7 @@ import { ModelClient } from '../../src/app/client';
 import { listRecent, rememberFile } from '../../src/app/recent';
 import { setScreenLanguage } from '../../src/app/screen';
 import { FakeWorker, smallIndex, tick, until } from './fakes';
+import { LocalWorker } from './localworker';
 
 const SOURCE = 'ISO-10303-21;\nHEADER;FILE_NAME(\'house.ifc\');ENDSEC;\nDATA;#1=IFCPROJECT(\'0\',$,\'집\',$,$,$,$,$,$);ENDSEC;\nEND-ISO-10303-21;\n';
 const REPORT = { bytes: 1, created: 0, modified: 1, deleted: 0, problems: [], ms: 1 };
@@ -176,11 +178,14 @@ describe('share HTML file', () => {
 
 describe('after 「저장」 the saved file is the document (23차)', () => {
   // 전에는 처음 연 파일을 그대로 쥐어, 고쳐 저장한 뒤의 공유 HTML에 고치기 전 파일이 들었다(고친 것이 없다고 보아 연 원본을 그대로 넣는다)
+  let rev = 0;
   const save = async (app: IfcApp, w: FakeWorker, file: Blob): Promise<void> => {
     const n = w.sent.length;
     const saving = app.save();
     await until(() => w.sent.length > n && w.last('save'));
-    w.emit({ t: 'saved', req: w.last('save')!.req, file, report: REPORT });
+    w.emit({ t: 'saved', req: w.last('save')!.req, file, report: REPORT, rev: ++rev, edited: app.snapshot().dirty });
+    await until(() => w.last('markSaved')?.rev === rev);
+    w.emit({ t: 'result', req: w.last('markSaved')!.req, value: false });
     await saving;
     expect(app.snapshot().dirty).toBe(false);
   };
@@ -256,6 +261,130 @@ describe('after 「저장」 the saved file is the document (23차)', () => {
     vi.stubGlobal('showSaveFilePicker', undefined);
     expect(app.snapshot().dirty).toBe(true);
     expect(vi.mocked(rememberFile).mock.calls.map(([, name]) => name)).toEqual(['house.ifc', 'next.ifc']);
+  });
+});
+
+describe('unsaved edits stay unsaved until their own file is on the disk (24차, real model worker)', () => {
+  const WALLS = readFileSync('tests/ifc/write/fixtures/wall-ifc4.ifc', 'utf8');
+  const wall = async (text = WALLS) => {
+    document.body.innerHTML = '<div id="app"></div>';
+    const app = new IfcApp(document.getElementById('app')!, { client: new ModelClient({ createModelWorker: () => new LocalWorker() }), noViewer: true });
+    app.mount();
+    await expect(app.openFile(new Blob([text]), 'house.ifc')).resolves.toBe(true);
+    const rename = (value: string, id = 10): Promise<void> => app.edit({ c: 'setAttr', targets: [id], attr: 'Name', value });
+    /** 벽 #10의 이름: 공유용 HTML에 든 파일에서 */
+    const sharedName = async (): Promise<string> => {
+      await share(app);
+      return /^#10=IFCWALL\('[^']*',(?:\$|#\d+),'([^']*)'/m.exec(new TextDecoder().decode((await unpack(saved.at(-1)!.blob)).bytes))![1]!;
+    };
+    /** 문서를 닫을 때 묻는지(물으면 그대로 두고, 묻지 않았으면 닫힌다) */
+    const asksToClose = (): boolean => {
+      const ask = vi.fn(() => false);
+      vi.stubGlobal('confirm', ask);
+      app.closeToStart();
+      return ask.mock.calls.length > 0;
+    };
+    return { app, rename, sharedName, asksToClose };
+  };
+  let write: () => Promise<void>;
+  /** 고르기 창에서 고른 파일에 쓴다(다음 저장은 같은 파일 — 쓰는 데 걸리는 시간은 write로 바꾼다) */
+  const toDisk = (): void => {
+    write = async () => {};
+    vi.stubGlobal('showSaveFilePicker', async () => ({ name: 'house.ifc', createWritable: async () => ({ write: () => write(), close: async () => {} }) }));
+  };
+  const cancelled = (): void => void vi.stubGlobal('showSaveFilePicker', async () => Promise.reject(new DOMException('closed', 'AbortError')));
+
+  it('keeps an edit unsaved after it went into a share file: another edit and its undo do not turn it into a saved one', async () => {
+    const { app, rename, sharedName, asksToClose } = await wall();
+    await rename('EDIT-A');
+    expect(await sharedName()).toBe('EDIT-A');
+    expect(app.snapshot().dirty).toBe(true);
+    await rename('EDIT-B', 11);
+    await app.undo();
+    // 전에는 여기서 「고친 내용 있음」이 꺼지고, 다음 공유용 HTML에 고치기 전 이름(Wall-A)이 들어가고, 묻지 않고 닫혔다
+    expect(app.snapshot().dirty).toBe(true);
+    expect(await sharedName()).toBe('EDIT-A');
+    expect(asksToClose()).toBe(true);
+  });
+
+  it('keeps an edit unsaved when the save dialog was closed', async () => {
+    const { app, rename, sharedName, asksToClose } = await wall();
+    await rename('EDIT-A');
+    cancelled();
+    await app.save();
+    await rename('EDIT-B', 11);
+    await app.undo();
+    expect(app.snapshot().dirty).toBe(true);
+    vi.stubGlobal('showSaveFilePicker', undefined);
+    expect(await sharedName()).toBe('EDIT-A');
+    expect(asksToClose()).toBe(true);
+  });
+
+  it('counts an edit made while the file was being made or written as unsaved, and the saved one as saved', async () => {
+    const { app, rename, sharedName, asksToClose } = await wall();
+    await rename('EDIT-A');
+    // ① 워커가 파일을 만드는 동안 고침(파일에는 A까지)
+    toDisk();
+    const making = app.save();
+    const during = rename('EDIT-B');
+    await Promise.all([making, during]);
+    expect(app.snapshot().dirty).toBe(true);
+    // ② 디스크에 쓰는 동안(저장 창이 떠 있는 동안과 같다) 고침
+    let written: (() => void) | undefined;
+    write = () => new Promise((r) => (written = r));
+    const writing = app.save();
+    await until(() => written);
+    await rename('EDIT-C');
+    written!();
+    await writing;
+    expect(app.snapshot().dirty).toBe(true);
+    vi.stubGlobal('showSaveFilePicker', undefined);
+    expect(await sharedName()).toBe('EDIT-C');
+    expect(asksToClose()).toBe(true);
+    // C를 되돌리면 디스크에 쓴 파일(B)과 같다
+    await app.undo();
+    expect(app.snapshot().dirty).toBe(false);
+    expect(await sharedName()).toBe('EDIT-B');
+    expect(asksToClose()).toBe(false);
+  });
+
+  it('counts a file written with a report of problems as saved in the worker too', async () => {
+    // 끝이 잘린 파일은 저장 보고에 늘 「확인할 것」이 있다 — 전에는 앱만 저장한 것으로 알아, 저장한 자리로 되돌려도 「고친 내용 있음」이었다
+    const { app, rename, sharedName } = await wall(WALLS.slice(0, WALLS.lastIndexOf('ENDSEC;')));
+    await rename('EDIT-A');
+    toDisk();
+    await app.save();
+    expect(document.querySelector('dialog .problems li')).not.toBeNull();
+    expect(app.snapshot().dirty).toBe(false);
+    await rename('EDIT-B', 11);
+    await app.undo();
+    expect(app.snapshot().dirty).toBe(false);
+    vi.stubGlobal('showSaveFilePicker', undefined);
+    expect(await sharedName()).toBe('EDIT-A');
+  });
+
+  it('keeps only files that could be read as IFC in the recent list', async () => {
+    // 전에는 읽기 전에 넣어, 「IFC 파일이 아닙니다」로 끝난 파일도 최근 문서에 남고 눌러도 열리지 않았다
+    const { app } = await wall();
+    expect(vi.mocked(rememberFile).mock.calls.map(([, name]) => name)).toEqual(['house.ifc']);
+    await expect(app.openFile(new Blob(['hello']), 'letter.ifc')).resolves.toBe(false);
+    expect(document.querySelector('.toast.error')!.textContent).toContain('IFC');
+    expect(vi.mocked(rememberFile).mock.calls.map(([, name]) => name)).toEqual(['house.ifc']);
+  });
+
+  it('does not take a new edit for the saved one it replaced (save, undo, edit)', async () => {
+    const { app, rename, sharedName, asksToClose } = await wall();
+    await rename('EDIT-A');
+    toDisk();
+    await app.save();
+    await app.undo();
+    expect(app.snapshot().dirty).toBe(true);
+    await rename('EDIT-C');
+    // 전에는 되돌리기 깊이만 견주어 C를 저장한 A로 알았다
+    expect(app.snapshot().dirty).toBe(true);
+    vi.stubGlobal('showSaveFilePicker', undefined);
+    expect(await sharedName()).toBe('EDIT-C');
+    expect(asksToClose()).toBe(true);
   });
 });
 

@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IfcApp, SHARE_LIMIT } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { closeMenu, openMenu } from '../../src/app/menu';
+import type { Visibility } from '../../src/app/visibility';
 import { FakeWorker, smallIndex, tick, wallInfo, until } from './fakes';
+import { LocalWorker } from './localworker';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -248,7 +250,9 @@ describe('workspace', () => {
       await until(() => w.last('save'));
       const file = new Blob(['SAVED EDIT']);
       Object.defineProperty(file, 'size', { value: size });
-      w.emit({ t: 'saved', req: w.last('save')!.req, file, report: { bytes: 1, created: 0, modified: 1, deleted: 0, problems: [], ms: 1 } });
+      w.emit({ t: 'saved', req: w.last('save')!.req, file, report: { bytes: 1, created: 0, modified: 1, deleted: 0, problems: [], ms: 1 }, rev: 1, edited: true });
+      await until(() => w.last('markSaved'));
+      w.emit({ t: 'result', req: w.last('markSaved')!.req, value: false });
       await saving;
       await tick();
       w.crash('out of memory');
@@ -272,6 +276,162 @@ describe('workspace', () => {
     await expect(opening).resolves.toBe(false);
     expect(w.last('cancel')).toBeDefined();
     expect(root.querySelector<HTMLElement>('.start-screen')!.hidden).toBe(false);
+  });
+});
+
+/** 예제 집의 벽·층 번호(파일 글에서) */
+const idOf = (cls: string, name: string): number => Number(new RegExp(`^#(\\d+)=\\s*${cls}\\('[^']*',[^,]*,'${name}'`, 'm').exec(readFileSync('public/samples/opencad-sample-house.ifc', 'utf8'))![1]);
+const wallId = (name: string): number => idOf('IFCWALL', name);
+const storeyId = (name: string): number => idOf('IFCBUILDINGSTOREY', name);
+
+describe('after an edit or a choice (24차, sample house with the real model worker)', () => {
+  const house = async () => {
+    document.body.innerHTML = '<div id="app"></div>';
+    const root = document.getElementById('app')!;
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new LocalWorker() }), noViewer: true });
+    app.mount();
+    await expect(app.openFile(new Blob([readFileSync('public/samples/opencad-sample-house.ifc')]), 'house.ifc')).resolves.toBe(true);
+    const all = <T extends HTMLElement>(sel: string): T[] => [...root.querySelectorAll<T>(sel)];
+    const storeys = (): string[] => all('.storeys .plist-name .ftext').map((e) => e.textContent!);
+    /** 속성 칸의 그 이름 줄 */
+    const prop = (name: string): HTMLElement | undefined => all('#panel-props tr').find((r) => r.querySelector('th')?.textContent === name);
+    const chosen = async (id: number): Promise<void> => {
+      app.select([id]);
+      await until(() => prop('Name'));
+    };
+    /** 그 줄의 연필로 값을 고쳐 Enter(초점은 진짜로 누른 것처럼 옮긴다) */
+    const type = async (name: string, value: string): Promise<void> => {
+      const pencil = prop(name)!.querySelector('button')!;
+      pencil.focus();
+      pencil.click();
+      const input = document.activeElement as HTMLInputElement;
+      input.value = value;
+      press(input, 'Enter');
+      await until(() => !input.isConnected);
+    };
+    return { app, root, all, storeys, prop, chosen, type };
+  };
+  const press = (el: Element, key: string): void => void el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  const focused = (): string => (document.activeElement === document.body ? '문서' : (document.activeElement!.closest('tr')?.querySelector('th')?.textContent ?? document.activeElement!.querySelector('.name')?.textContent ?? document.activeElement!.getAttribute('aria-label') ?? document.activeElement!.textContent!));
+  const FIRST = '1F exterior wall S', SECOND = '1F exterior wall N';
+
+  it('keeps the keyboard focus on the chosen tree row, so that the arrow keys go on from there', async () => {
+    const { app, all } = await house();
+    const row = (name: string): HTMLElement => all('[role="treeitem"]').find((r) => r.querySelector('.name')!.textContent === name)!;
+    row('1F').focus();
+    row('1F').click();
+    press(document.activeElement!, 'ArrowRight');
+    const at = [focused()];
+    press(document.activeElement!, 'ArrowDown');
+    at.push(focused());
+    const name = focused();
+    press(document.activeElement!, 'Enter');
+    at.push(focused());
+    expect(app.snapshot().selected).toHaveLength(1);
+    // 마우스: 누르면 초점이 든 줄이 새 줄로 바뀐다. 펼침·눈 단추도 같다
+    row('2F').focus();
+    row('2F').click();
+    at.push(focused());
+    row('2F').querySelector<HTMLElement>('.eye')!.focus();
+    row('2F').querySelector<HTMLElement>('.eye')!.click();
+    at.push(focused());
+    row('2F').querySelector<HTMLElement>('.tw')!.focus();
+    row('2F').querySelector<HTMLElement>('.tw')!.click();
+    at.push(focused());
+    press(document.activeElement!, 'ArrowUp');
+    expect(at).toEqual(['1F', name, name, '2F', '2F', '2F']);
+    expect(['1F', '2F', '문서']).not.toContain(name);
+    expect(focused()).not.toBe('문서');
+  });
+
+  it('gives the focus back to the button of the menu after an item was chosen or Tab closed it', async () => {
+    const { root } = await house();
+    const more = root.querySelector<HTMLButtonElement>('button[aria-label="문서 메뉴"]')!;
+    for (const leave of [(m: HTMLElement) => [...m.querySelectorAll('button')].find((b) => b.textContent === '단축키')!.click(), (m: HTMLElement) => press(m, 'Tab')]) {
+      more.click();
+      leave(document.querySelector<HTMLElement>('.menu')!);
+      expect(document.querySelector('.menu')).toBeNull();
+      expect(document.activeElement).toBe(more);
+      document.querySelector('dialog')?.remove();
+    }
+  });
+
+  it('keeps the property table in place, its folded sets folded and the focus on the same property after an edit, an undo or a cancelled edit', async () => {
+    const { app, root, prop, chosen, type } = await house();
+    await chosen(wallId(FIRST));
+    const box = root.querySelector<HTMLElement>('#panel-props')!;
+    const folded = (): string[] => [...box.querySelectorAll('details')].filter((d) => !d.open).map((d) => d.querySelector('summary')!.textContent!);
+    [...box.querySelectorAll('details')].find((d) => d.querySelector('.set-name')?.textContent === 'Pset_WallCommon')!.open = false;
+    const before = folded();
+    expect(before.length).toBeGreaterThan(1);
+    // 다시 읽는 동안 비우면 굴림이 맨 위로 튄다
+    let emptied = false;
+    const watch = new MutationObserver(() => (emptied ||= !box.querySelector('table')));
+    watch.observe(box, { childList: true });
+    await type('Name', 'Renamed');
+    expect([prop('Name')!.querySelector('.v')!.textContent, focused(), folded()]).toEqual(['Renamed', 'Name', before]);
+    await app.undo();
+    await until(() => prop('Name')!.querySelector('.v')!.textContent === FIRST);
+    expect([focused(), folded(), emptied]).toEqual(['Name', before, false]);
+    watch.disconnect();
+    prop('Name')!.querySelector('button')!.click();
+    press(document.activeElement!, 'Escape');
+    expect([focused(), document.activeElement!.getAttribute('aria-label')]).toEqual(['Name', '값 고치기']);
+  });
+
+  it('paints and lists the new values once a coloured property is edited, leaving the other colours as they were', async () => {
+    const { app, root, all, chosen, type } = await house();
+    root.querySelector<HTMLButtonElement>('button[aria-label="속성별 색칠"]')!.click();
+    const dlg = document.querySelector('dialog')!;
+    dlg.querySelector('select')!.value = '4'; // Name
+    [...dlg.querySelectorAll('button')].find((b) => b.textContent === '색칠하기')!.click();
+    const legend = (): string[] => all('.legend-item').map((b) => b.querySelector('.ftext, .dim')!.textContent!);
+    /** 요소마다 칠한 색 */
+    const paint = (): Map<number, string> => new Map([...(app as unknown as { vis: Visibility }).vis.colors].map(([id, c]) => [id, String(c)]));
+    await until(() => legend().length);
+    const before = paint();
+    await chosen(wallId(FIRST));
+    await type('Name', 'Renamed');
+    await until(() => legend().includes('Renamed'));
+    expect(legend()).not.toContain(FIRST);
+    expect([...paint()].filter(([id, c]) => c !== before.get(id)).map(([id]) => id)).toEqual([wallId(FIRST)]);
+    expect([...before.values()]).not.toContain(paint().get(wallId(FIRST)));
+    // 끈 뒤에 고친 것은 색칠을 되살리지 않는다
+    app.clearColors();
+    await app.undo();
+    await tick();
+    await tick();
+    expect(legend()).toEqual([]);
+  });
+
+  it('shows the new storey name in the storey tab, the isolation text and the search, and the old one again after an undo', async () => {
+    const { app, root, all, storeys, chosen, type } = await house();
+    const kind = root.querySelector<HTMLSelectElement>('select[aria-label="조건 종류"]')!;
+    kind.value = 'storey';
+    kind.dispatchEvent(new Event('change'));
+    const shown = (): (string | undefined)[] => [...storeys(), root.querySelector('.st.iso .ftext')?.textContent ?? undefined, all('.cond-storey option').at(-1)!.textContent!];
+    all('.storeys .chip').find((b) => b.textContent === '이 층만 보기' && b.closest('li')!.textContent!.includes('1F'))!.click();
+    const first = shown();
+    expect(first).toEqual(['2F', '1F', '1F', '1F']);
+    await chosen(storeyId('1F'));
+    await type('Name', '지상 1층');
+    await until(() => storeys().includes('지상 1층'));
+    expect(shown()).toEqual(['2F', '지상 1층', '지상 1층', '지상 1층']);
+    await app.undo();
+    await until(() => storeys().includes('1F'));
+    expect(shown()).toEqual(first);
+  });
+
+  it('searches with Enter in a condition field, but not while an input method is still composing', async () => {
+    const { root } = await house();
+    const note = (): string => root.querySelector('.search .note')!.textContent!;
+    const field = root.querySelector<HTMLInputElement>('.search input[type="text"]')!;
+    field.value = SECOND;
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }));
+    expect(note()).toBe('');
+    press(field, 'Enter');
+    await until(() => note().includes('찾았습니다'));
+    expect(note()).toBe('1개를 찾았습니다');
   });
 });
 

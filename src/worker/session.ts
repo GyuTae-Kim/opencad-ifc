@@ -67,6 +67,11 @@ export class ModelSession {
           return this.edit(req, (w) => w.redo());
         case 'save':
           return await this.save(req, msg.opts.zip, msg.opts.touchHeader);
+        case 'markSaved': {
+          const { writer } = this.need();
+          writer.markSaved(msg.rev);
+          return this.post({ t: 'result', req, value: writer.dirty });
+        }
         case 'close':
           return this.close();
       }
@@ -214,9 +219,12 @@ export class ModelSession {
   private async save(req: number, zip: boolean, touchHeader: boolean): Promise<void> {
     const doc = this.need();
     this.post({ t: 'progress', req, stage: 'save', fraction: 0 });
-    const { blob, report } = await doc.writer.save({ zip, touchHeader });
+    const w = doc.writer;
+    const edited = w.dirty;
+    // 고친 채로 저장한 문서를 그대로 다시 저장해도 고친 문서다(머리 시각이 원본 것으로 돌아가지 않게)
+    const { blob, report, rev } = await w.save({ zip, touchHeader: touchHeader && (edited || !w.overlay.empty) });
     this.post({ t: 'progress', req, stage: 'save', fraction: 1 });
-    this.post({ t: 'saved', req, file: blob, report });
+    this.post({ t: 'saved', req, file: blob, report, rev, edited });
   }
 
   private close(): void {

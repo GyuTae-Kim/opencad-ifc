@@ -23,12 +23,21 @@ export const OTHER_GROUP = '\u0000';
 /**
  * 결과 → 색 붙인 묶음. 워커가 정한 차례(개수 많은 것부터 — 같으면 수는 작은 것부터, 층은 층 목록 높이 차례)를 그대로 두고,
  * 빈 값 「(값 없음)」만 맨 끝에 회색. 14차: 전에는 여기서 개수·글자순으로 다시 늘어놓아 층 범례의 높이 차례와
- * 같은 개수인 수 무리의 차례(「200 mm」 · 「1000 mm」)가 흐트러졌다
+ * 같은 개수인 수 무리의 차례(「200 mm」 · 「1000 mm」)가 흐트러졌다.
+ * before(24차): 고친 뒤 다시 칠할 때의 앞 묶음 — 남은 값은 앞 색 그대로 두고, 새 값만 쓰지 않은 색을 받는다(하나를 고쳤는데 모형 전체의 색이 바뀌지 않게)
  */
-export function colorGroups(r: ColorByResult): ColorGroup[] {
+export function colorGroups(r: ColorByResult, before: readonly ColorGroup[] = []): ColorGroup[] {
   const sorted = [...r.groups].sort((a, b) => (a.label === '' ? 1 : 0) - (b.label === '' ? 1 : 0));
+  const kept = new Map(before.map((g) => [g.label, g.color]));
+  const used = new Set(before.map((g) => cssColor(g.color)));
   let k = 0;
-  return sorted.map((g) => ({ label: g.label, ids: g.ids, color: g.label === '' ? ([0.62, 0.64, 0.67, 1] as Rgba) : paletteColor(k++) }));
+  const next = (): Rgba => {
+    for (;;) {
+      const c = paletteColor(k++);
+      if (!used.has(cssColor(c))) return c;
+    }
+  };
+  return sorted.map((g) => ({ label: g.label, ids: g.ids, color: g.label === '' ? ([0.62, 0.64, 0.67, 1] as Rgba) : (kept.get(g.label) ?? next()) }));
 }
 
 /** 미리 정한 경로(글 → 경로) */

@@ -411,14 +411,14 @@ describe('되돌리기', () => {
       { c: 'setProp', targets: [20], pset: 'Pset_WallTypeCommon', prop: 'Reference', value: { type: 'IFCIDENTIFIER', value: 'Z' }, scope: 'type' },
     ];
     for (const c of cmds) w.apply(c);
-    const edited = await saveBytes(w, { markSaved: false });
+    const edited = await saveBytes(w);
     expect(sha256(edited)).not.toBe(sha256(bytes));
     while (w.canUndo()) w.undo();
     expect(w.dirty).toBe(false);
     expect(w.overlay.empty).toBe(true);
     expect(sha256(await saveBytes(w))).toBe(sha256(bytes));
     while (w.canRedo()) w.redo();
-    expect(sha256(await saveBytes(w, { markSaved: false }))).toBe(sha256(edited));
+    expect(sha256(await saveBytes(w))).toBe(sha256(edited));
     while (w.canUndo()) w.undo();
     expect(sha256(await saveBytes(w))).toBe(sha256(bytes));
     expect(store.get(20)!.args[2]).toBe('Wall-01');
@@ -466,7 +466,7 @@ describe('저장', () => {
   it('.ifczip은 같은 IFC 바이트를 STORE로 싼다', async () => {
     const { w } = open('wall-ifc4.ifc', { fileName: 'C:\\models\\house.ifczip' });
     w.apply({ c: 'setAttr', targets: [11], attr: 'Name', value: '벽 B' });
-    const plain = await saveBytes(w, { markSaved: false });
+    const plain = await saveBytes(w);
     const { blob, report } = await w.save({ zip: true });
     const zip = new Uint8Array(await blob.arrayBuffer());
     expect(report.bytes).toBe(zip.length);
@@ -517,6 +517,23 @@ describe('저장', () => {
     expect(w.changeLines()[0]).toBe('고른 요소 2개');
   });
 
+  it('만든 파일은 디스크에 썼다고 알릴 때(markSaved) 저장한 것이 되고, 저장한 자리는 그 파일에 든 상태다(24차)', async () => {
+    const { w } = open('wall-ifc4.ifc');
+    const name = (value: string) => w.apply({ c: 'setAttr', targets: [10], attr: 'Name', value });
+    name('A');
+    const { blob, rev } = await w.save();
+    expect(latin1(new Uint8Array(await blob.arrayBuffer()))).toContain("'A',$,$,$,$,'A1'");
+    // 전에는 만들기만 해도 저장한 것으로 표시했다
+    expect(w.dirty).toBe(true);
+    name('B');
+    w.markSaved(rev);
+    expect(w.dirty).toBe(true);
+    w.undo();
+    expect(w.dirty).toBe(false);
+    w.undo();
+    expect(w.dirty).toBe(true);
+  });
+
   it('보고: 만든·고친·지운 수와 걸린 시간', async () => {
     const { w } = open('wall-ifc4.ifc');
     w.apply({ c: 'setProp', targets: [12], pset: 'Pset_DoorCommon', prop: 'HandicapAccessible', value: { type: 'IFCBOOLEAN', value: true }, scope: 'occurrence' });
@@ -524,7 +541,6 @@ describe('저장', () => {
     expect(report).toMatchObject({ created: 3, modified: 0, deleted: 1, problems: [] });
     expect(report.bytes).toBe(blob.size);
     expect(report.ms).toBeGreaterThanOrEqual(0);
-    expect(w.dirty).toBe(false);
     expect(load('wall-ifc4.ifc').length).toBeLessThan(blob.size);
   });
 });
