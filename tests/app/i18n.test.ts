@@ -96,6 +96,56 @@ describe('catalogs', () => {
     }
   });
 
+  it('keep one word per BIM term in each language (21차)', () => {
+    /**
+     * 낱말 → 언어마다 쓰는 말. 같은 낱말이 자리마다 다르게 옮겨지면(중국어 스키마 = 架构·模式, 일본어 작성 프로그램 = 作成アプリケーション·作成ソフト·作成プログラム) 여기서 걸린다.
+     * 근거: 층 = Geschoss·Storey(buildingSMART IFC4 「IfcBuildingStorey」 Natural language names). 나머지는 사전에서 가장 많이 쓰던 말로 맞췄다
+     */
+    const TERMS: [ko: RegExp, en: RegExp, de: RegExp, ja: RegExp, zh: RegExp][] = [
+      [/일람표/, /schedule/i, /Bauteilliste/, /集計表/, /明细表/],
+      [/속성 세트/, /property ?set/i, /Eigenschaftss[aä]tz/, /プロパティセット/, /属性集/],
+      [/수량 세트/, /quantity ?set/i, /Mengens[aä]tz/, /数量セット/, /工程量集/],
+      [/속성별|속성 패널|속성·수량/, /propert/i, /Eigenschaft/, /プロパティ/, /属性/],
+      [/수량/, /quantit/i, /Menge/, /数量/, /工程量/],
+      [/분류/, /classif/i, /klassifi/i, /分類/, /分类/],
+      [/재질/, /material/i, /Material/, /マテリアル/, /材质/],
+      [/타입|형식(?:별|마다|에서|\(타입|」|이 없)|^형식$/, /type/i, /Typ|Elementtyp/i, /タイプ/, /类型/],
+      [/(?<!도면)층/, /storey/i, /geschoss/i, /階/, /楼层|两层|2 ?层/],
+      [/층 평면/, /storey plan/i, /Geschossgrundriss/, /階の平面/, /楼层平面/],
+      [/요소/, /element|select/i, /element/i, /要素/, /构件/],
+      [/개구부/, /opening/i, /Öffnung/, /開口部/, /洞口/],
+      [/(?:^|[·\s(])실(?:\(|을|도|은|는|에|의|로| 101| Qto| 바닥)/, /space/i, /Raum|Räume/, /空間/, /空间/],
+      [/공간 트리/, /spatial tree/i, /Raumstruktur/, /空間ツリー/, /空间结构/],
+      [/공간 구조/, /spatial structure/i, /Raumstruktur/, /空間構造/, /空间结构/],
+      [/단면/, /section/i, /Schnitt/, /断面/, /剖切/],
+      [/섹션 박스/, /section box/i, /Schnittbox/, /断面ボックス/, /剖切框/],
+      [/도면층/, /layer/i, /Layer/, /画層/, /图层/],
+      [/모서리/, /edge/i, /Kante/, /エッジ/, /边线/],
+      [/해치/, /hatch/i, /Schraffur/, /ハッチング/, /填充/],
+      [/격리/, /isolat/i, /isolier/i, /分離表示/, /隔离/],
+      [/숨기|숨김|숨긴/, /hid/i, /ausblend|ausgeblendet|Blenden Sie Elemente aus/i, /非表示/, /隐藏/],
+      [/색칠/, /colour/i, /einfärb|färben Sie sie/i, /色分け/, /着色/],
+      [/측정/, /measur/i, /mess/i, /測定/, /测量/],
+      [/형상/, /geometr|nothing is visible/i, /Geometrie/, /形状/, /几何(?!形状)/],
+      [/스키마/, /schema/i, /schema/i, /スキーマ/, /架构/],
+      [/작성 프로그램/, /authoring program/i, /Autorenprogramm/, /作成ソフト/, /建模软件/],
+      [/시작 화면/, /start screen/i, /Startbildschirm/, /スタート画面/, /开始界面/],
+      [/브라우저/, /browser/i, /Browser/, /ブラウザー/, /浏览器/],
+      [/뷰어/, /viewer/i, /Viewer/, /ビューアー/, /查看器/],
+    ];
+    const off: string[] = [];
+    for (const [ko, ...by] of TERMS) {
+      const keys = Object.keys(catalogs.en!).filter((k) => ko.test(k));
+      expect(keys.length, String(ko)).toBeGreaterThan(0);
+      ['en', 'de', 'ja', 'zh-CN'].forEach((code, i) => {
+        for (const k of keys) if (!by[i]!.test(catalogs[code]![k]!)) off.push(`${code} ${ko}: ${k} → ${catalogs[code]![k]}`);
+      });
+    }
+    expect(off).toEqual([]);
+    // 본문 괄호는 전각으로(단축키 꼬리 「 (H)」는 반각)
+    for (const code of ['ja', 'zh-CN']) expect(Object.values(catalogs[code]!).filter((v) => /[\u3041-\u30ff\u4e00-\u9fff][()]/.test(v)), code).toEqual([]);
+  });
+
   it('translate every Korean string literal of the app', () => {
     const missing: string[] = [];
     for (const [text, files] of appLiterals()) {

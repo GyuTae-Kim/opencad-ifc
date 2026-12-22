@@ -323,9 +323,10 @@ export function lookBeyond(elements: readonly CutElement[], opts: CutOptions): B
 /**
  * 보이는 요소의 해치 영역과 너머 모서리(PlanCut의 fills·beyond — 도면 좌표). opts는 cutPlan에 준 것 그대로.
  * 요소마다 모서리를 잇는다(차례는 받은 요소 차례). 요소·모서리 묶음마다 쉴 자리를 내어(yield) 부르는 쪽이 나눠 돌릴 수 있다.
- * only를 주면 그 요소들만 너머 모서리를 그리고 가린다(20차 층 평면 절단 높이 위의 보·지붕 — 다른 요소는 잘린 면과 단면선만 가린다)
+ * only를 주면 그 요소들만 너머 모서리를 그리고 가린다(20차 층 평면 절단 높이 위의 보·지붕 — 다른 요소는 잘린 면과 단면선만 가린다).
+ * veil(21차)은 only에 더해 뒤를 가리기만 하는 요소들(모서리는 그리지 않고 겹친 선을 고를 때도 빼 둔다 — 층 사이의 바닥 슬래브)
  */
-export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, only?: ReadonlySet<ExpressId>): Generator<undefined, Beyond, undefined> {
+export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, only?: ReadonlySet<ExpressId>, veil?: ReadonlySet<ExpressId>): Generator<undefined, Beyond, undefined> {
   const axis = opts.axis ?? 2;
   const side = cutSide(opts);
   const [ua, va] = DRAWING_AXES[axis]!;
@@ -393,7 +394,7 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
     if (clip && !overlaps(el.bbox, clip, ua, va)) return;
     const b = el.bbox;
     if (b && b.length >= 6 && Math.max(side * (z - b[axis]!), side * (z - b[axis + 3]!)) < -EPS) return;
-    if (!el.empty && (!only || only.has(el.id))) kept.push(n);
+    if (!el.empty && (!only || only.has(el.id) || veil?.has(el.id))) kept.push(n);
     if (!straddles(b, z, axis)) return;
     const regions: number[][][] = [];
     for (const m of el.meshes) {
@@ -432,6 +433,7 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
       const I = m.indices;
       const count = Math.floor((I ? I.length : V.length / 3) / 3);
       for (let t = 0; t < count; t++) addTri(V, (I ? I[t * 3]! : t * 3) * 3, (I ? I[t * 3 + 1]! : t * 3 + 1) * 3, (I ? I[t * 3 + 2]! : t * 3 + 2) * 3);
+      if (only && !only.has(elements[n]!.id)) continue;
       if (m.edges) {
         const E = project(m, m.edges, axis, ua, va, z, side);
         for (let i = 0; i + 5 < E.length; i += 6) addSeg(n, E[i]!, E[i + 1]!, E[i + 2]!, E[i + 3]!, E[i + 4]!, E[i + 5]!);

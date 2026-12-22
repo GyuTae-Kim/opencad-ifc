@@ -854,14 +854,22 @@ select {
   top: 8px;
   left: 50%;
   transform: translateX(-50%);
+  /* left 50%만으로는 너비가 보기의 반으로 잘려 휴대폰에서 단추 글이 한 글자씩 세로로 접혔다(21차): 글 너비대로, 넘치면 줄째로 접는다 */
+  width: max-content;
+  max-width: calc(100% - 16px);
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 10px;
   box-shadow: var(--shadow);
+}
+.section-bar button {
+  white-space: nowrap;
 }
 .section-bar input[type='range'] {
   width: 200px;
@@ -1063,12 +1071,15 @@ select {
   box-shadow: var(--shadow);
   padding: 4px;
   min-width: 200px;
+  width: max-content;
+  max-width: calc(100vw - 8px);
   display: grid;
 }
 .menu-item {
   border: none;
   background: transparent;
   justify-content: flex-start;
+  text-align: left;
   width: 100%;
   border-radius: 5px;
 }
@@ -1180,6 +1191,10 @@ select {
   gap: 6px;
   flex-wrap: wrap;
 }
+/* 경로 칸은 보기 글(Pset_WallCommon.FireRating)이 다 보이게 남는 너비를 쓴다 */
+.path-pick input[type='text'] {
+  flex: 1 1 200px;
+}
 .table-scroll {
   overflow: auto;
   max-height: 46vh;
@@ -1252,8 +1267,18 @@ select {
     right: 0;
   }
   .doc-name,
-  .brand-name {
+  .brand-name,
+  .toolbar .tsep {
     display: none;
+  }
+  /* 도구 단추를 두 줄로 접는다(21차 — 전에는 X-ray 뒤의 단추 여섯 — 색칠·일람표·패널 둘·테마·문서 메뉴 — 이 표시 없이 가로 스크롤 밖에 있었다) */
+  .toolbar {
+    flex-wrap: wrap;
+  }
+  /* 뒤에 붙는 글(측정 안내·격리·섹션 박스)도 화면 안에서 줄을 바꾼다 */
+  .status {
+    flex-wrap: wrap;
+    gap: 0 12px;
   }
   .start-card {
     padding: 18px;

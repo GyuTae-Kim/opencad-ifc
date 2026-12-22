@@ -37,6 +37,11 @@
  *   OpenCAD DWG 앱 src/io/dxf/wentities.ts ARC의 칸 차례). 도면층은 <클래스>-SWNG(문 색 3 · 0.13 mm).
  * 절단 높이 위(20차): 층 평면에서 자른 높이보다 위에 있는 보·지붕(처마)의 모서리를 아래에서 올려다본 대로 <클래스>-OVHD 도면층에 파선으로(회색 8 · 0.13 mm).
  *   천장·위층 슬래브처럼 방을 다 덮는 것과 천장 뒤에 숨은 보를 가르지 않고 보·지붕만 그린다 — 벽 단면·해치와 겹치는 자리는 지운다.
+ *   21차: 다른 층에 든 보·지붕도 그린다(위층 바닥을 받치는 보가 위층에, 지붕이 지붕층에 든 파일 — 층 평면 보기는 그 층만 격리해 보이지 않는다). 규칙(storeyAbove):
+ *   같은 건물에 들어 있고, 층 격리로만 안 보이며(사용자가 숨긴 요소·클래스는 뺀다 — Visibility.outside), 맨 위가 이 층 절단 높이보다 위이고 맨 아래가 바로 위층의 절단 높이보다 아래인 것.
+ *   위층 절단 높이까지인 까닭: 층마다 자기 절단 높이에서 다음 층 절단 높이까지를 올려다보면 어느 보·지붕도 바로 아래 층 평면에 한 번 나온다(위층 바닥까지만 보면 바닥에서 시작하는 지붕층의 지붕이 빠진다).
+ *   바로 위층은 이 층의 절단 높이보다 바닥이 높은 층 가운데 가장 낮은 층이다(마감 바닥·구조 바닥처럼 몇 cm 차이로 나눈 층은 건너뛴다). 없으면 끝까지 본다.
+ *   그 위에 있는 바닥 슬래브(IfcSlab — 어느 층에 들었든)는 그 위의 것을 가린다: 다락 바닥 위로 지붕마루가 비쳐 보이지 않고 처마만 나온다. 다른 층의 것은 파선만 그리고, 절단 높이에 걸려도 단면선·해치는 그리지 않는다.
  *   두 끝 이름도 미국 CAD 표준의 관례다: A-FLOR-OVHD 「머리 위의 것(천창·내민 것 — 흔히 파선)」(오리건 대학교 「AIA CAD Layer Standards」에서 읽음),
  *   A-DOOR-SWNG 「문 열림 호」(검색 요지).
  * 선 종류 DASHED(20차): AutoCAD 기본 선 종류의 이름과 무늬(그음 12.7 · 띔 6.35 — 미터법, 영국식은 0.5 · 0.25. 흔히 쓰는 값이고 원문은 읽지 않았다). 무늬 크기는 도면 단위라 $LTSCALE로
@@ -51,12 +56,13 @@
  * 글은 ASCII만(도면층 이름은 IFC 클래스 이름 — 그 밖 글자는 _) · 줄 끝 CRLF · 그룹 코드는 AutoCAD가 쓰는 꼴처럼 세 칸 오른쪽 맞춤.
  * 좌표는 모형 좌표(원점 이동 shift를 되돌린 파일 좌표)·모형 길이 단위이고, 소수 자리는 10 µm까지(mm 2자리, m 5자리 — 장면 그물이 float32라 그 아래는 잡음).
  */
-import type { ExpressId, PlanSymbols } from '../contracts';
+import type { ExpressId, ModelIndexData, PlanSymbols } from '../contracts';
 import { beyondSteps } from './beyond';
 import { doorSwings, swingPoints } from './doorswing';
 import { fmtCount, lengthDecimals } from './format';
 import { cutPlan, DRAWING_AXES, growBounds, planElements, type CutAxis, type CutOptions, type PlanCut, type PlanLine, type SceneMesh } from './plancut';
-import { BOX_IDS, sectionKind } from './section';
+import { BOX_IDS, PLAN_CUT_HEIGHT, planCutZ, sectionKind } from './section';
+import type { TreeModel } from './tree';
 
 /** 절단 높이와 그 아래에 그릴 형상이 없을 때(빈 도면을 저장하지 않는다). 19차: 잘린 형상이 없어도 아래로 보이는 모서리가 있으면 저장한다 */
 export const PLAN_DXF_EMPTY = '이 층의 절단 높이(바닥 + 1.2 m)와 그 아래에 보이는 형상이 없어 DXF를 만들지 않았습니다.';
@@ -602,7 +608,8 @@ export function planCounts(cut: PlanCut): DrawingCounts {
  * 앱 장면(SceneBuilder의 products·meshes)에서 층 평면·단면 DXF 글까지: include(id)가 참인 요소를 cut(절단 평면 — 섹션 박스는 면의 사각형 clip까지)에서 자르고
  * 그 너머로 보이는 모서리를 더해(19차) DXF로. 그릴 것이 없으면 null(앱이 그 DxfJob의 empty 글을 알린다).
  * 너머 모서리는 큰 모형에서 몇 초 걸리므로 SLICE_MS마다 화면에 차례를 넘기고, 그때 live()가 거짓이면(문서를 바꿈) 그치고 null.
- * symbols(20차 — 층 평면만: 자른 요소 id들의 덧그림 자료를 워커에서 받는 길)를 주면 문 열림과 절단 높이 위의 보·지붕 모서리를 더한다(받지 못하면 null — 빼고 그린다)
+ * symbols(20차 — 층 평면만: 자른 요소 id들의 덧그림 자료를 워커에서 받는 길)를 주면 문 열림과 절단 높이 위의 보·지붕 모서리를 더한다(받지 못하면 null — 빼고 그린다).
+ * above(21차)는 그 보·지붕을 다른 층에서도 찾는 범위: include가 참이고 맨 아래가 장면 높이 top보다 낮은 것(맨 위 주석)
  */
 export async function cutDxf(
   scene: { products: ReadonlyMap<ExpressId, { meshes: readonly string[]; bbox: ArrayLike<number> }>; meshes: readonly SceneMesh[] },
@@ -611,6 +618,7 @@ export async function cutDxf(
   cut: CutOptions,
   live: () => boolean = () => true,
   symbols?: (ids: Uint32Array) => Promise<PlanSymbols | null>,
+  above?: { include: (id: ExpressId) => boolean; top: number },
 ): Promise<{ text: string; counts: DrawingCounts } | null> {
   const elements = planElements(scene.products, scene.meshes, include, layer);
   const plan = cutPlan(elements, cut);
@@ -629,12 +637,18 @@ export async function cutDxf(
   const seen = await run(beyondSteps(elements, cut));
   if (!seen) return null;
   Object.assign(plan, seen);
-  const extra = await symbols?.(Uint32Array.from(elements, (e) => e.id));
+  // 다른 층의 것(21차): 이 층에 그릴 요소가 없으면 찾지 않는다(위층 보만 든 도면을 만들지 않는다)
+  const others = above && elements.length ? planElements(scene.products, scene.meshes, above.include, layer).filter((e) => !e.empty && e.bbox![5]! > cut.z && e.bbox![2]! < above.top) : [];
+  const extra = await symbols?.(Uint32Array.from([...elements, ...others], (e) => e.id));
   if (!live()) return null;
   if (extra) {
     plan.swings = doorSwings(plan, extra.doors, cut.toMetre);
     // 절단 높이에서 올려다본다(수평 단면은 어느 쪽에서 봐도 도면 좌표가 같다 — plancut.ts drawingSign)
-    const over = extra.overhead.length ? await run(beyondSteps(elements, { ...cut, side: -1 }, new Set(extra.overhead))) : { beyond: [] };
+    const picked = new Set(extra.overhead);
+    const slab = (e: { layer: string }): boolean => e.layer.startsWith('IfcSlab');
+    const over = picked.size
+      ? await run(beyondSteps([...elements, ...others.filter((e) => picked.has(e.id) || slab(e))], { ...cut, side: -1 }, picked, new Set([...elements, ...others].filter(slab).map((e) => e.id))))
+      : { beyond: [] };
     if (!over) return null;
     plan.overhead = over.beyond;
   }
@@ -654,11 +668,29 @@ export interface DxfJob {
   saved: (c: DrawingCounts) => string;
   /** 문 열림과 절단 높이 위의 보·지붕을 더하는 도면(20차 — 층 평면) */
   symbols?: true;
+  /** 다른 층에 든 보·지붕을 찾을 범위(21차 — 층 격리가 그대로일 때만) */
+  above?: AboveScope;
 }
 
 /** 층 평면 DXF(17차): 절단 높이 z(장면 — section.ts planCutZ), 이름 <원본 이름>-<층 이름>-plan.dxf */
-export function planJob(z: number, storey: string, shift: readonly number[], toMetre: number): DxfJob {
-  return { cut: { z, shift, toMetre }, tail: `${storey}-plan`, empty: PLAN_DXF_EMPTY, saved: planSavedText, symbols: true };
+export function planJob(z: number, storey: string, shift: readonly number[], toMetre: number, above?: AboveScope): DxfJob {
+  return { cut: { z, shift, toMetre }, tail: `${storey}-plan`, empty: PLAN_DXF_EMPTY, saved: planSavedText, symbols: true, above };
+}
+
+/** 다른 층에 든 보·지붕을 찾을 범위(21차 — 맨 위 주석 「절단 높이 위」): 같은 건물의 요소들과 바로 위층의 절단 높이(장면 z, 위층이 없으면 Infinity) */
+export interface AboveScope {
+  ids: ReadonlySet<ExpressId>;
+  top: number;
+}
+
+/** 층 id의 범위: 트리에서 그 층을 감싼 건물(IfcBuilding — 없으면 맨 위 마디) 아래의 모든 요소와, 이 층 절단 높이보다 바닥이 높은 층 가운데 가장 낮은 층의 절단 높이 */
+export function storeyAbove(d: Pick<ModelIndexData, 'storeys' | 'shift'>, tree: TreeModel, id: ExpressId): AboveScope {
+  let n = tree.nodeOf(id);
+  while (n >= 0 && tree.className(n) !== 'IfcBuilding' && tree.t.parent[n]! >= 0) n = tree.t.parent[n]!;
+  const ids = new Set(n >= 0 ? tree.subtreeIds(n) : []);
+  const floor = d.storeys.find((s) => s.id === id)?.elevation ?? NaN;
+  const next = d.storeys.filter((s) => ids.has(s.id) && s.elevation > floor + PLAN_CUT_HEIGHT);
+  return { ids, top: Math.min(...next.map((s) => planCutZ(s, d.shift))) };
 }
 
 /** 코어 단면 평면(SectionState의 일부 — normal·p = offset, 앱이 단 id, 코어가 알린 축) */
