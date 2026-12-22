@@ -63,6 +63,7 @@ async function open(text = FILE) {
   return {
     info,
     edit,
+    undo: (): Promise<unknown> => send({ t: 'undo' }),
     /** 속성 칸에서 고치는 길 그대로(보이는 칸 → parseInput → editCommand). nth: 같은 속성이 여럿일 때의 차례 */
     async type(id: number, prop: string, typed: string, targets = [id]): Promise<void> {
       const set = (await info(id)).sets.find((s) => s.props.some((p) => p.name === prop))!;
@@ -198,5 +199,121 @@ describe('여러 요소를 함께 고칠 때의 단위(34차)', () => {
     expect((await one.lines()).join('\n')).toBe(UNITS);
     await one.type(11, 'Width', '0.3');
     expect(await widths(one)).toEqual(['200 mm', '0.3 m']);
+  });
+});
+
+/**
+ * 35차: 형식의 값을 물려받는 요소와 따로 적은 요소를 함께 고친다. 형식 T1(#50: #10 따로 적음 · #11 · #12)과 T2(#54: #13 · #14), 형식 없는 벽 #15(대소문자만 다른 제 세트)·#16(세트 없음).
+ * 속성 X는 요소마다 값의 IFC 형이 다르다
+ */
+const mixed = (schema: string): string => {
+  const wall = (n: number): string => `#${n}=IFCWALL('${g(n)}',$,'W${n}',$,$,$,$,$${schema === 'IFC2X3' ? '' : ',$'});`;
+  const rel = (n: number, on: string, set: number): string => `#${n}=IFCRELDEFINESBYPROPERTIES('${g(n)}',$,$,$,(${on}),#${set});`;
+  const set = (n: number, name: string, props: string): string => `#${n}=IFCPROPERTYSET('${g(n)}',$,'${name}',$,(${props}));`;
+  const kinds = ["IFCLABEL('a')", "IFCTEXT('a')", "IFCIDENTIFIER('a')", 'IFCREAL(0.5)', 'IFCINTEGER(2)', 'IFCBOOLEAN(.T.)', 'IFCLOGICAL(.U.)'];
+  return `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION((''),'2;1');
+FILE_NAME('a.ifc','2026-12-23T00:00:00',(''),(''),'','','');
+FILE_SCHEMA(('${schema}'));
+ENDSEC;
+DATA;
+#6=IFCPROJECT('${g(6)}',$,'P',$,$,$,$,$,$);
+${[10, 11, 12, 13, 14, 15, 16].map(wall).join('\n')}
+#50=IFCWALLTYPE('${g(50)}',$,'T1',$,$,(#52),$,$,$,.STANDARD.);
+#51=IFCRELDEFINESBYTYPE('${g(51)}',$,$,$,(#10,#11,#12),#50);
+${set(52, 'Pset_WallCommon', '#53,#59')}
+#53=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI30'),$);
+#54=IFCWALLTYPE('${g(54)}',$,'T2',$,$,$,$,$,$,.STANDARD.);
+#55=IFCRELDEFINESBYTYPE('${g(55)}',$,$,$,(#13,#14),#54);
+#56=IFCWALLTYPE('${g(56)}',$,'T3',$,$,$,$,$,$,.STANDARD.);
+#59=IFCPROPERTYSINGLEVALUE('Status',$,IFCLABEL('new'),$);
+${set(60, 'Pset_WallCommon', '#61')}
+#61=IFCPROPERTYSINGLEVALUE('FireRating',$,IFCLABEL('EI60'),$);
+${rel(62, '#10', 60)}
+${set(63, 'PSET_WALLCOMMON', '#64')}
+#64=IFCPROPERTYSINGLEVALUE('FIRERATING',$,IFCLABEL('EI15'),$);
+${rel(65, '#15', 63)}
+${kinds.map((v, i) => [`#${70 + i}=IFCPROPERTYSINGLEVALUE('X',$,${v},$);`, set(80 + i, 'Mine', `#${70 + i}`), rel(90 + i, `#${10 + i}`, 80 + i)].join('\n')).join('\n')}
+ENDSEC;
+END-ISO-10303-21;
+`;
+};
+
+describe('여러 요소와 형식을 함께 고친다(35차)', () => {
+  const WALLS = [10, 11, 12, 13, 14, 15, 16];
+  type Doc = Awaited<ReturnType<typeof open>>;
+  /** 벽마다 그 속성의 값(이름의 대소문자는 가리지 않는다) */
+  const values = async (f: Doc, prop: string): Promise<string[]> => {
+    const out: string[] = [];
+    for (const id of WALLS) out.push([...(await f.value(id, prop)), ...(await f.value(id, prop.toUpperCase()))].join('|'));
+    return out;
+  };
+  const ratings = (f: Doc): Promise<string[]> => values(f, 'FireRating');
+
+  it('형식의 값을 보며 고쳐도, 따로 적은 요소·형식 없는 요소까지 고른 요소마다 새 값이 보인다', async () => {
+    for (const schema of ['IFC2X3', 'IFC4', 'IFC4X3_ADD2']) {
+      const f = await open(mixed(schema));
+      expect(await ratings(f)).toEqual(['EI60', 'EI30', 'EI30', '', '', 'EI15', '']);
+      // #11(형식에서 물려받음)을 보며 #10(따로 적음)·#15(형식 없음, 대소문자만 다른 세트)·#16(세트도 없음)을 함께
+      await f.type(11, 'FireRating', 'EI90', [10, 15, 16, 11]);
+      const after = ['EI90', 'EI90', 'EI90', '', '', 'EI90', 'EI90'];
+      expect(await ratings(f)).toEqual(after);
+      // 저장한 글을 다시 열어도 같고, 세트는 #16의 것 하나만 늘고, 되돌리기 한 번이면 원본 글이다
+      const lines = await f.lines();
+      expect(await ratings(await open(lines.join('\n')))).toEqual(after);
+      expect(lines.filter((l) => /IFCPROPERTYSET\(.*WallCommon/i.test(l))).toHaveLength(4);
+      await f.undo();
+      expect((await f.lines()).join('\n')).toBe(mixed(schema));
+      // 따로 적은 값을 보며 고치면 고른 요소에만 적는다
+      await f.type(10, 'FireRating', 'EI90', [11, 10]);
+      expect(await ratings(f)).toEqual(['EI90', 'EI90', 'EI30', '', '', 'EI15', '']);
+    }
+  });
+
+  it('그 세트가 없는 형식이 여럿이면 형식마다 세트를 하나씩 단다(IFC2X3 DefinesType SET [0:1])', async () => {
+    const text = mixed('IFC2X3').replace('(#13,#14),#54', '(#13),#54').replace('#56=', `#57=IFCRELDEFINESBYTYPE('${g(57)}',$,$,$,(#14),#56);\n#56=`);
+    const f = await open(text);
+    await f.type(11, 'Status', 'old', [13, 14, 11]);
+    expect(await values(f, 'Status')).toEqual(['old', 'old', 'old', 'old', 'old', '', '']);
+    const sets = (await f.lines()).filter((l) => /^#(54|56)=/.test(l)).map((l) => /\(#(\d+)\)/.exec(l)?.[1]);
+    expect(sets.every(Boolean)).toBe(true);
+    expect(new Set(sets).size).toBe(2);
+  });
+
+  it('고른 것 어디에도 형식이 없으면 형식에 적으라는 명령은 전처럼 거절한다', async () => {
+    const f = await open(mixed('IFC4'));
+    await expect(f.edit({ c: 'setProp', targets: [15, 16], pset: 'P', prop: 'Q', value: { type: 'IFCLABEL', value: 'v' }, scope: 'type' })).rejects.toThrow(/타입이 없습니다/);
+  });
+
+  it('함께 고른 속성은 갈래가 같으면 제 IFC 형을 지키고, 다르거나 그 형에 넣을 수 없으면 보인 속성의 형으로 적는다', async () => {
+    const kinds = async (primary: number, others: number[], typed: string): Promise<string[]> => {
+      const f = await open(mixed('IFC4'));
+      await f.type(primary, 'X', typed, [...others, primary]);
+      const lines = await f.lines();
+      return [primary, ...others].map((id) => /'X',\$,(.*),\$\);$/.exec(lines.find((l) => l.startsWith(`#${id + 60}=`))!)![1]!);
+    };
+    expect(await kinds(10, [11, 12], 'b')).toEqual(["IFCLABEL('b')", "IFCTEXT('b')", "IFCIDENTIFIER('b')"]);
+    expect(await kinds(13, [14], '3')).toEqual(['IFCREAL(3.)', 'IFCINTEGER(3)']);
+    expect(await kinds(13, [14], '3.5')).toEqual(['IFCREAL(3.5)', 'IFCREAL(3.5)']);
+    expect(await kinds(15, [16], 'false')).toEqual(['IFCBOOLEAN(.F.)', 'IFCLOGICAL(.F.)']);
+    // IfcBoolean에는 알 수 없음이 없다
+    expect(await kinds(16, [15], '')).toEqual(['IFCLOGICAL(.U.)', 'IFCLOGICAL(.U.)']);
+    expect(await kinds(10, [13, 15], 'b')).toEqual(["IFCLABEL('b')", "IFCLABEL('b')", "IFCLABEL('b')"]);
+    expect(await kinds(10, [13], '')).toEqual(['$', '$']);
+  });
+
+  it('코드가 같은 다른 참조로 이미 분류한 요소에는 다시 붙이지 않는다', async () => {
+    const extra = [
+      "#100=IFCCLASSIFICATION('s','1',$,'Uni',$,$,$);",
+      "#101=IFCCLASSIFICATIONREFERENCE($,'Pr_20',$,#100,$,$);",
+      "#102=IFCCLASSIFICATIONREFERENCE($,'Pr_20',$,#100,$,$);",
+      `#103=IFCRELASSOCIATESCLASSIFICATION('${g(103)}',$,$,$,(#11),#101);`,
+      `#104=IFCRELASSOCIATESCLASSIFICATION('${g(104)}',$,$,$,(#10),#102);`,
+    ];
+    const f = await open(mixed('IFC4').replace('#50=', `${extra.join('\n')}\n#50=`));
+    await f.edit({ c: 'classify', targets: [10, 11, 12], system: { name: 'Uni' }, ref: { identification: 'Pr_20' } });
+    const rels = (await f.lines()).filter((l) => l.includes('IFCRELASSOCIATESCLASSIFICATION'));
+    expect(rels.map((l) => /\((#[\d,#]+)\),#\d+\);$/.exec(l)![1])).toEqual(['#11,#12', '#10']);
   });
 });

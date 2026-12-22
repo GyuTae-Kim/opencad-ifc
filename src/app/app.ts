@@ -27,7 +27,7 @@ import { fmtBytes, fmtCount, readErrorText, unitSymbol } from './format';
 import { closeMenu, openMenu, tabs, type MenuItem } from './menu';
 import { REDIRECT_TEXT, REFUSAL_TEXT, addressDialog, confirmCrossOrigin, crossOriginFailText } from './openurl';
 import { classList, diagnosticsView, storeyList, typeList, type Diagnostic } from './panels';
-import { propsView, replaceProps } from './propsview';
+import { propsView, replaceProps, withSameType } from './propsview';
 import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } from './recent';
 import { saveBlob, saveReportDialog, type FileHandleLike, type SaveOutcome } from './save';
 import type { MeasureKind, MeasureTool } from './measure';
@@ -160,7 +160,7 @@ export class IfcApp {
   private readonly sectionBar: HTMLElement;
   /** 섹션 박스 손잡이 칸(3D 보기 위 — 손잡이는 섹션 박스 도구가 넣는다, 9차) */
   private readonly boxLayer: HTMLElement;
-  private readonly status: { schema: HTMLElement; unit: HTMLElement; count: HTMLElement; geom: HTMLElement; progress: HTMLProgressElement; sel: HTMLElement; iso: HTMLElement; measure: HTMLElement; box: HTMLElement; dirty: HTMLElement; cancel: HTMLButtonElement };
+  private readonly status: { schema: HTMLElement; unit: HTMLElement; count: HTMLElement; geom: HTMLElement; progress: HTMLProgressElement; sel: HTMLElement; iso: HTMLElement; measure: HTMLElement; map: HTMLElement; box: HTMLElement; dirty: HTMLElement; cancel: HTMLButtonElement };
   private readonly btn: Record<'open' | 'fit' | 'views' | 'section' | 'measure' | 'xray' | 'color' | 'schedule' | 'undo' | 'redo' | 'save' | 'left' | 'right' | 'theme' | 'more', HTMLButtonElement>;
 
   // 문서 상태
@@ -355,12 +355,13 @@ export class IfcApp {
       sel: h('span', { class: 'st' }),
       iso: h('span', { class: 'st iso', hidden: true }),
       measure: h('span', { class: 'st measure', hidden: true }),
+      map: h('span', { class: 'st map', hidden: true }),
       box: h('span', { class: 'st box', hidden: true }),
       dirty: h('span', { class: 'st dirty', hidden: true }, '● 고친 내용 있음'),
       cancel,
     };
     const s = this.status;
-    const statusBar = h('footer', { class: 'status', role: 'status' }, s.schema, s.unit, s.count, s.geom, s.progress, s.cancel, s.sel, s.iso, s.measure, s.box, s.dirty);
+    const statusBar = h('footer', { class: 'status', role: 'status' }, s.schema, s.unit, s.count, s.geom, s.progress, s.cancel, s.sel, s.iso, s.measure, s.map, s.box, s.dirty);
     this.workEl = h('div', { class: 'work', hidden: true }, top, h('div', { class: 'main' }, this.leftPanel, view, this.rightPanel), statusBar);
     this.wireToolbar();
     this.viewHost.addEventListener('pointerdown', () => (this.touchedView = true));
@@ -906,6 +907,8 @@ export class IfcApp {
           units: () => ({ length: this.index?.lengthUnit ?? { name: 'm', toMetre: 1 }, area: this.index?.areaUnit }),
           mesh: (id) => this.builder?.mesh(id),
           plan: () => this.planned !== null,
+          map: () => this.index?.map,
+          mapped: (text) => this.mapStatus(text),
         });
         // 면적 측정: 마우스·펜 아래 면 미리 강조(8차)
         this.mtool.watchHover(this.viewHost);
@@ -1417,6 +1420,10 @@ export class IfcApp {
       return;
     }
     if (!same) box.replaceChildren(h('p', { class: 'note' }, '속성을 불러오는 중…'));
+    const targets = (): number[] => {
+      const own = [...this.selected].filter((x) => !(this.tree && this.tree.flagsOf(x) & TREE_SPATIAL) || x === id);
+      return own.length ? own : [id];
+    };
     this.client.element(id).then(
       (info: ElementInfo) => {
         if (token !== this.propsToken) return;
@@ -1427,10 +1434,8 @@ export class IfcApp {
             {
               edit: (cmd) => this.edit(cmd),
               copy: (text, what) => this.copy(text, what),
-              targets: () => {
-                const own = [...this.selected].filter((x) => !(this.tree && this.tree.flagsOf(x) & TREE_SPATIAL) || x === id);
-                return own.length ? own : [id];
-              },
+              targets,
+              reach: () => withSameType(this.index?.types ?? [], targets()),
             },
             this.selected.size,
           ),
@@ -1854,8 +1859,15 @@ export class IfcApp {
     this.say(this.status.box, text ?? '');
   }
 
+  /** 찍은 점의 지도 좌표 글(한국어 원문 — null이면 감춘다) */
+  private mapStatus(text: string | null): void {
+    this.status.map.hidden = !text;
+    this.say(this.status.map, text ?? '');
+  }
+
   private onMeasure(m: MeasureResult | null): void {
     this.measured = m;
+    this.mtool?.tellPoint();
     if (this.measureKind !== 'distance') return;
     this.status.measure.hidden = false;
     this.say(this.status.measure, (m && this.mtool?.distanceLines(m)[0]) || '두 점을 누르세요');

@@ -21,6 +21,8 @@ export interface PropEntry {
   view: PropertyView;
   /** 표시 글(단위 포함) */
   label: string;
+  /** 모형 단위로 맞춘 표시 글 — 색칠 범례·일람표의 글(속성에 다른 단위가 붙어 label과 다를 때만) */
+  common?: string;
   /** 숫자면 모형 단위로 맞춘 값 */
   norm?: number;
   /** 숫자의 단위 종류(LENGTHUNIT…) */
@@ -134,10 +136,18 @@ function entry(view: PropertyView, num?: Pick<Decoded, 'norm' | 'unitType' | 'sc
   if (num?.norm !== undefined && Number.isFinite(num.norm)) e.norm = num.norm;
   if (num?.unitType) e.unitType = num.unitType;
   if (num?.scale) e.scale = num.scale;
+  if (e.norm !== undefined) setCommon(e, inScale(e.norm, e.scale));
   if (v.k === 'bool') e.bool = v.v;
   if (v.k === 'enum') e.texts = v.v;
   else if (v.k === 'list') e.texts = v.v.map(valueLabel);
   return e;
+}
+
+const inScale = (v: number, scale: UnitInfo | undefined): PropValue => (scale?.symbol ? { k: 'num', v, unit: scale.symbol } : { k: 'num', v });
+
+function setCommon(e: PropEntry, v: PropValue): void {
+  const text = valueLabel(v);
+  if (text !== e.label) e.common = text;
 }
 
 function parseSet(store: EntityStore, id: ExpressId, units: ModelUnits): ParsedSet | null {
@@ -221,6 +231,13 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
       const bounds = given.map((d) => d.norm ?? NaN).filter(Number.isFinite);
       if (bounds.length) e.bounds = bounds;
       setScale(e, given);
+      if (bounds.length === given.length) {
+        const common: PropValue = { k: 'range' };
+        if (lo.value.k === 'num') common.lower = lo.norm!;
+        if (up.value.k === 'num') common.upper = up.norm!;
+        if (e.scale?.symbol) common.unit = e.scale.symbol;
+        setCommon(e, common);
+      }
     } else {
       // 상한·하한은 IfcValue라 글(IfcLabel·IfcDate…)일 수도 있다 — 범위 꼴(contracts)은 숫자만 받아 버려지고 빈칸이 되었으니 속성 칸의 범위 꼴(「하한 ~ 상한」) 글로 보인다
       const text = (d: Decoded) => valueLabel(d.value);
@@ -267,6 +284,8 @@ function withNums(e: PropEntry, ds: readonly Decoded[]): void {
   const nums = ds.map((d) => (d.value.k === 'num' ? (d.norm ?? NaN) : NaN)).filter(Number.isFinite);
   if (nums.length) e.nums = nums;
   setScale(e, ds);
+  // 값이 모두 수일 때만 — 글이 섞인 목록은 적힌 글 그대로 둔다
+  if (nums.length && nums.length === ds.length) setCommon(e, { k: 'list', v: nums.map((x) => inScale(x, e.scale)) });
 }
 
 /** 범위·열거·목록 값의 척도 단위(검색에 단위를 붙여 넣은 수를 맞출 때 — 27차) */

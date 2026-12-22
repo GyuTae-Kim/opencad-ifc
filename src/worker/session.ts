@@ -7,7 +7,7 @@
  */
 import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, ModelId, ModelIndexData, ProductJob, Query, ToModel } from '../contracts';
 import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
-import { buildModelIndex, colorBy, elementInfo, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, schedule, search } from '../ifc/model';
+import { buildModelIndex, colorBy, elementInfo, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search } from '../ifc/model';
 import { buildProducts, contextWcs, modelContext, planProductJob, productAnchor, productMatrix, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
 import { identity, transformPoint } from '../kernel/math';
 import { Writer } from '../ifc/write';
@@ -118,6 +118,8 @@ export class ModelSession {
       const p = safe(() => productAnchor(store, id));
       return p && metres(...p);
     });
+    const map = safe(() => mapConversion(store, modelContext(store)));
+    if (map) index.map = sceneMap(store, map, index.shift);
     // 배치는 원점인데 형상의 점에 먼 좌표를 적은 파일(제품마다 세지 않아 개수는 없다)
     if (Math.hypot(...index.shift) > 10_000 && !index.diagnostics.some((d) => d.code === 'farFromOrigin')) index.diagnostics.push({ code: 'farFromOrigin', level: 'warn', detail: '10 km' });
     // 열기 경고: 글은 화면 표(panels DIAGNOSTIC_TEXT)가 코드로 고르고 언어마다 옮긴다. 경고의 한국어 문장은 넘기지 않고 개수와

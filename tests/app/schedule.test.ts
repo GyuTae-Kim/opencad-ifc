@@ -166,6 +166,19 @@ describe('property paths', () => {
     expect(parsePathList('Name, Pset_A.B, ???')).toEqual({ paths: [{ attr: 'Name' }, { pset: 'Pset_A', prop: 'B' }], bad: ['???'] });
   });
 
+  // 35차: 이름에 쉼표가 든 속성은 열·합계에 넣을 길이 없었다
+  it('keeps a path in double quotes together when a name contains a comma, and reads every other text as before', () => {
+    const width = { pset: 'Pset_X', prop: 'Width, nominal' };
+    expect(parsePathList('Name, "Pset_X.Width, nominal" ,"Pset_X.Width, nominal"\nPset_A.B')).toEqual({ paths: [{ attr: 'Name' }, width, width, { pset: 'Pset_A', prop: 'B' }], bad: [] });
+    expect(parsePathList('"Pset_X.12"" pipe, steel"')).toEqual({ paths: [{ pset: 'Pset_X', prop: '12" pipe, steel' }], bad: [] });
+    expect(parsePathList('"nothing, here"')).toEqual({ paths: [], bad: ['nothing, here'] });
+    expect(droppedSums('"Pset_X.Width, nominal", Name')).toBe('합계에서 뺀 경로: Name — 값이 수가 아니라 글이라 더할 수 없습니다');
+    // 짝이 없거나 이름 속에 든 따옴표는 이름의 글자다
+    expect(parsePathList('Pset_X.12" pipe, Pset_X.6" pipe, Name').paths).toEqual([{ pset: 'Pset_X', prop: '12" pipe' }, { pset: 'Pset_X', prop: '6" pipe' }, { attr: 'Name' }]);
+    expect(parsePathList('"Pset_X.A, Name')).toEqual({ paths: [{ pset: '"Pset_X', prop: 'A' }, { attr: 'Name' }], bad: [] });
+    expect(parsePathList(' ,, \n Name ,\r\n Tag')).toEqual({ paths: [{ attr: 'Name' }, { attr: 'Tag' }], bad: [] });
+  });
+
   // 16차: 경로 이름은 한국어로만 읽어, 다른 언어 화면에서 고르기·범례·머리에 보이는 이름(「Storey」·「Materialdicke」)을 넣으면 「읽지 못한 경로」였다
   it('reads the path names in the screen language as well as in Korean, ignoring case and extra spaces', () => {
     const names: [string, string[]][] = [

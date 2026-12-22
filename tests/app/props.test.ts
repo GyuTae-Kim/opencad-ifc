@@ -5,7 +5,7 @@ import '../../site/i18n.mjs';
 import { IfcApp, readBytes } from '../../src/app/app';
 import { ModelClient, type WorkerLike } from '../../src/app/client';
 import { scheduleCsv } from '../../src/app/csv';
-import { editCommand, inputType, parseInput, propsView, replaceProps, type PropsHost } from '../../src/app/propsview';
+import { editCommand, inputType, parseInput, propsView, replaceProps, withSameType, type PropsHost } from '../../src/app/propsview';
 import { fmtValue, readNumber } from '../../src/app/format';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
 import type { EditCommand, PropPath, ScheduleResult, ToModel } from '../../src/contracts';
@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 function host() {
-  return { edit: vi.fn<PropsHost['edit']>(async (_: EditCommand) => undefined), copy: vi.fn<PropsHost['copy']>(), targets: () => [10] } satisfies PropsHost;
+  return { edit: vi.fn<PropsHost['edit']>(async (_: EditCommand) => undefined), copy: vi.fn<PropsHost['copy']>(), targets: () => [10], reach: () => 3 } satisfies PropsHost;
 }
 
 describe('property panel', () => {
@@ -151,7 +151,7 @@ describe('property panel', () => {
       row.querySelector<HTMLButtonElement>('td.act button')!.click();
       return row;
     };
-    expect(open('FireRating').querySelector('td.v')!.textContent).toContain('형식의 값이라 이 형식을 쓰는 요소 3개가 모두 바뀝니다');
+    expect(open('FireRating').querySelector('td.v')!.textContent).toContain('형식의 값이라 같은 형식을 쓰는 요소 3개가 모두 바뀝니다(고르지 않은 요소에 따로 적은 값은 그대로)');
     expect(open('Name').querySelector('td.v')!.textContent).not.toContain('형식의 값');
   });
 
@@ -172,7 +172,7 @@ describe('property panel', () => {
     el.querySelector<HTMLButtonElement>('details.pset td.act button')!.click();
     const input = cell.querySelector('input')!;
     expect(document.activeElement).toBe(input);
-    expect(document.getElementById(input.getAttribute('aria-describedby')!)!.textContent).toBe('형식의 값이라 이 형식을 쓰는 요소 3개가 모두 바뀝니다');
+    expect(document.getElementById(input.getAttribute('aria-describedby')!)!.textContent).toBe('형식의 값이라 같은 형식을 쓰는 요소 3개가 모두 바뀝니다(고르지 않은 요소에 따로 적은 값은 그대로)');
     input.scrollIntoView = () => void log.push('넣는 칸');
     await Promise.resolve();
     translator.disconnect();
@@ -323,6 +323,27 @@ describe('property panel', () => {
     const el = propsView(wallInfo(), host(), 3);
     // 25차: 「첫 요소」라고 적었는데 보이는 것은 마지막에 고른 요소(IfcApp.select의 primary)다
     expect(el.querySelector('.note')!.textContent).toContain('3개를 골랐습니다. 마지막에 고른 요소의 속성을 보입니다');
+    // 35차: 함께 고른 층·실은 고치는 대상이 아닌데도 「모두에 적용」이라 했다
+    expect(el.querySelector('.note')!.textContent).toContain('고친 값은 함께 고른 층·실 같은 공간 구조를 뺀 1개에 적용됩니다');
+    const all = propsView(wallInfo(), { ...host(), targets: () => [10, 11, 12] }, 3);
+    expect(all.querySelector('.note')!.textContent).toContain('고친 값은 고른 요소 모두에 적용됩니다');
+  });
+
+  // 35차: 고른 요소의 형식이 여럿이면 보인 요소의 형식을 쓰는 수만 알렸다
+  it('counts the elements of every type in the selection for a type value, and says nothing when no other element changes', () => {
+    const types = [
+      { id: 50, cls: 1, name: 'T1', instances: Uint32Array.of(10, 11, 12) },
+      { id: 54, cls: 1, name: 'T2', instances: Uint32Array.of(13, 14) },
+      { id: 56, cls: 1, name: 'T3', instances: Uint32Array.of(20) },
+    ];
+    expect([[10], [10, 13], [10, 13, 15], [20], [15], []].map((ids) => withSameType(types, ids))).toEqual([3, 5, 6, 1, 1, 0]);
+    const note = (targets: number[]): string | undefined => {
+      const el = propsView(wallInfo(), { ...host(), targets: () => targets, reach: () => withSameType(types, targets) }, targets.length);
+      const row = [...el.querySelectorAll('tr')].find((r) => r.querySelector('th')?.textContent === 'FireRating')!;
+      row.querySelector<HTMLButtonElement>('td.act button')!.click();
+      return /요소 (\d+)개가/.exec(row.querySelector('td.v')!.textContent!)?.[1];
+    };
+    expect([note([10]), note([13, 10]), note([10, 11, 12])]).toEqual(['3', '5', undefined]);
   });
 });
 

@@ -660,6 +660,8 @@ describe('narrow screens held sideways (29차)', () => {
     const css = readFileSync('src/app/styles.css', 'utf8').replace(/\/\*[^]*?\*\//g, '');
     // 844 폭 독일어에서 「● Ungespeicherte Änderungen」이 화면 밖(917 px)에 있었다. 첫 규칙이 미디어 묶음 밖의 것
     expect(/^\.status \{([^{}]*)\}/m.exec(css)![1]).toMatch(/flex-wrap: wrap/);
+    // 35차: 한 줄이 휴대폰 폭보다 긴 측정 안내(독일어 면적 711 px)와 찍은 점의 지도 좌표는 그 글 안에서 줄을 바꾼다
+    for (const sel of ['.st.measure', '.st.map']) expect([...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].some((m) => m[1]!.split(',').some((x) => x.trim() === sel) && /white-space: normal/.test(m[2]!)), sel).toBe(true);
     const touch = [...css.matchAll(/@media \(pointer: coarse\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)].map((m) => m[1]!).join('');
     const [w, hh] = /\.props \.icon-btn \{\s*min-width: (\d+)px;\s*min-height: (\d+)px/.exec(touch)!.slice(1).map(Number);
     expect(Math.min(w!, hh!)).toBeGreaterThanOrEqual(24);

@@ -51,7 +51,8 @@ export function pathValue(store: EntityStore, id: ExpressId, path: PropPath): Pa
     const e = 'pset' in path ? propEntry(store, id, path.pset, path.prop) : propEntry(store, id, path.qto, path.q);
     if (!e || e.view.value.k === 'none') return undefined;
     if (e.norm !== undefined) return numeric(e.norm, e.scale);
-    return e.label ? labelled(e.label, e.view.value) : undefined;
+    // 범위·목록도 모형 단위로 맞춘 글(35차 — 전에는 mm 모형의 「0.1 ~ 0.2 m」와 「100 ~ 200 mm」가 범례의 두 줄로 갈렸다)
+    return e.label ? labelled(e.common ?? e.label, e.view.value) : undefined;
   }
   if ('material' in path) {
     const m = materialOf(store, id);

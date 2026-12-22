@@ -510,6 +510,23 @@ describe('검색에 넣은 글과 속성 칸에 보이는 값(27차, 실제 저�
     expect.soft(find('Len', '=', '3.28084 ft')).toBe('12');
   });
 
+  it('다른 단위가 붙은 수·목록·범위는 속성 칸의 글과 범례·일람표의 글 어느 쪽으로도 찾고, 견줄 수 없는 단위는 「다름」도 찾지 않는다(35차)', () => {
+    const label = (id: number, name: string) => pathValue(store, id, { pset: 'PS', prop: name })?.label;
+    // mm 모형의 1 m: 속성 칸은 「1 m」, 범례는 「1000 mm」
+    expect.soft(label(102, 'Len')).toBe('1000 mm');
+    expect.soft(find('Len', '~', '1000')).toBe('12'); // 고치기 전: 1
+    expect.soft(find('Len', '~', '1 m')).toBe('2');
+    // 목록·범위도 범례·일람표에서 모형 단위로 — 고치기 전: 30 m · 1 ~ 2 m
+    expect.soft([label(101, 'Li'), label(102, 'Li'), label(104, 'Rng')]).toEqual(['10 mm, 30 mm', '30000 mm', '1000 ~ 2000 mm']);
+    expect.soft(find('Rng', '=', '1000 ~ 2000 mm')).toBe('4');
+    expect.soft(find('Rng', '=', '1 ~ 2 m')).toBe('4');
+    expect.soft(find('Li', '~', '30000')).toBe('2');
+    // 고치기 전: 12346 · 12 · 4 · 5
+    for (const [name, unit] of [['Len', 'foo'], ['Li', 'kg'], ['Rng', 'kg'], ['Ratio', 'm']] as const) expect.soft(find(name, '!=', `1 ${unit}`), name).toBe('');
+    expect.soft(find('Rng', '!=', '1 m')).toBe('4');
+    expect.soft(find('Code', '!=', '90 sec')).toBe('12456');
+  });
+
   it('글로 적힌 번호는 글로 견준다 — 「007」이 「7」을, 「1.10」이 「1.1」을 찾지 않게', () => {
     expect.soft(find('Code', '=', '007')).toBe('1');
     expect.soft(find('Code', '=', '7')).toBe('2');

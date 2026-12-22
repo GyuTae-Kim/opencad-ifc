@@ -4,7 +4,7 @@
  * - 고칠 수 있는 값(editable)은 연필 단추로 그 자리에서 고친다 — Enter로 적용, Esc로 그만. 적용은 host.edit가 EditCommand로 바꿔 워커에 보낸다.
  * - 분류 추가는 아래 작은 칸(체계 이름·코드·이름)으로 classify 명령을 만든다.
  */
-import type { EditCommand, ElementInfo, PropInput, PropertySetView, PropertyView } from '../contracts';
+import type { EditCommand, ElementInfo, ModelIndexData, PropInput, PropertySetView, PropertyView } from '../contracts';
 import { data, h, icon, nameData } from './dom';
 import { fmtValue, readNumber, valueIsUi } from './format';
 
@@ -18,6 +18,8 @@ export interface PropsHost {
   copy(text: string, what: string): void;
   /** 고른 요소 전체(편집 대상 — 여럿이면 모두에 같은 값) */
   targets(): number[];
+  /** 편집 대상과, 그것들의 형식을 함께 쓰는 요소를 모두 센 수(형식의 값을 고칠 때 바뀌는 범위) */
+  reach(): number;
 }
 
 export const KIND_TEXT: Record<PropertySetView['kind'], string> = {
@@ -77,10 +79,15 @@ export function replaceProps(box: HTMLElement, view: HTMLElement): void {
   (at('tr', row)?.querySelector('button') ?? at('details', set)?.querySelector('summary') ?? view.querySelector('button'))?.focus({ preventScroll: true });
 }
 
-/** 패널 본문(요소 하나). count는 고른 요소 수(여럿이면 안내를 단다) */
+/** 패널 본문(요소 하나). count는 고른 요소 수(여럿이면 안내를 단다 — 함께 고른 공간 구조는 고치는 대상이 아니라 그 수를 뺀다) */
 export function propsView(info: ElementInfo, host: PropsHost, count = 1): HTMLElement {
   const box = h('div', { class: 'props' });
-  if (count > 1) box.append(h('p', { class: 'note' }, `${count}개를 골랐습니다. 마지막에 고른 요소의 속성을 보입니다. 고친 값은 고른 요소 모두에 적용됩니다.`));
+  if (count > 1) {
+    // 35차 전에는 층·실을 함께 골라도 「모두에 적용」이라 했다
+    const n = host.targets().length;
+    const said = n < count ? `${count}개를 골랐습니다. 마지막에 고른 요소의 속성을 보입니다. 고친 값은 함께 고른 층·실 같은 공간 구조를 뺀 ${n}개에 적용됩니다.` : `${count}개를 골랐습니다. 마지막에 고른 요소의 속성을 보입니다. 고친 값은 고른 요소 모두에 적용됩니다.`;
+    box.append(h('p', { class: 'note' }, said));
+  }
   const guidBtn = h('button', { type: 'button', class: 'icon-btn', title: 'GUID 복사', 'aria-label': 'GUID 복사' });
   guidBtn.append(icon('copy', 14));
   guidBtn.addEventListener('click', () => host.copy(info.guid, 'GUID'));
@@ -153,6 +160,14 @@ export function editCommand(set: PropertySetView, p: PropertyView, value: PropIn
 
 /** 형식 값 안내의 id 차례(칸 여럿을 함께 열 수 있다) */
 let wideId = 0;
+
+/** ids와 그 형식을 함께 쓰는 요소를 모두 센 수(PropsHost.reach) */
+export function withSameType(types: ModelIndexData['types'], ids: readonly number[]): number {
+  const own = new Set(ids);
+  const all = new Set(ids);
+  for (const t of types) if (t.instances.some((x) => own.has(x))) for (const x of t.instances) all.add(x);
+  return all.size;
+}
 
 /** 값이 빈 속성에 고를 수 있는 형. 파일이 빈 값($)에는 형을 적지 않아, 전에는 수와 예·아니요도 글(IfcLabel)로 적혔다(33차) */
 const PLAIN_TYPES: Record<string, string> = { IFCLABEL: '글', IFCBOOLEAN: '예/아니요', IFCREAL: '수', IFCINTEGER: '정수' };
@@ -264,7 +279,9 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   const no = h('button', { type: 'button', class: 'mini' }, '취소');
   no.addEventListener('click', cancel);
   // 형식의 값은 고르지 않은 요소까지 바뀌므로 적용하기 전에 알린다(28차 — 요소 세트는 고른 요소만 바뀐다)
-  const wide = set.source === 'type' && set.sharedBy > 1 ? h('span', { class: 'note', id: `edit-wide-${++wideId}` }, `형식의 값이라 이 형식을 쓰는 요소 ${set.sharedBy}개가 모두 바뀝니다`) : null;
+  // 고른 요소의 형식이 여럿이면 그 형식들이 모두 바뀐다(35차 — 전에는 보인 요소의 형식만 셌다). 요소에 따로 적은 값이 있으면 형식의 값이 바뀌어도 그대로다
+  const reach = set.source === 'type' ? host.reach() : 0;
+  const wide = reach > host.targets().length ? h('span', { class: 'note', id: `edit-wide-${++wideId}` }, `형식의 값이라 같은 형식을 쓰는 요소 ${reach}개가 모두 바뀝니다(고르지 않은 요소에 따로 적은 값은 그대로)`) : null;
   // 초점이 칸으로 바로 가므로 화면 읽기에도 안내를 잇는다
   if (wide) input.setAttribute('aria-describedby', wide.id);
   cell.replaceChildren(h('span', { class: 'edit' }, kind, input, ok, no, wide, said, err));
