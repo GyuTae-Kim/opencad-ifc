@@ -56,8 +56,8 @@ export class ComparePanel {
   private state: Row['state'] | null = null;
   private kind: Change | null = null;
   private cls: string | null = null;
-  /** 도는 견주기(취소·닫기에서 멈춘다) */
-  private running: { client: ModelClient; stop: boolean } | null = null;
+  /** 도는 견주기(취소·닫기에서 멈춘다). edited는 도는 동안 모형을 고쳤는지 */
+  private running: { client: ModelClient; stop: boolean; edited: boolean } | null = null;
 
   constructor(private readonly host: CompareHost) {
     this.input.addEventListener('change', () => {
@@ -77,9 +77,11 @@ export class ComparePanel {
 
   /** 모형을 고쳤을 때 */
   changed(): void {
+    if (this.running) this.running.edited = true;
     if (!this.result || this.stale) return;
     this.stale = true;
-    this.draw();
+    // 도는 동안에는 진행 화면을 둔다(취소하면 앞 결과를 알림과 함께 다시 그린다)
+    if (!this.running) this.draw();
   }
 
   private stop(): void {
@@ -102,7 +104,7 @@ export class ComparePanel {
     if (!index) return;
     if (!/\.(ifc|ifczip)$/i.test(file.name)) return this.host.notify('error', '.ifc·.ifczip 파일만 열 수 있습니다.');
     this.stop();
-    const job = (this.running = { client: this.host.other?.() ?? new ModelClient({ createModelWorker }), stop: false });
+    const job = (this.running = { client: this.host.other?.() ?? new ModelClient({ createModelWorker }), stop: false, edited: false });
     const text = h('span', { role: 'status' }, '앞 판을 읽는 중');
     const bar = h('progress', { max: 1, value: 0, 'aria-label': '견주기 진행' });
     const cancel = this.button('취소', () => this.finish());
@@ -119,7 +121,7 @@ export class ComparePanel {
       if (job.stop || !r) return;
       this.file = file;
       this.result = r;
-      this.stale = false;
+      this.stale = job.edited;
       this.state = this.kind = this.cls = null;
       this.finish();
       this.paint();

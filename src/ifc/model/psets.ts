@@ -830,7 +830,6 @@ function standardType(set: string, prop: string): string | undefined {
   return STANDARD_SETS.test(set) ? Object.keys(STANDARD_TYPES).find((t) => STANDARD_TYPES[t]!.split(' ').includes(prop.toLowerCase())) : undefined;
 }
 
-/** 요소 하나의 속성 패널 자료(contracts ElementInfo) */
 /** 요소에 붙은 세트와, 형식에서 물려받은 세트(hide — 같은 이름의 요소 세트가 덮은 속성, 소문자) */
 export function effectiveSets(store: EntityStore, id: ExpressId, type: ExpressId): { set: ParsedSet; source: 'occurrence' | 'type'; hide?: Set<string> }[] {
   // 타입 객체를 고르면 그 타입의 세트(HasPropertySets 포함)가 자기 세트다
@@ -855,6 +854,7 @@ export function forgetSets(store: EntityStore, most: number): void {
   if (parsed.size > most) parsed.clear();
 }
 
+/** 요소 하나의 속성 패널 자료(contracts ElementInfo) */
 export function elementInfo(store: EntityStore, id: ExpressId, units: ModelUnits = modelUnits(store), model = 0): ElementInfo {
   const idx = psetIndex(store);
   const info: ElementInfo = {

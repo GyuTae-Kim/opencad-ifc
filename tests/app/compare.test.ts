@@ -312,6 +312,25 @@ describe('비교 탭', () => {
     expect(el.textContent).not.toContain('견준 뒤에');
   });
 
+  it('견주는 도중에 고치면 진행 화면을 덮지 않고, 끝난 결과와 취소한 뒤의 앞 결과에 알린다', async () => {
+    const { app, el, button, pick } = await start(file(PARTS));
+    const edited = (): void => (app as unknown as { comparePanel: { changed(): void } }).comparePanel.changed();
+    const note = (): boolean => el.textContent!.includes('견준 뒤에 고친 내용은 들어 있지 않습니다.');
+    pick(file(PARTS));
+    edited();
+    expect(!!el.querySelector('.compare-run')).toBe(true);
+    await until(() => el.querySelector('.compare-file'));
+    expect(note()).toBe(true);
+    pick(file(PARTS));
+    await until(() => el.querySelector('.compare-file'));
+    expect(note()).toBe(false);
+    pick(file(PARTS));
+    edited();
+    expect(!!el.querySelector('.compare-run')).toBe(true);
+    button('취소').click();
+    expect([!!el.querySelector('.compare-file'), note()]).toEqual([true, true]);
+  });
+
   it('도는 중에 취소하거나 모형을 닫으면 앞 판의 워커를 버리고, 읽지 못한 파일은 까닭을 알린다', async () => {
     const ended = vi.fn();
     class Watched extends LocalWorker {
