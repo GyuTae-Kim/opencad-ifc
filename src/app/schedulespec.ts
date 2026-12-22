@@ -2,8 +2,22 @@
  * 일람표 고르기 → 워커 일람표 질의(ScheduleSpec)(순수, DOM 없음). 앱의 일람표 대화 상자(schedule.ts)와 IFC CSV 변환 쪽(src/convert)이 함께 써서
  * 같은 고르기면 같은 표·같은 CSV 바이트가 나오게 한다. 대화 상자 코드(DOM)는 변환 쪽 첫 화면에 끌어오지 않게 이 파일에 두지 않는다.
  */
-import type { Filter, ModelIndexData, PropPath, ScheduleSpec } from '../contracts';
+import type { Filter, PropPath, ScheduleSpec } from '../contracts';
 import { parsePath, summable } from './format';
+
+/** 대상 고르기(클래스 번호 대신 쓰는 값) */
+export const ALL_ELEMENTS = -1;
+export const SPATIAL_STRUCTURE = -2;
+
+/**
+ * 대상 갈래(대화 상자는 이 뒤에 모형의 클래스를 잇는다). 「요소」는 공간에 담기는 것: IFC 명세는 요소를 층·실에 담는 관계(IfcRelContainedInSpatialStructure)의
+ * RelatedElements를 IfcProduct로 두고 공간 구조 요소(IFC4 IfcSpatialElement · IFC2X3 IfcSpatialStructureElement)는 넣지 못하게 한다(WR31 — 공간 구조끼리는
+ * IfcRelAggregates로 잇는다). 26차: 전에는 「모든 요소」가 프로젝트·대지·건물·층·실까지 세어 예제에서 상태 막대보다 많았다
+ */
+export const TARGET_CHOICES: readonly [number, string][] = [
+  [ALL_ELEMENTS, '모든 요소'],
+  [SPATIAL_STRUCTURE, '공간 구조'],
+];
 
 /** 열 고르기에 미리 둔 경로(앞 셋이 처음 고른 열, 1~4번이 묶기 갈래) */
 export const COLUMN_PRESETS: [string, PropPath][] = [
@@ -28,11 +42,14 @@ export function groupLabel(group: number): string {
   return group > 0 ? COLUMN_PRESETS[group]![0] : '묶지 않음';
 }
 
+/** 경로 칸의 나눔(쉼표·줄바꿈) */
+const PATH_BREAK = /[,\n]/;
+
 /** 쉼표로 나눈 경로 글 → 경로들(읽지 못한 것은 bad에) */
 export function parsePathList(text: string): { paths: PropPath[]; bad: string[] } {
   const paths: PropPath[] = [];
   const bad: string[] = [];
-  for (const part of text.split(/[,\n]/)) {
+  for (const part of text.split(PATH_BREAK)) {
     const s = part.trim();
     if (!s) continue;
     const p = parsePath(s);
@@ -42,15 +59,23 @@ export function parsePathList(text: string): { paths: PropPath[]; bad: string[] 
   return { paths, bad };
 }
 
-/** 대상 클래스 → Filter(-1 = 모든 요소: 클래스 목록 전체) */
-export function scheduleFilter(cls: number, classes: ModelIndexData['classes'], subtypes = true): Filter {
-  if (cls >= 0) return { k: 'class', cls: [cls], subtypes };
-  return { k: 'class', cls: classes.map((c) => c.cls), subtypes: false };
+/** 대상(클래스 번호나 TARGET_CHOICES) → Filter */
+export function scheduleFilter(cls: number): Filter {
+  return cls >= 0 ? { k: 'class', cls: [cls], subtypes: true } : { k: 'tree', spatial: cls === SPATIAL_STRUCTURE };
+}
+
+/** 합계 칸에서 더할 수 없어 빼는 경로를 알리는 글(넣은 글 그대로, 없으면 null). 26차: 전에는 이름·층 같은 경로를 넣으면 알림 없이 그 열이 없었다 */
+export function droppedSums(sums: string): string | null {
+  const off = sums.split(PATH_BREAK).map((s) => s.trim()).filter((s) => {
+    const p = parsePath(s);
+    return p && !summable(p);
+  });
+  return off.length ? `합계에서 뺀 경로: ${off.join(', ')} — 값이 수가 아니라 글이라 더할 수 없습니다` : null;
 }
 
 /** 일람표 고르기(대화 상자의 칸들) */
 export interface ScheduleChoice {
-  /** 대상 클래스(-1 = 모든 요소) */
+  /** 대상(클래스 번호나 TARGET_CHOICES) */
   cls: number;
   /** 묶기(GROUP_CHOICES) */
   group: number;
@@ -64,7 +89,7 @@ export interface ScheduleChoice {
 
 /**
  * 고르기 → 열·합계 경로. 읽지 못한 경로나 빈 열이면 화면 글(사전 원문)을 돌려준다.
- * 합계는 더할 수 있는 경로(summable — 「세트.속성」·재질 두께)만 남긴다(대화 상자와 같다)
+ * 합계는 더할 수 있는 경로(summable — 「세트.속성」·재질 두께)만 남긴다(뺀 것은 droppedSums로 알린다)
  */
 export function schedulePaths(c: Omit<ScheduleChoice, 'cls'>): { groupBy: PropPath[]; columns: PropPath[]; sum: PropPath[] } | string {
   const more = parsePathList(c.extra);
@@ -76,9 +101,9 @@ export function schedulePaths(c: Omit<ScheduleChoice, 'cls'>): { groupBy: PropPa
   return { groupBy, columns, sum: sum.paths.filter(summable) };
 }
 
-/** 고르기와 모형의 클래스 목록 → 워커 일람표 질의(고르기가 틀리면 화면 글) */
-export function scheduleSpec(c: ScheduleChoice, classes: ModelIndexData['classes']): ScheduleSpec | string {
+/** 고르기 → 워커 일람표 질의(고르기가 틀리면 화면 글) */
+export function scheduleSpec(c: ScheduleChoice): ScheduleSpec | string {
   const paths = schedulePaths(c);
   if (typeof paths === 'string') return paths;
-  return { filter: scheduleFilter(c.cls, classes), ...paths };
+  return { filter: scheduleFilter(c.cls), ...paths };
 }

@@ -376,6 +376,28 @@ describe('after an edit or a choice (24차, sample house with the real model wor
     expect([focused(), document.activeElement!.getAttribute('aria-label')]).toEqual(['Name', '값 고치기']);
   });
 
+  // 26차: 더 되돌릴 것이 없어 단추가 꺼지면 초점이 문서로 빠졌다
+  it('moves the focus to the paired button when undo or redo switches itself off', async () => {
+    const { root, chosen, type } = await house();
+    const button = (name: string) => root.querySelector<HTMLButtonElement>(`.toolbar button[aria-label="${name}"]`)!;
+    const [undo, redo] = [button('되돌리기'), button('다시 하기')];
+    await chosen(wallId(FIRST));
+    await type('Name', 'Renamed');
+    await type('Name', 'Renamed again');
+    undo.focus();
+    undo.click();
+    await until(() => !redo.disabled);
+    // 되돌릴 것이 남았으면 그 자리
+    expect(document.activeElement).toBe(undo);
+    undo.click();
+    await until(() => undo.disabled);
+    expect(document.activeElement).toBe(redo);
+    redo.click();
+    redo.click();
+    await until(() => redo.disabled);
+    expect(document.activeElement).toBe(undo);
+  });
+
   it('paints and lists the new values once a coloured property is edited, leaving the other colours as they were', async () => {
     const { app, root, all, chosen, type } = await house();
     root.querySelector<HTMLButtonElement>('button[aria-label="속성별 색칠"]')!.click();

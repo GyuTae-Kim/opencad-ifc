@@ -1,14 +1,19 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { IfcApp } from '../../src/app/app';
+// 다섯 언어 사전을 번역기에 넣는다(화면 언어의 수 꼴과 글)
+import '../../site/i18n.mjs';
+import { IfcApp, readBytes } from '../../src/app/app';
 import { ModelClient, type WorkerLike } from '../../src/app/client';
 import { scheduleCsv } from '../../src/app/csv';
 import { editCommand, inputType, parseInput, propsView, type PropsHost } from '../../src/app/propsview';
+import { fmtValue, readNumber } from '../../src/app/format';
+import { setScreenLanguage, uiText } from '../../src/app/screen';
 import type { EditCommand, PropPath, ScheduleResult, ToModel } from '../../src/contracts';
 import { ModelSession } from '../../src/worker/session';
 import { wallInfo, until } from './fakes';
 
 afterEach(() => {
+  setScreenLanguage('ko');
   document.body.innerHTML = '';
 });
 
@@ -87,9 +92,11 @@ describe('property panel', () => {
     expect(editCommand(attrs, attrs.props[0]!, null, [10])).toEqual({ c: 'setAttr', targets: [10], attr: 'Name', value: null });
     const num = { id: 1, name: 'Width', value: { k: 'num' as const, v: 1 }, entity: 'X', valueType: 'IfcLengthMeasure', editable: true };
     expect(inputType(num)).toBe('IFCLENGTHMEASURE');
-    expect(parseInput(num, '2,5')).toBe(2.5);
-    expect(parseInput(num, 'abc')).toBeUndefined();
-    expect(parseInput(num, '')).toBeNull();
+    expect(parseInput(num, '2.5')).toEqual({ value: 2.5 });
+    expect(parseInput(num, 'abc')).toEqual({ note: '수를 넣어 주세요' });
+    expect(parseInput(num, '')).toEqual({ value: null });
+    // 글로 적는 형은 이름에 MEASURE가 들어도 글(26차 — 전에는 수만 받았다)
+    expect(parseInput({ ...num, value: { k: 'text', v: '약 30 mm' }, valueType: 'IfcDescriptiveMeasure' }, '약 1,200 mm')).toEqual({ value: '약 1,200 mm' });
     const h = host();
     const el = propsView(info, h);
     const form = el.querySelector('.classify-add')!;
@@ -209,7 +216,123 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 
+describe('numbers typed in (26차)', () => {
+  // 전에는 첫 쉼표를 언어와 상관없이 소수점으로 바꿔 「1,200」이 알림 없이 1.2였다
+  it('reads commas the way the screen language writes numbers, and says how it read them', () => {
+    const thousand = '쉼표를 천 단위로 읽음: ';
+    const odd = '쉼표는 천 단위에만 쓰고 소수점은 마침표로 넣어 주세요(예: 1,200.5)';
+    for (const code of ['ko', 'en', 'ja', 'zh-CN']) {
+      setScreenLanguage(code);
+      const got = Object.fromEntries(['1200', '1.2', '1,200', '-1,234,567.5', '1,2', '0,200', '1,20', '1.200,5', '１，２００', '−3'].map((t) => [t, readNumber(t)]));
+      expect(got, code).toEqual({
+        '1200': { v: 1200 },
+        '1.2': { v: 1.2 },
+        '1,200': { v: 1200, note: `${thousand}1200` },
+        '-1,234,567.5': { v: -1234567.5, note: `${thousand}-1234567.5` },
+        '1,2': { note: odd },
+        '0,200': { note: odd },
+        '1,20': { note: odd },
+        '1.200,5': { note: odd },
+        '１，２００': { v: 1200, note: `${thousand}1200` },
+        '−3': { v: -3 },
+      });
+    }
+    setScreenLanguage('de');
+    const wrong = '소수점은 쉼표나 마침표 하나로 넣어 주세요(예: 1200,5)';
+    expect(Object.fromEntries(['1200', '1.2', '1,2', '1,200', '1.200', '1.200,5', '1.200.000', '1,200.5', '1,200,000'].map((t) => [t, readNumber(t)]))).toEqual({
+      '1200': { v: 1200 },
+      '1.2': { v: 1.2 },
+      '1,2': { v: 1.2, note: '쉼표를 소수점으로 읽음: 1.2' },
+      '1,200': { v: 1.2, note: '쉼표를 소수점으로 읽음: 1.2' },
+      // 화면이 소수점을 마침표로 보이므로(「1.234 m」) 마침표 하나는 소수점이고, 달리 읽힐 수 있어 알린다
+      '1.200': { v: 1.2, note: '마침표를 소수점으로 읽음: 1.2' },
+      '1.200,5': { v: 1200.5, note: '쉼표를 소수점으로 읽음: 1200.5' },
+      '1.200.000': { v: 1200000, note: '마침표를 천 단위로 읽음: 1200000' },
+      '1,200.5': { note: wrong },
+      '1,200,000': { note: wrong },
+    });
+    expect(uiText(readNumber('1.200').note!)).toBe('Punkt als Dezimaltrennzeichen gelesen: 1.2');
+  });
+
+  it('reads back every text the app shows for a number in every language', () => {
+    for (const code of ['ko', 'en', 'ja', 'zh-CN', 'de']) {
+      setScreenLanguage(code);
+      for (const v of [0, 5, -12.5, 1.234, 1200, 1234567, 2.5e9, 1e-7, 1.5e21]) expect(readNumber(String(v)).v, `${code} ${v}`).toBe(v);
+      // 값 칸의 글(수와 단위)도 그대로
+      for (const [v, unit] of [[1200, 'mm'], [1.234, 'm'], [30, '°'], [2.88, 'm³'], [21, '°C']] as const) expect(readNumber(fmtValue({ k: 'num', v, unit }), unit).v, `${code} ${v} ${unit}`).toBe(v);
+      // 다른 단위는 넘겨짚지 않는다
+      expect(readNumber('3 cm', 'm')).toEqual({ note: '수를 넣어 주세요' });
+    }
+  });
+});
+
 describe('number and angle text with the real model session', () => {
+  it('shows how it reads a typed comma before applying, refuses what it cannot read, and writes that value into the IFC', async () => {
+    document.body.innerHTML = '<div id="app"></div>';
+    const root = document.getElementById('app')!;
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+    app.mount();
+    await expect(app.openFile(new Blob([NUMBERS_IFC]), 'numbers.ifc')).resolves.toBe(true);
+    app.select([100, 101]);
+    const shown = (prop: string) => [...root.querySelectorAll('.props tr')].find((r) => r.querySelector('th')?.textContent === prop)!;
+    await until(() => root.querySelector('.props-title'));
+    const typed = (prop: string, text: string): { cell: Element; enter: () => void } => {
+      const cell = shown(prop);
+      if (!cell.querySelector('input')) cell.querySelector<HTMLButtonElement>('td.act button')!.click();
+      const input = cell.querySelector('input')!;
+      input.value = text;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return { cell, enter: () => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) };
+    };
+    const note = (cell: Element) => cell.querySelector('.edit [role="status"]')!.textContent;
+    const error = (cell: Element) => cell.querySelector('.edit [role="alert"]')!.textContent;
+    const odd = typed('Len', '1,2');
+    expect([note(odd.cell), error(odd.cell)]).toEqual(['', '']);
+    odd.enter();
+    expect(error(odd.cell)).toBe('쉼표는 천 단위에만 쓰고 소수점은 마침표로 넣어 주세요(예: 1,200.5)');
+    const len = typed('Len', '1,200 mm');
+    expect([note(len.cell), error(len.cell)]).toEqual(['쉼표를 천 단위로 읽음: 1200', '']);
+    len.enter();
+    await until(() => shown('Len').querySelector('td.v')!.textContent === '1200 mm');
+    typed('Count', '12,345').enter();
+    await until(() => shown('Count').querySelector('td.v')!.textContent === '12345');
+    const { file } = await app.client.save({ zip: false, touchHeader: false }, () => undefined);
+    const text = new TextDecoder().decode(await readBytes(file));
+    expect(text).toContain("IFCPROPERTYSINGLEVALUE('Len',$,IFCLENGTHMEASURE(1200.),$)");
+    expect(text).toContain("IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(12345),$)");
+    app.closeToStart();
+  });
+
+  it('compares with the number typed in a search, not with the digits before its comma', async () => {
+    document.body.innerHTML = '<div id="app"></div>';
+    const root = document.getElementById('app')!;
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+    app.mount();
+    await expect(app.openFile(new Blob([NUMBERS_IFC]), 'numbers.ifc')).resolves.toBe(true);
+    const panel = root.querySelector('.search')!;
+    const kind = panel.querySelector<HTMLSelectElement>('select[aria-label="조건 종류"]')!;
+    kind.value = 'prop';
+    kind.dispatchEvent(new Event('change'));
+    const field = (name: string) => panel.querySelector<HTMLInputElement | HTMLSelectElement>(`[aria-label="${name}"]`)!;
+    field('속성 세트').value = 'Pset_X';
+    field('속성 이름').value = 'Count';
+    const status = panel.querySelector('[role="status"]')!;
+    const find = async (op: string, value: string): Promise<string> => {
+      field('비교').value = op;
+      field('값').value = value;
+      [...panel.querySelectorAll('button')].find((b) => b.textContent === '찾기')!.click();
+      await until(() => status.textContent !== '찾는 중…');
+      return status.textContent!;
+    };
+    // 벽 둘의 Count는 1234567. 전에는 「1,500,000」을 1로 읽어 둘 다 찾았다
+    expect(await find('>', '1,200,000')).toBe('2개를 찾았습니다');
+    expect(await find('>', '1,500,000')).toBe('맞는 요소가 없습니다');
+    expect(await find('=', '1,234,567')).toBe('2개를 찾았습니다');
+    expect(await find('!=', '1,234,567')).toBe('맞는 요소가 없습니다');
+    expect(await find('>', '1,2')).toBe('쉼표는 천 단위에만 쓰고 소수점은 마침표로 넣어 주세요(예: 1,200.5)');
+    app.closeToStart();
+  });
+
   it('shows the same numbers and angle text in the property panel as the colour legend, the schedule preview and its CSV', async () => {
     document.body.innerHTML = '<div id="app"></div>';
     const root = document.getElementById('app')!;

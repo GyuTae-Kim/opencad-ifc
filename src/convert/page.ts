@@ -1,11 +1,11 @@
 /**
  * IFC CSV 변환 쪽 화면: ifc-csv-converter/index.html의 정적 틀에 몸(tool.ts — 파일 넣기·차례·결과 목록·ZIP·알림)을 붙인다.
- * 이 쪽 것: 일람표 고르기(묶기 name=group·열 name=column·열 더하기 #cv-extra·합계 #cv-sums — 앱 「일람표」 대화 상자와 같은 이름·처음 값),
+ * 이 쪽 것: 일람표 고르기(대상 name=target·묶기 name=group·열 name=column·열 더하기 #cv-extra·합계 #cv-sums — 앱 「일람표」 대화 상자와 같은 이름·처음 값),
  * 결과 줄의 「n줄 · 요소 n개 · 크기」와 그 아래 열기 경고(앱 「진단」 탭과 같은 글).
  */
 import { h } from '../app/dom';
 import { fmtBytes } from '../app/format';
-import { groupLabel } from '../app/schedulespec';
+import { droppedSums, groupLabel, SPATIAL_STRUCTURE } from '../app/schedulespec';
 import type { CsvMaker } from './make';
 import { FileQueue } from './queue';
 import { admitFile, convertFailure, type CsvFile, csvSummary, MakerGone, RESULT_TITLE, sameTarget, type ScheduleTarget, scheduleTarget, targetProblem, ZIP_NAME } from './rules';
@@ -47,12 +47,14 @@ export function lazyWork(load: () => Promise<CsvWork>): CsvWork {
 }
 
 export function mountCsvConverter(root: HTMLElement, maker: CsvWork): CsvPage {
+  const targets = [...root.querySelectorAll<HTMLInputElement>('input[name="target"]')];
   const groups = [...root.querySelectorAll<HTMLInputElement>('input[name="group"]')];
   const columns = [...root.querySelectorAll<HTMLInputElement>('input[name="column"]')];
   const extra = need<HTMLInputElement>(root, '#cv-extra', PAGE);
   const sums = need<HTMLInputElement>(root, '#cv-sums', PAGE);
   const selected = (): ScheduleTarget =>
     scheduleTarget(
+      targets.find((r) => r.checked)?.value,
       groups.find((r) => r.checked)?.value,
       columns.filter((c) => c.checked).map((c) => c.value),
       extra.value,
@@ -66,10 +68,11 @@ export function mountCsvConverter(root: HTMLElement, maker: CsvWork): CsvPage {
     selected,
     same: sameTarget,
     check: targetProblem,
-    // 「설정 바꾸기」는 고른 묶기 단추로(첫 checked)
-    inputs: [...groups, ...columns, extra, sums],
+    remark: (t) => droppedSums(t.sums),
+    // 「설정 바꾸기」는 맨 위 고른 대상 단추로(첫 checked)
+    inputs: [...targets, ...groups, ...columns, extra, sums],
     // 옮길 낱말(제목·「묶기」·묶기 갈래 이름)은 마디를 나눈다 — 한 글로 이으면 번역층이 이름까지 틀 자리 값으로 남긴다
-    title: (t) => [h('span', {}, RESULT_TITLE), ' · ', h('span', {}, '묶기'), ' ', h('span', {}, groupLabel(t.group))],
+    title: (t) => [h('span', {}, RESULT_TITLE), ' · ', ...(t.cls === SPATIAL_STRUCTURE ? [h('span', {}, '공간 구조'), ' · '] : []), h('span', {}, '묶기'), ' ', h('span', {}, groupLabel(t.group))],
     summary: csvSummary,
     meta: (r) => fmtBytes(r.blob.size),
     notes: (r) => r.warnings,

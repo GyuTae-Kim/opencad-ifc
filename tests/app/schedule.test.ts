@@ -5,7 +5,8 @@ import '../../site/i18n.mjs';
 import { readBytes } from '../../src/app/app';
 import { csvBlob, csvCell, exportName, headerWord, scheduleCsv, toCsv } from '../../src/app/csv';
 import { parsePath, pathLabel, summable } from '../../src/app/format';
-import { parsePathList, scheduleFilter, scheduleTable } from '../../src/app/schedule';
+import { parsePathList, scheduleDialog, scheduleFilter, scheduleTable } from '../../src/app/schedule';
+import { ALL_ELEMENTS, droppedSums, SPATIAL_STRUCTURE } from '../../src/app/schedulespec';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
 import type { PropPath, ScheduleResult } from '../../src/contracts';
 
@@ -154,12 +155,47 @@ describe('property paths', () => {
     }
   });
 
-  it('builds the class filter for one class or all classes', () => {
-    const classes = [
-      { cls: 5, name: 'IfcWall', count: 3 },
-      { cls: 8, name: 'IfcSlab', count: 1 },
-    ];
-    expect(scheduleFilter(5, classes)).toEqual({ k: 'class', cls: [5], subtypes: true });
-    expect(scheduleFilter(-1, classes)).toEqual({ k: 'class', cls: [5, 8], subtypes: false });
+  it('builds the filter for one class, all elements or the spatial structure', () => {
+    expect(scheduleFilter(5)).toEqual({ k: 'class', cls: [5], subtypes: true });
+    expect(scheduleFilter(ALL_ELEMENTS)).toEqual({ k: 'tree', spatial: false });
+    expect(scheduleFilter(SPATIAL_STRUCTURE)).toEqual({ k: 'tree', spatial: true });
+  });
+
+  // 26차: 더할 수 없는 경로를 합계에 넣으면 알림 없이 그 열이 없었다
+  it('names the paths it leaves out of the totals and why, in the words typed in', async () => {
+    expect(droppedSums('')).toBeNull();
+    expect(droppedSums('Qto_A.B, Pset_X.Y, 재질 두께')).toBeNull();
+    const ko = '합계에서 뺀 경로: Name, 층 — 값이 수가 아니라 글이라 더할 수 없습니다';
+    expect(droppedSums('Name, Qto_A.B, 층')).toBe(ko);
+    setScreenLanguage('en');
+    try {
+      expect(uiText(droppedSums('storey, Qto_A.B')!)).toBe("Left out of the totals: storey — these values are text, not numbers, so they can't be added up");
+    } finally {
+      setScreenLanguage('ko');
+    }
+    // 대화 상자: 줄 수 옆에 알리고, 표는 남은 합계로 만든다
+    const asked: unknown[] = [];
+    scheduleDialog(
+      {
+        schedule: async (spec) => (asked.push(spec.sum), { header: ['Name', 'Qto_A.B'], rows: [['W', 1]], totals: [null, 1] }),
+        save: () => undefined,
+        docName: () => 'a.ifc',
+        index: () => ({ classes: [] }) as never,
+      },
+      () => 'x.csv',
+    );
+    const dlg = document.querySelector('dialog')!;
+    const sums = dlg.querySelector<HTMLInputElement>('input[aria-label="합계"]')!;
+    const status = dlg.querySelector('[role="status"]')!;
+    const preview = async (text: string): Promise<string | null> => {
+      sums.value = text;
+      [...dlg.querySelectorAll('button')].find((b) => b.textContent === '미리 보기')!.click();
+      await new Promise((r) => setTimeout(r, 0));
+      return status.textContent;
+    };
+    expect(await preview('Name, Qto_A.B, 층')).toBe(`1줄 · ${ko}`);
+    expect(await preview('Qto_A.B')).toBe('1줄');
+    expect(asked).toEqual([[{ qto: 'Qto_A', q: 'B' }], [{ qto: 'Qto_A', q: 'B' }]]);
+    dlg.remove();
   });
 });

@@ -1499,8 +1499,13 @@ export class IfcApp {
 
   private updateEditButtons(): void {
     const has = !!this.index;
-    this.btn.undo.disabled = !has || !this.undoLabel;
-    this.btn.redo.disabled = !has || !this.redoLabel;
+    const { undo, redo } = this.btn;
+    const focused = document.activeElement;
+    undo.disabled = !has || !this.undoLabel;
+    redo.disabled = !has || !this.redoLabel;
+    // 누른 단추가 꺼지면 초점이 문서로 빠지므로 짝 단추로 옮긴다(26차 — 더 되돌릴 것이 없으면 「다시 하기」로, 그 반대도)
+    if (focused === undo && undo.disabled) redo.focus({ preventScroll: true });
+    else if (focused === redo && redo.disabled) undo.focus({ preventScroll: true });
     // 명령 이름(워커 src/ifc/write labelOf — 속성·분류 값은 갇혀 있다)을 먼저 옮긴 뒤 틀에 넣는다(editErrorText와 같은 까닭)
     this.btn.undo.title = this.undoLabel ? uiText(`되돌리기: ${uiText(this.undoLabel)}`) : uiText('되돌리기 (Ctrl+Z)');
     this.btn.redo.title = this.redoLabel ? uiText(`다시 하기: ${uiText(this.redoLabel)}`) : uiText('다시 하기 (Ctrl+Shift+Z)');

@@ -28,41 +28,38 @@ import { zipEntries, zipEntryData } from '../../src/kernel/archive';
 
 describe('schedule choice (same names and defaults as the app dialog)', () => {
   it('starts like the app: no grouping, Name · 클래스 · 층, no extra paths', () => {
-    expect(DEFAULT_TARGET).toEqual({ group: 0, columns: [0, 1, 2], extra: '', sums: '' });
+    expect(DEFAULT_TARGET).toEqual({ cls: -1, group: 0, columns: [0, 1, 2], extra: '', sums: '' });
     expect(DEFAULT_COLUMNS.map((i) => COLUMN_PRESETS[i]![0])).toEqual(['Name', '클래스', '층']);
     expect(GROUP_CHOICES.map(groupLabel)).toEqual(['묶지 않음', '클래스', '층', '형식', '재질']);
   });
 
   it('reads the form values defensively', () => {
-    expect(scheduleTarget('3', ['2', '0', '0', '99', 'x'], '  Pset_A.B ', ' Qto_X.Y ')).toEqual({ group: 3, columns: [0, 2], extra: 'Pset_A.B', sums: 'Qto_X.Y' });
-    expect(scheduleTarget('7', [], '', '').group).toBe(0);
-    expect(scheduleTarget(undefined, ['1'], '', '').group).toBe(0);
+    expect(scheduleTarget('-2', '3', ['2', '0', '0', '99', 'x'], '  Pset_A.B ', ' Qto_X.Y ')).toEqual({ cls: -2, group: 3, columns: [0, 2], extra: 'Pset_A.B', sums: 'Qto_X.Y' });
+    expect(scheduleTarget('5', '7', [], '', '')).toMatchObject({ cls: -1, group: 0 });
+    expect(scheduleTarget(undefined, undefined, ['1'], '', '')).toMatchObject({ cls: -1, group: 0 });
   });
 
   it('compares settings by the table they make', () => {
-    const a = scheduleTarget('1', ['0', '1'], 'Tag', '');
-    expect(sameTarget(a, scheduleTarget('1', ['1', '0'], ' Tag ', ''))).toBe(true);
-    expect(sameTarget(a, scheduleTarget('2', ['0', '1'], 'Tag', ''))).toBe(false);
-    expect(sameTarget(a, scheduleTarget('1', ['0'], 'Tag', ''))).toBe(false);
-    expect(sameTarget(a, scheduleTarget('1', ['0', '1'], 'Tag', 'Qto_A.B'))).toBe(false);
+    const a = scheduleTarget('-1', '1', ['0', '1'], 'Tag', '');
+    expect(sameTarget(a, scheduleTarget('-1', '1', ['1', '0'], ' Tag ', ''))).toBe(true);
+    expect(sameTarget(a, scheduleTarget('-1', '2', ['0', '1'], 'Tag', ''))).toBe(false);
+    expect(sameTarget(a, scheduleTarget('-2', '1', ['0', '1'], 'Tag', ''))).toBe(false);
+    expect(sameTarget(a, scheduleTarget('-1', '1', ['0'], 'Tag', ''))).toBe(false);
+    expect(sameTarget(a, scheduleTarget('-1', '1', ['0', '1'], 'Tag', 'Qto_A.B'))).toBe(false);
   });
 
   it('reports the app dialog messages for unreadable paths and an empty column list', () => {
     expect(targetProblem(DEFAULT_TARGET)).toBeNull();
     expect(targetProblem({ ...DEFAULT_TARGET, extra: 'Name, ???', sums: 'nope' })).toBe('읽지 못한 경로: ???, nope');
-    expect(targetProblem({ group: 0, columns: [], extra: '', sums: '' })).toBe('열을 하나 이상 골라 주세요');
+    expect(targetProblem({ cls: -1, group: 0, columns: [], extra: '', sums: '' })).toBe('열을 하나 이상 골라 주세요');
     // 열 더하기만 있어도 된다
-    expect(targetProblem({ group: 0, columns: [], extra: 'GlobalId', sums: '' })).toBeNull();
+    expect(targetProblem({ cls: -1, group: 0, columns: [], extra: 'GlobalId', sums: '' })).toBeNull();
   });
 
   it('builds the worker query for all elements, keeping only paths that can hold a number as totals', () => {
-    const classes = [
-      { cls: 5, name: 'IfcWall', count: 3 },
-      { cls: 8, name: 'IfcSlab', count: 1 },
-    ];
-    const spec = scheduleSpec({ cls: -1, group: 3, columns: [0], extra: 'Pset_WallCommon.FireRating', sums: 'Qto_WallBaseQuantities.NetVolume, BaseQuantities.NetVolume, Name, 재질' }, classes);
+    const spec = scheduleSpec({ cls: -1, group: 3, columns: [0], extra: 'Pset_WallCommon.FireRating', sums: 'Qto_WallBaseQuantities.NetVolume, BaseQuantities.NetVolume, Name, 재질' });
     expect(spec).toEqual({
-      filter: { k: 'class', cls: [5, 8], subtypes: false },
+      filter: { k: 'tree', spatial: false },
       groupBy: [{ type: true }],
       columns: [{ attr: 'Name' }, { pset: 'Pset_WallCommon', prop: 'FireRating' }],
       sum: [{ qto: 'Qto_WallBaseQuantities', q: 'NetVolume' }, { pset: 'BaseQuantities', prop: 'NetVolume' }],

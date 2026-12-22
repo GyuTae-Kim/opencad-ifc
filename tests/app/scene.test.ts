@@ -84,6 +84,15 @@ describe('search filters', () => {
     expect(condValue('>', '2.5')).toBe(2.5);
     expect(condValue('~', '2.5')).toBe('2.5');
     expect(condValue('=', 'EI 60')).toBe('EI 60');
+    // 26차: 전에는 글로 넘어가 워커가 앞의 1만 읽었다(「보다 큼 1,200」 = 1보다 큼)
+    expect(condValue('>', '1,200')).toBe(1200);
+    expect(condValue('<', '3000 mm')).toBe('3000 mm');
+    // 같음·다름은 글 속성과도 견주므로 넣은 글과 읽은 수 둘로
+    const by = (op: '=' | '!=', value: string) => buildFilter([{ k: 'prop', pset: 'Q', prop: 'A', op, value }]);
+    const one = { k: 'prop', pset: 'Q', prop: 'A' };
+    expect(by('=', '1,200')).toEqual({ k: 'or', of: [{ ...one, op: '=', value: '1,200' }, { ...one, op: '=', value: 1200 }] });
+    expect(by('!=', '1,200')).toEqual({ k: 'and', of: [{ ...one, op: '!=', value: '1,200' }, { ...one, op: '!=', value: 1200 }] });
+    expect(by('=', '벽, 기둥')).toEqual({ ...one, op: '=', value: '벽, 기둥' });
   });
 });
 

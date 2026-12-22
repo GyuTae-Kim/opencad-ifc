@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Filter } from '../../../src/contracts';
-import { colorBy, COUNT_HEADER, invalidateModel, NO_VALUE_LABEL, OTHER_LABEL, schedule, search } from '../../../src/ifc/model';
+import { colorBy, COUNT_HEADER, invalidateModel, isSpatial, NO_VALUE_LABEL, OTHER_LABEL, schedule, search, spatialTree } from '../../../src/ifc/model';
 import { ifc2x3, ifc4 } from './helpers';
 
 const ids = (a: Uint32Array) => [...a];
@@ -23,6 +23,9 @@ describe('속성 조건 검색', () => {
     expect(ids(search(s, vol('>', 2)))).toEqual([300, 301]);
     expect(ids(search(s, vol('<', 2)))).toEqual([302]); // 1.2e9 mm³ = 1.2 m³
     expect(ids(search(s, vol('=', '2.4')))).toEqual([301]);
+    // 쉼표가 든 글의 앞 숫자만 읽지 않는다(26차 — 전에는 「2.4,5」가 2.4)
+    expect(ids(search(s, vol('=', '2.4,5')))).toEqual([]);
+    expect(ids(search(s, vol('>', '2,400')))).toEqual([]);
     expect(ids(search(s, { k: 'prop', pset: 'Custom_Props', prop: 'Width', op: '=', value: 900 }))).toEqual([310]);
     expect(ids(search(s, { k: 'prop', pset: 'Qto_WallBaseQuantities', prop: 'Length', op: '>', value: '3000 mm' }))).toEqual([300, 301]);
   });
@@ -45,6 +48,18 @@ describe('속성 조건 검색', () => {
     expect(ids(search(s, notExternalWalls))).toEqual([301, 302, 350]);
     const either: Filter = { k: 'or', of: [{ k: 'storey', ids: [131] }, { k: 'attr', name: 'Name', op: '=', value: 'Orphan Wall' }] };
     expect(ids(search(s, either))).toEqual([302, 350, 360, 370]);
+  });
+
+  it('요소와 공간 구조: 공간 트리를 남김없이 둘로 가르고, 요소에는 공간 구조 요소(IfcSpatialElement·IfcSpatialStructureElement)와 프로젝트가 없다(26차)', () => {
+    for (const store of [s, ifc2x3()]) {
+      const spatial = ids(search(store, { k: 'tree', spatial: true }));
+      const elements = ids(search(store, { k: 'tree', spatial: false }));
+      expect([...spatial, ...elements].sort((a, b) => a - b)).toEqual([...spatialTree(store).products]);
+      expect([...new Set(spatial.map((id) => store.typeName(id).toUpperCase()))].sort()).toEqual(['IFCBUILDING', 'IFCBUILDINGSTOREY', 'IFCPROJECT', 'IFCSITE', 'IFCSPACE'].filter((c) => spatial.some((id) => store.typeName(id).toUpperCase() === c)));
+      expect(elements.some((id) => isSpatial(store, id))).toBe(false);
+      expect(elements.length).toBeGreaterThan(0);
+    }
+    expect(ids(search(s, { k: 'tree', spatial: true }))).toContain(140); // 실
   });
 
   it('IFC2X3: 타입에서만 온 Pset으로 찾기', () => {

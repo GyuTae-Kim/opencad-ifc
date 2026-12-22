@@ -56,6 +56,8 @@ export interface ElementInfo {
 }
 export type Filter =
   | { k: 'class'; cls: TypeCode[]; subtypes: boolean }
+  /** 공간 트리의 마디(26차): spatial이 참이면 공간 구조(프로젝트·대지·건물·층·실 — TREE_SPATIAL), 거짓이면 요소(그 밖의 모든 제품 — 상태 막대의 「요소」) */
+  | { k: 'tree'; spatial: boolean }
   | { k: 'prop'; pset: string; prop: string; op: '=' | '!=' | '<' | '>' | '~' | 'exists'; value?: string | number | boolean }
   | { k: 'attr'; name: 'Name' | 'Tag' | 'ObjectType' | 'GlobalId' | 'Description'; op: '=' | '~'; value: string }
   | { k: 'storey'; ids: ExpressId[] }

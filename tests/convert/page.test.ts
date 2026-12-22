@@ -80,7 +80,9 @@ describe('IFC CSV converter page', () => {
     // 앱 대화 상자를 열어 이름·자리 글을 견준다
     scheduleDialog({ schedule: async () => ({ header: [], rows: [], totals: [] }), save: () => undefined, docName: () => 'a.ifc', index: () => ({ classes: [] }) as never }, () => 'x.csv');
     const dlg = document.querySelector('dialog')!;
-    const [, groupSelect] = [...dlg.querySelectorAll('select')];
+    const [targetSelect, groupSelect] = [...dlg.querySelectorAll('select')];
+    const targets = [...root.querySelectorAll<HTMLInputElement>('input[name="target"]')];
+    expect(targets.map((g) => [Number(g.value), g.closest('label')!.querySelector('b')!.textContent, g.checked])).toEqual([...targetSelect!.options].map((o) => [Number(o.value), o.textContent, o.selected]));
     const appGroups = [...groupSelect!.options].map((o) => o.textContent);
     const groups = [...root.querySelectorAll<HTMLInputElement>('input[name="group"]')];
     expect(groups.map((g) => g.closest('label')!.querySelector('b')!.textContent)).toEqual(appGroups);
@@ -101,7 +103,7 @@ describe('IFC CSV converter page', () => {
       // 22차: 보기 글은 그대로 넣어도 읽히는 경로 하나(둘이면 휴대폰 폭의 칸에서 끝이 잘린다)
       expect(parsePathList(mine.placeholder), label).toEqual({ paths: [expect.anything()], bad: [] });
     }
-    expect(root.querySelector('.cv-formats .cv-hint')!.textContent).toBe(dlg.querySelector('.hint')!.textContent);
+    expect([...root.querySelectorAll('.cv-formats .cv-hint')].map((e) => e.textContent)).toEqual([...dlg.querySelectorAll('.hint')].map((e) => e.textContent));
     expect(root.querySelector<HTMLInputElement>('#cv-input')!.accept).toBe('.ifc,.ifczip');
     expect(BIG_FILE_BYTES).toBe(LARGE_FILE);
   });
@@ -116,7 +118,7 @@ describe('IFC CSV converter page', () => {
     expect(root.querySelector('#cv-results-title')!.textContent).toBe('일람표 CSV · 묶기 묶지 않음');
     expect(root.querySelector('#cv-status')!.textContent).toBe('파일 4개를 변환합니다.');
     await until(() => calls.length === 1);
-    expect(calls[0]!.target).toEqual({ group: 0, columns: [0, 1, 2], extra: '', sums: '' });
+    expect(calls[0]!.target).toEqual({ cls: -1, group: 0, columns: [0, 1, 2], extra: '', sums: '' });
     expect(row(root, 0).dataset.state).toBe('working');
     expect(row(root, 1).dataset.state).toBe('waiting');
     calls[0]!.progress(0.5);
@@ -203,6 +205,23 @@ describe('IFC CSV converter page', () => {
     expect(calls).toHaveLength(0);
   });
 
+  // 26차: 대상을 고르는 칸이 없어 요소와 공간이 한 표에 섞였고, 더할 수 없는 합계 경로는 알림 없이 빠졌다
+  it('converts the spatial structure when picked, and says which totals it leaves out without stopping', async () => {
+    const root = loadPage();
+    const { calls, work } = fakeMaker();
+    mountCsvConverter(root, work);
+    root.querySelector<HTMLInputElement>('input[name="target"][value="-2"]')!.checked = true;
+    root.querySelector<HTMLInputElement>('#cv-sums')!.value = 'Name, Qto_SpaceBaseQuantities.NetFloorArea';
+    addFiles(root, [new File(['a'], 'a.ifc')]);
+    await until(() => calls.length === 1);
+    expect(root.querySelector('#cv-spec-msg')!.textContent).toBe('합계에서 뺀 경로: Name — 값이 수가 아니라 글이라 더할 수 없습니다');
+    expect(calls[0]!.target.cls).toBe(-2);
+    expect(root.querySelector('#cv-results-title')!.textContent).toBe('일람표 CSV · 공간 구조 · 묶기 묶지 않음');
+    calls[0]!.resolve({ ...csvOf('a-schedule.csv', 7), elements: undefined });
+    await until(() => work.releases === 1);
+    expect(row(root, 0).querySelector('.cv-file-meta')!.textContent).toMatch(/^7줄 · \d+ B$/);
+  });
+
   it('re-converts the list with new settings only when asked, and clears it', async () => {
     const root = loadPage();
     const { calls, work } = fakeMaker();
@@ -228,10 +247,10 @@ describe('IFC CSV converter page', () => {
     expect(root.querySelector('#cv-results-title')!.textContent).toBe('일람표 CSV · 묶기 형식');
     expect(document.activeElement).toBe(root.querySelector('#cv-change'));
     await until(() => calls.length === 2);
-    expect(calls[1]!.target).toEqual({ group: 3, columns: [0, 1, 2], extra: '', sums: 'Qto_WallBaseQuantities.NetVolume' });
-    // 설정 바꾸기 → 고른 묶기 단추로
+    expect(calls[1]!.target).toEqual({ cls: -1, group: 3, columns: [0, 1, 2], extra: '', sums: 'Qto_WallBaseQuantities.NetVolume' });
+    // 설정 바꾸기 → 맨 위 고른 대상 단추로
     root.querySelector<HTMLButtonElement>('#cv-change')!.click();
-    expect(document.activeElement).toBe(byType);
+    expect(document.activeElement).toBe(root.querySelector('input[name="target"][value="-1"]'));
     root.querySelector<HTMLButtonElement>('#cv-clear')!.click();
     expect(work.cancels).toBe(2);
     expect(root.querySelector<HTMLElement>('#cv-results')!.hidden).toBe(true);

@@ -9,7 +9,7 @@ import type { ModelIndexData, ScheduleResult } from '../contracts';
 import { Cancelled, ModelClient, ModelError, openErrorSource, type Stage } from '../app/client';
 import { csvBlob, exportName, scheduleCsv } from '../app/csv';
 import { DIAGNOSTIC_TEXT } from '../app/panels';
-import { scheduleSpec } from '../app/schedulespec';
+import { ALL_ELEMENTS, scheduleSpec } from '../app/schedulespec';
 import { uiText } from '../app/screen';
 import { createModelWorker } from '../app/workers';
 import { ConvertFailed, type CsvFile, type FailureKind, noRowsFailure, type OpenNote, type ScheduleTarget } from './rules';
@@ -78,8 +78,7 @@ export class CsvMaker {
       if (!index) throw new Error('no index');
       // 경고가 있어도 표는 만든다 — 결과 줄이 「완료」 아래에 모두 보인다(앱은 「진단」 탭에 보인다)
       warnings = openNotes(index.diagnostics);
-      // 대상은 앱 일람표의 「모든 요소」(이 파일의 클래스 목록 전체)
-      const spec = scheduleSpec({ cls: -1, ...t }, index.classes);
+      const spec = scheduleSpec(t);
       // 고르기는 넣기 전에 걸렀다(tool.ts check) — 그래도 틀리면 그 글
       if (typeof spec === 'string') throw new ConvertFailed({ message: spec, opened: true, kind: 'parse_error' });
       grouped = spec.groupBy.length > 0;
@@ -95,7 +94,7 @@ export class CsvMaker {
     }
     if (!result.rows.length) throw new ConvertFailed(noRowsFailure());
     // 앱 「CSV 저장」과 같은 바이트: UTF-8 BOM·CRLF·수식 막기, 머리의 화면 낱말·합계 줄 글은 화면 언어
-    return { blob: csvBlob(scheduleCsv(result, uiText)), name: exportName(file.name, 'schedule', 'csv'), rows: result.rows.length, elements: elementCount(result, grouped), warnings };
+    return { blob: csvBlob(scheduleCsv(result, uiText)), name: exportName(file.name, 'schedule', 'csv'), rows: result.rows.length, elements: t.cls === ALL_ELEMENTS ? elementCount(result, grouped) : undefined, warnings };
   }
 
   /** 돌던 해석을 멈춘다(워커를 끝낸다 — 다음 파일은 새 워커) */

@@ -17,7 +17,7 @@
  */
 import type { ProjectedPoint, Viewer3d } from 'opencad-viewer3d';
 import { dialogFrame, h, openDialog } from './dom';
-import { lengthDecimals, unitSymbol } from './format';
+import { lengthDecimals, readNumber, unitSymbol } from './format';
 import { fmtMeasureLength, type LengthUnit } from './measure';
 import { BOX_IDS, isBoxSections, type Box6 } from './section';
 
@@ -105,11 +105,10 @@ export function faceInputText(scene: number, axis: number, unit: LengthUnit, shi
   return String(Number(((scene + (shift[axis] ?? 0)) / k).toFixed(lengthDecimals(k))));
 }
 
-/** 수치 입력 칸 글 → 장면 좌표(축 axis). 수가 아니면 null — 속성 칸 parseInput과 같은 읽기(앞뒤 빈칸, 쉼표 소수점) */
+/** 수치 입력 칸 글 → 장면 좌표(축 axis). 수가 아니면 null — 속성 칸과 같은 읽기(format.ts readNumber) */
 export function faceFromInput(text: string, axis: number, unit: LengthUnit, shift: Shift): number | null {
-  const t = text.trim();
-  const v = t ? Number(t.replace(',', '.')) : NaN;
-  if (!Number.isFinite(v)) return null;
+  const { v } = readNumber(text);
+  if (v === undefined) return null;
   return v * (unit.toMetre > 0 ? unit.toMetre : 1) - (shift[axis] ?? 0);
 }
 
@@ -132,7 +131,9 @@ export function boxRangeDialog(b: Box6, unit: LengthUnit, shift: Shift, apply: (
   const grid = h('div', { class: 'box-grid' }, h('span'), h('span', { id: 'bx-min', class: 'bx-head' }, '최소'), h('span', { id: 'bx-max', class: 'bx-head' }, '최대'));
   for (let k = 0; k < 3; k++) grid.append(h('span', { id: `bx-${'xyz'[k]}`, class: 'bx-axis', translate: 'no' }, 'XYZ'[k]!), inputs[2 * k]!, inputs[2 * k + 1]!);
   const msg = h('p', { class: 'form-error', role: 'alert' });
-  body.append(h('p', { class: 'hint' }, `여섯 면의 자리를 모형 좌표(${unitSymbol(unit.name)})로 넣습니다.`), grid, msg);
+  // 쉼표가 든 수 등을 어떻게 읽는지 적용하기 전에 보인다(26차 — 속성 칸과 같은 글)
+  const said = h('p', { class: 'note', role: 'status', hidden: true });
+  body.append(h('p', { class: 'hint' }, `여섯 면의 자리를 모형 좌표(${unitSymbol(unit.name)})로 넣습니다.`), grid, said, msg);
   const fail = (text: string, bad: HTMLInputElement[], at: HTMLInputElement): void => {
     msg.textContent = text;
     for (const input of bad) input.setAttribute('aria-invalid', 'true');
@@ -146,7 +147,7 @@ export function boxRangeDialog(b: Box6, unit: LengthUnit, shift: Shift, apply: (
       if (input.value === shown[n]) continue;
       const s = INPUT_SLOTS[n]!;
       const v = faceFromInput(input.value, s % 3, unit, shift);
-      if (v === null) return fail('수를 넣어 주세요', [input], input);
+      if (v === null) return fail(readNumber(input.value).note!, [input], input);
       next[s] = v;
       changes.set(s, v);
     }
@@ -166,6 +167,9 @@ export function boxRangeDialog(b: Box6, unit: LengthUnit, shift: Shift, apply: (
       submit();
     });
     input.addEventListener('input', () => {
+      const r = readNumber(input.value);
+      said.textContent = r.v === undefined ? '' : (r.note ?? '');
+      said.hidden = !said.textContent;
       if (!msg.textContent) return;
       msg.textContent = '';
       for (const x of inputs) x.removeAttribute('aria-invalid');
