@@ -353,7 +353,8 @@ class FakeViewer {
     this.shown.set(id, on);
   }
   setItemLooks(list: [string, { color?: number[] } | null][]): void {
-    for (const [id, l] of list) this.looks.set(id, l);
+    // 준 칸만 바꾸는 진짜 뷰어처럼: 색을 null로 되돌린 것은 겉모습이 없는 것과 같다
+    for (const [id, l] of list) this.looks.set(id, l?.color ? l : null);
   }
   snapshotSize = () => ({ width: 3000, height: 1500, scale: 1 });
   asked: unknown[] = [];

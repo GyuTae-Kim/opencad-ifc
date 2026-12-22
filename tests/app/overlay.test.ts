@@ -7,7 +7,7 @@ import { IfcApp, readBytes } from '../../src/app/app';
 import { ModelClient, OUT_OF_MEMORY } from '../../src/app/client';
 import { farApart, misfits, type Box, type Placed } from '../../src/app/overlay';
 import { parseMeshId } from '../../src/app/scene';
-import type { ModelIndexData } from '../../src/contracts';
+import type { ModelIndexData, Rgba } from '../../src/contracts';
 import { FakeWorker, smallIndex, tick, until } from './fakes';
 import { asViewer, client, file, G, HOUSE, range, Seen3d, type Opts, type Part } from './house';
 import { LocalWorker } from './localworker';
@@ -345,6 +345,24 @@ describe('첫 모형과 섞이지 않는다', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('색칠을 켠 채 X-ray를 끄면 모두 제 진하기로 돌아와 눌리고, X-ray에서 색칠을 끄면 옅은 것의 색이 가신다(43차)', async () => {
+    const { app, view } = await start(file(HOUSE));
+    const ids = [...inner(app).builder.products.keys()];
+    const paint = (groups: { value: string; label: string; color: Rgba; ids: number[] }[]): void => (app as unknown as { paint(p: null, g: unknown, l: HTMLElement): void }).paint(null, groups, Object.assign(document.createElement('div'), { className: 'legend-list' }));
+    paint([{ value: 'a', label: 'a', color: [1, 0, 0, 1], ids }]);
+    app.select([ids[0]!]);
+    app.setXray(true);
+    const own = (): { opacity?: number; pickable?: boolean; color?: Rgba }[] => inner(app).builder.meshes.map((m) => view.looks.get(m.id) ?? {});
+    expect(own().filter((l) => l.opacity).length).toBeGreaterThan(0);
+    app.setXray(false);
+    expect(own().filter((l) => l.opacity !== undefined || l.pickable !== undefined)).toEqual([]);
+    expect(own().every((l) => l.color?.[0] === 1)).toBe(true);
+    app.setXray(true);
+    app.clearColors();
+    expect(own().filter((l) => l.color)).toEqual([]);
+    expect(own().filter((l) => l.opacity).length).toBeGreaterThan(0);
   });
 
   it('X-ray에서 고른 것만 남길 때 겹친 것도 옅어지고, 섹션 박스는 고른 겹친 것이나 보이는 것 모두를 감싼다', async () => {

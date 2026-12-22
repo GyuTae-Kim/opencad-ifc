@@ -18,6 +18,15 @@ export interface Look {
   color?: Rgba;
 }
 
+/**
+ * 뷰어에 거는 꼴(43차). 뷰어는 준 칸만 바꾸고 없는 칸은 앞에 건 값을 그대로 둔다 — 색만 주면 앞의 옅기와 「고르기 안 됨」이, 옅기만 주면 앞의 색이 남는다.
+ * 전에는 그대로 주어, 색칠을 켠 채 X-ray를 끄면 옅고 눌리지 않는 채로, X-ray에서 색칠을 끄면 옅은 것이 색을 띤 채로 남았다
+ */
+export const wear = (l: Look | null): { opacity: number | null; pickable?: boolean; color: Rgba | null } | null => l && { opacity: l.opacity ?? null, pickable: l.pickable, color: l.color ?? null };
+
+/** 두 요소만 짚을 때(간섭 탭 — 43차): 짚은 것은 그 색으로, 나머지는 X-ray처럼 옅게 */
+export const spotLook = (color?: Rgba): Look => (color ? { color } : { opacity: XRAY_ALPHA, pickable: false });
+
 export class Visibility {
   readonly hidden = new Set<ExpressId>();
   readonly hiddenClasses = new Set<TypeCode>();

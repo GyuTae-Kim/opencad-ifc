@@ -10,7 +10,8 @@
  *   첫 모형의 SceneBuilder만 보므로 겹친 것이 섞이지 않는다. 고르기·측정·단면은 장면에 든 그물이라 겹친 것에도 걸린다
  */
 import type { Mesh3d, Viewer3d } from 'opencad-viewer3d';
-import type { ExpressId, ModelIndexData } from '../contracts';
+import type { ExpressId, ModelIndexData, Rgba } from '../contracts';
+import type { ClashFile } from './clash';
 import { Cancelled, ModelClient, openErrorText, OUT_OF_MEMORY, propsErrorText, type Stage } from './client';
 import { data, h, icon, setPressed, type ToastAction, type ToastKind } from './dom';
 import { fmtCount } from './format';
@@ -18,7 +19,7 @@ import { propsView, replaceProps } from './propsview';
 import { SceneBuilder } from './scene';
 import { uiText } from './screen';
 import { TreeModel } from './tree';
-import { defaultHiddenClasses, XRAY_ALPHA } from './visibility';
+import { defaultHiddenClasses, spotLook, wear } from './visibility';
 import { createModelWorker } from './workers';
 import './overlay.css';
 
@@ -39,8 +40,10 @@ export interface OverlayHost {
   stageText(stage: Stage): string;
   /** 장면을 다시 세운다(첫 모형의 보기·고른 것·숨긴 것·단면은 그대로) */
   stage(): void;
-  /** X-ray로 첫 모형의 일부만 남겨 겹친 것도 옅게 그릴 때 */
+  /** X-ray로 첫 모형의 일부만 남기거나 간섭 탭이 두 요소만 짚어, 겹친 것도 옅게 그릴 때 */
   ghost(): boolean;
+  /** 간섭 탭이 짚은 그물 id와 그 색(43차) */
+  lit(): ReadonlyMap<string, Rgba> | null;
   /** 겹친 것에서 고른 것을 푼다 */
   unpick(): void;
   /** 옮긴 글을 넣고, 화면 언어를 바꾸면 다시 만든다 */
@@ -121,6 +124,10 @@ interface Layer {
   k: number;
   name: string;
   client: ModelClient;
+  /** 간섭 탭이 이름과 클래스를 읽는다(43차). 다 열기 전에는 없다 */
+  tree: TreeModel | null;
+  /** 형상을 만들지 못한 요소 수 */
+  failed: number;
   /** 다 열어 장면에 얹었는지 */
   ready: boolean;
   shown: boolean;
@@ -147,6 +154,8 @@ export class Overlays {
   picked: { layer: Layer; id: ExpressId } | null = null;
   /** 목록을 접었는지 */
   private folded = false;
+  /** 뷰어에 제 색으로 걸어 둔 그물(43차) */
+  private litNow: string[] = [];
 
   constructor(private readonly host: OverlayHost) {}
 
@@ -157,6 +166,8 @@ export class Overlays {
         k: ++this.seq,
         name: file.name,
         client: this.host.client?.() ?? new ModelClient({ createModelWorker }),
+        tree: null,
+        failed: 0,
         ready: false,
         shown: true,
         far: false,
@@ -224,6 +235,7 @@ export class Overlays {
       const first = this.host.first();
       if (!this.has(l) || !first) return false;
       const doubts = this.place(l, b, r.index!, first);
+      l.failed = r.failed;
       if (r.failed) l.notes.push(`형상을 만들지 못한 요소 ${fmtCount(r.failed)}개`);
       l.ready = true;
       this.host.stage();
@@ -258,7 +270,7 @@ export class Overlays {
   private place(l: Layer, b: SceneBuilder, index: ModelIndexData, first: Placed): string[] {
     const d = offset(first.index.shift, index.shift);
     const still = !d.some(Boolean);
-    const tree = new TreeModel(index.tree, index.classes);
+    const tree = (l.tree = new TreeModel(index.tree, index.classes));
     // 실과 개구부는 첫 모형처럼 그리지 않는다. 켤 자리가 없으므로 장면에도 넣지 않는다
     const hidden = defaultHiddenClasses(tree);
     let own: Box | null = null;
@@ -348,21 +360,46 @@ export class Overlays {
     return this.owner(id)?.layer.meshes.find((m) => m.id === id);
   }
 
+  /** 간섭 탭에 줄 파일들(43차) — 숨긴 파일도 견준다 */
+  sources(): ClashFile[] {
+    return this.layers.flatMap((l) => (l.ready && l.tree ? [{ k: l.k, name: l.name, client: l.client, tree: l.tree, meshes: l.meshes, box: (id: ExpressId) => l.parts.get(id)?.box, failed: l.failed }] : []));
+  }
+
+  meshesOf(k: number, id: ExpressId): readonly string[] {
+    return this.layers.find((l) => l.k === k)?.parts.get(id)?.meshes ?? [];
+  }
+
   /** 보이기와 X-ray의 옅은 모양을 건다(바뀐 파일만. fresh는 장면을 다시 세워 앞에 건 것이 풀렸을 때) */
   dress(fresh = false): void {
     const v = this.host.viewer();
     if (!v) return;
     const ghost = this.host.ghost();
-    const looks: [string, { opacity: number; pickable: false } | null][] = [];
+    const lit = this.host.lit();
+    const looks = new Map<string, ReturnType<typeof wear>>();
+    const plain = ghost ? wear(spotLook()) : null;
     for (const l of this.layers) {
       if (fresh) l.worn = { shown: true, ghost: false };
       for (const { id } of l.meshes) {
         if (l.worn.shown !== l.shown) v.setItemVisible(id, l.shown);
-        if (l.worn.ghost !== ghost) looks.push([id, ghost ? { opacity: XRAY_ALPHA, pickable: false } : null]);
+        if (l.worn.ghost !== ghost) looks.set(id, plain);
       }
       l.worn = { shown: l.shown, ghost };
     }
-    if (looks.length) v.setItemLooks(looks);
+    // 앞에 짚었던 것은 그 파일의 모양으로 되돌리고, 지금 짚은 것은 숨긴 파일의 것이라도 제 색으로 보인다
+    for (const id of fresh ? [] : this.litNow) {
+      const l = this.owner(id)?.layer;
+      if (!l || lit?.has(id)) continue;
+      v.setItemVisible(id, l.shown);
+      looks.set(id, plain);
+    }
+    this.litNow = [];
+    for (const [id, color] of lit ?? []) {
+      if (!this.owner(id)) continue;
+      this.litNow.push(id);
+      v.setItemVisible(id, true);
+      looks.set(id, wear(spotLook(color)));
+    }
+    if (looks.size) v.setItemLooks([...looks]);
   }
 
   // ───────────────────────── 고르기 ─────────────────────────
@@ -441,7 +478,7 @@ export class Overlays {
       return h('li', { class: 'over-row' }, eye, go, off, l.ready ? null : l.bar, ...l.notes.map((t) => h('p', { class: 'note' }, t)));
     });
     const fold = h('details', { open: !this.folded }, h('summary', { class: 'legend-head', 'data-key': 'fold' }, h('strong', {}, '겹친 파일'), h('span', { class: 'count' }, fmtCount(rows.length))));
-    fold.append(h('ul', { class: 'legend-list', role: 'list' }, ...rows), h('p', { class: 'hint' }, '보기만 합니다. 숨기기·격리·층·색칠·일람표·검사·비교·이슈·저장은 처음 연 파일만 다룹니다.'));
+    fold.append(h('ul', { class: 'legend-list', role: 'list' }, ...rows), h('p', { class: 'hint' }, '보기만 합니다. 측정·단면·간섭 찾기는 겹친 파일도 함께 다루고, 숨기기·격리·층·색칠·일람표·검사·비교·이슈·저장은 처음 연 파일만 다룹니다.'));
     fold.addEventListener('toggle', () => (this.folded = !fold.open));
     this.el.replaceChildren(h('section', { class: 'legend over', 'aria-label': '겹친 파일' }, fold));
     if (at) this.el.querySelector<HTMLElement>(`[data-key="${at}"]`)?.focus({ preventScroll: true });

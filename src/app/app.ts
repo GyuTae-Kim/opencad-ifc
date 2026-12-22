@@ -17,7 +17,7 @@ import { isFramed } from 'opencad-site-kit/embed/app';
 import { openUrlFinalAllowed, openUrlInit, openUrlLink, resolveOpenUrl, type OpenUrlTarget } from 'opencad-site-kit/open-url';
 import type { ShareLanguage } from 'opencad-site-kit/share-html';
 import type { WeChatLanguage } from 'opencad-site-kit/wechat';
-import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type GridLines, type ModelIndexData, type PropPath, type TypeCode } from '../contracts';
+import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type GridLines, type ModelIndexData, type PropPath, type Rgba, type TypeCode } from '../contracts';
 import { Cancelled, editErrorText, ModelClient, ModelError, openErrorText, propsErrorText, saveErrorText, skippedText, type OpenResult, type Stage } from './client';
 import { colorByDialog, colorGroups, legendView, type ColorGroup } from './colorby';
 import { loadViewerCore } from './core';
@@ -31,6 +31,7 @@ import { propsView, replaceProps, withSameType } from './propsview';
 import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } from './recent';
 import { saveBlob, saveReportDialog, type FileHandleLike, type SaveOutcome } from './save';
 import type { BcfPanel } from './bcfview';
+import type { ClashPanel } from './clashview';
 import type { ComparePanel } from './compareview';
 import type { Extra } from './gonelayer';
 import type { IdsPanel } from './idsview';
@@ -47,7 +48,7 @@ import { SAMPLE } from './sample';
 import { applyTheme, readStoredTheme, resolveTheme, safeLocalStorage, systemDark, writeStoredTheme, type Theme } from './theme';
 import { TreeModel } from './tree';
 import { TreeView } from './treeview';
-import { Visibility, type Look } from './visibility';
+import { spotLook, Visibility, wear } from './visibility';
 import { createGeomWorkers, createModelWorker } from './workers';
 
 export const TOOLS_URL = 'https://gyutae-kim.github.io/opencad';
@@ -165,7 +166,7 @@ export class IfcApp {
   private readonly busyText: HTMLElement;
   private readonly busyBar: HTMLProgressElement;
   private readonly leftBody: { tree: HTMLElement; classes: HTMLElement; types: HTMLElement; storeys: HTMLElement; search: HTMLElement };
-  private readonly rightBody: { props: HTMLElement; issues: HTMLElement; compare: HTMLElement; ids: HTMLElement; diag: HTMLElement };
+  private readonly rightBody: { props: HTMLElement; issues: HTMLElement; compare: HTMLElement; ids: HTMLElement; clash: HTMLElement; diag: HTMLElement };
   private readonly leftTabs: ReturnType<typeof tabs>;
   private readonly rightTabs: ReturnType<typeof tabs>;
   private readonly leftPanel: HTMLElement;
@@ -261,6 +262,13 @@ export class IfcApp {
   private idsPanel: IdsPanel | null = null;
   private idsStart: Promise<IdsPanel | null> | null = null;
   private issuePanel: BcfPanel | null = null;
+  private clashPanel: ClashPanel | null = null;
+  private clashStart: Promise<void> | null = null;
+  /** 받을 형상을 다 받았는지(취소·실패로 끝낸 것까지) */
+  private made = false;
+  /** 간섭 탭이 짚은 두 요소(43차): 그물 id → 색. 켜 둔 동안 나머지는 옅게 그린다 */
+  private spot: ReadonlyMap<string, Rgba> | null = null;
+  private readonly spotSlot = h('div', { class: 'legend-box' });
   private issuesDirty = false;
   /** 지금 속성 칸에 이 요소가 걸린 이슈를 보인다(이슈 탭을 처음 열 때도 부른다) */
   private markIssues: (() => void) | null = null;
@@ -358,17 +366,18 @@ export class IfcApp {
     allBtn.addEventListener('click', () => this.showAll());
     this.leftPanel = h('aside', { class: 'panel left', 'aria-label': '모델 탐색' }, h('div', { class: 'panel-acts' }, hideBtn, isoBtn, allBtn), this.leftTabs.el);
 
-    this.rightBody = { props: h('div', { class: 'pane' }), issues: h('div', { class: 'pane' }), compare: h('div', { class: 'pane' }), ids: h('div', { class: 'pane' }), diag: h('div', { class: 'pane' }) };
+    this.rightBody = { props: h('div', { class: 'pane' }), issues: h('div', { class: 'pane' }), compare: h('div', { class: 'pane' }), ids: h('div', { class: 'pane' }), clash: h('div', { class: 'pane' }), diag: h('div', { class: 'pane' }) };
     this.rightTabs = tabs(
       [
         { id: 'props', label: '속성', body: this.rightBody.props },
         { id: 'issues', label: '이슈', body: this.rightBody.issues },
         { id: 'compare', label: '비교', body: this.rightBody.compare },
         { id: 'ids', label: 'IDS', body: this.rightBody.ids },
+        { id: 'clash', label: '간섭', body: this.rightBody.clash },
         { id: 'diag', label: '진단', body: this.rightBody.diag },
       ],
       '정보',
-      (id) => void (id === 'issues' ? this.issues() : id === 'compare' ? this.compare() : id === 'ids' && this.ids()),
+      (id) => void (id === 'issues' ? this.issues() : id === 'compare' ? this.compare() : id === 'clash' ? this.clash() : id === 'ids' && this.ids()),
     );
     this.rightPanel = h('aside', { class: 'panel right', 'aria-label': '정보' }, this.rightTabs.el);
     // 좁은 화면은 패널이 3D 보기를 덮으므로 처음에는 접어 둔다(도구 막대의 패널 단추로 연다)
@@ -392,7 +401,7 @@ export class IfcApp {
     this.sectionBar = h('div', { class: 'section-bar', hidden: true });
     this.boxLayer = h('div', { class: 'box-handles', hidden: true });
     this.gridTags = h('div', { class: 'grid-tags', 'aria-hidden': 'true' });
-    const view = h('main', { class: 'view', 'aria-label': '3D 보기' }, this.viewHost, this.gridTags, this.boxLayer, this.sectionBar, h('div', { class: 'legend-slot' }, this.overSlot, this.legendSlot, this.issueSlot), this.busyEl);
+    const view = h('main', { class: 'view', 'aria-label': '3D 보기' }, this.viewHost, this.gridTags, this.boxLayer, this.sectionBar, h('div', { class: 'legend-slot' }, this.overSlot, this.legendSlot, this.spotSlot, this.issueSlot), this.busyEl);
 
     const cancel = h('button', { type: 'button', class: 'mini', hidden: true }, '취소');
     cancel.addEventListener('click', () => this.cancel());
@@ -882,6 +891,8 @@ export class IfcApp {
     s.geom.textContent = r.failed ? `형상 ${fmtCount(r.products)}개 · 실패 ${fmtCount(r.failed)}개` : `형상 ${fmtCount(r.products)}개`;
     this.renderDiagnostics();
     this.drawGrids();
+    this.made = true;
+    this.clashPanel?.changed();
     if (!this.touchedView && this.viewer && this.sceneSet) void this.viewer.fit();
   }
 
@@ -961,6 +972,9 @@ export class IfcApp {
     this.issuePanel?.close();
     this.comparePanel?.close();
     this.idsPanel?.close();
+    this.made = false;
+    this.setSpot(null);
+    this.clashPanel?.close();
     this.result = null;
     this.setDirty(false);
     this.undoLabel = this.redoLabel = undefined;
@@ -1186,7 +1200,7 @@ export class IfcApp {
     const b = this.builder;
     if (!v || !b) return;
     for (const [id, info] of b.products) {
-      const on = this.vis.visible(id);
+      const on = this.vis.visible(id) || !!this.spot?.has(info.meshes[0]!);
       for (const m of info.meshes) {
         if ((this.shown.get(m) ?? true) === on) continue;
         this.shown.set(m, on);
@@ -1208,17 +1222,17 @@ export class IfcApp {
     if (!v || !b) return;
     this.vis.selected = this.selected;
     // 남길 것이 없는 X-ray는 뷰어 전체 X-ray 그리기로, 아니면 기본(면 + 모서리)
-    const mode = this.vis.xrayAll ? 'xray' : 'shadedEdges';
+    const mode = this.vis.xrayAll && !this.spot ? 'xray' : 'shadedEdges';
     if (v.getRenderMode() !== mode) v.setRenderMode(mode);
-    const entries: [string, Look | null][] = [];
+    const entries: [string, ReturnType<typeof wear>][] = [];
     for (const [id, info] of b.products) {
-      const look = this.vis.look(id);
+      const look = this.spot ? spotLook(this.spot.get(info.meshes[0]!)) : this.vis.look(id);
       const key = look ? JSON.stringify(look) : '';
       for (const m of info.meshes) {
         if ((this.looks.get(m) ?? '') === key) continue;
         if (key) this.looks.set(m, key);
         else this.looks.delete(m);
-        entries.push([m, look]);
+        entries.push([m, wear(look)]);
       }
     }
     if (entries.length) v.setItemLooks(entries);
@@ -1365,6 +1379,7 @@ export class IfcApp {
   }
 
   private visChanged(): void {
+    this.setSpot(null, undefined, false);
     this.onMeasure(this.measured);
     this.applyVisibility();
     this.applyLooks();
@@ -1391,6 +1406,7 @@ export class IfcApp {
   setXray(on = !this.vis.xray): void {
     this.vis.xray = on;
     setPressed(this.btn.xray, on);
+    this.setSpot(null, undefined, false);
     this.applyVisibility();
     this.applyLooks();
   }
@@ -1697,6 +1713,7 @@ export class IfcApp {
     void this.recolor();
     this.comparePanel?.changed();
     this.idsPanel?.changed();
+    this.clashPanel?.changed();
   }
 
   /** 층의 이름이 바뀌었으면 층 탭·상태 막대의 격리 글·검색의 층 고르기도 새 이름으로(24차 — 전에는 다시 열 때까지 앞 이름이었다. 층 평면 DXF의 이름도 이 값) */
@@ -2121,6 +2138,7 @@ export class IfcApp {
       clear: () => this.clearColors(),
     }),
   ): void {
+    this.setSpot(null);
     this.colored = { path, groups };
     this.vis.setColors(groups);
     this.applyLooks();
@@ -2380,8 +2398,12 @@ export class IfcApp {
           read: readBytes,
           unread: (e, file) => readErrorText(e, file.size > LARGE_FILE),
           stageText: (stage) => STAGE_TEXT[stage],
-          stage: () => this.restageAll(),
-          ghost: () => this.vis.xray && !this.vis.xrayAll,
+          stage: () => {
+            this.restageAll();
+            this.clashPanel?.changed();
+          },
+          ghost: () => !!this.spot || (this.vis.xray && !this.vis.xrayAll),
+          lit: () => this.spot,
           unpick: () => this.select([], false),
           say: (el, text) => this.sayWith(el, text),
           copy: (text, what) => this.copy(text, what),
@@ -2422,10 +2444,10 @@ export class IfcApp {
       isolate: (ids, label) => this.isolate(ids, label),
       paint: (groups, legend) => this.paint(null, groups, legend),
       unpaint: () => this.clearColors(),
-      issue: (ids, title, description) => {
+      issue: (ids, title, description, type) => {
         // 이슈의 시점에 이 요소만 고른 것으로 적히게 한다
         this.select(ids);
-        void this.issues().then((p) => p?.compose(title, description));
+        void this.issues().then((p) => p?.compose(title, description, type));
       },
       narrow: () => !!this.narrow?.matches,
       peek: () => {
@@ -2476,6 +2498,48 @@ export class IfcApp {
         return null;
       },
     ));
+  }
+
+  /** 「간섭」 탭을 나눠 받아 채운다(43차) */
+  private clash(): Promise<void> {
+    return (this.clashStart ??= import('./clashview').then(
+      ({ ClashPanel }) => {
+        const p = (this.clashPanel = new ClashPanel({
+          ...this.results(),
+          files: () => {
+            const [tree, b] = [this.tree, this.builder];
+            if (!tree || !b || !this.made) return null;
+            return [{ k: 0, name: this.docName ?? '', client: this.client, tree, meshes: b.meshes, box: (id) => b.products.get(id)?.bbox, failed: b.failed.length, cut: !this.result }, ...(this.overlay?.sources() ?? [])];
+          },
+          meshesOf: (k, id) => (k ? (this.overlay?.meshesOf(k, id) ?? []) : (this.builder?.meshesOf(id) ?? [])),
+          spot: (colors, legend, at, radius = 1) => {
+            this.setSpot(colors, legend);
+            const v = this.viewer;
+            if (!v || !at) return;
+            const cam = v.getCamera();
+            const wide = Math.min(1, this.viewHost.clientWidth / (this.viewHost.clientHeight || 1) || 1);
+            void v.flyTo({ ...cam, target: at, distance: (radius * 1.5) / (Math.tan(cam.fovY / 2) * wide) });
+          },
+        }));
+        this.rightBody.clash.replaceChildren(p.el);
+      },
+      () => {
+        this.clashStart = null;
+        this.notify('error', '간섭 찾기 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
+      },
+    ));
+  }
+
+  /** 두 요소만 색으로 짚는다(null이면 끈다). 앞에 고른 것의 강조가 색을 덮지 않게 푼다 */
+  private setSpot(colors: ReadonlyMap<string, Rgba> | null, legend?: HTMLElement, draw = true): void {
+    if (!colors && !this.spot) return;
+    this.spot = colors;
+    this.spotSlot.replaceChildren(...(legend ? [legend] : []));
+    if (!colors) this.clashPanel?.unlit();
+    if (colors && (this.selected.size || this.overlay?.picked)) this.select([]);
+    if (!draw) return;
+    this.applyVisibility();
+    this.applyLooks();
   }
 
   /** 끌어 놓은 IDS 요구 파일을 지금 모형에 댄다(40차) */
@@ -2570,6 +2634,7 @@ export class IfcApp {
         if (this.mtool?.cancel()) this.measureStatus(null);
         else this.setMeasure(null);
       } else if (this.selected.size || this.overlay?.picked) this.select([], false);
+      else this.setSpot(null);
     } else if (k === 'f') this.fitAll();
     else if (k === 'h' && e.shiftKey) this.showAll();
     else if (k === 'h') this.hideSelected();

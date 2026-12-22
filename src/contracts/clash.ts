@@ -1,0 +1,29 @@
+/** 간섭 찾기(43차): 모델 워커가 주는 요소의 갈래와 서로의 관계 */
+
+/** 요소의 갈래(비트) */
+export const TIE = {
+  /** 견주지 않는 것: 공간·개구부·가상 요소·주석·격자·포트·구조 해석 항목·표면 표시 */
+  SKIP: 1,
+  /** 설비(IfcDistributionElement) */
+  MEP: 2,
+  /** 철근·긴장재(IfcReinforcingElement) */
+  REBAR: 4,
+  /** 볼트·용접 같은 파스너(IfcFastener·IfcMechanicalFastener) */
+  BOLT: 8,
+  /** 땅(지형·지반·성토) */
+  GROUND: 16,
+  /** 콘크리트일 수 있는 부재(벽·슬래브·보·기둥·기초·말뚝·계단·경사로·지붕과 그 부품) */
+  CAST: 32,
+} as const;
+
+/** 관계가 적힌 짝의 까닭 */
+export const TIED = { fill: 1, port: 2, join: 3, cover: 4, add: 5 } as const;
+
+export interface TieData {
+  /** 물은 요소마다의 갈래(TIE 비트의 합) */
+  kind: Uint8Array;
+  /** 조립품에 든 것과 그것을 담은 요소의 [부품, 전체]씩(공간 구조는 빼고) */
+  up: Uint32Array;
+  /** 관계가 적힌 짝 [a, b, 까닭(TIED)]씩 */
+  pairs: Uint32Array;
+}

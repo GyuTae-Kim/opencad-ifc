@@ -68,6 +68,7 @@ export { COUNT_HEADER, schedule } from './schedule';
 export { matchProp, search } from './search';
 export { planSymbols } from './plansymbols';
 export { groupLists, groupMembers, relationViews } from './relations';
+export { ties } from './ties';
 export {
   containerOf,
   descendants,

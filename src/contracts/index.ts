@@ -8,4 +8,6 @@ export type * from './edit';
 export type * from './protocol';
 export type * from './compare';
 export type * from './idscheck';
+export type { TieData } from './clash';
+export { TIE, TIED } from './clash';
 export { TREE_HAS_GEOMETRY, TREE_OPENING, TREE_SPACE, TREE_SPATIAL } from './model';
