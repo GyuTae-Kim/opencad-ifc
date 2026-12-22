@@ -7,6 +7,7 @@
  * (ACAD_MLINESTYLE·ACAD_PLOTSETTINGS·ACAD_PLOTSTYLENAME)·CLASSES 절·도면층 370·390, 형상 시간 한도의 시계를 멈춰 시험 부하에 흔들리지 않게(stopClock).
  * 20차: 층 평면의 문 열림(doorswing.ts — 여는 방식마다)과 절단 높이 위의 보·지붕 파선, 그 자료를 내는 워커 질의(src/ifc/model/plansymbols.ts).
  * 21차: 다른 층에 든 바로 위의 보·지붕(storeyAbove — 층 격리로만 안 보이는 것, 바로 위층 절단 높이까지, 층 사이 바닥 슬래브가 가림).
+ * 22차: 미닫이·접이문의 여는 쪽 표시(doorswing.ts)와 계단 오름 화살표(planmarks.ts — 디딤면의 높이 차례, 확실하지 않은 계단은 그리지 않음).
  * 만든 DXF는 저장소 밖 도구 없이 아래 작은 읽개(readDxf)로 다시 읽어 그룹 코드 짝·절 짝·R2000 필수 표·두 공간 블록·루트 사전·배치·핸들 겹침·주인(330)·도면층 정의·점 수를 본다.
  * 예제 집(public/samples/opencad-sample-house.ifc)은 실제 모델 세션으로 열어 층마다·단면마다 단면선 수·넓이·범위를 그 집을 지은 수(tools/sample/make-sample.mjs)와 견준다.
  */
@@ -21,8 +22,9 @@ import { exportName } from '../../src/app/csv';
 import { closeMenu } from '../../src/app/menu';
 import { groupLoops, lookBeyond, traceLoops } from '../../src/app/beyond';
 import { doorSwings, swingPoints } from '../../src/app/doorswing';
-import { BEYOND_LAYER, BOX_DXF_EMPTY, BOX_FACE_MENU, BOX_FACES, coordDecimals, cutDxf, dxfReal, DXF_WORKING, HATCH_LAYER, insUnits, OVERHEAD_LAYER, PLAN_DXF_EMPTY, planCounts, planDxf, planJob, storeyAbove, SECTION_DXF_EMPTY, sectionJob, sectionSavedText, SWING_LAYER, type DrawingCounts, type DxfJob } from '../../src/app/dxf';
+import { BEYOND_LAYER, BOX_DXF_EMPTY, BOX_FACE_MENU, BOX_FACES, CLIMB_LAYER, coordDecimals, cutDxf, dxfReal, DXF_WORKING, HATCH_LAYER, insUnits, OVERHEAD_LAYER, PLAN_DXF_EMPTY, planCounts, planDxf, planJob, storeyAbove, SECTION_DXF_EMPTY, sectionJob, sectionSavedText, SWING_LAYER, type DrawingCounts, type DxfJob } from '../../src/app/dxf';
 import { clipSegments, cutPlan, joinSegments, planElements, type CutElement, type CutMesh, type CutOptions } from '../../src/app/plancut';
+import { arrow, stairClimbs } from '../../src/app/planmarks';
 import { pickType } from '../../src/app/save';
 import { SceneBuilder } from '../../src/app/scene';
 import { BOX_IDS, boxPlanes, planCutZ } from '../../src/app/section';
@@ -373,7 +375,7 @@ function hatchLoops(e: DxfObject): [number, number][][] {
   return loops;
 }
 /** 도면층 꼬리가 tail인 도형(단면선은 꼬리가 없다) */
-const TAILS = [BEYOND_LAYER, HATCH_LAYER, SWING_LAYER, OVERHEAD_LAYER];
+const TAILS = [BEYOND_LAYER, HATCH_LAYER, SWING_LAYER, OVERHEAD_LAYER, CLIMB_LAYER];
 const onLayers = (d: DxfRead, tail: string): DxfObject[] => d.entities.filter((e) => (tail ? one(e, 8).endsWith(tail) : !TAILS.some((t) => one(e, 8).endsWith(t))));
 
 /** LWPOLYLINE의 점들 */
@@ -456,7 +458,7 @@ describe('plan cut (pure)', () => {
     const cut = cutPlan([low, lying], { z: 1.2, shift: [0, 0, 0], toMetre: mm });
     expect(cut.elements).toEqual([]);
     expect(cut.bounds).toBeNull();
-    expect(planCounts(cut)).toEqual({ lines: 0, fills: 0, beyond: 0, swings: 0, overhead: 0, layers: 0 });
+    expect(planCounts(cut)).toEqual({ lines: 0, fills: 0, beyond: 0, swings: 0, climbs: 0, overhead: 0, layers: 0 });
   });
 
   it('joins segments within the tolerance, keeps open chains and lone segments, splits at branch points and drops repeated segments', () => {
@@ -597,7 +599,7 @@ describe('section cut (pure)', () => {
   it('picks the cut plane of the section that is on: axis sections (flipped or not) and one face of the section box', () => {
     const k = mm;
     const x = sectionJob([{ normal: [1, 0, 0], offset: 5, axis: 'x' }], null, [0, 0, 0], k)!;
-    const n = { lines: 9, fills: 8, beyond: 1200, swings: 0, overhead: 0, layers: 5 };
+    const n = { lines: 9, fills: 8, beyond: 1200, swings: 0, climbs: 0, overhead: 0, layers: 5 };
     expect([x.cut.axis, x.cut.z, x.cut.clip, x.tail, x.empty, x.saved(n)]).toEqual([0, 5, undefined, 'section-X-5000', SECTION_DXF_EMPTY, sectionSavedText(n)]);
     expect(x.saved(n)).toBe('단면 DXF를 저장했습니다(단면선 9개 · 해치 8개 · 너머 선 1,200개 · 도면층 5개).');
     // 「방향 뒤집기」(법선 −X)도 같은 평면, 원점 이동은 이름에 되돌림
@@ -1018,7 +1020,7 @@ describe('hatches and edges beyond in the sample house DXF (19차)', () => {
     const { index, builder } = await sampleScene();
     const s = index.storeys.find((x) => x.name === '1F')!;
     const { d, counts } = await drawing(index, builder, planJob(planCutZ(s, index.shift), '1F', index.shift, mm), '1F');
-    expect(counts).toEqual({ lines: 18, fills: 18, beyond: 13, swings: 0, overhead: 0, layers: 8 });
+    expect(counts).toEqual({ lines: 18, fills: 18, beyond: 13, swings: 0, climbs: 0, overhead: 0, layers: 8 });
     // 그리는 차례: 해치 → 너머 모서리 → 단면선
     expect(d.entities.map((e) => (e.type === 'HATCH' ? 'H' : one(e, 8).endsWith(BEYOND_LAYER) ? 'B' : 'L')).join('')).toBe('H'.repeat(18) + 'B'.repeat(13) + 'L'.repeat(18));
     // 도면층: 단면선은 클래스 색·기본 선가중치, 너머 모서리는 회색 8·0.13 mm, 해치는 회색 9
@@ -1129,11 +1131,11 @@ describe('door swings and beams or roofs above the storey plan cut (20차)', () 
     expect(door('SWING_FIXED_RIGHT', EAST, NORTH, { split: 0.6 })).toEqual([[[1000, 200], [1000, 600], [600, 200]]]);
   });
 
-  it('keeps to OverallWidth when the casing is wider, and draws nothing for doors that do not swing, are not cut or are tilted', () => {
+  it('keeps to OverallWidth when the casing is wider, and draws nothing for doors whose operation the plan cannot show, that are not cut or are tilted', () => {
     expect(door('SINGLE_SWING_LEFT', EAST, NORTH, {}, 80)).toEqual([[[0, 200], [0, 1200], [1000, 200]]]);
     // 너비를 적지 않은 문은 잘린 단면의 너비
     expect(door('SINGLE_SWING_LEFT', EAST, NORTH, { width: 0 }, 80)).toEqual([[[-80, 200], [-80, 1360], [1080, 200]]]);
-    for (const kind of ['SLIDING_TO_LEFT', 'FOLDING_TO_RIGHT', 'REVOLVING', 'ROLLINGUP', 'NOTDEFINED', 'DOUBLE_DOOR_SINGLE_SWING_OPPOSITE_LEFT']) expect(door(kind, EAST, NORTH), kind).toBeUndefined();
+    for (const kind of ['REVOLVING', 'REVOLVING_VERTICAL', 'ROLLINGUP', 'LIFTING_HORIZONTAL', 'LIFTING_VERTICAL_LEFT', 'DOUBLE_DOOR_LIFTING_VERTICAL', 'NOTDEFINED', 'DOUBLE_DOOR_SINGLE_SWING_OPPOSITE_LEFT']) expect(door(kind, EAST, NORTH), kind).toBeUndefined();
     // Y 축이 누운 문(바닥 문): 평면에서 열림을 그릴 수 없다
     expect(door('SINGLE_SWING_LEFT', EAST, [0, 0])).toBeUndefined();
     expect(doorSwings({ z: 0, axis: 2, at: 0, bounds: null, elements: [] }, [{ id: 7, operation: 'SINGLE_SWING_LEFT', width: 1, split: 0.5, x: EAST, y: NORTH }], mm)).toEqual([]);
@@ -1146,7 +1148,7 @@ describe('door swings and beams or roofs above the storey plan cut (20차)', () 
     const { index, builder, symbols } = await sampleScene();
     const s = index.storeys.find((x) => x.name === '1F')!;
     const { d, counts } = await drawing(index, builder, planJob(planCutZ(s, index.shift), '1F', index.shift, mm), '1F', symbols);
-    expect(counts).toEqual({ lines: 18, fills: 18, beyond: 13, swings: 1, overhead: 0, layers: 9 });
+    expect(counts).toEqual({ lines: 18, fills: 18, beyond: 13, swings: 1, climbs: 0, overhead: 0, layers: 9 });
     const [leaf, arc] = onLayers(d, SWING_LAYER);
     // 문 단면 x 1000~2000 · y 70~130(벽 두께 가운데): 경첩은 왼쪽(−X) 끝의 실내 쪽(+Y) 면
     expect([one(leaf!, 8), lineEnds(leaf!)]).toEqual(['IfcDoor-SWNG', '1000 130 1000 1130']);
@@ -1324,8 +1326,9 @@ END-ISO-10303-21;
           `#31=IFCDOORTYPE(${guid(31)},$,$,$,$,$,$,$,$,.DOOR.,.NOTDEFINED.,$,$);`,
           typed(32, 30, 31),
           `#33=IFCDOOR(${guid(33)},$,$,$,$,#10,$,$,2100.,900.,.DOOR.,.DOUBLE_SWING_LEFT.,$);`,
-          // 여닫이가 아닌 문은 내지 않는다
+          // 미닫이(22차). 평면에 여는 쪽이 없는 문(셔터)은 내지 않는다
           `#34=IFCDOOR(${guid(34)},$,$,$,$,#10,$,$,2100.,900.,.DOOR.,.SLIDING_TO_LEFT.,$);`,
+          `#35=IFCDOOR(${guid(35)},$,$,$,$,#10,$,$,2100.,900.,.DOOR.,.ROLLINGUP.,$);`,
           // 보 · 지붕 · 지붕을 이루는 슬래브·서까래 · 지붕 슬래브 · 바닥 슬래브 · 벽
           `#40=IFCBEAM(${guid(40)},$,$,$,$,#10,$,$,.BEAM.);`,
           `#41=IFCROOF(${guid(41)},$,$,$,$,#10,$,$,.FLAT_ROOF.);`,
@@ -1338,12 +1341,13 @@ END-ISO-10303-21;
         ].join('\n'),
       ),
     );
-    const got = await ifc4.symbols(Uint32Array.of(20, 30, 33, 34, 40, 41, 42, 43, 45, 46, 47, 999));
+    const got = await ifc4.symbols(Uint32Array.of(20, 30, 33, 34, 35, 40, 41, 42, 43, 45, 46, 47, 999));
     const axes = { x: [0, 1], y: [-1, 0] };
     expect(got.doors).toEqual([
       { id: 20, operation: 'SWING_FIXED_RIGHT', width: expect.closeTo(0.9, 9), split: expect.closeTo(0.3, 9), ...axes },
       { id: 30, operation: 'SINGLE_SWING_RIGHT', width: 0, split: 0.5, ...axes },
       { id: 33, operation: 'DOUBLE_SWING_LEFT', width: expect.closeTo(0.9, 9), split: 0.5, ...axes },
+      { id: 34, operation: 'SLIDING_TO_LEFT', width: expect.closeTo(0.9, 9), split: 0.5, ...axes },
     ]);
     expect([...got.overhead]).toEqual([40, 41, 42, 43, 45]);
     // IFC2X3: 문에는 여는 방식이 없고 IfcDoorStyle에 있다
@@ -1459,6 +1463,145 @@ async function sampleApp(file: Uint8Array = readFileSync(SAMPLE)): Promise<{ app
   return { app, root, fake: box.fake! };
 }
 
+// ───────────────────────── 미닫이·접이문과 계단 오름(22차) ─────────────────────────
+
+describe('sliding and folding doors in the storey plan (pure, 22차)', () => {
+  const EAST: [number, number] = [1, 0], NORTH: [number, number] = [0, 1];
+  /** 문틀 두 토막 + 문짝들([왼 끝, 오른 끝, 아래 면, 위 면] — 배치 mm)의 단면에서 그린 표시(짝마다 선들의 점 — 배치 좌표로 되돌림) */
+  const marks = (operation: string, leaves: number[][], x = EAST, y = NORTH, opts: Partial<DoorSwing> = {}): number[][][] | undefined => {
+    const at = [5000, 3000];
+    const lines = [[0, 50, 0, 200], [950, 1000, 0, 200], ...leaves].map(([s0, s1, t0, t1]) => ({
+      closed: true,
+      points: [[s0, t0], [s1, t0], [s1, t1], [s0, t1]].flatMap(([s, t]) => [at[0]! + x[0] * s! + y[0] * t!, at[1]! + x[1] * s! + y[1] * t!]),
+    }));
+    const got = doorSwings({ z: 1200, axis: 2, at: 1200, bounds: null, elements: [{ id: 7, layer: 'IfcDoor', lines }] }, [{ id: 7, operation, width: 1, split: 0.5, x, y, ...opts }], mm)[0];
+    if (got) expect(got.leaves).toEqual([]);
+    return got?.marks!.map((panel) =>
+      panel.map((l) => {
+        expect(l.closed).toBe(false);
+        return Array.from({ length: l.points.length / 2 }, (_, i) => [x, y].map((a) => Math.round((l.points[2 * i]! - at[0]!) * a[0] + (l.points[2 * i + 1]! - at[1]!) * a[1]) + 0)).flat();
+      }),
+    );
+  };
+  /** 화살표의 꼬리 → 끝과 화살촉의 가운데 점(끝) */
+  const shafts = (m: number[][][] | undefined): number[][] | undefined => m?.map(([shaft, head]) => (expect(head!.slice(2, 4)).toEqual(shaft!.slice(2)), shaft!));
+  const whole = [[50, 950, 80, 120]];
+  const pair = [[50, 498, 80, 120], [502, 950, 80, 120]];
+
+  it('points an arrow beside the leaf to the side it slides to: left is −X seen along +Y, as for the hinges', () => {
+    expect(shafts(marks('SLIDING_TO_LEFT', whole))).toEqual([[750, 220, 250, 220]]);
+    expect(shafts(marks('SLIDING_TO_RIGHT', whole))).toEqual([[250, 220, 750, 220]]);
+    // 화살촉은 끝에서 뒤로 벌어진다
+    expect(marks('SLIDING_TO_LEFT', whole)![0]![1]).toEqual([370, 274, 250, 220, 370, 166]);
+    // 돌린 배치에서도 배치 좌표로는 같다
+    for (const deg of [30, 180, 270]) {
+      const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
+      expect(shafts(marks('SLIDING_TO_LEFT', whole, [c, s], [-s, c]))).toEqual([[750, 220, 250, 220]]);
+    }
+    // 두 짝: 가운데에서 양쪽으로(짝 너비 비를 따름)
+    expect(shafts(marks('DOUBLE_DOOR_SLIDING', pair))).toEqual([[375, 220, 125, 220], [625, 220, 875, 220]]);
+    expect(shafts(marks('DOUBLE_DOOR_SLIDING', [[50, 598, 80, 120], [602, 950, 80, 120]], EAST, NORTH, { split: 0.6 }))).toEqual([[450, 220, 150, 220], [700, 220, 900, 220]]);
+  });
+
+  it('draws no arrows for two leaves on two tracks: the text does not say which leaf goes which way', () => {
+    expect(marks('DOUBLE_DOOR_SLIDING', [[50, 540, 60, 100], [460, 950, 100, 140]])).toBeUndefined();
+    // 문짝을 한 장으로 그린 두 짝 문은 줄이 하나다
+    expect(shafts(marks('DOUBLE_DOOR_SLIDING', whole))).toHaveLength(2);
+  });
+
+  it('draws a folding leaf as a half open zigzag gathered at the side it folds to, even on both faces of the leaf', () => {
+    // 네 폭(250 mm)을 60°로: 한 폭에 125 mm씩 나아가고 217 mm 오르내린다. 문짝 줄(100)에서 위아래로 똑같이
+    expect(marks('FOLDING_TO_LEFT', whole)).toEqual([[[0, -8, 125, 208, 250, -8, 375, 208, 500, -8]]]);
+    expect(marks('FOLDING_TO_RIGHT', whole)).toEqual([[[1000, -8, 875, 208, 750, -8, 625, 208, 500, -8]]]);
+    const two = marks('DOUBLE_DOOR_FOLDING', pair)!;
+    expect(two.map(([l]) => [l![0], l!.at(-2)])).toEqual([[0, 250], [1000, 750]]);
+  });
+
+  it('writes the marks on the swing layer, counts one per leaf and grows the drawing', async () => {
+    const box = (id: number, layer: string, ...b: [number, number, number, number, number, number]) => ({ id, layer, mesh: { id: String(id), ...solid(boxMesh(...b)) }, bbox: b });
+    const parts = [box(1, 'IfcDoor', 0, 0, 0, 1, 0.04, 2)];
+    const scene = { products: new Map(parts.map((p) => [p.id, { meshes: [p.mesh.id], bbox: p.bbox }])), meshes: parts.map((p) => p.mesh) };
+    const save = (operation: string) =>
+      cutDxf(scene, () => true, () => 'IfcDoor', { z: 1.2, shift: [0, 0, 0], toMetre: mm }, undefined, async () => ({ doors: [{ id: 1, operation, width: 1, split: 0.5, x: EAST, y: NORTH }], overhead: new Uint32Array() }));
+    const slide = (await save('SLIDING_TO_LEFT'))!;
+    expect(slide.counts).toMatchObject({ swings: 1, climbs: 0 });
+    const d = readDxf(slide.text);
+    expect(onLayers(d, SWING_LAYER).map((e) => [e.type, one(e, 8)])).toEqual([['LINE', 'IfcDoor-SWNG'], ['LWPOLYLINE', 'IfcDoor-SWNG']]);
+    // 문짝 면 40 + 틈 100 + 화살촉 반 폭 54
+    expect(Number(d.header.get('$EXTMAX')![1])).toBeCloseTo(194, 6);
+    const fold = (await save('DOUBLE_DOOR_FOLDING'))!;
+    expect([fold.counts.swings, onLayers(readDxf(fold.text), SWING_LAYER).map((e) => points(e).length)]).toEqual([2, [5, 5]]);
+  });
+});
+
+describe('arrows up the stairs in the storey plan (pure, 22차)', () => {
+  const R = 0.17, G = 0.28;
+  const cut: CutOptions = { z: 1.2, shift: [0, 0, 0], toMetre: 1 };
+  const stair = (meshes: CutMesh[], layer = 'IfcStairFlight'): CutElement => ({ id: 5, layer, meshes });
+  /** 디딤판 n장(두께 50 mm, 너비 1 m) — 오르는 쪽 +X. rise(i)는 i번째 판의 윗면 높이 */
+  const treads = (n: number, rise = (i: number): number => (i + 1) * R): CutMesh[] => Array.from({ length: n }, (_, i) => solid(boxMesh(i * G, 0, rise(i) - 0.05, (i + 1) * G, 1, rise(i))));
+  const climb = (el: CutElement, opts: CutOptions = cut): number[][] | undefined => stairClimbs([el], opts, opts.z - 1.2)[0]?.lines.map((l) => l.points.map((v) => Math.round(v * 1e3) / 1e3 + 0));
+
+  it('runs from the front of the first tread to the last tread below the cut height, whichever way the treads were written', () => {
+    // 1.2 m 아래의 윗면은 일곱(0.17 … 1.19)
+    const up = climb(stair(treads(16)))!;
+    expect(up[0]).toEqual([0, 0.5, 6.5 * G, 0.5].map((v) => Math.round(v * 1e3) / 1e3));
+    expect(up[1]!.slice(2, 4)).toEqual(up[0]!.slice(2));
+    expect(climb(stair(treads(16).reverse()))).toEqual(up);
+    // 제 형상이 있는 IfcStair도, 절단 높이보다 낮은 계단은 맨 위 디딤면까지
+    expect(climb(stair(treads(4), 'IfcStair'))![0]).toEqual([0, 0.5, 0.98, 0.5]);
+    // 내려가는 쪽으로 놓인 계단은 화살표가 반대다
+    const down = climb(stair(treads(16, (i) => (16 - i) * R)))!;
+    expect(down[0]![0]).toBeGreaterThan(down[0]![2]!);
+  });
+
+  it('keeps the file coordinates and units, and follows a winding stair tread by tread', () => {
+    const moved = climb(stair(treads(16).map((m) => ({ ...m, origin: [2, 0, 3] }))), { z: 4.2, shift: [100, 50, 0], toMetre: mm })!;
+    expect(moved[0]).toEqual([102000, 50500, 103820, 50500]);
+    // 돌음 계단: 디딤판을 30°씩 돌린다(행렬)
+    const turn = Array.from({ length: 12 }, (_, i): CutMesh => {
+      const a = (i * Math.PI) / 6, c = Math.cos(a), s = Math.sin(a);
+      return { ...solid(boxMesh(0.4, -0.15, 0, 1.2, 0.15, 0.05)), matrix: [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, (i + 1) * R - 0.05, 1] };
+    });
+    const path = climb(stair(turn))![0]!;
+    // 앞 끝(첫 디딤면 가운데와 한 직선) + 디딤면 여섯, 마지막은 180° 돌아간 자리
+    expect(path).toHaveLength(14);
+    expect(path.slice(-2)).toEqual([-0.8, 0]);
+  });
+
+  it('draws nothing where the way up is not certain', () => {
+    // 네 단 뒤에 +Y로 꺾여 너비 w로 이어지는 계단
+    const turned = (w: number): CutMesh[] =>
+      treads(4).concat([4, 5, 6].map((i) => solid(boxMesh(3 * G, 1 + (i - 4) * G, (i + 1) * R - 0.05, 3 * G + w, 1 + (i - 3) * G, (i + 1) * R))));
+    const none = {
+      'two steps': treads(2),
+      'uneven risers': treads(16, (i) => (i + 1) * R + (i === 3 ? 0.04 : 0)),
+      'a pile of slabs that does not move on': Array.from({ length: 8 }, (_, i) => solid(boxMesh(0, 0, (i + 1) * R - 0.05, 1, 1, (i + 1) * R))),
+      'a landing that turns 90° below the cut': turned(1),
+      'steps that go on much narrower after the turn': turned(0.25),
+      'undersides mixed in (not a closed solid)': treads(16).map((m) => ({ ...m, closed: false })),
+      'treads above the cut only': treads(16, (i) => 1.3 + (i + 1) * R),
+      'treads below the floor': treads(7, (i) => -1.3 + (i + 1) * R),
+    };
+    for (const [why, meshes] of Object.entries(none)) expect(climb(stair(meshes)), why).toBeUndefined();
+    expect(climb(stair(treads(16), 'IfcRailing'))).toBeUndefined();
+  });
+
+  it('shortens the head of a short arrow and writes the arrow on its own layer only in a storey plan', async () => {
+    expect(arrow([0, 0, 0.1, 0], 1)[1]!.points.map((v) => Math.round(v * 1e4) / 1e4)).toEqual([0.05, -0.0225, 0.1, 0, 0.05, 0.0225]);
+    const meshes = treads(16).map((m, i) => ({ ...m, id: String(i) }));
+    const scene = { products: new Map([[5, { meshes: meshes.map((m) => m.id), bbox: [0, 0, 0, 16 * G, 1, 16 * R] }]]), meshes };
+    const save = (symbols: boolean) => cutDxf(scene, () => true, () => 'IfcStairFlight', { z: 1.2, shift: [0, 0, 0], toMetre: mm }, undefined, symbols ? async () => null : undefined);
+    // 덧그림 자료를 받지 못해도(워커가 멈춤) 화살표는 형상만으로 그린다
+    const plan = (await save(true))!;
+    expect(plan.counts.climbs).toBe(1);
+    const d = readDxf(plan.text);
+    expect(onLayers(d, CLIMB_LAYER).map((e) => [e.type, one(e, 8)])).toEqual([['LINE', 'IfcStairFlight-SYMB'], ['LWPOLYLINE', 'IfcStairFlight-SYMB']]);
+    expect(d.tables.find((t) => t.name === 'LAYER')!.records.filter((l) => one(l, 2) === 'IfcStairFlight-SYMB').map((l) => [one(l, 62), one(l, 6), one(l, 370)])).toEqual([['2', 'Continuous', '13']]);
+    expect((await save(false))!.counts.climbs).toBe(0);
+  });
+});
+
 describe('「층 평면 DXF로 저장」 in the document menu', () => {
   it('is usable only while a storey plan is on and saves <name>-<storey>-plan.dxf of the cut storey', async () => {
     const { app, root, fake } = await sampleApp();
@@ -1479,7 +1622,7 @@ describe('「층 평면 DXF로 저장」 in the document menu', () => {
     const d = readDxf(new TextDecoder().decode(await readBytes(saved[0]!.blob)));
     expect(onLayers(d, '')).toHaveLength(18);
     expect(vi.mocked(trackExport).mock.calls).toEqual([['dxf']]);
-    expect(toasts(root)).toContain('층 평면 DXF를 저장했습니다(단면선 18개 · 해치 18개 · 너머 선 13개 · 문 열림 1개 · 위쪽 파선 0개 · 도면층 9개).');
+    expect(toasts(root)).toContain('층 평면 DXF를 저장했습니다(단면선 18개 · 해치 18개 · 너머 선 13개 · 문 열림 1개 · 계단 오름 0개 · 위쪽 파선 0개 · 도면층 9개).');
     // 층 평면을 끄면 다시 누를 수 없다
     storeyChip(root, '1F', '평면').click();
     expect(dxfItem(root).disabled).toBe(true);

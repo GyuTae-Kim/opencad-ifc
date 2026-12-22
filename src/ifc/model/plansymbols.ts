@@ -1,11 +1,11 @@
 /**
- * 층 평면 DXF의 덧그림 자료(20차 — README 「아직 안 되는 것」 문 열림 호 · 절단 평면 위쪽): 보이는 요소 가운데 여닫이 문의 여는 방식·너비·배치 축과,
+ * 층 평면 DXF의 덧그림 자료(20차 — README 「아직 안 되는 것」 문 열림 호 · 절단 평면 위쪽): 보이는 요소 가운데 여닫이·미닫이·접이(22차) 문의 여는 방식·너비·배치 축과,
  * 절단 높이 위를 파선으로 그릴 보·지붕. 그리는 셈은 화면 쪽(src/app/doorswing.ts·dxf.ts)이 한다.
  *
- * 근거: buildingSMART IFC4 ADD2 TC1 「IfcDoor」·「IfcDoorTypeOperationEnum」(IFC2X3은 IfcDoorStyle·IfcDoorStyleOperationEnum — 여닫이 이름이 같다).
+ * 근거: buildingSMART IFC4 ADD2 TC1 「IfcDoor」·「IfcDoorTypeOperationEnum」(IFC2X3은 IfcDoorStyle·IfcDoorStyleOperationEnum — 이름이 같다).
  * - 여는 방식은 타입(IfcDoorType·IfcDoorStyle)의 OperationType, 타입이 정하지 않았으면 문의 OperationType(「타입이 없을 때만 문의 값을 쓴다」).
  *   결정(2026-12-22 — 원칙: 파일이 적은 뜻을 버리지 않음): 타입이 NOTDEFINED인데 문이 스스로 여는 방식을 적었으면 문의 값을 쓴다.
- * - 문짝은 늘 문 배치의 +Y 쪽으로 열리고, 왼쪽·오른쪽은 +Y를 바라볼 때다. OverallWidth는 배치의 X 방향 길이.
+ * - 여닫이 문짝은 늘 문 배치의 +Y 쪽으로 열리고, 왼쪽·오른쪽은 +Y를 바라볼 때다. OverallWidth는 배치의 X 방향 길이.
  */
 import type { DoorSwing, EntityStore, ExpressId, PlanSymbols } from '../../contracts';
 import { StepEnum } from '../../kernel/part21';
@@ -54,7 +54,7 @@ export function planSymbols(store: EntityStore, ids: Iterable<ExpressId>, matrix
     if (!store.has(id)) continue;
     if (isA(store, id, 'IfcDoor')) {
       const operation = kindOf(store, id, 'OperationType');
-      const m = /SWING/.test(operation) ? matrixOf(id) : null;
+      const m = /SWING|SLIDING|FOLDING/.test(operation) ? matrixOf(id) : null;
       if (!m) continue;
       const width = numOf(attr(store, id, 'OverallWidth')) * toMetre;
       doors.push({ id, operation, width: width > 0 ? width : 0, split: leftShare(store, typeObjectOf(store, id)), x: [m[0]!, m[1]!], y: [m[4]!, m[5]!] });

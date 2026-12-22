@@ -1280,6 +1280,11 @@ select {
     flex-wrap: wrap;
     gap: 0 12px;
   }
+  /* 경로를 넣는 칸(일람표의 열 더하기·합계)은 이름을 위에 두고 보기 글이 다 보이게 온 너비를 쓴다(22차) */
+  .field.wide {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
   .start-card {
     padding: 18px;
   }

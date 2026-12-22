@@ -74,7 +74,7 @@ export interface ScheduleResult { header: string[]; rows: (string | number | nul
 /** 속성별 색칠 결과: 값 → 요소 id들 */
 export interface ColorByResult { path: PropPath; groups: { label: string; ids: Uint32Array }[] }
 
-/** 여닫이 문 하나(20차 층 평면 DXF — 문 열림 호) */
+/** 여닫이·미닫이·접이 문 하나(20차 층 평면 DXF의 문 열림 — 미닫이·접이는 22차) */
 export interface DoorSwing {
   id: ExpressId;
   /** 여는 방식(IfcDoorTypeOperationEnum — IFC2X3은 IfcDoorStyleOperationEnum) */
@@ -83,7 +83,7 @@ export interface DoorSwing {
   width: number;
   /** 두 짝 문에서 왼쪽 짝의 너비 비(IfcDoorPanelProperties.PanelWidth, 없으면 0.5) */
   split: number;
-  /** 배치(ObjectPlacement)의 X·Y 축 방향의 모형 x·y 성분. 문짝은 Y 축의 + 쪽으로 열린다 */
+  /** 배치(ObjectPlacement)의 X·Y 축 방향의 모형 x·y 성분. 여닫이 문짝은 Y 축의 + 쪽으로 열린다 */
   x: [number, number];
   y: [number, number];
 }

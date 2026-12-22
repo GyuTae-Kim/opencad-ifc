@@ -168,6 +168,8 @@ button, input { font: inherit; color: inherit; }
   .cv-option-text b { font-size: 13.5px; }
   .cv-option-text span { font-size: 12px; }
   .cv-card { padding: 12px; }
+  /* 경로 칸의 보기 글(Qto_WallBaseQuantities.NetVolume)이 360 px 폭에서도 끝까지 보이게(22차) */
+  .cv-field input { font-size: 13px; }
   .cv-drop { padding: 16px 12px; }
   .cv-file { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'main main' 'state action' 'extra extra'; }
   .cv-file-state { align-items: flex-start; text-align: left; }

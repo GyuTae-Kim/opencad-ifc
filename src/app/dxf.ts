@@ -46,7 +46,10 @@
  *   A-DOOR-SWNG 「문 열림 호」(검색 요지).
  * 선 종류 DASHED(20차): AutoCAD 기본 선 종류의 이름과 무늬(그음 12.7 · 띔 6.35 — 미터법, 영국식은 0.5 · 0.25. 흔히 쓰는 값이고 원문은 읽지 않았다). 무늬 크기는 도면 단위라 $LTSCALE로
  *   실제 길이 그음 254 mm · 띔 127 mm가 되게 맞춘다(1:100 종이에서 2.5 mm · 1.3 mm). 맞추지 않으면 mm 도면에서는 너무 잘아 실선으로, m 도면에서는 한 토막으로 보인다.
- * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 절단 높이 위 → 문 열림 → 단면선.
+ * 미닫이·접이문(22차 doorswing.ts): 화살표·지그재그를 LINE·LWPOLYLINE으로 여닫이와 같은 -SWNG 도면층에.
+ * 계단 오름(22차 planmarks.ts): 층 평면에서 그 층 바닥에서 올라가는 계단의 화살표를 <클래스>-SYMB 도면층에(계단 색 2 · 0.13 mm). 결정(2026-12-22): 꼬리 SYMB는 기호라는 뜻으로 붙였다 —
+ *   오름 화살표만 따로 두는 표준 이름은 찾지 못했다. 화살표만 끄고 싶으면 이 도면층을 끈다.
+ * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 절단 높이 위 → 문 열림 → 계단 오름 → 단면선.
  * 근거는 Autodesk 「DXF Reference」(AutoCAD DXF 도움말)만 — 읽은 쪽: 「Writing a DXF File」(LTYPE 표는 LAYER 표보다 앞, 끝은 EOF),
  * 「HEADER Section Group Codes」($ACADVER AC1015 = AutoCAD 2000, $HANDSEED = 다음에 쓸 핸들, $INSUNITS 0 단위 없음 · 1 in · 2 ft · 4 mm · 5 cm · 6 m ·
  * 7 km · 10 yd · 14 dm …, $MEASUREMENT 0 영국식 · 1 미터법), 「About Symbol Table Group Codes」(표 머리 0/2/5/100 AcDbSymbolTable/70, LTYPE 표는 늘 LAYER 표보다 앞,
@@ -61,6 +64,7 @@ import { beyondSteps } from './beyond';
 import { doorSwings, swingPoints } from './doorswing';
 import { fmtCount, lengthDecimals } from './format';
 import { cutPlan, DRAWING_AXES, growBounds, planElements, type CutAxis, type CutOptions, type PlanCut, type PlanLine, type SceneMesh } from './plancut';
+import { stairClimbs } from './planmarks';
 import { BOX_IDS, PLAN_CUT_HEIGHT, planCutZ, sectionKind } from './section';
 import type { TreeModel } from './tree';
 
@@ -70,18 +74,19 @@ export const PLAN_DXF_EMPTY = '이 층의 절단 높이(바닥 + 1.2 m)와 그 �
 export const PLAN_DXF_LOADING = '형상을 다 만든 뒤에 DXF로 저장할 수 있습니다.';
 /** 만드는 데 오래 걸릴 때(1초 — 큰 모형의 너머 모서리, 19차) */
 export const DXF_WORKING = 'DXF를 만드는 중입니다. 큰 모형은 시간이 걸립니다.';
-/** 도형 수: 단면선·너머 모서리(LWPOLYLINE·LINE)와 해치(HATCH), 문 열림 호(ARC)·절단 높이 위 선(20차 — 층 평면), 도형이 놓인 도면층 수 */
+/** 도형 수: 단면선·너머 모서리(LWPOLYLINE·LINE)와 해치(HATCH), 문 열림(짝 수)·절단 높이 위 선(20차 — 층 평면)·계단 오름 화살표(22차), 도형이 놓인 도면층 수 */
 export interface DrawingCounts {
   lines: number;
   fills: number;
   beyond: number;
   swings: number;
+  climbs: number;
   overhead: number;
   layers: number;
 }
 /** 저장한 뒤 알림 */
 export const planSavedText = (c: DrawingCounts): string =>
-  `층 평면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 문 열림 ${fmtCount(c.swings)}개 · 위쪽 파선 ${fmtCount(c.overhead)}개 · 도면층 ${fmtCount(c.layers)}개).`;
+  `층 평면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 문 열림 ${fmtCount(c.swings)}개 · 계단 오름 ${fmtCount(c.climbs)}개 · 위쪽 파선 ${fmtCount(c.overhead)}개 · 도면층 ${fmtCount(c.layers)}개).`;
 /** 축 단면과 그 너머에 그릴 형상이 없을 때(18차) */
 export const SECTION_DXF_EMPTY = '이 단면과 그 너머에 보이는 형상이 없어 DXF를 만들지 않았습니다.';
 /** 고른 섹션 박스 면과 상자 안에 그릴 형상이 없을 때(18차 — 19차부터 처음 만든 상자의 면은 형상을 지나지 않아도 그 면에서 본 입면도·평면도를 저장한다) */
@@ -164,22 +169,26 @@ export const HATCH_LAYER = '-PATT';
 /** 문 열림·절단 높이 위 도면층 꼬리(20차) */
 export const SWING_LAYER = '-SWNG';
 export const OVERHEAD_LAYER = '-OVHD';
+/** 계단 오름 화살표 도면층 꼬리(22차) */
+export const CLIMB_LAYER = '-SYMB';
 /** 꼬리마다 색·선가중치·선 종류(꼬리가 없으면 단면선 — 클래스 색·기본 선가중치·실선) */
 const TAILS: readonly (readonly [string, number, number, string])[] = [
   [BEYOND_LAYER, 8, 13, 'Continuous'],
   [HATCH_LAYER, 9, -3, 'Continuous'],
   [SWING_LAYER, 3, 13, 'Continuous'],
   [OVERHEAD_LAYER, 8, 13, 'DASHED'],
+  [CLIMB_LAYER, 2, 13, 'Continuous'],
 ];
 /** 파선의 그음 한 토막이 실제로 차지할 길이(m) */
 const DASH_METRES = 0.254;
 const layerOf = (cls: string, tail = ''): string => (layerName(cls) || '0') + tail;
-/** PlanCut의 도형이 놓일 도면층 이름들(그리는 차례 — 해치 · 너머 · 절단 높이 위 · 문 열림 · 단면선) */
+/** PlanCut의 도형이 놓일 도면층 이름들(그리는 차례 — 해치 · 너머 · 절단 높이 위 · 문 열림 · 계단 오름 · 단면선) */
 const layersOf = (cut: PlanCut): string[] => [
   ...(cut.fills ?? []).map((e) => layerOf(e.layer, HATCH_LAYER)),
   ...(cut.beyond ?? []).map((e) => layerOf(e.layer, BEYOND_LAYER)),
   ...(cut.overhead ?? []).map((e) => layerOf(e.layer, OVERHEAD_LAYER)),
   ...(cut.swings ?? []).map((e) => layerOf(e.layer, SWING_LAYER)),
+  ...(cut.climbs ?? []).map((e) => layerOf(e.layer, CLIMB_LAYER)),
   ...cut.elements.map((e) => layerOf(e.layer)),
 ];
 
@@ -192,7 +201,7 @@ const CLASSES = [
 
 /**
  * 층 평면·단면 단면선(19차: 해치·너머 모서리도) → DXF 글. toMetre: 모형 길이 단위의 m 배율($INSUNITS·$MEASUREMENT와 소수 자리, 배치의 용지 단위).
- * 도면층은 「0」과 도형이 있는 도면층(이름 차례), 도형은 해치 · 너머 모서리 · 절단 높이 위 · 문 열림 · 단면선 차례로 요소 차례(같은 요소의 선은 이은 차례).
+ * 도면층은 「0」과 도형이 있는 도면층(이름 차례), 도형은 해치 · 너머 모서리 · 절단 높이 위 · 문 열림 · 계단 오름 · 단면선 차례로 요소 차례(같은 요소의 선은 이은 차례).
  * 절 차례는 HEADER · CLASSES · TABLES · BLOCKS · ENTITIES · OBJECTS · EOF
  */
 export function planDxf(cut: PlanCut, toMetre: number): string {
@@ -434,7 +443,8 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
     }
   for (const e of cut.beyond ?? []) for (const l of e.lines) draw(l, layerOf(e.layer, BEYOND_LAYER));
   for (const e of cut.overhead ?? []) for (const l of e.lines) draw(l, layerOf(e.layer, OVERHEAD_LAYER));
-  for (const e of cut.swings ?? [])
+  for (const e of cut.swings ?? []) {
+    for (const l of (e.marks ?? []).flat()) draw(l, layerOf(e.layer, SWING_LAYER));
     for (const l of e.leaves) {
       const layer = layerOf(e.layer, SWING_LAYER);
       draw({ points: [...l.hinge, ...l.tip], closed: false }, layer);
@@ -447,6 +457,8 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
       put(50, dxfReal(l.from, 6));
       put(51, dxfReal(l.to, 6));
     }
+  }
+  for (const e of cut.climbs ?? []) for (const l of e.lines) draw(l, layerOf(e.layer, CLIMB_LAYER));
   for (const e of cut.elements) for (const l of e.lines) draw(l, layerOf(e.layer));
   put(0, 'ENDSEC');
 
@@ -598,7 +610,8 @@ export function planCounts(cut: PlanCut): DrawingCounts {
     lines: cut.elements.reduce((n, e) => n + e.lines.length, 0),
     fills: (cut.fills ?? []).reduce((n, e) => n + e.regions.length, 0),
     beyond: (cut.beyond ?? []).reduce((n, e) => n + e.lines.length, 0),
-    swings: (cut.swings ?? []).reduce((n, e) => n + e.leaves.length, 0),
+    swings: (cut.swings ?? []).reduce((n, e) => n + e.leaves.length + (e.marks ?? []).length, 0),
+    climbs: (cut.climbs ?? []).length,
     overhead: (cut.overhead ?? []).reduce((n, e) => n + e.lines.length, 0),
     layers: new Set(layersOf(cut)).size,
   };
@@ -609,6 +622,7 @@ export function planCounts(cut: PlanCut): DrawingCounts {
  * 그 너머로 보이는 모서리를 더해(19차) DXF로. 그릴 것이 없으면 null(앱이 그 DxfJob의 empty 글을 알린다).
  * 너머 모서리는 큰 모형에서 몇 초 걸리므로 SLICE_MS마다 화면에 차례를 넘기고, 그때 live()가 거짓이면(문서를 바꿈) 그치고 null.
  * symbols(20차 — 층 평면만: 자른 요소 id들의 덧그림 자료를 워커에서 받는 길)를 주면 문 열림과 절단 높이 위의 보·지붕 모서리를 더한다(받지 못하면 null — 빼고 그린다).
+ * 22차: 층 평면이면 계단 오름 화살표도 더한다(장면 형상만 쓴다).
  * above(21차)는 그 보·지붕을 다른 층에서도 찾는 범위: include가 참이고 맨 아래가 장면 높이 top보다 낮은 것(맨 위 주석)
  */
 export async function cutDxf(
@@ -641,6 +655,7 @@ export async function cutDxf(
   const others = above && elements.length ? planElements(scene.products, scene.meshes, above.include, layer).filter((e) => !e.empty && e.bbox![5]! > cut.z && e.bbox![2]! < above.top) : [];
   const extra = await symbols?.(Uint32Array.from([...elements, ...others], (e) => e.id));
   if (!live()) return null;
+  if (symbols) plan.climbs = stairClimbs(elements, cut, cut.z - PLAN_CUT_HEIGHT);
   if (extra) {
     plan.swings = doorSwings(plan, extra.doors, cut.toMetre);
     // 절단 높이에서 올려다본다(수평 단면은 어느 쪽에서 봐도 도면 좌표가 같다 — plancut.ts drawingSign)
@@ -652,10 +667,13 @@ export async function cutDxf(
     if (!over) return null;
     plan.overhead = over.beyond;
   }
-  // 범위: 너머 모서리·문 열림·절단 높이 위까지(해치는 단면선 안쪽이라 넓히지 않는다)
+  // 범위: 너머 모서리·문 열림·계단 오름·절단 높이 위까지(해치는 단면선 안쪽이라 넓히지 않는다)
   const grow = (p: readonly number[]): void => growBounds((plan.bounds ??= [Infinity, Infinity, -Infinity, -Infinity]), p);
-  for (const e of [...plan.beyond!, ...(plan.overhead ?? [])]) for (const l of e.lines) grow(l.points);
-  for (const e of plan.swings ?? []) for (const l of e.leaves) grow(swingPoints(l));
+  for (const e of [...plan.beyond!, ...(plan.overhead ?? []), ...(plan.climbs ?? [])]) for (const l of e.lines) grow(l.points);
+  for (const e of plan.swings ?? []) {
+    for (const l of e.leaves) grow(swingPoints(l));
+    for (const l of (e.marks ?? []).flat()) grow(l.points);
+  }
   const counts = planCounts(plan);
   return counts.lines + counts.beyond + counts.overhead ? { text: planDxf(plan, cut.toMetre), counts } : null;
 }

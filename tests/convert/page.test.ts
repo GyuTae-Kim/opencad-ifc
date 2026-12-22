@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LARGE_FILE } from '../../src/app/app';
-import { scheduleDialog } from '../../src/app/schedule';
+import { parsePathList, scheduleDialog } from '../../src/app/schedule';
 import { COLUMN_PRESETS, DEFAULT_COLUMNS, GROUP_CHOICES, groupLabel } from '../../src/app/schedulespec';
 import { type CsvWork, mountCsvConverter } from '../../src/convert/page';
 import { BIG_FILE_BYTES, ConvertFailed, type CsvFile, readBytes, type ScheduleTarget } from '../../src/convert/rules';
@@ -98,6 +98,8 @@ describe('IFC CSV converter page', () => {
     for (const label of ['열 더하기', '합계']) {
       const mine = [...root.querySelectorAll('.cv-field')].find((f) => f.querySelector('span')!.textContent === label)!.querySelector('input')!;
       expect(mine.placeholder).toBe(dlg.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!.placeholder);
+      // 22차: 보기 글은 그대로 넣어도 읽히는 경로 하나(둘이면 휴대폰 폭의 칸에서 끝이 잘린다)
+      expect(parsePathList(mine.placeholder), label).toEqual({ paths: [expect.anything()], bad: [] });
     }
     expect(root.querySelector('.cv-formats .cv-hint')!.textContent).toBe(dlg.querySelector('.hint')!.textContent);
     expect(root.querySelector<HTMLInputElement>('#cv-input')!.accept).toBe('.ifc,.ifczip');
