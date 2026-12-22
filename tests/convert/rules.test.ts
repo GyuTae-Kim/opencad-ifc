@@ -55,17 +55,17 @@ describe('schedule choice (same names and defaults as the app dialog)', () => {
     expect(targetProblem({ group: 0, columns: [], extra: 'GlobalId', sums: '' })).toBeNull();
   });
 
-  it('builds the worker query for all elements, keeping only quantity paths as totals', () => {
+  it('builds the worker query for all elements, keeping only paths that can hold a number as totals', () => {
     const classes = [
       { cls: 5, name: 'IfcWall', count: 3 },
       { cls: 8, name: 'IfcSlab', count: 1 },
     ];
-    const spec = scheduleSpec({ cls: -1, group: 3, columns: [0], extra: 'Pset_WallCommon.FireRating', sums: 'Qto_WallBaseQuantities.NetVolume, Pset_X.Y' }, classes);
+    const spec = scheduleSpec({ cls: -1, group: 3, columns: [0], extra: 'Pset_WallCommon.FireRating', sums: 'Qto_WallBaseQuantities.NetVolume, BaseQuantities.NetVolume, Name, 재질' }, classes);
     expect(spec).toEqual({
       filter: { k: 'class', cls: [5, 8], subtypes: false },
       groupBy: [{ type: true }],
       columns: [{ attr: 'Name' }, { pset: 'Pset_WallCommon', prop: 'FireRating' }],
-      sum: [{ qto: 'Qto_WallBaseQuantities', q: 'NetVolume' }],
+      sum: [{ qto: 'Qto_WallBaseQuantities', q: 'NetVolume' }, { pset: 'BaseQuantities', prop: 'NetVolume' }],
     });
   });
 });

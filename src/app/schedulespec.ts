@@ -58,13 +58,13 @@ export interface ScheduleChoice {
   columns: readonly number[];
   /** 열 더하기 글(쉼표로 나눈 경로) */
   extra: string;
-  /** 합계 글(쉼표로 나눈 수량 경로) */
+  /** 합계 글(쉼표로 나눈 「세트.속성」·재질 두께 경로) */
   sums: string;
 }
 
 /**
  * 고르기 → 열·합계 경로. 읽지 못한 경로나 빈 열이면 화면 글(사전 원문)을 돌려준다.
- * 합계는 수량 경로(summable — Qto_·재질 두께)만 남긴다(대화 상자와 같다)
+ * 합계는 더할 수 있는 경로(summable — 「세트.속성」·재질 두께)만 남긴다(대화 상자와 같다)
  */
 export function schedulePaths(c: Omit<ScheduleChoice, 'cls'>): { groupBy: PropPath[]; columns: PropPath[]; sum: PropPath[] } | string {
   const more = parsePathList(c.extra);

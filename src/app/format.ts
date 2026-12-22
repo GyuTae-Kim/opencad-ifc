@@ -167,7 +167,10 @@ export function parsePath(text: string): PropPath | null {
   return ATTRS.has(s) ? { attr: s } : null;
 }
 
-/** 수량 칸에 맞는 경로인지(합계에 쓸 수 있는 것 — 수량·재질 두께) */
+/**
+ * 합계에 쓸 수 있는 경로인지: 「세트.속성」(수로 적힌 값만 더한다)과 재질 두께. 25차: 전에는 이름이 Qto_로 시작하는 세트만 더해, 수량 세트 이름을 명세가
+ * 정하지 않은 IFC2X3 파일(대개 「BaseQuantities」)에서는 합계 칸에 넣은 수량이 알림 없이 표에서 빠졌다
+ */
 export function summable(p: PropPath): boolean {
-  return 'qto' in p || ('material' in p && p.material === 'thickness');
+  return 'qto' in p || 'pset' in p || ('material' in p && p.material === 'thickness');
 }
