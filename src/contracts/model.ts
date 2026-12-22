@@ -1,5 +1,6 @@
 import type { EntityRef, ExpressId, ModelId, SchemaId, TypeCode } from './ids';
 
+type MapRow = [number, number, number, number];
 /** 화면에 처음 한 번 보내는 모형 색인(이전 가능한 typed array 위주) */
 export interface ModelIndexData {
   model: ModelId;
@@ -14,6 +15,11 @@ export interface ModelIndexData {
   areaUnit?: { name: string; toSquareMetre: number };
   /** 장면 좌표 = 모형 좌표(m) − shift. 원점에서 먼 모형의 float32 정밀도 대응. BCF에서 되돌려 쓴다 */
   shift: [number, number, number];
+  /**
+   * 장면 좌표 → 지도 좌표(35차 — 지도 변환이 있는 파일만). rows는 동·북·높이마다 x·y·z의 계수와 더하는 값, unit은 지도 단위 기호, digits는 보일 소수 자리.
+   * 측정하며 찍은 점의 지도 좌표 글에만 쓴다 — 화면·측정 값·DXF는 모형 좌표 그대로다
+   */
+  map?: { unit: string; digits: number; rows: [MapRow, MapRow, MapRow] };
   /** 공간 트리(IfcProject → Site → Building → Storey → Space → 요소). first/next는 자식 연결 목록, -1 = 없음 */
   tree: { ids: Uint32Array; parent: Int32Array; first: Int32Array; next: Int32Array; cls: Uint16Array; flags: Uint8Array; names: string[] };
   storeys: { node: number; id: ExpressId; name: string; elevation: number }[];

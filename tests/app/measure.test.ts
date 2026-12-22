@@ -13,7 +13,7 @@ import { fmtAngle, fmtArea, fmtMeasureLength, fmtMeasured, measureAreaUnit, Meas
 import { setScreenLanguage } from '../../src/app/screen';
 // 다섯 언어 사전을 번역기에 넣는다(앱 번역층 대신)
 import '../../site/i18n.mjs';
-import type { GeometryBatch } from '../../src/contracts';
+import type { GeometryBatch, ModelIndexData } from '../../src/contracts';
 import { FakeWorker, smallIndex, tick, until } from './fakes';
 
 /** 만든 앱(문서 keydown을 듣는다 — 다음 시험의 키를 먼저 받아 막지 않게 시험 끝에 닫는다) */
@@ -537,7 +537,7 @@ describe('MeasureTool area', () => {
 });
 
 describe('measuring in the app', () => {
-  async function opened(areaUnit?: AreaUnit) {
+  async function opened(areaUnit?: AreaUnit, map?: ModelIndexData['map']) {
     document.body.innerHTML = '<div id="app"></div>';
     const root = document.getElementById('app')!;
     const box: { worker?: FakeWorker; fake?: FakeViewer } = {};
@@ -551,7 +551,7 @@ describe('measuring in the app', () => {
     await until(() => box.worker?.last('open'));
     const w = box.worker!;
     const req = w.last('open')!.req!;
-    w.emit({ t: 'index', req, data: { ...smallIndex(), ...(areaUnit ? { areaUnit } : {}) } });
+    w.emit({ t: 'index', req, data: { ...smallIndex(), ...(areaUnit ? { areaUnit } : {}), ...(map ? { map } : {}) } });
     const { positions, indices } = lMesh();
     const batch: GeometryBatch = {
       model: 1,
@@ -794,6 +794,48 @@ describe('measuring in the app', () => {
     expect(texts).toEqual(['Distance 1000.0 mm', '距離 1000.0 mm', '距离 1000.0 mm', '거리 1000.0 mm', 'Abstand 1000.0 mm']);
     app.planStorey(4);
     expect(status().textContent).toBe('Abstand im Grundriss 1000.0 mm');
+  });
+
+  // 35차: 지도 변환이 있는 파일에서 찍은 점의 지도 좌표(측정 값은 그대로)
+  it('shows the map coordinates of the last picked point for distance and angle, and hides them when the points go away', async () => {
+    // 동 = 200000 − y, 북 = 500000 + x, 높이 = 10 + z(m)
+    const { app, root, fake, key, status, release } = await opened(undefined, { unit: 'm', digits: 3, rows: [[0, -1, 0, 200000], [1, 0, 0, 500000], [0, 0, 1, 10]] });
+    const map = root.querySelector<HTMLElement>('.st.map')!;
+    const shown = (): string | null => (map.hidden ? null : map.textContent);
+    key('m');
+    expect(shown()).toBeNull();
+    fake.commit([1, 2, 0.5]);
+    release();
+    expect(shown()).toBe('찍은 점의 지도 좌표 E 199998 m · N 500001 m · H 10.5 m');
+    expect(status().textContent).toBe('두 점을 누르세요');
+    fake.commit([4, 6, 0.5]);
+    release();
+    expect(shown()).toBe('찍은 점의 지도 좌표 E 199994 m · N 500004 m · H 10.5 m');
+    // 거리의 점은 코어가 쥔다: 지우면 측정 알림(null)이 온다
+    fake.clearMeasure();
+    fake.measureCb!(null);
+    expect(shown()).toBeNull();
+    key('a');
+    fake.commit([1, 0, 0]);
+    release();
+    expect(shown()).toBe('찍은 점의 지도 좌표 E 200000 m · N 500001 m · H 10 m');
+    // 층 평면에서는 점의 높이가 화면에 보이지 않는다
+    app.planStorey(4);
+    expect(shown()).toBe('찍은 점의 지도 좌표 E 200000 m · N 500001 m');
+    key('Escape');
+    expect(shown()).toBeNull();
+    // 면적은 점을 찍는 측정이 아니다
+    key('r');
+    fake.pickCb!({ kind: 'mesh', id: '1:10', index: 1, point: [1, 0.5, 0] }, { clicks: 1 } as PickEvent);
+    expect(shown()).toBeNull();
+  });
+
+  it('shows no map coordinates for a file without a map conversion', async () => {
+    const { root, fake, key, release } = await opened();
+    key('m');
+    fake.commit([1, 2, 0.5]);
+    release();
+    expect(root.querySelector<HTMLElement>('.st.map')!.hidden).toBe(true);
   });
 
   it('shows the measure prompts and results in the screen language', async () => {

@@ -9,7 +9,7 @@
  * 원본에서 온 속성 개체는 세트에서 빠져도 지우지 않는다. 다른 개체(복합 속성·의존 관계 등)가 가리킬 수 있는데
  * 그 역참조를 모두 알 수 없어서다 — 아무도 가리키지 않는 속성은 유효한 IFC다. 세션에서 만든 것은 지운다.
  */
-import type { EditCommand, RawArg, Transaction } from '../../contracts/edit';
+import type { EditCommand, PropInput, RawArg, Transaction } from '../../contracts/edit';
 import type { ExpressId } from '../../contracts/ids';
 import { StepEnum, StepTyped, type StepValue } from '../../kernel/part21';
 import { formatValue, optStrRaw, refListRaw, refRaw, strRaw } from './encode';
@@ -38,6 +38,11 @@ interface Users {
 }
 /** unit: 넣은 수의 단위(setProp) — 없으면 속성마다 제 단위를 지킨다 */
 type PsetEdit = { kind: 'set'; prop: string; nominal: RawArg; type: string; unit?: RawArg } | { kind: 'delete'; prop: string };
+/** 값의 IFC 형과 파일에 적을 글 */
+interface Typed {
+  type: string;
+  nominal: RawArg;
+}
 
 class Ctx {
   // 명령 하나 동안 쓰는 역참조 색인. 명령 안에서 낡아도 「함께 씀」을 더 많이 보는 쪽이라(지운 연결이 남음) 안전하다
@@ -126,6 +131,29 @@ function resolveHolders(ctx: Ctx, targets: readonly ExpressId[], scope: 'occurre
   return out;
 }
 
+/**
+ * setProp이 값을 적을 자리. 형식의 값은 고른 요소마다 그 값이 보이는 곳에 적는다: 같은 속성을 요소에 따로 적었으면 그 요소, 물려받으면 그 형식, 형식이 없으면 요소.
+ * 35차 전에는 모두 형식에만 적어, 따로 적은 요소는 함께 골라도 옛 값 그대로였고 형식 없는 요소가 하나라도 섞이면 모두 거절했다
+ */
+function propHolders(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): Holder[] {
+  if (cmd.scope !== 'type') return resolveHolders(ctx, cmd.targets, cmd.scope);
+  const v = ctx.v;
+  const own: ExpressId[] = [];
+  const bare: ExpressId[] = [];
+  const typed: ExpressId[] = [];
+  for (const t of cmd.targets) {
+    const occ = v.has(t) && v.isA(t, 'IFCOBJECTDEFINITION') && !v.isA(t, 'IFCTYPEOBJECT');
+    const p = occ ? findPset(v, { kind: 'occ', id: t }, cmd.pset, cmd.prop) : 0;
+    if (p && propNamed(v, p, cmd.prop)) own.push(t);
+    else if (occ && !typeOf(v, t)) bare.push(t);
+    else typed.push(t);
+  }
+  // 고른 것 어디에도 형식이 없으면 형식에 적을 수 없다(resolveHolders가 거절한다)
+  if (!typed.length && !own.some((t) => typeOf(v, t))) return resolveHolders(ctx, cmd.targets, 'type');
+  const occ = [...own, ...bare];
+  return [...(typed.length ? resolveHolders(ctx, typed, 'type') : []), ...(occ.length ? resolveHolders(ctx, occ, 'occurrence') : [])];
+}
+
 /** 관계가 다는 세트들. IFC4는 세트 묶음(IFCPROPERTYSETDEFINITIONSET((#1,#2)) — 형식 있는 목록)일 수 있다 */
 const defsOf = (v: ModelView, rel: ExpressId): ExpressId[] => refsIn(v.attr(rel, 'RelatingPropertyDefinition'));
 
@@ -142,17 +170,24 @@ function psetsOf(v: ModelView, h: Holder): ExpressId[] {
 /**
  * 고칠 세트: 속성 칸에서 고른 그 세트(set)가 달려 있으면 그것, 아니면 이름이 같은 세트 가운데 그 속성이 든 것(없으면 첫 것).
  * 이름이 같은 세트가 둘인 파일이 있다 — 28차 전에는 늘 첫 세트를 골라, 둘째 세트의 값을 고치면 보이던 값은 그대로이고 첫 세트에 없던 속성이 생겼다
+ * 이름이 똑같은 것이 없으면 대소문자만 다른 것을 고친다(35차 — 속성 칸·검색이 같은 이름으로 읽는 것과 같게. 전에는 뜻이 같은 세트·속성이 하나 더 생겼다)
  */
 function findPset(v: ModelView, h: Holder, name: string, prop: string, set = 0): ExpressId {
   const all = psetsOf(v, h).filter((p) => v.isA(p, PSET));
   if (set && all.includes(set)) return set;
-  const named = all.filter((p) => textOf(v.attr(p, 'Name')) === name);
+  const named = sameNamed(v, all, name);
   return named.find((p) => propNamed(v, p, prop)) ?? named[0] ?? 0;
 }
 
+/** 이름이 name인 것들(없으면 대소문자만 다른 것들) */
+function sameNamed(v: ModelView, ids: readonly ExpressId[], name: string): ExpressId[] {
+  const names = ids.map((x) => textOf(v.attr(x, 'Name')));
+  const exact = ids.filter((_, i) => names[i] === name);
+  return exact.length ? exact : ids.filter((_, i) => names[i]?.toLowerCase() === name.toLowerCase());
+}
+
 function propNamed(v: ModelView, p: ExpressId, name: string): ExpressId {
-  for (const x of refsOf(v.attr(p, 'HasProperties'))) if (textOf(v.attr(x, 'Name')) === name) return x;
-  return 0;
+  return sameNamed(v, refsOf(v.attr(p, 'HasProperties')), name)[0] ?? 0;
 }
 
 function psetUsers(ctx: Ctx, p: ExpressId): Users {
@@ -233,10 +268,9 @@ function requireSingle(v: ModelView, x: ExpressId): void {
 function clonePset(ctx: Ctx, p: ExpressId, edit: PsetEdit): ExpressId {
   const v = ctx.v;
   const props: ExpressId[] = [];
-  let found = false;
+  const at = propNamed(v, p, edit.prop);
   for (const x of refsOf(v.attr(p, 'HasProperties'))) {
-    if (!found && textOf(v.attr(x, 'Name')) === edit.prop) {
-      found = true;
+    if (x === at) {
       if (edit.kind === 'delete') continue;
       requireSingle(v, x);
       props.push(copySingleWith(ctx, x, edit.nominal, edit.type, edit.unit));
@@ -245,7 +279,7 @@ function clonePset(ctx: Ctx, p: ExpressId, edit: PsetEdit): ExpressId {
     // 고르지 않은 요소와 속성 개체를 함께 쓰지 않게 모두 베낀다(인자 원문 그대로 — 단위·하위 속성 참조는 함께 쓴다)
     props.push(ctx.b.create(v.typeName(x), v.raw(x)!.slice()));
   }
-  if (edit.kind === 'set' && !found) props.push(newSingle(ctx, edit.prop, edit.nominal, edit.unit));
+  if (edit.kind === 'set' && !at) props.push(newSingle(ctx, edit.prop, edit.nominal, edit.unit));
   if (!props.length) return 0;
   return newPset(ctx, v.attrRaw(p, 'Name') ?? '$', v.attrRaw(p, 'Description') ?? '$', props);
 }
@@ -321,18 +355,40 @@ function sameValue(cur: StepValue | undefined, nominal: RawArg): boolean {
   return a instanceof StepEnum && b instanceof StepEnum ? a.value === b.value : a === b;
 }
 
+/** 값의 갈래가 같은 IFC 형의 이름표: 글(IfcLabel·IfcText·IfcIdentifier), 예/아니요, 단위 없는 수, 값 범위만 다른 형(IfcPositiveLengthMeasure와 IfcLengthMeasure 등) */
+function kindOf(type: string): string {
+  if (/^IFC(LABEL|TEXT|IDENTIFIER)$/.test(type)) return 'text';
+  if (/^IFC(BOOLEAN|LOGICAL)$/.test(type)) return 'bool';
+  if (/^IFC(REAL|INTEGER)$/.test(type)) return 'number';
+  return type.replace(/^IFC(POSITIVE|NONNEGATIVE|NORMALISED)?/, '');
+}
+
+/**
+ * 속성 x에 넣을 값의 형. 속성 칸에 보인 속성과 갈래가 같은 형이면 x의 형을 지키고, 그 형에 넣을 수 없는 값이거나 갈래가 다르면 보인 속성의 형으로 적는다
+ * (35차 — 전에는 늘 보인 속성의 형으로 바꿔, 함께 고른 IfcText·IfcIdentifier가 IfcLabel이, 정수가 IfcReal이 되었다)
+ */
+function typedFor(v: ModelView, x: ExpressId, value: PropInput, next: Typed): Typed {
+  const old = x && next.nominal !== '$' ? v.attr(x, 'NominalValue') : undefined;
+  if (!(old instanceof StepTyped) || old.type === next.type || kindOf(old.type) !== kindOf(next.type)) return next;
+  try {
+    return { type: old.type, nominal: formatValue({ type: old.type, value: value.value }, v.schema) };
+  } catch (e) {
+    if (e instanceof EditError) return next;
+    throw e;
+  }
+}
+
 // ── 명령 ──
 
 function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
   const v = ctx.v;
   if (!cmd.pset.trim() || !cmd.prop.trim()) throw new EditError('prop.name', '속성 세트 이름과 속성 이름이 있어야 합니다');
-  const nominal = formatValue(cmd.value, v.schema);
-  const type = String(cmd.value.type ?? '').toUpperCase();
-  const holders = resolveHolders(ctx, cmd.targets, cmd.scope);
+  const next: Typed = { type: String(cmd.value.type ?? '').trim().toUpperCase(), nominal: formatValue(cmd.value, v.schema) };
+  const holders = propHolders(ctx, cmd);
   // 넣은 수는 속성 칸에 보인 단위의 값이다. 함께 고른 다른 요소의 속성은 단위가 다르거나 없을 수 있어 그 단위도 같이 적는다
   // (34차 — 전에는 수만 적어, 200 mm 벽과 0.24 m 벽을 함께 골라 300을 넣으면 뒤의 벽이 300 m가 되었다)
-  const shown = cmd.set && nominal !== '$' && v.has(cmd.set) && v.isA(cmd.set, PSET) ? propNamed(v, cmd.set, cmd.prop) : 0;
-  const unit = shown && v.isA(shown, SINGLE) ? unitFor(v, shown, type) : undefined;
+  const shown = cmd.set && next.nominal !== '$' && v.has(cmd.set) && v.isA(cmd.set, PSET) ? propNamed(v, cmd.set, cmd.prop) : 0;
+  const unit = shown && v.isA(shown, SINGLE) ? unitFor(v, shown, next.type) : undefined;
   // 먼저 모두 읽고(세트별로 묶기) 나서 쓴다
   const groups = new Map<ExpressId, Holder[]>();
   const missing: Holder[] = [];
@@ -347,6 +403,8 @@ function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
   }
   for (const [p, hs] of groups) {
     const had = propNamed(v, p, cmd.prop);
+    // 보인 속성은 사용자가 고른 형으로, 함께 고른 것은 제 형을 지켜
+    const { type, nominal } = shown && had !== shown ? typedFor(v, had, cmd.value, next) : next;
     // 고치지 않고 「적용」만 누른 값은 그대로 둔다 — 함께 쓰는 세트를 까닭 없이 베끼거나 원본 글자를 바꾸지 않게
     if (had && v.isA(had, SINGLE) && sameValue(v.attr(had, 'NominalValue'), nominal) && (!unit || unit === (v.attrRaw(had, 'Unit') ?? '$'))) continue;
     const users = psetUsers(ctx, p);
@@ -355,7 +413,7 @@ function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
       continue;
     }
     const props = refsOf(v.attr(p, 'HasProperties'));
-    const x = propNamed(v, p, cmd.prop);
+    const x = had;
     if (!x) {
       ctx.b.setAttr(p, 'HasProperties', refListRaw([...props, newSingle(ctx, cmd.prop, nominal, unit)]));
       continue;
@@ -371,7 +429,10 @@ function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
       if (v.attrIndex(x, 'Unit') >= 0) ctx.b.setAttr(x, 'Unit', own);
     }
   }
-  if (missing.length) attach(ctx, missing, newPset(ctx, strRaw(cmd.pset), '$', [newSingle(ctx, cmd.prop, nominal, unit)]));
+  // 요소들은 새 세트 하나를 함께 쓰고, 형식에는 하나씩 단다(IFC2X3은 한 세트를 두 형식의 HasPropertySets에 둘 수 없다 — IfcPropertySetDefinition.DefinesType SET [0:1])
+  const occ = missing.filter((h) => h.kind === 'occ');
+  for (const hs of [...(occ.length ? [occ] : []), ...missing.filter((h) => h.kind === 'type').map((h) => [h])])
+    attach(ctx, hs, newPset(ctx, strRaw(cmd.pset), '$', [newSingle(ctx, cmd.prop, next.nominal, unit)]));
 }
 
 function deleteProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'deleteProp' }>): void {
@@ -445,11 +506,11 @@ function findClassification(v: ModelView, system: { name: string; edition?: stri
   return 0;
 }
 
-function findReference(ctx: Ctx, cls: ExpressId, ident: string): ExpressId {
+/** 체계 cls에서 코드가 ident인 참조들(요소마다 참조를 따로 만드는 파일은 같은 코드가 여럿이다) */
+function findReferences(ctx: Ctx, cls: ExpressId, ident: string): ExpressId[] {
   const v = ctx.v;
   const key = idAttrName(ctx);
-  for (const r of v.idsOf('IFCCLASSIFICATIONREFERENCE')) if (refOf(v.attr(r, 'ReferencedSource')) === cls && textOf(v.attr(r, key)) === ident) return r;
-  return 0;
+  return [...v.idsOf('IFCCLASSIFICATIONREFERENCE')].filter((r) => refOf(v.attr(r, 'ReferencedSource')) === cls && textOf(v.attr(r, key)) === ident);
 }
 
 /** 필수 글자 속성(IFC2X3 IfcClassification.Source·Edition)은 값이 없으면 빈 글로 채운다 */
@@ -483,7 +544,8 @@ function classify(ctx: Ctx, cmd: Extract<EditCommand, { c: 'classify' }>): void 
       }),
     );
   }
-  let ref = findReference(ctx, cls, cmd.ref.identification);
+  const same = findReferences(ctx, cls, cmd.ref.identification);
+  let ref = same[0] ?? 0;
   if (!ref) {
     ref = b.create(
       'IFCCLASSIFICATIONREFERENCE',
@@ -495,9 +557,11 @@ function classify(ctx: Ctx, cmd: Extract<EditCommand, { c: 'classify' }>): void 
       }),
     );
   }
-  const rels = v.relationsOf(ref, REL_CLASS).filter((r) => refOf(v.attr(r, 'RelatingClassification')) === ref);
+  const relsOf = (x: ExpressId): ExpressId[] => v.relationsOf(x, REL_CLASS).filter((r) => refOf(v.attr(r, 'RelatingClassification')) === x);
+  const rels = relsOf(ref);
+  // 코드가 같은 다른 참조로 이미 붙은 요소도 다시 붙이지 않는다(35차 — 전에는 첫 참조만 봐서 같은 분류가 두 번 붙었다)
   const already = new Set<ExpressId>();
-  for (const r of rels) for (const o of refsOf(v.attr(r, 'RelatedObjects'))) already.add(o);
+  for (const x of same) for (const r of relsOf(x)) for (const o of refsOf(v.attr(r, 'RelatedObjects'))) already.add(o);
   const todo = targets.filter((t) => !already.has(t));
   if (!todo.length) return;
   if (rels.length) {

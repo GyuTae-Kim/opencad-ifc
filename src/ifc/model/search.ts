@@ -8,7 +8,7 @@
  *     글로 준 값('3000')도 숫자로 읽고, 단위를 붙이면('3 m') 그 단위로 비교한다(27차). 범위 값의 '<'·'>'는 주어진 하한·상한 중 하나라도 맞으면 참,
  *     열거·목록 값의 '='·'<'·'>'는 낱낱의 값 중 하나라도 맞으면 참
  *   - 논리: true/false/yes/no/1/0과 속성 칸에 보이는 다섯 언어의 예·아니요·알 수 없음을 알아듣는다
- *   - 글: '='는 앞뒤 공백·대소문자 무시 같음, '~'는 대소문자 무시 포함
+ *   - 글: '='는 앞뒤 공백·대소문자 무시 같음, '~'는 대소문자 무시 포함. 다른 단위가 붙은 수·범위·목록은 속성 칸의 글(「0.24 m」)과 범례의 글(「240 mm」) 어느 쪽으로도 찾는다(35차)
  *   - '!='는 그 속성에 값이 있는 요소 중 다른 것(속성이 없거나 빈 요소는 뺀다), 'exists'는 값이 있는 것(범례 「(값 없음)」이 아닌 것)
  * - attr: Name·Tag·ObjectType·GlobalId·Description('=' 대소문자 무시, GlobalId만 대소문자 구별)
  * - storey: 그 층 밑의 모든 제품(실·부품·개구부 포함)
@@ -86,7 +86,7 @@ function equals(e: PropEntry, value: string | number | boolean | undefined): boo
   if (e.texts.length && e.texts.some((x) => fold(x) === want)) return true;
   const v = e.view.value;
   if (v.k === 'text') return fold(v.v) === want;
-  return fold(e.label) === want;
+  return fold(e.label) === want || (e.common !== undefined && fold(e.common) === want);
 }
 
 /** 날짜(IfcDate·IfcDateTime — ISO 8601, 앞자리부터 견주면 이른 차례) */
@@ -111,8 +111,13 @@ export function matchProp(e: PropEntry | undefined, op: Extract<Filter, { k: 'pr
       return true;
     case '=':
       return equals(e, value);
-    case '!=':
+    case '!=': {
+      // 견줄 수 없는 단위(모르거나 종류가 다름)를 붙였으면 「=」·「<」·「>」처럼 찾지 않는다(35차 — 전에는 그 속성이 있는 요소를 모두 찾았다)
+      const t = typed(value);
+      const nums = e.norm !== undefined ? [e.norm] : (e.bounds ?? e.nums);
+      if (t?.unit && nums?.length && nums.every((a) => Number.isNaN(compareNum(e, a, t)))) return false;
       return !equals(e, value);
+    }
     case '<':
     case '>': {
       // 범위 값은 주어진 하한·상한 중 하나라도 맞으면 참(열거·목록의 「=」처럼) — 상한만 있는 범위(「~ 30 °C」)도 비교한다.
@@ -127,7 +132,7 @@ export function matchProp(e: PropEntry | undefined, op: Extract<Filter, { k: 'pr
       // 논리 값은 화면에 보이는 낱말로(「포함 예」 — 표시 글은 「TRUE」). 낱말로 읽히면 표시 글은 보지 않는다(「no」가 「UNKNOWN」 속 글자에 맞지 않게)
       const b = e.bool === undefined || /\d/.test(want) ? undefined : toBool(want);
       if (b !== undefined) return b === e.bool;
-      return fold(e.label).includes(want) || e.texts.some((t) => fold(t).includes(want));
+      return fold(e.label).includes(want) || (e.common !== undefined && fold(e.common).includes(want)) || e.texts.some((t) => fold(t).includes(want));
     }
   }
 }

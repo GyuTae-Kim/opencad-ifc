@@ -42,16 +42,20 @@ export function groupLabel(group: number): string {
   return group > 0 ? COLUMN_PRESETS[group]![0] : '묶지 않음';
 }
 
-/** 경로 칸의 나눔(쉼표·줄바꿈) */
-const PATH_BREAK = /[,\n]/;
+/**
+ * 경로 칸의 글을 쉼표·줄바꿈으로 나눈다(빈 조각은 뺀다). 이름에 쉼표가 든 경로는 큰따옴표로 묶는다: `"Pset_X.Width, nominal"`(35차 — 전에는 넣을 길이 없었다).
+ * 따옴표는 조각을 통째로 묶을 때만 특별하다(뒤가 쉼표·줄바꿈·끝). 짝이 없거나 글 속에 든 따옴표는 전처럼 이름의 글자다. 묶은 글 속의 따옴표는 CSV처럼 둘로 적는다
+ */
+function pathParts(text: string): string[] {
+  const parts = text.match(/[^\S\n]*"(?:[^"]|"")*"[^\S\n]*(?=[,\n]|$)|[^,\n]+|[,\n]/g) ?? [];
+  return parts.map((s) => s.trim()).flatMap((s) => (!s || s === ',' ? [] : /^"(?:[^"]|"")*"$/.test(s) ? [s.slice(1, -1).replaceAll('""', '"').trim()] : [s]));
+}
 
 /** 쉼표로 나눈 경로 글 → 경로들(읽지 못한 것은 bad에) */
 export function parsePathList(text: string): { paths: PropPath[]; bad: string[] } {
   const paths: PropPath[] = [];
   const bad: string[] = [];
-  for (const part of text.split(PATH_BREAK)) {
-    const s = part.trim();
-    if (!s) continue;
+  for (const s of pathParts(text)) {
     const p = parsePath(s);
     if (p) paths.push(p);
     else bad.push(s);
@@ -66,7 +70,7 @@ export function scheduleFilter(cls: number): Filter {
 
 /** 합계 칸에서 더할 수 없어 빼는 경로를 알리는 글(넣은 글 그대로, 없으면 null). 26차: 전에는 이름·층 같은 경로를 넣으면 알림 없이 그 열이 없었다 */
 export function droppedSums(sums: string): string | null {
-  const off = sums.split(PATH_BREAK).map((s) => s.trim()).filter((s) => {
+  const off = pathParts(sums).filter((s) => {
     const p = parsePath(s);
     return p && !summable(p);
   });

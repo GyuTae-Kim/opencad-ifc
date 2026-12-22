@@ -1113,6 +1113,11 @@ textarea {
 .status progress {
   width: 120px;
 }
+/* 측정 안내와 지도 좌표는 휴대폰 폭보다 긴 언어가 있다(독일어 면적 안내 711px — 35차) */
+.st.measure,
+.st.map {
+  white-space: normal;
+}
 .st.dirty {
   color: var(--warn);
 }

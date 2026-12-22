@@ -3,6 +3,7 @@
  * 속성 칸에 보이기만 하고 화면 이동(shift)·층 높이·배치는 그대로여야 한다.
  */
 import { describe, expect, it } from 'vitest';
+import { mapPointText } from '../../src/app/measure';
 import { KIND_TEXT } from '../../src/app/propsview';
 import type { ElementInfo, FromModel, ModelIndexData } from '../../src/contracts';
 import { MAP_SET_NAME } from '../../src/ifc/model/georef';
@@ -117,6 +118,46 @@ describe('지도 좌표(IfcMapConversion)', () => {
     const extra = ["#91=IFCPROJECTEDCRS('EPSG:25832',$,$,$,$,$,$);", '#92=IFCMAPCONVERSION(#5,#91,1000.,2000.,0.,$,$,$);'];
     const f = await open({ unit: M, at: '4.,3.,2.5', wcs: '100.,0.,7.', extra });
     expect(await f.map(40)).toEqual(['1104 m', '2003 m', '9.5 m']);
+  });
+
+  /** 색인에 실은 장면 좌표 → 지도 좌표 글(측정 점 — 35차)로, 모형 좌표(m) 한 점을 읽는다 */
+  const picked = (index: ModelIndexData, p: readonly number[]): string | undefined => index.map && mapPointText(index.map, p.map((x, i) => x - index.shift[i]!));
+
+  it('측정하며 찍은 점: 화면 이동과 WorldCoordinateSystem을 되돌린 좌표로 셈해, 배치 원점의 지도 좌표와 같은 자리면 같은 글이다(35차)', async () => {
+    const f = await open({ extra: conversion('0.001', '#90') });
+    expect(picked(f.index, [4, 3, 2.5])).toBe('찍은 점의 지도 좌표 E 354000.5 m · N 5413005.25 m · H 48.1 m');
+    // 벽에서 X로 1 m, Y로 2 m: 동 5×0.6 − 5×0.8, 북 5×0.8 + 5×0.6
+    expect(picked(f.index, [5, 5, 0])).toBe('찍은 점의 지도 좌표 E 353999.5 m · N 5413007.25 m · H 45.6 m');
+    expect(mapPointText(f.index.map!, [5, 5, 0], true)).toBe('찍은 점의 지도 좌표 E 353999.5 m · N 5413007.25 m');
+    // 원점에서 먼 모형(화면은 옮겨 그린다): 맥락의 WCS (100, 0, 7) m + 벽 (400000, 300000, 2.5) m
+    const box = [
+      '#60=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);',
+      '#61=IFCDIRECTION((0.,0.,1.));',
+      '#62=IFCEXTRUDEDAREASOLID(#60,#3,#61,1.);',
+      "#63=IFCSHAPEREPRESENTATION(#5,'Body','SweptSolid',(#62));",
+      '#64=IFCPRODUCTDEFINITIONSHAPE($,$,(#63));',
+      `#65=IFCWALL(${g(65)},$,'B',$,$,#32,#64,$,$);`,
+    ];
+    const far = await open({ unit: M, wcs: '100.,0.,7.', at: '400000.,300000.,2.5', extra: [...box, "#91=IFCPROJECTEDCRS('EPSG:25832',$,$,$,$,$,$);", '#92=IFCMAPCONVERSION(#5,#91,1000.,2000.,0.,$,$,$);'] });
+    expect(Math.hypot(...far.index.shift)).toBeGreaterThan(100_000);
+    expect(await far.map(40)).toEqual(['401100 m', '302000 m', '9.5 m']);
+    expect(picked(far.index, [400100, 300000, 9.5])).toBe('찍은 점의 지도 좌표 E 401100 m · N 302000 m · H 9.5 m');
+  });
+
+  it('IfcRigidOperation은 길이이고 단위가 같을 때만 옮긴다 — 각이거나 단위가 다르면 보이지 않는다(35차)', async () => {
+    const rigid = (first: string, second: string, unit = '$'): string[] => [
+      '#90=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      `#91=IFCPROJECTEDCRS('EPSG:5186',$,$,$,$,$,${unit});`,
+      `#92=IFCRIGIDOPERATION(#5,#91,${first},${second},7.);`,
+    ];
+    const at = { schema: 'IFC4X3_ADD2', unit: M, at: '4.,3.,2.5' };
+    const f = await open({ ...at, extra: rigid('IFCLENGTHMEASURE(200000.)', 'IFCLENGTHMEASURE(500000.)') });
+    expect(await f.map(40)).toEqual(['200004 m', '500003 m', '9.5 m']);
+    expect(picked(f.index, [4, 3, 2.5])).toBe('찍은 점의 지도 좌표 E 200004 m · N 500003 m · H 9.5 m');
+    expect(f.warn).toBeUndefined();
+    const angle = await open({ ...at, extra: rigid('IFCPLANEANGLEMEASURE(1.)', 'IFCPLANEANGLEMEASURE(2.)') });
+    const other = await open({ ...at, unit: MM, extra: rigid('IFCLENGTHMEASURE(200000.)', 'IFCLENGTHMEASURE(500000.)', '#90') });
+    for (const x of [angle, other]) expect([await x.map(40), x.index.map]).toEqual([[undefined, undefined, undefined], undefined]);
   });
 
   it('지도 변환이 없는 파일(IFC2X3 포함)의 속성 칸은 전과 같다', async () => {

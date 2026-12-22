@@ -16,6 +16,7 @@
  */
 import { angleAt, type Annotation3d, type MeasureHoverSnap, type Mesh3d, type Pick3d, type Viewer3d } from 'opencad-viewer3d';
 import { planarFace } from 'opencad-viewer3d/pickpreview';
+import type { ModelIndexData } from '../contracts';
 import { lengthDecimals, unitSymbol } from './format';
 
 export type MeasureKind = 'distance' | 'angle' | 'area';
@@ -49,6 +50,19 @@ export interface MeasureHost {
   mesh(id: string): Mesh3d | undefined;
   /** 층 평면 보기인지(27차 — 거리·각도를 평면에서 잰다) */
   plan?(): boolean;
+  /** 장면 좌표 → 지도 좌표(지도 변환이 있는 파일만 — 35차) */
+  map?(): ModelIndexData['map'];
+  /** 거리·각도에서 마지막으로 찍은 점의 지도 좌표 글(한국어 원문 — 찍은 점이 없거나 지도 변환이 없으면 null) */
+  mapped?(text: string | null): void;
+}
+
+/**
+ * 찍은 점(장면 좌표)의 지도 좌표 글(한국어 원문 — 35차). 속성 칸 「지도 좌표(배치 원점)」와 같은 단위·자릿수다.
+ * 층 평면 보기에서는 붙잡은 점의 높이가 화면에 보이지 않아 높이를 적지 않는다(distanceLines의 ΔZ와 같다)
+ */
+export function mapPointText(map: NonNullable<ModelIndexData['map']>, p: readonly number[], plan = false): string {
+  const [e, n, h] = map.rows.map((r) => `${Number((r[0] * p[0]! + r[1] * p[1]! + r[2] * p[2]! + r[3]).toFixed(map.digits)) || 0} ${map.unit}`);
+  return plan ? `찍은 점의 지도 좌표 E ${e} · N ${n}` : `찍은 점의 지도 좌표 E ${e} · N ${n} · H ${h}`;
 }
 
 /**
@@ -239,6 +253,8 @@ export class MeasureTool {
   private kind: MeasureKind | null = null;
   /** 각도: 찍은 점(첫 점 · 꼭짓점 · 끝점) */
   private pts: P3[] = [];
+  /** 각도: 마지막으로 찍은 점(층 평면에서 높이를 모으기 전) */
+  private last: P3 | null = null;
   /** 면적: 잰 면(합계에 든 차례) */
   private faces: MeasuredFace[] = [];
   /** 면적: 지금 미리 강조한 고르기의 열쇠(마우스를 옮길 때 같은 삼각형이면 다시 그리지 않는다) */
@@ -287,6 +303,7 @@ export class MeasureTool {
   setKind(kind: MeasureKind | null): void {
     this.reset();
     this.kind = kind;
+    this.host.mapped?.(null);
     if (kind === 'angle') this.hoverOff ??= this.v.onMeasureHoverChange((s) => this.hover(s));
     else {
       this.hoverOff?.();
@@ -298,17 +315,26 @@ export class MeasureTool {
   cancel(): boolean {
     const had = this.pts.length > 0 || this.faces.length > 0;
     if (had) this.reset();
+    this.tellPoint();
     return had;
   }
 
-  /** 캔버스를 뗀 뒤(코어가 누르기를 처리한 다음): 각도 모드면 코어가 붙잡아 찍은 점을 가져오고 코어 측정을 비운다 */
+  /** 캔버스를 뗀 뒤(코어가 누르기를 처리한 다음): 찍은 점을 앱에 알리고, 각도 모드면 코어가 붙잡아 찍은 점을 가져오고 코어 측정을 비운다 */
   afterPointer(): void {
-    if (this.kind !== 'angle') return;
+    if (this.kind !== 'angle' && this.kind !== 'distance') return;
     const got = this.v.measurePoints;
     const last = got[got.length - 1];
     if (!last) return;
+    if (this.kind === 'distance') return this.tellPoint();
     this.v.clearMeasure();
     this.addPoint([last.point[0], last.point[1], last.point[2]]);
+  }
+
+  /** 마지막으로 찍은 점의 지도 좌표를 앱에 알린다(35차). 거리의 점은 코어가 쥐고 있고, 층 평면을 켜고 끈 뒤에도 앱이 다시 부른다 */
+  tellPoint(): void {
+    const map = this.host.map?.();
+    const p = this.kind === 'distance' ? this.v.measurePoints.at(-1)?.point : this.kind === 'angle' ? this.last : null;
+    this.host.mapped?.(map && p ? mapPointText(map, p, this.host.plan?.()) : null);
   }
 
   /** 층 평면 보기에서는 각의 점들을 첫 점 높이로 모은다(27차 — 붙잡은 점의 높이가 달라도 위에서 본 각) */
@@ -324,6 +350,8 @@ export class MeasureTool {
     const prev = this.pts[this.pts.length - 1];
     if (prev && same(prev, p)) return;
     this.pts.push(p);
+    this.last = at;
+    this.tellPoint();
     this.draw(null);
     const [a, v, c] = this.pts;
     if (!v || !c) return this.host.status(v ? '끝점을 누르세요' : '꼭짓점을 누르세요');
@@ -479,6 +507,7 @@ export class MeasureTool {
 
   private reset(): void {
     this.pts = [];
+    this.last = null;
     this.faces = [];
     this.previewKey = '';
     this.hoverEdges = [];
