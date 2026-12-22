@@ -740,17 +740,13 @@ function top(need: number): [number, number, number, number] {
     }
     const a = solve4();
     if (!a) return x;
+    // 나갈 줄은 한도 안에서 가장 큰 것으로 고른다. 비율만 보면 거의 평행한 두 면(좌표가 Float32라 1e-7쯤 어긋남)에서 1e-8짜리로 나누어 풀이가 무너진다
+    let limit = Infinity;
+    for (let i = 0; i < 4; i++) if (a[i]! > 1e-9) limit = Math.min(limit, (y[i]! + 1e-7) / a[i]!);
     let leave = -1;
-    let t = Infinity;
-    for (let i = 0; i < 4; i++) {
-      if (a[i]! <= 1e-11) continue;
-      const q = y[i]! / a[i]!;
-      if (q < t - 1e-14 || (q <= t + 1e-14 && a[i]! > a[leave]!)) {
-        t = q;
-        leave = i;
-      }
-    }
+    for (let i = 0; i < 4; i++) if (a[i]! > 1e-9 && y[i]! / a[i]! <= limit && (leave < 0 || a[i]! > a[leave]!)) leave = i;
     if (leave < 0) return [x[0], x[1], x[2], -Infinity];
+    const t = y[leave]! / a[leave]!;
     for (let i = 0; i < 4; i++) y[i] = Math.max(0, y[i]! - t * a[i]!);
     y[leave] = t;
     base[leave] = enter;
@@ -1072,8 +1068,8 @@ function* dig(A: Solid | Sheet, B: Solid, least: number): Generator<void, Hit | 
         best = v;
         at = p;
       }
-      // 볼록한 입체 둘은 이 한 번이 정확한 답이다
-      if (solid?.planes && B.planes) return best >= floor ? { depth: best * per, at, rough: false } : null;
+      // 볼록한 입체 둘은 이 한 번이 정확한 답이다. 풀이가 끝까지 가지 못해 한도와 그 점의 깊이가 다르면 나누어 찾는다
+      if (solid?.planes && B.planes && v > high![3] - m / 100) return best >= floor ? { depth: best * per, at, rough: false } : null;
       if (need() <= m) {
         const w = [0, 1, 2].map((k) => [...oa, ...ob].reduce((x, n, i) => (i % 4 === k ? Math.max(x, Math.abs(n)) : x), 0));
         if (w.some((v) => v > 0.1)) bend = w;
@@ -1193,7 +1189,7 @@ function same(a: Shape, b: Shape, tol: number): boolean {
   return like(a.vol, b.vol) && like(a.area, b.area);
 }
 
-/** 두 요소의 간섭. least(m)보다 얕으면 null. 입체와 면이 여럿이면 짝마다 재어 가장 깊은 것 */
+/** 두 요소의 간섭. least(m)보다 얕으면 null(같은 자리에 똑같이 놓인 것은 빼고). 입체와 면이 여럿이면 짝마다 재어 가장 깊은 것 */
 export function* clashOf(a: Shape, b: Shape, least: number): Generator<void, Clash | null> {
   let hit: Hit | null = null;
   let sheet = false;
@@ -1206,10 +1202,13 @@ export function* clashOf(a: Shape, b: Shape, least: number): Generator<void, Cla
     }
     hit = { ...hit, rough };
   };
+  const twin = same(a, b, Math.min(least, 1e-3));
+  /** 두 번 넣은 판은 최소 깊이보다 얇아도 그 두께를 잰다 */
+  const from = twin ? Math.min(least, 1e-4) : least;
   const [s, l] = a.solids.length <= b.solids.length ? [a, b] : [b, a];
   if (s.solids.length && l.solids.length) {
     const tree = l.solids.length > 1 ? (l.tree ??= yield* solidTree(l.solids)) : null;
-    for (const x of s.solids) for (const i of tree ? tree.hits(x.box) : [0]) take(yield* dig(x, l.solids[i]!, least), false);
+    for (const x of s.solids) for (const i of tree ? tree.hits(x.box) : [0]) take(yield* dig(x, l.solids[i]!, from), false);
   }
   for (const [x, y] of [[a, b], [b, a]] as const) {
     if (!x.sheet || !y.solids.length) continue;
@@ -1217,7 +1216,6 @@ export function* clashOf(a: Shape, b: Shape, least: number): Generator<void, Cla
     for (const i of tree.hits(x.sheet.box)) take(yield* dig(x.sheet, y.solids[i]!, least), true);
   }
   if (a.sheet && b.sheet) take(yield* pierce(a.sheet, b.sheet, least), true);
-  const twin = same(a, b, Math.min(least, 1e-3));
   if (twin) return { ...(hit ?? { depth: 0, at: [0, 1, 2].map((k) => (a.box[k]! + a.box[k + 3]!) / 2) as V3, rough: false }), kind: 'same' };
   if (!hit) return null;
   const found: Hit = hit;

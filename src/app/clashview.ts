@@ -1,5 +1,5 @@
 /**
- * 오른쪽 패널의 「간섭」 탭(43차): 견줄 파일·요소·깊이 끝을 고르고, 실제로 겹친 짝을 깊은 것부터 보인다. 누르면 그 자리로 가서 두 요소를 색으로 가른다.
+ * 오른쪽 패널의 「간섭」 탭(43차): 견줄 파일·요소·최소 깊이을 고르고, 실제로 겹친 짝을 깊은 것부터 보인다. 누르면 그 자리로 가서 두 요소를 색으로 가른다.
  * 셈은 clash.ts, 깊이는 clashgeom.ts. 앱에 손대는 일은 ClashHost로만. 탭을 열 때 나눠 받는다.
  */
 import { trackExport } from 'opencad-site-kit/analytics';
@@ -275,7 +275,7 @@ export class ClashPanel {
       { class: 'clash-form', novalidate: true },
       files.length > 1 ? h('label', { class: 'field' }, h('span', {}, '견줄 파일'), pick) : null,
       h('div', { class: 'clash-pair', role: 'group', 'aria-label': '견줄 요소' }, sides[0]!, h('span', { 'aria-hidden': 'true' }, '↔'), sides[1]!),
-      h('label', { class: 'clash-least', title: '이보다 얕게 겹친 것은 반올림으로 보고 뺍니다. 깊이는 겹친 부분 안에 들어가는 가장 큰 공의 지름입니다' }, h('span', {}, '깊이 끝'), least, h('span', { translate: 'no' }, 'mm'), said),
+      h('label', { class: 'clash-least', title: '이보다 얕게 겹친 것은 반올림으로 보고 뺍니다. 깊이는 겹친 부분 안에 들어가는 가장 큰 공의 지름입니다' }, h('span', {}, '최소 깊이'), least, h('span', { translate: 'no' }, 'mm'), said),
       h('div', { class: 'compare-acts' }, go),
     );
     const asked = (): Pick<ClashAsk, 'files' | 'classes'> => ({ files: files.length > 1 ? (JSON.parse(pick.value) as FilePick) : 'across', classes: [sides[0]!.value as ClassPick, sides[1]!.value as ClassPick] });

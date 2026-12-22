@@ -74,6 +74,10 @@ describe('한 파일 안', () => {
       expect(got.map((t) => Math.abs(Number(/([\d.]+) mm/.exec(t)![1]) - 100) < 1.5)).toEqual([true, true]);
     }
   });
+  it('최소 깊이보다 얇은 판도 두 번 넣었으면 찾고, 포개 쌓은 판은 찾지 않는다', async () => {
+    const plate = (g: number, name: string, z: number): Part => ({ g, name, cls: 'IFCPLATE', at: [0, 0, z], size: [1000, 600, 2] });
+    expect(await within([plate(20, '판', 0), plate(21, '사본', 0), plate(22, '쌓은 판', 2)])).toEqual(['판↔사본 2 mm 같은 자리에 똑같음']);
+  });
   it('깊이를 아는 상자: 파고든 보, 통째로 든 것, 똑같이 겹친 것(깊은 것부터)', async () => {
     const parts = [
       beam(20, '보', [0, 0, 0], [5000, 300, 400]),
@@ -335,7 +339,7 @@ describe('간섭 탭', () => {
     expect([...document.querySelectorAll<HTMLInputElement>('dialog input[type="text"]')].map((x) => x.value)).toContain('Clash');
     expect([...(inner as unknown as { selected: Set<number> }).selected]).toEqual([rowId(inner, '벽')]);
   });
-  it('겹친 파일을 걷거나 더하면 결과를 비우거나 바뀌었다고 알리고, 깊이 끝은 0.1 mm부터 받는다', async () => {
+  it('겹친 파일을 걷거나 더하면 결과를 비우거나 바뀌었다고 알리고, 최소 깊이은 0.1 mm부터 받는다', async () => {
     const { search, app } = await start(ARCH, MEP);
     await search();
     expect(rows().length).toBe(2);

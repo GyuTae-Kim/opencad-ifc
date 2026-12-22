@@ -107,6 +107,38 @@ describe('깊이를 아는 두 입체', () => {
   });
 });
 
+describe('비스듬히 놓은 상자', () => {
+  /** 회전 넷수(크기는 맞춘다)와 옮김 */
+  const pose = (q: readonly number[], at: P3): Turn => {
+    const l = Math.hypot(q[0]!, q[1]!, q[2]!, q[3]!);
+    const [w, x, y, z] = q.map((v) => v / l) as [number, number, number, number];
+    const M = [[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]];
+    return (p) => [0, 1, 2].map((k) => M[k]![0]! * p[0] + M[k]![1]! * p[1] + M[k]![2]! * p[2] + at[k]!) as P3;
+  };
+  it('두 상자를 함께 어떻게 돌리고 옮겨도 깊이가 같고, 볼록한 둘은 칸 하나로 끝난다', () => {
+    let s = 0;
+    const r = (a: number, b: number): number => a + ((b - a) * (s = (s * 48271) % 2147483647)) / 2147483647;
+    const quat = (): number[] => [r(-1, 1), r(-1, 1), r(-1, 1), r(-1, 1)];
+    // 앞의 여덟은 전에 틀리던 짝이다: Float32로 어긋난 마주 보는 두 면(거의 평행)에서 풀이가 무너져, 50~200 mm 파고든 짝을 「없음」이나 얕게 답했다
+    const seeds = [1830149565, 1155561974, 961709193, 824999189, 1956399832, 1984001583, 571959757, 601783515, ...Array.from({ length: 120 }, (_, i) => 11 + i * 7919)];
+    let found = 0;
+    for (const seed of seeds) {
+      s = seed;
+      const [p, q]: [P3, P3] = [[r(0.05, 0.9), r(0.05, 0.9), r(0.05, 0.9)], [r(0.05, 0.9), r(0.05, 0.9), r(0.05, 0.9)]];
+      const inner = pose(quat(), [r(-0.2, 0.8), r(-0.2, 0.8), r(-0.2, 0.8)]);
+      const outer = pose(quat(), [r(-9, 9), r(-9, 9), r(-9, 9)]);
+      const still = clash(box([0, 0, 0], p), box([0, 0, 0], q, inner))?.depth ?? 0;
+      tally.cells = 0;
+      const moved = clash(box([0, 0, 0], p, outer), box([0, 0, 0], q, (v) => outer(inner(v))))?.depth ?? 0;
+      expect(tally.cells, `${seed}`).toBeLessThanOrEqual(1);
+      // 가운데 점이 이미 답에 가까우면 0.1 mm + 0.2% 안에서 끝낸다
+      expect(Math.abs(moved - still), `${seed}`).toBeLessThan(0.0002 + still * 0.0025);
+      if (still) found++;
+    }
+    expect(found).toBeGreaterThan(50);
+  });
+});
+
 describe('배관과 벽', () => {
   const wall = holed(4, 0.2, 3, [[1, 1.4, 1, 1.4], [2, 2.9, 0, 2.1]]);
   it('벽을 뚫는 배관은 배관의 안쪽 지름과 벽 두께 가운데 작은 쪽', () => {

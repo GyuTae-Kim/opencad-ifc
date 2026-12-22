@@ -64,7 +64,7 @@ export interface ClashAsk {
 }
 
 /**
- * 기본 깊이 끝(m): 좌표가 m의 셋째 자리로 반올림된 두 면은 저마다 √3/2 mm까지 어긋나 1.8 mm쯤 겹칠 수 있고, 곡면은 현 높이 1 mm 안쪽으로 나눠 그린다(geom/util.ts).
+ * 기본 최소 깊이(m): 좌표가 m의 셋째 자리로 반올림된 두 면은 저마다 √3/2 mm까지 어긋나 1.8 mm쯤 겹칠 수 있고, 곡면은 현 높이 1 mm 안쪽으로 나눠 그린다(geom/util.ts).
  * 두 까닭을 합친 것보다 조금 큰 값이다
  */
 export const LEAST = 0.003;
@@ -244,8 +244,9 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
       const apart = file[a] !== file[b];
       if (typeof ask.files === 'string' ? (ask.files === 'across' && !apart) || (ask.files === 'within' && apart) : (ask.files[0] !== ask.files[1]) !== apart) continue;
       if (!((side[a]! & 1 && side[b]! & 2) || (side[a]! & 2 && side[b]! & 1))) continue;
-      // 닫힌 것끼리는 상자가 세 축 모두 끝보다 깊이 겹쳐야 그 안에 공이 든다. 면이 끼면 상자의 두께가 0일 수 있다
-      if (shut[a] && shut[b] && [0, 1, 2].some((k) => Math.min(A[k + 3]!, boxes[b * 6 + k + 3]!) - Math.max(A[k]!, boxes[b * 6 + k]!) < ask.least)) continue;
+      // 닫힌 것끼리는 상자가 세 축 모두 최소 깊이보다 깊이 겹쳐야 그 안에 공이 든다. 면이 끼면 상자의 두께가 0일 수 있고, 두 번 넣은 얇은 판은 최소 깊이보다 얇아도 찾는다
+      const twin = [0, 1, 2, 3, 4, 5].every((k) => Math.abs(A[k]! - boxes[b * 6 + k]!) <= 1e-3);
+      if (!twin && shut[a] && shut[b] && [0, 1, 2].some((k) => Math.min(A[k + 3]!, boxes[b * 6 + k + 3]!) - Math.max(A[k]!, boxes[b * 6 + k]!) < ask.least)) continue;
       yield;
       const sa = yield* shape(a);
       const sb = sa && (yield* shape(b));

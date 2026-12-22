@@ -1032,7 +1032,7 @@
   "설비가 아닌 요소": "Elements other than services",
   "견줄 파일": "Files to compare",
   "견줄 요소": "Elements to compare",
-  "깊이 끝": "Minimum depth",
+  "최소 깊이": "Minimum depth",
   "이보다 얕게 겹친 것은 반올림으로 보고 뺍니다. 깊이는 겹친 부분 안에 들어가는 가장 큰 공의 지름입니다": "Shallower overlaps are treated as rounding and left out. Depth is the diameter of the largest ball that fits inside the overlap",
   "0.1 이상으로 넣어 주세요": "Enter 0.1 or more",
   "안에 든 것": "Inside",
