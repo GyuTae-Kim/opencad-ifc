@@ -45,9 +45,13 @@ export function openMenu(anchor: HTMLElement, items: readonly (MenuItem | 'sep')
     menu.append(b);
   }
   const r = anchor.getBoundingClientRect();
-  menu.style.left = `${Math.max(4, Math.min(r.left, (window.innerWidth || 800) - 240))}px`;
   menu.style.top = `${r.bottom + 4}px`;
   document.body.append(menu);
+  // 가장 긴 항목만큼 넓은 메뉴를 화면 안에 놓는다(21차 — 너비를 240 px로 쳐 긴 번역이 화면 끝에서 두 줄로 접혔다).
+  // 번역층(i18n.ts)은 붙은 뒤의 마이크로태스크(MutationObserver)에서 글을 바꾸므로, 너비는 그다음 마이크로태스크에서 잰다(그리기 전이라 움직여 보이지 않는다)
+  queueMicrotask(() => {
+    menu.style.left = `${Math.max(4, Math.min(r.left, (window.innerWidth || 800) - menu.offsetWidth - 4))}px`;
+  });
   anchor.setAttribute('aria-expanded', 'true');
   const focusAt = (i: number): void => {
     const enabled = buttons.filter((b) => !b.disabled);

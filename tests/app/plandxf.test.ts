@@ -6,6 +6,7 @@
  * 19차: 잘린 면 해치와 너머로 보이는 모서리(beyond.ts — 가려진 선 지우기, 무작위 상자들을 점마다 센 답과 견줌), 남은 필수 사전
  * (ACAD_MLINESTYLE·ACAD_PLOTSETTINGS·ACAD_PLOTSTYLENAME)·CLASSES 절·도면층 370·390, 형상 시간 한도의 시계를 멈춰 시험 부하에 흔들리지 않게(stopClock).
  * 20차: 층 평면의 문 열림(doorswing.ts — 여는 방식마다)과 절단 높이 위의 보·지붕 파선, 그 자료를 내는 워커 질의(src/ifc/model/plansymbols.ts).
+ * 21차: 다른 층에 든 바로 위의 보·지붕(storeyAbove — 층 격리로만 안 보이는 것, 바로 위층 절단 높이까지, 층 사이 바닥 슬래브가 가림).
  * 만든 DXF는 저장소 밖 도구 없이 아래 작은 읽개(readDxf)로 다시 읽어 그룹 코드 짝·절 짝·R2000 필수 표·두 공간 블록·루트 사전·배치·핸들 겹침·주인(330)·도면층 정의·점 수를 본다.
  * 예제 집(public/samples/opencad-sample-house.ifc)은 실제 모델 세션으로 열어 층마다·단면마다 단면선 수·넓이·범위를 그 집을 지은 수(tools/sample/make-sample.mjs)와 견준다.
  */
@@ -20,7 +21,7 @@ import { exportName } from '../../src/app/csv';
 import { closeMenu } from '../../src/app/menu';
 import { groupLoops, lookBeyond, traceLoops } from '../../src/app/beyond';
 import { doorSwings, swingPoints } from '../../src/app/doorswing';
-import { BEYOND_LAYER, BOX_DXF_EMPTY, BOX_FACE_MENU, BOX_FACES, coordDecimals, cutDxf, dxfReal, DXF_WORKING, HATCH_LAYER, insUnits, OVERHEAD_LAYER, PLAN_DXF_EMPTY, planCounts, planDxf, planJob, SECTION_DXF_EMPTY, sectionJob, sectionSavedText, SWING_LAYER, type DrawingCounts, type DxfJob } from '../../src/app/dxf';
+import { BEYOND_LAYER, BOX_DXF_EMPTY, BOX_FACE_MENU, BOX_FACES, coordDecimals, cutDxf, dxfReal, DXF_WORKING, HATCH_LAYER, insUnits, OVERHEAD_LAYER, PLAN_DXF_EMPTY, planCounts, planDxf, planJob, storeyAbove, SECTION_DXF_EMPTY, sectionJob, sectionSavedText, SWING_LAYER, type DrawingCounts, type DxfJob } from '../../src/app/dxf';
 import { clipSegments, cutPlan, joinSegments, planElements, type CutElement, type CutMesh, type CutOptions } from '../../src/app/plancut';
 import { pickType } from '../../src/app/save';
 import { SceneBuilder } from '../../src/app/scene';
@@ -887,6 +888,29 @@ function storeyDxf(index: ModelIndexData, builder: SceneBuilder, storey: string,
   return planDxf(cutPlan(els, { z: planCutZ(s, index.shift), shift: index.shift, toMetre: index.lengthUnit.toMetre }), index.lengthUnit.toMetre);
 }
 
+/** 지붕 슬래브(#577)를 2층에서 빼 지붕층(RF — 바닥 6000 mm)에 넣은 예제 집(21차) */
+function roofStoreyHouse(): Uint8Array {
+  const parts: [string, string][] = [
+    ['#549,#577),#320);', '#549),#320);'],
+    ['#33,(#50,#320));', '#33,(#50,#320,#9003));'],
+    [
+      '#578=',
+      `#9000=IFCCARTESIANPOINT((0.,0.,6000.));
+#9001=IFCAXIS2PLACEMENT3D(#9000,$,$);
+#9002=IFCLOCALPLACEMENT(#32,#9001);
+#9003=IFCBUILDINGSTOREY('2000000000000000000RF1',$,'RF',$,$,#9002,$,$,.ELEMENT.,6000.);
+#9004=IFCRELCONTAINEDINSPATIALSTRUCTURE('2000000000000000000RF2',$,$,$,(#577),#9003);
+#578=`,
+    ],
+  ];
+  let text = readFileSync(SAMPLE, 'latin1');
+  for (const [from, to] of parts) {
+    expect(text.split(from)).toHaveLength(2);
+    text = text.replace(from, () => to);
+  }
+  return new Uint8Array(Buffer.from(text, 'latin1'));
+}
+
 describe('storey plan DXF of the sample house', () => {
   it('cuts the 1F walls around the door and window openings, the door and the windows at floor + 1.2 m (and nothing of the slab or the hidden space)', async () => {
     const { index, builder } = await sampleScene();
@@ -983,7 +1007,8 @@ async function drawing(index: ModelIndexData, builder: SceneBuilder, job: DxfJob
   const tree = new TreeModel(index.tree, index.classes);
   const vis = new Visibility(tree);
   if (storey) vis.isolate(tree.subtreeIds(tree.nodeOf(index.storeys.find((x) => x.name === storey)!.id)), storey);
-  const out = (await cutDxf(builder, (id) => vis.visible(id) && !vis.ghosted(id), (id) => tree.className(tree.nodeOf(id)), job.cut, undefined, symbols))!;
+  const above = job.above && { include: (id: number) => job.above!.ids.has(id) && vis.outside(id), top: job.above.top };
+  const out = (await cutDxf(builder, (id) => vis.visible(id) && !vis.ghosted(id), (id) => tree.className(tree.nodeOf(id)), job.cut, undefined, symbols, above))!;
   return { d: readDxf(out.text), counts: out.counts };
 }
 const lineEnds = (e: DxfObject): string => [10, 20, 11, 21].map((c) => Number(one(e, c))).join(' ');
@@ -1182,6 +1207,83 @@ describe('door swings and beams or roofs above the storey plan cut (20차)', () 
     expect([plain.counts.lines, plain.counts.overhead]).toEqual([1, 0]);
   });
 
+  it('draws the beams and roofs that another storey holds, up to the cut height of the next storey, with the floor slab in between hiding what lies above it (21차)', async () => {
+    const box = (id: number, layer: string, ...b: [number, number, number, number, number, number]) => ({ id, layer, mesh: { id: String(id), ...solid(boxMesh(...b)) }, bbox: b });
+    const parts = [
+      box(1, 'IfcWall', 0, 0, 0, 0.2, 3, 2.8), // 이 층
+      box(2, 'IfcBeam', 1, 0, 2.4, 1.3, 3, 2.8), // 위층에 든 보(위층 바닥을 받침)
+      box(3, 'IfcSlab', 0, 0, 2.8, 4, 3, 3), // 위층 바닥
+      box(4, 'IfcRoof', -0.5, -0.5, 2.9, 4.5, 3.5, 3.1), // 지붕층의 지붕: 위층 바닥 위로 처마가 나온다
+      box(5, 'IfcRoof', 2, 1, 3.2, 3, 2, 3.4), // 위층 바닥에 가려 보이지 않는 것
+      box(6, 'IfcBeam', 6, 0, 4.2, 6.3, 3, 4.6), // 위층 절단 높이(4.2)부터인 보: 위층 평면의 몫
+      box(7, 'IfcWall', 6, 0, 3, 6.2, 3, 5.8), // 보·지붕이 아닌 것
+      box(8, 'IfcBeam', 7, 0, 2.4, 7.3, 3, 2.8), // 사용자가 숨긴 보
+      box(9, 'IfcBeam', 9, 0, -0.6, 9.3, 3, -0.2), // 이 층 바닥 아래의 보
+    ];
+    const scene = { products: new Map(parts.map((p) => [p.id, { meshes: [p.mesh.id], bbox: p.bbox }])), meshes: parts.map((p) => p.mesh) };
+    const cut = { z: 1.2, shift: [0, 0, 0], toMetre: 1 };
+    const layer = (id: number): string => parts.find((p) => p.id === id)!.layer;
+    const asked: number[][] = [];
+    const symbols = async (ids: Uint32Array): Promise<PlanSymbols> => {
+      asked.push([...ids]);
+      return { doors: [], overhead: ids.filter((id) => /Beam|Roof/.test(layer(id))) };
+    };
+    const above = { include: (id: number) => id !== 1 && id !== 8, top: 4.2 };
+    const out = (await cutDxf(scene, (id) => id === 1, layer, cut, undefined, symbols, above))!;
+    expect(asked).toEqual([[1, 2, 3, 4, 5, 7]]);
+    const d = readDxf(out.text);
+    const spans = onLayers(d, OVERHEAD_LAYER).map((e) => [one(e, 8), ...[0, 1].flatMap((k) => [Math.min, Math.max].map((f) => f(...points(e).map((p) => p[k]!))))].join(' '));
+    // 보의 밑면 둘레 · 처마 둘레(바닥 슬래브에 가린 것도, 슬래브의 모서리도 없다)
+    expect(spans.sort()).toEqual(['IfcBeam-OVHD 1 1.3 0 3', 'IfcRoof-OVHD -0.5 4.5 -0.5 3.5']);
+    // 다른 층의 것은 파선만: 단면선·해치·너머 모서리는 이 층의 벽뿐
+    expect([...new Set(d.entities.map((e) => one(e, 8)))].sort()).toEqual(['IfcBeam-OVHD', 'IfcRoof-OVHD', 'IfcWall', 'IfcWall-PATT']);
+    // 이 층에 그릴 것이 없으면 다른 층의 것만으로 도면을 만들지 않는다
+    expect(await cutDxf(scene, () => false, layer, cut, undefined, symbols, above)).toBeNull();
+  });
+
+  it('gives the 2F plan the same drawing whether the roof slab is in 2F or in a roof storey, and none of it to 1F (21차)', async () => {
+    const plan = async (scene: Scene, storey: string, wide: boolean) => {
+      const { index, builder, symbols } = scene;
+      const s = index.storeys.find((x) => x.name === storey)!;
+      const above = storeyAbove(index, new TreeModel(index.tree, index.classes), s.id);
+      const r = await drawing(index, builder, planJob(planCutZ(s, index.shift), storey, index.shift, mm, wide ? above : undefined), storey, symbols);
+      return { ...r, top: above.top };
+    };
+    const own = await plan(await sampleScene(), '2F', true);
+    const scene = await openScene(roofStoreyHouse());
+    const two = await plan(scene, '2F', true);
+    expect(two.d).toEqual(own.d);
+    expect([two.top, two.counts.overhead, (await plan(scene, '2F', false)).counts.overhead]).toEqual([expect.closeTo(7.2, 9), 1, 0]);
+    // 1층: 바로 위층(2F) 절단 높이 4.2 m까지만 본다
+    const one = await plan(scene, '1F', true);
+    expect([one.top, one.counts.overhead]).toEqual([expect.closeTo(4.2, 9), 0]);
+    expect((await plan(scene, 'RF', true)).top).toBe(Infinity);
+  });
+
+  it('looks for the storey above within the same building, past levels closer than the cut height (21차)', () => {
+    // 프로젝트 1 ⊃ 건물 10(층 11·12·13·14, 건물에 바로 든 지붕 15) · 건물 20(층 21 — 보 22)
+    const nodes: [id: number, parent: number, cls: number][] = [[1, -1, 0], [10, 0, 1], [11, 1, 2], [12, 1, 2], [13, 1, 2], [14, 1, 2], [15, 1, 3], [20, 0, 1], [21, 7, 2], [22, 8, 3]];
+    const kids = (n: number): number[] => nodes.flatMap(([, p], i) => (p === n ? [i] : []));
+    const tree = new TreeModel(
+      {
+        ids: Uint32Array.from(nodes, ([id]) => id),
+        parent: Int32Array.from(nodes, ([, p]) => p),
+        first: Int32Array.from(nodes, (_, i) => kids(i)[0] ?? -1),
+        next: Int32Array.from(nodes, ([, p], i) => (p < 0 ? -1 : (kids(p)[kids(p).indexOf(i) + 1] ?? -1))),
+        cls: Uint16Array.from(nodes, ([, , c]) => c),
+        flags: new Uint8Array(nodes.length),
+        names: nodes.map(() => ''),
+      } as unknown as ModelIndexData['tree'],
+      ['IfcProject', 'IfcBuilding', 'IfcBuildingStorey', 'IfcBeam'].map((name, cls) => ({ cls, name, count: 1 })) as unknown as ModelIndexData['classes'],
+    );
+    const storeys = [[11, 0], [12, 0.1], [13, 3], [14, NaN], [21, 2]].map(([id, elevation]) => ({ node: tree.nodeOf(id!), id: id!, name: '', elevation: elevation! }));
+    const d = { storeys, shift: [0, 0, 0.5] } as unknown as ModelIndexData;
+    const got = storeyAbove(d, tree, 11);
+    expect([[...got.ids].sort((a, b) => a - b), got.top]).toEqual([[10, 11, 12, 13, 14, 15], 3 - 0.5 + 1.2]);
+    expect(storeyAbove(d, tree, 13).top).toBe(Infinity);
+    expect([...storeyAbove(d, tree, 21).ids].sort((a, b) => a - b)).toEqual([20, 21, 22]);
+  });
+
   it('reads the door operation from the door type or style (else the door), panel widths, and beams and roofs with their parts', async () => {
     const guid = (n: number): string => `'3${String(n).padStart(21, '0')}'`;
     const file = (schema: string, body: string): Uint8Array =>
@@ -1344,7 +1446,7 @@ function sectionMenu(root: HTMLElement, label: string): void {
   [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === label)!.click();
 }
 /** 문서 메뉴를 고르는 실제 모델 세션·가짜 뷰어 앱(예제 집을 열고 형상을 다 받은 뒤) */
-async function sampleApp(): Promise<{ app: IfcApp; root: HTMLElement; fake: FakeViewer }> {
+async function sampleApp(file: Uint8Array = readFileSync(SAMPLE)): Promise<{ app: IfcApp; root: HTMLElement; fake: FakeViewer }> {
   stopClock();
   document.body.innerHTML = '<div id="app"></div>';
   const root = document.getElementById('app')!;
@@ -1352,7 +1454,7 @@ async function sampleApp(): Promise<{ app: IfcApp; root: HTMLElement; fake: Fake
   const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), viewer: () => asViewer((box.fake = new FakeViewer())) });
   app.mount();
   apps.push(app);
-  expect(await app.openFile(new Blob([readFileSync(SAMPLE)]), 'opencad-sample-house.ifc')).toBe(true);
+  expect(await app.openFile(new Blob([file as Uint8Array<ArrayBuffer>]), 'opencad-sample-house.ifc')).toBe(true);
   await until(() => box.fake?.pickCb);
   return { app, root, fake: box.fake! };
 }
@@ -1381,6 +1483,40 @@ describe('「층 평면 DXF로 저장」 in the document menu', () => {
     // 층 평면을 끄면 다시 누를 수 없다
     storeyChip(root, '1F', '평면').click();
     expect(dxfItem(root).disabled).toBe(true);
+  });
+
+  it('adds the roof that a roof storey holds to the 2F plan, but not when the user hid it or shows only the picked elements (21차)', async () => {
+    const { app, root } = await sampleApp(roofStoreyHouse());
+    const ROOF = 577;
+    const dashed = async (): Promise<string | undefined> => {
+      const n = saved.length;
+      await app.savePlanDxf();
+      expect(saved).toHaveLength(n + 1);
+      return /위쪽 파선 (\d+)개/.exec(toasts(root).at(-1)!)?.[1];
+    };
+    storeyChip(root, '2F', '평면').click();
+    expect(await dashed()).toBe('1');
+    // X-ray로 다른 층을 옅게 보아도 같다
+    app.setXray(true);
+    expect(await dashed()).toBe('1');
+    app.setXray(false);
+    // 「고른 것만 보기」로 격리를 바꾸면 고른 것만 그린다
+    app.select([329]); // 2층 벽
+    app.isolateSelected();
+    expect(await dashed()).toBe('0');
+    // 손으로 숨긴 지붕은 층 평면을 다시 켜도 그리지 않는다
+    app.showAll();
+    app.select([ROOF]);
+    app.hideSelected();
+    storeyChip(root, '2F', '평면').click();
+    expect(await dashed()).toBe('0');
+    // 숨김을 풀고 슬래브 클래스를 끈 때
+    app.showAll();
+    storeyChip(root, '2F', '평면').click();
+    expect(await dashed()).toBe('1');
+    const slabs = [...root.querySelectorAll('ul.plist[aria-label="클래스"] .plist-row')].find((r) => r.textContent!.includes('IfcSlab'))!;
+    slabs.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    expect(await dashed()).toBe('0');
   });
 
   it('tells why and saves nothing when nothing is visible at the cut height or below', async () => {

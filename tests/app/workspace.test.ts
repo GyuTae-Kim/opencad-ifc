@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { IfcApp, SHARE_LIMIT } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
+import { closeMenu, openMenu } from '../../src/app/menu';
 import { FakeWorker, smallIndex, tick, wallInfo, until } from './fakes';
 
 afterEach(() => {
@@ -229,5 +230,39 @@ describe('workspace', () => {
     await expect(opening).resolves.toBe(false);
     expect(w.last('cancel')).toBeDefined();
     expect(root.querySelector<HTMLElement>('.start-screen')!.hidden).toBe(false);
+  });
+});
+
+describe('toolbar menu (21차)', () => {
+  it('stays inside the screen however wide its longest item is once translated', async () => {
+    const anchor = document.createElement('button');
+    document.body.append(anchor);
+    // 번역층처럼 붙은 뒤에 글을 바꾼다(MutationObserver). 너비는 글자마다 10 px로 친다
+    const longer = 'Geschossgrundriss als DXF speichern';
+    const translator = new MutationObserver(() => {
+      const label = document.querySelector('.menu-label');
+      if (label && label.textContent !== longer) label.textContent = longer;
+    });
+    translator.observe(document.body, { subtree: true, childList: true });
+    const own = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!;
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get(this: HTMLElement) { return this.textContent!.length * 10; } });
+    const placed = async (at: number): Promise<string> => {
+      anchor.getBoundingClientRect = () => ({ left: at, bottom: 40 }) as DOMRect;
+      openMenu(anchor, [{ label: '층 평면', run: () => {} }], '문서 메뉴');
+      await Promise.resolve();
+      const left = document.querySelector<HTMLElement>('.menu')!.style.left;
+      closeMenu();
+      return left;
+    };
+    try {
+      const W = window.innerWidth, wide = longer.length * 10;
+      expect([await placed(100), await placed(W - 40)]).toEqual(['100px', `${W - wide - 4}px`]);
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: 320 });
+      expect(await placed(200)).toBe('4px');
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: W });
+    } finally {
+      translator.disconnect();
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', own);
+    }
   });
 });

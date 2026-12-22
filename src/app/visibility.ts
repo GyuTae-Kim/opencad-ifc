@@ -46,6 +46,11 @@ export class Visibility {
     return true;
   }
 
+  /** 격리로만 안 보이는지(숨긴 요소·숨긴 클래스가 아니다 — X-ray로 옅게 보여도 참. 21차: 층 평면 DXF에 그릴 다른 층의 보·지붕) */
+  outside(id: ExpressId): boolean {
+    return !!this.isolated && !this.isolated.has(id) && !this.hidden.has(id) && !this.classHidden(id);
+  }
+
   /** 요소의 겉모습(없으면 기본) */
   look(id: ExpressId): Look | null {
     const ghost = this.ghosted(id);

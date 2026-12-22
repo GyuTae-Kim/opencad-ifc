@@ -1777,13 +1777,15 @@ export class IfcApp {
   /**
    * 층 평면 DXF로 저장(17차 — README 「아직 안 되는 것」 DXF 평면 출력): 층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소
    * (그 층 격리 안 — 숨긴 것·숨긴 클래스(실·개구부)·X-ray로 옅게 그린 것 빼고)의 그물을 잘라 단면선(19차: 해치·아래로 보이는 모서리도)을 DXF로 저장한다.
-   * 이름은 <원본 이름>-<층 이름>-plan.dxf(exportName)
+   * 이름은 <원본 이름>-<층 이름>-plan.dxf(exportName).
+   * 21차: 층 격리가 그대로면(고른 것·검색 결과만 보기로 바꾸지 않았으면) 그 격리로만 안 보이는 바로 위의 보·지붕도 파선으로 넣는다(dxf.ts storeyAbove)
    */
   async savePlanDxf(): Promise<void> {
     const d = this.index;
     const s = d?.storeys.find((x) => x.id === this.planned);
-    if (!d || !s) return;
-    return this.saveCutDxf((dxf) => dxf.planJob(planCutZ(s, d.shift), s.name || `#${s.id}`, d.shift, d.lengthUnit.toMetre));
+    const t = this.tree;
+    if (!d || !s || !t) return;
+    return this.saveCutDxf((dxf) => dxf.planJob(planCutZ(s, d.shift), s.name || `#${s.id}`, d.shift, d.lengthUnit.toMetre, this.storeyOnly === s.id ? dxf.storeyAbove(d, t, s.id) : undefined));
   }
 
   /**
@@ -1840,6 +1842,7 @@ export class IfcApp {
           () => b === this.builder,
           // 문 열림·위쪽 보·지붕(20차): 모델 워커가 멈췄으면(따로 알렸다) 그것만 빼고 저장한다
           j.symbols && ((ids) => this.client.planSymbols(ids).catch(() => null)),
+          j.above && { include: (id) => j.above!.ids.has(id) && vis.outside(id), top: j.above.top },
         )
         .finally(() => {
           clearTimeout(wait);
