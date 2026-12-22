@@ -1,12 +1,16 @@
 /**
  * 오른쪽 패널의 「이슈」 탭(38차): BCF 파일을 열어 주제·댓글·시점을 보이고, 시점을 누르면 그 카메라·단면·보이기·색·고른 요소로 3D 보기를 맞춘다.
  * 지금 화면으로 새 이슈와 댓글을 만들어 .bcf로 저장한다. 파일과 좌표 셈은 bcf.ts, 앱에 손대는 일은 BcfHost로만 한다. 탭을 열거나 BCF 파일을 고를 때 나눠 받는다.
+ * 39차: 있는 이슈의 칸을 고치고, 목록을 거르고(상태·담당·글) 차례를 바꾸고 CSV로 저장하며, 고른 요소의 속성 칸에 걸린 이슈를 보인다. 거르기·차례 셈은 issuelist.ts
  */
+import { trackExport } from 'opencad-site-kit/analytics';
 import type { Viewer3d } from 'opencad-viewer3d';
 import { TREE_OPENING, TREE_SPACE, TREE_SPATIAL, type ExpressId, type Rgba } from '../contracts';
-import { BcfFile, colorKey, fromViewer, toViewer, type BcfShot, type BcfTopic, type BcfVersion, type BcfView, type BcfVisibility, type NewShot, type V3 } from './bcf';
+import { BcfFile, colorKey, fromViewer, toViewer, type BcfShot, type BcfTopic, type BcfVersion, type BcfView, type BcfVisibility, type NewShot, type TopicEdit, type V3 } from './bcf';
+import { csvBlob } from './csv';
 import { data, dialogFrame, h, icon, openDialog, type ToastKind } from './dom';
 import { fmtCount } from './format';
+import { arrange, dayOf, issueCsv, noFilter, overdue, timeOf, type IssueSort } from './issuelist';
 import type { SceneBuilder } from './scene';
 import { BOX_IDS, boxPlanes, type Box6, type PlaneSpec } from './section';
 import { uiText } from './screen';
@@ -51,7 +55,7 @@ export interface BcfHost {
   notify(kind: ToastKind, text: string): void;
   /** 파일로 저장한다. 고르기 창을 닫았으면 false */
   save(blob: Blob, name: string): Promise<boolean>;
-  exportName(ext: string): string;
+  exportName(ext: string, tail?: string): string;
 }
 
 /** 저장하는 그림의 긴 변(3.0 문서의 한도) */
@@ -59,13 +63,24 @@ const SNAPSHOT_SIDE = 1500;
 /** 이보다 많은 요소를 적으면 알린다(명세 — 받는 프로그램이 느려진다) */
 const MANY_COMPONENTS = 1000;
 const AUTHOR_KEY = 'opencad-ifc-bcf-author';
+/** 목록에 한 번에 그리는 줄 수(나머지는 「더 보기」 — 이슈가 수천 개인 파일에서도 목록이 바로 뜬다) */
+const LIST_ROWS = 200;
+/** 속성 칸에 처음 보이는 걸린 이슈 수 */
+const LINKED_ROWS = 10;
+
+const SORTS: [IssueSort, string][] = [
+  ['file', '파일 차례'],
+  ['created', '새로 만든 것 먼저'],
+  ['due', '기한이 이른 것 먼저'],
+  ['priority', '급한 것 먼저'],
+];
 
 const isGuid = (g: string): boolean => /^[0-3][\w$]{21}$/.test(g);
 
-/** 날짜 글 → 화면 글. 3.0은 시간대가 없으면 UTC다 */
+/** 날짜 글 → 화면 글 */
 function when(text: string, version: string, time: boolean): string {
-  const d = new Date(version === '3.0' && /T[\d:.]+$/.test(text) ? `${text}Z` : text);
-  if (Number.isNaN(d.getTime())) return text;
+  const d = timeOf(text, version);
+  if (!d) return text;
   return d.toLocaleString(undefined, time ? { dateStyle: 'short', timeStyle: 'short' } : { dateStyle: 'medium' });
 }
 
@@ -146,6 +161,13 @@ export class BcfPanel {
   private file: BcfFile | null = null;
   private name = '';
   private topic: BcfTopic | null = null;
+  private filter = noFilter();
+  /** 거르고 차례를 바꾼 목록과 그 가운데 그린 줄 수 */
+  private listed: BcfTopic[] = [];
+  private rows = LIST_ROWS;
+  private hay = new WeakMap<BcfTopic, string>();
+  /** 지금 보이는 속성 칸의 이슈 자리와 그 요소 */
+  private slot: { guid: string; el: HTMLElement } | null = null;
   private dirty = false;
   private urls: string[] = [];
   /** 시점을 보기 전에 숨겨 둔 클래스(「시점 끄기」가 되돌린다) */
@@ -164,10 +186,46 @@ export class BcfPanel {
   /** 모형을 닫을 때 */
   close(): void {
     this.token++;
-    this.file = this.topic = this.before = null;
+    this.file = this.topic = this.before = this.slot = null;
     this.setDirty(false);
     this.host.bar(null);
     this.draw();
+  }
+
+  /** 속성 칸(view)의 이름 아래에 이 요소가 걸린 이슈를 둘 자리를 만든다 */
+  mark(guid: string, view: HTMLElement): void {
+    const el = h('div');
+    view.querySelector('.props-head')?.after(el);
+    this.slot = { guid, el };
+    this.fillSlot();
+  }
+
+  private fillSlot(): void {
+    const { slot, file } = this;
+    if (!slot) return;
+    const list = file?.linked(slot.guid) ?? [];
+    if (file?.topics.length && !file.linked(slot.guid)) void file.readLinks().then(() => this.file === file && this.slot === slot && this.fillSlot());
+    if (!list.length) return slot.el.replaceChildren();
+    const row = (t: BcfTopic): HTMLElement => {
+      const b = h('button', { type: 'button', class: 'rel-go', title: '이 이슈로 가기' }, data(t.title || t.guid));
+      b.addEventListener('click', () => {
+        this.host.open();
+        this.show(t);
+      });
+      return h('li', {}, b, ' ', this.tags(t));
+    };
+    const rows = h('ul', { class: 'rel-list' }, ...list.slice(0, LINKED_ROWS).map(row));
+    const box = h('details', { class: 'set issue-links', open: true, 'data-at': 'issues' }, h('summary', { class: 'set-head' }, h('span', { class: 'set-name' }, `걸린 이슈 ${fmtCount(list.length)}개`)), rows);
+    if (list.length > LINKED_ROWS) {
+      const all = this.button(`${fmtCount(list.length)}개 모두 보기`, () => {
+        const more = list.slice(LINKED_ROWS).map(row);
+        rows.append(...more);
+        all.remove();
+        more[0]!.querySelector('button')!.focus();
+      });
+      box.append(all);
+    }
+    slot.el.replaceChildren(box);
   }
 
   async load(bytes: Uint8Array, name: string): Promise<boolean> {
@@ -184,8 +242,12 @@ export class BcfPanel {
     this.file = file;
     this.name = name;
     this.topic = null;
+    this.filter = noFilter();
+    this.rows = LIST_ROWS;
+    this.hay = new WeakMap();
     this.setDirty(false);
     this.draw();
+    this.fillSlot();
     if (file.broken) this.host.notify('warn', `이슈 ${fmtCount(file.broken)}개는 읽지 못했습니다. 저장해도 파일에 그대로 남습니다.`);
     if (!file.writable) this.host.notify('warn', '이 BCF 파일의 판은 2.1·3.0이 아니어서 읽을 수 있는 만큼만 보입니다. 이슈와 댓글은 더할 수 없습니다.');
     return true;
@@ -219,28 +281,98 @@ export class BcfPanel {
       'div',
       { class: 'issue-acts' },
       this.button('BCF 열기', () => this.input.click()),
-      this.button('새 이슈', () => this.newTopic(), { disabled: !!f && !f.writable }),
+      this.button('새 이슈', () => this.form(), { disabled: !!f && !f.writable }),
       this.button('BCF 저장', () => void this.save(), { disabled: !this.dirty }),
     );
     if (!f?.topics.length) {
       return [acts, h('p', { class: 'empty' }, 'BCF 파일(.bcf·.bcfzip)의 이슈와 시점을 여기서 봅니다. 「새 이슈」는 지금 보는 화면과 고른 요소를 담습니다.')];
     }
-    const rows = f.topics.map((t) => {
-      const b = h('button', { type: 'button', class: 'issue-row' }, data(t.title || t.guid, 'name'), this.tags(t));
-      b.addEventListener('click', () => this.show(t));
-      return h('li', {}, b);
-    });
-    const head = h('p', { class: 'note issue-file' }, this.name ? data(this.name) : null, this.name ? ' · ' : null, h('span', {}, `이슈 ${fmtCount(f.topics.length)}개`), ' · ', h('span', { translate: 'no' }, `BCF ${f.version}`));
-    return [acts, head, h('ul', { class: 'issue-list', role: 'list' }, ...rows)];
+    const late = f.topics.filter((t) => overdue(t, f.version)).length;
+    const head = h('p', { class: 'note issue-file' }, this.name ? data(this.name) : null, this.name ? ' · ' : null, h('span', {}, `이슈 ${fmtCount(f.topics.length)}개`), late ? ' · ' : null, late ? h('span', { class: 'issue-late' }, `기한 지남 ${fmtCount(late)}개`) : null, ' · ', h('span', { translate: 'no' }, `BCF ${f.version}`));
+    acts.append(this.button('CSV 저장', () => void this.saveCsv(), { title: '아래에 보이는 이슈를 그 차례로 CSV 파일에 적습니다' }));
+    const found = h('p', { class: 'note issue-found', role: 'status' });
+    const list = h('ul', { class: 'issue-list', role: 'list' });
+    const more = h('div');
+    const fill = (): void => {
+      const from = list.childElementCount;
+      list.append(...this.listed.slice(from, this.rows).map((t) => this.row(t)));
+      const left = this.listed.length - this.rows;
+      more.replaceChildren(
+        ...(left > 0
+          ? [
+              this.button(`이슈 ${fmtCount(Math.min(left, LIST_ROWS))}개 더 보기(남은 ${fmtCount(left)}개)`, () => {
+                const at = this.rows;
+                this.rows += LIST_ROWS;
+                fill();
+                // 누른 단추가 바뀌므로 초점은 새로 나온 첫 줄로
+                list.children[at]?.querySelector('button')?.focus();
+              }),
+            ]
+          : []),
+      );
+    };
+    const redraw = (): void => {
+      this.listed = arrange(f.topics, f.version, this.filter, this.hay);
+      list.replaceChildren();
+      fill();
+      const few = this.listed.length < f.topics.length;
+      found.textContent = !few ? '' : this.listed.length ? `맞는 이슈 ${fmtCount(this.listed.length)}개` : '맞는 이슈가 없습니다';
+    };
+    const tools = f.topics.length > 1 ? this.tools(f, () => {
+      this.rows = LIST_ROWS;
+      redraw();
+    }) : null;
+    redraw();
+    return [acts, head, ...(tools ? [tools] : []), found, list, more];
   }
 
-  /** 목록 줄 아래의 상태·종류·담당·댓글 수 */
+  /** 거르기·찾기·차례 칸 */
+  private tools(f: BcfFile, changed: () => void): HTMLElement {
+    const pick = (label: string, all: string, none: string, values: string[], was: string | null, set: (v: string | null) => void): HTMLSelectElement => {
+      const names = [...new Set(values)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      const el = h('select', { 'aria-label': label }, h('option', { value: '-1' }, all), ...names.map((v, i) => (v ? h('option', { value: String(i), translate: 'no' }, v) : h('option', { value: String(i) }, none))));
+      // 걸러 둔 값이 파일에서 없어졌으면(그 상태의 마지막 이슈를 고친 뒤) 모두로 돌린다
+      const at = was === null ? -1 : names.indexOf(was);
+      if (at < 0) set(null);
+      el.value = String(at);
+      el.addEventListener('change', () => {
+        set(el.value === '-1' ? null : names[Number(el.value)]!);
+        changed();
+      });
+      return el;
+    };
+    const find = h('input', { type: 'text', placeholder: '제목·설명·댓글에서 찾기', 'aria-label': '이슈 찾기', value: this.filter.text });
+    find.addEventListener('input', () => {
+      this.filter.text = find.value;
+      changed();
+    });
+    const status = pick('상태로 거르기', '모든 상태', '상태 없음', f.topics.map((t) => t.status), this.filter.status, (v) => (this.filter.status = v));
+    const who = pick('담당으로 거르기', '모든 담당', '담당 없음', f.topics.map((t) => t.assignedTo), this.filter.who, (v) => (this.filter.who = v));
+    const sort = h('select', { 'aria-label': '이슈 차례' }, ...SORTS.map(([v, label]) => h('option', { value: v }, label)));
+    sort.value = this.filter.sort;
+    sort.addEventListener('change', () => {
+      this.filter.sort = sort.value as IssueSort;
+      changed();
+    });
+    return h('div', { class: 'issue-tools' }, find, status, who, sort);
+  }
+
+  private row(t: BcfTopic): HTMLElement {
+    const b = h('button', { type: 'button', class: 'issue-row' }, data(t.title || t.guid, 'name'), this.tags(t));
+    b.addEventListener('click', () => this.show(t));
+    return h('li', {}, b);
+  }
+
+  /** 목록 줄 아래의 상태·종류·우선순위·담당·기한·댓글 수 */
   private tags(t: BcfTopic): HTMLElement {
+    const v = this.file!.version;
     return h(
       'span',
       { class: 'issue-tags' },
-      ...[t.status, t.type].filter(Boolean).map((x) => h('span', { class: 'badge' }, data(x))),
+      ...[t.status, t.type, t.priority].filter(Boolean).map((x) => h('span', { class: 'badge' }, data(x))),
       t.assignedTo ? data(t.assignedTo, 'dim') : null,
+      t.due ? h('span', { class: 'dim' }, h('span', {}, '기한'), ' ', data(when(t.due, v, false))) : null,
+      overdue(t, v) ? h('span', { class: 'issue-late' }, '기한 지남') : null,
       t.comments.length ? h('span', { class: 'dim' }, `댓글 ${fmtCount(t.comments.length)}개`) : null,
     );
   }
@@ -251,7 +383,8 @@ export class BcfPanel {
     this.draw();
     // 누른 줄·단추가 없어지므로 초점을 새 화면의 첫 단추로(목록으로 돌아가면 보던 이슈의 줄로)
     const rows = [...this.el.querySelectorAll<HTMLElement>('.issue-row')];
-    (t ? this.el.querySelector<HTMLElement>('.issue-back') : rows[this.file!.topics.indexOf(last!)])?.focus({ preventScroll: !!t });
+    // 고친 뒤 거르기에서 빠진 이슈면 찾기 칸으로
+    (t ? this.el.querySelector<HTMLElement>('.issue-back') : (rows[this.listed.indexOf(last!)] ?? this.el.querySelector<HTMLElement>('.issue-tools input, button')))?.focus({ preventScroll: !!t });
     if (t) this.el.scrollIntoView?.({ block: 'start' });
   }
 
@@ -269,11 +402,14 @@ export class BcfPanel {
       ['이름표', t.labels.join(', ')],
       ['만든 사람', t.author],
       ['만든 날짜', t.created && when(t.created, v, true)],
+      ['고친 사람', t.modifiedBy],
+      ['고친 날짜', t.modified && when(t.modified, v, true)],
     ];
-    const body = h('tbody', {}, ...rows.filter((r) => r[1]).map(([k, x]) => h('tr', {}, h('th', { scope: 'row' }, k), h('td', {}, data(x)))));
+    const late = overdue(t, v);
+    const body = h('tbody', {}, ...rows.filter((r) => r[1]).map(([k, x]) => h('tr', {}, h('th', { scope: 'row' }, k), h('td', {}, data(x), ...(late && k === '기한' ? [' ', h('span', { class: 'issue-late' }, '기한 지남')] : [])))));
     const pinned = new Set(t.comments.map((c) => c.view).filter(Boolean));
     const out = [
-      h('div', { class: 'issue-acts' }, back, this.button('BCF 저장', () => void this.save(), { disabled: !this.dirty })),
+      h('div', { class: 'issue-acts' }, back, this.file!.writable ? this.button('이슈 고치기', () => this.form(t), { class: 'mini issue-edit' }) : null, this.button('BCF 저장', () => void this.save(), { disabled: !this.dirty })),
       h('h3', { class: 'issue-title' }, data(t.title || t.guid)),
       h('table', { class: 'set-table rel-table' }, body),
       t.description ? h('p', { class: 'issue-text' }, data(t.description)) : null,
@@ -327,7 +463,7 @@ export class BcfPanel {
         if (this.topic !== t) return;
         this.keepAuthor(who);
         this.file!.addComment(t, who, body, s);
-        this.setDirty(true);
+        this.changed(t);
         this.draw();
         this.el.querySelector<HTMLElement>('textarea')?.focus({ preventScroll: true });
       });
@@ -335,8 +471,16 @@ export class BcfPanel {
     return form;
   }
 
-  private newTopic(): void {
-    const { dlg, body, foot, close } = dialogFrame('새 이슈', 'issue-dlg');
+  /** 이슈를 더하거나 고친 뒤 */
+  private changed(t: BcfTopic): void {
+    this.hay.delete(t);
+    this.setDirty(true);
+    this.fillSlot();
+  }
+
+  /** 새 이슈를 만드는 창. 이슈(t)를 주면 그 칸을 고치는 창 */
+  private form(t: BcfTopic | null = null): void {
+    const { dlg, body, foot, close } = dialogFrame(t ? '이슈 고치기' : '새 이슈', 'issue-dlg');
     const text = (label: string, options?: string[]): HTMLInputElement => {
       const x = h('input', { type: 'text' });
       const id = `issue-${label}`;
@@ -352,32 +496,55 @@ export class BcfPanel {
     const title = text('제목');
     const status = text('상태', f?.options('TopicStatuses') ?? ['Open', 'Closed']);
     const type = text('종류', f?.options('TopicTypes') ?? ['Issue', 'Clash', 'Request']);
+    const priority = text('우선순위', f?.options('Priorities').length ? f.options('Priorities') : ['Critical', 'High', 'Normal', 'Low']);
     const assignedTo = text('담당', f?.options('Users'));
     const due = field('기한', h('input', { type: 'date' }));
     const description = field('설명', h('textarea', { rows: 3 }));
-    const author = field('작성자', this.authorField());
+    const author = field(t ? '고치는 사람' : '작성자', this.authorField());
     // 연 파일이 있으면 그 판을 지킨다
     const version = f ? null : field('BCF 판', h('select', {}, h('option', { value: '2.1' }, '2.1'), h('option', { value: '3.0' }, '3.0')));
     const shot = h('input', { type: 'checkbox' });
-    shot.checked = true;
+    shot.checked = !t;
     const msg = h('p', { class: 'edit-err', role: 'status' });
-    body.append(h('label', { class: 'issue-check' }, shot, h('span', {}, '지금 보는 화면 담기')), h('p', { class: 'hint' }, '화면의 시점·단면·보이는 요소·색과 고른 요소, 그림을 함께 적습니다.'), msg);
+    if (!t) body.append(h('label', { class: 'issue-check' }, shot, h('span', {}, '지금 보는 화면 담기')), h('p', { class: 'hint' }, '화면의 시점·단면·보이는 요소·색과 고른 요소, 그림을 함께 적습니다.'));
+    else if (f!.version === '3.0') body.append(h('p', { class: 'hint' }, '이 파일의 목록(extensions.xml)에 없는 상태·종류·우선순위·담당을 적으면 그 목록에도 더합니다.'));
+    body.append(msg);
+    const inputs = { title, status, type, priority, assignedTo, due, description };
+    const read = (): TopicEdit => Object.fromEntries(Object.entries(inputs).map(([k, x]) => [k, x.value.trim()])) as unknown as TopicEdit;
+    if (t) for (const k of Object.keys(inputs) as (keyof TopicEdit)[]) inputs[k].value = k === 'due' ? dayOf(t.due, f!.version) : t[k];
+    // 칸이 글을 다듬으므로(줄바꿈·날짜의 시각) 파일 글이 아니라 처음 칸에 든 글과 견준다
+    const was = read();
     const no = h('button', { type: 'button' }, '취소');
     no.addEventListener('click', close);
-    const ok = h('button', { type: 'button', class: 'primary' }, '이슈 만들기');
-    ok.addEventListener('click', async () => {
-      const [name, who] = [title.value.trim(), author.value.trim()];
-      if (!name || !who) return void (msg.textContent = '제목과 작성자를 적어 주세요.');
+    const ok = h('button', { type: 'button', class: 'primary' }, t ? '적용' : '이슈 만들기');
+    const make = async (now: TopicEdit, who: string): Promise<void> => {
       ok.disabled = true;
       const token = this.token;
       const [s, project] = await Promise.all([this.capture(shot.checked), this.project()]);
       if (token !== this.token) return close();
       this.keepAuthor(who);
       this.file ??= BcfFile.create((version?.value ?? '2.1') as BcfVersion);
-      const t = this.file.addTopic({ title: name, type: type.value.trim(), status: status.value.trim(), assignedTo: assignedTo.value.trim(), due: dueDate(due.value), description: description.value.trim(), author: who }, s, { name: this.host.docName(), project });
-      this.setDirty(true);
+      const made = this.file.addTopic({ ...now, due: dueDate(now.due), author: who }, s, { name: this.host.docName(), project });
+      this.changed(made);
       close();
-      this.show(t);
+      this.show(made);
+    };
+    const apply = (at: BcfTopic, to: Partial<TopicEdit>, who: string): void => {
+      this.keepAuthor(who);
+      if (this.file === f && f!.edit(at, to, who)) this.changed(at);
+      close();
+      this.draw();
+      this.el.querySelector<HTMLElement>('.issue-edit')?.focus({ preventScroll: true });
+    };
+    ok.addEventListener('click', () => {
+      const now = read();
+      const who = author.value.trim();
+      const to = Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== was[k as keyof TopicEdit])) as Partial<TopicEdit>;
+      if (t && !Object.keys(to).length) return close();
+      if (!who || (t ? to.title === '' : !now.title)) return void (msg.textContent = '제목과 작성자를 적어 주세요.');
+      if (!t) return void make(now, who);
+      if (f!.version === '3.0' && (to.status === '' || to.type === '')) return void (msg.textContent = 'BCF 3.0은 상태와 종류를 비울 수 없습니다.');
+      apply(t, to.due === undefined ? to : { ...to, due: dueDate(to.due) }, who);
     });
     foot.append(no, ok);
     openDialog(dlg);
@@ -389,6 +556,15 @@ export class BcfPanel {
     const root = this.host.tree()?.t.ids[0];
     const [g] = root ? await this.host.guids(Uint32Array.of(root)).catch(() => ['']) : [''];
     return g && isGuid(g) ? g : '';
+  }
+
+  /** 보이는 목록을 CSV로 */
+  private async saveCsv(): Promise<void> {
+    try {
+      if (await this.host.save(csvBlob(issueCsv(this.listed, this.file!.version, uiText)), this.host.exportName('csv', uiText('이슈')))) trackExport('csv');
+    } catch {
+      this.host.notify('error', 'CSV 파일을 저장하지 못했습니다.');
+    }
   }
 
   private async save(): Promise<void> {

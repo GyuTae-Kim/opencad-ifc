@@ -1,8 +1,9 @@
 /**
  * BCF 이슈 파일(.bcf·.bcfzip — buildingSMART BCF-XML 2.1·3.0) 읽기와 쓰기(38차). 화면은 bcfview.ts, 이 모듈은 파일과 좌표 셈만 한다.
  *
- * - 꾸러미는 ZIP이고 주제마다 폴더 하나(markup.bcf · 시점 .bcfv · 그림)다. 연 파일의 항목은 바이트 그대로 쥐고, 더한 주제·댓글이 든 markup.bcf만
- *   읽은 XML 나무에 요소를 끼워 다시 쓴다 — 앱이 모르는 요소·속성·파일은 저장해도 남는다. 이미 있는 시점 파일은 고치지 않는다(명세 — 시점은 바꾸지 않고 새로 만든다)
+ * - 꾸러미는 ZIP이고 주제마다 폴더 하나(markup.bcf · 시점 .bcfv · 그림)다. 연 파일의 항목은 바이트 그대로 쥐고, 고치거나 댓글을 더한 주제의 markup.bcf만
+ *   읽은 XML 나무에서 그 자리만 바꿔 다시 쓴다 — 앱이 모르는 요소·속성·파일은 저장해도 남는다. 이미 있는 시점 파일은 고치지 않는다(명세 — 시점은 바꾸지 않고 새로 만든다)
+ * - XML 나무는 쥐지 않고 쓸 때 다시 읽는다(39차 — 이슈가 수천 개면 나무가 글보다 훨씬 많은 메모리를 쓴다). 많은 주제를 읽는 동안에는 화면에 차례를 넘긴다
  * - 두 판의 다른 점: 2.1은 댓글·시점이 Markup 바로 아래, 3.0은 주제 안의 묶음(Comments·Viewpoints)에 든다. 3.0은 주제의 종류·상태와 extensions.xml이 꼭 있어야 한다
  * - 좌표는 미터(모형의 세계 좌표)다. 장면 좌표 = 모형 좌표 − shift
  * - 단면 평면의 Direction은 잘려 안 보이는 쪽을 가리킨다(3.0 문서. 2.1 문서에는 뜻이 없어 같은 뜻으로 읽는다) — 뷰어 단면의 법선과 같다
@@ -52,6 +53,9 @@ export interface BcfTopic {
   description: string;
   created: string;
   author: string;
+  /** 마지막으로 고친 날짜와 사람(만든 뒤 고치지 않았으면 빈 글) */
+  modified: string;
+  modifiedBy: string;
   comments: BcfComment[];
   shots: BcfShot[];
   /** 이 앱이 보이지 않는 항목(링크·문서·관련 이슈·모델 조각) 수 */
@@ -93,13 +97,19 @@ export interface BcfView {
   drawings: number;
 }
 
-export interface NewTopic {
+/** 고칠 수 있는 칸(39차) */
+export interface TopicEdit {
   title: string;
   type: string;
   status: string;
+  priority: string;
   assignedTo: string;
   due: string;
   description: string;
+}
+
+export interface NewTopic extends Omit<TopicEdit, 'priority'> {
+  priority?: string;
   author: string;
 }
 
@@ -141,11 +151,13 @@ const flag = (e: Element | null | undefined, name: string): boolean => /^(true|1
 
 type Child = Element | string;
 
-/** 부모와 같은 이름 공간의 요소를 만든다. XML 1.0에 쓸 수 없는 제어 글자는 뺀다 */
+/** XML 1.0에 쓸 수 없는 제어 글자를 뺀 글 */
+const clean = (s: string): string => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '');
+
+/** 부모와 같은 이름 공간의 요소를 만든다 */
 function make(like: Node, name: string, attrs: Record<string, string> = {}, ...children: (Child | null)[]): Element {
   const doc = like.ownerDocument ?? (like as Document);
   const e = doc.createElementNS(doc.documentElement?.namespaceURI ?? null, name);
-  const clean = (s: string): string => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '');
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, clean(v));
   for (const c of children) if (c !== null) e.append(typeof c === 'string' ? clean(c) : c);
   return e;
@@ -165,6 +177,28 @@ function place(parent: Element, child: Element, order: readonly string[]): void 
 const MARKUP_ORDER = ['Header', 'Topic', 'Comment', 'Viewpoints'];
 const TOPIC_ORDER = ['ReferenceLinks', 'ReferenceLink', 'Title', 'Priority', 'Index', 'Labels', 'CreationDate', 'CreationAuthor', 'ModifiedDate', 'ModifiedAuthor', 'DueDate', 'AssignedTo', 'Stage', 'Description', 'BimSnippet', 'DocumentReferences', 'DocumentReference', 'RelatedTopics', 'RelatedTopic', 'Comments', 'Viewpoints'];
 const EXTENSION_ORDER = ['TopicTypes', 'TopicStatuses', 'Priorities', 'TopicLabels', 'Users', 'SnippetTypes', 'Stages'];
+
+/** 고칠 수 있는 칸이 적히는 자리: 주제의 속성(@) 또는 요소 */
+const TOPIC_FIELDS: Record<keyof TopicEdit, string> = { title: 'Title', type: '@TopicType', status: '@TopicStatus', priority: 'Priority', assignedTo: 'AssignedTo', due: 'DueDate', description: 'Description' };
+/** 3.0의 extensions.xml 목록에서 고르는 칸 */
+const LISTED = { type: 'TopicTypes', status: 'TopicStatuses', priority: 'Priorities', assignedTo: 'Users' } as const;
+
+/** 오래 걸리는 되풀이에서 화면에 차례를 넘기는 틈(ms) */
+const BREATH_MS = 30;
+
+/** 되풀이 안에서 부른다: 마지막으로 쉰 뒤 BREATH_MS가 지났으면 쉰다 */
+function breather(): () => Promise<void> | undefined {
+  let last = performance.now();
+  return () => {
+    if (performance.now() - last < BREATH_MS) return undefined;
+    return new Promise((r) =>
+      setTimeout(() => {
+        last = performance.now();
+        r();
+      }),
+    );
+  };
+}
 
 export function newGuid(): string {
   if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -188,9 +222,12 @@ export class BcfFile {
   readonly topics: BcfTopic[] = [];
   /** 읽지 못한 주제 수(파일은 그대로 남는다) */
   broken = 0;
-  private readonly docs = new Map<BcfTopic, Document>();
   private readonly markups = new Map<BcfTopic, Item>();
   private readonly byKey = new Map<string, Item>();
+  /** 요소 GlobalId → 그 요소를 고르거나 색칠한 시점이 있는 주제(readLinks가 채운다) */
+  private readonly links = new Map<string, Set<BcfTopic>>();
+  private linking: Promise<void> | null = null;
+  private linkDone = false;
 
   private constructor(
     readonly version: string,
@@ -213,16 +250,21 @@ export class BcfFile {
     }
     const version = parse(items.find((x) => keyOf(x.name) === 'bcf.version')?.data ?? null)?.documentElement.getAttribute('VersionId')?.trim() ?? '';
     const file = new BcfFile(version, items);
+    const rank = new Map<BcfTopic, number>();
+    const breathe = breather();
     for (const x of items) {
       if (!/(^|\/)markup\.bcf$/.test(keyOf(x.name))) continue;
-      const doc = parse(x.data);
-      const topic = doc && kid(doc.documentElement, 'Topic');
-      if (doc && topic) file.add(readTopic(doc.documentElement, topic, x.name.slice(0, -'markup.bcf'.length), (n) => file.has(n)), doc, x);
-      else file.broken++;
+      const pause = breathe();
+      if (pause) await pause;
+      const root = parse(x.data)?.documentElement;
+      const topic = kid(root, 'Topic');
+      if (root && topic) {
+        const t = readTopic(root, topic, x.name.slice(0, -'markup.bcf'.length), (n) => file.has(n));
+        file.add(t, x);
+        rank.set(t, Number(textOf(topic, 'Index') || NaN));
+      } else file.broken++;
     }
     if (!version && !file.topics.length) throw new BcfError('');
-    const order = (t: BcfTopic): number => Number(textOf(kid(file.docs.get(t)!.documentElement, 'Topic'), 'Index') || NaN);
-    const rank = new Map(file.topics.map((t) => [t, order(t)]));
     file.topics.sort((a, b) => {
       const [i, j] = [rank.get(a)!, rank.get(b)!];
       return (Number.isNaN(i) ? 1 : 0) - (Number.isNaN(j) ? 1 : 0) || (i - j || 0) || a.created.localeCompare(b.created);
@@ -237,10 +279,14 @@ export class BcfFile {
     return new BcfFile(version, [{ name: 'bcf.version', data: serialize(doc) }]);
   }
 
-  private add(t: BcfTopic, doc: Document, item: Item): void {
+  private add(t: BcfTopic, item: Item): void {
     this.topics.push(t);
-    this.docs.set(t, doc);
     this.markups.set(t, item);
+  }
+
+  /** 주제의 XML 나무(고칠 때마다 새로 읽는다) */
+  private doc(t: BcfTopic): Document {
+    return parse(this.markups.get(t)!.data)!;
   }
 
   private has(name: string): boolean {
@@ -265,11 +311,34 @@ export class BcfFile {
     return doc && readView(doc.documentElement);
   }
 
-  /** 3.0 extensions.xml의 목록(종류·상태·사용자) — 없으면 이 파일의 주제들이 쓴 값 */
-  options(kind: 'TopicTypes' | 'TopicStatuses' | 'Users'): string[] {
-    const listed = kids(kid(parse(this.byKey.get('extensions.xml')?.data ?? null)?.documentElement, kind), OPTION_ITEM[kind]).map((e) => e.textContent!.trim());
-    const used = this.topics.map((t) => (kind === 'TopicTypes' ? t.type : kind === 'TopicStatuses' ? t.status : t.assignedTo));
-    return [...new Set([...listed, ...used])].filter(Boolean);
+  /** 3.0 extensions.xml의 목록(종류·상태·우선순위·사용자)과 이 파일의 주제들이 쓴 값 */
+  options(kind: OptionList): string[] {
+    const listed = [...(kid(parse(this.byKey.get('extensions.xml')?.data ?? null)?.documentElement, kind)?.children ?? [])].map((e) => e.textContent!.trim());
+    const field = (Object.keys(LISTED) as (keyof typeof LISTED)[]).find((k) => LISTED[k] === kind)!;
+    return [...new Set([...listed, ...this.topics.map((t) => t[field])])].filter(Boolean);
+  }
+
+  /** 요소마다 걸린 주제를 찾아 둔다(처음 부를 때 한 번 — 시점 파일을 모두 읽으므로 도는 동안 화면에 차례를 넘긴다) */
+  readLinks(): Promise<void> {
+    return (this.linking ??= (async () => {
+      const breathe = breather();
+      for (const t of this.topics) {
+        for (const s of t.shots) {
+          const pause = breathe();
+          if (pause) await pause;
+          const v = this.view(t, s);
+          if (v) link(this.links, t, v);
+        }
+      }
+      this.linkDone = true;
+    })());
+  }
+
+  /** 이 요소를 고르거나 색칠한 시점이 있는 주제들(파일 차례). 아직 찾지 않았으면 null */
+  linked(guid: string): BcfTopic[] | null {
+    if (!this.linkDone) return null;
+    const at = this.links.get(guid);
+    return at ? this.topics.filter((t) => at.has(t)) : [];
   }
 
   /** 새 주제를 더한다. file: 이슈를 만든 모형(파일 이름과 IfcProject의 GlobalId) */
@@ -284,34 +353,53 @@ export class BcfFile {
     // 3.0은 종류와 상태가 꼭 있어야 하고 빈 글일 수 없다
     const type = n.type || (v3 ? 'Issue' : '');
     const status = n.status || (v3 ? 'Open' : '');
-    const topic = make(doc, 'Topic', { Guid: guid, ...(type ? { TopicType: type } : {}), ...(status ? { TopicStatus: status } : {}) }, make(doc, 'Title', {}, n.title), make(doc, 'CreationDate', {}, now), make(doc, 'CreationAuthor', {}, n.author), some(doc, 'DueDate', n.due), some(doc, 'AssignedTo', n.assignedTo), some(doc, 'Description', n.description));
+    const topic = make(doc, 'Topic', { Guid: guid, ...(type ? { TopicType: type } : {}), ...(status ? { TopicStatus: status } : {}) }, make(doc, 'Title', {}, n.title), some(doc, 'Priority', n.priority ?? ''), make(doc, 'CreationDate', {}, now), make(doc, 'CreationAuthor', {}, n.author), some(doc, 'DueDate', n.due), some(doc, 'AssignedTo', n.assignedTo), some(doc, 'Description', n.description));
     root.append(topic);
     const folder = `${guid}/`;
     const t: BcfTopic = { ...readTopic(root, topic, folder, () => false), folder };
-    if (v3) this.allow({ TopicTypes: type, TopicStatuses: status, Users: n.assignedTo });
-    this.add(t, doc, this.put(`${folder}markup.bcf`, new Uint8Array(0)));
-    if (shot) this.addShot(t, shot);
-    this.write(t);
+    if (v3) this.allow({ TopicTypes: type, TopicStatuses: status, Priorities: n.priority, Users: n.assignedTo });
+    this.add(t, this.put(`${folder}markup.bcf`, new Uint8Array(0)));
+    if (shot) this.addShot(t, doc, shot);
+    this.write(t, doc);
     return t;
+  }
+
+  /**
+   * 주제의 칸을 고친다(39차). 지금 값과 같은 칸은 건드리지 않고, 모두 같으면 파일을 그대로 두고 false를 낸다. 있는 요소는 글만 바꾸고(붙은 속성은 남는다),
+   * 없던 요소는 스키마 차례에 만들며, 비운 칸은 요소를 뺀다(두 판 모두 없어도 되는 요소이고 3.0은 빈 글일 수 없다). 고친 날짜와 사람을 함께 적는다
+   */
+  edit(t: BcfTopic, to: Partial<TopicEdit>, author: string): boolean {
+    const keys = (Object.keys(to) as (keyof TopicEdit)[]).filter((k) => to[k] !== t[k]);
+    if (!keys.length) return false;
+    const doc = this.doc(t);
+    const topic = kid(doc.documentElement, 'Topic')!;
+    for (const k of keys) setField(topic, TOPIC_FIELDS[k], to[k]!);
+    setField(topic, 'ModifiedDate', new Date().toISOString());
+    setField(topic, 'ModifiedAuthor', author);
+    const listed = (Object.keys(LISTED) as (keyof typeof LISTED)[]).filter((k) => keys.includes(k) && to[k]);
+    if (this.version === '3.0' && listed.length) this.allow(Object.fromEntries(listed.map((k) => [LISTED[k], to[k]!])));
+    Object.assign(t, readTopic(doc.documentElement, topic, t.folder, (n) => this.has(n)));
+    this.write(t, doc);
+    return true;
   }
 
   /** 댓글을 더한다(시점을 함께 담으면 새 시점을 만들어 가리킨다) */
   addComment(t: BcfTopic, author: string, text: string, shot: NewShot | null): void {
-    const doc = this.docs.get(t)!;
-    const view = shot ? this.addShot(t, shot) : '';
+    const doc = this.doc(t);
+    const view = shot ? this.addShot(t, doc, shot) : '';
     const c: BcfComment = { guid: newGuid(), date: new Date().toISOString(), author, text, view };
     // 2.1은 글 요소가 꼭 있어야 하고, 3.0은 빈 글일 수 없다(시점만 단 댓글)
     const body = text || this.version === '2.1' ? make(doc, 'Comment', {}, text) : null;
     const e = make(doc, 'Comment', { Guid: c.guid }, make(doc, 'Date', {}, c.date), make(doc, 'Author', {}, author), body, view ? make(doc, 'Viewpoint', { Guid: view }) : null);
-    if (this.version === '3.0') this.group(t, 'Comments').append(e);
+    if (this.version === '3.0') this.group(doc, 'Comments').append(e);
     else place(doc.documentElement, e, MARKUP_ORDER);
     t.comments.push(c);
-    this.write(t);
+    this.write(t, doc);
   }
 
   /** 3.0 주제 안의 묶음 요소(없으면 차례에 맞게 만든다) */
-  private group(t: BcfTopic, name: string): Element {
-    const topic = kid(this.docs.get(t)!.documentElement, 'Topic')!;
+  private group(doc: Document, name: string): Element {
+    const topic = kid(doc.documentElement, 'Topic')!;
     const had = kid(topic, name);
     if (had) return had;
     const e = make(topic, name);
@@ -320,29 +408,29 @@ export class BcfFile {
   }
 
   /** 시점 파일과 그림을 더하고 markup에 적는다 → 시점 GUID. 첫 시점은 viewpoint.bcfv·snapshot.png(2.1이 하나는 이 이름이라야 한다고 적었다) */
-  private addShot(t: BcfTopic, shot: NewShot): string {
-    const doc = this.docs.get(t)!;
+  private addShot(t: BcfTopic, doc: Document, shot: NewShot): string {
     const guid = newGuid();
     const free = !this.has(`${t.folder}viewpoint.bcfv`) && !this.has(`${t.folder}snapshot.png`);
     const s: BcfShot = { guid, file: free ? 'viewpoint.bcfv' : `viewpoint_${guid}.bcfv`, snapshot: !shot.image ? '' : free ? 'snapshot.png' : `snapshot_${guid}.png` };
     this.put(t.folder + s.file, serialize(viewDoc(shot.view, guid, this.version === '3.0')));
     if (shot.image) this.put(t.folder + s.snapshot, shot.image);
     const parts = [make(doc, 'Viewpoint', {}, s.file), some(doc, 'Snapshot', s.snapshot)];
-    if (this.version === '3.0') this.group(t, 'Viewpoints').append(make(doc, 'ViewPoint', { Guid: guid }, ...parts));
+    if (this.version === '3.0') this.group(doc, 'Viewpoints').append(make(doc, 'ViewPoint', { Guid: guid }, ...parts));
     else place(doc.documentElement, make(doc, 'Viewpoints', { Guid: guid }, ...parts), MARKUP_ORDER);
     t.shots.push(s);
+    if (this.linking) link(this.links, t, shot.view);
     return guid;
   }
 
   /** 3.0: 쓴 값을 extensions.xml 목록에 둔다(없는 값만 더한다) */
-  private allow(values: Partial<Record<keyof typeof OPTION_ITEM, string>>): void {
+  private allow(values: Partial<Record<OptionList, string>>): void {
     const item = this.byKey.get('extensions.xml');
     const doc = parse(item?.data ?? null) ?? newDoc('Extensions');
     let changed = !item;
-    for (const [list, value] of Object.entries(values) as [keyof typeof OPTION_ITEM, string][]) {
+    for (const [list, value] of Object.entries(values) as [OptionList, string][]) {
       if (!value) continue;
       let e = kid(doc.documentElement, list);
-      if (kids(e, OPTION_ITEM[list]).some((x) => x.textContent!.trim() === value)) continue;
+      if ([...(e?.children ?? [])].some((x) => x.textContent!.trim() === value)) continue;
       if (!e) place(doc.documentElement, (e = make(doc, list)), EXTENSION_ORDER);
       e.append(make(doc, OPTION_ITEM[list], {}, value));
       changed = true;
@@ -352,8 +440,8 @@ export class BcfFile {
     else this.put('extensions.xml', serialize(doc));
   }
 
-  private write(t: BcfTopic): void {
-    this.markups.get(t)!.data = serialize(this.docs.get(t)!);
+  private write(t: BcfTopic, doc: Document): void {
+    this.markups.get(t)!.data = serialize(doc);
   }
 
   blob(): Promise<Blob> {
@@ -361,7 +449,31 @@ export class BcfFile {
   }
 }
 
-const OPTION_ITEM = { TopicTypes: 'TopicType', TopicStatuses: 'TopicStatus', Users: 'User' } as const;
+const OPTION_ITEM = { TopicTypes: 'TopicType', TopicStatuses: 'TopicStatus', Priorities: 'Priority', Users: 'User' } as const;
+export type OptionList = keyof typeof OPTION_ITEM;
+
+/** 주제의 칸 하나를 적는다: @이름은 속성, 나머지는 요소. 빈 글이면 뺀다 */
+function setField(topic: Element, name: string, text: string): void {
+  const value = clean(text);
+  if (name.startsWith('@')) {
+    if (value) topic.setAttribute(name.slice(1), value);
+    else topic.removeAttribute(name.slice(1));
+    return;
+  }
+  const had = kid(topic, name);
+  if (!value) had?.remove();
+  else if (had) had.textContent = value;
+  else place(topic, make(topic, name, {}, value), TOPIC_ORDER);
+}
+
+/** 시점이 고르거나 색칠한 요소에 주제를 건다(보이기 예외는 걸린 것으로 치지 않는다 — 화면을 가리려고 숨긴 요소다) */
+function link(map: Map<string, Set<BcfTopic>>, t: BcfTopic, v: BcfView): void {
+  for (const g of [...v.selected, ...v.colors.flatMap((c) => c.guids)]) {
+    const at = map.get(g);
+    if (at) at.add(t);
+    else map.set(g, new Set([t]));
+  }
+}
 
 // ───────────────────────── 주제 읽기 ─────────────────────────
 
@@ -393,6 +505,8 @@ function readTopic(root: Element, topic: Element, folder: string, has: (name: st
     description: textOf(topic, 'Description'),
     created: textOf(topic, 'CreationDate'),
     author: textOf(topic, 'CreationAuthor'),
+    modified: textOf(topic, 'ModifiedDate'),
+    modifiedBy: textOf(topic, 'ModifiedAuthor'),
     comments,
     shots,
     others: inside('ReferenceLinks', 'ReferenceLink') + inside('DocumentReferences', 'DocumentReference') + inside('RelatedTopics', 'RelatedTopic') + kids(topic, 'BimSnippet').length,

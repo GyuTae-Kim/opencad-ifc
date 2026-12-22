@@ -10,6 +10,7 @@ import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
 import { buildModelIndex, colorBy, elementInfo, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search } from '../ifc/model';
 import { buildProducts, contextWcs, gridLines, modelContext, planProductJob, productAnchor, productMatrix, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
 import { identity, transformPoint } from '../kernel/math';
+import { digest, shapeSamples, type Prints } from '../ifc/compare';
 import { Writer } from '../ifc/write';
 
 export type Post = (msg: FromModel | FromGeom, transfer?: Transferable[]) => void;
@@ -36,6 +37,8 @@ interface Opened {
   geom: GeomOptions;
   /** 제품 배치의 원점(파일 길이 단위, WorldCoordinateSystem 포함). 배치가 없으면 null */
   origin: (id: ExpressId) => [number, number, number] | null;
+  /** 두 판을 견주는 동안의 형상 정의 지문(39차) */
+  prints: Prints;
 }
 
 export class ModelSession {
@@ -140,7 +143,7 @@ export class ModelSession {
     progress('model', 1);
     this.post({ t: 'index', req, data: index });
     const writer = new Writer(store, unpacked.bytes, { model, fileName: name });
-    this.doc = { model, req, store, bytes: unpacked.bytes, writer, geom: { ...units, shift: index.shift, model }, origin };
+    this.doc = { model, req, store, bytes: unpacked.bytes, writer, geom: { ...units, shift: index.shift, model }, origin, prints: new Map() };
     if (!geometry) {
       this.post({ t: 'geometryDone', req, products: 0, failed: 0 });
       return;
@@ -222,6 +225,14 @@ export class ModelSession {
         );
       case 'members':
         return groupMembers(doc.store, q.id);
+      case 'digest':
+        if (!q.ids.length) doc.prints.clear();
+        return digest(doc.store, q.ids, doc.geom, doc.prints);
+      case 'shapes': {
+        const made = shapeSamples(doc.store, q.ids, doc.geom);
+        this.lastTransfer = made.points;
+        return made;
+      }
     }
   }
 

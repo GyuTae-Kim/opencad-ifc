@@ -831,6 +831,30 @@ function standardType(set: string, prop: string): string | undefined {
 }
 
 /** 요소 하나의 속성 패널 자료(contracts ElementInfo) */
+/** 요소에 붙은 세트와, 형식에서 물려받은 세트(hide — 같은 이름의 요소 세트가 덮은 속성, 소문자) */
+export function effectiveSets(store: EntityStore, id: ExpressId, type: ExpressId): { set: ParsedSet; source: 'occurrence' | 'type'; hide?: Set<string> }[] {
+  // 타입 객체를 고르면 그 타입의 세트(HasPropertySets 포함)가 자기 세트다
+  const ownIds = isA(store, id, 'IfcTypeObject') ? typeSetIds(store, id) : (psetIndex(store).defs.get(id) ?? []);
+  const occ = ownIds.map((s) => parsedSet(store, s)).filter((s): s is ParsedSet => !!s);
+  const typeSets = typeSetIds(store, type)
+    .map((s) => parsedSet(store, s))
+    .filter((s): s is ParsedSet => !!s && !occ.some((o) => o.id === s.id));
+  return [
+    ...occ.map((set) => ({ set, source: 'occurrence' as const })),
+    ...typeSets.map((set) => {
+      const hide = new Set<string>();
+      for (const o of occ) if (o.name.toLowerCase() === set.name.toLowerCase()) for (const k of o.byName.keys()) hide.add(k);
+      return { set, source: 'type' as const, ...(hide.size ? { hide } : {}) };
+    }),
+  ];
+}
+
+/** 풀어 둔 세트가 most보다 많으면 버린다(모형 전체를 한 번씩 훑는 일 뒤 — 다시 쓰면 다시 푼다) */
+export function forgetSets(store: EntityStore, most: number): void {
+  const { parsed } = psetIndex(store);
+  if (parsed.size > most) parsed.clear();
+}
+
 export function elementInfo(store: EntityStore, id: ExpressId, units: ModelUnits = modelUnits(store), model = 0): ElementInfo {
   const idx = psetIndex(store);
   const info: ElementInfo = {
@@ -845,23 +869,10 @@ export function elementInfo(store: EntityStore, id: ExpressId, units: ModelUnits
   const container = containerOf(store, id);
   if (container) info.container = { id: container, name: nameOf(store, container) };
 
-  // 타입 객체를 고르면 그 타입의 세트(HasPropertySets 포함)가 자기 세트다
-  const ownIds = isA(store, id, 'IfcTypeObject') ? typeSetIds(store, id) : (idx.defs.get(id) ?? []);
-  const occ = ownIds.map((s) => parsedSet(store, s)).filter((s): s is ParsedSet => !!s);
-  const typeSets = typeSetIds(store, type)
-    .map((s) => parsedSet(store, s))
-    .filter((s): s is ParsedSet => !!s && !occ.some((o) => o.id === s.id));
   const typeShare = type ? Math.max(1, typeIndex(store).instances.get(type)?.length ?? 0) : 1;
   const views: PropertySetView[] = [];
-  for (const s of occ) {
-    const v = setView(s, 'occurrence', idx.sharedBy.get(s.id) ?? 1);
-    if (v) views.push(v);
-  }
-  for (const s of typeSets) {
-    // 같은 이름의 요소 세트가 덮은 속성은 뺀다
-    const hide = new Set<string>();
-    for (const o of occ) if (o.name.toLowerCase() === s.name.toLowerCase()) for (const k of o.byName.keys()) hide.add(k);
-    const v = setView(s, 'type', typeShare, hide.size ? hide : undefined);
+  for (const { set, source, hide } of effectiveSets(store, id, type)) {
+    const v = setView(set, source, source === 'type' ? typeShare : (idx.sharedBy.get(set.id) ?? 1), hide);
     if (v) views.push(v);
   }
   // 값이 빈 속성은 형도 적혀 있지 않다. 고칠 때 쓸 형을 같은 파일에서 찾고, 없거나 갈리면 표준 세트의 형으로 둔다

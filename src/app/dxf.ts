@@ -176,6 +176,13 @@ export function dxfReal(v: number, dec: number): string {
   return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '.0') : `${s}.0`;
 }
 
+/** 글이 읽히는 쪽의 단위 벡터(돌리지 않은 글과 90도는 꼭 맞는 수) */
+function turnOf(l: TextLine): [number, number] {
+  if (!l.turn) return [1, 0];
+  const a = (l.turn * Math.PI) / 180;
+  return l.turn === 90 ? [0, 1] : [Math.cos(a), Math.sin(a)];
+}
+
 /** 도면층 이름: ASCII 글자·숫자·_·- 밖은 _(빈 이름은 「0」 도면층 — 호출하는 쪽이 정함) */
 export function layerName(s: string): string {
   return s.replace(/[^A-Za-z0-9_-]/g, '_');
@@ -542,12 +549,14 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   for (const [layer, list] of texts)
     for (const l of list) {
       entity('TEXT', layer, 'AcDbText');
-      put(10, r(l.turn ? l.x + l.height / 2 : l.x - l.width / 2));
-      put(20, r(l.turn ? l.y - l.width / 2 : l.y - l.height / 2));
+      // 왼쪽 아래 점: 가운데에서 읽는 쪽으로 너비의 반, 그 위쪽으로 높이의 반을 뺀다
+      const [c, s] = turnOf(l);
+      put(10, r(l.x - (l.width * c - l.height * s) / 2));
+      put(20, r(l.y - (l.width * s + l.height * c) / 2));
       put(30, z);
       put(40, r(l.height));
       put(1, dxfText(l.text));
-      if (l.turn) put(50, '90.0');
+      if (l.turn) put(50, dxfReal(l.turn, 9));
       put(7, ROOM_STYLE);
       put(72, 1);
       put(11, r(l.x));
@@ -791,7 +800,8 @@ export async function cutDxf(
   if (cut.grids?.length && plan.bounds) plan.grids = symbols ? gridAxes(cut.grids, cut, coordDecimals(cut.toMetre)) : gridCuts(cut.grids, cut, plan.bounds);
   for (const l of (plan.grids ?? []).flatMap((e) => [...e.lines, ...(e.dims?.lines ?? [])])) grow(l.points);
   for (const l of [...(plan.rooms ?? []).flatMap((e) => e.lines), ...(plan.grids ?? []).flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])])]) {
-    const [w, h] = l.turn ? [l.height / 2, l.width / 2] : [l.width / 2, l.height / 2];
+    const [c, s] = turnOf(l).map(Math.abs) as [number, number];
+    const [w, h] = [(l.width * c + l.height * s) / 2, (l.width * s + l.height * c) / 2];
     grow([l.x - w, l.y - h, l.x + w, l.y + h]);
   }
   const counts = planCounts(plan);

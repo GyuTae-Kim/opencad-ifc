@@ -6,4 +6,5 @@ export type * from './model';
 export type * from './geometry';
 export type * from './edit';
 export type * from './protocol';
+export type * from './compare';
 export { TREE_HAS_GEOMETRY, TREE_OPENING, TREE_SPACE, TREE_SPATIAL } from './model';

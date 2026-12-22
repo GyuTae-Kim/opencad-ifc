@@ -11,6 +11,7 @@
  * 36차: 방 번호·이름·면적 글자(roomtext.ts — 오목한 방·구멍·작은 샤프트에서도 방 안, 수량이 없으면 자른 윤곽 넓이, 방이 없으면 전과 같은 글).
  * 37차: 격자 축선과 축 이름(gridAxes·IfcGrid-GRID·CENTER), 단면의 방 번호·이름. 격자가 없으면 전과 같은 글.
  * 38차: 층 평면의 축 사이 치수(IfcGrid-DIMS), 단면의 격자 축선(gridCuts), 글자가 들어갈 자리가 없는 방.
+ * 39차: 돌려 놓은 격자의 치수(그 축을 따라), 자른 평면에 끝이 닿기만 한 축.
  * 만든 DXF는 저장소 밖 도구 없이 아래 작은 읽개(readDxf)로 다시 읽어 그룹 코드 짝·절 짝·R2000 필수 표·두 공간 블록·루트 사전·배치·핸들 겹침·주인(330)·도면층 정의·점 수를 본다.
  * 예제 집(public/samples/opencad-sample-house.ifc)은 실제 모델 세션으로 열어 층마다·단면마다 단면선 수·넓이·범위를 그 집을 지은 수(tools/sample/make-sample.mjs)와 견준다.
  */
@@ -26,7 +27,7 @@ import { closeMenu } from '../../src/app/menu';
 import { groupLoops, lookBeyond, traceLoops } from '../../src/app/beyond';
 import { doorSwings, swingPoints } from '../../src/app/doorswing';
 import { BEYOND_LAYER, BOX_DXF_EMPTY, BOX_FACE_MENU, BOX_FACES, CLIMB_LAYER, coordDecimals, cutDxf, DIM_LAYER, dxfReal, dxfText, DXF_WORKING, GRID_LAYER, HATCH_LAYER, insUnits, OVERHEAD_LAYER, PLAN_DXF_EMPTY, planCounts, planDxf, planJob, planSavedText, ROOM_LAYER, storeyAbove, SECTION_DXF_EMPTY, sectionJob, sectionSavedText, SWING_LAYER, tightText, type DrawingCounts, type DxfJob } from '../../src/app/dxf';
-import { gridAxes } from '../../src/app/griddraw';
+import { gridAxes, gridCuts } from '../../src/app/griddraw';
 import { clipSegments, cutPlan, joinSegments, planElements, type CutElement, type CutMesh, type CutOptions } from '../../src/app/plancut';
 import { arrow, stairClimbs } from '../../src/app/planmarks';
 import { encodeStepString } from '../../src/ifc/write/encode';
@@ -1957,7 +1958,7 @@ describe('grid dimensions, grid axes in sections and rooms without space for tex
     expect(Number(d.header.get('$EXTMIN')![1])).toBeLessThanOrEqual(-2475);
   });
 
-  it('writes the values in the unit of the file and gives none to axes off the drawing directions', () => {
+  it('writes the values in the unit of the file, also for a grid turned off the drawing directions (39차)', () => {
     const axes = (turn: number): { id: number; axes: { tag: string; points: number[] }[] }[] => {
       const [c, s] = [Math.cos(turn), Math.sin(turn)];
       const p = (x: number, y: number): number[] => [x * c - y * s, x * s + y * c, 0];
@@ -1966,8 +1967,82 @@ describe('grid dimensions, grid axes in sections and rooms without space for tex
     const values = (turn: number, toMetre: number): string[] | undefined => gridAxes(axes(turn), { shift: [1000, 2000, 0], toMetre }, coordDecimals(toMetre))[0]!.dims?.texts.map((t) => t.text);
     // 7.62 m = 25 ft = 300 in
     expect([values(0, 1), values(0, 0.3048), values(0, 0.0254), values(0, 0.001)]).toEqual([['7.62', '7.62', '15.24'], ['25', '25', '50'], ['300', '300', '600'], ['7620', '7620', '15240']]);
-    // 90도 돌리면 가로 축, 1도 돌리면 비스듬한 축
-    expect([values(Math.PI / 2, 1), values(Math.PI / 180, 1)]).toEqual([['7.62', '7.62', '15.24'], undefined]);
+    // 90도 돌리면 가로 축, 1도·-37도 돌리면 그 방향의 치수(38차까지는 없었다)
+    for (const turn of [Math.PI / 2, Math.PI / 180, (-37 * Math.PI) / 180, 3]) expect(values(turn, 1)).toEqual(['7.62', '7.62', '15.24']);
+  });
+
+  /** 세로 축(x at — 이름 V0…), 가로 축(y at — 이름 H0…)을 turn(도)만큼 돌린 격자. 길이는 단위 m, 층 원점은 0 */
+  const turned = (turn: number, xs: number[], ys: number[], more: { tag: string; points: number[][] }[] = []) => {
+    const [c, s] = [Math.cos((turn * Math.PI) / 180), Math.sin((turn * Math.PI) / 180)];
+    const flat = (list: number[][]): number[] => list.flatMap(([x, y]) => [x! * c - y! * s, x! * s + y! * c, 0]);
+    const axes = [
+      ...xs.map((x, i) => ({ tag: `V${i}`, points: flat([[x, -1], [x, 12]]) })),
+      // 한 축은 거꾸로 적는다(적은 방향은 상관없다)
+      ...ys.map((y, i) => ({ tag: `H${i}`, points: flat(i % 2 ? [[15, y], [-1, y]] : [[-1, y], [15, y]]) })),
+      ...more.map((x) => ({ tag: x.tag, points: flat(x.points) })),
+    ];
+    return gridAxes([{ id: 1, axes }], { shift: [0, 0, 0], toMetre: 1 }, 5)[0]!;
+  };
+
+  it('turns the dimensions with a turned grid: the same drawing as the straight one, turned, with text read from below or the right', () => {
+    const [xs, ys] = [[0, 6, 14], [0, 5]];
+    const flat = turned(0, xs, ys);
+    const near = (a: number[], b: number[]): void => a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 6));
+    for (const deg of [30, -44, 90, 134]) {
+      const got = turned(deg, xs, ys);
+      const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+      expect(got.dims!.texts.map((t) => t.text).sort()).toEqual(flat.dims!.texts.map((t) => t.text).sort());
+      for (const t of got.dims!.texts) {
+        // 글자는 치수선을 따라 눕고(그 격자의 방향), 거꾸로 읽히지 않는다
+        const turn = t.turn ?? 0;
+        expect(turn > -90 && turn <= 90, `${deg}: ${turn}`).toBe(true);
+        const off = (((turn - deg) % 90) + 90) % 90;
+        expect(Math.min(off, 90 - off)).toBeCloseTo(0, 9);
+        // 격자를 되돌려 놓으면 축과 그 이름 바깥이다
+        const [x, y] = [t.x * c + t.y * s, t.y * c - t.x * s];
+        expect(x < -1 || x > 15 || y < -1 || y > 12, `${deg}: ${x}, ${y}`).toBe(true);
+      }
+      expect(got.dims!.lines).toHaveLength(flat.dims!.lines.length);
+    }
+    // 30도: 아래쪽 치수의 값 「6」은 바로 세운 도면의 자리(3, y)를 30도 돌린 곳(이름의 크기가 도는 방향에 따라 달라 축을 따르는 자리는 이름만큼 다르다)
+    const got = turned(30, xs, ys).dims!.texts.find((t) => t.text === '6')!;
+    const [c, s] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    near([got.x * c + got.y * s, got.turn!], [3, 30]);
+  });
+
+  it('keeps what a straight grid had: oblique axes among straight ones get their own dimensions only when parallel to each other and clearly turned', () => {
+    const flat = turned(0, [0, 6, 14], [0, 5]).dims!;
+    const slant = (tag: string, x: number, dx: number) => ({ tag, points: [[x, 0], [x + dx, 10]] });
+    const extra = (more: { tag: string; points: number[][] }[]) => turned(0, [0, 6, 14], [0, 5], more).dims!;
+    // 홀로 비스듬한 축, 나란하지 않은 둘, 거의 세로인 둘(1도 — 세로 축들의 치수와 겹친다)
+    for (const more of [[slant('S', 1, 5)], [slant('S', 1, 5), slant('T', 4, 5.01)], [slant('S', 1, 0.17), slant('T', 4, 0.17)]]) expect(extra(more)).toEqual(flat);
+    // 45도로 나란한 둘: 가로로 4 m 떨어진 사이는 4·sin 45°
+    const both = extra([slant('S', 1, 10), slant('T', 5, 10)]);
+    expect([both.texts.slice(0, -1), both.texts.at(-1)!.text, both.texts.at(-1)!.turn]).toEqual([flat.texts, '2.82843', -45]);
+  });
+
+  it('writes turned text with its angle and its lower left corner', async () => {
+    // 돌리지 않은 격자의 도면은 위 시험들이 바이트 자리까지 본다. 여기서는 30도 돌려 놓은 격자(배치의 RefDirection)
+    const out = row().map((l) => l.replace(',#21,$,(', ',#9890,$,('));
+    out.push('#9890=IFCLOCALPLACEMENT($,#9891);', '#9891=IFCAXIS2PLACEMENT3D(#9892,$,#9893);', '#9892=IFCCARTESIANPOINT((0.,0.,0.));', '#9893=IFCDIRECTION((0.866025403784439,0.5,0.));');
+    const { d, counts } = await plan(await scene(out));
+    const values = labels(d, `IfcGrid${DIM_LAYER}`);
+    expect([counts.dims, values.map(text).sort()]).toEqual([7, ['11000', '14400', '5000', '600', '6000', '6000', '7800']]);
+    const e = values.find((x) => text(x) === '14400')!;
+    expect(Number(one(e, 50))).toBeCloseTo(30, 6);
+    const [x, y, cx, cy, height] = [10, 20, 11, 21, 40].map((c) => Number(one(e, c))) as [number, number, number, number, number];
+    const [w, up] = [(cx - x) * Math.cos(Math.PI / 6) + (cy - y) * 0.5, (cy - y) * Math.cos(Math.PI / 6) - (cx - x) * 0.5];
+    expect([w, up]).toEqual([expect.closeTo((5 * 0.85 * height) / 2, 1), expect.closeTo(height / 2, 1)]);
+  });
+
+  it('draws an axis whose end only touches the cutting plane, whichever way it is written and from whichever side it comes', () => {
+    const cuts = (points: number[], axis: 0 | 1 = 1): number[] => gridCuts([{ id: 1, axes: [{ tag: 'A', points }] }], { z: 5, shift: [0, 0, 0], toMetre: 1, axis }, [0, 0, 1, 3]).flatMap((g) => g.lines.map((l) => Math.abs(l.points[0]!)));
+    // y = 5에서 자른다. 위에서 닿는 축과 아래에서 닿는 축, 적은 방향 둘씩
+    for (const p of [[2, 5, 0, 2, 9, 0], [2, 9, 0, 2, 5, 0], [2, 5, 0, 2, 1, 0], [2, 1, 0, 2, 5, 0]]) expect(cuts(p), p.join()).toEqual([2]);
+    // 지나가는 축, 닿지 않는 축, 평면에 놓인 축은 전과 같다
+    expect([cuts([2, 1, 0, 2, 9, 0]), cuts([2, 5.1, 0, 2, 9, 0]), cuts([2, 5, 0, 8, 5, 0])]).toEqual([[2], [], []]);
+    // 꺾은 축의 꼭짓점이 닿으면 한 번만
+    expect([cuts([1, 9, 0, 3, 5, 0, 5, 9, 0]), cuts([1, 1, 0, 3, 5, 0, 5, 9, 0])]).toEqual([[3], [3]]);
   });
 
   it('draws the axes a vertical section meets as vertical lines with the names above and below', async () => {

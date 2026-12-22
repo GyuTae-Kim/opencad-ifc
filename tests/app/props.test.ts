@@ -767,7 +767,7 @@ describe('number and angle text with the real model session', () => {
     for (const prop of ['PitchAngle', 'Range', 'Count', 'Len', 'Huge'] as const) expect(await legend({ pset: 'Pset_X', prop }), prop).toEqual([props[prop]]);
     expect(await legend({ qto: 'Qto_WallBaseQuantities', q: 'Length' })).toEqual([props.Length]);
     // 일람표 미리 보기의 수와 합계도 CSV처럼 정수 자리를 지킨다(전에는 합계 2469134가 미리 보기에서 2469130)
-    (app as unknown as { openSchedule(): void }).openSchedule();
+    await (app as unknown as { openSchedule(): Promise<void> }).openSchedule();
     const dlg = document.querySelector('dialog')!;
     dlg.querySelectorAll<HTMLInputElement>('.checks input').forEach((c) => (c.checked = false));
     dlg.querySelector<HTMLInputElement>('input[aria-label="열 더하기"]')!.value = 'Name, Pset_X.PitchAngle, Pset_X.Count, Pset_X.Len, Pset_X.Huge';

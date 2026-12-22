@@ -19,6 +19,33 @@
   margin: 0 0 4px;
   word-break: break-word;
 }
+.issue-tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.issue-tools > input {
+  grid-column: 1 / -1;
+}
+.issue-tools > * {
+  width: 100%;
+  min-width: 0;
+}
+.issue-late {
+  color: var(--danger);
+  font-weight: 600;
+}
+.issue-links > ul,
+.issue-links > button {
+  margin: 4px 8px;
+}
+.issue-found {
+  margin: 0;
+}
+.issue-found:not(:empty) {
+  margin-bottom: 4px;
+}
 .issue-list {
   list-style: none;
   margin: 0;

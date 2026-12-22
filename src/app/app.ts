@@ -31,10 +31,10 @@ import { propsView, replaceProps, withSameType } from './propsview';
 import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } from './recent';
 import { saveBlob, saveReportDialog, type FileHandleLike, type SaveOutcome } from './save';
 import type { BcfPanel } from './bcfview';
+import type { ComparePanel } from './compareview';
 import type { GridLayer } from './gridlayer';
 import type { MeasureKind, MeasureTool } from './measure';
 import type { SectionBoxTool } from './sectionbox';
-import { scheduleDialog } from './schedule';
 import { SceneBuilder, parseMeshId } from './scene';
 import { boxMargin, boxPlanes, planCutZ, planPlane, sectionKind, type Box6, type PlaneSpec } from './section';
 import { SearchPanel } from './filter';
@@ -121,6 +121,8 @@ export interface AppSnapshot {
 
 export interface AppOptions {
   client?: ModelClient;
+  /** 시험에서 비교 탭이 앞 판을 읽을 손님 */
+  otherClient?: () => ModelClient;
   /** 시험에서 3D 뷰어를 만들지 않게 */
   noViewer?: boolean;
   /** 시험에서 3D 뷰어 대신 쓸 가짜(뷰어 코어 조각은 그대로 받는다) */
@@ -153,7 +155,7 @@ export class IfcApp {
   private readonly busyText: HTMLElement;
   private readonly busyBar: HTMLProgressElement;
   private readonly leftBody: { tree: HTMLElement; classes: HTMLElement; types: HTMLElement; storeys: HTMLElement; search: HTMLElement };
-  private readonly rightBody: { props: HTMLElement; issues: HTMLElement; diag: HTMLElement };
+  private readonly rightBody: { props: HTMLElement; issues: HTMLElement; compare: HTMLElement; diag: HTMLElement };
   private readonly leftTabs: ReturnType<typeof tabs>;
   private readonly rightTabs: ReturnType<typeof tabs>;
   private readonly leftPanel: HTMLElement;
@@ -203,7 +205,7 @@ export class IfcApp {
   /** 속성 칸에 보이는 요소(같은 요소를 다시 읽는 동안은 앞 표를 둔다) */
   private propsOf: ExpressId | null = null;
   /** 켜 둔 색칠(범례) */
-  private colored: { path: PropPath; groups: ColorGroup[] } | null = null;
+  private colored: { path: PropPath | null; groups: ColorGroup[] } | null = null;
   private storeyOnly: ExpressId | null = null;
   private planned: ExpressId | null = null;
   private theme: Theme;
@@ -236,8 +238,13 @@ export class IfcApp {
   private dxfBusy = false;
   /** 「이슈」 탭(BCF, 38차 — 처음 열 때 나눠 받는다) */
   private issueStart: Promise<BcfPanel | null> | null = null;
+  /** 비교 탭(39차). 탭을 처음 열 때 나눠 받는다 */
+  private comparePanel: ComparePanel | null = null;
+  private compareStart: Promise<void> | null = null;
   private issuePanel: BcfPanel | null = null;
   private issuesDirty = false;
+  /** 지금 속성 칸에 이 요소가 걸린 이슈를 보인다(이슈 탭을 처음 열 때도 부른다) */
+  private markIssues: (() => void) | null = null;
   private touchedView = false;
   private cubeLabels: string[] | null = null;
 
@@ -330,15 +337,16 @@ export class IfcApp {
     allBtn.addEventListener('click', () => this.showAll());
     this.leftPanel = h('aside', { class: 'panel left', 'aria-label': '모델 탐색' }, h('div', { class: 'panel-acts' }, hideBtn, isoBtn, allBtn), this.leftTabs.el);
 
-    this.rightBody = { props: h('div', { class: 'pane' }), issues: h('div', { class: 'pane' }), diag: h('div', { class: 'pane' }) };
+    this.rightBody = { props: h('div', { class: 'pane' }), issues: h('div', { class: 'pane' }), compare: h('div', { class: 'pane' }), diag: h('div', { class: 'pane' }) };
     this.rightTabs = tabs(
       [
         { id: 'props', label: '속성', body: this.rightBody.props },
         { id: 'issues', label: '이슈', body: this.rightBody.issues },
+        { id: 'compare', label: '비교', body: this.rightBody.compare },
         { id: 'diag', label: '진단', body: this.rightBody.diag },
       ],
       '정보',
-      (id) => id === 'issues' && void this.issues(),
+      (id) => void (id === 'issues' ? this.issues() : id === 'compare' && this.compare()),
     );
     this.rightPanel = h('aside', { class: 'panel right', 'aria-label': '정보' }, this.rightTabs.el);
     // 좁은 화면은 패널이 3D 보기를 덮으므로 처음에는 접어 둔다(도구 막대의 패널 단추로 연다)
@@ -894,6 +902,7 @@ export class IfcApp {
     this.gridLayer?.clear();
     this.gridSets = [];
     this.issuePanel?.close();
+    this.comparePanel?.close();
     this.result = null;
     this.setDirty(false);
     this.undoLabel = this.redoLabel = undefined;
@@ -1270,6 +1279,15 @@ export class IfcApp {
     this.visChanged();
   }
 
+  /** 이 요소들만 보이고 거기로 간다(검색 결과·앞 판과 달라진 것) */
+  private isolate(ids: Iterable<ExpressId>, label: string): void {
+    this.leavePlan(ids);
+    this.storeyOnly = null;
+    this.vis.isolate(ids, label, true);
+    this.visChanged();
+    this.fitTo(ids);
+  }
+
   showAll(): void {
     this.vis.showAll();
     this.storeyOnly = null;
@@ -1326,13 +1344,7 @@ export class IfcApp {
     this.search?.dispose();
     this.search = new SearchPanel(d, {
       search: (f: Filter) => this.client.search(f),
-      isolate: (ids, label) => {
-        this.leavePlan(ids);
-        this.storeyOnly = null;
-        this.vis.isolate(ids, label, true);
-        this.visChanged();
-        this.fitTo(ids);
-      },
+      isolate: (ids, label) => this.isolate(ids, label),
       selectIds: (ids) => this.select(Array.from(ids), false),
       select: (id) => this.select([id], false),
       tree: () => this.tree,
@@ -1521,20 +1533,20 @@ export class IfcApp {
         // 관계 칸은 3D 뷰어 조각에 든다. 받지 못했으면(따로 알렸다) 그 칸만 뺀다
         const kit = info.relations && (await loadViewerCore().catch(() => null));
         if (token !== this.propsToken) return;
-        replaceProps(
-          box,
-          propsView(
-            info,
-            {
-              edit: (cmd) => this.edit(cmd),
-              copy: (text, what) => this.copy(text, what),
-              targets,
-              reach: () => withSameType(this.index?.types ?? [], targets()),
-            },
-            this.selected.size,
-            kit && kit.relationsView(info.relations!, { select: (ids) => this.select(ids), selectGroup: (g) => void this.selectGroup(g, id) }),
-          ),
+        const view = propsView(
+          info,
+          {
+            edit: (cmd) => this.edit(cmd),
+            copy: (text, what) => this.copy(text, what),
+            targets,
+            reach: () => withSameType(this.index?.types ?? [], targets()),
+          },
+          this.selected.size,
+          kit && kit.relationsView(info.relations!, { select: (ids) => this.select(ids), selectGroup: (g) => void this.selectGroup(g, id) }),
         );
+        this.markIssues = () => this.issuePanel?.mark(info.guid, view);
+        this.markIssues();
+        replaceProps(box, view);
         if (inside) (box.querySelector<HTMLElement>('.relations summary') ?? box.querySelector('button'))?.focus({ preventScroll: true });
       },
       (e: unknown) => {
@@ -1613,6 +1625,7 @@ export class IfcApp {
     }
     if (this.primary !== null) this.renderProps();
     void this.recolor();
+    this.comparePanel?.changed();
   }
 
   /** 층의 이름이 바뀌었으면 층 탭·상태 막대의 격리 글·검색의 층 고르기도 새 이름으로(24차 — 전에는 다시 열 때까지 앞 이름이었다. 층 평면 DXF의 이름도 이 값) */
@@ -1786,7 +1799,7 @@ export class IfcApp {
     );
     b.xray.addEventListener('click', () => this.setXray());
     b.color.addEventListener('click', () => this.index && colorByDialog((p) => this.colorBy(p)));
-    b.schedule.addEventListener('click', () => this.openSchedule());
+    b.schedule.addEventListener('click', () => void this.openSchedule());
     b.undo.addEventListener('click', () => void this.undo());
     b.redo.addEventListener('click', () => void this.redo());
     b.save.addEventListener('click', () => void this.save());
@@ -2020,16 +2033,20 @@ export class IfcApp {
     if (r && this.colored?.path === path) this.paint(path, colorGroups(r, this.colored.groups));
   }
 
-  private paint(path: PropPath, groups: ColorGroup[]): void {
+  /** path가 null이면 속성이 아니라 앞 판과 견준 색(39차 — 고쳐도 다시 칠하지 않는다). 범례는 비교 탭이 준다 */
+  private paint(
+    path: PropPath | null,
+    groups: ColorGroup[],
+    legend = legendView(path!, groups, {
+      selectIds: (ids) => this.select(Array.from(ids), false),
+      clear: () => this.clearColors(),
+    }),
+  ): void {
     this.colored = { path, groups };
     this.vis.setColors(groups);
     this.applyLooks();
     const slot = this.legendSlot;
     const top = slot.querySelector('.legend-list')?.scrollTop ?? 0;
-    const legend = legendView(path, groups, {
-      selectIds: (ids) => this.select(Array.from(ids), false),
-      clear: () => this.clearColors(),
-    });
     keepFocus(slot, () => slot.replaceChildren(legend));
     slot.querySelector('.legend-list')!.scrollTop = top;
   }
@@ -2041,10 +2058,14 @@ export class IfcApp {
     this.legendSlot.replaceChildren();
   }
 
-  private openSchedule(): void {
+  /** 일람표 창은 쓸 때 나눠 받는다(39차 — 첫 묶음을 줄인다) */
+  private async openSchedule(): Promise<void> {
     const d = this.index;
     if (!d) return;
-    scheduleDialog(
+    const part = await import('./schedule').catch(() => null);
+    if (!part) return void this.notify('error', '일람표 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
+    if (d !== this.index) return;
+    part.scheduleDialog(
       {
         schedule: (spec) => this.client.schedule(spec),
         save: (blob, name) => void saveBlob(blob, name).then((out) => {
@@ -2217,7 +2238,7 @@ export class IfcApp {
           cut: (c) => this.cutPlanes(c),
           read: readBytes,
           image: (side) => this.viewImage(side),
-          peek: () => !!this.narrow?.matches && (this.showPanel('right', false), true),
+          peek: () => this.peek(),
           open: () => this.openIssueTab(),
           bar: (el) => this.issueSlot.replaceChildren(...(el ? [el] : [])),
           dirty: (on) => {
@@ -2226,15 +2247,60 @@ export class IfcApp {
           },
           notify: (kind, text) => void this.notify(kind, text),
           save: async (blob, name) => (await saveBlob(blob, name)).via !== 'cancelled',
-          exportName: (ext) => exportName(this.docName ?? 'model', '', ext),
+          exportName: (ext, tail = '') => exportName(this.docName ?? 'model', tail, ext),
         });
         this.rightBody.issues.replaceChildren(p.el);
-        return (this.issuePanel = p);
+        this.issuePanel = p;
+        this.markIssues?.();
+        return p;
       },
       () => {
         this.issueStart = null;
         this.notify('error', '이슈 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
         return null;
+      },
+    ));
+  }
+
+  /** 좁은 화면에서 패널을 접어 3D 보기를 드러낸다 */
+  private peek(): boolean {
+    return !!this.narrow?.matches && (this.showPanel('right', false), true);
+  }
+
+  // ───────────────────────── 앞 판과 비교 ─────────────────────────
+
+  /** 「비교」 탭을 나눠 받아 채운다(39차) */
+  private compare(): Promise<void> {
+    return (this.compareStart ??= import('./compareview').then(
+      ({ ComparePanel }) => {
+        const p = (this.comparePanel = new ComparePanel({
+          client: this.client,
+          other: this.opts.otherClient,
+          index: () => this.index,
+          drawn: () => this.builder?.products.keys() ?? [],
+          read: readBytes,
+          select: (ids, fit) => {
+            this.select(ids);
+            if (fit) this.fitTo(ids);
+          },
+          isolate: (ids, label) => this.isolate(ids, label),
+          paint: (groups, legend) => this.paint(null, groups, legend),
+          unpaint: () => this.clearColors(),
+          narrow: () => !!this.narrow?.matches,
+          peek: () => {
+            this.peek();
+            // 누른 단추가 접힌 패널에 있으니 초점은 패널을 다시 여는 단추로
+            this.btn.right.focus();
+          },
+          notify: (kind, text) => void this.notify(kind, text),
+          save: async (blob, name) => (await saveBlob(blob, name)).via !== 'cancelled',
+          exportName: (ext, tail) => exportName(this.docName ?? 'model', tail, ext),
+        }));
+        this.rightBody.compare.replaceChildren(p.el);
+      },
+      () => {
+        this.compareStart = null;
+        this.notify('error', '비교 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
       },
     ));
   }
