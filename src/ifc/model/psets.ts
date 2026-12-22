@@ -240,9 +240,10 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     // 셋 다 수이고 형이 같으면(명세의 WHERE 규칙) 여기서 고친다(37차). 설정값 자리가 없는 줄(IFC2X3)은 하한·상한만
     const three = attr(store, id, 'SetPointValue') === undefined ? [lo, up] : [lo, up, sp];
     const said = three.filter((d) => d.value.k !== 'none');
-    const plain = said.length > 0 && said.every((d) => d.value.k === 'num' && d.valueType === valueType);
+    // 38차: 날짜·시간·이름처럼 한 줄짜리 글이어도(전에는 수만)
+    const plain = said.length > 0 && said.every((d) => plainOf(d) !== null && d.valueType === valueType);
     const editBounds = (e: PropEntry): PropEntry => {
-      if (e.view.editable) e.view.bounds = three.map((d) => (d.value.k === 'num' ? d.value.v : null));
+      if (e.view.editable) e.view.bounds = three.map(plainOf);
       return e;
     };
     if (!given.length) {
@@ -269,7 +270,7 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     } else {
       // 상한·하한은 IfcValue라 글(IfcLabel·IfcDate…)일 수도 있다 — 범위 꼴(contracts)은 숫자만 받아 버려지고 빈칸이 되었으니 속성 칸의 범위 꼴(「하한 ~ 상한」) 글로 보인다
       const text = (d: Decoded) => valueLabel(d.value);
-      make({ k: 'text', v: `${text(lo)} ~ ${text(up)}`.trim() }, valueType, false);
+      editBounds(make({ k: 'text', v: `${text(lo)} ~ ${text(up)}`.trim() }, valueType, plain));
     }
     if (sp.value.k !== 'none') {
       const view: PropertyView = { id, name: `${name}.SetPointValue`, value: sp.value, entity, editable: false };
@@ -282,7 +283,7 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     const vals = attr(store, id, 'ListValues');
     const ds = (Array.isArray(vals) ? vals : []).map((x) => decodeValue(store, x, units, explicit));
     // 형이 하나인 글·수 목록만 한 줄에 값 하나로 고친다(36차). 빈 글이나 줄바꿈이 든 글은 줄로 나눌 수 없다
-    const plain = ds.length > 0 && ds.every((d) => d.valueType && d.valueType === ds[0]!.valueType && (d.value.k === 'num' || (d.value.k === 'text' && /^[^\r\n]+$/.test(d.value.v) && d.value.v.trim() === d.value.v)) && d.valueType !== 'IFCCOMPOUNDPLANEANGLEMEASURE');
+    const plain = ds.length > 0 && oneType(ds);
     withNums(make({ k: 'list', v: ds.map((d) => d.value) }, ds[0]?.valueType, plain), ds);
   } else if (isA(store, id, 'IfcPropertyTableValue')) {
     const a = attr(store, id, 'DefiningValues');
@@ -294,10 +295,13 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     };
     const ua = unitOf('DefiningUnit');
     const ub = unitOf('DefinedUnit');
-    const da = (Array.isArray(a) ? a : []).map((x) => decodeValue(store, x, units, ua).value);
-    const db = (Array.isArray(b) ? b : []).map((x) => decodeValue(store, x, units, ub).value);
-    const rows: PropValue[] = da.map((x, i) => ({ k: 'list', v: [x, db[i] ?? { k: 'none' }] }));
-    make({ k: 'list', v: rows }, undefined, false);
+    const da = (Array.isArray(a) ? a : []).map((x) => decodeValue(store, x, units, ua));
+    const db = (Array.isArray(b) ? b : []).map((x) => decodeValue(store, x, units, ub));
+    const rows: PropValue[] = da.map((x, i) => ({ k: 'list', v: [x.value, db[i]?.value ?? { k: 'none' }] }));
+    // 두 열의 길이가 같고 열마다 형이 하나이면(명세 WHERE 규칙) 줄마다 고친다(38차)
+    const e = make({ k: 'list', v: rows }, undefined, da.length === db.length && oneType(da) && oneType(db));
+    const unit = (d: Decoded | undefined): string => (d?.value.k === 'num' ? (d.value.unit ?? '') : '');
+    if (e.view.editable) e.view.table = { types: [da[0]!.valueType!, db[0]!.valueType!], units: [unit(da[0]), unit(db[0])], rows: da.map((d, i) => [plainOf(d)!, plainOf(db[i]!)!]) };
   } else if (isA(store, id, 'IfcPropertyReferenceValue')) {
     const r = ref(attr(store, id, 'PropertyReference'));
     make(r ? { k: 'ref', id: r, label: refLabelOf(store, r, units) } : { k: 'none' }, undefined, false);
@@ -307,6 +311,12 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     make({ k: 'none' }, undefined, false);
   }
 }
+
+/** 글 칸 하나에서 고칠 수 있는 값(수나 한 줄짜리 글). 아니면 null — 빈 글, 줄바꿈이나 앞뒤 빈칸이 든 글, 도·분·초로 보이는 각 */
+const plainOf = (d: Decoded): number | string | null =>
+  d.valueType === 'IFCCOMPOUNDPLANEANGLEMEASURE' ? null : d.value.k === 'num' ? d.value.v : d.value.k === 'text' && /^[^\r\n]+$/.test(d.value.v) && d.value.v.trim() === d.value.v ? d.value.v : null;
+/** 값이 하나 이상이고 모두 형이 같은, 칸에서 고칠 수 있는 값인지 */
+const oneType = (ds: readonly Decoded[]): boolean => ds.length > 0 && ds.every((d) => d.valueType && d.valueType === ds[0]!.valueType && plainOf(d) !== null);
 
 /**
  * 열거·목록 값의 숫자들을 검색용으로 단다. 표시 글(「10 mm, 30 mm」)만 두면 「= 30」은 단위를 붙여야만 맞고

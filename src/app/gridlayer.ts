@@ -1,6 +1,6 @@
 /**
  * 3D 보기의 격자 축선과 축 이름(37차 — IfcGrid). 축선은 뷰어 장면의 점선 묶음(격자마다 하나 — 고르기·측정·전체 보기 범위에 들지 않음), 이름은 축의 양 끝에 얹는 글상자다.
- * 결정(2026-12-23): 이름을 뷰어 덧그림(setAnnotations)에 넣지 않는다 — 덧그림 목록은 측정 도구가 통째로 갈아 끼운다. 그래서 「그림 저장」에는 축선만 담긴다.
+ * 결정(2026-12-23): 이름을 뷰어 덧그림(setAnnotations)에 넣지 않는다 — 덧그림 목록은 측정 도구가 통째로 갈아 끼운다. 「그림 저장」에는 다 만든 그림 위에 같은 자리로 그린다(stamp, 38차).
  */
 import type { LineSet3d, Viewer3d } from 'opencad-viewer3d';
 import type { ExpressId, GridLines, ModelIndexData, Rgba } from '../contracts';
@@ -18,6 +18,8 @@ const gridSetId = (id: ExpressId): string => `grid:${id}`;
 
 interface Tag {
   el: HTMLElement;
+  /** 화면에 놓은 가운데 자리와 곧은 토막의 반 길이(place) */
+  seat?: [number, number, number];
   grid: ExpressId;
   at: P3;
   /** 축선에서 그 끝의 다음 점(끝이 화면 밖일 때 이름을 당길 쪽) */
@@ -113,9 +115,45 @@ export class GridLayer {
       const [x, y] = [inside(at[0], flat + 11, width), inside(at[1], 11, height)];
       t.el.hidden = placed.some(([a, b, f]) => Math.hypot(Math.max(0, Math.abs(a - x) - f - flat), b - y) < 22);
       if (t.el.hidden) continue;
-      placed.push([x, y, flat]);
+      placed.push((t.seat = [x, y, flat]));
       t.el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -50%)`;
     }
+  }
+
+  /**
+   * 3D 보기 그림(뷰어 toBlob — 화면과 같은 꼴) 위에 지금 보이는 축 이름을 같은 자리에 그려 돌려준다(38차 — 전에는 저장한 그림에 축선만 있고 이름이 없었다).
+   * 보이는 이름이 없으면 받은 그림 그대로
+   */
+  async stamp(blob: Blob): Promise<Blob> {
+    this.place();
+    const seen = this.tags.filter((t) => !t.el.hidden && t.seat);
+    if (!seen.length) return blob;
+    const look = getComputedStyle(seen[0]!.el);
+    const img = await createImageBitmap(blob);
+    const c = h('canvas', { width: img.width, height: img.height });
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(img, 0, 0);
+    const k = img.width / this.layer.clientWidth;
+    ctx.scale(k, k);
+    ctx.font = `12px ${look.fontFamily}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const t of seen) {
+      const [x, y, flat] = t.seat!;
+      const text = t.el.textContent!;
+      const half = Math.max(flat + 11, ctx.measureText(text).width / 2 + 6);
+      ctx.beginPath();
+      ctx.arc(x - half + 11, y, 10.5, Math.PI / 2, -Math.PI / 2);
+      ctx.arc(x + half - 11, y, 10.5, -Math.PI / 2, Math.PI / 2);
+      ctx.closePath();
+      ctx.fillStyle = look.backgroundColor;
+      ctx.fill();
+      ctx.strokeStyle = look.borderTopColor;
+      ctx.stroke();
+      ctx.fillStyle = look.color;
+      ctx.fillText(text, x, y + 0.5);
+    }
+    return new Promise((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error('image'))), 'image/png'));
   }
 
   /**
@@ -123,7 +161,7 @@ export class GridLayer {
    * 숨긴 격자·클래스는 뺀다. 평면 안에서 고른 것·검색 결과만 보는 중(whole이 거짓)이면 보이는 것만
    */
   forPlan(storeys: ModelIndexData['storeys'], s: ModelIndexData['storeys'][number], t: TreeModel, vis: Visibility, whole: boolean): GridLines[] {
-    if (!whole) return this.grids.filter((g) => vis.visible(g.id) && !vis.ghosted(g.id));
+    if (!whole) return this.seen(vis);
     const all = this.grids.filter((g) => !vis.hidden.has(g.id) && !vis.classHidden(g.id));
     const nodes = new Set(storeys.map((x) => x.node));
     const storeyOf = (id: ExpressId): number => {
@@ -137,6 +175,11 @@ export class GridLayer {
     const far = (x: { elevation: number }): number => Math.abs(x.elevation - s.elevation);
     const near = storeys.filter((x) => t.t.parent[x.node] === t.t.parent[s.node] && Number.isFinite(far(x)) && on(x.node).length).sort((a, b) => far(a) - far(b))[0];
     return near ? on(near.node) : [];
+  }
+
+  /** 지금 보이는 격자(38차 — 단면 DXF) */
+  seen(vis: Visibility): GridLines[] {
+    return this.grids.filter((g) => vis.visible(g.id) && !vis.ghosted(g.id));
   }
 
   clear(): void {

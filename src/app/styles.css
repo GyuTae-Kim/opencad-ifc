@@ -179,6 +179,7 @@ button[aria-pressed='true'] {
 }
 input[type='text'],
 input[type='url'],
+input[type='date'],
 select,
 textarea {
   background: var(--bg-input);
@@ -193,6 +194,7 @@ textarea {
 @media (pointer: coarse) {
   input[type='text'],
   input[type='url'],
+  input[type='date'],
   select,
   textarea {
     font-size: 16px;
@@ -888,6 +890,19 @@ textarea {
   gap: 6px;
   align-items: center;
 }
+/* 날짜·시간 같은 글은 길어서 이름을 칸 위에 둔다(38차) */
+.edit-bounds.words label {
+  grid-template-columns: 1fr;
+  gap: 0;
+}
+.edit-table {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  width: 100%;
+  max-height: 40vh;
+  overflow: auto;
+}
 .why {
   display: block;
 }
@@ -1128,9 +1143,15 @@ textarea {
   position: absolute;
   left: 8px;
   bottom: 8px;
-  max-width: 300px;
+  max-width: min(300px, calc(100% - 16px));
   max-height: 50%;
   display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.legend-box {
+  display: flex;
+  min-height: 0;
 }
 .legend {
   background: var(--card);

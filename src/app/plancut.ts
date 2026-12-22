@@ -22,7 +22,8 @@
  */
 import type { ExpressId, GridLines } from '../contracts';
 import type { SwingLeaf } from './doorswing';
-import type { GridText, RoomText } from './roomtext';
+import type { GridText } from './griddraw';
+import type { RoomText } from './roomtext';
 
 /** 자를 그물 하나(뷰어 Mesh3d의 일부 — 세계 = matrix · (origin + position)) */
 export interface CutMesh {
@@ -98,7 +99,9 @@ export interface PlanCut {
   overhead?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
   /** 층 평면의 방 번호·이름·면적(36차 roomtext.ts — 37차부터 단면에도 번호·이름) */
   rooms?: RoomText[];
-  /** 층 평면의 격자 축선과 축 이름(37차 roomtext.ts gridAxes) */
+  /** 글자가 들어갈 자리가 없어 뺀 방 수(38차) */
+  tight?: number;
+  /** 격자 축선과 축 이름(37차 griddraw.ts — 38차부터 단면에도, 층 평면에는 축 사이 치수까지) */
   grids?: GridText[];
 }
 
@@ -117,7 +120,7 @@ export interface CutOptions {
   shift: readonly number[];
   /** 모형 길이 단위의 m 배율(contracts ModelIndexData.lengthUnit.toMetre) */
   toMetre: number;
-  /** 층 평면에 함께 그릴 격자(37차 — 장면 좌표의 축선) */
+  /** 함께 그릴 격자(37차 층 평면, 38차 단면 — 장면 좌표의 축선) */
   grids?: readonly GridLines[];
 }
 

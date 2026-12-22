@@ -53,8 +53,10 @@ export interface PropertyView {
   likelyUnit?: string;
   /** 고를 값이 정해진 속성(IfcPropertyEnumeratedValue)의 고를 값(EnumerationReference)과 지금 고른 것인지(36차) */
   choices?: { label: string; value: string | number; on: boolean }[];
-  /** 고칠 수 있는 범위 값(IfcPropertyBoundedValue)의 하한·상한과 설정값(37차 — 없는 값은 null, 설정값을 적을 수 없는 IFC2X3이면 둘뿐). 설정값 줄이면 빈 목록 — 위의 범위 줄에서 함께 고친다 */
-  bounds?: (number | null)[];
+  /** 고칠 수 있는 범위 값(IfcPropertyBoundedValue)의 하한·상한과 설정값(37차 — 없는 값은 null, 설정값을 적을 수 없는 IFC2X3이면 둘뿐). 설정값 줄이면 빈 목록 — 위의 범위 줄에서 함께 고친다. 38차부터 날짜·시간 같은 글도 */
+  bounds?: (number | string | null)[];
+  /** 고칠 수 있는 표 값(IfcPropertyTableValue)의 두 열(정의하는 값·정의된 값)의 형·단위와 줄마다의 값(38차) */
+  table?: { types: [string, string]; units: [string, string]; rows: [number | string, number | string][] };
   /** 겹친 속성(IfcComplexProperty) 안의 값이라 고치지 않는다 */
   nested?: boolean;
 }

@@ -459,7 +459,7 @@ describe('범위 값(IfcPropertyBoundedValue)의 하한·상한·설정값 고�
     const set = (await f.info(id)).sets.find((x) => x.name === 'Pset_Range')!;
     return { set, p: set.props.find((x) => x.name === name)! };
   };
-  const put = async (f: Doc, name: string, value: (number | null)[], targets = [10]): Promise<ChangeSummary> => {
+  const put = async (f: Doc, name: string, value: (number | string | null)[], targets = [10]): Promise<ChangeSummary> => {
     const { set, p } = await prop(f, 10, name);
     return ((await f.edit(editCommand(set, p, value, targets)!)) as { summary: ChangeSummary }).summary;
   };
@@ -496,13 +496,17 @@ describe('범위 값(IfcPropertyBoundedValue)의 하한·상한·설정값 고�
     expect(await line(f, 72)).toBe('(5.),(-3.),$,$);');
   });
 
-  it('설정값만 있는 속성도 고치고, 수가 아닌 범위는 전처럼 고칠 수 없다. 설정값 줄은 위의 범위 줄을 가리킨다', async () => {
+  it('설정값만 있는 속성도 고치고, 날짜 범위도 적은 그대로 고친다(38차). 설정값 줄은 위의 범위 줄을 가리킨다', async () => {
     const f = await open(ranges());
     expect((await prop(f, 10, 'SetOnly')).p).toMatchObject({ editable: true, bounds: [null, null, 7], value: { k: 'none' } });
     await put(f, 'SetOnly', [1, null, 7]);
     expect(await line(f, 76)).toBe('$,(1.),$,(7.));');
     const dates = (await prop(f, 10, 'Valid')).p;
-    expect([dates.editable, dates.bounds]).toEqual([false, undefined]);
+    expect([dates.editable, dates.bounds, dates.value]).toEqual([true, ['2026-01-01', '2026-12-31', null], { k: 'text', v: '2026-01-01 ~ 2026-12-31' }]);
+    await put(f, 'Valid', ['2026-02-01', null, null]);
+    expect(await line(f, 73)).toBe("$,IFCDATE('2026-02-01'),$,$);");
+    // 하한만 남은 범위도 다시 고칠 수 있다
+    expect((await prop(f, 10, 'Valid')).p).toMatchObject({ editable: true, bounds: ['2026-02-01', null, null] });
     expect((await prop(f, 10, 'Temp.SetPointValue')).p).toMatchObject({ editable: false, bounds: [] });
   });
 
@@ -511,5 +515,80 @@ describe('범위 값(IfcPropertyBoundedValue)의 하한·상한·설정값 고�
     const s = await put(f, 'Temp', [15, 25, null], [11, 12, 10]);
     expect(s.skipped).toEqual([{ code: 'prop.kind', ids: [12] }]);
     expect([await line(f, 70), await line(f, 74)]).toEqual(['(25.),(15.),$,$);', '(25.),(15.),$,$);']);
+  });
+});
+
+/** 38차: 표 값. 벽 #10에 온도 → 길이 표(둘째 열은 mm 단위)·글 → 수 표·줄 수가 다른 표, 벽 #11에 형이 다른 온도 → 길이 표(양수 길이·m) */
+const tables = (schema = 'IFC4'): string => {
+  const x3 = schema === 'IFC2X3';
+  const list = (type: string, vs: (number | string)[]): string => `(${vs.map((v) => `${type}(${typeof v === 'string' ? `'${v}'` : `${v}.`})`).join(',')})`;
+  const t = (name: string, a: string, b: string, ub = '$'): string => `IFCPROPERTYTABLEVALUE('${name}',$,${a},${b},'y = f(x)',$,${ub}${x3 ? '' : ',.LINEAR.'})`;
+  const temp = 'IFCTHERMODYNAMICTEMPERATUREMEASURE';
+  const lines = [
+    t('Gap', list(temp, [0, 20]), list('IFCLENGTHMEASURE', [10, 12]), '#92'),
+    t('Grade', list('IFCLABEL', ['A', 'B']), list('IFCREAL', [1, 2])),
+    t('Odd', list('IFCREAL', [1, 2]), list('IFCREAL', [1])),
+    t('Gap', list(temp, [0, 30]), list('IFCPOSITIVELENGTHMEASURE', [1, 2])),
+  ];
+  return [
+    `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('a.ifc','2026-12-23T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;`,
+    `#6=IFCPROJECT('${g(6)}',$,'P',$,$,$,$,$,#7);`,
+    '#7=IFCUNITASSIGNMENT((#8));\n#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#92=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    ...[10, 11].map((n) => `#${n}=IFCWALL('${g(n)}',$,'W${n}',$,$,$,$,'t'${x3 ? '' : ',$'});`),
+    ...lines.map((l, i) => `#${70 + i}=${l};`),
+    ...['(#70,#71,#72)', '(#73)'].map((ids, i) => `#${40 + i}=IFCPROPERTYSET('${g(40 + i)}',$,'Pset_Table',$,${ids});\n#${50 + i}=IFCRELDEFINESBYPROPERTIES('${g(50 + i)}',$,$,$,(#${10 + i}),#${40 + i});`),
+    'ENDSEC;\nEND-ISO-10303-21;\n',
+  ].join('\n');
+};
+
+describe('표 값(IfcPropertyTableValue) 고치기(38차)', () => {
+  type Doc = Awaited<ReturnType<typeof open>>;
+  const prop = async (f: Doc, id: number, name: string) => {
+    const set = (await f.info(id)).sets.find((x) => x.name === 'Pset_Table')!;
+    return { set, p: set.props.find((x) => x.name === name)! };
+  };
+  const put = async (f: Doc, name: string, value: (number | string)[], targets = [10]): Promise<ChangeSummary> => {
+    const { set, p } = await prop(f, 10, name);
+    return ((await f.edit(editCommand(set, p, value, targets)!)) as { summary: ChangeSummary }).summary;
+  };
+  const line = async (f: Doc, id: number): Promise<string> => (await f.lines()).find((l) => l.startsWith(`#${id}=`))!.replace(/^.*?\$,/, '').replace(/THERMODYNAMICTEMPERATURE|MEASURE/g, '');
+
+  it('두 열을 제 형으로 적고 식·단위·보간과 인자 수(IFC2X3 일곱, IFC4 여덟)를 지킨다. 되돌리면 원본이다', async () => {
+    for (const schema of ['IFC2X3', 'IFC4']) {
+      const end = schema === 'IFC2X3' ? ');' : ',.LINEAR.);';
+      const f = await open(tables(schema));
+      expect((await prop(f, 10, 'Gap')).p).toMatchObject({ editable: true, table: { types: ['IFCTHERMODYNAMICTEMPERATUREMEASURE', 'IFCLENGTHMEASURE'], units: [expect.any(String), 'mm'], rows: [[0, 10], [20, 12]] } });
+      await put(f, 'Gap', [-5, 9.5, 20, 12, 40, 14]);
+      expect(await line(f, 70)).toBe(`(IFC(-5.),IFC(20.),IFC(40.)),(IFCLENGTH(9.5),IFCLENGTH(12.),IFCLENGTH(14.)),'y = f(x)',$,#92${end}`);
+      await put(f, 'Grade', ['A', 1.5]);
+      expect(await line(f, 71)).toBe(`(IFCLABEL('A')),(IFCREAL(1.5)),'y = f(x)',$,$${end}`);
+      await f.undo();
+      await f.undo();
+      expect((await f.lines()).join('\n')).toBe(tables(schema));
+      // 줄을 모두 지우면 IFC4는 두 목록을 비우고(선택 속성), IFC2X3은 거절한다
+      if (schema === 'IFC2X3') await expect(put(f, 'Grade', [])).rejects.toThrow('이 속성은 값이 하나 이상 있어야 합니다');
+      else {
+        await put(f, 'Grade', []);
+        expect(await line(f, 71)).toBe(`$,$,'y = f(x)',$,$${end}`);
+      }
+    }
+  });
+
+  it('줄 수가 다른 표는 고칠 수 없고, 겹치는 정의하는 값과 반만 찬 줄은 거절하며 아무것도 바꾸지 않는다', async () => {
+    const f = await open(tables());
+    const odd = (await prop(f, 10, 'Odd')).p;
+    expect([odd.editable, odd.table]).toEqual([false, undefined]);
+    await expect(put(f, 'Grade', ['A', 1, 'A', 2])).rejects.toThrow('정의하는 값이 겹칩니다');
+    await expect(put(f, 'Grade', ['A', 1, 'B'])).rejects.toThrow('표 값은 줄마다 두 칸을 모두 채워야 합니다');
+    // 같은 값을 「적용」만 하면 그대로
+    await put(f, 'Grade', ['A', 1, 'B', 2]);
+    expect((await f.lines()).join('\n')).toBe(tables());
+  });
+
+  it('함께 고른 요소의 표에는 보인 표의 단위까지 적고, 갈래가 같은 형은 지킨다', async () => {
+    const f = await open(tables());
+    await put(f, 'Gap', [0, 11, 20, 13], [10, 11]);
+    expect(await line(f, 73)).toBe("(IFC(0.),IFC(20.)),(IFCPOSITIVELENGTH(11.),IFCPOSITIVELENGTH(13.)),'y = f(x)',$,#92,.LINEAR.);");
+    expect((await prop(f, 11, 'Gap')).p.table!.units[1]).toBe('mm');
   });
 });

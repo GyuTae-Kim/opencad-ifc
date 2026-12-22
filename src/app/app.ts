@@ -30,12 +30,13 @@ import { classList, diagnosticsView, storeyList, typeList, type Diagnostic } fro
 import { propsView, replaceProps, withSameType } from './propsview';
 import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } from './recent';
 import { saveBlob, saveReportDialog, type FileHandleLike, type SaveOutcome } from './save';
+import type { BcfPanel } from './bcfview';
 import type { GridLayer } from './gridlayer';
 import type { MeasureKind, MeasureTool } from './measure';
 import type { SectionBoxTool } from './sectionbox';
 import { scheduleDialog } from './schedule';
 import { SceneBuilder, parseMeshId } from './scene';
-import { boxMargin, boxPlanes, planCutZ, planPlane, sectionKind, type Box6 } from './section';
+import { boxMargin, boxPlanes, planCutZ, planPlane, sectionKind, type Box6, type PlaneSpec } from './section';
 import { SearchPanel } from './filter';
 import { screenLanguage, uiText } from './screen';
 import { SAMPLE } from './sample';
@@ -49,6 +50,8 @@ export const TOOLS_URL = 'https://gyutae-kim.github.io/opencad';
 export const REPO_URL = 'https://github.com/GyuTae-Kim/opencad-ifc';
 export const APP_NAME = 'OpenCAD IFC 뷰어';
 export const ACCEPT = '.ifc,.ifczip';
+/** BCF 이슈 파일 이름(38차) */
+const BCF_NAME = /\.bcf(zip)?$/i;
 /** 앱 안 도구 쪽(site/pages.mjs — 앱 뿌리 기준 상대 주소. 번역층이 화면 언어의 도구 쪽 주소로 바꾼다) */
 export const CSV_TOOL_URL = 'ifc-csv-converter/';
 /** 이보다 큰 파일은 메모리 경고 */
@@ -150,7 +153,7 @@ export class IfcApp {
   private readonly busyText: HTMLElement;
   private readonly busyBar: HTMLProgressElement;
   private readonly leftBody: { tree: HTMLElement; classes: HTMLElement; types: HTMLElement; storeys: HTMLElement; search: HTMLElement };
-  private readonly rightBody: { props: HTMLElement; diag: HTMLElement };
+  private readonly rightBody: { props: HTMLElement; issues: HTMLElement; diag: HTMLElement };
   private readonly leftTabs: ReturnType<typeof tabs>;
   private readonly rightTabs: ReturnType<typeof tabs>;
   private readonly leftPanel: HTMLElement;
@@ -158,6 +161,8 @@ export class IfcApp {
   /** 패널이 3D 보기 위에 겹치는 좁은 화면인지(styles.css와 같은 폭) */
   private readonly narrow: MediaQueryList | null;
   private readonly legendSlot: HTMLElement;
+  /** 이슈의 시점을 보는 동안 뜨는 막대(범례 아래 — 38차) */
+  private readonly issueSlot: HTMLElement;
   private readonly sectionBar: HTMLElement;
   /** 섹션 박스 손잡이 칸(3D 보기 위 — 손잡이는 섹션 박스 도구가 넣는다, 9차) */
   private readonly boxLayer: HTMLElement;
@@ -229,6 +234,10 @@ export class IfcApp {
   private boxTool: SectionBoxTool | null = null;
   /** 층 평면·단면 DXF를 만드는 중(19차 — 큰 모형은 나눠 만들어 그 사이 다시 누를 수 있다) */
   private dxfBusy = false;
+  /** 「이슈」 탭(BCF, 38차 — 처음 열 때 나눠 받는다) */
+  private issueStart: Promise<BcfPanel | null> | null = null;
+  private issuePanel: BcfPanel | null = null;
+  private issuesDirty = false;
   private touchedView = false;
   private cubeLabels: string[] | null = null;
 
@@ -321,13 +330,15 @@ export class IfcApp {
     allBtn.addEventListener('click', () => this.showAll());
     this.leftPanel = h('aside', { class: 'panel left', 'aria-label': '모델 탐색' }, h('div', { class: 'panel-acts' }, hideBtn, isoBtn, allBtn), this.leftTabs.el);
 
-    this.rightBody = { props: h('div', { class: 'pane' }), diag: h('div', { class: 'pane' }) };
+    this.rightBody = { props: h('div', { class: 'pane' }), issues: h('div', { class: 'pane' }), diag: h('div', { class: 'pane' }) };
     this.rightTabs = tabs(
       [
         { id: 'props', label: '속성', body: this.rightBody.props },
+        { id: 'issues', label: '이슈', body: this.rightBody.issues },
         { id: 'diag', label: '진단', body: this.rightBody.diag },
       ],
       '정보',
+      (id) => id === 'issues' && void this.issues(),
     );
     this.rightPanel = h('aside', { class: 'panel right', 'aria-label': '정보' }, this.rightTabs.el);
     // 좁은 화면은 패널이 3D 보기를 덮으므로 처음에는 접어 둔다(도구 막대의 패널 단추로 연다)
@@ -345,11 +356,12 @@ export class IfcApp {
     const busyCancel = h('button', { type: 'button' }, '취소');
     busyCancel.addEventListener('click', () => this.cancel());
     this.busyEl = h('div', { class: 'busy', role: 'status', hidden: true }, h('div', { class: 'busy-card' }, this.busyText, this.busyBar, busyCancel));
-    this.legendSlot = h('div', { class: 'legend-slot' });
+    this.legendSlot = h('div', { class: 'legend-box' });
+    this.issueSlot = h('div');
     this.sectionBar = h('div', { class: 'section-bar', hidden: true });
     this.boxLayer = h('div', { class: 'box-handles', hidden: true });
     this.gridTags = h('div', { class: 'grid-tags', 'aria-hidden': 'true' });
-    const view = h('main', { class: 'view', 'aria-label': '3D 보기' }, this.viewHost, this.gridTags, this.boxLayer, this.sectionBar, this.legendSlot, this.busyEl);
+    const view = h('main', { class: 'view', 'aria-label': '3D 보기' }, this.viewHost, this.gridTags, this.boxLayer, this.sectionBar, h('div', { class: 'legend-slot' }, this.legendSlot, this.issueSlot), this.busyEl);
 
     const cancel = h('button', { type: 'button', class: 'mini', hidden: true }, '취소');
     cancel.addEventListener('click', () => this.cancel());
@@ -637,7 +649,10 @@ export class IfcApp {
    */
   async openFirst(files: readonly File[]): Promise<boolean> {
     const ifc = files.find((x) => /\.(ifc|ifczip)$/i.test(x.name));
-    const f = ifc ?? files[0];
+    const bcf = files.find((x) => BCF_NAME.test(x.name));
+    // 모형과 이슈를 함께 놓으면 모형을 연 뒤 이슈를 연다(38차)
+    if (ifc && bcf) return (await this.openFirst(files.filter((x) => x !== bcf))) && this.openIssues(bcf, bcf.name);
+    const f = ifc ?? bcf ?? files[0];
     if (!f) return false;
     if (ifc && files.length > 1) this.notify('info', `파일 ${fmtCount(files.length)}개 가운데 "${ifc.name}"만 엽니다. 파일은 하나씩 엽니다.`);
     return this.openFile(f, f.name);
@@ -655,12 +670,13 @@ export class IfcApp {
 
   /** source: 주소로 받은 파일의 주소(「링크 복사」) */
   async openFile(file: Blob, name: string, input: InputKind = 'local', remember = true, source?: string): Promise<boolean> {
+    if (BCF_NAME.test(name)) return this.openIssues(file, name);
     const ext = /\.ifczip$/i.test(name) ? 'ifczip' : /\.ifc$/i.test(name) ? 'ifc' : '';
     if (!ext) {
       this.notify('error', '.ifc·.ifczip 파일만 열 수 있습니다.');
       return false;
     }
-    if (this.dirty && !window.confirm(uiText('저장하지 않은 편집이 있습니다. 버리고 새 파일을 열까요?'))) return false;
+    if (this.unsaved && !window.confirm(uiText('저장하지 않은 편집이 있습니다. 버리고 새 파일을 열까요?'))) return false;
     if (this.client.openReq) this.client.cancel();
     this.download?.abort();
     this.download = null;
@@ -877,6 +893,7 @@ export class IfcApp {
     this.builder = null;
     this.gridLayer?.clear();
     this.gridSets = [];
+    this.issuePanel?.close();
     this.result = null;
     this.setDirty(false);
     this.undoLabel = this.redoLabel = undefined;
@@ -896,7 +913,7 @@ export class IfcApp {
     this.touchedView = false;
     this.viewer?.clear();
     for (const el of Object.values(this.leftBody)) el.replaceChildren();
-    for (const el of Object.values(this.rightBody)) el.replaceChildren();
+    for (const el of [this.rightBody.props, this.rightBody.diag]) el.replaceChildren();
     for (const k of ['schema', 'unit', 'count', 'geom', 'sel'] as const) this.status[k].textContent = '';
     this.status.iso.hidden = true;
     this.status.dirty.hidden = true;
@@ -906,7 +923,7 @@ export class IfcApp {
 
   /** 문서를 닫고 시작 화면으로 */
   closeToStart(): void {
-    if (this.dirty && !window.confirm(uiText('저장하지 않은 편집이 있습니다. 버리고 닫을까요?'))) return;
+    if (this.unsaved && !window.confirm(uiText('저장하지 않은 편집이 있습니다. 버리고 닫을까요?'))) return;
     this.closeDoc();
     this.docName = null;
     document.title = APP_NAME;
@@ -1617,7 +1634,16 @@ export class IfcApp {
    */
   private setDirty(on: boolean): void {
     this.dirty = on;
-    if (on) window.addEventListener('beforeunload', askBeforeLeaving);
+    this.holdLeaving();
+  }
+
+  /** 저장하지 않은 편집이나 이슈가 있는지 */
+  private get unsaved(): boolean {
+    return this.dirty || this.issuesDirty;
+  }
+
+  private holdLeaving(): void {
+    if (this.unsaved) window.addEventListener('beforeunload', askBeforeLeaving);
     else window.removeEventListener('beforeunload', askBeforeLeaving);
   }
 
@@ -1883,7 +1909,13 @@ export class IfcApp {
     if (!box) return void this.notify('info', '상자를 만들 형상이 없습니다.');
     const m = boxMargin(box);
     const wide: Box6 = [box[0] - m, box[1] - m, box[2] - m, box[3] + m, box[4] + m, box[5] + m];
-    v.setSections(boxPlanes(wide).map((p) => ({ normal: p.normal, offset: p.offset, id: p.id })));
+    this.useBox(wide);
+    this.fitTo(ids);
+  }
+
+  /** 섹션 박스를 그 크기로 켠다(단면 막대·손잡이까지) */
+  private useBox(wide: Box6): void {
+    this.viewer!.setSections(boxPlanes(wide).map((p) => ({ normal: p.normal, offset: p.offset, id: p.id })));
     const typed = h('button', { type: 'button', class: 'mini' }, '범위 입력');
     typed.addEventListener('click', () => this.boxTool?.openRange());
     const reset = h('button', { type: 'button', class: 'mini' }, '처음 크기로');
@@ -1893,7 +1925,20 @@ export class IfcApp {
     this.sectionBar.replaceChildren(h('span', {}, '섹션 박스'), typed, reset, off);
     this.sectionBar.hidden = false;
     this.boxTool?.set(wide);
-    this.fitTo(ids);
+  }
+
+  /** 이슈 시점의 단면을 건다(38차). 상자면 섹션 박스로, 축에 수직인 평면 하나면 축 단면으로 — 그대로 옮기고 DXF로 저장할 수 있다 */
+  private cutPlanes(c: readonly Pick<PlaneSpec, 'normal' | 'offset'>[] | Box6): void {
+    const v = this.viewer;
+    if (!v || !c.length) return;
+    if (typeof c[0] === 'number') return this.useBox(c as Box6);
+    v.setSections(c as Pick<PlaneSpec, 'normal' | 'offset'>[]);
+    const axis = c.length === 1 && v.section?.axis;
+    if (axis) return this.showSectionBar(axis);
+    const off = h('button', { type: 'button', class: 'mini' }, '단면 끄기');
+    off.addEventListener('click', () => this.clearSection());
+    this.sectionBar.replaceChildren(h('span', {}, '시점의 단면'), off);
+    this.sectionBar.hidden = false;
   }
 
   clearSection(): void {
@@ -2013,12 +2058,20 @@ export class IfcApp {
     );
   }
 
+  /** 3D 보기의 그림(PNG — 화면에 보이는 격자 축 이름까지). maxSide를 주면 긴 변을 그 화소 안으로 줄인다 */
+  private async viewImage(maxSide = Infinity): Promise<Blob> {
+    const v = this.viewer!;
+    const size = Number.isFinite(maxSide) ? v.snapshotSize({ scale: 1 }) : null;
+    const scale = size ? maxSide / Math.max(size.width, size.height) : 1;
+    const blob = await v.toBlob(scale < 1 ? { type: 'image/png', scale } : 'image/png');
+    return this.gridLayer?.stamp(blob) ?? blob;
+  }
+
   private async saveImage(): Promise<void> {
     const v = this.viewer;
     if (!v) return;
     try {
-      const blob = await v.toBlob('image/png');
-      const out = await saveBlob(blob, exportName(this.docName ?? 'model', '', 'png'));
+      const out = await saveBlob(await this.viewImage(), exportName(this.docName ?? 'model', '', 'png'));
       if (out.via !== 'cancelled') trackExport('png');
     } catch {
       this.notify('error', '그림을 저장하지 못했습니다.');
@@ -2057,7 +2110,7 @@ export class IfcApp {
       }
       return;
     }
-    return this.saveCutDxf((dxf, d) => dxf.sectionJob(v.sections, face ?? null, d.shift, d.lengthUnit.toMetre));
+    return this.saveCutDxf((dxf, d) => dxf.sectionJob(v.sections, face ?? null, d.shift, d.lengthUnit.toMetre, this.gridLayer?.seen(this.vis)));
   }
 
   /**
@@ -2110,9 +2163,80 @@ export class IfcApp {
       if (saved.via === 'cancelled') return;
       trackExport('dxf');
       this.notify('info', j.saved(out.counts));
+      if (out.counts.tight) this.notify('warn', dxf.tightText(out.counts.tight));
     } catch (e) {
       if (model === this.model) this.notify('error', () => saveErrorText(e));
     }
+  }
+
+  // ───────────────────────── 이슈(BCF) ─────────────────────────
+
+  /** BCF 이슈 파일을 연다(38차). 이슈는 연 모형 위에서 보므로 모형이 먼저다 */
+  private async openIssues(file: Blob, name: string): Promise<boolean> {
+    if (!this.index) {
+      this.notify('info', '먼저 IFC 파일을 연 뒤에 BCF 파일을 여세요. BCF에는 이슈와 시점만 있고 모형은 없습니다.');
+      return false;
+    }
+    this.openIssueTab();
+    const model = this.model;
+    const [panel, bytes] = await Promise.all([this.issues(), readBytes(file).catch(() => new ArrayBuffer(0))]);
+    return !!panel && model === this.model && panel.load(new Uint8Array(bytes), name);
+  }
+
+  private openIssueTab(): void {
+    if (this.rightPanel.hidden) this.togglePanel('right');
+    this.rightTabs.select('issues');
+  }
+
+  /** 「이슈」 탭을 나눠 받아 채운다(받지 못하면 다음에 탭을 누를 때 다시) */
+  private issues(): Promise<BcfPanel | null> {
+    return (this.issueStart ??= import('./bcfview').then(
+      ({ BcfPanel }) => {
+        const p = new BcfPanel({
+          viewer: () => this.viewer,
+          tree: () => this.tree,
+          builder: () => this.builder,
+          vis: () => this.vis,
+          shift: () => this.index?.shift ?? [0, 0, 0],
+          selected: () => [...this.selected],
+          aspect: () => this.viewHost.clientWidth / this.viewHost.clientHeight || 1,
+          docName: () => this.docName ?? '',
+          guids: (ids) => this.client.guids(ids),
+          byGuid: (guids) => this.client.byGuid(guids),
+          select: (ids) => this.select(ids),
+          reset: () => {
+            this.touchedView = true;
+            if (this.planned !== null) this.planStorey(null);
+            this.clearSection();
+            this.setXray(false);
+            this.clearColors();
+            this.showAll();
+            this.viewer?.setProjection('perspective');
+          },
+          refresh: () => this.visChanged(),
+          cut: (c) => this.cutPlanes(c),
+          read: readBytes,
+          image: (side) => this.viewImage(side),
+          peek: () => !!this.narrow?.matches && (this.showPanel('right', false), true),
+          open: () => this.openIssueTab(),
+          bar: (el) => this.issueSlot.replaceChildren(...(el ? [el] : [])),
+          dirty: (on) => {
+            this.issuesDirty = on;
+            this.holdLeaving();
+          },
+          notify: (kind, text) => void this.notify(kind, text),
+          save: async (blob, name) => (await saveBlob(blob, name)).via !== 'cancelled',
+          exportName: (ext) => exportName(this.docName ?? 'model', '', ext),
+        });
+        this.rightBody.issues.replaceChildren(p.el);
+        return (this.issuePanel = p);
+      },
+      () => {
+        this.issueStart = null;
+        this.notify('error', '이슈 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
+        return null;
+      },
+    ));
   }
 
   private showKeys(): void {
@@ -2230,7 +2354,7 @@ export class IfcApp {
    */
   offerUpdate(apply: () => void): void {
     const run = (): void => {
-      if (this.dirty && !window.confirm(uiText('저장하지 않은 편집이 있습니다. 버리고 새로 고칠까요?'))) return;
+      if (this.unsaved && !window.confirm(uiText('저장하지 않은 편집이 있습니다. 버리고 새로 고칠까요?'))) return;
       window.removeEventListener('beforeunload', askBeforeLeaving);
       apply();
     };
