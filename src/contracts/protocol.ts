@@ -27,7 +27,11 @@ export type Query =
   /** 층 평면 DXF의 덧그림 자료(PlanSymbols) — 보이는 요소 ids 가운데서(20차) */
   | { q: 'planSymbols'; ids: Uint32Array }
   /** 존·시스템·그룹(id)에 든 요소들(안에 든 그룹의 것까지 — 37차) */
-  | { q: 'members'; id: ExpressId };
+  | { q: 'members'; id: ExpressId }
+  /** 두 판 견주기(39차): 요소마다의 견줄 자료(ElementDigest[]). ids가 비면 지문의 기억을 버린다 */
+  | { q: 'digest'; ids: Uint32Array }
+  /** 두 판 견주기: 요소마다 만든 형상(ShapeSamples) */
+  | { q: 'shapes'; ids: Uint32Array };
 /** 모델 워커 → 화면 */
 export type FromModel =
   | { t: 'progress'; req: number; stage: 'unpack' | 'index' | 'model' | 'geometry' | 'save'; fraction: number }

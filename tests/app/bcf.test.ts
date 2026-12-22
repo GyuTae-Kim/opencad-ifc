@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** BCF 이슈 파일(38차 — bcf.ts·bcfview.ts). 파일은 명세(BCF-XML 2.1·3.0 문서와 XSD)를 보고 손으로 적었고, 카메라는 뷰어 코어의 화면 셈(camera.ts)으로 견준다 */
+/** BCF 이슈 파일(38차 — bcf.ts·bcfview.ts, 39차 — 고치기·거르기·걸린 이슈·CSV와 issuelist.ts). 파일은 명세(BCF-XML 2.1·3.0 문서와 XSD)를 보고 손으로 적었고, 카메라는 뷰어 코어의 화면 셈(camera.ts)으로 견준다 */
 import { readFileSync } from 'node:fs';
 import { cameraBasis, cameraEye, computeFrame, projectToScreen, type CameraState } from 'opencad-viewer3d/camera';
 import type { Viewer3d } from 'opencad-viewer3d';
@@ -9,6 +9,7 @@ import { IfcApp, readBytes } from '../../src/app/app';
 import { BcfFile, fromViewer, toViewer, type BcfCamera, type BcfView, type V3 } from '../../src/app/bcf';
 import { boxOf, dueDate } from '../../src/app/bcfview';
 import { ModelClient } from '../../src/app/client';
+import { arrange, dayOf, issueCsv, noFilter, overdue } from '../../src/app/issuelist';
 import { buildZip } from '../../src/convert/zip';
 import { until } from './fakes';
 import { LocalWorker } from './localworker';
@@ -166,6 +167,92 @@ describe('BCF files', () => {
     make(old, 'Waiting');
     const ext = xml((await BcfFile.open(await bytesOf(old))).data({ ...t, folder: '' }, 'extensions.xml')!);
     expect([names(ext), [...ext.querySelectorAll('TopicStatus')].map((e) => e.textContent)]).toEqual([['TopicTypes', 'TopicStatuses', 'Users', 'SnippetTypes'], ['Open', 'Done', 'Waiting']]);
+  });
+});
+
+describe('BCF editing', () => {
+  const text = (f: BcfFile, name = 'markup.bcf'): string => new TextDecoder().decode(f.data(f.topics[0]!, name)!);
+  const topicOf = (f: BcfFile): Element => new DOMParser().parseFromString(text(f), 'application/xml').querySelector('Topic')!;
+  const names = (e: Element): string[] => [...e.children].map((c) => c.localName);
+
+  it('changes only the asked fields of a 2.1 topic, writes who and when in schema order, and keeps what it does not know', async () => {
+    const f = await BcfFile.open(await zip(FILE21()));
+    const t = f.topics[0]!;
+    expect([t.modified, t.modifiedBy]).toEqual(['', '']);
+    expect(f.edit(t, { status: 'Closed', title: 'a < b & c', description: '', due: '2026-05-01T00:00:00+09:00', priority: 'High' }, '박')).toBe(true);
+    const g = await BcfFile.open(await bytesOf(f));
+    expect(g.topics[0]).toMatchObject({ title: 'a < b & c', status: 'Closed', type: 'Clash', priority: 'High', due: '2026-05-01T00:00:00+09:00', description: '', assignedTo: 'lee@example.com', author: 'kim@example.com', created: '2026-03-04T05:06:07Z', modifiedBy: '박' });
+    expect(Math.abs(new Date(g.topics[0]!.modified).getTime() - Date.now())).toBeLessThan(60_000);
+    // 고친 이슈는 화면이 쥔 것도 같다(다시 열지 않아도 목록이 맞는다)
+    expect(t).toEqual(g.topics[0]);
+    expect(names(topicOf(g))).toEqual(['ReferenceLink', 'Title', 'Priority', 'Index', 'Labels', 'Labels', 'CreationDate', 'CreationAuthor', 'ModifiedDate', 'ModifiedAuthor', 'DueDate', 'AssignedTo', 'VendorThing']);
+    for (const kept of ['<!-- 남겨 둘 말 -->', '<VendorThing level="3">x</VendorThing>', '<ReferenceLink>https://example.com/1</ReferenceLink>', `<File IfcProject="${G(9)}" isExternal="true">`]) expect(text(g)).toContain(kept);
+    for (const [name, was] of Object.entries(FILE21())) if (!name.endsWith('markup.bcf')) expect([name, [...g.data({ ...t, folder: '' }, name)!]]).toEqual([name, [...(typeof was === 'string' ? utf8(was) : was)]]);
+    // 다시 고치면 고친 날짜·사람은 하나뿐이고, 2.1은 상태·종류를 비울 수 있다
+    f.edit(t, { status: '', type: '' }, '최');
+    expect([names(topicOf(f)).filter((n) => n.startsWith('Modified')), t.modifiedBy, topicOf(f).hasAttribute('TopicStatus'), topicOf(f).hasAttribute('TopicType')]).toEqual([['ModifiedDate', 'ModifiedAuthor'], '최', false, false]);
+  });
+
+  it('leaves the file byte for byte when nothing changes', async () => {
+    const f = await BcfFile.open(await zip(FILE21()));
+    const t = f.topics[0]!;
+    expect(f.edit(t, { title: t.title, status: t.status, priority: t.priority, assignedTo: t.assignedTo, due: t.due, description: t.description, type: t.type }, '박')).toBe(false);
+    for (const [name, was] of Object.entries(FILE21())) expect([name, [...f.data({ ...t, folder: '' }, name)!]]).toEqual([name, [...(typeof was === 'string' ? utf8(was) : was)]]);
+  });
+
+  it('keeps the attributes of an edited element and adds new values to the 3.0 lists only', async () => {
+    const lists = '<Extensions><TopicTypes><TopicType>Issue</TopicType></TopicTypes><TopicStatuses><TopicStatus>Open</TopicStatus><TopicStatus>Done</TopicStatus></TopicStatuses><Priorities><Priority>High</Priority></Priorities><Users/><SnippetTypes/></Extensions>';
+    const f = await BcfFile.open(await zip({ ...FILE30(), 'extensions.xml': lists, [`${T}/markup.bcf`]: MARKUP30.replace('<Title>', '<Title lang="ko">') }));
+    const t = f.topics[0]!;
+    const ext = (): string => new TextDecoder().decode(f.data({ ...t, folder: '' }, 'extensions.xml')!);
+    // 목록에 있는 값이면 목록 파일은 바이트 그대로
+    f.edit(t, { status: 'Open', priority: 'High', title: '새 제목' }, 'kim');
+    expect([ext(), topicOf(f).querySelector('Title')!.outerHTML]).toEqual([lists, '<Title lang="ko">새 제목</Title>']);
+    f.edit(t, { priority: 'P1', assignedTo: 'lee' }, 'kim');
+    const e = new DOMParser().parseFromString(ext(), 'application/xml');
+    expect([[...e.querySelectorAll('Priority')].map((x) => x.textContent), [...e.querySelectorAll('User')].map((x) => x.textContent), names(e.documentElement)]).toEqual([['High', 'P1'], ['lee'], ['TopicTypes', 'TopicStatuses', 'Priorities', 'Users', 'SnippetTypes']]);
+    expect(f.options('Priorities')).toEqual(['High', 'P1']);
+    expect(names(topicOf(f)).slice(0, 9)).toEqual(['ReferenceLinks', 'Title', 'Priority', 'Labels', 'CreationDate', 'CreationAuthor', 'ModifiedDate', 'ModifiedAuthor', 'AssignedTo']);
+  });
+
+  it('finds the issues whose viewpoints select or colour an element, also in viewpoints added later', async () => {
+    const f = await BcfFile.open(await zip(FILE21()));
+    expect(f.linked(G(1))).toBeNull();
+    await f.readLinks();
+    // 1은 골랐고 3·4는 색칠했다. 2는 보이기 예외(숨긴 것)라 걸린 것이 아니다
+    expect([1, 2, 3, 4, 5].map((n) => f.linked(G(n))!.length)).toEqual([1, 0, 1, 1, 0]);
+    f.addComment(f.topics[0]!, '나', '말', { view: { camera: null, planes: [], selected: [G(5)], visibility: null, colors: [], drawings: 0 }, image: null });
+    expect(f.linked(G(5))).toEqual([f.topics[0]]);
+  });
+
+  it('sorts, filters and searches the list and tells which issues are late', async () => {
+    const f = BcfFile.create('2.1');
+    const add = (title: string, o: Partial<Parameters<BcfFile['addTopic']>[0]> = {}) => f.addTopic({ title, type: '', status: 'Open', assignedTo: '', due: '', description: '', author: 'a', ...o }, null, { name: '', project: '' });
+    const made = [add('하나', { priority: 'low', due: '2026-06-02T00:00:00' }), add('둘', { priority: 'P2', assignedTo: '김', description: 'Duct 벽' }), add('셋', { priority: 'Critical', due: '2026-06-01T23:00:00', status: 'Closed' }), add('넷'), add('다섯', { priority: '높음', due: '언젠가' }), add('여섯', { priority: 'P10', status: '' })];
+    made.forEach((t, i) => (t.created = i === 3 ? '' : `2026-01-0${i + 1}T00:00:00Z`));
+    f.addComment(made[3]!, '이', '덕트가 벽을 지남', null);
+    const names = (o: Partial<ReturnType<typeof noFilter>>): string[] => arrange(f.topics, '2.1', { ...noFilter(), ...o }).map((t) => t.title);
+    expect(names({})).toEqual(['하나', '둘', '셋', '넷', '다섯', '여섯']);
+    expect(names({ sort: 'priority' })).toEqual(['셋', '다섯', '하나', '둘', '여섯', '넷']);
+    expect(names({ sort: 'due' })).toEqual(['셋', '하나', '둘', '넷', '다섯', '여섯']);
+    expect(names({ sort: 'created' })).toEqual(['여섯', '다섯', '셋', '둘', '하나', '넷']);
+    expect([names({ status: '' }), names({ status: 'Closed' }), names({ who: '김' }), names({ who: '' }).length]).toEqual([['여섯'], ['셋'], ['둘'], 5]);
+    // 낱말이 모두 든 이슈. 대소문자와 자모 조합은 가리지 않는다
+    expect([names({ text: ' DUCT ' }), names({ text: '벽'.normalize('NFD') }), names({ text: '벽 덕트' }), names({ text: '벽', status: 'Closed' })]).toEqual([['둘'], ['둘', '넷'], ['넷'], []]);
+    // 기한 날은 아직 지나지 않았다. 닫은 것·읽지 못하는 날짜는 알리지 않는다
+    const at = (d: string): boolean[] => made.map((t) => overdue(t, '2.1', new Date(d)));
+    expect(at('2026-06-02T23:59:59')).toEqual([false, false, false, false, false, false]);
+    expect(at('2026-06-03T00:00:00')).toEqual([true, false, false, false, false, false]);
+  });
+
+  it('reads 3.0 dates without a zone as UTC and writes the list as CSV that a spreadsheet does not run', async () => {
+    expect(dayOf('2026-06-01T12:00:00', '3.0')).toBe(dayOf('2026-06-01T12:00:00Z', '2.1'));
+    expect([dayOf('', '3.0'), dayOf('언젠가', '3.0')]).toEqual(['', '']);
+    const f = BcfFile.create('2.1');
+    f.addTopic({ title: '=1+1', type: 'Clash', status: 'Open', priority: 'High', assignedTo: '김, 이', due: '2026-06-01T00:00:00', description: '두 줄\n설명', author: '나' }, null, { name: '', project: '' });
+    f.topics[0]!.created = '2026-05-01T09:05:00';
+    const g = f.topics[0]!.guid;
+    expect(issueCsv(f.topics, '2.1', (ko) => ko, new Date('2026-07-01T00:00:00'))).toBe(`제목,상태,종류,우선순위,단계,담당,기한,기한 지남,이름표,만든 사람,만든 날짜,고친 사람,고친 날짜,설명,댓글 수,GUID\r\n'=1+1,Open,Clash,High,,"김, 이",2026-06-01,기한 지남,,나,2026-05-01 09:05,,,"두 줄\n설명",0,${g}\r\n`);
   });
 });
 
@@ -406,6 +493,124 @@ describe('issues tab', () => {
     await until(() => v.shown.get(`1:${space}`));
     button('시점 끄기').click();
     expect(v.shown.get(`1:${space}`)).toBe(false);
+  });
+
+  /** 이름 붙은 칸 */
+  const fieldOf = (at: ParentNode, label: string): HTMLInputElement => [...at.querySelectorAll('label')].find((l) => l.firstElementChild!.textContent === label)!.querySelector('input,textarea,select')!;
+
+  it('edits an issue in a dialog: applying without a change keeps the file clean, and a change is saved with who made it', async () => {
+    const { app, root, button } = await start();
+    await app.openFile(await withView(VIEW21), 'a.bcf');
+    root.querySelector<HTMLButtonElement>('.issue-row')!.click();
+    const open = (): HTMLDialogElement => {
+      button('이슈 고치기').click();
+      return document.querySelector('dialog')!;
+    };
+    let dlg = open();
+    const value = (label: string): string => fieldOf(dlg, label).value;
+    expect(['제목', '상태', '종류', '우선순위', '담당', '설명'].map(value)).toEqual(['보와 벽 & 덕트', 'Open', 'Clash', 'High', 'lee@example.com', '두 줄\n설명']);
+    expect(value('기한')).toBe(dayOf('2026-04-01T00:00:00Z', '2.1'));
+    button('적용', dlg).click();
+    expect([document.querySelector('dialog'), button('BCF 저장').disabled]).toEqual([null, true]);
+    dlg = open();
+    fieldOf(dlg, '제목').value = ' ';
+    fieldOf(dlg, '고치는 사람').value = '박';
+    button('적용', dlg).click();
+    expect(dlg.querySelector('[role="status"]')!.textContent).toBe('제목과 작성자를 적어 주세요.');
+    fieldOf(dlg, '제목').value = '보와 벽 & 덕트';
+    fieldOf(dlg, '상태').value = 'Closed';
+    fieldOf(dlg, '기한').value = '2031-02-03';
+    button('적용', dlg).click();
+    expect([document.querySelector('dialog'), document.activeElement === button('이슈 고치기')]).toEqual([null, true]);
+    expect([...root.querySelectorAll('.issues th')].map((x) => x.textContent)).toEqual(expect.arrayContaining(['고친 사람', '고친 날짜']));
+    button('BCF 저장').click();
+    await until(() => saved);
+    const f = await BcfFile.open(saved!.bytes);
+    expect(f.topics[0]).toMatchObject({ title: '보와 벽 & 덕트', status: 'Closed', modifiedBy: '박', description: '두 줄\n설명' });
+    expect(dayOf(f.topics[0]!.due, '2.1')).toBe('2031-02-03');
+  });
+
+  it('does not let a 3.0 issue lose its status', async () => {
+    const { app, root, button } = await start();
+    await app.openFile(new Blob([(await zip(FILE30())) as BlobPart]), 'a.bcf');
+    root.querySelector<HTMLButtonElement>('.issue-row')!.click();
+    button('이슈 고치기').click();
+    const dlg = document.querySelector('dialog')!;
+    fieldOf(dlg, '고치는 사람').value = '박';
+    fieldOf(dlg, '상태').value = '';
+    button('적용', dlg).click();
+    expect(dlg.querySelector('[role="status"]')!.textContent).toBe('BCF 3.0은 상태와 종류를 비울 수 없습니다.');
+    button('취소', dlg).click();
+    expect(button('BCF 저장').disabled).toBe(true);
+  });
+
+  /** 주제 n개짜리 2.1 파일 */
+  const many = async (n: number): Promise<Blob> => {
+    const topic = (i: number): string => `<Markup><Topic Guid="t${i}" TopicStatus="${i % 3 ? 'Open' : 'Closed'}"><Title>이슈 ${i}</Title><CreationDate>2026-01-01T00:00:00Z</CreationDate><CreationAuthor>a</CreationAuthor>${i === 1 ? '<DueDate>2020-01-01T00:00:00Z</DueDate><AssignedTo>김</AssignedTo>' : ''}</Topic></Markup>`;
+    return new Blob([(await zip({ 'bcf.version': V21, ...Object.fromEntries(Array.from({ length: n }, (_, i) => [`t${i}/markup.bcf`, topic(i)])) })) as BlobPart]);
+  };
+
+  it('filters the list, says in words which issue is late, saves what it shows as CSV, and draws a long list in parts', async () => {
+    const { app, root, button } = await start();
+    await app.openFile(await many(203), 'a.bcf');
+    const rows = (): string[] => [...root.querySelectorAll('.issue-row .name')].map((x) => x.textContent!);
+    expect([rows().length, root.querySelector('.issue-file')!.textContent]).toEqual([200, 'a.bcf · 이슈 203개 · 기한 지남 1개 · BCF 2.1']);
+    button('이슈 3개 더 보기(남은 3개)').click();
+    expect([rows().length, document.activeElement!.querySelector('.name')!.textContent]).toEqual([203, '이슈 200']);
+    expect(root.querySelectorAll('.issue-row')[1]!.textContent).toContain('기한 지남');
+    const pick = (label: string, text: string): void => {
+      const el = root.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+      el.value = [...el.options].find((o) => o.textContent === text)!.value;
+      el.dispatchEvent(new Event('change'));
+    };
+    pick('상태로 거르기', 'Open');
+    const find = root.querySelector<HTMLInputElement>('.issue-tools input')!;
+    find.value = '이슈 1';
+    find.dispatchEvent(new Event('input'));
+    // 두 낱말이 든 것: 번호에 1이 든 3의 배수가 아닌 것
+    expect(rows()).toHaveLength([...Array(203).keys()].filter((i) => i % 3 && String(i).includes('1')).length);
+    pick('담당으로 거르기', '김');
+    expect([rows(), root.querySelector('.issue-found')!.textContent]).toEqual([['이슈 1'], '맞는 이슈 1개']);
+    button('CSV 저장').click();
+    await until(() => saved);
+    expect([saved!.name, new TextDecoder().decode(saved!.bytes).split('\r\n').length]).toEqual(['house-이슈.csv', 3]);
+    pick('담당으로 거르기', '담당 없음');
+    find.value = '없는 말';
+    find.dispatchEvent(new Event('input'));
+    expect([rows(), root.querySelector('.issue-found')!.textContent]).toEqual([[], '맞는 이슈가 없습니다']);
+    // 이슈를 보고 돌아와도 거르기가 남는다
+    find.value = '이슈 2';
+    find.dispatchEvent(new Event('input'));
+    const seen = rows();
+    root.querySelectorAll<HTMLButtonElement>('.issue-row')[1]!.click();
+    button('이슈 목록').click();
+    expect([rows(), document.activeElement!.querySelector('.name')!.textContent]).toEqual([seen, seen[1]]);
+  });
+
+  it('shows in the properties how many issues point at the selected element and goes to them', async () => {
+    const { app, root, button } = await start();
+    const [wall, slab] = [guidsOf('IFCWALLSTANDARDCASE').concat(guidsOf('IFCWALL'))[0]!, guidsOf('IFCSLAB')[0]!];
+    const [id, other] = await app.client.byGuid([wall, slab]);
+    app.select([id!]);
+    await until(() => root.querySelector('.props-head'));
+    expect(root.querySelector('.issue-links')).toBeNull();
+    await app.openFile(await withView(VIEW21.replace(G(1), wall)), 'a.bcf');
+    await until(() => root.querySelector('.issue-links'));
+    expect(root.querySelector('.issue-links summary')!.textContent).toBe('걸린 이슈 1개');
+    button('보와 벽 & 덕트', root.querySelector('.issue-links')!).click();
+    expect([root.querySelector('.issue-title')!.textContent, document.activeElement!.className]).toEqual(['보와 벽 & 덕트', 'mini issue-back']);
+    app.select([other!]);
+    await until(() => root.querySelector('.props-guid')?.textContent?.includes(slab));
+    expect(root.querySelector('.issue-links')).toBeNull();
+    // 지금 화면으로 만든 새 이슈도 고른 요소에 걸린다
+    button('이슈 목록').click();
+    button('새 이슈').click();
+    const dlg = document.querySelector('dialog')!;
+    fieldOf(dlg, '제목').value = '바닥';
+    fieldOf(dlg, '작성자').value = '나';
+    button('이슈 만들기', dlg).click();
+    await until(() => root.querySelector('.issue-links'));
+    expect(root.querySelector('.issue-links .rel-go')!.textContent).toBe('바닥');
   });
 
   it('asks for the model first, refuses a broken file, and asks before dropping an unsaved comment', async () => {

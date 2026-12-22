@@ -33,8 +33,8 @@ export interface TextLine {
   y: number;
   height: number;
   width: number;
-  /** 90도 돌려 아래에서 위로 읽는 글(38차 — 세로 치수). 너비는 읽는 쪽으로 잰다 */
-  turn?: boolean;
+  /** 돌려 놓은 글의 각(도, 반시계 — 세로 치수는 90, 돌려 놓은 격자의 치수는 그 방향). 너비는 읽는 쪽으로 잰다 */
+  turn?: number;
 }
 
 export interface RoomText {

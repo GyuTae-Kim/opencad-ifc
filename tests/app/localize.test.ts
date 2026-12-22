@@ -186,7 +186,7 @@ describe('app words outside the file-text slots (15차)', () => {
 
     // 일람표 미리 보기(층으로 묶음): 머리의 층·클래스·개수가 영어(전에는 파일 글 칸의 「층」·「클래스」·「개수」), 층 이름·요소 이름은 파일 글
     (root.querySelector('[aria-label="Schedule"]') as HTMLButtonElement).click();
-    await tick();
+    await until(() => document.querySelector('dialog'));
     const dlg = document.querySelector('dialog')!;
     dlg.querySelectorAll('select')[1]!.value = '2';
     const button = (text: string) => [...dlg.querySelectorAll('button')].find((b) => b.textContent === text)!;
@@ -292,7 +292,7 @@ describe('path names typed in the screen language (16차)', () => {
     dispose = await installLocalization(root);
     await expect(app.openFile(new Blob([layeredIfc()]), 'l.ifc')).resolves.toBe(true);
     (root.querySelector('[aria-label="Bauteilliste"]') as HTMLButtonElement).click();
-    await tick();
+    await until(() => document.querySelector('dialog'));
     const dlg = document.querySelector('dialog')!;
     // 고르기 이름은 단수(전에는 목록 탭 이름 「Klassen」·「Geschosse」)
     expect([...dlg.querySelectorAll('.checks label')].map((l) => l.textContent).slice(1, 5)).toEqual(['Klasse', 'Geschoss', 'Typ', 'Material']);
