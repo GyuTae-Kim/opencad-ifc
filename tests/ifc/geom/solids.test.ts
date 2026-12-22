@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Geo, newCaches, profileOf } from '../../../src/ifc/geom';
 import { area2 } from '../../../src/ifc/geom/util';
 import { FakeStore, ifc } from './fakeStore';
+import type { GeomOptions } from '../../../src/ifc/geom/util';
 import { areaOf, BASE, closedOf, M, meshOf, product, productOf, run, volumeOf } from './helpers';
 
 const close = (a: number, b: number, rel: number) => expect(Math.abs(a - b) / Math.abs(b)).toBeLessThan(rel);
@@ -397,5 +398,137 @@ describe('면 모임', () => {
     );
     close(areaOf(batch), 0.75, 1e-6);
     expect(closedOf(batch)).toEqual([false]);
+  });
+});
+
+/**
+ * 29차: 형상을 손으로 셈한 답과 견준다 — 부호 있는 부피, 범위 상자, 닫힘, 정점 법선이 면 감기와 같은 쪽인지, 경고 없음.
+ * 원·모깎기는 나눈 점이 원 위에 있어 부피가 조금 작다(허용 tol).
+ */
+describe('손으로 셈한 답과 견주기(29차)', () => {
+  interface Want {
+    v: number;
+    tol?: number;
+    box?: number[];
+    boxTol?: number;
+    /** [방향 x·y·z, 그 방향으로 가장 먼 거리] */
+    reach?: [number, number, number, number];
+    schema?: 'IFC2X3' | 'IFC4';
+    opts?: Partial<GeomOptions>;
+  }
+  const check = (items: string, w: Want) => {
+    const { batch } = run(product(items, '#103'), w.schema ?? 'IFC4', w.opts ?? {});
+    const p = productOf(batch);
+    expect(batch.warnings).toEqual([]);
+    expect(p.status).toBe('ok');
+    close(volumeOf(batch), w.v, w.tol ?? 1e-6);
+    expect(closedOf(batch)).toEqual([true]);
+    if (w.box) Array.from(p.bbox).forEach((x, k) => expect(Math.abs(x - w.box![k]!), `상자 ${k}`).toBeLessThan(w.boxTol ?? 1e-6));
+    const m = meshOf(batch, p.pieces[0]!.mesh);
+    const P = (k: number) => [m.positions[k * 3]!, m.positions[k * 3 + 1]!, m.positions[k * 3 + 2]!];
+    if (w.reach) {
+      let far = -Infinity;
+      for (let k = 0; k < m.positions.length / 3; k++) far = Math.max(far, P(k).reduce((s, x, a) => s + x * w.reach![a]!, 0));
+      expect(Math.abs(far - w.reach[3])).toBeLessThan(w.boxTol ?? 1e-6);
+    }
+    let worst = 1;
+    for (let t = 0; t < m.indices.length; t += 3) {
+      const [A, B, C] = [P(m.indices[t]!), P(m.indices[t + 1]!), P(m.indices[t + 2]!)];
+      const u = A.map((x, k) => B[k]! - x);
+      const v = A.map((x, k) => C[k]! - x);
+      const n = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!];
+      const l = Math.hypot(...n);
+      expect(l, '넓이 0 삼각형').toBeGreaterThan(0);
+      for (let c = 0; c < 3; c++) {
+        const q = m.indices[t + c]! * 4;
+        worst = Math.min(worst, (n[0]! * m.normals[q]! + n[1]! * m.normals[q + 1]! + n[2]! * m.normals[q + 2]!) / l / 127);
+      }
+    }
+    expect(worst).toBeGreaterThan(0.8);
+  };
+  const ext = (prof: string) => `#103=IFCEXTRUDEDAREASOLID(#104,#4,#2,1.);\n#104=${prof}`;
+  const taper = (h: number, a: string, b: string) => `#103=IFCEXTRUDEDAREASOLIDTAPERED(#104,#4,#2,${h}.,#105);\n#104=${a}\n#105=${b}`;
+  /** 모서리 k개를 반지름 r로 모깎을 때 바뀌는 넓이 */
+  const fillet = (r: number, k: number) => (1 - Math.PI / 4) * r * r * k;
+  const frustum = (r1: number, r2: number, h: number) => (Math.PI * h * (r1 * r1 + r1 * r2 + r2 * r2)) / 3;
+  const pt = (i: number, ...x: number[]) => `#${i}=IFCCARTESIANPOINT((${x.join(',')}));`;
+  const FINE = { chordMetre: 1e-6 };
+
+  it('IfcTrapeziumProfileDef의 원점은 범위 상자 가운데(윗변이 아랫변 밖으로 나가도)', () => {
+    check(ext('IFCTRAPEZIUMPROFILEDEF(.AREA.,$,$,2.,1.,1.,0.25);'), { v: 1.5, box: [-1, -0.5, 0, 1, 0.5, 1] });
+    check(ext('IFCTRAPEZIUMPROFILEDEF(.AREA.,$,$,1.,1.,1.,0.5);'), { v: 1, box: [-0.75, -0.5, 0, 0.75, 0.5, 1] });
+    check(ext('IFCTRAPEZIUMPROFILEDEF(.AREA.,$,$,1.,3.,1.,-0.5);'), { v: 2, box: [-1.5, -0.5, 0, 1.5, 0.5, 1] });
+  });
+
+  it('IfcAsymmetricIShapeProfileDef: IFC4의 날개 끝 반지름, IFC2X3의 같은 자리는 CentreOfGravityInY', () => {
+    const sharp = 0.3 * 0.03 + 0.2 * 0.04 + 0.33 * 0.02;
+    const box = [-0.15, -0.2, 0, 0.15, 0.2, 1];
+    check(ext('IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,$,0.3,0.4,0.02,0.03,0.02,0.2,0.04,0.01,0.01,$,0.015,$);'), { v: sharp + fillet(0.02, 2) + fillet(0.01, 2) - fillet(0.01, 2) - fillet(0.015, 2), tol: 5e-4, box, opts: FINE });
+    check(ext('IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,#9,0.3,0.4,0.02,0.03,$,0.2,0.04,$,0.01);'), { v: sharp, box, schema: 'IFC2X3' });
+  });
+
+  it('반지름이 변의 절반인 둥근 사각형에 넓이 0 삼각형이 없다', () => {
+    check(ext('IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,2.,1.,0.5);'), { v: 2 - (4 - Math.PI) * 0.25, tol: 0.003, box: [-1, -0.5, 0, 1, 0.5, 1] });
+  });
+
+  it('2D 변환 연산자에 Axis2만 있으면 거울이 아니라 회전(IfcBaseAxis)', () => {
+    const l = `#200=IFCLSHAPEPROFILEDEF(.AREA.,$,#201,0.2,0.1,0.02,$,$,$);\n#201=IFCAXIS2PLACEMENT2D(#202,$);\n${pt(202, 1, 0)}`;
+    check(ext(`IFCDERIVEDPROFILEDEF(.AREA.,$,#200,#205,$);\n${l}\n#205=IFCCARTESIANTRANSFORMATIONOPERATOR2D($,#206,#10,$);\n#206=IFCDIRECTION((0.,-1.));`), { v: 0.0056, tol: 1e-5, box: [-1.05, -0.1, 0, -0.95, 0.1, 1] });
+  });
+
+  it('가늘어지는 돌출: 원·속 빈 원·모깎기 반지름이 달라도 맞는 점끼리 잇는다', () => {
+    const circle = (r: number) => `IFCCIRCLEPROFILEDEF(.AREA.,$,$,${r});`;
+    const box = [-0.5, -0.5, 0, 0.5, 0.5, 3];
+    check(taper(3, circle(0.5), circle(0.1)), { v: frustum(0.5, 0.1, 3), tol: 0.005, box, boxTol: 2e-3 });
+    check(taper(3, circle(0.1), circle(0.5)), { v: frustum(0.5, 0.1, 3), tol: 0.005, box, boxTol: 2e-3 });
+    const pipe = (r: number, t: number) => `IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,$,${r},${t});`;
+    check(taper(3, pipe(0.5, 0.05), pipe(0.2, 0.02)), { v: frustum(0.5, 0.2, 3) - frustum(0.45, 0.18, 3), tol: 0.005, box, boxTol: 2e-3 });
+    const beam = (h: number, r: string) => `IFCISHAPEPROFILEDEF(.AREA.,$,$,0.4,${h},0.02,0.03,${r},$,$);`;
+    const mean = 2 * 0.4 * 0.03 + (0.6 - 0.06) * 0.02; // 높이 0.8 → 0.4의 평균
+    check(taper(3, beam(0.8, '0.04'), beam(0.4, '0.01')), { v: 3 * (mean + (fillet(1, 4) * (0.04 ** 2 + 0.01 ** 2 + 0.04 * 0.01)) / 3), tol: 0.005, box: [-0.2, -0.4, 0, 0.2, 0.4, 3] });
+    // 한쪽만 모깎기가 있으면 다른 쪽은 뾰족한 모서리로 모인다
+    check(taper(3, beam(0.8, '$'), beam(0.8, '0.06')), { v: 3 * (2 * 0.4 * 0.03 + 0.74 * 0.02 + fillet(0.06, 4) / 3), tol: 0.003, box: [-0.2, -0.4, 0, 0.2, 0.4, 3] });
+  });
+
+  it('가늘어지는 돌출: 비율이 바뀌는 오목한 단면의 끝 뚜껑, 돌린 끝 단면의 휜 옆면', () => {
+    const tee = (b: number, tf: number) => `IFCTSHAPEPROFILEDEF(.AREA.,$,$,1.,${b},0.1,${tf},$,$,$,$,$);`;
+    // 넓이 b·tf + (1 − tf)·0.1, b = 1 − 0.8t, tf = 0.1 + 0.7t를 t = 0~1에서 적분
+    check(taper(3, tee(1, 0.1), tee(0.2, 0.8)), { v: 3 * (0.1 + 0.62 / 2 - 0.56 / 3 + 0.1 - 0.045), box: [-0.5, -0.5, 0, 0.5, 0.5, 3] });
+    // 꼭짓점을 곧게 이은 단면의 넓이 (1 − t)² + t² + 2t(1 − t)cos45°
+    const d = Math.SQRT1_2;
+    check(taper(3, 'IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);', 'IFCDERIVEDPROFILEDEF(.AREA.,$,#104,#106,$);\n#106=IFCCARTESIANTRANSFORMATIONOPERATOR2D(#107,$,#10,1.);\n#107=IFCDIRECTION((1.,1.));'), { v: 3 * (2 / 3 + d / 3), box: [-d, -d, 0, d, d, 3] });
+  });
+
+  it('점을 짝지을 수 없는 끝 단면(원 → 사각형)은 처음 단면으로 밀고 알린다', () => {
+    const { batch } = run(product(taper(1, 'IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.5);', 'IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);'), '#103'));
+    expect(batch.warnings.map((w) => w.code)).toEqual(['taper-ignored']);
+    close(volumeOf(batch), Math.PI / 4, 0.005);
+  });
+
+  it('회전체: 축에 닿은 단면, 가늘어지는 회전(90°·온 바퀴)', () => {
+    const at = (x: number) => `#105=IFCAXIS2PLACEMENT2D(#107,$);\n${pt(107, x, 0)}\n#106=IFCAXIS1PLACEMENT(#1,#8);`;
+    check(`#103=IFCREVOLVEDAREASOLID(#104,#4,#106,360.);\n#104=IFCRECTANGLEPROFILEDEF(.AREA.,$,#105,1.,1.);\n${at(0.5)}`, { v: Math.PI, tol: 0.003, box: [-1, -0.5, -1, 1, 0.5, 1], boxTol: 3e-3 });
+    // 넓이 1 → 1/4(변이 곧게 줄어 평균 7/12), 무게 중심이 축에서 2.5
+    const rect = (s: number) => `IFCRECTANGLEPROFILEDEF(.AREA.,$,#105,${s},${s});`;
+    check(`#103=IFCREVOLVEDAREASOLIDTAPERED(#104,#4,#106,90.,#110);\n#104=${rect(1)}\n#110=${rect(0.5)}\n${at(2.5)}`, { v: (Math.PI / 2) * 2.5 * (7 / 12), tol: 0.004, box: [0, -0.5, -2.75, 3, 0.5, 0], boxTol: 3e-3 });
+    const round = (r: number) => `IFCCIRCLEPROFILEDEF(.AREA.,$,#105,${r});`;
+    check(`#103=IFCREVOLVEDAREASOLIDTAPERED(#104,#4,#106,360.,#110);\n#104=${round(0.5)}\n#110=${round(0.25)}\n${at(2.5)}`, { v: 2 * Math.PI * 2.5 * Math.PI * ((0.25 + 0.0625 + 0.125) / 3), tol: 0.006 });
+  });
+
+  it('닫힌 준선의 관은 처음 꼭짓점도 맞댄다(뚜껑 없음)', () => {
+    const square = `#105=IFCPOLYLINE((#110,#111,#112,#113,#110));\n${pt(110, 0, 0, 0)}${pt(111, 2, 0, 0)}${pt(112, 2, 2, 0)}${pt(113, 0, 2, 0)}`;
+    // 네 모서리가 같다: 처음 모서리의 바깥 끝(−x −y 쪽)도 반대 모서리처럼 0.1 + 0.1까지 나온다
+    const rod = `#103=IFCSWEPTDISKSOLID(#105,0.1,$,$,$);\n${square}`;
+    check(rod, { v: 8 * Math.PI * 0.01, tol: 0.002, reach: [1, 1, 0, 4.2], boxTol: 1e-3, opts: FINE });
+    check(rod, { v: 8 * Math.PI * 0.01, tol: 0.002, reach: [-1, -1, 0, 0.2], boxTol: 1e-3, opts: FINE });
+    check(`#103=IFCFIXEDREFERENCESWEPTAREASOLID(#104,$,#105,$,$,#2);\n#104=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.4,0.2);\n${square}`, { v: 8 * 0.08, box: [-0.1, -0.1, -0.2, 2.1, 2.1, 0.2], reach: [-1, -1, 0, 0.2] });
+  });
+
+  it('원·직선 준선의 StartParam·EndParam은 그 곡선의 매개변수', () => {
+    const disc = Math.PI * 0.01;
+    check('#103=IFCSWEPTDISKSOLID(#104,0.1,$,0.,90.);\n#104=IFCCIRCLE(#4,1.);', { v: (Math.PI / 2) * disc, tol: 0.003, box: [0, 0, -0.1, 1.1, 1.1, 0.1], boxTol: 6e-3, opts: FINE });
+    check('#103=IFCSWEPTDISKSOLID(#104,0.1,$,0.,3.);\n#104=IFCLINE(#1,#110);\n#110=IFCVECTOR(#3,2.);', { v: 6 * disc, tol: 0.002, box: [0, -0.1, -0.1, 6, 0.1, 0.1], boxTol: 1e-3, opts: FINE });
+    // 0 → 360°는 고리(뚜껑 없음)
+    check('#103=IFCSWEPTDISKSOLID(#104,0.1,$,0.,360.);\n#104=IFCCIRCLE(#4,1.);', { v: 2 * Math.PI * disc, tol: 0.004, opts: FINE });
   });
 });

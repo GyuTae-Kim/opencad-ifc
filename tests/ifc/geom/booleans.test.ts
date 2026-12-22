@@ -80,6 +80,31 @@ describe('불리언 자르기', () => {
     expect(productOf(concave).status).toBe('ok');
   });
 
+  it('IfcPolygonalBoundedHalfSpace의 경계가 재료 안쪽 높이에 있어도 기둥은 양쪽으로 민다(29차 결정)', () => {
+    // 재료 z ≤ 1.5, 경계 자리 z = 1 — 위로만 밀면 z 1~1.5만 빠져 벽 아래쪽이 남는다
+    const { batch } = run(
+      product(
+        `${BOX}
+#103=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#110,#120);
+#120=IFCPOLYGONALBOUNDEDHALFSPACE(#121,.T.,#126,#125);
+#121=IFCPLANE(#122);
+#122=IFCAXIS2PLACEMENT3D(#123,$,$);
+#123=IFCCARTESIANPOINT((0.,0.,1.5));
+#126=IFCAXIS2PLACEMENT3D(#127,$,$);
+#127=IFCCARTESIANPOINT((0.,0.,1.));
+#125=IFCPOLYLINE((#130,#131,#132,#133,#130));
+#130=IFCCARTESIANPOINT((0.,-5.));
+#131=IFCCARTESIANPOINT((5.,-5.));
+#132=IFCCARTESIANPOINT((5.,5.));
+#133=IFCCARTESIANPOINT((0.,5.));`,
+        '#103',
+        { repType: 'Clipping' },
+      ),
+    );
+    close(volumeOf(batch), 8 - 1 * 2 * 1.5, 1e-6);
+    expect(closedOf(batch)).toEqual([true]);
+  });
+
   it('IfcBooleanResult DIFFERENCE(볼록 돌출)와 INTERSECTION·UNION', () => {
     const { batch } = run(
       product(

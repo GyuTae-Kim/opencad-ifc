@@ -655,6 +655,17 @@ describe('text size of the fields on a touch device (23차)', () => {
   });
 });
 
+describe('narrow screens held sideways (29차)', () => {
+  it('wraps the status bar at every width and gives the pencil and copy buttons a finger-sized target', () => {
+    const css = readFileSync('src/app/styles.css', 'utf8').replace(/\/\*[^]*?\*\//g, '');
+    // 844 폭 독일어에서 「● Ungespeicherte Änderungen」이 화면 밖(917 px)에 있었다. 첫 규칙이 미디어 묶음 밖의 것
+    expect(/^\.status \{([^{}]*)\}/m.exec(css)![1]).toMatch(/flex-wrap: wrap/);
+    const touch = [...css.matchAll(/@media \(pointer: coarse\) \{((?:[^{}]*\{[^{}]*\})*)\s*\}/g)].map((m) => m[1]!).join('');
+    const [w, hh] = /\.props \.icon-btn \{\s*min-width: (\d+)px;\s*min-height: (\d+)px/.exec(touch)!.slice(1).map(Number);
+    expect(Math.min(w!, hh!)).toBeGreaterThanOrEqual(24);
+  });
+});
+
 describe('language list of the shared language button (27차)', () => {
   it('floats under the button in the app and on the CSV converter page instead of falling to the end of the page', () => {
     // 목록은 body 끝에 붙는다. 앱에는 이 규칙이 없어 화면 맨 아래에 한 줄로 붙고 화면이 밀려 머리 막대가 사라졌다

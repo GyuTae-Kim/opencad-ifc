@@ -38,6 +38,26 @@ export function curvePoints(g: Geo, id: ExpressId): readonly V3[] | null {
   return pts;
 }
 
+/**
+ * 끝이 없거나 닫힌 바탕 곡선(IfcLine·IfcCircle·IfcEllipse)의 매개변수 u0~u1 토막 — 쓸기 입체의 StartParam·EndParam.
+ * 원·타원은 프로젝트 평면각 단위이고 없는 쪽은 한 바퀴의 처음·끝, 직선은 IfcVector 크기 단위이고 둘 다 있어야 한다. 다른 곡선이면 null.
+ */
+export function basisRange(g: Geo, id: ExpressId, u0: number, u1: number): V3[] | null {
+  const t = g.store.typeName(id);
+  if (t === 'IFCLINE') {
+    const at = lineAt(g, id);
+    return at && Number.isFinite(u0) && Number.isFinite(u1) && u1 > u0 ? [at(u0), at(u1)] : null;
+  }
+  if (t !== 'IFCCIRCLE' && t !== 'IFCELLIPSE') return null;
+  const c = conic(g, id);
+  if (!c) return null;
+  const a = Number.isFinite(u0) ? u0 * g.angleToRad : 0;
+  let b = Number.isFinite(u1) ? u1 * g.angleToRad : TWO_PI;
+  while (b <= a + 1e-12) b += TWO_PI;
+  // 한 바퀴를 넘으면 닫힌 곡선 그대로
+  return b - a >= TWO_PI - 1e-9 ? null : conicArc(g, c, a, b);
+}
+
 /** 닫힌 2D 고리(닫는 점·겹친 점 뺌). 3점 미만이면 null */
 export function curveLoop2D(g: Geo, id: ExpressId): P2[] | null {
   const pts = curvePoints(g, id);
@@ -236,6 +256,25 @@ function conic(g: Geo, id: ExpressId): Conic | null {
   };
 }
 
+function conicArc(g: Geo, c: Conic, u1: number, u2: number): V3[] {
+  const n = g.arcSegments(Math.max(c.a, c.b), u2 - u1);
+  const out: V3[] = [];
+  for (let k = 0; k <= n; k++) out.push(c.at(u1 + ((u2 - u1) * k) / n));
+  return out;
+}
+
+/** IfcLine(Pnt, Dir: IfcVector(Orientation, Magnitude)) — 매개변수 u의 점 = Pnt + u·Orientation·Magnitude */
+function lineAt(g: Geo, id: ExpressId): ((u: number) => V3) | null {
+  const s = g.store;
+  const la = argsOf(s, id);
+  const o = pointOf(s, refOf(la[0])) ?? [0, 0, 0];
+  const va = argsOf(s, refOf(la[1]));
+  const d0 = pointOrDir(g, refOf(va[0]));
+  if (!d0) return null;
+  const d = scale(normalize(d0), numOf(va[1], 1));
+  return (u) => add(o, scale(d, u));
+}
+
 /**
  * IfcTrimmedCurve(BasisCurve, Trim1, Trim2, SenseAgreement, MasterRepresentation).
  * 매개변수는 원·타원이면 프로젝트 평면각 단위(angleToRad), MasterRepresentation이 CARTESIAN이면 점 자르기를 먼저 쓴다.
@@ -276,25 +315,16 @@ function trimmedCurve(g: Geo, id: ExpressId, a: readonly StepValue[]): V3[] | nu
       while (u2 >= u1) u2 -= TWO_PI;
       while (u1 - u2 > TWO_PI + 1e-12) u2 += TWO_PI;
     }
-    const sweep = u2 - u1;
-    const n = g.arcSegments(Math.max(c.a, c.b), sweep);
-    const out: V3[] = [];
-    for (let k = 0; k <= n; k++) out.push(c.at(u1 + (sweep * k) / n));
+    const out = conicArc(g, c, u1, u2);
     // 점 자르기면 끝점을 그 점 그대로(이웃 토막과 틈 없이)
     if (usePoint(t1)) out[0] = t1.p!;
     if (usePoint(t2)) out[out.length - 1] = t2.p!;
     return out;
   }
   if (bt === 'IFCLINE') {
-    // IfcLine(Pnt, Dir: IfcVector(Orientation, Magnitude)) — 매개변수 u의 점 = Pnt + u·Orientation·Magnitude
-    const la = argsOf(s, basis);
-    const o = pointOf(s, refOf(la[0])) ?? [0, 0, 0];
-    const va = argsOf(s, refOf(la[1]));
-    const d0 = pointOrDir(g, refOf(va[0]));
-    const mag = numOf(va[1], 1);
-    if (!d0) return null;
-    const d = scale(normalize(d0), mag);
-    const at = (x: { p: V3 | null; t: number }): V3 | null => (usePoint(x) ? x.p : Number.isFinite(x.t) ? add(o, scale(d, x.t)) : null);
+    const line = lineAt(g, basis);
+    if (!line) return null;
+    const at = (x: { p: V3 | null; t: number }): V3 | null => (usePoint(x) ? x.p : Number.isFinite(x.t) ? line(x.t) : null);
     const p1 = at(t1);
     const p2 = at(t2);
     return p1 && p2 ? [p1, p2] : null;

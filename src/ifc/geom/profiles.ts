@@ -3,7 +3,8 @@
  * Position(IfcAxis2Placement2D — IFC4부터 생략 가능)을 곱한다. 모깎기(필렛)는 호를 나눠 점으로 넣는다.
  *
  * 판본 차이: IFC4는 형강 단면의 CentreOfGravityIn*를 뺐고(뒤쪽 속성이라 앞 번호는 같다), IfcIShapeProfileDef에
- * FlangeEdgeRadius·FlangeSlope가 붙었다. 기울기(Slope)는 모양을 바꾸지 않고 무시한다.
+ * FlangeEdgeRadius·FlangeSlope가 붙었다. 기울기(Slope)는 모양을 바꾸지 않고 무시한다 — 명세 글에 기운 날개의 두께를
+ * 날개 어디에서 재는지가 없다(IFC4 IfcIShapeProfileDef·IfcUShapeProfileDef의 FlangeThickness·FlangeSlope).
  */
 import type { ExpressId } from '../../contracts';
 import { transformPoint, type M4 } from '../../kernel/math';
@@ -11,7 +12,7 @@ import type { StepValue } from '../../kernel/part21';
 import { curveLoop2D, curvePoints } from './curves';
 import { nestRings, type Region } from './mesh';
 import { placementMatrix, transformOperator } from './placement';
-import { area2, argsOf, enumOf, type Geo, numOf, type P2, refOf, refsOf } from './util';
+import { area2, argsOf, enumOf, Geo, newCaches, numOf, type P2, refOf, refsOf } from './util';
 
 export interface Profile {
   regions: Region[];
@@ -118,6 +119,63 @@ function evalProfile(g: Geo, id: ExpressId): Profile | null {
   return pos ? transformProfile(prof, placementMatrix(s, pos)) : prof;
 }
 
+/** 두 단면이 고리 수·점 수가 같은지(가늘어지는 입체를 점끼리 이을 수 있는지) */
+export function sameShape(a: Region[], b: Region[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!, y = b[i]!;
+    if (x.outer.length !== y.outer.length || x.holes.length !== y.holes.length) return false;
+    for (let k = 0; k < x.holes.length; k++) if (x.holes[k]!.length !== y.holes[k]!.length) return false;
+  }
+  return true;
+}
+
+/**
+ * 가늘어지는 입체(IfcExtrudedAreaSolidTapered·IfcRevolvedAreaSolidTapered)의 처음·끝 단면을 점끼리 짝지어 낸다.
+ * IFC4: 「Corresponding vertices of the start and end cross section are connected」. 끝 단면은 같은 매개변수 단면에 다른 값이거나
+ * 처음 단면의 변환이라 꼭짓점이 서로 맞지만, 원과 모깎기를 나눈 점 수는 반지름마다 다르다. 점 수가 다르면 두 단면을 같은 나눔으로
+ * 다시 만들고(모깎기 없는 모서리는 같은 자리 점 여럿으로), 두 쪽 모두 겹친 점만 뺀다. 그래도 짝이 맞지 않으면 null.
+ */
+export function taperedPair(g: Geo, start: ExpressId, end: ExpressId): [Region[], Region[]] | null {
+  const a = profileOf(g, start);
+  const b = profileOf(g, end);
+  if (!a || !b) return null;
+  if (sameShape(a.regions, b.regions)) return [a.regions, b.regions];
+  const make = (full: number) => {
+    const h = new Geo(g.store, g.opts, newCaches());
+    h.arcFull = full;
+    return { h, a: profileOf(h, start), b: profileOf(h, end) };
+  };
+  // 두 단면이 고른 나눔 가운데 촘촘한 쪽(직각 모서리가 나누어떨어지게 4의 배수)
+  const full = Math.ceil(make(0).h.arcMost / 4) * 4;
+  if (!full) return null;
+  const m = make(full);
+  if (!m.a || !m.b || !sameShape(m.a.regions, m.b.regions)) return null;
+  const A: Region[] = [];
+  const B: Region[] = [];
+  const same = (p: P2, q: P2) => Math.abs(p[0] - q[0]) <= g.eps && Math.abs(p[1] - q[1]) <= g.eps;
+  // 겹친 점은 비트까지 같게 맞춘다(옆면·뚜껑이 넓이 0 삼각형을 가려낸다)
+  const snap = (r: P2[]) => {
+    for (let k = 1; k < r.length; k++) if (same(r[k]!, r[k - 1]!)) r[k] = r[k - 1]!;
+    for (let k = r.length - 1; k > 0 && same(r[k]!, r[0]!); k--) r[k] = r[0]!;
+  };
+  const pair = (x: P2[], y: P2[]): [P2[], P2[]] => {
+    const n = x.length;
+    snap(x);
+    snap(y);
+    const keep = x.map((_, k) => !(same(x[k]!, x[(k + n - 1) % n]!) && same(y[k]!, y[(k + n - 1) % n]!)));
+    return [x.filter((_, k) => keep[k]), y.filter((_, k) => keep[k])];
+  };
+  m.a.regions.forEach((r, i) => {
+    const e = m.b!.regions[i]!;
+    const [oa, ob] = pair(r.outer, e.outer);
+    const holes = r.holes.map((h, k) => pair(h, e.holes[k]!));
+    A.push({ outer: oa, holes: holes.map((h) => h[0]) });
+    B.push({ outer: ob, holes: holes.map((h) => h[1]) });
+  });
+  return [A, B];
+}
+
 /** 2D 행렬로 단면을 옮긴다(거울이면 고리를 뒤집어 방향을 지킨다) */
 export function transformProfile(p: Profile, m: M4): Profile {
   const det = m[0]! * m[5]! - m[1]! * m[4]!;
@@ -194,13 +252,15 @@ function parameterized(g: Geo, t: string, a: readonly StepValue[], id: ExpressId
       // IFC2X3(IfcIShapeProfileDef 하위형): OverallWidth, OverallDepth, WebThickness, FlangeThickness, FlangeFilletRadius,
       //   TopFlangeWidth, TopFlangeThickness, TopFlangeFilletRadius, CentreOfGravityInY
       // IFC4: BottomFlangeWidth, OverallDepth, WebThickness, BottomFlangeThickness, BottomFlangeFilletRadius,
-      //   TopFlangeWidth, TopFlangeThickness, TopFlangeFilletRadius, … — 앞 여덟 자리의 뜻이 같다
+      //   TopFlangeWidth, TopFlangeThickness, TopFlangeFilletRadius — 여기까지 여덟 자리의 뜻이 같고, IFC4는 이어서
+      //   BottomFlangeEdgeRadius, BottomFlangeSlope, TopFlangeEdgeRadius, TopFlangeSlope
       const bb = n(3), h = n(4), tw = n(5), tfb = n(6), rb = opt(n(7));
       const bt = pos(n(8)) ? n(8) : bb;
       const tft = pos(n(9)) ? n(9) : tfb;
       const rt = opt(n(10));
       if (!pos(bb) || !pos(h) || !pos(tw) || !pos(tfb) || tw >= Math.min(bb, bt) || tfb + tft >= h) return bad();
-      return [{ outer: iShape(g, bb, bt, h, tw, tfb, tft, rb, rt, 0, 0), holes: [] }];
+      const edges = g.schema !== 'IFC2X3';
+      return [{ outer: iShape(g, bb, bt, h, tw, tfb, tft, rb, rt, edges ? opt(n(11)) : 0, edges ? opt(n(13)) : 0), holes: [] }];
     }
     case 'IFCLSHAPEPROFILEDEF': {
       // (…, Position, Depth, Width?, Thickness, FilletRadius, EdgeRadius, LegSlope[, IFC2X3: CentreOfGravityInX/Y])
@@ -308,14 +368,16 @@ function parameterized(g: Geo, t: string, a: readonly StepValue[], id: ExpressId
       return [{ outer: roundCorners(g, pts, [0, 0, r, re, 0, 0, r, re]), holes: [] }];
     }
     case 'IFCTRAPEZIUMPROFILEDEF': {
-      // (…, Position, BottomXDim, TopXDim, YDim, TopXOffset): 윗변은 아랫변 왼쪽 끝에서 TopXOffset만큼 옮긴 곳에서 시작
+      // (…, Position, BottomXDim, TopXDim, YDim, TopXOffset): 윗변은 아랫변 왼쪽 끝에서 TopXOffset만큼 옮긴 곳에서 시작.
+      // 원점은 아랫변 가운데가 아니라 범위 상자 가운데(IFC4 「in the center of the bounding box」) — 윗변이 아랫변 밖으로 나가면 다르다
       const bx = n(3), tx = n(4), y = n(5), off = numOf(a[6], 0);
       if (!pos(bx) || !pos(tx) || !pos(y)) return bad();
+      const x0 = -(Math.min(0, off) + Math.max(bx, off + tx)) / 2;
       const pts: P2[] = [
-        [-bx / 2, -y / 2],
-        [bx / 2, -y / 2],
-        [-bx / 2 + off + tx, y / 2],
-        [-bx / 2 + off, y / 2],
+        [x0, -y / 2],
+        [x0 + bx, -y / 2],
+        [x0 + off + tx, y / 2],
+        [x0 + off, y / 2],
       ];
       return [{ outer: area2(pts) < 0 ? pts.reverse() : pts, holes: [] }];
     }
@@ -368,12 +430,16 @@ function iShape(g: Geo, bb: number, bt: number, h: number, tw: number, tfb: numb
  */
 export function roundCorners(g: Geo, pts: P2[], radii: number[]): P2[] {
   const n = pts.length;
-  if (!radii.some((r) => r > 0)) return pts;
+  // 두 단면을 같은 나눔으로 만드는 중(taperedPair)이면 모깎기 없는 모서리도 같은 자리 점 여럿으로 낸다
+  const matched = g.arcFull > 0;
+  if (!matched && !radii.some((r) => r > 0)) return pts;
   const out: P2[] = [];
+  // 반지름이 변의 절반이면(둥근 사각형의 반원 끝) 이웃한 두 호의 접점이 같은 점이다 — 하나만 남긴다
+  const same = (p: P2, q: P2, size: number) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= 1e-9 * size;
   for (let i = 0; i < n; i++) {
     const P = pts[i]!;
     let r = radii[i] ?? 0;
-    if (!(r > 0)) {
+    if (!(r > 0) && !matched) {
       out.push(P);
       continue;
     }
@@ -390,6 +456,10 @@ export function roundCorners(g: Geo, pts: P2[], radii: number[]): P2[] {
     const th = Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1])));
     if (th < 1e-6 || th > Math.PI - 1e-6) {
       out.push(P);
+      continue;
+    }
+    if (!(r > 0)) {
+      for (let k = g.arcSegments(0, Math.PI - th); k >= 0; k--) out.push(P);
       continue;
     }
     let t = r / Math.tan(th / 2);
@@ -409,13 +479,14 @@ export function roundCorners(g: Geo, pts: P2[], radii: number[]): P2[] {
     while (d > Math.PI) d -= 2 * Math.PI;
     while (d <= -Math.PI) d += 2 * Math.PI;
     const segs = Math.max(1, g.arcSegments(r, Math.abs(d)));
-    out.push(T1);
+    if (matched || !out.length || !same(out[out.length - 1]!, T1, la)) out.push(T1);
     for (let k = 1; k < segs; k++) {
       const ang = a1 + (d * k) / segs;
       out.push([C[0] + r * Math.cos(ang), C[1] + r * Math.sin(ang)]);
     }
     out.push(T2);
   }
+  if (!matched && out.length > 3 && same(out[0]!, out[out.length - 1]!, Math.hypot(pts[1]![0] - pts[0]![0], pts[1]![1] - pts[0]![1]))) out.pop();
   return out;
 }
 

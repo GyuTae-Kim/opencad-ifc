@@ -4,13 +4,14 @@
  *   맞댄다(miter). Polygonal은 꼭짓점을 FilletRadius로 둥글린다.
  * - IfcFixedReferenceSweptAreaSolid·IfcSurfaceCurveSweptAreaSolid: 단면을 준선을 따라 민다(단면 x축 = 고정 기준 방향·기준 평면 법선을
  *   접선에 수직으로 투영한 것).
- * StartParam·EndParam은 준선이 꺾은선(IfcPolyline·호 없는 IfcIndexedPolyCurve)일 때만 토막 번호 매개변수로 자른다. IFC4X3은
- * IfcCurveMeasureSelect로 감싼 값(IFCPARAMETERVALUE·IFCLENGTHMEASURE)이라 IFCLENGTHMEASURE면 길이로 자른다.
+ * StartParam·EndParam은 준선이 꺾은선(IfcPolyline·호 없는 IfcIndexedPolyCurve)이면 토막 번호 매개변수로, 원·타원·직선(IfcLine)이면
+ * 그 곡선의 매개변수로 자른다. IFC4X3은 IfcCurveMeasureSelect로 감싼 값(IFCPARAMETERVALUE·IFCLENGTHMEASURE)이라 IFCLENGTHMEASURE면
+ * 길이로 자른다. 닫힌 준선은 뚜껑 없이 처음과 끝을 다른 꼭짓점처럼 맞댄다.
  */
 import type { ExpressId } from '../../contracts';
 import { add, cross, dot, identity, len, normalize, scale, sub, type M4, type V3 } from '../../kernel/math';
 import { StepTyped, type StepValue } from '../../kernel/part21';
-import { curvePoints, sliceByParam } from './curves';
+import { basisRange, curvePoints, sliceByParam } from './curves';
 import { finishMesh, flipMesh, signedVolume, TriMesh, transformMesh, triangulateRegion } from './mesh';
 import { placementMatrix } from './placement';
 import { profileOf } from './profiles';
@@ -73,16 +74,19 @@ export function profileSweep(g: Geo, id: ExpressId): TriMesh | null {
 
 /** 준선 점(시작·끝 매개변수로 자름) */
 function directrix(g: Geo, id: ExpressId, p0: StepValue | undefined, p1: StepValue | undefined): V3[] | null {
+  const t = g.store.typeName(id);
+  const isLen = (v: StepValue | undefined) => v instanceof StepTyped && v.type.toUpperCase() === 'IFCLENGTHMEASURE';
+  const u0 = numOf(p0);
+  const u1 = numOf(p1);
+  // 원·타원·직선은 StartParam·EndParam이 곡선 매개변수다(IFC4: 끝이 없는 곡선이면 두 값을 뺄 수 없다)
+  const part = (Number.isFinite(u0) || Number.isFinite(u1)) && !isLen(p0) && !isLen(p1) ? basisRange(g, id, u0, u1) : null;
+  if (part) return part;
   const raw = curvePoints(g, id);
   if (!raw || raw.length < 2) {
     g.warn('bad-directrix', `#${id}`);
     return null;
   }
   let pts = raw.slice();
-  const t = g.store.typeName(id);
-  const isLen = (v: StepValue | undefined) => v instanceof StepTyped && v.type.toUpperCase() === 'IFCLENGTHMEASURE';
-  const u0 = numOf(p0);
-  const u1 = numOf(p1);
   if (isLen(p0) || isLen(p1)) {
     // 길이 자르기
     const L: number[] = [0];
@@ -168,9 +172,11 @@ function transport(v: V3, d0: V3, d1: V3): V3 {
 
 /**
  * 영역(바깥 + 구멍)을 꺾은선을 따라 민다. ref가 있으면 단면 x축 = ref를 각 변 방향에 수직으로 투영(고정 기준),
- * 없으면 평행 이동 틀. 꺾인 꼭짓점의 고리는 들어오는 변 방향으로 이등분 평면까지 밀어 맞댄다.
+ * 없으면 평행 이동 틀. 꺾인 꼭짓점의 고리는 들어오는 변 방향으로 이등분 평면까지 밀어 맞댄다(IFC4 IfcSweptDiskSolid:
+ * 「created by a miter at half angle between the two segments」). 닫힌 준선은 처음 점도 그런 꼭짓점이라 한 고리를 함께 쓴다 —
+ * 한 바퀴 돈 틀이 처음 틀과 다르면(평면에 놓이지 않은 준선) 뚜껑으로 끊는다.
  */
-function sweepRegion(_g: Geo, pts: V3[], region: { outer: P2[]; holes: P2[][] }, ref: V3 | null): TriMesh | null {
+function sweepRegion(g: Geo, pts: V3[], region: { outer: P2[]; holes: P2[][] }, ref: V3 | null): TriMesh | null {
   const ns = pts.length - 1;
   const dirs: V3[] = [];
   for (let i = 0; i < ns; i++) dirs.push(normalize(sub(pts[i + 1]!, pts[i]!)));
@@ -185,25 +191,35 @@ function sweepRegion(_g: Geo, pts: V3[], region: { outer: P2[]; holes: P2[][] },
     } else x = i ? normalize(transport(fx[i - 1]!, dirs[i - 1]!, d)) : anyPerp(d);
     fx.push(x);
   }
+  const closed =
+    ns >= 3 &&
+    len(sub(pts[0]!, pts[ns]!)) <= g.eps * 1000 &&
+    dot(dirs[ns - 1]!, dirs[0]!) > -0.999 &&
+    dot(ref ? fx[0]! : transport(fx[ns - 1]!, dirs[ns - 1]!, dirs[0]!), fx[0]!) > 1 - 1e-9;
   const loops = [region.outer, ...region.holes];
   const P: number[] = [];
   const I: number[] = [];
   const ringStart: number[][] = loops.map(() => []);
   for (let i = 0; i <= ns; i++) {
+    if (closed && i === ns) {
+      for (const r of ringStart) r.push(r[0]!);
+      break;
+    }
+    const corner = closed || (i > 0 && i < ns);
     const seg = Math.min(i, ns - 1);
-    const inSeg = i === 0 ? 0 : i - 1;
+    const inSeg = i > 0 ? i - 1 : closed ? ns - 1 : 0;
     const d = dirs[inSeg]!;
     const x = fx[inSeg]!;
     const y = cross(d, x);
     const C = pts[i]!;
     // 꼭짓점의 이등분 평면 법선
-    const tn = i > 0 && i < ns ? normalize(add(dirs[i - 1]!, dirs[i]!)) : dirs[seg]!;
+    const tn = corner ? normalize(add(d, dirs[seg]!)) : dirs[seg]!;
     const dd = dot(d, tn);
     for (let l = 0; l < loops.length; l++) {
       ringStart[l]!.push(P.length / 3);
       for (const q of loops[l]!) {
         let p = add(C, add(scale(x, q[0]), scale(y, q[1])));
-        if (i > 0 && i < ns && Math.abs(dd) > 1e-6) p = add(p, scale(d, dot(sub(C, p), tn) / dd));
+        if (corner && Math.abs(dd) > 1e-6) p = add(p, scale(d, dot(sub(C, p), tn) / dd));
         P.push(p[0], p[1], p[2]);
       }
     }
@@ -218,8 +234,8 @@ function sweepRegion(_g: Geo, pts: V3[], region: { outer: P2[]; holes: P2[][] },
       }
     }
   }
-  // 뚜껑: 처음 고리(바깥 법선 −d0), 마지막 고리(+d)
-  const tris = triangulateRegion(region);
+  // 뚜껑: 처음 고리(바깥 법선 −d0), 마지막 고리(+d). 닫힌 준선은 뚜껑이 없다
+  const tris = closed ? [] : triangulateRegion(region);
   const capIdx = (ring: number): number[] => {
     const ids: number[] = [];
     for (let l = 0; l < loops.length; l++) for (let k = 0; k < loops[l]!.length; k++) ids.push(ringStart[l]![ring]! + k);

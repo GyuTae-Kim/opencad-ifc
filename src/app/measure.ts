@@ -446,15 +446,17 @@ export class MeasureTool {
 
   /**
    * 면 미리 강조(같은 그물·삼각형이면 다시 그리지 않는다). 28차: 코어 미리 강조는 단면과 상관없이 자르기 전 면 전체를 칠하므로,
-   * 잘린 면은 칠하지 않고 보이는 부분의 테두리만 그린다(잰 면이면 이미 그린 테두리)
+   * 잘린 면은 칠하지 않고 보이는 부분의 테두리만 그린다(잰 면이면 이미 그린 테두리 — 다시 찾아 재지 않는다: 29차 전에는 섹션 박스 면을 끄는
+   * 틀마다 마지막 면을 그물에서 다시 찾아 한 번 더 잘랐다)
    */
   private preview(p: Pick3d | null): void {
     const key = p ? `${p.id}#${p.index}` : '';
     if (key === this.previewKey) return;
     this.previewKey = key;
-    const f = p && this.v.sections.length ? this.faceAt(p) : null;
+    const own = p ? this.faces.find((x) => x.id === p.id && x.tris.includes(p.index)) : undefined;
+    const f = own ?? (p && this.v.sections.length ? this.faceAt(p) : null);
     this.v.setPickPreview(f?.cut ? null : p);
-    const edges = f?.cut && !this.faces.some((x) => x.id === f.id && x.tris.includes(p!.index)) ? f.edges : [];
+    const edges = f?.cut && !own ? f.edges : [];
     if (!edges.length && !this.hoverEdges.length) return;
     this.hoverEdges = edges;
     this.outline();
