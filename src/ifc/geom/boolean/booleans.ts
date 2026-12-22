@@ -81,10 +81,10 @@ export function booleanResult(g: Geo, id: ExpressId, evalItem: (g: Geo, id: Expr
   return cur;
 }
 
-/** 볼록 칸으로 나누는 불리언(cells.ts). 못 하거나 시간 예산을 넘기면 알리고 null */
+/** 볼록 칸으로 나누는 불리언(cells.ts). 못 하거나 남은 시간의 절반을 넘기면 알리고 null(나머지는 뒤의 자르기와 개구부 몫) */
 function generalBoolean(g: Geo, op: BooleanOp, a: TriMesh, b: TriMesh, id: ExpressId): TriMesh | null {
   try {
-    const r = meshBoolean(op, a, b, g.eps, () => g.overBudget());
+    const r = meshBoolean(op, a, b, g.eps, g.halfBudget());
     if (!r) g.warn('boolean-unsupported', `${op} #${id}`);
     return r;
   } catch (e) {

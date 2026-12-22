@@ -547,6 +547,34 @@ ${polyline(210, 230, [[-2.8, 0.7], [-2.4, 0.7], [-2.4, 1.2], [-2.8, 1.2]])}
     close(volumeOf(batch), 2.4, 1e-6);
   });
 
+  it('오래 걸리는 오목한 입체가 시간을 다 써도 전에 뚫리던 문은 그대로 뚫린다(31차)', () => {
+    // 바닥까지 닿는 문(단면 구멍이 되지 않음)과, 위쪽의 면으로 적은 ㄱ자(벽 x 2.2~3.8을 온 두께로 지남)
+    const voids = (id: number, item: number, body: string) => `
+#${id}=IFCRELVOIDSELEMENT('gv${id}',$,$,$,#100,#${id + 1});
+#${id + 1}=IFCOPENINGELEMENT('go${id}',$,'O',$,$,#7,#${id + 2},$,$);
+#${id + 2}=IFCPRODUCTDEFINITIONSHAPE($,$,(#${id + 3}));
+#${id + 3}=IFCSHAPEREPRESENTATION(#6,'Body','SweptSolid',(#${item}));
+${body}`;
+    const ring = [[2.2, -1], [3.8, -1], [3.8, 1], [3, 1], [3, 0.5], [2.2, 0.5]];
+    const door = voids(700, 710, boxAt(710, [0.5, -0.1, 0], [1.5, 0.3, 2]));
+    const wall = product(WALL, '#110', { cls: 'IFCWALL' });
+    const slow = voids(400, 410, facets(410, 420, ring, 2.5, 4));
+    const cutBody = product(`${WALL}\n#103=IFCBOOLEANRESULT(.DIFFERENCE.,#110,#120);\n${facets(120, 420, ring, 2.5, 4)}`, '#103', { cls: 'IFCWALL', repType: 'CSG' });
+    for (const [body, budgetMs] of [[wall + slow + door, 6], [cutBody + door, 20]] as const) {
+      const all = run(body, 'IFC4', { budgetMs: 1e6 }).batch;
+      close(volumeOf(all), 2.4 - 0.4 - 1.6 * 0.2 * 0.5, 1e-6);
+      expect(productOf(all).status).toBe('ok');
+      // 시계를 볼 때마다 1 ms가 간다: ㄱ자를 나누는 도중에 예산이 끝난다
+      let t = 0;
+      const clock = vi.spyOn(performance, 'now').mockImplementation(() => t++);
+      const { batch } = run(body, 'IFC4', { budgetMs });
+      clock.mockRestore();
+      expect(batch.warnings.map((w) => w.code)).toEqual(['time-budget']);
+      expect(productOf(batch).status).toBe('partial');
+      close(volumeOf(batch), 2.4 - 0.4, 1e-6);
+    }
+  });
+
   it('시간 예산을 넘기면 자르지 않고 partial', () => {
     const { batch } = run(
       product(WALL, '#110', { cls: 'IFCWALL' }) +

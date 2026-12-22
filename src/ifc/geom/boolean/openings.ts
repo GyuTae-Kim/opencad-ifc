@@ -4,6 +4,7 @@
  *    단면에 구멍을 더해 다시 민다(바닥판의 샤프트 등 — 정확하고 닫힌 결과).
  * 2. 일반 길: 개구부를 자르기 영역으로 바꿔(regions.ts — 오목하거나 속이 빈 단면도) 평면 쪼개기·뚜껑(clip.ts).
  * 3. 돌출이 아닌 오목한 개구부(회전·쓸기·면으로 적은 입체)는 볼록 칸으로 나누어 뺀다(cells.ts — 31차).
+ *    오래 걸릴 수 있어 2의 개구부를 모두 뺀 다음에 한다(먼저 하면 촘촘한 입체 하나가 시간을 다 써 창과 문이 안 뚫린다).
  * 4. 닫히지 않은 개구부나 시간 예산을 넘긴 것은 건너뛰고 「부분」 경고를 남긴다(바탕은 자르지 않은 채).
  */
 import { cross, dot, invert, len, mul, transformDir, transformPoint, type M4, type V3 } from '../../../kernel/math';
@@ -12,7 +13,7 @@ import type { ItemMesh } from '../items';
 import { bounds, type Region, transformMesh } from '../mesh';
 import { area2, type Geo, type P2, pointInRing } from '../util';
 import { meshBoolean } from './cells';
-import { OUT_OF_TIME, subtractRegion } from './clip';
+import { type CutRegion, OUT_OF_TIME, subtractRegion } from './clip';
 import { solidRegions } from './regions';
 
 export interface OpeningInput {
@@ -49,12 +50,20 @@ export function applyOpenings(g: Geo, hosts: ItemMesh[], openings: OpeningInput[
   }
   // 2. 일반 길
   const hostBox = hosts.map((h) => bounds(h.mesh.p));
+  const cuts: { part: ItemMesh; rel: M4; regions: CutRegion[] | null }[] = [];
   for (const { part, rel } of general) {
     if (g.overBudget()) {
       g.warn('time-budget', 'openings');
       return false;
     }
-    const regions = solidRegions([part], rel, g.eps);
+    cuts.push({ part, rel, regions: solidRegions([part], rel, g.eps) });
+  }
+  cuts.sort((a, b) => Number(!a.regions) - Number(!b.regions));
+  for (const { part, rel, regions } of cuts) {
+    if (g.overBudget()) {
+      g.warn('time-budget', 'openings');
+      return false;
+    }
     const cutter = transformMesh(part.mesh, rel);
     const ob = bounds(cutter.p);
     for (let hi = 0; hi < hosts.length; hi++) {
