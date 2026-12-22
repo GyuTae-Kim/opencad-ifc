@@ -391,6 +391,29 @@ describe('section state in the menu and the buttons (10차)', () => {
     expect.soft(readMenu(root), '끈 뒤').toEqual({ ...none, '단면 끄기': 'disabled' });
   });
 
+  it('leaves the storey plan when only elements outside that storey are shown (23차)', async () => {
+    // 전에는 1층 평면의 자른 높이가 남아, 2층 「이 층만 보기」를 누르면 2층이 모두 잘려 빈 화면이었다
+    const { app, root, fake } = await opened();
+    const chips = (): string[] => ['1층', '2층'].flatMap((s) => ['이 층만 보기', '평면'].filter((c) => storeyChip(root, s, c).getAttribute('aria-pressed') === 'true').map((c) => `${s} ${c}`));
+    storeyChip(root, '1층', '평면').click();
+    expect(fake.planes.map((p) => p.offset)).toEqual([1.2]);
+    storeyChip(root, '2층', '이 층만 보기').click();
+    expect.soft(fake.planes, '다른 층만 보기').toEqual([]);
+    expect.soft(chips(), '다른 층만 보기').toEqual(['2층 이 층만 보기']);
+    expect.soft(root.querySelector('.st.iso')!.textContent).toContain('2층');
+    // 그 층의 것만 추려 보는 동안은 층 평면 그대로
+    storeyChip(root, '1층', '평면').click();
+    app.select([10, 13]);
+    app.isolateSelected();
+    expect.soft(chips(), '그 층의 벽과 다른 층 슬래브').toEqual(['1층 평면']);
+    expect.soft(fake.planes.map((p) => p.offset)).toEqual([1.2]);
+    // 다른 층의 슬래브만 보면 끈다
+    app.select([13]);
+    app.isolateSelected();
+    expect.soft(fake.planes, '다른 층 슬래브만').toEqual([]);
+    expect.soft(chips(), '다른 층 슬래브만').toEqual([]);
+  });
+
   it('keeps X-ray on when it was turned on while the file was still being read', async () => {
     const xray = (): HTMLButtonElement => document.querySelector<HTMLButtonElement>('[aria-label="X-ray"]')!;
     const { fake } = await opened({

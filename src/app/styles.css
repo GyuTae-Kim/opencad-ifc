@@ -186,6 +186,18 @@ select {
   min-height: 26px;
   max-width: 100%;
 }
+/* 손가락 기기: 아이폰 Safari는 글자가 16px보다 작은 칸(고르기 칸도)을 누르면 화면을 확대한다(23차).
+   확대는 친 글의 크기로 정해지므로 보기 글(placeholder)만 전과 같은 크기로 두어 휴대폰 폭에서도 끝까지 보인다(22차) */
+@media (pointer: coarse) {
+  input[type='text'],
+  input[type='url'],
+  select {
+    font-size: 16px;
+  }
+  input::placeholder {
+    font-size: 13px;
+  }
+}
 
 /* 머리 막대 */
 .topbar {
@@ -359,10 +371,16 @@ select {
   background: transparent;
   text-align: left;
   min-width: 0;
+  /* 휴대폰 폭에서는 크기·시각이 이름 아랫줄로 간다(23차) */
+  flex-wrap: wrap;
+  row-gap: 0;
 }
 .recent-open .name {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recent-open .sub {
   white-space: nowrap;
 }
 .recent-note,
@@ -642,9 +660,16 @@ select {
   gap: 4px;
   align-items: flex-start;
   flex-wrap: wrap;
+  position: relative;
   border: 1px solid var(--border-soft);
   border-radius: 6px;
-  padding: 6px;
+  padding: 6px 36px 6px 6px;
+}
+/* 지우기 단추는 늘 첫 줄 오른쪽(23차 — 칸이 넓어 아래로 넘어가면 단추도 맨 아랫줄로 떨어졌다) */
+.cond > button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
 }
 .cond-fields {
   display: flex;

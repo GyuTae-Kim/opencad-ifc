@@ -8,6 +8,7 @@ import { trackExport } from 'opencad-site-kit/analytics';
 import { SHARE_HTML_MAX_BYTES } from 'opencad-site-kit/share-html';
 import { IfcApp, SHARE_HINT, SHARE_LIMIT, SHARE_TOO_LARGE, readBytes } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
+import { listRecent, rememberFile } from '../../src/app/recent';
 import { setScreenLanguage } from '../../src/app/screen';
 import { FakeWorker, smallIndex, tick, until } from './fakes';
 
@@ -17,12 +18,16 @@ const REPORT = { bytes: 1, created: 0, modified: 1, deleted: 0, problems: [], ms
 // 내보내기 통계(export_complete)는 site-kit trackExport가 보낸다 — 무엇을 세는지만 본다
 vi.mock('opencad-site-kit/analytics', async (importOriginal) => ({ ...(await importOriginal<typeof import('opencad-site-kit/analytics')>()), trackExport: vi.fn() }));
 
+// 최근 문서 사본(IndexedDB — 이 환경에는 없다): 무엇을 넣는지만 본다
+vi.mock('../../src/app/recent', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../src/app/recent')>()), rememberFile: vi.fn(async () => false), listRecent: vi.fn(async () => []) }));
+
 let saved: { name: string; blob: Blob }[] = [];
 let lastBlob: Blob | null = null;
 
 beforeEach(() => {
   saved = [];
   vi.mocked(trackExport).mockClear();
+  vi.mocked(rememberFile).mockClear();
   // 받는 쪽 꼴을 쉽게 견주려고 gzip 없이(base64 원본 그대로) — 이 환경의 Blob에는 stream()이 없다
   vi.stubGlobal('CompressionStream', undefined);
   URL.createObjectURL = vi.fn((b: Blob) => ((lastBlob = b), 'blob:share')) as unknown as typeof URL.createObjectURL;
@@ -166,6 +171,91 @@ describe('share HTML file', () => {
     const { name, bytes } = await unpack(saved[0]!.blob);
     expect(name).toBe('tower.ifczip');
     expect(new TextDecoder().decode(bytes)).toBe('PK\u0003\u0004zipped edit');
+  });
+});
+
+describe('after 「저장」 the saved file is the document (23차)', () => {
+  // 전에는 처음 연 파일을 그대로 쥐어, 고쳐 저장한 뒤의 공유 HTML에 고치기 전 파일이 들었다(고친 것이 없다고 보아 연 원본을 그대로 넣는다)
+  const save = async (app: IfcApp, w: FakeWorker, file: Blob): Promise<void> => {
+    const n = w.sent.length;
+    const saving = app.save();
+    await until(() => w.sent.length > n && w.last('save'));
+    w.emit({ t: 'saved', req: w.last('save')!.req, file, report: REPORT });
+    await saving;
+    expect(app.snapshot().dirty).toBe(false);
+  };
+  const shared = async (app: IfcApp): Promise<string> => {
+    await share(app);
+    return new TextDecoder().decode((await unpack(saved.at(-1)!.blob)).bytes);
+  };
+  const contents = new Map<Blob, string>();
+  const remembered = (): string[][] => vi.mocked(rememberFile).mock.calls.map(([file, name]) => [name, contents.get(file) ?? '연 파일']);
+
+  it('puts the saved edits into the share file and keeps a copy of them in the recent list', async () => {
+    const { app, w } = await opened();
+    await edit(app, w);
+    const file = new Blob(['SAVED EDIT']);
+    contents.set(file, 'SAVED EDIT');
+    await save(app, w, file);
+    const asked = w.sent.length;
+    expect(await shared(app)).toBe('SAVED EDIT');
+    // 저장한 바이트를 그대로 쓴다(워커에 다시 묻지 않음)
+    expect(w.sent.slice(asked).filter((s) => s.msg.t === 'save')).toEqual([]);
+    expect(remembered()).toEqual([['house.ifc', '연 파일'], ['house.ifc', 'SAVED EDIT']]);
+    // 고치지 않고 다시 저장하면 최근 문서는 그대로
+    await save(app, w, new Blob(['SAVED EDIT']));
+    expect(await shared(app)).toBe('SAVED EDIT');
+    expect(remembered()).toHaveLength(2);
+  });
+
+  it('keeps the name chosen in the save dialog for the recent copy, and leaves a document opened from an address out of the list', async () => {
+    const { app, w } = await opened();
+    await edit(app, w);
+    vi.stubGlobal('showSaveFilePicker', async () => ({ name: 'house-2.ifc', createWritable: async () => ({ write: async () => {}, close: async () => {} }) }));
+    await save(app, w, new Blob(['SAVED EDIT']));
+    expect(remembered().map((r) => r[0])).toEqual(['house.ifc', 'house-2.ifc']);
+    vi.mocked(rememberFile).mockClear();
+    vi.stubGlobal('showSaveFilePicker', undefined);
+    void app.openFile(new Blob([SOURCE]), 'web.ifc', 'url', false, 'https://example.com/web.ifc');
+    await until(() => w.last('open')!.name === 'web.ifc');
+    w.emit({ t: 'index', req: w.last('open')!.req, data: smallIndex() });
+    w.emit({ t: 'geometryDone', req: w.last('open')!.req, products: 3, failed: 0 });
+    await tick();
+    await edit(app, w);
+    await save(app, w, new Blob(['SAVED WEB']));
+    expect(await shared(app)).toBe('SAVED WEB');
+    expect(remembered()).toEqual([]);
+  });
+
+  it('writes the time in the recent list, so that the copies before and after a save can be told apart', async () => {
+    const at = new Date(2026, 11, 22, 9, 5).getTime();
+    vi.mocked(listRecent).mockResolvedValueOnce([at + 3_600_000, at].map((time) => ({ id: String(time), name: 'house.ifc', size: 31_969, time })));
+    const { root } = await opened();
+    const rows = [...root.querySelectorAll('.recent-open .sub')].map((e) => e.textContent!);
+    expect(rows.map((t) => /\D(\d\d?:05)/.exec(t)?.[1]?.padStart(5, '0'))).toEqual(['10:05', '09:05']);
+  });
+
+  it('does not touch the next document when it was opened while the save was still being written', async () => {
+    const { app, w } = await opened();
+    await edit(app, w);
+    let written = (): void => {};
+    vi.stubGlobal('showSaveFilePicker', async () => ({ name: 'house.ifc', createWritable: async () => ({ write: () => new Promise<void>((r) => (written = r)), close: async () => {} }) }));
+    const saving = app.save();
+    await until(() => w.last('save'));
+    w.emit({ t: 'saved', req: w.last('save')!.req, file: new Blob(['SAVED EDIT']), report: REPORT });
+    await tick();
+    vi.stubGlobal('confirm', () => true);
+    void app.openFile(new Blob(['NEXT IFC']), 'next.ifc');
+    await until(() => w.last('open')!.name === 'next.ifc');
+    w.emit({ t: 'index', req: w.last('open')!.req, data: smallIndex() });
+    w.emit({ t: 'geometryDone', req: w.last('open')!.req, products: 3, failed: 0 });
+    await tick();
+    await edit(app, w);
+    written();
+    await saving;
+    vi.stubGlobal('showSaveFilePicker', undefined);
+    expect(app.snapshot().dirty).toBe(true);
+    expect(vi.mocked(rememberFile).mock.calls.map(([, name]) => name)).toEqual(['house.ifc', 'next.ifc']);
   });
 });
 

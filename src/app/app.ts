@@ -29,7 +29,7 @@ import { REDIRECT_TEXT, REFUSAL_TEXT, addressDialog, confirmCrossOrigin, crossOr
 import { classList, diagnosticsView, storeyList, typeList, type Diagnostic } from './panels';
 import { propsView } from './propsview';
 import { forgetRecent, listRecent, loadRecent, rememberFile, type RecentEntry } from './recent';
-import { saveBlob, saveReportDialog, type FileHandleLike } from './save';
+import { saveBlob, saveReportDialog, type FileHandleLike, type SaveOutcome } from './save';
 import type { MeasureKind, MeasureTool } from './measure';
 import type { SectionBoxTool } from './sectionbox';
 import { scheduleDialog } from './schedule';
@@ -154,6 +154,8 @@ export class IfcApp {
   private readonly rightTabs: ReturnType<typeof tabs>;
   private readonly leftPanel: HTMLElement;
   private readonly rightPanel: HTMLElement;
+  /** 패널이 3D 보기 위에 겹치는 좁은 화면인지(styles.css와 같은 폭) */
+  private readonly narrow: MediaQueryList | null;
   private readonly legendSlot: HTMLElement;
   private readonly sectionBar: HTMLElement;
   /** 섹션 박스 손잡이 칸(3D 보기 위 — 손잡이는 섹션 박스 도구가 넣는다, 9차) */
@@ -185,6 +187,8 @@ export class IfcApp {
    * 바이트를 메모리에 두지 않으므로 크기와 상관없이 쥐고, 주소로 받은 Blob(바이트가 메모리에 있다)은 SHARE_LIMIT까지만 쥔다(7차 — 전에는 File도 200 MB까지만)
    */
   private docFile: Blob | null = null;
+  /** 고쳐 저장해 주소(sourceUrl)의 파일이 이 문서와 다른지(23차 — 「다시 열기」가 그 주소에서 옛 파일을 받지 않게) */
+  private sourceStale = false;
   private readonly selected = new Set<ExpressId>();
   private primary: ExpressId | null = null;
   private propsToken = 0;
@@ -313,11 +317,13 @@ export class IfcApp {
     );
     this.rightPanel = h('aside', { class: 'panel right', 'aria-label': '정보' }, this.rightTabs.el);
     // 좁은 화면은 패널이 3D 보기를 덮으므로 처음에는 접어 둔다(도구 막대의 패널 단추로 연다)
-    if (typeof matchMedia === 'function' && matchMedia('(max-width: 759px)').matches) {
-      this.leftPanel.hidden = this.rightPanel.hidden = true;
-      setPressed(this.btn.left, false);
-      setPressed(this.btn.right, false);
+    this.narrow = typeof matchMedia === 'function' ? matchMedia('(max-width: 759px)') : null;
+    if (this.narrow?.matches) {
+      this.showPanel('left', false);
+      this.showPanel('right', false);
     }
+    // 두 패널을 연 채 휴대폰을 세로로 돌리면 겹치므로 위에 놓이는 오른쪽만 남긴다(23차)
+    this.narrow?.addEventListener?.('change', (e) => e.matches && !this.rightPanel.hidden && this.showPanel('left', false));
 
     this.viewHost = h('div', { class: 'viewport', tabindex: -1 });
     this.busyText = h('span', { class: 'busy-text' }, '');
@@ -527,7 +533,9 @@ export class IfcApp {
   }
 
   private recentRow(e: RecentEntry): HTMLElement {
-    const open = h('button', { type: 'button', class: 'recent-open' }, data(e.name, 'name'), h('span', { class: 'sub', translate: 'no' }, `${fmtBytes(e.size)} · ${new Date(e.time).toLocaleDateString()}`));
+    // 시각까지 적는다(23차): 고쳐 저장하면 같은 이름의 사본이 하나 더 생겨 날짜만으로는 앞뒤를 가를 수 없다
+    const when = new Date(e.time).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+    const open = h('button', { type: 'button', class: 'recent-open' }, data(e.name, 'name'), h('span', { class: 'sub', translate: 'no' }, `${fmtBytes(e.size)} · ${when}`));
     open.addEventListener('click', async () => {
       const blob = await loadRecent(e.id);
       if (!blob) {
@@ -726,7 +734,7 @@ export class IfcApp {
     this.updateEditButtons();
     const file = this.docFile;
     const source = this.sourceUrl ?? undefined;
-    const again = file ? () => void this.openFile(file, name, source ? 'url' : 'local', false, source) : source ? () => void this.openUrl(source, name) : null;
+    const again = file ? () => void this.openFile(file, name, source ? 'url' : 'local', false, source) : source && !this.sourceStale ? () => void this.openUrl(source, name) : null;
     this.notify(
       'error',
       lostEdits
@@ -823,6 +831,7 @@ export class IfcApp {
     this.saveHandle = undefined;
     this.sourceUrl = null;
     this.docFile = null;
+    this.sourceStale = false;
     this.selected.clear();
     this.primary = null;
     this.storeyOnly = this.planned = null;
@@ -1127,6 +1136,7 @@ export class IfcApp {
   isolateSelected(): void {
     const ids = this.selectedOrWarn();
     if (!ids) return;
+    this.leavePlan(ids);
     this.storeyOnly = null;
     this.vis.isolate(ids, '고른 것', true);
     this.visChanged();
@@ -1183,6 +1193,7 @@ export class IfcApp {
     this.search = new SearchPanel(d, {
       search: (f: Filter) => this.client.search(f),
       isolate: (ids, label) => {
+        this.leavePlan(ids);
         this.storeyOnly = null;
         this.vis.isolate(ids, label, true);
         this.visChanged();
@@ -1263,9 +1274,24 @@ export class IfcApp {
     } else {
       const n = t.nodeOf(id);
       const s = this.index?.storeys.find((x) => x.id === id);
-      this.vis.isolate(n >= 0 ? t.subtreeIds(n) : [id], s?.name || `#${id}`);
+      const ids = n >= 0 ? t.subtreeIds(n) : [id];
+      this.leavePlan(ids);
+      this.vis.isolate(ids, s?.name || `#${id}`);
     }
     this.visChanged();
+  }
+
+  /**
+   * 층 평면을 보던 중 그 층에 하나도 없는 요소들(ids)만 보게 되면 층 평면을 끈다(23차). 전에는 자른 높이가 그대로 남아
+   * 1층 평면에서 2층 「이 층만 보기」를 누르면 2층이 모두 잘려 빈 화면이었다. 그 층의 요소가 들었으면 평면 안에서 추려 보는 것이라 그대로 둔다
+   */
+  private leavePlan(ids: Iterable<ExpressId>): void {
+    const t = this.tree;
+    if (!t || this.planned === null) return;
+    const n = t.nodeOf(this.planned);
+    const own = new Set(n >= 0 ? t.subtreeIds(n) : [this.planned]);
+    for (const id of ids) if (own.has(id)) return;
+    this.clearSection();
   }
 
   /**
@@ -1446,6 +1472,8 @@ export class IfcApp {
     const name = this.docName;
     if (!this.index || !name || this.busy) return;
     const zip = /\.ifczip$/i.test(name);
+    const edited = this.dirty;
+    const b = this.builder;
     this.status.progress.hidden = false;
     this.status.geom.textContent = STAGE_TEXT.save;
     try {
@@ -1453,15 +1481,36 @@ export class IfcApp {
       const out = await saveBlob(file, name, this.saveHandle, zip);
       if (out.via === 'cancelled') return;
       trackExport('ifc');
-      this.saveHandle = out.handle ?? this.saveHandle;
-      this.dirty = false;
-      this.updateEditButtons();
+      // 저장하는 사이 문서를 닫거나 다른 파일을 열었으면 그 문서의 상태는 건드리지 않는다
+      if (b === this.builder) {
+        this.saveHandle = out.handle ?? this.saveHandle;
+        this.dirty = false;
+        this.updateEditButtons();
+        void this.keepSaved(file, out, edited);
+      }
       saveReportDialog(out.name, report, out);
     } catch (e) {
       this.notify('error', saveErrorText(e));
     } finally {
       this.saveDone();
     }
+  }
+
+  /**
+   * 저장한 파일을 이 문서의 원본으로 삼는다(23차). 전에는 처음 연 파일을 그대로 쥐어, 고쳐 저장한 뒤의 「공유용 HTML로 저장」이 고치기 전 파일을 넣고
+   * 워커가 멈춘 뒤의 「다시 열기」와 시작 화면 「최근 문서」도 고치기 전 것을 열었다. 쥐는 크기는 여는 때와 같다 — 메모리의 Blob은 SHARE_LIMIT까지,
+   * 더 크면 저장한 디스크 파일(고르기 창으로 저장한 때만). 최근 문서는 여는 때처럼 주소로 연 문서는 넣지 않고, 앞 사본은 그대로 둔다(이름·크기로 나뉜다)
+   */
+  private async keepSaved(file: Blob, out: SaveOutcome, edited: boolean): Promise<void> {
+    const b = this.builder;
+    const name = /\.ifc(zip)?$/i.test(out.name) ? out.name : this.docName!;
+    if (edited) {
+      this.sourceStale = true;
+      if (!this.sourceUrl) void rememberFile(file, name).then((ok) => ok && void this.refreshRecent());
+    }
+    const kept = file.size <= SHARE_LIMIT ? file : await out.handle?.getFile?.().catch(() => undefined);
+    // 고치지 않고 저장했으면 연 파일과 바이트가 같다 — 새로 쥐지 못해도 그것을 그대로 쓴다
+    if (b === this.builder && (kept || edited)) this.docFile = kept ?? null;
   }
 
   /** 저장 진행을 걷고 상태 막대를 형상 글로 되돌린다 */
@@ -1473,7 +1522,7 @@ export class IfcApp {
 
   /**
    * 공유용 HTML로 저장(opencad-site-kit/share-html): 받는 사람이 아무 브라우저에서 이 앱으로 모형을 보는 HTML 한 파일.
-   * 편집하지 않은 문서는 연 원본 바이트를 그대로, 편집한 문서는 「저장」이 만드는 바이트(원본이 .ifczip이면 .ifczip, 머리 시각 갱신)를 품는다.
+   * 편집하지 않은 문서는 연 원본(고쳐 저장했으면 저장한 파일 — keepSaved) 바이트를 그대로, 편집한 문서는 「저장」이 만드는 바이트(원본이 .ifczip이면 .ifczip, 머리 시각 갱신)를 품는다.
    * 이름은 원본 이름 그대로(<이름>.html), 언어는 지금 화면 언어. 공유 모듈은 이때 나눠 받는다.
    * 방문 통계: 저장을 마치면(고르기 창 취소가 아니면) 내보내기 html로 센다(export_complete — 파일 이름·내용은 보내지 않음).
    */
@@ -1887,10 +1936,16 @@ export class IfcApp {
     openDialog(dlg);
   }
 
+  /** 패널 단추. 좁은 화면은 두 패널이 같은 자리에 겹치므로 하나를 열면 다른 하나를 접는다(23차 — 전에는 속성을 연 채 「왼쪽 패널」을 누르면 단추만 눌리고 패널은 속성 밑에 가려졌다) */
   private togglePanel(side: 'left' | 'right'): void {
-    const p = side === 'left' ? this.leftPanel : this.rightPanel;
-    p.hidden = !p.hidden;
-    setPressed(side === 'left' ? this.btn.left : this.btn.right, !p.hidden);
+    const on = !!(side === 'left' ? this.leftPanel : this.rightPanel).hidden;
+    this.showPanel(side, on);
+    if (on && this.narrow?.matches) this.showPanel(side === 'left' ? 'right' : 'left', false);
+  }
+
+  private showPanel(side: 'left' | 'right', on: boolean): void {
+    (side === 'left' ? this.leftPanel : this.rightPanel).hidden = !on;
+    setPressed(side === 'left' ? this.btn.left : this.btn.right, on);
   }
 
   toggleTheme(): void {
