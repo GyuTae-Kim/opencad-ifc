@@ -114,7 +114,9 @@ export async function installLocalization(
     for (const el of [trigger, menu]) if (el && el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label);
     for (const item of menu?.querySelectorAll('button') ?? []) if (item.getAttribute('aria-label') !== item.textContent) item.setAttribute('aria-label', item.textContent ?? '');
     if (trigger && trigger.title !== label) trigger.title = label;
-    const host = root.querySelector('.topbar .lang-slot, .topbar, header');
+    // 보이는 화면의 머리 막대에 둔다: 시작 화면 ↔ 문서를 연 화면(27차 — 전에는 늘 첫 막대인 시작 화면에 있어 문서를 연 동안 보이지 않았다)
+    const bars = [...root.querySelectorAll('.topbar, header')];
+    const host = bars.find((bar) => !bar.closest('[hidden]')) ?? bars[0];
     if (host) {
       control.element.classList.remove('language-control-floating');
       if (control.element.parentNode !== host) host.append(control.element);

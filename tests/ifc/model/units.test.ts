@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decodeValue, formatNumber, modelUnits, readUnit, toModelUnit, valueLabel, withUnit } from '../../../src/ifc/model';
 import { StepEnum, StepTyped } from '../../../src/kernel/part21';
+import { convertUnit, defaultUnit, typedUnit } from '../../../src/ifc/model/units';
 import { bare, ifc2x3, ifc4 } from './helpers';
 
 describe('단위', () => {
@@ -60,6 +61,24 @@ describe('단위', () => {
     expect(decodeValue(s, new StepTyped('IFCRATIOMEASURE', 0.5), u).value).toEqual({ k: 'num', v: 0.5 });
     expect(decodeValue(s, new StepEnum('STANDARD'), u).value).toEqual({ k: 'enum', v: ['STANDARD'] });
     expect(decodeValue(s, null, u).value).toEqual({ k: 'none' });
+  });
+
+  it('넣은 단위 글 읽기(27차): 기호·이름·대소문자·제곱 글, 모르거나 뜻이 갈리면 읽지 않는다', () => {
+    const si = (text: string, type = 'LENGTHUNIT') => typedUnit(text, defaultUnit(type))?.toSI;
+    for (const [text, m] of [['mm', 1e-3], ['MM', 1e-3], ['㎜', 1e-3], ['cm', 1e-2], ['M', 1], ['km', 1e3], ['in', 0.0254], ['Inches', 0.0254], ['"', 0.0254], ["'", 0.3048], ['feet', 0.3048], ['yd', 0.9144]] as const)
+      expect.soft(si(text), text).toBeCloseTo(m, 12);
+    for (const text of ['m²', 'm2', 'm^2', '㎡', 'M2']) expect.soft(si(text, 'AREAUNIT'), text).toBe(1);
+    expect(si('sq ft', 'AREAUNIT')).toBeCloseTo(0.09290304, 12);
+    expect(si('mm²', 'AREAUNIT')).toBeCloseTo(1e-6, 15);
+    expect(si('L', 'VOLUMEUNIT')).toBeCloseTo(1e-3, 12);
+    expect(si('MPa', 'PRESSUREUNIT')).toBe(1e6);
+    expect(si('t', 'MASSUNIT')).toBe(1000);
+    for (const [text, type] of [['mpa', 'PRESSUREUNIT'], ['foo', 'LENGTHUNIT'], ['m²', 'LENGTHUNIT'], ['kg', 'LENGTHUNIT'], ['m', 'MONETARYUNIT']] as const) expect.soft(si(text, type), `${text} ${type}`).toBeUndefined();
+    // 척도 단위와 같은 기호면 그 단위 그대로(모형이 정한 배율·유도 단위)
+    const own = { type: 'THERMALTRANSMITTANCEUNIT', symbol: 'W/(m²·K)', toSI: 1, id: 7 };
+    expect(typedUnit('W/(m2·K)', own)).toBe(own);
+    const kelvin = defaultUnit('THERMODYNAMICTEMPERATUREUNIT');
+    expect(convertUnit(294.15, kelvin, typedUnit('°C', kelvin)!)).toBeCloseTo(21, 9);
   });
 
   it('숫자·단위 표시', () => {

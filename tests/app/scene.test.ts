@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildFilter, condValue } from '../../src/app/filter';
+import { buildFilter, condValue, halfFilled } from '../../src/app/filter';
 import { SceneBuilder, meshId, parseMeshId } from '../../src/app/scene';
 import { boxPlanes, planCutZ } from '../../src/app/section';
 import { colorGroups } from '../../src/app/colorby';
@@ -76,7 +76,7 @@ describe('search filters', () => {
         ],
         'or',
       ),
-    ).toEqual({ k: 'or', of: [{ k: 'prop', pset: 'Pset_WallCommon', prop: 'IsExternal', op: '=', value: true }, { k: 'storey', ids: [4] }] });
+    ).toEqual({ k: 'or', of: [{ k: 'prop', pset: 'Pset_WallCommon', prop: 'IsExternal', op: '=', value: 'true' }, { k: 'storey', ids: [4] }] });
     expect(buildFilter([{ k: 'prop', pset: 'Q', prop: 'Area', op: 'exists', value: 'ignored' }])).toEqual({ k: 'prop', pset: 'Q', prop: 'Area', op: 'exists' });
   });
 
@@ -87,12 +87,33 @@ describe('search filters', () => {
     // 26차: 전에는 글로 넘어가 워커가 앞의 1만 읽었다(「보다 큼 1,200」 = 1보다 큼)
     expect(condValue('>', '1,200')).toBe(1200);
     expect(condValue('<', '3000 mm')).toBe('3000 mm');
+    // 27차: 단위를 붙인 쉼표 수도 읽고, 날짜·모르는 글은 그대로
+    expect(condValue('>', '1,200 mm')).toBe('1200 mm');
+    expect(condValue('>', '１，２００ ｍｍ')).toBe('1200 mm');
+    expect(condValue('<', '\u22125 °C')).toBe('-5 °C');
+    expect(condValue('>', '2026-01-01')).toBe('2026-01-01');
+    expect(condValue('>', '1 200')).toBe('1 200');
     // 같음·다름은 글 속성과도 견주므로 넣은 글과 읽은 수 둘로
     const by = (op: '=' | '!=', value: string) => buildFilter([{ k: 'prop', pset: 'Q', prop: 'A', op, value }]);
     const one = { k: 'prop', pset: 'Q', prop: 'A' };
     expect(by('=', '1,200')).toEqual({ k: 'or', of: [{ ...one, op: '=', value: '1,200' }, { ...one, op: '=', value: 1200 }] });
     expect(by('!=', '1,200')).toEqual({ k: 'and', of: [{ ...one, op: '!=', value: '1,200' }, { ...one, op: '!=', value: 1200 }] });
     expect(by('=', '벽, 기둥')).toEqual({ ...one, op: '=', value: '벽, 기둥' });
+    // 27차: 전에는 「007」을 7로, 「1.10」을 1.1로 바꿔 보내 글로 적힌 번호를 찾지 못했다
+    for (const code of ['007', '1.10', '90', 'true']) expect(by('=', code)).toEqual({ ...one, op: '=', value: code });
+    expect(by('=', '1,200 mm')).toEqual({ k: 'or', of: [{ ...one, op: '=', value: '1,200 mm' }, { ...one, op: '=', value: '1200 mm' }] });
+  });
+
+  it('tells a half-filled property row from an untouched one (27차)', () => {
+    const row = (pset: string, prop: string, value: string, op: '=' | 'exists' = '=') => halfFilled({ k: 'prop', pset, prop, op, value });
+    expect(row('', '', '')).toBe(false);
+    expect(row('PS', 'Len', '3')).toBe(false);
+    expect(row('PS', 'Len', ' ')).toBe(true);
+    expect(row('', 'Len', '3')).toBe(true);
+    expect(row('PS', '', '3')).toBe(true);
+    expect(row('PS', 'Len', '', 'exists')).toBe(false);
+    expect(row('PS', '', '', 'exists')).toBe(true);
+    expect(halfFilled({ k: 'attr', name: 'Name', op: '~', value: '' })).toBe(false);
   });
 });
 

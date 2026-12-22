@@ -619,6 +619,19 @@ describe('text size of the fields on a touch device (23차)', () => {
   });
 });
 
+describe('language list of the shared language button (27차)', () => {
+  it('floats under the button in the app and on the CSV converter page instead of falling to the end of the page', () => {
+    // 목록은 body 끝에 붙는다. 앱에는 이 규칙이 없어 화면 맨 아래에 한 줄로 붙고 화면이 밀려 머리 막대가 사라졌다
+    for (const file of ['src/app/styles.css', 'src/convert/convert.css']) {
+      const css = readFileSync(file, 'utf8').replace(/\/\*[^]*?\*\//g, '');
+      const rule = (sel: string): string => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1]!.split(',').some((x) => x.trim() === sel)).map((m) => m[2]!).join(';');
+      expect.soft(rule('.language-list'), file).toMatch(/position: fixed/);
+      expect.soft(rule('.language-list button'), file).toMatch(/width: 100%/);
+      expect.soft(css, file).toMatch(/\.language-list button\[aria-checked=["']true["']\]::after/);
+    }
+  });
+});
+
 describe('toolbar menu (21차)', () => {
   it('stays inside the screen however wide its longest item is once translated', async () => {
     const anchor = document.createElement('button');

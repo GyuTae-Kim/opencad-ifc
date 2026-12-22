@@ -213,6 +213,10 @@ export class IfcApp {
   private readonly looks = new Map<string, string>();
   /** 측정 중인 종류(null = 측정 안 함) */
   private measureKind: MeasureKind | null = null;
+  /** 마지막 거리 측정 — 층 평면을 켜고 끌 때 상태 막대 글을 「평면 거리」·「거리」로 다시 쓴다(27차) */
+  private measured: MeasureResult | null = null;
+  /** 옮겨 넣은 상태 막대 글의 한국어 원문(say) */
+  private readonly said = new Map<HTMLElement, string>();
   /** 각도·면적 측정(뷰어와 함께 받는다) */
   private mtool: MeasureTool | null = null;
   /** 섹션 박스 손잡이(뷰어와 함께 받는다, 9차) */
@@ -290,7 +294,7 @@ export class IfcApp {
       this.btn.theme,
       this.btn.more,
     );
-    const top = h('header', { class: 'topbar work-top' }, h('span', { class: 'brand' }, icon('building', 18), h('span', { class: 'brand-name' }, 'IFC 뷰어')), this.docNameEl, toolbar, h('span', { class: 'lang-slot' }));
+    const top = h('header', { class: 'topbar work-top' }, h('span', { class: 'brand' }, icon('building', 18), h('span', { class: 'brand-name' }, 'IFC 뷰어')), this.docNameEl, toolbar);
 
     this.leftBody = { tree: h('div', { class: 'pane' }), classes: h('div', { class: 'pane' }), types: h('div', { class: 'pane' }), storeys: h('div', { class: 'pane' }), search: h('div', { class: 'pane' }) };
     this.leftTabs = tabs(
@@ -383,7 +387,7 @@ export class IfcApp {
       if (files.length) void this.openFirst(files);
     });
     document.addEventListener('keydown', (e) => this.onKey(e));
-    this.root.addEventListener('languagechange', () => this.relabelCube());
+    this.root.addEventListener('languagechange', () => this.relabel());
     void this.refreshRecent();
     this.weChatNoticeReady = this.showWeChatNotice();
   }
@@ -479,7 +483,7 @@ export class IfcApp {
     return h(
       'div',
       { class: 'start-screen' },
-      h('header', { class: 'topbar start-top' }, h('span', { class: 'brand' }, icon('building', 18), h('span', { class: 'brand-name' }, APP_NAME)), h('span', { class: 'grow' }), theme, h('span', { class: 'lang-slot' })),
+      h('header', { class: 'topbar start-top' }, h('span', { class: 'brand' }, icon('building', 18), h('span', { class: 'brand-name' }, APP_NAME)), h('span', { class: 'grow' }), theme),
       h(
         'div',
         { class: 'start' },
@@ -895,12 +899,13 @@ export class IfcApp {
         const v = this.opts.viewer?.(this.viewHost) ?? new core.Viewer3d(this.viewHost, { theme: this.theme, grid: false, viewCube: true, axes: true });
         this.viewer = v;
         this.cubeLabels = core.CUBE_FACES.map((f) => f.label);
-        this.relabelCube();
+        void this.relabelCube();
         this.wireViewer(v);
         this.mtool = new core.MeasureTool(v, {
           status: (text) => this.measureStatus(text),
           units: () => ({ length: this.index?.lengthUnit ?? { name: 'm', toMetre: 1 }, area: this.index?.areaUnit }),
           mesh: (id) => this.builder?.mesh(id),
+          plan: () => this.planned !== null,
         });
         // 면적 측정: 마우스·펜 아래 면 미리 강조(8차)
         this.mtool.watchHover(this.viewHost);
@@ -944,11 +949,26 @@ export class IfcApp {
     return start;
   }
 
-  private relabelCube(): void {
+  private async relabelCube(): Promise<void> {
     if (!this.cubeLabels) return;
-    void loadViewerCore().then((core) => {
-      core.CUBE_FACES.forEach((f, i) => ((f as { label: string }).label = uiText(this.cubeLabels![i] ?? f.label)));
-    });
+    const core = await loadViewerCore();
+    core.CUBE_FACES.forEach((f, i) => ((f as { label: string }).label = uiText(this.cubeLabels![i] ?? f.label)));
+  }
+
+  /**
+   * 연 채로 화면 언어를 바꾼 뒤(27차), 옮긴 글을 넣어 번역층이 원문을 모르는 자리를 새 언어로 다시 쓴다: 되돌리기·다시 하기 설명글,
+   * 상태 막대의 측정·섹션 박스 글, 캔버스에 그린 뷰 큐브 면 글과 거리 글상자(그릴 때마다 만든다)
+   */
+  private relabel(): void {
+    this.updateEditButtons();
+    for (const [el, ko] of this.said) el.textContent = uiText(ko);
+    void this.relabelCube().then(() => this.viewer?.renderNow());
+  }
+
+  /** 한국어 원문을 화면 언어로 넣고 원문을 기억한다(언어를 바꾸면 relabel이 다시 옮긴다) */
+  private say(el: HTMLElement, ko: string): void {
+    this.said.set(el, ko);
+    el.textContent = uiText(ko);
   }
 
   private wireViewer(v: Viewer3d): void {
@@ -1156,6 +1176,7 @@ export class IfcApp {
   }
 
   private visChanged(): void {
+    this.onMeasure(this.measured);
     this.applyVisibility();
     this.applyLooks();
     this.renderIsolated();
@@ -1774,6 +1795,7 @@ export class IfcApp {
     this.sectionBar.hidden = true;
     if (this.planned !== null) {
       this.planned = null;
+      this.onMeasure(this.measured);
       this.viewer?.setProjection('perspective');
       // 층 목록 「평면」 눌림도 걷는다(10차 — 단면 메뉴 「단면 끄기」로 끈 뒤에도 눌려 보였다. 층 격리는 그대로라 「이 층만 보기」는 눌린 채).
       // 초점이 든 목록은 다시 그리지 않는다(visChanged와 같은 규칙)
@@ -1788,6 +1810,7 @@ export class IfcApp {
   setMeasure(kind: MeasureKind | null): void {
     if (kind && this.toolsWithoutViewer()) return;
     this.measureKind = kind;
+    this.measured = null;
     this.btn.measure.classList.toggle('on', !!kind);
     const v = this.viewer;
     if (v) {
@@ -1809,19 +1832,20 @@ export class IfcApp {
   private measureStatus(text: string | null): void {
     const kind = this.measureKind;
     this.status.measure.hidden = !kind;
-    if (kind) this.status.measure.textContent = uiText(text ?? MEASURES.find((m) => m[0] === kind)![3]);
+    if (kind) this.say(this.status.measure, text ?? MEASURES.find((m) => m[0] === kind)![3]);
   }
 
   /** 섹션 박스 크기 글(한국어 원문 — null이면 감춘다) */
   private boxStatus(text: string | null): void {
     this.status.box.hidden = !text;
-    this.status.box.textContent = text ? uiText(text) : '';
+    this.say(this.status.box, text ?? '');
   }
 
   private onMeasure(m: MeasureResult | null): void {
+    this.measured = m;
     if (this.measureKind !== 'distance') return;
     this.status.measure.hidden = false;
-    this.status.measure.textContent = uiText((m && this.mtool?.distanceLines(m)[0]) || '두 점을 누르세요');
+    this.say(this.status.measure, (m && this.mtool?.distanceLines(m)[0]) || '두 점을 누르세요');
   }
 
   private async colorBy(path: PropPath): Promise<void> {

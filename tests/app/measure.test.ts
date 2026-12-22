@@ -67,6 +67,9 @@ class FakeViewer {
     this.hoverCbs.add(cb);
     return () => this.hoverCbs.delete(cb);
   }
+  setView(): Promise<void> {
+    return Promise.resolve();
+  }
   setMeasureMode(on: boolean): void {
     this.measureMode = on;
     if (!on) this.points = [];
@@ -614,6 +617,43 @@ describe('measuring in the app', () => {
     expect(status().textContent).toBe('두 점을 누르세요');
   });
 
+  it('measures the plan distance and the plan angle while a storey plan is on, whatever heights the points snapped to (27차)', async () => {
+    const { app, fake, key, status, release } = await opened();
+    key('m');
+    // 너비 1.2 m 창: 한쪽은 창턱(z 0.9), 다른 쪽은 절단면(z 1.2)에 붙었다
+    const m = { a: [1, 0, 0.9], b: [2.2, 0, 1.2], distance: Math.hypot(1.2, 0.3), dx: 1.2, dy: 0, dz: 0.3 } as MeasureResult;
+    const label = (): string[] => fake.format!({ ...m, units: 'm' } as Parameters<MeasureFormat>[0], { lines: ['core'] } as Parameters<MeasureFormat>[1]);
+    fake.measureCb!(m);
+    expect(status().textContent).toBe('거리 1236.9 mm');
+    app.planStorey(4);
+    // 켜고 끄면 재어 둔 글도 바뀐다
+    expect(status().textContent).toBe('평면 거리 1200.0 mm');
+    expect(label()).toEqual(['평면 거리 1200.0 mm', 'ΔX 1200.0 mm  ΔY 0.0 mm']);
+    app.clearSection();
+    expect(status().textContent).toBe('거리 1236.9 mm');
+    app.planStorey(4);
+    app.planStorey(null);
+    expect(status().textContent).toBe('거리 1236.9 mm');
+    expect(label()[1]).toBe('ΔX 1200.0 mm  ΔY 0.0 mm  ΔZ 300.0 mm');
+    // 각도: 위에서 본 직각 — 점의 높이가 달라도 90°
+    const corner = (): void => {
+      for (const p of [[1, 0, 0], [0, 0, 1.2], [0, 2, 3]] as [number, number, number][]) {
+        fake.commit(p);
+        release();
+      }
+    };
+    app.planStorey(4);
+    key('a');
+    corner();
+    expect(status().textContent).toBe('평면 각도 90°');
+    expect(fake.notes).toEqual([{ kind: 'angle', a: [0, 0, 0], b: [1, 0, 0], c: [0, 2, 0], label: '90°' }]);
+    app.planStorey(null);
+    key('m');
+    key('a');
+    corner();
+    expect(status().textContent).toBe('각도 120.925°');
+  });
+
   it('offers the three kinds in the measure button menu, switches between them and shows the keys', async () => {
     const { root, fake, key, status } = await opened();
     const button = root.querySelector<HTMLButtonElement>('[aria-label="측정"]')!;
@@ -636,6 +676,22 @@ describe('measuring in the app', () => {
     items()[3]!.click();
     expect(status().hidden).toBe(true);
     expect(button.classList.contains('on')).toBe(false);
+  });
+
+  it('rewrites the measure status in the new language when the language changes while a document is open (27차)', async () => {
+    const { app, root, fake, key, status } = await opened();
+    const change = (l: string): void => {
+      setScreenLanguage(l);
+      root.dispatchEvent(new CustomEvent('languagechange', { detail: l }));
+    };
+    key('m');
+    change('de');
+    expect(status().textContent).toBe('Klicken Sie auf zwei Punkte');
+    fake.measureCb!({ a: [0, 0, 0], b: [1, 0, 0], distance: 1, dx: 1, dy: 0, dz: 0 } as MeasureResult);
+    const texts = ['en', 'ja', 'zh-CN', 'ko', 'de'].map((l) => (change(l), status().textContent));
+    expect(texts).toEqual(['Distance 1000.0 mm', '距離 1000.0 mm', '距离 1000.0 mm', '거리 1000.0 mm', 'Abstand 1000.0 mm']);
+    app.planStorey(4);
+    expect(status().textContent).toBe('Abstand im Grundriss 1000.0 mm');
   });
 
   it('shows the measure prompts and results in the screen language', async () => {

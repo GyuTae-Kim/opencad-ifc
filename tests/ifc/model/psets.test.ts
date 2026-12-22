@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { ATTRIBUTES_SET_NAME, elementInfo, materialOf, pathValue, propEntry, schedule, search } from '../../../src/ifc/model';
 import { openIfc } from '../../../src/ifc/parse';
+import de from '../../../site/locales/de.json';
+import en from '../../../site/locales/en.json';
+import ja from '../../../site/locales/ja.json';
+import zh from '../../../site/locales/zh-CN.json';
 import { ifc2x3, ifc4, prop, set } from './helpers';
 
 describe('속성 패널(IFC4)', () => {
@@ -412,5 +416,106 @@ describe('목록·열거 값의 숫자 검색과 한쪽만 있는 범위 글(5�
     // 속성 칸에 보이는 글로 찾기 — 고치기 전: 범례·일람표 글이 「10 – 30 °C」라 속성 칸 글 「10 ~ 30 °C」로는 찾지 못했다
     expect(find('Range', '=', '10 ~ 30 °C')).toEqual([100]);
     expect(find('MinOnly', '=', '10 °C ~')).toEqual([100]);
+  });
+});
+
+/**
+ * 검색에 넣은 글(27차, 실제 저장소 — mm 모형). 요소마다 값이 달라 손으로 답을 센다.
+ * - Len: #101 1000 mm · #102 1 m(따로 붙은 단위) · #103 12 in · #104 3000 mm · #105 값 없음 · #106 12.3456789 mm
+ * - Code(글): 007 · 7 · 빈 글 · 1.10 · 1.1 · 90 min, Flag: 참 · 거짓 · 알 수 없음, Li: 10·30 mm · 30 m, En: 빈 열거, Day: 날짜
+ */
+const TYPED_PROPS = (() => {
+  const L = (v: string) => `IFCLENGTHMEASURE(${v})`;
+  const T = (v: string) => `IFCLABEL('${v}')`;
+  const one = (n: string, v: string, unit = '$') => `IFCPROPERTYSINGLEVALUE('${n}',$,${v},${unit})`;
+  const rows: string[][] = [
+    [one('Len', L('1000.')), one('Code', T('007')), one('Flag', 'IFCBOOLEAN(.T.)'), `IFCPROPERTYLISTVALUE('Li',$,(${L('10.')},${L('30.')}),$)`, one('Day', "IFCDATE('2026-03-01')")],
+    [one('Len', L('1.'), '#12'), one('Code', T('7')), one('Flag', 'IFCBOOLEAN(.F.)'), `IFCPROPERTYLISTVALUE('Li',$,(${L('30.')}),#12)`, one('Day', "IFCDATE('2026-11-30')")],
+    [one('Len', L('12.'), '#13'), one('Code', T('')), one('Flag', 'IFCLOGICAL(.U.)'), "IFCPROPERTYENUMERATEDVALUE('En',$,$,$)"],
+    [one('Len', L('3000.')), one('Code', T('1.10')), `IFCPROPERTYBOUNDEDVALUE('Rng',$,${L('2.')},${L('1.')},#12,$)`],
+    [one('Len', '$'), one('Code', T('1.1')), one('Ratio', 'IFCREAL(5.)')],
+    [one('Len', L('12.3456789')), one('Code', T('90 min'))],
+  ];
+  const lines = ['#10=IFCUNITASSIGNMENT((#11));', '#11=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);', '#12=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);'];
+  lines.push("#13=IFCCONVERSIONBASEDUNIT(#14,.LENGTHUNIT.,'INCH',#15);", '#14=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);', '#15=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.0254),#12);');
+  let n = 1000;
+  rows.forEach((props, i) => {
+    const wall = 101 + i;
+    const ids = props.map((p) => (lines.push(`#${++n}=${p};`), `#${n}`));
+    const guid = (k: number) => `'${String(k).padStart(22, '0')}'`;
+    lines.push(`#${wall}=IFCWALL(${guid(wall)},$,'W${i + 1}',$,$,$,$,$,$);`);
+    lines.push(`#${200 + i}=IFCPROPERTYSET(${guid(200 + i)},$,'PS',$,(${ids.join(',')}));`, `#${300 + i}=IFCRELDEFINESBYPROPERTIES(${guid(300 + i)},$,$,$,(#${wall}),#${200 + i});`);
+  });
+  return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('typed.ifc','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;
+})();
+
+describe('검색에 넣은 글과 속성 칸에 보이는 값(27차, 실제 저장소)', async () => {
+  const { store } = await openIfc(new TextEncoder().encode(TYPED_PROPS));
+  /** 맞는 벽의 번호(1~6)를 이은 글 */
+  const find = (prop: string, op: '=' | '!=' | '<' | '>' | '~' | 'exists', value?: string | number) =>
+    Array.from(search(store, { k: 'prop', pset: 'PS', prop, op, value }), (id) => id - 100).join('');
+
+  it('단위를 붙인 수는 그 단위로 견준다 — 단위 글을 버려 「> 1 m」이 1 mm보다 큰 것을 모두 찾던 것', () => {
+    expect.soft(find('Len', '>', '1 m')).toBe('4'); // 고치기 전: 12346
+    expect.soft(find('Len', '<', '1 m')).toBe('36'); // 고치기 전: 없음
+    expect.soft(find('Len', '=', '1 m')).toBe('12'); // 고치기 전: 없음
+    expect.soft(find('Len', '!=', '1 m')).toBe('346');
+    expect.soft(find('Len', '=', '12 in')).toBe('3'); // 고치기 전: 없음(12 mm로 읽음)
+    expect.soft(find('Len', '=', '12"')).toBe('3');
+    expect.soft(find('Len', '=', '304.8')).toBe('3');
+    expect.soft(find('Len', '=', '1000 mm')).toBe('12');
+    expect.soft(find('Li', '=', '30 m')).toBe('2'); // 고치기 전: 12
+    expect.soft(find('Li', '=', '30')).toBe('1');
+    expect.soft(find('Rng', '>', '150 cm')).toBe('4');
+    expect.soft(find('Rng', '<', '90 cm')).toBe('');
+    // 모르는 단위나 단위 없는 수(IfcReal)에 붙인 단위는 넘겨짚지 않는다
+    expect.soft(find('Len', '>', '1 foo')).toBe('');
+    expect.soft(find('Ratio', '>', '1 m')).toBe('');
+    expect.soft(find('Ratio', '>', '1')).toBe('5');
+  });
+
+  it('속성 칸에 보이는 수를 그대로 넣어도 찾고, 같음·보다 작음·보다 큼이 겹치지 않는다', () => {
+    expect.soft(find('Len', '=', '12.3457')).toBe('6'); // 고치기 전: 없음(파일 값 12.3456789)
+    expect.soft(find('Len', '=', '12.3457 mm')).toBe('6');
+    expect.soft(find('Len', '!=', '12.3457')).toBe('1234');
+    expect.soft(find('Len', '<', '12.3457')).toBe('');
+    expect.soft(find('Len', '>', '12.3457')).toBe('1234');
+    expect.soft(find('Len', '=', '12.3456')).toBe('');
+    expect.soft(find('Len', '=', '3.28084 ft')).toBe('12');
+  });
+
+  it('글로 적힌 번호는 글로 견준다 — 「007」이 「7」을, 「1.10」이 「1.1」을 찾지 않게', () => {
+    expect.soft(find('Code', '=', '007')).toBe('1');
+    expect.soft(find('Code', '=', '7')).toBe('2');
+    expect.soft(find('Code', '=', '1.10')).toBe('4');
+    expect.soft(find('Code', '=', '1.1')).toBe('5');
+    expect.soft(find('Code', '>', '60')).toBe('6');
+    expect.soft(find('Code', '>', '60 min')).toBe('6');
+    expect.soft(find('Code', '>', '1 h')).toBe('');
+  });
+
+  it('날짜는 이른 차례로 견준다(IfcDate — 전에는 연도만 견줘 같은 해의 「보다 큼」이 비었다)', () => {
+    expect.soft(find('Day', '>', '2026-06-01')).toBe('2');
+    expect.soft(find('Day', '<', '2026-06-01')).toBe('1');
+    expect.soft(find('Day', '>', '2025-06-01')).toBe('12');
+    expect.soft(find('Day', '=', '2026-03-01')).toBe('1');
+  });
+
+  it('빈 글·빈 열거는 값이 없는 것 — 범례 「(값 없음)」과 같다', () => {
+    expect.soft(find('Code', 'exists')).toBe('12456'); // 고치기 전: 123456
+    expect.soft(find('Code', '!=', '7')).toBe('1456'); // 고치기 전: 13456
+    expect.soft(find('En', 'exists')).toBe(''); // 고치기 전: 3
+    expect.soft(find('En', '!=', 'A')).toBe('');
+  });
+
+  it('논리 값은 속성 칸이 다섯 언어로 보이는 낱말로도 찾는다', () => {
+    const words = (ko: string): string[] => [ko, ...[de, en, ja, zh].map((d) => (d as Record<string, string>)[ko]!)];
+    for (const [ko, who] of [['예', '1'], ['아니요', '2'], ['알 수 없음', '3']] as const)
+      for (const w of words(ko)) {
+        expect.soft(find('Flag', '=', w), `= ${w}`).toBe(who);
+        expect.soft(find('Flag', '~', w), `포함 ${w}`).toBe(who);
+        expect.soft(find('Flag', '!=', w), `다름 ${w}`).toBe('123'.replace(who, ''));
+      }
+    expect.soft(find('Flag', '~', '1')).toBe('');
   });
 });
