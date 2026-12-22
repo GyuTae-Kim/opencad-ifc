@@ -6,6 +6,7 @@
 export { planProductJob, productAnchor, productMatrix } from './product';
 export { buildProducts, resetGeometrySession } from './jobs';
 export { worldMatrix } from './objectplacement';
+export { gridLines } from './grids';
 export { axis2Placement3D, axis2Placement2D, placementMatrix, transformOperator, toScene } from './placement';
 export { chooseBody, productBody, contextWcs, modelContext, readUnits, type BodyChoice } from './context';
 export { resolveItemColors, itemStyle, styleColor, materialColor, layerColor, classColor, DEFAULT_COLOR } from './styles';

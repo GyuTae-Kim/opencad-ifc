@@ -5,10 +5,11 @@ import '../../site/i18n.mjs';
 import { IfcApp, readBytes } from '../../src/app/app';
 import { ModelClient, type WorkerLike } from '../../src/app/client';
 import { scheduleCsv } from '../../src/app/csv';
-import { editCommand, fixedWhy, inputType, parseInput, propsView, replaceProps, withSameType, type PropsHost } from '../../src/app/propsview';
-import { fmtValue, readNumber } from '../../src/app/format';
+import { editCommand, fixedWhy, inputType, parseBounds, parseInput, propsView, replaceProps, withSameType, type PropsHost } from '../../src/app/propsview';
+import { fmtCount, fmtValue, readNumber } from '../../src/app/format';
+import { relationsView } from '../../src/app/relationsview';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
-import type { EditCommand, PropertyView, PropPath, ScheduleResult, ToModel } from '../../src/contracts';
+import type { EditCommand, PropertyView, PropPath, RelationItem, ScheduleResult, ToModel } from '../../src/contracts';
 import { ModelSession } from '../../src/worker/session';
 import { wallInfo, until } from './fakes';
 
@@ -138,7 +139,7 @@ describe('property panel', () => {
       const { cell, button } = show({ entity: 'IfcPropertyBoundedValue' });
       expect([button.title, button.getAttribute('aria-expanded')]).toEqual(['고칠 수 없는 까닭', 'false']);
       button.click();
-      expect([cell.querySelector('.why')!.textContent, button.getAttribute('aria-expanded')]).toEqual(['하한·상한이 있는 범위 값이라 여기서 고칠 수 없습니다.', 'true']);
+      expect([cell.querySelector('.why')!.textContent, button.getAttribute('aria-expanded')]).toEqual(['하한·상한이 비었거나 수가 아니거나 형이 섞인 범위 값이라 고칠 수 없습니다.', 'true']);
       button.click();
       expect([cell.querySelector('.why')!.textContent, button.getAttribute('aria-expanded')]).toEqual(['', 'false']);
       const kinds = ['IfcPropertyEnumeratedValue', 'IfcPropertyListValue', 'IfcPropertyTableValue', 'IfcPropertyReferenceValue', 'IfcPropertySingleValue', 'IfcDoorLiningProperties'];
@@ -146,6 +147,98 @@ describe('property panel', () => {
       expect(new Set(why).size).toBe(kinds.length);
       setScreenLanguage('en');
       for (const w of why) expect(uiText(w), w).not.toBe(w);
+    });
+
+    // 37차
+    const range: Partial<PropertyView> = { value: { k: 'range', lower: 18, upper: 26, unit: '°C' }, valueType: 'IFCREAL', entity: 'IfcPropertyBoundedValue', editable: true, bounds: [18, 26, null] };
+    it('edits the bounds and the set point of a range in one field each, with the unit, and keeps an empty one empty', async () => {
+      const { h, cell, button } = show(range);
+      button.click();
+      const group = cell.querySelector('[role="group"]')!;
+      const fields = [...group.querySelectorAll('input')];
+      expect(fields.map((x) => [x.closest('label')!.textContent, x.value])).toEqual([['하한°C', '18'], ['상한°C', '26'], ['설정값°C', '']]);
+      expect([group.getAttribute('aria-label'), document.activeElement]).toEqual(['P', fields[0]]);
+      fields[0]!.value = '27';
+      fields[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await vi.waitFor(() => expect(cell.querySelector('.edit-err')!.textContent).toBe('하한이 상한보다 큽니다'));
+      expect(h.edit).not.toHaveBeenCalled();
+      fields[0]!.value = '-5 °C';
+      fields[0]!.dispatchEvent(new Event('input'));
+      expect(cell.querySelector('.edit-err')!.textContent).toBe('');
+      fields[1]!.value = '';
+      fields[2]!.value = '20.5';
+      fields[2]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await vi.waitFor(() => expect(h.edit).toHaveBeenCalledTimes(1));
+      expect(h.edit.mock.calls[0]![0]).toMatchObject({ c: 'setProp', prop: 'P', value: { type: 'IFCREAL', value: [-5, null, 20.5], of: 'range' } });
+    });
+
+    it('shows only the two bounds of an IFC2X3 range, and the set point row points to the range row', () => {
+      const { cell, button } = show({ ...range, bounds: [18, 26] });
+      button.click();
+      expect([...cell.querySelectorAll('label')].map((x) => x.firstChild!.textContent)).toEqual(['하한', '상한']);
+      expect(parseBounds(['', ' '])).toEqual({ note: '이 속성은 값이 하나 이상 있어야 합니다' });
+      expect(parseBounds(['3', 'x', '1']).value).toBeUndefined();
+      expect(parseBounds(['3', '3']).value).toEqual([3, 3]);
+      expect(fixedWhy({ id: 1, name: 'P.SetPointValue', value: { k: 'num', v: 1 }, entity: 'IfcPropertyBoundedValue', editable: false, bounds: [] })).toBe('설정값은 위의 범위 줄에서 함께 고칩니다.');
+    });
+  });
+
+  // 37차
+  describe('relationships of the element', () => {
+    const wall: RelationItem = { id: 20, name: '벽 <b>', cls: 'IfcWall', go: true };
+    const view = (list: Parameters<typeof relationsView>[0]) => {
+      const to = { select: vi.fn<(ids: readonly number[]) => void>(), selectGroup: vi.fn<(id: number) => void>() };
+      const el = relationsView(list, to);
+      document.body.append(el);
+      const row = (kind: string) => el.querySelector<HTMLElement>(`tr[data-at="relations/${kind}"]`)!;
+      const button = (text: string) => [...el.querySelectorAll('button')].find((b) => b.textContent === text)!;
+      return { to, el, row, button };
+    };
+
+    it('puts them after the sets, and leaves the panel of an element without any as it was', () => {
+      const { el } = view([{ kind: 'host', items: [wall] }]);
+      const panel = propsView(wallInfo(), host(), 1, el);
+      expect([...panel.querySelectorAll('details.set')].slice(-2).map((s) => s.querySelector('summary')!.textContent)).toEqual(['관계', '분류 추가']);
+      el.remove();
+      expect(propsView(wallInfo(), host(), 1, undefined).outerHTML).toBe(propsView(wallInfo(), host()).outerHTML);
+    });
+
+    it('goes to an element, shows names of the file untranslated, and says which one is missing or has no name', () => {
+      const { to, row, button } = view([
+        { kind: 'host', items: [wall] },
+        { kind: 'fillers', items: [{ id: 30, name: '', cls: 'IfcDoor', go: true }, { id: 99, name: '', cls: '' }] },
+      ]);
+      expect(row('host').querySelector('th')!.textContent).toBe('구멍이 난 요소');
+      expect(row('host').querySelector('[translate="no"]')!.textContent).toBe('벽 <b>');
+      expect([...row('fillers').querySelectorAll('li')].map((x) => x.textContent)).toEqual(['#30IfcDoor', '없는 개체 #99']);
+      expect(row('fillers').querySelectorAll('button')).toHaveLength(1);
+      button('#30').click();
+      expect(to.select.mock.calls).toEqual([[[30]]]);
+    });
+
+    it('selects the elements of a zone, also of the group around it, and shows documents with their number and place', () => {
+      const { to, row, button } = view([
+        { kind: 'zone', items: [{ id: 40, name: '임대 A', cls: 'IfcZone', members: 1200 }, { id: 41, name: '빈 존', cls: 'IfcZone', members: 0 }] },
+        { kind: 'group', items: [{ id: 42, name: '묶음', cls: 'IfcGroup', members: 3, outer: true }] },
+        { kind: 'document', items: [{ id: 50, name: '상세', cls: 'IfcDocumentReference', typed: true, detail: 'A-101 · https://a.b/c.pdf' }] },
+      ]);
+      expect([...row('zone').querySelectorAll('button')].map((b) => b.textContent)).toEqual([`요소 ${fmtCount(1200)}개 함께 고르기`]);
+      expect(row('group').querySelector('.badge')!.textContent).toBe('상위');
+      expect([row('document').querySelector('.badge')!.textContent, row('document').querySelector('.rel-detail')!.textContent, row('document').querySelector('button')]).toEqual(['형식에서', 'A-101 · https://a.b/c.pdf', null]);
+      button('요소 3개 함께 고르기').click();
+      expect(to.selectGroup.mock.calls).toEqual([[42]]);
+    });
+
+    it('shows ten of many parts first, the others with a button that keeps the focus in the list, and selects them all', () => {
+      const items = Array.from({ length: 26 }, (_, i): RelationItem => ({ id: 100 + i, name: `켜 ${i + 1}`, cls: 'IfcBuildingElementPart', go: true }));
+      const { to, row, button } = view([{ kind: 'parts', items }]);
+      expect(row('parts').querySelectorAll('li')).toHaveLength(10);
+      const all = button('26개 모두 보기');
+      all.focus();
+      all.click();
+      expect([row('parts').querySelectorAll('li').length, document.activeElement!.textContent, all.isConnected]).toEqual([26, '켜 11', false]);
+      button('26개 모두 고르기').click();
+      expect(to.select.mock.calls).toEqual([[items.map((x) => x.id)]]);
     });
   });
 

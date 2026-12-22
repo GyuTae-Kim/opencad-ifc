@@ -10,6 +10,7 @@
 import type { ElementInfo, EntityStore, ExpressId, PropValue, PropertySetView, PropertyView } from '../../contracts';
 import { StepEnum, StepRef, StepTyped, type StepValue } from '../../kernel/part21';
 import { cacheOf } from './context';
+import { relationViews } from './relations';
 import { containerOf } from './spatial';
 import { typeIndex, typeObjectOf } from './types';
 import { modelUnits, QUANTITY_UNIT, readUnit, scaleUnit, toModelUnit, unitForMeasure, type ModelUnits, type UnitInfo } from './units';
@@ -236,16 +237,24 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     const sp = decodeValue(store, attr(store, id, 'SetPointValue'), units, explicit);
     const given = [lo, up].filter((d) => d.value.k !== 'none');
     const valueType = up.valueType ?? lo.valueType ?? sp.valueType;
+    // 셋 다 수이고 형이 같으면(명세의 WHERE 규칙) 여기서 고친다(37차). 설정값 자리가 없는 줄(IFC2X3)은 하한·상한만
+    const three = attr(store, id, 'SetPointValue') === undefined ? [lo, up] : [lo, up, sp];
+    const said = three.filter((d) => d.value.k !== 'none');
+    const plain = said.length > 0 && said.every((d) => d.value.k === 'num' && d.valueType === valueType);
+    const editBounds = (e: PropEntry): PropEntry => {
+      if (e.view.editable) e.view.bounds = three.map((d) => (d.value.k === 'num' ? d.value.v : null));
+      return e;
+    };
     if (!given.length) {
       // 상한·하한이 모두 없으면(설정값만 있는 속성) 빈 범위 「~」가 아니라 값 없음
-      make({ k: 'none' }, valueType, false);
+      editBounds(make({ k: 'none' }, valueType, plain));
     } else if (given.every((d) => d.value.k === 'num')) {
       const value: PropValue = { k: 'range' };
       if (lo.value.k === 'num') value.lower = lo.value.v;
       if (up.value.k === 'num') value.upper = up.value.v;
       const unit = up.value.k === 'num' ? up.value.unit : lo.value.k === 'num' ? lo.value.unit : undefined;
       if (unit) value.unit = unit;
-      const e = make(value, valueType, false);
+      const e = editBounds(make(value, valueType, plain));
       // 「<」·「>」 검색은 주어진 하한·상한 중 하나라도 맞으면 참(search) — 표시 글에서 하한만 읽으면 「> 20」이 「10 – 30」을 빠뜨렸다
       const bounds = given.map((d) => d.norm ?? NaN).filter(Number.isFinite);
       if (bounds.length) e.bounds = bounds;
@@ -264,6 +273,8 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     }
     if (sp.value.k !== 'none') {
       const view: PropertyView = { id, name: `${name}.SetPointValue`, value: sp.value, entity, editable: false };
+      // 고칠 때는 위의 범위 줄에서 함께(빈 목록이 그 표시)
+      if (plain && !depth) view.bounds = [];
       if (sp.valueType) view.valueType = sp.valueType;
       out.push(entry(view, sp));
     }
@@ -786,18 +797,22 @@ function likelyType(store: EntityStore, set: string, prop: string): string | und
 
 /**
  * 표준 세트의 속성 형(36차) — buildingSMART IFC4.3 명세의 세트 쪽(Pset_WallCommon·SlabCommon·ColumnCommon·BeamCommon·DoorCommon·WindowCommon·SpaceCommon)에
- * 적힌 것만. 같은 이름의 속성은 이 일곱 세트에서 형이 같다. 열거로 적는 Status는 뺀다. 읽지 않은 세트의 형은 넘겨짚지 않는다
+ * 적힌 것과 IFC4 ADD2 TC1 명세의 Pset_StairCommon·Pset_CoveringCommon 쪽에 적힌 것(37차)만. 같은 이름의 속성은 이 아홉 세트에서 형이 같다.
+ * 열거로 적는 Status는 뺀다. 읽지 않은 세트의 형은 넘겨짚지 않는다
  */
-const STANDARD_SETS = /^pset_(wall|slab|column|beam|door|window|space)common$/i;
+const STANDARD_SETS = /^pset_(wall|slab|column|beam|door|window|space|stair|covering)common$/i;
 const STANDARD_TYPES: Record<string, string> = {
   IFCIDENTIFIER: 'reference',
-  IFCLABEL: 'firerating acousticrating surfacespreadofflame securityrating durabilityrating hygrothermalrating watertightnessrating mechanicalloadrating windloadrating',
-  IFCBOOLEAN: 'isexternal loadbearing combustible extendtostructure compartmentation handicapaccessible publiclyaccessible fireexit hasdrive selfclosing smokestop hassillexternal hassillinternal',
+  IFCLABEL: 'firerating acousticrating surfacespreadofflame securityrating durabilityrating hygrothermalrating watertightnessrating mechanicalloadrating windloadrating flammabilityrating fragilityrating',
+  IFCTEXT: 'finish',
+  IFCBOOLEAN: 'isexternal loadbearing combustible extendtostructure compartmentation handicapaccessible publiclyaccessible fireexit hasdrive selfclosing smokestop hassillexternal hassillinternal hasnonskidsurface',
   IFCTHERMALTRANSMITTANCEMEASURE: 'thermaltransmittance',
   IFCVOLUMETRICFLOWRATEMEASURE: 'infiltration',
   IFCPOSITIVERATIOMEASURE: 'glazingareafraction',
   IFCPLANEANGLEMEASURE: 'pitchangle slope roll',
-  IFCPOSITIVELENGTHMEASURE: 'span',
+  IFCPOSITIVELENGTHMEASURE: 'span riserheight treadlength walkinglineoffset treadlengthatoffset treadlengthatinnerside waistthickness requiredheadroom',
+  IFCLENGTHMEASURE: 'nosinglength',
+  IFCCOUNTMEASURE: 'numberofriser numberoftreads',
   IFCAREAMEASURE: 'grossplannedarea netplannedarea',
 };
 
@@ -854,5 +869,7 @@ export function elementInfo(store: EntityStore, id: ExpressId, units: ModelUnits
   const mat = materialOf(store, id);
   if (mat) info.sets.push(...mat.views);
   info.sets.push(...classificationsOf(store, id));
+  const relations = relationViews(store, id);
+  if (relations.length) info.relations = relations;
   return info;
 }

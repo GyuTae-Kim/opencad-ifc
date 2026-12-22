@@ -9,8 +9,11 @@ export type EditOp =
 /** 함께 골랐지만 고치지 않은 대상과 까닭(36차). 이름은 EditError의 code와 같다: prop.kind · prop.choice · attr.missing · attr.required */
 export interface Skipped { code: string; ids: ExpressId[] }
 export interface Transaction { label: string; ops: EditOp[]; elements: ExpressId[]; skipped?: Skipped[] }
-/** of(36차): 값이 여럿인 속성 — enum은 고를 값이 정해진 IfcPropertyEnumeratedValue, list는 IfcPropertyListValue. 그때 value는 값들의 목록이고 type은 값 하나의 형 */
-export interface PropInput { type: string /* IFCLABEL·IFCREAL·IFCLENGTHMEASURE… */; value: string | number | boolean | null | (string | number)[]; of?: 'enum' | 'list' }
+/**
+ * of(36차): 값이 여럿인 속성 — enum은 고를 값이 정해진 IfcPropertyEnumeratedValue, list는 IfcPropertyListValue. 그때 value는 값들의 목록이고 type은 값 하나의 형.
+ * range(37차)는 IfcPropertyBoundedValue — value는 [하한, 상한, 설정값](없는 값은 null, 설정값을 적을 수 없는 IFC2X3이면 둘)
+ */
+export interface PropInput { type: string /* IFCLABEL·IFCREAL·IFCLENGTHMEASURE… */; value: string | number | boolean | null | (string | number | null)[]; of?: 'enum' | 'list' | 'range' }
 export type EditCommand =
   /** set: 속성 칸에서 고른 세트의 번호 — 이름이 같은 세트가 여럿이어도 그 세트를 고친다(그 세트가 없는 대상은 이름으로 찾는다) */
   | { c: 'setProp'; targets: ExpressId[]; pset: string; prop: string; value: PropInput; scope: 'occurrence' | 'type'; set?: ExpressId }

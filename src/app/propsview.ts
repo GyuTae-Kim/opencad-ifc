@@ -2,6 +2,7 @@
  * 속성 패널: ElementInfo(속성·Pset·Qto·재질·분류)를 세트마다 표로 그린다.
  * - 형식(IfcTypeObject)에서 물려받은 세트는 「형식에서」 표, 여러 요소가 함께 쓰는 세트는 함께 쓰는 수를 보인다.
  * - 고칠 수 있는 값(editable)은 연필 단추로 그 자리에서 고친다 — Enter로 적용, Esc로 그만. 적용은 host.edit가 EditCommand로 바꿔 워커에 보낸다.
+ * - 관계(37차)는 relationsview.ts가 만든 칸을 받아 세트들 뒤에 둔다.
  * - 분류 추가는 아래 작은 칸(체계 이름·코드·이름)으로 classify 명령을 만든다.
  */
 import type { EditCommand, ElementInfo, ModelIndexData, PropInput, PropValue, PropertySetView, PropertyView } from '../contracts';
@@ -91,7 +92,7 @@ export function replaceProps(box: HTMLElement, view: HTMLElement): void {
 }
 
 /** 패널 본문(요소 하나). count는 고른 요소 수(여럿이면 안내를 단다 — 함께 고른 공간 구조는 고치는 대상이 아니라 그 수를 뺀다) */
-export function propsView(info: ElementInfo, host: PropsHost, count = 1): HTMLElement {
+export function propsView(info: ElementInfo, host: PropsHost, count = 1, relations?: HTMLElement | null): HTMLElement {
   const box = h('div', { class: 'props' });
   if (count > 1) {
     // 35차 전에는 층·실을 함께 골라도 「모두에 적용」이라 했다
@@ -120,6 +121,7 @@ export function propsView(info: ElementInfo, host: PropsHost, count = 1): HTMLEl
     seen.set(at, nth + 1);
     box.append(setView(set, host, nth ? `${at}#${nth + 1}` : at));
   }
+  if (relations) box.append(relations);
   box.append(classifyForm(host));
   return box;
 }
@@ -174,7 +176,7 @@ export function fixedWhy(p: PropertyView): string {
     case 'IFCPROPERTYLISTVALUE':
       return '값의 형이 섞였거나 비어 있어 줄로 나눠 고칠 수 없는 목록입니다.';
     case 'IFCPROPERTYBOUNDEDVALUE':
-      return '하한·상한이 있는 범위 값이라 여기서 고칠 수 없습니다.';
+      return p.bounds ? '설정값은 위의 범위 줄에서 함께 고칩니다.' : '하한·상한이 비었거나 수가 아니거나 형이 섞인 범위 값이라 고칠 수 없습니다.';
     case 'IFCPROPERTYTABLEVALUE':
       return '표 값이라 여기서 고칠 수 없습니다.';
     case 'IFCPROPERTYREFERENCEVALUE':
@@ -196,9 +198,24 @@ export function editKind(set: PropertySetView, p: PropertyView): 'attr' | 'prop'
 export function editCommand(set: PropertySetView, p: PropertyView, value: PropInput['value'], targets: number[]): EditCommand | null {
   const kind = editKind(set, p);
   if (kind === 'attr') return { c: 'setAttr', targets, attr: p.name as AttrName, value: value === null ? null : String(value) };
-  const many = p.choices ? 'enum' : p.value.k === 'list' ? 'list' : null;
+  const many = p.bounds ? 'range' : p.choices ? 'enum' : p.value.k === 'list' ? 'list' : null;
   if (kind === 'prop') return { c: 'setProp', targets, pset: set.name, prop: p.name, value: { type: inputType(p), value, ...(many ? { of: many } : {}) }, scope: set.source, set: set.id };
   return null;
+}
+
+/** 범위 값(37차)의 칸 이름 — PropertyView.bounds 차례 */
+const BOUND_TEXT = ['하한', '상한', '설정값'];
+
+/** 범위 값의 칸들(빈칸은 없는 값) → 적을 값. 적을 수 없으면 note가 까닭 */
+export function parseBounds(texts: readonly string[], unit?: string): { value?: (number | null)[]; note?: string } {
+  const read = texts.map((t) => (t.trim() ? readNumber(t, unit) : { v: null, note: undefined }));
+  const bad = read.find((r) => r.v === undefined);
+  if (bad) return { note: bad.note };
+  const value = read.map((r) => r.v!);
+  if (value.every((v) => v === null)) return { note: '이 속성은 값이 하나 이상 있어야 합니다' };
+  const [lower, upper] = value;
+  if (lower != null && upper != null && lower > upper) return { note: '하한이 상한보다 큽니다' };
+  return { value, note: read.find((r) => r.note)?.note };
 }
 
 /** 형식 값 안내의 id 차례(칸 여럿을 함께 열 수 있다) */
@@ -231,7 +248,7 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   // 형을 모르는 빈 값이면 형을 고르는 칸을 함께 둔다. 처음 값은 같은 파일에서 본 형, 앞에서 고른 형, 글의 차례
   const key = `${set.name}/${p.name}`;
   let kind: HTMLSelectElement | null = null;
-  if (p.value.k === 'none' && !p.valueType && editKind(set, p) === 'prop') {
+  if (p.value.k === 'none' && !p.valueType && !p.bounds && editKind(set, p) === 'prop') {
     const names = Object.keys(PLAIN_TYPES);
     if (p.likely && !names.includes(p.likely)) names.unshift(p.likely);
     // 단위가 있는 형이면 넣을 수의 단위도 적는다(36차). 휴대폰에서는 칸이 좁아 형 이름 뒤가 잘리므로 단위를 앞에
@@ -250,8 +267,19 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
     b.addEventListener('keydown', (e) => keys(e));
     return b;
   });
-  const group = p.choices ? h('span', { class: 'edit-choices', role: 'group', 'aria-label': p.name }, ...p.choices.map((c, i) => h('label', {}, boxes[i]!, data(c.label)))) : null;
-  const read = (): { value?: PropInput['value']; note?: string } => (p.choices ? { value: p.choices.filter((_, i) => boxes[i]!.checked).map((c) => c.value) } : parseInput(p, typed()));
+  // 범위 값은 하한·상한(IFC4부터 설정값도)을 칸마다. 빈칸은 파일에 「$」로 적는다(37차)
+  const unit = p.value.k === 'range' ? p.value.unit : undefined;
+  const bounds = (p.bounds ?? []).map((v) => {
+    const b = h('input', { type: 'text', class: 'edit-input' });
+    b.value = v === null ? '' : String(v);
+    b.addEventListener('input', () => check());
+    b.addEventListener('keydown', (e) => keys(e));
+    return b;
+  });
+  const group = bounds.length
+    ? h('span', { class: 'edit-bounds', role: 'group', 'aria-label': p.name }, ...bounds.map((b, i) => h('label', {}, h('span', {}, BOUND_TEXT[i]!), b, unit ? h('span', { class: 'sub', translate: 'no' }, unit) : null)))
+    : p.choices ? h('span', { class: 'edit-choices', role: 'group', 'aria-label': p.name }, ...p.choices.map((c, i) => h('label', {}, boxes[i]!, data(c.label)))) : null;
+  const read = (): { value?: PropInput['value']; note?: string } => (bounds.length ? parseBounds(bounds.map((b) => b.value), unit) : p.choices ? { value: p.choices.filter((_, i) => boxes[i]!.checked).map((c) => c.value) } : parseInput(p, typed()));
   /** 값을 넣는 칸을 만든다 */
   const field = (): void => {
     typed = () => input.value;
@@ -275,7 +303,7 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   // 쉼표가 든 수 등을 어떻게 읽는지 적용하기 전에 보인다(26차)
   const said = h('span', { class: 'note', role: 'status' });
   const check = (): void => {
-    const r = parseInput(p, input.value);
+    const r = bounds.length ? read() : parseInput(p, input.value);
     err.textContent = '';
     said.textContent = r.value === undefined ? '' : (r.note ?? '');
   };
@@ -315,7 +343,8 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
       cancel();
     }
   };
-  if (boxes.length) input = boxes.find((b) => b.checked) ?? boxes[0]!;
+  if (bounds.length) input = bounds[0]!;
+  else if (boxes.length) input = boxes.find((b) => b.checked) ?? boxes[0]!;
   else field();
   // 목록 값은 넣는 꼴을, 열거 값은 파일의 목록에 없는 지금 값을 알린다(적용하면 그 값이 빠진다)
   const lost = p.choices && p.value.k === 'enum' ? p.value.v.filter((x) => !p.choices!.some((c) => c.label === x)) : [];

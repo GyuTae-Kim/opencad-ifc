@@ -52,7 +52,7 @@ export function isStorey(store: EntityStore, id: ExpressId): boolean {
 }
 
 /** 트리에 넣지 않는 제품: 포트·구조 해석 모형 항목(관계로 공간에 담기지 않는 것이 정상) */
-function skipProduct(store: EntityStore, id: ExpressId): boolean {
+export function skipProduct(store: EntityStore, id: ExpressId): boolean {
   return isA(store, id, 'IfcPort') || isA(store, id, 'IfcStructuralItem') || isA(store, id, 'IfcStructuralActivity');
 }
 

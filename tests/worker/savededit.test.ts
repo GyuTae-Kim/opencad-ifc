@@ -435,3 +435,81 @@ describe('고칠 수 없는 것이 섞인 고치기와 열거·목록 값(36차)
     expect((await nums.lines()).find((l) => l.startsWith('#75='))).toBe("#75=IFCPROPERTYLISTVALUE('Finish',$,(IFCLENGTHMEASURE(1.5),IFCLENGTHMEASURE(3.)),#92);");
   });
 });
+
+/** 37차: 범위 값. 벽 #10의 세트에 온도 범위(설정값 있음)·길이 범위(ft 파일에 mm 단위)·한쪽만·날짜 범위·설정값만, 벽 #11에 온도 범위, 벽 #12에 값 하나짜리 Temp */
+const ranges = (schema = 'IFC4'): string => {
+  const x3 = schema === 'IFC2X3';
+  const b = (name: string, up: string, lo: string, unit = '$', set = '$'): string => `IFCPROPERTYBOUNDEDVALUE('${name}',$,${up},${lo},${unit}${x3 ? '' : `,${set}`})`;
+  const t = (v: string): string => `IFCTHERMODYNAMICTEMPERATUREMEASURE(${v})`;
+  const lines = [b('Temp', t('26.'), t('18.'), '$', t('21.')), b('Gap', 'IFCLENGTHMEASURE(30.)', 'IFCLENGTHMEASURE(10.)', '#92'), b('MaxOnly', 'IFCREAL(5.)', '$'), b('Valid', "IFCDATE('2026-12-31')", "IFCDATE('2026-01-01')"), b('Temp', t('30.'), t('20.')), `IFCPROPERTYSINGLEVALUE('Temp',$,${t('20.')},$)`, b('SetOnly', '$', '$', '$', 'IFCREAL(7.)')];
+  return [
+    `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('a.ifc','2026-12-23T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('${schema}'));\nENDSEC;\nDATA;`,
+    `#6=IFCPROJECT('${g(6)}',$,'P',$,$,$,$,$,#7);`,
+    '#7=IFCUNITASSIGNMENT((#8));\n#8=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#92=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    ...[10, 11, 12].map((n) => `#${n}=IFCWALL('${g(n)}',$,'W${n}',$,$,$,$,'t'${x3 ? '' : ',$'});`),
+    ...lines.map((l, i) => `#${70 + i}=${l};`),
+    ...['(#70,#71,#72,#73,#76)', '(#74)', '(#75)'].map((list, i) => `#${40 + i}=IFCPROPERTYSET('${g(40 + i)}',$,'Pset_Range',$,${list});\n#${50 + i}=IFCRELDEFINESBYPROPERTIES('${g(50 + i)}',$,$,$,(#${10 + i}),#${40 + i});`),
+    'ENDSEC;\nEND-ISO-10303-21;\n',
+  ].join('\n');
+};
+
+describe('범위 값(IfcPropertyBoundedValue)의 하한·상한·설정값 고치기(37차)', () => {
+  type Doc = Awaited<ReturnType<typeof open>>;
+  const prop = async (f: Doc, id: number, name: string) => {
+    const set = (await f.info(id)).sets.find((x) => x.name === 'Pset_Range')!;
+    return { set, p: set.props.find((x) => x.name === name)! };
+  };
+  const put = async (f: Doc, name: string, value: (number | null)[], targets = [10]): Promise<ChangeSummary> => {
+    const { set, p } = await prop(f, 10, name);
+    return ((await f.edit(editCommand(set, p, value, targets)!)) as { summary: ChangeSummary }).summary;
+  };
+  const line = async (f: Doc, id: number): Promise<string> => (await f.lines()).find((l) => l.startsWith(`#${id}=`))!.replace(/^.*?\$,/, '').replace(/IFC[A-Z]+MEASURE|IFCREAL/g, '');
+
+  it('하한·상한(IFC4부터 설정값도)을 제 형으로 적고, 단위와 인자 수를 지킨다. 되돌리면 원본이다', async () => {
+    for (const schema of ['IFC2X3', 'IFC4']) {
+      const x3 = schema === 'IFC2X3';
+      const f = await open(ranges(schema));
+      // 하한·상한·설정값 차례. IFC2X3 줄에는 설정값 자리가 없다
+      const { p } = await prop(f, 10, 'Temp');
+      expect([p.editable, p.bounds]).toEqual([true, x3 ? [18, 26] : [18, 26, 21]]);
+      expect((await prop(f, 10, 'Gap')).p).toMatchObject({ bounds: x3 ? [10, 30] : [10, 30, null], value: { k: 'range', lower: 10, upper: 30, unit: 'mm' } });
+      expect((await put(f, 'Temp', x3 ? [16.5, 24] : [16.5, 24, 20])).skipped).toBeUndefined();
+      expect(await line(f, 70)).toBe(x3 ? '(24.),(16.5),$);' : '(24.),(16.5),$,(20.));');
+      await put(f, 'Gap', x3 ? [null, 35] : [null, 35, 12.5]);
+      expect(await line(f, 71)).toBe(x3 ? '(35.),$,#92);' : '(35.),$,#92,(12.5));');
+      const again = await open((await f.lines()).join('\n'));
+      expect((await prop(again, 10, 'Gap')).p.value).toEqual({ k: 'range', upper: 35, unit: 'mm' });
+      await f.undo();
+      await f.undo();
+      expect((await f.lines()).join('\n')).toBe(ranges(schema));
+    }
+  });
+
+  it('하한이 상한보다 크거나 모두 비우면 거절하고 아무것도 바꾸지 않는다. 같은 값과 빈 줄은 된다', async () => {
+    const f = await open(ranges());
+    await expect(put(f, 'Temp', [27, 26, 21])).rejects.toThrow('하한이 상한보다 큽니다');
+    await expect(put(f, 'Temp', [null, null, null])).rejects.toThrow('이 속성은 값이 하나 이상 있어야 합니다');
+    expect((await f.lines()).join('\n')).toBe(ranges());
+    await put(f, 'Temp', [26, 26, null]);
+    expect(await line(f, 70)).toBe('(26.),(26.),$,$);');
+    await put(f, 'MaxOnly', [-3, 5, null]);
+    expect(await line(f, 72)).toBe('(5.),(-3.),$,$);');
+  });
+
+  it('설정값만 있는 속성도 고치고, 수가 아닌 범위는 전처럼 고칠 수 없다. 설정값 줄은 위의 범위 줄을 가리킨다', async () => {
+    const f = await open(ranges());
+    expect((await prop(f, 10, 'SetOnly')).p).toMatchObject({ editable: true, bounds: [null, null, 7], value: { k: 'none' } });
+    await put(f, 'SetOnly', [1, null, 7]);
+    expect(await line(f, 76)).toBe('$,(1.),$,(7.));');
+    const dates = (await prop(f, 10, 'Valid')).p;
+    expect([dates.editable, dates.bounds]).toEqual([false, undefined]);
+    expect((await prop(f, 10, 'Temp.SetPointValue')).p).toMatchObject({ editable: false, bounds: [] });
+  });
+
+  it('함께 고른 요소의 범위도 고치고, 값 하나짜리 같은 이름 속성은 건너뛰어 알린다', async () => {
+    const f = await open(ranges());
+    const s = await put(f, 'Temp', [15, 25, null], [11, 12, 10]);
+    expect(s.skipped).toEqual([{ code: 'prop.kind', ids: [12] }]);
+    expect([await line(f, 70), await line(f, 74)]).toEqual(['(25.),(15.),$,$);', '(25.),(15.),$,$);']);
+  });
+});

@@ -124,6 +124,20 @@ describe('Visibility', () => {
     expect(v.xrayAll).toBe(true);
   });
 
+  // 37차: 존의 실을 함께 고르고 「고른 것만 보기」를 누르면 빈 화면이었다
+  it('shows picked elements of a hidden class only while they are isolated', () => {
+    const d = smallIndex();
+    const v = new Visibility(new TreeModel(d.tree, d.classes));
+    v.isolate([12, 10], '고른 것', true, [12]);
+    expect([v.visible(12), v.visible(10), v.visible(13), v.hiddenClasses.has(7)]).toEqual([true, true, false, true]);
+    v.showAll();
+    expect(v.visible(12)).toBe(false);
+    v.isolate([12, 10], '고른 것', true, [12]);
+    // 다른 격리(층)는 실을 보이지 않는다
+    v.isolate([12, 10], '1층');
+    expect(v.visible(12)).toBe(false);
+  });
+
   it('shows one element of a hidden class from its tree row, but not the hidden-class elements under a parent row', () => {
     const d = smallIndex();
     const m = new TreeModel(d.tree, d.classes);

@@ -2,6 +2,7 @@
  * 속성 조건 검색: contracts Filter → 맞는 제품 id(오름차순 Uint32Array).
  *
  * - class: 클래스(하위형 포함 선택)
+ * - ids: 화면에서 고른 요소들(일람표의 「고른 요소」)
  * - tree: 공간 트리의 요소 또는 공간 구조(일람표의 「모든 요소」·「공간 구조」 — 상태 막대의 요소 수와 같은 표시 TREE_SPATIAL로 가른다)
  * - prop: Pset·Qto 속성 비교. 요소 세트 → 타입 세트 순서의 실효 값. pset이 '' 또는 '*'이면 아무 세트나
  *   - 숫자: 모형 단위 값으로 비교(속성에 따로 단위가 붙어 있으면 맞춘 뒤 — 모형이 그 종류 단위를 정하지 않았으면 붙은 단위 그대로).
@@ -160,6 +161,8 @@ function evaluate(store: EntityStore, f: Filter): Uint32Array {
       for (const t of f.cls) if (t >= 0) out = union(out, sortedIds(store.idsOf(t, f.subtypes)));
       return out;
     }
+    case 'ids':
+      return sortedIds(f.ids.filter((id) => store.has(id)));
     case 'tree': {
       const { ids, flags } = spatialTree(store).tree;
       return sortedIds(ids.filter((id, n) => id > 0 && !!(flags[n]! & TREE_SPATIAL) === f.spatial));
