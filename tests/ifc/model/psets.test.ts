@@ -114,6 +114,10 @@ describe('속성 패널(IFC4)', () => {
     expect(wall.props.map((p) => [p.name, p.value])).toEqual([
       ['Concrete', { k: 'num', v: 150, unit: 'mm' }],
       ['Insulation', { k: 'num', v: 50, unit: 'mm' }],
+      // 층을 쌓는 축·방향과 기준선에서 떨어진 길이(IfcMaterialLayerSetUsage) — 31차
+      ['LayerSetDirection', { k: 'text', v: 'AXIS2' }],
+      ['DirectionSense', { k: 'text', v: 'POSITIVE' }],
+      ['OffsetFromReferenceLine', { k: 'num', v: 0, unit: 'mm' }],
     ]);
     expect(wall.props[0]!.description).toBe('Core');
     expect(materialOf(s, 300)!.thickness).toBe(200);
@@ -576,9 +580,15 @@ describe('단위가 여럿 섞인 수량·속성(30차)', () => {
       ['110', 10, 10, 250, 1.5, 2, '900 USD', '3 ft'],
     ]);
     expect(round(flat.totals)).toEqual([null, 20, 19, 750, 3.5, 6, null, null]);
+    expect(flat.mixed).toEqual([6, 7]); // 비운 까닭(31차)
     const grouped = schedule(store, { filter: walls(store), groupBy: [{ cls: true }], columns: [{ pset: 'P', prop: 'Cost' }], sum });
     expect(grouped.rows.map(round)).toEqual([['IfcWall', '1200, 900 USD', 20, 19, 750, 3.5, 6, '1200 EUR, 900 USD', '12 course, 3 ft', 2]]);
     expect(round(grouped.totals)).toEqual([null, null, 20, 19, 750, 3.5, 6, null, null, 2]);
+    expect(grouped.mixed).toEqual([7, 8]);
+    // 섞이지 않은 표와, 값이 하나도 없어 비는 열에는 까닭을 두지 않는다
+    const plain = schedule(store, { filter: walls(store), groupBy: [], columns: [{ attr: 'Name' }], sum: [q('Length'), q('없음')] });
+    expect(round(plain.totals)).toEqual([null, 20, null]);
+    expect(plain.mixed).toBeUndefined();
   });
 
   it('참조 값(IfcPropertyReferenceValue)은 사람 · 조직 · 주소 · 재질 층 · 날짜의 글로 보인다 — 「IfcPerson #1」 같은 번호가 아니라', async () => {

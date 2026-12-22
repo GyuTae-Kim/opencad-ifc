@@ -116,6 +116,7 @@ export class SceneBuilder {
       group: meshId(this.model, id),
     };
     if (buf.edges) m.edges = buf.edges;
+    if (buf.colors) m.colors = buf.colors;
     if (buf.origin) m.origin = buf.origin;
     if (piece.matrix) m.matrix = piece.matrix;
     if (buf.closed) m.closed = true;

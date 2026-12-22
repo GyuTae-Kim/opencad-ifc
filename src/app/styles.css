@@ -1310,6 +1310,9 @@ textarea {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.sched td.mixed {
+  color: var(--text-dim);
+}
 .sched thead th {
   position: sticky;
   top: 0;

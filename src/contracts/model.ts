@@ -78,6 +78,8 @@ export interface ScheduleResult {
   totals: (number | null)[];
   /** 값이 모두 논리 값(TRUE·FALSE·UNKNOWN 글)인 열 번호 — 미리 보기가 속성 칸과 같은 화면 글(예·아니요)로 보인다. CSV는 글 그대로(28차) */
   logical?: number[];
+  /** 단위가 섞여 더하지 않은(totals가 비는) 합계 열 번호 — 미리 보기가 그 까닭을 합계 칸에 적는다(31차) */
+  mixed?: number[];
 }
 /** 속성별 색칠 결과: 값 → 요소 id들 */
 export interface ColorByResult {

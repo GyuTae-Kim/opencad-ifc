@@ -47,6 +47,19 @@ describe('property panel', () => {
     expect(pset.querySelector('td.v [translate="no"]')!.textContent).toBe('1HR');
   });
 
+  // 31차: 전에는 휴대폰 폭에서 「ThermalTransmittanc / e」처럼 낱말 가운데서 꺾였다
+  it('offers line breaks before the words of a run-together name without changing its text', () => {
+    const info = wallInfo();
+    const names = ['ThermalTransmittance', 'IsExternal', 'GUIDValue', 'U-Value', 'fire rating', '열관류율'];
+    info.sets[1]!.props = names.map((name) => ({ ...info.sets[1]!.props[0]!, name }));
+    const el = propsView(info, host());
+    const th = [...el.querySelectorAll('details.set')][1]!.querySelectorAll('th');
+    expect([...th].map((x) => x.textContent)).toEqual(names);
+    const pieces = [...th].map((x) => [...x.querySelector('.ftext')!.childNodes].map((n) => (n.nodeName === 'WBR' ? '|' : n.textContent)).join(''));
+    expect(pieces).toEqual(['Thermal|Transmittance', 'Is|External', 'GUID|Value', 'U-|Value', 'fire rating', '열관류율']);
+    expect(el.querySelectorAll('th [translate="no"], .set-name[translate="no"]').length).toBeGreaterThan(names.length);
+  });
+
   it('copies the GUID', () => {
     const h = host();
     const el = propsView(wallInfo(), h);

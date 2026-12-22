@@ -5,7 +5,7 @@
  * - 분류 추가는 아래 작은 칸(체계 이름·코드·이름)으로 classify 명령을 만든다.
  */
 import type { EditCommand, ElementInfo, PropInput, PropertySetView, PropertyView } from '../contracts';
-import { data, h, icon } from './dom';
+import { data, h, icon, nameData } from './dom';
 import { fmtValue, readNumber, valueIsUi } from './format';
 
 export type AttrName = Extract<EditCommand, { c: 'setAttr' }>['attr'];
@@ -109,7 +109,7 @@ function setView(set: PropertySetView, host: PropsHost, at: string): HTMLElement
   const name = set.name || KIND_TEXT[set.kind];
   // 이름이 종류 표기와 같으면(기본 속성 — 파일 글이 아니라 앱 글) 번역되는 화면 글로 두고 종류 꼬리표를 다시 붙이지 않는다
   const own = name === KIND_TEXT[set.kind];
-  const title = h('summary', { class: 'set-head' }, own ? h('span', { class: 'set-name' }, name) : data(name, 'set-name'), own ? null : h('span', { class: `kind ${set.kind}` }, KIND_TEXT[set.kind]));
+  const title = h('summary', { class: 'set-head' }, own ? h('span', { class: 'set-name' }, name) : nameData(name, 'set-name'), own ? null : h('span', { class: `kind ${set.kind}` }, KIND_TEXT[set.kind]));
   if (set.source === 'type') title.append(h('span', { class: 'badge type', title: '형식에 둔 값을 물려받았습니다' }, '형식에서'));
   if (set.sharedBy > 1) title.append(h('span', { class: 'badge shared' }, `${set.sharedBy}개가 함께 씀`));
   const table = h('table', { class: 'set-table' });
@@ -124,7 +124,7 @@ function setView(set: PropertySetView, host: PropsHost, at: string): HTMLElement
 function propRow(set: PropertySetView, p: PropertyView, host: PropsHost, at: string): HTMLElement {
   const value = fmtValue(p.value);
   const valCell = h('td', { class: 'v' }, valueIsUi(p.value) ? h('span', {}, value) : data(value));
-  const row = h('tr', { 'data-at': `${at}/${p.name}` }, h('th', { scope: 'row', title: p.description ?? '' }, data(p.name)), valCell);
+  const row = h('tr', { 'data-at': `${at}/${p.name}` }, h('th', { scope: 'row', title: p.description ?? '' }, nameData(p.name)), valCell);
   const cmd = editKind(set, p);
   if (p.editable && cmd) {
     const b = h('button', { type: 'button', class: 'icon-btn', title: '값 고치기', 'aria-label': '값 고치기' });

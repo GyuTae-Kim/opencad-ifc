@@ -1,13 +1,16 @@
 /**
  * IfcBooleanResult·IfcBooleanClippingResult(Operator, FirstOperand, SecondOperand).
- * - DIFFERENCE: 둘째 피연산자를 자르기 영역들로 바꿔(반공간·돌출·볼록 그물) 첫째에서 차례로 뺀다. 못 바꾸면 첫째를 그대로 두고 알린다.
- * - INTERSECTION: 둘째가 볼록하면 그 안만 남긴다. 아니면 첫째 그대로.
- * - UNION: 두 그물을 함께 낸다(겹친 부분은 그대로 — 닫힘 판정에서 걸러진다).
+ * - DIFFERENCE: 둘째 피연산자를 자르기 영역들로 바꿔(반공간·돌출·볼록 그물) 첫째에서 차례로 뺀다. 그 밖의 닫힌 그물(회전·쓸기·면으로 적은
+ *   오목한 입체)은 볼록 칸으로 나누어 뺀다(cells.ts — 31차). 못 바꾸면 첫째를 그대로 두고 알린다.
+ * - INTERSECTION: 둘째가 볼록하면 그 안만 남기고, 아니면 볼록 칸으로 나눈다. 못 하면 첫째 그대로 두고 알린다.
+ * - UNION: 볼록 칸으로 나누어 한 몸으로 만든다(31차 — 전에는 두 그물을 함께 내어 겹친 부피가 두 번 세어지고 속에 면이 남았다). 못 하면 두 그물을
+ *   함께 내고 알린다(겉에서 보이는 모양은 같다).
  */
 import type { ExpressId } from '../../../contracts';
 import { TriMesh } from '../mesh';
 import { argsOf, enumOf, type Geo, refOf } from '../util';
-import { type CutRegion, intersectConvex, subtractRegion } from './clip';
+import { type BooleanOp, meshBoolean } from './cells';
+import { type CutRegion, intersectConvex, OUT_OF_TIME, subtractRegion } from './clip';
 import { halfSpaceRegion, isHalfSpace, solidRegions } from './regions';
 import type { ItemMesh } from '../items';
 
@@ -25,41 +28,68 @@ export function booleanResult(g: Geo, id: ExpressId, evalItem: (g: Geo, id: Expr
   const second = refOf(a[2]);
   const st = s.typeName(second);
   if (op === 'UNION') {
-    for (const p of evalItem(g, second)) A.append(p.mesh);
-    return A;
+    let sum = A;
+    for (const p of evalItem(g, second)) {
+      const r = generalBoolean(g, 'UNION', sum, p.mesh, id);
+      if (r) sum = r;
+      else sum.append(p.mesh);
+    }
+    return sum;
   }
-  let regions: CutRegion[] | null;
-  if (isHalfSpace(st)) {
-    const r = halfSpaceRegion(g, second);
-    regions = r && [r];
-  } else {
-    const parts = evalItem(g, second);
-    regions = parts.length ? solidRegions(parts, null, g.eps) : null;
-  }
-  if (!regions) {
+  const half = isHalfSpace(st) ? halfSpaceRegion(g, second) : null;
+  const parts = isHalfSpace(st) ? [] : evalItem(g, second);
+  if (!half && !parts.length) {
     g.warn('boolean-unsupported', `${op} #${id}`);
     return A;
   }
   if (op === 'INTERSECTION') {
-    if (regions.length !== 1 || regions[0]!.keep.length) {
+    const regions = half ? [half] : solidRegions(parts, null, g.eps);
+    if (regions?.length === 1 && !regions[0]!.keep.length) {
+      const r = intersectConvex(A, regions[0]!.planes, g.eps);
+      if (!r.capsOk) g.warn('boolean-cap', `#${id}`);
+      return r.mesh;
+    }
+    if (half) {
       g.warn('boolean-unsupported', `INTERSECTION #${id}`);
       return A;
     }
-    const r = intersectConvex(A, regions[0]!.planes, g.eps);
-    if (!r.capsOk) g.warn('boolean-cap', `#${id}`);
-    return r.mesh;
+    let b: TriMesh | null = parts[0]!.mesh;
+    for (const p of parts.slice(1)) b = b && generalBoolean(g, 'UNION', b, p.mesh, id);
+    return (b && generalBoolean(g, 'INTERSECTION', A, b, id)) ?? A;
   }
-  // DIFFERENCE(기본)
+  // DIFFERENCE(기본). 둘째가 여럿이면 반만 뺀 것을 두지 않는다
   let cur = A;
-  for (const region of regions) {
-    if (g.overBudget()) {
-      g.warn('time-budget', `#${id}`);
-      return A; // 단면이 여럿이면 반만 뺀 것을 두지 않는다
+  for (const part of half ? [null] : parts) {
+    const regions: CutRegion[] | null = part ? solidRegions([part], null, g.eps) : [half!];
+    if (!regions) {
+      const r = generalBoolean(g, 'DIFFERENCE', cur, part!.mesh, id);
+      if (!r) return A;
+      cur = r;
+      continue;
     }
-    const r = subtractRegion(cur, region, g.eps);
-    if (!r) continue;
-    cur = r.mesh;
-    if (!r.capsOk) g.warn('boolean-cap', `#${id}`);
+    for (const region of regions) {
+      if (g.overBudget()) {
+        g.warn('time-budget', `#${id}`);
+        return A;
+      }
+      const r = subtractRegion(cur, region, g.eps);
+      if (!r) continue;
+      cur = r.mesh;
+      if (!r.capsOk) g.warn('boolean-cap', `#${id}`);
+    }
   }
   return cur;
+}
+
+/** 볼록 칸으로 나누는 불리언(cells.ts). 못 하거나 시간 예산을 넘기면 알리고 null */
+function generalBoolean(g: Geo, op: BooleanOp, a: TriMesh, b: TriMesh, id: ExpressId): TriMesh | null {
+  try {
+    const r = meshBoolean(op, a, b, g.eps, () => g.overBudget());
+    if (!r) g.warn('boolean-unsupported', `${op} #${id}`);
+    return r;
+  } catch (e) {
+    if (e !== OUT_OF_TIME) throw e;
+    g.warn('time-budget', `#${id}`);
+    return null;
+  }
 }

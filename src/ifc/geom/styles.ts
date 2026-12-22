@@ -1,15 +1,18 @@
 /**
- * 표현 항목 색 정하기. 차례: 항목의 IfcStyledItem → (사상 항목 안이면 감싼 IfcMappedItem의 색 — jobs.ts) → 재질 스타일
- * (IfcRelAssociatesMaterial → 재질·층·단면·구성 → IfcMaterialDefinitionRepresentation → IfcStyledRepresentation →
- * Item이 $인 IfcStyledItem) → IfcPresentationLayerWithStyle → 클래스 기본색(창·커튼월 판은 반투명).
+ * 표현 항목 색 정하기. 차례: 면 모임의 면마다 색(IfcIndexedColourMap) → 항목의 IfcStyledItem(불리언 결과에 없으면 첫째 피연산자) →
+ * (사상 항목 안이면 감싼 IfcMappedItem의 색 — jobs.ts) → 부분 재질(IfcMaterialConstituent.Name = 그 항목이 든 IfcShapeAspect.Name) →
+ * 재질 스타일(IfcRelAssociatesMaterial → 재질·층·단면·구성 → IfcMaterialDefinitionRepresentation → IfcStyledRepresentation →
+ * Item이 $인 IfcStyledItem — 요소에 재질이 있으면 형식의 재질은 보지 않는다) → IfcPresentationLayerWithStyle →
+ * 클래스 기본색(창·커튼월 판은 반투명).
  *
  * 판본 차이: IFC2X3은 IfcStyledItem.Styles가 IfcPresentationStyleAssignment를 거치고, IFC4는 IfcPresentationStyle을 바로
  * (또는 assignment), IFC4X3은 IfcPresentationStyle만 쓴다 — 셋 다 되부름으로 받는다. IfcColourRgb는 첫 인자가 Name.
- * Transparency 0 = 불투명. IfcSurfaceStyleRendering.DiffuseColour는 색 또는 SurfaceColour에 곱하는 비율이다.
+ * Transparency 0 = 불투명(IfcIndexedColourMap.Opacity는 거꾸로 1 = 불투명). 면 스타일이 여럿이면 바깥 면(Side가 NEGATIVE가 아닌 것)의
+ * 색을 쓴다 — 닫힌 입체는 바깥 면만 보인다. IfcSurfaceStyleRendering.DiffuseColour는 색 또는 SurfaceColour에 곱하는 비율이다.
  */
 import type { EntityStore, ExpressId, Rgba } from '../../contracts';
 import { StepRef, StepTyped } from '../../kernel/part21';
-import { argsOf, attrNamed, numOf, refOf, refsOf } from './util';
+import { argsOf, attrNamed, enumOf, listOf, numOf, numsOf, refOf, refsOf } from './util';
 
 interface StyleIndex {
   styled: Map<ExpressId, ExpressId[]>;
@@ -17,6 +20,10 @@ interface StyleIndex {
   matReps: Map<ExpressId, ExpressId[]>;
   colors: Map<ExpressId, Rgba | null>;
   materials: Map<ExpressId, Rgba | null>;
+  /** 면 모임 → IfcIndexedColourMap */
+  faceColours: Map<ExpressId, ExpressId>;
+  /** 항목 → 그 항목이 든 IfcShapeAspect의 이름(구성 재질의 이름과 같은 것만) */
+  aspects: Map<ExpressId, string[]>;
 }
 
 const indexes = new WeakMap<EntityStore, StyleIndex>();
@@ -25,7 +32,7 @@ const indexes = new WeakMap<EntityStore, StyleIndex>();
 function index(store: EntityStore): StyleIndex {
   let ix = indexes.get(store);
   if (ix) return ix;
-  ix = { styled: new Map(), layers: new Map(), matReps: new Map(), colors: new Map(), materials: new Map() };
+  ix = { styled: new Map(), layers: new Map(), matReps: new Map(), colors: new Map(), materials: new Map(), faceColours: new Map(), aspects: new Map() };
   for (const id of safeIds(store, 'IFCSTYLEDITEM', true)) {
     // IfcStyledItem(Item, Styles, Name)
     const item = refOf(argsOf(store, id)[0]);
@@ -46,6 +53,28 @@ function index(store: EntityStore): StyleIndex {
     if (l) l.push(id);
     else ix.matReps.set(mat, [id]);
   }
+  // IfcIndexedColourMap(MappedTo, Opacity, Colours, ColourIndex) — 역속성 HasColours는 0..1
+  for (const id of safeIds(store, 'IFCINDEXEDCOLOURMAP', false)) {
+    const set = refOf(argsOf(store, id)[0]);
+    if (set && !ix.faceColours.has(set)) ix.faceColours.set(set, id);
+  }
+  // 부분 재질: 구성 재질의 이름과 같은 이름의 형상 부분만 둔다(다른 부분까지 두면 공유 그물이 까닭 없이 나뉜다)
+  const parts = new Set<string>();
+  for (const id of safeIds(store, 'IFCMATERIALCONSTITUENT', false)) parts.add(textOf(argsOf(store, id)[0]));
+  parts.delete('');
+  if (parts.size)
+    for (const id of safeIds(store, 'IFCSHAPEASPECT', false)) {
+      // IfcShapeAspect(ShapeRepresentations, Name, Description, ProductDefinitional, PartOfProductDefinitionShape)
+      const a = argsOf(store, id);
+      const name = textOf(a[1]);
+      if (!parts.has(name)) continue;
+      for (const rep of refsOf(a[0]))
+        for (const it of refsOf(argsOf(store, rep)[3])) {
+          const l = ix.aspects.get(it);
+          if (!l) ix.aspects.set(it, [name]);
+          else if (!l.includes(name)) l.push(name);
+        }
+    }
   indexes.set(store, ix);
   return ix;
 }
@@ -56,6 +85,10 @@ function safeIds(store: EntityStore, name: string, subtypes: boolean): Iterable<
   } catch {
     return [];
   }
+}
+
+function textOf(v: unknown): string {
+  return typeof v === 'string' ? v.trim() : '';
 }
 
 function clamp01(v: number): number {
@@ -82,9 +115,8 @@ export function styleColor(store: EntityStore, id: ExpressId): Rgba | null {
   let c: Rgba | null = null;
   const t = store.typeName(id);
   const a = argsOf(store, id);
-  if (t === 'IFCPRESENTATIONSTYLEASSIGNMENT') {
-    for (const s of refsOf(a[0])) if ((c = styleColor(store, s))) break;
-  } else if (t === 'IFCSURFACESTYLE') {
+  if (t === 'IFCPRESENTATIONSTYLEASSIGNMENT') c = pickStyle(store, refsOf(a[0]))?.color ?? null;
+  else if (t === 'IFCSURFACESTYLE') {
     // IfcSurfaceStyle(Name, Side, Styles)
     for (const s of refsOf(a[2])) {
       const st = store.typeName(s);
@@ -118,16 +150,66 @@ function shadingColor(store: EntityStore, id: ExpressId): Rgba | null {
   return [c[0], c[1], c[2], 1 - clamp01(Number.isFinite(tr) ? tr : 0)];
 }
 
-/** 항목에 바로 붙은 IfcStyledItem의 면 색(스타일 id와 함께) */
-export function itemStyle(store: EntityStore, item: ExpressId): { color: Rgba; style: ExpressId } | null {
-  const sids = index(store).styled.get(item);
-  if (!sids) return null;
-  for (const sid of sids)
-    for (const s of refsOf(argsOf(store, sid)[1])) {
-      const c = styleColor(store, s);
-      if (c) return { color: c, style: s };
+interface PickedStyle {
+  color: Rgba;
+  style: ExpressId;
+}
+
+/** 스타일 목록에서 면 색 하나: 바깥 면(Side가 NEGATIVE가 아닌 것)이 먼저, 안쪽 면 스타일뿐이면 그것 */
+function pickStyle(store: EntityStore, ids: readonly ExpressId[]): PickedStyle | null {
+  let inner: PickedStyle | null = null;
+  for (const id of ids) {
+    // IFC2X3의 묶음(IfcPresentationStyleAssignment(Styles))은 풀어서 본다
+    const list = store.typeName(id) === 'IFCPRESENTATIONSTYLEASSIGNMENT' ? refsOf(argsOf(store, id)[0]) : [id];
+    for (const s of list) {
+      const color = styleColor(store, s);
+      if (!color) continue;
+      // IfcSurfaceStyle(Name, Side, Styles)
+      if (enumOf(argsOf(store, s)[1]) !== 'NEGATIVE') return { color, style: s };
+      inner ??= { color, style: s };
     }
+  }
+  return inner;
+}
+
+/**
+ * 항목에 붙은 IfcStyledItem의 면 색(스타일 id와 함께). 불리언 결과에 스타일이 없으면 첫째 피연산자의 것 — 빼고 남은 것은 첫째의
+ * 겉면이다(결정 2026-12-22: 명세는 피연산자의 스타일을 말하지 않는다)
+ */
+export function itemStyle(store: EntityStore, item: ExpressId): PickedStyle | null {
+  const ix = index(store);
+  for (let it = item, guard = 0; it && guard < 64; guard++) {
+    for (const sid of ix.styled.get(it) ?? []) {
+      const c = pickStyle(store, refsOf(argsOf(store, sid)[1]));
+      if (c) return c;
+    }
+    const t = store.typeName(it);
+    // IfcBooleanResult(Operator, FirstOperand, SecondOperand) · IfcCsgSolid(TreeRootExpression)
+    if (t === 'IFCBOOLEANRESULT' || t === 'IFCBOOLEANCLIPPINGRESULT') it = refOf(argsOf(store, it)[1]);
+    else if (t === 'IFCCSGSOLID') it = refOf(argsOf(store, it)[0]);
+    else return null;
+  }
   return null;
+}
+
+/**
+ * 면 모임의 면마다 색(IfcIndexedColourMap) — 면 차례의 색(번호가 없거나 목록 밖이면 null: 항목 색). 붙은 표가 없으면 null.
+ * Opacity는 1 = 불투명이고 없으면 1. IFC4 첫 판은 그 자리가 Overrides(IfcSurfaceStyleShading)라 그 스타일의 투명도를 읽는다.
+ */
+export function faceColours(store: EntityStore, faceSet: ExpressId): ((face: number) => Rgba | null) | null {
+  const id = index(store).faceColours.get(faceSet);
+  if (!id) return null;
+  const a = argsOf(store, id);
+  // IfcColourRgbList(ColourList)
+  const list = refOf(a[2]) ? listOf(argsOf(store, refOf(a[2]))[0]).map(numsOf) : [];
+  if (!list.length) return null;
+  // 0~255로 쓴 파일(목록 전체로 본다 — 어두운 색 하나만 보면 0~1과 갈리지 않는다)
+  const scale = list.some((c) => c.some((x) => x > 1)) ? 1 / 255 : 1;
+  const over = a[1] instanceof StepRef ? shadingColor(store, a[1].id)?.[3] : numOf(a[1], 1);
+  const alpha = clamp01(over !== undefined && Number.isFinite(over) ? over : 1);
+  const colours = list.map((c): Rgba | null => (c.length >= 3 && c.every(Number.isFinite) ? [clamp01(c[0]! * scale), clamp01(c[1]! * scale), clamp01(c[2]! * scale), alpha] : null));
+  const idx = numsOf(a[3]);
+  return (face) => colours[(idx[face] ?? 0) - 1] ?? null;
 }
 
 /** 재질 고르기 결과 → IfcMaterial 목록 */
@@ -176,7 +258,8 @@ export function materialStyleColor(store: EntityStore, mat: ExpressId): Rgba | n
       // IfcStyledRepresentation(ContextOfItems, RepresentationIdentifier, RepresentationType, Items)
       for (const it of refsOf(argsOf(store, sr)[3])) {
         if (store.typeName(it) !== 'IFCSTYLEDITEM') continue;
-        for (const s of refsOf(argsOf(store, it)[1])) if ((c = styleColor(store, s))) break outer;
+        c = pickStyle(store, refsOf(argsOf(store, it)[1]))?.color ?? null;
+        if (c) break outer;
       }
   ix.materials.set(mat, c);
   return c;
@@ -186,26 +269,22 @@ function relatedTo(store: EntityStore, rel: ExpressId, id: ExpressId): boolean {
   return refsOf(attrNamed(store, rel, 'RelatedObjects', 4)).includes(id);
 }
 
-/** 제품(없으면 그 형식)에 연결된 재질의 스타일 색 */
-export function materialColor(store: EntityStore, productId: ExpressId): Rgba | null {
-  const fromObject = (obj: ExpressId): Rgba | null => {
+/**
+ * 제품에 연결된 재질 고르기(IfcMaterialSelect)들. 요소에 재질이 하나라도 있으면 그것만 — 명세: 요소의 재질이 형식의 재질을 대신한다
+ * (색이 없다고 형식 재질의 색을 빌리면 다른 재질의 색이 된다). 요소에 없으면 형식의 것
+ */
+function materialSelects(store: EntityStore, productId: ExpressId): ExpressId[] {
+  const fromObject = (obj: ExpressId): ExpressId[] => {
     let rels: readonly ExpressId[] = [];
     try {
       rels = store.relationsOf(obj, 'IFCRELASSOCIATESMATERIAL');
     } catch {
       rels = [];
     }
-    for (const r of rels) {
-      if (!relatedTo(store, r, obj)) continue;
-      for (const m of materialsOf(store, refOf(attrNamed(store, r, 'RelatingMaterial', 5)))) {
-        const c = materialStyleColor(store, m);
-        if (c) return c;
-      }
-    }
-    return null;
+    return rels.filter((r) => relatedTo(store, r, obj)).map((r) => refOf(attrNamed(store, r, 'RelatingMaterial', 5))).filter((m) => m !== 0);
   };
   const own = fromObject(productId);
-  if (own) return own;
+  if (own.length) return own;
   let types: readonly ExpressId[] = [];
   try {
     types = store.relationsOf(productId, 'IFCRELDEFINESBYTYPE');
@@ -215,9 +294,42 @@ export function materialColor(store: EntityStore, productId: ExpressId): Rgba | 
   for (const r of types) {
     if (!relatedTo(store, r, productId)) continue;
     const c = fromObject(refOf(attrNamed(store, r, 'RelatingType', 5)));
-    if (c) return c;
+    if (c.length) return c;
   }
+  return [];
+}
+
+/** 제품에 연결된 재질의 스타일 색(층·단면·구성이 여럿이면 색이 있는 첫째) */
+export function materialColor(store: EntityStore, productId: ExpressId): Rgba | null {
+  for (const sel of materialSelects(store, productId))
+    for (const m of materialsOf(store, sel)) {
+      const c = materialStyleColor(store, m);
+      if (c) return c;
+    }
   return null;
+}
+
+/** 항목이 든 형상 부분(IfcShapeAspect)의 이름 — 구성 재질의 이름과 같은 것만. 없으면 undefined */
+export function partNames(store: EntityStore, item: ExpressId): readonly string[] | undefined {
+  return index(store).aspects.get(item);
+}
+
+/**
+ * 항목의 부분 재질 색: 제품의 구성 재질(IfcMaterialConstituentSet) 가운데 이름이 그 항목의 형상 부분과 같은 것의 색(창틀·유리).
+ * 그런 구성이 없으면 undefined, 있는데 색이 없으면 null — 다른 부분의 색을 빌리지 않는다
+ */
+export function partColor(store: EntityStore, productId: ExpressId, item: ExpressId): Rgba | null | undefined {
+  const names = partNames(store, item);
+  if (!names) return undefined;
+  for (const sel of materialSelects(store, productId)) {
+    if (store.typeName(sel) !== 'IFCMATERIALCONSTITUENTSET') continue;
+    // IfcMaterialConstituentSet(Name, Description, MaterialConstituents) · IfcMaterialConstituent(Name, Description, Material, …)
+    for (const c of refsOf(argsOf(store, sel)[2])) {
+      const a = argsOf(store, c);
+      if (names.includes(textOf(a[0]))) return materialStyleColor(store, refOf(a[2]));
+    }
+  }
+  return undefined;
 }
 
 /** 항목·표현이 든 IfcPresentationLayerWithStyle의 면 색 */
@@ -292,7 +404,8 @@ export function resolveItemColors(store: EntityStore, productId: ExpressId, item
       continue;
     }
     if (mat === undefined) mat = materialColor(store, productId);
-    const c = mat ?? layerColor(store, repId ? [item, repId] : [item]) ?? classColor(store, productId);
+    const part = partColor(store, productId, item);
+    const c = (part === undefined ? mat : part) ?? layerColor(store, repId ? [item, repId] : [item]) ?? classColor(store, productId);
     out.push([item, c]);
   }
   return out;

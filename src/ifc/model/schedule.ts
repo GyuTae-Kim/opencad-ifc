@@ -7,7 +7,7 @@
  * - 합계는 모형 단위로 맞춘 숫자의 합(속성에 따로 단위가 붙은 수량도 모형 단위로 바꾼 뒤 더한다). 머리에 단위를 붙인다.
  *   모형이 그 종류 단위를 정하지 않아 속성에 붙은 단위 그대로인 값(units.scaleUnit)이 한 열에 다른 단위로 섞이면 머리 단위로 바꾼다.
  *   바꿀 수 없는 단위(다른 통화, IfcContextDependentUnit)의 값은 제 단위를 붙인 글로 적고 더하지 않는다(30차).
- * - totals는 머리와 같은 길이: 합계 열과 개수 열만 숫자, 나머지는 null.
+ * - totals는 머리와 같은 길이: 합계 열과 개수 열만 숫자, 나머지는 null. 단위가 섞여 비운 합계 열은 mixed에 번호를 둔다(31차).
  * - 줄은 열 차례대로 견준다. 층 열은 층 이름 글자순이 아니라 층 목록·공간 트리와 같은 높이 차례(13차 — spatial.ts storeyRanks).
  */
 import type { EntityStore, ExpressId, PropPath, ScheduleResult, ScheduleSpec } from '../../contracts';
@@ -151,6 +151,7 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
   if (grouped) header.push(COUNT_HEADER);
 
   const totals: (number | null)[] = header.map(() => null);
+  const mixed: number[] = [];
   const sumStart = (grouped ? spec.groupBy.length : 0) + spec.columns.length;
   for (let i = 0; i < spec.sum.length; i++) {
     let s: number | null = null;
@@ -159,6 +160,7 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
       // 단위가 섞여 더할 수 없는 열은 합계를 비운다 — 더할 수 있는 줄만의 합을 전체처럼 보이지 않게
       if (typeof v === 'string') {
         s = null;
+        mixed.push(sumStart + i);
         break;
       }
       if (typeof v === 'number') s = (s ?? 0) + v;
@@ -167,5 +169,5 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
   }
   if (grouped) totals[header.length - 1] = ids.length;
   const logical = kinds.flatMap((k, i) => (k ? [i] : []));
-  return { header, rows, totals, ...(logical.length ? { logical } : {}) };
+  return { header, rows, totals, ...(logical.length ? { logical } : {}), ...(mixed.length ? { mixed } : {}) };
 }

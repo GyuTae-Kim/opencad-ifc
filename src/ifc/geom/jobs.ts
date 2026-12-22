@@ -10,10 +10,10 @@ import type { EntityStore, ExpressId, GeometryBatch, GeometryPiece, ProductGeome
 import { identity, mul, type M4, transformPoint, type V3 } from '../../kernel/math';
 import { applyOpenings } from './boolean/openings';
 import { evalItem, type ItemMesh, mappedInfo } from './items';
-import { bounds, isWatertight, TriMesh, transformMesh } from './mesh';
+import { bounds, isWatertight, mainTint, paintVertices, TriMesh, transformMesh } from './mesh';
 import { Packer } from './pack';
 import { det3 } from './placement';
-import { DEFAULT_COLOR, itemStyle } from './styles';
+import { classColor, DEFAULT_COLOR, faceColours, itemStyle, layerColor, partColor, partNames } from './styles';
 import { Geo, type GeoCaches, type GeomOptions, newCaches, now } from './util';
 
 interface MapMesh {
@@ -21,6 +21,8 @@ interface MapMesh {
   closed: boolean;
   lo: V3;
   hi: V3;
+  /** 면마다 색이 다른 그물이면 가장 넓게 쓴 색 */
+  main?: Rgba;
 }
 
 interface Session {
@@ -70,6 +72,8 @@ export function buildProducts(store: EntityStore, jobs: readonly ProductJob[], c
 interface Colored extends ItemMesh {
   color: Rgba;
   style?: ExpressId;
+  /** 면마다 색이 다른 그물이 잘려 그 색을 잃으면 쓸 색(가장 넓게 쓴 색) */
+  main?: Rgba;
 }
 
 function colorKey(c: Rgba): string {
@@ -93,8 +97,14 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
   let missing = 0;
   const instancing = job.openings.length === 0;
 
-  /** 사상 항목을 공유 그물 조각들로. 굽기로 보내야 하면 false */
-  const instance = (item: ExpressId, parent: M4, inherited: Rgba, depth: number): boolean => {
+  /** 사상 안쪽 항목의 부분 재질 색(창틀·유리). 부분이 아니면 물려받은 색 */
+  const partOr = (it: ExpressId, inherited: Rgba): Rgba => {
+    const c = partColor(store, job.id, it);
+    return c === undefined ? inherited : (c ?? layerColor(store, [it]) ?? classColor(store, job.id));
+  };
+
+  /** 사상 항목을 공유 그물 조각들로. styled = 물려받은 색이 감싼 사상 항목의 스타일(재질보다 먼저). 굽기로 보내야 하면 false */
+  const instance = (item: ExpressId, parent: M4, inherited: Rgba, styled: boolean, depth: number): boolean => {
     if (depth > 8) return false;
     const info = mappedInfo(g, item);
     if (!info) return false;
@@ -104,13 +114,17 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
     for (const it of info.items) {
       const own = itemStyle(store, it);
       if (store.typeName(it) === 'IFCMAPPEDITEM') {
-        const c = own?.color ?? inherited;
-        if (!instance(it, M, c, depth + 1)) bake(it, M, c, own?.style);
+        const c = own?.color ?? (styled ? inherited : partOr(it, inherited));
+        if (!instance(it, M, c, styled || !!own, depth + 1)) bake(it, M, c, styled || !!own, own?.style);
         continue;
       }
-      const key = own ? `s${own.style}` : 'w';
+      const color = own?.color ?? (styled ? inherited : partOr(it, inherited));
+      // 묶음은 사상 안의 값(스타일·부분 이름)으로만 나눈다 — 같은 키의 그물은 어느 제품에서나 같은 항목이다.
+      // 면마다 색이 다른 면 모임은 따로 두고, 색 번호가 없는 면의 색까지 키에 넣는다
+      const names = partNames(store, it);
+      const key = faceColours(store, it) ? `f${it}:${colorKey(color)}` : own ? `s${own.style}` : names ? `p${JSON.stringify(names)}` : 'w';
       let gr = groups.get(key);
-      if (!gr) groups.set(key, (gr = { items: [], color: own ? own.color : inherited, ...(own ? { style: own.style } : {}) }));
+      if (!gr) groups.set(key, (gr = { items: [], color, ...(own ? { style: own.style } : {}) }));
       gr.items.push(it);
     }
     for (const [key, gr] of groups) {
@@ -126,7 +140,8 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
           }
         if (m.triangleCount) {
           const [l, h] = bounds(m.p);
-          mm = { mesh: m, closed: !anyOpen && isWatertight(m.p, m.i), lo: l, hi: h };
+          const main = mainTint(m);
+          mm = { mesh: m, closed: !anyOpen && isWatertight(m.p, m.i), lo: l, hi: h, ...(main ? { main } : {}) };
         } else mm = null;
         session.mapMeshes.set(meshKey, mm);
       }
@@ -137,10 +152,11 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
       // 공유 그물은 미터로 줄여 싣고, 행렬은 world × M × S(1/k)
       const matrix = mul(mul(job.world, M), scaleMatrix(1 / k));
       if (!session.emitted.has(meshKey) && !pending.has(meshKey)) {
-        packer.add(meshKey, mm.mesh, mm.closed, k);
+        const v = mm.main ? paintVertices(mm.mesh, gr.color) : null;
+        packer.add(meshKey, v?.mesh ?? mm.mesh, mm.closed, k, v?.colors);
         pending.add(meshKey);
       }
-      const piece: GeometryPiece = { mesh: meshKey, matrix, color: gr.color };
+      const piece: GeometryPiece = { mesh: meshKey, matrix, color: mm.main ?? gr.color };
       if (gr.style) piece.style = gr.style;
       pieces.push(piece);
       for (let c = 0; c < 8; c++) grow(transformPoint(matrix, [(c & 1 ? mm.hi[0] : mm.lo[0]) * k, (c & 2 ? mm.hi[1] : mm.lo[1]) * k, (c & 4 ? mm.hi[2] : mm.lo[2]) * k]));
@@ -148,21 +164,23 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
     return true;
   };
 
-  /** 항목을 구워 제품 국소 조각으로 */
-  const bake = (item: ExpressId, m: M4 | null, color: Rgba, style?: ExpressId) => {
+  /** 항목을 구워 제품 국소 조각으로(styled = color가 항목·감싼 사상의 스타일 — 부분 재질보다 먼저) */
+  const bake = (item: ExpressId, m: M4 | null, color: Rgba, styled: boolean, style?: ExpressId) => {
     const parts = evalItem(g, item);
     for (const p of parts) {
       let c = color;
       let st = style;
-      for (const ci of p.colorChain ?? []) {
-        const own = itemStyle(store, ci);
-        if (own) {
-          c = own.color;
-          st = own.style;
-          break;
-        }
+      const chain = p.colorChain ?? [];
+      const own = chain.map((ci) => itemStyle(store, ci)).find((x) => x);
+      if (own) {
+        c = own.color;
+        st = own.style;
+      } else if (!styled) {
+        const part = chain.find((ci) => partColor(store, job.id, ci) !== undefined);
+        if (part) c = partOr(part, color);
       }
-      hosts.push({ mesh: m ? transformMesh(p.mesh, m) : p.mesh, prism: m ? null : (p.prism ?? null), color: c, ...(st ? { style: st } : {}), ...(p.open ? { open: true } : {}) });
+      const main = mainTint(p.mesh);
+      hosts.push({ mesh: m ? transformMesh(p.mesh, m) : p.mesh, prism: m ? null : (p.prism ?? null), color: c, ...(main ? { main } : {}), ...(st ? { style: st } : {}), ...(p.open ? { open: true } : {}) });
     }
     return parts.length;
   };
@@ -175,8 +193,8 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
     }
     const color = colors.get(item) ?? DEFAULT_COLOR;
     const own = itemStyle(store, item);
-    if (instancing && store.typeName(item) === 'IFCMAPPEDITEM' && instance(item, identity(), color, 0)) continue;
-    bake(item, null, color, own?.style);
+    if (instancing && store.typeName(item) === 'IFCMAPPEDITEM' && instance(item, identity(), color, !!own, 0)) continue;
+    bake(item, null, color, !!own, own?.style);
   }
 
   if (job.openings.length && hosts.length) {
@@ -188,9 +206,11 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
   const byColor = new Map<string, { mesh: TriMesh; color: Rgba; style?: ExpressId; open: boolean }>();
   for (const h of hosts) {
     if (!h.mesh.triangleCount) continue;
-    const key = colorKey(h.color);
+    // 면마다 색이 다른 그물은 따로 둔다. 개구부로 잘려 그 색을 잃었으면 가장 넓게 쓴 색 하나로
+    const color = h.mesh.tint ? h.color : (h.main ?? h.color);
+    const key = h.mesh.tint ? `f${byColor.size}` : colorKey(color);
     let e = byColor.get(key);
-    if (!e) byColor.set(key, (e = { mesh: new TriMesh(), color: h.color, open: false, ...(h.style ? { style: h.style } : {}) }));
+    if (!e) byColor.set(key, (e = { mesh: new TriMesh(), color, open: false, ...(h.style ? { style: h.style } : {}) }));
     e.mesh.append(h.mesh);
     if (h.open) e.open = true;
   }
@@ -199,8 +219,10 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
     const closed = !e.open && isWatertight(e.mesh.p, e.mesh.i);
     const scene = transformMesh(e.mesh, job.world);
     const key = `${job.id}:${n++}`;
-    packer.add(key, scene, closed);
-    const piece: GeometryPiece = { mesh: key, color: e.color };
+    const main = mainTint(scene);
+    const v = main ? paintVertices(scene, e.color) : null;
+    packer.add(key, v?.mesh ?? scene, closed, 1, v?.colors);
+    const piece: GeometryPiece = { mesh: key, color: main ?? e.color };
     if (e.style) piece.style = e.style;
     pieces.push(piece);
     const [l, h] = bounds(scene.p);

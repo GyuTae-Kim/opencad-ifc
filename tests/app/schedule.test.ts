@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 // 다섯 언어 사전을 번역기에 넣는다(화면 언어 글 uiText)
 import '../../site/i18n.mjs';
 import { readBytes } from '../../src/app/app';
@@ -119,6 +119,16 @@ describe('schedule CSV', () => {
     expect(t.querySelector('td.num')!.textContent).toBe('1.25');
     expect(t.querySelector('tfoot')!.textContent).toContain('합계');
   });
+
+  // 31차: 전에는 빈칸이거나(다른 합계가 있을 때) 합계 줄이 통째로 없었다
+  it('says in the total cell why a column of mixed units has no total, and leaves columns without values blank', () => {
+    const foot = (r: ScheduleResult) => [...scheduleTable(r).querySelectorAll('tfoot td')].map((c) => c.textContent);
+    const rows = [['벽', 10, '900 USD', null]];
+    const header = ['Name', 'Q.L (ft)', 'P.Cost (EUR)', 'P.X'];
+    expect(foot({ header, rows, totals: [null, 10, null, null], mixed: [2] })).toEqual(['합계', '10', '단위가 섞여 더하지 않음', '']);
+    expect(foot({ header, rows, totals: [null, null, null, null], mixed: [2] })).toEqual(['합계', '', '단위가 섞여 더하지 않음', '']);
+    expect(foot({ header, rows, totals: [null, null, null, null] })).toEqual([]);
+  });
 });
 
 describe('property paths', () => {
@@ -210,6 +220,23 @@ describe('property paths', () => {
     expect(await preview('Name, Qto_A.B, 층')).toBe(`1줄 · ${ko}`);
     expect(await preview('Qto_A.B')).toBe('1줄');
     expect(asked).toEqual([[{ qto: 'Qto_A', q: 'B' }], [{ qto: 'Qto_A', q: 'B' }]]);
+    dlg.remove();
+  });
+
+  // 31차: 전에는 표를 만드는 동안 「미리 보기」를 꺼서 초점이 문서로 빠졌다
+  it('keeps the focus on the preview button while the table is being made and does not ask twice', async () => {
+    const answers: ((r: ScheduleResult) => void)[] = [];
+    scheduleDialog({ schedule: () => new Promise((r) => answers.push(r)), save: () => undefined, docName: () => 'a.ifc', index: () => ({ classes: [] }) as never }, () => 'x.csv');
+    const dlg = document.querySelector('dialog')!;
+    const run = [...dlg.querySelectorAll('button')].find((b) => b.textContent === '미리 보기')!;
+    run.focus();
+    run.click();
+    run.click();
+    expect([answers.length, run.disabled, document.activeElement === run]).toEqual([1, false, true]);
+    answers[0]!({ header: ['Name'], rows: [['W']], totals: [null] });
+    await vi.waitFor(() => expect(dlg.querySelector('table.sched')).not.toBeNull());
+    run.click();
+    expect(answers.length).toBe(2);
     dlg.remove();
   });
 });

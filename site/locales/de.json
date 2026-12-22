@@ -441,6 +441,7 @@
   "할 수 있는 일": "Funktionen",
   "합계": "Summe",
   "합계에서 뺀 경로: {0} — 값이 수가 아니라 글이라 더할 수 없습니다": "Nicht in den Summen: {0} — die Werte sind Text und keine Zahlen und lassen sich nicht addieren",
+  "단위가 섞여 더하지 않음": "Verschiedene Einheiten, nicht summiert",
   "해석 결과를 받지 못했습니다(메모리가 모자랄 수 있습니다).": "Die Ergebnisse konnten nicht empfangen werden (möglicherweise zu wenig Speicher).",
   "해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).": "Die Dateiverarbeitung wurde angehalten (möglicherweise zu wenig Speicher).",
   "브라우저 메모리가 모자랍니다.": "Der Browser hat zu wenig Speicher.",

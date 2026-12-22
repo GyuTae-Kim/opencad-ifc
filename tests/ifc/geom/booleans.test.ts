@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { closedOf, meshOf, product, productOf, run, volumeOf } from './helpers';
+import { areaOf, closedOf, meshOf, product, productOf, run, volumeOf } from './helpers';
 
 const close = (a: number, b: number, rel: number) => expect(Math.abs(a - b) / Math.abs(b)).toBeLessThan(rel);
 
@@ -259,6 +259,130 @@ ${polyline(115, 160, [[-1, 0], [1, 0], [1, 2], [0, 2], [0, 1], [-1, 1]])}`;
   });
 });
 
+const num = (x: number) => (Number.isInteger(x) ? `${x}.` : x.toFixed(9));
+/** 상자 lo~hi를 돌출로 #id~#id+3 */
+const boxAt = (id: number, lo: number[], hi: number[]) => `#${id}=IFCEXTRUDEDAREASOLID(#${id + 1},#${id + 2},#2,${num(hi[2]! - lo[2]!)});
+#${id + 1}=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,${num(hi[0]! - lo[0]!)},${num(hi[1]! - lo[1]!)});
+#${id + 2}=IFCAXIS2PLACEMENT3D(#${id + 3},$,$);
+#${id + 3}=IFCCARTESIANPOINT((${num((lo[0]! + hi[0]!) / 2)},${num((lo[1]! + hi[1]!) / 2)},${num(lo[2]!)}));
+`;
+/** 고리(x, y)를 z0~z1로 세운 기둥을 면으로 적은 것(IfcFacetedBrep #id, 번호는 #first부터). inward면 면을 안쪽으로, skip이면 마지막 옆면을 뺀다 */
+function facets(id: number, first: number, ring: number[][], z0: number, z1: number, o: { inward?: boolean; skip?: boolean } = {}): string {
+  let n = first;
+  let txt = '';
+  const put = (line: string) => ((txt += `#${n}=${line};\n`), n++);
+  const [lo, hi] = [z0, z1].map((z) => ring.map((p) => put(`IFCCARTESIANPOINT((${num(p[0]!)},${num(p[1]!)},${num(z)}))`))) as [number[], number[]];
+  const sides = ring.map((_, i) => [lo[i]!, lo[(i + 1) % ring.length]!, hi[(i + 1) % ring.length]!, hi[i]!]);
+  if (o.skip) sides.pop();
+  const faces = [lo.slice().reverse(), hi, ...sides].map((ids) => {
+    const loop = put(`IFCPOLYLOOP((${(o.inward ? ids.slice().reverse() : ids).map((x) => `#${x}`).join(',')}))`);
+    return put(`IFCFACE((#${put(`IFCFACEOUTERBOUND(#${loop},.T.)`)}))`);
+  });
+  return `#${id}=IFCFACETEDBREP(#${put(`IFCCLOSEDSHELL((${faces.map((x) => `#${x}`).join(',')}))`)});\n${txt}`;
+}
+/** (반지름, 높이) 고리를 z축 둘레로 한 바퀴(deg면 그만큼) 돌린 회전 입체 #id~#id+6, 점은 #first부터 */
+const lathe = (id: number, first: number, ring: number[][], deg = 360) => `#${id}=IFCREVOLVEDAREASOLID(#${id + 1},#${id + 2},#${id + 4},${num(deg)});
+#${id + 1}=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#${id + 6});
+#${id + 2}=IFCAXIS2PLACEMENT3D(#1,#${id + 3},#3);
+#${id + 3}=IFCDIRECTION((0.,-1.,0.));
+#${id + 4}=IFCAXIS1PLACEMENT(#1,#${id + 5});
+#${id + 5}=IFCDIRECTION((0.,1.,0.));
+${polyline(id + 6, first, ring)}
+`;
+
+describe('돌출이 아닌 오목한 입체의 빼기·교집합·합집합(31차)', () => {
+  const ROOMY = { budgetMs: 1e6 };
+  /** 항목 하나의 제품 */
+  const solid = (items: string, id = '#120') => volumeOf(run(product(items, id, { repType: 'CSG' }), 'IFC4', ROOMY).batch);
+  /** #110 op #120 */
+  const op = (kind: string, a: string, b: string, opts: { budgetMs?: number } = ROOMY) =>
+    run(product(`${a}\n#103=IFCBOOLEANRESULT(.${kind}.,#110,#120);\n${b}`, '#103', { repType: 'CSG' }), 'IFC4', opts).batch;
+  const sound = (batch: ReturnType<typeof op>, v: number, box?: number[], area?: number) => {
+    close(volumeOf(batch), v, 1e-6);
+    expect(closedOf(batch)).toEqual([true]);
+    expect(batch.warnings).toEqual([]);
+    expect(productOf(batch).status).toBe('ok');
+    if (box) Array.from(productOf(batch).bbox).forEach((x, i) => expect(x).toBeCloseTo(box[i]!, 4));
+    if (area) close(areaOf(batch), area, 1e-5);
+  };
+  const HOST = boxAt(110, [-2, -2, 0], [2, 2, 2]); // 4×4×2 = 32
+  const HOST_BOX = [-2, -2, 0, 2, 2, 2];
+  const rect = (r0: number, r1: number, z0: number, z1: number) => [[r0, z0], [r1, z0], [r1, z1], [r0, z1]];
+  /** ㄱ자: 2×0.5 + 0.5×1 = 1.5 */
+  const ELL = [[-1, -1], [1, -1], [1, -0.5], [-0.5, -0.5], [-0.5, 0.5], [-1, 0.5]];
+
+  it('회전 입체로 빼기: 관(관통·막힘·속에 갇힘), 볼트 머리 구멍, 부채꼴, 고리', () => {
+    const minus = (ring: number[][], removed: number, deg = 360) => sound(op('DIFFERENCE', HOST, lathe(120, 200, ring, deg)), 32 - removed, HOST_BOX);
+    // 재료 안에 든 만큼의 부피: 같은 회전 입체를 상자 높이로 줄여 만든 것
+    const part = (ring: number[][], deg = 360) => solid(lathe(120, 200, ring, deg));
+    minus(rect(0.4, 0.5, -1, 3), part(rect(0.4, 0.5, 0, 2)));
+    minus(rect(0.4, 0.5, 1, 3), part(rect(0.4, 0.5, 1, 2)));
+    minus(rect(0.4, 0.5, 0.5, 1.5), part(rect(0.4, 0.5, 0.5, 1.5)));
+    minus([[0, 0.5], [0.3, 0.5], [0.3, 1.5], [0.6, 1.5], [0.6, 3], [0, 3]], part([[0, 0.5], [0.3, 0.5], [0.3, 1.5], [0.6, 1.5], [0.6, 2], [0, 2]]));
+    minus(rect(0, 0.8, -1, 3), part(rect(0, 0.8, 0, 2), 270), 270);
+    const ring = Array.from({ length: 8 }, (_, k) => [0.8 + 0.2 * Math.cos((k * Math.PI) / 4), 1 + 0.2 * Math.sin((k * Math.PI) / 4)]);
+    minus(ring, part(ring));
+  });
+
+  it('면으로 적은 ㄱ자로 빼기: 관통·막힘·갇힘, 끝이 상자 면과 같은 높이, 면을 안쪽으로 적어도', () => {
+    for (const inward of [false, true])
+      for (const [z0, z1, h] of [[-1, 3, 2], [1, 3, 1], [0.5, 1.5, 1], [0, 2, 2], [0, 1, 1]] as const) sound(op('DIFFERENCE', HOST, facets(120, 200, ELL, z0, z1, { inward })), 32 - 1.5 * h, HOST_BOX);
+  });
+
+  it('둘째가 볼록하지 않은 교집합: 돌출·면으로 적은 ㄱ자, 회전 관', () => {
+    sound(op('INTERSECTION', HOST, `#120=IFCEXTRUDEDAREASOLID(#121,#4,#2,5.);\n${outline(ELL)}`), 3, [-1, -1, 0, 1, 0.5, 2]);
+    sound(op('INTERSECTION', HOST, facets(120, 200, ELL, 1, 3)), 1.5, [-1, -1, 1, 1, 0.5, 2]);
+    sound(op('INTERSECTION', HOST, lathe(120, 200, rect(0.4, 0.5, -1, 1))), solid(lathe(120, 200, rect(0.4, 0.5, 0, 1))));
+  });
+
+  it('합집합은 겹친 곳을 한 번만 센다: 겹침·맞닿음·속에 듦·꿰뚫음의 부피와 겉넓이', () => {
+    const union = (b: string, v: number, box: number[], area?: number, a = HOST) => sound(op('UNION', a, b), v, box, area);
+    union(boxAt(120, [1, 1, 1], [3, 3, 3]), 32 + 8 - 1, [-2, -2, 0, 3, 3, 3], 64 + 24 - 6);
+    union(boxAt(120, [2, -2, 0], [4, 2, 2]), 48, [-2, -2, 0, 4, 2, 2], 48 + 40);
+    union(boxAt(120, [-1, -1, 0.5], [1, 1, 1]), 32, HOST_BOX, 64);
+    union(HOST.replace(/#11(\d)/g, '#12$1'), 32, HOST_BOX, 64, boxAt(110, [-1, -1, 0.5], [1, 1, 1]));
+    union(boxAt(120, [5, 5, 0], [6, 6, 1]), 33, [-2, -2, 0, 6, 6, 2], 64 + 6); // 떨어진 둘은 전처럼 둘 다
+    union(lathe(120, 200, rect(0, 0.5, -1, 3)), 32 + solid(lathe(120, 200, rect(0, 0.5, 0, 2))), [-2, -2, -1, 2, 2, 3]);
+  });
+
+  it('겹겹: A − (B − C), A − (B ∪ C), A ∩ (B ∪ C)', () => {
+    const inner = (kind: string) => `#120=IFCBOOLEANRESULT(.${kind}.,#130,#140);\n`;
+    const [b, c] = [boxAt(130, [-1, -1, -1], [0, 0, 3]), boxAt(140, [-0.5, -0.5, -2], [0.5, 0.5, 4])];
+    sound(op('DIFFERENCE', HOST, inner('DIFFERENCE') + b + c), 32 - 0.75 * 2, HOST_BOX);
+    sound(op('DIFFERENCE', HOST, inner('UNION') + b + c), 32 - 1.75 * 2, HOST_BOX);
+    sound(op('INTERSECTION', HOST, inner('UNION') + b + c), 1.75 * 2, [-1, -1, 0, 0.5, 0.5, 2]);
+  });
+
+  it('원기둥 구멍 둘이 한 모서리에서 스쳐 맞닿아도 닫히고, 구멍이 늘어도 구멍 둘레 점만큼만 는다', () => {
+    const cyl = (id: number, x: number) => `#${id}=IFCEXTRUDEDAREASOLID(#${id + 1},#${id + 2},#2,5.);\n#${id + 1}=IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.5);\n#${id + 2}=IFCAXIS2PLACEMENT3D(#${id + 3},$,$);\n#${id + 3}=IFCCARTESIANPOINT((${num(x)},0.,-1.));\n`;
+    const hole = 32 - volumeOf(op('DIFFERENCE', HOST, cyl(120, 0)));
+    const two = op('DIFFERENCE', `${HOST}#150=IFCBOOLEANRESULT(.DIFFERENCE.,#110,#130);\n${cyl(130, -0.5)}`, cyl(120, 0.5));
+    sound(run(product(`${HOST}#103=IFCBOOLEANRESULT(.DIFFERENCE.,#150,#120);\n#150=IFCBOOLEANRESULT(.DIFFERENCE.,#110,#130);\n${cyl(130, -0.5)}${cyl(120, 0.5)}`, '#103', { repType: 'CSG' }), 'IFC4', ROOMY).batch, 32 - 2 * hole, HOST_BOX);
+    const tris = (batch: ReturnType<typeof op>) => batch.meshes.reduce((n, m) => n + m.indices.length / 3, 0);
+    // 둘레 50점: 옆면 100 + 위아래 뚜껑 2×(4 + 50 + 2 − 2) + 상자 옆면 8
+    expect(tris(two)).toBeLessThanOrEqual(100 + 108 + 8);
+  });
+
+  it('열린 입체는 자르지 않고 알린다', () => {
+    const batch = op('DIFFERENCE', HOST, facets(120, 200, ELL, 1, 3, { skip: true }));
+    expect(batch.warnings.map((w) => w.code)).toEqual(['boolean-unsupported']);
+    expect(productOf(batch).status).toBe('partial');
+    close(volumeOf(batch), 32, 1e-6);
+  });
+
+  it('나누는 도중 시간 예산을 넘기면 원래 모양을 둔다', () => {
+    let t = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => t++);
+    const cut = op('DIFFERENCE', HOST, lathe(120, 200, rect(0.4, 0.5, -1, 3)), { budgetMs: 3 });
+    t = 0;
+    const both = op('UNION', HOST, facets(120, 200, ELL, 1, 3), { budgetMs: 3 });
+    clock.mockRestore();
+    expect([cut, both].map((x) => x.warnings.map((w) => w.code))).toEqual([['time-budget'], ['time-budget']]);
+    close(volumeOf(cut), 32, 1e-6);
+    close(volumeOf(both), 32 + 3, 1e-6); // 합치지 못하면 둘 다 그대로
+  });
+});
+
 /** 벽: 길이 4(x) · 두께 0.2(y) · 높이 3(z), 단면 원점이 모서리 */
 const WALL = `#110=IFCEXTRUDEDAREASOLID(#111,#4,#2,3.);
 #111=IFCRECTANGLEPROFILEDEF(.AREA.,$,#112,4.,0.2);
@@ -334,47 +458,23 @@ describe('개구부', () => {
     expect(productOf(batch).status).toBe('ok');
   });
 
-  it('오목한 B-rep 개구부는 자르지 않고 partial + 경고', () => {
-    // ㄱ자 기둥을 면으로 적은 개구부(돌출이 아니라 볼록 조각을 알 수 없다)
-    const P = [
-      [1, 1],
-      [3, 1],
-      [3, 1.5],
-      [1.5, 1.5],
-      [1.5, 2.5],
-      [1, 2.5],
-    ];
-    let txt = '';
-    P.forEach((p, i) => {
-      txt += `#${300 + i}=IFCCARTESIANPOINT((${p[0]},${p[1]},0.));\n#${310 + i}=IFCCARTESIANPOINT((${p[0]},${p[1]},0.5));\n`;
-    });
-    const faces: string[] = [];
-    let f = 400;
-    const face = (ids: number[]) => {
-      txt += `#${f}=IFCPOLYLOOP((${ids.map((x) => '#' + x).join(',')}));\n#${f + 1}=IFCFACEOUTERBOUND(#${f},.T.);\n#${f + 2}=IFCFACE((#${f + 1}));\n`;
-      faces.push(`#${f + 2}`);
-      f += 3;
-    };
-    face([305, 304, 303, 302, 301, 300]);
-    face([310, 311, 312, 313, 314, 315]);
-    for (let i = 0; i < 6; i++) face([300 + i, 300 + ((i + 1) % 6), 310 + ((i + 1) % 6), 310 + i]);
-    txt += `#207=IFCFACETEDBREP(#499);\n#499=IFCCLOSEDSHELL((${faces.join(',')}));\n`;
-    const body =
-      product(WALL, '#110', { cls: 'IFCWALL' }) +
-      `
-#190=IFCRELVOIDSELEMENT('gv',$,$,$,#100,#200);
-#200=IFCOPENINGELEMENT('go',$,'O',$,$,#201,#203,$,$);
-#201=IFCLOCALPLACEMENT(#7,#202);
-#202=IFCAXIS2PLACEMENT3D(#204,#205,#3);
-#204=IFCCARTESIANPOINT((0.,0.3,0.));
-#205=IFCDIRECTION((0.,-1.,0.));
-#203=IFCPRODUCTDEFINITIONSHAPE($,$,(#206));
-#206=IFCSHAPEREPRESENTATION(#6,'Body','Brep',(#207));
-${txt}`;
-    const { batch } = run(body);
-    expect(productOf(batch).status).toBe('partial');
-    expect(batch.warnings.some((w) => w.code === 'opening-fallback')).toBe(true);
-    close(volumeOf(batch), 2.4, 1e-6);
+  it('면으로 적은 ㄱ자와 회전 관 개구부를 자르고, 열린 껍질이면 자르지 않고 알린다(31차)', () => {
+    const ring = [[1, 1], [3, 1], [3, 1.5], [1.5, 1.5], [1.5, 2.5], [1, 2.5]];
+    const wall = (item: string) => product(WALL, '#110', { cls: 'IFCWALL' }) + opening('', 0).replace(/#207=.*\n/, '') + item;
+    const { batch } = run(wall(facets(207, 300, ring, 0, 0.5)), 'IFC4', { budgetMs: 1e6 });
+    close(volumeOf(batch), 2.4 - 1.5 * 0.2, 1e-6);
+    expect(closedOf(batch)).toEqual([true]);
+    expect(productOf(batch).status).toBe('ok');
+    // 반지름 0.5 원을 회전 입체로 적은 구멍: 벽의 원점 둘레라 4분의 1만 벽에 든다
+    const round = run(wall(lathe(207, 300, [[0, 0], [0.5, 0], [0.5, 0.5], [0, 0.5]])), 'IFC4', { budgetMs: 1e6 }).batch;
+    const disc = (50 / 2) * 0.25 * Math.sin((2 * Math.PI) / 50);
+    expect(Math.abs(volumeOf(round) - (2.4 - (disc / 4) * 0.2))).toBeLessThan(1e-3);
+    expect(closedOf(round)).toEqual([true]);
+    expect(productOf(round).status).toBe('ok');
+    const open = run(wall(facets(207, 300, ring, 0, 0.5, { skip: true })), 'IFC4', { budgetMs: 1e6 }).batch;
+    expect(productOf(open).status).toBe('partial');
+    expect(open.warnings.map((w) => w.code)).toEqual(['opening-fallback']);
+    close(volumeOf(open), 2.4, 1e-6);
   });
 
   it('바닥판 + 나란한 관통 개구부: 빠른 길(단면 구멍)', () => {

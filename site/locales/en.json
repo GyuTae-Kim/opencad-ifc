@@ -441,6 +441,7 @@
   "할 수 있는 일": "What you can do",
   "합계": "Total",
   "합계에서 뺀 경로: {0} — 값이 수가 아니라 글이라 더할 수 없습니다": "Left out of the totals: {0} — these values are text, not numbers, so they can't be added up",
+  "단위가 섞여 더하지 않음": "Units differ, so not totalled",
   "해석 결과를 받지 못했습니다(메모리가 모자랄 수 있습니다).": "Couldn't receive the results (memory may have run short).",
   "해석 기능이 멈췄습니다(메모리가 모자랄 수 있습니다).": "The file reader stopped (memory may have run short).",
   "브라우저 메모리가 모자랍니다.": "The browser ran out of memory.",

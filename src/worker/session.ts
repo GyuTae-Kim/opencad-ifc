@@ -317,6 +317,7 @@ export function batchTransfers(batch: GeometryBatch): Transferable[] {
     add(m.normals);
     add(m.indices);
     add(m.edges);
+    add(m.colors);
   }
   for (const p of batch.products) {
     add(p.bbox);

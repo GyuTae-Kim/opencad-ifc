@@ -3,6 +3,7 @@
  * 2D 고리 삼각화(바깥·구멍 짝짓기).
  */
 import { isClosedMesh, meshVolume, watertightness } from '../../kernel/analysis';
+import type { Rgba } from '../../contracts';
 import type { M4, V3 } from '../../kernel/math';
 import { triangulateRobust } from '../../kernel/tessellate';
 import { area2, pointInRing, type P2 } from './util';
@@ -13,6 +14,11 @@ export class TriMesh {
   /** 정점 법선 xyz(길이 1, 모르면 0) */
   n: number[] = [];
   i: number[] = [];
+  /**
+   * 삼각형마다 색(IfcIndexedColourMap이 붙은 면 모임만, null = 항목 색). 자르기·합치기 같은 셈은 이 값을 넘기지 않는다 —
+   * 새 그물에는 없다(그때 쓸 색은 jobs.ts가 정한다)
+   */
+  tint?: (Rgba | null)[];
   get vertexCount(): number {
     return this.p.length / 3;
   }
@@ -30,6 +36,10 @@ export class TriMesh {
   /** 다른 그물을 덧붙인다(행렬이 있으면 변환해서) */
   append(m: TriMesh, mat?: M4 | null): void {
     const base = this.p.length / 3;
+    if (m.tint || this.tint) {
+      this.tint ??= new Array<null>(this.triangleCount).fill(null);
+      for (let t = 0, n = m.triangleCount; t < n; t++) this.tint.push(m.tint?.[t] ?? null);
+    }
     if (!mat) {
       for (const v of m.p) this.p.push(v);
       for (const v of m.n) this.n.push(v);
@@ -78,6 +88,7 @@ export function transformMesh(m: TriMesh, mat: M4): TriMesh {
     }
     out.i = I;
   } else out.i = m.i.slice();
+  if (m.tint) out.tint = m.tint.slice();
   return out;
 }
 
@@ -162,8 +173,8 @@ export function weldExact64(p: ArrayLike<number>): { ids: Int32Array; count: num
   return { ids, count: n, rep: rep.subarray(0, n) };
 }
 
-/** 용접한 정점 배열과 삼각형(넓이 0 — 같은 정점 둘 — 삼각형은 뺀다) */
-export function weldMesh(m: { p: ArrayLike<number>; i: ArrayLike<number> }): { pos: number[]; tris: number[] } {
+/** 용접한 정점 배열과 삼각형(넓이 0 — 같은 정점 둘 — 삼각형은 뺀다. dropped에 뺀 삼각형 번호) */
+export function weldMesh(m: { p: ArrayLike<number>; i: ArrayLike<number> }, dropped?: Set<number>): { pos: number[]; tris: number[] } {
   const w = weldExact64(m.p);
   const pos: number[] = new Array(w.count * 3);
   for (let k = 0; k < w.count; k++) {
@@ -175,7 +186,10 @@ export function weldMesh(m: { p: ArrayLike<number>; i: ArrayLike<number> }): { p
   const tris: number[] = [];
   for (let t = 0; t + 2 < m.i.length; t += 3) {
     const a = w.ids[m.i[t]!]!, b = w.ids[m.i[t + 1]!]!, c = w.ids[m.i[t + 2]!]!;
-    if (a === b || b === c || c === a) continue;
+    if (a === b || b === c || c === a) {
+      dropped?.add(t / 3);
+      continue;
+    }
     tris.push(a, b, c);
   }
   return { pos, tris };
@@ -253,10 +267,53 @@ export function withCreaseNormals(pos: ArrayLike<number>, tris: ArrayLike<number
   return out;
 }
 
-/** 위치·삼각형만 있는 그물을 용접하고 꺾임 법선을 붙인다 */
-export function finishMesh(m: { p: ArrayLike<number>; i: ArrayLike<number> }, creaseDeg = 35): TriMesh {
-  const w = weldMesh(m);
-  return withCreaseNormals(w.pos, w.tris, creaseDeg);
+/** 위치·삼각형만 있는 그물을 용접하고 꺾임 법선을 붙인다. tint = 삼각형마다 색(TriMesh.tint) */
+export function finishMesh(m: { p: ArrayLike<number>; i: ArrayLike<number> }, creaseDeg = 35, tint?: (Rgba | null)[]): TriMesh {
+  const dropped = tint ? new Set<number>() : undefined;
+  const w = weldMesh(m, dropped);
+  const out = withCreaseNormals(w.pos, w.tris, creaseDeg);
+  if (tint) out.tint = dropped!.size ? tint.filter((_, t) => !dropped!.has(t)) : tint;
+  return out;
+}
+
+/** 삼각형 색(tint)을 정점 색(rgba…)으로 — 색이 다른 면이 함께 쓰는 정점은 나눈다. 색이 없는 삼각형은 base */
+export function paintVertices(m: TriMesh, base: Rgba): { mesh: TriMesh; colors: number[] } {
+  const out = new TriMesh();
+  const colors: number[] = [];
+  const seen = new Map<Rgba, Map<number, number>>();
+  for (let t = 0, n = m.triangleCount; t < n; t++) {
+    const c = m.tint?.[t] ?? base;
+    let verts = seen.get(c);
+    if (!verts) seen.set(c, (verts = new Map()));
+    for (let k = 0; k < 3; k++) {
+      const v = m.i[t * 3 + k]!;
+      let id = verts.get(v);
+      if (id === undefined) {
+        const j = v * 3;
+        id = out.vertex(m.p[j]!, m.p[j + 1]!, m.p[j + 2]!, m.n[j]!, m.n[j + 1]!, m.n[j + 2]!);
+        colors.push(c[0], c[1], c[2], c[3]);
+        verts.set(v, id);
+      }
+      out.i.push(id);
+    }
+  }
+  return { mesh: out, colors };
+}
+
+/** 삼각형 색 가운데 가장 넓게 쓴 것(없으면 null) — 그물 전체를 한 색으로 볼 때(목록·잘린 뒤) */
+export function mainTint(m: TriMesh): Rgba | null {
+  const area = new Map<Rgba, number>();
+  for (let t = 0; m.tint && t < m.tint.length; t++) {
+    const c = m.tint[t];
+    if (!c) continue;
+    const [a, b, d] = [m.i[t * 3]! * 3, m.i[t * 3 + 1]! * 3, m.i[t * 3 + 2]! * 3];
+    const u = [m.p[b]! - m.p[a]!, m.p[b + 1]! - m.p[a + 1]!, m.p[b + 2]! - m.p[a + 2]!] as const;
+    const v = [m.p[d]! - m.p[a]!, m.p[d + 1]! - m.p[a + 1]!, m.p[d + 2]! - m.p[a + 2]!] as const;
+    area.set(c, (area.get(c) ?? 0) + Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]));
+  }
+  let best: Rgba | null = null;
+  for (const [c, s] of area) if (!best || s > area.get(best)!) best = c;
+  return best;
 }
 
 /**
