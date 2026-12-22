@@ -7,7 +7,7 @@
  */
 import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, ModelId, ModelIndexData, ProductJob, Query, ToModel } from '../contracts';
 import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
-import { buildModelIndex, colorBy, elementInfo, groupLists, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search, trueNorth } from '../ifc/model';
+import { buildModelIndex, colorBy, elementInfo, groupLists, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search, ties, trueNorth } from '../ifc/model';
 import { buildProducts, contextWcs, gridLines, modelContext, planProductJob, productAnchor, productMatrix, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
 import { identity, transformPoint } from '../kernel/math';
 import { digest, drawnShapes, shapeSamples, type Prints } from '../ifc/compare';
@@ -255,6 +255,8 @@ export class ModelSession {
       }
       case 'groups':
         return groupLists(doc.store);
+      case 'ties':
+        return ties(doc.store, q.ids);
       case 'meshes':
         return drawnShapes(doc.store, q.ids, doc.geom, q.shift);
     }

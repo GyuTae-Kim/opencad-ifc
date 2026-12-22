@@ -1,0 +1,66 @@
+/* 간섭 탭(43차 — clashview.ts와 함께 받는다. 목록의 꼴은 compare.css) */
+.clash-form {
+  display: grid;
+  gap: 6px;
+  padding: 6px 0;
+}
+.clash-form .field {
+  margin: 0;
+}
+.clash-form select {
+  width: 100%;
+  min-width: 0;
+}
+.clash-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+}
+.clash-least {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.clash-least input {
+  width: 72px;
+}
+.clash-who {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0 6px;
+}
+.clash-who .swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+}
+.clash-who .dim {
+  font-size: 12px;
+}
+.clash .compare-row.on {
+  border-color: var(--accent);
+}
+.badge.clash-depth {
+  background: color-mix(in srgb, #d63d38 22%, transparent);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.badge.clash-plain {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+/* 요소마다 묶으면 그 안에 짝의 목록이 이어진다 */
+.clash .compare-detail .compare-list {
+  width: 100%;
+  box-sizing: border-box;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--border-soft);
+}
+.clash-legend .legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}

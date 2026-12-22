@@ -20,8 +20,8 @@ export interface ResultHost {
   isolate(ids: readonly ExpressId[], label: string): void;
   paint(groups: ColorGroup[], legend: HTMLElement): void;
   unpaint(): void;
-  /** 이 요소들을 고른 채 제목·설명을 채운 새 이슈 창을 연다 */
-  issue(ids: readonly ExpressId[], title: string, description: string): void;
+  /** 이 요소들을 고른 채 제목·설명(과 종류)을 채운 새 이슈 창을 연다 */
+  issue(ids: readonly ExpressId[], title: string, description: string, type?: string): void;
   /** 패널이 3D 보기를 덮는 좁은 화면인지와, 패널을 접는 일 */
   narrow(): boolean;
   peek(): void;
