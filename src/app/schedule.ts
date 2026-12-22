@@ -57,7 +57,10 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
   const run = h('button', { type: 'button', class: 'primary' }, '미리 보기');
   const no = h('button', { type: 'button' }, '닫기');
   no.addEventListener('click', close);
+  // 만드는 동안 단추를 끄지 않는다(31차 — 전에는 끄면서 초점이 문서로 빠져, 키보드로 미리 보고 나면 「CSV 저장」까지 처음부터 다시 갔다)
+  let making = false;
   run.addEventListener('click', async () => {
+    if (making) return;
     const columns = checks.flatMap((c, i) => (c.checked ? [i] : []));
     const spec: ScheduleSpec | string = scheduleSpec({ cls: Number(cls.value), group: Number(group.value || 0), columns, extra: extra.value, sums: sums.value });
     // 읽지 못한 경로·빈 열은 화면 글
@@ -65,7 +68,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
       msg.textContent = spec;
       return;
     }
-    run.disabled = true;
+    making = true;
     msg.textContent = '표를 만드는 중…';
     try {
       result = await host.schedule(spec);
@@ -76,7 +79,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
     } catch {
       msg.textContent = '표를 만들지 못했습니다';
     } finally {
-      run.disabled = false;
+      making = false;
     }
   });
   save.addEventListener('click', () => {
@@ -100,7 +103,10 @@ export function scheduleTable(r: ScheduleResult): HTMLElement {
   const body = h('tbody');
   for (const row of r.rows.slice(0, PREVIEW_ROWS)) body.append(h('tr', {}, ...row.map((v, i) => h('td', { class: typeof v === 'number' ? 'num' : '' }, typeof v === 'string' && r.logical?.includes(i) ? logicalText(logicalWords(v)) : data(v === null ? '' : typeof v === 'number' ? fmtNum(v) : v)))));
   const table = h('table', { class: 'sched' }, h('thead', {}, head), body);
-  if (r.totals.some((t) => t !== null)) table.append(h('tfoot', {}, h('tr', {}, ...r.totals.map((t, i) => h('td', { class: 'num' }, i === 0 && t === null ? '합계' : t === null ? '' : fmtNum(t))))));
+  // 단위가 섞여 비운 합계는 그 칸에 까닭을 적는다(31차 — 전에는 빈칸이거나 합계 줄이 통째로 없어 값이 없는 열과 갈리지 않았다)
+  const total = (t: number | null, i: number): HTMLElement =>
+    r.mixed?.includes(i) ? h('td', { class: 'mixed' }, '단위가 섞여 더하지 않음') : h('td', { class: 'num' }, i === 0 && t === null ? '합계' : t === null ? '' : fmtNum(t));
+  if (r.mixed || r.totals.some((t) => t !== null)) table.append(h('tfoot', {}, h('tr', {}, ...r.totals.map(total))));
   if (r.rows.length > PREVIEW_ROWS) return h('div', {}, table, h('p', { class: 'note' }, `앞 ${PREVIEW_ROWS}줄만 보입니다. CSV에는 모두 들어갑니다.`));
   return table;
 }

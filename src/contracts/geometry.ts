@@ -7,6 +7,8 @@ export interface MeshBuffer {
   /** 정점마다 xyz + 0, Int8로 -127..127(viewer3d packNormals 꼴) */
   normals: Int8Array;
   indices: Uint32Array;
+  /** 선택 사항: 정점 색 rgba…(면마다 색이 다른 그물 — IfcIndexedColourMap). 있으면 GeometryPiece.color 대신 그린다 */
+  colors?: Float32Array;
   /** 선택 사항: 특징 모서리(선분 쌍) */
   edges?: Float32Array;
   /** positions가 이 점을 기준으로 한 상대 좌표면 그 점 */

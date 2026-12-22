@@ -187,6 +187,12 @@ export class Geo {
   overBudget(): boolean {
     return now() > this.deadline;
   }
+  /** 지금 남은 시간의 절반을 넘겼는지 보는 함수 — 오래 걸릴 수 있는 일 하나가 뒤의 일(개구부 등)의 시간까지 다 쓰지 않게(31차) */
+  halfBudget(): () => boolean {
+    const t = now();
+    const limit = t + (this.deadline - t) / 2;
+    return () => now() > limit;
+  }
   /** 원(반지름 r)의 중심각 sweep을 나눌 토막 수: 현 높이로 정하되 한 바퀴 12~64토막(12토막 = 30° — 매끈한 음영 문턱 안) */
   arcSegments(r: number, sweep: number): number {
     const full = 2 * Math.PI;

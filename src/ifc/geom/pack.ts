@@ -13,6 +13,8 @@ interface Entry {
   n: number[];
   i: number[];
   closed: boolean;
+  /** 정점 색 rgba…(면마다 색이 다른 그물만) */
+  colors: number[] | null;
   edges: number[] | null;
   /** 위치에 곱할 배율(공유 그물: 파일 단위 → 미터) */
   scale: number;
@@ -87,9 +89,9 @@ export class Packer {
   private entries: Entry[] = [];
   constructor(readonly withEdges: boolean) {}
 
-  add(key: string, m: TriMesh, closed: boolean, scale = 1): void {
+  add(key: string, m: TriMesh, closed: boolean, scale = 1, colors: number[] | null = null): void {
     const edges = this.withEdges ? featureEdges(m.p, m.i) : null;
-    this.entries.push({ key, p: m.p, n: m.n, i: m.i, closed, edges, scale });
+    this.entries.push({ key, p: m.p, n: m.n, i: m.i, closed, colors, edges, scale });
   }
 
   get size(): number {
@@ -126,6 +128,7 @@ export class Packer {
         indices: I.subarray(oi, oi + e.i.length),
         closed: e.closed,
       };
+      if (e.colors) mb.colors = Float32Array.from(e.colors);
       if (E && e.edges && e.edges.length) {
         for (let k = 0; k < e.edges.length; k++) E[oe + k] = e.edges[k]! * s;
         mb.edges = E.subarray(oe, oe + e.edges.length);

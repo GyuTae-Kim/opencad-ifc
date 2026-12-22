@@ -3,14 +3,17 @@
  * 1. 빠른 길: 바탕이 돌출 입체이고 개구부 돌출 방향이 나란하며 바탕 두께를 꿰뚫고, 바탕 단면 안에 온전히 들면
  *    단면에 구멍을 더해 다시 민다(바닥판의 샤프트 등 — 정확하고 닫힌 결과).
  * 2. 일반 길: 개구부를 자르기 영역으로 바꿔(regions.ts — 오목하거나 속이 빈 단면도) 평면 쪼개기·뚜껑(clip.ts).
- * 3. 바꿀 수 없는 개구부(오목한 B-rep 등)나 시간 예산을 넘긴 것은 건너뛰고 「부분」 경고를 남긴다(바탕은 자르지 않은 채).
+ * 3. 돌출이 아닌 오목한 개구부(회전·쓸기·면으로 적은 입체)는 볼록 칸으로 나누어 뺀다(cells.ts — 31차).
+ *    오래 걸릴 수 있어 2의 개구부를 모두 뺀 다음에 한다(먼저 하면 촘촘한 입체 하나가 시간을 다 써 창과 문이 안 뚫린다).
+ * 4. 닫히지 않은 개구부나 시간 예산을 넘긴 것은 건너뛰고 「부분」 경고를 남긴다(바탕은 자르지 않은 채).
  */
 import { cross, dot, invert, len, mul, transformDir, transformPoint, type M4, type V3 } from '../../../kernel/math';
 import { extrudeRegions, type PrismInfo } from '../extrude';
 import type { ItemMesh } from '../items';
 import { bounds, type Region, transformMesh } from '../mesh';
 import { area2, type Geo, type P2, pointInRing } from '../util';
-import { subtractRegion } from './clip';
+import { meshBoolean } from './cells';
+import { type CutRegion, OUT_OF_TIME, subtractRegion } from './clip';
 import { solidRegions } from './regions';
 
 export interface OpeningInput {
@@ -47,27 +50,44 @@ export function applyOpenings(g: Geo, hosts: ItemMesh[], openings: OpeningInput[
   }
   // 2. 일반 길
   const hostBox = hosts.map((h) => bounds(h.mesh.p));
+  const cuts: { part: ItemMesh; rel: M4; regions: CutRegion[] | null }[] = [];
   for (const { part, rel } of general) {
     if (g.overBudget()) {
       g.warn('time-budget', 'openings');
       return false;
     }
-    const regions = solidRegions([part], rel, g.eps);
-    if (!regions) {
-      g.warn('opening-fallback', 'non-convex opening');
-      complete = false;
-      continue;
+    cuts.push({ part, rel, regions: solidRegions([part], rel, g.eps) });
+  }
+  cuts.sort((a, b) => Number(!a.regions) - Number(!b.regions));
+  for (const { part, rel, regions } of cuts) {
+    if (g.overBudget()) {
+      g.warn('time-budget', 'openings');
+      return false;
     }
-    const ob = bounds(transformMesh(part.mesh, rel).p);
+    const cutter = transformMesh(part.mesh, rel);
+    const ob = bounds(cutter.p);
     for (let hi = 0; hi < hosts.length; hi++) {
       const h = hosts[hi]!;
       const hb = hostBox[hi]!;
       if (!boxesOverlap(hb, ob, g.eps)) continue;
       const uncut = h.mesh;
       let changed = false;
-      for (const region of regions) {
+      if (!regions) {
+        try {
+          const r = meshBoolean('DIFFERENCE', uncut, cutter, g.eps, () => g.overBudget());
+          if (!r) g.warn('opening-fallback', 'non-convex opening');
+          h.mesh = r ?? uncut;
+          changed = !!r;
+          complete &&= changed;
+        } catch (e) {
+          if (e !== OUT_OF_TIME) throw e;
+          g.warn('time-budget', 'openings');
+          complete = false;
+        }
+      }
+      for (const region of regions ?? []) {
         // 단면이 여럿인 개구부를 자르다 시간 예산을 넘기면 반만 잘린 바탕을 두지 않고 알린다(전에는 알림 없이 반만 잘렸다)
-        if (region !== regions[0] && g.overBudget()) {
+        if (region !== regions![0] && g.overBudget()) {
           g.warn('time-budget', 'openings');
           h.mesh = uncut;
           changed = complete = false;

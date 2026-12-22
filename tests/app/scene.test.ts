@@ -48,6 +48,15 @@ describe('SceneBuilder', () => {
     expect(b.pendingPieces).toBe(0);
   });
 
+  // 31차: 면마다 색이 다른 그물(IfcIndexedColourMap)
+  it('hands vertex colours to the viewer and leaves other meshes without them', () => {
+    const colors = Float32Array.from([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]);
+    const b = new SceneBuilder(1);
+    const pieces = [{ mesh: 'a', color: [1, 0, 0, 1] as [number, number, number, number] }, { mesh: 'b', color: [0, 1, 0, 1] as [number, number, number, number] }];
+    const out = b.add({ model: 1, seq: 0, meshes: [{ ...buf('a'), colors }, buf('b')], products: [{ id: 7, pieces, bbox: new Float32Array(6), status: 'ok' }], warnings: [] });
+    expect(out.map((m) => m.colors)).toEqual([colors, undefined]);
+  });
+
   it('records failed products', () => {
     const b = new SceneBuilder(1);
     b.add({ model: 1, seq: 0, meshes: [], products: [{ id: 9, pieces: [], bbox: new Float32Array(6), status: 'failed' }], warnings: [] });

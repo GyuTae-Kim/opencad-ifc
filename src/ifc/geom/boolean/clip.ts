@@ -30,6 +30,15 @@ export interface CutRegion {
   keep: number[][];
 }
 
+/** 볼록 다면체의 면: 바깥 법선이 planes[i]와 같으면 i, 반대면 ~i. ring은 그 평면 위의 볼록 고리 */
+export interface Facet {
+  ref: number;
+  ring: V3[];
+}
+
+/** 자르다가 시간 예산을 넘겼다(subtractRegion·meshCells가 던진다) */
+export const OUT_OF_TIME = new Error('time-budget');
+
 /** 볼록 영역 하나 */
 export function convexRegion(planes: Plane[]): CutRegion {
   return { planes, shell: planes.map((_, i) => i), keep: [] };
@@ -75,8 +84,11 @@ export interface ClipResult {
  * 차례로 쪼개면 평면 i에서 남긴 조각의 긴 변을 남은 조각이 뒤 평면에서 더 잘게 나눠 T자 이음이 생긴다. 끝에 평면 위에 놓인 변마다
  * 그 평면 위의 정점 가운데 변 안쪽에 놓인 것을 끼워 넣고(T자 메우기), 아주 가까운 정점을 하나로 모아(뚜껑 교점과 쪼갠 교점)
  * 닫힌 그물로 낸다.
+ *
+ * surface(31차)는 R의 겉면이다. 주면 뚜껑과 함께 그 평면에서 더한다: 뚜껑이 난 자리는 지워지고 A 밖에 드러난 겉면만 남아 A와 R이 한 몸이 된다(합집합).
+ * over가 참이 되면 OUT_OF_TIME을 던진다.
  */
-export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, eps0: number): ClipResult | null {
+export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, eps0: number, surface: Facet[] = [], over?: () => boolean): ClipResult | null {
   const w = weldMesh(m);
   const pos = w.pos;
   const tris0 = w.tris;
@@ -102,7 +114,6 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     const x = dist(pi, v);
     return x > eps ? 1 : x < -eps ? -1 : 0;
   };
-  const K = 2 ** 26;
   const memo: Map<number, number>[] = planes.map(() => new Map());
   const crossing = (pi: number, a: number, b: number): number => {
     const lo = a < b ? a : b;
@@ -125,6 +136,7 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
   const touched = new Uint8Array(face.count);
   let changed = false;
   for (let t = 0; t < tris0.length; t += 3) {
+    if (over?.()) throw OUT_OF_TIME;
     const f = face.of[t / 3]!;
     const tri = [tris0[t]!, tris0[t + 1]!, tris0[t + 2]!];
     let poly = tri;
@@ -198,6 +210,7 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
   };
   const caps: { pi: number; rings: number[][]; kept: { rings: number[][]; flip: boolean }[] }[] = [];
   for (let pi = 0; pi < planes.length; pi++) {
+    if (over?.()) throw OUT_OF_TIME;
     const rings = shell.includes(pi) ? section(pi, shell, (v) => dist(pi, v)) : [];
     const kept: { rings: number[][]; flip: boolean }[] = [];
     for (const core of keep)
@@ -206,6 +219,7 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
           const r = section(ref, core, (v) => -side(ref, v));
           if (r.length) kept.push({ rings: r, flip: ref >= 0 });
         }
+    for (const { ref, ring } of surface) if (ref === pi || ref === ~pi) kept.push({ rings: [ring.map((p) => pos.push(p[0], p[1], p[2]) / 3 - 1)], flip: ref >= 0 });
     if (rings.length || kept.length) caps.push({ pi, rings, kept });
   }
   // 겉면이 하나도 안 걸려도 뚜껑이 있으면 R이 재료 속에 통째로 든 빈 칸이다
@@ -221,11 +235,11 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
       for (let pi = 0; pi < planes.length; pi++)
         if (Math.abs(dist(pi, v)) <= eps) (onList[v] ??= []).push(pi);
   // 다른 셈으로 같은 자리에 생긴 정점(세 평면이 만나는 점, 앞 평면이 자른 변 토막과 원래 변에서 각각 구한 교점 — 쪼개기·뚜껑 자르기)을
-  // 하나로: 조각 변이 서로 지워지고 T자 메우기가 맞는다. 그런 점은 새로 만든 교점뿐이라 그것만 x로 정렬해 훑는다
+  // 하나로: 조각 변이 서로 지워지고 T자 메우기가 맞는다. 그런 점은 새로 만든 교점뿐이라 그것만 x로 정렬해 훑는다(R의 겉면을 붙일 때는 그 꼭짓점이 원래 정점과 같은 자리일 수 있어 모두)
   const rep = new Int32Array(nv);
   for (let v = 0; v < nv; v++) rep[v] = v;
   const cand: number[] = [];
-  for (let v = nv0; v < nv; v++) if (used[v]) cand.push(v);
+  for (let v = surface.length ? 0 : nv0; v < nv; v++) if (used[v]) cand.push(v);
   cand.sort((a, b) => pos[a * 3]! - pos[b * 3]!);
   const t2 = 16 * eps * eps;
   for (let i = 0; i < cand.length; i++) {
@@ -236,7 +250,7 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
       const dx = pos[b * 3]! - pos[a * 3]!;
       if (dx > 4 * eps) break;
       const dy = pos[b * 3 + 1]! - pos[a * 3 + 1]!, dz = pos[b * 3 + 2]! - pos[a * 3 + 2]!;
-      if (rep[b] === b && dx * dx + dy * dy + dz * dz <= t2) rep[b] = a;
+      if (rep[b] === b && (a >= nv0 || b >= nv0) && dx * dx + dy * dy + dz * dz <= t2) rep[b] = a;
     }
   }
   const canon = (poly: number[]): number[] => {
@@ -284,7 +298,7 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     return grew ? out : poly;
   };
   const outTris: number[] = [];
-  // 면마다: 손대지 않은 면은 원래 삼각형, 손댄 면은 조각들의 경계(안쪽 변은 서로 지워진다)를 고리로 이어 다시 삼각화
+  // 면마다: 손대지 않은 면은 원래 삼각형, 손댄 면은 조각들의 경계(안쪽 변은 서로 지워진다)를 고리로 이어 다시 삼각화. 뚜껑도 그 평면에서 삼각화
   const filled: number[][] = polys.map((poly, i) => {
     const f = fill(poly);
     if (f !== poly) touched[polyFace[i]!] = 1;
@@ -299,15 +313,17 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     l.push(filled[i]!);
   }
   for (let t = 0; t < tris0.length; t += 3) if (!touched[face.of[t / 3]!]) outTris.push(rep[tris0[t]!]!, rep[tris0[t + 1]!]!, rep[tris0[t + 2]!]!);
+  /** 다시 삼각화할 자리: 손댄 면(pieces가 있음)과 뚜껑. 고리를 잇지 못한 면은 n이 없다(조각 그대로 낸다) */
+  const patches: { n: V3 | null; rings: number[][]; signed: boolean; pieces: number[][] | null }[] = [];
   for (const [f, list] of byFace) {
     const n = face.normal[f];
-    if (!n || !retriangulateFace(list, n, pos, eps, outTris)) for (const poly of list) triangulateConvex(poly, hasCollinear(pos, poly), pos, outTris);
+    const r = n ? traceRings(edgesOf(list)) : null;
+    patches.push({ n: r?.ok ? n! : null, rings: r?.ok ? r.rings : [], signed: false, pieces: list });
   }
-  // 뚜껑 삼각화: 평면 좌표로 투영(뚜껑 법선 −n)
   for (const { pi, rings, kept } of caps) {
-    const N = flipPlane(planes[pi]!).n;
+    const N = flipPlane(planes[pi]!).n; // 뚜껑 법선 −n
     if (!kept.length) {
-      fillRegions(idRegions(rings.map(fill), N, pos, eps), outTris);
+      patches.push({ n: N, rings: rings.map(fill), signed: false, pieces: null });
       continue;
     }
     // 껍질의 뚜껑과 덩이의 뚜껑을 방향 있는 변으로 더한다: 겹친 만큼은 변이 서로 지워지고 드러난 자리만 남는다
@@ -318,7 +334,34 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
           const ids = r.map((p) => p[2]);
           list.push(flip ? ids.reverse() : ids);
         }
-    if (!retriangulateFace(list, N, pos, eps, outTris, true)) capsOk = false;
+    const r = traceRings(edgesOf(list));
+    if (r.ok) patches.push({ n: N, rings: r.rings, signed: true, pieces: null });
+    else capsOk = false;
+  }
+  // 새로 생긴 정점 가운데 지나는 고리마다 곧은 변 가운데에 놓인 것은 뺀다(31차 — 조각을 나누다 원래 면의 바깥 변까지 찍은 점이다.
+  // 두면 개구부를 뺄 때마다 삼각형이 불어 다음 빼기가 느려지고, 맞닿은 구멍 둘의 삼각화가 틀어졌다)
+  const corner = new Uint8Array(nv);
+  for (const p of patches) {
+    for (const r of p.rings) for (let k = 0; k < r.length; k++) if (r[k]! < nv0 || onSegment(pos, r[(k || r.length) - 1]!, r[(k + 1) % r.length]!, r[k]!, eps) < 0) corner[r[k]!] = 1;
+    if (!p.n) for (const poly of p.pieces!) for (const v of poly) corner[v] = 1;
+  }
+  const whole = outTris.length;
+  const emit = (thin: boolean): boolean => {
+    for (const p of patches) {
+      const before = outTris.length;
+      const rings = thin ? p.rings.map((r) => r.filter((v) => corner[v])).filter((r) => r.length >= 3) : p.rings;
+      if (p.n && fillRegions(idRegions(rings, p.n, pos, eps), outTris, p.signed, eps)) continue;
+      if (thin && p.n) return false;
+      if (p.pieces) {
+        outTris.length = before;
+        for (const poly of p.pieces) triangulateConvex(poly, hasCollinear(pos, poly), pos, outTris);
+      } else capsOk = false;
+    }
+    return true;
+  };
+  if (!emit(true)) {
+    outTris.length = whole;
+    emit(false);
   }
   const fin = compact(pos, outTris);
   return { mesh: withCreaseNormals(fin.pos, fin.tris), capsOk };
@@ -338,13 +381,20 @@ function idRegions(rings: number[][], n: V3, pos: number[], eps: number): IdRegi
   return nestIdRings(prj, Math.max(eps * eps, span * span * 1e-18));
 }
 
-/** 영역들을 삼각화해 덧붙인다(signed면 거꾸로 돌던 영역은 뒤집어서). 못 나눈 영역이 있으면 false */
-function fillRegions(regions: IdRegion[], out: number[], signed = false): boolean {
+/** 영역들을 삼각화해 덧붙인다(signed면 거꾸로 돌던 영역은 뒤집어서). 못 나누었거나 넓이가 맞지 않는 영역이 있으면 false */
+function fillRegions(regions: IdRegion[], out: number[], signed: boolean, eps: number): boolean {
   let ok = true;
   for (const reg of regions) {
     const t = triangulateRegion(reg as unknown as Region);
-    if (!t.length) ok = false;
-    const ids = [...reg.outer, ...reg.holes.filter((h) => h.length >= 3).flat()].map((p) => p[2]);
+    const pts = [...reg.outer, ...reg.holes.filter((h) => h.length >= 3).flat()];
+    const ids = pts.map((p) => p[2]);
+    let want = 0, got = 0, round = 0;
+    for (const r of [reg.outer, ...reg.holes]) {
+      want += area2(r as unknown as P2[]);
+      for (let k = 0; k < r.length; k++) round += Math.hypot(r[k]![0] - r[(k + 1) % r.length]![0], r[k]![1] - r[(k + 1) % r.length]![1]);
+    }
+    for (let k = 0; k < t.length; k += 3) got += area2([pts[t[k]!]!, pts[t[k + 1]!]!, pts[t[k + 2]!]!] as unknown as P2[]);
+    if (!t.length || Math.abs(got - want) > 1e-6 * want + eps * round) ok = false;
     const [b, c] = signed && reg.cw ? [2, 1] : [1, 2];
     for (let k = 0; k < t.length; k += 3) out.push(ids[t[k]!]!, ids[t[k + b]!]!, ids[t[k + c]!]!);
   }
@@ -355,7 +405,7 @@ function fillRegions(regions: IdRegion[], out: number[], signed = false): boolea
  * 같은 평면에서 변으로 이어진 삼각형끼리 한 면으로 묶는다(합집합 찾기). 면 번호·면 법선.
  * 넓이 0 삼각형은 홀로 둔다(법선 없음 — 다시 삼각화하지 않고 조각 그대로 낸다).
  */
-function planarFaces(pos: number[], tris: number[], eps: number): { of: Int32Array; count: number; normal: (V3 | null)[] } {
+export function planarFaces(pos: number[], tris: number[], eps: number): { of: Int32Array; count: number; normal: (V3 | null)[] } {
   const nt = tris.length / 3;
   const parent = new Int32Array(nt);
   for (let i = 0; i < nt; i++) parent[i] = i;
@@ -379,7 +429,6 @@ function planarFaces(pos: number[], tris: number[], eps: number): { of: Int32Arr
       off[t] = (x * pos[a]! + y * pos[a + 1]! + z * pos[a + 2]!) / l;
     } else nrm[t] = null;
   }
-  const K = 2 ** 26;
   const edge = new Map<number, number>();
   for (let t = 0; t < nt; t++) {
     const n0 = nrm[t];
@@ -413,33 +462,27 @@ function planarFaces(pos: number[], tris: number[], eps: number): { of: Int32Arr
   return { of, count: normal.length, normal };
 }
 
-/** 한 면의 조각들 → 경계 고리 → 평면 좌표 삼각화(법선 n 쪽 반시계, signed면 거꾸로 돌던 고리는 반대쪽). 고리를 잇지 못하면 false */
-function retriangulateFace(list: number[][], n: V3, pos: number[], eps: number, out: number[], signed = false): boolean {
-  const K = 2 ** 26;
-  const cnt = new Map<number, number>();
-  for (const poly of list)
-    for (let k = 0; k < poly.length; k++) {
-      const a = poly[k]!, b = poly[(k + 1) % poly.length]!;
-      if (a === b) continue;
-      cnt.set(a * K + b, (cnt.get(a * K + b) ?? 0) + 1);
-    }
+/** 정점 번호 짝의 열쇠: a·K + b (번호는 2^26 아래) */
+const K = 2 ** 26;
+
+/**
+ * 방향 있는 변의 묶음(a·K + b → 개수)에서 서로 거꾸로인 변을 지우고 남은 변을 고리들로 잇는다. 이어지지 않는 변이 남으면 ok = false.
+ * 지나온 정점에 다시 오면 그 사이를 고리 하나로 떼어 낸다(두 영역이 꼭짓점 하나로 맞닿아도 고리마다 단순하게).
+ */
+function traceRings(cnt: Map<number, number>): { rings: number[][]; ok: boolean } {
   const next = new Map<number, number[]>();
-  let edges = 0;
   for (const [key, c] of cnt) {
     const a = Math.floor(key / K), b = key - a * K;
-    const r = cnt.get(b * K + a) ?? 0;
-    for (let i = 0; i < c - r; i++) {
-      let l = next.get(a);
-      if (!l) next.set(a, (l = []));
-      l.push(b);
-      edges++;
+    for (let i = cnt.get(b * K + a) ?? 0; i < c; i++) {
+      const l = next.get(a);
+      if (l) l.push(b);
+      else next.set(a, [b]);
     }
   }
-  if (!edges) return true; // 모두 지워졌다(면이 통째로 빠짐)
   const rings: number[][] = [];
+  let ok = true;
   for (const start of [...next.keys()]) {
     while ((next.get(start)?.length ?? 0) > 0) {
-      // 지나온 정점에 다시 오면 그 사이를 고리 하나로 떼어 낸다(두 영역이 꼭짓점 하나로 맞닿아도 고리마다 단순하게)
       const path = [start];
       const at = new Map<number, number>([[start, 0]]);
       let cur = next.get(start)!.pop()!;
@@ -454,15 +497,26 @@ function retriangulateFace(list: number[][], n: V3, pos: number[], eps: number, 
         at.set(cur, path.length);
         path.push(cur);
         const l = next.get(cur);
-        if (!l || !l.length) return false;
+        if (!l || !l.length) {
+          ok = false;
+          break;
+        }
         cur = l.pop()!;
       }
     }
   }
-  const before = out.length;
-  if (fillRegions(idRegions(rings, n, pos, eps), out, signed)) return true;
-  out.length = before;
-  return false;
+  return { rings, ok };
+}
+
+/** 다각형들의 방향 있는 변(a·K + b → 개수) */
+function edgesOf(list: number[][]): Map<number, number> {
+  const cnt = new Map<number, number>();
+  for (const poly of list)
+    for (let k = 0; k < poly.length; k++) {
+      const a = poly[k]!, b = poly[(k + 1) % poly.length]!;
+      if (a !== b) cnt.set(a * K + b, (cnt.get(a * K + b) ?? 0) + 1);
+    }
+  return cnt;
 }
 
 /** v가 선분 ab 안쪽(끝점에서 떨어진 곳)에 놓였으면 그 비율(0~1), 아니면 −1 */
@@ -572,6 +626,8 @@ function capRings(
     return crossing(pi, a, b);
   };
   const adj = new Map<number, number[]>();
+  /** 삼각형 감기를 따라 방향을 준 단면 선분(a·K + b → 개수) */
+  const directed = new Map<number, number>();
   const link = (x: number, y: number) => {
     let l = adj.get(x);
     if (!l) adj.set(x, (l = []));
@@ -585,18 +641,25 @@ function capRings(
     const pts: number[] = [];
     for (let k = 0; k < 3; k++) {
       const a = v[k]!, b = v[(k + 1) % 3]!;
-      if (s[k] !== s[(k + 1) % 3]) pts.push(pointOf(a, b));
+      // 안에서 밖으로 나가는 변에서 시작해 들어오는 변에서 끝난다(이웃 삼각형은 그 변에서 잇는다)
+      if (s[k] !== s[(k + 1) % 3]) s[k]! < 0 ? pts.unshift(pointOf(a, b)) : pts.push(pointOf(a, b));
     }
     if (pts.length !== 2 || pts[0] === pts[1]) continue;
+    const key = pts[0]! * K + pts[1]!;
+    directed.set(key, (directed.get(key) ?? 0) + 1);
     link(pts[0]!, pts[1]!);
     link(pts[1]!, pts[0]!);
   }
   if (!adj.size) return { rings: [], ok: true };
-  // 고리 잇기
+  // 고리 잇기. 평면이 A의 모서리를 스치면(둥근 구멍의 접선 등) 그 모서리의 선분이 오가며 두 번 나와 갈림길이 된다 —
+  // 방향으로 지우고 잇는다. 면 방향이 섞인 그물은 방향으로 이어지지 않으니 전처럼 방향 없이 따라간다
   let ok = true;
   const seen = new Set<number>();
-  const loops: number[][] = [];
-  for (const start of adj.keys()) {
+  let loops: number[][] = [];
+  const traced = [...adj.values()].some((l) => l.length !== 2) ? traceRings(directed) : null;
+  if (traced?.ok) loops = traced.rings;
+  else ok = !traced;
+  for (const start of traced?.ok ? [] : adj.keys()) {
     if (seen.has(start)) continue;
     const loop = [start];
     seen.add(start);

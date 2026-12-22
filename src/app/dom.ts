@@ -30,6 +30,16 @@ export function data(text: string, cls = ''): HTMLSpanElement {
   return h('span', { class: `ftext ${cls}`.trim(), translate: 'no', dir: 'auto' }, text);
 }
 
+/**
+ * 붙여 쓴 이름(ThermalTransmittance)의 파일 글 칸: 좁은 칸에서 낱말 머리(대문자 + 소문자) 앞에서 먼저 줄을 바꾸게 자리(<wbr>)를 둔다.
+ * 31차 — 전에는 칸이 차는 글자에서 잘려 「ThermalTransmittanc / e」로 보였다. 글(textContent·복사)은 그대로다
+ */
+export function nameData(text: string, cls = ''): HTMLSpanElement {
+  const el = data('', cls);
+  text.split(/(?=[A-Z][a-z])/).forEach((w, i) => el.append(...(i ? [h('wbr', {}), w] : [w])));
+  return el;
+}
+
 const iconCache = new Map<string, SVGSVGElement>();
 
 /** 아이콘 SVG(이름·크기마다 한 번 만들어 복제 — 큰 나무는 줄마다 아이콘을 만든다) */

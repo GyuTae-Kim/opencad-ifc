@@ -8,7 +8,7 @@
  * - 재질은 요소에 없을 때 타입 것을 물려받는다. 분류는 둘 다 보인다.
  */
 import type { ElementInfo, EntityStore, ExpressId, PropValue, PropertySetView, PropertyView } from '../../contracts';
-import { StepRef, type StepValue } from '../../kernel/part21';
+import { StepEnum, StepRef, type StepValue } from '../../kernel/part21';
 import { cacheOf } from './context';
 import { containerOf } from './spatial';
 import { typeIndex, typeObjectOf } from './types';
@@ -443,15 +443,22 @@ function readMaterial(store: EntityStore, id: ExpressId, units: ModelUnits): Mat
     }
     return { id, name, label: name, props };
   }
-  // 층 세트 사용(IfcMaterialLayerSetUsage) → 층 세트
-  if (isA(store, id, 'IfcMaterialLayerSetUsage')) {
-    const r = readMaterial(store, ref(attr(store, id, 'ForLayerSet')), units);
-    return r ? { ...r } : undefined;
-  }
-  if (isA(store, id, 'IfcMaterialProfileSetUsage')) {
-    const r = readMaterial(store, ref(attr(store, id, 'ForProfileSet')), units);
-    return r ? { ...r } : undefined;
-  }
+  // 세트 사용(IfcMaterialLayerSetUsage·IfcMaterialProfileSetUsage) → 세트의 줄 뒤에 놓는 값: 층을 쌓는 축과 방향, 기준선에서 떨어진
+  // 길이(부호가 있다 — 양수면 축의 양의 쪽), 단면의 기준점 번호. 31차: 전에는 층 두께만 보여 어느 쪽부터 쌓는지 알 수 없었다
+  const usage = (set: 'ForLayerSet' | 'ForProfileSet', names: string[]): MaterialRead | undefined => {
+    const r = readMaterial(store, ref(attr(store, id, set)), units);
+    if (!r) return undefined;
+    const props = [...r.props];
+    for (const name of names) {
+      const v = attr(store, id, name);
+      const n = numOf(v);
+      if (Number.isFinite(n)) props.push({ id, name, value: name === 'CardinalPoint' ? { k: 'num', v: n } : { k: 'num', v: n, unit: units.length.symbol }, entity: cls, editable: false });
+      else if (v instanceof StepEnum) props.push({ id, name, value: text(v.value), entity: cls, editable: false });
+    }
+    return { ...r, props };
+  };
+  if (isA(store, id, 'IfcMaterialLayerSetUsage')) return usage('ForLayerSet', ['LayerSetDirection', 'DirectionSense', 'OffsetFromReferenceLine']);
+  if (isA(store, id, 'IfcMaterialProfileSetUsage')) return usage('ForProfileSet', ['CardinalPoint']);
   const layerRow = (layer: ExpressId): [PropertyView, number] => {
     const m = ref(attr(store, layer, 'Material'));
     const t = numOf(attr(store, layer, 'LayerThickness'));
