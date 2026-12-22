@@ -8,8 +8,10 @@
  *   1 ulp씩 어긋난다(화면 테두리에는 상관없지만 폴리선 이음에는 허용 오차가 더 든다).
  * - 도면 축(18차 — DRAWING_AXES): 수평 단면(Z)은 X·Y, X 단면은 Y·Z, Y 단면은 X·Z가 도면 x·y다. 수직 단면은 높이(Z)를 위로 둔다 — IFC 세계 좌표는
  *   Z가 위이고 건축 단면도·입면도는 높이를 위로 그린다. 그러면 X 단면은 3D 보기 표준 뷰 「오른쪽」(+X 쪽에서 봄 — 오른쪽이 +Y), Y 단면은 「앞」
- *   (−Y 쪽에서 봄 — 오른쪽이 +X)과 같은 방향으로 놓이고(코어 VIEW_DIRS — AutoCAD 뷰 점과 같은 뜻), 도면 좌표가 그 두 축의 모형 좌표 그대로다
- *   (부호를 뒤집지 않아 좌표를 그대로 읽는다). 단면 「방향 뒤집기」는 3D 보기에서 어느 쪽을 남길지만 바꾸고 같은 평면의 단면선은 같으므로 도면도 같다.
+ *   (−Y 쪽에서 봄 — 오른쪽이 +X)과 같은 방향으로 놓이고(코어 VIEW_DIRS — AutoCAD 뷰 점과 같은 뜻), 도면 좌표가 그 두 축의 모형 좌표 그대로다.
+ *   19차: 단면 너머(잘라 내지 않고 남긴 쪽)도 그리므로(beyond.ts) 수직 단면은 잘라 낸 쪽(CutOptions.side)에서 바라본 그대로 놓는다 — X 단면을 뒤집었거나
+ *   Y 단면을 뒤집지 않았으면(+Y 쪽을 잘라 내 뒤에서 봄) 오른쪽이 −축이라 도면 x는 그 축 좌표의 부호를 뒤집은 값이다(뒤집지 않으면 좌우가 바뀐 도면이 된다).
+ *   수평 단면은 뒤집어도(위쪽을 남김 — 천장을 올려다봄) X·Y 그대로다: 천장 평면도는 바닥에 비친 꼴로 그려 층 평면과 좌표를 맞춘다.
  * - 좌표: 장면(m — 그물 matrix·origin을 거친 세계 좌표) + shift → 모형(m) → 모형 길이 단위(toMetre로 나눔). 원점을 옮긴 모형도 파일 좌표 그대로.
  * - 섹션 박스(18차): 상자의 한 면으로 자르고 그 면의 사각형(상자의 다른 두 축 범위) 밖 단면선은 잘라 낸다(clipSegments) — 상자 밖은 3D 보기에서도 잘려 보이지 않는다.
  *   상자 경계에서 끊긴 단면은 열린 선으로 남고 경계를 따라 닫지 않는다(그 자리는 형상의 면이 아니다).
@@ -27,6 +29,10 @@ export interface CutMesh {
   /** 열 우선 4×4 */
   matrix?: ArrayLike<number>;
   origin?: readonly number[];
+  /** 특징 모서리 선분 쌍(xyz, xyz — positions와 같은 좌표, 19차 beyond.ts) */
+  edges?: Float32Array;
+  /** 닫힌 입체(감기가 한결같다 — 19차 해치 고리) */
+  closed?: boolean;
 }
 
 /** 자를 요소: 도면층 이름(IFC 클래스)과 그물들. bbox(장면 [minX, minY, minZ, maxX, maxY, maxZ])가 절단 높이를 걸치지 않으면 건너뛴다 */
@@ -35,7 +41,12 @@ export interface CutElement {
   layer: string;
   meshes: readonly CutMesh[];
   bbox?: ArrayLike<number>;
+  /** 재질이 없는 공간(실·개구부 — VOID_CLASSES, 19차): 단면선만 그리고 해치·너머 모서리를 그리지 않으며 뒤를 가리지 않는다 */
+  empty?: boolean;
 }
+
+/** 재질이 없는 클래스(19차 — 실·공간 구역·개구부·가상 경계) */
+const VOID_CLASSES = new Set(['IfcSpace', 'IfcSpatialZone', 'IfcExternalSpatialElement', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVoidingFeature', 'IfcVirtualElement']);
 
 /** 절단 평면 축(0 X · 1 Y · 2 Z) */
 export type CutAxis = 0 | 1 | 2;
@@ -46,6 +57,18 @@ export const DRAWING_AXES: readonly (readonly [number, number])[] = [
   [0, 2],
   [0, 1],
 ];
+
+/** 잘라 낸 쪽(단면 평면의 법선이 그 축의 +1이면 +쪽을 잘라 내고 거기서 −쪽을 바라본다 — 19차) */
+export type CutSide = 1 | -1;
+
+/** 주지 않은 잘라 낸 쪽: 표준 뷰 「오른쪽」(X)·「앞」(Y)·「위」(Z)에서 봄 — 도면 x가 축 좌표 그대로인 쪽 */
+export const cutSide = (o: CutOptions): CutSide => o.side ?? (o.axis === 1 ? -1 : 1);
+
+/** 도면 x = 그 축 모형 좌표 × 이 부호(맨 위 주석 「도면 축」 19차) */
+export function drawingSign(o: CutOptions): 1 | -1 {
+  const side = cutSide(o);
+  return o.axis === 0 ? side : o.axis === 1 ? (side === 1 ? -1 : 1) : 1;
+}
 
 /** 단면선 하나: 도면 좌표(모형 좌표의 도면 축 DRAWING_AXES) x, y 차례(점 points.length / 2개). closed면 끝 점에서 첫 점으로 닫힌다(닫힌 선은 점이 셋 이상) */
 export interface PlanLine {
@@ -63,6 +86,10 @@ export interface PlanCut {
   elements: { id: ExpressId; layer: string; lines: PlanLine[] }[];
   /** 모든 점의 상자 [minX, minY, maxX, maxY](도면 좌표, 점이 없으면 null) */
   bounds: [number, number, number, number] | null;
+  /** 잘린 면의 해치 영역(19차 beyond.ts — 영역마다 바깥 고리, 구멍 고리…: 도면 좌표 x, y 차례) */
+  fills?: { id: ExpressId; layer: string; regions: number[][][] }[];
+  /** 절단 평면 너머로 보이는 모서리(19차 beyond.ts — 가려진 선은 뺐다) */
+  beyond?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
 }
 
 export interface CutOptions {
@@ -72,6 +99,10 @@ export interface CutOptions {
   axis?: CutAxis;
   /** 섹션 박스(18차): 단면선을 이 사각형(장면 좌표 — 도면 축 차례 [u0, v0, u1, v1]) 안으로 자른다 */
   clip?: readonly [number, number, number, number];
+  /** 잘라 낸 쪽(19차 — 주지 않으면 cutSide): 너머로 보는 방향과 수직 단면의 도면 x 부호 */
+  side?: CutSide;
+  /** 섹션 박스(19차): 절단 평면에서 이 깊이(m)까지만 너머로 본다(상자의 맞은편 면) */
+  depth?: number;
   /** 장면 = 모형(m) − shift(contracts ModelIndexData.shift) */
   shift: readonly number[];
   /** 모형 길이 단위의 m 배율(contracts ModelIndexData.lengthUnit.toMetre) */
@@ -79,14 +110,14 @@ export interface CutOptions {
 }
 
 /** 장면 상자가 축 axis의 좌표 z(절단 평면)를 걸치는지(float32 상자의 반올림을 덮게 0.1 mm 넉넉히) */
-function straddles(bbox: ArrayLike<number> | undefined, z: number, axis: CutAxis): boolean {
+export function straddles(bbox: ArrayLike<number> | undefined, z: number, axis: CutAxis): boolean {
   if (!bbox || bbox.length < 6) return true;
   const lo = bbox[axis]!, hi = bbox[axis + 3]!;
   return !(z < lo - 1e-4 || z > hi + 1e-4);
 }
 
 /** 장면 상자가 섹션 박스 면의 사각형(도면 축 ua·va)과 겹치는지(같은 0.1 mm 넉넉히) */
-function overlaps(bbox: ArrayLike<number> | undefined, clip: readonly number[], ua: number, va: number): boolean {
+export function overlaps(bbox: ArrayLike<number> | undefined, clip: readonly number[], ua: number, va: number): boolean {
   if (!bbox || bbox.length < 6) return true;
   return bbox[ua]! <= clip[2]! + 1e-4 && bbox[ua + 3]! >= clip[0]! - 1e-4 && bbox[va]! <= clip[3]! + 1e-4 && bbox[va + 3]! >= clip[1]! - 1e-4;
 }
@@ -125,7 +156,9 @@ export function clipSegments(seg: readonly number[], r: readonly number[]): numb
 
 /**
  * 그물 하나를 축 axis의 장면 좌표 z(절단 평면 — 기본 축 Z라 높이)에서 자른 선분을 out에 더한다(세계 좌표의 도면 축 DRAWING_AXES[axis] 값 u0, v0, u1, v1 차례).
- * 평면은 그물 좌표로 옮겨(세계 = M · (o + p) → 값 = (Mᵀ·평면) · [o + p, 1]) 삼각형마다 double로 센다
+ * 평면은 그물 좌표로 옮겨(세계 = M · (o + p) → 값 = (Mᵀ·평면) · [o + p, 1]) 삼각형마다 double로 센다.
+ * 선분의 방향(19차): 삼각형 둘레를 도는 차례로 평면 아래에서 위로 넘는 점 → 위에서 아래로 넘는 점. 감기가 한결같은 닫힌 그물이면 이웃 삼각형의 선분이
+ * 머리·꼬리로 이어져 입체 안쪽이 늘 같은 쪽에 놓인다(beyond.ts traceLoops가 맞닿은 두 입체도 고리마다 가른다)
  */
 export function cutMesh(m: CutMesh, z: number, out: number[], axis: CutAxis = 2): void {
   const P = m.positions;
@@ -174,8 +207,36 @@ export function cutMesh(m: CutMesh, z: number, out: number[], axis: CutAxis = 2)
     if (s0 !== s1) cross(i0, v0, i1, v1);
     if (s1 !== s2) cross(i1, v1, i2, v2);
     if (s2 !== s0) cross(i2, v2, i0, v0);
-    if (pt.length === 4 && pt.every(Number.isFinite)) out.push(pt[0]!, pt[1]!, pt[2]!, pt[3]!);
+    if (pt.length !== 4 || !pt.every(Number.isFinite)) continue;
+    if (s0) out.push(pt[2]!, pt[3]!, pt[0]!, pt[1]!);
+    else out.push(pt[0]!, pt[1]!, pt[2]!, pt[3]!);
   }
+}
+
+/** 점을 허용 오차 tol 안에서 합치는 마디 표: node(x, y)는 tol 안의 마디가 있으면 그 번호(둘레 아홉 칸을 본다), 없으면 새 번호 */
+export function mergeNodes(tol: number): { xs: number[]; ys: number[]; node: (x: number, y: number) => number } {
+  const xs: number[] = [], ys: number[] = [];
+  // 칸 열쇠는 두 칸 번호를 섞은 수다: 다른 칸과 겹쳐도 거리를 재므로 잘못 합치지 않는다
+  const grid = new Map<number, number[]>();
+  const cell = (v: number): number => Math.floor(v / tol);
+  const mix = (cx: number, cy: number): number => Math.imul(cx, 73856093) ^ Math.imul(cy, 19349663);
+  const node = (x: number, y: number): number => {
+    const cx = cell(x), cy = cell(y);
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++) {
+        const list = grid.get(mix(cx + dx, cy + dy));
+        if (list) for (const k of list) if (Math.abs(xs[k]! - x) <= tol && Math.abs(ys[k]! - y) <= tol) return k;
+      }
+    const k = xs.length;
+    xs.push(x);
+    ys.push(y);
+    const key = mix(cx, cy);
+    const list = grid.get(key);
+    if (list) list.push(k);
+    else grid.set(key, [k]);
+    return k;
+  };
+  return { xs, ys, node };
 }
 
 /**
@@ -183,28 +244,8 @@ export function cutMesh(m: CutMesh, z: number, out: number[], axis: CutAxis = 2)
  * 차수 2가 아닌 점(끝·갈래)에서 시작해 열린 선을, 남은 선분(모두 차수 2인 고리)으로 닫힌 선을 만든다. 차례는 선분 차례를 따른다(같은 입력이면 같은 출력)
  */
 export function joinSegments(seg: readonly number[], tol: number): PlanLine[] {
-  const xs: number[] = [], ys: number[] = [];
+  const { xs, ys, node } = mergeNodes(tol);
   const nodeSegs: number[][] = [];
-  const grid = new Map<string, number[]>();
-  const cell = (v: number): number => Math.floor(v / tol);
-  /** 끝점 → 마디 번호(tol 안의 마디가 있으면 그것 — 둘레 아홉 칸을 본다) */
-  const node = (x: number, y: number): number => {
-    const cx = cell(x), cy = cell(y);
-    for (let dx = -1; dx <= 1; dx++)
-      for (let dy = -1; dy <= 1; dy++) {
-        const list = grid.get(`${cx + dx},${cy + dy}`);
-        if (list) for (const k of list) if (Math.abs(xs[k]! - x) <= tol && Math.abs(ys[k]! - y) <= tol) return k;
-      }
-    const k = xs.length;
-    xs.push(x);
-    ys.push(y);
-    nodeSegs.push([]);
-    const key = `${cx},${cy}`;
-    const list = grid.get(key);
-    if (list) list.push(k);
-    else grid.set(key, [k]);
-    return k;
-  };
   const ends: [number, number][] = [];
   const seen = new Set<string>();
   for (let i = 0; i + 3 < seg.length; i += 4) {
@@ -213,8 +254,8 @@ export function joinSegments(seg: readonly number[], tol: number): PlanLine[] {
     const key = p < q ? `${p},${q}` : `${q},${p}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    nodeSegs[p]!.push(ends.length);
-    nodeSegs[q]!.push(ends.length);
+    (nodeSegs[p] ??= []).push(ends.length);
+    (nodeSegs[q] ??= []).push(ends.length);
     ends.push([p, q]);
   }
   const used = new Uint8Array(ends.length);
@@ -241,7 +282,10 @@ export function joinSegments(seg: readonly number[], tol: number): PlanLine[] {
     const line = simplify(seq.map((k) => [xs[k]!, ys[k]!] as [number, number]), closed, tol);
     if (line) lines.push(line);
   };
-  for (let k = 0; k < xs.length; k++) if (nodeSegs[k]!.length !== 2) for (const s of nodeSegs[k]!) if (!used[s]) walk(k, s);
+  for (let k = 0; k < xs.length; k++) {
+    const around = nodeSegs[k];
+    if (around && around.length !== 2) for (const s of around) if (!used[s]) walk(k, s);
+  }
   for (let s = 0; s < ends.length; s++) if (!used[s]) walk(ends[s]![0], s);
   return lines;
 }
@@ -258,7 +302,7 @@ function between(a: [number, number], b: [number, number], c: [number, number], 
 }
 
 /** 한 직선 위의 가운데 점을 뺀 폴리선(점이 둘보다 적으면 null, 닫힌 선이 둘로 줄면 열린 선분) */
-function simplify(pts: [number, number][], closed: boolean, tol: number): PlanLine | null {
+export function simplify(pts: [number, number][], closed: boolean, tol: number): PlanLine | null {
   const out: [number, number][] = [];
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i]!;
@@ -274,6 +318,23 @@ function simplify(pts: [number, number][], closed: boolean, tol: number): PlanLi
   return { points: out.flat(), closed: closed && out.length >= 3 };
 }
 
+/** 장면 좌표 선분들의 이음 허용 오차(m): 좌표 크기의 2⁻²⁰(float32 여덟 ulp)·적어도 1 µm */
+export function joinTol(seg: readonly number[]): number {
+  let mag = 0;
+  for (let i = 0; i < seg.length; i++) mag = Math.max(mag, Math.abs(seg[i]!));
+  return Math.max(1e-6, mag * 2 ** -20);
+}
+
+/** 상자 b를 점들(x, y 차례)로 넓힌다 */
+export function growBounds(b: [number, number, number, number], p: readonly number[]): void {
+  for (let i = 0; i + 1 < p.length; i += 2) {
+    b[0] = Math.min(b[0], p[i]!);
+    b[1] = Math.min(b[1], p[i + 1]!);
+    b[2] = Math.max(b[2], p[i]!);
+    b[3] = Math.max(b[3], p[i + 1]!);
+  }
+}
+
 /**
  * 보이는 요소를 축 axis의 장면 좌표 z에서 자른 단면선(도면 좌표 — 모형 좌표의 도면 축). 요소마다 그물을 모두 잘라 한데 잇는다(한 요소의 여러 조각·사상 항목도 한 폴리선으로).
  * clip(섹션 박스 면의 사각형)을 주면 그 밖은 잘라 내고 상자와 겹치지 않는 요소는 건너뛴다.
@@ -284,6 +345,7 @@ export function cutPlan(elements: Iterable<CutElement>, opts: CutOptions): PlanC
   const axis = opts.axis ?? 2;
   const [ua, va] = DRAWING_AXES[axis]!;
   const su = opts.shift[ua] ?? 0, sv = opts.shift[va] ?? 0;
+  const ku = k * drawingSign(opts);
   const at = (opts.z + (opts.shift[axis] ?? 0)) / k;
   const clip = opts.clip;
   const result: PlanCut = { z: axis === 2 ? at : 0, axis, at, elements: [], bounds: null };
@@ -295,23 +357,15 @@ export function cutPlan(elements: Iterable<CutElement>, opts: CutOptions): PlanC
     for (const m of el.meshes) cutMesh(m, opts.z, raw, axis);
     const seg = clip ? clipSegments(raw, clip) : raw;
     if (!seg.length) continue;
-    let mag = 0;
-    for (let i = 0; i < seg.length; i++) mag = Math.max(mag, Math.abs(seg[i]!));
-    const tol = Math.max(1e-6, mag * 2 ** -20) / k;
+    const tol = joinTol(seg) / k;
     // 장면 → 모형 좌표(모형 길이 단위)
     for (let i = 0; i < seg.length; i += 2) {
-      seg[i] = (seg[i]! + su) / k;
+      seg[i] = (seg[i]! + su) / ku;
       seg[i + 1] = (seg[i + 1]! + sv) / k;
     }
     const lines = joinSegments(seg, tol);
     if (!lines.length) continue;
-    for (const l of lines)
-      for (let i = 0; i < l.points.length; i += 2) {
-        b[0] = Math.min(b[0], l.points[i]!);
-        b[1] = Math.min(b[1], l.points[i + 1]!);
-        b[2] = Math.max(b[2], l.points[i]!);
-        b[3] = Math.max(b[3], l.points[i + 1]!);
-      }
+    for (const l of lines) growBounds(b, l.points);
     result.elements.push({ id: el.id, layer: el.layer, lines });
   }
   if (b[0] <= b[2]) result.bounds = b;
@@ -343,7 +397,9 @@ export function planElements(
       const m = byId.get(mid);
       if (m) list.push(m);
     }
-    if (list.length) out.push({ id, layer: layer(id), meshes: list, bbox: info.bbox });
+    if (!list.length) continue;
+    const name = layer(id);
+    out.push({ id, layer: name, meshes: list, bbox: info.bbox, empty: VOID_CLASSES.has(name) });
   }
   return out;
 }
