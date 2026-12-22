@@ -93,12 +93,19 @@ export function propsView(info: ElementInfo, host: PropsHost, count = 1): HTMLEl
   if (info.type) head.append(h('div', { class: 'props-line' }, h('span', { class: 'k' }, '형식'), data(info.type.name || `#${info.type.id}`), h('span', { class: 'sub', translate: 'no' }, info.type.cls)));
   if (info.container) head.append(h('div', { class: 'props-line' }, h('span', { class: 'k' }, '위치'), data(info.container.name || `#${info.container.id}`)));
   box.append(head);
-  for (const set of info.sets) box.append(setView(set, host));
+  // 이름이 같은 세트가 둘이면 차례를 붙여 구별한다(29차 — 전에는 열쇠가 같아, 둘째 세트를 고치면 접어 둔 첫 세트가 펼쳐지고 초점이 첫 세트로 갔다)
+  const seen = new Map<string, number>();
+  for (const set of info.sets) {
+    const at = `${set.kind}/${set.source}/${set.name}`;
+    const nth = seen.get(at) ?? 0;
+    seen.set(at, nth + 1);
+    box.append(setView(set, host, nth ? `${at}#${nth + 1}` : at));
+  }
   box.append(classifyForm(host));
   return box;
 }
 
-function setView(set: PropertySetView, host: PropsHost): HTMLElement {
+function setView(set: PropertySetView, host: PropsHost, at: string): HTMLElement {
   const name = set.name || KIND_TEXT[set.kind];
   // 이름이 종류 표기와 같으면(기본 속성 — 파일 글이 아니라 앱 글) 번역되는 화면 글로 두고 종류 꼬리표를 다시 붙이지 않는다
   const own = name === KIND_TEXT[set.kind];
@@ -107,17 +114,17 @@ function setView(set: PropertySetView, host: PropsHost): HTMLElement {
   if (set.sharedBy > 1) title.append(h('span', { class: 'badge shared' }, `${set.sharedBy}개가 함께 씀`));
   const table = h('table', { class: 'set-table' });
   const body = h('tbody');
-  for (const p of set.props) body.append(propRow(set, p, host));
+  for (const p of set.props) body.append(propRow(set, p, host, at));
   if (!set.props.length) body.append(h('tr', {}, h('td', { class: 'empty', colspan: 3 }, '값이 없습니다')));
   table.append(body);
-  const det = h('details', { class: `set ${set.kind}`, open: true, 'data-at': `${set.kind}/${set.source}/${set.name}` }, title, table);
+  const det = h('details', { class: `set ${set.kind}`, open: true, 'data-at': at }, title, table);
   return det;
 }
 
-function propRow(set: PropertySetView, p: PropertyView, host: PropsHost): HTMLElement {
+function propRow(set: PropertySetView, p: PropertyView, host: PropsHost, at: string): HTMLElement {
   const value = fmtValue(p.value);
   const valCell = h('td', { class: 'v' }, valueIsUi(p.value) ? h('span', {}, value) : data(value));
-  const row = h('tr', { 'data-at': `${set.kind}/${set.source}/${set.name}/${p.name}` }, h('th', { scope: 'row', title: p.description ?? '' }, data(p.name)), valCell);
+  const row = h('tr', { 'data-at': `${at}/${p.name}` }, h('th', { scope: 'row', title: p.description ?? '' }, data(p.name)), valCell);
   const cmd = editKind(set, p);
   if (p.editable && cmd) {
     const b = h('button', { type: 'button', class: 'icon-btn', title: '값 고치기', 'aria-label': '값 고치기' });
@@ -208,9 +215,16 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   const no = h('button', { type: 'button', class: 'mini' }, '취소');
   no.addEventListener('click', cancel);
   // 형식의 값은 고르지 않은 요소까지 바뀌므로 적용하기 전에 알린다(28차 — 요소 세트는 고른 요소만 바뀐다)
-  const wide = set.source === 'type' && set.sharedBy > 1 ? h('span', { class: 'note' }, `형식의 값이라 이 형식을 쓰는 요소 ${set.sharedBy}개가 모두 바뀝니다`) : null;
+  const wide = set.source === 'type' && set.sharedBy > 1 ? h('span', { class: 'note', id: 'edit-wide' }, `형식의 값이라 이 형식을 쓰는 요소 ${set.sharedBy}개가 모두 바뀝니다`) : null;
+  // 초점이 칸으로 바로 가므로 화면 읽기에도 안내를 잇는다
+  if (wide) input.setAttribute('aria-describedby', wide.id);
   cell.replaceChildren(h('span', { class: 'edit' }, input, ok, no, wide, said, err));
   input.focus();
+  // 단추와 안내까지 보이게 굴린다(29차 — 가로로 든 휴대폰에서 안내가 패널 아래로 가려져 형식을 쓰는 요소가 모두 바뀌는 줄 모르고 적용했다).
+  // 번역층이 글을 바꾸면 줄 수가 달라지므로 그다음 마이크로태스크에서(menu.ts openMenu와 같게). 칸이 패널보다 크면 넣는 자리가 먼저다
+  queueMicrotask(() => {
+    for (const e of [cell, input]) e.scrollIntoView?.({ block: 'nearest' });
+  });
 }
 
 function classifyForm(host: PropsHost): HTMLElement {

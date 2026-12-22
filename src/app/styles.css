@@ -200,6 +200,11 @@ textarea {
   input::placeholder {
     font-size: 13px;
   }
+  /* 속성 칸의 연필·복사 단추(29차 — 18×22 px이라 손가락으로 누르기 어려웠다). 줄의 높이는 거의 그대로다 */
+  .props .icon-btn {
+    min-width: 28px;
+    min-height: 26px;
+  }
 }
 
 /* 머리 막대 */
@@ -1084,7 +1089,9 @@ textarea {
 .status {
   display: flex;
   align-items: center;
-  gap: 12px;
+  /* 뒤에 붙는 글(측정 안내·격리·섹션 박스)도 화면 안에서 줄을 바꾼다(29차에 모든 폭으로 — 가로로 든 휴대폰의 독일어에서 「고친 내용 있음」이 화면 밖이었다) */
+  flex-wrap: wrap;
+  gap: 0 12px;
   padding: 3px 10px;
   background: var(--bg-bar);
   border-top: 1px solid var(--border);
@@ -1368,11 +1375,6 @@ textarea {
   .toolbar {
     flex: 0 1 auto;
     flex-wrap: wrap;
-  }
-  /* 뒤에 붙는 글(측정 안내·격리·섹션 박스)도 화면 안에서 줄을 바꾼다 */
-  .status {
-    flex-wrap: wrap;
-    gap: 0 12px;
   }
   /* 경로를 넣는 칸(일람표의 열 더하기·합계)은 이름을 위에 두고 보기 글이 다 보이게 온 너비를 쓴다(22차) */
   .field.wide {

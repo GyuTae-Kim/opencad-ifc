@@ -41,8 +41,9 @@ export function placementMatrix(store: EntityStore, id: ExpressId): M4 {
 }
 
 /**
- * IfcCartesianTransformationOperator2D/3D(+NonUniform). ISO 10303-42 base_axis 그대로: 축은 서로 직교화하되
- * Axis2가 거꾸로면 거울(왼손) 변환으로 둔다.
+ * IfcCartesianTransformationOperator2D/3D(+NonUniform). ISO 10303-42 base_axis(IFC의 IfcBaseAxis) 그대로: 축은 서로
+ * 직교화하되 Axis2가 거꾸로면 거울(왼손) 변환으로 둔다. 2D에서 Axis1 없이 Axis2만 있으면 Axis2를 y축으로 놓고 x축을
+ * 거기서 돌려 얻는다(거울이 아니라 회전).
  * 3D 인자: Axis1, Axis2, LocalOrigin, Scale, Axis3 [, Scale2, Scale3]
  * 2D 인자: Axis1, Axis2, LocalOrigin, Scale [, Scale2]
  */
@@ -56,7 +57,7 @@ export function transformOperator(store: EntityStore, id: ExpressId): M4 {
   const m = identity();
   if (t.startsWith('IFCCARTESIANTRANSFORMATIONOPERATOR2D')) {
     const s2 = t === 'IFCCARTESIANTRANSFORMATIONOPERATOR2DNONUNIFORM' ? positive(numOf(a[4], s), s) : s;
-    let d1: V3 = a1 ? normalize([a1[0], a1[1], 0]) : [1, 0, 0];
+    let d1: V3 = a1 ? normalize([a1[0], a1[1], 0]) : a2 ? normalize([a2[1], -a2[0], 0]) : [1, 0, 0];
     if (!(d1[0] || d1[1])) d1 = [1, 0, 0];
     let d2: V3 = [-d1[1], d1[0], 0];
     if (a2 && a2[0] * d2[0] + a2[1] * d2[1] < 0) d2 = [-d2[0], -d2[1], 0];

@@ -166,6 +166,10 @@ export class Geo {
   deadline = Infinity;
   /** 표현 항목 되부름 깊이(사상·불리언 순환 막기) */
   depth = 0;
+  /** 0이 아니면 반지름과 상관없이 한 바퀴를 이 토막 수로 나눈다(가늘어지는 입체의 두 단면 — profiles.ts taperedPair) */
+  arcFull = 0;
+  /** 지금까지 고른 한 바퀴 토막 수 가운데 가장 큰 것 */
+  arcMost = 0;
   constructor(
     readonly store: EntityStore,
     readonly opts: GeomOptions,
@@ -187,8 +191,10 @@ export class Geo {
   arcSegments(r: number, sweep: number): number {
     const full = 2 * Math.PI;
     let step: number;
-    if (!(r > 0) || this.chord >= r) step = full / 12;
+    if (this.arcFull) step = full / this.arcFull;
+    else if (!(r > 0) || this.chord >= r) step = full / 12;
     else step = Math.min(full / 12, Math.max(full / 64, 2 * Math.acos(1 - this.chord / r)));
+    this.arcMost = Math.max(this.arcMost, Math.ceil(full / step - 1e-9));
     return Math.max(1, Math.ceil(Math.abs(sweep) / step - 1e-9));
   }
 }

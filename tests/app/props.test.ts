@@ -5,7 +5,7 @@ import '../../site/i18n.mjs';
 import { IfcApp, readBytes } from '../../src/app/app';
 import { ModelClient, type WorkerLike } from '../../src/app/client';
 import { scheduleCsv } from '../../src/app/csv';
-import { editCommand, inputType, parseInput, propsView, type PropsHost } from '../../src/app/propsview';
+import { editCommand, inputType, parseInput, propsView, replaceProps, type PropsHost } from '../../src/app/propsview';
 import { fmtValue, readNumber } from '../../src/app/format';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
 import type { EditCommand, PropPath, ScheduleResult, ToModel } from '../../src/contracts';
@@ -88,6 +88,48 @@ describe('property panel', () => {
   });
 
   // 28차: 한 줄 칸은 줄바꿈을 지우므로(HTML input 값 다듬기) 한 글자만 고쳐도 모든 줄이 붙은 글이 저장되었다
+  // 29차: 가로로 든 휴대폰에서 안내가 패널 아래로 가려졌고, 초점이 칸으로 바로 가 화면 읽기에는 들리지 않았다
+  it('scrolls the buttons and the translated note on a type value into view, and ties the note to the field', async () => {
+    const el = propsView(wallInfo(), host());
+    document.body.append(el);
+    // 번역층처럼 붙은 뒤에 글을 바꾼다 — 굴릴 때는 바뀐 글의 높이여야 한다
+    const translator = new MutationObserver(() => {
+      const note = el.querySelector('td.v .note');
+      if (note && !note.textContent!.startsWith('Dies')) note.textContent = 'Dies ist ein Wert des Typs.';
+    });
+    translator.observe(el, { subtree: true, childList: true });
+    const log: string[] = [];
+    const cell = el.querySelectorAll<HTMLElement>('details.pset td.v')[0]!;
+    cell.scrollIntoView = (o) => void log.push(`${JSON.stringify(o)} ${cell.querySelectorAll('button').length} ${cell.querySelector('.note')!.textContent}`);
+    el.querySelector<HTMLButtonElement>('details.pset td.act button')!.click();
+    const input = cell.querySelector('input')!;
+    expect(document.activeElement).toBe(input);
+    expect(document.getElementById(input.getAttribute('aria-describedby')!)!.textContent).toBe('형식의 값이라 이 형식을 쓰는 요소 3개가 모두 바뀝니다');
+    input.scrollIntoView = () => void log.push('넣는 칸');
+    await Promise.resolve();
+    translator.disconnect();
+    expect(log).toEqual(['{"block":"nearest"} 2 Dies ist ein Wert des Typs.', '넣는 칸']);
+  });
+
+  // 29차: 두 세트의 열쇠가 같아, 둘째 세트를 고치면 접어 둔 첫 세트가 펼쳐지고 초점이 첫 세트로 갔다
+  it('keeps the fold and the focus of two sets with the same name apart when the panel is drawn again', () => {
+    const info = wallInfo();
+    info.sets.splice(2, 0, { ...info.sets[1]!, id: 60, props: info.sets[1]!.props.map((p) => ({ ...p, id: p.id + 30 })) });
+    const box = document.createElement('div');
+    document.body.append(box);
+    box.append(propsView(info, host()));
+    const sets = () => [...box.querySelectorAll<HTMLDetailsElement>('details.pset')];
+    expect(sets()).toHaveLength(2);
+    for (const [fold, focus] of [[0, 1], [1, 0]] as const) {
+      sets()[fold]!.open = false;
+      sets()[focus]!.open = true;
+      sets()[focus]!.querySelector<HTMLButtonElement>('td.act button')!.focus();
+      replaceProps(box, propsView(info, host()));
+      expect(sets().map((d) => d.open)).toEqual(fold === 0 ? [false, true] : [true, false]);
+      expect(sets()[focus]!.contains(document.activeElement)).toBe(true);
+    }
+  });
+
   it('edits a text with line breaks in a multi-line field: Enter adds a line, Ctrl+Enter applies, CR LF stays CR LF', async () => {
     const info = wallInfo();
     info.sets[1]!.props[0]!.value = { k: 'text', v: '첫 줄\r\n둘째 줄' };

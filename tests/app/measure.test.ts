@@ -4,7 +4,7 @@
  * 8차: 측정 값의 유효 숫자(float32 그물 끝자리 잡음)·모형 넓이 단위(AREAUNIT)·여러 면 합계(더하기 키)·마우스 아래 면 미리 강조.
  * 가짜 뷰어는 측정 도구와 앱이 쓰는 기능만 흉내 내고(찍은 점·덧그림·면 강조·고르기 알림), 나머지 함수는 아무것도 하지 않는다.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Annotation3d, MeasureFormat, MeasureHoverSnap, MeasurePoint, MeasureResult, Mesh3d, Pick3d, PickEvent, SectionState, Viewer3d } from 'opencad-viewer3d';
 import { IfcApp } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
@@ -477,6 +477,27 @@ describe('MeasureTool area', () => {
     t.recut();
     expect(said.at(-1)).toBe('면적 합계 4 m²(면 2개)');
     expect(segLength(v.segs!)).toBeCloseTo(12, 5);
+  });
+
+  // 29차: 단면이 바뀔 때마다(섹션 박스 면을 끄는 틀마다) 마지막 면을 그물에서 다시 찾아 한 번 더 쟀다
+  it('measures every face once when the sections move, without looking for the last face in the mesh again', () => {
+    const { v, t, said } = tool({ name: 'm', toMetre: 1 }, { '1:10': mesh() });
+    t.setKind('area');
+    v.cut([[1, 0, 0], 1.5]);
+    t.pickFace(hit(2));
+    t.pickFace(hit(6, { point: [0, 0.5, 0.5] }), true);
+    const cuts = vi.spyOn(t as unknown as { cut(f: unknown): void }, 'cut');
+    const finds = vi.spyOn(t as unknown as { faceAt(p: unknown): unknown }, 'faceAt');
+    v.cut([[1, 0, 0], 1]);
+    t.recut();
+    expect(said.at(-1)).toBe('보이는 부분 면적 합계 3 m²(면 2개)');
+    expect([cuts.mock.calls.length, finds.mock.calls.length]).toEqual([2, 0]);
+    // 잰 면을 다시 가리켜도 찾지 않고, 재지 않은 면은 찾는다
+    t.hoverFace(hit(2));
+    expect(finds).toHaveBeenCalledTimes(0);
+    t.hoverFace(hit(5, { point: [0, 0.2, 0.2] }));
+    t.pickFace(hit(2));
+    expect(finds).toHaveBeenCalled();
   });
 
   it('cuts the face in scene coordinates through the mesh origin and instance matrix', () => {

@@ -2,6 +2,9 @@
  * 빼는 쪽 입체를 볼록 영역(평면 묶음)들의 합집합으로 바꾼다.
  * - IfcHalfSpaceSolid·IfcBoxedHalfSpace: 평면 하나. AgreementFlag가 참이면 재료는 평면 법선 반대쪽(IFC 규정).
  * - IfcPolygonalBoundedHalfSpace: 반공간 ∩ 경계 다각형을 Position z축으로 무한히 민 기둥. 오목한 경계는 볼록 조각으로 나눈다.
+ *   결정(2026-12-22 — 원칙: 자르는 자리를 잃지 않는 쪽): 기둥은 z축 양쪽으로 민다. IFC4 글은 「into the direction of the positive
+ *   Z axis」지만, 경계를 재료 안쪽 높이에 놓고 양쪽으로 밀리는 것을 바라는 파일이 있고(buildingSMART 포럼 4227 — 답이 나지 않은
+ *   물음) 한쪽으로만 밀면 그런 벽이 잘리지 않은 채 남는다. 경계를 재료 밖에 놓고 재료 쪽으로 미는 파일은 두 읽기의 결과가 같다.
  * - 돌출 입체: 단면을 볼록 조각으로 나눈 기둥들(구멍 있는 단면은 못 나눈다 → null).
  * - 그 밖의 입체: 그물이 볼록이면 그 평면들, 아니면 null(부르는 쪽이 「부분」으로 물러난다).
  */

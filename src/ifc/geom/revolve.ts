@@ -1,12 +1,13 @@
 /**
- * IfcRevolvedAreaSolid(+Tapered — 끝 단면은 무시): 단면을 Position 좌표계 안의 축(IfcAxis1Placement) 둘레로 Angle만큼 돌린다.
- * Angle은 프로젝트 평면각 단위. 한 바퀴가 아니면 시작·끝 뚜껑을 붙인다.
+ * IfcRevolvedAreaSolid(+Tapered): 단면을 Position 좌표계 안의 축(IfcAxis1Placement) 둘레로 Angle만큼 돌린다.
+ * Angle은 프로젝트 평면각 단위. 한 바퀴가 아니면 시작·끝 뚜껑을 붙인다. Tapered는 도는 동안 처음 단면에서 끝 단면으로 각에
+ * 비례해 옮긴다(IFC4: 맞는 꼭짓점끼리 잇는다). 두 단면을 짝지을 수 없으면 처음 단면만 돌리고 알린다.
  */
 import type { ExpressId } from '../../contracts';
 import { add, cross, dot, identity, normalize, scale, sub, type V3 } from '../../kernel/math';
-import { finishMesh, flipMesh, signedVolume, type TriMesh, transformMesh, triangulateRegion } from './mesh';
+import { finishMesh, flipMesh, type Region, signedVolume, type TriMesh, transformMesh, triangulateRegion } from './mesh';
 import { placementMatrix } from './placement';
-import { profileOf } from './profiles';
+import { profileOf, taperedPair } from './profiles';
 import { argsOf, dirOf, type Geo, numOf, type P2, pointOf, refOf } from './util';
 
 export function revolvedAreaSolid(g: Geo, id: ExpressId): TriMesh | null {
@@ -15,7 +16,13 @@ export function revolvedAreaSolid(g: Geo, id: ExpressId): TriMesh | null {
   // (SweptArea, Position, Axis, Angle[, EndSweptArea])
   const prof = profileOf(g, refOf(a[0]));
   if (!prof) return null;
-  if (s.typeName(id) === 'IFCREVOLVEDAREASOLIDTAPERED') g.warn('taper-ignored', `#${id}`);
+  let start = prof.regions;
+  let end: Region[] | null = null;
+  if (s.typeName(id) === 'IFCREVOLVEDAREASOLIDTAPERED') {
+    const pair = taperedPair(g, refOf(a[0]), refOf(a[4]));
+    if (pair) [start, end] = pair;
+    else g.warn('taper-ignored', `#${id}`);
+  }
   const m = refOf(a[1]) ? placementMatrix(s, refOf(a[1])) : identity();
   const ax = argsOf(s, refOf(a[2]));
   const o = pointOf(s, refOf(ax[0])) ?? [0, 0, 0];
@@ -31,8 +38,10 @@ export function revolvedAreaSolid(g: Geo, id: ExpressId): TriMesh | null {
     angle = -angle;
     u = scale(u, -1);
   }
-  const full = angle >= 2 * Math.PI - 1e-9;
-  if (full) angle = 2 * Math.PI;
+  // 가늘어지는 회전은 한 바퀴를 돌아도 처음과 끝이 다른 면이라 뚜껑을 둔다
+  const whole = angle >= 2 * Math.PI - 1e-9;
+  if (whole) angle = 2 * Math.PI;
+  const full = whole && !end;
   const rot = (p: P2, th: number): V3 => {
     const v = sub([p[0], p[1], 0], o);
     const par = scale(u, dot(v, u));
@@ -43,7 +52,7 @@ export function revolvedAreaSolid(g: Geo, id: ExpressId): TriMesh | null {
   // 단면이 축의 어느 쪽에 있는지(뚜껑·옆면 감기를 맞춘다)
   let side = 0;
   let maxR = 0;
-  for (const r of prof.regions)
+  for (const r of end ? [...start, ...end] : start)
     for (const p of r.outer) {
       const v = sub([p[0], p[1], 0], o);
       side += cross(v, u)[2];
@@ -58,12 +67,21 @@ export function revolvedAreaSolid(g: Geo, id: ExpressId): TriMesh | null {
     P.push(v[0], v[1], v[2]);
     return P.length / 3 - 1;
   };
-  for (const r of prof.regions) {
+  for (let ri = 0; ri < start.length; ri++) {
+    const r = start[ri]!;
+    const e = end?.[ri] ?? null;
     const loops = [r.outer, ...r.holes];
-    for (const loop of loops) {
+    const eloops = e ? [e.outer, ...e.holes] : null;
+    for (let li = 0; li < loops.length; li++) {
+      const loop = loops[li]!;
+      const eloop = eloops?.[li] ?? null;
       const n = loop.length;
       const base = P.length / 3;
-      for (const p of loop) for (let j = 0; j < ringCount; j++) push(rot(p, (angle * j) / steps));
+      for (let k = 0; k < n; k++) {
+        const p = loop[k]!;
+        const q = eloop?.[k];
+        for (let j = 0; j < ringCount; j++) push(rot(q ? [p[0] + ((q[0] - p[0]) * j) / steps, p[1] + ((q[1] - p[1]) * j) / steps] : p, (angle * j) / steps));
+      }
       const at = (k: number, j: number) => base + (k % n) * ringCount + (full ? j % steps : j);
       for (let k = 0; k < n; k++)
         for (let j = 0; j < steps; j++) {
@@ -73,17 +91,14 @@ export function revolvedAreaSolid(g: Geo, id: ExpressId): TriMesh | null {
         }
     }
     if (!full) {
-      const tris = triangulateRegion(r);
-      const pts = [...r.outer, ...r.holes.flat()];
-      const s0 = P.length / 3;
-      for (const p of pts) push(rot(p, 0));
-      const s1 = P.length / 3;
-      for (const p of pts) push(rot(p, (angle * steps) / steps));
-      for (let k = 0; k < tris.length; k += 3) {
-        const x = tris[k]!, y = tris[k + 1]!, z = tris[k + 2]!;
-        if (sgn > 0) I.push(s0 + x, s0 + y, s0 + z, s1 + x, s1 + z, s1 + y);
-        else I.push(s0 + x, s0 + z, s0 + y, s1 + x, s1 + y, s1 + z);
-      }
+      const cap = (c: Region, th: number, ccw: boolean) => {
+        const tris = triangulateRegion(c);
+        const s0 = P.length / 3;
+        for (const p of [...c.outer, ...c.holes.flat()]) push(rot(p, th));
+        for (let k = 0; k < tris.length; k += 3) I.push(s0 + tris[k]!, s0 + tris[k + (ccw ? 1 : 2)]!, s0 + tris[k + (ccw ? 2 : 1)]!);
+      };
+      cap(r, 0, sgn > 0);
+      cap(e ?? r, (angle * steps) / steps, sgn <= 0);
     }
   }
   const mesh = finishMesh({ p: P, i: I });
