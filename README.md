@@ -63,6 +63,7 @@ buildingSMART의 공개 명세만 보고 새로 작성했습니다.
   - 3차원 변환 연산자에 Axis2가 없으면 y축은 (0,1,0)을 옮긴 것입니다. Axis1이 −X 쪽이거나 Axis3이 아래를 보면 거울이 됩니다(전에는 180° 돌렸음). 90°까지의 회전과 Axis2를 적은 파일은 전과 같습니다.
   - 오목한 경계의 반공간(`IfcPolygonalBoundedHalfSpace`)과의 `INTERSECTION`을 만듭니다(전에는 첫째를 그대로 두고 알림).
   - 면을 모두 안쪽으로 적은 닫힌 면 모임은 바깥으로 뒤집습니다(전에는 안쪽 면만 보였음). 일부 면만 거꾸로면 적은 대로 두고 양면으로 그립니다.
+  - 면의 안팎을 가르는 부피를 입체의 첫 점에서 셉니다. 측량 좌표(수백만 m)를 형상에 바로 적은 파일의 0.1 m 안팎 작은 입체가 반올림 잡음 때문에 거꾸로 뒤집힐 수 있었습니다(면 모임·면 입체·회전·쓸기에 같이 씀).
   - 배치 사슬, 직교하지 않거나 빠진 `RefDirection`, 셋 다 다른 배율, 원호가 든 `IfcIndexedPolyCurve`, `SameSense`가 거꾸로인 복합 곡선, 도 단위의 잘린 원, `PnIndex`, 구멍 든 다각형 면은 답과 맞아 고치지 않았습니다.
   - 근거: buildingSMART IFC4 ADD2 TC1의 `IfcBooleanResult`·`IfcBooleanClippingResult`·`IfcHalfSpaceSolid`·`IfcBoxedHalfSpace`·`IfcVirtualGridIntersection`·`IfcSecondProjAxis`·`IfcBaseAxis`·`IfcCartesianTransformationOperator3D`·`IfcRepresentationMap`·`IfcTriangulatedFaceSet`·`IfcIndexedPolygonalFace` 쪽과
     IFC4.3의 `IfcGridPlacement`·`IfcLinearPlacement`·`IfcAxis2PlacementLinear`·`IfcPointByDistanceExpression` 쪽을 직접 읽었습니다. `AgreementFlag`와 `IfcBoxedHalfSpace`의 상자(셈을 돕는 것일 뿐 결과는 같음)를 읽는 법은 맞아 고치지 않았습니다.

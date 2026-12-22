@@ -212,9 +212,10 @@ function intersect(P: V3[], Q: V3[]): { point: V3; tangent: V3 } | null {
     const e = t < 0 ? -t : t > 1 ? t - 1 : 0;
     return e <= 1e-9 ? 0 : (t < 0 ? i === 0 : i === L.length - 2) ? e * l : Infinity;
   };
-  for (let i = 0; i + 1 < P.length; i++) {
+  // 늘이지 않고 만나는 자리를 찾으면 멈춘다(잘게 나눈 호끼리는 토막 짝이 많다)
+  for (let i = 0; i + 1 < P.length && least; i++) {
     const p = P[i]!, d = sub(P[i + 1]!, p), dl = len(d);
-    for (let j = 0; j + 1 < Q.length; j++) {
+    for (let j = 0; j + 1 < Q.length && least; j++) {
       const q = Q[j]!, e = sub(Q[j + 1]!, q), el = len(e);
       const den = d[0] * e[1] - d[1] * e[0];
       if (Math.abs(den) <= 1e-12 * dl * el) continue;

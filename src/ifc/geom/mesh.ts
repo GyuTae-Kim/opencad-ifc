@@ -2,7 +2,7 @@
  * 형상 계층 안의 삼각형 그물(float64)과 도구: 합치기·변환·뒤집기, 정확한 위치 용접, 꺾임 각 법선, 닫힘 판정,
  * 2D 고리 삼각화(바깥·구멍 짝짓기).
  */
-import { isClosedMesh, meshVolume, watertightness } from '../../kernel/analysis';
+import { isClosedMesh, watertightness } from '../../kernel/analysis';
 import type { Rgba } from '../../contracts';
 import type { M4, V3 } from '../../kernel/math';
 import { triangulateRobust } from '../../kernel/tessellate';
@@ -114,8 +114,18 @@ export function flipMesh(m: TriMesh): void {
   for (let k = 0; k < m.n.length; k++) m.n[k] = -m.n[k]!;
 }
 
-export function signedVolume(m: TriMesh): number {
-  return meshVolume(m.p, m.i);
+/** 부호 있는 부피. 첫 정점에서 센다 — 원점에서 세면 측량 좌표를 형상에 바로 적은 파일의 작은 입체가 반올림 잡음에 묻혀 부호가 뒤집힌다(32차) */
+export function signedVolume({ p, i }: TriMesh): number {
+  if (i.length < 3) return 0;
+  let s = 0;
+  const [ox, oy, oz] = [p[i[0]! * 3]!, p[i[0]! * 3 + 1]!, p[i[0]! * 3 + 2]!];
+  for (let t = 0; t + 2 < i.length; t += 3) {
+    const [a, b, c] = [i[t]! * 3, i[t + 1]! * 3, i[t + 2]! * 3];
+    const bx = p[b]! - ox, by = p[b + 1]! - oy, bz = p[b + 2]! - oz;
+    const cx = p[c]! - ox, cy = p[c + 1]! - oy, cz = p[c + 2]! - oz;
+    s += (p[a]! - ox) * (by * cz - bz * cy) - (p[a + 1]! - oy) * (bx * cz - bz * cx) + (p[a + 2]! - oz) * (bx * cy - by * cx);
+  }
+  return s / 6;
 }
 
 /** 경계 상자 [lo, hi] */
