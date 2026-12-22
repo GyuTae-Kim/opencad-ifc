@@ -4,7 +4,8 @@
  */
 import type { EntityStore, ExpressId } from '../../contracts';
 import { add, cross, dot, frameMatrix, identity, len, makeFrame, mul, normalize, scale, sub, type M4, type V3 } from '../../kernel/math';
-import { StepTyped } from '../../kernel/part21';
+import { StepTyped, type StepValue } from '../../kernel/part21';
+import { alignmentPath, type Station } from './alignment';
 import { readUnits } from './context';
 import { curvePoints, offsetPoints } from './curves';
 import { placementMatrix } from './placement';
@@ -81,8 +82,8 @@ function resolve(store: EntityStore, id: ExpressId, session: PlacementSession, v
   return r;
 }
 
-/** 배치의 바탕 곡선 점. 한 토막이라도 읽지 못하면 길이가 어긋나므로 null */
-function basisPoints(store: EntityStore, id: ExpressId, session: PlacementSession): readonly V3[] | null {
+/** 배치의 바탕 곡선을 읽는 맥락 */
+function basisGeo(store: EntityStore, session: PlacementSession): Geo {
   let g = session.geo;
   if (!g) {
     g = session.geo = new Geo(store, { ...readUnits(store), shift: [0, 0, 0], chordMetre: 1e-5 }, newCaches());
@@ -90,6 +91,12 @@ function basisPoints(store: EntityStore, id: ExpressId, session: PlacementSessio
     g.arcFull = 16384;
   }
   g.warnings = [];
+  return g;
+}
+
+/** 배치의 바탕 곡선 점. 한 토막이라도 읽지 못하면 길이가 어긋나므로 null */
+function basisPoints(store: EntityStore, id: ExpressId, session: PlacementSession): readonly V3[] | null {
+  const g = basisGeo(store, session);
   const pts = curvePoints(g, id);
   // 다음 제품이 같은 곡선을 물어도 못 읽은 것으로 기억한다(경고는 처음에만 난다)
   if (g.warnings.length) g.caches.curves.set(id, null);
@@ -111,7 +118,7 @@ function tangentAt(pts: readonly V3[], i: number, t: number): V3 {
 /**
  * IfcAxis2PlacementLinear(Location, Axis, RefDirection), Location = IfcPointByDistanceExpression(DistanceAlong, OffsetLateral,
  * OffsetVertical, OffsetLongitudinal, BasisCurve). 곡선을 따라 잰 자리의 틀은 x = 접선, y = 진행 방향의 왼쪽(수평), z = 그 위이고
- * Axis·RefDirection은 그 틀에서 읽는다. 꺾인 자리는 앞 토막의 접선이다.
+ * Axis·RefDirection은 그 틀에서 읽는다. 꺾인 자리는 앞 토막의 접선이다. 정렬 곡선은 나눈 점이 아니라 곡선의 식으로 바로 센다(33차).
  */
 function linearPlacement(store: EntityStore, id: ExpressId, session: PlacementSession): M4 | null {
   if (store.typeName(id) !== 'IFCAXIS2PLACEMENTLINEAR') return null;
@@ -120,11 +127,15 @@ function linearPlacement(store: EntityStore, id: ExpressId, session: PlacementSe
   if (store.typeName(at) !== 'IFCPOINTBYDISTANCEEXPRESSION') return null;
   const pa = argsOf(store, at);
   const basis = refOf(pa[4]);
-  const pts = basisPoints(store, basis, session);
+  const byParameter = pa[0] instanceof StepTyped && pa[0].type.toUpperCase() === 'IFCPARAMETERVALUE';
   let s = numOf(pa[0]);
-  if (!pts || !Number.isFinite(s)) return null;
+  if (!Number.isFinite(s)) return null;
+  const path = byParameter ? null : alignmentPath(basisGeo(store, session), basis, (c) => basisPoints(store, c, session));
+  if (path) return stationFrame(store, a, pa, path.at(s));
+  const pts = basisPoints(store, basis, session);
+  if (!pts) return null;
   let i = 0;
-  if (pa[0] instanceof StepTyped && pa[0].type.toUpperCase() === 'IFCPARAMETERVALUE') {
+  if (byParameter) {
     // 꺾은선의 매개변수는 점 번호(0부터)다. 다른 곡선의 매개변수로 적은 거리는 읽지 않는다
     if (store.typeName(basis) !== 'IFCPOLYLINE') return null;
     i = Math.min(pts.length - 2, Math.max(0, Math.ceil(s) - 1));
@@ -139,12 +150,15 @@ function linearPlacement(store: EntityStore, id: ExpressId, session: PlacementSe
     }
     s /= l;
   }
-  const x = tangentAt(pts, i, Math.min(1, Math.max(0, s)));
+  return stationFrame(store, a, pa, { p: add(pts[i]!, scale(sub(pts[i + 1]!, pts[i]!), s)), t: tangentAt(pts, i, Math.min(1, Math.max(0, s))) });
+}
+
+/** 곡선 위의 자리에서 띄움(IfcPointByDistanceExpression의 인자 pa)과 축(IfcAxis2PlacementLinear의 인자 a)을 읽은 틀 */
+function stationFrame(store: EntityStore, a: readonly StepValue[], pa: readonly StepValue[], { p, t: x }: Station): M4 {
   const y: V3 = x[0] || x[1] ? normalize([-x[1], x[0], 0]) : [0, 1, 0];
   const z = cross(x, y);
   const [lateral, vertical, along] = [numOf(pa[1], 0), numOf(pa[2], 0), numOf(pa[3], 0)];
-  let o = add(pts[i]!, scale(sub(pts[i + 1]!, pts[i]!), s));
-  o = add(add(add(o, scale(y, lateral)), scale(z, vertical)), scale(x, along));
+  const o = add(add(add(p, scale(y, lateral)), scale(z, vertical)), scale(x, along));
   return mul(frameMatrix({ o, x, y, z }), frameMatrix(makeFrame([0, 0, 0], dirOf(store, refOf(a[1])), dirOf(store, refOf(a[2])))));
 }
 

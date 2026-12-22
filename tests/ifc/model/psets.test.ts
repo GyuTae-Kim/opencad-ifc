@@ -163,6 +163,27 @@ describe('속성 패널(IFC4)', () => {
   });
 });
 
+// 33차: 파일은 빈 값($)에 형을 적지 않아, 넣은 수와 예·아니요가 모두 IFCLABEL로 적혔다
+describe('값이 빈 속성에 어울리는 형', async () => {
+  const pset = (id: number, name: string, props: [string, string][]) =>
+    `#${id}=IFCPROPERTYSET('${String(id).padStart(22, '0')}',$,'${name}',$,(${props.map((_, i) => `#${id + 1 + i}`)}));\n${props.map(([n, v], i) => `#${id + 1 + i}=IFCPROPERTYSINGLEVALUE('${n}',$,${v},$);\n`).join('')}#${id + 9}=IFCRELDEFINESBYPROPERTIES('${String(id + 9).padStart(22, '0')}',$,$,$,(#${id / 10}),#${id});\n`;
+  const wall = (id: number) => `#${id}=IFCWALL('${String(id).padStart(22, '0')}',$,'W',$,$,$,$,$,$);\n`;
+  const text =
+    "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n" +
+    [10, 20, 30].map(wall).join('') +
+    pset(100, 'Pset_WallCommon', [['IsExternal', '$'], ['ThermalTransmittance', '$'], ['FireRating', '$'], ['Mixed', '$'], ['Status', "IFCLABEL('New')"]]) +
+    pset(200, 'Pset_WallCommon', [['IsExternal', 'IFCBOOLEAN(.T.)'], ['ThermalTransmittance', 'IFCTHERMALTRANSMITTANCEMEASURE(0.3)'], ['Mixed', 'IFCREAL(1.)']]) +
+    pset(300, 'Pset_WallCommon', [['IsExternal', 'IFCBOOLEAN(.F.)'], ['Mixed', "IFCLABEL('1')"]]) +
+    'ENDSEC;\nEND-ISO-10303-21;\n';
+  const { store } = await openIfc(new TextEncoder().encode(text));
+
+  it('같은 파일의 같은 세트·속성에서 찾고, 없거나 갈리면 모른다고 둔다', () => {
+    const props = set(elementInfo(store, 10), 'Pset_WallCommon')!.props;
+    expect(Object.fromEntries(props.map((p) => [p.name, p.likely]))).toEqual({ IsExternal: 'IFCBOOLEAN', ThermalTransmittance: 'IFCTHERMALTRANSMITTANCEMEASURE', FireRating: undefined, Mixed: undefined, Status: undefined });
+    expect(props.every((p) => p.value.k !== 'none' || p.valueType === undefined)).toBe(true);
+  });
+});
+
 describe('속성 패널(IFC2X3)', () => {
   const s = ifc2x3();
 

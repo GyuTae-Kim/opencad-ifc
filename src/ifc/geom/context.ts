@@ -73,6 +73,16 @@ export function productBody(store: EntityStore, productId: ExpressId): BodyChoic
   return chooseBody(store, refOf(attrNamed(store, productId, 'Representation', 6)));
 }
 
+/** IfcProject.RepresentationContexts의 첫 3차원 모형 맥락(없으면 0) */
+export function modelContext(store: EntityStore): ExpressId {
+  for (const p of store.idsOf('IFCPROJECT'))
+    for (const c of refsOf(attrNamed(store, p, 'RepresentationContexts', 7))) {
+      const { type, dim } = contextType(store, c);
+      if (store.typeName(c) === 'IFCGEOMETRICREPRESENTATIONCONTEXT' && dim !== 2 && !/^(plan|sketch)$/i.test(type)) return c;
+    }
+  return 0;
+}
+
 /** 표현 맥락 뿌리의 WorldCoordinateSystem(단위 행렬이거나 없으면 null) */
 export function contextWcs(store: EntityStore, ctx: ExpressId): M4 | null {
   for (let guard = 0; ctx && guard < 8; guard++) {

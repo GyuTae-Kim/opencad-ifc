@@ -3,11 +3,11 @@
  * - planProductJob: 모델 워커 — 제품 하나의 세계 행렬·Body 항목·개구부·색
  * - buildProducts: 형상 워커 — 작업들 → GeometryBatch(큰 버퍼의 부분 배열, 사상 항목 공유 그물)
  */
-export { planProductJob } from './product';
+export { planProductJob, productAnchor, productMatrix } from './product';
 export { buildProducts, resetGeometrySession } from './jobs';
 export { worldMatrix } from './objectplacement';
 export { axis2Placement3D, axis2Placement2D, placementMatrix, transformOperator, toScene } from './placement';
-export { chooseBody, productBody, contextWcs, readUnits, type BodyChoice } from './context';
+export { chooseBody, productBody, contextWcs, modelContext, readUnits, type BodyChoice } from './context';
 export { resolveItemColors, itemStyle, styleColor, materialColor, layerColor, classColor, DEFAULT_COLOR } from './styles';
 export { curvePoints, curveLoop2D } from './curves';
 export { profileOf, type Profile } from './profiles';

@@ -87,6 +87,61 @@ describe('property panel', () => {
     expect(h.edit).toHaveBeenCalledWith({ c: 'setProp', targets: [10], pset: 'Pset_WallCommon', prop: 'FireRating', value: { type: 'IFCLABEL', value: '2HR' }, scope: 'type', set: 30 });
   });
 
+  // 33차: 값이 빈 속성은 파일에 형이 없어 수와 예·아니요도 IFCLABEL로 적혔다
+  describe('a property without a value', () => {
+    const open = (name: string, likely?: string) => {
+      const info = wallInfo();
+      const p = info.sets[1]!.props[0]!;
+      info.sets[1]!.props = [{ id: p.id, name, value: { k: 'none' }, entity: p.entity, editable: true, ...(likely ? { likely } : {}) }];
+      const h = host();
+      const el = propsView(info, h);
+      document.body.append(el);
+      el.querySelector<HTMLButtonElement>('details.pset td.act button')!.click();
+      const cell = el.querySelector('details.pset td.v')!;
+      const kind = cell.querySelector<HTMLSelectElement>('select[aria-label="값 형식"]')!;
+      const field = () => cell.querySelector<HTMLInputElement | HTMLSelectElement>(`[aria-label="${name}"]`)!;
+      const pick = (type: string) => { kind.value = type; kind.dispatchEvent(new Event('change', { bubbles: true })); };
+      const apply = async (value: string) => { field().value = value; field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await Promise.resolve(); return h.edit.mock.calls.at(-1)?.[0]; };
+      return { cell, kind, field, pick, apply };
+    };
+
+    it('asks for the type: text by default, and writes the value with the chosen one', async () => {
+      const e = open('Empty A');
+      expect(document.activeElement).toBe(e.field());
+      expect([...e.kind.options].map((o) => o.textContent)).toEqual(['글', '예/아니요', '수', '정수']);
+      expect(await e.apply('0.3')).toMatchObject({ value: { type: 'IFCLABEL', value: '0.3' } });
+      const real = open('Empty D');
+      real.field().value = '0.3';
+      real.pick('IFCREAL');
+      expect(real.field().value).toBe('0.3'); // 넣던 글은 남는다
+      expect(await real.apply('0.3')).toMatchObject({ value: { type: 'IFCREAL', value: 0.3 } });
+      const yes = open('Empty E');
+      yes.pick('IFCBOOLEAN');
+      expect([...(yes.field() as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['예', '아니요', '(값 없음)']);
+      expect(yes.field().value).toBe(''); // 고르기 전에는 값이 없다
+      expect(await yes.apply('false')).toMatchObject({ value: { type: 'IFCBOOLEAN', value: false } });
+    });
+
+    it('starts with the type the same property has elsewhere in the file, then with the last one chosen for it', async () => {
+      const e = open('Empty B', 'IFCTHERMALTRANSMITTANCEMEASURE');
+      expect(e.kind.value).toBe('IFCTHERMALTRANSMITTANCEMEASURE');
+      expect(e.kind.selectedOptions[0]!.getAttribute('translate')).toBe('no');
+      expect(await e.apply('0.24')).toMatchObject({ value: { type: 'IFCTHERMALTRANSMITTANCEMEASURE', value: 0.24 } });
+      open('Empty C').pick('IFCINTEGER');
+      expect(open('Empty C').kind.value).toBe('IFCINTEGER');
+      expect(open('Empty C', 'IFCBOOLEAN').kind.value).toBe('IFCBOOLEAN');
+    });
+
+    it('leaves values that have a type, and the attributes of the element, as they were', () => {
+      const info = wallInfo();
+      const el = propsView(info, host());
+      document.body.append(el);
+      for (const b of el.querySelectorAll<HTMLButtonElement>('td.act button')) b.click();
+      expect(el.querySelectorAll('.edit').length).toBe(3);
+      expect(el.querySelector('select[aria-label="값 형식"]')).toBeNull();
+    });
+  });
+
   // 28차: 형식의 값을 고치면 고르지 않은 요소까지 바뀌는데 고치는 자리에는 알림이 없었다
   it('says before applying that a type value changes every element of the type, and nothing for a value of the element', () => {
     const el = propsView(wallInfo(), host());

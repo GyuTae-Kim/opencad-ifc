@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { ElementInfo, FromGeom, FromModel, GeometryBatch, ModelIndexData, ScheduleResult, ScheduleSpec } from '../../src/contracts';
+import type { ElementInfo, FromGeom, FromModel, GeometryBatch, ModelIndexData, PlanSymbols, ScheduleResult, ScheduleSpec } from '../../src/contracts';
 import { openIfc } from '../../src/ifc/parse';
 import { ModelSession } from '../../src/worker/session';
 import { planCutZ } from '../../src/app/section';
@@ -395,6 +397,57 @@ ENDSEC;
 END-ISO-10303-21;
 `;
 }
+
+describe('먼 곳에 적은 모형의 화면 이동(33차)', () => {
+  /** SAMPLE의 벽(5 m × 0.2 m × 3 m)과 슬래브를 (x, y) mm만큼 먼 곳에. where: 측량 좌표를 적는 자리 */
+  const [X, Y] = [354231137, 5412876482];
+  const far: Record<string, (s: string) => string> = {
+    '벽·슬래브의 배치(대지·건물·층은 원점)': (s) => s.replace('#101=IFCLOCALPLACEMENT(#51,#21)', `#101=IFCLOCALPLACEMENT(#51,#300)`).replace('((0.,0.,-200.))', `((${X}.,${Y}.,-200.))`).replace('ENDSEC;\nEND', `#300=IFCAXIS2PLACEMENT3D(#301,$,$);\n#301=IFCCARTESIANPOINT((${X}.,${Y}.,0.));\nENDSEC;\nEND`),
+    '단면의 점': (s) => s.replace('((2500.,100.))', `((${X + 2500}.,${Y + 100}.))`).replace('((500.,110.))', `((${X + 500}.,${Y + 110}.))`).replace('((2500.,2500.))', `((${X + 2500}.,${Y + 2500}.))`),
+    '맥락의 WorldCoordinateSystem': (s) => s.replace('3,1.E-05,#21,$)', '3,1.E-05,#300,$)').replace('ENDSEC;\nEND', `#300=IFCAXIS2PLACEMENT3D(#301,$,$);\n#301=IFCCARTESIANPOINT((${X}.,${Y}.,0.));\nENDSEC;\nEND`),
+  };
+  const open = async (text: string) => {
+    const { out } = await openSample(text);
+    const index = (out.find((m) => m.t === 'index') as { data: ModelIndexData }).data;
+    const products = out.filter((m): m is { t: 'batch'; batch: GeometryBatch } => m.t === 'batch').flatMap((m) => m.batch.products);
+    return { index, wall: [...products.find((p) => p.id === 100)!.bbox] };
+  };
+  for (const [where, edit] of Object.entries(far))
+    it(`${where}에 측량 좌표를 적어도 화면 좌표가 원점 가까이에 와 크기가 그대로다`, async () => {
+      const { index, wall } = await open(edit(SAMPLE));
+      // 화면 좌표는 원점에서 10 m 안(float32로 1 µm), 이동을 되돌리면 파일의 자리
+      expect(Math.max(...wall.map(Math.abs))).toBeLessThan(10);
+      [0, 0, 0, 5, 0.2, 3].forEach((v, i) => expect.soft(wall[i]! + index.shift[i % 3]! - [X / 1000, Y / 1000, 0][i % 3]!, `벽 ${i}`).toBeCloseTo(v, 5));
+      expect(index.diagnostics.map((d) => d.code)).toContain('farFromOrigin');
+    });
+
+  it('배치의 먼 좌표를 형상이 되돌리는 파일과 원점에서 1 km 안의 모형은 옮기지 않는다', async () => {
+    const undone = far['벽·슬래브의 배치(대지·건물·층은 원점)']!(SAMPLE).replace('((2500.,100.))', `((${2500 - X}.,${100 - Y}.))`).replace('((500.,110.))', `((${500 - X}.,${110 - Y}.))`).replace('((2500.,2500.))', `((${2500 - X}.,${2500 - Y}.))`);
+    const { index, wall } = await open(undone);
+    expect(index.shift).toEqual([0, 0, 0]);
+    [0, 0, 0, 5, 0.2, 3].forEach((v, i) => expect.soft(wall[i]!).toBeCloseTo(v, 5));
+    expect((await open(SAMPLE.replace('((2500.,100.))', '((902500.,100.))'))).index.shift).toEqual([0, 0, 0]);
+  });
+
+  it('WorldCoordinateSystem의 높이는 층 높이와 층 평면을 자르는 높이에도 든다', async () => {
+    const { index, wall } = await open(SAMPLE.replace('3,1.E-05,#21,$)', '3,1.E-05,#300,$)').replace('ENDSEC;\nEND', '#300=IFCAXIS2PLACEMENT3D(#301,$,$);\n#301=IFCCARTESIANPOINT((0.,0.,100000.));\nENDSEC;\nEND'));
+    expect(wall[2]).toBeCloseTo(100, 6);
+    expect(index.storeys.map((s) => s.elevation)).toEqual([100]);
+    expect(planCutZ(index.storeys[0]!, index.shift)).toBeCloseTo(101.2, 6);
+  });
+
+  it('WorldCoordinateSystem을 돌려 적으면 문 열림 방향도 문의 형상과 함께 돈다', async () => {
+    const house = readFileSync(join(import.meta.dirname, '../../public/samples/opencad-sample-house.ifc'), 'utf8');
+    const door = Number(/#(\d+)=IFCDOOR\(/.exec(house)![1]);
+    const { out, session } = await openSample(house.replace("'Model',3,1.E-05,#3,$);", "'Model',3,1.E-05,#900000,$);\n#900000=IFCAXIS2PLACEMENT3D(#1,$,#900001);\n#900001=IFCDIRECTION((0.,1.,0.));"));
+    const box = out.flatMap((m) => (m.t === 'batch' ? m.batch.products : [])).find((p) => p.id === door)!.bbox;
+    await session.receive({ t: 'query', req: 9, q: { q: 'planSymbols', ids: Uint32Array.of(door) } });
+    const { doors } = (out.find((m) => m.t === 'result' && m.req === 9) as unknown as { value: PlanSymbols }).value;
+    // 문짝(너비 1 m, 두께 0.06 m)은 Y를 따라 놓이고 −X로 열린다
+    expect([box[3]! - box[0]!, box[4]! - box[1]!].map((v) => Math.round(v * 100) / 100)).toEqual([0.06, 1]);
+    expect([doors[0]!.x, doors[0]!.y].flat().map((v) => Math.round(v) + 0)).toEqual([0, 1, -1, 0]);
+  });
+});
 
 describe('층 바닥 높이 — 층 목록·층 평면 절단·섹션 박스 「범위 입력」이 그려진 형상과 같은 모형 좌표(11차)', () => {
   // 층마다 바닥 슬래브의 윗면(모형 z = 장면 + shift)이 그 층의 바닥이다: 층 목록 높이는 그 값, 층 평면은 그보다 1.2 m 위를 자른다

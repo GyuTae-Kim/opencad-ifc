@@ -8,7 +8,7 @@
  * - 재질은 요소에 없을 때 타입 것을 물려받는다. 분류는 둘 다 보인다.
  */
 import type { ElementInfo, EntityStore, ExpressId, PropValue, PropertySetView, PropertyView } from '../../contracts';
-import { StepEnum, StepRef, type StepValue } from '../../kernel/part21';
+import { StepEnum, StepRef, StepTyped, type StepValue } from '../../kernel/part21';
 import { cacheOf } from './context';
 import { containerOf } from './spatial';
 import { typeIndex, typeObjectOf } from './types';
@@ -629,6 +629,43 @@ function setView(s: ParsedSet, source: 'occurrence' | 'type', sharedBy: number, 
   return { id: s.id, name: s.name, kind: s.kind, source, sharedBy, props };
 }
 
+/** 파일의 속성 세트 이름(소문자) → 세트들, 그리고 물어본 세트 이름마다 속성 이름(소문자) → 값의 형(갈리면 null) */
+interface SeenTypes {
+  sets: Map<string, ExpressId[]>;
+  types: Map<string, Map<string, string | null>>;
+}
+
+/** 세트를 모두 훑으므로 편집 뒤에도 버리지 않는다(고른 요소의 값이 바뀌어도 파일의 다른 값이 쓴 형은 그대로다) */
+const seenTypes = new WeakMap<EntityStore, SeenTypes>();
+
+/** 같은 파일의 같은 이름의 세트에서 그 속성의 값들이 쓴 형. 값이 하나도 없거나 형이 갈리면 undefined */
+function likelyType(store: EntityStore, set: string, prop: string): string | undefined {
+  let seen = seenTypes.get(store);
+  if (!seen) {
+    seenTypes.set(store, (seen = { sets: new Map(), types: new Map() }));
+    for (const id of idsOf(store, 'IfcPropertySet')) {
+      const name = nameOf(store, id).toLowerCase();
+      const same = seen.sets.get(name);
+      if (same) same.push(id);
+      else seen.sets.set(name, [id]);
+    }
+  }
+  const key = set.toLowerCase();
+  let types = seen.types.get(key);
+  if (!types) {
+    seen.types.set(key, (types = new Map()));
+    for (const id of seen.sets.get(key) ?? [])
+      for (const p of refs(attr(store, id, 'HasProperties'))) {
+        const v = attr(store, p, 'NominalValue');
+        if (!(v instanceof StepTyped)) continue;
+        const name = nameOf(store, p).toLowerCase();
+        const had = types.get(name);
+        types.set(name, had === undefined || had === v.type ? v.type : null);
+      }
+  }
+  return types.get(prop.toLowerCase()) ?? undefined;
+}
+
 /** 요소 하나의 속성 패널 자료(contracts ElementInfo) */
 export function elementInfo(store: EntityStore, id: ExpressId, units: ModelUnits = modelUnits(store), model = 0): ElementInfo {
   const idx = psetIndex(store);
@@ -663,6 +700,12 @@ export function elementInfo(store: EntityStore, id: ExpressId, units: ModelUnits
     const v = setView(s, 'type', typeShare, hide.size ? hide : undefined);
     if (v) views.push(v);
   }
+  // 값이 빈 속성은 형도 적혀 있지 않다. 고칠 때 쓸 형을 같은 파일에서 찾아 둔다
+  for (const v of views)
+    v.props = v.props.map((p) => {
+      const likely = p.editable && p.value.k === 'none' && !p.valueType ? likelyType(store, v.name, p.name) : undefined;
+      return likely ? { ...p, likely } : p;
+    });
   const rank = (v: PropertySetView) => (v.kind === 'pset' ? 0 : 1);
   views.sort((a, b) => rank(a) - rank(b) || naturalCompare(a.name, b.name) || (a.source === b.source ? 0 : a.source === 'occurrence' ? -1 : 1));
   info.sets.push(...views);
