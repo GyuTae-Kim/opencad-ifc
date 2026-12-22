@@ -4,7 +4,7 @@
  * - 고칠 수 있는 값(editable)은 연필 단추로 그 자리에서 고친다 — Enter로 적용, Esc로 그만. 적용은 host.edit가 EditCommand로 바꿔 워커에 보낸다.
  * - 분류 추가는 아래 작은 칸(체계 이름·코드·이름)으로 classify 명령을 만든다.
  */
-import type { EditCommand, ElementInfo, ModelIndexData, PropInput, PropertySetView, PropertyView } from '../contracts';
+import type { EditCommand, ElementInfo, ModelIndexData, PropInput, PropValue, PropertySetView, PropertyView } from '../contracts';
 import { data, h, icon, nameData } from './dom';
 import { fmtValue, readNumber, valueIsUi } from './format';
 
@@ -49,6 +49,7 @@ export function inputType(p: PropertyView): string {
  * 지금 값이 글이면 글로 둔다(26차 — 전에는 글로 적는 IfcDescriptiveMeasure도 이름의 MEASURE 때문에 수만 받았다)
  */
 export function parseInput(p: PropertyView, text: string): { value?: PropInput['value']; note?: string } {
+  if (p.value.k === 'list') return parseLines(p.value.v[0]!, text);
   const t = text.trim();
   // IfcLogical은 「알 수 없음」도 값(.U.)이고 IfcBoolean에는 없어 값을 비운다(28차 — 전에는 둘 다 비워, 알 수 없음이던 IfcLogical이 형식까지 사라졌다)
   if (p.value.k === 'bool') return { value: t === 'true' ? true : t === 'false' ? false : inputType(p) === 'IFCLOGICAL' ? 'U' : null };
@@ -58,6 +59,16 @@ export function parseInput(p: PropertyView, text: string): { value?: PropInput['
     return { value, note };
   }
   return { value: text };
+}
+
+/** 목록 값(IfcPropertyListValue): 한 줄에 값 하나, 빈 줄은 넘긴다. 수는 첫 값(one)의 단위로 읽는다(36차) */
+function parseLines(one: PropValue, text: string): { value?: PropInput['value']; note?: string } {
+  const lines = text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  if (one.k !== 'num') return { value: lines };
+  const read = lines.map((x) => readNumber(x, one.unit));
+  const bad = read.find((r) => r.v === undefined);
+  if (bad) return { note: bad.note };
+  return { value: read.map((r) => r.v!), note: read.find((r) => r.note)?.note };
 }
 
 /**
@@ -139,8 +150,39 @@ function propRow(set: PropertySetView, p: PropertyView, host: PropsHost, at: str
     b.append(icon('edit', 14));
     b.addEventListener('click', () => startEdit(set, p, valCell, host, b));
     row.append(h('td', { class: 'act' }, b));
+  } else if (set.kind === 'pset') {
+    // 고칠 수 없는 속성은 연필 자리에 까닭을 여는 단추를 둔다(36차 — 전에는 빈칸이라 왜 못 고치는지 알 수 없었다)
+    const b = h('button', { type: 'button', class: 'icon-btn', title: '고칠 수 없는 까닭', 'aria-label': '고칠 수 없는 까닭', 'aria-expanded': 'false' });
+    b.append(icon('info', 14));
+    const why = h('span', { class: 'note why', role: 'status' });
+    valCell.append(why);
+    b.addEventListener('click', () => {
+      why.textContent = why.textContent ? '' : fixedWhy(p);
+      b.setAttribute('aria-expanded', String(!!why.textContent));
+    });
+    row.append(h('td', { class: 'act' }, b));
   } else row.append(h('td', { class: 'act' }));
   return row;
+}
+
+/** 속성 세트의 값을 여기서 고칠 수 없는 까닭(36차) */
+export function fixedWhy(p: PropertyView): string {
+  if (p.nested) return '속성 안에 겹친 속성(IfcComplexProperty)이라 여기서 고칠 수 없습니다.';
+  switch (p.entity.toUpperCase()) {
+    case 'IFCPROPERTYENUMERATEDVALUE':
+      return '파일에 고를 값 목록(EnumerationReference)이 없어 고칠 수 없습니다.';
+    case 'IFCPROPERTYLISTVALUE':
+      return '값의 형이 섞였거나 비어 있어 줄로 나눠 고칠 수 없는 목록입니다.';
+    case 'IFCPROPERTYBOUNDEDVALUE':
+      return '하한·상한이 있는 범위 값이라 여기서 고칠 수 없습니다.';
+    case 'IFCPROPERTYTABLEVALUE':
+      return '표 값이라 여기서 고칠 수 없습니다.';
+    case 'IFCPROPERTYREFERENCEVALUE':
+      return '다른 개체를 가리키는 값이라 여기서 고칠 수 없습니다.';
+    case 'IFCPROPERTYSINGLEVALUE':
+      return '도·분·초로 적은 각이라 여기서 고칠 수 없습니다.';
+  }
+  return 'IFC가 꼴을 미리 정한 세트라 여기서 고칠 수 없습니다.';
 }
 
 /** 이 속성을 어떤 명령으로 고치는지(없으면 null — 패널에서 고치지 않는다) */
@@ -154,7 +196,8 @@ export function editKind(set: PropertySetView, p: PropertyView): 'attr' | 'prop'
 export function editCommand(set: PropertySetView, p: PropertyView, value: PropInput['value'], targets: number[]): EditCommand | null {
   const kind = editKind(set, p);
   if (kind === 'attr') return { c: 'setAttr', targets, attr: p.name as AttrName, value: value === null ? null : String(value) };
-  if (kind === 'prop') return { c: 'setProp', targets, pset: set.name, prop: p.name, value: { type: inputType(p), value }, scope: set.source, set: set.id };
+  const many = p.choices ? 'enum' : p.value.k === 'list' ? 'list' : null;
+  if (kind === 'prop') return { c: 'setProp', targets, pset: set.name, prop: p.name, value: { type: inputType(p), value, ...(many ? { of: many } : {}) }, scope: set.source, set: set.id };
   return null;
 }
 
@@ -191,13 +234,24 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   if (p.value.k === 'none' && !p.valueType && editKind(set, p) === 'prop') {
     const names = Object.keys(PLAIN_TYPES);
     if (p.likely && !names.includes(p.likely)) names.unshift(p.likely);
-    kind = h('select', { 'aria-label': '값 형식', class: 'edit-type' }, ...names.map((n) => h('option', { value: n, ...(PLAIN_TYPES[n] ? {} : { translate: 'no' }) }, PLAIN_TYPES[n] ?? n)));
+    // 단위가 있는 형이면 넣을 수의 단위도 적는다(36차). 휴대폰에서는 칸이 좁아 형 이름 뒤가 잘리므로 단위를 앞에
+    const label = (n: string): string => PLAIN_TYPES[n] ?? (n === p.likely && p.likelyUnit ? `${p.likelyUnit} · ${n}` : n);
+    kind = h('select', { 'aria-label': '값 형식', class: 'edit-type' }, ...names.map((n) => h('option', { value: n, ...(PLAIN_TYPES[n] ? {} : { translate: 'no' }) }, label(n))));
     const last = picked.get(key);
     kind.value = p.likely ?? (last && names.includes(last) ? last : 'IFCLABEL');
     p = typedAs(p, kind.value);
   }
   let input!: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
   let typed!: () => string;
+  // 고를 값이 정해진 속성(열거)은 파일의 목록에서 고른다. 명세가 값 여럿을 허락하므로 확인란으로(36차)
+  const boxes = (p.choices ?? []).map((c) => {
+    const b = h('input', { type: 'checkbox' });
+    b.checked = c.on;
+    b.addEventListener('keydown', (e) => keys(e));
+    return b;
+  });
+  const group = p.choices ? h('span', { class: 'edit-choices', role: 'group', 'aria-label': p.name }, ...p.choices.map((c, i) => h('label', {}, boxes[i]!, data(c.label)))) : null;
+  const read = (): { value?: PropInput['value']; note?: string } => (p.choices ? { value: p.choices.filter((_, i) => boxes[i]!.checked).map((c) => c.value) } : parseInput(p, typed()));
   /** 값을 넣는 칸을 만든다 */
   const field = (): void => {
     typed = () => input.value;
@@ -206,9 +260,10 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
       s.value = p.value.v === null ? '' : String(p.value.v);
       input = s;
     } else {
-      const text = p.value.k === 'num' ? String(p.value.v) : fmtValue(p.value);
+      const lines = p.value.k === 'list' ? p.value.v.map((x) => (x.k === 'num' ? String(x.v) : fmtValue(x))) : null;
+      const text = lines ? lines.join('\n') : p.value.k === 'num' ? String(p.value.v) : fmtValue(p.value);
       // 줄바꿈이 든 글은 여러 줄 칸으로(28차 — 한 줄 칸은 브라우저가 줄바꿈을 지워, 한 글자만 고쳐도 모든 줄이 붙은 글이 IFC에 적혔다). Enter는 줄바꿈이고 Ctrl·⌘+Enter로 적용
-      input = /[\r\n]/.test(text) ? h('textarea', { 'aria-label': p.name, class: 'edit-input', rows: 3 }) : h('input', { type: 'text', 'aria-label': p.name, class: 'edit-input' });
+      input = lines || /[\r\n]/.test(text) ? h('textarea', { 'aria-label': p.name, class: 'edit-input', rows: 3 }) : h('input', { type: 'text', 'aria-label': p.name, class: 'edit-input' });
       input.value = text;
       // 여러 줄 칸의 값은 줄바꿈이 LF로 고르다(HTML textarea) — 파일이 CR LF로 적었으면 그대로 돌려준다
       if (text.includes('\r\n')) typed = () => input.value.replace(/\n/g, '\r\n');
@@ -232,7 +287,7 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   let sending = false;
   const apply = async (): Promise<void> => {
     if (sending) return;
-    const { value, note } = parseInput(p, typed());
+    const { value, note } = read();
     if (value === undefined) {
       err.textContent = note ?? '';
       return;
@@ -260,7 +315,11 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
       cancel();
     }
   };
-  field();
+  if (boxes.length) input = boxes.find((b) => b.checked) ?? boxes[0]!;
+  else field();
+  // 목록 값은 넣는 꼴을, 열거 값은 파일의 목록에 없는 지금 값을 알린다(적용하면 그 값이 빠진다)
+  const lost = p.choices && p.value.k === 'enum' ? p.value.v.filter((x) => !p.choices!.some((c) => c.label === x)) : [];
+  const tip = p.value.k === 'list' ? h('span', { class: 'note' }, '한 줄에 값 하나씩 넣습니다') : lost.length ? h('span', { class: 'note' }, h('span', {}, '지금 값 가운데 고를 값 목록에 없는 것:'), ' ', data(lost.join(', '))) : null;
   kind?.addEventListener('keydown', keys);
   kind?.addEventListener('change', () => {
     picked.set(key, kind.value);
@@ -284,7 +343,7 @@ function startEdit(set: PropertySetView, p: PropertyView, cell: HTMLElement, hos
   const wide = reach > host.targets().length ? h('span', { class: 'note', id: `edit-wide-${++wideId}` }, `형식의 값이라 같은 형식을 쓰는 요소 ${reach}개가 모두 바뀝니다(고르지 않은 요소에 따로 적은 값은 그대로)`) : null;
   // 초점이 칸으로 바로 가므로 화면 읽기에도 안내를 잇는다
   if (wide) input.setAttribute('aria-describedby', wide.id);
-  cell.replaceChildren(h('span', { class: 'edit' }, kind, input, ok, no, wide, said, err));
+  cell.replaceChildren(h('span', { class: 'edit' }, kind, group ?? input, tip, ok, no, wide, said, err));
   input.focus();
   // 단추와 안내까지 보이게 굴린다(29차 — 가로로 든 휴대폰에서 안내가 패널 아래로 가려져 형식을 쓰는 요소가 모두 바뀌는 줄 모르고 적용했다).
   // 번역층이 글을 바꾸면 줄 수가 달라지므로 그다음 마이크로태스크에서(menu.ts openMenu와 같게). 칸이 패널보다 크면 넣는 자리가 먼저다

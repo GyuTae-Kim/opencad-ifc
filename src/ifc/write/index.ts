@@ -129,12 +129,14 @@ export class Writer {
     return s;
   }
 
-  /** 편집 명령 하나를 적용한다. 틀린 명령은 EditError를 던지고 아무것도 바꾸지 않는다. 바뀔 것이 없으면 기록에 남기지 않는다 */
+  /** 편집 명령 하나를 적용한다. 틀린 명령은 EditError를 던지고 아무것도 바꾸지 않는다. 대상 일부만 고칠 수 없으면 나머지를 고치고 skipped로 알린다. 바뀔 것이 없으면 기록에 남기지 않는다 */
   apply(cmd: EditCommand): ChangeSummary {
     const b = new TxBuilder(this.store, this.journal.overlay, this.baseMaxId, this.opts.newGuid ?? newGuid);
     const tx = buildTransaction(b, this.oh, cmd);
     this.journal.commit(tx);
-    return this.summary(tx);
+    const s = this.summary(tx);
+    if (tx.skipped) s.skipped = tx.skipped;
+    return s;
   }
 
   undo(): ChangeSummary | null {

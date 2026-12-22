@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { catalogs, languages, languageUrl, normalize, translate } from '../../site/i18n.mjs';
-import { editErrorText, ModelClient, ModelError, openErrorText, propsErrorText, saveErrorText } from '../../src/app/client';
+import { editErrorText, ModelClient, ModelError, openErrorText, propsErrorText, saveErrorText, skippedText } from '../../src/app/client';
 import { saveReportDialog } from '../../src/app/save';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
 import type { EditCommand } from '../../src/contracts/edit';
@@ -267,6 +267,21 @@ describe('catalogs', () => {
         setScreenLanguage(code);
         for (const text of [editErrorText(noEntity), editErrorText(notNumber), saveErrorText(tooLarge), uiText(`되돌리기: ${uiText(set.undo!)}`)])
           expect(text.replace(/⁨[^⁩]*⁩/g, ''), `${code}: ${text}`).not.toMatch(HANGUL);
+      }
+    } finally {
+      setScreenLanguage('ko');
+    }
+  });
+
+  it('tells in the screen language how many elements an edit left out, with the count of each reason (36차)', () => {
+    const s = { elements: [1, 2, 3, 4], skipped: [{ code: 'prop.kind', ids: [2, 3] }, { code: 'prop.choice', ids: [4] }] };
+    expect(skippedText(s)).toBe('고른 4개 가운데 3개는 고치지 않았습니다: 값의 종류가 다른 속성입니다(값 하나·열거·목록·범위 등) (2) · 고른 값이 그 속성의 고를 값 목록에 없습니다 (1)');
+    const codes = ['prop.kind', 'prop.choice', 'attr.missing', 'attr.required'];
+    try {
+      for (const code of ['en', 'ja', 'zh-CN', 'de']) {
+        setScreenLanguage(code);
+        for (const c of codes) expect(skippedText({ elements: [1, 2], skipped: [{ code: c, ids: [2] }] }), `${code} ${c}`).not.toMatch(HANGUL);
+        expect(skippedText(s), code).not.toMatch(HANGUL);
       }
     } finally {
       setScreenLanguage('ko');

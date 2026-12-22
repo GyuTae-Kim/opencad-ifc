@@ -12,7 +12,7 @@ import { StepEnum, StepRef, StepTyped, type StepValue } from '../../kernel/part2
 import { cacheOf } from './context';
 import { containerOf } from './spatial';
 import { typeIndex, typeObjectOf } from './types';
-import { modelUnits, QUANTITY_UNIT, readUnit, scaleUnit, toModelUnit, type ModelUnits, type UnitInfo } from './units';
+import { modelUnits, QUANTITY_UNIT, readUnit, scaleUnit, toModelUnit, unitForMeasure, type ModelUnits, type UnitInfo } from './units';
 import { decodeValue, valueLabel, type Decoded } from './values';
 import { attr, attrAny, classOf, idsOf, isA, nameOf, naturalCompare, numOf, ref, refs, str } from './util';
 
@@ -64,6 +64,8 @@ export interface PsetIndex {
   parsed: Map<ExpressId, ParsedSet | null>;
   /** 재질 정의 → 풀어 둔 재질(여러 요소가 같은 층 세트를 쓴다) */
   materialRead: Map<ExpressId, MaterialRead | null>;
+  /** 재질 → 거기 걸린 분류와 속성 세트(처음 재질을 읽을 때 만든다) */
+  materialMore?: Map<ExpressId, ExpressId[]>;
 }
 
 const push = (m: Map<ExpressId, ExpressId[]>, k: ExpressId, v: ExpressId) => {
@@ -162,22 +164,26 @@ function parseSet(store: EntityStore, id: ExpressId, units: ModelUnits): ParsedS
     for (const q of refs(attr(store, id, 'Quantities'))) parseQuantity(store, q, units, '', entries, 0);
   } else if (isA(store, id, 'IfcPropertySetDefinition')) {
     // 미리 정한 세트(IfcDoorLiningProperties 등): IfcRoot 뒤의 속성을 그대로 보인다
-    const t = store.type(id);
-    const defs = store.schema.table.attrs[t] ?? [];
-    for (let i = 4; i < defs.length; i++) {
-      const v = store.attr(id, i);
-      if (v === null || v === undefined || v instanceof StepRef) continue;
-      const def = defs[i]!;
-      const measure = def.type.k === 'defined' ? def.type.name : undefined;
-      const d = decodeValue(store, v, units, undefined, measure);
-      const view: PropertyView = { id, name: def.name, value: d.value, entity: classOf(store, id), editable: false };
-      if (measure) view.valueType = measure.toUpperCase();
-      entries.push(entry(view, d));
-    }
+    fixedEntries(store, id, units, 4, '', entries);
   } else return null;
   const byName = new Map<string, PropEntry>();
   for (const e of entries) if (!byName.has(e.view.name.toLowerCase())) byName.set(e.view.name.toLowerCase(), e);
   return { id, name: name || classOf(store, id), kind, entries, byName };
+}
+
+/** 개체의 from번째부터의 속성을 줄로(미리 정한 세트, IFC2X3의 재질 속성 — 다른 개체를 가리키는 것은 뺀다) */
+function fixedEntries(store: EntityStore, id: ExpressId, units: ModelUnits, from: number, prefix: string, out: PropEntry[]): void {
+  const defs = store.schema.table.attrs[store.type(id)] ?? [];
+  for (let i = from; i < defs.length; i++) {
+    const v = store.attr(id, i);
+    if (v === null || v === undefined || v instanceof StepRef || (Array.isArray(v) && v[0] instanceof StepRef)) continue;
+    const def = defs[i]!;
+    const measure = def.type.k === 'defined' ? def.type.name : undefined;
+    const d = decodeValue(store, v, units, undefined, measure);
+    const view: PropertyView = { id, name: prefix + def.name, value: d.value, entity: classOf(store, id), editable: false };
+    if (measure) view.valueType = measure.toUpperCase();
+    out.push(entry(view, d));
+  }
 }
 
 function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, prefix: string, out: PropEntry[], depth: number): void {
@@ -192,6 +198,7 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
   // 「Hardware.Handle」을 고치면 겹친 값은 그대로 두고 그 이름의 새 속성을 세트에 더해 파일에 없던 속성이 생겼다
   const make = (value: PropValue, valueType: string | undefined, editable: boolean, num?: Decoded) => {
     const view: PropertyView = { id, name, value, entity, editable: editable && depth === 0 };
+    if (depth) view.nested = true;
     if (description) view.description = description;
     if (valueType) view.valueType = valueType;
     const e = entry(view, num);
@@ -209,7 +216,19 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     const enumUnit = enumRef ? ref(attr(store, enumRef, 'Unit')) : 0;
     const unit = enumUnit ? readUnit(store, enumUnit) : undefined;
     const ds = (Array.isArray(vals) ? vals : vals === null || vals === undefined ? [] : [vals as StepValue]).map((x) => decodeValue(store, x, units, unit));
-    withNums(make({ k: 'enum', v: ds.map((d) => valueLabel(d.value)) }, ds[0]?.valueType, false), ds);
+    // 고를 값은 열거 정의에 적힌 것뿐이다(IfcPropertyEnumeratedValue WR21). 정의가 없거나 값이 글·수가 아니면 고치지 않는다(36차)
+    const all = enumRef ? attr(store, enumRef, 'EnumerationValues') : null;
+    const choices: NonNullable<PropertyView['choices']> = [];
+    let plain = Array.isArray(all) && all.length > 0;
+    for (const x of Array.isArray(all) ? all : []) {
+      const value = x instanceof StepTyped ? x.value : null;
+      if (typeof value === 'string' || typeof value === 'number') choices.push({ label: valueLabel(decodeValue(store, x, units, unit).value), value, on: (Array.isArray(vals) ? vals : []).some((y) => y instanceof StepTyped && y.value === value) });
+      else plain = false;
+    }
+    const first = Array.isArray(all) && all[0] instanceof StepTyped ? all[0].type : undefined;
+    const e = make({ k: 'enum', v: ds.map((d) => valueLabel(d.value)) }, ds[0]?.valueType ?? first, plain);
+    if (e.view.editable) e.view.choices = choices;
+    withNums(e, ds);
   } else if (isA(store, id, 'IfcPropertyBoundedValue')) {
     const up = decodeValue(store, attr(store, id, 'UpperBoundValue'), units, explicit);
     const lo = decodeValue(store, attr(store, id, 'LowerBoundValue'), units, explicit);
@@ -251,7 +270,9 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
   } else if (isA(store, id, 'IfcPropertyListValue')) {
     const vals = attr(store, id, 'ListValues');
     const ds = (Array.isArray(vals) ? vals : []).map((x) => decodeValue(store, x, units, explicit));
-    withNums(make({ k: 'list', v: ds.map((d) => d.value) }, ds[0]?.valueType, false), ds);
+    // 형이 하나인 글·수 목록만 한 줄에 값 하나로 고친다(36차). 빈 글이나 줄바꿈이 든 글은 줄로 나눌 수 없다
+    const plain = ds.length > 0 && ds.every((d) => d.valueType && d.valueType === ds[0]!.valueType && (d.value.k === 'num' || (d.value.k === 'text' && /^[^\r\n]+$/.test(d.value.v) && d.value.v.trim() === d.value.v)) && d.valueType !== 'IFCCOMPOUNDPLANEANGLEMEASURE');
+    withNums(make({ k: 'list', v: ds.map((d) => d.value) }, ds[0]?.valueType, plain), ds);
   } else if (isA(store, id, 'IfcPropertyTableValue')) {
     const a = attr(store, id, 'DefiningValues');
     const b = attr(store, id, 'DefinedValues');
@@ -442,7 +463,11 @@ export function materialOf(store: EntityStore, id: ExpressId): MaterialInfo | un
   let thickness: number | undefined;
   for (const m of mats) {
     let r = idx.materialRead.get(m);
-    if (r === undefined) idx.materialRead.set(m, (r = readMaterial(store, m, units) ?? null));
+    if (r === undefined) {
+      r = readMaterial(store, m, units) ?? null;
+      if (r) r = { ...r, props: [...r.props, ...materialMore(store, m, units)] };
+      idx.materialRead.set(m, r);
+    }
     if (!r) continue;
     views.push({ id: r.id, name: r.name, kind: 'material', source, sharedBy: idx.assocShare.get(m) ?? 1, props: r.props });
     names.push(r.label);
@@ -462,6 +487,52 @@ export interface MaterialRead {
   thickness?: number;
 }
 
+/** 재질 정의에 든 재질(IfcMaterial)들 */
+function materialsIn(store: EntityStore, id: ExpressId, depth = 0): ExpressId[] {
+  if (!store.has(id) || depth > 4) return [];
+  if (isA(store, id, 'IfcMaterial')) return [id];
+  const at = ['ForLayerSet', 'ForProfileSet', 'ForProfileEndSet', 'MaterialLayers', 'MaterialProfiles', 'MaterialConstituents', 'Materials', 'Material'];
+  return [...new Set(at.flatMap((a) => refs(attr(store, id, a))).flatMap((x) => materialsIn(store, x, depth + 1)))];
+}
+
+/**
+ * 재질에 걸린 분류(IFC4 IfcExternalReferenceRelationship, IFC2X3 IfcMaterialClassificationRelationship)와 재질의 속성(IfcMaterialProperties)을 재질 줄 뒤에 잇는다.
+ * 36차 — 전에는 재질에 적은 분류와 밀도·열전도율이 어디에도 보이지 않았다
+ */
+function materialMore(store: EntityStore, id: ExpressId, units: ModelUnits): PropertyView[] {
+  const idx = psetIndex(store);
+  let of = idx.materialMore;
+  if (!of) {
+    idx.materialMore = of = new Map();
+    for (const r of idsOf(store, 'IfcExternalReferenceRelationship')) {
+      const c = ref(attr(store, r, 'RelatingReference'));
+      if (c && isA(store, c, 'IfcClassificationReference')) for (const m of refs(attr(store, r, 'RelatedResourceObjects'))) push(of, m, c);
+    }
+    for (const r of idsOf(store, 'IfcMaterialClassificationRelationship')) for (const c of refs(attr(store, r, 'MaterialClassifications'))) push(of, ref(attr(store, r, 'ClassifiedMaterial')), c);
+    for (const p of idsOf(store, 'IfcMaterialProperties')) push(of, ref(attr(store, p, 'Material')), p);
+  }
+  const out: PropEntry[] = [];
+  for (const m of materialsIn(store, id)) {
+    const lead = m === id ? '' : `${nameOf(store, m)}.`;
+    for (const x of of.get(m) ?? []) {
+      if (isA(store, x, 'IfcMaterialProperties')) {
+        const list = refs(attrAny(store, x, ['Properties', 'ExtendedProperties']));
+        for (const p of list) parseProperty(store, p, units, lead + (nameOf(store, x) || classOf(store, x)), out, 1);
+        // IFC2X3은 IfcMechanicalMaterialProperties처럼 속성을 클래스에 바로 적는다
+        if (!list.length) fixedEntries(store, x, units, 1, lead, out);
+        continue;
+      }
+      const code = isA(store, x, 'IfcClassificationNotation') ? refs(attr(store, x, 'NotationFacets')).map((f) => str(attr(store, f, 'NotationValue'))).join(' ') : codeLabel(store, x);
+      const system = classificationSystem(store, x);
+      out.push(entry({ id: x, name: `${lead}Classification`, value: { k: 'text', v: system ? `${system}: ${code}` : code }, entity: classOf(store, x), editable: false }));
+    }
+  }
+  return out.map((e) => e.view);
+}
+
+/** 분류 참조의 「코드 이름」 */
+const codeLabel = (store: EntityStore, id: ExpressId): string => [str(attrAny(store, id, ['Identification', 'ItemReference'])), str(attr(store, id, 'Name'))].filter(Boolean).join(' ');
+
 function readMaterial(store: EntityStore, id: ExpressId, units: ModelUnits): MaterialRead | undefined {
   if (!store.has(id)) return undefined;
   const cls = classOf(store, id);
@@ -478,20 +549,25 @@ function readMaterial(store: EntityStore, id: ExpressId, units: ModelUnits): Mat
   }
   // 세트 사용(IfcMaterialLayerSetUsage·IfcMaterialProfileSetUsage) → 세트의 줄 뒤에 놓는 값: 층을 쌓는 축과 방향, 기준선에서 떨어진
   // 길이(부호가 있다 — 양수면 축의 양의 쪽), 단면의 기준점 번호. 31차: 전에는 층 두께만 보여 어느 쪽부터 쌓는지 알 수 없었다
-  const usage = (set: 'ForLayerSet' | 'ForProfileSet', names: string[]): MaterialRead | undefined => {
+  const usage = (set: 'ForLayerSet' | 'ForProfileSet' | 'ForProfileEndSet', names: string[]): MaterialRead | undefined => {
     const r = readMaterial(store, ref(attr(store, id, set)), units);
     if (!r) return undefined;
     const props = [...r.props];
     for (const name of names) {
       const v = attr(store, id, name);
       const n = numOf(v);
-      if (Number.isFinite(n)) props.push({ id, name, value: name === 'CardinalPoint' ? { k: 'num', v: n } : { k: 'num', v: n, unit: units.length.symbol }, entity: cls, editable: false });
+      if (Number.isFinite(n)) props.push({ id, name, value: name.startsWith('Cardinal') ? { k: 'num', v: n } : { k: 'num', v: n, unit: units.length.symbol }, entity: cls, editable: false });
       else if (v instanceof StepEnum) props.push({ id, name, value: text(v.value), entity: cls, editable: false });
     }
     return { ...r, props };
   };
-  if (isA(store, id, 'IfcMaterialLayerSetUsage')) return usage('ForLayerSet', ['LayerSetDirection', 'DirectionSense', 'OffsetFromReferenceLine']);
-  if (isA(store, id, 'IfcMaterialProfileSetUsage')) return usage('ForProfileSet', ['CardinalPoint']);
+  if (isA(store, id, 'IfcMaterialLayerSetUsage')) return usage('ForLayerSet', ['LayerSetDirection', 'DirectionSense', 'OffsetFromReferenceLine', 'ReferenceExtent']);
+  if (isA(store, id, 'IfcMaterialProfileSetUsage')) {
+    const r = usage('ForProfileSet', ['CardinalPoint', 'ReferenceExtent']);
+    // 끝으로 가며 단면이 바뀌는 부재(IfcMaterialProfileSetUsageTapering)는 끝 단면과 그 기준점도(36차)
+    const end = r && isA(store, id, 'IfcMaterialProfileSetUsageTapering') ? usage('ForProfileEndSet', ['CardinalEndPoint']) : undefined;
+    return r && end ? { ...r, props: [...r.props, ...end.props.map((p) => (p.name === 'CardinalEndPoint' ? p : { ...p, name: `ForProfileEndSet.${p.name}` }))] } : r;
+  }
   const layerRow = (layer: ExpressId): [PropertyView, number] => {
     const m = ref(attr(store, layer, 'Material'));
     const t = numOf(attr(store, layer, 'LayerThickness'));
@@ -549,7 +625,10 @@ function readMaterial(store: EntityStore, id: ExpressId, units: ModelUnits): Mat
       const own = str(attr(store, c, 'Name'));
       const mn = m ? matName(m) : '';
       const fraction = numOf(attr(store, c, 'Fraction'));
-      const value: PropValue = Number.isFinite(fraction) ? { k: 'num', v: fraction } : mn && own ? text(mn) : { k: 'none' };
+      // 구성의 이름과 재질이 다르면 재질을 값에 적고 비율을 잇는다(36차 — 전에는 비율이 있으면 재질이 풍선 도움말에만 있었다)
+      const share: PropValue[] = Number.isFinite(fraction) ? [{ k: 'num', v: fraction }] : [];
+      const parts = mn && own ? [text(mn), ...share] : share;
+      const value: PropValue = parts.length > 1 ? { k: 'list', v: parts } : (parts[0] ?? { k: 'none' });
       const view: PropertyView = { id: c, name: own || mn || `#${c}`, value, entity: classOf(store, c), editable: false };
       if (own && mn) view.description = mn;
       props.push(view);
@@ -603,6 +682,12 @@ function classificationViews(store: EntityStore, ids: readonly ExpressId[], sour
       add('Location', str(attr(store, c, 'Location')));
       add('Description', str(attr(store, c, 'Description')));
       system = classificationSystem(store, c);
+      // 참조가 층층이 걸렸으면(IFC4) 상위 단계를 가까운 것부터(36차)
+      let up = ref(attr(store, c, 'ReferencedSource'));
+      for (let guard = 0; guard < 16 && up && isA(store, up, 'IfcClassificationReference'); guard++) {
+        add('ReferencedSource', codeLabel(store, up));
+        up = ref(attr(store, up, 'ReferencedSource'));
+      }
     } else if (isA(store, c, 'IfcClassification')) {
       system = str(attr(store, c, 'Name'));
       add('Name', system);
@@ -699,6 +784,27 @@ function likelyType(store: EntityStore, set: string, prop: string): string | und
   return types.get(prop.toLowerCase()) ?? undefined;
 }
 
+/**
+ * 표준 세트의 속성 형(36차) — buildingSMART IFC4.3 명세의 세트 쪽(Pset_WallCommon·SlabCommon·ColumnCommon·BeamCommon·DoorCommon·WindowCommon·SpaceCommon)에
+ * 적힌 것만. 같은 이름의 속성은 이 일곱 세트에서 형이 같다. 열거로 적는 Status는 뺀다. 읽지 않은 세트의 형은 넘겨짚지 않는다
+ */
+const STANDARD_SETS = /^pset_(wall|slab|column|beam|door|window|space)common$/i;
+const STANDARD_TYPES: Record<string, string> = {
+  IFCIDENTIFIER: 'reference',
+  IFCLABEL: 'firerating acousticrating surfacespreadofflame securityrating durabilityrating hygrothermalrating watertightnessrating mechanicalloadrating windloadrating',
+  IFCBOOLEAN: 'isexternal loadbearing combustible extendtostructure compartmentation handicapaccessible publiclyaccessible fireexit hasdrive selfclosing smokestop hassillexternal hassillinternal',
+  IFCTHERMALTRANSMITTANCEMEASURE: 'thermaltransmittance',
+  IFCVOLUMETRICFLOWRATEMEASURE: 'infiltration',
+  IFCPOSITIVERATIOMEASURE: 'glazingareafraction',
+  IFCPLANEANGLEMEASURE: 'pitchangle slope roll',
+  IFCPOSITIVELENGTHMEASURE: 'span',
+  IFCAREAMEASURE: 'grossplannedarea netplannedarea',
+};
+
+function standardType(set: string, prop: string): string | undefined {
+  return STANDARD_SETS.test(set) ? Object.keys(STANDARD_TYPES).find((t) => STANDARD_TYPES[t]!.split(' ').includes(prop.toLowerCase())) : undefined;
+}
+
 /** 요소 하나의 속성 패널 자료(contracts ElementInfo) */
 export function elementInfo(store: EntityStore, id: ExpressId, units: ModelUnits = modelUnits(store), model = 0): ElementInfo {
   const idx = psetIndex(store);
@@ -733,11 +839,13 @@ export function elementInfo(store: EntityStore, id: ExpressId, units: ModelUnits
     const v = setView(s, 'type', typeShare, hide.size ? hide : undefined);
     if (v) views.push(v);
   }
-  // 값이 빈 속성은 형도 적혀 있지 않다. 고칠 때 쓸 형을 같은 파일에서 찾아 둔다
+  // 값이 빈 속성은 형도 적혀 있지 않다. 고칠 때 쓸 형을 같은 파일에서 찾고, 없거나 갈리면 표준 세트의 형으로 둔다
   for (const v of views)
     v.props = v.props.map((p) => {
-      const likely = p.editable && p.value.k === 'none' && !p.valueType ? likelyType(store, v.name, p.name) : undefined;
-      return likely ? { ...p, likely } : p;
+      const likely = p.editable && p.value.k === 'none' && !p.valueType ? (likelyType(store, v.name, p.name) ?? standardType(v.name, p.name)) : undefined;
+      if (!likely) return p;
+      const likelyUnit = unitForMeasure(units, likely)?.symbol;
+      return likelyUnit ? { ...p, likely, likelyUnit } : { ...p, likely };
     });
   const rank = (v: PropertySetView) => (v.kind === 'pset' ? 0 : 1);
   views.sort((a, b) => rank(a) - rank(b) || naturalCompare(a.name, b.name) || (a.source === b.source ? 0 : a.source === 'occurrence' ? -1 : 1));

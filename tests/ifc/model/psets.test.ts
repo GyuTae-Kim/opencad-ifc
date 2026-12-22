@@ -129,8 +129,8 @@ describe('속성 패널(IFC4)', () => {
     expect(prop(slab, 'Category')!.value).toEqual({ k: 'text', v: 'Concrete' });
     const door = set(elementInfo(s, 310), 'Door Set')!;
     expect(door.props.map((p) => [p.name, p.value, p.description])).toEqual([
-      ['Frame', { k: 'num', v: 0.3 }, 'Oak'],
-      ['Panel', { k: 'num', v: 0.7 }, 'Concrete'],
+      ['Frame', { k: 'list', v: [{ k: 'text', v: 'Oak' }, { k: 'num', v: 0.3 }] }, 'Oak'],
+      ['Panel', { k: 'list', v: [{ k: 'text', v: 'Concrete' }, { k: 'num', v: 0.7 }] }, 'Concrete'],
     ]);
     const beam = set(elementInfo(s, 360), 'Beam Set')!;
     expect(beam.props.map((p) => [p.name, p.value])).toEqual([['Steel', { k: 'text', v: 'R200x400' }]]);
@@ -177,10 +177,27 @@ describe('값이 빈 속성에 어울리는 형', async () => {
     'ENDSEC;\nEND-ISO-10303-21;\n';
   const { store } = await openIfc(new TextEncoder().encode(text));
 
-  it('같은 파일의 같은 세트·속성에서 찾고, 없거나 갈리면 모른다고 둔다', () => {
+  it('같은 파일의 같은 세트·속성에서 찾고, 없거나 갈리면 표준 세트의 형을, 거기에도 없으면 모른다고 둔다', () => {
     const props = set(elementInfo(store, 10), 'Pset_WallCommon')!.props;
-    expect(Object.fromEntries(props.map((p) => [p.name, p.likely]))).toEqual({ IsExternal: 'IFCBOOLEAN', ThermalTransmittance: 'IFCTHERMALTRANSMITTANCEMEASURE', FireRating: undefined, Mixed: undefined, Status: undefined });
+    expect(Object.fromEntries(props.map((p) => [p.name, p.likely]))).toEqual({ IsExternal: 'IFCBOOLEAN', ThermalTransmittance: 'IFCTHERMALTRANSMITTANCEMEASURE', FireRating: 'IFCLABEL', Mixed: undefined, Status: undefined });
     expect(props.every((p) => p.value.k !== 'none' || p.valueType === undefined)).toBe(true);
+  });
+
+  // 36차: 파일 안에 본이 없으면 표준 세트의 형(buildingSMART 명세의 세트 쪽)을 쓴다
+  it('표준 세트의 속성 형과 넣을 수의 단위: 읽어 확인한 세트의 이름만, 파일에서 본 형이 먼저', async () => {
+    const units = "#5=IFCPROJECT('0000000000000000000005',$,'P',$,$,$,$,$,#6);\n#6=IFCUNITASSIGNMENT((#7,#8));\n#7=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);\n#8=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);\n";
+    const file = text.slice(0, text.indexOf('#10=')) + units + [10, 20, 30, 40].map(wall).join('') +
+      pset(100, 'Pset_WallCommon', [['ThermalTransmittance', '$'], ['LoadBearing', '$'], ['Reference', '$'], ['Status', '$'], ['Colour', '$']]) +
+      pset(200, 'Pset_SpaceCommon', [['NetPlannedArea', '$'], ['Reference', '$']]) +
+      pset(300, 'Acme_WallCommon', [['LoadBearing', '$'], ['Span', '$']]) +
+      pset(400, 'PSET_BEAMCOMMON', [['Span', '$'], ['LoadBearing', "IFCLABEL('yes')"]]) +
+      'ENDSEC;\nEND-ISO-10303-21;\n';
+    const { store } = await openIfc(new TextEncoder().encode(file));
+    const likely = (id: number, name: string) => set(elementInfo(store, id), name)!.props.map((p) => [p.name, p.likely, p.likelyUnit]);
+    expect(likely(10, 'Pset_WallCommon')).toEqual([['ThermalTransmittance', 'IFCTHERMALTRANSMITTANCEMEASURE', 'W/(m²·K)'], ['LoadBearing', 'IFCBOOLEAN', undefined], ['Reference', 'IFCIDENTIFIER', undefined], ['Status', undefined, undefined], ['Colour', undefined, undefined]]);
+    expect(likely(20, 'Pset_SpaceCommon')).toEqual([['NetPlannedArea', 'IFCAREAMEASURE', 'm²'], ['Reference', 'IFCIDENTIFIER', undefined]]);
+    expect(likely(30, 'Acme_WallCommon').map((x) => x[1])).toEqual([undefined, undefined]);
+    expect(likely(40, 'PSET_BEAMCOMMON')).toEqual([['Span', 'IFCPOSITIVELENGTHMEASURE', 'mm'], ['LoadBearing', undefined, undefined]]);
   });
 });
 
@@ -638,5 +655,88 @@ describe('단위가 여럿 섞인 수량·속성(30차)', () => {
     expect(await labels(mixed('IFC4', "'EUR'", ifc4Refs, [...who, at('Layers', 75), at('Layer', 77), at('Id', 78)]), 100, 'P')).toMatchObject({ ...people, Layers: 'LS', Layer: 'Steel', Id: 'p-7' });
     const old = common.replace('%s', '') + `#80=IFCDATEANDTIME(#81,#82);\n#81=IFCCALENDARDATE(5,3,2026);\n#82=IFCLOCALTIME(9,30,$,$,$);\n`;
     expect(await labels(mixed('IFC2X3', '.EUR.', old, [...who, at('When', 80), at('Day', 81)]), 100, 'P')).toMatchObject({ ...people, When: '2026-03-05 09:30', Day: '2026-03-05' });
+  });
+});
+
+/**
+ * 재질 칸에 보이지 않던 값(36차, 손셈과 견줌 — 실제 저장소 openIfc). 벽 #100 구성 재질(비율 있음 · 없음), #101 끝으로 가며 단면이 바뀌는 부재,
+ * #102 재질 하나(밀도 2400 kg/m³ · 재질에 건 분류), #103 층층이 걸린 분류, #104 단면 2차 모멘트 8356 cm⁴(cm²의 제곱으로 적은 단위)
+ */
+const MATERIALS = (() => {
+  const g = (n: number) => String(n).padStart(22, '0');
+  const on = (n: number, id: number, wall: number) => `#${n}=IFCRELASSOCIATESMATERIAL('${g(n)}',$,$,$,(#${wall}),#${id});`;
+  return [
+    `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('','',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;`,
+    `#1=IFCPROJECT('${g(1)}',$,'P',$,$,$,$,$,#2);`,
+    '#2=IFCUNITASSIGNMENT((#3,#4));',
+    '#3=IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.);',
+    '#4=IFCDERIVEDUNIT((#5,#6),.MASSDENSITYUNIT.,$);',
+    '#5=IFCDERIVEDUNITELEMENT(#7,1);',
+    '#6=IFCDERIVEDUNITELEMENT(#8,-1);',
+    '#7=IFCSIUNIT(*,.MASSUNIT.,.KILO.,.GRAM.);',
+    '#8=IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.);',
+    ...[100, 101, 102, 103, 104].map((n) => `#${n}=IFCWALL('${g(n)}',$,'W${n}',$,$,$,$,$,$);`),
+    "#20=IFCMATERIAL('Concrete',$,'concrete');",
+    "#21=IFCMATERIAL('Steel',$,'steel');",
+    "#30=IFCMATERIALCONSTITUENT('Framing',$,#21,0.25,'frame');",
+    "#31=IFCMATERIALCONSTITUENT('Core',$,#20,$,$);",
+    "#32=IFCMATERIALCONSTITUENTSET('Window',$,(#30,#31));",
+    on(33, 32, 100),
+    "#40=IFCISHAPEPROFILEDEF(.AREA.,'IPE300',$,150.,300.,7.1,10.7,15.,$,$);",
+    "#41=IFCISHAPEPROFILEDEF(.AREA.,'IPE200',$,100.,200.,5.6,8.5,12.,$,$);",
+    "#42=IFCMATERIALPROFILE('Start',$,#21,#40,$,$);",
+    "#43=IFCMATERIALPROFILE('End',$,#21,#41,$,$);",
+    "#44=IFCMATERIALPROFILESET('A',$,(#42),$);",
+    "#45=IFCMATERIALPROFILESET('B',$,(#43),$);",
+    '#46=IFCMATERIALPROFILESETUSAGETAPERING(#44,5,1200.,#45,8);',
+    on(47, 46, 101),
+    on(48, 20, 102),
+    "#50=IFCMATERIALPROPERTIES('Pset_MaterialCommon',$,(#51),#20);",
+    "#51=IFCPROPERTYSINGLEVALUE('MassDensity',$,IFCMASSDENSITYMEASURE(2400.),$);",
+    "#60=IFCCLASSIFICATION('NBS','2015',$,'Uniclass',$,$,$);",
+    "#61=IFCCLASSIFICATIONREFERENCE($,'Pr_20','Concrete',#60,$,$);",
+    '#62=IFCEXTERNALREFERENCERELATIONSHIP($,$,#61,(#20));',
+    "#63=IFCCLASSIFICATIONREFERENCE($,'Ss_25','Wall systems',#60,$,$);",
+    "#64=IFCCLASSIFICATIONREFERENCE($,'Ss_25_10','Framed wall systems',#63,$,$);",
+    "#65=IFCCLASSIFICATIONREFERENCE($,'Ss_25_10_30','Framed partition systems',#64,$,$);",
+    `#66=IFCRELASSOCIATESCLASSIFICATION('${g(66)}',$,$,$,(#103),#65);`,
+    '#70=IFCSIUNIT(*,.AREAUNIT.,.CENTI.,.SQUARE_METRE.);',
+    '#71=IFCDERIVEDUNITELEMENT(#70,2);',
+    '#72=IFCDERIVEDUNIT((#71),.MOMENTOFINERTIAUNIT.,$);',
+    "#73=IFCPROPERTYSINGLEVALUE('Iy',$,IFCMOMENTOFINERTIAMEASURE(8356.),#72);",
+    `#74=IFCPROPERTYSET('${g(74)}',$,'S',$,(#73));`,
+    `#75=IFCRELDEFINESBYPROPERTIES('${g(75)}',$,$,$,(#104),#74);`,
+    'ENDSEC;\nEND-ISO-10303-21;\n',
+  ].join('\n');
+})();
+
+describe('재질·분류·단위 칸의 값(36차, 실제 저장소)', async () => {
+  const { store } = await openIfc(new TextEncoder().encode(MATERIALS));
+  const rows = (id: number, kind: string) => elementInfo(store, id).sets.filter((x) => x.kind === kind).flatMap((x) => x.props.map((p) => `${p.name}: ${fmtValue(p.value)}`));
+
+  it('구성 재질은 비율이 있어도 재질 이름이 값에 보인다', () => {
+    // 고치기 전: 「Framing: 0.25」만 보이고 재질은 풍선 도움말에만 있었다
+    expect(rows(100, 'material').slice(0, 2)).toEqual(['Framing: Steel, 0.25', 'Core: Concrete']);
+    expect(rows(100, 'material')).toContain('Concrete.Classification: Uniclass: Pr_20 Concrete');
+  });
+
+  it('끝으로 가며 단면이 바뀌는 부재는 끝 단면과 두 기준점, 기준 길이(ReferenceExtent)도 보인다', () => {
+    const got = rows(101, 'material');
+    expect(got.filter((r) => /IPE/.test(r))).toEqual([expect.stringContaining('IPE300'), expect.stringMatching(/^ForProfileEndSet\..*IPE200/)]);
+    expect(got.filter((r) => /Cardinal|Extent/.test(r))).toEqual(['CardinalPoint: 5', 'ReferenceExtent: 1200 mm', 'CardinalEndPoint: 8']);
+  });
+
+  it('재질에 적은 속성(밀도)과 재질에 건 분류가 재질 칸에 보이고, 고치기 단추는 내지 않는다', () => {
+    const m = elementInfo(store, 102).sets.find((x) => x.kind === 'material')!;
+    expect(m.props.map((p) => `${p.name}: ${fmtValue(p.value)}`)).toEqual(['Name: Concrete', 'Category: concrete', 'Classification: Uniclass: Pr_20 Concrete', 'Pset_MaterialCommon.MassDensity: 2400 kg/m³']);
+    expect(m.props.some((p) => p.editable)).toBe(false);
+  });
+
+  it('층층이 걸린 분류는 상위 단계를 가까운 것부터 보인다', () => {
+    expect(rows(103, 'classification').filter((r) => r.startsWith('Ref'))).toEqual(['ReferencedSource: Ss_25_10 Framed wall systems', 'ReferencedSource: Ss_25 Wall systems']);
+  });
+
+  it('제곱센티미터의 제곱으로 적은 단위는 cm⁴이다 — 「cm²²」로 보이던 것', () => {
+    expect(rows(104, 'pset')).toEqual(['Iy: 8356 cm⁴']);
   });
 });

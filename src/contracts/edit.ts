@@ -6,8 +6,11 @@ export type EditOp =
   | { k: 'arg'; id: ExpressId; arg: number; before: RawArg; after: RawArg }
   | { k: 'create' | 'delete'; id: ExpressId; type: string; args: RawArg[] }
   | { k: 'header'; field: 'FILE_NAME' | 'FILE_DESCRIPTION'; before: RawArg[]; after: RawArg[] };
-export interface Transaction { label: string; ops: EditOp[]; elements: ExpressId[] }
-export interface PropInput { type: string /* IFCLABEL·IFCREAL·IFCLENGTHMEASURE… */; value: string | number | boolean | null }
+/** 함께 골랐지만 고치지 않은 대상과 까닭(36차). 이름은 EditError의 code와 같다: prop.kind · prop.choice · attr.missing · attr.required */
+export interface Skipped { code: string; ids: ExpressId[] }
+export interface Transaction { label: string; ops: EditOp[]; elements: ExpressId[]; skipped?: Skipped[] }
+/** of(36차): 값이 여럿인 속성 — enum은 고를 값이 정해진 IfcPropertyEnumeratedValue, list는 IfcPropertyListValue. 그때 value는 값들의 목록이고 type은 값 하나의 형 */
+export interface PropInput { type: string /* IFCLABEL·IFCREAL·IFCLENGTHMEASURE… */; value: string | number | boolean | null | (string | number)[]; of?: 'enum' | 'list' }
 export type EditCommand =
   /** set: 속성 칸에서 고른 세트의 번호 — 이름이 같은 세트가 여럿이어도 그 세트를 고친다(그 세트가 없는 대상은 이름으로 찾는다) */
   | { c: 'setProp'; targets: ExpressId[]; pset: string; prop: string; value: PropInput; scope: 'occurrence' | 'type'; set?: ExpressId }
@@ -24,5 +27,7 @@ export interface ChangeSummary {
   redo?: string;
   /** 이 편집(되돌리기·다시 하기)으로 이름이 바뀐 개체와 새 이름(Name, 비었으면 LongName) — 바뀐 이름이 없으면 두지 않는다(25차) */
   names?: Map<ExpressId, string>;
+  /** 이 고치기가 건너뛴 대상(되돌리기·다시 하기에는 없다) — 화면이 수와 까닭을 알린다 */
+  skipped?: Skipped[];
 }
 export interface SaveReport { bytes: number; created: number; modified: number; deleted: number; problems: { code: string; id?: ExpressId; message: string }[]; ms: number }

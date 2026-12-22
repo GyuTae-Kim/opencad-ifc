@@ -100,7 +100,7 @@ export function traceLoops(seg: readonly number[], tol: number): number[][] {
 }
 
 /** 고리의 부호 있는 넓이(반시계 +) */
-function loopArea(p: readonly number[]): number {
+export function loopArea(p: readonly number[]): number {
   let s = 0;
   for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) s += p[j]! * p[i + 1]! - p[i]! * p[j + 1]!;
   return s / 2;
