@@ -384,12 +384,19 @@ export function triangulateRegion(r: Region): number[] {
   } catch {
     t = [];
   }
-  // 반시계로 맞춘다
+  // 반시계로 맞춘다. 세 점이 거의 한 직선인 삼각형은 넓이의 부호가 반올림이라 나머지 삼각형이 도는 쪽을 따른다(57차 — 하나만 뒤집히면 이웃과 이어지지 않는다)
+  const at = (k: number): [number, number] => {
+    const a = t[k]! * 2, b = t[k + 1]! * 2, c = t[k + 2]! * 2;
+    const [ux, uy, vx, vy] = [xy[b]! - xy[a]!, xy[b + 1]! - xy[a + 1]!, xy[c]! - xy[a]!, xy[c + 1]! - xy[a + 1]!];
+    return [ux * vy - vx * uy, 1e-9 * Math.max(ux * ux + uy * uy, vx * vx + vy * vy, (ux - vx) ** 2 + (uy - vy) ** 2)];
+  };
+  let sum = 0;
+  for (let k = 0; k + 2 < t.length; k += 3) sum += at(k)[0];
   for (let k = 0; k + 2 < t.length; k += 3) {
-    const a = t[k]!, b = t[k + 1]!, c = t[k + 2]!;
-    const ar = (xy[b * 2]! - xy[a * 2]!) * (xy[c * 2 + 1]! - xy[a * 2 + 1]!) - (xy[c * 2]! - xy[a * 2]!) * (xy[b * 2 + 1]! - xy[a * 2 + 1]!);
-    if (ar < 0) {
-      t[k + 1] = c;
+    const [ar, flat] = at(k);
+    if ((Math.abs(ar) > flat ? ar : sum) < 0) {
+      const b = t[k + 1]!;
+      t[k + 1] = t[k + 2]!;
       t[k + 2] = b;
     }
   }

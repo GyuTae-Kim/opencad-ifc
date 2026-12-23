@@ -43,6 +43,8 @@ export interface ProductJob {
   items: ExpressId[];
   /** 뺄 개구부: 개구부 표현 항목과 제품 기준 상대 행렬 */
   openings: { items: ExpressId[]; rel: Float64Array }[];
+  /** 개구부의 rel에 남은 반올림의 크기(파일 단위). 벽의 자리가 원점에서 멀수록 크다 */
+  blur?: number;
   /** 항목별 색(스타일 → 재질 → 클래스 기본색 순서로 모델 워커가 정한 것) */
   colors: [item: ExpressId, rgba: Rgba][];
   /** 배치를 읽다 난 경고(순환·읽지 못한 격자나 선형 배치) — 형상 경고와 함께 알린다 */

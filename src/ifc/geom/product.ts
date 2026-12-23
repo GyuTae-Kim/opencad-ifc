@@ -9,7 +9,7 @@ import { contextWcs, productBody } from './context';
 import { type PlacementSink, worldMatrix } from './objectplacement';
 import { placementMatrix, toScene, transformOperator } from './placement';
 import { resolveItemColors } from './styles';
-import { argsOf, attrNamed, type GeomOptions, listOf, numsOf, pointOf, refOf, type Warning } from './util';
+import { argsOf, attrNamed, farEps, type GeomOptions, listOf, numsOf, pointOf, refOf, type Warning } from './util';
 
 /** 제품 배치의 파일 단위 세계 행렬(WCS 포함 여부는 opts.applyWcs) */
 function fileWorld(store: EntityStore, productId: ExpressId, context: ExpressId, opts: GeomOptions, sink?: PlacementSink): M4 {
@@ -94,5 +94,7 @@ export function planProductJob(store: EntityStore, productId: ExpressId, ctx: Ge
     const Wo = fileWorld(store, op, ob.context, ctx);
     openings.push({ items: ob.items, rel: mul(inv, Wo) });
   }
-  return { id: productId, world, items: body.items, openings, colors: resolveItemColors(store, productId, body.items, body.rep), ...(warnings.length ? { warnings } : {}) };
+  // 자리를 건물 좌표로 적은 개구부는 벽의 좌표로 되돌리며 먼 자리의 반올림이 남는다(되돌린 뒤의 작은 좌표로는 그 크기를 알 수 없다)
+  const blur = openings.length ? farEps(0, [W[12]!, W[13]!, W[14]!]) : 0;
+  return { id: productId, world, items: body.items, openings, ...(blur ? { blur } : {}), colors: resolveItemColors(store, productId, body.items, body.rep), ...(warnings.length ? { warnings } : {}) };
 }

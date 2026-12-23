@@ -138,6 +138,7 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
   const polys: number[][] = [];
   const polyFace: number[] = [];
   const touched = new Uint8Array(face.count);
+  /** 버린 조각이 있는지(나누기만 하고 모두 남았으면 A의 겉은 그대로다) */
   let changed = false;
   for (let t = 0; t < tris0.length; t += 3) {
     if (over?.()) throw OUT_OF_TIME;
@@ -182,7 +183,6 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
         polyFace.push(f);
       }
       poly = pn;
-      changed = true;
       touched[f] = 1;
     }
     if (kept) continue;
@@ -226,8 +226,6 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     for (const { ref, ring } of surface) if (ref === pi || ref === ~pi) kept.push({ rings: [ring.map((p) => pos.push(p[0], p[1], p[2]) / 3 - 1)], flip: ref >= 0 });
     if (rings.length || kept.length) caps.push({ pi, rings, kept });
   }
-  // 겉면이 하나도 안 걸려도 뚜껑이 있으면 R이 재료 속에 통째로 든 빈 칸이다
-  if (!changed && !caps.length) return null;
   // 쓰인 정점마다 놓인 평면(버린 조각의 교점은 보지 않는다)
   const nv = pos.length / 3;
   const used = new Uint8Array(nv);
@@ -239,24 +237,35 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
       for (let pi = 0; pi < planes.length; pi++)
         if (Math.abs(dist(pi, v)) <= eps) (onList[v] ??= []).push(pi);
   // 다른 셈으로 같은 자리에 생긴 정점(세 평면이 만나는 점, 앞 평면이 자른 변 토막과 원래 변에서 각각 구한 교점 — 쪼개기·뚜껑 자르기)을
-  // 하나로: 조각 변이 서로 지워지고 T자 메우기가 맞는다. 그런 점은 새로 만든 교점뿐이라 그것만 x로 정렬해 훑는다(R의 겉면을 붙일 때는 그 꼭짓점이 원래 정점과 같은 자리일 수 있어 모두)
+  // 하나로: 조각 변이 서로 지워지고 T자 메우기가 맞는다. 짝의 한쪽은 늘 새로 만든 교점이고, 다른 쪽은 R의 평면에 놓인 원래 정점일 수 있다(57차 — 앞 개구부와
+  // 모서리를 나누는 개구부. R의 겉면을 붙일 때는 모두). 그런 점만 한 방향으로 정렬해 훑는다. 축에 비스듬한 방향이라 한 면(x = 일정)에 늘어선 정점들도 서로 떨어진다
   const rep = new Int32Array(nv);
   for (let v = 0; v < nv; v++) rep[v] = v;
   const cand: number[] = [];
-  for (let v = surface.length ? 0 : nv0; v < nv; v++) if (used[v]) cand.push(v);
-  cand.sort((a, b) => pos[a * 3]! - pos[b * 3]!);
+  for (let v = 0; v < nv; v++) if (used[v] && (v >= nv0 || onList[v] || surface.length)) cand.push(v);
+  const along = new Float64Array(nv);
+  for (const v of cand) along[v] = 0.41329 * pos[v * 3]! + 0.71274 * pos[v * 3 + 1]! + 0.56311 * pos[v * 3 + 2]!; // 길이 1 아래라 두 점의 거리보다 멀어지지 않는다
+  cand.sort((a, b) => along[a]! - along[b]!);
   const t2 = 16 * eps * eps;
+  const rootOf = (v: number): number => {
+    while (rep[v] !== v) v = rep[v]!;
+    return v;
+  };
   for (let i = 0; i < cand.length; i++) {
     const a = cand[i]!;
-    if (rep[a] !== a) continue;
     for (let j = i + 1; j < cand.length; j++) {
       const b = cand[j]!;
-      const dx = pos[b * 3]! - pos[a * 3]!;
-      if (dx > 4 * eps) break;
-      const dy = pos[b * 3 + 1]! - pos[a * 3 + 1]!, dz = pos[b * 3 + 2]! - pos[a * 3 + 2]!;
-      if (rep[b] === b && (a >= nv0 || b >= nv0) && dx * dx + dy * dy + dz * dz <= t2) rep[b] = a;
+      if (along[b]! - along[a]! > 4 * eps) break;
+      const dx = pos[b * 3]! - pos[a * 3]!, dy = pos[b * 3 + 1]! - pos[a * 3 + 1]!, dz = pos[b * 3 + 2]! - pos[a * 3 + 2]!;
+      if ((a < nv0 && b < nv0) || dx * dx + dy * dy + dz * dz > t2) continue;
+      // 원래 정점이 있으면 그것으로 모은다(손대지 않은 면이 그 정점을 쓰고, 아래 corner도 원래 정점은 빼지 않는다)
+      const ra = rootOf(a), rb = rootOf(b);
+      if (ra === rb || (ra < nv0 && rb < nv0)) continue;
+      if (rb < nv0 || (ra >= nv0 && pos[rb * 3]! < pos[ra * 3]!)) rep[ra] = rb;
+      else rep[rb] = ra;
     }
   }
+  for (const v of cand) rep[v] = rootOf(v);
   const canon = (poly: number[]): number[] => {
     const out: number[] = [];
     for (const v of poly) {
@@ -301,6 +310,23 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     }
     return grew ? out : poly;
   };
+  /**
+   * 단면 고리들에서 서로 반대로 지나는 변을 지운다(57차). 앞 개구부가 이미 뚫어 놓은 자리에 걸치면 바깥 고리와 구멍을 하나씩 자른 것이 같은 변을 반대로 지난다
+   * (통째로 그 자리에 들면 두 고리가 똑같다). 그대로 두면 폭 0인 자리가 남아 삼각화하지 못한다
+   */
+  const settle = (rings: number[][]): number[][] => {
+    const list = rings.map(fill);
+    const cnt = edgesOf(list);
+    let twice = false;
+    for (const [key, c] of cnt) if (c > 1 || cnt.has((key % K) * K + Math.floor(key / K))) twice = true;
+    if (!twice) return list;
+    const r = traceRings(cnt);
+    return r.ok ? r.rings : list;
+  };
+  for (const c of caps) for (const o of [c, ...c.kept]) o.rings = settle(o.rings);
+  const drawn = caps.filter((c) => c.rings.length || c.kept.some((k) => k.rings.length));
+  // 겉면이 하나도 안 걸려도 뚜껑이 있으면 R이 재료 속에 통째로 든 빈 칸이다. 뚜껑도 없으면 뺄 것이 없다(이미 빈 자리에 든 개구부)
+  if (!changed && !drawn.length) return null;
   const outTris: number[] = [];
   /** 낸 삼각형마다 색 */
   const outTint: (Rgba | null)[] | undefined = tint && [];
@@ -333,16 +359,16 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     const r = n ? traceRings(edgesOf(list)) : null;
     patches.push({ n: r?.ok ? n! : null, rings: r?.ok ? r.rings : [], signed: false, pieces: list, tint: faceTint[f] ?? null });
   }
-  for (const { pi, rings, kept } of caps) {
+  for (const { pi, rings, kept } of drawn) {
     const N = flipPlane(planes[pi]!).n; // 뚜껑 법선 −n
     if (!kept.length) {
-      patches.push({ n: N, rings: rings.map(fill), signed: false, pieces: null, tint: fresh });
+      patches.push({ n: N, rings, signed: false, pieces: null, tint: fresh });
       continue;
     }
     // 껍질의 뚜껑과 덩이의 뚜껑을 방향 있는 변으로 더한다: 겹친 만큼은 변이 서로 지워지고 드러난 자리만 남는다
     const list: number[][] = [];
     for (const { rings: rs, flip } of [{ rings, flip: false }, ...kept])
-      for (const reg of idRegions(rs.map(fill), N, pos, eps))
+      for (const reg of idRegions(rs, N, pos, eps))
         for (const r of [reg.outer, ...reg.holes]) {
           const ids = r.map((p) => p[2]);
           list.push(flip ? ids.reverse() : ids);
@@ -406,25 +432,86 @@ function idRegions(rings: number[][], n: V3, pos: number[], eps: number): IdRegi
 function fillRegions(regions: IdRegion[], out: number[], signed: boolean, eps: number): boolean {
   let ok = true;
   for (const reg of regions) {
-    const t = triangulateRegion(reg as unknown as Region);
-    const pts = [...reg.outer, ...reg.holes.filter((h) => h.length >= 3).flat()];
-    const ids = pts.map((p) => p[2]);
-    let want = 0, got = 0, round = 0;
-    for (const r of [reg.outer, ...reg.holes]) {
-      want += area2(r as unknown as P2[]);
-      for (let k = 0; k < r.length; k++) round += Math.hypot(r[k]![0] - r[(k + 1) % r.length]![0], r[k]![1] - r[(k + 1) % r.length]![1]);
-    }
-    for (let k = 0; k < t.length; k += 3) got += area2([pts[t[k]!]!, pts[t[k + 1]!]!, pts[t[k + 2]!]!] as unknown as P2[]);
-    if (!t.length || Math.abs(got - want) > 1e-6 * want + eps * round) ok = false;
-    const [b, c] = signed && reg.cw ? [2, 1] : [1, 2];
-    for (let k = 0; k < t.length; k += 3) out.push(ids[t[k]!]!, ids[t[k + b]!]!, ids[t[k + c]!]!);
+    const flip = signed && reg.cw;
+    const at = out.length;
+    if (fillRegion(reg, out, flip, eps)) continue;
+    // 고리끼리 꼭짓점에서 맞닿은 영역(접한 두 구멍, 창의 모서리에 닿은 창)은 재료를 따라 다시 이어 한 번 더 나눈다
+    const joined = splitAtTouch(reg);
+    const more: number[] = [];
+    if (joined && joined.map((r) => fillRegion(r, more, flip, eps)).every((x) => x)) {
+      out.length = at;
+      for (const v of more) out.push(v);
+    } else ok = false;
   }
   return ok;
 }
 
+/** 영역 하나를 삼각화해 덧붙인다. 못 나누었거나 넓이가 맞지 않거나 고리의 변을 다 쓰지 않았으면 false(그래도 나눈 만큼은 덧붙인다) */
+function fillRegion(reg: IdRegion, out: number[], flip: boolean, eps: number): boolean {
+  const t = triangulateRegion(reg as unknown as Region);
+  const pts = [...reg.outer, ...reg.holes.filter((h) => h.length >= 3).flat()];
+  const ids = pts.map((p) => p[2]);
+  let want = 0, got = 0, round = 0;
+  for (const r of [reg.outer, ...reg.holes]) {
+    want += area2(r as unknown as P2[]);
+    for (let k = 0; k < r.length; k++) round += Math.hypot(r[k]![0] - r[(k + 1) % r.length]![0], r[k]![1] - r[(k + 1) % r.length]![1]);
+  }
+  for (let k = 0; k < t.length; k += 3) got += area2([pts[t[k]!]!, pts[t[k + 1]!]!, pts[t[k + 2]!]!] as unknown as P2[]);
+  const [b, c] = flip ? [2, 1] : [1, 2];
+  for (let k = 0; k < t.length; k += 3) out.push(ids[t[k]!]!, ids[t[k + b]!]!, ids[t[k + c]!]!);
+  if (!t.length || Math.abs(got - want) > 1e-6 * want + eps * round) return false;
+  // 곧은 변 가운데의 점을 뺀 채 나누면 넓이는 맞아도 그 점을 쓰는 이웃 면과 이어지지 않는다(57차)
+  const used = new Set<number>();
+  for (let k = 0; k < t.length; k++) used.add(ids[t[k]!]! * K + ids[t[k % 3 === 2 ? k - 2 : k + 1]!]!);
+  return [reg.outer, ...reg.holes].every((r) => r.length < 3 || r.every((p, k) => used.has(p[2] * K + r[(k + 1) % r.length]![2])));
+}
+
+/**
+ * 고리들이 꼭짓점을 나누는 영역을 재료의 덩어리마다 다시 잇는다(57차). 나누는 꼭짓점에서 재료 쪽으로 가장 바짝 꺾으면, 맞닿은 구멍들은 한 고리가 되고
+ * 구멍들에 둘러싸여 꼭짓점으로만 이어진 자리는 따로 떨어진 영역이 된다. 나누는 꼭짓점이 없으면 null
+ */
+function splitAtTouch(reg: IdRegion): IdRegion[] | null {
+  const edges: { a: P2i; b: P2i; used: boolean }[] = [];
+  const from = new Map<number, number[]>();
+  let touch = false;
+  for (const r of [reg.outer, ...reg.holes])
+    r.forEach((a, k) => {
+      const l = from.get(a[2]);
+      if (l) {
+        l.push(edges.length);
+        touch = true;
+      } else from.set(a[2], [edges.length]);
+      edges.push({ a, b: r[(k + 1) % r.length]!, used: false });
+    });
+  if (!touch) return null;
+  const turn = (a: P2i, b: P2i): number => Math.atan2(b[1] - a[1], b[0] - a[0]);
+  const out: P2i[][] = [];
+  edges.forEach((e, first) => {
+    if (e.used) return;
+    const ring: P2i[] = [];
+    let cur = first;
+    do {
+      const { a, b } = edges[cur]!;
+      edges[cur]!.used = true;
+      ring.push(a);
+      // 재료는 변의 왼쪽: 온 쪽에서 시계 방향으로 처음 만나는 변으로 나간다
+      const back = turn(b, a);
+      let least = Infinity;
+      cur = first;
+      for (const k of from.get(b[2])!) {
+        if (edges[k]!.used && k !== first) continue;
+        const w = (back - turn(b, edges[k]!.b) + 4 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+        if (w < least) [cur, least] = [k, w];
+      }
+    } while (cur !== first);
+    out.push(ring);
+  });
+  return nestIdRings(out, 0);
+}
+
 /**
  * 같은 평면에서 변으로 이어진 삼각형끼리 한 면으로 묶는다(합집합 찾기). 면 번호·면 법선.
- * 넓이 0 삼각형은 홀로 둔다(법선 없음 — 다시 삼각화하지 않고 조각 그대로 낸다). tint를 주면 색이 다른 삼각형은 묶지 않는다.
+ * 넓이 0 삼각형(높이가 eps 아래)은 홀로 둔다(법선 없음 — 다시 삼각화하지 않고 조각 그대로 낸다). tint를 주면 색이 다른 삼각형은 묶지 않는다.
  */
 export function planarFaces(pos: number[], tris: number[], eps: number, tint?: readonly (Rgba | null)[]): { of: Int32Array; count: number; normal: (V3 | null)[] } {
   const nt = tris.length / 3;
@@ -444,7 +531,8 @@ export function planarFaces(pos: number[], tris: number[], eps: number, tint?: r
     const vx = pos[c]! - pos[a]!, vy = pos[c + 1]! - pos[a + 1]!, vz = pos[c + 2]! - pos[a + 2]!;
     const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
     const l = Math.hypot(x, y, z);
-    nrm[t] = l > 0 ? [x / l, y / l, z / l] : null;
+    // 높이가 eps도 안 되는 삼각형(한 직선 위의 세 점을 이은 것)의 법선은 반올림이다(57차 — 그것으로 고리의 방향을 정하면 거꾸로 돌 수 있다)
+    nrm[t] = l > eps * Math.max(Math.hypot(ux, uy, uz), Math.hypot(vx, vy, vz), Math.hypot(ux - vx, uy - vy, uz - vz)) ? [x / l, y / l, z / l] : null;
   }
   const edge = new Map<number, number>();
   for (let t = 0; t < nt; t++) {
@@ -679,7 +767,7 @@ function capRings(
   let ok = true;
   const seen = new Set<number>();
   let loops: number[][] = [];
-  const traced = [...adj.values()].some((l) => l.length !== 2) ? traceRings(directed) : null;
+  const traced = [...adj.values()].some((l) => l.length !== 2 || l[0] === l[1]) ? traceRings(directed) : null;
   if (traced?.ok) loops = traced.rings;
   else ok = !traced;
   for (const start of traced?.ok ? [] : adj.keys()) {
@@ -708,7 +796,8 @@ function capRings(
   }
   const rings: number[][] = [];
   for (const loop of loops) {
-    let poly = loop;
+    // 방향 없이 이은 고리도 단면 선분의 방향으로 돌려, 자른 뒤 겹친 변이 서로 지워지게 한다
+    let poly = directed.has(loop[0]! * K + loop[1]!) ? loop : loop.slice().reverse();
     for (const o of others) {
       if (o === ref) continue;
       if (poly.length < 3) break;
