@@ -8,5 +8,6 @@ export { CUBE_FACES } from 'opencad-viewer3d/viewcube';
 export { GridLayer } from './gridlayer';
 export { MeasureTool } from './measure';
 export { relationsView } from './relationsview';
+export { shapeView } from './shapeview';
 export { SectionBoxTool } from './sectionbox';
 export { toastRoom } from './toastroom';

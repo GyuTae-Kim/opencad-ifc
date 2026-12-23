@@ -8,12 +8,13 @@
  *   모형이 그 종류 단위를 정하지 않아 속성에 붙은 단위 그대로인 값(units.scaleUnit)이 한 열에 다른 단위로 섞이면 머리 단위로 바꾼다.
  *   바꿀 수 없는 단위(다른 통화, IfcContextDependentUnit)의 값은 제 단위를 붙인 글로 적고 더하지 않는다(30차).
  * - totals는 머리와 같은 길이: 합계 열과 개수 열만 숫자, 나머지는 null. 단위가 섞여 비운 합계 열은 mixed에 번호를 둔다(31차).
+ * - 형상에서 셈한 수량(53차)의 합계는 전체(조립품·켜로 나눈 벽)와 그 부품이 함께 들었으면 부품의 칸을 비운다 — 같은 재료를 두 번 세지 않는다(nested).
  * - 줄은 열 차례대로 견준다. 층 열은 층 이름 글자순이 아니라 층 목록·공간 트리와 같은 높이 차례(13차 — spatial.ts storeyRanks).
  */
-import type { EntityStore, ExpressId, PropPath, ScheduleResult, ScheduleSpec } from '../../contracts';
-import { pathHeader, pathValue, type PathValue } from './paths';
+import type { EntityStore, ExpressId, PropPath, ScheduleResult, ScheduleSpec, ShapeKey } from '../../contracts';
+import { pathHeader, pathValue, type PathValue, shapeValues } from './paths';
 import { search } from './search';
-import { compareStorey, storeyRanks } from './spatial';
+import { compareStorey, storeyRanks, wholeOf } from './spatial';
 import { convertUnit, type UnitInfo } from './units';
 import { formatNumber, naturalCompare, withUnit as numberUnit } from './util';
 
@@ -103,6 +104,22 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
       return parts.join(', ');
     });
 
+  // 전체와 부품이 함께 든 표에서 두 번 세지 않게: 전체가 같은 값을 내면 부품의 합계 칸을 비운다
+  const shaped = spec.sum.some((p) => 'shape' in p);
+  const up = shaped ? wholeOf(store) : null;
+  const listed = shaped ? new Set(ids) : null;
+  const nested = new Set<ExpressId>();
+  const sumsOf = (id: ExpressId): (PathValue | undefined)[] => {
+    const own = values(spec.sum, id);
+    if (up && listed)
+      spec.sum.forEach((p, i) => {
+        if (!('shape' in p) || !own[i] || !up(id).some((w) => listed.has(w) && pathValue(store, w, p))) return;
+        own[i] = undefined;
+        nested.add(id);
+      });
+    return own;
+  };
+
   // 줄 칸의 경로(묶기 열 · 열 · 합계 — 개수 열은 경로 없음). 층 열이 있을 때만 층 차례를 만든다(줄 차례와 무리 줄의 여러 층 칸)
   const cellPaths = [...spec.groupBy, ...spec.columns];
   const ranks = cellPaths.some((p) => 'storey' in p) ? storeyRanks(store) : null;
@@ -113,7 +130,7 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
   if (!grouped) {
     for (const id of ids) {
       const cols = align(note(values(spec.columns, id), 0), 0);
-      const sums = align(values(spec.sum, id), spec.columns.length);
+      const sums = align(sumsOf(id), spec.columns.length);
       rows.push([...cols.map(cellOf), ...sums.map((v) => (v?.num !== undefined ? v.num : v?.foreign !== undefined ? v.label : null))]);
     }
   } else {
@@ -124,7 +141,7 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
       let g = groups.get(k);
       if (!g) groups.set(k, (g = { key, cols: [], sums: [] }));
       const cols = align(note(values(spec.columns, id), spec.groupBy.length), 0);
-      const sums = align(values(spec.sum, id), spec.columns.length);
+      const sums = align(sumsOf(id), spec.columns.length);
       g.cols.push(cols.map(cellOf));
       g.sums.push(sums);
     }
@@ -169,5 +186,29 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
   }
   if (grouped) totals[header.length - 1] = ids.length;
   const logical = kinds.flatMap((k, i) => (k ? [i] : []));
-  return { header, rows, totals, ...(logical.length ? { logical } : {}), ...(mixed.length ? { mixed } : {}) };
+  const words = cellPaths.flatMap((p, i) => ('shape' in p && p.shape === 'reason' ? [i] : []));
+  const blank = blanks(store, spec, ids);
+  return {
+    header,
+    rows,
+    totals,
+    ...(logical.length ? { logical } : {}),
+    ...(mixed.length ? { mixed } : {}),
+    ...(words.length ? { words } : {}),
+    ...(blank.length ? { blank } : {}),
+    ...(nested.size ? { nested: nested.size } : {}),
+  };
+}
+
+/** 물은 형상 수량이 하나라도 빈 요소를 까닭마다 센다(많은 것부터). 요소마다 먼저 물은 값의 까닭 하나 */
+function blanks(store: EntityStore, spec: ScheduleSpec, ids: ArrayLike<ExpressId>): [string, number][] {
+  const of = shapeValues(store);
+  const keys = [...spec.columns, ...spec.sum, ...spec.groupBy].flatMap((p) => ('shape' in p && !['match', 'differs', 'reason'].includes(p.shape) ? [p.shape as ShapeKey] : []));
+  const count = new Map<string, number>();
+  if (of && keys.length)
+    for (let i = 0; i < ids.length; i++) {
+      const why = keys.map((k) => of.why(ids[i]!, k)).find((w) => w);
+      if (why) count.set(why, (count.get(why) ?? 0) + 1);
+    }
+  return [...count].sort((a, b) => b[1] - a[1]);
 }

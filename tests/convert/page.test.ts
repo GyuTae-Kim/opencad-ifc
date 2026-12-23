@@ -8,7 +8,8 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LARGE_FILE } from '../../src/app/app';
 import { parsePathList, scheduleDialog } from '../../src/app/schedule';
-import { COLUMN_PRESETS, DEFAULT_COLUMNS, GROUP_CHOICES, groupLabel } from '../../src/app/schedulespec';
+import { COLUMN_PRESETS, DEFAULT_COLUMNS, GROUP_CHOICES, groupLabel, SHAPE_CHOICES } from '../../src/app/schedulespec';
+import { SHAPE_NAMES } from '../../src/contracts';
 import { type CsvWork, mountCsvConverter } from '../../src/convert/page';
 import { BIG_FILE_BYTES, ConvertFailed, type CsvFile, readBytes, type ScheduleTarget } from '../../src/convert/rules';
 import { zipEntries, zipEntryData } from '../../src/kernel/archive';
@@ -89,7 +90,12 @@ describe('IFC CSV converter page', () => {
     expect(groups.map((g) => Number(g.value))).toEqual([...GROUP_CHOICES]);
     expect(GROUP_CHOICES.map(groupLabel)).toEqual(appGroups);
     expect(groups.filter((g) => g.checked).map((g) => g.value)).toEqual(['0']);
-    const appCols = [...dlg.querySelectorAll<HTMLInputElement>('.checks input')];
+    const ticks = [...dlg.querySelectorAll('.checks')].map((c) => [...c.querySelectorAll<HTMLInputElement>('input')]);
+    const appCols = ticks[0]!;
+    // 53차: 형상에서 셈한 수량도 같은 차례와 이름으로
+    const shapes = [...root.querySelectorAll<HTMLInputElement>('input[name="shape"]')];
+    expect(shapes.map((c) => [c.closest('label')!.textContent, c.checked])).toEqual(ticks[1]!.map((c) => [c.closest('label')!.textContent, c.checked]));
+    expect(shapes.map((c) => [Number(c.value), c.closest('label')!.textContent])).toEqual(SHAPE_CHOICES.map((k, i) => [i, SHAPE_NAMES[k]]));
     const cols = [...root.querySelectorAll<HTMLInputElement>('input[name="column"]')];
     expect(cols.map((c) => c.closest('label')!.textContent)).toEqual(appCols.map((c) => c.closest('label')!.textContent));
     expect(cols.map((c) => c.closest('label')!.textContent)).toEqual(COLUMN_PRESETS.map(([n]) => n));

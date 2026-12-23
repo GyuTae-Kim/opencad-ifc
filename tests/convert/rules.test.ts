@@ -37,6 +37,9 @@ describe('schedule choice (same names and defaults as the app dialog)', () => {
     expect(scheduleTarget('-2', '3', ['2', '0', '0', '99', 'x'], '  Pset_A.B ', ' Qto_X.Y ')).toEqual({ cls: -2, group: 3, columns: [0, 2], extra: 'Pset_A.B', sums: 'Qto_X.Y' });
     expect(scheduleTarget('5', '7', [], '', '')).toMatchObject({ cls: -1, group: 0 });
     expect(scheduleTarget(undefined, undefined, ['1'], '', '')).toMatchObject({ cls: -1, group: 0 });
+    // 53차: 형상 수량은 고른 것만(고르지 않으면 칸이 없다)
+    expect(scheduleTarget('-1', '0', [], '', '', ['8', '0', '0', '9', '-1', 'x'])).toEqual({ cls: -1, group: 0, columns: [], extra: '', sums: '', shape: [0, 8] });
+    expect(scheduleTarget('-1', '0', [], '', '', [])).not.toHaveProperty('shape');
   });
 
   it('compares settings by the table they make', () => {
@@ -46,6 +49,7 @@ describe('schedule choice (same names and defaults as the app dialog)', () => {
     expect(sameTarget(a, scheduleTarget('-2', '1', ['0', '1'], 'Tag', ''))).toBe(false);
     expect(sameTarget(a, scheduleTarget('-1', '1', ['0'], 'Tag', ''))).toBe(false);
     expect(sameTarget(a, scheduleTarget('-1', '1', ['0', '1'], 'Tag', 'Qto_A.B'))).toBe(false);
+    expect(sameTarget(a, scheduleTarget('-1', '1', ['0', '1'], 'Tag', '', ['0']))).toBe(false);
   });
 
   it('reports the app dialog messages for unreadable paths and an empty column list', () => {

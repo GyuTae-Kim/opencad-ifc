@@ -7,7 +7,7 @@
  * - 실패 안내는 앱 열기 알림과 같은 글(app/app.ts openFile·app/client.ts openErrorText).
  */
 import { fmtBytes, fmtCount, readErrorText } from '../app/format';
-import { ALL_ELEMENTS, COLUMN_PRESETS, DEFAULT_COLUMNS, GROUP_CHOICES, schedulePaths, type ScheduleChoice, SPATIAL_STRUCTURE } from '../app/schedulespec';
+import { ALL_ELEMENTS, COLUMN_PRESETS, DEFAULT_COLUMNS, GROUP_CHOICES, schedulePaths, type ScheduleChoice, SHAPE_CHOICES, SPATIAL_STRUCTURE } from '../app/schedulespec';
 
 /** 이 쪽의 고르기(대상 cls는 TARGET_CHOICES의 값 — 26차. 전에는 늘 모든 요소) */
 export type ScheduleTarget = ScheduleChoice;
@@ -16,15 +16,16 @@ export type ScheduleTarget = ScheduleChoice;
 export const DEFAULT_TARGET: ScheduleTarget = { cls: ALL_ELEMENTS, group: 0, columns: DEFAULT_COLUMNS, extra: '', sums: '' };
 
 /** 고르기 칸 값 → 설정(모르는 대상은 모든 요소, 모르는 묶기 값은 묶지 않음, 모르는 열 번호는 뺀다 — 열은 작은 번호부터) */
-export function scheduleTarget(cls: string | undefined, group: string | undefined, columns: readonly string[], extra: string, sums: string): ScheduleTarget {
+export function scheduleTarget(cls: string | undefined, group: string | undefined, columns: readonly string[], extra: string, sums: string, shape: readonly string[] = []): ScheduleTarget {
   const g = Number(group);
   const cols = [...new Set(columns.map(Number))].filter((i) => Number.isInteger(i) && i >= 0 && i < COLUMN_PRESETS.length).sort((a, b) => a - b);
-  return { cls: Number(cls) === SPATIAL_STRUCTURE ? SPATIAL_STRUCTURE : ALL_ELEMENTS, group: GROUP_CHOICES.includes(g) ? g : 0, columns: cols, extra: extra.trim(), sums: sums.trim() };
+  const shapes = [...new Set(shape.map(Number))].filter((i) => Number.isInteger(i) && i >= 0 && i < SHAPE_CHOICES.length).sort((a, b) => a - b);
+  return { cls: Number(cls) === SPATIAL_STRUCTURE ? SPATIAL_STRUCTURE : ALL_ELEMENTS, group: GROUP_CHOICES.includes(g) ? g : 0, columns: cols, extra: extra.trim(), sums: sums.trim(), ...(shapes.length ? { shape: shapes } : {}) };
 }
 
 /** 두 설정이 같은 표를 만드는가(목록의 설정과 다르면 「다시 변환」 단추) */
 export function sameTarget(a: ScheduleTarget, b: ScheduleTarget): boolean {
-  return a.cls === b.cls && a.group === b.group && a.extra === b.extra && a.sums === b.sums && a.columns.length === b.columns.length && a.columns.every((c, i) => c === b.columns[i]);
+  return a.cls === b.cls && a.group === b.group && a.extra === b.extra && a.sums === b.sums && String(a.columns) === String(b.columns) && String(a.shape ?? '') === String(b.shape ?? '');
 }
 
 /** 설정이 틀렸으면 앱 대화 상자와 같은 글(읽지 못한 경로·빈 열), 맞으면 null */

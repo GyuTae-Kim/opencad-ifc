@@ -147,6 +147,10 @@ export interface GeomOptions {
   budgetMs?: number;
   /** 원·호 나눔 현 높이(미터, 기본 0.001) */
   chordMetre?: number;
+  /** 원·호의 한 바퀴를 적어도 이만큼 나눈다(53차 — 형상에서 수량을 셈할 때. 그릴 때의 12토막은 넓이가 4.5% 작다) */
+  arcLeast?: number;
+  /** 항목마다 그물을 따로 낸다(53차 — 색이 같은 조각을 합치지 않고 사상 항목도 나눠 쓰지 않는다). 겹친 입체를 가릴 때 */
+  apart?: boolean;
   /** 특징 모서리(GeometryPiece 그물의 edges)를 만든다(기본 true) */
   edges?: boolean;
   /** 모형 번호(GeometryBatch.model) */
@@ -209,6 +213,7 @@ export class Geo {
     if (this.arcFull) step = full / this.arcFull;
     else if (!(r > 0) || this.chord >= r) step = full / 12;
     else step = Math.min(full / 12, Math.max(full / 64, 2 * Math.acos(1 - this.chord / r)));
+    if (!this.arcFull && this.opts.arcLeast) step = Math.min(step, full / this.opts.arcLeast);
     this.arcMost = Math.max(this.arcMost, Math.ceil(full / step - 1e-9));
     return Math.max(1, Math.ceil(Math.abs(sweep) / step - 1e-9));
   }

@@ -3,7 +3,8 @@
  * 숫자는 모형 단위로 맞춘 값(norm)을 쓰고, 단위 기호는 그 척도 단위(모형 단위, 모형이 그 종류를 정하지 않았으면 속성에 붙은 단위)의 것을 붙인다
  * — 같은 값이 같은 칸·같은 무리에 모이고, 속성 칸과 같은 값·같은 단위로 보이게.
  */
-import type { EntityStore, ExpressId, PropPath, PropValue } from '../../contracts';
+import type { EntityStore, ExpressId, PropPath, PropValue, ShapeKey, ShapePath } from '../../contracts';
+import { SHAPE_NAMES } from '../../contracts';
 import { materialOf, propEntry } from './psets';
 import { storeyOf } from './spatial';
 import { typeObjectOf } from './types';
@@ -22,6 +23,16 @@ export interface PathValue {
   /** 논리 값(label은 TRUE·FALSE·UNKNOWN) — 같은 글의 글 값과 가려 범례·일람표 미리 보기가 화면 글로 보인다 */
   logical?: true;
 }
+
+/** 형상에서 셈한 값을 주는 곳(53차 — 셈은 src/worker/quantity.ts가 나눠 받아 하고, 셈하기 전에는 값이 없다) */
+export interface ShapeValues {
+  value(id: ExpressId, path: ShapePath): PathValue | undefined;
+  /** 값을 비운 까닭(사전 열쇠) */
+  why(id: ExpressId, key: ShapeKey): string | undefined;
+}
+const shapes = new WeakMap<EntityStore, ShapeValues>();
+export const setShapeValues = (store: EntityStore, v: ShapeValues): void => void shapes.set(store, v);
+export const shapeValues = (store: EntityStore): ShapeValues | undefined => shapes.get(store);
 
 const labelled = (label: string, v: PropValue): PathValue => (v.k === 'bool' ? { label, logical: true } : { label });
 
@@ -60,6 +71,7 @@ export function pathValue(store: EntityStore, id: ExpressId, path: PropPath): Pa
     if (path.material === 'name') return m.name ? { label: m.name } : undefined;
     return m.thickness === undefined ? undefined : numeric(m.thickness, modelUnits(store).length);
   }
+  if ('shape' in path) return shapes.get(store)?.value(id, path.shape);
   if ('cls' in path) return { label: classOf(store, id) };
   if ('storey' in path) {
     const s = storeyOf(store, id);
@@ -81,6 +93,7 @@ export function pathHeader(path: PropPath): string {
   if ('pset' in path) return `${path.pset}.${path.prop}`;
   if ('qto' in path) return `${path.qto}.${path.q}`;
   if ('material' in path) return path.material === 'name' ? '재질' : '재질 두께';
+  if ('shape' in path) return SHAPE_NAMES[path.shape];
   if ('cls' in path) return '클래스';
   if ('storey' in path) return '층';
   return '형식';

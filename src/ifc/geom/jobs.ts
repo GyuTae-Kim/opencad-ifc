@@ -94,7 +94,7 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
   };
   const hosts: Colored[] = [];
   let missing = 0;
-  const instancing = job.openings.length === 0;
+  const instancing = job.openings.length === 0 && !g.opts.apart;
 
   /** 사상 안쪽 항목의 부분 재질 색(창틀·유리). 부분이 아니면 물려받은 색 */
   const partOr = (it: ExpressId, inherited: Rgba): Rgba => {
@@ -205,7 +205,7 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
   for (const h of hosts) {
     if (!h.mesh.triangleCount) continue;
     // 면마다 색이 다른 그물은 따로 둔다
-    const key = h.mesh.tint ? `f${byColor.size}` : colorKey(h.color);
+    const key = h.mesh.tint || g.opts.apart ? `f${byColor.size}` : colorKey(h.color);
     let e = byColor.get(key);
     if (!e) byColor.set(key, (e = { mesh: new TriMesh(), color: h.color, open: false, ...(h.style ? { style: h.style } : {}) }));
     e.mesh.append(h.mesh);

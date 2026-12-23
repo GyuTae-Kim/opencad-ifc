@@ -49,7 +49,7 @@ export { applicationName, diagnose, type DiagnoseOptions, type Diagnostic } from
 export { colorBy, colorTargets, MAX_GROUPS, NO_VALUE_LABEL, OTHER_LABEL } from './colorby';
 export { mapConversion, mapSet, sceneMap, toMap, trueNorth, type MapConversion } from './georef';
 export { layerList } from './layers';
-export { pathHeader, pathValue, type PathValue } from './paths';
+export { pathHeader, pathValue, setShapeValues, type PathValue } from './paths';
 export {
   ATTRIBUTES_SET_NAME,
   attributeSet,
@@ -78,6 +78,7 @@ export {
   storeyOf,
   UNASSIGNED_CLS,
   UNASSIGNED_NAME,
+  wholeOf,
   type SpatialOptions,
   type SpatialTree,
 } from './spatial';

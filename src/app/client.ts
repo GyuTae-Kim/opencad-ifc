@@ -13,7 +13,7 @@
  *   한쪽 포트는 attachPool로 모델 워커에, 다른 쪽은 GeomPortMessage로 그 형상 워커에 준다.
  */
 import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel } from '../contracts';
-import type { ColorByResult, ElementInfo, PlanSymbols, ScheduleResult } from '../contracts';
+import type { ColorByResult, ElementInfo, Measuring, PlanSymbols, ScheduleResult, ShapeQuantity } from '../contracts';
 import { uiText } from './screen';
 
 /** 워커가 갖춰야 할 것(Worker의 일부 — 시험의 가짜 워커도 이 꼴) */
@@ -135,6 +135,13 @@ export function saveErrorText(e: unknown): string {
   return e instanceof ModelError ? uiText(`저장하지 못했습니다: ${uiText(e.message)}`) : '저장하지 못했습니다.';
 }
 
+/** 오래 걸릴 수 있는 셈(형상에서 셈한 수량 — 53차)을 지켜보는 쪽 */
+export interface Watch {
+  progress?: (fraction: number) => void;
+  /** 참이면 그만둔다 */
+  stopped?: () => boolean;
+}
+
 export interface OpenHandlers {
   onProgress?: (stage: Stage, fraction: number) => void;
   onIndex?: (data: ModelIndexData) => void;
@@ -230,11 +237,24 @@ export class ModelClient {
     const v = await this.query<Uint32Array | number[]>({ q: 'search', filter });
     return v instanceof Uint32Array ? v : Uint32Array.from(v ?? []);
   }
-  colorBy(path: PropPath): Promise<ColorByResult> {
-    return this.query<ColorByResult>({ q: 'colorBy', path });
+  colorBy(path: PropPath, watch?: Watch): Promise<ColorByResult> {
+    return this.gauged<ColorByResult>({ q: 'colorBy', path }, watch);
   }
-  schedule(spec: ScheduleSpec): Promise<ScheduleResult> {
-    return this.query<ScheduleResult>({ q: 'schedule', spec });
+  schedule(spec: ScheduleSpec, watch?: Watch): Promise<ScheduleResult> {
+    return this.gauged<ScheduleResult>({ q: 'schedule', spec }, watch);
+  }
+  /** 요소들의 형상에서 셈한 수량(53차) */
+  measure(ids: Uint32Array, watch?: Watch): Promise<ShapeQuantity[]> {
+    return this.gauged<ShapeQuantity[]>({ q: 'measure', ids }, watch);
+  }
+  /** 형상을 셈해야 하는 질의: 워커가 잠깐씩 나눠 셈하고 진행을 답하면 다시 묻는다(사이사이 다른 질의가 끼어든다). 그만두면 Cancelled */
+  private async gauged<T extends object>(q: Query, watch?: Watch): Promise<T> {
+    for (;;) {
+      const v = await this.query<T | Measuring>(q);
+      if (!('measured' in v)) return v;
+      if (watch?.stopped?.()) throw new Cancelled();
+      watch?.progress?.(v.measured / v.of);
+    }
   }
   guids(ids: Uint32Array): Promise<string[]> {
     return this.query<string[]>({ q: 'guids', ids });

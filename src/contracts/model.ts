@@ -1,4 +1,5 @@
 import type { EntityRef, ExpressId, ModelId, SchemaId, TypeCode } from './ids';
+import type { ShapePath } from './quantity';
 
 type MapRow = [number, number, number, number];
 /** 화면에 처음 한 번 보내는 모형 색인(이전 가능한 typed array 위주) */
@@ -126,7 +127,9 @@ export type PropPath =
   | { material: 'name' | 'thickness' }
   | { cls: true }
   | { storey: true }
-  | { type: true };
+  | { type: true }
+  /** 형상에서 셈한 수량(53차) */
+  | { shape: ShapePath };
 export interface ScheduleSpec { filter: Filter; groupBy: PropPath[]; columns: PropPath[]; sum: PropPath[] }
 export interface ScheduleResult {
   header: string[];
@@ -136,6 +139,12 @@ export interface ScheduleResult {
   logical?: number[];
   /** 단위가 섞여 더하지 않은(totals가 비는) 합계 열 번호 — 미리 보기가 그 까닭을 합계 칸에 적는다(31차) */
   mixed?: number[];
+  /** 칸이 화면 글(사전 열쇠)인 열 번호 — 형상 수량을 비운 까닭(53차). CSV에도 화면 언어로 적는다 */
+  words?: number[];
+  /** 형상 수량을 비운 요소의 까닭(사전 열쇠)과 수(53차) */
+  blank?: [reason: string, count: number][];
+  /** 전체와 부품이 함께 들어 부품의 형상 수량 합계 칸을 비운 요소 수(53차) */
+  nested?: number;
 }
 /** 속성별 색칠 결과: 값 → 요소 id들 */
 export interface ColorByResult {

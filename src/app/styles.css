@@ -1394,9 +1394,12 @@ textarea {
 }
 .field {
   display: grid;
-  grid-template-columns: 90px 1fr;
+  grid-template-columns: 90px minmax(0, 1fr);
   gap: 8px;
   align-items: center;
+}
+.field > span:first-child:lang(ko) {
+  word-break: keep-all;
 }
 .checks {
   display: flex;

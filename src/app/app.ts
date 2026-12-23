@@ -18,7 +18,7 @@ import { openUrlFinalAllowed, openUrlInit, openUrlLink, resolveOpenUrl, type Ope
 import type { ShareLanguage } from 'opencad-site-kit/share-html';
 import type { WeChatLanguage } from 'opencad-site-kit/wechat';
 import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type GridLines, type ModelIndexData, type PropPath, type Rgba, type TypeCode } from '../contracts';
-import { Cancelled, editErrorText, ModelClient, ModelError, openErrorText, propsErrorText, saveErrorText, skippedText, type OpenResult, type Stage } from './client';
+import { Cancelled, editErrorText, ModelClient, ModelError, openErrorText, propsErrorText, saveErrorText, skippedText, type OpenResult, type Stage, type Watch } from './client';
 import { colorByDialog, colorGroups, legendView, type ColorGroup } from './colorby';
 import { loadViewerCore } from './core';
 import { exportName } from './csv';
@@ -215,6 +215,8 @@ export class IfcApp {
   private readonly selected = new Set<ExpressId>();
   private primary: ExpressId | null = null;
   private propsToken = 0;
+  /** 3D 뷰어 조각을 받았는지(속성 칸이 형상 수량까지 한 번에 그린다) */
+  private kitted = false;
   /** 속성 칸에 보이는 요소(같은 요소를 다시 읽는 동안은 앞 표를 둔다) */
   private propsOf: ExpressId | null = null;
   /** 켜 둔 색칠(범례) */
@@ -1616,8 +1618,8 @@ export class IfcApp {
     };
     this.client.element(id).then(
       async (info: ElementInfo) => {
-        // 관계 칸은 3D 뷰어 조각에 든다. 받지 못했으면(따로 알렸다) 그 칸만 뺀다
-        const kit = info.relations && (await loadViewerCore().catch(() => null));
+        // 관계 칸과 형상 수량 칸은 3D 뷰어 조각에 든다. 받지 못했으면(따로 알렸다) 그 칸만 뺀다
+        const kit = info.relations || this.kitted ? await loadViewerCore().catch(() => null) : null;
         if (token !== this.propsToken) return;
         const view = propsView(
           info,
@@ -1628,8 +1630,19 @@ export class IfcApp {
             reach: () => withSameType(this.index?.types ?? [], targets()),
           },
           this.selected.size,
-          kit && kit.relationsView(info.relations!, { select: (ids) => this.select(ids), selectGroup: (g) => void this.selectGroup(g, id) }),
+          kit && info.relations && kit.relationsView(info.relations, { select: (ids) => this.select(ids), selectGroup: (g) => void this.selectGroup(g, id) }),
         );
+        // 조각을 아직 받는 중이면 속성부터 보이고 형상 수량은 받은 뒤 끼운다
+        const shape = (k: Awaited<ReturnType<typeof loadViewerCore>>): void => {
+          this.kitted = true;
+          if (token !== this.propsToken) return;
+          const all = [...this.selected];
+          const solid = all.filter((x) => !(this.tree && this.tree.flagsOf(x) & TREE_SPATIAL));
+          const el = k.shapeView(all.length > 1 ? (solid.length ? solid : all) : [id], { measure: (ids, watch) => this.client.measure(ids, watch), stopped: () => token !== this.propsToken, doc: this.index! });
+          (view.querySelector('.relations') ?? view.lastElementChild)!.before(el);
+        };
+        if (kit) shape(kit);
+        else void loadViewerCore().then(shape, () => undefined);
         this.markIssues = () => this.issuePanel?.mark(info.guid, view);
         this.markIssues();
         replaceProps(box, view);
@@ -1886,7 +1899,7 @@ export class IfcApp {
       ),
     );
     b.xray.addEventListener('click', () => this.setXray());
-    b.color.addEventListener('click', () => this.index && colorByDialog((p) => this.colorBy(p)));
+    b.color.addEventListener('click', () => this.index && colorByDialog((p, watch) => this.colorBy(p, watch)));
     b.schedule.addEventListener('click', () => void this.openSchedule());
     b.undo.addEventListener('click', () => void this.undo());
     b.redo.addEventListener('click', () => void this.redo());
@@ -2117,8 +2130,8 @@ export class IfcApp {
     this.say(this.status.measure, (m && this.mtool?.distanceLines(m)[0]) || '두 점을 누르세요');
   }
 
-  private async colorBy(path: PropPath): Promise<void> {
-    this.paint(path, colorGroups(await this.client.colorBy(path)));
+  private async colorBy(path: PropPath, watch?: Watch): Promise<void> {
+    this.paint(path, colorGroups(await this.client.colorBy(path, watch)));
   }
 
   /** 고친 뒤 켜 둔 색칠을 새 값으로 다시(24차 — 전에는 색칠을 다시 고를 때까지 범례와 색이 앞 값이었다). 남은 값의 색은 그대로 */
@@ -2165,7 +2178,7 @@ export class IfcApp {
     if (d !== this.index) return;
     part.scheduleDialog(
       {
-        schedule: (spec) => this.client.schedule(spec),
+        schedule: (spec, watch) => this.client.schedule(spec, watch),
         save: (blob, name) => void saveBlob(blob, name).then((out) => {
           if (out.via !== 'cancelled') trackExport('csv');
         }),
