@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import { IfcApp } from '../../src/app/app';
-import { ModelClient, type WorkerLike } from '../../src/app/client';
+import { ModelClient } from '../../src/app/client';
 import { installLocalization } from '../../src/app/i18n';
-import type { PropPath, ToModel } from '../../src/contracts';
-import { ModelSession } from '../../src/worker/session';
+import type { PropPath } from '../../src/contracts';
 import { FakeWorker, smallIndex, tick, wallInfo, until } from './fakes';
+import { LocalWorker } from './localworker';
 
 const HANGUL = /[가-힣]/;
 
@@ -69,25 +69,6 @@ describe('localization layer', () => {
   });
 });
 
-/** 실제 모델 세션을 같은 스레드에서 돌리는 워커 대역(메시지는 다음 차례에 넘긴다) */
-class SessionWorker implements WorkerLike {
-  onmessage: ((ev: MessageEvent) => unknown) | null = null;
-  onerror: ((ev: ErrorEvent) => unknown) | null = null;
-  onmessageerror: ((ev: MessageEvent) => unknown) | null = null;
-  terminated = false;
-  private readonly session = new ModelSession((data) => {
-    setTimeout(() => {
-      if (!this.terminated) this.onmessage?.({ data } as MessageEvent);
-    }, 0);
-  });
-  postMessage(message: unknown): void {
-    void Promise.resolve().then(() => this.session.receive(message as ToModel));
-  }
-  terminate(): void {
-    this.terminated = true;
-  }
-}
-
 const gid = (n: number) => '0' + String(n).padStart(21, '0');
 
 /**
@@ -148,7 +129,7 @@ async function openKorean(path: string) {
   history.replaceState(null, '', path);
   document.body.innerHTML = '<div id="app"></div>';
   const root = document.getElementById('app')!;
-  const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+  const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new LocalWorker() }), noViewer: true });
   app.mount();
   dispose = await installLocalization(root);
   await expect(app.openFile(new Blob([koreanIfc()]), '한국어.ifc')).resolves.toBe(true);
@@ -287,7 +268,7 @@ describe('path names typed in the screen language (16차)', () => {
     history.replaceState(null, '', '/de/');
     document.body.innerHTML = '<div id="app"></div>';
     const root = document.getElementById('app')!;
-    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new LocalWorker() }), noViewer: true });
     app.mount();
     dispose = await installLocalization(root);
     await expect(app.openFile(new Blob([layeredIfc()]), 'l.ifc')).resolves.toBe(true);
@@ -319,7 +300,7 @@ describe('path names typed in the screen language (16차)', () => {
     history.replaceState(null, '', '/en/');
     document.body.innerHTML = '<div id="app"></div>';
     const root = document.getElementById('app')!;
-    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new LocalWorker() }), noViewer: true });
     app.mount();
     dispose = await installLocalization(root);
     await expect(app.openFile(new Blob([layeredIfc()]), 'l.ifc')).resolves.toBe(true);

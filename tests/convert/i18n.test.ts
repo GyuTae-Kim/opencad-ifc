@@ -10,16 +10,15 @@ import { resolvePages } from 'opencad-site-kit/seo/pages';
 import { catalogs, languages, languageUrl, normalize, translate } from '../../site/i18n.mjs';
 import metadata from '../../site/metadata.json' with { type: 'json' };
 import { pages } from '../../site/pages.mjs';
-import { ModelClient, type WorkerLike } from '../../src/app/client';
+import { ModelClient } from '../../src/app/client';
 import { installLocalization } from '../../src/app/i18n';
-import type { ToModel } from '../../src/contracts';
 import { CsvMaker } from '../../src/convert/make';
 import { type CsvWork, mountCsvConverter } from '../../src/convert/page';
 import { csvSummary, type CsvFile } from '../../src/convert/rules';
 import { openIfc } from '../../src/ifc/parse/open';
-import { ModelSession } from '../../src/worker/session';
 import { jsonStrings, koreanLiterals } from '../app/strings';
 import { until } from '../app/fakes';
+import { LocalWorker } from '../app/localworker';
 
 const root = join(import.meta.dirname, '../..');
 const others = languages.filter((l) => l.code !== 'ko').map((l) => l.code);
@@ -69,25 +68,6 @@ function leftovers(el: Element): string[] {
   };
   walk(el);
   return out;
-}
-
-/** 모델 워커 대역: 메시지를 같은 스레드의 ModelSession에 넘긴다(답은 다음 시계 차례에) */
-class SessionWorker implements WorkerLike {
-  onmessage: ((ev: MessageEvent) => unknown) | null = null;
-  onerror: ((ev: ErrorEvent) => unknown) | null = null;
-  onmessageerror: ((ev: MessageEvent) => unknown) | null = null;
-  terminated = false;
-  private readonly session = new ModelSession((data) => {
-    setTimeout(() => {
-      if (!this.terminated) this.onmessage?.({ data } as MessageEvent);
-    }, 0);
-  });
-  postMessage(message: unknown): void {
-    void Promise.resolve().then(() => this.session.receive(message as ToModel));
-  }
-  terminate(): void {
-    this.terminated = true;
-  }
 }
 
 let dispose: (() => void) | undefined;
@@ -194,7 +174,7 @@ describe('IFC CSV converter translations', () => {
     document.body.innerHTML = doc.body.innerHTML;
     const app = document.getElementById('app')!;
     // 진짜 변환기(모델 워커 본체를 같은 스레드에서)로 IFC가 아닌 파일을 넣는다
-    const maker = new CsvMaker(new ModelClient({ createModelWorker: () => new SessionWorker() }));
+    const maker = new CsvMaker(new ModelClient({ createModelWorker: () => new LocalWorker() }));
     mountCsvConverter(app, maker);
     dispose = await installLocalization(app, undefined, { page });
     const input = app.querySelector<HTMLInputElement>('#cv-input')!;

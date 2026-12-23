@@ -21,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { trackExport } from 'opencad-site-kit/analytics';
 import type { Viewer3d } from 'opencad-viewer3d';
 import { IfcApp, PLAN_DXF_HINT, readBytes, SECTION_DXF_HINT } from '../../src/app/app';
-import { ModelClient, type WorkerLike } from '../../src/app/client';
+import { ModelClient } from '../../src/app/client';
 import { exportName } from '../../src/app/csv';
 import { closeMenu } from '../../src/app/menu';
 import { groupLoops, lookBeyond, traceLoops } from '../../src/app/beyond';
@@ -41,6 +41,7 @@ import type { DoorSwing, FromModel, GeometryBatch, ModelIndexData, PlanSymbols, 
 import { featureEdges } from '../../src/ifc/geom/pack';
 import { ModelSession } from '../../src/worker/session';
 import { tick, until } from './fakes';
+import { LocalWorker } from './localworker';
 
 vi.mock('opencad-site-kit/analytics', async (importOriginal) => ({ ...(await importOriginal<typeof import('opencad-site-kit/analytics')>()), trackExport: vi.fn() }));
 
@@ -66,7 +67,8 @@ interface DxfRead {
 const all = (o: DxfObject, code: number): string[] => o.codes.filter(([c]) => c === code).map(([, v]) => v);
 const one = (o: DxfObject, code: number): string => {
   const v = all(o, code);
-  expect(v, `${o.type} ${code}`).toHaveLength(1);
+  // DXF 하나에 수천 번 부른다: 어긋날 때만 expect를 만든다
+  if (v.length !== 1) expect(v, `${o.type} ${code}`).toHaveLength(1);
   return v[0]!;
 };
 /** 주인(330): 반응자 묶음(102 {ACAD_REACTORS … 102 }) 밖의 첫 330 */
@@ -138,11 +140,11 @@ function readDxf(text: string): DxfRead {
   expect(lines.length % 2, '줄 짝').toBe(0);
   const pairs: [number, string][] = [];
   for (let i = 0; i < lines.length; i += 2) {
-    expect(lines[i], `줄 ${i + 1}`).toMatch(/^ *\d{1,4}$/);
+    if (!/^ *\d{1,4}$/.test(lines[i]!)) expect.unreachable(`줄 ${i + 1}: ${lines[i]}`);
     const code = Number(lines[i]);
     const v = lines[i + 1]!;
     // 실수 값(10~59 · 210~239): 지수 꼴 없이
-    if ((code >= 10 && code <= 59) || (code >= 210 && code <= 239)) expect(v, `실수 ${code}`).toMatch(/^-?\d+\.\d+$/);
+    if (((code >= 10 && code <= 59) || (code >= 210 && code <= 239)) && !/^-?\d+\.\d+$/.test(v)) expect.unreachable(`실수 ${code}: ${v}`);
     pairs.push([code, v]);
   }
   expect(pairs[pairs.length - 1], '끝').toEqual([0, 'EOF']);
@@ -155,7 +157,7 @@ function readDxf(text: string): DxfRead {
     const name = pairs[i + 1]![1];
     let j = i + 2;
     while (j < pairs.length && !(pairs[j]![0] === 0 && pairs[j]![1] === 'ENDSEC')) {
-      expect(pairs[j], '절 안 SECTION').not.toEqual([0, 'SECTION']);
+      if (pairs[j]![0] === 0 && pairs[j]![1] === 'SECTION') expect.unreachable(`절 안 SECTION: ${j}`);
       j++;
     }
     expect(j < pairs.length, `${name} ENDSEC`).toBe(true);
@@ -180,7 +182,7 @@ function readDxf(text: string): DxfRead {
     for (const [c, v] of b) {
       if (c === 0) out.push({ type: v, codes: [] });
       else {
-        expect(out.length, `객체 밖 ${c}`).toBeGreaterThan(0);
+        if (!out.length) expect.unreachable(`객체 밖 ${c}`);
         out[out.length - 1]!.codes.push([c, v]);
       }
     }
@@ -251,9 +253,9 @@ function readDxf(text: string): DxfRead {
   const layerNames = new Set(tables.find((t) => t.name === 'LAYER')!.records.map((l) => one(l, 2)));
   const entities = objects(body('ENTITIES'));
   for (const e of entities) {
-    expect(['LINE', 'LWPOLYLINE', 'HATCH', 'ARC', 'TEXT']).toContain(e.type);
-    expect(one(e, 330), '도형 주인 = *Model_Space').toBe(model);
-    expect(layerNames.has(one(e, 8)), `도면층 ${one(e, 8)}`).toBe(true);
+    if (!['LINE', 'LWPOLYLINE', 'HATCH', 'ARC', 'TEXT'].includes(e.type)) expect.unreachable(`종류 ${e.type}`);
+    if (one(e, 330) !== model) expect(one(e, 330), '도형 주인 = *Model_Space').toBe(model);
+    if (!layerNames.has(one(e, 8))) expect.unreachable(`없는 도면층 ${one(e, 8)}`);
     if (e.type === 'LWPOLYLINE') {
       expect(all(e, 100)).toEqual(['AcDbEntity', 'AcDbPolyline']);
       const n = Number(one(e, 90));
@@ -278,7 +280,7 @@ function readDxf(text: string): DxfRead {
       expect(Number(one(e, 40))).toBeGreaterThan(0);
       recordOf('STYLE', one(e, 7));
     } else {
-      expect(all(e, 100)).toEqual(['AcDbEntity', 'AcDbLine']);
+      if (all(e, 100).join() !== 'AcDbEntity,AcDbLine') expect(all(e, 100)).toEqual(['AcDbEntity', 'AcDbLine']);
       for (const c of [10, 20, 30, 11, 21, 31]) one(e, c);
     }
   }
@@ -346,13 +348,13 @@ function readDxf(text: string): DxfRead {
     ...tables.flatMap((t) => [t.handle, ...t.records.map(recordHandle)]),
     ...[...blocks, ...entities, ...objs].map((o) => one(o, 5)),
   ];
-  for (const h of handles) expect(h).toMatch(/^[0-9A-F]{1,16}$/);
+  expect(handles.filter((h) => !/^[0-9A-F]{1,16}$/.test(h))).toEqual([]);
   expect(new Set(handles).size, '핸들 겹침').toBe(handles.length);
   const seed = parseInt(header.get('$HANDSEED')![0]!, 16);
-  for (const h of handles) expect(parseInt(h, 16), `핸들 ${h} < $HANDSEED`).toBeLessThan(seed);
+  expect(handles.filter((h) => !(parseInt(h, 16) < seed)), '$HANDSEED보다 작지 않은 핸들').toEqual([]);
   const known = new Set(handles);
   for (const o of [...tables.flatMap((t) => t.records), ...blocks, ...entities, ...objs])
-    for (const code of [330, 331, 340, 350, 390]) for (const h of all(o, code)) if (h !== '0') expect(known.has(h), `${o.type} ${code} ${h}`).toBe(true);
+    for (const code of [330, 331, 340, 350, 390]) for (const h of all(o, code)) if (h !== '0' && !known.has(h)) expect.unreachable(`없는 핸들: ${o.type} ${code} ${h}`);
   // 선 종류 무늬(20차 DASHED): 73 = 49·74의 수, 40 = 길이의 합. 무늬를 쓰면 $LTSCALE이 있다
   for (const l of tables.find((t) => t.name === 'LTYPE')!.records) {
     const dashes = all(l, 49).map(Number);
@@ -371,7 +373,7 @@ function hatchLoops(e: DxfObject): [number, number][][] {
   const c = e.codes.slice(e.codes.findIndex(([k, v]) => k === 100 && v === 'AcDbHatch') + 1);
   let at = 0;
   const take = (code: number): string => {
-    expect(c[at]?.[0], `HATCH 칸 ${at}`).toBe(code);
+    if (c[at]?.[0] !== code) expect(c[at]?.[0], `HATCH 칸 ${at}`).toBe(code);
     return c[at++]![1];
   };
   expect([take(10), take(20)]).toEqual(['0.0', '0.0']);
@@ -1528,25 +1530,6 @@ END-ISO-10303-21;
 
 // ───────────────────────── 앱 문서 메뉴 ─────────────────────────
 
-/** 실제 모델 세션을 같은 스레드에서 돌리는 워커 대역(메시지는 다음 차례에 넘긴다) */
-class SessionWorker implements WorkerLike {
-  onmessage: ((ev: MessageEvent) => unknown) | null = null;
-  onerror: ((ev: ErrorEvent) => unknown) | null = null;
-  onmessageerror: ((ev: MessageEvent) => unknown) | null = null;
-  terminated = false;
-  private readonly session = new ModelSession((data) => {
-    setTimeout(() => {
-      if (!this.terminated) this.onmessage?.({ data } as MessageEvent);
-    }, 0);
-  });
-  postMessage(message: unknown): void {
-    void Promise.resolve().then(() => this.session.receive(message as ToModel));
-  }
-  terminate(): void {
-    this.terminated = true;
-  }
-}
-
 /** 층 평면·단면에 쓰는 뷰어 기능만 흉내 낸 가짜(단면 평면 목록·투영·고르기 알림) — 나머지는 아무 일 없음 */
 class FakeViewer {
   planes: { normal: number[]; offset: number; id?: string; axis?: 'x' | 'y' | 'z' }[] = [];
@@ -1623,7 +1606,7 @@ async function sampleApp(file: Uint8Array = readFileSync(SAMPLE)): Promise<{ app
   document.body.innerHTML = '<div id="app"></div>';
   const root = document.getElementById('app')!;
   const box: { fake?: FakeViewer } = {};
-  const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), viewer: () => asViewer((box.fake = new FakeViewer())) });
+  const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new LocalWorker() }), viewer: () => asViewer((box.fake = new FakeViewer())) });
   app.mount();
   apps.push(app);
   expect(await app.openFile(new Blob([file as Uint8Array<ArrayBuffer>]), 'opencad-sample-house.ifc')).toBe(true);

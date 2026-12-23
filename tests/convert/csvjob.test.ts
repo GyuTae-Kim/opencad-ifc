@@ -7,51 +7,29 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import '../../site/i18n.mjs';
-import { ModelClient, type WorkerLike } from '../../src/app/client';
+import { ModelClient } from '../../src/app/client';
 import { exportName } from '../../src/app/csv';
 import { TreeModel } from '../../src/app/tree';
 import { scheduleDialog } from '../../src/app/schedule';
 import { setScreenLanguage } from '../../src/app/screen';
-import type { ModelIndexData, ToModel } from '../../src/contracts';
+import type { ModelIndexData } from '../../src/contracts';
 import { DIAGNOSTIC_TEXT } from '../../src/app/panels';
 import { CsvMaker, elementCount, OPEN_WARNINGS, openNotes } from '../../src/convert/make';
 import { ConvertFailed, type CsvFile, DEFAULT_TARGET, NO_ROWS, readBytes, type ScheduleTarget, targetProblem } from '../../src/convert/rules';
 import { zipStored } from '../../src/ifc/write/zip';
-import { ModelSession } from '../../src/worker/session';
 import { file, type Part } from '../app/house';
 import { solidIfc } from '../worker/solidifc';
 import { zip } from '../ifc/parse/zip';
 import { until } from '../app/fakes';
+import { LocalWorker } from '../app/localworker';
 
 const root = join(import.meta.dirname, '../..');
 const SAMPLE = readFileSync(join(root, 'public/samples/opencad-sample-house.ifc'));
 const fixture = (name: string) => readFileSync(join(root, 'tests/ifc/write/fixtures', name));
 
-/** 모델 워커 대역: 메시지를 같은 스레드의 ModelSession에 넘기고(다음 차례에), 답은 다음 시계 차례에 onmessage로 */
-class SessionWorker implements WorkerLike {
-  onmessage: ((ev: MessageEvent) => unknown) | null = null;
-  onerror: ((ev: ErrorEvent) => unknown) | null = null;
-  onmessageerror: ((ev: MessageEvent) => unknown) | null = null;
-  readonly got: string[] = [];
-  terminated = false;
-  private readonly session = new ModelSession((data) => {
-    setTimeout(() => {
-      if (!this.terminated) this.onmessage?.({ data } as MessageEvent);
-    }, 0);
-  });
-  postMessage(message: unknown): void {
-    const m = message as ToModel;
-    this.got.push(m.t);
-    void Promise.resolve().then(() => this.session.receive(m));
-  }
-  terminate(): void {
-    this.terminated = true;
-  }
-}
-
 function harness() {
-  const workers: SessionWorker[] = [];
-  const client = new ModelClient({ createModelWorker: () => workers[workers.push(new SessionWorker()) - 1]! });
+  const workers: LocalWorker[] = [];
+  const client = new ModelClient({ createModelWorker: () => workers[workers.push(new LocalWorker()) - 1]! });
   return { workers, client, maker: new CsvMaker(client) };
 }
 
@@ -71,7 +49,7 @@ async function convert(maker: CsvMaker, bytes: Uint8Array, name: string, t: Sche
 
 /** 앱 「일람표」 대화 상자로 같은 고르기를 해 「CSV 저장」이 넘기는 파일. count = 상태 막대의 「요소 n개」 */
 async function appCsv(bytes: Uint8Array, name: string, t: ScheduleTarget): Promise<{ blob: Blob; name: string; count: number; note: string; foot: string[][] }> {
-  const client = new ModelClient({ createModelWorker: () => new SessionWorker() });
+  const client = new ModelClient({ createModelWorker: () => new LocalWorker() });
   const { done } = client.open(1, name, bufferOf(bytes), { geometry: false });
   const index = (await done).index as ModelIndexData;
   let saved: { blob: Blob; name: string } | undefined;
