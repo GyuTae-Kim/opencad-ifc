@@ -183,10 +183,11 @@ describe('구멍 요청과 부재', () => {
 
 describe('관의 기둥과 요청', () => {
   it('비스듬한 관이 요청 안에 드는지가 점을 찍어 본 것과 같다', () => {
-    const roll = dice(7);
+    // 51차: 400개에서 줄이며, 전에 나온 갈래 58가지(답 × 기운 쪽·요청의 자리·짧은 요청·굵기·두께) 가운데 「건너뜀」 셋을 뺀 모두를 덮는 씨를 골랐다
+    const roll = dice(80);
     const seen: Record<string, number> = {};
     let skipped = 0;
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 90; i++) {
       const to = anyTurn(roll);
       const t = 0.1 + roll() * 0.3;
       const wall = [box([0, 0, 0], [L, t / 2, H], to), box([0, t / 2, 0], [L, t / 2, H], to)];
@@ -227,7 +228,7 @@ describe('관의 기둥과 요청', () => {
       expect(got, JSON.stringify({ i, r, D, a, t, y0, y1, out, deepest })).toBe(want);
       seen[String(want)] = (seen[String(want)] ?? 0) + 1;
     }
-    expect([seen, skipped]).toEqual([{ in: 108, off: 117, null: 166 }, 9]);
+    expect([seen, skipped]).toEqual([{ in: 24, off: 23, null: 38 }, 5]);
   });
 
   it('볼록하지 않은 요청과 닫히지 않은 요청', () => {
@@ -247,10 +248,11 @@ describe('관의 기둥과 요청', () => {
 
 describe('47차 셈에서 고친 것', () => {
   it('켜로 나뉜 벽을 지나는 관도 같은 셈과 맞는다: 켜의 경계나 켜 속에서 끝난 관·짧은 조각까지', () => {
-    const roll = dice(4807);
+    // 51차: 300개에서 줄였다. 갈래(답 × 켜의 수·틈·구멍 난 켜·끝의 자리)는 129가지에서 134가지가 되었다
+    const roll = dice(857);
     const seen: Record<string, number> = {};
     let count = 0;
-    for (let i = 0; i < 300; i++) {
+    for (let i = 0; i < 150; i++) {
       const to = i % 5 ? anyTurn(roll) : plain;
       const { layers, hole } = anyWall(roll);
       const [p, q] = anyReach(roll, layers);
@@ -260,11 +262,16 @@ describe('47차 셈에서 고친 것', () => {
       const [x, z] = [[(hole[0] + hole[1]) / 2, hole[0] + r / 4, 3][i % 3]!, (hole[2] + hole[3]) / 2];
       const got = finish(passesOf(shape(pipe(x, z, r, p, q, 24, to)), shape(layers.map((l) => layerMesh(l, to))), layers.some((l) => l.hole)));
       const want = answer(layers, [x - r, x + r, z - r, z + r], p, q).filter((w) => w !== 'part');
-      expect(got.list.map((w) => `${w.doubt ?? w.state} ${mm(w.t)}`).sort(), JSON.stringify({ i, layers, p, q, x, z, r })).toEqual(want);
+      // 두께는 글로 견주지 않는다: 312.7501 mm는 좌표의 끝자리에 따라 312.7이나 312.8로 적힌다
+      const note = JSON.stringify({ i, layers, p, q, x, z, r });
+      const own = got.list.map((w) => ({ s: w.doubt ?? w.state, t: w.t * 1000 })).sort((a, b) => (a.s < b.s ? -1 : a.s > b.s ? 1 : a.t - b.t));
+      const told = want.map((w) => w.split(' ')).map(([s, t]) => ({ s: s!, t: Number(t) })).sort((a, b) => (a.s < b.s ? -1 : a.s > b.s ? 1 : a.t - b.t));
+      expect(own.map((w) => w.s), note).toEqual(told.map((w) => w.s));
+      own.forEach((w, k) => expect(Math.abs(w.t - told[k]!.t), note).toBeLessThan(0.06));
       count++;
       for (const w of want.length ? want : ['없음']) seen[w.split(' ')[0]!] = (seen[w.split(' ')[0]!] ?? 0) + 1;
     }
-    expect([count, seen]).toEqual([250, { hole: 8, none: 100, short: 23, 없음: 146 }]);
+    expect([count, seen]).toEqual([126, { hole: 12, none: 51, short: 14, 없음: 66 }]);
   });
   const layer = (y: number, t: number, to: Turn): Mesh3d => box([0, y, 0], [4, t, 3], to);
   it('켜의 경계에서 끝난 관은 어느 쪽에서 들어왔든 속에서 끝난 것이다', () => {

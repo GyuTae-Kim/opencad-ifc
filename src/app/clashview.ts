@@ -931,7 +931,7 @@ export class ClashPanel {
               inner >= 0 ? line('안에 든 것', data(named(r, inner).name || `#${r.id[inner]}`)) : null,
               x.kind === 'same' ? line('겹친 꼴', '같은 자리에 똑같이 겹쳤습니다. 두 번 넣은 요소일 수 있습니다.') : null,
               x.kind === 'sheet' ? line('겹친 꼴', '면만 있는 형상이 뚫고 지나갔습니다.') : null,
-              x.shell ? line('겹친 꼴', '판이 얇은 속 빈 설비가 뚫고 지나갔습니다. 깊이는 속이 찬 것으로 보고 잰 것입니다.') : null,
+              x.shell ? line('겹친 꼴', '판이 얇은 설비입니다. 깊이는 속이 찬 것으로 보고 쟀고, 속을 메울 수 없는 꼴이면 판이 들어간 거리입니다.') : null,
               x.why ? line(w.usual, WHYS[x.why]!) : null,
               line(x.to ? '가장 가까운 두 점' : '자리', ...(x.to ? [x.at, x.to] : [x.at]).map((p) => h('div', { translate: 'no' }, `${p.map((v, k) => (v + shift[k]!).toFixed(3)).join(', ')} m`))),
             ),

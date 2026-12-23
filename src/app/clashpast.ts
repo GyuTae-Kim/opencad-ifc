@@ -129,7 +129,7 @@ export const REASONS = [
   '앞 CSV에 없어졌거나 요소가 지워진 것으로 적힌 짝입니다.',
   'GlobalId가 다르지만 자리가 같아 앞의 줄과 맞췄습니다.',
   '거른 채 저장한 CSV라, 앞에는 상태가 달라 빠졌을 수 있습니다.',
-  '앞의 앱은 얇은 속 빈 덕트가 뚫은 것을 찾지 못했습니다. 그때도 겹쳤을 수 있습니다.',
+  '앞의 앱은 판이 얇은 설비가 이렇게 겹친 것을 찾지 못했습니다. 그때도 겹쳤을 수 있습니다.',
 ] as const;
 const [NO_KEY, SIZE_THEN, FILE_THEN, SCOPE_THEN, HIDDEN_THEN, SIZE_NOW, SCOPE_NOW, NO_SHAPE, DEAD, AGAIN, SHELL_THEN] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14] as const;
 
@@ -252,8 +252,8 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
       else if (x.kind !== 'same' && (terms.find === 'gap' ? mm >= laws[law]!.gap : mm < terms.mm)) d.now[i] = SIZE_THEN;
       else if ((terms.only && terms.only !== chip(x)) || (terms.unseen && hid(x))) d.now[i] = HIDDEN_THEN;
     }
-    // 48차까지의 앱이 저장한 것(조건이 없는 옛 CSV까지)이면
-    if (!d.now[i] && x.shell && !terms?.shell) d.now[i] = SHELL_THEN;
+    // 이렇게 겹친 것을 찾기 전의 앱이 저장한 것(조건이 없는 옛 CSV까지)이면
+    if (!d.now[i] && x.shell && x.shell > Number(terms?.shell ?? 0)) d.now[i] = SHELL_THEN;
     const fresh = !d.now[i];
     if (fresh && past.gone.has(keyOf(x)!)) d.now[i] = AGAIN;
     put(fresh ? 'new' : 'unsure', i);

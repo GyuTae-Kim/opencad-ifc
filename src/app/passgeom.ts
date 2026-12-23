@@ -16,6 +16,7 @@
  */
 import { BoxTree, clashOf, corner, inside, shapeOf, treeOf, type Clash, type Shape, type Solid, type Soup } from './clashgeom';
 import { gapOf } from './gapgeom';
+import { capped } from './shellcap';
 
 export type V3 = [number, number, number];
 export type P2 = [number, number];
@@ -107,9 +108,9 @@ function middle(P: readonly P2[]): { area: number; c: P2 } {
 
 /** 점이 다각형 밖으로 나간 만큼(안이면 음수) */
 export const outside = (S: readonly V3[], p: P2): number => S.reduce((m, [a, b, c]) => Math.max(m, a * p[0] + b * p[1] - c), -Infinity);
-const alike = (P: readonly P2[], Q: readonly P2[]): boolean => {
+const alike = (P: readonly P2[], Q: readonly P2[], slack = LEAST): boolean => {
   const [s, t] = [sidesOf(P), sidesOf(Q)];
-  return P.every((p) => outside(t, p) <= LEAST) && Q.every((p) => outside(s, p) <= LEAST);
+  return P.every((p) => outside(t, p) <= slack) && Q.every((p) => outside(s, p) <= slack);
 };
 const moved = (P: readonly P2[], x: number, y: number): P2[] => P.map((p) => [p[0] + x, p[1] + y]);
 
@@ -882,7 +883,8 @@ export function* passesOf(run: Shape, member: Shape, holed: boolean): Generator<
   const s = spineOf(run);
   const x = !along && !ends.length && s && (yield* bored(member, s));
   if (x) return { list: [x.pass], bars: [x.bar], ends: [], miss: null };
-  if (!(yield* clashOf(run, member, LEAST))) return { list, bars, ends, miss: null };
+  // 판이 얇은 속 빈 덕트도 겹친 곳 찾기와 같은 셈으로 센다(51차 — 전에는 끝이 벽 속에 있어도 세지 않았다)
+  if (!(yield* clashOf(run, member, LEAST)) && !(yield* sunk(run, member, LEAST))) return { list, bars, ends, miss: null };
   if (along) return { list, bars, ends, miss: 'along' };
   if (ends.length) return { list, bars, ends, miss: 'end' };
   if (edge) return { list, bars, ends, miss: 'edge' };
@@ -891,13 +893,102 @@ export function* passesOf(run: Shape, member: Shape, holed: boolean): Generator<
   return { list, bars, ends, miss: one || reach ? 'end' : 'along' };
 }
 
+/** 판이 얇은 껍질인지: 부피 ÷ 겉넓이의 두 배는 판의 두께, 속이 찬 관이면 반지름이다. 뚜렷이 두꺼운 것은 판이 겹친 데에 최소 깊이의 공이 들어 clashOf가 찾는다 */
+export const thin = (s: Shape, least: number): boolean => !s.sheet && !!s.solids.length && (2 * s.vol) / s.area <= least * SOLID;
+/** 그 형상의 겉면만: 상대의 속으로 얼마나 들어갔는지 잴 때 */
+const skins = new WeakMap<Shape, Shape>();
+function skinOf(s: Shape): Shape {
+  let had = skins.get(s);
+  if (!had) {
+    const all = s.solids.length === 1 ? s.solids[0]! : joined(s.solids);
+    skins.set(s, (had = { solids: [], sheet: { ...all, rim: new Float64Array(0), rimTree: null }, box: s.box, tris: all.n, vol: 0, area: 0, tree: null }));
+  }
+  return had;
+}
+function joined(list: readonly Soup[]): Soup {
+  const n = list.reduce((sum, x) => sum + x.n, 0);
+  const out: Soup = { n, P: new Float64Array(n * 9), N: new Float64Array(n * 3), box: new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]), tree: null };
+  let t = 0;
+  for (const x of list) {
+    out.P.set(x.P, t * 9);
+    out.N.set(x.N, t * 3);
+    t += x.n;
+    for (let k = 0; k < 3; k++) [out.box[k], out.box[k + 3]] = [Math.min(out.box[k]!, x.box[k]!), Math.max(out.box[k + 3]!, x.box[k + 3]!)];
+  }
+  return out;
+}
+
+/** 얇은 껍질의 속을 메운 것(51차). 곧은 것은 단면으로 뽑은 기둥이고, 엘보·티·축소관은 트인 끝을 막은 것이다. 메울 수 없으면 null, 메워도 그대로면(널·속이 찬 가는 관) 속이 비지 않은 것이다 */
+const fulls = new WeakMap<Shape, { it: Shape | null; bare: boolean }>();
+export function* fullOf(s: Shape): Generator<void, { it: Shape | null; bare: boolean }> {
+  const had = fulls.get(s);
+  if (had) return had;
+  const spine = spineOf(s);
+  let it: Shape | null = null;
+  // 단면이 처음부터 끝까지 같으면 곧은 것이다. 곧지만 이음 테두리나 가지가 달려 단면 밖으로 나간 데가 있으면 먼저 끝을 막아 본다
+  const S = spine && sidesOf(spine.P);
+  const plain = !!S && s.solids.every(({ P }) => {
+    for (let o = 0; o < P.length; o += 3) if (outside(S, [dot(spine.u, P.subarray(o, o + 3)), dot(spine.v, P.subarray(o, o + 3))]) > LEAST) return false;
+    return true;
+  });
+  if (!plain) {
+    const list: Float64Array[] = [];
+    for (const x of s.solids) {
+      const P = yield* capped(x);
+      if (P) list.push(P);
+    }
+    if (list.length === s.solids.length) it = yield* shapeOf(list.map((P) => ({ id: 'full', positions: P as unknown as Float32Array, color: [1, 1, 1, 1], closed: true })));
+  }
+  if (!it && spine) it = yield* prism({ n: spine.d, u: spine.u, v: spine.v }, spine.P, spine.lo, spine.hi, [0, 0]);
+  const bare = !!it && !(it.vol > s.vol * 1.2);
+  const got = { it: bare ? null : it, bare };
+  fulls.set(s, got);
+  return got;
+}
+/** 두 곧은 것의 단면이 같은 자리에 똑같이 놓였는지: 어긋남이 얇은 쪽 판의 절반 안. 이음 고리나 보온재처럼 판 하나만큼 크거나 작은 것은 끼운 것이라 아니다 */
+function coincide(a: Shape, b: Shape): boolean {
+  const [p, q] = [spineOf(a), spineOf(b)];
+  // 축이 거꾸로 적힌 것도 나란한 것이다
+  if (!p || !q || Math.abs(dot(p.d, q.d)) < 1 - 5e-7) return false;
+  const slack = Math.min(...[a, b].map((s) => s.vol / s.area));
+  const mid = (p.lo + p.hi) / 2;
+  const P = hull(p.P.map((c): P2 => {
+    const x = [0, 1, 2].map((k) => p.u[k]! * c[0] + p.v[k]! * c[1] + p.d[k]! * mid);
+    return [dot(q.u, x), dot(q.v, x)];
+  }));
+  return alike(P, q.P, slack);
+}
 /**
- * 판이 얇은 속 빈 관·덕트가 부재의 두 면을 다 지나는지(49차 — 간섭 찾기의 「겹친 곳」이 묻는다). 판이 최소 깊이보다 얇으면 판과 부재가 겹친 데에 그만한 공이 들지 않아 clashOf가 놓친다.
- * 두 면 사이의 관을 속이 찬 것으로 보고 부재와 겹친 깊이를 준다. 구멍을 지나면 속이 찬 것으로 보아도 닿지 않아 null이다. 자리가 여럿이면 가장 깊은 곳
+ * 판이 얇은 속 빈 것(run)이 상대와 정말 겹쳤는지(51차). 판이 최소 깊이보다 얇으면 판과 상대가 겹친 데에 그만한 공이 들지 않아 clashOf가 놓친다. 둘을 모두 지켜야 겹친 것이다:
+ * - 속이 찬 것으로 보아 최소 깊이만큼 겹친다(깊이는 이것을 적는다). 맞닿기만 한 것은 여기서 빠진다
+ * - 판이 상대의 속으로 최소 깊이만큼 들어간다. 덕트 속에 든 관이나 덕트를 끼운 구멍은 판이 상대의 살에 들지 않거나 반올림만큼만 들어 빠진다.
+ *   상대가 최소 깊이의 두 배보다 얇으면(5 mm 판을 뚫은 덕트) 판이 가장 깊이 들어도 그 두께의 절반이므로, 겹친 깊이의 절반까지로 본다.
+ *   상대도 얇은 껍질이면 서로의 판이 서로의 속에 들어야 한다: 큰 덕트 속을 지나는 작은 덕트는 한쪽만 들었다. 판끼리 똑같이 포개진 것(같은 크기의 덕트를 이어 그리며 겹침)은 단면으로 안다
+ * 속을 메울 수 없는 것(테두리가 말린 이음쇠, 끝이 평평하지 않은 것)은 판이 최소 깊이만큼 들어갔는지만 보고 그 거리를 적는다(깊이를 덜 촘촘히 잰 것으로 센다).
+ * 이때는 속이 찬 가는 막대와 가를 수 없으므로 두께를 어림한 값이 3 mm 언저리인 것까지만이다. 속이 비지 않은 널은 넣지 않는다(49차 그대로)
+ */
+export function* sunk(run: Shape, other: Shape, least: number): Generator<void, Clash | null> {
+  if (!thin(run, least)) return null;
+  const { it: full, bare } = yield* fullOf(run);
+  if (bare) return null;
+  const host = (thin(other, least) && (yield* fullOf(other)).it) || other;
+  if (!full) {
+    const hit = host === other && (2 * run.vol) / run.area <= LEAST * 1.5 ? yield* clashOf(skinOf(run), other, least) : null;
+    return hit && { ...hit, kind: 'cross', rough: true };
+  }
+  const hit = yield* clashOf(full, host, least);
+  if (!hit) return null;
+  const enough = Math.min(least, hit.depth * 0.475);
+  const both = (yield* clashOf(skinOf(run), host, enough)) && (host === other || (yield* clashOf(skinOf(other), full, enough)));
+  return both || coincide(run, other) ? hit : null;
+}
+
+/**
+ * 판이 얇은 속 빈 관·덕트가 부재의 두 면을 다 지나는지(49차). 두 면 사이의 관을 속이 찬 것으로 보고 부재와 겹친 깊이를 준다. 구멍을 지나면 속이 찬 것으로 보아도 닿지 않아 null이다. 자리가 여럿이면 가장 깊은 곳.
+ * 51차부터는 속을 메울 수 없는 것의 깊이와, 50차까지의 앱도 찾았을 것인지(clash.ts)에 쓴다
  */
 export function* shellThrough(run: Shape, member: Shape, least: number): Generator<void, Clash | null> {
-  // 부피 ÷ 겉넓이의 두 배는 판의 두께, 속이 찬 관이면 반지름이다. 뚜렷이 두꺼운 것은 지나는 자리를 셈하지 않고 뺀다
-  if (run.sheet || !run.solids.length || (2 * run.vol) / run.area > least * SOLID) return null;
+  if (!thin(run, least)) return null;
   let best: Clash | null = null;
   for (const bar of (yield* passesOf(run, member, true)).bars) {
     const hit = yield* clashOf(bar, member, least);

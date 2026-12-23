@@ -95,9 +95,20 @@
     flex-shrink: 0;
   }
 }
-/* 휴대폰: 짝을 보는 동안 겹친 파일의 목록을 감추어 가운데의 치수선이 보이게 한다(눕힌 것은 45차, 세운 것은 48차). 「강조 끄기」를 누르면 돌아온다. 점을 찍는 안내는 감추지 않는다 */
+/* 휴대폰: 짝을 보는 동안 겹친 파일의 목록을 감추어 가운데의 치수선이 보이게 한다(눕힌 것은 45차, 세운 것은 48차). 「강조 끄기」를 누르면 돌아온다. 점을 찍는 안내는 감추지 않는다.
+   보기에서 옮긴 파일이 있으면 그 수를 적은 머리만 남긴다(51차 — 옮긴 채로 본 간섭인 줄 알게) */
 @media (max-width: 759px), (max-height: 500px) {
-  .legend-slot:has(.clash-legend) .over:not(:has(.over-step)) {
+  .legend-slot:has(.clash-legend) .over:not(:has(.over-step)):not(:has(.badge)) {
+    display: none;
+  }
+  .legend-slot:has(.clash-legend) .over:not(:has(.over-step)):has(.badge) details > :not(summary) {
+    display: none;
+  }
+  .legend-slot:has(.clash-legend) .over:not(:has(.over-step)):has(.badge) summary {
+    border: 0;
+    pointer-events: none;
+  }
+  .legend-slot:has(.clash-legend) .over:not(:has(.over-step)):has(.badge) summary::after {
     display: none;
   }
 }

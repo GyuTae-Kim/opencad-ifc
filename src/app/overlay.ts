@@ -6,6 +6,7 @@
  * - 자리는 파일에 적힌 모형 좌표 그대로에서 시작한다. 겹친 파일은 자기 원점(shift)으로 열고, 두 원점의 차이를 그물의 원점(행렬이 있으면 행렬의 이동)에 float64로 더한다.
  *   원점은 1 m 단위의 정수라 더해도 끝자리를 잃지 않는다. 첫 모형의 원점으로 열게 하면 두 파일이 멀 때 형상의 점(float32)이 mm를 잃는다
  * - 멀리 떨어졌거나 지도 변환·진북이 첫 모형과 다르면 스스로 옮기지 않고 알린다(misfits). 사용자가 수로 넣거나 점을 찍거나 지도 변환으로 맞춘다(44차 — align.ts).
+ *   맞춘 자리는 이 브라우저에 남고(51차 — seats.ts), 두 파일이 그때와 모두 같으면 되살린다. 다른 것이 있으면 옮기지 않고 묻는다.
  *   자리를 바꿀 때마다 파일에 적힌 대로의 그물(raw)에서 새 그물 객체를 만든다: 되풀이해 옮겨도 끝자리가 쌓이지 않고, 앞 자리로 도는 간섭 찾기가 도중에 바뀌지 않는다
  * - 층(44차): 첫 모형에서 층만 보거나 층 평면을 보면, 바닥 높이(모형 z + 옮긴 높이)가 그 층과 같은 층에 든 요소만 보인다. 층에 들지 않은 요소는 첫 모형처럼 숨는다
  * - 실과 격자(44차)는 파일마다 켠다(기본은 끔 — 첫 모형의 것과 겹쳐 화면을 덮는다)
@@ -25,6 +26,7 @@ import { fmtMeasureLength } from './measure';
 import { propsView, replaceProps } from './propsview';
 import { SceneBuilder } from './scene';
 import { uiText } from './screen';
+import { between, poseAt, projectOf, Seats, sideOf, type Side } from './seats';
 import { planCutZ } from './section';
 import { TreeModel } from './tree';
 import { defaultHiddenClasses, spotLook, wear } from './visibility';
@@ -36,12 +38,15 @@ type Storey = ModelIndexData['storeys'][number];
 /** 자리를 견줄 것(첫 모형·겹친 파일). 상자는 그 파일의 장면 좌표(m) */
 export type Placed = { index: Pick<ModelIndexData, 'shift' | 'map' | 'north'>; box: Box | null };
 /** 첫 모형 */
-type First = { index: Placed['index'] & Pick<ModelIndexData, 'lengthUnit' | 'storeys'>; box: Box | null };
+type First = { index: Placed['index'] & Pick<ModelIndexData, 'lengthUnit' | 'storeys' | 'tree'>; box: Box | null };
 
 export interface OverlayHost {
   viewer(): Viewer3d | null;
   /** 첫 모형(닫혔으면 null) */
   first(): First | null;
+  /** 첫 모형의 파일 이름과, 그 요소들의 GlobalId */
+  name(): string;
+  guids(ids: Uint32Array): Promise<string[]>;
   /** 시험에서 겹친 파일을 읽을 손님 */
   client?: () => ModelClient;
   read(file: Blob): Promise<ArrayBuffer>;
@@ -174,6 +179,10 @@ interface Layer {
   raw: Raw | null;
   /** 보기에서만 옮긴 자세(44차). 없으면 파일에 적힌 자리 */
   pose: Pose | null;
+  /** 앞에 맞춘 자리가 있지만 그때와 다른 것이 있어 옮기지 않은 자세(51차) */
+  past: Pose | null;
+  /** 첫 모형과 이 파일의 IfcProject GlobalId. 얹을 때 물어 두어, 옮기면 바로 적는다 */
+  projects: Promise<[string, string]>;
   /** 실과 격자를 켰는지 */
   rooms: boolean;
   grids: boolean;
@@ -205,6 +214,9 @@ export class Overlays {
   private level: { storey: Storey; plan: boolean } | null = null;
   /** 겹친 파일의 격자 이름을 얹는 칸(처음 켤 때 만든다) */
   private tagRoom: HTMLElement | null = null;
+  /** 앞에 맞춘 자리들(51차). 저장하지 못한다는 말은 한 번만 한다 */
+  private readonly seats = new Seats();
+  private lost = false;
 
   constructor(private readonly host: OverlayHost) {}
 
@@ -230,6 +242,8 @@ export class Overlays {
         box: null,
         raw: null,
         pose: null,
+        past: null,
+        projects: Promise.resolve(['', '']),
         rooms: false,
         grids: false,
         axes: null,
@@ -291,9 +305,15 @@ export class Overlays {
           }
         },
       }).done;
+      const base = this.host.first();
+      if (!this.has(l) || !base) return false;
+      this.load(l, b, r.index!);
+      l.projects = Promise.all([projectOf(base.index, (ids) => this.host.guids(ids)), projectOf(r.index!, (ids) => l.client.guids(ids))]);
+      const past = await this.recall(l);
       const first = this.host.first();
       if (!this.has(l) || !first) return false;
-      this.load(l, b, r.index!);
+      if (past?.odd.length) l.past = past.pose;
+      else if (past) l.pose = past.pose;
       const doubts = this.settle(l, first) ? [...l.fit] : [];
       if (!l.meshes.length) l.notes.push('그릴 형상이 없음');
       l.failed = r.failed;
@@ -302,7 +322,11 @@ export class Overlays {
       this.host.stage();
       // 첫 모형에 그릴 것이 없으면 보고 있는 자리가 정해지지 않았다
       if (!first.box && !this.layers.some((x) => x !== l && x.box)) this.go(l);
-      if (doubts.length)
+      const unit = first.index.lengthUnit;
+      if (l.pose) l.hush = this.host.notify('info', () => uiText(`"${l.name}" 파일을 앞에 맞춘 자리에 놓았습니다. ${uiText(poseText(past!.pose, unit))}.`), { label: '되돌리기', run: () => this.move(l, null) });
+      else if (past)
+        l.hush = this.host.notify('warn', () => uiText(`"${l.name}" 파일을 앞에 맞춘 자리가 있지만, 그때와 다른 것이 있어 옮기지 않았습니다: ${past.odd.map(uiText).join(' · ')}.`), { label: '앞에 맞춘 자리로', run: () => this.move(l, past.pose) });
+      else if (doubts.length)
         l.hush = this.host.notify(
           'warn',
           () => uiText(`겹친 파일 "${l.name}"의 자리를 확인해 주세요: ${doubts.map(uiText).join(' · ')}. 파일에 적힌 모형 좌표 그대로 놓았습니다.`),
@@ -412,6 +436,36 @@ export class Overlays {
     if (lone) l.floorNotes.push(`첫 모형에 높이가 같은 층이 없는 층 ${fmtCount(lone)}개는 층을 고르면 보이지 않음`);
   }
 
+  // ───────────────────────── 맞춘 자리 기억하기(51차) ─────────────────────────
+
+  /** 어느 두 파일인지. 어느 한쪽이라도 프로젝트의 GlobalId가 없으면 null */
+  private async sides(l: Layer): Promise<[Side, Side] | null> {
+    const [p, q] = await l.projects;
+    const first = this.host.first();
+    return p && q && first && l.raw && this.has(l) ? [sideOf(first.index, first.box, p, this.host.name()), sideOf(l.raw.index, l.raw.own, q, l.name)] : null;
+  }
+
+  /** 앞에 맞춘 자리가 있으면 그 자세와, 그때와 다른 것 */
+  private async recall(l: Layer): Promise<{ pose: Pose; odd: string[] } | null> {
+    if (this.seats.empty || !l.raw?.own) return null;
+    const s = await this.sides(l);
+    const got = s && this.seats.find(...s);
+    const first = this.host.first();
+    return got && first ? { pose: poseAt(got.kept, this.seat(l, first), first.index.shift, l.raw.index.shift), odd: got.odd } : null;
+  }
+
+  /** 지금 자리를 적는다. 파일에 적힌 자리로 돌아갔으면 지운다 */
+  private async keep(l: Layer): Promise<void> {
+    const s = await this.sides(l);
+    const first = this.host.first();
+    if (!s || !first) return;
+    const [a, b] = s;
+    const { pose } = l;
+    const ok = this.seats.set(a, b, pose && { first: a, own: b, pose, at: between(frameOf(pose, this.seat(l, first)), first.index.shift, l.raw!.index.shift) });
+    if (!ok && !this.lost) this.host.notify('warn', '맞춘 자리를 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.');
+    this.lost = !ok;
+  }
+
   // ───────────────────────── 자리 맞추기(44차) ─────────────────────────
 
   /** 보기에서만 그 자세로 옮긴다. left는 맞춘 뒤에도 남은 어긋남(m) */
@@ -424,6 +478,7 @@ export class Overlays {
     this.settle(l, first);
     this.host.stage();
     this.draw();
+    void this.keep(l);
     const unit = first.index.lengthUnit;
     // 그물의 점(float32)에서 오는 0.1 mm 안쪽은 어긋남이라 하지 않는다
     const said = (): string => {
@@ -456,7 +511,7 @@ export class Overlays {
     const first = this.host.first();
     if (!first || !l.raw?.own) return;
     const map = this.byMap(l);
-    alignDialog({ name: l.name, unit: first.index.lengthUnit, pose: l.pose, map: typeof map === 'function' ? () => this.mapFit(l) : map, apply: (p) => this.move(l, p), pick: (n) => this.pickPoints(l, n) });
+    alignDialog({ name: l.name, unit: first.index.lengthUnit, pose: l.pose, map: typeof map === 'function' ? () => this.mapFit(l) : map, past: l.past && JSON.stringify(l.past) !== JSON.stringify(l.pose) ? () => this.move(l, l.past) : null, apply: (p) => this.move(l, p), pick: (n) => this.pickPoints(l, n) });
   }
 
   private pickPoints(l: Layer, need: 1 | 2): void {
@@ -758,7 +813,9 @@ export class Overlays {
       const notes = [...(l.pose && unit ? [poseText(l.pose, unit)] : []), ...l.fit, ...l.notes, ...l.floorNotes];
       return h('li', { class: 'over-row' }, eye, go, off, l.ready ? null : l.bar, ...notes.map((t) => h('p', { class: 'note' }, t)), acts.childElementCount ? acts : null);
     });
-    const fold = h('details', { open: !this.folded }, h('summary', { class: 'legend-head', 'data-key': 'fold' }, h('strong', {}, '겹친 파일'), h('span', { class: 'count' }, fmtCount(rows.length))));
+    // 목록을 접어도 옮긴 채라는 것이 보이게 머리에도 적는다(51차)
+    const moved = this.layers.filter((l) => l.pose).length;
+    const fold = h('details', { open: !this.folded }, h('summary', { class: 'legend-head', 'data-key': 'fold' }, h('strong', {}, '겹친 파일'), h('span', { class: 'count' }, fmtCount(rows.length)), moved ? h('span', { class: 'badge' }, `옮김 ${fmtCount(moved)}개`) : null));
     fold.append(h('ul', { class: 'legend-list', role: 'list' }, ...rows), h('p', { class: 'hint' }, '보기만 합니다. 측정·단면·층·간섭 찾기는 겹친 파일도 함께 다루고, 숨기기·격리·색칠·일람표·검사·비교·이슈·저장은 처음 연 파일만 다룹니다.'));
     fold.addEventListener('toggle', () => (this.folded = !fold.open));
     this.el.replaceChildren(h('section', { class: 'legend over', 'aria-label': '겹친 파일' }, fold));

@@ -2397,6 +2397,8 @@ export class IfcApp {
         const o = (this.overlay = new Overlays({
           viewer: () => this.viewer,
           first: () => (this.index && this.builder ? { index: this.index, box: this.builder.bounds() } : null),
+          name: () => this.docName ?? '',
+          guids: (ids) => this.client.guids(ids),
           client: this.opts.otherClient,
           read: readBytes,
           unread: (e, file) => readErrorText(e, file.size > LARGE_FILE),

@@ -19,7 +19,7 @@ import { ODDS, oddOf, SHAPES, type Odd, type Said } from './asksize';
 import type { Joined } from './passjoin';
 import { fits, guidsOf, inTurns, LEAST, named, partsOf, picked, Shapes, type ClashFile, type ClassPick, type FilePick, type Members, type Part } from './clash';
 import { BoxTree, clashOf, type Shape } from './clashgeom';
-import { boxFree, boxThrough, fitOf, passesOf, plotsOf, sizeAlone, WIDEST, type Cut, type Doubt, type End, type Fit, type Miss, type P2, type Pass, type Plot, type PlotState, type State } from './passgeom';
+import { boxFree, boxThrough, fitOf, passesOf, plotsOf, sizeAlone, sunk, WIDEST, type Cut, type Doubt, type End, type Fit, type Miss, type P2, type Pass, type Plot, type PlotState, type State } from './passgeom';
 
 export interface PassAsk {
   files: FilePick;
@@ -290,8 +290,8 @@ export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][
     for (const m of mepTree.hits(near)) {
       yield;
       const t = yield* shapes.of(meps[m]!);
-      // 판이 얇은 속 빈 덕트는 겹친 데에 3 mm의 공이 들지 않으므로, 요청을 뚫고 지나는지도 본다
-      if (t && ((yield* clashOf(t, s, LEAST)) || (yield* passesOf(t, s, false)).list.length)) touched++;
+      // 판이 얇은 속 빈 덕트는 겹친 데에 3 mm의 공이 들지 않으므로, 속이 찬 것으로도 본다(51차 — 전에는 요청을 뚫고 지나야만 닿은 것으로 셌다)
+      if (t && ((yield* clashOf(t, s, LEAST)) || (yield* sunk(t, s, LEAST)) || (yield* passesOf(t, s, false)).list.length)) touched++;
     }
     const plots: (Plot & { part: number })[] = [];
     for (const m of hostTree.hits(near)) {

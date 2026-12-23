@@ -30,6 +30,8 @@ export interface AlignForm {
   pose: Pose | null;
   /** 지도 좌표로 맞출 수 있으면 그 일, 맞출 수 없는 까닭이 있으면 그 글(한국어 원문) */
   map: (() => void) | string | null;
+  /** 앞에 맞춘 자리로 옮기는 일(51차 — 그때와 다른 것이 있어 옮기지 않은 때만) */
+  past: (() => void) | null;
   apply(p: Pose | null): void;
   pick(points: 1 | 2): void;
 }
@@ -60,12 +62,12 @@ export function alignDialog(o: AlignForm): void {
   const byMap = typeof o.map === 'function' ? act('지도 좌표로 맞추기', o.map, '두 파일의 지도 좌표 변환으로 같은 지도 좌표가 겹치게 합니다') : null;
   body.append(
     h('p', { class: 'note' }, data(o.name)),
-    h('p', { class: 'hint' }, '이 파일을 파일에 적힌 자리에서 얼마나 옮기고 돌릴지 넣습니다. 보기에서만 옮기며 파일은 바뀌지 않고, 닫으면 남지 않습니다.'),
+    h('p', { class: 'hint' }, '이 파일을 파일에 적힌 자리에서 얼마나 옮기고 돌릴지 넣습니다. 보기에서만 옮기며 파일은 바뀌지 않습니다. 맞춘 자리는 이 기기의 이 브라우저에만 저장하고, 같은 두 파일을 다시 겹치면 되살립니다.'),
     grid,
     h('p', { id: 'al-turn', class: 'hint' }, '각은 위에서 보아 시계 반대 방향이 양수입니다.'),
     said,
     msg,
-    h('div', { class: 'align-acts', role: 'group', 'aria-label': '다른 방법으로 맞추기' }, act('한 점으로 맞추기', () => o.pick(1), '두 파일에서 같은 점을 하나씩 찍습니다. 옮기기만 하고 돌리지 않습니다'), act('두 점으로 맞추기', () => o.pick(2), '두 파일에서 같은 점을 둘씩 찍습니다. 옮기고 수직축으로 돌립니다'), byMap),
+    h('div', { class: 'align-acts', role: 'group', 'aria-label': '다른 방법으로 맞추기' }, act('한 점으로 맞추기', () => o.pick(1), '두 파일에서 같은 점을 하나씩 찍습니다. 옮기기만 하고 돌리지 않습니다'), act('두 점으로 맞추기', () => o.pick(2), '두 파일에서 같은 점을 둘씩 찍습니다. 옮기고 수직축으로 돌립니다'), byMap, o.past && act('앞에 맞춘 자리로', o.past, '앞에 이 두 프로젝트를 겹쳐 맞춘 자리로 옮깁니다')),
     ...(typeof o.map === 'string' ? [h('p', { class: 'note' }, o.map)] : []),
   );
   const submit = (): void => {
