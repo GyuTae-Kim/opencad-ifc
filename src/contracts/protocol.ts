@@ -2,6 +2,7 @@ import type { ChangeSummary, EditCommand, SaveReport } from './edit';
 import type { GeometryBatch, ProductJob } from './geometry';
 import type { ExpressId, ModelId, SchemaId } from './ids';
 import type { IdsFacet, IdsNeed } from './idscheck';
+import type { MergeStep } from './merge';
 import type { Filter, ModelIndexData, PropPath, ScheduleSpec } from './model';
 
 /** 화면 → 모델 워커 */
@@ -44,6 +45,8 @@ export type Query =
   | { q: 'meshes'; ids: Uint32Array; shift: [number, number, number] }
   /** 간섭 찾기(43차): 요소 ids의 갈래와 모형에 적힌 관계(TieData) */
   | { q: 'ties'; ids: Uint32Array }
+  /** 겹친 파일과 합쳐 저장하기(58차): 처음 연 파일의 사실(MergeBase) · 더할 파일의 조각(MergePart) · 합친 파일(MergedFile) */
+  | { q: 'merge'; step: MergeStep }
   /** IDS 검사(40차): 대상 조건에 맞을 수 있는 것을 형으로 추린다(IdsCandidates) */
   | { q: 'idsFind'; applies: IdsFacet[] }
   /** IDS 검사: 추린 것 가운데 ids를 대상 조건과 요구에 댄다(IdsChecked). needs가 없으면 대상이 있으면 안 되는 요구 */

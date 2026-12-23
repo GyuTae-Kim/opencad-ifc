@@ -1931,6 +1931,7 @@ export class IfcApp {
           // 형상을 다 만든 뒤에(단면의 범위와 자리를 첫 모형과 견준다)
           { label: '다른 IFC 겹쳐 보기', title: OVERLAY_HINT, run: () => this.chooseOver(), disabled: !this.index || !!this.client.openReq },
           { label: '저장', key: 'Ctrl+S', run: () => void this.save(), disabled: !this.index },
+          ...(this.overlay?.merging().length ? [{ label: '겹친 파일과 합쳐 IFC로 저장', run: () => void this.saveMerged() }] : []),
           { label: '화면 그림 저장(PNG)', run: () => void this.saveImage(), disabled: !this.viewer },
           ...(this.docName ? [{ label: '공유용 HTML로 저장', title: SHARE_HINT, run: () => void this.saveShareHtml() }] : []),
           { label: '3D 모델로 저장(GLB·STL)', run: () => void this.saveModel(), disabled: !this.viewer },
@@ -2176,6 +2177,32 @@ export class IfcApp {
     } catch {
       this.notify('error', '그림을 저장하지 못했습니다.');
     }
+  }
+
+  /** 겹친 파일과 합쳐 IFC로 저장(58차). 내보내기라서 연 문서의 저장 안 한 편집은 그대로 남는다 */
+  private async saveMerged(): Promise<void> {
+    const [d, tree, b, name, files] = [this.index, this.tree, this.builder, this.docName, this.overlay?.merging() ?? []];
+    if (!d || !tree || !b || !name || !files.length) return;
+    const part = await import('./mergesave').catch(() => null);
+    if (!part) return void this.notify('error', '합쳐 저장하는 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
+    if (b !== this.builder) return;
+    const zip = /\.ifczip$/i.test(name);
+    const as = exportName(name, 'merged', zip ? 'ifczip' : 'ifc');
+    part.mergeDialog({
+      name,
+      elements: tree.elementCount(),
+      ask: (step) => this.client.query({ q: 'merge', step }),
+      mapped: !!d.map,
+      files,
+      zip,
+      alive: () => b === this.builder,
+      save: async (blob) => {
+        const out = await saveBlob(blob, as, undefined, zip);
+        if (out.via !== 'cancelled') trackExport('ifc');
+        return out.via !== 'cancelled';
+      },
+      open: (blob) => void this.openFile(blob, as),
+    });
   }
 
   /** 3D 모델로 저장(54차). 무엇을 담는지는 나눠 받는 창(modelsave.ts)에 적는다 */
@@ -2424,6 +2451,7 @@ export class IfcApp {
           say: (el, text) => this.sayWith(el, text),
           copy: (text, what) => this.copy(text, what),
           notify: (kind, text, action) => this.notify(kind, text, action, action ? 15000 : undefined),
+          merge: () => void this.saveMerged(),
           home: this.btn.more,
         }));
         this.overSlot.replaceChildren(o.el);

@@ -1,0 +1,25 @@
+/* 겹친 파일과 합쳐 IFC로 저장 창(58차 — mergesave.ts) */
+.merge-dlg .note,
+.merge-dlg .hint {
+  margin: 0;
+}
+.merge-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.merge-list .note {
+  padding-left: 24px;
+}
+.merge-list .bad {
+  color: var(--danger);
+}
+/* 긴 파일 이름은 꺾고 요소 수는 꺾지 않는다 */
+.merge-list label > :first-of-type {
+  overflow-wrap: anywhere;
+}
+.merge-list .count {
+  white-space: nowrap;
+}

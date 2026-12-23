@@ -24,6 +24,7 @@ import { data, h, icon, setPressed, type ToastAction, type ToastKind } from './d
 import { fmtCount } from './format';
 import { GridLayer } from './gridlayer';
 import { fmtMeasureLength } from './measure';
+import type { MergeFile } from './mergesave';
 import type { SaveSource } from './modelsave';
 import { propsView, replaceProps } from './propsview';
 import { saveBlob } from './save';
@@ -79,6 +80,8 @@ export interface OverlayHost {
   copy(text: string, what: string): void;
   /** 알림을 띄우고, 닫는 일을 준다 */
   notify(kind: ToastKind, text: string | (() => string), action?: ToastAction): () => void;
+  /** 처음 연 파일과 합쳐 IFC로 저장하는 창을 연다(58차) */
+  merge(): void;
   /** 목록이 비면 초점을 둘 단추 */
   home: HTMLElement;
 }
@@ -753,6 +756,18 @@ export class Overlays {
     });
   }
 
+  /** 처음 연 파일과 합쳐 저장할 파일들(58차): 지금 맞춘 자리로 */
+  merging(): MergeFile[] {
+    const first = this.host.first();
+    return this.layers.flatMap((l) => {
+      const { raw, tree, pose } = l;
+      if (!first || !l.ready || !raw || !tree) return [];
+      const f = frameOf(pose, this.seat(l, first));
+      const seat = { c: f.c, s: f.s, at: between(f, first.index.shift, raw.index.shift) };
+      return [{ name: l.name, elements: tree.elementCount(), seat, moved: pose ? poseText(pose, first.index.lengthUnit) : '', far: l.far, ask: (step) => l.client.query({ q: 'merge', step }) }];
+    });
+  }
+
   /** 3D 모델로 저장할 파일들(54차). 켠 실도 넣는다. X-ray로 첫 모형의 일부만 남기면 겹친 파일은 고른 층에 든 것만 제대로 보인다(dress) */
   sheets(): SaveSource[] {
     const xray = this.host.xray();
@@ -909,9 +924,10 @@ export class Overlays {
       b.addEventListener('click', run);
       own.append(b);
     };
+    if (this.layers.some((l) => l.ready)) act('merge', 'IFC 하나로 저장', '처음 연 파일에 겹친 파일을 지금 자리로 더해 IFC 파일 하나로 저장합니다. 파일마다 무엇이 바뀌는지 먼저 보입니다', () => this.host.merge());
     if (moved) act('pack', '자리 저장', '맞춘 자리를 작은 파일로 저장해 다른 기기로 옮깁니다. 두 파일의 이름과 프로젝트의 GlobalId, 지도 좌표와 진북, 놓인 범위, 옮긴 값만 담습니다', () => void this.pack());
     if (this.layers.some((l) => l.ready)) act('unpack', '자리 불러오기', '다른 기기에서 저장한 맞춘 자리를 불러옵니다. 그때와 다른 것이 있으면 옮기지 않고 묻습니다', () => this.input.click());
-    fold.append(h('ul', { class: 'legend-list', role: 'list' }, ...rows), own, h('p', { class: 'hint' }, '보기만 합니다. 측정·단면·층·간섭 찾기·3D 모델 저장은 겹친 파일도 함께 다루고, 숨기기·격리·색칠·일람표·검사·비교·이슈·IFC 저장은 처음 연 파일만 다룹니다.'));
+    fold.append(h('ul', { class: 'legend-list', role: 'list' }, ...rows), own, h('p', { class: 'hint' }, '겹친 파일은 고치지 않습니다. 측정·단면·층·간섭 찾기·3D 모델 저장은 겹친 파일도 함께 다루고, 숨기기·격리·색칠·일람표·검사·비교·이슈와 Ctrl+S 저장은 처음 연 파일만 다룹니다. 모두 담은 IFC는 「IFC 하나로 저장」으로 만듭니다.'));
     fold.addEventListener('toggle', () => (this.folded = !fold.open));
     this.el.replaceChildren(h('section', { class: 'legend over', 'aria-label': '겹친 파일' }, fold), this.input);
     if (at) this.el.querySelector<HTMLElement>(`[data-key="${at}"]`)?.focus({ preventScroll: true });
