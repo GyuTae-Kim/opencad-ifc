@@ -17,7 +17,7 @@ const GROUND = ['IfcGeotechnicalElement', 'IfcEarthworksElement', 'IfcEarthworks
 function kindOf(store: EntityStore, id: ExpressId): number {
   const any = (names: readonly string[]): boolean => names.some((n) => isA(store, id, n));
   if (skipProduct(store, id) || any(SKIP)) return TIE.SKIP;
-  if (isA(store, id, 'IfcDistributionElement')) return TIE.MEP;
+  if (isA(store, id, 'IfcDistributionElement')) return TIE.MEP | (isA(store, id, 'IfcFlowSegment') ? TIE.RUN : any(['IfcFlowFitting', 'IfcFlowController']) ? TIE.JOINT : 0);
   if (isA(store, id, 'IfcReinforcingElement')) return TIE.REBAR;
   if (any(['IfcFastener', 'IfcMechanicalFastener'])) return TIE.BOLT;
   // 지형만 땅으로 본다(나무 같은 다른 지리 요소는 물건이다)

@@ -1,49 +1,21 @@
 // @vitest-environment jsdom
 /** 간섭 찾기(43차 — clash.ts·clashview.ts·ties.ts). IFC는 손으로 적어 깊이를 알고, 형상과 관계는 진짜 모델 워커 본체(ModelSession)가 낸다 */
-import type { Mesh3d } from 'opencad-viewer3d';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
-import { IfcApp } from '../../src/app/app';
-import { clashCsv, depthText, KINDS, named, runClashes, WHYS, type ClashAsk, type ClashFile, type ClashResult } from '../../src/app/clash';
+import { clashCsv, depthText, KINDS, named, runClashes, WHYS, type ClashAsk, type ClashResult } from '../../src/app/clash';
 import { pairKey, SeenPairs } from '../../src/app/clashseen';
-import { SceneBuilder } from '../../src/app/scene';
-import { TreeModel } from '../../src/app/tree';
 import { until } from './fakes';
-import { asViewer, client, file, G, Seen3d, utf8, type Opts, type Part } from './house';
+import { beam, button, find, names, notes, panel, PIPE, rowId, rows, sources, start } from './clashes';
+import { file, G, type Opts, type Part } from './house';
 
 afterEach(() => {
   document.body.innerHTML = '';
   localStorage.clear();
 });
 
-/** 손으로 적은 파일들을 견줄 파일로. 자리는 첫 파일의 원점에서 */
-async function sources(...texts: string[]): Promise<ClashFile[]> {
-  let first: readonly number[] | undefined;
-  const out: ClashFile[] = [];
-  for (const [k, text] of texts.entries()) {
-    const c = client();
-    const b = new SceneBuilder(k + 1);
-    const r = await c.open(1, 'a.ifc', utf8(text), { geometry: true }, { onBatch: (batch) => b.add(batch) }).done;
-    const own = r.index!.shift;
-    first ??= own;
-    const d = own.map((v, i) => v - first![i]!);
-    const at = (m: Mesh3d): Mesh3d => {
-      if (!m.matrix) return { ...m, origin: (m.origin ?? [0, 0, 0]).map((v, i) => v + d[i]!) as [number, number, number] };
-      const t = Float64Array.from(m.matrix);
-      for (let i = 0; i < 3; i++) t[12 + i]! += d[i]!;
-      return { ...m, matrix: t };
-    };
-    out.push({ k, name: `f${k}.ifc`, client: c, tree: new TreeModel(r.index!.tree, r.index!.classes), meshes: b.meshes.map(at), box: (id) => b.products.get(id)?.bbox.map((v, i) => v + d[i % 3]!), failed: r.failed });
-  }
-  return out;
-}
-const find = async (files: ClashFile[], ask: Partial<ClashAsk> = {}): Promise<ClashResult> => (await runClashes(files, { files: files.length > 1 ? 'across' : 'within', classes: ['', ''], least: 0.003, ...ask }, () => undefined, () => false))!;
 /** 찾은 짝: 이름 둘과 깊이(mm)·갈래·당연한 까닭 */
 const said = (r: ClashResult): string[] => Array.from({ length: r.count }, (_, i) => r.row(i)).map((x) => [`${named(r, x.a).name}↔${named(r, x.b).name}`, depthText(x.depth), KINDS[x.kind], ...(x.why ? [WHYS[x.why]] : [])].join(' '));
 const within = async (parts: Part[], o: Opts = {}, ask?: Partial<ClashAsk>): Promise<string[]> => said(await find(await sources(file(parts, o)), ask));
-
-const PIPE = { cls: 'IFCPIPESEGMENT', turn: 90 } as const;
-const beam = (g: number, name: string, at: [number, number, number], size: [number, number, number]): Part => ({ g, name, cls: 'IFCBEAM', at, size });
 
 describe('한 파일 안', () => {
   it('벽을 뚫는 배관은 찾고, 구멍 안을 지나는 배관·맞닿은 슬래브와 벽·실은 찾지 않는다', async () => {
@@ -224,29 +196,6 @@ describe('당연한 겹침', () => {
 
 // ───────────────────────── 화면 ─────────────────────────
 
-type Inner = { select(ids: readonly number[]): void; index: { shift: number[] }; builder: { meshes: Mesh3d[] }; vis: { hide(ids: number[]): void } };
-const button = (text: string, at: ParentNode = document): HTMLButtonElement => [...at.querySelectorAll('button')].find((b) => b.textContent === text || b.getAttribute('aria-label') === text)!;
-const panel = (): HTMLElement => document.getElementById('panel-clash')!;
-const rows = (): HTMLElement[] => [...panel().querySelectorAll<HTMLElement>('.compare-row')];
-const names = (at: ParentNode): string[] => [...at.querySelectorAll('.name')].map((x) => x.textContent!);
-const notes = (): string[] => [...panel().querySelectorAll('.note:not([hidden])')].map((n) => n.textContent!);
-
-async function start(first: string, ...over: string[]) {
-  document.body.innerHTML = '<div id="app"></div>';
-  const view = new Seen3d();
-  const app = new IfcApp(document.getElementById('app')!, { client: client(), otherClient: client, viewer: () => asViewer(view) });
-  app.mount();
-  await expect(app.openFile(new File([first], '건축.ifc'), '건축.ifc')).resolves.toBe(true);
-  await until(() => view.ready);
-  if (over.length) expect(await app.layOver(over.map((t, i) => new File([t], `설비${i + 1}.ifc`)))).toBe(over.length);
-  document.getElementById('tab-clash')!.click();
-  await until(() => !!panel().querySelector('.clash-go'));
-  const search = async (): Promise<void> => {
-    panel().querySelector<HTMLButtonElement>('.clash-go')!.click();
-    await until(() => !panel().querySelector('progress'));
-  };
-  return { app, view, search, inner: app as unknown as Inner };
-}
 const WALL: Part = { g: 20, name: '벽', at: [0, 0, 0], size: [6000, 200, 3000], hole: 1000 };
 const ARCH = file([WALL, { g: 21, name: '문', cls: 'IFCDOOR', at: [990, -50, 0], size: [920, 300, 2110], tail: '$,$,$,$,$,$' }, { g: 22, name: '먼 벽', at: [0, 9000, 0], size: [500, 200, 500] }], { rels: [['IFCRELFILLSELEMENT', '@520,@21']] });
 const MEP = file([{ g: 30, name: '굵은 관', ...PIPE, at: [4000, -500, 1500], round: 50, size: [1200, 0, 0] }, { g: 31, name: '얕은 덕트', cls: 'IFCDUCTSEGMENT', at: [3000, 188, 500], size: [500, 400, 300] }]);
@@ -513,8 +462,3 @@ describe('간섭 탭', () => {
     expect(notes()).toEqual([]);
   });
 });
-/** 이름으로 찾은 첫 모형 요소의 id */
-function rowId(inner: Inner, name: string): number {
-  const t = (inner as unknown as { tree: TreeModel }).tree;
-  return t.t.ids[t.t.names.indexOf(name)]!;
-}

@@ -3,18 +3,23 @@
  *
  * - 요소 n개를 상자로 나무에 넣고 요소마다 겹친 상자만 본다: n·log n + 상자가 겹친 짝의 수. 모든 짝(n²)을 견주지 않는다
  * - 한 번에 SLICE ms씩만 셈하고 화면에 넘긴다. 형상은 짝에서 처음 쓸 때 만들고, 삼각형 수로 센 자리(KEEP)를 넘으면 오래 안 쓴 것부터 버린다(다시 쓰면 다시 만든다)
- * - 찾은 짝은 객체가 아니라 수 여덟(64바이트)과 차례(4바이트)로 둔다: 백만 짝에 68 MB이고, 목록은 200줄씩만 그린다(results.ts longList)
+ * - 찾은 짝은 객체가 아니라 수 여덟(64바이트 — 떨어진 짝은 열하나)과 차례(4바이트)로 둔다: 백만 짝에 68 MB이고, 목록은 200줄씩만 그린다(results.ts longList)
  *
  * 당연한 겹침(2026-12-23 결정 — 원칙: 모형에 적힌 관계나 요소의 뜻으로 「하나로 만들어지는 것」이 분명한 짝만. 버리지 않고 까닭별로 세어 화면에 적고 켜서 볼 수 있다):
  *  문·창과 그것을 끼운 벽 · 한 조립품에 든 것끼리 · 포트로 이어진 설비 · 이어 놓은 요소 · 마감과 그것이 덮은 요소 · 덧붙임과 그 주인 · 철근과 콘크리트 부재 · 파스너와 부재 · 땅과 그 안의 것.
  *  같은 자리에 똑같이 겹친 것은 어느 규칙으로도 빼지 않는다(두 번 넣은 것). 한 조립품 안이라도 설비와 건축·구조 사이는 빼지 않는다. 관계가 없는 파일 사이에는 요소의 뜻으로 가르는 규칙만 든다
+ *
+ * 떨어진 거리(45차): ask.gap을 주면 겹치지 않은 짝 가운데 면 사이가 그보다 가까운 것을 가까운 것부터 찾는다(거리는 gapgeom.ts). 겹친 짝은 같은 셈(clashOf, 3 mm)으로 가려 수만 센다.
+ *  당연히 가까운 짝은 위의 까닭에 둘을 더해 가른다 — 맞닿은 것(3 mm 안. 관·덕트가 벽·보 같은 부재에 닿은 것은 빼지 않는다: 여유가 아예 없는 것이다)과,
+ *  이음쇠를 사이에 두고 이어진 설비(joined — 관계로 이어졌어도 나란히 가며 가까운 것은 빼지 않는다)
  */
 import type { Mesh3d } from 'opencad-viewer3d';
 import type { ExpressId, TieData } from '../contracts';
 import { TIE, TIED } from '../contracts';
-import { BoxTree, clashOf, shapeOf, type Kind, type Shape } from './clashgeom';
+import { BoxTree, boxGap2, clashOf, shapeOf, type Kind, type Shape } from './clashgeom';
 import type { ModelClient } from './client';
 import { toCsv } from './csv';
+import { gapOf, reaches, type Gap } from './gapgeom';
 import type { TreeModel } from './tree';
 
 type V3 = [number, number, number];
@@ -63,40 +68,59 @@ export interface ClashAsk {
   classes: readonly [ClassPick, ClassPick];
   /** 이보다 얕으면 부딪힌 것으로 보지 않는다(m) */
   least: number;
+  /** 주면 겹친 곳이 아니라 면 사이가 이보다(m) 가까운 곳을 찾는다(45차) */
+  gap?: number;
 }
+
+/** 고른 파일들 사이에 드는 짝인지(a, b는 파일의 k) */
+export const picked = (pick: FilePick, a: number, b: number): boolean => (typeof pick === 'string' ? pick === 'all' || (pick === 'across') === (a !== b) : (pick[0] === a && pick[1] === b) || (pick[0] === b && pick[1] === a));
+/** 고른 갈래에 드는 요소인지. kind는 TIE의 비트 */
+export const fits = (pick: ClassPick, kind: number, cls: string): boolean => (pick === '' ? true : pick === '@mep' ? !!(kind & TIE.MEP) : pick === '@built' ? !(kind & TIE.MEP) : pick === cls);
 
 /**
  * 기본 최소 깊이(m): 좌표가 m의 셋째 자리로 반올림된 두 면은 저마다 √3/2 mm까지 어긋나 1.8 mm쯤 겹칠 수 있고, 곡면은 현 높이 1 mm 안쪽으로 나눠 그린다(geom/util.ts).
  * 두 까닭을 합친 것보다 조금 큰 값이다
  */
 export const LEAST = 0.003;
+/** 거리는 0.1 mm까지 보이므로, 정한 거리와 같게 보일 것은 그보다 가까운 것으로 세지 않는다(m) */
+const SAME = 5e-5;
 
 /** 당연한 겹침의 까닭(ties의 수 다음에 뜻으로 가르는 것) */
-export const WHYS = ['', '문·창과 그것을 끼운 벽', '포트로 이어진 설비', '이어 놓은 요소', '마감과 그것이 덮은 요소', '덧붙임과 그 주인', '한 조립품', '철근과 콘크리트 부재', '파스너와 부재', '땅과 그 안의 것'] as const;
+export const WHYS = ['', '문·창과 그것을 끼운 벽', '포트로 이어진 설비', '이어 놓은 요소', '마감과 그것이 덮은 요소', '덧붙임과 그 주인', '한 조립품', '철근과 콘크리트 부재', '파스너와 부재', '땅과 그 안의 것', '맞닿은 것', '이음쇠를 사이에 두고 이어진 설비'] as const;
 const WHOLE = TIED.add + 1;
 const REBAR = WHOLE + 1;
 const BOLT = WHOLE + 2;
 const GROUND = WHOLE + 3;
+const TOUCH = WHOLE + 4;
+const JOINED = WHOLE + 5;
 
-export const KINDS: Record<Kind, string> = { cross: '파고듦', in: '1이 2 안에 듦', holds: '2가 1 안에 듦', same: '같은 자리에 똑같음', sheet: '면이 뚫음' };
-const KIND_LIST: Kind[] = ['cross', 'in', 'holds', 'same', 'sheet'];
+/** 겹친 꼴이나, 떨어진 짝(gap)과 3 mm 안으로 붙은 짝(touch) */
+export type PairKind = Kind | 'gap' | 'touch';
+export const KINDS: Record<PairKind, string> = { cross: '파고듦', in: '1이 2 안에 듦', holds: '2가 1 안에 듦', same: '같은 자리에 똑같음', sheet: '면이 뚫음', gap: '떨어짐', touch: '맞닿음' };
+const KIND_LIST: PairKind[] = ['cross', 'in', 'holds', 'same', 'sheet', 'gap', 'touch'];
 
 /** 찾은 짝 하나(배열에서 꺼낸 꼴) */
 export interface ClashRow {
   a: number;
   b: number;
+  /** 겹친 깊이(m). 떨어진 짝이면 거리에 -를 붙인 수라, 클수록 살필 것이다 */
   depth: number;
+  /** 겹친 자리, 떨어진 짝이면 a의 가장 가까운 점 */
   at: V3;
-  kind: Kind;
+  /** 떨어진 짝의 b의 가장 가까운 점 */
+  to?: V3;
+  kind: PairKind;
   why: number;
 }
 
 export interface ClashResult {
   ask: ClashAsk;
   files: { k: number; name: string; client: ModelClient; tree: TreeModel; moved?: string }[];
-  /** 요소 번호 → 파일의 차례와 id, 상자 */
+  /** 요소 번호 → 파일의 차례와 id, 갈래(TIE의 비트)와 고른 두 쪽(비트 — 0이면 관을 잇는지 보려고 넣은 것), 상자 */
   file: Uint16Array;
   id: Uint32Array;
+  kind: Uint8Array;
+  side: Uint8Array;
   boxes: Float64Array;
   /** 짝의 수와 꺼내기(깊은 것부터) */
   count: number;
@@ -110,6 +134,9 @@ export interface ClashResult {
   failed: number[];
   /** 깊이를 덜 촘촘히 잰 짝의 수 */
   rough: number;
+  /** 떨어진 거리를 볼 때 뺀 겹친 짝의 수(당연한 겹침은 세지 않는다)와, 당연한 것까지 그 짝들의 두 요소 */
+  over: number;
+  laps: Uint32Array;
   /** 관계를 읽지 못한 파일의 이름 */
   blind: string[];
   /** 견준 파일들에서 형상을 만들지 못한 요소 수와, 형상 만들기를 도중에 그만둔 파일이 있는지 */
@@ -125,6 +152,8 @@ const KEEP = 300_000;
 class Ties {
   private readonly up = new Map<ExpressId, ExpressId>();
   private readonly tied = new Map<ExpressId, Map<ExpressId, number>>();
+  /** 요소마다 포트로 바로 이어진 것들 */
+  private readonly ports = new Map<ExpressId, Set<ExpressId>>();
   constructor(t: TieData | null) {
     if (!t) return;
     for (let i = 0; i < t.up.length; i += 2) if (!this.up.has(t.up[i]!)) this.up.set(t.up[i]!, t.up[i + 1]!);
@@ -133,7 +162,21 @@ class Ties {
       let m = this.tied.get(a);
       if (!m) this.tied.set(a, (m = new Map()));
       if (!m.has(b)) m.set(b, t.pairs[i + 2]!);
+      if (t.pairs[i + 2] === TIED.port) for (const [x, y] of [[a, b], [b, a]] as const) (this.ports.get(x) ?? this.ports.set(x, new Set()).get(x)!).add(y);
     }
+  }
+  /**
+   * a와 b를 잇는 것이 셋 안쪽인 길의 두 끝(a 쪽, b 쪽 — 하나를 사이에 두면 같다). 끝마다 near에 맞는 것만. 엘보 – 짧은 관 – 엘보까지 보고, 더 돌아온 것은 이어졌어도 남으로 본다
+   */
+  between(a: ExpressId, b: ExpressId, near: (a: ExpressId, b: ExpressId) => boolean): readonly [ExpressId, ExpressId] | null {
+    const [p, q] = [a, b].map((x) => [...(this.ports.get(x) ?? [])].filter((m) => m !== a && m !== b));
+    for (const m of p!)
+      for (const n of q!) {
+        if (!near(m, n)) continue;
+        const by = this.ports.get(m)!;
+        if (m === n || by.has(n) || [...by].some((x) => x !== a && x !== b && this.ports.get(n)!.has(x))) return [m, n];
+      }
+    return null;
   }
   /** 자신과 그것을 담은 것들(안쪽부터) */
   private chain(id: ExpressId): ExpressId[] {
@@ -173,7 +216,7 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
   const meshes: Mesh3d[][] = [];
   const shut = new Uint8Array(total);
   let n = 0;
-  const fits = (pick: ClassPick, k: number, cls: string): boolean => (pick === '' ? true : pick === '@mep' ? !!(k & TIE.MEP) : pick === '@built' ? !(k & TIE.MEP) : pick === cls);
+  let elements = 0;
   const wanted = (f: number): boolean => typeof ask.files === 'string' || ask.files.includes(files[f]!.k);
   for (const [f, src] of files.entries()) {
     if (!wanted(f)) continue;
@@ -184,7 +227,9 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
       const cls = src.tree.nodeOf(p.id);
       const name = cls < 0 ? '' : src.tree.className(cls);
       const s = (fits(ask.classes[0], k, name) ? 1 : 0) | (fits(ask.classes[1], k, name) ? 2 : 0);
-      if (!s) continue;
+      if (s) elements++;
+      // 떨어진 거리를 볼 때는 고르지 않은 이음쇠와 관도 나무에 넣는다: 고른 둘을 잇는지 본다
+      else if (!ask.gap || !(k & (TIE.RUN | TIE.JOINT))) continue;
       file[n] = f;
       id[n] = p.id;
       kind[n] = k;
@@ -231,66 +276,114 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
     return s;
   }
 
+  /** 한 파일의 두 설비 a·b가 가까운 것이 그 둘을 잇는 이음쇠 때문인지. 포트로 이어졌거나, 관계가 없어도 이음쇠 하나에 함께 닿아 있으면 */
+  function* joined(a: number, b: number, sa: Shape, sb: Shape, g: Gap): Generator<void, boolean> {
+    const own = files[file[a]!]!;
+    const holds = (box: ArrayLike<number> | undefined, p: V3): boolean => !!box && p.every((v, k) => v >= box[k]! - LEAST && v <= box[k + 3]! + LEAST);
+    /** 잇는 것에서 그 크기의 반쯤 멀어져도 거리가 그대로면 나란히 가는 것이다: 이어졌어도 여유가 모자란 것이라 빼지 않는다 */
+    function* aside(p: ArrayLike<number>, q: ArrayLike<number>): Generator<void, boolean> {
+      const wide = [p, q].reduce((w, x) => Math.max(w, (x[3]! - x[0]!) / 2, (x[4]! - x[1]!) / 2, (x[5]! - x[2]!) / 2), g.dist) + LEAST;
+      const box = [0, 1, 2, 3, 4, 5].map((k) => (k < 3 ? Math.min(p[k]!, q[k]!) - wide : Math.max(p[k]!, q[k]!) + wide));
+      return (yield* reaches(sa, sb, box, g.dist + LEAST)) || (yield* reaches(sb, sa, box, g.dist + LEAST));
+    }
+    const ends = known[file[a]!]!.between(id[a]!, id[b]!, (m, q) => holds(own.box(m), g.a) && holds(own.box(q), g.b));
+    if (ends) return !(yield* aside(own.box(ends[0])!, own.box(ends[1])!));
+    const both = [0, 1, 2, 3, 4, 5].map((k) => (k < 3 ? Math.min(g.a[k]!, g.b[k]!) - LEAST : Math.max(g.a[k - 3]!, g.b[k - 3]!) + LEAST));
+    for (const m of tree.hits(both)) {
+      if (m === a || m === b || file[m] !== file[a] || !(kind[m]! & TIE.JOINT || (kind[m]! & TIE.RUN && kind[a]! & kind[b]! & TIE.JOINT))) continue;
+      const box = boxes.subarray(m * 6, m * 6 + 6);
+      if (!holds(box, g.a) || !holds(box, g.b)) continue;
+      const sm = yield* shape(m);
+      if (sm && (yield* gapOf(sm, sa, LEAST)) && (yield* gapOf(sm, sb, LEAST))) return !(yield* aside(box, box));
+    }
+    return false;
+  }
+
   const hits: number[] = [];
   let tested = 0;
   let rough = 0;
+  let over = 0;
+  const laps: number[] = [];
   const near: number[] = [];
+  const far = ask.gap ?? 0;
+  const wide = far ? WIDE + 3 : WIDE;
+  const limit = far - SAME;
   for (let at = 0; at < n; at++) {
     const a = tree.order[at]!;
     progress(at / n);
     yield;
+    if (!side[a]) continue;
     near.length = 0;
     const A = boxes.subarray(a * 6, a * 6 + 6);
-    for (const b of tree.hits(A, near)) {
+    for (const b of tree.hits(A.map((v, k) => (k < 3 ? v - far : v + far)), near)) {
       if (place[b]! <= at) continue;
       const apart = file[a] !== file[b];
-      if (typeof ask.files === 'string' ? (ask.files === 'across' && !apart) || (ask.files === 'within' && apart) : (ask.files[0] !== ask.files[1]) !== apart) continue;
+      if (!picked(ask.files, files[file[a]!]!.k, files[file[b]!]!.k)) continue;
       if (!((side[a]! & 1 && side[b]! & 2) || (side[a]! & 2 && side[b]! & 1))) continue;
       // 닫힌 것끼리는 상자가 세 축 모두 최소 깊이보다 깊이 겹쳐야 그 안에 공이 든다. 면이 끼면 상자의 두께가 0일 수 있고, 두 번 넣은 얇은 판은 최소 깊이보다 얇아도 찾는다
       const twin = [0, 1, 2, 3, 4, 5].every((k) => Math.abs(A[k]! - boxes[b * 6 + k]!) <= 1e-3);
-      if (!twin && shut[a] && shut[b] && [0, 1, 2].some((k) => Math.min(A[k + 3]!, boxes[b * 6 + k + 3]!) - Math.max(A[k]!, boxes[b * 6 + k]!) < ask.least)) continue;
+      const lap = shut[a] && shut[b] ? ask.least : 0;
+      const deep = twin || [0, 1, 2].every((k) => Math.min(A[k + 3]!, boxes[b * 6 + k + 3]!) - Math.max(A[k]!, boxes[b * 6 + k]!) >= lap);
+      if (far ? boxGap2(boxes, a * 6, boxes, b * 6) >= limit * limit : !deep) continue;
       yield;
       const sa = yield* shape(a);
       const sb = sa && (yield* shape(b));
       if (!sa || !sb) continue;
       tested++;
-      const c = yield* clashOf(sa, sb, ask.least);
-      if (!c) continue;
-      if (c.rough) rough++;
+      const c = deep ? yield* clashOf(sa, sb, ask.least) : null;
+      const g = far && !c ? yield* gapOf(sa, sb, limit) : null;
+      if (!c && !g) continue;
       const mixed = (kind[a]! & TIE.MEP) !== (kind[b]! & TIE.MEP);
-      const why = c.kind === 'same' ? 0 : (!apart && known[file[a]!]!.why(id[a]!, id[b]!, mixed)) || byKind(kind[a]!, kind[b]!);
+      const why = c?.kind === 'same' ? 0 : (!apart && known[file[a]!]!.why(id[a]!, id[b]!, mixed)) || byKind(kind[a]!, kind[b]!);
       // 앞 파일의 요소를 앞에, 같은 파일이면 작은 번호를 앞에
       const turn = file[a]! > file[b]! || (!apart && id[a]! > id[b]!);
-      const k = turn && c.kind === 'in' ? 'holds' : turn && c.kind === 'holds' ? 'in' : c.kind;
-      hits.push(turn ? b : a, turn ? a : b, c.depth, c.at[0], c.at[1], c.at[2], KIND_LIST.indexOf(k), why);
+      const [one, two] = turn ? [b, a] : [a, b];
+      if (g) {
+        const touch = g.dist <= LEAST;
+        const both = kind[a]! | kind[b]!;
+        const [p, q] = turn ? [g.b, g.a] : [g.a, g.b];
+        const usual = why || (touch ? (both & TIE.RUN && both & TIE.CAST ? 0 : TOUCH) : !apart && kind[a]! & kind[b]! & TIE.MEP && (yield* joined(a, b, sa, sb, g)) ? JOINED : 0);
+        hits.push(one, two, -g.dist, p[0], p[1], p[2], KIND_LIST.indexOf(touch ? 'touch' : 'gap'), usual, q[0], q[1], q[2]);
+      } else if (far) {
+        if (!why) over++;
+        laps.push(a, b);
+      } else if (c) {
+        if (c.rough) rough++;
+        const k = turn && c.kind === 'in' ? 'holds' : turn && c.kind === 'holds' ? 'in' : c.kind;
+        hits.push(one, two, c.depth, c.at[0], c.at[1], c.at[2], KIND_LIST.indexOf(k), why);
+      }
     }
   }
   progress(1);
-  const count = hits.length / WIDE;
+  const count = hits.length / wide;
   const rows = Float64Array.from(hits);
-  const order = Uint32Array.from({ length: count }, (_, i) => i).sort((x, y) => rows[y * WIDE + 2]! - rows[x * WIDE + 2]! || x - y);
+  const order = Uint32Array.from({ length: count }, (_, i) => i).sort((x, y) => rows[y * wide + 2]! - rows[x * wide + 2]! || x - y);
   return {
     ask,
     files: files.map(({ k, name, client, tree: t, moved }) => ({ k, name, client, tree: t, moved })),
     file: file.slice(0, n),
     id: id.slice(0, n),
+    kind: kind.slice(0, n),
+    side: side.slice(0, n),
     boxes: boxes.slice(0, n * 6),
     count,
     row: (i) => {
-      const o = order[i]! * WIDE;
-      return { a: rows[o]!, b: rows[o + 1]!, depth: rows[o + 2]!, at: [rows[o + 3]!, rows[o + 4]!, rows[o + 5]!], kind: KIND_LIST[rows[o + 6]!]!, why: rows[o + 7]! };
+      const o = order[i]! * wide;
+      return { a: rows[o]!, b: rows[o + 1]!, depth: rows[o + 2]!, at: [rows[o + 3]!, rows[o + 4]!, rows[o + 5]!], ...(far ? { to: [rows[o + 8]!, rows[o + 9]!, rows[o + 10]!] as V3 } : {}), kind: KIND_LIST[rows[o + 6]!]!, why: rows[o + 7]! };
     },
-    elements: n,
+    elements,
     tested,
     open: [...open],
     failed: [...failed],
     rough,
+    over,
+    laps: Uint32Array.from(laps),
     blind: files.filter((_, i) => wanted(i) && !tied[i]).map((f) => f.name),
     unmade: files.reduce((s, f, i) => s + (wanted(i) ? f.failed : 0), 0),
     cut: files.some((f, i) => wanted(i) && !!f.cut),
   };
 }
-/** 짝마다의 수 */
+/** 짝마다의 수(떨어진 짝은 b의 점 셋을 더 적는다) */
 const WIDE = 8;
 
 /** 관계를 묻고, 화면을 쉬게 하며 끝까지 셈한다. 멈추면 null */
@@ -302,6 +395,12 @@ export async function runClashes(files: readonly ClashFile[], ask: ClashAsk, pro
     tied.push(await f.client.query<TieData>({ q: 'ties', ids: Uint32Array.from(parts[i]!, (p) => p.id) }).catch(() => null));
     if (stopped()) return null;
   }
+  let f = 0;
+  return inTurns(findClashes(files, parts, tied, ask, (v) => (f = v)), () => progress(f), stopped);
+}
+
+/** 셈을 SLICE씩 나눠 화면이 멈추지 않게 돌린다. 도중에 그만두면 null */
+export async function inTurns<T>(run: Iterator<void, T> | AsyncIterator<void, T>, each: () => void, stopped: () => boolean): Promise<T | null> {
   // setTimeout은 뒤로 간 탭에서 1초에 한 번으로 늦춰지므로 메시지로 차례를 넘긴다
   const { port1, port2 } = new MessageChannel();
   const rest = (): Promise<void> =>
@@ -309,16 +408,15 @@ export async function runClashes(files: readonly ClashFile[], ask: ClashAsk, pro
       port1.onmessage = () => go();
       port2.postMessage(0);
     });
-  let f = 0;
-  const run = findClashes(files, parts, tied, ask, (v) => (f = v));
   try {
     for (;;) {
       const until = performance.now() + SLICE;
       do {
-        const r = run.next();
+        const next = run.next();
+        const r = 'then' in next ? await next : next;
         if (r.done) return r.value;
       } while (performance.now() < until);
-      progress(f);
+      each();
       await rest();
       if (stopped()) return null;
     }
@@ -337,6 +435,10 @@ export function named(r: ClashResult, e: number): { id: ExpressId; name: string;
 
 /** 깊이 글(mm). 같은 자리의 면처럼 깊이가 없으면 '-' */
 export const depthText = (m: number): string => (m > 0 ? `${m >= 0.1 ? Math.round(m * 1000) : Number((m * 1000).toFixed(1))} mm` : '-');
+/** 거리 글(mm, 0.1까지) */
+export const gapText = (m: number): string => `${Number((m * 1000).toFixed(1))} mm`;
+/** 짝의 깊이나 거리 글 */
+export const sizeText = (x: ClashRow): string => (x.to ? gapText(Math.abs(x.depth)) : depthText(x.depth));
 
 /** 두 요소의 GlobalId. 해석 기능이 멈춘 파일이면 빈 글 */
 export async function guidsOf(r: ClashResult, elements: Iterable<number>): Promise<Map<number, string>> {
@@ -351,8 +453,8 @@ export async function guidsOf(r: ClashResult, elements: Iterable<number>): Promi
   return out;
 }
 
-/** 결과 CSV. shift는 첫 모형의 원점 — 자리는 모형 좌표(m). 보기에서 옮겨 견준 파일이 있으면 끝에 옮긴 만큼을 적은 열 둘을 더한다(44차) */
-export async function clashCsv(r: ClashResult, rows: Iterable<number>, shift: readonly number[], text: (ko: string) => string): Promise<string> {
+/** 결과 CSV. terms는 머리 줄의 맨 끝 칸에 적을 찾은 조건(clashpast.ts). 떨어진 짝이면 깊이 대신 거리와 두 점을 적는다. shift는 첫 모형의 원점 — 자리는 모형 좌표(m). 보기에서 옮겨 견준 파일이 있으면 끝에 옮긴 만큼을 적은 열 둘을 더한다(44차) */
+export async function clashCsv(r: ClashResult, rows: Iterable<number>, shift: readonly number[], text: (ko: string) => string, terms?: object): Promise<string> {
   const list = Array.from(rows, (i) => r.row(i));
   const ids = new Set<number>();
   for (const x of list) ids.add(x.a).add(x.b);
@@ -361,19 +463,21 @@ export async function clashCsv(r: ClashResult, rows: Iterable<number>, shift: re
     const x = named(r, e);
     return [r.files[x.file]!.name, x.cls, x.name, guids.get(e) ?? ''];
   };
-  const head = ['깊이 (mm)', '겹친 꼴', '당연한 겹침', '파일 1', '클래스 1', '이름 1', 'GlobalId 1', '파일 2', '클래스 2', '이름 2', 'GlobalId 2', 'X (m)', 'Y (m)', 'Z (m)'];
+  const far = !!r.ask.gap;
+  const head = [...(far ? ['떨어진 거리 (mm)', '가까운 꼴', '당연히 가까움'] : ['깊이 (mm)', '겹친 꼴', '당연한 겹침']), '파일 1', '클래스 1', '이름 1', 'GlobalId 1', '파일 2', '클래스 2', '이름 2', 'GlobalId 2', ...(far ? ['X1 (m)', 'Y1 (m)', 'Z1 (m)', 'X2 (m)', 'Y2 (m)', 'Z2 (m)'] : ['X (m)', 'Y (m)', 'Z (m)'])];
   const moved = r.files.some((f) => f.moved);
   if (moved) head.push('파일 1을 옮긴 만큼', '파일 2를 옮긴 만큼');
   const by = (e: number): string => text(r.files[r.file[e]!]!.moved ?? '');
   return toCsv([
-    head.map(text),
-    ...list.map((x) => [x.depth > 0 ? Number((x.depth * 1000).toFixed(1)) : '', text(KINDS[x.kind]), x.why ? text(WHYS[x.why]!) : '', ...whom(x.a), ...whom(x.b), ...x.at.map((v, k) => Number((v + shift[k]!).toFixed(3))), ...(moved ? [by(x.a), by(x.b)] : [])]),
+    [...head.map(text), ...(terms ? [`${text('찾은 조건')} ${JSON.stringify(terms)}`] : [])],
+    ...list.map((x) => [far || x.depth > 0 ? Number(Math.abs(x.depth * 1000).toFixed(1)) : '', text(KINDS[x.kind]), x.why ? text(WHYS[x.why]!) : '', ...whom(x.a), ...whom(x.b), ...[...x.at, ...(x.to ?? [])].map((v, k) => Number((v + shift[k % 3]!).toFixed(3))), ...(moved ? [by(x.a), by(x.b)] : []), ...(terms ? [''] : [])]),
   ]);
 }
 
-/** 볼 만큼의 반지름(m): 작은 쪽 요소가 들되, 긴 배관이면 부딪힌 자리 둘레만 */
+/** 볼 만큼의 반지름(m): 작은 쪽 요소가 들되, 긴 배관이면 부딪힌 자리 둘레만. 떨어진 짝은 치수선이 점으로 보이지 않게 틈의 여덟 배까지 다가간다 */
 export function viewRadius(r: ClashResult, x: ClashRow): number {
   const side = (e: number, k: number): number => r.boxes[e * 6 + k + 3]! - r.boxes[e * 6 + k]!;
   const half = (e: number): number => Math.hypot(side(e, 0), side(e, 1), side(e, 2)) / 2;
-  return Math.max(0.3, x.depth * 1.5, Math.min(1.5, half(x.a), half(x.b)));
+  const whole = Math.min(1.5, half(x.a), half(x.b));
+  return x.depth < 0 ? Math.max(0.2, Math.min(whole, -x.depth * 8)) : Math.max(0.3, x.depth * 1.5, whole);
 }

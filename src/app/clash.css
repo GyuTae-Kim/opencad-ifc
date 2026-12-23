@@ -71,3 +71,9 @@
   gap: 6px;
   overflow-wrap: anywhere;
 }
+/* 낮은 화면(휴대폰을 눕힌 것): 짝을 보는 동안 겹친 파일의 목록을 감추어 가운데의 치수선이 보이게 한다(45차). 「강조 끄기」를 누르면 돌아온다. 점을 찍는 안내는 감추지 않는다 */
+@media (max-height: 500px) {
+  .legend-slot:has(.clash-legend) .over:not(:has(.over-step)) {
+    display: none;
+  }
+}

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 /** 여러 모형 겹쳐 보기(42차 — overlay.ts). IFC는 손으로 적었고 형상과 속성은 진짜 모델 워커 본체(ModelSession)가 낸다. 자리의 답은 같은 부재를 하나의 파일로 연 것이다 */
+import { readFileSync } from 'node:fs';
 import type { Mesh3d } from 'opencad-viewer3d';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
@@ -539,6 +540,25 @@ describe('자리 맞추기(44차)', () => {
     expect([view.measuring, view.notes, shut(), rows().length]).toEqual([false, [], [false, false], 2]);
     expect(rows()[0]).toMatch(/^over1\.ifc \| 요소 8개 \| 돌리고 옮김: 33° · X [\d.]+ mm · Y [\d.]+ mm · Z 44678\.1 mm$/);
     expect(toasts().filter((t) => t.includes('어긋나'))).toEqual([]);
+  });
+
+  it('점을 찍는 동안에는 작은 화면에서 지나가는 알림을 감추고 오류는 남긴다(45차)', async () => {
+    // jsdom은 화면 크기로 가르지 않으므로, 스타일의 고름이 실제 화면의 알림에 맞는지를 본다
+    const rule = /@media \(max-width: 759px\), \(max-height: 500px\) \{\s*([^{}]+?)\s*\{\s*display: none;/.exec(readFileSync('src/app/overlay.css', 'utf8'))![1]!;
+    const hidden = (): string[] => [...document.querySelectorAll(rule)].map((t) => t.querySelector('.toast-text')!.textContent!);
+    const { app, lay } = await start(file(HOUSE));
+    await lay(file(HOUSE, { move: [5000, 0, 0] }));
+    const { notify } = app as unknown as { notify(kind: string, text: string): void };
+    notify.call(app, 'info', '안내');
+    notify.call(app, 'error', '오류');
+    expect([toasts().slice(-2), hidden()]).toEqual([['안내', '오류'], []]);
+    dialog.open();
+    button('한 점으로 맞추기', dialog.box).click();
+    expect(toasts()).toContain('오류');
+    expect(hidden()).toEqual(toasts().filter((t) => t !== '오류'));
+    expect(hidden()).toContain('안내');
+    button('취소', document.querySelector('.over')!).click();
+    expect(hidden()).toEqual([]);
   });
 
   it('한 점은 옮기기만 하고, 두 점의 사이가 다르면 옮기지 않고 두 파일의 값을 말한다', async () => {
