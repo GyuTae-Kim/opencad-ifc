@@ -65,10 +65,15 @@ export interface PassResult extends Members {
   missed: Record<Miss, number>;
   runs: number;
   parts: number;
-  failed: number;
+  /** 메모리가 모자라 형상을 재지 못한 것들 */
+  failed: ReadonlySet<number>;
   blind: string[];
   unmade: number;
   cut: boolean;
+  /** 앞 결과와 견줄 때(passpast.ts): 요소의 갈래(TIE), 켜마다 따로 본 것들, 파일 f의 요소가 형상이 있는지 */
+  kind: Uint32Array;
+  layers: ReadonlySet<number>;
+  drawn(f: number, id: ExpressId): boolean;
 }
 
 /** 파일의 층(바닥 높이)과 격자(첫 모형의 장면 좌표, m) */
@@ -98,17 +103,20 @@ interface Item {
   part: number;
   /** 구멍 요청이거나, 요청과 맞출 부재·설비 */
   role: 'ask' | 'host' | 'mep' | null;
+  /** 부품의 클래스를 골라 전체에서 떼어 본 켜 */
+  layer?: boolean;
 }
 
 const OTHER = TIE.REBAR | TIE.BOLT | TIE.GROUND | TIE.SKIP | TIE.ASK;
 /** 고른 두 쪽 가운데 어느 쪽에 드는지(비트). 클래스를 직접 고른 것은 뜻이 다른 것만 아니면 받는다 */
-const sideOf = (classes: PassAsk['classes'], kind: number, cls: string, own: number, not: number): number =>
+export const sideOf = (classes: PassAsk['classes'], kind: number, cls: string, own: number, not: number): number =>
   classes.reduce((bits, pick, i) => (fits(pick, kind, cls) && (kind & own || (pick === cls && !(kind & (not | OTHER)))) ? bits | (1 << i) : bits), 0);
 
 export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][], tied: readonly (TieData | null)[], kinds: readonly ReadonlyMap<ExpressId, number>[], ask: PassAsk, progress: (f: number) => void): Generator<void, PassResult> {
   const wanted = (f: number): boolean => typeof ask.files === 'string' || ask.files.includes(files[f]!.k);
   const items: Item[] = [];
   const places = files.map(siteOf);
+  const drawn = files.map(() => new Set<ExpressId>());
   /** 고른 파일에 구멍 요청이 있는지. 없으면 고른 두 쪽만 본다 */
   const asking = files.some((_, f) => wanted(f) && parts[f]!.some((p) => (kinds[f]!.get(p.id) ?? 0) & TIE.ASK));
   for (const [f, src] of files.entries()) {
@@ -132,9 +140,11 @@ export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][
     for (const [i, p] of parts[f]!.entries()) {
       if (!(i & 0xfff) && i) yield;
       const k = kind(p.id);
+      drawn[f]!.add(p.id);
       if (k & TIE.ASK) items.push({ f, id: p.id, ids: [p.id], meshes: p.meshes, box: Float64Array.from(p.box), run: 0, part: 0, role: 'ask' });
       if (k & (TIE.SKIP | TIE.ASK)) continue;
       const top = k & TIE.CAST ? whole(p.id) : p.id;
+      drawn[f]!.add(top);
       const run = sideOf(ask.classes, k, cls(p.id), TIE.MEP, TIE.CAST);
       let part = sideOf(ask.classes, kind(top), cls(top), TIE.CAST, TIE.MEP);
       let id = top;
@@ -152,7 +162,7 @@ export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][
         }
         continue;
       }
-      const it: Item = { f, id, ids: [p.id], meshes: [...p.meshes], box: Float64Array.from(p.box), run, part, role };
+      const it: Item = { f, id, ids: [p.id], meshes: [...p.meshes], box: Float64Array.from(p.box), run, part, role, layer: id !== top };
       items.push(it);
       if (part || role === 'host') groups.set(id, it);
     }
@@ -288,10 +298,13 @@ export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][
     missed,
     runs: runs.length,
     parts: members.length,
-    failed: shapes.failed.size,
+    failed: shapes.failed,
     blind: files.filter((_, i) => wanted(i) && !tied[i]).map((f) => f.name),
     unmade: files.reduce((s, f, i) => s + (wanted(i) ? f.failed : 0), 0),
     cut: files.some((f, i) => wanted(i) && !!f.cut),
+    kind: Uint32Array.from(items, (x) => kinds[x.f]!.get(x.id) ?? 0),
+    layers: new Set(all.filter((e) => items[e]!.layer)),
+    drawn: (f, id) => drawn[f]!.has(id),
   };
 }
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>): number => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;

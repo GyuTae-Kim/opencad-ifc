@@ -1,11 +1,13 @@
 /**
  * 관통 자리 찾기(47차): 실제 IFC 글을 읽어 만든 형상에서, 관이 벽·바닥을 지나는 자리와 층·격자·구멍. 하나씩의 셈은 passgeom.test.ts.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { levelOf, nearAxes, needed, passSheet, runPasses, sizeOf, STATES, tight, type PassAsk, type PassResult, type PassRow } from '../../src/app/pass';
 import { named } from '../../src/app/clash';
 import { find, sources } from './clashes';
 import { file, type Opts, type Part } from './house';
+
+vi.mock('../../src/ifc/geom/jobs', async (load) => (await import('./roomy')).roomy(await load()));
 
 const passes = async (files: Awaited<ReturnType<typeof sources>>, ask: Partial<PassAsk> = {}): Promise<PassResult> => (await runPasses(files, { files: files.length > 1 ? 'across' : 'within', classes: ['', ''], ...ask }, () => undefined, () => false))!;
 const mm = (m: number): number => Math.round(m * 1e4) / 10 + 0;

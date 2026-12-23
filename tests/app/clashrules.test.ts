@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { named, type ClashFile, type ClashResult, type ClassPick, type Rule } from '../../src/app/clash';
 import { finish } from '../../src/app/clashgeom';
-import { readPast, type Past } from '../../src/app/clashpast';
+import type { Past } from '../../src/app/clashpast';
+import { readPast } from '../../src/app/pasts';
 import { until } from './fakes';
 import { button, find, groups, lines, names, notes, panel, pick, rows, save, sources, start } from './clashes';
 import { file, utf8, type Part } from './house';
@@ -15,7 +16,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const read = (text: string): Past => finish(readPast('앞.csv', utf8(text)));
+const read = (text: string): Past => finish(readPast('앞.csv', utf8(text))) as Past;
 const pairs = (r: ClashResult): Map<string, string> => new Map(Array.from({ length: r.count }, (_, i) => r.row(i)).map((x) => [[x.a, x.b].map((e) => named(r, e).name).sort().join(' '), `${(x.depth * 1000).toFixed(3)} ${x.kind} ${x.why}`]));
 
 describe('여러 거리를 한 번에', () => {

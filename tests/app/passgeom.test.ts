@@ -123,6 +123,24 @@ describe('손셈과 견주기', () => {
     expect(n).toBe(160);
   });
 
+  it('원점에서 1 km까지 떨어진 모형의 둥근 관도 둥글고, 여덟모보다 성긴 것은 둥글지 않다(좌표가 Float32라 끊긴다)', () => {
+    const roll = dice(49);
+    const seen: Record<string, number> = {};
+    for (let i = 0; i < 120; i++) {
+      const { t, d, at, p } = shot(roll, true);
+      const far: P3 = [0, 1, 2].map((k) => (k < 2 ? (roll() - 0.5) * 1900 : 0)) as P3;
+      const go = (turn: Turn): Turn => (q) => mix(far, [1, turn(q)]);
+      const [r, sides] = [0.01 + roll() * roll() * 0.4, [24, 24, 24, 8, 64, 6, 4, 5][i % 8]!];
+      // 벽은 관에 곧게 세운다: 자세는 관의 것으로
+      const got = one(pipe(0, 0, r, -0.9 - roll(), 0.9 + roll(), sides, go(to(p))), box([-2, -t / 2, -2], [4, t, 4], go(to(p))));
+      const tag = `${i}번 ${sides}모 r${r} ${at} ${d}`;
+      seen[sides] = (seen[sides] ?? 0) + 1;
+      if (sides < 8) expect(got.dia, tag).toBe(0);
+      else expect([got.dia, got.w, got.h, got.turn], tag).toEqual([2 * r, 2 * r, 2 * r, 0].map((x) => expect.closeTo(x, 3)));
+    }
+    expect(seen).toEqual({ 24: 45, 8: 15, 64: 15, 6: 15, 4: 15, 5: 15 });
+  });
+
   it('지나지 않은 꼴: 끝만 박힘·나란히 묻힘·벽을 따라 두 끝면을 지남·모서리를 스침·앞에서 멈춤·옆을 지남', () => {
     const roll = dice(47);
     const count: Record<string, number> = {};

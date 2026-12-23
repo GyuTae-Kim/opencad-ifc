@@ -3,7 +3,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { finish } from '../../src/app/clashgeom';
-import { GROUPS, HEADS, plainHead, readPast, STATES, type Past } from '../../src/app/clashpast';
+import { GROUPS, HEADS, STATES, type Past } from '../../src/app/clashpast';
+import { plainHead } from '../../src/app/pastcsv';
+import { readPast } from '../../src/app/pasts';
 import de from '../../site/locales/de.json';
 import en from '../../site/locales/en.json';
 import ja from '../../site/locales/ja.json';
@@ -18,7 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const read = (text: string): Past => finish(readPast('앞.csv', utf8(text)));
+const read = (text: string): Past => finish(readPast('앞.csv', utf8(text))) as Past;
 /** 표의 칸(쌍따옴표로 묶은 것은 조건 칸뿐이다)과, 이름이 name인 칸들 */
 const table = (csv: string): string[][] => csv.trim().split('\r\n').map((l) => l.replace(/,"찾은 조건.*$/, ',조건').split(','));
 const cols = (csv: string, ...names: string[]): string[][] => {

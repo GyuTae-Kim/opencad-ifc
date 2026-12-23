@@ -12,7 +12,7 @@
  * 구멍 요청(48차): 부재에 낼 구멍의 자리로 적은 상자나 원기둥이다. 부재와는 관과 같은 셈으로 보되(plotsOf), 요청은 짧고 넓적해 관처럼 축이 없으므로
  * 닿은 면 가운데 가장 넓은 면의 방향으로만 본다. 관과는 두 면 사이의 관 기둥이 요청 안에 드는지로 본다(fitOf)
  */
-import { BoxTree, clashOf, corner, inside, shapeOf, treeOf, type Shape, type Solid, type Soup } from './clashgeom';
+import { BoxTree, clashOf, corner, inside, shapeOf, treeOf, type Clash, type Shape, type Solid, type Soup } from './clashgeom';
 import { gapOf } from './gapgeom';
 
 export type V3 = [number, number, number];
@@ -25,6 +25,8 @@ export const WIDEST = 1;
 /** 면의 폭보다 길지만 이 배수까지는 가를 수 없는 것으로 둔다(기초 보를 가로지르는 관) */
 const THICK = 3;
 const FAMILIES = 64;
+/** 판의 두께를 어림한 값이 최소 깊이의 이 배수를 넘으면 얇은 껍질이 아니다: 이음 테두리처럼 두꺼운 데가 섞인 덕트까지는 셈해 본다 */
+const SOLID = 4;
 
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>): number => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -532,12 +534,21 @@ function* prism(f: Pick<Family, 'n' | 'u' | 'v'>, A: readonly P2[], z0: number, 
   return yield* shapeOf([{ id: 'prism', positions: pos as unknown as Float32Array, indices: Uint32Array.from(idx), color: [1, 1, 1, 1], closed: true }]);
 }
 
-/** 관의 방향에 수직인 단면에서 둥근지 본다: 꼭짓점이 모두 가운데에서 같은 거리(반지름의 0.4 % 안)이고 여덟이 넘어야 한다. 지름은 꼭짓점을 지나는 원의 것 */
-function roundOf(Q: readonly P2[]): number {
-  if (Q.length < 8) return 0;
-  const { c } = middle(Q);
-  const [least, most] = Q.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1])).reduce(([a, b], r) => [Math.min(a!, r), Math.max(b!, r)], [Infinity, 0]) as P2;
-  return most - least <= Math.max(2e-4, most * 0.004) ? most * 2 : 0;
+/**
+ * 관의 방향에 수직인 단면에서 둥근지 본다: 가운데에서 같은 거리(반지름의 0.4 % 안)인 꼭짓점이 45°마다는 있어야 한다. 지름은 꼭짓점을 지나는 원의 것.
+ * 관을 자르면 옆면을 이룬 삼각형의 대각선에서 변 위의 점도 나온다. 좌표가 Float32라 원점에서 1 km면 0.06 mm씩 끊겨 껍질을 만들 때(0.01 mm) 다 빠지지 않으므로,
+ * 이웃한 두 꼭짓점을 잇는 변에서 0.1 mm 안에 놓인 점은 보지 않는다(49차 — 전에는 원점에서 먼 모형의 둥근 관이 네모로 나왔다)
+ */
+function roundOf(P: readonly P2[]): number {
+  if (P.length < 8) return 0;
+  const { c } = middle(P);
+  const far = P.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1]));
+  const most = far.reduce((a, b) => Math.max(a, b), 0);
+  const near = far.map((r) => most - r <= Math.max(2e-4, most * 0.004));
+  const on = P.filter((_, i) => near[i]);
+  if (on.length < 8 || on.some((p, i) => Math.hypot(p[0] - on[(i + 1) % on.length]![0], p[1] - on[(i + 1) % on.length]![1]) > most * 0.78)) return 0;
+  const S = sidesOf(on);
+  return P.every((p, i) => near[i] || Math.abs(outside(S, p)) <= 1e-4) ? most * 2 : 0;
 }
 
 /** 면에서 자른 단면 P와 기울기 D(면에 곧은 1 m마다 면 위에서 가는 만큼)로 크기와 자리를 적는다 */
@@ -822,6 +833,23 @@ export function* passesOf(run: Shape, member: Shape, holed: boolean): Generator<
   // 한쪽 면이라도 지났거나 한쪽 끝이 밖이면 속에서 끝난 것이고, 겉을 지나지 않았으면 통째로 묻힌 것이다
   const reach = [0, 1, 2].some((k) => run.box[k]! < member.box[k]! - LEAST || run.box[k + 3]! > member.box[k + 3]! + LEAST);
   return { list, bars, ends, miss: one || reach ? 'end' : 'along' };
+}
+
+/**
+ * 판이 얇은 속 빈 관·덕트가 부재의 두 면을 다 지나는지(49차 — 간섭 찾기의 「겹친 곳」이 묻는다). 판이 최소 깊이보다 얇으면 판과 부재가 겹친 데에 그만한 공이 들지 않아 clashOf가 놓친다.
+ * 두 면 사이의 관을 속이 찬 것으로 보고 부재와 겹친 깊이를 준다. 구멍을 지나면 속이 찬 것으로 보아도 닿지 않아 null이다. 자리가 여럿이면 가장 깊은 곳
+ */
+export function* shellThrough(run: Shape, member: Shape, least: number): Generator<void, Clash | null> {
+  // 부피 ÷ 겉넓이의 두 배는 판의 두께, 속이 찬 관이면 반지름이다. 뚜렷이 두꺼운 것은 지나는 자리를 셈하지 않고 뺀다
+  if (run.sheet || !run.solids.length || (2 * run.vol) / run.area > least * SOLID) return null;
+  let best: Clash | null = null;
+  for (const bar of (yield* passesOf(run, member, true)).bars) {
+    const hit = yield* clashOf(bar, member, least);
+    if (!hit || (best && hit.depth <= best.depth)) continue;
+    // 판이 최소 깊이보다 두꺼운데도 닿지 않았으면 부재의 살은 관 속에 있는 것이다
+    if (!(yield* clashOf(run, bar, least))) best = { ...hit, kind: 'cross' };
+  }
+  return best;
 }
 
 // ───────────────────────── 구멍 요청(48차) ─────────────────────────

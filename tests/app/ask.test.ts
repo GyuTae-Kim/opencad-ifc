@@ -1,13 +1,15 @@
 /**
  * 구멍 요청(48차): 어떤 표시를 요청으로 보는지, 「겹친 곳」에서 무엇을 당연하다고 보는지, 실제 IFC 글에서 요청과 부재·설비·관통 자리를 맞추는 일. 하나씩의 셈은 askgeom.test.ts.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { TieData } from '../../src/contracts';
 import { TIE } from '../../src/contracts';
 import { named, WHYS } from '../../src/app/clash';
 import { askSheet, FITS, passSheet, PLOTS, runPasses, sizeOf, type PassAsk, type PassResult } from '../../src/app/pass';
 import { find, sources } from './clashes';
 import { file, G, type Opts, type Part } from './house';
+
+vi.mock('../../src/ifc/geom/jobs', async (load) => (await import('./roomy')).roomy(await load()));
 
 const passes = async (files: Awaited<ReturnType<typeof sources>>, ask: Partial<PassAsk> = {}): Promise<PassResult> => (await runPasses(files, { files: files.length > 1 ? 'across' : 'within', classes: ['', ''], ...ask }, () => undefined, () => false))!;
 const mm = (m: number): number => Math.round(m * 1e4) / 10 + 0;

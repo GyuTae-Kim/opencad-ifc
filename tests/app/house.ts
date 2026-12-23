@@ -38,6 +38,8 @@ export interface Part {
   guid?: string;
   /** 둥근 관: 자리에서 x축으로 size[0]만큼 뻗은 원기둥의 반지름 */
   round?: number;
+  /** 속이 빈 관·덕트의 판 두께(49차): 둥근 관은 round와, 네모는 z로 뻗은 상자(size)와 함께 */
+  wall?: number;
   /** 형상을 열린 면으로 적는다: size의 상자에서 바닥 면 하나 */
   open?: boolean;
   /** 형상이 없다 */
@@ -115,13 +117,13 @@ export function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', 
   }
   const units = add(`IFCUNITASSIGNMENT((${unit === 'ft' ? foot() : metre(unit === 'm' ? '$' : '.MILLI.')},${add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)')},${add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')}))`);
   const project = add(`IFCPROJECT('${G(900)}',$,'P',$,$,$,$,(${ctx}),${units})`);
-  const box = ([w, d, h]: readonly number[], x = 0, z = 0, o: readonly number[] = [0, 0, 0], turn = 0): string => add(`IFCEXTRUDEDAREASOLID(${add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${add(`IFCAXIS2PLACEMENT2D(${pt([x + w! / 2, d! / 2])},$)`)},${L(w!)},${L(d!)})`)},${axis([o[0]!, o[1]!, o[2]! + z], turn)},${dir([0, 0, 1])},${L(h!)})`);
+  const box = ([w, d, h]: readonly number[], x = 0, z = 0, o: readonly number[] = [0, 0, 0], turn = 0, wall?: number): string => add(`IFCEXTRUDEDAREASOLID(${add(`IFCRECTANGLE${wall ? 'HOLLOW' : ''}PROFILEDEF(.AREA.,$,${add(`IFCAXIS2PLACEMENT2D(${pt([x + w! / 2, d! / 2])},$)`)},${L(w!)},${L(d!)}${wall ? `,${L(wall)},$,$` : ''})`)},${axis([o[0]!, o[1]!, o[2]! + z], turn)},${dir([0, 0, 1])},${L(h!)})`);
   const brep = ([w, d, h]: readonly number[], to = (q: readonly number[]): readonly number[] => q): string => {
     const v = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => pt(to([i & 1 ? w! : 0, i & 2 ? d! : 0, i & 4 ? h! : 0])));
     const f = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]].map((r) => add(`IFCFACE((${add(`IFCFACEOUTERBOUND(${add(`IFCPOLYLOOP((${r.map((i) => v[i]!)}))`)},.T.)`)}))`));
     return add(`IFCFACETEDBREP(${add(`IFCCLOSEDSHELL((${f}))`)})`);
   };
-  const tube = (r: number, len: number): string => add(`IFCEXTRUDEDAREASOLID(${add(`IFCCIRCLEPROFILEDEF(.AREA.,$,$,${L(r)})`)},${add(`IFCAXIS2PLACEMENT3D(${pt([0, 0, 0])},${dir([1, 0, 0])},${dir([0, 1, 0])})`)},${dir([0, 0, 1])},${L(len)})`);
+  const tube = (r: number, len: number, wall?: number): string => add(`IFCEXTRUDEDAREASOLID(${add(wall ? `IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,$,${L(r)},${L(wall)})` : `IFCCIRCLEPROFILEDEF(.AREA.,$,$,${L(r)})`)},${add(`IFCAXIS2PLACEMENT3D(${pt([0, 0, 0])},${dir([1, 0, 0])},${dir([0, 1, 0])})`)},${dir([0, 0, 1])},${L(len)})`);
   const sheet = ([w, d]: readonly number[]): string => add(`IFCSHELLBASEDSURFACEMODEL((${add(`IFCOPENSHELL((${add(`IFCFACE((${add(`IFCFACEOUTERBOUND(${add(`IFCPOLYLOOP((${[[0, 0, 0], [w!, 0, 0], [w!, d!, 0], [0, d!, 0]].map(pt)}))`)},.T.)`)}))`)}))`)}))`);
   const shape = (item: string, type = 'SweptSolid'): string => add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${add(`IFCSHAPEREPRESENTATION(${ctx},'Body','${type}',(${item}))`)}))`);
   const maps = new Map<string, string>();
@@ -169,7 +171,7 @@ export function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', 
       const o = p.at ?? [0, 0, 0];
       return whole(shifted(tower?.b ?? {}, [o[0] + q[0]! * Math.cos(a) - q[1]! * Math.sin(a), o[1] + q[0]! * Math.sin(a) + q[1]! * Math.cos(a), o[2] + q[2]! + (p.storey === 2 ? storeyZ : 0)]));
     };
-    const id = add(`${p.cls ?? 'IFCWALL'}('${p.guid ?? G(p.g)}',$,'${p.name ?? ''}',$,${p.object ? `'${p.object}'` : '$'},${at},${p.bare ? '$' : p.round ? shape(tube(p.round, size[0]!)) : p.open ? shape(sheet(size), 'SurfaceModel') : p.dot !== undefined ? shape(pt([p.dot, 0, 0])) : p.mapped ? shape(mapped(size), 'MappedRepresentation') : p.faces || inPoints ? shape(brep(size, inPoints ? spot : undefined), 'Brep') : shape(box(size, 0, p.lift, inSolids ? p.at : undefined, inSolids ? p.turn : 0))},${p.tail ?? `$${schema === 'IFC2X3' ? '' : ',$'}`})`);
+    const id = add(`${p.cls ?? 'IFCWALL'}('${p.guid ?? G(p.g)}',$,'${p.name ?? ''}',$,${p.object ? `'${p.object}'` : '$'},${at},${p.bare ? '$' : p.round ? shape(tube(p.round, size[0]!, p.wall)) : p.open ? shape(sheet(size), 'SurfaceModel') : p.dot !== undefined ? shape(pt([p.dot, 0, 0])) : p.mapped ? shape(mapped(size), 'MappedRepresentation') : p.faces || inPoints ? shape(brep(size, inPoints ? spot : undefined), 'Brep') : shape(box(size, 0, p.lift, inSolids ? p.at : undefined, inSolids ? p.turn : 0, p.wall))},${p.tail ?? `$${schema === 'IFC2X3' ? '' : ',$'}`})`);
     if (p.storey !== 0) s.has.push(id);
     own.set(p.g, id);
     if (p.hole !== undefined) {

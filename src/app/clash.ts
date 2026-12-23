@@ -14,6 +14,7 @@
  *  이음쇠를 사이에 두고 이어진 설비(joined — 관계로 이어졌어도 나란히 가며 가까운 것은 빼지 않는다)
  * 갈래마다의 거리(46차): ask.more를 주면 두 쪽의 요소마다 다른 거리를 한 번에 찾는다. 찾은 것은 규칙마다 따로 찾은 것을 합친 것과 같고,
  *  여러 규칙에 걸린 짝은 한 번만 거리가 가장 큰 규칙으로 적는다(그것을 지키면 나머지도 지킨다)
+ * 얇은 속 빈 덕트(49차): 설비와 설비가 아닌 것이 최소 깊이만큼 겹치지 않았으면, 설비가 얇은 껍질이고 상대의 두 면을 다 지나는지 관통 자리의 셈(passgeom.ts shellThrough)으로 한 번 더 본다
  */
 import type { Mesh3d } from 'opencad-viewer3d';
 import type { ExpressId, ModelIndexData, TieData } from '../contracts';
@@ -22,6 +23,7 @@ import { BoxTree, boxGap2, clashOf, shapeOf, type Kind, type Shape } from './cla
 import type { ModelClient } from './client';
 import { toCsv } from './csv';
 import { gapOf, reaches, type Gap } from './gapgeom';
+import { shellThrough } from './passgeom';
 import type { TreeModel } from './tree';
 
 type V3 = [number, number, number];
@@ -132,6 +134,8 @@ export interface ClashRow {
   to?: V3;
   kind: PairKind;
   why: number;
+  /** 판이 얇은 속 빈 관이라 속이 찬 것으로 보고 잰 깊이다(49차) */
+  shell?: boolean;
 }
 
 export interface ClashResult {
@@ -346,6 +350,8 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
   }
 
   const hits: number[] = [];
+  /** 속이 찬 것으로 보고 잰 짝의 차례 */
+  const shells = new Set<number>();
   let tested = 0;
   let rough = 0;
   let over = 0;
@@ -378,7 +384,13 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
       const sb = sa && (yield* shapes.of(b));
       if (!sa || !sb) continue;
       tested++;
-      const c = deep ? yield* clashOf(sa, sb, ask.least) : null;
+      let c = deep ? yield* clashOf(sa, sb, ask.least) : null;
+      // 판이 최소 깊이보다 얇은 속 빈 덕트가 부재를 뚫은 것(49차). 가까운 곳에서는 「맞닿음」으로 나오던 그대로 둔다
+      const [ka, kb] = [kind[a]!, kind[b]!];
+      if (!c && deep && !far && (ka ^ kb) & TIE.MEP && !((ka | kb) & (TIE.REBAR | TIE.BOLT | TIE.GROUND | TIE.ASK))) {
+        c = yield* ka & TIE.MEP ? shellThrough(sa, sb, ask.least) : shellThrough(sb, sa, ask.least);
+        if (c) shells.add(hits.length / wide);
+      }
       const g = far && !c ? yield* gapOf(sa, sb, limit) : null;
       if (!c && !g) continue;
       const mixed = (kind[a]! & TIE.MEP) !== (kind[b]! & TIE.MEP);
@@ -418,7 +430,7 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
     count,
     row: (i) => {
       const o = order[i]! * wide;
-      return { a: rows[o]!, b: rows[o + 1]!, depth: rows[o + 2]!, at: [rows[o + 3]!, rows[o + 4]!, rows[o + 5]!], ...(far ? { to: [rows[o + 8]!, rows[o + 9]!, rows[o + 10]!] as V3 } : {}), kind: KIND_LIST[rows[o + 6]!]!, why: rows[o + 7]! };
+      return { a: rows[o]!, b: rows[o + 1]!, depth: rows[o + 2]!, at: [rows[o + 3]!, rows[o + 4]!, rows[o + 5]!], ...(far ? { to: [rows[o + 8]!, rows[o + 9]!, rows[o + 10]!] as V3 } : {}), kind: KIND_LIST[rows[o + 6]!]!, why: rows[o + 7]!, ...(shells.has(order[i]!) ? { shell: true } : {}) };
     },
     elements,
     tested,
