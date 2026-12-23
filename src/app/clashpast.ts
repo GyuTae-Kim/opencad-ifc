@@ -8,8 +8,11 @@
  * 견준 결과도 CSV로 저장하고, 그것을 다음에 다시 앞 결과로 고른다(46차 — turnsCsv). 그때 앞에 있던 짝으로 보는 것은 풀림·요소가 지워짐을 뺀 나머지다:
  * 열지 않은 파일·알 수 없음은 풀렸는지 보지 못한 것이라 마지막으로 안 값으로 이어 가고, 이제 겹침은 떨어진 거리 0으로 이어 간다.
  * 풀렸거나 지워졌던 짝이 다시 나오면 「새로 생김」에 두고 그렇다고 적는다
+ *
+ * 51차까지의 앱은 속 빈 설비의 깊이를 살의 두께로 적기도 했다(52차). 그 CSV의 값은 지금 짝을 그때의 셈으로 잰 것(clash.ts raw)과 견줘, 셈이 바뀐 것을 「달라짐」이라 하지 않는다.
+ * 최소 깊이가 달랐거나 적히지 않아 그때의 셈을 알 수 없으면, 두 셈 가운데 하나와 같을 때만 「그대로」이고 아니면 「알 수 없음」이다
  */
-import { fits, mmCell, picked, sheetOf, strictest, withTerms, type ClashResult, type ClashRow, type Rule } from './clash';
+import { fits, LEAST, mmCell, picked, sheetOf, strictest, withTerms, type ClashResult, type ClashRow, type Rule } from './clash';
 import { pairKey } from './clashseen';
 import { fmtCount } from './format';
 import { columns, keeper, numberOf, plain, plainHead, termsIn, type Head, type PastSide } from './pastcsv';
@@ -24,6 +27,8 @@ const lawsOf = (t: Terms): Rule[] => [{ classes: t.classes, gap: t.mm }, ...(t.m
 export interface PastRow {
   /** 깊이나 떨어진 거리(mm). 같은 자리의 면처럼 깊이를 적지 않은 줄은 null */
   mm: number | null;
+  /** 그때 찾은 값이 아니라, 그보다 앞의 CSV에서 이어 온 값이다 */
+  last?: true;
   why: string;
   sides: [PastSide, PastSide];
 }
@@ -85,7 +90,8 @@ export function* clashTable(name: string, { cells: head, body }: Head): Generato
     }
     // 지금 있는 짝은 그때의 값, 그때 보지 못한 짝은 마지막으로 안 값
     const last = g === 'new' || g === 'moved' || g === 'same' ? null : numberOf(row[was] ?? '');
-    past.rows.push({ mm: g === 'lapped' ? 0 : (numberOf(row[size] ?? '') ?? last), why: keep(row[why] ?? ''), sides });
+    const found = g === 'lapped' ? 0 : numberOf(row[size] ?? '');
+    past.rows.push({ mm: found ?? last, ...(found === null && last !== null ? { last: true } : {}), why: keep(row[why] ?? ''), sides });
   }
   return past;
 }
@@ -113,7 +119,7 @@ export const STATES: Record<Group, readonly string[]> = {
 };
 const STATE_KEYS = new Map(GROUPS.flatMap((g) => STATES[g].map((name): [string, Group] => [plainHead(name), g])));
 
-/** 알 수 없는 까닭과, 새로 생긴 짝에 적을 것(AGAIN). 11~13은 관통 자리와 구멍 요청(passpast.ts)만 쓴다 */
+/** 알 수 없는 까닭과, 새로 생긴 짝에 적을 것(AGAIN), 앞에도 지금도 있는 짝에 적을 것(SKIN). 11~13은 관통 자리와 구멍 요청(passpast.ts)만 쓴다 */
 export const REASONS = [
   '',
   '두 요소를 가릴 GlobalId가 없거나 겹칩니다.',
@@ -130,8 +136,10 @@ export const REASONS = [
   'GlobalId가 다르지만 자리가 같아 앞의 줄과 맞췄습니다.',
   '거른 채 저장한 CSV라, 앞에는 상태가 달라 빠졌을 수 있습니다.',
   '앞의 앱은 판이 얇은 설비가 이렇게 겹친 것을 찾지 못했습니다. 그때도 겹쳤을 수 있습니다.',
+  '앞의 앱은 속이 빈 설비의 깊이를 살의 두께로 적기도 해서, 그때처럼 재어 견줬습니다.',
+  '앞의 앱은 속이 빈 설비의 깊이를 살의 두께로 적기도 해서, 달라졌는지 알 수 없습니다.',
 ] as const;
-const [NO_KEY, SIZE_THEN, FILE_THEN, SCOPE_THEN, HIDDEN_THEN, SIZE_NOW, SCOPE_NOW, NO_SHAPE, DEAD, AGAIN, SHELL_THEN] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14] as const;
+const [NO_KEY, SIZE_THEN, FILE_THEN, SCOPE_THEN, HIDDEN_THEN, SIZE_NOW, SCOPE_NOW, NO_SHAPE, DEAD, AGAIN, SHELL_THEN, SKIN, SKIN_THEN] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14, 15, 16] as const;
 
 export interface Diff {
   past: Past;
@@ -143,7 +151,7 @@ export interface Diff {
   ends: Int32Array;
   /** 앞 CSV에만 있는 줄마다 두 요소가 지금 있는 파일의 차례(없으면 -1) */
   at: Int32Array;
-  /** 알 수 없는 까닭(REASONS의 번호) */
+  /** 알 수 없는 까닭이나 견준 셈(REASONS의 번호) */
   now: Uint8Array;
   then: Uint8Array;
   /** 당연한 짝도 견줬는지 */
@@ -166,7 +174,14 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
   const { terms, rows } = past;
   const usual = terms ? terms.usual : rows.some((x) => x.why);
   const keyOf = (x: ClashRow): string | null => pairKey(guids.get(x.a), guids.get(x.b));
-  const apart = (i: number, j: number): number => Math.abs(Math.abs(r.row(i).depth * 1000) - (rows[j]!.mm ?? 0));
+  /** 속 빈 설비의 깊이를 살의 두께로 적기도 한 앱의 CSV인지와, 최소 깊이가 지금과 같아 그때의 셈을 그대로 아는지 */
+  const aged = Number(terms?.shell ?? 0) < 3;
+  const known = aged && !!terms && terms.mm === mmOf(r.ask.least);
+  const off = (m: number, j: number): number => Math.abs(Math.abs(m * 1000) - (rows[j]!.mm ?? 0));
+  const apart = (i: number, j: number): number => {
+    const { depth, raw } = r.row(i);
+    return raw === undefined || !(aged || rows[j]!.last) ? off(depth, j) : known ? off(raw, j) : Math.min(off(depth, j), off(raw, j));
+  };
   const fileOf = (e: number): string => r.files[r.file[e]!]!.name;
   const m = yield* pairUp({
     r,
@@ -193,10 +208,23 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
   const put = (g: Group, i: number): void => void d.groups[g].push(i);
   for (const i of m.bare.now) d.now[i] = NO_KEY;
   for (const j of m.bare.then) d.then[j] = NO_KEY;
-  for (let i = 0; i < r.count; i++) if (d.was[i]! >= 0) put(apart(i, d.was[i]!) >= MOVED ? 'moved' : 'same', i);
+  /** 그때의 셈으로 견준 짝의 수 */
+  let skins = 0;
+  for (let i = 0; i < r.count; i++) {
+    const j = d.was[i]!;
+    if (j < 0) continue;
+    const { depth, raw } = r.row(i);
+    const moved = apart(i, j) >= MOVED;
+    // 두 셈이 같거나 앞의 값이 지금 셈과 맞아 그대로이면 셈이 바뀐 것을 말할 것이 없다. 지금 셈과 맞아도 그때의 셈으로 달라졌으면(속이 찬 관이 빈 관이 된 것) 까닭을 적는다
+    const skin = raw !== undefined && (aged || !!rows[j]!.last) && (moved || off(depth, j) >= MOVED) && (!known || Math.abs(depth - raw) * 1000 >= MOVED);
+    if (skin) skins++;
+    if (skin) d.now[i] = moved && !known ? SKIN_THEN : SKIN;
+    put(d.now[i] === SKIN_THEN ? 'unsure' : moved ? 'moved' : 'same', i);
+  }
   const alone = m.left();
-  const laps = new Set<number>();
-  for (let i = 0; i < r.laps.length; i += 2) laps.add(r.laps[i]! * FAR + r.laps[i + 1]!);
+  /** 지금 겹친 짝 → 판이 얇아 앞의 앱은 「맞닿음」으로 적은 것인지 */
+  const laps = new Map<number, boolean>();
+  for (let i = 0; i < r.laps.length; i += 2) laps.set(r.laps[i]! * FAR + r.laps[i + 1]!, !!r.slim[i / 2]);
   const lost = new Set(r.failed);
   const all = r.rules.some((x) => x.classes.every((c) => !c));
   for (const [k, j] of alone.entries()) {
@@ -220,11 +248,12 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
       const [p, q] = spots as [Spot, Spot];
       const [a, b] = [d.ends[j * 2]!, d.ends[j * 2 + 1]!];
       const rule = a < 0 || b < 0 ? -1 : r.rule(a, b);
+      const lap = laps.get(a * FAR + b) ?? laps.get(b * FAR + a);
       if (!picked(r.ask.files, r.files[p[0]]!.k, r.files[q[0]]!.k)) unsure(SCOPE_NOW);
       else if (a < 0 || b < 0) unsure(all ? NO_SHAPE : SCOPE_NOW);
       else if (rule < 0) unsure(SCOPE_NOW);
       else if (lost.has(a) || lost.has(b)) unsure(NO_SHAPE);
-      else if (laps.has(a * FAR + b) || laps.has(b * FAR + a)) put('lapped', ~j);
+      else if (lap !== undefined) (lap && aged && mm !== null && mm <= LEAST * 1000 ? unsure(SHELL_THEN) : put('lapped', ~j));
       else if (mm !== null && (r.ask.gap ? mm >= mmOf(r.rules[rule]!.gap) : mm < mmOf(r.ask.least))) unsure(SIZE_NOW);
       else put('solved', ~j);
     }
@@ -249,7 +278,7 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
       const law = strictest(laws, ({ classes: [c0, c1] }) => (side(x.a, c0) && side(x.b, c1)) || (side(x.a, c1) && side(x.b, c0)));
       if (p < 0 || q < 0) d.now[i] = FILE_THEN;
       else if (!picked(terms.pick, p, q) || law < 0) d.now[i] = SCOPE_THEN;
-      else if (x.kind !== 'same' && (terms.find === 'gap' ? mm >= laws[law]!.gap : mm < terms.mm)) d.now[i] = SIZE_THEN;
+      else if (x.kind !== 'same' && (terms.find === 'gap' ? mm >= laws[law]!.gap : (Number(terms.shell ?? 0) < 2 ? (x.raw ?? x.depth) * 1000 : mm) < terms.mm)) d.now[i] = SIZE_THEN;
       else if ((terms.only && terms.only !== chip(x)) || (terms.unseen && hid(x))) d.now[i] = HIDDEN_THEN;
     }
     // 이렇게 겹친 것을 찾기 전의 앱이 저장한 것(조건이 없는 옛 CSV까지)이면
@@ -260,6 +289,7 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
   }
 
   // 5. 조건이 다르면 무엇을 알 수 없는지
+  if (skins) d.notes.push(`앞의 앱은 속이 빈 설비의 깊이를 살의 두께로 적기도 했습니다. 그런 짝 ${fmtCount(skins)}개는 그때처럼 재어 견줬습니다.`);
   if (past.out) d.notes.push(`앞 CSV에 풀렸거나 요소가 지워진 것으로 적힌 짝 ${fmtCount(past.out)}개는 앞에 있던 짝으로 보지 않습니다.`);
   if (!terms) d.notes.push('찾은 조건이 적히지 않은 CSV입니다. 「새로 생김」에는 앞에서 찾지 않았거나 걸러 둔 짝이 섞였을 수 있습니다.');
   else {
@@ -285,10 +315,10 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
  * 견준 결과의 CSV(46차): 갈래의 차례로 모든 짝을 적는다. 칸 이름이 저장하는 CSV와 같은 것은 그대로이고 앞에 상태, 값 뒤에 앞의 값과 까닭을 더한다.
  * 지금 없는 짝은 지금의 값·꼴·자리를 비운다. 그 요소가 있는 파일의 이름이 바뀌었으면 지금 이름으로 적는다(다음에 옛 이름과 새 이름을 두 판으로 보지 않게). seen은 살핀 때의 값을 짝 열쇠로 찾는 일
  */
-export async function turnsCsv(d: Diff, r: ClashResult, shift: readonly number[], text: (ko: string) => string, seen: { at(key: string | null): number | undefined; keyOf(x: ClashRow): string | null }): Promise<string> {
+export async function turnsCsv(d: Diff, r: ClashResult, shift: readonly number[], text: (ko: string) => string, seen: { at(key: string | null, depth?: number, raw?: number): number | undefined; keyOf(x: ClashRow): string | null }): Promise<string> {
   const { rows, near } = d.past;
   const all = GROUPS.flatMap((g) => d.groups[g].map((i) => ({ g, i })));
-  const { head, cells } = await sheetOf(r, all.flatMap(({ i }) => (i < 0 ? [] : [r.row(i)])), shift, text, (x) => seen.at(seen.keyOf(x)));
+  const { head, cells } = await sheetOf(r, all.flatMap(({ i }) => (i < 0 ? [] : [r.row(i)])), shift, text, (x) => seen.at(seen.keyOf(x), x.depth, x.raw));
   const gone = (j: number): (string | number)[] => {
     const { why, sides } = rows[j]!;
     const own = ['', '', why, ...sides.flatMap((s, i) => [r.files[d.at[j * 2 + i]!]?.name ?? s.file, s.cls, s.name, s.guid])];

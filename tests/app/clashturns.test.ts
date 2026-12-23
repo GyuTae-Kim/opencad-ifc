@@ -53,6 +53,7 @@ function resultOf(files: Src[], pairs: Pair[], gap: number | null, least = 3): C
     rough: 0,
     over: 0,
     laps: Uint32Array.from(laps),
+    slim: new Uint8Array(laps.length / 2),
     blind: [],
     unmade: 0,
     cut: false,

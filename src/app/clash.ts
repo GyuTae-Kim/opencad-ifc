@@ -16,10 +16,13 @@
  *  여러 규칙에 걸린 짝은 한 번만 거리가 가장 큰 규칙으로 적는다(그것을 지키면 나머지도 지킨다)
  * 얇은 속 빈 덕트(49차, 51차에 넓힘): 최소 깊이만큼 겹치지 않은 짝에 판이 얇은 속 빈 설비가 있으면, 속이 찬 것으로 보아 겹쳤고 판이 정말 상대의 속에 들었는지 한 번 더 본다(passgeom.ts sunk).
  *  49차에는 부재의 두 면을 다 지나는 것만 찾았다. 벽 속에서 끝나거나 벽을 따라 묻힌 것, 설비끼리 겹친 것은 51차부터다. 관통 자리도 같은 셈으로 센다
+ * 속 빈 설비의 깊이(52차): 살이 최소 깊이보다 두꺼운 것도 속이 찬 것으로 보고 잰다(clashfull.ts). 겹쳤는지와 겹친 꼴은 그대로이고 깊이와 자리만 달라진다.
+ *  51차까지의 앱이 적은 깊이(raw)를 함께 두어, 앞에 저장한 CSV와 살핌 표시를 그때의 셈으로 견준다. 가까운 곳에서도 얇은 덕트가 겹친 것은 「맞닿음」이 아니라 겹친 짝으로 센다
  */
 import type { Mesh3d } from 'opencad-viewer3d';
 import type { ExpressId, ModelIndexData, TieData } from '../contracts';
 import { TIE, TIED } from '../contracts';
+import { solidly } from './clashfull';
 import { BoxTree, boxGap2, clashOf, shapeOf, type Clash, type Kind, type Shape } from './clashgeom';
 import type { ModelClient } from './client';
 import { toCsv } from './csv';
@@ -137,6 +140,8 @@ export interface ClashRow {
   why: number;
   /** 판이 얇은 속 빈 관이라 속이 찬 것으로 보고 잰 깊이다: 부재의 두 면을 다 지나 49차의 앱부터 찾은 것은 1, 51차부터 찾은 것은 2 */
   shell?: 1 | 2;
+  /** 속이 찬 것으로 보고 잰 짝이면, 51차까지의 앱이 적은 깊이(m — 살이 두꺼운 것은 살의 두께쯤이다). 같을 수 있다 */
+  raw?: number;
 }
 
 export interface ClashResult {
@@ -165,6 +170,8 @@ export interface ClashResult {
   /** 떨어진 거리를 볼 때 뺀 겹친 짝의 수(당연한 겹침은 세지 않는다)와, 당연한 것까지 그 짝들의 두 요소 */
   over: number;
   laps: Uint32Array;
+  /** laps의 짝마다, 판이 얇아 51차까지는 「맞닿음」으로 적힌 것이면 1 */
+  slim: Uint8Array;
   /** 관계를 읽지 못한 파일의 이름 */
   blind: string[];
   /** 견준 파일들에서 형상을 만들지 못한 요소 수와, 형상 만들기를 도중에 그만둔 파일이 있는지 */
@@ -353,10 +360,13 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
   const hits: number[] = [];
   /** 속이 찬 것으로 보고 잰 짝의 차례 */
   const shells = new Map<number, 1 | 2>();
+  /** 속이 찬 것으로 보고 깊이를 잰 짝의 차례 → 51차까지의 깊이 */
+  const raws = new Map<number, number>();
   let tested = 0;
   let rough = 0;
   let over = 0;
   const laps: number[] = [];
+  const slim: number[] = [];
   const near: number[] = [];
   const far = ask.gap ?? 0;
   const wide = far ? WIDE + 3 : WIDE;
@@ -386,13 +396,15 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
       if (!sa || !sb) continue;
       tested++;
       let c = deep ? yield* clashOf(sa, sb, ask.least) : null;
-      // 판이 최소 깊이보다 얇은 속 빈 덕트. 가까운 곳에서는 「맞닿음」으로 나오던 그대로 둔다
-      if (!c && deep && !far && !((kind[a]! | kind[b]!) & (TIE.REBAR | TIE.BOLT | TIE.GROUND | TIE.ASK))) {
-        const got = yield* hollow(sa, sb, ask.least, kind[a]! & TIE.MEP, kind[b]! & TIE.MEP);
-        if (got) {
-          c = got.hit;
-          shells.set(hits.length / wide, got.shell);
-        }
+      const [ma, mb] = [!!(kind[a]! & TIE.MEP), !!(kind[b]! & TIE.MEP)];
+      // 판이 최소 깊이보다 얇은 속 빈 덕트
+      const got = !c && deep && !((kind[a]! | kind[b]!) & (TIE.REBAR | TIE.BOLT | TIE.GROUND | TIE.ASK)) ? yield* hollow(sa, sb, ask.least, ma, mb) : null;
+      if (got) c = got.hit;
+      if (c && !far) {
+        const full = ma || mb ? yield* solidly(sa, sb, ma, mb, ask.least, c, !got) : null;
+        if (got) shells.set(hits.length / wide, got.shell);
+        if (got || full) raws.set(hits.length / wide, c.depth);
+        if (full) c = { ...c, ...full };
       }
       const g = far && !c ? yield* gapOf(sa, sb, limit) : null;
       if (!c && !g) continue;
@@ -410,6 +422,7 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
       } else if (far) {
         if (!why) over++;
         laps.push(a, b);
+        slim.push(got ? 1 : 0);
       } else if (c) {
         if (c.rough) rough++;
         const k = turn && c.kind === 'in' ? 'holds' : turn && c.kind === 'holds' ? 'in' : c.kind;
@@ -432,8 +445,8 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
     rule,
     count,
     row: (i) => {
-      const o = order[i]! * wide;
-      return { a: rows[o]!, b: rows[o + 1]!, depth: rows[o + 2]!, at: [rows[o + 3]!, rows[o + 4]!, rows[o + 5]!], ...(far ? { to: [rows[o + 8]!, rows[o + 9]!, rows[o + 10]!] as V3 } : {}), kind: KIND_LIST[rows[o + 6]!]!, why: rows[o + 7]!, ...(shells.has(order[i]!) ? { shell: shells.get(order[i]!)! } : {}) };
+      const [o, raw] = [order[i]! * wide, raws.get(order[i]!)];
+      return { a: rows[o]!, b: rows[o + 1]!, depth: rows[o + 2]!, at: [rows[o + 3]!, rows[o + 4]!, rows[o + 5]!], ...(far ? { to: [rows[o + 8]!, rows[o + 9]!, rows[o + 10]!] as V3 } : {}), kind: KIND_LIST[rows[o + 6]!]!, why: rows[o + 7]!, ...(shells.has(order[i]!) ? { shell: shells.get(order[i]!)! } : {}), ...(raw === undefined ? {} : { raw }) };
     },
     elements,
     tested,
@@ -442,6 +455,7 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
     rough,
     over,
     laps: Uint32Array.from(laps),
+    slim: Uint8Array.from(slim),
     blind: files.filter((_, i) => wanted(i) && !tied[i]).map((f) => f.name),
     unmade: files.reduce((s, f, i) => s + (wanted(i) ? f.failed : 0), 0),
     cut: files.some((f, i) => wanted(i) && !!f.cut),
@@ -450,7 +464,7 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
 /** 짝마다의 수(떨어진 짝은 b의 점 셋을 더 적는다) */
 const WIDE = 8;
 /** 둘 가운데 판이 얇은 속 빈 설비가 상대와 겹친 것. 49차의 앱도 찾았을 것(설비가 아닌 부재의 두 면을 다 지난 것)이면 shell이 1이다 */
-function* hollow(a: Shape, b: Shape, least: number, ma: number, mb: number): Generator<void, { hit: Clash; shell: 1 | 2 } | null> {
+function* hollow(a: Shape, b: Shape, least: number, ma: boolean, mb: boolean): Generator<void, { hit: Clash; shell: 1 | 2 } | null> {
   for (const [run, other, mine, its] of [[a, b, ma, mb], [b, a, mb, ma]] as const) {
     if (!mine || !thin(run, least)) continue;
     const now = yield* sunk(run, other, least);
