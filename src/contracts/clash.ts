@@ -17,6 +17,10 @@ export const TIE = {
   /** 설비 가운데 관·덕트·전선관(IfcFlowSegment)과, 그 사이에 끼우는 이음쇠·밸브·댐퍼(IfcFlowFitting·IfcFlowController) — 떨어진 거리를 볼 때(45차) */
   RUN: 64,
   JOINT: 128,
+  /** 구멍 요청(48차): 부재에 아직 내지 않은 구멍 자리로 적은 상자. 가상 요소로 적은 것이면 SKIP도 함께 선다 */
+  ASK: 256,
+  /** 마감·보온재(IfcCovering) — 구멍 요청과 겹친 것을 가를 때 */
+  COVER: 512,
 } as const;
 
 /** 관계가 적힌 짝의 까닭 */
@@ -24,7 +28,7 @@ export const TIED = { fill: 1, port: 2, join: 3, cover: 4, add: 5 } as const;
 
 export interface TieData {
   /** 물은 요소마다의 갈래(TIE 비트의 합) */
-  kind: Uint8Array;
+  kind: Uint16Array;
   /** 조립품에 든 것과 그것을 담은 요소의 [부품, 전체]씩(공간 구조는 빼고) */
   up: Uint32Array;
   /** 관계가 적힌 짝 [a, b, 까닭(TIED)]씩 */

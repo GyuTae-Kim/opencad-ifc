@@ -85,8 +85,18 @@
   gap: 6px;
   overflow-wrap: anywhere;
 }
-/* 낮은 화면(휴대폰을 눕힌 것): 짝을 보는 동안 겹친 파일의 목록을 감추어 가운데의 치수선이 보이게 한다(45차). 「강조 끄기」를 누르면 돌아온다. 점을 찍는 안내는 감추지 않는다 */
-@media (max-height: 500px) {
+/* 짝을 보는 동안 왼쪽 아래의 상자들이 3D의 가운데(짚은 자리)까지 올라오지 않게 한다(48차 — 건축·설비·구멍 요청을 함께 열면 겹친 파일이 둘이라 닿았다) */
+@media (min-width: 760px) and (min-height: 501px) {
+  .legend-slot:has(.clash-legend) {
+    max-height: calc(50% - 48px);
+  }
+  /* 자리가 모자라면 겹친 파일의 목록만 줄어 구르고, 짚은 것들의 이름은 다 보인다 */
+  .legend-box:has(.clash-legend) {
+    flex-shrink: 0;
+  }
+}
+/* 휴대폰: 짝을 보는 동안 겹친 파일의 목록을 감추어 가운데의 치수선이 보이게 한다(눕힌 것은 45차, 세운 것은 48차). 「강조 끄기」를 누르면 돌아온다. 점을 찍는 안내는 감추지 않는다 */
+@media (max-width: 759px), (max-height: 500px) {
   .legend-slot:has(.clash-legend) .over:not(:has(.over-step)) {
     display: none;
   }

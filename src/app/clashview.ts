@@ -4,6 +4,7 @@
  * 앞에 저장한 CSV를 고르면 그것과 견준 갈래로 목록을 바꾼다(clashpast.ts). 견준 것도 CSV로 저장해 다음에 이어 쓰고, CSV에 적힌 살핌 표시는 눌러야 가져온다(46차).
  * 46차: 가까운 곳의 거리를 두 쪽의 요소마다 다르게 적어 한 번에 찾는다. 이슈로 적은 짝(이슈 설명의 두 GlobalId)을 알아본다.
  * 47차: 「관통 자리」를 고르면 관이 벽·바닥을 지나는 자리를 찾는다(목록은 passview.ts, 셈은 pass.ts). 견줄 파일·요소를 고르고 색으로 짚는 일이 같아 이 탭의 한 갈래로 둔다.
+ * 48차: 견줄 파일에 구멍 요청이 있으면 관통 자리의 결과에서 요청의 목록도 본다(askview.ts).
  * 셈은 clash.ts, 깊이는 clashgeom.ts, 거리는 gapgeom.ts. 앱에 손대는 일은 ClashHost로만. 탭을 열 때 나눠 받는다.
  */
 import { trackExport } from 'opencad-site-kit/analytics';
@@ -11,6 +12,7 @@ import type { Viewer3d } from 'opencad-viewer3d';
 import type { Rgba } from '../contracts';
 import type { BcfTopic } from './bcf';
 import { clashCsv, guidsOf, inTurns, KINDS, LEAST, named, PICKS, ruleText, runClashes, sizeText, viewRadius, WHYS, type ClashAsk, type ClashFile, type ClashResult, type ClashRow, type ClassPick, type FilePick, type Members, type Rule } from './clash';
+import type { PassKit } from './askview';
 import { aim, MOST } from './clashaim';
 import { finish, trianglesOf } from './clashgeom';
 import { comparePast, GROUPS, PastError, readPast, REASONS, termsOf, turnsCsv, type Diff, type Group, type Past, type PastSide, type Terms } from './clashpast';
@@ -19,14 +21,14 @@ import { csvBlob } from './csv';
 import { data, h } from './dom';
 import { fmtCount, readNumber } from './format';
 import { runPasses } from './pass';
-import { PassList, type PassKit } from './passview';
+import { PassList } from './passview';
 import { action, foldRow, longList, type ResultHost } from './results';
 import { uiText } from './screen';
 import { cssColor } from './visibility';
 import './clash.css';
 
-/** 두 요소를 가르는 색(색을 가려 보기 어려운 눈에도 갈리는 주황과 파랑) */
-const COLORS: readonly [Rgba, Rgba] = [[0.93, 0.42, 0.05, 1], [0.1, 0.42, 0.88, 1]];
+/** 두 요소를 가르는 색(색을 가려 보기 어려운 눈에도 갈리는 주황과 파랑). 셋째는 구멍 요청(48차): 그 속의 관이 보이게 비치는 초록 */
+const COLORS: readonly [Rgba, Rgba, Rgba] = [[0.93, 0.42, 0.05, 1], [0.1, 0.42, 0.88, 1], [0, 0.62, 0.45, 0.75]];
 
 export interface ClashHost extends ResultHost {
   /** 견줄 파일들(첫 모형이 맨 앞). 형상을 아직 만들고 있으면 null */
@@ -149,7 +151,7 @@ export class ClashPanel {
   /** 관통 자리를 찾을지와 찾은 것, 구멍의 여유(47차) */
   private through = false;
   private passes: PassList | null = null;
-  private readonly spare = { spare: 0 };
+  private readonly spare = { spare: 0, asks: false };
   /** 가까운 곳에서 폼의 첫 줄과 함께 찾을 다른 거리들(46차) */
   private more: readonly Rule[] = [];
   /** 규칙이 여럿인 결과에서 모든 요소의 겹친 곳을 보러 갔을 때, 돌아올 첫 줄의 요소 */

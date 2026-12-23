@@ -8,6 +8,9 @@
  * - 두 면 사이가 면의 폭보다 길면 넓은 두 면이 아니다: 벽 속을 따라가는 관이 벽의 두 끝면을 지나는 것이다(나란히 묻힘)
  * - 구멍이 있는지는 간섭 찾기와 같은 셈(clashOf, 3 mm)으로 정한다. 견주는 것은 관의 겉 고리로 만든 기둥이라 속 빈 얇은 덕트도 덩어리로 본다
  * - 가를 수 없는 것은 까닭과 함께 「확실하지 않음」으로 준다. 여기 적은 값(면의 폭의 세 배, 방향의 어긋남 1/1000)은 스스로 정한 것이다
+ *
+ * 구멍 요청(48차): 부재에 낼 구멍의 자리로 적은 상자나 원기둥이다. 부재와는 관과 같은 셈으로 보되(plotsOf), 요청은 짧고 넓적해 관처럼 축이 없으므로
+ * 닿은 면 가운데 가장 넓은 면의 방향으로만 본다. 관과는 두 면 사이의 관 기둥이 요청 안에 드는지로 본다(fitOf)
  */
 import { BoxTree, clashOf, corner, inside, shapeOf, treeOf, type Shape, type Solid, type Soup } from './clashgeom';
 import { gapOf } from './gapgeom';
@@ -128,6 +131,7 @@ export function boxOf(P: readonly P2[]): { w: number; h: number; e: P2; turn: nu
 
 interface Level {
   z: number;
+  area: number;
   /** 부재의 살이 있는 쪽: 1이면 z가 커지는 쪽(드는 면), -1이면 작아지는 쪽(나는 면) */
   way: 1 | -1;
   /** 닫히지 않은 형상의 면이 들었다 */
@@ -213,7 +217,7 @@ function* facesOf(s: Shape): Generator<void, Family[]> {
             }
           }
         });
-        levels.push({ z: z / area, way, open: part.some((x) => x.s === s.sheet), T, box, tree: null });
+        levels.push({ z: z / area, area, way, open: part.some((x) => x.s === s.sheet), T, box, tree: null });
       }
     }
     out.push({ n, u, v, levels: levels.sort((a, b) => a.z - b.z) });
@@ -494,9 +498,23 @@ export interface End {
   /** 단면의 반지름쯤(m) */
   size: number;
   pass: Pass;
+  /** 두 면 사이로 늘인 관의 기둥 */
+  bar(): Generator<void, Shape>;
+}
+/** 한쪽을 보는 면들에 놓인 관의 단면 */
+interface Item extends Look {
+  l: Level;
+  z: number;
+  P: P2[];
+  split: boolean;
+}
+/** 드는 면과 나는 면의 짝. 한쪽만 지났으면 다른 쪽은 null */
+interface Span {
+  a: Item | null;
+  b: Item | null;
 }
 /** 볼록 다각형 A(z0)를 D만큼 기울여 z1까지 뽑은 기둥 */
-function* prism(f: Family, A: readonly P2[], z0: number, z1: number, D: P2): Generator<void, Shape> {
+function* prism(f: Pick<Family, 'n' | 'u' | 'v'>, A: readonly P2[], z0: number, z1: number, D: P2): Generator<void, Shape> {
   const n = A.length;
   const pos = new Float64Array(n * 6);
   [z0, z1].forEach((z, e) =>
@@ -523,7 +541,7 @@ function roundOf(Q: readonly P2[]): number {
 }
 
 /** 면에서 자른 단면 P와 기울기 D(면에 곧은 1 m마다 면 위에서 가는 만큼)로 크기와 자리를 적는다 */
-function measure(f: Family, P: readonly P2[], c: P2, z: number, t: number, D: P2): Omit<Pass, 'state' | 'doubt' | 'depth' | 'gap'> {
+function measure(f: Pick<Family, 'n' | 'u' | 'v'>, P: readonly P2[], c: P2, z: number, t: number, D: P2): Omit<Pass, 'state' | 'doubt' | 'depth' | 'gap'> {
   const put = (x: number, y: number, h: number): V3 => [0, 1, 2].map((k) => f.u[k]! * x + f.v[k]! * y + f.n[k]! * h) as V3;
   const dir = unit(put(D[0], D[1], 1));
   const [e1, e2] = axesOf(dir);
@@ -536,9 +554,8 @@ function measure(f: Family, P: readonly P2[], c: P2, z: number, t: number, D: P2
   return { ...own, w, h, turn, slip: [Math.abs(D[0] * e[0] + D[1] * e[1]) * t, Math.abs(D[1] * e[0] - D[0] * e[1]) * t] };
 }
 
-/** 점에서 그 방향으로 그은 선분이 부재를 뚫고 나가면 그 처음과 끝의 거리. 겉을 두 번 넘게 지나고 두 끝은 입체 밖이라야 한다 */
-function* threads(soups: readonly Soup[], solids: readonly Solid[], p: V3, d: V3, len: number): Generator<void, P2 | null> {
-  const q: V3 = [p[0] + d[0] * len, p[1] + d[1] * len, p[2] + d[2] * len];
+/** 점에서 그 방향으로 그은 선분이 겉을 지나는 자리들의 거리 */
+function* pierced(soups: readonly Soup[], p: V3, d: V3, len: number): Generator<void, number[]> {
   const at: number[] = [];
   for (const s of soups) {
     (yield* treeOf(s)).ray(p, d, (t) => {
@@ -551,74 +568,175 @@ function* threads(soups: readonly Soup[], solids: readonly Solid[], p: V3, d: V3
       if (x >= -1e-9 && y >= -1e-9 && x + y <= 1 + 1e-9 && z > 0 && z < len) at.push(z);
     });
   }
+  return at;
+}
+/** 점에서 그 방향으로 그은 선분이 부재를 뚫고 나가면 그 처음과 끝의 거리. 겉을 두 번 넘게 지나고 두 끝은 입체 밖이라야 한다 */
+function* threads(soups: readonly Soup[], solids: readonly Solid[], p: V3, d: V3, len: number): Generator<void, P2 | null> {
+  const q: V3 = [p[0] + d[0] * len, p[1] + d[1] * len, p[2] + d[2] * len];
+  const at = yield* pierced(soups, p, d, len);
   const [lo, hi] = [at.reduce((a, b) => Math.min(a, b), Infinity), at.reduce((a, b) => Math.max(a, b), -Infinity)];
   return hi - lo > 1e-4 && !solids.some((s) => inside(s, p) || inside(s, q)) ? [lo, hi] : null;
 }
 
-/**
- * 관 하나와 부재 하나. holed는 부재에 개구부가 적혔는지다. 지나는 자리마다 하나씩(떨어진 두 장을 뚫으면 둘) 주고, 지나지 않으면 겹친 것만 까닭을 준다
- */
-export function* passesOf(run: Shape, member: Shape, holed: boolean): Generator<void, { list: Pass[]; ends: End[]; miss: Miss | null }> {
+/** 관의 상자가 그 면에 닿는지 */
+const touches = (run: Shape, b: Float64Array): boolean => [0, 1, 2].every((k) => b[k]! <= run.box[k + 3]! + LEAST && b[k + 3]! >= run.box[k]! - LEAST);
+
+/** 관이 한 묶음의 면들에 드나드는 차례. 닿은 면이 없으면 null */
+function* spansOf(run: Shape, f: Family, holed: boolean): Generator<void, { lo: number; hi: number; items: Item[]; spans: Span[] } | null> {
   const soups = soupsOf(run);
+  const { n, u, v } = f;
+  const m = dot(n, [0, 1, 2].map((k) => (run.box[k]! + run.box[k + 3]!) / 2));
+  const r = [0, 1, 2].reduce((s, k) => s + (Math.abs(n[k]!) * (run.box[k + 3]! - run.box[k]!)) / 2, LEAST);
+  if (!f.levels.some((l) => Math.abs(l.z - m) <= r && touches(run, l.box))) return null;
+  yield;
+  const [lo, hi] = reachOf(soups, n);
+  const e = Math.min(LEAST, (hi - lo) / 4);
+  const items: Item[] = [];
+  for (const l of f.levels) {
+    if (l.z < lo - LEAST || l.z > hi + LEAST || !touches(run, l.box)) continue;
+    const z = Math.min(hi - e, Math.max(lo + e, l.z + l.way * e));
+    const cuts = slice(soups, n, u, v, z);
+    yield;
+    if (!cuts.length) continue;
+    const look = yield* lookAt(l, cuts[0]!, holed);
+    if (look) items.push({ l, z, P: cuts[0]!, split: cuts.length > 1, ...look });
+  }
+  // 맞닿은 켜에서는 앞 켜의 나는 면이 먼저다. 같은 높이면 늘 그렇고(두께가 없는 켜는 없다), 3 mm 안으로 드는 면이 앞서면 이미 살 속일 때만 바꾼다(아니면 얇은 켜다)
+  const swap = (when: (i: number, open: number) => boolean, open: number): void => {
+    for (let i = 0; i + 1 < items.length; open += items[i++]!.l.way) if (items[i]!.l.way > 0 && items[i + 1]!.l.way < 0 && when(i, open)) [items[i], items[i + 1]] = [items[i + 1]!, items[i]!];
+  };
+  const apart = (i: number): number => items[i + 1]!.l.z - items[i]!.l.z;
+  swap((i) => apart(i) < 1e-5, 0);
+  // 드는 면보다 나는 면이 많아지는 데가 있으면 관이 처음부터 살 속(켜의 경계)에서 시작한 것이다(48차 — 전에는 시작하는 켜를 밖으로 보아, 켜 경계에서 끝난 관이 벽을 다 지난 것으로 나왔다)
+  let [sum, inner] = [0, 0];
+  for (const { l } of items) inner = Math.max(inner, -(sum += l.way));
+  swap((i, open) => open > 0 && apart(i) <= LEAST, inner);
+  // 드는 면들과 나는 면들이 번갈아 나온다. 같은 쪽 면이 이어지면(움푹한 자리·층진 구멍) 가장 바깥 것을 쓰되, 관의 자리에 살이 있는 것을 먼저 본다
+  const spans: Span[] = [];
+  /** 맞닿아 이어진 켜들의 지금까지의 끝(살이 없는 켜까지) */
+  let tail = NaN;
+  const pick = (part: Item[]): Item | null => part.find((x) => x.cover > 0) ?? part[0] ?? null;
+  for (let i = 0; i < items.length; ) {
+    const first = i;
+    while (i < items.length && items[i]!.l.way > 0) i++;
+    const turn = i;
+    while (i < items.length && items[i]!.l.way < 0) i++;
+    const [a, b] = [pick(items.slice(first, turn)), pick(items.slice(turn, i).reverse())];
+    const last = spans.at(-1);
+    const next = !!a && a.l.z - tail <= LEAST;
+    tail = b ? b.l.z : NaN;
+    // 맞닿은 켜는 한 두께다. 구멍이 뚫린 켜와 뚫리지 않은 켜가 이어지면 움푹한 자리처럼 살이 있는 켜만 센다: 살 뒤의 빈 켜는 몇이든 세지 않는다(48차 — 전에는 빈 켜가 둘 이어지면 뒤엣것을 따로 난 구멍으로 적었다)
+    const [was, now] = [last, { a, b }].map((x) => !!(x?.a?.cover || x?.b?.cover));
+    if (!last || !next || (was && now && (!last.b || a.l.z - last.b.l.z > LEAST))) spans.push({ a, b });
+    else if (!was && now) spans[spans.length - 1] = { a, b };
+    else if (was === now) last.b = b;
+  }
+  // 앞 켜에서 나오기만 하고 맞닿은 뒤 켜에 들기만 했으면 두 켜에 걸쳐 묻힌 것이라 지난 면이 없다
+  return { lo, hi, items, spans: spans.filter((x) => x.a || x.b) };
+}
+
+/** 두 면을 다 지나는 자리와 그 사이의 관 기둥(bar). 두 면 사이가 면의 폭보다 훨씬 길면 'long'. sure면 뚫는 방향을 이미 정한 것이라 폭을 보지 않는다 */
+function* crossing(run: Shape, member: Shape, f: Family, A: Item, B: Item, sure = false): Generator<void, { pass: Pass; bar: Shape } | 'long' | null> {
+  const soups = soupsOf(run);
+  const { n, u, v } = f;
+  const t = B.l.z - A.l.z;
+  if (t < 1e-4 || B.z <= A.z) return null;
+  const [ca, cb] = [middle(A.P).c, middle(B.P).c];
+  const wide = sure ? Infinity : Math.min(yield* widthAt(A.l, ca), yield* widthAt(B.l, cb));
+  if (t > wide * THICK + LEAST) return 'long';
+  const D: P2 = [(cb[0] - ca[0]) / (B.z - A.z), (cb[1] - ca[1]) / (B.z - A.z)];
+  const slide = (P: readonly P2[], z: number): P2[] => moved(P, D[0] * (z - A.z), D[1] * (z - A.z));
+  const zm = (A.l.z + B.l.z) / 2;
+  const zs = (A.z + B.z) / 2;
+  const waist = slice(soups, n, u, v, zs)[0] ?? [];
+  const S = sidesOf(A.P);
+  const straight =
+    waist.length > 2 &&
+    alike(slide(A.P, B.z), B.P) &&
+    alike(slide(A.P, zs), waist) &&
+    soups.every(({ P }) => {
+      for (let o = 0; o < P.length; o += 3) {
+        const p = P.subarray(o, o + 3);
+        const z = dot(n, p);
+        if (z > A.z && z < B.z && outside(S, [dot(u, p) - D[0] * (z - A.z), dot(v, p) - D[1] * (z - A.z)]) > LEAST) return false;
+      }
+      return true;
+    });
+  yield;
+  const c: P2 = [ca[0] + D[0] * (zm - A.z), ca[1] + D[1] * (zm - A.z)];
+  const size = measure(f, A.P, c, zm, t, D);
+  const bar = yield* prism(f, slide(A.P, A.l.z), A.l.z, B.l.z, D);
+  const hit = yield* clashOf(bar, member, LEAST);
+  const gap = hit ? null : ((yield* gapOf(bar, member, WIDEST))?.dist ?? Infinity);
+  const doubt: Doubt | null =
+    A.l.open || B.l.open || !member.solids.length
+      ? 'open'
+      : A.split || B.split
+        ? 'split'
+        : !straight
+          ? 'bent'
+          : A.brim || B.brim
+            ? 'brim'
+            : t > wide + LEAST
+              ? 'thick'
+              : null;
+  return { bar, pass: { state: doubt ? 'unsure' : !hit ? 'hole' : A.cover === 1 && B.cover === 1 ? 'none' : 'short', doubt, ...size, depth: hit?.depth ?? 0, gap } };
+}
+
+/** 나란한 두 면이 없는 부재(굽은 벽)에서: 단면의 가운데와 모서리에서 축을 따라 그은 선이 모두 부재를 뚫고 나가면 그 자리 */
+function* bored(member: Shape, s: Spine): Generator<void, { pass: Pass; bar: Shape } | null> {
+  const inner = inset(s.P, LEAST);
+  // 축에 나란한 0이 반직선 셈의 나눗셈에 들지 않게 아주 조금 비튼다
+  const d = unit([s.d[0] + 1.3e-7, s.d[1] - 1.7e-7, s.d[2] + 2.1e-7]);
+  // 평평한 면에서처럼 3 mm까지는 닿은 것으로 본다: 1~2 mm 벌어진 켜 사이에서 끝난 것은 다음 켜에 막힌다
+  const [start, len] = [s.lo - LEAST, s.hi - s.lo + LEAST * 2];
+  const { c } = middle(s.P);
+  const thread = (p: P2): Generator<void, P2 | null> => threads(soupsOf(member), member.solids, [0, 1, 2].map((k) => s.u[k]! * p[0] + s.v[k]! * p[1] + s.d[k]! * start) as V3, d, len);
+  const core = yield* thread(c);
+  if (!core) return null;
+  let [lo, hi] = core;
+  for (const [i, p] of inner.entries()) {
+    if (i % Math.max(1, Math.floor(inner.length / 16))) continue;
+    yield;
+    const at = yield* thread(p);
+    if (!at) return null;
+    [lo, hi] = [Math.min(lo, at[0]), Math.max(hi, at[1])];
+  }
+  const own = { n: s.d, u: s.u, v: s.v };
+  return {
+    pass: { state: 'unsure', doubt: member.solids.length ? 'curved' : 'open', ...measure(own, s.P, c, start + (core[0] + core[1]) / 2, 0, [0, 0]), angle: NaN, depth: 0, gap: null },
+    bar: yield* prism(own, s.P, start + lo, start + hi, [0, 0]),
+  };
+}
+
+/**
+ * 관 하나와 부재 하나. holed는 부재에 개구부가 적혔는지다. 지나는 자리마다 하나씩(떨어진 두 장을 뚫으면 둘) 주고, 지나지 않으면 겹친 것만 까닭을 준다.
+ * bars는 자리마다 두 면 사이의 관 기둥이다
+ */
+export function* passesOf(run: Shape, member: Shape, holed: boolean): Generator<void, { list: Pass[]; bars: Shape[]; ends: End[]; miss: Miss | null }> {
   const faces = yield* facesOf(member);
   const list: Pass[] = [];
+  const bars: Shape[] = [];
   /** 자리마다 그것을 본 면의 묶음 */
   const from: number[] = [];
   const ends: End[] = [];
   let [along, edge, one] = [false, false, false];
-  const mid = [0, 1, 2].map((k) => (run.box[k]! + run.box[k + 3]!) / 2);
-  const side = [0, 1, 2].map((k) => (run.box[k + 3]! - run.box[k]!) / 2);
-  const touches = (b: Float64Array): boolean => [0, 1, 2].every((k) => b[k]! <= run.box[k + 3]! + LEAST && b[k + 3]! >= run.box[k]! - LEAST);
+  /** 한 자리를 두 방향의 면에서 다 본 것이면: 긴 관은 축을 따라 지나는 쪽(두 구멍 사이의 좁은 살은 관의 옆으로도 지난다 — 48차), 아니면 얇은 쪽 */
+  const nearer = (x: Pass, y: Pass): boolean => {
+    const s = spineOf(run);
+    const { w, h } = s ? boxOf(s.P) : { w: 0, h: 0 };
+    const [a, b] = s && s.hi - s.lo > 1.5 * Math.max(w, h) ? [x, y].map((p) => Math.abs(dot(s.d, p.n))) : [0, 0];
+    return Math.abs(a! - b!) > 0.3 ? a! > b! : x.t < y.t;
+  };
 
   for (const [family, f] of faces.entries()) {
     const { n, u, v } = f;
-    const [m, r] = [dot(n, mid), Math.abs(n[0]) * side[0]! + Math.abs(n[1]) * side[1]! + Math.abs(n[2]) * side[2]! + LEAST];
-    if (!f.levels.some((l) => Math.abs(l.z - m) <= r && touches(l.box))) continue;
-    yield;
-    const [lo, hi] = reachOf(soups, n);
-    const e = Math.min(LEAST, (hi - lo) / 4);
-    interface Item extends Look {
-      l: Level;
-      z: number;
-      P: P2[];
-      split: boolean;
-    }
-    const items: Item[] = [];
-    for (const l of f.levels) {
-      if (l.z < lo - LEAST || l.z > hi + LEAST || !touches(l.box)) continue;
-      const z = Math.min(hi - e, Math.max(lo + e, l.z + l.way * e));
-      const cuts = slice(soups, n, u, v, z);
-      yield;
-      if (!cuts.length) continue;
-      const look = yield* lookAt(l, cuts[0]!, holed);
-      if (look) items.push({ l, z, P: cuts[0]!, split: cuts.length > 1, ...look });
-    }
-    // 맞닿은 켜에서는 앞 켜의 나는 면이 먼저다: 이미 살 속인데 드는 면이 3 mm 안으로 앞서면 바꾼다
-    for (let i = 0, open = 0; i + 1 < items.length; open += items[i++]!.l.way) if (open > 0 && items[i]!.l.way > 0 && items[i + 1]!.l.way < 0 && items[i + 1]!.l.z - items[i]!.l.z <= LEAST) [items[i], items[i + 1]] = [items[i + 1]!, items[i]!];
-    // 드는 면들과 나는 면들이 번갈아 나온다. 같은 쪽 면이 이어지면(움푹한 자리·층진 구멍) 가장 바깥 것을 쓰되, 관의 자리에 살이 있는 것을 먼저 본다
-    const spans: { a: Item | null; b: Item | null }[] = [];
-    const pick = (part: Item[]): Item | null => part.find((x) => x.cover > 0) ?? part[0] ?? null;
-    for (let i = 0; i < items.length; ) {
-      const first = i;
-      while (i < items.length && items[i]!.l.way > 0) i++;
-      const turn = i;
-      while (i < items.length && items[i]!.l.way < 0) i++;
-      const [a, b] = [pick(items.slice(first, turn)), pick(items.slice(turn, i).reverse())];
-      const last = spans.at(-1);
-      if (!last?.b || !a || a.l.z - last.b.l.z > LEAST) {
-        spans.push({ a, b });
-        continue;
-      }
-      // 맞닿은 켜는 한 두께다. 구멍이 뚫린 켜와 뚫리지 않은 켜가 이어지면 움푹한 자리처럼 살이 있는 켜만 센다
-      const [was, now] = [last, { a, b }].map((x) => !!(x.a?.cover || x.b?.cover));
-      if (was || !now) last.b = was && !now ? last.b : b;
-      else spans[spans.length - 1] = { a, b };
-    }
+    const got = yield* spansOf(run, f, holed);
+    if (!got) continue;
+    const { lo, hi } = got;
     const had = list.length;
     let long = false;
-    for (const { a, b } of spans) {
-      // 앞 켜에서 나오기만 하고 맞닿은 뒤 켜에 들기만 했다: 두 켜에 걸쳐 묻힌 것이라 지난 면이 없다
-      if (!a && !b) continue;
+    for (const { a, b } of got.spans) {
       const single = a && b ? null : (a ?? b)!;
       if (single) {
         one = true;
@@ -629,66 +747,21 @@ export function* passesOf(run: Shape, member: Shape, holed: boolean): Generator<
         }
         continue;
       }
-      const [A, B] = [a!, b!];
-      const t = B.l.z - A.l.z;
-      if (A.edge || B.edge) edge = true;
-      if (A.edge || B.edge || t < 1e-4 || B.z <= A.z) continue;
-      const [ca, cb] = [middle(A.P).c, middle(B.P).c];
-      const wide = Math.min(yield* widthAt(A.l, ca), yield* widthAt(B.l, cb));
-      if (t > wide * THICK + LEAST) {
-        along = long = true;
+      if (a!.edge || b!.edge) {
+        edge = true;
         continue;
       }
-      const D: P2 = [(cb[0] - ca[0]) / (B.z - A.z), (cb[1] - ca[1]) / (B.z - A.z)];
-      const slide = (P: readonly P2[], z: number): P2[] => moved(P, D[0] * (z - A.z), D[1] * (z - A.z));
-      const zm = (A.l.z + B.l.z) / 2;
-      const zs = (A.z + B.z) / 2;
-      const waist = slice(soups, n, u, v, zs)[0] ?? [];
-      const S = sidesOf(A.P);
-      const straight =
-        waist.length > 2 &&
-        alike(slide(A.P, B.z), B.P) &&
-        alike(slide(A.P, zs), waist) &&
-        soups.every(({ P }) => {
-          for (let o = 0; o < P.length; o += 3) {
-            const p = P.subarray(o, o + 3);
-            const z = dot(n, p);
-            if (z > A.z && z < B.z && outside(S, [dot(u, p) - D[0] * (z - A.z), dot(v, p) - D[1] * (z - A.z)]) > LEAST) return false;
-          }
-          return true;
-        });
-      yield;
-      const c: P2 = [ca[0] + D[0] * (zm - A.z), ca[1] + D[1] * (zm - A.z)];
-      const size = measure(f, A.P, c, zm, t, D);
-      const post = yield* prism(f, slide(A.P, A.l.z), A.l.z, B.l.z, D);
-      const hit = yield* clashOf(post, member, LEAST);
-      const gap = hit ? null : ((yield* gapOf(post, member, WIDEST))?.dist ?? Infinity);
-      const doubt: Doubt | null =
-        A.l.open || B.l.open || !member.solids.length
-          ? 'open'
-          : A.split || B.split
-            ? 'split'
-            : !straight
-              ? 'bent'
-              : A.brim || B.brim
-                ? 'brim'
-                : t > wide + LEAST
-                  ? 'thick'
-                  : null;
-      const twin = list.find((x, i) => from[i] !== family && Math.hypot(x.at[0] - size.at[0], x.at[1] - size.at[1], x.at[2] - size.at[2]) < Math.max(x.t, t));
-      const pass: Pass = { state: doubt ? 'unsure' : !hit ? 'hole' : A.cover === 1 && B.cover === 1 ? 'none' : 'short', doubt, ...size, depth: hit?.depth ?? 0, gap };
-      // 한 자리를 두 방향의 면에서 다 본 것이면 얇은 쪽
-      if (!twin) {
-        list.push(pass);
-        from.push(family);
-      } else if (t < twin.t) {
-        from[list.indexOf(twin)] = family;
-        list[list.indexOf(twin)] = pass;
-      }
+      const x = yield* crossing(run, member, f, a!, b!);
+      if (x === 'long') along = long = true;
+      if (!x || x === 'long') continue;
+      const { pass, bar } = x;
+      const twin = list.findIndex((y, i) => from[i] !== family && Math.hypot(y.at[0] - pass.at[0], y.at[1] - pass.at[1], y.at[2] - pass.at[2]) < Math.max(y.t, pass.t));
+      const i = twin < 0 ? list.length : twin;
+      if (twin < 0 || nearer(pass, list[twin]!)) [list[i], bars[i], from[i]] = [pass, bar, family];
     }
 
     // 벽 속을 따라가며 문 자리와 그 옆의 좁은 살까지 지나는 관이면 그 살만 뚫은 것이 아니다
-    if (long) list.length = from.length = had;
+    if (long) list.length = bars.length = from.length = had;
 
     /** 한쪽 면만 지난 관: 축을 늘여 맞은편 면을 찾는다 */
     function* endAt(x: Item): Generator<void, Omit<End, 'family'> | null> {
@@ -702,11 +775,28 @@ export function* passesOf(run: Shape, member: Shape, holed: boolean): Generator<
       const stop = way > 0 ? hi : lo;
       if ((stop - x.l.z) * way <= LEAST) return null;
       const far = f.levels.filter((l) => l.way !== way && (l.z - stop) * way > LEAST).sort((p, q) => (p.z - q.z) * way);
+      const seen = (l: Level): Generator<void, Look | null> => lookAt(l, moved(x.P, D[0] * (l.z - x.z), D[1] * (l.z - x.z)), holed);
       for (const l of far) {
-        const look = yield* lookAt(l, moved(x.P, D[0] * (l.z - x.z), D[1] * (l.z - x.z)), holed);
+        const look = yield* seen(l);
         if (!look) continue;
         const t = Math.abs(l.z - x.l.z);
         if (look.edge) return null;
+        // 맞닿은 다음 켜도 똑같이 살이 있거나 비었으면 그 켜의 끝까지가 한 두께다(48차 — 켜로 나뉜 벽 속에서 이어진 두 관이 하나로 보이지 않았다)
+        const next = f.levels.find((m) => m.way === way && Math.abs(m.z - l.z) <= LEAST);
+        const on = next && (yield* seen(next));
+        if (on && !on.edge) {
+          const was = !!(x.cover || look.cover);
+          let now = !!on.cover;
+          for (const m of now ? [] : far) {
+            const out = (m.z - next.z) * way > LEAST ? yield* seen(m) : null;
+            if (!out) continue;
+            now = !!out.cover;
+            break;
+          }
+          if (was === now) continue;
+          // 빈 켜에서 끝났고 다음 켜에 살이 있으면 재는 것은 살이 있는 켜이고, 그것은 이어진 관이 지난다
+          if (now) return null;
+        }
         if (t > THICK * Math.min(yield* widthAt(x.l, c), yield* widthAt(l, [c[0] + D[0] * (l.z - x.z), c[1] + D[1] * (l.z - x.z)])) + LEAST) {
           along = true;
           return null;
@@ -714,38 +804,160 @@ export function* passesOf(run: Shape, member: Shape, holed: boolean): Generator<
         const zm = (l.z + x.l.z) / 2;
         const at: P2 = [c[0] + D[0] * (zm - x.z), c[1] + D[1] * (zm - x.z)];
         const pass: Pass = { state: 'unsure', doubt: 'joined', ...measure(f, x.P, at, zm, t, D), depth: 0, gap: null };
-        return { a: Math.min(l.z, x.l.z), b: Math.max(l.z, x.l.z), way, to: stop, c: at, size: Math.sqrt(area) / 2, pass };
+        const [a, b] = [Math.min(l.z, x.l.z), Math.max(l.z, x.l.z)];
+        return { a, b, way, to: stop, c: at, size: Math.sqrt(area) / 2, pass, bar: () => prism(f, moved(x.P, D[0] * (a - x.z), D[1] * (a - x.z)), a, b, D) };
       }
       return null;
     }
   }
-  if (list.length) return { list, ends: [], miss: null };
+  // 떨어진 두 장의 앞 장을 지나고 뒤 장 속에서 다른 관과 이어질 수 있다(48차)
+  if (list.length) return { list, bars, ends: ends.filter((x) => from.includes(x.family)), miss: null };
   const s = spineOf(run);
-  if (!along && !ends.length && s) {
-    const inner = inset(s.P, LEAST);
-    // 축에 나란한 0이 반직선 셈의 나눗셈에 들지 않게 아주 조금 비튼다
-    const d = unit([s.d[0] + 1.3e-7, s.d[1] - 1.7e-7, s.d[2] + 2.1e-7]);
-    const [start, len] = [s.lo - 1e-4, s.hi - s.lo + 2e-4];
-    const { c } = middle(s.P);
-    const thread = (p: P2): Generator<void, P2 | null> => threads(soupsOf(member), member.solids, [0, 1, 2].map((k) => s.u[k]! * p[0] + s.v[k]! * p[1] + s.d[k]! * start) as V3, d, len);
-    const core = yield* thread(c);
-    let through = !!core;
-    for (const [i, p] of inner.entries()) {
-      if (!through) break;
-      if (i % Math.max(1, Math.floor(inner.length / 16))) continue;
-      yield;
-      through = !!(yield* thread(p));
-    }
-    if (core && through) {
-      const own: Family = { n: s.d, u: s.u, v: s.v, levels: [] };
-      return { list: [{ state: 'unsure', doubt: member.solids.length ? 'curved' : 'open', ...measure(own, s.P, c, start + (core[0] + core[1]) / 2, 0, [0, 0]), angle: NaN, depth: 0, gap: null }], ends: [], miss: null };
-    }
-  }
-  if (!(yield* clashOf(run, member, LEAST))) return { list, ends, miss: null };
-  if (along) return { list, ends, miss: 'along' };
-  if (ends.length) return { list, ends, miss: 'end' };
-  if (edge) return { list, ends, miss: 'edge' };
+  const x = !along && !ends.length && s && (yield* bored(member, s));
+  if (x) return { list: [x.pass], bars: [x.bar], ends: [], miss: null };
+  if (!(yield* clashOf(run, member, LEAST))) return { list, bars, ends, miss: null };
+  if (along) return { list, bars, ends, miss: 'along' };
+  if (ends.length) return { list, bars, ends, miss: 'end' };
+  if (edge) return { list, bars, ends, miss: 'edge' };
   // 한쪽 면이라도 지났거나 한쪽 끝이 밖이면 속에서 끝난 것이고, 겉을 지나지 않았으면 통째로 묻힌 것이다
   const reach = [0, 1, 2].some((k) => run.box[k]! < member.box[k]! - LEAST || run.box[k + 3]! > member.box[k + 3]! + LEAST);
-  return { list, ends, miss: one || reach ? 'end' : 'along' };
+  return { list, bars, ends, miss: one || reach ? 'end' : 'along' };
+}
+
+// ───────────────────────── 구멍 요청(48차) ─────────────────────────
+
+/** 요청이 부재에 놓인 꼴: 두 면을 다 지나면 관과 같은 넷, 아니면 다 지나지 않음 · 가장자리에 걸침 · 걸친 부재 없음 */
+export type PlotState = State | 'part' | 'edge' | 'away';
+export interface Plot extends Omit<Pass, 'state'> {
+  state: PlotState;
+  /** 요청의 깊이(m): 뚫는 방향의 길이 */
+  deep: number;
+}
+
+/** 그 방향으로 본 단면과 길이 */
+function spineAlong(s: Shape, d: V3): Spine | null {
+  const soups = soupsOf(s);
+  const [u, v] = axesOf(d);
+  const [lo, hi] = reachOf(soups, d);
+  const P = slice(soups, d, u, v, (lo + hi) / 2)[0];
+  return P ? { d, u, v, lo, hi, P } : null;
+}
+
+/** 부재의 면과 짝이 없는 요청의 크기와 가운데. 방향은 준 것이나, 단면이 둥근 방향, 그것도 없으면 가장 넓은 면의 방향 */
+export function* sizeAlone(ask: Shape, state: PlotState, depth = 0, n?: V3): Generator<void, Plot> {
+  const ways = n ? [n] : (yield* facesOf(ask)).map((f) => f.n);
+  let best: Spine | null = null;
+  for (const d of ways) {
+    const s = spineAlong(ask, d);
+    yield;
+    if (!s) continue;
+    best ??= s;
+    if (roundOf(s.P)) {
+      best = s;
+      break;
+    }
+  }
+  const mid = [0, 1, 2].map((k) => (ask.box[k]! + ask.box[k + 3]!) / 2) as V3;
+  const none = { state, doubt: null, depth, gap: null };
+  if (!best) return { ...none, at: mid, n: [0, 0, 1], dir: [0, 0, 1], t: 0, angle: 0, dia: 0, w: ask.box[3]! - ask.box[0]!, h: ask.box[4]! - ask.box[1]!, turn: 0, slip: [0, 0], deep: ask.box[5]! - ask.box[2]! };
+  return { ...none, ...measure({ n: best.d, u: best.u, v: best.v }, best.P, middle(best.P).c, (best.lo + best.hi) / 2, 0, [0, 0]), deep: best.hi - best.lo };
+}
+
+/**
+ * 요청 하나와 부재 하나(48차). 걸치지 않았으면 빈 목록이고, 떨어진 두 장에 걸치면 장마다 하나씩 준다(앞 장은 지나고 뒤 장 속에서 끝나면 지난 것과 다 지나지 않은 것).
+ * 요청이 닿은 면 가운데 가장 넓은 면의 방향으로만 본다: 요청 옆의 구멍이나 벽 끝의 좁은 면으로는 뚫는 방향을 정할 수 없다
+ */
+export function* plotsOf(ask: Shape, member: Shape, holed: boolean): Generator<void, Plot[]> {
+  let best: { size: number; clean: boolean; f: Family; got: { lo: number; hi: number; spans: Span[] } } | null = null;
+  for (const f of yield* facesOf(member)) {
+    const got = yield* spansOf(ask, f, holed);
+    if (!got?.items.length) continue;
+    const size = got.items.reduce((m, x) => Math.max(m, x.l.area), 0);
+    const clean = got.spans.some(({ a, b }) => a && b && !a.edge && !b.edge);
+    // 정사각 기둥처럼 넓이가 같은 두 방향이면 다 지나는 쪽
+    if (!best || size > best.size * 1.001 || (size > best.size * 0.999 && clean && !best.clean)) best = { size, clean, f, got };
+  }
+  const out: Plot[] = [];
+  let stop: PlotState | null = null;
+  if (best) {
+    const { f, got } = best;
+    for (const { a, b } of got.spans) {
+      if (!a || !b) {
+        // 면에 닿기만 했거나 뒤 장의 구멍 속에서 끝난 것은 걸친 것이 아니다
+        if ((a ? got.hi - a.l.z : b!.l.z - got.lo) > LEAST && (a ?? b)!.cover) stop ??= 'part';
+      } else if (a.edge || b.edge) stop = 'edge';
+      else {
+        const x = yield* crossing(ask, member, f, a, b, true);
+        if (!x || x === 'long') continue;
+        const [lo, hi] = reachOf(soupsOf(ask), x.pass.dir);
+        out.push({ ...x.pass, deep: hi - lo });
+      }
+    }
+  }
+  if (!out.length) {
+    // 굽은 부재: 요청의 면들이 보는 방향마다. 닿은 면이 있으면 그 면을 뚫는 쪽만
+    for (const { n } of yield* facesOf(ask)) {
+      const s = !best || Math.abs(dot(n, best.f.n)) > 0.7 ? spineAlong(ask, n) : null;
+      const x = s && (yield* bored(member, s));
+      if (x) return [{ ...x.pass, deep: s.hi - s.lo }];
+    }
+  }
+  if (stop || !out.length) {
+    const hit = yield* clashOf(ask, member, LEAST);
+    if (hit) {
+      // 크기는 요청의 면으로 잰다: 굽은 벽의 조각이나 비스듬히 든 상자에서는 부재의 면으로 자르면 커진다
+      const to = best?.f.n;
+      const own = to && (yield* facesOf(ask)).map((f) => f.n).reduce((a, b) => (Math.abs(dot(b, to)) > Math.abs(dot(a, to)) + 1e-9 ? b : a));
+      out.push(yield* sizeAlone(ask, stop ?? 'part', hit.depth, own && Math.abs(dot(own, to)) > 0.7 ? own : to));
+    } else if (!out.length && holed) {
+      // 이미 난 구멍 속에 통째로 들었다. 부재가 그 방향으로 평평하면 두 면까지 가지 못한 것이다
+      const n = yield* ringedBy(ask, member);
+      const flat = n && (yield* facesOf(member)).some((f) => Math.abs(dot(f.n, n)) > 1 - 5e-7 && f.levels.reduce((sum, l) => sum + l.area, 0) > member.area * 0.3);
+      if (n) out.push({ ...(yield* sizeAlone(ask, flat ? 'part' : 'unsure', 0, n)), doubt: flat ? null : 'curved' });
+    }
+  }
+  return out;
+}
+/**
+ * 요청이 부재의 구멍 안에 있으면 그 구멍의 방향: 요청의 축 위에서, 그 방향에 나란한 부재의 면들(구멍의 옆면)이 보는 쪽으로 모두 막혔다.
+ * 떨어진 두 장의 사이는 길이나 높이 쪽이 트여 있어 구멍이 아니다. 두 장의 구멍에 걸친 요청은 가운데가 그 사이일 수 있어 두 끝에서도 본다
+ */
+function* ringedBy(ask: Shape, member: Shape): Generator<void, V3 | null> {
+  const len = Math.hypot(...[0, 1, 2].map((k) => member.box[k + 3]! - member.box[k]!));
+  const faces = yield* facesOf(member);
+  for (const { n } of yield* facesOf(ask)) {
+    const beside = faces.filter((f) => Math.abs(dot(f.n, n)) < 0.01);
+    if (beside.length < 2) continue;
+    const [lo, hi] = reachOf(soupsOf(ask), n);
+    for (const f of [0, 0.45, -0.45]) {
+      const p = [0, 1, 2].map((k) => (ask.box[k]! + ask.box[k + 3]!) / 2 + n[k]! * f * (hi - lo) + 1.9e-6 * (k + 1)) as V3;
+      let shut = [0, 1, 2].every((k) => p[k]! >= member.box[k]! && p[k]! <= member.box[k + 3]!);
+      for (const { n: m } of beside) for (const w of [1, -1]) shut &&= !!(yield* pierced(soupsOf(member), p, unit([m[0] * w + 1.3e-7, m[1] * w - 1.7e-7, m[2] * w + 2.1e-7]), len)).length;
+      if (shut) return n;
+    }
+  }
+  return null;
+}
+
+/** 관의 기둥이 요청 안에 드는 꼴: 담김 · 걸치지만 벗어남 · 알 수 없음 */
+export type Fit = 'in' | 'off' | 'unsure';
+/** 두 면 사이의 관 기둥과 요청. 닿지 않으면 null */
+export function* fitOf(bar: Shape, ask: Shape): Generator<void, Fit | null> {
+  // 3 mm보다 얇은 판을 지나는 기둥은 그만큼 납작하다
+  const least = Math.min(LEAST, ...[0, 1, 2].map((k) => (bar.box[k + 3]! - bar.box[k]!) / 2));
+  if ([0, 1, 2].some((k) => Math.min(bar.box[k + 3]!, ask.box[k + 3]!) - Math.max(bar.box[k]!, ask.box[k]!) < least)) return null;
+  if (ask.sheet || !ask.solids.length) return 'unsure';
+  const all = bar.solids[0] ?? bar.sheet!;
+  for (const s of ask.solids) {
+    if (s.planes) {
+      let out = -Infinity;
+      for (let q = 0; q < s.planes.length; q += 4) for (let o = 0; o < all.P.length; o += 3) out = Math.max(out, dot(s.planes.subarray(q, q + 3), all.P.subarray(o, o + 3)) - s.planes[q + 3]!);
+      if (out <= LEAST) return 'in';
+      continue;
+    }
+    // 볼록하지 않은 요청: 기둥이 겹치면서 요청의 겉이 기둥 속으로 들지 않으면 담긴 것이다
+    const skin: Shape = { solids: [], sheet: { ...s, rim: new Float64Array(0), rimTree: null }, box: s.box, tris: s.n, vol: 0, area: 0, tree: null };
+    if ((yield* clashOf(bar, { ...skin, solids: [s], sheet: null }, least)) && !(yield* clashOf(bar, skin, LEAST))) return 'in';
+  }
+  return (yield* clashOf(bar, ask, least)) ? 'off' : null;
 }

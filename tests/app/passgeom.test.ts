@@ -216,7 +216,7 @@ describe('가를 수 없는 것과 특별한 꼴', () => {
   });
   it('벽 속을 따라가며 문 자리를 건너면 문 옆의 좁은 살도 뚫은 것으로 세지 않는다', () => {
     const wall = holed(L, 0.2, H, [[2.9, 3.8, 0, 2.1]]);
-    expect(run(box([-1, 0.07, 0.3], [L + 2, 0.06, 0.06]), wall)).toEqual({ list: [], ends: [], miss: 'along' });
+    expect(run(box([-1, 0.07, 0.3], [L + 2, 0.06, 0.06]), wall)).toEqual({ list: [], bars: [], ends: [], miss: 'along' });
   });
   it('넓은 두 면이 아닌 것: 기초 보를 길게 가로지르면 확실하지 않음, 방을 두른 벽 안에 선 관은 아무것도 아니다', () => {
     const beam = box([0, 0, 0], [6, 1, 0.5]);
@@ -224,7 +224,7 @@ describe('가를 수 없는 것과 특별한 꼴', () => {
     expect(said(one(pipe(3, 0.25, 0.05, -1, 2), box([0, 0, 0], [6, 0.5, 0.5])))).toBe('none');
     // 한 덩어리로 적은 네 벽(높이 3 m)의 한가운데에 선 관: 벽의 윗면과 아랫면이 둘러싸지만 살의 폭은 0.2 m다
     const room = holed(5, 3, 4, [[0.2, 4.8, 0.2, 3.8]], (p) => [p[0], -p[2], p[1]]);
-    expect(run(pipe(2, 2, 0.05, -0.5, 3.5, 24, (p) => [p[0], -p[2], p[1]]), room)).toEqual({ list: [], ends: [], miss: null });
+    expect(run(pipe(2, 2, 0.05, -0.5, 3.5, 24, (p) => [p[0], -p[2], p[1]]), room)).toEqual({ list: [], bars: [], ends: [], miss: null });
   });
   it('켜와 떨어진 두 장, 움푹한 자리', () => {
     const tube = pipe(1, 1, 0.05, -1, 1);
@@ -235,7 +235,7 @@ describe('가를 수 없는 것과 특별한 꼴', () => {
     const niche = [holed(L, 0.08, H, [[0.5, 1.5, 0.5, 1.5]]), slab(0.08, 0.12)];
     expect(run(tube, niche).list.map((x) => mm(x.t))).toEqual([120]);
     // 두 켜에 걸쳐 통째로 묻힌 짧은 관: 앞 켜에서는 나오기만, 뒤 켜에는 들기만 한다
-    for (const gap of [0, 0.001, 0.002]) expect(run(pipe(1, 1, 0.02, 0.05, 0.15), [slab(0, 0.1), slab(0.1 + gap, 0.1)])).toEqual({ list: [], ends: [], miss: 'along' });
+    for (const gap of [0, 0.001, 0.002]) expect(run(pipe(1, 1, 0.02, 0.05, 0.15), [slab(0, 0.1), slab(0.1 + gap, 0.1)])).toEqual({ list: [], bars: [], ends: [], miss: 'along' });
   });
   it('속 빈 얇은 덕트도 덩어리로 보아 구멍이 없다고 한다', () => {
     const duct = [box([1, -1, 1], [0.4, 2, 0.3]), box([1.001, -1, 1.001], [0.398, 2, 0.298], undefined, {}, [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])];

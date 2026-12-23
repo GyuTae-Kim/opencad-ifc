@@ -44,6 +44,9 @@ export interface Part {
   bare?: boolean;
   /** 형상 뒤의 속성(없으면 Tag와 PredefinedType을 비운다) */
   tail?: string;
+  /** ObjectType(48차)과, 이 부재의 형식을 그대로 적은 글(`IFC…TYPE(…)`) */
+  object?: string;
+  typed?: string;
   /** 부재의 x축과 z축의 방향(47차 — turn 대신. inPoints·inSolids에는 듣지 않는다) */
   axes?: [x: readonly [number, number, number], z: readonly [number, number, number]];
   /** 부재에서 뺄 개구부 상자들(부재의 좌표) */
@@ -166,7 +169,7 @@ export function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', 
       const o = p.at ?? [0, 0, 0];
       return whole(shifted(tower?.b ?? {}, [o[0] + q[0]! * Math.cos(a) - q[1]! * Math.sin(a), o[1] + q[0]! * Math.sin(a) + q[1]! * Math.cos(a), o[2] + q[2]! + (p.storey === 2 ? storeyZ : 0)]));
     };
-    const id = add(`${p.cls ?? 'IFCWALL'}('${p.guid ?? G(p.g)}',$,'${p.name ?? ''}',$,$,${at},${p.bare ? '$' : p.round ? shape(tube(p.round, size[0]!)) : p.open ? shape(sheet(size), 'SurfaceModel') : p.dot !== undefined ? shape(pt([p.dot, 0, 0])) : p.mapped ? shape(mapped(size), 'MappedRepresentation') : p.faces || inPoints ? shape(brep(size, inPoints ? spot : undefined), 'Brep') : shape(box(size, 0, p.lift, inSolids ? p.at : undefined, inSolids ? p.turn : 0))},${p.tail ?? `$${schema === 'IFC2X3' ? '' : ',$'}`})`);
+    const id = add(`${p.cls ?? 'IFCWALL'}('${p.guid ?? G(p.g)}',$,'${p.name ?? ''}',$,${p.object ? `'${p.object}'` : '$'},${at},${p.bare ? '$' : p.round ? shape(tube(p.round, size[0]!)) : p.open ? shape(sheet(size), 'SurfaceModel') : p.dot !== undefined ? shape(pt([p.dot, 0, 0])) : p.mapped ? shape(mapped(size), 'MappedRepresentation') : p.faces || inPoints ? shape(brep(size, inPoints ? spot : undefined), 'Brep') : shape(box(size, 0, p.lift, inSolids ? p.at : undefined, inSolids ? p.turn : 0))},${p.tail ?? `$${schema === 'IFC2X3' ? '' : ',$'}`})`);
     if (p.storey !== 0) s.has.push(id);
     own.set(p.g, id);
     if (p.hole !== undefined) {
@@ -180,6 +183,7 @@ export function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', 
       own.set(c.g, o);
     }
     if (p.type) link('IFCRELDEFINESBYTYPE', `(${id}),${add(`IFCWALLTYPE('${G(600 + p.g)}',$,'${p.type}',$,$,$,$,$,$,.STANDARD.)`)}`);
+    if (p.typed) link('IFCRELDEFINESBYTYPE', `(${id}),${add(p.typed)}`);
     if (p.props) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCPROPERTYSET('${G(700 + p.g)}',$,'Pset_WallCommon',$,(${p.props.map(([k, v]) => add(`IFCPROPERTYSINGLEVALUE('${k}',$,${v.replace(/L([\d.]+)/, (_, x: string) => L(Number(x)))},$)`))}))`)}`);
     if (p.qty) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCELEMENTQUANTITY('${G(800 + p.g)}',$,'Qto_WallBaseQuantities',$,$,(${add(`IFCQUANTITYAREA('NetSideArea',$,$,${real(p.qty)},$)`)}))`)}`);
     if (p.material) link('IFCRELASSOCIATESMATERIAL', `(${id}),${add(`IFCMATERIAL('${p.material}',$,$)`)}`);
