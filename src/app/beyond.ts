@@ -23,7 +23,7 @@ import type { ExpressId } from '../contracts';
 import { weldExact64 } from '../ifc/geom/mesh';
 import {
   clipSegments,
-  cutMesh,
+  cutEdges,
   cutSide,
   DRAWING_AXES,
   drawingSign,
@@ -399,7 +399,7 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
     const regions: number[][][] = [];
     for (const m of el.meshes) {
       const raw: number[] = [];
-      cutMesh(m, z, raw, axis);
+      cutEdges(m, opts, raw);
       const seg = clip ? clipSegments(raw, clip) : raw;
       for (let i = 0; i + 3 < seg.length; i += 4) addSeg(-1, seg[i]!, seg[i + 1]!, 0, seg[i + 2]!, seg[i + 3]!, 0);
       if (el.empty || !raw.length) continue;

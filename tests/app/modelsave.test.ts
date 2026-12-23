@@ -361,6 +361,48 @@ describe('3D 모델로 저장 창', () => {
     expect([$('.model-dlg'), [...(app as unknown as { selected: Set<number> }).selected]]).toEqual([null, [ids[6]]]);
   });
 
+  it('단면이 켜졌을 때 「자른 모양으로」를 고르면 보이는 쪽만 담고 잘린 자리를 막는다. 막지 못한 요소는 세어 고를 수 있게 한다(55차)', async () => {
+    const { app, view, ids, open, save } = await start();
+    const vol = (nodes: GlbNode[], name: string): number => Number(nodes.find((n) => n.name === name)!.pieces.reduce((s, p) => s + volumeOf(upright(p.P)), 0).toFixed(5));
+    // 단면이 없으면 묻지 않는다
+    await open();
+    expect(selects().length).toBe(2);
+    view.sections = [{ normal: [1, 0, 0], offset: 1.5 }];
+    await open();
+    expect([selects().length, selects()[2]!.value, tallied()]).toEqual([3, 'full', expect.stringMatching(/^요소 5개/)]);
+    // 고르지 않으면 온전한 모양이다: 3 × 0.2 × (2.4 + 0.15)
+    expect(vol(readGlb(await save()).nodes, '기운 벽')).toBe(1.53);
+    choose(2, 'cut');
+    expect([tallied(), texts('.model-dlg .hint').some((t) => t.startsWith('단면에서 보이는 쪽만 담습니다.'))]).toEqual([expect.stringMatching(/^자르기 전: 요소 5개 · 삼각형 [\d,]+개$/), true]);
+    const { nodes } = readGlb(await save());
+    expect([saves.map((x) => x.name), shapes(nodes).map((n) => n.name).sort(), status()]).toEqual([['집.glb', '집-cut.glb'], ['기운 벽', '보', '열린 판', '유리'], expect.stringMatching(/^저장했습니다: 요소 4개 · [\d.]+ [KM]?B$/)]);
+    // 0.2 × ∫(2.4 + 0.1x)dx, 1.5 × 0.7 × 0.25 − 개구부 0.6 × 0.3 × 0.25
+    expect([vol(nodes, '기운 벽'), vol(nodes, '유리')]).toEqual([0.7425, 0.2175]);
+    // 뚜껑도 요소의 색과 투명이다
+    const glass = nodes.find((n) => n.name === '유리')!.pieces;
+    expect([glass.length, glass[0]!.blend, new Set([...glass[0]!.color].filter((_, i) => i % 4 === 3).map((v) => v.toFixed(2)))]).toEqual([1, true, new Set(['0.40'])]);
+    // 열린 판에 걸치면 막지 못했다고 알린다
+    view.sections = [{ normal: [1, 0, 0], offset: 0.25 }, { normal: [-1, 0, 0], offset: 1 }];
+    await open();
+    choose(0, 'stl');
+    choose(2, 'cut');
+    expect(tallied()).not.toContain('KB');
+    const { P } = readStl(await save());
+    expect(P.reduce((m, v, i) => (i % 3 ? m : Math.max(m, v)), -Infinity)).toBeCloseTo(250, 3);
+    expect(status()).toContain('닫히지 않은 요소 1개');
+    expect(status()).toContain('닫히지 않아 잘린 자리를 막지 못한 요소 1개');
+    button('닫히지 않은 요소 고르기')!.click();
+    expect([...(app as unknown as { selected: Set<number> }).selected]).toEqual([ids[6]]);
+    // 다 잘려 나가면 저장하지 않는다
+    view.sections = [{ normal: [1, 0, 0], offset: -5 }];
+    await open();
+    choose(2, 'cut');
+    const n = saves.length;
+    $('.model-dlg button.primary').click();
+    await until(() => status().startsWith('단면에서 보이는 쪽에 남는 요소가 없어'));
+    expect([saves.length, !!button('닫기', $('.model-dlg'))]).toEqual([n, true]);
+  });
+
   it('원점에서 먼 모형은 뺀 값을 창과 파일에 적고, 더하면 원래 좌표다', async () => {
     const move: V3 = [200345678.5, 450123456.25, 45000];
     const { open, save } = await start(modelIfc(HOUSE, { move }).text);

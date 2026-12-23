@@ -459,6 +459,11 @@ describe('MeasureTool area', () => {
     t.recut();
     expect(said.at(-1)).toBe('보이는 부분 면적 0.625 m²');
     expect(segLength(v.segs!)).toBeCloseTo(3.5, 5);
+    // 돌린 단면(55차): x + y ≤ 1.5인 세모꼴만 남는다. 테두리의 빗변은 1.5·√2
+    v.cut([[Math.SQRT1_2, Math.SQRT1_2, 0], 1.5 * Math.SQRT1_2]);
+    t.recut();
+    expect(said.at(-1)).toBe('보이는 부분 면적 1.125 m²');
+    expect(segLength(v.segs!)).toBeCloseTo(3 + 1.5 * Math.SQRT2, 5);
     // 누른 점이 잘려 나가면 글은 남은 부분 안으로 옮긴다
     v.cut([[-1, 0, 0], -1.5]);
     t.recut();

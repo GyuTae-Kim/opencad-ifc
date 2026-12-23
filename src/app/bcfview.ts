@@ -12,7 +12,7 @@ import { data, dialogFrame, h, icon, openDialog, type ToastKind } from './dom';
 import { fmtCount } from './format';
 import { arrange, dayOf, issueCsv, noFilter, overdue, timeOf, type IssueSort } from './issuelist';
 import type { SceneBuilder } from './scene';
-import { BOX_IDS, boxPlanes, type Box6, type PlaneSpec } from './section';
+import { BOX_IDS, type Box6, type PlaneSpec } from './section';
 import { uiText } from './screen';
 import { safeLocalStorage } from './theme';
 import type { TreeModel } from './tree';
@@ -39,8 +39,8 @@ export interface BcfHost {
   reset(): void;
   /** 바꾼 보이기 상태(vis)를 화면에 건다 */
   refresh(): void;
-  /** 단면 평면들을 건다(축 하나·섹션 박스면 그 도구로) */
-  cut(planes: readonly Cut[] | Box6): void;
+  /** 단면 평면들을 건다(평면 하나·섹션 박스면 그 도구로 — sectiontool.ts planes) */
+  cut(planes: readonly Cut[]): void;
   read(file: Blob): Promise<ArrayBuffer>;
   /** 3D 보기의 그림(PNG, 긴 변 maxSide 이하) */
   image(maxSide: number): Promise<Blob>;
@@ -90,19 +90,6 @@ export function dueDate(day: string): string {
   const off = -new Date(`${day}T00:00:00`).getTimezoneOffset();
   const two = (n: number): string => String(Math.floor(Math.abs(n))).padStart(2, '0');
   return `${day}T00:00:00${off < 0 ? '-' : '+'}${two(off / 60)}:${two(off % 60)}`;
-}
-
-/** 여섯 평면이 축에 나란한 상자면 그 상자(섹션 박스로 되살린다) */
-export function boxOf(planes: readonly { normal: readonly number[]; offset: number }[]): Box6 | null {
-  if (planes.length !== BOX_IDS.length) return null;
-  const box: number[] = [];
-  for (const want of boxPlanes([0, 0, 0, 0, 0, 0])) {
-    const p = planes.find((x) => want.normal.every((n, i) => Math.abs(n - x.normal[i]!) < 1e-9));
-    if (!p) return null;
-    box.push(p.offset);
-  }
-  const [x1, x0, y1, y0, z1, z0] = box as Box6;
-  return -x0 < x1 && -y0 < y1 && -z0 < z1 ? [0 - x0, 0 - y0, 0 - z0, x1, y1, z1] : null;
 }
 
 /** 지금 보이기 상태 → BCF 보이기. 적게 적히는 쪽을 바탕으로 삼는다(명세 — 숨긴 것이 적으면 모두 보이기 + 숨긴 것) */
@@ -658,7 +645,7 @@ export class BcfPanel {
       const normal = p.dir.map((x) => x / k) as V3;
       return { normal, offset: normal.reduce((n, x, i) => n + x * (p.at[i]! - shift[i]!), 0) };
     });
-    host.cut(boxOf(planes) ?? planes);
+    host.cut(planes);
     const b = host.builder()!;
     if (view.camera) void v.flyTo(toViewer(view.camera, shift, host.aspect(), (b.bounds(picked) ?? b.bounds()) as Box6 | null));
     const title = h('span', { class: 'legend-path' }, data(t.title || t.guid));

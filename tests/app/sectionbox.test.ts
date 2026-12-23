@@ -9,6 +9,7 @@ import { IfcApp } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { boxPlanes, type Box6 } from '../../src/app/section';
 import { boxSizeText, faceAxis, faceCenter, faceDragDistance, faceFromInput, faceInputText, faceSign, faceSlot, MIN_BOX_SIZE, moveFace } from '../../src/app/sectionbox';
+import { boundsIn, boxFrom, cosSin, degText, faceWay, foldDeg, gridWays, settle, squareNormal, turnedPlanes, wayOf, wrapDeg } from '../../src/app/sectionturn';
 import { setScreenLanguage } from '../../src/app/screen';
 // 다섯 언어 사전을 번역기에 넣는다(앱 번역층 대신)
 import '../../site/i18n.mjs';
@@ -80,21 +81,41 @@ describe('section box faces (pure)', () => {
   });
 });
 
+/** 코어 단면 하나(viewer.ts makeSection): 법선이 ±축이면 그 축의 +쪽으로 재고 음이면 뒤집은 것으로, 비스듬하면 법선 쪽으로 잰다 */
+interface Sec {
+  dir: number[];
+  flip: boolean;
+  pos: number;
+  axis: 'x' | 'y' | 'z' | null;
+  id?: string;
+}
+
+const along = (a: readonly number[], b: readonly number[]): number => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
+
 /** 앱이 쓰는 뷰어 기능 가운데 단면·투영·카메라 알림·그리기 방식만 흉내 낸 가짜 */
 class FakeViewer {
-  planes: { normal: number[]; offset: number; id?: string }[] = [];
+  private secs: Sec[] = [];
   moves: [number, number][] = [];
   ox = 0;
   mode = 'shadedEdges';
+  /** 형상의 점들(슬라이더의 범위 — 코어는 모든 그물의 둘레) */
+  points: number[][] = [[0, 0, 0], [6, 6, 1]];
   readonly canvas = document.createElement('canvas');
   sectionCb: ((s: SectionState | null, all: SectionState[]) => void) | null = null;
   cameraCb: ((c: CameraState) => void) | null = null;
   pickCb: ((p: Pick3d | null, e: PickEvent) => void) | null = null;
-  /** 코어처럼 법선이 ±축이면 그 축을 axis로 알린다(setSections로 둔 상자·층 평면의 평면도 — 코어 makeSection) */
+  /** 건 평면들(법선과 자리 — 뒤집힌 것까지) */
+  get planes(): { normal: number[]; offset: number; id?: string }[] {
+    return this.secs.map((s) => ({ normal: s.dir.map((v) => (s.flip ? 0 - v : v)), offset: s.flip ? 0 - s.pos : s.pos, id: s.id }));
+  }
+  private range(dir: readonly number[]): [number, number] {
+    const all = this.points.map((p) => along(p, dir));
+    return [Math.min(...all), Math.max(...all)];
+  }
   get sections(): SectionState[] {
-    return this.planes.map((p) => {
-      const k = p.normal.findIndex((x, i) => Math.abs(x) === 1 && p.normal.every((y, j) => j === i || y === 0));
-      return { normal: [...p.normal], offset: p.offset, id: p.id, axis: k < 0 ? null : 'xyz'[k] } as unknown as SectionState;
+    return this.secs.map((s, i) => {
+      const [min, max] = this.range(s.dir);
+      return { ...this.planes[i], axis: s.axis, dir: [...s.dir], flip: s.flip, position: s.pos, min, max, t: (s.pos - min) / (max - min) } as unknown as SectionState;
     });
   }
   /** 코어 측정 모드(12차 — 서는 동안 고른 측정이 선 뒤 걸리는지) */
@@ -117,23 +138,34 @@ class FakeViewer {
   }
   /** 코어처럼 keepView 없이 새 장면을 세우면 단면을 걷고 알린다(코어 viewer.ts setScene — 첫 형상 묶음이 오면 앱이 부른다) */
   setScene(_scene: unknown, opts?: { keepView?: boolean }): void {
-    if (opts?.keepView || !this.planes.length) return;
-    this.planes = [];
+    if (opts?.keepView || !this.secs.length) return;
+    this.secs = [];
     this.emit();
   }
   setSections(list: readonly { normal: readonly number[]; offset: number; id?: string }[] | null): void {
-    this.planes = (list ?? []).map((p) => ({ normal: [...p.normal], offset: p.offset, id: p.id }));
+    this.secs = (list ?? []).map(({ normal: n, offset, id }) => {
+      const k = n.findIndex((x, i) => Math.abs(x) === 1 && n.every((y, j) => j === i || y === 0));
+      const neg = k >= 0 && n[k]! < 0;
+      return { dir: n.map((v) => (neg ? 0 - v : v)), flip: neg, pos: neg ? 0 - offset : offset, axis: k < 0 ? null : ('xyz'[k] as 'x'), id };
+    });
     this.emit();
   }
-  setSectionAxis(axis: 'x' | 'y' | 'z'): void {
-    this.planes = [{ normal: axis === 'x' ? [1, 0, 0] : axis === 'y' ? [0, 1, 0] : [0, 0, 1], offset: 0 }];
+  setSectionAxis(axis: 'x' | 'y' | 'z', t: number, opts: { flip?: boolean } = {}): void {
+    const dir = ['x', 'y', 'z'].map((k) => (k === axis ? 1 : 0));
+    const [min, max] = this.range(dir);
+    this.secs = [{ dir, flip: opts.flip ?? (this.secs[0]?.axis === axis && this.secs[0].flip), pos: min + (max - min) * t, axis }];
     this.emit();
   }
-  /** world 위치(그 축 좌표): 음의 법선 평면은 offset = −위치 */
-  setSectionPosition(value: number, opts: { world?: boolean; index?: number }): void {
-    const p = this.planes[opts.index ?? 0]!;
-    this.moves.push([opts.index ?? 0, value]);
-    p.offset = p.normal.some((x) => x < 0) ? -value : value;
+  /** world면 dir 쪽으로 잰 자리, 아니면 범위 안 0~1 */
+  setSectionPosition(value: number, opts: { world?: boolean; index?: number } = {}): void {
+    const s = this.secs[opts.index ?? 0]!;
+    const [min, max] = this.range(s.dir);
+    if (opts.world) this.moves.push([opts.index ?? 0, value]);
+    s.pos = opts.world ? value : min + (max - min) * value;
+    this.emit();
+  }
+  flipSection(): void {
+    this.secs[0]!.flip = !this.secs[0]!.flip;
     this.emit();
   }
   onSectionChange(cb: (s: SectionState | null, all: SectionState[]) => void): () => void {
@@ -177,6 +209,9 @@ async function opened(
     viewer?: 'fail' | 'none';
     holdGeometry?: boolean;
     whileStarting?: () => void;
+    /** 요소의 형상(점과 세모꼴 — 기본은 세모꼴 하나, 55차) */
+    shape?: { positions: number[]; indices: number[] };
+    grids?: ModelIndexData['grids'];
   } = {},
 ) {
   document.body.innerHTML = '<div id="app"></div>';
@@ -198,13 +233,14 @@ async function opened(
   const w = box.worker!;
   const req = w.last('open')!.req!;
   opts.beforeIndex?.();
-  w.emit({ t: 'index', req, data: { ...smallIndex(), ...(opts.shift ? { shift: opts.shift } : {}), ...(opts.storeys ? { storeys: opts.storeys } : {}) } });
-  const positions = Float32Array.from([0, 0, 0, 6, 0, 0, 6, 6, 1]);
+  w.emit({ t: 'index', req, data: { ...smallIndex(), ...(opts.shift ? { shift: opts.shift } : {}), ...(opts.storeys ? { storeys: opts.storeys } : {}), ...(opts.grids ? { grids: opts.grids } : {}) } });
+  const positions = Float32Array.from(opts.shape?.positions ?? [0, 0, 0, 6, 0, 0, 6, 6, 1]);
+  const ends = (pick: (...v: number[]) => number): number[] => [0, 1, 2].map((k) => pick(...positions.filter((_, i) => i % 3 === k)));
   const batch: GeometryBatch = {
     model: 1,
     seq: 0,
-    meshes: [{ key: 'wall', positions, normals: new Int8Array(positions.length), indices: Uint32Array.from([0, 1, 2]), closed: false }],
-    products: [{ id: 10, pieces: [{ mesh: 'wall', color: [1, 1, 1, 1] }], bbox: Float32Array.from([0, 0, 0, 6, 6, 1]), status: 'ok' }],
+    meshes: [{ key: 'wall', positions, normals: new Int8Array(positions.length), indices: Uint32Array.from(opts.shape?.indices ?? [0, 1, 2]), closed: false }],
+    products: [{ id: 10, pieces: [{ mesh: 'wall', color: [1, 1, 1, 1] }], bbox: Float32Array.from([...ends(Math.min), ...ends(Math.max)]), status: 'ok' }],
     warnings: [],
   };
   const sendGeometry = async (): Promise<void> => {
@@ -218,6 +254,7 @@ async function opened(
   await until(() => settled());
   await tick();
   const fake = box.fake!;
+  if (fake) fake.points = Array.from({ length: positions.length / 3 }, (_, i) => [...positions.subarray(3 * i, 3 * i + 3)]);
   const key = (k: string): void => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
   const status = (): HTMLElement => root.querySelector<HTMLElement>('.st.box')!;
   const handles = (): HTMLElement[] => [...root.querySelectorAll<HTMLElement>('.box-handles .bh')];
@@ -245,6 +282,286 @@ async function opened(
 
 /** 알림 글들 */
 const toasts = (root: HTMLElement): string[] => [...root.querySelectorAll('.toast .toast-text')].map((t) => t.textContent ?? '');
+
+/** 상자 [a, b]를 원점 둘레로 deg만큼 돌린 여섯 면(시험이 스스로 돌린다). flip이면 감긴 쪽을 뒤집는다(거울) */
+function turnedBox(a: number[], b: number[], deg: number, flip = false): { positions: number[]; indices: number[] } {
+  const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+  const positions = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((k) => {
+    const [x, y] = [k & 1 ? b[0]! : a[0]!, k & 2 ? b[1]! : a[1]!];
+    return [c * x - s * y, s * x + c * y, k & 4 ? b[2]! : a[2]!];
+  });
+  const indices = [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5];
+  return { positions, indices: flip ? indices.reverse() : indices };
+}
+
+const mesh = (g: { positions: number[]; indices: number[] }, more: object = {}) => ({ id: 'm', positions: Float32Array.from(g.positions), indices: Uint32Array.from(g.indices), ...more });
+
+describe('directions of a turned building (pure, 55차)', () => {
+  it('finds the direction of walls turned by any angle, folded into (−45°, 45°]', () => {
+    for (const [deg, want] of [[0, 0], [30, 30], [45, 45], [90, 0], [17.3, 17.3], [0.02, 0.02], [179.98, -0.02], [-37.4, -37.4], [-120, -30], [89.997, -0.003]] as const) {
+      const wall = turnedBox([1, 2, 0], [9, 2.3, 3], deg);
+      expect(wayOf([mesh(wall)]), String(deg)).toBeCloseTo(want, 4);
+      // 거울로 놓은 것도, 배치로 돌린 것도 같다
+      expect(wayOf([mesh(turnedBox([1, 2, 0], [9, 2.3, 3], deg, true))]), String(deg)).toBeCloseTo(want, 4);
+      const [c, s] = cosSin(deg);
+      const matrix = Float64Array.from([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 200, 300, 0, 1]);
+      expect(wayOf([mesh(turnedBox([1, 2, 0], [9, 2.3, 3], 0), { matrix })]), String(deg)).toBeCloseTo(want, 4);
+    }
+  });
+
+  it('gives no direction where the faces do not agree', () => {
+    // 여덟모 기둥: 0°와 45°가 반씩
+    const ring = Array.from({ length: 8 }, (_, i) => [Math.cos(((2 * i + 1) * Math.PI) / 8), Math.sin(((2 * i + 1) * Math.PI) / 8)]);
+    const positions = [0, 3].flatMap((z) => ring.flatMap(([x, y]) => [x!, y!, z]));
+    const indices = ring.flatMap((_, i) => [i, (i + 1) % 8, 8 + ((i + 1) % 8), i, 8 + ((i + 1) % 8), 8 + i]);
+    const column = mesh({ positions, indices });
+    expect(wayOf([column])).toBeNull();
+    // 방향이 다른 두 동도, 수평인 판 하나도, 아무것도 없어도
+    const [a, b] = [mesh(turnedBox([0, 0, 0], [8, 6, 3], 0)), mesh(turnedBox([20, 0, 0], [28, 6, 3], 20))];
+    expect([wayOf([a, b]), wayOf([mesh({ positions: [0, 0, 0, 4, 0, 0, 0, 4, 0], indices: [0, 1, 2] })]), wayOf([])]).toEqual([null, null, null]);
+    // 열 가운데 여덟이 모이면 그 방향이다(작은 기둥 하나가 섞인 건물)
+    expect(wayOf([mesh(turnedBox([0, 0, 0], [40, 30, 3], 12)), column])).toBeCloseTo(12, 4);
+  });
+
+  it('measures the box of a turned shape in its own direction', () => {
+    const b = boundsIn([mesh(turnedBox([1, 2, 0], [9, 2.3, 3], 17.3))], 17.3)!;
+    [1, 2, 0, 9, 2.3, 3].forEach((v, i) => expect(b[i]).toBeCloseTo(v, 5));
+    expect(boundsIn([], 17.3)).toBeNull();
+  });
+
+  it('lists the different directions of the straight grid axes, the longest first', () => {
+    const at = (deg: number, l: number): number[] => [5, 5, 0, 5 + l * Math.cos((deg * Math.PI) / 180), 5 + l * Math.sin((deg * Math.PI) / 180), 0];
+    const axes = [at(20, 5), at(-70, 6), at(200, 7), at(50, 30), [0, 0, 0, 3, 1, 0, 6, 0, 0], [1, 1, 0, 1, 1, 9]].map((points, i) => ({ tag: String(i), points }));
+    const ways = gridWays([{ id: 1, axes }]);
+    expect(ways).toHaveLength(2);
+    expect(ways[0]).toBeCloseTo(-40, 9);
+    expect(ways[1]).toBeCloseTo(20, 9);
+  });
+
+  it('reads the direction of a face, squares a normal that is nearly on an axis, and writes angles short', () => {
+    expect([faceWay([0, 0, 1]), faceWay([0, -1, 0]), faceWay([Math.SQRT1_2, Math.SQRT1_2, 0.3])]).toEqual([null, 0, 45]);
+    expect(squareNormal([1, 1e-7, -1e-7])).toEqual([1, 0, 0]);
+    squareNormal([3, 0, 4]).forEach((v, i) => expect(v).toBeCloseTo([0.6, 0, 0.8][i]!, 15));
+    expect([wrapDeg(-180), wrapDeg(540), wrapDeg(-190), foldDeg(45), foldDeg(-45), foldDeg(179.98)].map((v) => Math.round(v * 1e6) / 1e6)).toEqual([180, 180, 170, 45, 45, -0.02]);
+    expect([17.3, 0, -0.004, 30.000001, 0.00123].map(degText)).toEqual(['17.3', '0', '-0.004', '30', '0.001']);
+    // 10 m 모형에서 0.0001°는 0.02 mm라 돌리지 않은 것으로 센다. 180°는 그대로다
+    expect([settle(0.0001, 10), settle(0.02, 10), settle(180, 10)]).toEqual([0, 0.02, 180]);
+  });
+
+  it('knows six planes as a box turned about Z, however they are ordered and rounded', () => {
+    const b: Box6 = [-3, 10, 0.5, 4, 12, 3];
+    for (const deg of [0, 30, 45, 90, 17.3, 0.02, 179.98, 180, -37.4, -120]) {
+      const planes = turnedPlanes(b, deg);
+      const same = boxFrom(planes)!;
+      expect(same.turn, `${deg}° 적힌 차례`).toBeCloseTo(deg, 9);
+      same.box.forEach((v, i) => expect(v, `${deg}° 적힌 차례`).toBeCloseTo(b[i]!, 9));
+      // 다른 프로그램이 다른 차례로, 여섯 자리로 적은 것: 각은 (−45°, 45°]이고 같은 상자를 자른다
+      const other = boxFrom([4, 2, 1, 5, 0, 3].map((i) => ({ normal: planes[i]!.normal.map((v) => Number(v.toFixed(6))), offset: planes[i]!.offset })))!;
+      expect(other.turn, `${deg}° 다른 차례`).toBeCloseTo(foldDeg(deg), 3);
+      const near = (p: { normal: number[]; offset: number }): boolean => planes.some((q) => Math.abs(p.offset - q.offset) < 1e-9 && p.normal.every((v, i) => Math.abs(v - q.normal[i]!) < 1e-4));
+      expect(turnedPlanes(other.box, other.turn).filter(near), `${deg}° 다른 차례`).toHaveLength(6);
+    }
+    // 기울인 상자, 뒤집힌 상자(안을 잘라 낸다), 마주 보는 면이 빠진 것은 상자가 아니다
+    const six = turnedPlanes(b, 30);
+    const tilted = six.map((p) => ({ ...p, normal: [p.normal[0], p.normal[1] * 0.8 - p.normal[2] * 0.6, p.normal[1] * 0.6 + p.normal[2] * 0.8] }));
+    const inside = six.map((p) => ({ normal: p.normal.map((v) => -v), offset: -p.offset }));
+    expect([tilted, inside, [...six.slice(0, 5), six[0]!]].map(boxFrom)).toEqual([null, null, null]);
+  });
+});
+
+describe('a section box and sections turned with the building (55차)', () => {
+  const WALL = () => turnedBox([1, 2, 0], [9, 2.3, 3], 30);
+  /** 틀의 점 → 가짜 뷰어의 화면(x = 100 + 50X, y = 300 − 50Z): 시험이 스스로 돌린다 */
+  const seat = (x: number, y: number, z: number, deg: number): string => {
+    const X = x * Math.cos((deg * Math.PI) / 180) - y * Math.sin((deg * Math.PI) / 180);
+    return `translate(${Math.round((100 + 50 * X) * 100) / 100}px, ${Math.round((300 - 50 * z) * 100) / 100}px)`;
+  };
+  const dialog = (cls: string): HTMLDialogElement | null => document.querySelector<HTMLDialogElement>(`dialog.${cls}`);
+  const press = (dlg: HTMLElement, label: string): void => [...dlg.querySelectorAll('button')].find((b) => b.textContent === label)!.click();
+  /** 「돌리기」 창의 줄: 이름과 각(고를 수 없으면 까닭) */
+  const ways = (): string[] => [...dialog('turn-dlg')!.querySelectorAll('label')].map((l) => `${l.querySelector('input')!.checked ? '●' : l.querySelector('input')!.disabled ? '×' : '○'} ${[...l.querySelectorAll('span')].map((s) => s.textContent).join(' ')}`);
+  const near = (got: readonly number[], want: readonly number[], what = ''): void => {
+    expect(got, what).toHaveLength(want.length);
+    got.forEach((v, i) => expect(v, `${what} ${i}`).toBeCloseTo(want[i]!, 5));
+  };
+  const turnButton = (root: HTMLElement): HTMLButtonElement => root.querySelector<HTMLButtonElement>('.section-bar button')!;
+  const pick = (fake: FakeViewer, normal: number[], point: number[], id = '1:10'): void => fake.pickCb!({ id, kind: 'mesh', index: 0, point, normal } as unknown as Pick3d, { clicks: 1 } as PickEvent);
+
+  it('wraps a turned wall tightly, seats the six handles on the turned faces and moves a face along its own normal', async () => {
+    const { fake, key, status, handles, menu, barButton, drag, root } = await opened({ shape: WALL() });
+    menu('섹션 박스(고른 것 둘레)');
+    // 벽 8 × 0.3 × 3에 여유 0.16(가장 긴 변의 2%). 모형 축에 맞춘 상자였다면 X는 8을 넘고 Y는 4를 넘는다
+    const b = [0.84, 1.84, -0.16, 9.16, 2.46, 3.16];
+    near(fake.box(), b, '감싼 상자');
+    const [c, s] = [Math.sqrt(3) / 2, 0.5];
+    near(fake.planes.flatMap((p) => p.normal), [c, s, 0, -c, -s, 0, -s, c, 0, s, -c, 0, 0, 0, 1, 0, 0, -1], '법선');
+    expect(fake.planes.map((p) => p.id)).toEqual(['box+x', 'box-x', 'box+y', 'box-y', 'box+z', 'box-z']);
+    expect(status().textContent).toBe('30° 돌린 섹션 박스 X 8320.0 mm · Y 620.0 mm · Z 3320.0 mm');
+    expect(turnButton(root).textContent).toBe('돌리기 30°');
+    expect(handles().map((el) => el.style.transform)).toEqual([seat(9.16, 2.15, 1.5, 30), seat(0.84, 2.15, 1.5, 30), seat(5, 2.46, 1.5, 30), seat(5, 1.84, 1.5, 30), seat(5, 2.15, 3.16, 30), seat(5, 2.15, -0.16, 30)]);
+    // +x 면은 화면에서 1 m가 50·cos 30° 화소다 — 그만큼 끌면 1 m
+    drag(0, [[50 * c, 0]], false);
+    near(fake.box(), [0.84, 1.84, -0.16, 10.16, 2.46, 3.16], '+x 끌기');
+    expect(status().textContent).toBe('30° 돌린 섹션 박스 X 9320.0 mm · Y 620.0 mm · Z 3320.0 mm');
+    expect(handles()[0]!.style.transform).toBe(seat(10.16, 2.15, 1.5, 30));
+    key('Escape');
+    near(fake.box(), b, 'Esc');
+    // −x 면은 바깥(왼쪽)으로 끌면 커지고, −z 면은 아래로 끌면 커진다. 맞은편 면은 그대로다
+    drag(1, [[-25 * c, 0]]);
+    drag(5, [[0, 50]]);
+    near(fake.box(), [0.34, 1.84, -1.16, 9.16, 2.46, 3.16], '−x·−z 끌기');
+    barButton('처음 크기로').click();
+    near(fake.box(), b, '처음 크기로');
+  });
+
+  it('types the faces in along the turned axes from the model origin', async () => {
+    const { fake, menu, barButton } = await opened({ shape: WALL(), shift: [100, 200, 5] });
+    menu('섹션 박스(고른 것 둘레)');
+    barButton('범위 입력').click();
+    const dlg = dialog('box-dlg')!;
+    const inputs = [...dlg.querySelectorAll('input')];
+    // 모형 점 (100, 200)을 돌린 축으로 잰 값: X = 100·cos 30° + 200·sin 30° = 186.6025, Y = −100·sin 30° + 200·cos 30° = 123.2051
+    expect(inputs.map((i) => i.value)).toEqual(['187442.5', '195762.5', '125045.1', '125665.1', '4840', '8160']);
+    expect(dlg.textContent).toContain('X와 Y는 모형 원점에서 30° 돌린 축을 따라 잰 자리입니다.');
+    inputs[1]!.value = '190000';
+    press(dlg, '적용');
+    near(fake.box(), [0.84, 1.84, -0.16, 3.39746, 2.46, 3.16], '적용');
+  });
+
+  it('offers the directions it knows, says why the others cannot be used, and wraps again along the chosen one', async () => {
+    const grids = [{ id: 9, axes: [{ tag: '1', points: [0, 0, 0, 0, 9, 0] }, { tag: 'A', points: [0, 0, 0, 9 * Math.cos(0.5), 9 * Math.sin(0.5), 0] }] }];
+    const { app, fake, menu, barButton, drag, root, status } = await opened({ shape: WALL(), grids });
+    menu('섹션 박스(고른 것 둘레)');
+    turnButton(root).click();
+    expect(ways()).toEqual(['○ 모형 축 0°', '× 고른 면 3D 보기에서 면을 누르지 않았습니다', '● 보이는 요소 30°', '○ 격자 축선 0°', '○ 격자 축선 28.65°', '○ 각도 입력 °']);
+    // 모형 축: 손대지 않은 상자는 그 방향으로 다시 감싼다(벽의 네 귀를 스스로 돌려 셈한 범위)
+    dialog('turn-dlg')!.querySelectorAll<HTMLInputElement>('input[type=radio]')[0]!.click();
+    press(dialog('turn-dlg')!, '적용');
+    const [c, s] = [Math.sqrt(3) / 2, 0.5];
+    const m = 0.02 * (8 * c + 0.3 * s);
+    near(fake.box(), [c - 2.3 * s - m, s + 2 * c - m, -m, 9 * c - 2 * s + m, 9 * s + 2.3 * c + m, 3 + m], '모형 축');
+    expect([turnButton(root).textContent, status().textContent!.startsWith('섹션 박스 X ')]).toEqual(['돌리기', true]);
+    // 면을 옮긴 상자는 크기를 지킨 채 가운데 둘레로 돈다
+    drag(0, [[50, 0]]);
+    const now = fake.box();
+    turnButton(root).click();
+    const input = dialog('turn-dlg')!.querySelector<HTMLInputElement>('input[type=text]')!;
+    input.value = '큰 각';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(ways().at(-1)).toBe('● 각도 입력 °');
+    press(dialog('turn-dlg')!, '적용');
+    expect([dialog('turn-dlg')!.querySelector('.form-error')!.textContent, input.getAttribute('aria-invalid'), document.activeElement === input]).toEqual(['수를 넣어 주세요', 'true', true]);
+    input.value = '-330';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    expect(dialog('turn-dlg')).toBeNull();
+    const size = (b: readonly number[]): number[] => [0, 1, 2].map((k) => b[k + 3]! - b[k]!);
+    const middle = (b: readonly number[], deg: number): number[] => {
+      const [x, y, r] = [(b[0]! + b[3]!) / 2, (b[1]! + b[4]!) / 2, (deg * Math.PI) / 180];
+      return [x * Math.cos(r) - y * Math.sin(r), x * Math.sin(r) + y * Math.cos(r)];
+    };
+    near(size(fake.box()), size(now), '크기');
+    near(middle(fake.box(), 30), middle(now, 0), '가운데');
+    expect(turnButton(root).textContent).toBe('돌리기 30°');
+    // 「처음 크기로」는 그 방향으로 감싼 상자
+    barButton('처음 크기로').click();
+    near(fake.box(), [0.84, 1.84, -0.16, 9.16, 2.46, 3.16], '처음 크기로');
+    // 단면 X·Y도 그 각을 함께 쓴다. 문서를 닫으면 잊는다
+    menu('단면 X');
+    near(fake.planes[0]!.normal, [c, s, 0]);
+    app.closeToStart();
+    expect(fake.planes).toEqual([]);
+  });
+
+  it('says so and keeps the model axes when what it wraps has no single direction', async () => {
+    const [a, b] = [turnedBox([0, 0, 0], [8, 6, 3], 0), turnedBox([20, 0, 0], [28, 6, 3], 20)];
+    const { fake, menu, root, app } = await opened({ shape: { positions: [...a.positions, ...b.positions], indices: [...a.indices, ...b.indices.map((i) => i + 8)] } });
+    menu('섹션 박스(고른 것 둘레)');
+    expect(fake.sections.map((x) => x.axis)).toEqual(['x', 'x', 'y', 'y', 'z', 'z']);
+    expect(toasts(root)).toEqual(['보이는 것의 방향이 하나로 모이지 않아 섹션 박스를 모형 축에 맞췄습니다. 단면 막대의 「돌리기」로 바꿀 수 있습니다.']);
+    app.select([10]);
+    menu('섹션 박스(고른 것 둘레)');
+    expect(toasts(root).at(-1)).toMatch(/^고른 것의 방향이/);
+    // 한 번 고른 각은 다시 묻지 않고 쓴다
+    turnButton(root).click();
+    expect(ways()[2]).toBe('× 고른 요소 방향이 하나로 모이지 않습니다');
+    const input = dialog('turn-dlg')!.querySelector<HTMLInputElement>('input[type=text]')!;
+    input.value = '20';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    press(dialog('turn-dlg')!, '적용');
+    const seen = toasts(root).length;
+    menu('섹션 박스(고른 것 둘레)');
+    expect([turnButton(root).textContent, toasts(root).length]).toEqual(['돌리기 20°', seen]);
+  });
+
+  it('cuts X and Y along the chosen direction, keeping the place and the side when it turns', async () => {
+    const { fake, menu, barButton, root } = await opened({ shape: WALL() });
+    const turn = (deg: string): void => {
+      turnButton(root).click();
+      const input = dialog('turn-dlg')!.querySelector<HTMLInputElement>('input[type=text]')!;
+      input.value = deg;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      press(dialog('turn-dlg')!, '적용');
+    };
+    const slider = (): HTMLInputElement => root.querySelector<HTMLInputElement>('.section-bar input[type=range]')!;
+    menu('단면 Y');
+    expect(fake.planes[0]!.normal).toEqual([0, 1, 0]);
+    slider().value = '250';
+    slider().dispatchEvent(new Event('input', { bubbles: true }));
+    barButton('방향 뒤집기').click();
+    expect(fake.planes[0]!.normal).toEqual([0, -1, 0]);
+    const [c, s] = [Math.sqrt(3) / 2, 0.5];
+    turn('30');
+    // 벽을 두께(2 → 2.3)의 4분의 1에서, 뒤집은 쪽 그대로
+    near(fake.planes[0]!.normal, [s, -c, 0]);
+    expect(fake.planes[0]!.offset).toBeCloseTo(-2.075, 5);
+    expect(readMenu(root)['단면 Y']).toBe('true');
+    expect([root.querySelector('.sb-axis')!.textContent, slider().value]).toEqual(['Y', '250']);
+    // 돌린 Y가 모형의 −X와 나란해도 같은 쪽을 본다
+    turn('90');
+    expect(fake.planes[0]!.normal).toEqual([1, 0, 0]);
+    turn('0');
+    expect(fake.planes[0]!.normal).toEqual([0, -1, 0]);
+    barButton('방향 뒤집기').click();
+    expect(fake.planes[0]!.normal).toEqual([0, 1, 0]);
+    // 수평 단면은 돌리지 않는다
+    menu('단면 Z(수평)');
+    expect([...root.querySelectorAll('.section-bar button')].map((b) => b.textContent)).toEqual(['방향 뒤집기', '단면 끄기']);
+  });
+
+  it('cuts parallel to the face that was clicked, 1 cm inside it: a sloping roof, a turned wall and a wall on an axis', async () => {
+    const { fake, menu, barButton, root, app } = await opened({ shape: WALL() });
+    expect(readMenu(root)['고른 면에 나란한 단면']).toBe('disabled');
+    pick(fake, [0.6, 0, 0.8], [1, 5, 2]);
+    menu('고른 면에 나란한 단면');
+    near(fake.planes[0]!.normal, [0.6, 0, 0.8]);
+    // 0.6·1 + 0.8·2 = 2.2에서 1 cm 안쪽
+    expect(fake.planes[0]!.offset).toBeCloseTo(2.19, 9);
+    expect(root.querySelector('.section-bar')!.textContent).toBe('고른 면방향 뒤집기단면 끄기');
+    expect(readMenu(root)['고른 면에 나란한 단면']).toBe('true');
+    root.querySelector<HTMLButtonElement>('button[aria-label="문서 메뉴"]')!.click();
+    expect([...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.textContent === '단면 DXF로 저장')!.disabled).toBe(false);
+    root.querySelector<HTMLButtonElement>('button[aria-label="문서 메뉴"]')!.click();
+    barButton('방향 뒤집기').click();
+    near(fake.planes[0]!.normal, [-0.6, 0, -0.8]);
+    // 돌린 벽의 바깥 면: 돌린 Y 단면이 된다. 「돌리기」에서 그 면의 방향도 고를 수 있다
+    pick(fake, [0.5, -Math.sqrt(3) / 2, 0], [2, 0, 0]);
+    menu('고른 면에 나란한 단면');
+    expect(fake.planes[0]!.offset).toBeCloseTo(0.99, 9);
+    expect([root.querySelector('.sb-axis')!.textContent, turnButton(root).textContent, readMenu(root)['단면 Y']]).toEqual(['Y', '돌리기 30°', 'true']);
+    turnButton(root).click();
+    expect(ways()[1]).toBe('● 고른 면 30°');
+    press(dialog('turn-dlg')!, '취소');
+    // 모형 축에 나란한 면은 전부터 있던 축 단면
+    pick(fake, [-1, 0, 0], [2, 0, 0]);
+    menu('고른 면에 나란한 단면');
+    expect([fake.sections[0]!.axis, fake.sections[0]!.flip, readMenu(root)['단면 X']]).toEqual(['x', true, 'true']);
+    expect(fake.planes[0]!.offset).toBeCloseTo(-2.01, 9);
+    // 고르기를 지우면 누른 면도 잊는다
+    app.select([]);
+    expect(readMenu(root)['고른 면에 나란한 단면']).toBe('disabled');
+  });
+});
 
 describe('section box handles in the app', () => {
   it('puts a handle on each face centre of the box around the selection and shows the size in the status bar', async () => {
@@ -355,7 +672,7 @@ function storeyChip(root: HTMLElement, storey: string, label: string): HTMLButto
 }
 
 describe('section state in the menu and the buttons (10차)', () => {
-  const none = { '단면 X': 'false', '단면 Y': 'false', '단면 Z(수평)': 'false', '섹션 박스(고른 것 둘레)': 'false' };
+  const none = { '단면 X': 'false', '단면 Y': 'false', '단면 Z(수평)': 'false', '고른 면에 나란한 단면': 'disabled', '섹션 박스(고른 것 둘레)': 'false' };
 
   it('checks the axis section or the section box that is on, nothing in a storey plan, and lights the section button while a cut is on', async () => {
     const { root, fake, menu } = await opened();

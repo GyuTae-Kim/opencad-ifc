@@ -39,9 +39,9 @@ import type { ResultHost } from './results';
 import type { GridLayer } from './gridlayer';
 import type { MeasureKind, MeasureTool } from './measure';
 import type { Overlays } from './overlay';
-import type { SectionBoxTool } from './sectionbox';
 import { SceneBuilder, parseMeshId } from './scene';
-import { boxMargin, boxPlanes, planCutZ, planPlane, sectionKind, type Box6, type PlaneSpec } from './section';
+import { planCutZ, planPlane, sectionKind, type Box6 } from './section';
+import type { Around, SectionTool } from './sectiontool';
 import { SearchPanel } from './filter';
 import { screenLanguage, uiText } from './screen';
 import { SAMPLE } from './sample';
@@ -87,7 +87,7 @@ export const OVERLAY_HINT = '연 모형 위에 다른 IFC 파일을 보기만으
 /** 「층 평면 DXF로 저장」 곁 안내(툴팁, 17차). 층 평면 보기에서만 쓸 수 있다는 것까지 */
 export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소를 자른 단면선과 해치, 그 아래로 보이는 모서리, 문 열림, 계단 오름 화살표, 위쪽의 보·지붕(파선), 방의 번호·이름·면적을 IFC 클래스별 도면층의 DXF로 저장합니다. 층 목록에서 「평면」을 켜면 쓸 수 있습니다.';
 /** 「단면 DXF로 저장」 곁 안내(툴팁, 18차). 쓸 수 있는 때(축 단면·섹션 박스)와 섹션 박스는 고른 면 하나에서 상자 안만 그린다는 것까지 */
-export const SECTION_DXF_HINT = '단면 메뉴의 단면 X·Y·Z나 섹션 박스가 켜졌을 때 보이는 요소를 그 단면에서 자른 단면선과 해치, 그 너머로 보이는 모서리, 방의 번호·이름을 IFC 클래스별 도면층의 DXF로 저장합니다. 섹션 박스는 고른 면 하나에서 상자 안만 그립니다.';
+export const SECTION_DXF_HINT = '단면 메뉴의 단면이나 섹션 박스가 켜졌을 때 보이는 요소를 그 단면에서 자른 단면선과 해치, 그 너머로 보이는 모서리, 방의 번호·이름을 IFC 클래스별 도면층의 DXF로 저장합니다. 섹션 박스는 고른 면 하나에서 상자 안만 그립니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -252,8 +252,10 @@ export class IfcApp {
   /** 겹친 파일들(42차 — 처음 겹칠 때 나눠 받는다) */
   private overlay: Overlays | null = null;
   private overlayStart: Promise<Overlays | null> | null = null;
-  /** 섹션 박스 손잡이(뷰어와 함께 받는다, 9차) */
-  private boxTool: SectionBoxTool | null = null;
+  /** 단면과 섹션 박스(뷰어와 함께 받는다, 9·55차) */
+  private cutter: SectionTool | null = null;
+  /** 3D 보기에서 마지막에 누른 면(고르기가 바뀌면 비운다, 55차) */
+  private pressed: Pick3d | null = null;
   /** 층 평면·단면 DXF를 만드는 중(19차 — 큰 모형은 나눠 만들어 그 사이 다시 누를 수 있다) */
   private dxfBusy = false;
   /** 「이슈」 탭(BCF, 38차 — 처음 열 때 나눠 받는다) */
@@ -957,6 +959,8 @@ export class IfcApp {
     clearTimeout(this.flushTimer);
     // 단면·층 평면(평행 투영)·측정·X-ray는 상태를 비우기 전에 끈다(층 평면을 끄는 길이 planned를 본다)
     this.clearSection();
+    this.cutter?.forget();
+    this.pressed = null;
     this.setMeasure(null);
     setPressed(this.btn.xray, false);
     this.treeView?.dispose();
@@ -1057,10 +1061,16 @@ export class IfcApp {
         this.gridLayer = new core.GridLayer(v, this.gridTags);
         // 면적 측정: 마우스·펜 아래 면 미리 강조(8차)
         this.mtool.watchHover(this.viewHost);
-        this.boxTool = new core.SectionBoxTool(v, this.boxLayer, {
+        this.cutter = new core.SectionTool(v, this.sectionBar, this.boxLayer, {
           status: (text) => this.boxStatus(text),
           unit: () => this.index?.lengthUnit ?? { name: 'm', toMetre: 1 },
           shift: () => this.index?.shift ?? [0, 0, 0],
+          around: () => this.around(),
+          meshes: (ids) => [...(this.builder?.meshes ?? []), ...(this.overlay?.sheets() ?? []).flatMap((s) => s.meshes)].filter((m) => ids.has(m.id)),
+          grids: () => this.index?.grids ?? [],
+          face: () => this.pressed && { point: this.pressed.point, normal: this.pressed.normal! },
+          notify: (kind, text) => void this.notify(kind, text),
+          clear: () => this.clearSection(),
         });
         // 뷰어를 받기 전에 고른 측정도 건다
         if (this.measureKind) this.setMeasure(this.measureKind);
@@ -1135,7 +1145,7 @@ export class IfcApp {
     v.onSectionChange((s: SectionState | null, all: SectionState[]) => this.onSection(s, all));
     // 섹션 박스 손잡이는 면 가운데의 화면 자리를 따른다(카메라·3D 보기 크기가 바뀐 그림마다)
     v.onCameraChange(() => {
-      this.boxTool?.place();
+      this.cutter?.box.place();
       this.gridLayer?.place();
     });
     v.onContextLost(() => this.notify('warn', '그래픽 문맥을 잃었습니다. 브라우저가 되찾으면 다시 그립니다.'));
@@ -1283,15 +1293,20 @@ export class IfcApp {
       return;
     }
     const hit = p ? parseMeshId(p.id) : null;
+    // 「고른 면에 나란한 단면」과 「돌리기」가 쓴다(고르기가 비운 뒤에 적는다)
+    const face = p?.kind === 'mesh' && p.normal && !p.section ? p : null;
     if (!hit || hit[0] !== this.model) {
       // 겹친 파일의 요소는 하나만, 첫 모형의 것과 섞지 않고 고른다(42차)
       const over = !!p && !!this.overlay?.owns(p.id);
-      if (!additive) this.select([], false, over ? p!.id : '');
-      else if (over) this.notify('info', '겹친 파일의 요소는 다른 것과 함께 고를 수 없습니다.');
+      if (!additive) {
+        this.select([], false, over ? p!.id : '');
+        if (over) this.pressed = face;
+      } else if (over) this.notify('info', '겹친 파일의 요소는 다른 것과 함께 고를 수 없습니다.');
       if (over && e.clicks === 2) void this.viewer?.fitItems(this.overlay!.highlighted());
       return;
     }
     this.select([hit[1]], additive);
+    if (this.selected.has(hit[1])) this.pressed = face;
     if (e.clicks === 2) this.fitTo([hit[1]]);
   }
 
@@ -1300,6 +1315,7 @@ export class IfcApp {
   /** 요소 고르기(additive면 더하거나 빼기). over는 겹친 파일에서 고른 그물 id — 첫 모형의 것을 고르면 풀린다 */
   select(ids: readonly ExpressId[], additive = false, over = ''): void {
     this.overlay?.pick(over);
+    this.pressed = null;
     if (!additive) this.selected.clear();
     let last: ExpressId | null = null;
     for (const id of ids) {
@@ -1921,7 +1937,7 @@ export class IfcApp {
           // 층 평면 보기가 켜졌을 때만(17차)
           { label: '층 평면 DXF로 저장', title: PLAN_DXF_HINT, run: () => void this.savePlanDxf(), disabled: this.planned === null },
           // 축 단면·섹션 박스가 켜졌을 때만(18차)
-          { label: '단면 DXF로 저장', title: SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: !['x', 'y', 'z', 'box'].includes(sectionKind(this.viewer?.sections ?? []) ?? '') },
+          { label: '단면 DXF로 저장', title: SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: [null, 'plan'].includes(sectionKind(this.viewer?.sections ?? [])) },
           // 주소로 연 문서만(끌어 놓기·파일 고르기로 연 문서는 주소가 없다)
           ...(this.sourceUrl ? [{ label: '링크 복사', run: () => this.copyLink() }] : []),
           'sep',
@@ -1945,6 +1961,7 @@ export class IfcApp {
       { label: '단면 X', checked: kind === 'x', run: () => this.sectionAxis('x') },
       { label: '단면 Y', checked: kind === 'y', run: () => this.sectionAxis('y') },
       { label: '단면 Z(수평)', checked: kind === 'z', run: () => this.sectionAxis('z') },
+      { label: '고른 면에 나란한 단면', title: '3D 보기에서 누른 면과 나란하게 자릅니다. 기운 지붕면도 됩니다', checked: kind === 'face', run: () => this.cutWith((c) => c.face()), disabled: !this.pressed },
       { label: '섹션 박스(고른 것 둘레)', checked: kind === 'box', run: () => this.sectionBox() },
       'sep',
       { label: '단면 끄기', run: () => this.clearSection(), disabled: !all.length },
@@ -1973,101 +1990,49 @@ export class IfcApp {
     else this.toolsWithoutViewer();
   }
 
-  private sectionAxis(axis: 'x' | 'y' | 'z'): void {
-    const v = this.viewer;
-    if (!v) return void this.toolsWithoutViewer();
+  /** 단면 도구에 시킨다. 3D 보기가 없으면 까닭을 알리고, 층 평면을 보던 중이면 끈다 */
+  private cutWith(run: (c: SectionTool) => void): void {
+    if (!this.cutter) return void this.toolsWithoutViewer();
     if (this.planned !== null) this.planStorey(null);
-    v.setSectionAxis(axis, 0.5);
-    this.showSectionBar(axis);
+    run(this.cutter);
   }
 
-  private showSectionBar(axis: 'x' | 'y' | 'z'): void {
-    const v = this.viewer;
-    if (!v) return;
-    const slider = h('input', { type: 'range', min: 0, max: 1000, value: Math.round((v.section?.t ?? 0.5) * 1000), 'aria-label': '단면 위치' });
-    slider.addEventListener('input', () => v.setSectionPosition(Number(slider.value) / 1000));
-    const flip = h('button', { type: 'button', class: 'mini' }, '방향 뒤집기');
-    flip.addEventListener('click', () => v.setSectionAxis(axis, v.section?.t ?? 0.5, { flip: !v.section?.flip }));
-    const off = h('button', { type: 'button', class: 'mini' }, '단면 끄기');
-    off.addEventListener('click', () => this.clearSection());
-    this.sectionBar.replaceChildren(h('span', { class: 'sb-axis', translate: 'no' }, axis.toUpperCase()), slider, flip, off);
-    this.sectionBar.hidden = false;
+  private sectionAxis(axis: 'x' | 'y' | 'z'): void {
+    this.cutWith((c) => c.axis(axis));
   }
 
   private onSection(s: SectionState | null, all: readonly SectionState[] = []): void {
-    // 섹션 박스가 아니게 되면(축 단면·층 평면·끔·새 장면) 손잡이를 걷고, 아니면 손잡이 자리를 맞춘다
-    this.boxTool?.sync(all);
+    this.cutter?.sync(s, all);
     // 잘려 나간 축선의 이름은 걷는다(37차)
     this.gridLayer?.place();
     // 잰 면의 넓이는 자르고 남은 부분이라 자르는 자리를 따라간다(28차)
     this.mtool?.recut();
     // 단면(축 단면·섹션 박스·층 평면)이 켜진 동안 단면 단추를 눌린 모양으로(측정 단추와 같게 — 10차)
     this.btn.section.classList.toggle('on', all.length > 0);
-    if (!s) {
-      this.sectionBar.hidden = true;
-      return;
-    }
-    const slider = this.sectionBar.querySelector('input[type="range"]') as HTMLInputElement | null;
-    if (slider && document.activeElement !== slider) slider.value = String(Math.round(s.t * 1000));
   }
 
-  /**
-   * 섹션 박스: 고른 것(없으면 보이는 것 전체) 둘레 상자 밖을 잘라 낸다. 9차: 여섯 면 가운데의 손잡이를 끌어 면을 옮기고(sectionbox.ts),
-   * 단면 막대의 「처음 크기로」는 만든 크기로 돌린다. 10차: 「범위 입력」은 여섯 면의 모형 좌표를 넣는 대화 상자(키보드·수치)
-   */
+  /** 섹션 박스: 고른 것(없으면 보이는 것 전체) 둘레 상자 밖을 잘라 낸다(9차 — 상자의 방향·손잡이·단면 막대는 sectiontool.ts) */
   sectionBox(): void {
-    const v = this.viewer;
+    this.cutWith((c) => {
+      if (this.builder) c.wrap();
+    });
+  }
+
+  /** 고른 것(없으면 보이는 것 전체)의 둘레. 겹친 파일에서 고른 것이 있으면 그 둘레, 고른 것이 없으면 보이는 겹친 파일까지 감싼다(42차) */
+  private around(): Around | null {
     const b = this.builder;
-    if (!v) return void this.toolsWithoutViewer();
-    if (!b) return;
-    if (this.planned !== null) this.planStorey(null);
-    // 겹친 파일에서 고른 것이 있으면 그 둘레, 고른 것이 없으면 보이는 겹친 파일까지 감싼다(42차)
+    if (!b) return null;
     const over = this.overlay?.pickedBox();
     const all = !this.selected.size && !over;
     const ids = over ? [] : all ? [...b.products.keys()].filter((id) => this.vis.visible(id)) : this.expandSelection();
     const own = ids.length ? b.bounds(ids) : null;
     const box = over ?? (all && this.overlay ? this.overlay.bounds(own, true) : own);
-    if (!box) return void this.notify('info', '상자를 만들 형상이 없습니다.');
-    const m = boxMargin(box);
-    const wide: Box6 = [box[0] - m, box[1] - m, box[2] - m, box[3] + m, box[4] + m, box[5] + m];
-    this.useBox(wide);
-    const seen = over ? this.overlay!.highlighted() : all ? (this.overlay?.seen() ?? []) : [];
-    if (seen.length) void v.fitItems([...this.meshesFor(ids), ...seen]);
-    else this.fitTo(ids);
-  }
-
-  /** 섹션 박스를 그 크기로 켠다(단면 막대·손잡이까지) */
-  private useBox(wide: Box6): void {
-    this.viewer!.setSections(boxPlanes(wide).map((p) => ({ normal: p.normal, offset: p.offset, id: p.id })));
-    const typed = h('button', { type: 'button', class: 'mini' }, '범위 입력');
-    typed.addEventListener('click', () => this.boxTool?.openRange());
-    const reset = h('button', { type: 'button', class: 'mini' }, '처음 크기로');
-    reset.addEventListener('click', () => this.boxTool?.reset());
-    const off = h('button', { type: 'button', class: 'mini' }, '섹션 박스 끄기');
-    off.addEventListener('click', () => this.clearSection());
-    this.sectionBar.replaceChildren(h('span', {}, '섹션 박스'), typed, reset, off);
-    this.sectionBar.hidden = false;
-    this.boxTool?.set(wide);
-  }
-
-  /** 이슈 시점의 단면을 건다(38차). 상자면 섹션 박스로, 축에 수직인 평면 하나면 축 단면으로 — 그대로 옮기고 DXF로 저장할 수 있다 */
-  private cutPlanes(c: readonly Pick<PlaneSpec, 'normal' | 'offset'>[] | Box6): void {
-    const v = this.viewer;
-    if (!v || !c.length) return;
-    if (typeof c[0] === 'number') return this.useBox(c as Box6);
-    v.setSections(c as Pick<PlaneSpec, 'normal' | 'offset'>[]);
-    const axis = c.length === 1 && v.section?.axis;
-    if (axis) return this.showSectionBar(axis);
-    const off = h('button', { type: 'button', class: 'mini' }, '단면 끄기');
-    off.addEventListener('click', () => this.clearSection());
-    this.sectionBar.replaceChildren(h('span', {}, '시점의 단면'), off);
-    this.sectionBar.hidden = false;
+    if (!box) return null;
+    return { box, picked: !all, ids: [...this.meshesFor(ids), ...(over ? this.overlay!.highlighted() : all ? (this.overlay?.seen() ?? []) : [])] };
   }
 
   clearSection(): void {
-    this.viewer?.setSections(null);
-    this.boxTool?.off();
-    this.sectionBar.hidden = true;
+    this.cutter?.off();
     if (this.planned !== null) {
       this.planned = null;
       this.onMeasure(this.measured);
@@ -2223,10 +2188,10 @@ export class IfcApp {
     part.modelDialog({
       sources: [part.firstSource(this.docName ?? 'model', tree, b, this.vis, (ids) => this.client.guids(ids)), ...(this.overlay?.sheets() ?? [])],
       shift: d.shift,
-      cut: !!this.viewer?.sections.length,
+      planes: this.viewer?.sections ?? [],
       alive: () => b === this.builder,
-      save: async (blob, ext) => {
-        const out = await saveBlob(blob, exportName(this.docName ?? 'model', '', ext));
+      save: async (blob, ext, cut) => {
+        const out = await saveBlob(blob, exportName(this.docName ?? 'model', cut ? 'cut' : '', ext));
         // 방문 통계의 형식 목록에 GLB는 없다
         if (out.via !== 'cancelled' && ext === 'stl') trackExport('stl');
         return out.via !== 'cancelled';
@@ -2371,7 +2336,7 @@ export class IfcApp {
             this.viewer?.setProjection('perspective');
           },
           refresh: () => this.visChanged(),
-          cut: (c) => this.cutPlanes(c),
+          cut: (c) => this.cutter?.planes(c),
           read: readBytes,
           image: (side) => this.viewImage(side),
           peek: () => this.peek(),
@@ -2679,7 +2644,7 @@ export class IfcApp {
     else if (k === 'escape') {
       closeMenu();
       // 끌던 섹션 박스 면이 있으면 누르기 전 자리로(9차). 그리던 각도·면적이 있으면 그것만 지우고, 없으면 측정을 끝낸다(거리는 찍은 점을 코어가 먼저 지운다)
-      if (this.boxTool?.cancelDrag()) return void e.preventDefault();
+      if (this.cutter?.box.cancelDrag()) return void e.preventDefault();
       if (this.measureKind) {
         if (this.mtool?.cancel()) this.measureStatus(null);
         else this.setMeasure(null);

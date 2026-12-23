@@ -4,7 +4,7 @@
  * 무엇을 담는가(창에도 적는다):
  * - 「지금 보이는 요소」(기본): 숨긴 것, 격리 밖, X-ray로 옅게 보이는 것을 뺀다(층 평면 DXF와 같은 기준). 실은 켜 두었을 때만 담는다. 개구부는 형상을 만들지 않으므로 뚫린 자리로만 남는다
  * - 「모든 요소」: 숨김과 격리를 가리지 않는다. 처음부터 감추는 실은 뺀다
- * - 단면·층 평면·섹션 박스는 보기만 자르는 것이라, 걸치는 요소도 자르지 않고 통째로 담는다
+ * - 단면·층 평면·섹션 박스는 보기만 자르는 것이라, 걸치는 요소도 자르지 않고 통째로 담는다(기본). 「자른 모양으로」를 고르면 보이는 쪽만 담고 잘린 자리를 막는다(55차 — solidcut.ts)
  * - 색은 파일에 적힌 색이고, 색칠이 켜져 있으면 지금 칠한 색이 기본이다. 고른 것의 강조, 간섭·비교 탭이 잠깐 짚은 색, X-ray의 옅기는 담지 않는다
  * - 겹친 파일은 지금 맞춘 자리에 놓고 파일마다 담을지 고른다. 멀리 떨어진 파일은 처음에 빼 둔다. 비교 탭이 얹은 앞 판의 요소는 담지 않는다
  * 파일의 크기나 요소 수로 막지 않는다. 기기가 메모리를 잡지 못하거나 GLB의 길이 칸(4 GB)을 넘으면 그때 알린다
@@ -17,6 +17,7 @@ import { data, dialogFrame, h, openDialog } from './dom';
 import { fmtBytes, fmtCount } from './format';
 import { glbOf, GlbTooBig, type ModelFile, nodesOf, triangles, type Written } from './glb';
 import type { SceneBuilder } from './scene';
+import { type CutPlane, cutShape } from './solidcut';
 import { stlOf, type StlWritten } from './stl';
 import type { TreeModel } from './tree';
 import { defaultHiddenClasses, type Visibility } from './visibility';
@@ -44,12 +45,12 @@ export interface ModelSaveHost {
   sources: readonly SaveSource[];
   /** 원점에서 먼 모형에서 뺀 정수 m */
   shift: readonly [number, number, number];
-  /** 단면으로 잘라 보고 있다 */
-  cut: boolean;
+  /** 켜 둔 단면의 평면들(없으면 자를 것을 묻지 않는다) */
+  planes: readonly CutPlane[];
   /** 연 문서가 그대로인지 */
   alive: () => boolean;
   /** 저장하고, 사용자가 그만두면 false */
-  save: (blob: Blob, ext: 'glb' | 'stl') => Promise<boolean>;
+  save: (blob: Blob, ext: 'glb' | 'stl', cut: boolean) => Promise<boolean>;
   /** 첫 모형의 요소들을 고른다 */
   select: (ids: ExpressId[]) => void;
 }
@@ -65,7 +66,28 @@ const HINTS = {
   stl: '모양만 담습니다. STL에는 색과 단위가 없으니 받는 프로그램에서 단위를 mm로 고르세요. 위쪽은 +Z입니다. 요소마다 따로 된 껍질이고, 맞닿거나 겹친 요소를 하나로 합치지 않습니다.',
   seen: '숨긴 요소, 격리 밖의 요소, X-ray로 옅게 보이는 요소는 담지 않습니다. 실은 켜 두었을 때만 담고, 개구부는 뚫린 자리로만 남습니다.',
   whole: '숨기거나 격리해서 보이지 않는 요소도 담습니다. 실과 개구부는 담지 않습니다.',
+  full: '단면은 보기만 자르는 것이라, 걸치는 요소도 자르지 않고 통째로 담습니다.',
+  cut: '단면에서 보이는 쪽만 담습니다. 잘린 자리는 요소의 색으로 막고, 닫히지 않은 요소는 자르기만 하고 막지 않습니다.',
 };
+
+/** 고른 요소들을 단면으로 자른다. 다 잘려 나간 요소는 빼고, 막지 못한 요소를 센다 */
+function* cutFiles(list: readonly ModelFile[], planes: readonly CutPlane[], tick: (tris: number) => void): Generator<void, { list: ModelFile[]; open: { file: number; id: ExpressId }[] }> {
+  const boxes = new Map<object, number[]>();
+  const open: { file: number; id: ExpressId }[] = [];
+  const out: ModelFile[] = [];
+  for (const [file, f] of list.entries()) {
+    const items: ModelFile['items'][number][] = [];
+    for (const item of f.items) {
+      yield;
+      const r = yield* cutShape(item.meshes, planes, boxes);
+      if (r.meshes.length) items.push({ ...item, meshes: r.meshes });
+      if (r.open) open.push({ file, id: item.id });
+      tick(item.meshes.reduce((n, m) => n + triangles(m), 0));
+    }
+    out.push({ ...f, items });
+  }
+  return { list: out, open };
+}
 
 const elementOf = (m: Mesh3d): ExpressId => Number(m.group!.split(':')[1]);
 
@@ -86,6 +108,8 @@ export function modelDialog(host: ModelSaveHost): void {
   const pick = <K extends string>(label: string, options: readonly (readonly [K, string])[]): HTMLSelectElement => h('select', { 'aria-label': label }, ...options.map(([value, name]) => h('option', { value }, name)));
   const format = pick('파일 형식', [['glb', 'GLB(다른 프로그램·웹에서 보기)'], ['stl', 'STL(3D 인쇄)']]);
   const scope = pick('담을 요소', [['seen', '지금 보이는 요소'], ['whole', '모든 요소']]);
+  const shape = pick('단면', [['full', '자르지 않고 통째로'], ['cut', '자른 모양으로']]);
+  const how = h('p', { class: 'hint' });
   const hue = pick('색', [['now', '지금 칠한 색'], ['own', '파일에 적힌 색']]);
   const about = h('p', { class: 'hint' });
   const which = h('p', { class: 'hint' });
@@ -107,7 +131,7 @@ export function modelDialog(host: ModelSaveHost): void {
     which,
     ...(sources[0]?.colors?.size ? [hues] : []),
     ...(sources.length > 1 ? [h('div', { class: 'field' }, h('span', {}, '담을 파일'), files), h('p', { class: 'hint' }, '겹친 파일은 지금 맞춘 자리에 놓습니다.')] : []),
-    ...(host.cut ? [h('p', { class: 'hint' }, '단면은 보기만 자르는 것이라, 걸치는 요소도 자르지 않고 통째로 담습니다.')] : []),
+    ...(host.planes.length ? [h('label', { class: 'field' }, h('span', {}, '단면'), shape), how] : []),
     ...(host.shift.some(Boolean) ? [h('p', { class: 'hint' }, h('span', {}, `원점에서 먼 모형이라 X ${x} m · Y ${y} m · Z ${z} m를 뺀 자리로 적습니다. 되돌릴 수 있게 뺀 값을 파일에도 적습니다.`), ' ', h('span', { translate: 'no' }, '(GLB: extras.originShift · STL: header)'))] : []),
     tally,
     msg,
@@ -116,6 +140,7 @@ export function modelDialog(host: ModelSaveHost): void {
   const no = h('button', { type: 'button' }, '닫기');
   const save = h('button', { type: 'button', class: 'primary' }, '저장');
   const glb = (): boolean => format.value === 'glb';
+  const cut = (): boolean => host.planes.length > 0 && shape.value === 'cut';
   const kept = (s: SaveSource): ((id: ExpressId) => boolean) => (scope.value === 'seen' ? s.seen : s.whole);
   /** 고른 대로의 요소들. 파일마다 하나씩이고, 뺀 파일은 빈 것이다 */
   const chosen = (): ModelFile[] => {
@@ -132,14 +157,17 @@ export function modelDialog(host: ModelSaveHost): void {
   const count = (): void => {
     about.textContent = glb() ? HINTS.glb : HINTS.stl;
     which.textContent = scope.value === 'seen' ? HINTS.seen : HINTS.whole;
+    how.textContent = cut() ? HINTS.cut : HINTS.full;
     hues.hidden = !glb();
     const list = chosen();
     const [elements, tris] = sizes(list);
     save.disabled = !elements;
     const lost = sources.reduce((n, s, i) => n + (checks[i]!.c.checked ? s.lost.filter(kept(s)).length : 0), 0);
     tally.replaceChildren(
+      // 자른 뒤의 수와 크기는 잘라 보아야 안다
+      ...(elements && cut() ? [h('span', {}, '자르기 전:'), ' '] : []),
       ...(elements ? [h('span', {}, `요소 ${fmtCount(elements)}개 · 삼각형 ${fmtCount(tris)}개`)] : [h('span', {}, '담을 요소가 없습니다.')]),
-      ...(elements && !glb() ? [' · ', data(fmtBytes(84 + 50 * tris))] : []),
+      ...(elements && !glb() && !cut() ? [' · ', data(fmtBytes(84 + 50 * tris))] : []),
       ...(lost ? [' · ', h('span', {}, `형상을 만들지 못해 빠지는 요소 ${fmtCount(lost)}개`)] : []),
     );
   };
@@ -147,7 +175,7 @@ export function modelDialog(host: ModelSaveHost): void {
   let making = false;
   // 만드는 동안에는 창을 두고 만들기만 그만둔다
   no.addEventListener('click', () => (making ? (stop = true) : close()));
-  for (const el of [format, scope, hue, ...checks.map((k) => k.c)])
+  for (const el of [format, scope, shape, hue, ...checks.map((k) => k.c)])
     el.addEventListener('change', () => {
       if (!making) msg.replaceChildren();
       count();
@@ -155,11 +183,25 @@ export function modelDialog(host: ModelSaveHost): void {
 
   const write = async (): Promise<void> => {
     const ext = glb() ? 'glb' : 'stl';
-    const list = chosen();
-    const [elements, tris] = sizes(list);
+    let list: readonly ModelFile[] = chosen();
+    let [elements, tris] = sizes(list);
     let done = 0;
-    const tell = (): void => void (msg.textContent = `만드는 중… ${Math.floor((done / tris) * 100)}%`);
+    const tick = (n: number): void => void (done += n);
     const off = (): boolean => stop || !host.alive();
+    /** 닫히지 않아 막지 못한 요소 */
+    let bare: readonly { file: number; id: ExpressId }[] = [];
+    const cutting = cut();
+    if (cutting) {
+      const tellCut = (): void => void (msg.textContent = `자르는 중… ${Math.floor((done / tris) * 100)}%`);
+      tellCut();
+      const r = await inTurns(cutFiles(list, host.planes, tick), tellCut, off);
+      if (!r) return void msg.replaceChildren('저장하지 않았습니다.');
+      ({ list, open: bare } = r);
+      [elements, tris] = sizes(list);
+      if (!elements) return void msg.replaceChildren('단면에서 보이는 쪽에 남는 요소가 없어 저장하지 않았습니다.');
+      done = 0;
+    }
+    const tell = (): void => void (msg.textContent = `만드는 중… ${Math.floor((done / tris) * 100)}%`);
     tell();
     let unnamed = false;
     if (ext === 'glb')
@@ -171,17 +213,17 @@ export function modelDialog(host: ModelSaveHost): void {
         if (guids) f.guids = new Map(guids.flatMap((g, k) => (g ? [[ids[k]!, g]] : [])));
         else unnamed = true;
       }
-    const tick = (n: number): void => void (done += n);
     const run: Iterator<void, Written & Partial<StlWritten>> = ext === 'glb' ? glbOf(list.filter((f) => f.items.length), host.shift, tick) : stlOf(list, host.shift, tick);
     const out = await inTurns(run, tell, off);
-    if (!out || !(await host.save(new Blob(out.parts, { type: ext === 'glb' ? 'model/gltf-binary' : 'model/stl' }), ext))) return void msg.replaceChildren('저장하지 않았습니다.');
+    if (!out || !(await host.save(new Blob(out.parts, { type: ext === 'glb' ? 'model/gltf-binary' : 'model/stl' }), ext, cutting))) return void msg.replaceChildren('저장하지 않았습니다.');
     const open = out.open ?? [];
     msg.replaceChildren(h('span', {}, `저장했습니다: 요소 ${fmtCount(elements - out.lost)}개 · ${fmtBytes(out.bytes)}`));
     const add = (text: string): void => msg.append(h('br'), h('span', {}, text));
     if (out.lost) add(`좌표를 읽을 수 없는 형상이 있어 다 담지 못한 요소 ${fmtCount(out.lost)}개`);
     if (unnamed) add('GlobalId를 읽지 못해 이름과 클래스만 적었습니다.');
     if (open.length) add(`닫히지 않은 요소 ${fmtCount(open.length)}개: 3D 인쇄 프로그램이 속을 채우지 못할 수 있습니다.`);
-    const mine = open.filter((o) => !o.file).map((o) => o.id);
+    if (bare.length) add(`닫히지 않아 잘린 자리를 막지 못한 요소 ${fmtCount(bare.length)}개`);
+    const mine = [...new Set([...open, ...bare].filter((o) => !o.file).map((o) => o.id))];
     if (!mine.length) return;
     const go = h('button', { type: 'button', class: 'mini' }, '닫히지 않은 요소 고르기');
     go.addEventListener('click', () => {

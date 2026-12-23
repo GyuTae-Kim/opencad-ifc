@@ -122,7 +122,7 @@ function reach(soups: readonly Float64Array[], d: Readonly<V3>): [number, number
 }
 
 /** 면이 빠졌거나 겹쳐 적혀 다 두르지 못한 입체(바깥으로 본 넓이를 모두 더하면 0이어야 한다 — 부피가 재는 원점에 따라 달라진다) */
-function torn(s: Solid): boolean {
+export function torn(s: Solid): boolean {
   const sum: V3 = [0, 0, 0];
   let area = 0;
   for (let o = 0; o < s.P.length; o += 9) {

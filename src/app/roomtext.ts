@@ -13,7 +13,7 @@
 import type { ExpressId, PlanSymbols } from '../contracts';
 import { groupLoops, loopArea, traceLoops } from './beyond';
 import { fmtNum } from './format';
-import { cutMesh, DRAWING_AXES, drawingSign, joinSegments, joinTol, straddles, type CutElement, type CutOptions } from './plancut';
+import { cutEdges, DRAWING_AXES, drawingSign, joinSegments, joinTol, straddles, type CutElement, type CutOptions } from './plancut';
 import { uiText } from './screen';
 
 /** 글자 높이(m — 1:100 종이에서 2 mm), 면적 줄의 비, 줄 사이(높이의 비) */
@@ -146,7 +146,7 @@ export function roomTexts(elements: Iterable<CutElement>, cut: CutOptions, symbo
     let trimmed = false;
     for (const m of el.meshes) {
       const seg: number[] = [];
-      cutMesh(m, cut.z, seg, axis);
+      cutEdges(m, cut, seg);
       const tol = joinTol(seg) / k;
       for (let i = 0; i < seg.length; i++) seg[i] = i % 2 ? (seg[i]! + sv) / k : (seg[i]! + su) / ku;
       const loops = m.closed ? traceLoops(seg, tol) : joinSegments(seg, tol).filter((l) => l.closed).map((l) => l.points);

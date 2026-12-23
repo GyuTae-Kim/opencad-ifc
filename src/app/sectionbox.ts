@@ -13,6 +13,8 @@
  *   「주소로 열기」(openurl.ts addressDialog)와 같은 꼴 — Enter·「적용」은 확인 뒤 닫고, 틀린 칸은 까닭을 상자 안(role=alert)에 보이며 그 칸에 초점·aria-invalid,
  *   Esc·「취소」는 바꾸지 않고 닫는다. 손잡이는 눈 뒤·화면 밖이면 숨어 초점을 잃고, 화면에서 옮기는 쪽이 카메라마다 달라 화살표의 뜻이 서지 않는다.
  *   대화 상자는 여섯 면 모두에 키보드만으로 닿고 값도 정확히 넣는다.
+ * - 돌린 상자(55차): 상자는 Z 둘레로 turn만큼 돌린 틀(sectionturn.ts)의 Box6이다. 손잡이와 끌기는 틀의 점을 장면으로 돌려 화면에 옮긴 것이고, 범위 입력의 X·Y는
+ *   모형 원점에서 돌린 축을 따라 잰 값이다(단면 DXF의 도면 좌표와 같다). 단면을 켜고 끄고 돌리는 것은 sectiontool.ts.
  * 3D 보기와 함께 나눠 받는다(viewerkit.ts — 첫 화면 JS 밖). 상태 막대 글은 한국어 원문으로 넘기고 앱이 화면 언어로 옮긴다.
  */
 import type { ProjectedPoint, Viewer3d } from 'opencad-viewer3d';
@@ -20,6 +22,7 @@ import { dialogFrame, h, openDialog } from './dom';
 import { lengthDecimals, readNumber, unitSymbol } from './format';
 import { fmtMeasureLength, type LengthUnit } from './measure';
 import { BOX_IDS, isBoxSections, type Box6 } from './section';
+import { degText, fromTurn, intoTurn } from './sectionturn';
 
 /** 도구가 쓰는 뷰어 기능(Viewer3d의 일부 — 시험은 가짜로) */
 export type SectionBoxViewer = Pick<Viewer3d, 'project' | 'setSectionPosition' | 'sections'>;
@@ -90,10 +93,10 @@ export function faceDragDistance(project: Project, c: readonly number[], axis: n
   return ((-dy * step) / side) * (b.depth < a.depth ? 1 : -1);
 }
 
-/** 상태 막대의 상자 크기 글(한국어 원문 — 「섹션 박스 X 6240.0 mm · Y … · Z …」) */
-export function boxSizeText(b: Box6, unit: LengthUnit): string {
+/** 상태 막대의 상자 크기 글(한국어 원문 — 「섹션 박스 X 6240.0 mm · Y … · Z …」, 돌렸으면 앞에 「17.3° 돌린 」) */
+export function boxSizeText(b: Box6, unit: LengthUnit, turn = 0): string {
   const [x, y, z] = [0, 1, 2].map((k) => fmtMeasureLength(b[k + 3]! - b[k]!, unit));
-  return `섹션 박스 X ${x} · Y ${y} · Z ${z}`;
+  return turn ? `${degText(turn)}° 돌린 섹션 박스 X ${x} · Y ${y} · Z ${z}` : `섹션 박스 X ${x} · Y ${y} · Z ${z}`;
 }
 
 /**
@@ -118,9 +121,10 @@ const INPUT_SLOTS = [0, 3, 1, 4, 2, 5] as const;
 /**
  * 섹션 박스 범위 대화 상자(10차): 여섯 면의 자리를 모형 좌표로 보이고 받는다. 칸 이름은 줄 머리(X·Y·Z)와 칸 머리(최소·최대)를 잇는다(aria-labelledby).
  * 보인 글 그대로인 칸은 그 면을 옮기지 않는다(보인 글의 반올림으로 면이 움직이지 않게). 맞은편 면과 MIN_BOX_SIZE(1 cm)는 남겨야 한다(손잡이 끌기와 같은 규칙).
- * apply는 바꾼 Box6 칸 → 장면 좌표만 받는다
+ * apply는 바꾼 Box6 칸 → 장면 좌표만 받는다. turn만큼 돌린 상자면 b와 바꾼 값은 틀의 좌표이고, shift도 틀로 돌려 모형 원점에서 잰 값을 보인다(55차)
  */
-export function boxRangeDialog(b: Box6, unit: LengthUnit, shift: Shift, apply: (changes: Map<number, number>) => void): HTMLDialogElement {
+export function boxRangeDialog(b: Box6, unit: LengthUnit, shift: Shift, apply: (changes: Map<number, number>) => void, turn = 0): HTMLDialogElement {
+  if (turn) shift = intoTurn(shift, turn);
   const { dlg, body, foot, close } = dialogFrame('섹션 박스 범위', 'box-dlg');
   const shown = INPUT_SLOTS.map((s) => faceInputText(b[s], s % 3, unit, shift));
   const inputs = INPUT_SLOTS.map((s, n) => {
@@ -133,7 +137,7 @@ export function boxRangeDialog(b: Box6, unit: LengthUnit, shift: Shift, apply: (
   const msg = h('p', { class: 'form-error', role: 'alert' });
   // 쉼표가 든 수 등을 어떻게 읽는지 적용하기 전에 보인다(26차 — 속성 칸과 같은 글)
   const said = h('p', { class: 'note', role: 'status', hidden: true });
-  body.append(h('p', { class: 'hint' }, `여섯 면의 자리를 모형 좌표(${unitSymbol(unit.name)})로 넣습니다.`), grid, said, msg);
+  body.append(h('p', { class: 'hint' }, `여섯 면의 자리를 모형 좌표(${unitSymbol(unit.name)})로 넣습니다.`), ...(turn ? [h('p', { class: 'hint' }, `X와 Y는 모형 원점에서 ${degText(turn)}° 돌린 축을 따라 잰 자리입니다.`)] : []), grid, said, msg);
   const fail = (text: string, bad: HTMLInputElement[], at: HTMLInputElement): void => {
     msg.textContent = text;
     for (const input of bad) input.setAttribute('aria-invalid', 'true');
@@ -191,6 +195,8 @@ export class SectionBoxTool {
   private box: Box6 | null = null;
   /** 처음 만든 상자(reset) */
   private first: Box6 | null = null;
+  /** 상자를 Z 둘레로 돌린 각(°). box·first는 이만큼 돌린 틀의 좌표 */
+  private turn = 0;
   /** 끄는 중인 손잡이: 포인터, 면, 앞 자리, 맞은편에 막히기 전 좌표(되돌아오는 끌기가 막힌 자리부터 움직이게), 누르기 전 상자(Esc) */
   private drag: { pointer: number; face: number; x: number; y: number; want: number; before: Box6 } | null = null;
   private readonly handles: HTMLElement[];
@@ -217,11 +223,17 @@ export class SectionBoxTool {
     return this.box ? ([...this.box] as Box6) : null;
   }
 
-  /** 새 섹션 박스(앱이 같은 상자로 setSections를 둔 뒤): 손잡이를 놓고 크기를 보인다 */
-  set(b: Box6): void {
+  /** 처음 만든 크기 */
+  get original(): Box6 | null {
+    return this.first ? ([...this.first] as Box6) : null;
+  }
+
+  /** 새 섹션 박스(같은 상자로 setSections를 둔 뒤): 손잡이를 놓고 크기를 보인다. first는 「처음 크기로」가 돌아갈 상자 */
+  set(b: Box6, turn = 0, first = b): void {
     this.endDrag();
     this.box = [...b] as Box6;
-    this.first = [...b] as Box6;
+    this.first = [...first] as Box6;
+    this.turn = turn;
     this.layer.hidden = false;
     this.place();
     this.showSize();
@@ -253,7 +265,7 @@ export class SectionBoxTool {
       const next = [...this.box] as Box6;
       for (const [s, v] of changes) next[s] = v;
       this.apply(next);
-    });
+    }, this.turn);
   }
 
   /** Esc: 끄는 중이면 그 면을 누르기 전 자리로 돌리고 true */
@@ -278,7 +290,7 @@ export class SectionBoxTool {
     if (!b) return;
     const shown: [number, number][] = [];
     this.handles.forEach((el, i) => {
-      const p = this.v.project(faceCenter(b, i));
+      const p = this.at(faceCenter(b, i));
       el.hidden = !p || p.behind || !p.onScreen;
       if (el.hidden || !p) return;
       // 화소 0.01까지(끈 거리의 부동소수 꼬리 「456.00000000000017px」를 걷는다)
@@ -289,17 +301,32 @@ export class SectionBoxTool {
   }
 
   private showSize(): void {
-    if (this.box) this.host.status(boxSizeText(this.box, this.host.unit()));
+    if (this.box) this.host.status(boxSizeText(this.box, this.host.unit(), this.turn));
   }
 
-  /** 상자를 b로: 바뀐 면만 코어 평면을 옮긴다(평면 번호 = 면 번호, world = 그 축 좌표) */
+  /** 틀의 점이 놓인 화면 자리 */
+  private at(p: readonly number[]): ProjectedPoint | null {
+    return this.v.project(this.turn ? fromTurn(p, this.turn) : [p[0]!, p[1]!, p[2]!]);
+  }
+
+  /**
+   * 면 i를 틀의 좌표 value에 둘 때 코어에 줄 위치(setSectionPosition world). 코어는 법선이 ±축인 평면이면 그 축의 +쪽으로, 비스듬하면 법선 쪽으로 잰다 —
+   * 돌린 상자의 최소 쪽 면은 부호가 반대다
+   */
+  private seat(i: number, value: number): number {
+    if (!this.turn) return value;
+    const offset = faceSign(i) * value;
+    return this.v.sections[i]!.normal.some((n) => n === -1) ? -offset : offset;
+  }
+
+  /** 상자를 b로: 바뀐 면만 코어 평면을 옮긴다(평면 번호 = 면 번호) */
   private apply(b: Box6): void {
     const prev = this.box;
     if (!prev) return;
     this.box = [...b] as Box6;
     for (let i = 0; i < 6; i++) {
       const s = faceSlot(i);
-      if (b[s] !== prev[s]) this.v.setSectionPosition(b[s], { world: true, index: i });
+      if (b[s] !== prev[s]) this.v.setSectionPosition(this.seat(i, b[s]), { world: true, index: i });
     }
     this.place();
     this.showSize();
@@ -330,7 +357,7 @@ export class SectionBoxTool {
     d.y = e.clientY;
     const i = d.face;
     const step = Math.max(1e-6, 0.01 * Math.max(b[3] - b[0], b[4] - b[1], b[5] - b[2]));
-    const dist = faceDragDistance((p) => this.v.project(p), faceCenter(b, i), faceAxis(i), faceSign(i), dx, dy, step);
+    const dist = faceDragDistance((p) => this.at(p), faceCenter(b, i), faceAxis(i), faceSign(i), dx, dy, step);
     if (!dist) return;
     d.want += faceSign(i) * dist;
     this.apply(moveFace(b, i, d.want));

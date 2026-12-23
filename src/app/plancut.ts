@@ -122,6 +122,10 @@ export interface CutOptions {
   toMetre: number;
   /** 함께 그릴 격자(37차 층 평면, 38차 단면 — 장면 좌표의 축선) */
   grids?: readonly GridLines[];
+  /** 비스듬한 평면의 틀(55차 turnedcut.ts — 행마다 틀의 축 하나, 장면 좌표의 단위 벡터). 있으면 z·clip은 이 틀의 좌표이고, dxf.ts cutDxf가 형상을 틀로 옮긴 뒤 자른다 */
+  frame?: readonly (readonly number[])[];
+  /** 이만큼(m) 평면 위로 나온 꼭짓점은 평면에 놓인 것으로 센다(55차 — 돌려 놓은 면이 평면과 겹칠 때 반올림이 가는 조각을 만들지 않게. 틀로 옮긴 것에만) */
+  snap?: number;
 }
 
 /** 장면 상자가 축 axis의 좌표 z(절단 평면)를 걸치는지(float32 상자의 반올림을 덮게 0.1 mm 넉넉히) */
@@ -175,7 +179,7 @@ export function clipSegments(seg: readonly number[], r: readonly number[]): numb
  * 선분의 방향(19차): 삼각형 둘레를 도는 차례로 평면 아래에서 위로 넘는 점 → 위에서 아래로 넘는 점. 감기가 한결같은 닫힌 그물이면 이웃 삼각형의 선분이
  * 머리·꼬리로 이어져 입체 안쪽이 늘 같은 쪽에 놓인다(beyond.ts traceLoops가 맞닿은 두 입체도 고리마다 가른다)
  */
-export function cutMesh(m: CutMesh, z: number, out: number[], axis: CutAxis = 2): void {
+export function cutMesh(m: CutMesh, z: number, out: number[], axis: CutAxis = 2, snap = 0): void {
   const P = m.positions;
   const M = m.matrix;
   const o = m.origin;
@@ -208,7 +212,10 @@ export function cutMesh(m: CutMesh, z: number, out: number[], axis: CutAxis = 2)
   };
   const I = m.indices;
   const count = I ? Math.floor(I.length / 3) : Math.floor(P.length / 9);
-  const val = (i: number): number => a * P[i]! + b * P[i + 1]! + c * P[i + 2]! + w;
+  const val = (i: number): number => {
+    const v = a * P[i]! + b * P[i + 1]! + c * P[i + 2]! + w;
+    return v > 0 && v <= snap ? 0 : v;
+  };
   for (let t = 0; t < count; t++) {
     const i0 = I ? I[t * 3]! * 3 : t * 9;
     const i1 = I ? I[t * 3 + 1]! * 3 : i0 + 3;
@@ -226,6 +233,15 @@ export function cutMesh(m: CutMesh, z: number, out: number[], axis: CutAxis = 2)
     if (s0) out.push(pt[2]!, pt[3]!, pt[0]!, pt[1]!);
     else out.push(pt[0]!, pt[1]!, pt[2]!, pt[3]!);
   }
+}
+
+/** cut대로 그물 하나를 자른 선분을 out에 더한다. 틀로 옮긴 형상이면(snap) 상자의 변에 놓인 점을 그 변에 맞춘다(축에 맞춘 상자처럼 변 위의 단면선이 남게) */
+export function cutEdges(m: CutMesh, cut: CutOptions, out: number[]): void {
+  const from = out.length;
+  const { clip, snap } = cut;
+  cutMesh(m, cut.z, out, cut.axis ?? 2, snap);
+  if (!snap || !clip) return;
+  for (let i = from; i < out.length; i++) for (const at of [clip[i % 2]!, clip[(i % 2) + 2]!]) if (Math.abs(out[i]! - at) <= snap) out[i] = at;
 }
 
 /** 점을 허용 오차 tol 안에서 합치는 마디 표: node(x, y)는 tol 안의 마디가 있으면 그 번호(둘레 아홉 칸을 본다), 없으면 새 번호 */
@@ -369,7 +385,7 @@ export function cutPlan(elements: Iterable<CutElement>, opts: CutOptions): PlanC
   for (const el of elements) {
     if (!straddles(el.bbox, opts.z, axis) || (clip && !overlaps(el.bbox, clip, ua, va))) continue;
     raw.length = 0;
-    for (const m of el.meshes) cutMesh(m, opts.z, raw, axis);
+    for (const m of el.meshes) cutEdges(m, opts, raw);
     const seg = clip ? clipSegments(raw, clip) : raw;
     if (!seg.length) continue;
     const tol = joinTol(seg) / k;

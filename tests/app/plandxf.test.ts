@@ -28,12 +28,13 @@ import { groupLoops, lookBeyond, traceLoops } from '../../src/app/beyond';
 import { doorSwings, swingPoints } from '../../src/app/doorswing';
 import { BEYOND_LAYER, BOX_DXF_EMPTY, BOX_FACE_MENU, BOX_FACES, CLIMB_LAYER, coordDecimals, cutDxf, DIM_LAYER, dxfReal, dxfText, DXF_WORKING, GRID_LAYER, HATCH_LAYER, insUnits, OVERHEAD_LAYER, PLAN_DXF_EMPTY, planCounts, planDxf, planJob, planSavedText, ROOM_LAYER, storeyAbove, SECTION_DXF_EMPTY, sectionJob, sectionSavedText, SWING_LAYER, tightText, type DrawingCounts, type DxfJob } from '../../src/app/dxf';
 import { gridAxes, gridCuts } from '../../src/app/griddraw';
-import { clipSegments, cutPlan, joinSegments, planElements, type CutElement, type CutMesh, type CutOptions } from '../../src/app/plancut';
+import { clipSegments, cutPlan, joinSegments, planElements, type CutElement, type CutMesh, type CutOptions, type SceneMesh } from '../../src/app/plancut';
 import { arrow, stairClimbs } from '../../src/app/planmarks';
 import { encodeStepString } from '../../src/ifc/write/encode';
 import { pickType } from '../../src/app/save';
 import { SceneBuilder } from '../../src/app/scene';
 import { BOX_IDS, boxPlanes, planCutZ } from '../../src/app/section';
+import { turnedPlanes } from '../../src/app/sectionturn';
 import { TreeModel } from '../../src/app/tree';
 import { Visibility } from '../../src/app/visibility';
 import type { DoorSwing, FromModel, GeometryBatch, ModelIndexData, PlanSymbols, ToModel } from '../../src/contracts';
@@ -926,6 +927,159 @@ function roofStoreyHouse(): Uint8Array {
   }
   return new Uint8Array(Buffer.from(text, 'latin1'));
 }
+
+describe('sections of a turned building (pure, 55차)', () => {
+  type P = readonly [number, number, number];
+  /** 집: 면이 x = 5 · y = 0.25(float32에 딱 적히는 수)에 놓인 벽 둘, 문구멍 낸 벽(상자 셋을 한 요소로), 둥근 기둥, 바닥, 방. 좌표는 돌리기 전의 것 */
+  const HOUSE: { id: number; layer: string; parts: { positions: Float32Array; indices: Uint32Array }[] }[] = [
+    { id: 1, layer: 'IfcWall', parts: [boxMesh(0, 0, 0, 8, 0.25, 3)] },
+    { id: 2, layer: 'IfcWallStandardCase', parts: [boxMesh(5, 0.25, 0, 5.2, 6, 3)] },
+    { id: 3, layer: 'IfcDoor', parts: [boxMesh(0, 6, 0, 2, 6.25, 3), boxMesh(3, 6, 0, 8, 6.25, 3), boxMesh(2, 6, 2.1, 3, 6.25, 3)] },
+    { id: 4, layer: 'IfcColumn', parts: [cylinder(6.5, 3, 0.25, 0, 3, 12)] },
+    { id: 5, layer: 'IfcSlab', parts: [boxMesh(-0.5, -0.5, -0.2, 8.5, 6.75, 0)] },
+    { id: 6, layer: 'IfcSpace', parts: [boxMesh(0.1, 0.25, 0, 5, 6, 2.8)] },
+  ];
+  const AXES = [{ tag: 'A', at: [1.5, -2, 0, 1.5, 8, 0] }, { tag: 'B', at: [6.5, -2, 0, 6.5, 8, 0] }, { tag: '1', at: [-2, 3, 0, 10, 3, 0] }];
+  const ROOMS: PlanSymbols = { rooms: [{ id: 6, number: '101', name: 'Office' }], areaUnit: { symbol: 'm2', toSI: 1 }, doors: [], overhead: [] } as unknown as PlanSymbols;
+  /** 측량 좌표의 원점(모형 m) */
+  const FAR: P = [200000, 450000, 30];
+  const turn = (p: ArrayLike<number>, deg: number): [number, number, number] => {
+    const [c, s] = deg % 90 ? [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)] : [Math.round(Math.cos((deg * Math.PI) / 180)), Math.round(Math.sin((deg * Math.PI) / 180))];
+    return [c * p[0]! - s * p[1]!, s * p[0]! + c * p[1]!, p[2]!];
+  };
+  /** 집을 deg만큼 돌린 장면. baked면 점에 바로 적고, 아니면 배치(행렬)로 돌린다. shift는 측량 좌표에서 뺄 값 */
+  const house = (deg: number, baked: boolean) => {
+    const o = turn(FAR, deg);
+    const shift = o.map(Math.round);
+    const rest = o.map((v, i) => v - shift[i]!);
+    const at = (p: ArrayLike<number>): number[] => turn(p, deg).map((v, i) => v + rest[i]!);
+    const meshes: SceneMesh[] = [];
+    const products = new Map<number, { meshes: string[]; bbox: Float32Array }>();
+    for (const e of HOUSE) {
+      const world: number[][] = [];
+      const ids = e.parts.map((part, k) => {
+        const moved = Array.from({ length: part.positions.length / 3 }, (_, i) => at(part.positions.subarray(3 * i, 3 * i + 3)));
+        world.push(...moved);
+        const matrix = baked ? undefined : Float64Array.from([...turn([1, 0, 0], deg), 0, ...turn([0, 1, 0], deg), 0, 0, 0, 1, 0, ...rest, 1]);
+        const id = `m${e.id}/${k}`;
+        meshes.push({ ...solid(baked ? { positions: Float32Array.from(moved.flat()), indices: part.indices } : part), ...(matrix ? { matrix } : {}), id } as SceneMesh);
+        return id;
+      });
+      products.set(e.id, { meshes: ids, bbox: Float32Array.from([Math.min, Math.max].flatMap((f) => [0, 1, 2].map((i) => f(...world.map((p) => p[i]!))))) });
+    }
+    const grids = [{ id: 9, axes: AXES.map(({ tag, at: a }) => ({ tag, points: [...at(a.slice(0, 3)), ...at(a.slice(3))] })) }];
+    return { scene: { products, meshes }, shift, grids, rest };
+  };
+  /** 코어가 알리는 평면(±축이면 그 축으로, 비스듬하면 법선 쪽으로) */
+  const plane = (n: P, offset: number, flip: boolean, id: string) => {
+    const k = n.findIndex((v) => Math.abs(v) === 1);
+    return { normal: n.map((v) => (flip ? -v : v)), offset: flip ? -offset : offset, id, axis: k < 0 ? null : ('xyz'[k] as 'x'), dir: k < 0 ? n : n.map(Math.abs), flip: flip !== (k >= 0 && n[k]! < 0) };
+  };
+  const draw = async (h: ReturnType<typeof house>, job: DxfJob | null) => {
+    const out = await cutDxf(h.scene, (id) => id !== 6, (id) => HOUSE[id - 1]!.layer, job!.cut, () => true, undefined, undefined, () => true, async () => ROOMS);
+    return { tail: job!.tail, text: out!.text, counts: out!.counts };
+  };
+  /** 도형의 종류·도면층마다 글자와 선분들(DXF 글을 짝으로만 읽는다 — 파일의 짜임은 위 시험들이 본다) */
+  const lines = (text: string): Map<string, { n: number; long: number; ends: number[][]; words: string[] }> => {
+    const l = text.slice(text.indexOf('ENTITIES'), text.indexOf('OBJECTS')).split('\r\n').slice(1);
+    const out = new Map<string, { n: number; long: number; ends: number[][]; words: string[] }>();
+    let e: [number, string][] = [];
+    const flush = (): void => {
+      const get = (c: number): string[] => e.filter(([k]) => k === c).map(([, v]) => v);
+      const kind = e[0]?.[1];
+      if (!kind || kind === 'ENDSEC' || kind === 'HATCH') return;
+      const key = `${kind} ${get(8)[0]}`;
+      const row = out.get(key) ?? { n: 0, long: 0, ends: [], words: [] };
+      out.set(key, row);
+      const p = [...get(10).map((x, i) => [Number(x), Number(get(20)[i])]), ...(kind === 'LINE' ? [[Number(get(11)[0]), Number(get(21)[0])]] : [])];
+      row.n++;
+      row.ends.push(...p);
+      row.words.push(...get(1));
+      if (kind === 'LWPOLYLINE' && get(70)[0] === '1') p.push(p[0]!);
+      for (let i = 1; i < p.length; i++) row.long += Math.hypot(p[i]![0]! - p[i - 1]![0]!, p[i]![1]! - p[i - 1]![1]!);
+    };
+    for (let i = 0; i + 1 < l.length; i += 2) {
+      if (Number(l[i]) === 0) {
+        flush();
+        e = [];
+      }
+      e.push([Number(l[i]), l[i + 1]!]);
+    }
+    return out;
+  };
+  /** 두 도면이 0.05 mm 안에서 같은가: 다른 것을 글로 */
+  const differ = (a: string, b: string): string[] => {
+    const [x, y] = [lines(a), lines(b)];
+    const out: string[] = [];
+    for (const key of new Set([...x.keys(), ...y.keys()])) {
+      const [p, q] = [x.get(key), y.get(key)];
+      if (!p || !q || p.n !== q.n || p.words.sort().join('|') !== q.words.sort().join('|')) out.push(`${key}: ${p?.n} ${p?.words} / ${q?.n} ${q?.words}`);
+      else if (Math.abs(p.long - q.long) > 0.05 * p.n) out.push(`${key}: 길이 ${p.long} / ${q.long}`);
+      else for (const [s, t] of [[p.ends, q.ends], [q.ends, p.ends]] as const) if (s.some((u) => !t.some((v) => Math.hypot(u[0]! - v[0]!, u[1]! - v[1]!) < 0.05))) out.push(`${key}: 자리가 다름`);
+    }
+    return out;
+  };
+  const dotP = (a: ArrayLike<number>, b: ArrayLike<number>): number => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
+  const ANGLES = [30, 45, 90, 17.3, 0.02, 179.98, 180, -37.4, -120];
+
+  it('draws a house turned by any angle, cut along its own walls, as the unturned house cut on the axes: also on survey coordinates, through faces and around a room', async () => {
+    const flat = house(0, true);
+    const compared: string[] = [];
+    let shapes = 0;
+    for (const [k, deg] of ANGLES.entries()) {
+      const h = house(deg, k % 2 === 0);
+      // 축 단면: 벽의 면과 겹친 x = 5, 기둥과 문을 지나는 y = 3(뒤집어서), 문구멍 x = 2.5
+      for (const [axis, at, flip] of [['x', 5, false], ['y', 3, true], ['x', 2.5, true]] as const) {
+        const n: P = axis === 'x' ? [1, 0, 0] : [0, 1, 0];
+        // 90°의 배수에서 앞이 −축이 되면 겹친 면을 세는 쪽이 전부터 달랐다(뒤집은 축 단면) — 겹치지 않는 자리로 옮겨 견준다
+        const place = at === 5 && (deg % 90 === 0) ? 5.1 : at;
+        const straight = await draw(flat, sectionJob([plane(n, place, flip, `cut${axis}`)], null, flat.shift, mm, flat.grids));
+        const dir = turn(n, deg);
+        const turned = await draw(h, sectionJob([plane(dir, place + dotP(dir, h.rest), flip, `cut${axis}`)], null, h.shift, mm, h.grids));
+        expect(differ(straight.text, turned.text), `${deg}° ${axis} ${at}`).toEqual([]);
+        expect(turned.counts, `${deg}° ${axis} ${at}`).toEqual(straight.counts);
+        compared.push(turned.tail);
+        shapes += [...lines(turned.text).values()].reduce((t, v) => t + v.n, 0);
+      }
+      // 섹션 박스: 옆면 하나는 벽의 면과 겹친다
+      const b = [0.05, 0.25, -0.1, 6.5, 6.1, 2.5] as [number, number, number, number, number, number];
+      const inFrame = turn(h.rest, -deg);
+      const moved = b.map((v, i) => v + inFrame[i % 3]!) as typeof b;
+      for (const face of [0, 3, 4]) {
+        const straight = await draw(flat, sectionJob(boxPlanes(b), face, flat.shift, mm, flat.grids));
+        const turned = await draw(h, sectionJob(turnedPlanes(moved, deg), face, h.shift, mm, h.grids));
+        expect(differ(straight.text, turned.text), `${deg}° 상자 면 ${face}`).toEqual([]);
+        expect(turned.counts, `${deg}° 상자 면 ${face}`).toEqual(straight.counts);
+        compared.push(turned.tail);
+        shapes += [...lines(turned.text).values()].reduce((t, v) => t + v.n, 0);
+      }
+    }
+    expect(compared).toHaveLength(ANGLES.length * 6);
+    expect(shapes).toBeGreaterThan(600);
+    // 이름: 모형 원점에서 단면의 앞쪽으로 잰 자리와 각. 90°면 전부터 있던 축 단면의 이름
+    expect(compared.slice(0, 6)).toEqual(['section-X-200005000-30deg', 'section-Y-450003000-30deg', 'section-X-200002500-30deg', 'box-Xmax-200006500-30deg', 'box-Ymin-450000250-30deg', 'box-Zmax-32500-30deg']);
+    expect(compared[12]).toBe('section-Y-200005100');
+  });
+
+  it('draws a sloping plane at its true size: the width of the plane across and its slope up, with the elements below it', async () => {
+    // 3 : 4로 기운 평면이 8 × 6 × 3 상자를 자른다: 가로 6(y), 세로는 빗변. 0.6x + 0.8z = 3 → z = 0에서 x = 5, z = 3에서 x = 1 → 빗변 5
+    const block = { products: new Map([[1, { meshes: ['b'], bbox: Float32Array.from([0, 0, 0, 8, 6, 3]) }]]), meshes: [{ ...solid(boxMesh(0, 0, 0, 8, 6, 3)), id: 'b' } as SceneMesh] };
+    for (const flip of [false, true]) {
+      const job = sectionJob([plane([0.6, 0, 0.8], 3, flip, 'face')], null, [0, 0, 0], mm)!;
+      expect(job.tail).toBe('section-face-3000');
+      const out = await cutDxf(block, () => true, () => 'IfcRoof', job.cut, () => true);
+      const cut = readDxf(out!.text).entities.filter((e) => e.type === 'LWPOLYLINE' && one(e, 8) === 'IfcRoof');
+      expect(cut).toHaveLength(1);
+      expect(area(points(cut[0]!))).toBeCloseTo(6000 * 5000, 0);
+      const size = [0, 1].map((k) => Math.max(...points(cut[0]!).map((q) => q[k]!)) - Math.min(...points(cut[0]!).map((q) => q[k]!)));
+      expect(size.map((v) => Math.round(v * 1000) / 1000)).toEqual([6000, 5000]);
+      expect(out!.counts.fills).toBe(1);
+    }
+    // 이슈 시점의 기운 평면도 쓴다. 섹션 박스의 면은 섹션 박스일 때만이다
+    expect(sectionJob([plane([0.6, 0, 0.8], 3, false, 'view')], null, [0, 0, 0], mm)!.tail).toBe('section-view-3000');
+    expect(sectionJob([plane([0.6, 0, 0.8], 3, false, 'view')], 0, [0, 0, 0], mm)).toBeNull();
+  });
+});
 
 describe('storey plan DXF of the sample house', () => {
   it('cuts the 1F walls around the door and window openings, the door and the windows at floor + 1.2 m (and nothing of the slab or the hidden space)', async () => {
