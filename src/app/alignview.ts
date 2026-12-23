@@ -62,7 +62,7 @@ export function alignDialog(o: AlignForm): void {
   const byMap = typeof o.map === 'function' ? act('지도 좌표로 맞추기', o.map, '두 파일의 지도 좌표 변환으로 같은 지도 좌표가 겹치게 합니다') : null;
   body.append(
     h('p', { class: 'note' }, data(o.name)),
-    h('p', { class: 'hint' }, '이 파일을 파일에 적힌 자리에서 얼마나 옮기고 돌릴지 넣습니다. 보기에서만 옮기며 파일은 바뀌지 않습니다. 맞춘 자리는 이 기기의 이 브라우저에만 저장하고, 같은 두 파일을 다시 겹치면 되살립니다.'),
+    h('p', { class: 'hint' }, '이 파일을 파일에 적힌 자리에서 얼마나 옮기고 돌릴지 넣습니다. 보기에서만 옮기며 파일은 바뀌지 않습니다. 맞춘 자리는 이 기기의 이 브라우저에만 저장하고, 같은 두 파일을 다시 겹치면 되살립니다. 다른 기기로는 겹친 파일 목록의 「자리 저장」으로 옮깁니다.'),
     grid,
     h('p', { id: 'al-turn', class: 'hint' }, '각은 위에서 보아 시계 반대 방향이 양수입니다.'),
     said,

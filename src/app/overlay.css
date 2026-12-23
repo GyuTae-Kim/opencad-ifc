@@ -65,6 +65,10 @@
   gap: 4px;
   padding: 0 4px 4px;
 }
+/* 모든 파일의 자리를 저장·불러오기(54차) */
+.over-seats {
+  padding: 4px 8px 2px;
+}
 .over-step,
 .over > .form-error {
   margin: 0;

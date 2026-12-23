@@ -4,8 +4,9 @@ import type { Mesh3d } from 'opencad-viewer3d';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { frameOf, into, type P3, type Pose, type Seat } from '../../src/app/align';
-import { IfcApp } from '../../src/app/app';
-import { between, flip, poseAt, projectOf, Seats, sideOf, type Kept, type Side } from '../../src/app/seats';
+import { IfcApp, readBytes } from '../../src/app/app';
+import { setScreenLanguage } from '../../src/app/screen';
+import { between, flip, packSeats, poseAt, projectOf, Seats, sideOf, unpackSeats, type Kept, type Side } from '../../src/app/seats';
 import type { ModelIndexData } from '../../src/contracts';
 import { until } from './fakes';
 import { asViewer, client, file, G, HOUSE, range, Seen3d, type Opts, type Part } from './house';
@@ -13,6 +14,7 @@ import { asViewer, client, file, G, HOUSE, range, Seen3d, type Opts, type Part }
 const KEY = 'opencad-ifc.seats';
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   document.body.innerHTML = '';
   localStorage.clear();
 });
@@ -180,6 +182,21 @@ describe('어느 자리인지', () => {
     expect(worst).toBeLessThan(1e-7);
     expect(Object.values(tally).every((c) => c >= 10)).toBe(true);
   });
+
+  it('파일로 옮긴 자리는 그대로 읽히고, 자리 파일이 아니거나 깨진 것은 받지 않는다. 있는 자리는 바꾸지 않고 없는 것만 더한다(54차)', () => {
+    const [a, b] = [kept(side(), own(), 1), kept(side(), own({ project: G(902), name: '구조.ifc' }), 2)];
+    expect(unpackSeats(packSeats([a, b]))).toEqual([a, b]);
+    // 모르는 칸은 버리고, 칸이 모자라거나 수가 아닌 자리는 그것만 뺀다
+    const file = JSON.parse(packSeats([a])) as { format: string; seats: unknown[] };
+    const with_ = (...seats: unknown[]): string => JSON.stringify({ ...file, seats });
+    expect(unpackSeats(with_({ ...a, extra: 1, own: { ...a.own, more: {} } }, { ...b, at: [1, 2, 'x'] }, { ...b, pose: { move: [0, 0, 0], turn: null, origin: false } }, null))).toEqual([a]);
+    for (const t of ['', 'null', '[]', '{}', JSON.stringify([a]), with_(), with_({}), JSON.stringify({ ...file, format: 'other' }), 'ISO-10303-21;']) expect(unpackSeats(t), t).toBeNull();
+    const s = new Seats();
+    s.set(side(), own(), kept(side(), own(), 7));
+    // 거꾸로 겹쳐 적은 같은 두 파일도 있는 자리다
+    expect([s.add([a, b]), s.add([flip(b)])]).toEqual([1, 0]);
+    expect([s.find(side(), own())!.kept.pose.move[0], s.find(side(), own({ project: G(902), name: '구조.ifc' }))!.kept]).toEqual([7, b]);
+  });
 });
 
 describe('다시 겹치면', () => {
@@ -306,5 +323,96 @@ describe('다시 겹치면', () => {
     expect(over(two.view)).toEqual([]);
     await two.lay(other);
     expect(texts('.over-row .note')).toEqual(['옮김: X 500 mm · Y 0 mm · Z 0 mm']);
+  });
+
+  /** 저장한 자리 파일을 목록의 칸에서 고른다 */
+  const give = (text: string): void => {
+    const input = document.querySelector<HTMLInputElement>('.over ~ input[type=file]')!;
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File([text], 'seats.json')] });
+    input.dispatchEvent(new Event('change'));
+  };
+  /** 자리를 맞추고 파일로 저장한 뒤 이 브라우저의 것을 지운다 */
+  async function packed(...values: string[]): Promise<{ text: string; name: string; placed: unknown[] }> {
+    let [text, name] = ['', ''];
+    vi.stubGlobal('showSaveFilePicker', async (o: { suggestedName: string }) => ({ name: (name = o.suggestedName), createWritable: async () => ({ write: async (b: Blob) => void (text = new TextDecoder().decode(await readBytes(b))), close: async () => {} }) }));
+    const one = await start();
+    await one.lay();
+    expect(button('자리 저장')).toBeUndefined();
+    align(...values);
+    await until(() => saved().length === 1);
+    button('자리 저장')!.click();
+    await until(() => texts('.toast-text').some((t) => t.startsWith('맞춘 자리 1개를 파일로 저장했습니다.')));
+    const placed = where(one.view);
+    vi.unstubAllGlobals();
+    localStorage.clear();
+    return { text, name, placed };
+  }
+
+  it('자리를 파일로 옮긴 다른 기기에서 불러오면 같은 자리에 놓이고 그 브라우저에도 남는다. 파일에는 이름·프로젝트·좌표 기준·범위·이동만 있다(54차)', async () => {
+    const { text, name, placed } = await packed('1200', '-300', '0', '200.5');
+    expect([name, text.length < 3000, Object.keys((JSON.parse(text) as { seats: Kept[] }).seats[0]!.own)]).toEqual(['건축-seats.json', true, ['project', 'name', 'crs', 'basis', 'box']]);
+    const two = await start();
+    await two.lay();
+    expect([where(two.view).length, texts('.over .badge')]).toEqual([placed.length, []]);
+    give(text);
+    await until(() => texts('.over .badge').length);
+    expect([where(two.view), texts('.over-row .note')]).toEqual([placed, [MOVED]]);
+    await until(() => saved().length === 1);
+    // 한 번 더 불러오면 옮길 것이 없다
+    give(text);
+    await until(() => texts('.toast-text').some((t) => t === '불러온 자리가 지금 자리와 같습니다.'));
+    expect(where(two.view)).toEqual(placed);
+    give('{}');
+    await until(() => texts('.toast.error .toast-text').length);
+    expect(texts('.toast.error .toast-text')).toEqual(['맞춘 자리를 적은 파일이 아닙니다. 「자리 저장」으로 만든 파일을 고르세요.']);
+  });
+
+  it('불러온 자리도 그때와 다른 것이 있거나 이미 다른 자리에 맞췄으면 옮기지 않고 묻는다. 겹치지 않은 파일의 자리는 적어 두었다가 겹칠 때 쓴다(54차)', async () => {
+    const { text, placed } = await packed('1200', '-300', '0', '200.5');
+    const act = (): HTMLButtonElement => button('불러온 자리로')!;
+    // 이름이 다른 파일
+    const two = await start();
+    await two.lay(file(HOUSE, HERE), '설비_0519.ifc');
+    const unmoved = where(two.view);
+    give(text);
+    await until(act);
+    expect([where(two.view), texts('.toast-text')]).toEqual([unmoved, ['"설비_0519.ifc" 파일을 앞에 맞춘 자리가 있지만, 그때와 다른 것이 있어 옮기지 않았습니다: 겹친 파일의 이름(앞에는 설비.ifc).']]);
+    act().click();
+    expect(where(two.view)).toEqual(placed);
+    // 이미 다른 자리에 맞춘 파일: 있는 자리를 지키고 묻는다
+    localStorage.clear();
+    const three = await start();
+    await three.lay();
+    align('500', '0', '0', '0');
+    await until(() => saved().length === 1);
+    const mine = where(three.view);
+    give(text);
+    await until(act);
+    // 다른 언어의 화면에서도 파일 이름만 한국어다
+    try {
+      for (const l of ['en', 'de', 'ja', 'zh-CN']) {
+        setScreenLanguage(l);
+        give(text);
+        await until(() => texts('.toast-text').some((t) => t.includes('200.5°') && !/[가-힣]/.test(t.replace('설비.ifc', ''))));
+      }
+    } finally {
+      setScreenLanguage('ko');
+    }
+    give(text);
+    await until(() => texts('.toast-text').some((t) => t.includes('불러온 자리: ')));
+    expect([where(three.view), saved()[0]!.pose.move, texts('.toast-text')]).toEqual([mine, [0.5, 0, 0], [`"설비.ifc" 파일은 지금 다른 자리에 맞춰 두어 옮기지 않았습니다. 불러온 자리: ${MOVED}.`]]);
+    act().click();
+    expect(where(three.view)).toEqual(placed);
+    await until(() => saved()[0]!.pose.turn === 200.5);
+    // 지금 겹치지 않은 파일의 자리
+    localStorage.clear();
+    const four = await start();
+    await four.lay(file([{ g: 70 }], HERE).replace(G(900), G(905)), '조경.ifc');
+    give(text);
+    await until(() => texts('.toast-text').some((t) => t === '지금 겹친 파일의 자리는 없습니다. 자리 1개를 이 브라우저에 적어 두었고, 그 파일들을 겹치면 씁니다.'));
+    give(text);
+    await until(() => texts('.toast-text').some((t) => t === '지금 겹친 파일의 자리는 없습니다.'));
+    await four.lay();
+    expect(four.view.over().filter((m) => m.id.startsWith('o2:')).map((m) => [m.origin && [...m.origin], m.matrix && [...m.matrix]])).toEqual(placed);
   });
 });

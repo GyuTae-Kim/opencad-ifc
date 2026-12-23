@@ -1917,6 +1917,7 @@ export class IfcApp {
           { label: '저장', key: 'Ctrl+S', run: () => void this.save(), disabled: !this.index },
           { label: '화면 그림 저장(PNG)', run: () => void this.saveImage(), disabled: !this.viewer },
           ...(this.docName ? [{ label: '공유용 HTML로 저장', title: SHARE_HINT, run: () => void this.saveShareHtml() }] : []),
+          { label: '3D 모델로 저장(GLB·STL)', run: () => void this.saveModel(), disabled: !this.viewer },
           // 층 평면 보기가 켜졌을 때만(17차)
           { label: '층 평면 DXF로 저장', title: PLAN_DXF_HINT, run: () => void this.savePlanDxf(), disabled: this.planned === null },
           // 축 단면·섹션 박스가 켜졌을 때만(18차)
@@ -2209,6 +2210,29 @@ export class IfcApp {
     } catch {
       this.notify('error', '그림을 저장하지 못했습니다.');
     }
+  }
+
+  /** 3D 모델로 저장(54차). 무엇을 담는지는 나눠 받는 창(modelsave.ts)에 적는다 */
+  private async saveModel(): Promise<void> {
+    const [d, tree, b] = [this.index, this.tree, this.builder];
+    if (!d || !tree || !b) return;
+    const part = await import('./modelsave').catch(() => null);
+    if (!part) return void this.notify('error', '3D 모델 저장 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
+    if (b !== this.builder) return;
+    if (this.client.openReq) return void this.notify('warn', '형상을 다 만든 뒤에 3D 모델로 저장할 수 있습니다.');
+    part.modelDialog({
+      sources: [part.firstSource(this.docName ?? 'model', tree, b, this.vis, (ids) => this.client.guids(ids)), ...(this.overlay?.sheets() ?? [])],
+      shift: d.shift,
+      cut: !!this.viewer?.sections.length,
+      alive: () => b === this.builder,
+      save: async (blob, ext) => {
+        const out = await saveBlob(blob, exportName(this.docName ?? 'model', '', ext));
+        // 방문 통계의 형식 목록에 GLB는 없다
+        if (out.via !== 'cancelled' && ext === 'stl') trackExport('stl');
+        return out.via !== 'cancelled';
+      },
+      select: (ids) => this.select(ids),
+    });
   }
 
   /**

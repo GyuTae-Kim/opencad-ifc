@@ -67,7 +67,7 @@ export function* gauge(meshes: readonly Mesh3d[], kind: GaugeKind): Generator<vo
   const soups = [...s.solids, ...(s.sheet ? [s.sheet] : [])].map((x) => x.P);
   const out: Gauge = { is: { height: s.box[5]! - s.box[2]!, plan: yield* shadow(soups, [1, 0, 0], [0, 1, 0]) }, why: {}, flat: false, square: false };
   const off = (why: Why, ...keys: ShapeKey[]): void => keys.forEach((k) => (out.why[k] = why));
-  const bad: Why | null = s.sheet || s.solids.some(torn) ? 'open' : (yield* overlaps(s)) ? 'overlap' : null;
+  const bad: Why | null = !closed(s) ? 'open' : (yield* overlaps(s)) ? 'overlap' : null;
   if (bad) {
     off(bad, 'volume', 'surface', 'face', 'length');
     if (!kind) off('kind', 'length');
@@ -132,6 +132,9 @@ function torn(s: Solid): boolean {
   }
   return Math.hypot(...sum) > 1e-5 * area;
 }
+
+/** 닫힌 입체로만 이루어졌는지(3D 인쇄용 STL도 같은 판정으로 센다 — 54차) */
+export const closed = (s: Shape): boolean => !s.sheet && !s.solids.some(torn);
 
 /** 그 방향으로 떨어진 조각으로 나뉘었는지(전체 길이인지 조각 길이의 합인지 정할 수 없다) */
 function split(soups: readonly Float64Array[], d: Readonly<V3>): boolean {
