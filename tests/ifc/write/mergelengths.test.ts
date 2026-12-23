@@ -80,7 +80,8 @@ describe('길이의 단위가 다른 파일', () => {
         expect(numbers - (first === 'ft' ? 8 : 0)).toBe({ IFC2X3: 248, IFC4: 284, IFC4X3_ADD2: 303 }[schema]);
         // 선하중(N/m)은 두 파일 모두 단위를 적지 않았다
         const { length, ...rest } = notes(m.parts[0]!.notes);
-        expect(rest).toEqual({ silent: 1 });
+        // 형이 길이가 아닌 수 둘과 글 하나
+        expect(rest).toEqual({ plain: 3, silent: 1 });
         expect(m.parts[0]!.notes[0]).toEqual({ code: 'length', n: length, detail: `${unit} → ${first}` });
         counts.add(length!);
         expect(text.length).toBe(plain(want).length);
@@ -89,6 +90,21 @@ describe('길이의 단위가 다른 파일', () => {
     }
     // 단위가 무엇이든 바꾼 수는 같고, 두 글에서 따로 센 것과 같다
     expect([...counts]).toEqual([differing(both('mm', schema), both('m', schema))]);
+  });
+
+  it('형이 길이가 아닌 수와 글로 적은 치수는 그대로 두고, 그런 속성의 수를 말한다', async () => {
+    const value = (v: string, unit = '$'): string => `IFCPROPERTYSINGLEVALUE('x',$,${v},${unit})`;
+    const left = ['IFCREAL(3.5)', 'IFCINTEGER(12)', 'IFCNUMERICMEASURE(1.)', "IFCLABEL('300x600')", "IFCTEXT('D 12.5 mm')", "IFCLABEL('5''')", "IFCLABEL('2m')"];
+    const calm = ['IFCREAL(0.)', "IFCLABEL('A-12')", "IFCLABEL('12 m2')", "IFCTEXT('3 months')", 'IFCLENGTHMEASURE(2.)', 'IFCRATIOMEASURE(0.5)', 'IFCBOOLEAN(.T.)', '$'];
+    const rows = [...left.map((v) => value(v)), ...calm.map((v) => value(v)), "IFCPROPERTYLISTVALUE('y',$,(IFCLABEL('a'),IFCREAL(2.)),$)"];
+    const b = (unit: Unit): string => append(other(file(HOUSE.slice(3, 6), { unit })), rows.map((t, i) => `#${90001 + i}=${t};`).join('\n'));
+    const m = await merge(file(A), [[b('m')]]);
+    expect(m.parts[0]!.notes[1]).toEqual({ code: 'plain', n: left.length + 1, detail: 'm' });
+    const text = plainText(m.out);
+    for (const v of left) expect(text).toContain(value(v));
+    expect(text).toContain(value('IFCLENGTHMEASURE(2000.)'));
+    // 단위가 같으면 아무 말도 하지 않는다
+    expect(notes((await merge(file(A), [[b('mm')]])).parts[0]!.notes)).toEqual({});
   });
 
   it('첫 파일의 바이트는 그대로이고, 적힌 자릿수와 지수 꼴을 지킨다', async () => {
@@ -215,7 +231,7 @@ ${proxy(30, 'IFCSWEPTDISKSOLID(#34,0.1,$,0.5,2.)', '#34=IFCLINE(#4,#35);\n#35=IF
     expect(list.find((p) => `#${p.id}` === plainArgs(list.find((q) => q.text.includes('MASSDENSITYMEASURE'))!)[3])!.type).toBe('IFCDERIVEDUNIT');
     expect(notes((await merge(a, [[b]])).parts[0]!.notes)).toMatchObject({ silent: 1 });
     // 처음 연 파일도 적었고 같으면 할 말이 없다
-    expect(Object.keys(notes((await merge(stated(a), [[stated(b)]])).parts[0]!.notes))).toEqual(['length']);
+    expect(Object.keys(notes((await merge(stated(a), [[stated(b)]])).parts[0]!.notes))).toEqual(['length', 'plain']);
     // 길이의 단위가 같으면 58차처럼 SI로 본다
     expect(notes((await merge(a, [[stated(other(file(heavy)))]])).parts[0]!.notes)).toEqual({});
   });

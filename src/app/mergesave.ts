@@ -94,6 +94,42 @@ function noteText({ code, n, of = 0, detail = '' }: MergeNote, mapped: boolean):
       return `프로젝트에만 붙어 있어 빼는 속성·분류 ${k}개`;
     case 'missing':
       return `없는 엔터티를 가리키는 참조 ${k}개(그대로 둡니다)`;
+    case 'plain':
+      return `길이 형이 아니라 바꾸지 않는 속성의 수와 글 치수 ${k}개(치수라면 단위는 그대로 ${detail})`;
+    case 'head':
+      return `파일 머리의 작성자·조직·프로그램은 남지 않습니다(${detail}).`;
+    case 'group':
+      return n || of ? `앞 파일의 층에 묶는 층 ${k}개 · 따로 두는 층 ${fmtCount(of)}개` : '층이 없어 묶을 것이 없습니다.';
+    case 'apartNew':
+      return `앞 파일에 이름이 같은 층이 없어 따로 두는 층 ${k}개(${detail})`;
+    case 'apartLevel':
+      return `이름은 같지만 높이가 달라 따로 두는 층 ${k}개(${detail})`;
+    case 'apartSaid':
+      return `바닥 높이는 같지만 적힌 높이(Elevation)가 달라 따로 두는 층 ${k}개(${detail})`;
+    case 'apartTwice':
+      return `이름과 높이가 같은 층이 여럿이라 짝을 정할 수 없어 따로 두는 층 ${k}개(${detail})`;
+    case 'apartBlank':
+      return `이름이 없어 따로 두는 층 ${k}개`;
+    case 'apartHigh':
+      return `높이를 알 수 없어 따로 두는 층 ${k}개(${detail})`;
+    case 'apartPart':
+      return `층 안의 층이거나, 프로젝트에 이어지지 않았거나, 종류(CompositionType)가 달라 따로 두는 층 ${k}개(${detail})`;
+    case 'apartHouse':
+      return `건물이 달라 따로 두는 층 ${k}개(${detail})`;
+    case 'apartShape':
+      return `층에 형상이 있어 따로 두는 층 ${k}개(${detail})`;
+    case 'apartLink':
+      return `옮길 수 없는 관계가 있어 따로 두는 층 ${k}개(${detail})`;
+    case 'groupHouse':
+      return `건물 이름이 다른데 묶는 층 ${k}개(${detail}). 같은 건물인지 확인하세요.`;
+    case 'groupSet':
+      return `묶는 층에 이름이 같고 내용이 다른 것이 있어 빼는 속성·수량 세트 ${k}개(${detail})`;
+    case 'groupText':
+      return `설명·긴 이름·ObjectType·Elevation이 앞 파일의 층과 달라 그것을 빼는 층 ${k}개(${detail})`;
+    case 'groupSeat':
+      return `층의 배치가 달라도 요소가 제자리에 있도록 다시 적는 배치 ${k}개`;
+    case 'groupEmpty':
+      return detail ? `층이 모두 묶여 층이 남지 않는 건물 ${k}개(${detail})` : `층이 모두 묶여 층이 남지 않는 건물 ${k}개`;
   }
 }
 
@@ -108,12 +144,15 @@ export function mergeDialog(host: MergeHost): void {
   const count = (n: number): HTMLElement => h('span', { class: 'count' }, `요소 ${fmtCount(n)}개`);
   const line = (text: string, cls = 'note'): HTMLElement => h('p', { class: cls }, text);
   const own = h('div', {});
+  const group = h('input', { type: 'checkbox' });
   const msg = h('p', { class: 'note', role: 'status' });
   const always = h('input', { type: 'checkbox', disabled: true });
   always.checked = true;
   body.append(
     line('처음 연 파일의 끝에 겹친 파일의 엔터티를 더해 IFC 파일 하나로 저장합니다. 숨긴 요소도 모두 담고, 고친 내용도 담습니다.', 'hint'),
-    line('프로젝트·단위·진북·지도 좌표는 처음 연 파일의 것을 씁니다. 대지·건물·층은 이름이 같아도 합치지 않고 파일마다 따로 둡니다.', 'hint'),
+    line('프로젝트·단위·진북·지도 좌표는 처음 연 파일의 것을 씁니다. 대지와 건물은 이름이 같아도 합치지 않고 파일마다 따로 둡니다.', 'hint'),
+    h('label', { class: 'inline' }, group, h('span', {}, '이름과 높이가 같은 층 묶기')),
+    line('켜면 그런 층은 앞 파일의 것 하나만 남고, 요소는 제자리에 있습니다. 끄면 층도 파일마다 따로 둡니다.', 'hint'),
     h(
       'ul',
       { class: 'merge-list', role: 'list' },
@@ -128,7 +167,7 @@ export function mergeDialog(host: MergeHost): void {
 
   /** 차례대로 살피거나(write가 없으면) 조각을 받는다. 그사이 고르기가 바뀌었으면 null */
   const walk = async (write: boolean, live: () => boolean): Promise<{ base: MergeBase; blobs: Blob[] } | null> => {
-    let base = (await host.ask({ do: 'base' })) as MergeBase;
+    let base = (await host.ask({ do: 'base', group: group.checked })) as MergeBase;
     if (!live()) return null;
     own.replaceChildren(...base.stops.map((s) => line(stopText(s), 'note bad')));
     if (base.stops.length) {
@@ -193,7 +232,7 @@ export function mergeDialog(host: MergeHost): void {
     msg.append(' ', go);
   };
 
-  for (const { c } of rows) c.addEventListener('change', () => void look());
+  for (const c of [group, ...rows.map((r) => r.c)]) c.addEventListener('change', () => void look());
   // 만드는 동안에는 창을 두고 만들기만 그만둔다
   no.addEventListener('click', () => (making ? (off = true) : close()));
   save.addEventListener('click', () => {
@@ -201,6 +240,7 @@ export function mergeDialog(host: MergeHost): void {
     making = true;
     const was = rows.map(({ c }) => c.disabled);
     for (const { c } of rows) c.disabled = true;
+    group.disabled = true;
     no.textContent = '그만두기';
     write()
       .catch(failed)
@@ -208,6 +248,7 @@ export function mergeDialog(host: MergeHost): void {
         making = off = false;
         no.textContent = '닫기';
         rows.forEach(({ c }, i) => (c.disabled = was[i]!));
+        group.disabled = false;
       });
   });
   void look();

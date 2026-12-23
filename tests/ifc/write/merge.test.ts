@@ -98,6 +98,13 @@ describe('두 파일을 하나로', () => {
     expect(text).toContain('IFCCARTESIANPOINT((0.3,0.333333333,0.))');
   });
 
+  it('더하는 파일의 머리에 적힌 사람·조직·프로그램은 남지 않으므로 무엇인지 말한다', async () => {
+    const head = (t: string): string => t.replace("(''),(''),'','','')", "('Hong','\\X2\\AE40\\X0\\'),('ACME'),'pre','CAD 1','Hong')");
+    const m = await merge(head(file(A)), [[other(file(B))], [head(file(HOUSE.slice(6)).replace(/'0{8}(\d{14})'/g, "'2zzzzzzz$1'"))]]);
+    expect(m.parts.map((p) => p.notes)).toEqual([[], [{ code: 'head', n: 4, detail: 'Hong, 김, ACME, CAD 1' }]]);
+    expect(plainText(m.out).match(/ACME/g)!.length).toBe(1);
+  });
+
   it('겹친 GlobalId는 새로 짓고 수를 알린다. 같은 파일을 두 번 담으면 요소가 모두 겹친다고 알린다', async () => {
     const [a, b] = [file(A), file([...A.slice(0, 1), ...B])];
     const m = await merge(a, [[b]]);

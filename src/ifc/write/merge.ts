@@ -4,7 +4,8 @@
  * 처음 연 파일의 바이트는 그대로 두고, 더하는 파일은 문장마다 번호만 옮겨 마지막 DATA 구역의 끝에 붙인다. 바뀌는 것과 그 근거
  * (직접 읽은 것: buildingSMART가 공개한 EXPRESS 세 판, IFC4.3 문서의 IfcProject·IfcGeometricRepresentationContext 쪽. 「정함」은 스스로 정한 것):
  * - 프로젝트: 규칙 IfcSingleProjectInstance가 하나만 두게 한다. 더하는 파일의 IfcProject를 빼고 그것을 RelatingObject·RelatingContext로 가리키던
- *   관계는 처음 연 파일의 것을 가리킨다. 대지·건물·층은 합치지 않고 나란히 둔다(정함 — 같은 층인지 이름과 높이로 짐작하지 않는다).
+ *   관계는 처음 연 파일의 것을 가리킨다. 대지·건물은 합치지 않고 나란히 둔다(정함 — 같은 것인지 이름으로 짐작하지 않는다). 층은 사용자가 켜면 이름과 높이가
+ *   같은 것끼리 묶는다(60차 — storeys.ts). 묶은 층의 배치에 놓였던 것은 남는 층의 배치로 부모를 바꾸고, 두 배치가 다르면 그 차이를 자리에 곱해 제자리에 둔다.
  *   대상 목록에 프로젝트가 든 관계(속성·분류)에서는 프로젝트만 빼고, 남는 대상이 없으면 그 관계와 거기에만 쓰인 것을 뺀다
  * - 형상 문맥: 3차원과 2차원이 하나씩까지다. ContextType과 차원이 같으면 처음 연 파일의 것을 쓰고, 하위 문맥은 이름·보는 방향·축척까지 같을 때 그렇게 한다.
  *   없는 문맥만 처음 연 파일의 프로젝트에 더한다. 진북은 처음 연 파일의 것이고, 문맥 하나에 하나까지인 지도 변환(HasCoordinateOperation [0:1])은 뺀다
@@ -22,7 +23,7 @@
 import type { AttrType, ExpressId, MergeBase, MergeContext, MergedFile, MergeNote, MergePart, MergeSeat, MergeStep, MergeStop, MergeUnit } from '../../contracts';
 import { identity, invert, isIdentity, mul, type M4 } from '../../kernel/math';
 import { decodeStepString, StepFile, StepTyped, type StepValue } from '../../kernel/part21';
-import { contextWcs } from '../geom/context';
+import { contextWcs, modelContext } from '../geom/context';
 import { placementMatrix } from '../geom/placement';
 import { measureUnitType, modelUnits, siSymbol } from '../model/units';
 import { attr, numOf, ref, refs, str } from '../model/util';
@@ -35,6 +36,7 @@ import { Lengths, scaleOf, statesLength } from './lengths';
 import { bytesToRaw } from './raw';
 import { dataInsertAt, newlineOf, skipComment, skipString } from './scan';
 import { splice } from './splice';
+import { joinStoreys, storeysOf } from './storeys';
 import { danglingRefs } from './validate';
 import { zipEntryName, zipStored } from './zip';
 
@@ -45,7 +47,7 @@ const LENGTH = 'LENGTHUNIT';
 const RELEASED = /^(IFC2X3|IFC4|IFC4X3)(_(TC|ADD)\d+)*$/;
 
 export function mergeStep(store: IfcStore, writer: Writer, step: MergeStep): MergeBase | MergePart | Promise<MergedFile> {
-  if (step.do === 'base') return mergeBase(store);
+  if (step.do === 'base') return mergeBase(store, !!step.group);
   if (step.do === 'part') return mergePart(store, step.base, step.seat, step.write);
   return mergeFile(store, writer, step.base, step.blobs, step.zip);
 }
@@ -94,7 +96,7 @@ function twinsOf(store: IfcStore, by = 1): [string, ExpressId][] {
   return out;
 }
 
-function mergeBase(store: IfcStore): MergeBase {
+function mergeBase(store: IfcStore, group: boolean): MergeBase {
   const stops = sound(store);
   const projects = store.idsOf('IFCPROJECT');
   if (projects.length !== 1) stops.push({ code: 'project', n: projects.length });
@@ -125,6 +127,7 @@ function mergeBase(store: IfcStore): MergeBase {
     entities: store.count,
     missing,
     added: [],
+    ...(group && !stops.length ? { storeys: storeysOf(store, { S: identity(), model: contextWcs(store, modelContext(store)) ?? identity(), by: 1, k: modelUnits(store).toMetre, ground: 0 }) } : {}),
   };
 }
 
@@ -220,6 +223,8 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
   /** 없는 번호 → 여전히 없을 새 번호 */
   const lost = new Map<number, number>();
   const held: [ExpressId, number][] = [];
+  /** 층을 묶을 때, 층마다 그것을 가리키는 [개체, 인자 자리]들 */
+  const links = new Map<ExpressId, [ExpressId, number][]>(base.storeys ? Array.from(store.idsOf('IFCBUILDINGSTOREY'), (id) => [id, []]) : []);
   let missing = 0;
   for (let q = 0; q < ids.length; q++) {
     const id = ids[q]!;
@@ -234,6 +239,7 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
         missing++;
       } else uses[t]!++;
       if (r === project) held.push([id, arg]);
+      if (links.size) links.get(r)?.push([id, arg]);
     });
   }
   const keep = new Set<ExpressId>();
@@ -333,11 +339,26 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
   }
   if (stops.length) return done();
 
+  // ── 같은 층 ──
+  const mineStoreys = base.storeys && storeysOf(store, { S, model: mul(T, rescaled(contextWcs(store, modelContext(store)) ?? identity(), by)), by, k, ground: seat.at[2] });
+  const joined = mineStoreys && joinStoreys(store, base.storeys!, mineStoreys, links);
+  /** 층이 모두 빠져 비는 관계 */
+  const bare: ExpressId[] = [];
+  if (joined) {
+    notes.push(...joined.notes);
+    for (const [id, [, to]] of joined.pairs) alias.set(id, to.id);
+    for (const [id, [arg, out]] of joined.leave) {
+      const left = refs(attr(store, id, defs(id)[arg]!.name)).filter((r) => r !== project && !out.has(r));
+      if (left.length) edit(id, arg, () => refListRaw(left.map(moved)));
+      else bare.push(id);
+    }
+  }
+
   // 이 파일의 단위들은 속성에 따로 적을 수 있으므로 끝까지 쥔다
   const assigned = [...store.idsOf('IFCUNITASSIGNMENT')].flatMap((id) => refs(attr(store, id, 'Units'))).filter((id) => store.has(id));
   assigned.forEach(hold);
   const maps = store.idsOf('IFCCOORDINATEOPERATION', true);
-  for (const id of [...maps, ...alias.keys(), ...idle]) cut(id);
+  for (const id of [...maps, ...alias.keys(), ...idle, ...bare]) cut(id);
   // 프로젝트가 단위를 적지 않은 파일에서는 앱이 떠도는 단위 배정을 읽는다. 합친 파일에 남으면 처음 연 파일의 것이 된다
   for (const id of store.idsOf('IFCUNITASSIGNMENT')) if (!uses[f.slot(id)]) cut(id);
   note('project', idle.length);
@@ -382,25 +403,29 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
   assigned.forEach(release);
 
   // ── 자리 ──
+  if (joined) {
+    const n = rebase();
+    note('groupSeat', n);
+  }
   if (!(isIdentity(S.map((v, i) => (i > 11 && i < 15 ? 0 : v))) && Math.hypot(S[12]!, S[13]!, S[14]!) <= slack)) {
     const wrong = seatIn(store, S);
     if (wrong) stop(wrong);
     else note('moved', place());
-    if (Math.abs(S[14]!) > slack && ![...store.idsOf('IFCBUILDING')].some((id) => ref(attr(store, id, 'ObjectPlacement')))) note('storey', [...store.idsOf('IFCBUILDINGSTOREY')].filter((id) => !ref(attr(store, id, 'ObjectPlacement'))).length);
+    if (Math.abs(S[14]!) > slack && ![...store.idsOf('IFCBUILDING')].some((id) => ref(attr(store, id, 'ObjectPlacement')))) note('storey', [...store.idsOf('IFCBUILDINGSTOREY')].filter((id) => !gone[f.slot(id)] && !ref(attr(store, id, 'ObjectPlacement'))).length);
   }
   if (stops.length) return done();
 
-  /** 부모가 없는 배치마다 S를 앞에 곱한다. 옮긴 수를 준다 */
-  function place(): number {
+  /** 배치의 RelativePlacement 앞에 M을 곱한 새 축. 같은 축을 함께 쓰던 배치들은 새 축도 함께 쓴다 */
+  function axes(by0: M4): (rel: ExpressId) => Later {
     // 1 nm까지 적는다(셈의 끝자리가 붙은 0.30000000000000004가 되지 않게)
     const digits = Math.max(0, 9 + Math.round(Math.log10(k)));
     const list = (v: readonly number[], to: number): string => `(${v.map((x) => formatReal(Number(x.toFixed(to)))).join(',')})`;
-    const still = isIdentity(S.map((v, i) => (i > 11 && i < 15 ? 0 : v)));
+    const still = isIdentity(by0.map((v, i) => (i > 11 && i < 15 ? 0 : v)));
     const made = new Map<ExpressId, Later>();
-    const axisOf = (rel: ExpressId): Later => {
+    return (rel) => {
       const hit = made.get(rel);
       if (hit) return hit;
-      const M = mul(S, rescaled(placementMatrix(store, rel), by));
+      const M = mul(by0, rescaled(placementMatrix(store, rel), by));
       const point = make(() => `IFCCARTESIANPOINT(${list([M[12]!, M[13]!, M[14]!], digits)})`);
       let [z, x]: Later[] = [() => '$', () => '$'];
       if (still && store.typeName(rel) === 'IFCAXIS2PLACEMENT3D') {
@@ -417,13 +442,52 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
       made.set(rel, axis);
       return axis;
     };
+  }
+  /** 배치의 RelativePlacement를 새 축으로 */
+  function reseat(id: ExpressId, axisOf: (rel: ExpressId) => Later): void {
+    const rel = ref(attr(store, id, 'RelativePlacement'));
+    const kid = store.has(rel) ? rel : 0;
+    edit(id, 1, axisOf(kid));
+    if (kid) release(kid);
+    else if (rel) missing--;
+  }
+
+  /** 묶은 층의 배치에 놓인 배치들을 남는 층의 배치로 옮긴다. 자리를 다시 적은 수를 준다 */
+  function rebase(): number {
+    const kids = new Map<ExpressId, ExpressId[]>();
+    const seats = new Map<ExpressId, [mine: M4, to: M4, seat: ExpressId]>();
+    for (const [mine, to] of joined!.pairs.values())
+      if (mine.seat && !seats.has(mine.seat)) {
+        seats.set(mine.seat, [Float64Array.from(mine.at), Float64Array.from(to.at), to.seat]);
+        kids.set(mine.seat, []);
+      }
+    if (seats.size) for (const id of store.idsOf('IFCLOCALPLACEMENT')) kids.get(ref(attr(store, id, 'PlacementRelTo')))?.push(id);
+    let n = 0;
+    for (const [id, [mine, to, seat]] of seats) {
+      const list = kids.get(id)!;
+      // 다른 제품이나 다른 종류의 배치도 쓰는 배치는 제자리에 남는다
+      if (gone[f.slot(id)] || uses[f.slot(id)] !== list.length) continue;
+      const D = mul(invert(to)!, mine);
+      const axisOf = sameMatrix(D, identity(), slack, false) ? null : axes(D);
+      for (const kid of list) {
+        edit(kid, 0, () => (seat ? `#${seat}` : '$'));
+        if (axisOf) {
+          reseat(kid, axisOf);
+          n++;
+        }
+        release(id);
+      }
+    }
+    return n;
+  }
+
+  /** 부모가 없는 배치마다 S를 앞에 곱한다. 옮긴 수를 준다 */
+  function place(): number {
+    const axisOf = axes(S);
     let n = 0;
     for (const id of store.idsOf('IFCLOCALPLACEMENT')) {
-      if (store.has(ref(attr(store, id, 'PlacementRelTo')))) continue;
-      const rel = ref(attr(store, id, 'RelativePlacement'));
-      const kid = store.has(rel) ? rel : 0;
-      edit(id, 1, axisOf(kid));
-      if (kid) release(kid);
+      if (gone[f.slot(id)] || store.has(ref(attr(store, id, 'PlacementRelTo')))) continue;
+      reseat(id, axisOf);
       n++;
     }
     // 배치가 없는 제품은 문맥의 원점에 놓인다
@@ -463,6 +527,10 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
   note('guid', renamed, spatial ? { of: spatial } : {});
   if (elements && twins === elements) note('same', elements);
   note('missing', missing);
+  // 머리는 처음 연 파일의 것만 남는다
+  const { author, organization, originatingSystem, authorization } = store.header;
+  const head = [...new Set([...author, ...organization, originatingSystem, authorization].map((t) => t.trim()).filter(Boolean))];
+  note('head', head.length, { detail: head.join(', ') });
 
   // ── 길이 ──
   const lengths = scale && new Lengths(store, scale, (id) => !gone[f.slot(id)], (id) => uses[f.slot(id)]!, priced);
@@ -471,6 +539,8 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
     for (let q = 0; q < ids.length; q++) if (!gone[q]) n += lengths.look(ids[q]!);
     for (const [id, arg, text] of lengths.edits) edit(id, arg, () => text);
     n += lengths.edited;
+    const left = [...store.idsOf('IFCPROPERTY', true)].filter((id) => !gone[f.slot(id)] && untyped(store, id)).length;
+    if (left) notes.unshift({ code: 'plain', n: left, detail: metre.symbol });
     if (n) notes.unshift({ code: 'length', n, detail: `${metre.symbol} → ${wanted.symbol}` });
     if (lengths.unclear.size) {
       stop('length', differ);
@@ -499,6 +569,7 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
     entities: base.entities + kept + extra.length,
     missing: base.missing + missing,
     added: [...base.added, ...fresh.map((c) => moved(c.id))],
+    ...(joined ? { storeys: [...joined.before, ...mineStoreys!.filter((s) => !joined.pairs.has(s.id)).map((s) => ({ ...s, id: moved(s.id), seat: s.seat && moved(s.seat) }))] } : {}),
   };
   const part: MergePart = { stops, notes, base: grown };
   if (write) part.blob = new Blob(statements() as BlobPart[], { type: 'application/x-step' });
@@ -582,6 +653,19 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
     out.flush();
     return out.chunks;
   }
+}
+
+/** 글 속의 치수: 300x600, 12 mm, 5' */
+const SIZED = /\d\.?\s*(?:[x×]\s*\d|(?:mm|cm|m|in|ft|inch|feet|["'″′])(?![\p{L}\d²³]))/iu;
+/** 길이 형이 아니라 단위를 바꾸지 않는, 치수일 수 있는 값이 든 속성인지. 단위를 따로 적은 것은 그 단위대로 읽힌다 */
+function untyped(store: IfcStore, id: ExpressId): boolean {
+  if (ref(attr(store, id, 'Unit'))) return false;
+  const sized = (v: StepValue): boolean => {
+    if (Array.isArray(v)) return v.some(sized);
+    if (!(v instanceof StepTyped)) return false;
+    return /^IFC(REAL|INTEGER|NUMERICMEASURE)$/.test(v.type) ? Number(v.value) !== 0 : /^IFC(LABEL|TEXT|IDENTIFIER)$/.test(v.type) && SIZED.test(str(v.value));
+  };
+  return store.get(id)!.args.some(sized);
 }
 
 /** 옮긴 자리를 배치에 넣을 수 없는 까닭 */

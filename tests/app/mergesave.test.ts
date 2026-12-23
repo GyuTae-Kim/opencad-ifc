@@ -21,6 +21,8 @@ const $ = <T extends HTMLElement>(q: string): T => document.querySelector<T>(q)!
 const button = (text: string, at: ParentNode = document): HTMLButtonElement | undefined => [...at.querySelectorAll('button')].find((b) => b.textContent === text);
 const status = (): string => $('.merge-dlg [role=status]').textContent!;
 /** 창의 줄마다: 이름, 담는지, 적힌 글들 */
+/** 「이름과 높이가 같은 층 묶기」를 누른다 */
+const groupBox = (): HTMLInputElement => $('.merge-dlg .dlg-body > label input');
 const listed = (): [string, boolean, ...string[]][] => [...document.querySelectorAll('.merge-list > li')].map((li) => [li.querySelector('label > span')!.textContent!, li.querySelector('input')!.checked, ...[...li.querySelectorAll('.note')].map((p) => p.textContent!)]);
 const ready = (): Promise<unknown> => until(() => !document.body.textContent!.includes('살펴보는 중') && (!$<HTMLButtonElement>('.merge-dlg button.primary').disabled || !!status()));
 
@@ -197,6 +199,51 @@ describe('겹친 파일과 합쳐 IFC로 저장', () => {
     expect(shown).toEqual([['두께', 202, 'mm'], ['수', 202, undefined], ['Length', 3444, 'mm']]);
   });
 
+  it('같은 층 묶기를 켜면 다시 연 파일의 층이 하나씩이고, 요소의 자리와 일람표의 합계는 겹쳐 본 때와 같다', async () => {
+    const parts = rich(HOUSE, 10);
+    // 1층과 2층에 하나씩 든 파일 셋. 설비는 피트로 적었고 돌려 놓은 채 겹친 것을 맞춘다
+    const texts = [file([parts[0]!, parts[4]!]), other(1, file([parts[1]!, parts[5]!], { unit: 'ft' })), other(2, file([parts[2]!, parts[6]!, { ...parts[7]!, name: '지붕' }], { storeyZ: 3004 }))];
+    const { app, inner, boxes, open, save, lay } = await start(texts[0]!);
+    await lay(new File([texts[1]!], '설비.ifc'), new File([texts[2]!], '구조.ifc'));
+    inner.overlay.move(inner.overlay.layers[0], { move: [20, 3, 0], turn: 30, origin: false });
+    const want = boxes();
+    await open();
+    await ready();
+    expect(groupBox().checked).toBe(false);
+    const off = listed();
+    expect(off.flat().filter((t) => typeof t === 'string' && t.includes('묶'))).toEqual([]);
+    groupBox().click();
+    await until(() => document.body.textContent!.includes('앞 파일의 층에 묶는 층'));
+    await ready();
+    const on = listed();
+    expect(on.slice(1).map((l) => l.filter((t) => typeof t === 'string' && t.includes('층')))).toEqual([
+      ['앞 파일의 층에 묶는 층 2개 · 따로 두는 층 0개', '층의 배치가 달라도 요소가 제자리에 있도록 다시 적는 배치 2개'],
+      ['앞 파일의 층에 묶는 층 2개 · 따로 두는 층 0개', '층의 배치가 달라도 요소가 제자리에 있도록 다시 적는 배치 2개'],
+    ]);
+    // 다시 끄면 처음 본 말로 돌아온다
+    groupBox().click();
+    await ready();
+    await until(() => !document.body.textContent!.includes('앞 파일의 층에 묶는 층'));
+    expect(listed()).toEqual(off);
+    groupBox().click();
+    await until(() => document.body.textContent!.includes('앞 파일의 층에 묶는 층'));
+    await ready();
+    await save();
+    button('합친 파일 열기')!.click();
+    await until(() => inner.index && document.querySelector('.over-row') === null && boxes().length === want.length);
+    near(boxes(), want, 0.2);
+    expect(inner.index.storeys.map((s) => [s.name, Math.round(s.elevation * 1000)])).toEqual([['1층', 0], ['2층', 3000]]);
+    // 층 탭과 나무에도 하나씩이다
+    button('층')!.click();
+    await until(() => document.querySelectorAll('.plist.storeys > li').length === 2);
+    const { parent } = inner.index.tree;
+    expect(inner.index.storeys.map((s) => parent.filter((p) => p === s.node).length)).toEqual([3, 4]);
+    const table = await app.client.schedule({ filter: { k: 'tree', spatial: false }, groupBy: [{ storey: true }], columns: [], sum: [{ qto: 'Qto_WallBaseQuantities', q: 'NetSideArea' }] });
+    expect(table.rows).toEqual([['1층', 10 + 11 + 12, 3], ['2층', 14 + 15 + 16 + 17, 4]]);
+    const [, ...lines] = scheduleCsv(table).trim().split('\r\n');
+    expect(lines.filter((l) => /층/.test(l)).length).toBe(2);
+  });
+
   it('합칠 수 없는 파일은 까닭을 보이고 빼며, 고르기를 바꾸면 겹치는 GlobalId를 다시 센다', async () => {
     const a = file(HOUSE.slice(0, 3));
     const { open, save, lay } = await start(a);
@@ -258,16 +305,22 @@ describe('겹친 파일과 합쳐 IFC로 저장', () => {
     const { inner, lay } = await start(file(HOUSE.slice(0, 2), { map: [1, 2, 3] }).replace(/벽|층/g, 'x'), `/${lang}/`);
     document.querySelectorAll('.toast').forEach((t) => t.remove());
     const latin = (t: string): string => t.replace(/벽|층/g, 'x');
-    const metres = (k: number): string => latin(other(k, file(HOUSE.slice(3, 5), { unit: 'm' })));
-    await lay(new File([latin(file(HOUSE.slice(0, 2), { map: [1, 2, 3] }))], 'a.ifc'), new File([append(metres(1), "#9001=IFCPROPERTYSINGLEVALUE('x',$,IFCMASSDENSITYMEASURE(1.),$);")], 'b.ifc'), new File([metres(2).replace(/(IFCUNITASSIGNMENT\(\()#\d+,/, '$1')], 'c.ifc'), new File([append(metres(3), "#9001=IFCPROPERTYSINGLEVALUE('x',$,3.,$);")], 'd.ifc'));
+    const metres = (k: number): string => latin(other(k, file(HOUSE.slice(3, k === 3 ? 4 : 5), { unit: 'm' })));
+    await lay(new File([latin(file(HOUSE.slice(0, 2), { map: [1, 2, 3] }))], 'a.ifc'), new File([append(metres(1), "#9001=IFCPROPERTYSINGLEVALUE('x',$,IFCMASSDENSITYMEASURE(1.),$);\n#9002=IFCPROPERTYSINGLEVALUE('x',$,IFCREAL(3.),$);").replace("(''),(''),'','',''", "('Hong'),(''),'','CAD',''")], 'b.ifc'), new File([metres(2).replace(/(IFCUNITASSIGNMENT\(\()#\d+,/, '$1')], 'c.ifc'), new File([append(metres(3), "#9001=IFCPROPERTYSINGLEVALUE('x',$,3.,$);")], 'd.ifc'));
     inner.overlay.move(inner.overlay.layers[0], { move: [1, 0, 0], turn: 0, origin: false });
     $<HTMLButtonElement>('[data-key="merge"]').click();
     await until(() => $('.merge-dlg'));
-    // 옮긴 파일의 다섯 줄(자리·배치·GlobalId·같은 파일·지도), 바꿔 적는 파일의 두 줄, 합칠 수 없는 두 파일의 세 줄씩
-    await until(() => document.querySelectorAll('.merge-list .note').length === 14);
+    // 옮긴 파일의 다섯 줄(자리·배치·GlobalId·같은 파일·지도), 바꿔 적는 파일의 네 줄, 합칠 수 없는 두 파일의 세 줄씩
+    await until(() => document.querySelectorAll('.merge-list .note').length === 16);
     const shown = (): string => $('.merge-dlg').textContent!.replaceAll('건축.ifc', '');
     await until(() => !/[가-힣]/.test(shown()));
     expect(shown().length).toBeGreaterThan(300);
+    // 하나뿐인 요소는 단수로 적는다
+    expect([...document.querySelectorAll('.merge-list .count')].at(-1)!.textContent).toBe({ en: '1 element', de: '1 Element', ja: '要素 1 件', 'zh-CN': '1 个构件' }[lang]);
+    groupBox().click();
+    // 첫 파일과 같은 a.ifc는 두 층을 묶고, m로 적은 b.ifc도 그렇다
+    await until(() => document.querySelectorAll('.merge-list .note').length === 18);
+    await until(() => !/[가-힣]/.test(shown()));
     $('.merge-dlg button.primary').click();
     await until(() => saves.length && document.querySelector('.merge-dlg .mini'));
     await until(() => !/[가-힣]/.test(shown()));
