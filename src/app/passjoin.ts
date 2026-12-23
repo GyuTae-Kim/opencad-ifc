@@ -169,7 +169,8 @@ function* clustered(r: PassResult, set: readonly number[], join: number, spare: 
     const off = (e: Group['dir']): boolean => {
       if (!e || !to) return false;
       if (e === 'mixed' || to === 'mixed') return true;
-      const d = Math.abs(angleOf(e) - angleOf(to));
+      // 방향은 왼쪽을 가리킬 수도 있어 두 각이 90° 넘게 벌어진다
+      const d = Math.abs(angleOf(e) - angleOf(to)) % 90;
       return Math.min(d, 90 - d) > TURN;
     };
     const dir = list.some((g) => off(g.dir)) ? 'mixed' : to;

@@ -108,6 +108,14 @@ describe('묶는 거리', () => {
     const [w, h] = [400 * c + 200 * s, 400 * s + 200 * c];
     expect([y.turn, mm(y.w), mm(y.h)]).toEqual([0, mm((w / 2 + 480 * c + 200) / 1000), mm(Math.max(h, h / 2 + 480 * s + 100) / 1000)]);
   });
+
+  it('저마다 다른 각이면 어느 각끼리든 곧은 네모다(네모의 방향은 왼쪽을 가리킬 수도 있다)', async () => {
+    const turns: [number, number][] = [[0, 15], [120, 45], [20, 100], [170, 60], [135, 200], [30, 120]];
+    const parts = turns.flatMap(([p, q], i) => [duct(30 + i * 2, `가${i}`, 700 + 1400 * i, 1500, 400, 200, p), duct(31 + i * 2, `나${i}`, 1150 + 1400 * i, 1500, 300, 150, q)]);
+    const { r } = await run(file([wall()]), file(parts));
+    const all = (await joined(r, 250)).holes.filter(isJoin);
+    expect(all.map((x) => [nameOf(r, x), Math.round(x.turn)]).sort()).toEqual(turns.map((_, i) => [`가${i}+나${i}`, i === 5 ? 30 : 0]));
+  });
 });
 
 describe('같은 두 면을 지나는 것끼리', () => {

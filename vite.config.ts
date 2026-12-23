@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
+import { localWorkers } from './tests/local-workers';
 import { offline, site } from './tools/site.mjs';
 
 /**
@@ -44,5 +45,5 @@ export default defineConfig({
     // .runtime/(확인용 표본·임시 파일)이 바뀌어도 페이지를 다시 읽지 않는다
     watch: { ignored: ['**/.runtime/**'] },
   },
-  test: { include: ['tests/**/*.test.ts'], testTimeout: 120_000 },
+  test: { include: ['tests/**/*.test.ts'], testTimeout: 120_000, ...localWorkers },
 });
