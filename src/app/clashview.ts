@@ -3,13 +3,14 @@
  * 45차: 「가까운 곳」을 고르면 겹치지 않고 정한 거리보다 가까운 짝을 가까운 것부터 보이고, 누르면 가장 가까운 두 점을 잇는 치수선도 그린다.
  * 앞에 저장한 CSV를 고르면 그것과 견준 갈래로 목록을 바꾼다(clashpast.ts). 견준 것도 CSV로 저장해 다음에 이어 쓰고, CSV에 적힌 살핌 표시는 눌러야 가져온다(46차).
  * 46차: 가까운 곳의 거리를 두 쪽의 요소마다 다르게 적어 한 번에 찾는다. 이슈로 적은 짝(이슈 설명의 두 GlobalId)을 알아본다.
+ * 47차: 「관통 자리」를 고르면 관이 벽·바닥을 지나는 자리를 찾는다(목록은 passview.ts, 셈은 pass.ts). 견줄 파일·요소를 고르고 색으로 짚는 일이 같아 이 탭의 한 갈래로 둔다.
  * 셈은 clash.ts, 깊이는 clashgeom.ts, 거리는 gapgeom.ts. 앱에 손대는 일은 ClashHost로만. 탭을 열 때 나눠 받는다.
  */
 import { trackExport } from 'opencad-site-kit/analytics';
 import type { Viewer3d } from 'opencad-viewer3d';
 import type { Rgba } from '../contracts';
 import type { BcfTopic } from './bcf';
-import { clashCsv, guidsOf, inTurns, KINDS, LEAST, named, PICKS, ruleText, runClashes, sizeText, viewRadius, WHYS, type ClashAsk, type ClashFile, type ClashResult, type ClashRow, type ClassPick, type FilePick, type Rule } from './clash';
+import { clashCsv, guidsOf, inTurns, KINDS, LEAST, named, PICKS, ruleText, runClashes, sizeText, viewRadius, WHYS, type ClashAsk, type ClashFile, type ClashResult, type ClashRow, type ClassPick, type FilePick, type Members, type Rule } from './clash';
 import { aim, MOST } from './clashaim';
 import { finish, trianglesOf } from './clashgeom';
 import { comparePast, GROUPS, PastError, readPast, REASONS, termsOf, turnsCsv, type Diff, type Group, type Past, type PastSide, type Terms } from './clashpast';
@@ -17,6 +18,8 @@ import { NEAR_KEY, pairKey, SeenPairs, type SeenState } from './clashseen';
 import { csvBlob } from './csv';
 import { data, h } from './dom';
 import { fmtCount, readNumber } from './format';
+import { runPasses } from './pass';
+import { PassList, type PassKit } from './passview';
 import { action, foldRow, longList, type ResultHost } from './results';
 import { uiText } from './screen';
 import { cssColor } from './visibility';
@@ -141,6 +144,12 @@ export class ClashPanel {
   /** 가까운 곳을 찾을지와 그 거리(m). 처음 값 50 mm는 스스로 정한 것이다 */
   private near = false;
   private gap = 0.05;
+  /** 아직 찾은 것이 없을 때의 안내. 고른 것에 맞춘다 */
+  private readonly intro = h('p', { class: 'empty' });
+  /** 관통 자리를 찾을지와 찾은 것, 구멍의 여유(47차) */
+  private through = false;
+  private passes: PassList | null = null;
+  private readonly spare = { spare: 0 };
   /** 가까운 곳에서 폼의 첫 줄과 함께 찾을 다른 거리들(46차) */
   private more: readonly Rule[] = [];
   /** 규칙이 여럿인 결과에서 모든 요소의 겹친 곳을 보러 갔을 때, 돌아올 첫 줄의 요소 */
@@ -181,7 +190,7 @@ export class ClashPanel {
   /** 모형을 닫을 때 */
   close(): void {
     this.stop();
-    this.result = this.past = this.diff = null;
+    this.result = this.past = this.diff = this.passes = null;
     this.ask = { ...this.ask, files: 'across' };
     this.draw();
   }
@@ -195,14 +204,15 @@ export class ClashPanel {
     const now = this.host.files() ?? [];
     const has = (k: number): boolean => now.some((x) => x.k === k);
     // 이미 바뀌었다고 알린 뒤라면 고칠 때마다 목록을 새로 그려 펼친 줄과 굴린 자리를 잃게 하지 않는다
-    if (keyOf(now) === this.drawn && (this.stale || !this.result)) return;
+    const found = (): Members | undefined => this.result ?? this.passes?.r;
+    if (keyOf(now) === this.drawn && (this.stale || !found())) return;
     // 결과에 든 파일을 걷었으면 그 줄들은 가리킬 것이 없다
-    if (this.result?.files.some((f) => !has(f.k))) {
+    if (found()?.files.some((f) => !has(f.k))) {
       this.host.spot(null);
-      this.result = this.diff = null;
+      this.result = this.diff = this.passes = null;
     }
     if (typeof this.ask.files !== 'string' && !this.ask.files.every(has)) this.ask = { ...this.ask, files: 'across' };
-    this.stale = !!this.result;
+    this.stale = !!found();
     this.draw();
   }
 
@@ -251,25 +261,37 @@ export class ClashPanel {
     return { job, bar };
   }
 
+  /** 폼에 고른 것을 찾는다 */
   private async run(ask: ClashAsk): Promise<void> {
     const files = this.host.files();
     if (!files) {
       this.host.notify('info', '형상을 다 만든 뒤에 찾을 수 있습니다.');
       return;
     }
-    const { job, bar } = this.busy('간섭을 찾는 중');
+    const { through } = this;
+    const { job, bar } = this.busy(through ? '관통 자리를 찾는 중' : '간섭을 찾는 중');
+    if (ask.files === 'across' && files.length < 2) ask = { ...ask, files: 'within' };
+    const [progress, stopped] = [(f: number): void => void (bar.value = f), (): boolean => job.stop];
     try {
-      const r = await runClashes(files, ask.files === 'across' && files.length < 2 ? { ...ask, files: 'within' } : ask, (f) => (bar.value = f), () => job.stop);
-      if (job.stop || !r) return;
-      const guids = await this.known(r);
-      if (job.stop) return;
-      this.guids = guids;
-      this.result = r;
-      this.diff = null;
-      this.stale = false;
-      this.chip = null;
-      await this.versus(job);
-      if (job.stop) return;
+      if (through) {
+        const r = await runPasses(files, ask, progress, stopped);
+        if (job.stop || !r) return;
+        this.result = this.diff = null;
+        this.passes = new PassList(r, this.kit(), this.spare);
+        this.stale = false;
+      } else {
+        const r = await runClashes(files, ask, progress, stopped);
+        if (job.stop || !r) return;
+        const guids = await this.known(r);
+        if (job.stop) return;
+        this.guids = guids;
+        this.result = r;
+        this.diff = this.passes = null;
+        this.stale = false;
+        this.chip = null;
+        await this.versus(job);
+        if (job.stop) return;
+      }
       this.finish();
       // 찾는 동안 고쳤거나 겹친 파일을 걷었다
       if (job.edited) this.changed();
@@ -336,10 +358,31 @@ export class ClashPanel {
     void this.run(this.wanted());
   }
 
-  private turn(near: boolean): void {
+  private turn(near: boolean, through = false): void {
     if (near && this.first && !this.ask.classes.some(Boolean)) this.ask = { ...this.ask, classes: this.first };
     this.first = null;
     this.near = near;
+    this.through = through;
+  }
+
+  /** 관통 자리의 목록이 이 탭에서 쓰는 것 */
+  private kit(): PassKit {
+    return {
+      host: this.host,
+      colors: COLORS,
+      who: (r, e, color) => this.who(r, e, color),
+      show: (r, { parts, title, size, at, radius }, li) => {
+        this.light(r, parts, li, { title, size }, null);
+        this.fly(at, radius);
+        this.line = true;
+        this.host.viewer()?.setAnnotations([{ kind: 'point', a: at, label: size }]);
+      },
+      overlaps: (r) => {
+        this.turn(false);
+        this.ask = { ...this.ask, ...r.ask };
+        void this.run(this.ask);
+      },
+    };
   }
 
   /** 앞에 찾은 조건으로 찾는다. 그때의 파일이 지금 없으면 다른 파일끼리 */
@@ -376,11 +419,12 @@ export class ClashPanel {
     this.lit = null;
     const r = this.result;
     const form = this.form();
+    if (this.passes) return this.el.replaceChildren(form, ...this.old(), ...this.passes.nodes);
     if (!r) {
       return this.el.replaceChildren(
         form,
         ...(this.past ? [h('p', { class: 'note' }, data(this.past.name), ' ', h('span', {}, '찾기가 끝나면 이 CSV와 견줍니다.'), ' ', this.leave())] : []),
-        h('p', { class: 'empty' }, '두 요소의 입체가 실제로 겹친 곳을 찾습니다. 면이나 모서리만 맞닿은 것은 부딪힌 것이 아닙니다. 「가까운 곳」을 고르면 겹치지 않았어도 정한 거리보다 가까운 짝을 찾습니다. 다른 IFC를 겹쳐 두면 건축·구조·설비 사이도 볼 수 있습니다. 파일은 이 기기에서만 읽습니다.'),
+        this.intro,
       );
     }
     const w = wordsOf(r);
@@ -463,7 +507,7 @@ export class ClashPanel {
       form,
       h('p', { class: 'note', role: 'status' }, w.found(fmtCount(r.elements), fmtCount(pairs), r.rules.length > 1 ? null : `${mm(r.ask.gap ?? 0)} mm`)),
       ...(r.rules.length > 1 ? [note(...r.rules.flatMap((x, i) => [i ? ' · ' : null, ...this.rule(x), ': ', h('span', {}, `${fmtCount(caught[i]!)}개`)]))] : []),
-      ...(this.stale ? [note('찾은 뒤에 바뀐 내용은 들어 있지 않습니다.', ' ', action('다시 찾기', () => void this.run(this.wanted())))] : []),
+      ...this.old(),
       ...(r.over ? [note(`겹친 짝 ${fmtCount(r.over)}개는 넣지 않았습니다.`, ' ', action('겹친 곳 찾기', () => this.overlaps(r)))] : []),
       ...(usual
         ? [
@@ -511,6 +555,11 @@ export class ClashPanel {
       ...(this.diff ? [] : [body]),
     );
     if (!this.diff) fill();
+  }
+
+  /** 찾은 뒤에 모형이 바뀌었다는 알림 */
+  private old(): HTMLElement[] {
+    return this.stale ? [h('p', { class: 'note' }, '찾은 뒤에 바뀐 내용은 들어 있지 않습니다.', ' ', action('다시 찾기', () => void this.run(this.wanted())))] : [];
   }
 
   /** 견주기를 끝내는 단추 */
@@ -725,16 +774,23 @@ export class ClashPanel {
       },
       { title: '요소의 종류마다 다른 거리를 적어 한 번에 찾습니다. 여러 줄에 걸린 짝은 거리가 가장 큰 줄로 적습니다' },
     );
-    const modes = [false, true].map((near) =>
-      action(near ? '가까운 곳' : '겹친 곳', () => {
-        this.turn(near);
+    const modes = ['겹친 곳', '가까운 곳', '관통 자리'].map((name, i) =>
+      action(name, () => {
+        this.turn(i === 1, i === 2);
         this.ask.classes.forEach((c, i) => (sides[i]!.value = c));
         mode();
       }),
     );
+    const past = this.past ? null : action('앞 결과와 견주기', () => this.input.click(), { class: 'mini clash-past', title: '앞에 저장한 간섭 CSV를 골라 새로 생긴 짝과 풀린 짝을 가립니다. 지금 결과가 없으면 그 CSV에 적힌 조건으로 찾습니다' });
     /** 고른 것에 맞는 칸으로 */
     const mode = (): void => {
-      modes.forEach((b, i) => b.setAttribute('aria-pressed', String(!!i === this.near)));
+      modes.forEach((b, i) => b.setAttribute('aria-pressed', String(i === (this.through ? 2 : +this.near))));
+      this.intro.textContent = this.through
+        ? '곧은 관·덕트가 벽·바닥·보·기둥 같은 부재의 두 면을 다 지나는 자리와 뚫을 구멍의 크기를 찾습니다. 끝만 박혔거나 나란히 묻혔거나 모서리를 스친 것은 넣지 않습니다.'
+        : '두 요소의 입체가 실제로 겹친 곳을 찾습니다. 면이나 모서리만 맞닿은 것은 부딪힌 것이 아닙니다. 「가까운 곳」을 고르면 겹치지 않았어도 정한 거리보다 가까운 짝을 찾습니다. 다른 IFC를 겹쳐 두면 건축·구조·설비 사이도 볼 수 있습니다. 파일은 이 기기에서만 읽습니다.';
+      size.hidden = this.through;
+      if (past) past.hidden = this.through;
+      go.textContent = this.through ? '관통 자리 찾기' : '간섭 찾기';
       label.textContent = this.near ? '떨어진 거리' : '최소 깊이';
       size.title = this.near ? '두 요소의 면 사이가 이보다 가까운 짝을 찾습니다. 둥근 면은 화면에 그리는 다각형으로 재어 실제보다 1~2 mm 멀게 나올 수 있습니다' : '이보다 얕게 겹친 것은 반올림으로 보고 뺍니다. 깊이는 겹친 부분 안에 들어가는 가장 큰 공의 지름입니다';
       least.value = mm(this.near ? this.gap : this.ask.least);
@@ -752,7 +808,7 @@ export class ClashPanel {
       size,
       rest,
       add,
-      h('div', { class: 'compare-acts' }, go, this.past ? null : action('앞 결과와 견주기', () => this.input.click(), { class: 'mini clash-past', title: '앞에 저장한 간섭 CSV를 골라 새로 생긴 짝과 풀린 짝을 가립니다. 지금 결과가 없으면 그 CSV에 적힌 조건으로 찾습니다' })),
+      h('div', { class: 'compare-acts' }, go, past),
       this.input,
     );
     const asked = (): Pick<ClashAsk, 'files' | 'classes'> => ({ files: files.length > 1 ? (JSON.parse(pick.value) as FilePick) : 'across', classes: picksOf(sides) });
@@ -790,7 +846,7 @@ export class ClashPanel {
   }
 
   /** 요소 한 줄: 색 점, 이름, 클래스와 파일 */
-  private who(r: ClashResult, e: number, color?: Rgba): HTMLElement {
+  private who(r: Members, e: number, color?: Rgba): HTMLElement {
     const x = named(r, e);
     const dot = h('span', { class: 'swatch', 'aria-hidden': 'true', hidden: !color });
     if (color) dot.style.background = cssColor(color);
@@ -888,11 +944,11 @@ export class ClashPanel {
     this.light(r, [{ e: x.a, color: COLORS[0] }, { e: x.b, color: COLORS[1] }], li, { title: wordsOf(r).title, size: sizeText(x) }, x);
   }
 
-  /** 요소들을 색으로 가르고 범례를 띄운 뒤 그 자리로 간다. x가 없으면(앞 CSV에만 있는 짝) 두 상자의 사이로 */
-  private light(r: ClashResult, parts: { e: number; color: Rgba }[], li: HTMLElement, words: { title: string; size: string }, x?: ClashRow): void {
+  /** 요소들을 색으로 가르고 범례를 띄운 뒤 그 자리로 간다. x가 없으면(앞 CSV에만 있는 짝) 두 상자의 사이로, null이면 부르는 쪽이 간다 */
+  private light(r: Members, parts: { e: number; color: Rgba }[], li: HTMLElement, words: { title: string; size: string }, x?: ClashRow | null): void {
     this.unlit();
     const colors = new Map<string, Rgba>();
-    for (const { e, color } of parts) for (const m of this.host.meshesOf(r.files[r.file[e]!]!.k, r.id[e]!)) colors.set(m, color);
+    for (const { e, color } of parts) for (const id of r.own?.(e) ?? [r.id[e]!]) for (const m of this.host.meshesOf(r.files[r.file[e]!]!.k, id)) colors.set(m, color);
     const legend = h(
       'section',
       { class: 'legend clash-legend', 'aria-label': words.title },
@@ -900,17 +956,17 @@ export class ClashPanel {
       h('div', { class: 'legend-list' }, ...parts.map(({ e, color }) => h('div', { class: 'legend-item' }, this.who(r, e, color)))),
     );
     // 치수선과 측정은 같은 덧그림을 쓴다
-    if (x?.to) this.host.measuring(true);
+    if (x === null || x?.to) this.host.measuring(true);
     this.host.spot(colors, legend);
     const [a, b] = [parts[0]!.e, parts.at(-1)!.e];
     const mid = (k: number): number => (Math.max(r.boxes[a * 6 + k]!, r.boxes[b * 6 + k]!) + Math.min(r.boxes[a * 6 + k + 3]!, r.boxes[b * 6 + k + 3]!)) / 2;
-    this.go(r, x ?? { a, b, depth: 0, at: [mid(0), mid(1), mid(2)], kind: 'cross', why: 0 });
+    if (x !== null) this.go(r, x ?? { a, b, depth: 0, at: [mid(0), mid(1), mid(2)], kind: 'cross', why: 0 });
     this.lit = li.querySelector('button');
     this.lit?.classList.add('on');
   }
 
   /** 두 요소의 삼각형들(너무 많으면 비운다 — 가리는지 보지 않고 선이 보이는 쪽으로만 돈다) */
-  private soups(r: ClashResult, x: ClashRow): Float64Array[] {
+  private soups(r: Members, x: ClashRow): Float64Array[] {
     const files = this.host.files() ?? [];
     const meshes = [x.a, x.b].flatMap((e) => {
       const { k } = r.files[r.file[e]!]!;
@@ -921,17 +977,25 @@ export class ClashPanel {
   }
 
   /** 그 자리로 간다. 떨어진 짝이면 두 점을 잇는 치수선을 그리고, 그 사이가 보이는 쪽으로 돌아선다 */
-  private go(r: ClashResult, x: ClashRow): void {
+  private go(r: Members, x: ClashRow): void {
     const v = this.host.viewer();
     if (!v) return;
     const cam = v.getCamera();
     const to = x.to ?? x.at;
-    const { clientWidth: w, clientHeight: t } = v.canvas;
-    const wide = Math.min(1, w / (t || 1) || 1);
-    void v.flyTo({ ...cam, ...(x.to ? aim(this.soups(r, x), x.at, x.to, cam) : {}), target: x.at.map((q, k) => (q + to[k]!) / 2) as [number, number, number], distance: (viewRadius(r, x) * 1.5) / (Math.tan(cam.fovY / 2) * wide) });
+    this.fly(x.at.map((q, k) => (q + to[k]!) / 2) as [number, number, number], viewRadius(r, x), x.to && aim(this.soups(r, x), x.at, x.to, cam));
     if (!x.to) return;
     this.line = true;
     v.setAnnotations([x.depth ? { kind: 'distance', a: x.at, b: to, label: sizeText(x) } : { kind: 'point', a: x.at, label: sizeText(x) }]);
+  }
+
+  /** 보던 방향(turn을 주면 그 방향)에서 그 자리가 반지름만큼 들게 다가간다 */
+  private fly(target: [number, number, number], radius: number, turn?: object): void {
+    const v = this.host.viewer();
+    if (!v) return;
+    const cam = v.getCamera();
+    const { clientWidth: w, clientHeight: t } = v.canvas;
+    const wide = Math.min(1, w / (t || 1) || 1);
+    void v.flyTo({ ...cam, ...turn, target, distance: (radius * 1.5) / (Math.tan(cam.fovY / 2) * wide) });
   }
 
   private async issue(r: ClashResult, x: ClashRow): Promise<void> {

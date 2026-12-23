@@ -16,7 +16,7 @@ import type { LineSet3d, Mesh3d, Viewer3d } from 'opencad-viewer3d';
 import { TREE_SPACE, type ExpressId, type GridLines, type ModelIndexData, type Rgba } from '../contracts';
 import { fitMaps, fitPoints, frameOf, into, mapGap, otherCrs, seated, seatedBox, type Box, type Fit, type Frame, type P3, type Pose, type Seat } from './align';
 import { alignDialog, PointPicker, poseText } from './alignview';
-import type { ClashFile } from './clash';
+import type { ClashFile, Place } from './clash';
 import { Cancelled, ModelClient, openErrorText, OUT_OF_MEMORY, propsErrorText, type Stage } from './client';
 import { data, h, icon, setPressed, type ToastAction, type ToastKind } from './dom';
 import { fmtCount } from './format';
@@ -613,7 +613,11 @@ export class Overlays {
     return this.layers.flatMap((l) => {
       if (!l.ready || !l.tree || !unit) return [];
       const { parts, raw } = l;
-      return [{ k: l.k, name: l.name, client: l.client, tree: l.tree, meshes: l.rooms ? l.meshes.filter((m) => !raw!.rooms.has(elementOf(m))) : l.meshes, box: (id: ExpressId) => parts.get(id)?.box, failed: l.failed, ...(l.pose ? { moved: poseText(l.pose, unit) } : {}) }];
+      const place = (): Place => {
+        const f = frameOf(l.pose, this.seat(l, this.host.first()!));
+        return { index: raw!.index, into: (p) => into(f, p) };
+      };
+      return [{ k: l.k, name: l.name, client: l.client, tree: l.tree, meshes: l.rooms ? l.meshes.filter((m) => !raw!.rooms.has(elementOf(m))) : l.meshes, box: (id: ExpressId) => parts.get(id)?.box, failed: l.failed, place, ...(l.pose ? { moved: poseText(l.pose, unit) } : {}) }];
     });
   }
 

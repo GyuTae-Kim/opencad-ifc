@@ -29,4 +29,6 @@ export interface TieData {
   up: Uint32Array;
   /** 관계가 적힌 짝 [a, b, 까닭(TIED)]씩 */
   pairs: Uint32Array;
+  /** 개구부가 뚫린 요소들 — 관통 자리를 볼 때(47차). 개구부 자체의 형상은 만들지 않는다 */
+  holed: Uint32Array;
 }
