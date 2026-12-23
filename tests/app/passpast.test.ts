@@ -283,6 +283,22 @@ describe('알 수 없는 것과 이어 견주기', () => {
     expect(told(dead, await compare(dead, await saved(all)))).toEqual(['그대로 가', '그대로 덕트', '알 수 없음 나 (9)', '알 수 없음 다 (9)']);
   });
 
+  it('열지 않은 파일의 요소 하나만 다른 파일로 옮겨 갔으면 나머지는 열지 않은 파일이다. 파일을 합친 것이면 없는 것은 지워진 것이다', async () => {
+    const [A, B] = [PIPES[0]!, [PIPES[1]!, PIPES[2]!, pipe(33, '라', 7000), pipe(34, '마', 8000)]];
+    const names = ['건축.ifc', '배관.ifc', '덕트.ifc'];
+    const was = await saved(await run([ARCH, file([A]), file(B)], {}, names));
+    const now = async (parts: Part[], own = '배관.ifc'): Promise<string[]> => {
+      const r = await run([ARCH, file(parts)], {}, ['건축.ifc', own]);
+      return told(r, await compare(r, was));
+    };
+    // 「나」만 배관 파일로 옮기고 덕트 파일은 열지 않았다
+    expect(await now([A, B[0]!])).toEqual(['그대로 가', '그대로 나', '열지 않은 파일 다', '열지 않은 파일 라', '열지 않은 파일 마']);
+    // 덕트 파일을 배관 파일에 합치며 「마」를 지웠다
+    expect(await now([A, ...B.slice(0, 3)])).toEqual(['그대로 가', '그대로 나', '그대로 다', '그대로 라', '요소가 지워짐 마']);
+    // 이름을 바꾼 덕트 파일만 열었고 셋이 지워졌다: 배관 파일은 열지 않은 것이다
+    expect(await now([B[0]!], '덕트-2차.ifc')).toEqual(['그대로 나', '열지 않은 파일 가', '요소가 지워짐 다', '요소가 지워짐 라', '요소가 지워짐 마']);
+  });
+
   it('견준 결과를 저장한 CSV를 다시 고르면, 그때 있던 것만 앞의 것이고 보지 못한 것은 마지막 값으로 이어 간다', async () => {
     const [p1, p2] = [file(PIPES.slice(0, 2)), file([PIPES[2]!])];
     const first = await run([ARCH, p1, p2]);

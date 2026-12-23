@@ -534,12 +534,21 @@ function* prism(f: Pick<Family, 'n' | 'u' | 'v'>, A: readonly P2[], z0: number, 
   return yield* shapeOf([{ id: 'prism', positions: pos as unknown as Float32Array, indices: Uint32Array.from(idx), color: [1, 1, 1, 1], closed: true }]);
 }
 
-/** 관의 방향에 수직인 단면에서 둥근지 본다: 꼭짓점이 모두 가운데에서 같은 거리(반지름의 0.4 % 안)이고 여덟이 넘어야 한다. 지름은 꼭짓점을 지나는 원의 것 */
-function roundOf(Q: readonly P2[]): number {
-  if (Q.length < 8) return 0;
-  const { c } = middle(Q);
-  const [least, most] = Q.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1])).reduce(([a, b], r) => [Math.min(a!, r), Math.max(b!, r)], [Infinity, 0]) as P2;
-  return most - least <= Math.max(2e-4, most * 0.004) ? most * 2 : 0;
+/**
+ * 관의 방향에 수직인 단면에서 둥근지 본다: 가운데에서 같은 거리(반지름의 0.4 % 안)인 꼭짓점이 45°마다는 있어야 한다. 지름은 꼭짓점을 지나는 원의 것.
+ * 관을 자르면 옆면을 이룬 삼각형의 대각선에서 변 위의 점도 나온다. 좌표가 Float32라 원점에서 1 km면 0.06 mm씩 끊겨 껍질을 만들 때(0.01 mm) 다 빠지지 않으므로,
+ * 이웃한 두 꼭짓점을 잇는 변에서 0.1 mm 안에 놓인 점은 보지 않는다(49차 — 전에는 원점에서 먼 모형의 둥근 관이 네모로 나왔다)
+ */
+function roundOf(P: readonly P2[]): number {
+  if (P.length < 8) return 0;
+  const { c } = middle(P);
+  const far = P.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1]));
+  const most = far.reduce((a, b) => Math.max(a, b), 0);
+  const near = far.map((r) => most - r <= Math.max(2e-4, most * 0.004));
+  const on = P.filter((_, i) => near[i]);
+  if (on.length < 8 || on.some((p, i) => Math.hypot(p[0] - on[(i + 1) % on.length]![0], p[1] - on[(i + 1) % on.length]![1]) > most * 0.78)) return 0;
+  const S = sidesOf(on);
+  return P.every((p, i) => near[i] || Math.abs(outside(S, p)) <= 1e-4) ? most * 2 : 0;
 }
 
 /** 면에서 자른 단면 P와 기울기 D(면에 곧은 1 m마다 면 위에서 가는 만큼)로 크기와 자리를 적는다 */

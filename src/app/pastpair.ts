@@ -211,8 +211,10 @@ export async function* pairUp(q: Lines): AsyncGenerator<void, Paired> {
     ids?.forEach((id, i) => id && (found.get(ask[i]!) ?? found.set(ask[i]!, []).get(ask[i]!)!).push([f, id]));
     yield;
   }
+  /** 지금 그 이름이 없지만 이름이 바뀌었거나 다른 파일에 합쳐져 열려 있는 앞 파일들(left가 정한다) */
+  const merged = new Set<string>();
   /** 그 파일, 이름이 바뀐 파일, 두 판이 아닌 다른 파일로 옮겨 간 것의 차례. 그 파일을 열지 않았으면 파일을 합친 것이 드러났을 때만 다른 파일에서 찾는다 */
-  const opened = (file: string): boolean => nowNames.has(file) || places.has(file);
+  const opened = (file: string): boolean => nowNames.has(file) || merged.has(file);
   const spot = (s: Side, joined = opened(s.file)): Spot | undefined => {
     const list = found.get(s.guid) ?? [];
     const at = (fits: (f: string) => boolean): Spot | undefined => list.find(([f]) => fits(r.files[f]!.name));
@@ -235,11 +237,32 @@ export async function* pairUp(q: Lines): AsyncGenerator<void, Paired> {
     left: () => {
       const alone: number[] = [];
       for (let j = 0; j < rows.length; j++) if (!used[j]) alone.push(j);
-      for (const j of alone)
-        for (const s of rows[j]!.sides) {
-          const at = spot(s);
-          if (at) lies(s.file, at[0]);
+      const seek = (joined?: false): void => {
+        for (const j of alone)
+          for (const s of rows[j]!.sides) {
+            const at = spot(s, joined);
+            if (at) lies(s.file, at[0]);
+          }
+      };
+      seek(false);
+      // 이름이 없어진 앞 파일의 요소가 지금 연 파일에 있어도 한둘이면 그것만 옮겨 간 것이고, 그 파일은 열지 않은 것이다(49차 — 전에는 하나만 옮겨 가도 나머지를 모두 지워졌다고 했다).
+      // 적힌 요소의 절반이 있거나, 이름이 새로운 지금 파일에 가장 많이 옮겨 온 파일이라야 열린 것으로 본다
+      const kept = new Map<string, Map<string, boolean>>();
+      rows.forEach(({ sides }, j) => {
+        for (const { file, guid } of sides) {
+          if (nowNames.has(file) || !places.has(file)) continue;
+          const own = kept.get(file) ?? kept.set(file, new Map()).get(file)!;
+          own.set(guid, !!own.get(guid) || !!used[j] || found.has(guid));
         }
+      });
+      const main = new Map<number, [file: string, n: number]>();
+      for (const [file, own] of kept) {
+        const n = [...own.values()].filter(Boolean).length;
+        if (n * 2 >= own.size) merged.add(file);
+        for (const f of places.get(file)!) if (alike(file, r.files[f]!.name) && n > (main.get(f)?.[1] ?? 0)) main.set(f, [file, n]);
+      }
+      for (const [file] of main.values()) merged.add(file);
+      seek();
       const want = new Set<number>();
       for (const list of found.values()) for (const [f, id] of list) want.add(f * FAR + id);
       if (want.size) for (let e = 0; e < r.id.length; e++) if (want.has(r.file[e]! * FAR + r.id[e]!)) elements.set(r.file[e]! * FAR + r.id[e]!, e);
