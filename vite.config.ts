@@ -45,6 +45,6 @@ export default defineConfig({
     // .runtime/(확인용 표본·임시 파일)이 바뀌어도 페이지를 다시 읽지 않는다
     watch: { ignored: ['**/.runtime/**'] },
   },
-  // 53차: 아무 일 없이 오래 기다리는 시험을 알리고 막는다(tests/idle-wait.ts)
-  test: { include: ['tests/**/*.test.ts'], testTimeout: 120_000, setupFiles: ['./tests/idle-wait.ts'], ...localWorkers },
+  // 53차: 아무 일 없이 오래 기다리는 시험을 알리고 막는다(tests/idle-wait.ts). 61차: 파일이 끝난 뒤 울리는 시계를 부르지 않는다(tests/file-end-timers.ts — 첫째여야 모든 시계를 본다)
+  test: { include: ['tests/**/*.test.ts'], testTimeout: 120_000, setupFiles: ['./tests/file-end-timers.ts', './tests/idle-wait.ts'], ...localWorkers },
 });

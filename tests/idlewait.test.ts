@@ -5,8 +5,8 @@ import { checkIdle, IDLE_MAX } from './idle-wait';
 
 afterEach(() => vi.useRealTimers());
 
-it('모든 시험 파일 앞에서 읽힌다', () => {
-  expect((config as { test: { setupFiles: string[] } }).test.setupFiles).toContain('./tests/idle-wait.ts');
+it('모든 시험 파일 앞에서 읽힌다. 시계 지킴이(file-end-timers.ts)가 첫째라 뒤에 걸리는 시계를 모두 본다', () => {
+  expect((config as { test: { setupFiles: string[] } }).test.setupFiles).toEqual(['./tests/file-end-timers.ts', './tests/idle-wait.ts']);
 });
 it('1초부터 알리고, IDLE_MAX부터 실패한다', () => {
   const said: string[] = [];
