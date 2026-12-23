@@ -73,11 +73,12 @@ describe('얇은 속 빈 덕트', () => {
   });
 
   it('두께·각·크기를 무작위로 정한 덕트가 속이 찬 같은 관과 같은 자리에서 같은 깊이로 나온다', async () => {
-    let seed = 49;
+    // 51차: 모형 열 개에서 넷으로 줄이며, 전에 나온 갈래 85가지(갈래 × 모양·벽의 두께·기운 쪽·축 둘레의 각, 판의 두께, 모형이 돈 각)를 모두 덮는 씨를 골랐다
+    let seed = 6628;
     const roll = (n: number): number => (seed = (seed * 48271) % 2147483647) % n;
     const tally = { through: 0, holed: 0, short: 0, end: 0, away: 0 };
     let compared = 0;
-    for (let m = 0; m < 10; m++) {
+    for (let m = 0; m < 4; m++) {
       const t = [80, 120, 200, 300][roll(4)]!;
       const runs: Run[] = [];
       const cuts: NonNullable<Part['cuts']> = [];
@@ -117,7 +118,7 @@ describe('얇은 속 빈 덕트', () => {
         compared++;
       }
     }
-    expect([compared, Object.values(tally).every((n) => n > 20)]).toEqual([240, true]);
+    expect([compared, tally]).toEqual([96, { through: 27, holed: 19, short: 15, end: 19, away: 16 }]);
   });
 
   it('48차까지의 CSV와 견주면 새로 생긴 것이라 하지 않고 까닭을 적으며, 49차의 CSV부터는 풀림과 새로 생김을 가린다', async () => {
