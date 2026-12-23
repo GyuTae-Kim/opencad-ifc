@@ -38,7 +38,7 @@ function resultOf(files: Src[], pairs: Pair[], gap: number | null, least = 3): C
     })) as unknown as ClashResult['files'],
     file: Uint16Array.from(files.flatMap((f, i) => f.guids.map(() => i))),
     id: Uint32Array.from(files.flatMap((f) => f.guids.map((_, i) => i + 1))),
-    kind: new Uint8Array(total),
+    kind: new Uint16Array(total),
     boxes: new Float64Array(total * 6),
     rules,
     rule: () => 0,

@@ -6,12 +6,18 @@
  * - 켜마다 부품으로 나뉜 벽은 그 전체를 한 부재로 본다: 켜마다 한 줄이 아니라 두께를 합친 한 줄이다
  * - 부재마다 관의 상자가 닿은 것만 본다(상자 나무): n·log n + 닿은 짝의 수
  * - 한 벽을 나란히 지나는 관들은 묶지 않는다: 하나로 뚫을지 저마다 뚫을지는 사람이 정한다
+ *
+ * 구멍 요청(48차): 설비 쪽이 「여기에 구멍을 내 달라」고 적은 상자(TIE.ASK — 무엇을 요청으로 보는지는 ifc/model/ties.ts)가 있으면 셋을 더 본다.
+ * - 요청마다 걸친 부재와, 두 면을 다 지나는지, 그 자리에 개구부가 이미 났는지
+ * - 관통 자리마다 요청에 담기는지: 부재의 두 면 사이에 든 관의 기둥이 요청 밖으로 3 mm 넘게 나가지 않으면 담긴 것이다
+ * - 닿는 설비가 없는 요청
+ * 요청은 견줄 짝의 한쪽이 아니라 둘 사이에 낀 것이라, 고른 파일의 것이면 「다른 파일끼리」와 고른 클래스에 매이지 않고 모든 부재·설비와 맞춘다
  */
 import type { ExpressId, TieData } from '../contracts';
 import { TIE, TREE_SPATIAL } from '../contracts';
 import { fits, guidsOf, inTurns, LEAST, named, partsOf, picked, Shapes, type ClashFile, type ClassPick, type FilePick, type Members, type Part } from './clash';
-import { BoxTree, type Shape } from './clashgeom';
-import { passesOf, WIDEST, type Doubt, type End, type Miss, type Pass, type State } from './passgeom';
+import { BoxTree, clashOf, type Shape } from './clashgeom';
+import { fitOf, passesOf, plotsOf, sizeAlone, WIDEST, type Doubt, type End, type Fit, type Miss, type Pass, type Plot, type PlotState, type State } from './passgeom';
 
 export interface PassAsk {
   files: FilePick;
@@ -22,15 +28,28 @@ export interface Near {
   tag: string;
   far: number;
 }
-export interface PassRow extends Pass {
+/** 자리의 층(없으면 null)과 그 바닥에서 가운데까지의 높이(m), 가까운 격자 축 */
+export interface Where {
+  floor: { name: string; z: number } | null;
+  up: number;
+  axes: Near[];
+}
+export interface PassRow extends Pass, Where {
   /** 관과 부재의 번호. 속에서 이어진 두 관이면 다른 관도 */
   run: number;
   part: number;
   also: number;
-  /** 층(없으면 null)과 그 바닥에서 가운데까지의 높이(m) */
-  floor: { name: string; z: number } | null;
-  up: number;
-  axes: Near[];
+  /** 구멍 요청과 맞춘 것과 그 요청의 번호(없으면 -1). 견준 파일에 요청이 없으면 null */
+  fit: Fit | 'bare' | null;
+  ask: number;
+}
+/** 구멍 요청 하나가 부재 하나에 걸친 꼴(48차) */
+export interface AskRow extends Plot, Where {
+  ask: number;
+  /** 걸친 부재(없으면 -1) */
+  part: number;
+  /** 요청에 닿은 설비의 수 */
+  runs: number;
 }
 export interface PassResult extends Members {
   ask: PassAsk;
@@ -38,6 +57,10 @@ export interface PassResult extends Members {
   own(e: number): readonly ExpressId[];
   /** 층의 차례, 그 안에서 부재의 차례 */
   list: PassRow[];
+  /** 구멍 요청의 수와, 요청이 걸친 부재마다 한 줄(걸친 것이 없으면 요청에 한 줄), 요청과 맞춘 설비의 수(48차) */
+  asked: number;
+  asks: AskRow[];
+  mep: number;
   /** 겹쳤지만 지나지 않은 짝의 수(까닭마다) */
   missed: Record<Miss, number>;
   runs: number;
@@ -73,9 +96,11 @@ interface Item {
   /** 고른 두 쪽 가운데 드는 쪽(비트): 관으로, 부재로 */
   run: number;
   part: number;
+  /** 구멍 요청이거나, 요청과 맞출 부재·설비 */
+  role: 'ask' | 'host' | 'mep' | null;
 }
 
-const OTHER = TIE.REBAR | TIE.BOLT | TIE.GROUND | TIE.SKIP;
+const OTHER = TIE.REBAR | TIE.BOLT | TIE.GROUND | TIE.SKIP | TIE.ASK;
 /** 고른 두 쪽 가운데 어느 쪽에 드는지(비트). 클래스를 직접 고른 것은 뜻이 다른 것만 아니면 받는다 */
 const sideOf = (classes: PassAsk['classes'], kind: number, cls: string, own: number, not: number): number =>
   classes.reduce((bits, pick, i) => (fits(pick, kind, cls) && (kind & own || (pick === cls && !(kind & (not | OTHER)))) ? bits | (1 << i) : bits), 0);
@@ -84,6 +109,8 @@ export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][
   const wanted = (f: number): boolean => typeof ask.files === 'string' || ask.files.includes(files[f]!.k);
   const items: Item[] = [];
   const places = files.map(siteOf);
+  /** 고른 파일에 구멍 요청이 있는지. 없으면 고른 두 쪽만 본다 */
+  const asking = files.some((_, f) => wanted(f) && parts[f]!.some((p) => (kinds[f]!.get(p.id) ?? 0) & TIE.ASK));
   for (const [f, src] of files.entries()) {
     if (!wanted(f)) continue;
     const { tree } = src;
@@ -105,15 +132,17 @@ export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][
     for (const [i, p] of parts[f]!.entries()) {
       if (!(i & 0xfff) && i) yield;
       const k = kind(p.id);
-      if (k & TIE.SKIP) continue;
+      if (k & TIE.ASK) items.push({ f, id: p.id, ids: [p.id], meshes: p.meshes, box: Float64Array.from(p.box), run: 0, part: 0, role: 'ask' });
+      if (k & (TIE.SKIP | TIE.ASK)) continue;
       const top = k & TIE.CAST ? whole(p.id) : p.id;
       const run = sideOf(ask.classes, k, cls(p.id), TIE.MEP, TIE.CAST);
       let part = sideOf(ask.classes, kind(top), cls(top), TIE.CAST, TIE.MEP);
       let id = top;
       // 부품의 클래스를 직접 골랐으면 부품마다 본다
-      if (!part && top !== p.id) part = sideOf(ask.classes, k, cls((id = p.id)), TIE.CAST, TIE.MEP);
-      if (!run && !part) continue;
-      const had = part ? groups.get(id) : undefined;
+      if (!part && top !== p.id && (part = sideOf(ask.classes, k, cls(p.id), TIE.CAST, TIE.MEP))) id = p.id;
+      const role = !asking ? null : part || k & TIE.CAST ? 'host' : run || k & TIE.MEP ? 'mep' : null;
+      if (!run && !part && !role) continue;
+      const had = part || role === 'host' ? groups.get(id) : undefined;
       if (had) {
         had.ids.push(p.id);
         for (const m of p.meshes) had.meshes.push(m);
@@ -123,9 +152,9 @@ export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][
         }
         continue;
       }
-      const it: Item = { f, id, ids: [p.id], meshes: [...p.meshes], box: Float64Array.from(p.box), run, part };
+      const it: Item = { f, id, ids: [p.id], meshes: [...p.meshes], box: Float64Array.from(p.box), run, part, role };
       items.push(it);
-      if (part) groups.set(id, it);
+      if (part || role === 'host') groups.set(id, it);
     }
   }
 
@@ -141,26 +170,48 @@ export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][
   const all = items.map((_, i) => i);
   const [runs, members] = [all.filter((e) => items[e]!.run), all.filter((e) => items[e]!.part)];
   const [runTree, partTree] = [yield* grown(runs), yield* grown(members)];
+  const [asks, hosts, meps] = (['ask', 'host', 'mep'] as const).map((k) => all.filter((e) => items[e]!.role === k)) as [number[], number[], number[]];
+  const [askTree, hostTree, mepTree] = [yield* grown(asks), yield* grown(hosts), yield* grown(meps)];
+  const around = (box: ArrayLike<number>): Float64Array => Float64Array.from(box, (v, k) => (k < 3 ? v - LEAST : v + LEAST));
+  const isHoled = (x: Item): boolean => [x.id, ...x.ids].some((id) => holed[x.f]!.has(id));
+  const steps = runs.length + asks.length;
   const list: PassRow[] = [];
   const missed: Record<Miss, number> = { end: 0, along: 0, edge: 0 };
   /** 부재마다 한쪽으로 들어와 속에서 끝난 관들. counted는 겹쳐서 수에 든 것 */
   const ends = new Map<number, { e: number; end: End; counted: boolean }[]>();
-  const row = (run: number, part: number, also: number, p: Pass): void => {
-    const f = items[part]!.f;
+  /** 자리의 층과 격자: 요소 e의 파일에서 읽고, 거기 없으면 다른 파일에서 */
+  const where = (e: number, at: Pass['at']): Where => {
+    const { f, id } = items[e]!;
     const pick = <T>(of: (x: Site) => readonly T[]): { from: number; list: readonly T[] } => {
       const from = [f, ...places.keys()].find((i) => of(places[i]!).length);
       return { from: from ?? -1, list: from === undefined ? [] : of(places[from]!) };
     };
     const floors = pick((x) => x.floors);
-    const { floor, up } = levelOf(floors.list, floors.from === f ? files[f]!.tree : null, items[part]!.id, p.at[2]);
-    list.push({ ...p, run, part, also, floor, up, axes: nearAxes(pick((x) => x.axes).list, p.at) });
+    return { ...levelOf(floors.list, floors.from === f ? files[f]!.tree : null, id, at[2]), axes: nearAxes(pick((x) => x.axes).list, at) };
   };
+  /** 관의 기둥을 담는 요청. 하나가 담으면 그것이고, 둘 넘게 걸치는데 어느 하나도 담지 못하거나 관의 꼴이 분명하지 않으면 알 수 없음 */
+  function* matched(bar: Shape, vague: boolean): Generator<void, Pick<PassRow, 'fit' | 'ask'>> {
+    if (!asks.length) return { fit: null, ask: -1 };
+    let [fit, ask, near] = ['bare' as Fit | 'bare', -1, 0];
+    for (const i of askTree.hits(around(bar.box))) {
+      const s = yield* shapes.of(asks[i]!);
+      const got = s && (yield* fitOf(bar, s));
+      if (!got) continue;
+      near++;
+      if (fit === 'bare' || got === 'in') [fit, ask] = [got, asks[i]!];
+      if (got === 'in') break;
+    }
+    return { fit: fit !== 'bare' && (vague || (near > 1 && fit !== 'in')) ? 'unsure' : fit, ask };
+  }
+  function* add(run: number, part: number, also: number, p: Pass, bar: Shape): Generator<void, void> {
+    list.push({ ...p, run, part, also, ...where(part, p.at), ...(yield* matched(bar, p.doubt === 'split' || p.doubt === 'bent')) });
+  }
   for (const [i, at] of runTree.order.entries()) {
-    progress(i / runs.length);
+    progress(i / steps);
     yield;
     const r = runs[at]!;
     const a = items[r]!;
-    for (const m of partTree.hits(a.box.map((v, k) => (k < 3 ? v - LEAST : v + LEAST)))) {
+    for (const m of partTree.hits(around(a.box))) {
       const e = members[m]!;
       const b = items[e]!;
       // 고른 두 쪽이 서로 엇갈려야 한 짝이다
@@ -169,8 +220,8 @@ export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][
       const s = yield* shapes.of(r);
       const t: Shape | null = s && (yield* shapes.of(e));
       if (!s || !t) continue;
-      const got = yield* passesOf(s, t, [b.id, ...b.ids].some((id) => holed[b.f]!.has(id)));
-      for (const p of got.list) row(r, e, -1, p);
+      const got = yield* passesOf(s, t, isHoled(b));
+      for (const [i, p] of got.list.entries()) yield* add(r, e, -1, p, got.bars[i]!);
       if (got.miss) missed[got.miss]++;
       for (const end of got.ends) (ends.get(e) ?? ends.set(e, []).get(e)!).push({ e: r, end, counted: got.miss === 'end' });
     }
@@ -190,12 +241,37 @@ export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][
         return y.end.to - to <= LEAST || bridged(x.e, y.e, pass.at.map((v, k) => v + pass.dir[k]! * back));
       });
       if (!y) continue;
-      row(x.e, e, y.e, pass);
+      yield* add(x.e, e, y.e, pass, yield* x.end.bar());
       for (const z of [x, y]) if (z.counted) missed.end--;
     }
   }
+  const told: AskRow[] = [];
+  for (const [i, ask] of asks.entries()) {
+    progress((runs.length + i) / steps);
+    yield;
+    const s = yield* shapes.of(ask);
+    if (!s) continue;
+    const near = around(items[ask]!.box);
+    let touched = 0;
+    for (const m of mepTree.hits(near)) {
+      yield;
+      const t = yield* shapes.of(meps[m]!);
+      // 판이 얇은 속 빈 덕트는 겹친 데에 3 mm의 공이 들지 않으므로, 요청을 뚫고 지나는지도 본다
+      if (t && ((yield* clashOf(t, s, LEAST)) || (yield* passesOf(t, s, false)).list.length)) touched++;
+    }
+    const plots: (Plot & { part: number })[] = [];
+    for (const m of hostTree.hits(near)) {
+      yield;
+      const t = yield* shapes.of(hosts[m]!);
+      if (t) for (const p of yield* plotsOf(s, t, isHoled(items[hosts[m]!]!))) plots.push({ ...p, part: hosts[m]! });
+    }
+    if (!plots.length) plots.push({ ...(yield* sizeAlone(s, 'away')), part: -1 });
+    for (const p of plots) told.push({ ...p, ask, runs: touched, ...where(p.part < 0 ? ask : p.part, p.at) });
+  }
   progress(1);
-  list.sort((x, y) => (x.floor?.z ?? -Infinity) - (y.floor?.z ?? -Infinity) || x.part - y.part || x.at[0] - y.at[0] || x.at[1] - y.at[1] || x.at[2] - y.at[2]);
+  const order = (x: Where & Pick<Pass, 'at'>, y: Where & Pick<Pass, 'at'>, own: number): number => (x.floor?.z ?? -Infinity) - (y.floor?.z ?? -Infinity) || own || x.at[0] - y.at[0] || x.at[1] - y.at[1] || x.at[2] - y.at[2];
+  list.sort((x, y) => order(x, y, x.part - y.part));
+  told.sort((x, y) => order(x, y, x.ask - y.ask));
   const boxes = new Float64Array(n * 6);
   items.forEach((x, i) => boxes.set(x.box, i * 6));
   return {
@@ -206,6 +282,9 @@ export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][
     boxes,
     own: (e) => items[e]!.ids,
     list,
+    asked: asks.length,
+    asks: told,
+    mep: meps.length,
     missed,
     runs: runs.length,
     parts: members.length,
@@ -284,6 +363,10 @@ export const DOUBTS: Record<Doubt, string> = {
   curved: '두 면이 평평하지 않거나 나란하지 않음',
   joined: '두 관이 부재 속에서 이어짐',
 };
+/** 요청이 부재에 걸친 꼴의 이름(48차) */
+export const PLOTS: Record<PlotState, string> = { none: '개구부 없음', short: '개구부 모자람', hole: '개구부 있음', part: '두 면을 다 지나지 않음', edge: '가장자리에 걸침', away: '걸친 부재 없음', unsure: '확실하지 않음' };
+/** 관통 자리와 요청을 맞춘 것의 이름 */
+export const FITS: Record<Fit | 'bare', string> = { in: '요청에 담김', off: '요청을 벗어남', bare: '요청 없음', unsure: '요청 확인 필요' };
 /** 여유와 같게 보일 만큼(m)은 모자란 것이 아니다 */
 const SAME = 5e-5;
 /** 구멍은 있지만 정한 여유보다 좁은지 */
@@ -307,18 +390,26 @@ const HEAD = [
   '지름 (mm)', '폭 (mm)', '높이 (mm)', '돌아간 각 (°)', '부재 두께 (mm)', '비스듬한 각 (°)', '겹친 깊이 (mm)', '구멍 벽까지 (mm)',
   '정한 여유 (mm)', '필요한 구멍 지름 (mm)', '필요한 구멍 폭 (mm)', '필요한 구멍 높이 (mm)', 'X (m)', 'Y (m)', 'Z (m)',
 ];
-/** 저장할 표. shift는 첫 모형의 원점 — 자리는 모형 좌표(m). 옮겨 견준 파일이 있으면 옮긴 만큼을 뒤에 더한다 */
-export async function passSheet(r: PassResult, list: readonly PassRow[], spare: number, shift: readonly number[], text: (ko: string) => string): Promise<(string | number)[][]> {
-  const guids = await guidsOf(r, list.flatMap((x) => [x.part, x.run, ...(x.also < 0 ? [] : [x.also])]));
-  const whom = (e: number): string[] => {
+/** 요소의 [파일, 클래스, 이름, GlobalId]. 없으면(-1) 빈 칸 넷 */
+const whomOf =
+  (r: PassResult, guids: ReadonlyMap<number, string>) =>
+  (e: number): string[] => {
+    if (e < 0) return ['', '', '', ''];
     const x = named(r, e);
     return [r.files[x.file]!.name, x.cls, x.name, guids.get(e) ?? ''];
   };
+const some = (v: number, on: unknown = v): number | string => (on ? mm(v) : '');
+const placeCells = (x: Where): (string | number)[] => [x.floor?.name ?? '', some(x.up, x.floor), ...[0, 1].flatMap((i) => [x.axes[i]?.tag ?? '', some(x.axes[i]?.far ?? 0, x.axes[i])])];
+const leanCell = (x: Pick<Pass, 'angle'>): string | number => (Number.isFinite(x.angle) ? Number(x.angle.toFixed(1)) : '');
+const gapCell = (gap: number | null): string | number => (gap === null ? '' : gap === Infinity ? `> ${WIDEST * 1000}` : mm(gap));
+
+/** 저장할 표. shift는 첫 모형의 원점 — 자리는 모형 좌표(m). 구멍 요청이 있으면 맞춘 것을(48차), 옮겨 견준 파일이 있으면 옮긴 만큼을 뒤에 더한다 */
+export async function passSheet(r: PassResult, list: readonly PassRow[], spare: number, shift: readonly number[], text: (ko: string) => string): Promise<(string | number)[][]> {
+  const whom = whomOf(r, await guidsOf(r, list.flatMap((x) => [x.part, x.run, x.also, x.ask].filter((e) => e >= 0))));
   const shifted = r.files.some((f) => f.moved);
-  const by = (e: number): string => text(r.files[r.file[e]!]!.moved ?? '');
-  const some = (v: number, on: unknown = v): number | string => (on ? mm(v) : '');
+  const by = (e: number): string => text((e < 0 ? '' : r.files[r.file[e]!]!.moved) ?? '');
   return [
-    [...HEAD, ...(shifted ? ['부재 파일을 옮긴 만큼', '설비 파일을 옮긴 만큼'] : [])].map(text),
+    [...HEAD, ...(r.asked ? ['구멍 요청', '요청 파일', '요청 이름', '요청 GlobalId', ...(shifted ? ['요청 파일을 옮긴 만큼'] : [])] : []), ...(shifted ? ['부재 파일을 옮긴 만큼', '설비 파일을 옮긴 만큼'] : [])].map(text),
     ...list.map((x) => {
       const need = needed(x, spare);
       // 두께를 모르면(굽은 벽) 크기는 관에 수직인 단면의 것이라, 구멍의 크기는 적지 않는다
@@ -327,9 +418,7 @@ export async function passSheet(r: PassResult, list: readonly PassRow[], spare: 
       return [
         text(tight(x, spare) ? '여유 모자람' : STATES[x.state]),
         x.doubt ? text(DOUBTS[x.doubt]) : '',
-        x.floor?.name ?? '',
-        some(x.up, x.floor),
-        ...[0, 1].flatMap((i) => [x.axes[i]?.tag ?? '', some(x.axes[i]?.far ?? 0, x.axes[i])]),
+        ...placeCells(x),
         ...whom(x.part),
         ...one.map((v, i) => (two && two[i] !== v ? `${v} + ${two[i]}` : v)),
         some(x.dia),
@@ -337,16 +426,51 @@ export async function passSheet(r: PassResult, list: readonly PassRow[], spare: 
         mm(x.h),
         Number(x.turn.toFixed(1)),
         some(x.t),
-        Number.isFinite(x.angle) ? Number(x.angle.toFixed(1)) : '',
+        leanCell(x),
         some(x.depth),
-        x.gap === null ? '' : x.gap === Infinity ? `> ${WIDEST * 1000}` : mm(x.gap),
+        gapCell(x.gap),
         mm(spare),
         some(need.dia, known && need.dia),
         some(need.w, known),
         some(need.h, known),
         ...x.at.map((v, k) => Number((v + shift[k]!).toFixed(3))),
+        ...(r.asked ? [x.fit ? text(FITS[x.fit]) : '', ...whom(x.ask).filter((_, i) => i !== 1), ...(shifted ? [by(x.ask)] : [])] : []),
         ...(shifted ? [by(x.part), by(x.run)] : []),
       ];
     }),
+  ];
+}
+
+const ASK_HEAD = [
+  '요청 상태', '확실하지 않은 까닭', '닿은 설비 수', '층', '층 바닥에서 높이 (mm)', '격자 축 1', '축 1까지 (mm)', '격자 축 2', '축 2까지 (mm)',
+  '요청 파일', '요청 클래스', '요청 이름', '요청 GlobalId', '부재 파일', '부재 클래스', '부재 이름', '부재 GlobalId',
+  '지름 (mm)', '폭 (mm)', '높이 (mm)', '돌아간 각 (°)', '요청 깊이 (mm)', '부재 두께 (mm)', '비스듬한 각 (°)', '겹친 깊이 (mm)', '구멍 벽까지 (mm)', 'X (m)', 'Y (m)', 'Z (m)',
+];
+/** 구멍 요청의 표(48차) */
+export async function askSheet(r: PassResult, list: readonly AskRow[], shift: readonly number[], text: (ko: string) => string): Promise<(string | number)[][]> {
+  const whom = whomOf(r, await guidsOf(r, list.flatMap((x) => (x.part < 0 ? [x.ask] : [x.ask, x.part]))));
+  const shifted = r.files.some((f) => f.moved);
+  const by = (e: number): string => text((e < 0 ? '' : r.files[r.file[e]!]!.moved) ?? '');
+  return [
+    [...ASK_HEAD, ...(shifted ? ['요청 파일을 옮긴 만큼', '부재 파일을 옮긴 만큼'] : [])].map(text),
+    ...list.map((x) => [
+      text(PLOTS[x.state]),
+      x.doubt ? text(DOUBTS[x.doubt]) : '',
+      r.mep ? x.runs : '',
+      ...placeCells(x),
+      ...whom(x.ask),
+      ...whom(x.part),
+      some(x.dia),
+      mm(x.w),
+      mm(x.h),
+      Number(x.turn.toFixed(1)),
+      mm(x.deep),
+      some(x.t),
+      x.t ? leanCell(x) : '',
+      some(x.depth),
+      gapCell(x.gap),
+      ...x.at.map((v, k) => Number((v + shift[k]!).toFixed(3))),
+      ...(shifted ? [by(x.ask), by(x.part)] : []),
+    ]),
   ];
 }

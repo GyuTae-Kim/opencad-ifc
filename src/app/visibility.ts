@@ -24,8 +24,8 @@ export interface Look {
  */
 export const wear = (l: Look | null): { opacity: number | null; pickable?: boolean; color: Rgba | null } | null => l && { opacity: l.opacity ?? null, pickable: l.pickable, color: l.color ?? null };
 
-/** 두 요소만 짚을 때(간섭 탭 — 43차): 짚은 것은 그 색으로, 나머지는 X-ray처럼 옅게 */
-export const spotLook = (color?: Rgba): Look => (color ? { color } : { opacity: XRAY_ALPHA, pickable: false });
+/** 두 요소만 짚을 때(간섭 탭 — 43차): 짚은 것은 그 색으로, 나머지는 X-ray처럼 옅게. 색이 비치면(구멍 요청 — 48차) 그만큼 옅게 */
+export const spotLook = (color?: Rgba): Look => (color ? { color, opacity: color[3] < 1 ? color[3] : undefined } : { opacity: XRAY_ALPHA, pickable: false });
 
 export class Visibility {
   readonly hidden = new Set<ExpressId>();

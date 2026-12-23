@@ -204,9 +204,9 @@ describe('「가까운 곳」', () => {
     button('다시 보기').click();
     expect([view.camera.yaw, view.camera.pitch]).toEqual([expect.closeTo(own.yaw, 9), expect.closeTo(own.pitch, 9)]);
   });
-  it('낮은 화면에서는 짝을 보는 동안만 겹친 파일의 목록을 감춘다', async () => {
+  it('휴대폰에서는 짝을 보는 동안만 겹친 파일의 목록을 감춘다(눕힌 것 45차, 세운 것 48차)', async () => {
     // jsdom은 화면 크기로 가르지 않으므로, 스타일의 고름이 실제 화면에 맞는지를 본다
-    const rule = /@media \(max-height: 500px\) \{\s*([^{}]+?)\s*\{\s*display: none;/.exec(readFileSync('src/app/clash.css', 'utf8'))![1]!;
+    const rule = /@media \(max-width: 759px\), \(max-height: 500px\) \{\s*([^{}]+?)\s*\{\s*display: none;/.exec(readFileSync('src/app/clash.css', 'utf8'))![1]!;
     const { search } = await start(ARCH, MEP);
     button('가까운 곳').click();
     await search();

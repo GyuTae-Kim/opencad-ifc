@@ -6,7 +6,7 @@
  * - 찾은 짝은 객체가 아니라 수 여덟(64바이트 — 떨어진 짝은 열하나)과 차례(4바이트)로 둔다: 백만 짝에 68 MB이고, 목록은 200줄씩만 그린다(results.ts longList)
  *
  * 당연한 겹침(2026-12-23 결정 — 원칙: 모형에 적힌 관계나 요소의 뜻으로 「하나로 만들어지는 것」이 분명한 짝만. 버리지 않고 까닭별로 세어 화면에 적고 켜서 볼 수 있다):
- *  문·창과 그것을 끼운 벽 · 한 조립품에 든 것끼리 · 포트로 이어진 설비 · 이어 놓은 요소 · 마감과 그것이 덮은 요소 · 덧붙임과 그 주인 · 철근과 콘크리트 부재 · 파스너와 부재 · 땅과 그 안의 것.
+ *  문·창과 그것을 끼운 벽 · 한 조립품에 든 것끼리 · 포트로 이어진 설비 · 이어 놓은 요소 · 마감과 그것이 덮은 요소 · 덧붙임과 그 주인 · 철근과 콘크리트 부재 · 파스너와 부재 · 땅과 그 안의 것 · 구멍 요청과 그 자리의 부재·설비(48차).
  *  같은 자리에 똑같이 겹친 것은 어느 규칙으로도 빼지 않는다(두 번 넣은 것). 한 조립품 안이라도 설비와 건축·구조 사이는 빼지 않는다. 관계가 없는 파일 사이에는 요소의 뜻으로 가르는 규칙만 든다
  *
  * 떨어진 거리(45차): ask.gap을 주면 겹치지 않은 짝 가운데 면 사이가 그보다 가까운 것을 가까운 것부터 찾는다(거리는 gapgeom.ts). 겹친 짝은 같은 셈(clashOf, 3 mm)으로 가려 수만 센다.
@@ -106,13 +106,14 @@ export const LEAST = 0.003;
 const SAME = 5e-5;
 
 /** 당연한 겹침의 까닭(ties의 수 다음에 뜻으로 가르는 것) */
-export const WHYS = ['', '문·창과 그것을 끼운 벽', '포트로 이어진 설비', '이어 놓은 요소', '마감과 그것이 덮은 요소', '덧붙임과 그 주인', '한 조립품', '철근과 콘크리트 부재', '파스너와 부재', '땅과 그 안의 것', '맞닿은 것', '이음쇠를 사이에 두고 이어진 설비'] as const;
+export const WHYS = ['', '문·창과 그것을 끼운 벽', '포트로 이어진 설비', '이어 놓은 요소', '마감과 그것이 덮은 요소', '덧붙임과 그 주인', '한 조립품', '철근과 콘크리트 부재', '파스너와 부재', '땅과 그 안의 것', '맞닿은 것', '이음쇠를 사이에 두고 이어진 설비', '구멍 요청과 그 자리의 부재·설비'] as const;
 const WHOLE = TIED.add + 1;
 const REBAR = WHOLE + 1;
 const BOLT = WHOLE + 2;
 const GROUND = WHOLE + 3;
 const TOUCH = WHOLE + 4;
 const JOINED = WHOLE + 5;
+const ASKED = WHOLE + 6;
 
 /** 겹친 꼴이나, 떨어진 짝(gap)과 3 mm 안으로 붙은 짝(touch) */
 export type PairKind = Kind | 'gap' | 'touch';
@@ -139,7 +140,7 @@ export interface ClashResult {
   /** 요소 번호 → 파일의 차례와 id, 갈래(TIE의 비트), 상자 */
   file: Uint16Array;
   id: Uint32Array;
-  kind: Uint8Array;
+  kind: Uint16Array;
   boxes: Float64Array;
   /** 찾은 규칙들과, 두 요소에 걸리는 규칙의 번호(없으면 -1) */
   rules: readonly Rule[];
@@ -256,6 +257,8 @@ class Ties {
 /** 요소의 뜻으로 가르는 까닭 */
 function byKind(a: number, b: number): number {
   const either = (x: number): boolean => (a & x) !== (b & x);
+  // 구멍 요청은 부재에 아직 없는 구멍의 자리다(48차): 뚫을 부재와 마감, 지날 설비와 겹치라고 둔 것이다. 철근·파스너·문·창·가구나 다른 요청과 겹친 것은 살필 것으로 남긴다
+  if (either(TIE.ASK)) return (a | b) & (TIE.CAST | TIE.MEP | TIE.COVER) ? ASKED : either(TIE.GROUND) ? GROUND : 0;
   if (either(TIE.GROUND)) return GROUND;
   if (either(TIE.REBAR) && (a | b) & TIE.CAST) return REBAR;
   if (either(TIE.BOLT) && !((a | b) & TIE.MEP)) return BOLT;
@@ -267,7 +270,7 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
   const total = parts.reduce((s, p) => s + p.length, 0);
   const file = new Uint16Array(total);
   const id = new Uint32Array(total);
-  const kind = new Uint8Array(total);
+  const kind = new Uint16Array(total);
   const rules = rulesOf(ask);
   /** 규칙마다 어느 쪽에 드는지(비트)가 같은 요소끼리 한 모둠. 0번은 어느 쪽에도 들지 않는 것 — 관을 잇는지 보려고 넣는다 */
   const sides: number[][] = [rules.map(() => 0)];
