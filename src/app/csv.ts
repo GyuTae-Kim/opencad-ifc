@@ -3,6 +3,7 @@
  * 엑셀이 한글을 깨뜨리지 않게 UTF-8 BOM을 붙이고, 파일 글이 수식으로 실행되지 않게 막는다.
  */
 import type { ScheduleResult } from '../contracts';
+import { SHAPE_NAMES } from '../contracts';
 
 function num(v: number): string {
   return Number.isFinite(v) ? String(Number(v.toPrecision(12))) : '';
@@ -39,7 +40,7 @@ export function toCsv(rows: readonly (readonly (string | number | null | undefin
  * 일람표 머리 가운데 워커가 쓴 화면 낱말(사전 열쇠 — ifc/model paths.ts pathHeader의 클래스·층·형식·재질·재질 두께, schedule.ts COUNT_HEADER).
  * 속성 이름(Name 등 IFC 이름)·「세트.속성」 머리는 파일 글이라 이 낱말과 겹치지 않는다(속성 경로 머리에는 늘 점이 든다)
  */
-const HEADER_WORDS = new Set(['클래스', '층', '형식', '재질', '재질 두께', '개수']);
+const HEADER_WORDS = new Set(['클래스', '층', '형식', '재질', '재질 두께', '개수', ...Object.values(SHAPE_NAMES)]);
 
 /** 머리 칸 → 화면 낱말과 단위 꼬리(「재질 두께 (mm)」 → 「재질 두께」 · 「 (mm)」). 파일 글 머리면 null */
 export function headerWord(cell: string): { word: string; unit: string } | null {
@@ -56,7 +57,9 @@ export function scheduleCsv(r: ScheduleResult, text: (ko: string) => string = (k
     const w = headerWord(c);
     return w ? text(w.word) + w.unit : c;
   });
-  const rows: (string | number | null)[][] = [header, ...r.rows];
+  // 형상 수량을 비운 까닭은 화면 글이라 화면 언어로(53차)
+  const body = r.words ? r.rows.map((row) => row.map((v, i) => (typeof v === 'string' && r.words!.includes(i) ? v.split(', ').map(text).join(', ') : v))) : r.rows;
+  const rows: (string | number | null)[][] = [header, ...body];
   if (r.totals.some((t) => t !== null)) {
     const t: (string | number | null)[] = r.totals.map((x) => x);
     if (t[0] === null || t[0] === undefined) t[0] = text('합계');

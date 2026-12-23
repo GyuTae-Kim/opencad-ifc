@@ -2,7 +2,8 @@
  * 화면 글 만들기(순수, DOM 없음): 개수·길이·파일 크기, 속성 값(PropValue), 속성 경로(PropPath)의 이름과 글 → 경로 풀기.
  * 장면 좌표는 미터(contracts ModelIndexData.shift 주석)라, 길이는 모델 길이 단위로 바꿔 보인다.
  */
-import type { PropPath, PropValue } from '../contracts';
+import type { PropPath, PropValue, ShapePath } from '../contracts';
+import { SHAPE_NAMES } from '../contracts';
 import { screenLanguage, uiText } from './screen';
 
 /** 개수(천 단위 쉼표) */
@@ -164,6 +165,7 @@ export function pathLabel(p: PropPath): string {
   if ('pset' in p) return `${p.pset}.${p.prop}`;
   if ('qto' in p) return `${p.qto}.${p.q}`;
   if ('material' in p) return p.material === 'name' ? '재질' : '재질 두께';
+  if ('shape' in p) return SHAPE_NAMES[p.shape];
   if ('cls' in p) return '클래스';
   if ('storey' in p) return '층';
   return '형식';
@@ -175,6 +177,7 @@ export function pathKey(p: PropPath): string {
   if ('pset' in p) return `pset:${p.pset}\u0000${p.prop}`;
   if ('qto' in p) return `qto:${p.qto}\u0000${p.q}`;
   if ('material' in p) return `material:${p.material}`;
+  if ('shape' in p) return `shape:${p.shape}`;
   if ('cls' in p) return 'cls';
   if ('storey' in p) return 'storey';
   return 'type';
@@ -192,6 +195,7 @@ const PATH_NAMES: [string, PropPath][] = [
   ['타입', { type: true }],
   ['재질', { material: 'name' }],
   ['재질 두께', { material: 'thickness' }],
+  ...Object.entries(SHAPE_NAMES).map(([k, ko]): [string, PropPath] => [ko, { shape: k as ShapePath }]),
 ];
 
 /** 이름 견주기: 빈칸 하나로 줄이고 대소문자는 가리지 않는다(「material thickness」·「MATERIALDICKE」) */
@@ -219,9 +223,9 @@ export function parsePath(text: string): PropPath | null {
 }
 
 /**
- * 합계에 쓸 수 있는 경로인지: 「세트.속성」(수로 적힌 값만 더한다)과 재질 두께. 25차: 전에는 이름이 Qto_로 시작하는 세트만 더해, 수량 세트 이름을 명세가
+ * 합계에 쓸 수 있는 경로인지: 「세트.속성」(수로 적힌 값만 더한다)과 재질 두께, 형상에서 셈한 수(53차). 25차: 전에는 이름이 Qto_로 시작하는 세트만 더해, 수량 세트 이름을 명세가
  * 정하지 않은 IFC2X3 파일(대개 「BaseQuantities」)에서는 합계 칸에 넣은 수량이 알림 없이 표에서 빠졌다
  */
 export function summable(p: PropPath): boolean {
-  return 'qto' in p || 'pset' in p || ('material' in p && p.material === 'thickness');
+  return 'qto' in p || 'pset' in p || ('material' in p && p.material === 'thickness') || ('shape' in p && !['match', 'differs', 'reason'].includes(p.shape));
 }

@@ -89,6 +89,7 @@ button, input { font: inherit; color: inherit; }
 .cv-option-text { display: flex; flex-direction: column; min-width: 0; }
 .cv-option-text b { font-size: 14.5px; }
 .cv-option-text span { color: var(--text-dim); font-size: 13px; }
+.cv-sub { margin: 12px 0 0; font-weight: 600; font-size: 14px; }
 .cv-checks { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; }
 .cv-check { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; cursor: pointer; }
 .cv-check input { margin: 0; accent-color: var(--accent); width: 18px; height: 18px; }

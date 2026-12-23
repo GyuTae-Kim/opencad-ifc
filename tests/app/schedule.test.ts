@@ -7,7 +7,7 @@ import { colorGroups, legendView } from '../../src/app/colorby';
 import { csvBlob, csvCell, exportName, headerWord, scheduleCsv, toCsv } from '../../src/app/csv';
 import { parsePath, pathLabel, summable } from '../../src/app/format';
 import { parsePathList, scheduleDialog, scheduleFilter, scheduleTable } from '../../src/app/schedule';
-import { ALL_ELEMENTS, droppedSums, SPATIAL_STRUCTURE } from '../../src/app/schedulespec';
+import { ALL_ELEMENTS, droppedSums, SHAPE_CHOICES, SPATIAL_STRUCTURE } from '../../src/app/schedulespec';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
 import type { ColorByResult, PropPath, ScheduleResult } from '../../src/contracts';
 
@@ -203,6 +203,14 @@ describe('property paths', () => {
         expect(parsePath('Pset_WallCommon.FireRating')).toEqual({ pset: 'Pset_WallCommon', prop: 'FireRating' });
         expect(parsePath('ObjectType')).toEqual({ attr: 'ObjectType' });
       }
+      // 53차: 형상에서 셈한 수량도 다섯 언어의 이름으로. 이름끼리 겹치지 않고, 더할 수 있는 것은 수인 것만
+      for (const code of ['ko', ...names.map((n) => n[0])]) {
+        setScreenLanguage(code);
+        const shown = SHAPE_CHOICES.map((shape) => uiText(pathLabel({ shape })));
+        expect([new Set(shown).size, shown.map(parsePath)], code).toEqual([9, SHAPE_CHOICES.map((shape) => ({ shape }))]);
+        expect(code === 'ko' || !/[가-힣]/.test(shown.join())).toBe(true);
+      }
+      expect(SHAPE_CHOICES.filter((shape) => summable({ shape }))).toEqual(['volume', 'surface', 'plan', 'face', 'length', 'height']);
       // 다른 언어의 이름은 그 언어 화면에서만(사전을 받은 화면 언어 하나와 한국어)
       setScreenLanguage('en');
       expect(parsePath('Geschoss')).toBeNull();

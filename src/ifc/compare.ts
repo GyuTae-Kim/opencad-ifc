@@ -87,7 +87,7 @@ function valuesOf(store: EntityStore, id: ExpressId, type: ExpressId, units: Mod
 
 // ───────────────────────── 배치와 형상 정의 ─────────────────────────
 
-function placeOf(store: EntityStore, id: ExpressId, opts: GeomOptions): number[] | null {
+export function placeOf(store: EntityStore, id: ExpressId, opts: GeomOptions): number[] | null {
   if (!(store.attr(id, 'ObjectPlacement') instanceof StepRef)) return null;
   try {
     const m = productMatrix(store, id);
@@ -161,7 +161,7 @@ function printOf(store: EntityStore, id: ExpressId, prints: Prints, busy: Set<Ex
   return n;
 }
 
-function shapePrint(store: EntityStore, id: ExpressId, opts: GeomOptions, prints: Prints): string {
+export function shapePrint(store: EntityStore, id: ExpressId, opts: GeomOptions, prints: Prints): string {
   try {
     const job = planProductJob(store, id, opts);
     if (!job) return '';
@@ -225,12 +225,18 @@ export function shapeSamples(store: EntityStore, ids: ArrayLike<ExpressId>, geom
   return { points, shapes };
 }
 
-function sample(store: EntityStore, id: ExpressId, geom: GeomOptions, shared: Map<string, MeshBuffer>): { points: number[]; shape: Omit<ShapeSample, 'from' | 'to'> } | null {
-  // 원점을 형상 가까이에 두어 float32 그물의 끝자리가 두 판에서 다르게 끊기지 않게 한다.
-  // 배치는 원점이고 측량 좌표를 형상의 점에 적은 파일도 있어 형상의 첫 점을 본다(41차 — 배치만 보던 때는 4 000 km에서 0.25 m씩 끊겼다)
+/**
+ * 요소 하나의 형상을 그 가까이에 원점을 두고 만드는 옵션. float32 그물의 끝자리가 두 판에서 다르게 끊기지 않고, 먼 좌표에서도 자릿수를 잃지 않는다.
+ * 배치는 원점이고 측량 좌표를 형상의 점에 적은 파일도 있어 형상의 첫 점을 본다(41차 — 배치만 보던 때는 4 000 km에서 0.25 m씩 끊겼다)
+ */
+export function closeBy(store: EntityStore, id: ExpressId, geom: GeomOptions): GeomOptions {
   const near = productAnchor(store, id)?.map((v) => v * geom.lengthToMetre) ?? placeOf(store, id, geom)?.slice(9);
-  const origin = (near ? near.map(Math.round) : [...geom.shift]) as [number, number, number];
-  const opts: GeomOptions = { ...geom, shift: origin, budgetMs: BUDGET_MS, edges: false };
+  return { ...geom, shift: (near ? near.map(Math.round) : [...geom.shift]) as [number, number, number], budgetMs: BUDGET_MS, edges: false };
+}
+
+function sample(store: EntityStore, id: ExpressId, geom: GeomOptions, shared: Map<string, MeshBuffer>): { points: number[]; shape: Omit<ShapeSample, 'from' | 'to'> } | null {
+  const opts = closeBy(store, id, geom);
+  const origin = opts.shift;
   const job = planProductJob(store, id, opts);
   if (!job) return null;
   const batch = buildProducts(store, [job], opts);

@@ -13,6 +13,7 @@ import type { ModelIndexData, ShapeSamples } from '../../src/contracts';
 import { until } from './fakes';
 import { asViewer, client, file, G, HOUSE, range, Seen3d, utf8, type Opts, type Part } from './house';
 import { LocalWorker } from './localworker';
+import { opened, solidIfc, type El } from '../worker/solidifc';
 
 const PARTS: Part[] = [
   { g: 1, name: '벽 1', size: [4000, 200, 3000], hole: 1000, type: '외벽', props: [['FireRating', "IFCLABEL('F30')"], ['Width', 'IFCPOSITIVELENGTHMEASURE(L200)']], qty: 11.25, material: '콘크리트' },
@@ -249,6 +250,25 @@ describe('모형 전체의 이동(41차)', () => {
     // 옮기기만 한 파일은 반올림의 어긋남을 회전으로 적지 않는다
     const by = await compare(file(thin, { inPoints: true }), file(thin, { inPoints: true, ...cut, move: [12345, 6789, 0] }));
     expect([by.rows.length, moved(by).map((x) => x.split(':')[0])]).toEqual([0, ['이동']]);
+  });
+
+  // 53차: 전에는 겹친 입체를 두 번 세고(0.4 → 0.4) 면이 빠진 껍질에서도 부피를 적었다. 형상에서 셈한 수량과 같은 답이어야 한다
+  it('부피는 형상에서 셈한 수량과 같고, 하나로 정해지지 않으면 적지 않는다', async () => {
+    const wide = (w: number): El[] => [
+      { g: 1, items: [{ box: [w, 200, 1000] }, { box: [500, 200, 1000], at: [w, 0, 0] }] },
+      { g: 2, at: [9000, 0, 0], items: [{ box: [w, 200, 1000] }, { box: [1000, 200, 1000], at: [500, 0, 0] }] },
+      { g: 3, at: [0, 9000, 0], items: [{ shell: [w, 200, 1000], skip: 1 }] },
+      { g: 4, at: [9000, 9000, 0], cls: 'IFCCOLUMN', items: [{ rod: w / 10, long: 3000 }] },
+      // 바깥은 그대로이고 속의 겹침만 달라진 것
+      { g: 5, at: [0, 18000, 0], items: [{ box: [2000, 200, 1000] }, { box: [w, 200, 500] }] },
+    ];
+    const r = await compare(solidIfc(wide(1000)), solidIfc(wide(1200)));
+    const lines = r.rows.map((x) => [x.name, ...x.diffs.filter((d) => d.word !== '크기').map((d) => `${d.word} ${d.before ?? ''} → ${d.after}`)]);
+    expect(lines.slice(1)).toEqual([['1', '부피 0.3 m³ → 0.34 m³'], ['2', '모양이 다름  → '], ['3'], ['5', '모양이 다름  → ']]);
+    const c = await opened(solidIfc(wide(1200)));
+    const round = (await c.measure(await c.byGuid([G(4)])))[0]!.values[0]!.value;
+    c.dispose();
+    expect(lines[0]).toEqual(['4', `부피 0.0942099 m³ → ${round} m³`]);
   });
 
   it('0.1 mm보다 적게 두꺼워진 판은 반올림이 아니라 바뀐 것이다', async () => {

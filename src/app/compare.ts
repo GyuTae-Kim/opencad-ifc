@@ -9,7 +9,8 @@
  * - 41차: 모형 전체가 함께 옮겨 간 이동(wholemove.ts)은 한 번만 알리고 뺀다. 좌표를 반올림해 적은 파일이면 그 어긋남까지(많아야 2 mm) 같은 자리로 본다
  * - 42차: 동(IfcBuilding)마다 다르게 옮겨졌으면 동마다 한 번씩 알리고 뺀다. 한 동으로 보는 끝은 전체 이동과 같다(동에 들지 않은 현장 부재도 한 묶음)
  */
-import type { DigestValue, ElementDigest, ExpressId, Query, ShapeSample, ShapeSamples } from '../contracts';
+import type { DigestValue, ElementDigest, ExpressId, Measuring, Query, ShapeQuantity, ShapeSample, ShapeSamples } from '../contracts';
+import { NO_MATERIAL } from '../contracts';
 import { diffAxes, type Axis } from './compareaxes';
 import { toCsv } from './csv';
 import { angleOf, carryPlace, carryPoint, commonMotion, LOOSE, NEAR, spin, spread, TURN, twist, undo, type Motion, type P3, type Seen } from './wholemove';
@@ -250,6 +251,7 @@ export async function compareModels(now: Side, old: Side, length: (metres: numbe
       gone.push({ ...row('removed', old, i, d[k]!), ...(own ? { part: own } : {}) });
     });
   });
+  await sayVolumes(changed);
   if (stopped()) return null;
   // 지문의 기억을 버린다
   await now.query({ q: 'digest', ids: new Uint32Array(0) });
@@ -355,6 +357,33 @@ export async function compareModels(now: Side, old: Side, length: (metres: numbe
     const level = need[Math.floor(0.6 * (need.length - 1))] ?? Infinity;
     if (level === Infinity || (!found && 1.5 * level <= NEAR)) return null;
     return { ...m, near: Math.min(LOOSE, Math.max(m.near, 1.5 * level)) };
+  }
+
+  /** 부피 줄은 형상에서 셈한 수량과 같은 답으로 적는다(53차 — 전에는 겹친 입체를 두 번 세고 열린 면에서도 부피를 적었다). 한쪽이라도 정할 수 없으면 줄을 뺀다 */
+  async function sayVolumes(list: readonly [at: number, Row][]): Promise<void> {
+    const before = new Map(pairs);
+    const ask = async (s: Side, at: readonly number[]): Promise<ShapeQuantity[] | null> => {
+      for (;;) {
+        const v = await s.query<ShapeQuantity[] | Measuring>({ q: 'measure', ids: Uint32Array.from(at, (i) => s.ids[i]!) });
+        if (stopped()) return null;
+        if (!('measured' in v)) return v;
+      }
+    };
+    const told = list.filter(([, r]) => r.diffs.some(isVolume));
+    for (let i = 0; i < told.length; i += SHAPES) {
+      const few = told.slice(i, i + SHAPES);
+      const [m, n] = await Promise.all([ask(now, few.map(([at]) => at)), ask(old, few.map(([at]) => before.get(at)!))]);
+      if (!m || !n) return;
+      few.forEach(([, r], j) => {
+        const [p, q] = [n[j]!, m[j]!].map((x) => x.values.find((v) => v.key === 'volume')!);
+        // 구멍 같은 빈 곳은 재료의 수량이 아니어서 셈하지 않는다 — 본 형상의 부피 그대로
+        if (p!.reason === NO_MATERIAL || q!.reason === NO_MATERIAL) return;
+        const k = r.diffs.findIndex(isVolume);
+        const said = p!.si !== undefined && q!.si !== undefined && p!.si !== q!.si;
+        const other = r.diffs.some((d, x) => x !== k && d.kind === 'shape');
+        r.diffs.splice(k, 1, ...(said ? [{ ...r.diffs[k]!, before: cube(p!.si!), after: cube(q!.si!) }] : other ? [] : [ALTERED]));
+      });
+    }
   }
 
   /** 존·시스템·그룹의 구성원: 더해지고 빠진 것(적힌 차례는 보지 않는다) */
@@ -531,6 +560,10 @@ const cut = (s: ShapeSamples, i: number): Shape | null => {
   return m ? { ...m, points: s.points.subarray(m.from, m.to) } : null;
 };
 
+const cube = (v: number): string => `${Number(v.toPrecision(6))} m³`;
+const ALTERED: Diff = { kind: 'shape', word: '모양이 다름', before: null, after: '' };
+const isVolume = (d: Diff): boolean => d.kind === 'shape' && d.word === '부피';
+
 /** 정의가 다른 두 형상(모형 좌표)의 차이. m을 주면 앞 판을 그만큼 옮긴 뒤의 차이 */
 function diffShapes(was: Shape | null, now: Shape | null, wasAt: At, atNow: At, length: (m: number) => string, m?: Motion): Diff[] {
   const old = m && was ? carried(m, was) : was;
@@ -552,7 +585,6 @@ function diffShapes(was: Shape | null, now: Shape | null, wasAt: At, atNow: At, 
     if (fits(old.points, now.points, (x, y, z) => [x + t[0], y + t[1], z + t[2]], close)) return [{ kind: 'place', word: '이동', before: null, after: length(Math.hypot(t[0] - d[0], t[1] - d[1], t[2] - d[2])) }];
   }
   const size = (s: Shape): string => [0, 1, 2].map((k) => length(s.box[k + 3]! - s.box[k]!)).join(' × ');
-  const cube = (v: number): string => `${Number(v.toPrecision(6))} m³`;
   const out: Diff[] = [...moved(atOld, atNow, length, close, turning)];
   // 통째로 돌린 파일이면 두 상자가 덜 비스듬한 쪽(상자가 작은 쪽)의 축으로 크기를 적는다
   const bulk = (s: Shape): number => [0, 1, 2].reduce((v, k) => v * (s.box[k + 3]! - s.box[k]!), 1);
@@ -560,7 +592,7 @@ function diffShapes(was: Shape | null, now: Shape | null, wasAt: At, atNow: At, 
   const [p, q] = back && bulk(was!) + bulk(back) < bulk(old) + bulk(now) ? [size(was!), size(back)] : [size(old), size(now)];
   if (p !== q) out.push({ kind: 'shape', word: '크기', before: p, after: q });
   if (old.volume && now.volume && !near(old.volume, now.volume, 1e-5)) out.push({ kind: 'shape', word: '부피', before: cube(old.volume), after: cube(now.volume) });
-  if (!out.some((x) => x.kind === 'shape')) out.push({ kind: 'shape', word: '모양이 다름', before: null, after: '' });
+  if (!out.some((x) => x.kind === 'shape')) out.push(ALTERED);
   return out;
 }
 

@@ -2,7 +2,7 @@
  * 일람표 고르기 → 워커 일람표 질의(ScheduleSpec)(순수, DOM 없음). 앱의 일람표 대화 상자(schedule.ts)와 IFC CSV 변환 쪽(src/convert)이 함께 써서
  * 같은 고르기면 같은 표·같은 CSV 바이트가 나오게 한다. 대화 상자 코드(DOM)는 변환 쪽 첫 화면에 끌어오지 않게 이 파일에 두지 않는다.
  */
-import type { Filter, PropPath, ScheduleSpec } from '../contracts';
+import type { Filter, PropPath, ScheduleSpec, ShapePath } from '../contracts';
 import { parsePath, summable } from './format';
 
 /** 대상 고르기(클래스 번호 대신 쓰는 값) */
@@ -30,6 +30,10 @@ export const COLUMN_PRESETS: [string, PropPath][] = [
   ['Tag', { attr: 'Tag' }],
   ['ObjectType', { attr: 'ObjectType' }],
 ];
+
+/** 형상에서 셈한 수량 고르기(53차). 앞의 SHAPE_SUMS개는 합계 열로, 나머지는 열로 넣는다 */
+export const SHAPE_CHOICES: readonly ShapePath[] = ['volume', 'surface', 'plan', 'face', 'length', 'height', 'match', 'differs', 'reason'];
+const SHAPE_SUMS = 5;
 
 /** 처음 고른 열(COLUMN_PRESETS 번호 — Name·클래스·층) */
 export const DEFAULT_COLUMNS: readonly number[] = [0, 1, 2];
@@ -85,6 +89,8 @@ export interface ScheduleChoice {
   group: number;
   /** 고른 미리 둔 열(COLUMN_PRESETS 번호, 작은 것부터) */
   columns: readonly number[];
+  /** 고른 형상 수량(SHAPE_CHOICES 번호) */
+  shape?: readonly number[];
   /** 열 더하기 글(쉼표로 나눈 경로) */
   extra: string;
   /** 합계 글(쉼표로 나눈 「세트.속성」·재질 두께 경로) */
@@ -99,10 +105,11 @@ export function schedulePaths(c: Omit<ScheduleChoice, 'cls'>): { groupBy: PropPa
   const more = parsePathList(c.extra);
   const sum = parsePathList(c.sums);
   if (more.bad.length || sum.bad.length) return `읽지 못한 경로: ${[...more.bad, ...sum.bad].join(', ')}`;
-  const columns = [...c.columns.map((i) => COLUMN_PRESETS[i]![1]), ...more.paths];
+  const shapes = (sums: boolean): PropPath[] => (c.shape ?? []).flatMap((i) => (i < SHAPE_SUMS === sums ? [{ shape: SHAPE_CHOICES[i]! }] : []));
+  const columns = [...c.columns.map((i) => COLUMN_PRESETS[i]![1]), ...more.paths, ...shapes(false)];
   if (!columns.length) return '열을 하나 이상 골라 주세요';
   const groupBy = c.group > 0 ? [COLUMN_PRESETS[c.group]![1]] : [];
-  return { groupBy, columns, sum: sum.paths.filter(summable) };
+  return { groupBy, columns, sum: [...sum.paths.filter(summable), ...shapes(true)] };
 }
 
 /** 고르기 → 워커 일람표 질의(고르기가 틀리면 화면 글) */

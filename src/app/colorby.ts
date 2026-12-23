@@ -6,6 +6,7 @@ import type { ColorByResult, PropPath, Rgba } from '../contracts';
 import { data, dialogFrame, h, logicalText, openDialog } from './dom';
 import { fmtCount, logicalWords, parsePath, pathLabel } from './format';
 import { cssColor, paletteColor } from './visibility';
+import type { Watch } from './client';
 
 export interface ColorGroup {
   label: string;
@@ -50,6 +51,7 @@ export const PRESET_PATHS: [string, PropPath][] = [
   ['재질', { material: 'name' }],
   ['Name', { attr: 'Name' }],
   ['ObjectType', { attr: 'ObjectType' }],
+  ['파일 수량이 형상과 같음', { shape: 'match' }],
 ];
 
 /** 경로 고르기 칸(미리 정한 것 + 「직접 입력」) — 앱의 색칠·일람표가 함께 쓴다 */
@@ -67,7 +69,7 @@ export function pathPicker(label: string, initial = 0): { el: HTMLElement; read:
 }
 
 /** 색칠 대화 상자 — 고르면 run(path)을 부른다 */
-export function colorByDialog(run: (path: PropPath) => Promise<void>): void {
+export function colorByDialog(run: (path: PropPath, watch: Watch) => Promise<void>): void {
   const { dlg, body, foot, close } = dialogFrame('속성별 색칠');
   const pick = pathPicker('색칠 기준');
   const msg = h('p', { class: 'note', role: 'status' });
@@ -84,7 +86,7 @@ export function colorByDialog(run: (path: PropPath) => Promise<void>): void {
     ok.disabled = true;
     msg.textContent = '값을 모으는 중…';
     try {
-      await run(path);
+      await run(path, { stopped: () => !dlg.isConnected, progress: (f) => (msg.textContent = `형상을 셈하는 중… ${Math.floor(f * 100)}%`) });
       close();
     } catch {
       msg.textContent = '색칠하지 못했습니다';
@@ -108,7 +110,7 @@ export function legendView(path: PropPath, groups: readonly ColorGroup[], host: 
   for (const g of groups) {
     const sw = h('span', { class: 'swatch', 'aria-hidden': 'true' });
     sw.style.background = cssColor(g.color);
-    const name = g.label === '' ? h('span', { class: 'dim' }, '(값 없음)') : g.label === OTHER_GROUP ? h('span', { class: 'dim' }, '(기타)') : g.logical ? logicalText(logicalWords(g.label)) : data(g.label);
+    const name = g.label === '' ? h('span', { class: 'dim' }, '(값 없음)') : g.label === OTHER_GROUP ? h('span', { class: 'dim' }, '(기타)') : g.logical ? logicalText(logicalWords(g.label)) : 'shape' in path && path.shape === 'reason' ? h('span', {}, g.label) : data(g.label);
     const b = h('button', { type: 'button', class: 'legend-item', title: '이 값의 요소 고르기' }, sw, name, h('span', { class: 'count' }, fmtCount(g.ids.length)));
     b.addEventListener('click', () => host.selectIds(g.ids));
     list.append(h('li', {}, b));

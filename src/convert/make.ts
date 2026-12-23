@@ -83,7 +83,7 @@ export class CsvMaker {
       if (typeof spec === 'string') throw new ConvertFailed({ message: spec, opened: true, kind: 'parse_error' });
       grouped = spec.groupBy.length > 0;
       progress(0.9);
-      result = await this.client.schedule(spec);
+      result = await this.client.schedule(spec, { progress: (f) => progress(0.9 + 0.1 * f) });
     } catch (e) {
       if (e instanceof ConvertFailed || e instanceof Cancelled) throw e;
       // 글은 한국어 원문(결과 줄이 화면 언어로 옮긴다 — 언어를 바꾸면 다시)
@@ -94,6 +94,8 @@ export class CsvMaker {
     }
     if (!result.rows.length) throw new ConvertFailed(noRowsFailure());
     // 앱 「CSV 저장」과 같은 바이트: UTF-8 BOM·CRLF·수식 막기, 머리의 화면 낱말·합계 줄 글은 화면 언어
+    // 형상 수량을 비운 요소가 있으면 결과 줄에 알린다(53차 — 까닭은 「형상 부피를 비운 까닭」 열로 본다)
+    if (result.blank) warnings.push({ code: 'shape-blank', text: '형상 수량을 비운 요소', count: result.blank.reduce((n, [, k]) => n + k, 0) });
     return { blob: csvBlob(scheduleCsv(result, uiText)), name: exportName(file.name, 'schedule', 'csv'), rows: result.rows.length, elements: t.cls === ALL_ELEMENTS ? elementCount(result, grouped) : undefined, warnings };
   }
 

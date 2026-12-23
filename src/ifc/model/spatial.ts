@@ -395,3 +395,17 @@ export function containerOf(store: EntityStore, id: ExpressId): ExpressId {
   }
   return 0;
 }
+
+/** 요소를 부품으로 품은 전체들을 가까운 것부터 주는 함수(IfcRelAggregates — 공간 구조는 뺀다). 관계를 한 번만 훑는다(53차) */
+export function wholeOf(store: EntityStore): (id: ExpressId) => ExpressId[] {
+  const up = new Map<ExpressId, ExpressId>();
+  for (const rel of idsOf(store, 'IfcRelAggregates')) {
+    const whole = ref(attr(store, rel, 'RelatingObject'));
+    if (whole && !isSpatial(store, whole)) for (const part of refs(attr(store, rel, 'RelatedObjects'))) up.set(part, whole);
+  }
+  return (id) => {
+    const out: ExpressId[] = [];
+    for (let w = up.get(id); w && w !== id && !out.includes(w); w = up.get(w)) out.push(w);
+    return out;
+  };
+}

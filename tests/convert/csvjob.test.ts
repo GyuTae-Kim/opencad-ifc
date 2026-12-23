@@ -63,7 +63,7 @@ async function convert(maker: CsvMaker, bytes: Uint8Array, name: string, t: Sche
   const seen: number[] = [];
   const r = await maker.make(fileOf(bytes, name), bufferOf(bytes), t, (f) => seen.push(f));
   // 진행은 0~0.9 사이에서 줄지 않고 오른다
-  expect(seen.every((f, i) => f >= 0 && f <= 0.9 && (i === 0 || f >= seen[i - 1]!))).toBe(true);
+  expect(seen.every((f, i) => f >= 0 && f <= (t.shape ? 1 : 0.9) && (i === 0 || f >= seen[i - 1]!))).toBe(true);
   return r;
 }
 
@@ -81,7 +81,7 @@ async function appCsv(bytes: Uint8Array, name: string, t: ScheduleTarget): Promi
   const [target, group] = [...dlg.querySelectorAll('select')];
   target!.value = String(t.cls);
   group!.value = t.group ? String(t.group) : '';
-  dlg.querySelectorAll<HTMLInputElement>('.checks input').forEach((c, i) => (c.checked = t.columns.includes(i)));
+  [t.columns, t.shape ?? []].forEach((on, k) => dlg.querySelectorAll('.checks')[k]!.querySelectorAll('input').forEach((c, i) => (c.checked = on.includes(i))));
   dlg.querySelector<HTMLInputElement>('input[aria-label="열 더하기"]')!.value = t.extra;
   dlg.querySelector<HTMLInputElement>('input[aria-label="합계"]')!.value = t.sums;
   const button = (text: string) => [...dlg.querySelectorAll('button')].find((b) => b.textContent === text)!;
@@ -104,6 +104,7 @@ describe('CSV maker with the real model worker session', () => {
     ['app defaults', DEFAULT_TARGET],
     ['grouped by type with Pset column and Qto totals', { cls: -1, group: 3, columns: [0, 1], extra: 'Pset_WallCommon.IsExternal', sums: 'Qto_WallBaseQuantities.NetVolume, Qto_SpaceBaseQuantities.NetFloorArea' }],
     ['grouped by storey with only an extra column', { cls: -1, group: 2, columns: [], extra: 'GlobalId', sums: '' }],
+    ['quantities worked out from the geometry (53차)', { cls: -1, group: 0, columns: [0, 1], extra: '', sums: 'Qto_WallBaseQuantities.NetVolume', shape: [0, 1, 2, 3, 4, 5, 6, 7, 8] }],
     ['the spatial structure by class with the floor area', { cls: -2, group: 1, columns: [2], extra: '', sums: 'Qto_SpaceBaseQuantities.NetFloorArea' }],
   ];
 
@@ -116,6 +117,12 @@ describe('CSV maker with the real model worker session', () => {
       expect(mine.name).toBe('opencad-sample-house-schedule.csv');
       expect(await bytesOf(mine.blob)).toEqual(await bytesOf(app.blob));
       expect(mine.blob.type).toBe('text/csv;charset=utf-8');
+      if (t.shape) {
+        // 예제 집의 벽은 파일 수량이 형상과 모두 같고, 비운 요소의 수는 결과 줄에 알린다
+        const rows = (await textOf(mine.blob)).split('\r\n').filter((l) => l.split(',')[1] === 'IfcWall');
+        expect([rows.length > 4, rows.every((l) => l.split(',')[3] === 'TRUE')]).toEqual([true, true]);
+        expect(mine.warnings.map((w) => [w.text, w.count! > 0])).toEqual([['형상 수량을 비운 요소', true]]);
+      }
       maker.release();
     });
 

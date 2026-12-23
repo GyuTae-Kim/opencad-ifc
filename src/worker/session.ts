@@ -5,15 +5,17 @@
  * 1차 판은 형상 워커 묶음 없이 이 워커가 형상까지 만든다(화면은 geom.worker.ts가 없으면 그렇게 본다).
  * 형상은 묶음마다 잠깐씩 쉬어 취소 메시지를 받을 틈을 둔다.
  */
-import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, ModelId, ModelIndexData, ProductJob, Query, ToModel } from '../contracts';
+import type { EditCommand, ExpressId, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, ModelId, ModelIndexData, ProductJob, PropPath, Query, ToModel } from '../contracts';
 import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
-import { buildModelIndex, colorBy, elementInfo, groupLists, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search, ties, trueNorth } from '../ifc/model';
+import { buildModelIndex, colorBy, colorTargets, elementInfo, groupLists, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search, ties, trueNorth } from '../ifc/model';
 import { buildProducts, contextWcs, gridLines, modelContext, planProductJob, productAnchor, productMatrix, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
 import { identity, transformPoint } from '../kernel/math';
 import { digest, drawnShapes, shapeSamples, type Prints } from '../ifc/compare';
 import { Writer } from '../ifc/write';
+import type { QuantityBook } from './quantity';
 
 type IdsQuery = Extract<Query, { q: 'idsFind' | 'idsCheck' }>;
+type MeasureQuery = Extract<Query, { q: 'measure' }>;
 export type Post = (msg: FromModel | FromGeom, transfer?: Transferable[]) => void;
 
 /** 한 번에 만드는 제품 수와 한 묶음의 시간 상한(ms) — 넘으면 보내고 잠깐 쉰다 */
@@ -40,6 +42,10 @@ interface Opened {
   origin: (id: ExpressId) => [number, number, number] | null;
   /** 두 판을 견주는 동안의 형상 정의 지문(39차) */
   prints: Prints;
+  /** 형상에서 셈한 수량(53차 — 처음 물을 때 만든다) */
+  book?: QuantityBook;
+  /** 나눠 셈하는 일람표·색칠이 묻는 요소(다시 물을 때마다 고르지 않게) */
+  asked?: { of: string; ids: ArrayLike<ExpressId> };
 }
 
 export class ModelSession {
@@ -68,7 +74,7 @@ export class ModelSession {
           return await this.open(msg.req, msg.model, msg.name, msg.bytes, msg.opts.geometry);
         case 'query': {
           const { q } = msg;
-          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : this.query(q);
+          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' ? await this.measure(q.ids) : ((await this.gauged(q)) ?? this.query(q));
           return this.post({ t: 'result', req, value }, q.q === 'meshes' ? batchTransfers(value as GeometryBatch) : transfersOf(this.lastTransfer));
         }
         case 'edit':
@@ -203,7 +209,30 @@ export class ModelSession {
     return checked;
   }
 
-  private query(q: Exclude<Query, IdsQuery>): unknown {
+  /** 형상에서 셈한 수량(53차): 셈은 처음 쓸 때 나눠 받는다 */
+  private async book(): Promise<QuantityBook> {
+    const doc = this.need();
+    const { QuantityBook } = await import('./quantity');
+    this.lastTransfer = undefined;
+    return (doc.book ??= new QuantityBook(doc.store, doc.geom));
+  }
+  private async measure(ids: Uint32Array): Promise<unknown> {
+    const book = await this.book();
+    return book.step(ids) ?? book.answer(ids);
+  }
+  /** 형상 경로가 든 일람표·색칠이면 그 요소들을 먼저 셈한다. 다 셈하기 전이면 그 진행(Measuring) */
+  private async gauged(q: Exclude<Query, IdsQuery | MeasureQuery>): Promise<unknown> {
+    const paths: PropPath[] = q.q === 'schedule' ? [...q.spec.groupBy, ...q.spec.columns, ...q.spec.sum] : q.q === 'colorBy' ? [q.path] : [];
+    if (!paths.some((p) => 'shape' in p)) return null;
+    const doc = this.need();
+    const of = JSON.stringify(q);
+    const ids = doc.asked?.of === of ? doc.asked.ids : q.q === 'schedule' ? search(doc.store, q.spec.filter) : colorTargets(doc.store);
+    const left = (await this.book()).step(ids);
+    doc.asked = left ? { of, ids } : undefined;
+    return left;
+  }
+
+  private query(q: Exclude<Query, IdsQuery | MeasureQuery>): unknown {
     const doc = this.need();
     this.lastTransfer = undefined;
     switch (q.q) {
