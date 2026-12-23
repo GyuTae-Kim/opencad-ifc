@@ -2,12 +2,13 @@
  * 일람표 대화 상자: 대상(클래스) · 묶기 · 열 · 합계를 골라 워커 schedule 질의로 표를 받고, 미리 보기 뒤 CSV로 내려받는다.
  * CSV는 UTF-8 BOM과 수식 막기(csv.ts csvCell). 고르기 → 질의는 schedulespec.ts(IFC CSV 변환 쪽과 같은 함수)
  */
-import type { ModelIndexData, ScheduleResult, ScheduleSpec } from '../contracts';
+import type { Filter, ModelIndexData, ScheduleResult, ScheduleSpec, ShapeOverlap } from '../contracts';
 import { SHAPE_NAMES } from '../contracts';
 import type { Watch } from './client';
-import { cellWords, csvBlob, headerWord, scheduleCsv } from './csv';
+import { cellWords, csvBlob, headerWord, lapTotals, scheduleCsv } from './csv';
 import { data, dialogFrame, h, logicalText, openDialog } from './dom';
 import { fmtCount, fmtNum, logicalWords } from './format';
+import { lapButton, lapNotes } from './lapview';
 import { COLUMN_PRESETS, DEFAULT_COLUMNS, droppedSums, GROUP_CHOICES, groupLabel, scheduleSpec, SHAPE_CHOICES, TARGET_CHOICES } from './schedulespec';
 import { uiText } from './screen';
 
@@ -15,6 +16,8 @@ export { COLUMN_PRESETS, parsePathList, scheduleFilter } from './schedulespec';
 
 export interface ScheduleHost {
   schedule(spec: ScheduleSpec, watch?: Watch): Promise<ScheduleResult>;
+  /** 조건에 맞는 요소끼리 겹친 곳(57차) */
+  overlap?(filter: Filter, watch: Watch): Promise<ShapeOverlap>;
   save(blob: Blob, name: string): void;
   docName(): string;
   index(): ModelIndexData;
@@ -52,6 +55,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
   const extra = h('input', { type: 'text', placeholder: 'Pset_WallCommon.FireRating', 'aria-label': '열 더하기' });
   const sums = h('input', { type: 'text', placeholder: 'Qto_WallBaseQuantities.NetVolume', 'aria-label': '합계' });
   const msg = h('p', { class: 'note', role: 'status' });
+  const lap = h('div', { role: 'group', 'aria-label': '요소끼리 겹친 곳', tabindex: -1, hidden: true });
   const preview = h('div', { class: 'table-scroll' });
   body.append(
     h('label', { class: 'field' }, h('span', {}, '대상'), cls),
@@ -65,6 +69,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
     h('label', { class: 'field wide' }, h('span', {}, '합계'), sums),
     h('p', { class: 'hint' }, '경로는 「속성 세트.속성」 꼴로 쉼표로 나눠 넣고, 이름에 쉼표가 든 경로는 큰따옴표로 묶습니다. 합계는 수로 적힌 수량·속성(예: BaseQuantities.NetVolume)과 「재질 두께」에 씁니다.'),
     msg,
+    lap,
     preview,
   );
   let result: ScheduleResult | null = null;
@@ -74,6 +79,21 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
   no.addEventListener('click', close);
   // 만드는 동안 단추를 끄지 않는다(31차 — 전에는 끄면서 초점이 문서로 빠져, 키보드로 미리 보고 나면 「CSV 저장」까지 처음부터 다시 갔다)
   let making = false;
+  /** 형상 부피를 더한 표면 요소끼리 겹친 곳을 따로 잴 수 있게 한다. 잰 값은 합계 밑과 CSV의 끝에 적는다 */
+  const askLaps = (r: ScheduleResult, filter: Filter): void => {
+    const col = r.header.findIndex((c) => headerWord(c)?.word === SHAPE_NAMES.volume);
+    lap.hidden = !host.overlap || !r.totals[col];
+    if (lap.hidden) return;
+    const gone = (): boolean => !dlg.isConnected || result !== r;
+    const done = (o: ShapeOverlap): void => {
+      r.overlap = { col, lap: o };
+      const mine = lap.contains(document.activeElement);
+      lap.replaceChildren(h('p', { class: 'note', role: 'status' }, ...lapNotes(o).flatMap((t, i) => [i ? ' · ' : '', h('span', {}, t)])));
+      if (mine) lap.focus({ preventScroll: true });
+      preview.replaceChildren(scheduleTable(r));
+    };
+    lap.replaceChildren(lapButton((watch) => host.overlap!(filter, watch), gone, done));
+  };
   run.addEventListener('click', async () => {
     if (making) return;
     const columns = checks.flatMap((c, i) => (c.checked ? [i] : []));
@@ -92,6 +112,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
       const dropped = droppedSums(sums.value);
       msg.replaceChildren(h('span', {}, `${fmtCount(result.rows.length)}줄`), ...(dropped ? [' · ', h('span', {}, dropped)] : []), ...shapeNotes(result));
       preview.replaceChildren(scheduleTable(result));
+      askLaps(result, spec.filter);
       save.disabled = !result.rows.length;
     } catch {
       msg.textContent = '표를 만들지 못했습니다';
@@ -149,7 +170,8 @@ export function scheduleTable(r: ScheduleResult): HTMLElement {
   // 단위가 섞여 비운 합계는 그 칸에 까닭을 적는다(31차 — 전에는 빈칸이거나 합계 줄이 통째로 없어 값이 없는 열과 갈리지 않았다)
   const total = (t: number | null, i: number): HTMLElement =>
     r.mixed?.includes(i) ? h('td', { class: 'mixed' }, '단위가 섞여 더하지 않음') : h('td', { class: 'num' }, i === 0 && t === null ? '합계' : t === null ? '' : fmtNum(t));
-  if (r.mixed || r.totals.some((t) => t !== null)) table.append(h('tfoot', {}, h('tr', {}, ...r.totals.map(total))));
+  const laps = lapTotals(r).map(([name, v]) => h('tr', {}, ...r.totals.map((_, i) => h('td', { class: 'num' }, i === 0 ? name : i === r.overlap!.col ? fmtNum(v) : ''))));
+  if (r.mixed || r.totals.some((t) => t !== null)) table.append(h('tfoot', {}, h('tr', {}, ...r.totals.map(total)), ...laps));
   if (r.rows.length > PREVIEW_ROWS) return h('div', {}, table, h('p', { class: 'note' }, `앞 ${PREVIEW_ROWS}줄만 보입니다. CSV에는 모두 들어갑니다.`));
   return table;
 }

@@ -1435,6 +1435,10 @@ textarea {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+/* 합계 줄의 이름이 길어 수가 밖으로 밀리지 않게 */
+.sched tfoot td:first-child {
+  white-space: normal;
+}
 .sched td.mixed {
   color: var(--text-dim);
 }

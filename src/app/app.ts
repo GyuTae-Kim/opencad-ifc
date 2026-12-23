@@ -1654,7 +1654,7 @@ export class IfcApp {
           if (token !== this.propsToken) return;
           const all = [...this.selected];
           const solid = all.filter((x) => !(this.tree && this.tree.flagsOf(x) & TREE_SPATIAL));
-          const el = k.shapeView(all.length > 1 ? (solid.length ? solid : all) : [id], { measure: (ids, watch) => this.client.measure(ids, watch), stopped: () => token !== this.propsToken, doc: this.index! });
+          const el = k.shapeView(all.length > 1 ? (solid.length ? solid : all) : [id], { measure: (ids, watch) => this.client.measure(ids, watch), overlap: (ids, watch) => this.client.overlap(ids, watch), stopped: () => token !== this.propsToken, doc: this.index! });
           (view.querySelector('.relations') ?? view.lastElementChild)!.before(el);
         };
         if (kit) shape(kit);
@@ -2145,6 +2145,7 @@ export class IfcApp {
     part.scheduleDialog(
       {
         schedule: (spec, watch) => this.client.schedule(spec, watch),
+        overlap: async (filter, watch) => this.client.overlap(await this.client.search(filter), watch),
         save: (blob, name) => void saveBlob(blob, name).then((out) => {
           if (out.via !== 'cancelled') trackExport('csv');
         }),

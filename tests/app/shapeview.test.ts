@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IfcApp, readBytes } from '../../src/app/app';
 import { installLocalization } from '../../src/app/i18n';
 import { shapeView } from '../../src/app/shapeview';
-import type { ShapeQuantity } from '../../src/contracts';
+import type { Watch } from '../../src/app/client';
+import type { ShapeOverlap, ShapeQuantity } from '../../src/contracts';
 import { guid, solidIfc, type El } from '../worker/solidifc';
 import { until } from './fakes';
 import { client } from './house';
@@ -169,7 +170,7 @@ it('splits layered walls by material in the panel, the total and the schedule, i
   await until(() => root.querySelector('.shape button'));
   root.querySelector<HTMLButtonElement>('.shape button')!.click();
   await until(() => rows().length > 1);
-  expect(rows().slice(5, -1)).toEqual([
+  expect(rows().slice(5, -2)).toEqual([
     'マテリアルごとの体積',
     // 기둥에는 넓은 면이 없다: 벽의 것만 더하고 말한다
     '콘크리트 | 1.56 m³ | 広い面 7.2 m² | 要素 2 件の合計 | 平らな板ではない 1',
@@ -200,4 +201,106 @@ it('splits layered walls by material in the panel, the total and the schedule, i
   ]);
   expect(dlg.querySelector('[role="status"]')!.textContent).toBe('4 行 · マテリアルごとに分けられなかった要素 1 件 (層の厚さの合計が形状の厚さと異なる 1) · マテリアルごとに分けられないため空欄にした合計: 形状の表面積');
   expect(left(dlg)).toEqual([]);
+});
+
+/** 슬래브(콘크리트)에 기둥 둘(하나는 콘크리트, 하나는 재질 없음)과 강관이 지나고, 속이 열린 벽 하나 */
+const CROSSED: El[] = [
+  { g: 1, cls: 'IFCSLAB', items: [{ box: [6000, 4000, 200] }], mat: '콘크리트' },
+  { g: 2, cls: 'IFCCOLUMN', at: [500, 500, -1000], items: [{ box: [400, 400, 3000] }], mat: '콘크리트' },
+  { g: 3, cls: 'IFCCOLUMN', at: [5000, 3000, -1000], items: [{ box: [400, 400, 3000] }] },
+  { g: 4, cls: 'IFCPIPESEGMENT', at: [3000, 2000, -1000], items: [{ box: [100, 100, 3000] }], mat: '강' },
+  { g: 5, items: [{ shell: [1000, 200, 1000], skip: 1 }] },
+];
+
+describe('요소끼리 겹친 곳(57차)', () => {
+  // 슬래브 4.8 + 기둥 0.48 × 2 + 관 0.03. 겹친 곳: 기둥 0.4 × 0.4 × 0.2 = 0.032씩, 관 0.1 × 0.1 × 0.2 = 0.002
+  const SUM = ['5.79 m³', '0.066 m³', '5.724 m³'];
+
+  it('속성 칸의 합과 일람표와 CSV가 같은 수를 말하고, 합은 그대로 두며, 화면 말로 적는다', async () => {
+    const { app, root, ids, rows } = await open('/en/', CROSSED);
+    app.select(ids);
+    await until(() => root.querySelector('.shape button'));
+    root.querySelector<HTMLButtonElement>('.shape button')!.click();
+    await until(() => rows().length > 1);
+    const box = root.querySelector('.shape')!;
+    expect(rows()[0]).toContain(SUM[0]);
+    expect(rows().slice(-2)).toEqual(['Overlaps between elements', 'Overlaps between elements are not subtracted. | Measure overlaps']);
+    const ask = box.querySelector<HTMLButtonElement>('.lap button')!;
+    ask.focus();
+    ask.click();
+    expect(ask.textContent).toBe('그만두기');
+    await until(() => !box.querySelector('.lap'));
+    const LAPS = ['Overlapping pairs: 3', 'Same material: 0.032 m³ (pairs: 1)', 'Different materials: 0.002 m³ (pairs: 1)', 'Unclear whether the materials match: 0.032 m³ (pairs: 1)', 'Elements not checked because their volume is blank: 1'];
+    await until(() => rows().at(-1)!.startsWith('Volume'));
+    expect(rows().slice(-3)).toEqual(['Overlaps between elements', `Overlapping volume | ${SUM[1]} | ${LAPS.join(' | ')}`, `Volume without double counting | ${SUM[2]}`]);
+    expect([rows()[0]!.includes(SUM[0]!), document.activeElement?.textContent, left(box)]).toEqual([true, 'Overlaps between elements', []]);
+
+    (root.querySelector('[aria-label="Schedule"]') as HTMLButtonElement).click();
+    await until(() => document.querySelector('dialog'));
+    const dlg = document.querySelector('dialog')!;
+    const tick = (text: string): void => [...dlg.querySelectorAll('label')].find((l) => l.textContent === text)!.querySelector('input')!.click();
+    const button = (text: string): HTMLButtonElement => [...dlg.querySelectorAll('button')].find((b) => b.textContent === text && !b.closest('[hidden]'))!;
+    for (const t of ['Name', 'Storey', 'Geometry volume']) tick(t);
+    button('Preview').click();
+    await until(() => button('Measure overlaps'));
+    const saved: Blob[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((b) => (saved.push(b as Blob), 'blob:x'));
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    const csv = async (): Promise<string[]> => {
+      saved.length = 0;
+      button('Save CSV').click();
+      await until(() => saved.length);
+      return new TextDecoder().decode(await readBytes(saved[0]!)).split('\r\n').filter(Boolean);
+    };
+    const plain = await csv();
+    expect(plain.at(-1)).toBe('Total,5.79');
+    button('Measure overlaps').focus();
+    button('Measure overlaps').click();
+    await until(() => dlg.querySelectorAll('tfoot tr').length === 3);
+    expect([...dlg.querySelectorAll('tfoot tr')].map((tr) => [...tr.children].map((c) => c.textContent))).toEqual([['Total', '5.79'], ['Overlapping volume', '0.066'], ['Volume without double counting', '5.724']]);
+    await until(() => dlg.textContent!.includes(LAPS.join(' · ')));
+    expect([left(dlg), document.activeElement?.getAttribute('aria-label')]).toEqual([[], 'Overlaps between elements']);
+    expect(await csv()).toEqual([...plain, 'Overlapping volume,0.066', 'Volume without double counting,5.724']);
+
+    // 다시 만들면 앞의 답은 남지 않고, 형상 부피가 없는 표에는 단추도 없다
+    tick('Geometry volume');
+    tick('Name');
+    button('Preview').click();
+    await until(() => dlg.querySelectorAll('tfoot tr').length < 3);
+    expect([button('Measure overlaps'), (await csv()).some((l) => /overlap/i.test(l))]).toEqual([undefined, false]);
+  });
+
+  it('진행과 그만두기, 겹친 곳이 없는 답과 못 셈한 답', async () => {
+    const q = (id: number): ShapeQuantity => ({ id, matches: [], values: (['volume', 'surface', 'plan', 'face', 'length', 'height'] as const).map((key) => ({ key, value: 1, unit: 'm³' })) });
+    const asked: { ids: number[]; w: Watch; ok: (o: ShapeOverlap) => void; no: (e: Error) => void }[] = [];
+    const doc = {};
+    const view = shapeView([1, 2], { doc, stopped: () => false, measure: () => Promise.resolve([q(1), q(2)]), overlap: (ids, w) => new Promise((ok, no) => asked.push({ ids: [...ids], w, ok, no })) });
+    view.querySelector('button')!.click();
+    await until(() => view.querySelector('.lap'));
+    const box = view.querySelector('.lap')!;
+    const [act, line] = [box.querySelector('button')!, box.querySelector('[role="status"]')!];
+    act.click();
+    expect([act.textContent, line.textContent, asked[0]!.ids]).toEqual(['그만두기', '겹친 곳을 셈하는 중…', [1, 2]]);
+    asked[0]!.w.progress!(0.456);
+    expect([line.textContent, asked[0]!.w.stopped!()]).toEqual(['겹친 곳을 셈하는 중… 45%', false]);
+    act.click();
+    // 그만둔 뒤에 온 진행과 답은 버린다
+    asked[0]!.w.progress!(0.9);
+    const none = { volume: 0, pairs: 0 };
+    const empty: ShapeOverlap = { ...none, unit: 'm³', kinds: { same: none, unsure: none, other: none }, left: 0 };
+    asked[0]!.ok(empty);
+    await Promise.resolve();
+    expect([act.textContent, line.textContent, asked[0]!.w.stopped!(), box.isConnected || view.contains(box)]).toEqual(['겹친 곳 재기', '', true, true]);
+    act.click();
+    asked[1]!.no(new Error('x'));
+    await until(() => line.textContent === '겹친 곳을 셈하지 못했습니다');
+    act.click();
+    asked[2]!.ok(empty);
+    await until(() => !view.contains(box));
+    expect([...view.querySelectorAll('[data-at="shape/lap"]')].map((r) => r.textContent)).toEqual(['겹친 곳 없음']);
+    // 칸을 다시 그려도 잰 답은 남는다
+    const again = shapeView([1, 2], { doc, stopped: () => false, measure: () => Promise.reject(new Error('x')), overlap: () => Promise.reject(new Error('x')) });
+    expect([...again.querySelectorAll('[data-at="shape/lap"]')].map((r) => r.textContent)).toEqual(['겹친 곳 없음']);
+  });
 });

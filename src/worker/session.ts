@@ -15,7 +15,7 @@ import { Writer } from '../ifc/write';
 import type { QuantityBook } from './quantity';
 
 type IdsQuery = Extract<Query, { q: 'idsFind' | 'idsCheck' }>;
-type MeasureQuery = Extract<Query, { q: 'measure' }>;
+type MeasureQuery = Extract<Query, { q: 'measure' | 'overlap' }>;
 export type Post = (msg: FromModel | FromGeom, transfer?: Transferable[]) => void;
 
 /** 한 번에 만드는 제품 수와 한 묶음의 시간 상한(ms) — 넘으면 보내고 잠깐 쉰다 */
@@ -74,7 +74,7 @@ export class ModelSession {
           return await this.open(msg.req, msg.model, msg.name, msg.bytes, msg.opts.geometry);
         case 'query': {
           const { q } = msg;
-          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' ? await this.measure(q) : ((await this.gauged(q)) ?? this.query(q));
+          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' || q.q === 'overlap' ? await this.measure(q) : ((await this.gauged(q)) ?? this.query(q));
           return this.post({ t: 'result', req, value }, q.q === 'meshes' ? batchTransfers(value as GeometryBatch) : transfersOf(this.lastTransfer));
         }
         case 'edit':
@@ -216,9 +216,9 @@ export class ModelSession {
     this.lastTransfer = undefined;
     return (doc.book ??= new QuantityBook(doc.store, doc.geom));
   }
-  private async measure({ ids, split }: MeasureQuery): Promise<unknown> {
+  private async measure(q: MeasureQuery): Promise<unknown> {
     const book = await this.book();
-    return book.step(ids, split) ?? book.answer(ids);
+    return q.q === 'overlap' ? book.overlap(q.ids) : (book.step(q.ids, q.split) ?? book.answer(q.ids));
   }
   /** 형상 경로가 든 일람표·색칠과 재질마다 나눈 일람표(56차)면 그 요소들을 먼저 셈한다. 다 셈하기 전이면 그 진행(Measuring) */
   private async gauged(q: Exclude<Query, IdsQuery | MeasureQuery>): Promise<unknown> {

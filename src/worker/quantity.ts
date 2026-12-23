@@ -4,15 +4,17 @@
  *
  * - 화면에 그린 그물(float32 · 원 12~64토막)이 아니라 요소 가까이에 원점을 두고 다시 만든 형상을 잰다. 원은 한 바퀴를 적어도 128토막으로 나눠 넓이가 0.04% 안으로 맞는다
  * - 처음 쓸 때 나눠 받고, 물은 요소만 셈하며, 잠깐씩 나눠 셈한다(step). 편집은 형상을 바꾸지 않으므로 한 번 잰 것은 문서를 닫을 때까지 쥔다
+ * - 요소끼리 겹친 곳(57차)은 물었을 때만 셈한다(src/app/lapvolume.ts). 부피를 낸 요소만 보고, 형상은 삼각형 KEEP개까지만 쥐며 모자라면 다시 만든다
  * - 파일의 수량과 견주는 것은 뜻이 같은 것만이다(buildingSMART IFC4.3의 Qto_ 여섯 세트를 직접 읽음). 1%보다 많이 다르면 「다름」 — 어느 쪽이 맞는지는 말하지 않는다
  */
-import type { EntityStore, ExpressId, MaterialSplit, Measuring, ProductJob, ShapeKey, ShapeMatch, ShapePath, ShapeQuantity } from '../contracts';
-import { shapeOf } from '../app/clashgeom';
+import type { EntityStore, ExpressId, MaterialSplit, Measuring, ProductJob, ShapeKey, ShapeMatch, ShapeOverlap, ShapePath, ShapeQuantity } from '../contracts';
+import { type Shape, shapeOf } from '../app/clashgeom';
+import { type Kin, lapVolumes } from '../app/lapvolume';
 import { CUT_WHY } from '../app/layersplit';
 import { blank, type Gauge, type GaugeKind, gaugeShape, KEYS, WHY } from '../app/solidgauge';
 import { closeBy, placeOf, type Prints, shapePrint } from '../ifc/compare';
 import { buildProducts, type GeomOptions, planProductJob, productBody, resetGeometrySession } from '../ifc/geom';
-import { materialForm, modelUnits, type PathValue, propEntry, setShapeValues, type UnitInfo, wholeOf } from '../ifc/model';
+import { materialForm, materialSet, modelUnits, type PathValue, propEntry, setShapeValues, type UnitInfo, wholeOf } from '../ifc/model';
 import { attr, idsOf, isA, ref, refs, withUnit } from '../ifc/model/util';
 import { type Cut, cutKey, cutMaterials, type Piece } from './materialcut';
 
@@ -22,6 +24,9 @@ const ROUND = 128;
 const STEP_MS = 200;
 /** 파일의 수량과 다르다고 보는 몫 */
 const APART = 0.01;
+
+/** 겹친 곳을 셈할 때 쥐고 있을 형상의 삼각형 수(하나에 200바이트쯤) */
+const KEEP = 300_000;
 
 /** 재료가 없어 수량을 내지 않는 것 */
 const VOID = ['IfcFeatureElementSubtraction', 'IfcVirtualElement', 'IfcAnnotation', 'IfcGrid', 'IfcPositioningElement', 'IfcPort'];
@@ -38,7 +43,12 @@ const BASE: readonly [cls: string, set: string, Readonly<Record<string, ShapeKey
 /** 잰 것과, 파일의 길이와 견줄 수 없게 깎인 것인지(개구부 · 불리언) */
 interface Made extends Gauge {
   cut: boolean;
+  /** 형상의 상자와, 그 좌표에 배치 원점을 더하면 모형의 좌표(m)가 되는 자리(겹친 곳을 찾을 때 — 57차) */
+  box?: Float64Array;
+  from?: V3;
 }
+type V3 = [number, number, number];
+const plus = (a: Readonly<V3>, b: Readonly<V3>, k = 1): V3 => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
 
 export class QuantityBook {
   private readonly made = new Map<ExpressId, Made>();
@@ -49,6 +59,8 @@ export class QuantityBook {
   private readonly cutTwins = new Map<string, Cut>();
   private readonly prints: Prints = new Map();
   private busy: { id: ExpressId; run: Generator<void, void> } | null = null;
+  /** 겹친 곳을 셈하던 것과 그 진행(0~1). late면 요소의 부피부터 셈한 것이라 진행의 앞 반은 그것이다 */
+  private laps: { ids: Uint32Array; run: Generator<void, ShapeOverlap> | null; at: number; late: boolean } | null = null;
   private readonly added: ReadonlySet<ExpressId>;
 
   constructor(
@@ -118,7 +130,7 @@ export class QuantityBook {
       return;
     }
     const s = yield* shapeOf(built.pieces);
-    made ??= { ...(yield* gaugeShape(s, kind)), cut: built.cut };
+    made ??= { ...(yield* gaugeShape(s, kind)), cut: built.cut, box: s.box, from: plus(opts.shift, this.spot(id), -1) };
     this.keep(id, made, twin);
     if (told(made)) return;
     const cut = yield* cutMaterials(store, form!, built.job, opts, built.pieces, s, made);
@@ -129,6 +141,91 @@ export class QuantityBook {
   private keep(id: ExpressId, made: Made, twin: string): void {
     this.made.set(id, made);
     if (twin) this.twins.set(twin, made);
+  }
+
+  /** 배치 원점의 모형 좌표(m) */
+  private spot(id: ExpressId): V3 {
+    return (placeOf(this.store, id, this.geom)?.slice(9) ?? [0, 0, 0]) as V3;
+  }
+
+  /** 요소끼리 겹친 곳(57차)을 이어서 셈한다. 같은 ids로 다시 부르면 잇고, ids가 비면 하던 것을 버린다 */
+  overlap(ids: Uint32Array, ms = STEP_MS): Measuring | ShapeOverlap {
+    const end = performance.now() + ms;
+    const old = this.laps;
+    const now = old && old.ids.length === ids.length && old.ids.every((v, i) => v === ids[i]) ? old : { ids: ids.slice(), run: null, at: 0, late: false };
+    this.laps = now;
+    if (!now.run) {
+      const left = this.step(ids, false, ms);
+      if (left) {
+        now.late = true;
+        return { measured: left.measured / 2, of: left.of };
+      }
+      now.run = this.lapped(new Set(ids), now);
+    }
+    do {
+      const r = now.run.next();
+      if (!r.done) continue;
+      this.laps = null;
+      return r.value;
+    } while (performance.now() < end);
+    return { measured: now.late ? (1 + now.at) / 2 : now.at, of: 1 };
+  }
+
+  private *lapped(asked: ReadonlySet<ExpressId>, note: { at: number }): Generator<void, ShapeOverlap> {
+    const { store } = this;
+    const up = wholeOf(store);
+    const has = (id: ExpressId): boolean => this.made.get(id)?.is.volume !== undefined;
+    // 부피의 합에 드는 요소만 본다: 전체와 함께 물은 부품은 합에서 빠진다
+    const own = [...asked].filter((id) => has(id) && !up(id).some((w) => asked.has(w) && has(w)));
+    const left = [...asked].filter((id) => !has(id) && !['none', 'void'].includes(this.made.get(id)!.why.volume!)).length;
+    const spots = own.map((id) => this.spot(id));
+    const zero = spots[0] ?? [0, 0, 0];
+    const boxes = new Float64Array(own.length * 6);
+    own.forEach((id, i) => {
+      const { box, from } = this.made.get(id)!;
+      const at = plus(plus(spots[i]!, zero, -1), from!);
+      for (let k = 0; k < 6; k++) boxes[i * 6 + k] = box![k]! + at[k % 3]!;
+    });
+    const stuff = own.map((id) => materialSet(store, id));
+    const kin = (a: number, b: number): Kin => {
+      const [p, q] = [stuff[a], stuff[b]];
+      if (!p || !q) return 1;
+      const shared = [...p].some((x) => q.has(x));
+      return !shared ? 2 : p.size === 1 && q.size === 1 ? 0 : 1;
+    };
+    /** 형상 정의와 놓인 방향이 같은 요소는 형상을 나눠 쓴다. 오래 안 쓴 것부터 버린다 */
+    const held = new Map<Made, { shape: Shape; from: V3 }>();
+    let tris = 0;
+    const { volume, pairs } = yield* lapVolumes(
+      own.length,
+      boxes,
+      function* (this: QuantityBook, i: number) {
+        const made = this.made.get(own[i]!)!;
+        let s = held.get(made);
+        held.delete(made);
+        if (!s) {
+          const opts: GeomOptions = { ...closeBy(store, own[i]!, this.geom), arcLeast: ROUND, apart: true };
+          const built = this.build(own[i]!, opts);
+          if ('why' in built) return null;
+          s = { shape: yield* shapeOf(built.pieces), from: plus(opts.shift, spots[i]!, -1) };
+          tris += s.shape.tris;
+        }
+        held.set(made, s);
+        for (const [k, v] of held) {
+          if (tris <= KEEP || held.size <= 2) break;
+          held.delete(k);
+          tris -= v.shape.tris;
+        }
+        return { shape: s.shape, at: plus(plus(spots[i]!, zero, -1), s.from) };
+      }.bind(this),
+      kin,
+      (f) => (note.at = f),
+    );
+    const u = this.unit('volume');
+    const part = (l: number): { volume: number; pairs: number } => ({ volume: Number((volume[l]! / u.toSI).toPrecision(6)), pairs: pairs[l]! });
+    const kinds = { same: part(0), unsure: part(1), other: part(2) };
+    const all = Object.values(kinds);
+    return { volume: Number(all.reduce((s, x) => s + x.volume, 0).toPrecision(9)), pairs: all.reduce((s, x) => s + x.pairs, 0), unit: u.symbol, kinds, left };
   }
 
   /** 요소 가까이에 원점을 두고 항목마다 따로 만든 그물 */

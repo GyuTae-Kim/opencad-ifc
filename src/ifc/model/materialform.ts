@@ -69,9 +69,19 @@ function namesIn(store: EntityStore, view: { id: ExpressId; props: { id: Express
   });
 }
 
+/** 요소에 적힌 낱 재질들 */
+function namesOf(store: EntityStore, id: ExpressId): MaterialName[] {
+  const f = materialForm(store, id);
+  return !f ? [] : f.k === 'one' ? [f] : f.k === 'layers' ? f.layers : f.k === 'parts' ? f.parts : f.names.map((name) => ({ name }));
+}
+
 /** 나누지 않은 채로 보일 때의 이름: 낱 재질을 「 + 」로 잇는다(공기층과 이름 없는 켜는 뺀다). 재질이 없으면 빈 글 */
 export function materialNames(store: EntityStore, id: ExpressId): string {
-  const f = materialForm(store, id);
-  const list = !f ? [] : f.k === 'one' ? [f] : f.k === 'layers' ? f.layers : f.k === 'parts' ? f.parts : f.names.map((name) => ({ name }));
-  return [...new Set(list.flatMap((x) => ('word' in x && x.word ? [] : [x.name])))].join(' + ');
+  return [...new Set(namesOf(store, id).flatMap((x) => (x.word ? [] : [x.name])))].join(' + ');
+}
+
+/** 낱 재질의 이름들(57차 — 두 요소의 재질이 같은지 볼 때). 재질이 없거나 재질을 적지 않은 켜가 있으면 null */
+export function materialSet(store: EntityStore, id: ExpressId): ReadonlySet<string> | null {
+  const list = namesOf(store, id);
+  return !list.length || list.some((x) => x.word && x.name === UNNAMED_LAYER) ? null : new Set(list.map((x) => x.name));
 }
