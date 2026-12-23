@@ -21,8 +21,8 @@ const L_WALL: [number, number][] = [[0, 0], [3000, 0], [3000, 200], [200, 200], 
 
 describe('what each kind of element says (hand-worked, mm model with m² and m³)', () => {
   const { bent, plate, apart, kind, overlap, open } = WHY;
-  // [이름, 요소, 부피, 겉넓이, 위에서, 넓은 면, 길이, 높이] — 값 하나를 비우면 까닭
-  const rows: [string, Omit<El, 'g'>, ...(number | string)[]][] = [
+  // [이름, 요소, 부피, 겉넓이, 위에서, 넓은 면, 길이, 높이] — 값 하나를 비우면 까닭, null은 보지 않음
+  const rows: [string, Omit<El, 'g'>, ...(number | string | null)[]][] = [
     ['곧은 벽', { items: [{ box: [3000, 200, 2400] }] }, 1.44, 16.56, 0.6, 7.2, 3000, 2400],
     ['먼 자리에 돌려 놓은 벽', { at: [2e8, 5.5e8, 0], turn: 33, items: [{ box: [3000, 200, 2400] }] }, 1.44, 16.56, 0.6, 7.2, 3000, 2400],
     ['점을 먼 좌표로 적은 사상 벽', { items: [{ box: [3000, 200, 2400], at: [2e8, 5.5e8, 0] }], map: {} }, 1.44, 16.56, 0.6, 7.2, 3000, 2400],
@@ -38,6 +38,12 @@ describe('what each kind of element says (hand-worked, mm model with m² and m³
     ['기둥', { cls: 'IFCCOLUMN', items: [{ box: [400, 400, 3000] }] }, 0.48, 5.12, 0.16, plate, 3000, 3000],
     ['짧은 받침', { cls: 'IFCCOLUMN', items: [{ box: [300, 300, 200] }] }, 0.018, 0.42, 0.09, plate, bent, 200],
     ['깎은 보', { cls: 'IFCBEAM', items: [{ less: [[6000, 200, 400], [0, 0, 0]], by: [[500, 200, 200], [0, 0, 200]] }] }, 0.46, 7.16, 1.2, plate, 6000, 400],
+    // 조각을 나눈 안쪽 면은 길이의 방향이 아니다(3000에 40 기운 빗금). 바닥 0.6, 둘레 6.4 m
+    ['빗금으로 나눈 보', { cls: 'IFCBEAM', turn: 33, items: [{ poly: [[0, 0], [3000, 0], [3000, 120], [0, 80]], h: 100 }, { poly: [[0, 80], [3000, 120], [3000, 200], [0, 200]], h: 100 }] }, 0.06, 1.84, 0.6, plate, 3000, 100],
+    // 한쪽 옆면만 기운다: 바닥 (0.4 + 0.34)/2 × 3 = 1.11, 두 끝이 똑바로 잘려 길이는 3000
+    ['가늘어지는 보', { cls: 'IFCBEAM', turn: 71, items: [{ poly: [[0, 0], [3000, 0], [3000, 340], [0, 400]], h: 100 }] }, 0.111, 2.22 + 0.1 * (3 + 0.34 + Math.hypot(3, 0.06) + 0.4), 1.11, 1.11, 3000, 100],
+    // 모따기 3 mm가 만든 실처럼 가는 삼각형도 맞닿은 면이다: 위 상자 바닥 1.3 × 0.4, 아래 넓이 1.2 × 0.3 − 0.0045 m²의 1/1000
+    ['모따기한 받침 위의 상자', { cls: 'IFCSLAB', turn: 81.5, tilt: 0.01, items: [{ poly: [[0, 0], [1200, 0], [1200, 297], [1197, 300], [0, 300]], h: 2800 }, { box: [1300, 400, 450], at: [-50, -50, 2800] }] }, (0.36 - 4.5e-6) * 2.8 + 0.234, 1.04 + (2.994 + 0.003 * Math.SQRT2) * 2.8 + 3.4 * 0.45, null, plate, kind, null],
     ['맞닿은 두 상자', { items: [{ box: [1000, 200, 1000] }, { box: [1000, 200, 500], at: [1000, 0, 0] }] }, 0.3, 4.2, 0.4, 1.5, 2000, 1000],
     ['떨어진 두 상자', { items: [{ box: [1000, 200, 1000] }, { box: [1000, 200, 1000], at: [2000, 0, 0] }] }, 0.4, 5.6, 0.4, 2, apart, 1000],
     ['겹친 두 상자', { items: [{ box: [1000, 200, 1000] }, { box: [1000, 200, 1000], at: [500, 0, 0] }] }, overlap, overlap, 0.3, overlap, overlap, 1000],
@@ -55,7 +61,7 @@ describe('what each kind of element says (hand-worked, mm model with m² and m³
     const got = await measured(text, rows.map((_, i) => i + 1));
     rows.forEach(([name, , ...want], i) => {
       const is = said(got[i]!);
-      expect(is.every((v, k) => (typeof v === 'number' && typeof want[k] === 'number' ? near(v, want[k]) : v === want[k])), `${name}: ${is.join(' · ')} / ${want.join(' · ')}`).toBe(true);
+      expect(is.every((v, k) => (want[k] === null || (typeof v === 'number' && typeof want[k] === 'number' ? near(v, want[k]) : v === want[k]))), `${name}: ${is.join(' · ')} / ${want.join(' · ')}`).toBe(true);
     });
   });
 

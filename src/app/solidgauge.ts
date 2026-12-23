@@ -6,7 +6,7 @@
  * - 겉넓이: 그 입체들을 한 덩어리로 보았을 때의 겉. 맞닿은 면은 두 쪽 다 뺀다
  * - 위에서 본 넓이: 위에서 내려다본 그림자의 넓이. 겹친 곳은 한 번만 세므로 닫히지 않은 면에서도 정해진다
  * - 넓은 면 넓이: 납작한 판의 한쪽 면. 가장 넓은 평면 A와 그 방향의 두께 T로 부피가 0.9·A·T 이상이고, A가 겉넓이의 1/3 이상일 때만
- * - 길이: 곧은 부재는 옆면들과 나란한 방향으로 두 끝 사이(그 방향으로 본 윤곽 S로 부피가 0.9·S·길이 이상이고 다른 방향의 1.2배 이상일 때만),
+ * - 길이: 곧은 부재는 옆면들과 나란한 방향(가늘어지는 부재는 두 끝의 자른 면과 수직인 방향)으로 두 끝 사이(그 방향으로 본 윤곽 S로 부피가 0.9·S·길이 이상이고 다른 방향의 1.2배 이상일 때만),
  *   벽은 납작한 판일 때 벽면을 따라 수평으로 두 끝 사이. 떨어진 조각으로 나뉘었으면 비운다. 다른 갈래는 어느 쪽이 길이인지 정해져 있지 않아 비운다
  * - 높이: 가장 낮은 점과 가장 높은 점 사이
  */
@@ -56,6 +56,8 @@ const DEEP = 1e-4;
 const TOUCH = 5e-5;
 /** 판과 부재로 보는 부피의 몫 */
 const FULL = 0.9;
+/** 나란하다고 보는 두 방향 사이(라디안) */
+const SQUARE = 2e-4;
 /** 두께나 단면이 고르다고 보는 부피의 몫 */
 const EVEN = 0.999;
 
@@ -72,14 +74,15 @@ export function* gauge(meshes: readonly Mesh3d[], kind: GaugeKind): Generator<vo
     return out;
   }
   out.is.volume = s.vol;
-  const skin = s.area - 2 * (yield* contact(s));
+  const { sum, outer } = yield* contact(s);
+  const skin = s.area - 2 * sum;
   out.is.surface = skin;
-  const plate = yield* plateOf(soups, s.vol, skin);
+  const plate = yield* plateOf(outer, s.vol, skin);
   if (plate) out.is.face = plate.area;
   else off('plate', 'face');
   out.flat = !!plate && s.vol >= EVEN * plate.area * plate.thick;
   if (kind === 'line') {
-    const bar = yield* barOf(soups, s.vol);
+    const bar = yield* barOf(outer, s.vol);
     if (bar && split(soups, bar.d)) off('apart', 'length');
     else if (bar) {
       out.is.length = bar.long;
@@ -160,9 +163,10 @@ function* overlaps(s: Shape): Generator<void, boolean> {
   return false;
 }
 
-/** 입체끼리 맞닿은 면의 넓이: 마주 보는 두 삼각형이 한 평면에 놓이면 겹친 만큼 */
-function* contact(s: Shape): Generator<void, number> {
-  if (s.solids.length < 2) return 0;
+/** 입체끼리 맞닿은 면의 넓이(마주 보는 두 삼각형이 한 평면에 놓이면 겹친 만큼)와, 그 넓이로 다 덮인 삼각형을 뺀 겉의 삼각형들(조각을 나눈 안쪽 면은 판이나 길이의 방향이 아니다) */
+function* contact(s: Shape): Generator<void, { sum: number; outer: Float64Array[] }> {
+  if (s.solids.length < 2) return { sum: 0, outer: s.solids.map((x) => x.P) };
+  const hid = s.solids.map((x) => new Float64Array(x.n));
   const tree = (s.tree ??= yield* soupTree(s.solids));
   let sum = 0;
   let n = 0;
@@ -177,12 +181,25 @@ function* contact(s: Shape): Generator<void, number> {
         const [t, u] = pair;
         const m: V3 = [x.N[t * 3]!, x.N[t * 3 + 1]!, x.N[t * 3 + 2]!];
         if (dot(m, y.N[u * 3]!, y.N[u * 3 + 1]!, y.N[u * 3 + 2]!) > -0.9999) continue;
-        const at = dot(m, x.P[t * 9]!, x.P[t * 9 + 1]!, x.P[t * 9 + 2]!);
-        if ([0, 3, 6].some((v) => Math.abs(dot(m, y.P[u * 9 + v]!, y.P[u * 9 + v + 1]!, y.P[u * 9 + v + 2]!) - at) > TOUCH)) continue;
-        sum += common(x.P.subarray(t * 9, t * 9 + 9), y.P.subarray(u * 9, u * 9 + 9), m);
+        // 넓은 삼각형의 평면으로 잰다: 실처럼 가는 삼각형의 법선은 조금 틀려 맞은편의 먼 꼭짓점이 떠 보인다
+        const big = Math.hypot(...facing(x.P, t * 9)) >= Math.hypot(...facing(y.P, u * 9));
+        const [from, to]: [Float64Array, Float64Array] = [x.P.subarray(t * 9, t * 9 + 9), y.P.subarray(u * 9, u * 9 + 9)];
+        const [base, other, k] = big ? [from, to, m] : [to, from, [y.N[u * 3]!, y.N[u * 3 + 1]!, y.N[u * 3 + 2]!] as V3];
+        const at = dot(k, base[0]!, base[1]!, base[2]!);
+        if ([0, 3, 6].some((v) => Math.abs(dot(k, other[v]!, other[v + 1]!, other[v + 2]!) - at) > TOUCH)) continue;
+        const a = common(from, to, m);
+        hid[i]![t]! += a;
+        hid[j]![u]! += a;
+        sum += a;
       }
     }
-  return sum;
+  const outer = s.solids.map((x, i) => {
+    if (!hid[i]!.some((a) => a)) return x.P;
+    const seen: number[] = [];
+    for (let k = 0; k < x.n; k++) if (hid[i]![k]! < 0.999 * Math.hypot(...facing(x.P, k * 9))) for (let v = 0; v < 9; v++) seen.push(x.P[k * 9 + v]!);
+    return Float64Array.from(seen);
+  });
+  return { sum, outer };
 }
 
 /** 한 평면(법선 m)에 놓인 두 삼각형이 겹친 넓이 */
@@ -323,6 +340,22 @@ function* barOf(soups: readonly Float64Array[], vol: number): Generator<void, { 
     yield;
     const side = d;
     d = axes(spread(soups, (n) => Math.abs(dot(side, ...n)) < near))[0]!;
+  }
+  yield;
+  // 갈수록 가늘어지는 부재는 옆면들의 평균이 조금 기운다: 옆면이 모두 나란하지 않고 두 끝이 한 방향으로 잘렸으면 그 끝의 법선이 길이다
+  const mean = d;
+  let [lean, ends] = [false, false];
+  spread(soups, (n) => {
+    const c = Math.abs(dot(mean, ...n));
+    lean ||= c > SQUARE && c < 0.3;
+    ends ||= c > 0.95;
+    return false;
+  });
+  if (lean && ends) {
+    const cut = axes(spread(soups, (n) => Math.abs(dot(mean, ...n)) > 0.95))[2]!;
+    let same = true;
+    spread(soups, (n) => ((same &&= Math.abs(dot(mean, ...n)) <= 0.95 || Math.hypot(...cross(cut, n)) < SQUARE), false));
+    if (same) d = cut;
   }
   const [lo, hi] = reach(soups, d);
   const [u, v] = across(d);
