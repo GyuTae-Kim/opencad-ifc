@@ -104,6 +104,10 @@ describe('grid axes in the 3D view', () => {
     v.sections = [{ normal: [1, 0, 0], offset: 2 }];
     own.show(() => true);
     expect(tags()).toEqual(['A 50,200', '1 100,250', '1 100,50', 'R 150,150']);
+    // 돌린 단면(55차): x + y > 3.2인 끝의 이름만 걷는다
+    v.sections = [{ normal: [Math.SQRT1_2, Math.SQRT1_2, 0], offset: 3.2 * Math.SQRT1_2 }];
+    own.show(() => true);
+    expect(tags()).toEqual(['A 50,200', '1 100,250', 'R 150,150']);
     v.sections = [{ normal: [0, 0, 1], offset: 1.2 }];
     own.show(() => true, 1.199);
     expect(tags()).toHaveLength(7);

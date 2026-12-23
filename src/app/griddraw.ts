@@ -238,6 +238,8 @@ export function gridCuts(grids: readonly GridLines[], cut: CutOptions, bounds: r
 /** 수평 단면에 그릴 축선: 위에서 봐 겹치는 같은 이름의 축은 한 번만, 섹션 박스면 상자의 사각형 안의 토막만 */
 function once(grids: readonly GridLines[], cut: CutOptions): GridLines[] {
   const seen = new Set<string>();
+  // 틀로 돌린 축(55차)은 상자의 변에 놓여 있어도 반올림만큼 밖에 있을 수 있다
+  const clip = cut.clip && (cut.snap ? cut.clip.map((v, i) => v + (i < 2 ? -1e-6 : 1e-6)) : cut.clip);
   return grids.map((g) => ({
     id: g.id,
     axes: g.axes.flatMap(({ tag, points }) => {
@@ -245,10 +247,10 @@ function once(grids: readonly GridLines[], cut: CutOptions): GridLines[] {
       const key = `${tag}\n${flat.map((v) => Math.round(v * 1e3)).join()}`;
       if (seen.has(key)) return [];
       seen.add(key);
-      if (!cut.clip) return [{ tag, points }];
+      if (!clip) return [{ tag, points }];
       const runs: number[][] = [];
       for (let i = 0; i + 3 < flat.length; i += 2) {
-        const s = clipSegments(flat.slice(i, i + 4), cut.clip);
+        const s = clipSegments(flat.slice(i, i + 4), clip);
         const last = runs[runs.length - 1];
         if (!s.length || (s[0] === s[2] && s[1] === s[3])) continue;
         if (last && last[last.length - 2] === s[0] && last[last.length - 1] === s[1]) last.push(s[2]!, s[3]!);

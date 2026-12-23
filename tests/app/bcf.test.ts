@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { IfcApp, readBytes } from '../../src/app/app';
 import { BcfFile, fromViewer, toViewer, type BcfCamera, type BcfView, type V3 } from '../../src/app/bcf';
-import { boxOf, dueDate } from '../../src/app/bcfview';
+import { dueDate } from '../../src/app/bcfview';
+import { boxFrom } from '../../src/app/sectionturn';
 import { ModelClient } from '../../src/app/client';
 import { arrange, dayOf, issueCsv, noFilter, overdue } from '../../src/app/issuelist';
 import { buildZip } from '../../src/convert/zip';
@@ -316,8 +317,8 @@ describe('BCF cameras', () => {
   it('knows six axis-aligned planes as a box, in any order', () => {
     const p = (normal: number[], offset: number) => ({ normal, offset });
     const six = [p([0, 0, -1], 2), p([1, 0, 0], 5), p([-1, 0, 0], -1), p([0, 1, 0], 4), p([0, -1, 0], 0), p([0, 0, 1], 3)];
-    expect(boxOf(six)).toEqual([1, 0, -2, 5, 4, 3]);
-    expect([boxOf(six.slice(1)), boxOf([p([0.6, 0.8, 0], 2), ...six.slice(1)])]).toEqual([null, null]);
+    expect(boxFrom(six)).toEqual({ box: [1, 0, -2, 5, 4, 3], turn: 0 });
+    expect([boxFrom(six.slice(1)), boxFrom([p([0.6, 0.8, 0], 2), ...six.slice(1)])]).toEqual([null, null]);
   });
 
   it('writes a due day with the offset of this device', () => {
@@ -474,6 +475,63 @@ describe('issues tab', () => {
     expect([v.planes.length, root.querySelector('.section-bar .sb-axis')!.textContent]).toEqual([1, 'Z']);
     button('시점 끄기').click();
     expect([unseen(), v.looks.get(`1:${ids[1]}`)]).toEqual([before, null]);
+  });
+
+  it('cuts with the box turned about Z, the upright plane and the sloping plane that another program wrote, and writes them back as they are (55차)', async () => {
+    const { app, root, v, button } = await start();
+    const bar = (): string[] => [...root.querySelector('.section-bar')!.children].map((c) => (c.tagName === 'INPUT' ? '—' : c.textContent!));
+    /** 평면들만 든 시점을 본다(점과 잘라 내는 쪽 — 모형 좌표) */
+    const look = async (planes: { at: number[]; dir: number[] }[]): Promise<void> => {
+      const xml = planes.map((p) => `<ClippingPlane>${xyz('Location', p.at)}${xyz('Direction', p.dir)}</ClippingPlane>`).join('');
+      const view = VIEW21.replace(/<ClippingPlanes>.*<\/ClippingPlanes>/s, `<ClippingPlanes>${xml}</ClippingPlanes>`);
+      await app.openFile(await withView(view), 'a.bcf');
+      root.querySelector<HTMLButtonElement>('.issue-row')!.click();
+      v.setSections(null);
+      button('시점 보기').click();
+      await until(() => v.planes.length);
+    };
+    // 17.3° 돌린 상자(틀의 X −1~9 · Y 2~7 · Z 0~5)를 여섯 자리로, 다른 차례로 적은 것
+    const [c, s] = [Math.cos((17.3 * Math.PI) / 180), Math.sin((17.3 * Math.PI) / 180)];
+    const from = (x: number, y: number, z: number): number[] => [c * x - s * y, s * x + c * y, z].map((n) => Number(n.toFixed(6)));
+    const box = [
+      { at: from(4, 4, 5), dir: [0, 0, 1] },
+      { at: from(4, 2, 1), dir: from(0, -1, 0) },
+      { at: from(9, 4, 1), dir: from(1, 0, 0) },
+      { at: from(4, 4, 0), dir: [0, 0, -1] },
+      { at: from(4, 7, 1), dir: from(0, 1, 0) },
+      { at: from(-1, 4, 1), dir: from(-1, 0, 0) },
+    ];
+    await look(box);
+    expect(v.planes.map((p) => p.id)).toEqual(['box+x', 'box-x', 'box+y', 'box-y', 'box+z', 'box-z']);
+    expect(bar()).toEqual(['섹션 박스', '돌리기 17.3°', '범위 입력', '처음 크기로', '섹션 박스 끄기']);
+    const want = [9, 1, 7, -2, 5, 0];
+    v.planes.forEach((p, i) => expect(p.offset, p.id).toBeCloseTo(want[i]!, 4));
+    // 이 화면으로 만든 이슈를 저장하면 같은 여섯 평면이 적히고, 다시 열어도 그 상자다
+    root.querySelector<HTMLButtonElement>('.issue-back')!.click();
+    button('새 이슈').click();
+    const dlg = document.querySelector('dialog')!;
+    fieldOf(dlg, '제목').value = '돌린 상자';
+    fieldOf(dlg, '작성자').value = '나';
+    button('이슈 만들기', dlg).click();
+    await until(() => [...root.querySelectorAll('.issue-title')].some((t) => t.textContent!.includes('돌린 상자')));
+    button('BCF 저장').click();
+    await until(() => saved);
+    const f = await BcfFile.open(saved!.bytes);
+    const t = f.topics.find((x) => x.title === '돌린 상자')!;
+    const written = f.view(t, t.shots[0]!)!.planes;
+    expect(written).toHaveLength(6);
+    const reach = (p: { at: number[]; dir: number[] }): number => p.at.reduce((n, x, i) => n + x * p.dir[i]!, 0);
+    for (const p of written) expect(box.filter((q) => Math.hypot(...q.dir.map((x, i) => x - p.dir[i]!)) < 1e-5 && Math.abs(reach(q) - reach(p)) < 1e-4)).toHaveLength(1);
+    // 세로 평면 하나는 옮기고 돌릴 수 있는 X·Y 단면으로, 기운 평면은 시점의 단면으로. 쓴 그대로의 자리와 쪽이다
+    await look([{ at: from(3, 0, 0), dir: from(-1, 0, 0) }]);
+    expect(bar()).toEqual(['X', '돌리기 17.3°', '—', '방향 뒤집기', '단면 끄기']);
+    expect(v.planes).toMatchObject([{ normal: [expect.closeTo(-c, 5), expect.closeTo(-s, 5), 0], offset: expect.closeTo(-3, 5), id: 'cutx' }]);
+    await look([{ at: [1, 5, 2], dir: [0, 3, 4] }]);
+    expect(bar()).toEqual(['시점의 단면', '—', '방향 뒤집기', '단면 끄기']);
+    expect(v.planes).toMatchObject([{ normal: [0, expect.closeTo(0.6, 9), expect.closeTo(0.8, 9)], offset: expect.closeTo(4.6, 9), id: 'view' }]);
+    // 상자가 아닌 여럿은 적힌 그대로 자른다
+    await look([box[0]!, box[2]!, { at: [1, 5, 2], dir: [0, 3, 4] }]);
+    expect([v.planes.length, bar()]).toEqual([3, ['시점의 단면', '단면 끄기']]);
   });
 
   it('keeps everything in sight when the issue belongs to another model, and shows spaces only when the hints say so', async () => {

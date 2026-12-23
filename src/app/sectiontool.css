@@ -1,0 +1,8 @@
+/* 「단면 돌리기」 창(55차 — sectiontool.ts): 방향은 한 줄에 하나씩 */
+.turn-dlg .checks {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.turn-dlg .checks input[type='text'] {
+  width: 7em;
+}

@@ -490,7 +490,7 @@ const K = 2 ** 26;
  * 방향 있는 변의 묶음(a·K + b → 개수)에서 서로 거꾸로인 변을 지우고 남은 변을 고리들로 잇는다. 이어지지 않는 변이 남으면 ok = false.
  * 지나온 정점에 다시 오면 그 사이를 고리 하나로 떼어 낸다(두 영역이 꼭짓점 하나로 맞닿아도 고리마다 단순하게).
  */
-function traceRings(cnt: Map<number, number>): { rings: number[][]; ok: boolean } {
+export function traceRings(cnt: Map<number, number>): { rings: number[][]; ok: boolean } {
   const next = new Map<number, number[]>();
   for (const [key, c] of cnt) {
     const a = Math.floor(key / K), b = key - a * K;
@@ -530,7 +530,7 @@ function traceRings(cnt: Map<number, number>): { rings: number[][]; ok: boolean 
 }
 
 /** 다각형들의 방향 있는 변(a·K + b → 개수) */
-function edgesOf(list: number[][]): Map<number, number> {
+export function edgesOf(list: number[][]): Map<number, number> {
   const cnt = new Map<number, number>();
   for (const poly of list)
     for (let k = 0; k < poly.length; k++) {
