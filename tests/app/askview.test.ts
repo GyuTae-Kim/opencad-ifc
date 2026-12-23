@@ -6,6 +6,8 @@ import { until } from './fakes';
 import { button, names, notes, panel, pick, rows, save, start } from './clashes';
 import { file, G, type Part } from './house';
 
+vi.mock('../../src/ifc/geom/jobs', async (load) => (await import('./roomy')).roomy(await load()));
+
 afterEach(() => {
   document.body.innerHTML = '';
   localStorage.clear();
@@ -40,7 +42,9 @@ describe('구멍 요청이 든 파일을 함께 열면', () => {
     button('구멍 없음 1개').click();
     expect([lines(), chips('요청으로 거르기')]).toEqual([['Ø 110 mm 구멍 없음 요청에 담김 벽 막힘 가'], ['*요청에 담김 1개', '요청을 벗어남 1개', '요청 없음 1개']]);
     const [head, ...body] = (await save()).trim().split('\r\n');
-    expect([head!.split(',').slice(-4), body.map((l) => l.split(',').slice(-4))]).toEqual([['구멍 요청', '요청 파일', '요청 이름', '요청 GlobalId'], [['요청에 담김', '설비2.ifc', '가', G(40)]]]);
+    // 요청의 칸 뒤에는 찾은 조건의 칸뿐이다
+    const last = head!.split(',').findIndex((c) => c.includes('찾은 조건'));
+    expect([head!.split(',').slice(last - 4, last), body.map((l) => l.split(',').slice(last - 4, last))]).toEqual([['구멍 요청', '요청 파일', '요청 이름', '요청 GlobalId'], [['요청에 담김', '설비2.ifc', '가', G(40)]]]);
   });
 
   it('요청의 목록: 상태와 닿은 설비로 거르고, 보이는 것만 CSV로 저장하고, 다시 찾아도 그 목록이다', async () => {

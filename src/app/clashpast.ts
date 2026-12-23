@@ -1,5 +1,6 @@
 /**
  * 앞에 저장한 간섭 CSV와 지금 찾은 것을 견준다(순수, DOM 없음 — 45차). 짝은 두 요소의 GlobalId로 맞춰, 파일 이름·겹친 차례·행 번호가 달라져도 알아본다.
+ * 49차에 셋을 나눴다: CSV의 글과 칸은 pastcsv.ts, 찾은 조건은 terms.ts, 줄의 짝을 맞추는 셈은 pastpair.ts(관통 자리 passpast.ts와 함께 쓴다). 견줄 CSV를 골랐을 때 받는다(pasts.ts)
  *
  * 찾은 조건은 CSV 머리 줄의 맨 끝 칸 이름에 적는다(그 아래는 빈 칸): 표 위나 아래에 줄을 더하면 엑셀의 거르기·차례 바꾸기가 그 줄까지 자료로 본다.
  * 한쪽에만 있는 짝은 까닭을 가른다. 앞이나 지금 그 조건에서 볼 수 없던 짝을 「새로 생김」이나 「풀림」이라 하면 틀린 말이 되므로 「알 수 없음」에 까닭과 함께 둔다
@@ -8,83 +9,18 @@
  * 열지 않은 파일·알 수 없음은 풀렸는지 보지 못한 것이라 마지막으로 안 값으로 이어 가고, 이제 겹침은 떨어진 거리 0으로 이어 간다.
  * 풀렸거나 지워졌던 짝이 다시 나오면 「새로 생김」에 두고 그렇다고 적는다
  */
-import type { ExpressId } from '../contracts';
-import { fits, mmCell, picked, sheetOf, strictest, withTerms, type ClashResult, type ClashRow, type FilePick, type Rule } from './clash';
+import { fits, mmCell, picked, sheetOf, strictest, withTerms, type ClashResult, type ClashRow, type Rule } from './clash';
 import { pairKey } from './clashseen';
 import { fmtCount } from './format';
+import { columns, keeper, numberOf, plain, plainHead, termsIn, type Head, type PastSide } from './pastcsv';
+import { pairUp, type Spot } from './pastpair';
+import { mmOf, termsOf, type Terms } from './terms';
 
-/** 찾은 조건(CSV에 적는 꼴) */
-export interface Terms {
-  /** 2는 거리의 규칙이 여럿인 것(46차) — 1만 아는 앱이 첫 규칙만 보지 않게 */
-  'opencad-ifc': 1 | 2;
-  find: 'overlap' | 'gap';
-  /** 최소 깊이나 떨어진 거리(mm) */
-  mm: number;
-  files: string[];
-  /** 견준 파일: 두 파일이면 files의 차례 */
-  pick: FilePick;
-  classes: readonly [string, string];
-  /** mm·classes와 함께 찾은 다른 거리의 규칙들 */
-  more?: { classes: readonly [string, string]; mm: number }[];
-  /** 저장할 때의 목록: 고른 꼴(없으면 모두), 당연한 짝도 담았는지, 살핀 짝을 뺐는지 */
-  only: string | null;
-  usual: boolean;
-  unseen: boolean;
-  /** 파일마다 옮긴 만큼(글 속의 수들) */
-  moved: (number[] | null)[];
-}
-
-const mmOf = (m: number): number => Number((m * 1000).toFixed(3));
 /** 조건의 거리 규칙들. 거리는 mm로 둔다 */
 const lawsOf = (t: Terms): Rule[] => [{ classes: t.classes, gap: t.mm }, ...(t.more ?? []).map(({ classes, mm }) => ({ classes, gap: mm }))];
 
-export function termsOf(r: ClashResult, { only, usual, unseen }: Pick<Terms, 'only' | 'usual' | 'unseen'>): Terms {
-  const { files: pick } = r.ask;
-  const more = r.rules.slice(1).map(({ classes, gap }) => ({ classes, mm: mmOf(gap) }));
-  const at = (k: number): number => r.files.findIndex((f) => f.k === k);
-  return {
-    'opencad-ifc': more.length ? 2 : 1,
-    find: r.ask.gap ? 'gap' : 'overlap',
-    mm: mmOf(r.ask.gap ?? r.ask.least),
-    files: r.files.map((f) => f.name),
-    pick: typeof pick === 'string' ? pick : [at(pick[0]), at(pick[1])],
-    classes: r.ask.classes,
-    ...(more.length ? { more } : {}),
-    only,
-    usual,
-    unseen,
-    moved: r.files.map((f) => f.moved?.match(/-?\d+(\.\d+)?/g)?.map(Number) ?? null),
-  };
-}
-
-function readTerms(cell: string): Terms | null {
-  try {
-    const { more, ...t } = JSON.parse(cell.slice(cell.indexOf('{'), cell.lastIndexOf('}') + 1)) as Terms;
-    const many = t['opencad-ifc'] === 2;
-    const size = (mm: number): boolean => Number.isFinite(mm) && mm > 0;
-    const two = (c: unknown): boolean => Array.isArray(c) && c.length === 2 && c.every((x) => typeof x === 'string');
-    const good =
-      (t['opencad-ifc'] === 1 || (many && t.find === 'gap' && Array.isArray(more) && more.every((x) => two(x?.classes) && size(x.mm)))) &&
-      (t.find === 'overlap' || t.find === 'gap') &&
-      size(t.mm) &&
-      Array.isArray(t.files) &&
-      t.files.every((f) => typeof f === 'string') &&
-      (['across', 'within', 'all'].includes(t.pick as string) || (Array.isArray(t.pick) && t.pick.length === 2 && t.pick.every((k) => typeof t.files[k as number] === 'string'))) &&
-      two(t.classes);
-    return good ? { ...t, ...(many ? { more } : {}), only: typeof t.only === 'string' ? t.only : null, usual: !!t.usual, unseen: !!t.unseen, moved: Array.isArray(t.moved) ? t.moved : [] } : null;
-  } catch {
-    return null;
-  }
-}
-
 // ───────────────────────── CSV 읽기 ─────────────────────────
 
-export interface PastSide {
-  file: string;
-  cls: string;
-  name: string;
-  guid: string;
-}
 export interface PastRow {
   /** 깊이나 떨어진 거리(mm). 같은 자리의 면처럼 깊이를 적지 않은 줄은 null */
   mm: number | null;
@@ -104,9 +40,6 @@ export interface Past {
   seen: Map<string, number>;
 }
 
-/** 읽지 못한 까닭(화면 글)을 든 오류 */
-export class PastError extends Error {}
-
 /**
  * 다섯 화면 언어의 칸 이름(사전 site/locales의 번역과 같아야 한다 — 시험이 지킨다). 이름을 견줄 때는 빈칸과 전각을 가리지 않는다
  */
@@ -122,126 +55,45 @@ export const HEADS = {
   was: ['앞의 깊이 (mm)', 'Earlier depth (mm)', 'Frühere Tiefe (mm)', '前の深さ (mm)', '以前的深度 (mm)', '앞의 거리 (mm)', 'Earlier clearance (mm)', 'Früherer Abstand (mm)', '前の離隔距離 (mm)', '以前的间距 (mm)'],
   seen: ['살핀 깊이 (mm)', 'Reviewed at depth (mm)', 'Geprüft bei Tiefe (mm)', '確認時の深さ (mm)', '查看时的深度 (mm)', '살핀 거리 (mm)', 'Reviewed at clearance (mm)', 'Geprüft bei Abstand (mm)', '確認時の離隔距離 (mm)', '查看时的间距 (mm)'],
 } as const;
-export const plainHead = (s: string): string => s.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
 const HEAD_KEYS = new Map(
   Object.entries(HEADS).flatMap(([key, list]) => list.flatMap((name): [string, string][] => (!['file', 'cls', 'name', 'guid'].includes(key) ? [[plainHead(name), key]] : [1, 2].map((i): [string, string] => [plainHead(`${name} ${i}`), `${key}${i}`])))),
 );
-/** 칸 이름 줄이면 이름마다 그 자리 */
-const columns = (row: readonly string[]): Map<string, number> => {
-  const at = new Map<string, number>();
-  row.forEach((c, i) => {
-    const key = c.length < 64 && HEAD_KEYS.get(plainHead(c));
-    if (key && !at.has(key)) at.set(key, i);
-  });
-  return at;
-};
-
-/** CSV의 줄들. 따옴표 안의 줄바꿈·구분자·겹따옴표를 안다 */
-function* lines(text: string, sep: string): Generator<string[]> {
-  const n = text.length;
-  let row: string[] = [];
-  let i = 0;
-  while (i < n) {
-    let cell = '';
-    if (text[i] === '"') {
-      i++;
-      for (;;) {
-        const q = text.indexOf('"', i);
-        cell += text.slice(i, q < 0 ? n : q);
-        i = q < 0 ? n : q + 1;
-        if (text[i] !== '"') break;
-        cell += '"';
-        i++;
-      }
-    }
-    const from = i;
-    while (i < n && text[i] !== sep && text[i] !== '\n' && text[i] !== '\r') i++;
-    row.push(cell + text.slice(from, i));
-    if (text[i] === sep) {
-      i++;
+/** 간섭의 표면 그 줄들을 읽는다. 아니면 null */
+export function* clashTable(name: string, { cells: head, body }: Head): Generator<void, Past | null> {
+  const at = columns(head, (c) => HEAD_KEYS.get(c));
+  const near = at.has('gap');
+  if (!at.has('guid1') || !at.has('guid2') || (!near && !at.has('depth'))) return null;
+  yield;
+  const terms = termsIn(head);
+  const past: Past = { name, near, terms: terms && terms.find === (near ? 'gap' : 'overlap') ? (terms as Terms) : null, rows: [], out: 0, gone: new Set(), seen: new Map() };
+  const keep = keeper();
+  const [size, why, turn, was, seen] = [near ? 'gap' : 'depth', 'why', 'state', 'was', 'seen'].map((k) => at.get(k) ?? -1) as [number, number, number, number, number];
+  const ends = [1, 2].map((i) => ['file', 'cls', 'name', 'guid'].map((k) => at.get(`${k}${i}`) ?? -1));
+  let count = 0;
+  for (const row of body) {
+    const side = ([f, c, n, g]: number[]): PastSide => ({ file: keep(plain(row[f!])), cls: keep(plain(row[c!])), name: plain(row[n!]), guid: (row[g!] ?? '').trim() });
+    if (!(++count & 1023)) yield;
+    const sides: PastRow['sides'] = [side(ends[0]!), side(ends[1]!)];
+    const key = pairKey(sides[0].guid, sides[1].guid);
+    const mark = numberOf(row[seen] ?? '');
+    if (key && mark !== null) past.seen.set(key, near ? -Math.abs(mark) : Math.abs(mark));
+    const g = STATE_KEYS.get(plainHead(row[turn] ?? ''));
+    if (g === 'solved' || g === 'removed') {
+      past.out++;
+      if (key) past.gone.add(key);
       continue;
     }
-    i += text[i] === '\r' && text[i + 1] === '\n' ? 2 : 1;
-    yield row;
-    row = [];
+    // 지금 있는 짝은 그때의 값, 그때 보지 못한 짝은 마지막으로 안 값
+    const last = g === 'new' || g === 'moved' || g === 'same' ? null : numberOf(row[was] ?? '');
+    past.rows.push({ mm: g === 'lapped' ? 0 : (numberOf(row[size] ?? '') ?? last), why: keep(row[why] ?? ''), sides });
   }
-  if (row.length) yield row;
+  return past;
 }
-
-/** 파일의 글로 볼 수 있는 것들. 표 프로그램이 그 컴퓨터의 문자 집합으로 다시 저장한 것까지 본다 */
-function* texts(bytes: ArrayBuffer): Generator<string> {
-  const [a, b] = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength));
-  if (a === 0xff && b === 0xfe) return yield new TextDecoder('utf-16le').decode(bytes);
-  if (a === 0xfe && b === 0xff) return yield new TextDecoder('utf-16be').decode(bytes);
-  try {
-    return yield new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-  } catch (e) {
-    if (e instanceof PastError) throw e;
-  }
-  for (const set of ['euc-kr', 'shift_jis', 'gb18030', 'windows-1252']) yield new TextDecoder(set).decode(bytes);
-}
-
-/** 수 칸. 소수점을 쉼표로 적는 표 프로그램이 다시 저장한 것도 읽는다 */
-function numberOf(s: string): number | null {
-  const t = s.replace(/[\s'’]/g, '');
-  const dot = Math.max(t.lastIndexOf('.'), t.lastIndexOf(','));
-  const v = t ? Number(dot < 0 ? t : `${t.slice(0, dot).replace(/[.,]/g, '')}.${t.slice(dot + 1)}`) : NaN;
-  return Number.isFinite(v) ? v : null;
-}
-/** 저장할 때 수식이 되지 않게 붙인 '를 뗀 글(csv.ts) */
-const plain = (s: string | undefined): string => (s && /^'[=+\-@\t\r]/.test(s) ? s.slice(1) : (s ?? ''));
-
-/** 저장한 CSV를 읽는다. 칸의 차례와 구분자(쉼표·쌍반점·탭)를 가리지 않는다. 읽지 못하면 PastError */
-export function* readPast(name: string, bytes: ArrayBuffer): Generator<void, Past> {
-  const [a, b] = new Uint8Array(bytes, 0, Math.min(2, bytes.byteLength));
-  if (!bytes.byteLength) throw new PastError('빈 파일이라 견줄 것이 없습니다.');
-  if (a === 0x50 && b === 0x4b) throw new PastError('엑셀 파일(.xlsx)은 읽지 못합니다. 엑셀에서 CSV로 저장해 골라 주세요.');
-  let paired = false;
-  for (const text of texts(bytes))
-    for (const sep of [',', ';', '\t']) {
-      const all = lines(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text, sep);
-      // 위에 줄을 더해 저장했어도 칸 이름 줄을 찾는다
-      for (let tries = 0; tries < 10; tries++) {
-        const head = all.next();
-        if (head.done) break;
-        const at = columns(head.value);
-        if (!at.has('guid1') || !at.has('guid2')) continue;
-        paired = true;
-        const near = at.has('gap');
-        if (!near && !at.has('depth')) break;
-        yield;
-        const cell = head.value.find((c) => c.includes('{"opencad-ifc"'));
-        const past: Past = { name, near, terms: cell ? readTerms(cell) : null, rows: [], out: 0, gone: new Set(), seen: new Map() };
-        // 같은 글을 줄마다 새로 쥐지 않는다(파일·클래스 이름은 몇 가지뿐이다)
-        const kept = new Map<string, string>();
-        const keep = (s: string): string => kept.get(s) ?? (kept.set(s, s), s);
-        const [size, why, turn, was, seen] = [near ? 'gap' : 'depth', 'why', 'state', 'was', 'seen'].map((k) => at.get(k) ?? -1) as [number, number, number, number, number];
-        const ends = [1, 2].map((i) => ['file', 'cls', 'name', 'guid'].map((k) => at.get(`${k}${i}`) ?? -1));
-        let count = 0;
-        for (const row of all) {
-          if (row.every((c) => !c.trim())) continue;
-          const side = ([f, c, n, g]: number[]): PastSide => ({ file: keep(plain(row[f!])), cls: keep(plain(row[c!])), name: plain(row[n!]), guid: (row[g!] ?? '').trim() });
-          if (!(++count & 1023)) yield;
-          const sides: PastRow['sides'] = [side(ends[0]!), side(ends[1]!)];
-          const key = pairKey(sides[0].guid, sides[1].guid);
-          const mark = numberOf(row[seen] ?? '');
-          if (key && mark !== null) past.seen.set(key, near ? -Math.abs(mark) : Math.abs(mark));
-          const g = STATE_KEYS.get(plainHead(row[turn] ?? ''));
-          if (g === 'solved' || g === 'removed') {
-            past.out++;
-            if (key) past.gone.add(key);
-            continue;
-          }
-          // 지금 있는 짝은 그때의 값, 그때 보지 못한 짝은 마지막으로 안 값
-          const last = g === 'new' || g === 'moved' || g === 'same' ? null : numberOf(row[was] ?? '');
-          past.rows.push({ mm: g === 'lapped' ? 0 : (numberOf(row[size] ?? '') ?? last), why: keep(row[why] ?? ''), sides });
-        }
-        if (past.terms && past.terms.find !== (near ? 'gap' : 'overlap')) past.terms = null;
-        return past;
-      }
-    }
-  throw new PastError(paired ? '「깊이 (mm)」나 「떨어진 거리 (mm)」 칸을 찾지 못해 견줄 수 없습니다.' : '간섭 탭에서 저장한 CSV가 아닙니다. 「GlobalId 1」과 「GlobalId 2」 칸을 찾지 못했습니다.');
-}
+/** 두 요소의 GlobalId는 있는데 깊이도 거리도 없는 표인지(읽지 못한 까닭을 가른다) */
+export const halfClash = ({ cells }: Head): boolean => {
+  const at = columns(cells, (c) => HEAD_KEYS.get(c));
+  return at.has('guid1') && at.has('guid2');
+};
 
 // ───────────────────────── 견주기 ─────────────────────────
 
@@ -261,7 +113,7 @@ export const STATES: Record<Group, readonly string[]> = {
 };
 const STATE_KEYS = new Map(GROUPS.flatMap((g) => STATES[g].map((name): [string, Group] => [plainHead(name), g])));
 
-/** 알 수 없는 까닭과, 새로 생긴 짝에 적을 것(AGAIN) */
+/** 알 수 없는 까닭과, 새로 생긴 짝에 적을 것(AGAIN). 11~13은 관통 자리와 구멍 요청(passpast.ts)만 쓴다 */
 export const REASONS = [
   '',
   '두 요소를 가릴 GlobalId가 없거나 겹칩니다.',
@@ -274,8 +126,12 @@ export const REASONS = [
   '지금 파일에서 형상을 만들지 못했거나 재지 못한 요소입니다.',
   '해석 기능이 멈춘 파일이 있어 요소가 있는지 알 수 없습니다.',
   '앞 CSV에 풀렸거나 요소가 지워진 것으로 적힌 짝입니다.',
+  '앞 CSV에 없어졌거나 요소가 지워진 것으로 적힌 짝입니다.',
+  'GlobalId가 다르지만 자리가 같아 앞의 줄과 맞췄습니다.',
+  '거른 채 저장한 CSV라, 앞에는 상태가 달라 빠졌을 수 있습니다.',
+  '앞의 앱은 얇은 속 빈 덕트가 뚫은 것을 찾지 못했습니다. 그때도 겹쳤을 수 있습니다.',
 ] as const;
-const [NO_KEY, SIZE_THEN, FILE_THEN, SCOPE_THEN, HIDDEN_THEN, SIZE_NOW, SCOPE_NOW, NO_SHAPE, DEAD, AGAIN] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
+const [NO_KEY, SIZE_THEN, FILE_THEN, SCOPE_THEN, HIDDEN_THEN, SIZE_NOW, SCOPE_NOW, NO_SHAPE, DEAD, AGAIN, SHELL_THEN] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14] as const;
 
 export interface Diff {
   past: Past;
@@ -303,189 +159,46 @@ const MOVED = 1;
 const FAR = 2 ** 32;
 
 /**
- * 견준다(조금씩 — inTurns가 돌린다). guids는 결과에 든 요소의 GlobalId(한 파일에서 겹친 것은 빈 글)이고 twice는 그 겹친 것들, chip은 짝의 꼴, hid는 그 짝을 지금 살핀 것으로 감출지
- *
- * 같은 GlobalId가 여러 파일에 있을 수 있다(같은 모형의 두 판을 함께 겹친 것 — 46차에 고침). 그래서 파일도 짝을 맞춘다:
- *  이름이 같으면 같은 파일이고, 이름이 바뀐 것은 상대 쪽에 그 이름이 없는 것끼리만이다. 옛 판만 열었을 때 새 판의 짝을 「풀림」이라 하지 않는다.
- *  이름이 바뀐 것이 여럿이면 값까지 같은 짝이 많은 것부터 맞추고, 한 모형의 두 판(같은 GlobalId를 함께 지닌 파일)이 한 파일로 몰리지 않게 한다. 두 판이 아니면 몰릴 수 있다(파일을 합친 것).
- *  꼭 맞는 줄을 모두 먼저 맞추고(파일 이름이 많이 같은 것, 그 안에서 값이 같은 것부터) 나머지를 맞춘다. 앞 줄이 뒤 줄의 짝을 가져가지 않는다
+ * 견준다(조금씩 — inTurns가 돌린다). guids는 결과에 든 요소의 GlobalId(한 파일에서 겹친 것은 빈 글)이고 twice는 그 겹친 것들, chip은 짝의 꼴, hid는 그 짝을 지금 살핀 것으로 감출지.
+ * 줄의 짝을 맞추는 법은 pastpair.ts에 적었다
  */
 export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMap<number, string>, twice: ReadonlySet<string>, chip: (x: ClashRow) => string, hid: (x: ClashRow) => boolean): AsyncGenerator<void, Diff> {
   const { terms, rows } = past;
   const usual = terms ? terms.usual : rows.some((x) => x.why);
-  const d: Diff = { past, groups: { new: [], moved: [], solved: [], lapped: [], removed: [], closed: [], unsure: [], same: [] }, was: new Int32Array(r.count).fill(-1), ends: new Int32Array(rows.length * 2).fill(-1), at: new Int32Array(rows.length * 2).fill(-1), now: new Uint8Array(r.count), then: new Uint8Array(rows.length), usual, notes: [], apart: false };
-  const put = (g: Group, i: number): void => void d.groups[g].push(i);
-  const name = (e: number): string => r.files[r.file[e]!]!.name;
-
-  // 1. 파일: 두 쪽의 이름과, 같은 GlobalId를 함께 지닌 파일들(같은 모형의 두 판 — 한 뿌리로 묶는다)
-  const [nowNames, pastNames] = [new Set(r.files.map((f) => f.name)), new Set(terms?.files)];
-  const up = new Map<string, string>();
-  const root = (f: string): string => {
-    while (up.has(f)) f = up.get(f)!;
-    return f;
-  };
-  const join = (f: string, f2: string): void => {
-    const [p, q] = [root(f), root(f2)];
-    if (p !== q) up.set(q, p);
-  };
-  const kin = (first: Map<string, string>, guid: string, file: string): void => {
-    const other = guid ? first.get(guid) : file;
-    if (other === undefined) first.set(guid, file);
-    else join(other, file);
-  };
-  /** 이름이 바뀐 것으로 본 앞 파일 → 지금 파일들. 정하기 전(null)에는 상대 쪽에 그 이름이 없는 것끼리 모두 */
-  let renamed: Map<string, Set<string>> | null = null;
-  /** 앞 파일과 지금 파일: 2 같은 이름 · 1 이름이 바뀐 것 · 0 다른 파일 */
-  const alike = (file: string, now: string): 0 | 1 | 2 => (file === now ? 2 : (renamed ? renamed.get(file)?.has(now) : !nowNames.has(file) && !pastNames.has(now)) ? 1 : 0);
-
-  // 2. 열쇠가 같은 줄끼리
-  const by = new Map<string, number[]>();
-  const holders = [new Map<string, string>(), new Map<string, string>()] as const;
-  for (let j = 0; j < rows.length; j++) {
-    const { sides } = rows[j]!;
-    const key = pairKey(sides[0].guid, sides[1].guid);
-    if (key) (by.get(key) ?? by.set(key, []).get(key)!).push(j);
-    else d.then[j] = NO_KEY;
-    for (const s of sides) {
-      pastNames.add(s.file);
-      kin(holders[0], s.guid, s.file);
-    }
-    if (!(j & 0xfff)) yield;
-  }
-  for (const [e, guid] of guids) kin(holders[1], guid, name(e));
-  /** 파일까지 같은 짝이 앞에 두 번 적힌 줄(그때 한 파일의 두 요소가 GlobalId를 함께 썼다): 남으면 어느 것이 남았는지 모른다 */
-  const vague = new Set<number>();
-  for (const list of by.values()) {
-    if (list.length < 2) continue;
-    const seen = new Map<string, number>();
-    for (const j of list) {
-      const files = JSON.stringify(rows[j]!.sides.map((s) => s.file));
-      const other = seen.get(files);
-      if (other === undefined) seen.set(files, j);
-      else vague.add(other).add(j);
-    }
-  }
-  const used = new Uint8Array(rows.length);
-  /** 이름이 바뀐 앞 파일 → 그 요소가 있는 지금 파일들 */
-  const places = new Map<string, Set<number>>();
-  const lies = (file: string, f: number): void => void (places.get(file) ?? places.set(file, new Set()).get(file)!).add(f);
-  type Ends = readonly [number, number];
-  /** 앞 줄의 두 쪽에 드는 지금 요소. 두 요소의 GlobalId가 같으면(두 판의 같은 요소가 부딪혔다) 파일로 가린다 */
-  const endsOf = (x: ClashRow, j: number): Ends => {
-    const [p, q] = rows[j]!.sides;
-    const [straight, turned]: [Ends, Ends] = [[x.a, x.b], [x.b, x.a]];
-    if (p.guid !== q.guid) return p.guid === guids.get(x.a) ? straight : turned;
-    const sum = ([a, b]: Ends): number => alike(p.file, name(a)) + alike(q.file, name(b));
-    return sum(turned) > sum(straight) ? turned : straight;
-  };
-  const apart = (x: ClashRow, j: number): number => Math.abs(Math.abs(x.depth * 1000) - (rows[j]!.mm ?? 0));
   const keyOf = (x: ClashRow): string | null => pairKey(guids.get(x.a), guids.get(x.b));
-  /** 아직 맞추지 못한 지금 줄 가운데 열쇠가 같은 앞 줄이 있는 것 */
-  let open: number[] = [];
-  for (let i = 0; i < r.count; i++) {
-    if (!(i & 0xfff)) yield;
-    const key = keyOf(r.row(i));
-    if (!key) d.now[i] = NO_KEY;
-    else if (by.has(key)) open.push(i);
-  }
-  // 이름이 바뀐 파일을 정한다
-  const [left, came] = [[...pastNames].filter((f) => !nowNames.has(f)), [...nowNames].filter((f) => !pastNames.has(f))];
-  const next = new Map<string, Set<string>>();
-  if (left.length && came.length) {
-    /** 앞 파일 → 지금 파일 → 열쇠가 같은 짝 가운데 값까지 같은 것과 모두의 수 */
-    const votes = new Map(left.map((p) => [p, new Map(came.map((n) => [n, [0, 0] as [number, number]]))]));
-    for (const [n, i] of open.entries()) {
-      if (!(n & 0xfff)) yield;
+  const apart = (i: number, j: number): number => Math.abs(Math.abs(r.row(i).depth * 1000) - (rows[j]!.mm ?? 0));
+  const fileOf = (e: number): string => r.files[r.file[e]!]!.name;
+  const m = yield* pairUp({
+    r,
+    guids,
+    then: rows,
+    files: terms?.files,
+    count: r.count,
+    keyNow: (i) => keyOf(r.row(i)),
+    keyThen: (j) => pairKey(rows[j]!.sides[0].guid, rows[j]!.sides[1].guid),
+    // 두 요소의 GlobalId가 같으면(두 판의 같은 요소가 부딪혔다) 파일로 가린다
+    ends: (i, j, alike) => {
       const x = r.row(i);
-      for (const j of by.get(keyOf(x)!)!)
-        endsOf(x, j).forEach((e, s) => {
-          const vote = votes.get(rows[j]!.sides[s]!.file)?.get(name(e));
-          if (!vote) return;
-          vote[1]++;
-          if (apart(x, j) < MOVED) vote[0]++;
-        });
-    }
-    const order = new Map(terms?.files.map((f, k) => [f, k]));
-    const all = left.flatMap((p) => came.map((n) => ({ p, n, vote: votes.get(p)!.get(n)! })));
-    all.sort((x, y) => y.vote[0] - x.vote[0] || y.vote[1] - x.vote[1] || (order.get(y.p) ?? -1) - (order.get(x.p) ?? -1));
-    const taken = new Set<string>();
-    const picks: typeof all = [];
-    for (const x of all) {
-      const [mine, yours] = [JSON.stringify([0, root(x.p), x.n]), JSON.stringify([1, x.p, root(x.n)])];
-      if (taken.has(mine) || taken.has(yours)) continue;
-      taken.add(mine).add(yours);
-      picks.push(x);
-    }
-    for (const { p, n } of picks) {
-      (next.get(p) ?? next.set(p, new Set()).get(p)!).add(n);
-      join(p, n);
-    }
-  }
-  renamed = next;
-  function* match(good: (x: ClashRow, j: number, ends: Ends) => boolean): Generator<void> {
-    const rest: number[] = [];
-    for (const [n, i] of open.entries()) {
-      if (!(n & 0xfff)) yield;
-      const x = r.row(i);
-      const list = by.get(keyOf(x)!)!;
-      const at = list.findIndex((j) => good(x, j, endsOf(x, j)));
-      if (at < 0) {
-        if (list.length) rest.push(i);
-        continue;
-      }
-      const [j] = list.splice(at, 1) as [number];
-      used[j] = 1;
-      d.was[i] = j;
-      endsOf(x, j).forEach((e, s) => lies(rows[j]!.sides[s]!.file, r.file[e]!));
-    }
-    open = rest;
-  }
-  for (const names of [4, 3, 2])
-    for (const equal of [true, false])
-      yield* match((x, j, ends) => {
-        const [p, q] = rows[j]!.sides.map((s, i) => alike(s.file, name(ends[i]!))) as [number, number];
-        return !!p && !!q && p + q === names && (!equal || apart(x, j) < MOVED);
-      });
-
-  // 3. 앞 CSV에만 있는 줄: 그 GlobalId가 지금 어느 파일에 있는지 묻는다
-  let alone: number[] = [];
-  for (let j = 0; j < rows.length; j++) if (!used[j]) alone.push(j);
-  const ask = [...new Set(alone.flatMap((j) => rows[j]!.sides.map((s) => s.guid)))].filter(Boolean);
-  const found = new Map<string, [file: number, id: ExpressId][]>();
-  let dead = false;
-  for (const [f, { client }] of r.files.entries()) {
-    if (!ask.length) break;
-    const ids = await client.byGuid(ask).catch(() => null);
-    if (!ids) dead = true;
-    ids?.forEach((id, i) => id && (found.get(ask[i]!) ?? found.set(ask[i]!, []).get(ask[i]!)!).push([f, id]));
-    yield;
-  }
-  /** 앞의 요소가 지금 있는 곳: 그 파일, 이름이 바뀐 파일, 두 판이 아닌 다른 파일로 옮겨 간 것의 차례. 그 파일을 열지 않았으면 파일을 합친 것이 드러났을 때만 다른 파일에서 찾는다 */
-  const spot = (s: PastSide, joined = nowNames.has(s.file) || places.has(s.file)): [number, number] | undefined => {
-    const list = found.get(s.guid) ?? [];
-    const at = (fits: (f: string) => boolean): [number, number] | undefined => list.find(([f]) => fits(r.files[f]!.name));
-    return at((f) => alike(s.file, f) === 2) ?? at((f) => alike(s.file, f) === 1) ?? (joined ? at((f) => root(f) !== root(s.file)) : undefined);
-  };
-  // 다른 파일로 옮겨 간(파일을 합친) 요소의 짝. 제 파일에 그대로 있으면 다른 판의 요소다
-  if (!dead)
-    for (const equal of [true, false])
-      yield* match((x, j, ends) => (!equal || apart(x, j) < MOVED) && ends.every((e, i) => alike(rows[j]!.sides[i]!.file, name(e)) || spot(rows[j]!.sides[i]!, true)?.[0] === r.file[e]));
-  for (let i = 0; i < r.count; i++) if (d.was[i]! >= 0) put(apart(r.row(i), d.was[i]!) >= MOVED ? 'moved' : 'same', i);
-  alone = alone.filter((j) => !used[j]);
-  for (const j of alone)
-    for (const s of rows[j]!.sides) {
-      const at = spot(s);
-      if (at) lies(s.file, at[0]);
-    }
-  const want = new Set<number>();
-  for (const list of found.values()) for (const [f, id] of list) want.add(f * FAR + id);
-  const element = new Map<number, number>();
-  if (want.size) for (let e = 0; e < r.id.length; e++) if (want.has(r.file[e]! * FAR + r.id[e]!)) element.set(r.file[e]! * FAR + r.id[e]!, e);
+      const [p, q] = rows[j]!.sides;
+      const [straight, turned] = [[x.a, x.b], [x.b, x.a]] as const;
+      if (p.guid !== q.guid) return p.guid === guids.get(x.a) ? straight : turned;
+      const sum = ([a, b]: readonly [number, number]): number => alike(p.file, fileOf(a)) + alike(q.file, fileOf(b));
+      return sum(turned) > sum(straight) ? turned : straight;
+    },
+    apart,
+    near: MOVED,
+  });
+  const { dead, spot, vague } = m;
+  const d: Diff = { past, groups: { new: [], moved: [], solved: [], lapped: [], removed: [], closed: [], unsure: [], same: [] }, was: m.was, ends: new Int32Array(rows.length * 2).fill(-1), at: new Int32Array(rows.length * 2).fill(-1), now: new Uint8Array(r.count), then: new Uint8Array(rows.length), usual, notes: [], apart: false };
+  const put = (g: Group, i: number): void => void d.groups[g].push(i);
+  for (const i of m.bare.now) d.now[i] = NO_KEY;
+  for (const j of m.bare.then) d.then[j] = NO_KEY;
+  for (let i = 0; i < r.count; i++) if (d.was[i]! >= 0) put(apart(i, d.was[i]!) >= MOVED ? 'moved' : 'same', i);
+  const alone = m.left();
   const laps = new Set<number>();
   for (let i = 0; i < r.laps.length; i += 2) laps.add(r.laps[i]! * FAR + r.laps[i + 1]!);
   const lost = new Set(r.failed);
   const all = r.rules.some((x) => x.classes.every((c) => !c));
-  const opened = (file: string): boolean => places.has(file) || nowNames.has(file);
   for (const [k, j] of alone.entries()) {
     if (!(k & 0xfff)) yield;
     const { sides, mm } = rows[j]!;
@@ -496,15 +209,15 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
     const spots = sides.map((s) => spot(s));
     spots.forEach((s, i) => {
       if (!s) return;
-      d.ends[j * 2 + i] = element.get(s[0] * FAR + s[1]) ?? -1;
+      d.ends[j * 2 + i] = m.element(s);
       d.at[j * 2 + i] = s[0];
     });
     if (d.then[j]) unsure(NO_KEY);
-    else if (spots.some((s, i) => !s && opened(sides[i]!.file)) && !dead) put('removed', ~j);
+    else if (spots.some((s, i) => !s && m.opened(sides[i]!.file)) && !dead) put('removed', ~j);
     else if (spots.some((s) => !s)) (dead ? unsure(DEAD) : put('closed', ~j));
     else if (vague.has(j) || sides.some((s) => twice.has(s.guid))) unsure(NO_KEY);
     else {
-      const [p, q] = spots as [[number, number], [number, number]];
+      const [p, q] = spots as [Spot, Spot];
       const [a, b] = [d.ends[j * 2]!, d.ends[j * 2 + 1]!];
       const rule = a < 0 || b < 0 ? -1 : r.rule(a, b);
       if (!picked(r.ask.files, r.files[p[0]]!.k, r.files[q[0]]!.k)) unsure(SCOPE_NOW);
@@ -518,14 +231,7 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
   }
 
   // 4. 지금만 있는 줄. 당연한 짝은 앞에도 당연한 짝을 담았을 때만 견준다
-  /** 지금 파일 → 앞에 견준 파일의 차례(열지 않았으면 -1). 이름이 같은 것부터 하나씩, 이름이 바뀐 것은 남은 것에서 */
-  const kept = new Set<number>();
-  const before = r.files.map((f) => {
-    const at = terms ? terms.files.findIndex((n, k) => n === f.name && !kept.has(k)) : 0;
-    kept.add(at);
-    return at;
-  });
-  if (terms) before.forEach((at, i) => at < 0 && (before[i] = terms.files.findIndex((n, k) => !kept.has(k) && places.get(n)?.has(i))));
+  const before = terms ? m.before(terms.files) : [];
   const laws = terms ? lawsOf(terms) : [];
   for (let i = 0; i < r.count; i++) {
     if (!(i & 0xfff)) yield;
@@ -546,6 +252,8 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
       else if (x.kind !== 'same' && (terms.find === 'gap' ? mm >= laws[law]!.gap : mm < terms.mm)) d.now[i] = SIZE_THEN;
       else if ((terms.only && terms.only !== chip(x)) || (terms.unseen && hid(x))) d.now[i] = HIDDEN_THEN;
     }
+    // 48차까지의 앱이 저장한 것(조건이 없는 옛 CSV까지)이면
+    if (!d.now[i] && x.shell && !terms?.shell) d.now[i] = SHELL_THEN;
     const fresh = !d.now[i];
     if (fresh && past.gone.has(keyOf(x)!)) d.now[i] = AGAIN;
     put(fresh ? 'new' : 'unsure', i);

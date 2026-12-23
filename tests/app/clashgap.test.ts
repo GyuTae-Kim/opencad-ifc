@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** 떨어진 거리 찾기(45차 — clash.ts의 ask.gap과 clashview.ts의 「가까운 곳」). 거리의 셈 자체는 clashgeom.test.ts에서 본다 */
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { clashCsv, KINDS, named, sizeText, WHYS, type ClashAsk, type ClashResult } from '../../src/app/clash';
 import { aim, eyeOf } from '../../src/app/clashaim';
@@ -10,6 +10,8 @@ import { SeenPairs } from '../../src/app/clashseen';
 import { until } from './fakes';
 import { beam, button, find, names, notes, panel, PIPE, rows, sources, start } from './clashes';
 import { file, G, type Opts, type Part } from './house';
+
+vi.mock('../../src/ifc/geom/jobs', async (load) => (await import('./roomy')).roomy(await load()));
 
 afterEach(() => {
   document.body.innerHTML = '';

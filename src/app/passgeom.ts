@@ -12,7 +12,7 @@
  * 구멍 요청(48차): 부재에 낼 구멍의 자리로 적은 상자나 원기둥이다. 부재와는 관과 같은 셈으로 보되(plotsOf), 요청은 짧고 넓적해 관처럼 축이 없으므로
  * 닿은 면 가운데 가장 넓은 면의 방향으로만 본다. 관과는 두 면 사이의 관 기둥이 요청 안에 드는지로 본다(fitOf)
  */
-import { BoxTree, clashOf, corner, inside, shapeOf, treeOf, type Shape, type Solid, type Soup } from './clashgeom';
+import { BoxTree, clashOf, corner, inside, shapeOf, treeOf, type Clash, type Shape, type Solid, type Soup } from './clashgeom';
 import { gapOf } from './gapgeom';
 
 export type V3 = [number, number, number];
@@ -25,6 +25,8 @@ export const WIDEST = 1;
 /** 면의 폭보다 길지만 이 배수까지는 가를 수 없는 것으로 둔다(기초 보를 가로지르는 관) */
 const THICK = 3;
 const FAMILIES = 64;
+/** 판의 두께를 어림한 값이 최소 깊이의 이 배수를 넘으면 얇은 껍질이 아니다: 이음 테두리처럼 두꺼운 데가 섞인 덕트까지는 셈해 본다 */
+const SOLID = 4;
 
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>): number => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -822,6 +824,23 @@ export function* passesOf(run: Shape, member: Shape, holed: boolean): Generator<
   // 한쪽 면이라도 지났거나 한쪽 끝이 밖이면 속에서 끝난 것이고, 겉을 지나지 않았으면 통째로 묻힌 것이다
   const reach = [0, 1, 2].some((k) => run.box[k]! < member.box[k]! - LEAST || run.box[k + 3]! > member.box[k + 3]! + LEAST);
   return { list, bars, ends, miss: one || reach ? 'end' : 'along' };
+}
+
+/**
+ * 판이 얇은 속 빈 관·덕트가 부재의 두 면을 다 지나는지(49차 — 간섭 찾기의 「겹친 곳」이 묻는다). 판이 최소 깊이보다 얇으면 판과 부재가 겹친 데에 그만한 공이 들지 않아 clashOf가 놓친다.
+ * 두 면 사이의 관을 속이 찬 것으로 보고 부재와 겹친 깊이를 준다. 구멍을 지나면 속이 찬 것으로 보아도 닿지 않아 null이다. 자리가 여럿이면 가장 깊은 곳
+ */
+export function* shellThrough(run: Shape, member: Shape, least: number): Generator<void, Clash | null> {
+  // 부피 ÷ 겉넓이의 두 배는 판의 두께, 속이 찬 관이면 반지름이다. 뚜렷이 두꺼운 것은 지나는 자리를 셈하지 않고 뺀다
+  if (run.sheet || !run.solids.length || (2 * run.vol) / run.area > least * SOLID) return null;
+  let best: Clash | null = null;
+  for (const bar of (yield* passesOf(run, member, true)).bars) {
+    const hit = yield* clashOf(bar, member, least);
+    if (!hit || (best && hit.depth <= best.depth)) continue;
+    // 판이 최소 깊이보다 두꺼운데도 닿지 않았으면 부재의 살은 관 속에 있는 것이다
+    if (!(yield* clashOf(run, bar, least))) best = { ...hit, kind: 'cross' };
+  }
+  return best;
 }
 
 // ───────────────────────── 구멍 요청(48차) ─────────────────────────

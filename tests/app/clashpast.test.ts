@@ -3,7 +3,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { finish } from '../../src/app/clashgeom';
-import { HEADS, PastError, plainHead, readPast, type Past } from '../../src/app/clashpast';
+import { HEADS, type Past } from '../../src/app/clashpast';
+import { PastError, plainHead } from '../../src/app/pastcsv';
+import { readPast } from '../../src/app/pasts';
 import de from '../../site/locales/de.json';
 import en from '../../site/locales/en.json';
 import ja from '../../site/locales/ja.json';
@@ -18,7 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const read = (text: string | ArrayBuffer, name = '앞.csv'): Past => finish(readPast(name, typeof text === 'string' ? utf8(text) : text));
+const read = (text: string | ArrayBuffer, name = '앞.csv'): Past => finish(readPast(name, typeof text === 'string' ? utf8(text) : text)) as Past;
 describe('저장한 CSV와 견주기', () => {
   it('다시 내보낸 파일과 GlobalId로 맞춰 새로 생김·달라짐·풀림·지워짐·그대로를 가른다', async () => {
     const first = await start(ARCH, mep([[31, 50], [32, 40], [33, 30], [34, 20], [35, 10]]));
@@ -68,7 +70,7 @@ describe('저장한 CSV와 견주기', () => {
     expect(table.length).toBe(2);
     expect(table[0]).toMatch(/,Z \(m\),살핀 깊이 \(mm\),"찾은 조건 \{/);
     expect(table[1]!.endsWith(',')).toBe(true);
-    expect(read(csv).terms).toEqual({ 'opencad-ifc': 1, find: 'overlap', mm: 20, files: ['건축.ifc', '설비1.ifc'], pick: 'across', classes: ['IfcWall', '@mep'], only: null, usual: false, unseen: false, moved: [null, null] });
+    expect(read(csv).terms).toEqual({ 'opencad-ifc': 1, find: 'overlap', mm: 20, files: ['건축.ifc', '설비1.ifc'], pick: 'across', classes: ['IfcWall', '@mep'], only: null, usual: false, unseen: false, shell: true, moved: [null, null] });
     expect(read(table[0]!)).toMatchObject({ rows: [], terms: { mm: 20 } });
     const next = await start(ARCH, mep([[31, 50], [32, 8]]));
     await pick(csv);
@@ -200,7 +202,7 @@ describe('저장한 CSV와 견주기', () => {
     expect([groups(), notes()]).toEqual([['*달라짐 1개'], expect.arrayContaining(['앞과 겹친 파일의 자리가 다릅니다. 새로 생기거나 풀린 짝은 옮긴 탓일 수 있습니다.'])]);
     button('견주기 끝내기').click();
     await pick('이름,수량\r\n벽,3\r\n');
-    expect(document.body.textContent).toContain('간섭 탭에서 저장한 CSV가 아닙니다. 「GlobalId 1」과 「GlobalId 2」 칸을 찾지 못했습니다.');
+    expect(document.body.textContent).toContain('간섭 탭에서 저장한 CSV가 아닙니다. 두 요소의 GlobalId 칸을 찾지 못했습니다');
     expect([rows().length, groups().length]).toEqual([1, 1]);
   });
 });

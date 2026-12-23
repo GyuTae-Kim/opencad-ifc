@@ -8,6 +8,8 @@ import { until } from './fakes';
 import { beam, button, find, names, notes, panel, PIPE, rowId, rows, sources, start } from './clashes';
 import { file, G, type Opts, type Part } from './house';
 
+vi.mock('../../src/ifc/geom/jobs', async (load) => (await import('./roomy')).roomy(await load()));
+
 afterEach(() => {
   document.body.innerHTML = '';
   localStorage.clear();

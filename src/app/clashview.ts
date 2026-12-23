@@ -5,25 +5,26 @@
  * 46차: 가까운 곳의 거리를 두 쪽의 요소마다 다르게 적어 한 번에 찾는다. 이슈로 적은 짝(이슈 설명의 두 GlobalId)을 알아본다.
  * 47차: 「관통 자리」를 고르면 관이 벽·바닥을 지나는 자리를 찾는다(목록은 passview.ts, 셈은 pass.ts). 견줄 파일·요소를 고르고 색으로 짚는 일이 같아 이 탭의 한 갈래로 둔다.
  * 48차: 견줄 파일에 구멍 요청이 있으면 관통 자리의 결과에서 요청의 목록도 본다(askview.ts).
+ * 49차: 관통 자리와 구멍 요청도 앞에 저장한 CSV와 견준다. 견주는 셈과 읽기는 CSV를 고를 때 받는다(pasts.ts).
  * 셈은 clash.ts, 깊이는 clashgeom.ts, 거리는 gapgeom.ts. 앱에 손대는 일은 ClashHost로만. 탭을 열 때 나눠 받는다.
  */
-import { trackExport } from 'opencad-site-kit/analytics';
 import type { Viewer3d } from 'opencad-viewer3d';
 import type { Rgba } from '../contracts';
 import type { BcfTopic } from './bcf';
 import { clashCsv, guidsOf, inTurns, KINDS, LEAST, named, PICKS, ruleText, runClashes, sizeText, viewRadius, WHYS, type ClashAsk, type ClashFile, type ClashResult, type ClashRow, type ClassPick, type FilePick, type Members, type Rule } from './clash';
-import type { PassKit } from './askview';
+import { pastWho, saveSheet, type PassKit } from './askview';
 import { aim, MOST } from './clashaim';
 import { finish, trianglesOf } from './clashgeom';
-import { comparePast, GROUPS, PastError, readPast, REASONS, termsOf, turnsCsv, type Diff, type Group, type Past, type PastSide, type Terms } from './clashpast';
+import type { Diff, Group, Past } from './clashpast';
 import { NEAR_KEY, pairKey, SeenPairs, type SeenState } from './clashseen';
-import { csvBlob } from './csv';
 import { data, h } from './dom';
 import { fmtCount, readNumber } from './format';
 import { runPasses } from './pass';
+import type { PassPast } from './passpast';
 import { PassList } from './passview';
 import { action, foldRow, longList, type ResultHost } from './results';
 import { uiText } from './screen';
+import { termsOf, type PassTerms, type Terms } from './terms';
 import { cssColor } from './visibility';
 import './clash.css';
 
@@ -174,8 +175,10 @@ export class ClashPanel {
   /** 폼을 그릴 때의 파일들(바뀌었는지 가린다) */
   private drawn = '';
   /** 견줄 앞 결과(CSV)와 견준 것, 보고 있는 갈래. twice는 한 파일에서 두 요소가 함께 쓰는 GlobalId */
-  private past: Past | null = null;
+  private past: Past | PassPast | null = null;
   private diff: Diff | null = null;
+  /** 앞 결과를 읽고 견주는 기능. CSV를 처음 고를 때 받는다 */
+  private pasts: typeof import('./pasts') | null = null;
   private group: Group = 'new';
   private twice = new Set<string>();
   private readonly input = h('input', { type: 'file', accept: '.csv,.txt,text/csv', hidden: true, 'aria-hidden': 'true', tabindex: -1 });
@@ -281,6 +284,8 @@ export class ClashPanel {
         this.result = this.diff = null;
         this.passes = new PassList(r, this.kit(), this.spare);
         this.stale = false;
+        await this.versus(job);
+        if (job.stop) return;
       } else {
         const r = await runClashes(files, ask, progress, stopped);
         if (job.stop || !r) return;
@@ -322,36 +327,62 @@ export class ClashPanel {
     return guids;
   }
 
-  /** 앞에 저장한 CSV를 읽는다. 지금 결과가 없거나 찾은 것이 다르면 그 CSV의 조건으로 찾고, 있으면 바로 견준다 */
+  /**
+   * 앞에 저장한 CSV를 읽는다. 지금 결과와 견줄 수 있으면 바로 견주고, 결과가 없으면 그 CSV의 조건으로 찾는다. 겹친 곳과 가까운 곳은 한 칸만 다른 것이라 서로 다르면 다시 찾지만,
+   * 관통 자리와 간섭은 찾는 것이 달라 결과를 그대로 두고 무엇이 다른지 말한다(other)
+   */
   private async open(file: File): Promise<void> {
     const { job } = this.busy('앞 결과를 읽는 중');
+    const pasts = (this.pasts ??= await import('./pasts').catch(() => null));
+    if (job.stop) return;
+    if (!pasts) {
+      this.finish();
+      this.host.notify('error', '비교 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
+      return;
+    }
     try {
       const bytes = await this.host.read(file);
-      const past = job.stop ? null : await inTurns(readPast(file.name, bytes), () => undefined, () => job.stop);
+      const past = job.stop ? null : await inTurns(pasts.readPast(file.name, bytes), () => undefined, () => job.stop);
       if (!past) return;
       this.past = past;
       this.diff = null;
-      if (this.result && !this.stale && !!this.result.ask.gap === past.near) await this.versus(job);
-      else if (this.host.files()) return void (past.terms ? this.again(past.terms) : this.find(past.near));
+      const found = this.stale ? null : (this.passes ?? this.result);
+      if (found && (found === this.passes || 'find' in past || !!this.result!.ask.gap === past.near)) await this.versus(job);
+      else if (this.host.files()) return void this.seek(past);
       if (job.stop) return;
       this.finish();
       if (job.edited) this.changed();
     } catch (e) {
       if (job.stop) return;
       this.finish();
-      this.host.notify('error', e instanceof PastError ? e.message : e instanceof RangeError ? '메모리가 모자라 앞 결과를 견주지 못했습니다.' : '파일을 읽지 못했습니다. 다시 골라 주세요.');
+      this.host.notify('error', e instanceof pasts.PastError ? e.message : e instanceof RangeError ? '메모리가 모자라 앞 결과를 견주지 못했습니다.' : '파일을 읽지 못했습니다. 다시 골라 주세요.');
     }
   }
 
-  /** 앞 결과가 있으면 지금 결과와 견준다 */
+  /** 앞 결과가 있고 찾은 것이 같으면 지금 결과와 견준다 */
   private async versus(job: { stop: boolean }): Promise<void> {
-    const [r, past] = [this.result, this.past];
-    if (!r || !past || past.near !== !!r.ask.gap) return;
-    const d = await inTurns(comparePast(r, past, this.guids, this.twice, chipOf, (x) => this.state(x) === 'seen'), () => undefined, () => job.stop);
+    const { result: r, passes, past, pasts } = this;
+    if (!past || !pasts) return;
+    if ('find' in past) {
+      if (!passes) return;
+      const d = await inTurns(pasts.comparePass(passes.r, past, this.host.index()?.shift ?? [0, 0, 0], this.spare.spare), () => undefined, () => job.stop);
+      if (d) this.passes = new PassList(passes.r, this.kit(), this.spare, pasts.passTurns(passes.r, d, this.kit(), this.spare, { again: past.terms && (() => this.again(past.terms!)), leave: this.leave() }));
+      return;
+    }
+    if (!r || past.near !== !!r.ask.gap) return;
+    const d = await inTurns(pasts.comparePast(r, past, this.guids, this.twice, chipOf, (x) => this.state(x) === 'seen'), () => undefined, () => job.stop);
     if (!d) return;
     this.diff = d;
     this.chip = null;
-    this.group = GROUPS.find((g) => d.groups[g].length) ?? 'same';
+    this.group = pasts.GROUPS.find((g) => d.groups[g].length) ?? 'same';
+  }
+
+  /** 앞 결과와 같은 것을 찾는다: 적힌 조건이 있으면 그 조건으로 */
+  private seek(past: Past | PassPast): void {
+    if (past.terms) return this.again(past.terms);
+    if (!('find' in past)) return this.find(past.near);
+    this.turn(false, true);
+    void this.run(this.wanted());
   }
 
   /** 겹친 곳이나 가까운 곳을 폼에 고른 대로 찾는다 */
@@ -388,10 +419,16 @@ export class ClashPanel {
   }
 
   /** 앞에 찾은 조건으로 찾는다. 그때의 파일이 지금 없으면 다른 파일끼리 */
-  private again(t: Terms): void {
+  private again(t: Terms | PassTerms): void {
     const now = this.host.files() ?? [];
     const ends = typeof t.pick === 'string' ? [] : t.pick.map((i) => now.find((f) => f.name === t.files[i])?.k);
     const files: FilePick = typeof t.pick === 'string' ? t.pick : ends.includes(undefined) ? 'across' : (ends as [number, number]);
+    if ('spare' in t) {
+      this.turn(false, true);
+      this.ask = { ...this.ask, files, classes: t.classes };
+      if (t.find === 'pass') this.spare.spare = t.spare / 1000;
+      return void this.run(this.wanted());
+    }
     const near = t.find === 'gap';
     if (near) {
       this.gap = t.mm / 1000;
@@ -421,7 +458,7 @@ export class ClashPanel {
     this.lit = null;
     const r = this.result;
     const form = this.form();
-    if (this.passes) return this.el.replaceChildren(form, ...this.old(), ...this.passes.nodes);
+    if (this.passes) return this.el.replaceChildren(form, ...this.old(), ...this.other(), ...this.passes.nodes);
     if (!r) {
       return this.el.replaceChildren(
         form,
@@ -526,19 +563,7 @@ export class ClashPanel {
       ...(r.cut ? [note('형상 만들기를 도중에 그만둔 모형이라, 만든 형상만 견줬습니다.')] : []),
       ...(r.rough ? [note(`형상이 복잡해 깊이를 어림한 짝 ${fmtCount(r.rough)}개`)] : []),
       ...r.blind.map((name) => note(data(name), ' ', h('span', {}, w.blind))),
-      ...(this.past && !this.diff
-        ? [
-            note(
-              data(this.past.name),
-              ' ',
-              h('span', {}, this.past.near ? '떨어진 거리를 적은 CSV라 겹친 곳과는 견줄 수 없습니다.' : '겹친 깊이를 적은 CSV라 가까운 곳과는 견줄 수 없습니다.'),
-              ' ',
-              action(this.past.near ? '가까운 곳 찾기' : '겹친 곳 찾기', () => (this.past!.terms ? this.again(this.past!.terms) : this.find(this.past!.near))),
-              ' ',
-              this.leave(),
-            ),
-          ]
-        : []),
+      ...this.other(),
       ...(this.diff ? this.turns(r, this.diff, save) : []),
       ...(r.count && !this.diff
         ? [
@@ -564,10 +589,24 @@ export class ClashPanel {
     return this.stale ? [h('p', { class: 'note' }, '찾은 뒤에 바뀐 내용은 들어 있지 않습니다.', ' ', action('다시 찾기', () => void this.run(this.wanted())))] : [];
   }
 
+  /** 고른 앞 결과가 지금 찾은 것과 다른 것을 적은 CSV라는 알림 */
+  private other(): HTMLElement[] {
+    const { past, passes } = this;
+    if (!past || this.diff || passes?.turned) return [];
+    const [said, go] =
+      'find' in past
+        ? [past.find === 'ask' ? '구멍 요청을 적은 CSV라 겹친 곳이나 가까운 곳과는 견줄 수 없습니다.' : '관통 자리를 적은 CSV라 겹친 곳이나 가까운 곳과는 견줄 수 없습니다.', '관통 자리 찾기']
+        : past.near
+          ? [passes ? '떨어진 거리를 적은 CSV라 관통 자리나 구멍 요청과는 견줄 수 없습니다.' : '떨어진 거리를 적은 CSV라 겹친 곳과는 견줄 수 없습니다.', '가까운 곳 찾기']
+          : [passes ? '겹친 깊이를 적은 CSV라 관통 자리나 구멍 요청과는 견줄 수 없습니다.' : '겹친 깊이를 적은 CSV라 가까운 곳과는 견줄 수 없습니다.', '겹친 곳 찾기'];
+    return [h('p', { class: 'note' }, data(past.name), ' ', h('span', {}, said), ' ', action(go, () => this.seek(past)), ' ', this.leave())];
+  }
+
   /** 견주기를 끝내는 단추 */
   private leave(): HTMLElement {
     return action('견주기 끝내기', () => {
       this.past = this.diff = null;
+      if (this.passes?.turned) this.passes = new PassList(this.passes.r, this.kit(), this.spare);
       this.host.spot(null);
       this.draw();
       this.el.querySelector<HTMLElement>('.clash-past')?.focus();
@@ -576,6 +615,7 @@ export class ClashPanel {
 
   /** 앞 결과와 견준 것: 조건이 달라 알릴 것, 갈래마다의 수, 고른 갈래의 짝들 */
   private turns(r: ClashResult, d: Diff, save: HTMLElement): HTMLElement[] {
+    const { GROUPS, REASONS } = this.pasts!;
     const about = h('p', { class: 'note' });
     const { list, more, show } = longList((i: number) => (i < 0 ? this.lost(r, d, ~i) : this.pair(r, r.row(i), () => undefined, d.was[i]! >= 0 ? this.was(d, i) : d.now[i] ? h('span', { class: 'sub' }, REASONS[d.now[i]!]!) : null)));
     const pick = (g: Group): void => {
@@ -644,18 +684,13 @@ export class ClashPanel {
     const { mm, why, sides } = d.past.rows[j]!;
     const now = [0, 1].map((i) => d.ends[j * 2 + i]!);
     const here = now.flatMap((e, i) => (e < 0 ? [] : [{ e, color: COLORS[i]! }]));
-    const who = (s: PastSide, i: number): HTMLElement => {
-      const dot = h('span', { class: 'swatch', 'aria-hidden': 'true', hidden: now[i]! < 0 });
-      dot.style.background = cssColor(COLORS[i]!);
-      return h('span', { class: 'clash-who' }, dot, h('span', {}, data(s.name || s.guid, 'name'), ' ', h('span', { class: 'cls dim', translate: 'no' }, s.cls), s.file ? h('span', { class: 'dim' }, ' · ', data(s.file)) : null));
-    };
     const key = pairKey(sides[0].guid, sides[1].guid);
     const issued = this.issueBadge(key);
     const show = (): void => {
       if (here.length) this.light(r, here, li, { title: '앞에 찾은 짝', size: mm === null ? '-' : `${mm} mm` });
     };
     const li = foldRow(
-      [h('span', { class: 'compare-line' }, h('span', { class: 'badge clash-depth', translate: 'no' }, mm === null ? '-' : `${mm} mm`), why ? h('span', { class: 'badge clash-plain' }, wordsOf(r).usual) : null, issued), who(sides[0], 0), who(sides[1], 1), d.then[j] ? h('span', { class: 'sub' }, REASONS[d.then[j]!]!) : null],
+      [h('span', { class: 'compare-line' }, h('span', { class: 'badge clash-depth', translate: 'no' }, mm === null ? '-' : `${mm} mm`), why ? h('span', { class: 'badge clash-plain' }, wordsOf(r).usual) : null, issued), ...sides.map((s, i) => pastWho(s, now[i]! < 0 ? null : COLORS[i]!)), d.then[j] ? h('span', { class: 'sub' }, this.pasts!.REASONS[d.then[j]!]!) : null],
       () =>
         h(
           'div',
@@ -783,7 +818,7 @@ export class ClashPanel {
         mode();
       }),
     );
-    const past = this.past ? null : action('앞 결과와 견주기', () => this.input.click(), { class: 'mini clash-past', title: '앞에 저장한 간섭 CSV를 골라 새로 생긴 짝과 풀린 짝을 가립니다. 지금 결과가 없으면 그 CSV에 적힌 조건으로 찾습니다' });
+    const past = this.past ? null : action('앞 결과와 견주기', () => this.input.click(), { class: 'mini clash-past' });
     /** 고른 것에 맞는 칸으로 */
     const mode = (): void => {
       modes.forEach((b, i) => b.setAttribute('aria-pressed', String(i === (this.through ? 2 : +this.near))));
@@ -791,7 +826,7 @@ export class ClashPanel {
         ? '곧은 관·덕트가 벽·바닥·보·기둥 같은 부재의 두 면을 다 지나는 자리와 뚫을 구멍의 크기를 찾습니다. 끝만 박혔거나 나란히 묻혔거나 모서리를 스친 것은 넣지 않습니다.'
         : '두 요소의 입체가 실제로 겹친 곳을 찾습니다. 면이나 모서리만 맞닿은 것은 부딪힌 것이 아닙니다. 「가까운 곳」을 고르면 겹치지 않았어도 정한 거리보다 가까운 짝을 찾습니다. 다른 IFC를 겹쳐 두면 건축·구조·설비 사이도 볼 수 있습니다. 파일은 이 기기에서만 읽습니다.';
       size.hidden = this.through;
-      if (past) past.hidden = this.through;
+      if (past) past.title = this.through ? '앞에 저장한 관통 자리나 구멍 요청의 CSV를 골라 새로 생긴 것과 없어진 것, 달라진 것을 가립니다. 지금 결과가 없으면 그 CSV에 적힌 조건으로 찾습니다' : '앞에 저장한 간섭 CSV를 골라 새로 생긴 짝과 풀린 짝을 가립니다. 지금 결과가 없으면 그 CSV에 적힌 조건으로 찾습니다';
       go.textContent = this.through ? '관통 자리 찾기' : '간섭 찾기';
       label.textContent = this.near ? '떨어진 거리' : '최소 깊이';
       size.title = this.near ? '두 요소의 면 사이가 이보다 가까운 짝을 찾습니다. 둥근 면은 화면에 그리는 다각형으로 재어 실제보다 1~2 mm 멀게 나올 수 있습니다' : '이보다 얕게 겹친 것은 반올림으로 보고 뺍니다. 깊이는 겹친 부분 안에 들어가는 가장 큰 공의 지름입니다';
@@ -896,6 +931,7 @@ export class ClashPanel {
               inner >= 0 ? line('안에 든 것', data(named(r, inner).name || `#${r.id[inner]}`)) : null,
               x.kind === 'same' ? line('겹친 꼴', '같은 자리에 똑같이 겹쳤습니다. 두 번 넣은 요소일 수 있습니다.') : null,
               x.kind === 'sheet' ? line('겹친 꼴', '면만 있는 형상이 뚫고 지나갔습니다.') : null,
+              x.shell ? line('겹친 꼴', '판이 얇은 속 빈 설비가 뚫고 지나갔습니다. 깊이는 속이 찬 것으로 보고 잰 것입니다.') : null,
               x.why ? line(w.usual, WHYS[x.why]!) : null,
               line(x.to ? '가장 가까운 두 점' : '자리', ...(x.to ? [x.at, x.to] : [x.at]).map((p) => h('div', { translate: 'no' }, `${p.map((v, k) => (v + shift[k]!).toFixed(3)).join(', ')} m`))),
             ),
@@ -960,9 +996,11 @@ export class ClashPanel {
     // 치수선과 측정은 같은 덧그림을 쓴다
     if (x === null || x?.to) this.host.measuring(true);
     this.host.spot(colors, legend);
-    const [a, b] = [parts[0]!.e, parts.at(-1)!.e];
-    const mid = (k: number): number => (Math.max(r.boxes[a * 6 + k]!, r.boxes[b * 6 + k]!) + Math.min(r.boxes[a * 6 + k + 3]!, r.boxes[b * 6 + k + 3]!)) / 2;
-    if (x !== null) this.go(r, x ?? { a, b, depth: 0, at: [mid(0), mid(1), mid(2)], kind: 'cross', why: 0 });
+    if (x !== null) {
+      const [a, b] = [parts[0]!.e, parts.at(-1)!.e];
+      const mid = (k: number): number => (Math.max(r.boxes[a * 6 + k]!, r.boxes[b * 6 + k]!) + Math.min(r.boxes[a * 6 + k + 3]!, r.boxes[b * 6 + k + 3]!)) / 2;
+      this.go(r, x ?? { a, b, depth: 0, at: [mid(0), mid(1), mid(2)], kind: 'cross', why: 0 });
+    }
     this.lit = li.querySelector('button');
     this.lit?.classList.add('on');
   }
@@ -1011,15 +1049,11 @@ export class ClashPanel {
     this.host.issue(own, `${uiText(wordsOf(r).title)}: ${both.map((o) => o.name || o.cls).join(' ↔ ')}`, [`${uiText(KINDS[x.kind])} · ${sizeText(x)}`, ...say, ...(r.rules.length > 1 ? [`${uiText('걸린 규칙')}: ${ruleText(r.rules[r.rule(x.a, x.b)]!, uiText)}`] : []), ...moved].join('\n'), 'Clash');
   }
 
-  private async saveCsv(r: ClashResult, rows: number[]): Promise<void> {
-    try {
-      const [d, shift] = [this.diff, this.host.index()?.shift ?? [0, 0, 0]];
-      const store = this.seen[r.ask.gap ? 1 : 0];
-      const csv = d ? await turnsCsv(d, r, shift, uiText, { at: (key) => store.at(key), keyOf: (x) => this.keyOf(x) }) : await clashCsv(r, rows, shift, uiText, termsOf(r, { only: this.chip, usual: this.natural, unseen: this.unseen }), (x) => store.at(this.keyOf(x)));
-      // 앞에 저장한 파일과 이름이 같으면 덮어쓰기 쉽다
-      if (await this.host.save(csvBlob(csv), this.host.exportName('csv', uiText(wordsOf(r).title) + (d ? `-${uiText('견준 결과')}` : '')))) trackExport('csv');
-    } catch {
-      this.host.notify('error', 'CSV 파일을 저장하지 못했습니다.');
-    }
+  private saveCsv(r: ClashResult, rows: number[]): Promise<void> {
+    const [d, shift] = [this.diff, this.host.index()?.shift ?? [0, 0, 0]];
+    const store = this.seen[r.ask.gap ? 1 : 0];
+    const sheet = (): Promise<string> => (d ? this.pasts!.turnsCsv(d, r, shift, uiText, { at: (key) => store.at(key), keyOf: (x) => this.keyOf(x) }) : clashCsv(r, rows, shift, uiText, termsOf(r, { only: this.chip, usual: this.natural, unseen: this.unseen }), (x) => store.at(this.keyOf(x))));
+    // 앞에 저장한 파일과 이름이 같으면 덮어쓰기 쉽다
+    return saveSheet(this.host, sheet, uiText(wordsOf(r).title) + (d ? `-${uiText('견준 결과')}` : ''));
   }
 }

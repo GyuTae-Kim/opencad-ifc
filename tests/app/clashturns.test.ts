@@ -5,7 +5,9 @@
 import { describe, expect, it } from 'vitest';
 import { clashCsv, inTurns, type ClashResult, type ClashRow } from '../../src/app/clash';
 import { finish } from '../../src/app/clashgeom';
-import { comparePast, GROUPS, readPast, termsOf, turnsCsv, type Diff, type Group, type Past } from '../../src/app/clashpast';
+import { comparePast, GROUPS, turnsCsv, type Diff, type Group, type Past } from '../../src/app/clashpast';
+import { readPast } from '../../src/app/pasts';
+import { termsOf } from '../../src/app/terms';
 import { pairKey } from '../../src/app/clashseen';
 
 const G = (n: number): string => String(n).padStart(22, '0');
@@ -64,7 +66,7 @@ async function compare(r: ClashResult, past: Past): Promise<Diff> {
   for (let i = 0; i < r.count; i++) for (const e of [r.row(i).a, r.row(i).b]) guids.set(e, guidOf(r, e));
   return (await inTurns(comparePast(r, past, guids, new Set(), () => 'cross', () => false), () => undefined, () => false))!;
 }
-const read = (csv: string): Past => finish(readPast('앞.csv', new TextEncoder().encode(csv).buffer as ArrayBuffer));
+const read = (csv: string): Past => finish(readPast('앞.csv', new TextEncoder().encode(csv).buffer as ArrayBuffer)) as Past;
 /** 갈래마다의 짝: 「파일:GlobalId」 둘을 차례 없이 */
 const sideKey = (x: [string, string], y: [string, string]): string => [x, y].map(([f, g]) => `${f}:${Number(g)}`).sort().join(' ');
 function groupsOf(r: ClashResult, d: Diff): Map<string, Group> {

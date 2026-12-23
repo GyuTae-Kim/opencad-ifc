@@ -6,6 +6,8 @@ import { until } from './fakes';
 import { button, groups, notes, panel, pick, rowId, rows, save, start } from './clashes';
 import { file, type Part } from './house';
 
+vi.mock('../../src/ifc/geom/jobs', async (load) => (await import('./roomy')).roomy(await load()));
+
 afterEach(() => {
   document.body.innerHTML = '';
   localStorage.clear();
@@ -114,7 +116,7 @@ describe('관통 자리', () => {
     expect([document.querySelector('.clash-legend'), view.notes]).toEqual([null, []]);
   });
 
-  it('CSV로 저장하고, 그 파일을 앞 간섭 결과로 고르면 까닭을 알리고 목록은 그대로다', async () => {
+  it('CSV로 저장하고, 그 파일을 고르면 앞 결과와 견준다(passturns.test.ts)', async () => {
     await through();
     const files: string[] = [];
     button('구멍 없음 4개').click();
@@ -122,10 +124,10 @@ describe('관통 자리', () => {
     expect(files).toEqual(['건축-관통 자리.csv']);
     const [head, ...body] = csv.trim().split('\r\n');
     expect([head!.startsWith('\ufeff구멍 상태,확실하지 않은 까닭,층,') || head!.startsWith('구멍 상태,확실하지 않은 까닭,층,'), body.length]).toEqual([true, 4]);
+    // 관통 자리의 갈래에서 고르지 않아도 된다
     button('겹친 곳').click();
     await pick(csv);
-    expect(document.body.textContent).toContain('간섭 탭에서 저장한 CSV가 아닙니다.');
-    expect([lines().length, groups()[0]]).toEqual([4, '*구멍 없음 4개']);
+    expect([lines().length, groups()]).toEqual([3, ['*알 수 없음 3개', '그대로 4개']]);
   });
 
   it('이슈로 적으면 크기·필요한 구멍·자리와 두 요소를 적고, 가리키는 요소는 처음 연 파일의 것만이다', async () => {
@@ -160,13 +162,15 @@ describe('관통 자리', () => {
     expect(row('막힘').querySelector('.sub')!.textContent).toBe('1층 · 바닥에서 900 mm · 격자 축 A (0 mm), 1 (5000 mm)');
     expect(cells(open('막힘'))['가운데 자리']).toBe('1.000, -0.100, 1.000 m');
     const [head, ...body] = (await save()).trim().split('\r\n');
-    expect([head!.split(',').slice(-2), body[0]!.split(',').slice(-2)]).toEqual([['부재 파일을 옮긴 만큼', '설비 파일을 옮긴 만큼'], ['원점 둘레로 돌리고 옮김: 180° · X 6000 mm · Y 0 mm · Z 100 mm', '']]);
+    // 맨 끝은 찾은 조건의 칸이다(47차까지는 없었다)
+    const last = head!.split(',').findIndex((c) => c.includes('찾은 조건'));
+    expect([head!.split(',').slice(last - 2, last), body[0]!.split(',').slice(last - 2)]).toEqual([['부재 파일을 옮긴 만큼', '설비 파일을 옮긴 만큼'], ['원점 둘레로 돌리고 옮김: 180° · X 6000 mm · Y 0 mm · Z 100 mm', '', '']]);
   });
 
-  it('이 갈래에서는 깊이·거리 칸과 견주기를 감추고, 「겹친 곳 찾기」로 같은 요소의 겹친 짝을 본다', async () => {
+  it('이 갈래에서는 깊이·거리 칸을 감추고, 「겹친 곳 찾기」로 같은 요소의 겹친 짝을 본다', async () => {
     await through();
     const hidden = (): (boolean | string)[] => [panel().querySelector<HTMLElement>('label.clash-least')!.hidden, button('앞 결과와 견주기').hidden, button('거리 더하기').hidden];
-    expect([hidden(), panel().querySelector('.clash-go')!.textContent, button('관통 자리').getAttribute('aria-pressed')]).toEqual([[true, true, true], '관통 자리 찾기', 'true']);
+    expect([hidden(), panel().querySelector('.clash-go')!.textContent, button('관통 자리').getAttribute('aria-pressed')]).toEqual([[true, false, true], '관통 자리 찾기', 'true']);
     button('겹친 곳 찾기').click();
     await until(() => !panel().querySelector('progress'));
     expect([hidden(), panel().querySelector('.clash-go')!.textContent, button('관통 자리').getAttribute('aria-pressed')]).toEqual([[false, false, true], '간섭 찾기', 'false']);

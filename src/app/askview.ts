@@ -4,15 +4,18 @@
  */
 import { trackExport } from 'opencad-site-kit/analytics';
 import type { Rgba } from '../contracts';
-import { guidsOf, named, type Members } from './clash';
+import { guidsOf, named, withTerms, type Members } from './clash';
 import type { ClashHost } from './clashview';
-import { csvBlob, toCsv } from './csv';
+import { csvBlob } from './csv';
 import { data, h } from './dom';
 import { fmtCount } from './format';
 import { askSheet, DOUBTS, gapWord, PLOTS, sizeOf, type AskRow, type PassResult, type Where } from './pass';
 import type { PlotState } from './passgeom';
+import type { PastSide } from './pastcsv';
 import { action, foldRow, longList } from './results';
 import { uiText } from './screen';
+import { passTerms } from './terms';
+import { cssColor } from './visibility';
 
 /** 3D에서 짚을 것: 요소와 색, 그 자리와 볼 만큼의 반지름(m) */
 export interface Spot {
@@ -30,6 +33,20 @@ export interface PassKit {
   show(r: Members, spot: Spot, li: HTMLElement): void;
   /** 같은 파일과 요소에서 겹친 곳을 찾는다 */
   overlaps(r: PassResult): void;
+}
+
+/** 목록 대신 보일, 앞 결과와 견준 것(49차 — passturns.ts) */
+export interface Turned {
+  find: 'pass' | 'ask';
+  nodes: HTMLElement[];
+  /** 다시 그린다. row는 지금 줄 하나를 그리는 일이고 more는 그 줄에 더할 것 */
+  show(row: (i: number, more: (HTMLElement | null)[]) => HTMLElement): void;
+}
+/** 앞 CSV에만 있는 줄의 요소 한 줄. color는 지금도 있어 3D에서 짚을 때의 색 */
+export function pastWho(s: PastSide, color: Rgba | null): HTMLElement {
+  const dot = h('span', { class: 'swatch', 'aria-hidden': 'true', hidden: !color });
+  if (color) dot.style.background = cssColor(color);
+  return h('span', { class: 'clash-who' }, dot, h('span', {}, data(s.name || s.guid, 'name'), ' ', h('span', { class: 'cls dim', translate: 'no' }, s.cls), s.file ? h('span', { class: 'dim' }, ' · ', data(s.file)) : null));
 }
 
 export const mm = (m: number): string => `${Number((m * 1000).toFixed(1))} mm`;
@@ -86,13 +103,17 @@ export async function fileIssue(kit: PassKit, r: PassResult, x: Where & { at: re
   ];
   kit.host.issue(own, title, lines.filter(Boolean).join('\n'));
 }
-export async function saveSheet(host: ClashHost, sheet: () => Promise<(string | number)[][]>, name: string): Promise<void> {
+/** name은 화면 언어의 파일 이름 꼬리 */
+export async function saveSheet(host: ClashHost, sheet: () => Promise<string>, name: string): Promise<void> {
   try {
-    if (await host.save(csvBlob(toCsv(await sheet())), host.exportName('csv', uiText(name)))) trackExport('csv');
+    if (await host.save(csvBlob(await sheet()), host.exportName('csv', name))) trackExport('csv');
   } catch {
     host.notify('error', 'CSV 파일을 저장하지 못했습니다.');
   }
 }
+
+/** 거른 것들을 찾은 조건에 적는 글(passpast.ts가 읽는다). 모두 보고 있으면 null */
+export const onlyOf = (...picked: (string | null)[]): string | null => (picked.some(Boolean) ? picked.map((x) => x ?? '').join('/') : null);
 
 /** 거르는 단추 한 묶음: 하나만 고르고, 다시 누르면 푼다. 수가 0이면 누를 수 없다 */
 export class Chips<K extends string> {
@@ -144,12 +165,22 @@ export class AskList {
   constructor(
     private readonly r: PassResult,
     private readonly kit: PassKit,
+    turned: Turned | null = null,
   ) {
+    if (turned) {
+      turned.show((i, more) => this.row(r.asks[i]!, more));
+      this.nodes = turned.nodes;
+      return;
+    }
     this.fill();
+    const sheet = async (): Promise<string> => {
+      const [head, ...rows] = await askSheet(r, this.shown(), kit.host.index()?.shift ?? [0, 0, 0], uiText);
+      return withTerms(head as string[], rows, uiText, passTerms(r, 'ask', onlyOf(this.state.now, this.idle.now), 0));
+    };
     this.nodes = [
       this.state.el,
       ...(r.mep ? [this.idle.el] : []),
-      h('div', { class: 'compare-acts' }, action('CSV 저장', () => void saveSheet(kit.host, () => askSheet(r, this.shown(), kit.host.index()?.shift ?? [0, 0, 0], uiText), '구멍 요청'), { title: '보이는 요청들을 걸친 부재·층·격자·크기와 함께 CSV 파일에 적습니다' })),
+      h('div', { class: 'compare-acts' }, action('CSV 저장', () => void saveSheet(kit.host, sheet, uiText('구멍 요청')), { title: '보이는 요청들을 걸친 부재·층·격자·크기와 함께 CSV 파일에 적습니다. 다음에 이 파일을 골라 견줄 수 있습니다' })),
       this.body,
     ];
   }
@@ -167,7 +198,7 @@ export class AskList {
     this.body.replaceChildren(list, more);
   }
 
-  private row(x: AskRow): HTMLElement {
+  private row(x: AskRow, more: (HTMLElement | null)[] = []): HTMLElement {
     const { r, kit } = this;
     const els = x.part < 0 ? [x.ask] : [x.ask, x.part];
     const go = (): void =>
@@ -179,6 +210,7 @@ export class AskList {
         x.part < 0 ? null : kit.who(r, x.part, kit.colors[0]),
         whereLine(x),
         x.doubt && h('span', { class: 'sub' }, DOUBTS[x.doubt]),
+        ...more,
       ],
       () =>
         detail(
