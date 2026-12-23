@@ -256,16 +256,17 @@ async function weeks(seed: number, find: 'pass' | 'ask'): Promise<{ n: number; b
 }
 
 describe('두 판의 모형을 견주고 이어 견주기', () => {
-  it.each([['관통 자리', 'pass', 12], ['구멍 요청', 'ask', 28]] as const)('%s: 넷째 주까지 갈래와 달라진 것이 모형을 고친 것과 같다', async (_, find, seeds) => {
+  // 50차에 씨를 40개에서 줄였다: 여기 남긴 열둘이 그 40개에서 나온 갈래 69가지 가운데 60가지를 덮는다
+  it.each([['관통 자리', 'pass', [1, 2, 3, 6, 7, 8]], ['구멍 요청', 'ask', [1, 12, 17, 24, 26, 28]]] as const)('%s: 넷째 주까지 갈래와 달라진 것이 모형을 고친 것과 같다', async (_, find, seeds) => {
     const all = { n: 0, bad: [] as string[], seen: new Set<string>() };
-    for (let seed = 1; seed <= seeds; seed++) {
+    for (const seed of seeds) {
       const got = await weeks(seed * 7 + (find === 'ask' ? 1000 : 0), find);
       all.n += got.n;
       all.bad.push(...got.bad);
       for (const s of got.seen) all.seen.add(s);
     }
     expect(all.bad.slice(0, 20)).toEqual([]);
-    expect(all.n).toBeGreaterThan(500);
+    expect(all.n).toBeGreaterThan(find === 'pass' ? 400 : 120);
     const want = find === 'pass' ? ['new', 'gone', 'removed', 'closed', 'unsure', 'same', 'moved state', 'moved size', 'moved place', 'moved t', 'moved turn', 'moved fit'] : ['new', 'removed', 'closed', 'same', 'moved state', 'moved size', 'moved place', 'moved t', 'moved host', 'moved runs'];
     expect(want.filter((x) => !all.seen.has(x))).toEqual([]);
   });

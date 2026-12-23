@@ -35,4 +35,6 @@ export interface TieData {
   pairs: Uint32Array;
   /** 개구부가 뚫린 요소들 — 관통 자리를 볼 때(47차). 개구부 자체의 형상은 만들지 않는다 */
   holed: Uint32Array;
+  /** 구멍 요청의 속성에 적힌 크기(50차): [요청, 꼴(1 둥근 것 · 2 네모 · 0 모름), 지름, 폭, 높이, 깊이(m)]씩. 적히지 않은 값은 NaN이고, 아무것도 적히지 않은 요청은 없다 */
+  sizes: Float64Array;
 }

@@ -7,6 +7,9 @@
  *  2. 남은 것 가운데 자리가 같은 것(3 mm 안)끼리: GlobalId를 새로 만들어 다시 내보낸 파일이나, 같은 자리에 바꿔 넣은 관이다. 뚫을 구멍은 그대로라 같은 자리로 보고, 줄마다 그렇다고 적는다
  *  3. 요청은 그보다 먼저, 남은 것 가운데 요청의 GlobalId가 같은 것끼리(자리까지 같으면 2로): 걸친 부재가 바뀐 것이다
  *
+ * 구멍 하나로 묶은 것(50차)은 견줄 줄을 바꾸지 않는다: 묶어 저장한 CSV에도 묶이기 전의 자리가 저마다 한 줄로 있으므로, 묶은 구멍의 줄은 건너뛰고 늘 자리마다 견준다.
+ * 묶은 구멍은 앞뒤를 같은 거리와 같은 여유로 묶었을 때만, 그 자리가 든 구멍의 크기(1 mm)와 자리(3 mm)로 견준다(joinTurns)
+ *
  * 달라졌다고 볼 만큼(스스로 정한 것): 크기·두께·깊이는 간섭과 같은 1 mm. 자리는 3 mm — CSV가 자리를 1 mm로 반올림해 적어(세 축이면 0.9 mm까지 어긋난다) 좌표를 반올림해 다시 내보낸 파일이면 1 mm로는 늘 달라진 것이 된다.
  * 구멍 벽까지·겹친 깊이는 그 자리에서 나오는 것이라 자리와 같게, 각은 0.5°
  */
@@ -15,10 +18,11 @@ import { guidsOf, LEAST, picked, withTerms } from './clash';
 import { BoxTree } from './clashgeom';
 import { REASONS, STATES as TURNS } from './clashpast';
 import { fmtCount } from './format';
-import { askSheet, FITS, passSheet, sideOf, tight, type AskRow, type PassResult, type PassRow } from './pass';
+import { askSheet, FITS, needed, passSheet, sideOf, tight, type AskRow, type PassResult, type PassRow } from './pass';
 import { columns, keeper, numberOf, plain, plainHead, termsIn, type Head, type PastSide } from './pastcsv';
+import type { Joined } from './passjoin';
 import { pairUp, type Spot } from './pastpair';
-import { passTerms, type PassTerms } from './terms';
+import { mmOf, passTerms, type PassTerms } from './terms';
 
 // ───────────────────────── CSV 읽기 ─────────────────────────
 
@@ -54,6 +58,12 @@ export const PASS_HEADS = {
   y: ['Y (m)'],
   z: ['Z (m)'],
   group: ['상태', 'Status', 'ステータス', '状态'],
+  kind: ['줄의 뜻', 'Row type', 'Zeilenart', '行の種類', '行类型'],
+  joinW: ['묶은 구멍 폭 (mm)', 'Combined opening width (mm)', 'Sammelöffnung: Breite (mm)', 'まとめた開口の幅 (mm)', '合并洞口宽度 (mm)'],
+  joinH: ['묶은 구멍 높이 (mm)', 'Combined opening height (mm)', 'Sammelöffnung: Höhe (mm)', 'まとめた開口の高さ (mm)', '合并洞口高度 (mm)'],
+  joinX: ['묶은 구멍 X (m)', 'Combined opening X (m)', 'Sammelöffnung: X (m)', 'まとめた開口の X (m)', '合并洞口 X (m)'],
+  joinY: ['묶은 구멍 Y (m)', 'Combined opening Y (m)', 'Sammelöffnung: Y (m)', 'まとめた開口の Y (m)', '合并洞口 Y (m)'],
+  joinZ: ['묶은 구멍 Z (m)', 'Combined opening Z (m)', 'Sammelöffnung: Z (m)', 'まとめた開口の Z (m)', '合并洞口 Z (m)'],
 } as const;
 type Col = keyof typeof PASS_HEADS;
 /** 견준 결과의 CSV에서 앞 줄의 값을 적은 칸의 앞말: 「앞의 값: 지름 (mm)」 */
@@ -67,7 +77,7 @@ const colOf = (head: string): string | undefined => {
   return own && `was ${own}`;
 };
 
-/** 상태 칸의 글과 요청 칸의 글: 한국어와 네 언어 */
+/** 상태 칸의 글과 요청 칸의 글, 묶은 표에서 줄의 뜻(50차): 한국어와 네 언어 */
 export const STATE_WORDS = {
   pass: {
     none: ['구멍 없음', 'No opening', 'Keine Öffnung', '開口部なし', '无洞口'],
@@ -91,9 +101,14 @@ export const STATE_WORDS = {
     bare: ['요청 없음', 'No request', 'Kein Vorschlag', '要求なし', '无请求'],
     unsure: ['요청 확인 필요', 'Check the request', 'Vorschlag prüfen', '要求の確認が必要', '需核对请求'],
   },
+  kind: {
+    one: ['구멍 하나', 'Single opening', 'Einzelöffnung', '単独の開口', '单个洞口'],
+    all: ['묶은 구멍', 'Combined opening', 'Sammelöffnung', 'まとめた開口', '合并洞口'],
+    in: ['묶은 구멍 속의 관', 'Service in a combined opening', 'Leitung in einer Sammelöffnung', 'まとめた開口の中の設備', '合并洞口中的机电构件'],
+  },
 } as const;
 const wordKeys = (words: Record<string, readonly string[]>): Map<string, string> => new Map(Object.entries(words).flatMap(([key, list]) => list.map((w): [string, string] => [plainHead(w), key])));
-const KEYS = { pass: wordKeys(STATE_WORDS.pass), ask: wordKeys(STATE_WORDS.ask), fit: wordKeys(STATE_WORDS.fit) };
+const KEYS = { pass: wordKeys(STATE_WORDS.pass), ask: wordKeys(STATE_WORDS.ask), fit: wordKeys(STATE_WORDS.fit), kind: wordKeys(STATE_WORDS.kind) };
 
 /** 새로 생김 · 달라짐 · 없어짐 · 요소가 지워짐 · 열지 않은 파일 · 알 수 없음 · 그대로 */
 export const PASS_GROUPS = ['new', 'moved', 'gone', 'removed', 'closed', 'unsure', 'same'] as const;
@@ -102,7 +117,7 @@ export type PassGroup = (typeof PASS_GROUPS)[number];
 export const PASS_TURNS: Record<PassGroup, readonly string[]> = { ...TURNS, gone: ['없어짐', 'Gone', 'Entfallen', 'なくなった', '已消失'] };
 const TURN_KEYS = new Map(PASS_GROUPS.flatMap((g) => PASS_TURNS[g].map((w): [string, PassGroup] => [plainHead(w), g])));
 
-const NUMS = ['up', 'dia', 'w', 'h', 'turn', 't', 'angle', 'depth', 'gap', 'deep', 'runs', 'x', 'y', 'z'] as const;
+const NUMS = ['up', 'dia', 'w', 'h', 'turn', 't', 'angle', 'depth', 'gap', 'deep', 'runs', 'x', 'y', 'z', 'joinW', 'joinH', 'joinX', 'joinY', 'joinZ'] as const;
 type Num = (typeof NUMS)[number];
 /** 앞 CSV의 한 줄. 수는 CSV에 적힌 단위(mm·°, 자리는 m)이고 빈 칸은 null */
 export interface PassPastRow extends Record<Num, number | null> {
@@ -114,6 +129,8 @@ export interface PassPastRow extends Record<Num, number | null> {
   state: string | null;
   fit: string | null;
   floor: string;
+  /** 묶어 저장한 표에서 그 자리만의 구멍인지, 묶은 구멍에 든 것인지. 모르면 null */
+  kind: string | null;
 }
 export interface PassPast {
   name: string;
@@ -141,12 +158,14 @@ export function* passTable(name: string, { cells: head, body }: Head): Generator
   if (!find || !['x', 'y', 'z'].every((k) => at.has(k))) return null;
   yield;
   const terms = termsIn(head);
-  const past: PassPast = { name, find, terms: terms?.find === find ? { ...terms, spare: Number(terms.spare) || 0 } : null, rows: [], out: 0, gone: new Set() };
+  const past: PassPast = { name, find, terms: terms?.find === find ? { ...terms, spare: Number(terms.spare) || 0, join: typeof terms.join === 'number' && terms.join >= 0 ? terms.join : undefined } : null, rows: [], out: 0, gone: new Set() };
   const keep = keeper();
   const [one, two] = (find === 'ask' ? ['ask', 'part'] : ['part', 'run']).map((who) => ['File', 'Cls', 'Name', 'Guid'].map((k) => at.get(who + k) ?? -1)) as [number[], number[]];
   let count = 0;
   for (const row of body) {
     if (!(++count & 1023)) yield;
+    const kind = KEYS.kind.get(plainHead(row[at.get('kind') ?? -1] ?? '')) ?? null;
+    if (kind === 'all') continue;
     const whom = (cols: number[]): string[] => cols.map((c, i) => (i === 3 ? (row[c] ?? '').trim() : keep(plain(row[c]))));
     const told: PassPastRow['told'] = [whom(one), whom(two)];
     const side = ([file, cls, name, guid]: string[]): PastSide => ({ file: file!, cls: cls!, name: name!, guid: guid! });
@@ -171,6 +190,7 @@ export function* passTable(name: string, { cells: head, body }: Head): Generator
       state: KEYS[find].get(plainHead(cell(`${last}state`))) ?? null,
       fit: (find === 'pass' && KEYS.fit.get(plainHead(cell(`${last}fit`)))) || null,
       floor: keep(plain(cell('floor'))),
+      kind,
       ...(Object.fromEntries(NUMS.map((k) => [k, k === 'up' ? numberOf(cell(k)) : num(k)])) as Record<Num, number | null>),
     });
   }
@@ -180,7 +200,7 @@ export function* passTable(name: string, { cells: head, body }: Head): Generator
 // ───────────────────────── 견주기 ─────────────────────────
 
 /** 무엇이 달라졌는지와 그 이름(화면과 CSV) */
-export const WHAT = { state: '구멍 상태', size: '크기', place: '자리', t: '부재 두께', turn: '돌아간 각', angle: '비스듬한 각', gap: '구멍 벽까지', depth: '겹친 깊이', deep: '요청 깊이', fit: '구멍 요청', host: '걸친 부재', runs: '닿은 설비' } as const;
+export const WHAT = { state: '구멍 상태', size: '크기', place: '자리', t: '부재 두께', turn: '돌아간 각', angle: '비스듬한 각', gap: '구멍 벽까지', depth: '겹친 깊이', deep: '요청 깊이', fit: '구멍 요청', host: '걸친 부재', runs: '닿은 설비', join: '묶은 구멍' } as const;
 export type What = keyof typeof WHAT;
 export const whatWord = (k: What, find: PassPast['find']): string => (k === 'state' && find === 'ask' ? '요청 상태' : WHAT[k]);
 const [NO_KEY, FILE_THEN, SCOPE_THEN, HIDDEN_THEN, SCOPE_NOW, NO_SHAPE, DEAD, AGAIN, OTHER_ID, OTHER_STATE] = [1, 3, 4, 5, 7, 8, 9, 11, 12, 13] as const;
@@ -477,7 +497,7 @@ export async function* comparePass(r: PassResult, past: PassPast, shift: readonl
   const same = !terms || JSON.stringify(terms.classes) === JSON.stringify(r.ask.classes);
   /** 거른 채 저장한 목록에 들 줄인지 */
   const listed = (x: Row): boolean => {
-    const own = isAsk(x) ? [x.state, r.mep && !x.runs ? 'idle' : ''] : [tight(x, terms!.spare / 1000) ? 'tight' : x.state, x.fit ?? ''];
+    const own = isAsk(x) ? [x.state, r.mep && !x.runs ? 'idle' : '', x.odd.length ? 'odd' : ''] : [tight(x, terms!.spare / 1000) ? 'tight' : x.state, x.fit ?? ''];
     return terms!.only!.split('/').every((w, k) => !w || w === own[k]);
   };
   for (let i = 0; i < list.length; i++) {
@@ -490,7 +510,8 @@ export async function* comparePass(r: PassResult, past: PassPast, shift: readonl
       const files = els.map((e) => before[r.file[e]!]!);
       if (files.some((k) => k < 0)) d.now[i] = FILE_THEN;
       else if (!within(terms.pick, files) || (find === 'pass' && (!crosses(terms.classes, els) || (!same && r.layers.has(els[0]!))))) d.now[i] = SCOPE_THEN;
-      else if (terms.only && !listed(list[i]!)) d.now[i] = HIDDEN_THEN;
+      // 묶은 목록은 묶은 구멍의 상태로 걸렀으므로, 그 자리만 보아서는 들었을지 모른다
+      else if (terms.only && (terms.join !== undefined || !listed(list[i]!))) d.now[i] = HIDDEN_THEN;
     }
     const fresh = !d.now[i];
     if (fresh) d.now[i] = past.gone.has(key!) ? AGAIN : terms?.only ? OTHER_STATE : 0;
@@ -513,24 +534,62 @@ export async function* comparePass(r: PassResult, past: PassPast, shift: readonl
   return d;
 }
 
+/**
+ * 묶은 구멍을 견줘 「달라짐」과 「그대로」를 다시 가른다(50차). 화면에서 묶는 거리나 여유를 바꿀 때마다 부른다. 견줄 수 없으면 그 까닭을 준다.
+ * 관은 그대로여도 곁의 관이 옮겨 가 함께 뚫을 구멍이 달라졌으면 달라진 것이다
+ */
+export function joinTurns(d: PassDiff, r: PassResult, joined: Joined | null, shift: readonly number[]): string | null {
+  const { find, rows, terms } = d.past;
+  if (find === 'ask') return null;
+  for (const [i, what] of d.what) {
+    const rest = what.filter((k) => k !== 'join');
+    if (rest.length) d.what.set(i, rest);
+    else d.what.delete(i);
+  }
+  const both = [...d.groups.moved, ...d.groups.same].sort((a, b) => a - b);
+  const [was, now] = [terms?.join, joined && [mmOf(joined.join), mmOf(joined.spare)]];
+  const alike = was !== undefined && now?.[0] === was && now[1] === terms!.spare;
+  if (alike)
+    for (const i of both) {
+      const [x, p] = [r.list[i]!, rows[d.was[i]!]!];
+      const hole = joined!.by.get(x)?.hole;
+      if (p.kind && (hole ? p.kind === 'one' || joinMoved(hole, p, joined!.spare, shift) : p.kind === 'in')) d.what.set(i, [...(d.what.get(i) ?? []), 'join']);
+    }
+  d.groups.moved = both.filter((i) => d.what.has(i));
+  d.groups.same = both.filter((i) => !d.what.has(i));
+  if (alike || (was === undefined && !joined)) return null;
+  return was === undefined ? '앞 CSV에는 묶은 조건이 없어, 묶은 구멍은 견주지 않았습니다.' : `앞 CSV는 묶는 거리 ${was} mm, 구멍 여유 ${terms!.spare} mm로 묶은 것입니다. 지금과 달라 묶은 구멍은 견주지 않았습니다.`;
+}
+/** 묶은 구멍의 폭과 높이(여유를 더한 mm). 두께를 몰라 적지 않으면 null */
+export const joinSize = (x: PassRow, spare: number): [number, number] => {
+  const { dia, w, h } = needed(x, spare);
+  return [mm(dia || w), mm(dia || h)];
+};
+/** 앞에 든 묶은 구멍의 자리(그 줄의 다른 값은 그대로) */
+export const joinSpot = (p: PassPastRow): PassPastRow => ({ ...p, x: p.joinX, y: p.joinY, z: p.joinZ });
+function joinMoved(x: PassRow, p: PassPastRow, spare: number, shift: readonly number[]): boolean {
+  const [w, h] = joinSize(x, spare);
+  return off(w, p.joinW, SIZE) || off(h, p.joinH, SIZE) || movedBy(x, joinSpot(p), shift) >= NEAR;
+}
+
 // ───────────────────────── 견준 결과의 CSV ─────────────────────────
 
 /** 앞의 값을 적는 칸들 */
-const EARLIER: readonly Col[] = ['state', 'fit', 'partName', 'dia', 'w', 'h', 'turn', 'deep', 't', 'angle', 'depth', 'gap', 'runs', 'x', 'y', 'z'];
+const EARLIER: readonly Col[] = ['state', 'fit', 'partName', 'dia', 'w', 'h', 'turn', 'deep', 't', 'angle', 'depth', 'gap', 'runs', 'x', 'y', 'z', 'joinW', 'joinH', 'joinX', 'joinY', 'joinZ'];
 export const stateWord = (find: PassPast['find'], key: string): string => STATE_WORDS[find][key as 'none'][0];
 
 /**
  * 견준 결과의 CSV: 갈래의 차례로 모든 줄을 적는다. 저장하는 CSV의 칸 앞에 상태·달라진 것·까닭을, 뒤에 앞의 값을 더한다. 지금 없는 줄은 지금의 값과 자리를 비운다.
  * 그 요소가 있는 파일의 이름이 바뀌었으면 지금 이름으로 적는다(다음에 옛 이름과 새 이름을 두 판으로 보지 않게)
  */
-export async function passTurnsCsv(d: PassDiff, r: PassResult, spare: number, shift: readonly number[], text: (ko: string) => string): Promise<string> {
+export async function passTurnsCsv(d: PassDiff, r: PassResult, spare: number, shift: readonly number[], text: (ko: string) => string, joined: Joined | null = null): Promise<string> {
   const { rows, find } = d.past;
   const all = PASS_GROUPS.flatMap((g) => d.groups[g].map((i) => ({ g, i })));
   const here = all.flatMap(({ i }) => (i < 0 ? [] : [i]));
-  const [head, ...cells] = find === 'ask' ? await askSheet(r, here.map((i) => r.asks[i]!), shift, text) : await passSheet(r, here.map((i) => r.list[i]!), spare, shift, text);
+  const [head, ...cells] = find === 'ask' ? await askSheet(r, here.map((i) => r.asks[i]!), shift, text) : await passSheet(r, here.map((i) => r.list[i]!), spare, shift, text, joined);
   const at = columns(head as string[], colOf);
-  // 지금 견준 파일에 요청이 없어도 앞에 요청에 담겼는지는 이어 적는다
-  const earlier = EARLIER.filter((k) => (at.has(k) && (k !== 'partName' || find === 'ask')) || (k === 'fit' && rows.some((p) => p.fit)));
+  // 지금 견준 파일에 요청이 없어도 앞에 요청에 담겼는지는, 지금 묶지 않아도 앞에 묶은 구멍은 이어 적는다
+  const earlier = EARLIER.filter((k) => (k.startsWith('join') ? rows.some((p) => p.kind) : at.has(k) && (k !== 'partName' || find === 'ask')) || (k === 'fit' && rows.some((p) => p.fit)));
   const label = (k: Col): string => `${text(WAS[0])}: ${text(k === 'state' && find === 'ask' ? '요청 상태' : PASS_HEADS[k][0])}`;
   const lost = (j: number): (string | number)[] => {
     const { told, floor, up } = rows[j]!;
@@ -559,5 +618,5 @@ export async function passTurnsCsv(d: PassDiff, r: PassResult, spare: number, sh
     const what = (i < 0 ? [] : (d.what.get(i) ?? [])).map((k) => text(whatWord(k, find))).join(' · ');
     return [text(PASS_TURNS[g][0]!), what, text(REASONS[i < 0 ? d.then[j]! : d.now[i]!]!), ...(i < 0 ? lost(j) : cells[next++]!), ...before(j)];
   });
-  return withTerms([text('상태'), text('달라진 것'), text('까닭'), ...(head as string[]), ...earlier.map(label)], table, text, passTerms(r, find, null, spare));
+  return withTerms([text('상태'), text('달라진 것'), text('까닭'), ...(head as string[]), ...earlier.map(label)], table, text, passTerms(r, find, null, spare, joined?.join ?? null));
 }

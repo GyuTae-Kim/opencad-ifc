@@ -8,12 +8,18 @@
  * - IFC4: 프록시의 PredefinedType이 PROVISIONFORVOID. 형식(IfcBuildingElementProxyType)이 정했으면 형식의 것
  * - IFC4X3: 위의 것(폐기 예정)과, IfcVirtualElement의 PredefinedType이 PROVISIONFORVOID
  * 이름이나 다른 판의 ObjectType으로는 짐작하지 않는다
+ *
+ * 요청에 적힌 크기(50차)도 그 글들이 정한 속성에서 읽는다: Width·Height·Diameter·Depth(길이)는 셋이 같고, 세트와 꼴의 이름이 다르다.
+ * - IFC2X3 `Pset_ProvisionForVoid`의 Shape · IFC4 `Pset_BuildingElementProxyProvisionForVoid`의 Shape · IFC4X3 `Pset_ProvisionForVoid`의 VoidShape. 다른 판의 이름으로 적은 것도 뜻이 같아 받되 제 판의 것이 먼저다
+ * - 길이가 아닌 수(단위를 모른다)와 0은 적지 않은 것으로 본다
  */
 import type { EntityStore, ExpressId, TieData } from '../../contracts';
 import { TIE, TIED } from '../../contracts';
 import { StepEnum } from '../../kernel/part21';
 import { isSpatial, skipProduct } from './spatial';
+import { propEntry } from './psets';
 import { typeObjectOf } from './types';
+import { modelUnits } from './units';
 import { attr, idsOf, isA, ref, refs, textAttr } from './util';
 
 /** 형상이 있어도 견줄 물건이 아닌 것 */
@@ -32,6 +38,28 @@ function asksHole(store: EntityStore, id: ExpressId): boolean {
   if (store.schemaId === 'IFC2X3') return textAttr(store, id, 'ObjectType').trim().toUpperCase() === 'PROVISIONFORVOID';
   const type = typeObjectOf(store, id);
   return ((type && predefined(store, type)) || predefined(store, id)) === 'PROVISIONFORVOID';
+}
+
+/** 구멍 요청에 적힌 크기: [꼴, 지름, 폭, 높이, 깊이]. 아무것도 적히지 않았으면 null */
+function sizesOf(store: EntityStore, id: ExpressId): number[] | null {
+  const sets = ['Pset_ProvisionForVoid', 'Pset_BuildingElementProxyProvisionForVoid'];
+  if (store.schemaId === 'IFC4') sets.reverse();
+  const read = (names: readonly string[]): ReturnType<typeof propEntry> => {
+    for (const set of sets)
+      for (const name of names) {
+        const e = propEntry(store, id, set, name);
+        if (e && e.view.value.k !== 'none') return e;
+      }
+    return undefined;
+  };
+  const sizes = ['Diameter', 'Width', 'Height', 'Depth'].map((name) => {
+    const e = read([name]);
+    return e?.unitType === 'LENGTHUNIT' && e.norm !== undefined && e.norm > 0 ? e.norm * (e.scale ?? modelUnits(store).length).toSI : NaN;
+  });
+  // 글이 정한 말은 Rectangle·Round·Undefined이고, 구현 합의의 보기 파일은 Rectangular로 적었다
+  const word = read(['VoidShape', 'Shape'])?.label.trim().toLowerCase();
+  const shape = word === 'round' ? 1 : word === 'rectangle' || word === 'rectangular' ? 2 : 0;
+  return shape || sizes.some((v) => v > 0) ? [shape, ...sizes] : null;
 }
 
 function kindOf(store: EntityStore, id: ExpressId): number {
@@ -83,5 +111,10 @@ export function ties(store: EntityStore, ids: Uint32Array): TieData {
   });
   each('IfcRelCoversBldgElements', 'RelatingBuildingElement', 'RelatedCoverings', (a, b) => void pairs.push(a, b, TIED.cover));
   each('IfcRelProjectsElement', 'RelatingElement', 'RelatedFeatureElement', (a, b) => void pairs.push(a, b, TIED.add));
-  return { kind: Uint16Array.from(ids, (id) => kindOf(store, id)), up: Uint32Array.from(up), pairs: Uint32Array.from(pairs), holed: Uint32Array.from(new Set(hosts.values())) };
+  const kind = Uint16Array.from(ids, (id) => kindOf(store, id));
+  const sizes = Array.from(ids).flatMap((id, i) => {
+    const own = kind[i]! & TIE.ASK ? sizesOf(store, id) : null;
+    return own ? [id, ...own] : [];
+  });
+  return { kind, sizes: Float64Array.from(sizes), up: Uint32Array.from(up), pairs: Uint32Array.from(pairs), holed: Uint32Array.from(new Set(hosts.values())) };
 }

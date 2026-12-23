@@ -9,8 +9,10 @@ import type { ClashHost } from './clashview';
 import { csvBlob } from './csv';
 import { data, h } from './dom';
 import { fmtCount } from './format';
+import { ODDS, type Odd } from './asksize';
 import { askSheet, DOUBTS, gapWord, PLOTS, sizeOf, type AskRow, type PassResult, type Where } from './pass';
 import type { PlotState } from './passgeom';
+import type { Joined } from './passjoin';
 import type { PastSide } from './pastcsv';
 import { action, foldRow, longList } from './results';
 import { uiText } from './screen';
@@ -39,8 +41,8 @@ export interface PassKit {
 export interface Turned {
   find: 'pass' | 'ask';
   nodes: HTMLElement[];
-  /** 다시 그린다. row는 지금 줄 하나를 그리는 일이고 more는 그 줄에 더할 것 */
-  show(row: (i: number, more: (HTMLElement | null)[]) => HTMLElement): void;
+  /** 다시 그린다. row는 지금 줄 하나를 그리는 일이고 more는 그 줄에 더할 것. 구멍의 여유와 묶은 것이 바뀌면 그것까지 다시 견준다(50차) */
+  show(row: (i: number, more: (HTMLElement | null)[]) => HTMLElement, spare?: number, joined?: Joined | null): void;
 }
 /** 앞 CSV에만 있는 줄의 요소 한 줄. color는 지금도 있어 3D에서 짚을 때의 색 */
 export function pastWho(s: PastSide, color: Rgba | null): HTMLElement {
@@ -156,10 +158,13 @@ const STATES: readonly [PlotState, (n: string) => string][] = [
   ['unsure', (n) => `확실하지 않음 ${n}개`],
 ];
 
+const oddText = (o: Extract<Odd, { said: number }>): string => `적힌 값 ${mm(o.said)} · 형상 ${mm(o.is)}`;
+
 export class AskList {
   readonly nodes: HTMLElement[];
   private readonly state = new Chips('결과로 거르기', STATES, () => this.fill());
   private readonly idle = new Chips('설비로 거르기', [['idle', (n: string) => `닿은 설비 없음 ${n}개`]], () => this.fill());
+  private readonly odd = new Chips('적힌 크기로 거르기', [['odd', (n: string) => `적힌 크기와 다름 ${n}개`]], () => this.fill());
   private readonly body = h('div');
 
   constructor(
@@ -175,24 +180,27 @@ export class AskList {
     this.fill();
     const sheet = async (): Promise<string> => {
       const [head, ...rows] = await askSheet(r, this.shown(), kit.host.index()?.shift ?? [0, 0, 0], uiText);
-      return withTerms(head as string[], rows, uiText, passTerms(r, 'ask', onlyOf(this.state.now, this.idle.now), 0));
+      return withTerms(head as string[], rows, uiText, passTerms(r, 'ask', onlyOf(this.state.now, this.idle.now, ...(this.odd.now ? [this.odd.now] : [])), 0));
     };
     this.nodes = [
       this.state.el,
       ...(r.mep ? [this.idle.el] : []),
+      ...(r.asks.some((x) => x.said) ? [this.odd.el] : []),
       h('div', { class: 'compare-acts' }, action('CSV 저장', () => void saveSheet(kit.host, sheet, uiText('구멍 요청')), { title: '보이는 요청들을 걸친 부재·층·격자·크기와 함께 CSV 파일에 적습니다. 다음에 이 파일을 골라 견줄 수 있습니다' })),
       this.body,
     ];
   }
 
   private readonly bare = (x: AskRow): boolean => !!this.r.mep && !x.runs;
-  private shown(): AskRow[] {
-    return this.r.asks.filter((x) => (!this.state.now || x.state === this.state.now) && (!this.idle.now || this.bare(x)));
+  /** 고른 것들로 거른다. 빼고 볼 것(skip)의 수를 셀 때 쓴다 */
+  private shown(skip?: Chips<string>): AskRow[] {
+    const on = (c: Chips<string>, pass: boolean): boolean => c === skip || !c.now || pass;
+    return this.r.asks.filter((x) => on(this.state, x.state === this.state.now) && on(this.idle, this.bare(x)) && on(this.odd, !!x.odd.length));
   }
   private fill(): void {
-    const { asks } = this.r;
-    this.state.count((k) => asks.filter((x) => x.state === k && (!this.idle.now || this.bare(x))).length);
-    this.idle.count(() => asks.filter((x) => this.bare(x) && (!this.state.now || x.state === this.state.now)).length);
+    this.state.count((k) => this.shown(this.state).filter((x) => x.state === k).length);
+    this.idle.count(() => this.shown(this.idle).filter((x) => this.bare(x)).length);
+    this.odd.count(() => this.shown(this.odd).filter((x) => x.odd.length).length);
     const { list, more, show } = longList((x: AskRow) => this.row(x));
     show(this.shown());
     this.body.replaceChildren(list, more);
@@ -205,11 +213,12 @@ export class AskList {
       kit.show(r, { parts: els.map((e, i) => ({ e, color: kit.colors[i ? 0 : 2] })), title: '구멍 요청', size: sizeOf(x), at: x.at, radius: Math.max(1, x.deep, x.t * 2, Math.hypot(x.w, x.h) * 1.5) }, li);
     const li = foldRow(
       [
-        h('span', { class: 'compare-line' }, h('span', { class: 'badge clash-depth', translate: 'no' }, sizeOf(x)), h('span', { class: 'badge clash-plain' }, PLOTS[x.state]), this.bare(x) ? h('span', { class: 'badge clash-plain' }, '닿은 설비 없음') : null),
+        h('span', { class: 'compare-line' }, h('span', { class: 'badge clash-depth', translate: 'no' }, sizeOf(x)), h('span', { class: 'badge clash-plain' }, PLOTS[x.state]), this.bare(x) ? h('span', { class: 'badge clash-plain' }, '닿은 설비 없음') : null, x.odd.length ? h('span', { class: 'badge clash-plain' }, '적힌 크기와 다름') : null),
         kit.who(r, x.ask, kit.colors[2]),
         x.part < 0 ? null : kit.who(r, x.part, kit.colors[0]),
         whereLine(x),
         x.doubt && h('span', { class: 'sub' }, DOUBTS[x.doubt]),
+        ...x.odd.map((o) => h('span', { class: 'sub' }, h('span', {}, ODDS[o.k]), ...('said' in o ? [': ', h('span', {}, oddText(o))] : []))),
         ...more,
       ],
       () =>
@@ -235,6 +244,7 @@ export class AskList {
               `${uiText('구멍 요청')}: ${els.map((e) => named(r, e)).map((o) => o.name || o.cls).join(' → ')}`,
               [
                 `${uiText(PLOTS[x.state])} · ${sizeOf(x)}${x.doubt ? ` · ${uiText(DOUBTS[x.doubt])}` : ''}${this.bare(x) ? ` · ${uiText('닿은 설비 없음')}` : ''}`,
+                ...x.odd.map((o) => `${uiText(ODDS[o.k])}${'said' in o ? `: ${uiText(oddText(o))}` : ''}`),
                 `${uiText('요청 깊이')}: ${mm(x.deep)}${x.t ? ` · ${uiText('부재 두께')}: ${mm(x.t)}` : ''}`,
               ],
               () => li.isConnected,

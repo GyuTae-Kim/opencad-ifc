@@ -8,7 +8,8 @@ import { REASONS } from './clashpast';
 import { data, h } from './dom';
 import { fmtCount } from './format';
 import { gapWord, sizeOf, type AskRow, type PassResult, type PassRow } from './pass';
-import { movedBy, passTurnsCsv, PASS_GROUPS, stateWord, STATE_WORDS, whatWord, type PassDiff, type PassGroup, type PassPastRow, type What } from './passpast';
+import { joinSize, joinSpot, joinTurns, movedBy, passTurnsCsv, PASS_GROUPS, stateWord, STATE_WORDS, whatWord, type PassDiff, type PassGroup, type PassPastRow, type What } from './passpast';
+import type { Joined } from './passjoin';
 import { action, foldRow, longList } from './results';
 import { uiText } from './screen';
 
@@ -29,6 +30,8 @@ export function passTurns(r: PassResult, d: PassDiff, kit: PassKit, keep: { spar
   const list: readonly (PassRow | AskRow)[] = find === 'ask' ? r.asks : r.list;
   const shift = kit.host.index()?.shift ?? [0, 0, 0];
   const word = (ko: string): HTMLElement => h('span', {}, ko);
+  /** 지금 화면의 구멍 여유(m)와 묶은 것(50차) */
+  let [spare, joined] = [0, null as Joined | null];
 
   /** 「크기: Ø 110 mm → Ø 160 mm」 */
   const change = (i: number, k: What): HTMLElement => {
@@ -58,6 +61,12 @@ export function passTurns(r: PassResult, d: PassDiff, kit: PassKit, keep: { spar
           return both(was(p.depth), mm(x.depth));
         case 'deep':
           return both(was(p.deep), mm((x as AskRow).deep));
+        case 'join': {
+          const hole = joined!.by.get(x as PassRow)?.hole;
+          const [a, b] = [p.kind === 'in' ? `${p.joinW} × ${p.joinH} mm` : null, hole && `${joinSize(hole, spare).join(' × ')} mm`];
+          if (a && a === b) return [plain(a), ' ', word(`${Number(movedBy(hole!, joinSpot(p), shift).toFixed(1))} mm 옮겨짐`)];
+          return arrow(a ? plain(a) : word('묶지 않음'), b ? plain(b) : word('묶지 않음'));
+        }
         case 'runs':
           return both(fmtCount(p.runs!), fmtCount((x as AskRow).runs));
         case 'host': {
@@ -103,9 +112,11 @@ export function passTurns(r: PassResult, d: PassDiff, kit: PassKit, keep: { spar
     return li;
   };
 
-  let group = PASS_GROUPS.find((g) => d.groups[g].length) ?? 'same';
+  /** 고른 갈래. 고르기 전이거나 고른 갈래가 비면 줄이 있는 첫 갈래 */
+  let group: PassGroup | null = null;
   let draw: Parameters<Turned['show']>[0] = () => h('li');
   const about = h('p', { class: 'note' });
+  const unlike = h('p', { class: 'note', role: 'status', hidden: true });
   const long = longList((i: number) => (i < 0 ? lost(~i) : draw(i, [...(d.what.get(i) ?? []).map((k) => change(i, k)), reason(d.now[i]!)])));
   /** 달라진 줄에서 무엇이 몇 개씩 달라졌는지 */
   const tally = (): (Node | string)[] => {
@@ -114,22 +125,26 @@ export function passTurns(r: PassResult, d: PassDiff, kit: PassKit, keep: { spar
     return [...by].sort((a, b) => b[1] - a[1]).flatMap(([k, n], i) => [i ? ' · ' : ' ', word(whatWord(k, find)), ` ${fmtCount(n)}`]);
   };
   const pick = (g: PassGroup): void => {
-    group = g;
-    chips.forEach((c, i) => c.setAttribute('aria-pressed', String(PASS_GROUPS[i] === g)));
+    chips.forEach((c, i) => {
+      const k = PASS_GROUPS[i]!;
+      c.textContent = TURNS[k][0](fmtCount(d.groups[k].length));
+      c.disabled = !d.groups[k].length;
+      c.setAttribute('aria-pressed', String(k === g));
+    });
     about.replaceChildren(word(d.groups[g].length ? TURNS[g][1] : '두 결과에 모두 줄이 없습니다.'), ...(g === 'moved' ? tally() : []));
     long.show(d.groups[g]);
   };
   const chips = PASS_GROUPS.map((g) =>
     action(
-      TURNS[g][0](fmtCount(d.groups[g].length)),
+      '',
       () => {
         kit.host.spot(null);
-        pick(g);
+        pick((group = g));
       },
-      { disabled: !d.groups[g].length, 'data-key': g },
+      { 'data-key': g },
     ),
   );
-  const save = action('CSV 저장', () => void saveSheet(kit.host, () => passTurnsCsv(d, r, keep.spare, shift, uiText), `${uiText(find === 'ask' ? '구멍 요청' : '관통 자리')}-${uiText('견준 결과')}`), {
+  const save = action('CSV 저장', () => void saveSheet(kit.host, () => passTurnsCsv(d, r, find === 'ask' ? keep.spare : spare, shift, uiText, joined), `${uiText(find === 'ask' ? '구멍 요청' : '관통 자리')}-${uiText('견준 결과')}`), {
     title: '견준 결과를 상태·앞의 값·까닭과 함께 CSV 파일에 적습니다. 다음에 이 파일을 골라 이어서 견줄 수 있습니다',
   });
   return {
@@ -137,15 +152,19 @@ export function passTurns(r: PassResult, d: PassDiff, kit: PassKit, keep: { spar
     nodes: [
       h('p', { class: 'note' }, data(name), ' ', word(`앞에 저장한 줄 ${fmtCount(rows.length)}개와 견줬습니다.`)),
       ...d.notes.map((t) => h('p', { class: 'note' }, t)),
+      unlike,
       h('div', { class: 'compare-acts' }, terms && d.apart && acts.again ? action('앞 조건으로 찾기', acts.again, { title: '파일·요소·값을 앞에 찾을 때와 같게 고르고 다시 찾습니다' }) : null, save, acts.leave),
       h('div', { class: 'compare-acts', role: 'group', 'aria-label': '결과로 거르기' }, ...chips),
       about,
       long.list,
       long.more,
     ],
-    show: (row) => {
-      draw = row;
-      pick(group);
+    show: (row, by = 0, holes = null) => {
+      [draw, spare, joined] = [row, by, holes];
+      const why = joinTurns(d, r, joined, shift);
+      unlike.replaceChildren(...(why ? [word(why)] : []));
+      unlike.hidden = !why;
+      pick(group && d.groups[group].length ? group : (PASS_GROUPS.find((g) => d.groups[g].length) ?? 'same'));
     },
   };
 }
