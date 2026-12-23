@@ -617,6 +617,8 @@ export function* passesOf(run: Shape, member: Shape, holed: boolean): Generator<
     const had = list.length;
     let long = false;
     for (const { a, b } of spans) {
+      // 앞 켜에서 나오기만 하고 맞닿은 뒤 켜에 들기만 했다: 두 켜에 걸쳐 묻힌 것이라 지난 면이 없다
+      if (!a && !b) continue;
       const single = a && b ? null : (a ?? b)!;
       if (single) {
         one = true;
