@@ -21,7 +21,7 @@ import { data, h } from './dom';
 import { fmtCount, readNumber } from './format';
 import { runPasses } from './pass';
 import type { PassPast } from './passpast';
-import { PassList } from './passview';
+import { PassList, type PassKeep } from './passview';
 import { action, foldRow, longList, type ResultHost } from './results';
 import { uiText } from './screen';
 import { termsOf, type PassTerms, type Terms } from './terms';
@@ -152,7 +152,7 @@ export class ClashPanel {
   /** 관통 자리를 찾을지와 찾은 것, 구멍의 여유(47차) */
   private through = false;
   private passes: PassList | null = null;
-  private readonly spare = { spare: 0, asks: false };
+  private readonly spare: PassKeep = { spare: 0, join: null, asks: false, turn: 0 };
   /** 가까운 곳에서 폼의 첫 줄과 함께 찾을 다른 거리들(46차) */
   private more: readonly Rule[] = [];
   /** 규칙이 여럿인 결과에서 모든 요소의 겹친 곳을 보러 갔을 때, 돌아올 첫 줄의 요소 */
@@ -426,7 +426,7 @@ export class ClashPanel {
     if ('spare' in t) {
       this.turn(false, true);
       this.ask = { ...this.ask, files, classes: t.classes };
-      if (t.find === 'pass') this.spare.spare = t.spare / 1000;
+      if (t.find === 'pass') [this.spare.spare, this.spare.join] = [t.spare / 1000, t.join === undefined ? null : t.join / 1000];
       return void this.run(this.wanted());
     }
     const near = t.find === 'gap';

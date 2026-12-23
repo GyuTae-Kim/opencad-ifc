@@ -11,6 +11,8 @@
  *
  * 구멍 요청(48차): 부재에 낼 구멍의 자리로 적은 상자나 원기둥이다. 부재와는 관과 같은 셈으로 보되(plotsOf), 요청은 짧고 넓적해 관처럼 축이 없으므로
  * 닿은 면 가운데 가장 넓은 면의 방향으로만 본다. 관과는 두 면 사이의 관 기둥이 요청 안에 드는지로 본다(fitOf)
+ *
+ * 여러 관을 담는 네모(50차 — 묶는 셈은 passjoin.ts): 관마다 지난 두 면과 그 자리의 단면(Cut)을 함께 주고, 묶은 네모는 그만한 덕트 하나가 같은 두 면을 곧게 지나는 것으로 본다(boxThrough)
  */
 import { BoxTree, clashOf, corner, inside, shapeOf, treeOf, type Clash, type Shape, type Solid, type Soup } from './clashgeom';
 import { gapOf } from './gapgeom';
@@ -74,7 +76,7 @@ function half(P: readonly P2[], a: number, b: number, c: number): P2[] {
 }
 
 /** 변마다의 바깥 반평면 [a, b, c] */
-const sidesOf = (P: readonly P2[]): V3[] =>
+export const sidesOf = (P: readonly P2[]): V3[] =>
   P.map((p, i) => {
     const q = P[(i + 1) % P.length]!;
     const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
@@ -104,7 +106,7 @@ function middle(P: readonly P2[]): { area: number; c: P2 } {
 }
 
 /** 점이 다각형 밖으로 나간 만큼(안이면 음수) */
-const outside = (S: readonly V3[], p: P2): number => S.reduce((m, [a, b, c]) => Math.max(m, a * p[0] + b * p[1] - c), -Infinity);
+export const outside = (S: readonly V3[], p: P2): number => S.reduce((m, [a, b, c]) => Math.max(m, a * p[0] + b * p[1] - c), -Infinity);
 const alike = (P: readonly P2[], Q: readonly P2[]): boolean => {
   const [s, t] = [sidesOf(P), sidesOf(Q)];
   return P.every((p) => outside(t, p) <= LEAST) && Q.every((p) => outside(s, p) <= LEAST);
@@ -145,6 +147,8 @@ interface Level {
   tree: BoxTree | null;
 }
 interface Family {
+  /** 부재에서의 차례 */
+  id: number;
   n: V3;
   /** 면 위의 두 축: 벽이면 가로와 세로(위쪽), 바닥이면 모형의 X쪽과 Y쪽 */
   u: V3;
@@ -222,7 +226,7 @@ function* facesOf(s: Shape): Generator<void, Family[]> {
         levels.push({ z: z / area, area, way, open: part.some((x) => x.s === s.sheet), T, box, tree: null });
       }
     }
-    out.push({ n, u, v, levels: levels.sort((a, b) => a.z - b.z) });
+    out.push({ id: out.length, n, u, v, levels: levels.sort((a, b) => a.z - b.z) });
   }
   known.set(s, out);
   return out;
@@ -274,8 +278,8 @@ interface Look {
   edge: boolean;
   brim: boolean;
 }
-/** 단면이 면에 놓인 꼴. 그 자리에 면이 없으면 null. holed는 부재에 개구부가 적혔는지 */
-function* lookAt(l: Level, P: readonly P2[], holed: boolean): Generator<void, Look | null> {
+/** 단면이 면에 놓인 꼴. 그 자리에 면이 없으면 null. holed는 부재에 개구부가 적혔는지. dense면 모서리만이 아니라 변의 사이도 본다(관을 여럿 담은 네모는 두 관 사이에서 면이 끊길 수 있다 — 50차) */
+function* lookAt(l: Level, P: readonly P2[], holed: boolean, dense = false): Generator<void, Look | null> {
   const { c } = middle(P);
   const small = inset(P, LEAST);
   const Q = small.length > 2 ? small : P;
@@ -307,7 +311,11 @@ function* lookAt(l: Level, P: readonly P2[], holed: boolean): Generator<void, Lo
       return s.every((x) => x >= -1e-9) || s.every((x) => x <= 1e-9);
     });
   const step = Math.max(1, Math.floor(Q.length / 16));
-  const edge = Q.some((p, i) => i % step === 0 && !on(p) && !within(p));
+  let edge = false;
+  for (const p of dense ? dotted(Q) : Q.filter((_, i) => i % step === 0)) {
+    if (dense) yield;
+    if ((edge = !on(p) && !within(p))) break;
+  }
   return { cover, edge, brim };
 }
 
@@ -458,8 +466,18 @@ function leastAxis(M: readonly number[]): V3 {
 
 /** 구멍이 없음 · 있는 구멍에 걸림 · 구멍을 지남 · 가를 수 없음 */
 export type State = 'none' | 'short' | 'hole' | 'unsure';
-/** 가를 수 없는 까닭: 닫히지 않은 형상 · 갈래가 여럿 · 곧지 않거나 끝이 면에 걸침 · 가장자리까지 트인 구멍 · 면의 폭보다 긴 두께 · 굽었거나 나란하지 않은 두 면 · 속에서 이어진 두 관 */
-export type Doubt = 'open' | 'split' | 'bent' | 'brim' | 'thick' | 'curved' | 'joined';
+/** 가를 수 없는 까닭: 닫히지 않은 형상 · 갈래가 여럿 · 곧지 않거나 끝이 면에 걸침 · 가장자리까지 트인 구멍 · 면의 폭보다 긴 두께 · 굽었거나 나란하지 않은 두 면 · 속에서 이어진 두 관 · 묶은 네모가 가장자리를 넘음(50차) */
+export type Doubt = 'open' | 'split' | 'bent' | 'brim' | 'thick' | 'curved' | 'joined' | 'over';
+/** 관이 지난 부재의 두 면과 거기 놓인 단면(50차). 면의 묶음과 두 높이가 모두 같으면 같은 두 면이다 */
+export interface Cut {
+  family: number;
+  a: number;
+  b: number;
+  /** 면 위의 좌표로: 두께 가운데에서 단면의 가운데, 그 가운데에서 본 단면의 꼭짓점들, 면에 곧은 1 m마다 가는 만큼 */
+  c: P2;
+  P: P2[];
+  D: P2;
+}
 export interface Pass {
   state: State;
   doubt: Doubt | null;
@@ -484,6 +502,8 @@ export interface Pass {
   depth: number;
   /** 구멍 벽까지의 거리(m). 한도보다 멀면 Infinity, 재지 않았으면 null */
   gap: number | null;
+  /** 지난 두 면. 나란한 두 면이 없으면 null */
+  cut: Cut | null;
 }
 /** 지나지 않은 까닭: 끝이 속에 있음 · 나란히 묻힘 · 모서리에 걸침 */
 export type Miss = 'end' | 'along' | 'edge';
@@ -552,7 +572,7 @@ function roundOf(P: readonly P2[]): number {
 }
 
 /** 면에서 자른 단면 P와 기울기 D(면에 곧은 1 m마다 면 위에서 가는 만큼)로 크기와 자리를 적는다 */
-function measure(f: Pick<Family, 'n' | 'u' | 'v'>, P: readonly P2[], c: P2, z: number, t: number, D: P2): Omit<Pass, 'state' | 'doubt' | 'depth' | 'gap'> {
+function measure(f: Pick<Family, 'n' | 'u' | 'v'>, P: readonly P2[], c: P2, z: number, t: number, D: P2): Omit<Pass, 'state' | 'doubt' | 'depth' | 'gap' | 'cut'> {
   const put = (x: number, y: number, h: number): V3 => [0, 1, 2].map((k) => f.u[k]! * x + f.v[k]! * y + f.n[k]! * h) as V3;
   const dir = unit(put(D[0], D[1], 1));
   const [e1, e2] = axesOf(dir);
@@ -564,6 +584,11 @@ function measure(f: Pick<Family, 'n' | 'u' | 'v'>, P: readonly P2[], c: P2, z: n
   const { w, h, e, turn } = boxOf(P);
   return { ...own, w, h, turn, slip: [Math.abs(D[0] * e[0] + D[1] * e[1]) * t, Math.abs(D[1] * e[0] - D[0] * e[1]) * t] };
 }
+
+const cutOf = (f: Family, a: number, b: number, P: readonly P2[], c: P2, D: P2): Cut => {
+  const m = middle(P).c;
+  return { family: f.id, a, b, c, P: moved(P, -m[0], -m[1]), D };
+};
 
 /** 점에서 그 방향으로 그은 선분이 겉을 지나는 자리들의 거리 */
 function* pierced(soups: readonly Soup[], p: V3, d: V3, len: number): Generator<void, number[]> {
@@ -691,7 +716,38 @@ function* crossing(run: Shape, member: Shape, f: Family, A: Item, B: Item, sure 
             : t > wide + LEAST
               ? 'thick'
               : null;
-  return { bar, pass: { state: doubt ? 'unsure' : !hit ? 'hole' : A.cover === 1 && B.cover === 1 ? 'none' : 'short', doubt, ...size, depth: hit?.depth ?? 0, gap } };
+  return { bar, pass: { state: doubt ? 'unsure' : !hit ? 'hole' : A.cover === 1 && B.cover === 1 ? 'none' : 'short', doubt, ...size, depth: hit?.depth ?? 0, gap, cut: cutOf(f, A.l.z, B.l.z, A.P, c, D) } };
+}
+
+/** 네모의 변마다 0.1 m에 하나쯤 점을 더한다(모두 200개쯤까지) */
+function dotted(P: readonly P2[]): P2[] {
+  const len = P.map((p, i) => Math.hypot(P[(i + 1) % P.length]![0] - p[0], P[(i + 1) % P.length]![1] - p[1]));
+  const all = len.reduce((a, b) => a + b, 0);
+  return P.flatMap((p, i) => {
+    const q = P[(i + 1) % P.length]!;
+    const n = Math.max(1, Math.ceil(len[i]! / Math.max(0.1, all / 200)));
+    return Array.from({ length: n }, (_, k): P2 => [p[0] + ((q[0] - p[0]) * k) / n, p[1] + ((q[1] - p[1]) * k) / n]);
+  });
+}
+/** 같은 두 면 사이를 곧게 지나는 네모 기둥 하나(50차). P는 면 위의 네모(시계 반대). 그 면이 없으면 null */
+export function* boxThrough(member: Shape, holed: boolean, { family, a, b }: Cut, P: readonly P2[]): Generator<void, { pass: Pass; bar: Shape } | null> {
+  const f = (yield* facesOf(member))[family];
+  const find = (z: number, way: 1 | -1): Level | undefined => f?.levels.find((l) => l.z === z && l.way === way);
+  const [A, B] = [find(a, 1), find(b, -1)];
+  if (!f || !A || !B) return null;
+  const D: P2 = [0, 0];
+  const e = Math.min(LEAST, (b - a) / 4);
+  const on: Item[] = [];
+  for (const l of [A, B]) on.push({ l, z: l.z + l.way * e, P: [...P], split: false, ...((yield* lookAt(l, P, holed, true)) ?? { cover: 0, edge: true, brim: false }) });
+  const got = yield* crossing(yield* prism(f, P, a, b, D), member, f, on[0]!, on[1]!, true);
+  if (!got || got === 'long') return null;
+  return on.some((x) => x.edge) ? { ...got, pass: { ...got.pass, state: 'unsure', doubt: 'over' } } : got;
+}
+/** 그 네모가 두 면 사이에서 이미 난 구멍 속인지(50차): 그 사이의 어느 면에도 3 mm 넘게 덮이지 않는다 */
+export function* boxFree(member: Shape, { family, a, b }: Cut, P: readonly P2[]): Generator<void, boolean> {
+  const f = (yield* facesOf(member))[family];
+  for (const l of f?.levels ?? []) if (l.z >= a && l.z <= b && (yield* lookAt(l, P, false))?.cover) return false;
+  return !!f;
 }
 
 /** 나란한 두 면이 없는 부재(굽은 벽)에서: 단면의 가운데와 모서리에서 축을 따라 그은 선이 모두 부재를 뚫고 나가면 그 자리 */
@@ -715,7 +771,7 @@ function* bored(member: Shape, s: Spine): Generator<void, { pass: Pass; bar: Sha
   }
   const own = { n: s.d, u: s.u, v: s.v };
   return {
-    pass: { state: 'unsure', doubt: member.solids.length ? 'curved' : 'open', ...measure(own, s.P, c, start + (core[0] + core[1]) / 2, 0, [0, 0]), angle: NaN, depth: 0, gap: null },
+    pass: { state: 'unsure', doubt: member.solids.length ? 'curved' : 'open', ...measure(own, s.P, c, start + (core[0] + core[1]) / 2, 0, [0, 0]), angle: NaN, depth: 0, gap: null, cut: null },
     bar: yield* prism(own, s.P, start + lo, start + hi, [0, 0]),
   };
 }
@@ -814,8 +870,8 @@ export function* passesOf(run: Shape, member: Shape, holed: boolean): Generator<
         }
         const zm = (l.z + x.l.z) / 2;
         const at: P2 = [c[0] + D[0] * (zm - x.z), c[1] + D[1] * (zm - x.z)];
-        const pass: Pass = { state: 'unsure', doubt: 'joined', ...measure(f, x.P, at, zm, t, D), depth: 0, gap: null };
         const [a, b] = [Math.min(l.z, x.l.z), Math.max(l.z, x.l.z)];
+        const pass: Pass = { state: 'unsure', doubt: 'joined', ...measure(f, x.P, at, zm, t, D), depth: 0, gap: null, cut: cutOf(f, a, b, x.P, at, D) };
         return { a, b, way, to: stop, c: at, size: Math.sqrt(area) / 2, pass, bar: () => prism(f, moved(x.P, D[0] * (a - x.z), D[1] * (a - x.z)), a, b, D) };
       }
       return null;
@@ -860,6 +916,8 @@ export interface Plot extends Omit<Pass, 'state'> {
   state: PlotState;
   /** 요청의 깊이(m): 뚫는 방향의 길이 */
   deep: number;
+  /** 단면을 자를 수 없어 크기가 모형의 축에 맞춘 상자의 것이다 */
+  rough?: true;
 }
 
 /** 그 방향으로 본 단면과 길이 */
@@ -886,8 +944,8 @@ export function* sizeAlone(ask: Shape, state: PlotState, depth = 0, n?: V3): Gen
     }
   }
   const mid = [0, 1, 2].map((k) => (ask.box[k]! + ask.box[k + 3]!) / 2) as V3;
-  const none = { state, doubt: null, depth, gap: null };
-  if (!best) return { ...none, at: mid, n: [0, 0, 1], dir: [0, 0, 1], t: 0, angle: 0, dia: 0, w: ask.box[3]! - ask.box[0]!, h: ask.box[4]! - ask.box[1]!, turn: 0, slip: [0, 0], deep: ask.box[5]! - ask.box[2]! };
+  const none = { state, doubt: null, depth, gap: null, cut: null };
+  if (!best) return { ...none, at: mid, n: [0, 0, 1], dir: [0, 0, 1], t: 0, angle: 0, dia: 0, w: ask.box[3]! - ask.box[0]!, h: ask.box[4]! - ask.box[1]!, turn: 0, slip: [0, 0], deep: ask.box[5]! - ask.box[2]!, rough: true };
   return { ...none, ...measure({ n: best.d, u: best.u, v: best.v }, best.P, middle(best.P).c, (best.lo + best.hi) / 2, 0, [0, 0]), deep: best.hi - best.lo };
 }
 

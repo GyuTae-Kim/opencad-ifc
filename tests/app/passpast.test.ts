@@ -7,7 +7,7 @@ import { clashCsv, inTurns, withTerms, type ClashFile } from '../../src/app/clas
 import { finish } from '../../src/app/clashgeom';
 import { REASONS } from '../../src/app/clashpast';
 import { toCsv } from '../../src/app/csv';
-import { askSheet, FITS, passSheet, PLOTS, runPasses, STATES, type PassAsk, type PassResult, type PassRow } from '../../src/app/pass';
+import { askSheet, FITS, KINDS, passSheet, PLOTS, runPasses, STATES, type PassAsk, type PassResult, type PassRow } from '../../src/app/pass';
 import { comparePass, PASS_GROUPS, PASS_HEADS, PASS_TURNS, passTurnsCsv, STATE_WORDS, WAS, WHAT, whatWord, type PassDiff, type PassPast, type What } from '../../src/app/passpast';
 import { plainHead } from '../../src/app/pastcsv';
 import { PastError, readPast } from '../../src/app/pasts';
@@ -79,13 +79,13 @@ describe('저장한 CSV 읽기', () => {
     for (const name of all) expect(Object.values(PASS_HEADS).filter((list) => (list as readonly string[]).some((x) => plainHead(x) === name)), name).toHaveLength(1);
     const words: [string, readonly string[]][] = [
       ...Object.values(PASS_HEADS).flatMap((list): [string, readonly string[]][] => list.filter((x) => /[가-힣]/.test(x)).map((x) => [x, list])),
-      ...([[STATES, STATE_WORDS.pass], [PLOTS, STATE_WORDS.ask], [FITS, STATE_WORDS.fit]] as const).flatMap(([from, own]) => Object.entries(from).map(([k, v]): [string, readonly string[]] => [v, (own as Record<string, readonly string[]>)[k]!])),
+      ...([[STATES, STATE_WORDS.pass], [PLOTS, STATE_WORDS.ask], [FITS, STATE_WORDS.fit], [KINDS, STATE_WORDS.kind]] as const).flatMap(([from, own]) => Object.entries(from).map(([k, v]): [string, readonly string[]] => [v, (own as Record<string, readonly string[]>)[k]!])),
       ['여유 모자람', STATE_WORDS.pass.tight],
       ...Object.values(PASS_TURNS).map((list): [string, readonly string[]] => [list[0]!, list]),
       ['앞의 값', WAS],
     ];
     for (const [word, list] of words) for (const lang of Object.keys(LANGS)) expect(list.map(plainHead), `${lang} ${word}`).toContain(plainHead(to(lang)(word)));
-    for (const own of [STATE_WORDS.pass, STATE_WORDS.ask, STATE_WORDS.fit, PASS_TURNS] as Record<string, readonly string[]>[]) {
+    for (const own of [STATE_WORDS.pass, STATE_WORDS.ask, STATE_WORDS.fit, STATE_WORDS.kind, PASS_TURNS] as Record<string, readonly string[]>[]) {
       const of = Object.entries(own).flatMap(([k, list]) => [...new Set(list.map(plainHead))].map((w) => [w, k]));
       expect(new Set(of.map(([w]) => w)).size).toBe(of.length);
     }

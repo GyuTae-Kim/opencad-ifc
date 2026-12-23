@@ -32,6 +32,8 @@ export interface Part {
   /** 형상을 면으로 적는다(BREP) */
   faces?: boolean;
   props?: [string, string][];
+  /** 그 밖의 속성 세트(50차): 이름과 속성들. 값의 `L300`은 파일의 단위로 바꿔 적는 길이(mm)다 */
+  sets?: [name: string, props: [string, string][]][];
   qty?: number;
   material?: string;
   /** GlobalId를 그대로 적는다 */
@@ -187,6 +189,7 @@ export function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', 
     if (p.type) link('IFCRELDEFINESBYTYPE', `(${id}),${add(`IFCWALLTYPE('${G(600 + p.g)}',$,'${p.type}',$,$,$,$,$,$,.STANDARD.)`)}`);
     if (p.typed) link('IFCRELDEFINESBYTYPE', `(${id}),${add(p.typed)}`);
     if (p.props) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCPROPERTYSET('${G(700 + p.g)}',$,'Pset_WallCommon',$,(${p.props.map(([k, v]) => add(`IFCPROPERTYSINGLEVALUE('${k}',$,${v.replace(/L([\d.]+)/, (_, x: string) => L(Number(x)))},$)`))}))`)}`);
+    p.sets?.forEach(([name, own], i) => link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCPROPERTYSET('${G(70000 + p.g * 10 + i)}',$,'${name}',$,(${own.map(([k, v]) => add(`IFCPROPERTYSINGLEVALUE('${k}',$,${v.replace(/L([\d.]+)/, (_, x: string) => L(Number(x)))},$)`))}))`)}`));
     if (p.qty) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCELEMENTQUANTITY('${G(800 + p.g)}',$,'Qto_WallBaseQuantities',$,$,(${add(`IFCQUANTITYAREA('NetSideArea',$,$,${real(p.qty)},$)`)}))`)}`);
     if (p.material) link('IFCRELASSOCIATESMATERIAL', `(${id}),${add(`IFCMATERIAL('${p.material}',$,$)`)}`);
   }

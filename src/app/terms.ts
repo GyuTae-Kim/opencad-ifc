@@ -34,6 +34,8 @@ export interface PassTerms extends Scope {
   find: 'pass' | 'ask';
   /** 구멍의 여유(mm): 「여유 모자람」으로 거른 것을 알아본다 */
   spare: number;
+  /** 묶은 거리(mm — 50차). 묶지 않았으면 없다 */
+  join?: number;
 }
 
 export const mmOf = (m: number): number => Number((m * 1000).toFixed(3));
@@ -66,4 +68,4 @@ export function termsOf(r: ClashResult, { only, usual, unseen }: Pick<Terms, 'on
     moved: movedOf(r),
   };
 }
-export const passTerms = (r: Found, find: PassTerms['find'], only: string | null, spare: number): PassTerms => ({ 'opencad-ifc': 1, find, spare: mmOf(spare), files: r.files.map((f) => f.name), pick: pickOf(r), classes: r.ask.classes, only, moved: movedOf(r) });
+export const passTerms = (r: Found, find: PassTerms['find'], only: string | null, spare: number, join: number | null = null): PassTerms => ({ 'opencad-ifc': 1, find, spare: mmOf(spare), ...(join === null ? {} : { join: mmOf(join) }), files: r.files.map((f) => f.name), pick: pickOf(r), classes: r.ask.classes, only, moved: movedOf(r) });
