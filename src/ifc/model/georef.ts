@@ -88,7 +88,8 @@ const mapDigits = (m: MapConversion): number => (m.unit.toSI <= 0.001 ? 1 : m.un
 export function sceneMap(store: EntityStore, m: MapConversion, shift: readonly [number, number, number]): NonNullable<ModelIndexData['map']> {
   const k = 1 / modelUnits(store).length.toSI;
   const rows = mapRows(store, m).map((r) => [r[0] * k, r[1] * k, r[2] * k, (r[0] * shift[0] + r[1] * shift[1] + r[2] * shift[2]) * k + r[3]]) as MapRows;
-  return { unit: m.unit.symbol, toMetre: m.unit.toSI, digits: mapDigits(m), rows };
+  const crs = str(attr(store, m.crs, 'Name'));
+  return { unit: m.unit.symbol, toMetre: m.unit.toSI, digits: mapDigits(m), rows, ...(crs ? { crs } : {}) };
 }
 
 /**

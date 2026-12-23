@@ -57,3 +57,47 @@
 .over [open] > summary::after {
   transform: translateY(-2px) rotate(45deg);
 }
+/* 파일마다 할 일(44차): 줄 아래에 놓아 좁은 화면에서도 이름이 줄지 않는다 */
+.over-acts {
+  grid-column: 2 / 4;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 4px 4px;
+}
+.over-step,
+.over > .form-error {
+  margin: 0;
+  padding: 6px 8px 0;
+}
+.over .legend-head .legend-path {
+  min-width: 0;
+}
+/* 자리 맞추기 대화 상자: 이름 × 칸 × 단위 */
+.align-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  align-items: center;
+}
+.align-grid input,
+.align-grid select {
+  min-width: 0;
+  min-height: 30px;
+  font-variant-numeric: tabular-nums;
+}
+.align-grid select {
+  grid-column: 2 / 4;
+}
+.align-grid input[aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.align-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.align-dlg .note,
+.align-dlg .hint {
+  margin: 0;
+}

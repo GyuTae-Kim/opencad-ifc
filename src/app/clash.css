@@ -42,6 +42,13 @@
 .clash .compare-row.on {
   border-color: var(--accent);
 }
+/* 살핀 짝(44차): 뒤로 물리되 읽을 수 있게 */
+.clash .compare-row.seen {
+  border-style: dashed;
+}
+.clash .compare-row.seen .clash-who {
+  color: var(--text-dim);
+}
 .badge.clash-depth {
   background: color-mix(in srgb, #d63d38 22%, transparent);
   color: var(--text);

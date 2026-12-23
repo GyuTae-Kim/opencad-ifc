@@ -10,6 +10,8 @@
 @media (max-width: 1099px) {
   .main:not(:has(> .panel.right:not([hidden]))) .legend-slot {
     bottom: calc(8px + var(--toast-room, 0px));
+    /* 알림이 길어도 도구 막대까지 올라가지 않게(44차) */
+    max-height: min(50%, calc(100% - 16px - var(--toast-room, 0px)));
   }
 }
 @media (max-width: 759px) {
@@ -21,6 +23,8 @@
   /* 패널 옆으로 비어져 나온 범례가 알림 밑에 깔리지 않게, 패널이 열려 있어도 함께 비킨다 */
   .main .legend-slot {
     bottom: calc(8px + var(--toast-room, 0px));
+    /* 알림이 길어도 도구 막대까지 올라가지 않게(44차) */
+    max-height: min(50%, calc(100% - 16px - var(--toast-room, 0px)));
   }
   :has(> .work:not([hidden]) .panel.right:not([hidden])) > .toasts {
     max-width: calc(min(88vw, 360px) - 24px);
