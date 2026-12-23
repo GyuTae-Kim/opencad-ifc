@@ -200,6 +200,16 @@ export class BcfPanel {
     this.fillSlot();
   }
 
+  /** 연 이슈들과, 그 하나를 이 탭에서 여는 일(간섭 탭이 짝에 걸린 이슈를 보일 때 — 46차) */
+  topics(): readonly BcfTopic[] {
+    return this.file?.topics ?? [];
+  }
+
+  visit(t: BcfTopic): void {
+    this.host.open();
+    this.show(t);
+  }
+
   private fillSlot(): void {
     const { slot, file } = this;
     if (!slot) return;
@@ -208,10 +218,7 @@ export class BcfPanel {
     if (!list.length) return slot.el.replaceChildren();
     const row = (t: BcfTopic): HTMLElement => {
       const b = h('button', { type: 'button', class: 'rel-go', title: '이 이슈로 가기' }, data(t.title || t.guid));
-      b.addEventListener('click', () => {
-        this.host.open();
-        this.show(t);
-      });
+      b.addEventListener('click', () => this.visit(t));
       return h('li', {}, b, ' ', this.tags(t));
     };
     const rows = h('ul', { class: 'rel-list' }, ...list.slice(0, LINKED_ROWS).map(row));

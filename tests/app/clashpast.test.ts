@@ -2,7 +2,6 @@
 /** 앞에 저장한 간섭 CSV와 견주기(45차 — clashpast.ts와 clashview.ts). CSV는 화면에서 저장한 것이거나, 표 프로그램이 고쳐 저장한 꼴로 손으로 적은 것이다 */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
-import { readBytes } from '../../src/app/app';
 import { finish } from '../../src/app/clashgeom';
 import { HEADS, PastError, plainHead, readPast, type Past } from '../../src/app/clashpast';
 import de from '../../site/locales/de.json';
@@ -10,43 +9,16 @@ import en from '../../site/locales/en.json';
 import ja from '../../site/locales/ja.json';
 import zh from '../../site/locales/zh-CN.json';
 import { until } from './fakes';
-import { button, names, notes, panel, rows, start } from './clashes';
-import { file, G, utf8, type Opts, type Part } from './house';
+import { ARCH, button, groups, lines, mep, names, notes, panel, pick, rows, save, start } from './clashes';
+import { G, utf8 } from './house';
 
-let saved: Blob[] = [];
-/** 화면의 「CSV 저장」을 눌러 저장된 글 */
-async function save(): Promise<string> {
-  vi.stubGlobal('showSaveFilePicker', async (o: { suggestedName: string }) => ({ name: o.suggestedName, createWritable: async () => ({ write: async (b: Blob) => void saved.push(b), close: async () => {} }) }));
-  const n = saved.length;
-  button('CSV 저장', panel()).click();
-  await until(() => saved.length > n);
-  return new TextDecoder().decode(await readBytes(saved.at(-1)!));
-}
 afterEach(() => {
   document.body.innerHTML = '';
   localStorage.clear();
   vi.unstubAllGlobals();
-  saved = [];
 });
 
 const read = (text: string | ArrayBuffer, name = '앞.csv'): Past => finish(readPast(name, typeof text === 'string' ? utf8(text) : text));
-/** 앞 CSV를 고르고 견주기가 끝나기를 기다린다 */
-async function pick(text: string, name = '앞.csv'): Promise<void> {
-  const input = panel().querySelector<HTMLInputElement>('input[type="file"]')!;
-  Object.defineProperty(input, 'files', { value: [new File([text], name)], configurable: true });
-  input.dispatchEvent(new Event('change'));
-  await until(() => !panel().querySelector('progress'));
-}
-/** 갈래마다의 수(없는 것은 빼고)와 지금 고른 갈래 */
-const groups = (): string[] => [...panel().querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="결과로 거르기"] button')].filter((b) => !b.disabled).map((b) => `${b.getAttribute('aria-pressed') === 'true' ? '*' : ''}${b.textContent}`);
-const lines = (): string[][] => rows().map((r) => [...names(r), r.querySelector('.clash-depth')!.textContent!, ...[...r.querySelectorAll('.sub')].map((s) => s.textContent!)]);
-
-const WALL: Part = { g: 20, name: '벽', at: [0, 0, 0], size: [20000, 200, 3000] };
-const ARCH = file([WALL, { g: 21, name: '이은 벽', at: [19000, 0, 0], size: [200, 3000, 3000] }], { rels: [['IFCRELCONNECTSELEMENTS', '$,@20,@21']] });
-/** 벽의 바깥 면에서 deep(mm)만큼 든 덕트(음수면 떨어져 있다). 저마다 1 m씩 옆에 */
-const duct = (g: number, deep: number): Part => ({ g, name: `덕트${g}`, cls: 'IFCDUCTSEGMENT', at: [(g - 30) * 1000, 200 - deep, 500], size: [500, 400, 300] });
-const mep = (list: [number, number][], o: Opts = {}): string => file(list.map(([g, d]) => duct(g, d)), o);
-
 describe('저장한 CSV와 견주기', () => {
   it('다시 내보낸 파일과 GlobalId로 맞춰 새로 생김·달라짐·풀림·지워짐·그대로를 가른다', async () => {
     const first = await start(ARCH, mep([[31, 50], [32, 40], [33, 30], [34, 20], [35, 10]]));
@@ -94,7 +66,7 @@ describe('저장한 CSV와 견주기', () => {
     const csv = await save();
     const table = csv.trim().split('\r\n');
     expect(table.length).toBe(2);
-    expect(table[0]).toMatch(/,Z \(m\),"찾은 조건 \{/);
+    expect(table[0]).toMatch(/,Z \(m\),살핀 깊이 \(mm\),"찾은 조건 \{/);
     expect(table[1]!.endsWith(',')).toBe(true);
     expect(read(csv).terms).toEqual({ 'opencad-ifc': 1, find: 'overlap', mm: 20, files: ['건축.ifc', '설비1.ifc'], pick: 'across', classes: ['IfcWall', '@mep'], only: null, usual: false, unseen: false, moved: [null, null] });
     expect(read(table[0]!)).toMatchObject({ rows: [], terms: { mm: 20 } });

@@ -2343,6 +2343,7 @@ export class IfcApp {
           dirty: (on) => {
             this.issuesDirty = on;
             this.holdLeaving();
+            this.clashPanel?.issued();
           },
           notify: (kind, text) => void this.notify(kind, text),
           save: async (blob, name) => (await saveBlob(blob, name)).via !== 'cancelled',
@@ -2527,6 +2528,8 @@ export class IfcApp {
             if (stop && this.measureKind) this.setMeasure(null);
             return !!this.measureKind;
           },
+          issues: () => this.issuePanel?.topics() ?? [],
+          openIssue: (t) => this.issuePanel?.visit(t),
         }));
         this.rightBody.clash.replaceChildren(p.el);
       },
