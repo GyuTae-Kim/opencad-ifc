@@ -25,8 +25,8 @@ export interface Terms extends Scope {
   /** 당연한 짝도 담았는지, 살핀 짝을 뺐는지 */
   usual: boolean;
   unseen: boolean;
-  /** 얇은 속 빈 덕트가 뚫은 것까지 찾는 앱(49차)이 적었다 */
-  shell?: true;
+  /** 판이 얇은 속 빈 덕트를 어디까지 찾는 앱이 적었는지: 부재의 두 면을 다 지난 것만(49차)이면 true, 끝만 들거나 설비끼리 겹친 것까지(51차)면 2 */
+  shell?: true | 2;
 }
 /** 관통 자리와 구멍 요청(49차) */
 export interface PassTerms extends Scope {
@@ -64,7 +64,7 @@ export function termsOf(r: ClashResult, { only, usual, unseen }: Pick<Terms, 'on
     only,
     usual,
     unseen,
-    ...(r.ask.gap ? {} : { shell: true as const }),
+    ...(r.ask.gap ? {} : { shell: 2 as const }),
     moved: movedOf(r),
   };
 }

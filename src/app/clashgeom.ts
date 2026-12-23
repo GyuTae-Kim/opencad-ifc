@@ -332,7 +332,7 @@ const mix = (a: number, b: number, c = 0): number => {
 };
 
 /** 점들을 용접한 번호. tol이 0이면 똑같은 자리끼리, 아니면 그 거리 안의 앞선 점에 붙인다 */
-function* weld(P: Float64Array, tol: number): Generator<void, Int32Array> {
+export function* weld(P: Float64Array, tol: number): Generator<void, Int32Array> {
   const n = P.length / 3;
   const id = new Int32Array(n);
   const mask = pow2(n * 2) - 1;

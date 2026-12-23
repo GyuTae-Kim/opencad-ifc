@@ -206,9 +206,9 @@ describe('「가까운 곳」', () => {
     button('다시 보기').click();
     expect([view.camera.yaw, view.camera.pitch]).toEqual([expect.closeTo(own.yaw, 9), expect.closeTo(own.pitch, 9)]);
   });
-  it('휴대폰에서는 짝을 보는 동안만 겹친 파일의 목록을 감춘다(눕힌 것 45차, 세운 것 48차)', async () => {
+  it('휴대폰에서는 짝을 보는 동안만 겹친 파일의 목록을 감춘다(눕힌 것 45차, 세운 것 48차). 옮긴 파일이 있으면 그 수를 적은 머리는 남긴다(51차)', async () => {
     // jsdom은 화면 크기로 가르지 않으므로, 스타일의 고름이 실제 화면에 맞는지를 본다
-    const rule = /@media \(max-width: 759px\), \(max-height: 500px\) \{\s*([^{}]+?)\s*\{\s*display: none;/.exec(readFileSync('src/app/clash.css', 'utf8'))![1]!;
+    const [, rule, rest] = /@media \(max-width: 759px\), \(max-height: 500px\) \{\s*([^{}]+?)\s*\{\s*display: none;\s*\}\s*([^{}]+?)\s*\{\s*display: none;/.exec(readFileSync('src/app/clash.css', 'utf8'))! as unknown as [string, string, string];
     const { search } = await start(ARCH, MEP);
     button('가까운 곳').click();
     await search();
@@ -217,6 +217,17 @@ describe('「가까운 곳」', () => {
     expect([...document.querySelectorAll(rule)]).toEqual([document.querySelector('.over')]);
     button('강조 끄기').click();
     expect(document.querySelectorAll(rule).length).toBe(0);
+    button('자리 맞추기').click();
+    const x = document.querySelector<HTMLInputElement>('.align-dlg input')!;
+    x.value = '1';
+    x.dispatchEvent(new Event('input'));
+    button('적용').click();
+    await search();
+    expect(document.querySelectorAll(rest).length).toBe(0);
+    rows()[1]!.click();
+    const fold = document.querySelector('.over details')!;
+    expect([document.querySelectorAll(rule).length, [...document.querySelectorAll(rest)]]).toEqual([0, [...fold.children].slice(1)]);
+    expect(fold.children[0]!.textContent).toBe('겹친 파일1옮김 1개');
   });
   it('「겹친 곳 찾기」는 같은 파일에서 겹친 짝을 찾고, 앞에 정한 거리는 남는다. 당연히 가까운 짝은 켜면 보인다', async () => {
     const { search } = await start(ARCH);
