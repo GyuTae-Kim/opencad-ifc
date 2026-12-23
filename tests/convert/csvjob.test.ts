@@ -18,6 +18,8 @@ import { CsvMaker, elementCount, OPEN_WARNINGS, openNotes } from '../../src/conv
 import { ConvertFailed, type CsvFile, DEFAULT_TARGET, NO_ROWS, readBytes, type ScheduleTarget, targetProblem } from '../../src/convert/rules';
 import { zipStored } from '../../src/ifc/write/zip';
 import { ModelSession } from '../../src/worker/session';
+import { file, type Part } from '../app/house';
+import { solidIfc } from '../worker/solidifc';
 import { zip } from '../ifc/parse/zip';
 import { until } from '../app/fakes';
 
@@ -68,13 +70,13 @@ async function convert(maker: CsvMaker, bytes: Uint8Array, name: string, t: Sche
 }
 
 /** 앱 「일람표」 대화 상자로 같은 고르기를 해 「CSV 저장」이 넘기는 파일. count = 상태 막대의 「요소 n개」 */
-async function appCsv(bytes: Uint8Array, name: string, t: ScheduleTarget): Promise<{ blob: Blob; name: string; count: number }> {
+async function appCsv(bytes: Uint8Array, name: string, t: ScheduleTarget): Promise<{ blob: Blob; name: string; count: number; note: string; foot: string[][] }> {
   const client = new ModelClient({ createModelWorker: () => new SessionWorker() });
   const { done } = client.open(1, name, bufferOf(bytes), { geometry: false });
   const index = (await done).index as ModelIndexData;
   let saved: { blob: Blob; name: string } | undefined;
   scheduleDialog(
-    { schedule: (spec) => client.schedule(spec), save: (blob, n) => (saved = { blob, name: n }), docName: () => name, index: () => index },
+    { schedule: (spec) => client.schedule(spec), overlap: async (filter, watch, of) => client.overlap(of?.ids ?? (await client.search(filter)), watch, of?.rows), save: (blob, n) => (saved = { blob, name: n }), docName: () => name, index: () => index },
     (tail, ext) => exportName(name, tail, ext),
   );
   const dlg = document.querySelector('dialog')!;
@@ -88,10 +90,17 @@ async function appCsv(bytes: Uint8Array, name: string, t: ScheduleTarget): Promi
   button('미리 보기').click();
   const save = button('CSV 저장');
   await until(() => !save.disabled);
+  if (t.laps) {
+    button('겹친 곳 재기').click();
+    await until(() => !button('겹친 곳 재기') && !button('그만두기'));
+  }
+  const text = (e: Element): string => e.textContent!;
+  const foot = [...dlg.querySelectorAll('tfoot tr')].map((r) => [...r.children].map(text));
+  const note = [...dlg.querySelectorAll('[role=status]')].map(text).join(' | ');
   save.click();
   client.dispose();
   dlg.remove();
-  return { ...saved!, count: new TreeModel(index.tree, index.classes).elementCount() };
+  return { ...saved!, note, foot, count: new TreeModel(index.tree, index.classes).elementCount() };
 }
 
 afterEach(() => {
@@ -125,6 +134,62 @@ describe('CSV maker with the real model worker session', () => {
       }
       maker.release();
     });
+
+  describe('요소끼리 겹친 부피를 줄마다(58차)', () => {
+    // 1층: 모서리에서 겹친 두 벽과 그 자리의 기둥(셋이 겹친 0.2 × 0.2 × 2.8 = 0.112). 기둥은 2층 바닥판(z 3000~3200)까지 오른다. 2층: 바닥판에 반쯤 묻힌 강재 보
+    const part = (g: number, at: Part['at'], size: Part['size'], storey: 1 | 2, material = 'C'): Part => ({ g, at, size, storey, material });
+    const house = new TextEncoder().encode(file([part(1, [0, 0, 0], [3000, 200, 2800], 1), part(2, [0, 0, 0], [200, 3000, 2800], 1), part(3, [0, 0, 0], [400, 400, 3200], 1), part(4, [0, 0, 0], [4000, 4000, 200], 2), part(5, [1000, 1000, 0], [1000, 200, 400], 2, 'S')]));
+    const T = (group: number, more: Partial<ScheduleTarget> = {}): ScheduleTarget => ({ cls: -1, group, columns: [], extra: 'Tag', sums: '', shape: [0], laps: true, ...more });
+    const run = async (bytes: Uint8Array, t: ScheduleTarget) => {
+      const { maker, client } = harness();
+      const mine = await convert(maker, bytes, 'a.ifc', t);
+      maker.release();
+      client.dispose();
+      const app = await appCsv(bytes, 'a.ifc', t);
+      expect(await bytesOf(mine.blob)).toEqual(await bytesOf(app.blob));
+      return { lines: (await textOf(mine.blob)).trimEnd().split('\r\n'), says: mine.warnings.map((w) => [w.text, w.count]), app };
+    };
+
+    it('층마다: 줄에는 그 줄의 요소끼리만, 기둥과 위층 바닥판은 따로 한 줄. 열을 더하면 합계다', async () => {
+      const { lines, says, app } = await run(house, T(2));
+      expect(lines).toEqual([
+        '층,Tag,형상 부피 (m³),개수,겹친 부피 (m³),한 번만 센 부피 (m³)',
+        '1층,,3.872,3,0.448,3.424',
+        '2층,,3.28,2,0.04,3.24',
+        '서로 다른 줄끼리 겹친 부피,,,,0.032,-0.032',
+        '합계,,7.152,5,0.52,6.632',
+      ]);
+      expect(says).toEqual([['겹친 짝', 5]]);
+      expect(app.foot).toEqual([['서로 다른 줄끼리 겹친 부피', '', '', '', '0.032', '-0.032'], ['합계', '', '7.152', '5', '0.52', '6.632']]);
+      expect(app.note).toContain('겹친 짝 5개 · 같은 재질끼리 0.48 m³(짝 4개) · 다른 재질끼리 0.04 m³(짝 1개) · 서로 다른 줄끼리 겹친 0.032 m³(짝 1개)는 어느 줄에도 넣지 않음');
+    });
+
+    it('재질마다, 그리고 묶지 않은 표도 전체는 같은 수다', async () => {
+      expect((await run(house, T(4))).lines.slice(1)).toEqual(['C,,7.072,4,0.48,6.592', 'S,,0.08,1,0,0.08', '서로 다른 줄끼리 겹친 부피,,,,0.04,-0.04', '합계,,7.152,5,0.52,6.632']);
+      // 서로 다른 줄끼리 겹친 것이 없으면 그 줄도 없다
+      expect((await run(house, T(1))).lines.slice(1)).toEqual([expect.stringMatching(/,7\.152,5,0\.52,6\.632$/), '합계,,7.152,5,0.52,6.632']);
+      expect((await run(house, T(0))).lines.slice(-3)).toEqual(['합계,7.152', '겹친 부피,0.52', '한 번만 센 부피,6.632']);
+    });
+
+    it('재질마다 나눈 표는 한 요소가 여러 줄에 들어 줄마다 적지 않고 까닭을 말한다. 나뉜 요소가 없으면 적는다', async () => {
+      const walls = (mat: Parameters<typeof solidIfc>[0][number]['mat']) => new TextEncoder().encode(solidIfc([{ g: 1, mat: mat!, items: [{ box: [3000, 200, 1000] }] }, { g: 2, mat: 'C', at: [0, 0, 0], items: [{ box: [200, 1000, 1000] }] }]));
+      const two = await run(walls({ layers: [['C', 150], ['I', 50]] }), T(8));
+      expect(two.lines[0]).toBe('나눈 재질,Tag,형상 부피 (m³),개수');
+      expect(two.lines.slice(-3)).toEqual(['합계,,0.8,2', '겹친 부피,,0.04,', '한 번만 센 부피,,0.76,']);
+      const why = '한 요소가 여러 재질의 줄에 들어, 겹친 부피는 줄마다 적지 않음';
+      expect([two.says.some(([t]) => t === why), two.app.note.includes(why)]).toEqual([true, true]);
+      const one = await run(walls('C'), T(8));
+      expect(one.lines.slice(1)).toEqual(['C,,0.8,2,0.04,0.76', '합계,,0.8,2,0.04,0.76']);
+      expect(one.says).toEqual([['겹친 짝', 1]]);
+    });
+
+    it('겹친 것이 없거나 보지 못한 요소가 있으면 결과 줄에 말한다', async () => {
+      const bytes = new TextEncoder().encode(solidIfc([{ g: 1, items: [{ box: [1000, 200, 1000] }] }, { g: 2, items: [{ shell: [1000, 1000, 1000], skip: 1 }] }]));
+      const { lines, says } = await run(bytes, T(1));
+      expect(lines[0]).toBe('클래스,Tag,형상 부피 (m³),개수');
+      expect(says).toEqual([['형상 수량을 비운 요소', 1], ['겹친 곳 없음', undefined], ['부피를 비워 겹친 곳을 보지 않은 요소', 1]]);
+    });
+  });
 
   it('writes storey rows and multi-storey cells from the lowest storey up like the storey list, with the same bytes as the app (13·14차)', async () => {
     // 층 넷(파일 차례 Roof · 1F · B1 · 2F, 층 배치 높이 6 · 0 · −3 · 3 m)에 슬래브가 하나씩. 전에는 층 이름 글자순(1F · 2F · B1 · Roof)

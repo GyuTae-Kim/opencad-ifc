@@ -1,4 +1,4 @@
-/** 요소끼리 겹친 곳의 부피(57차) — 진짜 모델 워커로. 답은 손셈이거나, 단면끼리 겹친 넓이를 넣고 빼기로 따로 셈한 것이다(tests/app/lapcases.ts) */
+/** 요소끼리 겹친 곳의 부피(57차) — 진짜 모델 워커로. 답은 손셈이거나, 단면끼리 겹친 넓이를 넣고 빼기로 따로 셈한 것이다(tests/app/lapcases.ts). 일람표의 줄마다 가른 것(58차)은 그 줄의 요소만 따로 셈한 답과 견준다 */
 import { describe, expect, it } from 'vitest';
 import { Cancelled } from '../../src/app/client';
 import type { ShapeOverlap } from '../../src/contracts';
@@ -84,6 +84,9 @@ describe('무작위로 겹치고 맞닿은 요소들', () => {
     const c = await opened(solidIfc(els.flat(), { unit }));
     const cube = { mm: 1e-9, m: 1e-9, ft: 304.8 ** -3 }[unit];
     const total = [0, 0];
+    // 줄마다 가른 것(58차): 요소를 한 줄부터 세 줄까지 아무렇게나 나눈다
+    const dice = random(unit.length * 101 + 3);
+    let [inRows, between] = [0, 0];
     for (const [i, { parts }] of groups.entries()) {
       const want = truth(parts);
       const o = await c.overlap(await c.byGuid(els[i]!.map((e) => guid(e.g))));
@@ -95,8 +98,23 @@ describe('무작위로 겹치고 맞닿은 요소들', () => {
       });
       total[0]! += o.volume;
       total[1]! += o.pairs;
+      const row = parts.map(() => Math.floor(dice() * (1 + ((i >> 2) % 3))));
+      const { rows, across, ...rest } = await c.overlap(await c.byGuid(els[i]!.map((e) => guid(e.g))), undefined, Uint32Array.from(row));
+      expect(rest, '줄을 함께 물어도 전체는 그대로').toEqual(o);
+      const own = Array.from({ length: Math.max(...row) + 1 }, (_, r) => truth(parts.filter((_, j) => row[j] === r)));
+      const all = (t: { volume: number[] }): number => t.volume.reduce((s, v) => s + v, 0) * cube;
+      expect(rows).toHaveLength(own.length);
+      own.forEach((t, r) => expect(Math.abs(rows![r]! - all(t)), `${i} 줄 ${r}: ${rows} ≠ ${own.map(all)}`).toBeLessThanOrEqual(1e-5 * want.sum * cube));
+      expect(Math.abs(across!.volume - (all(want) - own.reduce((s, t) => s + all(t), 0))), `${i} 줄 사이`).toBeLessThanOrEqual(1e-5 * want.sum * cube);
+      expect(across!.pairs).toBe(o.pairs - own.reduce((s, t) => s + t.pairs.reduce((a, b) => a + b, 0), 0));
+      expect(Number([...rows!, across!.volume].reduce((s, v) => s + v, 0).toPrecision(8))).toBe(Number(o.volume.toPrecision(8)));
+      inRows += rows!.filter((v) => v > 0).length;
+      between += across!.pairs;
     }
-    const all = await c.overlap(await c.byGuid(els.flat().map((e) => guid(e.g))));
+    expect([inRows > 8, between > 8], `${inRows}·${between}`).toEqual([true, true]);
+    const all = await c.overlap(await c.byGuid(els.flat().map((e) => guid(e.g))), undefined, Uint32Array.from(els.flatMap((l, i) => l.map(() => i))));
+    // 묶음끼리는 떨어져 있다
+    expect([all.across, all.rows!.length]).toEqual([{ volume: 0, pairs: 0 }, groups.length]);
     expect(all.pairs).toBe(total[1]);
     expect(Math.abs(all.volume - total[0]!)).toBeLessThanOrEqual(1e-4 * total[0]!);
     expect(total[1]).toBeGreaterThan(30);

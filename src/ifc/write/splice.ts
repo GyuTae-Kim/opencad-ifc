@@ -24,21 +24,24 @@ export interface SpliceResult {
   modified: number;
   deleted: number;
   problems: SaveReport['problems'];
+  /** room을 주었을 때: 새 개체들 뒤, 다른 문장들을 더 끼울 조각 자리(58차 — merge.ts) */
+  room?: number;
 }
 
 interface Cut {
   s: number;
   e: number;
   text: Uint8Array | null;
+  room?: boolean;
 }
 
 const EMPTY = new Uint8Array(0);
 
 /**
  * header: 쓸 머리 인자(필드 → 인자 원문 전체). 원본과 다른 인자만 바뀐다.
- * newline: 새 개체 줄 끝(없으면 파일에서 찾는다)
+ * newline: 새 개체 줄 끝(없으면 파일에서 찾는다). room: 새 개체가 없어도 그 자리를 찾아 준다
  */
-export function splice(base: FileBase, overlay: OverlayState, header?: ReadonlyMap<HeaderField, readonly RawArg[]>, newline?: string): SpliceResult {
+export function splice(base: FileBase, overlay: OverlayState, header?: ReadonlyMap<HeaderField, readonly RawArg[]>, newline?: string, room = false): SpliceResult {
   const bytes = base.bytes;
   const problems: SaveReport['problems'] = [];
   const cuts: Cut[] = [];
@@ -83,7 +86,7 @@ export function splice(base: FileBase, overlay: OverlayState, header?: ReadonlyM
       for (let i = 0; i < args.length; i++) if (args[i] !== h.args[i]) cuts.push({ s: h.spans[2 * i]!, e: h.spans[2 * i + 1]!, text: rawToBytes(args[i]!) });
     }
 
-  if (created.length) {
+  if (created.length || room) {
     const nl = newline ?? newlineOf(bytes);
     created.sort((a, b) => a[0] - b[0]);
     let at = dataInsertAt(bytes);
@@ -96,7 +99,7 @@ export function splice(base: FileBase, overlay: OverlayState, header?: ReadonlyM
     } else if (at > 0 && bytes[at - 1] !== 0x0a) lead = nl;
     let text = lead;
     for (const [id, type, args] of created) text += `#${id}=${type}(${args.join(',')});${nl}`;
-    cuts.push({ s: at, e: at, text: rawToBytes(text) });
+    cuts.push({ s: at, e: at, text: rawToBytes(text), room });
   }
 
   if (!cuts.length) return { parts: [bytes], bytes: bytes.length, created: 0, modified: 0, deleted: 0, problems };
@@ -106,6 +109,7 @@ export function splice(base: FileBase, overlay: OverlayState, header?: ReadonlyM
   const parts: Uint8Array[] = [];
   let pos = 0;
   let total = 0;
+  let gap: number | undefined;
   const add = (u: Uint8Array) => {
     if (!u.length) return;
     parts.push(u);
@@ -115,10 +119,11 @@ export function splice(base: FileBase, overlay: OverlayState, header?: ReadonlyM
     if (c.s < pos) throw new EditError('splice.overlap', `고칠 자리가 겹칩니다 @${c.s}`);
     add(bytes.subarray(pos, c.s));
     add(c.text ?? EMPTY);
+    if (c.room) gap = parts.length;
     pos = c.e;
   }
   add(bytes.subarray(pos));
-  return { parts, bytes: total, created: created.length, modified, deleted: overlay.deleted.size, problems };
+  return { parts, bytes: total, created: created.length, modified, deleted: overlay.deleted.size, problems, ...(gap === undefined ? {} : { room: gap }) };
 }
 
 /** 조각들을 한 버퍼로(검사용) */

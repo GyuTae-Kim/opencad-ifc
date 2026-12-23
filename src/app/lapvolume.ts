@@ -7,6 +7,8 @@
  * - 이웃이 많은 삼각형(기둥·배관이 수천 개 지나는 슬래브)은 한 높이에 선분이 몇 안 남을 때까지 u로 반씩 나눠 훑는다. 나란한 것 1,000개를 한꺼번에 훑으면 셈이 세제곱으로 는다
  * - 요소마다 몇십 nm씩 다른 쪽으로 밀어 놓고 셈한다. 똑같은 자리의 두 면 가운데 어느 쪽이 속인지가 늘 하나로 정해진다(어긋남은 닿은 넓이 × 40 nm 아래)
  * - 한 번만 세기: 한 점에 요소 n개가 겹치면 n−1번 더 센 것이다. 짝마다의 부피를 더하고, 셋 넘게 겹친 곳에서 그만큼 더 뺀 것을 바로잡는다
+ * - 줄(row)로 가르기(58차): 같은 줄의 요소만 놓고 한 번만 셀 때 빠지는 부피를 줄마다 따로 낸다. 한 점에 줄 g의 요소가 n_g개면 n−1 = Σ(n_g−1) + (든 줄의 수−1)이라,
+ *   전체에서 줄마다의 것을 뺀 나머지가 곧 서로 다른 줄 사이에 겹친 부피다
  * - 재질 사이(Kin)로 가르기: 같은 재질끼리 먼저 하나로 묶고, 정할 수 없는 것, 다른 재질의 차례로 묶는다. 셋을 더하면 늘 전체다
  */
 import { BoxTree, type Shape, type Soup, treeOf } from './clashgeom';
@@ -25,6 +27,8 @@ export interface Laps {
   /** 재질 사이마다 한 번만 셀 때 빠지는 부피(m³)와 겹친 짝의 수 */
   volume: [number, number, number];
   pairs: [number, number, number];
+  /** 줄마다 그 줄의 요소끼리 겹친 부피(m³)와 짝의 수. 겹친 것이 없는 줄은 없다 */
+  rows: Map<number, { volume: number; pairs: number }>;
 }
 
 /** 겹친 곳의 평균 두께가 이보다 얇으면 맞닿은 것이다(m — 요소 안의 입체끼리 겹침을 보는 0.1 mm와 같다) */
@@ -41,8 +45,8 @@ function widen(boxes: Float64Array): Float64Array {
   });
 }
 
-/** 요소 n개(상자는 여섯 수씩 모두의 좌표)의 겹친 부피. body는 형상을 주고(만들지 못하면 null), kin은 재질 사이, progress는 0~1 */
-export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) => Generator<void, Body | null>, kin: (a: number, b: number) => Kin, progress: (f: number) => void): Generator<void, Laps> {
+/** 요소 n개(상자는 여섯 수씩 모두의 좌표)의 겹친 부피. body는 형상을 주고(만들지 못하면 null), kin은 재질 사이, progress는 0~1, row는 요소가 든 줄 */
+export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) => Generator<void, Body | null>, kin: (a: number, b: number) => Kin, progress: (f: number) => void, row: (i: number) => number = () => 0): Generator<void, Laps> {
   // 상자는 형상과 따로 셈한 것이라 마지막 자리가 다르다. 맞닿은 요소를 이웃에서 빠뜨리면 셋이 맞닿은 면을 한쪽에서만 세므로, 좌표의 반올림보다 넉넉히 넓혀 고른다
   const wide = widen(boxes);
   const tree = yield* BoxTree.grow(n, wide);
@@ -57,6 +61,13 @@ export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) =>
     return p;
   };
   const volume: V3 = [0, 0, 0];
+  const rows: Laps['rows'] = new Map();
+  const inRow = (r: number, vol: number, pair: number): void => {
+    const x = rows.get(r);
+    if (!x) return void rows.set(r, { volume: vol, pairs: pair });
+    x.volume += vol;
+    x.pairs += pair;
+  };
   const nudge = (i: number, k: number): number => NUDGE * ((((i + 1) * [0.7548776662, 0.5698402909, 0.4301597091][k]!) % 1) - 0.5);
   const work = { n: 0 };
   // 가까운 요소끼리 이어서 보면 형상을 덜 다시 만든다
@@ -75,7 +86,7 @@ export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) =>
       const by = [0, 1, 2].map((k) => b.at[k]! - own.at[k]! + (nudge(j, k) - nudge(i, k))) as V3;
       for (const solid of b.shape.solids) others.push({ id: j, solid, tree: yield* treeOf(solid), by });
     }
-    const memo = new Map<string, [m: number, jump: V3][]>();
+    const memo = new Map<string, [m: number, jump: V3, mine: number][]>();
     /** 넓이 하나(du·dv)를 덮은 요소들 cover에 나눠 적는다. N은 바깥 법선(길이는 넓이의 두 배), a는 면 위의 점 */
     const add = (area: number, cover: number[], N: V3, a: V3, k: number): void => {
       const w = area / Math.abs(N[k]!);
@@ -89,11 +100,12 @@ export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) =>
       if (cover.length < 2) return;
       const key = String(cover);
       let jumps = memo.get(key);
-      if (!jumps) memo.set(key, (jumps = overcount([...cover, i], i, kin)));
-      for (const [m, jump] of jumps) {
+      if (!jumps) memo.set(key, (jumps = overcount([...cover, i], i, kin, row)));
+      for (const [m, jump, mine] of jumps) {
         const b = box(m);
         const v = lever([(b[0]! + b[3]!) / 2, (b[1]! + b[4]!) / 2, (b[2]! + b[5]!) / 2]) * w;
         for (let l = 0; l < 3; l++) volume[l]! += jump[l]! * v;
+        if (mine) inRow(row(i), mine * v, 0);
       }
     };
     const reach = new Float64Array(others.length * 6);
@@ -108,8 +120,9 @@ export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) =>
     const l = kin(p.a, p.b);
     volume[l]! += p.vol;
     count[l]!++;
+    if (row(p.a) === row(p.b)) inRow(row(p.a), p.vol, 1);
   }
-  return { volume: volume.map((v) => Math.max(0, v)) as V3, pairs: count };
+  return { volume: volume.map((v) => Math.max(0, v)) as V3, pairs: count, rows };
 }
 
 /**
@@ -143,11 +156,20 @@ function excess(ids: readonly number[], kin: (a: number, b: number) => Kin): Map
   );
 }
 
-/** 요소 i의 면을 넘어 밖으로 나갈 때 위의 수가 줄어드는 만큼을 요소마다의 몫으로. all은 그 자리를 덮은 요소들과 i */
-function overcount(all: number[], i: number, kin: (a: number, b: number) => Kin): [m: number, jump: V3][] {
+/** 같은 줄의 요소만 볼 때 k째(0부터) 요소의 몫: 앞의 k개와 짝을 짓지만 한 번만 줄어든다 */
+const alone = (k: number): number => (k > 1 ? 1 - k : 0);
+
+/** 요소 i의 면을 넘어 밖으로 나갈 때 위의 수가 줄어드는 만큼을 요소마다의 몫으로. all은 그 자리를 덮은 요소들과 i. mine은 i와 같은 줄의 요소만 볼 때의 것(다른 줄은 i가 빠져도 그대로다) */
+function overcount(all: number[], i: number, kin: (a: number, b: number) => Kin, row: (i: number) => number): [m: number, jump: V3, mine: number][] {
   const sorted = [...all].sort((a, b) => a - b);
   const [inside, outside] = [excess(sorted, kin), excess(sorted.filter((m) => m !== i), kin)];
-  return sorted.map((m): [number, V3] => [m, inside.get(m)!.map((v, l) => v - (outside.get(m)?.[l] ?? 0)) as V3]).filter(([, j]) => j.some((v) => v));
+  const near = new Map(sorted.filter((m) => row(m) === row(i)).map((m, k) => [m, k]));
+  const at = near.get(i)!;
+  const mine = (m: number): number => {
+    const k = near.get(m);
+    return k === undefined || k < at ? 0 : k === at ? alone(k) : alone(k) - alone(k - 1);
+  };
+  return sorted.map((m): [number, V3, number] => [m, inside.get(m)!.map((v, l) => v - (outside.get(m)?.[l] ?? 0)) as V3, mine(m)]).filter(([, j, own]) => own || j.some((v) => v));
 }
 
 interface Other {

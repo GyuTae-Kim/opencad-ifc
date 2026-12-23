@@ -1,0 +1,205 @@
+/**
+ * 겹친 파일과 합쳐 IFC로 저장(58차): 담을 파일을 고르고, 파일마다 무엇이 바뀌는지와 합칠 수 없는 까닭을 저장하기 전에 보인다. 누를 때 나눠 받는다.
+ * 합치기는 파일마다의 워커가 한다(src/ifc/write/merge.ts). 앞에 담은 파일에 따라 번호와 겹치는 GlobalId가 달라지므로 겹친 차례대로 하나씩 살핀다
+ */
+import type { MergeBase, MergedFile, MergeNote, MergePart, MergeSeat, MergeStep, MergeStop } from '../contracts';
+import { saveErrorText } from './client';
+import { data, dialogFrame, h, openDialog } from './dom';
+import { fmtBytes, fmtCount } from './format';
+import './mergesave.css';
+
+type Ask = (step: MergeStep) => Promise<unknown>;
+/** 겹친 파일 하나 */
+export interface MergeFile {
+  name: string;
+  elements: number;
+  seat: MergeSeat;
+  /** 맞춘 자리(옮기지 않았으면 빈 글) */
+  moved: string;
+  /** 첫 모형에서 멀리 떨어져 있다 */
+  far: boolean;
+  ask: Ask;
+}
+export interface MergeHost {
+  /** 처음 연 파일 */
+  name: string;
+  elements: number;
+  ask: Ask;
+  /** 처음 연 파일에 지도 좌표가 있는지 */
+  mapped: boolean;
+  files: readonly MergeFile[];
+  zip: boolean;
+  /** 연 문서가 그대로인지 */
+  alive: () => boolean;
+  /** 저장하고, 사용자가 그만두면 false */
+  save: (blob: Blob) => Promise<boolean>;
+  /** 합친 파일을 연다 */
+  open: (blob: Blob) => void;
+}
+
+function stopText({ code, n = 0, detail = '' }: MergeStop): string {
+  switch (code) {
+    case 'broken':
+      return '읽지 못한 문장이 있어 무엇이 빠지는지 알 수 없습니다.';
+    case 'twice':
+      return `한 번호(${detail})를 두 번 적은 파일입니다.`;
+    case 'project':
+      return n ? `프로젝트(IfcProject)가 ${fmtCount(n)}개입니다. 하나여야 합니다.` : '프로젝트(IfcProject)가 없습니다.';
+    case 'projectUse':
+      return `프로젝트를 가리키는 자리를 옮길 수 없습니다(${detail}).`;
+    case 'schema':
+      return `스키마가 다릅니다(${detail}).`;
+    case 'length':
+      return `길이의 단위가 다릅니다(${detail}).`;
+    case 'unit':
+      return `형상이나 값에 쓴 단위가 다릅니다(${detail}).`;
+    case 'wcs':
+      return '형상 문맥마다 좌표계가 달라 한 번에 옮길 수 없습니다.';
+    case 'placement':
+      return '옮긴 자리를 적을 수 없는 배치가 있습니다(선형 배치, 격자가 없는 격자 배치, 서로를 부모로 삼은 배치).';
+    case 'load':
+      return '돌린 자리를 적을 수 없는 구조 해석이 있습니다.';
+    case 'ids':
+      return '번호가 너무 커져 더 담을 수 없습니다.';
+  }
+}
+function noteText({ code, n, of = 0 }: MergeNote, mapped: boolean): string {
+  const k = fmtCount(n);
+  switch (code) {
+    case 'guid':
+      return of ? `앞 파일과 겹쳐 새로 짓는 GlobalId ${k}개(대지·건물·층·실 ${fmtCount(of)}개)` : `앞 파일과 겹쳐 새로 짓는 GlobalId ${k}개`;
+    case 'same':
+      return `요소 ${k}개의 GlobalId가 모두 앞 파일에 있습니다. 같은 파일을 두 번 담는지 확인하세요.`;
+    case 'moved':
+      return `지금 자리로 옮겨 적는 배치 ${k}개`;
+    case 'storey':
+      return `배치가 없어 옮긴 높이를 적지 못하는 층 ${k}개`;
+    case 'unit':
+      return `처음 연 파일과 단위가 달라 제 단위를 따로 적는 속성·수량 ${k}개`;
+    case 'context':
+      return `처음 연 파일에 없어 더하는 형상 문맥 ${k}개`;
+    case 'map':
+      return mapped ? '지도 좌표를 뺍니다. 합친 파일은 처음 연 파일의 지도 좌표를 씁니다.' : '지도 좌표를 뺍니다. 처음 연 파일에 지도 좌표가 없어 합친 파일에도 없습니다.';
+    case 'project':
+      return `프로젝트에만 붙어 있어 빼는 속성·분류 ${k}개`;
+    case 'missing':
+      return `없는 엔터티를 가리키는 참조 ${k}개(그대로 둡니다)`;
+  }
+}
+
+export function mergeDialog(host: MergeHost): void {
+  let [off, making, turn] = [false, false, 0];
+  const { dlg, body, foot, close } = dialogFrame('겹친 파일과 합쳐 IFC로 저장', 'merge-dlg', () => (off = true));
+  const rows = host.files.map((f) => {
+    const c = h('input', { type: 'checkbox' });
+    c.checked = !f.far;
+    return { f, c, about: h('div', {}) };
+  });
+  const count = (n: number): HTMLElement => h('span', { class: 'count' }, `요소 ${fmtCount(n)}개`);
+  const line = (text: string, cls = 'note'): HTMLElement => h('p', { class: cls }, text);
+  const own = h('div', {});
+  const msg = h('p', { class: 'note', role: 'status' });
+  const always = h('input', { type: 'checkbox', disabled: true });
+  always.checked = true;
+  body.append(
+    line('처음 연 파일의 끝에 겹친 파일의 엔터티를 더해 IFC 파일 하나로 저장합니다. 숨긴 요소도 모두 담고, 고친 내용도 담습니다.', 'hint'),
+    line('프로젝트·단위·진북·지도 좌표는 처음 연 파일의 것을 씁니다. 대지·건물·층은 이름이 같아도 합치지 않고 파일마다 따로 둡니다.', 'hint'),
+    h(
+      'ul',
+      { class: 'merge-list', role: 'list' },
+      h('li', {}, h('label', { class: 'inline' }, always, data(host.name), count(host.elements)), line('처음 연 파일'), own),
+      ...rows.map(({ f, c, about }) => h('li', {}, h('label', { class: 'inline' }, c, data(f.name), count(f.elements)), ...(f.moved ? [line(f.moved)] : []), about)),
+    ),
+    msg,
+  );
+  const no = h('button', { type: 'button' }, '닫기');
+  const save = h('button', { type: 'button', class: 'primary', disabled: true }, '저장');
+  foot.append(no, save);
+
+  /** 차례대로 살피거나(write가 없으면) 조각을 받는다. 그사이 고르기가 바뀌었으면 null */
+  const walk = async (write: boolean, live: () => boolean): Promise<{ base: MergeBase; blobs: Blob[] } | null> => {
+    let base = (await host.ask({ do: 'base' })) as MergeBase;
+    if (!live()) return null;
+    own.replaceChildren(...base.stops.map((s) => line(stopText(s), 'note bad')));
+    if (base.stops.length) {
+      for (const r of rows) {
+        r.c.disabled = true;
+        r.about.replaceChildren();
+      }
+      return { base, blobs: [] };
+    }
+    const blobs: Blob[] = [];
+    for (const [i, r] of rows.entries()) {
+      const take = r.c.checked;
+      if (write && !take) continue;
+      if (write) msg.textContent = `합치는 중… ${i + 1}/${rows.length}`;
+      else r.about.replaceChildren(line('살펴보는 중…'));
+      const part = (await r.f.ask({ do: 'part', base, seat: r.f.seat, write })) as MergePart;
+      if (!live()) return null;
+      const stopped = part.stops.length > 0;
+      // 만드는 동안에는 모두 잠가 둔 채다
+      if (!write) r.c.disabled = stopped;
+      if (stopped) {
+        r.c.checked = false;
+        r.about.replaceChildren(line('합칠 수 없는 파일입니다.', 'note bad'), ...part.stops.map((s) => line(stopText(s), 'note bad')));
+        continue;
+      }
+      r.about.replaceChildren(...(part.notes.length ? part.notes.map((n) => line(noteText(n, host.mapped))) : [line('번호만 옮겨 그대로 담습니다.')]));
+      if (!take) continue;
+      base = part.base;
+      if (part.blob) blobs.push(part.blob);
+    }
+    return { base, blobs };
+  };
+  const failed = (e: unknown): void => msg.replaceChildren(h('span', {}, saveErrorText(e)));
+  const look = async (): Promise<void> => {
+    const mine = ++turn;
+    save.disabled = true;
+    msg.replaceChildren();
+    try {
+      const r = await walk(false, () => mine === turn && !off);
+      if (!r) return;
+      save.disabled = r.base.stops.length > 0 || !rows.some(({ c }) => c.checked);
+      if (save.disabled) msg.textContent = '합쳐 저장할 파일이 없습니다.';
+    } catch (e) {
+      if (mine === turn && !off) failed(e);
+    }
+  };
+  const write = async (): Promise<void> => {
+    const live = (): boolean => !off && host.alive();
+    msg.textContent = '합치는 중…';
+    const r = await walk(true, live);
+    if (!r?.blobs.length || !live()) return void (msg.textContent = '저장하지 않았습니다.');
+    msg.textContent = '합친 파일을 다시 읽어 확인하는 중…';
+    const { blob, added, problems } = (await host.ask({ do: 'file', base: r.base, blobs: r.blobs, zip: host.zip })) as MergedFile;
+    if (!live() || !(await host.save(blob))) return void (msg.textContent = '저장하지 않았습니다.');
+    msg.replaceChildren(h('span', {}, `저장했습니다: 더한 엔터티 ${fmtCount(added)}개 · ${fmtBytes(blob.size)}`));
+    for (const p of problems) msg.append(h('br'), h('span', {}, p.message));
+    const go = h('button', { type: 'button', class: 'mini' }, '합친 파일 열기');
+    go.addEventListener('click', () => {
+      close();
+      host.open(blob);
+    });
+    msg.append(' ', go);
+  };
+
+  for (const { c } of rows) c.addEventListener('change', () => void look());
+  // 만드는 동안에는 창을 두고 만들기만 그만둔다
+  no.addEventListener('click', () => (making ? (off = true) : close()));
+  save.addEventListener('click', () => {
+    if (making) return;
+    making = true;
+    const was = rows.map(({ c }) => c.disabled);
+    for (const { c } of rows) c.disabled = true;
+    no.textContent = '그만두기';
+    write()
+      .catch(failed)
+      .finally(() => {
+        making = off = false;
+        no.textContent = '닫기';
+        rows.forEach(({ c }, i) => (c.disabled = was[i]!));
+      });
+  });
+  void look();
+  openDialog(dlg);
+}

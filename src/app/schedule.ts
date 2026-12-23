@@ -5,10 +5,10 @@
 import type { Filter, ModelIndexData, ScheduleResult, ScheduleSpec, ShapeOverlap } from '../contracts';
 import { SHAPE_NAMES } from '../contracts';
 import type { Watch } from './client';
-import { cellWords, csvBlob, headerWord, lapTotals, scheduleCsv } from './csv';
+import { cellWords, csvBlob, headerWord, lapAcross, lapColumn, lapColumns, lapTotals, scheduleCsv } from './csv';
 import { data, dialogFrame, h, logicalText, openDialog } from './dom';
 import { fmtCount, fmtNum, logicalWords } from './format';
-import { lapButton, lapNotes } from './lapview';
+import { LAP_SPREAD, lapButton, lapNotes } from './lapview';
 import { COLUMN_PRESETS, DEFAULT_COLUMNS, droppedSums, GROUP_CHOICES, groupLabel, scheduleSpec, SHAPE_CHOICES, TARGET_CHOICES } from './schedulespec';
 import { uiText } from './screen';
 
@@ -16,8 +16,8 @@ export { COLUMN_PRESETS, parsePathList, scheduleFilter } from './schedulespec';
 
 export interface ScheduleHost {
   schedule(spec: ScheduleSpec, watch?: Watch): Promise<ScheduleResult>;
-  /** 조건에 맞는 요소끼리 겹친 곳(57차) */
-  overlap?(filter: Filter, watch: Watch): Promise<ShapeOverlap>;
+  /** 조건에 맞는 요소끼리 겹친 곳(57차). 묶은 표면 요소마다 든 줄 번호를 함께 준다(58차) */
+  overlap?(filter: Filter, watch: Watch, members?: ScheduleResult['members']): Promise<ShapeOverlap>;
   save(blob: Blob, name: string): void;
   docName(): string;
   index(): ModelIndexData;
@@ -79,20 +79,20 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
   no.addEventListener('click', close);
   // 만드는 동안 단추를 끄지 않는다(31차 — 전에는 끄면서 초점이 문서로 빠져, 키보드로 미리 보고 나면 「CSV 저장」까지 처음부터 다시 갔다)
   let making = false;
-  /** 형상 부피를 더한 표면 요소끼리 겹친 곳을 따로 잴 수 있게 한다. 잰 값은 합계 밑과 CSV의 끝에 적는다 */
+  /** 형상 부피를 더한 표면 요소끼리 겹친 곳을 따로 잴 수 있게 한다. 잰 값은 묶은 표면 줄마다의 열로(58차), 아니면 합계 밑에 적고 CSV도 같다 */
   const askLaps = (r: ScheduleResult, filter: Filter): void => {
-    const col = r.header.findIndex((c) => headerWord(c)?.word === SHAPE_NAMES.volume);
-    lap.hidden = !host.overlap || !r.totals[col];
+    const col = lapColumn(r);
+    lap.hidden = !host.overlap || col < 0;
     if (lap.hidden) return;
     const gone = (): boolean => !dlg.isConnected || result !== r;
     const done = (o: ShapeOverlap): void => {
       r.overlap = { col, lap: o };
       const mine = lap.contains(document.activeElement);
-      lap.replaceChildren(h('p', { class: 'note', role: 'status' }, ...lapNotes(o).flatMap((t, i) => [i ? ' · ' : '', h('span', {}, t)])));
+      lap.replaceChildren(h('p', { class: 'note', role: 'status' }, ...[...lapNotes(o), ...(r.spread && o.pairs ? [LAP_SPREAD] : [])].flatMap((t, i) => [i ? ' · ' : '', h('span', {}, t)])));
       if (mine) lap.focus({ preventScroll: true });
       preview.replaceChildren(scheduleTable(r));
     };
-    lap.replaceChildren(lapButton((watch) => host.overlap!(filter, watch), gone, done));
+    lap.replaceChildren(lapButton((watch) => host.overlap!(filter, watch, r.members), gone, done));
   };
   run.addEventListener('click', async () => {
     if (making) return;
@@ -154,7 +154,8 @@ const headName = (cell: string): HTMLElement => {
 };
 
 /** 결과 표(앞 PREVIEW_ROWS줄) */
-export function scheduleTable(r: ScheduleResult): HTMLElement {
+export function scheduleTable(made: ScheduleResult): HTMLElement {
+  const r = lapColumns(made);
   // 머리의 화면 낱말(층·개수 등)은 번역층이 옮기고 단위 꼬리·속성 이름은 그대로(15차 — 전에는 모두 파일 글 칸이라 다른 언어 화면에서도 「층」·「개수」)
   const head = h(
     'tr',
@@ -171,7 +172,9 @@ export function scheduleTable(r: ScheduleResult): HTMLElement {
   const total = (t: number | null, i: number): HTMLElement =>
     r.mixed?.includes(i) ? h('td', { class: 'mixed' }, '단위가 섞여 더하지 않음') : h('td', { class: 'num' }, i === 0 && t === null ? '합계' : t === null ? '' : fmtNum(t));
   const laps = lapTotals(r).map(([name, v]) => h('tr', {}, ...r.totals.map((_, i) => h('td', { class: 'num' }, i === 0 ? name : i === r.overlap!.col ? fmtNum(v) : ''))));
-  if (r.mixed || r.totals.some((t) => t !== null)) table.append(h('tfoot', {}, h('tr', {}, ...r.totals.map(total)), ...laps));
+  const between = lapAcross(r);
+  const across = between ? [h('tr', {}, ...between[1].map((v, i) => h('td', { class: 'num' }, i === 0 ? between[0] : v === null ? '' : fmtNum(v))))] : [];
+  if (r.mixed || r.totals.some((t) => t !== null)) table.append(h('tfoot', {}, ...across, h('tr', {}, ...r.totals.map(total)), ...laps));
   if (r.rows.length > PREVIEW_ROWS) return h('div', {}, table, h('p', { class: 'note' }, `앞 ${PREVIEW_ROWS}줄만 보입니다. CSV에는 모두 들어갑니다.`));
   return table;
 }

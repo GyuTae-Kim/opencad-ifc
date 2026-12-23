@@ -2,6 +2,7 @@ import type { ChangeSummary, EditCommand, SaveReport } from './edit';
 import type { GeometryBatch, ProductJob } from './geometry';
 import type { ExpressId, ModelId, SchemaId } from './ids';
 import type { IdsFacet, IdsNeed } from './idscheck';
+import type { MergeStep } from './merge';
 import type { Filter, ModelIndexData, PropPath, ScheduleSpec } from './model';
 
 /** 화면 → 모델 워커 */
@@ -30,8 +31,8 @@ export type Query =
   /** 요소들의 형상에서 셈한 수량(ShapeQuantity[] — 53차). 다 셈하기 전이면 Measuring을 주고, 같은 질의를 다시 받으면 잇는다. schedule·colorBy도 형상 경로가 있으면 그렇다 */
   /** split: 재질마다 나눈 몫까지(56차) */
   | { q: 'measure'; ids: Uint32Array; split?: boolean }
-  /** 요소끼리 겹친 곳의 부피(ShapeOverlap — 57차). measure처럼 다 셈하기 전이면 Measuring을 준다. ids가 비면 하던 셈을 버린다 */
-  | { q: 'overlap'; ids: Uint32Array }
+  /** 요소끼리 겹친 곳의 부피(ShapeOverlap — 57차). measure처럼 다 셈하기 전이면 Measuring을 준다. ids가 비면 하던 셈을 버린다. rows는 ids마다의 일람표 줄 번호(58차) */
+  | { q: 'overlap'; ids: Uint32Array; rows?: Uint32Array }
   /** 존·시스템·그룹(id)에 든 요소들(안에 든 그룹의 것까지 — 37차) */
   | { q: 'members'; id: ExpressId }
   /** 두 판 견주기(39차): 요소마다의 견줄 자료(ElementDigest[]). ids가 비면 지문의 기억을 버린다 */
@@ -44,6 +45,8 @@ export type Query =
   | { q: 'meshes'; ids: Uint32Array; shift: [number, number, number] }
   /** 간섭 찾기(43차): 요소 ids의 갈래와 모형에 적힌 관계(TieData) */
   | { q: 'ties'; ids: Uint32Array }
+  /** 겹친 파일과 합쳐 저장하기(58차): 처음 연 파일의 사실(MergeBase) · 더할 파일의 조각(MergePart) · 합친 파일(MergedFile) */
+  | { q: 'merge'; step: MergeStep }
   /** IDS 검사(40차): 대상 조건에 맞을 수 있는 것을 형으로 추린다(IdsCandidates) */
   | { q: 'idsFind'; applies: IdsFacet[] }
   /** IDS 검사: 추린 것 가운데 ids를 대상 조건과 요구에 댄다(IdsChecked). needs가 없으면 대상이 있으면 안 되는 요구 */

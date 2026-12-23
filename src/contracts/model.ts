@@ -156,6 +156,10 @@ export interface ScheduleResult {
   whole?: [reason: string, count: number][];
   /** 「형상 부피」 열의 번호와 요소끼리 겹친 곳 — 화면이 따로 물어 붙인다(57차). 미리 보기와 CSV가 합계 줄 밑에 겹친 부피와 한 번만 센 부피를 적는다 */
   overlap?: { col: number; lap: ShapeOverlap };
+  /** 형상 부피를 더한 묶은 표: 요소 ids와 저마다 든 줄 번호(58차 — 줄마다의 겹친 부피를 물을 때 쓴다) */
+  members?: { ids: Uint32Array; rows: Uint32Array };
+  /** 재질마다 나뉘어 한 요소가 여러 줄에 들었다 — members를 두지 않는다(58차) */
+  spread?: true;
 }
 /** 속성별 색칠 결과: 값 → 요소 id들 */
 export interface ColorByResult {

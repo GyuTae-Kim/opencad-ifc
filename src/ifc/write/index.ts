@@ -167,6 +167,19 @@ export class Writer {
     return changeLines(this.changes());
   }
 
+  /** 쓸 머리 인자. touch면 FILE_NAME의 시각과 전처리기를 지금 것으로 */
+  headerArgs(touch: boolean): Map<HeaderField, readonly RawArg[]> {
+    const header = new Map<HeaderField, readonly RawArg[]>(this.journal.overlay.header);
+    const cur = touch && (header.get('FILE_NAME') ?? this.base.baseHeader('FILE_NAME'));
+    if (cur && cur.length >= 5) {
+      const next = cur.slice();
+      next[1] = strRaw(timeStamp(this.now()));
+      next[4] = strRaw(`${APP_NAME} ${this.appVersion}`);
+      header.set('FILE_NAME', next);
+    }
+    return header;
+  }
+
   /**
    * 저장할 파일을 만든다. 만들기만 한 것은 저장이 아니다(24차 — 전에는 여기서 저장한 것으로 표시해, 공유용 HTML을 만들거나 저장 창을 닫은 뒤
    * 다른 것을 고쳤다 되돌리면 저장하지 않은 고침이 「고친 내용 없음」이 되었다). rev는 이 파일에 든 상태의 번호
@@ -175,17 +188,7 @@ export class Writer {
     const t0 = clock();
     const rev = this.journal.rev;
     const ov = this.journal.overlay;
-    const header = new Map<HeaderField, readonly RawArg[]>(ov.header);
-    if (opts.touchHeader) {
-      const cur = header.get('FILE_NAME') ?? this.base.baseHeader('FILE_NAME');
-      if (cur && cur.length >= 5) {
-        const next = cur.slice();
-        next[1] = strRaw(timeStamp(this.now()));
-        next[4] = strRaw(`${APP_NAME} ${this.appVersion}`);
-        header.set('FILE_NAME', next);
-      }
-    }
-    const sp = splice(this.base, ov, header);
+    const sp = splice(this.base, ov, this.headerArgs(!!opts.touchHeader));
     const problems = sp.problems.slice();
     if (this.store.truncated) problems.push({ code: 'source.truncated', message: '원본 파일이 잘려 있어 저장한 파일도 끝이 온전하지 않을 수 있습니다' });
     if (opts.validate !== false && !ov.empty) problems.push(...validateOutput({ output: joinParts(sp.parts, sp.bytes), store: this.store, overlay: ov, baseCount: this.baseCount, source: this.bytes }));

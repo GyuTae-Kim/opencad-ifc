@@ -248,9 +248,9 @@ export class ModelClient {
     return this.gauged<ShapeQuantity[]>({ q: 'measure', ids, split: true }, watch);
   }
   /** 요소끼리 겹친 곳의 부피(57차). 그만두면 워커가 하던 셈과 쥔 형상을 버리게 한다 */
-  async overlap(ids: Uint32Array, watch?: Watch): Promise<ShapeOverlap> {
+  async overlap(ids: Uint32Array, watch?: Watch, rows?: Uint32Array): Promise<ShapeOverlap> {
     try {
-      return await this.gauged<ShapeOverlap>({ q: 'overlap', ids }, watch);
+      return await this.gauged<ShapeOverlap>({ q: 'overlap', ids, ...(rows ? { rows } : {}) }, watch);
     } catch (e) {
       if (e instanceof Cancelled) void this.query({ q: 'overlap', ids: new Uint32Array() }).catch(() => {});
       throw e;

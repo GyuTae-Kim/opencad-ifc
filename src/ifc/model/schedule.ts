@@ -11,6 +11,7 @@
  * - 「나눈 재질」 경로가 묶기나 열에 있으면(56차) 요소 하나를 재질마다 한 줄씩 편다. 형상 부피·넓은 면 넓이·재질 두께의 합계는 그 재질의 몫이다. 부피와 두께는 다 더하면 펴지 않은 표와 같고,
  *   넓이는 켜마다의 넓이라 더 크다. 재질마다 나눌 수 없는 합계(겉넓이·파일의 수량)는 열을 비우고 undivided에 번호를 둔다. 나누지 못한 요소는 낱 재질을 이은 글로 통째로 한 줄에 둔다(whole).
  * - 형상에서 셈한 수량(53차)의 합계는 전체(조립품·켜로 나눈 벽)와 그 부품이 함께 들었으면 부품의 칸을 비운다 — 같은 재료를 두 번 세지 않는다(nested).
+ * - 형상 부피를 더한 묶은 표는 요소마다 든 줄 번호(members)를 함께 낸다(58차 — 줄마다의 겹친 부피). 재질마다 나뉘어 한 요소가 여러 줄에 들면 내지 않는다(spread).
  * - 줄은 열 차례대로 견준다. 층 열은 층 이름 글자순이 아니라 층 목록·공간 트리와 같은 높이 차례(13차 — spatial.ts storeyRanks).
  */
 import type { EntityStore, ExpressId, MaterialShare, PropPath, ScheduleResult, ScheduleSpec, ShapeKey } from '../../contracts';
@@ -161,6 +162,8 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
 
   const rows: Cell[][] = [];
   const grouped = spec.groupBy.length > 0;
+  /** 요소가 든 줄. 두 줄에 들면 null */
+  const home = grouped && spec.sum.some((p) => 'shape' in p && p.shape === 'volume') ? new Map<ExpressId, Cell[] | null>() : null;
   if (!grouped) {
     for (const id of ids) for (const x of shares.get(id) ?? [undefined]) {
       const cols = align(note(values(spec.columns, id, x), 0), 0);
@@ -182,7 +185,9 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
     }
     for (const g of groups.values()) {
       const merged = spec.columns.map((p, i) => mergeCells(g.cols.map((r) => r[i]!), byStorey && 'storey' in p ? byStorey : undefined));
-      rows.push([...g.key, ...merged, ...sumOf(g.sums), g.ids.size]);
+      const row = [...g.key, ...merged, ...sumOf(g.sums), g.ids.size];
+      rows.push(row);
+      if (home) for (const id of g.ids) home.set(id, home.has(id) ? null : row);
     }
   }
   const compareAt = cellPaths.map((p) => (byStorey && 'storey' in p ? byStorey : compareCells));
@@ -194,6 +199,8 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
     return 0;
   });
 
+  const spread = !!home && [...home.values()].includes(null);
+  const at = new Map(home ? rows.map((r, i) => [r, i]) : []);
   const withUnit = (h: string, u: string | undefined) => (u ? `${h} (${u})` : h);
   const header = [
     ...spec.groupBy.map(pathHeader),
@@ -235,6 +242,7 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
     ...(cut && !grouped ? { elements: ids.length } : {}),
     ...(words.size ? { terms: { cols: cellPaths.flatMap((p, i) => (isPart(p) ? [i] : [])), words: [...words] } } : {}),
     ...(undivided.includes(true) ? { undivided: undivided.flatMap((u, i) => (u ? [sumStart + i] : [])) } : {}),
+    ...(spread ? { spread: true as const } : home ? { members: { ids: Uint32Array.from(home.keys()), rows: Uint32Array.from(home.values(), (r) => at.get(r!)!) } } : {}),
     ...(uncut.size ? { whole: [...uncut].sort((a, b) => b[1] - a[1]) } : {}),
   };
 }

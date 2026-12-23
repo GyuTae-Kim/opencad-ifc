@@ -29,6 +29,8 @@ export interface ToolNote {
   text: string;
   count?: number;
   detail?: string;
+  /** 경고가 아니라 알리는 글이다(「경고」를 붙이지 않는다) */
+  plain?: true;
 }
 
 /** 쪽마다 다른 것 */
@@ -109,7 +111,7 @@ export function need<T extends Element>(root: ParentNode, selector: string, page
 
 /** 경고 한 줄: 「경고」·글(번역층이 옮긴다), 개수·파일 글(이름 등 — 옮기지 않고 방향을 가둔다) */
 function noteRow(n: ToolNote): HTMLLIElement {
-  const li = h('li', {}, h('b', {}, '경고'), ' ', h('span', {}, n.text));
+  const li = h('li', {}, ...(n.plain ? [] : [h('b', {}, '경고'), ' ']), h('span', {}, n.text));
   if (n.count !== undefined) li.append(' ', h('span', { class: 'cv-file-warn-count', translate: 'no' }, fmtCount(n.count)));
   if (n.detail) li.append(' ', h('span', { class: 'cv-file-warn-detail', translate: 'no', dir: 'auto' }, n.detail));
   return li;
@@ -226,7 +228,7 @@ export function mountFileTool<T, R extends ToolResult>(root: HTMLElement, spec: 
       if (job.state === 'failed' && job.failure) extra.push((row.error = h('p', { class: 'cv-file-error' }, uiText(job.failure.message))));
       // 경고가 있는 파일도 결과는 만들었으니 「완료」 — 그 아래에 경고를 모두 보인다
       const notes = job.state === 'done' && job.result ? (spec.notes?.(job.result) ?? []) : [];
-      if (notes.length) extra.push(h('ul', { class: 'cv-file-warns', 'aria-label': '경고' }, ...notes.map(noteRow)));
+      if (notes.length) extra.push(h('ul', { class: 'cv-file-warns', 'aria-label': notes.every((n) => n.plain) ? null : '경고' }, ...notes.map(noteRow)));
       row.extra.replaceChildren(...extra);
     }
     if (row.note) setText(row.note, bigFileNote(job.file.size));

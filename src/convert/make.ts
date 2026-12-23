@@ -7,7 +7,8 @@
  */
 import type { ModelIndexData, ScheduleResult } from '../contracts';
 import { Cancelled, ModelClient, ModelError, openErrorSource, type Stage } from '../app/client';
-import { csvBlob, exportName, scheduleCsv } from '../app/csv';
+import { csvBlob, exportName, lapColumn, scheduleCsv } from '../app/csv';
+import { LAP_SPREAD } from '../app/lapview';
 import { DIAGNOSTIC_TEXT } from '../app/panels';
 import { ALL_ELEMENTS, scheduleSpec } from '../app/schedulespec';
 import { uiText } from '../app/screen';
@@ -83,7 +84,15 @@ export class CsvMaker {
       if (typeof spec === 'string') throw new ConvertFailed({ message: spec, opened: true, kind: 'parse_error' });
       grouped = spec.groupBy.length > 0;
       progress(0.9);
-      result = await this.client.schedule(spec, { progress: (f) => progress(0.9 + 0.1 * f) });
+      const share = t.laps ? 0.05 : 0.1;
+      result = await this.client.schedule(spec, { progress: (f) => progress(0.9 + share * f) });
+      // 앱 일람표의 「겹친 곳 재기」와 같은 셈(58차): 형상 부피의 합계가 있을 때만
+      const col = t.laps ? lapColumn(result) : -1;
+      if (col >= 0) {
+        const of = result.members;
+        const watch = { progress: (f: number) => progress(0.95 + 0.05 * f) };
+        result.overlap = { col, lap: await this.client.overlap(of?.ids ?? (await this.client.search(spec.filter)), watch, of?.rows) };
+      }
     } catch (e) {
       if (e instanceof ConvertFailed || e instanceof Cancelled) throw e;
       // 글은 한국어 원문(결과 줄이 화면 언어로 옮긴다 — 언어를 바꾸면 다시)
@@ -99,6 +108,12 @@ export class CsvMaker {
     // 재질마다 나눈 표(56차): 나누지 못해 통째로 한 줄에 둔 요소와, 재질마다 나눌 수 없어 비운 합계 열
     if (result.whole) warnings.push({ code: 'shape-whole', text: '재질마다 나누지 못한 요소', count: result.whole.reduce((n, [, k]) => n + k, 0) });
     if (result.undivided) warnings.push({ code: 'shape-undivided', text: '재질마다 나눌 수 없어 비운 합계', count: result.undivided.length });
+    if (result.overlap) {
+      const { pairs, left } = result.overlap.lap;
+      warnings.push(pairs ? { code: 'lap-pairs', text: '겹친 짝', count: pairs, plain: true } : { code: 'lap-none', text: '겹친 곳 없음', plain: true });
+      if (pairs && result.spread) warnings.push({ code: 'lap-spread', text: LAP_SPREAD, plain: true });
+      if (left) warnings.push({ code: 'lap-left', text: '부피를 비워 겹친 곳을 보지 않은 요소', count: left });
+    }
     return { blob: csvBlob(scheduleCsv(result, uiText)), name: exportName(file.name, 'schedule', 'csv'), rows: result.rows.length, elements: t.cls === ALL_ELEMENTS ? elementCount(result, grouped) : undefined, warnings };
   }
 
