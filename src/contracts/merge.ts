@@ -18,7 +18,14 @@ export interface MergeStop {
     /** 프로젝트를 가리키는 자리를 옮길 줄 모른다 */
     | 'projectUse'
     | 'schema'
+    /** 길이의 단위가 다르고, 다음 셋 가운데 하나라 바꿔 적을 수 없다(59차) */
     | 'length'
+    /** 길이의 단위가 미터로 얼마인지 파일에 다 적혀 있지 않다 */
+    | 'metre'
+    /** 정식 판이 아닌 스키마라 어느 자리가 길이인지 알 수 없다 */
+    | 'draft'
+    /** 길이로 바꿔 적어야 하는지 가릴 수 없는 수가 있다(detail: 클래스와 속성) */
+    | 'unclear'
     /** 길이가 아닌 단위가 다르고, 따로 적을 자리도 없다 */
     | 'unit'
     /** 형상 문맥마다 좌표계(WorldCoordinateSystem)가 달라 한 번에 옮길 수 없다 */
@@ -43,6 +50,10 @@ export interface MergeNote {
     | 'moved'
     /** 배치가 없어 옮긴 높이를 싣지 못하는 층 */
     | 'storey'
+    /** 처음 연 파일의 단위로 바꿔 적은 길이 수(detail: 단위 기호 「m → mm」) */
+    | 'length'
+    /** 단위를 적지 않은 넓이·밀도 같은 값. 길이 단위가 달라도 SI로 보고 그대로 둔다 */
+    | 'silent'
     /** 단위를 따로 적은 속성·수량 */
     | 'unit'
     /** 처음 연 파일의 프로젝트에 더한 형상 문맥 */
@@ -55,6 +66,7 @@ export interface MergeNote {
     | 'missing';
   n: number;
   of?: number;
+  detail?: string;
 }
 
 /** 모형에 적힌 단위 하나(kind는 LENGTHUNIT 등) */
@@ -64,6 +76,8 @@ export interface MergeUnit {
   symbol: string;
   toSI: number;
   offset: number;
+  /** 파일에 적혀 있는지(길이는 미터로 얼마인지까지). 아니면 SI로 본 것이다 */
+  stated: boolean;
 }
 /** 프로젝트의 형상 문맥 하나. wcs는 WorldCoordinateSystem의 행렬(파일 단위, 열 우선) */
 export interface MergeContext {

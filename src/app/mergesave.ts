@@ -51,6 +51,12 @@ function stopText({ code, n = 0, detail = '' }: MergeStop): string {
       return `스키마가 다릅니다(${detail}).`;
     case 'length':
       return `길이의 단위가 다릅니다(${detail}).`;
+    case 'metre':
+      return '길이의 단위가 미터로 얼마인지 파일에 다 적혀 있지 않아 바꿔 적을 수 없습니다.';
+    case 'draft':
+      return '정식 판이 아닌 스키마라 어느 수가 길이인지 알 수 없습니다.';
+    case 'unclear':
+      return `길이로 바꿔 적어야 하는지 가릴 수 없는 곳이 있습니다(${detail}).`;
     case 'unit':
       return `형상이나 값에 쓴 단위가 다릅니다(${detail}).`;
     case 'wcs':
@@ -63,7 +69,7 @@ function stopText({ code, n = 0, detail = '' }: MergeStop): string {
       return '번호가 너무 커져 더 담을 수 없습니다.';
   }
 }
-function noteText({ code, n, of = 0 }: MergeNote, mapped: boolean): string {
+function noteText({ code, n, of = 0, detail = '' }: MergeNote, mapped: boolean): string {
   const k = fmtCount(n);
   switch (code) {
     case 'guid':
@@ -74,6 +80,10 @@ function noteText({ code, n, of = 0 }: MergeNote, mapped: boolean): string {
       return `지금 자리로 옮겨 적는 배치 ${k}개`;
     case 'storey':
       return `배치가 없어 옮긴 높이를 적지 못하는 층 ${k}개`;
+    case 'length':
+      return `처음 연 파일의 길이 단위로 바꿔 적는 수 ${k}개(${detail})`;
+    case 'silent':
+      return `단위를 적지 않아 SI 단위로 보고 그대로 두는 값 ${k}개`;
     case 'unit':
       return `처음 연 파일과 단위가 달라 제 단위를 따로 적는 속성·수량 ${k}개`;
     case 'context':

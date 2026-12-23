@@ -35,6 +35,8 @@ export interface Part {
   /** 그 밖의 속성 세트(50차): 이름과 속성들. 값의 `L300`은 파일의 단위로 바꿔 적는 길이(mm)다 */
   sets?: [name: string, props: [string, string][]][];
   qty?: number;
+  /** 같은 수량 세트의 길이(mm — 59차). qty와 함께 */
+  long?: number;
   material?: string;
   /** GlobalId를 그대로 적는다 */
   guid?: string;
@@ -56,11 +58,13 @@ export interface Part {
   /** 부재에서 뺄 개구부 상자들(부재의 좌표) */
   cuts?: { g: number; at: [number, number, number]; size: [number, number, number] }[];
 }
+/** 그 단위 하나가 몇 mm인지 */
+export const PER = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 };
 export interface Opts {
   /** 첫 번호와 간격(내보낼 때마다 번호가 다른 파일) */
   from?: number;
   by?: number;
-  unit?: 'mm' | 'm' | 'ft';
+  unit?: 'mm' | 'cm' | 'm' | 'in' | 'ft';
   schema?: 'IFC2X3' | 'IFC4' | 'IFC4X3_ADD2';
   /** 진북의 방향(모형 좌표) */
   north?: [number, number];
@@ -98,7 +102,7 @@ export function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', 
   };
   const real = (v: number): string => (Number.isInteger(v) ? `${v}.` : String(v));
   const cutTo = (v: number): number => (digits === undefined ? v : Number(v.toFixed(digits)));
-  const L = (v: number): string => real(cutTo(unit === 'mm' ? v + (v ? noise : 0) : Number((v / (unit === 'm' ? 1000 : 304.8)).toPrecision(15))));
+  const L = (v: number): string => real(cutTo(unit === 'mm' ? v + (v ? noise : 0) : Number((v / PER[unit]).toPrecision(15))));
   /** 모형 전체의 이동을 점에 */
   const whole = ([x, y, z]: readonly number[]): number[] => {
     const [a, b] = [(spin * Math.PI) / 180, (tilt * Math.PI) / 180];
@@ -110,14 +114,14 @@ export function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', 
   const axis = (p: readonly number[], turn = 0): string => add(`IFCAXIS2PLACEMENT3D(${pt(p)},${turn ? dir([0, 0, 1]) : '$'},${turn ? dir([Math.cos((turn * Math.PI) / 180), Math.sin((turn * Math.PI) / 180), 0]) : '$'})`);
   const place = (rel: string, p: readonly number[], turn = 0, axes?: Part['axes']): string => add(`IFCLOCALPLACEMENT(${rel},${axes ? add(`IFCAXIS2PLACEMENT3D(${pt(p)},${dir(axes[1])},${dir(axes[0])})`) : axis(p, turn)})`);
   const metre = (prefix = '$'): string => add(`IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.)`);
-  const foot = (): string => add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)')},.LENGTHUNIT.,'FOOT',${add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),${metre()})`)})`);
+  const foot = (inch = false): string => add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)')},.LENGTHUNIT.,'${inch ? 'INCH' : 'FOOT'}',${add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(${inch ? 0.0254 : 0.3048}),${metre()})`)})`);
   const ctx = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,${axis([0, 0, 0])},${north ? dir(north) : '$'})`);
   if (map) {
     const [e, nn, hh, by0 = 0] = map;
     const a = (by0 * Math.PI) / 180;
     add(`IFCMAPCONVERSION(${ctx},${add(`IFCPROJECTEDCRS('EPSG:5186',$,$,$,$,$,${metre()})`)},${real(e)},${real(nn)},${real(hh)},${real(Math.cos(a))},${real(Math.sin(a))},${unit === 'mm' ? '0.001' : '1.'})`);
   }
-  const units = add(`IFCUNITASSIGNMENT((${unit === 'ft' ? foot() : metre(unit === 'm' ? '$' : '.MILLI.')},${add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)')},${add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')}))`);
+  const units = add(`IFCUNITASSIGNMENT((${unit === 'ft' || unit === 'in' ? foot(unit === 'in') : metre(unit === 'm' ? '$' : unit === 'cm' ? '.CENTI.' : '.MILLI.')},${add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)')},${add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')}))`);
   const project = add(`IFCPROJECT('${G(900)}',$,'P',$,$,$,$,(${ctx}),${units})`);
   const box = ([w, d, h]: readonly number[], x = 0, z = 0, o: readonly number[] = [0, 0, 0], turn = 0, wall?: number): string => add(`IFCEXTRUDEDAREASOLID(${add(`IFCRECTANGLE${wall ? 'HOLLOW' : ''}PROFILEDEF(.AREA.,$,${add(`IFCAXIS2PLACEMENT2D(${pt([x + w! / 2, d! / 2])},$)`)},${L(w!)},${L(d!)}${wall ? `,${L(wall)},$,$` : ''})`)},${axis([o[0]!, o[1]!, o[2]! + z], turn)},${dir([0, 0, 1])},${L(h!)})`);
   const brep = ([w, d, h]: readonly number[], to = (q: readonly number[]): readonly number[] => q): string => {
@@ -190,7 +194,7 @@ export function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', 
     if (p.typed) link('IFCRELDEFINESBYTYPE', `(${id}),${add(p.typed)}`);
     if (p.props) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCPROPERTYSET('${G(700 + p.g)}',$,'Pset_WallCommon',$,(${p.props.map(([k, v]) => add(`IFCPROPERTYSINGLEVALUE('${k}',$,${v.replace(/L([\d.]+)/, (_, x: string) => L(Number(x)))},$)`))}))`)}`);
     p.sets?.forEach(([name, own], i) => link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCPROPERTYSET('${G(70000 + p.g * 10 + i)}',$,'${name}',$,(${own.map(([k, v]) => add(`IFCPROPERTYSINGLEVALUE('${k}',$,${v.replace(/L([\d.]+)/, (_, x: string) => L(Number(x)))},$)`))}))`)}`));
-    if (p.qty) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCELEMENTQUANTITY('${G(800 + p.g)}',$,'Qto_WallBaseQuantities',$,$,(${add(`IFCQUANTITYAREA('NetSideArea',$,$,${real(p.qty)},$)`)}))`)}`);
+    if (p.qty) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCELEMENTQUANTITY('${G(800 + p.g)}',$,'Qto_WallBaseQuantities',$,$,(${add(`IFCQUANTITYAREA('NetSideArea',$,$,${real(p.qty)},$)`)}${p.long ? `,${add(`IFCQUANTITYLENGTH('Length',$,$,${L(p.long)},$)`)}` : ''}))`)}`);
     if (p.material) link('IFCRELASSOCIATESMATERIAL', `(${id}),${add(`IFCMATERIAL('${p.material}',$,$)`)}`);
   }
   if (axes) {

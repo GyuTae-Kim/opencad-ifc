@@ -3,67 +3,14 @@
  * 번호·참조·프로젝트의 수·떨어진 개체를. IFC는 손으로 적었다
  */
 import { describe, expect, it } from 'vitest';
-import type { MergeBase, MergedFile, MergeNote, MergePart, MergeSeat, MergeStop } from '../../../src/contracts';
+import type { MergeBase, MergeSeat, MergeStop } from '../../../src/contracts';
 import { placementMatrix } from '../../../src/ifc/geom/placement';
-import { Writer } from '../../../src/ifc/write';
 import { mergeStep } from '../../../src/ifc/write/merge';
-import { openIfc, unpackIfc } from '../../../src/ifc/parse';
+import { unpackIfc } from '../../../src/ifc/parse';
 import { file, G, HOUSE, type Opts } from '../../app/house';
 import { round, type Tally } from './mergejumble';
-import { plain, plainArgs, plainLoose, plainLost, plainText, type Plain } from './plainstep';
-
-const HERE: MergeSeat = { c: 1, s: 0, at: [0, 0, 0] };
-const turned = (deg: number, at: [number, number, number]): MergeSeat => ({ c: Math.cos((deg * Math.PI) / 180), s: Math.sin((deg * Math.PI) / 180), at });
-const bytesOf = (text: string): Uint8Array => new TextEncoder().encode(text);
-type Input = string | Uint8Array;
-const opened = async (text: Input) => {
-  const bytes = typeof text === 'string' ? bytesOf(text) : text;
-  const { store } = await openIfc(bytes);
-  return { store, w: new Writer(store, store.file.bytes, { fileName: 'a.ifc', now: () => 0 }) };
-};
-
-interface Merged {
-  first: Awaited<ReturnType<typeof opened>>;
-  parts: MergePart[];
-  /** 합친 파일(하나라도 거절되면 그것을 뺀 것) */
-  out: Uint8Array;
-  file: MergedFile;
-}
-/** 화면이 하는 차례대로: 첫 파일의 사실 → 파일마다 살피고 쓰기 → 끼우기 */
-async function merge(first: Input, others: [Input, MergeSeat?][], o: { zip?: boolean; edit?: (w: Writer) => void } = {}): Promise<Merged> {
-  const a = await opened(first);
-  o.edit?.(a.w);
-  let base = mergeStep(a.store, a.w, { do: 'base' }) as MergeBase;
-  expect(base.stops).toEqual([]);
-  const parts: MergePart[] = [];
-  for (const [text, seat = HERE] of others) {
-    const b = await opened(text);
-    const look = mergeStep(b.store, b.w, { do: 'part', base, seat, write: false }) as MergePart;
-    const part = mergeStep(b.store, b.w, { do: 'part', base, seat, write: true }) as MergePart;
-    // 미리 본 것과 쓴 것이 같은 말을 한다
-    expect(part.notes).toEqual(look.notes);
-    expect(part.stops).toEqual(look.stops);
-    expect(part.base.next).toBe(look.base.next);
-    parts.push(part);
-    base = part.base;
-  }
-  const made = (await mergeStep(a.store, a.w, { do: 'file', base, blobs: parts.flatMap((p) => p.blob ?? []), zip: !!o.zip })) as MergedFile;
-  return { first: a, parts, file: made, out: new Uint8Array(await made.blob.arrayBuffer()) };
-}
-const stops = async (first: Input, other: Input, seat?: MergeSeat): Promise<MergeStop[]> => (await merge(first, [[other, seat]])).parts[0]!.stops;
-const notes = (list: MergeNote[]): Record<string, number> => Object.fromEntries(list.flatMap((n) => [[n.code, n.n], ...(n.of ? [[`${n.code}.of`, n.of]] : [])]));
-
-/** 글 읽개로 본 합본: 번호가 겹치지 않고, 끊긴 참조와 떨어진 개체가 늘지 않고, 프로젝트가 하나다 */
-function sound(m: Merged, ...inputs: string[]): Plain[] {
-  const list = plain(plainText(m.out));
-  expect(new Set(list.map((p) => p.id)).size).toBe(list.length);
-  expect(list.filter((p) => p.type === 'IFCPROJECT').length).toBe(1);
-  expect(plainLost(list)).toBe(inputs.reduce((n, t) => n + plainLost(plain(t)), 0));
-  const guids = list.flatMap((p) => /^'([^']{22})'$/.exec(plainArgs(p)[0]!)?.[1] ?? []);
-  expect(new Set(guids).size).toBe(guids.length);
-  expect(m.file.problems).toEqual([]);
-  return list;
-}
+import { bytesOf, HERE, merge, notes, opened, sound, stops, turned, type Input } from './mergekit';
+import { plain, plainArgs, plainLoose, plainText, type Plain } from './plainstep';
 
 /** 요소마다 모형 좌표의 행렬(m) */
 async function seats(text: Input): Promise<Map<string, number[]>> {
@@ -291,11 +238,6 @@ describe('단위', () => {
   /** 한 종류의 단위를 바꾼다 */
   const degrees = (t: string): string => t.replace(/IFCSIUNIT\(\*,\.PLANEANGLEUNIT\.,\$,\.RADIAN\.\)/, "IFCCONVERSIONBASEDUNIT(#90001,.PLANEANGLEUNIT.,'DEGREE',#90002)").replace('\nENDSEC;\nEND-', '\n#90001=IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0);\n#90002=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#90003);\n#90003=IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.);\nENDSEC;\nEND-');
   const props = (v: [string, string][], qty?: number) => [{ ...B[0]!, props: v, ...(qty ? { qty } : {}) }, ...B.slice(1)];
-
-  it('길이의 단위가 다르면 합치지 않는다', async () => {
-    expect(await stops(file(A), other(file(B, { unit: 'm' })))).toEqual([{ code: 'length', detail: 'mm · m' }]);
-    expect(await stops(file(A, { unit: 'ft' }), other(file(B, { unit: 'm' })))).toEqual([{ code: 'length', detail: 'ft · m' }]);
-  });
 
   it('각도의 단위가 다르면, 속성에는 그 파일의 단위를 따로 적고 쓰지 않으면 그냥 합친다', async () => {
     const [a, b] = [file(A), degrees(other(file(props([['기울기', 'IFCPLANEANGLEMEASURE(30.)'], ['이름', "IFCLABEL('x')"]]))))];
