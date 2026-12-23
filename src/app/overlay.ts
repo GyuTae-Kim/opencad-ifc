@@ -19,14 +19,17 @@ import { fitMaps, fitPoints, frameOf, into, mapGap, otherCrs, seated, seatedBox,
 import { alignDialog, PointPicker, poseText } from './alignview';
 import type { ClashFile, Place } from './clash';
 import { Cancelled, ModelClient, openErrorText, OUT_OF_MEMORY, propsErrorText, type Stage } from './client';
+import { exportName } from './csv';
 import { data, h, icon, setPressed, type ToastAction, type ToastKind } from './dom';
 import { fmtCount } from './format';
 import { GridLayer } from './gridlayer';
 import { fmtMeasureLength } from './measure';
+import type { SaveSource } from './modelsave';
 import { propsView, replaceProps } from './propsview';
+import { saveBlob } from './save';
 import { SceneBuilder } from './scene';
 import { uiText } from './screen';
-import { between, poseAt, projectOf, Seats, sideOf, type Side } from './seats';
+import { between, type Kept, packSeats, poseAt, projectOf, Seats, seek, sideOf, type Side, unpackSeats } from './seats';
 import { planCutZ } from './section';
 import { TreeModel } from './tree';
 import { defaultHiddenClasses, spotLook, wear } from './visibility';
@@ -159,6 +162,8 @@ interface Raw {
   own: Box | null;
   all: Box | null;
   rooms: ReadonlySet<ExpressId>;
+  /** 형상을 만들지 못한 요소(감추는 것은 뺀다) */
+  lost: readonly ExpressId[];
 }
 
 /** 그물의 요소 id(묶음 이름이 `o<차례>:<요소 id>`) */
@@ -228,8 +233,16 @@ export class Overlays {
   /** 앞에 맞춘 자리들(51차). 저장하지 못한다는 말은 한 번만 한다 */
   private readonly seats = new Seats();
   private lost = false;
+  /** 저장한 자리를 고르는 칸(54차) */
+  private readonly input = h('input', { type: 'file', accept: '.json,application/json', hidden: true, 'aria-hidden': 'true', tabindex: -1 });
 
-  constructor(private readonly host: OverlayHost) {}
+  constructor(private readonly host: OverlayHost) {
+    this.input.addEventListener('change', () => {
+      const file = this.input.files?.[0];
+      this.input.value = '';
+      if (file) void this.unpack(file);
+    });
+  }
 
   /** 파일들을 차례로 연다. 끝나면 얹은 수를 준다 */
   async add(files: readonly File[]): Promise<number> {
@@ -375,7 +388,7 @@ export class Overlays {
       boxes.set(id, { meshes: p.meshes.map((m) => `o${m}`), box: p.bbox });
     }
     const meshes = b.meshes.map((m) => ({ ...m, id: `o${m.id}`, group: `o${m.group}` })).filter((m) => boxes.has(elementOf(m)));
-    l.raw = { index, meshes, boxes, own: solidBox(b, tree), all: b.bounds(), rooms };
+    l.raw = { index, meshes, boxes, own: solidBox(b, tree), all: b.bounds(), rooms, lost: b.failed.filter((id) => !hidden.has(tree.clsOf(id))) };
     l.text = `요소 ${fmtCount(tree.elementCount())}개`;
   }
 
@@ -471,11 +484,63 @@ export class Overlays {
     const s = await this.sides(l);
     const first = this.host.first();
     if (!s || !first) return;
-    const [a, b] = s;
-    const { pose } = l;
-    const ok = this.seats.set(a, b, pose && { first: a, own: b, pose, at: between(frameOf(pose, this.seat(l, first)), first.index.shift, l.raw!.index.shift) });
+    this.stored(this.seats.set(s[0], s[1], this.seated(l, s, first)));
+  }
+  private seated(l: Layer, [a, b]: readonly [Side, Side, ...unknown[]], first: First): Kept | null {
+    return l.pose && { first: a, own: b, pose: l.pose, at: between(frameOf(l.pose, this.seat(l, first)), first.index.shift, l.raw!.index.shift) };
+  }
+  private stored(ok: boolean): void {
     if (!ok && !this.lost) this.host.notify('warn', '맞춘 자리를 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.');
     this.lost = !ok;
+  }
+
+  /** 옮겨 둔 파일들의 자리를 작은 파일로 저장한다(54차 — 다른 기기에서 불러온다) */
+  private async pack(): Promise<void> {
+    const moved = this.layers.filter((l) => l.ready && l.pose);
+    const list: Kept[] = [];
+    for (const l of moved) {
+      const s = await this.sides(l);
+      const first = this.host.first();
+      const kept = s && first && this.seated(l, s, first);
+      if (kept) list.push(kept);
+    }
+    if (list.length < moved.length) this.host.notify('warn', `프로젝트의 GlobalId를 읽을 수 없는 파일 ${fmtCount(moved.length - list.length)}개의 자리는 담지 못했습니다.`);
+    if (!list.length) return;
+    const out = await saveBlob(new Blob([packSeats(list)], { type: 'application/json' }), exportName(this.host.name(), 'seats', 'json'));
+    if (out.via !== 'cancelled') this.host.notify('info', `맞춘 자리 ${fmtCount(list.length)}개를 파일로 저장했습니다. 다른 기기에서 같은 파일들을 겹친 뒤 「자리 불러오기」로 고르세요.`);
+  }
+
+  /** 저장한 자리를 불러온다. 모두 그때와 같고 아직 옮기지 않은 파일만 바로 옮기고, 나머지는 묻는다. 겹치지 않은 파일의 것은 적어 두어 겹칠 때 쓴다 */
+  private async unpack(file: Blob): Promise<void> {
+    const list = unpackSeats(new TextDecoder().decode(await this.host.read(file).catch(() => new ArrayBuffer(0))));
+    if (!list) return void this.host.notify('error', '맞춘 자리를 적은 파일이 아닙니다. 「자리 저장」으로 만든 파일을 고르세요.');
+    const added = this.seats.add(list);
+    if (added) this.stored(this.seats.kept);
+    let [met, same] = [0, 0];
+    for (const l of [...this.layers]) {
+      if (!l.ready || !l.raw?.own) continue;
+      const s = await this.sides(l);
+      const first = this.host.first();
+      const got = s && seek(list, ...s);
+      if (!got || !first || !this.has(l)) continue;
+      met++;
+      const seat = this.seat(l, first);
+      const pose = poseAt(got.kept, seat, first.index.shift, l.raw.index.shift);
+      const [f, g] = [frameOf(pose, seat), frameOf(l.pose, seat)];
+      if ([f.c - g.c, f.s - g.s, ...f.at.map((v, k) => v - g.at[k]!)].every((v) => Math.abs(v) < 1e-6)) same++;
+      else if (got.odd.length || l.pose) {
+        l.past = pose;
+        const unit = first.index.lengthUnit;
+        l.hush();
+        l.hush = this.host.notify(
+          'warn',
+          () => uiText(got.odd.length ? `"${l.name}" 파일을 앞에 맞춘 자리가 있지만, 그때와 다른 것이 있어 옮기지 않았습니다: ${got.odd.map(uiText).join(' · ')}.` : `"${l.name}" 파일은 지금 다른 자리에 맞춰 두어 옮기지 않았습니다. 불러온 자리: ${uiText(poseText(pose, unit))}.`),
+          { label: '불러온 자리로', run: () => this.move(l, pose) },
+        );
+      } else this.move(l, pose);
+    }
+    if (met && met === same) this.host.notify('info', '불러온 자리가 지금 자리와 같습니다.');
+    else if (!met) this.host.notify('info', added ? `지금 겹친 파일의 자리는 없습니다. 자리 ${fmtCount(added)}개를 이 브라우저에 적어 두었고, 그 파일들을 겹치면 씁니다.` : '지금 겹친 파일의 자리는 없습니다.');
   }
 
   // ───────────────────────── 자리 맞추기(44차) ─────────────────────────
@@ -688,6 +753,16 @@ export class Overlays {
     });
   }
 
+  /** 3D 모델로 저장할 파일들(54차). 켠 실도 넣는다. X-ray로 첫 모형의 일부만 남기면 겹친 파일은 고른 층에 든 것만 제대로 보인다(dress) */
+  sheets(): SaveSource[] {
+    const xray = this.host.xray();
+    return this.layers.flatMap((l) => {
+      const { tree, raw } = l;
+      if (!l.ready || !tree || !raw) return [];
+      return [{ name: l.name, tree, meshes: l.meshes, seen: (id) => l.shown && (l.floor ? l.floor.has(id) : !xray), whole: (id) => !raw.rooms.has(id), lost: raw.lost, far: l.far, guids: (ids) => l.client.guids(ids) }];
+    });
+  }
+
   meshesOf(k: number, id: ExpressId): readonly string[] {
     return this.layers.find((l) => l.k === k)?.parts.get(id)?.meshes ?? [];
   }
@@ -828,9 +903,17 @@ export class Overlays {
     // 목록을 접어도 옮긴 채라는 것이 보이게 머리에도 적는다(51차)
     const moved = this.layers.filter((l) => l.pose).length;
     const fold = h('details', { open: !this.folded }, h('summary', { class: 'legend-head', 'data-key': 'fold' }, h('strong', {}, '겹친 파일'), h('span', { class: 'count' }, fmtCount(rows.length)), moved ? h('span', { class: 'badge' }, `옮김 ${fmtCount(moved)}개`) : null));
-    fold.append(h('ul', { class: 'legend-list', role: 'list' }, ...rows), h('p', { class: 'hint' }, '보기만 합니다. 측정·단면·층·간섭 찾기는 겹친 파일도 함께 다루고, 숨기기·격리·색칠·일람표·검사·비교·이슈·저장은 처음 연 파일만 다룹니다.'));
+    const own = h('div', { class: 'over-acts over-seats', role: 'group', 'aria-label': '맞춘 자리' });
+    const act = (key: string, label: string, title: string, run: () => void): void => {
+      const b = h('button', { type: 'button', class: 'mini', title, 'data-key': key }, label);
+      b.addEventListener('click', run);
+      own.append(b);
+    };
+    if (moved) act('pack', '자리 저장', '맞춘 자리를 작은 파일로 저장해 다른 기기로 옮깁니다. 두 파일의 이름과 프로젝트의 GlobalId, 지도 좌표와 진북, 놓인 범위, 옮긴 값만 담습니다', () => void this.pack());
+    if (this.layers.some((l) => l.ready)) act('unpack', '자리 불러오기', '다른 기기에서 저장한 맞춘 자리를 불러옵니다. 그때와 다른 것이 있으면 옮기지 않고 묻습니다', () => this.input.click());
+    fold.append(h('ul', { class: 'legend-list', role: 'list' }, ...rows), own, h('p', { class: 'hint' }, '보기만 합니다. 측정·단면·층·간섭 찾기·3D 모델 저장은 겹친 파일도 함께 다루고, 숨기기·격리·색칠·일람표·검사·비교·이슈·IFC 저장은 처음 연 파일만 다룹니다.'));
     fold.addEventListener('toggle', () => (this.folded = !fold.open));
-    this.el.replaceChildren(h('section', { class: 'legend over', 'aria-label': '겹친 파일' }, fold));
+    this.el.replaceChildren(h('section', { class: 'legend over', 'aria-label': '겹친 파일' }, fold), this.input);
     if (at) this.el.querySelector<HTMLElement>(`[data-key="${at}"]`)?.focus({ preventScroll: true });
   }
 }

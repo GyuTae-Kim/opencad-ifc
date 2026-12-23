@@ -6,6 +6,7 @@
  *   한 템플릿에서 나온 파일들은 프로젝트의 GlobalId가 같고, 기준점을 바꾸어 다시 내보내면 같은 이름이라도 옮길 거리가 달라진다
  * - 자리는 두 파일 사이의 것이라 겹친 차례를 가리지 않는다(52차). 거꾸로 겹치면 같은 이동을 뒤집어 놓는다: 첫 모형 = R(겹친 파일) + at 이면 겹친 파일 = R⁻¹(첫 모형 − at)이다
  * - 셋 넘게 겹쳐도 기준은 늘 첫 모형이고 파일마다 첫 모형과의 자리만 적는다. 첫 모형이 바뀌어 그 파일과 바로 맞춘 적이 없고 둘을 같은 파일에 맞춘 적이 있으면, 그것을 거친 자리를 저절로 놓지 않고 묻는다
+ * - 다른 기기로는 작은 JSON 파일로 옮긴다(54차 — packSeats). 불러온 자리도 같은 조건으로 견주고, 이 브라우저에 있는 자리는 바꾸지 않는다
  * - 도는 중심이 파일의 가운데이면 형상이 바뀔 때 중심도 바뀐다. 모형 좌표끼리의 이동(at)을 함께 두어, 물은 뒤 옮길 때 그때와 같은 자리에 놓는다
  */
 import type { ModelIndexData } from '../contracts';
@@ -107,6 +108,45 @@ const nums = (x: unknown, n?: number): boolean => Array.isArray(x) && x.every(Nu
 const sided = (x: Partial<Side> | undefined): boolean => [x?.project, x?.name, x?.crs].every((v) => typeof v === 'string') && nums(x!.basis) && nums(x!.box);
 const sound = (x: Partial<Kept> | null): x is Kept => sided(x?.first) && sided(x?.own) && nums(x?.at, 3) && nums(x?.pose?.move, 3) && Number.isFinite(x?.pose?.turn) && typeof x?.pose?.origin === 'boolean';
 const same = (x: Kept, first: Side, own: Side): boolean => x.first.project === first.project && x.own.project === own.project;
+/** 두 파일(프로젝트와 이름)의 자리인지(겹친 차례대로) */
+const mine = (x: Kept, first: Side, own: Side): boolean => same(x, first, own) && x.first.name === first.name && x.own.name === own.name;
+
+/**
+ * 두 프로젝트를 맞춘 자리와 그때와 다른 것. 여럿이면 다른 것이 가장 적은 것, 그다음 앞의 것(새것)이다. turned는 그때와 거꾸로 겹쳤는지.
+ * swap은 두 파일의 범위를 서로 바꾼 자리의 셈으로 잰 것이다(Side.box): 거꾸로 겹친 때의 것과는 그것으로 견준다
+ */
+export function seek(list: readonly Kept[], first: Side, own: Side, swap: readonly [Side, Side] = [first, own]): Found | null {
+  if (!first.project || !own.project) return null;
+  const both = list.flatMap((kept) => [{ kept, turned: false, a: first, b: own }, { kept: flip(kept), turned: true, a: swap[0], b: swap[1] }]);
+  const all = both.filter(({ kept }) => same(kept, first, own)).map(({ kept, turned, a, b }) => ({ kept, turned, odd: odds(kept, a, b) }));
+  if (all.length) return all.sort((x, y) => x.odd.length - y.odd.length)[0]!;
+  // 바로 맞춘 적이 없으면, 두 파일을 저마다 같은 파일에 맞춘 것
+  const ends = both.filter(({ kept, b }) => equal(kept.own, b));
+  for (const p of ends.length ? both.filter(({ kept, a }) => equal(kept.first, a)) : []) {
+    const q = ends.find(({ kept }) => equal(kept.first, p.kept.own));
+    if (!q) continue;
+    const kept = through(p.kept, q.kept);
+    // 둘을 똑같이 옮겼으면 파일에 적힌 자리가 그 자리다
+    return kept.pose.turn || kept.at.some((v) => Math.abs(v) > 1e-6) ? { kept, turned: false, odd: [`첫 모형(앞에는 두 파일을 ${p.kept.own.name}에 맞춤)`] } : null;
+  }
+  return null;
+}
+
+/** 다른 기기로 옮기는 파일(54차)의 표시. 두 파일의 이름·프로젝트의 GlobalId·좌표의 기준·놓인 범위와 자리만 담는다 */
+const MARK = 'opencad-ifc.seats';
+export const packSeats = (list: readonly Kept[]): string => JSON.stringify({ format: MARK, version: 1, seats: list }, null, 1);
+/** 그 파일의 자리들. 자리 파일이 아니거나 읽을 수 있는 자리가 없으면 null */
+export function unpackSeats(text: string): Kept[] | null {
+  try {
+    const x = JSON.parse(text) as { format?: unknown; seats?: unknown };
+    if (x?.format !== MARK || !Array.isArray(x.seats)) return null;
+    const side = ({ project, name, crs, basis, box }: Side): Side => ({ project, name, crs, basis, box });
+    const list = x.seats.filter(sound).map(({ first, own, pose: { move, turn, origin }, at }) => ({ first: side(first), own: side(own), pose: { move, turn, origin }, at }));
+    return list.length ? list : null;
+  } catch {
+    return null;
+  }
+}
 
 export class Seats {
   private list: Kept[];
@@ -127,40 +167,39 @@ export class Seats {
     }
   }
 
+  /** 마지막에 적은 것이 저장됐는지 */
+  get kept(): boolean {
+    return this.saved;
+  }
+
   get empty(): boolean {
     this.fresh();
     return !this.list.length;
   }
 
-  /**
-   * 두 프로젝트를 앞에 맞춘 자리와 그때와 다른 것. 여럿이면 다른 것이 가장 적은 것, 그다음 새것이다. turned는 그때와 거꾸로 겹쳤는지.
-   * swap은 두 파일의 범위를 서로 바꾼 자리의 셈으로 잰 것이다(Side.box): 거꾸로 겹친 때의 것과는 그것으로 견준다
-   */
-  find(first: Side, own: Side, swap: readonly [Side, Side] = [first, own]): Found | null {
+  /** 앞에 맞춘 자리(seek) */
+  find(first: Side, own: Side, swap?: readonly [Side, Side]): Found | null {
     this.fresh();
-    if (!first.project || !own.project) return null;
-    const both = this.list.flatMap((kept) => [{ kept, turned: false, a: first, b: own }, { kept: flip(kept), turned: true, a: swap[0], b: swap[1] }]);
-    const all = both.filter(({ kept }) => same(kept, first, own)).map(({ kept, turned, a, b }) => ({ kept, turned, odd: odds(kept, a, b) }));
-    if (all.length) return all.sort((x, y) => x.odd.length - y.odd.length)[0]!;
-    // 바로 맞춘 적이 없으면, 두 파일을 저마다 같은 파일에 맞춘 것
-    const ends = both.filter(({ kept, b }) => equal(kept.own, b));
-    for (const p of ends.length ? both.filter(({ kept, a }) => equal(kept.first, a)) : []) {
-      const q = ends.find(({ kept }) => equal(kept.first, p.kept.own));
-      if (!q) continue;
-      const kept = through(p.kept, q.kept);
-      // 둘을 똑같이 옮겼으면 파일에 적힌 자리가 그 자리다
-      return kept.pose.turn || kept.at.some((v) => Math.abs(v) > 1e-6) ? { kept, turned: false, odd: [`첫 모형(앞에는 두 파일을 ${p.kept.own.name}에 맞춤)`] } : null;
-    }
-    return null;
+    return seek(this.list, first, own, swap);
   }
 
   /** 두 파일(프로젝트와 이름)의 자리를 적거나(kept) 지운다(null). 거꾸로 겹쳐 적은 것도 같은 자리라 바꾼다. 저장하지 못했으면 false(이 창에서는 남는다) */
   set(first: Side, own: Side, kept: Kept | null): boolean {
     this.fresh();
-    const mine = (x: Kept, a: Side, b: Side): boolean => same(x, a, b) && x.first.name === a.name && x.own.name === b.name;
     this.list = this.list.filter((x) => !mine(x, first, own) && !mine(x, own, first));
     if (kept) this.list = [kept, ...this.list].slice(0, MOST);
     return this.write();
+  }
+
+  /** 파일에서 불러온 자리 가운데 여기 없는 것만 더한다. 있는 것은 바꾸지 않는다. 더한 수를 준다 */
+  add(list: readonly Kept[]): number {
+    this.fresh();
+    const fresh = list.filter((x) => !this.list.some((y) => mine(y, x.first, x.own) || mine(y, x.own, x.first)));
+    if (fresh.length) {
+      this.list = [...fresh, ...this.list].slice(0, MOST);
+      this.write();
+    }
+    return fresh.length;
   }
 
   /** 다른 탭이 그사이 적은 것을 덮지 않게 다시 읽는다. 저장하지 못해 이 창에만 있는 것도 남긴다 */

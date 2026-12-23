@@ -47,6 +47,11 @@ const PICK_TYPES: Record<string, { description: string; accept: Record<string, s
   html: { description: 'HTML', accept: { 'text/html': ['.html'] } },
   // 층 평면 DXF(17차)
   dxf: { description: 'DXF', accept: { 'image/vnd.dxf': ['.dxf'] } },
+  // 3D 모델(54차)
+  glb: { description: 'GLB', accept: { 'model/gltf-binary': ['.glb'] } },
+  stl: { description: 'STL', accept: { 'model/stl': ['.stl'] } },
+  // 맞춘 자리(54차)
+  json: { description: 'JSON', accept: { 'application/json': ['.json'] } },
   // 이슈(38차)
   bcf: { description: 'BCF', accept: { 'application/zip': ['.bcf'] } },
   bcfzip: { description: 'BCF', accept: { 'application/zip': ['.bcfzip'] } },
