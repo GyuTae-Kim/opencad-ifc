@@ -55,7 +55,10 @@ export interface MaterialShare {
   /** 켜의 두께(같은 재질의 켜는 더한다) */
   thickness?: number;
 }
-/** 형상을 재질마다 나눈 것(56차). 몫을 더하면 요소의 부피다. 나누지 못했으면 shares가 없고 reason이 까닭(사전 열쇠) */
+/**
+ * 형상을 재질마다 나눈 것(56차). 몫을 더하면 요소의 부피다. 나누지 못했으면 shares가 없고 reason이 까닭(사전 열쇠).
+ * 둘 다 있으면 재질이 하나뿐이라 부피는 그 재질의 것이지만, 켜가 여럿인데 자르지 못해 켜마다 더한 넓이(area)를 비운 것이다
+ */
 export interface MaterialSplit {
   shares?: MaterialShare[];
   reason?: string;
@@ -65,6 +68,8 @@ export interface MaterialSplit {
   /** 부피 · 넓이 · 길이 단위 */
   units: [volume: string, area: string, length: string];
 }
+/** 넓은 면이 없는 까닭(사전 열쇠) */
+export const NO_PLATE = '납작한 판이 아님';
 /** 재질마다 나누지 못한 까닭 가운데 화면이 갈라 보는 것(사전 열쇠) */
 export const NO_CUT = '재질이 적혀 있지 않음';
 /** 재질 이름이 없는 켜의 이름(사전 열쇠) */

@@ -12,7 +12,7 @@ import { guid, measured, opened, solidIfc, type El } from './solidifc';
 
 const near = (a: number, b: number, rel = 2e-5): boolean => Math.abs(a - b) <= rel * Math.max(Math.abs(b), 1e-6);
 /** 「이름 부피 넓이 두께」의 목록. 나누지 못했으면 까닭 */
-const said = (s: MaterialSplit | undefined): (string | number | undefined)[][] | string => (!s ? '없음' : s.reason ?? s.shares!.map((x) => [x.name, x.volume, x.area, x.thickness]));
+const said = (s: MaterialSplit | undefined): (string | number | undefined)[][] | string => (!s ? '없음' : (s.shares?.map((x) => [x.name, x.volume, x.area, x.thickness]) ?? s.reason!));
 const volume = (q: ShapeQuantity): number | undefined => q.values.find((v) => v.key === 'volume')!.value;
 const ALL: Filter = { k: 'tree', spatial: false };
 
@@ -97,6 +97,26 @@ it('matches box-by-box sums on random walls and slabs, whichever side the layers
     }
   });
   expect([compared > 150, new Set(cases.map((c) => c.kind)).size > 8]).toEqual([true, true]);
+});
+
+it('adds the area of every layer when they are all one material, the same in the panel and the schedule, or leaves it blank', async () => {
+  const two = (a: number, b: number): El['mat'] => ({ layers: [['석고보드', a], ['석고보드', b]] });
+  const els: El[] = [
+    { g: 1, ...wall, mat: two(120, 120) },
+    // 한쪽만 파였는데 쌓는 쪽을 모른다 · 켜의 합이 두께와 다르다 · 켜가 하나면 그래도 요소의 넓은 면이다
+    { g: 2, at: [0, 9000, 0], ...wall, cuts: niche, mat: two(40, 200) },
+    { g: 3, at: [0, 18000, 0], ...wall, mat: two(60, 60) },
+    { g: 4, at: [0, 27000, 0], ...wall, mat: { layers: [['석고보드', 100]] } },
+  ];
+  const c = await opened(solidIfc(els));
+  const ids = await c.byGuid(els.map((e) => guid(e.g)));
+  const got = (await c.measure(ids)).map((q) => q.split!);
+  expect(got.map((s) => [s.shares!.length, s.shares![0]!.volume, s.shares![0]!.area, s.reason, s.layers])).toEqual([[1, 1.728, 14.4, undefined, undefined], [1, 1.628, undefined, side, undefined], [1, 1.728, undefined, thick, 120], [1, 1.728, 7.2, undefined, 100]]);
+  const r = await c.schedule({ filter: { k: 'ids', ids: [...ids] }, groupBy: [], columns: [{ attr: 'Name' }, { material: 'part' }], sum: [{ shape: 'volume' }, { shape: 'face' }, { material: 'thickness' }] });
+  expect(r.rows).toEqual([['1', '석고보드', 1.728, 14.4, 240], ['2', '석고보드', 1.628, null, 240], ['3', '석고보드', 1.728, null, 120], ['4', '석고보드', 1.728, 7.2, 100]]);
+  // 재질은 하나라 나누지 못한 요소로 세지 않고, 넓이를 비운 요소로 센다
+  expect([r.whole, r.blank]).toEqual([undefined, [[side, 1], [thick, 1]]]);
+  c.dispose();
 });
 
 describe('schedule with one row per material', () => {

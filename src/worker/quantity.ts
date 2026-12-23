@@ -194,7 +194,8 @@ export class QuantityBook {
       big.volume = Number((this.number(id, 'volume')! - shares.reduce((t, s) => (s === big ? t : t + s.volume), 0)).toPrecision(9));
     }
     return {
-      ...(shares ? { shares } : { reason: CUT_WHY[c.why!] }),
+      ...(shares ? { shares } : {}),
+      ...(c.why ? { reason: CUT_WHY[c.why] } : {}),
       ...(c.layers === undefined ? {} : { layers: say(c.layers, length), shape: say(c.shape!, length) }),
       units: [volume.symbol, area.symbol, length.symbol],
     };

@@ -4,7 +4,7 @@
  * 여럿을 골랐으면 단추를 누를 때 합을 낸다(층이나 건물을 통째로 고르면 오래 걸릴 수 있다). 3D 뷰어 조각(viewerkit.ts)에 묶어 첫 화면 JS 밖에 둔다.
  */
 import type { MaterialShare, MaterialSplit, ShapeKey, ShapeQuantity } from '../contracts';
-import { NO_CUT, NO_SHAPE, SHAPE_NAMES } from '../contracts';
+import { NO_CUT, NO_PLATE, NO_SHAPE, SHAPE_NAMES } from '../contracts';
 import type { Watch } from './client';
 import { data, h } from './dom';
 import { fmtCount, fmtValue } from './format';
@@ -75,10 +75,11 @@ const size = (v: number, unit: string): string => fmtValue({ k: 'num', v, unit }
 /** 요소 하나를 재질마다 나눈 줄들. 재질이 하나뿐이거나 적혀 있지 않으면 두지 않는다 */
 function partRows(s: MaterialSplit | undefined): HTMLElement[] {
   const list = s?.shares ?? [];
-  if (!s || s.reason === NO_CUT || (list.length === 1 && s.layers === undefined)) return [];
+  if (!s || s.reason === NO_CUT || (list.length === 1 && !s.reason && s.layers === undefined)) return [];
   const [volume, area, length] = s.units;
   const end = [
-    s.reason ? note('재질마다 나누지 못함', ': ', h('span', {}, s.reason)) : null,
+    // 재질이 하나뿐이면 부피는 그 재질의 것이고, 까닭은 켜마다의 넓이를 비운 까닭이다
+    s.reason ? note(...(s.shares ? [] : ['재질마다 나누지 못함', ': ']), h('span', {}, s.reason)) : null,
     s.layers === undefined ? null : note(`켜의 두께 합 ${size(s.layers, length)} · 형상의 두께 ${size(s.shape!, length)}`),
   ].filter((x) => x !== null);
   return [
@@ -90,28 +91,28 @@ function partRows(s: MaterialSplit | undefined): HTMLElement[] {
 
 /** 여러 요소의 재질마다의 합. 나누지 못한 요소는 부피를 한 줄에 모아, 모두 더하면 형상 부피의 합이 된다 */
 function partSums(list: readonly ShapeQuantity[]): HTMLElement[] {
-  const sums = new Map<string, MaterialShare & { n: number }>();
+  const sums = new Map<string, MaterialShare & { n: number; flat: Map<string, number> }>();
   const why = new Map<string, number>();
   let [rest, unit] = [0, ['', '', ''] as MaterialSplit['units']];
   for (const q of list) {
     if (!q.split || q.within?.includes('volume')) continue;
     unit = q.split.units;
-    if (q.split.reason) {
+    if (q.split.reason && !q.split.shares) {
       why.set(q.split.reason, (why.get(q.split.reason) ?? 0) + 1);
       rest += q.values.find((v) => v.key === 'volume')!.value!;
     }
     for (const x of q.split.shares ?? []) {
-      const at = sums.get(x.name);
-      if (!at) sums.set(x.name, { ...x, n: 1 });
-      else {
-        at.volume += x.volume;
-        at.area = at.area === undefined || x.area === undefined ? undefined : at.area + x.area;
-        at.n++;
-      }
+      let at = sums.get(x.name);
+      if (!at) sums.set(x.name, (at = { name: x.name, ...(x.word ? { word: x.word } : {}), volume: 0, n: 0, flat: new Map() }));
+      at.volume += x.volume;
+      at.n++;
+      // 넓은 면이 있는 것끼리 더하고, 없는 것은 까닭과 수를 적는다(일람표와 같은 합)
+      if (x.area !== undefined) at.area = (at.area ?? 0) + x.area;
+      else at.flat.set(q.split.reason ?? NO_PLATE, (at.flat.get(q.split.reason ?? NO_PLATE) ?? 0) + 1);
     }
   }
   if (!sums.size) return [];
-  const rows = [...sums.values()].sort((a, b) => b.volume - a.volume).map((x) => matter(x, number(x.volume, unit[0]), x.area === undefined ? null : note(`넓은 면 ${size(x.area, unit[1])}`), note(`요소 ${fmtCount(x.n)}개의 합`)));
+  const rows = [...sums.values()].sort((a, b) => b.volume - a.volume).map((x) => matter(x, number(x.volume, unit[0]), x.area === undefined ? null : note(`넓은 면 ${size(x.area, unit[1])}`), note(`요소 ${fmtCount(x.n)}개의 합`), ...(x.area === undefined ? [] : counted(x.flat))));
   const left = why.size ? [h('tr', { 'data-at': 'shape/part' }, h('th', { scope: 'row' }, '나누지 못한 요소'), h('td', { class: 'v' }, number(rest, unit[0]), ...counted(why)))] : [];
   return [heading(), ...rows, ...left];
 }

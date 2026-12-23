@@ -12,14 +12,13 @@
  */
 import type { Mesh3d } from 'opencad-viewer3d';
 import type { ShapeKey } from '../contracts';
-import { NO_MATERIAL, NO_SHAPE } from '../contracts';
+import { NO_MATERIAL, NO_PLATE, NO_SHAPE } from '../contracts';
 import { clashOf, type Shape, shapeOf, type Solid, soupTree, treeOf, weld } from './clashgeom';
 
 type V3 = [number, number, number];
 /** 길이를 재는 갈래: 곧은 부재 · 벽 · 그 밖 */
 export type GaugeKind = 'line' | 'wall' | '';
 
-export const NO_PLATE = '납작한 판이 아님';
 /** 비운 까닭(사전 열쇠) */
 export const WHY = {
   none: NO_SHAPE,

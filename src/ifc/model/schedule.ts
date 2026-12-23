@@ -8,8 +8,8 @@
  *   모형이 그 종류 단위를 정하지 않아 속성에 붙은 단위 그대로인 값(units.scaleUnit)이 한 열에 다른 단위로 섞이면 머리 단위로 바꾼다.
  *   바꿀 수 없는 단위(다른 통화, IfcContextDependentUnit)의 값은 제 단위를 붙인 글로 적고 더하지 않는다(30차).
  * - totals는 머리와 같은 길이: 합계 열과 개수 열만 숫자, 나머지는 null. 단위가 섞여 비운 합계 열은 mixed에 번호를 둔다(31차).
- * - 「나눈 재질」 경로가 묶기나 열에 있으면(56차) 요소 하나를 재질마다 한 줄씩 편다. 형상 부피·넓은 면 넓이·재질 두께의 합계는 그 재질의 몫이라 다 더하면 펴지 않은 표와 같고,
- *   재질마다 나눌 수 없는 합계(겉넓이·파일의 수량)는 열을 비우고 undivided에 번호를 둔다. 나누지 못한 요소는 낱 재질을 이은 글로 통째로 한 줄에 둔다(whole).
+ * - 「나눈 재질」 경로가 묶기나 열에 있으면(56차) 요소 하나를 재질마다 한 줄씩 편다. 형상 부피·넓은 면 넓이·재질 두께의 합계는 그 재질의 몫이다. 부피와 두께는 다 더하면 펴지 않은 표와 같고,
+ *   넓이는 켜마다의 넓이라 더 크다. 재질마다 나눌 수 없는 합계(겉넓이·파일의 수량)는 열을 비우고 undivided에 번호를 둔다. 나누지 못한 요소는 낱 재질을 이은 글로 통째로 한 줄에 둔다(whole).
  * - 형상에서 셈한 수량(53차)의 합계는 전체(조립품·켜로 나눈 벽)와 그 부품이 함께 들었으면 부품의 칸을 비운다 — 같은 재료를 두 번 세지 않는다(nested).
  * - 줄은 열 차례대로 견준다. 층 열은 층 이름 글자순이 아니라 층 목록·공간 트리와 같은 높이 차례(13차 — spatial.ts storeyRanks).
  */
@@ -74,25 +74,25 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
   if (cut)
     for (const id of ids) {
       const s = cut.split(id);
-      if (s?.reason) uncut.set(s.reason, (uncut.get(s.reason) ?? 0) + 1);
+      if (s?.reason && !s.shares) uncut.set(s.reason, (uncut.get(s.reason) ?? 0) + 1);
       if (!s?.shares) continue;
       shares.set(id, s.shares);
       for (const x of s.shares) if (x.word) words.add(x.name);
     }
   const several = (id: ExpressId): boolean => (shares.get(id)?.length ?? 0) > 1;
-  /** 그 재질의 몫. 몫의 뜻이 없는 값이면 null */
-  const shareValue = (x: MaterialShare, p: PropPath): PathValue | undefined | null => {
+  /** 그 재질의 몫(재질이 하나뿐인 요소도 넓이는 켜마다 더한 것이다). 몫의 뜻이 없거나 재질이 하나뿐이라 요소의 값과 같으면 null */
+  const shareValue = (x: MaterialShare, p: PropPath, whole = false): PathValue | undefined | null => {
     const u = modelUnits(store);
     const of = (num: number | undefined, scale: UnitInfo): PathValue | undefined => (num === undefined ? undefined : { label: numberUnit(num, scale.symbol), num, unit: scale.symbol, scale });
     if ('shape' in p && p.shape === 'volume') return of(x.volume, u.volume);
     if ('shape' in p && p.shape === 'face') return of(x.area, u.area);
-    if ('material' in p && p.material === 'thickness') return of(x.thickness, u.length);
+    if (!whole && 'material' in p && p.material === 'thickness') return of(x.thickness, u.length);
     return null;
   };
   const values = (paths: PropPath[], id: ExpressId, x?: MaterialShare) =>
     paths.map((p) => {
       if (x && isPart(p)) return { label: x.name };
-      const own = x && several(id) ? shareValue(x, p) : null;
+      const own = x ? shareValue(x, p, !several(id)) : null;
       return own === null ? pathValue(store, id, p) : own;
     });
   /** 여러 재질로 나뉜 요소가 하나라도 있으면 재질마다 나눌 수 없는 합계는 열을 통째로 비운다(일부만 더한 수를 전체로 읽지 않게) */
@@ -247,7 +247,9 @@ function blanks(store: EntityStore, spec: ScheduleSpec, ids: ArrayLike<ExpressId
   const count = new Map<string, number>();
   if (of && keys.length)
     for (let i = 0; i < ids.length; i++) {
-      const why = keys.map((k) => of.why(ids[i]!, k)).find((w) => w);
+      // 재질은 하나인데 켜마다의 넓이를 셈하지 못한 요소는 넓이만 비었다
+      const part = split ? of.split(ids[i]!) : undefined;
+      const why = keys.map((k) => of.why(ids[i]!, k) ?? (k === 'face' && part?.shares ? part.reason : undefined)).find((w) => w);
       if (why) count.set(why, (count.get(why) ?? 0) + 1);
     }
   return [...count].sort((a, b) => b[1] - a[1]);

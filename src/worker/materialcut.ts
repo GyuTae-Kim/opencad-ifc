@@ -16,7 +16,7 @@ import type { MaterialForm, MaterialName } from '../ifc/model';
 import { attr, ref, refs, str } from '../ifc/model/util';
 import { cross, dot, type M4, mul, normalize, type V3 } from '../kernel/math';
 
-/** 나눈 답(m · m² · m³). shares가 없으면 why */
+/** 나눈 답(m · m² · m³). shares가 없으면 why. 둘 다 있으면 재질은 하나인데 켜마다의 넓이를 셈하지 못한 까닭(contracts MaterialSplit) */
 export interface Cut {
   shares?: (MaterialName & Share & { thick?: number })[];
   why?: CutWhy;
@@ -36,16 +36,19 @@ export function* cutMaterials(store: EntityStore, form: MaterialForm, job: Produ
   if (form.k === 'parts') return yield* byAspect(store, form.parts, pieces, vol);
   const names = [...new Set(form.layers.map((l) => l.name))];
   const thick = form.layers.map((l) => l.thick * opts.lengthToMetre);
-  if (thick.some((t) => !(t >= 0)) || !thick.some((t) => t > 0)) return names.length === 1 ? whole(form.layers[0]!) : { why: 'spot' };
+  /** 재질이 하나면 자르지 못해도 부피는 모두 그 재질이다. 켜가 여럿이면 켜마다 더해야 할 넓이는 모른다 */
+  const failed = (why: CutWhy, off: Pick<Cut, 'layers' | 'shape'> = {}): Cut => {
+    if (names.length > 1) return { why, ...off };
+    const [all] = whole(form.layers[0]!).shares!;
+    return { ...(form.layers.length > 1 ? { shares: [{ ...all!, area: NaN }], why } : { shares: [all!] }), ...off };
+  };
+  if (thick.some((t) => !(t >= 0)) || !thick.some((t) => t > 0)) return failed('spot');
   const of = form.layers.map((l) => names.indexOf(l.name));
   const layers: Layers = { thick, of, sense: form.use?.sense ?? 0, axes: form.use ? layerAxes(store, job, opts, form.use.axis, form.use.offset) : [] };
   const sums = names.map((_, k) => thick.reduce((t, x, i) => (of[i] === k ? t + x : t), 0));
-  if (names.length > 1 && form.varies) return { why: 'varies' };
+  if (form.varies) return failed('varies');
   const r = yield* splitLayers(s.solids.map((x) => x.P), vol, layers, g.plate ?? null);
-  if ('why' in r) {
-    const off = r.why === 'thick' ? { layers: r.layers!, shape: r.shape! } : {};
-    return names.length === 1 ? { ...whole(form.layers[0]!), ...off } : { why: r.why, ...off };
-  }
+  if ('why' in r) return failed(r.why, r.why === 'thick' ? { layers: r.layers!, shape: r.shape! } : {});
   return {
     shares: r.shares.map((x, k) => {
       const { name, word } = form.layers[of.indexOf(k)]!;

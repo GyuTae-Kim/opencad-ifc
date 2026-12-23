@@ -171,7 +171,8 @@ it('splits layered walls by material in the panel, the total and the schedule, i
   await until(() => rows().length > 1);
   expect(rows().slice(5, -1)).toEqual([
     'マテリアルごとの体積',
-    '콘크리트 | 1.56 m³ | 要素 2 件の合計',
+    // 기둥에는 넓은 면이 없다: 벽의 것만 더하고 말한다
+    '콘크리트 | 1.56 m³ | 広い面 7.2 m² | 要素 2 件の合計 | 平らな板ではない 1',
     'Brick | 0.36 m³ | 広い面 7.2 m² | 要素 1 件の合計',
     '空気層 | 0.288 m³ | 広い面 7.2 m² | 要素 1 件の合計',
     '分けられなかった要素 | 0.2 m³ | 層の厚さの合計が形状の厚さと異なる 1',

@@ -8,8 +8,7 @@
  * - 켜의 넓이는 켜의 두 면 가운데 넓은 쪽이다(요소의 「넓은 면 넓이」와 같은 뜻). 두께가 0인 켜(방습층)도 넓이가 있다.
  * - 켜를 쌓는 쪽이 하나로 정해지지 않으면 놓일 수 있는 대로 다 나눠 보고, 재질마다의 값이 같을 때만 낸다.
  */
-import { NO_CUT } from '../contracts';
-import { NO_PLATE } from './solidgauge';
+import { NO_CUT, NO_PLATE } from '../contracts';
 
 /** 재질마다 나누지 못한 까닭(사전 열쇠) */
 export const CUT_WHY = {
