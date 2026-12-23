@@ -258,7 +258,7 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
   const put = (g: Group, i: number): void => void d.groups[g].push(i);
   const name = (e: number): string => r.files[r.file[e]!]!.name;
 
-  // 1. 열쇠가 같은 줄끼리. 같은 GlobalId가 여러 파일에 있으면(같은 모형의 두 판) 파일 이름까지 같은 줄을 먼저 고른다
+  // 1. 열쇠가 같은 줄끼리. 같은 GlobalId가 여러 파일에 있으면(같은 모형의 두 판) 파일 이름까지 같은 줄을 먼저 모두 맞추고, 남은 것끼리 맞춘다
   const by = new Map<string, number[]>();
   for (let j = 0; j < rows.length; j++) {
     const key = pairKey(rows[j]!.sides[0].guid, rows[j]!.sides[1].guid);
@@ -270,27 +270,32 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
   /** 앞 파일 이름 → 그 요소가 있는 지금 파일들 */
   const places = new Map<string, Set<number>>();
   const lies = (file: string, f: number): void => void (places.get(file) ?? places.set(file, new Set()).get(file)!).add(f);
-  for (let i = 0; i < r.count; i++) {
-    if (!(i & 0xfff)) yield;
-    const x = r.row(i);
-    const key = pairKey(guids.get(x.a), guids.get(x.b));
-    const list = key ? by.get(key) : undefined;
-    if (!list?.length) {
-      if (!key) d.now[i] = NO_KEY;
-      continue;
+  for (const alike of [true, false])
+    for (let i = 0; i < r.count; i++) {
+      if (!(i & 0xfff)) yield;
+      if (d.was[i]! >= 0) continue;
+      const x = r.row(i);
+      const key = pairKey(guids.get(x.a), guids.get(x.b));
+      const list = key ? by.get(key) : undefined;
+      if (!list?.length) {
+        if (!key) d.now[i] = NO_KEY;
+        continue;
+      }
+      const turned = (j: number): boolean => rows[j]!.sides[0].guid !== guids.get(x.a);
+      const at = alike
+        ? list.findIndex((j) => {
+            const [p, q] = rows[j]!.sides;
+            return turned(j) ? p.file === name(x.b) && q.file === name(x.a) : p.file === name(x.a) && q.file === name(x.b);
+          })
+        : 0;
+      if (at < 0) continue;
+      const [j] = list.splice(at, 1) as [number];
+      used[j] = 1;
+      d.was[i] = j;
+      const own = turned(j) ? [x.b, x.a] : [x.a, x.b];
+      own.forEach((e, s) => lies(rows[j]!.sides[s]!.file, r.file[e]!));
     }
-    const turned = (j: number): boolean => rows[j]!.sides[0].guid !== guids.get(x.a);
-    const alike = list.findIndex((j) => {
-      const [p, q] = rows[j]!.sides;
-      return turned(j) ? p.file === name(x.b) && q.file === name(x.a) : p.file === name(x.a) && q.file === name(x.b);
-    });
-    const [j] = list.splice(Math.max(alike, 0), 1) as [number];
-    used[j] = 1;
-    d.was[i] = j;
-    const own = turned(j) ? [x.b, x.a] : [x.a, x.b];
-    own.forEach((e, s) => lies(rows[j]!.sides[s]!.file, r.file[e]!));
-    put(Math.abs(Math.abs(x.depth * 1000) - (rows[j]!.mm ?? 0)) >= MOVED ? 'moved' : 'same', i);
-  }
+  for (let i = 0; i < r.count; i++) if (d.was[i]! >= 0) put(Math.abs(Math.abs(r.row(i).depth * 1000) - (rows[d.was[i]!]!.mm ?? 0)) >= MOVED ? 'moved' : 'same', i);
 
   // 2. 앞 CSV에만 있는 줄: 그 GlobalId가 지금 어느 파일에 있는지 묻는다
   const alone: number[] = [];

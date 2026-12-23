@@ -167,6 +167,19 @@ describe('저장한 CSV와 견주기', () => {
     expect(notes().some((n) => n.startsWith('앞.csv 찾기가 끝나면 이 CSV와 견줍니다.'))).toBe(true);
   });
 
+  it('같은 모형의 두 판을 함께 견준 CSV: 이름이 같은 파일의 짝끼리 먼저 맞추고, 새 판은 남은 옛 판과 맞춘다', async () => {
+    const first = await start(ARCH, mep([[31, 10]]), mep([[31, 20]]));
+    await first.search();
+    const csv = await save();
+    // 설비2는 그대로이고 설비1 대신 더 깊은 새 판을 겹쳤다. 새 판의 줄이 앞에 온다
+    const next = await start(ARCH);
+    await next.app.layOver([new File([mep([[31, 50]])], '설비3.ifc'), new File([mep([[31, 20]])], '설비2.ifc')]);
+    await next.search();
+    await pick(csv);
+    expect(groups()).toEqual(['*달라짐 1개', '그대로 2개']);
+    expect(lines()).toEqual([['벽', '덕트31', '50 mm', '앞에는 10 mm']]);
+  });
+
   it('조건이 없는 옛 CSV도 받고 무엇을 모르는지 말한다. 해석 기능이 멈췄으면 지워졌다고 하지 않는다', async () => {
     const { app, search } = await start(ARCH, mep([[31, 50], [32, 40]]));
     await search();
