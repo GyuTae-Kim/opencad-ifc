@@ -164,7 +164,7 @@ export function pathLabel(p: PropPath): string {
   if ('attr' in p) return p.attr;
   if ('pset' in p) return `${p.pset}.${p.prop}`;
   if ('qto' in p) return `${p.qto}.${p.q}`;
-  if ('material' in p) return p.material === 'name' ? '재질' : '재질 두께';
+  if ('material' in p) return { name: '재질', thickness: '재질 두께', part: '나눈 재질' }[p.material];
   if ('shape' in p) return SHAPE_NAMES[p.shape];
   if ('cls' in p) return '클래스';
   if ('storey' in p) return '층';
@@ -195,6 +195,7 @@ const PATH_NAMES: [string, PropPath][] = [
   ['타입', { type: true }],
   ['재질', { material: 'name' }],
   ['재질 두께', { material: 'thickness' }],
+  ['나눈 재질', { material: 'part' }],
   ...Object.entries(SHAPE_NAMES).map(([k, ko]): [string, PropPath] => [ko, { shape: k as ShapePath }]),
 ];
 

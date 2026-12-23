@@ -48,7 +48,7 @@ function openKind(e: unknown): FailureKind {
 
 /** 표에 든 요소 수: 묶으면 끝 「개수」 열의 합계(워커가 요소 수를 넣는다), 아니면 줄 수 */
 export function elementCount(result: ScheduleResult, grouped: boolean): number {
-  if (!grouped) return result.rows.length;
+  if (!grouped) return result.elements ?? result.rows.length;
   const n = result.totals[result.totals.length - 1];
   return typeof n === 'number' ? n : 0;
 }
@@ -96,6 +96,9 @@ export class CsvMaker {
     // 앱 「CSV 저장」과 같은 바이트: UTF-8 BOM·CRLF·수식 막기, 머리의 화면 낱말·합계 줄 글은 화면 언어
     // 형상 수량을 비운 요소가 있으면 결과 줄에 알린다(53차 — 까닭은 「형상 부피를 비운 까닭」 열로 본다)
     if (result.blank) warnings.push({ code: 'shape-blank', text: '형상 수량을 비운 요소', count: result.blank.reduce((n, [, k]) => n + k, 0) });
+    // 재질마다 나눈 표(56차): 나누지 못해 통째로 한 줄에 둔 요소와, 재질마다 나눌 수 없어 비운 합계 열
+    if (result.whole) warnings.push({ code: 'shape-whole', text: '재질마다 나누지 못한 요소', count: result.whole.reduce((n, [, k]) => n + k, 0) });
+    if (result.undivided) warnings.push({ code: 'shape-undivided', text: '재질마다 나눌 수 없어 비운 합계', count: result.undivided.length });
     return { blob: csvBlob(scheduleCsv(result, uiText)), name: exportName(file.name, 'schedule', 'csv'), rows: result.rows.length, elements: t.cls === ALL_ELEMENTS ? elementCount(result, grouped) : undefined, warnings };
   }
 

@@ -1,0 +1,131 @@
+/**
+ * 요소의 형상을 재질마다 나누기(56차) — 모델 워커가 처음 쓸 때 받는 조각(quantity.ts와 함께). 자르는 셈은 src/app/layersplit.ts, 재질의 꼴은 src/ifc/model/materialform.ts.
+ *
+ * - 재질이 하나뿐이면 요소 전체가 그 재질이다. 켜는 켜 사이의 평면에서 자른다. 이름 붙은 부분(IfcMaterialConstituentSet)은 이름이 같은 형상 부분(IfcShapeAspect)의 입체를 더한다 —
+ *   비율(Fraction)은 무엇의 비율인지 적혀 있지 않은 파일이 많아 쓰지 않는다
+ * - 켜를 쌓는 축과 시작하는 자리는 IFC4.3의 IfcMaterialLayerSetUsage·IfcSlab과 IFC4의 IfcWallStandardCase를 직접 읽고 따른다: 벽(AXIS2)은 배치의 y축이고 기준선(Axis 표현)에서,
+ *   슬래브(AXIS3)는 돌출 입체의 Position의 z축이고 단면의 평면에서 OffsetFromReferenceLine만큼 떨어진 곳부터 DirectionSense 쪽으로 쌓는다
+ */
+import type { EntityStore, ExpressId, ProductJob } from '../contracts';
+import type { Mesh3d } from 'opencad-viewer3d';
+import { type Shape, shapeOf } from '../app/clashgeom';
+import { type Axis, type CutWhy, type Layers, type Share, splitLayers } from '../app/layersplit';
+import { type Gauge, gaugeShape } from '../app/solidgauge';
+import { curvePoints, Geo, type GeomOptions, mappedInfo, newCaches, partNames, placementMatrix } from '../ifc/geom';
+import type { MaterialForm, MaterialName } from '../ifc/model';
+import { attr, ref, refs, str } from '../ifc/model/util';
+import { cross, dot, type M4, mul, normalize, type V3 } from '../kernel/math';
+
+/** 나눈 답(m · m² · m³). shares가 없으면 why. 둘 다 있으면 재질은 하나인데 켜마다의 넓이를 셈하지 못한 까닭(contracts MaterialSplit) */
+export interface Cut {
+  shares?: (MaterialName & Share & { thick?: number })[];
+  why?: CutWhy;
+  /** 켜의 합과 형상의 두께가 다르면 그 둘(m) */
+  layers?: number;
+  shape?: number;
+}
+/** 그물 하나와 그것이 온 항목들 */
+export type Piece = Mesh3d & { from: readonly ExpressId[] };
+
+/** 부피가 정해진 형상 s를 재질마다 나눈다 */
+export function* cutMaterials(store: EntityStore, form: MaterialForm, job: ProductJob, opts: GeomOptions, pieces: readonly Piece[], s: Shape, g: Gauge): Generator<void, Cut> {
+  const vol = g.is.volume!;
+  const whole = (n: MaterialName): Cut => ({ shares: [{ name: n.name, ...(n.word ? { word: true } : {}), volume: vol, area: g.is.face ?? NaN }] });
+  if (form.k === 'one') return whole(form);
+  if (form.k === 'many') return { why: 'spot' };
+  if (form.k === 'parts') return yield* byAspect(store, form.parts, pieces, vol);
+  const names = [...new Set(form.layers.map((l) => l.name))];
+  const thick = form.layers.map((l) => l.thick * opts.lengthToMetre);
+  /** 재질이 하나면 자르지 못해도 부피는 모두 그 재질이다. 켜가 여럿이면 켜마다 더해야 할 넓이는 모른다 */
+  const failed = (why: CutWhy, off: Pick<Cut, 'layers' | 'shape'> = {}): Cut => {
+    if (names.length > 1) return { why, ...off };
+    const [all] = whole(form.layers[0]!).shares!;
+    return { ...(form.layers.length > 1 ? { shares: [{ ...all!, area: NaN }], why } : { shares: [all!] }), ...off };
+  };
+  if (thick.some((t) => !(t >= 0)) || !thick.some((t) => t > 0)) return failed('spot');
+  const of = form.layers.map((l) => names.indexOf(l.name));
+  const layers: Layers = { thick, of, sense: form.use?.sense ?? 0, axes: form.use ? layerAxes(store, job, opts, form.use.axis, form.use.offset) : [] };
+  const sums = names.map((_, k) => thick.reduce((t, x, i) => (of[i] === k ? t + x : t), 0));
+  if (form.varies) return failed('varies');
+  const r = yield* splitLayers(s.solids.map((x) => x.P), vol, layers, g.plate ?? null);
+  if ('why' in r) return failed(r.why, r.why === 'thick' ? { layers: r.layers!, shape: r.shape! } : {});
+  return {
+    shares: r.shares.map((x, k) => {
+      const { name, word } = form.layers[of.indexOf(k)]!;
+      return { name, ...(word ? { word } : {}), ...x, thick: sums[k]! };
+    }),
+  };
+}
+
+/** 이름 붙은 부분마다의 입체. 짝을 찾지 못한 입체가 하나라도 있으면 나누지 않는다 */
+function* byAspect(store: EntityStore, parts: readonly { name: string; at: string }[], pieces: readonly Piece[], vol: number): Generator<void, Cut> {
+  const groups = new Map<string, Mesh3d[]>();
+  for (const p of pieces) {
+    const at = p.from.map((i) => partNames(store, i)).find((x) => x);
+    const hit = new Set(parts.filter((c) => c.at && at?.includes(c.at)).map((c) => c.name));
+    if (hit.size !== 1) return { why: 'spot' };
+    const [name] = hit;
+    const list = groups.get(name!);
+    if (list) list.push(p);
+    else groups.set(name!, [p]);
+  }
+  const shares: NonNullable<Cut['shares']> = [];
+  for (const [name, list] of groups) {
+    const g = yield* gaugeShape(yield* shapeOf(list), '');
+    shares.push({ name, volume: g.is.volume ?? NaN, area: g.is.face ?? NaN });
+  }
+  // 입체 하나의 면을 여러 항목에 나눠 적은 형상은 부분마다 닫혀 있지 않다
+  const sum = shares.reduce((t, x) => t + x.volume, 0);
+  return Math.abs(sum - vol) <= 1e-6 * vol ? { shares } : { why: 'spot' };
+}
+
+/** 켜를 쌓는 축들(장면 좌표). 축 번호는 배치의 x · y · z이고, z면 돌출 입체마다 그 Position의 z축이다 */
+function layerAxes(store: EntityStore, job: ProductJob, opts: GeomOptions, axis: 0 | 1 | 2, offset: number): Axis[] {
+  const world = job.world as unknown as M4;
+  /** 좌표계 m에서 축과 수직인 평면 가운데 축을 따라 at만큼 떨어진 것 */
+  const plane = (m: M4, at: number): Axis => {
+    const col = (k: number): V3 => [m[k * 4]!, m[k * 4 + 1]!, m[k * 4 + 2]!];
+    const along = col(axis);
+    const n = normalize(cross(col((axis + 1) % 3), col((axis + 2) % 3)));
+    const d: V3 = dot(n, along) < 0 ? [-n[0], -n[1], -n[2]] : n;
+    return { d, base: dot(d, [m[12]!, m[13]!, m[14]!]) + dot(d, along) * at };
+  };
+  const g = new Geo(store, opts, newCaches());
+  if (axis !== 2) return [plane(world, axisLine(store, g, job.id, axis) + offset)];
+  const out: Axis[] = [];
+  const walk = (item: ExpressId, m: M4, depth: number): void => {
+    const type = store.typeName(item);
+    if (depth > 8) return;
+    if (type === 'IFCEXTRUDEDAREASOLID' || type === 'IFCEXTRUDEDAREASOLIDTAPERED') {
+      const at = ref(attr(store, item, 'Position'));
+      out.push(plane(at ? mul(m, placementMatrix(store, at)) : m, offset));
+    } else if (type.startsWith('IFCBOOLEAN')) walk(ref(attr(store, item, 'FirstOperand')), m, depth + 1);
+    else if (type === 'IFCMAPPEDITEM') {
+      const info = mappedInfo(g, item);
+      for (const x of info?.items ?? []) walk(x, mul(m, info!.m), depth + 1);
+    }
+  };
+  for (const item of job.items) walk(item, world, 0);
+  return out.length ? out : [plane(world, offset)];
+}
+
+/** 기준선(Axis 표현)이 켜를 쌓는 축에서 놓인 자리(파일 단위). 축과 나란하지 않으면 NaN, 적혀 있지 않으면 배치의 원점 */
+function axisLine(store: EntityStore, g: Geo, id: ExpressId, axis: 0 | 1): number {
+  const shape = ref(attr(store, id, 'Representation'));
+  const rep = refs(attr(store, shape, 'Representations')).find((r) => str(attr(store, r, 'RepresentationIdentifier')).toLowerCase() === 'axis');
+  if (!rep) return 0;
+  const at = refs(attr(store, rep, 'Items')).flatMap((c) => curvePoints(g, c)?.map((p) => p[axis]) ?? [NaN]);
+  return at.length && at.every((v) => Math.abs(v - at[0]!) < 1e-5 / g.opts.lengthToMetre) ? at[0]! : NaN;
+}
+
+/** 형상과 놓인 방향이 같은 두 요소를 나눈 답도 같은지 가리는 열쇠: 재질의 꼴에 기준선의 자리나 형상 부분의 이름을 더한다 */
+export function cutKey(store: EntityStore, id: ExpressId, items: readonly ExpressId[], form: MaterialForm, opts: GeomOptions): string {
+  const names = (list: readonly ExpressId[], depth: number): unknown[] =>
+    list.map((x) => {
+      const rep = store.typeName(x) === 'IFCMAPPEDITEM' && depth < 8 ? ref(attr(store, ref(attr(store, x, 'MappingSource')), 'MappedRepresentation')) : 0;
+      return [partNames(store, x) ?? 0, ...(rep ? names(refs(attr(store, rep, 'Items')), depth + 1) : [])];
+    });
+  const axis = form.k === 'layers' ? form.use?.axis : undefined;
+  const at = axis === 0 || axis === 1 ? axisLine(store, new Geo(store, opts, newCaches()), id, axis) : form.k === 'parts' ? names(items, 0) : 0;
+  return JSON.stringify([form, at]);
+}

@@ -40,12 +40,17 @@ export function toCsv(rows: readonly (readonly (string | number | null | undefin
  * 일람표 머리 가운데 워커가 쓴 화면 낱말(사전 열쇠 — ifc/model paths.ts pathHeader의 클래스·층·형식·재질·재질 두께, schedule.ts COUNT_HEADER).
  * 속성 이름(Name 등 IFC 이름)·「세트.속성」 머리는 파일 글이라 이 낱말과 겹치지 않는다(속성 경로 머리에는 늘 점이 든다)
  */
-const HEADER_WORDS = new Set(['클래스', '층', '형식', '재질', '재질 두께', '개수', ...Object.values(SHAPE_NAMES)]);
+const HEADER_WORDS = new Set(['클래스', '층', '형식', '재질', '재질 두께', '나눈 재질', '개수', ...Object.values(SHAPE_NAMES)]);
 
 /** 머리 칸 → 화면 낱말과 단위 꼬리(「재질 두께 (mm)」 → 「재질 두께」 · 「 (mm)」). 파일 글 머리면 null */
 export function headerWord(cell: string): { word: string; unit: string } | null {
   const m = /^(.*?)( \([^()]*\))?$/.exec(cell)!;
   return HEADER_WORDS.has(m[1]!) ? { word: m[1]!, unit: m[2] ?? '' } : null;
+}
+
+/** 글 칸을 「, 」로 나눈 조각과 그것이 화면 낱말인지(비운 까닭 열은 모두, 「나눈 재질」 열은 공기층 같은 정해진 낱말만) */
+export function cellWords(r: ScheduleResult, col: number, v: string): [text: string, screen: boolean][] {
+  return v.split(', ').map((w) => [w, !!r.words?.includes(col) || !!r.terms?.words.includes(w)]);
 }
 
 /**
@@ -58,7 +63,7 @@ export function scheduleCsv(r: ScheduleResult, text: (ko: string) => string = (k
     return w ? text(w.word) + w.unit : c;
   });
   // 형상 수량을 비운 까닭은 화면 글이라 화면 언어로(53차)
-  const body = r.words ? r.rows.map((row) => row.map((v, i) => (typeof v === 'string' && r.words!.includes(i) ? v.split(', ').map(text).join(', ') : v))) : r.rows;
+  const body = r.words || r.terms ? r.rows.map((row) => row.map((v, i) => (typeof v === 'string' && (r.words?.includes(i) || r.terms?.cols.includes(i)) ? cellWords(r, i, v).map(([w, screen]) => (screen ? text(w) : w)).join(', ') : v))) : r.rows;
   const rows: (string | number | null)[][] = [header, ...body];
   if (r.totals.some((t) => t !== null)) {
     const t: (string | number | null)[] = r.totals.map((x) => x);

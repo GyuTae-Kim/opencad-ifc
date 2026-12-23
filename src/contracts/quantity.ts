@@ -43,6 +43,39 @@ export interface ShapeMatch {
   unit: string;
   same: boolean;
 }
+/** 재질 하나의 몫(56차 — 모형 단위) */
+export interface MaterialShare {
+  /** 재질 이름(파일 글) */
+  name: string;
+  /** name이 화면 낱말이다(공기층 · 재질이 적히지 않은 켜) */
+  word?: true;
+  volume: number;
+  /** 켜의 넓은 쪽 면의 넓이 */
+  area?: number;
+  /** 켜의 두께(같은 재질의 켜는 더한다) */
+  thickness?: number;
+}
+/**
+ * 형상을 재질마다 나눈 것(56차). 몫을 더하면 요소의 부피다. 나누지 못했으면 shares가 없고 reason이 까닭(사전 열쇠).
+ * 둘 다 있으면 재질이 하나뿐이라 부피는 그 재질의 것이지만, 켜가 여럿인데 자르지 못해 켜마다 더한 넓이(area)를 비운 것이다
+ */
+export interface MaterialSplit {
+  shares?: MaterialShare[];
+  reason?: string;
+  /** 켜의 두께를 더한 것과 형상의 두께가 다르면 그 둘 */
+  layers?: number;
+  shape?: number;
+  /** 부피 · 넓이 · 길이 단위 */
+  units: [volume: string, area: string, length: string];
+}
+/** 넓은 면이 없는 까닭(사전 열쇠) */
+export const NO_PLATE = '납작한 판이 아님';
+/** 재질마다 나누지 못한 까닭 가운데 화면이 갈라 보는 것(사전 열쇠) */
+export const NO_CUT = '재질이 적혀 있지 않음';
+/** 재질 이름이 없는 켜의 이름(사전 열쇠) */
+export const AIR_LAYER = '공기층';
+export const UNNAMED_LAYER = '재질이 적히지 않은 켜';
+
 /** 요소 하나의 답(질의 measure) */
 export interface ShapeQuantity {
   id: ExpressId;
@@ -50,6 +83,8 @@ export interface ShapeQuantity {
   matches: ShapeMatch[];
   /** 함께 물은 요소 가운데 이것을 부품으로 품은 것도 값을 낸 것들(합에서 두 번 세지 않게) */
   within?: ShapeKey[];
+  /** 재질마다의 몫. 부피를 비운 요소에는 없다 */
+  split?: MaterialSplit;
 }
 /** 아직 다 셈하지 못했다 — 같은 질의를 다시 보내면 이어서 셈한다(사이사이 다른 질의가 끼어든다) */
 export interface Measuring {

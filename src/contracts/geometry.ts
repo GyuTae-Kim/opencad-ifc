@@ -23,6 +23,8 @@ export interface GeometryPiece {
   matrix?: Float64Array;
   color: Rgba;
   style?: ExpressId;
+  /** 이 그물이 온 항목들(바깥 사상 항목부터 안쪽 항목까지). 항목마다 따로 만든 때만(GeomOptions.apart) — 형상 부분의 이름과 재질을 잇는다(56차) */
+  from?: ExpressId[];
 }
 export interface ProductGeometry { id: ExpressId; pieces: GeometryPiece[]; bbox: Float32Array; status: 'ok' | 'partial' | 'failed' }
 export interface GeometryBatch {

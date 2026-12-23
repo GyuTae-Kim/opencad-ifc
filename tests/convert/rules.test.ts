@@ -30,7 +30,7 @@ describe('schedule choice (same names and defaults as the app dialog)', () => {
   it('starts like the app: no grouping, Name · 클래스 · 층, no extra paths', () => {
     expect(DEFAULT_TARGET).toEqual({ cls: -1, group: 0, columns: [0, 1, 2], extra: '', sums: '' });
     expect(DEFAULT_COLUMNS.map((i) => COLUMN_PRESETS[i]![0])).toEqual(['Name', '클래스', '층']);
-    expect(GROUP_CHOICES.map(groupLabel)).toEqual(['묶지 않음', '클래스', '층', '형식', '재질']);
+    expect(GROUP_CHOICES.map(groupLabel)).toEqual(['묶지 않음', '클래스', '층', '형식', '재질', '나눈 재질']);
   });
 
   it('reads the form values defensively', () => {

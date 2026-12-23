@@ -11,10 +11,13 @@ export const guid = (n: number): string => String(n).padStart(22, '0');
 
 /** 입체 하나(요소의 좌표, mm) */
 export type Item =
-  /** 상자 */
-  | { box: V3; at?: V3 }
+  /** 상자. down이면 윗면에서 아래로 뻗은 돌출로 적는다(Position의 z축이 아래) */
+  | { box: V3; at?: V3; down?: boolean }
   /** z로 뻗은 기둥: 밑면의 점들 */
   | { poly: [number, number][]; h: number; at?: V3 }
+  /** 앞에서 본 꼴(x, z)을 y로 두께만큼 민 판 · 옆에서 본 꼴(y, z)을 x로 민 것 */
+  | { front: [number, number][]; thick: number; at?: V3 }
+  | { side: [number, number][]; long: number; at?: V3 }
   /** 둥근 막대나 관(x로 뻗음) */
   | { rod: number; wall?: number; long: number; at?: V3 }
   /** 상자의 여섯 면을 따로 적은 닫힌 껍질. skip이면 그 면을 뺀다 */
@@ -23,6 +26,16 @@ export type Item =
   | { less: [V3, V3]; by: [V3, V3] }
   /** 원호를 따라 쓴 관(엘보): 관의 반지름, 굽은 반지름 */
   | { elbow: number; bend: number };
+
+/** 재질(56차) */
+export type Mat =
+  | string
+  /** 켜: 이름(null이면 재질 없음) · 두께 · IsVentilated. use = 쌓는 축, 쪽, 기준선에서 떨어진 길이. slant면 두께가 자리마다 다른 켜 */
+  | { layers: [name: string | null, thick: number, air?: 'T' | 'U'][]; use?: [axis: 1 | 2 | 3, sense: 1 | -1, offset: number]; set?: string; slant?: boolean }
+  /** 이름 붙은 부분과 그 재질 · 목록 · 단면마다 */
+  | { parts: [name: string, mat: string][] }
+  | { list: string[] }
+  | { profiles: string[] };
 
 export interface El {
   g: number;
@@ -38,6 +51,11 @@ export interface El {
   cuts?: [size: V3, at: V3][];
   /** 수량: 세트 이름, [이름, 종류, 파일 단위의 수] */
   qty?: [set: string, list: [name: string, kind: 'VOLUME' | 'AREA' | 'LENGTH', value: number][]];
+  mat?: Mat;
+  /** 기준선(Axis 표현)의 점들 */
+  line?: [number, number][];
+  /** 형상 부분의 이름과 그 항목 번호들 */
+  aspects?: [name: string, items: number[]][];
   /** 이 요소가 부품인 전체의 g */
   of?: number;
 }
@@ -64,12 +82,31 @@ export function solidIfc(els: readonly El[], { unit = 'mm', schema = 'IFC4', rel
   const project = add(`IFCPROJECT('${guid(9001)}',$,'P',$,$,$,$,(${ctx}),${add(`IFCUNITASSIGNMENT((${units}))`)})`);
   const extrude = (profile: string, at: V3, h: number, z?: V3, x?: V3): string => add(`IFCEXTRUDEDAREASOLID(${profile},${axis(at, z, x)},${dir([0, 0, 1])},${L(h)})`);
   const box = (s: V3, at: V3 = [0, 0, 0]): string => extrude(add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${add(`IFCAXIS2PLACEMENT2D(${pt([s[0] / 2, s[1] / 2])},$)`)},${L(s[0])},${L(s[1])})`), at, s[2]);
+  const mats = new Map<string, string>();
+  const old = schema === 'IFC2X3';
+  const matter = (n: string): string => mats.get(n) ?? (mats.set(n, add(`IFCMATERIAL('${n}'${old ? '' : ',$,$'})`)), mats.get(n)!);
+  const material = (m: Mat): string => {
+    if (typeof m === 'string') return matter(m);
+    if ('list' in m) return add(`IFCMATERIALLIST((${m.list.map(matter)}))`);
+    if ('parts' in m) return add(`IFCMATERIALCONSTITUENTSET($,$,(${m.parts.map(([n, x]) => add(`IFCMATERIALCONSTITUENT('${n}',$,${matter(x)},$,$)`))}))`);
+    if ('profiles' in m) return add(`IFCMATERIALPROFILESET($,$,(${m.profiles.map((x) => add(`IFCMATERIALPROFILE($,$,${matter(x)},${add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,$,${L(100)},${L(100)})`)},$,$)`))}),$)`);
+    const layers = m.layers.map(([n, t, air]) => add(`IFCMATERIALLAYER${m.slant ? 'WITHOFFSETS' : ''}(${n === null ? '$' : matter(n)},${L(t)},${air ? `.${air}.` : '$'}${old ? '' : ',$,$,$,$'}${m.slant ? `,.AXIS3.,(${L(0)},${L(30)})` : ''})`));
+    const set = add(`IFCMATERIALLAYERSET((${layers}),${m.set ? `'${m.set}'` : '$'}${old ? '' : ',$'})`);
+    return m.use ? add(`IFCMATERIALLAYERSETUSAGE(${set},.AXIS${m.use[0]}.,.${m.use[1] > 0 ? 'POSITIVE' : 'NEGATIVE'}.,${L(m.use[2])}${old ? '' : ',$'})`) : set;
+  };
   const item = (it: Item): string => {
+    if ('box' in it && it.down) {
+      const [s, o] = [it.box, it.at ?? [0, 0, 0]];
+      return extrude(add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${add(`IFCAXIS2PLACEMENT2D(${pt([s[0] / 2, -s[1] / 2])},$)`)},${L(s[0])},${L(s[1])})`), [o[0]!, o[1]!, o[2]! + s[2]], s[2], [0, 0, -1], [1, 0, 0]);
+    }
     if ('box' in it) return box(it.box, it.at);
     if ('less' in it) return add(`IFCBOOLEANRESULT(.DIFFERENCE.,${box(...it.less)},${box(...it.by)})`);
     if ('rod' in it) return extrude(add(it.wall ? `IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,$,${L(it.rod)},${L(it.wall)})` : `IFCCIRCLEPROFILEDEF(.AREA.,$,$,${L(it.rod)})`), it.at ?? [0, 0, 0], it.long, [1, 0, 0], [0, 1, 0]);
     if ('elbow' in it) return add(`IFCREVOLVEDAREASOLID(${add(`IFCCIRCLEPROFILEDEF(.AREA.,$,$,${L(it.elbow)})`)},${axis([0, 0, 0])},${add(`IFCAXIS1PLACEMENT(${pt([it.bend, 0, 0])},${dir([0, 1, 0])})`)},${Math.PI / 2})`);
-    if ('poly' in it) return extrude(add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${add(`IFCPOLYLINE((${[...it.poly, it.poly[0]!].map(pt)}))`)})`), it.at ?? [0, 0, 0], it.h);
+    const ring = (p: [number, number][]): string => add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${add(`IFCPOLYLINE((${[...p, p[0]!].map(pt)}))`)})`);
+    if ('poly' in it) return extrude(ring(it.poly), it.at ?? [0, 0, 0], it.h);
+    if ('front' in it) return extrude(ring(it.front.map(([x, z]) => [x, -z])), it.at ?? [0, 0, 0], it.thick, [0, 1, 0], [1, 0, 0]);
+    if ('side' in it) return extrude(ring(it.side), it.at ?? [0, 0, 0], it.long, [1, 0, 0], [0, 1, 0]);
     const [o, s] = [it.at ?? [0, 0, 0], it.shell];
     const v = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => pt([o[0]! + (i & 1 ? s[0] : 0), o[1]! + (i & 2 ? s[1] : 0), o[2]! + (i & 4 ? s[2] : 0)]));
     const faces = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]].filter((_, i) => i !== it.skip).map((r) => add(`IFCFACE((${add(`IFCFACEOUTERBOUND(${add(`IFCPOLYLOOP((${(it.flip ? [...r].reverse() : r).map((i) => v[i])}))`)},.T.)`)}))`));
@@ -89,12 +126,15 @@ export function solidIfc(els: readonly El[], { unit = 'mm', schema = 'IFC4', rel
     let shape = '$';
     if (e.items) {
       let body: string;
+      let made: string[] = [];
       if (e.map) {
         const { scale = 1, mirror, at: to = [0, 0, 0], key = JSON.stringify(e.items) } = e.map;
-        if (!maps.has(key)) maps.set(key, add(`IFCREPRESENTATIONMAP(${axis([0, 0, 0])},${rep(e.items.map(item))})`));
+        if (!maps.has(key)) maps.set(key, add(`IFCREPRESENTATIONMAP(${axis([0, 0, 0])},${rep((made = e.items.map(item)))})`));
         body = rep([add(`IFCMAPPEDITEM(${maps.get(key)},${add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D(${dir([1, 0, 0])},${dir([0, mirror ? -1 : 1, 0])},${pt(to)},${real(scale)},${dir([0, 0, 1])})`)})`)], 'MappedRepresentation');
-      } else body = rep(e.items.map(item));
-      shape = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${body}))`);
+      } else body = rep((made = e.items.map(item)));
+      const line = e.line && add(`IFCSHAPEREPRESENTATION(${ctx},'Axis','Curve2D',(${add(`IFCPOLYLINE((${e.line.map(pt)}))`)}))`);
+      shape = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${line ? `${line},` : ''}${body}))`);
+      for (const [name, at] of e.aspects ?? []) add(`IFCSHAPEASPECT((${rep(at.map((i) => made[i]!))}),'${name}',$,.T.,${shape})`);
     }
     const cls = e.cls ?? 'IFCWALL';
     const tail = schema === 'IFC2X3' ? (cls === 'IFCSLAB' ? '$,$' : '$') : cls === 'IFCREINFORCINGBAR' ? '$,$,$,$,$,$,$' : cls === 'IFCSPACE' ? '$,.ELEMENT.,$,$' : cls === 'IFCELEMENTASSEMBLY' ? '$,$,$' : '$,$';
@@ -104,6 +144,7 @@ export function solidIfc(els: readonly El[], { unit = 'mm', schema = 'IFC4', rel
       const hole = add(`IFCOPENINGELEMENT('${guid(e.g * 100 + i)}',$,'개구부',$,$,${add(`IFCLOCALPLACEMENT(${at},${axis([0, 0, 0])})`)},${add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep([box(size, p)])}))`)},$${schema === 'IFC2X3' ? '' : ',.OPENING.'})`);
       link('IFCRELVOIDSELEMENT', `${id},${hole}`);
     });
+    if (e.mat) link('IFCRELASSOCIATESMATERIAL', `(${id}),${material(e.mat)}`);
     if (e.qty) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCELEMENTQUANTITY('${guid(7000 + e.g)}',$,'${e.qty[0]}',$,$,(${e.qty[1].map(([n, kind, v]) => add(`IFCQUANTITY${kind}('${n}',$,$,${real(v)}${schema === 'IFC2X3' ? '' : ',$'})`))}))`)}`);
   }
   for (const whole of new Set(els.flatMap((e) => (e.of === undefined ? [] : [e.of])))) link('IFCRELAGGREGATES', `${own.get(whole)},(${els.filter((e) => e.of === whole).map((e) => own.get(e.g))})`);

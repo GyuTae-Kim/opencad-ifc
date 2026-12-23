@@ -124,7 +124,8 @@ export type PropPath =
   | { attr: string }
   | { pset: string; prop: string }
   | { qto: string; q: string }
-  | { material: 'name' | 'thickness' }
+  /** part: 형상을 재질의 켜(부분)마다 나눈 낱낱의 재질 — 일람표에서 요소 하나가 재질마다 한 줄씩 나온다(56차) */
+  | { material: 'name' | 'thickness' | 'part' }
   | { cls: true }
   | { storey: true }
   | { type: true }
@@ -145,6 +146,14 @@ export interface ScheduleResult {
   blank?: [reason: string, count: number][];
   /** 전체와 부품이 함께 들어 부품의 형상 수량 합계 칸을 비운 요소 수(53차) */
   nested?: number;
+  /** 요소 수(재질마다 나눠 줄이 요소보다 많은 표만 — 56차) */
+  elements?: number;
+  /** 「나눈 재질」 칸에서 화면 낱말인 글(공기층 등 — 56차)과 그 열 번호. 같은 열의 다른 칸은 파일 글이다 */
+  terms?: { cols: number[]; words: string[] };
+  /** 재질마다 나눌 수 없어 비운 합계 열 번호(56차) */
+  undivided?: number[];
+  /** 재질마다 나누지 못해 통째로 한 줄에 둔 요소의 까닭(사전 열쇠)과 수(56차) */
+  whole?: [reason: string, count: number][];
 }
 /** 속성별 색칠 결과: 값 → 요소 id들 */
 export interface ColorByResult {

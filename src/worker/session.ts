@@ -74,7 +74,7 @@ export class ModelSession {
           return await this.open(msg.req, msg.model, msg.name, msg.bytes, msg.opts.geometry);
         case 'query': {
           const { q } = msg;
-          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' ? await this.measure(q.ids) : ((await this.gauged(q)) ?? this.query(q));
+          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' ? await this.measure(q) : ((await this.gauged(q)) ?? this.query(q));
           return this.post({ t: 'result', req, value }, q.q === 'meshes' ? batchTransfers(value as GeometryBatch) : transfersOf(this.lastTransfer));
         }
         case 'edit':
@@ -216,18 +216,19 @@ export class ModelSession {
     this.lastTransfer = undefined;
     return (doc.book ??= new QuantityBook(doc.store, doc.geom));
   }
-  private async measure(ids: Uint32Array): Promise<unknown> {
+  private async measure({ ids, split }: MeasureQuery): Promise<unknown> {
     const book = await this.book();
-    return book.step(ids) ?? book.answer(ids);
+    return book.step(ids, split) ?? book.answer(ids);
   }
-  /** 형상 경로가 든 일람표·색칠이면 그 요소들을 먼저 셈한다. 다 셈하기 전이면 그 진행(Measuring) */
+  /** 형상 경로가 든 일람표·색칠과 재질마다 나눈 일람표(56차)면 그 요소들을 먼저 셈한다. 다 셈하기 전이면 그 진행(Measuring) */
   private async gauged(q: Exclude<Query, IdsQuery | MeasureQuery>): Promise<unknown> {
     const paths: PropPath[] = q.q === 'schedule' ? [...q.spec.groupBy, ...q.spec.columns, ...q.spec.sum] : q.q === 'colorBy' ? [q.path] : [];
-    if (!paths.some((p) => 'shape' in p)) return null;
+    const split = q.q === 'schedule' && paths.some((p) => 'material' in p && p.material === 'part');
+    if (!split && !paths.some((p) => 'shape' in p)) return null;
     const doc = this.need();
     const of = JSON.stringify(q);
     const ids = doc.asked?.of === of ? doc.asked.ids : q.q === 'schedule' ? search(doc.store, q.spec.filter) : colorTargets(doc.store);
-    const left = (await this.book()).step(ids);
+    const left = (await this.book()).step(ids, split);
     doc.asked = left ? { of, ids } : undefined;
     return left;
   }

@@ -243,9 +243,9 @@ export class ModelClient {
   schedule(spec: ScheduleSpec, watch?: Watch): Promise<ScheduleResult> {
     return this.gauged<ScheduleResult>({ q: 'schedule', spec }, watch);
   }
-  /** 요소들의 형상에서 셈한 수량(53차) */
+  /** 요소들의 형상에서 셈한 수량(53차)과 재질마다 나눈 몫(56차) */
   measure(ids: Uint32Array, watch?: Watch): Promise<ShapeQuantity[]> {
-    return this.gauged<ShapeQuantity[]>({ q: 'measure', ids }, watch);
+    return this.gauged<ShapeQuantity[]>({ q: 'measure', ids, split: true }, watch);
   }
   /** 형상을 셈해야 하는 질의: 워커가 잠깐씩 나눠 셈하고 진행을 답하면 다시 묻는다(사이사이 다른 질의가 끼어든다). 그만두면 Cancelled */
   private async gauged<T extends object>(q: Query, watch?: Watch): Promise<T> {

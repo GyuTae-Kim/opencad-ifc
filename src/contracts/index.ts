@@ -11,5 +11,5 @@ export type * from './quantity';
 export type * from './idscheck';
 export type { TieData } from './clash';
 export { TIE, TIED } from './clash';
-export { NO_MATERIAL, NO_SHAPE, SHAPE_NAMES } from './quantity';
+export { AIR_LAYER, NO_CUT, NO_MATERIAL, NO_PLATE, NO_SHAPE, SHAPE_NAMES, UNNAMED_LAYER } from './quantity';
 export { TREE_HAS_GEOMETRY, TREE_OPENING, TREE_SPACE, TREE_SPATIAL } from './model';
