@@ -3,15 +3,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // 다섯 언어 사전을 번역기에 넣는다(화면 언어의 수 꼴과 글)
 import '../../site/i18n.mjs';
 import { IfcApp, readBytes } from '../../src/app/app';
-import { ModelClient, type WorkerLike } from '../../src/app/client';
+import { ModelClient } from '../../src/app/client';
 import { scheduleCsv } from '../../src/app/csv';
 import { editCommand, fixedWhy, inputType, parseBounds, parseInput, propsView, replaceProps, withSameType, type PropsHost } from '../../src/app/propsview';
 import { fmtCount, fmtValue, readNumber } from '../../src/app/format';
 import { relationsView } from '../../src/app/relationsview';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
-import type { EditCommand, PropertyView, PropPath, RelationItem, ScheduleResult, ToModel } from '../../src/contracts';
-import { ModelSession } from '../../src/worker/session';
+import type { EditCommand, PropertyView, PropPath, RelationItem, ScheduleResult } from '../../src/contracts';
 import { wallInfo, until } from './fakes';
+import { LocalWorker } from './localworker';
 
 afterEach(() => {
   setScreenLanguage('ko');
@@ -550,25 +550,6 @@ describe('property panel', () => {
   });
 });
 
-/** 모델 워커 대역: 메시지를 같은 스레드의 ModelSession(실제 해석·모델 색인·질의)에 넘긴다(답은 다음 시계 차례에) */
-class SessionWorker implements WorkerLike {
-  onmessage: ((ev: MessageEvent) => unknown) | null = null;
-  onerror: ((ev: ErrorEvent) => unknown) | null = null;
-  onmessageerror: ((ev: MessageEvent) => unknown) | null = null;
-  terminated = false;
-  private readonly session = new ModelSession((data) => {
-    setTimeout(() => {
-      if (!this.terminated) this.onmessage?.({ data } as MessageEvent);
-    }, 0);
-  });
-  postMessage(message: unknown): void {
-    void Promise.resolve().then(() => this.session.receive(message as ToModel));
-  }
-  terminate(): void {
-    this.terminated = true;
-  }
-}
-
 const gid = (n: number) => '0' + String(n).padStart(21, '0');
 /** 각도 단위가 도(IfcConversionBasedUnit DEGREE)인 IFC4: 형상 있는 벽 둘에 각도·범위·큰 정수·큰 길이 속성과 길이 수량 */
 const NUMBERS_IFC = `ISO-10303-21;
@@ -673,7 +654,7 @@ describe('number and angle text with the real model session', () => {
   it('shows how it reads a typed comma before applying, refuses what it cannot read, and writes that value into the IFC', async () => {
     document.body.innerHTML = '<div id="app"></div>';
     const root = document.getElementById('app')!;
-    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new LocalWorker() }), noViewer: true });
     app.mount();
     await expect(app.openFile(new Blob([NUMBERS_IFC]), 'numbers.ifc')).resolves.toBe(true);
     app.select([100, 101]);
@@ -709,7 +690,7 @@ describe('number and angle text with the real model session', () => {
   it('compares with the number typed in a search, not with the digits before its comma', async () => {
     document.body.innerHTML = '<div id="app"></div>';
     const root = document.getElementById('app')!;
-    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new LocalWorker() }), noViewer: true });
     app.mount();
     await expect(app.openFile(new Blob([NUMBERS_IFC]), 'numbers.ifc')).resolves.toBe(true);
     const panel = root.querySelector('.search')!;
@@ -750,7 +731,7 @@ describe('number and angle text with the real model session', () => {
   it('shows the same numbers and angle text in the property panel as the colour legend, the schedule preview and its CSV', async () => {
     document.body.innerHTML = '<div id="app"></div>';
     const root = document.getElementById('app')!;
-    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new LocalWorker() }), noViewer: true });
     app.mount();
     await expect(app.openFile(new Blob([NUMBERS_IFC]), 'numbers.ifc')).resolves.toBe(true);
     app.select([100]);
@@ -856,7 +837,7 @@ describe('colour legend order with the real model session (14차)', () => {
   it('lists storeys from the lowest up like the schedule, keeps the worker order and puts elements without a value last as 「(값 없음)」', async () => {
     document.body.innerHTML = '<div id="app"></div>';
     const root = document.getElementById('app')!;
-    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new SessionWorker() }), noViewer: true });
+    const app = new IfcApp(root, { client: new ModelClient({ createModelWorker: () => new LocalWorker() }), noViewer: true });
     app.mount();
     await expect(app.openFile(new Blob([legendIfc()]), 'legend.ifc')).resolves.toBe(true);
     const legend = async (path: PropPath): Promise<string[]> => {

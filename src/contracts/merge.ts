@@ -56,6 +56,8 @@ export interface MergeNote {
     | 'silent'
     /** 단위를 따로 적은 속성·수량 */
     | 'unit'
+    /** 길이의 단위가 다른데 형이 길이가 아니라 그대로 두는 속성의 수와 글 치수(60차. detail: 그 파일의 길이 단위) */
+    | 'plain'
     /** 처음 연 파일의 프로젝트에 더한 형상 문맥 */
     | 'context'
     /** 빠진 지도 좌표 변환 */
@@ -63,11 +65,49 @@ export interface MergeNote {
     /** 프로젝트에만 붙어 함께 빠진 속성·분류 */
     | 'project'
     /** 없는 개체를 가리키던 참조(그대로 둔다) */
-    | 'missing';
+    | 'missing'
+    /** 파일 머리에 적혔지만 남지 않는 작성자·조직·프로그램(60차. detail: 적힌 글) */
+    | 'head'
+    /** 같은 층 묶기(60차 — write/storeys.ts): 앞 파일의 층에 묶은 층(of: 따로 두는 층). 둘 다 0이면 층이 없는 파일이다 */
+    | 'group'
+    /** 층을 따로 두는 까닭(MergeApart)마다의 수. detail은 층의 이름들 */
+    | MergeApart
+    /** 건물의 이름이 다른데 묶은 층. detail은 두 이름 */
+    | 'groupHouse'
+    /** 묶은 층에 같은 이름의 것이 이미 있고 내용이 달라 빼는 속성·수량 세트. detail은 세트의 이름들 */
+    | 'groupSet'
+    /** 설명·긴 이름처럼 층에 적힌 글이 묶은 층과 달라 빠지는 층. detail은 층의 이름들 */
+    | 'groupText'
+    /** 요소의 자리를 지키려고 묶은 층의 배치에서 다시 적은 배치 */
+    | 'groupSeat'
+    /** 층이 모두 묶여 비는 건물. detail은 건물의 이름들 */
+    | 'groupEmpty';
   n: number;
   of?: number;
   detail?: string;
 }
+/** 층을 묶지 않고 따로 두는 까닭 */
+export type MergeApart =
+  /** 앞 파일에 이름이 같은 층이 없다 */
+  | 'apartNew'
+  /** 이름은 같은데 높이가 다르다 */
+  | 'apartLevel'
+  /** 놓인 높이는 같은데 적힌 높이(Elevation)가 다르다 */
+  | 'apartSaid'
+  /** 이름과 높이가 같은 층이 한쪽에 둘 이상이다 */
+  | 'apartTwice'
+  /** 이름이 없다 */
+  | 'apartBlank'
+  /** 어느 한쪽의 높이를 알 수 없다(배치도 Elevation도 없거나, 배치를 셈할 수 없다) */
+  | 'apartHigh'
+  /** 층 안의 층이거나, 프로젝트에 이어지지 않았거나, CompositionType(부분·복합)이 다르다 */
+  | 'apartPart'
+  /** 이름이 다른 건물의 층이거나, 앞 파일의 층만 건물에 들어 있지 않다 */
+  | 'apartHouse'
+  /** 층에 제 형상이 있다 */
+  | 'apartShape'
+  /** 옮겨도 되는지 모르는 관계가 가리킨다(detail: 층의 이름과 클래스) */
+  | 'apartLink';
 
 /** 모형에 적힌 단위 하나(kind는 LENGTHUNIT 등) */
 export interface MergeUnit {
@@ -88,6 +128,27 @@ export interface MergeContext {
   /** 하위 문맥 [같은 것인지 가리는 글, 번호] */
   subs: [string, ExpressId][];
 }
+/** 묶을 층을 찾을 때 견주는 층 하나(60차 — write/storeys.ts) */
+export interface MergeStorey {
+  id: ExpressId;
+  /** 견줄 이름(앞뒤 빈칸과 대소문자를 턴 것) */
+  name: string;
+  /** CompositionType */
+  kind: string;
+  /** 층 바닥의 높이와 적힌 높이(건물 + Elevation, 없으면 NaN). m */
+  z: number;
+  said: number;
+  /** 든 건물의 견줄 이름('' 이름이 없음, null 건물이 없음)과 적힌 이름 */
+  house: string | null;
+  houseName: string;
+  /** 층의 배치(없으면 0)와 그 행렬(처음 연 파일의 단위) */
+  seat: ExpressId;
+  at: number[];
+  /** 붙어 있는 속성·수량 세트의 이름과 내용 */
+  sets: [string, string][];
+  /** 설명·형식 글·긴 이름 */
+  texts: string[];
+}
 /** 앞에 담은 것: 처음 연 파일에서 시작해 파일을 더할 때마다 자란다 */
 export interface MergeBase {
   stops: MergeStop[];
@@ -107,6 +168,8 @@ export interface MergeBase {
   missing: number;
   /** 처음 연 파일의 프로젝트에 더할 형상 문맥 */
   added: ExpressId[];
+  /** 앞에 담은 층들. 같은 층을 묶을 때만 있다(60차) */
+  storeys?: MergeStorey[];
 }
 /** 모형 좌표(m)에서 더할 파일을 놓을 자리: X = R(x) + at */
 export interface MergeSeat {
@@ -123,7 +186,8 @@ export interface MergePart {
   blob?: Blob;
 }
 export type MergeStep =
-  | { do: 'base' }
+  /** group이면 이름과 높이가 같은 층을 묶는다(60차) */
+  | { do: 'base'; group?: boolean }
   | { do: 'part'; base: MergeBase; seat: MergeSeat; write: boolean }
   /** 처음 연 파일의 바이트 사이에 조각들을 끼운 파일(MergedFile) */
   | { do: 'file'; base: MergeBase; blobs: Blob[]; zip: boolean };

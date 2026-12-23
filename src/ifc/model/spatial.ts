@@ -71,8 +71,43 @@ export function spatialTree(store: EntityStore, opts: SpatialOptions = {}): Spat
   return (c.tree = buildSpatialTree(store, placement ? { ...opts, placement } : opts));
 }
 
+/**
+ * 층 바닥의 모형 z(m — 장면 = 모형 − shift인 모형 좌표, 형상·섹션 박스 「범위 입력」과 같은 기준. 11차). 층 목록 높이(storeys[].elevation)와
+ * 층 평면 절단(app section.ts planCutZ)이 이 값을 쓴다. 근거(IFC2X3 IfcBuildingStorey 명세 글): Elevation은 「건물의 0,00 내부 기준 높이에 대한
+ * 이 층 바닥의 높이」이고, 배치(IfcLocalPlacement)는 「모든 형상 표현이 참조하는 국소 좌표계」로 건물(또는 층)에 대해 놓인다 — 명세는 둘을 잇지 않는다.
+ * 결정(2026-12-21 — 원칙: 자르는 높이는 그려진 형상과 같은 좌표에서): 층 요소는 층 배치에 대해 놓이므로, 건물의 어느 층 배치든 건물 높이와 다르면
+ * (층 배치가 층 높이를 싣는 파일) 그 건물 층들은 층 배치의 세계 z를 바닥으로 본다 — 건물을 들어 올린 파일, Elevation을 다른 기준(해발 등)으로 적은
+ * 파일도 형상과 맞는다. 건물의 층 배치가 모두 건물 높이 그대로면(층 높이를 요소 배치가 싣는 파일) 명세대로 건물 높이 + Elevation,
+ * 층 배치를 모르면 건물 높이(모르면 0) + Elevation, 둘 다 없으면 NaN(모름). 10차까지는 Elevation만 보아(없을 때만 배치) 건물을 올린 파일·
+ * Elevation 기준이 다른 파일에서 층 평면이 형상과 다른 높이를 잘랐고 층 목록 높이도 섹션 박스 좌표와 기준이 달랐다.
+ * 겹친 파일을 합치며 같은 층을 묶을 때(60차 — write/storeys.ts)도 이 셈을 쓴다. heightOf는 배치의 모형 z(없으면 undefined), ground는 배치가 없는 건물의 높이다.
+ * z는 층 바닥, said는 적힌 높이(건물 + Elevation. Elevation이 없으면 NaN)
+ */
+export function storeyLevels(store: EntityStore, parentOf: ReadonlyMap<ExpressId, ExpressId>, heightOf: (id: ExpressId) => number | undefined, ground = 0): (id: ExpressId) => { z: number; said: number } {
+  const metre = modelUnits(store).toMetre;
+  // 층이 든 건물(IFC4X3 시설) — Elevation의 기준(건물의 0,00). 없으면 0
+  const buildingOf = (id: ExpressId): ExpressId => {
+    let p = parentOf.get(id);
+    for (let guard = 0; p !== undefined && guard < 10_000; guard++, p = parentOf.get(p)) if (isA(store, p, 'IfcBuilding') || isA(store, p, 'IfcFacility')) return p;
+    return 0;
+  };
+  // 층 배치가 층 높이를 싣는 건물
+  const carries = new Set<ExpressId>();
+  for (const name of ['IfcBuildingStorey', 'IfcFacilityPart'])
+    for (const st of idsOf(store, name)) {
+      const b = buildingOf(st);
+      const own = heightOf(st);
+      if (own !== undefined && Math.abs(own - (heightOf(b) ?? ground)) > SAME_HEIGHT) carries.add(b);
+    }
+  return (id) => {
+    const b = buildingOf(id);
+    const own = heightOf(id);
+    const said = (heightOf(b) ?? ground) + numOf(attr(store, id, 'Elevation')) * metre;
+    return { said, z: own !== undefined && (carries.has(b) || !Number.isFinite(said)) ? own : said };
+  };
+}
+
 export function buildSpatialTree(store: EntityStore, opts: SpatialOptions = {}): SpatialTree {
-  const units = modelUnits(store);
   const parentOf = new Map<ExpressId, ExpressId>();
   const children = new Map<ExpressId, ExpressId[]>();
   const openings = new Set<ExpressId>();
@@ -138,43 +173,13 @@ export function buildSpatialTree(store: EntityStore, opts: SpatialOptions = {}):
   const nodeOf = new Map<ExpressId, number>();
   const storeyRows: { node: number; id: ExpressId; name: string; elevation: number }[] = [];
 
-  /**
-   * 층 바닥의 모형 z(m — 장면 = 모형 − shift인 모형 좌표, 형상·섹션 박스 「범위 입력」과 같은 기준. 11차). 층 목록 높이(storeys[].elevation)와
-   * 층 평면 절단(app section.ts planCutZ)이 이 값을 쓴다. 근거(IFC2X3 IfcBuildingStorey 명세 글): Elevation은 「건물의 0,00 내부 기준 높이에 대한
-   * 이 층 바닥의 높이」이고, 배치(IfcLocalPlacement)는 「모든 형상 표현이 참조하는 국소 좌표계」로 건물(또는 층)에 대해 놓인다 — 명세는 둘을 잇지 않는다.
-   * 결정(2026-12-21 — 원칙: 자르는 높이는 그려진 형상과 같은 좌표에서): 층 요소는 층 배치에 대해 놓이므로, 건물의 어느 층 배치든 건물 높이와 다르면
-   * (층 배치가 층 높이를 싣는 파일) 그 건물 층들은 층 배치의 세계 z를 바닥으로 본다 — 건물을 들어 올린 파일, Elevation을 다른 기준(해발 등)으로 적은
-   * 파일도 형상과 맞는다. 건물의 층 배치가 모두 건물 높이 그대로면(층 높이를 요소 배치가 싣는 파일) 명세대로 건물 높이 + Elevation,
-   * 층 배치를 모르면 건물 높이(모르면 0) + Elevation, 둘 다 없으면 NaN(모름). 10차까지는 Elevation만 보아(없을 때만 배치) 건물을 올린 파일·
-   * Elevation 기준이 다른 파일에서 층 평면이 형상과 다른 높이를 잘랐고 층 목록 높이도 섹션 박스 좌표와 기준이 달랐다
-   */
+  // 층 바닥의 모형 z(m — storeyLevels)
   const heightOf = (id: ExpressId): number | undefined => {
     const z = id ? opts.placement?.(id)?.[2] : undefined;
     return z !== undefined && Number.isFinite(z) ? z : undefined;
   };
-  // 층이 든 건물(IFC4X3 시설) — Elevation의 기준(건물의 0,00). 없으면 0
-  const buildingOf = (id: ExpressId): ExpressId => {
-    let p = parentOf.get(id);
-    for (let guard = 0; p !== undefined && guard < 10_000; guard++, p = parentOf.get(p)) if (isA(store, p, 'IfcBuilding') || isA(store, p, 'IfcFacility')) return p;
-    return 0;
-  };
-  // 층 배치가 층 높이를 싣는 건물
-  const carries = new Set<ExpressId>();
-  if (opts.placement)
-    for (const name of ['IfcBuildingStorey', 'IfcFacilityPart'])
-      for (const st of idsOf(store, name)) {
-        const b = buildingOf(st);
-        const own = heightOf(st);
-        if (own !== undefined && Math.abs(own - (heightOf(b) ?? 0)) > SAME_HEIGHT) carries.add(b);
-      }
-  const elevationOf = (id: ExpressId): number => {
-    const b = buildingOf(id);
-    const base = heightOf(b) ?? 0;
-    const own = heightOf(id);
-    const e = numOf(attr(store, id, 'Elevation')) * units.toMetre;
-    if (own !== undefined && (carries.has(b) || !Number.isFinite(e))) return own;
-    return Number.isFinite(e) ? base + e : NaN;
-  };
+  const levels = storeyLevels(store, parentOf, heightOf);
+  const elevationOf = (id: ExpressId): number => levels(id).z;
   const sortKey = new Map<ExpressId, number>();
   const orderChildren = (list: ExpressId[]): ExpressId[] => {
     // 공간 구조를 먼저, 그다음 요소는 클래스·이름 순. 공간 구조는 층(높이순) → 높이를 모르는 층 → 층이 아닌 것(건물에 바로 든 실 등)이고
