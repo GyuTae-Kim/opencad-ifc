@@ -25,7 +25,7 @@ export async function sources(...texts: string[]): Promise<ClashFile[]> {
       for (let i = 0; i < 3; i++) t[12 + i]! += d[i]!;
       return { ...m, matrix: t };
     };
-    out.push({ k, name: `f${k}.ifc`, client: c, tree: new TreeModel(r.index!.tree, r.index!.classes), meshes: b.meshes.map(at), box: (id) => b.products.get(id)?.bbox.map((v, i) => v + d[i % 3]!), failed: r.failed });
+    out.push({ k, name: `f${k}.ifc`, client: c, tree: new TreeModel(r.index!.tree, r.index!.classes), meshes: b.meshes.map(at), box: (id) => b.products.get(id)?.bbox.map((v, i) => v + d[i % 3]!), failed: r.failed, place: () => ({ index: r.index!, into: (p) => p.map((v, i) => v + d[i]!) }) });
   }
   return out;
 }

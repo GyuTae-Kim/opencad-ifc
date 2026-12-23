@@ -16,7 +16,7 @@
  *  여러 규칙에 걸린 짝은 한 번만 거리가 가장 큰 규칙으로 적는다(그것을 지키면 나머지도 지킨다)
  */
 import type { Mesh3d } from 'opencad-viewer3d';
-import type { ExpressId, TieData } from '../contracts';
+import type { ExpressId, ModelIndexData, TieData } from '../contracts';
 import { TIE, TIED } from '../contracts';
 import { BoxTree, boxGap2, clashOf, shapeOf, type Kind, type Shape } from './clashgeom';
 import type { ModelClient } from './client';
@@ -42,8 +42,15 @@ export interface ClashFile {
   cut?: boolean;
   /** 보기에서만 옮긴 파일이면 얼마나 옮겼는지(한국어 원문 — 44차) */
   moved?: string;
+  /** 관통 자리에 적을 층과 격자(47차) */
+  place?(): Place;
 }
-interface Part {
+export interface Place {
+  index: Pick<ModelIndexData, 'storeys' | 'grids' | 'shift'>;
+  /** 그 파일의 장면 좌표를 첫 모형의 장면 좌표로 */
+  into?(p: readonly number[]): readonly number[];
+}
+export interface Part {
   id: ExpressId;
   box: ArrayLike<number>;
   meshes: Mesh3d[];
@@ -163,6 +170,42 @@ export interface ClashResult {
 const SLICE = 10;
 const KEEP = 300_000;
 
+/** 형상을 처음 쓸 때 만들어 쥔다. 삼각형이 KEEP을 넘으면 오래 안 쓴 것부터 버린다 */
+export class Shapes {
+  private readonly own = new Map<number, Shape>();
+  private held = 0;
+  /** 닫히지 않은 면이 있는 것과, 메모리가 모자라 만들지 못한 것 */
+  readonly open = new Set<number>();
+  readonly failed = new Set<number>();
+  constructor(private readonly meshes: (e: number) => readonly Mesh3d[]) {}
+  *of(e: number): Generator<void, Shape | null> {
+    let s = this.own.get(e);
+    if (s) {
+      // 방금 쓴 것을 맨 뒤로(오래 안 쓴 것이 앞에 남는다)
+      this.own.delete(e);
+      this.own.set(e, s);
+      return s;
+    }
+    if (this.failed.has(e)) return null;
+    try {
+      s = yield* shapeOf(this.meshes(e));
+    } catch (err) {
+      if (!(err instanceof RangeError)) throw err;
+      this.failed.add(e);
+      return null;
+    }
+    if (s.sheet) this.open.add(e);
+    this.own.set(e, s);
+    this.held += s.tris;
+    for (const [k, old] of this.own) {
+      if (this.held <= KEEP || this.own.size <= 2) break;
+      this.own.delete(k);
+      this.held -= old.tris;
+    }
+    return s;
+  }
+}
+
 /** 파일 하나의 관계를 찾기 쉽게 */
 class Ties {
   private readonly up = new Map<ExpressId, ExpressId>();
@@ -274,36 +317,7 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
   tree.order.forEach((e, i) => (place[e] = i));
   const known = tied.map((t) => new Ties(t));
 
-  const shapes = new Map<number, Shape>();
-  let held = 0;
-  const open = new Set<number>();
-  const failed = new Set<number>();
-  function* shape(e: number): Generator<void, Shape | null> {
-    let s = shapes.get(e);
-    if (s) {
-      // 방금 쓴 것을 맨 뒤로(오래 안 쓴 것이 앞에 남는다)
-      shapes.delete(e);
-      shapes.set(e, s);
-      return s;
-    }
-    if (failed.has(e)) return null;
-    try {
-      s = yield* shapeOf(meshes[e]!);
-    } catch (err) {
-      if (!(err instanceof RangeError)) throw err;
-      failed.add(e);
-      return null;
-    }
-    if (s.sheet) open.add(e);
-    shapes.set(e, s);
-    held += s.tris;
-    for (const [k, old] of shapes) {
-      if (held <= KEEP || shapes.size <= 2) break;
-      shapes.delete(k);
-      held -= old.tris;
-    }
-    return s;
-  }
+  const shapes = new Shapes((e) => meshes[e]!);
 
   /** 한 파일의 두 설비 a·b가 가까운 것이 그 둘을 잇는 이음쇠 때문인지. 포트로 이어졌거나, 관계가 없어도 이음쇠 하나에 함께 닿아 있으면 */
   function* joined(a: number, b: number, sa: Shape, sb: Shape, g: Gap): Generator<void, boolean> {
@@ -322,7 +336,7 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
       if (m === a || m === b || file[m] !== file[a] || !(kind[m]! & TIE.JOINT || (kind[m]! & TIE.RUN && kind[a]! & kind[b]! & TIE.JOINT))) continue;
       const box = boxes.subarray(m * 6, m * 6 + 6);
       if (!holds(box, g.a) || !holds(box, g.b)) continue;
-      const sm = yield* shape(m);
+      const sm = yield* shapes.of(m);
       if (sm && (yield* gapOf(sm, sa, LEAST)) && (yield* gapOf(sm, sb, LEAST))) return !(yield* aside(box, box));
     }
     return false;
@@ -357,8 +371,8 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
       const deep = twin || [0, 1, 2].every((k) => Math.min(A[k + 3]!, boxes[b * 6 + k + 3]!) - Math.max(A[k]!, boxes[b * 6 + k]!) >= lap);
       if (far ? boxGap2(boxes, a * 6, boxes, b * 6) >= limit * limit : !deep) continue;
       yield;
-      const sa = yield* shape(a);
-      const sb = sa && (yield* shape(b));
+      const sa = yield* shapes.of(a);
+      const sb = sa && (yield* shapes.of(b));
       if (!sa || !sb) continue;
       tested++;
       const c = deep ? yield* clashOf(sa, sb, ask.least) : null;
@@ -405,8 +419,8 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
     },
     elements,
     tested,
-    open: [...open],
-    failed: [...failed],
+    open: [...shapes.open],
+    failed: [...shapes.failed],
     rough,
     over,
     laps: Uint32Array.from(laps),
@@ -457,8 +471,10 @@ export async function inTurns<T>(run: Iterator<void, T> | AsyncIterator<void, T>
   }
 }
 
+/** 결과에 든 요소들: 파일과 id, 상자. 형상이 다른 요소들에 나뉘어 있으면 그것들(own) */
+export type Members = Pick<ClashResult, 'files' | 'file' | 'id' | 'boxes'> & { own?(e: number): readonly ExpressId[] };
 /** 요소의 이름·클래스·파일 */
-export function named(r: ClashResult, e: number): { id: ExpressId; name: string; cls: string; file: number } {
+export function named(r: Members, e: number): { id: ExpressId; name: string; cls: string; file: number } {
   const f = r.file[e]!;
   const { tree } = r.files[f]!;
   const node = tree.nodeOf(r.id[e]!);
@@ -473,7 +489,7 @@ export const gapText = (m: number): string => `${Number((m * 1000).toFixed(1))} 
 export const sizeText = (x: ClashRow): string => (x.to ? gapText(Math.abs(x.depth)) : depthText(x.depth));
 
 /** 두 요소의 GlobalId. 해석 기능이 멈춘 파일이면 빈 글 */
-export async function guidsOf(r: ClashResult, elements: Iterable<number>): Promise<Map<number, string>> {
+export async function guidsOf(r: Members, elements: Iterable<number>): Promise<Map<number, string>> {
   const out = new Map<number, string>();
   const by = r.files.map((): number[] => []);
   for (const e of new Set(elements)) by[r.file[e]!]!.push(e);
@@ -527,7 +543,7 @@ export async function clashCsv(r: ClashResult, rows: Iterable<number>, shift: re
 }
 
 /** 볼 만큼의 반지름(m): 작은 쪽 요소가 들되, 긴 배관이면 부딪힌 자리 둘레만. 떨어진 짝은 치수선이 점으로 보이지 않게 틈의 여덟 배까지 다가간다 */
-export function viewRadius(r: ClashResult, x: ClashRow): number {
+export function viewRadius(r: Members, x: ClashRow): number {
   const side = (e: number, k: number): number => r.boxes[e * 6 + k + 3]! - r.boxes[e * 6 + k]!;
   const half = (e: number): number => Math.hypot(side(e, 0), side(e, 1), side(e, 2)) / 2;
   const whole = Math.min(1.5, half(x.a), half(x.b));

@@ -62,5 +62,5 @@ export function ties(store: EntityStore, ids: Uint32Array): TieData {
   });
   each('IfcRelCoversBldgElements', 'RelatingBuildingElement', 'RelatedCoverings', (a, b) => void pairs.push(a, b, TIED.cover));
   each('IfcRelProjectsElement', 'RelatingElement', 'RelatedFeatureElement', (a, b) => void pairs.push(a, b, TIED.add));
-  return { kind: Uint8Array.from(ids, (id) => kindOf(store, id)), up: Uint32Array.from(up), pairs: Uint32Array.from(pairs) };
+  return { kind: Uint8Array.from(ids, (id) => kindOf(store, id)), up: Uint32Array.from(up), pairs: Uint32Array.from(pairs), holed: Uint32Array.from(new Set(hosts.values())) };
 }

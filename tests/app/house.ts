@@ -44,6 +44,10 @@ export interface Part {
   bare?: boolean;
   /** 형상 뒤의 속성(없으면 Tag와 PredefinedType을 비운다) */
   tail?: string;
+  /** 부재의 x축과 z축의 방향(47차 — turn 대신. inPoints·inSolids에는 듣지 않는다) */
+  axes?: [x: readonly [number, number, number], z: readonly [number, number, number]];
+  /** 부재에서 뺄 개구부 상자들(부재의 좌표) */
+  cuts?: { g: number; at: [number, number, number]; size: [number, number, number] }[];
 }
 export interface Opts {
   /** 첫 번호와 간격(내보낼 때마다 번호가 다른 파일) */
@@ -97,7 +101,7 @@ export function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', 
   const pt = (p: readonly number[]): string => add(`IFCCARTESIANPOINT((${p.map(L)}))`);
   const dir = (p: readonly number[]): string => add(`IFCDIRECTION((${p.map(real)}))`);
   const axis = (p: readonly number[], turn = 0): string => add(`IFCAXIS2PLACEMENT3D(${pt(p)},${turn ? dir([0, 0, 1]) : '$'},${turn ? dir([Math.cos((turn * Math.PI) / 180), Math.sin((turn * Math.PI) / 180), 0]) : '$'})`);
-  const place = (rel: string, p: readonly number[], turn = 0): string => add(`IFCLOCALPLACEMENT(${rel},${axis(p, turn)})`);
+  const place = (rel: string, p: readonly number[], turn = 0, axes?: Part['axes']): string => add(`IFCLOCALPLACEMENT(${rel},${axes ? add(`IFCAXIS2PLACEMENT3D(${pt(p)},${dir(axes[1])},${dir(axes[0])})`) : axis(p, turn)})`);
   const metre = (prefix = '$'): string => add(`IFCSIUNIT(*,.LENGTHUNIT.,${prefix},.METRE.)`);
   const foot = (): string => add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)')},.LENGTHUNIT.,'FOOT',${add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),${metre()})`)})`);
   const ctx = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,${axis([0, 0, 0])},${north ? dir(north) : '$'})`);
@@ -154,7 +158,7 @@ export function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', 
   for (const p of parts) {
     const tower = towers.find((t) => t.b.has.includes(p.g));
     const s = tower?.floor ?? land ?? storeys[(p.storey || 1) - 1]!;
-    const at = place(s.p, inPoints || inSolids ? [0, 0, 0] : (p.at ?? [0, 0, 0]), inPoints || inSolids ? 0 : p.turn);
+    const at = place(s.p, inPoints || inSolids ? [0, 0, 0] : (p.at ?? [0, 0, 0]), inPoints || inSolids ? 0 : p.turn, p.axes);
     const size = p.size ?? [1000, 200, 3000];
     /** 형상을 모형 좌표의 점으로 바로 적는다(돌린 부재까지) */
     const spot = (q: readonly number[]): number[] => {
@@ -169,6 +173,11 @@ export function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', 
       const o = add(`IFCOPENINGELEMENT('${G(500 + p.g)}',$,'개구부',$,$,${place(at, [0, 0, 0])},${shape(box([900, size[1]!, 2100], p.hole))},$,.OPENING.)`);
       link('IFCRELVOIDSELEMENT', `${id},${o}`);
       own.set(500 + p.g, o);
+    }
+    for (const c of p.cuts ?? []) {
+      const o = add(`IFCOPENINGELEMENT('${G(c.g)}',$,'개구부',$,$,${place(at, c.at)},${shape(box(c.size))},$,.OPENING.)`);
+      link('IFCRELVOIDSELEMENT', `${id},${o}`);
+      own.set(c.g, o);
     }
     if (p.type) link('IFCRELDEFINESBYTYPE', `(${id}),${add(`IFCWALLTYPE('${G(600 + p.g)}',$,'${p.type}',$,$,$,$,$,$,.STANDARD.)`)}`);
     if (p.props) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${add(`IFCPROPERTYSET('${G(700 + p.g)}',$,'Pset_WallCommon',$,(${p.props.map(([k, v]) => add(`IFCPROPERTYSINGLEVALUE('${k}',$,${v.replace(/L([\d.]+)/, (_, x: string) => L(Number(x)))},$)`))}))`)}`);

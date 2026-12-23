@@ -2519,7 +2519,7 @@ export class IfcApp {
           files: () => {
             const [tree, b] = [this.tree, this.builder];
             if (!tree || !b || !this.made) return null;
-            return [{ k: 0, name: this.docName ?? '', client: this.client, tree, meshes: b.meshes, box: (id) => b.products.get(id)?.bbox, failed: b.failed.length, cut: !this.result }, ...(this.overlay?.sources() ?? [])];
+            return [{ k: 0, name: this.docName ?? '', client: this.client, tree, meshes: b.meshes, box: (id) => b.products.get(id)?.bbox, failed: b.failed.length, cut: !this.result, place: () => ({ index: this.index! }) }, ...(this.overlay?.sources() ?? [])];
           },
           meshesOf: (k, id) => (k ? (this.overlay?.meshesOf(k, id) ?? []) : (this.builder?.meshesOf(id) ?? [])),
           spot: (colors, legend) => this.setSpot(colors, legend),
