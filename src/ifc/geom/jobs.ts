@@ -73,6 +73,7 @@ export function buildProducts(store: EntityStore, jobs: readonly ProductJob[], c
 interface Colored extends ItemMesh {
   color: Rgba;
   style?: ExpressId;
+  from: ExpressId[];
 }
 
 function colorKey(c: Rgba): string {
@@ -178,7 +179,7 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
         const part = chain.find((ci) => partColor(store, job.id, ci) !== undefined);
         if (part) c = partOr(part, color);
       }
-      hosts.push({ mesh: m ? transformMesh(p.mesh, m) : p.mesh, prism: m ? null : (p.prism ?? null), color: c, ...(st ? { style: st } : {}), ...(p.open ? { open: true } : {}) });
+      hosts.push({ mesh: m ? transformMesh(p.mesh, m) : p.mesh, prism: m ? null : (p.prism ?? null), color: c, from: [item, ...chain], ...(st ? { style: st } : {}), ...(p.open ? { open: true } : {}) });
     }
     return parts.length;
   };
@@ -201,13 +202,13 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
   }
 
   // 색이 같은 조각을 하나로 합쳐 장면 좌표로 굽는다
-  const byColor = new Map<string, { mesh: TriMesh; color: Rgba; style?: ExpressId; open: boolean }>();
+  const byColor = new Map<string, { mesh: TriMesh; color: Rgba; style?: ExpressId; open: boolean; from: ExpressId[] }>();
   for (const h of hosts) {
     if (!h.mesh.triangleCount) continue;
     // 면마다 색이 다른 그물은 따로 둔다
     const key = h.mesh.tint || g.opts.apart ? `f${byColor.size}` : colorKey(h.color);
     let e = byColor.get(key);
-    if (!e) byColor.set(key, (e = { mesh: new TriMesh(), color: h.color, open: false, ...(h.style ? { style: h.style } : {}) }));
+    if (!e) byColor.set(key, (e = { mesh: new TriMesh(), color: h.color, open: false, from: h.from, ...(h.style ? { style: h.style } : {}) }));
     e.mesh.append(h.mesh);
     if (h.open) e.open = true;
   }
@@ -221,6 +222,7 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
     packer.add(key, v?.mesh ?? scene, closed, 1, v?.colors);
     const piece: GeometryPiece = { mesh: key, color: main ?? e.color };
     if (e.style) piece.style = e.style;
+    if (g.opts.apart) piece.from = e.from;
     pieces.push(piece);
     const [l, h] = bounds(scene.p);
     grow(l);

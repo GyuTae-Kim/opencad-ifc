@@ -238,8 +238,8 @@ describe('quantities written in the file next to the shape', () => {
 it('measures in short turns so other questions get in between, says how far it is, and can be given up', async () => {
   // 한 번에 한 걸음만 가게 한다(진짜 한도는 200 ms)
   const step = QuantityBook.prototype.step;
-  const spy = vi.spyOn(QuantityBook.prototype, 'step').mockImplementation(function (this: QuantityBook, ids) {
-    return step.call(this, ids, 0);
+  const spy = vi.spyOn(QuantityBook.prototype, 'step').mockImplementation(function (this: QuantityBook, ids, split) {
+    return step.call(this, ids, split, 0);
   });
   try {
     const c = await opened(solidIfc(Array.from({ length: 6 }, (_, i): El => ({ g: i + 1, at: [i * 4000, 0, 0], items: [{ box: [3000 + i, 200, 2400] }] }))));

@@ -5,10 +5,10 @@
 import type { ModelIndexData, ScheduleResult, ScheduleSpec } from '../contracts';
 import { SHAPE_NAMES } from '../contracts';
 import type { Watch } from './client';
-import { csvBlob, headerWord, scheduleCsv } from './csv';
+import { cellWords, csvBlob, headerWord, scheduleCsv } from './csv';
 import { data, dialogFrame, h, logicalText, openDialog } from './dom';
 import { fmtCount, fmtNum, logicalWords } from './format';
-import { COLUMN_PRESETS, DEFAULT_COLUMNS, droppedSums, scheduleSpec, SHAPE_CHOICES, TARGET_CHOICES } from './schedulespec';
+import { COLUMN_PRESETS, DEFAULT_COLUMNS, droppedSums, GROUP_CHOICES, groupLabel, scheduleSpec, SHAPE_CHOICES, TARGET_CHOICES } from './schedulespec';
 import { uiText } from './screen';
 
 export { COLUMN_PRESETS, parsePathList, scheduleFilter } from './schedulespec';
@@ -37,7 +37,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
   if (own.length) cls.append(h('option', { value: SELECTED }, `지금 고른 요소 ${fmtCount(own.length)}개`));
   for (const c of [...index.classes].sort((a, b) => a.name.localeCompare(b.name))) cls.append(h('option', { value: c.cls, translate: 'no' }, c.name));
   const group = h('select', { 'aria-label': '묶기' }, h('option', { value: '' }, '묶지 않음'));
-  COLUMN_PRESETS.slice(1, 5).forEach(([name], i) => group.append(h('option', { value: i + 1 }, name)));
+  for (const i of GROUP_CHOICES.slice(1)) group.append(h('option', { value: i }, groupLabel(i)));
   const cols = h('div', { class: 'checks' });
   const checks: HTMLInputElement[] = [];
   COLUMN_PRESETS.forEach(([name], i) => {
@@ -60,6 +60,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
     h('div', { class: 'field' }, h('span', {}, '열'), cols),
     h('div', { class: 'field' }, h('span', {}, '형상에서 셈한 수량'), h('div', { class: 'checks' }, ...shapes.map(([c, name]) => h('label', { class: 'inline' }, c, h('span', {}, name))))),
     h('p', { class: 'hint' }, SHAPE_HINT),
+    h('p', { class: 'hint' }, SPLIT_HINT),
     h('label', { class: 'field wide' }, h('span', {}, '열 더하기'), extra),
     h('label', { class: 'field wide' }, h('span', {}, '합계'), sums),
     h('p', { class: 'hint' }, '경로는 「속성 세트.속성」 꼴로 쉼표로 나눠 넣고, 이름에 쉼표가 든 경로는 큰따옴표로 묶습니다. 합계는 수로 적힌 수량·속성(예: BaseQuantities.NetVolume)과 「재질 두께」에 씁니다.'),
@@ -107,17 +108,29 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
 
 export const SHAPE_HINT = '파일에 적힌 수량이 아니라 3D 형상을 재어 얻은 값입니다. 뜻이 하나로 정해지지 않으면 비우고 까닭을 적습니다. 요소끼리 겹친 곳은 빼지 않습니다.';
 
-/** 형상 수량을 비운 요소의 수와 까닭, 합계에서 뺀 부품의 수(53차) */
+export const SPLIT_HINT = '「나눈 재질」은 켜로 된 벽·슬래브를 켜의 경계에서 잘라 재질마다 한 줄씩 적습니다. 「형상 부피」·「형상 넓은 면 넓이」와 함께 고르면 재질마다의 부피와 넓이가 나옵니다.';
+
+/** 형상 수량을 비운 요소와 재질마다 나누지 못한 요소의 수와 까닭, 비운 합계, 합계에서 뺀 부품의 수(53차 · 56차) */
 export function shapeNotes(r: ScheduleResult): (HTMLElement | string)[] {
   const out: (HTMLElement | string)[] = [];
-  if (r.blank) {
-    out.push(' · ', h('span', {}, `형상 수량을 비운 요소 ${fmtCount(r.blank.reduce((n, [, k]) => n + k, 0))}개`), ' (');
-    r.blank.forEach(([why, k], i) => out.push(i ? ', ' : '', h('span', {}, why), ` ${fmtCount(k)}`));
+  const counted = (list: [string, number][] | undefined, say: (n: number) => string): void => {
+    if (!list) return;
+    out.push(' · ', h('span', {}, say(list.reduce((n, [, k]) => n + k, 0))), ' (');
+    list.forEach(([why, k], i) => out.push(i ? ', ' : '', h('span', {}, why), ` ${fmtCount(k)}`));
     out.push(')');
-  }
+  };
+  counted(r.blank, (n) => `형상 수량을 비운 요소 ${fmtCount(n)}개`);
+  counted(r.whole, (n) => `재질마다 나누지 못한 요소 ${fmtCount(n)}개`);
+  if (r.undivided) out.push(' · ', h('span', {}, '재질마다 나눌 수 없어 비운 합계'), ': ', ...r.undivided.flatMap((i, k) => [k ? ', ' : '', headName(r.header[i]!)]));
   if (r.nested) out.push(' · ', h('span', {}, `전체와 함께 든 부품 ${fmtCount(r.nested)}개는 합계에서 뺌`));
   return out;
 }
+
+/** 머리 칸의 이름(화면 낱말이거나 파일 글. 단위 꼬리는 뺀다) */
+const headName = (cell: string): HTMLElement => {
+  const w = headerWord(cell);
+  return w ? h('span', {}, w.word) : data(cell);
+};
 
 /** 결과 표(앞 PREVIEW_ROWS줄) */
 export function scheduleTable(r: ScheduleResult): HTMLElement {
@@ -131,7 +144,7 @@ export function scheduleTable(r: ScheduleResult): HTMLElement {
     }),
   );
   const body = h('tbody');
-  for (const row of r.rows.slice(0, PREVIEW_ROWS)) body.append(h('tr', {}, ...row.map((v, i) => h('td', { class: typeof v === 'number' ? 'num' : '' }, typeof v === 'string' && r.logical?.includes(i) ? logicalText(logicalWords(v)) : typeof v === 'string' && r.words?.includes(i) ? logicalText(v.split(', ')) : data(v === null ? '' : typeof v === 'number' ? fmtNum(v) : v)))));
+  for (const row of r.rows.slice(0, PREVIEW_ROWS)) body.append(h('tr', {}, ...row.map((v, i) => h('td', { class: typeof v === 'number' ? 'num' : '' }, typeof v === 'string' && r.logical?.includes(i) ? logicalText(logicalWords(v)) : typeof v === 'string' && r.words?.includes(i) ? logicalText(v.split(', ')) : typeof v === 'string' && r.terms?.cols.includes(i) ? h('span', {}, ...cellWords(r, i, v).flatMap(([w, screen], k) => [k ? ', ' : '', screen ? h('span', {}, w) : data(w)])) : data(v === null ? '' : typeof v === 'number' ? fmtNum(v) : v)))));
   const table = h('table', { class: 'sched' }, h('thead', {}, head), body);
   // 단위가 섞여 비운 합계는 그 칸에 까닭을 적는다(31차 — 전에는 빈칸이거나 합계 줄이 통째로 없어 값이 없는 열과 갈리지 않았다)
   const total = (t: number | null, i: number): HTMLElement =>

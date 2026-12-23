@@ -3,8 +3,9 @@
  * 숫자는 모형 단위로 맞춘 값(norm)을 쓰고, 단위 기호는 그 척도 단위(모형 단위, 모형이 그 종류를 정하지 않았으면 속성에 붙은 단위)의 것을 붙인다
  * — 같은 값이 같은 칸·같은 무리에 모이고, 속성 칸과 같은 값·같은 단위로 보이게.
  */
-import type { EntityStore, ExpressId, PropPath, PropValue, ShapeKey, ShapePath } from '../../contracts';
+import type { EntityStore, ExpressId, MaterialSplit, PropPath, PropValue, ShapeKey, ShapePath } from '../../contracts';
 import { SHAPE_NAMES } from '../../contracts';
+import { materialNames } from './materialform';
 import { materialOf, propEntry } from './psets';
 import { storeyOf } from './spatial';
 import { typeObjectOf } from './types';
@@ -29,6 +30,8 @@ export interface ShapeValues {
   value(id: ExpressId, path: ShapePath): PathValue | undefined;
   /** 값을 비운 까닭(사전 열쇠) */
   why(id: ExpressId, key: ShapeKey): string | undefined;
+  /** 재질마다 나눈 몫(56차 — 부피를 비웠으면 없다) */
+  split(id: ExpressId): MaterialSplit | undefined;
 }
 const shapes = new WeakMap<EntityStore, ShapeValues>();
 export const setShapeValues = (store: EntityStore, v: ShapeValues): void => void shapes.set(store, v);
@@ -66,6 +69,11 @@ export function pathValue(store: EntityStore, id: ExpressId, path: PropPath): Pa
     return e.label ? labelled(e.common ?? e.label, e.view.value) : undefined;
   }
   if ('material' in path) {
+    if (path.material === 'part') {
+      // 일람표는 나눈 요소를 재질마다 한 줄로 펴고(schedule.ts), 나누지 못한 요소와 색칠은 낱 재질을 이은 글이다
+      const label = materialNames(store, id);
+      return label ? { label } : undefined;
+    }
     const m = materialOf(store, id);
     if (!m) return undefined;
     if (path.material === 'name') return m.name ? { label: m.name } : undefined;
@@ -92,7 +100,7 @@ export function pathHeader(path: PropPath): string {
   if ('attr' in path) return path.attr;
   if ('pset' in path) return `${path.pset}.${path.prop}`;
   if ('qto' in path) return `${path.qto}.${path.q}`;
-  if ('material' in path) return path.material === 'name' ? '재질' : '재질 두께';
+  if ('material' in path) return { name: '재질', thickness: '재질 두께', part: '나눈 재질' }[path.material];
   if ('shape' in path) return SHAPE_NAMES[path.shape];
   if ('cls' in path) return '클래스';
   if ('storey' in path) return '층';

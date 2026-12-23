@@ -6,13 +6,15 @@
  * - 처음 쓸 때 나눠 받고, 물은 요소만 셈하며, 잠깐씩 나눠 셈한다(step). 편집은 형상을 바꾸지 않으므로 한 번 잰 것은 문서를 닫을 때까지 쥔다
  * - 파일의 수량과 견주는 것은 뜻이 같은 것만이다(buildingSMART IFC4.3의 Qto_ 여섯 세트를 직접 읽음). 1%보다 많이 다르면 「다름」 — 어느 쪽이 맞는지는 말하지 않는다
  */
-import type { EntityStore, ExpressId, Measuring, ShapeKey, ShapeMatch, ShapePath, ShapeQuantity } from '../contracts';
-import type { Mesh3d } from 'opencad-viewer3d';
-import { blank, gauge, type Gauge, type GaugeKind, KEYS, WHY } from '../app/solidgauge';
+import type { EntityStore, ExpressId, MaterialSplit, Measuring, ProductJob, ShapeKey, ShapeMatch, ShapePath, ShapeQuantity } from '../contracts';
+import { shapeOf } from '../app/clashgeom';
+import { CUT_WHY } from '../app/layersplit';
+import { blank, type Gauge, type GaugeKind, gaugeShape, KEYS, WHY } from '../app/solidgauge';
 import { closeBy, placeOf, type Prints, shapePrint } from '../ifc/compare';
-import { buildProducts, type GeomOptions, planProductJob, resetGeometrySession } from '../ifc/geom';
-import { modelUnits, type PathValue, propEntry, setShapeValues, type UnitInfo, wholeOf } from '../ifc/model';
+import { buildProducts, type GeomOptions, planProductJob, productBody, resetGeometrySession } from '../ifc/geom';
+import { materialForm, modelUnits, type PathValue, propEntry, setShapeValues, type UnitInfo, wholeOf } from '../ifc/model';
 import { attr, idsOf, isA, ref, refs, withUnit } from '../ifc/model/util';
+import { type Cut, cutKey, cutMaterials, type Piece } from './materialcut';
 
 /** 원 한 바퀴의 토막(넓이가 (2π/128)²/6 = 0.04% 작다) */
 const ROUND = 128;
@@ -40,10 +42,13 @@ interface Made extends Gauge {
 
 export class QuantityBook {
   private readonly made = new Map<ExpressId, Made>();
-  /** 형상 정의와 놓인 방향이 같은 요소는 한 번만 잰다 */
+  /** 재질마다 나눈 것(56차 — 물었을 때만). 부피를 비운 요소는 null */
+  private readonly cuts = new Map<ExpressId, Cut | null>();
+  /** 형상 정의와 놓인 방향이 같은 요소는 한 번만 재고 나눈다 */
   private readonly twins = new Map<string, Made>();
+  private readonly cutTwins = new Map<string, Cut>();
   private readonly prints: Prints = new Map();
-  private busy: { id: ExpressId; twin: string; cut: boolean; run: Generator<void, Gauge> } | null = null;
+  private busy: { id: ExpressId; run: Generator<void, void> } | null = null;
   private readonly added: ReadonlySet<ExpressId>;
 
   constructor(
@@ -51,23 +56,23 @@ export class QuantityBook {
     private readonly geom: GeomOptions,
   ) {
     this.added = new Set(Array.from(idsOf(store, 'IfcRelProjectsElement'), (r) => ref(attr(store, r, 'RelatingElement'))));
-    setShapeValues(store, { value: (id, path) => this.value(id, path), why: (id, key) => this.why(id, key) });
+    setShapeValues(store, { value: (id, path) => this.value(id, path), why: (id, key) => this.why(id, key), split: (id) => this.split(id) });
   }
 
-  /** ids를 이어서 셈한다(시간이 다 되었어도 한 걸음은 나아간다). 정한 시간 안에 다 했으면 null */
-  step(ids: ArrayLike<ExpressId>, ms = STEP_MS): Measuring | null {
+  /** ids를 이어서 셈한다(시간이 다 되었어도 한 걸음은 나아간다). split이면 재질마다 나누기까지. 정한 시간 안에 다 했으면 null */
+  step(ids: ArrayLike<ExpressId>, split = false, ms = STEP_MS): Measuring | null {
     const end = performance.now() + ms;
+    const done = (id: ExpressId): boolean => this.made.has(id) && (!split || this.cuts.has(id));
     let measured = 0;
     let moved = false;
     for (let i = 0; i < ids.length; i++) {
       const id = ids[i]!;
-      if (!this.made.has(id)) {
+      if (!done(id)) {
         if (moved && performance.now() > end) break;
         moved = true;
-        if (this.busy?.id !== id) this.start(id);
-        while (this.busy) {
-          const r = this.busy.run.next();
-          if (r.done) this.keep(id, { ...r.value, cut: this.busy.cut }, this.busy.twin);
+        while (!done(id)) {
+          if (this.busy?.id !== id) this.busy = { id, run: this.work(id, split) };
+          if (this.busy.run.next().done) this.busy = null;
           else if (performance.now() > end) return { measured, of: ids.length };
         }
       }
@@ -76,41 +81,76 @@ export class QuantityBook {
     return measured < ids.length ? { measured, of: ids.length } : null;
   }
 
-  private keep(id: ExpressId, made: Made, twin = ''): void {
-    this.made.set(id, made);
-    if (twin) this.twins.set(twin, made);
-    this.busy = null;
-  }
-
-  private start(id: ExpressId): void {
+  /** 요소 하나를 재고(아직이면) 재질마다 나눈다(split) */
+  private *work(id: ExpressId, split: boolean): Generator<void, void> {
     const { store } = this;
-    this.busy = null;
     const kind: GaugeKind = isA(store, id, 'IfcWall') ? 'wall' : LINE.some((n) => isA(store, id, n)) ? 'line' : '';
-    if (VOID.some((n) => isA(store, id, n))) return this.keep(id, { ...blank('void'), cut: false });
-    const print = shapePrint(store, id, this.geom, this.prints);
-    if (!print) return this.keep(id, { ...blank('none'), cut: false });
+    const print = VOID.some((n) => isA(store, id, n)) ? null : shapePrint(store, id, this.geom, this.prints);
+    if (!print) {
+      if (!this.made.has(id)) this.made.set(id, { ...blank(VOID.some((n) => isA(store, id, n)) ? 'void' : 'none'), cut: false });
+      this.cuts.set(id, null);
+      return;
+    }
     const turned = (placeOf(store, id, this.geom) ?? []).slice(0, 9).map((v) => Math.round(v * 1e9) / 1e9);
     const twin = print === '?' ? '' : `${kind}|${print}|${turned.join()}`;
-    const known = this.twins.get(twin);
-    if (known) return this.keep(id, known);
-    let meshes: Mesh3d[] | null = null;
+    const known = this.made.get(id) ?? this.twins.get(twin);
+    if (known) this.made.set(id, known);
+    const opts: GeomOptions = { ...closeBy(store, id, this.geom), arcLeast: ROUND, apart: true };
+    const form = split ? materialForm(store, id) : null;
+    const cutTwin = twin && form && `${twin}|${cutKey(store, id, productBody(store, id)?.items ?? [], form, opts)}`;
+    /** 재질마다 나눈 답이 형상 없이 정해지면 적는다 */
+    const told = (made: Made): boolean => {
+      if (!split) return true;
+      const same = cutTwin ? this.cutTwins.get(cutTwin) : undefined;
+      if (made.is.volume === undefined) this.cuts.set(id, null);
+      else if (!form) this.cuts.set(id, { why: 'none' });
+      else if (same) this.cuts.set(id, same);
+      else return false;
+      return true;
+    };
+    if (known && told(known)) return;
+    const built = this.build(id, opts);
+    let made = known;
+    if ('why' in built) {
+      made ??= { ...blank(built.why), cut: built.cut };
+      this.keep(id, made, built.why === 'none' ? '' : twin);
+      this.cuts.set(id, null);
+      return;
+    }
+    const s = yield* shapeOf(built.pieces);
+    made ??= { ...(yield* gaugeShape(s, kind)), cut: built.cut };
+    this.keep(id, made, twin);
+    if (told(made)) return;
+    const cut = yield* cutMaterials(store, form!, built.job, opts, built.pieces, s, made);
+    this.cuts.set(id, cut);
+    if (cutTwin) this.cutTwins.set(cutTwin, cut);
+  }
+
+  private keep(id: ExpressId, made: Made, twin: string): void {
+    this.made.set(id, made);
+    if (twin) this.twins.set(twin, made);
+  }
+
+  /** 요소 가까이에 원점을 두고 항목마다 따로 만든 그물 */
+  private build(id: ExpressId, opts: GeomOptions): { pieces: Piece[]; job: ProductJob; cut: boolean } | { why: 'none' | 'partial'; cut: boolean } {
+    const { store } = this;
     let cut = false;
     // 화면에 보낸 그물의 기록과 섞이지 않고, 앞 요소가 먼저 겪은 경고가 가려지지 않게 요소마다 형상 기록을 비운다
     resetGeometrySession(store);
     try {
-      const opts: GeomOptions = { ...closeBy(store, id, this.geom), arcLeast: ROUND, apart: true };
       const job = planProductJob(store, id, opts);
-      if (!job?.items.length) return this.keep(id, { ...blank('none'), cut });
+      if (!job?.items.length) return { why: 'none', cut };
       cut = !!job.openings.length || job.items.some((x) => this.carved(x));
       const batch = buildProducts(store, [job], opts);
-      if (batch.products[0]!.status === 'ok') meshes = batch.meshes.map((m) => ({ id: m.key, positions: m.positions, indices: m.indices, color: [0, 0, 0, 1], closed: m.closed, ...(m.origin ? { origin: m.origin } : {}) }));
+      const [made] = batch.products;
+      if (made!.status !== 'ok') return { why: 'partial', cut };
+      const from = new Map(made!.pieces.map((p) => [p.mesh, p.from ?? []]));
+      return { pieces: batch.meshes.map((m) => ({ id: m.key, positions: m.positions, indices: m.indices, color: [0, 0, 0, 1], closed: m.closed, ...(m.origin ? { origin: m.origin } : {}), from: from.get(m.key) ?? [] })), job, cut };
     } catch {
-      /* 만들지 못한 형상 */
+      return { why: 'partial', cut };
     } finally {
       resetGeometrySession(store);
     }
-    if (!meshes) return this.keep(id, { ...blank('partial'), cut }, twin);
-    this.busy = { id, twin, cut, run: gauge(meshes, kind) };
   }
 
   /** 불리언으로 깎은 항목인지(사상 항목 안까지) */
@@ -133,6 +173,31 @@ export class QuantityBook {
   private number(id: ExpressId, key: ShapeKey): number | undefined {
     const v = this.made.get(id)?.is[key];
     return v === undefined ? undefined : Number((v / this.unit(key).toSI).toPrecision(6));
+  }
+
+  /** 재질마다의 몫(모형 단위). 부피를 비웠거나 아직 나누지 않았으면 없다 */
+  private split(id: ExpressId): MaterialSplit | undefined {
+    const c = this.cuts.get(id);
+    if (!c) return undefined;
+    const [volume, area, length] = (['volume', 'face', 'length'] as const).map((k) => this.unit(k)) as [UnitInfo, UnitInfo, UnitInfo];
+    const say = (v: number, u: UnitInfo): number => Number((v / u.toSI).toPrecision(6));
+    const shares = c.shares?.map((s) => ({
+      name: s.name,
+      ...(s.word ? { word: true as const } : {}),
+      volume: say(s.volume, volume),
+      ...(Number.isFinite(s.area) ? { area: say(s.area, area) } : {}),
+      ...(s.thick === undefined ? {} : { thickness: say(s.thick, length) }),
+    }));
+    if (shares) {
+      // 자리마다 반올림한 몫을 더해도 적힌 요소의 부피와 같게, 어긋난 끝자리는 가장 큰 몫이 진다
+      const big = shares.reduce((a, b) => (b.volume > a.volume ? b : a));
+      big.volume = Number((this.number(id, 'volume')! - shares.reduce((t, s) => (s === big ? t : t + s.volume), 0)).toPrecision(9));
+    }
+    return {
+      ...(shares ? { shares } : { reason: CUT_WHY[c.why!] }),
+      ...(c.layers === undefined ? {} : { layers: say(c.layers, length), shape: say(c.shape!, length) }),
+      units: [volume.symbol, area.symbol, length.symbol],
+    };
   }
 
   private why(id: ExpressId, key: ShapeKey): string | undefined {
@@ -198,7 +263,8 @@ export class QuantityBook {
       });
       const wholes = up(id).filter((w) => asked.has(w));
       const within = KEYS.filter((key) => wholes.some((w) => this.number(w, key) !== undefined));
-      return { id, values, matches: this.matches(id), ...(within.length ? { within } : {}) };
+      const split = this.split(id);
+      return { id, values, matches: this.matches(id), ...(within.length ? { within } : {}), ...(split ? { split } : {}) };
     });
   }
 }

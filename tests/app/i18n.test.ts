@@ -118,7 +118,8 @@ describe('catalogs', () => {
       [/분류/, /classif/i, /klassifi/i, /分類/, /分类/],
       [/재질/, /material/i, /Material/, /マテリアル/, /材质/],
       [/타입|형식(?:별|마다|에서|\(타입|」|이 없)|^형식$/, /type/i, /Typ|Elementtyp/i, /タイプ/, /类型/],
-      [/(?<!도면)층/, /storey/i, /geschoss/i, /階/, /楼层|两层|2 ?层/],
+      // 도면층과 공기층의 층은 건물의 층이 아니다
+      [/(?<!도면|공기)층/, /storey/i, /geschoss/i, /階/, /楼层|两层|2 ?层/],
       [/층 평면/, /storey plan/i, /Geschossgrundriss/, /階の平面/, /楼层平面/],
       [/요소/, /element|select/i, /element/i, /要素/, /构件/],
       [/개구부/, /opening/i, /Öffnung/, /開口部/, /洞口/],

@@ -19,7 +19,7 @@ export const TARGET_CHOICES: readonly [number, string][] = [
   [SPATIAL_STRUCTURE, '공간 구조'],
 ];
 
-/** 열 고르기에 미리 둔 경로(앞 셋이 처음 고른 열, 1~4번이 묶기 갈래) */
+/** 열 고르기에 미리 둔 경로(앞 셋이 처음 고른 열). 묶기 갈래는 GROUP_CHOICES */
 export const COLUMN_PRESETS: [string, PropPath][] = [
   ['Name', { attr: 'Name' }],
   ['클래스', { cls: true }],
@@ -29,6 +29,7 @@ export const COLUMN_PRESETS: [string, PropPath][] = [
   ['GlobalId', { attr: 'GlobalId' }],
   ['Tag', { attr: 'Tag' }],
   ['ObjectType', { attr: 'ObjectType' }],
+  ['나눈 재질', { material: 'part' }],
 ];
 
 /** 형상에서 셈한 수량 고르기(53차). 앞의 SHAPE_SUMS개는 합계 열로, 나머지는 열로 넣는다 */
@@ -38,8 +39,8 @@ const SHAPE_SUMS = 5;
 /** 처음 고른 열(COLUMN_PRESETS 번호 — Name·클래스·층) */
 export const DEFAULT_COLUMNS: readonly number[] = [0, 1, 2];
 
-/** 묶기 갈래: 0 = 묶지 않음, 그 밖은 COLUMN_PRESETS 번호(클래스·층·형식·재질) */
-export const GROUP_CHOICES: readonly number[] = [0, 1, 2, 3, 4];
+/** 묶기 갈래: 0 = 묶지 않음, 그 밖은 COLUMN_PRESETS 번호(클래스·층·형식·재질·나눈 재질) */
+export const GROUP_CHOICES: readonly number[] = [0, 1, 2, 3, 4, 8];
 
 /** 묶기 갈래의 이름(대화 상자·변환 쪽 같은 이름) */
 export function groupLabel(group: number): string {

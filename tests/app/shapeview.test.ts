@@ -30,7 +30,7 @@ afterEach(() => {
 const WALL: El = { g: 1, items: [{ box: [3000, 200, 2400] }], qty: ['Qto_WallBaseQuantities', [['NetVolume', 'VOLUME', 1.44], ['NetSideArea', 'AREA', 9]]] };
 const HOUSE: El[] = [WALL, { g: 2, items: [{ box: [1000, 200, 1000] }, { box: [1000, 200, 1000], at: [500, 0, 0] }] }, { g: 3, cls: 'IFCBUILDINGELEMENTPART', items: [{ box: [3000, 200, 2400] }], of: 1 }, { g: 4 }, { g: 5, cls: 'IFCSLAB', items: [{ box: [6000, 4000, 200] }] }];
 
-async function open(path: string) {
+async function open(path: string, house = HOUSE) {
   history.replaceState(null, '', path);
   document.body.innerHTML = '<div id="app"></div>';
   const root = document.getElementById('app')!;
@@ -38,8 +38,8 @@ async function open(path: string) {
   const app = new IfcApp(root, { client: c, noViewer: true });
   app.mount();
   dispose = await installLocalization(root);
-  await expect(app.openFile(new Blob([solidIfc(HOUSE)]), 'a.ifc')).resolves.toBe(true);
-  const ids = [...(await c.byGuid([1, 2, 3, 4, 5].map(guid)))];
+  await expect(app.openFile(new Blob([solidIfc(house)]), 'a.ifc')).resolves.toBe(true);
+  const ids = [...(await c.byGuid(house.map((e) => guid(e.g))))];
   const rows = (): string[] => [...root.querySelectorAll<HTMLElement>('.shape:not([hidden]) tr')].map((tr) => [...tr.querySelectorAll('th, td > *')].map((x) => x.textContent!.trim()).join(' | '));
   return { app, root, ids, rows };
 }
@@ -142,4 +142,61 @@ describe('the schedule and the colours', () => {
     await until(() => legend()[0] === 'Why geometry volume is blank');
     expect([legend().slice(1).sort(), left(root.querySelector('.legend')!)]).toEqual([['(no value)3', 'Solids overlap each other1'], []]);
   });
+});
+
+/** 켜로 된 벽 둘(하나는 켜의 합이 형상보다 얇다)과 기둥 */
+const LAYERED: El[] = [
+  { g: 1, items: [{ box: [3000, 240, 2400] }], mat: { layers: [['콘크리트', 150], ['공기', 40, 'T'], ['Brick', 50]], use: [2, 1, 0] } },
+  { g: 2, at: [0, 9000, 0], items: [{ box: [1000, 200, 1000] }], mat: { layers: [['콘크리트', 100], ['Brick', 50]], use: [2, 1, 0] } },
+  { g: 3, cls: 'IFCCOLUMN', at: [9000, 0, 0], items: [{ box: [400, 400, 3000] }], mat: '콘크리트' },
+];
+
+it('splits layered walls by material in the panel, the total and the schedule, in the screen language', async () => {
+  const { app, root, ids, rows } = await open('/ja/', LAYERED);
+  app.select([ids[0]!]);
+  await until(() => rows().length > 6);
+  // 파일의 재질 이름은 그대로, 공기층은 화면 낱말
+  expect(rows().slice(6)).toEqual(['マテリアルごとの体積', '콘크리트 | 1.08 m³ | 広い面 7.2 m² | 厚さ 150 mm', '空気層 | 0.288 m³ | 広い面 7.2 m² | 厚さ 40 mm', 'Brick | 0.36 m³ | 広い面 7.2 m² | 厚さ 50 mm']);
+  app.select([ids[1]!]);
+  await until(() => rows().some((r) => r.includes('異なる')));
+  expect(rows().slice(6)).toEqual(['マテリアルごとの体積', 'マテリアルごとに分けられない: 層の厚さの合計が形状の厚さと異なる | 層の厚さの合計 150 mm・形状の厚さ 200 mm']);
+  // 재질이 하나뿐인 기둥에는 더 말하지 않는다
+  app.select([ids[2]!]);
+  await until(() => rows()[0]?.includes('0.48') );
+  expect(rows()).toHaveLength(6);
+
+  app.select(ids);
+  await until(() => root.querySelector('.shape button'));
+  root.querySelector<HTMLButtonElement>('.shape button')!.click();
+  await until(() => rows().length > 1);
+  expect(rows().slice(5, -1)).toEqual([
+    'マテリアルごとの体積',
+    '콘크리트 | 1.56 m³ | 要素 2 件の合計',
+    'Brick | 0.36 m³ | 広い面 7.2 m² | 要素 1 件の合計',
+    '空気層 | 0.288 m³ | 広い面 7.2 m² | 要素 1 件の合計',
+    '分けられなかった要素 | 0.2 m³ | 層の厚さの合計が形状の厚さと異なる 1',
+  ]);
+  expect(rows()[0]).toContain('2.408 m³');
+  expect(left(root.querySelector('.shape')!)).toEqual([]);
+
+  (root.querySelector('[aria-label="集計表"]') as HTMLButtonElement).click();
+  await until(() => document.querySelector('dialog'));
+  const dlg = document.querySelector('dialog')!;
+  const tick = (text: string): void => [...dlg.querySelectorAll('label')].find((l) => l.textContent === text)!.querySelector('input')!.click();
+  for (const t of ['Name', '階', '形状の体積', '形状の表面積']) tick(t);
+  const group = dlg.querySelectorAll('select')[1]!;
+  group.value = [...group.options].find((o) => o.textContent === 'マテリアル（分割）')!.value;
+  const button = (text: string): HTMLButtonElement => [...dlg.querySelectorAll('button')].find((b) => b.textContent === text)!;
+  button('プレビュー').click();
+  await until(() => !button('CSV を保存').disabled);
+  expect([...dlg.querySelectorAll('.sched tr')].map((tr) => [...tr.children].map((c) => c.textContent).join(' | '))).toEqual([
+    'マテリアル（分割） | クラス | 形状の体積 (m³) | 形状の表面積 | 個数',
+    '空気層 | IfcWall | 0.288 |  | 1',
+    '콘크리트 | IfcWall, IfcColumn | 1.56 |  | 2',
+    '콘크리트 + Brick | IfcWall | 0.2 |  | 1',
+    'Brick | IfcWall | 0.36 |  | 1',
+    '合計 |  | 2.408 |  | 3',
+  ]);
+  expect(dlg.querySelector('[role="status"]')!.textContent).toBe('4 行 · マテリアルごとに分けられなかった要素 1 件 (層の厚さの合計が形状の厚さと異なる 1) · マテリアルごとに分けられないため空欄にした合計: 形状の表面積');
+  expect(left(dlg)).toEqual([]);
 });

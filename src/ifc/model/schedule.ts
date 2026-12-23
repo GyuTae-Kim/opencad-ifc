@@ -8,14 +8,16 @@
  *   모형이 그 종류 단위를 정하지 않아 속성에 붙은 단위 그대로인 값(units.scaleUnit)이 한 열에 다른 단위로 섞이면 머리 단위로 바꾼다.
  *   바꿀 수 없는 단위(다른 통화, IfcContextDependentUnit)의 값은 제 단위를 붙인 글로 적고 더하지 않는다(30차).
  * - totals는 머리와 같은 길이: 합계 열과 개수 열만 숫자, 나머지는 null. 단위가 섞여 비운 합계 열은 mixed에 번호를 둔다(31차).
+ * - 「나눈 재질」 경로가 묶기나 열에 있으면(56차) 요소 하나를 재질마다 한 줄씩 편다. 형상 부피·넓은 면 넓이·재질 두께의 합계는 그 재질의 몫이라 다 더하면 펴지 않은 표와 같고,
+ *   재질마다 나눌 수 없는 합계(겉넓이·파일의 수량)는 열을 비우고 undivided에 번호를 둔다. 나누지 못한 요소는 낱 재질을 이은 글로 통째로 한 줄에 둔다(whole).
  * - 형상에서 셈한 수량(53차)의 합계는 전체(조립품·켜로 나눈 벽)와 그 부품이 함께 들었으면 부품의 칸을 비운다 — 같은 재료를 두 번 세지 않는다(nested).
  * - 줄은 열 차례대로 견준다. 층 열은 층 이름 글자순이 아니라 층 목록·공간 트리와 같은 높이 차례(13차 — spatial.ts storeyRanks).
  */
-import type { EntityStore, ExpressId, PropPath, ScheduleResult, ScheduleSpec, ShapeKey } from '../../contracts';
+import type { EntityStore, ExpressId, MaterialShare, PropPath, ScheduleResult, ScheduleSpec, ShapeKey } from '../../contracts';
 import { pathHeader, pathValue, type PathValue, shapeValues } from './paths';
 import { search } from './search';
 import { compareStorey, storeyRanks, wholeOf } from './spatial';
-import { convertUnit, type UnitInfo } from './units';
+import { convertUnit, modelUnits, type UnitInfo } from './units';
 import { formatNumber, naturalCompare, withUnit as numberUnit } from './util';
 
 /** 화면 사전 열쇠(한국어 원문) */
@@ -60,9 +62,41 @@ function compareCells(a: Cell, b: Cell): number {
   return naturalCompare(String(a), String(b));
 }
 
+const isPart = (p: PropPath): boolean => 'material' in p && p.material === 'part';
+
 export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult {
   const ids = search(store, spec.filter);
-  const values = (paths: PropPath[], id: ExpressId) => paths.map((p) => pathValue(store, id, p));
+  // 재질마다 나눈 표(56차): 여러 재질로 나뉜 요소는 재질마다 한 줄. 셈은 형상 수량과 함께 미리 해 둔 것을 읽는다
+  const cut = [...spec.groupBy, ...spec.columns].some(isPart) ? shapeValues(store) : undefined;
+  const words = new Set<string>();
+  const uncut = new Map<string, number>();
+  const shares = new Map<ExpressId, readonly MaterialShare[]>();
+  if (cut)
+    for (const id of ids) {
+      const s = cut.split(id);
+      if (s?.reason) uncut.set(s.reason, (uncut.get(s.reason) ?? 0) + 1);
+      if (!s?.shares) continue;
+      shares.set(id, s.shares);
+      for (const x of s.shares) if (x.word) words.add(x.name);
+    }
+  const several = (id: ExpressId): boolean => (shares.get(id)?.length ?? 0) > 1;
+  /** 그 재질의 몫. 몫의 뜻이 없는 값이면 null */
+  const shareValue = (x: MaterialShare, p: PropPath): PathValue | undefined | null => {
+    const u = modelUnits(store);
+    const of = (num: number | undefined, scale: UnitInfo): PathValue | undefined => (num === undefined ? undefined : { label: numberUnit(num, scale.symbol), num, unit: scale.symbol, scale });
+    if ('shape' in p && p.shape === 'volume') return of(x.volume, u.volume);
+    if ('shape' in p && p.shape === 'face') return of(x.area, u.area);
+    if ('material' in p && p.material === 'thickness') return of(x.thickness, u.length);
+    return null;
+  };
+  const values = (paths: PropPath[], id: ExpressId, x?: MaterialShare) =>
+    paths.map((p) => {
+      if (x && isPart(p)) return { label: x.name };
+      const own = x && several(id) ? shareValue(x, p) : null;
+      return own === null ? pathValue(store, id, p) : own;
+    });
+  /** 여러 재질로 나뉜 요소가 하나라도 있으면 재질마다 나눌 수 없는 합계는 열을 통째로 비운다(일부만 더한 수를 전체로 읽지 않게) */
+  const undivided = ids.some(several) ? spec.sum.map((p) => shareValue({ name: '', volume: 0 }, p) === null) : [];
   // 열마다 처음 만난 숫자의 단위를 머리에 붙이고, 같은 종류의 다른 단위로 적힌 값(°C 열의 단위 없는 K 값 등)은 그 단위로 바꾼다
   const units: (string | undefined)[] = new Array(spec.columns.length + spec.sum.length).fill(undefined);
   const scales: (UnitInfo | undefined)[] = new Array(units.length).fill(undefined);
@@ -109,8 +143,8 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
   const up = shaped ? wholeOf(store) : null;
   const listed = shaped ? new Set(ids) : null;
   const nested = new Set<ExpressId>();
-  const sumsOf = (id: ExpressId): (PathValue | undefined)[] => {
-    const own = values(spec.sum, id);
+  const sumsOf = (id: ExpressId, x?: MaterialShare): (PathValue | undefined)[] => {
+    const own = values(spec.sum, id, x).map((v, i) => (undivided[i] ? undefined : v));
     if (up && listed)
       spec.sum.forEach((p, i) => {
         if (!('shape' in p) || !own[i] || !up(id).some((w) => listed.has(w) && pathValue(store, w, p))) return;
@@ -128,26 +162,27 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
   const rows: Cell[][] = [];
   const grouped = spec.groupBy.length > 0;
   if (!grouped) {
-    for (const id of ids) {
-      const cols = align(note(values(spec.columns, id), 0), 0);
-      const sums = align(sumsOf(id), spec.columns.length);
+    for (const id of ids) for (const x of shares.get(id) ?? [undefined]) {
+      const cols = align(note(values(spec.columns, id, x), 0), 0);
+      const sums = align(sumsOf(id, x), spec.columns.length);
       rows.push([...cols.map(cellOf), ...sums.map((v) => (v?.num !== undefined ? v.num : v?.foreign !== undefined ? v.label : null))]);
     }
   } else {
-    const groups = new Map<string, { key: Cell[]; cols: Cell[][]; sums: (Aligned | undefined)[][] }>();
-    for (const id of ids) {
-      const key = note(values(spec.groupBy, id), 0).map((v) => (v ? v.label : null));
+    const groups = new Map<string, { key: Cell[]; cols: Cell[][]; sums: (Aligned | undefined)[][]; ids: Set<ExpressId> }>();
+    for (const id of ids) for (const x of shares.get(id) ?? [undefined]) {
+      const key = note(values(spec.groupBy, id, x), 0).map((v) => (v ? v.label : null));
       const k = JSON.stringify(key);
       let g = groups.get(k);
-      if (!g) groups.set(k, (g = { key, cols: [], sums: [] }));
-      const cols = align(note(values(spec.columns, id), spec.groupBy.length), 0);
-      const sums = align(sumsOf(id), spec.columns.length);
+      if (!g) groups.set(k, (g = { key, cols: [], sums: [], ids: new Set() }));
+      const cols = align(note(values(spec.columns, id, x), spec.groupBy.length), 0);
+      const sums = align(sumsOf(id, x), spec.columns.length);
+      g.ids.add(id);
       g.cols.push(cols.map(cellOf));
       g.sums.push(sums);
     }
     for (const g of groups.values()) {
       const merged = spec.columns.map((p, i) => mergeCells(g.cols.map((r) => r[i]!), byStorey && 'storey' in p ? byStorey : undefined));
-      rows.push([...g.key, ...merged, ...sumOf(g.sums), g.cols.length]);
+      rows.push([...g.key, ...merged, ...sumOf(g.sums), g.ids.size]);
     }
   }
   const compareAt = cellPaths.map((p) => (byStorey && 'storey' in p ? byStorey : compareCells));
@@ -186,24 +221,29 @@ export function schedule(store: EntityStore, spec: ScheduleSpec): ScheduleResult
   }
   if (grouped) totals[header.length - 1] = ids.length;
   const logical = kinds.flatMap((k, i) => (k ? [i] : []));
-  const words = cellPaths.flatMap((p, i) => ('shape' in p && p.shape === 'reason' ? [i] : []));
-  const blank = blanks(store, spec, ids);
+  const said = cellPaths.flatMap((p, i) => ('shape' in p && p.shape === 'reason' ? [i] : []));
+  const blank = blanks(store, spec, ids, !!cut);
   return {
     header,
     rows,
     totals,
     ...(logical.length ? { logical } : {}),
     ...(mixed.length ? { mixed } : {}),
-    ...(words.length ? { words } : {}),
+    ...(said.length ? { words: said } : {}),
     ...(blank.length ? { blank } : {}),
     ...(nested.size ? { nested: nested.size } : {}),
+    ...(cut && !grouped ? { elements: ids.length } : {}),
+    ...(words.size ? { terms: { cols: cellPaths.flatMap((p, i) => (isPart(p) ? [i] : [])), words: [...words] } } : {}),
+    ...(undivided.includes(true) ? { undivided: undivided.flatMap((u, i) => (u ? [sumStart + i] : [])) } : {}),
+    ...(uncut.size ? { whole: [...uncut].sort((a, b) => b[1] - a[1]) } : {}),
   };
 }
 
 /** 물은 형상 수량이 하나라도 빈 요소를 까닭마다 센다(많은 것부터). 요소마다 먼저 물은 값의 까닭 하나 */
-function blanks(store: EntityStore, spec: ScheduleSpec, ids: ArrayLike<ExpressId>): [string, number][] {
+function blanks(store: EntityStore, spec: ScheduleSpec, ids: ArrayLike<ExpressId>, split: boolean): [string, number][] {
   const of = shapeValues(store);
-  const keys = [...spec.columns, ...spec.sum, ...spec.groupBy].flatMap((p) => ('shape' in p && !['match', 'differs', 'reason'].includes(p.shape) ? [p.shape as ShapeKey] : []));
+  // 재질마다 나눈 표는 부피가 정해져야 나눈다
+  const keys = [...(split ? [{ shape: 'volume' } as PropPath] : []), ...spec.columns, ...spec.sum, ...spec.groupBy].flatMap((p) => ('shape' in p && !['match', 'differs', 'reason'].includes(p.shape) ? [p.shape as ShapeKey] : []));
   const count = new Map<string, number>();
   if (of && keys.length)
     for (let i = 0; i < ids.length; i++) {

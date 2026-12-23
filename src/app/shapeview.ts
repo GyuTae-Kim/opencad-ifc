@@ -1,9 +1,10 @@
 /**
  * 속성 칸의 「형상에서 셈한 수량」(53차): 고른 요소의 부피·넓이·길이를 워커에 물어 보이고, 비운 값은 까닭을, 파일에 같은 뜻의 수량이 있으면 같은지 다른지를 적는다.
+ * 재질이 여럿이면 형상을 재질마다 나눈 몫도 적는다(56차 — 켜로 된 벽·슬래브, 이름 붙은 부분). 나누지 못했으면 까닭을 말한다.
  * 여럿을 골랐으면 단추를 누를 때 합을 낸다(층이나 건물을 통째로 고르면 오래 걸릴 수 있다). 3D 뷰어 조각(viewerkit.ts)에 묶어 첫 화면 JS 밖에 둔다.
  */
-import type { ShapeKey, ShapeQuantity } from '../contracts';
-import { NO_SHAPE, SHAPE_NAMES } from '../contracts';
+import type { MaterialShare, MaterialSplit, ShapeKey, ShapeQuantity } from '../contracts';
+import { NO_CUT, NO_SHAPE, SHAPE_NAMES } from '../contracts';
 import type { Watch } from './client';
 import { data, h } from './dom';
 import { fmtCount, fmtValue } from './format';
@@ -66,10 +67,61 @@ const row = (key: ShapeKey, ...cell: (HTMLElement | null)[]): HTMLElement => h('
 const note = (...parts: (HTMLElement | string)[]): HTMLElement => h('div', { class: 'note' }, ...parts);
 const number = (v: number, unit?: string): HTMLElement => data(fmtValue({ k: 'num', v, ...(unit ? { unit } : {}) }));
 
+/** 재질 이름 칸(파일 글이거나 화면 낱말) */
+const matter = (x: MaterialShare, ...cell: (HTMLElement | null)[]): HTMLElement => h('tr', { 'data-at': 'shape/part' }, h('th', { scope: 'row' }, x.word ? h('span', {}, x.name) : data(x.name)), h('td', { class: 'v' }, ...cell));
+const heading = (): HTMLElement => h('tr', {}, h('th', { scope: 'colgroup', colspan: 2, class: 'sub' }, '재질마다 나눈 부피'));
+const size = (v: number, unit: string): string => fmtValue({ k: 'num', v, unit });
+
+/** 요소 하나를 재질마다 나눈 줄들. 재질이 하나뿐이거나 적혀 있지 않으면 두지 않는다 */
+function partRows(s: MaterialSplit | undefined): HTMLElement[] {
+  const list = s?.shares ?? [];
+  if (!s || s.reason === NO_CUT || (list.length === 1 && s.layers === undefined)) return [];
+  const [volume, area, length] = s.units;
+  const end = [
+    s.reason ? note('재질마다 나누지 못함', ': ', h('span', {}, s.reason)) : null,
+    s.layers === undefined ? null : note(`켜의 두께 합 ${size(s.layers, length)} · 형상의 두께 ${size(s.shape!, length)}`),
+  ].filter((x) => x !== null);
+  return [
+    heading(),
+    ...list.map((x) => matter(x, number(x.volume, volume), x.area === undefined ? null : note(`넓은 면 ${size(x.area, area)}`), x.thickness === undefined ? null : note(`두께 ${size(x.thickness, length)}`))),
+    ...(end.length ? [h('tr', { 'data-at': 'shape/part' }, h('td', { colspan: 2 }, ...end))] : []),
+  ];
+}
+
+/** 여러 요소의 재질마다의 합. 나누지 못한 요소는 부피를 한 줄에 모아, 모두 더하면 형상 부피의 합이 된다 */
+function partSums(list: readonly ShapeQuantity[]): HTMLElement[] {
+  const sums = new Map<string, MaterialShare & { n: number }>();
+  const why = new Map<string, number>();
+  let [rest, unit] = [0, ['', '', ''] as MaterialSplit['units']];
+  for (const q of list) {
+    if (!q.split || q.within?.includes('volume')) continue;
+    unit = q.split.units;
+    if (q.split.reason) {
+      why.set(q.split.reason, (why.get(q.split.reason) ?? 0) + 1);
+      rest += q.values.find((v) => v.key === 'volume')!.value!;
+    }
+    for (const x of q.split.shares ?? []) {
+      const at = sums.get(x.name);
+      if (!at) sums.set(x.name, { ...x, n: 1 });
+      else {
+        at.volume += x.volume;
+        at.area = at.area === undefined || x.area === undefined ? undefined : at.area + x.area;
+        at.n++;
+      }
+    }
+  }
+  if (!sums.size) return [];
+  const rows = [...sums.values()].sort((a, b) => b.volume - a.volume).map((x) => matter(x, number(x.volume, unit[0]), x.area === undefined ? null : note(`넓은 면 ${size(x.area, unit[1])}`), note(`요소 ${fmtCount(x.n)}개의 합`)));
+  const left = why.size ? [h('tr', { 'data-at': 'shape/part' }, h('th', { scope: 'row' }, '나누지 못한 요소'), h('td', { class: 'v' }, number(rest, unit[0]), ...counted(why)))] : [];
+  return [heading(), ...rows, ...left];
+}
+/** 까닭과 수(많은 것부터) */
+const counted = (why: ReadonlyMap<string, number>): HTMLElement[] => [...why].sort((a, b) => b[1] - a[1]).map(([reason, k]) => note(h('span', {}, reason), ` ${fmtCount(k)}`));
+
 function oneRows(q: ShapeQuantity): HTMLElement[] {
   /** 같은 뜻의 파일 수량을 적는 줄 */
   const at: Record<string, ShapeKey> = { NetVolume: 'volume', NetSurfaceArea: 'surface', NetSideArea: 'face', NetArea: 'face', Length: 'length' };
-  return q.values.map((v) =>
+  const rows = q.values.map((v) =>
     row(
       v.key,
       v.value === undefined ? h('span', { class: 'dim' }, v.reason ?? '') : number(v.value, v.unit),
@@ -79,6 +131,7 @@ function oneRows(q: ShapeQuantity): HTMLElement[] {
       }),
     ),
   );
+  return [...rows, ...partRows(q.split)];
 }
 
 function sumRows(list: readonly ShapeQuantity[]): HTMLElement[] {
@@ -96,8 +149,8 @@ function sumRows(list: readonly ShapeQuantity[]): HTMLElement[] {
       n ? number(sum, unit) : null,
       note(`요소 ${fmtCount(n)}개의 합`),
       inner ? note(`전체와 함께 고른 부품 ${fmtCount(inner)}개는 뺌`) : null,
-      ...[...why].sort((a, b) => b[1] - a[1]).map(([reason, k]) => note(h('span', {}, reason), ` ${fmtCount(k)}`)),
+      ...counted(why),
     );
   });
-  return [...rows, h('tr', {}, h('td', { class: 'note', colspan: 2 }, '요소끼리 겹친 곳은 빼지 않습니다.'))];
+  return [...rows, ...partSums(list), h('tr', {}, h('td', { class: 'note', colspan: 2 }, '요소끼리 겹친 곳은 빼지 않습니다.'))];
 }

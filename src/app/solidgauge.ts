@@ -19,6 +19,7 @@ type V3 = [number, number, number];
 /** 길이를 재는 갈래: 곧은 부재 · 벽 · 그 밖 */
 export type GaugeKind = 'line' | 'wall' | '';
 
+export const NO_PLATE = '납작한 판이 아님';
 /** 비운 까닭(사전 열쇠) */
 export const WHY = {
   none: NO_SHAPE,
@@ -26,7 +27,7 @@ export const WHY = {
   partial: '형상을 끝까지 만들지 못함',
   open: '닫히지 않은 면이 있음',
   overlap: '입체끼리 겹침',
-  plate: '납작한 판이 아님',
+  plate: NO_PLATE,
   bent: '곧은 부재가 아님',
   apart: '떨어진 조각으로 나뉨',
   kind: '어느 쪽이 길이인지 정해지지 않은 클래스',
@@ -42,6 +43,8 @@ export interface Gauge {
   flat: boolean;
   /** 두 끝이 길이에 똑바로 잘린 부재나 벽(파일의 길이와 같은 뜻인지) */
   square: boolean;
+  /** 납작한 판이면 넓은 면의 법선과 두께(m) — 재질의 켜로 나눌 때(56차) */
+  plate?: { n: readonly [number, number, number]; thick: number };
 }
 export const KEYS: readonly ShapeKey[] = ['volume', 'surface', 'plan', 'face', 'length', 'height'];
 
@@ -62,7 +65,9 @@ const SQUARE = 2e-4;
 const EVEN = 0.999;
 
 export function* gauge(meshes: readonly Mesh3d[], kind: GaugeKind): Generator<void, Gauge> {
-  const s = yield* shapeOf(meshes);
+  return yield* gaugeShape(yield* shapeOf(meshes), kind);
+}
+export function* gaugeShape(s: Shape, kind: GaugeKind): Generator<void, Gauge> {
   if (!s.tris) return blank('none');
   const soups = [...s.solids, ...(s.sheet ? [s.sheet] : [])].map((x) => x.P);
   const out: Gauge = { is: { height: s.box[5]! - s.box[2]!, plan: yield* shadow(soups, [1, 0, 0], [0, 1, 0]) }, why: {}, flat: false, square: false };
@@ -78,8 +83,10 @@ export function* gauge(meshes: readonly Mesh3d[], kind: GaugeKind): Generator<vo
   const skin = s.area - 2 * sum;
   out.is.surface = skin;
   const plate = yield* plateOf(outer, s.vol, skin);
-  if (plate) out.is.face = plate.area;
-  else off('plate', 'face');
+  if (plate) {
+    out.is.face = plate.area;
+    out.plate = { n: plate.n, thick: plate.thick };
+  } else off('plate', 'face');
   out.flat = !!plate && s.vol >= EVEN * plate.area * plate.thick;
   if (kind === 'line') {
     const bar = yield* barOf(outer, s.vol);
