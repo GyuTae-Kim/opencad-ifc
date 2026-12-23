@@ -4,6 +4,7 @@
 import type { Mesh3d } from 'opencad-viewer3d';
 import { describe, expect, it } from 'vitest';
 import { BoxTree, clashOf, finish, shapeOf, tally, type Clash } from '../../src/app/clashgeom';
+import { gapOf, pairs, reaches, type Gap } from '../../src/app/gapgeom';
 
 type P3 = [number, number, number];
 /** 점을 옮기는 함수(돌리기·반올림) */
@@ -272,5 +273,137 @@ describe('상자 나무', () => {
       const all = [...Array(n).keys()].filter((i) => [0, 1, 2].every((k) => B[i * 6 + k]! <= w[k + 3]! && B[i * 6 + k + 3]! >= w[k]!));
       expect(t.hits(w).sort((x, y) => x - y)).toEqual(all);
     }
+  });
+});
+
+describe('떨어진 거리(45차)', () => {
+  type Some = Mesh3d | Mesh3d[];
+  const shape = (m: Some) => finish(shapeOf([m].flat()));
+  const gap = (a: Some, b: Some, limit = 10): Gap | null => finish(gapOf(shape(a), shape(b), limit));
+  /** 거리(mm, 0.01까지). 차례를 바꿔도 같고, 답한 두 점의 사이가 곧 그 거리다 */
+  const far = (a: Some, b: Some, limit?: number): number | null => {
+    const [g, back] = [gap(a, b, limit), gap(b, a, limit)];
+    expect(back?.dist ?? null).toEqual(g ? expect.closeTo(g.dist, 6) : null);
+    if (g) expect(Math.hypot(...g.a.map((v, k) => v - g.b[k]!))).toBeCloseTo(g.dist, 6);
+    return g && Math.round(g.dist * 1e5) / 100 + 0;
+  };
+
+  it('나란한 두 상자는 마주 보는 면의 사이, 어긋난 두 상자는 모서리나 꼭짓점의 사이', () => {
+    const a = box([0, 0, 0], [1, 1, 1]);
+    expect(far(a, box([1.05, 0.2, 0.3], [1, 2, 0.4]))).toBe(50);
+    // 모서리와 모서리: √(30² + 40²), 꼭짓점과 꼭짓점: √(30² + 40² + 120²)
+    expect(far(a, box([1.03, 1.04, 0], [1, 1, 1]))).toBe(50);
+    expect(far(a, box([1.03, 1.04, 1.12], [1, 1, 1]))).toBe(130);
+    const g = gap(a, box([1.03, 1.04, 1.12], [1, 1, 1]))!;
+    expect(g.a.map((v) => Math.round(v * 1000))).toEqual([1000, 1000, 1000]);
+    expect(g.b.map((v) => Math.round(v * 1000))).toEqual([1030, 1040, 1120]);
+  });
+  it('돌린 상자의 모서리와 면, 꼭짓점과 면 안쪽', () => {
+    // 45° 돌린 1 m 상자의 왼쪽 모서리를 면에서 70 mm에. 높이가 어긋나 꼭짓점이 면 안쪽을 마주 본다
+    const wall = box([0, -3, -1], [2, 6, 4]);
+    for (const z of [-1, 0.5]) expect(far(wall, box([0, 0, z], [1, 1, 1], spin(45, [2.07 + Math.SQRT1_2, 0, 0])))).toBe(70);
+    // 한 꼭짓점으로 선 상자: 그 꼭짓점과 바닥
+    const stand: Turn = ([x, y, z]) => [x * 0.8 - z * 0.6, y, x * 0.6 + z * 0.8 + 0.025];
+    const tip: Turn = (p) => {
+      const [x, y, z] = stand(p);
+      return [x, y * 0.8 - (z - 0.025) * 0.6, y * 0.6 + (z - 0.025) * 0.8 + 0.025];
+    };
+    expect(far(box([-5, -5, -1], [10, 10, 1]), box([0, 0, 0], [1, 1, 1], tip))).toBe(25);
+  });
+  it('관과 관: 나란한 것과 엇갈려 지나는 것', () => {
+    const own = pipe(0, 0, 0.05, 0, 3);
+    expect(far(own, pipe(0.2, 0, 0.1, 1, 5))).toBe(50);
+    // x축으로 뻗은 관이 0.3 m 위를 지난다(두 다각형 모두 위아래에 꼭짓점이 있다)
+    expect(far(own, pipe(0, 0, 0.1, -2, 2, 32, ([x, y, z]) => [y, 1.5 - x, z + 0.3]))).toBe(150);
+    // 끝이 마주 보는 관: 끝면의 사이
+    expect(far(own, pipe(0, 0, 0.05, 3.04, 6))).toBe(40);
+  });
+  it('오목한 곳: 구멍을 지나는 관은 구멍 벽까지, ㄷ자 안의 막대는 가장 가까운 벽까지', () => {
+    const wall = holed(4, 0.2, 3, [[1, 1.4, 1, 1.4]]);
+    expect(far(wall, pipe(1.2, 1.2, 0.15, -1, 1))).toBe(50);
+    expect(far(wall, pipe(1.22, 1.2, 0.15, -1, 1))).toBe(30);
+    const ditch = holed(1, 2, 1, [[0.3, 0.7, 0.2, 1]]);
+    expect(far(ditch, box([0.4, 0.5, 0.26], [0.2, 0.3, 2]))).toBe(60);
+    expect(far(ditch, box([0.32, 0.5, 0.26], [0.2, 0.3, 2]))).toBe(20);
+  });
+  it('함께 옮기고 돌려도, 큰 좌표에서도 같은 거리다. 좌표를 m의 셋째 자리로 반올림하면 2 mm 안에서 어긋난다', () => {
+    for (const deg of [0, 23.7, 45, 133])
+      for (const digits of [undefined, 3]) {
+        const to = spin(deg, [1234.5, -987.25, 12.5], digits);
+        const [p, q] = [gap(box([0, 0, 0], [1, 1, 1], to), box([1.03, 1.04, 0], [1, 1, 1], to))!, gap(holed(4, 0.2, 3, [[1, 1.4, 1, 1.4]], to), pipe(1.2, 1.2, 0.15, -1, 1, 32, to))!];
+        // Float32로 적은 큰 좌표는 0.1 mm쯤 어긋난다
+        for (const g of [p, q]) expect(Math.abs(g.dist - 0.05), `${deg}° ${digits}`).toBeLessThan(digits ? 0.002 : 0.0002);
+      }
+  });
+  it('닿거나 지나가면 0이고, 정한 거리와 같으면 찾지 않는다', () => {
+    const a = box([0, 0, 0], [1, 1, 1]);
+    expect(far(a, box([1, 0.5, 0.5], [1, 1, 1]))).toBe(0);
+    expect(far(a, box([0.5, 0.5, -1], [0.1, 0.1, 3]))).toBe(0);
+    // 꼭짓점이 상대의 면을 지나지 않고 변만 지나는 얇은 판
+    expect(far(a, box([0.5, -1, 0.5], [0.001, 3, 3]))).toBe(0);
+    expect(far(a, box([1.5, 0, 0], [1, 1, 1]), 0.5)).toBeNull();
+    expect(far(a, box([1.5, 0, 0], [1, 1, 1]), 0.5001)).toBe(500);
+    // 속에 든 것은 겉에서 멀어도 0이고, 속이 빈 곳에 있으면 벽까지의 거리다
+    expect(far(a, box([0.5, 0.2, 0.2], [0.002, 0.3, 0.3]), 0.05)).toBe(0);
+    expect(far(holed(4, 0.2, 3, [[1, 1.4, 1, 1.4]]), box([2, 0.1, 1], [0.5, 0.001, 0.5]), 0.05)).toBe(0);
+    expect(far(holed(4, 0.2, 3, [[1, 1.4, 1, 1.4]]), box([1.1, 0.1, 1.2], [0.1, 0.001, 0.1]), 0.05)).toBeNull();
+  });
+  it('넓이가 없는 삼각형이 섞여도, 입체가 여럿이거나 면만 있어도 같은 거리다', () => {
+    const a = box([0, 0, 0], [1, 1, 1]);
+    const line = mesh([[1.02, 0.5, 0.5], [3, 0.5, 0.5], [2, 0.5, 0.5]], [[0, 1, 2]], { closed: false });
+    expect(far(a, line)).toBe(20);
+    expect(far(a, [box([1.05, 0, 0], [1, 1, 1]), line, box([5, 5, 5], [1, 1, 1])])).toBe(20);
+    const sheet = mesh([[-1, -1, 1.07], [2, -1, 1.07], [2, 2, 1.07], [-1, 2, 1.07]], [[0, 1, 2, 3]], { closed: false });
+    expect(far(a, sheet)).toBe(70);
+  });
+  it('무작위로 놓은 두 상자: 두 볼록한 것에 번갈아 내린 점이 모이는 거리와 같다', () => {
+    let s = 7;
+    const r = (a: number, b: number): number => a + ((b - a) * (s = (s * 48271) % 2147483647)) / 2147483647;
+    const frame = (): { size: P3; at: P3; M: P3[] } => {
+      const q = [r(-1, 1), r(-1, 1), r(-1, 1), r(-1, 1)];
+      const l = Math.hypot(...q);
+      const [w, x, y, z] = q.map((v) => v / l) as [number, number, number, number];
+      return { size: [r(0.05, 1), r(0.05, 1), r(0.05, 1)], at: [r(-1, 1), r(-1, 1), r(-1, 1)], M: [[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]] };
+    };
+    const out = (f: ReturnType<typeof frame>, p: P3): P3 => f.M.map((m, k) => m[0] * p[0] + m[1] * p[1] + m[2] * p[2] + f.at[k]!) as P3;
+    /** 상자 안에서 p에 가장 가까운 점 */
+    const drop = (f: ReturnType<typeof frame>, p: P3): P3 => out(f, [0, 1, 2].map((k) => Math.min(f.size[k]!, Math.max(0, [0, 1, 2].reduce((v, i) => v + f.M[i]![k]! * (p[i]! - f.at[i]!), 0)))) as P3);
+    let apart = 0;
+    for (let i = 0; i < 150; i++) {
+      const [f, g] = [frame(), frame()];
+      let p = drop(f, g.at);
+      let q = p;
+      for (let k = 0; k < 4000; k++) {
+        q = drop(g, p);
+        p = drop(f, q);
+      }
+      const want = Math.hypot(...p.map((v, k) => v - q[k]!));
+      const got = gap(box([0, 0, 0], f.size, (v) => out(f, v)), box([0, 0, 0], g.size, (v) => out(g, v)))!.dist;
+      if (want < 1e-3) continue;
+      apart++;
+      expect(Math.abs(got - want), `${i}`).toBeLessThan(2e-4);
+    }
+    expect(apart).toBeGreaterThan(50);
+  });
+  it('잘게 나눈 두 판: 견준 삼각형 짝이 삼각형 수에 견주어 늘고 제곱으로 늘지 않는다', () => {
+    const plate = (n: number, z: number): Mesh3d => {
+      const pts: P3[] = [];
+      for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) pts.push([i / n, j / n, z]);
+      return mesh(pts, Array.from({ length: n * n }, (_, c) => [Math.floor(c / n) * (n + 1) + (c % n), (Math.floor(c / n) + 1) * (n + 1) + (c % n), (Math.floor(c / n) + 1) * (n + 1) + (c % n) + 1, Math.floor(c / n) * (n + 1) + (c % n) + 1]), { closed: false });
+    };
+    const seen = (n: number): number => {
+      pairs.tris = 0;
+      expect(far(plate(n, 0), plate(n, 0.05))).toBe(50);
+      return pairs.tris;
+    };
+    const [few, many] = [seen(8), seen(16)];
+    // 삼각형이 네 배면 제곱은 열여섯 배다
+    expect(many).toBeLessThan(few * 6);
+    expect(many).toBeLessThan(512 * 40);
+  });
+  it('상자 밖의 꼭짓점이 상대 가까이에 있는지', () => {
+    const [a, b, c] = [pipe(0, 0, 0.05, 0, 3), pipe(0.15, 0, 0.05, 0, 3), pipe(0, 0, 0.05, 0, 3, 32, ([x, y, z]) => [y + 0.1, x, z])].map(shape);
+    const joint = [-0.2, -0.2, -0.2, 0.2, 0.2, 0.2];
+    expect([finish(reaches(a!, b!, joint, 0.053)), finish(reaches(a!, c!, joint, 0.053)), finish(reaches(a!, b!, [-1, -1, -1, 4, 4, 4], 0.053))]).toEqual([true, false, false]);
   });
 });

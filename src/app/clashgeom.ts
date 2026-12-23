@@ -24,6 +24,17 @@ export function finish<T>(g: Generator<void, T>): T {
   }
 }
 
+/** 두 상자(배열의 그 자리부터 여섯 수) 사이의 거리 제곱. 겹치거나 닿으면 0 */
+export function boxGap2(a: Box, i: number, b: Box, j: number): number {
+  let d = 0;
+  for (let k = 0; k < 3; k++) {
+    const v = Math.max(a[i + k]! - b[j + k + 3]!, b[j + k]! - a[i + k + 3]!, 0);
+    d += v * v;
+  }
+  return d;
+}
+const boxSize2 = (a: Box, i: number): number => (a[i + 3]! - a[i]!) ** 2 + (a[i + 4]! - a[i + 1]!) ** 2 + (a[i + 5]! - a[i + 2]!) ** 2;
+
 /** 상자 나무: 상자 n개(B에 여섯 수씩)를 가운데 차례의 절반으로 거듭 나눈다. 깊이 log₂n, 만들기 n·log n */
 export class BoxTree {
   readonly box: Float64Array;
@@ -151,6 +162,38 @@ export class BoxTree {
     return best;
   }
 
+  /**
+   * 다른 나무의 것과 짝지어, 상자 사이의 거리 제곱이 reach()보다 작은 [내 것, 그쪽 것]들(45차). reach는 부르는 쪽이 도중에 줄여도 되고, 가까운 가지부터 내려가 빨리 줄게 한다.
+   * 내는 배열은 하나를 되풀이해 쓴다. 낼 것 없이 오래 걸으면 null을 내어 쉬게 한다
+   */
+  *near(o: BoxTree, reach: () => number): Generator<readonly [number, number] | null> {
+    if (!this.n || !o.n) return;
+    const pair: [number, number] = [0, 0];
+    const todo = [0, 0];
+    let work = 0;
+    while (todo.length) {
+      const m = todo.pop()!;
+      const n = todo.pop()!;
+      if (!(++work & 1023)) yield null;
+      if (boxGap2(this.box, n * 6, o.box, m * 6) >= reach()) continue;
+      const [k, l] = [this.kid[n]!, o.kid[m]!];
+      if (k < 0 && l < 0) {
+        for (let i = ~k; i < ~k + this.num[n]!; i++)
+          for (let j = ~l; j < ~l + o.num[m]!; j++) {
+            pair[0] = this.order[i]!;
+            pair[1] = o.order[j]!;
+            if (boxGap2(this.B, pair[0] * 6, o.B, pair[1] * 6) < reach()) yield pair;
+          }
+        continue;
+      }
+      // 큰 쪽을 나눈다. 가까운 자식이 먼저 꺼내지게 뒤에 넣는다
+      const mine = l < 0 || (k >= 0 && boxSize2(this.box, n * 6) >= boxSize2(o.box, m * 6));
+      const [p, q, r, s] = mine ? [k, m, k + 1, m] : [n, l, n, l + 1];
+      if (boxGap2(this.box, p * 6, o.box, q * 6) < boxGap2(this.box, r * 6, o.box, s * 6)) todo.push(r, s, p, q);
+      else todo.push(p, q, r, s);
+    }
+  }
+
   /** 반직선이 지나는 상자의 것들 */
   ray(p: Readonly<V3>, d: Readonly<V3>, visit: (i: number) => void): void {
     const { box, kid, num, order } = this;
@@ -174,7 +217,7 @@ export class BoxTree {
 }
 
 /** 삼각형 묶음 */
-interface Soup {
+export interface Soup {
   n: number;
   /** 삼각형마다 아홉 수(세계 m) */
   P: Float64Array;
@@ -235,7 +278,7 @@ function soup(P: Float64Array): Soup {
   return { n, P, N, box, tree: null };
 }
 
-function* treeOf(s: Soup): Generator<void, BoxTree> {
+export function* treeOf(s: Soup): Generator<void, BoxTree> {
   if (s.tree) return s.tree;
   const B = new Float64Array(s.n * 6);
   for (let t = 0; t < s.n; t++)
@@ -494,6 +537,27 @@ const join = (list: readonly Float64Array[]): Float64Array => {
   return out;
 };
 
+/** 그물의 삼각형들을 세계 좌표로(삼각형마다 아홉 수) */
+export function* trianglesOf(m: Mesh3d): Generator<void, Float64Array> {
+  const idx = m.indices;
+  const nt = Math.floor((idx ? idx.length : m.positions.length / 3) / 3);
+  const P = new Float64Array(nt * 9);
+  const o = m.origin ?? [0, 0, 0];
+  const M = m.matrix;
+  for (let i = 0; i < nt * 3; i++) {
+    if (!(i & 0x7fff) && i) yield;
+    const v = (idx ? idx[i]! : i) * 3;
+    const [x, y, z] = [m.positions[v]! + o[0]!, m.positions[v + 1]! + o[1]!, m.positions[v + 2]! + o[2]!];
+    if (M) for (let k = 0; k < 3; k++) P[i * 3 + k] = M[k]! * x + M[k + 4]! * y + M[k + 8]! * z + M[k + 12]!;
+    else {
+      P[i * 3] = x;
+      P[i * 3 + 1] = y;
+      P[i * 3 + 2] = z;
+    }
+  }
+  return P;
+}
+
 /** 요소의 그물들로 형상을 만든다: 덩어리마다 닫혔는지 보고 입체와 면으로 가른다 */
 export function* shapeOf(meshes: readonly Mesh3d[]): Generator<void, Shape> {
   const shells: Float64Array[] = [];
@@ -530,23 +594,8 @@ export function* shapeOf(meshes: readonly Mesh3d[]): Generator<void, Shape> {
     if (open.length) (trust && !flat ? shells : rest).push(join(open));
   }
   for (const m of meshes) {
-    const idx = m.indices;
-    const nt = Math.floor((idx ? idx.length : m.positions.length / 3) / 3);
-    const P = new Float64Array(nt * 9);
-    const o = m.origin ?? [0, 0, 0];
-    const M = m.matrix;
-    for (let i = 0; i < nt * 3; i++) {
-      if (!(i & 0x7fff) && i) yield;
-      const v = (idx ? idx[i]! : i) * 3;
-      const [x, y, z] = [m.positions[v]! + o[0]!, m.positions[v + 1]! + o[1]!, m.positions[v + 2]! + o[2]!];
-      if (M) for (let k = 0; k < 3; k++) P[i * 3 + k] = M[k]! * x + M[k + 4]! * y + M[k + 8]! * z + M[k + 12]!;
-      else {
-        P[i * 3] = x;
-        P[i * 3 + 1] = y;
-        P[i * 3 + 2] = z;
-      }
-    }
-    if (nt) yield* sort(P, 0, !!m.closed, loose);
+    const P = yield* trianglesOf(m);
+    if (P.length) yield* sort(P, 0, !!m.closed, loose);
   }
   const faces: Float64Array[] = [];
   if (loose.length) yield* sort(join(loose), 1e-5, false, faces);
@@ -570,7 +619,7 @@ export function* shapeOf(meshes: readonly Mesh3d[]): Generator<void, Shape> {
   };
   if (holes.length) {
     const outer = [...shape.solids];
-    const tree = yield* solidTree(outer);
+    const tree = yield* soupTree(outer);
     const extra = new Map<Solid, Float64Array[]>();
     for (const h of holes) {
       // 속이 빈 입체의 빈 곳이면 그것을 품은 가장 작은 입체에 넣고, 아니면 안팎이 뒤집힌 입체다
@@ -621,7 +670,7 @@ function grow(a: Float64Array, b: Box): void {
   }
 }
 
-function solidTree(list: readonly Soup[]): Generator<void, BoxTree> {
+export function soupTree(list: readonly Soup[]): Generator<void, BoxTree> {
   const B = new Float64Array(list.length * 6);
   list.forEach((s, i) => B.set(s.box, i * 6));
   return BoxTree.grow(list.length, B);
@@ -636,7 +685,7 @@ const RAYS: V3[] = [
 ];
 
 /** 점이 입체 안에 있는지: 반직선이 겉을 지난 수의 홀짝(변을 스치면 다른 방향으로) */
-function inside(s: Solid, p: Readonly<V3>): boolean {
+export function inside(s: Solid, p: Readonly<V3>): boolean {
   if (s.planes) return depthAt(s, p) > 0;
   for (let k = 0; k < 3; k++) if (p[k]! < s.box[k]! || p[k]! > s.box[k + 3]!) return false;
   const { P } = s;
@@ -666,8 +715,8 @@ function inside(s: Solid, p: Readonly<V3>): boolean {
   return odd;
 }
 
-const corner = (P: Float64Array, o: number): V3 => [P[o]!, P[o + 1]!, P[o + 2]!];
-const gap2 = (a: Readonly<V3>, b: Readonly<V3>): number => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
+export const corner = (P: Float64Array, o: number): V3 => [P[o]!, P[o + 1]!, P[o + 2]!];
+export const gap2 = (a: Readonly<V3>, b: Readonly<V3>): number => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 
 /** 입체 안에서 잰 겉까지의 거리(밖이면 음수). 볼록하지 않으면 삼각형 나무가 있어야 한다 */
 function depthAt(s: Solid, p: Readonly<V3>): number {
@@ -1171,7 +1220,7 @@ export interface Clash extends Hit {
 function* within(a: Shape, b: Shape, tol: number): Generator<void, boolean> {
   if (!b.solids.length || [0, 1, 2].some((k) => a.box[k]! < b.box[k]! - tol || a.box[k + 3]! > b.box[k + 3]! + tol)) return false;
   for (const s of b.solids) if (!s.planes) yield* treeOf(s);
-  const tree = (b.tree ??= yield* solidTree(b.solids));
+  const tree = (b.tree ??= yield* soupTree(b.solids));
   let work = 0;
   for (const s of [...a.solids, ...(a.sheet ? [a.sheet] : [])])
     for (let o = 0; o < s.P.length; o += 3) {
@@ -1207,12 +1256,12 @@ export function* clashOf(a: Shape, b: Shape, least: number): Generator<void, Cla
   const from = twin ? Math.min(least, 1e-4) : least;
   const [s, l] = a.solids.length <= b.solids.length ? [a, b] : [b, a];
   if (s.solids.length && l.solids.length) {
-    const tree = l.solids.length > 1 ? (l.tree ??= yield* solidTree(l.solids)) : null;
+    const tree = l.solids.length > 1 ? (l.tree ??= yield* soupTree(l.solids)) : null;
     for (const x of s.solids) for (const i of tree ? tree.hits(x.box) : [0]) take(yield* dig(x, l.solids[i]!, from), false);
   }
   for (const [x, y] of [[a, b], [b, a]] as const) {
     if (!x.sheet || !y.solids.length) continue;
-    const tree = (y.tree ??= yield* solidTree(y.solids));
+    const tree = (y.tree ??= yield* soupTree(y.solids));
     for (const i of tree.hits(x.sheet.box)) take(yield* dig(x.sheet, y.solids[i]!, least), true);
   }
   if (a.sheet && b.sheet) take(yield* pierce(a.sheet, b.sheet, least), true);

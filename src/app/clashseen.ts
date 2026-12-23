@@ -7,6 +7,8 @@ import { LEAST } from './clash';
 import { safeLocalStorage } from './theme';
 
 const KEY = 'opencad-ifc.clash-seen';
+/** 떨어진 거리에서 살핀 짝(45차). 겹침을 살핀 것과 섞이지 않게 따로 둔다: 40 mm 떨어졌을 때 넘긴 짝이 부딪히면 다시 살펴야 한다. 적는 수는 거리에 -를 붙인 mm */
+export const NEAR_KEY = 'opencad-ifc.near-seen';
 /** 이만큼(mm)까지 깊어진 것은 다시 내보내며 생긴 반올림으로 본다 */
 const DEEPER = LEAST * 1000;
 
@@ -16,21 +18,25 @@ export type SeenState = 'seen' | 'deeper' | null;
 export const pairKey = (a: string | undefined, b: string | undefined): string | null => (a && b ? (a < b ? `${a} ${b}` : `${b} ${a}`) : null);
 
 export class SeenPairs {
-  private pairs = this.read();
+  private pairs: Map<string, number>;
   /** 마지막 저장이 됐는가 */
   private kept = true;
+
+  constructor(private readonly key = KEY) {
+    this.pairs = this.read();
+  }
 
   /** 저장된 것. 깨졌거나 읽을 수 없으면 빈 것 */
   private read(): Map<string, number> {
     try {
-      const saved: unknown = JSON.parse(safeLocalStorage()?.getItem(KEY) ?? '{}');
+      const saved: unknown = JSON.parse(safeLocalStorage()?.getItem(this.key) ?? '{}');
       return new Map(Object.entries(saved ?? {}).filter((x): x is [string, number] => typeof x[1] === 'number'));
     } catch {
       return new Map();
     }
   }
 
-  /** depth는 지금 깊이(m) */
+  /** depth는 지금 깊이(m — 떨어진 짝이면 거리에 -를 붙인 수) */
   state(key: string | null, depth: number): SeenState {
     const was = key === null ? undefined : this.pairs.get(key);
     return was === undefined ? null : depth * 1000 > was + DEEPER ? 'deeper' : 'seen';
@@ -44,7 +50,7 @@ export class SeenPairs {
     else this.pairs.set(key, Number((depth * 1000).toFixed(1)));
     try {
       const store = safeLocalStorage();
-      store?.setItem(KEY, JSON.stringify(Object.fromEntries(this.pairs)));
+      store?.setItem(this.key, JSON.stringify(Object.fromEntries(this.pairs)));
       this.kept = !!store;
     } catch {
       this.kept = false;

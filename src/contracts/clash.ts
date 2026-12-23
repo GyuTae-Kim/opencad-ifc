@@ -14,6 +14,9 @@ export const TIE = {
   GROUND: 16,
   /** 콘크리트일 수 있는 부재(벽·슬래브·보·기둥·기초·말뚝·계단·경사로·지붕과 그 부품) */
   CAST: 32,
+  /** 설비 가운데 관·덕트·전선관(IfcFlowSegment)과, 그 사이에 끼우는 이음쇠·밸브·댐퍼(IfcFlowFitting·IfcFlowController) — 떨어진 거리를 볼 때(45차) */
+  RUN: 64,
+  JOINT: 128,
 } as const;
 
 /** 관계가 적힌 짝의 까닭 */

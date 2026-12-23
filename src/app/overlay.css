@@ -73,6 +73,12 @@
 .over .legend-head .legend-path {
   min-width: 0;
 }
+/* 점을 찍는 동안(45차): 작은 화면에서는 읽고 닫을 알림을 접어 상자가 맨 아래로 내려가고, 찍을 모형이 보인다. 오류는 그대로 보이고, 접은 알림은 다 찍으면 다시 나온다 */
+@media (max-width: 759px), (max-height: 500px) {
+  :has(> .work .over-step) > .toasts > .toast:not(.error) {
+    display: none;
+  }
+}
 /* 자리 맞추기 대화 상자: 이름 × 칸 × 단위 */
 .align-grid {
   display: grid;

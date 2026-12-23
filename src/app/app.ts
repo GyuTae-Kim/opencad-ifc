@@ -2521,13 +2521,11 @@ export class IfcApp {
             return [{ k: 0, name: this.docName ?? '', client: this.client, tree, meshes: b.meshes, box: (id) => b.products.get(id)?.bbox, failed: b.failed.length, cut: !this.result }, ...(this.overlay?.sources() ?? [])];
           },
           meshesOf: (k, id) => (k ? (this.overlay?.meshesOf(k, id) ?? []) : (this.builder?.meshesOf(id) ?? [])),
-          spot: (colors, legend, at, radius = 1) => {
-            this.setSpot(colors, legend);
-            const v = this.viewer;
-            if (!v || !at) return;
-            const cam = v.getCamera();
-            const wide = Math.min(1, this.viewHost.clientWidth / (this.viewHost.clientHeight || 1) || 1);
-            void v.flyTo({ ...cam, target: at, distance: (radius * 1.5) / (Math.tan(cam.fovY / 2) * wide) });
+          spot: (colors, legend) => this.setSpot(colors, legend),
+          viewer: () => this.viewer,
+          measuring: (stop) => {
+            if (stop && this.measureKind) this.setMeasure(null);
+            return !!this.measureKind;
           },
         }));
         this.rightBody.clash.replaceChildren(p.el);
