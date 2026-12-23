@@ -30,7 +30,8 @@ export function product(items: string, itemIds: string, opts: { cls?: string; pl
 ${items}`;
 }
 
-export const M: GeomOptions = { lengthToMetre: 1, angleToRad: Math.PI / 180, shift: [0, 0, 0] };
+/** 앱의 제품당 시간 한도(50 ms)는 시험에서 쓰지 않는다: 느린 CI에서 형상이 맞아도 시간 알림으로 실패한다(57차). 한도를 보는 시험만 budgetMs를 준다 */
+export const M: GeomOptions = { lengthToMetre: 1, angleToRad: Math.PI / 180, shift: [0, 0, 0], budgetMs: 1e6 };
 
 export function run(body: string, schema: SchemaId = 'IFC4', opts: Partial<GeomOptions> = {}, ids: ExpressId[] = [100]) {
   const store = new FakeStore(ifc(schema, BASE + body));
