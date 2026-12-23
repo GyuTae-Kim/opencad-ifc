@@ -5,10 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { frameOf, into, type P3, type Pose, type Seat } from '../../src/app/align';
 import { IfcApp } from '../../src/app/app';
-import { between, poseAt, projectOf, Seats, sideOf, type Kept, type Side } from '../../src/app/seats';
+import { between, flip, poseAt, projectOf, Seats, sideOf, type Kept, type Side } from '../../src/app/seats';
 import type { ModelIndexData } from '../../src/contracts';
 import { until } from './fakes';
-import { asViewer, client, file, G, HOUSE, range, Seen3d, type Opts } from './house';
+import { asViewer, client, file, G, HOUSE, range, Seen3d, type Opts, type Part } from './house';
 
 const KEY = 'opencad-ifc.seats';
 afterEach(() => {
@@ -35,8 +35,8 @@ describe('어느 자리인지', () => {
       const { basis, crs } = sideOf(index({ map: MAP, north: 3, ...o }), null, '', '');
       return { basis, crs };
     };
-    // 프로젝트가 다르거나, 없거나, 겹친 차례가 뒤집혔으면 아는 자리가 아니다
-    for (const [a, b] of [[side({ project: G(1) }), own()], [side(), own({ project: G(1) })], [side({ project: '' }), own()], [side(), own({ project: '' })], [own(), side()]] as const) expect(odd(a, b)).toBeUndefined();
+    // 프로젝트가 다르거나 없으면 아는 자리가 아니다
+    for (const [a, b] of [[side({ project: G(1) }), own()], [side(), own({ project: G(1) })], [side({ project: '' }), own()], [side(), own({ project: '' })]] as const) expect(odd(a, b)).toBeUndefined();
     const first = ['첫 모형의 지도 좌표 변환이나 진북'];
     expect([
       odd(side({ name: 'A.ifc' }), own()),
@@ -76,6 +76,46 @@ describe('어느 자리인지', () => {
     expect([JSON.parse(localStorage.getItem(KEY)!).length, x('204.ifc'), x('4.ifc')]).toEqual([200, [204, 0], [204, 1]]);
   });
 
+  it('거꾸로 겹쳐도 아는 자리이고, 다른 것을 지금의 차례로 적는다. 어느 차례로 다시 맞추거나 지우든 하나만 남는다', () => {
+    const s = new Seats();
+    s.set(side(), own(), { ...kept(side(), own()), pose: { move: [9, 9, 9], turn: 90, origin: true }, at: [1, 2, 3] });
+    // 첫 모형 = R(설비) + (1, 2, 3)이면 설비 = R⁻¹(첫 모형) + (-2, 1, -3)
+    expect(s.find(own(), side())).toEqual({ kept: { first: own(), own: side(), pose: { move: [0, 0, 0], turn: -90, origin: true }, at: [-2, 1, -3] }, odd: [], turned: true });
+    expect(s.find(own({ name: 'B.ifc' }), side({ crs: 'EPSG:5179' }))!.odd).toEqual(['첫 모형의 이름(앞에는 설비.ifc)', '겹친 파일의 지도 좌표 변환이나 진북']);
+    // 첫 모형의 범위에는 실이 들고 겹친 파일의 범위에는 들지 않는다: 그때와 같은 셈으로 잰 것끼리 견준다
+    const [bare, whole] = [side({ box: [1, 1, 0, 9, 7, 3] }), own({ box: [0, 0, 0, 20, 20, 3] })];
+    expect([s.find(whole, bare)!.odd.length, s.find(whole, bare, [own(), side()])!.odd]).toEqual([2, []]);
+    // 이름까지 같은 두 판(한 프로젝트)은 다른 것이 없는 차례로 안다
+    const twin = own({ project: G(900), box: [0, 0, 0, 5, 5, 5] });
+    s.set(side(), twin, kept(side(), twin, 4));
+    expect([s.find(side(), twin), s.find(twin, side())].map((x) => [x!.turned, x!.odd.length, x!.kept.at[0]])).toEqual([[false, 0, 4], [true, 0, -4]]);
+    // 거꾸로 겹친 채 다시 맞추면 앞의 것을 바꾼다
+    s.set(own(), side(), kept(own(), side(), 6));
+    expect([s.find(own(), side()), s.find(side(), own())].map((x) => [x!.turned, x!.kept.at[0]])).toEqual([[false, 6], [true, -6]]);
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toHaveLength(2);
+    s.set(side(), own(), null);
+    expect([s.find(own(), side()), s.find(side(), own())]).toEqual([null, null]);
+  });
+
+  it('셋을 겹쳤다가 첫 모형을 바꾸면 바로 맞춘 자리만 그대로 쓰고, 함께 맞춘 파일을 거친 자리는 다르다고 적는다', () => {
+    const s = new Seats();
+    const third = (o: Partial<Side> = {}): Side => side({ project: G(902), name: '전기.ifc', ...o });
+    const at = (first: Side, second: Side, turn: number, x: P3): void => void s.set(first, second, { first, own: second, pose: { move: [0, 0, 0], turn, origin: false }, at: x });
+    at(side(), own(), 90, [1, 2, 3]);
+    at(side(), third(), 270, [10, 0, 0]);
+    // 설비에서 본 전기: 설비 = R(-90)(첫 모형 - (1, 2, 3)), 첫 모형 = R(270)(전기) + (10, 0, 0)
+    const got = s.find(own(), third())!;
+    expect([got.odd, got.turned, got.kept.pose.turn, got.kept.at]).toEqual([['첫 모형(앞에는 두 파일을 건축.ifc에 맞춤)'], false, 180, [-2, -9, -3]]);
+    expect([s.find(third(), own())!.kept.pose.turn, s.find(own(), side())!.odd]).toEqual([-180, []]);
+    // 어느 한 파일이라도 그때와 다르면 거치지 않고, 가운데 파일이 두 때에 달랐어도 그렇다
+    expect([s.find(own({ name: 'B.ifc' }), third()), s.find(own(), third({ box: [] })), s.find(third({ crs: '' }), own())]).toEqual([null, null, null]);
+    at(side({ box: [0, 0, 0, 11, 8, 3] }), third(), 270, [10, 0, 0]);
+    expect(s.find(own(), third())).toBeNull();
+    // 둘을 똑같이 옮겼으면 파일에 적힌 자리가 그 자리다
+    at(side(), third(), 90, [1, 2, 3]);
+    expect(s.find(own(), third())).toBeNull();
+  });
+
   it('깨진 것은 버리고, 저장하지 못하면 알리고 그 창에서만 남긴다', () => {
     const good = kept(side(), own());
     const bad = [null, 3, {}, { ...good, at: [1, 2] }, { ...good, at: [1, 2, null] }, { ...good, pose: { ...good.pose, turn: '9' } }, { ...good, first: { ...good.first, box: 'x' } }, { ...good, own: { ...good.own, name: 1 } }];
@@ -85,7 +125,7 @@ describe('어느 자리인지', () => {
     }
     localStorage.setItem(KEY, JSON.stringify([...bad, good]));
     const s = new Seats();
-    expect(s.find(side(), own())).toEqual({ kept: good, odd: [] });
+    expect(s.find(side(), own())).toEqual({ kept: good, odd: [], turned: false });
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('full');
     });
@@ -130,7 +170,12 @@ describe('어느 자리인지', () => {
         const put = (q: Pose, s: Seat, x: P3, y: P3): number[] => into(frameOf(q, s), p.map((v, e) => v - y[e]!)).map((v, e) => v + x[e]!);
         const [u, v] = [put(pose, was, a, b), put(next, now, a2, b2)];
         worst = Math.max(worst, ...u.map((c, e) => Math.abs(c - v[e]!)));
+        // 거꾸로 겹치면(가운데도 다르다) 그 점이 놓였던 첫 모형의 점이 p로 돌아온다
+        const seatBack = seat(b2, a2, far(1000));
+        const over = into(frameOf(poseAt(flip(k), seatBack, b2, a2), seatBack), u.map((c, e) => c - a2[e]!)).map((c, e) => c + b2[e]!);
+        worst = Math.max(worst, ...over.map((c, e) => Math.abs(c - p[e]!)));
       }
+      expect(flip(flip(k))).toEqual({ ...k, pose: { ...pose, move: [0, 0, 0] }, at: k.at.map((v) => expect.closeTo(v, 6)) });
     }
     expect(worst).toBeLessThan(1e-7);
     expect(Object.values(tally).every((c) => c >= 10)).toBe(true);
@@ -183,6 +228,34 @@ describe('다시 겹치면', () => {
     const three = await start();
     await three.lay();
     expect([texts('.over-row .note'), texts('.toast-text')]).toEqual([[], []]);
+  });
+
+  it('두 파일을 거꾸로 겹치면 같은 이동을 뒤집어 놓고 그렇다고 알린다. 되돌리면 두 차례 모두 잊는다', async () => {
+    // 실이 건물 밖까지 나가 첫 모형일 때와 겹친 파일일 때의 범위가 다르다
+    const [arch, ducts] = [[...HOUSE, { g: 97, name: '마당', cls: 'IFCSPACE', at: [-9000, -9000, 0], size: [2000, 2000, 2500] } as Part], [{ g: 60, name: '덕트', cls: 'IFCDUCTSEGMENT', at: [500, 1000, 2000], size: [4000, 300, 200] } as Part]].map((x, i) => file(x, i ? { from: 5000 } : {}));
+    const mepFile = ducts!.replace(G(900), G(901));
+    const mid = (meshes: Mesh3d[], own: string): number[] => {
+      const b = range({ meshes: meshes.filter((m) => m.group!.endsWith(`:${own}`)), lines: [] }, [0, 0, 0]);
+      return [0, 1, 2].map((k) => (b[k]! + b[k + 3]!) / 2);
+    };
+    const ids = (meshes: Mesh3d[]): string[] => [...new Set(meshes.map((m) => m.group!.split(':')[1]!))];
+    const base = (view: Seen3d): Mesh3d[] => view.scene!.meshes.filter((m) => !m.group!.startsWith('o'));
+    const one = await start(arch);
+    await one.lay(mepFile);
+    align('1200', '-300', '50', '90');
+    await until(() => saved().length === 1);
+    const [w, d] = [ids(base(one.view))[0]!, ids(over(one.view))[0]!];
+    const [p, q] = [mid(base(one.view), w), mid(over(one.view), d)];
+    const two = await start(mepFile, '설비.ifc');
+    await two.lay(arch, '건축.ifc');
+    expect(texts('.toast-text')).toEqual([expect.stringMatching(/^"건축\.ifc" 파일을 앞에 맞춘 자리에 놓았습니다\. 겹친 차례가 그때와 달라 거꾸로 옮겼습니다\. 돌리고 옮김: -90° · /)]);
+    // 벽에서 덕트까지: 앞에는 첫 모형의 축으로, 지금은 90° 되돌린 축으로 같다(range가 0.1 mm로 반올림한다)
+    const [p2, q2] = [mid(over(two.view), w), mid(base(two.view), d)];
+    const [was, now] = [q.map((v, k) => v - p[k]!), q2.map((v, k) => v - p2[k]!)];
+    [was[1]!, -was[0]!, was[2]!].forEach((v, k) => expect(Math.abs(now[k]! - v)).toBeLessThan(0.11));
+    document.querySelector<HTMLButtonElement>('.toast-act')!.click();
+    await until(() => !saved().length);
+    expect(texts('.over .badge')).toEqual([]);
   });
 
   it('파일이 달라졌으면 옮기지 않고 무엇이 다른지 묻는다. 고르면 바뀌지 않은 요소가 그때와 같은 자리에 놓이고, 다음부터는 되살린다', async () => {

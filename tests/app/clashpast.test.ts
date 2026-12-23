@@ -70,7 +70,7 @@ describe('저장한 CSV와 견주기', () => {
     expect(table.length).toBe(2);
     expect(table[0]).toMatch(/,Z \(m\),살핀 깊이 \(mm\),"찾은 조건 \{/);
     expect(table[1]!.endsWith(',')).toBe(true);
-    expect(read(csv).terms).toEqual({ 'opencad-ifc': 1, find: 'overlap', mm: 20, files: ['건축.ifc', '설비1.ifc'], pick: 'across', classes: ['IfcWall', '@mep'], only: null, usual: false, unseen: false, shell: 2, moved: [null, null] });
+    expect(read(csv).terms).toEqual({ 'opencad-ifc': 1, find: 'overlap', mm: 20, files: ['건축.ifc', '설비1.ifc'], pick: 'across', classes: ['IfcWall', '@mep'], only: null, usual: false, unseen: false, shell: 3, moved: [null, null] });
     expect(read(table[0]!)).toMatchObject({ rows: [], terms: { mm: 20 } });
     const next = await start(ARCH, mep([[31, 50], [32, 8]]));
     await pick(csv);

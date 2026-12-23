@@ -256,7 +256,8 @@ const THIN = 1e-5;
 
 const emptyBox = (): Float64Array => new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
 
-function soup(P: Float64Array): Soup {
+/** 삼각형들(아홉 수씩)의 법선과 상자를 잰다 */
+export function soup(P: Float64Array): Soup {
   const n = P.length / 9;
   const N = new Float64Array(n * 3);
   const box = emptyBox();
@@ -512,7 +513,7 @@ function tidy(V: Int32Array, cancel: boolean): number[] {
 }
 
 /** 삼각형 묶음의 부호 있는 부피와 겉넓이 */
-function measure(P: Float64Array): { vol: number; area: number } {
+export function measure(P: Float64Array): { vol: number; area: number } {
   let vol = 0;
   let area = 0;
   const [ox, oy, oz] = [P[0]!, P[1]!, P[2]!];

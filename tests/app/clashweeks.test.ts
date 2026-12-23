@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { finish } from '../../src/app/clashgeom';
 import { GROUPS, HEADS, STATES, type Past } from '../../src/app/clashpast';
+import { SeenPairs } from '../../src/app/clashseen';
 import { plainHead } from '../../src/app/pastcsv';
 import { readPast } from '../../src/app/pasts';
 import de from '../../site/locales/de.json';
@@ -12,7 +13,7 @@ import ja from '../../site/locales/ja.json';
 import zh from '../../site/locales/zh-CN.json';
 import { until } from './fakes';
 import { ARCH, button, groups, lines, mep, notes, panel, pick, rows, save, start } from './clashes';
-import { G, utf8 } from './house';
+import { file, G, utf8 } from './house';
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -129,7 +130,7 @@ describe('살핌 표시를 CSV로 주고받기', () => {
     expect(notes()).toContain(`${OFFER} 1개 있습니다. 살핌 가져오기`);
     expect([kept('clash-seen'), badges(0), badges(1)]).toEqual([{ [key]: 10 }, ['50 mm', '파고듦'], ['40 mm', '파고듦', '살핀 뒤 깊어짐']]);
     button('살핌 가져오기').click();
-    expect([kept('clash-seen'), badges(0), badges(1)]).toEqual([{ [key]: 10, [`${G(20)} ${G(31)}`]: 50 }, ['50 mm', '파고듦', '살핌'], ['40 mm', '파고듦', '살핀 뒤 깊어짐']]);
+    expect([{ ...kept('clash-seen'), ...kept('clash-seen-full') }, badges(0), badges(1)]).toEqual([{ [key]: 10, [`${G(20)} ${G(31)}`]: 50 }, ['50 mm', '파고듦', '살핌'], ['40 mm', '파고듦', '살핀 뒤 깊어짐']]);
     expect([notes().some((n) => n.startsWith(OFFER)), document.activeElement!.textContent, kept('near-seen')]).toEqual([false, '그대로 3개', {}]);
   });
 
@@ -154,6 +155,54 @@ describe('살핌 표시를 CSV로 주고받기', () => {
     expect(notes()).toContain(`${OFFER} 2개 있습니다. 살핌 가져오기`);
     button('살핌 가져오기').click();
     expect([kept('near-seen'), kept('clash-seen')]).toEqual([{ [`${G(20)} ${G(31)}`]: -10, [`${G(20)} ${G(32)}`]: -20 }, {}]);
+  });
+});
+
+describe('속 빈 설비를 살핀 것(52차)', () => {
+  it('살의 두께로 적은 옛 살핌 표시는 셈이 바뀐 것만으로 깊어진 것이 되지 않고, 새 표시는 속이 찬 것의 깊이로 견준다', () => {
+    localStorage.setItem('opencad-ifc.clash-seen', '{"옛":5.9,"참":20}');
+    const at = (key: string, depth: number, raw?: number) => new SeenPairs().state(key, depth / 1000, raw === undefined ? undefined : raw / 1000);
+    // 살이 그대로 · 살이 두꺼워짐 · 살의 두께가 아니던 표시 · 속이 찬 것
+    expect([at('옛', 200, 5.9), at('옛', 200, 10.5), at('참', 200, 5.9), at('참', 20, 5.9), at('참', 22)]).toEqual(['seen', 'deeper', 'deeper', 'seen', 'seen']);
+    const store = new SeenPairs();
+    expect([store.at('옛'), store.at('옛', 0.2, 0.0059)]).toEqual([5.9, 200]);
+    // 새 앱에서 6 mm 겹쳤을 때 살핀 것이 살의 두께와 비슷해도, 200 mm가 되면 깊어진 것이다
+    store.set('옛', 0.006, true);
+    expect([at('옛', 6, 5.9), at('옛', 200, 5.9), localStorage.getItem('opencad-ifc.clash-seen')]).toEqual(['seen', 'deeper', '{"참":20}']);
+    // 가까운 곳의 표시를 적어도 겹친 곳의 것은 그대로다
+    const near = new SeenPairs('opencad-ifc.near-seen');
+    near.take(new Map([['a', -5]]), true);
+    expect([near.at('a'), at('옛', 6, 5.9)]).toEqual([-5, 'seen']);
+    store.set('옛', null);
+    expect([store.at('옛'), localStorage.getItem('opencad-ifc.clash-seen-full')]).toEqual([undefined, '{}']);
+    // 옛 CSV의 표시와 지금 CSV의 표시
+    store.take(new Map([['ㄱ', 5.9], ['참', 1]]));
+    store.take(new Map([['ㄴ', 5.9]]), true);
+    expect([at('ㄱ', 200, 5.9), at('ㄴ', 200, 5.9), store.at('참')]).toEqual(['seen', 'deeper', 20]);
+  });
+
+  it('살의 두께로 살핀 옛 표시가 살핀 것으로 남고, 펼친 줄에 깊이를 무엇으로 쟀는지 적는다. CSV의 살핀 깊이는 지금 셈이다', async () => {
+    const key = `${G(20)} ${G(31)}`;
+    localStorage.setItem('opencad-ifc.clash-seen', JSON.stringify({ [key]: 5.9 }));
+    const duct = file([{ g: 31, name: '덕트31', cls: 'IFCDUCTSEGMENT', at: [1000, -800, 1000], size: [400, 250, 1600], axes: [[1, 0, 0], [0, 1, 0]], wall: 5 }]);
+    const { search } = await start(ARCH, duct);
+    await search();
+    const badges = (): string[] => [...rows()[0]!.querySelectorAll<HTMLElement>('.badge')].filter((b) => !b.hidden).map((b) => b.textContent!);
+    expect(badges()).toEqual(['200 mm', '파고듦', '살핌']);
+    rows()[0]!.click();
+    expect(panel().textContent).toContain('속이 빈 설비입니다. 깊이는 속이 찬 것으로 보고 쟀습니다. 살만 재면 5.9 mm');
+    const csv = await save();
+    expect(cols(csv, '깊이 (mm)', '살핀 깊이 (mm)')).toEqual([['200', '200']]);
+    // 표시를 지웠다 다시 하면 지금 셈의 깊이로 적는다
+    for (const _ of [0, 1]) button('살핌', panel()).click();
+    expect([localStorage.getItem('opencad-ifc.clash-seen'), JSON.parse(localStorage.getItem('opencad-ifc.clash-seen-full')!)]).toEqual(['{}', { [key]: 200 }]);
+    // 살의 두께로 적던 앱의 CSV와 견주면 그대로이고, 살이 바뀌었으면 그때처럼 잰 값을 함께 보인다
+    const old = (mm: number): string => csv.replace(/""shell"":3/, '""shell"":2').replace(/^200,/m, `${mm},`);
+    await pick(old(5.9));
+    expect([groups(), notes().filter((n) => n.includes('그때처럼'))]).toEqual([['*그대로 1개'], ['앞의 앱은 속이 빈 설비의 깊이를 살의 두께로 적기도 했습니다. 그런 짝 1개는 그때처럼 재어 견줬습니다.']]);
+    button('견주기 끝내기').click();
+    await pick(old(10.5));
+    expect([groups(), lines()]).toEqual([['*달라짐 1개'], [['벽', '덕트31', '200 mm', '앞에는 10.5 mm · 그때처럼 재면 5.9 mm']]]);
   });
 });
 

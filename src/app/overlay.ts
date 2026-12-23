@@ -6,7 +6,7 @@
  * - 자리는 파일에 적힌 모형 좌표 그대로에서 시작한다. 겹친 파일은 자기 원점(shift)으로 열고, 두 원점의 차이를 그물의 원점(행렬이 있으면 행렬의 이동)에 float64로 더한다.
  *   원점은 1 m 단위의 정수라 더해도 끝자리를 잃지 않는다. 첫 모형의 원점으로 열게 하면 두 파일이 멀 때 형상의 점(float32)이 mm를 잃는다
  * - 멀리 떨어졌거나 지도 변환·진북이 첫 모형과 다르면 스스로 옮기지 않고 알린다(misfits). 사용자가 수로 넣거나 점을 찍거나 지도 변환으로 맞춘다(44차 — align.ts).
- *   맞춘 자리는 이 브라우저에 남고(51차 — seats.ts), 두 파일이 그때와 모두 같으면 되살린다. 다른 것이 있으면 옮기지 않고 묻는다.
+ *   맞춘 자리는 이 브라우저에 남고(51차 — seats.ts), 두 파일이 그때와 모두 같으면 겹친 차례가 바뀌었어도 되살린다. 다른 것이 있으면 옮기지 않고 묻는다.
  *   자리를 바꿀 때마다 파일에 적힌 대로의 그물(raw)에서 새 그물 객체를 만든다: 되풀이해 옮겨도 끝자리가 쌓이지 않고, 앞 자리로 도는 간섭 찾기가 도중에 바뀌지 않는다
  * - 층(44차): 첫 모형에서 층만 보거나 층 평면을 보면, 바닥 높이(모형 z + 옮긴 높이)가 그 층과 같은 층에 든 요소만 보인다. 층에 들지 않은 요소는 첫 모형처럼 숨는다
  * - 실과 격자(44차)는 파일마다 켠다(기본은 끔 — 첫 모형의 것과 겹쳐 화면을 덮는다)
@@ -44,6 +44,8 @@ export interface OverlayHost {
   viewer(): Viewer3d | null;
   /** 첫 모형(닫혔으면 null) */
   first(): First | null;
+  /** 첫 모형의 형상과 트리(52차 — 거꾸로 겹쳤을 때의 범위를 잰다) */
+  made(): { b: SceneBuilder; tree: TreeModel } | null;
   /** 첫 모형의 파일 이름과, 그 요소들의 GlobalId */
   name(): string;
   guids(ids: Uint32Array): Promise<string[]>;
@@ -92,6 +94,14 @@ const moveBox = (b: ArrayLike<number>, d: P3): Box => [0, 1, 2, 3, 4, 5].map((k)
 const middle = (b: Box): P3 => [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2];
 export function joinBox(a: Box | null, b: Box | null): Box | null {
   return a && b ? (a.map((v, k) => (k < 3 ? Math.min(v, b[k]!) : Math.max(v, b[k]!))) as Box) : (a ?? b);
+}
+
+/** 실과 처음부터 감추는 것(개구부 같은 것)을 뺀 전체 상자 */
+function solidBox(b: SceneBuilder, tree: TreeModel): Box | null {
+  const hidden = defaultHiddenClasses(tree);
+  let box: Box | null = null;
+  for (const [id, p] of b.products) if (p.meshes.length && !(tree.t.flags[tree.nodeOf(id)]! & TREE_SPACE) && !hidden.has(tree.clsOf(id))) box = joinBox(box, moveBox(p.bbox, [0, 0, 0]));
+  return box;
 }
 
 /** 겹친 파일의 장면 좌표에 더할 이동(두 원점의 차이) */
@@ -145,8 +155,9 @@ interface Raw {
   index: ModelIndexData;
   meshes: Mesh3d[];
   boxes: Map<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }>;
-  /** 실을 뺀 전체 상자 */
+  /** 실과 감추는 것을 뺀 전체 상자(solidBox)와, 모두 담은 상자 */
   own: Box | null;
+  all: Box | null;
   rooms: ReadonlySet<ExpressId>;
 }
 
@@ -323,7 +334,7 @@ export class Overlays {
       // 첫 모형에 그릴 것이 없으면 보고 있는 자리가 정해지지 않았다
       if (!first.box && !this.layers.some((x) => x !== l && x.box)) this.go(l);
       const unit = first.index.lengthUnit;
-      if (l.pose) l.hush = this.host.notify('info', () => uiText(`"${l.name}" 파일을 앞에 맞춘 자리에 놓았습니다. ${uiText(poseText(past!.pose, unit))}.`), { label: '되돌리기', run: () => this.move(l, null) });
+      if (l.pose) l.hush = this.host.notify('info', () => uiText(past!.turned ? `"${l.name}" 파일을 앞에 맞춘 자리에 놓았습니다. 겹친 차례가 그때와 달라 거꾸로 옮겼습니다. ${uiText(poseText(past!.pose, unit))}.` : `"${l.name}" 파일을 앞에 맞춘 자리에 놓았습니다. ${uiText(poseText(past!.pose, unit))}.`), { label: '되돌리기', run: () => this.move(l, null) });
       else if (past)
         l.hush = this.host.notify('warn', () => uiText(`"${l.name}" 파일을 앞에 맞춘 자리가 있지만, 그때와 다른 것이 있어 옮기지 않았습니다: ${past.odd.map(uiText).join(' · ')}.`), { label: '앞에 맞춘 자리로', run: () => this.move(l, past.pose) });
       else if (doubts.length)
@@ -357,16 +368,14 @@ export class Overlays {
     const hidden = defaultHiddenClasses(tree);
     const rooms = new Set<ExpressId>();
     const boxes: Raw['boxes'] = new Map();
-    let own: Box | null = null;
     for (const [id, p] of b.products) {
       if (!p.meshes.length) continue;
       if (tree.t.flags[tree.nodeOf(id)]! & TREE_SPACE) rooms.add(id);
       else if (hidden.has(tree.clsOf(id))) continue;
-      else own = joinBox(own, moveBox(p.bbox, [0, 0, 0]));
       boxes.set(id, { meshes: p.meshes.map((m) => `o${m}`), box: p.bbox });
     }
     const meshes = b.meshes.map((m) => ({ ...m, id: `o${m.id}`, group: `o${m.group}` })).filter((m) => boxes.has(elementOf(m)));
-    l.raw = { index, meshes, boxes, own, rooms };
+    l.raw = { index, meshes, boxes, own: solidBox(b, tree), all: b.bounds(), rooms };
     l.text = `요소 ${fmtCount(tree.elementCount())}개`;
   }
 
@@ -438,20 +447,23 @@ export class Overlays {
 
   // ───────────────────────── 맞춘 자리 기억하기(51차) ─────────────────────────
 
-  /** 어느 두 파일인지. 어느 한쪽이라도 프로젝트의 GlobalId가 없으면 null */
-  private async sides(l: Layer): Promise<[Side, Side] | null> {
+  /** 어느 두 파일인지와, 거꾸로 겹쳤을 때의 셈으로 잰 두 파일(seats.ts find). 어느 한쪽이라도 프로젝트의 GlobalId가 없으면 null */
+  private async sides(l: Layer): Promise<[Side, Side, [Side, Side]] | null> {
     const [p, q] = await l.projects;
-    const first = this.host.first();
-    return p && q && first && l.raw && this.has(l) ? [sideOf(first.index, first.box, p, this.host.name()), sideOf(l.raw.index, l.raw.own, q, l.name)] : null;
+    const [first, made] = [this.host.first(), this.host.made()];
+    if (!p || !q || !first || !made || !l.raw || !this.has(l)) return null;
+    const own = (box: Box | null): Side => sideOf(l.raw!.index, box, q, l.name);
+    const base = (box: Box | null): Side => sideOf(first.index, box, p, this.host.name());
+    return [base(first.box), own(l.raw.own), [base(solidBox(made.b, made.tree)), own(l.raw.all)]];
   }
 
-  /** 앞에 맞춘 자리가 있으면 그 자세와, 그때와 다른 것 */
-  private async recall(l: Layer): Promise<{ pose: Pose; odd: string[] } | null> {
+  /** 앞에 맞춘 자리가 있으면 그 자세와, 그때와 다른 것, 그때와 거꾸로 겹쳤는지 */
+  private async recall(l: Layer): Promise<{ pose: Pose; odd: string[]; turned: boolean } | null> {
     if (this.seats.empty || !l.raw?.own) return null;
     const s = await this.sides(l);
     const got = s && this.seats.find(...s);
     const first = this.host.first();
-    return got && first ? { pose: poseAt(got.kept, this.seat(l, first), first.index.shift, l.raw.index.shift), odd: got.odd } : null;
+    return got && first ? { ...got, pose: poseAt(got.kept, this.seat(l, first), first.index.shift, l.raw.index.shift) } : null;
   }
 
   /** 지금 자리를 적는다. 파일에 적힌 자리로 돌아갔으면 지운다 */

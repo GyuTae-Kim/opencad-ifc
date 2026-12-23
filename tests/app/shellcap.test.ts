@@ -1,9 +1,10 @@
 /**
  * 판이 얇은 속 빈 설비가 정말 겹쳤는지(51차 — passgeom.ts sunk, shellcap.ts). 답은 같은 자리의 속이 찬 것과 견준 깊이이고, 맞닿기만 한 것·속을 지나는 것·구멍을 지나는 것은 겹치지 않은 것이다.
- * 손으로 적은 IFC에서 끝까지 찾는 것은 clashshell.test.ts
+ * 살이 두꺼운 것의 깊이도 속이 찬 것으로 잰다(52차 — clashfull.ts). 손으로 적은 IFC에서 끝까지 찾는 것은 clashshell.test.ts
  */
 import type { Mesh3d } from 'opencad-viewer3d';
 import { describe, expect, it } from 'vitest';
+import { solidly } from '../../src/app/clashfull';
 import { clashOf, finish, shapeOf, type Shape } from '../../src/app/clashgeom';
 import { fullOf, passesOf, sunk } from '../../src/app/passgeom';
 import { capped } from '../../src/app/shellcap';
@@ -135,5 +136,82 @@ describe('얇은 설비의 속을 메워 본 겹침', () => {
     }
     const shell = S(tee(0.0008, to)).solids[0]!;
     expect(finish(capped({ ...shell, n: shell.n - 1 }))).toBeNull();
+  });
+
+  it('이웃한 두 옆에 구멍이 나 고리끼리 모서리를 나누는 상자도 빈 데 없이 메운다', () => {
+    for (const to of POSES) {
+      const [thin, solid] = [S(casing(0.005, to)), S(casing(0, to))];
+      const { P } = finish(capped(thin.solids[0]!))!;
+      expect(S({ id: 'full', positions: P as unknown as Float32Array, color: [1, 1, 1, 1], closed: true }).vol / solid.vol).toBeCloseTo(1, 4);
+    }
+  });
+});
+
+describe('살이 두꺼운 속 빈 설비의 깊이', () => {
+  /** 앱과 같은 차례로 찾은 뒤 다시 잰 깊이(mm)와, 51차까지의 깊이 */
+  const depths = (a: Shape, b: Shape, both: boolean, least = L): [number, number] | null => {
+    const plain = finish(clashOf(a, b, least));
+    const hit = plain ?? finish(sunk(a, b, least)) ?? (both ? finish(sunk(b, a, least)) : null);
+    const mm = (m: number): number => Math.round(m * 1e4) / 10;
+    return hit && [mm((finish(solidly(a, b, true, both, least, hit, !!plain)) ?? hit).depth), mm(hit.depth)];
+  };
+
+  it('판이 얇든 두껍든, 최소 깊이가 얼마든 속이 찬 것과 같다', () => {
+    // 살 셋 × 최소 깊이 셋 × 자세 셋이 꼴마다 하나씩 돌아간다
+    const tally = { compared: 0, shallow: 0, changed: 0 };
+    for (const [n, [name, run, other, both = false]] of REAL.entries()) {
+      const m = Math.floor(n / 3);
+      const [t, least, to] = [[0.004, 0.009, 0.015][n % 3]!, [0.003, 0.01, 0.025][(n + m) % 3]!, POSES[(n + 2 * m) % 3]!];
+      const want = finish(clashOf(S(run(0, to)), S(other(0, to)), least));
+      const [a, b] = [S(run(t, to)), S(other(t, to))];
+      const got = depths(a, b, both, least);
+      const where = `${name} 살 ${t} 최소 ${least}`;
+      // 속이 찬 것도 최소 깊이보다 얕으면 나오지 않는다
+      if (!want) tally.shallow++;
+      expect(got?.[0] ?? null, where).toEqual(want && expect.closeTo(want.depth * 1000, 0));
+      if (both) expect(depths(b, a, both, least)?.[0] ?? null, `${where} 거꾸로`).toEqual(want && expect.closeTo(want.depth * 1000, 0));
+      if (got && Math.abs(got[0] - got[1]) > 1) tally.changed++;
+      tally.compared++;
+    }
+    expect([tally.compared, tally.shallow, tally.changed]).toEqual([18, 2, 9]);
+  });
+
+  it('속에 든 것이 안쪽에서 살에 파고들기만 했으면 파고든 만큼이고, 살을 뚫고 겉까지 나오면 속에 든 굵기다', () => {
+    for (const to of POSES) {
+      const [conduit, big] = [(bite: number): Shape => S(pipe(0, -0.125 + 0.006 + 0.03 - bite, 0.03, -2, 2, 24, to)), S(line(DUCT, -1, 1, 0.006, to))];
+      expect([0.0025, 0.004, 0.008].map((bite) => depths(conduit(bite), big, true))).toEqual([null, [expect.closeTo(4, 0), expect.closeTo(4, 0)], [expect.closeTo(57.8, 0), expect.closeTo(6, 0)]]);
+      // 5 mm 소켓에 3.5 mm 꽉 끼운 관(모서리에는 1.17배 큰 공이 든다): 소켓의 바깥에는 닿지 않는다
+      const [socket, plug] = [S(line(DUCT, -0.1, 0.05, 0.005, to)), S(line(rect(0.397, 0.247), 0, 1, 0.004, to))];
+      expect(depths(plug, socket, true)).toEqual([4.1, 4.1]);
+    }
+  });
+
+  it('설비만 입체마다 메운다: 형강의 날개 사이나 두 관 사이는 살이 아니고, 트레이와 판 넉 장으로 만든 덕트는 메운다', () => {
+    const to = POSES[1]!;
+    const many = (list: readonly Mesh3d[]): Shape => S([...list]);
+    const web = S(cells([[-1, -0.075, -0.15, 1, 0.075, -0.14], [-1, -0.075, 0.14, 1, 0.075, 0.15], [-1, -0.0035, -0.14, 1, 0.0035, 0.14]], [], to));
+    const small = rect(0.1, 0.1);
+    expect([0.0008, 0.005].map((t) => depths(S(line(small, -1, 1, t, to)), web, false)?.[0])).toEqual([7, 7]);
+    // 관 둘(x -0.3과 0.3)로 된 요소의 사이를 지나는 얇은 벽은 닿지 않고, 관 하나를 자르면 그 관의 굵기다
+    const pair = many([-0.3, 0.3].map((x) => straight(round(0.05), -1, 1, 0.005, then(move(x, 0, 0), to))));
+    const slab = (x: number): Shape => S(box([x, -2, -1], [0.2, 4, 2], to));
+    expect([depths(pair, slab(-0.1), false), depths(pair, slab(0.2), false)?.[0]]).toEqual([null, expect.closeTo(100, -0.4)]);
+    // 뚜껑 없는 트레이(폭 400, 높이 100)와 판 넉 장으로 만든 덕트가 벽을 지난다
+    const W = S(wall(0, to));
+    const there = then(at(1.5, 0, 1.5, 180), to);
+    const tray = S(cells([[-0.2, -1, -0.05, 0.2, 1, 0.05]], [[-0.196, -1, -0.046, 0.196, 1, 0.05]], there));
+    const plates = many([[-0.2, -0.125, 0.4, 0.004], [-0.2, 0.121, 0.4, 0.004], [-0.2, -0.121, 0.004, 0.242], [0.196, -0.121, 0.004, 0.242]].map(([x, z, w, h]) => box([x!, -1, z!], [w!, 2, h!], there)));
+    expect([depths(tray, W, false)?.[0], depths(plates, W, false)?.[0]]).toEqual([100, 200]);
+    // ㄱ자로 생긴 두꺼운 기기의 안쪽은 속이 아니다
+    const ell = S(cells([[-0.3, -0.5, -0.3, 0.3, 0.5, 0], [-0.3, -0.5, 0, 0, 0.5, 0.3]], [], to));
+    expect(depths(ell, S(box([-0.02, -0.1, -0.02], [0.4, 0.2, 0.4], to)), false)).toEqual([expect.closeTo(23.4, -0.5), expect.closeTo(23.4, -0.5)]);
+  });
+
+  it('두 번 넣은 속 빈 것도 속이 찬 것의 깊이이고, 관통 자리의 깊이와 같다', () => {
+    const to = POSES[2]!;
+    const duct = (t: number): Shape => S(line(DUCT, -1, 1, t, then(at(1.5, 0, 1.5), to)));
+    const [one, two, W] = [duct(0.005), duct(0.005), S(wall(0, to))];
+    expect([finish(clashOf(one, two, L))!.kind, depths(one, two, true)]).toEqual(['same', [250, 5.9]]);
+    expect([finish(passesOf(one, W, false)).list.map((x) => Math.round(x.depth * 1000)), depths(one, W, false)]).toEqual([[200], [200, 5.9]]);
   });
 });

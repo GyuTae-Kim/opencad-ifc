@@ -13,8 +13,8 @@ const SMOOTH = 0.9;
 /** 평평한 면: 방향을 더한 것의 길이 ÷ 넓이. 옆으로 휘어 돌아간 면은 서로 지워져 작다 */
 const FLAT = 0.98;
 
-/** 속을 메운 그물(삼각형마다 아홉 수). 메울 수 없으면 null */
-export function* capped(s: Solid): Generator<void, Float64Array | null> {
+/** 속을 메운 그물(삼각형마다 아홉 수)과, 그 앞에서부터 끝을 막은 것이 아니라 정말 겉에 있는 삼각형의 수(52차). 메울 수 없으면 null */
+export function* capped(s: Solid): Generator<void, { P: Float64Array; skin: number } | null> {
   const { n, P, N } = s;
   const V = yield* weld(P, 1e-5);
   /** 방향이 있는 변 → 삼각형. 닫힌 껍질이면 거꾸로 쓴 짝이 꼭 하나 있다 */
@@ -118,9 +118,17 @@ export function* capped(s: Solid): Generator<void, Float64Array | null> {
   if (!first || !rest.length || rest.some(([, b]) => b.some((v, k) => (k < 3 ? v < first[1][k]! - 1e-5 : v > first[1][k]! + 1e-5)))) return null;
   const out: number[] = [];
   for (let t = 0; t < n; t++) if (!ring[t] && live(t) && root(t) === first[0]) for (let q = 0; q < 9; q++) out.push(P[t * 9 + q]!);
+  const skin = out.length / 9;
+  // 바깥 면에서 고리를 건너 닿는 것이 겉이다: 이웃한 두 옆에 구멍이 난 상자는 고리끼리 모서리를 나눈다(52차)
+  const beside = new Map<number, number[]>();
+  const over = (l: readonly number[]): number[] => l.map((v, i) => root(twin(v, l[(i + 1) % l.length]!)));
+  for (const [r, loops] of rings) for (const x of new Set(loops.flatMap(over))) (beside.get(x) ?? beside.set(x, []).get(x)!).push(r);
+  const open = [first[0]];
+  const outer = new Set(open);
+  for (let x = open.pop(); x !== undefined; x = open.pop()) for (const r of beside.get(x) ?? []) if (!outer.has(r)) open.push(r), outer.add(r);
   for (const [r, loops] of rings) {
-    // 고리의 둘레 가운데 바깥 면에 닿은 것. 하나도 없으면 속의 칸막이다
-    const mine = loops.filter((l) => root(twin(l[0]!, l[1]!)) === first[0]);
+    // 고리의 둘레 가운데 겉에 닿은 것. 하나도 없으면 속의 칸막이다
+    const mine = loops.filter((l) => over(l).some((x) => outer.has(x)));
     if (!mine.length) continue;
     if (mine.length > 1) return null;
     const [loop] = mine as [number[]];
@@ -132,5 +140,5 @@ export function* capped(s: Solid): Generator<void, Float64Array | null> {
       out.push(p(v, 0), p(v, 1), p(v, 2), p(w, 0), p(w, 1), p(w, 2), mid[0]!, mid[1]!, mid[2]!);
     }
   }
-  return Float64Array.from(out);
+  return { P: Float64Array.from(out), skin };
 }

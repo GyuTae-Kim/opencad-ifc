@@ -11,7 +11,7 @@
 import type { Viewer3d } from 'opencad-viewer3d';
 import type { Rgba } from '../contracts';
 import type { BcfTopic } from './bcf';
-import { clashCsv, guidsOf, inTurns, KINDS, LEAST, named, PICKS, ruleText, runClashes, sizeText, viewRadius, WHYS, type ClashAsk, type ClashFile, type ClashResult, type ClashRow, type ClassPick, type FilePick, type Members, type Rule } from './clash';
+import { clashCsv, depthText, guidsOf, inTurns, KINDS, LEAST, named, PICKS, ruleText, runClashes, sizeText, viewRadius, WHYS, type ClashAsk, type ClashFile, type ClashResult, type ClashRow, type ClassPick, type FilePick, type Members, type Rule } from './clash';
 import { pastWho, saveSheet, type PassKit } from './askview';
 import { aim, MOST } from './clashaim';
 import { finish, trianglesOf } from './clashgeom';
@@ -444,7 +444,7 @@ export class ClashPanel {
   }
 
   private state(x: ClashRow): SeenState {
-    return this.seen[x.to ? 1 : 0].state(this.keyOf(x), x.depth);
+    return this.seen[x.to ? 1 : 0].state(this.keyOf(x), x.depth, x.raw);
   }
 
   /** 폼에 고른 대로 찾을 것 */
@@ -649,7 +649,7 @@ export class ClashPanel {
     const take = action(
       '살핌 가져오기',
       () => {
-        if (store.take(past.seen)) this.host.notify('info', `살핌 표시 ${fmtCount(fresh)}개를 이 브라우저에 더했습니다.`);
+        if (store.take(past.seen, Number(past.terms?.shell ?? 0) >= 3)) this.host.notify('info', `살핌 표시 ${fmtCount(fresh)}개를 이 브라우저에 더했습니다.`);
         else this.unkept();
         this.host.spot(null);
         this.draw();
@@ -676,7 +676,10 @@ export class ClashPanel {
   /** 앞에 적힌 깊이나 거리 */
   private was(d: Diff, i: number): HTMLElement | null {
     const { mm } = d.past.rows[d.was[i]!]!;
-    return this.group === 'moved' ? h('span', { class: 'sub' }, '앞에는', ' ', h('span', { translate: 'no' }, mm === null ? '-' : `${mm} mm`)) : null;
+    const { raw } = d.now[i] ? this.result!.row(i) : {};
+    return this.group === 'moved' || this.group === 'unsure'
+      ? h('span', { class: 'sub' }, '앞에는', ' ', h('span', { translate: 'no' }, mm === null ? '-' : `${mm} mm`), ...(raw === undefined ? [] : this.group === 'moved' ? [' · ', '그때처럼 재면', ' ', h('span', { translate: 'no' }, depthText(raw))] : [' · ', this.pasts!.REASONS[d.now[i]!]!]))
+      : null;
   }
 
   /** 앞 CSV에만 있는 짝 한 줄. 지금 있는 요소는 3D에서 짚는다 */
@@ -829,7 +832,7 @@ export class ClashPanel {
       if (past) past.title = this.through ? '앞에 저장한 관통 자리나 구멍 요청의 CSV를 골라 새로 생긴 것과 없어진 것, 달라진 것을 가립니다. 지금 결과가 없으면 그 CSV에 적힌 조건으로 찾습니다' : '앞에 저장한 간섭 CSV를 골라 새로 생긴 짝과 풀린 짝을 가립니다. 지금 결과가 없으면 그 CSV에 적힌 조건으로 찾습니다';
       go.textContent = this.through ? '관통 자리 찾기' : '간섭 찾기';
       label.textContent = this.near ? '떨어진 거리' : '최소 깊이';
-      size.title = this.near ? '두 요소의 면 사이가 이보다 가까운 짝을 찾습니다. 둥근 면은 화면에 그리는 다각형으로 재어 실제보다 1~2 mm 멀게 나올 수 있습니다' : '이보다 얕게 겹친 것은 반올림으로 보고 뺍니다. 깊이는 겹친 부분 안에 들어가는 가장 큰 공의 지름입니다';
+      size.title = this.near ? '두 요소의 면 사이가 이보다 가까운 짝을 찾습니다. 둥근 면은 화면에 그리는 다각형으로 재어 실제보다 1~2 mm 멀게 나올 수 있습니다' : '이보다 얕게 겹친 것은 반올림으로 보고 뺍니다. 깊이는 겹친 부분 안에 들어가는 가장 큰 공의 지름이고, 속이 빈 설비는 속이 찬 것으로 보고 잽니다';
       least.value = mm(this.near ? this.gap : this.ask.least);
       least.removeAttribute('aria-invalid');
       said.textContent = '';
@@ -912,7 +915,7 @@ export class ClashPanel {
       () => {
         const inner = x.kind === 'in' ? x.a : x.kind === 'holds' ? x.b : -1;
         const shift = this.host.index()?.shift ?? [0, 0, 0];
-        const mark = action('살핌', () => this.mark(key!, this.state(x) === 'seen' ? null : x.depth, tally), {
+        const mark = action('살핌', () => this.mark(key!, this.state(x) === 'seen' ? null : x, tally), {
           class: 'mini clash-mark',
           disabled: !key,
           'aria-pressed': String(this.state(x) === 'seen'),
@@ -932,6 +935,7 @@ export class ClashPanel {
               x.kind === 'same' ? line('겹친 꼴', '같은 자리에 똑같이 겹쳤습니다. 두 번 넣은 요소일 수 있습니다.') : null,
               x.kind === 'sheet' ? line('겹친 꼴', '면만 있는 형상이 뚫고 지나갔습니다.') : null,
               x.shell ? line('겹친 꼴', '판이 얇은 설비입니다. 깊이는 속이 찬 것으로 보고 쟀고, 속을 메울 수 없는 꼴이면 판이 들어간 거리입니다.') : null,
+              !x.shell && depthText(x.raw ?? x.depth) !== depthText(x.depth) ? line('겹친 꼴', '속이 빈 설비입니다. 깊이는 속이 찬 것으로 보고 쟀습니다. 살만 재면', ' ', h('span', { translate: 'no' }, depthText(x.raw!))) : null,
               x.why ? line(w.usual, WHYS[x.why]!) : null,
               line(x.to ? '가장 가까운 두 점' : '자리', ...(x.to ? [x.at, x.to] : [x.at]).map((p) => h('div', { translate: 'no' }, `${p.map((v, k) => (v + shift[k]!).toFixed(3)).join(', ')} m`))),
             ),
@@ -961,8 +965,8 @@ export class ClashPanel {
   }
 
   /** 살핌을 적거나 지운다. 누른 줄은 「살핀 것 숨기기」여도 그 자리에 두어 초점과 차례를 잃지 않는다 */
-  private mark(key: string, depth: number | null, tally: () => void): void {
-    if (!this.seen[this.result!.ask.gap ? 1 : 0].set(key, depth)) this.unkept();
+  private mark(key: string, x: ClashRow | null, tally: () => void): void {
+    if (!this.seen[this.result!.ask.gap ? 1 : 0].set(key, x && x.depth, x?.raw !== undefined)) this.unkept();
     for (const write of this.marks.get(key) ?? []) write();
     tally();
   }
@@ -1052,7 +1056,7 @@ export class ClashPanel {
   private saveCsv(r: ClashResult, rows: number[]): Promise<void> {
     const [d, shift] = [this.diff, this.host.index()?.shift ?? [0, 0, 0]];
     const store = this.seen[r.ask.gap ? 1 : 0];
-    const sheet = (): Promise<string> => (d ? this.pasts!.turnsCsv(d, r, shift, uiText, { at: (key) => store.at(key), keyOf: (x) => this.keyOf(x) }) : clashCsv(r, rows, shift, uiText, termsOf(r, { only: this.chip, usual: this.natural, unseen: this.unseen }), (x) => store.at(this.keyOf(x))));
+    const sheet = (): Promise<string> => (d ? this.pasts!.turnsCsv(d, r, shift, uiText, { at: (...of) => store.at(...of), keyOf: (x) => this.keyOf(x) }) : clashCsv(r, rows, shift, uiText, termsOf(r, { only: this.chip, usual: this.natural, unseen: this.unseen }), (x) => store.at(this.keyOf(x), x.depth, x.raw)));
     // 앞에 저장한 파일과 이름이 같으면 덮어쓰기 쉽다
     return saveSheet(this.host, sheet, uiText(wordsOf(r).title) + (d ? `-${uiText('견준 결과')}` : ''));
   }

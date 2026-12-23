@@ -2397,6 +2397,7 @@ export class IfcApp {
         const o = (this.overlay = new Overlays({
           viewer: () => this.viewer,
           first: () => (this.index && this.builder ? { index: this.index, box: this.builder.bounds() } : null),
+          made: () => (this.builder && this.tree ? { b: this.builder, tree: this.tree } : null),
           name: () => this.docName ?? '',
           guids: (ids) => this.client.guids(ids),
           client: this.opts.otherClient,

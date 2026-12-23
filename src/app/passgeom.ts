@@ -407,7 +407,7 @@ function reachOf(soups: readonly Soup[], n: V3): P2 {
 }
 
 /** 곧은 관의 축과, 그에 수직인 단면. 곧지 않으면 null */
-interface Spine {
+export interface Spine {
   d: V3;
   u: V3;
   v: V3;
@@ -416,7 +416,7 @@ interface Spine {
   P: P2[];
 }
 const spines = new WeakMap<Shape, { it: Spine | null }>();
-function spineOf(s: Shape): Spine | null {
+export function spineOf(s: Shape): Spine | null {
   let had = spines.get(s);
   if (!had) spines.set(s, (had = { it: findSpine(soupsOf(s)) }));
   return had.it;
@@ -537,7 +537,7 @@ interface Span {
   b: Item | null;
 }
 /** 볼록 다각형 A(z0)를 D만큼 기울여 z1까지 뽑은 기둥 */
-function* prism(f: Pick<Family, 'n' | 'u' | 'v'>, A: readonly P2[], z0: number, z1: number, D: P2): Generator<void, Shape> {
+export function* prism(f: Pick<Family, 'n' | 'u' | 'v'>, A: readonly P2[], z0: number, z1: number, D: P2): Generator<void, Shape> {
   const n = A.length;
   const pos = new Float64Array(n * 6);
   [z0, z1].forEach((z, e) =>
@@ -934,8 +934,8 @@ export function* fullOf(s: Shape): Generator<void, { it: Shape | null; bare: boo
   if (!plain) {
     const list: Float64Array[] = [];
     for (const x of s.solids) {
-      const P = yield* capped(x);
-      if (P) list.push(P);
+      const got = yield* capped(x);
+      if (got) list.push(got.P);
     }
     if (list.length === s.solids.length) it = yield* shapeOf(list.map((P) => ({ id: 'full', positions: P as unknown as Float32Array, color: [1, 1, 1, 1], closed: true })));
   }
