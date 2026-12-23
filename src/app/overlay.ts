@@ -3,35 +3,45 @@
  *
  * - 파일마다 모델 워커를 따로 띄워(client.ts) 속성을 읽을 때까지 둔다. 여러 파일은 하나씩 차례로 연다(둘을 함께 풀면 메모리의 꼭대기가 두 배다).
  *   열지 못하거나 메모리가 모자라면 그 파일만 걷고, 연 뒤에 워커가 멈추면 그림은 두고 속성만 볼 수 없다. 첫 모형과 편집에는 닿지 않는다
- * - 자리는 파일에 적힌 모형 좌표 그대로다. 겹친 파일은 자기 원점(shift)으로 열고, 두 원점의 차이를 그물의 원점(행렬이 있으면 행렬의 이동)에 float64로 더한다.
+ * - 자리는 파일에 적힌 모형 좌표 그대로에서 시작한다. 겹친 파일은 자기 원점(shift)으로 열고, 두 원점의 차이를 그물의 원점(행렬이 있으면 행렬의 이동)에 float64로 더한다.
  *   원점은 1 m 단위의 정수라 더해도 끝자리를 잃지 않는다. 첫 모형의 원점으로 열게 하면 두 파일이 멀 때 형상의 점(float32)이 mm를 잃는다
- * - 멀리 떨어졌거나 지도 변환·진북이 첫 모형과 다르면 옮기지 않고 알린다(misfits)
- * - 그물 id는 `o<차례>:<제품>`이라 첫 모형의 id(`<모형>:<제품>` — scene.ts parseMeshId)로 읽히지 않는다. 숨기기·격리·층·일람표·검사·비교·이슈·저장은 모두 그 꼴의 id나
+ * - 멀리 떨어졌거나 지도 변환·진북이 첫 모형과 다르면 스스로 옮기지 않고 알린다(misfits). 사용자가 수로 넣거나 점을 찍거나 지도 변환으로 맞춘다(44차 — align.ts).
+ *   자리를 바꿀 때마다 파일에 적힌 대로의 그물(raw)에서 새 그물 객체를 만든다: 되풀이해 옮겨도 끝자리가 쌓이지 않고, 앞 자리로 도는 간섭 찾기가 도중에 바뀌지 않는다
+ * - 층(44차): 첫 모형에서 층만 보거나 층 평면을 보면, 바닥 높이(모형 z + 옮긴 높이)가 그 층과 같은 층에 든 요소만 보인다. 층에 들지 않은 요소는 첫 모형처럼 숨는다
+ * - 실과 격자(44차)는 파일마다 켠다(기본은 끔 — 첫 모형의 것과 겹쳐 화면을 덮는다)
+ * - 그물 id는 `o<차례>:<제품>`이라 첫 모형의 id(`<모형>:<제품>` — scene.ts parseMeshId)로 읽히지 않는다. 숨기기·격리·일람표·검사·비교·이슈·저장은 모두 그 꼴의 id나
  *   첫 모형의 SceneBuilder만 보므로 겹친 것이 섞이지 않는다. 고르기·측정·단면은 장면에 든 그물이라 겹친 것에도 걸린다
  */
-import type { Mesh3d, Viewer3d } from 'opencad-viewer3d';
-import type { ExpressId, ModelIndexData, Rgba } from '../contracts';
+import type { LineSet3d, Mesh3d, Viewer3d } from 'opencad-viewer3d';
+import { TREE_SPACE, type ExpressId, type GridLines, type ModelIndexData, type Rgba } from '../contracts';
+import { fitMaps, fitPoints, frameOf, into, mapGap, otherCrs, seated, seatedBox, type Box, type Fit, type Frame, type P3, type Pose, type Seat } from './align';
+import { alignDialog, PointPicker, poseText } from './alignview';
 import type { ClashFile } from './clash';
 import { Cancelled, ModelClient, openErrorText, OUT_OF_MEMORY, propsErrorText, type Stage } from './client';
 import { data, h, icon, setPressed, type ToastAction, type ToastKind } from './dom';
 import { fmtCount } from './format';
+import { GridLayer } from './gridlayer';
+import { fmtMeasureLength } from './measure';
 import { propsView, replaceProps } from './propsview';
 import { SceneBuilder } from './scene';
 import { uiText } from './screen';
+import { planCutZ } from './section';
 import { TreeModel } from './tree';
 import { defaultHiddenClasses, spotLook, wear } from './visibility';
 import { createModelWorker } from './workers';
 import './overlay.css';
 
-type P3 = [number, number, number];
-export type Box = [number, number, number, number, number, number];
+export type { Box } from './align';
+type Storey = ModelIndexData['storeys'][number];
 /** 자리를 견줄 것(첫 모형·겹친 파일). 상자는 그 파일의 장면 좌표(m) */
 export type Placed = { index: Pick<ModelIndexData, 'shift' | 'map' | 'north'>; box: Box | null };
+/** 첫 모형 */
+type First = { index: Placed['index'] & Pick<ModelIndexData, 'lengthUnit' | 'storeys'>; box: Box | null };
 
 export interface OverlayHost {
   viewer(): Viewer3d | null;
   /** 첫 모형(닫혔으면 null) */
-  first(): Placed | null;
+  first(): First | null;
   /** 시험에서 겹친 파일을 읽을 손님 */
   client?: () => ModelClient;
   read(file: Blob): Promise<ArrayBuffer>;
@@ -40,16 +50,25 @@ export interface OverlayHost {
   stageText(stage: Stage): string;
   /** 장면을 다시 세운다(첫 모형의 보기·고른 것·숨긴 것·단면은 그대로) */
   stage(): void;
-  /** X-ray로 첫 모형의 일부만 남기거나 간섭 탭이 두 요소만 짚어, 겹친 것도 옅게 그릴 때 */
-  ghost(): boolean;
-  /** 간섭 탭이 짚은 그물 id와 그 색(43차) */
+  /** X-ray로 첫 모형의 일부만 남겼는지(나머지는 옅게 그린다) */
+  xray(): boolean;
+  /** 간섭 탭이 짚은 그물 id와 그 색(43차). 짚은 것이 있으면 나머지는 옅게 그린다 */
   lit(): ReadonlyMap<string, Rgba> | null;
+  /** 첫 모형에서 그 층만 보거나 층 평면(plan)을 보는 층(44차) */
+  storey(): { storey: Storey; plan: boolean } | null;
+  /** 첫 모형을 옅게 두고 눌리지 않게 한다(44차 — 겹친 파일에서 점을 찍는 동안) */
+  fade(on: boolean): void;
+  /** 하던 측정을 끝낸다 */
+  measureOff(): void;
+  /** 첫 모형의 격자 이름을 얹는 칸. 겹친 파일의 것은 그 뒤에 둔다 */
+  tags: HTMLElement;
   /** 겹친 것에서 고른 것을 푼다 */
   unpick(): void;
   /** 옮긴 글을 넣고, 화면 언어를 바꾸면 다시 만든다 */
   say(el: HTMLElement, text: () => string): void;
   copy(text: string, what: string): void;
-  notify(kind: ToastKind, text: string | (() => string), action?: ToastAction): void;
+  /** 알림을 띄우고, 닫는 일을 준다 */
+  notify(kind: ToastKind, text: string | (() => string), action?: ToastAction): () => void;
   /** 목록이 비면 초점을 둘 단추 */
   home: HTMLElement;
 }
@@ -60,9 +79,12 @@ const FAR_LEAST = 100;
 /** 지도 위의 자리(m)와 진북(도)이 이만큼 안이면 같은 것으로 본다 */
 const MAP_SLACK = 0.01;
 const NORTH_SLACK = 0.01;
+/** 층의 바닥 높이가 이만큼(m) 안이면 같은 층으로 본다: 건축의 마감면과 구조의 슬래브 윗면은 마감·이중 바닥만큼 다르다(44차에 정한 값) */
+const LEVEL_SLACK = 0.5;
 
 const size = (b: Box): number => Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]);
 const moveBox = (b: ArrayLike<number>, d: P3): Box => [0, 1, 2, 3, 4, 5].map((k) => b[k]! + d[k % 3]!) as Box;
+const middle = (b: Box): P3 => [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2];
 export function joinBox(a: Box | null, b: Box | null): Box | null {
   return a && b ? (a.map((v, k) => (k < 3 ? Math.min(v, b[k]!) : Math.max(v, b[k]!))) as Box) : (a ?? b);
 }
@@ -83,41 +105,48 @@ function span(m: number): string {
   return `${Number(v.toPrecision(3))} ${unit}`;
 }
 
-/** 두 지도 변환이 box(첫 모형의 장면 좌표)의 꼭짓점을 놓는 자리가 가장 크게 벌어진 거리(m) */
-function mapGap(a: NonNullable<ModelIndexData['map']>, b: NonNullable<ModelIndexData['map']>, d: P3, box: Box): number {
-  let most = 0;
-  for (let i = 0; i < 8; i++) {
-    const p = [0, 1, 2].map((k) => box[i & (1 << k) ? k + 3 : k]!) as P3;
-    const at = (m: typeof a, q: P3): number[] => m.rows.map((r) => (r[0] * q[0] + r[1] * q[1] + r[2] * q[2] + r[3]) * m.toMetre);
-    const [x, y] = [at(a, p), at(b, [p[0] - d[0], p[1] - d[1], p[2] - d[2]])];
-    most = Math.max(most, Math.hypot(...x.map((v, k) => v - y[k]!)));
-  }
-  return most;
-}
-
 /**
  * 겹친 파일의 자리를 믿을 수 있는지: 첫 모형에서 먼 거리(m, 멀지 않으면 0)와, 좌표의 기준이 다르다는 줄들(한국어 원문).
- * 진북은 지도 변환이 두 파일에 다 있으면 견주지 않는다(명세: 지도 변환이 있으면 TrueNorth는 참고일 뿐이다)
+ * 진북은 지도 변환이 두 파일에 다 있으면 견주지 않는다(명세: 지도 변환이 있으면 TrueNorth는 참고일 뿐이다).
+ * at은 사용자가 옮긴 자리와 그 자리의 상자, 돌린 각이다(44차). 없으면 파일에 적힌 자리다. 옮긴 뒤의 진북은 어느 한 파일이라도 적었을 때만 견준다
  */
-export function misfits(first: Placed, own: Placed): { far: number; notes: string[]; differs: boolean } {
+export function misfits(first: Placed, own: Placed, at?: { f: Frame; box: Box | null; turn: number }): { far: number; notes: string[]; differs: boolean } {
   const d = offset(first.index.shift, own.index.shift);
-  const box = own.box && moveBox(own.box, d);
+  const moved = !!at;
+  const { f, box, turn: by } = at ?? { f: { c: 1, s: 0, at: d }, box: own.box && moveBox(own.box, d), turn: 0 };
   const far = farApart(first.box, box);
   const notes = far ? [`첫 모형에서 ${span(far)} 떨어져 있음`] : [];
   const [a, b] = [first.index.map, own.index.map];
-  if (a && b) {
+  if (a && b && otherCrs(a, b)) notes.push(`지도 좌표계가 첫 모형과 다름(${a.crs} · ${b.crs})`);
+  else if (a && b) {
     const all = joinBox(first.box, box);
-    const gap = all ? mapGap(a, b, d, all) : 0;
-    if (gap > MAP_SLACK) notes.push(`지도 좌표 변환이 달라 같은 모형 좌표가 지도에서는 ${span(gap)} 떨어진 곳임`);
+    const gap = all ? mapGap(a, b, f, all) : 0;
+    if (gap > MAP_SLACK) notes.push(moved ? `지금 자리는 두 파일의 지도 좌표로 견주면 ${span(gap)} 어긋남` : `지도 좌표 변환이 달라 같은 모형 좌표가 지도에서는 ${span(gap)} 떨어진 곳임`);
   } else {
-    const diff = Math.abs((own.index.north ?? 0) - (first.index.north ?? 0)) % 360;
+    const diff = Math.abs((own.index.north ?? 0) + by - (first.index.north ?? 0)) % 360;
     const turn = Math.min(diff, 360 - diff);
-    if (turn > NORTH_SLACK) notes.push(`진북이 첫 모형과 ${Number(turn.toFixed(2))}° 다름`);
+    if (turn > NORTH_SLACK && (own.index.north ?? first.index.north) !== undefined) notes.push(`진북이 첫 모형과 ${Number(turn.toFixed(2))}° 다름`);
   }
   const differs = notes.length > 0;
   if (!a !== !b) notes.push('지도 좌표 변환이 두 파일 가운데 하나에만 있음');
   return { far, notes, differs };
 }
+
+/** 높이(모형 z, m) at의 층이 첫 모형의 층(높이 z)과 같은 층인지. floors는 첫 모형의 층 높이들 — 더 가까운 층이 따로 있으면 아니다 */
+export const sameLevel = (floors: readonly number[], z: number, at: number): boolean => Math.abs(at - z) <= LEVEL_SLACK && !floors.some((f) => Math.abs(at - f) < Math.abs(at - z) - 1e-3);
+
+/** 파일에 적힌 대로의 것(그 파일의 장면 좌표). 자리를 바꿀 때마다 여기서 다시 놓는다 */
+interface Raw {
+  index: ModelIndexData;
+  meshes: Mesh3d[];
+  boxes: Map<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }>;
+  /** 실을 뺀 전체 상자 */
+  own: Box | null;
+  rooms: ReadonlySet<ExpressId>;
+}
+
+/** 그물의 요소 id(묶음 이름이 `o<차례>:<요소 id>`) */
+const elementOf = (m: Mesh3d): ExpressId => Number(m.group!.split(':')[1]);
 
 /** 겹친 파일 하나 */
 interface Layer {
@@ -132,8 +161,9 @@ interface Layer {
   ready: boolean;
   shown: boolean;
   far: boolean;
-  /** 줄에 적을 것(한국어 원문): 진행이나 요소 수, 알릴 것들 */
+  /** 줄에 적을 것(한국어 원문): 진행이나 요소 수, 자리에서 알릴 것(자리를 바꾸면 다시 견준다), 그 밖에 알릴 것 */
   text: string;
+  fit: string[];
   notes: string[];
   bar: HTMLProgressElement;
   said: HTMLElement;
@@ -141,9 +171,24 @@ interface Layer {
   /** 요소마다의 그물 id와 상자(첫 모형의 장면 좌표) */
   parts: Map<ExpressId, { meshes: readonly string[]; box: Box }>;
   box: Box | null;
-  /** 뷰어에 건 보이기와 옅게 */
-  worn: { shown: boolean; ghost: boolean };
+  raw: Raw | null;
+  /** 보기에서만 옮긴 자세(44차). 없으면 파일에 적힌 자리 */
+  pose: Pose | null;
+  /** 실과 격자를 켰는지 */
+  rooms: boolean;
+  grids: boolean;
+  /** 격자의 이름과 선(켠 동안) */
+  axes: GridLayer | null;
+  lines: LineSet3d[];
+  /** 고른 층과 높이가 같은 층에 든 것(층을 고르지 않았으면 없다)과, 그때 줄에 적을 것 */
+  floor: ReadonlySet<ExpressId> | null;
+  floorNotes: string[];
+  /** 뷰어에 건 것(그물마다 WORN의 합, 0이면 없다) */
+  worn: Map<string, number>;
+  /** 자리에 대한 앞 알림을 닫는 일. 자리가 바뀌면 낡은 말이고, 그 「되돌리기」는 두 걸음을 되돌린다 */
+  hush: () => void;
 }
+const WORN = { off: 1, faint: 2, lit: 4 };
 
 export class Overlays {
   readonly el = h('div', { class: 'legend-box' });
@@ -154,8 +199,12 @@ export class Overlays {
   picked: { layer: Layer; id: ExpressId } | null = null;
   /** 목록을 접었는지 */
   private folded = false;
-  /** 뷰어에 제 색으로 걸어 둔 그물(43차) */
-  private litNow: string[] = [];
+  /** 점을 찍는 중(44차) */
+  private picking: { l: Layer; tool: PointPicker } | null = null;
+  /** 층을 짝지은 때의 층(같으면 다시 짝짓지 않는다) */
+  private level: { storey: Storey; plan: boolean } | null = null;
+  /** 겹친 파일의 격자 이름을 얹는 칸(처음 켤 때 만든다) */
+  private tagRoom: HTMLElement | null = null;
 
   constructor(private readonly host: OverlayHost) {}
 
@@ -172,13 +221,23 @@ export class Overlays {
         shown: true,
         far: false,
         text: '차례를 기다리는 중',
+        fit: [],
         notes: [],
         bar: h('progress', { max: 1, value: 0, 'aria-label': '파일 여는 진행' }),
         said: h('span', { class: 'sub', role: 'status' }),
         meshes: [],
         parts: new Map(),
         box: null,
-        worn: { shown: true, ghost: false },
+        raw: null,
+        pose: null,
+        rooms: false,
+        grids: false,
+        axes: null,
+        lines: [],
+        floor: null,
+        floorNotes: [],
+        worn: new Map(),
+        hush: () => undefined,
       };
       this.layers.push(l);
       return { l, file };
@@ -234,7 +293,9 @@ export class Overlays {
       }).done;
       const first = this.host.first();
       if (!this.has(l) || !first) return false;
-      const doubts = this.place(l, b, r.index!, first);
+      this.load(l, b, r.index!);
+      const doubts = this.settle(l, first) ? [...l.fit] : [];
+      if (!l.meshes.length) l.notes.push('그릴 형상이 없음');
       l.failed = r.failed;
       if (r.failed) l.notes.push(`형상을 만들지 못한 요소 ${fmtCount(r.failed)}개`);
       l.ready = true;
@@ -242,10 +303,10 @@ export class Overlays {
       // 첫 모형에 그릴 것이 없으면 보고 있는 자리가 정해지지 않았다
       if (!first.box && !this.layers.some((x) => x !== l && x.box)) this.go(l);
       if (doubts.length)
-        this.host.notify(
+        l.hush = this.host.notify(
           'warn',
           () => uiText(`겹친 파일 "${l.name}"의 자리를 확인해 주세요: ${doubts.map(uiText).join(' · ')}. 파일에 적힌 모형 좌표 그대로 놓았습니다.`),
-          l.far ? { label: '그 파일로 가기', run: () => this.go(l) } : undefined,
+          typeof this.byMap(l) === 'function' ? { label: '지도 좌표로 맞추기', run: () => this.mapFit(l) } : l.far ? { label: '그 파일로 가기', run: () => this.go(l) } : undefined,
         );
     } catch (e) {
       if (e instanceof Cancelled && !short) return false;
@@ -266,46 +327,202 @@ export class Overlays {
     return true;
   }
 
-  /** 받은 형상을 첫 모형의 장면 좌표로 옮긴다. 자리를 믿기 어려우면 그 까닭들을 준다 */
-  private place(l: Layer, b: SceneBuilder, index: ModelIndexData, first: Placed): string[] {
-    const d = offset(first.index.shift, index.shift);
-    const still = !d.some(Boolean);
+  /** 받은 형상을 쥔다. 개구부는 첫 모형처럼 그리지 않으므로 버리고, 실은 켤 때 쓴다 */
+  private load(l: Layer, b: SceneBuilder, index: ModelIndexData): void {
     const tree = (l.tree = new TreeModel(index.tree, index.classes));
-    // 실과 개구부는 첫 모형처럼 그리지 않는다. 켤 자리가 없으므로 장면에도 넣지 않는다
     const hidden = defaultHiddenClasses(tree);
+    const rooms = new Set<ExpressId>();
+    const boxes: Raw['boxes'] = new Map();
     let own: Box | null = null;
     for (const [id, p] of b.products) {
-      if (!p.meshes.length || hidden.has(tree.clsOf(id))) continue;
-      own = joinBox(own, moveBox(p.bbox, [0, 0, 0]));
-      l.parts.set(id, { meshes: p.meshes.map((m) => `o${m}`), box: moveBox(p.bbox, d) });
+      if (!p.meshes.length) continue;
+      if (tree.t.flags[tree.nodeOf(id)]! & TREE_SPACE) rooms.add(id);
+      else if (hidden.has(tree.clsOf(id))) continue;
+      else own = joinBox(own, moveBox(p.bbox, [0, 0, 0]));
+      boxes.set(id, { meshes: p.meshes.map((m) => `o${m}`), box: p.bbox });
     }
-    l.box = own && moveBox(own, d);
-    const fit = misfits(first, { index, box: own });
-    l.far = fit.far > 0;
-    l.notes = fit.notes;
-    for (const m of b.meshes) {
-      const [, id] = m.group!.split(':');
-      if (!l.parts.has(Number(id))) continue;
-      const at: Partial<Mesh3d> = {};
-      if (!still && m.matrix) {
-        const t = Float64Array.from(m.matrix);
-        for (let k = 0; k < 3; k++) t[12 + k]! += d[k]!;
-        at.matrix = t;
-      } else if (!still) at.origin = (m.origin ?? [0, 0, 0]).map((v, k) => v + d[k]!) as P3;
-      // 멀리 있는 것까지 전체 보기에 넣으면 첫 모형이 점이 된다
-      l.meshes.push({ ...m, ...at, id: `o${m.id}`, group: `o${m.group}`, ...(l.far ? { fit: false } : {}) });
-    }
+    const meshes = b.meshes.map((m) => ({ ...m, id: `o${m.id}`, group: `o${m.group}` })).filter((m) => boxes.has(elementOf(m)));
+    l.raw = { index, meshes, boxes, own, rooms };
     l.text = `요소 ${fmtCount(tree.elementCount())}개`;
-    if (!l.meshes.length) l.notes.push('그릴 형상이 없음');
-    return fit.differs ? [...fit.notes] : [];
+  }
+
+  private seat(l: Layer, first: Placed): Seat {
+    const { shift } = first.index;
+    const d = offset(shift, l.raw!.index.shift);
+    return { d, mid: l.raw!.own ? middle(moveBox(l.raw!.own, d)) : [0, 0, 0], zero: [-shift[0], -shift[1], -shift[2]] };
+  }
+
+  /** 지금 자세와 켠 것으로 장면에 얹을 것을 새로 만든다. 자리를 믿기 어려우면 true */
+  private settle(l: Layer, first: First): boolean {
+    const { index, meshes, boxes, own, rooms } = l.raw!;
+    const f = frameOf(l.pose, this.seat(l, first));
+    const by = new Map<ExpressId, Mesh3d[]>();
+    const put: Mesh3d[] = [];
+    for (const m of meshes) {
+      const id = elementOf(m);
+      if (!l.rooms && rooms.has(id)) continue;
+      const n = { ...m, ...seated(m, f) };
+      put.push(n);
+      (by.get(id) ?? by.set(id, []).get(id)!).push(n);
+    }
+    l.parts = new Map();
+    let whole: Box | null = null;
+    for (const [id, p] of boxes) {
+      if (!l.rooms && rooms.has(id)) continue;
+      const box = seatedBox(p.box, f, () => by.get(id) ?? []);
+      l.parts.set(id, { meshes: p.meshes, box });
+      if (!rooms.has(id)) whole = joinBox(whole, box);
+    }
+    l.box = whole;
+    const fit = misfits(first, { index, box: own }, l.pose ? { f, box: whole, turn: l.pose.turn } : undefined);
+    l.far = fit.far > 0;
+    l.fit = fit.notes;
+    // 멀리 있는 것까지 전체 보기에 넣으면 첫 모형이 점이 된다
+    l.meshes = l.far ? put.map((m) => ({ ...m, fit: false })) : put;
+    l.axes?.clear();
+    l.lines = l.grids ? this.axes(l).load(index.grids!.map((g): GridLines => ({ ...g, axes: g.axes.map((x) => ({ ...x, points: x.points.flatMap((_, i, p) => (i % 3 ? [] : into(f, p.slice(i, i + 3)))) })) })), false) : [];
+    this.pair(l, first);
+    return fit.differs;
+  }
+
+  private axes(l: Layer): GridLayer {
+    if (l.axes) return l.axes;
+    const v = this.host.viewer()!;
+    if (!this.tagRoom) {
+      this.host.tags.after((this.tagRoom = h('div', { 'aria-hidden': 'true' })));
+      v.onCameraChange(() => this.layers.forEach((x) => x.axes?.place()));
+    }
+    const room = h('div', { class: 'grid-tags' });
+    this.tagRoom.append(room);
+    return (l.axes = new GridLayer(v, room, `ogrid${l.k}`));
+  }
+
+  /** 첫 모형에서 고른 층과 바닥 높이가 같은 층을 찾아 거기 든 것을 모은다 */
+  private pair(l: Layer, first: First): void {
+    l.floor = null;
+    l.floorNotes = [];
+    const t = l.tree;
+    if (!this.level || !t || !l.raw) return;
+    const floors = first.index.storeys.map((s) => s.elevation);
+    const own = l.raw.index.storeys.map((s) => ({ ...s, z: s.elevation + (l.pose?.move[2] ?? 0) }));
+    const same = own.filter((s) => sameLevel(floors, this.level!.storey.elevation, s.z));
+    l.floor = new Set(same.flatMap((s) => t.subtreeIds(s.node)));
+    if (!same.length) l.floorNotes.push('고른 층과 높이가 같은 층이 없어 보이지 않음');
+    const lone = own.filter((s) => !floors.some((z) => sameLevel(floors, z, s.z))).length;
+    if (lone) l.floorNotes.push(`첫 모형에 높이가 같은 층이 없는 층 ${fmtCount(lone)}개는 층을 고르면 보이지 않음`);
+  }
+
+  // ───────────────────────── 자리 맞추기(44차) ─────────────────────────
+
+  /** 보기에서만 그 자세로 옮긴다. left는 맞춘 뒤에도 남은 어긋남(m) */
+  private move(l: Layer, pose: Pose | null, left = 0): void {
+    this.halt();
+    const first = this.host.first();
+    if (!first || !this.has(l) || JSON.stringify(pose) === JSON.stringify(l.pose)) return;
+    const old = l.pose;
+    l.pose = pose;
+    this.settle(l, first);
+    this.host.stage();
+    this.draw();
+    const unit = first.index.lengthUnit;
+    // 그물의 점(float32)에서 오는 0.1 mm 안쪽은 어긋남이라 하지 않는다
+    const said = (): string => {
+      if (!pose) return uiText(`"${l.name}" 파일을 파일에 적힌 자리로 되돌렸습니다.`);
+      const text = uiText(`"${l.name}" 파일을 보기에서만 움직였습니다. ${uiText(poseText(pose, unit))}.`);
+      return left > 1e-4 ? `${text} ${uiText(`맞춘 뒤에도 ${fmtMeasureLength(left, unit)} 어긋나 있습니다.`)}` : text;
+    };
+    l.hush();
+    l.hush = this.host.notify('info', said, { label: '되돌리기', run: () => this.move(l, old) });
+  }
+
+  /** 두 파일의 지도 변환으로 맞출 자세. 맞출 수 없는 까닭이 있으면 그 글, 견줄 것이 없으면 null */
+  private byMap(l: Layer): (() => Fit | null) | string | null {
+    const first = this.host.first();
+    const [a, b, own] = [first?.index.map, l.raw?.index.map, l.raw?.own];
+    if (!first || !a || !b || !own) return null;
+    if (otherCrs(a, b)) return `지도 좌표계가 달라(${a.crs} · ${b.crs}) 지도 좌표로는 맞출 수 없습니다.`;
+    const seat = this.seat(l, first);
+    if (mapGap(a, b, frameOf(l.pose, seat), l.box!) <= MAP_SLACK) return '두 파일의 지도 좌표가 지금 자리에서 같습니다.';
+    return () => fitMaps(a, b, seat, own);
+  }
+
+  private mapFit(l: Layer): void {
+    const run = this.has(l) && this.byMap(l);
+    const r = typeof run === 'function' && run();
+    if (r) this.move(l, r.pose, r.left);
+  }
+
+  private align(l: Layer): void {
+    const first = this.host.first();
+    if (!first || !l.raw?.own) return;
+    const map = this.byMap(l);
+    alignDialog({ name: l.name, unit: first.index.lengthUnit, pose: l.pose, map: typeof map === 'function' ? () => this.mapFit(l) : map, apply: (p) => this.move(l, p), pick: (n) => this.pickPoints(l, n) });
+  }
+
+  private pickPoints(l: Layer, need: 1 | 2): void {
+    const v = this.host.viewer();
+    if (!v || !this.has(l)) return;
+    this.halt();
+    this.host.measureOff();
+    this.host.fade(false);
+    if (!l.shown) this.toggle(l);
+    const turn = (): void => {
+      this.host.fade(false);
+      this.dress();
+      if (l.far) void v.fit();
+    };
+    const tool = new PointPicker(v, l.name, need, turn, (own, to) => this.matched(l, own, to), () => this.halt(), l.far ? () => this.go(l) : null);
+    this.picking = { l, tool };
+    this.host.fade(true);
+    this.dress();
+    this.draw();
+    if (l.far) this.go(l);
+  }
+
+  private matched(l: Layer, own: P3[], to: P3[]): void {
+    this.halt();
+    const first = this.host.first();
+    if (!first || !l.raw) return;
+    const r = fitPoints(own, to, l.pose, this.seat(l, first));
+    if ('pose' in r) return this.move(l, r.pose, r.left);
+    const len = (m: number): string => fmtMeasureLength(m, first.index.lengthUnit);
+    const [p, q] = [r.own, r.to];
+    l.hush();
+    l.hush = this.host.notify(
+      'warn',
+      () =>
+        uiText(
+          r.why === 'apart'
+            ? `두 점의 사이가 두 파일에서 ${len(Math.hypot(p[0] - q[0], p[1] - q[1]))} 달라 맞추지 않았습니다. 옮길 파일은 수평 ${len(p[0])}·높이 ${len(p[1])}, 다른 파일은 수평 ${len(q[0])}·높이 ${len(q[1])}입니다. 같은 점을 찍었는지 확인해 주세요.`
+            : `두 점이 수평으로 ${len(Math.min(p[0], q[0]))}밖에 떨어져 있지 않아 돌릴 각을 정할 수 없습니다. 수평으로 먼 두 점을 찍어 주세요.`,
+        ),
+      { label: '다시 찍기', run: () => this.pickPoints(l, 2) },
+    );
+  }
+
+  /** 점 찍기를 그만둔다(측정을 시작하거나 첫 모형의 보기를 바꿔도) */
+  halt(): void {
+    const p = this.picking;
+    if (!p) return;
+    const inside = this.el.contains(document.activeElement);
+    this.picking = null;
+    p.tool.stop();
+    // 간섭 탭이 막 짚은 것이면 그대로 둔다
+    if (!this.host.lit()?.size) this.host.fade(false);
+    this.dress();
+    this.draw();
+    if (inside) this.el.querySelector<HTMLElement>(`[data-key="set${p.l.k}"]`)?.focus({ preventScroll: true });
   }
 
   /** 걷는다(워커도 끝낸다). 장면은 부르는 쪽이 다시 세운다 */
   private drop(l: Layer): void {
     const inside = this.el.contains(document.activeElement);
+    if (this.picking) this.halt();
     const at = this.layers.indexOf(l);
     this.layers.splice(at, 1);
+    l.hush();
     l.client.dispose();
+    l.axes?.clear();
     if (this.picked?.layer === l) this.host.unpick();
     this.draw();
     // 초점이 그 줄에 있었으면 다음 파일의 같은 단추로, 없으면 이 목록을 연 단추로
@@ -319,8 +536,14 @@ export class Overlays {
 
   /** 첫 모형을 닫을 때: 모두 걷고 워커를 끝낸다 */
   clear(): void {
-    for (const l of this.layers) l.client.dispose();
+    this.halt();
+    for (const l of this.layers) {
+      l.hush();
+      l.client.dispose();
+      l.axes?.clear();
+    }
     this.layers = [];
+    this.level = null;
     this.picked = null;
     this.draw();
   }
@@ -329,6 +552,17 @@ export class Overlays {
     l.shown = !l.shown;
     if (!l.shown && this.picked?.layer === l) this.host.unpick();
     this.dress();
+    this.draw();
+  }
+
+  /** 실이나 격자를 켜고 끈다(장면에 얹거나 뺀다) */
+  private extra(l: Layer, what: 'rooms' | 'grids'): void {
+    const first = this.host.first();
+    if (!first) return;
+    l[what] = !l[what];
+    if (what === 'rooms' && !l.rooms && this.picked?.layer === l && l.raw!.rooms.has(this.picked.id)) this.host.unpick();
+    this.settle(l, first);
+    this.host.stage();
     this.draw();
   }
 
@@ -346,60 +580,86 @@ export class Overlays {
     return this.layers.flatMap((l) => (l.ready ? l.meshes : []));
   }
 
-  /** own(첫 모형)과 멀지 않은 겹친 파일들을 함께 감싸는 상자. seen이면 켜 둔 파일만 */
-  bounds(own: Box | null, seen = false): Box | null {
-    return this.layers.filter((l) => l.ready && !l.far && (l.shown || !seen)).reduce((b, l) => joinBox(b, l.box), own);
+  /** 켠 격자의 선 */
+  lines(): LineSet3d[] {
+    return this.layers.flatMap((l) => l.lines);
   }
 
-  /** 켜 둔(멀지 않은) 겹친 그물의 id */
+  /** 저장할 그림에 켠 격자의 이름을 적는다 */
+  async stamp(image: Blob): Promise<Blob> {
+    let out = image;
+    for (const l of this.layers) if (l.grids && l.axes) out = await l.axes.stamp(out);
+    return out;
+  }
+
+  /** own(첫 모형)과 멀지 않은 겹친 파일들을 함께 감싸는 상자. seen이면 켜 둔 파일의 보이는 층만 */
+  bounds(own: Box | null, seen = false): Box | null {
+    const within = (l: Layer): Box | null => (seen && l.floor ? [...l.floor].reduce<Box | null>((b, id) => joinBox(b, l.parts.get(id)?.box ?? null), null) : l.box);
+    return this.layers.filter((l) => l.ready && !l.far && (l.shown || !seen)).reduce((b, l) => joinBox(b, within(l)), own);
+  }
+
+  /** 켜 둔(멀지 않은) 겹친 그물 가운데 보이는 층의 id */
   seen(): string[] {
-    return this.layers.flatMap((l) => (l.ready && l.shown && !l.far ? l.meshes.map((m) => m.id) : []));
+    return this.layers.flatMap((l) => (l.ready && l.shown && !l.far ? l.meshes.filter((m) => !l.floor || l.floor.has(elementOf(m))).map((m) => m.id) : []));
   }
 
   mesh(id: string): Mesh3d | undefined {
     return this.owner(id)?.layer.meshes.find((m) => m.id === id);
   }
 
-  /** 간섭 탭에 줄 파일들(43차) — 숨긴 파일도 견준다 */
+  /** 간섭 탭에 줄 파일들(43차) — 숨긴 파일도 지금 자리에서 견준다. 켠 실은 부딪힐 것이 아니므로 뺀다 */
   sources(): ClashFile[] {
-    return this.layers.flatMap((l) => (l.ready && l.tree ? [{ k: l.k, name: l.name, client: l.client, tree: l.tree, meshes: l.meshes, box: (id: ExpressId) => l.parts.get(id)?.box, failed: l.failed }] : []));
+    const unit = this.host.first()?.index.lengthUnit;
+    return this.layers.flatMap((l) => {
+      if (!l.ready || !l.tree || !unit) return [];
+      const { parts, raw } = l;
+      return [{ k: l.k, name: l.name, client: l.client, tree: l.tree, meshes: l.rooms ? l.meshes.filter((m) => !raw!.rooms.has(elementOf(m))) : l.meshes, box: (id: ExpressId) => parts.get(id)?.box, failed: l.failed, ...(l.pose ? { moved: poseText(l.pose, unit) } : {}) }];
+    });
   }
 
   meshesOf(k: number, id: ExpressId): readonly string[] {
     return this.layers.find((l) => l.k === k)?.parts.get(id)?.meshes ?? [];
   }
 
-  /** 보이기와 X-ray의 옅은 모양을 건다(바뀐 파일만. fresh는 장면을 다시 세워 앞에 건 것이 풀렸을 때) */
+  /** 보이기와 옅은 모양을 건다(바뀐 그물만. fresh는 장면을 다시 세워 앞에 건 것이 풀렸을 때) */
   dress(fresh = false): void {
     const v = this.host.viewer();
     if (!v) return;
-    const ghost = this.host.ghost();
     const lit = this.host.lit();
-    const looks = new Map<string, ReturnType<typeof wear>>();
-    const plain = ghost ? wear(spotLook()) : null;
+    const now = this.picking;
+    // 점을 찍는 동안 앱이 첫 모형의 보기를 바꾸면(숨기기·색칠·간섭 탭) 어느 파일의 점인지 가릴 수 없으므로 그만둔다
+    if (now && (lit ? lit.size > 0 || !now.tool.own : now.tool.own)) return this.halt();
+    const level = this.host.storey();
+    const first = this.host.first();
+    if (first && (level?.storey !== this.level?.storey || level?.plan !== this.level?.plan)) {
+      this.level = level;
+      for (const l of this.layers) this.pair(l, first);
+      this.draw();
+    }
+    const xray = this.host.xray();
+    const looks: [string, ReturnType<typeof wear>][] = [];
     for (const l of this.layers) {
-      if (fresh) l.worn = { shown: true, ghost: false };
-      for (const { id } of l.meshes) {
-        if (l.worn.shown !== l.shown) v.setItemVisible(id, l.shown);
-        if (l.worn.ghost !== ghost) looks.set(id, plain);
+      if (fresh) l.worn.clear();
+      for (const m of l.meshes) {
+        const color = lit?.get(m.id);
+        const inside = !l.floor || l.floor.has(elementOf(m));
+        // 층을 고른 X-ray는 첫 모형처럼 다른 층을 숨기지 않고 옅게 둔다. 간섭 탭이 짚은 것은 숨긴 파일의 것이라도 제 색으로 보인다
+        const on = !!color || (l.shown && (inside || xray));
+        const faint = !color && (now ? (l === now.l) !== now.tool.own : !!lit || (xray && !(l.floor && inside)));
+        const s = (on ? 0 : WORN.off) + (faint ? WORN.faint : 0) + (color ? WORN.lit : 0);
+        const was = l.worn.get(m.id) ?? 0;
+        if (s) l.worn.set(m.id, s);
+        else l.worn.delete(m.id);
+        if ((s ^ was) & WORN.off) v.setItemVisible(m.id, on);
+        if (color) looks.push([m.id, wear(spotLook(color))]);
+        else if ((s ^ was) & ~WORN.off) looks.push([m.id, faint ? wear(spotLook()) : null]);
       }
-      l.worn = { shown: l.shown, ghost };
+      // 층 평면에서는 첫 모형의 격자처럼 절단 높이 바로 아래로 옮긴다. 그 층에 격자가 없으면 그 파일의 것을 모두 보인다(격자를 한 층에만 적은 파일)
+      const plan = !!level?.plan && !l.raw?.index.grids?.some((g) => l.floor?.has(g.id));
+      if (l.grids) l.axes?.show((id) => l.shown && (!l.floor || plan || l.floor.has(id)), level?.plan && first ? planCutZ(level.storey, first.index.shift) - 0.001 : undefined);
     }
-    // 앞에 짚었던 것은 그 파일의 모양으로 되돌리고, 지금 짚은 것은 숨긴 파일의 것이라도 제 색으로 보인다
-    for (const id of fresh ? [] : this.litNow) {
-      const l = this.owner(id)?.layer;
-      if (!l || lit?.has(id)) continue;
-      v.setItemVisible(id, l.shown);
-      looks.set(id, plain);
-    }
-    this.litNow = [];
-    for (const [id, color] of lit ?? []) {
-      if (!this.owner(id)) continue;
-      this.litNow.push(id);
-      v.setItemVisible(id, true);
-      looks.set(id, wear(spotLook(color)));
-    }
-    if (looks.size) v.setItemLooks([...looks]);
+    if (looks.length) v.setItemLooks(looks);
+    if (fresh) now?.tool.mark();
   }
 
   // ───────────────────────── 고르기 ─────────────────────────
@@ -460,7 +720,14 @@ export class Overlays {
   }
 
   private draw(): void {
+    if (this.picking) {
+      const { el } = this.picking.tool;
+      if (el.parentNode === this.el) return;
+      this.el.replaceChildren(el);
+      return el.querySelector<HTMLElement>('[data-key=pick]')!.focus({ preventScroll: true });
+    }
     if (!this.layers.length) return this.el.replaceChildren();
+    const unit = this.host.first()?.index.lengthUnit;
     const at = this.el.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
     const rows = this.layers.map((l) => {
       const eye = h('button', { type: 'button', class: 'icon-btn', title: l.shown ? '숨기기' : '보이기', 'aria-label': `보이기: ${l.name}`, 'data-key': `eye${l.k}`, disabled: !l.ready }, icon(l.shown ? 'eye' : 'eyeOff', 16));
@@ -475,10 +742,20 @@ export class Overlays {
       }
       const off = h('button', { type: 'button', class: 'icon-btn over-off', title: '빼기', 'aria-label': `빼기: ${l.name}`, 'data-key': `off${l.k}` }, icon('close', 16));
       off.addEventListener('click', () => this.remove(l));
-      return h('li', { class: 'over-row' }, eye, go, off, l.ready ? null : l.bar, ...l.notes.map((t) => h('p', { class: 'note' }, t)));
+      const acts = h('div', { class: 'over-acts' });
+      const act = (key: string, label: string, title: string, run: () => void, on?: boolean): void => {
+        const b = h('button', { type: 'button', class: 'mini', title, 'data-key': `${key}${l.k}`, 'aria-pressed': on === undefined ? null : String(on) }, label);
+        b.addEventListener('click', run);
+        acts.append(b);
+      };
+      if (l.ready && l.raw?.own) act('set', '자리 맞추기', '보기에서만 옮기고 돌려 다른 파일에 맞춥니다', () => this.align(l));
+      if (l.ready && l.raw?.rooms.size) act('rooms', '실', '이 파일의 실을 보입니다', () => this.extra(l, 'rooms'), l.rooms);
+      if (l.ready && l.raw?.index.grids?.length) act('grids', '격자', '이 파일의 격자를 보입니다', () => this.extra(l, 'grids'), l.grids);
+      const notes = [...(l.pose && unit ? [poseText(l.pose, unit)] : []), ...l.fit, ...l.notes, ...l.floorNotes];
+      return h('li', { class: 'over-row' }, eye, go, off, l.ready ? null : l.bar, ...notes.map((t) => h('p', { class: 'note' }, t)), acts.childElementCount ? acts : null);
     });
     const fold = h('details', { open: !this.folded }, h('summary', { class: 'legend-head', 'data-key': 'fold' }, h('strong', {}, '겹친 파일'), h('span', { class: 'count' }, fmtCount(rows.length))));
-    fold.append(h('ul', { class: 'legend-list', role: 'list' }, ...rows), h('p', { class: 'hint' }, '보기만 합니다. 측정·단면·간섭 찾기는 겹친 파일도 함께 다루고, 숨기기·격리·층·색칠·일람표·검사·비교·이슈·저장은 처음 연 파일만 다룹니다.'));
+    fold.append(h('ul', { class: 'legend-list', role: 'list' }, ...rows), h('p', { class: 'hint' }, '보기만 합니다. 측정·단면·층·간섭 찾기는 겹친 파일도 함께 다루고, 숨기기·격리·색칠·일람표·검사·비교·이슈·저장은 처음 연 파일만 다룹니다.'));
     fold.addEventListener('toggle', () => (this.folded = !fold.open));
     this.el.replaceChildren(h('section', { class: 'legend over', 'aria-label': '겹친 파일' }, fold));
     if (at) this.el.querySelector<HTMLElement>(`[data-key="${at}"]`)?.focus({ preventScroll: true });

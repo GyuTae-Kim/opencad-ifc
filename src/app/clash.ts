@@ -33,6 +33,8 @@ export interface ClashFile {
   failed: number;
   /** 형상 만들기를 도중에 그만두어 만든 것만 있다 */
   cut?: boolean;
+  /** 보기에서만 옮긴 파일이면 얼마나 옮겼는지(한국어 원문 — 44차) */
+  moved?: string;
 }
 interface Part {
   id: ExpressId;
@@ -91,7 +93,7 @@ export interface ClashRow {
 
 export interface ClashResult {
   ask: ClashAsk;
-  files: { k: number; name: string; client: ModelClient; tree: TreeModel }[];
+  files: { k: number; name: string; client: ModelClient; tree: TreeModel; moved?: string }[];
   /** 요소 번호 → 파일의 차례와 id, 상자 */
   file: Uint16Array;
   id: Uint32Array;
@@ -269,7 +271,7 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
   const order = Uint32Array.from({ length: count }, (_, i) => i).sort((x, y) => rows[y * WIDE + 2]! - rows[x * WIDE + 2]! || x - y);
   return {
     ask,
-    files: files.map(({ k, name, client, tree: t }) => ({ k, name, client, tree: t })),
+    files: files.map(({ k, name, client, tree: t, moved }) => ({ k, name, client, tree: t, moved })),
     file: file.slice(0, n),
     id: id.slice(0, n),
     boxes: boxes.slice(0, n * 6),
@@ -349,7 +351,7 @@ export async function guidsOf(r: ClashResult, elements: Iterable<number>): Promi
   return out;
 }
 
-/** 결과 CSV. shift는 첫 모형의 원점 — 자리는 모형 좌표(m) */
+/** 결과 CSV. shift는 첫 모형의 원점 — 자리는 모형 좌표(m). 보기에서 옮겨 견준 파일이 있으면 끝에 옮긴 만큼을 적은 열 둘을 더한다(44차) */
 export async function clashCsv(r: ClashResult, rows: Iterable<number>, shift: readonly number[], text: (ko: string) => string): Promise<string> {
   const list = Array.from(rows, (i) => r.row(i));
   const ids = new Set<number>();
@@ -360,9 +362,12 @@ export async function clashCsv(r: ClashResult, rows: Iterable<number>, shift: re
     return [r.files[x.file]!.name, x.cls, x.name, guids.get(e) ?? ''];
   };
   const head = ['깊이 (mm)', '겹친 꼴', '당연한 겹침', '파일 1', '클래스 1', '이름 1', 'GlobalId 1', '파일 2', '클래스 2', '이름 2', 'GlobalId 2', 'X (m)', 'Y (m)', 'Z (m)'];
+  const moved = r.files.some((f) => f.moved);
+  if (moved) head.push('파일 1을 옮긴 만큼', '파일 2를 옮긴 만큼');
+  const by = (e: number): string => text(r.files[r.file[e]!]!.moved ?? '');
   return toCsv([
     head.map(text),
-    ...list.map((x) => [x.depth > 0 ? Number((x.depth * 1000).toFixed(1)) : '', text(KINDS[x.kind]), x.why ? text(WHYS[x.why]!) : '', ...whom(x.a), ...whom(x.b), ...x.at.map((v, k) => Number((v + shift[k]!).toFixed(3)))]),
+    ...list.map((x) => [x.depth > 0 ? Number((x.depth * 1000).toFixed(1)) : '', text(KINDS[x.kind]), x.why ? text(WHYS[x.why]!) : '', ...whom(x.a), ...whom(x.b), ...x.at.map((v, k) => Number((v + shift[k]!).toFixed(3))), ...(moved ? [by(x.a), by(x.b)] : [])]),
   ]);
 }
 

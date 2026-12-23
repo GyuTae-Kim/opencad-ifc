@@ -260,6 +260,26 @@ export class Seen3d {
   highlight(ids: readonly string[] | null): void {
     this.lit = ids ?? [];
   }
+  /** 점 찍기(측정 모드): 찍은 점과 표시. 진짜 뷰어처럼 캔버스에서 떼기가 끝나면 찍은 점이 생긴다 */
+  canvas = globalThis.document?.createElement('canvas');
+  measuring = false;
+  measurePoints: { point: readonly number[]; snap: string | null }[] = [];
+  notes: { kind: string; a: readonly number[]; label?: string }[] = [];
+  setMeasureMode(on: boolean): void {
+    this.measuring = on;
+    this.measurePoints = [];
+  }
+  clearMeasure(): void {
+    this.measurePoints = [];
+  }
+  setAnnotations(list: typeof this.notes | null): void {
+    this.notes = list ?? [];
+  }
+  /** 장면 좌표의 그 점을 누른다. snap이 null이면 꼭짓점에 붙지 않은 자리다 */
+  press(point: readonly number[], snap: string | null = 'vertex'): void {
+    if (this.measuring) this.measurePoints = [...this.measurePoints, { point, snap }].slice(-2);
+    this.canvas.dispatchEvent(new Event('pointerup', { bubbles: true }));
+  }
   onPick(cb: (p: Pick3d | null, e: PickEvent) => void): () => void {
     this.ready = true;
     this.click = (id, e = {}) => cb(id ? ({ id } as Pick3d) : null, { clicks: 1, pointerType: 'mouse', ...e } as PickEvent);

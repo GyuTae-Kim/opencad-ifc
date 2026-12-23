@@ -13,9 +13,6 @@ type P3 = [number, number, number];
 /** 축선 색: 밝은·어두운 바탕 모두에서 모서리 선과 구별되는 파랑 */
 const COLOR: Rgba = [0.29, 0.5, 0.85, 1];
 
-/** 뷰어 장면에서 격자 묶음의 id(제품 그물의 id와 겹치지 않는 꼴) */
-const gridSetId = (id: ExpressId): string => `grid:${id}`;
-
 interface Tag {
   el: HTMLElement;
   /** 화면에 놓은 가운데 자리와 곧은 토막의 반 길이(place) */
@@ -51,7 +48,13 @@ export class GridLayer {
   constructor(
     private readonly v: Viewer3d,
     private readonly layer: HTMLElement,
+    /** 뷰어 장면에서 격자 묶음의 id 앞머리(제품 그물의 id와 겹치지 않는 꼴 — 겹친 파일은 파일마다 다르다, 44차) */
+    private readonly prefix = 'grid',
   ) {}
+
+  private setId(id: ExpressId): string {
+    return `${this.prefix}:${id}`;
+  }
 
   /** 격자들을 장면의 선 묶음으로 바꾸고 이름 글상자를 만든다. fit: 화면 맞춤 범위에 넣는지(형상이 하나도 없는 파일만) */
   load(grids: readonly GridLines[], fit: boolean): LineSet3d[] {
@@ -73,7 +76,7 @@ export class GridLayer {
           this.layer.append(el);
         }
       }
-      return { id: gridSetId(g.id), positions: Float32Array.from(seg), color: COLOR, dashed: true, origin, ...(fit ? {} : { fit: false }) };
+      return { id: this.setId(g.id), positions: Float32Array.from(seg), color: COLOR, dashed: true, origin, ...(fit ? {} : { fit: false }) };
     });
   }
 
@@ -88,8 +91,8 @@ export class GridLayer {
       const seen = on(g.id);
       const dz = z === undefined ? 0 : z - g.axes[0]!.points[2]!;
       if (seen) this.rise.set(g.id, dz);
-      this.v.setItemVisible(gridSetId(g.id), seen);
-      looks.push([gridSetId(g.id), { pickable: false, matrix: dz ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, dz, 1] : null }]);
+      this.v.setItemVisible(this.setId(g.id), seen);
+      looks.push([this.setId(g.id), { pickable: false, matrix: dz ? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, dz, 1] : null }]);
     }
     if (looks.length) this.v.setItemLooks(looks);
     this.place();

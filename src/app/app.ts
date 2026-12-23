@@ -930,7 +930,7 @@ export class IfcApp {
       name: this.docName ?? '',
       units: 'm',
       meshes: [...this.builder!.meshes, ...(extra?.meshes ?? []), ...over],
-      lines: [...gridSets, ...(extra?.lines ?? [])],
+      lines: [...gridSets, ...(extra?.lines ?? []), ...(this.overlay?.lines() ?? [])],
       ...(b ? { bounds: { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] } } : {}),
       // 멀리 있는 겹친 파일은 장면 범위(단면이 오가는 폭·측정 자릿수)에 들지 않으므로, 그리는 깊이는 보이는 것에서 센다
       ...(over.length ? { fitRange: 'visible' } : {}),
@@ -2070,6 +2070,7 @@ export class IfcApp {
    */
   setMeasure(kind: MeasureKind | null): void {
     if (kind && this.toolsWithoutViewer()) return;
+    this.overlay?.halt();
     this.measureKind = kind;
     this.measured = null;
     this.btn.measure.classList.toggle('on', !!kind);
@@ -2182,7 +2183,8 @@ export class IfcApp {
     const size = Number.isFinite(maxSide) ? v.snapshotSize({ scale: 1 }) : null;
     const scale = size ? maxSide / Math.max(size.width, size.height) : 1;
     const blob = await v.toBlob(scale < 1 ? { type: 'image/png', scale } : 'image/png');
-    return this.gridLayer?.stamp(blob) ?? blob;
+    const own = (await this.gridLayer?.stamp(blob)) ?? blob;
+    return this.overlay?.stamp(own) ?? own;
   }
 
   private async saveImage(): Promise<void> {
@@ -2402,12 +2404,19 @@ export class IfcApp {
             this.restageAll();
             this.clashPanel?.changed();
           },
-          ghost: () => !!this.spot || (this.vis.xray && !this.vis.xrayAll),
+          xray: () => this.vis.xray && !this.vis.xrayAll,
           lit: () => this.spot,
+          storey: () => {
+            const storey = this.index?.storeys.find((x) => x.id === (this.storeyOnly ?? this.planned));
+            return storey ? { storey, plan: this.planned !== null } : null;
+          },
+          fade: (on) => this.setSpot(on ? new Map() : null),
+          measureOff: () => this.setMeasure(null),
+          tags: this.gridTags,
           unpick: () => this.select([], false),
           say: (el, text) => this.sayWith(el, text),
           copy: (text, what) => this.copy(text, what),
-          notify: (kind, text, action) => void this.notify(kind, text, action, action ? 15000 : undefined),
+          notify: (kind, text, action) => this.notify(kind, text, action, action ? 15000 : undefined),
           home: this.btn.more,
         }));
         this.overSlot.replaceChildren(o.el);

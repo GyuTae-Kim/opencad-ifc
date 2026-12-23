@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { IfcApp, readBytes } from '../../src/app/app';
 import { ModelClient, OUT_OF_MEMORY } from '../../src/app/client';
-import { farApart, misfits, type Box, type Placed } from '../../src/app/overlay';
+import { farApart, misfits, sameLevel, type Box, type Placed } from '../../src/app/overlay';
 import { parseMeshId } from '../../src/app/scene';
 import type { ModelIndexData, Rgba } from '../../src/contracts';
 import { FakeWorker, smallIndex, tick, until } from './fakes';
@@ -401,6 +401,336 @@ describe('첫 모형과 섞이지 않는다', () => {
     expect([view.over().length, view.scene!.meshes.length - own]).toEqual([1, 1]);
     // 그릴 것이 없는 줄에는 「이 파일로 가기」가 없다
     expect([row(0, '이 파일로 가기'), !!row(1, '이 파일로 가기')]).toEqual([null, true]);
+  });
+});
+
+/** 줄의 「자리 맞추기」 대화 상자 */
+const dialog = {
+  open: (i = 0): void => button('자리 맞추기', document.querySelectorAll('.over-row')[i]!).click(),
+  get box(): HTMLElement {
+    return document.querySelector<HTMLElement>('.align-dlg')!;
+  },
+  get values(): string[] {
+    return [...this.box.querySelectorAll<HTMLInputElement | HTMLSelectElement>('.align-grid input, .align-grid select')].map((x) => x.value);
+  },
+  /** X · Y · Z(mm) · 각 · 중심. 없는 칸은 그대로 둔다 */
+  fill(...values: (string | undefined)[]): void {
+    this.box.querySelectorAll<HTMLInputElement | HTMLSelectElement>('.align-grid input, .align-grid select').forEach((x, i) => {
+      if (values[i] === undefined) return;
+      x.value = values[i]!;
+      x.dispatchEvent(new Event('input'));
+    });
+  },
+  apply(): void {
+    button('적용', this.box).click();
+  },
+};
+const mm = (p: readonly number[]): string[] => p.map((v) => String(Number(v.toFixed(3))));
+
+describe('자리 맞추기(44차)', () => {
+  /** 첫 모형의 그물(장면에 든 것) */
+  const own = (view: Seen3d): Mesh3d[] => view.scene!.meshes.filter((m) => !m.id.startsWith('o'));
+  /** 그물 하나의 점(장면 좌표) — 뷰어와 같은 법으로 놓는다 */
+  const corner = (m: Mesh3d, i = 0): number[] => {
+    const q = [0, 1, 2].map((k) => m.positions[i * 3 + k]! + (m.origin?.[k] ?? 0));
+    const t = m.matrix;
+    return t ? [0, 1, 2].map((k) => t[k]! * q[0]! + t[k + 4]! * q[1]! + t[k + 8]! * q[2]! + t[k + 12]!) : q;
+  };
+  const far = (m: Mesh3d, i = 0): number => {
+    const n = m.positions.length / 3;
+    const at = corner(m, i);
+    let [best, most] = [0, -1];
+    for (let k = 0; k < n; k++) {
+      const p = corner(m, k);
+      const d = Math.hypot(p[0]! - at[0]!, p[1]! - at[1]!);
+      if (d > most) [best, most] = [k, d];
+    }
+    return best;
+  };
+
+  it.each<[string, Opts, Opts, string[]]>([
+    ['원점 둘레로 비스듬히 돌린 큰 측량 좌표', { move: SURVEY, spin: 33 }, {}, [...mm(SURVEY), '33', '1']],
+    ['원점 둘레로 90° 돌린 피트 파일', { spin: 90 }, { unit: 'ft' }, ['0', '0', '0', '90', '1']],
+    ['측량 좌표에서 1.25 m 옮긴 미터 파일', { move: SURVEY }, { move: [SURVEY[0] - 1250, SURVEY[1], SURVEY[2] + 300], unit: 'm' }, ['1250', '0', '-300', '0', '']],
+    ['두 파일이 모두 측량 좌표이고 원점 둘레로 돌린 것', { move: SURVEY, spin: 33 }, { move: [SURVEY[0] * Math.cos(0.5) + SURVEY[1] * Math.sin(0.5), -SURVEY[0] * Math.sin(0.5) + SURVEY[1] * Math.cos(0.5), SURVEY[2]], spin: 33 - (0.5 * 180) / Math.PI }, ['0', '0', '0', String((0.5 * 180) / Math.PI), '1']],
+  ])('수로 넣으면 하나로 적은 파일과 요소마다 같은 자리다: %s', async (_, a, b, typed) => {
+    const { view, lay, boxes } = await start(file(HOUSE, a));
+    await lay(file(HOUSE, { from: 5000, ...b }));
+    dialog.open();
+    expect(dialog.values).toEqual(['0', '0', '0', '0', '']);
+    dialog.fill(...typed);
+    dialog.apply();
+    near(boxes(view.over()).values(), boxes(own(view)).values(), 0.2);
+    expect([dialog.box, rows()[0]!.includes('떨어져 있음')]).toEqual([null, false]);
+  });
+
+  it('줄과 알림에 얼마나 옮겼는지 적고, 되돌리기·「파일에 적힌 자리로」는 그물까지 처음과 같다. 바꾸지 않은 칸은 값이 깎이지 않는다', async () => {
+    const { app, view, lay } = await start(file(HOUSE));
+    await lay(file(HOUSE));
+    const where = (): unknown[] => view.over().map((m) => [m.id, m.origin && [...m.origin], m.matrix && [...m.matrix]]);
+    const before = where();
+    dialog.open();
+    dialog.fill('1200.56', undefined, '-3,000', '30.123456789');
+    expect(dialog.box.querySelector('[role=status]')!.textContent).toBe('');
+    dialog.fill(undefined, undefined, '-3,000');
+    dialog.apply();
+    expect(rows()).toEqual(['over1.ifc | 요소 8개 | 돌리고 옮김: 30.1235° · X 1200.6 mm · Y 0 mm · Z -3000 mm']);
+    expect(toasts()).toEqual(['"over1.ifc" 파일을 보기에서만 움직였습니다. 돌리고 옮김: 30.1235° · X 1200.6 mm · Y 0 mm · Z -3000 mm.']);
+    const moved = where();
+    expect(moved).not.toEqual(before);
+    // 다시 열면 지금 값이 보이고, 그대로 적용하면 아무 일도 없다. 한 칸만 고치면 나머지는 보인 글이 아니라 넣은 값이다
+    dialog.open();
+    expect(dialog.values).toEqual(['1200.6', '0', '-3000', '30.1235', '']);
+    dialog.apply();
+    expect([where(), toasts().length]).toEqual([moved, 1]);
+    dialog.open();
+    dialog.fill(undefined, '10');
+    dialog.apply();
+    expect((app as unknown as { overlay: { layers: { pose: unknown }[] } }).overlay.layers[0]!.pose).toEqual({ move: [1.20056, 0.01, -3], turn: 30.123456789, origin: false });
+    [...document.querySelectorAll<HTMLButtonElement>('.toast-act')].at(-1)!.click();
+    expect(where()).toEqual(moved);
+    dialog.open();
+    button('파일에 적힌 자리로', dialog.box).click();
+    // 자리에 대한 알림은 마지막 것만 남는다(앞 알림의 「되돌리기」는 두 걸음을 되돌린다)
+    expect([where(), rows(), toasts()]).toEqual([before, ['over1.ifc | 요소 8개'], ['"over1.ifc" 파일을 파일에 적힌 자리로 되돌렸습니다.']]);
+    dialog.open();
+    expect(button('파일에 적힌 자리로', dialog.box).disabled).toBe(true);
+    // 수가 아니면 까닭을 적고 닫지 않는다
+    dialog.fill('이만큼');
+    dialog.apply();
+    expect([dialog.box.querySelector('[role=alert]')!.textContent, dialog.box.querySelectorAll('[aria-invalid]').length, where()]).toEqual(['수를 넣어 주세요', 1, before]);
+  });
+
+  it('두 점을 찍으면 옮기고 돌려 요소마다 같은 자리에 놓는다. 찍을 차례인 파일만 눌린다', async () => {
+    const { app, view, lay, boxes } = await start(file(HOUSE, { move: SURVEY, spin: 33 }));
+    await lay(file(HOUSE, { move: [5000, -7000, 1000], unit: 'm' }), file(HOUSE));
+    row(0, '보이기').click();
+    app.setMeasure('area');
+    dialog.open();
+    button('두 점으로 맞추기', dialog.box).click();
+    const mine = (id: string): boolean => id.startsWith('o1:');
+    const shut = (): boolean[] => [true, false].map((x) => view.scene!.meshes.filter((m) => mine(m.id) === x).every((m) => view.looks.get(m.id)?.pickable === false));
+    const step = (): string => document.querySelector('.over-step')!.textContent!;
+    expect([shut(), view.measuring, app.snapshot(), step(), view.scene!.meshes.filter((m) => mine(m.id)).every((m) => view.shown.get(m.id) !== false)]).toEqual([[false, true], true, expect.anything(), '옮길 파일의 첫째 꼭짓점을 찍어 주세요.', true]);
+    expect(document.activeElement!.textContent).toBe('취소');
+    // 먼 파일이라 그 파일이 보이는 자리로 데려간다
+    expect(view.fits.at(-1)!.every(mine)).toBe(true);
+    // 보기 방향을 바꾸면 첫 모형으로 가므로 돌아올 단추가 있고, 다른 파일의 차례에는 없다
+    const home = button('그 파일로 가기', document.querySelector('.over')!);
+    const trips = view.fits.length;
+    home.click();
+    expect([view.fits.length, view.fits.at(-1)!.every(mine), home.hidden]).toEqual([trips + 1, true, false]);
+    // 두 파일은 단위와 뺀 원점이 달라도 요소와 점의 차례가 같다
+    const from = view.over().filter((m) => mine(m.id));
+    const [a, b] = [from[2]!, from[7]!];
+    const [i, j] = [0, far(b)];
+    view.press(corner(a, i), null);
+    expect([document.querySelector('.over [role=alert]')!.textContent, view.notes.length]).toEqual(['꼭짓점에 붙지 않았습니다. 꼭짓점 가까이를 눌러 주세요.', 0]);
+    view.press(corner(a, i));
+    view.press(corner(a, i));
+    expect([document.querySelector('.over [role=alert]')!.textContent, view.notes.map((n) => n.label)]).toEqual(['첫째와 같은 점입니다. 다른 점을 찍어 주세요.', ['1']]);
+    expect(step()).toMatch(/^옮길 파일의 둘째/);
+    view.press(corner(b, j));
+    expect([shut(), step(), view.measuring]).toEqual([[true, false], '첫째 점이 놓일 자리를 다른 파일에서 찍어 주세요.', true]);
+    expect(home.hidden).toBe(true);
+    view.press(corner(own(view)[2]!, i));
+    view.press(corner(own(view)[7]!, j));
+    near(boxes(view.over().filter((m) => mine(m.id))).values(), boxes(own(view)).values(), 0.2);
+    expect([view.measuring, view.notes, shut(), rows().length]).toEqual([false, [], [false, false], 2]);
+    expect(rows()[0]).toMatch(/^over1\.ifc \| 요소 8개 \| 돌리고 옮김: 33° · X [\d.]+ mm · Y [\d.]+ mm · Z 44678\.1 mm$/);
+    expect(toasts().filter((t) => t.includes('어긋나'))).toEqual([]);
+  });
+
+  it('한 점은 옮기기만 하고, 두 점의 사이가 다르면 옮기지 않고 두 파일의 값을 말한다', async () => {
+    const { view, lay, boxes } = await start(file(HOUSE, { move: SURVEY }));
+    await lay(file(HOUSE));
+    dialog.open();
+    button('한 점으로 맞추기', dialog.box).click();
+    view.press(corner(view.over()[3]!, 2));
+    view.press(corner(own(view)[3]!, 2));
+    near(boxes(view.over()).values(), boxes(own(view)).values(), 0.2);
+    const still = rows();
+    dialog.open();
+    button('두 점으로 맞추기', dialog.box).click();
+    const [m, n] = [view.over()[0]!, own(view)[1]!];
+    const at = (p: number[], q: number[]): number => Math.hypot(p[0]! - q[0]!, p[1]! - q[1]!);
+    for (const x of [m, n]) for (const i of [0, far(x)]) view.press(corner(x, i));
+    // 벽 0은 3000 × 200, 벽 1은 3111 × 200이다
+    const [p, q] = [m, n].map((x) => at(corner(x, 0), corner(x, far(x))) * 1000) as [number, number];
+    expect(Math.abs(q - p)).toBeGreaterThan(100);
+    const text = toasts().at(-1)!;
+    expect(text).toMatch(/^두 점의 사이가 두 파일에서 [\d.]+ mm 달라 맞추지 않았습니다\. 옮길 파일은 수평 [\d.]+ mm·높이 -?[\d.]+ mm, 다른 파일은 수평 [\d.]+ mm·높이 -?[\d.]+ mm입니다\./);
+    [p, q].forEach((v) => expect(text).toContain(`수평 ${Number(v.toFixed(1))} mm`));
+    expect([rows(), view.measuring]).toEqual([still, false]);
+    button('다시 찍기').click();
+    expect([view.measuring, document.querySelector('.over-step')!.textContent]).toEqual([true, '옮길 파일의 첫째 꼭짓점을 찍어 주세요.']);
+  });
+
+  it('점 찍기는 취소·Esc·측정 시작·보기 바꾸기·파일 걷기·모형 닫기로 끝나고, 보기와 고르기가 돌아온다', async () => {
+    const { app, view, lay } = await start(file(HOUSE));
+    await lay(file(HOUSE), file(HOUSE));
+    const begin = (n = '두 점으로 맞추기'): void => {
+      dialog.open();
+      button(n, dialog.box).click();
+      expect(view.measuring).toBe(true);
+    };
+    const back = (list = 2): void => {
+      expect([document.querySelectorAll('.over-row').length, document.querySelector('.over-step'), [...view.looks.values()].some((l) => l?.pickable === false), view.notes]).toEqual([list, null, false, []]);
+    };
+    begin();
+    button('취소').click();
+    back();
+    expect([view.measuring, (document.activeElement as HTMLElement).dataset.key]).toEqual([false, 'set1']);
+    begin();
+    view.press([0, 0, 0]);
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    document.body.dispatchEvent(esc);
+    back();
+    expect([view.measuring, esc.defaultPrevented]).toEqual([false, true]);
+    begin('한 점으로 맞추기');
+    app.setMeasure('distance');
+    back();
+    expect(view.measuring).toBe(true);
+    app.setMeasure(null);
+    begin();
+    app.showAll();
+    back();
+    begin('한 점으로 맞추기');
+    view.press([0, 0, 0]);
+    app.setXray(true);
+    app.setXray(false);
+    // 옮길 파일을 다 찍은 뒤에는 보기를 바꿔도 이어 간다
+    expect(view.measuring).toBe(true);
+    (app as unknown as { overlay: { layers: unknown[]; remove(l: unknown): void } }).overlay.remove((app as unknown as { overlay: { layers: unknown[] } }).overlay.layers[1]);
+    back(1);
+    begin();
+    app.closeToStart();
+    expect([view.measuring, document.querySelector('.over')]).toEqual([false, null]);
+  });
+
+  it('지도 변환이 다른 파일은 알림이나 대화 상자의 단추로 지도 좌표를 맞추고, 좌표계가 다르면 까닭을 적는다', async () => {
+    const [E, N] = [200000, 500000];
+    const { view, lay, boxes } = await start(file(HOUSE, { map: [E, N, 12, 30], move: SURVEY }));
+    // 같은 건물을 원점 가까이에 두고, 그 원점이 지도에서 놓이는 곳을 적은 파일(m → 지도: 30° 돌리고 옮김)
+    const [c, s] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    const [x, y, z] = SURVEY.map((v) => v / 1000) as [number, number, number];
+    const turn = 41.5;
+    const text = file(HOUSE, { from: 7000, unit: 'm', spin: -turn, map: [E + c * x - s * y, N + s * x + c * y, 12 + z, 30 + turn] });
+    await lay(text);
+    expect(rows()[0]).toMatch(/첫 모형에서 41\d0 km 떨어져 있음 \| 지도 좌표 변환이 달라 같은 모형 좌표가 지도에서는 [\d.]+ km 떨어진 곳임$/);
+    button('지도 좌표로 맞추기').click();
+    near(boxes(view.over()).values(), boxes(own(view)).values(), 0.5);
+    expect(rows()[0]).toMatch(/^over1\.ifc \| 요소 8개 \| 돌리고 옮김: 41\.5° · X [\d.]+ mm · Y [\d.]+ mm · Z 45678\.1 mm$/);
+    // 「자리를 확인해 주세요」는 맞춘 뒤에는 낡은 말이다
+    expect(toasts()).toEqual([expect.stringMatching(/^"over1\.ifc" 파일을 보기에서만 움직였습니다/)]);
+    dialog.open();
+    expect([button('지도 좌표로 맞추기', dialog.box), dialog.box.textContent]).toEqual([undefined, expect.stringContaining('두 파일의 지도 좌표가 지금 자리에서 같습니다.')]);
+    dialog.box.remove();
+    await lay(text.replace('EPSG:5186', 'EPSG:5179'));
+    expect(rows()[1]).toMatch(/ \| 지도 좌표계가 첫 모형과 다름\(EPSG:5186 · EPSG:5179\)$/);
+    dialog.open(1);
+    expect([button('지도 좌표로 맞추기', dialog.box), dialog.box.textContent]).toEqual([undefined, expect.stringContaining('지도 좌표계가 달라(EPSG:5186 · EPSG:5179) 지도 좌표로는 맞출 수 없습니다.')]);
+  });
+
+  it('옮긴 뒤에는 고른 것·섹션 박스·전체 범위·측정이 모두 새 자리를 보고, 다른 파일을 얹거나 고쳐도 옮긴 채다', async () => {
+    const WALLS = HOUSE.slice(0, 2);
+    const { app, view, lay } = await start(file(WALLS));
+    await lay(file(WALLS));
+    const shift = inner(app).index.shift;
+    dialog.open();
+    dialog.fill('40000', '0', '0', '90', '');
+    dialog.apply();
+    const id = view.over()[0]!.id;
+    const want = range({ meshes: view.over().filter((m) => m.id === id), lines: [] }, shift);
+    view.click(id);
+    app.sectionBox();
+    const cut = (): number[] => (view.sections as { normal: number[]; offset: number }[]).map((s) => s.offset * (s.normal.find(Boolean)! > 0 ? 1 : -1));
+    const [px, nx, py, ny] = cut() as [number, number, number, number];
+    // 상자는 그 벽의 가운데를 가운데로 한다(여유는 네 쪽이 같다)
+    const mid = [(px + nx) / 2 + shift[0]!, (py + ny) / 2 + shift[1]!].map((v) => v * 1000);
+    expect(Math.hypot(mid[0]! - (want[0]! + want[3]!) / 2, mid[1]! - (want[1]! + want[4]!) / 2)).toBeLessThan(0.5);
+    expect([want[3]! - want[0]!, want[4]! - want[1]!]).toEqual([200, 3000]);
+    // 재는 도구가 보는 그물과 전체 범위도 옮긴 것이다
+    const tool = (app as unknown as { mtool: { host: { mesh(id: string): Mesh3d } } }).mtool.host.mesh(id);
+    expect(tool).toBe(view.over()[0]);
+    expect(inner(app).scene().bounds!.max[0]! * 1000 + shift[0]! * 1000).toBeGreaterThan(40000);
+    const now = [...tool.matrix!];
+    await lay(file(HOUSE));
+    expect([...view.over()[0]!.matrix!]).toEqual(now);
+  });
+});
+
+describe('층·실·격자(44차)', () => {
+  it('첫 모형에서 층을 고르면 겹친 파일도 바닥 높이가 같은 층만 보이고, 짝이 없는 층의 수를 적는다', async () => {
+    const parts: Part[] = [...HOUSE, { g: 60, name: '층 없음', storey: 0 }];
+    const { app, view, lay } = await start(file(parts));
+    // 구조: 슬래브 윗면이 120 mm 낮고 위층 높이는 3100, 원점이 다르고 단위가 다르다. 둘째는 층 높이가 4.2 m
+    await lay(file(parts, { move: [0, 0, -120], storeyZ: 3100, unit: 'm' }), file(parts, { storeyZ: 4200 }));
+    const names = (k: number): string[] => {
+      const { tree } = (app as unknown as { overlay: { layers: { k: number; tree: { nodeOf(id: number): number; label(n: number): string } }[] } }).overlay.layers[k - 1]!;
+      return view.over().filter((m) => m.id.startsWith(`o${k}:`) && view.shown.get(m.id) !== false).map((m) => tree.label(tree.nodeOf(Number(m.group!.split(':')[1]))));
+    };
+    const [one, two] = [HOUSE.slice(0, 4), HOUSE.slice(4)].map((l) => l.map((p) => p.name!)) as [string[], string[]];
+    const floors = await app.client.byGuid([G(901), G(902)]);
+    expect([names(1).length, rows()]).toEqual([9, ['over1.ifc | 요소 9개', 'over2.ifc | 요소 9개']]);
+    app.onlyStorey(floors[0]!);
+    expect([names(1), names(2)]).toEqual([one, one]);
+    expect(rows()).toEqual(['over1.ifc | 요소 9개', 'over2.ifc | 요소 9개 | 첫 모형에 높이가 같은 층이 없는 층 1개는 층을 고르면 보이지 않음']);
+    app.onlyStorey(floors[1]!);
+    expect([names(1), names(2)]).toEqual([two, []]);
+    expect(rows()[1]).toContain('고른 층과 높이가 같은 층이 없어 보이지 않음');
+    // 보이는 것 전체의 섹션 박스도 보이는 층만
+    app.sectionBox();
+    expect(view.fits.at(-1)!.filter((id) => id.startsWith('o1:')).length).toBe(4);
+    // 1.2 m 내린 둘째 파일은 2층이 맞는다. 층 평면도 같다
+    dialog.open(1);
+    dialog.fill('0', '0', '-1200');
+    dialog.apply();
+    expect([names(1), names(2), rows()[1]]).toEqual([two, two, expect.stringMatching(/첫 모형에 높이가 같은 층이 없는 층 1개는 층을 고르면 보이지 않음$/)]);
+    app.planStorey(floors[1]!);
+    expect([names(1), names(2)]).toEqual([two, two]);
+    // X-ray에서는 첫 모형처럼 다른 층을 숨기지 않고 옅게 둔다
+    app.planStorey(null);
+    app.onlyStorey(floors[0]!);
+    app.setXray(true);
+    const dim = (): number => view.over().filter((m) => m.id.startsWith('o1:') && view.looks.get(m.id)?.pickable === false).length;
+    expect([names(1).length, dim()]).toEqual([9, 5]);
+    app.setXray(false);
+    app.showAll();
+    expect([names(1).length, names(2).length, dim(), rows()[0]]).toEqual([9, 9, 0, 'over1.ifc | 요소 9개']);
+  });
+
+  it('층은 0.5 m 안에서 가장 가까운 것끼리 짝이 되고, 높이가 같은 층이 둘이면 둘 다다', () => {
+    const floors = [0, 0, 3, 3.4, Number.NaN];
+    const of = (at: number): number[] => floors.flatMap((z, i) => (sameLevel(floors, z, at) ? [i] : []));
+    expect([0.12, -0.5, -0.51, 3.1, 3.21, 3.2, 3.9, 3.91, Number.NaN].map(of)).toEqual([[0, 1], [0, 1], [], [2], [3], [2, 3], [3], [], []]);
+  });
+
+  it('겹친 파일의 실과 격자는 꺼 두고 파일마다 켠다. 켠 것도 옮긴 자리에 놓이고 간섭 찾기에는 들지 않는다', async () => {
+    const axes: Opts['axes'] = [['A', 0, -1000, 0, 9000], ['1', -1000, 0, 9000, 0]];
+    const parts: Part[] = [{ g: 20, name: '벽' }, { g: 21, name: '방', cls: 'IFCSPACE', at: [0, 200, 0], size: [3000, 3000, 2500], tail: '$,.ELEMENT.,.INTERNAL.,$' }];
+    const { app, view, lay } = await start(file([{ g: 1 }]));
+    await lay(file(parts, { axes }), file([{ g: 1 }]));
+    const acts = (i: number): string[] => [...document.querySelectorAll('.over-row')[i]!.querySelectorAll('.over-acts button')].map((b) => `${b.textContent}${b.getAttribute('aria-pressed') ?? ''}`);
+    expect([acts(0), acts(1), view.over().length, view.scene!.lines!.length]).toEqual([['자리 맞추기', '실false', '격자false'], ['자리 맞추기'], 2, 0]);
+    const press = (text: string): void => button(text, document.querySelector('.over-row')!).click();
+    press('실');
+    press('격자');
+    dialog.open();
+    dialog.fill('0', '0', '500', '90', '1');
+    dialog.apply();
+    expect([acts(0), view.over().length, view.scene!.lines!.length]).toEqual([['자리 맞추기', '실true', '격자true'], 3, 1]);
+    const { shift } = inner(app).index;
+    // x축으로 -1000 ~ 9000이던 축이 돌아 y축으로 가고, y축의 것은 -x로 간다
+    expect(range({ meshes: [], lines: [...view.scene!.lines!] }, shift, 'lines')).toEqual([-9000, -1000, 500, 1000, 9000, 500]);
+    const room = view.over().find((m) => m.group!.endsWith(String((app as unknown as { overlay: { layers: { raw: { rooms: Set<number> } }[] } }).overlay.layers[0]!.raw.rooms.values().next().value)))!;
+    expect(range({ meshes: [room], lines: [] }, shift)).toEqual([-3200, 0, 500, -200, 3000, 3000]);
+    expect([...document.querySelectorAll('.grid-tag')].map((t) => t.textContent).sort()).toEqual(['1', '1', 'A', 'A']);
+    const sources = (app as unknown as { overlay: { sources(): { meshes: unknown[] }[] } }).overlay.sources();
+    expect(sources.map((s) => s.meshes.length)).toEqual([1, 1]);
+    press('실');
+    press('격자');
+    expect([view.over().length, view.scene!.lines!.length, document.querySelectorAll('.grid-tag').length]).toEqual([2, 0, 0]);
   });
 });
 

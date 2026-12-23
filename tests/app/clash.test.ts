@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 /** 간섭 찾기(43차 — clash.ts·clashview.ts·ties.ts). IFC는 손으로 적어 깊이를 알고, 형상과 관계는 진짜 모델 워커 본체(ModelSession)가 낸다 */
 import type { Mesh3d } from 'opencad-viewer3d';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { IfcApp } from '../../src/app/app';
-import { depthText, KINDS, named, runClashes, WHYS, type ClashAsk, type ClashFile, type ClashResult } from '../../src/app/clash';
+import { clashCsv, depthText, KINDS, named, runClashes, WHYS, type ClashAsk, type ClashFile, type ClashResult } from '../../src/app/clash';
+import { pairKey, SeenPairs } from '../../src/app/clashseen';
 import { SceneBuilder } from '../../src/app/scene';
 import { TreeModel } from '../../src/app/tree';
 import { until } from './fakes';
@@ -228,7 +229,7 @@ const button = (text: string, at: ParentNode = document): HTMLButtonElement => [
 const panel = (): HTMLElement => document.getElementById('panel-clash')!;
 const rows = (): HTMLElement[] => [...panel().querySelectorAll<HTMLElement>('.compare-row')];
 const names = (at: ParentNode): string[] => [...at.querySelectorAll('.name')].map((x) => x.textContent!);
-const notes = (): string[] => [...panel().querySelectorAll('.note')].map((n) => n.textContent!);
+const notes = (): string[] => [...panel().querySelectorAll('.note:not([hidden])')].map((n) => n.textContent!);
 
 async function start(first: string, ...over: string[]) {
   document.body.innerHTML = '<div id="app"></div>';
@@ -368,6 +369,129 @@ describe('간섭 탭', () => {
     least.value = '20';
     await search();
     expect(rows().map(names)).toEqual([['벽', '굵은 관']]);
+  });
+  it('겹친 파일을 옮기면 앞의 결과가 낡았다고 알리고, 다시 찾으면 새 자리에서 견준다. CSV와 이슈에 얼마나 옮겼는지 적는다', async () => {
+    const { app, view, search } = await start(ARCH, MEP);
+    const csv = async (): Promise<string[]> => {
+      const r = (app as unknown as { clashPanel: { result: ClashResult } }).clashPanel.result;
+      return (await clashCsv(r, Array.from({ length: r.count }, (_, i) => i), [0, 0, 0], (ko) => ko)).trim().split('\r\n');
+    };
+    await search();
+    // 옮기지 않은 결과에는 옮긴 만큼의 칸이 없다
+    expect((await csv())[0]!.split(',').length).toBe(14);
+    const stale = '찾은 뒤에 바뀐 내용은 들어 있지 않습니다. 다시 찾기';
+    expect(notes()).not.toContain(stale);
+    // 원점 둘레로 180° 돌려 8.5 m · 193 mm 옮긴다: 관은 x 4.5 m에서 벽을 뚫고, 덕트는 x 5 ~ 5.5 m에서 벽의 바깥 면(y 0)에 5 mm 든다
+    button('자리 맞추기').click();
+    const [x, y, , turn] = document.querySelectorAll<HTMLInputElement>('.align-grid input');
+    for (const [el, v] of [[x!, '8500'], [y!, '193'], [turn!, '180'], [document.querySelector<HTMLSelectElement>('.align-grid select')!, '1']] as const) {
+      el.value = v;
+      el.dispatchEvent(new Event('input'));
+    }
+    button('적용').click();
+    expect(notes()).toContain(stale);
+    expect(rows().length).toBe(2);
+    await search();
+    expect(rows().map((r) => [...names(r), r.querySelector('.clash-depth')!.textContent])).toEqual([['벽', '굵은 관', '98.1 mm'], ['벽', '얕은 덕트', '5 mm']]);
+    expect(notes()).not.toContain(stale);
+    rows()[1]!.click();
+    const at = view.camera.target!;
+    expect([at[0]! > 5 && at[0]! < 5.5, at[1]! > 0 && at[1]! < 0.005]).toEqual([true, true]);
+    const by = '원점 둘레로 돌리고 옮김: 180° · X 8500 mm · Y 193 mm · Z 0 mm';
+    const [head, pipe] = await csv();
+    expect([head!.split(',').slice(14), pipe!.split(',').slice(11)]).toEqual([['파일 1을 옮긴 만큼', '파일 2를 옮긴 만큼'], ['4.5', expect.any(String), '1.5', '', by]]);
+    button('이슈로 적기', panel()).click();
+    await until(() => !!document.querySelector('dialog.issue-dlg'));
+    expect(document.querySelector<HTMLTextAreaElement>('dialog textarea')!.value.split('\n').slice(3)).toEqual([`설비1.ifc: ${by}`]);
+  });
+  describe('살핌(44차)', () => {
+    const badges = (i: number): string[] => [...rows()[i]!.querySelectorAll<HTMLElement>('.badge')].filter((b) => !b.hidden).map((b) => b.textContent!);
+    const mark = (): HTMLButtonElement => button('살핌', panel());
+    const count = (n: number): string => `살핀 짝 ${n}개. 이 표시는 이 기기의 이 브라우저에만 저장합니다.`;
+    /** 덕트를 deep(mm)만큼 더 벽 속으로 넣고, 파일의 차례와 이름을 바꿔 다시 내보낸 것 */
+    const again = (deep: number): string => file([{ g: 31, name: '덕트-1', cls: 'IFCDUCTSEGMENT', at: [3000, 188 - deep, 500], size: [500, 400, 300] }, { g: 30, name: '관-1', ...PIPE, at: [4000, -500, 1500], round: 50, size: [1200, 0, 0] }], { from: 9000 });
+
+    it('짝에 표시하면 줄·수·저장에 남고, 숨기면 빠진다. 다시 내보낸 파일과 다음에 연 화면에서도 GlobalId로 알아본다', async () => {
+      const first = await start(ARCH, MEP);
+      await first.search();
+      expect([badges(1), notes().some((n) => n.startsWith('살핀 짝')), button('살핀 것 숨기기').hidden]).toEqual([['12 mm', '파고듦'], false, true]);
+      rows()[1]!.click();
+      mark().click();
+      expect([badges(1), badges(0).length, mark().getAttribute('aria-pressed'), notes()]).toEqual([['12 mm', '파고듦', '살핌'], 2, 'true', expect.arrayContaining([count(1)])]);
+      expect(Object.values(JSON.parse(localStorage.getItem('opencad-ifc.clash-seen')!) as object)).toEqual([12]);
+      button('살핀 것 숨기기').click();
+      expect([rows().map(names), document.activeElement!.textContent, button('파고듦 1개').disabled]).toEqual([[['벽', '굵은 관']], '살핀 것 숨기기', false]);
+      // 숨긴 채 표시한 줄은 다시 그릴 때까지 그 자리에 있다(초점을 잃지 않는다)
+      rows()[0]!.click();
+      mark().focus();
+      mark().click();
+      expect([rows().length, document.activeElement === mark(), notes().includes(count(2))]).toEqual([1, true, true]);
+      button('요소마다 묶기').click();
+      expect(panel().querySelector('.empty')!.textContent).toBe('살핀 것을 빼면 남은 짝이 없습니다.');
+      // 새 화면: 이름·행 번호·차례가 바뀌고 2 mm 깊어진 파일
+      const next = await start(ARCH, again(2));
+      await next.search();
+      expect([rows().map((r) => names(r)[1]), badges(0), badges(1)]).toEqual([['관-1', '덕트-1'], ['98.1 mm', '파고듦', '살핌'], ['14 mm', '파고듦', '살핌']]);
+      // 지우면 저장에서도 빠진다
+      rows()[0]!.click();
+      mark().click();
+      expect([badges(0).length, mark().getAttribute('aria-pressed'), Object.values(JSON.parse(localStorage.getItem('opencad-ifc.clash-seen')!) as object)]).toEqual([2, 'false', [12]]);
+    });
+
+    it('살핀 뒤 깊어진 짝은 숨기지 않고 따로 적으며, 다시 표시하면 살핀 것이 된다. 묶어 보면 두 요소의 줄이 함께 바뀐다', async () => {
+      const first = await start(ARCH, MEP);
+      await first.search();
+      rows()[1]!.click();
+      mark().click();
+      const next = await start(ARCH, again(30));
+      await next.search();
+      expect([badges(1), rows()[1]!.classList.contains('seen'), notes().some((n) => n.startsWith('살핀 짝'))]).toEqual([['42 mm', '파고듦', '살핀 뒤 깊어짐'], false, false]);
+      button('요소마다 묶기').click();
+      rows()[1]!.click();
+      rows()[0]!.click();
+      const same = (): string[][] => rows().flatMap((r, i) => (r.textContent!.includes('42 mm') && r.querySelector('.clash-depth') ? [badges(i)] : []));
+      expect(same().length).toBeGreaterThan(0);
+      const row = rows().find((r) => r.querySelector('.clash-depth')?.textContent === '42 mm')!;
+      row.click();
+      mark().click();
+      expect(same().every((b) => b.at(-1) === '살핌')).toBe(true);
+      expect(notes()).toContain(count(1));
+    });
+
+    it('GlobalId가 겹친 요소는 표시할 수 없고, 저장하지 못하면 알리되 이 창에서는 남는다', async () => {
+      const twin = file([{ g: 30, name: '관 가', ...PIPE, at: [4000, -500, 1500], round: 50, size: [1200, 0, 0] }, { g: 30, name: '관 나', ...PIPE, at: [5000, -500, 1500], round: 50, size: [1200, 0, 0] }, { g: 31, name: '덕트', cls: 'IFCDUCTSEGMENT', at: [3000, 188, 500], size: [500, 400, 300] }]);
+      const { search } = await start(ARCH, twin);
+      await search();
+      expect(rows().map((r) => names(r)[1])).toEqual([expect.stringMatching(/^관 /), expect.stringMatching(/^관 /), '덕트']);
+      rows()[0]!.click();
+      expect([mark().disabled, mark().title]).toEqual([true, '두 요소를 가릴 GlobalId가 없거나 겹쳐 표시할 수 없습니다']);
+      rows()[0]!.click();
+      rows()[2]!.click();
+      const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('full', 'QuotaExceededError');
+      });
+      try {
+        mark().click();
+      } finally {
+        full.mockRestore();
+      }
+      expect(badges(2).at(-1)).toBe('살핌');
+      expect(document.body.textContent).toContain('살핌 표시를 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.');
+      // 다음 표시가 저장되면 앞의 것도 함께 저장된다
+      mark().click();
+      mark().click();
+      expect(Object.values(JSON.parse(localStorage.getItem('opencad-ifc.clash-seen')!) as object)).toEqual([12]);
+    });
+
+    it('깨진 저장 글은 빈 것으로 읽는다', () => {
+      for (const bad of ['{', 'null', '[]', '"글"', '{"a b":"12"}']) {
+        localStorage.setItem('opencad-ifc.clash-seen', bad);
+        expect(new SeenPairs().state('a b', 0.01)).toBeNull();
+      }
+      localStorage.setItem('opencad-ifc.clash-seen', '{"a b":12}');
+      expect([0, 0.012, 0.0149, 0.0151].map((d) => new SeenPairs().state('a b', d))).toEqual(['seen', 'seen', 'seen', 'deeper']);
+      expect([pairKey('b', 'a'), pairKey('a', 'b'), pairKey('', 'b'), pairKey('a', undefined)]).toEqual(['a b', 'a b', null, null]);
+    });
   });
   it('찾는 동안 겹친 파일을 걷으면 그 결과를 보이지 않고, 취소하면 앞의 폼으로 돌아온다', async () => {
     const { app } = await start(ARCH, MEP);
