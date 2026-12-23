@@ -30,6 +30,8 @@ export type Query =
   /** 요소들의 형상에서 셈한 수량(ShapeQuantity[] — 53차). 다 셈하기 전이면 Measuring을 주고, 같은 질의를 다시 받으면 잇는다. schedule·colorBy도 형상 경로가 있으면 그렇다 */
   /** split: 재질마다 나눈 몫까지(56차) */
   | { q: 'measure'; ids: Uint32Array; split?: boolean }
+  /** 요소끼리 겹친 곳의 부피(ShapeOverlap — 57차). measure처럼 다 셈하기 전이면 Measuring을 준다. ids가 비면 하던 셈을 버린다 */
+  | { q: 'overlap'; ids: Uint32Array }
   /** 존·시스템·그룹(id)에 든 요소들(안에 든 그룹의 것까지 — 37차) */
   | { q: 'members'; id: ExpressId }
   /** 두 판 견주기(39차): 요소마다의 견줄 자료(ElementDigest[]). ids가 비면 지문의 기억을 버린다 */

@@ -4,7 +4,7 @@
  */
 import { product } from './helpers';
 
-type P2 = [number, number];
+export type P2 = [number, number];
 /** 벽면(x, z)에서 본 볼록한 단면(반시계, mm)과 두께 방향의 두 끝 */
 export interface Hole {
   ring: P2[];
@@ -30,7 +30,7 @@ export const round = (cx: number, cz: number, r: number, n = 24): P2[] =>
     return (i * 4) % n === 0 ? [cx + [r, 0, -r, 0][(i * 4) / n]!, cz + [0, r, 0, -r][(i * 4) / n]!] : [cx + r * Math.cos(a), cz + r * Math.sin(a)];
   });
 
-const area = (p: readonly P2[]): number => {
+export const area = (p: readonly P2[]): number => {
   let s = 0;
   p.forEach((a, i) => {
     const b = p[(i + 1) % p.length]!;
@@ -39,7 +39,7 @@ const area = (p: readonly P2[]): number => {
   return s / 2;
 };
 /** 볼록한 a를 볼록한 b(반시계)의 변마다 자른다 */
-function meet(a: P2[], b: readonly P2[]): P2[] {
+export function meet(a: P2[], b: readonly P2[]): P2[] {
   let q = a;
   b.forEach((u, i) => {
     const v = b[(i + 1) % b.length]!;

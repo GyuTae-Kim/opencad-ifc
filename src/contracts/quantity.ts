@@ -86,6 +86,21 @@ export interface ShapeQuantity {
   /** 재질마다의 몫. 부피를 비운 요소에는 없다 */
   split?: MaterialSplit;
 }
+/** 요소끼리 겹친 곳(질의 overlap — 57차). 수는 모형 단위이고, 부피의 합에서 이만큼 빼면 겹친 곳을 한 번만 센 부피다(셋이 겹친 곳은 두 번 더 센 것) */
+export interface ShapeOverlap {
+  volume: number;
+  /** 겹친 요소 짝의 수 */
+  pairs: number;
+  unit: string;
+  /** 재질 사이마다: 같음 · 정할 수 없음(재질이 없거나, 켜로 되어 일부만 같음) · 다름. 더하면 volume과 pairs다 */
+  kinds: { same: OverlapPart; unsure: OverlapPart; other: OverlapPart };
+  /** 부피를 비워 보지 못한 요소 수 */
+  left: number;
+}
+export interface OverlapPart {
+  volume: number;
+  pairs: number;
+}
 /** 아직 다 셈하지 못했다 — 같은 질의를 다시 보내면 이어서 셈한다(사이사이 다른 질의가 끼어든다) */
 export interface Measuring {
   measured: number;

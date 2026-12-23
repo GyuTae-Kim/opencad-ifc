@@ -70,7 +70,14 @@ export function scheduleCsv(r: ScheduleResult, text: (ko: string) => string = (k
     if (t[0] === null || t[0] === undefined) t[0] = text('합계');
     rows.push(t);
   }
+  for (const [name, v] of lapTotals(r)) rows.push(r.totals.map((_, i) => (i === 0 ? text(name) : i === r.overlap!.col ? v : null)));
   return toCsv(rows);
+}
+
+/** 합계 줄 밑의 줄: 요소끼리 겹친 부피와 한 번만 센 부피(57차). 형상 부피가 첫 열이면 이름을 적을 칸이 없어 두지 않는다 */
+export function lapTotals(r: ScheduleResult): [name: string, volume: number][] {
+  const o = r.overlap;
+  return o?.lap.pairs && o.col ? [['겹친 부피', o.lap.volume], ['한 번만 센 부피', Number((r.totals[o.col]! - o.lap.volume).toPrecision(9))]] : [];
 }
 
 /** UTF-8 BOM을 붙인 CSV 파일 */
