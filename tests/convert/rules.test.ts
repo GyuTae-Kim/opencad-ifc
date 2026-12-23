@@ -11,6 +11,7 @@ import {
   DEFAULT_TARGET,
   emptyFailure,
   ifcKind,
+  LAPS_NEED_VOLUME,
   LOAD_FAILED,
   MakerGone,
   noRowsFailure,
@@ -40,6 +41,9 @@ describe('schedule choice (same names and defaults as the app dialog)', () => {
     // 53차: 형상 수량은 고른 것만(고르지 않으면 칸이 없다)
     expect(scheduleTarget('-1', '0', [], '', '', ['8', '0', '0', '9', '-1', 'x'])).toEqual({ cls: -1, group: 0, columns: [], extra: '', sums: '', shape: [0, 8] });
     expect(scheduleTarget('-1', '0', [], '', '', [])).not.toHaveProperty('shape');
+    // 58차: 겹친 부피는 켰을 때만
+    expect(scheduleTarget('-1', '0', [], '', '', ['0'], true)).toMatchObject({ shape: [0], laps: true });
+    expect(scheduleTarget('-1', '0', [], '', '', ['0'], false)).not.toHaveProperty('laps');
   });
 
   it('compares settings by the table they make', () => {
@@ -50,12 +54,16 @@ describe('schedule choice (same names and defaults as the app dialog)', () => {
     expect(sameTarget(a, scheduleTarget('-1', '1', ['0'], 'Tag', ''))).toBe(false);
     expect(sameTarget(a, scheduleTarget('-1', '1', ['0', '1'], 'Tag', 'Qto_A.B'))).toBe(false);
     expect(sameTarget(a, scheduleTarget('-1', '1', ['0', '1'], 'Tag', '', ['0']))).toBe(false);
+    const b = scheduleTarget('-1', '1', ['0'], '', '', ['0'], true);
+    expect([sameTarget(b, { ...b }), sameTarget(b, scheduleTarget('-1', '1', ['0'], '', '', ['0']))]).toEqual([true, false]);
   });
 
   it('reports the app dialog messages for unreadable paths and an empty column list', () => {
     expect(targetProblem(DEFAULT_TARGET)).toBeNull();
     expect(targetProblem({ ...DEFAULT_TARGET, extra: 'Name, ???', sums: 'nope' })).toBe('읽지 못한 경로: ???, nope');
     expect(targetProblem({ cls: -1, group: 0, columns: [], extra: '', sums: '' })).toBe('열을 하나 이상 골라 주세요');
+    // 겹친 부피는 형상 부피의 합계가 있어야 잰다(58차)
+    expect([['1'], [], ['0', '1']].map((s) => targetProblem(scheduleTarget('-1', '2', ['0'], '', '', s, true)))).toEqual([LAPS_NEED_VOLUME, LAPS_NEED_VOLUME, null]);
     // 열 더하기만 있어도 된다
     expect(targetProblem({ cls: -1, group: 0, columns: [], extra: 'GlobalId', sums: '' })).toBeNull();
   });

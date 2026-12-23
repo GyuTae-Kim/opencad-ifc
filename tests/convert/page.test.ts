@@ -11,7 +11,7 @@ import { parsePathList, scheduleDialog } from '../../src/app/schedule';
 import { COLUMN_PRESETS, DEFAULT_COLUMNS, GROUP_CHOICES, groupLabel, SHAPE_CHOICES } from '../../src/app/schedulespec';
 import { SHAPE_NAMES } from '../../src/contracts';
 import { type CsvWork, mountCsvConverter } from '../../src/convert/page';
-import { BIG_FILE_BYTES, ConvertFailed, type CsvFile, readBytes, type ScheduleTarget } from '../../src/convert/rules';
+import { BIG_FILE_BYTES, ConvertFailed, type CsvFile, LAPS_NEED_VOLUME, readBytes, type ScheduleTarget } from '../../src/convert/rules';
 import { zipEntries, zipEntryData } from '../../src/kernel/archive';
 import { until } from '../app/fakes';
 
@@ -146,6 +146,25 @@ describe('IFC CSV converter page', () => {
     // 내려받기: 앱 일람표와 같은 이름
     row(root, 0).querySelector<HTMLButtonElement>('.cv-file-action button')!.click();
     expect(saved.map((s) => s.name)).toEqual(['집-schedule.csv']);
+  });
+
+  it('겹친 부피는 꺼져 있고, 형상 부피 없이 고르면 까닭을 말하며, 짝의 수는 경고가 아니라 알림으로 적는다(58차)', async () => {
+    const root = loadPage();
+    const { calls, work } = fakeMaker();
+    mountCsvConverter(root, work);
+    const tick = (name: string, value: string): void => root.querySelector<HTMLInputElement>(`input[name="${name}"][value="${value}"]`)!.click();
+    expect(root.querySelector<HTMLInputElement>('input[name="laps"]')!.checked).toBe(false);
+    tick('laps', '1');
+    addFiles(root, [new File(['a'], 'a.ifc')]);
+    expect([root.querySelector('#cv-spec-msg')!.textContent, calls.length]).toEqual([LAPS_NEED_VOLUME, 0]);
+    tick('shape', '0');
+    addFiles(root, [new File(['a'], 'a.ifc')]);
+    await until(() => calls.length === 1);
+    expect(calls[0]!.target).toMatchObject({ shape: [0], laps: true });
+    calls[0]!.resolve(csvOf('a-schedule.csv', 2, 5, [{ code: 'lap-pairs', text: '겹친 짝', count: 5, plain: true }]));
+    await until(() => work.releases === 1);
+    const list = row(root, 0).querySelector('.cv-file-warns')!;
+    expect([list.getAttribute('aria-label'), [...list.children].map((li) => li.textContent)]).toEqual([null, ['겹친 짝 5']]);
   });
 
   it('shows every open warning under a finished row (still 「완료」 with its download), file text untranslated', async () => {

@@ -1478,6 +1478,9 @@
   "다른 재질끼리 {0}(짝 {1}개)": "Different materials: {0} (pairs: {1})",
   "같은 재질인지 정할 수 없음 {0}(짝 {1}개)": "Unclear whether the materials match: {0} (pairs: {1})",
   "부피를 비운 요소 {0}개는 보지 않음": "Elements not checked because their volume is blank: {0}",
+  "서로 다른 줄끼리 겹친 부피": "Overlaps between rows",
+  "서로 다른 줄끼리 겹친 {0}(짝 {1}개)는 어느 줄에도 넣지 않음": "Overlaps between rows, not included in any row: {0} (pairs: {1})",
+  "한 요소가 여러 재질의 줄에 들어, 겹친 부피는 줄마다 적지 않음": "Overlaps are not given per row because one element can appear in the rows of several materials",
   "형상 수량을 비운 요소 {0}개": "Elements with blank geometry quantities: {0}",
   "형상 수량을 비운 요소": "Elements with blank geometry quantities",
   "전체와 함께 든 부품 {0}개는 합계에서 뺌": "Parts left out of the totals because their whole is also listed: {0}",
@@ -1594,7 +1597,12 @@
   "재질마다 나누지 못한 요소 {0}개": "Elements not split by material: {0}",
   "재질마다 나누지 못한 요소": "Elements not split by material",
   "재질마다 나눌 수 없어 비운 합계": "Totals left blank because they cannot be split by material",
+  "요소끼리 겹친 부피(「형상 부피」와 함께)": "Overlapping volume between elements (with \"Geometry volume\")",
+  "요소끼리 겹친 부피는 「형상 부피」와 함께 골라 주세요": "To get the overlapping volume between elements, also choose \"Geometry volume\"",
+  "겹친 짝": "Overlapping pairs",
+  "부피를 비워 겹친 곳을 보지 않은 요소": "Elements not checked for overlaps because their volume is blank",
   "켜마다 잘라 재질마다 한 줄과 개수": "Layers cut apart: one row and a count per material",
   "「나눈 재질」은 켜로 된 벽·슬래브를 켜의 경계에서 잘라 재질마다 한 줄씩 적습니다. 「형상 부피」·「형상 넓은 면 넓이」와 함께 고르면 재질마다의 부피와 넓이가 나옵니다.": "\"Material (split)\" cuts layered walls and slabs at the boundaries between layers and writes one row per material. Choose it together with \"Geometry volume\" and \"Geometry main face area\" to get the volume and area of each material.",
-  "켜로 된 벽과 슬래브는 묶기에서 「나눈 재질」을 고르면 콘크리트·단열재·석고보드가 각각 몇 m³인지 나옵니다. 두께의 비율로 나누지 않고 켜의 경계에서 형상을 잘라 재므로 홈이나 비스듬히 깎인 끝도 맞고, 재질마다의 부피를 더하면 요소의 부피와 같습니다. 켜의 두께를 더한 것이 형상과 다르거나 어느 쪽부터 쌓은 켜인지 정해지지 않으면 나누지 않고 그 요소의 수를 알립니다.": "For layered walls and slabs, group by \"Material (split)\" to see how many m³ of concrete, insulation and plasterboard there are. The geometry is cut at the layer boundaries instead of being divided in proportion to thickness, so recesses and mitred ends are measured correctly, and the volumes of the materials add up to the volume of the element. If the layer thicknesses do not add up to the geometry, or it is not clear which side the layers start from, the element is not split and the number of such elements is reported."
+  "켜로 된 벽과 슬래브는 묶기에서 「나눈 재질」을 고르면 콘크리트·단열재·석고보드가 각각 몇 m³인지 나옵니다. 두께의 비율로 나누지 않고 켜의 경계에서 형상을 잘라 재므로 홈이나 비스듬히 깎인 끝도 맞고, 재질마다의 부피를 더하면 요소의 부피와 같습니다. 켜의 두께를 더한 것이 형상과 다르거나 어느 쪽부터 쌓은 켜인지 정해지지 않으면 나누지 않고 그 요소의 수를 알립니다.": "For layered walls and slabs, group by \"Material (split)\" to see how many m³ of concrete, insulation and plasterboard there are. The geometry is cut at the layer boundaries instead of being divided in proportion to thickness, so recesses and mitred ends are measured correctly, and the volumes of the materials add up to the volume of the element. If the layer thicknesses do not add up to the geometry, or it is not clear which side the layers start from, the element is not split and the number of such elements is reported.",
+  "기둥이 슬래브를 지나거나 두 벽이 만나는 자리에서 겹친 모형에서는 부피의 합이 그만큼 두 번 세어집니다. 「요소끼리 겹친 부피」를 「형상 부피」와 함께 고르면 합계는 그대로 두고 겹친 부피와 한 번만 센 부피를 따로 적습니다. 층이나 재질로 묶으면 줄마다 두 열이 더 붙습니다. 줄에는 그 줄의 요소끼리 겹친 것만 적고, 서로 다른 줄의 요소끼리 겹친 것은 어느 줄에도 넣지 않고 합계 위에 한 줄로 적습니다. 그래서 열을 모두 더하면 합계와 같습니다.": "Where a column passes through a slab or two walls overlap at a corner, the sum of the volumes counts that part twice. Choose \"Overlapping volume between elements\" together with \"Geometry volume\" to see the overlapping volume and the volume without double counting; the totals stay as they are. If you group by storey or material, two columns are added to each row. A row includes only overlaps between elements in that row. Overlaps between elements in different rows are not included in any row; they are given on a separate line above the totals, so each column adds up to its total."
 }

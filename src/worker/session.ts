@@ -227,7 +227,7 @@ export class ModelSession {
   }
   private async measure(q: MeasureQuery): Promise<unknown> {
     const book = await this.book();
-    return q.q === 'overlap' ? book.overlap(q.ids) : (book.step(q.ids, q.split) ?? book.answer(q.ids));
+    return q.q === 'overlap' ? book.overlap(q.ids, q.rows) : (book.step(q.ids, q.split) ?? book.answer(q.ids));
   }
   /** 형상 경로가 든 일람표·색칠과 재질마다 나눈 일람표(56차)면 그 요소들을 먼저 셈한다. 다 셈하기 전이면 그 진행(Measuring) */
   private async gauged(q: Exclude<Query, IdsQuery | MeasureQuery | MergeQuery>): Promise<unknown> {

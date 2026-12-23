@@ -2146,7 +2146,7 @@ export class IfcApp {
     part.scheduleDialog(
       {
         schedule: (spec, watch) => this.client.schedule(spec, watch),
-        overlap: async (filter, watch) => this.client.overlap(await this.client.search(filter), watch),
+        overlap: async (filter, watch, of) => this.client.overlap(of?.ids ?? (await this.client.search(filter)), watch, of?.rows),
         save: (blob, name) => void saveBlob(blob, name).then((out) => {
           if (out.via !== 'cancelled') trackExport('csv');
         }),

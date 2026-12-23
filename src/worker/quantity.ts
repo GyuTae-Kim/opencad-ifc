@@ -60,7 +60,7 @@ export class QuantityBook {
   private readonly prints: Prints = new Map();
   private busy: { id: ExpressId; run: Generator<void, void> } | null = null;
   /** 겹친 곳을 셈하던 것과 그 진행(0~1). late면 요소의 부피부터 셈한 것이라 진행의 앞 반은 그것이다 */
-  private laps: { ids: Uint32Array; run: Generator<void, ShapeOverlap> | null; at: number; late: boolean } | null = null;
+  private laps: { ids: Uint32Array; rows: Uint32Array | undefined; run: Generator<void, ShapeOverlap> | null; at: number; late: boolean } | null = null;
   private readonly added: ReadonlySet<ExpressId>;
 
   constructor(
@@ -148,11 +148,12 @@ export class QuantityBook {
     return (placeOf(this.store, id, this.geom)?.slice(9) ?? [0, 0, 0]) as V3;
   }
 
-  /** 요소끼리 겹친 곳(57차)을 이어서 셈한다. 같은 ids로 다시 부르면 잇고, ids가 비면 하던 것을 버린다 */
-  overlap(ids: Uint32Array, ms = STEP_MS): Measuring | ShapeOverlap {
+  /** 요소끼리 겹친 곳(57차)을 이어서 셈한다. 같은 ids·rows로 다시 부르면 잇고, ids가 비면 하던 것을 버린다. rows는 ids마다의 일람표 줄 번호(58차) */
+  overlap(ids: Uint32Array, rows?: Uint32Array, ms = STEP_MS): Measuring | ShapeOverlap {
     const end = performance.now() + ms;
     const old = this.laps;
-    const now = old && old.ids.length === ids.length && old.ids.every((v, i) => v === ids[i]) ? old : { ids: ids.slice(), run: null, at: 0, late: false };
+    const same = (a: Uint32Array | undefined, b: Uint32Array | undefined): boolean => a?.length === b?.length && (a ?? []).every((v, i) => v === b![i]);
+    const now = old && same(old.ids, ids) && same(old.rows, rows) ? old : { ids: ids.slice(), rows: rows?.slice(), run: null, at: 0, late: false };
     this.laps = now;
     if (!now.run) {
       const left = this.step(ids, false, ms);
@@ -160,7 +161,7 @@ export class QuantityBook {
         now.late = true;
         return { measured: left.measured / 2, of: left.of };
       }
-      now.run = this.lapped(new Set(ids), now);
+      now.run = this.lapped(new Set(ids), now, rows && new Map(Array.from(ids, (id, i) => [id, rows[i]!])));
     }
     do {
       const r = now.run.next();
@@ -171,7 +172,7 @@ export class QuantityBook {
     return { measured: now.late ? (1 + now.at) / 2 : now.at, of: 1 };
   }
 
-  private *lapped(asked: ReadonlySet<ExpressId>, note: { at: number }): Generator<void, ShapeOverlap> {
+  private *lapped(asked: ReadonlySet<ExpressId>, note: { at: number }, rowOf?: ReadonlyMap<ExpressId, number>): Generator<void, ShapeOverlap> {
     const { store } = this;
     const up = wholeOf(store);
     const has = (id: ExpressId): boolean => this.made.get(id)?.is.volume !== undefined;
@@ -196,7 +197,7 @@ export class QuantityBook {
     /** 형상 정의와 놓인 방향이 같은 요소는 형상을 나눠 쓴다. 오래 안 쓴 것부터 버린다 */
     const held = new Map<Made, { shape: Shape; from: V3 }>();
     let tris = 0;
-    const { volume, pairs } = yield* lapVolumes(
+    const { volume, pairs, rows } = yield* lapVolumes(
       own.length,
       boxes,
       function* (this: QuantityBook, i: number) {
@@ -220,12 +221,29 @@ export class QuantityBook {
       }.bind(this),
       kin,
       (f) => (note.at = f),
+      rowOf && ((i) => rowOf.get(own[i]!)!),
     );
     const u = this.unit('volume');
     const part = (l: number): { volume: number; pairs: number } => ({ volume: Number((volume[l]! / u.toSI).toPrecision(6)), pairs: pairs[l]! });
     const kinds = { same: part(0), unsure: part(1), other: part(2) };
     const all = Object.values(kinds);
-    return { volume: Number(all.reduce((s, x) => s + x.volume, 0).toPrecision(9)), pairs: all.reduce((s, x) => s + x.pairs, 0), unit: u.symbol, kinds, left };
+    const lap: ShapeOverlap = { volume: Number(all.reduce((s, x) => s + x.volume, 0).toPrecision(9)), pairs: all.reduce((s, x) => s + x.pairs, 0), unit: u.symbol, kinds, left };
+    if (!rowOf) return lap;
+    // 줄마다의 것과, 전체에서 그것을 뺀 나머지(서로 다른 줄끼리)
+    const say = (v: number): number => Number((Math.max(0, v) / u.toSI).toPrecision(6));
+    const most = [...rowOf.values()].reduce((a, b) => Math.max(a, b), -1);
+    const parts = Array.from({ length: most + 2 }, () => 0);
+    let [rest, loose] = [volume.reduce((s, v) => s + v, 0), lap.pairs];
+    for (const [r, x] of rows) {
+      parts[r] = x.pairs ? say(x.volume) : 0;
+      rest -= x.volume;
+      loose -= x.pairs;
+    }
+    parts[most + 1] = loose ? say(rest) : 0;
+    // 저마다 반올림한 것을 더해도 전체와 같게, 어긋난 끝자리는 가장 큰 것이 진다
+    const big = parts.reduce((a, v, i) => (v > parts[a]! ? i : a), 0);
+    parts[big] = Number((lap.volume - parts.reduce((s, v, i) => (i === big ? s : s + v), 0)).toPrecision(9));
+    return { ...lap, across: { volume: parts.pop()!, pairs: loose }, rows: parts };
   }
 
   /** 요소 가까이에 원점을 두고 항목마다 따로 만든 그물 */

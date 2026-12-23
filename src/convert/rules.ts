@@ -10,28 +10,35 @@ import { fmtBytes, fmtCount, readErrorText } from '../app/format';
 import { ALL_ELEMENTS, COLUMN_PRESETS, DEFAULT_COLUMNS, GROUP_CHOICES, schedulePaths, type ScheduleChoice, SHAPE_CHOICES, SPATIAL_STRUCTURE } from '../app/schedulespec';
 
 /** 이 쪽의 고르기(대상 cls는 TARGET_CHOICES의 값 — 26차. 전에는 늘 모든 요소) */
-export type ScheduleTarget = ScheduleChoice;
+export interface ScheduleTarget extends ScheduleChoice {
+  /** 요소끼리 겹친 곳도 잰다(58차 — 앱 일람표의 「겹친 곳 재기」) */
+  laps?: true;
+}
 
 /** 처음 고른 설정: 앱 일람표 대화 상자의 처음 값(모든 요소 · 묶지 않음 · Name·클래스·층) */
 export const DEFAULT_TARGET: ScheduleTarget = { cls: ALL_ELEMENTS, group: 0, columns: DEFAULT_COLUMNS, extra: '', sums: '' };
 
 /** 고르기 칸 값 → 설정(모르는 대상은 모든 요소, 모르는 묶기 값은 묶지 않음, 모르는 열 번호는 뺀다 — 열은 작은 번호부터) */
-export function scheduleTarget(cls: string | undefined, group: string | undefined, columns: readonly string[], extra: string, sums: string, shape: readonly string[] = []): ScheduleTarget {
+export function scheduleTarget(cls: string | undefined, group: string | undefined, columns: readonly string[], extra: string, sums: string, shape: readonly string[] = [], laps = false): ScheduleTarget {
   const g = Number(group);
   const cols = [...new Set(columns.map(Number))].filter((i) => Number.isInteger(i) && i >= 0 && i < COLUMN_PRESETS.length).sort((a, b) => a - b);
   const shapes = [...new Set(shape.map(Number))].filter((i) => Number.isInteger(i) && i >= 0 && i < SHAPE_CHOICES.length).sort((a, b) => a - b);
-  return { cls: Number(cls) === SPATIAL_STRUCTURE ? SPATIAL_STRUCTURE : ALL_ELEMENTS, group: GROUP_CHOICES.includes(g) ? g : 0, columns: cols, extra: extra.trim(), sums: sums.trim(), ...(shapes.length ? { shape: shapes } : {}) };
+  return { cls: Number(cls) === SPATIAL_STRUCTURE ? SPATIAL_STRUCTURE : ALL_ELEMENTS, group: GROUP_CHOICES.includes(g) ? g : 0, columns: cols, extra: extra.trim(), sums: sums.trim(), ...(shapes.length ? { shape: shapes } : {}), ...(laps ? { laps: true as const } : {}) };
 }
 
 /** 두 설정이 같은 표를 만드는가(목록의 설정과 다르면 「다시 변환」 단추) */
 export function sameTarget(a: ScheduleTarget, b: ScheduleTarget): boolean {
-  return a.cls === b.cls && a.group === b.group && a.extra === b.extra && a.sums === b.sums && String(a.columns) === String(b.columns) && String(a.shape ?? '') === String(b.shape ?? '');
+  return a.cls === b.cls && a.group === b.group && a.extra === b.extra && a.sums === b.sums && String(a.columns) === String(b.columns) && String(a.shape ?? '') === String(b.shape ?? '') && a.laps === b.laps;
 }
+
+/** 겹친 곳을 재려면 합계에 형상 부피가 있어야 한다 */
+export const LAPS_NEED_VOLUME = '요소끼리 겹친 부피는 「형상 부피」와 함께 골라 주세요';
 
 /** 설정이 틀렸으면 앱 대화 상자와 같은 글(읽지 못한 경로·빈 열), 맞으면 null */
 export function targetProblem(t: ScheduleTarget): string | null {
   const paths = schedulePaths(t);
-  return typeof paths === 'string' ? paths : null;
+  if (typeof paths === 'string') return paths;
+  return t.laps && !paths.sum.some((p) => 'shape' in p && p.shape === 'volume') ? LAPS_NEED_VOLUME : null;
 }
 
 /** 열기 경고 하나(앱 「진단」 탭과 같은 글·개수·파일 글 — make.ts openNotes) */
@@ -42,6 +49,8 @@ export interface OpenNote {
   count?: number;
   /** 파일 글(ZIP에서 연 항목 이름·파일 머리의 스키마 이름 — 옮기지 않는다) */
   detail?: string;
+  /** 경고가 아니라 알리는 글(58차 — 겹친 짝의 수) */
+  plain?: true;
 }
 
 /** 변환한 파일 하나(차례가 쥐는 결과) */

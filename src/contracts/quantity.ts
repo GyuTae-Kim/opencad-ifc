@@ -96,6 +96,9 @@ export interface ShapeOverlap {
   kinds: { same: OverlapPart; unsure: OverlapPart; other: OverlapPart };
   /** 부피를 비워 보지 못한 요소 수 */
   left: number;
+  /** 줄 번호를 함께 물었을 때(58차): 일람표의 줄마다 그 줄의 요소끼리 겹친 부피. across는 서로 다른 줄의 요소끼리 겹친 것으로, 어느 줄에도 들지 않는다. 모두 더하면 volume이다 */
+  rows?: number[];
+  across?: OverlapPart;
 }
 export interface OverlapPart {
   volume: number;
