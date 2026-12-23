@@ -2,6 +2,7 @@
  * 화면 시험용 대역: 가짜 워커(보낸 메시지를 모으고 받은 것을 흉내 낸다), 작은 모형 색인(ModelIndexData), 요소 정보(ElementInfo).
  * 실제 워커·모델 모듈은 리드가 통합할 때 바꿔 낀다(contracts 꼴만 맞춘다).
  */
+import { performance as real } from 'node:perf_hooks';
 import type { ElementInfo, ModelIndexData } from '../../src/contracts';
 import { TREE_HAS_GEOMETRY, TREE_SPACE, TREE_SPATIAL } from '../../src/contracts';
 import type { WorkerLike } from '../../src/app/client';
@@ -38,9 +39,12 @@ export const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 /**
  * 조건이 참이 될 때까지 기다린다(30초가 넘으면 그 조건을 적어 실패). 20차: 전에는 짧은 틱을 정한 번수(5~500)만 기다려, 다른 작업으로 바쁜 기계에서
  * 압축·모듈 받기처럼 스레드 밖에서 끝나는 일이 그 번수 안에 끝나지 않으면 실패했다. 시계는 Date다(performance.now를 멈춘 시험에서도 쓴다)
+ * 아무 일 없이 논 시간이 IDLE을 넘어도 그친다: 끝내 되지 않는 조건을 30초씩 기다리던 것이 고치는 사람의 시간만 썼다. 논 시간은 기계가 바빠도 늘지 않는다(tests/idle-wait.ts는 8초부터 어차피 실패시킨다)
  */
+const IDLE = process.env.CI ? 8_000 : 4_000;
 export async function until(ok: () => unknown, ms = 30_000): Promise<void> {
-  for (const end = Date.now() + ms; !ok(); await tick()) if (Date.now() > end) throw new Error(`기다린 조건이 되지 않았다: ${String(ok)}`);
+  const from = real.eventLoopUtilization();
+  for (const end = Date.now() + ms; !ok(); await tick()) if (Date.now() > end || real.eventLoopUtilization(from).idle > IDLE) throw new Error(`기다린 조건이 되지 않았다: ${String(ok)}`);
 }
 
 /**

@@ -10,9 +10,11 @@ import { IfcApp, readBytes } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { installLocalization } from '../../src/app/i18n';
 import type { ModelIndexData, ScheduleSpec } from '../../src/contracts';
+import { scheduleCsv } from '../../src/app/csv';
 import { zipStored } from '../../src/ifc/write/zip';
+import { append, split } from '../ifc/write/lengthroster';
 import { until } from './fakes';
-import { asViewer, client, file, HOUSE, range, Seen3d, type Opts, type Part } from './house';
+import { asViewer, client, file, HOUSE, range, Seen3d, type Part } from './house';
 
 type Inner = { index: ModelIndexData; dirty: boolean; btn: { more: HTMLButtonElement }; overlay: { layers: { client: ModelClient; name: string }[]; move(l: unknown, p: unknown): void } };
 const $ = <T extends HTMLElement>(q: string): T => document.querySelector<T>(q)!;
@@ -137,22 +139,84 @@ describe('겹친 파일과 합쳐 IFC로 저장', () => {
     expect(inner.index.storeys.length).toBe(6);
   });
 
+  it('길이의 단위가 다른 파일들도 처음 연 파일의 단위로 바꿔 적어, 다시 열면 자리·층·속성·수량·일람표·CSV가 겹쳐 본 때와 같다', async () => {
+    // 답은 만든 치수(mm)다
+    const long = (i: number): number => 3000 + i * 111;
+    const parts: Part[] = HOUSE.map((p, i) => ({ ...p, qty: 10 + i, long: long(i), mapped: i % 3 === 1, ...(i % 3 === 0 ? { hole: 700 } : {}), sets: [['치수', [['두께', `IFCPOSITIVELENGTHMEASURE(L${200 + i / 2})`], ['수', `IFCREAL(${200 + i / 2})`]]]] }));
+    const units = ['mm', 'm', 'ft', 'cm', 'in'] as const;
+    const cut = [[0, 2], [2, 4], [4, 5], [5, 6], [6, 8]] as const;
+    const texts = units.map((unit, i) => (i ? (t: string) => other(i, t) : (t: string) => t)(file(parts.slice(...cut[i]!), { unit, from: 100 + i, storeyZ: 3100 })));
+    const { app, inner, view, boxes, save, lay } = await start(texts[0]!);
+    expect(await lay(...texts.slice(1).map((t, i) => new File([t], `${units[i + 1]}.ifc`)))).toBe(4);
+    inner.overlay.move(inner.overlay.layers[0], { move: [2.5, -3, 1.25], turn: 15, origin: false });
+    const want = boxes();
+    const spec: ScheduleSpec = { filter: { k: 'attr', name: 'Name', op: '~', value: '벽' }, groupBy: [], columns: [{ attr: 'Name' }, { pset: '치수', prop: '두께' }, { pset: '치수', prop: '수' }, { qto: 'Qto_WallBaseQuantities', q: 'Length' }], sum: [{ pset: '치수', prop: '두께' }, { qto: 'Qto_WallBaseQuantities', q: 'Length' }, { qto: 'Qto_WallBaseQuantities', q: 'NetSideArea' }, { shape: 'volume' }] };
+    const apart = await Promise.all([app.client, ...inner.overlay.layers.map((l) => l.client)].map((k) => k.schedule(spec)));
+    button('IFC 하나로 저장')!.click();
+    await until(() => $('.merge-dlg'));
+    await ready();
+    const said = listed().slice(1).map((l) => l.find((t) => typeof t === 'string' && t.startsWith('처음 연 파일의 길이 단위로')) as string);
+    // 바꾼 수는 같은 파일을 mm로 적어 서로 다른 수를 센 것과 같다. 옮긴 파일의 2층 배치는 자리를 새로 적으므로 그 높이 하나는 빠진다
+    const counts = units.slice(1).map((unit, i) => {
+      const [x, y] = ([unit, 'mm'] as const).map((u) => split(file(parts.slice(...cut[i + 1]!), { unit: u, storeyZ: 3100 }).split('\n').filter((l) => !/UNIT|DIMENSIONAL/.test(l)).map((l) => l.replace(/#\d+/g, '#')).join('\n')));
+      return x!.filter((t, k) => k % 2 && Number(t) !== Number(y![k])).length - (i ? 0 : 1);
+    });
+    expect(said).toEqual(units.slice(1).map((u, i) => `처음 연 파일의 길이 단위로 바꿔 적는 수 ${counts[i]}개(${u} → mm)`));
+    expect(Math.min(...counts)).toBeGreaterThan(10);
+    await save();
+    button('합친 파일 열기')!.click();
+    await until(() => inner.index && document.querySelector('.over-row') === null && boxes().length === want.length);
+    near(boxes(), want, 0.2);
+    expect(view.scene!.meshes.length).toBeGreaterThan(7);
+    // m로 적은 파일은 1.25 m 올려 겹쳤다
+    expect(inner.index.storeys.map((s) => Math.round(s.elevation * 1e9) / 1e9)).toEqual(units.flatMap((u) => (u === 'm' ? [1.25, 4.35] : [0, 3.1])).sort((x, y) => x - y));
+
+    const now = await app.client.schedule(spec);
+    expect(now.header.slice(1, 6)).toEqual(['치수.두께 (mm)', '치수.수', 'Qto_WallBaseQuantities.Length (mm)', '치수.두께 (mm)', 'Qto_WallBaseQuantities.Length (mm)']);
+    const rows = now.rows.map((r) => r.slice(0, 4)).sort((x, y) => (String(x[0]) < String(y[0]) ? -1 : 1));
+    rows.forEach((r, i) => {
+      expect([r[0], r[2]]).toEqual([`벽 ${i}`, 200 + i / 2]);
+      expect(r[1]).toBeCloseTo(200 + i / 2, 9);
+      expect(r[3]).toBeCloseTo(long(i), 9);
+    });
+    const sum = (f: (i: number) => number): number => HOUSE.reduce((n, _, i) => n + f(i), 0);
+    const cols = now.totals.slice(4);
+    expect(cols[0]).toBeCloseTo(sum((i) => 200 + i / 2), 8);
+    expect(cols[1]).toBeCloseTo(sum(long), 8);
+    expect(cols[2]).toBe(sum((i) => 10 + i));
+    // 개구부 0.9 × 0.2 × 2.1 m를 뺀 부피
+    const volume = sum((i) => (long(i) * 200 * 2700 - (i % 3 ? 0 : 900 * 200 * 2100)) / 1e9);
+    expect(Math.abs(cols[3]! - volume)).toBeLessThan(1e-6 * volume);
+    expect(Math.abs(apart.reduce((n, t) => n + t.totals[7]!, 0) - volume)).toBeLessThan(1e-6 * volume);
+    const csv = scheduleCsv(now).trim().split('\r\n').map((l) => l.split(','));
+    expect(csv.length).toBe(10);
+    expect(Number(csv[9]![5])).toBe(sum(long));
+    // 속성 칸
+    const [id] = await app.client.byGuid([`1zzzzzz2${'24'.padStart(14, '0')}`]);
+    const shown = (await app.client.element(id!)).sets.flatMap((s) => s.props).filter((p) => ['두께', '수', 'Length'].includes(p.name)).map((p) => (p.value.k === 'num' ? [p.name, Math.round(p.value.v * 1e9) / 1e9, p.value.unit] : p.value.k));
+    expect(shown).toEqual([['두께', 202, 'mm'], ['수', 202, undefined], ['Length', 3444, 'mm']]);
+  });
+
   it('합칠 수 없는 파일은 까닭을 보이고 빼며, 고르기를 바꾸면 겹치는 GlobalId를 다시 센다', async () => {
     const a = file(HOUSE.slice(0, 3));
     const { open, save, lay } = await start(a);
-    const more: Opts = { unit: 'm' };
-    expect(await lay(new File([other(1, file(HOUSE.slice(3, 5), more))], '미터.ifc'), new File([a], '같은.ifc'), new File([a], '또.ifc'), new File([other(3, file(HOUSE.slice(3, 5), { schema: 'IFC2X3' }))], '옛.ifc'))).toBe(4);
+    const lost = other(1, file(HOUSE.slice(3, 5), { unit: 'm' }));
+    const metre = /#(\d+)=IFCSIUNIT\(\*,\.LENGTHUNIT\.,\$/.exec(lost)![1];
+    // 형을 적지 않은 값은 길이인지 알 수 없다
+    const vague = append(other(4, file(HOUSE.slice(3, 5), { unit: 'm' })), "#9001=IFCPROPERTYSINGLEVALUE('x',$,3.,$);");
+    expect(await lay(new File([lost.replace(`((#${metre},`, '((')], '미터.ifc'), new File([a], '같은.ifc'), new File([a], '또.ifc'), new File([other(3, file(HOUSE.slice(3, 5), { schema: 'IFC2X3' }))], '옛.ifc'), new File([vague], '형.ifc'))).toBe(5);
     await open();
     await ready();
     const same = ['앞 파일과 겹쳐 새로 짓는 GlobalId 7개(대지·건물·층·실 2개)', '요소 3개의 GlobalId가 모두 앞 파일에 있습니다. 같은 파일을 두 번 담는지 확인하세요.'];
     expect(listed().slice(1)).toEqual([
-      ['미터.ifc', false, '합칠 수 없는 파일입니다.', '길이의 단위가 다릅니다(mm · m).'],
+      ['미터.ifc', false, '합칠 수 없는 파일입니다.', '길이의 단위가 다릅니다(mm · m).', '길이의 단위가 미터로 얼마인지 파일에 다 적혀 있지 않아 바꿔 적을 수 없습니다.'],
       ['같은.ifc', true, ...same],
       ['또.ifc', true, ...same],
       ['옛.ifc', false, '합칠 수 없는 파일입니다.', '스키마가 다릅니다(IFC4 · IFC2X3).'],
+      ['형.ifc', false, '합칠 수 없는 파일입니다.', '길이의 단위가 다릅니다(mm · m).', '길이로 바꿔 적어야 하는지 가릴 수 없는 곳이 있습니다(IfcPropertySingleValue.NominalValue #9001).'],
     ]);
     const boxes = [...document.querySelectorAll<HTMLInputElement>('.merge-list input')];
-    expect(boxes.map((c) => c.disabled)).toEqual([true, true, false, false, true]);
+    expect(boxes.map((c) => c.disabled)).toEqual([true, true, false, false, true, true]);
     const toggle = async (i: number): Promise<void> => {
       boxes[i]!.click();
       await ready();
@@ -194,12 +258,13 @@ describe('겹친 파일과 합쳐 IFC로 저장', () => {
     const { inner, lay } = await start(file(HOUSE.slice(0, 2), { map: [1, 2, 3] }).replace(/벽|층/g, 'x'), `/${lang}/`);
     document.querySelectorAll('.toast').forEach((t) => t.remove());
     const latin = (t: string): string => t.replace(/벽|층/g, 'x');
-    await lay(new File([latin(file(HOUSE.slice(0, 2), { map: [1, 2, 3] }))], 'a.ifc'), new File([latin(other(1, file(HOUSE.slice(3, 5), { unit: 'm' })))], 'b.ifc'));
+    const metres = (k: number): string => latin(other(k, file(HOUSE.slice(3, 5), { unit: 'm' })));
+    await lay(new File([latin(file(HOUSE.slice(0, 2), { map: [1, 2, 3] }))], 'a.ifc'), new File([append(metres(1), "#9001=IFCPROPERTYSINGLEVALUE('x',$,IFCMASSDENSITYMEASURE(1.),$);")], 'b.ifc'), new File([metres(2).replace(/(IFCUNITASSIGNMENT\(\()#\d+,/, '$1')], 'c.ifc'), new File([append(metres(3), "#9001=IFCPROPERTYSINGLEVALUE('x',$,3.,$);")], 'd.ifc'));
     inner.overlay.move(inner.overlay.layers[0], { move: [1, 0, 0], turn: 0, origin: false });
     $<HTMLButtonElement>('[data-key="merge"]').click();
     await until(() => $('.merge-dlg'));
-    // 옮긴 파일의 다섯 줄(자리·배치·GlobalId·같은 파일·지도)과 단위가 다른 파일의 두 줄까지
-    await until(() => document.querySelectorAll('.merge-list .note').length === 8);
+    // 옮긴 파일의 다섯 줄(자리·배치·GlobalId·같은 파일·지도), 바꿔 적는 파일의 두 줄, 합칠 수 없는 두 파일의 세 줄씩
+    await until(() => document.querySelectorAll('.merge-list .note').length === 14);
     const shown = (): string => $('.merge-dlg').textContent!.replaceAll('건축.ifc', '');
     await until(() => !/[가-힣]/.test(shown()));
     expect(shown().length).toBeGreaterThan(300);

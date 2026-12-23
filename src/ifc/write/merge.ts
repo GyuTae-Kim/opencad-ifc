@@ -11,8 +11,9 @@
  * - 자리: 맞춘 자리 T와 두 파일의 WorldCoordinateSystem(A·B)에서 S = A⁻¹·T·B를 셈해, 부모가 없는 IfcLocalPlacement의 RelativePlacement 앞에 곱한다.
  *   형상의 좌표는 다시 쓰지 않는다. 배치 하나는 IFC2X3에서 제품 하나만 놓으므로(PlacesObject [1:1]) 부모 배치를 새로 끼우지 않는다.
  *   격자 배치는 격자를 따라가고, 부모 없는 선형 배치는 곡선이 어디서 놓이는지 정해지지 않아 합치지 않는다
- * - 단위: 전역 단위는 프로젝트의 UnitsInContext뿐이다. 길이가 다르면 합치지 않는다. 다른 종류가 다르면 그 단위로 적힌 값을 찾아, Unit 칸이 있는
- *   속성과 수량에는 그 파일의 단위를 따로 적고 칸이 없으면 합치지 않는다
+ * - 단위: 전역 단위는 프로젝트의 UnitsInContext뿐이다. 길이가 다르면 형상·값의 모든 길이를 처음 연 파일의 단위로 바꿔 적는다(59차 — lengths.ts). 속성과 수량의 길이도
+ *   값을 바꾼다(정함 — Unit 칸을 읽지 않는 프로그램에서도 틀린 값이 되지 않고, 칸이 없는 표·값 목록과 한 가지로 다룬다). 단가에 곱하는 수량만 값을 두고 단위를 적는다.
+ *   다른 종류가 다르면 그 단위로 적힌 값을 찾아, Unit 칸이 있는 속성과 수량에는 그 파일의 단위를 따로 적고 칸이 없으면 합치지 않는다
  * - GlobalId와 IfcApplication·IfcPropertyEnumeration의 이름은 파일에 하나뿐이어야 한다(UNIQUE). 겹친 GlobalId는 더하는 파일 것을 새로 짓고,
  *   내용이 같은 프로그램·값 목록은 처음 연 파일의 것을 쓴다
  * - 문자열·주석·이진값 안의 #은 건드리지 않는다. 이스케이프 없이 적은 8비트 글은 그 파일의 글자표로 풀어 \X2\로 다시 적는다(두 글자표가 섞이면 읽을 수 없다)
@@ -23,13 +24,15 @@ import { identity, invert, isIdentity, mul, type M4 } from '../../kernel/math';
 import { decodeStepString, StepFile, StepTyped, type StepValue } from '../../kernel/part21';
 import { contextWcs } from '../geom/context';
 import { placementMatrix } from '../geom/placement';
-import { measureUnitType, modelUnits } from '../model/units';
+import { measureUnitType, modelUnits, siSymbol } from '../model/units';
 import { attr, numOf, ref, refs, str } from '../model/util';
 import type { IfcStore } from '../parse/store';
 import { ifcRawDecoder } from '../parse/text';
 import type { Writer } from '.';
 import { encodeStepString, formatReal, refListRaw, strRaw } from './encode';
 import { newGuid } from './guid';
+import { Lengths, scaleOf, statesLength } from './lengths';
+import { bytesToRaw } from './raw';
 import { dataInsertAt, newlineOf, skipComment, skipString } from './scan';
 import { splice } from './splice';
 import { danglingRefs } from './validate';
@@ -37,6 +40,9 @@ import { zipEntryName, zipStored } from './zip';
 
 const ID_LIMIT = 0xffffffff;
 const ANGLE = 'PLANEANGLEUNIT';
+const LENGTH = 'LENGTHUNIT';
+/** 다른 스키마 이름(시안 판)은 가장 가까운 표로 읽은 것이라, 어느 자리가 길이인지 믿을 수 없다 */
+const RELEASED = /^(IFC2X3|IFC4|IFC4X3)(_(TC|ADD)\d+)*$/;
 
 export function mergeStep(store: IfcStore, writer: Writer, step: MergeStep): MergeBase | MergePart | Promise<MergedFile> {
   if (step.do === 'base') return mergeBase(store);
@@ -54,11 +60,11 @@ function sound({ file, truncated }: IfcStore): MergeStop[] {
 const schemaOf = (store: IfcStore): string => store.header.schemas.map((s) => s.replace(/\{.*/, '').trim().toUpperCase()).join(', ');
 
 function unitsOf(store: IfcStore): MergeUnit[] {
-  return [...modelUnits(store).byType].map(([kind, { type, symbol, toSI, offset }]) => ({ kind, type, symbol, toSI, offset: offset ?? 0 }));
+  return [...modelUnits(store).byType].map(([kind, { type, symbol, toSI, offset, id }]) => ({ kind, type, symbol, toSI, offset: offset ?? 0, stated: kind === LENGTH ? statesLength(store) : id > 0 }));
 }
 
-/** 형상 문맥들. of를 주면 그것만(프로젝트에 적힌 것) */
-function contextsOf(store: IfcStore, of?: readonly ExpressId[]): MergeContext[] {
+/** 형상 문맥들. of를 주면 그것만(프로젝트에 적힌 것). by는 길이에 곱할 배율 */
+function contextsOf(store: IfcStore, of?: readonly ExpressId[], by = 1): MergeContext[] {
   const [low, isSub] = [(v: StepValue | undefined): string => str(v).trim().toLowerCase(), 'IFCGEOMETRICREPRESENTATIONSUBCONTEXT'];
   const subs = new Map<ExpressId, [string, ExpressId][]>();
   for (const id of store.idsOf(isSub)) {
@@ -70,17 +76,21 @@ function contextsOf(store: IfcStore, of?: readonly ExpressId[]): MergeContext[] 
     .filter((id) => store.has(id) && !store.isA(id, isSub))
     .map((id) => {
       const dim = numOf(attr(store, id, 'CoordinateSpaceDimension'));
-      return { id, key: `${low(attr(store, id, 'ContextType'))}|${dim}`, flat: dim === 2, wcs: Array.from(contextWcs(store, id) ?? identity()), subs: subs.get(id) ?? [] };
+      return { id, key: `${low(attr(store, id, 'ContextType'))}|${dim}`, flat: dim === 2, wcs: Array.from(rescaled(contextWcs(store, id) ?? identity(), by)), subs: subs.get(id) ?? [] };
     });
 }
 
-/** 파일에 하나뿐이어야 하는 것들의 내용 */
-function twinsOf(store: IfcStore): [string, ExpressId][] {
+/** 옮김만 by배 한 행렬 */
+const rescaled = (m: M4, by: number): M4 => m.map((v, i) => (i > 11 && i < 15 ? v * by : v));
+
+/** 파일에 하나뿐이어야 하는 것들의 내용. by는 길이에 곱할 배율 */
+function twinsOf(store: IfcStore, by = 1): [string, ExpressId][] {
   const out: [string, ExpressId][] = [];
   // IfcApplication(ApplicationDeveloper, Version, ApplicationFullName, ApplicationIdentifier)
   for (const id of store.idsOf('IFCAPPLICATION')) out.push([JSON.stringify(store.get(id)!.args.slice(1)), id]);
   // IfcPropertyEnumeration(Name, EnumerationValues, Unit) — 단위를 따로 적은 것은 견주지 않는다
-  for (const id of store.idsOf('IFCPROPERTYENUMERATION')) if (!ref(attr(store, id, 'Unit'))) out.push([JSON.stringify(store.get(id)!.args), id]);
+  const said = (v: StepValue): unknown => (Array.isArray(v) ? v.map(said) : v instanceof StepTyped && measureUnitType(v.type) === LENGTH && typeof v.value === 'number' ? [v.type, Number((v.value * by).toPrecision(12))] : v);
+  for (const id of store.idsOf('IFCPROPERTYENUMERATION')) if (!ref(attr(store, id, 'Unit'))) out.push([JSON.stringify(store.get(id)!.args.map(said)), id]);
   return out;
 }
 
@@ -125,6 +135,21 @@ const sameUnit = (a: MergeUnit | undefined, b: MergeUnit | undefined): boolean =
 /** 옮김은 파일 단위로 slack, 돌림은 1e-12까지 같은 것으로 본다 */
 const sameMatrix = (a: M4, b: M4, slack: number, flat: boolean): boolean => a.every((v, i) => (flat && (i === 14 || i === 2 || i === 6 || i > 7) && i !== 12 && i !== 13) || Math.abs(v - b[i]!) <= (i > 11 ? slack : 1e-12));
 
+/** 길이가 들었지만 SI 기호를 정해 두지 않은 종류(적지 않으면 읽지도 않는다) */
+const UNSAID = ['WARPINGMOMENTUNIT', 'MODULUSOFROTATIONALSUBGRADEREACTIONUNIT', 'IONCONCENTRATIONUNIT'];
+
+/** 단가와 곱해 금액을 내는 길이 수량(IfcCostItem은 CostValues의 합에 CostQuantities의 합을 곱한다 — IFC4.3 문서). 단가가 무엇의 값인지 따로 적지 않았으면 값을 바꿀 때 금액이 달라진다 */
+function* pricedLengths(store: IfcStore): Generator<ExpressId> {
+  const seen = new Set<ExpressId>();
+  const stack = [['IFCCOSTITEM', 'CostQuantities'], ['IFCCONSTRUCTIONRESOURCE', 'BaseQuantity']].flatMap(([cls, name]) => [...store.idsOf(cls!, true)].flatMap((id) => refs(attr(store, id, name!))));
+  for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    if (store.isA(id, 'IFCQUANTITYLENGTH')) yield id;
+    else if (store.isA(id, 'IFCPHYSICALCOMPLEXQUANTITY')) for (const part of refs(attr(store, id, 'HasQuantities'))) stack.push(part);
+  }
+}
+
 /** 글을 조각들에 모은다(전체를 문자열 하나로 잇지 않는다) */
 class Sink {
   readonly chunks: Uint8Array[] = [];
@@ -163,7 +188,7 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
   const stops = sound(store);
   const notes: MergeNote[] = [];
   const stop = (code: MergeStop['code'], more: Omit<MergeStop, 'code'> = {}): void => void (stops.some((x) => x.code === code && x.detail === more.detail) || stops.push({ code, ...more }));
-  const note = (code: MergeNote['code'], n: number, of?: number): void => void (n && notes.push(of ? { code, n, of } : { code, n }));
+  const note = (code: MergeNote['code'], n: number, more: Omit<MergeNote, 'code' | 'n'> = {}): void => void (n && notes.push({ code, n, ...more }));
   const done = (): MergePart => ({ stops, notes: [], base });
 
   const schema = schemaOf(store);
@@ -172,8 +197,17 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
   if (projects.length !== 1) stop('project', { n: projects.length });
   const own = new Map(unitsOf(store).map((u) => [u.kind, u]));
   const theirs = new Map(base.units.map((u) => [u.kind, u]));
-  const [metre, wanted] = [own.get('LENGTHUNIT')!, theirs.get('LENGTHUNIT')!];
-  if (!near(metre.toSI, wanted.toSI, 1e-12)) stop('length', { detail: `${wanted.symbol} · ${metre.symbol}` });
+  const [metre, wanted] = [own.get(LENGTH)!, theirs.get(LENGTH)!];
+  const scale = near(metre.toSI, wanted.toSI, 1e-12) ? null : scaleOf(metre.toSI, wanted.toSI);
+  const differ = { detail: `${wanted.symbol} · ${metre.symbol}` };
+  if (scale && !(metre.stated && wanted.stated)) {
+    stop('length', differ);
+    stop('metre');
+  }
+  if (scale && !RELEASED.test(schema)) {
+    stop('length', differ);
+    stop('draft');
+  }
   if (stops.length) return done();
 
   // ── 가리킴 ──
@@ -260,12 +294,13 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
   /** 새 번호를 정한 뒤 옮겨 적을 문맥 */
   const fresh: MergeContext[] = [];
   const freshSubs: [string, ExpressId][] = [];
-  const k = metre.toSI;
+  const k = wanted.toSI;
+  const by = scale?.by ?? 1;
   // 측량 좌표(mm로 1e10)를 곱하고 빼면 1 nm쯤은 남는다
   const slack = 1e-7 / k;
   const T = Float64Array.of(seat.c, seat.s, 0, 0, -seat.s, seat.c, 0, 0, 0, 0, 1, 0, seat.at[0] / k, seat.at[1] / k, seat.at[2] / k, 1);
   // 아무도 쓰지 않는 문맥은 떠도는 채로 둔다
-  const found = contextsOf(store).filter((c) => uses[f.slot(c.id)]).sort((a, b) => Number(a.flat) - Number(b.flat));
+  const found = contextsOf(store, undefined, by).filter((c) => uses[f.slot(c.id)]).sort((a, b) => Number(a.flat) - Number(b.flat));
   let S: M4 = T;
   for (const [i, c] of found.entries()) {
     // 이 파일에 같은 문맥이 둘이면 둘 다 둔다
@@ -291,7 +326,7 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
     }
   }
   const known = new Map(base.twins);
-  const twinned = twinsOf(store);
+  const twinned = twinsOf(store, by);
   for (const [key, id] of twinned) {
     const same = known.get(key);
     if (same) alias.set(id, same);
@@ -310,24 +345,40 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
   note('map', maps.length);
 
   // ── 단위 ──
-  const odd = new Set([...own.keys(), ...theirs.keys()].filter((kind) => kind !== 'LENGTHUNIT' && !sameUnit(own.get(kind), theirs.get(kind))));
+  const kinds = [...new Set([...own.keys(), ...theirs.keys(), ...UNSAID])].filter((kind) => kind !== LENGTH);
+  const other = (kind: string): boolean => !sameUnit(own.get(kind), theirs.get(kind));
+  /** 길이가 든 종류를 한쪽만 적었으면 읽는 프로그램이 길이 단위를 따라 읽을 수 있다 */
+  const loose = (kind: string): boolean => !!scale && !theirs.get(kind)?.stated && (/(^|[^a-z])m(?![a-z])/i.test(siSymbol(kind)) || UNSAID.includes(kind));
+  const odd = new Set(kinds.filter((kind) => other(kind) || (own.get(kind)?.stated && loose(kind))));
+  const mine = modelUnits(store).byType;
+  /** 값을 두고 제 단위를 적을 길이 수량 */
+  const priced = new Set<ExpressId>();
+  let told = 0;
+  const tell = (id: ExpressId, at: number, unit: ExpressId): void => {
+    edit(id, at, raw(unit));
+    hold(unit);
+    told++;
+  };
+  if (scale)
+    for (const id of pricedLengths(store)) {
+      if (gone[f.slot(id)] || ref(attr(store, id, 'Unit'))) continue;
+      priced.add(id);
+      tell(id, store.schema.attrIndex(store.type(id), 'Unit'), mine.get(LENGTH)!.id);
+    }
   if (odd.size) {
-    const mine = modelUnits(store).byType;
-    let told = 0;
     const bad = new Set<string>();
     for (const [id, unit, kinds] of unitUses(store, odd)) {
       if (gone[f.slot(id)]) continue;
       const u = kinds.size === 1 && unit >= 0 ? mine.get([...kinds][0]!)?.id : 0;
-      if (u) {
-        edit(id, unit, raw(u));
-        hold(u);
-        told++;
-      } else for (const kind of kinds) bad.add(kind);
+      if (u) tell(id, unit, u);
+      else for (const kind of kinds) if (other(kind)) bad.add(kind);
     }
     const name = (u: MergeUnit | undefined, kind: string): string => u?.symbol || kind;
     if (bad.size) stop('unit', { detail: [...bad].map((kind) => `${name(theirs.get(kind), kind)} · ${name(own.get(kind), kind)}`).join(', ') });
-    note('unit', told);
   }
+  note('unit', told);
+  const silent = new Set(kinds.filter((kind) => !odd.has(kind) && !own.get(kind)?.stated && loose(kind)));
+  if (silent.size) note('silent', [...unitUses(store, silent)].filter(([id]) => !gone[f.slot(id)]).length);
   assigned.forEach(release);
 
   // ── 자리 ──
@@ -349,7 +400,7 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
     const axisOf = (rel: ExpressId): Later => {
       const hit = made.get(rel);
       if (hit) return hit;
-      const M = mul(S, placementMatrix(store, rel));
+      const M = mul(S, rescaled(placementMatrix(store, rel), by));
       const point = make(() => `IFCCARTESIANPOINT(${list([M[12]!, M[13]!, M[14]!], digits)})`);
       let [z, x]: Later[] = [() => '$', () => '$'];
       if (still && store.typeName(rel) === 'IFCAXIS2PLACEMENT3D') {
@@ -409,9 +460,24 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
     edit(id, 0, () => strRaw(now));
     if (store.isA(id, 'IFCSPATIALSTRUCTUREELEMENT')) spatial++;
   }
-  note('guid', renamed, spatial);
+  note('guid', renamed, spatial ? { of: spatial } : {});
   if (elements && twins === elements) note('same', elements);
   note('missing', missing);
+
+  // ── 길이 ──
+  const lengths = scale && new Lengths(store, scale, (id) => !gone[f.slot(id)], (id) => uses[f.slot(id)]!, priced);
+  if (lengths) {
+    let n = 0;
+    for (let q = 0; q < ids.length; q++) if (!gone[q]) n += lengths.look(ids[q]!);
+    for (const [id, arg, text] of lengths.edits) edit(id, arg, () => text);
+    n += lengths.edited;
+    if (n) notes.unshift({ code: 'length', n, detail: `${metre.symbol} → ${wanted.symbol}` });
+    if (lengths.unclear.size) {
+      stop('length', differ);
+      stop('unclear', { n: lengths.unclear.size, detail: [...lengths.unclear].slice(0, 3).map(([name, id]) => `${name} #${id}`).join(', ') + (lengths.unclear.size > 3 ? ' …' : '') });
+      return done();
+    }
+  }
 
   // ── 번호 ──
   for (let q = 0; q < ids.length; q++) if (!gone[q]) at[q] = base.next + kept++;
@@ -443,15 +509,24 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
     const b = f.bytes;
     const out = new Sink();
     const decode = ifcRawDecoder(b);
-    /** [s, e)를 옮기며 번호만 바꾼다 */
+    /** 이 문장에서 바꿔 적을 길이 수들 가운데 다음 것 */
+    let [hit, hits] = [0, 0];
+    /** [s, e)를 옮기며 번호와 길이만 바꾼다 */
     const copy = (s: number, e: number): void => {
       let [from, i] = [s, s];
+      const numbers = lengths?.spans;
+      while (hit < hits && numbers![2 * hit]! < s) hit++;
       const swap = (end: number, text: string): void => {
         out.bytes(b, from, i);
         out.text(text);
         from = i = end;
       };
       while (i < e) {
+        if (hit < hits && numbers![2 * hit] === i) {
+          const end = numbers![2 * hit++ + 1]!;
+          swap(end, scale!.text(bytesToRaw(b, i, end)));
+          continue;
+        }
         const c = b[i]!;
         const comment = c === 0x2f && b[i + 1] === 0x2a;
         if (c === 0x27 || comment) {
@@ -490,6 +565,7 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
       comments(pos, s);
       pos = e;
       if (gone[q]) continue;
+      [hit, hits] = [0, lengths?.look(id) ?? 0];
       let from = s;
       const spans = edits.has(id) ? f.argSpans(id)! : null;
       for (const [arg, text] of [...(edits.get(id) ?? [])].sort((x, y) => x[0] - y[0])) {
@@ -498,6 +574,7 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
         from = spans![2 * arg + 1]!;
       }
       copy(from, e);
+      hits = 0;
       out.text(base.newline);
     }
     comments(pos, f.dataRange[1]);

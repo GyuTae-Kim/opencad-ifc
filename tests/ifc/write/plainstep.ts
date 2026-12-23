@@ -63,5 +63,6 @@ export const plainSaid = (token: string): string => {
   const raw = /[\x80-\xff]/.test(s) ? Buffer.from(s, 'latin1').toString('utf8') : s;
   return raw.replace(/\\X2\\((?:[0-9A-F]{4})+)\\X0\\|\\X\\([0-9A-F]{2})|\\S\\(.)|\\\\/g, (_, wide?: string, one?: string, up?: string) => (wide ? wide.replace(/.{4}/g, (x) => String.fromCharCode(parseInt(x, 16))) : one ? String.fromCharCode(parseInt(one, 16)) : up ? String.fromCharCode(up.charCodeAt(0) + 128) : '\\'));
 };
-/** 문장의 글에서 문자열을 푼 것으로 바꾼다 */
-export const plainMean = (text: string, ref: (id: number) => string): string => text.replace(/'(?:[^']|'')*'|"[^"]*"|#\d+/g, (t) => (t[0] === "'" ? JSON.stringify(plainSaid(t)) : t[0] === '#' ? ref(Number(t.slice(1))) : t));
+/** 문장의 글에서 문자열을 푼 것으로 바꾼다. digits를 주면 수는 값으로(유효 숫자 그만큼) 적는다 */
+export const plainMean = (text: string, ref: (id: number) => string, digits = 0): string =>
+  text.replace(/'(?:[^']|'')*'|"[^"]*"|#\d+|(?<![\w])[+-]?(?:\d+\.?\d*|\.\d+)(?:[Ee][+-]?\d+)?/g, (t) => (t[0] === "'" ? JSON.stringify(plainSaid(t)) : t[0] === '#' ? ref(Number(t.slice(1))) : t[0] === '"' || !digits ? t : String(Number(Number(t).toPrecision(digits)))));
