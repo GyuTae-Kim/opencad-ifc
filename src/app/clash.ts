@@ -12,6 +12,8 @@
  * 떨어진 거리(45차): ask.gap을 주면 겹치지 않은 짝 가운데 면 사이가 그보다 가까운 것을 가까운 것부터 찾는다(거리는 gapgeom.ts). 겹친 짝은 같은 셈(clashOf, 3 mm)으로 가려 수만 센다.
  *  당연히 가까운 짝은 위의 까닭에 둘을 더해 가른다 — 맞닿은 것(3 mm 안. 관·덕트가 벽·보 같은 부재에 닿은 것은 빼지 않는다: 여유가 아예 없는 것이다)과,
  *  이음쇠를 사이에 두고 이어진 설비(joined — 관계로 이어졌어도 나란히 가며 가까운 것은 빼지 않는다)
+ * 갈래마다의 거리(46차): ask.more를 주면 두 쪽의 요소마다 다른 거리를 한 번에 찾는다. 찾은 것은 규칙마다 따로 찾은 것을 합친 것과 같고,
+ *  여러 규칙에 걸린 짝은 한 번만 거리가 가장 큰 규칙으로 적는다(그것을 지키면 나머지도 지킨다)
  */
 import type { Mesh3d } from 'opencad-viewer3d';
 import type { ExpressId, TieData } from '../contracts';
@@ -63,6 +65,12 @@ export function partsOf(f: ClashFile): Part[] {
 export type FilePick = 'across' | 'within' | 'all' | readonly [number, number];
 /** 요소 고르기: 모두 · 설비 · 설비가 아닌 것 · 클래스 이름 */
 export type ClassPick = '' | '@mep' | '@built' | (string & {});
+export const PICKS: readonly (readonly [ClassPick, string])[] = [['', '모든 요소'], ['@mep', '설비'], ['@built', '설비가 아닌 요소']];
+/** 두 쪽의 요소와 그 사이에 두어야 할 거리(겹친 곳을 찾으면 0) */
+export interface Rule {
+  classes: readonly [ClassPick, ClassPick];
+  gap: number;
+}
 export interface ClashAsk {
   files: FilePick;
   classes: readonly [ClassPick, ClassPick];
@@ -70,7 +78,12 @@ export interface ClashAsk {
   least: number;
   /** 주면 겹친 곳이 아니라 면 사이가 이보다(m) 가까운 곳을 찾는다(45차) */
   gap?: number;
+  /** 가까운 곳을 찾을 때 classes·gap과 함께 볼 다른 규칙(거리는 m — 46차) */
+  more?: readonly Rule[];
 }
+export const rulesOf = (ask: ClashAsk): Rule[] => [{ classes: ask.classes, gap: ask.gap ?? 0 }, ...((ask.gap && ask.more) || [])];
+/** 맞는 규칙 가운데 거리가 가장 큰 것의 번호(같으면 앞의 것). 없으면 -1 */
+export const strictest = (rules: readonly Rule[], hit: (r: Rule, i: number) => boolean): number => rules.reduce((best, r, i) => (hit(r, i) && (best < 0 || r.gap > rules[best]!.gap) ? i : best), -1);
 
 /** 고른 파일들 사이에 드는 짝인지(a, b는 파일의 k) */
 export const picked = (pick: FilePick, a: number, b: number): boolean => (typeof pick === 'string' ? pick === 'all' || (pick === 'across') === (a !== b) : (pick[0] === a && pick[1] === b) || (pick[0] === b && pick[1] === a));
@@ -116,12 +129,14 @@ export interface ClashRow {
 export interface ClashResult {
   ask: ClashAsk;
   files: { k: number; name: string; client: ModelClient; tree: TreeModel; moved?: string }[];
-  /** 요소 번호 → 파일의 차례와 id, 갈래(TIE의 비트)와 고른 두 쪽(비트 — 0이면 관을 잇는지 보려고 넣은 것), 상자 */
+  /** 요소 번호 → 파일의 차례와 id, 갈래(TIE의 비트), 상자 */
   file: Uint16Array;
   id: Uint32Array;
   kind: Uint8Array;
-  side: Uint8Array;
   boxes: Float64Array;
+  /** 찾은 규칙들과, 두 요소에 걸리는 규칙의 번호(없으면 -1) */
+  rules: readonly Rule[];
+  rule(a: number, b: number): number;
   /** 짝의 수와 꺼내기(깊은 것부터) */
   count: number;
   row(i: number): ClashRow;
@@ -210,8 +225,11 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
   const file = new Uint16Array(total);
   const id = new Uint32Array(total);
   const kind = new Uint8Array(total);
-  /** 요소가 고른 두 쪽 가운데 어느 쪽에 드는지(비트) */
-  const side = new Uint8Array(total);
+  const rules = rulesOf(ask);
+  /** 규칙마다 어느 쪽에 드는지(비트)가 같은 요소끼리 한 모둠. 0번은 어느 쪽에도 들지 않는 것 — 관을 잇는지 보려고 넣는다 */
+  const sides: number[][] = [rules.map(() => 0)];
+  const groups = new Map<string, number>();
+  const side = new Uint16Array(total);
   const boxes = new Float64Array(total * 6);
   const meshes: Mesh3d[][] = [];
   const shut = new Uint8Array(total);
@@ -226,7 +244,14 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
       if (k & TIE.SKIP) continue;
       const cls = src.tree.nodeOf(p.id);
       const name = cls < 0 ? '' : src.tree.className(cls);
-      const s = (fits(ask.classes[0], k, name) ? 1 : 0) | (fits(ask.classes[1], k, name) ? 2 : 0);
+      const key = `${k & TIE.MEP} ${name}`;
+      let s = groups.get(key);
+      if (s === undefined) {
+        const own = rules.map(({ classes: [p, q] }) => (fits(p, k, name) ? 1 : 0) | (fits(q, k, name) ? 2 : 0));
+        s = sides.findIndex((x) => x.every((v, j) => v === own[j]));
+        if (s < 0) s = sides.push(own) - 1;
+        groups.set(key, s);
+      }
       if (s) elements++;
       // 떨어진 거리를 볼 때는 고르지 않은 이음쇠와 관도 나무에 넣는다: 고른 둘을 잇는지 본다
       else if (!ask.gap || !(k & (TIE.RUN | TIE.JOINT))) continue;
@@ -240,6 +265,10 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
       n++;
     }
   }
+  /** 두 모둠에 걸리는 규칙과, 모둠마다 가장 큰 거리 */
+  const law = sides.map((p) => sides.map((q) => strictest(rules, (_, i) => !!((p[i]! & 1 && q[i]! & 2) || (p[i]! & 2 && q[i]! & 1)))));
+  const rule = (a: number, b: number): number => law[side[a]!]![side[b]!]!;
+  const reach = law.map((row) => row.reduce((m, i) => (i < 0 ? m : Math.max(m, rules[i]!.gap)), 0));
   const tree = yield* BoxTree.grow(n, boxes.subarray(0, n * 6));
   const place = new Uint32Array(n);
   tree.order.forEach((e, i) => (place[e] = i));
@@ -307,7 +336,6 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
   const near: number[] = [];
   const far = ask.gap ?? 0;
   const wide = far ? WIDE + 3 : WIDE;
-  const limit = far - SAME;
   for (let at = 0; at < n; at++) {
     const a = tree.order[at]!;
     progress(at / n);
@@ -315,11 +343,14 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
     if (!side[a]) continue;
     near.length = 0;
     const A = boxes.subarray(a * 6, a * 6 + 6);
-    for (const b of tree.hits(A.map((v, k) => (k < 3 ? v - far : v + far)), near)) {
+    const wider = reach[side[a]!]!;
+    for (const b of tree.hits(A.map((v, k) => (k < 3 ? v - wider : v + wider)), near)) {
       if (place[b]! <= at) continue;
       const apart = file[a] !== file[b];
       if (!picked(ask.files, files[file[a]!]!.k, files[file[b]!]!.k)) continue;
-      if (!((side[a]! & 1 && side[b]! & 2) || (side[a]! & 2 && side[b]! & 1))) continue;
+      const own = rule(a, b);
+      if (own < 0) continue;
+      const limit = rules[own]!.gap - SAME;
       // 닫힌 것끼리는 상자가 세 축 모두 최소 깊이보다 깊이 겹쳐야 그 안에 공이 든다. 면이 끼면 상자의 두께가 0일 수 있고, 두 번 넣은 얇은 판은 최소 깊이보다 얇아도 찾는다
       const twin = [0, 1, 2, 3, 4, 5].every((k) => Math.abs(A[k]! - boxes[b * 6 + k]!) <= 1e-3);
       const lap = shut[a] && shut[b] ? ask.least : 0;
@@ -364,8 +395,9 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
     file: file.slice(0, n),
     id: id.slice(0, n),
     kind: kind.slice(0, n),
-    side: side.slice(0, n),
     boxes: boxes.slice(0, n * 6),
+    rules,
+    rule,
     count,
     row: (i) => {
       const o = order[i]! * wide;
@@ -453,9 +485,15 @@ export async function guidsOf(r: ClashResult, elements: Iterable<number>): Promi
   return out;
 }
 
-/** 결과 CSV. terms는 머리 줄의 맨 끝 칸에 적을 찾은 조건(clashpast.ts). 떨어진 짝이면 깊이 대신 거리와 두 점을 적는다. shift는 첫 모형의 원점 — 자리는 모형 좌표(m). 보기에서 옮겨 견준 파일이 있으면 끝에 옮긴 만큼을 적은 열 둘을 더한다(44차) */
-export async function clashCsv(r: ClashResult, rows: Iterable<number>, shift: readonly number[], text: (ko: string) => string, terms?: object): Promise<string> {
-  const list = Array.from(rows, (i) => r.row(i));
+/** 규칙의 글: 두 쪽의 요소와 거리 */
+export const ruleText = ({ classes, gap }: Rule, text: (ko: string) => string): string => `${classes.map((c) => text(PICKS.find(([v]) => v === c)?.[1] ?? c)).join(' ↔ ')} · ${gapText(gap)}`;
+
+type Cell = string | number;
+/**
+ * 저장할 표의 머리와 짝마다의 칸. 떨어진 짝이면 깊이 대신 거리와 두 점을 적는다. shift는 첫 모형의 원점 — 자리는 모형 좌표(m).
+ * 있을 때만 뒤에 더하는 칸: 보기에서 옮겨 견준 파일이 있으면 옮긴 만큼(44차), 규칙이 여럿이면 걸린 규칙, seen을 주면 살핀 때의 값(맨 끝 — 46차)
+ */
+export async function sheetOf(r: ClashResult, list: readonly ClashRow[], shift: readonly number[], text: (ko: string) => string, seen?: (x: ClashRow) => number | undefined): Promise<{ head: string[]; cells(x: ClashRow): Cell[] }> {
   const ids = new Set<number>();
   for (const x of list) ids.add(x.a).add(x.b);
   const guids = await guidsOf(r, ids);
@@ -467,11 +505,25 @@ export async function clashCsv(r: ClashResult, rows: Iterable<number>, shift: re
   const head = [...(far ? ['떨어진 거리 (mm)', '가까운 꼴', '당연히 가까움'] : ['깊이 (mm)', '겹친 꼴', '당연한 겹침']), '파일 1', '클래스 1', '이름 1', 'GlobalId 1', '파일 2', '클래스 2', '이름 2', 'GlobalId 2', ...(far ? ['X1 (m)', 'Y1 (m)', 'Z1 (m)', 'X2 (m)', 'Y2 (m)', 'Z2 (m)'] : ['X (m)', 'Y (m)', 'Z (m)'])];
   const moved = r.files.some((f) => f.moved);
   if (moved) head.push('파일 1을 옮긴 만큼', '파일 2를 옮긴 만큼');
+  const many = r.rules.length > 1;
+  if (many) head.push('걸린 규칙');
+  if (seen) head.push(far ? '살핀 거리 (mm)' : '살핀 깊이 (mm)');
   const by = (e: number): string => text(r.files[r.file[e]!]!.moved ?? '');
-  return toCsv([
-    [...head.map(text), ...(terms ? [`${text('찾은 조건')} ${JSON.stringify(terms)}`] : [])],
-    ...list.map((x) => [far || x.depth > 0 ? Number(Math.abs(x.depth * 1000).toFixed(1)) : '', text(KINDS[x.kind]), x.why ? text(WHYS[x.why]!) : '', ...whom(x.a), ...whom(x.b), ...[...x.at, ...(x.to ?? [])].map((v, k) => Number((v + shift[k % 3]!).toFixed(3))), ...(moved ? [by(x.a), by(x.b)] : []), ...(terms ? [''] : [])]),
-  ]);
+  return {
+    head: head.map(text),
+    cells: (x) => [far || x.depth > 0 ? Number(Math.abs(x.depth * 1000).toFixed(1)) : '', text(KINDS[x.kind]), x.why ? text(WHYS[x.why]!) : '', ...whom(x.a), ...whom(x.b), ...[...x.at, ...(x.to ?? [])].map((v, k) => Number((v + shift[k % 3]!).toFixed(3))), ...(moved ? [by(x.a), by(x.b)] : []), ...(many ? [ruleText(r.rules[r.rule(x.a, x.b)]!, text)] : []), ...(seen ? [mmCell(seen(x))] : [])],
+  };
+}
+/** 살핀 때의 값(떨어진 짝은 -를 붙여 기억한다) */
+export const mmCell = (v: number | undefined): Cell => (v === undefined ? '' : Math.abs(v));
+/** 찾은 조건을 머리 줄의 맨 끝 칸 이름에 적은 CSV(clashpast.ts가 읽는다) */
+export const withTerms = (head: string[], rows: Cell[][], text: (ko: string) => string, terms?: object): string => toCsv(terms ? [[...head, `${text('찾은 조건')} ${JSON.stringify(terms)}`], ...rows.map((x) => [...x, ''])] : [head, ...rows]);
+
+/** 결과 CSV */
+export async function clashCsv(r: ClashResult, rows: Iterable<number>, shift: readonly number[], text: (ko: string) => string, terms?: object, seen?: (x: ClashRow) => number | undefined): Promise<string> {
+  const list = Array.from(rows, (i) => r.row(i));
+  const { head, cells } = await sheetOf(r, list, shift, text, seen);
+  return withTerms(head, list.map(cells), text, terms);
 }
 
 /** 볼 만큼의 반지름(m): 작은 쪽 요소가 들되, 긴 배관이면 부딪힌 자리 둘레만. 떨어진 짝은 치수선이 점으로 보이지 않게 틈의 여덟 배까지 다가간다 */

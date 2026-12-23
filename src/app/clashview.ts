@@ -1,16 +1,18 @@
 /**
  * 오른쪽 패널의 「간섭」 탭(43차): 견줄 파일·요소·최소 깊이를 고르고, 실제로 겹친 짝을 깊은 것부터 보인다. 누르면 그 자리로 가서 두 요소를 색으로 가른다.
  * 45차: 「가까운 곳」을 고르면 겹치지 않고 정한 거리보다 가까운 짝을 가까운 것부터 보이고, 누르면 가장 가까운 두 점을 잇는 치수선도 그린다.
- * 앞에 저장한 CSV를 고르면 그것과 견준 갈래로 목록을 바꾼다(clashpast.ts).
+ * 앞에 저장한 CSV를 고르면 그것과 견준 갈래로 목록을 바꾼다(clashpast.ts). 견준 것도 CSV로 저장해 다음에 이어 쓰고, CSV에 적힌 살핌 표시는 눌러야 가져온다(46차).
+ * 46차: 가까운 곳의 거리를 두 쪽의 요소마다 다르게 적어 한 번에 찾는다. 이슈로 적은 짝(이슈 설명의 두 GlobalId)을 알아본다.
  * 셈은 clash.ts, 깊이는 clashgeom.ts, 거리는 gapgeom.ts. 앱에 손대는 일은 ClashHost로만. 탭을 열 때 나눠 받는다.
  */
 import { trackExport } from 'opencad-site-kit/analytics';
 import type { Viewer3d } from 'opencad-viewer3d';
 import type { Rgba } from '../contracts';
-import { clashCsv, guidsOf, inTurns, KINDS, LEAST, named, runClashes, sizeText, viewRadius, WHYS, type ClashAsk, type ClashFile, type ClashResult, type ClashRow, type ClassPick, type FilePick } from './clash';
+import type { BcfTopic } from './bcf';
+import { clashCsv, guidsOf, inTurns, KINDS, LEAST, named, PICKS, ruleText, runClashes, sizeText, viewRadius, WHYS, type ClashAsk, type ClashFile, type ClashResult, type ClashRow, type ClassPick, type FilePick, type Rule } from './clash';
 import { aim, MOST } from './clashaim';
 import { finish, trianglesOf } from './clashgeom';
-import { comparePast, GROUPS, PastError, readPast, REASONS, termsOf, type Diff, type Group, type Past, type PastSide, type Terms } from './clashpast';
+import { comparePast, GROUPS, PastError, readPast, REASONS, termsOf, turnsCsv, type Diff, type Group, type Past, type PastSide, type Terms } from './clashpast';
 import { NEAR_KEY, pairKey, SeenPairs, type SeenState } from './clashseen';
 import { csvBlob } from './csv';
 import { data, h } from './dom';
@@ -33,6 +35,20 @@ export interface ClashHost extends ResultHost {
   viewer(): Viewer3d | null;
   /** 측정하는 중인지. stop이면 끝낸다 */
   measuring(stop?: boolean): boolean;
+  /** 연 BCF의 이슈들과, 그 하나를 이슈 탭에서 여는 일(46차) */
+  issues(): readonly BcfTopic[];
+  openIssue(t: BcfTopic): void;
+}
+
+/** 짝 열쇠 → 그 짝을 적은 이슈들: 「이슈로 적기」가 설명에 적는 두 요소의 GlobalId로 안다. 둘보다 적거나 많으면 어느 짝인지 몰라 뺀다 */
+function issuesByPair(topics: readonly BcfTopic[]): Map<string, BcfTopic[]> {
+  const by = new Map<string, BcfTopic[]>();
+  for (const t of topics) {
+    const ids = t.description.split(/[^\w$]+/).filter((x) => /^[0-3][\w$]{21}$/.test(x));
+    const key = ids.length === 2 ? pairKey(ids[0], ids[1]) : null;
+    if (key) (by.get(key) ?? by.set(key, []).get(key)!).push(t);
+  }
+  return by;
 }
 
 type Chip = 'cross' | 'in' | 'same' | 'gap' | 'touch';
@@ -42,7 +58,7 @@ const SHORT: Record<Chip, string> = { cross: '파고듦', in: '안에 듦', same
 /** 찾은 것에 따라 다른 화면 글: 겹친 곳과 가까운 곳(45차) */
 interface Words {
   chips: [Chip, (n: string) => string][];
-  found(n: string, pairs: string, least: string): string;
+  found(n: string, pairs: string, least: string | null): string;
   none: string;
   usual: string;
   kept(n: string): string;
@@ -83,7 +99,7 @@ const NEAR: Words = {
     ['gap', (n) => `떨어짐 ${n}개`],
     ['touch', (n) => `맞닿음 ${n}개`],
   ],
-  found: (n, pairs, least) => `요소 ${n}개에서 ${least}보다 가까운 짝 ${pairs}개`,
+  found: (n, pairs, least) => (least ? `요소 ${n}개에서 ${least}보다 가까운 짝 ${pairs}개` : `요소 ${n}개에서 정한 거리보다 가까운 짝 ${pairs}개`),
   none: '이보다 가까운 곳을 찾지 못했습니다.',
   usual: '당연히 가까움',
   kept: (n) => `당연히 가까운 짝 ${n}개를 함께 보입니다.`,
@@ -125,6 +141,12 @@ export class ClashPanel {
   /** 가까운 곳을 찾을지와 그 거리(m). 처음 값 50 mm는 스스로 정한 것이다 */
   private near = false;
   private gap = 0.05;
+  /** 가까운 곳에서 폼의 첫 줄과 함께 찾을 다른 거리들(46차) */
+  private more: readonly Rule[] = [];
+  /** 규칙이 여럿인 결과에서 모든 요소의 겹친 곳을 보러 갔을 때, 돌아올 첫 줄의 요소 */
+  private first: ClashAsk['classes'] | null = null;
+  /** 이슈로 적은 짝(이슈가 바뀌면 비운다) */
+  private noted: Map<string, BcfTopic[]> | null = null;
   private chip: Chip | null = null;
   /** 당연한 겹침도 보기 · 요소마다 묶기 */
   private natural = false;
@@ -182,6 +204,17 @@ export class ClashPanel {
     if (typeof this.ask.files !== 'string' && !this.ask.files.every(has)) this.ask = { ...this.ask, files: 'across' };
     this.stale = !!this.result;
     this.draw();
+  }
+
+  /** 이슈를 더하거나 고치거나 BCF를 열고 닫았을 때 */
+  issued(): void {
+    this.noted = null;
+    for (const list of this.marks.values()) for (const write of list) write();
+  }
+
+  private issuesOf(key: string | null): readonly BcfTopic[] {
+    this.noted ??= issuesByPair(this.host.issues());
+    return (key && this.noted.get(key)) || [];
   }
 
   /** 3D의 강조가 꺼졌을 때(앱도 숨기기·색칠·Esc로 끈다) */
@@ -299,8 +332,14 @@ export class ClashPanel {
 
   /** 겹친 곳이나 가까운 곳을 폼에 고른 대로 찾는다 */
   private find(near: boolean): void {
-    this.near = near;
+    this.turn(near);
     void this.run(this.wanted());
+  }
+
+  private turn(near: boolean): void {
+    if (near && this.first && !this.ask.classes.some(Boolean)) this.ask = { ...this.ask, classes: this.first };
+    this.first = null;
+    this.near = near;
   }
 
   /** 앞에 찾은 조건으로 찾는다. 그때의 파일이 지금 없으면 다른 파일끼리 */
@@ -309,8 +348,12 @@ export class ClashPanel {
     const ends = typeof t.pick === 'string' ? [] : t.pick.map((i) => now.find((f) => f.name === t.files[i])?.k);
     const files: FilePick = typeof t.pick === 'string' ? t.pick : ends.includes(undefined) ? 'across' : (ends as [number, number]);
     const near = t.find === 'gap';
-    if (near) this.gap = t.mm / 1000;
+    if (near) {
+      this.gap = t.mm / 1000;
+      this.more = (t.more ?? []).map(({ classes, mm }) => ({ classes, gap: mm / 1000 }));
+    }
     this.ask = { files, classes: t.classes, least: near ? this.ask.least : t.mm / 1000 };
+    this.first = null;
     this.find(near);
   }
 
@@ -324,7 +367,7 @@ export class ClashPanel {
 
   /** 폼에 고른 대로 찾을 것 */
   private wanted(): ClashAsk {
-    return this.near ? { ...this.ask, least: LEAST, gap: this.gap } : this.ask;
+    return this.near ? { ...this.ask, least: LEAST, gap: this.gap, more: this.more } : this.ask;
   }
 
   // ───────────────────────── 화면 ─────────────────────────
@@ -343,9 +386,11 @@ export class ClashPanel {
     const w = wordsOf(r);
     const why = new Map<number, number>();
     const count = { cross: 0, in: 0, same: 0, gap: 0, touch: 0 };
+    const caught = r.rules.map(() => 0);
     for (let i = 0; i < r.count; i++) {
       const x = r.row(i);
       if (x.why) why.set(x.why, (why.get(x.why) ?? 0) + 1);
+      if (!x.why || this.natural) caught[r.rule(x.a, x.b)]!++;
       if ((!x.why || this.natural) && !(this.unseen && this.state(x) === 'seen')) count[chipOf(x)]++;
     }
     const usual = [...why.values()].reduce((a, b) => a + b, 0);
@@ -411,10 +456,13 @@ export class ClashPanel {
     tally();
     const note = (...text: (Node | string | null)[]): HTMLElement => h('p', { class: 'note' }, ...text);
     const failed = r.failed.length;
-    const save = action('CSV 저장', () => void this.saveCsv(r, shown()), { title: '찾은 짝들을 CSV 파일에 적습니다. 다음에 이 파일을 골라 견줄 수 있습니다' });
+    const save = action('CSV 저장', () => void this.saveCsv(r, shown()), {
+      title: this.diff ? '견준 결과를 상태·앞의 값·까닭과 함께 CSV 파일에 적습니다. 다음에 이 파일을 골라 이어서 견줄 수 있습니다' : '찾은 짝들과 살핌 표시를 CSV 파일에 적습니다. 다음에 이 파일을 골라 견줄 수 있습니다',
+    });
     this.el.replaceChildren(
       form,
-      h('p', { class: 'note', role: 'status' }, w.found(fmtCount(r.elements), fmtCount(pairs), `${mm(r.ask.gap ?? 0)} mm`)),
+      h('p', { class: 'note', role: 'status' }, w.found(fmtCount(r.elements), fmtCount(pairs), r.rules.length > 1 ? null : `${mm(r.ask.gap ?? 0)} mm`)),
+      ...(r.rules.length > 1 ? [note(...r.rules.flatMap((x, i) => [i ? ' · ' : null, ...this.rule(x), ': ', h('span', {}, `${fmtCount(caught[i]!)}개`)]))] : []),
       ...(this.stale ? [note('찾은 뒤에 바뀐 내용은 들어 있지 않습니다.', ' ', action('다시 찾기', () => void this.run(this.wanted())))] : []),
       ...(r.over ? [note(`겹친 짝 ${fmtCount(r.over)}개는 넣지 않았습니다.`, ' ', action('겹친 곳 찾기', () => this.overlaps(r)))] : []),
       ...(usual
@@ -487,18 +535,51 @@ export class ClashPanel {
       about.textContent = d.groups[g].length ? TURNS[g][1] : '두 결과에 모두 짝이 없습니다.';
       show(d.groups[g]);
     };
-    const chips = GROUPS.map((g) => action(TURNS[g][0](fmtCount(d.groups[g].length)), () => pick(g), { disabled: !d.groups[g].length }));
+    const chips = GROUPS.map((g) => action(TURNS[g][0](fmtCount(d.groups[g].length)), () => pick(g), { disabled: !d.groups[g].length, 'data-key': g }));
     pick(this.group);
     const { terms } = d.past;
     return [
       h('p', { class: 'note' }, data(d.past.name), ' ', h('span', {}, `앞에 저장한 짝 ${fmtCount(d.past.rows.length)}개와 견줬습니다.`)),
       ...d.notes.map((t) => h('p', { class: 'note' }, t)),
+      ...this.offer(d.past),
       h('div', { class: 'compare-acts' }, terms && d.apart ? action('앞 조건으로 찾기', () => this.again(terms), { title: '파일·요소·값을 앞에 찾을 때와 같게 고르고 다시 찾습니다' }) : null, save, this.leave()),
       h('div', { class: 'compare-acts', role: 'group', 'aria-label': '결과로 거르기' }, ...chips.filter((_, i) => d.groups[GROUPS[i]!].length || GROUPS[i] !== 'lapped')),
       about,
       list,
       more,
     ];
+  }
+
+  /** CSV에 살핀 것으로 적혔는데 이 브라우저에는 없는 짝이 있으면 가져올지 묻는다. 있는 표시는 바꾸지 않는다 */
+  private offer(past: Past): HTMLElement[] {
+    const store = this.seen[past.near ? 1 : 0];
+    const fresh = [...past.seen.keys()].filter((k) => store.at(k) === undefined).length;
+    if (!fresh) return [];
+    const take = action(
+      '살핌 가져오기',
+      () => {
+        if (store.take(past.seen)) this.host.notify('info', `살핌 표시 ${fmtCount(fresh)}개를 이 브라우저에 더했습니다.`);
+        else this.unkept();
+        this.host.spot(null);
+        this.draw();
+        this.el.querySelector<HTMLElement>(`[data-key="${this.group}"]`)?.focus();
+      },
+      { title: '이 브라우저에 없는 표시만 더합니다. 이미 있는 표시는 바꾸지 않습니다' },
+    );
+    return [h('p', { class: 'note' }, h('span', {}, `이 CSV에는 이 브라우저에 없는 살핌 표시가 ${fmtCount(fresh)}개 있습니다.`), ' ', take)];
+  }
+
+  private unkept(): void {
+    this.host.notify('info', '살핌 표시를 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.');
+  }
+
+  /** 규칙 하나: 두 쪽의 요소와 거리 */
+  private rule({ classes, gap }: Rule): (Node | string)[] {
+    const one = (c: ClassPick): HTMLElement => {
+      const word = PICKS.find(([v]) => v === c)?.[1];
+      return h('span', { translate: word ? null : 'no' }, word ?? c);
+    };
+    return [one(classes[0]), ' ↔ ', one(classes[1]), ' ', h('span', { translate: 'no' }, `${mm(gap)} mm`)];
   }
 
   /** 앞에 적힌 깊이나 거리 */
@@ -517,16 +598,18 @@ export class ClashPanel {
       dot.style.background = cssColor(COLORS[i]!);
       return h('span', { class: 'clash-who' }, dot, h('span', {}, data(s.name || s.guid, 'name'), ' ', h('span', { class: 'cls dim', translate: 'no' }, s.cls), s.file ? h('span', { class: 'dim' }, ' · ', data(s.file)) : null));
     };
+    const key = pairKey(sides[0].guid, sides[1].guid);
+    const issued = this.issueBadge(key);
     const show = (): void => {
       if (here.length) this.light(r, here, li, { title: '앞에 찾은 짝', size: mm === null ? '-' : `${mm} mm` });
     };
     const li = foldRow(
-      [h('span', { class: 'compare-line' }, h('span', { class: 'badge clash-depth', translate: 'no' }, mm === null ? '-' : `${mm} mm`), why ? h('span', { class: 'badge clash-plain' }, wordsOf(r).usual) : null), who(sides[0], 0), who(sides[1], 1), d.then[j] ? h('span', { class: 'sub' }, REASONS[d.then[j]!]!) : null],
+      [h('span', { class: 'compare-line' }, h('span', { class: 'badge clash-depth', translate: 'no' }, mm === null ? '-' : `${mm} mm`), why ? h('span', { class: 'badge clash-plain' }, wordsOf(r).usual) : null, issued), who(sides[0], 0), who(sides[1], 1), d.then[j] ? h('span', { class: 'sub' }, REASONS[d.then[j]!]!) : null],
       () =>
         h(
           'div',
           { class: 'compare-detail' },
-          h('table', { class: 'set-table rel-table' }, h('tbody', {}, ...sides.map((s) => h('tr', {}, h('th', { scope: 'row', translate: 'no' }, 'GlobalId'), h('td', { translate: 'no' }, s.guid || '-'))))),
+          h('table', { class: 'set-table rel-table' }, h('tbody', {}, ...sides.map((s) => h('tr', {}, h('th', { scope: 'row', translate: 'no' }, 'GlobalId'), h('td', { translate: 'no' }, s.guid || '-')))), this.issueLines(key)),
           here.length ? h('div', { class: 'compare-acts' }, action('다시 보기', show, { title: '지금 파일에 있는 요소를 색으로 가리고 그리로 갑니다' }), this.host.narrow() ? action('3D에서 보기', () => this.host.peek()) : null) : null,
         ),
       show,
@@ -534,15 +617,46 @@ export class ClashPanel {
     return li;
   }
 
+  /** 짝의 표시를 쓰고, 표시가 바뀌면(살핌·이슈) 다시 쓰게 둔다 */
+  private watch(key: string | null, write: () => void): void {
+    write();
+    if (key) (this.marks.get(key) ?? this.marks.set(key, []).get(key)!).push(write);
+  }
+
+  /** 이슈로 적은 짝의 표시 */
+  private issueBadge(key: string | null): HTMLElement {
+    const badge = h('span', { class: 'badge clash-plain' }, '이슈로 적음');
+    this.watch(key, () => void (badge.hidden = !this.issuesOf(key).length));
+    return badge;
+  }
+
+  /** 자세한 칸에 적는, 이 짝을 적은 이슈의 줄들 */
+  private issueLines(key: string | null): HTMLElement {
+    const body = h('tbody');
+    this.watch(key, () =>
+      body.replaceChildren(
+        ...this.issuesOf(key).map((t) => {
+          const go = h('button', { type: 'button', class: 'rel-go', title: '이 이슈로 가기' }, data(t.title || t.guid));
+          go.addEventListener('click', () => this.host.openIssue(t));
+          return h('tr', {}, h('th', { scope: 'row' }, '이슈'), h('td', {}, go, ...(t.status ? [' ', h('span', { class: 'badge' }, data(t.status))] : [])));
+        }),
+      ),
+    );
+    return body;
+  }
+
   private pickOpen(r: ClashResult): HTMLElement | null {
     const own = r.open.filter((e) => r.files[r.file[e]!]!.k === 0).map((e) => r.id[e]!);
     return own.length ? action('이 요소 고르기', () => this.host.select(own, false), { title: '처음 연 파일의 닫히지 않은 요소를 고릅니다' }) : null;
   }
 
-  /** 떨어진 거리를 본 파일과 요소에서 겹친 곳을 찾는다 */
+  /** 떨어진 거리를 본 파일과 요소에서 겹친 곳을 찾는다. 거리의 규칙이 여럿이면 모든 요소에서 */
   private overlaps(r: ClashResult): void {
-    this.near = false;
-    void this.run({ files: r.ask.files, classes: r.ask.classes, least: this.ask.least });
+    const many = r.rules.length > 1;
+    this.turn(false);
+    this.first = many ? r.ask.classes : null;
+    this.ask = { ...this.ask, files: r.ask.files, classes: many ? ['', ''] : r.ask.classes };
+    void this.run(this.ask);
   }
 
   /** 견줄 것 고르기 */
@@ -563,21 +677,58 @@ export class ClashPanel {
     const names = new Set<string>();
     for (const f of files) for (const id of new Set(f.tree.t.cls)) names.add(f.tree.className(f.tree.t.cls.indexOf(id)));
     const classes = [...names].filter((n) => /^Ifc/.test(n) && !/^Ifc(Project|Site|Building|BuildingStorey|Space|SpatialZone|OpeningElement|OpeningStandardCase|Grid|Annotation)$/.test(n)).sort();
-    const sides = this.ask.classes.map((now, i) => {
-      const s = h('select', { 'aria-label': i ? '둘째 쪽 요소' : '첫째 쪽 요소' });
-      for (const [v, label] of [['', '모든 요소'], ['@mep', '설비'], ['@built', '설비가 아닌 요소']] as const) s.append(h('option', { value: v }, label));
-      for (const c of classes) s.append(h('option', { value: c, translate: 'no' }, c));
-      s.value = classes.includes(now) || now.startsWith('@') ? now : '';
-      return s;
-    });
+    const sidesOf = (picked: readonly ClassPick[]): HTMLSelectElement[] =>
+      picked.map((now, i) => {
+        const s = h('select', { 'aria-label': i ? '둘째 쪽 요소' : '첫째 쪽 요소' });
+        for (const [v, label] of PICKS) s.append(h('option', { value: v }, label));
+        // 고른 클래스가 지금 파일에 없어도 남긴다: 조용히 「모든 요소」가 되면 엉뚱한 짝까지 나온다
+        for (const c of !now || now.startsWith('@') || classes.includes(now) ? classes : [now, ...classes]) s.append(h('option', { value: c, translate: 'no' }, c));
+        s.value = now;
+        return s;
+      });
+    const pairOf = (sides: HTMLSelectElement[], name: string): HTMLElement => h('div', { class: 'clash-pair', role: 'group', 'aria-label': name }, sides[0]!, h('span', { 'aria-hidden': 'true' }, '↔'), sides[1]!);
+    const picksOf = (sides: HTMLSelectElement[]): [ClassPick, ClassPick] => [sides[0]!.value, sides[1]!.value];
+    const sides = sidesOf(this.ask.classes);
     const least = h('input', { type: 'text', inputmode: 'decimal', 'aria-describedby': 'clash-said' });
     const label = h('span', {});
     const said = h('span', { id: 'clash-said', class: 'sub', role: 'status' });
     const go = h('button', { type: 'submit', class: 'mini clash-go' }, '간섭 찾기');
     const size = h('label', { class: 'clash-least' }, label, least, h('span', { translate: 'no' }, 'mm'), said);
+    /** 둘째 줄부터의 거리 */
+    let lines: { el: HTMLElement; sides: HTMLSelectElement[]; input: HTMLInputElement; said: HTMLElement }[] = [];
+    const rest = h('div', { class: 'clash-more' });
+    let made = 0;
+    const addLine = ({ classes: picked, gap }: Rule): (typeof lines)[number] => {
+      const own = sidesOf(picked);
+      const id = `clash-said-${++made}`;
+      const input = h('input', { type: 'text', inputmode: 'decimal', value: mm(gap), 'aria-describedby': id });
+      const told = h('span', { id, class: 'sub', role: 'status' });
+      const drop = action('빼기', () => {
+        const at = lines.indexOf(line);
+        lines = lines.filter((x) => x !== line);
+        line.el.remove();
+        take();
+        (lines[at] ?? lines.at(-1))?.input.focus();
+        if (!lines.length) add.focus();
+      });
+      const line = { el: h('div', { class: 'clash-rule' }, pairOf(own, '견줄 요소'), h('div', { class: 'clash-least' }, h('label', { class: 'clash-least' }, h('span', {}, '떨어진 거리'), input, h('span', { translate: 'no' }, 'mm')), drop, told)), sides: own, input, said: told };
+      lines.push(line);
+      rest.append(line.el);
+      return line;
+    };
+    this.more.forEach(addLine);
+    const add = action(
+      '거리 더하기',
+      () => {
+        addLine({ classes: ['', ''], gap: this.gap }).sides[0]!.focus();
+        take();
+      },
+      { title: '요소의 종류마다 다른 거리를 적어 한 번에 찾습니다. 여러 줄에 걸린 짝은 거리가 가장 큰 줄로 적습니다' },
+    );
     const modes = [false, true].map((near) =>
       action(near ? '가까운 곳' : '겹친 곳', () => {
-        this.near = near;
+        this.turn(near);
+        this.ask.classes.forEach((c, i) => (sides[i]!.value = c));
         mode();
       }),
     );
@@ -589,40 +740,51 @@ export class ClashPanel {
       least.value = mm(this.near ? this.gap : this.ask.least);
       least.removeAttribute('aria-invalid');
       said.textContent = '';
+      rest.hidden = add.hidden = !this.near;
     };
     mode();
     const form = h(
       'form',
       { class: 'clash-form', novalidate: true },
       files.length > 1 ? h('label', { class: 'field' }, h('span', {}, '견줄 파일'), pick) : null,
-      h('div', { class: 'clash-pair', role: 'group', 'aria-label': '견줄 요소' }, sides[0]!, h('span', { 'aria-hidden': 'true' }, '↔'), sides[1]!),
+      pairOf(sides, '견줄 요소'),
       h('div', { class: 'compare-acts', role: 'group', 'aria-label': '찾을 것' }, ...modes),
       size,
+      rest,
+      add,
       h('div', { class: 'compare-acts' }, go, this.past ? null : action('앞 결과와 견주기', () => this.input.click(), { class: 'mini clash-past', title: '앞에 저장한 간섭 CSV를 골라 새로 생긴 짝과 풀린 짝을 가립니다. 지금 결과가 없으면 그 CSV에 적힌 조건으로 찾습니다' })),
       this.input,
     );
-    const asked = (): Pick<ClashAsk, 'files' | 'classes'> => ({ files: files.length > 1 ? (JSON.parse(pick.value) as FilePick) : 'across', classes: [sides[0]!.value as ClassPick, sides[1]!.value as ClassPick] });
-    // 찾기 전에 겹친 파일이 바뀌어 폼을 새로 그려도 고른 것이 남는다
-    const take = (): ReturnType<typeof readNumber> => {
-      const r = readNumber(least.value, 'mm');
+    const asked = (): Pick<ClashAsk, 'files' | 'classes'> => ({ files: files.length > 1 ? (JSON.parse(pick.value) as FilePick) : 'across', classes: picksOf(sides) });
+    const sizeOf = (input: HTMLInputElement): { v: number; bad?: undefined } | { v?: undefined; bad: string } => {
+      const { v, note } = readNumber(input.value, 'mm');
+      return v === undefined ? { bad: note! } : v < 0.1 ? { bad: '0.1 이상으로 넣어 주세요' } : { v: v / 1000 };
+    };
+    // 찾기 전에 겹친 파일이 바뀌어 폼을 새로 그려도 고른 것이 남는다. 읽지 못한 칸들을 준다
+    const take = (): { input: HTMLInputElement; said: HTMLElement; bad: string }[] => {
       this.ask = { ...asked(), least: this.ask.least };
-      if (r.v !== undefined && r.v >= 0.1) {
-        if (this.near) this.gap = r.v / 1000;
-        else this.ask.least = r.v / 1000;
+      const first = sizeOf(least);
+      if (first.v && this.near) this.gap = first.v;
+      else if (first.v) this.ask.least = first.v;
+      const all = [{ input: least, said, bad: first.bad }];
+      if (this.near) {
+        this.more = lines.map(({ sides: own, input }, i) => ({ classes: picksOf(own), gap: sizeOf(input).v ?? this.more[i]?.gap ?? this.gap }));
+        all.push(...lines.map((x) => ({ input: x.input, said: x.said, bad: sizeOf(x.input).bad })));
       }
-      return r;
+      return all.filter((x): x is typeof x & { bad: string } => !!x.bad);
     };
     form.addEventListener('change', take);
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const { v, note } = take();
-      if (v === undefined || v < 0.1) {
-        said.textContent = v === undefined ? note! : '0.1 이상으로 넣어 주세요';
-        least.setAttribute('aria-invalid', 'true');
-        least.focus();
-        return;
+      const [bad] = take();
+      for (const x of [{ input: least, said }, ...lines]) {
+        x.input.removeAttribute('aria-invalid');
+        x.said.textContent = '';
       }
-      void this.run(this.wanted());
+      if (!bad) return void this.run(this.wanted());
+      bad.said.textContent = bad.bad;
+      bad.input.setAttribute('aria-invalid', 'true');
+      bad.input.focus();
     });
     return form;
   }
@@ -645,11 +807,13 @@ export class ClashPanel {
     const w = wordsOf(r);
     const key = this.keyOf(x);
     const seen = h('span', { class: 'badge clash-plain' });
+    const rule = r.rules.length > 1 ? r.rules[r.rule(x.a, x.b)]! : null;
     const li = foldRow(
       [
-        h('span', { class: 'compare-line' }, h('span', { class: 'badge clash-depth', translate: 'no' }, sizeText(x)), h('span', { class: 'badge clash-plain' }, SHORT[chipOf(x)]), x.why ? h('span', { class: 'badge clash-plain' }, w.usual) : null, seen),
+        h('span', { class: 'compare-line' }, h('span', { class: 'badge clash-depth', translate: 'no' }, sizeText(x)), h('span', { class: 'badge clash-plain' }, SHORT[chipOf(x)]), x.why ? h('span', { class: 'badge clash-plain' }, w.usual) : null, seen, this.issueBadge(key)),
         this.who(r, x.a, COLORS[0]),
         this.who(r, x.b, COLORS[1]),
+        rule && h('span', { class: 'sub' }, ...this.rule(rule)),
         more,
       ],
       () => {
@@ -677,6 +841,7 @@ export class ClashPanel {
               x.why ? line(w.usual, WHYS[x.why]!) : null,
               line(x.to ? '가장 가까운 두 점' : '자리', ...(x.to ? [x.at, x.to] : [x.at]).map((p) => h('div', { translate: 'no' }, `${p.map((v, k) => (v + shift[k]!).toFixed(3)).join(', ')} m`))),
             ),
+            this.issueLines(key),
           ),
           h(
             'div',
@@ -697,14 +862,13 @@ export class ClashPanel {
       li.firstElementChild!.classList.toggle('seen', now === 'seen');
       li.querySelector('.clash-mark')?.setAttribute('aria-pressed', String(now === 'seen'));
     };
-    write();
-    if (key) (this.marks.get(key) ?? this.marks.set(key, []).get(key)!).push(write);
+    this.watch(key, write);
     return li;
   }
 
   /** 살핌을 적거나 지운다. 누른 줄은 「살핀 것 숨기기」여도 그 자리에 두어 초점과 차례를 잃지 않는다 */
   private mark(key: string, depth: number | null, tally: () => void): void {
-    if (!this.seen[this.result!.ask.gap ? 1 : 0].set(key, depth)) this.host.notify('info', '살핌 표시를 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.');
+    if (!this.seen[this.result!.ask.gap ? 1 : 0].set(key, depth)) this.unkept();
     for (const write of this.marks.get(key) ?? []) write();
     tally();
   }
@@ -778,13 +942,16 @@ export class ClashPanel {
     const own = [x.a, x.b].filter((e) => r.files[r.file[e]!]!.k === 0).map((e) => r.id[e]!);
     // 옮겨 맞춘 파일은 받는 사람이 그대로 겹치면 이 자리에서 부딪히지 않는다(44차)
     const moved = [...new Set(both.map((o) => r.files[o.file]!))].flatMap((f) => (f.moved ? [`${f.name}: ${uiText(f.moved)}`] : []));
-    this.host.issue(own, `${uiText(wordsOf(r).title)}: ${both.map((o) => o.name || o.cls).join(' ↔ ')}`, [`${uiText(KINDS[x.kind])} · ${sizeText(x)}`, ...say, ...moved].join('\n'), 'Clash');
+    this.host.issue(own, `${uiText(wordsOf(r).title)}: ${both.map((o) => o.name || o.cls).join(' ↔ ')}`, [`${uiText(KINDS[x.kind])} · ${sizeText(x)}`, ...say, ...(r.rules.length > 1 ? [`${uiText('걸린 규칙')}: ${ruleText(r.rules[r.rule(x.a, x.b)]!, uiText)}`] : []), ...moved].join('\n'), 'Clash');
   }
 
   private async saveCsv(r: ClashResult, rows: number[]): Promise<void> {
     try {
-      const csv = await clashCsv(r, rows, this.host.index()?.shift ?? [0, 0, 0], uiText, termsOf(r, { only: this.chip, usual: this.natural, unseen: this.unseen }));
-      if (await this.host.save(csvBlob(csv), this.host.exportName('csv', uiText(wordsOf(r).title)))) trackExport('csv');
+      const [d, shift] = [this.diff, this.host.index()?.shift ?? [0, 0, 0]];
+      const store = this.seen[r.ask.gap ? 1 : 0];
+      const csv = d ? await turnsCsv(d, r, shift, uiText, { at: (key) => store.at(key), keyOf: (x) => this.keyOf(x) }) : await clashCsv(r, rows, shift, uiText, termsOf(r, { only: this.chip, usual: this.natural, unseen: this.unseen }), (x) => store.at(this.keyOf(x)));
+      // 앞에 저장한 파일과 이름이 같으면 덮어쓰기 쉽다
+      if (await this.host.save(csvBlob(csv), this.host.exportName('csv', uiText(wordsOf(r).title) + (d ? `-${uiText('견준 결과')}` : '')))) trackExport('csv');
     } catch {
       this.host.notify('error', 'CSV 파일을 저장하지 못했습니다.');
     }

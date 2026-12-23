@@ -25,6 +25,20 @@
 .clash-least input {
   width: 72px;
 }
+/* 둘째 줄부터의 거리(46차): 줄마다 두 쪽의 요소와 거리 */
+.clash-more:not([hidden]):not(:empty) {
+  display: grid;
+  gap: 6px;
+}
+.clash-rule {
+  display: grid;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-soft);
+}
+.clash-form > .mini {
+  justify-self: start;
+}
 .clash-who {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
