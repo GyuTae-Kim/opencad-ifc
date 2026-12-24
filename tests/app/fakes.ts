@@ -35,6 +35,8 @@ export class FakeWorker implements WorkerLike {
 
 /** 약속·시계 한 바퀴 기다리기(손님이 워커를 만든 뒤 보낸다) */
 export const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+/** 기다리지 않고 이벤트 루프를 한 바퀴 돈다. Node는 0초 타이머도 1 ms 넘게 놀리므로, 약속(Promise)만 이어지는 일은 이것으로 본다(합치기 창 시험 3.5초 가운데 2초가 그렇게 노는 시간이었다) */
+export const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
 
 /**
  * 조건이 참이 될 때까지 기다린다(30초가 넘으면 그 조건을 적어 실패). 20차: 전에는 짧은 틱을 정한 번수(5~500)만 기다려, 다른 작업으로 바쁜 기계에서
@@ -43,6 +45,11 @@ export const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
  */
 const IDLE = process.env.CI ? 8_000 : 4_000;
 export async function until(ok: () => unknown, ms = 30_000): Promise<void> {
+  // 곧 되는 조건이 대부분이라 처음 몇 바퀴는 놀지 않고 본다
+  for (let i = 0; i < 8; i++) {
+    if (ok()) return;
+    await turn();
+  }
   const from = real.eventLoopUtilization();
   for (const end = Date.now() + ms; !ok(); await tick()) if (Date.now() > end || real.eventLoopUtilization(from).idle > IDLE) throw new Error(`기다린 조건이 되지 않았다: ${String(ok)}`);
 }
