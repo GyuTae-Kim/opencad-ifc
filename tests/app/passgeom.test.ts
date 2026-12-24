@@ -211,6 +211,8 @@ describe('가를 수 없는 것과 특별한 꼴', () => {
     const got = one(pipe(0, 1.5, 0.05, 2, 4, 24, to({ x: [-q, q, 0], y: [q, q, 0], z: [0, 0, 1], o: [0, 0, 0] })), ring(40, 3, 3.2));
     expect([said(got), mm(got.dia), got.t]).toEqual(['unsure curved', 100, 0]);
     expect(Math.hypot(got.at[0], got.at[1])).toBeCloseTo(3.1, 2);
+    // 두 면 사이 대신 축이 벽을 뚫고 지난 길이(66차 — 지나는 켜를 찾는 데 쓴다)
+    expect(got.long).toBeCloseTo(0.2, 4);
     const wedge = mesh([[0, 0, 0], [L, 0, 0], [L, 0.2, 0], [0, 0.4, 0], [0, 0, H], [L, 0, H], [L, 0.2, H], [0, 0.4, H]], [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]);
     expect(said(one(pipe(2, 1.5, 0.05, -1, 1), wedge))).toBe('unsure curved');
   });

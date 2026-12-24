@@ -1501,6 +1501,7 @@
   "켜마다 가르지 못함": "Not split by layer",
   "해석 기능이 멈춘 파일": "The reader for this file stopped",
   "지나는 켜": "Layers passed through",
+  "형상의 두 면이 기준선과 나란하지 않음": "The two faces of the geometry do not run parallel to the axis",
   "지나는 두 면이 켜와 나란하지 않음": "The two faces passed through are not parallel to the layers",
   "형상 수량을 비운 요소 {0}개": "Elements with blank geometry quantities: {0}",
   "형상 수량을 비운 요소": "Elements with blank geometry quantities",

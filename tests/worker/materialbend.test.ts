@@ -1,0 +1,192 @@
+/**
+ * 굽거나 꺾인 벽을 재질마다 나눈 물량(66차) — 진짜 모델 워커로. 답은 손셈이다: 원호 벽의 켜는 부채꼴 고리(각 ÷ 2 × (큰 반지름² − 작은 반지름²) × 높이), 꺾인 벽의 켜는 기준선을 옮긴 다각형의 넓이 × 높이.
+ * 앱은 원 한 바퀴를 128토막으로 나누므로 원호는 0.04%까지 작다. 비워야 하는 꼴이 값을 내지 않는지도 함께 본다
+ */
+import { describe, expect, it } from 'vitest';
+import type { MaterialSplit, ShapeQuantity } from '../../src/contracts';
+import { CUT_WHY } from '../../src/app/layersplit';
+import { bendCase, differs, type BendCase } from './bendcases';
+import { random } from './layercases';
+import { guid, measured, opened, solidIfc, type Curve, type El, type Mat } from './solidifc';
+
+const { plate, thick, side, path } = CUT_WHY;
+const said = (s: MaterialSplit | undefined): (string | number | undefined)[][] | string => (!s ? '없음' : (s.shares?.map((x) => [x.name, x.volume, x.area, x.thickness]) ?? s.reason!));
+const volume = (q: ShapeQuantity): number => q.values.find((v) => v.key === 'volume')!.value!;
+
+type P2 = [number, number];
+type Layers = [string, number][];
+const THREE: Layers = [['콘크리트', 100], ['단열재', 50], ['벽돌', 90]];
+const TWO: Layers = [['콘크리트', 150], ['단열재', 50]];
+const use = (layers: Layers, sense: 1 | -1 = 1, offset = 0): Mat => ({ layers, use: [2, sense, offset] });
+
+/** 원점에서 +x로 떠나는 원호 벽: 기준선의 반지름 r, 도는 각(도 — 음수면 오른쪽으로), 기준선에서 왼쪽으로 잰 두 면 */
+const arcAt = (r: number, deg: number, s: number, back = false): Curve => {
+  const way = Math.sign(deg);
+  const [from, to] = [-90 * way, -90 * way + deg];
+  return { arc: [0, r * way, r - way * s, back ? to : from, back ? from : to] };
+};
+const spot = (r: number, deg: number, s: number, at: number): P2 => {
+  const way = Math.sign(deg);
+  const a = ((-90 * way + at) * Math.PI) / 180;
+  return [(r - way * s) * Math.cos(a), r * way + (r - way * s) * Math.sin(a)];
+};
+const band = (r: number, deg: number, a: number, b: number): Curve[] => [arcAt(r, deg, a), [spot(r, deg, a, deg), spot(r, deg, b, deg)], arcAt(r, deg, b, true), [spot(r, deg, b, 0), spot(r, deg, a, 0)]];
+const curved = (r: number, deg: number, a: number, b: number, h = 2400): Pick<El, 'items' | 'axis'> => ({ items: [{ plan: band(r, deg, a, b), h }], axis: [arcAt(r, deg, 0)] });
+/** 부채꼴 고리: [부피 m³, 넓은 면 m²] */
+const ring = (deg: number, a: number, b: number, h = 2.4): [number, number] => {
+  const t = (Math.abs(deg) * Math.PI) / 180;
+  return [(t / 2) * Math.abs(b * b - a * a) * h, t * Math.max(a, b) * h];
+};
+
+/** x = 0에서 꺾여 만나는 두 원호(반지름 r, 가운데 (±1000, 0)). back이면 거꾸로 간다 */
+const kink = (r: number, back = false): Curve[] => {
+  const t = (Math.acos(1000 / r) * 180) / Math.PI;
+  const [one, two]: Curve[] = back ? [{ arc: [1000, 0, r, 20, 180 - t] }, { arc: [-1000, 0, r, t, 160] }] : [{ arc: [-1000, 0, r, 160, t] }, { arc: [1000, 0, r, 180 - t, 20] }];
+  return [one!, two!];
+};
+const tip = (r: number, side: 1 | -1): P2 => [side * (1000 + r * Math.cos(Math.PI / 9)), r * Math.sin(Math.PI / 9)];
+/** 반지름 r인 사분원을 10°마다의 점으로(가운데 (0, 5000)) */
+const facets = (r: number): P2[] => Array.from({ length: 10 }, (_, k) => spot(5000, 90, 5000 - r, k * 10));
+const chorded = (a: number, b: number): [number, number] => [(9 / 2) * Math.sin(Math.PI / 18) * (b * b - a * a) * 2.4, 18 * Math.sin(Math.PI / 36) * b * 2.4];
+/** 1 m씩 가며 왼쪽 35°, 오른쪽 34.9°로 번갈아 꺾는 지그재그 벽(토막 n개, 두께 200)과, 왼쪽 a부터 b까지 든 켜의 [부피, 넓은 면] */
+const zigzag = (n: number): { el: Pick<El, 'items' | 'line'>; strip: (a: number, b: number) => [number, number] } => {
+  const deg = Array.from({ length: n }, (_, k) => Math.ceil(k / 2) * 35 - Math.floor(k / 2) * 34.9);
+  const way = deg.map((d): P2 => [Math.cos((d * Math.PI) / 180), Math.sin((d * Math.PI) / 180)]);
+  const line: P2[] = [[0, 0]];
+  for (const [x, y] of way) line.push([line.at(-1)![0] + 1000 * x, line.at(-1)![1] + 1000 * y]);
+  // 왼쪽으로 s만큼 옮긴 선: 귀에서는 두 법선의 합 쪽으로 s ÷ (1 + 두 법선의 곱)
+  const moved = (s: number): P2[] => line.map(([x, y], k) => {
+    const [a, b] = [way[Math.max(0, k - 1)]!, way[Math.min(n - 1, k)]!];
+    const f = s / (1 + a[0] * b[0] + a[1] * b[1]);
+    return [x - f * (a[1] + b[1]), y + f * (a[0] + b[0])];
+  });
+  // 귀마다 왼쪽으로 꺾인 만큼 안쪽이 짧다: 길이 = n − 떨어진 길이 × 2 × Σ tan(꺾인 각 ÷ 2)
+  const tans = deg.slice(1).reduce((t, d, k) => t + 2 * Math.tan(((d - deg[k]!) * Math.PI) / 360), 0);
+  const long = (s: number): number => n - (s / 1000) * tans;
+  return { el: { items: [{ poly: [...moved(0), ...moved(200).reverse()], h: 2400 }], line }, strip: (a, b) => [(((long(a) + long(b)) / 2) * (b - a) * 2.4) / 1000, Math.max(long(a), long(b)) * 2.4] };
+};
+const ZIG = zigzag(500);
+const L_LINE: P2[] = [[0, 0], [3000, 0], [3000, 2000]];
+const L_WALL: P2[] = [[0, 0], [3000, 0], [3000, 2000], [2800, 2000], [2800, 200], [0, 200]];
+
+describe('walls with a bent axis (hand-worked, mm model)', () => {
+  type Row = [name: string, el: Omit<El, 'g'>, want: [string, number, number?, number?][] | string];
+  const rows: Row[] = [
+    // 왼쪽(안쪽)으로 쌓는다: 반지름 5 → 4.9 → 4.85 → 4.76
+    ['반지름 5 m, 90°, 안쪽으로 쌓음', { ...curved(5000, 90, 0, 240), mat: use(THREE) }, [['콘크리트', ...ring(90, 4.9, 5), 100], ['단열재', ...ring(90, 4.85, 4.9), 50], ['벽돌', ...ring(90, 4.76, 4.85), 90]]],
+    ['반지름 5 m, 90°, 바깥쪽으로 쌓음', { ...curved(5000, 90, -240, 0), mat: use(THREE, -1) }, [['콘크리트', ...ring(90, 5, 5.1), 100], ['단열재', ...ring(90, 5.1, 5.15), 50], ['벽돌', ...ring(90, 5.15, 5.24), 90]]],
+    ['오른쪽으로 도는 벽, 기준선이 가운데', { ...curved(5000, -60, -120, 120), at: [3e5, 1e5, 0], turn: 33, mat: use(THREE, 1, -120) }, [['콘크리트', ...ring(60, 4.88, 4.98), 100], ['단열재', ...ring(60, 4.98, 5.03), 50], ['벽돌', ...ring(60, 5.03, 5.12), 90]]],
+    ['반 바퀴를 넘는 벽', { ...curved(3000, 250, 0, 200), mat: use(TWO) }, [['콘크리트', ...ring(250, 2.85, 3), 150], ['단열재', ...ring(250, 2.8, 2.85), 50]]],
+    ['온 바퀴 도는 탑', { items: [{ plan: [{ ring: [0, 3000, 3000] }], inner: [[{ ring: [0, 3000, 2800] }]], h: 2400 }], axis: [{ ring: [0, 3000, 3000] }], mat: use(TWO, 1) }, [['콘크리트', ...ring(360, 2.85, 3), 150], ['단열재', ...ring(360, 2.8, 2.85), 50]]],
+    // 기준선의 직각 귀: 바깥 켜 150의 두 다리와 안 켜 50의 두 다리
+    ['ㄴ자 벽', { items: [{ poly: L_WALL, h: 2400 }], line: L_LINE, mat: use(TWO) }, [['콘크리트', (3 * 0.15 + 1.85 * 0.15) * 2.4, 5 * 2.4, 150], ['단열재', (2.85 * 0.05 + 1.8 * 0.05) * 2.4, (2.85 + 1.85) * 2.4, 50]]],
+    // 귀에 걸친 500 × 500 × 1000 구멍: 바깥 켜에서 (500 + 350) × 150, 안 켜에서 (350 + 300) × 50을 뺀다
+    ['ㄴ자 벽의 귀에 뚫린 구멍', { items: [{ poly: L_WALL, h: 2400 }], holes: [{ poly: [[2500, -50], [3050, -50], [3050, 500], [2500, 500]], h: 1000, at: [0, 0, 500] }], line: L_LINE, mat: use(TWO) }, [['콘크리트', 4.85 * 0.15 * 2.4 - 0.85 * 0.15, 5 * 2.4 - 1, 150], ['단열재', 4.65 * 0.05 * 2.4 - 0.65 * 0.05, 4.7 * 2.4 - 0.7, 50]]],
+    ['굽은 벽의 방습지', { ...curved(5000, 90, 0, 200), mat: use([['콘크리트', 150], ['방습지', 0], ['단열재', 50]]) }, [['콘크리트', ...ring(90, 4.85, 5), 150], ['방습지', 0, (Math.PI / 2) * 4.85 * 2.4, 0], ['단열재', ...ring(90, 4.8, 4.85), 50]]],
+    // 기준선을 5°마다의 점으로, 1 mm로 반올림해 적었다
+    ['짧은 선으로 적은 원호 기준선', { ...curved(5000, 90, 0, 200), axis: [Array.from({ length: 19 }, (_, k) => spot(5000, 90, 0, k * 5).map(Math.round) as P2)], mat: use(TWO) }, [['콘크리트', ...ring(90, 4.85, 5), 150], ['단열재', ...ring(90, 4.8, 4.85), 50]]],
+    // 몸체를 10°마다의 평면으로 적었다: 켜는 꼭짓점이 참된 원에 놓인 다각형이라 넓이가 9 × sin 10° ÷ 2 × (큰 반지름² − 작은 반지름²)
+    ['10°마다의 평면으로 적은 굽은 벽', { ...curved(5000, 90, 0, 200), items: [{ poly: [...facets(5000), ...facets(4800).reverse()], h: 2400 }], mat: use(TWO) }, [['콘크리트', ...chorded(4.85, 5), 150], ['단열재', ...chorded(4.8, 4.85), 50]]],
+    // 사상 항목의 배율은 몸체에만 걸린다. 켜와 기준선은 그대로다
+    ['배율 2인 사상 항목으로 적은 굽은 벽', { items: [{ plan: band(2500, 90, 0, 100), h: 1200 }], map: { scale: 2 }, axis: [arcAt(5000, 90, 0)], mat: use(TWO) }, [['콘크리트', ...ring(90, 4.85, 5), 150], ['단열재', ...ring(90, 4.8, 4.85), 50]]],
+    ['ㄴ자 벽의 한 다리가 갈수록 얇아짐', { items: [{ poly: [[0, 0], [3000, 0], [3000, 2000], [2850, 2000], [2800, 200], [0, 200]], h: 2400 }], line: L_LINE, mat: use(TWO) }, path],
+    ['토막이 500개인 지그재그 벽', { ...ZIG.el, mat: use(TWO) }, [['콘크리트', ...ZIG.strip(0, 150), 150], ['단열재', ...ZIG.strip(150, 200), 50]]],
+    ['꺾여 만나는 두 원호', { items: [{ plan: [...kink(5000), [tip(5000, 1), tip(4800, 1)], ...kink(4800, true), [tip(4800, -1), tip(5000, -1)]], h: 2400 }], axis: kink(5000), mat: use(TWO, -1) }, path],
+    ['ㄴ자 벽인데 기준선은 곧음', { items: [{ poly: L_WALL, h: 2400 }], line: [[0, 0], [3000, 0]], mat: use(TWO) }, plate],
+    ['ㄴ자 벽인데 기준선이 다른 쪽으로 꺾임', { items: [{ poly: L_WALL, h: 2400 }], line: [[0, 0], [3000, 0], [3000, -2000]], mat: use(TWO) }, path],
+    ['ㄴ자 벽의 한 다리만 50 mm 두꺼움', { items: [{ poly: [[0, 0], [3000, 0], [3000, 2000], [2750, 2000], [2750, 200], [0, 200]], h: 2400 }], line: L_LINE, mat: use(TWO) }, thick],
+    ['적힌 자리가 형상에서 벗어난 굽은 벽', { ...curved(5000, 90, 0, 200), mat: use(TWO, 1, 40) }, side],
+    ['ㄴ자 벽인데 기준선이 없음', { items: [{ poly: L_WALL, h: 2400 }], mat: use(TWO) }, plate],
+    ['ㄴ자 벽의 두께가 켜의 합보다 5 mm 두꺼움', { items: [{ poly: L_WALL, h: 2400 }], line: L_LINE, mat: use([['콘크리트', 150], ['단열재', 45]]) }, thick],
+    ['굽은 벽의 두께가 켜의 합보다 1 mm 얇음', { ...curved(5000, 90, 0, 199), mat: use(TWO) }, thick],
+    ['굽은 벽의 두께가 켜의 합과 0.05 mm 다름', { ...curved(5000, 90, 0, 199.95), mat: use(TWO) }, [['콘크리트', ...ring(90, 4.8500375, 5), 150], ['단열재', ...ring(90, 4.80005, 4.8500375), 50]]],
+    ['쌓는 쪽이 없는 굽은 벽', { ...curved(5000, 90, 0, 200), mat: { layers: TWO } }, side],
+    ['쌓는 쪽이 없지만 앞뒤가 같은 굽은 벽', { ...curved(5000, 90, 0, 120), mat: { layers: [['석고보드', 10], ['단열재', 100], ['석고보드', 10]] } }, [['석고보드', ring(90, 4.99, 5)[0] + ring(90, 4.88, 4.89)[0], ring(90, 4.99, 5)[1] + ring(90, 4.88, 4.89)[1], 20], ['단열재', ...ring(90, 4.89, 4.99), 100]]],
+    ['기준선이 형상과 다른 원', { ...curved(5000, 90, 0, 200), axis: [arcAt(6000, 90, 0)], mat: use(TWO) }, path],
+  ];
+
+  it('splits along the axis where the shape follows it, and says why otherwise', async () => {
+    const got = await measured(solidIfc(rows.map(([, e], i) => ({ g: i + 1, ...e, at: e.at ?? [0, i * 20000, 0] }))), rows.map((_, i) => i + 1));
+    const near = (a: number, b: number): boolean => Math.abs(a - b) <= 5e-4 * Math.max(Math.abs(b), 1e-6);
+    const bad = rows.flatMap(([name, , want], i) => {
+      const is = said(got[i]!.split);
+      const ok = typeof want === 'string' || typeof is === 'string' ? is === want : is.length === want.length && is.every((x, k) => x.every((v, j) => (typeof v === 'number' && typeof want[k]![j] === 'number' ? near(v, want[k]![j] as number) : v === want[k]![j])));
+      return ok ? [] : [`${name}: ${JSON.stringify(is)} / ${JSON.stringify(want)}`];
+    });
+    expect(bad).toEqual([]);
+    for (const q of got) if (q.split?.shares) expect(Math.abs(q.split.shares.reduce((s, x) => s + x.volume, 0) / volume(q) - 1)).toBeLessThan(1e-9);
+  });
+});
+
+/** 무작위 벽 n개를 재어 갈래마다 센다: 값을 낸 것, 비운 까닭, 답과 다른 것 */
+async function tally(cases: readonly BendCase[], unit: 'mm' | 'ft', schema: string): Promise<{ valued: Record<string, number>; why: Record<string, number>; bad: string[] }> {
+  const got = await measured(solidIfc(cases.map((c, i) => ({ g: i + 1, ...c.el })), { unit, schema }), cases.map((_, i) => i + 1));
+  const f = unit === 'mm' ? 1 : 0.3048;
+  const out = { valued: {} as Record<string, number>, why: {} as Record<string, number>, bad: [] as string[] };
+  cases.forEach((c, i) => {
+    const s = got[i]!.split!;
+    const kind = c.spoil ?? (c.first === null ? '쌓는 쪽이 없음' : '맞게 적음');
+    // 재질이 하나뿐이면 까닭이 있어도 요소 전체의 부피를 적는다
+    if (!s.shares || s.reason) {
+      out.why[`${kind}: ${s.reason}`] = (out.why[`${kind}: ${s.reason}`] ?? 0) + 1;
+      return;
+    }
+    out.valued[kind] = (out.valued[kind] ?? 0) + 1;
+    const d = differs(c, s.shares.map((x) => ({ name: x.name, volume: x.volume * f ** 3, area: x.area! * f ** 2, thickness: x.thickness! * (unit === 'mm' ? 1 : 304.8) })));
+    if (d) out.bad.push(`${i} ${c.kinds.join('/')} ${c.spoil ?? ''}: ${d}`);
+  });
+  return out;
+}
+describe('random bent walls against sums along the offset axis', () => {
+  it('splits what is written right', async () => {
+    const r = random(660);
+    const cases = Array.from({ length: 70 }, () => bendCase(r));
+    const [a, b] = [await tally(cases.slice(0, 35), 'mm', 'IFC4'), await tally(cases.slice(35), 'ft', 'IFC2X3')];
+    expect([...a.bad, ...b.bad]).toEqual([]);
+    // 비운 것은 쌓는 쪽을 적지 않은 벽뿐이고, 그 가운데 앞뒤가 같은 것은 값을 낸다
+    expect([a.valued, a.why, b.valued, b.why]).toEqual([{ '맞게 적음': 32, '쌓는 쪽이 없음': 1 }, { [`쌓는 쪽이 없음: ${side}`]: 2 }, { '맞게 적음': 29, '쌓는 쪽이 없음': 1 }, { [`쌓는 쪽이 없음: ${side}`]: 5 }]);
+    expect(new Set(cases.flatMap((c) => c.kinds)).size).toBe(22);
+  });
+
+  it('gives no wrong value when the axis, the sum of the layers or the side does not fit the geometry', async () => {
+    const r = random(661);
+    const cases = Array.from({ length: 70 }, () => bendCase(r, true));
+    const { valued, why, bad } = await tally(cases, 'mm', 'IFC4');
+    expect(bad).toEqual([]);
+    // 자리가 어긋나도 값을 내는 것은 어느 쪽에서 쌓아도 재질마다의 값이 같은 벽이다
+    expect([valued, why]).toEqual([
+      { '자리가 어긋남': 4 },
+      {
+        [`켜의 합이 1 mm 다름: ${thick}`]: 15,
+        [`켜의 합이 5 mm 다름: ${thick}`]: 10,
+        [`자리가 어긋남: ${side}`]: 12,
+        [`기준선의 반지름이나 각이 다름: ${path}`]: 14,
+        [`한쪽 면의 가운데가 다름: ${thick}`]: 2,
+        [`토막마다 두께가 다름: ${thick}`]: 1,
+        [`기준선이 없음: ${plate}`]: 12,
+      },
+    ]);
+    expect(new Set(cases.map((c) => c.spoil)).size).toBe(7);
+  });
+});
+
+it('keeps apart walls of one shape whose axes differ, and adds the materials of bent walls up in the schedule', async () => {
+  const shape = { items: [{ poly: L_WALL, h: 2400 }] };
+  const els: El[] = [
+    { g: 1, ...shape, line: L_LINE, mat: use(TWO) },
+    // 같은 형상인데 기준선이 안쪽 면이라 콘크리트가 안쪽에 있다
+    { g: 2, at: [0, 9000, 0], ...shape, line: [[0, 200], [2800, 200], [2800, 2000]], mat: use(TWO, -1) },
+    { g: 3, at: [0, 18000, 0], ...shape, mat: use(TWO) },
+    { g: 4, at: [0, 27000, 0], items: [{ box: [3000, 200, 2400] }], mat: use(TWO) },
+  ];
+  const c = await opened(solidIfc(els));
+  const ids = await c.byGuid(els.map((e) => guid(e.g)));
+  const volumes = (await c.measure(ids)).map((q) => q.split!.shares?.map((x) => Number(x.volume.toFixed(6))) ?? q.split!.reason);
+  // 둘째 벽: 바깥 50의 켜는 (3 + 1.95) × 0.05 × 2.4, 콘크리트는 나머지 (0.96 − 0.2475) × 2.4
+  expect(volumes).toEqual([[1.746, 0.558], [1.71, 0.594], plate, [1.08, 0.36]]);
+  const sum = [{ shape: 'volume' }] as const;
+  const by = await c.schedule({ filter: { k: 'tree', spatial: false }, groupBy: [{ material: 'part' }], columns: [], sum: [...sum, { material: 'thickness' }] });
+  expect(by.rows.map((x) => x.map((v) => (typeof v === 'number' ? Number(v.toFixed(6)) : v)))).toEqual([['단열재', 1.512, 150, 3], ['콘크리트', 4.536, 450, 3], ['콘크리트 + 단열재', 2.304, 200, 1]]);
+  expect(by.whole).toEqual([[plate, 1]]);
+  c.dispose();
+});

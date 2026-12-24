@@ -7,12 +7,12 @@
  * - 관통 자리에는 부피 대신 두 면 사이에 있는 켜의 이름과 두께를 적는다(CrossedLayers)
  * - 부피를 비운 요소(열린 면, 겹친 입체)가 낀 짝은 부피를 적지 않고 까닭을 적는다. 부피는 있는데 켜의 자리를 정하지 못했으면 부피만 적고 켜의 까닭을 적는다
  */
-import type { LapSolid } from '../contracts';
+import type { LapSolid, LayerFold } from '../contracts';
 import { inTurns, type ClashRow, type Members, type Place } from './clash';
 import { Cancelled } from './client';
 import type { LayerText, PairLap, PartLap } from './laptext';
 import { thickText } from './laptext';
-import { type Body, lapVolumes, type LapPair, type Lump } from './lapvolume';
+import { type Body, type Cuts, lapVolumes, type LapPair, type Lump, moveCuts, wallsOf } from './lapvolume';
 
 /** 파일을 읽던 기능이 멈춰 형상을 받지 못했다(사전 열쇠) */
 export const NO_ANSWER = '해석 기능이 멈춘 파일';
@@ -44,7 +44,9 @@ function bodyOf(s: LapSolid, into: Into): Body & { box: Float64Array } {
     return { n: P.length / 9, P, box: own, tree: null };
   });
   const at = turn(...s.at).map((v, k) => v + zero[k]!) as V3;
-  return { shape: { solids, box }, at, box: box.map((v, k) => v + at[k % 3]!), ...(s.cuts ? { cuts: { n: turn(...s.cuts.n), at: s.cuts.at } } : {}), ...(s.of ? { of: s.of } : {}) };
+  const { cuts } = s;
+  const turned = cuts && ('rows' in cuts ? { ...cuts, x: turn(...cuts.x), y: turn(...cuts.y) } : { ...cuts, n: turn(...cuts.n) });
+  return { shape: { solids, box }, at, box: box.map((v, k) => v + at[k % 3]!), ...(turned ? { cuts: turned } : {}), ...(s.of ? { of: s.of } : {}) };
 }
 
 /** 두 요소의 겹친 부피와 켜마다의 것 */
@@ -126,18 +128,18 @@ export async function measurePairs(r: Members, intos: readonly Into[], rows: rea
 
 // ───────────────────────── 관통 자리 ─────────────────────────
 
-/** 부재의 두 면 사이: 두께 가운데의 점과 면의 방향, 두 면 사이(모르면 0). 첫 모형의 장면 좌표(m) */
+/** 부재의 두 면 사이: 두께 가운데의 점과 면의 방향, 두 면 사이(모르면 0). 나란한 두 면이 없으면 축이 부재를 뚫고 지난 길이가 long이다. 첫 모형의 장면 좌표(m) */
 export interface Crossing {
   part: number;
   at: readonly number[];
   n: readonly number[];
   t: number;
+  long?: number;
 }
-/** 부재의 켜: 첫 모형의 장면 좌표에서 n과의 곱이 at[k]를 넘는 곳이 parts[k + 1]부터다 */
+/** 부재의 켜와 그 자리(첫 모형의 장면 좌표). 켜가 하나면 자리가 없다 */
 interface Laid {
   parts: { name: string; word?: true; thick?: number }[];
-  n: V3;
-  at: number[];
+  cuts?: Cuts;
 }
 /** 지나는 두 면이 켜의 면과 나란하지 않아(또는 두 면이 없어) 어느 켜들을 지나는지 말할 수 없다 */
 export const ASKEW = '지나는 두 면이 켜와 나란하지 않음';
@@ -169,17 +171,46 @@ export class CrossedLayers {
 function laidOf(s: LapSolid | undefined, into: Into): Laid | string | null {
   if (!s || s.loose || !s.parts || s.of) return s?.loose ?? null;
   const { at, cuts } = bodyOf({ ...s, solids: [] }, into);
-  return { parts: s.parts, n: cuts?.n as V3, at: cuts ? cuts.at.map((c) => c + dot(cuts.n, at)) : [] };
+  return { parts: s.parts, ...(cuts ? { cuts: moveCuts(cuts, at as V3) } : {}) };
 }
 /** 두 면 사이에 0.1 mm 넘게 든 켜들 */
-function crossed(l: Laid | string | null, { at, n, t }: Crossing): LayerText[] | string | null {
+function crossed(l: Laid | string | null, x: Crossing): LayerText[] | string | null {
   if (!l || typeof l === 'string') return l;
-  let parts = l.parts;
-  if (l.at.length) {
-    if (!t || Math.abs(dot(l.n, n)) < 0.9999) return ASKEW;
-    const mid = dot(l.n, at);
-    parts = parts.filter((_, k) => Math.min(l.at[k] ?? Infinity, mid + t / 2) - Math.max(l.at[k - 1] ?? -Infinity, mid - t / 2) > 1e-4);
+  let { parts } = l;
+  if (l.cuts && 'rows' in l.cuts) {
+    const on = alongFold(l.cuts, x);
+    if (!on) return ASKEW;
+    parts = parts.filter((_, k) => on[k]! > 1e-4);
+  } else if (l.cuts) {
+    const { n, at } = l.cuts;
+    if (!x.t || Math.abs(dot(n, x.n)) < 0.9999) return ASKEW;
+    const mid = dot(n, x.at);
+    parts = parts.filter((_, k) => Math.min(at[k] ?? Infinity, mid + x.t / 2) - Math.max(at[k - 1] ?? -Infinity, mid - x.t / 2) > 1e-4);
   }
   return parts.map(({ name, word, thick }) => ({ name, ...(word ? { word } : {}), ...(thick === undefined ? {} : { thick: thickText(thick) }) }));
+}
+/** 두 면 사이의 선이 굽거나 꺾인 벽의 켜마다 지나는 길이. 두 면이 그 자리의 켜와 나란하지 않으면 null이다. 나란한 두 면이 없는 곳(굽은 벽을 다 뚫은 관)은 축이 지난 길이로 본다 */
+function alongFold(fold: LayerFold, { at, n, t, long = 0 }: Crossing): number[] | null {
+  const half = (t || long) / 2;
+  if (!half) return null;
+  const { seams, ribs } = wallsOf(fold);
+  const on = fold.rows[0]!.slice(2).filter((_, i) => i & 1).map(() => 0);
+  for (const [j, seam] of seams.entries())
+    for (const m of on.keys()) {
+      let [lo, hi] = [-half, half];
+      for (const [side, way] of [[seam[m], 1], [seam[m + 1], -1], [ribs[j]![m], 1], [ribs[j + 1]![m], -1]] as const) {
+        if (!side) continue;
+        const [h, by] = [way * (dot(side.n, at) - side.c), way * dot(side.n, n)];
+        if (Math.abs(by) < 1e-9) {
+          if (h < 0) hi = -Infinity;
+        } else if (by > 0) lo = Math.max(lo, -h / by);
+        else hi = Math.min(hi, -h / by);
+      }
+      if (hi - lo <= 1e-5) continue;
+      // 원호를 나눈 토막의 두 면은 서로 1° 남짓까지 어긋날 수 있다
+      if (t && Math.abs(dot((seam[m] ?? seam[m + 1])!.n, n)) < 0.999) return null;
+      on[m]! += hi - lo;
+    }
+  return on;
 }
 const dot = (a: ArrayLike<number>, b: ArrayLike<number>): number => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;

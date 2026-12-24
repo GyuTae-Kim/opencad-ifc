@@ -12,7 +12,10 @@
  * - 재질 사이(Kin)로 가르기: 같은 재질끼리 먼저 하나로 묶고, 정할 수 없는 것, 다른 재질의 차례로 묶는다. 셋을 더하면 늘 전체다
  * - 요소를 자리로 가르기(62차 — 켜로 된 벽의 켜, 이름 붙은 부분): 켜의 경계 평면을 그 요소만의 뚜껑으로 두고, 뚜껑의 겉넓이를 아래 켜에는 더하고 위 켜에는 뺀다. 뚜껑을 만들지 않고
  *   요소를 평면으로 자른 자리를 같은 셈으로 훑으므로 홈이나 구멍이 있어도 실패하지 않고, 켜마다의 것을 더하면 늘 가르지 않은 부피다. 겹친 상대가 어느 켜인지는 그 경계를 반쪽 공간으로 보아 함께 센다
+ * - 굽거나 꺾인 벽의 켜(66차)는 똑바로 선 네모 기둥들을 이어 붙인 것이다. 뚜껑은 기둥마다 하나씩이고, 겉면이 어느 켜인지는 기둥의 네 면으로 잘라 가린다. 이웃한 두 기둥은 한 면을 같은 셈으로 나눠 쓰므로
+ *   그 면에 꼭 놓인 겉면도 한쪽에만 든다
  */
+import type { LayerFold, LayerPlanes } from '../contracts';
 import { BoxTree, type Soup, treeOf } from './clashgeom';
 
 type V3 = [number, number, number];
@@ -20,10 +23,14 @@ type V3 = [number, number, number];
 /** 두 요소의 재질 사이: 0 같음 · 1 정할 수 없음 · 2 다름 */
 export type Kin = 0 | 1 | 2;
 
-/** 요소를 자리로 가르는 평면들: n과의 곱이 at[k]를 넘는 곳이 k + 1째 자리부터다. 형상의 좌표이고 커지는 차례 */
-export interface Cuts {
-  n: Readonly<V3>;
-  at: readonly number[];
+/** 요소를 자리로 가르는 것: 나란한 평면들이거나, 굽거나 꺾인 벽을 따라 놓인 네모 기둥들. 형상의 좌표다 */
+export type Cuts = LayerPlanes | LayerFold;
+const dot = (a: Readonly<V3>, b: Readonly<V3>): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** 형상을 by만큼(way −1이면 거꾸로) 옮긴 좌표에서 본 것 */
+export function moveCuts(c: Cuts, by: Readonly<V3>, way: 1 | -1 = 1): Cuts {
+  if (!('rows' in c)) return { n: c.n, at: c.at.map((v) => v + way * dot(c.n, by)) };
+  const off = [way * dot(c.x, by), way * dot(c.y, by)];
+  return { ...c, rows: c.rows.map((r) => r.map((v, i) => v + off[i & 1]!)) };
 }
 /** 입체 하나의 삼각형들 */
 export type Lump = Pick<Soup, 'n' | 'P' | 'box' | 'tree'>;
@@ -137,32 +144,36 @@ export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) =>
     if (!near.length) continue;
     const own = yield* body(i);
     if (!own) continue;
-    /** 선분의 번호가 뜻하는 것: 요소 id의 자리 slot에 든 입체들이거나, 그 요소를 가르는 평면 하나의 위쪽(up) */
-    const tags: { id: number; slot: number; up: boolean }[] = [];
+    /** 선분의 번호가 뜻하는 것: 요소 id의 자리 slot에 든 입체들이거나, 그 요소를 가르는 평면 하나의 위쪽(up)이거나, 그 요소의 slot째 켜의 기둥들(in) */
+    const tags: Tag[] = [];
     const known = new Map<number, number>();
-    const tag = (id: number, slot: number, up = false): number => {
-      const old = up ? undefined : known.get(id * WIDE + slot);
+    const tag = (id: number, slot: number, k?: Tag['k']): number => {
+      const old = k ? undefined : known.get(id * WIDE + slot);
       if (old !== undefined) return old;
-      const code = tags.push({ id, slot, up }) - 1;
-      if (!up) known.set(id * WIDE + slot, code);
+      const code = tags.push({ id, slot, ...(k ? { k } : {}) }) - 1;
+      if (!k) known.set(id * WIDE + slot, code);
       return code;
     };
-    const planesOf = (id: number, cuts: Cuts | undefined, by: Readonly<V3>): Edge[] =>
-      (cuts?.at ?? []).map((c) => ({ n: cuts!.n, c: c + cuts!.n[0] * by[0] + cuts!.n[1] * by[1] + cuts!.n[2] * by[2], code: tag(id, 0, true) }));
+    /** 요소 id를 자리로 가르는 것. by는 그 형상의 좌표에 더하면 보는 요소의 좌표가 되는 자리 */
+    const splitter = function* (id: number, cuts: Cuts, by: Readonly<V3>): Generator<void, Splitter> {
+      if ('rows' in cuts) return yield* columns(moveCuts(cuts, by) as LayerFold, (slot) => tag(id, slot, 'in'));
+      const edges = cuts.at.map((c): Edge => ({ n: cuts.n, c: c + cuts.n[0] * by[0] + cuts.n[1] * by[1] + cuts.n[2] * by[2], code: tag(id, 0, 'up') }));
+      return (T, u, v) => edges.map((e) => above(e, T, u, v));
+    };
     const others: Other[] = [];
     /** 이 요소와 이웃을 자리로 가르는 평면들 */
-    const edges = new Map<number, Edge[]>();
+    const edges = new Map<number, Splitter>();
     let split = !!own.cuts || !!own.of;
     for (const j of near) {
       const b = yield* body(j);
       if (!b) continue;
       const by = [0, 1, 2].map((k) => b.at[k]! - own.at[k]! + (nudge(j, k) - nudge(i, k))) as V3;
       for (const [q, solid] of b.shape.solids.entries()) others.push({ id: j, code: tag(j, b.of?.[q] ?? 0), solid, tree: yield* treeOf(solid), by });
-      if (b.cuts) edges.set(j, planesOf(j, b.cuts, by));
+      if (b.cuts) edges.set(j, yield* splitter(j, b.cuts, by));
       split ||= !!b.cuts || !!b.of;
     }
     if (!others.length) continue;
-    const mine = planesOf(i, own.cuts, [0, 0, 0]);
+    const mine = own.cuts ? yield* splitter(i, own.cuts, [0, 0, 0]) : null;
     const memo = new Map<string, Patch | null>();
     /**
      * 넓이 하나(du·dv)를 덮은 것들 cover에 나눠 적는다. N은 바깥 법선(길이는 넓이의 두 배), a는 면 위의 점.
@@ -207,16 +218,20 @@ export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) =>
       const slot = own.of?.[q] ?? 0;
       yield* faces(solid.P, others, about, edges, mine, work, (area, cover, N, a, k) => add(area, cover, N, a, k, slot, 0));
     }
-    for (const [q, c] of own.cuts?.at.entries() ?? []) {
-      // 이 요소의 속은 겉면을 자른 것과 같은 셈으로 가려야 뚜껑이 그 자리에 꼭 맞는다
-      const inside = own.shape.solids.map((solid): Omit<Other, 'tree'> => ({ id: i, code: tag(i, 0), solid, by: [0, 0, 0], flat: { n: own.cuts!.n, c } }));
-      const all = [...others];
-      for (const x of inside) all.push({ ...x, tree: yield* treeOf(x.solid) });
+    if (own.cuts) {
+      const lids = lidsOf(own.cuts, own.shape.box);
+      const inside: Other[] = [];
+      for (const solid of own.shape.solids) inside.push({ id: i, code: tag(i, 0), solid, by: [0, 0, 0], tree: yield* treeOf(solid) });
+      const all = [...others, ...inside];
       const boxes = new Float64Array(all.length * 6);
       boxes.set(reach);
       inside.forEach(({ solid }, o) => boxes.set(solid.box, (others.length + o) * 6));
       const both = yield* BoxTree.grow(all.length, widen(boxes));
-      yield* faces(sheetAt(own.cuts!.n, c, own.shape.box), all, both, edges, [], work, (area, cover, N, a, k) => add(area, cover, N, a, k, 0, q + 1));
+      for (const { P, n: up, c, cap } of lids) {
+        // 이 요소의 속은 겉면을 자른 것과 같은 셈으로 가려야 뚜껑이 그 자리에 꼭 맞는다
+        for (const x of inside) x.flat = { n: up, c };
+        yield* faces(P, all, both, edges, null, work, (area, cover, N, a, k) => add(area, cover, N, a, k, 0, cap));
+      }
     }
   }
   const count: V3 = [0, 0, 0];
@@ -273,16 +288,16 @@ interface Patch {
 /** 요소 m의 몫: 재질 사이마다, 그리고 줄마다 */
 type Jump = [m: number, kinds: V3, rows: [row: number, by: number][]];
 
-function patchOf(cover: readonly { id: number; slot: number; up: boolean }[], i: number, slot: number, cap: number, kin: KinOf, row: RowOf): Patch | null {
+function patchOf(cover: readonly Tag[], i: number, slot: number, cap: number, kin: KinOf, row: RowOf): Patch | null {
   const at = new Map<number, number>([[i, slot]]);
   let inside = false;
   for (const c of cover) {
-    if (c.up) continue;
+    if (c.k) continue;
     if (c.id === i) inside = true;
     else at.set(c.id, c.slot);
   }
   if ((cap && !inside) || at.size < 2) return null;
-  for (const c of cover) if (c.up && at.has(c.id)) at.set(c.id, at.get(c.id)! + 1);
+  for (const c of cover) if (c.k && at.has(c.id)) at.set(c.id, c.k === 'up' ? at.get(c.id)! + 1 : c.slot);
   const under = cap ? cap - 1 : at.get(i)!;
   at.delete(i);
   const on = [...at].map(([id, s]): Spot => ({ id, slot: s })).sort((x, y) => x.id - y.id);
@@ -362,6 +377,142 @@ function sheetAt(n: Readonly<V3>, c: number, box: ArrayLike<number>): Float64Arr
   return Float64Array.from([...a!, ...b!, ...d!, ...a!, ...d!, ...f!]);
 }
 
+/** 선분의 번호가 뜻하는 것 */
+interface Tag extends Spot {
+  k?: 'up' | 'in';
+}
+/** 삼각형에서 요소의 자리마다 든 곳을 두른 선분들(자리나 경계마다 하나의 묶음) */
+type Splitter = (T: readonly V3[], u: number, v: number) => Line[][];
+
+/** 자리와 자리 사이의 뚜껑: 삼각형들(앞면이 다음 자리 쪽)과 그 평면, 다음 자리의 번호 */
+interface Lid {
+  P: Float64Array;
+  n: Readonly<V3>;
+  c: number;
+  cap: number;
+}
+function lidsOf(cuts: Cuts, box: ArrayLike<number>): Lid[] {
+  if (!('rows' in cuts)) return cuts.at.map((c, q) => ({ P: sheetAt(cuts.n, c, box), n: cuts.n, c, cap: q + 1 }));
+  const { x, y, rows } = cuts;
+  const { seams } = wallsOf(cuts);
+  // 두 축과의 곱이 그 점과 꼭 같은 자리(축의 길이와 각은 1e-10쯤 틀릴 수 있다)
+  const [a, b, c] = [dot(x, x), dot(x, y), dot(y, y)];
+  const det = a * c - b * b;
+  const z: V3 = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+  let [lo, hi] = [Infinity, -Infinity];
+  for (let k = 0; k < 8; k++) {
+    const h = dot(z, [box[k & 1 ? 3 : 0]!, box[k & 2 ? 4 : 1]!, box[k & 4 ? 5 : 2]!]);
+    [lo, hi] = [Math.min(lo, h), Math.max(hi, h)];
+  }
+  const at = (p: number, q: number, h: number): number[] => [0, 1, 2].map((k) => (x[k]! * (p * c - q * b) + y[k]! * (q * a - p * b)) / det + z[k]! * h);
+  const out: Lid[] = [];
+  for (let j = 0; j + 1 < rows.length; j++)
+    for (let m = 1; m < rows[j]!.length / 2 - 1; m++) {
+      const e = seams[j]![m];
+      if (!e) continue;
+      const [r, s] = [rows[j]!, rows[j + 1]!];
+      const [p, q, t, w] = [at(r[m * 2]!, r[m * 2 + 1]!, lo - 1e-3), at(s[m * 2]!, s[m * 2 + 1]!, lo - 1e-3), at(s[m * 2]!, s[m * 2 + 1]!, hi + 1e-3), at(r[m * 2]!, r[m * 2 + 1]!, hi + 1e-3)];
+      const [f, g] = [q.map((v, k) => v - p[k]!), w.map((v, k) => v - p[k]!)];
+      const front = e.n[0] * (f[1]! * g[2]! - f[2]! * g[1]!) + e.n[1] * (f[2]! * g[0]! - f[0]! * g[2]!) + e.n[2] * (f[0]! * g[1]! - f[1]! * g[0]!) > 0;
+      out.push({ P: Float64Array.from(front ? [...p, ...q, ...t, ...p, ...t, ...w] : [...p, ...t, ...q, ...p, ...w, ...t]), n: e.n, c: e.c, cap: m });
+    }
+  return out;
+}
+
+/** 똑바로 선 면 하나: n과의 곱이 c를 넘는 쪽이 다음 켜(또는 다음 마디) 쪽이다. 길이가 없어 정해지지 않으면 null */
+type Upright = { n: V3; c: number } | null;
+/** 바깥 두 경계와 벽의 두 끝을 형상의 반올림과 미는 거리보다 넉넉히 내미는 거리(m). 꼭 그 자리에 놓인 겉면이 어느 칸에도 들지 않는 일이 없게 */
+const PAD = 5e-5;
+/** 굽은 켜의 칸을 두르는 면들: seams[j][m]은 마디 j와 j + 1 사이에서 m째 경계, ribs[j][m]은 마디 j에서 m째 켜를 가로지르는 면 */
+export function wallsOf({ x, y, rows }: LayerFold): { seams: Upright[][]; ribs: Upright[][] } {
+  const L = rows[0]!.length / 2 - 1;
+  const put = (nx: number, ny: number, l: number): V3 => [0, 1, 2].map((k) => (x[k]! * nx + y[k]! * ny) / l) as V3;
+  // 켜가 마디의 차례에서 왼쪽으로 쌓이면 1
+  let turn = 0;
+  for (let j = 0; j + 1 < rows.length; j++) {
+    const [r, s] = [rows[j]!, rows[j + 1]!];
+    const e = L * 2;
+    turn += (s[e]! - r[0]!) * (r[e + 1]! - s[1]!) - (s[e + 1]! - r[1]!) * (r[e]! - s[0]!);
+  }
+  const way = Math.sign(turn) || 1;
+  const side = (px: number, py: number, qx: number, qy: number, to: number, off = 0): Upright => {
+    const [dx, dy] = [qx - px, qy - py];
+    const l = Math.hypot(dx, dy);
+    return l < 1e-9 ? null : { n: put(-dy * to, dx * to, l), c: (to * (dx * py - dy * px)) / l + off };
+  };
+  const last = rows.length - 1;
+  // 온 바퀴 도는 벽은 끝이 없다: 이음매의 두 마디가 한 면을 나눠 쓴다(내밀면 거기서 두 켜가 함께 잡힌다)
+  const closed = rows[0]!.every((v, i) => Math.abs(v - rows[last]![i]!) < 1e-9);
+  const ribs = rows.map((r, j) => Array.from({ length: L }, (_, m) => side(r[m * 2]!, r[m * 2 + 1]!, r[m * 2 + 2]!, r[m * 2 + 3]!, -way, closed ? 0 : j === 0 ? -PAD : j === last ? PAD : 0)));
+  if (closed) ribs[last] = ribs[0]!;
+  return {
+    seams: rows.slice(1).map((s, j) => Array.from({ length: L + 1 }, (_, m) => side(rows[j]![m * 2]!, rows[j]![m * 2 + 1]!, s[m * 2]!, s[m * 2 + 1]!, way, m === 0 ? -PAD : m === L ? PAD : 0))),
+    ribs,
+  };
+}
+/** 굽은 켜의 칸들로 삼각형을 가른다. 어느 칸에도 들지 않은 곳은 첫 자리다 */
+function* columns(fold: LayerFold, code: (slot: number) => number): Generator<void, Splitter> {
+  const { x, y, rows } = fold;
+  const { seams, ribs } = wallsOf(fold);
+  const L = rows[0]!.length / 2 - 1;
+  const boxes = new Float64Array(seams.length * 6);
+  for (let j = 0; j < seams.length; j++)
+    for (const k of [0, 1]) {
+      const all = [rows[j]!, rows[j + 1]!].flatMap((r) => r.filter((_, i) => (i & 1) === k));
+      boxes[j * 6 + k] = Math.min(...all) - 2 * PAD;
+      boxes[j * 6 + 3 + k] = Math.max(...all) + 2 * PAD;
+    }
+  const tree = yield* BoxTree.grow(seams.length, boxes);
+  const codes = Array.from({ length: L }, (_, m) => (m ? code(m) : -1));
+  return (T, u, v) => {
+    const plan = T.map((p) => [dot(x, p), dot(y, p)] as const);
+    const out = codes.map((): Line[] => []);
+    const reach = [0, 1].map((k) => [Math.min(plan[0]![k]!, plan[1]![k]!, plan[2]![k]!), Math.max(plan[0]![k]!, plan[1]![k]!, plan[2]![k]!)] as const);
+    for (const j of tree.hits([reach[0]![0], reach[1]![0], 0, reach[0]![1], reach[1]![1], 0]))
+      for (let m = 1; m < L; m++) {
+        let poly = keep(keep(T, seams[j]![m]!, true), seams[j]![m + 1]!, false);
+        poly = keep(keep(poly, ribs[j]![m]!, true), ribs[j + 1]![m]!, false);
+        around(poly, u, v, codes[m]!, out[m]!);
+      }
+    return out;
+  };
+}
+/** 볼록 다각형에서 면의 위쪽(up)이나 아래쪽. 면에 놓인 점은 아래쪽이다 */
+function keep(poly: readonly V3[], side: Upright, up: boolean): readonly V3[] {
+  if (!side || !poly.length) return poly;
+  const h = poly.map((p) => dot(side.n, p) - side.c);
+  const on = h.map((x) => x > 0 === up);
+  if (on.every((x) => x)) return poly;
+  const out: V3[] = [];
+  poly.forEach((p, i) => {
+    const j = (i + 1) % poly.length;
+    if (on[i]) out.push(p);
+    if (on[i] === on[j]) return;
+    // 이웃한 칸이 같은 변에서 같은 점을 얻게, 늘 아래쪽 끝에서 위쪽 끝으로 셈한다
+    const [lo, hi] = h[i]! > 0 ? [j, i] : [i, j];
+    const w = h[lo]! / (h[lo]! - h[hi]!);
+    out.push([0, 1, 2].map((k) => poly[lo]![k]! + w * (poly[hi]![k]! - poly[lo]![k]!)) as V3);
+  });
+  return out;
+}
+/** (u, v)로 내려놓은 볼록 다각형을 두른 선분 */
+function around(poly: readonly V3[], u: number, v: number, id: number, out: Line[]): void {
+  if (poly.length < 3) return;
+  let size = 0;
+  poly.forEach((p, i) => {
+    const q = poly[(i + 1) % poly.length]!;
+    size += (p[u]! - poly[0]![u]!) * (q[v]! - poly[0]![v]!) - (p[v]! - poly[0]![v]!) * (q[u]! - poly[0]![u]!);
+  });
+  if (!size) return;
+  poly.forEach((p, i) => {
+    const q = poly[(i + 1) % poly.length]!;
+    if (p[v] === q[v]) return;
+    const rising = q[v]! > p[v]!;
+    const [a, b] = rising ? [p, q] : [q, p];
+    out.push({ lo: a[v]!, hi: b[v]!, at: a[u]!, slope: (b[u]! - a[u]!) / (b[v]! - a[v]!), turn: rising === size > 0 ? -1 : 1, id });
+  });
+}
+
 /** 요소를 가르는 평면 하나(보는 요소의 좌표)와 그 위쪽의 번호 */
 interface Edge {
   n: Readonly<V3>;
@@ -395,8 +546,8 @@ const STEP = 20_000;
 /** 한 높이에 걸리는 선분이 고르게 이보다 많으면 u로 반을 나눠 본다 */
 const MANY = 16;
 
-/** 삼각형들마다 다른 입체들(그 상자의 나무 about)이 덮은 넓이를 add로 낸다. 덮은 요소가 있으면 그 요소들을 가르는 평면(edges)과 보는 요소의 것(mine)의 위쪽도 덮은 것으로 센다 */
-function* faces(P: Float64Array, others: readonly Other[], about: BoxTree, edges: ReadonlyMap<number, readonly Edge[]>, mine: readonly Edge[], work: { n: number }, add: Add): Generator<void, void> {
+/** 삼각형들마다 다른 입체들(그 상자의 나무 about)이 덮은 넓이를 add로 낸다. 덮은 요소가 있으면 그 요소들의 자리(edges)와 보는 요소의 자리(mine)도 덮은 것으로 센다 */
+function* faces(P: Float64Array, others: readonly Other[], about: BoxTree, edges: ReadonlyMap<number, Splitter>, mine: Splitter | null, work: { n: number }, add: Add): Generator<void, void> {
   for (let o = 0; o < P.length; o += 9) {
     if ((work.n += 80) > STEP) yield void (work.n = 0);
     const T = [0, 3, 6].map((e): V3 => [P[o + e]!, P[o + e + 1]!, P[o + e + 2]!]) as [V3, V3, V3];
@@ -419,10 +570,10 @@ function* faces(P: Float64Array, others: readonly Other[], about: BoxTree, edges
       if ((work.n += lines.length + 20) > STEP) yield void (work.n = 0);
     }
     if (!met.size) continue;
-    for (const list of [mine, ...Array.from(met, (id) => edges.get(id) ?? [])])
-      for (const e of list) {
-        const lines = above(e, T, u, v);
+    for (const by of [mine, ...Array.from(met, (id) => edges.get(id))])
+      for (const lines of by?.(T, u, v) ?? []) {
         if (lines.length) sheets.push(lines);
+        work.n += lines.length;
       }
     yield* halves(
       T.map((p): P2 => [p[u]!, p[v]!]) as [P2, P2, P2],
