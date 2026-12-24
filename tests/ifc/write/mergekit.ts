@@ -1,6 +1,6 @@
 /** 합치기 시험이 함께 쓰는 것(58차 merge.test.ts에서 59차에 나눴다): 화면이 하는 차례대로 합치고, 앱의 파서를 쓰지 않는 읽개로 합친 파일을 본다 */
 import { expect } from 'vitest';
-import type { MergeBase, MergedFile, MergeNote, MergePart, MergeSeat, MergeStop } from '../../../src/contracts';
+import type { MergeBase, MergedFile, MergeNote, MergePart, MergeRank, MergeSeat, MergeStop } from '../../../src/contracts';
 import { openIfc } from '../../../src/ifc/parse';
 import { Writer } from '../../../src/ifc/write';
 import { mergeStep } from '../../../src/ifc/write/merge';
@@ -24,10 +24,10 @@ export interface Merged {
   file: MergedFile;
 }
 /** 화면이 하는 차례대로: 첫 파일의 사실 → 파일마다 살피고 쓰기 → 끼우기 */
-export async function merge(first: Input, others: [Input, MergeSeat?][], o: { zip?: boolean; group?: boolean; edit?: (w: Writer) => void } = {}): Promise<Merged> {
+export async function merge(first: Input, others: [Input, MergeSeat?][], o: { zip?: boolean; join?: readonly MergeRank[]; edit?: (w: Writer) => void } = {}): Promise<Merged> {
   const a = await opened(first);
   o.edit?.(a.w);
-  let base = mergeStep(a.store, a.w, { do: 'base', group: o.group }) as MergeBase;
+  let base = mergeStep(a.store, a.w, { do: 'base', join: o.join }) as MergeBase;
   expect(base.stops).toEqual([]);
   const parts: MergePart[] = [];
   for (const [text, seat = HERE] of others) {
@@ -45,7 +45,8 @@ export async function merge(first: Input, others: [Input, MergeSeat?][], o: { zi
   return { first: a, parts, file: made, out: new Uint8Array(await made.blob.arrayBuffer()) };
 }
 export const stops = async (first: Input, other: Input, seat?: MergeSeat): Promise<MergeStop[]> => (await merge(first, [[other, seat]])).parts[0]!.stops;
-export const notes = (list: MergeNote[]): Record<string, number> => Object.fromEntries(list.flatMap((n) => [[n.code, n.n], ...(n.of ? [[`${n.code}.of`, n.of]] : [])]));
+/** 말마다의 수. 건물·대지의 말은 앞에 「건물 」을 붙인다 */
+export const notes = (list: MergeNote[]): Record<string, number> => Object.fromEntries(list.map((n) => ({ ...n, code: `${n.on ? '건물 ' : ''}${n.code}` })).flatMap((n) => [[n.code, n.n], ...(n.of ? [[`${n.code}.of`, n.of]] : [])]));
 
 /** 글 읽개로 본 합본: 번호가 겹치지 않고, 끊긴 참조와 떨어진 개체가 늘지 않고, 프로젝트가 하나다 */
 export function sound(m: Merged, ...inputs: string[]): Plain[] {

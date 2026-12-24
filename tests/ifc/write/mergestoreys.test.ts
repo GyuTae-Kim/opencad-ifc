@@ -94,12 +94,12 @@ describe('같은 층 묶기', () => {
     // 값의 단위를 따로 적었으면 그 단위로 읽는다
     const text = make(one(1, [F('1층', 0, { sets: [['치수', 304.8]] })])).text.replace(/(IFCPROPERTYSINGLEVALUE\('폭',\$,IFCLENGTHMEASURE\()304\.8\),\$/, '$11.),#90001');
     const foot = append(text, "#90001=IFCCONVERSIONBASEDUNIT(#90002,.LENGTHUNIT.,'FOOT',#90003);\n#90002=IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0);\n#90003=IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),#90004);\n#90004=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);");
-    expect(notes((await merge(make(base).text, [[foot]], { group: true })).parts[0]!.notes)).toEqual({ group: 1, groupEmpty: 1 });
+    expect(notes((await merge(make(base).text, [[foot]], { join: ['storey'] })).parts[0]!.notes)).toEqual({ group: 1, groupEmpty: 1 });
     // 세트 묶음의 일부만 겹치면 나눌 수 없으므로 층을 따로 둔다
     const both = make(one(1, [F('1층', 0, { sets: [['치수', 1], ['소리', 5]] })])).text;
     const rels = [...both.matchAll(/^#\d+=IFCRELDEFINESBYPROPERTIES\(.*,(#\d+)\);$/gm)];
     const odd = both.replace(rels[0]![0], rels[0]![0].replace(`${rels[0]![1]});`, `IFCPROPERTYSETDEFINITIONSET((${rels[0]![1]},${rels[1]![1]})));`)).replace(`${rels[1]![0]}\n`, '');
-    const m = await merge(make(base).text, [[odd]], { group: true });
+    const m = await merge(make(base).text, [[odd]], { join: ['storey'] });
     sound(m, make(base).text, odd);
     expect(m.parts[0]!.notes.at(-1)).toEqual({ code: 'apartLink', n: 1, detail: '1층 IfcRelDefinesByProperties' });
   });
@@ -118,7 +118,7 @@ describe('같은 층 묶기', () => {
     const text = make(one(1, [F('1층')])).text;
     const floor = /#(\d+)=IFCBUILDINGSTOREY/.exec(text)![1]!;
     for (const [more, name] of [[`#90001=IFCRELNEWFANGLED('1${'9'.repeat(21)}',$,$,$,#${floor});`, 'IFCRELNEWFANGLED'], [`#90001=(IFCROOT('1${'9'.repeat(21)}',$,$,$) IFCRELNEW(#${floor}));`, /IFCROOT/]] as const) {
-      const part = (await merge(make(base).text, [[append(text, more)]], { group: true })).parts[0]!;
+      const part = (await merge(make(base).text, [[append(text, more)]], { join: ['storey'] })).parts[0]!;
       expect(part.notes[0]).toEqual({ code: 'group', n: 0, of: 1 });
       expect(part.notes[1]).toEqual({ code: 'apartLink', n: 1, detail: typeof name === 'string' ? `1층 ${name}` : expect.stringMatching(name) });
     }
@@ -130,13 +130,13 @@ describe('같은 층 묶기', () => {
     const [, seat, house] = /=IFCBUILDINGSTOREY\('[^']*',\$,'1층',\$,\$,#(\d+)/.exec(text)!.concat(/=IFCBUILDING\('[^']*',\$,'본관',\$,\$,#(\d+)/.exec(text)![1]!);
     // 층과 건물의 배치가 서로를 부모로 삼았다
     const round = text.replace(new RegExp(`(#${house}=IFCLOCALPLACEMENT\\()\\$`), `$1#${seat}`);
-    const m = await merge(base, [[round]], { group: true });
+    const m = await merge(base, [[round]], { join: ['storey'] });
     expect(m.parts[0]!.notes.slice(0, 2)).toEqual([{ code: 'group', n: 0, of: 1 }, { code: 'apartHigh', n: 1, detail: '1층' }]);
     sound(m, base, round);
     // 격자의 교점 (4, 3) m에 놓인 층: 벽은 그 자리에 있어야 한다
     const ax = (n: number, a: string, b: string): string => `#${n}=IFCGRIDAXIS('${n}',#${n + 1},.T.);\n#${n + 1}=IFCPOLYLINE((#${n + 2},#${n + 3}));\n#${n + 2}=IFCCARTESIANPOINT((${a}));\n#${n + 3}=IFCCARTESIANPOINT((${b}));`;
     const grid = append(text.replace(new RegExp(`#${seat}=IFCLOCALPLACEMENT\\([^;]*;`), `#${seat}=IFCGRIDPLACEMENT(${text.includes("'IFC4X3") ? '$,' : ''}#90001,$);`), `#90001=IFCVIRTUALGRIDINTERSECTION((#90020,#90010),(0.,0.,0.));\n${ax(90010, '4000.,0.', '4000.,9000.')}\n${ax(90020, '0.,3000.', '9000.,3000.')}\n#90030=IFCGRID('1${'8'.repeat(21)}',$,'격자',$,$,#90031,$,(#90010),(#90020),$,.RECTANGULAR.);\n#90031=IFCLOCALPLACEMENT($,#90032);\n#90032=IFCAXIS2PLACEMENT3D(#90033,$,$);\n#90033=IFCCARTESIANPOINT((0.,0.,0.));`);
-    const g = await merge(base, [[grid]], { group: true });
+    const g = await merge(base, [[grid]], { join: ['storey'] });
     const list = sound(g, base, grid);
     expect(notes(g.parts[0]!.notes)).toMatchObject({ group: 1, groupSeat: 2 });
     const [was, now] = [read(plain(text), 'mm'), read(list, 'mm')];
@@ -149,7 +149,7 @@ describe('같은 층 묶기', () => {
     const [base, text] = [make(one(0, [F('1층')], { schema: 'IFC4X3_ADD2' })).text, make(one(1, [F('1층')], { schema: 'IFC4X3_ADD2' })).text];
     const seat = /=IFCBUILDINGSTOREY\('[^']*',\$,'1층',\$,\$,#(\d+)/.exec(text)![1]!;
     const linear = append(text, `#90001=IFCLINEARPLACEMENT(#${seat},$,#90002);\n#90002=IFCAXIS2PLACEMENT3D(#90003,$,$);\n#90003=IFCCARTESIANPOINT((1.,2.,3.));\n#90004=IFCBUILDINGELEMENTPROXY('1${'8'.repeat(21)}',$,'기계',$,$,#90001,$,$,$);`);
-    const m = await merge(base, [[linear, turned(0, [0, 0, 0])]], { group: true });
+    const m = await merge(base, [[linear, turned(0, [0, 0, 0])]], { join: ['storey'] });
     const list = sound(m, base, linear);
     expect(notes(m.parts[0]!.notes).group).toBe(1);
     const at = plainArgs(list.find((p) => p.type === 'IFCLINEARPLACEMENT')!)[0]!;
@@ -157,12 +157,12 @@ describe('같은 층 묶기', () => {
     expect(plainLoose(list)).toEqual([]);
   });
 
-  it('세 스키마에서 층을 가리킬 수 있는 자리마다 옮길지 정해 두었고, 옮기는 자리는 한 층에 여럿일 수 있다', async () => {
+  it.each(['IFCBUILDINGSTOREY', 'IFCBUILDING', 'IFCSITE'])('세 스키마에서 층·건물·대지(%s)를 가리킬 수 있는 자리마다 옮길지 정해 두었고, 옮기는 자리는 한 층에 여럿일 수 있다', async (cls0) => {
     const unknown = new Set<string>();
     for (const id of SCHEMA_IDS) {
       const schema = await loadSchema(id);
       const { names, parent, attrs, selects, display, abstract } = schema.table;
-      const code = schema.code('IFCBUILDINGSTOREY');
+      const code = schema.code(cls0);
       const chain = new Set<string>();
       for (let t: number = code; t >= 0; t = parent[t]!) chain.add(names[t]!);
       const reaches = (t: AttrType): boolean => ('of' in t ? reaches(t.of) : t.k === 'entity' ? chain.has(t.name) : t.k === 'select' && selects.get(t.name)!.some((n) => chain.has(n.toUpperCase()) || (selects.has(n.toUpperCase()) && reaches({ k: 'select', name: n.toUpperCase() }))));
@@ -183,31 +183,10 @@ describe('같은 층 묶기', () => {
           expect(limit(c, a.name), `${id} ${display[c]}.${a.name}`).toBe(fate === 'leave' ? 1 : a.name === 'RelatedElements' && id !== 'IFC4X3' ? undefined : -1);
         }
       }
-      expect([fates.leave, fates.sets]).toEqual([1, 1]);
+      expect([fates.leave, fates.sets]).toEqual([1, 2]);
       expect(fates.move).toBeGreaterThan(14);
     }
-    expect([...unknown].sort()).toMatchInlineSnapshot(`
-      [
-        "IfcMove.MoveFrom",
-        "IfcMove.MoveTo",
-        "IfcRelAssociates.RelatedObjects",
-        "IfcRelAssociatesMaterial.RelatedObjects",
-        "IfcRelAssociatesProfileDef.RelatedObjects",
-        "IfcRelAssociatesProfileProperties.RelatedObjects",
-        "IfcRelContainedInSpatialStructure.RelatedElements",
-        "IfcRelDeclares.RelatedDefinitions",
-        "IfcRelDefinesByObject.RelatedObjects",
-        "IfcRelDefinesByObject.RelatingObject",
-        "IfcRelDefinesByType.RelatedObjects",
-        "IfcRelInteractionRequirements.LocationOfInteraction",
-        "IfcRelInterferesElements.RelatedElement",
-        "IfcRelInterferesElements.RelatingElement",
-        "IfcRelNests.RelatedObjects",
-        "IfcRelOverridesProperties.RelatedObjects",
-        "IfcRelPositions.RelatedProducts",
-        "IfcSpaceProgram.RequestedLocation",
-      ]
-    `);
+    expect([...unknown].sort()).toEqual(['IfcMove.MoveFrom', 'IfcMove.MoveTo', 'IfcRelAssociates.RelatedObjects', 'IfcRelAssociatesProfileDef.RelatedObjects', 'IfcRelAssociatesProfileProperties.RelatedObjects', 'IfcRelContainedInSpatialStructure.RelatedElements', 'IfcRelDeclares.RelatedDefinitions', 'IfcRelDefinesByObject.RelatedObjects', 'IfcRelDefinesByObject.RelatingObject', 'IfcRelDefinesByType.RelatedObjects', 'IfcRelInteractionRequirements.LocationOfInteraction', 'IfcRelInterferesElements.RelatedElement', 'IfcRelInterferesElements.RelatingElement', 'IfcRelNests.RelatedObjects', 'IfcRelOverridesProperties.RelatedObjects', 'IfcRelPositions.RelatedProducts', 'IfcSpaceProgram.RequestedLocation']);
   });
 
   it('이름·높이·단위·자리·관계를 무작위로 지은 파일 둘셋을 묶어도 요소마다의 층과 자리, 층마다의 세트와 관계, 창이 말하는 수가 표와 같다', async () => {

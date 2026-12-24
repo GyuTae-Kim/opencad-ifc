@@ -39,8 +39,11 @@ export interface MergeStop {
   n?: number;
   detail?: string;
 }
-/** 더하면서 바뀌거나 빠지는 것과 그 수 */
+/** 묶을 수 있는 공간 구조. 바깥 것부터다(63차) */
+export type MergeRank = 'site' | 'building' | 'storey';
+/** 더하면서 바뀌거나 빠지는 것과 그 수. group·apart로 시작하는 것은 층의 말이고, on이 있으면 건물·대지의 말이다(63차) */
 export interface MergeNote {
+  on?: 'hall';
   code:
     /** 새로 지은 GlobalId(of: 그 가운데 대지·건물·층·실) */
     | 'guid'
@@ -72,35 +75,37 @@ export interface MergeNote {
     | 'group'
     /** 층을 따로 두는 까닭(MergeApart)마다의 수. detail은 층의 이름들 */
     | MergeApart
-    /** 건물의 이름이 다른데 묶은 층. detail은 두 이름 */
+    /** 건물의 이름이 다른데 묶은 층(대지의 이름이 다른데 묶은 건물). detail은 두 이름 */
     | 'groupHouse'
     /** 이름과 높이로 묶은 것이 아니라 사람이 짝지은 층(61차. 'group'의 수에도 든다) */
     | 'groupPick'
-    /** 바닥 높이가 5 mm 넘게 다르거나 모르는 층에 묶는 층(61차). detail은 이름과 두 높이 */
+    /** 바닥 높이가 5 mm 넘게 다르거나 모르는 층에 묶는 층(61차). detail은 이름과 두 높이. 건물·대지는 놓인 자리이고 detail은 떨어진 거리다 */
     | 'groupLevel'
     /** 건물에 든 층을 어느 건물에도 들지 않은 층에 묶은 것(61차). detail은 층의 이름들 */
     | 'groupBare'
     /** 묶어서 층 목록의 높이가 달라지는 남은 층(61차). detail은 이름과 두 높이 */
     | 'groupShift'
-    /** 묶은 층에 같은 이름의 것이 이미 있고 내용이 달라 빼는 속성·수량 세트. detail은 세트의 이름들 */
+    /** 건물이 묶여, Elevation을 남는 건물의 높이에서 잰 값으로 다시 적는 남은 층(63차). detail은 이름과 두 값 */
+    | 'groupRise'
+    /** 묶은 층에 같은 이름의 것이 이미 있고 내용이 달라 빼는 속성·수량 세트와 재질. detail은 세트의 이름들 */
     | 'groupSet'
     /** 설명·긴 이름·Elevation·종류처럼 층에 적힌 것이 묶은 층과 달라 빠지는 층. detail은 층의 이름들 */
     | 'groupText'
     /** 요소의 자리를 지키려고 묶은 층의 배치에서 다시 적은 배치 */
     | 'groupSeat'
-    /** 층이 모두 묶여 비는 건물. detail은 건물의 이름들 */
+    /** 층이 모두 묶여 비는 건물(건물이 모두 묶여 비는 대지). detail은 그 이름들 */
     | 'groupEmpty';
   n: number;
   of?: number;
   detail?: string;
 }
-/** 층을 묶지 않고 따로 두는 까닭 */
+/** 층(건물·대지)을 묶지 않고 따로 두는 까닭 */
 export type MergeApart =
   /** 앞 파일에 이름이 같은 층이 없다 */
   | 'apartNew'
-  /** 이름은 같은데 높이가 다르다 */
+  /** 이름은 같은데 높이가 다르다(건물·대지는 놓인 자리) */
   | 'apartLevel'
-  /** 놓인 높이는 같은데 적힌 높이(Elevation)가 다르다 */
+  /** 놓인 높이는 같은데 적힌 높이(Elevation)가 다르다(건물·대지는 적힌 기준 높이와 위도·경도) */
   | 'apartSaid'
   /** 이름과 높이가 같은 층이 한쪽에 둘 이상이다 */
   | 'apartTwice'
@@ -115,7 +120,9 @@ export type MergeApart =
   /** 층에 제 형상이 있다 */
   | 'apartShape'
   /** 옮겨도 되는지 모르는 관계가 가리킨다(detail: 층의 이름과 클래스) */
-  | 'apartLink';
+  | 'apartLink'
+  /** 저절로 맞는 짝이 있지만 사람이 묶지 않기로 골랐다(63차) */
+  | 'apartPick';
 
 /** 모형에 적힌 단위 하나(kind는 LENGTHUNIT 등) */
 export interface MergeUnit {
@@ -136,41 +143,46 @@ export interface MergeContext {
   /** 하위 문맥 [같은 것인지 가리는 글, 번호] */
   subs: [string, ExpressId][];
 }
-/** 같은 층인지 견줄 것 */
+/** 같은 층(건물·대지)인지 견줄 것 */
 export interface MergeLevel {
   /** 견줄 이름(앞뒤 빈칸과 대소문자를 턴 것) */
   name: string;
   /** CompositionType('-' 층 안의 층, '?' 프로젝트에 이어지지 않은 층) */
   kind: string;
-  /** 층 바닥의 높이와 적힌 높이(건물 + Elevation, 없으면 NaN). m */
+  /** 층 바닥의 높이와 적힌 높이(건물 + Elevation, 없으면 NaN). m. 건물·대지는 배치의 높이와 적힌 기준 높이다 */
   z: number;
   said: number;
-  /** 든 건물의 견줄 이름('' 이름이 없음, null 건물이 없음) */
+  /** 든 건물의 견줄 이름('' 이름이 없음, null 건물이 없음). 건물이면 든 대지의 것이다 */
   house: string | null;
+  /** 든 건물(대지)의 열쇠(MergePlace.from의 맨 앞). 그것이 묶였으면 남는 것의 열쇠이고, 없으면 빈 글 */
+  hall: string;
+  /** 건물·대지(63차): 놓인 평면의 자리(m, 모르면 NaN)와, 적힌 위도·경도(초, 적지 않았으면 NaN) */
+  spot?: [x: number, y: number];
+  geo?: [latitude: number, longitude: number];
 }
-/** 앞에 담은 층이나 묶을 층 하나(60차 — write/storeys.ts) */
-export interface MergeStorey extends MergeLevel {
+/** 앞에 담은 층·건물·대지나 묶을 것 하나(60차 — write/storeys.ts) */
+export interface MergePlace extends MergeLevel {
+  rank: MergeRank;
   id: ExpressId;
-  /** 이 층이 된 층들의 열쇠 `<파일>#<그 파일의 번호>`(61차). 맨 앞이 제 것이다. 파일의 차례나 합친 번호가 달라져도 같다 */
+  /** 이것이 된 층들의 열쇠 `<파일>#<그 파일의 번호>`(61차). 맨 앞이 제 것이다. 파일의 차례나 합친 번호가 달라져도 같다 */
   from: string[];
-  /** 적힌 이름과 든 건물의 적힌 이름 */
+  /** 적힌 이름과 든 건물(대지)의 적힌 이름 */
   label: string;
   houseName: string;
-  /** 사람이 이 층에 묶은 층들(61차). 뒤에 오는 파일의 층이 그것과 이름·높이가 같으면 이 층에 묶는다 */
+  /** 사람이 이것에 묶은 것들(61차). 뒤에 오는 파일의 층이 그것과 이름·높이가 같으면 이 층에 묶는다 */
   also?: MergeLevel[];
-  /** 합친 파일에서 층 목록의 높이를 다시 셈할 것(61차): 배치의 높이(없으면 NaN), Elevation(m), 든 건물의 높이와 열쇠, 층이 아닌 것이 높이를 싣는지, 바깥 층들 */
+  /** 합친 파일에서 층 목록의 높이를 다시 셈할 것(61차): 배치의 높이(없으면 NaN), Elevation(m), 든 건물의 높이, 그 건물에 든 IfcFacilityPart의 높이들, 바깥 층들 */
   own: number;
   rise: number;
   ground: number;
-  hall: string;
-  parts: boolean;
+  parts: number[];
   inside: ExpressId[];
-  /** 층의 배치(없으면 0)와 그 행렬(처음 연 파일의 단위) */
+  /** 배치(없으면 0)와 그 행렬(처음 연 파일의 단위) */
   seat: ExpressId;
   at: number[];
-  /** 붙어 있는 속성·수량 세트의 이름과 내용 */
+  /** 붙어 있는 속성·수량 세트와 재질의 이름과 내용 */
   sets: [string, string][];
-  /** 설명·형식 글·긴 이름 */
+  /** 설명·형식 글·긴 이름과, 건물·대지의 주소·기준 높이·위경도(write/storeys.ts TEXTS의 차례) */
   texts: string[];
 }
 /** 앞에 담은 것: 처음 연 파일에서 시작해 파일을 더할 때마다 자란다 */
@@ -192,19 +204,24 @@ export interface MergeBase {
   missing: number;
   /** 처음 연 파일의 프로젝트에 더할 형상 문맥 */
   added: ExpressId[];
-  /** 앞에 담은 층들. 같은 층을 묶을 때만 있다(60차) */
-  storeys?: MergeStorey[];
+  /** 묶을 것들과, 앞에 담은 층·건물·대지들. 묶을 때만 있다(60·63차) */
+  join?: readonly MergeRank[];
+  places?: MergePlace[];
 }
-/** 이름과 높이로 묶이지 않아 사람이 앞의 층과 짝지을 수 있는 층(61차) */
+/** 이름과 높이로 묶이지 않아 사람이 앞의 층과 짝지을 수 있는 층(61차). 건물과 대지는 저절로 묶인 것도 든다(63차) */
 export interface MergeLoose {
+  rank: MergeRank;
   id: ExpressId;
   name: string;
-  /** 바닥 높이(m, 모르면 NaN) */
+  /** 바닥 높이(m, 모르면 NaN). 건물·대지는 spot과 함께 놓인 자리다 */
   z: number;
+  spot?: [x: number, y: number];
+  /** 이름과 자리가 같아 권하는 것이 있다(63차). 사람이 고르지 않으면 그것에 묶는다 */
+  auto?: boolean;
   /** 구조 때문에 짝지을 수 없는 까닭: 층 안의 층, 프로젝트에 이어지지 않은 층, 제 형상이 있는 층, 옮길 줄 모르는 관계(detail: 클래스들) */
   stuck?: 'inner' | 'loose' | 'shape' | 'link';
   detail?: string;
-  /** 고른 대로 묶은 층의 열쇠(MergeStorey.from의 맨 앞) */
+  /** 묶은 층의 열쇠(MergePlace.from의 맨 앞) */
   to?: string;
   /** 고른 층과는 묶을 수 없다: 두 층을 서로 잇거나 나눌 수 없는 관계의 클래스들 */
   failed?: string;
@@ -220,15 +237,15 @@ export interface MergePart {
   stops: MergeStop[];
   notes: MergeNote[];
   base: MergeBase;
-  /** 같은 층을 묶을 때만(61차) */
+  /** 묶을 때만(61차) */
   loose?: MergeLoose[];
   /** 번호를 옮긴 문장들(write일 때만) */
   blob?: Blob;
 }
 export type MergeStep =
-  /** group이면 이름과 높이가 같은 층을 묶는다(60차) */
-  | { do: 'base'; group?: boolean }
-  /** file은 층의 열쇠에 적을 파일의 이름표(없으면 조각마다 다른 것), picks는 사람이 고른 짝 [이 파일의 층, 앞에 담은 층의 열쇠](61차). 층을 묶지 않으면 보지 않는다 */
+  /** join의 것을 묶는다: 이름과 높이가 같은 층(60차), 이름과 자리가 같은 건물·대지(63차) */
+  | { do: 'base'; join?: readonly MergeRank[] }
+  /** file은 층의 열쇠에 적을 파일의 이름표(없으면 조각마다 다른 것), picks는 사람이 고른 짝 [이 파일의 층, 앞에 담은 층의 열쇠](61차). 열쇠가 빈 글이면 묶지 않기로 고른 것이다(63차). 묶지 않으면 보지 않는다 */
   | { do: 'part'; base: MergeBase; seat: MergeSeat; write: boolean; file?: string; picks?: (readonly [ExpressId, string])[] }
   /** 처음 연 파일의 바이트 사이에 조각들을 끼운 파일(MergedFile) */
   | { do: 'file'; base: MergeBase; blobs: Blob[]; zip: boolean };

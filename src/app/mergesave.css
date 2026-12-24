@@ -26,6 +26,9 @@
 .merge-picks {
   margin-left: 24px;
 }
+.merge-picks:not([hidden]) + .merge-picks {
+  margin-top: 8px;
+}
 .merge-picks ul {
   display: grid;
   gap: 8px;

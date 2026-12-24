@@ -4,8 +4,8 @@
  * 처음 연 파일의 바이트는 그대로 두고, 더하는 파일은 문장마다 번호만 옮겨 마지막 DATA 구역의 끝에 붙인다. 바뀌는 것과 그 근거
  * (직접 읽은 것: buildingSMART가 공개한 EXPRESS 세 판, IFC4.3 문서의 IfcProject·IfcGeometricRepresentationContext 쪽. 「정함」은 스스로 정한 것):
  * - 프로젝트: 규칙 IfcSingleProjectInstance가 하나만 두게 한다. 더하는 파일의 IfcProject를 빼고 그것을 RelatingObject·RelatingContext로 가리키던
- *   관계는 처음 연 파일의 것을 가리킨다. 대지·건물은 합치지 않고 나란히 둔다(정함 — 같은 것인지 이름으로 짐작하지 않는다). 층은 사용자가 켜면 이름과 높이가
- *   같은 것끼리, 그리고 사용자가 짝지은 대로 묶는다(60·61차 — storeys.ts). 묶은 층의 배치에 놓였던 것은 남는 층의 배치로 부모를 바꾸고, 두 배치가 다르면 그 차이를 자리에 곱해 제자리에 둔다.
+ *   관계는 처음 연 파일의 것을 가리킨다. 대지·건물·층은 나란히 둔다. 사용자가 켜면 층은 이름과 높이가 같은 것끼리(60차), 건물과 대지는
+ *   이름과 자리가 같은 것끼리(63차), 그리고 사용자가 짝지은 대로(61차) 묶는다(storeys.ts). 묶은 층의 배치에 놓였던 것은 남는 층의 배치로 부모를 바꾸고, 두 배치가 다르면 그 차이를 자리에 곱해 제자리에 둔다.
  *   대상 목록에 프로젝트가 든 관계(속성·분류)에서는 프로젝트만 빼고, 남는 대상이 없으면 그 관계와 거기에만 쓰인 것을 뺀다
  * - 형상 문맥: 3차원과 2차원이 하나씩까지다. ContextType과 차원이 같으면 처음 연 파일의 것을 쓰고, 하위 문맥은 이름·보는 방향·축척까지 같을 때 그렇게 한다.
  *   없는 문맥만 처음 연 파일의 프로젝트에 더한다. 진북은 처음 연 파일의 것이고, 문맥 하나에 하나까지인 지도 변환(HasCoordinateOperation [0:1])은 뺀다
@@ -20,7 +20,7 @@
  * - 문자열·주석·이진값 안의 #은 건드리지 않는다. 이스케이프 없이 적은 8비트 글은 그 파일의 글자표로 풀어 \X2\로 다시 적는다(두 글자표가 섞이면 읽을 수 없다)
  * 확신할 수 없으면 더하지 않고 까닭(MergeStop)을 준다
  */
-import type { AttrType, ExpressId, MergeBase, MergeContext, MergedFile, MergeNote, MergePart, MergeStep, MergeStop, MergeUnit } from '../../contracts';
+import type { AttrType, ExpressId, MergeBase, MergeContext, MergedFile, MergeNote, MergePart, MergeRank, MergeStep, MergeStop, MergeUnit } from '../../contracts';
 import { identity, invert, isIdentity, mul, type M4 } from '../../kernel/math';
 import { decodeStepString, StepFile, StepTyped, type StepValue } from '../../kernel/part21';
 import { contextWcs, modelContext } from '../geom/context';
@@ -36,7 +36,7 @@ import { Lengths, scaleOf, statesLength } from './lengths';
 import { bytesToRaw } from './raw';
 import { dataInsertAt, newlineOf, skipComment, skipString } from './scan';
 import { splice } from './splice';
-import { joinStoreys, storeysOf } from './storeys';
+import { CLASS, joinPlaces, placesOf, RANKS } from './storeys';
 import { danglingRefs } from './validate';
 import { zipEntryName, zipStored } from './zip';
 
@@ -47,7 +47,7 @@ const LENGTH = 'LENGTHUNIT';
 const RELEASED = /^(IFC2X3|IFC4|IFC4X3)(_(TC|ADD)\d+)*$/;
 
 export function mergeStep(store: IfcStore, writer: Writer, step: MergeStep): MergeBase | MergePart | Promise<MergedFile> {
-  if (step.do === 'base') return mergeBase(store, !!step.group);
+  if (step.do === 'base') return mergeBase(store, step.join ?? []);
   if (step.do === 'part') return mergePart(store, step);
   return mergeFile(store, writer, step.base, step.blobs, step.zip);
 }
@@ -96,7 +96,7 @@ function twinsOf(store: IfcStore, by = 1): [string, ExpressId][] {
   return out;
 }
 
-function mergeBase(store: IfcStore, group: boolean): MergeBase {
+function mergeBase(store: IfcStore, join: readonly MergeRank[]): MergeBase {
   const stops = sound(store);
   const projects = store.idsOf('IFCPROJECT');
   if (projects.length !== 1) stops.push({ code: 'project', n: projects.length });
@@ -127,7 +127,7 @@ function mergeBase(store: IfcStore, group: boolean): MergeBase {
     entities: store.count,
     missing,
     added: [],
-    ...(group && !stops.length ? { storeys: storeysOf(store, { S: identity(), model: contextWcs(store, modelContext(store)) ?? identity(), by: 1, k: modelUnits(store).toMetre, ground: 0, file: '' }) } : {}),
+    ...(join.length && !stops.length ? { join, places: placesOf(store, join, { S: identity(), model: contextWcs(store, modelContext(store)) ?? identity(), by: 1, k: modelUnits(store).toMetre, ground: 0, file: '' }) } : {}),
   };
 }
 
@@ -223,8 +223,8 @@ function mergePart(store: IfcStore, { base, seat, write, file = `${base.next}`, 
   /** 없는 번호 → 여전히 없을 새 번호 */
   const lost = new Map<number, number>();
   const held: [ExpressId, number][] = [];
-  /** 층을 묶을 때, 층마다 그것을 가리키는 [개체, 인자 자리]들 */
-  const links = new Map<ExpressId, [ExpressId, number][]>(base.storeys ? Array.from(store.idsOf('IFCBUILDINGSTOREY'), (id) => [id, []]) : []);
+  /** 층·건물·대지를 묶을 때, 그것마다 가리키는 [개체, 인자 자리]들 */
+  const links = new Map<ExpressId, [ExpressId, number][]>((base.join ?? []).flatMap((rank) => Array.from(store.idsOf(CLASS[rank]), (id): [ExpressId, []] => [id, []])));
   let missing = 0;
   for (let q = 0; q < ids.length; q++) {
     const id = ids[q]!;
@@ -304,6 +304,8 @@ function mergePart(store: IfcStore, { base, seat, write, file = `${base.next}`, 
   const by = scale?.by ?? 1;
   // 측량 좌표(mm로 1e10)를 곱하고 빼면 1 nm쯤은 남는다
   const slack = 1e-7 / k;
+  // 1 nm까지 적는다(셈의 끝자리가 붙은 0.30000000000000004가 되지 않게)
+  const digits = Math.max(0, 9 + Math.round(Math.log10(k)));
   const T = Float64Array.of(seat.c, seat.s, 0, 0, -seat.s, seat.c, 0, 0, 0, 0, 1, 0, seat.at[0] / k, seat.at[1] / k, seat.at[2] / k, 1);
   // 아무도 쓰지 않는 문맥은 떠도는 채로 둔다
   const found = contextsOf(store, undefined, by).filter((c) => uses[f.slot(c.id)]).sort((a, b) => Number(a.flat) - Number(b.flat));
@@ -339,14 +341,15 @@ function mergePart(store: IfcStore, { base, seat, write, file = `${base.next}`, 
   }
   if (stops.length) return done();
 
-  // ── 같은 층 ──
-  const mineStoreys = base.storeys && storeysOf(store, { S, model: mul(T, rescaled(contextWcs(store, modelContext(store)) ?? identity(), by)), by, k, ground: seat.at[2], file });
-  const joined = mineStoreys && joinStoreys(store, base.storeys!, mineStoreys, links, picks, { k, symbol: wanted.symbol });
+  // ── 같은 층·건물·대지 ──
+  const mineHere = base.places && placesOf(store, base.join!, { S, model: mul(T, rescaled(contextWcs(store, modelContext(store)) ?? identity(), by)), by, k, ground: seat.at[2], file });
+  const joined = mineHere && joinPlaces(store, base.join!, base.places!, mineHere, links, picks, { k, symbol: wanted.symbol, ground: seat.at[2] });
   /** 층이 모두 빠져 비는 관계 */
   const bare: ExpressId[] = [];
   if (joined) {
     notes.push(...joined.notes);
     for (const [id, [, to]] of joined.pairs) alias.set(id, to.id);
+    for (const [id, rise] of joined.rises) if (rise !== undefined) edit(id, store.schema.attrIndex(store.type(id), 'Elevation'), () => formatReal(Number((rise / k).toFixed(digits))));
     for (const [id, [arg, out]] of joined.leave) {
       const left = refs(attr(store, id, defs(id)[arg]!.name)).filter((r) => r !== project && !out.has(r));
       if (left.length) edit(id, arg, () => refListRaw(left.map(moved)));
@@ -405,20 +408,19 @@ function mergePart(store: IfcStore, { base, seat, write, file = `${base.next}`, 
   // ── 자리 ──
   if (joined) {
     const n = rebase();
-    note('groupSeat', n);
+    note('groupSeat', n.hall, { on: 'hall' });
+    note('groupSeat', n.storey);
   }
   if (!(isIdentity(S.map((v, i) => (i > 11 && i < 15 ? 0 : v))) && Math.hypot(S[12]!, S[13]!, S[14]!) <= slack)) {
     const wrong = seatIn(store, S);
     if (wrong) stop(wrong);
     else note('moved', place());
-    if (Math.abs(S[14]!) > slack && ![...store.idsOf('IFCBUILDING')].some((id) => ref(attr(store, id, 'ObjectPlacement')))) note('storey', [...store.idsOf('IFCBUILDINGSTOREY')].filter((id) => !gone[f.slot(id)] && !ref(attr(store, id, 'ObjectPlacement'))).length);
+    if (Math.abs(S[14]!) > slack && ![...store.idsOf('IFCBUILDING')].some((id) => ref(attr(store, id, 'ObjectPlacement')))) note('storey', [...store.idsOf('IFCBUILDINGSTOREY')].filter((id) => !gone[f.slot(id)] && !ref(attr(store, id, 'ObjectPlacement')) && !joined?.rises.has(id)).length);
   }
   if (stops.length) return done();
 
   /** 배치의 RelativePlacement 앞에 M을 곱한 새 축. 같은 축을 함께 쓰던 배치들은 새 축도 함께 쓴다 */
   function axes(by0: M4): (rel: ExpressId) => Later {
-    // 1 nm까지 적는다(셈의 끝자리가 붙은 0.30000000000000004가 되지 않게)
-    const digits = Math.max(0, 9 + Math.round(Math.log10(k)));
     const list = (v: readonly number[], to: number): string => `(${v.map((x) => formatReal(Number(x.toFixed(to)))).join(',')})`;
     const still = isIdentity(by0.map((v, i) => (i > 11 && i < 15 ? 0 : v)));
     const made = new Map<ExpressId, Later>();
@@ -452,13 +454,15 @@ function mergePart(store: IfcStore, { base, seat, write, file = `${base.next}`, 
     else if (rel) missing--;
   }
 
-  /** 묶은 층의 배치에 놓인 배치들을 남는 층의 배치로 옮긴다. 자리를 다시 적은 수를 준다 */
-  function rebase(): number {
+  /** 묶은 층(건물·대지)의 배치에 놓인 배치들을 남는 층의 배치로 옮긴다. 자리를 다시 적은 수를 준다 */
+  function rebase(): Record<'hall' | 'storey', number> {
     const kids = new Map<ExpressId, ExpressId[]>();
-    const seats = new Map<ExpressId, [mine: M4, to: M4, seat: ExpressId]>();
-    for (const [mine, to] of joined!.pairs.values())
+    const seats = new Map<ExpressId, [mine: M4, to: M4, seat: ExpressId, rank: MergeRank]>();
+    // 배치 하나를 건물과 대지가 함께 쓰면 안쪽의 것으로 옮긴다
+    const pairs = [...joined!.pairs.values()].sort(([a], [b]) => RANKS.indexOf(b.rank) - RANKS.indexOf(a.rank));
+    for (const [mine, to] of pairs)
       if (mine.seat && !seats.has(mine.seat)) {
-        seats.set(mine.seat, [Float64Array.from(mine.at), Float64Array.from(to.at), to.seat]);
+        seats.set(mine.seat, [Float64Array.from(mine.at), Float64Array.from(to.at), to.seat, mine.rank]);
         kids.set(mine.seat, []);
       }
     const parentOf = (id: ExpressId): ExpressId => ref(attr(store, id, 'PlacementRelTo'));
@@ -471,8 +475,8 @@ function mergePart(store: IfcStore, { base, seat, write, file = `${base.next}`, 
       let depth = depths.get(parentOf(way.at(-1) ?? id)) ?? 0;
       for (const p of way.reverse()) depths.set(p, (depth += +seats.has(p)));
     }
-    let n = 0;
-    for (const [id, [mine, to, seat]] of [...seats].sort(([a], [b]) => depths.get(b)! - depths.get(a)!)) {
+    const n = { hall: 0, storey: 0 };
+    for (const [id, [mine, to, seat, rank]] of [...seats].sort(([a], [b]) => depths.get(b)! - depths.get(a)!)) {
       const list = kids.get(id)!.filter((kid) => !gone[f.slot(kid)]);
       // 다른 제품이나 다른 종류의 배치도 쓰는 배치는 제자리에 남는다
       if (gone[f.slot(id)] || uses[f.slot(id)] !== list.length) continue;
@@ -482,7 +486,7 @@ function mergePart(store: IfcStore, { base, seat, write, file = `${base.next}`, 
         edit(kid, 0, () => (seat ? `#${seat}` : '$'));
         if (axisOf) {
           reseat(kid, axisOf);
-          n++;
+          n[rank === 'storey' ? rank : 'hall']++;
         }
         release(id);
       }
@@ -578,7 +582,7 @@ function mergePart(store: IfcStore, { base, seat, write, file = `${base.next}`, 
     entities: base.entities + kept + extra.length,
     missing: base.missing + missing,
     added: [...base.added, ...fresh.map((c) => moved(c.id))],
-    ...(joined ? { storeys: [...joined.before, ...joined.rest.map((s) => ({ ...s, id: moved(s.id), seat: s.seat && moved(s.seat), inside: [] }))] } : {}),
+    ...(joined ? { places: [...joined.before, ...joined.rest.map((s) => ({ ...s, id: moved(s.id), seat: s.seat && moved(s.seat), inside: [] }))] } : {}),
   };
   const part: MergePart = { stops, notes, base: grown, ...(joined ? { loose: joined.loose } : {}) };
   if (write) part.blob = new Blob(statements() as BlobPart[], { type: 'application/x-step' });
