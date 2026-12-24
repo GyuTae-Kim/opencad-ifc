@@ -133,7 +133,7 @@ describe('겹친 파일과 합쳐 IFC로 저장', () => {
     await ready();
     expect(listed()).toEqual([
       ['건축.ifc', true, '처음 연 파일'],
-      ['구조.ifc', true, '돌리고 옮김: 30° · X 12500 mm · Y -3000 mm · Z 1250 mm', '지금 자리로 옮겨 적는 배치 2개'],
+      ['구조.ifc', true, '돌리고 옮김: 30° · X 12500 mm · Y -3000 mm · Z 1250 mm', '건물 없이 붙어 있어 옮긴 만큼 Elevation을 다시 적는 층 2개(1층 0 → 1250 mm, 2층 3000 → 4250 mm)', '지금 자리로 옮겨 적는 배치 2개'],
       ['설비.ifczip', true, '번호만 옮겨 그대로 담습니다.'],
     ]);
     await save();

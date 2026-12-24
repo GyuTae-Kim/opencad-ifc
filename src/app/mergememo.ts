@@ -17,6 +17,8 @@ export interface MergeMemo {
   store?: PastPairs;
   /** 사람이 켜고 끈 묶기 */
   join?: readonly MergeRank[];
+  /** 같은 재질·분류·도면층을 하나로 하기를 켰다(65차). 고른 짝과 상관없는 것이라 브라우저에 간직하지 않고, 첫 모형을 닫을 때까지만 남는다 */
+  same?: boolean;
   /** 파일마다 간직한 것에서 넣은 짝과, 사람이 고르거나 푼 것 */
   past?: Map<string, MergePicks>;
   mine?: Map<string, Set<ExpressId>>;

@@ -84,7 +84,8 @@ describe('두 파일을 하나로', () => {
     const list = sound(m, a, b);
     await samePlaces(m.out, a, b, seat);
     const tops = plain(b).filter((p) => p.type === 'IFCLOCALPLACEMENT' && plainArgs(p)[0] === '$').length;
-    expect(notes(m.parts[0]!.notes)).toEqual({ moved: tops });
+    // 위아래로 옮기면 건물 없이 붙은 두 층의 Elevation도 따라 올라간다(65차)
+    expect(notes(m.parts[0]!.notes)).toEqual({ ...(seat.at[2] ? { liftRise: 2 } : {}), moved: tops });
     // 형상의 좌표는 다시 쓰지 않는다: 배치의 점과 방향만 늘었다
     const points = (l: readonly Plain[], type: string): string[] => l.filter((p) => p.type === type).map((p) => p.text);
     const before = [...plain(a), ...plain(b)];
@@ -228,13 +229,14 @@ ENDSEC;\nEND-`);
     expect(plainArgs(by('IFCRELDECLARES'))[4]).toBe(`#${by('IFCPROJECT').id}`);
   });
 
-  it('배치가 없는 제품과 층은: 형상이 있으면 새 배치를 주고, 높이를 실을 수 없는 층은 알린다', async () => {
+  it('배치가 없는 제품과 층은: 형상이 있으면 새 배치를 주고, 층의 높이는 Elevation에 적는다', async () => {
     const strip = (t: string): string => t.replace(/(IFCWALL\('[^']*',\$,'[^']*',\$,\$,)#\d+/, '$1$$').replace(/(IFCBUILDINGSTOREY\('[^']*',\$,'2층',\$,\$,)#\d+/, '$1$$');
     const [a, b] = [file(A), strip(other(file(B)))];
     const seat = turned(30, [1, 2, 3]);
     const m = await merge(a, [[b, seat]]);
-    sound(m, a, b);
-    expect(notes(m.parts[0]!.notes)).toEqual({ moved: 3, storey: 1 });
+    const list = sound(m, a, b);
+    expect(notes(m.parts[0]!.notes)).toEqual({ liftRise: 2, moved: 3 });
+    expect(list.filter((p) => p.type === 'IFCBUILDINGSTOREY').map((p) => plainArgs(p)[9])).toEqual(['0.', '3000.', '3000.', '6000.']);
     const walls = [...(await seats(m.out))].filter(([g]) => g.startsWith('1zz'));
     // 배치가 없던 벽은 원점에서, 배치가 없는 층은 그대로다
     expect(walls.filter(([, x]) => Math.abs(x[12]! - 1) < 1e-9 && Math.abs(x[13]! - 2) < 1e-9 && Math.abs(x[14]! - 3) < 1e-9).length).toBe(2);

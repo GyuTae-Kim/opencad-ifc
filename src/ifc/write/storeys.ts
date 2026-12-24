@@ -16,18 +16,20 @@
  *   뒤에 오는 파일의 층이 사람이 묶은 층과 이름·높이가 같으면(also) 그것이 묶인 층에 묶는다: 같은 말을 파일마다 되풀이하지 않게.
  *   저절로 묶이는 것도 묶지 않기로 고를 수 있다(63차 — 창에서는 건물·대지만)
  * - 건물이 묶이면 그 건물의 남은 층은 Elevation을 남는 건물의 높이에서 잰 값으로 다시 적는다(건물 + Elevation이 그대로이게)
+ * - 위아래로 옮긴 파일에서는 층 높이를 재는 기준도 함께 옮긴다(65차 — liftPlaces. 묶지 않을 때도). 그래도 다시 열면 층 목록의 높이가 달라지는 층은 말한다(shiftNotes)
  * 층을 가리키는 관계는 표(fateOf)에 있는 자리만 옮긴다. 한 층에 여럿일 수 있는(역속성 [0:?]) 것은 남는 층을 가리키게 하고, 하나뿐이어야 하는 것 가운데
  * 층이 든 건물(Decomposes [0:1])은 남는 층의 것을 쓴다. 재질은 명세가 층·건물에 다는 것을 허락하지 않지만(AllowedElements) 단 파일이 있으면 세트처럼 하나만 남긴다.
  * 표에 없는 자리가 층을 가리키면 묶지 않는다
  */
 import type { ExpressId, MergeApart, MergeLevel, MergeLoose, MergeNote, MergePlace, MergeRank } from '../../contracts';
 import { identity, mul, transformPoint, type M4 } from '../../kernel/math';
-import { DERIVED, StepBinary, StepEnum, StepRef, StepTyped, type StepValue } from '../../kernel/part21';
+import { StepTyped, type StepEnum, type StepValue } from '../../kernel/part21';
 import { worldMatrix } from '../geom/objectplacement';
 import { SAME_HEIGHT, storeyLevels } from '../model/spatial';
-import { measureUnitType, modelUnits, readUnit, type UnitInfo } from '../model/units';
+import { modelUnits } from '../model/units';
 import { attr, formatNumber, numOf, ref, refs, str } from '../model/util';
 import type { IfcStore } from '../parse/store';
+import { contentOf, few, keyOf } from './same';
 
 /** 바깥 것부터 */
 export const RANKS: readonly MergeRank[] = ['site', 'building', 'storey'];
@@ -58,55 +60,6 @@ export function fateOf(cls: string, name: string): 'move' | 'leave' | 'sets' | n
 
 // ───────────────────────── 층 읽기 ─────────────────────────
 
-const keyOf = (name: string): string => name.normalize('NFC').trim().toLowerCase();
-
-/** 개체의 내용을 번호와 GlobalId를 빼고 적은 글. 값은 SI로 바꿔, 단위가 다른 파일의 같은 값이 같은 글이 되게 한다 */
-function contentOf(store: IfcStore): (id: ExpressId) => string {
-  const units = modelUnits(store).byType;
-  const memo = new Map<ExpressId, string>();
-  const of = (id: ExpressId): string => {
-    const hit = memo.get(id);
-    if (hit !== undefined) return hit;
-    memo.set(id, '~');
-    const e = store.get(id);
-    if (!e) return '?';
-    const defs = store.schema.table.attrs[store.type(id)] ?? [];
-    const unit = (name: string): boolean => ref(attr(store, id, name)) > 0;
-    // 값마다 다른 단위를 적는 것은 수를 그대로 견준다
-    const asIs = defs.some((d) => /.Unit$|^UnitComponent$/.test(d.name) && unit(d.name)) || !!ref(attr(store, ref(attr(store, id, 'EnumerationReference')), 'Unit'));
-    const said = unit('Unit') ? readUnit(store, ref(attr(store, id, 'Unit'))) : undefined;
-    const number = (v: number, measure: string): string => {
-      const kind = measureUnitType(measure);
-      const u: UnitInfo | undefined = asIs ? undefined : (said ?? (kind ? units.get(kind) : undefined));
-      return u ? `${u.type}:${(v * u.toSI + (u.offset ?? 0)).toPrecision(10)}` : String(v);
-    };
-    const text = (v: StepValue | undefined, measure = '', free = false): string => {
-      if (Array.isArray(v)) {
-        const list = v.map((x) => text(x, measure));
-        return `(${(free ? list.sort() : list).join()})`;
-      }
-      if (typeof v === 'number') return number(v, measure);
-      if (typeof v === 'string') return JSON.stringify(v);
-      if (v instanceof StepTyped) return `${v.type}(${text(v.value, v.type)})`;
-      if (v instanceof StepEnum) return `.${v.value}.`;
-      if (v instanceof StepBinary) return `"${v.hex}"`;
-      if (v instanceof StepRef) return store.isA(v.id, 'IFCOBJECTDEFINITION') ? `<${store.guid(v.id) ?? ''}>` : of(v.id);
-      return v === DERIVED ? '*' : '$';
-    };
-    const root = store.isA(id, 'IFCROOT');
-    const out = `${e.type}{${e.args
-      .map((v, i) => {
-        const def = defs[i];
-        if ((root && i < 2) || (def?.name === 'Unit' && (said || !unit('Unit')))) return '';
-        return text(v, def?.type.k === 'defined' ? def.type.name : '', def?.type.k === 'set');
-      })
-      .join(';')}}`;
-    memo.set(id, out);
-    return out;
-  };
-  return of;
-}
-
 /** 관계에 달린 속성·수량 세트들(IFC4는 여럿을 한 번에 적을 수 있다)이나 재질의 이름과 내용 */
 function wornIn(store: IfcStore, rel: ExpressId, content: (id: ExpressId) => string): [string, string][] {
   if (store.isA(rel, 'IFCRELASSOCIATESMATERIAL')) return [[MATERIAL, content(ref(attr(store, rel, 'RelatingMaterial')))]];
@@ -134,7 +87,7 @@ export interface PlaceFrame {
   file: string;
 }
 
-/** 파일의 층들을 처음 연 파일의 좌표로. 건물이나 대지도 묶으면 그것들까지, 바깥 것부터 */
+/** 파일의 층들을 처음 연 파일의 좌표로. 건물이나 대지도 묶으면 그것들까지, 바깥 것부터. 묶지 않으면(join이 비면) 층의 세트는 읽지 않는다 */
 export function placesOf(store: IfcStore, join: readonly MergeRank[], { S, model, by, k, ground, file }: PlaceFrame): MergePlace[] {
   const ranks = RANKS.filter((r) => r === 'storey' || join.includes(r)).map((rank) => [rank, store.idsOf(CLASS[rank])] as const);
   if (!ranks.some(([, ids]) => ids.length)) return [];
@@ -162,9 +115,9 @@ export function placesOf(store: IfcStore, join: readonly MergeRank[], { S, model
   };
   const heightOf = (id: ExpressId): number | undefined => spotOf(id)?.[2];
   const levels = storeyLevels(store, parentOf, heightOf, ground);
-  const content = contentOf(store);
+  const content = contentOf(store).of;
   const sets = new Map<ExpressId, [string, string][]>(ranks.flatMap(([, ids]) => Array.from(ids, (id): [ExpressId, [string, string][]] => [id, []])));
-  for (const cls of ['IFCRELDEFINESBYPROPERTIES', 'IFCRELASSOCIATESMATERIAL'])
+  for (const cls of join.length ? ['IFCRELDEFINESBYPROPERTIES', 'IFCRELASSOCIATESMATERIAL'] : [])
     for (const rel of store.idsOf(cls, true)) {
       const on = refs(attr(store, rel, 'RelatedObjects')).filter((id) => sets.has(id));
       if (on.length) for (const set of wornIn(store, rel, content)) for (const id of on) sets.get(id)!.push(set);
@@ -224,6 +177,68 @@ function heights(list: readonly MergePlace[]): number[] {
   return list.map((s) => (Number.isFinite(s.own) && (carries.has(s.hall) || !Number.isFinite(s.rise)) ? s.own : s.ground + s.rise));
 }
 
+/** 길이(m)를 처음 연 파일의 단위로 적는 글 */
+function figures(unit: { k: number; symbol: string }): { figure: (v: number) => string; length: (v: number) => string } {
+  // 돌리고 옮긴 셈의 끝자리(1e-10 m)는 0이다
+  const figure = (v: number): string => (Number.isFinite(v) ? formatNumber(Number(v.toFixed(7)) / unit.k) : '?');
+  return { figure, length: (v) => `${figure(v)} ${unit.symbol}`.trim() };
+}
+
+/** 위아래로 옮긴 파일에서 층의 높이를 재는 기준(65차) */
+export interface Lifted {
+  /** 배치가 없는 건물. 옮긴 자리를 배치로 적으면 그 층들의 Elevation은 적힌 그대로 맞는다 */
+  halls: ExpressId[];
+  /** 건물 없이 붙은 층 → 다시 적을 Elevation(m) */
+  rises: Map<ExpressId, number>;
+  notes: MergeNote[];
+}
+/**
+ * 배치가 없는 건물의 0과 건물이 없는 층의 0은 파일의 0이라(model/spatial.ts storeyLevels), 파일을 up(m)만큼 올리면 함께 올라가야 층의 높이가 겹쳐 본 때와 같다.
+ * floors는 이 파일에서 남는 층, now는 묶은 뒤의 기록(묶지 않으면 비어 있다)
+ */
+export function liftPlaces(store: IfcStore, floors: readonly MergePlace[], now: ReadonlyMap<ExpressId, MergePlace>, up: number, live: (id: ExpressId) => boolean, unit: { k: number; symbol: string }): Lifted {
+  const { figure, length } = figures(unit);
+  const halls = new Set<ExpressId>();
+  const rises: Lifted['rises'] = new Map();
+  const told: string[] = [];
+  for (const s of floors) {
+    const hall = s.hall ? idIn(s.hall) : 0;
+    if (hall) {
+      if (Number.isFinite(s.rise) && live(hall) && !ref(attr(store, hall, 'ObjectPlacement'))) halls.add(hall);
+      continue;
+    }
+    // 바깥 층이 묶여 건물 밑으로 갔으면 그 건물에서 잰다
+    const ground = now.get(s.id)?.ground ?? 0;
+    const rise = s.rise + up - ground;
+    if (!Number.isFinite(rise) || Math.abs(rise - s.rise) <= SAME_HEIGHT) continue;
+    rises.set(s.id, rise);
+    told.push(`${s.label || `#${s.id}`} ${figure(s.rise)} → ${length(rise)}`);
+  }
+  const notes: MergeNote[] = [];
+  if (halls.size) notes.push({ code: 'liftHall', n: halls.size, detail: few([...halls].map((id) => str(attr(store, id, 'Name')).trim() || `#${id}`)) });
+  if (told.length) notes.push({ code: 'liftRise', n: told.length, detail: few(told) });
+  return { halls: [...halls], rises, notes };
+}
+/**
+ * 합친 파일을 다시 열면 층 목록의 높이가 달라지는 층들. before는 앞에 담은 것(이 파일을 더하기 전에 다시 연 높이에서 본다), mine은 이 파일의 것(겹쳐 본 높이에서 본다),
+ * left는 더하고 나서 남는 것 모두다. 건물 없이 붙은 층은 파일이 달라도 한데 읽히므로(storeyLevels), 더한 층 하나가 배치로 높이를 실으면 앞에 담은 층도 배치의 높이로 읽힌다
+ */
+export function shiftNotes(before: readonly MergePlace[], mine: readonly MergePlace[], left: readonly MergePlace[], unit: { k: number; symbol: string }): MergeNote[] {
+  const { figure, length } = figures(unit);
+  const floors = (list: readonly MergePlace[]): MergePlace[] => list.filter((s) => s.rank === 'storey');
+  const [old, all] = [floors(before), floors(left)];
+  const was = new Map(heights(old).map((z, i) => [old[i]!.from[0]!, z]));
+  for (const s of floors(mine)) was.set(s.from[0]!, s.z);
+  const told: Record<'groupShift' | 'storey', string[]> = { groupShift: [], storey: [] };
+  heights(all).forEach((z, i) => {
+    const s = all[i]!;
+    const a = was.get(s.from[0]!)!;
+    // 겹쳐 본 때에도 모르던 높이는 견줄 것이 없다
+    if (!Number.isNaN(a) && !close(a, z)) told[s.hall ? 'groupShift' : 'storey'].push(`${s.label || s.from[0]!.slice(s.from[0]!.lastIndexOf('#'))} ${figure(a)} → ${length(z)}`);
+  });
+  return (['groupShift', 'storey'] as const).flatMap((code) => (told[code].length ? [{ code, n: told[code].length, detail: few(told[code]) }] : []));
+}
+
 // ───────────────────────── 짝짓기 ─────────────────────────
 
 /** 층을 가리키는 [개체, 인자 자리]들 */
@@ -245,11 +260,6 @@ export interface Joined {
 }
 
 const close = (a: number, b: number): boolean => Math.abs(a - b) <= LEVEL;
-/** 이름들을 셋까지 */
-const few = (names: Iterable<string>): string => {
-  const list = [...new Set(names)].filter(Boolean);
-  return list.slice(0, 3).join(', ') + (list.length > 3 ? ' …' : '');
-};
 
 /** 견줄 것 하나와 그것이 가리키는 층. 사람이 묶은 층(also)은 묶인 층을 가리킨다 */
 type Entry = readonly [MergeLevel, MergePlace];
@@ -314,16 +324,14 @@ const idIn = (key: string): ExpressId => Number(key.slice(key.lastIndexOf('#') +
  * unit은 말에 적을 길이의 단위와, 이 파일에서 배치가 없는 건물이 겹쳐 본 자리에서 놓이는 높이(m)다
  */
 export function joinPlaces(store: IfcStore, join: readonly MergeRank[], before: readonly MergePlace[], all: readonly MergePlace[], links: Links, picks: readonly (readonly [ExpressId, string])[], unit: { k: number; symbol: string; ground: number }): Joined {
-  const content = contentOf(store);
+  const content = contentOf(store).of;
   const pairs: Joined['pairs'] = new Map();
   const apart: [why: MergeApart, s: MergePlace, more: string][] = [];
   const aside = (why: MergeApart, s: MergePlace, more = ''): void => void apart.push([why, s, more]);
   /** 앞에 담은 것의 열쇠 → 그것 */
   const fronts = new Map(before.flatMap((b) => b.from.map((key) => [key, b])));
 
-  // 돌리고 옮긴 셈의 끝자리(1e-10 m)는 0이다
-  const figure = (v: number): string => (Number.isFinite(v) ? formatNumber(Number(v.toFixed(7)) / unit.k) : '?');
-  const length = (v: number): string => `${figure(v)} ${unit.symbol}`.trim();
+  const { figure, length } = figures(unit);
   const show = (id: ExpressId): string => store.schema.table.display[store.type(id)] ?? store.typeName(id);
   const fate = (id: ExpressId, arg: number): ReturnType<typeof fateOf> => {
     const code = store.type(id);
@@ -511,22 +519,6 @@ export function joinPlaces(store: IfcStore, join: readonly MergeRank[], before: 
   const called = (s: MergePlace): string => (s.rank === 'storey' ? '' : `${show(s.id)} `) + (s.label || s.from[0]!.slice(s.from[0]!.lastIndexOf('#')));
   /** 이름과 두 높이 「1F 0 → 150 mm」 */
   const from = (s: MergePlace, a: number, b: number): string => `${called(s)} ${figure(a)} → ${length(b)}`;
-  /** 묶인 건물의 층은 겹쳐 본 자리의 높이에서 달라졌는지 본다 */
-  const shifted = (): string[] => {
-    const floors = (list: readonly MergePlace[]): MergePlace[] => list.filter((s) => s.rank === 'storey');
-    const mine = floors(all).map((s) => {
-      const house = pairs.get(idIn(s.hall));
-      return house ? { ...s, ground: zero(house[0]) } : s;
-    });
-    const old = [...floors(before), ...mine];
-    const was = new Map(heights(old).map((z, i) => [old[i]!.from[0]!, z]));
-    const left = floors([...grown.values(), ...rest]);
-    const now = heights(left);
-    return left.flatMap((s, i) => {
-      const [a, b] = [was.get(s.from[0]!)!, now[i]!];
-      return close(a, b) || (Number.isNaN(a) && Number.isNaN(b)) ? [] : [from(s, a, b)];
-    });
-  };
   for (const talk of ['hall', 'storey'] as const) {
     const note = (code: MergeNote['code'], names: readonly string[]): void => {
       const detail = few(names);
@@ -548,10 +540,7 @@ export function joinPlaces(store: IfcStore, join: readonly MergeRank[], before: 
       note('groupText', both.filter(([s, to]) => dropped(s, to).length || (floors && !saidFits(s, to))).map(([s, to]) => (floors ? called(s) : `${called(s)} ${dropped(s, to).join('·')}`)));
       note('groupEmpty', emptied(store, pairs, floors ? 'storey' : 'building').map((id) => `${floors ? '' : show(id)} ${str(attr(store, id, 'Name'))}`.trim()));
     }
-    if (floors && pairs.size) {
-      note('groupRise', all.flatMap((s) => (rises.get(s.id) === undefined ? [] : [from(s, s.rise, rises.get(s.id)!)])));
-      note('groupShift', shifted());
-    }
+    if (floors && pairs.size) note('groupRise', all.flatMap((s) => (rises.get(s.id) === undefined ? [] : [from(s, s.rise, rises.get(s.id)!)])));
     const reasons = new Map<MergeApart, string[]>();
     for (const [why, s, more] of apart) if (!pairs.has(s.id) && talkOf(s.rank) === talk) (reasons.get(why) ?? reasons.set(why, []).get(why)!).push([floors ? s.label : called(s), more].filter(Boolean).join(' '));
     for (const [why, names] of reasons) note(why, names);

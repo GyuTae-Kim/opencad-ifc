@@ -24,10 +24,10 @@ export interface Merged {
   file: MergedFile;
 }
 /** 화면이 하는 차례대로: 첫 파일의 사실 → 파일마다 살피고 쓰기 → 끼우기 */
-export async function merge(first: Input, others: [Input, MergeSeat?][], o: { zip?: boolean; join?: readonly MergeRank[]; edit?: (w: Writer) => void } = {}): Promise<Merged> {
+export async function merge(first: Input, others: [Input, MergeSeat?][], o: { zip?: boolean; join?: readonly MergeRank[]; same?: boolean; edit?: (w: Writer) => void } = {}): Promise<Merged> {
   const a = await opened(first);
   o.edit?.(a.w);
-  let base = mergeStep(a.store, a.w, { do: 'base', join: o.join }) as MergeBase;
+  let base = mergeStep(a.store, a.w, { do: 'base', join: o.join, same: o.same }) as MergeBase;
   expect(base.stops).toEqual([]);
   const parts: MergePart[] = [];
   for (const [text, seat = HERE] of others) {

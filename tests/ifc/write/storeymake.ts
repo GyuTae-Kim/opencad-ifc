@@ -418,6 +418,9 @@ export function answer(files: readonly Made[], seats: readonly MergeSeat[], pick
   };
   const here: MergeSeat = { c: 1, s: 0, at: [0, 0, 0] };
   for (const f of [...files[0]!.halls, ...files[0]!.floors]) a.left.set(f.guid, lift(f, here));
+  /** 지금까지 합친 파일을 다시 열면 층 목록이 말할 높이 */
+  const list = (): Map<string, number> => listed([...a.left.values()].filter((s) => s.rank === 'storey'));
+  a.levels = list();
   for (const [i, file] of files.slice(1).entries()) {
     const all = [...file.halls, ...file.floors].map((f) => lift(f, seats[i]!));
     const before = [...a.left.values()];
@@ -526,8 +529,6 @@ export function answer(files: readonly Made[], seats: readonly MergeSeat[], pick
 
     /** 겹쳐 본 자리에서 건물의 0 높이. 배치가 없는 건물은 파일과 함께 옮겨졌다 */
     const zero = (house: FloorFact): number => (Number.isNaN(house.own) ? seats[i]!.at[2] * 1000 : house.own);
-    const old = [...firsts.values()].filter((s) => s.rank === 'storey').map((s) => (a.to.has(s.hall) ? { ...s, ground: zero(firsts.get(s.hall)!) } : s));
-    const was = listed([...before.filter((s) => s.rank === 'storey'), ...old]);
     let rises = 0;
     for (const s of all) {
       if (joined.has(s)) continue;
@@ -547,9 +548,36 @@ export function answer(files: readonly Made[], seats: readonly MergeSeat[], pick
       }
     }
     if (rises) says['groupRise'] = rises;
-    a.levels = listed([...a.left.values()].filter((s) => s.rank === 'storey'));
-    const shifts = [...a.levels].filter(([g, z]) => !same(z, was.get(g)!)).length;
-    if (joined.size && shifts) says['groupShift'] = shifts;
+    // 위아래로 옮긴 파일(65차): 배치가 없는 건물은 옮긴 자리를 배치로 받고, 건물이 없는 층은 Elevation을 옮긴 만큼 다시 적는다
+    const up = seats[i]!.at[2] * 1000;
+    if (Math.abs(up) > 1e-3) {
+      const mine = all.filter((s) => s.rank === 'storey' && !joined.has(s));
+      const halls = file.halls.filter((h) => h.rank === 'building' && Number.isNaN(h.own) && !a.to.has(h.guid) && mine.some((s) => firsts.get(s.guid)!.hall === h.guid && !Number.isNaN(s.rise)));
+      for (const h of halls) {
+        const now = a.left.get(h.guid)!;
+        Object.assign(now, { own: up, z: up, spot: [seats[i]!.at[0] * 1000, seats[i]!.at[1] * 1000] });
+        now.faces = [face(now)];
+        for (const s of mine) if (s.hall === h.guid) s.ground = up;
+      }
+      if (halls.length) says['liftHall'] = halls.length;
+      const free = mine.filter((s) => !firsts.get(s.guid)!.hall);
+      let n = 0;
+      for (const s of free) {
+        const rise = s.rise + up - s.ground;
+        if (!(Math.abs(rise - s.rise) > 1e-3)) continue;
+        s.rise = rise;
+        n++;
+      }
+      if (n) says['liftRise'] = n;
+    }
+    // 앞에 담은 층은 이 파일을 더하기 전에 다시 연 높이에서, 이 파일의 층은 겹쳐 본 높이에서 달라졌는지. 건물 없이 붙은 층은 파일이 달라도 한데 읽힌다
+    const was = a.levels;
+    a.levels = list();
+    for (const [g, z] of a.levels)
+      if (!same(z, firsts.get(g)?.z ?? was.get(g)!)) {
+        const code = a.left.get(g)!.hall ? 'groupShift' : 'storey';
+        says[code] = (says[code] ?? 0) + 1;
+      }
     const hall = (s: FloorFact): boolean => s.rank !== 'storey';
     a.loose.push(new Map(all.filter((s) => join.includes(s.rank) && (hall(s) || !joined.has(s) || failed.has(s) || wish.get(s) === joined.get(s))).map((s) => [s.guid, `${stuck(s) ?? (failed.has(s) ? 'failed' : joined.has(s) ? 'picked' : 'free')}${hall(s) && offered.has(s) ? '(권함)' : ''}`])));
     a.says.push(says);

@@ -12,7 +12,7 @@ import { PER } from '../../app/house';
 
 /** 사람이 고른 짝: 더하는 파일의 층 → 앞에 담은 파일의 층(GlobalId. 빈 글이면 묶지 않기로 고른 것) */
 export type Wishes = ReadonlyMap<string, string>;
-export async function check(files: readonly Made[], seats: readonly MergeSeat[], sum: Tally, rename?: [guid: string, name: string], picks: Wishes = new Map(), join: readonly MergeRank[] = ['storey']) {
+export async function check(files: readonly Made[], seats: readonly MergeSeat[], sum: Tally, rename?: [guid: string, name: string], picks: Wishes = new Map(), join: readonly MergeRank[] = ['storey'], same = false) {
   const up = (key: string, n = 1): void => void (sum[key] = (sum[key] ?? 0) + n);
   const unit = files[0]!.spec.unit ?? 'mm';
   const a = await opened(files[0]!.text);
@@ -26,7 +26,7 @@ export async function check(files: readonly Made[], seats: readonly MergeSeat[],
   /** 층의 열쇠 */
   const keys = new Map([['', ''], ...placesOf(files[0]!).map((f): [string, string] => [f.guid, `#${a.store.byGuid(f.guid)}`])]);
   const guidOf = (key: string): string => [...keys].find(([, k]) => k === key)![0];
-  let base = mergeStep(a.store, a.w, { do: 'base', join }) as MergeBase;
+  let base = mergeStep(a.store, a.w, { do: 'base', join, same }) as MergeBase;
   expect(base.stops).toEqual([]);
   const parts: MergePart[] = [];
   for (const [i, f] of files.slice(1).entries()) {
@@ -47,10 +47,11 @@ export async function check(files: readonly Made[], seats: readonly MergeSeat[],
       const halls = new Set(f.halls.map((h) => h.guid));
       for (const [g, how] of got) if (picks.has(g) || how !== 'free') up(`${halls.has(g) ? '건물·대지: ' : ''}${picks.get(g) === '' ? '묶지 않기로 고름' : picks.has(g) ? '고른 층' : '고르지 않은 층'}: ${how}`);
     }
+    up('하나로 한 재질·분류', part.notes.find((n) => n.code === 'one')?.n ?? 0);
     const said = new Map(part.notes.map((n) => [`${n.on ? '건물 ' : ''}${n.code}`, n]));
     const counts = want.says[i]!;
     for (const [name, pair] of [['', want.counts[i]], ['건물 ', want.halls[i]]] as const) expect([said.get(`${name}group`)?.n, said.get(`${name}group`)?.of]).toEqual(pair ?? [undefined, undefined]);
-    expect(Object.fromEntries([...said].filter(([c]) => /^(건물 )?(apart|group.)/.test(c) && !c.endsWith('groupSeat')).map(([c, n]) => [c, n.n]).sort())).toEqual(Object.fromEntries(Object.entries(counts).sort()));
+    expect(Object.fromEntries([...said].filter(([c]) => /^((건물 )?(apart|group.)|lift|storey$)/.test(c) && !c.endsWith('groupSeat')).map(([c, n]) => [c, n.n]).sort())).toEqual(Object.fromEntries(Object.entries(counts).sort()));
     for (const [c, n] of Object.entries(counts)) up(c, n);
     for (const c of ['groupSeat', '건물 groupSeat']) if (said.has(c)) up(c, said.get(c)!.n);
     for (const [name, pair] of [['층', want.counts[i]], ['건물·대지', want.halls[i]]] as const) {
@@ -124,7 +125,7 @@ export async function check(files: readonly Made[], seats: readonly MergeSeat[],
     up('세트', f.sets.size);
     up('관계', f.links.length);
   }
-  return { out, list, now, parts, want, base };
+  return { /** 다시 연 앱의 층 목록의 높이(mm) */ listed: Object.fromEntries(index.storeys.map((x) => [want.left.get(again.store.guid(x.id)!)!.name, Math.round(x.elevation * 1e9) / 1e6 + 0])), out, list, now, parts, want, base };
 }
 
 /** 60차의 표에 고른 짝에서만 다른 갈래를 더한다: 앞 층의 배치에 놓인 층, 서로 이어진 층, 한 묶음에 든 세트들 */
@@ -178,7 +179,7 @@ function choose(files: readonly Made[], r: () => number, sum: Tally): Map<string
 }
 
 /** 무작위 한 벌 */
-export async function deals(seed: number, sum: Tally, byHand = false, halls = false): Promise<void> {
+export async function deals(seed: number, sum: Tally, byHand = false, halls = false, same = false, only?: readonly MergeRank[]): Promise<void> {
   const r = dice(seed);
   const up = (key: string): void => void (sum[key] = (sum[key] ?? 0) + 1);
   const schema = (['IFC2X3', 'IFC4', 'IFC4X3_ADD2'] as const)[Math.floor(r() * 3)]!;
@@ -197,9 +198,9 @@ export async function deals(seed: number, sum: Tally, byHand = false, halls = fa
   const files = specs.map(make);
   let picks: Wishes | undefined = byHand ? choose(files, dice(seed + 9_000_000), sum) : undefined;
   if (halls && h() < 0.6) picks = chooseHalls(files, h, sum, new Map(picks));
-  const join: MergeRank[] = halls ? [['site', 'building'], ['building', 'storey'], ['site', 'building', 'storey'], ['site', 'building', 'storey']][Math.floor(h() * 4)] as MergeRank[] : ['storey'];
+  const join = only ?? (halls ? ([['site', 'building'], ['building', 'storey'], ['site', 'building', 'storey'], ['site', 'building', 'storey']] as MergeRank[][])[Math.floor(h() * 4)]! : (['storey'] as MergeRank[]));
   const target = files[0]!.floors.find((f) => f.kind !== '-');
-  await check(files, seats, sum, target && r() < 0.2 ? [target.guid, '2층'] : undefined, picks, join);
+  await check(files, seats, sum, target && r() < 0.2 ? [target.guid, '2층'] : undefined, only ? undefined : picks, join, same);
   up('벌');
   up(schema);
   for (const s of specs.slice(1)) if (PER[s.unit!] !== PER[specs[0]!.unit!]) up('단위가 다른 파일');

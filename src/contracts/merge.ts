@@ -51,7 +51,11 @@ export interface MergeNote {
     | 'same'
     /** 자리를 옮겨 적은 맨 위 배치 */
     | 'moved'
-    /** 배치가 없어 옮긴 높이를 싣지 못하는 층 */
+    /** 위아래로 옮긴 파일에서, 배치가 없어 옮긴 자리를 배치로 적는 건물(65차) */
+    | 'liftHall'
+    /** 위아래로 옮긴 파일에서, 건물 없이 붙어 있어 옮긴 만큼 Elevation을 다시 적는 층(65차). detail은 이름과 두 값 */
+    | 'liftRise'
+    /** 건물 없이 붙어 있고 층 높이를 요소가 싣고 있어, 다시 열면 층 목록의 높이가 달리 읽히는 층(앞에 담은 층도). detail은 이름과 두 높이(65차) */
     | 'storey'
     /** 처음 연 파일의 단위로 바꿔 적은 길이 수(detail: 단위 기호 「m → mm」) */
     | 'length'
@@ -94,10 +98,77 @@ export interface MergeNote {
     /** 요소의 자리를 지키려고 묶은 층의 배치에서 다시 적은 배치 */
     | 'groupSeat'
     /** 층이 모두 묶여 비는 건물(건물이 모두 묶여 비는 대지). detail은 그 이름들 */
-    | 'groupEmpty';
+    | 'groupEmpty'
+    /** 이름과 내용이 모두 같아 앞 파일의 것을 쓰는 재질·분류·도면층(65차 — write/same.ts. per: MergeKin의 차례대로) */
+    | 'one'
+    /** 이름은 같은데 내용이 달라 따로 두는 것(kin마다 한 줄. unlike: 이름과 다른 칸들, 앞의 몇 개) */
+    | 'oneApart'
+    /** 이름이 없어 견주지 않는 재질·분류·도면층 */
+    | 'oneBlank'
+    /** 내용은 같지만 옮길 줄 모르는 것이 가리켜 따로 두는 것. detail은 그 이름들 */
+    | 'oneHeld';
   n: number;
   of?: number;
   detail?: string;
+  per?: number[];
+  kin?: MergeKin;
+  unlike?: [name: string, fields: MergeField[]][];
+}
+/** 하나로 할 수 있는 것의 갈래(65차): 재질, 재질의 켜·단면·구성·목록, 분류(체계·항목·표기), 도면층 */
+export type MergeKin = 'material' | 'build' | 'class' | 'sheet';
+/** 이름이 같은 둘의 내용이 다른 칸 */
+export type MergeField =
+  /** 이름의 빈칸·대소문자·적은 꼴 */
+  | 'name'
+  /** 클래스(보임이 든 도면층과 아닌 도면층) */
+  | 'type'
+  | 'text'
+  | 'category'
+  | 'props'
+  | 'look'
+  /** 재질에 단 분류와 바깥 참조 */
+  | 'class'
+  /** 다른 재질과의 관계, 승인, 제약 */
+  | 'links'
+  /** 켜·구성의 수, 차례, 재질, 두께, 통기, 단면, 비율, 이름과 설명 */
+  | 'count'
+  | 'order'
+  | 'stuff'
+  | 'thick'
+  | 'vent'
+  | 'profile'
+  | 'share'
+  | 'said'
+  /** 분류의 출처, 판과 날짜, 체계나 상위 항목, 부호, 항목의 이름 */
+  | 'source'
+  | 'edition'
+  | 'parent'
+  | 'code'
+  | 'title'
+  /** 도면층의 식별자, 켜짐·얼림·잠금, 스타일 */
+  | 'ident'
+  | 'shown'
+  | 'style'
+  | 'else';
+/** 앞에 담은 재질·분류·도면층 하나의 이름과 내용(65차). 내용이 같은 것은 처음 것만 있다 */
+export interface MergeSame {
+  /** 견줄 클래스(보임이 든 도면층은 도면층과 한 갈래다) */
+  kind: string;
+  /** 다른 것의 내용에서 이것을 가리키는 글. 파일이 달라도 겹치지 않는다 */
+  key: string;
+  id: ExpressId;
+  name: string;
+  /** 칸마다의 글. 켜·구성이 있으면 그것마다 한 줄씩 */
+  facets: [MergeField, string][];
+  parts?: [MergeField, string][][];
+}
+/** 끝에 다시 적을 도면층(65차): 처음 연 파일의 것은 더할 항목만, 더한 파일의 것은 문장까지 */
+export interface MergeSheet {
+  id: ExpressId;
+  lots: ExpressId[][];
+  /** AssignedItems의 앞과 뒤 */
+  head?: Uint8Array;
+  tail?: Uint8Array;
 }
 /** 층(건물·대지)을 묶지 않고 따로 두는 까닭 */
 export type MergeApart =
@@ -207,6 +278,11 @@ export interface MergeBase {
   /** 묶을 것들과, 앞에 담은 층·건물·대지들. 묶을 때만 있다(60·63차) */
   join?: readonly MergeRank[];
   places?: MergePlace[];
+  /** 묶지 않을 때, 앞에 담은 층 가운데 건물 없이 붙은 것들. 합친 파일에서는 한데 읽힌다(65차) */
+  free?: MergePlace[];
+  /** 같은 재질·분류·도면층을 하나로 할 때만 있다(65차) */
+  same?: MergeSame[];
+  sheets?: MergeSheet[];
 }
 /** 이름과 높이로 묶이지 않아 사람이 앞의 층과 짝지을 수 있는 층(61차). 건물과 대지는 저절로 묶인 것도 든다(63차) */
 export interface MergeLoose {
@@ -262,8 +338,8 @@ export interface MergePart {
   blob?: Blob;
 }
 export type MergeStep =
-  /** join의 것을 묶는다: 이름과 높이가 같은 층(60차), 이름과 자리가 같은 건물·대지(63차) */
-  | { do: 'base'; join?: readonly MergeRank[] }
+  /** join의 것을 묶는다: 이름과 높이가 같은 층(60차), 이름과 자리가 같은 건물·대지(63차). same이면 이름과 내용이 모두 같은 재질·분류·도면층을 하나로 한다(65차) */
+  | { do: 'base'; join?: readonly MergeRank[]; same?: boolean }
   /** file은 층의 열쇠에 적을 파일의 이름표(없으면 조각마다 다른 것), picks는 사람이 고른 짝 [이 파일의 층, 앞에 담은 층의 열쇠](61차). 열쇠가 빈 글이면 묶지 않기로 고른 것이다(63차). 묶지 않으면 보지 않는다 */
   | { do: 'part'; base: MergeBase; seat: MergeSeat; write: boolean; file?: string; picks?: (readonly [ExpressId, string])[] }
   /** 그 파일의 층·건물·대지(MergeFaces) */

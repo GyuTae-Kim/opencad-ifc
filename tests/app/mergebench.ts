@@ -129,7 +129,11 @@ export class Bench {
     const [a, b] = all<HTMLInputElement>('.dlg-body > label input', this.body);
     return [a!.checked, b!.checked];
   }
-  async turn(which: 0 | 1): Promise<void> {
+  /** 같은 재질·분류·도면층은 하나로(65차) */
+  get same(): boolean {
+    return all<HTMLInputElement>('.dlg-body > label input', this.body)[2]!.checked;
+  }
+  async turn(which: 0 | 1 | 2): Promise<void> {
     all<HTMLInputElement>('.dlg-body > label input', this.body)[which]!.click();
     await this.ready();
   }
