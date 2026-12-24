@@ -140,3 +140,22 @@ it('여러 요소가 함께 겹친 자리를 저마다 아무 방향의 켜로 �
   }
   expect(seen).toEqual({ 짝: 71, 자리: 268, '모르는 줄': 16 });
 });
+
+it('꼭 겹쳐 놓인 두 벽의 켜 경계가 거의 한 평면이면(62차): 다른 파일에서 옮겨 온 법선의 길이가 1에서 조금 벗어나도 켜마다의 부피가 틀어지지 않는다', () => {
+  const wall = finish(shapeOf([skin([0, 0, 0, 4, 0.28, 3])]));
+  const box = Float64Array.from([0, 0, 0, 4, 0.28, 3]);
+  const bad: string[] = [];
+  let seen = 0;
+  // 요소마다 미는 거리(수십 nm)와 상쇄되는 자리를 지나도록 경계를 0.5 nm씩 옮긴다. 둘째 벽의 법선은 10억분의 1만큼 기울고 길이가 1에서 벗어났다(측량 좌표로 옮긴 두 파일)
+  for (const long of [1 - 1e-10, 1, 1 + 1e-10])
+    for (let k = -40; k <= 40; k++) {
+      const cuts = [{ n: [0, 1, 0] as V3, at: [0.11] }, { n: [1e-9, long, 1e-9] as V3, at: [0.11 + k * 5e-10] }];
+      const got: LapPair[] = [];
+      finish(lapVolumes(2, Float64Array.from([...box, ...box]), function* (i) { return { shape: wall, at: [0, 0, 0] as const, cuts: cuts[i]! }; }, { kin: () => 2, pair: (p) => void got.push(p) }));
+      const cells = got[0]!.cells.map((c) => `${c.s},${c.t} ${c.volume.toFixed(5)}`).join(' · ');
+      if (got.length !== 1 || cells !== '0,0 1.32000 · 1,1 2.04000') bad.push(`${long} ${k}: ${cells}`);
+      seen++;
+    }
+  expect(bad).toEqual([]);
+  expect(seen).toBe(243);
+});

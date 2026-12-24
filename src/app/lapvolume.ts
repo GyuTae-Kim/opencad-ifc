@@ -348,7 +348,8 @@ function excess(list: readonly Spot[], kin: KinOf, row: RowOf): Map<number, { ki
 function sheetAt(n: Readonly<V3>, c: number, box: ArrayLike<number>): Float64Array {
   const mid = [0, 1, 2].map((k) => (box[k]! + box[k + 3]!) / 2) as V3;
   const wide = Math.hypot(box[3]! - box[0]!, box[4]! - box[1]!, box[5]! - box[2]!) + 1e-3;
-  const off = c - n[0] * mid[0] - n[1] * mid[1] - n[2] * mid[2];
+  // 다른 파일에서 옮겨 온 법선은 길이가 1에서 1e-10쯤 벗어난다. 길이가 1이라고 보면 뚜껑이 제 평면에서 떠, 경계가 거의 겹친 두 켜에서 두 뚜껑이 서로를 다르게 가른다
+  const off = (c - n[0] * mid[0] - n[1] * mid[1] - n[2] * mid[2]) / (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
   const least = [0, 1, 2].reduce((a, k) => (Math.abs(n[k]!) < Math.abs(n[a]!) ? k : a), 0);
   const e: V3 = [0, 0, 0];
   e[least] = 1;
