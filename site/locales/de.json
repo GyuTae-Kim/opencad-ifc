@@ -1453,6 +1453,7 @@
   "입체끼리 겹침": "Volumenkörper überlappen sich",
   "납작한 판이 아님": "Keine flache Platte",
   "곧은 부재가 아님": "Kein gerades Bauteil",
+  "벽의 두 면을 정할 수 없음": "Die beiden Wandflächen lassen sich nicht bestimmen",
   "떨어진 조각으로 나뉨": "In getrennte Stücke geteilt",
   "어느 쪽이 길이인지 정해지지 않은 클래스": "Klasse ohne festgelegte Längsrichtung",
   "형상에서 셈한 수량": "Mengen aus der Geometrie",

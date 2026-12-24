@@ -135,7 +135,11 @@ function partSums(list: readonly ShapeQuantity[]): HTMLElement[] {
       at.n++;
       // 넓은 면이 있는 것끼리 더하고, 없는 것은 까닭과 수를 적는다(일람표와 같은 합)
       if (x.area !== undefined) at.area = (at.area ?? 0) + x.area;
-      else at.flat.set(q.split.reason ?? NO_PLATE, (at.flat.get(q.split.reason ?? NO_PLATE) ?? 0) + 1);
+      else {
+        // 재질이 하나뿐인 요소는 그 넓은 면이 곧 요소의 것이라, 비운 까닭도 같다
+        const none = q.split.reason ?? q.values.find((v) => v.key === 'face')?.reason ?? NO_PLATE;
+        at.flat.set(none, (at.flat.get(none) ?? 0) + 1);
+      }
     }
   }
   if (!sums.size) return [];

@@ -5,15 +5,16 @@
  * - 부피: 닫힌 입체들의 합. 닫히지 않은 면이 섞였거나 입체끼리 0.1 mm보다 깊게 겹치면 비운다(겹친 곳을 두 번 세지 않는다)
  * - 겉넓이: 그 입체들을 한 덩어리로 보았을 때의 겉. 맞닿은 면은 두 쪽 다 뺀다
  * - 위에서 본 넓이: 위에서 내려다본 그림자의 넓이. 겹친 곳은 한 번만 세므로 닫히지 않은 면에서도 정해진다
- * - 넓은 면 넓이: 납작한 판의 한쪽 면. 가장 넓은 평면 A와 그 방향의 두께 T로 부피가 0.9·A·T 이상이고, A가 겉넓이의 1/3 이상일 때만
+ * - 넓은 면 넓이: 납작한 판의 한쪽 면. 가장 넓은 평면 A와 그 방향의 두께 T로 부피가 0.9·A·T 이상이고, A가 겉넓이의 1/3 이상일 때만. 굽거나 꺾인 벽은 두 면 가운데 넓은 쪽(67차 — wallband.ts)
  * - 길이: 곧은 부재는 옆면들과 나란한 방향(가늘어지는 부재는 두 끝의 자른 면과 수직인 방향)으로 두 끝 사이(그 방향으로 본 윤곽 S로 부피가 0.9·S·길이 이상이고 다른 방향의 1.2배 이상일 때만),
- *   벽은 납작한 판일 때 벽면을 따라 수평으로 두 끝 사이. 떨어진 조각으로 나뉘었으면 비운다. 다른 갈래는 어느 쪽이 길이인지 정해져 있지 않아 비운다
+ *   벽은 납작한 판일 때 벽면을 따라 수평으로 두 끝 사이, 굽거나 꺾인 벽은 두께의 가운데를 따라 두 끝 사이. 떨어진 조각으로 나뉘었으면 비운다. 다른 갈래는 어느 쪽이 길이인지 정해져 있지 않아 비운다
  * - 높이: 가장 낮은 점과 가장 높은 점 사이
  */
 import type { Mesh3d } from 'opencad-viewer3d';
 import type { ShapeKey } from '../contracts';
 import { NO_MATERIAL, NO_PLATE, NO_SHAPE } from '../contracts';
 import { clashOf, type Shape, shapeOf, type Solid, soupTree, treeOf, weld } from './clashgeom';
+import { bandOf } from './wallband';
 
 type V3 = [number, number, number];
 /** 길이를 재는 갈래: 곧은 부재 · 벽 · 그 밖 */
@@ -27,6 +28,7 @@ export const WHY = {
   open: '닫히지 않은 면이 있음',
   overlap: '입체끼리 겹침',
   plate: NO_PLATE,
+  sides: '벽의 두 면을 정할 수 없음',
   bent: '곧은 부재가 아님',
   apart: '떨어진 조각으로 나뉨',
   kind: '어느 쪽이 길이인지 정해지지 않은 클래스',
@@ -44,6 +46,8 @@ export interface Gauge {
   square: boolean;
   /** 납작한 판이면 넓은 면의 법선과 두께(m) — 재질의 켜로 나눌 때(56차) */
   plate?: { n: readonly [number, number, number]; thick: number };
+  /** 굽거나 꺾인 벽으로 잰 것(67차) */
+  bent?: true;
 }
 export const KEYS: readonly ShapeKey[] = ['volume', 'surface', 'plan', 'face', 'length', 'height'];
 
@@ -62,11 +66,13 @@ const FULL = 0.9;
 const SQUARE = 2e-4;
 /** 두께나 단면이 고르다고 보는 부피의 몫 */
 const EVEN = 0.999;
+const UP: Readonly<V3> = [0, 0, 1];
 
 export function* gauge(meshes: readonly Mesh3d[], kind: GaugeKind): Generator<void, Gauge> {
   return yield* gaugeShape(yield* shapeOf(meshes), kind);
 }
-export function* gaugeShape(s: Shape, kind: GaugeKind): Generator<void, Gauge> {
+/** up은 요소가 선 쪽(배치의 z축). 기울여 놓은 굽은 벽에서만 본다 */
+export function* gaugeShape(s: Shape, kind: GaugeKind, up: Readonly<V3> = UP): Generator<void, Gauge> {
   if (!s.tris) return blank('none');
   const soups = [...s.solids, ...(s.sheet ? [s.sheet] : [])].map((x) => x.P);
   const out: Gauge = { is: { height: s.box[5]! - s.box[2]!, plan: yield* shadow(soups, [1, 0, 0], [0, 1, 0]) }, why: {}, flat: false, square: false };
@@ -82,11 +88,29 @@ export function* gaugeShape(s: Shape, kind: GaugeKind): Generator<void, Gauge> {
   const skin = s.area - 2 * sum;
   out.is.surface = skin;
   const plate = yield* plateOf(outer, s.vol, skin);
-  if (plate) {
-    out.is.face = plate.area;
-    out.plate = { n: plate.n, thick: plate.thick };
-  } else off('plate', 'face');
-  out.flat = !!plate && s.vol >= EVEN * plate.area * plate.thick;
+  if (plate) out.plate = { n: plate.n, thick: plate.thick };
+  // 곧은 벽이면 판의 답과 까닭 그대로다
+  let none: Why = 'plate';
+  /** 띠로 재지 못했는데 같은 쪽을 보는 기운 면이 더 있는지: 넓은 면 하나만으로는 모자란다 */
+  let part = false;
+  if (kind === 'wall' && (!plate || kinked(outer, plate.n, skin))) {
+    let bent = yield* bandOf(soups, UP, s.vol, skin);
+    if (!bent && Math.hypot(up[0], up[1]) > SQUARE) bent = yield* bandOf(soups, up, s.vol, skin);
+    if (!bent) {
+      none = 'sides';
+      part = !!plate && kinked(outer, plate.face, skin, true);
+    } else if (bent !== 'straight') {
+      out.bent = true;
+      out.is.face = bent.face;
+      out.square = bent.square;
+      if (bent.long === null) off('apart', 'length');
+      else out.is.length = bent.long;
+      return out;
+    }
+  }
+  if (plate && !part) out.is.face = plate.area;
+  else off(none, 'face');
+  out.flat = !!plate && !part && s.vol >= EVEN * plate.area * plate.thick;
   if (kind === 'line') {
     const bar = yield* barOf(outer, s.vol);
     if (bar && split(soups, bar.d)) off('apart', 'length');
@@ -103,7 +127,7 @@ export function* gaugeShape(s: Shape, kind: GaugeKind): Generator<void, Gauge> {
       if (split(soups, d)) off('apart', 'length');
       else out.is.length = hi - lo;
       out.square = out.flat && Math.abs(plate.reach(d) - (hi - lo)) < DEEP;
-    } else off('plate', 'length');
+    } else off(plate ? 'plate' : none, 'length');
   } else off('kind', 'length');
   return out;
 }
@@ -114,6 +138,19 @@ const unit = (a: Readonly<V3>): V3 => {
   const l = Math.hypot(...a) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
 };
+
+/** n과 조금만 기운 면이 겉의 1%를 넘는지: 살짝 굽거나 꺾인 벽도 판의 문턱에 들 수 있다. front면 n과 같은 쪽을 보는 것만(아래가 두꺼운 곧은 벽은 기운 면이 뒤쪽이다) */
+function kinked(soups: readonly Float64Array[], n: Readonly<V3>, skin: number, front = false): boolean {
+  let area = 0;
+  for (const P of soups)
+    for (let o = 0; o < P.length; o += 9) {
+      const f = facing(P, o);
+      const a = Math.hypot(...f);
+      const c = dot(n, ...f);
+      if (a && (front ? c : Math.abs(c)) > 0.9 * a && Math.hypot(...cross(n, f)) > SQUARE * a) area += a;
+    }
+  return area > 0.01 * skin;
+}
 
 /** 그 방향의 가장 먼 두 끝 */
 function reach(soups: readonly Float64Array[], d: Readonly<V3>): [number, number] {
@@ -291,12 +328,59 @@ function axes(M: readonly number[]): V3[] {
 }
 
 interface Plate {
-  /** 넓은 면의 법선 */
+  /** 두 면을 함께 본 법선 */
   n: V3;
+  /** 넓은 면이 보는 쪽 */
+  face: V3;
   area: number;
   thick: number;
   /** 넓은 면만의 그 방향 길이 */
   reach: (d: Readonly<V3>) => number;
+}
+type Faces = [off: number, area: number, P: Float64Array, o: number][];
+/** n에 똑바로 선 한 평면의 삼각형들 가운데 넓이의 합이 가장 큰 것 */
+function widest(soups: readonly Float64Array[], n: Readonly<V3>): { area: number; best: Faces } {
+  /** 넓은 면과 나란한 삼각형: [띄움, 넓이, 묶음, 자리] */
+  const faces: Faces = [];
+  for (const P of soups)
+    for (let o = 0; o < P.length; o += 9) {
+      const f = facing(P, o);
+      const a = Math.hypot(...f);
+      const c = dot(n, ...f);
+      if (a && Math.abs(c) > 0.99999 * a) faces.push([Math.sign(c) * (dot(n, P[o]!, P[o + 1]!, P[o + 2]!) + 1e6), a, P, o]);
+    }
+  // 앞면과 뒷면이 한 묶음에 들지 않게 뒷면의 띄움은 부호를 뒤집어 둔다
+  faces.sort((a, b) => a[0] - b[0]);
+  let best: Faces = [];
+  let area = 0;
+  for (let i = 0; i < faces.length; ) {
+    let [j, sum] = [i, 0];
+    for (; j < faces.length && (j === i || faces[j]![0] - faces[j - 1]![0] <= TOUCH); j++) sum += faces[j]![1];
+    if (sum > area) [area, best] = [sum, faces.slice(i, j)];
+    i = j;
+  }
+  return { area, best };
+}
+/** n과 거의 나란한 삼각형들이 넓이로 가장 많이 선 쪽(앞뒤는 가리지 않는다). 갈래는 넓은 삼각형부터 열둘까지만 세운다 */
+function crowd(soups: readonly Float64Array[], n: Readonly<V3>): V3 | null {
+  const list = soups.flatMap((P) => {
+    const out: { m: V3; a: number }[] = [];
+    for (let o = 0; o < P.length; o += 9) {
+      const f = facing(P, o);
+      const a = Math.hypot(...f);
+      const c = dot(n, ...f);
+      if (a && Math.abs(c) > 0.999 * a) out.push({ m: unit(c < 0 ? [-f[0], -f[1], -f[2]] : f), a });
+    }
+    return out;
+  });
+  list.sort((p, q) => q.a - p.a);
+  const ways: { m: V3; a: number }[] = [];
+  for (const { m, a } of list) {
+    const w = ways.find((x) => Math.hypot(...cross(x.m, m)) < 1e-5);
+    if (w) w.a += a;
+    else if (ways.length < 12) ways.push({ m, a });
+  }
+  return ways.length > 1 ? ways.reduce((p, q) => (q.a > p.a ? q : p)).m : null;
 }
 /** 납작한 판이면 그 넓은 면 */
 function* plateOf(soups: readonly Float64Array[], vol: number, skin: number): Generator<void, Plate | null> {
@@ -307,31 +391,20 @@ function* plateOf(soups: readonly Float64Array[], vol: number, skin: number): Ge
     const face = n;
     n = axes(spread(soups, (m) => Math.abs(dot(face, ...m)) > near))[2]!;
   }
-  /** 넓은 면과 나란한 삼각형: [띄움, 넓이, 묶음, 자리] */
-  const faces: [number, number, Float64Array, number][] = [];
-  for (const P of soups)
-    for (let o = 0; o < P.length; o += 9) {
-      const f = facing(P, o);
-      const a = Math.hypot(...f);
-      const c = dot(n, ...f);
-      if (a && Math.abs(c) > 0.99999 * a) faces.push([Math.sign(c) * (dot(n, P[o]!, P[o + 1]!, P[o + 2]!) + 1e6), a, P, o]);
-    }
-  // 앞면과 뒷면이 한 묶음에 들지 않게 뒷면의 띄움은 부호를 뒤집어 둔다
-  faces.sort((a, b) => a[0] - b[0]);
   yield;
-  let best: typeof faces = [];
-  let area = 0;
-  for (let i = 0; i < faces.length; ) {
-    let [j, sum] = [i, 0];
-    for (; j < faces.length && (j === i || faces[j]![0] - faces[j - 1]![0] <= TOUCH); j++) sum += faces[j]![1];
-    if (sum > area) [area, best] = [sum, faces.slice(i, j)];
-    i = j;
-  }
+  let { area, best } = widest(soups, n);
+  // 두 면이 조금 어긋나 있으면 n은 어느 면에도 똑바로 서지 않아 한 면의 삼각형들이 흩어진다: 가장 넓은 면이 선 쪽으로 다시 본다(67차)
+  yield;
+  const own = crowd(soups, n);
+  const again = own && widest(soups, own);
+  if (again && again.area > 1.001 * area) [n, area, best] = [own, again.area, again.best];
   if (area < skin / 3) return null;
   const [lo, hi] = reach(soups, n);
   if (vol < FULL * area * (hi - lo)) return null;
+  const sum = best.map((f) => facing(f[2], f[3])).reduce((a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
   return {
     n,
+    face: unit(sum),
     area,
     thick: hi - lo,
     reach: (d) => {

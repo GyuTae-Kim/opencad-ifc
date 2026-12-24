@@ -304,3 +304,26 @@ describe('요소끼리 겹친 곳(57차)', () => {
     expect([...again.querySelectorAll('[data-at="shape/lap"]')].map((r) => r.textContent)).toEqual(['겹친 곳 없음']);
   });
 });
+
+it('measures a wall that turns a corner, and gives a wall whose faces it cannot tell the same reason in the panel and in the material sum', async () => {
+  const L: [number, number][] = [[0, 0], [3000, 0], [3000, 2000], [2800, 2000], [2800, 200], [0, 200]];
+  const T: [number, number][] = [[0, 0], [4000, 0], [4000, 200], [2100, 200], [2100, 2000], [1900, 2000], [1900, 200], [0, 200]];
+  const { app, root, ids, rows } = await open('/en/', [
+    { g: 1, items: [{ poly: L, h: 2400 }], mat: '콘크리트' },
+    { g: 2, at: [0, 9000, 0], items: [{ poly: T, h: 2400 }], mat: '콘크리트' },
+  ]);
+  app.select([ids[0]!]);
+  await until(() => rows().length === 6);
+  expect(rows().slice(3, 5)).toEqual(['Geometry main face area | 12 m²', 'Geometry length | 4800 mm']);
+  app.select([ids[1]!]);
+  await until(() => rows()[0]?.includes('2.784'));
+  expect(rows().slice(3, 5)).toEqual(['Geometry main face area | Cannot determine the two faces of the wall', 'Geometry length | Cannot determine the two faces of the wall']);
+  app.select(ids);
+  await until(() => root.querySelector('.shape button'));
+  root.querySelector<HTMLButtonElement>('.shape button')!.click();
+  await until(() => rows().length > 1);
+  expect(rows().filter((r) => /main face/i.test(r))).toEqual([
+    'Geometry main face area | 12 m² | Elements in this total: 1 | Cannot determine the two faces of the wall 1',
+    '콘크리트 | 5.088 m³ | Main face 12 m² | Elements in this total: 2 | Cannot determine the two faces of the wall 1',
+  ]);
+});

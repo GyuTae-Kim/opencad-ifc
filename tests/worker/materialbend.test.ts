@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import type { MaterialSplit, ShapeQuantity } from '../../src/contracts';
 import { CUT_WHY } from '../../src/app/layersplit';
-import { bendCase, differs, type BendCase } from './bendcases';
+import { WHY } from '../../src/app/solidgauge';
+import { bendCase, differs, wallTruth, type BendCase } from './bendcases';
 import { random } from './layercases';
 import { guid, measured, opened, solidIfc, type Curve, type El, type Mat } from './solidifc';
 
@@ -144,6 +145,15 @@ async function tally(cases: readonly BendCase[], unit: 'mm' | 'ft', schema: stri
   const f = unit === 'mm' ? 1 : 0.3048;
   const out = { valued: {} as Record<string, number>, why: {} as Record<string, number>, bad: [] as string[] };
   cases.forEach((c, i) => {
+    // 넓은 면과 길이(67차)는 켜와 기준선을 어떻게 적었든 같다. 형상부터 띠가 아닌 두 갈래는 비운다
+    const [face, long] = (['face', 'length'] as const).map((k) => got[i]!.values.find((v) => v.key === k)!) as [ShapeQuantity['values'][number], ShapeQuantity['values'][number]];
+    if (c.spoil === '한쪽 면의 가운데가 다름' || c.spoil === '토막마다 두께가 다름') {
+      if (face.reason !== WHY.sides || long.reason !== WHY.sides) out.bad.push(`${i} ${c.spoil}: 넓은 면 ${face.value} 길이 ${long.value}`);
+    } else {
+      const own = wallTruth(c.wall);
+      const off = [(face.value! * f * f) / own.face - 1, (long.value! * (unit === 'mm' ? 1 : 304.8)) / 1000 / own.long - 1];
+      if (!off.every((x) => Math.abs(x) <= own.slack)) out.bad.push(`${i} ${c.kinds.join('/')}: 넓은 면 ${face.value ?? face.reason} 길이 ${long.value ?? long.reason} / ${own.face} ${own.long}`);
+    }
     const s = got[i]!.split!;
     const kind = c.spoil ?? (c.first === null ? '쌓는 쪽이 없음' : '맞게 적음');
     // 재질이 하나뿐이면 까닭이 있어도 요소 전체의 부피를 적는다
@@ -208,5 +218,109 @@ it('keeps apart walls of one shape whose axes differ, and adds the materials of 
   const by = await c.schedule({ filter: { k: 'tree', spatial: false }, groupBy: [{ material: 'part' }], columns: [], sum: [...sum, { material: 'thickness' }] });
   expect(by.rows.map((x) => x.map((v) => (typeof v === 'number' ? Number(v.toFixed(6)) : v)))).toEqual([['단열재', 1.512, 150, 3], ['콘크리트', 4.536, 450, 3], ['콘크리트 + 단열재', 2.304, 200, 1]]);
   expect(by.whole).toEqual([[plate, 1]]);
+  // 요소의 넓은 면과 길이는 기준선과 재질을 보지 않으므로 셋 다 같고, 합계에서 빠지는 벽이 없다(67차): 12 × 3 + 7.2 m², 4.8 × 3 + 3 m
+  const plain = await c.schedule({ filter: { k: 'tree', spatial: false }, groupBy: [{ cls: true }], columns: [], sum: [{ shape: 'face' }, { shape: 'length' }] });
+  expect([plain.totals.map((v) => (typeof v === 'number' ? Number(v.toFixed(6)) : v)), plain.blank]).toEqual([[null, 43.2, 17400, 4], undefined]);
   c.dispose();
+});
+
+describe('length and main face of a wall that bends (hand-worked)', () => {
+  const { sides, apart, plate: flat, kind } = WHY;
+  const box = (x0: number, y0: number, x1: number, y1: number): P2[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const tall = (poly: P2[], more: Omit<El, 'g'> = {}): Omit<El, 'g'> => ({ items: [{ poly, h: 2400 }], ...more });
+  const loop = (d: number): Curve[] => BOX[0](d);
+  /** 두 다리(바깥 길이 a, b)가 왼쪽으로 deg 꺾인 두께 200의 벽 */
+  const legs = (a: number, b: number, deg: number, t = 200): P2[] => {
+    const [k, c, s] = [t * Math.tan((deg * Math.PI) / 360), Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+    return [[0, 0], [a, 0], [a + b * c, b * s], [a + b * c - t * s, b * s + t * c], [a - k, t], [0, t]];
+  };
+  /** 가운데로 잰 길이: 바깥으로 더한 두 다리에서 두께 × tan(꺾인 각 ÷ 2)을 뺀 것 */
+  const bentRow = (a: number, b: number, deg: number): [Omit<El, 'g'>, number, number] => [tall(legs(a, b, deg)), ((a + b) / 1000) * 2.4, a + b - 200 * Math.tan((deg * Math.PI) / 360)];
+  const turned = (r: number, deg: number): P2 => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)];
+  /** 3.9 m 간 뒤 왼쪽으로 4° 꺾인 다리 위의 점(다리를 따라 u, 왼쪽으로 v) */
+  const on = (u: number, v: number): P2 => [3900 + turned(u, 4)[0] + turned(v, 94)[0], turned(u, 4)[1] + turned(v, 94)[1]];
+  const arcLong = (deg: number, r: number): number => (Math.abs(deg) * Math.PI * r) / 180;
+  const Z: P2[] = [[0, 0], [3000, 0], [3000, 1800], [6000, 1800], [6000, 2000], [2800, 2000], [2800, 200], [0, 200]];
+  /** 반지름 5 m인 사분원 벽의 한가운데를 가로지르는 폭 900의 상자. 바깥 면에서 지우는 호의 길이(m) */
+  const gate: P2[] = ([[4600, -450], [5200, -450], [5200, 450], [4600, 450]] as P2[]).map(([u, v]) => [(u + v) * Math.SQRT1_2, 5000 - (u - v) * Math.SQRT1_2]);
+  const gone = 10 * Math.asin(0.09);
+  const rows: [name: string, el: Omit<El, 'g'>, face: number | string, long: number | string][] = [
+    // 53차의 곧은 벽과 이어진다: 반지름이 커지거나 꺾임이 작아지거나 한 다리가 두께까지 줄면 곧은 벽 3 m의 값으로 간다
+    ['곧은 벽 3 m', tall(box(0, 0, 3000, 200)), 7.2, 3000],
+    ['바깥 길이가 3 m인 반지름 60 m의 원호', curved(60000, 3000 / 60 / (Math.PI / 180) / 1000, 0, 200), 7.2, 3000 * (59.9 / 60)],
+    ['둘째 다리가 두께보다 60 긴 ㄴ자', ...bentRow(3000, 260, 90)],
+    ['0.2°만 꺾임', ...bentRow(6000, 6000, 0.2)],
+    // 고치기 전에는 긴 다리만 넓은 면으로 적었다
+    ['1°만 꺾인 긴 다리와 짧은 다리', ...bentRow(5000, 1500, 1)],
+    // 덧기둥 때문에 띠로 재지 못하는 벽: 긴 다리의 12 m²만 적지 않는다. 길이는 곧은 벽처럼 두 끝 사이라 0.03% 안에서 맞는다
+    ['1°만 꺾인 벽의 안쪽에 얕은 덧기둥', tall([...legs(5000, 1500, 1).slice(0, 5), [1500, 200], [1500, 220], [1100, 220], [1100, 200], [0, 200]]), sides, 6500 - 200 * Math.tan(Math.PI / 360)],
+    // 한 면만 기운 곧은 벽은 전처럼 곧은 뒷면으로 잰다
+    ['아래가 조금 두꺼운 곧은 벽', { items: [{ side: [[0, 0], [250, 0], [240, 2400], [0, 2400]], long: 5000 }] }, 12, 5000],
+    ['조금씩 얇아지는 곧은 벽', tall([[0, 0], [5000, 0], [5000, 210], [0, 200]]), 12, 5000],
+    // 두 면이 조금 어긋나면 재는 방향이 어느 면에도 똑바로 서지 않는다. 고치기 전에는 창이나 점으로 나뉜 면의 삼각형들이 흩어져 13.785와 20을 적었다
+    ['창이 있고 끝이 2 mm 얇아지는 곧은 벽', tall([[0, 0], [7000, 0], [7000, 198], [5000, 200], [0, 200]], { cuts: [[[900, 600, 1200], [1000, -200, 900]]] }), 16.8 - 1.08, 7000],
+    ['바닥의 가운데에 점이 있고 윗면 끝이 1 mm 처진 슬래브', { cls: 'IFCSLAB', items: [{ side: [[0, 0], [5000, 0], [6000, 0], [6000, 199], [5000, 200], [0, 200]], long: 4000 }] }, 24, kind],
+    ['둔각 30°', ...bentRow(3000, 2000, 30)],
+    ['예각 120°', ...bentRow(3000, 2500, 120)],
+    // 비스듬히 잘라도 바깥 귀는 제자리라 똑바로 자른 것과 길이가 같다
+    ['조금 꺾인 다리의 끝을 꺾임의 절반만큼 비스듬히 자름', tall([[0, 0], [3900, 0], on(2920, 0), on(2920 - 200 * Math.tan(Math.PI / 90), 200), [3900 - 200 * Math.tan(Math.PI / 90), 200], [0, 200]]), 6.82 * 2.4, 6820 - 200 * Math.tan(Math.PI / 90)],
+    ['문과 바깥 면의 온 높이 홈이 있는 ㄴ자', tall([[0, 0], [1000, 0], [1000, 80], [1500, 80], [1500, 0], ...L_WALL.slice(1)], { cuts: [[[600, 900, 2100], [2600, 700, 0]]] }), 4.6 * 2.4 - 1.89, 4800],
+    ['끝을 45°로 자른 ㄴ자', tall([[0, 0], [3000, 0], [3000, 2000], [2800, 1800], [2800, 200], [0, 200]]), 12, 4800],
+    ['다리마다 높이가 다른 ㄴ자(맞댄 두 입체)', { items: [{ poly: box(0, 0, 3000, 200), h: 2400 }, { poly: box(2800, 200, 3000, 2000), h: 1200 }] }, 3.2 * 2.4 + 1.8 * 1.2, 4800],
+    ['켜마다 입체가 하나인 ㄴ자', { items: [{ poly: [[0, 0], [3000, 0], [3000, 2000], [2850, 2000], [2850, 150], [0, 150]], h: 2400 }, { poly: [[0, 150], [2850, 150], [2850, 2000], [2800, 2000], [2800, 200], [0, 200]], h: 2400 }] }, 12, 4800],
+    ['ㄷ자, 안쪽 사이가 두께보다 좁음', tall([[0, 0], [3000, 0], [3000, 480], [0, 480], [0, 280], [2800, 280], [2800, 200], [0, 200]]), 6.48 * 2.4, 6080],
+    ['Z자를 기울여 놓음', tall(Z, { turn: 20, tilt: 25 }), 7.8 * 2.4, 7800],
+    ['한 다리가 위까지 끊긴 Z자', tall(Z, { cuts: [[[600, 900, 2600], [2600, 500, -50]]] }), 6.9 * 2.4, apart],
+    ['사분원 벽의 문', { ...curved(5000, 90, 0, 200), holes: [{ poly: gate, h: 2100 }] }, 2.5 * Math.PI * 2.4 - gone * 2.1, arcLong(90, 4900)],
+    ['사분원 벽이 위까지 끊김', { ...curved(5000, 90, 0, 200), holes: [{ poly: gate, h: 2600, at: [0, 0, -50] }] }, (2.5 * Math.PI - gone) * 2.4, apart],
+    ['바깥이 오른쪽인 원호', curved(3000, -250, -200, 0), ring(250, 2.8, 3)[1], arcLong(250, 2900)],
+    ['온 바퀴 도는 벽', { items: [{ plan: [{ ring: [0, 0, 3000] }], inner: [[{ ring: [0, 0, 2800] }]], h: 2400 }] }, 6 * Math.PI * 2.4, arcLong(360, 2900)],
+    ['네 변으로 닫힌 벽', { items: [{ plan: loop(0), inner: [loop(200)], h: 2400 }] }, 18 * 2.4, 17200],
+    ['네 변으로 닫힌 벽의 한 변이 위까지 끊김', { items: [{ plan: loop(0), inner: [loop(200)], h: 2400 }], cuts: [[[900, 600, 2600], [2000, -200, -50]]] }, 17.1 * 2.4, 16300],
+    ['세모로 닫힌 벽', { items: [{ plan: TRI[0](0), inner: [TRI[0](200)], h: 2400 }] }, TRI[2](0) * 2.4, TRI[2](100) * 1000],
+    ['경기장꼴로 닫힌 벽', { items: [{ plan: PILL[0](0), inner: [PILL[0](200)], h: 2400 }] }, PILL[2](0) * 2.4, PILL[2](100) * 1000],
+    // 안팎을 따로 나눈 토막: 바깥 24, 안 18
+    ['안팎의 토막 수가 다른 사분원', tall([...Array.from({ length: 25 }, (_, k) => spot(5000, 90, 0, k * 3.75)), ...Array.from({ length: 19 }, (_, k) => spot(5000, 90, 200, 90 - k * 5))]), 48 * 5 * Math.sin((3.75 * Math.PI) / 360) * 2.4, 24 * 5000 * Math.sin((3.75 * Math.PI) / 360) + 18 * 4800 * Math.sin((5 * Math.PI) / 360)],
+    // 비우던 꼴은 지금도 비운다. 위에서 본 것이 곧은 네모면 까닭도 그대로다
+    ['정사각 기둥', tall(box(0, 0, 400, 400)), sides, sides],
+    ['둥근 기둥', { items: [{ plan: [{ ring: [0, 0, 300] }], h: 3000 }] }, sides, sides],
+    ['직각에 가까운 부채꼴 기둥', { items: [{ plan: [{ arc: [0, 0, 1177, 0, 94] }, [turned(1177, 94), [0, 0], [1177, 0]]], h: 2700 }] }, sides, sides],
+    ['T자', tall([[0, 0], [4000, 0], [4000, 200], [2100, 200], [2100, 2000], [1900, 2000], [1900, 200], [0, 200]]), sides, sides],
+    ['두께와 폭이 비슷한 덧기둥이 붙은 ㄴ자', tall([[0, 0], [3330, 0], [3330, 1531], [3083, 1531], [3083, 247], [846, 247], [846, 513], [583, 513], [583, 247], [0, 247]]), sides, sides],
+    ['한 다리만 두꺼운 ㄴ자', tall([[0, 0], [3000, 0], [3000, 2000], [2750, 2000], [2750, 200], [0, 200]]), sides, sides],
+    ['계단처럼 층진 옆모습', { items: [{ side: [[0, 0], [900, 0], [900, 450], [600, 450], [600, 300], [300, 300], [300, 150], [0, 150]], long: 1000 }] }, flat, flat],
+    ['방 둘을 두른 벽', { items: [{ plan: loop(0), inner: [[[...box(200, 200, 2400, 3800), [200, 200]]], [[...box(2600, 200, 4800, 3800), [2600, 200]]]], h: 2400 }] }, sides, sides],
+    // 나란한 두 장(공간쌓기)이나 마주 선 두 벽을 한 벽으로 보면 면을 두 번 센다. 귀나 가운데가 끊긴 벽은 이어진 한 벽이다
+    ['나란히 선 곧은 두 장', { items: [{ poly: box(0, 0, 3000, 100), h: 2400 }, { poly: box(0, 200, 3000, 300), h: 2400 }] }, sides, sides],
+    ['끝이 나란한 ㄴ자 두 장', { items: [{ poly: [[0, 0], [3158, 0], [3158, 2921], [2923, 2921], [2923, 235], [0, 235]], h: 2700 }, { poly: [[0, 272], [2886, 272], [2886, 2921], [2651, 2921], [2651, 507], [0, 507]], h: 2700 }] }, sides, sides],
+    ['마주 선 두 벽', { items: [{ poly: box(0, 0, 3000, 200), h: 2400 }, { poly: box(0, 3000, 3000, 3200), h: 2400 }] }, sides, sides],
+    ['귀가 끊긴 ㄴ자', { items: [{ poly: box(0, 0, 2300, 200), h: 2400 }, { poly: box(2800, 700, 3000, 3000), h: 2400 }] }, 4.6 * 2.4, apart],
+    ['ㄴ자 바닥판', tall(L_WALL, { cls: 'IFCSLAB' }), flat, kind],
+    ['굽은 마감', { cls: 'IFCCOVERING', ...curved(5000, 90, 0, 200) }, flat, kind],
+  ];
+
+  it('measures along the middle of the thickness, and stays silent where no two faces run side by side', async () => {
+    const got = await measured(solidIfc(rows.map(([, e], i) => ({ g: i + 1, ...e, at: [0, i * 20000, 0] as const }))), rows.map((_, i) => i + 1));
+    const bad = rows.flatMap(([name, , ...want], i) => {
+      const is = ['face', 'length'].map((k) => got[i]!.values.find((v) => v.key === k)!).map((v) => v.value ?? v.reason!);
+      return is.every((v, k) => (typeof v === 'number' && typeof want[k] === 'number' ? Math.abs(v / (want[k] as number) - 1) < 5e-4 : v === want[k])) ? [] : [`${name}: ${is.join(' · ')} / ${want.join(' · ')}`];
+    });
+    expect(bad).toEqual([]);
+  });
+
+  it('gives a one-layer wall and its material the same number, and compares only the length with the file', async () => {
+    const Q = 'Qto_WallBaseQuantities';
+    const one = { ...curved(5000, 90, 0, 200), mat: use([['콘크리트', 200]]) };
+    const [a, b, c] = await measured(
+      solidIfc([
+        { g: 1, ...one, qty: [Q, [['Length', 'LENGTH', arcLong(90, 4900)], ['NetSideArea', 'AREA', 18.4726]]] },
+        { g: 2, ...tall(L_WALL), at: [0, 9000, 0], qty: [Q, [['Length', 'LENGTH', 5000]]] },
+        // 비스듬히 자른 끝은 어디까지가 길이인지 파일마다 달라 견주지 않는다
+        { g: 3, ...tall([[0, 0], [3000, 0], [3000, 2000], [2800, 1800], [2800, 200], [0, 200]]), at: [0, 18000, 0], qty: [Q, [['Length', 'LENGTH', 5000]]] },
+      ]),
+      [1, 2, 3],
+    );
+    expect(a!.split!.shares![0]!.area).toBe(a!.values.find((v) => v.key === 'face')!.value);
+    expect([a, b, c].map((q) => q!.matches.map((m) => `${m.name} ${m.same}`))).toEqual([['Length true'], ['Length false'], []]);
+  });
 });
