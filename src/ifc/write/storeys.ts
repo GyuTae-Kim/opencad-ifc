@@ -321,7 +321,8 @@ export function joinPlaces(store: IfcStore, join: readonly MergeRank[], before: 
   /** 앞에 담은 것의 열쇠 → 그것 */
   const fronts = new Map(before.flatMap((b) => b.from.map((key) => [key, b])));
 
-  const figure = (v: number): string => (Number.isFinite(v) ? formatNumber(v / unit.k) : '?');
+  // 돌리고 옮긴 셈의 끝자리(1e-10 m)는 0이다
+  const figure = (v: number): string => (Number.isFinite(v) ? formatNumber(Number(v.toFixed(7)) / unit.k) : '?');
   const length = (v: number): string => `${figure(v)} ${unit.symbol}`.trim();
   const show = (id: ExpressId): string => store.schema.table.display[store.type(id)] ?? store.typeName(id);
   const fate = (id: ExpressId, arg: number): ReturnType<typeof fateOf> => {

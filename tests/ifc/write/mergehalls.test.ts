@@ -59,6 +59,13 @@ describe('같은 건물·대지 묶기(63차)', () => {
     expect(main.links.length).toBe(3);
   });
 
+  it('돌리고 옮긴 셈의 끝자리(1 nm보다 작은 높이)는 창에서 0으로 말한다', async () => {
+    // 겹쳐 저장했던 파일을 다시 열면 층의 높이가 0이 아니라 1e-10 m쯤으로 적혀 있을 수 있다
+    const again: Spec = { mark: 0, unit: 'in', lands: [LAND], houses: [H('본관', [F('1층', 4e-7)])] };
+    const m = await joined([again, { mark: 1, lands: [LAND], houses: [H('본관', [F('1F', 254)])] }], ALL, [[1, '1F', 0, '1층']]);
+    expect(m.detail('groupLevel')).toBe('1F 10 → 0 in');
+  });
+
   it('건물·대지만 묶으면 층은 파일마다 남고, 앞 건물의 높이가 다르면 Elevation을 그만큼 다시 적는다', async () => {
     const m = await joined([arch, pipes], HALLS, [[1, 'Site', 0, '대지'], [1, 'Building', 0, '본관']]);
     expect(m.tree).toEqual([['프로젝트 › 대지', 0], ['대지 › 본관', 1], ['본관 › 1층', 2], ['본관 › 2층', 1], ['본관 › 1F', 1], ['본관 › 2F', 1]]);
