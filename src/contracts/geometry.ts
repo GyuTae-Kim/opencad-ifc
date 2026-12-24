@@ -1,6 +1,6 @@
 import type { ExpressId, ModelId, Rgba } from './ids';
 
-/** 형상 워커가 만든 메시 하나(장면 단위, shift를 뺀 좌표). 화면이 opencad-viewer3d Mesh3d로 바꾼다 */
+/** 워커가 만든 메시 하나(장면 단위, shift를 뺀 좌표). 화면이 opencad-viewer3d Mesh3d로 바꾼다 */
 export interface MeshBuffer {
   key: string;
   positions: Float32Array;
@@ -34,7 +34,7 @@ export interface GeometryBatch {
   products: ProductGeometry[];
   warnings: { id: ExpressId; code: string; detail?: string }[];
 }
-/** 모델 워커가 형상 워커에 보내는 제품 작업 하나 */
+/** 제품 작업 하나(ifc/geom planProductJob → buildProducts) */
 export interface ProductJob {
   id: ExpressId;
   /** 제품 배치(IfcLocalPlacement 연쇄)를 장면 좌표로 바꾼 열 우선 4×4 */
@@ -45,7 +45,7 @@ export interface ProductJob {
   openings: { items: ExpressId[]; rel: Float64Array }[];
   /** 개구부의 rel에 남은 반올림의 크기(파일 단위). 벽의 자리가 원점에서 멀수록 크다 */
   blur?: number;
-  /** 항목별 색(스타일 → 재질 → 클래스 기본색 순서로 모델 워커가 정한 것) */
+  /** 항목별 색(스타일 → 재질 → 클래스 기본색 순서로 정한 것) */
   colors: [item: ExpressId, rgba: Rgba][];
   /** 배치를 읽다 난 경고(순환·읽지 못한 격자나 선형 배치) — 형상 경고와 함께 알린다 */
   warnings?: { code: string; detail?: string }[];

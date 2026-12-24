@@ -57,6 +57,19 @@ describe('SceneBuilder', () => {
     expect(out.map((m) => m.colors)).toEqual([colors, undefined]);
   });
 
+  // 74차: 형상을 나눠 만들 때 뒤늦게 다시 만든 제품도 늘 같은 자리에 놓는다
+  it('puts late products back into the given order, piece by piece', () => {
+    const b = new SceneBuilder(1);
+    const one = (id: number, status: 'ok' | 'failed', pieces = 1) => ({ id, pieces: Array.from({ length: pieces }, () => ({ mesh: 'a', color: [1, 0, 0, 1] as [number, number, number, number] })), bbox: new Float32Array(6), status });
+    b.add({ model: 1, seq: 0, meshes: [buf('a')], products: [one(4, 'ok', 2), one(9, 'failed', 0), one(6, 'ok')], warnings: [{ id: 9, code: 'x' }] });
+    b.add({ model: 1, seq: 1, meshes: [], products: [one(5, 'failed', 0), one(3, 'ok', 2)], warnings: [{ id: 3, code: 'late' }] });
+    expect(b.arrange([3, 4, 5, 6, 9])).toBe(true);
+    expect(b.meshes.map((m) => m.id)).toEqual(['1:3', '1:3/1', '1:4', '1:4/1', '1:6']);
+    expect([[...b.products.keys()], b.failed, b.warnings.map((w) => w.id)]).toEqual([[3, 4, 5, 6, 9], [5, 9], [3, 9]]);
+    // 이미 그 차례면 장면을 다시 세우지 않는다
+    expect(b.arrange([3, 4, 5, 6, 9])).toBe(false);
+  });
+
   it('records failed products', () => {
     const b = new SceneBuilder(1);
     b.add({ model: 1, seq: 0, meshes: [], products: [{ id: 9, pieces: [], bbox: new Float32Array(6), status: 'failed' }], warnings: [] });

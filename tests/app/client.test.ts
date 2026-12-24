@@ -3,26 +3,17 @@ import { Cancelled, ModelClient, ModelError, WorkerUnavailable, type WorkerLike 
 import type { GeometryBatch } from '../../src/contracts';
 import { FakeWorker, smallIndex, tick } from './fakes';
 
-function setup(geom = 0) {
+function setup(helpers?: () => number) {
   const workers: FakeWorker[] = [];
-  const pool: FakeWorker[] = [];
-  let ports = 0;
   const client = new ModelClient({
     createModelWorker: () => {
       const w = new FakeWorker();
       workers.push(w);
       return w;
     },
-    createGeomWorkers: geom
-      ? () => {
-          const list = Array.from({ length: geom }, () => new FakeWorker());
-          pool.push(...list);
-          return list;
-        }
-      : undefined,
-    createChannel: () => ({ port1: { n: ++ports, side: 1 } as unknown as MessagePort, port2: { n: ports, side: 2 } as unknown as MessagePort }),
+    helpers,
   });
-  return { client, workers, pool, w: () => workers[workers.length - 1]! };
+  return { client, workers, w: () => workers[workers.length - 1]! };
 }
 
 const batch = (model: number, seq: number): GeometryBatch => ({ model, seq, meshes: [], products: [], warnings: [] });
@@ -210,20 +201,25 @@ describe('ModelClient', () => {
     await expect(left).resolves.toBe(true);
   });
 
-  it('wires a geometry pool: one port pair per geometry worker, attachPool to the model worker, batches from geometry workers', async () => {
-    const { client, pool, w } = setup(2);
-    const onBatch = vi.fn();
-    client.open(7, 'b.ifc', new ArrayBuffer(4), { geometry: true }, { onBatch });
+  // 74차: 큰 파일의 형상을 나눠 만들 도우미의 수는 여는 때마다 기기를 보고 준다. 띄우고 거두는 것은 모델 워커가 한다
+  it('tells the model worker how many helpers an open may use, and hands back the settled product order', async () => {
+    let most = 3;
+    const { client, w } = setup(() => most);
+    const { req, done } = client.open(7, 'b.ifc', new ArrayBuffer(4), { geometry: true });
     await tick();
-    const attach = w().sent.find((s) => s.msg.t === 'attachPool')!;
-    expect(attach.msg.ports).toHaveLength(2);
-    expect(attach.transfer).toEqual(attach.msg.ports);
-    // attachPool이 open보다 먼저(포트가 있어야 형상 작업을 나눈다)
-    expect(w().sent.findIndex((s) => s.msg.t === 'attachPool')).toBeLessThan(w().sent.findIndex((s) => s.msg.t === 'open'));
-    expect(pool).toHaveLength(2);
-    for (const g of pool) expect(g.sent[0]!.msg.t).toBe('port');
-    pool[1]!.emit({ t: 'batch', batch: batch(7, 0) });
-    expect(onBatch).toHaveBeenCalledTimes(1);
+    expect(w().last('open')!.opts).toEqual({ geometry: true, helpers: 3 });
+    const order = Uint32Array.from([5, 4]);
+    w().emit({ t: 'geometryDone', req, products: 2, failed: 0, order });
+    expect((await done).order).toBe(order);
+    // 형상 없이 여는 것(비교·변환)과 도우미를 쓰지 않는 기기에는 적지 않는다
+    void client.open(8, 'c.ifc', new ArrayBuffer(4), { geometry: false }).done.catch(() => undefined);
+    await tick();
+    expect(w().last('open')!.opts).toEqual({ geometry: false });
+    most = 0;
+    void client.open(9, 'd.ifc', new ArrayBuffer(4), { geometry: true }).done.catch(() => undefined);
+    await tick();
+    expect(w().last('open')!.opts).toEqual({ geometry: true });
+    client.dispose();
   });
 
   it('reports a missing worker as WorkerUnavailable', async () => {

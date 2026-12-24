@@ -179,10 +179,15 @@ function segmentsOf(g: Geo, id: ExpressId): Path[] | null {
 /** 정렬 곡선(IfcCurveSegment로 적은 IfcCompositeCurve·IfcGradientCurve) → 길. 다른 곡선이거나 읽지 못하면 null */
 export function alignmentPath(g: Geo, id: ExpressId, plain: (id: ExpressId) => readonly V3[] | null): Path | null {
   const hit = g.caches.paths.get(id);
-  if (hit !== undefined) return hit;
+  if (hit !== undefined) {
+    g.reuse(id);
+    return hit;
+  }
+  const before = g.fresh();
   const t = g.store.typeName(id);
   const path = t === 'IFCCOMPOSITECURVE' ? horizontal(g, id) : t === 'IFCGRADIENTCURVE' ? gradient(g, id, plain) : null;
   g.caches.paths.set(id, path);
+  g.keep(id, before);
   return path;
 }
 

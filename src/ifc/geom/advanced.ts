@@ -62,7 +62,11 @@ function edgePoints(g: Geo, edge: ExpressId): V3[] | null {
   let cache = edgeCache.get(g.caches);
   if (!cache) edgeCache.set(g.caches, (cache = new Map()));
   const hit = cache.get(edge);
-  if (hit !== undefined) return hit;
+  if (hit !== undefined) {
+    g.reuse(edge);
+    return hit;
+  }
+  const before = g.fresh();
   const s = g.store;
   const a = argsOf(s, edge);
   // IfcVertexPoint(VertexGeometry)
@@ -95,6 +99,7 @@ function edgePoints(g: Geo, edge: ExpressId): V3[] | null {
     }
   }
   cache.set(edge, out);
+  g.keep(edge, before);
   return out;
 }
 

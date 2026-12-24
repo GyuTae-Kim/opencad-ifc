@@ -4,7 +4,7 @@
  * - MeshBuffer는 key로 한 번만 받고, 같은 key를 쓰는 조각(IfcMappedItem 사상 — 같은 문짝·창 여러 개)은 같은 배열을 가리키는
  *   Mesh3d를 행렬만 달리해 만든다. 뷰어 렌더러는 같은 배열을 한 번만 올리고 인스턴싱으로 그린다.
  * - 그물 id는 contracts 규칙대로 `${model}:${id}`이고, 한 제품의 둘째 조각부터 `${model}:${id}/${k}`이다(색이 다른 조각).
- * - 조각이 아직 오지 않은 MeshBuffer를 가리키면 그 key가 올 때까지 미뤄 둔다(형상 워커가 여럿이면 차례가 섞일 수 있다).
+ * - 조각이 아직 오지 않은 MeshBuffer를 가리키면 그 key가 올 때까지 미뤄 둔다.
  */
 import type { Mesh3d } from 'opencad-viewer3d';
 import type { ExpressId, GeometryBatch, GeometryPiece, MeshBuffer, ModelId, ProductGeometry } from '../contracts';
@@ -74,11 +74,31 @@ export class SceneBuilder {
     return out;
   }
 
-  /** 아직 MeshBuffer를 기다리는 조각 수(끝났는데 남으면 형상 워커가 빠뜨린 것) */
+  /** 아직 MeshBuffer를 기다리는 조각 수(끝났는데 남으면 워커가 빠뜨린 것) */
   get pendingPieces(): number {
     let n = 0;
     for (const w of this.waiting.values()) n += w.length;
     return n;
+  }
+
+  /** 제품들을 정해진 차례로 다시 놓는다. 차례가 바뀌었으면 참(장면을 다시 세운다) */
+  arrange(order: ArrayLike<ExpressId>): boolean {
+    const rank = new Map<ExpressId, number>();
+    for (let k = 0; k < order.length; k++) rank.set(order[k]!, k);
+    const at = (id: ExpressId): number => rank.get(id) ?? order.length;
+    const before = [...this.products];
+    const after = [...before].sort((a, b) => at(a[0]) - at(b[0]));
+    if (after.every((p, k) => p === before[k])) return false;
+    this.products.clear();
+    const seat = new Map<string, number>();
+    for (const [id, info] of after) {
+      this.products.set(id, info);
+      for (const m of info.meshes) seat.set(m, seat.size);
+    }
+    this.meshes.sort((a, b) => seat.get(a.id)! - seat.get(b.id)!);
+    this.failed.sort((a, b) => at(a) - at(b));
+    this.warnings.sort((a, b) => at(a.id) - at(b.id));
+    return true;
   }
 
   /** 제품의 그물 id(형상이 없으면 빈 배열) */

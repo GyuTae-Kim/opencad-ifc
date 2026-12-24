@@ -49,7 +49,7 @@ import { applyTheme, readStoredTheme, resolveTheme, safeLocalStorage, systemDark
 import { TreeModel } from './tree';
 import { TreeView } from './treeview';
 import { spotLook, Visibility, wear } from './visibility';
-import { createGeomWorkers, createModelWorker } from './workers';
+import { createModelWorker, helperCount } from './workers';
 
 export const TOOLS_URL = 'https://gyutae-kim.github.io/opencad';
 export const REPO_URL = 'https://github.com/GyuTae-Kim/opencad-ifc';
@@ -291,7 +291,7 @@ export class IfcApp {
     readonly root: HTMLElement,
     private readonly opts: AppOptions = {},
   ) {
-    this.client = opts.client ?? new ModelClient({ createModelWorker, createGeomWorkers });
+    this.client = opts.client ?? new ModelClient({ createModelWorker, helpers: helperCount });
     this.client.onCrash(() => this.workerStopped());
     this.theme = resolveTheme(readStoredTheme(safeLocalStorage()), systemDark());
     applyTheme(this.theme);
@@ -897,6 +897,8 @@ export class IfcApp {
   private onGeometryDone(r: OpenResult): void {
     this.setBusy(false);
     this.flush();
+    // 다시 만드느라 늦게 온 제품이 있으면 늘 같은 차례로 다시 놓는다. 겹친 면은 먼저 그린 것이 보이므로 열 때마다 달라지지 않게 한다(74차)
+    if (r.order && this.builder?.arrange(r.order) && this.viewer) this.restage(this.viewer);
     const s = this.status;
     s.progress.hidden = true;
     s.cancel.hidden = true;

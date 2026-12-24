@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildProducts, chooseBody, planProductJob, readUnits, resetGeometrySession, resolveItemColors, worldMatrix } from '../../../src/ifc/geom';
 import { transformPoint } from '../../../src/kernel/math';
 import { FakeStore, ifc } from './fakeStore';
@@ -75,6 +75,30 @@ ${product(
     expect(Array.from(p.bbox)).toEqual([1, 0, 10, 3, 2, 12]);
     close(volumeOf(batch), 8, 1e-6);
     expect(p.pieces[0]!.matrix).toBeDefined();
+  });
+
+  // 74차: 처음 쓴 제품이 제 형상에 시간을 다 써 형식을 덜 만들면, 전에는 나머지 제품도 모두 덜 만든 모양으로 말없이 나왔다
+  it('시간이 모자라 덜 만든 형식은 시간이 남은 다음 제품이 온전히 만든다', () => {
+    const block = (id: number, at: number, size: string): string => `\n#${id}=IFCBLOCK(#${id + 1},${size});\n#${id + 1}=IFCAXIS2PLACEMENT3D(#${id + 2},$,$);\n#${id + 2}=IFCCARTESIANPOINT((${at}.,${at}.,-1.));`;
+    /** 4×4×1 판에서 1×1 구멍을 판 것 */
+    const holed = (id: number): string => `${block(id, 0, '4.,4.,1.')}${block(id + 3, 1, '1.,1.,3.')}\n#${id + 6}=IFCBOOLEANRESULT(.DIFFERENCE.,#${id},#${id + 3});`;
+    const own = [600, 610, 620, 630, 640, 650];
+    const mapped = (id: number): string => `\n#${id}=IFCMAPPEDITEM(#500,#510);`;
+    const body =
+      `\n#500=IFCREPRESENTATIONMAP(#4,#501);\n#501=IFCSHAPEREPRESENTATION(#6,'Body','CSG',(#526));\n#510=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#1,$,$);${holed(520)}` +
+      product(own.map(holed).join('') + mapped(103), `${own.map((id) => `#${id + 6}`).join()},#103`, { repType: 'CSG' }) +
+      [110, 120].map((id) => product(mapped(id + 3), `#${id + 3}`, { id, repType: 'MappedRepresentation' })).join('');
+    // 시계는 물을 때마다 1 ms씩 간다: 제 판 여섯을 파면 다섯을 넘긴다
+    let ms = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => ms++);
+    try {
+      const { batch } = run(body, 'IFC4', { budgetMs: 6 }, [100, 110, 120]);
+      expect(batch.products.map((p) => p.status)).toEqual(['partial', 'ok', 'ok']);
+      expect([110, 120].map((id) => Math.round(volumeOf(batch, id) * 1e6) / 1e6)).toEqual([15, 15]);
+      expect([...new Set(batch.warnings.map((w) => `${w.id} ${w.code}`))]).toEqual(['100 time-budget']);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 
@@ -399,6 +423,26 @@ describe('색', () => {
     expect(pieces(wall)).toEqual([[0, [0, 1, 0, 1]]]);
     expect(pieces(wall + material(230) + assign(240, 100, 230))).toEqual([[0, [0.86, 0.84, 0.79, 1]]]);
     expect(pieces(wall + style(220, '1.,0.,0.') + material(230, 220) + assign(240, 100, 230))).toEqual([[0, [1, 0, 0, 1]]]);
+  });
+
+  // 74차: 재질이나 형식 하나에 요소 수천 개를 묶은 파일에서 요소마다 그 목록을 훑으면 요소 수의 제곱만큼 걸린다
+  it('재질이나 형식 하나에 묶인 요소가 많아도 요소마다 그 목록을 훑지 않는다', () => {
+    const ids = [100, 110, 120, 130];
+    const walls = ids.map((id) => product(block(id + 3, id), `#${id + 3}`, { id, cls: 'IFCWALL', repType: 'CSG' })).join('');
+    const list = ids.map((id) => `#${id}`).join(',');
+    const { store } = run(
+      `${walls}\n#270=IFCWALLTYPE('gt',$,'T',$,$,$,$,$,$,.STANDARD.);\n#271=IFCRELDEFINESBYTYPE('gd',$,$,$,(${list}),#270);\n#240=IFCRELASSOCIATESMATERIAL('a',$,$,$,(#100,#110),#230);` +
+        `${style(220, '1.,0.,0.')}${material(230, 220)}${style(210, '0.,1.,0.')}${material(250, 210)}${assign(260, 270, 250)}`,
+      'IFC4',
+      {},
+      ids,
+    );
+    const read = vi.spyOn(store, 'attr');
+    const colors = ids.map((id) => resolveItemColors(store, id, [id + 3])[0]![1].slice(0, 3));
+    // 둘은 제 재질, 둘은 형식의 재질
+    expect(colors).toEqual([[1, 0, 0], [1, 0, 0], [0, 1, 0], [0, 1, 0]]);
+    expect(read.mock.calls.filter(([, name]) => name === 'RelatedObjects')).toEqual([]);
+    read.mockRestore();
   });
 
   describe('구성 재질과 형상 부분의 이름이 같으면 그 재질의 색(31차)', () => {

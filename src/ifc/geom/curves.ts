@@ -19,13 +19,17 @@ const TWO_PI = Math.PI * 2;
 export function curvePoints(g: Geo, id: ExpressId): readonly V3[] | null {
   if (!id) return null;
   const hit = g.caches.curves.get(id) as V3[] | null | undefined;
-  if (hit !== undefined) return hit;
+  if (hit !== undefined) {
+    g.reuse(id);
+    return hit;
+  }
   let pts: V3[] | null = null;
   if (g.depth > 32) {
     g.warn('curve-depth', `#${id}`);
     return null;
   }
   g.depth++;
+  const before = g.fresh();
   try {
     pts = evalCurve(g, id);
   } catch (e) {
@@ -36,6 +40,7 @@ export function curvePoints(g: Geo, id: ExpressId): readonly V3[] | null {
   }
   if (pts && (pts.length < 2 || !pts.every((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]) && Number.isFinite(p[2])))) pts = null;
   g.caches.curves.set(id, pts);
+  g.keep(id, before);
   return pts;
 }
 

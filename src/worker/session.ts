@@ -2,16 +2,18 @@
  * 모델 워커의 본체(Worker 전역 없이 시험할 수 있게 따로 둔다). 화면(src/app/client.ts)이 보내는 ToModel을 받아
  * 열기 → 색인(ModelIndexData) → 형상 묶음(GeometryBatch) → geometryDone 순서로 답하고, 질의·편집·저장을 처리한다.
  *
- * 1차 판은 형상 워커 묶음 없이 이 워커가 형상까지 만든다(화면은 geom.worker.ts가 없으면 그렇게 본다).
- * 형상은 묶음마다 잠깐씩 쉬어 취소 메시지를 받을 틈을 둔다.
+ * 형상은 묶음마다 잠깐씩 쉬어 취소 메시지를 받을 틈을 둔다. 큰 파일이면 도우미 워커들과 나눠 만든다(74차 — crew.ts). 형상을 묻는 다른 것
+ * (수량·간섭·견주기 등)은 이 워커 혼자 답한다.
  */
-import type { EditCommand, ExpressId, ExtrasPart, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, ModelId, ModelIndexData, ProductJob, PropPath, Query, ToModel } from '../contracts';
-import { IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
+import type { EditCommand, ExpressId, ExtrasPart, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, ModelId, ModelIndexData, PropPath, Query, ToModel } from '../contracts';
+import type { WorkerLike } from '../app/client';
+import { createStore, IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
 import { buildModelIndex, colorBy, colorTargets, elementInfo, groupLists, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search, ties, trueNorth } from '../ifc/model';
-import { buildProducts, contextWcs, gridLines, modelContext, planProductJob, productAnchor, productMatrix, resetGeometrySession, worldMatrix, type GeomOptions } from '../ifc/geom';
+import { contextWcs, gridLines, modelContext, productAnchor, productMatrix, resetGeometrySession, sharedMap, worldMatrix, type GeomOptions } from '../ifc/geom';
 import { identity, transformPoint } from '../kernel/math';
 import { digest, drawnShapes, shapeSamples, type Prints } from '../ifc/compare';
 import { Writer } from '../ifc/write';
+import { batchTransfers, buildSlice, Crew, crewSize, mapsOf, unitsOf } from './crew';
 import type { QuantityBook } from './quantity';
 
 type IdsQuery = Extract<Query, { q: 'idsFind' | 'idsCheck' }>;
@@ -20,8 +22,7 @@ type MergeQuery = Extract<Query, { q: 'merge' }>;
 type ExtrasQuery = Extract<Query, { q: 'extras' }>;
 export type Post = (msg: FromModel | FromGeom, transfer?: Transferable[]) => void;
 
-/** 한 번에 만드는 제품 수와 한 묶음의 시간 상한(ms) — 넘으면 보내고 잠깐 쉰다 */
-const BATCH_PRODUCTS = 400;
+/** 한 묶음의 시간 상한(ms) — 넘으면 보내고 잠깐 쉰다 */
 const BATCH_MS = 60;
 /** 이보다 먼 모형은 원점을 옮겨 float32 정밀도를 지킨다(m) */
 const SHIFT_LIMIT = 1000;
@@ -55,25 +56,37 @@ export class ModelSession {
   private readonly cancelled = new Set<number>();
   private queue: Promise<void> = Promise.resolve();
 
-  constructor(private readonly post: Post) {}
+  /** 형상을 함께 만드는 중인 도우미들 */
+  private crew: Crew | undefined;
+
+  /** spawn: 도우미 워커 하나를 띄운다. 없으면 늘 혼자 만든다 */
+  constructor(
+    private readonly post: Post,
+    private readonly spawn?: () => WorkerLike,
+  ) {}
 
   /** 메시지 하나를 받는다. 취소는 바로, 나머지는 받은 차례대로 처리한다 */
   receive(msg: ToModel): Promise<void> {
     if (msg.t === 'cancel') {
       this.cancelled.add(msg.req);
+      this.crew?.nudge();
       return Promise.resolve();
     }
-    if (msg.t === 'attachPool') return Promise.resolve(); // 1차 판은 형상 워커 묶음을 쓰지 않는다
     this.queue = this.queue.then(() => this.handle(msg)).catch(() => undefined);
     return this.queue;
   }
 
-  private async handle(msg: Exclude<ToModel, { t: 'cancel' } | { t: 'attachPool' }>): Promise<void> {
+  private async handle(msg: Exclude<ToModel, { t: 'cancel' }>): Promise<void> {
     const req = 'req' in msg ? msg.req : 0;
     try {
       switch (msg.t) {
         case 'open':
-          return await this.open(msg.req, msg.model, msg.name, msg.bytes, msg.opts.geometry);
+          try {
+            return await this.open(msg.req, msg.model, msg.name, msg.bytes, msg.opts);
+          } finally {
+            this.crew?.stop();
+            this.crew = undefined;
+          }
         case 'query': {
           const { q } = msg;
           const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' || q.q === 'overlap' || q.q === 'solids' || q.q === 'layers' ? await this.measure(q) : q.q === 'merge' ? await this.merge(q) : q.q === 'extras' ? await this.extras(q) : ((await this.gauged(q)) ?? this.query(q));
@@ -102,15 +115,19 @@ export class ModelSession {
 
   private lastTransfer: ArrayBufferView | undefined;
 
-  private async open(req: number, model: ModelId, name: string, input: ArrayBuffer, geometry: boolean): Promise<void> {
+  private async open(req: number, model: ModelId, name: string, input: ArrayBuffer, { geometry, helpers = 0 }: { geometry: boolean; helpers?: number }): Promise<void> {
     this.close();
     const progress = (stage: 'unpack' | 'index' | 'model' | 'geometry', fraction: number) => this.post({ t: 'progress', req, stage, fraction });
     // 압축을 먼저 풀어 원본 바이트를 쥔다 — 저장(바이트 보존)에 그대로 쓴다
     const unpacked = await unpackIfc(new Uint8Array(input), (f) => progress('unpack', f));
     if (this.cancelled.has(req)) return this.finishCancel(req);
+    const mates = geometry && this.spawn ? crewSize(unpacked.bytes.length, helpers) : 0;
+    const crew = new Crew(this.spawn!, mates);
+    if (crew.size) this.crew = crew;
     const opened = await openIfc(unpacked.bytes, { onProgress: (stage, f) => progress(stage, f) });
     if (this.cancelled.has(req)) return this.finishCancel(req);
     const store = opened.store;
+    this.crew?.lend(store);
     // 형상 배율은 색인(lengthUnit — 측정 글이 장면 길이를 나눔)·속성·Qto와 같은 모형 단위 읽기로 정한다. 형상 쪽 도우미(geom readUnits)는
     // IfcProject.UnitsInContext만 보고 환산 배율이 깨진 피트를 1(m)로 두어, 모형 단위와 어긋나면 측정 값이 3.28배(ft)·1000배(mm)로 보였다
     const mu = modelUnits(store);
@@ -128,11 +145,21 @@ export class ModelSession {
       const o = origin(id);
       return o && metres(...o);
     };
+    const shiftOf = (s: IfcStore): [number, number, number] =>
+      sceneShift(s, (id) => {
+        const p = safe(() => productAnchor(s, id));
+        return p && metres(...p);
+      });
+    const geom: GeomOptions = { ...units, shift: [0, 0, 0], model };
+    if (this.crew) {
+      // 트리와 진단을 짓는 동안 도우미들이 먼저 만들기 시작한다. 여기서 읽은 배치는 따로 세운 저장소에만 남겨, 물린 배치를 끊는 자리가 전과 같게 한다
+      const look = createStore(store.file, store.schema);
+      geom.shift = shiftOf(look);
+      this.crew.begin(unitsOf(look, productTiers(look)), geom);
+    }
     const index = buildModelIndex(store, { model, name, placement: translation });
-    index.shift = sceneShift(store, (id) => {
-      const p = safe(() => productAnchor(store, id));
-      return p && metres(...p);
-    });
+    index.shift = this.crew ? geom.shift : shiftOf(store);
+    geom.shift = index.shift;
     const map = safe(() => mapConversion(store, modelContext(store)));
     if (map) index.map = sceneMap(store, map, index.shift);
     const north = safe(() => trueNorth(store, modelContext(store)));
@@ -157,7 +184,7 @@ export class ModelSession {
     progress('model', 1);
     this.post({ t: 'index', req, data: index });
     const writer = new Writer(store, unpacked.bytes, { model, fileName: name });
-    this.doc = { model, req, store, bytes: unpacked.bytes, writer, geom: { ...units, shift: index.shift, model }, origin, prints: new Map() };
+    this.doc = { model, req, store, bytes: unpacked.bytes, writer, geom, origin, prints: new Map() };
     if (!geometry) {
       this.post({ t: 'geometryDone', req, products: 0, failed: 0 });
       return;
@@ -165,36 +192,91 @@ export class ModelSession {
     await this.geometry(req);
   }
 
+  /** 제품들의 형상을 차례로 만들어 묶음마다 send에 준다. 그만두었으면 거짓 */
+  private async build(req: number, ids: readonly ExpressId[], send: (batch: GeometryBatch | null, from: number, to: number) => void): Promise<boolean> {
+    const doc = this.doc!;
+    for (let i = 0; i < ids.length; ) {
+      if (this.cancelled.has(req) || this.doc !== doc) return false;
+      const { batch, next } = buildSlice(doc.store, ids, i, doc.geom, BATCH_MS);
+      send(batch, i, next);
+      i = next;
+      await pause();
+    }
+    return true;
+  }
+
   /** 제품 형상을 묶음으로 만들어 보낸다 */
   private async geometry(req: number): Promise<void> {
-    const doc = this.doc!;
-    const ids = productOrder(doc.store);
+    const { store, model } = this.doc!;
+    const { crew } = this;
     let products = 0;
     let failed = 0;
     let seq = 0;
-    for (let i = 0; i < ids.length; ) {
-      if (this.cancelled.has(req) || this.doc !== doc) return this.finishCancel(req);
-      const start = now();
-      const jobs: ProductJob[] = [];
-      while (i < ids.length && jobs.length < BATCH_PRODUCTS && now() - start < BATCH_MS) {
-        const job = safe(() => planProductJob(doc.store, ids[i]!, doc.geom));
-        i++;
-        if (job) jobs.push(job);
-      }
-      if (jobs.length) {
-        const batch = safe(() => buildProducts(doc.store, jobs, doc.geom));
-        if (batch) {
-          batch.seq = seq++;
-          batch.model = doc.model;
-          products += batch.products.length;
-          for (const p of batch.products) if (p.status === 'failed') failed++;
-          this.post({ t: 'batch', batch }, batchTransfers(batch));
-        } else failed += jobs.length;
-      }
-      this.post({ t: 'progress', req, stage: 'geometry', fraction: ids.length ? i / ids.length : 1 });
-      await pause();
+    const send = (batch: GeometryBatch): void => {
+      if (!batch.products.length && !batch.meshes.length) return;
+      batch.seq = seq++;
+      batch.model = model;
+      products += batch.products.length;
+      for (const p of batch.products) if (p.status === 'failed') failed++;
+      this.post({ t: 'batch', batch }, batchTransfers(batch));
+    };
+    const progress = (fraction: number): void => this.post({ t: 'progress', req, stage: 'geometry', fraction });
+    const ids = productTiers(store).flat();
+    if (!crew) {
+      const whole = await this.build(req, ids, (batch, from, to) => {
+        if (batch) send(batch);
+        else failed += to - from;
+        progress(to / ids.length);
+      });
+      if (!whole) return this.finishCancel(req);
+      return this.post({ t: 'geometryDone', req, products, failed });
     }
-    this.post({ t: 'geometryDone', req, products, failed });
+    // 사상의 그물은 워커마다 만들므로 같은 것이 여러 번 온다. 처음 것만 보낸다
+    const sent = new Set<string>();
+    const fresh = (batch: GeometryBatch): GeometryBatch => {
+      batch.meshes = batch.meshes.filter((m) => !sent.has(m.key) && sent.add(m.key));
+      return batch;
+    };
+    const go = (): boolean => !this.cancelled.has(req);
+    let seen = 0;
+    const count = (n: number): void => progress((seen += n) / ids.length);
+    // 공유 그물마다, 혼자 만들 때 그것을 가장 먼저 쓰는 제품
+    const rank = new Map(ids.map((id, k) => [id, k]));
+    const first = new Map<string, ExpressId>();
+    const note = ({ products }: GeometryBatch): void => {
+      for (const { id, pieces } of products)
+        for (const { mesh } of pieces) if (sharedMap(mesh) && !(rank.get(first.get(mesh) ?? 0)! < rank.get(id)!)) first.set(mesh, id);
+    };
+    await crew.run(store, go, (made, size) => {
+      for (const batch of made.batches) {
+        note(batch);
+        send(fresh(batch));
+      }
+      count(size - made.again.length);
+    });
+    crew.stop();
+    if (!go()) return this.finishCancel(req);
+    if (!crew.again.length) return this.post({ t: 'geometryDone', req, products, failed });
+    // 혼자 만든 것과 다를 수 있던 제품: 도우미가 모두 멈춘 뒤, 혼자 만들 때의 차례대로 다시 만든다. 이 제품들이 쓰는 사상을 처음 만든 다른 제품도
+    // 제 차례에 함께 만든다(보내지는 않는다). 그래야 혼자 만들 때처럼 이미 만든 사상을 쓰고 제 시간을 거기에 쓰지 않는다
+    const again = new Set(crew.again);
+    const maps = new Set([...again].flatMap((id) => [...mapsOf(store, id)]));
+    const early = new Set([...first].flatMap(([key, id]) => (maps.has(sharedMap(key)) ? [id] : [])));
+    const redo = ids.filter((id) => again.has(id) || early.has(id));
+    resetGeometrySession(store);
+    const whole = await this.build(req, redo, (batch, from, to) => {
+      const n = redo.slice(from, to).filter((id) => again.has(id)).length;
+      count(n);
+      if (!batch) return void (failed += n);
+      const own = batch.products.filter((p) => !again.has(p.id)).map((p) => `${p.id}:`);
+      batch.products = batch.products.filter((p) => again.has(p.id));
+      batch.warnings = batch.warnings.filter((w) => again.has(w.id));
+      batch.meshes = batch.meshes.filter((m) => !own.some((k) => m.key.startsWith(k)));
+      send(fresh(batch));
+    });
+    if (!whole) return this.finishCancel(req);
+    const order = Uint32Array.from(crew.units.flat());
+    this.post({ t: 'geometryDone', req, products, failed, order }, [order.buffer]);
   }
 
   /** IDS 검사(40차): 셈은 처음 쓸 때 나눠 받는다 */
@@ -350,10 +432,6 @@ export class ModelSession {
 
 const latin1 = new TextDecoder('latin1');
 
-function now(): number {
-  return typeof performance !== 'undefined' ? performance.now() : Date.now();
-}
-
 function pause(): Promise<void> {
   return new Promise((r) => setTimeout(r, 0));
 }
@@ -370,8 +448,8 @@ function refOf(v: unknown): number {
   return v && typeof v === 'object' && 'id' in v && typeof (v as { id: unknown }).id === 'number' ? (v as { id: number }).id : 0;
 }
 
-/** 형상이 있을 제품을 보일 차례로: 큰 구조재 → 나머지 → 공간. 개구부는 뺀다 */
-export function productOrder(store: IfcStore): number[] {
+/** 형상이 있을 제품을 보일 차례의 무리로: 큰 구조재 → 나머지 → 공간. 개구부는 뺀다 */
+export function productTiers(store: IfcStore): number[][] {
   const first: number[] = [];
   const rest: number[] = [];
   const spaces: number[] = [];
@@ -388,7 +466,7 @@ export function productOrder(store: IfcStore): number[] {
     else if (spaceSet.has(id)) spaces.push(id);
     else rest.push(id);
   }
-  return [...first, ...rest, ...spaces];
+  return [first, rest, spaces];
 }
 
 /**
@@ -408,26 +486,6 @@ export function sceneShift(store: IfcStore, anchor: (id: number) => [number, num
   const c = [0, 1, 2].map((k) => at.map((p) => p[k]!).sort((a, b) => a - b)[at.length >> 1]!);
   if (Math.max(...c.map(Math.abs)) < SHIFT_LIMIT) return [0, 0, 0];
   return [Math.round(c[0]!), Math.round(c[1]!), Math.round(c[2]!)];
-}
-
-/** 묶음의 큰 버퍼들(서로 다른 ArrayBuffer만 한 번씩) */
-export function batchTransfers(batch: GeometryBatch): Transferable[] {
-  const seen = new Set<ArrayBufferLike>();
-  const add = (v: ArrayBufferView | undefined) => {
-    if (v && v.buffer instanceof ArrayBuffer) seen.add(v.buffer);
-  };
-  for (const m of batch.meshes) {
-    add(m.positions);
-    add(m.normals);
-    add(m.indices);
-    add(m.edges);
-    add(m.colors);
-  }
-  for (const p of batch.products) {
-    add(p.bbox);
-    for (const piece of p.pieces) add(piece.matrix);
-  }
-  return [...seen] as Transferable[];
 }
 
 function transfersOf(v: ArrayBufferView | undefined): Transferable[] | undefined {

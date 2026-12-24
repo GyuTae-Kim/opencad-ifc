@@ -274,13 +274,11 @@ export function materialStyleColor(store: EntityStore, mat: ExpressId): Rgba | n
   return c;
 }
 
-function relatedTo(store: EntityStore, rel: ExpressId, id: ExpressId): boolean {
-  return refsOf(attrNamed(store, rel, 'RelatedObjects', 4)).includes(id);
-}
-
 /**
  * 제품에 연결된 재질 고르기(IfcMaterialSelect)들. 요소에 재질이 하나라도 있으면 그것만 — 명세: 요소의 재질이 형식의 재질을 대신한다
- * (색이 없다고 형식 재질의 색을 빌리면 다른 재질의 색이 된다). 요소에 없으면 형식의 것
+ * (색이 없다고 형식 재질의 색을 빌리면 다른 재질의 색이 된다). 요소에 없으면 형식의 것.
+ * relationsOf가 준 두 관계는 RelatedObjects와 Relating… 두 칸으로만 이어지므로, Relating…이 그 요소가 아니면 RelatedObjects에 든 것이다.
+ * 목록을 훑어 확인하지 않는다: 재질 하나에 요소 수천 개를 묶은 파일에서 요소마다 그 목록을 다시 훑어 요소 수의 제곱만큼 걸렸다(74차)
  */
 function materialSelects(store: EntityStore, productId: ExpressId): ExpressId[] {
   const fromObject = (obj: ExpressId): ExpressId[] => {
@@ -290,7 +288,7 @@ function materialSelects(store: EntityStore, productId: ExpressId): ExpressId[] 
     } catch {
       rels = [];
     }
-    return rels.filter((r) => relatedTo(store, r, obj)).map((r) => refOf(attrNamed(store, r, 'RelatingMaterial', 5))).filter((m) => m !== 0);
+    return rels.map((r) => refOf(attrNamed(store, r, 'RelatingMaterial', 5))).filter((m) => m !== 0 && m !== obj);
   };
   const own = fromObject(productId);
   if (own.length) return own;
@@ -301,8 +299,9 @@ function materialSelects(store: EntityStore, productId: ExpressId): ExpressId[] 
     types = [];
   }
   for (const r of types) {
-    if (!relatedTo(store, r, productId)) continue;
-    const c = fromObject(refOf(attrNamed(store, r, 'RelatingType', 5)));
+    const type = refOf(attrNamed(store, r, 'RelatingType', 5));
+    if (type === productId) continue;
+    const c = fromObject(type);
     if (c.length) return c;
   }
   return [];

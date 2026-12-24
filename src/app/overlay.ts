@@ -36,7 +36,7 @@ import { between, type Kept, packSeats, poseAt, projectOf, Seats, seek, sideOf, 
 import { planCutZ } from './section';
 import { TreeModel } from './tree';
 import { defaultHiddenClasses, spotLook, wear } from './visibility';
-import { createModelWorker } from './workers';
+import { createModelWorker, helperCount } from './workers';
 import './overlay.css';
 
 export type { Box } from './align';
@@ -259,7 +259,7 @@ export class Overlays {
       const l: Layer = {
         k: ++this.seq,
         name: file.name,
-        client: this.host.client?.() ?? new ModelClient({ createModelWorker }),
+        client: this.host.client?.() ?? new ModelClient({ createModelWorker, helpers: helperCount }),
         tree: null,
         failed: 0,
         ready: false,
@@ -341,6 +341,7 @@ export class Overlays {
       }).done;
       const base = this.host.first();
       if (!this.has(l) || !base) return false;
+      if (r.order) b.arrange(r.order);
       this.load(l, b, r.index!);
       l.projects = Promise.all([projectOf(base.index, (ids) => this.host.guids(ids)), projectOf(r.index!, (ids) => l.client.guids(ids))]);
       const past = await this.recall(l);

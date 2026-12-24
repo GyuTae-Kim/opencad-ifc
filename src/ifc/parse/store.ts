@@ -16,6 +16,8 @@ import { ifcRawDecoder } from './text';
 /** parse 층 저장소: EntityStore(편집 덧층 포함) + 원본 파일 */
 export interface IfcStore extends EntityStore {
   readonly file: StepFile;
+  /** 원본 파일 기준의 관계 역참조 표(처음 물을 때 짓는다) — 관계를 묻기 전에 미리 지어 둘 때 */
+  readonly links: Csr;
 }
 
 const EMPTY_IDS = new Uint32Array(0);
@@ -419,6 +421,10 @@ class Store implements IfcStore {
         m[k] = 1;
       }
     return (this.relMasks[c] = m);
+  }
+
+  get links(): Csr {
+    return this.relCsr();
   }
 
   /** 파일 기준 역참조 CSR(대상의 파일 자리 → 관계 번호, 관계마다 파일 순서). 한 번 만든다 */

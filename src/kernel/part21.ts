@@ -238,12 +238,7 @@ export function decodeStepString(b: Uint8Array, s: number, e: number, legacy?: (
       break;
     }
   }
-  if (simple) {
-    let out = '';
-    // 짧은 문자열은 한 번에 만든다
-    for (let i = s; i < e; i += 4096) out += String.fromCharCode.apply(null, Array.from(b.subarray(i, Math.min(e, i + 4096))));
-    return out;
-  }
+  if (simple) return latin1(b, s, e);
   let out = '';
   let page = 1;
   let pend: number[] = [];
@@ -368,6 +363,28 @@ export interface StepFileOptions {
   compact?: boolean;
   /** UTF-8이 아닌 따옴표 글 날 바이트 풀개(주면 CP949 추정·Latin-1 대신). decodeStepString의 raw */
   decodeRaw?: (bytes: Uint8Array) => string;
+  /** 같은 바이트를 이미 훑은 색인(StepFile.index). 주면 다시 훑지 않는다(74차) */
+  index?: StepIndex;
+}
+
+/** IFC 덧붙임(74차): 다 훑은 색인. 다른 워커에 그대로 넘길 수 있는 값만 든다(structured clone) */
+export interface StepIndex {
+  header: StepHeader;
+  count: number;
+  skipped: number;
+  truncated: boolean;
+  typeNames: string[];
+  ids: Uint32Array;
+  starts: Uint32Array;
+  ends: Uint32Array;
+  types: Uint32Array;
+  stmts: Uint32Array;
+  dense: Int32Array | null;
+  sparse: Map<number, number> | null;
+  order: Uint32Array | null;
+  maxId: number;
+  data: readonly [number, number];
+  head: readonly [number, number];
 }
 
 export class StepParseError extends Error {}
@@ -417,6 +434,26 @@ export class StepFile {
     // IFC 덧붙임: 선택 사항(머리 해석 전에 정해야 머리 글에도 raw 풀개가 쓰인다)
     this.rawDecode = opts?.decodeRaw;
     this.cacheLimit = opts?.cacheLimit ?? (opts?.compact ? COMPACT_CACHE_LIMIT : CACHE_LIMIT);
+    if (opts?.index) {
+      const x = opts.index;
+      for (const name of x.typeNames) this.intern(name);
+      this.header = x.header;
+      this.count = x.count;
+      this.skipped = x.skipped;
+      this.truncated = x.truncated;
+      this.ids = x.ids;
+      this.starts = x.starts;
+      this.ends = x.ends;
+      this.types = x.types;
+      this.stmts = x.stmts;
+      this.dense = x.dense;
+      this.sparse = x.sparse;
+      this.order = x.order;
+      this.maxIdValue = x.maxId;
+      this.dataSpan = x.data;
+      this.headerSpan = x.head;
+      return;
+    }
     const onProgress = opts?.onProgress;
     const tick = Math.max(1 << 20, Math.ceil(bytes.length / 100));
     let nextTick = tick;
@@ -603,6 +640,12 @@ export class StepFile {
     onProgress?.(1);
   }
 
+  /** IFC 덧붙임(74차): 다 훑은 색인 — 같은 바이트를 가진 다른 워커에서 new StepFile(bytes, { index })로 다시 쓴다 */
+  get index(): StepIndex {
+    const { header, count, skipped, truncated, typeNames, ids, starts, ends, types, stmts, dense, sparse, order } = this;
+    return { header, count, skipped, truncated, typeNames, ids, starts, ends, types, stmts, dense, sparse, order, maxId: this.maxIdValue, data: this.dataSpan, head: this.headerSpan };
+  }
+
   private skipComment(i: number): number {
     const b = this.bytes;
     let j = i + 2;
@@ -637,7 +680,27 @@ export class StepFile {
     return len;
   }
 
+  /** IFC 덧붙임(74차): 바이트의 해시(256칸) → 형식 이름 번호 + 1. 같은 이름이 잇달아 나오므로 글을 만들지 않고 바로 찾는다 */
+  private readonly recent = new Uint32Array(256);
+
   private internBytes(s: number, e: number): number {
+    const b = this.bytes;
+    let h = e - s;
+    for (let i = s; i < e; i++) h = Math.imul(h, 31) + b[i]!;
+    h &= 255;
+    const near = this.recent[h]! - 1;
+    if (near >= 0) {
+      const name = this.typeNames[near]!;
+      let i = name.length === e - s ? s : e + 1;
+      while (i < e && b[i] === name.charCodeAt(i - s)) i++;
+      if (i === e) return near;
+    }
+    const t = this.internSlow(s, e);
+    this.recent[h] = t + 1;
+    return t;
+  }
+
+  private internSlow(s: number, e: number): number {
     const b = this.bytes;
     let lower = false;
     for (let i = s; i < e; i++) if (b[i]! >= 0x61 && b[i]! <= 0x7a) lower = true;
@@ -1164,11 +1227,14 @@ export class StepFile {
   }
 }
 
+/** 글자 번호를 담는 칸. 글마다 배열을 새로 만들지 않는다(74차 — 짧은 글에서 만드는 시간이 1/3) */
+const letters: number[] = [];
+
 function latin1(b: Uint8Array, s: number, e: number): string {
-  if (e - s < 64) {
-    let r = '';
-    for (let i = s; i < e; i++) r += String.fromCharCode(b[i]!);
-    return r;
+  if (e - s < 256) {
+    letters.length = Math.max(0, e - s);
+    for (let i = s; i < e; i++) letters[i - s] = b[i]!;
+    return String.fromCharCode.apply(null, letters);
   }
   // 4096자 조각으로(396차) — 통째로 펼치면 이진 글자(`"…"`)·키워드 같은 파일 글이 길 때 인자 수가 엔진 한도
   // (Safari 65,536 · V8은 호출 쌓기)를 넘어 RangeError: 이진 글자 개체가 조용히 빠지고 키워드는 파일 열기가 멈췄다

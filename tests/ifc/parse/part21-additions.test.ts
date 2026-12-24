@@ -1,4 +1,4 @@
-/** kernel part21.ts에 IFC 쪽이 덧붙인 API(StepFileOptions·maxId·span·argSpans·forEachRef·dataRange·slot·typeIndices·decodeRaw) */
+/** kernel part21.ts에 IFC 쪽이 덧붙인 API(StepFileOptions·maxId·span·argSpans·forEachRef·dataRange·slot·typeIndices·decodeRaw·index) */
 import { describe, expect, it } from 'vitest';
 import { COMPLEX_TYPE, decodeStepString, StepFile } from '../../../src/kernel/part21';
 import { enc } from './helpers';
@@ -161,5 +161,36 @@ describe('kernel 덧붙임 — 선택 사항', () => {
     const b = new Uint8Array([0x61, 0xff, 0x62]);
     expect(decodeStepString(b, 0, 3, undefined, () => 'X')).toBe('X');
     expect(decodeStepString(b, 0, 3)).toBe('aÿb');
+  });
+});
+
+// 74차: 큰 파일의 형상을 나눠 만드는 워커는 파일을 다시 훑지 않고 색인의 사본을 받는다(worker/crew.ts)
+describe('다 훑은 색인을 넘겨받은 StepFile', () => {
+  const all = (x: StepFile): unknown => [
+    [x.count, x.skipped, x.truncated, x.maxId, x.dataRange, x.headerRange, x.header],
+    [0, 1, 2, 3, 9, 10, 11, 700, 701].map((id) => [x.has(id), x.slot(id), x.typeOf(id), x.partNames(id), x.get(id), x.span(id), x.argSpans(id)]),
+    [x.idsOfType('ifcwall'), x.idsOfType('B_PART'), [...x.typeCounts()]],
+  ];
+  it('다시 훑지 않고 같은 답을 한다: 밀집 표, 큰 번호의 Map, 이분 탐색 모두', () => {
+    const far = enc(TEXT.replace('#700=', '#4000000='));
+    const cases: [Uint8Array, ConstructorParameters<typeof StepFile>[1]][] = [
+      [bytes, {}],
+      [far, {}],
+      [enc(TEXT.replace('#1= IFC', '#12= IFC')), { compact: true }],
+    ];
+    const differ = cases.flatMap(([b, opts], k) => {
+      const index = structuredClone(new StepFile(b, opts).index);
+      // 바이트를 훑으면 진행을 알린다
+      let scanned = 0;
+      const again = new StepFile(b, { ...opts, index, onProgress: () => scanned++ });
+      return scanned === 0 && JSON.stringify(all(again)) === JSON.stringify(all(new StepFile(b, opts))) ? [] : [k];
+    });
+    expect(differ).toEqual([]);
+  });
+  it('형식 이름을 바이트로 먼저 찾아도 소문자와 이름이 비슷한 형식을 가린다', () => {
+    const names = ['IFCWALL', 'ifcwall', 'IFCWALK', 'IFCWALL', 'IfcWall', 'IFCWAL', 'IFCWALLS', 'IFCWALK'];
+    const x = new StepFile(enc(`DATA;\n${names.map((n, k) => `#${k + 1}=${n}();`).join('\n')}\nENDSEC;\n`));
+    expect(names.map((_, k) => x.typeOf(k + 1))).toEqual(names.map((n) => n.toUpperCase()));
+    expect(x.typeNames).toEqual(['IFCWALL', 'IFCWALK', 'IFCWAL', 'IFCWALLS']);
   });
 });
