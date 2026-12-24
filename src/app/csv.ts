@@ -2,7 +2,7 @@
  * CSV(순수, DOM 없음): 일람표 결과(ScheduleResult)를 표 프로그램이 읽는 CSV로. STEP 뷰어 export.ts의 csvCell을 옮겨 왔다.
  * 엑셀이 한글을 깨뜨리지 않게 UTF-8 BOM을 붙이고, 파일 글이 수식으로 실행되지 않게 막는다.
  */
-import type { ScheduleResult } from '../contracts';
+import type { OverlapPart, ScheduleResult } from '../contracts';
 import { SHAPE_NAMES } from '../contracts';
 
 function num(v: number): string {
@@ -69,8 +69,7 @@ export function scheduleCsv(made: ScheduleResult, text: (ko: string) => string =
   // 형상 수량을 비운 까닭은 화면 글이라 화면 언어로(53차)
   const body = r.words || r.terms ? r.rows.map((row) => row.map((v, i) => (typeof v === 'string' && (r.words?.includes(i) || r.terms?.cols.includes(i)) ? cellWords(r, i, v).map(([w, screen]) => (screen ? text(w) : w)).join(', ') : v))) : r.rows;
   const rows: (string | number | null)[][] = [header, ...body];
-  const between = lapAcross(r);
-  if (between) rows.push([text(between[0]), ...between[1].slice(1)]);
+  for (const [name, cells] of lapAside(r)) rows.push([text(name), ...cells.slice(1)]);
   if (r.totals.some((t) => t !== null)) {
     const t: (string | number | null)[] = r.totals.map((x) => x);
     if (t[0] === null || t[0] === undefined) t[0] = text('합계');
@@ -87,8 +86,8 @@ export function lapTotals(r: ScheduleResult): [name: string, volume: number][] {
 }
 
 /**
- * 묶은 표에서 겹친 곳을 줄마다 쟀으면(58차) 끝에 「겹친 부피」·「한 번만 센 부피」 열을 붙인 표. 줄에는 그 줄의 요소끼리 겹친 것만 적고, 서로 다른 줄끼리 겹친 것은
- * 합계 위에 따로 한 줄(lapAcross)로 둔다 — 두 열 모두 위의 칸을 더하면 합계다. 형상 부피를 비운 줄은 두 칸도 비운다
+ * 묶은 표에서 겹친 곳을 줄마다 쟀으면(58차) 끝에 「겹친 부피」·「한 번만 센 부피」 열을 붙인 표. 줄에는 그 줄의 요소끼리 겹친 것만 적고, 서로 다른 줄끼리 겹친 것과 어느 줄인지 모르는 것은
+ * 합계 위에 따로 한 줄씩(lapAside) 둔다 — 두 열 모두 위의 칸을 더하면 합계다. 형상 부피를 비운 줄은 두 칸도 비운다
  */
 export function lapColumns(r: ScheduleResult): ScheduleResult {
   const o = r.overlap;
@@ -104,10 +103,11 @@ export function lapColumns(r: ScheduleResult): ScheduleResult {
 }
 const once = (v: number, lap: number): number => Number((v - lap).toPrecision(9));
 
-/** 서로 다른 줄의 요소끼리 겹친 부피의 줄(lapColumns를 거친 표에서). 없으면 null */
-export function lapAcross(r: ScheduleResult): [name: string, cells: (number | null)[]] | null {
-  const a = r.overlap?.lap.across;
-  return a?.pairs ? ['서로 다른 줄끼리 겹친 부피', r.header.map((_, i) => (i === r.header.length - 2 ? a.volume : i === r.header.length - 1 ? 0 - a.volume : null))] : null;
+/** 어느 줄에도 들지 않은 겹친 부피의 줄들(lapColumns를 거친 표에서): 서로 다른 줄끼리 겹친 것과, 켜의 자리를 몰라 줄을 정하지 못한 것(62차) */
+export function lapAside(r: ScheduleResult): [name: string, cells: (number | null)[]][] {
+  const { across, loose } = r.overlap?.lap ?? {};
+  const line = (name: string, p: OverlapPart | undefined): [string, (number | null)[]][] => (p?.pairs ? [[name, r.header.map((_, i) => (i === r.header.length - 2 ? p.volume : i === r.header.length - 1 ? 0 - p.volume : null))]] : []);
+  return [...line('서로 다른 줄끼리 겹친 부피', across), ...line('어느 줄인지 정할 수 없는 겹친 부피', loose)];
 }
 
 /** 겹친 곳을 잴 열: 합계가 있는 「형상 부피」 열의 번호. 없으면 −1 */

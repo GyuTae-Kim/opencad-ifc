@@ -10,7 +10,8 @@ import { csvBlob } from './csv';
 import { data, h } from './dom';
 import { fmtCount } from './format';
 import { ODDS, type Odd } from './asksize';
-import { askSheet, DOUBTS, gapWord, PLOTS, sizeOf, type AskRow, type PassResult, type Where } from './pass';
+import { askSheet, DOUBTS, gapWord, PLOTS, sizeOf, type AskRow, type Hole, type PassResult, type Where } from './pass';
+import { partsLine, type LayerText } from './laptext';
 import type { PlotState } from './passgeom';
 import type { Joined } from './passjoin';
 import type { PastSide } from './pastcsv';
@@ -35,7 +36,11 @@ export interface PassKit {
   show(r: Members, spot: Spot, li: HTMLElement): void;
   /** 같은 파일과 요소에서 겹친 곳을 찾는다 */
   overlaps(r: PassResult): void;
+  /** 자리마다 부재의 두 면 사이에 있는 켜(62차 — laplayers.ts). 켜로 되지 않았으면 null, 자리를 모르면 그 까닭 */
+  layers(r: PassResult, list: readonly Hole[]): Promise<readonly (LayerText[] | string | null)[]>;
 }
+/** 지나는 켜들을 한 줄로(CSV와 이슈). 켜로 되지 않았으면 빈 글 */
+export const layerLines = async (kit: PassKit, r: PassResult, list: readonly Hole[]): Promise<string[]> => (await kit.layers(r, list)).map((s) => partsLine(s, uiText));
 
 /** 목록 대신 보일, 앞 결과와 견준 것(49차 — passturns.ts) */
 export interface Turned {

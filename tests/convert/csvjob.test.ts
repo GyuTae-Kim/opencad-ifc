@@ -54,7 +54,7 @@ async function appCsv(bytes: Uint8Array, name: string, t: ScheduleTarget): Promi
   const index = (await done).index as ModelIndexData;
   let saved: { blob: Blob; name: string } | undefined;
   scheduleDialog(
-    { schedule: (spec) => client.schedule(spec), overlap: async (filter, watch, of) => client.overlap(of?.ids ?? (await client.search(filter)), watch, of?.rows), save: (blob, n) => (saved = { blob, name: n }), docName: () => name, index: () => index },
+    { schedule: (spec) => client.schedule(spec), overlap: async (filter, watch, of) => client.overlap(of?.ids ?? (await client.search(filter)), watch, of), save: (blob, n) => (saved = { blob, name: n }), docName: () => name, index: () => index },
     (tail, ext) => exportName(name, tail, ext),
   );
   const dlg = document.querySelector('dialog')!;
@@ -149,13 +149,19 @@ describe('CSV maker with the real model worker session', () => {
       expect((await run(house, T(0))).lines.slice(-3)).toEqual(['합계,7.152', '겹친 부피,0.52', '한 번만 센 부피,6.632']);
     });
 
-    it('재질마다 나눈 표는 한 요소가 여러 줄에 들어 줄마다 적지 않고 까닭을 말한다. 나뉜 요소가 없으면 적는다', async () => {
-      const walls = (mat: Parameters<typeof solidIfc>[0][number]['mat']) => new TextEncoder().encode(solidIfc([{ g: 1, mat: mat!, items: [{ box: [3000, 200, 1000] }] }, { g: 2, mat: 'C', at: [0, 0, 0], items: [{ box: [200, 1000, 1000] }] }]));
-      const two = await run(walls({ layers: [['C', 150], ['I', 50]] }), T(8));
-      expect(two.lines[0]).toBe('나눈 재질,Tag,형상 부피 (m³),개수');
-      expect(two.lines.slice(-3)).toEqual(['합계,,0.8,2', '겹친 부피,,0.04,', '한 번만 센 부피,,0.76,']);
-      const why = '한 요소가 여러 재질의 줄에 들어, 겹친 부피는 줄마다 적지 않음';
-      expect([two.says.some(([t]) => t === why), two.app.note.includes(why)]).toEqual([true, true]);
+    it('재질마다 나눈 표는 겹친 자리의 켜가 든 줄에 적고(62차), 켜의 자리를 모르면 따로 한 줄로 까닭과 함께 적는다', async () => {
+      const walls = (mat: Parameters<typeof solidIfc>[0][number]['mat']) => new TextEncoder().encode(solidIfc([{ g: 1, mat: mat!, items: [{ box: [3000, 200, 1000] }], line: [[0, 0], [3000, 0]] }, { g: 2, mat: 'C', at: [0, 0, 0], items: [{ box: [200, 1000, 1000] }] }]));
+      // 모서리 0.2 × 0.2 × 1: 콘크리트 켜(y 0~150)와는 같은 줄 0.03, 단열재 켜(y 150~200)와는 다른 줄끼리 0.01
+      const two = await run(walls({ layers: [['C', 150], ['I', 50]], use: [2, 1, 0] }), T(8));
+      expect(two.lines).toEqual(['나눈 재질,Tag,형상 부피 (m³),개수,겹친 부피 (m³),한 번만 센 부피 (m³)', 'C,,0.65,2,0.03,0.62', 'I,,0.15,1,0,0.15', '서로 다른 줄끼리 겹친 부피,,,,0.01,-0.01', '합계,,0.8,2,0.04,0.76']);
+      expect(two.app.note).toContain('같은 재질끼리 0.03 m³(짝 1개) · 다른 재질끼리 0.01 m³(짝 1개)');
+      expect(two.says).toEqual([['겹친 짝', 1]]);
+      // 어느 쪽부터 쌓았는지 적히지 않으면 콘크리트가 어느 쪽인지 모른다
+      const loose = await run(walls({ layers: [['C', 150], ['I', 50]] }), T(8));
+      expect(loose.lines.slice(1)).toEqual(['C,,0.65,2,0,0.65', 'I,,0.15,1,0,0.15', '어느 줄인지 정할 수 없는 겹친 부피,,,,0.04,-0.04', '합계,,0.8,2,0.04,0.76']);
+      expect(loose.says).toEqual([['겹친 짝', 1], ['어느 재질의 켜와 겹쳤는지 정할 수 없는 짝', 1]]);
+      expect(loose.app.note).toContain('어느 쪽부터 쌓은 켜인지 정해지지 않아 0.04 m³(짝 1개)는 어느 줄에도 넣지 않음');
+      expect(loose.app.foot[0]).toEqual(['어느 줄인지 정할 수 없는 겹친 부피', '', '', '', '0.04', '-0.04']);
       const one = await run(walls('C'), T(8));
       expect(one.lines.slice(1)).toEqual(['C,,0.8,2,0.04,0.76', '합계,,0.8,2,0.04,0.76']);
       expect(one.says).toEqual([['겹친 짝', 1]]);

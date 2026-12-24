@@ -582,11 +582,11 @@ export const stateWord = (find: PassPast['find'], key: string): string => STATE_
  * 견준 결과의 CSV: 갈래의 차례로 모든 줄을 적는다. 저장하는 CSV의 칸 앞에 상태·달라진 것·까닭을, 뒤에 앞의 값을 더한다. 지금 없는 줄은 지금의 값과 자리를 비운다.
  * 그 요소가 있는 파일의 이름이 바뀌었으면 지금 이름으로 적는다(다음에 옛 이름과 새 이름을 두 판으로 보지 않게)
  */
-export async function passTurnsCsv(d: PassDiff, r: PassResult, spare: number, shift: readonly number[], text: (ko: string) => string, joined: Joined | null = null): Promise<string> {
+export async function passTurnsCsv(d: PassDiff, r: PassResult, spare: number, shift: readonly number[], text: (ko: string) => string, joined: Joined | null = null, layers?: Parameters<typeof passSheet>[6]): Promise<string> {
   const { rows, find } = d.past;
   const all = PASS_GROUPS.flatMap((g) => d.groups[g].map((i) => ({ g, i })));
   const here = all.flatMap(({ i }) => (i < 0 ? [] : [i]));
-  const [head, ...cells] = find === 'ask' ? await askSheet(r, here.map((i) => r.asks[i]!), shift, text) : await passSheet(r, here.map((i) => r.list[i]!), spare, shift, text, joined);
+  const [head, ...cells] = find === 'ask' ? await askSheet(r, here.map((i) => r.asks[i]!), shift, text) : await passSheet(r, here.map((i) => r.list[i]!), spare, shift, text, joined, layers);
   const at = columns(head as string[], colOf);
   // 지금 견준 파일에 요청이 없어도 앞에 요청에 담겼는지는, 지금 묶지 않아도 앞에 묶은 구멍은 이어 적는다
   const earlier = EARLIER.filter((k) => (k.startsWith('join') ? rows.some((p) => p.kind) : at.has(k) && (k !== 'partName' || find === 'ask')) || (k === 'fit' && rows.some((p) => p.fit)));

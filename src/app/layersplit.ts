@@ -7,6 +7,7 @@
  *   늘 입체의 부피가 된다(이웃한 두 켜가 같은 평면의 값을 하나는 더하고 하나는 뺀다).
  * - 켜의 넓이는 켜의 두 면 가운데 넓은 쪽이다(요소의 「넓은 면 넓이」와 같은 뜻). 두께가 0인 켜(방습층)도 넓이가 있다.
  * - 켜를 쌓는 쪽이 하나로 정해지지 않으면 놓일 수 있는 대로 다 나눠 보고, 재질마다의 값이 같을 때만 낸다.
+ * - 켜의 자리(Stack)는 요소끼리 겹친 곳을 켜마다 가를 때도 쓴다(62차 — lapvolume.ts). 재질마다의 값이 같아도 뒤집으면 켜가 다른 자리에 놓이면 자리는 정해지지 않은 것이다.
  */
 import { NO_CUT, NO_PLATE } from '../contracts';
 
@@ -45,7 +46,13 @@ export interface Share {
   volume: number;
   area: number;
 }
-export type Split = { shares: Share[] } | { why: CutWhy; layers?: number; shape?: number };
+/** 켜의 경계: i째 켜는 n과의 곱이 at[i]부터 at[i + 1]까지인 곳이다(at은 켜보다 하나 많고 커지는 차례) */
+export interface Stack {
+  n: V3;
+  at: readonly number[];
+}
+/** stack이 null이면 재질마다의 값은 정해졌지만 켜가 놓인 자리는 정해지지 않은 것이다 */
+export type Split = { shares: Share[]; stack: Stack | null } | { why: CutWhy; layers?: number; shape?: number };
 
 /** 켜의 합과 형상의 두께를 같다고 보는 어긋남(m) */
 const FIT = 1e-4;
@@ -129,24 +136,41 @@ function* ways(soups: Soups, l: Layers, total: number, plate: { n: V3; thick: nu
   return (side ? [turn(plate.n, Math.sign(side))] : [plate.n, turn(plate.n, -1)]).map(from);
 }
 
+const stackOf = ({ n, lo }: { n: V3; lo: number }, thick: readonly number[]): Stack => {
+  const at = [lo];
+  for (const t of thick) at.push(at.at(-1)! + t);
+  return { n, at };
+};
+
 /** 켜마다 입체를 따로 적은 형상이면 어느 입체도 켜의 경계를 걸치지 않는다 */
-function apart(soups: Soups, n: V3, lo: number, thick: readonly number[]): boolean {
-  const cuts = [lo];
-  for (const t of thick) cuts.push(cuts.at(-1)! + t);
+function apart(soups: Soups, { n, at }: Stack): boolean {
   return soups.every((P) => {
     const [a, b] = span([P], n);
-    return !cuts.some((c) => a < c - FIT && b > c + FIT);
+    return !at.some((c) => a < c - FIT && b > c + FIT);
   });
+}
+
+/** 놓일 수 있는 자리가 여럿이어도 어느 것이든 같은 재질이 같은 곳에 놓이면(앞뒤가 같은 켜) 그 자리다 */
+function settled(list: readonly Stack[], of: readonly number[]): Stack | null {
+  const [one, ...rest] = list as [Stack, ...Stack[]];
+  const same = (s: Stack): boolean => {
+    const c = dot(s.n, one.n);
+    if (Math.abs(c) < 1 - 1e-9) return false;
+    const [at, mats] = c > 0 ? [s.at, of] : [s.at.map((x) => -x).reverse(), [...of].reverse()];
+    return at.every((x, i) => Math.abs(x - one.at[i]!) <= FIT) && mats.every((m, i) => m === of[i]);
+  };
+  return rest.every(same) ? one : null;
 }
 
 /** 재질마다의 부피와 넓이. plate는 납작한 판일 때 그 넓은 면의 법선과 두께, vol은 형상의 부피 */
 export function* splitLayers(soups: Soups, vol: number, l: Layers, plate: { n: V3; thick: number } | null): Generator<void, Split> {
   const total = l.thick.reduce((s, t) => s + t, 0);
   const kinds = Math.max(...l.of) + 1;
-  let list = yield* ways(soups, l, total, plate);
-  if (!Array.isArray(list)) return list;
+  const all = yield* ways(soups, l, total, plate);
+  if (!Array.isArray(all)) return all;
+  let list = all.map((w) => stackOf(w, l.thick));
   if (list.length > 1 && soups.length > 1) {
-    const fits = list.filter((w) => apart(soups, w.n, w.lo, l.thick));
+    const fits = list.filter((w) => apart(soups, w));
     if (fits.length) list = fits;
   }
   let far = 8;
@@ -156,11 +180,11 @@ export function* splitLayers(soups: Soups, vol: number, l: Layers, plate: { n: V
   let last = 0;
   l.thick.forEach((t, i) => t > 0 && (last = i));
   let out: Share[] | null = null;
-  for (const { n, lo } of list) {
+  for (const { n, at } of list) {
     const got = Array.from({ length: kinds }, (): Share => ({ volume: 0, area: 0 }));
-    let [z, below] = [lo, 0];
+    let below = 0;
     for (const [i, t] of l.thick.entries()) {
-      const top = z + t;
+      const [z, top] = [at[i]!, at[i + 1]!];
       // 두께가 없는 켜는 부피도 없고, 두께가 있는 마지막 켜는 남은 부피를 다 갖는다
       const upto = !t ? below : i === last ? vol : (yield* under(soups, n, top)).volume;
       const s = got[l.of[i]!]!;
@@ -168,10 +192,10 @@ export function* splitLayers(soups: Soups, vol: number, l: Layers, plate: { n: V
       // 두께가 없는 켜는 맞닿은 두 쪽의 단면으로
       const [a, b] = t > 0 ? [z + Math.min(skip, t / 2), top - Math.min(skip, t / 2)] : [z - skip, z + skip];
       s.area += Math.max((yield* under(soups, n, a)).area, (yield* under(soups, n, b)).area);
-      [z, below] = [top, upto];
+      below = upto;
     }
     if (out?.some((s, k) => Math.abs(s.volume - got[k]!.volume) > SAME * vol || Math.abs(s.area - got[k]!.area) > SAME * Math.max(s.area, got[k]!.area))) return { why: 'side' };
     out ??= got;
   }
-  return { shares: out! };
+  return { shares: out!, stack: settled(list, l.of) };
 }

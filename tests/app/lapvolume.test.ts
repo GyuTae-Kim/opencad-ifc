@@ -1,8 +1,10 @@
-/** 겹친 부피의 셈 자체(57차): 상자의 반올림, 이웃이 아주 많은 요소. 무작위 묶음과 재질은 tests/worker/overlap.test.ts */
+/** 겹친 부피의 셈 자체(57차): 상자의 반올림, 이웃이 아주 많은 요소. 무작위 묶음과 재질은 tests/worker/overlap.test.ts, 켜로 된 벽은 laplayers.test.ts */
 import { expect, it } from 'vitest';
 import type { Mesh3d } from 'opencad-viewer3d';
 import { finish, shapeOf } from '../../src/app/clashgeom';
-import { lapVolumes, type Laps } from '../../src/app/lapvolume';
+import { lapVolumes, type LapPair, type Laps } from '../../src/app/lapvolume';
+import { random } from '../worker/layercases';
+import { between, cluster, truth } from './lapcases';
 
 type Box = [x0: number, y0: number, z0: number, x1: number, y1: number, z1: number];
 type V3 = [number, number, number];
@@ -21,7 +23,7 @@ function skin([x0, y0, z0, x1, y1, z1]: Box, g = 1): Mesh3d {
 /** off는 이웃을 고를 상자의 어긋남(모든 수에 요소마다 다르게 더한다) */
 function laps(boxes: readonly Box[], first = 1, off: (i: number) => number = () => 0): Laps & { steps: number } {
   const shapes = boxes.map((b, i) => finish(shapeOf([skin(b, i ? 1 : first)])));
-  const run = lapVolumes(boxes.length, Float64Array.from(boxes.flatMap((b, i) => b.map((x) => x + off(i)))), function* (i) { return { shape: shapes[i]!, at: [0, 0, 0] as const }; }, (a, b) => ((a + b) % 3) as 0 | 1 | 2, () => {});
+  const run = lapVolumes(boxes.length, Float64Array.from(boxes.flatMap((b, i) => b.map((x) => x + off(i)))), function* (i) { return { shape: shapes[i]!, at: [0, 0, 0] as const }; }, { kin: (a, b) => ((a + b) % 3) as 0 | 1 | 2 });
   for (let steps = 0; ; steps++) {
     const r = run.next();
     if (r.done) return { ...r.value, steps };
@@ -69,4 +71,72 @@ it('이웃이 수백 개인 슬래브: 지나는 기둥, 면에 걸쳐 나란히
   const same = laps([slab, ...Array.from({ length: 4 }, () => columns[0]!)]);
   // 다섯이 겹친 0.018은 네 번 더, 슬래브 밖에서 넷이 겹친 0.09 × 2.8은 세 번 더 센 것
   expect([sum(same.volume), sum(same.pairs)]).toEqual([expect.closeTo(0.018 * 4 + 0.09 * 2.8 * 3, 6), 10]);
+});
+
+it('여러 요소가 함께 겹친 자리를 저마다 아무 방향의 켜로 나눠도(62차): 재질 사이·줄·짝마다 켜의 짝이 따로 셈한 답과 같고, 켜를 더하면 짝의 부피다', () => {
+  const seen = { 짝: 0, 자리: 0, '모르는 줄': 0 };
+  for (let i = 0; i < 36; i++) {
+    const r = random(i * 7919 + 13);
+    const parts = cluster(r, 2 + (i % 5));
+    const mats = ['콘크리트', '단열재', null];
+    for (const p of parts) {
+      if (r() < 0.3) continue;
+      const turn = r() < 0.5 ? (Math.floor(r() * 4) * Math.PI) / 2 : r() * 6.28;
+      const way = r() < 0.3 ? 'z' : ([Math.cos(turn), Math.sin(turn)] as [number, number]);
+      const reach = p.prisms.flatMap((q) => (way === 'z' ? q.z : q.ring.map(([x, y]) => x * way[0] + y * way[1])));
+      const [lo, hi] = [Math.min(...reach), Math.max(...reach)];
+      const at = Array.from({ length: 1 + Math.floor(r() * 3) }, () => lo + r() * (hi - lo)).sort((a, b) => a - b).filter((v, k, l) => v > lo + 1 && v < hi - 1 && (!k || v - l[k - 1]! > 1));
+      if (at.length) p.layers = { way, at, mat: [...at, 0].map(() => mats[Math.floor(r() * 3)]!) };
+    }
+    const homes = parts.map((p) => (p.layers?.mat ?? [0]).map(() => (r() < 0.15 ? -1 : Math.floor(r() * 3))));
+    const want = truth(parts, (e, s) => homes[e]![s]!);
+    const m = (v: number): number => v / 1000;
+    const shapes = parts.map((p) =>
+      finish(
+        shapeOf(
+          p.prisms.map(({ ring, z }) => {
+            const [low, top] = z.map((h) => ring.map(([x, y]): V3 => [m(x), m(y), m(h)])) as [V3[], V3[]];
+            const tris = ring.flatMap((_, k) => {
+              const l = (k + 1) % ring.length;
+              return [low[k]!, low[l]!, top[l]!, low[k]!, top[l]!, top[k]!, ...(k && l ? [top[0]!, top[k]!, top[l]!, low[0]!, low[l]!, low[k]!] : [])];
+            });
+            return { positions: Float64Array.from(tris.flat()), closed: true } as unknown as Mesh3d;
+          }),
+        ),
+      ),
+    );
+    const mat = (e: number, s: number) => (parts[e]!.layers ? parts[e]!.layers!.mat[s]! : parts[e]!.mat);
+    const pairs: LapPair[] = [];
+    const boxes = Float64Array.from(shapes.flatMap((s) => [...s.box]));
+    const got = finish(
+      lapVolumes(
+        parts.length,
+        boxes,
+        function* (e) {
+          const { layers } = parts[e]!;
+          return { shape: shapes[e]!, at: [0, 0, 0] as const, ...(layers ? { cuts: { n: layers.way === 'z' ? ([0, 0, 1] as const) : ([...layers.way, 0] as const), at: layers.at.map(m) } } : {}) };
+        },
+        { kin: (a, b, s, t) => between(mat(a, s), mat(b, t)), row: (e, s) => homes[e]![s]!, pair: (p) => void pairs.push(p) },
+      ),
+    );
+    const near = (a: number, b: number, what: string): void => {
+      if (Math.abs(a - b * 1e-9) > 1e-7 * want.sum * 1e-9) expect.fail(`${i} ${what}: ${a} ≠ ${b * 1e-9}`);
+    };
+    got.volume.forEach((v, l) => near(v, want.volume[l]!, `사이 ${l}`));
+    for (const k of new Set([...got.rows.keys(), ...want.rows.keys()])) near(got.rows.get(k)?.volume ?? 0, want.rows.get(k) ?? 0, `줄 ${k}`);
+    near(got.across.volume, want.across, '줄 사이');
+    near(got.loose.volume, want.loose, '모르는 줄');
+    expect([got.count, pairs.length]).toEqual([want.count, want.count]);
+    for (const p of pairs) {
+      const cells = want.cells.get(`${p.a},${p.b}`)!;
+      near(p.volume, sum([...cells.values()]), '짝');
+      expect(sum(p.cells.map((c) => c.volume))).toBeCloseTo(p.volume, 12);
+      expect(p.cells.map((c) => `${c.s},${c.t}`).sort()).toEqual([...cells.keys()].sort());
+      for (const c of p.cells) near(c.volume, cells.get(`${c.s},${c.t}`)!, `자리 ${c.s},${c.t}`);
+      seen.자리 += p.cells.length;
+    }
+    seen.짝 += pairs.length;
+    seen['모르는 줄'] += +(got.loose.pairs > 0);
+  }
+  expect(seen).toEqual({ 짝: 71, 자리: 268, '모르는 줄': 16 });
 });

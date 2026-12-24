@@ -7,8 +7,9 @@
  */
 import { data, h } from './dom';
 import { fmtCount, readNumber } from './format';
-import { AskList, Chips, detail, fileIssue, line, mm, onlyOf, placeLine, plain, saveSheet, whereLine, type PassKit, type Turned } from './askview';
+import { AskList, Chips, detail, fileIssue, layerLines, line, mm, onlyOf, placeLine, plain, saveSheet, whereLine, type PassKit, type Turned } from './askview';
 import { inTurns, named, withTerms } from './clash';
+import { layerNodes } from './laptext';
 import { DOUBTS, FITS, gapWord, isJoin, needed, passSheet, runsOf, sizeOf, STATES, tight, type Hole, type PassResult, type PassRow } from './pass';
 import type { State } from './passgeom';
 import { joinPasses, type Joined } from './passjoin';
@@ -142,7 +143,7 @@ export class PassList {
     if (this.keep.join !== null) void this.refresh();
     const turned = this.turned?.find === 'pass' ? this.turned.nodes : null;
     const sheet = async (): Promise<string> => {
-      const [head, ...rows] = await passSheet(r, this.shown(), this.spare, this.kit.host.index()?.shift ?? [0, 0, 0], uiText, this.joined);
+      const [head, ...rows] = await passSheet(r, this.shown(), this.spare, this.kit.host.index()?.shift ?? [0, 0, 0], uiText, this.joined, (list) => layerLines(this.kit, r, list));
       return withTerms(head as string[], rows, uiText, passTerms(r, 'pass', onlyOf(this.chips.now, this.fits.now), this.spare, this.joined?.join ?? null));
     };
     const passes = r.list.length
@@ -244,6 +245,8 @@ export class PassList {
           go,
           () => this.issue(x),
         );
+        // 켜로 된 부재면 지나는 켜들을 물어 표에 더한다(62차)
+        void kit.layers(r, [x]).then(([s]) => void (s && el.querySelector('tbody')!.append(line('지나는 켜', ...(typeof s === 'string' ? layerNodes(s) : s.map((p) => h('div', {}, ...layerNodes([p]))))))));
         if (rows.length) {
           const { list, more, show } = longList((y: PassRow) => this.row(y, [], true));
           show(rows);
@@ -256,8 +259,9 @@ export class PassList {
     return li;
   }
 
-  private issue(x: Hole): Promise<void> {
+  private async issue(x: Hole): Promise<void> {
     const { r, kit, joined } = this;
+    const [layers] = await layerLines(kit, r, [x]);
     const runs = runsOf(r, x);
     const [run, part] = [x.run, x.part].map((e) => named(r, e)).map((o) => o.name || o.cls);
     // 요청은 GlobalId 없이 이름만 적는다: 설명에 GlobalId가 셋이면 간섭 목록이 어느 짝의 이슈인지 알아보지 못한다
@@ -272,6 +276,7 @@ export class PassList {
         `${uiText(this.chipOf(x) === 'tight' ? '여유 모자람' : STATES[x.state])} · ${sizeOf(x)}${x.doubt ? ` · ${uiText(DOUBTS[x.doubt])}` : ''}`,
         ...(x.fit ? [`${uiText('구멍 요청')}: ${uiText(FITS[x.fit])}${ask ? ` · ${ask.name || ask.cls}` : ''}`] : []),
         ...(x.t ? [`${uiText('필요한 구멍')}: ${sizeOf(needed(x, this.spare))} · ${uiText('부재 두께')}: ${mm(x.t)}`] : []),
+        ...(layers ? [`${uiText('지나는 켜')}: ${layers}`] : []),
         ...(isJoin(x) && joined ? [`${uiText(`자리 ${fmtCount(x.rows.length)}곳 묶음`)} · ${uiText('묶는 거리')}: ${mm(joined.join)} · ${uiText('구멍 여유')}: ${mm(joined.spare)}`] : []),
       ],
       () => this.nodes[0]!.isConnected,
