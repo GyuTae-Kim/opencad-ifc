@@ -91,10 +91,11 @@ function loopOf(p: readonly number[], hole: boolean): Loop {
 
 /**
  * 벽 하나의 고리들에서 변마다 굽은 면을 나눈 토막인지. 그물은 원 한 바퀴를 12~64토막으로 나눈다(src/ifc/geom/util.ts arcSegments).
- * 30° 안으로 꺾인 꼭짓점이 같은 쪽으로 잇달거나, 앞뒤 변의 길이가 같거나, 한 벽에 같은 각으로 둘 넘게 있으면 나눈 자리다. 한 번만 꺾인 벽은 정말 꺾인 벽이다
+ * 30° 안으로 꺾인 꼭짓점이 같은 쪽으로 잇달거나, 앞뒤 변의 길이가 같거나, 한 벽에 같은 각으로 둘 넘게 있으면 나눈 자리다. 한 번만 꺾인 벽은 정말 꺾인 벽이다.
+ * 얇은 벽이 두꺼운 벽과 비스듬히 만난 끝도 완만하게 꺾인다: 그 끝의 두 귀는 꺾인 각의 합이 180°다(두 면이 나란하다). 양 끝이 그러면 같은 각이 둘이지만 나눈 자리가 아니다
  */
 function bend(loops: readonly Loop[]): boolean[][] {
-  const slight = loops.map((l) => l.turn.map((t) => Math.abs(t) > 0.05 && Math.abs(t) < 30.5));
+  const slight = loops.map(({ turn }) => turn.map((t, i) => Math.abs(t) > 0.05 && Math.abs(t) < 30.5 && ![turn.length - 1, 1].some((d) => Math.abs(t + turn[(i + d) % turn.length]! - 180) < 0.5)));
   const all = loops.flatMap((l, k) => l.turn.filter((_, i) => slight[k]![i])).sort((a, b) => a - b);
   if (!all.length) return loops.map((l) => l.len.map(() => false));
   const twice = new Set(all.filter((t, i) => (i > 0 && t - all[i - 1]! < 0.05) || (i + 1 < all.length && all[i + 1]! - t < 0.05)));
