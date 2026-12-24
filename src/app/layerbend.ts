@@ -32,9 +32,9 @@ export interface Bend {
 export type Bent = { shares: Share[]; fold: LayerFold | null } | { why: CutWhy; layers?: number; shape?: number };
 
 /** 켜의 합과 형상의 두께를 같다고 보는 어긋남, 적힌 자리를 믿는 어긋남(m — layersplit.ts와 같다) */
-const FIT = 1e-4;
-const PLACE = 1.5e-3;
-const SAME = 5e-5;
+export const FIT = 1e-4;
+export const PLACE = 1.5e-3;
+export const SAME = 5e-5;
 /** 띠의 두 바깥 경계를 형상의 반올림(float32)보다 넉넉히 내미는 거리(m) */
 const PAD = 5e-5;
 /** 켜의 넓이를 재려고 켜의 면에서 안으로 비키는 거리(m) */
@@ -42,8 +42,8 @@ const SKIP = 5e-5;
 /** 기준선의 열린 끝을 넘어 형상의 면을 찾는 거리(m): 어떤 벽보다도 길다 */
 const FAR = 1e6;
 /** 원호를 나눈 토막의 반각: 앱이 나눈 것(한 바퀴 128토막)과, 파일에 다각형으로 적힌 것까지 */
-const FINE = (Math.PI / 128) * 1.05;
-const COARSE = 0.31;
+export const FINE = (Math.PI / 128) * 1.05;
+export const COARSE = 0.31;
 
 const { hypot, abs, min, max, cos, sin, atan2, PI } = Math;
 const cross = (a: Readonly<P2>, b: Readonly<P2>): number => a[0] * b[1] - a[1] * b[0];
@@ -65,7 +65,7 @@ interface Straight {
   long: number;
 }
 /** 원호 토막: 가운데, 반지름, 시작 각, 도는 쪽(왼쪽이면 1), 돈 각 */
-interface Arc {
+export interface Arc {
   k: 'arc';
   c: P2;
   r: number;
@@ -73,7 +73,7 @@ interface Arc {
   way: 1 | -1;
   long: number;
 }
-type Piece = Straight | Arc;
+export type Piece = Straight | Arc;
 
 /** 점들에 맞춘 원(가장 작은 제곱) */
 function circle(p: readonly P2[], i: number, j: number): { c: P2; r: number; off: number } | null {
@@ -117,12 +117,12 @@ function arcOf(p: readonly P2[], i: number, j: number, tol: number): Arc | null 
 }
 
 /** 기준선을 곧은 토막과 원호로. fine이면 앱이 원호를 나누는 것보다 잘게 나뉜 것만 원호로 친다: 그보다 굵은 것은 참된 다각형 벽일 수 있다 */
-function piecesOf(p: readonly P2[], tol: number, fine: boolean): { pieces: Piece[]; last: number } {
+export function piecesOf(p: readonly P2[], tol: number, fine: boolean): { pieces: Piece[]; from: number[] } {
   const out: Piece[] = [];
-  /** 마지막 토막이 시작하는 점 */
-  let last = 0;
+  /** 토막마다 시작하는 점 */
+  const from: number[] = [];
   for (let i = 0; i + 1 < p.length; ) {
-    last = i;
+    from.push(i);
     let arc: Arc | null = null;
     let end = i + 1;
     // 맞는 동안 두 배씩 늘리고, 어긋나면 그 사이를 반씩 좁힌다
@@ -156,11 +156,11 @@ function piecesOf(p: readonly P2[], tol: number, fine: boolean): { pieces: Piece
     }
     i = end;
   }
-  return { pieces: out, last };
+  return { pieces: out, from };
 }
 
 /** 겹친 점과, 곧은 선 위에 놓인 가운데 점을 뺀다 */
-function tidy(path: readonly P2[]): P2[] {
+export function tidy(path: readonly P2[]): P2[] {
   const out: P2[] = [];
   for (const p of path) {
     if (out.length && hypot(...sub(p, out.at(-1)!)) < 1e-6) continue;
@@ -207,7 +207,7 @@ interface Seen {
   sign: Int8Array;
   tree: BoxTree;
 }
-function* look(soups: readonly Float64Array[], x: V3, y: V3): Generator<void, Seen> {
+export function* look(soups: readonly Float64Array[], x: V3, y: V3): Generator<void, Seen> {
   const z: V3 = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
   const [walls, area, firm, flats, sign]: number[][] = [[], [], [], [], []];
   let work = 0;
@@ -697,7 +697,7 @@ function clip(poly: number[][], a: number, b: number, c: number): number[][] {
 }
 
 /** 띠의 칸(마디 사이 × 켜)마다의 부피와, 켜마다의 넓이(두 면 가운데 넓은 쪽). 칸이 뒤집혔으면 null */
-function* weigh({ flats, sign, tree }: Seen, { rows, of }: Band, thick: readonly number[], total: number, pieces: number): Generator<void, { volume: number[]; area: number[]; piece: number[]; plan: number[]; edge: P2[] } | null> {
+export function* weigh({ flats, sign, tree }: Seen, { rows, of }: Band, thick: readonly number[], total: number, pieces: number): Generator<void, { volume: number[]; area: number[]; piece: number[]; plan: number[]; edge: P2[] } | null> {
   const L = thick.length;
   const volume = thick.map(() => 0);
   const [piece, plan] = [new Array<number>(pieces).fill(0), new Array<number>(pieces).fill(0)];
@@ -877,7 +877,7 @@ export function* splitBend(soups: readonly Float64Array[], vol: number, l: Bend)
     old = found.pieces.length;
     const head = tangent(found.pieces[0]!, false);
     // 닫힌 기준선이 변이나 원호의 가운데에서 시작하면 두 토막으로 갈린다: 마지막 토막에서 시작해 다시 나누면 이음매를 넘어 하나로 이어진다
-    const over = closed && old > 1 ? piecesOf(tidy([...path.slice(found.last, -1), ...path.slice(0, found.last + 1)]), tol, fine).pieces : found.pieces;
+    const over = closed && old > 1 ? piecesOf(tidy([...path.slice(found.from.at(-1), -1), ...path.slice(0, found.from.at(-1)! + 1)]), tol, fine).pieces : found.pieces;
     const pieces = over.length < old ? over : found.pieces;
     /** 적힌 자리: 양의 쪽이 왼쪽인지 오른쪽인지. 시작에서 x축을 따르지 않는 기준선은 두 쪽을 다 본다 */
     const lean = use ? dot([-head[1], head[0]], use.up) : 0;

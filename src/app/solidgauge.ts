@@ -5,7 +5,7 @@
  * - 부피: 닫힌 입체들의 합. 닫히지 않은 면이 섞였거나 입체끼리 0.1 mm보다 깊게 겹치면 비운다(겹친 곳을 두 번 세지 않는다)
  * - 겉넓이: 그 입체들을 한 덩어리로 보았을 때의 겉. 맞닿은 면은 두 쪽 다 뺀다
  * - 위에서 본 넓이: 위에서 내려다본 그림자의 넓이. 겹친 곳은 한 번만 세므로 닫히지 않은 면에서도 정해진다
- * - 넓은 면 넓이: 납작한 판의 한쪽 면. 가장 넓은 평면 A와 그 방향의 두께 T로 부피가 0.9·A·T 이상이고, A가 겉넓이의 1/3 이상일 때만. 굽거나 꺾인 벽은 두 면 가운데 넓은 쪽(67차 — wallband.ts)
+ * - 넓은 면 넓이: 납작한 판의 한쪽 면. 가장 넓은 평면 A와 그 방향의 두께 T로 부피가 0.9·A·T 이상이고, A가 겉넓이의 1/3 이상일 때만. 굽거나 꺾인 벽은 두 면 가운데 넓은 쪽(67차 — wallband.ts). 서 있는 마감과 판도 같다(68차)
  * - 길이: 곧은 부재는 옆면들과 나란한 방향(가늘어지는 부재는 두 끝의 자른 면과 수직인 방향)으로 두 끝 사이(그 방향으로 본 윤곽 S로 부피가 0.9·S·길이 이상이고 다른 방향의 1.2배 이상일 때만),
  *   벽은 납작한 판일 때 벽면을 따라 수평으로 두 끝 사이, 굽거나 꺾인 벽은 두께의 가운데를 따라 두 끝 사이. 떨어진 조각으로 나뉘었으면 비운다. 다른 갈래는 어느 쪽이 길이인지 정해져 있지 않아 비운다
  * - 높이: 가장 낮은 점과 가장 높은 점 사이
@@ -17,8 +17,8 @@ import { clashOf, type Shape, shapeOf, type Solid, soupTree, treeOf, weld } from
 import { bandOf } from './wallband';
 
 type V3 = [number, number, number];
-/** 길이를 재는 갈래: 곧은 부재 · 벽 · 그 밖 */
-export type GaugeKind = 'line' | 'wall' | '';
+/** 재는 갈래: 곧은 부재(길이) · 벽(길이와, 굽어도 넓은 면) · 마감과 판(굽어도 넓은 면만) · 그 밖 */
+export type GaugeKind = 'line' | 'wall' | 'skin' | '';
 
 /** 비운 까닭(사전 열쇠) */
 export const WHY = {
@@ -46,8 +46,8 @@ export interface Gauge {
   square: boolean;
   /** 납작한 판이면 넓은 면의 법선과 두께(m) — 재질의 켜로 나눌 때(56차) */
   plate?: { n: readonly [number, number, number]; thick: number };
-  /** 굽거나 꺾인 벽으로 잰 것(67차) */
-  bent?: true;
+  /** 굽거나 꺾인 벽(마감 · 판)으로 잰 것이면 그때 위로 본 쪽(67차). 재질의 켜로 나눌 때도 그쪽에서 본다(68차) */
+  bent?: Readonly<V3>;
 }
 export const KEYS: readonly ShapeKey[] = ['volume', 'surface', 'plan', 'face', 'length', 'height'];
 
@@ -80,7 +80,7 @@ export function* gaugeShape(s: Shape, kind: GaugeKind, up: Readonly<V3> = UP): G
   const bad: Why | null = !closed(s) ? 'open' : (yield* overlaps(s)) ? 'overlap' : null;
   if (bad) {
     off(bad, 'volume', 'surface', 'face', 'length');
-    if (!kind) off('kind', 'length');
+    if (kind !== 'line' && kind !== 'wall') off('kind', 'length');
     return out;
   }
   out.is.volume = s.vol;
@@ -93,17 +93,21 @@ export function* gaugeShape(s: Shape, kind: GaugeKind, up: Readonly<V3> = UP): G
   let none: Why = 'plate';
   /** 띠로 재지 못했는데 같은 쪽을 보는 기운 면이 더 있는지: 넓은 면 하나만으로는 모자란다 */
   let part = false;
-  if (kind === 'wall' && (!plate || kinked(outer, plate.n, skin))) {
-    let bent = yield* bandOf(soups, UP, s.vol, skin);
-    if (!bent && Math.hypot(up[0], up[1]) > SQUARE) bent = yield* bandOf(soups, up, s.vol, skin);
+  const wall = kind === 'wall';
+  // 누운 마감(바닥 · 천장)은 위에서 본 띠가 아니라 지금처럼 판으로 잰다
+  if ((wall || (kind === 'skin' && (!plate || Math.hypot(plate.n[0], plate.n[1]) > 0.2))) && (!plate || kinked(outer, plate.n, skin))) {
+    let top = UP;
+    let bent = yield* bandOf(soups, top, s.vol, skin);
+    if (!bent && Math.hypot(up[0], up[1]) > SQUARE) bent = yield* bandOf(soups, (top = up), s.vol, skin);
     if (!bent) {
-      none = 'sides';
+      if (wall) none = 'sides';
       part = !!plate && kinked(outer, plate.face, skin, true);
     } else if (bent !== 'straight') {
-      out.bent = true;
+      out.bent = top;
       out.is.face = bent.face;
-      out.square = bent.square;
-      if (bent.long === null) off('apart', 'length');
+      out.square = wall && bent.square;
+      if (!wall) off('kind', 'length');
+      else if (bent.long === null) off('apart', 'length');
       else out.is.length = bent.long;
       return out;
     }
@@ -118,7 +122,7 @@ export function* gaugeShape(s: Shape, kind: GaugeKind, up: Readonly<V3> = UP): G
       out.is.length = bar.long;
       out.square = bar.even;
     } else off('bent', 'length');
-  } else if (kind === 'wall') {
+  } else if (wall) {
     // 벽면을 따라 수평으로
     const flat = plate && Math.hypot(plate.n[0], plate.n[1]);
     if (plate && flat! > 0.2) {

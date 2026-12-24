@@ -28,6 +28,8 @@ const TWO: Mat = { layers: [['콘크리트', 150], ['단열재', 50]], use: [2, 
 const ELL: Omit<El, 'g'> = { items: [{ poly: [[0, 0], [3000, 0], [3000, 2000], [2800, 2000], [2800, 200], [0, 200]], h: 2400 }], line: [[0, 0], [3000, 0], [3000, 2000]], mat: TWO };
 /** 가운데가 (0, 0)이고 바깥 반지름이 5000인 사분원 벽 */
 const ROUND: Omit<El, 'g'> = { items: [{ plan: [{ arc: [0, 0, 5000, 0, 90] }, [[0, 5000], [0, 4800]], { arc: [0, 0, 4800, 90, 0] }, [[4800, 0], [5000, 0]]], h: 2400 }], axis: [{ arc: [0, 0, 5000, 0, 90] }], mat: TWO };
+/** 같은 벽을 바깥 24, 안쪽 18의 평면으로 따로 나눠 적은 것(68차) */
+const FACETS: Omit<El, 'g'> = { ...ROUND, items: [{ poly: [[5000, 24, 0], [4800, 18, 1]].flatMap(([r, n, back]) => Array.from({ length: n! + 1 }, (_, k): [number, number] => { const t = ((back ? n! - k : k) * Math.PI) / 2 / n!; return [r! * Math.cos(t), r! * Math.sin(t)]; })), h: 2400 }] };
 const box = (at: [number, number, number], size: [number, number, number], mat?: Mat): Omit<El, 'g'> => ({ cls: 'IFCBUILDINGELEMENTPROXY', items: [{ box: size }], at, ...(mat ? { mat } : {}) });
 
 describe('겹친 켜', () => {
@@ -40,6 +42,10 @@ describe('겹친 켜', () => {
       ['귀에 선 기둥', ELL, box([2600, 0, 0], [400, 400, 2400]), '288 L | 콘크리트 150 mm 234 L · 단열재 50 mm 54 L | '],
       ['양쪽이 모두 꺾인 벽: 같은 벽 둘', ELL, ELL, '2304 L | 콘크리트 150 mm 1746 L · 단열재 50 mm 558 L | 콘크리트 150 mm 1746 L · 단열재 50 mm 558 L'],
       ['곧은 켜 벽과 만난 다리', ELL, { ...box([1000, -500, 0], [100, 1000, 2400]), items: [{ box: [100, 1000, 2400] }], cls: 'IFCWALL', turn: 0, mat: '석고보드' }, '48 L | 콘크리트 150 mm 36 L · 단열재 50 mm 12 L | '],
+      // 바닥의 넓이는 두 부채꼴 다각형의 차 (300 sin 3.75° − 207.36 sin 5°) = 1.5483 m². 콘크리트는 (5² − 4.85²) ÷ (5² − 4.8²) = 75.38%
+      ['안팎을 따로 나눈 굽은 벽 둘', FACETS, FACETS, '3716 L | 콘크리트 150 mm 2801 L · 단열재 50 mm 915 L | 콘크리트 150 mm 2801 L · 단열재 50 mm 915 L'],
+      // y = 150에서 바깥 토막은 x = 5000 − 150 tan 1.875°, 안쪽은 4800 − 150 tan 2.5°: 두께 201.64에 100 × 100, 콘크리트 1.512와 단열재 0.504(끝자리의 어긋남은 큰 켜가 진다)
+      ['안팎을 따로 나눈 굽은 벽을 다 지난 관', FACETS, box([4700, 100, 1000], [400, 100, 100]), '2.02 L | 콘크리트 150 mm 1.52 L · 단열재 50 mm 0.5 L | '],
     ];
     open = await openAll([{ els: rows.flatMap(([, a, b], i) => [a, b].map((e, k): El => ({ ...e, g: i * 2 + k + 1, at: [e.at?.[0] ?? 0, (e.at?.[1] ?? 0) + i * 9000, e.at?.[2] ?? 0] }))) }]);
     const got = await measureAll(open, rows.map((_, i) => ({ a: i * 2, b: i * 2 + 1 })));
@@ -114,7 +120,7 @@ describe('관통 자리에서 지나는 켜', () => {
   it('다리마다, 굽은 자리마다 그곳의 켜를 적힌 차례로 적는다', async () => {
     // 첫 다리의 바깥에서 120을 판 홈(z 500~1500): 거기서는 콘크리트 30과 단열재 50만 지난다
     const niche: Omit<El, 'g'> = { ...ELL, cuts: [[[600, 120, 1000], [500, 0, 500]]] };
-    open = await openAll([{ els: [{ g: 1, ...ELL }, { g: 2, ...niche, at: [0, 9000, 0] }, { g: 3, ...ROUND, at: [0, 20000, 0] }, { g: 4, ...ELL, line: [], at: [0, 30000, 0] }] }]);
+    open = await openAll([{ els: [{ g: 1, ...ELL }, { g: 2, ...niche, at: [0, 9000, 0] }, { g: 3, ...ROUND, at: [0, 20000, 0] }, { g: 4, ...ELL, line: [], at: [0, 30000, 0] }, { g: 5, ...FACETS, at: [0, 40000, 0] }] }]);
     const book = new CrossedLayers(open, open.intos);
     const [first] = await open.files[0]!.client.solids(open.id.slice(0, 1));
     const low = [0, 1, 2].map((k) => first!.at[k]! + first!.solids[0]!.reduce((m, v, i) => (i % 3 === k ? Math.min(m, v) : m), Infinity));
@@ -133,8 +139,9 @@ describe('관통 자리에서 지나는 켜', () => {
       go(2, 4.9 * D, 20 + 4.9 * D, [1, 0], 0, 0.28),
       go(2, 4.9 * D, 20 + 4.9 * D, [D, D], 0),
       go(3, 1, 30.1, [0, 1], 0.2),
+      go(4, 4.9 * D, 40 + 4.9 * D, [D, D], 0, 0.2),
     ]);
     const both = '콘크리트 150 mm · 단열재 50 mm';
-    expect(said!.map(text)).toEqual([both, both, `켜마다 가르지 못함: ${ASKEW}`, both, '단열재 50 mm', both, '단열재 50 mm', both, `켜마다 가르지 못함: ${ASKEW}`, `켜마다 가르지 못함: ${CUT_WHY.plate}`]);
+    expect(said!.map(text)).toEqual([both, both, `켜마다 가르지 못함: ${ASKEW}`, both, '단열재 50 mm', both, '단열재 50 mm', both, `켜마다 가르지 못함: ${ASKEW}`, `켜마다 가르지 못함: ${CUT_WHY.side}`, both]);
   });
 });

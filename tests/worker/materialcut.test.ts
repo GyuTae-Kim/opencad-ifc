@@ -38,7 +38,7 @@ describe('how the material is written × what the geometry is (hand-worked, mm m
     ['위가 기운 벽', { items: [{ front: [[0, 0], [3000, 0], [3000, 3000], [0, 2400]], thick: 240 }], mat: { layers: THREE, use: [2, 1, 0] } }, [['콘크리트', 0.81, 8.1, 100], ['단열재', 0.405, 8.1, 50], ['벽돌', 0.729, 8.1, 90]]],
     // 3:4로 누운 벽: 면에 수직인 두께가 240, 비탈의 길이 3 m
     ['누운 벽', { items: [{ side: [[0, 0], [300, 0], [2100, 2400], [1800, 2400]], long: 3000 }], mat: { layers: THREE, use: [2, 1, 0] } }, [['콘크리트', 0.9, 9, 100], ['단열재', 0.45, 9, 50], ['벽돌', 0.81, 9, 90]]],
-    ['ㄴ자 벽', { items: [{ poly: L_WALL, h: 2400 }], mat: { layers: [['콘크리트', 150], ['단열재', 50]], use: [2, 1, 0] } }, plate],
+    ['ㄴ자 벽', { items: [{ poly: L_WALL, h: 2400 }], mat: { layers: [['콘크리트', 150], ['단열재', 50]], use: [2, 1, 0] } }, side],
     ['ㄴ자 벽이지만 재질은 하나', { items: [{ poly: L_WALL, h: 2400 }], mat: { layers: [['콘크리트', 150], ['콘크리트', 50]], use: [2, 1, 0] } }, [['콘크리트', 2.304]]],
     ['켜의 합이 두께와 다름', { ...wall, mat: { layers: [['콘크리트', 100], ['단열재', 50]], use: [2, 1, 0] } }, thick],
     ['바닥부터 쌓은 슬래브', { cls: 'IFCSLAB', items: [{ box: [4000, 3000, 250] }], cuts: [[[1000, 1000, 100], [500, 500, 150]]], mat: { layers: [['마감', 50], ['콘크리트', 200]], use: [3, 1, 0] } }, [['마감', 0.6, 12, 50], ['콘크리트', 2.3, 12, 200]]],
@@ -151,7 +151,7 @@ describe('schedule with one row per material', () => {
     expect(near(by.totals[2] as number, plain.totals[1] as number, 1e-9)).toBe(true);
     // 넓이의 합계는 켜마다의 면을 더한 것이라 요소의 면을 더한 것과 다르다
     expect([near(by.totals[3] as number, 21.6 * 3 + 12 + 1), by.totals[4], by.totals[5]]).toEqual([true, plain.totals[3], els.length]);
-    expect([by.whole, by.nested, by.terms, by.undivided, by.blank]).toEqual([[[plate, 1], [none, 1]], 2, { cols: [0], words: [AIR_LAYER] }, undefined, [[plate, 1], ['입체끼리 겹침', 1]]]);
+    expect([by.whole, by.nested, by.terms, by.undivided, by.blank]).toEqual([[[side, 1], [none, 1]], 2, { cols: [0], words: [AIR_LAYER] }, undefined, [[plate, 1], ['입체끼리 겹침', 1]]]);
     // CSV: 머리와 공기층은 화면 언어로, 재질 이름은 파일 글 그대로
     const csv = scheduleCsv(by, (ko) => `<${ko}>`).split('\r\n');
     expect(csv[0]).toBe(`<나눈 재질>,<클래스>,<${SHAPE_NAMES.volume}> (m³),<${SHAPE_NAMES.face}> (m²),<재질 두께> (mm),<개수>`);
