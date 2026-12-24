@@ -316,13 +316,17 @@ describe('겹친 파일과 합쳐 IFC로 저장', () => {
       '층의 배치가 달라도 요소가 제자리에 있도록 다시 적는 배치 3개',
     ]);
 
-    // 창을 닫고 자리를 다시 맞춰도 짝은 남는다
+    // 창을 닫고 자리를 다시 맞춰도 짝과 켠 묶기는 남는다
     button('닫기', $('.merge-dlg'))!.click();
     inner.overlay.move(inner.overlay.layers[1], { move: [1, 2, 0], turn: 10, origin: false });
     const moved = boxes();
     await open();
     await ready();
     const idle = (): string[] => [...document.querySelectorAll<HTMLElement>('.merge-dlg .dlg-body > .note:not([role])')].filter((p) => !p.hidden).map((p) => p.textContent!);
+    expect([groupBox().checked, hallBox().checked, idle(), pairs(1).length]).toEqual([true, false, [], 3]);
+    groupBox().click();
+    await until(() => !pairs(1).length);
+    await ready();
     expect(idle()).toEqual(['고른 층의 짝 3개는 「이름과 높이가 같은 층 묶기」를 켜야 묶습니다.']);
     groupBox().click();
     await until(() => pairs(2).length);
@@ -461,8 +465,6 @@ describe('겹친 파일과 합쳐 IFC로 저장', () => {
     button('닫기', $('.merge-dlg'))!.click();
     await lay(new File([tower(2, [wall('Z', 0)])], '설비.ifc'));
     await open();
-    await ready();
-    groupBox().click();
     await until(() => pairs(2).length);
     await ready();
     await choose(2, 'Z', 'A');
@@ -471,10 +473,39 @@ describe('겹친 파일과 합쳐 IFC로 저장', () => {
     await open();
     await ready();
     expect(listed()[1]!.at(-1)).toBe('짝지은 것이 든 파일을 겹친 파일에서 빼서 지운 짝 1개');
-    groupBox().click();
     await until(() => pairs(1).length);
     await ready();
     expect(pairs(1)).toEqual([['Z · 0 mm', '묶지 않음']]);
+  });
+
+  it('고른 짝은 겹친 파일을 뺐다 다시 겹쳐도, 다른 문서를 열었다 돌아와도 다시 쓴다', async () => {
+    const [a, b] = [tower(0, [wall('1층', 0), wall('2층', 3000)]), tower(1, [wall('L1', 0), wall('L2', 3150)])];
+    const { app, inner, open, lay } = await start(a);
+    const top = (): string => $('.merge-dlg .dlg-body > .merge-memo').textContent!;
+    await lay(new File([b], '구조.ifc'));
+    await open();
+    await ready();
+    groupBox().click();
+    await until(() => pairs(1).length);
+    await ready();
+    await choose(1, 'L2', '2층');
+    await until(() => localStorage.getItem('opencad-ifc.merge-picks'));
+    $('.merge-dlg .dlg-foot button').click();
+    const again = async (n: number): Promise<void> => {
+      await lay(new File([b], '구조.ifc'));
+      await open();
+      await until(() => pairs(1).length);
+      await ready();
+      expect([groupBox().checked, pairs(1)]).toEqual([true, [['L1 · 0 mm', '묶지 않음'], ['L2 · 3150 mm', '2층 · 3000 mm (-150 mm)', '앞에 고른 짝입니다.']]]);
+      expect(top()).toMatch(new RegExp(`^앞에 고른 짝 ${n}개를 다시 골라 두었습니다\\.`));
+      $('.merge-dlg .dlg-foot button').click();
+    };
+    $<HTMLButtonElement>(`[data-key="off${(inner.overlay.layers[0] as unknown as { k: number }).k}"]`).click();
+    await again(1);
+    await app.openFile(new File([file(HOUSE.slice(0, 1))], '다른.ifc'), '다른.ifc');
+    expect(inner.overlay.layers.length).toBe(0);
+    await app.openFile(new File([a], '건축.ifc'), '건축.ifc');
+    await again(1);
   });
 
   it('합칠 수 없는 파일은 까닭을 보이고 빼며, 고르기를 바꾸면 겹치는 GlobalId를 다시 센다', async () => {

@@ -2195,6 +2195,7 @@ export class IfcApp {
       mapped: !!d.map,
       unit: d.lengthUnit,
       files,
+      memo: this.overlay!.memo,
       zip,
       alive: () => b === this.builder,
       save: async (blob) => {

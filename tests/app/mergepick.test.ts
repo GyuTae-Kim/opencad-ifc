@@ -52,7 +52,7 @@ it('건물·대지의 칸은 저마다 건물과 대지만 놓인 자리가 가�
   };
   choose(1, '');
   choose(2, '#13');
-  expect([[...picks], changed]).toEqual([[[2, { to: '', name: '', hall: true }], [3, { to: '#13', name: '북 · C · a.ifc', hall: true }]], 2]);
+  expect([[...picks], changed]).toEqual([[[2, { to: '', name: '', hall: true, rival: '#12' }], [3, { to: '#13', name: '북 · C · a.ifc', hall: true }]], 2]);
   // 저절로 맞지 않는 것은 고르기를 지우기만 한다
   choose(2, '');
   expect(picks.has(3)).toBe(false);

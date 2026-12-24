@@ -24,6 +24,7 @@ import { data, h, icon, setPressed, type ToastAction, type ToastKind } from './d
 import { fmtCount } from './format';
 import { GridLayer } from './gridlayer';
 import { fmtMeasureLength } from './measure';
+import type { MergeMemo } from './mergememo';
 import type { MergePicks } from './mergepick';
 import type { MergeFile } from './mergesave';
 import type { SaveSource } from './modelsave';
@@ -238,6 +239,8 @@ export class Overlays {
   private tagRoom: HTMLElement | null = null;
   /** 앞에 맞춘 자리들(51차). 저장하지 못한다는 말은 한 번만 한다 */
   private readonly seats = new Seats();
+  /** 합쳐 저장하는 창이 간직한 짝을 다시 쓰는 데 남겨 두는 것(64차 — mergememo.ts) */
+  memo: MergeMemo = {};
   private lost = false;
   /** 저장한 자리를 고르는 칸(54차) */
   private readonly input = h('input', { type: 'file', accept: '.json,application/json', hidden: true, 'aria-hidden': 'true', tabindex: -1 });
@@ -682,6 +685,8 @@ export class Overlays {
       l.axes?.clear();
     }
     this.layers = [];
+    // 저장이 막힌 브라우저에서도 고른 짝은 탭을 닫을 때까지 쓴다
+    this.memo = this.memo.store ? { store: this.memo.store } : {};
     this.level = null;
     this.picked = null;
     this.draw();

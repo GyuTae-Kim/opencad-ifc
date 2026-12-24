@@ -225,6 +225,25 @@ export interface MergeLoose {
   to?: string;
   /** 고른 층과는 묶을 수 없다: 두 층을 서로 잇거나 나눌 수 없는 관계의 클래스들 */
   failed?: string;
+  /** 사람이 고르지 않았으면 저절로 묶였을 것의 열쇠(64차). 고른 것과 같으면 없다 */
+  rival?: string;
+}
+/** 판이 바뀐 파일에서도 같은 것을 알아보는 데 쓰는 층·건물·대지 하나의 사실(64차 — app/mergepast.ts) */
+export interface MergeFace {
+  rank: MergeRank;
+  id: ExpressId;
+  /** 없거나 읽을 수 없으면 빈 글 */
+  guid: string;
+  name: string;
+  /** 그 파일의 모형 좌표(m, 모르면 NaN): 층은 [바닥 높이], 건물·대지는 놓인 점 [x, y, z] */
+  at: number[];
+  /** 든 건물(건물이면 대지)의 이름 */
+  house: string;
+}
+export interface MergeFaces {
+  /** IfcProject의 GlobalId */
+  project: string;
+  faces: MergeFace[];
 }
 /** 모형 좌표(m)에서 더할 파일을 놓을 자리: X = R(x) + at */
 export interface MergeSeat {
@@ -247,6 +266,8 @@ export type MergeStep =
   | { do: 'base'; join?: readonly MergeRank[] }
   /** file은 층의 열쇠에 적을 파일의 이름표(없으면 조각마다 다른 것), picks는 사람이 고른 짝 [이 파일의 층, 앞에 담은 층의 열쇠](61차). 열쇠가 빈 글이면 묶지 않기로 고른 것이다(63차). 묶지 않으면 보지 않는다 */
   | { do: 'part'; base: MergeBase; seat: MergeSeat; write: boolean; file?: string; picks?: (readonly [ExpressId, string])[] }
+  /** 그 파일의 층·건물·대지(MergeFaces) */
+  | { do: 'faces' }
   /** 처음 연 파일의 바이트 사이에 조각들을 끼운 파일(MergedFile) */
   | { do: 'file'; base: MergeBase; blobs: Blob[]; zip: boolean };
 /** 다 합친 파일과 다시 읽어 확인한 결과 */

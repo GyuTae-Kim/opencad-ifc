@@ -1,6 +1,6 @@
 /**
  * 층과 건물·대지 직접 짝짓기(61·63차 — 「겹친 파일과 합쳐 IFC로 저장」 창의 파일마다): 이름이나 높이가 달라 저절로 묶이지 않는 층을 앞에 담은 어느 층과 묶을지 사람이 고른다.
- * 처음 값은 「묶지 않음」이고, 높이가 가까운 층을 위에 두기만 한다. 건물·대지는 몇 안 되므로 이름과 자리가 같아 저절로 묶이는 것도 골라 둔 채로 보이고 「묶지 않음」으로 바꿀 수 있다. 고른 것은 겹친 파일이 쥐므로(MergePicks) 창을 닫고 자리를 다시 맞춰도 남는다.
+ * 처음 값은 「묶지 않음」이고, 높이가 가까운 층을 위에 두기만 한다. 앞에 고른 짝을 간직한 것이 있으면 그것을 넣고 그렇다고 적는다(64차 — mergememo.ts). 건물·대지는 몇 안 되므로 이름과 자리가 같아 저절로 묶이는 것도 골라 둔 채로 보이고 「묶지 않음」으로 바꿀 수 있다. 고른 것은 겹친 파일이 쥐므로(MergePicks) 창을 닫고 자리를 다시 맞춰도 남는다.
  * 짝은 층의 열쇠(파일과 그 파일의 번호)로 적는다: 담는 파일이나 차례가 달라져도 다른 층을 가리키지 않는다. 묶는 셈은 src/ifc/write/storeys.ts
  */
 import type { ExpressId, MergeLoose, MergePlace, MergeRank } from '../contracts';
@@ -13,22 +13,26 @@ export interface MergePick {
   name: string;
   /** 건물이나 대지다 */
   hall?: boolean;
+  /** 저절로 묶이는 것을 묶지 않기로 골랐으면 그 상대의 열쇠(64차) */
+  rival?: string;
+  /** 저절로 묶이는 다른 것이 있는데도 이것을 골랐다(64차) */
+  over?: boolean;
 }
 export type MergePicks = Map<ExpressId, MergePick>;
 
 /** 고를 것이 이보다 많으면 고르기 칸을 누를 때 채운다(층이 수백 개인 파일끼리에서 창이 멈추지 않게) */
 const EAGER = 20_000;
-const STUCK = {
+export const STUCK = {
   inner: '층 안의 층이라 묶을 수 없습니다.',
   loose: '프로젝트에 이어지지 않아 묶을 수 없습니다.',
   shape: '층에 형상이 있어 묶을 수 없습니다.',
 };
-const HALL = { ...STUCK, inner: '건물 안의 건물이나 대지 안의 대지라 묶을 수 없습니다.', shape: '형상이 있어 묶을 수 없습니다.' };
+export const HALL = { ...STUCK, inner: '건물 안의 건물이나 대지 안의 대지라 묶을 수 없습니다.', shape: '형상이 있어 묶을 수 없습니다.' };
 /** 고를 수 없는 앞의 층(MergeLevel.kind)과 그 까닭 */
 const INNER: Record<MergeRank, (name: string) => string> = { storey: (name) => `${name} — 층 안의 층`, building: (name) => `${name} — 건물 안의 건물`, site: (name) => `${name} — 대지 안의 대지` };
 const barredBy = ({ kind, rank }: MergePlace): ((name: string) => string) | undefined => (kind === '-' ? INNER[rank] : kind === '?' ? (name) => `${name} — 프로젝트에 이어지지 않음` : undefined);
 /** 건물과 대지는 한 목록에 있으므로 이름 앞에 클래스를 적는다 */
-const CLASS: Record<MergeRank, string> = { site: 'IfcSite ', building: 'IfcBuilding ', storey: '' };
+export const CLASS: Record<MergeRank, string> = { site: 'IfcSite ', building: 'IfcBuilding ', storey: '' };
 /** 열쇠의 파일 이름표 */
 export const fileOf = (key: string): string => key.slice(0, key.lastIndexOf('#'));
 
@@ -55,7 +59,10 @@ export class PlacePicks {
     private readonly picks: MergePicks,
     private readonly names: ReadonlyMap<string, string>,
     private readonly unit: { name: string; toMetre: number },
-    private readonly changed: () => void,
+    /** 고른 것이 바뀌었다 */
+    private readonly changed: (id: ExpressId) => void,
+    /** 간직한 것에서 넣은 짝인지 */
+    private readonly kept: (id: ExpressId) => boolean = () => false,
   ) {
     this.el.open = [...picks.values()].some((p) => !!p.hall === hall);
     const hint = hall ? '요소는 제자리에 있고 드는 건물·대지만 바뀝니다. 괄호 안은 고를 것이 놓인 자리가 이것에서 떨어진 거리입니다.' : '요소는 제자리에 있고 드는 층만 바뀝니다. 괄호 안은 고를 층의 바닥이 이 층보다 얼마나 높은지(+) 낮은지(-)입니다.';
@@ -86,7 +93,7 @@ export class PlacePicks {
       if (away && !to) select.options[0]!.after(h('option', { value: pick.to, translate: 'no', 'data-away': true }, pick.name));
       else if (now && ![...select.options].some((o) => o.value === now)) row.fill();
       select.value = now;
-      said.textContent = failed ? `함께 옮길 수 없는 관계가 있어 고른 것과 묶지 않습니다(${failed}).` : away ? '고른 것이 든 파일을 담지 않아 묶지 않습니다.' : auto && !pick ? '이름과 자리가 같아 묶습니다. 같은 것이 아니면 「묶지 않음」을 고르세요.' : '';
+      said.textContent = failed ? `함께 옮길 수 없는 관계가 있어 고른 것과 묶지 않습니다(${failed}).` : away ? '고른 것이 든 파일을 담지 않아 묶지 않습니다.' : auto && !pick ? '이름과 자리가 같아 묶습니다. 같은 것이 아니면 「묶지 않음」을 고르세요.' : this.kept(row.loose.id) ? '앞에 고른 짝입니다.' : '';
       said.hidden = !said.textContent;
     }
   }
@@ -149,11 +156,14 @@ export class PlacePicks {
       select.addEventListener('change', () => {
         const x = storeys.find((t) => t.from[0] === select.value);
         const hall = this.hall ? { hall: true } : {};
-        if (x) this.picks.set(s.id, { to: select.value, name: `${named.get(x)!} · ${this.names.get(fileOf(select.value)) ?? ''}`, ...hall });
+        // 고르지 않았으면 저절로 묶였을 것
+        const now = this.rows.find((r) => r.loose.id === s.id)?.loose;
+        const rival = now?.rival ?? (now?.auto ? now.to : undefined);
+        if (x) this.picks.set(s.id, { to: select.value, name: `${named.get(x)!} · ${this.names.get(fileOf(select.value)) ?? ''}`, ...hall, ...(rival && rival !== select.value ? { over: true } : {}) });
         // 저절로 묶이는 것은 고르지 않은 채로 두면 다시 묶이므로, 묶지 않기로 골랐다고 적는다
-        else if (!select.value && this.rows.some((r) => r.loose.id === s.id && r.loose.auto)) this.picks.set(s.id, { to: '', name: '', ...hall });
+        else if (!select.value && now?.auto) this.picks.set(s.id, { to: '', name: '', ...hall, ...(rival ? { rival } : {}) });
         else if (!select.value) this.picks.delete(s.id);
-        this.changed();
+        this.changed(s.id);
       });
       return { loose: s, select, fill, said };
     });
