@@ -161,7 +161,7 @@ export function solidIfc(els: readonly El[], { unit = 'mm', schema = 'IFC4', rel
     const id = add(`${cls}('${guid(e.g)}',$,'${e.g}',$,$,${at},${shape},${tail})`);
     own.set(e.g, id);
     [...(e.cuts ?? []).map(([size, p]) => () => box(size, p)), ...(e.holes ?? []).map((h) => () => item(h))].forEach((made, i) => {
-      const hole = add(`IFCOPENINGELEMENT('${guid(e.g * 100 + i)}',$,'개구부',$,$,${add(`IFCLOCALPLACEMENT(${at},${axis([0, 0, 0])})`)},${add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep([made()])}))`)},$${schema === 'IFC2X3' ? '' : ',.OPENING.'})`);
+      const hole = add(`IFCOPENINGELEMENT('${guid(1e6 + e.g * 100 + i)}',$,'개구부',$,$,${add(`IFCLOCALPLACEMENT(${at},${axis([0, 0, 0])})`)},${add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep([made()])}))`)},$${schema === 'IFC2X3' ? '' : ',.OPENING.'})`);
       link('IFCRELVOIDSELEMENT', `${id},${hole}`);
     });
     if (e.mat) link('IFCRELASSOCIATESMATERIAL', `(${id}),${material(e.mat)}`);

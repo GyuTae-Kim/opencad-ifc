@@ -42,8 +42,8 @@ const unit = (a: P2): P2 => {
 /** a에서 b로 꺾인 각(왼쪽이 양) */
 const turn = (a: P2, b: P2): number => Math.atan2(cross(a, b), dot(a, b));
 
-/** 윤곽을 도는 점들(살이 왼쪽)과, 점마다 다음 점까지의 변에 선 면의 넓이 */
-interface Chain {
+/** 윤곽을 도는 점들(살이 왼쪽)과, 점마다 다음 점까지의 변에 선 면의 넓이. 홈의 입구를 메운 변은 넓이가 0이다 */
+export interface Chain {
   p: P2[];
   area: number[];
 }
@@ -391,11 +391,23 @@ function follows(a: End, b: End, thick: number): boolean {
   return s * t >= 0 || max(abs(s), abs(t)) <= thick;
 }
 
-/** 굽거나 꺾인 벽을 잰다. up은 벽이 선 쪽, vol과 skin은 형상의 부피와 겉넓이. 곧은 띠면 'straight', 두 면을 정할 수 없으면 null */
-export function* bandOf(soups: readonly Float64Array[], up: V3, vol: number, skin: number): Generator<void, Band | 'straight' | null> {
+/** 위에서 볼 때의 두 축: 서로 수직인 단위이고 x × y가 위쪽이다 */
+export function planAxes(up: V3): [V3, V3] {
   const flat = hypot(up[0], up[1]);
-  const x: V3 = flat < 1e-9 ? [1, 0, 0] : [-up[1] / flat, up[0] / flat, 0];
-  const y: V3 = flat < 1e-9 ? [0, Math.sign(up[2]), 0] : [up[1] * x[2] - up[2] * x[1], up[2] * x[0] - up[0] * x[2], up[0] * x[1] - up[1] * x[0]];
+  if (flat < 1e-9) return [[1, 0, 0], [0, Math.sign(up[2]), 0]];
+  const x: V3 = [-up[1] / flat, up[0] / flat, 0];
+  return [x, [up[1] * x[2] - up[2] * x[1], up[2] * x[0] - up[0] * x[2], up[0] * x[1] - up[1] * x[0]]];
+}
+
+/** 벽의 길을 따라 놓인 띠들: 저마다 갈 때의 오른쪽 변과 돌아올 때의 왼쪽 변(살이 늘 왼쪽). over는 비스듬한 끝에서 먼 쪽이 더 나간 길이들 */
+export interface Strips {
+  sides: [right: Chain, left: Chain][];
+  shut: boolean;
+  thick: number;
+  over: number[];
+}
+/** 평면 x · y로 본 형상이 두께가 고른 띠(끊긴 벽이면 앞으로 이어지는 띠들)면 그것. 두 면을 정할 수 없으면 null */
+export function* stripsOf(soups: readonly Float64Array[], x: V3, y: V3): Generator<void, Strips | null> {
   const rings = yield* outline(soups, x, y);
   if (!rings?.length) return null;
   const strips: Strip[] = [];
@@ -425,16 +437,23 @@ export function* bandOf(soups: readonly Float64Array[], up: V3, vol: number, ski
     const [a, b] = [path[k - 1]!, path[k]!];
     if (!follows(ends[a.i]![a.back ? 0 : 1], ends[b.i]![b.back ? 1 : 0], even[0]!.thick)) return null;
   }
-  /** 벽의 길을 따라 갈 때 오른쪽과 왼쪽 */
-  const sides = path.map(({ i, back }) => (back ? [even[i]!.sides[1], even[i]!.sides[0]] : even[i]!.sides) as [Chain, Chain]);
-  if (!even[0]!.shut && !bends(sides.flatMap((s) => s[0].p)) && !sides.some((s) => bends(s[1].p))) return 'straight';
-  const both = (of: (c: Chain) => number): [number, number] => [sum(sides.map((s) => of(s[0]))), sum(sides.map((s) => of(s[1])))];
+  const { shut, thick } = even[0]!;
+  return { sides: path.map(({ i, back }) => (back ? [even[i]!.sides[1], even[i]!.sides[0]] : even[i]!.sides) as [Chain, Chain]), shut, thick, over: shut ? [] : ends.flatMap((e) => e.map((v) => v.over)) };
+}
+
+/** 굽거나 꺾인 벽을 잰다. up은 벽이 선 쪽, vol과 skin은 형상의 부피와 겉넓이. 곧은 띠면 'straight', 두 면을 정할 수 없으면 null */
+export function* bandOf(soups: readonly Float64Array[], up: V3, vol: number, skin: number): Generator<void, Band | 'straight' | null> {
+  const s = yield* stripsOf(soups, ...planAxes(up));
+  if (!s) return null;
+  const { sides, thick } = s;
+  if (!s.shut && !bends(sides.flatMap((x) => x[0].p)) && !sides.some((x) => bends(x[1].p))) return 'straight';
+  const both = (of: (c: Chain) => number): [number, number] => [sum(sides.map((x) => of(x[0]))), sum(sides.map((x) => of(x[1])))];
   const [area, long] = [both((c) => sum(c.area)), both(length)];
   const wide = area[0] >= area[1] ? 0 : 1;
   const [face, mid] = [area[wide], (long[0] + long[1]) / 2];
   // 곧은 벽과 같은 문턱: 넓은 면이 겉의 1/3이 넘고, 부피가 넓은 면 × 두께의 0.9 이상(굽은 벽에서는 두께의 가운데에서 본 넓이로)
-  const full = (face * mid * even[0]!.thick) / long[wide];
+  const full = (face * mid * thick) / long[wide];
   if (face < skin / 3 || vol < 0.9 * full) return null;
-  const over = even[0]!.shut ? 0 : sum(ends.flatMap((e) => e.map((v) => v.over)));
-  return { face, long: even.length > 1 ? null : mid + over / 2, square: even.length === 1 && over < OUT && vol >= 0.999 * full };
+  const over = sum(s.over);
+  return { face, long: sides.length > 1 ? null : mid + over / 2, square: sides.length === 1 && over < OUT && vol >= 0.999 * full };
 }

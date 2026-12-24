@@ -18,7 +18,7 @@ import { closeBy, placeOf, type Prints, shapePrint } from '../ifc/compare';
 import { buildProducts, type GeomOptions, planProductJob, productBody, resetGeometrySession } from '../ifc/geom';
 import { materialForm, materialSet, modelUnits, type PathValue, propEntry, setShapeValues, type UnitInfo, wholeOf } from '../ifc/model';
 import { attr, idsOf, isA, ref, refs, withUnit } from '../ifc/model/util';
-import { aspectPieces, type Cut, cutKey, cutMaterials, cutPlain, type Laid, type Piece, upOf } from './materialcut';
+import { aspectPieces, type Cut, cutKey, cutMaterials, cutPlain, faced, type Laid, type Piece, upOf } from './materialcut';
 
 /** 원 한 바퀴의 토막(넓이가 (2π/128)²/6 = 0.04% 작다) */
 const ROUND = 128;
@@ -110,7 +110,7 @@ export class QuantityBook {
   /** 요소 하나를 재고(아직이면) 재질마다 나눈다(split) */
   private *work(id: ExpressId, split: boolean): Generator<void, void> {
     const { store } = this;
-    const kind: GaugeKind = isA(store, id, 'IfcWall') ? 'wall' : LINE.some((n) => isA(store, id, n)) ? 'line' : '';
+    const kind: GaugeKind = LINE.some((n) => isA(store, id, n)) ? 'line' : faced(store, id);
     const print = VOID.some((n) => isA(store, id, n)) ? null : shapePrint(store, id, this.geom, this.prints);
     if (!print) {
       if (!this.made.has(id)) this.made.set(id, { ...blank(VOID.some((n) => isA(store, id, n)) ? 'void' : 'none'), cut: false });

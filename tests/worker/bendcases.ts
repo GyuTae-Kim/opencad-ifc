@@ -174,6 +174,31 @@ export function shapeOf(w: Bent): { items: Item[]; holes: Item[] } {
   const [r, s] = [point(two[0]!, two[0]!.a), point(one[0]!, one[0]!.a)];
   return { items: [{ plan: [...one.map((x) => curveOf(x)), [p, q], ...[...two].reverse().map((x) => curveOf(x, true)), [r, s]], h: top }], holes };
 }
+/**
+ * 두 면의 원호를 저마다 따로 나눈 몸체(68차): 원 하나를 곡선으로 적지 않고 평면 여럿으로 바꿔 내보내는 프로그램의 꼴이다. cuts는 면(0 · 1)과 원호의 각(도)에서 나누는 몫들(0과 1 사이, 커지는 차례),
+ * round는 좌표를 반올림하는 mm. 꼭짓점은 모두 참된 원 위에 있다. 온 바퀴면 두 둘레를 따로 적는다
+ */
+export function facets(w: Bent, cuts: (face: 0 | 1, deg: number) => readonly number[], round = 0): Item[] {
+  const laid = lay(w.legs);
+  const near = (p: P2): P2 => (round ? (p.map((v) => Math.round(v / round) * round) as P2) : p);
+  const [one, two] = ([0, 1] as const).map((face) => {
+    const out: P2[] = [];
+    for (const r of offset(w, laid, w.faces[face])) {
+      const stops = [0, ...(r.l.k === 'line' ? [] : cuts(face, r.b - r.a)), 1];
+      for (const f of stops) {
+        const p = near(point(r, r.a + (r.b - r.a) * f));
+        if (!out.length || Math.hypot(p[0] - out.at(-1)![0], p[1] - out.at(-1)![1]) > 1e-6) out.push(p);
+      }
+    }
+    return out;
+  }) as [P2[], P2[]];
+  const h = w.high + (w.rise ? 4000 : 0);
+  if (!w.closed) return [{ poly: [...one, ...two.reverse()], h }];
+  const size = (ring: readonly P2[]): number => Math.abs(twice(ring));
+  const [out, inner] = size(one) > size(two) ? [one, two] : [two, one];
+  const shut = (ring: P2[]): Curve[] => [[...ring.slice(0, -1), ring[0]!]];
+  return [{ plan: shut(out), inner: [shut(inner)], h }];
+}
 /** 기준선을 곡선들로. chords가 있으면 그 각(도)마다의 점을 이은 짧은 선으로(round는 좌표를 반올림하는 mm) */
 export function axisOf(w: Bent, chords = 0, round = 0): Curve[] {
   const runs = lay(w.legs).map((l): Run => ({ l, s: 0, a: 0, b: l.k === 'line' ? l.long : Math.abs(l.deg) }));

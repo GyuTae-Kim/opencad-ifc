@@ -10,7 +10,7 @@ import { bendCase, differs, wallTruth, type BendCase } from './bendcases';
 import { random } from './layercases';
 import { guid, measured, opened, solidIfc, type Curve, type El, type Mat } from './solidifc';
 
-const { plate, thick, side, path } = CUT_WHY;
+const { thick, side, path } = CUT_WHY;
 const said = (s: MaterialSplit | undefined): (string | number | undefined)[][] | string => (!s ? '없음' : (s.shares?.map((x) => [x.name, x.volume, x.area, x.thickness]) ?? s.reason!));
 const volume = (q: ShapeQuantity): number => q.values.find((v) => v.key === 'volume')!.value!;
 
@@ -85,8 +85,53 @@ const PILL = [
   (d: number): number => 8 + 2 * Math.PI * (1.5 - d / 1000),
 ] as const;
 
+/** 두 면을 따로 나눈 사분원 벽(바깥 반지름 5 m, 안 4.8 m): 모서리는 저마다 참된 원 위에 있다 */
+const twoCuts = (a: number, b: number): P2[] => [...Array.from({ length: a + 1 }, (_, k) => spot(5000, 90, 0, (k * 90) / a)), ...Array.from({ length: b + 1 }, (_, k) => spot(5000, 90, 200, 90 - (k * 90) / b))];
+/** 그 벽에서 두께의 f부터 g까지 든 켜의 [부피, 넓은 면]: 어느 면이든 모서리가 놓인 각마다 가운데에서 잘라 사다리꼴로 더한다 */
+const twoStrip = (a: number, b: number, f: number, g: number): [number, number] => {
+  const at = [...new Set([...Array.from({ length: a + 1 }, (_, k) => (k * 90) / a), ...Array.from({ length: b + 1 }, (_, k) => (k * 90) / b)])].sort((x, y) => x - y);
+  // 가운데에서 각 t(도) 쪽으로 n토막 다각형의 변까지
+  const out = (r: number, n: number, t: number): number => (r * Math.cos(Math.PI / 4 / n)) / Math.cos((((t % (90 / n)) - 45 / n) * Math.PI) / 180);
+  const line = (x: number): P2[] => at.map((t) => {
+    const [p, q] = [out(5, a, t), out(4.8, b, t)];
+    const r = p + (q - p) * x;
+    return [r * Math.cos((t * Math.PI) / 180), r * Math.sin((t * Math.PI) / 180)];
+  });
+  const [p, q] = [line(f), line(g)];
+  const long = (l: P2[]): number => l.slice(1).reduce((t, [x, y], k) => t + Math.hypot(x - l[k]![0], y - l[k]![1]), 0);
+  const cut = at.slice(1).reduce((t, _, k) => t + ground([p[k]!, p[k + 1]!, q[k + 1]!, q[k]!]), 0);
+  return [cut * 2.4, Math.max(long(p), long(q)) * 2.4];
+};
+/** 다각형의 넓이 */
+const ground = (p: P2[]): number => Math.abs(p.reduce((t, [x, y], k) => t + x * p[(k + 1) % p.length]![1] - y * p[(k + 1) % p.length]![0], 0)) / 2;
+/** 곧은 4 m에서 왼쪽으로 1° 꺾여 반지름 5 m로 60° 도는 두께 200의 벽. 바깥 원호는 3.75°, 안쪽은 5°마다 나누고 곧은 바깥 면의 가운데에도 점이 있다 */
+const JOIN = ((): { poly: P2[]; axis: Curve[]; strip: (a: number, b: number) => [number, number] } => {
+  const [k, tan] = [Math.PI / 180, Math.tan(Math.PI / 360)];
+  const c: P2 = [4000 - 5000 * Math.sin(k), 5000 * Math.cos(k)];
+  const on = (r: number, t: number): P2 => [c[0] + r * Math.sin(t * k), c[1] - r * Math.cos(t * k)];
+  const poly: P2[] = [[0, 0], [1700, 0], [4000, 0], ...Array.from({ length: 16 }, (_, i) => on(5000, 1 + (i + 1) * 3.75)), ...Array.from({ length: 12 }, (_, i) => on(4800, 61 - i * 5)), [4000 - 200 * tan, 200], [0, 200]];
+  // 참된 원에서 왼쪽 a부터 b까지(m)의 바닥 넓이와 긴 쪽 길이. 귀에서 두 다리가 왼쪽으로 떨어진 만큼 × tan 0.5°씩 짧다
+  const long = (s: number): number => 4 + (Math.PI / 3) * (5 - s) - 2 * s * tan;
+  const strip = (a: number, b: number): [number, number] => [((long(a) + long(b)) / 2) * (b - a), long(a)];
+  return { poly, axis: [[[0, 0], [4000, 0]], { arc: [c[0], c[1], 5000, -89, -29] }], strip };
+})();
+/** 문턱 높이의 창 하나(폭 900, 높이 1200)가 곧은 데를 지나는 그 벽의 켜: 부피는 몸체의 바닥 넓이를 참된 켜의 비로 나눠 창을 뺀 것 */
+const joined = (a: number, b: number): [number, number] => [((ground(JOIN.poly) / 1e6) * JOIN.strip(a, b)[0] * 2.4) / JOIN.strip(0, 0.2)[0] - 0.9 * 1.2 * (b - a), JOIN.strip(a, b)[1] * 2.4 - 0.9 * 1.2];
+/** 1° 꺾인 5 m와 1 m의 벽: 둘째 다리의 안쪽 끝이 1 mm 두꺼워진다 */
+const TAPER: P2[] = ((): P2[] => {
+  const [c, s] = [Math.cos(Math.PI / 180), Math.sin(Math.PI / 180)];
+  return [[0, 0], [2100, 0], [5000, 0], [5000 + 1000 * c, 1000 * s], [5000 + 1000 * c - 201 * s, 1000 * s + 201 * c], [5000 - 200 * Math.tan(Math.PI / 360), 200], [900, 200], [0, 200]];
+})();
+const SANDWICH: Layers = [['석고보드', 25], ['단열재', 150], ['석고보드', 25]];
+/** 꺾여 만나는 두 원호(kink)의 켜: 저마다 가운데에서 1 m 떨어진 선까지의 부채꼴과 세모의 차 */
+const kinked = (a: number, b: number): [number, number] => {
+  const [half, end] = [(r: number): number => Math.acos(1 / r), (160 * Math.PI) / 180];
+  const inside = (r: number): number => (r * r * (end - half(r))) / 2 + (r * Math.sin(half(r))) / 2;
+  return [2 * (inside(b) - inside(a)) * 2.4, 2 * b * (end - half(b)) * 2.4];
+};
+
 describe('walls with a bent axis (hand-worked, mm model)', () => {
-  type Row = [name: string, el: Omit<El, 'g'>, want: [string, number, number?, number?][] | string];
+  type Row = [name: string, el: Omit<El, 'g'>, want: [string, number, number?, number?][] | string, slack?: number];
   const rows: Row[] = [
     // 왼쪽(안쪽)으로 쌓는다: 반지름 5 → 4.9 → 4.85 → 4.76
     ['반지름 5 m, 90°, 안쪽으로 쌓음', { ...curved(5000, 90, 0, 240), mat: use(THREE) }, [['콘크리트', ...ring(90, 4.9, 5), 100], ['단열재', ...ring(90, 4.85, 4.9), 50], ['벽돌', ...ring(90, 4.76, 4.85), 90]]],
@@ -112,26 +157,37 @@ describe('walls with a bent axis (hand-worked, mm model)', () => {
     ['네 변이 닫힌 벽, 변의 가운데에서 시작', ...shut(...BOX, [[[2000, 0], [5000, 0], [5000, 4000], [0, 4000], [0, 0], [2000, 0]]])],
     ['세모로 닫힌 벽, 변의 가운데에서 시작', ...shut(...TRI, [[[3000, 0], [6000, 0], [0, 6000], [0, 0], [3000, 0]]])],
     ['경기장꼴 벽, 원호의 가운데에서 시작', ...shut(...PILL, [{ arc: [4000, 1500, 1500, 20, 90] }, ...PILL[0](0).slice(2), PILL[0](0)[0]!, { arc: [4000, 1500, 1500, -90, 20] }])],
-    ['꺾여 만나는 두 원호', { items: [{ plan: [...kink(5000), [tip(5000, 1), tip(4800, 1)], ...kink(4800, true), [tip(4800, -1), tip(5000, -1)]], h: 2400 }], axis: kink(5000), mat: use(TWO, -1) }, path],
-    ['ㄴ자 벽인데 기준선은 곧음', { items: [{ poly: L_WALL, h: 2400 }], line: [[0, 0], [3000, 0]], mat: use(TWO) }, plate],
+    // 두 원호가 만나는 점까지를 따로 토막 내어 몸체부터 0.06% 작다
+    ['꺾여 만나는 두 원호', { items: [{ plan: [...kink(5000), [tip(5000, 1), tip(4800, 1)], ...kink(4800, true), [tip(4800, -1), tip(5000, -1)]], h: 2400 }], axis: kink(5000), mat: use(TWO, -1) }, [['콘크리트', ...kinked(4.85, 5), 150], ['단열재', ...kinked(4.8, 4.85), 50]], 8e-4],
+    ['ㄴ자 벽인데 기준선은 곧음', { items: [{ poly: L_WALL, h: 2400 }], line: [[0, 0], [3000, 0]], mat: use(TWO) }, side],
     ['ㄴ자 벽인데 기준선이 다른 쪽으로 꺾임', { items: [{ poly: L_WALL, h: 2400 }], line: [[0, 0], [3000, 0], [3000, -2000]], mat: use(TWO) }, path],
     ['ㄴ자 벽의 한 다리만 50 mm 두꺼움', { items: [{ poly: [[0, 0], [3000, 0], [3000, 2000], [2750, 2000], [2750, 200], [0, 200]], h: 2400 }], line: L_LINE, mat: use(TWO) }, thick],
     ['적힌 자리가 형상에서 벗어난 굽은 벽', { ...curved(5000, 90, 0, 200), mat: use(TWO, 1, 40) }, side],
-    ['ㄴ자 벽인데 기준선이 없음', { items: [{ poly: L_WALL, h: 2400 }], mat: use(TWO) }, plate],
+    ['ㄴ자 벽인데 기준선이 없음', { items: [{ poly: L_WALL, h: 2400 }], mat: use(TWO) }, side],
     ['ㄴ자 벽의 두께가 켜의 합보다 5 mm 두꺼움', { items: [{ poly: L_WALL, h: 2400 }], line: L_LINE, mat: use([['콘크리트', 150], ['단열재', 45]]) }, thick],
     ['굽은 벽의 두께가 켜의 합보다 1 mm 얇음', { ...curved(5000, 90, 0, 199), mat: use(TWO) }, thick],
     ['굽은 벽의 두께가 켜의 합과 0.05 mm 다름', { ...curved(5000, 90, 0, 199.95), mat: use(TWO) }, [['콘크리트', ...ring(90, 4.8500375, 5), 150], ['단열재', ...ring(90, 4.80005, 4.8500375), 50]]],
     ['쌓는 쪽이 없는 굽은 벽', { ...curved(5000, 90, 0, 200), mat: { layers: TWO } }, side],
     ['쌓는 쪽이 없지만 앞뒤가 같은 굽은 벽', { ...curved(5000, 90, 0, 120), mat: { layers: [['석고보드', 10], ['단열재', 100], ['석고보드', 10]] } }, [['석고보드', ring(90, 4.99, 5)[0] + ring(90, 4.88, 4.89)[0], ring(90, 4.99, 5)[1] + ring(90, 4.88, 4.89)[1], 20], ['단열재', ...ring(90, 4.89, 4.99), 100]]],
     ['기준선이 형상과 다른 원', { ...curved(5000, 90, 0, 200), axis: [arcAt(6000, 90, 0)], mat: use(TWO) }, path],
+    // 68차: 안팎을 따로 나눈 원호(바깥 24, 안 18)
+    ['안팎의 토막 수가 다른 굽은 벽', { items: [{ poly: twoCuts(24, 18), h: 2400 }], axis: [arcAt(5000, 90, 0)], mat: use(TWO) }, [['콘크리트', ...twoStrip(24, 18, 0, 0.75), 150], ['단열재', ...twoStrip(24, 18, 0.75, 1), 50]]],
+    ['안팎의 토막 수가 다른 굽은 벽, 안쪽 면에서 쌓음', { items: [{ poly: twoCuts(18, 30), h: 2400 }], axis: [arcAt(5000, 90, 0)], mat: use(TWO, -1, 200) }, [['콘크리트', ...twoStrip(18, 30, 0.25, 1), 150], ['단열재', ...twoStrip(18, 30, 0, 0.25), 50]]],
+    ['안팎의 토막 수가 다르고 기준선이 없음', { items: [{ poly: twoCuts(24, 18), h: 2400 }], mat: use(TWO) }, side],
+    ['안팎의 토막 수가 다르고 기준선이 없지만 앞뒤가 같은 켜', { items: [{ poly: twoCuts(24, 18), h: 2400 }], mat: { layers: SANDWICH } }, [['석고보드', twoStrip(24, 18, 0, 0.125)[0] + twoStrip(24, 18, 0.875, 1)[0], twoStrip(24, 18, 0, 0.125)[1] + twoStrip(24, 18, 0.875, 1)[1], 50], ['단열재', ...twoStrip(24, 18, 0.125, 0.875), 150]]],
+    ['안팎의 토막 수가 다르고 켜의 합이 1 mm 다름', { items: [{ poly: twoCuts(24, 18), h: 2400 }], axis: [arcAt(5000, 90, 0)], mat: use([['콘크리트', 150], ['단열재', 49]]) }, thick],
+    ['안팎의 토막 수가 다르고 기준선이 다른 원', { items: [{ poly: twoCuts(24, 18), h: 2400 }], axis: [arcAt(6000, 90, 0)], mat: use(TWO) }, path],
+    ['1° 꺾여 이은 원호의 안팎을 따로 나누고 곧은 데에 창과 점이 있음', { items: [{ poly: JOIN.poly, h: 2400 }], holes: [{ poly: [[1500, -100], [2400, -100], [2400, 300], [1500, 300]], h: 1200, at: [0, 0, 800] }], axis: JOIN.axis, mat: use(TWO) }, [['콘크리트', ...joined(0, 0.15), 150], ['단열재', ...joined(0.15, 0.2), 50]]],
+    // 켜는 두께의 몫으로 놓이므로 재질마다의 부피는 몸체의 1/4과 3/4이다
+    ['1° 꺾이고 끝이 1 mm 두꺼워지는 벽, 창과 점이 있고 기준선이 없음', { items: [{ poly: TAPER, h: 2400 }], holes: [{ poly: [[1500, -100], [2400, -100], [2400, 300], [1500, 300]], h: 1200, at: [0, 0, 800] }], mat: { layers: SANDWICH } }, [['석고보드', ((ground(TAPER) / 1e6) * 2.4 - 0.2 * 1.08) / 4, 2 * (6 * 2.4 - 1.08), 50], ['단열재', ((ground(TAPER) / 1e6) * 2.4 - 0.2 * 1.08) * 0.75, 6 * 2.4 - 1.08, 150]]],
   ];
 
   it('splits along the axis where the shape follows it, and says why otherwise', async () => {
     const got = await measured(solidIfc(rows.map(([, e], i) => ({ g: i + 1, ...e, at: e.at ?? [0, i * 20000, 0] }))), rows.map((_, i) => i + 1));
-    const near = (a: number, b: number): boolean => Math.abs(a - b) <= 5e-4 * Math.max(Math.abs(b), 1e-6);
-    const bad = rows.flatMap(([name, , want], i) => {
+    const near = (a: number, b: number, slack = 5e-4): boolean => Math.abs(a - b) <= slack * Math.max(Math.abs(b), 1e-6);
+    const bad = rows.flatMap(([name, , want, slack], i) => {
       const is = said(got[i]!.split);
-      const ok = typeof want === 'string' || typeof is === 'string' ? is === want : is.length === want.length && is.every((x, k) => x.every((v, j) => (typeof v === 'number' && typeof want[k]![j] === 'number' ? near(v, want[k]![j] as number) : v === want[k]![j])));
+      const ok = typeof want === 'string' || typeof is === 'string' ? is === want : is.length === want.length && is.every((x, k) => x.every((v, j) => (typeof v === 'number' && typeof want[k]![j] === 'number' ? near(v, want[k]![j] as number, slack) : v === want[k]![j])));
       return ok ? [] : [`${name}: ${JSON.stringify(is)} / ${JSON.stringify(want)}`];
     });
     expect(bad).toEqual([]);
@@ -183,17 +239,17 @@ describe('random bent walls against sums along the offset axis', () => {
     const cases = Array.from({ length: 70 }, () => bendCase(r, true));
     const { valued, why, bad } = await tally(cases, 'mm', 'IFC4');
     expect(bad).toEqual([]);
-    // 자리가 어긋나도 값을 내는 것은 어느 쪽에서 쌓아도 재질마다의 값이 같은 벽이다
+    // 자리가 어긋나거나 기준선이 없거나 달라도 값을 내는 것은 어느 쪽에서 쌓아도 재질마다의 값이 같은 벽이다
     expect([valued, why]).toEqual([
-      { '자리가 어긋남': 4 },
+      { '자리가 어긋남': 4, '기준선의 반지름이나 각이 다름': 2, '기준선이 없음': 1 },
       {
         [`켜의 합이 1 mm 다름: ${thick}`]: 15,
         [`켜의 합이 5 mm 다름: ${thick}`]: 10,
         [`자리가 어긋남: ${side}`]: 12,
-        [`기준선의 반지름이나 각이 다름: ${path}`]: 14,
+        [`기준선의 반지름이나 각이 다름: ${path}`]: 12,
         [`한쪽 면의 가운데가 다름: ${thick}`]: 2,
         [`토막마다 두께가 다름: ${thick}`]: 1,
-        [`기준선이 없음: ${plate}`]: 12,
+        [`기준선이 없음: ${side}`]: 11,
       },
     ]);
     expect(new Set(cases.map((c) => c.spoil)).size).toBe(7);
@@ -213,11 +269,11 @@ it('keeps apart walls of one shape whose axes differ, and adds the materials of 
   const ids = await c.byGuid(els.map((e) => guid(e.g)));
   const volumes = (await c.measure(ids)).map((q) => q.split!.shares?.map((x) => Number(x.volume.toFixed(6))) ?? q.split!.reason);
   // 둘째 벽: 바깥 50의 켜는 (3 + 1.95) × 0.05 × 2.4, 콘크리트는 나머지 (0.96 − 0.2475) × 2.4
-  expect(volumes).toEqual([[1.746, 0.558], [1.71, 0.594], plate, [1.08, 0.36]]);
+  expect(volumes).toEqual([[1.746, 0.558], [1.71, 0.594], side, [1.08, 0.36]]);
   const sum = [{ shape: 'volume' }] as const;
   const by = await c.schedule({ filter: { k: 'tree', spatial: false }, groupBy: [{ material: 'part' }], columns: [], sum: [...sum, { material: 'thickness' }] });
   expect(by.rows.map((x) => x.map((v) => (typeof v === 'number' ? Number(v.toFixed(6)) : v)))).toEqual([['단열재', 1.512, 150, 3], ['콘크리트', 4.536, 450, 3], ['콘크리트 + 단열재', 2.304, 200, 1]]);
-  expect(by.whole).toEqual([[plate, 1]]);
+  expect(by.whole).toEqual([[side, 1]]);
   // 요소의 넓은 면과 길이는 기준선과 재질을 보지 않으므로 셋 다 같고, 합계에서 빠지는 벽이 없다(67차): 12 × 3 + 7.2 m², 4.8 × 3 + 3 m
   const plain = await c.schedule({ filter: { k: 'tree', spatial: false }, groupBy: [{ cls: true }], columns: [], sum: [{ shape: 'face' }, { shape: 'length' }] });
   expect([plain.totals.map((v) => (typeof v === 'number' ? Number(v.toFixed(6)) : v)), plain.blank]).toEqual([[null, 43.2, 17400, 4], undefined]);
@@ -296,7 +352,15 @@ describe('length and main face of a wall that bends (hand-worked)', () => {
     ['마주 선 두 벽', { items: [{ poly: box(0, 0, 3000, 200), h: 2400 }, { poly: box(0, 3000, 3000, 3200), h: 2400 }] }, sides, sides],
     ['귀가 끊긴 ㄴ자', { items: [{ poly: box(0, 0, 2300, 200), h: 2400 }, { poly: box(2800, 700, 3000, 3000), h: 2400 }] }, 4.6 * 2.4, apart],
     ['ㄴ자 바닥판', tall(L_WALL, { cls: 'IFCSLAB' }), flat, kind],
-    ['굽은 마감', { cls: 'IFCCOVERING', ...curved(5000, 90, 0, 200) }, flat, kind],
+    // 면적으로 세는 마감과 판은 굽어도 넓은 면을 낸다(68차). 난간과 부재는 어느 면을 세는지 정해져 있지 않다
+    ['굽은 마감', { cls: 'IFCCOVERING', ...curved(5000, 90, 0, 20) }, 2.5 * Math.PI * 2.4, kind],
+    ['안팎의 토막 수가 다른 굽은 판', { cls: 'IFCPLATE', ...tall(twoCuts(24, 18)) }, 48 * 5 * Math.sin((3.75 * Math.PI) / 360) * 2.4, kind],
+    ['1°만 꺾인 마감', { cls: 'IFCCOVERING', ...tall(legs(5000, 1500, 1, 20)) }, 6.5 * 2.4, kind],
+    ['1°만 꺾인 마감의 안쪽에 얕은 덧댐', { cls: 'IFCCOVERING', ...tall([...legs(5000, 1500, 1).slice(0, 5), [1500, 200], [1500, 220], [1100, 220], [1100, 200], [0, 200]]) }, flat, kind],
+    ['방의 귀를 도는 걸레받이', { cls: 'IFCCOVERING', items: [{ poly: legs(3000, 2000, 90, 15), h: 100 }] }, 0.5, kind],
+    ['가운데가 1 mm 솟은 바닥 마감', { cls: 'IFCCOVERING', items: [{ side: [[0, 0], [6000, 0], [6000, 20], [4000, 21], [0, 20]], long: 4000 }] }, 24, kind],
+    ['굽은 난간', { cls: 'IFCRAILING', ...curved(5000, 90, 0, 50) }, flat, kind],
+    ['굽은 부재', { cls: 'IFCMEMBER', ...curved(5000, 90, 0, 200) }, flat, WHY.bent],
   ];
 
   it('measures along the middle of the thickness, and stays silent where no two faces run side by side', async () => {

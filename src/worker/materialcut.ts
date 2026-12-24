@@ -1,7 +1,7 @@
 /**
  * 요소의 형상을 재질마다 나누기(56차) — 모델 워커가 처음 쓸 때 받는 조각(quantity.ts와 함께). 자르는 셈은 src/app/layersplit.ts, 재질의 꼴은 src/ifc/model/materialform.ts.
  *
- * - 재질이 하나뿐이면 요소 전체가 그 재질이다. 켜는 켜 사이의 평면에서 자르고, 기준선이 원호이거나 꺾인 벽은 기준선을 따라 자른다(66차 — src/app/layerbend.ts). 이름 붙은 부분(IfcMaterialConstituentSet)은 이름이 같은 형상 부분(IfcShapeAspect)의 입체를 더한다 —
+ * - 재질이 하나뿐이면 요소 전체가 그 재질이다. 켜는 켜 사이의 평면에서 자르고, 기준선이 원호이거나 꺾인 벽은 기준선을 따라 자른다(66차 — src/app/layerbend.ts). 안팎을 따로 토막 냈거나 기준선이 없으면 위에서 본 두 면 사이를 나눈다(68차 — src/app/layerstrip.ts). 이름 붙은 부분(IfcMaterialConstituentSet)은 이름이 같은 형상 부분(IfcShapeAspect)의 입체를 더한다 —
  *   비율(Fraction)은 무엇의 비율인지 적혀 있지 않은 파일이 많아 쓰지 않는다
  * - 켜를 쌓는 축과 시작하는 자리는 IFC4.3의 IfcMaterialLayerSetUsage·IfcSlab과 IFC4의 IfcWallStandardCase를 직접 읽고 따른다: 벽(AXIS2)은 배치의 y축이고 기준선(Axis 표현)에서,
  *   슬래브(AXIS3)는 돌출 입체의 Position의 z축이고 단면의 평면에서 OffsetFromReferenceLine만큼 떨어진 곳부터 DirectionSense 쪽으로 쌓는다
@@ -11,7 +11,9 @@ import type { Mesh3d } from 'opencad-viewer3d';
 import { type Shape, shapeOf } from '../app/clashgeom';
 import { type Bend, bends, splitBend } from '../app/layerbend';
 import { type Axis, type CutWhy, type Layers, type Share, splitLayers } from '../app/layersplit';
-import { type Gauge, gaugeShape } from '../app/solidgauge';
+import { splitStrip } from '../app/layerstrip';
+import { type Gauge, type GaugeKind, gaugeShape } from '../app/solidgauge';
+import { planAxes } from '../app/wallband';
 import { curvePoints, Geo, type GeomOptions, mappedInfo, newCaches, partNames, placementMatrix } from '../ifc/geom';
 import type { MaterialForm, MaterialName } from '../ifc/model';
 import { attr, isA, ref, refs, str } from '../ifc/model/util';
@@ -40,6 +42,11 @@ const word = (n: MaterialName): MaterialName => ({ name: n.name, ...(n.word ? { 
 const whole = (n: MaterialName, g: Gauge): Cut => ({ shares: [{ ...word(n), volume: g.is.volume!, area: g.is.face ?? NaN }] });
 /** 요소가 선 쪽: 배치의 z축(형상의 좌표) */
 export const upOf = ({ world: m }: ProductJob): V3 => normalize([m[8]!, m[9]!, m[10]!]);
+/**
+ * 굽어도 넓은 면이라는 뜻이 서는 갈래(68차): 벽과, 면적으로 세는 마감과 판(Qto_CoveringBaseQuantities와 Qto_PlateBaseQuantities에 NetArea가 있다).
+ * 난간(Qto_RailingBaseQuantities는 Length뿐)과 기둥 · 보 · 부재는 어느 면을 세는지 정해져 있지 않아 비운다
+ */
+export const faced = (store: EntityStore, id: ExpressId): GaugeKind => (isA(store, id, 'IfcWall') ? 'wall' : isA(store, id, 'IfcCovering') || isA(store, id, 'IfcPlate') ? 'skin' : '');
 /** 형상을 다시 만들지 않아도 정해지는 답 */
 export const cutPlain = (form: MaterialForm, g: Gauge): Cut | null => (form.k === 'one' ? whole(form, g) : form.k === 'many' ? { why: 'spot' } : null);
 
@@ -48,7 +55,7 @@ export function* cutMaterials(store: EntityStore, form: MaterialForm, job: Produ
   const vol = g.is.volume!;
   if (form.k === 'one' || form.k === 'many') return cutPlain(form, g)!;
   // 부분마다의 넓은 면도 벽이면 벽으로 잰다: 굽은 벽의 켜 하나가 저마다 굽은 판이다(67차)
-  if (form.k === 'parts') return yield* byAspect(store, form.parts, pieces, vol, (x) => gaugeShape(x, isA(store, job.id, 'IfcWall') ? 'wall' : '', upOf(job)));
+  if (form.k === 'parts') return yield* byAspect(store, form.parts, pieces, vol, (x) => gaugeShape(x, faced(store, job.id), upOf(job)));
   const names = [...new Set(form.layers.map((l) => l.name))];
   const thick = form.layers.map((l) => l.thick * opts.lengthToMetre);
   /** 재질이 하나면 자르지 못해도 부피는 모두 그 재질이다. 켜가 여럿이면 켜마다 더해야 할 넓이는 모른다 */
@@ -65,11 +72,20 @@ export function* cutMaterials(store: EntityStore, form: MaterialForm, job: Produ
   const soups = s.solids.map((x) => x.P);
   const path = bentAxis(store, job, opts, form);
   const bent = path && (yield* splitBend(soups, vol, { ...path, thick, of }));
-  const r = bent && 'shares' in bent ? { shares: bent.shares, stack: bent.fold } : yield* splitLayers(soups, vol, layers, g.plate ?? null);
+  let r = bent && 'shares' in bent ? { shares: bent.shares, stack: bent.fold } : yield* splitLayers(soups, vol, layers, g.plate ?? null);
   if ('why' in r) {
     // 기준선이 굽은 벽을 나누지 못한 까닭은 평면으로 나누지 못한 까닭보다 가깝다
-    const no = bent && 'why' in bent && (r.why === 'plate' || r.why === 'thick') ? bent : r;
-    return failed(no.why, no.why === 'thick' ? { layers: no.layers!, shape: no.shape! } : {});
+    let no = bent && 'why' in bent && (r.why === 'plate' || r.why === 'thick') ? bent : r;
+    if (g.bent && no.why !== 'side') {
+      // 기준선이 없거나 그것과 짝이 맞지 않아도 위에서 본 윤곽이 두께가 고른 띠다: 두 면을 거기서 얻는다(68차)
+      const seen = path && Math.abs(dot(cross([...path.x], [...path.y]), [...g.bent])) > 1 - 1e-9 ? path : null;
+      const [x, y] = planAxes(g.bent);
+      const s = yield* splitStrip(soups, vol, { x, y, ...seen, thick, of });
+      if ('shares' in s) r = { shares: s.shares, stack: s.fold };
+      else if (s.why !== 'path') no = s;
+      else if (bent) no = { why: 'path' };
+    }
+    if ('why' in r) return failed(no.why, no.why === 'thick' ? { layers: no.layers!, shape: no.shape! } : {});
   }
   // 켜가 하나면 그 넓이가 곧 요소의 넓은 면이다: 두 셈의 끝자리가 달라 보이지 않게 같은 수를 적는다
   if (g.bent && form.layers.length === 1) r.shares[0]!.area = g.is.face!;
