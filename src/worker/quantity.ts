@@ -11,7 +11,7 @@
 import { UNNAMED_LAYER } from '../contracts';
 import type { EntityStore, ExpressId, LapSolid, MaterialSplit, Measuring, OverlapRows, ProductJob, ShapeKey, ShapeMatch, ShapeOverlap, ShapePath, ShapeQuantity } from '../contracts';
 import { finish, type Shape, shapeOf } from '../app/clashgeom';
-import { type Cuts, type Kin, lapVolumes } from '../app/lapvolume';
+import { type Cuts, type Kin, lapVolumes, moveCuts } from '../app/lapvolume';
 import { CUT_WHY } from '../app/layersplit';
 import { blank, type Gauge, type GaugeKind, gaugeShape, KEYS, WHY } from '../app/solidgauge';
 import { closeBy, placeOf, type Prints, shapePrint } from '../ifc/compare';
@@ -62,7 +62,6 @@ interface Held {
   of?: number[];
 }
 type V3 = [number, number, number];
-const dot = (a: Readonly<V3>, b: Readonly<V3>): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const plus = (a: Readonly<V3>, b: Readonly<V3>, k = 1): V3 => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
 
 export class QuantityBook {
@@ -151,7 +150,7 @@ export class QuantityBook {
     const cut = yield* cutMaterials(store, form!, built.job, opts, built.pieces, s, made);
     // 켜의 자리는 배치 원점에서 잰다: 원점이 다른 형상을 다시 만들어도 쓰고, 똑같은 요소끼리 나눠 쓴다
     const { stack } = cut.laid ?? {};
-    if (stack) cut.laid = { ...cut.laid!, stack: { n: stack.n, at: stack.at.map((c) => c + dot(stack.n as V3, from)) } };
+    if (stack) cut.laid = { ...cut.laid!, stack: moveCuts(stack, from) };
     this.cuts.set(id, cut);
     if (cutTwin) this.cutTwins.set(cutTwin, cut);
   }
@@ -174,7 +173,8 @@ export class QuantityBook {
     if (!stack) return { parts: of };
     // 두께가 0인 막은 부피가 없어 자리를 주지 않는다
     const solid = of.flatMap((l, i) => (l.thick! > 0 ? [i] : []));
-    return { parts: solid.map((i) => of[i]!), ...(solid.length > 1 ? { cuts: { n: stack.n as V3, at: solid.slice(1).map((i) => stack.at[i]!) } } : {}) };
+    const cuts: Cuts = 'rows' in stack ? { ...stack, rows: stack.rows.map((r) => [...solid, of.length].flatMap((i) => [r[i * 2]!, r[i * 2 + 1]!])) } : { n: stack.n, at: solid.slice(1).map((i) => stack.at[i]!) };
+    return { parts: solid.map((i) => of[i]!), ...(solid.length > 1 ? { cuts } : {}) };
   }
 
   /** 겹친 곳을 셈할 형상을 만든다. 이름 붙은 부분이 있으면 입체마다 어느 부분인지 함께 */
@@ -294,8 +294,7 @@ export class QuantityBook {
           tris -= v.shape.tris;
         }
         const { from, of } = s;
-        const cuts = seat?.cuts && { n: seat.cuts.n, at: seat.cuts.at.map((c) => c - dot(seat.cuts!.n, from)) };
-        return { shape: s.shape, at: plus(plus(spots[i]!, zero, -1), from), ...(cuts ? { cuts } : {}), ...(of ? { of } : {}) };
+        return { shape: s.shape, at: plus(plus(spots[i]!, zero, -1), from), ...(seat?.cuts ? { cuts: moveCuts(seat.cuts, from, -1) } : {}), ...(of ? { of } : {}) };
       }.bind(this),
       { kin, progress: (f) => void (note.at = f), ...(rowOf ? { row: (i: number, slot: number) => rowOf(own[i]!, slot) } : {}) },
     );
@@ -332,7 +331,7 @@ export class QuantityBook {
         solids: s.shape.solids.map((x) => x.P),
         at: plus(plus(s.from, this.spot(id)), this.geom.shift, -1),
         ...(seats ? { parts: seats.parts.map(({ name, word, thick }) => ({ name, ...(word ? { word } : {}), ...(thick === undefined ? {} : { thick }) })) } : {}),
-        ...(seats?.cuts ? { cuts: { n: [...seats.cuts.n], at: seats.cuts.at.map((c) => c - dot(seats.cuts!.n, s.from)) } } : {}),
+        ...(seats?.cuts ? { cuts: moveCuts(seats.cuts, s.from, -1) } : {}),
         ...(s.of ? { of: s.of } : {}),
         ...(loose ? { loose: CUT_WHY[loose] } : {}),
       };

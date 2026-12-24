@@ -489,6 +489,8 @@ export interface Pass {
   dir: V3;
   /** 두 면 사이(m). 알 수 없으면 0 */
   t: number;
+  /** 두 면 사이를 알 수 없을 때(굽은 벽) 축이 부재를 뚫고 지난 길이(m) */
+  long?: number;
   /** 면에 곧게 선 방향에서 기운 각(도) */
   angle: number;
   /** 둥근 관의 지름(m). 둥글지 않으면 0 */
@@ -772,7 +774,7 @@ function* bored(member: Shape, s: Spine): Generator<void, { pass: Pass; bar: Sha
   }
   const own = { n: s.d, u: s.u, v: s.v };
   return {
-    pass: { state: 'unsure', doubt: member.solids.length ? 'curved' : 'open', ...measure(own, s.P, c, start + (core[0] + core[1]) / 2, 0, [0, 0]), angle: NaN, depth: 0, gap: null, cut: null },
+    pass: { state: 'unsure', doubt: member.solids.length ? 'curved' : 'open', ...measure(own, s.P, c, start + (core[0] + core[1]) / 2, 0, [0, 0]), long: core[1] - core[0], angle: NaN, depth: 0, gap: null, cut: null },
     bar: yield* prism(own, s.P, start + lo, start + hi, [0, 0]),
   };
 }

@@ -1501,6 +1501,7 @@
   "켜마다 가르지 못함": "Nicht nach Schichten aufgeteilt",
   "해석 기능이 멈춘 파일": "Der Leser dieser Datei wurde beendet",
   "지나는 켜": "Durchquerte Schichten",
+  "형상의 두 면이 기준선과 나란하지 않음": "Die beiden Flächen der Geometrie verlaufen nicht parallel zur Achse",
   "지나는 두 면이 켜와 나란하지 않음": "Die beiden durchquerten Flächen sind nicht parallel zu den Schichten",
   "형상 수량을 비운 요소 {0}개": "Elemente ohne Mengen aus der Geometrie: {0}",
   "형상 수량을 비운 요소": "Elemente ohne Mengen aus der Geometrie",

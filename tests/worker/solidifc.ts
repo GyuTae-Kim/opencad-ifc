@@ -24,8 +24,12 @@ export type Item =
   | { shell: V3; at?: V3; skip?: number; flip?: boolean }
   /** 상자에서 상자를 뺀 불리언 */
   | { less: [V3, V3]; by: [V3, V3] }
+  /** 평면의 곡선들로 두른 밑면을 z로 민 것(66차). inner는 속의 고리들 */
+  | { plan: Curve[]; inner?: Curve[][]; h: number; at?: V3 }
   /** 원호를 따라 쓴 관(엘보): 관의 반지름, 굽은 반지름 */
   | { elbow: number; bend: number };
+/** 평면의 곡선 하나: 점들을 이은 선 · 원호(가운데, 반지름, 시작 각과 끝 각(도) — 끝이 작으면 시계 방향) · 온 원 */
+export type Curve = [number, number][] | { arc: [x: number, y: number, r: number, from: number, to: number] } | { ring: [x: number, y: number, r: number] };
 
 /** 재질(56차) */
 export type Mat =
@@ -54,6 +58,11 @@ export interface El {
   mat?: Mat;
   /** 기준선(Axis 표현)의 점들 */
   line?: [number, number][];
+  /** 곡선들을 이은 기준선(66차). loose면 한 곡선으로 잇지 않고 항목으로 따로 적는다 */
+  axis?: Curve[];
+  loose?: boolean;
+  /** 상자가 아닌 개구부들(66차) */
+  holes?: Item[];
   /** 형상 부분의 이름과 그 항목 번호들 */
   aspects?: [name: string, items: number[]][];
   /** 이 요소가 부품인 전체의 g */
@@ -94,7 +103,17 @@ export function solidIfc(els: readonly El[], { unit = 'mm', schema = 'IFC4', rel
     const set = add(`IFCMATERIALLAYERSET((${layers}),${m.set ? `'${m.set}'` : '$'}${old ? '' : ',$'})`);
     return m.use ? add(`IFCMATERIALLAYERSETUSAGE(${set},.AXIS${m.use[0]}.,.${m.use[1] > 0 ? 'POSITIVE' : 'NEGATIVE'}.,${L(m.use[2])}${old ? '' : ',$'})`) : set;
   };
+  const circle = (x: number, y: number, r: number): string => add(`IFCCIRCLE(${add(`IFCAXIS2PLACEMENT2D(${pt([x, y])},$)`)},${L(r)})`);
+  const curve = (c: Curve): string => {
+    if (Array.isArray(c)) return add(`IFCPOLYLINE((${c.map(pt)}))`);
+    if ('ring' in c) return circle(...c.ring);
+    const [x, y, r, from, to] = c.arc;
+    const at = (a: number): string => `(IFCPARAMETERVALUE(${real((a * Math.PI) / 180)}))`;
+    return add(`IFCTRIMMEDCURVE(${circle(x, y, r)},${at(from)},${at(to)},.${to > from ? 'T' : 'F'}.,.PARAMETER.)`);
+  };
+  const chain = (list: Curve[]): string => (list.length === 1 ? curve(list[0]!) : add(`IFCCOMPOSITECURVE((${list.map((c) => add(`IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,${curve(c)})`))}),.F.)`));
   const item = (it: Item): string => {
+    if ('plan' in it) return extrude(add(it.inner ? `IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,${chain(it.plan)},(${it.inner.map(chain)}))` : `IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${chain(it.plan)})`), it.at ?? [0, 0, 0], it.h);
     if ('box' in it && it.down) {
       const [s, o] = [it.box, it.at ?? [0, 0, 0]];
       return extrude(add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${add(`IFCAXIS2PLACEMENT2D(${pt([s[0] / 2, -s[1] / 2])},$)`)},${L(s[0])},${L(s[1])})`), [o[0]!, o[1]!, o[2]! + s[2]], s[2], [0, 0, -1], [1, 0, 0]);
@@ -132,7 +151,8 @@ export function solidIfc(els: readonly El[], { unit = 'mm', schema = 'IFC4', rel
         if (!maps.has(key)) maps.set(key, add(`IFCREPRESENTATIONMAP(${axis([0, 0, 0])},${rep((made = e.items.map(item)))})`));
         body = rep([add(`IFCMAPPEDITEM(${maps.get(key)},${add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D(${dir([1, 0, 0])},${dir([0, mirror ? -1 : 1, 0])},${pt(to)},${real(scale)},${dir([0, 0, 1])})`)})`)], 'MappedRepresentation');
       } else body = rep((made = e.items.map(item)));
-      const line = e.line && add(`IFCSHAPEREPRESENTATION(${ctx},'Axis','Curve2D',(${add(`IFCPOLYLINE((${e.line.map(pt)}))`)}))`);
+      const axes = e.line ? [curve(e.line)] : e.axis && (e.loose ? e.axis.map(curve) : [chain(e.axis)]);
+      const line = axes && add(`IFCSHAPEREPRESENTATION(${ctx},'Axis','Curve2D',(${axes}))`);
       shape = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${line ? `${line},` : ''}${body}))`);
       for (const [name, at] of e.aspects ?? []) add(`IFCSHAPEASPECT((${rep(at.map((i) => made[i]!))}),'${name}',$,.T.,${shape})`);
     }
@@ -140,8 +160,8 @@ export function solidIfc(els: readonly El[], { unit = 'mm', schema = 'IFC4', rel
     const tail = schema === 'IFC2X3' ? (cls === 'IFCSLAB' ? '$,$' : '$') : cls === 'IFCREINFORCINGBAR' ? '$,$,$,$,$,$,$' : cls === 'IFCSPACE' ? '$,.ELEMENT.,$,$' : cls === 'IFCELEMENTASSEMBLY' ? '$,$,$' : '$,$';
     const id = add(`${cls}('${guid(e.g)}',$,'${e.g}',$,$,${at},${shape},${tail})`);
     own.set(e.g, id);
-    e.cuts?.forEach(([size, p], i) => {
-      const hole = add(`IFCOPENINGELEMENT('${guid(e.g * 100 + i)}',$,'개구부',$,$,${add(`IFCLOCALPLACEMENT(${at},${axis([0, 0, 0])})`)},${add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep([box(size, p)])}))`)},$${schema === 'IFC2X3' ? '' : ',.OPENING.'})`);
+    [...(e.cuts ?? []).map(([size, p]) => () => box(size, p)), ...(e.holes ?? []).map((h) => () => item(h))].forEach((made, i) => {
+      const hole = add(`IFCOPENINGELEMENT('${guid(e.g * 100 + i)}',$,'개구부',$,$,${add(`IFCLOCALPLACEMENT(${at},${axis([0, 0, 0])})`)},${add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep([made()])}))`)},$${schema === 'IFC2X3' ? '' : ',.OPENING.'})`);
       link('IFCRELVOIDSELEMENT', `${id},${hole}`);
     });
     if (e.mat) link('IFCRELASSOCIATESMATERIAL', `(${id}),${material(e.mat)}`);

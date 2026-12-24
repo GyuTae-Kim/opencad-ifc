@@ -108,6 +108,20 @@ export interface OverlapRows {
   of?: Uint32Array;
   names?: string[];
 }
+/** 평면으로 나뉜 켜의 경계: n과의 곱이 at[k]를 넘는 곳이 k + 1째 자리부터다(커지는 차례) */
+export interface LayerPlanes {
+  n: readonly [number, number, number];
+  at: readonly number[];
+}
+/**
+ * 굽거나 꺾인 켜의 경계(66차): 평면으로 본 두 축(서로 수직인 단위 — 좌표는 축과의 곱)과, 벽을 따라 놓인 마디들. 마디마다 켜의 경계 점들을 x, y로 이어 적는다(켜보다 하나 많다).
+ * 이웃한 두 마디 사이에서 k째와 k + 1째 점을 이은 네모가 k째 켜이고, 두 축에 수직으로 곧게 서 있다
+ */
+export interface LayerFold {
+  x: readonly [number, number, number];
+  y: readonly [number, number, number];
+  rows: readonly (readonly number[])[];
+}
 /** 요소 하나의 겹친 곳을 화면 쪽에서 셈할 형상(질의 solids — 62차): 다른 파일의 요소와도 견준다. 좌표는 그 파일의 장면 좌표(m) */
 export interface LapSolid {
   /** 부피를 비운 까닭(사전 열쇠). 있으면 형상이 없다 */
@@ -117,8 +131,8 @@ export interface LapSolid {
   at: [number, number, number];
   /** 켜나 이름 붙은 부분마다의 재질(적힌 차례)과 켜의 두께(m) */
   parts?: { name: string; word?: true; thick?: number }[];
-  /** 켜의 경계: n과의 곱이 cuts.at[k]를 넘는 곳이 parts[k + 1]부터다(형상의 좌표). 없으면 of가 입체마다의 parts 번호다 */
-  cuts?: { n: [number, number, number]; at: number[] };
+  /** 켜의 경계(형상의 좌표): 자리의 차례가 parts의 차례다. 없으면 of가 입체마다의 parts 번호다 */
+  cuts?: LayerPlanes | LayerFold;
   of?: number[];
   /** 켜나 이름 붙은 부분으로 되었는데 그 자리를 정하지 못한 까닭(사전 열쇠). 부피를 비웠으면 그 까닭이다 */
   loose?: string;
