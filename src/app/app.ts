@@ -2193,6 +2193,7 @@ export class IfcApp {
       elements: tree.elementCount(),
       ask: (step) => this.client.query({ q: 'merge', step }),
       mapped: !!d.map,
+      unit: d.lengthUnit,
       files,
       zip,
       alive: () => b === this.builder,
@@ -2214,7 +2215,7 @@ export class IfcApp {
     if (b !== this.builder) return;
     if (this.client.openReq) return void this.notify('warn', '형상을 다 만든 뒤에 3D 모델로 저장할 수 있습니다.');
     part.modelDialog({
-      sources: [part.firstSource(this.docName ?? 'model', tree, b, this.vis, (ids) => this.client.guids(ids)), ...(this.overlay?.sheets() ?? [])],
+      sources: [part.firstSource(this.docName ?? 'model', tree, b, this.vis, this.client), ...(this.overlay?.sheets() ?? [])],
       shift: d.shift,
       planes: this.viewer?.sections ?? [],
       alive: () => b === this.builder,

@@ -3,7 +3,8 @@
  *
  * - 길이는 m, 위쪽은 +Y(3.4). 파일마다 뿌리 마디 하나를 두고, 그 회전으로 IFC의 Z위를 Y위로 돌린다(북쪽 +Y가 −Z가 되어 남쪽이 glTF의 앞이다).
  *   마디와 정점의 수는 IFC 좌표(장면 좌표 m, Z위) 그대로다. 원점에서 먼 모형에서 뺀 정수 m는 뿌리 마디의 extras.originShift에 적는다
- * - 공간 구조와 조립품의 나무를 마디의 나무로 옮긴다. 마디의 name은 요소 이름(없으면 클래스)이고, extras에 GlobalId와 class를 둔다
+ * - 공간 구조와 조립품의 나무를 마디의 나무로 옮긴다. 마디의 name은 요소 이름(없으면 클래스)이고, extras에 GlobalId와 class를 둔다.
+ *   사용자가 고르면 속성·수량·재질·분류를 더한다(61차 — glbextras.ts)
  * - 마디의 matrix는 이동·회전·배율로 풀려야 한다(3.5.3). 비스듬히 늘어난 사상은 정점에 곱해 적는다. 거울 자리(행렬식 < 0)는 읽는 쪽이 감는 방향을 뒤집어 보므로(3.7.4) 색인을 그대로 둔다
  * - 같은 배열을 쓰는 요소들(IfcMappedItem)은 파일에서도 정점과 메시를 나눠 쓴다. 색만 다르면 정점만 나눠 쓴다
  * - POSITION은 min·max가 있어야 하고, 색인은 그 꼴의 가장 큰 수를 쓰지 못한다(3.7.2.1). baseColorFactor와 COLOR_0은 선형 값이다(화면의 색은 sRGB라 푼다)
@@ -11,6 +12,7 @@
  */
 import type { Mesh3d } from 'opencad-viewer3d';
 import type { ExpressId, Rgba } from '../contracts';
+import type { NodeExtras } from './glbextras';
 import type { TreeModel } from './tree';
 
 type V3 = readonly [number, number, number];
@@ -27,6 +29,8 @@ export interface ModelFile {
   items: readonly ModelItem[];
   /** 요소 id → GlobalId(없는 것은 적지 않는다) */
   guids: ReadonlyMap<ExpressId, string>;
+  /** 마디마다 더할 속성(고르지 않았으면 없다) */
+  extras?: NodeExtras;
 }
 /** 만든 파일. 큰 모형에서 이은 사본을 또 만들지 않게 조각으로 둔다 */
 export interface Written {
@@ -250,13 +254,16 @@ export function* glbOf(files: readonly ModelFile[], shift: V3, tick: Tick = () =
     for (const [i, n] of used.entries()) {
       if (!(i & 0xfff) && i) yield;
       const me = at.get(n)!;
-      const guid = f.guids.get(tree.t.ids[n]!);
-      const extra = `${guid ? `"GlobalId":${words(guid)},` : ''}"class":${words(tree.className(n))}`;
+      const id = tree.t.ids[n]!;
+      const guid = f.guids.get(id);
+      const told = f.extras?.of.get(id);
+      const extra = `${guid ? `"GlobalId":${words(guid)},` : ''}"class":${words(tree.className(n))}${told ? `,${told}` : ''}`;
       nodes[me] = `{"name":${words(tree.label(n))}${more.has(me) ? `,${more.get(me)}` : ''}${children(me)},"extras":{${extra}}}`;
     }
     // 트리에 없는 요소의 마디에도 조각을 단다
     for (const [n, list] of kids) if (n > root + used.length) nodes[n] = nodes[n]!.replace(/\}$/, `,"children":${JSON.stringify(list)}}`);
-    nodes[root] = `{"name":${words(f.name)},"rotation":[${-Math.SQRT1_2},0,0,${Math.SQRT1_2}]${children(root)}${shift.some(Boolean) ? `,"extras":{"originShift":${JSON.stringify(shift)}}` : ''}}`;
+    const top = [...(shift.some(Boolean) ? [`"originShift":${JSON.stringify(shift)}`] : []), ...(f.extras?.tables ? [f.extras.tables] : [])];
+    nodes[root] = `{"name":${words(f.name)},"rotation":[${-Math.SQRT1_2},0,0,${Math.SQRT1_2}]${children(root)}${top.length ? `,"extras":{${top.join()}}` : ''}}`;
   }
 
   // JSON 덩이도 조각으로 만든다(요소 수십만 개의 글을 한 번에 이으면 화면이 멈춘다)
@@ -270,8 +277,10 @@ export function* glbOf(files: readonly ModelFile[], shift: V3, tick: Tick = () =
   };
   say(`{"asset":{"version":"2.0","generator":"OpenCAD IFC"},"scene":0,"scenes":[{"nodes":${JSON.stringify(roots)}}]`);
   for (const [name, list] of Object.entries({ nodes, meshes, materials, accessors, bufferViews: views }))
-    for (let i = 0; i < list.length; i += 4096) {
-      say(`${i ? ',' : `,"${name}":[`}${list.slice(i, i + 4096).join()}${i + 4096 >= list.length ? ']' : ''}`);
+    for (let i = 0, end = 0; i < list.length; i = end) {
+      // 속성을 담은 마디의 글은 길다
+      for (let n = 0; end < list.length && end - i < 4096 && n < 1 << 22; end++) n += list[end]!.length;
+      say(`${i ? ',' : `,"${name}":[`}${list.slice(i, end).join()}${end >= list.length ? ']' : ''}`);
       yield;
     }
   say(`${bytes ? `,"buffers":[{"byteLength":${bytes}}]` : ''}}`);

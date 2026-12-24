@@ -6,16 +6,18 @@
  * - 「모든 요소」: 숨김과 격리를 가리지 않는다. 처음부터 감추는 실은 뺀다
  * - 단면·층 평면·섹션 박스는 보기만 자르는 것이라, 걸치는 요소도 자르지 않고 통째로 담는다(기본). 「자른 모양으로」를 고르면 보이는 쪽만 담고 잘린 자리를 막는다(55차 — solidcut.ts)
  * - 색은 파일에 적힌 색이고, 색칠이 켜져 있으면 지금 칠한 색이 기본이다. 고른 것의 강조, 간섭·비교 탭이 잠깐 짚은 색, X-ray의 옅기는 담지 않는다
+ * - 속성·수량·재질·분류는 고르면 GLB의 extras에 담는다(61차 — 처음에는 끈다). 고르면 바로 읽기 시작해 얼마나 느는지 저장하기 전에 말한다
  * - 겹친 파일은 지금 맞춘 자리에 놓고 파일마다 담을지 고른다. 멀리 떨어진 파일은 처음에 빼 둔다. 비교 탭이 얹은 앞 판의 요소는 담지 않는다
  * 파일의 크기나 요소 수로 막지 않는다. 기기가 메모리를 잡지 못하거나 GLB의 길이 칸(4 GB)을 넘으면 그때 알린다
  */
 import type { Mesh3d } from 'opencad-viewer3d';
 import type { ExpressId, Rgba } from '../contracts';
 import { inTurns } from './clash';
-import { OUT_OF_MEMORY } from './client';
+import { type ModelClient, OUT_OF_MEMORY } from './client';
 import { data, dialogFrame, h, openDialog } from './dom';
 import { fmtBytes, fmtCount } from './format';
 import { glbOf, GlbTooBig, type ModelFile, nodesOf, triangles, type Written } from './glb';
+import { ExtrasBook } from './glbextras';
 import type { SceneBuilder } from './scene';
 import { type CutPlane, cutShape } from './solidcut';
 import { stlOf, type StlWritten } from './stl';
@@ -34,7 +36,8 @@ export interface SaveSource {
   whole: (id: ExpressId) => boolean;
   /** 형상을 만들지 못한 요소 */
   lost: readonly ExpressId[];
-  guids: (ids: Uint32Array) => Promise<string[]>;
+  /** GlobalId와 속성을 물을 곳 */
+  client: Pick<ModelClient, 'guids' | 'extras'>;
   /** 첫 모형에서 멀리 떨어져 있다 */
   far?: boolean;
   /** 색칠한 색 */
@@ -56,9 +59,9 @@ export interface ModelSaveHost {
 }
 
 /** 첫 모형의 것 */
-export function firstSource(name: string, tree: TreeModel, b: SceneBuilder, vis: Visibility, guids: SaveSource['guids']): SaveSource {
+export function firstSource(name: string, tree: TreeModel, b: SceneBuilder, vis: Visibility, client: SaveSource['client']): SaveSource {
   const hidden = defaultHiddenClasses(tree);
-  return { name, tree, meshes: b.meshes, seen: (id) => vis.visible(id) && !vis.ghosted(id), whole: (id) => !hidden.has(tree.clsOf(id)), lost: b.failed, guids, colors: vis.colors };
+  return { name, tree, meshes: b.meshes, seen: (id) => vis.visible(id) && !vis.ghosted(id), whole: (id) => !hidden.has(tree.clsOf(id)), lost: b.failed, client, colors: vis.colors };
 }
 
 const HINTS = {
@@ -67,6 +70,7 @@ const HINTS = {
   seen: '숨긴 요소, 격리 밖의 요소, X-ray로 옅게 보이는 요소는 담지 않습니다. 실은 켜 두었을 때만 담고, 개구부는 뚫린 자리로만 남습니다.',
   whole: '숨기거나 격리해서 보이지 않는 요소도 담습니다. 실과 개구부는 담지 않습니다.',
   full: '단면은 보기만 자르는 것이라, 걸치는 요소도 자르지 않고 통째로 담습니다.',
+  props: '속성 패널에 보이는 값을 단위와 함께 마디의 extras에 적습니다. 여럿이 함께 쓰는 형식·재질·분류는 한 번만 적고 번호로 가리킵니다. 받는 프로그램이 extras를 읽어야 보입니다.',
   cut: '단면에서 보이는 쪽만 담습니다. 잘린 자리는 요소의 색으로 막고, 닫히지 않은 요소는 자르기만 하고 막지 않습니다.',
 };
 
@@ -101,10 +105,15 @@ export function modelDialog(host: ModelSaveHost): void {
       if (list) list.push(m);
       else by.set(id, [m]);
     }
-    return { ...s, by };
+    return { ...s, by, book: new ExtrasBook((ids) => s.client.extras(ids)) };
   });
   let stop = false;
-  const { dlg, body, foot, close } = dialogFrame('3D 모델로 저장', 'model-dlg', () => (stop = true));
+  /** 느는 크기를 셈하려고 읽는 일의 번호. 고른 것이 바뀌거나 창을 닫으면 앞의 일을 그만둔다 */
+  let turn = 0;
+  const { dlg, body, foot, close } = dialogFrame('3D 모델로 저장', 'model-dlg', () => {
+    stop = true;
+    turn++;
+  });
   const pick = <K extends string>(label: string, options: readonly (readonly [K, string])[]): HTMLSelectElement => h('select', { 'aria-label': label }, ...options.map(([value, name]) => h('option', { value }, name)));
   const format = pick('파일 형식', [['glb', 'GLB(다른 프로그램·웹에서 보기)'], ['stl', 'STL(3D 인쇄)']]);
   const scope = pick('담을 요소', [['seen', '지금 보이는 요소'], ['whole', '모든 요소']]);
@@ -120,6 +129,9 @@ export function modelDialog(host: ModelSaveHost): void {
   });
   const files = h('div', { class: 'checks' }, ...sources.map((s, i) => h('label', { class: 'inline' }, checks[i]!.c, data(s.name), checks[i]!.n)));
   const hues = h('label', { class: 'field' }, h('span', {}, '색'), hue);
+  const props = h('input', { type: 'checkbox' });
+  const telling = h('label', { class: 'inline' }, props, h('span', {}, '속성·수량·재질·분류도 담기'));
+  const told = h('p', { class: 'hint' }, HINTS.props);
   const tally = h('p', { class: 'note' });
   const msg = h('p', { class: 'note', role: 'status' });
   // 쉼표로 끊지 않는다(독일어에서는 소수점으로 읽힌다)
@@ -127,6 +139,8 @@ export function modelDialog(host: ModelSaveHost): void {
   body.append(
     h('label', { class: 'field' }, h('span', {}, '파일 형식'), format),
     about,
+    telling,
+    told,
     h('label', { class: 'field' }, h('span', {}, '담을 요소'), scope),
     which,
     ...(sources[0]?.colors?.size ? [hues] : []),
@@ -154,7 +168,29 @@ export function modelDialog(host: ModelSaveHost): void {
     });
   };
   const sizes = (list: readonly ModelFile[]): [number, number] => [list.reduce((n, f) => n + f.items.length, 0), list.reduce((n, f) => n + f.items.reduce((k, item) => k + item.meshes.reduce((t, m) => t + triangles(m), 0), 0), 0)];
+  const idsOf = (f: ModelFile): Uint32Array => Uint32Array.from(nodesOf(f.tree, f.items), (n) => f.tree.t.ids[n]!);
+  /** 담을 마디들의 속성을 읽는다. 읽지 못하면 null, 그만두면 false */
+  const readProps = async (list: readonly ModelFile[], tell: (share: number) => void, off: () => boolean): Promise<boolean | null> => {
+    const ids = list.map(idsOf);
+    const all = ids.reduce((n, x, i) => n + sources[i]!.book.missing(x).length, 0);
+    let done = 0;
+    if (all) tell(0);
+    for (const [i, x] of ids.entries()) {
+      const ok = await sources[i]!.book.read(x, (n) => tell((done += n) / all), off).catch(() => null);
+      if (!ok) return off() ? false : ok;
+    }
+    return !off();
+  };
+  /** 뿌리 마디의 extras를 여는 글까지 넣어 느는 바이트 */
+  const growth = (list: readonly ModelFile[]): number =>
+    list.reduce((n, f, i) => {
+      const x = sources[i]!.book.write(idsOf(f));
+      return n + x.bytes + (x.tables ? (host.shift.some(Boolean) ? 1 : 12) : 0);
+    }, 0);
+  const reading = (share: number): string => `속성을 불러오는 중… ${Math.floor(share * 100)}%`;
   const count = (): void => {
+    const mine = ++turn;
+    telling.hidden = told.hidden = !glb();
     about.textContent = glb() ? HINTS.glb : HINTS.stl;
     which.textContent = scope.value === 'seen' ? HINTS.seen : HINTS.whole;
     how.textContent = cut() ? HINTS.cut : HINTS.full;
@@ -170,12 +206,19 @@ export function modelDialog(host: ModelSaveHost): void {
       ...(elements && !glb() && !cut() ? [' · ', data(fmtBytes(84 + 50 * tris))] : []),
       ...(lost ? [' · ', h('span', {}, `형상을 만들지 못해 빠지는 요소 ${fmtCount(lost)}개`)] : []),
     );
+    if (!elements || !glb() || !props.checked) return;
+    const more = h('span', {}, reading(0));
+    tally.append(' · ', more);
+    const off = (): boolean => mine !== turn || !host.alive();
+    void readProps(list, (share) => void (more.textContent = reading(share)), off).then((ok) => {
+      if (ok !== false) more.textContent = ok ? `속성으로 느는 크기 ${fmtBytes(growth(list))}` : '속성을 불러오지 못했습니다.';
+    });
   };
 
   let making = false;
   // 만드는 동안에는 창을 두고 만들기만 그만둔다
   no.addEventListener('click', () => (making ? (stop = true) : close()));
-  for (const el of [format, scope, shape, hue, ...checks.map((k) => k.c)])
+  for (const el of [format, scope, shape, hue, props, ...checks.map((k) => k.c)])
     el.addEventListener('change', () => {
       if (!making) msg.replaceChildren();
       count();
@@ -204,11 +247,19 @@ export function modelDialog(host: ModelSaveHost): void {
     const tell = (): void => void (msg.textContent = `만드는 중… ${Math.floor((done / tris) * 100)}%`);
     tell();
     let unnamed = false;
+    let untold = false;
+    if (ext === 'glb' && props.checked) {
+      const ok = await readProps(list, (share) => void (msg.textContent = reading(share)), off);
+      if (ok === false) return void msg.replaceChildren('저장하지 않았습니다.');
+      untold = !ok;
+      if (ok) for (const [i, f] of list.entries()) f.extras = sources[i]!.book.write(idsOf(f));
+      tell();
+    }
     if (ext === 'glb')
       for (const [i, f] of list.entries()) {
-        const ids = Uint32Array.from(nodesOf(f.tree, f.items), (n) => f.tree.t.ids[n]!);
+        const ids = idsOf(f);
         if (!ids.length) continue;
-        const guids = await sources[i]!.guids(ids).catch(() => null);
+        const guids = await sources[i]!.client.guids(ids).catch(() => null);
         if (off()) return void msg.replaceChildren('저장하지 않았습니다.');
         if (guids) f.guids = new Map(guids.flatMap((g, k) => (g ? [[ids[k]!, g]] : [])));
         else unnamed = true;
@@ -220,6 +271,7 @@ export function modelDialog(host: ModelSaveHost): void {
     msg.replaceChildren(h('span', {}, `저장했습니다: 요소 ${fmtCount(elements - out.lost)}개 · ${fmtBytes(out.bytes)}`));
     const add = (text: string): void => msg.append(h('br'), h('span', {}, text));
     if (out.lost) add(`좌표를 읽을 수 없는 형상이 있어 다 담지 못한 요소 ${fmtCount(out.lost)}개`);
+    if (untold) add('속성을 불러오지 못해 담지 않았습니다.');
     if (unnamed) add('GlobalId를 읽지 못해 이름과 클래스만 적었습니다.');
     if (open.length) add(`닫히지 않은 요소 ${fmtCount(open.length)}개: 3D 인쇄 프로그램이 속을 채우지 못할 수 있습니다.`);
     if (bare.length) add(`닫히지 않아 잘린 자리를 막지 못한 요소 ${fmtCount(bare.length)}개`);

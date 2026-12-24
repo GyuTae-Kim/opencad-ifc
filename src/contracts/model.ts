@@ -63,6 +63,8 @@ export interface PropertyView {
   table?: { types: [string, string]; units: [string, string]; rows: [number | string, number | string][] };
   /** 겹친 속성(IfcComplexProperty) 안의 값이라 고치지 않는다 */
   nested?: boolean;
+  /** 글이 아닌 값(수·참거짓)이 든 열거의 값들(61차 — value에는 화면에 보일 글만 있다) */
+  values?: PropValue[];
 }
 export interface PropertySetView {
   id: ExpressId;
@@ -109,6 +111,13 @@ export interface ElementInfo {
   /** 요소에 적힌 관계(37차 — 없으면 두지 않는다) */
   relations?: RelationView[];
 }
+/**
+ * GLB의 마디마다 더할 속성(61차 — ifc/model/extras.ts). text는 중괄호를 뺀 JSON 조각("psets":{…},"quantities":{…})이고 bytes는 그 UTF-8 길이,
+ * type은 형식의 번호(없으면 0), materials·classifications는 pool의 자리다
+ */
+export interface ExtrasRow { text: string; bytes: number; type: ExpressId; materials: number[]; classifications: number[] }
+/** 물은 요소마다의 기록과, 거기 나온 형식의 기록과, 재질·분류의 JSON 글 */
+export interface ExtrasPart { rows: ExtrasRow[]; types: [ExpressId, ExtrasRow][]; pool: string[] }
 export type Filter =
   /** 고른 요소들(37차 — 일람표의 「고른 요소」) */
   | { k: 'ids'; ids: ExpressId[] }

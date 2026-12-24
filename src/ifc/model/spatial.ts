@@ -39,7 +39,7 @@ export interface SpatialOptions {
 }
 
 /** 층 배치가 건물 높이와 이만큼(m) 넘게 다르면 배치가 층 높이를 싣는다고 본다 */
-const SAME_HEIGHT = 1e-6;
+export const SAME_HEIGHT = 1e-6;
 
 /** 공간 구조 요소(층 목록·트리 플래그용). IFC2X3에는 IfcSpatialElement가 없다 */
 export function isSpatial(store: EntityStore, id: ExpressId): boolean {
@@ -81,9 +81,9 @@ export function spatialTree(store: EntityStore, opts: SpatialOptions = {}): Spat
  * 층 배치를 모르면 건물 높이(모르면 0) + Elevation, 둘 다 없으면 NaN(모름). 10차까지는 Elevation만 보아(없을 때만 배치) 건물을 올린 파일·
  * Elevation 기준이 다른 파일에서 층 평면이 형상과 다른 높이를 잘랐고 층 목록 높이도 섹션 박스 좌표와 기준이 달랐다.
  * 겹친 파일을 합치며 같은 층을 묶을 때(60차 — write/storeys.ts)도 이 셈을 쓴다. heightOf는 배치의 모형 z(없으면 undefined), ground는 배치가 없는 건물의 높이다.
- * z는 층 바닥, said는 적힌 높이(건물 + Elevation. Elevation이 없으면 NaN)
+ * z는 층 바닥, said는 적힌 높이(건물 + Elevation. Elevation이 없으면 NaN), house는 든 건물(없으면 0)
  */
-export function storeyLevels(store: EntityStore, parentOf: ReadonlyMap<ExpressId, ExpressId>, heightOf: (id: ExpressId) => number | undefined, ground = 0): (id: ExpressId) => { z: number; said: number } {
+export function storeyLevels(store: EntityStore, parentOf: ReadonlyMap<ExpressId, ExpressId>, heightOf: (id: ExpressId) => number | undefined, ground = 0): (id: ExpressId) => { z: number; said: number; house: ExpressId } {
   const metre = modelUnits(store).toMetre;
   // 층이 든 건물(IFC4X3 시설) — Elevation의 기준(건물의 0,00). 없으면 0
   const buildingOf = (id: ExpressId): ExpressId => {
@@ -103,7 +103,7 @@ export function storeyLevels(store: EntityStore, parentOf: ReadonlyMap<ExpressId
     const b = buildingOf(id);
     const own = heightOf(id);
     const said = (heightOf(b) ?? ground) + numOf(attr(store, id, 'Elevation')) * metre;
-    return { said, z: own !== undefined && (carries.has(b) || !Number.isFinite(said)) ? own : said };
+    return { said, z: own !== undefined && (carries.has(b) || !Number.isFinite(said)) ? own : said, house: b };
   };
 }
 

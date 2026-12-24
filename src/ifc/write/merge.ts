@@ -5,7 +5,7 @@
  * (직접 읽은 것: buildingSMART가 공개한 EXPRESS 세 판, IFC4.3 문서의 IfcProject·IfcGeometricRepresentationContext 쪽. 「정함」은 스스로 정한 것):
  * - 프로젝트: 규칙 IfcSingleProjectInstance가 하나만 두게 한다. 더하는 파일의 IfcProject를 빼고 그것을 RelatingObject·RelatingContext로 가리키던
  *   관계는 처음 연 파일의 것을 가리킨다. 대지·건물은 합치지 않고 나란히 둔다(정함 — 같은 것인지 이름으로 짐작하지 않는다). 층은 사용자가 켜면 이름과 높이가
- *   같은 것끼리 묶는다(60차 — storeys.ts). 묶은 층의 배치에 놓였던 것은 남는 층의 배치로 부모를 바꾸고, 두 배치가 다르면 그 차이를 자리에 곱해 제자리에 둔다.
+ *   같은 것끼리, 그리고 사용자가 짝지은 대로 묶는다(60·61차 — storeys.ts). 묶은 층의 배치에 놓였던 것은 남는 층의 배치로 부모를 바꾸고, 두 배치가 다르면 그 차이를 자리에 곱해 제자리에 둔다.
  *   대상 목록에 프로젝트가 든 관계(속성·분류)에서는 프로젝트만 빼고, 남는 대상이 없으면 그 관계와 거기에만 쓰인 것을 뺀다
  * - 형상 문맥: 3차원과 2차원이 하나씩까지다. ContextType과 차원이 같으면 처음 연 파일의 것을 쓰고, 하위 문맥은 이름·보는 방향·축척까지 같을 때 그렇게 한다.
  *   없는 문맥만 처음 연 파일의 프로젝트에 더한다. 진북은 처음 연 파일의 것이고, 문맥 하나에 하나까지인 지도 변환(HasCoordinateOperation [0:1])은 뺀다
@@ -20,7 +20,7 @@
  * - 문자열·주석·이진값 안의 #은 건드리지 않는다. 이스케이프 없이 적은 8비트 글은 그 파일의 글자표로 풀어 \X2\로 다시 적는다(두 글자표가 섞이면 읽을 수 없다)
  * 확신할 수 없으면 더하지 않고 까닭(MergeStop)을 준다
  */
-import type { AttrType, ExpressId, MergeBase, MergeContext, MergedFile, MergeNote, MergePart, MergeSeat, MergeStep, MergeStop, MergeUnit } from '../../contracts';
+import type { AttrType, ExpressId, MergeBase, MergeContext, MergedFile, MergeNote, MergePart, MergeStep, MergeStop, MergeUnit } from '../../contracts';
 import { identity, invert, isIdentity, mul, type M4 } from '../../kernel/math';
 import { decodeStepString, StepFile, StepTyped, type StepValue } from '../../kernel/part21';
 import { contextWcs, modelContext } from '../geom/context';
@@ -48,7 +48,7 @@ const RELEASED = /^(IFC2X3|IFC4|IFC4X3)(_(TC|ADD)\d+)*$/;
 
 export function mergeStep(store: IfcStore, writer: Writer, step: MergeStep): MergeBase | MergePart | Promise<MergedFile> {
   if (step.do === 'base') return mergeBase(store, !!step.group);
-  if (step.do === 'part') return mergePart(store, step.base, step.seat, step.write);
+  if (step.do === 'part') return mergePart(store, step);
   return mergeFile(store, writer, step.base, step.blobs, step.zip);
 }
 
@@ -127,7 +127,7 @@ function mergeBase(store: IfcStore, group: boolean): MergeBase {
     entities: store.count,
     missing,
     added: [],
-    ...(group && !stops.length ? { storeys: storeysOf(store, { S: identity(), model: contextWcs(store, modelContext(store)) ?? identity(), by: 1, k: modelUnits(store).toMetre, ground: 0 }) } : {}),
+    ...(group && !stops.length ? { storeys: storeysOf(store, { S: identity(), model: contextWcs(store, modelContext(store)) ?? identity(), by: 1, k: modelUnits(store).toMetre, ground: 0, file: '' }) } : {}),
   };
 }
 
@@ -185,7 +185,7 @@ class Sink {
 /** 새 번호를 다 정한 뒤에 짓는 글 */
 type Later = () => string;
 
-function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boolean): MergePart {
+function mergePart(store: IfcStore, { base, seat, write, file = `${base.next}`, picks = [] }: MergeStep & { do: 'part' }): MergePart {
   const f = store.file;
   const ids = f.allIds();
   const stops = sound(store);
@@ -340,8 +340,8 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
   if (stops.length) return done();
 
   // ── 같은 층 ──
-  const mineStoreys = base.storeys && storeysOf(store, { S, model: mul(T, rescaled(contextWcs(store, modelContext(store)) ?? identity(), by)), by, k, ground: seat.at[2] });
-  const joined = mineStoreys && joinStoreys(store, base.storeys!, mineStoreys, links);
+  const mineStoreys = base.storeys && storeysOf(store, { S, model: mul(T, rescaled(contextWcs(store, modelContext(store)) ?? identity(), by)), by, k, ground: seat.at[2], file });
+  const joined = mineStoreys && joinStoreys(store, base.storeys!, mineStoreys, links, picks, { k, symbol: wanted.symbol });
   /** 층이 모두 빠져 비는 관계 */
   const bare: ExpressId[] = [];
   if (joined) {
@@ -461,10 +461,19 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
         seats.set(mine.seat, [Float64Array.from(mine.at), Float64Array.from(to.at), to.seat]);
         kids.set(mine.seat, []);
       }
-    if (seats.size) for (const id of store.idsOf('IFCLOCALPLACEMENT')) kids.get(ref(attr(store, id, 'PlacementRelTo')))?.push(id);
+    const parentOf = (id: ExpressId): ExpressId => ref(attr(store, id, 'PlacementRelTo'));
+    if (seats.size) for (const id of store.idsOf('IFCLOCALPLACEMENT')) kids.get(parentOf(id))?.push(id);
+    // 층의 배치가 다른 층의 배치에 놓였으면(2층을 1층 위에) 위의 것부터 비운다. 거꾸로 하면 곧 사라질 배치를 다시 적는다
+    const depths = new Map<ExpressId, number>();
+    for (const id of seats.keys()) {
+      const way: ExpressId[] = [];
+      for (let p = id; p && !depths.has(p) && way.length < 10_000; p = parentOf(p)) way.push(p);
+      let depth = depths.get(parentOf(way.at(-1) ?? id)) ?? 0;
+      for (const p of way.reverse()) depths.set(p, (depth += +seats.has(p)));
+    }
     let n = 0;
-    for (const [id, [mine, to, seat]] of seats) {
-      const list = kids.get(id)!;
+    for (const [id, [mine, to, seat]] of [...seats].sort(([a], [b]) => depths.get(b)! - depths.get(a)!)) {
+      const list = kids.get(id)!.filter((kid) => !gone[f.slot(kid)]);
       // 다른 제품이나 다른 종류의 배치도 쓰는 배치는 제자리에 남는다
       if (gone[f.slot(id)] || uses[f.slot(id)] !== list.length) continue;
       const D = mul(invert(to)!, mine);
@@ -569,9 +578,9 @@ function mergePart(store: IfcStore, base: MergeBase, seat: MergeSeat, write: boo
     entities: base.entities + kept + extra.length,
     missing: base.missing + missing,
     added: [...base.added, ...fresh.map((c) => moved(c.id))],
-    ...(joined ? { storeys: [...joined.before, ...mineStoreys!.filter((s) => !joined.pairs.has(s.id)).map((s) => ({ ...s, id: moved(s.id), seat: s.seat && moved(s.seat) }))] } : {}),
+    ...(joined ? { storeys: [...joined.before, ...joined.rest.map((s) => ({ ...s, id: moved(s.id), seat: s.seat && moved(s.seat), inside: [] }))] } : {}),
   };
-  const part: MergePart = { stops, notes, base: grown };
+  const part: MergePart = { stops, notes, base: grown, ...(joined ? { loose: joined.loose } : {}) };
   if (write) part.blob = new Blob(statements() as BlobPart[], { type: 'application/x-step' });
   return part;
 

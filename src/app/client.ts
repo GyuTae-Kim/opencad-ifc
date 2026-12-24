@@ -13,7 +13,7 @@
  *   한쪽 포트는 attachPool로 모델 워커에, 다른 쪽은 GeomPortMessage로 그 형상 워커에 준다.
  */
 import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel } from '../contracts';
-import type { ColorByResult, ElementInfo, Measuring, PlanSymbols, ScheduleResult, ShapeOverlap, ShapeQuantity } from '../contracts';
+import type { ColorByResult, ElementInfo, ExtrasPart, Measuring, PlanSymbols, ScheduleResult, ShapeOverlap, ShapeQuantity } from '../contracts';
 import { uiText } from './screen';
 
 /** 워커가 갖춰야 할 것(Worker의 일부 — 시험의 가짜 워커도 이 꼴) */
@@ -267,6 +267,10 @@ export class ModelClient {
   }
   guids(ids: Uint32Array): Promise<string[]> {
     return this.query<string[]>({ q: 'guids', ids });
+  }
+  /** GLB의 마디마다 더할 속성(61차) */
+  extras(ids: Uint32Array): Promise<ExtrasPart> {
+    return this.query<ExtrasPart>({ q: 'extras', ids });
   }
   async byGuid(guids: string[]): Promise<Uint32Array> {
     const v = await this.query<Uint32Array | number[]>({ q: 'byGuid', guids });

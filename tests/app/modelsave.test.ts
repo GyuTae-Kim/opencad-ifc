@@ -15,6 +15,7 @@ import { glbOf, type ModelFile } from '../../src/app/glb';
 import { installLocalization } from '../../src/app/i18n';
 import { pickType } from '../../src/app/save';
 import { stlOf } from '../../src/app/stl';
+import { adorn, canon } from './extrasmake';
 import { until } from './fakes';
 import { asViewer, client, file, Seen3d } from './house';
 import { checkGlb, checkStl, opened, type Opened, tally, together, whole } from './modelcheck';
@@ -213,6 +214,8 @@ const choose = (i: number, value: string): void => {
   selects()[i]!.value = value;
   selects()[i]!.dispatchEvent(new Event('change'));
 };
+/** 「속성·수량·재질·분류도 담기」 */
+const props = (): HTMLInputElement => $<HTMLInputElement>('.model-dlg .dlg-body > label.inline input');
 const status = (): string => $('.model-dlg [role=status]').textContent!;
 const tallied = (): string => $('.model-dlg .note').textContent!;
 type Inner = { vis: { hidden: Set<number>; hiddenClasses: Set<number>; setColors(g: { ids: number[]; color: Rgba }[]): void }; visChanged(): void; btn: { more: HTMLButtonElement } };
@@ -428,7 +431,7 @@ describe('3D 모델로 저장 창', () => {
     const layers = (app as unknown as { overlay: { layers: { shown: boolean }[]; move(l: unknown, p: unknown): void } }).overlay;
     layers.move(layers.layers[0], { move: [10, 0, 0], turn: 90, origin: true });
     await open();
-    const checks = (): HTMLInputElement[] => [...document.querySelectorAll<HTMLInputElement>('.model-dlg input[type=checkbox]')];
+    const checks = (): HTMLInputElement[] => [...document.querySelectorAll<HTMLInputElement>('.model-dlg .checks input')];
     expect([texts('.model-dlg .checks label'), checks().map((c) => c.checked)]).toEqual([['집.ifc요소 5개', '설비.ifc요소 2개', '먼.ifc요소 1개'], [true, true, false]]);
     const { nodes, roots } = readGlb(await save());
     expect([roots.map((r) => nodes[r]!.name), shapes(nodes).map((n) => n.name).sort()]).toEqual([['집.ifc', '설비.ifc'], [...SHOWN, '덕트', '위 덕트'].sort()]);
@@ -484,6 +487,76 @@ describe('3D 모델로 저장 창', () => {
     expect(picker).not.toHaveBeenCalled();
   });
 
+  it('속성·수량·재질·분류는 고르면 담고(처음에는 끔), 느는 크기를 저장하기 전에 말한다. 고친 값과 겹친 파일의 속성도 담는다(61차)', async () => {
+    const all = [1, 2, 3, 4, 5, 6, 7];
+    const mine = adorn(modelIfc(HOUSE).text, all, dice(11));
+    const other = adorn(modelIfc([{ g: 21, name: '덕트', cls: 'IFCMEMBER', bodies: [box(500, 300, 200)] }]).text, [21], dice(12));
+    const { app, ids, open, lay, save } = await start(mine.text);
+    await lay([other.text, '설비.ifc']);
+    const asked = vi.spyOn(app.client, 'extras');
+    await open();
+    expect([props().checked, props().closest('label')!.hidden, tallied()]).toEqual([false, false, expect.stringMatching(/^요소 6개 · 삼각형 [\d,]+개$/)]);
+    const bare = await save();
+    expect([asked.mock.calls.length, readGlb(bare).nodes.some((n) => 'psets' in n.extras || 'types' in n.extras)]).toEqual([0, false]);
+    props().click();
+    expect(tallied()).toMatch(/ · 속성을 불러오는 중… 0%$/);
+    await until(() => tallied().includes('속성으로 느는 크기'));
+    const grown = / · 속성으로 느는 크기 ([\d.]+) KB$/.exec(tallied())!;
+    const calls = asked.mock.calls.length;
+    const full = await save();
+    // 창에 말한 만큼 늘고, 읽은 것을 다시 묻지 않는다
+    expect([Math.abs((full.length - bare.length) / 1024 - Number(grown[1])) < 0.06, asked.mock.calls.length]).toEqual([true, calls]);
+    const { nodes, roots } = readGlb(full);
+    const at = (list: GlbNode[], g: number): Record<string, unknown> => list.find((n) => n.extras.GlobalId === guid(g))!.extras;
+    for (const [g, want] of [[1, mine], [6, mine], [9001, mine], [21, other]] as const) expect(canon(at(nodes, g).psets ?? {}), String(g)).toBe(canon(want.truth.get(guid(g))!.psets));
+    // 형식·재질·분류의 목록은 파일마다 뿌리 마디에 있다
+    expect(roots.map((r) => [nodes[r]!.name, ...Object.keys(nodes[r]!.extras).sort(), (nodes[r]!.extras.types as unknown[]).length])).toEqual([['집.ifc', 'classifications', 'materials', 'types', 3], ['설비.ifc', 'classifications', 'materials', 'types', 1]]);
+    // 요소를 덜 담으면 덜 늘고, STL에서는 묻지 않는다
+    app.select([ids[0]!]);
+    app.isolateSelected();
+    await open();
+    expect(props().checked).toBe(false);
+    props().click();
+    await until(() => tallied().includes('속성으로 느는 크기'));
+    choose(1, 'whole');
+    expect(tallied()).toMatch(/^요소 6개/);
+    await until(() => tallied().endsWith(grown[0]));
+    choose(0, 'stl');
+    expect([props().closest('label')!.hidden, tallied().includes('속성')]).toEqual([true, false]);
+    app.showAll();
+    // 앱에서 고친 값
+    await app.client.edit({ c: 'setProp', targets: [ids[5]!], pset: 'Pset_New', prop: 'FireRating', value: { type: 'IFCLABEL', value: 'EI 90' }, scope: 'occurrence' });
+    await open();
+    props().click();
+    expect((at(readGlb(await save()).nodes, 6).psets as Record<string, unknown>).Pset_New).toEqual({ FireRating: 'EI 90' });
+  });
+
+  it('속성을 불러오지 못하면 그렇다고 알리고 속성 없이 저장한다. 불러오는 동안 그만두면 저장하지 않고, 창을 닫으면 더 묻지 않는다(61차)', async () => {
+    const { app, open, save } = await start(adorn(modelIfc(HOUSE).text, [1, 2, 3, 4, 5, 6, 7], dice(11)).text);
+    const asked = vi.spyOn(app.client, 'extras').mockRejectedValue(new Error('gone'));
+    await open();
+    props().click();
+    await until(() => tallied().endsWith('속성을 불러오지 못했습니다.'));
+    const { nodes } = readGlb(await save());
+    expect([shapes(nodes).length, nodes.some((n) => 'psets' in n.extras), nodes.some((n) => 'GlobalId' in n.extras), status()]).toEqual([5, false, true, expect.stringContaining('속성을 불러오지 못해 담지 않았습니다.')]);
+    let free!: () => void;
+    asked.mockImplementation(() => new Promise((r) => (free = () => r({ rows: [], types: [], pool: [] }))));
+    $<HTMLButtonElement>('.model-dlg button.primary').click();
+    expect(status()).toBe('속성을 불러오는 중… 0%');
+    button('그만두기', $('.model-dlg'))!.click();
+    free();
+    await until(() => status() === '저장하지 않았습니다.' && button('닫기', $('.model-dlg')));
+    expect(saves.length).toBe(1);
+    // 켜 둔 채 창을 닫으면 읽던 것을 그만둔다
+    props().click();
+    props().click();
+    const calls = asked.mock.calls.length;
+    $('.model-dlg').dispatchEvent(new Event('cancel', { cancelable: true }));
+    free();
+    await until(() => !$('.model-dlg'));
+    expect(asked.mock.calls.length).toBe(calls);
+  });
+
   it('메모리가 모자라면 까닭을 알리고, 형상을 만드는 동안에는 열지 않는다', async () => {
     const { app, open } = await start();
     await open();
@@ -510,6 +583,7 @@ describe('3D 모델로 저장 창', () => {
     inner.vis.setColors([{ ids: [ids[0]!], color: [0, 1, 0, 1] }]);
     view.sections = [{}];
     vi.spyOn(app.client, 'guids').mockRejectedValue(new Error('gone'));
+    const asked = vi.spyOn(app.client, 'extras');
     await open(translate('3D 모델로 저장(GLB·STL)', code, true));
     /** 화면의 글과 이름표에서 파일 글(translate="no")을 뺀 한국어 */
     const korean = (): string[] => {
@@ -526,6 +600,15 @@ describe('3D 모델로 저장 창', () => {
     await until(() => !korean().length);
     await save(translate('닫기', code, true));
     await until(() => !korean().length);
+    props().click();
+    await until(() => !korean().length && tallied().includes(translate('속성으로 느는 크기 {0}', code, true).split('{0}')[0]!.trim()));
+    asked.mockRejectedValue(new Error('gone'));
+    $('.model-dlg').remove();
+    await open(translate('3D 모델로 저장(GLB·STL)', code, true));
+    props().click();
+    await until(() => !korean().length && tallied().includes(translate('속성을 불러오지 못했습니다.', code, true)));
+    await save(translate('닫기', code, true));
+    await until(() => !korean().length && status().includes(translate('속성을 불러오지 못해 담지 않았습니다.', code, true)));
     choose(0, 'stl');
     choose(1, 'whole');
     await until(() => !korean().length);
