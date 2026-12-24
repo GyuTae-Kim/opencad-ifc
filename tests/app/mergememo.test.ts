@@ -121,6 +121,19 @@ it('다시 쓴 짝이 없어 묶기가 꺼져 있어도, 달라진 짝을 쓰겠
   // 이제 새 이름으로 간직했으니 묻지 않고 쓴다
   const c = await (await Bench.of(arch(), steel('구조-v2.ifc', STEEL.map((r): Row => (r[1] === 'L2' ? ['2', 'M2', 3150] : r))))).open();
   expect([c.top, (await c.save()) === text]).toEqual([again(1), true]);
+  c.close();
+  localStorage.clear();
+  // 건물 없이 대지만 짝지은 것도 그 묶기를 켠다. 짝을 고른 뒤 묶기를 껐던 것이라 간직한 묶기에는 없다
+  const land = (name: string): Laid => ({ name: '구조.ifc', text: block(1, 'A동', STEEL, { tag: 'steel', lands: [{ name }] }) });
+  const d = await (await Bench.of(arch(), land('터'))).open();
+  await d.turn(1);
+  await d.choose(1, 'IfcSite', '대지');
+  await d.turn(1);
+  d.close();
+  const e = await (await Bench.of(arch(), land('새 터'))).open();
+  expect([e.join, e.odd(1).length]).toEqual([[false, false], 1]);
+  await e.use(1, 0);
+  expect([e.join, e.picks(1)[0]?.slice(0, 2)]).toEqual([[false, true], ['IfcSite 새 터', '대지 (0 mm)']]);
 });
 
 it('한 번에 되돌리고 다시 쓴다. 되돌린 채 저장해야 간직한 것에서 지운다', async () => {

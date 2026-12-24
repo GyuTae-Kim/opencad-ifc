@@ -208,7 +208,7 @@ export function mergeDialog(host: MergeHost): void {
   const { dlg, body, foot, close } = dialogFrame('겹친 파일과 합쳐 IFC로 저장', 'merge-dlg', () => (off = true));
   const [group, halls] = [h('input', { type: 'checkbox' }), h('input', { type: 'checkbox' })];
   const join = (): MergeRank[] => [...(halls.checked ? (['site', 'building'] as const) : []), ...(group.checked ? (['storey'] as const) : [])];
-  const onlyFor = (on: readonly MergeRank[]): void => void ([group.checked, halls.checked] = [on.includes('storey'), on.includes('building')]);
+  const onlyFor = (on: readonly MergeRank[]): void => void ([group.checked, halls.checked] = [on.includes('storey'), on.some((r) => r !== 'storey')]);
   const memo = new MemoPanel(host.memo, [{ key: '', name: host.name, picks: new Map(), ask: host.ask }, ...host.files], { unit: host.unit, alive: host.alive, join, turn: onlyFor, look: () => void look() });
   const names = new Map([['', host.name], ...host.files.map((f): [string, string] => [f.key, f.name])]);
   const rows = host.files.map((f) => {
