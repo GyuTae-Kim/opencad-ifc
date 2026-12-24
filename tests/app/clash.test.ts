@@ -285,9 +285,10 @@ describe('간섭 탭', () => {
     rows()[0]!.click();
     button('이슈로 적기', panel()).click();
     await until(() => !!document.querySelector('dialog.issue-dlg'));
+    // 지름 100인 관이 두께 200인 벽을 다 지난다: π × 0.05² × 0.2 = 1.571 L
     const [title, about] = [document.querySelector<HTMLInputElement>('dialog input[type="text"]')!.value, document.querySelector<HTMLTextAreaElement>('dialog textarea')!.value];
     expect(title).toBe('간섭: 벽 ↔ 굵은 관');
-    expect(about.split('\n')).toEqual(['파고듦 · 98.1 mm', `1. IfcWall · 벽 · 건축.ifc · GlobalId ${G(20)}`, `2. IfcPipeSegment · 굵은 관 · 설비1.ifc · GlobalId ${G(30)}`]);
+    expect(about.split('\n')).toEqual(['파고듦 · 98.1 mm', '겹친 부피: 1.57 L', `1. IfcWall · 벽 · 건축.ifc · GlobalId ${G(20)}`, `2. IfcPipeSegment · 굵은 관 · 설비1.ifc · GlobalId ${G(30)}`]);
     expect([...document.querySelectorAll<HTMLInputElement>('dialog input[type="text"]')].map((x) => x.value)).toContain('Clash');
     expect([...(inner as unknown as { selected: Set<number> }).selected]).toEqual([rowId(inner, '벽')]);
   });
@@ -353,7 +354,7 @@ describe('간섭 탭', () => {
     expect([head!.split(',').slice(14), pipe!.split(',').slice(11)]).toEqual([['파일 1을 옮긴 만큼', '파일 2를 옮긴 만큼'], ['4.5', expect.any(String), '1.5', '', by]]);
     button('이슈로 적기', panel()).click();
     await until(() => !!document.querySelector('dialog.issue-dlg'));
-    expect(document.querySelector<HTMLTextAreaElement>('dialog textarea')!.value.split('\n').slice(3)).toEqual([`설비1.ifc: ${by}`]);
+    expect(document.querySelector<HTMLTextAreaElement>('dialog textarea')!.value.split('\n').at(-1)).toBe(`설비1.ifc: ${by}`);
   });
   describe('살핌(44차)', () => {
     const badges = (i: number): string[] => [...rows()[i]!.querySelectorAll<HTMLElement>('.badge')].filter((b) => !b.hidden).map((b) => b.textContent!);

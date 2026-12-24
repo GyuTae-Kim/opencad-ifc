@@ -9,7 +9,7 @@
 import type { EntityStore, ExpressId, ProductJob } from '../contracts';
 import type { Mesh3d } from 'opencad-viewer3d';
 import { type Shape, shapeOf } from '../app/clashgeom';
-import { type Axis, type CutWhy, type Layers, type Share, splitLayers } from '../app/layersplit';
+import { type Axis, type CutWhy, type Layers, type Share, splitLayers, type Stack } from '../app/layersplit';
 import { type Gauge, gaugeShape } from '../app/solidgauge';
 import { curvePoints, Geo, type GeomOptions, mappedInfo, newCaches, partNames, placementMatrix } from '../ifc/geom';
 import type { MaterialForm, MaterialName } from '../ifc/model';
@@ -23,24 +23,35 @@ export interface Cut {
   /** 켜의 합과 형상의 두께가 다르면 그 둘(m) */
   layers?: number;
   shape?: number;
+  /** 켜나 이름 붙은 부분이 놓인 자리(62차). 켜로 되었는데 자리를 정하지 못했으면 loose가 까닭. 둘 다 없으면 자리를 가를 것이 없다 */
+  laid?: Laid;
+  loose?: CutWhy;
+}
+/** 자리마다의 재질(적힌 차례). thick은 켜의 두께(m). stack은 켜의 경계(형상의 좌표)이고, 없으면 이름 붙은 부분이라 입체마다 하나의 자리에 든다 */
+export interface Laid {
+  of: (MaterialName & { thick?: number })[];
+  stack?: Stack;
 }
 /** 그물 하나와 그것이 온 항목들 */
 export type Piece = Mesh3d & { from: readonly ExpressId[] };
 
+const word = (n: MaterialName): MaterialName => ({ name: n.name, ...(n.word ? { word: true } : {}) });
+const whole = (n: MaterialName, g: Gauge): Cut => ({ shares: [{ ...word(n), volume: g.is.volume!, area: g.is.face ?? NaN }] });
+/** 형상을 다시 만들지 않아도 정해지는 답 */
+export const cutPlain = (form: MaterialForm, g: Gauge): Cut | null => (form.k === 'one' ? whole(form, g) : form.k === 'many' ? { why: 'spot' } : null);
+
 /** 부피가 정해진 형상 s를 재질마다 나눈다 */
 export function* cutMaterials(store: EntityStore, form: MaterialForm, job: ProductJob, opts: GeomOptions, pieces: readonly Piece[], s: Shape, g: Gauge): Generator<void, Cut> {
   const vol = g.is.volume!;
-  const whole = (n: MaterialName): Cut => ({ shares: [{ name: n.name, ...(n.word ? { word: true } : {}), volume: vol, area: g.is.face ?? NaN }] });
-  if (form.k === 'one') return whole(form);
-  if (form.k === 'many') return { why: 'spot' };
+  if (form.k === 'one' || form.k === 'many') return cutPlain(form, g)!;
   if (form.k === 'parts') return yield* byAspect(store, form.parts, pieces, vol);
   const names = [...new Set(form.layers.map((l) => l.name))];
   const thick = form.layers.map((l) => l.thick * opts.lengthToMetre);
   /** 재질이 하나면 자르지 못해도 부피는 모두 그 재질이다. 켜가 여럿이면 켜마다 더해야 할 넓이는 모른다 */
   const failed = (why: CutWhy, off: Pick<Cut, 'layers' | 'shape'> = {}): Cut => {
-    if (names.length > 1) return { why, ...off };
-    const [all] = whole(form.layers[0]!).shares!;
-    return { ...(form.layers.length > 1 ? { shares: [{ ...all!, area: NaN }], why } : { shares: [all!] }), ...off };
+    if (names.length > 1) return { why, loose: why, ...off };
+    const [all] = whole(form.layers[0]!, g).shares!;
+    return { ...(form.layers.length > 1 ? { shares: [{ ...all!, area: NaN }], why, loose: why } : { shares: [all!] }), ...off };
   };
   if (thick.some((t) => !(t >= 0)) || !thick.some((t) => t > 0)) return failed('spot');
   const of = form.layers.map((l) => names.indexOf(l.name));
@@ -50,25 +61,30 @@ export function* cutMaterials(store: EntityStore, form: MaterialForm, job: Produ
   const r = yield* splitLayers(s.solids.map((x) => x.P), vol, layers, g.plate ?? null);
   if ('why' in r) return failed(r.why, r.why === 'thick' ? { layers: r.layers!, shape: r.shape! } : {});
   return {
-    shares: r.shares.map((x, k) => {
-      const { name, word } = form.layers[of.indexOf(k)]!;
-      return { name, ...(word ? { word } : {}), ...x, thick: sums[k]! };
-    }),
+    shares: r.shares.map((x, k) => ({ ...word(form.layers[of.indexOf(k)]!), ...x, thick: sums[k]! })),
+    ...(r.stack ? { laid: { of: form.layers.map((l, i) => ({ ...word(l), thick: thick[i]! })), stack: r.stack } } : { loose: 'side' }),
   };
 }
 
-/** 이름 붙은 부분마다의 입체. 짝을 찾지 못한 입체가 하나라도 있으면 나누지 않는다 */
-function* byAspect(store: EntityStore, parts: readonly { name: string; at: string }[], pieces: readonly Piece[], vol: number): Generator<void, Cut> {
+/** 이름 붙은 부분마다의 그물. 짝을 찾지 못한 그물이 하나라도 있으면 null */
+export function aspectPieces(store: EntityStore, parts: readonly { name: string; at: string }[], pieces: readonly Piece[]): Map<string, Mesh3d[]> | null {
   const groups = new Map<string, Mesh3d[]>();
   for (const p of pieces) {
     const at = p.from.map((i) => partNames(store, i)).find((x) => x);
     const hit = new Set(parts.filter((c) => c.at && at?.includes(c.at)).map((c) => c.name));
-    if (hit.size !== 1) return { why: 'spot' };
+    if (hit.size !== 1) return null;
     const [name] = hit;
     const list = groups.get(name!);
     if (list) list.push(p);
     else groups.set(name!, [p]);
   }
+  return groups;
+}
+
+/** 이름 붙은 부분마다의 입체를 더한다. 짝을 찾지 못한 입체가 하나라도 있으면 나누지 않는다 */
+function* byAspect(store: EntityStore, parts: readonly { name: string; at: string }[], pieces: readonly Piece[], vol: number): Generator<void, Cut> {
+  const groups = aspectPieces(store, parts, pieces);
+  if (!groups) return { why: 'spot' };
   const shares: NonNullable<Cut['shares']> = [];
   for (const [name, list] of groups) {
     const g = yield* gaugeShape(yield* shapeOf(list), '');
@@ -76,7 +92,7 @@ function* byAspect(store: EntityStore, parts: readonly { name: string; at: strin
   }
   // 입체 하나의 면을 여러 항목에 나눠 적은 형상은 부분마다 닫혀 있지 않다
   const sum = shares.reduce((t, x) => t + x.volume, 0);
-  return Math.abs(sum - vol) <= 1e-6 * vol ? { shares } : { why: 'spot' };
+  return Math.abs(sum - vol) <= 1e-6 * vol ? { shares, laid: { of: shares.map(({ name }) => ({ name })) } } : { why: 'spot' };
 }
 
 /** 켜를 쌓는 축들(장면 좌표). 축 번호는 배치의 x · y · z이고, z면 돌출 입체마다 그 Position의 z축이다 */

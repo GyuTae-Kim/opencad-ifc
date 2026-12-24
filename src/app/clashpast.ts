@@ -12,7 +12,7 @@
  * 51차까지의 앱은 속 빈 설비의 깊이를 살의 두께로 적기도 했다(52차). 그 CSV의 값은 지금 짝을 그때의 셈으로 잰 것(clash.ts raw)과 견줘, 셈이 바뀐 것을 「달라짐」이라 하지 않는다.
  * 최소 깊이가 달랐거나 적히지 않아 그때의 셈을 알 수 없으면, 두 셈 가운데 하나와 같을 때만 「그대로」이고 아니면 「알 수 없음」이다
  */
-import { fits, LEAST, mmCell, picked, sheetOf, strictest, withTerms, type ClashResult, type ClashRow, type Rule } from './clash';
+import { fits, LEAST, mmCell, picked, sheetOf, strictest, withTerms, type ClashResult, type ClashRow, type MoreCells, type Rule } from './clash';
 import { pairKey } from './clashseen';
 import { fmtCount } from './format';
 import { columns, keeper, numberOf, plain, plainHead, termsIn, type Head, type PastSide } from './pastcsv';
@@ -315,10 +315,10 @@ export async function* comparePast(r: ClashResult, past: Past, guids: ReadonlyMa
  * 견준 결과의 CSV(46차): 갈래의 차례로 모든 짝을 적는다. 칸 이름이 저장하는 CSV와 같은 것은 그대로이고 앞에 상태, 값 뒤에 앞의 값과 까닭을 더한다.
  * 지금 없는 짝은 지금의 값·꼴·자리를 비운다. 그 요소가 있는 파일의 이름이 바뀌었으면 지금 이름으로 적는다(다음에 옛 이름과 새 이름을 두 판으로 보지 않게). seen은 살핀 때의 값을 짝 열쇠로 찾는 일
  */
-export async function turnsCsv(d: Diff, r: ClashResult, shift: readonly number[], text: (ko: string) => string, seen: { at(key: string | null, depth?: number, raw?: number): number | undefined; keyOf(x: ClashRow): string | null }): Promise<string> {
+export async function turnsCsv(d: Diff, r: ClashResult, shift: readonly number[], text: (ko: string) => string, seen: { at(key: string | null, depth?: number, raw?: number): number | undefined; keyOf(x: ClashRow): string | null }, more?: MoreCells): Promise<string> {
   const { rows, near } = d.past;
   const all = GROUPS.flatMap((g) => d.groups[g].map((i) => ({ g, i })));
-  const { head, cells } = await sheetOf(r, all.flatMap(({ i }) => (i < 0 ? [] : [r.row(i)])), shift, text, (x) => seen.at(seen.keyOf(x), x.depth, x.raw));
+  const { head, cells } = await sheetOf(r, all.flatMap(({ i }) => (i < 0 ? [] : [r.row(i)])), shift, text, (x) => seen.at(seen.keyOf(x), x.depth, x.raw), more);
   const gone = (j: number): (string | number)[] => {
     const { why, sides } = rows[j]!;
     const own = ['', '', why, ...sides.flatMap((s, i) => [r.files[d.at[j * 2 + i]!]?.name ?? s.file, s.cls, s.name, s.guid])];

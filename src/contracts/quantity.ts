@@ -92,13 +92,36 @@ export interface ShapeOverlap {
   /** 겹친 요소 짝의 수 */
   pairs: number;
   unit: string;
-  /** 재질 사이마다: 같음 · 정할 수 없음(재질이 없거나, 켜로 되어 일부만 같음) · 다름. 더하면 volume과 pairs다 */
+  /** 재질 사이마다: 같음 · 정할 수 없음(재질이 없거나, 켜의 자리를 몰라 일부만 같음) · 다름. 부피를 더하면 volume이다. 켜마다 사이가 다른 짝은 저마다 센다(62차) */
   kinds: { same: OverlapPart; unsure: OverlapPart; other: OverlapPart };
   /** 부피를 비워 보지 못한 요소 수 */
   left: number;
   /** 줄 번호를 함께 물었을 때(58차): 일람표의 줄마다 그 줄의 요소끼리 겹친 부피. across는 서로 다른 줄의 요소끼리 겹친 것으로, 어느 줄에도 들지 않는다. 모두 더하면 volume이다 */
   rows?: number[];
   across?: OverlapPart;
+  /** 켜가 놓인 자리를 정하지 못해 어느 줄의 것인지 모르는 것(62차 — 재질마다 나눈 표에서만) */
+  loose?: OverlapPart;
+}
+/** 일람표의 줄(58차): 요소 ids마다 든 줄 번호. 재질마다 나뉜 요소는 ids에 여러 번 들고, of가 그 재질(names의 번호)이다(62차) */
+export interface OverlapRows {
+  rows: Uint32Array;
+  of?: Uint32Array;
+  names?: string[];
+}
+/** 요소 하나의 겹친 곳을 화면 쪽에서 셈할 형상(질의 solids — 62차): 다른 파일의 요소와도 견준다. 좌표는 그 파일의 장면 좌표(m) */
+export interface LapSolid {
+  /** 부피를 비운 까닭(사전 열쇠). 있으면 형상이 없다 */
+  why?: string;
+  /** 입체마다의 삼각형(아홉 수씩)과, 거기 더하면 장면 좌표가 되는 자리 */
+  solids: Float64Array[];
+  at: [number, number, number];
+  /** 켜나 이름 붙은 부분마다의 재질(적힌 차례)과 켜의 두께(m) */
+  parts?: { name: string; word?: true; thick?: number }[];
+  /** 켜의 경계: n과의 곱이 cuts.at[k]를 넘는 곳이 parts[k + 1]부터다(형상의 좌표). 없으면 of가 입체마다의 parts 번호다 */
+  cuts?: { n: [number, number, number]; at: number[] };
+  of?: number[];
+  /** 켜나 이름 붙은 부분으로 되었는데 그 자리를 정하지 못한 까닭(사전 열쇠). 부피를 비웠으면 그 까닭이다 */
+  loose?: string;
 }
 export interface OverlapPart {
   volume: number;

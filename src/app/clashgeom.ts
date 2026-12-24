@@ -279,7 +279,7 @@ export function soup(P: Float64Array): Soup {
   return { n, P, N, box, tree: null };
 }
 
-export function* treeOf(s: Soup): Generator<void, BoxTree> {
+export function* treeOf(s: Pick<Soup, 'n' | 'P' | 'tree'>): Generator<void, BoxTree> {
   if (s.tree) return s.tree;
   const B = new Float64Array(s.n * 6);
   for (let t = 0; t < s.n; t++)

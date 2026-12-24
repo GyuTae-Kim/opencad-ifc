@@ -8,7 +8,6 @@
 import type { ModelIndexData, ScheduleResult } from '../contracts';
 import { Cancelled, ModelClient, ModelError, openErrorSource, type Stage } from '../app/client';
 import { csvBlob, exportName, lapColumn, scheduleCsv } from '../app/csv';
-import { LAP_SPREAD } from '../app/lapview';
 import { DIAGNOSTIC_TEXT } from '../app/panels';
 import { ALL_ELEMENTS, scheduleSpec } from '../app/schedulespec';
 import { uiText } from '../app/screen';
@@ -91,7 +90,7 @@ export class CsvMaker {
       if (col >= 0) {
         const of = result.members;
         const watch = { progress: (f: number) => progress(0.95 + 0.05 * f) };
-        result.overlap = { col, lap: await this.client.overlap(of?.ids ?? (await this.client.search(spec.filter)), watch, of?.rows) };
+        result.overlap = { col, lap: await this.client.overlap(of?.ids ?? (await this.client.search(spec.filter)), watch, of) };
       }
     } catch (e) {
       if (e instanceof ConvertFailed || e instanceof Cancelled) throw e;
@@ -109,9 +108,9 @@ export class CsvMaker {
     if (result.whole) warnings.push({ code: 'shape-whole', text: '재질마다 나누지 못한 요소', count: result.whole.reduce((n, [, k]) => n + k, 0) });
     if (result.undivided) warnings.push({ code: 'shape-undivided', text: '재질마다 나눌 수 없어 비운 합계', count: result.undivided.length });
     if (result.overlap) {
-      const { pairs, left } = result.overlap.lap;
+      const { pairs, left, loose } = result.overlap.lap;
       warnings.push(pairs ? { code: 'lap-pairs', text: '겹친 짝', count: pairs, plain: true } : { code: 'lap-none', text: '겹친 곳 없음', plain: true });
-      if (pairs && result.spread) warnings.push({ code: 'lap-spread', text: LAP_SPREAD, plain: true });
+      if (loose) warnings.push({ code: 'lap-loose', text: '어느 재질의 켜와 겹쳤는지 정할 수 없는 짝', count: loose.pairs });
       if (left) warnings.push({ code: 'lap-left', text: '부피를 비워 겹친 곳을 보지 않은 요소', count: left });
     }
     return { blob: csvBlob(scheduleCsv(result, uiText)), name: exportName(file.name, 'schedule', 'csv'), rows: result.rows.length, elements: t.cls === ALL_ELEMENTS ? elementCount(result, grouped) : undefined, warnings };

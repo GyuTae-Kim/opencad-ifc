@@ -468,10 +468,13 @@ export const runsOf = (r: PassResult, x: Hole): number[] => [...new Set((isJoin(
 /**
  * 저장할 표. shift는 첫 모형의 원점 — 자리는 모형 좌표(m). 구멍 요청이 있으면 맞춘 것을(48차), 옮겨 견준 파일이 있으면 옮긴 만큼을 뒤에 더한다.
  * 묶었으면(joined — 50차) 묶은 구멍 한 줄 아래에 거기 든 자리마다 묶지 않았을 때와 같은 한 줄을 적고, 끝에 줄의 뜻과 묶은 구멍을 더한다: 앞 결과와 견줄 때는 늘 자리마다 견준다(passpast.ts)
+ * layers를 주면(62차) 그 답(지나는 켜)을 한 칸 더한다. 켜로 된 부재가 하나도 없으면 칸도 없다
  */
-export async function passSheet(r: PassResult, list: readonly Hole[], spare: number, shift: readonly number[], text: (ko: string) => string, joined: Joined | null = null): Promise<(string | number)[][]> {
+export async function passSheet(r: PassResult, list: readonly Hole[], spare: number, shift: readonly number[], text: (ko: string) => string, joined: Joined | null = null, layers?: (list: readonly Hole[]) => Promise<readonly string[]>): Promise<(string | number)[][]> {
   const lines = list.flatMap((x): Hole[] => (isJoin(x) ? [x, ...x.rows.map((i) => r.list[i]!)] : [x]));
   const whom = whomOf(r, await guidsOf(r, lines.flatMap((x) => [x.part, x.run, x.also, x.ask].filter((e) => e >= 0))));
+  const told = (await layers?.(lines)) ?? [];
+  const layered = told.some(Boolean);
   const meters = (at: readonly number[]): number[] => at.map((v, k) => Number((v + shift[k]!).toFixed(3)));
   const numbers = new Map<PassRow, number>([...(joined?.by.values() ?? [])].map(({ hole, no }) => [hole, no]));
   const joinCells = (x: Hole): (string | number)[] => {
@@ -484,8 +487,8 @@ export async function passSheet(r: PassResult, list: readonly Hole[], spare: num
   const shifted = r.files.some((f) => f.moved);
   const by = (e: number): string => text((e < 0 ? '' : r.files[r.file[e]!]!.moved) ?? '');
   return [
-    [...HEAD, ...(r.asked ? ['구멍 요청', '요청 파일', '요청 이름', '요청 GlobalId', ...(shifted ? ['요청 파일을 옮긴 만큼'] : [])] : []), ...(shifted ? ['부재 파일을 옮긴 만큼', '설비 파일을 옮긴 만큼'] : []), ...(joined ? JOIN_HEAD : [])].map(text),
-    ...lines.map((x) => {
+    [...HEAD, ...(r.asked ? ['구멍 요청', '요청 파일', '요청 이름', '요청 GlobalId', ...(shifted ? ['요청 파일을 옮긴 만큼'] : [])] : []), ...(shifted ? ['부재 파일을 옮긴 만큼', '설비 파일을 옮긴 만큼'] : []), ...(layered ? ['지나는 켜'] : []), ...(joined ? JOIN_HEAD : [])].map(text),
+    ...lines.map((x, i) => {
       const need = needed(x, spare);
       // 두께를 모르면(굽은 벽) 크기는 관에 수직인 단면의 것이라, 구멍의 크기는 적지 않는다
       const known = !!x.t;
@@ -512,6 +515,7 @@ export async function passSheet(r: PassResult, list: readonly Hole[], spare: num
         ...meters(x.at),
         ...(r.asked ? [x.fit ? text(FITS[x.fit]) : '', ...whom(x.ask).filter((_, i) => i !== 1), ...(shifted ? [by(x.ask)] : [])] : []),
         ...(shifted ? [by(x.part), isJoin(x) ? [...new Set(runs.map(by))].join(' + ') : by(x.run)] : []),
+        ...(layered ? [told[i]!] : []),
         ...joinCells(x),
       ];
     }),

@@ -4,6 +4,7 @@ import type { ExpressId, ModelId, SchemaId } from './ids';
 import type { IdsFacet, IdsNeed } from './idscheck';
 import type { MergeStep } from './merge';
 import type { Filter, ModelIndexData, PropPath, ScheduleSpec } from './model';
+import type { OverlapRows } from './quantity';
 
 /** 화면 → 모델 워커 */
 export type ToModel =
@@ -31,8 +32,10 @@ export type Query =
   /** 요소들의 형상에서 셈한 수량(ShapeQuantity[] — 53차). 다 셈하기 전이면 Measuring을 주고, 같은 질의를 다시 받으면 잇는다. schedule·colorBy도 형상 경로가 있으면 그렇다 */
   /** split: 재질마다 나눈 몫까지(56차) */
   | { q: 'measure'; ids: Uint32Array; split?: boolean }
-  /** 요소끼리 겹친 곳의 부피(ShapeOverlap — 57차). measure처럼 다 셈하기 전이면 Measuring을 준다. ids가 비면 하던 셈을 버린다. rows는 ids마다의 일람표 줄 번호(58차) */
-  | { q: 'overlap'; ids: Uint32Array; rows?: Uint32Array }
+  /** 요소끼리 겹친 곳의 부피(ShapeOverlap — 57차). measure처럼 다 셈하기 전이면 Measuring을 준다. ids가 비면 하던 셈을 버린다. lines는 ids마다의 일람표 줄(58차) */
+  | { q: 'overlap'; ids: Uint32Array; lines?: OverlapRows }
+  /** 간섭 탭에서 겹친 부피를 셈할 요소들의 형상과 켜의 자리(LapSolid[] — 62차). measure처럼 다 셈하기 전이면 Measuring을 준다 */
+  | { q: 'solids'; ids: Uint32Array }
   /** 존·시스템·그룹(id)에 든 요소들(안에 든 그룹의 것까지 — 37차) */
   | { q: 'members'; id: ExpressId }
   /** 두 판 견주기(39차): 요소마다의 견줄 자료(ElementDigest[]). ids가 비면 지문의 기억을 버린다 */

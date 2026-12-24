@@ -551,11 +551,13 @@ export async function guidsOf(r: Members, elements: Iterable<number>): Promise<M
 export const ruleText = ({ classes, gap }: Rule, text: (ko: string) => string): string => `${classes.map((c) => text(PICKS.find(([v]) => v === c)?.[1] ?? c)).join(' ↔ ')} · ${gapText(gap)}`;
 
 type Cell = string | number;
+/** 표에 더할 칸들: 적을 짝들을 주면 머리(사전 열쇠)와 짝마다의 칸 */
+export type MoreCells = (list: readonly ClashRow[]) => { head: string[]; cells(x: ClashRow): Cell[] };
 /**
  * 저장할 표의 머리와 짝마다의 칸. 떨어진 짝이면 깊이 대신 거리와 두 점을 적는다. shift는 첫 모형의 원점 — 자리는 모형 좌표(m).
- * 있을 때만 뒤에 더하는 칸: 보기에서 옮겨 견준 파일이 있으면 옮긴 만큼(44차), 규칙이 여럿이면 걸린 규칙, seen을 주면 살핀 때의 값(맨 끝 — 46차)
+ * 있을 때만 뒤에 더하는 칸: 보기에서 옮겨 견준 파일이 있으면 옮긴 만큼(44차), 규칙이 여럿이면 걸린 규칙, 겹친 부피를 쟀으면 그것과 켜(more — 62차, laplayers.ts), seen을 주면 살핀 때의 값(맨 끝 — 46차)
  */
-export async function sheetOf(r: ClashResult, list: readonly ClashRow[], shift: readonly number[], text: (ko: string) => string, seen?: (x: ClashRow) => number | undefined): Promise<{ head: string[]; cells(x: ClashRow): Cell[] }> {
+export async function sheetOf(r: ClashResult, list: readonly ClashRow[], shift: readonly number[], text: (ko: string) => string, seen?: (x: ClashRow) => number | undefined, more?: MoreCells): Promise<{ head: string[]; cells(x: ClashRow): Cell[] }> {
   const ids = new Set<number>();
   for (const x of list) ids.add(x.a).add(x.b);
   const guids = await guidsOf(r, ids);
@@ -569,11 +571,13 @@ export async function sheetOf(r: ClashResult, list: readonly ClashRow[], shift: 
   if (moved) head.push('파일 1을 옮긴 만큼', '파일 2를 옮긴 만큼');
   const many = r.rules.length > 1;
   if (many) head.push('걸린 규칙');
+  const extra = more?.(list);
+  if (extra) head.push(...extra.head);
   if (seen) head.push(far ? '살핀 거리 (mm)' : '살핀 깊이 (mm)');
   const by = (e: number): string => text(r.files[r.file[e]!]!.moved ?? '');
   return {
     head: head.map(text),
-    cells: (x) => [far || x.depth > 0 ? Number(Math.abs(x.depth * 1000).toFixed(1)) : '', text(KINDS[x.kind]), x.why ? text(WHYS[x.why]!) : '', ...whom(x.a), ...whom(x.b), ...[...x.at, ...(x.to ?? [])].map((v, k) => Number((v + shift[k % 3]!).toFixed(3))), ...(moved ? [by(x.a), by(x.b)] : []), ...(many ? [ruleText(r.rules[r.rule(x.a, x.b)]!, text)] : []), ...(seen ? [mmCell(seen(x))] : [])],
+    cells: (x) => [far || x.depth > 0 ? Number(Math.abs(x.depth * 1000).toFixed(1)) : '', text(KINDS[x.kind]), x.why ? text(WHYS[x.why]!) : '', ...whom(x.a), ...whom(x.b), ...[...x.at, ...(x.to ?? [])].map((v, k) => Number((v + shift[k % 3]!).toFixed(3))), ...(moved ? [by(x.a), by(x.b)] : []), ...(many ? [ruleText(r.rules[r.rule(x.a, x.b)]!, text)] : []), ...(extra?.cells(x) ?? []), ...(seen ? [mmCell(seen(x))] : [])],
   };
 }
 /** 살핀 때의 값(떨어진 짝은 -를 붙여 기억한다) */
@@ -582,9 +586,9 @@ export const mmCell = (v: number | undefined): Cell => (v === undefined ? '' : M
 export const withTerms = (head: string[], rows: Cell[][], text: (ko: string) => string, terms?: object): string => toCsv(terms ? [[...head, `${text('찾은 조건')} ${JSON.stringify(terms)}`], ...rows.map((x) => [...x, ''])] : [head, ...rows]);
 
 /** 결과 CSV */
-export async function clashCsv(r: ClashResult, rows: Iterable<number>, shift: readonly number[], text: (ko: string) => string, terms?: object, seen?: (x: ClashRow) => number | undefined): Promise<string> {
+export async function clashCsv(r: ClashResult, rows: Iterable<number>, shift: readonly number[], text: (ko: string) => string, terms?: object, seen?: (x: ClashRow) => number | undefined, more?: MoreCells): Promise<string> {
   const list = Array.from(rows, (i) => r.row(i));
-  const { head, cells } = await sheetOf(r, list, shift, text, seen);
+  const { head, cells } = await sheetOf(r, list, shift, text, seen, more);
   return withTerms(head, list.map(cells), text, terms);
 }
 

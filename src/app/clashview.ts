@@ -6,12 +6,13 @@
  * 47차: 「관통 자리」를 고르면 관이 벽·바닥을 지나는 자리를 찾는다(목록은 passview.ts, 셈은 pass.ts). 견줄 파일·요소를 고르고 색으로 짚는 일이 같아 이 탭의 한 갈래로 둔다.
  * 48차: 견줄 파일에 구멍 요청이 있으면 관통 자리의 결과에서 요청의 목록도 본다(askview.ts).
  * 49차: 관통 자리와 구멍 요청도 앞에 저장한 CSV와 견준다. 견주는 셈과 읽기는 CSV를 고를 때 받는다(pasts.ts).
+ * 62차: 겹친 짝의 부피와, 켜로 된 요소에서는 어느 켜와 얼마나 겹쳤는지를 잰다. 줄을 펼치거나 이슈로 적으면 그 짝만, 「겹친 부피 재기」를 누르면 보이는 짝을 모두(laplayers.ts — 처음 잴 때 받는다).
  * 셈은 clash.ts, 깊이는 clashgeom.ts, 거리는 gapgeom.ts. 앱에 손대는 일은 ClashHost로만. 탭을 열 때 나눠 받는다.
  */
 import type { Viewer3d } from 'opencad-viewer3d';
 import type { Rgba } from '../contracts';
 import type { BcfTopic } from './bcf';
-import { clashCsv, depthText, guidsOf, inTurns, KINDS, LEAST, named, PICKS, ruleText, runClashes, sizeText, viewRadius, WHYS, type ClashAsk, type ClashFile, type ClashResult, type ClashRow, type ClassPick, type FilePick, type Members, type Rule } from './clash';
+import { clashCsv, depthText, guidsOf, inTurns, KINDS, LEAST, named, PICKS, ruleText, runClashes, sizeText, viewRadius, WHYS, type ClashAsk, type ClashFile, type ClashResult, type ClashRow, type ClassPick, type FilePick, type Members, type MoreCells, type Rule } from './clash';
 import { pastWho, saveSheet, type PassKit } from './askview';
 import { aim, MOST } from './clashaim';
 import { finish, trianglesOf } from './clashgeom';
@@ -20,6 +21,8 @@ import { NEAR_KEY, pairKey, SeenPairs, type SeenState } from './clashseen';
 import { data, h } from './dom';
 import { fmtCount, readNumber } from './format';
 import { runPasses } from './pass';
+import type { CrossedLayers, Into } from './laplayers';
+import { hasVolume, lapSheet, lapText, layerNodes, LAYERS, NOT_DONE, partsLine, whyLine, type PairLap } from './laptext';
 import type { PassPast } from './passpast';
 import { PassList, type PassKeep } from './passview';
 import { action, foldRow, longList, type ResultHost } from './results';
@@ -135,6 +138,11 @@ const TURNS: Record<Group, [chip: (n: string) => string, about: string]> = {
   same: [(n) => `그대로 ${n}개`, '앞과 같은 짝입니다. 깊이나 거리의 차이가 1 mm보다 작습니다.'],
 };
 
+/** 짝의 겹친 부피를 적어 두는 열쇠. 살핌 표시의 열쇠(GlobalId)와 섞이지 않는다 */
+const lapKey = (x: Pick<ClashRow, 'a' | 'b'>): string => `lap ${x.a} ${x.b}`;
+/** 겹친 부피를 재는 기능. 받지 못하면 null이고 다음에 다시 받는다 */
+const lapPart = (): Promise<typeof import('./laplayers') | null> => import('./laplayers').catch(() => null);
+
 const keyOf = (files: readonly ClashFile[]): string => files.map((f) => f.k).join();
 
 export class ClashPanel {
@@ -181,6 +189,13 @@ export class ClashPanel {
   private pasts: typeof import('./pasts') | null = null;
   private group: Group = 'new';
   private twice = new Set<string>();
+  /** 겹친 부피를 잰 짝(재지 못했으면 null)과, 찾을 때의 파일마다의 자리(그 뒤에 옮겨도 찾은 것과 같은 자리에서 잰다) */
+  private laps = new Map<string, PairLap | null>();
+  private intos: Into[] = [];
+  private crossed: CrossedLayers | null = null;
+  /** 보이는 짝을 모두 재는 일과 그 진행. asked면 「겹친 부피 재기」를 눌러 CSV에도 적는다 */
+  private lapping: { stop: boolean; at: number } | null = null;
+  private asked = false;
   private readonly input = h('input', { type: 'file', accept: '.csv,.txt,text/csv', hidden: true, 'aria-hidden': 'true', tabindex: -1 });
 
   constructor(private readonly host: ClashHost) {
@@ -195,6 +210,7 @@ export class ClashPanel {
   /** 모형을 닫을 때 */
   close(): void {
     this.stop();
+    this.unlap();
     this.result = this.past = this.diff = this.passes = null;
     this.ask = { ...this.ask, files: 'across' };
     this.draw();
@@ -214,6 +230,7 @@ export class ClashPanel {
     // 결과에 든 파일을 걷었으면 그 줄들은 가리킬 것이 없다
     if (found()?.files.some((f) => !has(f.k))) {
       this.host.spot(null);
+      this.unlap();
       this.result = this.diff = this.passes = null;
     }
     if (typeof this.ask.files !== 'string' && !this.ask.files.every(has)) this.ask = { ...this.ask, files: 'across' };
@@ -277,10 +294,12 @@ export class ClashPanel {
     const { job, bar } = this.busy(through ? '관통 자리를 찾는 중' : '간섭을 찾는 중');
     if (ask.files === 'across' && files.length < 2) ask = { ...ask, files: 'within' };
     const [progress, stopped] = [(f: number): void => void (bar.value = f), (): boolean => job.stop];
+    const intos = files.map((f) => f.place?.().into);
     try {
       if (through) {
         const r = await runPasses(files, ask, progress, stopped);
         if (job.stop || !r) return;
+        this.unlap(intos);
         this.result = this.diff = null;
         this.passes = new PassList(r, this.kit(), this.spare);
         this.stale = false;
@@ -292,6 +311,7 @@ export class ClashPanel {
         const guids = await this.known(r);
         if (job.stop) return;
         this.guids = guids;
+        this.unlap(intos);
         this.result = r;
         this.diff = this.passes = null;
         this.stale = false;
@@ -415,7 +435,120 @@ export class ClashPanel {
         this.ask = { ...this.ask, ...r.ask };
         void this.run(this.ask);
       },
+      layers: async (r, list) => {
+        const part = await lapPart();
+        this.crossed ??= part && new part.CrossedLayers(r, this.intos);
+        return (await this.crossed?.of(list)) ?? list.map(() => null);
+      },
     };
+  }
+
+  // ───────────────────────── 겹친 부피(62차) ─────────────────────────
+
+  /** 결과가 바뀌면 잰 것을 버린다. 재던 일도 그만둔다 */
+  private unlap(intos: Into[] = []): void {
+    if (this.lapping) this.lapping.stop = true;
+    this.lapping = this.crossed = null;
+    this.laps = new Map();
+    this.asked = false;
+    this.intos = intos;
+  }
+
+  /** 아직 재지 않은 짝들을 차례로 잰다. 줄이 보이면 재는 대로 적는다 */
+  private async measure(r: ClashResult, rows: readonly ClashRow[], progress: (f: number) => void, stopped: () => boolean): Promise<void> {
+    const { laps } = this;
+    const left = rows.filter((x) => !laps.get(lapKey(x)));
+    const gone = (): boolean => stopped() || this.laps !== laps;
+    const put = (x: ClashRow, lap: PairLap | null): void => {
+      laps.set(lapKey(x), lap);
+      for (const write of this.marks.get(lapKey(x)) ?? []) write();
+    };
+    const part = left.length ? await lapPart() : null;
+    if (!left.length || gone()) return;
+    try {
+      if (part) await part.measurePairs(r, this.intos, left, (i, lap) => put(left[i]!, lap), progress, gone);
+    } finally {
+      // 받지 못했거나 도중에 멈춘 것을 「재는 중」으로 남기지 않는다. 그만둔 것은 재지 않은 것이다
+      if (!gone()) for (const x of left) if (!laps.has(lapKey(x))) put(x, null);
+    }
+  }
+
+  /** 보이는 짝을 모두 재는 단추. 다시 그려도 재던 일은 이어진다 */
+  private lapTool(r: ClashResult, rows: () => ClashRow[]): HTMLElement {
+    const line = h('span', { role: 'status' });
+    const write = (...said: string[]): void => {
+      const job = this.lapping;
+      act.textContent = job ? '그만두기' : '겹친 부피 재기';
+      line.replaceChildren(...(job ? [`겹친 부피를 재는 중… ${Math.floor(job.at * 100)}%`] : said).flatMap((t, i) => [i ? ' ' : '', h('span', {}, t)]));
+    };
+    // 단추 하나가 「재기」와 「그만두기」를 번갈아 맡아, 키보드로 누른 자리의 초점이 그대로 남는다
+    const act = action(
+      '',
+      () => {
+        if (this.lapping) {
+          this.lapping.stop = true;
+          this.lapping = null;
+          return tell();
+        }
+        const job = (this.lapping = { stop: false, at: 0 });
+        this.asked = true;
+        const list = rows();
+        tell();
+        void this.measure(r, list, (f) => {
+          job.at = f;
+          if (!job.stop) tell();
+        }, () => job.stop).catch(() => undefined).then(() => {
+          if (job.stop) return;
+          this.lapping = null;
+          const blank = list.filter((x) => this.laps.get(lapKey(x))?.volume === undefined).length;
+          tell(`짝 ${fmtCount(list.length - blank)}개의 겹친 부피를 쟀습니다.`, ...(blank ? [`재지 못한 짝 ${fmtCount(blank)}개는 줄을 펼치면 까닭이 나옵니다.`] : []));
+        });
+      },
+      { title: '보이는 짝마다 겹친 부피를 잽니다. 켜로 된 요소면 어느 켜와 얼마나 겹쳤는지도 적습니다. 잰 뒤에 저장한 CSV에도 들어갑니다' },
+    );
+    const tell = (...said: string[]): void => this.told(...said);
+    this.told = write;
+    write();
+    return h('div', { class: 'note lap' }, act, ' ', line);
+  }
+  /** 지금 보이는 단추 옆의 글을 다시 쓴다 */
+  private told: (...said: string[]) => void = () => undefined;
+
+  /** 잰 것을 적는 자리들: 목록의 부피와 두 요소의 켜 */
+  private lapBadges(x: ClashRow): { size: HTMLElement; layers: [HTMLElement, HTMLElement] } {
+    const size = h('span', { class: 'badge clash-plain', translate: 'no' });
+    const layers: [HTMLElement, HTMLElement] = [h('span', { class: 'clash-layers' }), h('span', { class: 'clash-layers' })];
+    this.watch(lapKey(x), () => {
+      const l = this.laps.get(lapKey(x));
+      const text = l && hasVolume(l) ? lapText(l) : null;
+      size.hidden = !text;
+      size.textContent = text?.size ?? '';
+      layers.forEach((el, i) => {
+        const s = text?.sides[i] ?? null;
+        el.hidden = !s;
+        el.replaceChildren(...(s ? layerNodes(s) : []));
+      });
+    });
+    return { size, layers };
+  }
+
+  /** 펼친 표의 겹친 부피와 켜의 줄들. 아직이면 이 짝만 잰다 */
+  private lapLines(r: ClashResult, x: ClashRow): HTMLElement {
+    const body = h('tbody');
+    const line = (label: string, ...cells: (Node | string)[]): HTMLElement => h('tr', {}, h('th', { scope: 'row' }, label), h('td', {}, ...cells));
+    const name = (e: number): HTMLElement => data(named(r, e).name || `#${r.id[e]}`);
+    this.watch(lapKey(x), () => {
+      const l = this.laps.get(lapKey(x));
+      if (!l) return body.replaceChildren(line('겹친 부피', h('span', { role: 'status' }, l === null ? NOT_DONE : '재는 중…')));
+      if (!hasVolume(l)) return body.replaceChildren(line('겹친 부피', h('span', {}, NOT_DONE), ...l.why!.flatMap((w, i) => (w ? [h('div', {}, name(i ? x.b : x.a), ': ', h('span', {}, w))] : []))));
+      const { size, sides } = lapText(l);
+      body.replaceChildren(
+        line('겹친 부피', h('span', { translate: 'no' }, size)),
+        ...sides.flatMap((s, i) => (s ? [line(Array.isArray(s) && s.length && s.every((p) => !p.thick) ? '겹친 부분' : '겹친 켜', h('div', {}, name(i ? x.b : x.a)), ...(typeof s === 'string' ? [h('div', {}, ...layerNodes(s))] : s.map((p) => h('div', {}, ...layerNodes([p])))))] : [])),
+      );
+    });
+    if (!this.laps.has(lapKey(x))) void this.measure(r, [x], () => undefined, () => false).catch(() => undefined);
+    return body;
   }
 
   /** 앞에 찾은 조건으로 찾는다. 그때의 파일이 지금 없으면 다른 파일끼리 */
@@ -577,6 +710,7 @@ export class ClashPanel {
               hide,
               save,
             ),
+            ...(r.ask.gap || !pairs ? [] : [this.lapTool(r, () => shown().map((i) => r.row(i)))]),
           ]
         : []),
       ...(this.diff ? [] : [body]),
@@ -634,6 +768,7 @@ export class ClashPanel {
       ...d.notes.map((t) => h('p', { class: 'note' }, t)),
       ...this.offer(d.past),
       h('div', { class: 'compare-acts' }, terms && d.apart ? action('앞 조건으로 찾기', () => this.again(terms), { title: '파일·요소·값을 앞에 찾을 때와 같게 고르고 다시 찾습니다' }) : null, save, this.leave()),
+      ...(r.ask.gap || !r.count ? [] : [this.lapTool(r, () => d.groups[this.group].flatMap((i) => (i < 0 ? [] : [r.row(i)])))]),
       h('div', { class: 'compare-acts', role: 'group', 'aria-label': '결과로 거르기' }, ...chips.filter((_, i) => d.groups[GROUPS[i]!].length || GROUPS[i] !== 'lapped')),
       about,
       list,
@@ -904,11 +1039,14 @@ export class ClashPanel {
     const key = this.keyOf(x);
     const seen = h('span', { class: 'badge clash-plain' });
     const rule = r.rules.length > 1 ? r.rules[r.rule(x.a, x.b)]! : null;
+    const lap = x.to ? null : this.lapBadges(x);
     const li = foldRow(
       [
-        h('span', { class: 'compare-line' }, h('span', { class: 'badge clash-depth', translate: 'no' }, sizeText(x)), h('span', { class: 'badge clash-plain' }, SHORT[chipOf(x)]), x.why ? h('span', { class: 'badge clash-plain' }, w.usual) : null, seen, this.issueBadge(key)),
+        h('span', { class: 'compare-line' }, h('span', { class: 'badge clash-depth', translate: 'no' }, sizeText(x)), lap && lap.size, h('span', { class: 'badge clash-plain' }, SHORT[chipOf(x)]), x.why ? h('span', { class: 'badge clash-plain' }, w.usual) : null, seen, this.issueBadge(key)),
         this.who(r, x.a, COLORS[0]),
+        lap && lap.layers[0],
         this.who(r, x.b, COLORS[1]),
+        lap && lap.layers[1],
         rule && h('span', { class: 'sub' }, ...this.rule(rule)),
         more,
       ],
@@ -939,6 +1077,7 @@ export class ClashPanel {
               x.why ? line(w.usual, WHYS[x.why]!) : null,
               line(x.to ? '가장 가까운 두 점' : '자리', ...(x.to ? [x.at, x.to] : [x.at]).map((p) => h('div', { translate: 'no' }, `${p.map((v, k) => (v + shift[k]!).toFixed(3)).join(', ')} m`))),
             ),
+            lap && this.lapLines(r, x),
             this.issueLines(key),
           ),
           h(
@@ -1044,19 +1183,28 @@ export class ClashPanel {
 
   private async issue(r: ClashResult, x: ClashRow): Promise<void> {
     const guids = await guidsOf(r, [x.a, x.b]);
+    if (!x.to) await this.measure(r, [x], () => undefined, () => false).catch(() => undefined);
     if (this.result !== r) return;
+    const lap = this.laps.get(lapKey(x));
+    const text = lap && hasVolume(lap) ? lapText(lap) : null;
+    const laps = text
+      ? [`${uiText('겹친 부피')}: ${text.size}`, ...text.sides.flatMap((s, i) => (s ? [`${uiText(LAYERS[i]!)}: ${partsLine(s, uiText)}`] : []))]
+      : lap
+        ? [`${uiText('겹친 부피')}: ${uiText(NOT_DONE)} (${whyLine(lap, uiText)})`]
+        : [];
     const both = [x.a, x.b].map((e) => named(r, e));
     const say = both.map((o, i) => [`${i + 1}. ${o.cls}`, o.name, r.files[o.file]!.name, guids.get(i ? x.b : x.a) && `GlobalId ${guids.get(i ? x.b : x.a)}`].filter(Boolean).join(' · '));
     const own = [x.a, x.b].filter((e) => r.files[r.file[e]!]!.k === 0).map((e) => r.id[e]!);
     // 옮겨 맞춘 파일은 받는 사람이 그대로 겹치면 이 자리에서 부딪히지 않는다(44차)
     const moved = [...new Set(both.map((o) => r.files[o.file]!))].flatMap((f) => (f.moved ? [`${f.name}: ${uiText(f.moved)}`] : []));
-    this.host.issue(own, `${uiText(wordsOf(r).title)}: ${both.map((o) => o.name || o.cls).join(' ↔ ')}`, [`${uiText(KINDS[x.kind])} · ${sizeText(x)}`, ...say, ...(r.rules.length > 1 ? [`${uiText('걸린 규칙')}: ${ruleText(r.rules[r.rule(x.a, x.b)]!, uiText)}`] : []), ...moved].join('\n'), 'Clash');
+    this.host.issue(own, `${uiText(wordsOf(r).title)}: ${both.map((o) => o.name || o.cls).join(' ↔ ')}`, [`${uiText(KINDS[x.kind])} · ${sizeText(x)}`, ...laps, ...say, ...(r.rules.length > 1 ? [`${uiText('걸린 규칙')}: ${ruleText(r.rules[r.rule(x.a, x.b)]!, uiText)}`] : []), ...moved].join('\n'), 'Clash');
   }
 
   private saveCsv(r: ClashResult, rows: number[]): Promise<void> {
     const [d, shift] = [this.diff, this.host.index()?.shift ?? [0, 0, 0]];
     const store = this.seen[r.ask.gap ? 1 : 0];
-    const sheet = (): Promise<string> => (d ? this.pasts!.turnsCsv(d, r, shift, uiText, { at: (...of) => store.at(...of), keyOf: (x) => this.keyOf(x) }) : clashCsv(r, rows, shift, uiText, termsOf(r, { only: this.chip, usual: this.natural, unseen: this.unseen }), (x) => store.at(this.keyOf(x), x.depth, x.raw)));
+    const more: MoreCells | undefined = this.asked ? (list) => lapSheet(list, (x) => this.laps.get(lapKey(x)), uiText) : undefined;
+    const sheet = (): Promise<string> => (d ? this.pasts!.turnsCsv(d, r, shift, uiText, { at: (...of) => store.at(...of), keyOf: (x) => this.keyOf(x) }, more) : clashCsv(r, rows, shift, uiText, termsOf(r, { only: this.chip, usual: this.natural, unseen: this.unseen }), (x) => store.at(this.keyOf(x), x.depth, x.raw), more));
     // 앞에 저장한 파일과 이름이 같으면 덮어쓰기 쉽다
     return saveSheet(this.host, sheet, uiText(wordsOf(r).title) + (d ? `-${uiText('견준 결과')}` : ''));
   }

@@ -1,8 +1,10 @@
 /** 요소끼리 겹친 곳의 부피(57차) — 진짜 모델 워커로. 답은 손셈이거나, 단면끼리 겹친 넓이를 넣고 빼기로 따로 셈한 것이다(tests/app/lapcases.ts). 일람표의 줄마다 가른 것(58차)은 그 줄의 요소만 따로 셈한 답과 견준다 */
 import { describe, expect, it } from 'vitest';
 import { Cancelled } from '../../src/app/client';
-import type { ShapeOverlap } from '../../src/contracts';
+import { scheduleSpec } from '../../src/app/schedulespec';
+import type { ScheduleSpec, ShapeOverlap } from '../../src/contracts';
 import { cluster, type Part, type Stuff, truth } from '../app/lapcases';
+import { layerScene, placed } from '../app/layerscene';
 import { random } from './layercases';
 import { guid, opened, solidIfc, type El, type Mat } from './solidifc';
 
@@ -99,7 +101,7 @@ describe('무작위로 겹치고 맞닿은 요소들', () => {
       total[0]! += o.volume;
       total[1]! += o.pairs;
       const row = parts.map(() => Math.floor(dice() * (1 + ((i >> 2) % 3))));
-      const { rows, across, ...rest } = await c.overlap(await c.byGuid(els[i]!.map((e) => guid(e.g))), undefined, Uint32Array.from(row));
+      const { rows, across, ...rest } = await c.overlap(await c.byGuid(els[i]!.map((e) => guid(e.g))), undefined, { rows: Uint32Array.from(row) });
       expect(rest, '줄을 함께 물어도 전체는 그대로').toEqual(o);
       const own = Array.from({ length: Math.max(...row) + 1 }, (_, r) => truth(parts.filter((_, j) => row[j] === r)));
       const all = (t: { volume: number[] }): number => t.volume.reduce((s, v) => s + v, 0) * cube;
@@ -112,13 +114,63 @@ describe('무작위로 겹치고 맞닿은 요소들', () => {
       between += across!.pairs;
     }
     expect([inRows > 8, between > 8], `${inRows}·${between}`).toEqual([true, true]);
-    const all = await c.overlap(await c.byGuid(els.flat().map((e) => guid(e.g))), undefined, Uint32Array.from(els.flatMap((l, i) => l.map(() => i))));
+    const all = await c.overlap(await c.byGuid(els.flat().map((e) => guid(e.g))), undefined, { rows: Uint32Array.from(els.flatMap((l, i) => l.map(() => i))) });
     // 묶음끼리는 떨어져 있다
     expect([all.across, all.rows!.length]).toEqual([{ volume: 0, pairs: 0 }, groups.length]);
     expect(all.pairs).toBe(total[1]);
     expect(Math.abs(all.volume - total[0]!)).toBeLessThanOrEqual(1e-4 * total[0]!);
     expect(total[1]).toBeGreaterThan(30);
     c.dispose();
+  });
+});
+
+describe('켜로 된 요소는 켜마다 재질을 가린다(62차)', () => {
+  const C = '콘크리트';
+  const layered = (use = true): Omit<El, 'g'> => ({ items: [{ box: [3000, 200, 1000] }], mat: { layers: [[C, 150], ['단열재', 50]], ...(use ? { use: [2, 1, 0] as [2, 1, number] } : {}) }, line: [[0, 0], [3000, 0]] });
+  const column: Omit<El, 'g'> = { cls: 'IFCCOLUMN', mat: C, items: [{ box: [200, 1000, 1000] }] };
+
+  it('같은 재질의 켜와 겹친 것과 다른 재질의 켜와 겹친 것이 갈리고, 켜의 자리를 모르면 전처럼 정할 수 없음이다', async () => {
+    // 모서리 0.2 × 0.2 × 1 가운데 콘크리트 켜가 0.15, 단열재 켜가 0.05
+    expect(said(await lap([{ g: 1, ...layered() }, { g: 2, ...column }]))).toEqual([0.04, 1, [0.03, 1], [0, 0], [0.01, 1]]);
+    expect(said(await lap([{ g: 1, ...layered(false) }, { g: 2, ...column }]))).toEqual([0.04, 1, [0, 0], [0.04, 1], [0, 0]]);
+    // 재질이 적히지 않은 켜는 정할 수 없다
+    const bare: Omit<El, 'g'> = { ...layered(), mat: { layers: [[C, 150], [null, 50]], use: [2, 1, 0] } };
+    expect(said(await lap([{ g: 1, ...bare }, { g: 2, ...column }]))).toEqual([0.04, 1, [0.03, 1], [0.01, 1], [0, 0]]);
+  });
+
+  it('무작위로 지은 켜 벽들: 재질 사이마다의 부피와 짝, 「나눈 재질」 표의 줄마다의 부피가 따로 셈한 답과 같고, 줄과 줄 사이를 더하면 전체다', async () => {
+    const seen = { 줄: 0, '줄 사이': 0, 같음: 0, 모름: 0, 다름: 0 };
+    const spec = scheduleSpec({ cls: -1, group: 8, columns: [], shape: [0], extra: 'Tag', sums: '' }) as ScheduleSpec;
+    for (let i = 0; i < 12; i++) {
+      const s = layerScene(100 + i);
+      const unit = (['mm', 'm', 'ft'] as const)[i % 3]!;
+      const cube = { mm: 1e-9, m: 1e-9, ft: 304.8 ** -3 }[unit];
+      const els = placed(s, 1, i % 2 ? [3e8, 5e8, 0] : [0, 0, 0]);
+      const c = await opened(solidIfc(els, { unit }));
+      const table = await c.schedule(spec);
+      const { ids, ...members } = table.members!;
+      const o = await c.overlap(ids, undefined, members);
+      c.dispose();
+      const names = table.rows.map((r) => r[0]);
+      const want = truth(s.parts, (e, slot) => names.indexOf(s.slots[e]?.[slot]!.name ?? (s.parts[e]!.mat as string)));
+      const tol = 2e-6 * want.sum * cube;
+      const near = (a: number, b: number, what: string): void => {
+        if (Math.abs(a - b) > tol) expect.fail(`${i} ${what}: ${a} ≠ ${b}`);
+      };
+      [o.kinds.same, o.kinds.unsure, o.kinds.other].forEach((k, l) => {
+        near(k.volume, want.volume[l]! * cube, `사이 ${l}`);
+        expect(k.pairs, `${i} 사이 ${l}의 짝`).toBe(want.pairs[l]);
+        seen[(['같음', '모름', '다름'] as const)[l]!] += k.pairs;
+      });
+      expect(o.pairs).toBe(want.count);
+      o.rows!.forEach((v, r) => near(v, (want.rows.get(r) ?? 0) * cube, `줄 ${names[r]}`));
+      near(o.across!.volume, want.across * cube, '줄 사이');
+      expect(o.loose).toBeUndefined();
+      expect(Number([...o.rows!, o.across!.volume].reduce((a, v) => a + v, 0).toPrecision(8))).toBe(Number(o.volume.toPrecision(8)));
+      seen.줄 += o.rows!.filter((v) => v > tol).length;
+      seen['줄 사이'] += +(o.across!.pairs > 0);
+    }
+    expect(seen).toEqual({ 줄: 14, '줄 사이': 12, 같음: 11, 모름: 12, 다름: 29 });
   });
 });
 

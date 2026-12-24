@@ -5,10 +5,10 @@
 import type { Filter, ModelIndexData, ScheduleResult, ScheduleSpec, ShapeOverlap } from '../contracts';
 import { SHAPE_NAMES } from '../contracts';
 import type { Watch } from './client';
-import { cellWords, csvBlob, headerWord, lapAcross, lapColumn, lapColumns, lapTotals, scheduleCsv } from './csv';
+import { cellWords, csvBlob, headerWord, lapAside, lapColumn, lapColumns, lapTotals, scheduleCsv } from './csv';
 import { data, dialogFrame, h, logicalText, openDialog } from './dom';
 import { fmtCount, fmtNum, logicalWords } from './format';
-import { LAP_SPREAD, lapButton, lapNotes } from './lapview';
+import { lapButton, lapNotes } from './lapview';
 import { COLUMN_PRESETS, DEFAULT_COLUMNS, droppedSums, GROUP_CHOICES, groupLabel, scheduleSpec, SHAPE_CHOICES, TARGET_CHOICES } from './schedulespec';
 import { uiText } from './screen';
 
@@ -88,7 +88,7 @@ export function scheduleDialog(host: ScheduleHost, exportName: (tail: string, ex
     const done = (o: ShapeOverlap): void => {
       r.overlap = { col, lap: o };
       const mine = lap.contains(document.activeElement);
-      lap.replaceChildren(h('p', { class: 'note', role: 'status' }, ...[...lapNotes(o), ...(r.spread && o.pairs ? [LAP_SPREAD] : [])].flatMap((t, i) => [i ? ' · ' : '', h('span', {}, t)])));
+      lap.replaceChildren(h('p', { class: 'note', role: 'status' }, ...lapNotes(o).flatMap((t, i) => [i ? ' · ' : '', h('span', {}, t)])));
       if (mine) lap.focus({ preventScroll: true });
       preview.replaceChildren(scheduleTable(r));
     };
@@ -172,9 +172,8 @@ export function scheduleTable(made: ScheduleResult): HTMLElement {
   const total = (t: number | null, i: number): HTMLElement =>
     r.mixed?.includes(i) ? h('td', { class: 'mixed' }, '단위가 섞여 더하지 않음') : h('td', { class: 'num' }, i === 0 && t === null ? '합계' : t === null ? '' : fmtNum(t));
   const laps = lapTotals(r).map(([name, v]) => h('tr', {}, ...r.totals.map((_, i) => h('td', { class: 'num' }, i === 0 ? name : i === r.overlap!.col ? fmtNum(v) : ''))));
-  const between = lapAcross(r);
-  const across = between ? [h('tr', {}, ...between[1].map((v, i) => h('td', { class: 'num' }, i === 0 ? between[0] : v === null ? '' : fmtNum(v))))] : [];
-  if (r.mixed || r.totals.some((t) => t !== null)) table.append(h('tfoot', {}, ...across, h('tr', {}, ...r.totals.map(total)), ...laps));
+  const aside = lapAside(r).map(([name, cells]) => h('tr', {}, ...cells.map((v, i) => h('td', { class: 'num' }, i === 0 ? name : v === null ? '' : fmtNum(v)))));
+  if (r.mixed || r.totals.some((t) => t !== null)) table.append(h('tfoot', {}, ...aside, h('tr', {}, ...r.totals.map(total)), ...laps));
   if (r.rows.length > PREVIEW_ROWS) return h('div', {}, table, h('p', { class: 'note' }, `앞 ${PREVIEW_ROWS}줄만 보입니다. CSV에는 모두 들어갑니다.`));
   return table;
 }

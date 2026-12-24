@@ -4,19 +4,21 @@
  *
  * - 화면에 그린 그물(float32 · 원 12~64토막)이 아니라 요소 가까이에 원점을 두고 다시 만든 형상을 잰다. 원은 한 바퀴를 적어도 128토막으로 나눠 넓이가 0.04% 안으로 맞는다
  * - 처음 쓸 때 나눠 받고, 물은 요소만 셈하며, 잠깐씩 나눠 셈한다(step). 편집은 형상을 바꾸지 않으므로 한 번 잰 것은 문서를 닫을 때까지 쥔다
- * - 요소끼리 겹친 곳(57차)은 물었을 때만 셈한다(src/app/lapvolume.ts). 부피를 낸 요소만 보고, 형상은 삼각형 KEEP개까지만 쥐며 모자라면 다시 만든다
+ * - 요소끼리 겹친 곳(57차)은 물었을 때만 셈한다(src/app/lapvolume.ts). 부피를 낸 요소만 보고, 형상은 삼각형 KEEP개까지만 쥐며 모자라면 다시 만든다.
+ *   켜의 자리는 재질마다 나눌 때 정한 것(materialcut.ts Laid)을 그대로 쓴다. 켜마다 재질 사이와 일람표의 줄을 가리고, 간섭 탭에는 형상과 함께 준다(solids — 62차)
  * - 파일의 수량과 견주는 것은 뜻이 같은 것만이다(buildingSMART IFC4.3의 Qto_ 여섯 세트를 직접 읽음). 1%보다 많이 다르면 「다름」 — 어느 쪽이 맞는지는 말하지 않는다
  */
-import type { EntityStore, ExpressId, MaterialSplit, Measuring, ProductJob, ShapeKey, ShapeMatch, ShapeOverlap, ShapePath, ShapeQuantity } from '../contracts';
-import { type Shape, shapeOf } from '../app/clashgeom';
-import { type Kin, lapVolumes } from '../app/lapvolume';
+import { UNNAMED_LAYER } from '../contracts';
+import type { EntityStore, ExpressId, LapSolid, MaterialSplit, Measuring, OverlapRows, ProductJob, ShapeKey, ShapeMatch, ShapeOverlap, ShapePath, ShapeQuantity } from '../contracts';
+import { finish, type Shape, shapeOf } from '../app/clashgeom';
+import { type Cuts, type Kin, lapVolumes } from '../app/lapvolume';
 import { CUT_WHY } from '../app/layersplit';
 import { blank, type Gauge, type GaugeKind, gaugeShape, KEYS, WHY } from '../app/solidgauge';
 import { closeBy, placeOf, type Prints, shapePrint } from '../ifc/compare';
 import { buildProducts, type GeomOptions, planProductJob, productBody, resetGeometrySession } from '../ifc/geom';
 import { materialForm, materialSet, modelUnits, type PathValue, propEntry, setShapeValues, type UnitInfo, wholeOf } from '../ifc/model';
 import { attr, idsOf, isA, ref, refs, withUnit } from '../ifc/model/util';
-import { type Cut, cutKey, cutMaterials, type Piece } from './materialcut';
+import { aspectPieces, type Cut, cutKey, cutMaterials, cutPlain, type Laid, type Piece } from './materialcut';
 
 /** 원 한 바퀴의 토막(넓이가 (2π/128)²/6 = 0.04% 작다) */
 const ROUND = 128;
@@ -47,7 +49,20 @@ interface Made extends Gauge {
   box?: Float64Array;
   from?: V3;
 }
+/** 겹친 곳을 가를 요소의 자리들: 두께가 있는 켜나 이름 붙은 부분마다 하나. 자리가 하나뿐이면 cuts가 없다 */
+interface Seats {
+  parts: Laid['of'];
+  /** 켜의 경계(배치 원점의 좌표) */
+  cuts?: Cuts;
+}
+/** 겹친 곳을 셈할 형상과, 그 좌표에 배치 원점을 더하면 모형의 좌표(m)가 되는 자리 */
+interface Held {
+  shape: Shape;
+  from: V3;
+  of?: number[];
+}
 type V3 = [number, number, number];
+const dot = (a: Readonly<V3>, b: Readonly<V3>): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const plus = (a: Readonly<V3>, b: Readonly<V3>, k = 1): V3 => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
 
 export class QuantityBook {
@@ -60,7 +75,7 @@ export class QuantityBook {
   private readonly prints: Prints = new Map();
   private busy: { id: ExpressId; run: Generator<void, void> } | null = null;
   /** 겹친 곳을 셈하던 것과 그 진행(0~1). late면 요소의 부피부터 셈한 것이라 진행의 앞 반은 그것이다 */
-  private laps: { ids: Uint32Array; rows: Uint32Array | undefined; run: Generator<void, ShapeOverlap> | null; at: number; late: boolean } | null = null;
+  private laps: { ids: Uint32Array; lines: OverlapRows | undefined; run: Generator<void, ShapeOverlap> | null; at: number; late: boolean } | null = null;
   private readonly added: ReadonlySet<ExpressId>;
 
   constructor(
@@ -114,10 +129,9 @@ export class QuantityBook {
     const told = (made: Made): boolean => {
       if (!split) return true;
       const same = cutTwin ? this.cutTwins.get(cutTwin) : undefined;
-      if (made.is.volume === undefined) this.cuts.set(id, null);
-      else if (!form) this.cuts.set(id, { why: 'none' });
-      else if (same) this.cuts.set(id, same);
-      else return false;
+      const now = made.is.volume === undefined ? null : !form ? { why: 'none' as const } : (same ?? cutPlain(form, made));
+      if (made.is.volume !== undefined && !now) return false;
+      this.cuts.set(id, now);
       return true;
     };
     if (known && told(known)) return;
@@ -130,10 +144,14 @@ export class QuantityBook {
       return;
     }
     const s = yield* shapeOf(built.pieces);
-    made ??= { ...(yield* gaugeShape(s, kind)), cut: built.cut, box: s.box, from: plus(opts.shift, this.spot(id), -1) };
+    const from = plus(opts.shift, this.spot(id), -1);
+    made ??= { ...(yield* gaugeShape(s, kind)), cut: built.cut, box: s.box, from };
     this.keep(id, made, twin);
     if (told(made)) return;
     const cut = yield* cutMaterials(store, form!, built.job, opts, built.pieces, s, made);
+    // 켜의 자리는 배치 원점에서 잰다: 원점이 다른 형상을 다시 만들어도 쓰고, 똑같은 요소끼리 나눠 쓴다
+    const { stack } = cut.laid ?? {};
+    if (stack) cut.laid = { ...cut.laid!, stack: { n: stack.n, at: stack.at.map((c) => c + dot(stack.n as V3, from)) } };
     this.cuts.set(id, cut);
     if (cutTwin) this.cutTwins.set(cutTwin, cut);
   }
@@ -148,20 +166,52 @@ export class QuantityBook {
     return (placeOf(this.store, id, this.geom)?.slice(9) ?? [0, 0, 0]) as V3;
   }
 
-  /** 요소끼리 겹친 곳(57차)을 이어서 셈한다. 같은 ids·rows로 다시 부르면 잇고, ids가 비면 하던 것을 버린다. rows는 ids마다의 일람표 줄 번호(58차) */
-  overlap(ids: Uint32Array, rows?: Uint32Array, ms = STEP_MS): Measuring | ShapeOverlap {
+  /** 켜나 이름 붙은 부분의 자리(먼저 step으로 나눈 것). 가를 것이 없거나 자리를 정하지 못했으면 null */
+  private seats(id: ExpressId): Seats | null {
+    const laid = this.cuts.get(id)?.laid;
+    if (!laid) return null;
+    const { of, stack } = laid;
+    if (!stack) return { parts: of };
+    // 두께가 0인 막은 부피가 없어 자리를 주지 않는다
+    const solid = of.flatMap((l, i) => (l.thick! > 0 ? [i] : []));
+    return { parts: solid.map((i) => of[i]!), ...(solid.length > 1 ? { cuts: { n: stack.n as V3, at: solid.slice(1).map((i) => stack.at[i]!) } } : {}) };
+  }
+
+  /** 겹친 곳을 셈할 형상을 만든다. 이름 붙은 부분이 있으면 입체마다 어느 부분인지 함께 */
+  private *raise(id: ExpressId, seats: Seats | null): Generator<void, Held | null> {
+    const { store } = this;
+    const opts: GeomOptions = { ...closeBy(store, id, this.geom), arcLeast: ROUND, apart: true };
+    const built = this.build(id, opts);
+    if ('why' in built) return null;
+    const from = plus(opts.shift, this.spot(id), -1);
+    const form = seats && !seats.cuts && seats.parts.length > 1 ? materialForm(store, id) : null;
+    const groups = form?.k === 'parts' ? aspectPieces(store, form.parts, built.pieces) : null;
+    const whole = yield* shapeOf(built.pieces);
+    if (!groups) return { shape: whole, from };
+    const [solids, of]: [Shape['solids'], number[]] = [[], []];
+    for (const [name, list] of groups)
+      for (const solid of (yield* shapeOf(list)).solids) {
+        solids.push(solid);
+        of.push(seats!.parts.findIndex((p) => p.name === name));
+      }
+    return { shape: { ...whole, solids }, from, of };
+  }
+
+  /** 요소끼리 겹친 곳(57차)을 이어서 셈한다. 같은 ids·lines로 다시 부르면 잇고, ids가 비면 하던 것을 버린다. lines는 ids마다의 일람표 줄(58차) */
+  overlap(ids: Uint32Array, lines?: OverlapRows, ms = STEP_MS): Measuring | ShapeOverlap {
     const end = performance.now() + ms;
     const old = this.laps;
-    const same = (a: Uint32Array | undefined, b: Uint32Array | undefined): boolean => a?.length === b?.length && (a ?? []).every((v, i) => v === b![i]);
-    const now = old && same(old.ids, ids) && same(old.rows, rows) ? old : { ids: ids.slice(), rows: rows?.slice(), run: null, at: 0, late: false };
+    const same = <T>(a: ArrayLike<T> | undefined, b: ArrayLike<T> | undefined): boolean => a?.length === b?.length && Array.from(a ?? []).every((v, i) => v === b![i]);
+    const alike = old && same(old.ids, ids) && same(old.lines?.rows, lines?.rows) && same(old.lines?.of, lines?.of) && same(old.lines?.names, lines?.names);
+    const now = alike ? old : { ids: ids.slice(), lines, run: null, at: 0, late: false };
     this.laps = now;
     if (!now.run) {
-      const left = this.step(ids, false, ms);
+      const left = this.step(ids, true, ms);
       if (left) {
         now.late = true;
         return { measured: left.measured / 2, of: left.of };
       }
-      now.run = this.lapped(new Set(ids), now, rows && new Map(Array.from(ids, (id, i) => [id, rows[i]!])));
+      now.run = this.lapped(new Set(ids), now, lines && this.rowsOf(ids, lines), lines ? lines.rows.reduce((a, r) => Math.max(a, r + 1), 0) : 0);
     }
     do {
       const r = now.run.next();
@@ -172,7 +222,24 @@ export class QuantityBook {
     return { measured: now.late ? (1 + now.at) / 2 : now.at, of: 1 };
   }
 
-  private *lapped(asked: ReadonlySet<ExpressId>, note: { at: number }, rowOf?: ReadonlyMap<ExpressId, number>): Generator<void, ShapeOverlap> {
+  /** 요소의 자리(seats)마다 든 줄. 한 요소가 여러 줄에 드는데 켜의 자리를 모르면 −1 */
+  private rowsOf(ids: Uint32Array, { rows, of, names }: OverlapRows): (id: ExpressId, slot: number) => number {
+    const by = new Map<ExpressId, Map<string | null, number>>();
+    ids.forEach((id, i) => (by.get(id) ?? by.set(id, new Map()).get(id)!).set((of && names?.[of[i]!]) ?? null, rows[i]!));
+    const slots = new Map<ExpressId, number[]>();
+    const list = (id: ExpressId): number[] => {
+      const own = by.get(id)!;
+      const all = [...new Set(own.values())];
+      return all.length === 1 ? [all[0]!] : (this.seats(id)?.parts.map((p) => own.get(p.name) ?? -1) ?? [-1]);
+    };
+    return (id, slot) => {
+      let l = slots.get(id);
+      if (!l) slots.set(id, (l = list(id)));
+      return l.length === 1 ? l[0]! : (l[slot] ?? -1);
+    };
+  }
+
+  private *lapped(asked: ReadonlySet<ExpressId>, note: { at: number }, rowOf: ((id: ExpressId, slot: number) => number) | undefined, most: number): Generator<void, ShapeOverlap> {
     const { store } = this;
     const up = wholeOf(store);
     const has = (id: ExpressId): boolean => this.made.get(id)?.is.volume !== undefined;
@@ -187,63 +254,89 @@ export class QuantityBook {
       const at = plus(plus(spots[i]!, zero, -1), from!);
       for (let k = 0; k < 6; k++) boxes[i * 6 + k] = box![k]! + at[k % 3]!;
     });
+    const seats = own.map((id) => this.seats(id));
     const stuff = own.map((id) => materialSet(store, id));
-    const kin = (a: number, b: number): Kin => {
-      const [p, q] = [stuff[a], stuff[b]];
+    /** 자리의 재질들: 켜의 자리를 알면 그 켜의 것 하나, 모르면 요소에 적힌 것 모두. 재질을 모르면 null */
+    const single = new Map<string, ReadonlySet<string>>();
+    const mats = (i: number, slot: number): ReadonlySet<string> | null => {
+      const p = seats[i]?.parts[slot];
+      if (!p) return stuff[i]!;
+      if (p.word && p.name === UNNAMED_LAYER) return null;
+      return single.get(p.name) ?? single.set(p.name, new Set([p.name])).get(p.name)!;
+    };
+    const kin = (a: number, b: number, s: number, t: number): Kin => {
+      const [p, q] = [mats(a, s), mats(b, t)];
       if (!p || !q) return 1;
       const shared = [...p].some((x) => q.has(x));
       return !shared ? 2 : p.size === 1 && q.size === 1 ? 0 : 1;
     };
-    /** 형상 정의와 놓인 방향이 같은 요소는 형상을 나눠 쓴다. 오래 안 쓴 것부터 버린다 */
-    const held = new Map<Made, { shape: Shape; from: V3 }>();
+    /** 형상 정의와 놓인 방향이 같은 요소는 형상을 나눠 쓴다(이름 붙은 부분이 있으면 재질의 짝도 같을 때만). 오래 안 쓴 것부터 버린다 */
+    const held = new Map<object, Held>();
     let tris = 0;
-    const { volume, pairs, rows } = yield* lapVolumes(
+    const laps = yield* lapVolumes(
       own.length,
       boxes,
       function* (this: QuantityBook, i: number) {
-        const made = this.made.get(own[i]!)!;
-        let s = held.get(made);
-        held.delete(made);
+        const seat = seats[i]!;
+        const key = seat && !seat.cuts ? this.cuts.get(own[i]!)! : this.made.get(own[i]!)!;
+        let s = held.get(key);
+        held.delete(key);
         if (!s) {
-          const opts: GeomOptions = { ...closeBy(store, own[i]!, this.geom), arcLeast: ROUND, apart: true };
-          const built = this.build(own[i]!, opts);
-          if ('why' in built) return null;
-          s = { shape: yield* shapeOf(built.pieces), from: plus(opts.shift, spots[i]!, -1) };
+          const now = yield* this.raise(own[i]!, seat);
+          if (!now) return null;
+          s = now;
           tris += s.shape.tris;
         }
-        held.set(made, s);
+        held.set(key, s);
         for (const [k, v] of held) {
           if (tris <= KEEP || held.size <= 2) break;
           held.delete(k);
           tris -= v.shape.tris;
         }
-        return { shape: s.shape, at: plus(plus(spots[i]!, zero, -1), s.from) };
+        const { from, of } = s;
+        const cuts = seat?.cuts && { n: seat.cuts.n, at: seat.cuts.at.map((c) => c - dot(seat.cuts!.n, from)) };
+        return { shape: s.shape, at: plus(plus(spots[i]!, zero, -1), from), ...(cuts ? { cuts } : {}), ...(of ? { of } : {}) };
       }.bind(this),
-      kin,
-      (f) => (note.at = f),
-      rowOf && ((i) => rowOf.get(own[i]!)!),
+      { kin, progress: (f) => void (note.at = f), ...(rowOf ? { row: (i: number, slot: number) => rowOf(own[i]!, slot) } : {}) },
     );
+    const { volume, pairs, rows, across, loose } = laps;
     const u = this.unit('volume');
     const part = (l: number): { volume: number; pairs: number } => ({ volume: Number((volume[l]! / u.toSI).toPrecision(6)), pairs: pairs[l]! });
     const kinds = { same: part(0), unsure: part(1), other: part(2) };
-    const all = Object.values(kinds);
-    const lap: ShapeOverlap = { volume: Number(all.reduce((s, x) => s + x.volume, 0).toPrecision(9)), pairs: all.reduce((s, x) => s + x.pairs, 0), unit: u.symbol, kinds, left };
+    const lap: ShapeOverlap = { volume: Number(Object.values(kinds).reduce((s, x) => s + x.volume, 0).toPrecision(9)), pairs: laps.count, unit: u.symbol, kinds, left };
     if (!rowOf) return lap;
-    // 줄마다의 것과, 전체에서 그것을 뺀 나머지(서로 다른 줄끼리)
-    const say = (v: number): number => Number((Math.max(0, v) / u.toSI).toPrecision(6));
-    const most = [...rowOf.values()].reduce((a, b) => Math.max(a, b), -1);
-    const parts = Array.from({ length: most + 2 }, () => 0);
-    let [rest, loose] = [volume.reduce((s, v) => s + v, 0), lap.pairs];
-    for (const [r, x] of rows) {
-      parts[r] = x.pairs ? say(x.volume) : 0;
-      rest -= x.volume;
-      loose -= x.pairs;
-    }
-    parts[most + 1] = loose ? say(rest) : 0;
+    // 줄마다의 것과, 서로 다른 줄끼리의 것, 줄을 정하지 못한 것
+    const all = [...Array.from({ length: most }, (_, r) => rows.get(r)), across, loose];
+    const parts = all.map((x) => (x?.pairs ? Number((Math.max(0, x.volume) / u.toSI).toPrecision(6)) : 0));
     // 저마다 반올림한 것을 더해도 전체와 같게, 어긋난 끝자리는 가장 큰 것이 진다
     const big = parts.reduce((a, v, i) => (v > parts[a]! ? i : a), 0);
     parts[big] = Number((lap.volume - parts.reduce((s, v, i) => (i === big ? s : s + v), 0)).toPrecision(9));
-    return { ...lap, across: { volume: parts.pop()!, pairs: loose }, rows: parts };
+    return { ...lap, rows: parts.slice(0, most), across: { volume: parts[most]!, pairs: across.pairs }, ...(loose.pairs ? { loose: { volume: parts[most + 1]!, pairs: loose.pairs } } : {}) };
+  }
+
+  /** 겹친 부피를 화면 쪽에서 셈할 형상들(62차). 다 셈하기 전이면 그 진행 */
+  solids(ids: Uint32Array, ms = STEP_MS): Measuring | LapSolid[] {
+    const left = this.step(ids, true, ms);
+    if (left) return left;
+    return Array.from(ids, (id): LapSolid => {
+      const why = this.why(id, 'volume');
+      const seats = this.seats(id);
+      const s = why ? null : finish(this.raise(id, seats));
+      if (!s) {
+        const none = why ?? WHY.partial;
+        const form = materialForm(this.store, id);
+        return { why: none, solids: [], at: [0, 0, 0], ...(form?.k === 'parts' || (form?.k === 'layers' && form.layers.length > 1) ? { loose: none } : {}) };
+      }
+      const { loose } = this.cuts.get(id) ?? {};
+      return {
+        solids: s.shape.solids.map((x) => x.P),
+        at: plus(plus(s.from, this.spot(id)), this.geom.shift, -1),
+        ...(seats ? { parts: seats.parts.map(({ name, word, thick }) => ({ name, ...(word ? { word } : {}), ...(thick === undefined ? {} : { thick }) })) } : {}),
+        ...(seats?.cuts ? { cuts: { n: [...seats.cuts.n], at: seats.cuts.at.map((c) => c - dot(seats.cuts!.n, s.from)) } } : {}),
+        ...(s.of ? { of: s.of } : {}),
+        ...(loose ? { loose: CUT_WHY[loose] } : {}),
+      };
+    });
   }
 
   /** 요소 가까이에 원점을 두고 항목마다 따로 만든 그물 */

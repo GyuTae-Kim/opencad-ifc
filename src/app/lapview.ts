@@ -48,11 +48,9 @@ const KINDS: readonly (readonly [keyof ShapeOverlap['kinds'], (size: string, n: 
 export function lapNotes(o: ShapeOverlap): string[] {
   const part = (p: OverlapPart): [string, string] => [fmtValue({ k: 'num', v: p.volume, unit: o.unit }), fmtCount(p.pairs)];
   const across = ([size, n]: [string, string]): string => `서로 다른 줄끼리 겹친 ${size}(짝 ${n}개)는 어느 줄에도 넣지 않음`;
-  return [...(o.pairs ? [`겹친 짝 ${fmtCount(o.pairs)}개`, ...KINDS.flatMap(([k, say]) => (o.kinds[k].pairs ? [say(...part(o.kinds[k]))] : [])), ...(o.across?.pairs ? [across(part(o.across))] : [])] : ['겹친 곳 없음']), ...(o.left ? [`부피를 비운 요소 ${fmtCount(o.left)}개는 보지 않음`] : [])];
+  const loose = ([size, n]: [string, string]): string => `어느 쪽부터 쌓은 켜인지 정해지지 않아 ${size}(짝 ${n}개)는 어느 줄에도 넣지 않음`;
+  return [...(o.pairs ? [`겹친 짝 ${fmtCount(o.pairs)}개`, ...KINDS.flatMap(([k, say]) => (o.kinds[k].pairs ? [say(...part(o.kinds[k]))] : [])), ...(o.across?.pairs ? [across(part(o.across))] : []), ...(o.loose?.pairs ? [loose(part(o.loose))] : [])] : ['겹친 곳 없음']), ...(o.left ? [`부피를 비운 요소 ${fmtCount(o.left)}개는 보지 않음`] : [])];
 }
-
-/** 재질마다 나눈 표: 겹친 곳이 어느 재질의 켜인지 정하지 않으므로 줄마다 적지 않는다(58차) */
-export const LAP_SPREAD = '한 요소가 여러 재질의 줄에 들어, 겹친 부피는 줄마다 적지 않음';
 
 /** 합에서 겹친 곳을 한 번만 센 부피 */
 export const onceOf = (sum: number, o: ShapeOverlap): number => Number((sum - o.volume).toPrecision(9));
