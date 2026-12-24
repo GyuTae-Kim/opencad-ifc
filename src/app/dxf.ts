@@ -64,7 +64,16 @@
  *   DIMENSION은 치수 그림을 담은 이름 없는 블록(2)과 종류(70)·정의점(13·14)·각도(50)·치수 스타일을 서로 맞게 함께 적어야 하는데(「Common Dimension Group Codes」·「Linear and Rotated
  *   Dimension Group Codes」의 검색 요지 — 쪽은 열리지 않아 표를 읽지 못했다) AutoCAD로 열어 확인할 수 없어, 어긋나면 파일 전체가 안 열릴 수 있다. 그래서 축을 옮겨도 값이 따라 바뀌지는 않는다.
  *   꼬리 DIMS는 치수를 이르는 흔한 이름으로 붙였고 표준 글은 확인하지 않았다.
- * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 절단 높이 위 → 문 열림 → 계단 오름 → 단면선 → 격자 축선 → 치수선 → 방 글자 → 축 이름 → 치수 값.
+ * 켜(71차 layerdraw.ts — 문서 메뉴의 「DXF에 켜 나눠 그리기」를 켰을 때만): 켜로 된 요소의 해치를 켜마다 나눠 <클래스>-PATT-<재질 이름> 도면층에 놓고, 켜 사이의 선을 <클래스>-LAYR 도면층에 긋는다.
+ *   켜지 않았으면 도면이 전과 바이트까지 같다. 결정(2026-12-25):
+ *   · 무늬는 고르지 않는다 — 재질의 이름에서 「콘크리트니까 AR-CONC」처럼 짐작하면 틀릴 수 있고, 무늬의 크기는 도면 축척을 알아야 정한다(위 「해치」). 대신 재질마다 도면층을 나눠, 받는 사람이
+ *     도면층 하나를 골라 무늬를 한 번에 주게 한다. 재질이 하나뿐인 요소도 같은 규칙으로 놓아 같은 재질이 한 도면층에 모인다. 여러 재질의 자리가 적혀 있지 않은 요소와 켜의 자리를 모르는 요소는
+ *     <클래스>-PATT에 그대로 둔다. 공기층(IsVentilated가 참인 켜)은 재료가 아니라 비워 둔다.
+ *   · 해치의 색은 이웃한 재질을 눈으로 가르는 것뿐이고 재료의 뜻은 없다. 층마다 저장한 도면에서도 같은 재질은 되도록 같은 색이 되게 이름에서 색을 고르고, 그 색을 다른 재질이 쓰고 있으면 다음 색을 쓴다. 켜 사이의 선은 회색 8 · 0.13 mm로 벽의 단면선보다 가늘다. 꼬리 LAYR은 켜라는 뜻으로 붙였다 —
+ *     미국 CAD 표준에서 이 선만 이르는 이름은 찾지 못했다(PATT가 벽의 단열재 · 해치 · 채움을 이른다는 것은 검색 요지).
+ *   · 도면층 이름에는 < > / \ " : ; ? * | , = ' `를 쓰지 못하고 255자까지다(AutoCAD 도움말의 검색 요지 — 쪽은 열리지 않아 읽지 못했다). 그런 글자는 _로 바꾸고, ASCII 밖 글자는 방 글자처럼
+ *     \U+XXXX로 적는다. AutoCAD는 이름의 크고 작은 글자를 가르지 않으므로, 바꾼 뒤 같아지는 재질에는 -2 · -3을 붙여 다른 재질이 한 도면층에 섞이지 않게 한다.
+ * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 절단 높이 위 → 문 열림 → 계단 오름 → 켜 사이의 선 → 단면선 → 격자 축선 → 치수선 → 방 글자 → 축 이름 → 치수 값.
  * 근거는 Autodesk 「DXF Reference」(AutoCAD DXF 도움말)만 — 읽은 쪽: 「Writing a DXF File」(LTYPE 표는 LAYER 표보다 앞, 끝은 EOF),
  * 「HEADER Section Group Codes」($ACADVER AC1015 = AutoCAD 2000, $HANDSEED = 다음에 쓸 핸들, $INSUNITS 0 단위 없음 · 1 in · 2 ft · 4 mm · 5 cm · 6 m ·
  * 7 km · 10 yd · 14 dm …, $MEASUREMENT 0 영국식 · 1 미터법), 「About Symbol Table Group Codes」(표 머리 0/2/5/100 AcDbSymbolTable/70, LTYPE 표는 늘 LAYER 표보다 앞,
@@ -74,13 +83,14 @@
  * 글은 ASCII만(도면층 이름은 IFC 클래스 이름 — 그 밖 글자는 _, 방 글자는 \U+XXXX) · 줄 끝 CRLF · 그룹 코드는 AutoCAD가 쓰는 꼴처럼 세 칸 오른쪽 맞춤.
  * 좌표는 모형 좌표(원점 이동 shift를 되돌린 파일 좌표)·모형 길이 단위이고, 소수 자리는 10 µm까지(mm 2자리, m 5자리 — 장면 그물이 float32라 그 아래는 잡음).
  */
-import type { ExpressId, GridLines, ModelIndexData, PlanSymbols } from '../contracts';
+import type { DrawnLayers, ExpressId, GridLines, ModelIndexData, PlanSymbols } from '../contracts';
 import { beyondSteps } from './beyond';
 import { doorSwings, swingPoints } from './doorswing';
 import { fmtCount, lengthDecimals } from './format';
 import { cutPlan, DRAWING_AXES, growBounds, planElements, type CutAxis, type CutElement, type CutOptions, type PlanCut, type PlanLine, type SceneMesh } from './plancut';
 import { stairClimbs } from './planmarks';
 import { gridAxes, gridCuts } from './griddraw';
+import { drawLayers } from './layerdraw';
 import { roomTexts, type TextLine } from './roomtext';
 import { BOX_IDS, PLAN_CUT_HEIGHT, planCutZ, sectionKind } from './section';
 import { degText } from './sectionturn';
@@ -109,6 +119,9 @@ export interface DrawingCounts {
   grids?: number;
   dims?: number;
   layers: number;
+  /** 켜를 나눠 그린 요소 수와, 켜의 자리를 알 수 없어 한 덩어리로 둔 요소 수(71차 — 켜를 나눠 그릴 때만) */
+  split?: number;
+  whole?: number;
 }
 /** 저장한 뒤 알림 */
 export const planSavedText = (c: DrawingCounts): string =>
@@ -128,6 +141,13 @@ export const sectionSavedText = (c: DrawingCounts): string =>
     : `단면 DXF를 저장했습니다(단면선 ${fmtCount(c.lines)}개 · 해치 ${fmtCount(c.fills)}개 · 너머 선 ${fmtCount(c.beyond)}개 · 도면층 ${fmtCount(c.layers)}개).`;
 /** 글자를 넣지 못한 방이 있을 때의 알림(38차) */
 export const tightText = (n: number): string => `방 ${fmtCount(n)}개는 글자가 들어갈 자리가 없어 번호·이름을 넣지 않았습니다.`;
+/** 켜를 나눠 그리기를 켜고 저장했을 때의 알림(71차) */
+export const layersText = ({ split = 0, whole = 0 }: DrawingCounts): string =>
+  whole
+    ? `요소 ${fmtCount(split)}개의 켜를 나눠 그렸습니다. ${fmtCount(whole)}개는 켜의 자리를 알 수 없어 한 덩어리로 그렸습니다. 까닭은 요소를 고르면 속성에 나옵니다.`
+    : split
+      ? `요소 ${fmtCount(split)}개의 켜를 나눠 그렸습니다.`
+      : '자른 요소에 나눠 그릴 켜가 적혀 있지 않습니다.';
 /** 섹션 박스에서 자를 면을 고르는 메뉴 이름(18차) */
 export const BOX_FACE_MENU = '자를 섹션 박스 면';
 /**
@@ -219,6 +239,10 @@ export const ROOM_LAYER = '-IDEN';
 export const GRID_LAYER = '-GRID';
 /** 격자 치수 도면층 꼬리(38차) */
 export const DIM_LAYER = '-DIMS';
+/** 켜와 켜 사이의 선 도면층 꼬리(71차) */
+export const LAYER_LAYER = '-LAYR';
+/** 재질마다의 해치 색(71차): 회색과 옅은 색들. AutoCAD 색 번호의 끝자리 1이 같은 색조의 옅은 색이라는 것은 흔히 알려진 표에서 옮겼고 원문은 읽지 않았다 */
+const HATCH_COLORS = [9, 11, 31, 51, 71, 91, 111, 131, 151, 171, 191, 211, 231];
 /** 꼬리마다 색·선가중치·선 종류(꼬리가 없으면 단면선 — 클래스 색·기본 선가중치·실선) */
 const TAILS: readonly (readonly [string, number, number, string])[] = [
   [BEYOND_LAYER, 8, 13, 'Continuous'],
@@ -229,13 +253,37 @@ const TAILS: readonly (readonly [string, number, number, string])[] = [
   [ROOM_LAYER, 7, -3, 'Continuous'],
   [GRID_LAYER, 1, 13, 'CENTER'],
   [DIM_LAYER, 3, 13, 'Continuous'],
+  [LAYER_LAYER, 8, 13, 'Continuous'],
 ];
 /** 파선의 그음 한 토막이 실제로 차지할 길이(m) */
 const DASH_METRES = 0.254;
 const layerOf = (cls: string, tail = ''): string => (layerName(cls) || '0') + tail;
-/** PlanCut의 도형이 놓일 도면층 이름들(그리는 차례 — 해치 · 너머 · 절단 높이 위 · 문 열림 · 계단 오름 · 단면선) */
-const layersOf = (cut: PlanCut): string[] => [
-  ...(cut.fills ?? []).map((e) => layerOf(e.layer, HATCH_LAYER)),
+/** 재질 이름을 도면층 이름에 쓸 수 있게(71차 — 맨 위 주석 「켜」): 쓰지 못하는 글자는 _, 이어진 빈칸은 하나, 길이는 120자까지 */
+const matWord = (s: string): string =>
+  [...s.replace(/[\s\x00-\x1f\x7f]+/g, ' ').replace(/[<>/\\":;?*|,=`'^%]/g, '_').trim()].slice(0, 120).join('').trim() || '_';
+/** 재질마다의 해치 도면층 꼬리(-PATT-<이름>)와 색. 색은 이름에서 고르고 겹치면 다음 것(재질이 색보다 많으면 겹친다) */
+function hatchLayers(cut: PlanCut): Map<string, { tail: string; color: number }> {
+  const out = new Map<string, { tail: string; color: number }>();
+  const used = new Set<string>();
+  const names = [...new Set((cut.fills ?? []).flatMap((e) => (e.mat === undefined ? [] : [e.mat])))].sort();
+  const taken = new Set<number>();
+  for (const name of names) {
+    let at = [...name].reduce((h, c) => (h * 31 + c.codePointAt(0)!) % 65_521, 7) % HATCH_COLORS.length;
+    if (taken.size === HATCH_COLORS.length) taken.clear();
+    while (taken.has(at)) at = (at + 1) % HATCH_COLORS.length;
+    taken.add(at);
+    const word = matWord(name);
+    let own = word;
+    for (let n = 2; used.has(own.toUpperCase()); n++) own = `${word}-${n}`;
+    used.add(own.toUpperCase());
+    out.set(name, { tail: `${HATCH_LAYER}-${dxfText(own)}`, color: HATCH_COLORS[at]! });
+  }
+  return out;
+}
+/** PlanCut의 도형이 놓일 도면층 이름들(그리는 차례 — 해치 · 너머 · 절단 높이 위 · 문 열림 · 계단 오름 · 켜 사이의 선 · 단면선) */
+const layersOf = (cut: PlanCut, mats = hatchLayers(cut)): string[] => [
+  ...(cut.fills ?? []).map((e) => layerOf(e.layer, e.mat === undefined ? HATCH_LAYER : mats.get(e.mat)!.tail)),
+  ...(cut.seams ?? []).map((e) => layerOf(e.layer, LAYER_LAYER)),
   ...(cut.beyond ?? []).map((e) => layerOf(e.layer, BEYOND_LAYER)),
   ...(cut.overhead ?? []).map((e) => layerOf(e.layer, OVERHEAD_LAYER)),
   ...(cut.swings ?? []).map((e) => layerOf(e.layer, SWING_LAYER)),
@@ -326,7 +374,10 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   const plotStyleDict = handle();
   const plotStyleNormal = handle();
 
-  const layers = [...new Set(layersOf(cut))].filter((n) => n !== '0').sort();
+  const mats = hatchLayers(cut);
+  const layers = [...new Set(layersOf(cut, mats))].filter((n) => n !== '0').sort();
+  /** 재질마다의 해치 도면층의 색(이름이 다른 꼬리로 끝나는 재질도 있다) */
+  const tints = new Map((cut.fills ?? []).flatMap((e) => (e.mat === undefined ? [] : [[layerOf(e.layer, mats.get(e.mat)!.tail), mats.get(e.mat)!.color] as const])));
   const b = cut.bounds ?? [0, 0, 0, 0];
   const z = r(cut.z);
   const metric = measurement(insUnits(toMetre)) === 1;
@@ -392,7 +443,8 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   let spare = 0;
   for (const name of ['0', ...layers]) {
     record('LAYER', t, 'AcDbLayerTableRecord', name);
-    const tail = TAILS.find(([end]) => name.endsWith(end));
+    const tint = tints.get(name);
+    const tail = tint === undefined ? TAILS.find(([end]) => name.endsWith(end)) : ([name, tint, -3, 'Continuous'] as const);
     put(62, tail ? tail[1] : name === '0' ? 7 : (CLASS_COLORS[name] ?? LAYER_COLORS[spare++ % LAYER_COLORS.length]!));
     put(6, tail ? tail[3] : 'Continuous');
     put(370, tail ? tail[2] : -3);
@@ -499,7 +551,7 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   };
   for (const e of cut.fills ?? [])
     for (const region of e.regions) {
-      entity('HATCH', layerOf(e.layer, HATCH_LAYER), 'AcDbHatch');
+      entity('HATCH', layerOf(e.layer, e.mat === undefined ? HATCH_LAYER : mats.get(e.mat)!.tail), 'AcDbHatch');
       put(10, '0.0');
       put(20, '0.0');
       put(30, z);
@@ -540,6 +592,7 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
     }
   }
   for (const e of cut.climbs ?? []) for (const l of e.lines) draw(l, layerOf(e.layer, CLIMB_LAYER));
+  for (const e of cut.seams ?? []) for (const l of e.lines) draw(l, layerOf(e.layer, LAYER_LAYER));
   for (const e of cut.elements) for (const l of e.lines) draw(l, layerOf(e.layer));
   for (const e of grids) for (const l of e.lines) draw(l, layerOf(e.layer, GRID_LAYER), 128);
   for (const e of grids) for (const l of e.dims?.lines ?? []) draw(l, layerOf(e.layer, DIM_LAYER));
@@ -739,6 +792,7 @@ export function planCounts(cut: PlanCut): DrawingCounts {
  * above(21차)는 그 보·지붕을 다른 층에서도 찾는 범위: include가 참이고 맨 아래가 장면 높이 top보다 낮은 것(맨 위 주석)
  * rooms(36차)는 글자를 넣을 방(IfcSpace)인지 — 보이는 요소가 아니어도 된다. 방만 있고 그릴 형상이 없으면 전처럼 null
  * named(37차)는 단면(symbols가 없는 도면)에서 그 방들의 번호·이름을 받는 길
+ * layered(71차)를 주면 해치가 있는 요소들의 켜를 받아 나눠 그린다(받는 동안 문서를 바꿨으면 null을 받는다). 주지 않으면 도면이 전과 바이트까지 같다
  */
 export async function cutDxf(
   scene: { products: ReadonlyMap<ExpressId, { meshes: readonly string[]; bbox: ArrayLike<number> }>; meshes: readonly SceneMesh[] },
@@ -750,6 +804,7 @@ export async function cutDxf(
   above?: { include: (id: ExpressId) => boolean; top: number },
   rooms?: (id: ExpressId) => boolean,
   named?: (ids: Uint32Array) => Promise<PlanSymbols | null>,
+  layered?: (ids: Uint32Array) => Promise<(DrawnLayers | null)[] | null>,
 ): Promise<{ text: string; counts: DrawingCounts } | null> {
   // 비스듬한 평면(55차)이면 형상을 그 틀로 옮겨 축 단면으로 자른다
   const F = cut.frame;
@@ -775,6 +830,13 @@ export async function cutDxf(
   const seen = await run(beyondSteps(elements, cut));
   if (!seen) return null;
   Object.assign(plan, seen);
+  let parted: { split: number; whole: number } | null = null;
+  if (layered) {
+    const list = await layered(Uint32Array.from(seen.fills, (e) => e.id));
+    if (!list || !live()) return null;
+    parted = await run(drawLayers(plan, list, cut, F));
+    if (!parted) return null;
+  }
   // 다른 층의 것(21차): 이 층에 그릴 요소가 없으면 찾지 않는다(위층 보만 든 도면을 만들지 않는다)
   const others = above && elements.length ? gather(above.include).filter((e) => !e.empty && e.bbox![5]! > cut.z && e.bbox![2]! < above.top) : [];
   const spaces = rooms ? gather((id) => layer(id) === 'IfcSpace' && rooms(id)) : [];
@@ -815,7 +877,7 @@ export async function cutDxf(
     const [w, h] = [(l.width * c + l.height * s) / 2, (l.width * s + l.height * c) / 2];
     grow([l.x - w, l.y - h, l.x + w, l.y + h]);
   }
-  const counts = planCounts(plan);
+  const counts = { ...planCounts(plan), ...parted };
   return counts.lines + counts.beyond + counts.overhead ? { text: planDxf(plan, cut.toMetre), counts } : null;
 }
 

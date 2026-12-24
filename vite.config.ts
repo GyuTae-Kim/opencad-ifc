@@ -46,5 +46,5 @@ export default defineConfig({
     watch: { ignored: ['**/.runtime/**'] },
   },
   // 53차: 아무 일 없이 오래 기다리는 시험을 알리고 막는다(tests/idle-wait.ts). 61차: 파일이 끝난 뒤 울리는 시계를 부르지 않는다(tests/file-end-timers.ts — 첫째여야 모든 시계를 본다)
-  test: { include: ['tests/**/*.test.ts'], testTimeout: 120_000, setupFiles: ['./tests/file-end-timers.ts', './tests/idle-wait.ts'], ...localWorkers },
+  test: { include: ['tests/**/*.test.ts'], testTimeout: 120_000, setupFiles: ['./tests/file-end-timers.ts', './tests/idle-wait.ts', './tests/fast-dom.ts'], ...localWorkers },
 });

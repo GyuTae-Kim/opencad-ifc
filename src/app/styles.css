@@ -1290,6 +1290,7 @@ textarea {
   min-width: 200px;
   width: max-content;
   max-width: calc(100vw - 8px);
+  overflow-y: auto;
   display: grid;
 }
 .menu-item {

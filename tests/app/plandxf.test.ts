@@ -13,6 +13,7 @@
  * 38차: 층 평면의 축 사이 치수(IfcGrid-DIMS), 단면의 격자 축선(gridCuts), 글자가 들어갈 자리가 없는 방.
  * 39차: 돌려 놓은 격자의 치수(그 축을 따라), 자른 평면에 끝이 닿기만 한 축.
  * 69차: 돌린 층 평면과 수평 단면(문 열림·계단·위쪽 보·방 글자·격자 치수까지 돌리지 않은 집의 도면과 같은지).
+ * 71차: 문서 메뉴 「DXF에 켜 나눠 그리기」(켜고 끄기, 메뉴를 닫지 않음, 숨긴 요소, 알림). 나눈 넓이와 자리는 layerdraw.test.ts.
  * 만든 DXF는 저장소 밖 도구 없이 아래 작은 읽개(readDxf)로 다시 읽어 그룹 코드 짝·절 짝·R2000 필수 표·두 공간 블록·루트 사전·배치·핸들 겹침·주인(330)·도면층 정의·점 수를 본다.
  * 예제 집(public/samples/opencad-sample-house.ifc)은 실제 모델 세션으로 열어 층마다·단면마다 단면선 수·넓이·범위를 그 집을 지은 수(tools/sample/make-sample.mjs)와 견준다.
  */
@@ -21,7 +22,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { trackExport } from 'opencad-site-kit/analytics';
 import type { Viewer3d } from 'opencad-viewer3d';
-import { IfcApp, PLAN_DXF_HINT, readBytes, SECTION_DXF_HINT } from '../../src/app/app';
+import { IfcApp, LAYERS_HINT, PLAN_DXF_HINT, readBytes, SECTION_DXF_HINT } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { exportName } from '../../src/app/csv';
 import { closeMenu } from '../../src/app/menu';
@@ -43,6 +44,7 @@ import { featureEdges } from '../../src/ifc/geom/pack';
 import { ModelSession } from '../../src/worker/session';
 import { tick, until } from './fakes';
 import { LocalWorker } from './localworker';
+import { solidIfc, type El, type Mat } from '../worker/solidifc';
 
 vi.mock('opencad-site-kit/analytics', async (importOriginal) => ({ ...(await importOriginal<typeof import('opencad-site-kit/analytics')>()), trackExport: vi.fn() }));
 
@@ -393,7 +395,7 @@ function hatchLoops(e: DxfObject): [number, number][][] {
   return loops;
 }
 /** 도면층 꼬리가 tail인 도형(단면선은 꼬리가 없다) */
-const TAILS = [BEYOND_LAYER, HATCH_LAYER, SWING_LAYER, OVERHEAD_LAYER, CLIMB_LAYER, ROOM_LAYER, GRID_LAYER];
+const TAILS = ['-LAYR', BEYOND_LAYER, HATCH_LAYER, SWING_LAYER, OVERHEAD_LAYER, CLIMB_LAYER, ROOM_LAYER, GRID_LAYER];
 const onLayers = (d: DxfRead, tail: string): DxfObject[] => d.entities.filter((e) => (tail ? one(e, 8).endsWith(tail) : !TAILS.some((t) => one(e, 8).endsWith(t))));
 
 /** LWPOLYLINE의 점들 */
@@ -2519,5 +2521,75 @@ describe('「단면 DXF로 저장」 in the document menu (18차)', () => {
     // 창 위(5100 mm)를 자르므로 아래로 보이는 것이 없다: 창·문턱은 벽 단면이, 벽 밑 슬래브의 변도 벽 단면이 가린다
     expect(toasts(root)).toContain('단면 DXF를 저장했습니다(단면선 4개 · 해치 4개 · 너머 선 0개 · 방 글자 1개 · 도면층 3개).');
     expect(vi.mocked(trackExport).mock.calls).toEqual([['dxf'], ['dxf']]);
+  });
+});
+
+describe('「DXF에 켜 나눠 그리기」 in the document menu (71차)', () => {
+  const mat: Mat = { layers: [['벽돌', 90], ['단열재', 60], ['콘크리트', 150]], use: [2, 1, 0] };
+  const wall = (g: number, more: Partial<El> = {}): El => ({ g, items: [{ box: [4000, 300, 3000] }], line: [[0, 0], [4000, 0]], mat, at: [0, g * 1000, 0], ...more });
+  const text = async (): Promise<string> => new TextDecoder().decode(await readBytes(saved.at(-1)!.blob));
+  const names = (t: string): string[] => readDxf(t).tables.find((x) => x.name === 'LAYER')!.records.map((r) => one(r, 2));
+
+  it('is a check item that stays off until ticked, keeps the menu open, and draws the layers of the visible walls only', async () => {
+    // 셋째 벽은 어느 쪽부터 쌓은 켜인지 적혀 있지 않다
+    const { app, root } = await sampleApp(new TextEncoder().encode(solidIfc([wall(1), wall(2), wall(3, { mat: { layers: [['벽돌', 100], ['콘크리트', 200]] } })])));
+    storeyChip(root, '1층', '평면').click();
+    dxfItem(root).click();
+    await until(() => saved.length === 1);
+    const plain = await text();
+    expect(names(plain)).toEqual(['0', 'IfcWall', 'IfcWall-PATT']);
+    expect(toasts(root).join()).not.toContain('켜');
+
+    const item = dxfItem(root, 'DXF에 켜 나눠 그리기');
+    expect([item.getAttribute('role'), item.getAttribute('aria-checked'), item.title]).toEqual(['menuitemcheckbox', 'false', LAYERS_HINT]);
+    // 낮은 화면에서도 마지막 항목까지 굴려 볼 수 있게 메뉴의 높이는 남은 화면을 넘지 않는다
+    expect(item.closest<HTMLElement>('.menu')!.style.maxHeight).toBe(`${window.innerHeight - 8}px`);
+    // 켜고 끄는 항목은 메뉴를 열었을 때의 초점을 가져가지 않고, 눌러도 메뉴가 그대로다
+    expect(document.activeElement).not.toBe(item);
+    item.click();
+    expect([item.isConnected, item.getAttribute('aria-checked'), item.querySelector('.check')!.textContent]).toEqual([true, 'true', '✓']);
+    [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === '층 평면 DXF로 저장')!.click();
+    await until(() => saved.length === 2);
+    const parted = readDxf(await text());
+    expect(names(await text())).toEqual(['0', 'IfcWall', 'IfcWall-LAYR', 'IfcWall-PATT', ...['단열재', '벽돌', '콘크리트'].map((n) => `IfcWall-PATT-${dxfText(n)}`)]);
+    expect(onLayers(parted, '-LAYR')).toHaveLength(4);
+    expect(onLayers(parted, '').filter((e) => e.type !== 'HATCH')).toHaveLength(3);
+    await until(() => toasts(root).some((t) => t.includes('켜를 나눠')));
+    expect(toasts(root).at(-1)).toBe('요소 2개의 켜를 나눠 그렸습니다. 1개는 켜의 자리를 알 수 없어 한 덩어리로 그렸습니다. 까닭은 요소를 고르면 속성에 나옵니다.');
+
+    // 다시 메뉴를 열면 켠 채이고, 끄면 처음과 바이트까지 같다
+    const again = dxfItem(root, 'DXF에 켜 나눠 그리기');
+    expect(again.getAttribute('aria-checked')).toBe('true');
+    again.click();
+    await app.savePlanDxf();
+    expect(await text()).toBe(plain);
+    again.click();
+    closeMenu();
+
+    // 숨긴 벽은 도면에도 수에도 없다
+    const [first] = await app.client.byGuid(['1'.padStart(22, '0')]);
+    app.select([first!]);
+    app.hideSelected();
+    await app.savePlanDxf();
+    expect(onLayers(readDxf(await text()), '-LAYR')).toHaveLength(2);
+    expect(toasts(root).at(-1)).toContain('요소 1개의 켜를');
+  });
+
+  it('drops the drawing when the document is closed while the layers are being measured', async () => {
+    const { app, root } = await sampleApp(new TextEncoder().encode(solidIfc([wall(1)])));
+    storeyChip(root, '1층', '평면').click();
+    dxfItem(root, 'DXF에 켜 나눠 그리기').click();
+    closeMenu();
+    const { client } = app;
+    const ask = client.layers.bind(client);
+    const gone = vi.spyOn(client, 'layers').mockImplementation(async (ids, watch) => {
+      const list = await ask(ids, watch);
+      app.closeToStart();
+      return list;
+    });
+    await app.savePlanDxf();
+    expect(gone).toHaveBeenCalledTimes(1);
+    expect(saved).toEqual([]);
+    expect(toasts(root).filter((t) => t.includes('DXF'))).toEqual([]);
   });
 });

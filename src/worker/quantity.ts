@@ -9,14 +9,14 @@
  * - 파일의 수량과 견주는 것은 뜻이 같은 것만이다(buildingSMART IFC4.3의 Qto_ 여섯 세트를 직접 읽음). 1%보다 많이 다르면 「다름」 — 어느 쪽이 맞는지는 말하지 않는다
  */
 import { UNNAMED_LAYER } from '../contracts';
-import type { EntityStore, ExpressId, LapSolid, MaterialSplit, Measuring, OverlapRows, ProductJob, ShapeKey, ShapeMatch, ShapeOverlap, ShapePath, ShapeQuantity } from '../contracts';
+import type { DrawnLayers, EntityStore, ExpressId, LapSolid, MaterialSplit, Measuring, OverlapRows, ProductJob, ShapeKey, ShapeMatch, ShapeOverlap, ShapePath, ShapeQuantity } from '../contracts';
 import { finish, type Shape, shapeOf } from '../app/clashgeom';
 import { type Cuts, type Kin, lapVolumes, moveCuts } from '../app/lapvolume';
 import { CUT_WHY } from '../app/layersplit';
 import { blank, type Gauge, type GaugeKind, gaugeShape, KEYS, WHY } from '../app/solidgauge';
 import { closeBy, placeOf, type Prints, shapePrint } from '../ifc/compare';
 import { buildProducts, type GeomOptions, planProductJob, productBody, resetGeometrySession } from '../ifc/geom';
-import { materialForm, materialSet, modelUnits, type PathValue, propEntry, setShapeValues, type UnitInfo, wholeOf } from '../ifc/model';
+import { type MaterialForm, materialForm, type MaterialName, materialSet, modelUnits, type PathValue, propEntry, setShapeValues, type UnitInfo, wholeOf } from '../ifc/model';
 import { attr, idsOf, isA, ref, refs, withUnit } from '../ifc/model/util';
 import { aspectPieces, type Cut, cutKey, cutMaterials, cutPlain, faced, type Laid, type Piece, upOf } from './materialcut';
 
@@ -75,6 +75,8 @@ export class QuantityBook {
   private busy: { id: ExpressId; run: Generator<void, void> } | null = null;
   /** 겹친 곳을 셈하던 것과 그 진행(0~1). late면 요소의 부피부터 셈한 것이라 진행의 앞 반은 그것이다 */
   private laps: { ids: Uint32Array; lines: OverlapRows | undefined; run: Generator<void, ShapeOverlap> | null; at: number; late: boolean } | null = null;
+  /** 도면에 나눠 그릴 켜를 묻는 요소들과 그 재질의 꼴 */
+  private drawn: { ids: Uint32Array; forms: (MaterialForm | null)[] } | null = null;
   private readonly added: ReadonlySet<ExpressId>;
 
   constructor(
@@ -335,6 +337,36 @@ export class QuantityBook {
         ...(s.of ? { of: s.of } : {}),
         ...(loose ? { loose: CUT_WHY[loose] } : {}),
       };
+    });
+  }
+
+  /**
+   * 도면에 나눠 그릴 켜의 자리들(71차). 켜의 자리는 재질마다 나눌 때 정한 것이고, 두께가 있는 켜가 둘 이상인 요소만 형상을 셈한다. 다 셈하기 전이면 그 진행.
+   * 같은 ids로 다시 부르면 잇는다(재질의 꼴을 다시 읽지 않는다)
+   */
+  layers(ids: Uint32Array, ms = STEP_MS): Measuring | (DrawnLayers | null)[] {
+    const old = this.drawn;
+    const now = old && old.ids.length === ids.length && old.ids.every((v, i) => v === ids[i]) ? old : { ids: ids.slice(), forms: Array.from(ids, (id) => materialForm(this.store, id)) };
+    this.drawn = now;
+    /** 두께가 있는 켜(두께를 읽지 못한 것도) */
+    const thick = (f: MaterialForm | null): MaterialName[] => (f?.k === 'layers' ? f.layers.filter((l) => l.thick !== 0) : []);
+    const left = this.step(ids.filter((_, i) => thick(now.forms[i]!).length > 1), true, ms);
+    if (left) return left;
+    this.drawn = null;
+    return Array.from(ids, (id, i): DrawnLayers | null => {
+      const form = now.forms[i]!;
+      const list = form?.k === 'one' ? [form] : thick(form);
+      const named = (l: readonly MaterialName[]): DrawnLayers['parts'] => l.map(({ name, word }) => ({ name, ...(word ? { word } : {}) }));
+      if (list.length < 2) return list.length ? { parts: named(list) } : null;
+      const loose = this.cuts.get(id)?.loose;
+      const seats = this.seats(id);
+      const why = this.why(id, 'volume') ?? (loose ? CUT_WHY[loose] : seats?.cuts ? undefined : CUT_WHY.side);
+      if (why !== undefined) return { parts: [], why };
+      const spot = plus(this.spot(id), this.geom.shift, -1);
+      const cuts = moveCuts(seats!.cuts!, spot);
+      if (!('rows' in cuts)) return { parts: named(seats!.parts), cuts };
+      const held = finish(this.raise(id, seats));
+      return held ? { parts: named(seats!.parts), cuts, solids: held.shape.solids.map((x) => x.P), at: plus(held.from, spot) } : { parts: [], why: WHY.partial };
     });
   }
 

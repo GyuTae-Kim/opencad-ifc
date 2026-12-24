@@ -90,7 +90,9 @@ export interface PlanCut {
   /** 모든 점의 상자 [minX, minY, maxX, maxY](도면 좌표, 점이 없으면 null) */
   bounds: [number, number, number, number] | null;
   /** 잘린 면의 해치 영역(19차 beyond.ts — 영역마다 바깥 고리, 구멍 고리…: 도면 좌표 x, y 차례) */
-  fills?: { id: ExpressId; layer: string; regions: number[][][] }[];
+  fills?: { id: ExpressId; layer: string; regions: number[][][]; /** 재질 이름(71차 — 켜를 나눠 그릴 때 재질마다의 해치 도면층) */ mat?: string }[];
+  /** 켜와 켜 사이의 선(71차 layerdraw.ts) */
+  seams?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
   /** 절단 평면 너머로 보이는 모서리(19차 beyond.ts — 가려진 선은 뺐다) */
   beyond?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
   /** 층 평면의 문 열림(20차 doorswing.ts — 22차 marks는 미닫이·접이문의 짝마다 그린 선들)·계단 오름 화살표(22차 planmarks.ts)와 절단 높이 위의 보·지붕 모서리(20차 beyond.ts — 아래에서 올려다봐 보이는 것만) */
