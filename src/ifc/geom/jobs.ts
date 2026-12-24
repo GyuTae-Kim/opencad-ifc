@@ -197,7 +197,7 @@ function buildOne(g: Geo, job: ProductJob, session: Session, packer: Packer, pen
   }
 
   if (job.openings.length && hosts.length) {
-    const inputs = job.openings.map((o) => ({ parts: o.items.flatMap((it) => evalItem(g, it)), rel: o.rel }));
+    const inputs = job.openings.map((o) => ({ parts: o.items.flatMap((it) => evalItem(g, it, true)), rel: o.rel }));
     applyOpenings(g, hosts, inputs, Math.max(g.eps, job.blur ?? 0));
   }
 

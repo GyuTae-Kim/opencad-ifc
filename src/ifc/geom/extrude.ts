@@ -46,11 +46,19 @@ export function extrudedAreaSolid(g: Geo, id: ExpressId): { mesh: TriMesh; prism
     if (pair) [start, end] = pair;
     else g.warn('taper-ignored', `#${id}`);
   }
-  const local = extrudeRegions(start, end, dir, prof.curveOnly);
-  for (const c of prof.curves) extrudeStrip(c, dir, local);
-  const mesh = transformMesh(local, m);
-  const prism = !end && !prof.curveOnly && prof.regions.length ? { regions: prof.regions, m, dir } : null;
-  return { mesh, prism };
+  let made: TriMesh | null = null;
+  const build = (): TriMesh => {
+    const local = extrudeRegions(start, end, dir, prof.curveOnly);
+    for (const c of prof.curves) extrudeStrip(c, dir, local);
+    return transformMesh(local, m);
+  };
+  return {
+    // 쓸 때 만든다: 개구부는 대개 단면만 쓴다(70차 — 128각의 슬리브 백 개는 그물을 만들다가 제품당 시간이 다 갔다)
+    get mesh() {
+      return (made ??= build());
+    },
+    prism: !end && !prof.curveOnly && prof.regions.length ? { regions: prof.regions, m, dir } : null,
+  };
 }
 
 /**

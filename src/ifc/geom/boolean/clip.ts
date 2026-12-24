@@ -412,7 +412,7 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
 }
 
 /** 법선 n인 평면 위의 정점 번호 고리들 → 평면 좌표(n 둘레 반시계) → 바깥·구멍 짝 */
-function idRegions(rings: number[][], n: V3, pos: number[], eps: number): IdRegion[] {
+export function idRegions(rings: number[][], n: V3, pos: number[], eps: number): IdRegion[] {
   const ax: V3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
   const dn = ax[0] * n[0] + ax[1] * n[1] + ax[2] * n[2];
   let u: V3 = [ax[0] - n[0] * dn, ax[1] - n[1] * dn, ax[2] - n[2] * dn];
@@ -429,7 +429,7 @@ function idRegions(rings: number[][], n: V3, pos: number[], eps: number): IdRegi
 }
 
 /** 영역들을 삼각화해 덧붙인다(signed면 거꾸로 돌던 영역은 뒤집어서). 못 나누었거나 넓이가 맞지 않는 영역이 있으면 false */
-function fillRegions(regions: IdRegion[], out: number[], signed: boolean, eps: number): boolean {
+export function fillRegions(regions: IdRegion[], out: number[], signed: boolean, eps: number): boolean {
   let ok = true;
   for (const reg of regions) {
     const flip = signed && reg.cw;
@@ -824,7 +824,7 @@ function clipPolygon(poly: number[], ref: number, side: (ref: number, v: number)
   return out;
 }
 
-interface IdRegion {
+export interface IdRegion {
   outer: P2i[];
   holes: P2i[][];
   /** 바깥 고리가 시계 방향이던 것(반시계로 돌려 담는다) */

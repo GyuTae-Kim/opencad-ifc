@@ -53,7 +53,8 @@ const NON_SOLID = new Set([
   'IFCBOXEDHALFSPACE',
 ]);
 
-export function evalItem(g: Geo, id: ExpressId): ItemMesh[] {
+/** hole이면 개구부로 뺄 항목이다: 돌출은 그물을 미리 만들지 않는다(extrude.ts) */
+export function evalItem(g: Geo, id: ExpressId, hole = false): ItemMesh[] {
   if (!id || !g.store.has(id)) return [];
   if (g.depth > 24) {
     g.warn('item-depth', `#${id}`);
@@ -61,7 +62,7 @@ export function evalItem(g: Geo, id: ExpressId): ItemMesh[] {
   }
   g.depth++;
   try {
-    return evalInner(g, id);
+    return evalInner(g, id, hole);
   } catch (e) {
     g.warn('item-error', `#${id} ${(e as Error).message}`);
     return [];
@@ -79,13 +80,13 @@ function open(parts: ItemMesh[]): ItemMesh[] {
   return parts;
 }
 
-function evalInner(g: Geo, id: ExpressId): ItemMesh[] {
+function evalInner(g: Geo, id: ExpressId, hole: boolean): ItemMesh[] {
   const t = g.store.typeName(id);
   switch (t) {
     case 'IFCEXTRUDEDAREASOLID':
     case 'IFCEXTRUDEDAREASOLIDTAPERED': {
       const r = extrudedAreaSolid(g, id);
-      return r ? one(r.mesh, r.prism) : [];
+      return !r ? [] : hole && r.prism ? [r] : one(r.mesh, r.prism);
     }
     case 'IFCREVOLVEDAREASOLID':
     case 'IFCREVOLVEDAREASOLIDTAPERED':
