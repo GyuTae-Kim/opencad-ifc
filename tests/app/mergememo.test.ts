@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 /**
- * 앞에 고른 짝을 간직했다가 다시 쓰기(64차 — mergememo.ts · mergepast.ts). 창을 진짜 합치기 셈으로 몰고(mergebench.ts), 답은 파일을 지은 표에서 바로 적는다.
+ * 앞에 고른 짝을 간직했다가 다시 쓰기(64차 — mergememo.ts · mergepast.ts)와 파일로 다른 기기에 옮기기(69차). 창을 진짜 합치기 셈으로 몰고(mergebench.ts), 답은 파일을 지은 표에서 바로 적는다.
  * 견주는 자는 「고른 짝으로 저장한 파일 = 같은 파일들을 새로 열어 간직한 짝만으로 저장한 파일」의 바이트다
  */
 import { afterEach, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { installLocalization } from '../../src/app/i18n';
-import { type KeptLink, pastFile, recall, stem, trace } from '../../src/app/mergepast';
+import { readBytes } from '../../src/app/app';
+import { bringPairs, type KeptLink, packPairs, pastFile, recall, stem, trace, unpackPairs } from '../../src/app/mergepast';
 import type { MergeFace } from '../../src/contracts';
 import { Bench, block, floor, guidFor, issue, type Laid } from './mergebench';
 
@@ -42,7 +43,7 @@ it('고른 짝으로 저장한 파일과, 같은 파일들을 새로 열어 간�
   const pipe: Laid = { name: '설비.ifc', text: block(2, '본관', [['1', '1F', 0], ['2', '2층', 3000], ['r', 'RF', 9100]], { unit: 'm', house: { spot: [0, 0, 0] } }), seat: { c: Math.cos(0.3), s: Math.sin(0.3), at: [2, 1, 0.5] } };
   const files: [Laid, ...Laid[]] = [arch(), steel(), pipe];
   const a = await (await Bench.of(...files)).open();
-  expect([a.join, a.top, a.shelf, kept()]).toEqual([[false, false], '', '', []]);
+  expect([a.join, a.top, a.shelf, kept()]).toEqual([[false, false], '', '간직한 짝 0개짝을 파일로 저장하면 다른 기기나 브라우저에서 불러와 쓸 수 있습니다.짝 불러오기', []]);
   await a.turn(0);
   await a.turn(1);
   await a.choose(1, 'IfcBuilding', '본관');
@@ -451,6 +452,100 @@ it('파일 쌍 100개까지 새것부터 두고, 넘으면 오래된 것부터 �
   expect(recall([], []).links).toEqual([]);
 });
 
+/** 저장 단추를 눌러 저장한 파일의 이름과 글 */
+async function saveAs(b: Bench, label: string): Promise<[string, string]> {
+  const saved: [string, Blob][] = [];
+  vi.stubGlobal('showSaveFilePicker', async (o: { suggestedName: string }) => ({ createWritable: async () => ({ write: async (x: Blob) => void saved.push([o.suggestedName, x]), close: async () => {} }) }));
+  b.button(label)!.click();
+  await vi.waitFor(() => expect(saved).toHaveLength(1));
+  vi.unstubAllGlobals();
+  return [saved[0]![0], new TextDecoder().decode(await readBytes(saved[0]![1]))];
+}
+/** 「짝 불러오기」로 그 글이 든 파일을 고른다 */
+async function load(b: Bench, text: string): Promise<void> {
+  const chosen = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
+    Object.defineProperty(this, 'files', { value: [new File([text], '짝.json')] });
+    this.dispatchEvent(new Event('change'));
+  });
+  const said = (): string => [...b.body.querySelectorAll('.merge-shelf .note')].map((x) => x.textContent).join();
+  const before = said();
+  const own = [...b.body.querySelectorAll<HTMLButtonElement>('.merge-shelf p:has(+ p) button, .merge-shelf p:last-child button')].find((x) => /^짝 불러오기|^Load|laden$|読み込む|^加载/.test(x.textContent!))!;
+  own.focus();
+  own.click();
+  chosen.mockRestore();
+  await vi.waitFor(() => expect(said()).not.toBe(before));
+  await b.ready();
+}
+
+it('짝을 파일로 저장해 다른 기기에서 불러오면, 거기서 저장한 파일이 바이트까지 같다(69차)', async () => {
+  const other: [Laid, Laid] = [arch('학교.ifc', ARCH, 'sch'), steel('학교 구조.ifc', STEEL, 'schs')];
+  await seed(STEEL.slice(0, 1), other);
+  const by = await seed();
+  const a = await (await Bench.of(arch(), steel())).open();
+  const [name, text] = await saveAs(a, '이 파일들의 짝 저장');
+  expect([name, unpackPairs(text)!.list.map((l) => l.own.name)]).toEqual(['건축-pairs.json', ['구조.ifc']]);
+  expect(unpackPairs((await saveAs(a, '모두 저장'))[1])!.list).toEqual(kept());
+  a.close();
+  localStorage.clear();
+  // 다른 기기: 앞서 고른 것이 없다
+  const b = await (await Bench.of(arch(), steel())).open();
+  expect(b.picks(1)).toEqual([]);
+  await load(b, text);
+  expect([b.top, b.join]).toEqual([again(4), [true, false]]);
+  expect(b.shelf).toContain('짝 4개를 불러왔습니다. 불러오기 되돌리기');
+  // 앞에 새 단추가 생겨도 초점은 누른 단추에 남는다
+  expect(document.activeElement!.textContent).toBe('짝 불러오기');
+  await b.click('불러오기 되돌리기');
+  expect([b.top, b.picks(1).map((p) => p[1]), kept()]).toEqual(['', [], []]);
+  await load(b, text);
+  expect((await b.save()) === by).toBe(true);
+  // 저장하면 불러온 말은 걷히고, 같은 것을 다시 불러오면 그렇다고 한다
+  expect(b.shelf).not.toContain('불러왔습니다');
+  await load(b, text);
+  expect(b.shelf).toContain('새로 불러올 짝이 없습니다.');
+  await load(b, '{"opencad-ifc":1,"seats":[]}');
+  expect(b.shelf).toContain('짝을 적은 파일이 아닙니다. 「이 파일들의 짝 저장」이나 「모두 저장」으로 만든 파일을 고르세요.');
+  expect(kept()[0]!.picks).toHaveLength(4);
+});
+
+it('여기서도 고른 층은 불러온 짝으로 바꾸고 나머지는 남기며, 되돌리면 여기서 고른 것이 돌아온다(69차)', async () => {
+  await seed([['1', 'L1', 0], ['2', 'L2', 3150]]);
+  const text = packPairs(kept());
+  localStorage.clear();
+  const own = await (await Bench.of(arch(), steel())).open();
+  await own.turn(0);
+  await own.choose(1, 'L1', '2층');
+  await own.choose(1, 'L4', '4층');
+  own.close();
+  const mine = kept();
+  const b = await (await Bench.of(arch(), steel())).open();
+  await load(b, text);
+  expect(b.shelf).toContain('짝 2개를 불러왔습니다. 그 가운데 1개는 여기서 고른 짝을 바꾼 것입니다.');
+  const now = (): string[][] => b.picks(1).filter((p) => p[1] !== '묶지 않음').map((p) => p.slice(0, 2).map((t) => t.split(' ')[0]!));
+  expect(now()).toEqual([['L1', '1층'], ['L2', '2층'], ['L4', '4층']]);
+  await b.click('불러오기 되돌리기');
+  expect([now(), kept()]).toEqual([[['L1', '2층'], ['L4', '4층']], mine]);
+  // 이 창에서 고른 것은 불러온 것이 덮지 않는다
+  await b.choose(1, 'L1', '3층');
+  await load(b, text);
+  expect(now()).toEqual([['L1', '3층'], ['L2', '2층'], ['L4', '4층']]);
+});
+
+it('거꾸로 겹친 두 파일의 짝은 한데 모으고, 이름만 같은 다른 프로젝트의 것은 따로 두며, 깨진 것과 100쌍을 넘은 것은 수를 센다(69차)', async () => {
+  await seed();
+  const [link] = kept();
+  const back: KeptLink = { ...link!, own: link!.to, to: link!.own, picks: link!.picks.slice(2).map((p) => ({ own: p.to, to: p.own })) };
+  expect(bringPairs([back], [{ ...link!, picks: link!.picks.slice(0, 3) }])).toEqual({ list: [link], fresh: 2, swapped: 0, cut: 0 });
+  const else1: KeptLink = { ...link!, own: { ...link!.own, guids: ['a', 'b'] }, to: { ...link!.to, guids: ['c'] } };
+  expect(bringPairs([else1], [link!])).toEqual({ list: [link, else1], fresh: 4, swapped: 0, cut: 0 });
+  const many = Array.from({ length: 100 }, (_, i): KeptLink => ({ ...else1, own: { name: `옛 ${i}.ifc`, guids: [] } }));
+  const got = bringPairs(many, [link!]);
+  expect([got.list.length, got.cut, got.list[0], got.list.at(-1)!.own.name]).toEqual([100, 1, link, '옛 98.ifc']);
+  const file = JSON.parse(packPairs([link!])) as { picks: unknown[] };
+  expect(unpackPairs(`\ufeff${JSON.stringify({ ...file, picks: [...file.picks, null, { ...link!, picks: [] }] })}`)).toEqual({ list: [link], bad: 2 });
+  expect(['', 'null', '[]', '{"picks":[]}', '{"opencad-ifc":1}'].map(unpackPairs)).toEqual([null, null, null, null, null]);
+});
+
 it.each(['en', 'de', 'ja', 'zh-CN'])('다시 쓴 짝과 쓰지 않은 까닭의 글이 모두 그 언어로 보인다: %s', async (lang) => {
   const rows = (list: readonly Row[], to: string): Row[] => list.map(([id, name, z]) => [id, `${to}${name!.replace(/[^\d]/g, '')}`, z]);
   const x = (name: string, mark: number, list: readonly Row[], tag: string, house = 'H', spot?: [number, number, number]): Laid => ({ name, text: block(mark, house, list, { tag, house: spot ? { spot } : {} }).replaceAll('대지', 'S') });
@@ -484,7 +579,15 @@ it.each(['en', 'de', 'ja', 'zh-CN'])('다시 쓴 짝과 쓰지 않은 까닭의 
   const off = await Bench.of(a, s);
   await show(off, () => button(off, '.dlg-body > .merge-memo'));
   const wiped = await Bench.of(a, s);
-  await show(wiped, () => button(wiped, '.merge-shelf', 1));
+  await show(wiped, () => button(wiped, '.merge-shelf', 4));
+  // 불러옴(바꾼 것·읽지 못한 것·버린 것까지), 짝이 아닌 파일
+  const loaded = await Bench.of(a, s);
+  const [link] = JSON.parse(was) as KeptLink[];
+  const other = { ...link!, picks: link!.picks.filter((p) => p.own.rank === 'storey').map((p) => ({ ...p, to: { ...p.to, name: 'A9', guid: 'x' } })) };
+  const many = Array.from({ length: 100 }, (_, i) => ({ ...link!, own: { name: `o${i}.ifc`, guids: [] } }));
+  await show(loaded, () => load(loaded, JSON.stringify({ 'opencad-ifc': 1, picks: [other, ...many, 7] })));
+  const wrong = await Bench.of(a, s);
+  await show(wrong, () => load(wrong, '[]'));
   // 이름 · 높이 · 없어짐 · 형상, 자리, 저절로 맞는 다른 것
   const shape = { name: 's v2.ifc', text: block(1, 'Hall', [['1', 'B1', 0, { shape: true }], ['2', 'C2', 3150], ['3', 'B3', 6200]], { tag: 's', house: { spot: [900, 0, 0] } }).replaceAll('대지', 'S2') };
   await show(await Bench.of(a, shape));

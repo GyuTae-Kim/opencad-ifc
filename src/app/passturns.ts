@@ -2,7 +2,7 @@
  * 「관통 자리」와 「구멍 요청」을 앞 결과와 견준 화면(49차): 갈래의 단추와, 갈래마다의 줄·무엇이 어떻게 달라졌는지·까닭. 셈은 passpast.ts.
  * 지금 있는 줄은 목록(passview.ts·askview.ts)이 그리던 그대로 그리고 달라진 것만 더한다. 앞 CSV에만 있는 줄은 여기서 그린다: 누르면 남은 요소를 색으로 가르고 그때의 자리로 간다
  */
-import { layerLines, line, mm, pastWho, placeLine, plain, saveSheet, whereLine, type PassKit, type Turned } from './askview';
+import { layerLines, line, mm, pastWho, placeLine, plain, sheetTool, whereLine, type PassKit, type Turned } from './askview';
 import { named } from './clash';
 import { REASONS } from './clashpast';
 import { data, h } from './dom';
@@ -144,16 +144,19 @@ export function passTurns(r: PassResult, d: PassDiff, kit: PassKit, keep: { spar
       { 'data-key': g },
     ),
   );
-  const save = action('CSV 저장', () => void saveSheet(kit.host, () => passTurnsCsv(d, r, find === 'ask' ? keep.spare : spare, shift, uiText, joined, (list) => layerLines(kit, r, list)), `${uiText(find === 'ask' ? '구멍 요청' : '관통 자리')}-${uiText('견준 결과')}`), {
-    title: '견준 결과를 상태·앞의 값·까닭과 함께 CSV 파일에 적습니다. 다음에 이 파일을 골라 이어서 견줄 수 있습니다',
-  });
+  const save = sheetTool(
+    kit.host,
+    () => `${uiText(find === 'ask' ? '구멍 요청' : '관통 자리')}-${uiText('견준 결과')}`,
+    '견준 결과를 상태·앞의 값·까닭과 함께 CSV 파일에 적습니다. 다음에 이 파일을 골라 이어서 견줄 수 있습니다',
+    (watch) => passTurnsCsv(d, r, find === 'ask' ? keep.spare : spare, shift, uiText, joined, (list) => layerLines(kit, r, list, watch)),
+  );
   return {
     find,
     nodes: [
       h('p', { class: 'note' }, data(name), ' ', word(`앞에 저장한 줄 ${fmtCount(rows.length)}개와 견줬습니다.`)),
       ...d.notes.map((t) => h('p', { class: 'note' }, t)),
       unlike,
-      h('div', { class: 'compare-acts' }, terms && d.apart && acts.again ? action('앞 조건으로 찾기', acts.again, { title: '파일·요소·값을 앞에 찾을 때와 같게 고르고 다시 찾습니다' }) : null, save, acts.leave),
+      h('div', { class: 'compare-acts' }, terms && d.apart && acts.again ? action('앞 조건으로 찾기', acts.again, { title: '파일·요소·값을 앞에 찾을 때와 같게 고르고 다시 찾습니다' }) : null, ...save, acts.leave),
       h('div', { class: 'compare-acts', role: 'group', 'aria-label': '결과로 거르기' }, ...chips),
       about,
       long.list,

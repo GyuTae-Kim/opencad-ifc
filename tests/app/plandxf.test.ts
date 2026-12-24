@@ -12,6 +12,7 @@
  * 37차: 격자 축선과 축 이름(gridAxes·IfcGrid-GRID·CENTER), 단면의 방 번호·이름. 격자가 없으면 전과 같은 글.
  * 38차: 층 평면의 축 사이 치수(IfcGrid-DIMS), 단면의 격자 축선(gridCuts), 글자가 들어갈 자리가 없는 방.
  * 39차: 돌려 놓은 격자의 치수(그 축을 따라), 자른 평면에 끝이 닿기만 한 축.
+ * 69차: 돌린 층 평면과 수평 단면(문 열림·계단·위쪽 보·방 글자·격자 치수까지 돌리지 않은 집의 도면과 같은지).
  * 만든 DXF는 저장소 밖 도구 없이 아래 작은 읽개(readDxf)로 다시 읽어 그룹 코드 짝·절 짝·R2000 필수 표·두 공간 블록·루트 사전·배치·핸들 겹침·주인(330)·도면층 정의·점 수를 본다.
  * 예제 집(public/samples/opencad-sample-house.ifc)은 실제 모델 세션으로 열어 층마다·단면마다 단면선 수·넓이·범위를 그 집을 지은 수(tools/sample/make-sample.mjs)와 견준다.
  */
@@ -950,14 +951,14 @@ describe('sections of a turned building (pure, 55차)', () => {
     return [c * p[0]! - s * p[1]!, s * p[0]! + c * p[1]!, p[2]!];
   };
   /** 집을 deg만큼 돌린 장면. baked면 점에 바로 적고, 아니면 배치(행렬)로 돌린다. shift는 측량 좌표에서 뺄 값 */
-  const house = (deg: number, baked: boolean) => {
+  const house = (deg: number, baked: boolean, parts = HOUSE) => {
     const o = turn(FAR, deg);
     const shift = o.map(Math.round);
     const rest = o.map((v, i) => v - shift[i]!);
     const at = (p: ArrayLike<number>): number[] => turn(p, deg).map((v, i) => v + rest[i]!);
     const meshes: SceneMesh[] = [];
     const products = new Map<number, { meshes: string[]; bbox: Float32Array }>();
-    for (const e of HOUSE) {
+    for (const e of parts) {
       const world: number[][] = [];
       const ids = e.parts.map((part, k) => {
         const moved = Array.from({ length: part.positions.length / 3 }, (_, i) => at(part.positions.subarray(3 * i, 3 * i + 3)));
@@ -981,22 +982,23 @@ describe('sections of a turned building (pure, 55차)', () => {
     const out = await cutDxf(h.scene, (id) => id !== 6, (id) => HOUSE[id - 1]!.layer, job!.cut, () => true, undefined, undefined, () => true, async () => ROOMS);
     return { tail: job!.tail, text: out!.text, counts: out!.counts };
   };
-  /** 도형의 종류·도면층마다 글자와 선분들(DXF 글을 짝으로만 읽는다 — 파일의 짜임은 위 시험들이 본다) */
-  const lines = (text: string): Map<string, { n: number; long: number; ends: number[][]; words: string[] }> => {
+  /** 도형의 종류·도면층마다 글자와 선분들, 호와 글자의 각(DXF 글을 짝으로만 읽는다 — 파일의 짜임은 위 시험들이 본다) */
+  const lines = (text: string): Map<string, { n: number; long: number; ends: number[][]; words: string[]; turns: string[] }> => {
     const l = text.slice(text.indexOf('ENTITIES'), text.indexOf('OBJECTS')).split('\r\n').slice(1);
-    const out = new Map<string, { n: number; long: number; ends: number[][]; words: string[] }>();
+    const out = new Map<string, { n: number; long: number; ends: number[][]; words: string[]; turns: string[] }>();
     let e: [number, string][] = [];
     const flush = (): void => {
       const get = (c: number): string[] => e.filter(([k]) => k === c).map(([, v]) => v);
       const kind = e[0]?.[1];
       if (!kind || kind === 'ENDSEC' || kind === 'HATCH') return;
       const key = `${kind} ${get(8)[0]}`;
-      const row = out.get(key) ?? { n: 0, long: 0, ends: [], words: [] };
+      const row = out.get(key) ?? { n: 0, long: 0, ends: [], words: [], turns: [] };
       out.set(key, row);
       const p = [...get(10).map((x, i) => [Number(x), Number(get(20)[i])]), ...(kind === 'LINE' ? [[Number(get(11)[0]), Number(get(21)[0])]] : [])];
       row.n++;
       row.ends.push(...p);
       row.words.push(...get(1));
+      if (kind === 'ARC' || kind === 'TEXT') row.turns.push([...get(50), ...get(51)].map((v) => (Math.round(Number(v) * 100) / 100 + 360) % 360).join('~') || '0');
       if (kind === 'LWPOLYLINE' && get(70)[0] === '1') p.push(p[0]!);
       for (let i = 1; i < p.length; i++) row.long += Math.hypot(p[i]![0]! - p[i - 1]![0]!, p[i]![1]! - p[i - 1]![1]!);
     };
@@ -1017,6 +1019,7 @@ describe('sections of a turned building (pure, 55차)', () => {
       const [p, q] = [x.get(key), y.get(key)];
       if (!p || !q || p.n !== q.n || p.words.sort().join('|') !== q.words.sort().join('|')) out.push(`${key}: ${p?.n} ${p?.words} / ${q?.n} ${q?.words}`);
       else if (Math.abs(p.long - q.long) > 0.05 * p.n) out.push(`${key}: 길이 ${p.long} / ${q.long}`);
+      else if (p.turns.sort().join() !== q.turns.sort().join()) out.push(`${key}: 각 ${p.turns} / ${q.turns}`);
       else for (const [s, t] of [[p.ends, q.ends], [q.ends, p.ends]] as const) if (s.some((u) => !t.some((v) => Math.hypot(u[0]! - v[0]!, u[1]! - v[1]!) < 0.05))) out.push(`${key}: 자리가 다름`);
     }
     return out;
@@ -1061,6 +1064,44 @@ describe('sections of a turned building (pure, 55차)', () => {
     // 이름: 모형 원점에서 단면의 앞쪽으로 잰 자리와 각. 90°면 전부터 있던 축 단면의 이름
     expect(compared.slice(0, 6)).toEqual(['section-X-200005000-30deg', 'section-Y-450003000-30deg', 'section-X-200002500-30deg', 'box-Xmax-200006500-30deg', 'box-Ymin-450000250-30deg', 'box-Zmax-32500-30deg']);
     expect(compared[12]).toBe('section-Y-200005100');
+  });
+
+  it('draws the storey plan and the level section of a turned house as those of the unturned house: door swings, stairs, beams above, room names and dimensions too (69차)', async () => {
+    // 여닫이문(북쪽 벽의 문구멍), +y를 따라 놓은 두 짝 미닫이문, 계단, 다른 층에 든 보, 윗면이 절단 높이에 딱 놓인 가구
+    const FULL = [
+      ...HOUSE,
+      { id: 7, layer: 'IfcDoor', parts: [boxMesh(2, 6.1, 0, 3, 6.15, 2.1)] },
+      { id: 8, layer: 'IfcDoor', parts: [boxMesh(5.05, 2, 0, 5.1, 3.5, 2.1)] },
+      { id: 9, layer: 'IfcStairFlight', parts: Array.from({ length: 9 }, (_, i) => boxMesh(5.5 + 0.25 * i, 4, 0, 5.75 + 0.25 * i, 5, 0.17 * (i + 1))) },
+      { id: 10, layer: 'IfcBeam', parts: [boxMesh(0.25, 2, 2.6, 5, 2.2, 2.9)] },
+      { id: 11, layer: 'IfcFurnishingElement', parts: [boxMesh(1, 1, 0, 2, 1.5, 1.2)] },
+    ];
+    const plan = async (deg: number, baked: boolean, level?: { z: number; flip: boolean }) => {
+      const h = house(deg, baked, FULL);
+      const door = (id: number, operation: string, way: P): DoorSwing => ({ id, operation, width: 0, split: 0.5, x: turn(way, deg).slice(0, 2) as [number, number], y: turn([-way[1], way[0], 0], deg).slice(0, 2) as [number, number] });
+      const symbols = async (): Promise<PlanSymbols> => ({ ...ROOMS, doors: [door(7, 'SINGLE_SWING_LEFT', [1, 0, 0]), door(8, 'DOUBLE_DOOR_SLIDING', [0, 1, 0])], overhead: Uint32Array.from([10]) });
+      const job = level ? sectionJob([plane([0, 0, 1], level.z, level.flip, undefined as unknown as string)], null, h.shift, mm, h.grids, deg)! : planJob(1.2, '1F', h.shift, mm, { ids: new Set([10]), top: 4 }, h.grids, deg);
+      const out = await cutDxf(h.scene, (id) => id !== 6 && id !== 10, (id) => FULL[id - 1]!.layer, job.cut, () => true, job.symbols && symbols, job.above && { include: (id) => job.above!.ids.has(id), top: job.above.top }, () => true, symbols);
+      return { tail: job.tail, text: out!.text, counts: out!.counts };
+    };
+    const straight = [await plan(0, true), await plan(0, true, { z: 1, flip: false }), await plan(0, true, { z: 1, flip: true })];
+    expect(straight.map((x) => x.tail)).toEqual(['1F-plan', 'section-Z-31000', 'section-Z-31000']);
+    expect(straight[0]!.counts).toMatchObject({ swings: 3, climbs: 1, overhead: 1, rooms: 1, grids: 3, dims: 1 });
+    const wrong: string[] = [];
+    const tails: string[] = [];
+    for (const [k, deg] of ANGLES.entries())
+      for (const [i, level] of [undefined, { z: 1, flip: false }, { z: 1, flip: true }].entries()) {
+        const got = await plan(deg, k % 2 === 0, level);
+        wrong.push(...differ(straight[i]!.text, got.text).map((d) => `${deg}° ${i} ${d}`));
+        if (JSON.stringify(got.counts) !== JSON.stringify(straight[i]!.counts)) wrong.push(`${deg}° ${i} ${JSON.stringify(got.counts)}`);
+        tails.push(got.tail);
+      }
+    expect(wrong).toEqual([]);
+    expect(tails).toHaveLength(ANGLES.length * 3);
+    expect([tails[0], tails[1], tails[12], tails[21]]).toEqual(['1F-plan-30deg', 'section-Z-31000-30deg', '1F-plan-0.02deg', '1F-plan--37.4deg']);
+    // 고른 각이 도면의 오른쪽이다: 돌리지 않은 집을 90° 돌려 보면 +y가 오른쪽, −x가 위
+    const side = lines((await cutDxf(house(0, true).scene, (id) => id === 4, () => 'IfcColumn', planJob(1.2, '1F', [0, 0, 0], mm, undefined, undefined, 90).cut))!.text).get('LWPOLYLINE IfcColumn')!.ends;
+    expect([0, 1].map((k) => Math.round(side.reduce((t, p) => t + p[k]!, 0) / side.length))).toEqual([3000, -6500]);
   });
 
   it('draws a sloping plane at its true size: the width of the plane across and its slope up, with the elements below it', async () => {
@@ -1557,6 +1598,8 @@ class FakeViewer {
     p.offset = value * p.normal[k]!;
   }
   async setView(): Promise<void> {}
+  fitBounds = { min: [-0.3, -0.3, -0.2], max: [10.3, 6.3, 6.2] };
+  getCamera = (): object => ({ target: [0, 0, 0], distance: 9, yaw: 0, pitch: 0.5, projection: 'orthographic', fovY: 0.8 });
   onPick(cb: unknown): () => void {
     this.pickCb = cb;
     return () => (this.pickCb = null);
@@ -2297,6 +2340,42 @@ describe('「층 평면 DXF로 저장」 in the document menu', () => {
     // 층 평면을 끄면 다시 누를 수 없다
     storeyChip(root, '1F', '평면').click();
     expect(dxfItem(root).disabled).toBe(true);
+  });
+
+  it('saves the plan and the level section turned to the direction chosen under 「돌리기」, with the angle in the name (69차)', async () => {
+    const { app, root } = await sampleApp();
+    const turnBy = (deg: string): void => {
+      root.querySelector<HTMLButtonElement>('.section-bar button')!.click();
+      const dlg = document.querySelector<HTMLDialogElement>('dialog.turn-dlg')!;
+      const input = dlg.querySelector<HTMLInputElement>('input[type=text]')!;
+      input.value = deg;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      [...dlg.querySelectorAll('button')].find((b) => b.textContent === '적용')!.click();
+    };
+    const last = async (): Promise<string> => new TextDecoder().decode(await readBytes(saved.at(-1)!.blob));
+    storeyChip(root, '1F', '평면').click();
+    await app.savePlanDxf();
+    const before = await last();
+    turnBy('30');
+    await app.savePlanDxf();
+    // 돌리지 않은 도면의 문의 네 귀를 30° 돌린 두 축으로 손셈한 것
+    const [c, s] = [Math.sqrt(3) / 2, 0.5];
+    const door = (text: string): [number, number][] => points(readDxf(text).entities.find((e) => e.type === 'LWPOLYLINE' && one(e, 8) === 'IfcDoor')!);
+    const turned = door(await last());
+    const want = door(before).map(([x, y]) => [x * c + y * s, y * c - x * s]);
+    expect(want).toHaveLength(4);
+    expect(want.filter((p) => !turned.some((q) => Math.hypot(q[0] - p[0]!, q[1] - p[1]!) < 0.02))).toEqual([]);
+    // 글자는 바로 선다
+    expect(readDxf(await last()).entities.filter((e) => e.type === 'TEXT').flatMap((e) => all(e, 50))).toEqual([]);
+    sectionMenu(root, '단면 Z(수평)');
+    await app.saveSectionDxf();
+    storeyChip(root, '2F', '평면').click();
+    await app.savePlanDxf();
+    storeyChip(root, '1F', '평면').click();
+    turnBy('0');
+    await app.savePlanDxf();
+    expect(saved.map((x) => x.name.replace('opencad-sample-house-', ''))).toEqual(['1F-plan.dxf', '1F-plan-30deg.dxf', 'section-Z-3000-30deg.dxf', '2F-plan-30deg.dxf', '1F-plan.dxf']);
+    expect(await last()).toBe(before);
   });
 
   it('adds the roof that a roof storey holds to the 2F plan, but not when the user hid it or shows only the picked elements (21차)', async () => {

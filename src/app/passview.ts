@@ -5,11 +5,12 @@
  * 구멍의 여유와 묶는 거리(50차 — passjoin.ts)는 결과에서 넣는다: 다시 찾지 않고 필요한 구멍의 크기와 「여유 모자람」, 묶은 것만 새로 셈한다.
  * 처음 값은 여유 0과 묶지 않음이다: 아무 기준도 대지 않았다는 뜻이다
  */
+import type { Watch } from './client';
 import { data, h } from './dom';
 import { fmtCount, readNumber } from './format';
-import { AskList, Chips, detail, fileIssue, layerLines, line, mm, onlyOf, placeLine, plain, saveSheet, whereLine, type PassKit, type Turned } from './askview';
+import { AskList, Chips, detail, fileIssue, layerLines, line, mm, onlyOf, placeLine, plain, sheetTool, whereLine, type PassKit, type Turned } from './askview';
 import { inTurns, named, withTerms } from './clash';
-import { layerNodes } from './laptext';
+import { layerNodes, type LayerText } from './laptext';
 import { DOUBTS, FITS, gapWord, isJoin, needed, passSheet, runsOf, sizeOf, STATES, tight, type Hole, type PassResult, type PassRow } from './pass';
 import type { State } from './passgeom';
 import { joinPasses, type Joined } from './passjoin';
@@ -142,9 +143,11 @@ export class PassList {
     this.fill();
     if (this.keep.join !== null) void this.refresh();
     const turned = this.turned?.find === 'pass' ? this.turned.nodes : null;
-    const sheet = async (): Promise<string> => {
-      const [head, ...rows] = await passSheet(r, this.shown(), this.spare, this.kit.host.index()?.shift ?? [0, 0, 0], uiText, this.joined, (list) => layerLines(this.kit, r, list));
-      return withTerms(head as string[], rows, uiText, passTerms(r, 'pass', onlyOf(this.chips.now, this.fits.now), this.spare, this.joined?.join ?? null));
+    const sheet = async (watch: Watch): Promise<string> => {
+      // 조건은 누른 때의 것: 만드는 동안 거르기나 여유를 바꾸면 줄과 어긋난다(69차)
+      const terms = passTerms(r, 'pass', onlyOf(this.chips.now, this.fits.now), this.spare, this.joined?.join ?? null);
+      const [head, ...rows] = await passSheet(r, this.shown(), this.spare, this.kit.host.index()?.shift ?? [0, 0, 0], uiText, this.joined, (list) => layerLines(this.kit, r, list, watch));
+      return withTerms(head as string[], rows, uiText, terms);
     };
     const passes = r.list.length
       ? [
@@ -154,7 +157,7 @@ export class PassList {
           ...(turned ?? [
             this.chips.el,
             ...(r.asked ? [this.fits.el] : []),
-            h('div', { class: 'compare-acts' }, action('CSV 저장', () => void saveSheet(this.kit.host, sheet, uiText('관통 자리')), { title: '보이는 자리들을 층·격자·크기·필요한 구멍과 함께 CSV 파일에 적습니다. 다음에 이 파일을 골라 견줄 수 있습니다' })),
+            h('div', { class: 'compare-acts' }, ...sheetTool(this.kit.host, () => uiText('관통 자리'), '보이는 자리들을 층·격자·크기·필요한 구멍과 함께 CSV 파일에 적습니다. 다음에 이 파일을 골라 견줄 수 있습니다', sheet)),
             this.body,
           ]),
         ]
@@ -246,7 +249,11 @@ export class PassList {
           () => this.issue(x),
         );
         // 켜로 된 부재면 지나는 켜들을 물어 표에 더한다(62차)
-        void kit.layers(r, [x]).then(([s]) => void (s && el.querySelector('tbody')!.append(line('지나는 켜', ...(typeof s === 'string' ? layerNodes(s) : s.map((p) => h('div', {}, ...layerNodes([p]))))))));
+        const told = (s: LayerText[] | string): (Node | string)[] => (typeof s === 'string' ? layerNodes(s) : s.map((p) => h('div', {}, ...layerNodes([p]))));
+        void kit.layers(r, [x]).then(
+          ([s]) => void (s && el.querySelector('tbody')!.append(line('지나는 켜', ...told(s)))),
+          () => undefined,
+        );
         if (rows.length) {
           const { list, more, show } = longList((y: PassRow) => this.row(y, [], true));
           show(rows);
@@ -261,7 +268,7 @@ export class PassList {
 
   private async issue(x: Hole): Promise<void> {
     const { r, kit, joined } = this;
-    const [layers] = await layerLines(kit, r, [x]);
+    const [layers] = await layerLines(kit, r, [x]).catch(() => []);
     const runs = runsOf(r, x);
     const [run, part] = [x.run, x.part].map((e) => named(r, e)).map((o) => o.name || o.cls);
     // 요청은 GlobalId 없이 이름만 적는다: 설명에 GlobalId가 셋이면 간섭 목록이 어느 짝의 이슈인지 알아보지 못한다

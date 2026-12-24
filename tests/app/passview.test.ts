@@ -2,6 +2,9 @@
 /** 간섭 탭의 「관통 자리」(47차 — passview.ts): 찾기, 목록과 거르기, 구멍의 여유, 3D에서 짚기, CSV·이슈, 겹친 곳으로 잇기 */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
+import { readBytes } from '../../src/app/app';
+import { Cancelled, ModelClient } from '../../src/app/client';
+import type { LapSolid } from '../../src/contracts';
 import { until } from './fakes';
 import { button, groups, notes, panel, pick, rowId, rows, save, start } from './clashes';
 import { file, type Part } from './house';
@@ -145,6 +148,58 @@ describe('관통 자리', () => {
       '2. IfcDuctSegment · 덕트 · 설비1.ifc · GlobalId 0000000000000000000033',
     ]);
     expect([...(inner as unknown as { selected: Set<number> }).selected]).toEqual([rowId(inner, '벽')]);
+  });
+
+  it('CSV를 만드는 동안 진행을 보이고 그만둘 수 있으며, 그사이 거르거나 다시 눌러도 누른 때의 것 하나만 저장한다(69차)', async () => {
+    const { search } = await through();
+    const files: Blob[] = [];
+    vi.stubGlobal('showSaveFilePicker', async () => ({ createWritable: async () => ({ write: async (b: Blob) => void files.push(b), close: async () => {} }) }));
+    // 부재의 켜를 읽는 워커의 답을 시험이 붙들었다가 놓는다
+    const waits: { tell: (f: number) => void; stopped: () => boolean; free: () => void }[] = [];
+    const spy = vi.spyOn(ModelClient.prototype, 'solids').mockImplementation((ids, watch) => new Promise((ok, no) => waits.push({ tell: watch!.progress!, stopped: watch!.stopped!, free: () => (watch!.stopped!() ? no(new Cancelled()) : ok(Array.from(ids, () => ({ why: '', solids: [], at: [0, 0, 0] }) as unknown as LapSolid))) })));
+    const acts = (): HTMLElement => panel().querySelector<HTMLElement>('.compare-acts:has([role="status"])')!;
+    const said = (): string => acts().textContent!;
+    const save = acts().querySelector('button')!;
+    const slow = (): Promise<unknown> => vi.waitFor(() => expect(save.textContent).toBe('그만두기'));
+    try {
+      expect(said()).toBe('CSV 저장');
+      save.click();
+      // 곧바로 한 번 더 누른 것은 듣지 않는다
+      save.click();
+      await vi.waitFor(() => expect(waits).toHaveLength(1));
+      await slow();
+      expect(said()).toBe('그만두기만드는 중… 0%');
+      waits[0]!.tell(0.428);
+      expect(said()).toBe('그만두기만드는 중… 42%');
+      button('구멍 없음 4개').click();
+      expect(lines()).toHaveLength(4);
+      waits[0]!.free();
+      await vi.waitFor(() => expect(files).toHaveLength(1));
+      expect(said()).toBe('CSV 저장');
+      const [head, ...rest] = new TextDecoder().decode(await readBytes(files[0]!)).trimEnd().split('\r\n');
+      expect([rest.length, head!.includes('""only"":null')]).toEqual([7, true]);
+      // 읽은 부재는 다시 묻지 않으므로 새로 찾은 결과에서 그만둔다. 알림도 파일도 없다
+      await search();
+      const again = acts().querySelector('button')!;
+      again.click();
+      await vi.waitFor(() => expect(again.textContent).toBe('그만두기'));
+      again.click();
+      expect([said(), waits[1]!.stopped()]).toEqual(['CSV 저장', true]);
+      waits[1]!.free();
+      // 만드는 동안 다시 찾으면 앞 결과는 저장하지 않는다
+      acts().querySelector('button')!.click();
+      await vi.waitFor(() => expect(waits).toHaveLength(3));
+      await search();
+      expect(waits[2]!.stopped()).toBe(true);
+      waits[2]!.free();
+      acts().querySelector('button')!.click();
+      await vi.waitFor(() => expect(waits).toHaveLength(4));
+      waits[3]!.free();
+      await vi.waitFor(() => expect(files).toHaveLength(2));
+      expect([...document.querySelectorAll('.toast')].map((t) => t.textContent)).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('건축을 겹치고 옮겨도 층과 격자는 옮긴 자리에서 재고, CSV에 옮긴 만큼을 적는다', async () => {

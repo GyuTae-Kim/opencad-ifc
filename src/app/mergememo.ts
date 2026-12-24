@@ -4,13 +4,16 @@
  *
  * - 적는 때는 사람이 고르기나 묶기를 바꾼 때와 저장한 때다. 창을 열기만 해서는 아무것도 적지 않는다
  * - 창을 열 때마다 지금 파일들과 저장된 것으로 다시 셈한다. 사람이 고르거나 푼 것(mine)에는 넣지 않는다
+ * - 간직한 짝은 파일로 저장하고 다른 기기나 브라우저에서 불러온다(69차). 같은 두 파일의 같은 층에는 불러온 짝을 쓰고 나머지는 남기며, 한 번에 되돌릴 수 있다
  * - 저절로 묶는 규칙과 간직한 짝이 다른 답을 내면: 그때도 달랐는데 사람이 고른 것이면 간직한 짝이, 그 뒤에 생긴 다름이면 규칙이 앞서고 간직한 짝은 묻는다
  */
 import type { ExpressId, MergeFace, MergeFaces, MergeLoose, MergePlace, MergeRank, MergeStep } from '../contracts';
+import { exportName } from './csv';
 import { data, h } from './dom';
 import { fmtCount, fmtLength } from './format';
 import { CLASS, HALL, type MergePicks, STUCK } from './mergepick';
-import { agreeOf, type Face, type KeptLink, type PastFile, pastFile, type PastLink, PastPairs, type PastPick, type PastState, pickOf, recall, type Recalled, renew, type Traced, twinsOf, usable, without } from './mergepast';
+import { agreeOf, bringPairs, type Face, type KeptLink, packPairs, type PastFile, pastFile, type PastLink, PastPairs, type PastPick, type PastState, pickOf, recall, type Recalled, renew, type Traced, twinsOf, unpackPairs, usable, without } from './mergepast';
+import { saveBlob } from './save';
 
 /** 창을 닫아도 첫 모형을 닫을 때까지 남는 것. 저장이 막힌 브라우저의 짝(store)은 탭을 닫을 때까지 남는다 */
 export interface MergeMemo {
@@ -69,6 +72,8 @@ export class MemoPanel {
   /** 묶기까지 그때처럼 켰다 */
   private turned = false;
   private wiped: readonly KeptLink[] = [];
+  /** 파일에서 불러온 뒤의 말과, 되돌릴 때 뺄 것과 다시 넣을 것(69차) */
+  private brought: { say: string[]; put: readonly KeptLink[]; was: readonly KeptLink[] } | null = null;
   private queue: Promise<void> = Promise.resolve();
   private locked = false;
   private readonly drawn = new WeakMap<HTMLElement, string>();
@@ -181,6 +186,7 @@ export class MemoPanel {
           this.memo.undone = false;
         }
         this.wiped = [];
+        this.brought = null;
         this.draw();
       })
       .catch(() => undefined));
@@ -255,6 +261,7 @@ export class MemoPanel {
     const all = this.store.all();
     const now = recall(all, this.files, this.agreed).links.filter((l) => l.own === link.own && l.to === link.to);
     this.store.put(now.reduce((list, l) => without(list, l.kept, p), all));
+    this.brought = null;
     this.apply();
     this.hooks.look();
   }
@@ -264,6 +271,7 @@ export class MemoPanel {
     const gone = new Set(whole ? all : this.here(all).links);
     this.wiped = [...gone];
     this.store.put(all.filter((l) => !gone.has(l)));
+    this.brought = null;
     // 지금 골라 둔 것은 사람이 고른 것으로 남긴다
     for (const f of this.list) for (const id of f.picks.keys()) this.own(f.key).add(id);
     this.past.clear();
@@ -280,6 +288,57 @@ export class MemoPanel {
     this.apply();
     this.hooks.look();
   }
+  /** 간직한 짝을 파일로 저장한다(69차) */
+  private async pack(whole: boolean): Promise<void> {
+    const all = this.store.all();
+    const own = new Set(whole ? all : this.here(all).links);
+    await saveBlob(new Blob([packPairs(all.filter((l) => own.has(l)))], { type: 'application/json' }), exportName(this.list[0]!.name, 'pairs', 'json'));
+  }
+  /** 저장한 파일을 골라 간직한 짝에 합치고 바로 쓴다 */
+  private bring(): void {
+    const input = h('input', { type: 'file', accept: '.json,application/json' });
+    input.addEventListener('change', () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      const read = new FileReader();
+      read.onload = () => void this.take(String(read.result));
+      read.onerror = () => void this.take('');
+      read.readAsText(file);
+    });
+    input.click();
+  }
+  /** 불러온 파일의 글 */
+  async take(text: string): Promise<void> {
+    const got = unpackPairs(text);
+    this.files = await this.read();
+    if (!this.hooks.alive() || this.locked) return;
+    const was = this.store.all();
+    const { list, fresh, swapped, cut } = bringPairs(was, got?.list ?? []);
+    const say = [
+      !got ? '짝을 적은 파일이 아닙니다. 「이 파일들의 짝 저장」이나 「모두 저장」으로 만든 파일을 고르세요.' : fresh || swapped ? `짝 ${fmtCount(fresh + swapped)}개를 불러왔습니다.` : '새로 불러올 짝이 없습니다.',
+      ...(swapped ? [`그 가운데 ${fmtCount(swapped)}개는 여기서 고른 짝을 바꾼 것입니다.`] : []),
+      ...(got?.bad ? [`읽지 못한 파일 쌍 ${fmtCount(got.bad)}개는 뺐습니다.`] : []),
+      ...(cut ? [`파일 쌍이 100개를 넘어 오래된 ${fmtCount(cut)}개를 버렸습니다.`] : []),
+    ];
+    this.wiped = [];
+    const changed = fresh + swapped > 0;
+    this.brought = { say, put: changed ? list.filter((l) => !was.includes(l)) : [], was: changed ? was.filter((l) => !list.includes(l)) : [] };
+    if (changed) {
+      this.store.put(list);
+      this.memo.undone = this.memo.mute = false;
+    }
+    this.apply();
+    if (changed) this.hooks.look();
+  }
+  private unbring({ put, was }: { put: readonly KeptLink[]; was: readonly KeptLink[] }): void {
+    const [out, back] = [new Set(put.map((l) => JSON.stringify(l))), was.map((l) => JSON.stringify(l))];
+    const left = this.store.all().filter((l) => !out.has(JSON.stringify(l)));
+    const has = new Set(left.map((l) => JSON.stringify(l)));
+    this.store.put([...was.filter((_, i) => !has.has(back[i]!)), ...left]);
+    this.brought = null;
+    this.apply();
+    this.hooks.look();
+  }
   /** 지금 파일들에 닿는 간직한 짝과, 상대 파일이 없는 것 */
   private here(all: readonly KeptLink[]): { links: KeptLink[]; absent: KeptLink[] } {
     const { links, twins, absent } = this.files.length ? recall(all, this.files, this.agreed) : none;
@@ -293,7 +352,7 @@ export class MemoPanel {
     b.addEventListener('click', run);
     return b;
   }
-  /** 다시 그려도 그 안에 있던 키보드 초점을 남긴다. 단추가 줄었으면 마지막 단추, 하나도 없으면 창의 첫 칸이다 */
+  /** 다시 그려도 그 안에 있던 키보드 초점을 남긴다: 같은 글의 단추가 하나면 그것, 아니면 같은 차례다. 단추가 줄었으면 마지막 단추, 하나도 없으면 창의 첫 칸이다 */
   private fill(box: HTMLElement, nodes: readonly HTMLElement[], holder = box): void {
     // 달라진 것이 없으면 그대로 둔다(화면 낭독기가 같은 말을 되풀이하지 않게)
     const html = nodes.map((n) => n.outerHTML).join('');
@@ -301,13 +360,15 @@ export class MemoPanel {
     this.drawn.set(box, html);
     const at = [...box.querySelectorAll('button')].findIndex((b) => b === document.activeElement);
     const open = box.querySelector('details')?.open;
+    const label = document.activeElement?.textContent;
     box.replaceChildren(...nodes);
     const inner = box.querySelector('details');
     if (inner && open !== undefined) inner.open = open;
     holder.hidden = !nodes.length;
     if (at < 0) return;
     const left = [...box.querySelectorAll('button')];
-    (left[Math.min(at, left.length - 1)] ?? box.closest('dialog')?.querySelector<HTMLElement>('input:not(:disabled)'))?.focus({ preventScroll: true });
+    const same = left.filter((b) => b.textContent === label);
+    ((same.length === 1 ? same[0] : left[Math.min(at, left.length - 1)]) ?? box.closest('dialog')?.querySelector<HTMLElement>('input:not(:disabled)'))?.focus({ preventScroll: true });
   }
 
   private draw(): void {
@@ -405,14 +466,16 @@ export class MemoPanel {
     const all = this.store.all();
     const [total, lost] = [size(all), size(this.wiped)];
     this.shelfHead.textContent = `간직한 짝 ${fmtCount(total)}개`;
-    if (!total && !lost) return [];
     const { links, absent } = this.here(all);
     // 그 줄에는 지금 없는 파일만 적는다
     const names = [...new Set(absent.flatMap((l) => [l.own.name, l.to.name]))].filter((n) => !this.list.some((f) => f.name === n));
     return [
-      h('p', { class: 'hint' }, '고른 짝은 이 브라우저에만 간직하고 어디로도 보내지 않습니다. 파일 이름과, 층·건물·대지의 이름·높이·자리·GlobalId를 적습니다. 새것부터 파일 쌍 100개까지 두고, 지울 때까지 남습니다.'),
+      ...(total || lost ? [h('p', { class: 'hint' }, '고른 짝은 이 브라우저에만 간직하고 어디로도 보내지 않습니다. 파일 이름과, 층·건물·대지의 이름·높이·자리·GlobalId를 적습니다. 새것부터 파일 쌍 100개까지 두고, 지울 때까지 남습니다.')] : []),
+      h('p', { class: 'hint' }, '짝을 파일로 저장하면 다른 기기나 브라우저에서 불러와 쓸 수 있습니다.'),
       ...(absent.length ? [h('p', { class: 'note' }, h('span', {}, `상대 파일이 지금 없어 쓰지 않은 짝 ${fmtCount(size(absent))}개:`), ' ', data(names.join(', ')))] : []),
       ...(lost ? [h('p', { class: 'note', 'aria-live': 'polite' }, h('span', {}, `간직한 짝 ${fmtCount(lost)}개를 지웠습니다. 지금 고른 것은 그대로이고, 고르기를 바꾸면 다시 간직합니다.`), ' ', this.button('지우기 되돌리기', () => this.unwipe()))] : []),
+      ...(this.brought ? [h('p', { class: 'note', 'aria-live': 'polite' }, ...this.brought.say.flatMap((t) => [h('span', {}, t), ' ']), ...(this.brought.put.length ? [this.button('불러오기 되돌리기', () => this.unbring(this.brought!))] : []))] : []),
+      h('p', {}, ...(total ? [this.button('이 파일들의 짝 저장', () => void this.pack(false), !links.length), ' ', this.button('모두 저장', () => void this.pack(true)), ' '] : []), this.button('짝 불러오기', () => this.bring())),
       ...(total ? [h('p', {}, this.button('이 파일들의 짝 지우기', () => this.wipe(false), !links.length), ' ', this.button('모두 지우기', () => this.wipe(true)))] : []),
     ];
   }

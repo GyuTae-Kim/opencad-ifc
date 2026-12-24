@@ -129,7 +129,23 @@ class FakeViewer {
   setRenderMode(m: string): void {
     this.mode = m;
   }
+  /** 날아간 카메라(69차) */
+  flights: CameraState[] = [];
+  projection: CameraState['projection'] = 'perspective';
   async setView(): Promise<void> {}
+  setProjection(p: CameraState['projection']): void {
+    this.projection = p;
+  }
+  getCamera(): CameraState {
+    return { target: [0, 0, 0], distance: 9, yaw: 0.5, pitch: 0.5, projection: this.projection, fovY: 0.8 };
+  }
+  flyTo(c: CameraState): void {
+    this.flights.push(c);
+  }
+  get fitBounds(): { min: number[]; max: number[] } {
+    const of = (f: (...v: number[]) => number): number[] => [0, 1, 2].map((k) => f(...this.points.map((p) => p[k]!)));
+    return { min: of(Math.min), max: of(Math.max) };
+  }
   get section(): SectionState | null {
     return this.sections[0] ?? null;
   }
@@ -524,9 +540,80 @@ describe('a section box and sections turned with the building (55차)', () => {
     expect(fake.planes[0]!.normal).toEqual([0, -1, 0]);
     barButton('방향 뒤집기').click();
     expect(fake.planes[0]!.normal).toEqual([0, 1, 0]);
-    // 수평 단면은 돌리지 않는다
+    // 수평 단면은 자르는 자리와 보는 쪽은 그대로이고 DXF만 돌린다(69차)
+    turn('30');
     menu('단면 Z(수평)');
-    expect([...root.querySelectorAll('.section-bar button')].map((b) => b.textContent)).toEqual(['방향 뒤집기', '단면 끄기']);
+    const flat = { ...fake.planes[0]! };
+    expect([...root.querySelectorAll('.section-bar button')].map((b) => b.textContent)).toEqual(['돌리기 30°', '방향 뒤집기', '단면 끄기']);
+    turn('-12.5');
+    expect([fake.planes[0], turnButton(root).textContent, fake.flights]).toEqual([flat, '돌리기 -12.5°', []]);
+    barButton('방향 뒤집기').click();
+    expect(fake.planes[0]!.normal).toEqual([0, 0, -1]);
+  });
+
+  it('turns the storey plan on the screen to the chosen direction, filling the view, and keeps it through other storeys, sections and issue views (69차)', async () => {
+    const { app, fake, menu, root } = await opened({ shape: WALL() });
+    fake.canvas.getBoundingClientRect = () => ({ top: 0, width: 800, height: 400 }) as DOMRect;
+    const bar = (): string[] => [...root.querySelectorAll('.section-bar button')].map((b) => b.textContent!);
+    const choose = (k: number, value?: string): void => {
+      turnButton(root).click();
+      if (value === undefined) dialog('turn-dlg')!.querySelectorAll<HTMLInputElement>('input[type=radio]')[k]!.click();
+      else {
+        const input = dialog('turn-dlg')!.querySelector<HTMLInputElement>('input[type=text]')!;
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      press(dialog('turn-dlg')!, '적용');
+    };
+    const seen = (): number[] => ((c) => [c.yaw, c.pitch, c.distance * Math.tan(c.fovY / 2), ...c.target])(fake.flights.at(-1)!);
+    const [c, s] = [Math.sqrt(3) / 2, 0.5];
+    storeyChip(root, '1층', '평면').click();
+    expect(root.querySelector('.section-bar')!.textContent).toBe('층 평면돌리기단면 끄기');
+    // 벽이 30° 돌아가 있어도 저절로 돌리지 않는다: 모형 축에서 본 벽은 (8c + 0.3s) × (8s + 0.3c), 2 : 1 화면에서는 세로가 정한다
+    const flat = [0, Math.PI / 2, (4 * s + 0.15 * c) * 1.08, 5 * c - 2.15 * s, 5 * s + 2.15 * c, 1.5];
+    near(seen(), flat, '모형 축');
+    choose(2);
+    // 8 × 0.3 m 벽을 가로로 눕혀 2 : 1 화면에: 반너비 4 m면 반높이 2 m, 둘레 8%. 벽의 가운데 (5, 2.15)를 30° 돌린 자리를 본다
+    const wall = [Math.PI / 6, Math.PI / 2, 2.16, 5 * c - 2.15 * s, 5 * s + 2.15 * c, 1.5];
+    near(seen(), wall, '보이는 요소');
+    // 막대를 새로 채워도 키보드 초점은 「돌리기」에 있다
+    expect(document.activeElement).toBe(turnButton(root));
+    expect([fake.projection, bar(), fake.planes]).toEqual(['orthographic', ['돌리기 30°', '단면 끄기'], [{ normal: [0, 0, 1], offset: 1.2, id: 'plan' }]]);
+    // 둘러보다가 같은 각을 다시 적용하면 그 자리로 돌아온다
+    turnButton(root).click();
+    expect(ways()[2]).toBe('● 보이는 요소 30°');
+    press(dialog('turn-dlg')!, '적용');
+    expect(fake.flights).toHaveLength(3);
+    near(seen(), wall, '다시 적용');
+    // 그릴 형상이 없는 층도 같은 방향이다
+    storeyChip(root, '2층', '평면').click();
+    expect([fake.planes[0]!.offset, bar()[0]]).toEqual([4.2, '돌리기 30°']);
+    near(seen().slice(0, 2), wall.slice(0, 2), '2층');
+    menu('단면 X');
+    near(fake.planes[0]!.normal, [c, s, 0]);
+    storeyChip(root, '1층', '평면').click();
+    near(seen(), wall, '단면에 다녀온 뒤');
+    // 이슈 시점의 단면은 제 방향으로 걸리고, 고른 각은 그대로다
+    app.clearSection();
+    (app as unknown as { cutter: { planes(list: object[]): void } }).cutter.planes(turnedPlanes([0, 0, 0, 4, 4, 3], -20));
+    expect(turnButton(root).textContent).toBe('돌리기 -20°');
+    storeyChip(root, '1층', '평면').click();
+    near(seen(), wall, '이슈에 다녀온 뒤');
+    // 벽의 마구리 쪽에서도 본다
+    choose(0, '120');
+    near(seen().slice(0, 3), [(Math.PI * 2) / 3, Math.PI / 2, 4 * 1.08], '120°');
+    // 0.1 mm도 달라지지 않는 각은 모형 축이다
+    choose(0, '0.0000001');
+    near(seen(), flat, '0에 가까운 각');
+    expect(bar()[0]).toBe('돌리기');
+    // 막대가 덮은 위쪽 100 화소를 뺀 자리에 맞춘다: 남은 300 화소에 반높이 h가 들고, 그림은 50 화소 아래로 내려온다
+    root.querySelector<HTMLElement>('.section-bar')!.getBoundingClientRect = () => ({ bottom: 100 }) as DOMRect;
+    choose(0, '30');
+    const h = (4 / (800 / 300)) * 1.08;
+    const up = (50 * 2 * h) / 300;
+    near(seen(), [Math.PI / 6, Math.PI / 2, (h * 400) / 300, wall[3]! - up * s, wall[4]! + up * c, 1.5], '막대 아래');
+    menu('단면 끄기');
+    expect([root.querySelector<HTMLElement>('.section-bar')!.hidden, fake.projection]).toEqual([true, 'perspective']);
   });
 
   it('cuts parallel to the face that was clicked, 1 cm inside it: a sloping roof, a turned wall and a wall on an axis', async () => {
