@@ -31,10 +31,10 @@ const OFF = 0.75;
 /** 단면의 축선이 도면 밖으로 나가는 길이(m — 층 평면의 끝없는 축과 같다) */
 const REACH = 1;
 /** 치수(m): 글자 높이(방 글자와 같다), 이름에서 첫 치수선까지·치수선 사이, 이름과 보조선 사이·보조선이 치수선을 넘는 길이, 빗금 반쪽 */
-const DIM = 0.2;
-const ROW = 0.5;
-const GAP = 0.1;
-const TICK = 0.08;
+export const DIM = 0.2;
+export const ROW = 0.5;
+export const GAP = 0.1;
+export const TICK = 0.08;
 /** 도면 좌표를 적는 자리(m — dxf.ts coordDecimals) */
 const DIGIT = 1e-5;
 
@@ -60,7 +60,7 @@ interface Row {
 }
 
 /** 방향 dir을 따르는 축들을 가로지르는 단위 벡터: 치수를 읽는 쪽(-90°보다 크고 90° 이하) */
-function acrossOf([x, y]: P2): P2 {
+export function acrossOf([x, y]: P2): P2 {
   return y > 1e-12 || (y > -1e-12 && x < 0) ? [y, 0 - x] : [0 - y, x];
 }
 

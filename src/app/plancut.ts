@@ -2,7 +2,7 @@
  * 층 평면·단면 단면선(17차 — README 「아직 안 되는 것」 DXF 평면 출력, 순수 — DOM·GL 없음): 축에 수직인 절단 평면(층 평면 보기는 장면 z = 층 바닥 + 1.2 m,
  * section.ts planCutZ — 18차부터 축 단면 X·Y·Z와 섹션 박스의 한 면도)으로 보이는 요소의 삼각형 그물을 잘라, 잘린 선분을 모형 좌표의 폴리선으로 잇는다. DXF 쓰기는 dxf.ts.
  *
- * - 삼각형마다 평면 위(잘라 내는 쪽)·아래로 갈린 두 변의 교점을 잇는다. 평면에 놓인 꼭짓점은 아래 쪽으로 센다(코어 단면 테두리 sectionSegments와 같은 가름).
+ * - 삼각형마다 평면 위(잘라 내는 쪽)·아래로 갈린 두 변의 교점을 잇는다. 평면에 놓인 꼭짓점은 아래 쪽으로 센다(코어 단면 테두리 sectionSegments와 같은 가름. 72차부터 float32의 반올림만큼 위에 있는 것도 — onPlane).
  *   교점은 변의 두 끝점을 좌표 차례로 정해 앞 점에서 셈한다 — 같은 변을 쓰는 이웃 삼각형이(꼭짓점을 나눠 쓰든 같은 좌표로 겹쳐 두든) 돌아가는 방향과
  *   상관없이 비트까지 같은 점을 내어 이음이 끊기지 않는다. 코어 sectionSegments는 삼각형이 도는 방향으로 셈하고 float32로 돌려주어 이웃 끝점이
  *   1 ulp씩 어긋난다(화면 테두리에는 상관없지만 폴리선 이음에는 허용 오차가 더 든다).
@@ -23,7 +23,7 @@
 import type { ExpressId, GridLines } from '../contracts';
 import type { SwingLeaf } from './doorswing';
 import type { GridText } from './griddraw';
-import type { RoomText } from './roomtext';
+import type { RoomText, TextLine } from './roomtext';
 
 /** 자를 그물 하나(뷰어 Mesh3d의 일부 — 세계 = matrix · (origin + position)) */
 export interface CutMesh {
@@ -105,6 +105,8 @@ export interface PlanCut {
   tight?: number;
   /** 격자 축선과 축 이름(37차 griddraw.ts — 38차부터 단면에도, 층 평면에는 축 사이 치수까지) */
   grids?: GridText[];
+  /** 층 평면의 바깥벽 치수(72차 walldims.ts) */
+  dims?: { layer: string; lines: PlanLine[]; texts: TextLine[] };
 }
 
 export interface CutOptions {
@@ -237,11 +239,17 @@ export function cutMesh(m: CutMesh, z: number, out: number[], axis: CutAxis = 2,
   }
 }
 
+/**
+ * 평면에 놓인 것으로 세는 높이(m — 72차): 그물의 좌표는 float32라, 평면과 꼭 같은 높이에 적힌 면도 그 반올림만큼 위나 아래에 있다(1.2는 위로, 4.2는 아래로).
+ * 그대로 견주면 바닥에서 1.2 m인 창턱이 1층에서는 잘리지 않고 2층에서는 잘린다. 맨 위 주석처럼 늘 아래로 세게 그만큼을 평면 위로 본다
+ */
+const onPlane = (z: number): number => Math.max(1e-6, Math.abs(z) * 2 ** -21);
+
 /** cut대로 그물 하나를 자른 선분을 out에 더한다. 틀로 옮긴 형상이면(snap) 상자의 변에 놓인 점을 그 변에 맞춘다(축에 맞춘 상자처럼 변 위의 단면선이 남게) */
 export function cutEdges(m: CutMesh, cut: CutOptions, out: number[]): void {
   const from = out.length;
   const { clip, snap } = cut;
-  cutMesh(m, cut.z, out, cut.axis ?? 2, snap);
+  cutMesh(m, cut.z, out, cut.axis ?? 2, snap ?? onPlane(cut.z));
   if (!snap || !clip) return;
   for (let i = from; i < out.length; i++) for (const at of [clip[i % 2]!, clip[(i % 2) + 2]!]) if (Math.abs(out[i]! - at) <= snap) out[i] = at;
 }

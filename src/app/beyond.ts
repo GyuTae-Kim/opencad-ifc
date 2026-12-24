@@ -82,9 +82,12 @@ export function traceLoops(seg: readonly number[], tol: number): number[][] {
       for (const n of out[at] ?? []) {
         if (used[n]) continue;
         const ex = xs[to[n]!]! - xs[at]!, ey = ys[to[n]!]! - ys[at]!;
-        // 안쪽으로 꺾을수록 크다(−π ~ π). 되돌아가는 것(±π)은 맨 끝
-        let a = inward * Math.atan2(dx * ey - dy * ex, dx * ex + dy * ey);
-        if (Math.abs(a) > Math.PI - 1e-9) a = -Math.PI;
+        // 안쪽으로 꺾을수록 크다(−π ~ π). 되돌아가는 것은 맨 끝
+        const turned = dx * ey - dy * ex, along = dx * ex + dy * ey;
+        let a = inward * Math.atan2(turned, along);
+        // 맞닿은 면의 변은 서로 거꾸로 지나지만 점이 저마다 반올림돼 꼭 π로 꺾이지 않는다. 짧은 쪽의 끝이 긴 쪽의 직선에서 점 셋의 반올림만큼 안에 있으면 되돌아가는 것이다
+        // (각으로만 보면 안쪽으로 조금 못 미친 π가 가장 크게 꺾는 것이 되어, 맞닿은 두 입체의 고리가 하나로 이어진다)
+        if (along < 0 && Math.abs(turned) <= 4 * tol * Math.max(Math.hypot(dx, dy), Math.hypot(ex, ey))) a = -Math.PI;
         if (a > turn) [best, turn] = [n, a];
       }
       if (best < 0) {
