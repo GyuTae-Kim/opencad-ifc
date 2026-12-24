@@ -218,7 +218,7 @@ export function buildSpatialTree(store: EntityStore, opts: SpatialOptions = {}):
     other.sort((a, b) => {
       const ka = key.get(a)!;
       const kb = key.get(b)!;
-      return naturalCompare(ka[0], kb[0]) || naturalCompare(ka[1], kb[1]) || a - b;
+      return (ka[0] === kb[0] ? 0 : naturalCompare(ka[0], kb[0])) || naturalCompare(ka[1], kb[1]) || a - b;
     });
     return spatial.concat(other);
   };

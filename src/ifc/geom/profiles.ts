@@ -25,10 +25,14 @@ export interface Profile {
 export function profileOf(g: Geo, id: ExpressId): Profile | null {
   if (!id) return null;
   const hit = g.caches.profiles.get(id) as Profile | null | undefined;
-  if (hit !== undefined) return hit;
+  if (hit !== undefined) {
+    g.reuse(id);
+    return hit;
+  }
   let p: Profile | null = null;
   if (g.depth > 32) return null;
   g.depth++;
+  const before = g.fresh();
   try {
     p = evalProfile(g, id);
   } catch (e) {
@@ -42,6 +46,7 @@ export function profileOf(g: Geo, id: ExpressId): Profile | null {
     p = null;
   }
   g.caches.profiles.set(id, p);
+  g.keep(id, before);
   return p;
 }
 

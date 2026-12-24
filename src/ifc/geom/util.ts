@@ -177,6 +177,13 @@ export class Geo {
   readonly eps: number;
   warnings: Warning[] = [];
   deadline = Infinity;
+  /**
+   * 경고를 냈거나, 경고를 내며 만든 것을 기억에서 꺼내 썼다(74차). 이런 제품의 답은 혼자 차례대로 만들 때와 나눠 만들 때가 다를 수 있다:
+   * 시간 한도는 붐비면 먼저 닿고, 함께 쓰는 것을 읽다 난 경고는 그것을 처음 만든 제품에만 난다
+   */
+  unsure = false;
+  /** 시간 한도에 닿았다 */
+  late = false;
   /** 표현 항목 되부름 깊이(사상·불리언 순환 막기) */
   depth = 0;
   /** 0이 아니면 반지름과 상관없이 한 바퀴를 이 토막 수로 나눈다(가늘어지는 입체의 두 단면 — profiles.ts taperedPair) */
@@ -194,17 +201,41 @@ export class Geo {
     this.angleToRad = opts.angleToRad > 0 && Number.isFinite(opts.angleToRad) ? opts.angleToRad : 1;
     this.eps = 1e-9 / k;
   }
+  /** 함께 쓰는 것(단면·곡선·사상)을 만들어 기억하기 전에 부르고, 준 값을 keep에 넘긴다 */
+  fresh(): boolean {
+    const before = this.unsure;
+    this.unsure = false;
+    return before;
+  }
+  /** 만든 것을 key로 기억했다 */
+  keep(key: ExpressId | string, before: boolean): void {
+    if (this.unsure) this.caches.odd.add(key);
+    else {
+      this.caches.odd.delete(key);
+      this.unsure = before;
+    }
+  }
+  /** 기억해 둔 것을 꺼내 썼다 */
+  reuse(key: ExpressId | string): void {
+    if (this.caches.odd.has(key)) this.unsure = true;
+  }
   warn(code: string, detail?: string): void {
+    this.unsure = true;
     if (this.warnings.length < 64 && !this.warnings.some((w) => w.code === code && w.detail === detail)) this.warnings.push(detail ? { code, detail } : { code });
   }
   overBudget(): boolean {
-    return now() > this.deadline;
+    return this.passed(this.deadline);
+  }
+  private passed(limit: number): boolean {
+    const over = now() > limit;
+    if (over) this.late = true;
+    return over;
   }
   /** 지금 남은 시간의 절반을 넘겼는지 보는 함수 — 오래 걸릴 수 있는 일 하나가 뒤의 일(개구부 등)의 시간까지 다 쓰지 않게(31차) */
   halfBudget(): () => boolean {
     const t = now();
     const limit = t + (this.deadline - t) / 2;
-    return () => now() > limit;
+    return () => this.passed(limit);
   }
   /** 원(반지름 r)의 중심각 sweep을 나눌 토막 수: 현 높이로 정하되 한 바퀴 12~64토막(12토막 = 30° — 매끈한 음영 문턱 안) */
   arcSegments(r: number, sweep: number): number {
@@ -225,10 +256,12 @@ export interface GeoCaches {
   curves: Map<ExpressId, unknown>;
   /** 정렬 곡선의 길(alignment.ts) */
   paths: Map<ExpressId, Path | null>;
+  /** 위의 것들과 사상 그물 가운데 만들며 경고가 난 것 */
+  odd: Set<ExpressId | string>;
 }
 
 export function newCaches(): GeoCaches {
-  return { profiles: new Map(), curves: new Map(), paths: new Map() };
+  return { profiles: new Map(), curves: new Map(), paths: new Map(), odd: new Set() };
 }
 
 export function now(): number {

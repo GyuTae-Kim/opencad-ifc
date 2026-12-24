@@ -1,6 +1,6 @@
 /**
  * 제품 작업 계획(ProductJob): 세계 행렬(장면 좌표), 고른 Body 항목, 개구부(Body 항목과 제품 기준 상대 행렬), 항목별 색.
- * 모델 워커가 부르고 결과를 형상 워커로 보낸다(contracts ToGeom).
+ * 형상을 만드는 워커(모델 워커와 도우미 — worker/crew.ts)가 제 몫의 제품마다 부른다.
  */
 import type { EntityStore, ExpressId, ProductJob } from '../../contracts';
 import { invert, mul, transformPoint, type M4, type V3 } from '../../kernel/math';

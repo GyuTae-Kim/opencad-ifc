@@ -2,15 +2,13 @@
  * 모델 워커 손님: 화면 → 모델 워커 메시지(ToModel)를 보내고, 워커 → 화면 메시지(FromModel)를 요청마다 약속(Promise)으로 돌려준다.
  *
  * - 요청 번호(req)마다 기다리는 곳을 둔다. progress는 그 요청의 진행 알림, result·changed·saved는 끝, error는 실패다.
- * - open은 index(모형 색인)를 중간 알림으로 받고 geometryDone으로 끝난다. 형상 묶음(GeometryBatch)은 형상 워커가 화면에 바로 보내고
- *   (FromGeom batch — 모델 워커가 대신 보내도 받는다), batch.model로 그 모형의 받는 곳에 넘긴다. geometryDone 뒤에 늦게 온 묶음도
- *   같은 모형을 닫거나 다시 열기 전까지 받는다(두 워커의 메시지 차례는 서로 보장되지 않는다).
+ * - open은 index(모형 색인)를 중간 알림으로 받고 geometryDone으로 끝난다. 형상 묶음(GeometryBatch)은 batch.model로 그 모형의 받는 곳에 넘긴다.
+ *   큰 파일의 형상을 나눠 만드는 도우미 워커는 모델 워커가 띄우고 거둔다(74차 — worker/crew.ts). 여기서는 많아야 몇 개인지만 준다(helpers).
  * - 취소: cancel 메시지를 보내고 기다리던 open을 곧 Cancelled로 끝낸다. 그 요청의 늦은 메시지와 그 모형의 묶음은 버린다.
  * - 워커가 멈추면(onerror·messageerror, req 0 error) 기다리던 요청을 모두 까닭(ModelError 'crash' 등 — 화면 글)으로 끝내고 워커를 버린다.
  *   그 워커가 쥔 문서도 없어졌으니 다음 열기 전의 질의·편집·저장은 새 워커(문서 없음 — 「열린 파일이 없습니다」)를 만들지 않고 같은 까닭으로 끝낸다.
  *   다음 열기가 워커를 새로 만든다.
- * - 워커 만들기는 바꿔 끼울 수 있다(시험은 가짜 워커, 앱은 workers.ts). 형상 워커 묶음이 있으면 MessageChannel을 하나씩 만들어
- *   한쪽 포트는 attachPool로 모델 워커에, 다른 쪽은 GeomPortMessage로 그 형상 워커에 준다.
+ * - 워커 만들기는 바꿔 끼울 수 있다(시험은 가짜 워커, 앱은 workers.ts).
  */
 import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel } from '../contracts';
 import type { ColorByResult, DrawnLayers, ElementInfo, ExtrasPart, LapSolid, Measuring, OverlapRows, PlanSymbols, ScheduleResult, ShapeOverlap, ShapeQuantity } from '../contracts';
@@ -25,22 +23,11 @@ export interface WorkerLike {
   onmessageerror: ((ev: MessageEvent) => unknown) | null;
 }
 
-/**
- * 화면 → 형상 워커: 모델 워커와 이을 포트(contracts에 없는 메시지 — 리드 통합 때 contracts/protocol.ts로 옮길 것).
- * 형상 워커는 이 포트로 ToGeom을 받고 jobDone을 보내며, batch는 자기 postMessage로 화면에 보낸다
- */
-export interface GeomPortMessage {
-  t: 'port';
-  port: MessagePort;
-}
-
 export interface ClientOptions {
   /** 모델 워커 만들기(앱: workers.ts createModelWorker) */
   createModelWorker: () => WorkerLike | Promise<WorkerLike>;
-  /** 형상 워커 묶음 만들기(없거나 빈 배열이면 모델 워커가 형상까지 맡는다고 본다) */
-  createGeomWorkers?: () => WorkerLike[] | Promise<WorkerLike[]>;
-  /** MessageChannel 만들기(시험에서 바꿔 끼운다) */
-  createChannel?: () => { port1: MessagePort; port2: MessagePort };
+  /** 큰 파일의 형상을 나눠 만들 도우미 워커가 많아야 몇 개인지(앱: workers.ts helperCount. 없으면 모델 워커 혼자) */
+  helpers?: () => number;
 }
 
 export type Stage = 'unpack' | 'index' | 'model' | 'geometry' | 'save';
@@ -152,6 +139,8 @@ export interface OpenResult {
   index: ModelIndexData | null;
   products: number;
   failed: number;
+  /** 장면에 둘 제품의 차례(SceneBuilder.arrange). 온 차례대로면 없다 */
+  order?: Uint32Array;
 }
 
 /** 만든 저장 파일: 보고, 파일에 든 편집 상태의 번호(rev), 앞서 연(또는 디스크에 쓴) 파일과 다른지(edited) */
@@ -175,7 +164,6 @@ interface Pending {
 export class ModelClient {
   private worker: WorkerLike | null = null;
   private starting: Promise<WorkerLike> | null = null;
-  private pool: WorkerLike[] = [];
   private seq = 0;
   private readonly pending = new Map<number, Pending>();
   /** 취소했거나 끝낸 요청(늦은 메시지를 버린다 — 오래된 것부터 잊는다) */
@@ -222,7 +210,8 @@ export class ModelClient {
         onIndex: handlers.onIndex,
       });
     });
-    this.send(req, { t: 'open', req, model, name, bytes, opts }, [bytes]);
+    const helpers = opts.geometry ? this.opts.helpers?.() : 0;
+    this.send(req, { t: 'open', req, model, name, bytes, opts: helpers ? { ...opts, helpers } : opts }, [bytes]);
     return { req, done };
   }
 
@@ -404,7 +393,6 @@ export class ModelClient {
   }
 
   private ensure(): Promise<WorkerLike> {
-    // 시작 중(형상 워커 묶음을 잇는 중 포함)이면 그 약속을 — attachPool보다 먼저 요청을 보내지 않게
     if (this.starting) return this.starting;
     if (this.worker) return Promise.resolve(this.worker);
     let start: Promise<WorkerLike> | null = null;
@@ -422,7 +410,6 @@ export class ModelClient {
       }
       this.wire(w);
       this.worker = w;
-      await this.attachPool(w);
       return w;
     })();
     this.starting = start;
@@ -435,32 +422,6 @@ export class ModelClient {
       },
     );
     return start;
-  }
-
-  /** 형상 워커 묶음을 만들어 모델 워커와 잇는다(없으면 건너뛴다 — 모델 워커가 형상까지 맡는다) */
-  private async attachPool(model: WorkerLike): Promise<void> {
-    if (!this.opts.createGeomWorkers) return;
-    let workers: WorkerLike[] = [];
-    try {
-      workers = await this.opts.createGeomWorkers();
-    } catch {
-      return;
-    }
-    if (!workers.length) return;
-    const channel = this.opts.createChannel ?? (() => new MessageChannel());
-    const ports: MessagePort[] = [];
-    for (const g of workers) {
-      const ch = channel();
-      g.onmessage = (ev) => this.onGeom(ev.data);
-      g.onerror = (ev) => {
-        ev.preventDefault?.();
-      };
-      g.onmessageerror = null;
-      g.postMessage({ t: 'port', port: ch.port2 } satisfies GeomPortMessage, [ch.port2]);
-      ports.push(ch.port1);
-    }
-    this.pool = workers;
-    model.postMessage({ t: 'attachPool', ports } satisfies ToModel, ports);
   }
 
   private wire(w: WorkerLike): void {
@@ -508,7 +469,7 @@ export class ModelClient {
         p.onIndex?.(m.data);
         return;
       case 'geometryDone':
-        this.settle(m.req, (q) => q.resolve({ index: q.index ?? null, products: m.products, failed: m.failed } satisfies OpenResult));
+        this.settle(m.req, (q) => q.resolve({ index: q.index ?? null, products: m.products, failed: m.failed, ...(m.order ? { order: m.order } : {}) } satisfies OpenResult));
         return;
       case 'result':
         // open이 형상 없이 끝날 때 result로 끝내도 받는다
@@ -542,14 +503,6 @@ export class ModelClient {
     const w = this.worker;
     this.worker = null;
     this.starting = null;
-    for (const g of this.pool) {
-      try {
-        g.terminate();
-      } catch {
-        /* 이미 끝남 */
-      }
-    }
-    this.pool = [];
     try {
       w?.terminate();
     } catch {

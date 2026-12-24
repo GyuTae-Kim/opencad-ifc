@@ -1,6 +1,6 @@
 import type { ChangeSummary, EditCommand, SaveReport } from './edit';
-import type { GeometryBatch, ProductJob } from './geometry';
-import type { ExpressId, ModelId, SchemaId } from './ids';
+import type { GeometryBatch } from './geometry';
+import type { ExpressId, ModelId } from './ids';
 import type { IdsFacet, IdsNeed } from './idscheck';
 import type { MergeStep } from './merge';
 import type { Filter, ModelIndexData, PropPath, ScheduleSpec } from './model';
@@ -8,8 +8,8 @@ import type { OverlapRows } from './quantity';
 
 /** 화면 → 모델 워커 */
 export type ToModel =
-  | { t: 'open'; req: number; model: ModelId; name: string; bytes: ArrayBuffer; opts: { geometry: boolean } }
-  | { t: 'attachPool'; ports: MessagePort[] }
+  /** helpers: 큰 파일이면 형상을 함께 만들 도우미 워커를 많아야 몇 개까지 띄울지(없으면 0 — 74차) */
+  | { t: 'open'; req: number; model: ModelId; name: string; bytes: ArrayBuffer; opts: { geometry: boolean; helpers?: number } }
   | { t: 'query'; req: number; q: Query }
   | { t: 'edit'; req: number; cmd: EditCommand }
   | { t: 'undo' | 'redo'; req: number }
@@ -62,17 +62,12 @@ export type Query =
 export type FromModel =
   | { t: 'progress'; req: number; stage: 'unpack' | 'index' | 'model' | 'geometry' | 'save'; fraction: number }
   | { t: 'index'; req: number; data: ModelIndexData }
-  | { t: 'geometryDone'; req: number; products: number; failed: number }
+  /** order: 묶음이 늘 같은 차례로 오지 않았을 때만 — 장면에 둘 제품의 차례(74차) */
+  | { t: 'geometryDone'; req: number; products: number; failed: number; order?: Uint32Array }
   | { t: 'result'; req: number; value: unknown }
   | { t: 'changed'; req: number; summary: ChangeSummary }
   /** rev: 파일에 든 편집 상태의 번호, edited: 앞서 연(또는 디스크에 쓴) 파일과 다른지 */
   | { t: 'saved'; req: number; file: Blob; report: SaveReport; rev: number; edited: boolean }
   | { t: 'error'; req: number; code: string; message: string };
-/** 모델 워커 → 형상 워커(MessagePort) */
-export type ToGeom =
-  | { t: 'job'; model: ModelId; job: number; schema: SchemaId; lengthToScene: number; angleToRad: number; closure: ArrayBuffer; products: ProductJob[] }
-  | { t: 'cancel'; model: ModelId };
-/** 화면 → 형상 워커: 모델 워커와 잇는 포트(형상 워커 하나마다 MessageChannel 하나, 다른 쪽은 attachPool로 모델 워커에) */
-export type ToGeomFromApp = { t: 'port'; port: MessagePort };
-/** 형상 워커 → 화면(batch) / 모델 워커(jobDone, 포트) */
-export type FromGeom = { t: 'batch'; batch: GeometryBatch } | { t: 'jobDone'; job: number; ms: number };
+/** 모델 워커 → 화면: 형상 묶음 */
+export type FromGeom = { t: 'batch'; batch: GeometryBatch };

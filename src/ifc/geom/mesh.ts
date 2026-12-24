@@ -238,14 +238,17 @@ export function withCreaseNormals(pos: ArrayLike<number>, tris: ArrayLike<number
   const cosLim = Math.cos((creaseDeg * Math.PI) / 180);
   const out = new TriMesh();
   // (정점, 법선 비트) → 새 정점 번호: 같은 법선을 고른 모퉁이끼리 정점을 함께 쓴다
-  const memo = new Map<string, number>();
+  const memo = new Map<string | number, number>();
   for (let t = 0; t < nt; t++) {
     const ux = fu[t * 3]!, uy = fu[t * 3 + 1]!, uz = fu[t * 3 + 2]!;
     for (let c = 0; c < 3; c++) {
       const v = tris[t * 3 + c]!;
       let x = 0, y = 0, z = 0;
       let mask = '';
+      // 이웃이 스물이 안 되는 정점(거의 모두)은 고른 이웃을 비트로 적는다(글을 짓지 않게 — 74차)
+      let bits = 0;
       const s = cnt[v]!, e = cnt[v + 1]!;
+      const few = e - s < 20;
       // 이웃이 많은 정점(원뿔 꼭짓점 등)은 면 법선만 — 꺾임 비교가 제곱으로 늘지 않게
       if (e - s > 256) {
         x = ux;
@@ -259,11 +262,12 @@ export function withCreaseNormals(pos: ArrayLike<number>, tris: ArrayLike<number
             x += fn[f * 3]!;
             y += fn[f * 3 + 1]!;
             z += fn[f * 3 + 2]!;
-            mask += `${f},`;
+            if (few) bits |= 1 << (k - s);
+            else mask += `${f},`;
           }
         }
       }
-      const key = `${v}|${mask}`;
+      const key = few ? v * 2 ** 20 + bits : `${v}|${mask}`;
       let id = memo.get(key);
       if (id === undefined) {
         const l = Math.hypot(x, y, z);
@@ -340,8 +344,9 @@ export function mainTint(m: TriMesh, all = false): Rgba | null {
 export function isWatertight(p: ArrayLike<number>, i: ArrayLike<number>): boolean {
   if (i.length < 12) return false;
   // 첫 정점에서 잰 좌표로 — 측량 좌표를 float32로 줄이면 0.5 m 격자에 모여 열린 그물도 닫혀 보일 수 있다(33차)
-  const at = Float64Array.from(p, (v, k) => v - p[k % 3]!);
-  if (isClosedMesh(Float32Array.from(at), i)) return true;
+  const at = new Float64Array(p.length);
+  for (let k = 0; k < at.length; k++) at[k] = p[k]! - p[k % 3]!;
+  if (isClosedMesh(new Float32Array(at), i)) return true;
   const sealed = (q: ArrayLike<number>, weld?: number): boolean => {
     const r = watertightness(q, i, weld);
     return r.triangles > 0 && r.open === 0 && r.bad === r.balanced;

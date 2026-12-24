@@ -98,6 +98,11 @@ export class Packer {
     return this.entries.length;
   }
 
+  /** from번째부터 넣은 것 가운데 out이 고른 열쇠의 것을 뺀다 */
+  drop(from: number, out: (key: string) => boolean): void {
+    this.entries.push(...this.entries.splice(from).filter((e) => !out(e.key)));
+  }
+
   finish(): MeshBuffer[] {
     let nv = 0;
     let ni = 0;
