@@ -2,14 +2,18 @@
  * 단면을 켜고 돌리고 끄는 도구(55차 — 앱에 있던 축 단면·섹션 박스·이슈 시점의 단면과 단면 막대를 옮기고, 방향을 더함). 3D 보기와 함께 나눠 받는다(viewerkit.ts — 첫 화면 JS 밖).
  *
  * 방향을 어디에서 얻고 무엇에 쓰는가:
- * - 모형 축: X·Y 단면은 이름대로 여기에서 시작한다. Z 단면과 층 평면은 돌리지 않는다(위에서 본 도면이라 자른 자리가 같다).
+ * - 모형 축: 단면과 층 평면은 여기에서 시작한다.
  * - 형상(sectionturn.ts wayOf): 섹션 박스는 감쌀 것의 방향이 하나로 모이면 그 방향으로 감싼다. 모이지 않으면 모형 축에 맞추고 그렇게 알린다.
- * - 고른 면·고른 요소·격자 축선·각도: 단면 막대 「돌리기」에서 고른다. 섹션 박스와 X·Y 단면이 함께 쓰고 문서를 닫을 때까지 남는다.
+ * - 고른 면·고른 요소·격자 축선·각도: 단면 막대 「돌리기」에서 고른다. 섹션 박스와 단면, 층 평면이 함께 쓰고 문서를 닫을 때까지 남는다.
  *   고른 요소를 새로 감쌀 때는 그 요소의 방향이 앞서 고른 방향보다 먼저다.
  * - 고른 면에 나란한 단면: 면의 법선 그대로라 기운 지붕면도 된다. 면에서 1 cm 안쪽에서 시작해, 누른 요소의 속이 바로 보인다.
+ * - 층 평면(69차): 고른 방향이 화면과 DXF의 오른쪽이 된다. Z 단면은 3D 보기를 돌리지 않고 DXF만 돌린다(X·Y 단면처럼 보는 쪽은 사람이 정한다).
+ *   결정(2026-12-25 — 원칙: 묻지 않고 좌표를 바꾸지 않음): 저절로 돌리지 않는다. 섹션 박스는 자르는 범위만 달라지지만 층 평면은 DXF의 좌표가 달라져, 앞서 저장한 도면이나 모형 좌표로 맞춘 도면과 어긋난다.
+ *   층마다 벽의 방향이 다르면 층끼리도 겹치지 않는다.
  * 섹션 박스는 Z 둘레로만 돌린다. 단면의 평면은 모두 코어의 setSections 하나로 걸고, 비스듬한 평면은 id로 종류를 안다(section.ts sectionKind).
  */
 import type { SectionState, Viewer3d } from 'opencad-viewer3d';
+import { fitCamera } from 'opencad-viewer3d/camera';
 import type { GridLines } from '../contracts';
 import { data, dialogFrame, h, openDialog, type ToastKind } from './dom';
 import { readNumber } from './format';
@@ -34,6 +38,10 @@ export interface SectionHost extends SectionBoxHost {
   /** 마지막에 누른 면(고르기가 바뀌면 null) */
   face(): { point: readonly number[]; normal: readonly number[] } | null;
   notify(kind: ToastKind, text: string): void;
+  /** 켜진 층 평면: 자를 평면과 화면에 맞출 보이는 그물 id들(형상이 없으면 격자). 꺼져 있으면 null */
+  plan(): { cut: PlaneSpec; ids: readonly string[] } | null;
+  /** 층 평면의 방향이 바뀌었다 */
+  turned(): void;
   /** 단면을 끈다(층 평면까지) */
   clear(): void;
 }
@@ -53,7 +61,7 @@ export class SectionTool {
   readonly box: SectionBoxTool;
   /** 「돌리기」에서 고른 각(고르지 않았으면 null) */
   private way: number | null = null;
-  /** 지금 X·Y 단면이나 섹션 박스의 각 */
+  /** 지금 단면이나 섹션 박스, 층 평면의 각 */
   private turn = 0;
   /** 섹션 박스로 감싼 것(시점에서 온 상자면 null) */
   private wrapped: Around | null = null;
@@ -73,10 +81,61 @@ export class SectionTool {
     this.wrapped = null;
   }
 
+  /** 위에서 본 도면(층 평면·단면 Z)을 돌릴 각 */
+  get turned(): number {
+    return this.turn;
+  }
+
   // ───────────────────────── 켜기 ─────────────────────────
 
+  /** 고른 각. 돌려 봐야 모형이 0.1 mm도 움직이지 않으면 0(위에서 본 도면은 그대로다) */
+  private level(): number {
+    if (!this.way) return 0;
+    const { min, max } = this.v.fitBounds;
+    return settle(this.way, Math.hypot(max[0] - min[0], max[1] - min[1]));
+  }
+
+  /** 층 평면: 위를 잘라 위에서 평행 투영으로 본다. 돌렸으면 고른 방향이 화면의 오른쪽이 된다 */
+  plan(): void {
+    const p = this.host.plan();
+    if (!p) return;
+    const v = this.v;
+    v.setSections([p.cut]);
+    v.setProjection('orthographic');
+    const turn = (this.turn = this.level());
+    this.fill(h('span', {}, '층 평면'), this.turnButton(turn), this.button('단면 끄기', () => this.host.clear()));
+    this.host.turned();
+    this.lookDown(p.ids, turn);
+  }
+
+  /** 보이는 것 전체의 둘레 상자를 turn만큼 돌린 틀에서 다 담는 상자 */
+  private whole(turn: number): Box6 {
+    const { min, max } = this.v.fitBounds;
+    const [w, d] = [(max[0] - min[0]) / 2, (max[1] - min[1]) / 2];
+    const [x, y] = intoTurn([(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, 0], turn);
+    const r = Math.hypot(w, d);
+    return turn ? [x - r, y - r, min[2], x + r, y + r, max[2]] : [x - w, y - d, min[2], x + w, y + d, max[2]];
+  }
+  /** 그 그물들(없으면 보이는 것 전체)을 위에서, 단면 막대 아래의 남은 자리에 꽉 차게 본다 */
+  private lookDown(ids: readonly string[], turn: number): void {
+    const v = this.v;
+    const box = boundsIn(this.host.meshes(new Set(ids)), turn) ?? this.whole(turn);
+    if (!box.every(Number.isFinite)) return void v.setView('top');
+    const view = v.canvas.getBoundingClientRect();
+    const under = Math.max(0, this.bar.getBoundingClientRect().bottom - view.top);
+    // 막대가 반을 넘게 덮는 작은 화면에서는 따지지 않는다
+    const top = under < view.height / 2 ? under : 0;
+    const free = view.height - top;
+    const { fovY } = v.getCamera();
+    // 틀의 좌표에서 맞춘 자리를 장면으로. 화면 높이만큼 물러나고, 막대 높이의 반만큼 위를 본다
+    const c = fitCamera({ target: [0, 0, 0], distance: 1, yaw: 0, pitch: Math.PI / 2, projection: 'orthographic', fovY }, { min: [box[0]!, box[1]!, box[2]!], max: [box[3]!, box[4]!, box[5]!] }, view.width / free || 1);
+    const distance = c.distance * (view.height / free || 1);
+    const up = (top * distance * Math.tan(fovY / 2)) / (view.height || 1);
+    void v.flyTo({ ...c, distance, yaw: (turn * Math.PI) / 180, target: fromTurn([c.target[0], c.target[1] + up, c.target[2]], turn) });
+  }
+
   axis(axis: Side | 'z'): void {
-    const turn = axis === 'z' ? 0 : (this.way ?? 0);
+    const turn = axis === 'z' ? this.level() : (this.way ?? 0);
     if (turn && axis !== 'z') this.cutTurned(axis, turn, 0.5, false);
     else this.v.setSectionAxis(axis, 0.5);
     this.axisBar(axis, turn);
@@ -142,7 +201,7 @@ export class SectionTool {
     this.v.setSections([{ normal, offset, ...(id ? { id } : {}) }]);
     if (flat) return this.axisBar(axis, turn);
     const own = this.v.section?.axis;
-    if (own) return this.axisBar(own, 0);
+    if (own) return this.axisBar(own, own === 'z' ? this.level() : 0);
     this.fill(h('span', {}, kind === 'face' ? '고른 면' : '시점의 단면'), this.slider(), this.button('방향 뒤집기', () => this.v.flipSection()), this.button('단면 끄기', () => this.host.clear()));
   }
 
@@ -169,10 +228,12 @@ export class SectionTool {
 
   // ───────────────────────── 돌리기 ─────────────────────────
 
-  /** 지금 단면을 각 deg로. 손대지 않은 상자는 그 방향으로 다시 감싸고, 면을 옮긴 상자는 가운데를 두고 크기 그대로 돌린다. X·Y 단면은 장면에서 차지하는 자리(t)와 뒤집은 것을 지킨다 */
+  /** 지금 단면을 각 deg로. 손대지 않은 상자는 그 방향으로 다시 감싸고, 면을 옮긴 상자는 가운데를 두고 크기 그대로 돌린다. X·Y 단면은 장면에서 차지하는 자리(t)와 뒤집은 것을 지킨다. 층 평면은 다시 맞춰 본다 */
   private turnTo(deg: number): void {
     this.way = deg;
     const kind = sectionKind(this.v.sections);
+    if (kind === 'plan') return this.plan();
+    if (kind === 'z') return this.axisBar('z', this.level());
     const b = this.box.current;
     if (kind === 'box' && b) {
       const first = this.box.original!;
@@ -212,7 +273,13 @@ export class SectionTool {
         ...lines.slice(0, MOST_GRIDS).map((deg) => ({ label: '격자 축선', deg })),
       ],
       lines.length - MOST_GRIDS,
-      (deg) => this.turnTo(deg),
+      // 층 평면은 같은 각을 다시 골라도 듣는다: 둘러보다가 그 방향으로 돌아가는 길이다(표준 뷰 「위」는 모형 축이다)
+      (deg) => {
+        if (deg === this.turn && sectionKind(this.v.sections) !== 'plan') return;
+        this.turnTo(deg);
+        // 막대를 새로 채워 창을 연 단추가 없어졌다: 키보드 초점은 새 단추로
+        if (document.activeElement === document.body) this.bar.querySelector('button')?.focus({ preventScroll: true });
+      },
     );
   }
 
@@ -223,9 +290,9 @@ export class SectionTool {
     const v = this.v;
     this.fill(
       h('span', { class: 'sb-axis', translate: 'no' }, axis.toUpperCase()),
-      ...(axis === 'z' ? [] : [this.turnButton(turn)]),
+      this.turnButton(turn),
       this.slider(),
-      this.button('방향 뒤집기', () => (turn ? v.flipSection() : v.setSectionAxis(axis, v.section?.t ?? 0.5, { flip: !v.section?.flip }))),
+      this.button('방향 뒤집기', () => (turn && axis !== 'z' ? v.flipSection() : v.setSectionAxis(axis, v.section?.t ?? 0.5, { flip: !v.section?.flip }))),
       this.button('단면 끄기', () => this.host.clear()),
     );
   }
@@ -244,7 +311,7 @@ export class SectionTool {
 
   private turnButton(turn: number): HTMLButtonElement {
     const b = this.button(turn ? `돌리기 ${degText(turn)}°` : '돌리기', () => this.openTurn());
-    b.title = '단면과 섹션 박스를 돌려 앉힌 건물의 방향에 맞춥니다';
+    b.title = '단면과 섹션 박스, 층 평면을 돌려 앉힌 건물의 방향에 맞춥니다';
     return b;
   }
 
@@ -278,7 +345,7 @@ interface Choice {
   why?: string;
 }
 
-/** 「단면 돌리기」 창: 방향을 하나 고르거나 각도를 넣는다. more는 다 보이지 못한 격자의 방향 수 */
+/** 「단면 돌리기」 창: 방향을 하나 고르거나 각도를 넣는다. more는 다 보이지 못한 격자의 방향 수. 지금 각 그대로여도 apply를 부른다 */
 export function turnDialog(now: number, choices: readonly Choice[], more: number, apply: (deg: number) => void): void {
   const { dlg, body, foot, close } = dialogFrame('단면 돌리기', 'turn-dlg');
   const radio = (on: boolean, disabled = false): HTMLInputElement => {
@@ -294,7 +361,7 @@ export function turnDialog(now: number, choices: readonly Choice[], more: number
   input.value = shown;
   const msg = h('p', { class: 'form-error', role: 'alert' });
   body.append(
-    h('p', { class: 'hint' }, '위에서 보아 모형 X축에서 시계 반대 방향으로 잰 각도입니다. 섹션 박스와 단면 X·Y가 함께 씁니다.'),
+    h('p', { class: 'hint' }, '위에서 보아 모형 X축에서 시계 반대 방향으로 잰 각도입니다. 섹션 박스와 단면, 층 평면이 함께 씁니다. 층 평면과 단면 Z의 도면에서는 이 방향이 오른쪽이 됩니다.'),
     h(
       'div',
       { class: 'checks' },
@@ -317,7 +384,7 @@ export function turnDialog(now: number, choices: readonly Choice[], more: number
       deg = wrapDeg(r.v);
     }
     close();
-    if (deg !== now) apply(deg);
+    apply(deg);
   };
   const clean = (): void => {
     msg.textContent = '';

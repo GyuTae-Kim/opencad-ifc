@@ -18,6 +18,7 @@ import { angleAt, type Annotation3d, type MeasureHoverSnap, type Mesh3d, type Pi
 import { planarFace } from 'opencad-viewer3d/pickpreview';
 import type { ModelIndexData } from '../contracts';
 import { lengthDecimals, unitSymbol } from './format';
+import { intoTurn } from './sectionturn';
 
 export type MeasureKind = 'distance' | 'angle' | 'area';
 
@@ -50,6 +51,8 @@ export interface MeasureHost {
   mesh(id: string): Mesh3d | undefined;
   /** 층 평면 보기인지(27차 — 거리·각도를 평면에서 잰다) */
   plan?(): boolean;
+  /** 층 평면을 돌린 각(°, 69차) */
+  turn?(): number;
   /** 장면 좌표 → 지도 좌표(지도 변환이 있는 파일만 — 35차) */
   map?(): ModelIndexData['map'];
   /** 거리·각도에서 마지막으로 찍은 점의 지도 좌표 글(한국어 원문 — 찍은 점이 없거나 지도 변환이 없으면 null) */
@@ -271,11 +274,14 @@ export class MeasureTool {
   /**
    * 거리 측정 글 두 줄(코어 setMeasureFormat — 첫 줄은 한국어 원문 「거리 …」라 앱이 옮긴다, 둘째 줄은 ΔX·ΔY·ΔZ). 8차: 유효 숫자로 줄인 측정 길이.
    * 층 평면 보기에서는 위에서 본 수평 거리(27차): 붙잡은 두 점의 높이가 바닥·창턱·절단면으로 서로 달라도 화면에는 보이지 않아,
-   * 전에는 너비 36 in 창이 「39.917 in」였다. 층 평면 DXF에서 같은 두 점을 잰 값과 같다
+   * 전에는 너비 36 in 창이 「39.917 in」였다. 층 평면 DXF에서 같은 두 점을 잰 값과 같다. 돌린 층 평면(69차)의 ΔX·ΔY도 화면과 DXF의 가로·세로다
    */
   distanceLines(m: { distance: number; dx: number; dy: number; dz: number }): [string, string] {
     const u = this.host.units().length;
-    if (this.host.plan?.()) return [`평면 거리 ${fmtMeasureLength(Math.hypot(m.dx, m.dy), u)}`, `ΔX ${fmtMeasureLength(m.dx, u)}  ΔY ${fmtMeasureLength(m.dy, u)}`];
+    if (this.host.plan?.()) {
+      const [dx, dy] = intoTurn([m.dx, m.dy, 0], this.host.turn?.() ?? 0);
+      return [`평면 거리 ${fmtMeasureLength(Math.hypot(m.dx, m.dy), u)}`, `ΔX ${fmtMeasureLength(dx, u)}  ΔY ${fmtMeasureLength(dy, u)}`];
+    }
     return [`거리 ${fmtMeasureLength(m.distance, u)}`, `ΔX ${fmtMeasureLength(m.dx, u)}  ΔY ${fmtMeasureLength(m.dy, u)}  ΔZ ${fmtMeasureLength(m.dz, u)}`];
   }
 

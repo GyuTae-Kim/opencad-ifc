@@ -305,6 +305,56 @@ const marked = (x: Partial<Mark> | undefined): boolean => !!x && text(x.name) &&
 const sound = (x: Partial<KeptLink> | null): x is KeptLink =>
   marked(x?.own) && marked(x?.to) && texts(x?.beside) && Array.isArray(x?.join) && x.join.every((r) => RANK.includes(r)) && (x.used === undefined || texts(x.used)) && Array.isArray(x.picks) && x.picks.length > 0 && x.picks.every((p) => faced(p?.own) && faced(p?.to) && p.own.rank === p.to.rank);
 
+/** 다른 기기나 브라우저로 옮길 파일의 글(69차) */
+export const packPairs = (list: readonly KeptLink[]): string => JSON.stringify({ 'opencad-ifc': 1, picks: list }, null, 1);
+/** 그 글을 읽는다. 짝을 저장한 파일이 아니면 null, bad는 깨져서 뺀 파일 쌍의 수 */
+export function unpackPairs(text: string): { list: KeptLink[]; bad: number } | null {
+  let x: { 'opencad-ifc'?: unknown; picks?: unknown } | null;
+  try {
+    x = JSON.parse(text.replace(/^\ufeff/, '')) as typeof x;
+  } catch {
+    return null;
+  }
+  if (!x?.['opencad-ifc'] || !Array.isArray(x.picks)) return null;
+  const list = (x.picks as unknown[]).filter((l) => sound(l as Partial<KeptLink> | null)) as KeptLink[];
+  return { list, bad: x.picks.length - list.length };
+}
+
+/** 이름이 같고 GlobalId가 절반 넘게 같다: 「구조.ifc」 같은 흔한 이름은 다른 프로젝트에도 있다 */
+const sameMark = (a: Mark, b: Mark): boolean => {
+  if (!named(a, b)) return false;
+  const own = new Set(a.guids);
+  const shared = b.guids.filter((g) => own.has(g)).length;
+  return shared > 0 && shared * 2 >= Math.min(own.size, b.guids.length);
+};
+const sameFace = (a: Face, b: Face): boolean => a.rank === b.rank && (a.guid || b.guid ? a.guid === b.guid : named(a, b) && JSON.stringify(a.at) === JSON.stringify(b.at));
+export interface Brought {
+  list: KeptLink[];
+  /** 새로 생긴 짝과, 같은 층의 앞 짝을 바꾼 것, 100쌍을 넘어 버린 파일 쌍의 수 */
+  fresh: number;
+  swapped: number;
+  cut: number;
+}
+/** 불러온 짝을 간직한 것에 합친다. 같은 두 파일의 것이면 한데 모으되 같은 층에는 불러온 짝을 쓴다. 불러온 것이 새것이다 */
+export function bringPairs(list: readonly KeptLink[], brought: readonly KeptLink[]): Brought {
+  let left = [...list];
+  let [fresh, swapped] = [0, 0];
+  const made = brought.map((b): KeptLink => {
+    const old = left.flatMap((l) => (sameMark(l.own, b.own) && sameMark(l.to, b.to) ? [{ l, was: l }] : sameMark(l.own, b.to) && sameMark(l.to, b.own) ? [{ l, was: flip(l) }] : []));
+    left = left.filter((l) => !old.some((o) => o.l === l));
+    const had = old.flatMap((o) => o.was.picks);
+    for (const p of b.picks) {
+      const own = had.filter((q) => sameFace(q.own, p.own));
+      if (!own.length) fresh++;
+      else if (!own.some((q) => sameFace(q.to, p.to) && !q.apart === !p.apart)) swapped++;
+    }
+    const rest = had.filter((q) => !b.picks.some((p) => sameFace(p.own, q.own)));
+    return rest.length ? { ...b, join: [...new Set([...b.join, ...old.flatMap((o) => o.was.join)])], picks: [...b.picks, ...rest] } : b;
+  });
+  const all = [...made, ...left];
+  return { list: all.slice(0, MOST), fresh, swapped, cut: Math.max(0, all.length - MOST) };
+}
+
 export class PastPairs {
   private list: readonly KeptLink[] = [];
   /** 마지막에 적은 것이 저장됐는가. 아니면 이 탭에만 있다 */

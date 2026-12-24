@@ -15,6 +15,7 @@ import type { BcfTopic } from './bcf';
 import { clashCsv, depthText, guidsOf, inTurns, KINDS, LEAST, named, PICKS, ruleText, runClashes, sizeText, viewRadius, WHYS, type ClashAsk, type ClashFile, type ClashResult, type ClashRow, type ClassPick, type FilePick, type Members, type MoreCells, type Rule } from './clash';
 import { pastWho, saveSheet, type PassKit } from './askview';
 import { aim, MOST } from './clashaim';
+import { Cancelled } from './client';
 import { finish, trianglesOf } from './clashgeom';
 import type { Diff, Group, Past } from './clashpast';
 import { NEAR_KEY, pairKey, SeenPairs, type SeenState } from './clashseen';
@@ -435,10 +436,16 @@ export class ClashPanel {
         this.ask = { ...this.ask, ...r.ask };
         void this.run(this.ask);
       },
-      layers: async (r, list) => {
+      layers: async (r, list, watch) => {
+        const { intos } = this;
         const part = await lapPart();
-        this.crossed ??= part && new part.CrossedLayers(r, this.intos);
-        return (await this.crossed?.of(list)) ?? list.map(() => null);
+        // 기다리는 동안 다시 찾았거나 문서를 닫았으면 앞 결과의 것이다
+        if (this.intos !== intos) throw new Cancelled();
+        const crossed = (this.crossed ??= part && new part.CrossedLayers(r, intos));
+        if (!crossed) return list.map(() => null);
+        const got = await crossed.of(list, { ...watch, stopped: () => !!watch?.stopped?.() || this.crossed !== crossed });
+        if (!got) throw new Cancelled();
+        return got;
       },
     };
   }

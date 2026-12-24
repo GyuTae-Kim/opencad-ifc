@@ -4,6 +4,7 @@
  */
 import { trackExport } from 'opencad-site-kit/analytics';
 import type { Rgba } from '../contracts';
+import { Cancelled, type Watch } from './client';
 import { guidsOf, named, withTerms, type Members } from './clash';
 import type { ClashHost } from './clashview';
 import { csvBlob } from './csv';
@@ -36,11 +37,11 @@ export interface PassKit {
   show(r: Members, spot: Spot, li: HTMLElement): void;
   /** 같은 파일과 요소에서 겹친 곳을 찾는다 */
   overlaps(r: PassResult): void;
-  /** 자리마다 부재의 두 면 사이에 있는 켜(62차 — laplayers.ts). 켜로 되지 않았으면 null, 자리를 모르면 그 까닭 */
-  layers(r: PassResult, list: readonly Hole[]): Promise<readonly (LayerText[] | string | null)[]>;
+  /** 자리마다 부재의 두 면 사이에 있는 켜(62차 — laplayers.ts). 켜로 되지 않았으면 null, 자리를 모르면 그 까닭. 그만두거나 결과가 바뀌면 Cancelled */
+  layers(r: PassResult, list: readonly Hole[], watch?: Watch): Promise<readonly (LayerText[] | string | null)[]>;
 }
 /** 지나는 켜들을 한 줄로(CSV와 이슈). 켜로 되지 않았으면 빈 글 */
-export const layerLines = async (kit: PassKit, r: PassResult, list: readonly Hole[]): Promise<string[]> => (await kit.layers(r, list)).map((s) => partsLine(s, uiText));
+export const layerLines = async (kit: PassKit, r: PassResult, list: readonly Hole[], watch?: Watch): Promise<string[]> => (await kit.layers(r, list, watch)).map((s) => partsLine(s, uiText));
 
 /** 목록 대신 보일, 앞 결과와 견준 것(49차 — passturns.ts) */
 export interface Turned {
@@ -114,9 +115,49 @@ export async function fileIssue(kit: PassKit, r: PassResult, x: Where & { at: re
 export async function saveSheet(host: ClashHost, sheet: () => Promise<string>, name: string): Promise<void> {
   try {
     if (await host.save(csvBlob(await sheet()), host.exportName('csv', name))) trackExport('csv');
-  } catch {
-    host.notify('error', 'CSV 파일을 저장하지 못했습니다.');
+  } catch (e) {
+    if (!(e instanceof Cancelled)) host.notify('error', 'CSV 파일을 저장하지 못했습니다.');
   }
+}
+
+/** 이보다 오래 걸리면 진행을 보인다(ms) */
+const SLOW = 300;
+/**
+ * 관통 자리의 CSV 단추와 곁의 글(69차). 「지나는 켜」는 부재마다 형상을 다시 만들어 읽으므로, 뚫린 부재가 많으면 단추를 누르고 몇 초를 기다린다(개구부가 많은 벽 하나에 10 ms 남짓).
+ * 전에는 그동안 아무 말이 없어 다시 누르면 파일이 두 번 저장되었다. 이제 단추가 「그만두기」가 되고 곁에 진행을 적는다
+ */
+export function sheetTool(host: ClashHost, name: () => string, title: string, sheet: (watch: Watch) => Promise<string>): HTMLElement[] {
+  const said = h('span', { role: 'status' });
+  type Job = { stop: boolean; at: number; slow: boolean };
+  let job: Job | null = null;
+  const write = (): void => {
+    act.textContent = job?.slow ? '그만두기' : 'CSV 저장';
+    said.textContent = job?.slow ? `만드는 중… ${Math.floor(job.at * 100)}%` : '';
+  };
+  const act = action(
+    '',
+    () => {
+      if (job) {
+        if (!job.slow) return;
+        job.stop = true;
+        job = null;
+        return write();
+      }
+      const mine: Job = { stop: false, at: 0, slow: false };
+      job = mine;
+      const tell = (): void => void (job === mine && write());
+      const timer = setTimeout(() => ((mine.slow = true), tell()), SLOW);
+      const made = sheet({ progress: (f) => ((mine.at = f), tell()), stopped: () => mine.stop }).finally(() => {
+        clearTimeout(timer);
+        if (job === mine) job = null;
+        write();
+      });
+      void saveSheet(host, () => made, name());
+    },
+    { title },
+  );
+  write();
+  return [act, said];
 }
 
 /** 거른 것들을 찾은 조건에 적는 글(passpast.ts가 읽는다). 모두 보고 있으면 null */

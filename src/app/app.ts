@@ -40,7 +40,7 @@ import type { GridLayer } from './gridlayer';
 import type { MeasureKind, MeasureTool } from './measure';
 import type { Overlays } from './overlay';
 import { SceneBuilder, parseMeshId } from './scene';
-import { planCutZ, planPlane, sectionKind, type Box6 } from './section';
+import { planCutZ, planPlane, sectionKind, type Box6, type PlaneSpec } from './section';
 import type { Around, SectionTool } from './sectiontool';
 import { SearchPanel } from './filter';
 import { screenLanguage, uiText } from './screen';
@@ -919,7 +919,7 @@ export class IfcApp {
     v.setScene(this.scene(), first ? { incremental: true } : { keepView: true, incremental: true });
     this.sceneSet = true;
     this.resetApplied();
-    if (first && this.planned !== null) this.cutPlan();
+    if (first && this.planned !== null) this.cutter?.plan();
     this.applyVisibility();
     this.applyLooks();
     this.applyHighlight();
@@ -1055,6 +1055,7 @@ export class IfcApp {
           units: () => ({ length: this.index?.lengthUnit ?? { name: 'm', toMetre: 1 }, area: this.index?.areaUnit }),
           mesh: (id) => this.builder?.mesh(id) ?? this.overlay?.mesh(id),
           plan: () => this.planned !== null,
+          turn: () => this.cutter!.turned,
           map: () => this.index?.map,
           mapped: (text) => this.mapStatus(text),
         });
@@ -1070,6 +1071,8 @@ export class IfcApp {
           grids: () => this.index?.grids ?? [],
           face: () => this.pressed && { point: this.pressed.point, normal: this.pressed.normal! },
           notify: (kind, text) => void this.notify(kind, text),
+          plan: () => this.planView(),
+          turned: () => this.onMeasure(this.measured),
           clear: () => this.clearSection(),
         });
         // 뷰어를 받기 전에 고른 측정도 건다
@@ -1098,7 +1101,7 @@ export class IfcApp {
       // 서는 동안 누른 층 평면(11차): 섰으면 자르고(형상이 있으면 flush가 이미 잘랐다), 서지 못했으면 걷고 알린다
       if (this.planned === null) return;
       if (v) {
-        if (!this.sceneSet) this.cutPlan();
+        if (!this.sceneSet) this.cutter?.plan();
       } else {
         this.planned = null;
         this.notify('warn', PLAN_NO_VIEWER);
@@ -1183,7 +1186,7 @@ export class IfcApp {
       this.sceneSet = true;
       this.resetApplied();
       // 새 장면(keepView 없이)은 코어가 단면을 걷고 시점을 돌린다 — 형상보다 먼저 누른 층 평면을 다시 건다(11차)
-      if (this.planned !== null) this.cutPlan();
+      if (this.planned !== null) this.cutter?.plan();
     } else if (fresh.length * total < 4_000_000 && fresh.length < 2000) {
       // setMesh는 장면 그물 목록을 복사하므로 (새 그물 × 전체)가 작을 때만
       for (const m of fresh) v.setMesh(m);
@@ -1572,23 +1575,18 @@ export class IfcApp {
     const ids = n >= 0 ? t.subtreeIds(n) : [id];
     this.vis.isolate(ids, s.name || `#${id}`);
     this.visChanged();
-    this.sectionBar.hidden = true;
-    this.cutPlan();
+    this.cutter?.plan();
   }
 
-  /** 누른 층 평면을 3D 보기에 건다(층 바닥 + 1.2 m 위를 잘라 위에서 평행 투영) */
-  private cutPlan(): void {
+  /** 누른 층 평면의 자를 평면(층 바닥 + 1.2 m)과 화면에 맞출 보이는 그물(sectiontool.ts plan이 3D 보기에 건다) */
+  private planView(): { cut: PlaneSpec; ids: string[] } | null {
     const d = this.index;
-    const t = this.tree;
-    const v = this.viewer;
     const s = d?.storeys.find((x) => x.id === this.planned);
-    if (!d || !t || !v || !s) return;
-    const n = t.nodeOf(s.id);
-    const ids = n >= 0 ? t.subtreeIds(n) : [s.id];
-    const p = planPlane(planCutZ(s, d.shift));
-    v.setSections([{ normal: p.normal, offset: p.offset, id: p.id }]);
-    v.setProjection('orthographic');
-    void v.setView('top').then(() => this.fitTo(ids));
+    if (!s || !this.tree) return null;
+    const n = this.tree.nodeOf(s.id);
+    const ids = (n >= 0 ? this.tree.subtreeIds(n) : [s.id]).filter((id) => this.vis.visible(id));
+    const m = this.meshesFor(ids);
+    return { cut: planPlane(planCutZ(s, d!.shift)), ids: m.length ? m : this.gridsFor(ids) };
   }
 
   private renderDiagnostics(): void {
@@ -2241,7 +2239,7 @@ export class IfcApp {
     const s = d?.storeys.find((x) => x.id === this.planned);
     const t = this.tree;
     if (!d || !s || !t) return;
-    return this.saveCutDxf((dxf) => dxf.planJob(planCutZ(s, d.shift), s.name || `#${s.id}`, d.shift, d.lengthUnit.toMetre, this.storeyOnly === s.id ? dxf.storeyAbove(d, t, s.id) : undefined, this.planGrids()));
+    return this.saveCutDxf((dxf) => dxf.planJob(planCutZ(s, d.shift), s.name || `#${s.id}`, d.shift, d.lengthUnit.toMetre, this.storeyOnly === s.id ? dxf.storeyAbove(d, t, s.id) : undefined, this.planGrids(), this.cutter?.turned));
   }
 
   /**
@@ -2262,7 +2260,7 @@ export class IfcApp {
       }
       return;
     }
-    return this.saveCutDxf((dxf, d) => dxf.sectionJob(v.sections, face ?? null, d.shift, d.lengthUnit.toMetre, this.gridLayer?.seen(this.vis)));
+    return this.saveCutDxf((dxf, d) => dxf.sectionJob(v.sections, face ?? null, d.shift, d.lengthUnit.toMetre, this.gridLayer?.seen(this.vis), this.cutter?.turned));
   }
 
   /**

@@ -85,7 +85,7 @@ import { roomTexts, type TextLine } from './roomtext';
 import { BOX_IDS, PLAN_CUT_HEIGHT, planCutZ, sectionKind } from './section';
 import { degText } from './sectionturn';
 import type { TreeModel } from './tree';
-import { frameOf, intoFrame, turnCut, turnElements } from './turnedcut';
+import { frameOf, intoFrame, levelFrame, turnCut, turnElements } from './turnedcut';
 
 /** 절단 높이와 그 아래에 그릴 형상이 없을 때(빈 도면을 저장하지 않는다). 19차: 잘린 형상이 없어도 아래로 보이는 모서리가 있으면 저장한다 */
 export const PLAN_DXF_EMPTY = '이 층의 절단 높이(바닥 + 1.2 m)와 그 아래에 보이는 형상이 없어 DXF를 만들지 않았습니다.';
@@ -776,13 +776,15 @@ export async function cutDxf(
   if (!seen) return null;
   Object.assign(plan, seen);
   // 다른 층의 것(21차): 이 층에 그릴 요소가 없으면 찾지 않는다(위층 보만 든 도면을 만들지 않는다)
-  const others = above && elements.length ? planElements(scene.products, scene.meshes, above.include, layer).filter((e) => !e.empty && e.bbox![5]! > cut.z && e.bbox![2]! < above.top) : [];
+  const others = above && elements.length ? gather(above.include).filter((e) => !e.empty && e.bbox![5]! > cut.z && e.bbox![2]! < above.top) : [];
   const spaces = rooms ? gather((id) => layer(id) === 'IfcSpace' && rooms(id)) : [];
   const extra = await symbols?.(Uint32Array.from(new Set([...elements, ...others, ...spaces].map((e) => e.id))));
   if (!live()) return null;
   if (symbols) plan.climbs = stairClimbs(elements, cut, cut.z - PLAN_CUT_HEIGHT);
   if (extra) {
-    plan.swings = doorSwings(plan, extra.doors, cut.toMetre);
+    // 문 배치의 두 축도 틀로(69차)
+    const into = (v: readonly [number, number]): [number, number] => intoFrame(F!, [...v, 0]).slice(0, 2) as [number, number];
+    plan.swings = doorSwings(plan, F ? extra.doors.map((d) => ({ ...d, x: into(d.x), y: into(d.y) })) : extra.doors, cut.toMetre);
     // 절단 높이에서 올려다본다(수평 단면은 어느 쪽에서 봐도 도면 좌표가 같다 — plancut.ts drawingSign)
     const picked = new Set(extra.overhead);
     const slab = (e: { layer: string }): boolean => e.layer.startsWith('IfcSlab');
@@ -829,9 +831,16 @@ export interface DxfJob {
   above?: AboveScope;
 }
 
-/** 층 평면 DXF(17차): 절단 높이 z(장면 — section.ts planCutZ), 이름 <원본 이름>-<층 이름>-plan.dxf. grids(37차)는 그 층 평면에 그릴 격자 */
-export function planJob(z: number, storey: string, shift: readonly number[], toMetre: number, above?: AboveScope, grids?: readonly GridLines[]): DxfJob {
-  return { cut: { z, shift, toMetre, ...(grids?.length ? { grids } : {}) }, tail: `${storey}-plan`, empty: PLAN_DXF_EMPTY, saved: planSavedText, symbols: true, above };
+/** 위에서 본 도면을 turn만큼 돌린 틀(69차 — 0이면 두지 않아 도면이 전과 바이트까지 같다)과 파일 이름의 각 */
+const levelTurn = (turn: number): { frame?: CutOptions['frame'] } => (turn ? { frame: levelFrame(turn) } : {});
+const turnTail = (turn: number): string => (turn ? `-${degText(turn)}deg` : '');
+
+/**
+ * 층 평면 DXF(17차): 절단 높이 z(장면 — section.ts planCutZ), 이름 <원본 이름>-<층 이름>-plan.dxf. grids(37차)는 그 층 평면에 그릴 격자.
+ * turn(69차)은 「돌리기」에서 고른 각(°): 그 방향이 도면의 오른쪽이 되고, 좌표는 모형 원점에서 돌린 두 축을 따라 잰 값이다(돌린 단면·상자와 같다). 이름 뒤에 각을 더한다
+ */
+export function planJob(z: number, storey: string, shift: readonly number[], toMetre: number, above?: AboveScope, grids?: readonly GridLines[], turn = 0): DxfJob {
+  return { cut: { z, shift, toMetre, ...(grids?.length ? { grids } : {}), ...levelTurn(turn) }, tail: `${storey}-plan${turnTail(turn)}`, empty: PLAN_DXF_EMPTY, saved: planSavedText, symbols: true, above };
 }
 
 /** 다른 층에 든 보·지붕을 찾을 범위(21차 — 맨 위 주석 「절단 높이 위」): 같은 건물의 요소들과 바로 위층의 절단 높이(장면 z, 위층이 없으면 Infinity) */
@@ -870,8 +879,9 @@ const degTail = (n: ArrayLike<number>): string => `-${degText((Math.atan2(n[1]!,
  * (코어 규칙 normal·p > offset 쪽을 잘라 낸다 — 상자 면은 바깥쪽)이고 섹션 박스는 맞은편 면까지의 깊이만 너머로 본다. 이름 꼬리는 section-X-<좌표> · box-Zmax-<좌표>
  * (모형 좌표·모형 길이 단위, 소수는 층 높이 글처럼 단위에 맞춰 줄임). grids(38차)는 지금 보이는 격자.
  * 55차: 비스듬한 평면(돌린 X·Y, 고른 면, 시점의 평면)과 돌린 섹션 박스는 틀(turnedcut.ts)을 함께 주고, 이름 꼬리에 각을 더한다. 축에 맞는 평면은 전과 같은 길이다
+ * 69차: turn은 수평 단면 Z의 도면을 돌리는 각(평면에는 방향이 없어 따로 받는다 — planJob과 같다)
  */
-export function sectionJob(all: readonly SectionPlaneLike[], face: number | null, shift: readonly number[], toMetre: number, grids?: readonly GridLines[]): DxfJob | null {
+export function sectionJob(all: readonly SectionPlaneLike[], face: number | null, shift: readonly number[], toMetre: number, grids?: readonly GridLines[], turn = 0): DxfJob | null {
   const lines = grids?.length ? { grids } : {};
   const kind = sectionKind(all);
   const k = toMetre > 0 && Number.isFinite(toMetre) ? toMetre : 1;
@@ -894,7 +904,8 @@ export function sectionJob(all: readonly SectionPlaneLike[], face: number | null
     const axis = 'xyz'.indexOf(own) as CutAxis;
     const z = coord(all[0], axis);
     if (!Number.isFinite(z)) return null;
-    return { cut: { z, axis, side: all[0]!.normal[axis]! < 0 ? -1 : 1, shift, toMetre, ...lines }, tail: `section-${'XYZ'[axis]}-${pos(z, axis)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText };
+    const by = axis === 2 ? turn : 0;
+    return { cut: { z, axis, side: all[0]!.normal[axis]! < 0 ? -1 : 1, shift, toMetre, ...lines, ...levelTurn(by) }, tail: `section-${'XYZ'[axis]}-${pos(z, axis)}${turnTail(by)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText };
   }
   if (kind !== 'box' || !Number.isInteger(face) || face < 0 || face >= BOX_IDS.length) return null;
   // 상자 [x0, y0, z0, x1, y1, z1](장면 좌표): 평면 i는 축 i >> 1의 최대(짝수)·최소(홀수) 쪽

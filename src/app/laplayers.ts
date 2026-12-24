@@ -9,7 +9,7 @@
  */
 import type { LapSolid, LayerFold } from '../contracts';
 import { inTurns, type ClashRow, type Members, type Place } from './clash';
-import { Cancelled } from './client';
+import { Cancelled, type Watch } from './client';
 import type { LayerText, PairLap, PartLap } from './laptext';
 import { thickText } from './laptext';
 import { type Body, type Cuts, lapVolumes, type LapPair, type Lump, moveCuts, wallsOf } from './lapvolume';
@@ -152,17 +152,19 @@ export class CrossedLayers {
     private readonly intos: readonly Into[],
   ) {}
 
-  /** 켜로 되지 않은 부재면 null, 켜의 자리를 모르면 까닭 */
-  async of(list: readonly Crossing[], stopped: () => boolean = () => false): Promise<(LayerText[] | string | null)[] | null> {
+  /** 켜로 되지 않은 부재면 null, 켜의 자리를 모르면 까닭. 그만두면 통째로 null이고, 읽은 부재는 다음에 다시 묻지 않는다 */
+  async of(list: readonly Crossing[], { stopped = () => false, progress }: Watch = {}): Promise<(LayerText[] | string | null)[] | null> {
     const { r, known } = this;
     const wanted = [...new Set(list.map((x) => x.part))].filter((e) => !known.has(e));
+    let done = 0;
     for (const [f, { client }] of r.files.entries()) {
       const own = wanted.filter((e) => r.file[e] === f);
       for (let i = 0; i < own.length; i += BATCH) {
         const now = own.slice(i, i + BATCH);
-        const got = await client.solids(Uint32Array.from(now, (e) => r.id[e]!), { stopped }).catch(() => null);
+        const got = await client.solids(Uint32Array.from(now, (e) => r.id[e]!), { stopped, progress: (part) => progress?.((done + part * now.length) / wanted.length) }).catch(() => null);
         if (stopped()) return null;
         now.forEach((e, k) => known.set(e, laidOf(got?.[k], this.intos[f])));
+        progress?.((done += now.length) / wanted.length);
       }
     }
     return list.map((x) => crossed(known.get(x.part) ?? null, x));

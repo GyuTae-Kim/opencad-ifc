@@ -82,6 +82,9 @@ class FakeViewer {
   setView(): Promise<void> {
     return Promise.resolve();
   }
+  getCamera(): { fovY: number } {
+    return { fovY: 0.8 };
+  }
   setMeasureMode(on: boolean): void {
     this.measureMode = on;
     if (!on) this.points = [];
@@ -216,6 +219,20 @@ describe('MeasureTool distance text', () => {
     expect(t.distanceLines({ distance: 15.3600004, dx: 15.3600004, dy: -4e-8, dz: 0 })).toEqual(['거리 15360.0 mm', 'ΔX 15360.0 mm  ΔY 0.0 mm  ΔZ 0.0 mm']);
     // 원점에서 먼 두 점(123 m) 사이 — 소수 자리 잡음은 걷고 mm 정수 자리까지
     expect(t.distanceLines({ distance: 123.45678, dx: 0, dy: 0, dz: 123.45678 })[0]).toBe('거리 123457 mm');
+  });
+
+  it('splits the plan distance along the sides of the turned drawing (69차)', () => {
+    let turn = 0;
+    const t = new MeasureTool(new FakeViewer(), { status: () => undefined, units: () => ({ length: { name: 'mm', toMetre: 0.001 } }), mesh: () => undefined, plan: () => true, turn: () => turn });
+    // 30° 돌아간 벽을 따라 8 m, 두께 쪽으로 0.3 m
+    const [c, s] = [Math.sqrt(3) / 2, 0.5];
+    const m = { distance: 9, dx: 8 * c - 0.3 * s, dy: 8 * s + 0.3 * c, dz: 1 };
+    const far = '평면 거리 8005.6 mm';
+    expect(t.distanceLines(m)).toEqual([far, 'ΔX 6778.2 mm  ΔY 4259.8 mm']);
+    turn = 30;
+    expect(t.distanceLines(m)).toEqual([far, 'ΔX 8000.0 mm  ΔY 300.0 mm']);
+    turn = -60;
+    expect(t.distanceLines(m)).toEqual([far, 'ΔX -300.0 mm  ΔY 8000.0 mm']);
   });
 });
 
