@@ -238,7 +238,8 @@ class Levels {
     return this.named.has(name);
   }
   /** 조건에 맞는 서로 다른 층을 둘까지 */
-  two(s: MergeLevel, fits: (x: MergeLevel, to: MergeStorey) => boolean, out = new Set<MergeStorey>()): Set<MergeStorey> {
+  two(s: MergeLevel, fits: (x: MergeLevel, to: MergeStorey) => boolean): Set<MergeStorey> {
+    const out = new Set<MergeStorey>();
     const l = this.named.get(s.name) ?? [];
     let [lo, hi] = [0, l.length];
     while (lo < hi) {
@@ -269,11 +270,10 @@ export function joinStoreys(store: IfcStore, before: readonly MergeStorey[], min
 
   /** 서로 하나씩인 짝 */
   const only = (s: MergeStorey, ok: (s: MergeLevel, b: MergeLevel) => boolean): MergeStorey | undefined => {
-    const [to, more] = theirs.two(s, (b) => ok(s, b));
-    if (!to || more) return undefined;
-    const rivals = new Set<MergeStorey>();
-    for (const b of [to, ...(to.also ?? [])]) ours.two(b, (x) => ok(x, b), rivals);
-    return rivals.size === 1 ? to : undefined;
+    const near: MergeLevel[] = [];
+    const [to, more] = theirs.two(s, (b) => ok(s, b) && !!near.push(b));
+    // 사람이 여러 층을 묶은 층이면 견줄 것마다 따로 센다: 「중층」도 1층에 묶었다고 뒤 파일의 1층이 묶이지 않으면 안 된다
+    return to && !more && near.every((b) => ours.two(b, (x) => ok(x, b)).size === 1) ? to : undefined;
   };
   const show = (id: ExpressId): string => store.schema.table.display[store.type(id)] ?? store.typeName(id);
   const fate = (id: ExpressId, arg: number): ReturnType<typeof fateOf> => {

@@ -316,7 +316,7 @@ export function answer(files: readonly Made[], seats: readonly MergeSeat[], pick
     const some = (s: FloorFact, b: FloorFact, ok: typeof fits): boolean => b.faces!.some((x) => ok(s, x));
     const pair = (s: FloorFact, ok: typeof fits): FloorFact | undefined => {
       const to = theirs.filter((b) => some(s, b, ok));
-      return to.length === 1 && mine.filter((x) => some(x, to[0]!, ok)).length === 1 ? to[0] : undefined;
+      return to.length === 1 && to[0]!.faces!.every((f) => !ok(s, f) || mine.filter((x) => ok(x, f)).length === 1) ? to[0] : undefined;
     };
     const auto = new Map(mine.filter((s) => s.key).map((s) => [s, pair(s, fits) ?? pair(s, alike)]));
     const taken = new Set([...auto.values()]);

@@ -272,6 +272,16 @@ describe('사람이 짝지은 층 묶기(61차)', () => {
     expect(placed(x)).toEqual(placed(y));
   });
 
+  it('둘째 파일의 여러 층을 한 층에 묶었어도, 셋째 파일의 같은 층들은 저마다 저절로 그 층에 묶인다', async () => {
+    const other = (mark: number, ...more: Floor[]): Spec => one(mark, [F('1층'), F('중층', 1500), ...more, F('2층', 3000)]);
+    const m = await byHand([base, other(1), other(2)], [[1, '중층', 0, '1층']]);
+    expect(m.counts).toEqual([['1층', 10], ['2층', 6]]);
+    expect(m.says.map((n) => [n.group, n.groupPick])).toEqual([[3, 1], [3, undefined]]);
+    // 같은 층이 둘이면 그것만 따로 둔다
+    const twice = await byHand([base, other(1), other(2, F('중층', 1502))], [[1, '중층', 0, '1층']]);
+    expect(twice.says[1]).toMatchObject({ group: 2, 'group.of': 2, apartTwice: 2 });
+  });
+
   it('구조 때문에 묶지 않는 층과 담지 않은 파일의 층은 골라도 묶지 않고, 서로 이어진 두 층은 한 층에 묶지 않는다', async () => {
     const files = [one(0, [F('1층', 0, { inner: '중층' }), F('떠도는 층', 0, { off: true })]), one(1, [F('A', 0, { shape: true }), F('B', 0, { odd: true }), F('C', 0, { off: true }), F('D', 0, { inner: 'E' }), F('G', 0)])];
     const m = await byHand(files, [[1, 'A', 0, '1층'], [1, 'B', 0, '1층'], [1, 'C', 0, '1층'], [1, 'E', 0, '1층'], [1, 'D', 0, '중층'], [1, 'G', 0, '떠도는 층']]);
@@ -306,10 +316,10 @@ describe('사람이 짝지은 층 묶기(61차)', () => {
       [
         120,
         1057,
-        172,
-        343,
+        173,
+        342,
         132,
-        650,
+        649,
         3,
       ]
     `);
