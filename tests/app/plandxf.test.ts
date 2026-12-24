@@ -14,7 +14,8 @@
  * 39차: 돌려 놓은 격자의 치수(그 축을 따라), 자른 평면에 끝이 닿기만 한 축.
  * 69차: 돌린 층 평면과 수평 단면(문 열림·계단·위쪽 보·방 글자·격자 치수까지 돌리지 않은 집의 도면과 같은지).
  * 71차: 문서 메뉴 「DXF에 켜 나눠 그리기」(켜고 끄기, 메뉴를 닫지 않음, 숨긴 요소, 알림). 나눈 넓이와 자리는 layerdraw.test.ts.
- * 72차: 문서 메뉴 「층 평면 DXF에 벽 치수 넣기」(켜고 끄기, 숨긴 벽, 단면에는 넣지 않음, 알림). 치수의 값과 자리는 walldims.test.ts.
+ * 72차: 문서 메뉴 「DXF에 치수 넣기」(켜고 끄기, 숨긴 벽, 알림). 치수의 값과 자리는 walldims.test.ts.
+ * 73차: 같은 항목을 켜고 저장한 단면의 층 높이. 값과 자리는 levelmarks.test.ts.
  * 만든 DXF는 저장소 밖 도구 없이 아래 작은 읽개(readDxf)로 다시 읽어 그룹 코드 짝·절 짝·R2000 필수 표·두 공간 블록·루트 사전·배치·핸들 겹침·주인(330)·도면층 정의·점 수를 본다.
  * 예제 집(public/samples/opencad-sample-house.ifc)은 실제 모델 세션으로 열어 층마다·단면마다 단면선 수·넓이·범위를 그 집을 지은 수(tools/sample/make-sample.mjs)와 견준다.
  */
@@ -23,7 +24,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { trackExport } from 'opencad-site-kit/analytics';
 import type { Viewer3d } from 'opencad-viewer3d';
-import { IfcApp, LAYERS_HINT, PLAN_DXF_HINT, readBytes, SECTION_DXF_HINT, WALL_DIMS_HINT } from '../../src/app/app';
+import { IfcApp, LAYERS_HINT, PLAN_DXF_HINT, readBytes, SECTION_DXF_HINT, DIMS_HINT } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { exportName } from '../../src/app/csv';
 import { closeMenu } from '../../src/app/menu';
@@ -2595,7 +2596,7 @@ describe('「DXF에 켜 나눠 그리기」 in the document menu (71차)', () =>
   });
 });
 
-describe('「층 평면 DXF에 벽 치수 넣기」 in the document menu (72차)', () => {
+describe('「DXF에 치수 넣기」 in the document menu (72차)', () => {
   const mat: Mat = { layers: [['벽돌', 90], ['콘크리트', 110]], use: [2, 1, 0] };
   const wall = (g: number, x: number, y: number, long: number, turn = 0, more: Partial<El> = {}): El => ({ g, items: [{ box: [long, 200, 3000] }], line: [[0, 0], [long, 0]], mat, at: [x, y, 0], turn, ...more });
   // 8 × 6 m 집(창 하나)과 떨어져 선 담
@@ -2610,8 +2611,8 @@ describe('「층 평면 DXF에 벽 치수 넣기」 in the document menu (72차)
     const plain = await text();
     expect([values(plain), plain.includes('-DIMS'), toasts(root).join().includes('치수')]).toEqual([[], false, false]);
 
-    const item = dxfItem(root, '층 평면 DXF에 벽 치수 넣기');
-    expect([item.getAttribute('role'), item.getAttribute('aria-checked'), item.title]).toEqual(['menuitemcheckbox', 'false', WALL_DIMS_HINT]);
+    const item = dxfItem(root, 'DXF에 치수 넣기');
+    expect([item.getAttribute('role'), item.getAttribute('aria-checked'), item.title]).toEqual(['menuitemcheckbox', 'false', DIMS_HINT]);
     item.click();
     expect([item.isConnected, item.getAttribute('aria-checked')]).toEqual([true, 'true']);
     closeMenu();
@@ -2632,7 +2633,7 @@ describe('「층 평면 DXF에 벽 치수 넣기」 in the document menu (72차)
     closeMenu();
 
     // 끄면 처음과 바이트까지 같다
-    const again = dxfItem(root, '층 평면 DXF에 벽 치수 넣기');
+    const again = dxfItem(root, 'DXF에 치수 넣기');
     again.click();
     await app.savePlanDxf();
     expect(await text()).toBe(plain);
@@ -2644,5 +2645,38 @@ describe('「층 평면 DXF에 벽 치수 넣기」 in the document menu (72차)
     app.hideSelected();
     await app.savePlanDxf();
     expect([values(await text()), toasts(root).at(-1)!.slice(0, 5)]).toEqual([[], '벽 4개는']);
+  });
+
+  it('writes the storey heights beside an upright section, and only there', async () => {
+    const { root, fake } = await sampleApp();
+    fake.mid[0] = 9;
+    sectionMenu(root, '단면 X');
+    const save = async (): Promise<string> => {
+      const n = saved.length;
+      dxfItem(root, '단면 DXF로 저장').click();
+      await until(() => saved.length > n);
+      return text();
+    };
+    const plain = await save();
+    expect(plain.includes('IfcBuildingStorey')).toBe(false);
+    dxfItem(root, 'DXF에 치수 넣기').click();
+    closeMenu();
+    const sized = readDxf(await save());
+    const words = (tail: string): string[] => onLayers(sized, `IfcBuildingStorey-${tail}`).filter((e) => e.type === 'TEXT').map((e) => one(e, 1)).sort();
+    expect([words('IDEN'), words('DIMS')]).toEqual([['1F \\U+00B10', '2F +3000'], ['3000']]);
+    await until(() => toasts(root).at(-1)!.startsWith('단면의 바깥에'));
+    expect(toasts(root).at(-1)).toBe('단면의 바깥에 층 높이 2개와 층 사이의 치수 1개를 넣었습니다.');
+    // 수평 단면에는 없다
+    fake.mid[2] = 1.2;
+    sectionMenu(root, '단면 Z(수평)');
+    const level = await save();
+    expect(level.includes('IfcBuildingStorey')).toBe(false);
+    await until(() => toasts(root).at(-1)!.startsWith('층 높이는'));
+    expect(toasts(root).at(-1)).toBe('층 높이는 세로로 자른 단면에만 넣습니다.');
+    // 끄면 처음과 바이트까지 같다
+    dxfItem(root, 'DXF에 치수 넣기').click();
+    closeMenu();
+    sectionMenu(root, '단면 X');
+    expect(await save()).toBe(plain);
   });
 });

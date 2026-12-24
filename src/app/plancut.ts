@@ -105,8 +105,10 @@ export interface PlanCut {
   tight?: number;
   /** 격자 축선과 축 이름(37차 griddraw.ts — 38차부터 단면에도, 층 평면에는 축 사이 치수까지) */
   grids?: GridText[];
-  /** 층 평면의 바깥벽 치수(72차 walldims.ts) */
+  /** 층 평면의 바깥벽 치수(72차 walldims.ts), 단면의 층 사이 치수(73차 levelmarks.ts) */
   dims?: { layer: string; lines: PlanLine[]; texts: TextLine[] };
+  /** 단면의 층 높이 표시(73차 levelmarks.ts) */
+  levels?: { layer: string; lines: PlanLine[]; texts: TextLine[] };
 }
 
 export interface CutOptions {

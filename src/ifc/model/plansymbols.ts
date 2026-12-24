@@ -1,6 +1,6 @@
 /**
  * 층 평면 DXF의 덧그림 자료(36차부터 방의 번호·이름·면적도, 20차 — README 「아직 안 되는 것」 문 열림 호 · 절단 평면 위쪽): 보이는 요소 가운데 여닫이·미닫이·접이(22차) 문의 여는 방식·너비·배치 축과,
- * 절단 높이 위를 파선으로 그릴 보·지붕. 그리는 셈은 화면 쪽(src/app/doorswing.ts·dxf.ts)이 한다.
+ * 절단 높이 위를 파선으로 그릴 보·지붕. 73차부터 묻는 것에 층이 있으면 그 층에 적힌 높이도. 그리는 셈은 화면 쪽(src/app/doorswing.ts·dxf.ts)이 한다.
  *
  * 근거: buildingSMART IFC4 ADD2 TC1 「IfcDoor」·「IfcDoorTypeOperationEnum」(IFC2X3은 IfcDoorStyle·IfcDoorStyleOperationEnum — 이름이 같다).
  * - 여는 방식은 타입(IfcDoorType·IfcDoorStyle)의 OperationType, 타입이 정하지 않았으면 문의 OperationType(「타입이 없을 때만 문의 값을 쓴다」).
@@ -10,6 +10,7 @@
 import type { DoorSwing, EntityStore, ExpressId, PlanSymbols } from '../../contracts';
 import { StepEnum } from '../../kernel/part21';
 import { propEntry, typeSetIds } from './psets';
+import { isStorey, storeyHeights } from './spatial';
 import { typeObjectOf } from './types';
 import { modelUnits } from './units';
 import { attr, isA, numOf, ref, refs, str } from './util';
@@ -64,6 +65,7 @@ export function planSymbols(store: EntityStore, ids: Iterable<ExpressId>, matrix
   const doors: DoorSwing[] = [];
   const overhead: ExpressId[] = [];
   const rooms: NonNullable<PlanSymbols['rooms']> = [];
+  const storeys: ExpressId[] = [];
   for (const id of ids) {
     if (!store.has(id)) continue;
     if (isA(store, id, 'IfcDoor')) {
@@ -75,12 +77,14 @@ export function planSymbols(store: EntityStore, ids: Iterable<ExpressId>, matrix
     } else if (isA(store, id, 'IfcSpace')) {
       const area = floorArea(store, id);
       rooms.push({ id, number: str(attr(store, id, 'Name')).trim(), name: str(attr(store, id, 'LongName')).trim(), ...(area ? { area } : {}) });
-    } else if (isA(store, id, 'IfcBeam') || isRoof(store, id)) overhead.push(id);
+    } else if (isStorey(store, id)) storeys.push(id);
+    else if (isA(store, id, 'IfcBeam') || isRoof(store, id)) overhead.push(id);
   }
   const out: PlanSymbols = { doors, overhead: Uint32Array.from(overhead) };
   if (rooms.length) {
     const { symbol, toSI } = modelUnits(store).area;
     Object.assign(out, { rooms, areaUnit: { symbol, toSI } });
   }
+  if (storeys.length) out.levels = storeyHeights(store, storeys);
   return out;
 }

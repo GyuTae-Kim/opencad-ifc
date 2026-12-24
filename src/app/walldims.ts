@@ -1,5 +1,5 @@
 /**
- * 층 평면 DXF의 바깥벽 치수(72차, 순수 — DOM 없음): 건물을 두르는 벽이 향하는 쪽마다 바깥에 두 줄을 놓는다. 앱은 메뉴의 「층 평면 DXF에 벽 치수 넣기」를 켰을 때만 부른다(dxf.ts cutDxf).
+ * 층 평면 DXF의 바깥벽 치수(72차, 순수 — DOM 없음): 건물을 두르는 벽이 향하는 쪽마다 바깥에 두 줄을 놓는다. 앱은 메뉴의 「DXF에 치수 넣기」를 켰을 때만 부른다(dxf.ts cutDxf).
  *
  * - 안쪽 줄은 벽의 귀 · 개구부의 두 옆 · 안벽의 두 면이 바깥벽과 만나는 자리 사이, 바깥 줄은 첫 자리에서 끝 자리까지. 자리가 둘뿐이면 한 줄이다.
  *   값은 모두 도면에 그린 단면선(절단 높이에서 자른 벽과 기둥)의 꼭짓점 사이를 그 벽을 따라 잰 것이다. 파일에 적힌 길이나 개구부의 크기는 읽지 않는다.
@@ -9,7 +9,7 @@
  * - 치수를 둘 면: 벽이 향하는 쪽 멀리서 곧게 보이는 것만이다(look). 안마당처럼 다른 벽에 가린 바깥벽의 자리를 그 앞의 줄에 섞으면 앞벽의 치수로 읽히므로 놓지 않고 센다.
  *   창이나 개구부로 들여다보이는 방 안의 벽은 그 앞이 방이라 보이는 것이 아니다. 창 · 문의 자리는 치수가 되지 않는다
  * - 굽은 벽은 화면에 그리는 다각형의 변이라 그 귀가 파일의 자리가 아니다. 굽은 면에는 놓지 않고 센다(bend)
- * - 짧은 구간(0.2 m 글자가 들어가지 않는 두께나 문설주)의 값은 줄에서 떼어 위에 적고 구간의 가운데에서 지시선을 긋는다. 이어지면 층을 달리해 겹치지 않게 하고, 세 층으로 모자라면 그 줄의 글자를 함께 줄인다.
+ * - 짧은 구간(0.2 m 글자가 들어가지 않는 두께나 문설주)의 값은 줄에서 떼어 위에 적고 구간의 가운데에서 지시선을 긋는다(줄의 끝에서는 보조선 너머에 적는다 — 73차). 이어지면 층을 달리해 겹치지 않게 하고, 세 층으로 모자라면 그 줄의 글자를 함께 줄인다.
  * - 줄은 건물 밖 0.5 m에서 시작한다. 격자의 축 이름 · 격자 치수나 먼저 놓은 줄과 겹치면 그 바깥으로 밀고(그때 보조선은 줄 가까이에서만 긋는다), 이웃한 건물과 겹치면 놓지 않고 센다
  * - 결정(2026-12-25): 안벽은 가운데 선이 아니라 두 면을 적는다 — 도면에 그린 선에서 바로 잴 수 있는 자리다. 글자는 격자 치수처럼 파일의 길이 단위이고, 그물이 float32라 0.1 mm까지만 적는다(좌표가 큰 층은 1 mm)
  * - 일의 양: 채우기는 칸의 수(많아야 2,000 × 2,000), 틈 찾기는 벽마다 (끝의 수)², look은 방향마다 (변의 수) × (한 자리에서 앞뒤로 겹친 변의 수), 안벽 찾기는 방향마다 (벽 뒷면이 놓인 자리의 수) × (변의 수)다
@@ -42,11 +42,13 @@ const SLIT = 0.02;
 const TINY = 1e-5;
 /** 치수를 두는 변의 가장 짧은 길이(m) */
 const LEAST = 0.6;
+/** 움푹 들어간 자리로 보는 넓이(m²) — 더 넓으면 방이나 안마당이다 */
+const NOOK = 100;
 /** 나란하다고 보는 각의 sin(0.1° — 10 m에서 길이의 차이 0.02 mm)과, 먼저 놓은 줄과 겹친다고 보는 각의 sin(2°) */
 const PARALLEL = 0.00175;
 const NEAR = 0.035;
 /** 첫 줄이 건물에서 떨어진 거리(m)와 줄의 위로 값을 쌓는 층의 높이(글자 높이의 비), 층의 수가 이보다 많으면 글자를 줄인다 */
-const FIRST = 0.5;
+export const FIRST = 0.5;
 const LANE = 1.4;
 const LANES = 3;
 
@@ -221,8 +223,23 @@ class Ground {
   }
   /** 벽면의 점 p의 바로 앞(n 쪽)이 바깥인지 */
   open(p: P2, n: P2): boolean {
-    const d = 1.6 * this.cell;
-    return this.at[this.spot(p[0] + n[0] * d, p[1] + n[1] * d)] === 2;
+    return this.at[this.ahead(p, n)] === 2;
+  }
+  /** 벽면의 점 p의 바로 앞(n 쪽) 칸 */
+  ahead(p: Readonly<P2>, n: Readonly<P2>): number {
+    return this.spot(p[0] + n[0] * 1.6 * this.cell, p[1] + n[1] * 1.6 * this.cell);
+  }
+  /** 칸 s에서 이어진 빈칸들. 바깥이거나, 이 건물의 빈칸의 절반이나 NOOK을 넘으면 null */
+  nook(s: number): Set<number> | null {
+    const { at, w } = this;
+    if (at[s]) return null;
+    const seen = new Set([s]);
+    const most = Math.min(this.rooms[this.part[s]!]! / 2, NOOK) / this.cell / this.cell;
+    for (const i of seen) {
+      if (seen.size >= most) return null;
+      for (const j of [i - 1, i + 1, i - w, i + w]) if (!at[j]) seen.add(j);
+    }
+    return seen;
   }
   /** 점 p에서 n 쪽으로 끝까지 가는 동안 이 건물(body)의 방을 지나지 않는지 */
   clear(p: P2, n: P2, body: number): boolean {
@@ -237,7 +254,10 @@ class Ground {
 
 /** 개구부의 틈: 마주 보는 두 벽 끝 사이. 두 옆선이 틈의 두 면이다 */
 interface Gap {
+  id: ExpressId;
   sides: [Seg, Seg];
+  /** 두 벽 끝의 안쪽 귀 너머로 벽이 틈을 끼고 더 들어가는 쪽(그쪽을 보는 단위 벡터). 움푹 들어간 자리의 어귀일 수 있다 */
+  deep: P2[];
 }
 
 /** 점이 어느 벽이나 기둥의 속에 있는지(잘린 면들을 2 m 칸에 나눠 담는다) */
@@ -287,7 +307,10 @@ function gapsOf(edges: readonly Edge[], solid: (p: P2) => boolean): Gap[] {
   for (const [e, { f, d }] of met) {
     if (seen.has(f) || [e, f].every((x) => x.beside.some((y) => (met.get(y)?.d ?? Infinity) < d))) continue;
     seen.add(e);
-    out.push({ sides: [[e.p, f.q], [e.q, f.p]] });
+    // e의 앞쪽(p) 이웃은 f의 뒤쪽(q) 이웃과 같은 쪽에 있다
+    const on = (x: Edge, side: 0 | 1): boolean => dot(x.beside[side]!.beside[side]!.n, x.n) > 0.99;
+    const deep = ([0, 1] as const).flatMap((s): P2[] => (on(e, s) && on(f, s ? 0 : 1) ? [[((s ? e.q[0] - e.p[0] : e.p[0] - e.q[0])) / e.len, ((s ? e.q[1] - e.p[1] : e.p[1] - e.q[1])) / e.len]] : []));
+    out.push({ id: e.id, sides: [[e.p, f.q], [e.q, f.p]], deep });
   }
   return out;
 }
@@ -300,7 +323,7 @@ interface Piece {
 }
 
 /** 치수 줄의 방향: n은 벽이 향하는 쪽, u는 줄을 읽는 쪽 */
-interface View {
+export interface View {
   n: P2;
   u: P2;
 }
@@ -522,6 +545,84 @@ export function labelsOf(spans: readonly { a: number; b: number; text: string }[
   }
 }
 
+/** 줄 위의 자리 하나: 줄을 읽는 쪽의 좌표 t와, 보조선이 시작하는 깊이 w(m) */
+export interface Mark {
+  t: number;
+  w: number;
+}
+
+/** 한쪽에 놓는 치수 줄들. foot · depth는 줄들이 차지하는 깊이(건물의 바깥 면에서), lo · hi는 줄 밖까지 나간 값의 끝 */
+export interface Chains {
+  lo: number;
+  hi: number;
+  foot: number;
+  depth: number;
+  /** base는 건물의 바깥 면. shy면 보조선을 줄 가까이에서만 긋는다(격자의 이름과 치수를 비켜 밀린 줄). 선과 글은 m로 넘긴다 */
+  draw(base: number, shy: boolean, line: (...p: P2[]) => void, text: (l: TextLine) => void): void;
+}
+
+/** 이웃한 자리 사이의 줄과, 자리가 셋 이상이면 첫 자리에서 끝 자리까지의 줄(맨 위 주석). 단면의 층 사이 치수도 이것이다(levelmarks.ts) */
+export function chainsOf({ n, u }: View, marks: readonly Mark[], say: (v: number) => string): Chains {
+  const [from, to] = [marks[0]!.t, marks[marks.length - 1]!.t];
+  const rows = [marks, ...(marks.length > 2 ? [[marks[0]!, marks[marks.length - 1]!]] : [])].map((row) => ({ row, ...labelsOf(row.slice(1).map((m, i) => ({ a: row[i]!.t, b: m.t, text: say(m.t - row[i]!.t) }))) }));
+  const up: P2 = [0 - u[1], u[0]];
+  const sense = dot(up, n) > 0 ? 1 : -1;
+  // 줄마다 위(글이 놓이는 쪽)로 쓰는 높이
+  const tall = rows.map((r) => DIM * 0.3 + r.size * (1 + LANE * r.lanes));
+  const seat: number[] = [];
+  rows.forEach((_, i) => seat.push(i ? seat[i - 1]! + Math.max(ROW, (sense > 0 ? tall[i - 1]! : tall[i]!) + GAP) : sense > 0 ? FIRST : Math.max(FIRST, tall[0]! + 2 * GAP)));
+  const depth = seat[seat.length - 1]! + (sense > 0 ? tall[tall.length - 1]! : 0) + GAP;
+  const point = (t: number, w: number): P2 => [u[0] * t + n[0] * w, u[1] * t + n[1] * w];
+  /**
+   * 떼어 적은 값들이 시작하는 자리: 구간의 가운데. 안쪽 줄의 끝에서는 바깥 줄까지 가는 보조선이 글을 지나지 않게 그 너머에서 시작한다.
+   * 비스듬해진 지시선이 다른 글을 지나지 않게, 끝까지의 구간이 모두 떼어 적은 것일 때만 함께 옮긴다
+   */
+  const starts = rows.map(({ labels }, i): number[] => {
+    const at = labels.map((l) => l.mid);
+    for (const side of [-1, 1] as const) {
+      const [end, list] = side < 0 ? [from, labels.map((_, j) => j)] : [to, labels.map((_, j) => labels.length - 1 - j)];
+      let near = 0;
+      while (near < list.length && labels[list[near]!]!.side === side) near++;
+      const over = (l: Label): boolean => (l.mid + side * 1.2 * l.width - end) * side > 0;
+      const last = list.slice(0, near).reduce((m, j, n) => (over(labels[j]!) ? n : m), -1);
+      if (i + 1 < rows.length) for (const j of list.slice(0, last + 1)) at[j] = end;
+    }
+    return at;
+  });
+  // 줄의 끝에서 떼어 적은 값은 줄 밖까지 나간다
+  const [lo, hi] = rows.flatMap((r, i) => r.labels.map((l, j) => ({ ...l, at: starts[i]![j]! }))).reduce(([a, b], l) => [Math.min(a, l.at - (l.side < 0 ? 1.2 * l.width : 0)), Math.max(b, l.at + (l.side > 0 ? 1.2 * l.width : 0))], [from, to] as [number, number]);
+  const foot = seat[0]! - (sense < 0 ? tall[0]! : 0) - TICK;
+  return {
+    lo,
+    hi,
+    foot,
+    depth,
+    draw(base, shy, line, text) {
+      // 아래쪽 · 오른쪽의 줄은 값이 건물 쪽에 있다: 떼어 적은 값이 있으면 보조선이 글을 지나지 않게 그 사이를 띄운다(73차)
+      const broken = sense < 0 && rows[0]!.lanes > 0;
+      for (const m of marks) {
+        const [start, end] = [shy ? base + foot : m.w + GAP, base + seat[rows.length > 1 && (m === marks[0] || m === marks[marks.length - 1]) ? 1 : 0]! + GAP];
+        if (broken && base + foot - start >= GAP) line(point(m.t, start), point(m.t, base + foot));
+        line(point(m.t, broken ? base + seat[0]! - DIM * 0.2 : start), point(m.t, end));
+      }
+      const turn = (Math.atan2(u[1], u[0]) * 180) / Math.PI;
+      rows.forEach(({ row, size, labels }, i) => {
+        const w = base + seat[i]!;
+        line(point(from, w), point(to, w));
+        for (const m of row) line(point(m.t - TICK, w - sense * TICK), point(m.t + TICK, w + sense * TICK));
+        labels.forEach((l, j) => {
+          const rise = DIM * 0.3 + l.lane * LANE * size;
+          const head = starts[i]![j]!;
+          const at = head + (l.side * (l.width + size * 0.2)) / 2;
+          if (l.side) line(point(l.mid, w), point(head, w + sense * (rise - size * 0.15)), point(head + l.side * (l.width + size * 0.2), w + sense * (rise - size * 0.15)));
+          const [x, y] = point(at, w + sense * (rise + size / 2));
+          text({ text: l.text, x, y, height: size, width: l.width, ...(turn ? { turn } : {}) });
+        });
+      });
+    },
+  };
+}
+
 /** 도면의 네모(m): 네 꼭짓점 */
 type Quad = P2[];
 /** 두 네모가 떨어져 있는지(변마다 가르는 축을 본다) */
@@ -551,14 +652,26 @@ export function wallDims(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | '
   const regions: number[][][] = [];
   const edges = solids.flatMap((e) => edgesOf(e.regions.map((r) => (regions.push(r.map(metre)), regions[regions.length - 1]!)), e.id, regions.length - e.regions.length, WALL.test(e.layer)));
   const solid = solidAt(regions);
-  const gaps = gapsOf(edges, solid);
+  let gaps = gapsOf(edges, solid);
   // 창 · 문 · 커튼월과, 닫히지 않아 속을 모르는 벽의 선
   const filled = new Set(solids.map((e) => e.id));
   const open = new Set(plan.elements.filter((e) => WALL.test(e.layer) && e.lines.some((l) => !l.closed)).map((e) => e.id));
   const fillers = plan.elements.flatMap((e): Seg[] =>
     FILLER.test(e.layer) || WALL.test(e.layer) ? e.lines.filter((l) => FILLER.test(e.layer) || !l.closed || !filled.has(e.id)).flatMap((l) => { const p = pairs(metre(l.points)); return p.flatMap((q, i): Seg[] => (i ? [[p[i - 1]!, q]] : l.closed ? [[p[p.length - 1]!, q]] : [])); }) : [],
   );
-  const ground = new Ground([...edges.map((e): Seg => [e.p, e.q]), ...fillers, ...gaps.flatMap((g) => g.sides)], regions);
+  const shut = (list: readonly Gap[]): Ground => new Ground([...edges.map((e): Seg => [e.p, e.q]), ...fillers, ...list.flatMap((g) => g.sides)], regions);
+  let ground = shut(gaps);
+  // 움푹 들어간 자리의 어귀(73차): 밖에서 볼 때 벽이 틈을 끼고 더 들어가고, 창 · 문이 없고, 그 안이 건물의 작은 쪽이고 모두 그 벽으로 둘렸으면 개구부가 아니라 바깥이다(칸막이로 나눈 차고의 어귀는 개구부다)
+  const nook = ({ id, sides: [[a, b], [c, d]], deep }: Gap): boolean =>
+    !fillers.some(([p, q]) => [0.02, 0.25, 0.5, 0.75, 0.98].some((t) => inLoop([...a, ...b, ...d, ...c], p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))) &&
+    deep.some((n) => {
+      const mid = ([p, q]: Seg): P2 => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+      const [far, near] = [mid([a, b]), mid([c, d])].sort((x, y) => dot(y, n) - dot(x, n)) as [P2, P2];
+      const inside = ground.open(near, [0 - n[0], 0 - n[1]]) ? ground.nook(ground.ahead(far, n)) : null;
+      return !!inside && !edges.some((e) => e.id !== id && inside.has(ground.ahead(mid([e.p, e.q]), e.n)));
+    });
+  const real = gaps.filter((g) => !g.deep.length || !nook(g));
+  if (real.length < gaps.length) [gaps, ground] = [real, shut(real)];
 
   // 건물마다
   const bodies = new Map<number, Edge[]>();
@@ -640,7 +753,7 @@ export function wallDims(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | '
         ...runs.flatMap((r) => [...(r.okA ? [{ t: r.a, w: r.topA }] : []), ...(r.okB ? [{ t: r.b, w: r.topB }] : [])]),
         ...legsOf(V, runs, own, mine).map(({ t, run }) => ({ t, w: run.wa })),
       ].sort((x, y) => x.t - y.t);
-      const marks: { t: number; w: number }[] = [];
+      const marks: Mark[] = [];
       for (const m of found) {
         const last = marks[marks.length - 1];
         if (!last || m.t - last.t > SAME) marks.push({ ...m });
@@ -651,22 +764,13 @@ export function wallDims(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | '
         continue;
       }
       const [from, to] = [marks[0]!.t, marks[marks.length - 1]!.t];
-      const rows = [marks, ...(marks.length > 2 ? [[marks[0]!, marks[marks.length - 1]!]] : [])].map((row) => ({ row, ...labelsOf(row.slice(1).map((m, i) => ({ a: row[i]!.t, b: m.t, text: say(m.t - row[i]!.t) }))) }));
-      const up: P2 = [0 - V.u[1], V.u[0]];
-      const sense = dot(up, n) > 0 ? 1 : -1;
-      // 줄마다 위(글이 놓이는 쪽)로 쓰는 높이
-      const tall = rows.map((r) => DIM * 0.3 + r.size * (1 + LANE * r.lanes));
-      const seat: number[] = [];
-      rows.forEach((_, i) => seat.push(i ? seat[i - 1]! + Math.max(ROW, (sense > 0 ? tall[i - 1]! : tall[i]!) + GAP) : sense > 0 ? FIRST : Math.max(FIRST, tall[0]! + 2 * GAP)));
-      const depth = seat[seat.length - 1]! + (sense > 0 ? tall[tall.length - 1]! : 0) + GAP;
+      const chains = chainsOf(V, marks, say);
+      const { lo, hi, foot, depth } = chains;
       const point = (t: number, w: number): P2 => [V.u[0] * t + n[0] * w, V.u[1] * t + n[1] * w];
       // 이 줄이 지나는 범위에서 가장 바깥에 있는 것(창틀과 바깥으로 여는 문까지)
       const spans = (p: P2, q: P2): boolean => Math.min(dot(p, V.u), dot(q, V.u)) < to + 0.2 && Math.max(dot(p, V.u), dot(q, V.u)) > from - 0.2;
       let base = marks.reduce((m, x) => Math.max(m, x.w), -Infinity);
       for (const [p, q] of [...own.map((e): Seg => [e.p, e.q]), ...near, ...swung.filter((s) => dot(s, V.u) > from && dot(s, V.u) < to && dot(s, n) < base + 2).map((s): Seg => [s, s])]) if (spans(p, q)) base = Math.max(base, dot(p, n), dot(q, n));
-      // 줄의 끝에서 떼어 적은 값은 줄 밖까지 나간다
-      const [lo, hi] = rows.flatMap((r) => r.labels).reduce(([a, b], l) => [Math.min(a, l.mid - (l.side < 0 ? 1.2 * l.width : 0)), Math.max(b, l.mid + (l.side > 0 ? 1.2 * l.width : 0))], [from, to] as [number, number]);
-      const foot = seat[0]! - (sense < 0 ? tall[0]! : 0) - TICK;
       const band = (): Quad => [point(lo - TICK, base + foot), point(hi + TICK, base + foot), point(hi + TICK, base + depth), point(lo - TICK, base + depth)];
       const others = edges.filter((e) => !inside(e.p) && !lone(e));
       let clear = true;
@@ -691,22 +795,12 @@ export function wallDims(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | '
       done.push(n);
       out.sides++;
       taken.push(band());
-      const draw = (...p: P2[]): void => void out.lines.push({ points: p.flatMap(([x, y]) => [x / k + ox, y / k + oy]), closed: false });
-      // 격자의 이름과 치수를 비켜 밀린 줄의 보조선은 그것들을 지나지 않게 줄 가까이에서 시작한다
-      for (const m of marks) draw(point(m.t, shy ? base + foot : m.w + GAP), point(m.t, base + seat[rows.length > 1 && (m === marks[0] || m === marks[marks.length - 1]) ? 1 : 0]! + GAP));
-      const turn = (Math.atan2(V.u[1], V.u[0]) * 180) / Math.PI;
-      rows.forEach(({ row, size, labels }, i) => {
-        const w = base + seat[i]!;
-        draw(point(from, w), point(to, w));
-        for (const m of row) draw(point(m.t - TICK, w - sense * TICK), point(m.t + TICK, w + sense * TICK));
-        for (const l of labels) {
-          const rise = DIM * 0.3 + l.lane * LANE * size;
-          const at = l.mid + (l.side * (l.width + size * 0.2)) / 2;
-          if (l.side) draw(point(l.mid, w), point(l.mid, w + sense * (rise - size * 0.15)), point(l.mid + l.side * (l.width + size * 0.2), w + sense * (rise - size * 0.15)));
-          const [x, y] = point(at, w + sense * (rise + size / 2));
-          out.texts.push({ text: l.text, x: x / k + ox, y: y / k + oy, height: size / k, width: l.width / k, ...(turn ? { turn } : {}) });
-        }
-      });
+      chains.draw(
+        base,
+        shy,
+        (...p) => void out.lines.push({ points: p.flatMap(([x, y]) => [x / k + ox, y / k + oy]), closed: false }),
+        (l) => void out.texts.push({ ...l, x: l.x / k + ox, y: l.y / k + oy, height: l.height / k, width: l.width / k }),
+      );
     }
   }
   return out;

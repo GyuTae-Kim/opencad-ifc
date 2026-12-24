@@ -27,7 +27,7 @@ export type Query =
   | { q: 'guids'; ids: Uint32Array }
   | { q: 'byGuid'; guids: string[] }
   | { q: 'raw'; id: ExpressId }
-  /** 층 평면 DXF의 덧그림 자료(PlanSymbols) — 보이는 요소 ids 가운데서(20차) */
+  /** 층 평면 DXF의 덧그림 자료(PlanSymbols) — 보이는 요소 ids 가운데서(20차). 단면은 방과, 73차부터 층(적힌 높이)을 묻는다 */
   | { q: 'planSymbols'; ids: Uint32Array }
   /** 요소들의 형상에서 셈한 수량(ShapeQuantity[] — 53차). 다 셈하기 전이면 Measuring을 주고, 같은 질의를 다시 받으면 잇는다. schedule·colorBy도 형상 경로가 있으면 그렇다 */
   /** split: 재질마다 나눈 몫까지(56차) */

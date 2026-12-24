@@ -9,7 +9,7 @@
  *   5. IfcRelFillsElement(어디에도 담기지 않은 문·창은 개구부를 뚫은 요소 밑에 둔다)
  * 프로젝트에 닿지 않는 제품은 가짜 묶음 「미배정」(id 0) 밑에 모으고 진단에 알린다.
  */
-import type { EntityStore, ExpressId, ModelIndexData } from '../../contracts';
+import type { EntityStore, ExpressId, ModelIndexData, StoreyHeight } from '../../contracts';
 import { TREE_HAS_GEOMETRY, TREE_OPENING, TREE_SPACE, TREE_SPATIAL } from '../../contracts';
 import { cacheOf } from './context';
 import { modelUnits } from './units';
@@ -81,9 +81,9 @@ export function spatialTree(store: EntityStore, opts: SpatialOptions = {}): Spat
  * 층 배치를 모르면 건물 높이(모르면 0) + Elevation, 둘 다 없으면 NaN(모름). 10차까지는 Elevation만 보아(없을 때만 배치) 건물을 올린 파일·
  * Elevation 기준이 다른 파일에서 층 평면이 형상과 다른 높이를 잘랐고 층 목록 높이도 섹션 박스 좌표와 기준이 달랐다.
  * 겹친 파일을 합치며 같은 층을 묶을 때(60차 — write/storeys.ts)도 이 셈을 쓴다. heightOf는 배치의 모형 z(없으면 undefined), ground는 배치가 없는 건물의 높이다.
- * z는 층 바닥, said는 적힌 높이(건물 + Elevation. Elevation이 없으면 NaN), house는 든 건물(없으면 0)
+ * z는 층 바닥, said는 적힌 높이(건물 + Elevation. Elevation이 없으면 NaN), base는 건물 높이, placed는 그 건물의 층 배치가 높이를 싣는지, house는 든 건물(없으면 0)
  */
-export function storeyLevels(store: EntityStore, parentOf: ReadonlyMap<ExpressId, ExpressId>, heightOf: (id: ExpressId) => number | undefined, ground = 0): (id: ExpressId) => { z: number; said: number; house: ExpressId } {
+export function storeyLevels(store: EntityStore, parentOf: ReadonlyMap<ExpressId, ExpressId>, heightOf: (id: ExpressId) => number | undefined, ground = 0): (id: ExpressId) => { z: number; said: number; base: number; placed: boolean; house: ExpressId } {
   const metre = modelUnits(store).toMetre;
   // 층이 든 건물(IFC4X3 시설) — Elevation의 기준(건물의 0,00). 없으면 0
   const buildingOf = (id: ExpressId): ExpressId => {
@@ -102,9 +102,31 @@ export function storeyLevels(store: EntityStore, parentOf: ReadonlyMap<ExpressId
   return (id) => {
     const b = buildingOf(id);
     const own = heightOf(id);
-    const said = (heightOf(b) ?? ground) + numOf(attr(store, id, 'Elevation')) * metre;
-    return { said, z: own !== undefined && (carries.has(b) || !Number.isFinite(said)) ? own : said, house: b };
+    const base = heightOf(b) ?? ground;
+    const said = base + numOf(attr(store, id, 'Elevation')) * metre;
+    const placed = carries.has(b);
+    return { said, z: own !== undefined && (placed || !Number.isFinite(said)) ? own : said, base, placed, house: b };
   };
+}
+
+/** 배치 콜백에서 모형 z만(없거나 풀지 못하면 undefined) */
+const heightBy =
+  (placement: SpatialOptions['placement']) =>
+  (id: ExpressId): number | undefined => {
+    const z = id ? placement?.(id)?.[2] : undefined;
+    return z !== undefined && Number.isFinite(z) ? z : undefined;
+  };
+
+/** 층 ids에 적힌 높이와 든 건물(73차 — 단면 DXF의 층 높이). 층 목록과 같은 셈이고, 고친 이름과 Elevation을 따른다 */
+export function storeyHeights(store: EntityStore, ids: Iterable<ExpressId>): StoreyHeight[] {
+  const { tree, storeys } = spatialTree(store);
+  const parentOf = new Map<ExpressId, ExpressId>();
+  for (const s of storeys) for (let n = s.node, p = tree.parent[n]!; p >= 0; n = p, p = tree.parent[n]!) parentOf.set(tree.ids[n]!, tree.ids[p]!);
+  const levels = storeyLevels(store, parentOf, heightBy(placements.get(store)));
+  return Array.from(ids, (id) => {
+    const { house, ...at } = levels(id);
+    return { id, name: nameOf(store, id), ...at, house, hall: house ? nameOf(store, house) : '' };
+  });
 }
 
 export function buildSpatialTree(store: EntityStore, opts: SpatialOptions = {}): SpatialTree {
@@ -174,11 +196,7 @@ export function buildSpatialTree(store: EntityStore, opts: SpatialOptions = {}):
   const storeyRows: { node: number; id: ExpressId; name: string; elevation: number }[] = [];
 
   // 층 바닥의 모형 z(m — storeyLevels)
-  const heightOf = (id: ExpressId): number | undefined => {
-    const z = id ? opts.placement?.(id)?.[2] : undefined;
-    return z !== undefined && Number.isFinite(z) ? z : undefined;
-  };
-  const levels = storeyLevels(store, parentOf, heightOf);
+  const levels = storeyLevels(store, parentOf, heightBy(opts.placement));
   const elevationOf = (id: ExpressId): number => levels(id).z;
   const sortKey = new Map<ExpressId, number>();
   const orderChildren = (list: ExpressId[]): ExpressId[] => {
