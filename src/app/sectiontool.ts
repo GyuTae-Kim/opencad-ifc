@@ -12,7 +12,7 @@
  *   층마다 벽의 방향이 다르면 층끼리도 겹치지 않는다.
  * 섹션 박스는 Z 둘레로만 돌린다. 단면의 평면은 모두 코어의 setSections 하나로 걸고, 비스듬한 평면은 id로 종류를 안다(section.ts sectionKind).
  */
-import type { SectionState, Viewer3d } from 'opencad-viewer3d';
+import { type SectionState, Viewer3d } from 'opencad-viewer3d';
 import { fitCamera } from 'opencad-viewer3d/camera';
 import type { GridLines } from '../contracts';
 import { data, dialogFrame, h, openDialog, type ToastKind } from './dom';
@@ -57,6 +57,19 @@ const dot = (a: readonly number[], b: readonly number[]): number => a[0]! * b[0]
 /** 돌린 X·Y 단면의 앞 */
 const ahead = (axis: Side, turn: number): P3 => fromTurn(axis === 'x' ? [1, 0, 0] : [0, 1, 0], turn).map((v) => v + 0) as P3;
 
+/**
+ * 앱의 3D 보기. 표준 뷰 「위」(메뉴, 5번 키, 뷰 큐브의 윗면 — 코어에서는 모두 setViewDir로 온다)를 overhead에 먼저 묻는다(70차).
+ * 돌린 층 평면을 보다가 「위」를 누르면 화면만 모형 축으로 돌아가, 단면 막대의 각도와 DXF는 돌린 채인데 보이는 것은 비스듬했다
+ */
+export class PlanViewer extends Viewer3d {
+  /** 「위」에서 볼 다른 자리로 간다. 없으면 null(모형 축) */
+  overhead: ((animate?: boolean) => Promise<boolean> | null) | null = null;
+  override setViewDir(dir: readonly number[], animate?: boolean): Promise<boolean> {
+    const top = !!dir && !dir[0] && !dir[1] && dir[2]! > 0;
+    return (top && this.overhead?.(animate)) || super.setViewDir(dir, animate);
+  }
+}
+
 export class SectionTool {
   readonly box: SectionBoxTool;
   /** 「돌리기」에서 고른 각(고르지 않았으면 null) */
@@ -67,12 +80,16 @@ export class SectionTool {
   private wrapped: Around | null = null;
 
   constructor(
-    private readonly v: Viewer3d,
+    private readonly v: Viewer3d & Partial<Pick<PlanViewer, 'overhead'>>,
     private readonly bar: HTMLElement,
     layer: HTMLElement,
     private readonly host: SectionHost,
   ) {
     this.box = new SectionBoxTool(v, layer, host);
+    v.overhead = (animate) => {
+      const p = this.turn && sectionKind(v.sections) === 'plan' ? this.host.plan() : null;
+      return p && this.lookDown(p.ids, this.turn, animate);
+    };
   }
 
   /** 문서를 닫는다: 고른 각을 잊는다 */
@@ -105,7 +122,7 @@ export class SectionTool {
     const turn = (this.turn = this.level());
     this.fill(h('span', {}, '층 평면'), this.turnButton(turn), this.button('단면 끄기', () => this.host.clear()));
     this.host.turned();
-    this.lookDown(p.ids, turn);
+    void (this.lookDown(p.ids, turn) ?? v.setView('top'));
   }
 
   /** 보이는 것 전체의 둘레 상자를 turn만큼 돌린 틀에서 다 담는 상자 */
@@ -116,11 +133,11 @@ export class SectionTool {
     const r = Math.hypot(w, d);
     return turn ? [x - r, y - r, min[2], x + r, y + r, max[2]] : [x - w, y - d, min[2], x + w, y + d, max[2]];
   }
-  /** 그 그물들(없으면 보이는 것 전체)을 위에서, 단면 막대 아래의 남은 자리에 꽉 차게 본다 */
-  private lookDown(ids: readonly string[], turn: number): void {
+  /** 그 그물들(없으면 보이는 것 전체)을 위에서, 단면 막대 아래의 남은 자리에 꽉 차게 본다. 볼 것이 없으면 null */
+  private lookDown(ids: readonly string[], turn: number, animate?: boolean): Promise<boolean> | null {
     const v = this.v;
     const box = boundsIn(this.host.meshes(new Set(ids)), turn) ?? this.whole(turn);
-    if (!box.every(Number.isFinite)) return void v.setView('top');
+    if (!box.every(Number.isFinite)) return null;
     const view = v.canvas.getBoundingClientRect();
     const under = Math.max(0, this.bar.getBoundingClientRect().bottom - view.top);
     // 막대가 반을 넘게 덮는 작은 화면에서는 따지지 않는다
@@ -131,7 +148,7 @@ export class SectionTool {
     const c = fitCamera({ target: [0, 0, 0], distance: 1, yaw: 0, pitch: Math.PI / 2, projection: 'orthographic', fovY }, { min: [box[0]!, box[1]!, box[2]!], max: [box[3]!, box[4]!, box[5]!] }, view.width / free || 1);
     const distance = c.distance * (view.height / free || 1);
     const up = (top * distance * Math.tan(fovY / 2)) / (view.height || 1);
-    void v.flyTo({ ...c, distance, yaw: (turn * Math.PI) / 180, target: fromTurn([c.target[0], c.target[1] + up, c.target[2]], turn) });
+    return v.flyTo({ ...c, distance, yaw: (turn * Math.PI) / 180, target: fromTurn([c.target[0], c.target[1] + up, c.target[2]], turn) }, animate);
   }
 
   axis(axis: Side | 'z'): void {
@@ -273,7 +290,7 @@ export class SectionTool {
         ...lines.slice(0, MOST_GRIDS).map((deg) => ({ label: '격자 축선', deg })),
       ],
       lines.length - MOST_GRIDS,
-      // 층 평면은 같은 각을 다시 골라도 듣는다: 둘러보다가 그 방향으로 돌아가는 길이다(표준 뷰 「위」는 모형 축이다)
+      // 층 평면은 같은 각을 다시 골라도 듣는다: 둘러보다가 그 방향으로 돌아가는 길이다(표준 뷰 「위」도 같다 — 70차)
       (deg) => {
         if (deg === this.turn && sectionKind(this.v.sections) !== 'plan') return;
         this.turnTo(deg);

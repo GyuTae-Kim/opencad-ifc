@@ -1045,7 +1045,7 @@ export class IfcApp {
         return null;
       }
       try {
-        const v = this.opts.viewer?.(this.viewHost) ?? new core.Viewer3d(this.viewHost, { theme: this.theme, grid: false, viewCube: true, axes: true });
+        const v = this.opts.viewer?.(this.viewHost) ?? new core.PlanViewer(this.viewHost, { theme: this.theme, grid: false, viewCube: true, axes: true });
         this.viewer = v;
         this.cubeLabels = core.CUBE_FACES.map((f) => f.label);
         void this.relabelCube();

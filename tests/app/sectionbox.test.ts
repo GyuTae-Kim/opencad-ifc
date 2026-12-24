@@ -4,11 +4,13 @@
  * 가짜 뷰어는 정면(+y를 보는) 평행 투영(화면 x = 100 + 50·x, 화면 y = 300 − 50·z, 깊이 = 10 + y)과 단면 평면 목록만 흉내 낸다.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import type { CameraState, Pick3d, PickEvent, ProjectedPoint, SectionState, Viewer3d } from 'opencad-viewer3d';
+import type { CameraState, Pick3d, PickEvent, ProjectedPoint, SectionState, Viewer3d, ViewName } from 'opencad-viewer3d';
+import { VIEW_DIRS } from 'opencad-viewer3d/camera';
 import { IfcApp } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { boxPlanes, type Box6 } from '../../src/app/section';
 import { boxSizeText, faceAxis, faceCenter, faceDragDistance, faceFromInput, faceInputText, faceSign, faceSlot, MIN_BOX_SIZE, moveFace } from '../../src/app/sectionbox';
+import { PlanViewer } from '../../src/app/sectiontool';
 import { boundsIn, boxFrom, cosSin, degText, faceWay, foldDeg, gridWays, settle, squareNormal, turnedPlanes, wayOf, wrapDeg } from '../../src/app/sectionturn';
 import { setScreenLanguage } from '../../src/app/screen';
 // 다섯 언어 사전을 번역기에 넣는다(앱 번역층 대신)
@@ -132,15 +134,28 @@ class FakeViewer {
   /** 날아간 카메라(69차) */
   flights: CameraState[] = [];
   projection: CameraState['projection'] = 'perspective';
-  async setView(): Promise<void> {}
+  /** 모형 축으로 본 방향들. 코어처럼 메뉴의 표준 뷰와 뷰 큐브가 모두 setViewDir로 간다(70차) */
+  looked: string[] = [];
+  overhead: PlanViewer['overhead'] = null;
+  goto(c: CameraState): Promise<boolean> {
+    this.looked.push(`${Math.round((c.yaw * 180) / Math.PI)}/${Math.round((c.pitch * 180) / Math.PI)}`);
+    return Promise.resolve(true);
+  }
+  setView(name: ViewName): Promise<boolean> {
+    return this.setViewDir(VIEW_DIRS[name]);
+  }
+  setViewDir(dir: readonly number[]): Promise<boolean> {
+    return PlanViewer.prototype.setViewDir.call(Object.assign(Object.create(PlanViewer.prototype), { overhead: this.overhead, cam: this.getCamera(), cssW: 800, cssH: 400, fitBox: () => this.fitBounds, goto: (c: CameraState) => this.goto(c) }), dir, false);
+  }
   setProjection(p: CameraState['projection']): void {
     this.projection = p;
   }
   getCamera(): CameraState {
     return { target: [0, 0, 0], distance: 9, yaw: 0.5, pitch: 0.5, projection: this.projection, fovY: 0.8 };
   }
-  flyTo(c: CameraState): void {
+  async flyTo(c: CameraState): Promise<boolean> {
     this.flights.push(c);
+    return true;
   }
   get fitBounds(): { min: number[]; max: number[] } {
     const of = (f: (...v: number[]) => number): number[] => [0, 1, 2].map((k) => f(...this.points.map((p) => p[k]!)));
@@ -585,6 +600,16 @@ describe('a section box and sections turned with the building (55차)', () => {
     press(dialog('turn-dlg')!, '적용');
     expect(fake.flights).toHaveLength(3);
     near(seen(), wall, '다시 적용');
+    // 표준 뷰 「위」(메뉴·5번 키·뷰 큐브의 윗면)도 돌린 방향이다. 다른 뷰는 모형 축 그대로다(70차)
+    fake.looked = [];
+    root.querySelector<HTMLButtonElement>('[aria-label="표준 뷰"]')!.click();
+    [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === '위')!.click();
+    expect([fake.flights.length, fake.looked]).toEqual([4, []]);
+    near(seen(), wall, '표준 뷰 위');
+    await fake.setViewDir([0, 0, 1]);
+    expect([fake.flights.length, fake.looked]).toEqual([5, []]);
+    for (const name of ['bottom', 'front', 'seIso'] as const) await fake.setView(name);
+    expect([fake.flights.length, fake.looked]).toEqual([5, ['0/-90', '0/0', '45/35']]);
     // 그릴 형상이 없는 층도 같은 방향이다
     storeyChip(root, '2층', '평면').click();
     expect([fake.planes[0]!.offset, bar()[0]]).toEqual([4.2, '돌리기 30°']);
