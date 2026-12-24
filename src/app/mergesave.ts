@@ -1,11 +1,13 @@
 /**
  * 겹친 파일과 합쳐 IFC로 저장(58차): 담을 파일을 고르고, 파일마다 무엇이 바뀌는지와 합칠 수 없는 까닭을 저장하기 전에 보인다. 누를 때 나눠 받는다.
+ * 고른 짝은 이 브라우저에 간직했다가 같은 파일들이나 그 새 판을 다시 겹칠 때 다시 쓴다(64차 — mergememo.ts).
  * 합치기는 파일마다의 워커가 한다(src/ifc/write/merge.ts). 앞에 담은 파일에 따라 번호와 겹치는 GlobalId가 달라지므로 겹친 차례대로 하나씩 살핀다
  */
-import type { ExpressId, MergeBase, MergedFile, MergeNote, MergePart, MergeRank, MergeSeat, MergeStep, MergeStop } from '../contracts';
+import type { ExpressId, MergeBase, MergedFile, MergeLoose, MergeNote, MergePart, MergePlace, MergeRank, MergeSeat, MergeStep, MergeStop } from '../contracts';
 import { saveErrorText } from './client';
 import { data, dialogFrame, h, openDialog } from './dom';
 import { fmtBytes, fmtCount } from './format';
+import { type MergeMemo, MemoPanel } from './mergememo';
 import { fileOf, type MergePicks, PlacePicks } from './mergepick';
 import './mergesave.css';
 
@@ -34,6 +36,8 @@ export interface MergeHost {
   /** 처음 연 파일의 길이 단위 */
   unit: { name: string; toMetre: number };
   files: readonly MergeFile[];
+  /** 간직한 짝을 다시 쓰는 데 창 밖에 남겨 둘 것(64차) */
+  memo: MergeMemo;
   zip: boolean;
   /** 연 문서가 그대로인지 */
   alive: () => boolean;
@@ -200,21 +204,32 @@ function noteText({ code, n, of = 0, detail = '' }: MergeNote, mapped: boolean):
 }
 
 export function mergeDialog(host: MergeHost): void {
-  let [off, making, turn] = [false, false, 0];
+  let [off, making, begun, turn] = [false, false, false, 0];
   const { dlg, body, foot, close } = dialogFrame('겹친 파일과 합쳐 IFC로 저장', 'merge-dlg', () => (off = true));
+  const [group, halls] = [h('input', { type: 'checkbox' }), h('input', { type: 'checkbox' })];
+  const join = (): MergeRank[] => [...(halls.checked ? (['site', 'building'] as const) : []), ...(group.checked ? (['storey'] as const) : [])];
+  const onlyFor = (on: readonly MergeRank[]): void => void ([group.checked, halls.checked] = [on.includes('storey'), on.includes('building')]);
+  const memo = new MemoPanel(host.memo, [{ key: '', name: host.name, picks: new Map(), ask: host.ask }, ...host.files], { unit: host.unit, alive: host.alive, join, turn: onlyFor, look: () => void look() });
   const names = new Map([['', host.name], ...host.files.map((f): [string, string] => [f.key, f.name])]);
   const rows = host.files.map((f) => {
     const c = h('input', { type: 'checkbox' });
     c.checked = !f.far;
     // 겹친 파일에서 뺀 파일의 층은 다시 돌아오지 않는다
     const dead = [...f.picks].filter(([, p]) => p.to && !names.has(fileOf(p.to)));
-    for (const [id] of dead) f.picks.delete(id);
-    return { f, c, about: h('div', {}), dead: dead.length, boxes: [true, false].map((hall) => new PlacePicks(hall, f.picks, names, host.unit, () => void look())) };
+    for (const [id] of dead) {
+      f.picks.delete(id);
+      // 그 파일을 다시 겹치면 간직한 짝을 다시 쓴다
+      host.memo.mine?.get(f.key)?.delete(id);
+    }
+    const changed = (id: ExpressId): void => {
+      memo.touched(f.key, id);
+      void look();
+    };
+    return { f, c, about: h('div', {}), dead: dead.length, boxes: [true, false].map((hall) => new PlacePicks(hall, f.picks, names, host.unit, changed, (id) => memo.has(f.key, id))) };
   });
   const count = (n: number): HTMLElement => h('span', { class: 'count' }, `요소 ${fmtCount(n)}개`);
   const line = (text: string, cls = 'note'): HTMLElement => h('p', { class: cls }, text);
   const own = h('div', {});
-  const [group, halls] = [h('input', { type: 'checkbox' }), h('input', { type: 'checkbox' })];
   const [idle, idleHalls] = [h('p', { class: 'note', hidden: true }), h('p', { class: 'note', hidden: true })];
   const msg = h('p', { class: 'note', role: 'status' });
   const always = h('input', { type: 'checkbox', disabled: true });
@@ -226,25 +241,28 @@ export function mergeDialog(host: MergeHost): void {
     h('label', { class: 'inline' }, halls, h('span', {}, '이름과 자리가 같은 건물·대지 묶기')),
     line('켜면 그런 것은 앞 파일의 것 하나만 남고, 요소는 제자리에 있습니다. 묶인 것의 이름·GlobalId·이력은 남지 않습니다.', 'hint'),
     line('이름이나 높이·자리가 다른 것도 켠 뒤 파일마다 「직접 짝짓기」에서 골라 묶을 수 있습니다.', 'hint'),
+    memo.top,
     idle,
     idleHalls,
     h(
       'ul',
       { class: 'merge-list', role: 'list' },
-      h('li', {}, h('label', { class: 'inline' }, always, data(host.name), count(host.elements)), line('처음 연 파일'), own),
-      ...rows.map(({ f, c, about, dead, boxes }) =>
-        h('li', {}, h('label', { class: 'inline' }, c, data(f.name), count(f.elements)), ...(f.moved ? [line(f.moved)] : []), about, ...(dead ? [line(`짝지은 것이 든 파일을 겹친 파일에서 빼서 지운 짝 ${fmtCount(dead)}개`)] : []), ...boxes.map((b) => b.el)),
+      h('li', {}, h('label', { class: 'inline' }, always, data(host.name), count(host.elements)), line('처음 연 파일'), own, memo.rows[0]!),
+      ...rows.map(({ f, c, about, dead, boxes }, i) =>
+        h('li', {}, h('label', { class: 'inline' }, c, data(f.name), count(f.elements)), ...(f.moved ? [line(f.moved)] : []), about, ...(dead ? [line(`짝지은 것이 든 파일을 겹친 파일에서 빼서 지운 짝 ${fmtCount(dead)}개`)] : []), memo.rows[i + 1]!, ...boxes.map((b) => b.el)),
       ),
     ),
+    memo.shelf,
     msg,
   );
   const no = h('button', { type: 'button' }, '닫기');
   const save = h('button', { type: 'button', class: 'primary', disabled: true }, '저장');
   foot.append(no, save);
 
-  const join = (): MergeRank[] => [...(halls.checked ? (['site', 'building'] as const) : []), ...(group.checked ? (['storey'] as const) : [])];
+  type Seen = Map<string, { loose: readonly MergeLoose[]; places: readonly MergePlace[] }>;
   /** 차례대로 살피거나(write가 없으면) 조각을 받는다. 그사이 고르기가 바뀌었으면 null */
-  const walk = async (write: boolean, live: () => boolean): Promise<{ base: MergeBase; blobs: Blob[] } | null> => {
+  const walk = async (write: boolean, live: () => boolean): Promise<{ base: MergeBase; blobs: Blob[]; seen: Seen } | null> => {
+    const seen: Seen = new Map();
     let base = (await host.ask({ do: 'base', join: join() })) as MergeBase;
     if (!live()) return null;
     own.replaceChildren(...base.stops.map((s) => line(stopText(s), 'note bad')));
@@ -254,7 +272,7 @@ export function mergeDialog(host: MergeHost): void {
         r.about.replaceChildren();
         for (const b of r.boxes) b.show([], []);
       }
-      return { base, blobs: [] };
+      return { base, blobs: [], seen };
     }
     const blobs: Blob[] = [];
     for (const [i, r] of rows.entries()) {
@@ -267,6 +285,7 @@ export function mergeDialog(host: MergeHost): void {
       if (!live()) return null;
       const stopped = part.stops.length > 0;
       for (const b of r.boxes) b.show(part.loose ?? [], base.places ?? []);
+      seen.set(r.f.key, { loose: part.loose ?? [], places: base.places ?? [] });
       // 만드는 동안에는 모두 잠가 둔 채다
       if (!write) r.c.disabled = stopped;
       if (stopped) {
@@ -279,25 +298,34 @@ export function mergeDialog(host: MergeHost): void {
       base = part.base;
       if (part.blob) blobs.push(part.blob);
     }
-    return { base, blobs };
+    return { base, blobs, seen };
   };
   const failed = (e: unknown): void => msg.replaceChildren(h('span', {}, saveErrorText(e)));
   const look = async (): Promise<void> => {
     const mine = ++turn;
+    const live = (): boolean => mine === turn && !off;
     save.disabled = true;
+    msg.replaceChildren();
+    if (!begun) {
+      await memo.ready();
+      if (!live()) return;
+      [begun, group.disabled, halls.disabled] = [true, false, false];
+    }
+    memo.restore();
     const picked = (hall: boolean): number => rows.reduce((n, { f }) => n + [...f.picks.values()].filter((p) => p.to && !!p.hall === hall).length, 0);
     idle.hidden = group.checked || !picked(false);
     idle.textContent = `고른 층의 짝 ${fmtCount(picked(false))}개는 「이름과 높이가 같은 층 묶기」를 켜야 묶습니다.`;
     idleHalls.hidden = halls.checked || !picked(true);
     idleHalls.textContent = `고른 건물·대지의 짝 ${fmtCount(picked(true))}개는 「이름과 자리가 같은 건물·대지 묶기」를 켜야 묶습니다.`;
-    msg.replaceChildren();
     try {
-      const r = await walk(false, () => mine === turn && !off);
+      let r = await walk(false, live);
+      // 간직한 짝 가운데 이제 맞지 않는 것을 거두었으면 그것 없이 다시 살핀다
+      while (r && memo.check(r.seen)) r = await walk(false, live);
       if (!r) return;
       save.disabled = r.base.stops.length > 0 || !rows.some(({ c }) => c.checked);
       if (save.disabled) msg.textContent = '합쳐 저장할 파일이 없습니다.';
     } catch (e) {
-      if (mine === turn && !off) failed(e);
+      if (live()) failed(e);
     }
   };
   const write = async (): Promise<void> => {
@@ -308,6 +336,7 @@ export function mergeDialog(host: MergeHost): void {
     msg.textContent = '합친 파일을 다시 읽어 확인하는 중…';
     const { blob, added, problems } = (await host.ask({ do: 'file', base: r.base, blobs: r.blobs, zip: host.zip })) as MergedFile;
     if (!live() || !(await host.save(blob))) return void (msg.textContent = '저장하지 않았습니다.');
+    void memo.keep(true);
     msg.replaceChildren(h('span', {}, `저장했습니다: 더한 엔터티 ${fmtCount(added)}개 · ${fmtBytes(blob.size)}`));
     for (const p of problems) msg.append(h('br'), h('span', {}, p.message));
     const go = h('button', { type: 'button', class: 'mini' }, '합친 파일 열기');
@@ -318,7 +347,12 @@ export function mergeDialog(host: MergeHost): void {
     msg.append(' ', go);
   };
 
-  for (const c of [group, halls, ...rows.map((r) => r.c)]) c.addEventListener('change', () => void look());
+  for (const { c } of rows) c.addEventListener('change', () => void look());
+  for (const c of [group, halls])
+    c.addEventListener('change', () => {
+      memo.switched();
+      void look();
+    });
   // 만드는 동안에는 창을 두고 만들기만 그만둔다
   no.addEventListener('click', () => (making ? (off = true) : close()));
   save.addEventListener('click', () => {
@@ -330,6 +364,7 @@ export function mergeDialog(host: MergeHost): void {
       for (const b of boxes) b.lock(true);
     }
     group.disabled = halls.disabled = true;
+    memo.lock(true);
     no.textContent = '그만두기';
     write()
       .catch(failed)
@@ -341,8 +376,11 @@ export function mergeDialog(host: MergeHost): void {
           for (const b of boxes) b.lock(false);
         });
         group.disabled = halls.disabled = false;
+        memo.lock(false);
       });
   });
+  // 간직한 짝을 읽는 동안에는 묶기를 잠근다
+  group.disabled = halls.disabled = true;
   void look();
   openDialog(dlg);
 }

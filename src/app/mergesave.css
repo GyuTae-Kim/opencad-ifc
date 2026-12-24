@@ -54,3 +54,39 @@
   flex: 3 1 190px;
   min-width: 0;
 }
+/* 앞에 고른 짝을 다시 쓰는 칸(64차 — mergememo.ts) */
+.merge-memo:not([hidden]),
+.merge-ask {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.merge-list .merge-memo {
+  margin: 6px 0 8px 24px;
+}
+.merge-list .merge-memo .note {
+  padding-left: 0;
+}
+.merge-memo p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* 좁은 화면에서 단추가 두 줄이 되어도 붙지 않게 */
+.merge-memo .mini {
+  margin: 2px 0;
+}
+.merge-memo details ul {
+  display: grid;
+  gap: 10px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.merge-memo li {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.merge-shelf > .merge-memo {
+  margin-top: 6px;
+}

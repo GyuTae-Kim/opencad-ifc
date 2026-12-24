@@ -20,7 +20,7 @@
  * - 문자열·주석·이진값 안의 #은 건드리지 않는다. 이스케이프 없이 적은 8비트 글은 그 파일의 글자표로 풀어 \X2\로 다시 적는다(두 글자표가 섞이면 읽을 수 없다)
  * 확신할 수 없으면 더하지 않고 까닭(MergeStop)을 준다
  */
-import type { AttrType, ExpressId, MergeBase, MergeContext, MergedFile, MergeNote, MergePart, MergeRank, MergeStep, MergeStop, MergeUnit } from '../../contracts';
+import type { AttrType, ExpressId, MergeBase, MergeContext, MergedFile, MergeFaces, MergeNote, MergePart, MergePlace, MergeRank, MergeStep, MergeStop, MergeUnit } from '../../contracts';
 import { identity, invert, isIdentity, mul, type M4 } from '../../kernel/math';
 import { decodeStepString, StepFile, StepTyped, type StepValue } from '../../kernel/part21';
 import { contextWcs, modelContext } from '../geom/context';
@@ -46,9 +46,10 @@ const LENGTH = 'LENGTHUNIT';
 /** 다른 스키마 이름(시안 판)은 가장 가까운 표로 읽은 것이라, 어느 자리가 길이인지 믿을 수 없다 */
 const RELEASED = /^(IFC2X3|IFC4|IFC4X3)(_(TC|ADD)\d+)*$/;
 
-export function mergeStep(store: IfcStore, writer: Writer, step: MergeStep): MergeBase | MergePart | Promise<MergedFile> {
+export function mergeStep(store: IfcStore, writer: Writer, step: MergeStep): MergeBase | MergePart | MergeFaces | Promise<MergedFile> {
   if (step.do === 'base') return mergeBase(store, step.join ?? []);
   if (step.do === 'part') return mergePart(store, step);
+  if (step.do === 'faces') return facesOf(store);
   return mergeFile(store, writer, step.base, step.blobs, step.zip);
 }
 
@@ -127,8 +128,15 @@ function mergeBase(store: IfcStore, join: readonly MergeRank[]): MergeBase {
     entities: store.count,
     missing,
     added: [],
-    ...(join.length && !stops.length ? { join, places: placesOf(store, join, { S: identity(), model: contextWcs(store, modelContext(store)) ?? identity(), by: 1, k: modelUnits(store).toMetre, ground: 0, file: '' }) } : {}),
+    ...(join.length && !stops.length ? { join, places: ownPlaces(store, join) } : {}),
   };
+}
+/** 그 파일의 모형 좌표로 본 층·건물·대지 */
+const ownPlaces = (store: IfcStore, join: readonly MergeRank[]): MergePlace[] => placesOf(store, join, { S: identity(), model: contextWcs(store, modelContext(store)) ?? identity(), by: 1, k: modelUnits(store).toMetre, ground: 0, file: '' });
+/** 다음 판에서도 알아볼 사실들. 옮겨 겹친 자리와는 상관없다 */
+function facesOf(store: IfcStore): MergeFaces {
+  const guid = (id: ExpressId | undefined): string => (id && store.guid(id)) || '';
+  return { project: guid(store.idsOf('IFCPROJECT')[0]), faces: ownPlaces(store, RANKS).map(({ rank, id, label, z, spot, houseName }) => ({ rank, id, guid: guid(id), name: label, at: [...(spot ?? []), z], house: houseName })) };
 }
 
 // ───────────────────────── 더할 파일 ─────────────────────────

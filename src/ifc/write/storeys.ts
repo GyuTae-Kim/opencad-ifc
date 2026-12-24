@@ -411,6 +411,8 @@ export function joinPlaces(store: IfcStore, join: readonly MergeRank[], before: 
   const failed = new Map<ExpressId, string>();
   /** 이름과 높이가 같은 짝이 있는 것 */
   const autos = new Set<ExpressId>();
+  /** 사람이 달리 고르지 않았으면 묶였을 것 */
+  const rivals = new Map<ExpressId, MergePlace>();
 
   // ── 이름과 높이가 같은 층: 바깥 것부터 ──
   for (const rank of RANKS) {
@@ -433,7 +435,10 @@ export function joinPlaces(store: IfcStore, join: readonly MergeRank[], before: 
       const odd = barred.has(s.id) ? stuckOf(s).detail : few(tie(s, to));
       if (odd) return aside('apartLink', s, odd);
       autos.add(s.id);
-      if (barred.has(s.id)) aside('apartPick', s);
+      if (barred.has(s.id)) {
+        rivals.set(s.id, to);
+        aside('apartPick', s);
+      }
     };
     for (const s of mine) {
       if (!s.name) aside('apartBlank', s);
@@ -460,7 +465,10 @@ export function joinPlaces(store: IfcStore, join: readonly MergeRank[], before: 
     }
     for (const [s, to] of later)
       if (!pairs.has(s.id)) settle(s, to);
-      else if (!stuckOf(s).stuck) autos.add(s.id);
+      else if (!stuckOf(s).stuck) {
+        autos.add(s.id);
+        if (pairs.get(s.id)![1] !== to) rivals.set(s.id, to);
+      }
     // 짝을 하나로 정하지 못한 층: 맞는 층이 모두 다른 건물의 것이고 저마다 제 건물의 층과 짝이 되었으면 건물이 다른 층이다
     for (const s of waiting) {
       const found = theirs.two(s, (b, to) => fits(s, b) && !(s.house && b.house && b.house !== s.house && taken.has(to.id)));
@@ -558,8 +566,8 @@ export function joinPlaces(store: IfcStore, join: readonly MergeRank[], before: 
   const loose = all
     .filter((s) => join.includes(s.rank) && (s.rank !== 'storey' || !pairs.has(s.id) || failed.has(s.id) || chosen.get(s.id) === pairs.get(s.id)![1]))
     .map((s): MergeLoose => {
-      const [to, bad] = [pairs.get(s.id)?.[1].from[0], failed.get(s.id)];
-      return { rank: s.rank, id: s.id, name: s.label, z: s.z, ...(s.spot ? { spot: s.spot } : {}), ...(s.rank !== 'storey' && autos.has(s.id) ? { auto: true } : {}), ...stuckOf(s), ...(to ? { to } : {}), ...(bad ? { failed: bad } : {}) };
+      const [to, bad, rival] = [pairs.get(s.id)?.[1].from[0], failed.get(s.id), rivals.get(s.id)?.from[0]];
+      return { rank: s.rank, id: s.id, name: s.label, z: s.z, ...(s.spot ? { spot: s.spot } : {}), ...(s.rank !== 'storey' && autos.has(s.id) ? { auto: true } : {}), ...stuckOf(s), ...(to ? { to } : {}), ...(bad ? { failed: bad } : {}), ...(rival ? { rival } : {}) };
     });
   return { pairs, leave, rises, before: [...grown.values()], rest, loose, notes };
 }
