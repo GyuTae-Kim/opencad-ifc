@@ -23,3 +23,31 @@
 .merge-list .count {
   white-space: nowrap;
 }
+.merge-picks {
+  margin-left: 24px;
+}
+.merge-picks ul {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.merge-picks .note {
+  padding-left: 0;
+}
+/* 좁으면 고르기 칸이 이름 밑으로 내려간다 */
+.merge-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+.merge-pick > :first-child {
+  flex: 1 1 110px;
+  overflow-wrap: anywhere;
+}
+.merge-pick > select {
+  flex: 3 1 190px;
+  min-width: 0;
+}

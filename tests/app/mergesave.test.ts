@@ -13,6 +13,7 @@ import type { ModelIndexData, ScheduleSpec } from '../../src/contracts';
 import { scheduleCsv } from '../../src/app/csv';
 import { zipStored } from '../../src/ifc/write/zip';
 import { append, split } from '../ifc/write/lengthroster';
+import { make, type Floor, type House, type Spec } from '../ifc/write/storeymake';
 import { until } from './fakes';
 import { asViewer, client, file, HOUSE, range, Seen3d, type Part } from './house';
 
@@ -23,7 +24,21 @@ const status = (): string => $('.merge-dlg [role=status]').textContent!;
 /** 창의 줄마다: 이름, 담는지, 적힌 글들 */
 /** 「이름과 높이가 같은 층 묶기」를 누른다 */
 const groupBox = (): HTMLInputElement => $('.merge-dlg .dlg-body > label input');
-const listed = (): [string, boolean, ...string[]][] => [...document.querySelectorAll('.merge-list > li')].map((li) => [li.querySelector('label > span')!.textContent!, li.querySelector('input')!.checked, ...[...li.querySelectorAll('.note')].map((p) => p.textContent!)]);
+/** 파일마다의 「층 직접 짝짓기」 줄: 층의 글, 고른 값의 글, 까닭 */
+const pairs = (i: number): [string, string | null, ...string[]][] =>
+  [...document.querySelectorAll(`.merge-list > li:nth-child(${i + 1}) .merge-picks li`)].map((li) => [li.querySelector('span')!.textContent!, li.querySelector('select')?.selectedOptions[0]!.textContent ?? null, ...[...li.querySelectorAll<HTMLElement>('.note')].filter((p) => !p.hidden).map((p) => p.textContent!)]);
+const chooser = (i: number, floor: string): HTMLSelectElement => [...document.querySelectorAll(`.merge-list > li:nth-child(${i + 1}) .merge-picks li`)].find((li) => li.querySelector('span')!.textContent!.startsWith(floor))!.querySelector('select')!;
+/** i째 겹친 파일의 층을 앞 파일의 층과 짝짓는다(빈 글이면 묶지 않음) */
+const choose = async (i: number, floor: string, to: string): Promise<void> => {
+  const select = chooser(i, floor);
+  select.focus();
+  select.value = to ? [...select.options].find((o) => o.textContent!.startsWith(to))!.value : '';
+  select.dispatchEvent(new Event('change'));
+  await ready();
+};
+/** 창의 줄에서 층을 말하는 글 */
+const about = (i: number): string[] => [...document.querySelectorAll(`.merge-list > li:nth-child(${i + 1}) > div .note`)].map((p) => p.textContent!).filter((t) => t.includes('층'));
+const listed = (): [string, boolean, ...string[]][] => [...document.querySelectorAll('.merge-list > li')].map((li) => [li.querySelector('label > span')!.textContent!, li.querySelector('input')!.checked, ...[...li.querySelectorAll('.note')].filter((p) => !p.closest('.merge-picks')).map((p) => p.textContent!)]);
 const ready = (): Promise<unknown> => until(() => !document.body.textContent!.includes('살펴보는 중') && (!$<HTMLButtonElement>('.merge-dlg button.primary').disabled || !!status()));
 
 let saves: { name: string; blob: Blob }[] = [];
@@ -244,6 +259,160 @@ describe('겹친 파일과 합쳐 IFC로 저장', () => {
     expect(lines.filter((l) => /층/.test(l)).length).toBe(2);
   });
 
+  /** 층의 표로 지은 파일 */
+  const tower = (mark: number, floors: Floor[], more: Partial<Spec> & { house?: Partial<House> } = {}): string => make({ mark, houses: [{ name: '본관', z: 0, floors, ...more.house }], ...more }).text;
+  const wall = (name: string | null, z: number, more: Partial<Floor> = {}): Floor => ({ name, z, walls: 1, ...more });
+
+  it('이름과 높이가 다른 층을 사람이 짝지으면 그 층에 묶이고, 다시 연 파일의 나무·층 탭·일람표·CSV·층 평면이 같은 수를 말한다', async () => {
+    const texts = [
+      tower(0, [wall('1층', 0, { walls: 2 }), wall('2층', 3000)]),
+      // 바닥을 150 mm 높게 잡고 다르게 부른 파일. 설비 파일은 같은 이름과 높이를 쓴다
+      tower(1, [wall('1F', 150), wall('2F', 3150, { walls: 2 }), wall('RF', 6150)], { unit: 'ft' }),
+      tower(2, [wall('1F', 150, { rooms: 1 }), wall('Roof', 6300)], { unit: 'm' }),
+    ];
+    const { app, inner, view, boxes, open, save, lay } = await start(texts[0]!);
+    await lay(new File([texts[1]!], '구조.ifc'), new File([texts[2]!], '설비.ifc'));
+    const want = boxes();
+    await open();
+    await ready();
+    expect([pairs(1), pairs(2)]).toEqual([[], []]);
+    groupBox().click();
+    await until(() => about(2).length);
+    await ready();
+    // 저절로 고른 것은 없다
+    expect(pairs(1)).toEqual([['1F · 150 mm', '묶지 않음'], ['2F · 3150 mm', '묶지 않음'], ['RF · 6150 mm', '묶지 않음']]);
+    // 셋째 파일의 1F는 둘째 파일의 1F와 저절로 묶인다
+    expect(pairs(2)).toEqual([['Roof · 6300 mm', '묶지 않음']]);
+    // 앞에 담은 파일마다, 높이가 가까운 차례다
+    const offered = (select: HTMLSelectElement): [string, string[]][] => [...select.querySelectorAll('optgroup')].map((g) => [g.label, [...g.querySelectorAll('option')].map((o) => o.textContent!)]);
+    expect(offered(chooser(1, '2F'))).toEqual([['건축.ifc', ['2층 · 3000 mm (-150 mm)', '1층 · 0 mm (-3150 mm)']]]);
+    expect(offered(chooser(2, 'Roof'))).toEqual([['건축.ifc', ['2층 · 3000 mm (-3300 mm)', '1층 · 0 mm (-6300 mm)']], ['구조.ifc', ['RF · 6150 mm (-150 mm)', '2F · 3150 mm (-3150 mm)', '1F · 150 mm (-6150 mm)']]]);
+
+    const held = chooser(1, '1F');
+    await choose(1, '1F', '1층');
+    // 고른 칸을 그대로 두어 초점이 남는다
+    expect([chooser(1, '1F') === held, document.activeElement === held, held.selectedOptions[0]!.textContent]).toEqual([true, true, '1층 · 0 mm (-150 mm)']);
+    await choose(1, '2F', '2층');
+    await choose(2, 'Roof', 'RF');
+    const said = '층 평면이 자르는 높이와 「관통 자리」의 층 바닥에서 높이는 남는 층의 바닥에서 잽니다.';
+    const shift = '설명·긴 이름·ObjectType·Elevation·CompositionType이 앞 파일의 층과 달라 그것을 빼는 층';
+    expect(about(1)).toEqual([
+      '앞 파일의 층에 묶는 층 2개 · 따로 두는 층 1개',
+      '그 가운데 직접 짝지은 층 2개',
+      `바닥 높이가 다르거나 알 수 없는 층에 묶는 층 2개(1F 150 → 0 mm, 2F 3150 → 3000 mm). ${said}`,
+      `${shift} 2개(1F, 2F)`,
+      '앞 파일에 이름이 같은 층이 없어 따로 두는 층 1개(RF)',
+      '층의 배치가 달라도 요소가 제자리에 있도록 다시 적는 배치 3개',
+    ]);
+    // 설비의 1F는 구조의 1F를 따라 1층에 묶인다
+    expect(about(2)).toEqual([
+      '앞 파일의 층에 묶는 층 2개 · 따로 두는 층 0개',
+      '그 가운데 직접 짝지은 층 1개',
+      `바닥 높이가 다르거나 알 수 없는 층에 묶는 층 2개(1F 150 → 0 mm, Roof 6300 → 6150 mm). ${said}`,
+      `${shift} 2개(1F, Roof)`,
+      '층이 모두 묶여 층이 남지 않는 건물 1개(본관)',
+      '층의 배치가 달라도 요소가 제자리에 있도록 다시 적는 배치 3개',
+    ]);
+
+    // 창을 닫고 자리를 다시 맞춰도 짝은 남는다
+    button('닫기', $('.merge-dlg'))!.click();
+    inner.overlay.move(inner.overlay.layers[1], { move: [1, 2, 0], turn: 10, origin: false });
+    const moved = boxes();
+    await open();
+    await ready();
+    const idle = (): string[] => [...document.querySelectorAll<HTMLElement>('.merge-dlg .dlg-body > .note:not([role])')].filter((p) => !p.hidden).map((p) => p.textContent!);
+    expect(idle()).toEqual(['고른 층의 짝 3개는 「이름과 높이가 같은 층 묶기」를 켜야 묶습니다.']);
+    groupBox().click();
+    await until(() => pairs(2).length);
+    await ready();
+    expect([idle(), pairs(1).map((p) => p[1]), pairs(2)]).toEqual([[], ['1층 · 0 mm (-150 mm)', '2층 · 3000 mm (-150 mm)', '묶지 않음'], [['Roof · 6300 mm', 'RF · 6150 mm (-150 mm)']]]);
+    // 짝지은 층이 든 파일을 담지 않으면 쉬었다가, 다시 담으면 돌아온다
+    const take = $<HTMLInputElement>('.merge-list > li:nth-child(2) input[type=checkbox]');
+    take.click();
+    await ready();
+    expect(pairs(2)).toEqual([['1F · 150 mm', '묶지 않음'], ['Roof · 6300 mm', 'RF · 구조.ifc', '고른 층이 든 파일을 담지 않아 묶지 않습니다.']]);
+    take.click();
+    await ready();
+    expect(pairs(2)).toEqual([['Roof · 6300 mm', 'RF · 6150 mm (-150 mm)']]);
+
+    await save();
+    expect(chooser(1, '1F').disabled).toBe(false);
+    button('합친 파일 열기')!.click();
+    await until(() => inner.index && document.querySelector('.over-row') === null && boxes().length === want.length);
+    near(boxes(), moved, 0.2);
+    // 층마다의 요소(실 포함)와 바닥: 나무, 층 탭, 일람표와 CSV, 층 평면
+    const floors: [string, number, number][] = [['1층', 0, 2 + 1 + 1 + 1], ['2층', 3000, 1 + 2], ['RF', 6150, 1 + 1]];
+    const { tree, storeys, shift: at } = inner.index;
+    const under = (n: number): number => tree.parent.reduce((sum, p, i) => sum + (p === n ? +/w\d/.test(tree.names[i]!) + under(i) : 0), 0);
+    expect(storeys.map((s) => [s.name, Math.round(s.elevation * 1000), under(s.node)])).toEqual(floors);
+    button('층')!.click();
+    await until(() => document.querySelectorAll('.plist.storeys > li').length === 3);
+    expect([...document.querySelectorAll('.plist.storeys .plist-name')].map((b) => [...b.querySelectorAll('span')].map((x) => x.textContent))).toEqual([['RF', '6150 mm'], ['2층', '3000 mm'], ['1층', '0 mm']]);
+    const table = await app.client.schedule({ filter: { k: 'attr', name: 'Name', op: '~', value: 'w' }, groupBy: [{ storey: true }], columns: [], sum: [] });
+    expect(table.rows).toEqual(floors.map(([name, , n]) => [name, n]));
+    expect(scheduleCsv(table).trim().split('\r\n').slice(1, 4)).toEqual(floors.map(([name, , n]) => `${name},${n}`));
+    for (const [i, [, z]] of [...floors].reverse().entries()) {
+      document.querySelectorAll<HTMLButtonElement>('.plist.storeys > li')[i]!.querySelectorAll<HTMLButtonElement>('.chip')[1]!.click();
+      expect((view.sections as { offset: number }[]).map((p) => Math.round((p.offset + at[2]) * 1000))).toEqual([z + 1200]);
+      expect(view.scene!.meshes.filter((m) => view.shown.get(m.id) !== false).length).toBe(floors[2 - i]![2]);
+    }
+  });
+
+  it('구조 때문에 묶을 수 없는 층은 고를 수 없고 까닭을 보이며, 함께 옮길 수 없는 짝은 고른 채로 까닭을 보인다', async () => {
+    const a = tower(0, [wall('1층', 0, { inner: '중층', sets: [['가', 1]] }), wall('2층', 3000), wall(null, 6000, { said: null, seat: 'none' }), wall('떠도는 층', 0, { off: true })]);
+    const b = tower(1, [wall('A', 0), wall('B', 3000, { shape: true, inner: 'C' }), wall('D', 0, { off: true }), wall('E', 100, { odd: true }), wall('F', 200, { sets: [['가', 1], ['나', 2]] })], { bundled: 'whole', tied: true });
+    const { inner, open, lay } = await start(a);
+    await lay(new File([b], '구조.ifc'));
+    await open();
+    await ready();
+    groupBox().click();
+    await until(() => pairs(1).length);
+    await ready();
+    const stuck: [string, null, string][] = [
+      ['B · 3000 mm', null, '층에 형상이 있어 묶을 수 없습니다.'],
+      ['C · 4500 mm', null, '층 안의 층이라 묶을 수 없습니다.'],
+      ['D · 0 mm', null, '프로젝트에 이어지지 않아 묶을 수 없습니다.'],
+      ['E · 100 mm', null, '옮길 수 없는 관계가 있어 묶을 수 없습니다(IfcRelAssociatesMaterial).'],
+    ];
+    expect(pairs(1)).toEqual([['A · 0 mm', '묶지 않음'], ...stuck, ['F · 200 mm', '묶지 않음']]);
+    expect($('.merge-list > li:nth-child(2) summary').textContent).toBe('층 직접 짝짓기(고를 수 있는 층 2개)');
+    // 앞 파일의 층도 그렇다. 높이를 모르는 층은 끝에 두되 고를 수 있다
+    const options = [...chooser(1, 'F').querySelectorAll('optgroup option')] as HTMLOptionElement[];
+    expect(options.map((o) => [o.textContent!.replace(/#\d+/, '#'), o.disabled])).toEqual([
+      ['1층 · 0 mm (-200 mm)', false],
+      ['2층 · 3000 mm (+2800 mm)', false],
+      ['# · ?', false],
+      ['중층 · 1500 mm — 층 안의 층', true],
+      ['떠도는 층 · 0 mm — 프로젝트에 이어지지 않음', true],
+    ]);
+    // 두 세트가 한 묶음인데 하나만 앞 층에 있으면 나눌 수 없다
+    await choose(1, 'F', '1층');
+    expect(pairs(1).at(-1)).toEqual(['F · 200 mm', '1층 · 0 mm (-200 mm)', '함께 옮길 수 없는 관계가 있어 고른 층과 묶지 않습니다(IfcRelDefinesByProperties).']);
+    expect(about(1)[0]).toBe('앞 파일의 층에 묶는 층 0개 · 따로 두는 층 6개');
+    await choose(1, 'F', '2층');
+    expect(pairs(1).at(-1)).toEqual(['F · 200 mm', '2층 · 3000 mm (+2800 mm)']);
+    await choose(1, 'F', '');
+    expect([pairs(1).at(-1), about(1)[0]]).toEqual([['F · 200 mm', '묶지 않음'], '앞 파일의 층에 묶는 층 0개 · 따로 두는 층 6개']);
+    // 짝지은 층이 든 파일을 겹친 파일에서 빼면 짝을 지우고 그렇다고 말한다
+    button('닫기', $('.merge-dlg'))!.click();
+    await lay(new File([tower(2, [wall('Z', 0)])], '설비.ifc'));
+    await open();
+    await ready();
+    groupBox().click();
+    await until(() => pairs(2).length);
+    await ready();
+    await choose(2, 'Z', 'A');
+    button('닫기', $('.merge-dlg'))!.click();
+    $<HTMLButtonElement>(`[data-key="off${(inner.overlay.layers[0] as unknown as { k: number }).k}"]`).click();
+    await open();
+    await ready();
+    expect(listed()[1]!.at(-1)).toBe('짝지은 층이 든 파일을 겹친 파일에서 빼서 지운 짝 1개');
+    groupBox().click();
+    await until(() => pairs(1).length);
+    await ready();
+    expect(pairs(1)).toEqual([['Z · 0 mm', '묶지 않음']]);
+  });
+
   it('합칠 수 없는 파일은 까닭을 보이고 빼며, 고르기를 바꾸면 겹치는 GlobalId를 다시 센다', async () => {
     const a = file(HOUSE.slice(0, 3));
     const { open, save, lay } = await start(a);
@@ -325,5 +494,48 @@ describe('겹친 파일과 합쳐 IFC로 저장', () => {
     await until(() => saves.length && document.querySelector('.merge-dlg .mini'));
     await until(() => !/[가-힣]/.test(shown()));
     expect($('.over .hint').textContent).not.toMatch(/[가-힣]/);
+  });
+
+  it.each(['en', 'de', 'ja', 'zh-CN'])('층 직접 짝짓기의 글이 모두 그 언어로 보인다: %s', async (lang) => {
+    const latin = (t: string): string => t.replace(/[가-힣]+/g, 'x');
+    const a = latin(tower(0, [], { houses: [{ name: 'H', z: 0, floors: [wall('1', 0, { inner: '1a', sets: [['s', 1]] }), wall('2', 3000), wall('off', 0, { off: true })] }, { name: null, z: 0, floors: [wall('bare', 9000)] }] }));
+    // 높이를 싣던 층이 묶이면 남는 층은 적힌 높이로 읽힌다
+    const b = latin(tower(1, [wall('A', 0, { said: 500 }), wall('B', 3000), wall('S', 0, { shape: true }), wall('L', 0, { odd: true }), wall('O', 0, { off: true }), wall('F', 0, { sets: [['s', 1], ['t', 2]] })], { bundled: 'whole' }));
+    const c = latin(tower(2, [wall('Z', 100), wall('Y', 200), wall('X', 0, { inner: 'Xa' })]));
+    const { inner, lay } = await start(a, `/${lang}/`);
+    document.querySelectorAll('.toast').forEach((t) => t.remove());
+    await lay(new File([b], 'b.ifc'), new File([c], 'c.ifc'));
+    const shown = (): string => $('.merge-dlg').textContent!.replaceAll('건축.ifc', '');
+    $<HTMLButtonElement>('[data-key="merge"]').click();
+    await until(() => $('.merge-dlg'));
+    const settled = (): Promise<unknown> => until(() => !$<HTMLButtonElement>('.merge-dlg button.primary').disabled && !/[가-힣]/.test(shown()));
+    await settled();
+    groupBox().click();
+    await until(() => pairs(2).length);
+    await settled();
+    const pick = async (i: number, floor: string, to: string): Promise<void> => {
+      const select = chooser(i, floor);
+      select.value = [...select.options].find((o) => o.textContent!.startsWith(to))!.value;
+      select.dispatchEvent(new Event('change'));
+      await settled();
+    };
+    await pick(1, 'B', 'bare');
+    await pick(1, 'F', '1 ');
+    await pick(2, 'Z', 'A ');
+    await pick(2, 'Y', 'S ');
+    expect(shown()).toContain('IfcRelDefinesByProperties');
+    expect(document.querySelectorAll('.merge-picks li .note:not([hidden])').length).toBe(5);
+    $<HTMLInputElement>('.merge-list > li:nth-child(2) input[type=checkbox]').click();
+    await until(() => document.querySelectorAll('.merge-list > li:nth-child(3) .merge-picks li .note:not([hidden])').length === 3);
+    await settled();
+    groupBox().click();
+    await settled();
+    expect(document.querySelectorAll('.merge-dlg .dlg-body > .note:not([role]):not([hidden])').length).toBe(1);
+    $<HTMLButtonElement>('.merge-dlg .dlg-x').click();
+    $<HTMLButtonElement>(`[data-key="off${(inner.overlay.layers[0] as unknown as { k: number }).k}"]`).click();
+    $<HTMLButtonElement>('[data-key="merge"]').click();
+    await until(() => $('.merge-dlg'));
+    await settled();
+    expect(document.querySelectorAll('.merge-list > li:last-child > .note').length).toBe(1);
   });
 });

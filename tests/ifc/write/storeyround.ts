@@ -1,6 +1,8 @@
 /** 같은 층 묶기(60차)의 견줌 한 벌: 표에서 만든 파일들을 합쳐, 요소마다의 층과 자리·층마다의 세트와 관계·저장 창이 말할 수를 표에서 낸 답과 견준다 */
 import { expect } from 'vitest';
-import type { MergeBase, MergedFile, MergePart, MergeSeat } from '../../../src/contracts';
+import type { ExpressId, MergeBase, MergedFile, MergePart, MergeSeat } from '../../../src/contracts';
+import { buildModelIndex } from '../../../src/ifc/model';
+import { worldMatrix } from '../../../src/ifc/geom/objectplacement';
 import { mergeStep } from '../../../src/ifc/write/merge';
 import { dice } from './mergejumble';
 import { bytesOf, opened, sound } from './mergekit';
@@ -8,8 +10,9 @@ import { plain, plainLoose, plainText } from './plainstep';
 import { answer, deal, make, read, wantAt, type Made, type Spec, type Tally } from './storeymake';
 import { PER } from '../../app/house';
 
-const CODES = ['groupHouse', 'groupSet', 'groupText', 'groupEmpty'] as const;
-export async function check(files: readonly Made[], seats: readonly MergeSeat[], sum: Tally, rename?: [guid: string, name: string]) {
+/** 사람이 고른 짝: 더하는 파일의 층 → 앞에 담은 파일의 층(GlobalId) */
+export type Wishes = ReadonlyMap<string, string>;
+export async function check(files: readonly Made[], seats: readonly MergeSeat[], sum: Tally, rename?: [guid: string, name: string], picks: Wishes = new Map()) {
   const up = (key: string, n = 1): void => void (sum[key] = (sum[key] ?? 0) + n);
   const unit = files[0]!.spec.unit ?? 'mm';
   const a = await opened(files[0]!.text);
@@ -18,22 +21,32 @@ export async function check(files: readonly Made[], seats: readonly MergeSeat[],
     Object.assign(files[0]!.floors.find((f) => f.guid === rename[0])!, { name: rename[1], key: rename[1].trim().toLowerCase() });
     up('고친 첫 파일');
   }
-  const want = answer(files, seats);
+  const want = answer(files, seats, picks);
+  /** 층의 열쇠 */
+  const keys = new Map(files[0]!.floors.map((f) => [f.guid, `#${a.store.byGuid(f.guid)}`]));
+  const guidOf = (key: string): string => [...keys].find(([, k]) => k === key)![0];
   let base = mergeStep(a.store, a.w, { do: 'base', group: true }) as MergeBase;
   expect(base.stops).toEqual([]);
   const parts: MergePart[] = [];
   for (const [i, f] of files.slice(1).entries()) {
     const b = await opened(f.text);
-    const part = mergeStep(b.store, b.w, { do: 'part', base, seat: seats[i]!, write: true }) as MergePart;
+    const mine = f.floors.flatMap((x): [ExpressId, string][] => (picks.has(x.guid) ? [[b.store.byGuid(x.guid), keys.get(picks.get(x.guid)!) ?? '없는 파일#1']] : []));
+    for (const x of f.floors) keys.set(x.guid, `파일 ${i}#${b.store.byGuid(x.guid)}`);
+    const part = mergeStep(b.store, b.w, { do: 'part', base, seat: seats[i]!, write: true, ...(picks.size ? { file: `파일 ${i}`, picks: mine } : {}) }) as MergePart;
     expect(part.stops).toEqual([]);
-    const said = new Map(part.notes.map((n) => [n.code as string, n]));
-    const whys = f.floors.flatMap((x) => want.why.get(x.guid) ?? []);
-    const counts: Record<string, number> = {};
-    for (const w of whys) counts[w] = (counts[w] ?? 0) + 1;
-    for (const [k, code] of CODES.entries()) {
-      const n = [want.houses, want.drops, want.texts, want.empty][k]![i]!;
-      if (n) counts[code] = n;
+    if (mine.length > 1) {
+      // 고른 차례는 답을 바꾸지 않고, 미리 본 것과 쓴 것이 같은 말을 한다
+      const look = mergeStep(b.store, b.w, { do: 'part', base, seat: seats[i]!, write: false, file: `파일 ${i}`, picks: [...mine].reverse() }) as MergePart;
+      expect([look.notes, look.loose, look.base]).toEqual([part.notes, part.loose, part.base]);
     }
+    if (picks.size) {
+      const got = new Map(part.loose!.map((l) => [b.store.guid(l.id)!, l.stuck ?? (l.failed ? 'failed' : l.to ? 'picked' : 'free')]));
+      expect(got).toEqual(want.loose[i]);
+      for (const l of part.loose!) if (l.to) expect(guidOf(l.to)).toBe(want.to.get(b.store.guid(l.id)!));
+      for (const [g, how] of got) if (picks.has(g) || how !== 'free') up(picks.has(g) ? `고른 층: ${how}` : `고르지 않은 층: ${how}`);
+    }
+    const said = new Map(part.notes.map((n) => [n.code as string, n]));
+    const counts = want.says[i]!;
     expect([said.get('group')?.n, said.get('group')?.of]).toEqual(want.counts[i]);
     expect(Object.fromEntries([...said].filter(([c]) => /^(apart|group.)/.test(c) && c !== 'groupSeat').map(([c, n]) => [c, n.n]).sort())).toEqual(Object.fromEntries(Object.entries(counts).sort()));
     for (const [c, n] of Object.entries(counts)) up(c, n);
@@ -49,6 +62,28 @@ export async function check(files: readonly Made[], seats: readonly MergeSeat[],
   const list = sound({ first: a, parts, out, file }, ...files.map((f) => f.text));
   // 떠도는 개체가 생기지 않는다
   expect(plainLoose(list)).toEqual(files.flatMap((f) => plainLoose(plain(plainText(bytesOf(f.text))))).sort());
+
+  // 합친 파일을 앱으로 다시 열면 층 목록의 높이가 표에서 낸 것과 같다
+  const again = await opened(plainText(out));
+  const wcs = files[0]!.spec.wcs?.[2] ?? 0;
+  const index = buildModelIndex(again.store, {
+    model: 1 as never,
+    placement: (id) => {
+      const seat = again.store.get(id)!.args[5];
+      return seat ? [0, 0, (worldMatrix(again.store, (seat as { id: number }).id)[14]! * PER[unit] + wcs) / 1000] : null;
+    },
+  });
+  // 배치 없이 형상만 있던 층은 파일을 옮기며 배치를 얻는다. 그 건물의 층은 견주지 않는다
+  const odd = new Set([...want.left.values()].filter((f) => f.shape && Number.isNaN(f.own)).map((f) => f.hall));
+  for (const s of index.storeys) {
+    const z = want.levels.get(again.store.guid(s.id)!)!;
+    if (odd.has(want.left.get(again.store.guid(s.id)!)!.hall)) {
+      up('견주지 않은 층 높이');
+      continue;
+    }
+    if (!(Math.abs(s.elevation * 1000 - z) < 1e-3 || Number.isNaN(z))) expect([again.store.guid(s.id), s.elevation * 1000]).toEqual([again.store.guid(s.id), z]);
+    up('층 높이');
+  }
 
   const now = read(list, unit);
   expect(now.floors.map((f) => f.guid).sort()).toEqual([...want.left.keys()].sort());
@@ -83,8 +118,44 @@ export async function check(files: readonly Made[], seats: readonly MergeSeat[],
   return { out, list, now, parts, want, base };
 }
 
+/** 60차의 표에 고른 짝에서만 다른 갈래를 더한다: 앞 층의 배치에 놓인 층, 서로 이어진 층, 한 묶음에 든 세트들 */
+function deck(specs: readonly Spec[], r: () => number): void {
+  for (const s of specs) {
+    if (r() < 0.35) for (const h of s.houses) h.floors.forEach((f, i) => i && (f.seat ?? 'own') === 'own' && r() < 0.7 && (f.seat = 'over'));
+    if (r() < 0.3) s.tied = true;
+    if (r() < 0.3) s.bundled = 'whole';
+  }
+}
+/** 고른 짝을 무작위로: 앞에 담은 어느 파일의 어느 층이든(묶을 수 없는 층도), 여럿을 한 층에도 */
+function choose(files: readonly Made[], r: () => number, sum: Tally): Wishes {
+  const up = (key: string): void => void (sum[key] = (sum[key] ?? 0) + 1);
+  const out = new Map<string, string>();
+  for (const [i, f] of files.entries()) {
+    const before = files.slice(0, i).flatMap((x) => x.floors);
+    if (!before.length) continue;
+    const mine: [number, number][] = [];
+    let last = before[0]!;
+    for (const x of f.floors) {
+      if (r() > 0.5) continue;
+      if (r() < 0.03) {
+        out.set(x.guid, '담지 않은 파일의 층');
+        up('담지 않은 파일의 층을 고름');
+        continue;
+      }
+      const again = mine.length > 0 && r() < 0.35;
+      last = again ? last : before[Math.floor(r() * before.length)]!;
+      if (again) up('여럿을 한 층에');
+      if (mine.some(([z, to]) => (z - x.z) * (to - last.z) < 0)) up('엇갈린 짝');
+      if (i > 1 && files[1]!.floors.includes(last)) up('둘째 파일의 층을 고름');
+      mine.push([x.z, last.z]);
+      out.set(x.guid, last.guid);
+    }
+  }
+  return out;
+}
+
 /** 무작위 한 벌 */
-export async function deals(seed: number, sum: Tally): Promise<void> {
+export async function deals(seed: number, sum: Tally, byHand = false): Promise<void> {
   const r = dice(seed);
   const up = (key: string): void => void (sum[key] = (sum[key] ?? 0) + 1);
   const schema = (['IFC2X3', 'IFC4', 'IFC4X3_ADD2'] as const)[Math.floor(r() * 3)]!;
@@ -97,15 +168,17 @@ export async function deals(seed: number, sum: Tally): Promise<void> {
     seats.push({ c: Math.cos(t), s: Math.sin(t), at });
     specs.push(deal(i, r, schema, at[2] * 1000));
   }
+  if (byHand) deck(specs, dice(seed + 7_000_000));
   const files = specs.map(make);
+  const picks = byHand ? choose(files, dice(seed + 9_000_000), sum) : undefined;
   const target = files[0]!.floors.find((f) => f.kind !== '-');
-  await check(files, seats, sum, target && r() < 0.2 ? [target.guid, '2층'] : undefined);
+  await check(files, seats, sum, target && r() < 0.2 ? [target.guid, '2층'] : undefined, picks);
   up('벌');
   up(schema);
   for (const s of specs.slice(1)) if (PER[s.unit!] !== PER[specs[0]!.unit!]) up('단위가 다른 파일');
   for (const s of specs) {
     for (const [key, on] of Object.entries({ '대지 없음': !s.site, '측량 좌표': !!s.move && s.move[1] > 1e9, 돌린: !!s.spin, '문맥의 좌표계': !!s.wcs, '건물 여럿': s.houses.length > 1, '층 없는 파일': !s.houses.some((h) => h.floors.length), '프로젝트에 바로 붙은 층': s.houses.some((h) => h.name === null), '배치 없는 건물': s.houses.some((h) => h.bare), '층을 여럿 가리키는 관계': !!s.shared && s.houses.some((h) => h.floors.length > 1), '세트 묶음': !!s.bundled && schema !== 'IFC2X3' })) if (on) up(key);
     for (const f of s.houses.flatMap((h) => h.floors))
-      for (const [key, on] of Object.entries({ '실이 든 층': !!f.rooms, '층 안의 층': !!f.inner, '배치 없는 층': f.seat === 'none', '벽과 배치를 함께 쓰는 층': f.seat === 'shared', '높이를 요소가 싣는 층': f.seat === 'flat', 'Elevation 없음': f.said === null, 'Elevation 다름': f.said === 1000, '이름 빔': !f.name?.trim() })) if (on) up(key);
+      for (const [key, on] of Object.entries({ '앞 층의 배치에 놓인 층': f.seat === 'over', '실이 든 층': !!f.rooms, '층 안의 층': !!f.inner, '배치 없는 층': f.seat === 'none', '벽과 배치를 함께 쓰는 층': f.seat === 'shared', '높이를 요소가 싣는 층': f.seat === 'flat', 'Elevation 없음': f.said === null, 'Elevation 다름': f.said === 1000, '이름 빔': !f.name?.trim() })) if (on) up(key);
   }
 }

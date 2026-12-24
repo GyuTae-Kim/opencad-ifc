@@ -229,6 +229,7 @@ function parseProperty(store: EntityStore, id: ExpressId, units: ModelUnits, pre
     const first = Array.isArray(all) && all[0] instanceof StepTyped ? all[0].type : undefined;
     const e = make({ k: 'enum', v: ds.map((d) => valueLabel(d.value)) }, ds[0]?.valueType ?? first, plain);
     if (e.view.editable) e.view.choices = choices;
+    if (ds.some((d) => d.value.k !== 'text')) e.view.values = ds.map((d) => d.value);
     withNums(e, ds);
   } else if (isA(store, id, 'IfcPropertyBoundedValue')) {
     const up = decodeValue(store, attr(store, id, 'UpperBoundValue'), units, explicit);

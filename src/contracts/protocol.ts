@@ -47,6 +47,8 @@ export type Query =
   | { q: 'ties'; ids: Uint32Array }
   /** 겹친 파일과 합쳐 저장하기(58차): 처음 연 파일의 사실(MergeBase) · 더할 파일의 조각(MergePart) · 합친 파일(MergedFile) */
   | { q: 'merge'; step: MergeStep }
+  /** 3D 모델로 저장(61차): 요소마다 GLB의 extras에 더할 속성(ExtrasPart) */
+  | { q: 'extras'; ids: Uint32Array }
   /** IDS 검사(40차): 대상 조건에 맞을 수 있는 것을 형으로 추린다(IdsCandidates) */
   | { q: 'idsFind'; applies: IdsFacet[] }
   /** IDS 검사: 추린 것 가운데 ids를 대상 조건과 요구에 댄다(IdsChecked). needs가 없으면 대상이 있으면 안 되는 요구 */

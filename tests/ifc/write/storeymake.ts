@@ -1,5 +1,6 @@
 /**
  * 같은 층 묶기(60차 — storeys.ts) 시험이 함께 쓰는 것: 층·건물·관계를 적은 표에서 IFC를 만들고, 같은 표에서 답(어느 층이 묶이는지, 요소마다의 층과 자리)을 낸다.
+ * 사람이 고른 짝(61차)은 [더하는 파일의 층, 앞 파일의 층]의 GlobalId로 적고, 답도 그것까지 넣어 낸다.
  * 합친 파일은 앱의 파서와 행렬을 쓰지 않는 읽개로 본다. 길이는 mm로 적고 파일마다 단위를 바꾼다
  */
 import type { MergeSeat } from '../../../src/contracts';
@@ -15,8 +16,8 @@ export interface Floor {
   z: number;
   /** 적힌 높이가 z와 다른 만큼. null이면 Elevation이 없다 */
   said?: number | null;
-  /** 층의 배치: 제 높이(기본) / 건물 높이 그대로(높이는 요소의 배치가 싣는다) / 없음 / 벽과 함께 씀 */
-  seat?: 'own' | 'flat' | 'none' | 'shared';
+  /** 층의 배치: 제 높이(기본) / 건물 높이 그대로(높이는 요소의 배치가 싣는다) / 없음 / 벽과 함께 씀 / 제 높이이되 바로 앞 층의 배치에 놓음 */
+  seat?: 'own' | 'flat' | 'none' | 'shared' | 'over';
   /** 층 배치의 평면 자리와 돌린 각 */
   at?: [number, number];
   turn?: number;
@@ -58,8 +59,10 @@ export interface Spec {
   houses: House[];
   /** 층 여럿을 한 번에 가리키는 관계(분류·모음·세트 하나씩). 세트에는 프로젝트도 넣는다 */
   shared?: boolean;
-  /** IFC4의 세트 묶음 하나로 적는다 */
-  bundled?: boolean;
+  /** IFC4의 세트 묶음으로 적는다: 세트마다 하나 / 층의 세트를 모두 한 묶음에 */
+  bundled?: boolean | 'whole';
+  /** 건물마다 첫 층과 둘째 층을 서로 잇는 관계 */
+  tied?: boolean;
 }
 
 /** 시험의 행렬: 3×4(행 우선) */
@@ -86,6 +89,17 @@ export interface FloorFact {
   texts: string[];
   /** 이 층을 가리키는 관계의 이름들 */
   links: string[];
+  /** 층 목록의 높이를 다시 셈할 것: 배치의 높이, 적힌 높이(건물에서), 건물의 높이와 이름표, 바깥 층 */
+  own: number;
+  rise: number;
+  ground: number;
+  hall: string;
+  outer?: string;
+  /** 한 관계에 묶여 함께 다녀야 하는 세트들, 서로 이어진 층 */
+  bound?: string[];
+  tied?: string;
+  /** 이 층이 된 층들의 견줄 것(사람이 묶은 것까지) */
+  faces?: Pick<FloorFact, 'key' | 'kind' | 'z' | 'said' | 'house'>[];
 }
 export interface WallFact {
   name: string;
@@ -155,14 +169,16 @@ export function make(spec: Spec): Made {
     // 배치가 없는 건물의 층은 모형 전체의 자리에 바로 놓인다
     const [under, on] = [seat || base, times(whole, rot(0, [0, 0, tall]))];
     const mine: string[] = [];
+    let last: { p: string; here: M; z: number; id: string; fact: FloorFact } | null = null;
     for (const f of h.floors) {
       const { said = 0, seat: how = 'own', at = [0, 0], turn = 0, kind = 'ELEMENT', walls = 1, rooms = 0, sets = [] } = f;
-      const own = how === 'own' || how === 'shared';
-      const here = own ? times(on, rot(turn, [...at, f.z])) : on;
-      const p = how === 'none' ? '' : own ? place(under, [...at, f.z], turn) : place(under, [0, 0, 0]);
+      const own = how === 'own' || how === 'shared' || how === 'over';
+      const below: typeof last = how === 'over' && last?.p ? last : null;
+      const here: M = own ? times(below?.here ?? on, rot(turn, [...at, f.z - (below?.z ?? 0)])) : on;
+      const p: string = how === 'none' ? '' : own ? place(below?.p ?? under, [...at, f.z - (below?.z ?? 0)], turn) : place(under, [0, 0, 0]);
       const up = own ? 0 : f.z;
       const [id, g] = root('IFCBUILDINGSTOREY', `${q(f.name)},${q(f.note ?? null)},$,${p || '$'},${f.shape ? box() : '$'},$,${kind ? `.${kind}.` : '$'},${said === null ? '$' : L(f.z + said)}`);
-      const fact: FloorFact = { guid: g, key: (f.name ?? '').normalize('NFC').trim().toLowerCase(), name: f.name ?? '', z: 0, said: NaN, kind: f.off ? '?' : (kind ?? 'ELEMENT'), house: f.off ? null : h.name === null ? null : h.name.trim().toLowerCase(), shape: !!f.shape, odd: !!f.odd, sets: new Map(sets), texts: [f.note ?? '', said === null ? '' : 'E'], links: [] };
+      const fact: FloorFact = { guid: g, key: (f.name ?? '').normalize('NFC').trim().toLowerCase(), name: f.name ?? '', z: 0, said: NaN, kind: f.off ? '?' : (kind ?? 'ELEMENT'), house: f.off ? null : h.name === null ? null : h.name.trim().toLowerCase(), shape: !!f.shape, odd: !!f.odd, sets: new Map(sets), texts: [f.note ?? '', said === null ? '' : 'E'], links: [], own: NaN, rise: NaN, ground: 0, hall: '' };
       const inHouse = h.name !== null && !f.off;
       /** 앱이 Elevation을 재는 곳: 배치가 있는 건물의 높이, 아니면 0 */
       const ground = inHouse && !h.bare ? on[11]! : 0;
@@ -171,7 +187,7 @@ export function make(spec: Spec): Made {
       facts.push(fact);
       out.floors.push(fact);
       const has: string[] = [];
-      for (let i = 0; i < walls; i++) has.push(put(p || under, here, up, g, '', how === 'own' || how === 'flat'));
+      for (let i = 0; i < walls; i++) has.push(put(p || under, here, up, g, '', how !== 'none' && how !== 'shared'));
       if (how === 'shared') {
         // 층의 배치를 함께 쓰는 벽
         const w = root('IFCWALL', `'s${mark}-${lines.length}',$,$,${p},${box()},$${schema === 'IFC2X3' ? '' : ',$'}`)[0];
@@ -190,14 +206,17 @@ export function make(spec: Spec): Made {
       if (f.inner) {
         const q0 = place(p || under, [0, 0, up + 1500]);
         const [part, gp] = root('IFCBUILDINGSTOREY', `${q(f.inner)},$,$,${q0},$,$,.PARTIAL.,${L(f.z + 1500)}`);
-        const deep: FloorFact = { guid: gp, key: f.inner.toLowerCase(), name: f.inner, z: 0, said: 0, kind: '-', house: null, shape: false, odd: false, sets: new Map(), texts: ['', 'E'], links: [] };
+        const deep: FloorFact = { guid: gp, key: f.inner.toLowerCase(), name: f.inner, z: 0, said: 0, kind: '-', house: null, shape: false, odd: false, sets: new Map(), texts: ['', 'E'], links: [], own: NaN, rise: NaN, ground: 0, hall: '', outer: g };
         heights.push({ fact: deep, group, ground, own: on[11]! + f.z + 1500, said: ground + f.z + 1500 });
         out.floors.push(deep);
         link('IFCRELCONTAINEDINSPATIALSTRUCTURE', `(${put(q0, times(here, rot(0, [0, 0, up + 1500])), 0, gp, '')}),${part}`);
         inside.push(part);
       }
       if (inside.length) link('IFCRELAGGREGATES', `${id},(${inside})`);
-      for (const [name, mm] of sets) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${spec.bundled && schema !== 'IFC2X3' ? `IFCPROPERTYSETDEFINITIONSET((${pset(name, mm)}))` : pset(name, mm)}`);
+      if (spec.bundled === 'whole' && schema !== 'IFC2X3' && sets.length) {
+        fact.bound = sets.map(([name]) => name);
+        link('IFCRELDEFINESBYPROPERTIES', `(${id}),IFCPROPERTYSETDEFINITIONSET((${sets.map(([name, mm]) => pset(name, mm))}))`);
+      } else for (const [name, mm] of sets) link('IFCRELDEFINESBYPROPERTIES', `(${id}),${spec.bundled && schema !== 'IFC2X3' ? `IFCPROPERTYSETDEFINITIONSET((${pset(name, mm)}))` : pset(name, mm)}`);
       if (f.odd) link('IFCRELASSOCIATESMATERIAL', `(${id}),${add(`IFCMATERIAL('m'${schema === 'IFC2X3' ? '' : ',$,$'})`)}`);
       // 층 하나를 가리키는 관계들
       const tag = (cls: string, rest: string): void => {
@@ -210,6 +229,14 @@ export function make(spec: Spec): Made {
         tag('IFCRELASSIGNSTOPRODUCT', `(${has[0]}),$,${id}`);
       }
       if (step % 3 === 0) tag('IFCRELSERVICESBUILDINGS', `${root('IFCSYSTEM', "'계통',$,$")[0]},(${id})`);
+      if (spec.tied && last && h.floors[1] === f) {
+        const name = `r${mark}-${lines.length}`;
+        link('IFCRELASSIGNSTOPRODUCT', `(${id}),$,${last.id}`, `'${name}'`);
+        fact.links.push(name);
+        last.fact.links.push(name);
+        [fact.tied, last.fact.tied] = [last.fact.guid, g];
+      }
+      last = { p, here, z: own ? f.z : 0, id, fact };
       if (!f.off) mine.push(id);
       all.push(id);
     }
@@ -221,7 +248,7 @@ export function make(spec: Spec): Made {
   }
   // 앱의 층 높이: 층 배치가 하나라도 건물 높이와 다르면 배치의 높이, 아니면 건물 + Elevation
   const carries = new Set(heights.filter((h) => h.own !== null && Math.abs(h.own - h.ground) > 1e-3).map((h) => h.group));
-  for (const { fact, group, own, said } of heights) Object.assign(fact, { said, z: own !== null && (carries.has(group) || Number.isNaN(said)) ? own : said });
+  for (const { fact, group, ground, own, said } of heights) Object.assign(fact, { said, z: own !== null && (carries.has(group) || Number.isNaN(said)) ? own : said, own: own ?? NaN, rise: said - ground, ground, hall: group ? `${mark} ${spec.houses.indexOf(group)}${group.bare ? ' 배치 없음' : ''}` : '' });
   if (spec.shared && all.length) {
     const name = `r${mark}-all`;
     const ref = schema === 'IFC2X3' ? "IFCCLASSIFICATIONREFERENCE($,'A','a',$)" : "IFCCLASSIFICATIONREFERENCE($,'A','a',$,$,$)";
@@ -249,67 +276,110 @@ export interface Answer {
   why: Map<string, Why>;
   /** 남은 층마다의 세트와 관계 */
   left: Map<string, FloorFact>;
-  /** 내용이 달라 빠지는 세트, 건물 이름이 다른데 묶는 층, 글이 빠지는 층, 층이 남지 않는 건물(더하는 파일마다) */
-  drops: number[];
-  houses: number[];
-  texts: number[];
-  empty: number[];
-  /** 층의 높이를 처음 연 파일의 좌표로 */
+  /** 파일마다: 묶은 층과 따로 둔 층의 수, 창이 말할 수(내용이 달라 빠지는 세트, 건물 이름이 다른데 묶는 층, 글이 빠지는 층, 층이 남지 않는 건물, 직접 짝지은 층 …) */
   counts: [number, number][];
+  says: Record<string, number>[];
+  /** 사람이 짝지을 수 있는 층: 구조 때문에 못 하는 까닭이나, 고른 층과 묶지 못했는지 */
+  loose: Map<string, 'inner' | 'loose' | 'shape' | 'link' | 'failed' | 'free' | 'picked'>[];
+  /** 합친 파일의 층 목록이 말할 높이(mm) */
+  levels: Map<string, number>;
 }
+/** 층 목록의 높이: 층 배치가 하나라도 건물 높이와 다르면 배치의 높이, 아니면 건물 + Elevation */
+const listed = (list: readonly FloorFact[]): Map<string, number> => {
+  const carries = new Set(list.filter((f) => Math.abs(f.own - f.ground) > 1e-3).map((f) => f.hall));
+  return new Map(list.map((f) => [f.guid, !Number.isNaN(f.own) && (carries.has(f.hall) || Number.isNaN(f.rise)) ? f.own : f.ground + f.rise]));
+};
+const same = (a: number, b: number): boolean => close(a, b) || (Number.isNaN(a) && Number.isNaN(b));
 /** 표에서 바로 낸 답. 모든 짝을 하나하나 견준다 */
-export function answer(files: readonly Made[], seats: readonly MergeSeat[]): Answer {
-  const a: Answer = { to: new Map(), why: new Map(), left: new Map(), drops: [], houses: [], texts: [], empty: [], counts: [] };
-  const lift = (f: FloorFact, dz: number): FloorFact => ({ ...f, z: f.z + dz, said: f.said + dz, sets: new Map(f.sets), links: [...f.links] });
+export function answer(files: readonly Made[], seats: readonly MergeSeat[], picks: ReadonlyMap<string, string> = new Map()): Answer {
+  const a: Answer = { to: new Map(), why: new Map(), left: new Map(), counts: [], says: [], loose: [], levels: new Map() };
+  const lift = (f: FloorFact, dz: number): FloorFact => {
+    const { key, kind, house } = f;
+    const [z, said] = [f.z + dz, f.said + dz];
+    // 배치가 없는 건물은 옮겨도 0에 있다
+    return { ...f, z, said, own: f.own + dz, ground: f.hall && !f.hall.endsWith('없음') ? f.ground + dz : 0, sets: new Map(f.sets), links: [...f.links], faces: [{ key, kind, z, said, house }] };
+  };
   for (const f of files[0]!.floors) a.left.set(f.guid, lift(f, 0));
   for (const [i, file] of files.slice(1).entries()) {
     const mine = file.floors.map((f) => lift(f, seats[i]!.at[2] * 1000));
     const theirs = [...a.left.values()];
-    const fits = (s: FloorFact, b: FloorFact): boolean => s.key === b.key && s.kind === b.kind && !['-', '?'].includes(s.kind) && close(s.z, b.z) && (Number.isNaN(s.said) || Number.isNaN(b.said) || close(s.said, b.said)) && (b.house !== null || s.house === null);
-    const alike = (s: FloorFact, b: FloorFact): boolean => fits(s, b) && !!s.house && s.house === b.house;
+    const was = listed([...theirs, ...mine]);
+    type Face = NonNullable<FloorFact['faces']>[number];
+    const says: Record<string, number> = {};
+    const say = (code: string, n = 1): void => void (n && (says[code] = (says[code] ?? 0) + n));
+    // 이름이 빈 층은 사람이 묶은 것이라도 뒤의 층을 끌어오지 않는다
+    const level = (s: Face, b: Face): boolean => !!s.key && s.key === b.key && s.kind === b.kind && !['-', '?'].includes(s.kind) && close(s.z, b.z);
+    const written = (s: Face, b: Face): boolean => Number.isNaN(s.said) || Number.isNaN(b.said) || close(s.said, b.said);
+    const fits = (s: Face, b: Face): boolean => level(s, b) && written(s, b) && (b.house !== null || s.house === null);
+    const alike = (s: Face, b: Face): boolean => fits(s, b) && !!s.house && s.house === b.house;
+    /** 남는 층 b의 견줄 것 가운데 하나라도 맞는지 */
+    const some = (s: FloorFact, b: FloorFact, ok: typeof fits): boolean => b.faces!.some((x) => ok(s, x));
     const pair = (s: FloorFact, ok: typeof fits): FloorFact | undefined => {
-      const to = theirs.filter((b) => ok(s, b));
-      return to.length === 1 && mine.filter((x) => ok(x, to[0]!)).length === 1 ? to[0] : undefined;
+      const to = theirs.filter((b) => some(s, b, ok));
+      return to.length === 1 && to[0]!.faces!.every((f) => !ok(s, f) || mine.filter((x) => ok(x, f)).length === 1) ? to[0] : undefined;
     };
-    const chosen = new Map(mine.filter((s) => s.key).map((s) => [s, pair(s, fits) ?? pair(s, alike)]));
-    const taken = new Set([...chosen.values()]);
-    const [before, gone] = [a.to.size, new Set<string>()];
-    let [drops, houses, texts] = [0, 0, 0];
-    for (const s of mine) {
-      const same = theirs.filter((b) => b.key === s.key);
-      const some = (ok: (b: FloorFact) => boolean): boolean => same.some(ok);
-      const to = chosen.get(s);
-      const level = (b: FloorFact): boolean => b.kind === s.kind && close(b.z, s.z);
-      const said = (b: FloorFact): boolean => level(b) && (Number.isNaN(s.said) || Number.isNaN(b.said) || close(s.said, b.said));
-      const why: Why | '' = !s.key ? 'apartBlank' : !same.length ? 'apartNew' : ['-', '?'].includes(s.kind) || !some((b) => b.kind === s.kind) ? 'apartPart' : Number.isNaN(s.z) || same.every((b) => Number.isNaN(b.z)) ? 'apartHigh' : !some(level) ? 'apartLevel' : !some(said) ? 'apartSaid' : !some((b) => fits(s, b)) ? 'apartHouse' : !to ? (some((b) => fits(s, b) && !(s.house && b.house && s.house !== b.house && taken.has(b))) ? 'apartTwice' : 'apartHouse') : s.shape ? 'apartShape' : s.odd ? 'apartLink' : '';
-      if (why || !to) {
-        a.why.set(s.guid, why || 'apartTwice');
-        continue;
-      }
-      a.to.set(s.guid, to.guid);
-      gone.add(s.guid);
-      if (s.house && to.house && s.house !== to.house) houses++;
-      if (s.texts.some((t, k) => t && t !== to.texts[k])) texts++;
-    }
-    // 묶은 뒤의 세트와 관계
-    for (const s of mine) {
-      const to = a.left.get(a.to.get(s.guid) ?? '');
-      if (!to) {
-        a.left.set(s.guid, s);
-        continue;
-      }
+    const auto = new Map(mine.filter((s) => s.key).map((s) => [s, pair(s, fits) ?? pair(s, alike)]));
+    const taken = new Set([...auto.values()]);
+    const stuck = (s: FloorFact): 'inner' | 'loose' | 'shape' | 'link' | null => (s.kind === '-' ? 'inner' : s.kind === '?' ? 'loose' : s.shape ? 'shape' : s.odd ? 'link' : null);
+
+    const joined = new Map<FloorFact, FloorFact>();
+    /** 함께 옮길 수 없는 것이 있으면 묶지 않는다: 한 묶음의 세트가 일부만 겹치거나, 서로 이어진 층이 한 층이 될 때 */
+    const join = (s: FloorFact, to: FloorFact): boolean => {
+      const met = (s.bound ?? []).filter((name) => to.sets.has(name)).length;
+      if ((met && met < s.bound!.length) || [...joined].some(([x, t]) => t === to && x.guid === s.tied)) return false;
+      joined.set(s, to);
       for (const [name, mm] of s.sets) {
         const had = to.sets.get(name);
         if (had === undefined) to.sets.set(name, mm);
-        else if (had !== mm) drops++;
+        else if (had !== mm) say('groupSet');
       }
-      to.links.push(...s.links);
+      for (const l of s.links) if (!to.links.includes(l)) to.links.push(l);
+      return true;
+    };
+    const wish = new Map<FloorFact, FloorFact>();
+    for (const s of mine) {
+      let to = picks.get(s.guid);
+      while (to && a.to.has(to)) to = a.to.get(to);
+      const at = theirs.find((b) => b.guid === to);
+      if (at && !['-', '?'].includes(at.kind) && !stuck(s)) wish.set(s, at);
     }
-    a.drops.push(drops);
-    a.houses.push(houses);
-    a.texts.push(texts);
-    a.empty.push(file.houses.filter((h) => h.floors.length && h.floors.every((g) => gone.has(g))).length);
-    a.counts.push([a.to.size - before, mine.length - (a.to.size - before)]);
+    const failed = new Set<FloorFact>();
+    const able = (s: FloorFact): boolean => !!auto.get(s) && !s.shape && !s.odd;
+    for (const s of mine) if (able(s) && !wish.has(s)) join(s, auto.get(s)!);
+    for (const [s, to] of wish) if (!join(s, to)) failed.add(s);
+    for (const s of mine) if (able(s) && failed.has(s)) join(s, auto.get(s)!);
+
+    for (const s of mine) {
+      const to = joined.get(s);
+      if (to) {
+        a.to.set(s.guid, to.guid);
+        if (wish.get(s) === to) say('groupPick');
+        if (!close(s.z, to.z)) say('groupLevel');
+        if (s.house && to.house && s.house !== to.house) say('groupHouse');
+        if (s.house !== null && to.house === null) say('groupBare');
+        if (s.texts.some((t, k) => t && t !== to.texts[k]) || s.kind !== to.kind || !written(s, to)) say('groupText');
+        continue;
+      }
+      const near = theirs.filter((b) => b.faces!.some((x) => x.key === s.key));
+      const any = (ok: (b: Face) => boolean): boolean => near.some((b) => b.faces!.some((x) => x.key === s.key && ok(x)));
+      const why: Why = !s.key ? 'apartBlank' : !near.length ? 'apartNew' : ['-', '?'].includes(s.kind) || !any((b) => b.kind === s.kind) ? 'apartPart' : Number.isNaN(s.z) || !any((b) => !Number.isNaN(b.z)) ? 'apartHigh' : !any((b) => level(s, b)) ? 'apartLevel' : !any((b) => level(s, b) && written(s, b)) ? 'apartSaid' : !any((b) => fits(s, b)) ? 'apartHouse' : !auto.get(s) ? (near.some((b) => b.faces!.some((x) => fits(s, x) && !(s.house && x.house && s.house !== x.house && taken.has(b)))) ? 'apartTwice' : 'apartHouse') : s.shape ? 'apartShape' : 'apartLink';
+      a.why.set(s.guid, why);
+      say(why);
+      a.left.set(s.guid, s);
+    }
+    // 뒤에 오는 파일에서는 사람이 묶은 층의 이름과 높이로도 찾는다
+    for (const [s, to] of joined) if (wish.get(s) === to) to.faces!.push(...s.faces!);
+    say('groupEmpty', file.houses.filter((h) => h.floors.length && h.floors.every((g) => a.to.has(g))).length);
+    // 층 안의 층은 바깥 층이 묶인 층의 건물로 간다
+    for (const s of mine) {
+      const to = joined.get(mine.find((x) => x.guid === s.outer)!);
+      if (to && !joined.has(s)) Object.assign(s, { hall: to.hall, ground: to.ground });
+    }
+    a.levels = listed([...a.left.values()]);
+    if (joined.size) say('groupShift', [...a.levels].filter(([g, z]) => !same(z, was.get(g)!)).length);
+    a.loose.push(new Map(mine.filter((s) => !joined.has(s) || failed.has(s) || wish.get(s) === joined.get(s)).map((s) => [s.guid, stuck(s) ?? (failed.has(s) ? 'failed' : wish.has(s) ? 'picked' : 'free')])));
+    a.says.push(says);
+    a.counts.push([joined.size, mine.length - joined.size]);
   }
   return a;
 }

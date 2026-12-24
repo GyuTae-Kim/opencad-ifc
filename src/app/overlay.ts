@@ -24,6 +24,7 @@ import { data, h, icon, setPressed, type ToastAction, type ToastKind } from './d
 import { fmtCount } from './format';
 import { GridLayer } from './gridlayer';
 import { fmtMeasureLength } from './measure';
+import type { MergePicks } from './mergepick';
 import type { MergeFile } from './mergesave';
 import type { SaveSource } from './modelsave';
 import { propsView, replaceProps } from './propsview';
@@ -213,6 +214,8 @@ interface Layer {
   floorNotes: string[];
   /** 뷰어에 건 것(그물마다 WORN의 합, 0이면 없다) */
   worn: Map<string, number>;
+  /** 합쳐 저장할 때 앞의 층과 짝지은 층(61차) */
+  picks: MergePicks;
   /** 자리에 대한 앞 알림을 닫는 일. 자리가 바뀌면 낡은 말이고, 그 「되돌리기」는 두 걸음을 되돌린다 */
   hush: () => void;
 }
@@ -278,6 +281,7 @@ export class Overlays {
         floor: null,
         floorNotes: [],
         worn: new Map(),
+        picks: new Map(),
         hush: () => undefined,
       };
       this.layers.push(l);
@@ -764,7 +768,7 @@ export class Overlays {
       if (!first || !l.ready || !raw || !tree) return [];
       const f = frameOf(pose, this.seat(l, first));
       const seat = { c: f.c, s: f.s, at: between(f, first.index.shift, raw.index.shift) };
-      return [{ name: l.name, elements: tree.elementCount(), seat, moved: pose ? poseText(pose, first.index.lengthUnit) : '', far: l.far, ask: (step) => l.client.query({ q: 'merge', step }) }];
+      return [{ name: l.name, elements: tree.elementCount(), seat, moved: pose ? poseText(pose, first.index.lengthUnit) : '', far: l.far, key: String(l.k), picks: l.picks, ask: (step) => l.client.query({ q: 'merge', step }) }];
     });
   }
 
@@ -774,7 +778,7 @@ export class Overlays {
     return this.layers.flatMap((l) => {
       const { tree, raw } = l;
       if (!l.ready || !tree || !raw) return [];
-      return [{ name: l.name, tree, meshes: l.meshes, seen: (id) => l.shown && (l.floor ? l.floor.has(id) : !xray), whole: (id) => !raw.rooms.has(id), lost: raw.lost, far: l.far, guids: (ids) => l.client.guids(ids) }];
+      return [{ name: l.name, tree, meshes: l.meshes, seen: (id) => l.shown && (l.floor ? l.floor.has(id) : !xray), whole: (id) => !raw.rooms.has(id), lost: raw.lost, far: l.far, client: l.client }];
     });
   }
 

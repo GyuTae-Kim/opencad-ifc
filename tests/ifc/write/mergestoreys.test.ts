@@ -58,7 +58,7 @@ describe('같은 층 묶기', () => {
     const flat = (mark: number): Spec => one(mark, [F('1층', 0, { seat: 'flat' }), F('2층', 3000, { seat: 'flat' })]);
     expect(await said([one(0, [F('1층'), F('2층', 3000)]), flat(1)])).toEqual([{ group: 2, groupEmpty: 1, groupSeat: 2 }]);
     expect(await said([flat(0), one(1, [F('1층'), F('2층', 3000)])])).toEqual([{ group: 2, groupEmpty: 1, groupSeat: 2 }]);
-    expect(await said([one(0, [F('1층'), F('2층', 3000)]), one(1, [F('1층', 0, { said: 45000 }), F('2층', 3000, { said: null })])])).toEqual([{ group: 1, 'group.of': 1, apartSaid: 1 }]);
+    expect(await said([one(0, [F('1층'), F('2층', 3000)]), one(1, [F('1층', 0, { said: 45000 }), F('2층', 3000, { said: null })])])).toEqual([{ group: 1, 'group.of': 1, groupShift: 1, apartSaid: 1 }]);
     // 배치도 Elevation도 없으면 높이를 모른다
     expect(await said([one(0, [F('1층')]), one(1, [F('1층', 0, { seat: 'none', said: null })])])).toEqual([{ group: 0, 'group.of': 1, apartHigh: 1 }]);
     expect(await said([one(0, [F('1층', 0, { seat: 'none', said: null })]), one(1, [F('1층')])])).toEqual([{ group: 0, 'group.of': 1, apartHigh: 1 }]);
@@ -223,5 +223,106 @@ describe('같은 층 묶기', () => {
     `);
     // 갈래와 까닭마다 한 번은 나왔다
     for (const key of ['groupHouse', 'groupSet', 'groupText', 'groupEmpty', 'groupSeat', 'apartNew', 'apartLevel', 'apartSaid', 'apartTwice', 'apartBlank', 'apartHigh', 'apartPart', 'apartHouse', 'apartShape', 'apartLink', '부모 배치를 바꾼 요소', '둘째 파일의 층에 묶은 셋째 파일', '고친 첫 파일', 'IFC2X3', 'IFC4', 'IFC4X3_ADD2', '단위가 다른 파일', '대지 없음', '측량 좌표', '돌린', '문맥의 좌표계', '건물 여럿', '층 없는 파일', '프로젝트에 바로 붙은 층', '배치 없는 건물', '층을 여럿 가리키는 관계', '세트 묶음', '실이 든 층', '층 안의 층', '배치 없는 층', '벽과 배치를 함께 쓰는 층', '높이를 요소가 싣는 층', 'Elevation 없음', 'Elevation 다름', '이름 빔']) expect([key, sum[key] ?? 0]).not.toEqual([key, 0]);
+  });
+});
+
+/** 사람이 고른 짝: 「파일의 층 이름 → 앞 파일의 층 이름」 */
+const byHand = async (specs: Spec[], picks: [file: number, floor: string, to: number, floor: string][], seats: MergeSeat[] = []) => {
+  const files = specs.map(make);
+  const guid = (i: number, name: string): string => files[i]!.floors.find((f) => f.name === name)!.guid;
+  const m = await check(files, specs.slice(1).map((_, i) => seats[i] ?? HERE), {}, undefined, new Map(picks.map(([i, a, j, b]) => [guid(i, a), guid(j, b)])));
+  /** 요소가 든 층의 이름 → 요소의 수 */
+  const counts = m.now.floors.map((f): [string, number] => [f.name, m.now.walls.filter((w) => w.floor === f.guid).length]);
+  return { ...m, counts, says: m.parts.map((p) => notes(p.notes)) };
+};
+
+describe('사람이 짝지은 층 묶기(61차)', () => {
+  const base = one(0, [F('1층', 0, { sets: [['치수', 300]] }), F('2층', 3000)]);
+
+  it('이름과 높이가 달라도 고른 층에 묶고, 엇갈리게 고르거나 여러 층을 한 층에 묶어도 요소는 제자리에 있다', async () => {
+    const other = one(1, [F('1F', 150, { sets: [['치수', 310]] }), F('2F', 3000), F('다락', 4500, { rooms: 1 })], { unit: 'ft', shared: true });
+    const apart = await byHand([base, other], [[1, '1F', 0, '1층'], [1, '2F', 0, '2층']], [turned(25, [3, 4, 0])]);
+    expect(apart.counts).toEqual([['1층', 4], ['2층', 4], ['다락', 3]]);
+    expect(apart.says[0]).toMatchObject({ group: 2, 'group.of': 1, groupPick: 2, groupLevel: 1, groupSet: 1, apartNew: 1 });
+    expect(apart.parts[0]!.notes.find((n) => n.code === 'groupLevel')!.detail).toBe('1F 150 → 0 mm');
+    const crossed = await byHand([base, other], [[1, '1F', 0, '2층'], [1, '2F', 0, '1층']]);
+    expect([crossed.counts, crossed.says[0]!.groupLevel]).toEqual([[['1층', 4], ['2층', 4], ['다락', 3]], 2]);
+    // 층 셋을 한꺼번에 가리키는 분류·모음·세트에는 남는 층이 한 번만 적힌다
+    const all = await byHand([base, other], [[1, '1F', 0, '2층'], [1, '2F', 0, '2층'], [1, '다락', 0, '2층']]);
+    expect([all.counts, all.says[0]!.groupEmpty]).toEqual([[['1층', 2], ['2층', 9]], 1]);
+    const lists = all.list.filter((p) => ['IFCRELASSOCIATESCLASSIFICATION', 'IFCRELASSIGNSTOGROUP'].includes(p.type)).map((p) => plainArgs(p)[4]);
+    expect(lists).toEqual([`(#${all.now.floors[1]!.id})`, `(#${all.now.floors[1]!.id})`]);
+  });
+
+  it('고른 것이 이름과 높이보다 앞서고, 고른 층이 있어도 다른 층은 전처럼 저절로 묶인다', async () => {
+    const m = await byHand([base, one(1, [F('1층'), F('2층', 3000)])], [[1, '1층', 0, '2층']]);
+    expect(m.counts).toEqual([['1층', 2], ['2층', 6]]);
+    expect(m.says[0]).toMatchObject({ group: 2, groupPick: 1 });
+  });
+
+  it('셋째 파일의 층을 둘째 파일의 층과 묶을 수 있고, 그 층이 첫 파일의 층에 묶이면 따라간다. 사람이 묶은 층과 이름·높이가 같은 층은 저절로 따라간다', async () => {
+    const [b, c] = [one(1, [F('1F', 150), F('RF', 6000)]), one(2, [F('1F', 150), F('Level 1', 200), F('Roof', 6300)], { unit: 'm' })];
+    const m = await byHand([base, b, c], [[1, '1F', 0, '1층'], [2, 'Level 1', 1, '1F'], [2, 'Roof', 1, 'RF']]);
+    expect(m.counts).toEqual([['1층', 8], ['2층', 2], ['RF', 4]]);
+    expect(m.says[1]).toMatchObject({ group: 3, groupPick: 2 });
+    // 앞 파일의 층만 가리키는 짝이면 파일의 차례를 바꿔도 요소마다의 층과 자리가 같다
+    const picks: Parameters<typeof byHand>[1] = [[1, 'RF', 0, '2층'], [2, 'Roof', 0, '2층'], [1, '1F', 0, '1층'], [2, '1F', 0, '1층'], [2, 'Level 1', 0, '1층']];
+    const [x, y] = [await byHand([base, b, c], picks), await byHand([base, c, b], picks.map(([i, ...rest]) => [3 - i, ...rest]))];
+    const placed = ({ now }: typeof x): unknown[] => now.walls.map((w) => [w.name, w.floor, w.at.map((v) => Math.round(v * 1e6) / 1e6 + 0)]).sort();
+    expect(placed(x)).toEqual(placed(y));
+  });
+
+  it('둘째 파일의 여러 층을 한 층에 묶었어도, 셋째 파일의 같은 층들은 저마다 저절로 그 층에 묶인다', async () => {
+    const other = (mark: number, ...more: Floor[]): Spec => one(mark, [F('1층'), F('중층', 1500), ...more, F('2층', 3000)]);
+    const m = await byHand([base, other(1), other(2)], [[1, '중층', 0, '1층']]);
+    expect(m.counts).toEqual([['1층', 10], ['2층', 6]]);
+    expect(m.says.map((n) => [n.group, n.groupPick])).toEqual([[3, 1], [3, undefined]]);
+    // 같은 층이 둘이면 그것만 따로 둔다
+    const twice = await byHand([base, other(1), other(2, F('중층', 1502))], [[1, '중층', 0, '1층']]);
+    expect(twice.says[1]).toMatchObject({ group: 2, 'group.of': 2, apartTwice: 2 });
+  });
+
+  it('구조 때문에 묶지 않는 층과 담지 않은 파일의 층은 골라도 묶지 않고, 서로 이어진 두 층은 한 층에 묶지 않는다', async () => {
+    const files = [one(0, [F('1층', 0, { inner: '중층' }), F('떠도는 층', 0, { off: true })]), one(1, [F('A', 0, { shape: true }), F('B', 0, { odd: true }), F('C', 0, { off: true }), F('D', 0, { inner: 'E' }), F('G', 0)])];
+    const m = await byHand(files, [[1, 'A', 0, '1층'], [1, 'B', 0, '1층'], [1, 'C', 0, '1층'], [1, 'E', 0, '1층'], [1, 'D', 0, '중층'], [1, 'G', 0, '떠도는 층']]);
+    expect(m.parts[0]!.loose!.map((l) => l.stuck)).toEqual(['shape', 'link', 'loose', undefined, 'inner', undefined]);
+    expect(m.says[0]).toMatchObject({ group: 0, 'group.of': 6 });
+    const tied = await byHand([base, one(1, [F('A'), F('B', 100)], { tied: true })], [[1, 'A', 0, '1층'], [1, 'B', 0, '1층']]);
+    expect(tied.parts[0]!.loose!.map((l) => [l.name, !!l.to, l.failed])).toEqual([['A', true, undefined], ['B', false, 'IfcRelAssignsToProduct']]);
+    // 저마다 다른 층에 묶으면 된다
+    expect((await byHand([base, one(1, [F('A'), F('B', 100)], { tied: true })], [[1, 'A', 0, '1층'], [1, 'B', 0, '2층']])).says[0]!.group).toBe(2);
+  });
+
+  it('묶어서 남은 층의 높이가 달리 읽히거나 요소가 건물 밖으로 나가면 말한다', async () => {
+    // 2층만 제 높이에 놓인 파일에서 2층이 묶이면, 1층은 적힌 높이로 읽힌다
+    const m = await byHand([base, one(1, [F('A', 0, { said: 45000 }), F('B', 3000)])], [[1, 'B', 0, '2층']]);
+    expect(m.parts[0]!.notes.find((n) => n.code === 'groupShift')).toEqual({ code: 'groupShift', n: 1, detail: 'A 0 → 45000 mm' });
+    // 건물 없는 층: 저절로는 묶지 않지만 고르면 묶고 말한다
+    const bare: Spec = { mark: 0, houses: [{ name: null, z: 0, floors: [F('1층')] }] };
+    expect((await byHand([bare, one(1, [F('1층')])], [[1, '1층', 0, '1층']])).says[0]).toMatchObject({ group: 1, groupPick: 1, groupBare: 1, groupEmpty: 1 });
+  });
+
+  it('층의 배치가 앞 층의 배치에 이어진 파일도 떠도는 축을 남기지 않는다', async () => {
+    const m = await joined([one(0, [F('1층'), F('2층', 3000), F('3층', 6000)]), one(1, [F('1층', 0, { turn: 30 }), F('2층', 3000, { seat: 'over' }), F('3층', 6000, { seat: 'over' })])]);
+    // 요소 여섯의 배치만 다시 적는다
+    expect(notes(m.parts[0]!.notes)).toEqual({ group: 3, groupEmpty: 1, groupSeat: 6 });
+    expect(m.now.walls.filter((w) => m.now.parentSeat(w.name) === m.now.seatOf(w.floor)).length).toBe(12);
+  });
+
+  it('고른 짝을 넣은 무작위 파일들도 요소마다의 층과 자리, 층마다의 세트와 관계, 층 목록의 높이, 창이 말하는 수가 표와 같다', async () => {
+    const sum: Record<string, number> = {};
+    for (let seed = 1; seed <= 120; seed++) await deals(seed, sum, true);
+    expect(['벌', '요소', '묶은 층', '따로 둔 층', 'groupPick', '층 높이', '견주지 않은 층 높이'].map((k) => sum[k])).toMatchInlineSnapshot(`
+      [
+        120,
+        1057,
+        173,
+        342,
+        132,
+        649,
+        3,
+      ]
+    `);
+    for (const key of ['groupPick', 'groupLevel', 'groupBare', 'groupShift', 'groupSet', 'groupText', 'groupEmpty', '고른 층: picked', '고른 층: failed', '고른 층: free', '고른 층: inner', '고른 층: loose', '고른 층: shape', '고른 층: link', '여럿을 한 층에', '엇갈린 짝', '둘째 파일의 층을 고름', '담지 않은 파일의 층을 고름', '앞 층의 배치에 놓인 층', '둘째 파일의 층에 묶은 셋째 파일']) expect([key, sum[key] ?? 0]).not.toEqual([key, 0]);
   });
 });

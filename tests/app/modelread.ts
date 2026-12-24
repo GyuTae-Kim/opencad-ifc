@@ -53,8 +53,10 @@ export function readGlb(bytes: Uint8Array): { json: Json; nodes: GlbNode[]; root
   }
   must(chunks[0]?.type === 0x4e4f534a && chunks.length <= 2 && (chunks[1]?.type ?? 0x004e4942) === 0x004e4942, '덩이의 차례');
   const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(chunks[0]!.data);
-  must(text.startsWith('{') && !text.includes('null'), 'JSON의 글');
+  must(text.startsWith('{') && !text.startsWith('\ufeff'), 'JSON의 글');
   const json = JSON.parse(text) as Json;
+  // extras에는 값이 없는 속성을 null로 둘 수 있다(61차). 다른 자리의 null은 수가 아닌 수를 적은 것이다
+  must(!JSON.stringify(json, (k, v: unknown) => (k === 'extras' ? undefined : v)).includes('null'), 'JSON의 null');
   must(json.asset.version === '2.0', '판');
   for (const list of [json.nodes, json.meshes, json.materials, json.accessors, json.bufferViews, json.buffers, json.scenes[json.scene]!.nodes]) must(!list || list.length, '빈 배열');
   const bin = chunks[1]?.data ?? new Uint8Array(0);
