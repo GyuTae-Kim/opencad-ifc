@@ -107,7 +107,7 @@ export function loopArea(p: readonly number[]): number {
 }
 
 /** 점이 고리 안인지(짝홀) */
-function inLoop(p: readonly number[], x: number, y: number): boolean {
+export function inLoop(p: readonly number[], x: number, y: number): boolean {
   let inside = false;
   for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
     const yi = p[i + 1]!, yj = p[j + 1]!;
@@ -161,6 +161,15 @@ function clipLoop(p: readonly number[], r: readonly number[]): number[] {
     pts = next;
   }
   return pts.length >= 6 ? pts : [];
+}
+
+/** 그물 하나의 잘린 영역들(장면의 도면 축 좌표). raw는 cutEdges가 낸 선분이고, 섹션 박스면 상자의 사각형 안만 */
+export function cutRegions(m: Pick<CutMesh, 'closed'>, raw: readonly number[], clip: CutOptions['clip']): number[][][] {
+  const tol = joinTol(raw);
+  const loops = m.closed ? traceLoops(raw, tol) : joinSegments(raw, tol).filter((l) => l.closed).map((l) => l.points);
+  return groupLoops(loops, m.closed === true)
+    .map((region) => (clip ? region.map((p) => clipLoop(p, clip)).filter((p, i) => p.length || !i) : region))
+    .filter((cut) => cut[0]!.length);
 }
 
 /** 그물 정점을 보는 틀 (u, v, d)로 옮긴다 */
@@ -403,11 +412,7 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
       const seg = clip ? clipSegments(raw, clip) : raw;
       for (let i = 0; i + 3 < seg.length; i += 4) addSeg(-1, seg[i]!, seg[i + 1]!, 0, seg[i + 2]!, seg[i + 3]!, 0);
       if (el.empty || !raw.length) continue;
-      const tol = joinTol(raw);
-      const loops = m.closed ? traceLoops(raw, tol) : joinSegments(raw, tol).filter((l) => l.closed).map((l) => l.points);
-      for (const region of groupLoops(loops, m.closed === true)) {
-        const cut = clip ? region.map((p) => clipLoop(p, clip)).filter((p, i) => p.length || !i) : region;
-        if (!cut[0]!.length) continue;
+      for (const cut of cutRegions(m, raw, clip)) {
         regions.push(cut);
         const flat = cut.flat();
         const holes: number[] = [];

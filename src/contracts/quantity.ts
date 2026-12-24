@@ -137,6 +137,20 @@ export interface LapSolid {
   /** 켜나 이름 붙은 부분으로 되었는데 그 자리를 정하지 못한 까닭(사전 열쇠). 부피를 비웠으면 그 까닭이다 */
   loose?: string;
 }
+/**
+ * 층 평면·단면 DXF에 켜를 나눠 그릴 요소 하나의 재질과 켜의 자리(질의 layers — 71차). 좌표는 장면 좌표(m).
+ * 재질이 하나뿐이면 cuts가 없다. 재질이 적혀 있지 않거나 켜가 아닌 여러 재질이면 답이 null이다
+ */
+export interface DrawnLayers {
+  /** 두께가 있는 켜마다의 재질(적힌 차례). 자리를 정하지 못했으면 비었다 */
+  parts: { name: string; word?: true }[];
+  cuts?: LayerPlanes | LayerFold;
+  /** 켜의 자리를 정하지 못한 까닭(사전 열쇠) */
+  why?: string;
+  /** 굽거나 꺾인 벽: 켜의 경계를 셈한 형상. 화면의 그물은 원호를 성기게 나눠 켜의 경계와 맞지 않는다. 입체마다의 삼각형(아홉 수씩)과, 거기 더하면 장면 좌표가 되는 자리 */
+  solids?: Float64Array[];
+  at?: [number, number, number];
+}
 export interface OverlapPart {
   volume: number;
   pairs: number;

@@ -13,7 +13,7 @@
  *   한쪽 포트는 attachPool로 모델 워커에, 다른 쪽은 GeomPortMessage로 그 형상 워커에 준다.
  */
 import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel } from '../contracts';
-import type { ColorByResult, ElementInfo, ExtrasPart, LapSolid, Measuring, OverlapRows, PlanSymbols, ScheduleResult, ShapeOverlap, ShapeQuantity } from '../contracts';
+import type { ColorByResult, DrawnLayers, ElementInfo, ExtrasPart, LapSolid, Measuring, OverlapRows, PlanSymbols, ScheduleResult, ShapeOverlap, ShapeQuantity } from '../contracts';
 import { uiText } from './screen';
 
 /** 워커가 갖춰야 할 것(Worker의 일부 — 시험의 가짜 워커도 이 꼴) */
@@ -259,6 +259,10 @@ export class ModelClient {
   /** 겹친 부피를 여기서 셈할 형상들(62차 — 간섭 탭) */
   solids(ids: Uint32Array, watch?: Watch): Promise<LapSolid[]> {
     return this.gauged<LapSolid[]>({ q: 'solids', ids }, watch);
+  }
+  /** 도면에 나눠 그릴 켜의 자리(71차 — 층 평면·단면 DXF) */
+  layers(ids: Uint32Array, watch?: Watch): Promise<(DrawnLayers | null)[]> {
+    return this.gauged<(DrawnLayers | null)[]>({ q: 'layers', ids }, watch);
   }
   /** 형상을 셈해야 하는 질의: 워커가 잠깐씩 나눠 셈하고 진행을 답하면 다시 묻는다(사이사이 다른 질의가 끼어든다). 그만두면 Cancelled */
   private async gauged<T extends object>(q: Query, watch?: Watch): Promise<T> {

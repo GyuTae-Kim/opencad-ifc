@@ -88,6 +88,8 @@ export const OVERLAY_HINT = '연 모형 위에 다른 IFC 파일을 보기만으
 export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소를 자른 단면선과 해치, 그 아래로 보이는 모서리, 문 열림, 계단 오름 화살표, 위쪽의 보·지붕(파선), 방의 번호·이름·면적을 IFC 클래스별 도면층의 DXF로 저장합니다. 층 목록에서 「평면」을 켜면 쓸 수 있습니다.';
 /** 「단면 DXF로 저장」 곁 안내(툴팁, 18차). 쓸 수 있는 때(축 단면·섹션 박스)와 섹션 박스는 고른 면 하나에서 상자 안만 그린다는 것까지 */
 export const SECTION_DXF_HINT = '단면 메뉴의 단면이나 섹션 박스가 켜졌을 때 보이는 요소를 그 단면에서 자른 단면선과 해치, 그 너머로 보이는 모서리, 방의 번호·이름을 IFC 클래스별 도면층의 DXF로 저장합니다. 섹션 박스는 고른 면 하나에서 상자 안만 그립니다.';
+/** 「DXF에 켜 나눠 그리기」 곁 안내(툴팁, 71차) */
+export const LAYERS_HINT = '층 평면과 단면 DXF에서 재질의 켜가 적힌 벽·바닥·지붕을 켜 사이의 선으로 나누고, 해치를 재질마다의 도면층에 둡니다. 켜의 자리를 알 수 없는 요소는 한 덩어리로 그리고 수를 알립니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -258,6 +260,8 @@ export class IfcApp {
   private pressed: Pick3d | null = null;
   /** 층 평면·단면 DXF를 만드는 중(19차 — 큰 모형은 나눠 만들어 그 사이 다시 누를 수 있다) */
   private dxfBusy = false;
+  /** 층 평면·단면 DXF에 켜를 나눠 그린다(71차 — 문서 메뉴에서 켠다. 화면을 닫을 때까지 남는다) */
+  private dxfLayers = false;
   /** 「이슈」 탭(BCF, 38차 — 처음 열 때 나눠 받는다) */
   private issueStart: Promise<BcfPanel | null> | null = null;
   /** 비교 탭(39차). 탭을 처음 열 때 나눠 받는다 */
@@ -1937,6 +1941,7 @@ export class IfcApp {
           { label: '층 평면 DXF로 저장', title: PLAN_DXF_HINT, run: () => void this.savePlanDxf(), disabled: this.planned === null },
           // 축 단면·섹션 박스가 켜졌을 때만(18차)
           { label: '단면 DXF로 저장', title: SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: [null, 'plan'].includes(sectionKind(this.viewer?.sections ?? [])) },
+          { label: 'DXF에 켜 나눠 그리기', title: LAYERS_HINT, checked: this.dxfLayers, toggle: true, run: () => (this.dxfLayers = !this.dxfLayers) },
           // 주소로 연 문서만(끌어 놓기·파일 고르기로 연 문서는 주소가 없다)
           ...(this.sourceUrl ? [{ label: '링크 복사', run: () => this.copyLink() }] : []),
           'sep',
@@ -2300,6 +2305,8 @@ export class IfcApp {
           // 방 글자(36차 — 37차부터 단면에도): 실 클래스는 기본으로 숨어 있으므로 클래스를 숨긴 것과 상관없이, 그 방을 따로 숨겼거나 격리 밖이면 뺀다
           (id) => !vis.hidden.has(id) && !vis.ghosted(id) && (!vis.isolated || vis.isolated.has(id)),
           (ids) => this.client.planSymbols(ids).catch(() => null),
+          // 켜(71차): 형상을 재는 동안 문서를 바꾸면 그만둔다
+          this.dxfLayers ? (ids) => this.client.layers(ids, { stopped: () => b !== this.builder }).catch((e: unknown) => (b === this.builder ? Promise.reject(e) : null)) : undefined,
         )
         .finally(() => {
           clearTimeout(wait);
@@ -2314,6 +2321,7 @@ export class IfcApp {
       trackExport('dxf');
       this.notify('info', j.saved(out.counts));
       if (out.counts.tight) this.notify('warn', dxf.tightText(out.counts.tight));
+      if (out.counts.split !== undefined) this.notify(out.counts.whole ? 'warn' : 'info', dxf.layersText(out.counts));
     } catch (e) {
       if (model === this.model) this.notify('error', () => saveErrorText(e));
     }
