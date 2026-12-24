@@ -73,9 +73,11 @@
  *     미국 CAD 표준에서 이 선만 이르는 이름은 찾지 못했다(PATT가 벽의 단열재 · 해치 · 채움을 이른다는 것은 검색 요지).
  *   · 도면층 이름에는 < > / \ " : ; ? * | , = ' `를 쓰지 못하고 255자까지다(AutoCAD 도움말의 검색 요지 — 쪽은 열리지 않아 읽지 못했다). 그런 글자는 _로 바꾸고, ASCII 밖 글자는 방 글자처럼
  *     \U+XXXX로 적는다. AutoCAD는 이름의 크고 작은 글자를 가르지 않으므로, 바꾼 뒤 같아지는 재질에는 -2 · -3을 붙여 다른 재질이 한 도면층에 섞이지 않게 한다.
- * 벽 치수(72차 walldims.ts — 문서 메뉴의 「층 평면 DXF에 벽 치수 넣기」를 켰을 때만): 층 평면에서 바깥벽의 귀 · 개구부의 옆 · 안벽의 자리 사이와 전체를 IfcWall-DIMS 도면층에. 꼴은 격자 치수와 같다.
+ * 벽 치수(72차 walldims.ts — 문서 메뉴의 「DXF에 치수 넣기」를 켰을 때만): 층 평면에서 바깥벽의 귀 · 개구부의 옆 · 안벽의 자리 사이와 전체를 IfcWall-DIMS 도면층에. 꼴은 격자 치수와 같다.
  *   켜지 않았으면 도면이 전과 바이트까지 같다.
- * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 절단 높이 위 → 문 열림 → 계단 오름 → 켜 사이의 선 → 단면선 → 격자 축선 → 격자 치수선 → 벽 치수선 → 방 글자 → 축 이름 → 격자 치수 값 → 벽 치수 값.
+ * 층 높이(73차 levelmarks.ts — 같은 항목을 켰을 때만): 세로로 자른 단면의 바깥에 층마다의 이름과 높이를 IfcBuildingStorey-IDEN 도면층에, 층 사이의 치수를 IfcBuildingStorey-DIMS 도면층에.
+ *   꼬리는 격자의 이름과 치수를 따랐다.
+ * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 절단 높이 위 → 문 열림 → 계단 오름 → 켜 사이의 선 → 단면선 → 격자 축선 → 격자 치수선 → 벽 치수선(층 사이의 치수선) → 층 높이의 선 → 방 글자 → 축 이름 → 격자 치수 값 → 벽 치수 값 → 층의 이름과 높이.
  * 근거는 Autodesk 「DXF Reference」(AutoCAD DXF 도움말)만 — 읽은 쪽: 「Writing a DXF File」(LTYPE 표는 LAYER 표보다 앞, 끝은 EOF),
  * 「HEADER Section Group Codes」($ACADVER AC1015 = AutoCAD 2000, $HANDSEED = 다음에 쓸 핸들, $INSUNITS 0 단위 없음 · 1 in · 2 ft · 4 mm · 5 cm · 6 m ·
  * 7 km · 10 yd · 14 dm …, $MEASUREMENT 0 영국식 · 1 미터법), 「About Symbol Table Group Codes」(표 머리 0/2/5/100 AcDbSymbolTable/70, LTYPE 표는 늘 LAYER 표보다 앞,
@@ -85,14 +87,16 @@
  * 글은 ASCII만(도면층 이름은 IFC 클래스 이름 — 그 밖 글자는 _, 방 글자는 \U+XXXX) · 줄 끝 CRLF · 그룹 코드는 AutoCAD가 쓰는 꼴처럼 세 칸 오른쪽 맞춤.
  * 좌표는 모형 좌표(원점 이동 shift를 되돌린 파일 좌표)·모형 길이 단위이고, 소수 자리는 10 µm까지(mm 2자리, m 5자리 — 장면 그물이 float32라 그 아래는 잡음).
  */
+export { floorsOf } from './levelmarks';
 import type { DrawnLayers, ExpressId, GridLines, ModelIndexData, PlanSymbols } from '../contracts';
 import { beyondSteps } from './beyond';
 import { doorSwings, swingPoints } from './doorswing';
-import { fmtCount, lengthDecimals } from './format';
+import { fmtCount, fmtLength, lengthDecimals } from './format';
 import { cutPlan, DRAWING_AXES, growBounds, planElements, type CutAxis, type CutElement, type CutOptions, type PlanCut, type PlanLine, type SceneMesh } from './plancut';
 import { stairClimbs } from './planmarks';
 import { gridAxes, gridCuts } from './griddraw';
 import { drawLayers } from './layerdraw';
+import { levelMarks, type Floors, type LevelCounts } from './levelmarks';
 import { roomTexts, type TextLine } from './roomtext';
 import { BOX_IDS, PLAN_CUT_HEIGHT, planCutZ, sectionKind } from './section';
 import { degText } from './sectionturn';
@@ -125,8 +129,10 @@ export interface DrawingCounts {
   /** 켜를 나눠 그린 요소 수와, 켜의 자리를 알 수 없어 한 덩어리로 둔 요소 수(71차 — 켜를 나눠 그릴 때만) */
   split?: number;
   whole?: number;
-  /** 바깥벽 치수(72차 — 벽 치수를 넣을 때만): 치수를 둔 쪽의 수 · 값의 수 · 두지 못한 바깥벽의 면의 수 · 건물을 두르지 않는 벽의 수 */
+  /** 바깥벽 치수(72차 — 층 평면에 치수를 넣을 때만): 치수를 둔 쪽의 수 · 값의 수 · 두지 못한 바깥벽의 면의 수 · 건물을 두르지 않는 벽의 수 */
   walls?: { sides: number; values: number; bare: number; loose: number };
+  /** 층 높이(73차 — 단면에 치수를 넣을 때만). 세로로 자른 단면이 아니면 null */
+  levels?: LevelCounts | null;
 }
 /** 저장한 뒤 알림 */
 export const planSavedText = (c: DrawingCounts): string =>
@@ -159,6 +165,22 @@ export const wallsText = ({ sides, values, bare, loose }: NonNullable<DrawingCou
   ...(bare ? [['warn', `바깥벽의 ${fmtCount(bare)}개 면에는 치수를 넣지 않았습니다. 굽었거나, 다른 벽에 가려 밖에서 곧게 보이지 않거나, 놓을 자리가 없거나, 형상이 닫히지 않은 면입니다.`] as ['warn', string]] : []),
   ...(loose ? [['warn', `벽 ${fmtCount(loose)}개는 건물을 두르지 않아 어느 쪽이 바깥인지 알 수 없습니다. 이 벽에는 치수를 넣지 않았습니다.`] as ['warn', string]] : []),
 ];
+/** 단면에 치수 넣기를 켜고 저장했을 때의 알림들(73차). 놓지 않은 것은 까닭과 수를, 놓은 높이가 파일이나 도면의 다른 값과 다르면 어느 쪽을 적었는지 말한다. unit은 모형의 길이 단위 */
+export function levelsText(c: LevelCounts | null, unit: ModelIndexData['lengthUnit']): ['info' | 'warn', string][] {
+  if (!c) return [['info', '층 높이는 세로로 자른 단면에만 넣습니다.']];
+  const out: ['info' | 'warn', string][] = [];
+  if (c.values) out.push(['info', `단면의 바깥에 층 높이 ${fmtCount(c.marks)}개와 층 사이의 치수 ${fmtCount(c.values)}개를 넣었습니다.`]);
+  else if (c.marks) out.push(['info', `단면의 바깥에 층 높이 ${fmtCount(c.marks)}개를 넣었습니다.`]);
+  else if (!c.unknown && !c.crammed) out.push(['warn', '이 단면에는 높이를 적을 층이 없습니다.']);
+  if (c.moved) out.push(['warn', `층 ${fmtCount(c.moved)}개는 파일에 적힌 높이(Elevation)가 층이 놓인 자리와 다릅니다. 도면에는 놓인 자리의 높이를 적었습니다.`]);
+  if (c.off) out.push(['info', `층 ${fmtCount(c.off)}개는 자른 바닥판의 윗면이 층 높이와 다릅니다(가장 큰 차이 ${fmtLength(c.most, unit)}). 도면에는 층 높이를 적었습니다.`]);
+  if (c.unknown) out.push(['warn', `층 ${fmtCount(c.unknown)}개는 높이를 확인할 수 없어 넣지 않았습니다. 높이가 적혀 있지 않거나, 적힌 높이에 그 층의 바닥이나 벽이 없는 층입니다.`]);
+  if (c.behind) out.push(['info', `층 ${fmtCount(c.behind)}개는 자른 자리에 없고 그 너머로만 보여 높이를 넣지 않았습니다.`]);
+  if (c.crammed) out.push(['warn', `건물 ${fmtCount(c.crammed)}채는 옆에 자리가 없어 층 높이를 넣지 않았습니다. 섹션 박스로 그 건물만 담아 저장하면 들어갑니다.`]);
+  return out;
+}
+/** 치수 넣기를 켜고 저장했을 때의 알림들: 층 평면이면 벽 치수, 단면이면 층 높이 */
+export const sizesText = (c: DrawingCounts, unit: ModelIndexData['lengthUnit']): ['info' | 'warn', string][] => (c.walls ? wallsText(c.walls) : c.levels === undefined ? [] : levelsText(c.levels, unit));
 /** 섹션 박스에서 자를 면을 고르는 메뉴 이름(18차) */
 export const BOX_FACE_MENU = '자를 섹션 박스 면';
 /**
@@ -303,6 +325,7 @@ const layersOf = (cut: PlanCut, mats = hatchLayers(cut)): string[] => [
   ...(cut.rooms ?? []).map((e) => layerOf(e.layer, ROOM_LAYER)),
   ...(cut.grids ?? []).flatMap((e) => [layerOf(e.layer, GRID_LAYER), ...(e.tags.length ? [layerOf(e.layer, ROOM_LAYER)] : []), ...(e.dims ? [layerOf(e.layer, DIM_LAYER)] : [])]),
   ...(cut.dims ? [layerOf(cut.dims.layer, DIM_LAYER)] : []),
+  ...(cut.levels ? [layerOf(cut.levels.layer, ROOM_LAYER)] : []),
 ];
 
 /** 방 글자의 글자 모양 이름 */
@@ -465,7 +488,7 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   put(0, 'ENDTAB');
   // 글자 모양 Standard(높이 0 = 정하지 않음, 너비 비 1, 글꼴 txt)
   const rooms = cut.rooms ?? [];
-  const styles = [['Standard', 'txt'], ...(rooms.length || cut.dims || grids.some((e) => e.tags.length || e.dims) ? [[ROOM_STYLE, 'arial.ttf']] : [])] as [string, string][];
+  const styles = [['Standard', 'txt'], ...(rooms.length || cut.dims || cut.levels || grids.some((e) => e.tags.length || e.dims) ? [[ROOM_STYLE, 'arial.ttf']] : [])] as [string, string][];
   t = table('STYLE', styles.length);
   for (const [name, font] of styles) {
     record('STYLE', t, 'AcDbTextStyleTableRecord', name);
@@ -609,11 +632,13 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   for (const e of grids) for (const l of e.lines) draw(l, layerOf(e.layer, GRID_LAYER), 128);
   for (const e of grids) for (const l of e.dims?.lines ?? []) draw(l, layerOf(e.layer, DIM_LAYER));
   for (const l of cut.dims?.lines ?? []) draw(l, layerOf(cut.dims!.layer, DIM_LAYER));
+  for (const l of cut.levels?.lines ?? []) draw(l, layerOf(cut.levels!.layer, ROOM_LAYER));
   const texts: [string, TextLine[]][] = [
     ...rooms.map((e): [string, TextLine[]] => [layerOf(e.layer, ROOM_LAYER), e.lines]),
     ...grids.map((e): [string, TextLine[]] => [layerOf(e.layer, ROOM_LAYER), e.tags]),
     ...grids.map((e): [string, TextLine[]] => [layerOf(e.layer, DIM_LAYER), e.dims?.texts ?? []]),
     ...(cut.dims ? [[layerOf(cut.dims.layer, DIM_LAYER), cut.dims.texts] as [string, TextLine[]]] : []),
+    ...(cut.levels ? [[layerOf(cut.levels.layer, ROOM_LAYER), cut.levels.texts] as [string, TextLine[]]] : []),
   ];
   for (const [layer, list] of texts)
     for (const l of list) {
@@ -806,7 +831,7 @@ export function planCounts(cut: PlanCut): DrawingCounts {
  * above(21차)는 그 보·지붕을 다른 층에서도 찾는 범위: include가 참이고 맨 아래가 장면 높이 top보다 낮은 것(맨 위 주석)
  * rooms(36차)는 글자를 넣을 방(IfcSpace)인지 — 보이는 요소가 아니어도 된다. 방만 있고 그릴 형상이 없으면 전처럼 null
  * named(37차)는 단면(symbols가 없는 도면)에서 그 방들의 번호·이름을 받는 길
- * sized(72차)가 참이면 바깥벽의 치수를 더한다(층 평면만 — walldims.ts). 거짓이면 도면이 전과 바이트까지 같다
+ * sized(72차)가 참이면 치수를 더한다: 층 평면에는 바깥벽의 치수(walldims.ts), 세로로 자른 단면에는 층 높이(73차 levelmarks.ts — 요소가 든 층 floors를 주면). 거짓이면 도면이 전과 바이트까지 같다
  * layered(71차)를 주면 해치가 있는 요소들의 켜를 받아 나눠 그린다(받는 동안 문서를 바꿨으면 null을 받는다). 주지 않으면 도면이 전과 바이트까지 같다
  */
 export async function cutDxf(
@@ -821,6 +846,7 @@ export async function cutDxf(
   named?: (ids: Uint32Array) => Promise<PlanSymbols | null>,
   layered?: (ids: Uint32Array) => Promise<(DrawnLayers | null)[] | null>,
   sized = false,
+  floors?: Floors,
 ): Promise<{ text: string; counts: DrawingCounts } | null> {
   // 비스듬한 평면(55차)이면 형상을 그 틀로 옮겨 축 단면으로 자른다
   const F = cut.frame;
@@ -829,6 +855,8 @@ export async function cutDxf(
     return F ? turnElements(F, list) : list;
   };
   const elements = gather(include);
+  // 층 높이를 적을 수 있는 단면: 도면의 세로가 모형의 높이다
+  const upright = (cut.axis ?? 2) !== 2 && (!F || Math.hypot(F[2]![0]!, F[2]![1]!) < 1e-7);
   if (F) cut = turnCut(cut, elements);
   const plan = cutPlan(elements, cut);
   let from = performance.now();
@@ -873,7 +901,8 @@ export async function cutDxf(
     if (!over) return null;
     plan.overhead = over.beyond;
   }
-  const said = symbols || !spaces.length ? extra : await named?.(Uint32Array.from(spaces, (e) => e.id));
+  const storeys = sized && !symbols && upright ? (floors?.ids ?? []) : [];
+  const said = symbols || !(spaces.length || storeys.length) ? extra : await named?.(Uint32Array.from([...spaces.map((e) => e.id), ...storeys]));
   if (!live()) return null;
   if (said?.rooms) {
     const { texts, tight } = roomTexts(spaces, cut, said);
@@ -891,14 +920,18 @@ export async function cutDxf(
   // 바깥벽 치수: 켜를 나누기 전의 잘린 면에서, 격자의 이름과 치수를 비켜
   const made = sized && symbols ? wallDims({ ...plan, fills }, cut, coordDecimals(cut.toMetre)) : null;
   if (made?.sides) plan.dims = made;
-  for (const l of [...(plan.grids ?? []).flatMap((e) => [...e.lines, ...(e.dims?.lines ?? [])]), ...(plan.dims?.lines ?? [])]) grow(l.points);
-  for (const l of [...(plan.rooms ?? []).flatMap((e) => e.lines), ...(plan.grids ?? []).flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(plan.dims?.texts ?? [])]) {
+  // 층 높이: 단면의 바깥에, 격자를 비켜
+  const levels = storeys.length && said?.levels ? levelMarks(plan, fills, elements, scene.products, layer, said.levels, floors!, cut, coordDecimals(cut.toMetre)) : null;
+  if (levels?.counts.marks) Object.assign(plan, { levels: levels.tags, ...(levels.dims.texts.length ? { dims: levels.dims } : {}) });
+  for (const l of [...(plan.grids ?? []).flatMap((e) => [...e.lines, ...(e.dims?.lines ?? [])]), ...(plan.dims?.lines ?? []), ...(plan.levels?.lines ?? [])]) grow(l.points);
+  for (const l of [...(plan.rooms ?? []).flatMap((e) => e.lines), ...(plan.grids ?? []).flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(plan.dims?.texts ?? []), ...(plan.levels?.texts ?? [])]) {
     const [c, s] = turnOf(l).map(Math.abs) as [number, number];
     const [w, h] = [(l.width * c + l.height * s) / 2, (l.width * s + l.height * c) / 2];
     grow([l.x - w, l.y - h, l.x + w, l.y + h]);
   }
   const walls = sized && symbols ? { walls: { sides: made?.sides ?? 0, values: made?.texts.length ?? 0, bare: made?.bare ?? 0, loose: made?.loose ?? 0 } } : {};
-  const counts = { ...planCounts(plan), ...parted, ...walls };
+  const heights = sized && floors && !symbols && (levels || !upright) ? { levels: levels?.counts ?? null } : {};
+  const counts = { ...planCounts(plan), ...parted, ...walls, ...heights };
   return counts.lines + counts.beyond + counts.overhead ? { text: planDxf(plan, cut.toMetre), counts } : null;
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TREE_HAS_GEOMETRY, TREE_OPENING, TREE_SPACE, TREE_SPATIAL } from '../../../src/contracts';
+import { storeyHeights } from '../../../src/ifc/model/spatial';
 import { classList, containerOf, layerList, spatialTree, storeyOf, typeList, UNASSIGNED_CLS, UNASSIGNED_NAME } from '../../../src/ifc/model';
 import { FakeStore } from './fakeStore';
 import { IFC4_SAMPLE } from './fixtures';
@@ -128,6 +129,22 @@ describe('공간 트리(IFC2X3·IFC4X3·프로젝트 없음)', () => {
     const s = ifc4x3();
     const st = spatialTree(s, { placement: (id) => (id === 130 ? [0, 0, 12.5] : null) });
     expect(st.storeys[0]!.elevation).toBe(12.5);
+  });
+
+  it('층에 적힌 높이(73차 — 단면 DXF): 층 목록의 높이와, 건물의 0.00에 Elevation을 더한 것을 함께', () => {
+    // 건물을 10 m 들어 올렸고, 2층의 배치(13.2)는 Elevation(3000 mm)과 200 mm 다르다
+    const s = ifc4();
+    spatialTree(s, { placement: (id) => ({ 120: [0, 0, 10], 130: [0, 0, 10], 131: [0, 0, 13.2] } as Record<number, [number, number, number]>)[id] ?? null });
+    const [first, second] = storeyHeights(s, [130, 131]);
+    expect(first).toEqual({ id: 130, name: 'Level 1', z: 10, said: 10, base: 10, placed: true, house: 120, hall: 'Building A' });
+    expect([second!.z, second!.said, second!.placed]).toEqual([13.2, 13, true]);
+    // 배치가 높이를 싣지 않으면 적힌 높이다. 배치도 Elevation도 없으면 모른다
+    const flat = ifc4();
+    spatialTree(flat, { placement: () => [0, 0, 0] });
+    expect(storeyHeights(flat, [131]).map((h) => [h.z, h.placed])).toEqual([[3, false]]);
+    const bridge = ifc4x3();
+    spatialTree(bridge);
+    expect(storeyHeights(bridge, [130])[0]).toMatchObject({ z: NaN, said: NaN, base: 0, placed: false });
   });
 
   it('프로젝트가 없으면 뿌리 없이 「미배정」만', () => {

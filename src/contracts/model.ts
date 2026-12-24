@@ -199,4 +199,11 @@ export interface PlanSymbols {
   rooms?: { id: ExpressId; number: string; name: string; area?: { name: string; text: string } }[];
   /** 모형의 넓이 단위(rooms와 함께) */
   areaUnit?: { symbol: string; toSI: number };
+  /** ids에 든 층마다 파일에 적힌 높이(73차). 층을 묻지 않았으면 없다 */
+  levels?: StoreyHeight[];
 }
+/**
+ * 층에 적힌 높이(73차 단면 DXF — 모형 좌표 z, m). z는 층 목록과 같은 바닥, said는 건물의 0.00에 Elevation을 더한 것(둘 다 적지 않았으면 NaN), base는 건물의 0.00(건물의 배치).
+ * placed는 그 건물의 층들이 배치에 높이를 싣는지(아니면서 Elevation도 없는 층은 높이가 적히지 않은 것이다). house·hall은 든 건물의 id와 이름(건물이 없으면 0과 빈 글)
+ */
+export interface StoreyHeight { id: ExpressId; name: string; z: number; said: number; base: number; placed: boolean; house: ExpressId; hall: string }

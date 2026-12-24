@@ -1,0 +1,423 @@
+/**
+ * 단면 DXF의 층 높이(73차, 순수 — DOM 없음): 세로로 자른 단면의 바깥에 층마다의 이름과 높이, 층 사이의 치수, 맨 아래층에서 맨 위층까지의 치수를 놓는다.
+ * 앱은 메뉴의 「DXF에 치수 넣기」를 켰을 때만 부른다(dxf.ts cutDxf). 치수 줄의 꼴은 벽 치수와 같다(walldims.ts chainsOf).
+ *
+ * - 자리는 층 바닥의 모형 높이(층 목록 · 층 평면과 같은 셈 — 모델의 storeyHeights)이고, 도면의 세로 좌표가 모형의 높이라 그대로 놓인다. 도면에 그린 바닥판에서 재지 않는다
+ * - 적는 값은 파일의 Elevation이다. 명세(IfcBuildingStorey)의 Elevation은 건물의 0.00에서 잰 높이라 모형의 높이와 기준이 다를 수 있으므로, 건물마다 기준 하나(datum)를 정해 모든 층에 같게 쓴다:
+ *   그래서 두 층에 적은 값의 차이는 늘 도면에서 잰 거리와 같다. 기준은 1 m 넘게 떨어진 층이 둘 넘게 함께 가리키는 것이고(해발로 적은 파일도 적힌 값 그대로), 그런 것이 없으면
+ *   명세의 뜻대로 건물의 배치다(단위를 잘못 적었거나 모두 0으로 둔 파일). 그 기준에서 어긋난 층은 놓인 자리의 높이를 적고 센다(moved)
+ *   (IFC4.3 문서의 IfcBuildingStorey를 읽음: Elevation은 알리는 값이고 자리는 배치가 정한다. 마감 바닥인지 구조 바닥인지는 말하지 않는다. IFC4.3이 대신 쓰라는 Pset_BuildingStoreyCommon의 두 높이는 읽지 않는다)
+ * - 결정(2026-12-25): 층의 높이에 그 층의 것이 없으면 놓지 않고 센다(unknown) — 틀린 높이를 적는 것이 가장 나쁘다. 벽 · 기둥 · 문 · 방의 밑이나 바닥판이 0.5 m 안에 있어야 하고(fits),
+ *   설비만 든 층은 층의 자리에 걸치면 되고, 윗층의 바닥판만 든 층은 같은 높이에 바닥이 있는 다른 층이 없으면 된다. 요소가 하나도 없는 층(지붕층)은 건물이 한 줄이고 어긋난 층이 없고 다른 층과 1 m 넘게 떨어져 있고 그 높이에 다른 층의 바닥판이나 벽의 끝이 있을 때만 놓는다
+ * - 자른 바닥판의 윗면이 층 높이와 1 mm 넘게 다르면(마감 두께) 그대로 두고 수와 가장 큰 차이를 말한다(off). 마감을 따로 그려 그 윗면이 맞으면 다르지 않다
+ * - 결정(2026-12-25): 바닥판의 두께와 천장 아래의 높이는 줄로 놓지 않는다. 한 단면에 두께와 윗면이 다른 바닥판이 여럿 걸리는데(단차, 계단참, 발코니), 바깥의 줄은 어느 바닥판을 잰 것인지 보이지 못한다
+ * - 어느 층을 놓는지: 이 단면에서 잘린 층과, 요소가 없는 데(트인 홀)를 지났지만 앞뒤로 요소가 있는 층. 너머로만 보이는 층은 다른 동일 수 있어 놓지 않고 센다(behind).
+ *   아무 층도 자르지 않은 면(입면도)이면 보이는 쪽의 층 모두. 섹션 박스면 상자의 위아래 안에 든 층만
+ * - 묶음: 도면의 가로에서 겹쳐 선 층들끼리 한 줄이다(stacks). 층의 높이가 다른 두 동이나 반 층씩 어긋난 건물을 한 줄에 섞으면 층 사이의 치수가 어느 동의 것도 아니게 된다.
+ *   층의 높이가 같은 동은 한 줄로 합쳐 이름을 함께 적는다. 줄이 하나면 단면의 왼쪽, 둘이면 양쪽이고, 더 있으면 동 사이에 자리가 있을 때만 놓는다(없으면 센다 — crammed).
+ *   건물이 다르면 줄마다 위에 건물의 이름을 적는다
+ * - 이웃한 층이 가까우면(구조 바닥과 마감 바닥을 다른 층으로 적은 파일) 글을 위아래로 벌리고 꺾은 선으로 잇는다. 세모와 선의 첫머리는 늘 참된 높이에 있다
+ * - 일의 양: 요소의 수, 도면의 선의 수 × 줄의 수, 줄마다 층의 수 × 바닥판 윗면의 수
+ */
+import type { ExpressId, StoreyHeight } from '../contracts';
+import { TREE_SPATIAL } from '../contracts';
+import { loopArea } from './beyond';
+import { DIM, GAP } from './griddraw';
+import { cutSide, DRAWING_AXES, drawingSign, overlaps, type CutElement, type CutOptions, type PlanCut, type PlanLine } from './plancut';
+import { widthOf, type TextLine } from './roomtext';
+import type { TreeModel } from './tree';
+import { chainsOf, FIRST } from './walldims';
+
+/** 그린 층 높이의 수와 층 사이 치수의 수, 적힌 높이가 놓인 자리와 다른 층(moved) · 바닥판의 윗면이 다른 층(off, 가장 큰 차이 most m) · 놓지 않은 층(unknown · behind) · 놓지 않은 동(crammed) */
+export interface LevelCounts {
+  marks: number;
+  values: number;
+  moved: number;
+  off: number;
+  most: number;
+  unknown: number;
+  behind: number;
+  crammed: number;
+}
+
+/** 층 사이 치수(dims)와 층 높이 표시(tags — 세모와 선, 이름과 높이) */
+export interface LevelMarks {
+  dims: { layer: string; lines: PlanLine[]; texts: TextLine[] };
+  tags: { layer: string; lines: PlanLine[]; texts: TextLine[] };
+  counts: LevelCounts;
+}
+
+/** 요소가 어느 층에 들었는지(겹쳐 든 층이면 모두), 건물에 든 것인지(대지에 바로 든 지형 · 나무가 아닌지) */
+export interface Floors {
+  ids: readonly ExpressId[];
+  of(id: ExpressId): ExpressId[];
+  housed(id: ExpressId): boolean;
+}
+export function floorsOf(storeys: readonly { id: ExpressId }[], tree: TreeModel): Floors {
+  const ids = storeys.map((s) => s.id);
+  const known = new Set(ids);
+  const over = (id: ExpressId): number[] => {
+    const out: number[] = [];
+    for (let n = tree.nodeOf(id); n >= 0; n = tree.t.parent[n]!) out.push(n);
+    return out;
+  };
+  return {
+    ids,
+    of: (id) => over(id).flatMap((n) => (known.has(tree.t.ids[n]!) ? [tree.t.ids[n]!] : [])),
+    housed: (id) => over(id).some((n) => tree.t.ids[n]! > 0 && tree.t.flags[n]! & TREE_SPATIAL && !/^Ifc(Site|Project)$/.test(tree.className(n))),
+  };
+}
+
+const LAYER = 'IfcBuildingStorey';
+/** 도면의 것과 같은 높이로 보는 차이, 층의 바닥으로 보는 차이, 요소가 없는 층이 다른 층에서 떨어져야 하는 거리(m) */
+const SAME = 1e-3;
+/** 한 표시로 합치는 층들의 높이 차이(m) — 도면 좌표를 적는 자리 */
+const HAIR = 1e-5;
+const NEAR = 0.5;
+const APART = 1;
+/** 바닥판(위아래 어디든)과, 바닥에 서는 것(밑)의 클래스 */
+const FLAT = /^Ifc(Slab|Roof|Footing|Stair|Ramp)/;
+const STANDS = /^Ifc(Wall|Column|CurtainWall|Door|Space|Furni)/;
+/** 층 높이 글의 줄 사이(m), 세모의 반 너비와 높이, 줄에서 글까지, 벌린 글까지 꺾은 길이 */
+const PITCH = DIM * 1.6;
+const [WING, RISE, STEM, SLANT] = [0.1, 0.17, 0.35, 0.2];
+
+type P2 = [number, number];
+/** 층에 든 요소의 위아래(모형 높이 m) */
+interface Held {
+  kind: 'flat' | 'stands' | '';
+  lo: number;
+  hi: number;
+}
+
+/**
+ * 높이 p가 이 층의 바닥일 수 있는지(맨 위 주석): 2면 거기 바닥이나 벽이 있고, 1이면 윗층의 바닥판만 들어 어긋나지는 않는다.
+ * next는 다음 층의 높이(모르면 Infinity), vague면 어디에도 적히지 않은 높이(건물의 0.00으로 본 것)라 바닥이 꼭 거기 있어야 한다
+ */
+function fits(own: readonly Held[], p: number, next: number, vague: boolean): 0 | 1 | 2 {
+  const flats = own.filter((e) => e.kind === 'flat');
+  const stands = own.filter((e) => e.kind === 'stands');
+  const near = vague ? 5 * SAME : NEAR;
+  if (stands.some((e) => Math.abs(e.lo - p) <= near) || flats.some((e) => e.lo <= p + near && e.hi >= p - near)) return 2;
+  if (stands.length || vague || next === Infinity) return 0;
+  if (flats.length) return flats.some((e) => e.lo <= next + NEAR && e.hi >= next - NEAR) ? 1 : 0;
+  // 설비만 든 층
+  return own.some((e) => e.lo <= next + NEAR && e.hi >= p - NEAR) ? 2 : 0;
+}
+
+/** 층 하나: 모형 높이 p(모르면 NaN)와 적을 값(m) */
+interface Level {
+  id: ExpressId;
+  name: string;
+  p: number;
+  value: number;
+  moved: boolean;
+  house: ExpressId;
+  hall: string;
+  /** 요소가 하나도 없는 층 */
+  bare: boolean;
+}
+
+/** 건물 하나의 층들의 높이와 적을 값(맨 위 주석) */
+function levelsOf(list: readonly StoreyHeight[], held: ReadonlyMap<ExpressId, readonly Held[]>): Level[] {
+  const zs = [...new Set(list.map((h) => h.z).filter(Number.isFinite))].sort((a, b) => a - b);
+  const tall = zs.length > 1 ? zs.slice(1).reduce((m, z, i) => Math.max(m, z - zs[i]!), 0) : Infinity;
+  // 층이 하나뿐인 건물은 견줄 다음 층이 없다
+  const next = (p: number): number => zs.find((z) => z > p + NEAR) ?? (list.length > 1 ? p + tall : p + 5);
+  const seen = list.map((h) => {
+    const own = held.get(h.id) ?? [];
+    const vague = !h.placed && Number.isNaN(h.said);
+    const sure = (p: number): number => (Number.isFinite(p) ? (own.length ? fits(own, p, next(p), vague) : vague ? 0 : 2) : 0);
+    const p = [h.z, h.said].find(sure) ?? NaN;
+    return { h, bare: !own.length, p, weak: sure(p) === 1 };
+  });
+  // 윗층의 바닥판만 든 층이 바닥이 있는 다른 층과 같은 높이면, 높이를 잘못 적은 지붕층일 수 있다
+  for (const s of seen) if (s.weak && seen.some((o) => !o.weak && !o.bare && Math.abs(o.p - s.p) < APART)) s.p = NaN;
+  const broken = seen.some((s) => !s.bare && Number.isNaN(s.p));
+  if (broken) for (const s of seen) if (s.bare) s.p = NaN;
+  // 적힌 값의 기준마다, 그 기준을 가리키는 높이의 수. 1 m 안에 모인 층들은 하나로 센다: 단위를 잘못 적은 파일에서 높이가 비슷한 두 동의 층은 저절로 같은 기준을 가리킨다
+  const bases: { at: number; n: number; last: number }[] = [];
+  for (const { h, p } of seen.filter((s) => Number.isFinite(s.p - s.h.said)).sort((a, b) => a.p - b.p)) {
+    const at = p - (h.said - h.base);
+    const b = bases.find((x) => Math.abs(x.at - at) <= SAME);
+    if (!b) bases.push({ at, n: 1, last: p });
+    else if (p - b.last >= APART) (b.n++, (b.last = p));
+  }
+  const most = bases.reduce((m, b) => Math.max(m, b.n), 0);
+  const best = bases.filter((b) => b.n === most);
+  const datum = most > 1 && best.length === 1 ? best[0]!.at : list[0]!.base;
+  return seen.map(({ h, p, bare }) => ({ id: h.id, name: h.name || `#${h.id}`, p, value: p - datum, moved: Number.isFinite(h.said) && Math.abs(p - (h.said - h.base) - datum) > SAME, house: h.house, hall: h.hall || (h.house ? `#${h.house}` : ''), bare }));
+}
+
+/** 도면에서 차지하는 네모(m) */
+type Box = [x0: number, y0: number, x1: number, y1: number];
+const grown = (b: Box | undefined, [x0, y0, x1, y1]: Box): Box => (b ? [Math.min(b[0], x0), Math.min(b[1], y0), Math.max(b[2], x1), Math.max(b[3], y1)] : [x0, y0, x1, y1]);
+
+/** 겹쳐 선 층들의 묶음: 가로로 이어진 구간마다 거기 있는 층들 가운데 더 큰 묶음에 들지 않는 것. 처마나 발코니만큼(끝에서 1 m) 겹친 것은 겹친 것으로 보지 않는다 */
+function stacks(list: readonly { level: Level; box: Box }[]): { levels: Level[]; at: number }[] {
+  const ends = list.flatMap(({ level, box }) => {
+    const d = Math.min(1, (box[2] - box[0]) / 4) - 1e-6;
+    return [{ x: box[0] + d, on: true, level }, { x: box[2] - d, on: false, level }];
+  });
+  ends.sort((a, b) => a.x - b.x || Number(b.on) - Number(a.on));
+  const out: { levels: Level[]; at: number }[] = [];
+  const live = new Set<Level>();
+  // 들어온 뒤 처음 나가는 자리에서만 묶음이 가장 크다
+  ends.forEach(({ x, on, level }, i) => {
+    if (on) return void live.add(level);
+    if (ends[i - 1]!.on) out.push({ levels: [...live], at: (ends[i - 1]!.x + x) / 2 });
+    live.delete(level);
+  });
+  return out;
+}
+
+/** 한 줄에 놓을 높이 하나와 거기 있는 층들 */
+interface Row {
+  p: number;
+  value: number;
+  levels: Set<Level>;
+}
+interface Column {
+  rows: Row[];
+  /** 도면의 가로에서 이 묶음이 선 자리 */
+  at: number;
+  /** 묶음의 층들이 차지하는 네모 */
+  box: Box;
+}
+
+function rowsOf(levels: readonly Level[]): Row[] {
+  const out: Row[] = [];
+  for (const l of [...levels].sort((a, b) => a.p - b.p)) {
+    const last = out[out.length - 1];
+    if (last && l.p - last.p <= HAIR) last.levels.add(l);
+    else out.push({ p: l.p, value: l.value, levels: new Set([l]) });
+  }
+  return out;
+}
+
+/** 다른 묶음의 이어진 한 토막과 높이와 값이 모두 같은 묶음은 거기에 합친다. 왼쪽부터 늘어놓는다 */
+function merged(columns: readonly Column[]): Column[] {
+  const out: Column[] = [];
+  const same = (a: Row, b: Row | undefined): boolean => !!b && Math.abs(a.p - b.p) <= HAIR && Math.abs(a.value - b.value) <= HAIR;
+  for (const c of [...columns].sort((a, b) => b.rows.length - a.rows.length)) {
+    const first = (o: Column): number => o.rows.findIndex((r) => same(c.rows[0]!, r));
+    const host = out.find((o) => first(o) >= 0 && c.rows.every((r, i) => same(r, o.rows[first(o) + i])));
+    if (!host) {
+      out.push(c);
+      continue;
+    }
+    c.rows.forEach((r, i) => r.levels.forEach((l) => host.rows[first(host) + i]!.levels.add(l)));
+    [host.at, host.box] = [Math.min(host.at, c.at), grown(host.box, c.box)];
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** 이름들(같은 이름은 한 번) */
+const joined = (names: Iterable<string>): string => [...new Set(names)].filter(Boolean).join(' · ');
+
+/** 오름차순의 자리들을 gap 넘게 벌린다(옮긴 거리의 제곱의 합이 가장 작게) */
+export function spread(at: readonly number[], gap: number): number[] {
+  const runs: { sum: number; n: number }[] = [];
+  at.forEach((y, i) => {
+    let run = { sum: y - i * gap, n: 1 };
+    while (runs.length && runs[runs.length - 1]!.sum / runs[runs.length - 1]!.n > run.sum / run.n) {
+      const last = runs.pop()!;
+      run = { sum: last.sum + run.sum, n: last.n + run.n };
+    }
+    runs.push(run);
+  });
+  return runs.flatMap(({ sum, n }) => Array.from({ length: n }, () => sum / n)).map((v, i) => (Math.abs(v + i * gap - at[i]!) < 1e-9 ? at[i]! : v + i * gap));
+}
+
+/**
+ * 세로로 자른 단면(plan)의 층 높이. elements는 자른 요소들(cut의 틀), all은 숨긴 것까지 모든 요소의 장면 상자, fills는 켜로 나누기 전의 해치 영역,
+ * digits는 도면 좌표의 소수 자리(dxf.ts coordDecimals)
+ */
+export function levelMarks(
+  plan: Pick<PlanCut, 'elements' | 'beyond' | 'grids'>,
+  fills: NonNullable<PlanCut['fills']>,
+  elements: readonly CutElement[],
+  all: Iterable<readonly [ExpressId, { bbox: ArrayLike<number> }]>,
+  layer: (id: ExpressId) => string,
+  heights: readonly StoreyHeight[],
+  floors: Floors,
+  cut: CutOptions,
+  digits: number,
+): LevelMarks {
+  const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
+  const { clip } = cut;
+  const up = cut.shift[2] ?? 0;
+  const out: LevelMarks = {
+    dims: { layer: LAYER, lines: [], texts: [] },
+    tags: { layer: LAYER, lines: [], texts: [] },
+    counts: { marks: 0, values: 0, moved: 0, off: 0, most: 0, unknown: 0, behind: 0, crammed: 0 },
+  };
+  const { counts } = out;
+
+  // 층마다 든 요소들의 위아래와, 건물마다의 층 높이
+  const held = new Map<ExpressId, Held[]>(floors.ids.map((id) => [id, []]));
+  for (const [id, { bbox }] of all) {
+    if (!(bbox[5]! >= bbox[2]!)) continue;
+    const cls = layer(id);
+    for (const s of floors.of(id)) held.get(s)!.push({ kind: FLAT.test(cls) ? 'flat' : STANDS.test(cls) ? 'stands' : '', lo: bbox[2]! + up, hi: bbox[5]! + up });
+  }
+  const houses = new Map<ExpressId, StoreyHeight[]>();
+  for (const h of heights) houses.get(h.house)?.push(h) ?? houses.set(h.house, [h]);
+
+  // 층마다 도면에서 차지하는 네모: 잘린 선, 자르지 않았으면 평면이 지나는 요소들의 상자
+  const hollow = new Set(elements.filter((e) => e.empty).map((e) => e.id));
+  const boxOf = (l: PlanLine): Box => l.points.reduce<Box>((b, v, i) => ((b[i % 2] = Math.min(b[i % 2]!, v * k)), (b[2 + (i % 2)] = Math.max(b[2 + (i % 2)]!, v * k)), b), [Infinity, Infinity, -Infinity, -Infinity]);
+  const drawn = (list: PlanCut['beyond']): Map<ExpressId, Box> => {
+    const m = new Map<ExpressId, Box>();
+    for (const e of list ?? []) if (!hollow.has(e.id)) for (const s of floors.of(e.id)) for (const l of e.lines) m.set(s, grown(m.get(s), boxOf(l)));
+    return m;
+  };
+  const past = drawn(plan.beyond);
+  const shown = drawn(plan.elements);
+  // 아무 층도 자르지 않은 면은 입면도다: 보이는 쪽에 요소가 있는 층 모두(커튼월에 가린 층까지)
+  const facade = !shown.size;
+  const axis = cut.axis!;
+  const [ua, va] = DRAWING_AXES[axis]!;
+  const far = cut.z - cutSide(cut) * (cut.depth ?? Infinity);
+  const wide = new Map<ExpressId, number[]>();
+  for (const { id, bbox: b, empty } of elements) {
+    if (!b || empty || (clip && !overlaps(b, clip, ua, va)) || (facade && !(b[axis]! < Math.max(cut.z, far) && b[axis + 3]! > Math.min(cut.z, far)))) continue;
+    for (const s of floors.of(id)) if (!shown.has(s)) wide.set(s, (wide.get(s) ?? [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]).map((v, i) => (i < 3 ? Math.min(v, b[i]!) : Math.max(v, b[i]!))));
+  }
+  for (const [s, b] of wide) {
+    if (!facade && !(b[axis]! < cut.z && b[axis + 3]! > cut.z)) continue;
+    const at = (v: number): number => (v + (cut.shift[ua] ?? 0)) * drawingSign(cut);
+    const [p, q] = [at(clip ? Math.max(b[ua]!, clip[0]) : b[ua]!), at(clip ? Math.min(b[ua + 3]!, clip[2]) : b[ua + 3]!)];
+    shown.set(s, [Math.min(p, q), b[va]! + up, Math.max(p, q), b[va + 3]! + up]);
+  }
+  const inBox = (p: number): boolean => Number.isFinite(p) && (!clip || (p >= clip[1] + up - SAME && p <= clip[3] + up + SAME));
+
+  const columns: Column[] = [];
+  const known = new Map<ExpressId, Level>();
+  for (const list of houses.values()) {
+    const levels = levelsOf(list, held);
+    for (const l of levels) known.set(l.id, l);
+    const here = levels.filter((l) => shown.has(l.id));
+    if (!here.length) continue;
+    counts.unknown += here.filter((l) => Number.isNaN(l.p)).length;
+    const own = here.filter((l) => inBox(l.p));
+    const sets = own.length ? stacks(own.map((level) => ({ level, box: shown.get(level.id)! }))) : [];
+    const whole = here.reduce<Box | undefined>((b, l) => grown(b, shown.get(l.id)!), undefined)!;
+    // 요소가 없는 층: 다른 층에 담은 것이라도 그 높이에 바닥판이나 벽의 끝이 있어야 한다
+    const stood = (p: number): boolean => list.some((h) => held.get(h.id)!.some((e) => (e.kind === 'flat' ? e.lo <= p + NEAR && e.hi >= p - NEAR : e.kind === 'stands' && (Math.abs(e.lo - p) <= NEAR || Math.abs(e.hi - p) <= NEAR))));
+    for (const l of levels) {
+      if (!l.bare || !(Number.isNaN(l.p) || inBox(l.p))) continue;
+      if (!sets.length) sets.push({ levels: [], at: (whole[0] + whole[2]) / 2 });
+      if (sets.length > 1 || sets[0]!.levels.some((o) => Math.abs(o.p - l.p) < APART) || !(l.p >= whole[1] - NEAR && l.p <= whole[3] + NEAR) || !stood(l.p)) counts.unknown++;
+      else sets[0]!.levels.push(l);
+    }
+    for (const { levels: set, at } of sets) if (set.length) columns.push({ rows: rowsOf(set), at, box: set.reduce<Box | undefined>((b, l) => (shown.has(l.id) ? grown(b, shown.get(l.id)!) : b), undefined) ?? whole });
+  }
+  const list = merged(columns);
+  const halls = new Set(list.flatMap((c) => c.rows.flatMap((r) => Array.from(r.levels, (l) => l.house))));
+
+  // 자른 바닥판의 윗면(가로 변 가운데 속이 아래인 것)
+  const tops: { y: number; x0: number; x1: number; slab: boolean }[] = [];
+  for (const e of fills) {
+    if (!/^Ifc(Slab|Covering)/.test(e.layer)) continue;
+    for (const [p] of e.regions) {
+      const ccw = loopArea(p!) > 0;
+      for (let i = 0, j = p!.length - 2; i < p!.length; j = i, i += 2) {
+        const [x0, y0, x1, y1] = [p![j]! * k, p![j + 1]! * k, p![i]! * k, p![i + 1]! * k];
+        if (Math.abs(y1 - y0) <= SAME / 10 && Math.abs(x1 - x0) >= 0.3 && x1 < x0 === ccw) tops.push({ y: y1, x0: Math.min(x0, x1), x1: Math.max(x0, x1), slab: /^IfcSlab/.test(e.layer) });
+      }
+    }
+  }
+
+  const places = Math.max(0, digits - 1);
+  const say = (v: number): string => String(Number((v / k).toFixed(places)));
+  const signed = (v: number): string => (say(v) === '0' ? '±0' : `${v > 0 ? '+' : ''}${say(v)}`);
+  const meets = (a: Box, b: Box): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  /** 건물에 든 것의 선들 */
+  const lines = [...plan.elements, ...(plan.beyond ?? [])].filter((e) => floors.housed(e.id)).flatMap((e) => e.lines);
+  /** 선의 토막들이 차지하는 네모 */
+  const eachBox = (see: (b: Box) => void): void => {
+    for (const { points: p, closed } of lines)
+      for (let i = closed ? 0 : 2; i < p.length; i += 2) {
+        const j = (i || p.length) - 2;
+        see([Math.min(p[i]!, p[j]!) * k, Math.min(p[i + 1]!, p[j + 1]!) * k, Math.max(p[i]!, p[j]!) * k, Math.max(p[i + 1]!, p[j + 1]!) * k]);
+      }
+  };
+  /** 비켜 갈 것: 격자의 축선과 이름, 먼저 놓은 줄 */
+  const grid: Box[] = (plan.grids ?? []).flatMap((g) => [...g.lines.map(boxOf), ...g.tags.map((t): Box => [(t.x - t.width / 2) * k, (t.y - t.height / 2) * k, (t.x + t.width / 2) * k, (t.y + t.height / 2) * k])]);
+  const taken: Box[] = [];
+
+  /** 묶음 하나를 side 쪽에 놓는다. outer면 단면의 바깥이라 늘 자리가 있고, 아니면 동 사이가 비어 있을 때만 */
+  const put = ({ rows, box }: Column, side: -1 | 1, outer: boolean): boolean => {
+    const ys = rows.map((r) => r.p);
+    const at = spread(ys, PITCH);
+    const slant = at.some((y, i) => y !== ys[i]) ? SLANT : 0;
+    const names = rows.map((r) => `${joined(Array.from(r.levels, (l) => l.name))} ${signed(r.value)}`);
+    const title = halls.size > 1 && list.length > 1 ? joined(rows.flatMap((r) => Array.from(r.levels, (l) => l.hall))) : '';
+    const wide = (s: string): number => widthOf(s) * DIM;
+    const marks = ys.map((t) => ({ t, w: 0 }));
+    const chains = marks.length > 1 ? chainsOf({ n: [side, 0], u: [0, 1] }, marks, say) : null;
+    // 줄에서 바깥으로: 치수 줄, 세모, 글
+    const head = chains ? chains.depth : FIRST;
+    const text = head + STEM + slant + GAP / 2;
+    const end = text + [...names, title].reduce((m, s) => Math.max(m, wide(s)), 0) + GAP / 2;
+    const [low, high] = [Math.min(chains?.lo ?? ys[0]!, at[0]!) - GAP, Math.max(chains?.hi ?? ys[0]!, at[at.length - 1]! + DIM * (title ? 3 : 1.5)) + GAP];
+    // 건물의 바깥 면(바깥쪽이 +)
+    let base = -Infinity;
+    if (outer) eachBox((b) => void (b[1] < high && b[3] > low && (base = Math.max(base, side > 0 ? b[2] : -b[0]))));
+    base = Math.max(base, side > 0 ? box[2] : -box[0]);
+    const band = (): Box => (side > 0 ? [base + GAP, low, base + end, high] : [-base - end, low, -base - GAP, high]);
+    if (outer) while (grid.some((g) => meets(g, band()))) base += 0.25;
+    else {
+      let free = ![...grid, ...taken].some((g) => meets(g, band()));
+      if (free) eachBox((b) => void (free &&= !meets(b, band())));
+      if (!free) return false;
+    }
+    taken.push(band());
+    const X = (w: number): number => (side * (base + w)) / k;
+    const draw = (to: LevelMarks['dims'], closed: boolean, ...p: P2[]): void => void to.lines.push({ points: p.flatMap(([w, y]) => [X(w), y / k]), closed });
+    for (const m of marks) m.w = base;
+    chains?.draw(
+      base,
+      false,
+      (...p) => void out.dims.lines.push({ points: p.flatMap(([x, y]) => [x / k, y / k]), closed: false }),
+      (l) => void out.dims.texts.push({ ...l, x: l.x / k, y: l.y / k, height: l.height / k, width: l.width / k }),
+    );
+    const write = (s: string, y: number): void => void out.tags.texts.push({ text: s, x: X(text + wide(s) / 2), y: y / k, height: DIM / k, width: wide(s) / k });
+    rows.forEach(({ p }, i) => {
+      const [y, long] = [at[i]!, text + wide(names[i]!) + GAP / 2];
+      draw(out.tags, true, [head + STEM / 2 - WING, p + RISE], [head + STEM / 2 + WING, p + RISE], [head + STEM / 2, p]);
+      draw(out.tags, false, [head, p], ...(y === p ? [] : [[head + STEM, p], [head + STEM + SLANT, y]] as P2[]), [long, y]);
+      write(names[i]!, y + DIM * 0.8);
+    });
+    if (title) write(title, at[at.length - 1]! + DIM * 2.4);
+    return true;
+  };
+
+  const placed = new Set<Row>();
+  const order = list.map((c, i): [Column, number] => [c, i]).sort(([, i], [, j]) => Number(i > 0 && i < list.length - 1) - Number(j > 0 && j < list.length - 1));
+  for (const [c, i] of order) {
+    const ok = !i ? put(c, -1, true) : i === list.length - 1 ? put(c, 1, true) : put(c, -1, false) || put(c, 1, false);
+    if (!ok) {
+      counts.crammed++;
+      continue;
+    }
+    for (const r of c.rows) {
+      placed.add(r);
+      const near = tops.filter((t) => t.x1 > c.box[0] && t.x0 < c.box[2] && Math.abs(t.y - r.p) <= NEAR);
+      const gap = near.reduce((m, t) => (t.slab ? Math.min(m, Math.abs(t.y - r.p)) : m), Infinity);
+      if (gap === Infinity || near.some((t) => Math.abs(t.y - r.p) <= SAME)) continue;
+      counts.off++;
+      // 그물이 float32라 0.1 mm까지만
+      counts.most = Math.max(counts.most, Math.round(gap * 1e4) / 1e4);
+    }
+  }
+  counts.marks = placed.size;
+  counts.values = out.dims.texts.length;
+  counts.moved = new Set([...placed].flatMap((r) => [...r.levels].filter((l) => l.moved))).size;
+  for (const id of past.keys()) {
+    const l = known.get(id);
+    if (l && !shown.has(id) && inBox(l.p) && ![...placed].some((r) => Math.abs(r.p - l.p) <= SAME)) counts.behind++;
+  }
+  return out;
+}
