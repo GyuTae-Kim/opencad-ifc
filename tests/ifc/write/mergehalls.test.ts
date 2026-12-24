@@ -81,7 +81,7 @@ describe('같은 건물·대지 묶기(63차)', () => {
     expect(up.says[0]!.groupShift).toBeUndefined();
     // 옮긴 높이를 적었으므로 못 적는다는 말도 없다
     expect(up.says[0]!.storey).toBeUndefined();
-    expect((await joined([arch, bare], ['storey'], [], [turned(0, [0, 0, 1.5])])).says[0]).toMatchObject({ storey: 2 });
+    expect((await joined([arch, bare], ['storey'], [], [turned(0, [0, 0, 1.5])])).says[0]).toMatchObject({ liftHall: 1 });
   });
 
   it('자리가 5 mm보다 멀거나, 적힌 기준 높이·위경도·대지가 다르거나, 이름이 같은 건물이 둘이면 저절로 묶지 않고 까닭을 말한다', async () => {
@@ -171,6 +171,52 @@ describe('같은 건물·대지 묶기(63차)', () => {
     expect(m.list.some((p) => p.type === 'IFCPOSTALADDRESS')).toBe(false);
     const bridge = (mark: number): string => append(make({ mark, schema: 'IFC4X3_ADD2', site: false, houses: [] }).text, `#90001=IFCBRIDGE('${mark}${'9'.repeat(21)}',$,'다리',$,$,$,$,$,.ELEMENT.,.ARCHED.);`);
     expect(notes((await merge(bridge(0), [[bridge(1)]], { join: ALL })).parts[0]!.notes)).toEqual({ '건물 group': 0, group: 0 });
+  });
+
+  it('배치가 없는 건물은 옮긴 자리를 배치로 받고, 건물 없이 붙은 층은 Elevation을 옮긴 만큼 다시 적는다(65차)', async () => {
+    const arch: Spec = { mark: 0, lands: [LAND], houses: [H('본관', [F('1층'), F('2층', 3000)])] };
+    // 구조: m로 적었고 건물에도 층에도 배치가 없다. 1.5 m 올려 겹쳤다
+    const frame: Spec = { mark: 1, unit: 'm', lands: [{ name: '구조' }], houses: [{ name: '별동', z: 0, bare: true, floors: [F('1F', 0, { seat: 'none' }), F('2F', 3000, { seat: 'none' })] }] };
+    // 설비: ft로 적었고 층이 프로젝트에 바로 붙어 있다. 0.5 m 내려 겹쳤다
+    const pipes: Spec = { mark: 2, unit: 'ft', site: false, houses: [{ name: null, z: 0, floors: [F('B1', -3000), F('M1', 609.6, { seat: 'none' })] }] };
+    const said = (m: Awaited<ReturnType<typeof joined>>): string[] => m.list.filter((p) => p.type === 'IFCBUILDINGSTOREY').map((p) => plainArgs(p)[9]!);
+    for (const join of [[], ALL]) {
+      const m = await joined([arch, frame, pipes], join, [], [turned(0, [0, 0, 1.5]), turned(0, [0, 0, -0.5])]);
+      // 건물의 0이 1500으로 올라갔으므로 구조 층의 Elevation은 적힌 그대로다. 설비는 -3000 - 500, 609.6 - 500
+      expect(said(m)).toEqual(['0.', '3000.', '0.', '3000.', '-3500.', '109.6']);
+      expect(m.listed).toEqual({ '1층': 0, '2층': 3000, '1F': 1500, '2F': 4500, B1: -3500, M1: 109.6 });
+      expect(m.says[0]).toMatchObject({ liftHall: 1 });
+      expect(m.detail('liftHall')).toBe('별동');
+      expect(m.says[1]).toMatchObject({ liftRise: 2 });
+      expect(m.detail('liftRise', 1)).toBe('B1 -3000 → -3500 mm, M1 609.6 → 109.6 mm');
+      for (const n of m.says) expect(n.storey).toBeUndefined();
+    }
+    // 옆으로만 옮기거나 겹친 그대로면 적지 않는다
+    const flat = await joined([arch, frame, pipes], [], [], [turned(90, [4, 2, 0])]);
+    expect(said(flat)).toEqual(['0.', '3000.', '0.', '3000.', '-3000.', '609.6']);
+    for (const n of flat.says) expect(Object.keys(n).filter((c) => /^lift|^storey/.test(c))).toEqual([]);
+    // 층의 배치가 모두 0에 있고 요소가 높이를 싣는 파일: 옮기면 층의 배치도 0이 아니게 되어, 다시 열면 배치의 높이로 읽힌다
+    const carried = await joined([arch, { ...pipes, houses: [{ name: null, z: 0, floors: [F('B1', -3000, { seat: 'flat' }), F('M1', 600, { seat: 'flat' })] }] }], [], [], [turned(0, [0, 0, 1.5])]);
+    expect(carried.says[0]).toMatchObject({ liftRise: 2, storey: 2 });
+    expect(carried.detail('storey')).toBe('B1 -1500 → 1500 mm, M1 2100 → 1500 mm');
+  });
+
+  it('건물 없이 붙은 층은 파일이 달라도 한데 읽히므로, 앞에 담은 층의 높이가 달라지는 것도 말한다(65차)', async () => {
+    const free = (mark: number, floors: Floor[], unit: Spec['unit'] = 'mm'): Spec => ({ mark, unit, site: false, houses: [{ name: null, z: 0, floors }] });
+    // 층의 배치는 0에 있고 Elevation만 적힌 파일과, 층의 배치가 높이를 싣는 파일
+    const [flat, seated] = [free(0, [F('B1', -250, { seat: 'flat' })]), free(1, [F('RF', 3000)], 'm')];
+    const last = free(2, [F('M1', 600, { seat: 'flat' })], 'ft');
+    for (const join of [[], ALL]) {
+      const m = await joined([flat, seated, last], join);
+      // 층 하나의 배치가 높이를 실으면 모두 배치에서 읽는다: B1은 0, M1도 0. 이미 말한 B1은 셋째 파일에서 다시 말하지 않는다
+      expect(m.listed).toEqual({ B1: 0, RF: 3000, M1: 0 });
+      expect([m.detail('storey'), m.detail('storey', 1)]).toEqual(['B1 -250 → 0 mm', 'M1 600 → 0 mm']);
+      const back = await joined([{ ...seated, mark: 0, unit: 'mm' }, { ...flat, mark: 1 }], join);
+      expect([back.listed, back.detail('storey')]).toEqual([{ RF: 3000, B1: 0 }, 'B1 -250 → 0 mm']);
+      // 배치가 모두 0에 있는 파일끼리는 Elevation으로 읽히고, 건물에 든 층은 다른 파일의 층과 섞이지 않는다
+      const calm = await joined([flat, { ...flat, mark: 1 }, { mark: 2, lands: [LAND], houses: [H('본관', [F('1층', 900, { seat: 'flat' })])] }], join.filter((r) => r !== 'storey'));
+      for (const n of calm.says) expect([n.storey, n.groupShift]).toEqual([undefined, undefined]);
+    }
   });
 
   it('대지·건물·층을 무작위로 지은 파일 둘셋을 묶어도 요소마다의 층과 자리, 남는 것마다의 세트와 관계와 바깥, 층의 높이, 창이 말하는 수가 표와 같다', async () => {

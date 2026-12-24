@@ -146,8 +146,8 @@ describe('길이의 단위가 다른 파일', () => {
     expect(m.parts.map((p) => [notes(p.notes).context, p.stops])).toEqual([[1, []], [undefined, []]]);
     const contexts = list.filter((p) => p.type === 'IFCGEOMETRICREPRESENTATIONCONTEXT');
     expect(contexts.map((p) => plainArgs(p)[3])).toEqual(['1.E-5', '1.E-2']);
-    // 층의 높이는 어느 파일에서 왔든 3 m다
-    expect(list.filter((p) => p.type === 'IFCBUILDINGSTOREY').map((p) => Number(plainArgs(p)[9]))).toEqual([0, 3000, 0, 3000, 0, 3000]);
+    // 층의 높이는 어느 파일에서 왔든 3 m다. 건물 없이 붙은 층이라 파일을 올린 3 m와 6 m가 더해진다
+    expect(list.filter((p) => p.type === 'IFCBUILDINGSTOREY').map((p) => Number(plainArgs(p)[9]))).toEqual([0, 3000, 3000, 6000, 6000, 9000]);
   });
 
   it('매개변수로 자른 곡선과 선형의 형상도 바꿔 적은 뒤에 그대로다', async () => {

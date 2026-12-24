@@ -3,7 +3,7 @@
  * 고른 짝은 이 브라우저에 간직했다가 같은 파일들이나 그 새 판을 다시 겹칠 때 다시 쓴다(64차 — mergememo.ts).
  * 합치기는 파일마다의 워커가 한다(src/ifc/write/merge.ts). 앞에 담은 파일에 따라 번호와 겹치는 GlobalId가 달라지므로 겹친 차례대로 하나씩 살핀다
  */
-import type { ExpressId, MergeBase, MergedFile, MergeLoose, MergeNote, MergePart, MergePlace, MergeRank, MergeSeat, MergeStep, MergeStop } from '../contracts';
+import type { ExpressId, MergeBase, MergedFile, MergeField, MergeKin, MergeLoose, MergeNote, MergePart, MergePlace, MergeRank, MergeSeat, MergeStep, MergeStop } from '../contracts';
 import { saveErrorText } from './client';
 import { data, dialogFrame, h, openDialog } from './dom';
 import { fmtBytes, fmtCount } from './format';
@@ -126,9 +126,58 @@ function hallText({ code, n, of = 0, detail = '' }: MergeNote): string {
       return `건물 안의 건물이나 대지 안의 대지이거나, 프로젝트에 이어지지 않았거나, 종류(CompositionType)가 달라 따로 두는 건물·대지 ${k}개(${detail})`;
   }
 }
-function noteText({ code, n, of = 0, detail = '' }: MergeNote, mapped: boolean): string {
+/** 이름이 같은 재질·분류·도면층에서 다른 칸(65차) */
+const FIELD: Record<MergeField, string> = {
+  name: '이름의 빈칸이나 대소문자',
+  type: 'IFC 클래스',
+  text: '설명',
+  category: '구분(Category)',
+  props: '속성',
+  look: '색',
+  class: '분류나 참조',
+  links: '다른 재질과의 관계나 승인',
+  count: '켜나 구성의 수',
+  order: '켜나 구성의 차례',
+  stuff: '켜나 구성의 재질',
+  thick: '켜의 두께',
+  vent: '켜의 통기',
+  profile: '프로파일',
+  share: '구성의 비율',
+  said: '켜나 구성의 이름·설명·구분·우선순위',
+  source: '출처',
+  edition: '판이나 날짜',
+  parent: '분류 체계나 상위 항목',
+  code: '분류 코드',
+  title: '분류 이름',
+  ident: '식별자(Identifier)',
+  shown: '켜짐·얼림·잠금',
+  style: '스타일',
+  else: '그 밖의 값',
+};
+const APART: Record<MergeKin, (k: string) => string> = {
+  material: (k) => `이름은 같지만 내용이 달라 따로 두는 재질 ${k}개`,
+  build: (k) => `이름은 같지만 내용이 달라 따로 두는 재질의 켜·구성 ${k}개`,
+  class: (k) => `이름은 같지만 내용이 달라 따로 두는 분류 ${k}개`,
+  sheet: (k) => `이름은 같지만 내용이 달라 따로 두는 도면층 ${k}개`,
+};
+/** 무엇이 달라 따로 두는지: 이름마다 다른 칸들 */
+function apartLine({ n, of = 0, kin, unlike = [] }: MergeNote): HTMLElement {
+  // 늘 FIELD에 적은 차례로
+  const words = (fields: readonly MergeField[]): HTMLElement[] => (Object.keys(FIELD) as MergeField[]).filter((f) => fields.includes(f)).flatMap((f, i) => [...(i ? [h('span', {}, ', ')] : []), h('span', {}, FIELD[f])]);
+  return h('p', { class: 'note' }, h('span', {}, APART[kin!](fmtCount(n))), ...unlike.flatMap(([name, fields]) => [' · ', data(name), ' — ', ...words(fields)]), of > unlike.length ? ' …' : '');
+}
+function noteText({ code, n, of = 0, detail = '', per = [] }: MergeNote, mapped: boolean): string {
   const k = fmtCount(n);
   switch (code) {
+    case 'one':
+      return n ? `앞 파일의 것과 하나로 하는 재질 ${fmtCount(per[0]!)}개 · 재질의 켜·구성 ${fmtCount(per[1]!)}개 · 분류 ${fmtCount(per[2]!)}개 · 도면층 ${fmtCount(per[3]!)}개` : '앞 파일과 이름과 내용이 모두 같은 재질·분류·도면층이 없습니다.';
+    case 'oneApart':
+      // apartLine이 이름마다 적는다
+      return '';
+    case 'oneBlank':
+      return `이름이 없어 따로 두는 재질·분류·도면층 ${k}개`;
+    case 'oneHeld':
+      return `옮길 수 없는 참조가 있어 따로 두는 재질의 켜·구성과 분류 ${k}개(${detail})`;
     case 'guid':
       return of ? `앞 파일과 겹쳐 새로 짓는 GlobalId ${k}개(대지·건물·층·실 ${fmtCount(of)}개)` : `앞 파일과 겹쳐 새로 짓는 GlobalId ${k}개`;
     case 'same':
@@ -136,7 +185,11 @@ function noteText({ code, n, of = 0, detail = '' }: MergeNote, mapped: boolean):
     case 'moved':
       return `지금 자리로 옮겨 적는 배치 ${k}개`;
     case 'storey':
-      return `배치가 없어 옮긴 높이를 적지 못하는 층 ${k}개`;
+      return `건물 없이 붙어 있고 층 높이를 요소가 싣고 있어, 다시 열면 층 목록의 높이가 달라지는 층 ${k}개(${detail})`;
+    case 'liftHall':
+      return `배치가 없어 옮긴 자리를 새로 적는 건물 ${k}개(${detail})`;
+    case 'liftRise':
+      return `건물 없이 붙어 있어 옮긴 만큼 Elevation을 다시 적는 층 ${k}개(${detail})`;
     case 'length':
       return `처음 연 파일의 길이 단위로 바꿔 적는 수 ${k}개(${detail})`;
     case 'silent':
@@ -206,7 +259,8 @@ function noteText({ code, n, of = 0, detail = '' }: MergeNote, mapped: boolean):
 export function mergeDialog(host: MergeHost): void {
   let [off, making, begun, turn] = [false, false, false, 0];
   const { dlg, body, foot, close } = dialogFrame('겹친 파일과 합쳐 IFC로 저장', 'merge-dlg', () => (off = true));
-  const [group, halls] = [h('input', { type: 'checkbox' }), h('input', { type: 'checkbox' })];
+  const [group, halls, same] = [h('input', { type: 'checkbox' }), h('input', { type: 'checkbox' }), h('input', { type: 'checkbox' })];
+  same.checked = !!host.memo.same;
   const join = (): MergeRank[] => [...(halls.checked ? (['site', 'building'] as const) : []), ...(group.checked ? (['storey'] as const) : [])];
   const onlyFor = (on: readonly MergeRank[]): void => void ([group.checked, halls.checked] = [on.includes('storey'), on.some((r) => r !== 'storey')]);
   const memo = new MemoPanel(host.memo, [{ key: '', name: host.name, picks: new Map(), ask: host.ask }, ...host.files], { unit: host.unit, alive: host.alive, join, turn: onlyFor, look: () => void look() });
@@ -241,6 +295,8 @@ export function mergeDialog(host: MergeHost): void {
     h('label', { class: 'inline' }, halls, h('span', {}, '이름과 자리가 같은 건물·대지 묶기')),
     line('켜면 그런 것은 앞 파일의 것 하나만 남고, 요소는 제자리에 있습니다. 묶인 것의 이름·GlobalId·이력은 남지 않습니다.', 'hint'),
     line('이름이나 높이·자리가 다른 것도 켠 뒤 파일마다 「직접 짝짓기」에서 골라 묶을 수 있습니다.', 'hint'),
+    h('label', { class: 'inline' }, same, h('span', {}, '이름과 내용이 모두 같은 재질·분류·도면층은 하나로')),
+    line('속성·켜·색·출처와 판이 하나라도 다르면 따로 두고, 무엇이 다른지 파일마다 적습니다.', 'hint'),
     memo.top,
     idle,
     idleHalls,
@@ -263,7 +319,7 @@ export function mergeDialog(host: MergeHost): void {
   /** 차례대로 살피거나(write가 없으면) 조각을 받는다. 그사이 고르기가 바뀌었으면 null */
   const walk = async (write: boolean, live: () => boolean): Promise<{ base: MergeBase; blobs: Blob[]; seen: Seen } | null> => {
     const seen: Seen = new Map();
-    let base = (await host.ask({ do: 'base', join: join() })) as MergeBase;
+    let base = (await host.ask({ do: 'base', join: join(), same: same.checked })) as MergeBase;
     if (!live()) return null;
     own.replaceChildren(...base.stops.map((s) => line(stopText(s), 'note bad')));
     if (base.stops.length) {
@@ -293,13 +349,15 @@ export function mergeDialog(host: MergeHost): void {
         r.about.replaceChildren(line('합칠 수 없는 파일입니다.', 'note bad'), ...part.stops.map((s) => line(stopText(s), 'note bad')));
         continue;
       }
-      r.about.replaceChildren(...(part.notes.length ? part.notes.map((n) => line(n.on ? hallText(n) : noteText(n, host.mapped))) : [line('번호만 옮겨 그대로 담습니다.')]));
+      r.about.replaceChildren(...(part.notes.length ? part.notes.map((n) => (n.code === 'oneApart' ? apartLine(n) : line(n.on ? hallText(n) : noteText(n, host.mapped)))) : [line('번호만 옮겨 그대로 담습니다.')]));
       if (!take) continue;
       base = part.base;
       if (part.blob) blobs.push(part.blob);
     }
     return { base, blobs, seen };
   };
+  /** 간직한 짝을 읽는 동안과 만드는 동안에는 묶기를 잠근다 */
+  const wait = (on: boolean): void => void (group.disabled = halls.disabled = same.disabled = on);
   const failed = (e: unknown): void => msg.replaceChildren(h('span', {}, saveErrorText(e)));
   const look = async (): Promise<void> => {
     const mine = ++turn;
@@ -309,7 +367,8 @@ export function mergeDialog(host: MergeHost): void {
     if (!begun) {
       await memo.ready();
       if (!live()) return;
-      [begun, group.disabled, halls.disabled] = [true, false, false];
+      begun = true;
+      wait(false);
     }
     memo.restore();
     const picked = (hall: boolean): number => rows.reduce((n, { f }) => n + [...f.picks.values()].filter((p) => p.to && !!p.hall === hall).length, 0);
@@ -353,6 +412,10 @@ export function mergeDialog(host: MergeHost): void {
       memo.switched();
       void look();
     });
+  same.addEventListener('change', () => {
+    host.memo.same = same.checked;
+    void look();
+  });
   // 만드는 동안에는 창을 두고 만들기만 그만둔다
   no.addEventListener('click', () => (making ? (off = true) : close()));
   save.addEventListener('click', () => {
@@ -363,7 +426,7 @@ export function mergeDialog(host: MergeHost): void {
       c.disabled = true;
       for (const b of boxes) b.lock(true);
     }
-    group.disabled = halls.disabled = true;
+    wait(true);
     memo.lock(true);
     no.textContent = '그만두기';
     write()
@@ -375,12 +438,11 @@ export function mergeDialog(host: MergeHost): void {
           c.disabled = was[i]!;
           for (const b of boxes) b.lock(false);
         });
-        group.disabled = halls.disabled = false;
+        wait(false);
         memo.lock(false);
       });
   });
-  // 간직한 짝을 읽는 동안에는 묶기를 잠근다
-  group.disabled = halls.disabled = true;
+  wait(true);
   void look();
   openDialog(dlg);
 }

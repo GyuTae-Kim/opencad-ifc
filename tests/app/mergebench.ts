@@ -9,7 +9,7 @@ import { type MergeFile, mergeDialog } from '../../src/app/mergesave';
 import { mergeStep } from '../../src/ifc/write/merge';
 import { opened } from '../ifc/write/mergekit';
 import { make, type Floor, type House, type Spec } from '../ifc/write/storeymake';
-import { tick, until } from './fakes';
+import { turn, until } from './fakes';
 
 /** 이름표마다의 GlobalId */
 export const guidFor = (mark: string): string => `2${mark.replace(/[^\w$]/g, '_').padStart(21, '0').slice(-21)}`;
@@ -104,7 +104,7 @@ export class Bench {
   async ready(): Promise<void> {
     const [save, status] = [this.primary, this.body.querySelector('[role=status]')!];
     await until(() => !this.body.textContent!.includes('살펴보는 중') && (!save.disabled || !!status.textContent));
-    for (let i = 0; i < 4; i++) await tick();
+    for (let i = 0; i < 4; i++) await turn();
   }
   async save(): Promise<string> {
     const [n, undo] = [this.saved.length, steady()];
@@ -129,7 +129,11 @@ export class Bench {
     const [a, b] = all<HTMLInputElement>('.dlg-body > label input', this.body);
     return [a!.checked, b!.checked];
   }
-  async turn(which: 0 | 1): Promise<void> {
+  /** 같은 재질·분류·도면층은 하나로(65차) */
+  get same(): boolean {
+    return all<HTMLInputElement>('.dlg-body > label input', this.body)[2]!.checked;
+  }
+  async turn(which: 0 | 1 | 2): Promise<void> {
     all<HTMLInputElement>('.dlg-body > label input', this.body)[which]!.click();
     await this.ready();
   }
@@ -159,7 +163,7 @@ export class Bench {
     const b = this.button(text, at)!;
     b.focus();
     b.click();
-    for (let i = 0; i < 4; i++) await tick();
+    for (let i = 0; i < 4; i++) await turn();
     await this.ready();
   }
   /** 다시 쓴 짝을 말하는 위쪽 글 */

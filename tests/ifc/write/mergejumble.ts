@@ -190,7 +190,11 @@ export async function round(seed: number, sum: Tally, mixed = false): Promise<vo
   const seen = new Set(first.filter(isRoot).map((p) => plainArgs(p)[0]!));
   const loose: string[] = [...meanings(first, first.filter(isRoot), true, digits)];
   for (const [i, f] of files.slice(1).entries()) {
-    const list = plain(mixed ? plainText(new TextEncoder().encode(wants[i + 1])) : plainText(f));
+    const up = seats[i]!.at[2] * k;
+    // 위아래로 옮긴 파일에서 프로젝트에 바로 붙은 층은 Elevation도 옮긴 만큼 적힌다(65차)
+    const text = plain(mixed ? plainText(new TextEncoder().encode(wants[i + 1])) : plainText(f));
+    const free = new Set(up ? text.filter((p) => p.type === 'IFCRELAGGREGATES' && text.some((q) => q.type === 'IFCPROJECT' && plainArgs(p)[4] === `#${q.id}`)).flatMap((p) => p.refs) : []);
+    const list = text.map((p) => (free.has(p.id) && p.type === 'IFCBUILDINGSTOREY' ? { ...p, text: p.text.replace(/[^,]+(?=\)$)/, (v) => `${Number((Number(v) + up).toFixed({ mm: 6, cm: 7, m: 9 }[unit]))}`.replace(/^[^.]*$/, '$&.')) } : p));
     const roots = list.filter((p) => isRoot(p) && p.type !== 'IFCPROJECT');
     // 더한 파일의 뿌리 개체는 차례가 그대로다
     const mine: Plain[] = [];
