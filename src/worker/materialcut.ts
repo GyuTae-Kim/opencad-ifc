@@ -14,7 +14,7 @@ import { type Axis, type CutWhy, type Layers, type Share, splitLayers } from '..
 import { type Gauge, gaugeShape } from '../app/solidgauge';
 import { curvePoints, Geo, type GeomOptions, mappedInfo, newCaches, partNames, placementMatrix } from '../ifc/geom';
 import type { MaterialForm, MaterialName } from '../ifc/model';
-import { attr, ref, refs, str } from '../ifc/model/util';
+import { attr, isA, ref, refs, str } from '../ifc/model/util';
 import { cross, dot, type M4, mul, normalize, type V3 } from '../kernel/math';
 
 /** 나눈 답(m · m² · m³). shares가 없으면 why. 둘 다 있으면 재질은 하나인데 켜마다의 넓이를 셈하지 못한 까닭(contracts MaterialSplit) */
@@ -38,6 +38,8 @@ export type Piece = Mesh3d & { from: readonly ExpressId[] };
 
 const word = (n: MaterialName): MaterialName => ({ name: n.name, ...(n.word ? { word: true } : {}) });
 const whole = (n: MaterialName, g: Gauge): Cut => ({ shares: [{ ...word(n), volume: g.is.volume!, area: g.is.face ?? NaN }] });
+/** 요소가 선 쪽: 배치의 z축(형상의 좌표) */
+export const upOf = ({ world: m }: ProductJob): V3 => normalize([m[8]!, m[9]!, m[10]!]);
 /** 형상을 다시 만들지 않아도 정해지는 답 */
 export const cutPlain = (form: MaterialForm, g: Gauge): Cut | null => (form.k === 'one' ? whole(form, g) : form.k === 'many' ? { why: 'spot' } : null);
 
@@ -45,7 +47,8 @@ export const cutPlain = (form: MaterialForm, g: Gauge): Cut | null => (form.k ==
 export function* cutMaterials(store: EntityStore, form: MaterialForm, job: ProductJob, opts: GeomOptions, pieces: readonly Piece[], s: Shape, g: Gauge): Generator<void, Cut> {
   const vol = g.is.volume!;
   if (form.k === 'one' || form.k === 'many') return cutPlain(form, g)!;
-  if (form.k === 'parts') return yield* byAspect(store, form.parts, pieces, vol);
+  // 부분마다의 넓은 면도 벽이면 벽으로 잰다: 굽은 벽의 켜 하나가 저마다 굽은 판이다(67차)
+  if (form.k === 'parts') return yield* byAspect(store, form.parts, pieces, vol, (x) => gaugeShape(x, isA(store, job.id, 'IfcWall') ? 'wall' : '', upOf(job)));
   const names = [...new Set(form.layers.map((l) => l.name))];
   const thick = form.layers.map((l) => l.thick * opts.lengthToMetre);
   /** 재질이 하나면 자르지 못해도 부피는 모두 그 재질이다. 켜가 여럿이면 켜마다 더해야 할 넓이는 모른다 */
@@ -68,6 +71,8 @@ export function* cutMaterials(store: EntityStore, form: MaterialForm, job: Produ
     const no = bent && 'why' in bent && (r.why === 'plate' || r.why === 'thick') ? bent : r;
     return failed(no.why, no.why === 'thick' ? { layers: no.layers!, shape: no.shape! } : {});
   }
+  // 켜가 하나면 그 넓이가 곧 요소의 넓은 면이다: 두 셈의 끝자리가 달라 보이지 않게 같은 수를 적는다
+  if (g.bent && form.layers.length === 1) r.shares[0]!.area = g.is.face!;
   return {
     shares: r.shares.map((x, k) => ({ ...word(form.layers[of.indexOf(k)]!), ...x, thick: sums[k]! })),
     ...(r.stack ? { laid: { of: form.layers.map((l, i) => ({ ...word(l), thick: thick[i]! })), stack: r.stack } } : { loose: 'side' }),
@@ -90,12 +95,12 @@ export function aspectPieces(store: EntityStore, parts: readonly { name: string;
 }
 
 /** 이름 붙은 부분마다의 입체를 더한다. 짝을 찾지 못한 입체가 하나라도 있으면 나누지 않는다 */
-function* byAspect(store: EntityStore, parts: readonly { name: string; at: string }[], pieces: readonly Piece[], vol: number): Generator<void, Cut> {
+function* byAspect(store: EntityStore, parts: readonly { name: string; at: string }[], pieces: readonly Piece[], vol: number, measure: (s: Shape) => Generator<void, Gauge>): Generator<void, Cut> {
   const groups = aspectPieces(store, parts, pieces);
   if (!groups) return { why: 'spot' };
   const shares: NonNullable<Cut['shares']> = [];
   for (const [name, list] of groups) {
-    const g = yield* gaugeShape(yield* shapeOf(list), '');
+    const g = yield* measure(yield* shapeOf(list));
     shares.push({ name, volume: g.is.volume ?? NaN, area: g.is.face ?? NaN });
   }
   // 입체 하나의 면을 여러 항목에 나눠 적은 형상은 부분마다 닫혀 있지 않다

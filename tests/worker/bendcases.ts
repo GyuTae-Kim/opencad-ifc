@@ -215,6 +215,19 @@ export function simple(w: Bent): boolean {
 /** 곡선을 y로 뒤집은 것(거울로 놓는 사상 항목) */
 const flip = (c: Curve): Curve => (Array.isArray(c) ? c.map(([x, y]): P2 => [x, -y]) : 'ring' in c ? { ring: [c.ring[0], -c.ring[1], c.ring[2]] } : { arc: [c.arc[0], -c.arc[1], c.arc[2], -c.arc[3], -c.arc[4]] });
 
+/**
+ * 요소의 넓은 면(m²)과 길이(m, 67차)를 적은 벽에서 바로: 두 면의 넓이 가운데 큰 쪽, 두께의 가운데로 옮긴 선의 길이. 비스듬히 자른 끝은 먼 쪽까지라 두께의 절반 × tan만큼 더 나간다.
+ * slack은 원호를 토막으로 나눈 몫만큼 봐주는 비: 곧은 데는 십만분의 일까지 같아야 한다
+ */
+export function wallTruth(w: Bent): { face: number; long: number; slack: number } {
+  const laid = lay(w.legs);
+  const [a, b] = [Math.min(...w.faces), Math.max(...w.faces)];
+  const arcs = offset(w, laid, (a + b) / 2).map((r) => (r.l.k === 'line' ? [r.b - r.a, 0] : [0, (r.b - r.a) * RAD * (r.l.r - (Math.sign(r.l.deg) * (a + b)) / 2)]) as [number, number]);
+  const [line, arc] = [0, 1].map((k) => arcs.reduce((t, x) => t + x[k]!, 0)) as [number, number];
+  const over = (w.ends ?? []).reduce((t, [, cut], i) => t + ('long' in (i ? w.legs.at(-1)! : w.legs[0]!) ? ((b - a) / 2) * Math.abs(Math.tan(cut * RAD)) : 0), 0);
+  return { face: Math.max(sheet(w, laid, a + 1e-3), sheet(w, laid, b - 1e-3)) / 1e6, long: (line + arc + over) / 1000, slack: 1e-5 + (4e-4 * arc) / (line + arc) };
+}
+
 export interface BendCase {
   el: Omit<El, 'g'>;
   /** 벽과 켜: [이름, 두께(mm)]의 적힌 차례 */

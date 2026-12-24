@@ -5,15 +5,16 @@
  * - 부피: 닫힌 입체들의 합. 닫히지 않은 면이 섞였거나 입체끼리 0.1 mm보다 깊게 겹치면 비운다(겹친 곳을 두 번 세지 않는다)
  * - 겉넓이: 그 입체들을 한 덩어리로 보았을 때의 겉. 맞닿은 면은 두 쪽 다 뺀다
  * - 위에서 본 넓이: 위에서 내려다본 그림자의 넓이. 겹친 곳은 한 번만 세므로 닫히지 않은 면에서도 정해진다
- * - 넓은 면 넓이: 납작한 판의 한쪽 면. 가장 넓은 평면 A와 그 방향의 두께 T로 부피가 0.9·A·T 이상이고, A가 겉넓이의 1/3 이상일 때만
+ * - 넓은 면 넓이: 납작한 판의 한쪽 면. 가장 넓은 평면 A와 그 방향의 두께 T로 부피가 0.9·A·T 이상이고, A가 겉넓이의 1/3 이상일 때만. 굽거나 꺾인 벽은 두 면 가운데 넓은 쪽(67차 — wallband.ts)
  * - 길이: 곧은 부재는 옆면들과 나란한 방향(가늘어지는 부재는 두 끝의 자른 면과 수직인 방향)으로 두 끝 사이(그 방향으로 본 윤곽 S로 부피가 0.9·S·길이 이상이고 다른 방향의 1.2배 이상일 때만),
- *   벽은 납작한 판일 때 벽면을 따라 수평으로 두 끝 사이. 떨어진 조각으로 나뉘었으면 비운다. 다른 갈래는 어느 쪽이 길이인지 정해져 있지 않아 비운다
+ *   벽은 납작한 판일 때 벽면을 따라 수평으로 두 끝 사이, 굽거나 꺾인 벽은 두께의 가운데를 따라 두 끝 사이. 떨어진 조각으로 나뉘었으면 비운다. 다른 갈래는 어느 쪽이 길이인지 정해져 있지 않아 비운다
  * - 높이: 가장 낮은 점과 가장 높은 점 사이
  */
 import type { Mesh3d } from 'opencad-viewer3d';
 import type { ShapeKey } from '../contracts';
 import { NO_MATERIAL, NO_PLATE, NO_SHAPE } from '../contracts';
 import { clashOf, type Shape, shapeOf, type Solid, soupTree, treeOf, weld } from './clashgeom';
+import { bandOf } from './wallband';
 
 type V3 = [number, number, number];
 /** 길이를 재는 갈래: 곧은 부재 · 벽 · 그 밖 */
@@ -27,6 +28,7 @@ export const WHY = {
   open: '닫히지 않은 면이 있음',
   overlap: '입체끼리 겹침',
   plate: NO_PLATE,
+  sides: '벽의 두 면을 정할 수 없음',
   bent: '곧은 부재가 아님',
   apart: '떨어진 조각으로 나뉨',
   kind: '어느 쪽이 길이인지 정해지지 않은 클래스',
@@ -44,6 +46,8 @@ export interface Gauge {
   square: boolean;
   /** 납작한 판이면 넓은 면의 법선과 두께(m) — 재질의 켜로 나눌 때(56차) */
   plate?: { n: readonly [number, number, number]; thick: number };
+  /** 굽거나 꺾인 벽으로 잰 것(67차) */
+  bent?: true;
 }
 export const KEYS: readonly ShapeKey[] = ['volume', 'surface', 'plan', 'face', 'length', 'height'];
 
@@ -62,11 +66,13 @@ const FULL = 0.9;
 const SQUARE = 2e-4;
 /** 두께나 단면이 고르다고 보는 부피의 몫 */
 const EVEN = 0.999;
+const UP: Readonly<V3> = [0, 0, 1];
 
 export function* gauge(meshes: readonly Mesh3d[], kind: GaugeKind): Generator<void, Gauge> {
   return yield* gaugeShape(yield* shapeOf(meshes), kind);
 }
-export function* gaugeShape(s: Shape, kind: GaugeKind): Generator<void, Gauge> {
+/** up은 요소가 선 쪽(배치의 z축). 기울여 놓은 굽은 벽에서만 본다 */
+export function* gaugeShape(s: Shape, kind: GaugeKind, up: Readonly<V3> = UP): Generator<void, Gauge> {
   if (!s.tris) return blank('none');
   const soups = [...s.solids, ...(s.sheet ? [s.sheet] : [])].map((x) => x.P);
   const out: Gauge = { is: { height: s.box[5]! - s.box[2]!, plan: yield* shadow(soups, [1, 0, 0], [0, 1, 0]) }, why: {}, flat: false, square: false };
@@ -82,10 +88,24 @@ export function* gaugeShape(s: Shape, kind: GaugeKind): Generator<void, Gauge> {
   const skin = s.area - 2 * sum;
   out.is.surface = skin;
   const plate = yield* plateOf(outer, s.vol, skin);
-  if (plate) {
-    out.is.face = plate.area;
-    out.plate = { n: plate.n, thick: plate.thick };
-  } else off('plate', 'face');
+  if (plate) out.plate = { n: plate.n, thick: plate.thick };
+  // 곧은 벽이면 판의 답과 까닭 그대로다
+  let none: Why = 'plate';
+  if (kind === 'wall' && (!plate || kinked(outer, plate, skin))) {
+    let bent = yield* bandOf(soups, UP, s.vol, skin);
+    if (!bent && Math.hypot(up[0], up[1]) > SQUARE) bent = yield* bandOf(soups, up, s.vol, skin);
+    if (!bent) none = 'sides';
+    else if (bent !== 'straight') {
+      out.bent = true;
+      out.is.face = bent.face;
+      out.square = bent.square;
+      if (bent.long === null) off('apart', 'length');
+      else out.is.length = bent.long;
+      return out;
+    }
+  }
+  if (plate) out.is.face = plate.area;
+  else off(none, 'face');
   out.flat = !!plate && s.vol >= EVEN * plate.area * plate.thick;
   if (kind === 'line') {
     const bar = yield* barOf(outer, s.vol);
@@ -103,7 +123,7 @@ export function* gaugeShape(s: Shape, kind: GaugeKind): Generator<void, Gauge> {
       if (split(soups, d)) off('apart', 'length');
       else out.is.length = hi - lo;
       out.square = out.flat && Math.abs(plate.reach(d) - (hi - lo)) < DEEP;
-    } else off('plate', 'length');
+    } else off(plate ? 'plate' : none, 'length');
   } else off('kind', 'length');
   return out;
 }
@@ -114,6 +134,19 @@ const unit = (a: Readonly<V3>): V3 => {
   const l = Math.hypot(...a) || 1;
   return [a[0] / l, a[1] / l, a[2] / l];
 };
+
+/** 넓은 면과 조금만 기운 면이 겉의 1%를 넘는지: 살짝 굽거나 꺾인 벽도 판의 문턱에 들 수 있다 */
+function kinked(soups: readonly Float64Array[], { n }: Plate, skin: number): boolean {
+  let area = 0;
+  for (const P of soups)
+    for (let o = 0; o < P.length; o += 9) {
+      const f = facing(P, o);
+      const a = Math.hypot(...f);
+      const c = Math.abs(dot(n, ...f));
+      if (a && c > 0.9 * a && Math.hypot(...cross(n, f)) > SQUARE * a) area += a;
+    }
+  return area > 0.01 * skin;
+}
 
 /** 그 방향의 가장 먼 두 끝 */
 function reach(soups: readonly Float64Array[], d: Readonly<V3>): [number, number] {

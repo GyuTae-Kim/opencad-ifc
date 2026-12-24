@@ -1453,6 +1453,7 @@
   "입체끼리 겹침": "Solids overlap each other",
   "납작한 판이 아님": "Not a flat panel",
   "곧은 부재가 아님": "Not a straight member",
+  "벽의 두 면을 정할 수 없음": "Cannot determine the two faces of the wall",
   "떨어진 조각으로 나뉨": "Split into separate pieces",
   "어느 쪽이 길이인지 정해지지 않은 클래스": "Class with no defined length direction",
   "형상에서 셈한 수량": "Quantities from geometry",

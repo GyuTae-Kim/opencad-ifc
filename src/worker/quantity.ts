@@ -18,7 +18,7 @@ import { closeBy, placeOf, type Prints, shapePrint } from '../ifc/compare';
 import { buildProducts, type GeomOptions, planProductJob, productBody, resetGeometrySession } from '../ifc/geom';
 import { materialForm, materialSet, modelUnits, type PathValue, propEntry, setShapeValues, type UnitInfo, wholeOf } from '../ifc/model';
 import { attr, idsOf, isA, ref, refs, withUnit } from '../ifc/model/util';
-import { aspectPieces, type Cut, cutKey, cutMaterials, cutPlain, type Laid, type Piece } from './materialcut';
+import { aspectPieces, type Cut, cutKey, cutMaterials, cutPlain, type Laid, type Piece, upOf } from './materialcut';
 
 /** 원 한 바퀴의 토막(넓이가 (2π/128)²/6 = 0.04% 작다) */
 const ROUND = 128;
@@ -144,7 +144,7 @@ export class QuantityBook {
     }
     const s = yield* shapeOf(built.pieces);
     const from = plus(opts.shift, this.spot(id), -1);
-    made ??= { ...(yield* gaugeShape(s, kind)), cut: built.cut, box: s.box, from };
+    made ??= { ...(yield* gaugeShape(s, kind, upOf(built.job))), cut: built.cut, box: s.box, from };
     this.keep(id, made, twin);
     if (told(made)) return;
     const cut = yield* cutMaterials(store, form!, built.job, opts, built.pieces, s, made);

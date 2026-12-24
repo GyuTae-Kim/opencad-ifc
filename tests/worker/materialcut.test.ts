@@ -145,13 +145,13 @@ describe('schedule with one row per material', () => {
       [AIR_LAYER, 'IfcWall', 1.08, 21.6, 150, 3],
       ['벽돌', 'IfcWall, IfcBuildingElementPart', 1.944, 21.6, 270, 4],
       ['콘크리트', 'IfcWall, IfcColumn, IfcBuildingElementPart', 2.64, 21.6, 300, 6],
-      ['콘크리트 + 단열재', 'IfcWall', 2.304, null, 200, 1],
+      ['콘크리트 + 단열재', 'IfcWall', 2.304, 12, 200, 1],
       [null, 'IfcWall', 0.2, 1, null, 1],
     ]);
     expect(near(by.totals[2] as number, plain.totals[1] as number, 1e-9)).toBe(true);
     // 넓이의 합계는 켜마다의 면을 더한 것이라 요소의 면을 더한 것과 다르다
-    expect([near(by.totals[3] as number, 21.6 * 3 + 1), by.totals[4], by.totals[5]]).toEqual([true, plain.totals[3], els.length]);
-    expect([by.whole, by.nested, by.terms, by.undivided, by.blank]).toEqual([[[plate, 1], [none, 1]], 2, { cols: [0], words: [AIR_LAYER] }, undefined, [[plate, 2], ['입체끼리 겹침', 1]]]);
+    expect([near(by.totals[3] as number, 21.6 * 3 + 12 + 1), by.totals[4], by.totals[5]]).toEqual([true, plain.totals[3], els.length]);
+    expect([by.whole, by.nested, by.terms, by.undivided, by.blank]).toEqual([[[plate, 1], [none, 1]], 2, { cols: [0], words: [AIR_LAYER] }, undefined, [[plate, 1], ['입체끼리 겹침', 1]]]);
     // CSV: 머리와 공기층은 화면 언어로, 재질 이름은 파일 글 그대로
     const csv = scheduleCsv(by, (ko) => `<${ko}>`).split('\r\n');
     expect(csv[0]).toBe(`<나눈 재질>,<클래스>,<${SHAPE_NAMES.volume}> (m³),<${SHAPE_NAMES.face}> (m²),<재질 두께> (mm),<개수>`);
