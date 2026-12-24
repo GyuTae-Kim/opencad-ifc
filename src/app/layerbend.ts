@@ -117,9 +117,12 @@ function arcOf(p: readonly P2[], i: number, j: number, tol: number): Arc | null 
 }
 
 /** 기준선을 곧은 토막과 원호로. fine이면 앱이 원호를 나누는 것보다 잘게 나뉜 것만 원호로 친다: 그보다 굵은 것은 참된 다각형 벽일 수 있다 */
-function piecesOf(p: readonly P2[], tol: number, fine: boolean): Piece[] {
+function piecesOf(p: readonly P2[], tol: number, fine: boolean): { pieces: Piece[]; last: number } {
   const out: Piece[] = [];
+  /** 마지막 토막이 시작하는 점 */
+  let last = 0;
   for (let i = 0; i + 1 < p.length; ) {
+    last = i;
     let arc: Arc | null = null;
     let end = i + 1;
     // 맞는 동안 두 배씩 늘리고, 어긋나면 그 사이를 반씩 좁힌다
@@ -153,7 +156,7 @@ function piecesOf(p: readonly P2[], tol: number, fine: boolean): Piece[] {
     }
     i = end;
   }
-  return out;
+  return { pieces: out, last };
 }
 
 /** 겹친 점과, 곧은 선 위에 놓인 가운데 점을 뺀다 */
@@ -869,11 +872,15 @@ export function* splitBend(soups: readonly Float64Array[], vol: number, l: Bend)
   let old = 0;
   // 원호로 적은 기준선, 짧은 선으로 적으며 반올림한 원호, 꺾은선 그대로의 차례로 본다. 형상과 꼭 맞는 것만 값을 낸다
   for (const [tol, fine] of [[2e-5, false], [1e-3, false], [2e-5, true]] as const) {
-    const pieces = piecesOf(path, tol, fine);
-    if (pieces.length === old) continue;
-    old = pieces.length;
+    const found = piecesOf(path, tol, fine);
+    if (found.pieces.length === old) continue;
+    old = found.pieces.length;
+    const head = tangent(found.pieces[0]!, false);
+    // 닫힌 기준선이 변이나 원호의 가운데에서 시작하면 두 토막으로 갈린다: 마지막 토막에서 시작해 다시 나누면 이음매를 넘어 하나로 이어진다
+    const over = closed && old > 1 ? piecesOf(tidy([...path.slice(found.last, -1), ...path.slice(0, found.last + 1)]), tol, fine).pieces : found.pieces;
+    const pieces = over.length < old ? over : found.pieces;
     /** 적힌 자리: 양의 쪽이 왼쪽인지 오른쪽인지. 시작에서 x축을 따르지 않는 기준선은 두 쪽을 다 본다 */
-    const lean = use ? dot([-tangent(pieces[0]!, false)[1], tangent(pieces[0]!, false)[0]], use.up) : 0;
+    const lean = use ? dot([-head[1], head[0]], use.up) : 0;
     const spots: [number, 1 | -1][] = use && Number.isFinite(use.offset) ? (abs(lean) > 0.7 ? [Math.sign(lean)] : [1, -1]).map((g) => [g * use.offset, (g * use.sense) as 1 | -1]) : [];
     /** 벽이 놓였을 자리의 가운데 */
     const aim = spots.length ? spots[0]![0] + (spots[0]![1] * total) / 2 : 0;

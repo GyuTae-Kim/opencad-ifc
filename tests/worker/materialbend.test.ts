@@ -68,6 +68,21 @@ const zigzag = (n: number): { el: Pick<El, 'items' | 'line'>; strip: (a: number,
 const ZIG = zigzag(500);
 const L_LINE: P2[] = [[0, 0], [3000, 0], [3000, 2000]];
 const L_WALL: P2[] = [[0, 0], [3000, 0], [3000, 2000], [2800, 2000], [2800, 200], [0, 200]];
+/** 안으로 켜를 쌓는 닫힌 벽들(리드 검토): 바깥 둘레가 plan(0)이고 안으로 d만큼 들어간 둘레가 plan(d)인 두께 200의 벽. 켜의 부피는 두 둘레의 넓이의 차 × 높이, 넓은 면은 바깥 둘레 × 높이 */
+const shut = (plan: (d: number) => Curve[], area: (d: number) => number, long: (d: number) => number, axis: Curve[]): [Omit<El, 'g'>, [string, number, number, number][]] => [
+  { items: [{ plan: plan(0), inner: [plan(200)], h: 2400 }], axis, mat: use(TWO) },
+  [['콘크리트', (area(0) - area(150)) * 2.4, long(0) * 2.4, 150], ['단열재', (area(150) - area(200)) * 2.4, long(150) * 2.4, 50]],
+];
+const BOX = [(d: number): Curve[] => [[[d, d], [5000 - d, d], [5000 - d, 4000 - d], [d, 4000 - d], [d, d]]], (d: number): number => (5 - d / 500) * (4 - d / 500), (d: number): number => 18 - d / 125] as const;
+// 직각 세모: 안으로 d 들어가면 두 변이 d(2 + √2)만큼 짧다
+const TRI_LEG = (d: number): number => 6 - (d / 1000) * (2 + Math.SQRT2);
+const TRI = [(d: number): Curve[] => [[[d, d], [d + 1000 * TRI_LEG(d), d], [d, d + 1000 * TRI_LEG(d)], [d, d]]], (d: number): number => TRI_LEG(d) ** 2 / 2, (d: number): number => TRI_LEG(d) * (2 + Math.SQRT2)] as const;
+// 곧은 변 4 m 둘과 반지름 1.5 m인 반원 둘
+const PILL = [
+  (d: number): Curve[] => [[[0, d], [4000, d]], { arc: [4000, 1500, 1500 - d, -90, 90] }, [[4000, 3000 - d], [0, 3000 - d]], { arc: [0, 1500, 1500 - d, 90, 270] }],
+  (d: number): number => 8 * (1.5 - d / 1000) + Math.PI * (1.5 - d / 1000) ** 2,
+  (d: number): number => 8 + 2 * Math.PI * (1.5 - d / 1000),
+] as const;
 
 describe('walls with a bent axis (hand-worked, mm model)', () => {
   type Row = [name: string, el: Omit<El, 'g'>, want: [string, number, number?, number?][] | string];
@@ -91,6 +106,11 @@ describe('walls with a bent axis (hand-worked, mm model)', () => {
     ['배율 2인 사상 항목으로 적은 굽은 벽', { items: [{ plan: band(2500, 90, 0, 100), h: 1200 }], map: { scale: 2 }, axis: [arcAt(5000, 90, 0)], mat: use(TWO) }, [['콘크리트', ...ring(90, 4.85, 5), 150], ['단열재', ...ring(90, 4.8, 4.85), 50]]],
     ['ㄴ자 벽의 한 다리가 갈수록 얇아짐', { items: [{ poly: [[0, 0], [3000, 0], [3000, 2000], [2850, 2000], [2800, 200], [0, 200]], h: 2400 }], line: L_LINE, mat: use(TWO) }, path],
     ['토막이 500개인 지그재그 벽', { ...ZIG.el, mat: use(TWO) }, [['콘크리트', ...ZIG.strip(0, 150), 150], ['단열재', ...ZIG.strip(150, 200), 50]]],
+    ['네 변이 닫힌 벽', ...shut(...BOX, BOX[0](0))],
+    // 닫힌 기준선이 변이나 원호의 가운데에서 시작한다: 이음매를 넘어 하나로 본다
+    ['네 변이 닫힌 벽, 변의 가운데에서 시작', ...shut(...BOX, [[[2000, 0], [5000, 0], [5000, 4000], [0, 4000], [0, 0], [2000, 0]]])],
+    ['세모로 닫힌 벽, 변의 가운데에서 시작', ...shut(...TRI, [[[3000, 0], [6000, 0], [0, 6000], [0, 0], [3000, 0]]])],
+    ['경기장꼴 벽, 원호의 가운데에서 시작', ...shut(...PILL, [{ arc: [4000, 1500, 1500, 20, 90] }, ...PILL[0](0).slice(2), PILL[0](0)[0]!, { arc: [4000, 1500, 1500, -90, 20] }])],
     ['꺾여 만나는 두 원호', { items: [{ plan: [...kink(5000), [tip(5000, 1), tip(4800, 1)], ...kink(4800, true), [tip(4800, -1), tip(5000, -1)]], h: 2400 }], axis: kink(5000), mat: use(TWO, -1) }, path],
     ['ㄴ자 벽인데 기준선은 곧음', { items: [{ poly: L_WALL, h: 2400 }], line: [[0, 0], [3000, 0]], mat: use(TWO) }, plate],
     ['ㄴ자 벽인데 기준선이 다른 쪽으로 꺾임', { items: [{ poly: L_WALL, h: 2400 }], line: [[0, 0], [3000, 0], [3000, -2000]], mat: use(TWO) }, path],
