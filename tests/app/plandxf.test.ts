@@ -14,6 +14,7 @@
  * 39차: 돌려 놓은 격자의 치수(그 축을 따라), 자른 평면에 끝이 닿기만 한 축.
  * 69차: 돌린 층 평면과 수평 단면(문 열림·계단·위쪽 보·방 글자·격자 치수까지 돌리지 않은 집의 도면과 같은지).
  * 71차: 문서 메뉴 「DXF에 켜 나눠 그리기」(켜고 끄기, 메뉴를 닫지 않음, 숨긴 요소, 알림). 나눈 넓이와 자리는 layerdraw.test.ts.
+ * 72차: 문서 메뉴 「층 평면 DXF에 벽 치수 넣기」(켜고 끄기, 숨긴 벽, 단면에는 넣지 않음, 알림). 치수의 값과 자리는 walldims.test.ts.
  * 만든 DXF는 저장소 밖 도구 없이 아래 작은 읽개(readDxf)로 다시 읽어 그룹 코드 짝·절 짝·R2000 필수 표·두 공간 블록·루트 사전·배치·핸들 겹침·주인(330)·도면층 정의·점 수를 본다.
  * 예제 집(public/samples/opencad-sample-house.ifc)은 실제 모델 세션으로 열어 층마다·단면마다 단면선 수·넓이·범위를 그 집을 지은 수(tools/sample/make-sample.mjs)와 견준다.
  */
@@ -22,7 +23,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { trackExport } from 'opencad-site-kit/analytics';
 import type { Viewer3d } from 'opencad-viewer3d';
-import { IfcApp, LAYERS_HINT, PLAN_DXF_HINT, readBytes, SECTION_DXF_HINT } from '../../src/app/app';
+import { IfcApp, LAYERS_HINT, PLAN_DXF_HINT, readBytes, SECTION_DXF_HINT, WALL_DIMS_HINT } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { exportName } from '../../src/app/csv';
 import { closeMenu } from '../../src/app/menu';
@@ -2591,5 +2592,57 @@ describe('「DXF에 켜 나눠 그리기」 in the document menu (71차)', () =>
     expect(gone).toHaveBeenCalledTimes(1);
     expect(saved).toEqual([]);
     expect(toasts(root).filter((t) => t.includes('DXF'))).toEqual([]);
+  });
+});
+
+describe('「층 평면 DXF에 벽 치수 넣기」 in the document menu (72차)', () => {
+  const mat: Mat = { layers: [['벽돌', 90], ['콘크리트', 110]], use: [2, 1, 0] };
+  const wall = (g: number, x: number, y: number, long: number, turn = 0, more: Partial<El> = {}): El => ({ g, items: [{ box: [long, 200, 3000] }], line: [[0, 0], [long, 0]], mat, at: [x, y, 0], turn, ...more });
+  // 8 × 6 m 집(창 하나)과 떨어져 선 담
+  const house = [wall(1, 0, 0, 8000, 0, { cuts: [[[1500, 400, 1500], [1000, -100, 900]]] }), wall(2, 0, 5800, 8000), wall(3, 200, 200, 5600, 90), wall(4, 8000, 200, 5600, 90), wall(5, 0, -4000, 3000)];
+  const text = async (): Promise<string> => new TextDecoder().decode(await readBytes(saved.at(-1)!.blob));
+  const values = (t: string): string[] => onLayers(readDxf(t), 'IfcWall-DIMS').filter((e) => e.type === 'TEXT').map((e) => one(e, 1)).sort((a, b) => Number(a) - Number(b));
+
+  it('is a check item that stays off until ticked, dimensions the visible outer walls of the storey plan only, and tells what it left out', async () => {
+    const { app, root } = await sampleApp(new TextEncoder().encode(solidIfc(house)));
+    storeyChip(root, '1층', '평면').click();
+    await app.savePlanDxf();
+    const plain = await text();
+    expect([values(plain), plain.includes('-DIMS'), toasts(root).join().includes('치수')]).toEqual([[], false, false]);
+
+    const item = dxfItem(root, '층 평면 DXF에 벽 치수 넣기');
+    expect([item.getAttribute('role'), item.getAttribute('aria-checked'), item.title]).toEqual(['menuitemcheckbox', 'false', WALL_DIMS_HINT]);
+    item.click();
+    expect([item.isConnected, item.getAttribute('aria-checked')]).toEqual([true, 'true']);
+    closeMenu();
+    await app.savePlanDxf();
+    const sized = await text();
+    expect(values(sized)).toEqual(['1000', '1500', '5500', '6000', '6000', '8000', '8000']);
+    expect(toasts(root).slice(-2)).toEqual(['건물의 바깥 4쪽에 벽 치수 7개를 넣었습니다.', '벽 1개는 건물을 두르지 않아 어느 쪽이 바깥인지 알 수 없습니다. 이 벽에는 치수를 넣지 않았습니다.']);
+    // 치수 말고는 그대로다(핸들과 도면 범위는 치수까지 세어 다시 매긴다)
+    const rest = (t: string): string[] => readDxf(t).entities.filter((e) => !one(e, 8).endsWith('-DIMS')).map((e) => e.codes.filter(([c]) => c !== 5 && c !== 330).join());
+    expect(rest(sized)).toEqual(rest(plain));
+
+    // 켜를 나눠 그려도 치수는 벽 전체에서 잰다
+    dxfItem(root, 'DXF에 켜 나눠 그리기').click();
+    closeMenu();
+    await app.savePlanDxf();
+    expect([values(await text()), onLayers(readDxf(await text()), '-LAYR').length > 0]).toEqual([values(sized), true]);
+    dxfItem(root, 'DXF에 켜 나눠 그리기').click();
+    closeMenu();
+
+    // 끄면 처음과 바이트까지 같다
+    const again = dxfItem(root, '층 평면 DXF에 벽 치수 넣기');
+    again.click();
+    await app.savePlanDxf();
+    expect(await text()).toBe(plain);
+    again.click();
+    closeMenu();
+    // 북쪽 벽을 숨기면 건물을 두르는 벽이 없다
+    const [north] = await app.client.byGuid(['2'.padStart(22, '0')]);
+    app.select([north!]);
+    app.hideSelected();
+    await app.savePlanDxf();
+    expect([values(await text()), toasts(root).at(-1)!.slice(0, 5)]).toEqual([[], '벽 4개는']);
   });
 });

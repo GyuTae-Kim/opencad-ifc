@@ -90,6 +90,8 @@ export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.
 export const SECTION_DXF_HINT = '단면 메뉴의 단면이나 섹션 박스가 켜졌을 때 보이는 요소를 그 단면에서 자른 단면선과 해치, 그 너머로 보이는 모서리, 방의 번호·이름을 IFC 클래스별 도면층의 DXF로 저장합니다. 섹션 박스는 고른 면 하나에서 상자 안만 그립니다.';
 /** 「DXF에 켜 나눠 그리기」 곁 안내(툴팁, 71차) */
 export const LAYERS_HINT = '층 평면과 단면 DXF에서 재질의 켜가 적힌 벽·바닥·지붕을 켜 사이의 선으로 나누고, 해치를 재질마다의 도면층에 둡니다. 켜의 자리를 알 수 없는 요소는 한 덩어리로 그리고 수를 알립니다.';
+/** 「층 평면 DXF에 벽 치수 넣기」 곁 안내(툴팁, 72차) */
+export const WALL_DIMS_HINT = '층 평면 DXF에서 건물의 바깥에 벽의 귀, 개구부의 두 옆, 안벽이 만나는 자리 사이의 치수와 전체 치수를 넣습니다. 도면에 그린 벽에서 잰 값이라, 절단 높이(층 바닥 + 1.2 m)에 잘리지 않는 창은 치수에도 없습니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -262,6 +264,8 @@ export class IfcApp {
   private dxfBusy = false;
   /** 층 평면·단면 DXF에 켜를 나눠 그린다(71차 — 문서 메뉴에서 켠다. 화면을 닫을 때까지 남는다) */
   private dxfLayers = false;
+  /** 층 평면 DXF에 바깥벽의 치수를 넣는다(72차 — dxfLayers와 같다) */
+  private dxfDims = false;
   /** 「이슈」 탭(BCF, 38차 — 처음 열 때 나눠 받는다) */
   private issueStart: Promise<BcfPanel | null> | null = null;
   /** 비교 탭(39차). 탭을 처음 열 때 나눠 받는다 */
@@ -1942,6 +1946,7 @@ export class IfcApp {
           // 축 단면·섹션 박스가 켜졌을 때만(18차)
           { label: '단면 DXF로 저장', title: SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: [null, 'plan'].includes(sectionKind(this.viewer?.sections ?? [])) },
           { label: 'DXF에 켜 나눠 그리기', title: LAYERS_HINT, checked: this.dxfLayers, toggle: true, run: () => (this.dxfLayers = !this.dxfLayers) },
+          { label: '층 평면 DXF에 벽 치수 넣기', title: WALL_DIMS_HINT, checked: this.dxfDims, toggle: true, run: () => (this.dxfDims = !this.dxfDims) },
           // 주소로 연 문서만(끌어 놓기·파일 고르기로 연 문서는 주소가 없다)
           ...(this.sourceUrl ? [{ label: '링크 복사', run: () => this.copyLink() }] : []),
           'sep',
@@ -2307,6 +2312,7 @@ export class IfcApp {
           (ids) => this.client.planSymbols(ids).catch(() => null),
           // 켜(71차): 형상을 재는 동안 문서를 바꾸면 그만둔다
           this.dxfLayers ? (ids) => this.client.layers(ids, { stopped: () => b !== this.builder }).catch((e: unknown) => (b === this.builder ? Promise.reject(e) : null)) : undefined,
+          this.dxfDims,
         )
         .finally(() => {
           clearTimeout(wait);
@@ -2322,6 +2328,7 @@ export class IfcApp {
       this.notify('info', j.saved(out.counts));
       if (out.counts.tight) this.notify('warn', dxf.tightText(out.counts.tight));
       if (out.counts.split !== undefined) this.notify(out.counts.whole ? 'warn' : 'info', dxf.layersText(out.counts));
+      if (out.counts.walls) for (const [kind, text] of dxf.wallsText(out.counts.walls)) this.notify(kind, text);
     } catch (e) {
       if (model === this.model) this.notify('error', () => saveErrorText(e));
     }
