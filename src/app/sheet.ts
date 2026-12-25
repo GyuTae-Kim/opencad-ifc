@@ -12,6 +12,7 @@
  * - 앞 판과 달라진 곳(90차 — 도면 묶음에서 켰을 때만): 0.35의 구름과 번호를 맨 위에, 빠진 것은 앞 판의 자리에 0.25의 파선으로 그린다(clouds.ts)
  * - 축척: 「용지에 맞춤」은 흔한 축척 가운데 글자와 치수까지 들어가는 가장 큰 것이다. 미터법 파일은 1 · 2 · 3 · 4 · 5 · 6과 그 10의 거듭제곱(삼각 스케일에 새긴 1/100 ~ 1/600 — 검색 요지),
  *   피트 · 인치 파일은 건축 스케일(3" ~ 1/16" = 1'-0")과 토목 스케일(1" = 10' ~ 60'과 그 열 배 — 검색 요지)이다. 고른 축척으로 들어가지 않으면 줄이지 않고 들어가는 축척과 용지를 알린다
+ * - 표제란에 더 적는 것(95차 — 도면 묶음에서 사용자가 넣었을 때만): 로고 · 공사 이름 · 설계자. 표제란의 왼쪽에 빈 띠가 있으면 거기에, 세로로 놓은 A4와 Letter처럼 없으면 표제란 위에 한 줄을 더해 적고 도면의 자리를 그만큼 줄인다
  * - 용지는 ISO 216의 A4 ~ A0와 북미의 Letter · Tabloid. 인쇄할 때 100%로 뽑았는지 표제란의 눈금 막대를 자로 재어 본다
  * - 일의 양: 축척 하나를 볼 때마다 글자를 놓는 일(방의 수 × 방에 닿는 토막의 수, 벽 치수는 줄의 수 × 놓은 것의 수) 한 번이고, 본 축척은 기억한다. 벽을 재고 방을 자르는 일은 도면마다 한 번이다
  */
@@ -29,6 +30,8 @@ export interface Paper {
   /** 종이의 mm(놓은 방향대로) */
   w: number;
   h: number;
+  /** 표제란 위에 더한 줄의 높이(95차 — papersOf) */
+  foot?: number;
 }
 /** 용지의 이름과 긴 변 · 짧은 변 */
 export const PAPERS: readonly (readonly [string, number, number])[] = [['A4', 297, 210], ['A3', 420, 297], ['A2', 594, 420], ['A1', 841, 594], ['A0', 1189, 841], ['Letter', 279.4, 215.9], ['Tabloid', 431.8, 279.4]];
@@ -40,9 +43,23 @@ export interface SheetAsk {
   sized: boolean;
   inside?: boolean;
   tags?: boolean;
+  /** 표제란에 더 적을 것이 있는지(95차) */
+  titled?: boolean;
 }
 /** 넣을 치수 */
 export type Sized = Pick<SheetAsk, 'sized' | 'inside' | 'tags'>;
+/** 검은 데의 테두리로 바꾼 로고(95차 — logotrace.ts): 너비와 높이, 왼쪽 위에서 잰 고리들(x, y 차례). 겹친 데는 빈다 */
+export interface Logo {
+  w: number;
+  h: number;
+  rings: readonly (readonly number[])[];
+}
+/** 표제란에 더 적을 것(95차 — 사용자가 넣은 것) */
+export interface TitleMore {
+  work?: string;
+  author?: string;
+  logo?: Logo;
+}
 /** 표제란에 적을 것 */
 export interface SheetInfo {
   file: string;
@@ -56,6 +73,7 @@ export interface SheetInfo {
   north?: readonly [number, number];
   /** 도면 번호(84차 도면 묶음 — 없으면 표제란에 그 칸이 없다) */
   no?: string;
+  more?: TitleMore;
   /** 축척이 없는 표인지(82차 방 마감표): 표제란에 축척과 눈금 막대를 두지 않는다 */
   table?: true;
 }
@@ -86,6 +104,10 @@ const LEAST = 0.64;
 const EDGE = 10;
 const INSET = 3;
 const TITLE = [190, 17] as const;
+/** 표제란의 왼쪽에 더 적을 것을 놓을 가장 좁은 띠와 가장 넓은 띠, 띠가 없을 때 더하는 줄의 높이, 로고의 가장 넓은 너비(95차) */
+const SIDE = [65, 130] as const;
+const FOOT = 9;
+const MARK = 45;
 /** 재질 줄의 높이와 견본의 크기 */
 const ROW = 5;
 const CHIP = [7, 3] as const;
@@ -123,9 +145,10 @@ export const scaleText = (n: number, feet: boolean): string => {
 };
 
 /** 고른 용지를 놓을 수 있는 방향들 */
-export const papersOf = ({ paper, way }: Pick<SheetAsk, 'paper' | 'way'>): Paper[] => {
+export const papersOf = ({ paper, way, titled }: Pick<SheetAsk, 'paper' | 'way' | 'titled'>): Paper[] => {
   const [name, a, b] = PAPERS.find(([n]) => n === paper) ?? PAPERS[1]!;
-  return [...(way === 'tall' ? [] : [{ name, w: a, h: b }]), ...(way === 'wide' ? [] : [{ name, w: b, h: a }])];
+  const laid = (w: number, h: number): Paper => ({ name, w, h, ...(titled && w - 2 * EDGE - TITLE[0] < SIDE[0] ? { foot: FOOT } : {}) });
+  return [...(way === 'tall' ? [] : [laid(a, b)]), ...(way === 'wide' ? [] : [laid(b, a)])];
 };
 /** 나눠 하는 일(76차): 쉬어도 되는 자리에서 그냥 멈추고, 기다릴 것이 있으면 그 약속을 준다. 기다릴 것이 없는 셈(plancut.ts Paced)도 그대로 이어 부른다 */
 export type Steps<T> = Generator<Promise<void> | undefined, T, void>;
@@ -254,7 +277,7 @@ export class Sheet {
   }
   /** 재질 줄이 rows개일 때 도면을 놓을 자리(왼쪽 아래와 크기, mm) */
   static area(p: Paper, rows: number): { x: number; y: number; w: number; h: number } {
-    const y = EDGE + TITLE[1] + INSET + (rows ? rows * ROW + 2 : 0);
+    const y = EDGE + TITLE[1] + (p.foot ?? 0) + INSET + (rows ? rows * ROW + 2 : 0);
     return { x: EDGE + INSET, y, w: p.w - 2 * (EDGE + INSET), h: p.h - EDGE - INSET - y };
   }
   /** 범위 b가 그 자리에 들어가지 않는지(mm는 도면 단위 하나의 종이 길이) */
@@ -444,11 +467,13 @@ export class Sheet {
     }
     page.line([x, y0], [x, half]);
     if (!info.table) this.ruler(page, [x + 3, y0 + 3], right - x - 6, scale);
+    if (info.more) this.more(page, paper, info.more, left, top);
+    const roof = top + (paper.foot ?? 0);
     const { w } = Sheet.area(paper, 0);
     legendOf(type, this.names, paper).forEach(({ i, x: at, row }) => {
       const file = this.files[i];
       const mat = this.names[i]!;
-      const [u, v] = [EDGE + INSET + at, top + INSET + row * ROW];
+      const [u, v] = [EDGE + INSET + at, roof + INSET + row * ROW];
       const box = [u, v, u + CHIP[0], v, u + CHIP[0], v + CHIP[1], u, v + CHIP[1]];
       // DXF의 배치에서는 그 도면층의 색이다
       if ('chip' in page) page.chip(box, file ?? mat);
@@ -460,6 +485,37 @@ export class Sheet {
         if (file) page.pen(THIN);
       }
       type.draw(page, type.fit(mat, (w - CHIP[0] - 1.5) / 2), [u + CHIP[0] + 1.5, v + 0.5], 2);
+    });
+  }
+  /** 로고 · 공사 이름 · 설계자(95차): 표제란의 왼쪽 띠에 두 줄로, 띠가 없으면 표제란 위의 한 줄에 */
+  private more(page: Page | Scribe, paper: Paper, { work, author, logo }: TitleMore, left: number, top: number): void {
+    const { type } = this;
+    const right = paper.w - EDGE;
+    const foot = paper.foot ?? 0;
+    const [x0, x1, y0, y1] = foot ? [left, right, top, top + foot] : [Math.max(EDGE, left - SIDE[1]), left, EDGE, top];
+    page.pen(HEAVY);
+    page.poly(foot ? [x0, y0, x0, y1, x1, y1] : [x0, EDGE, x0, y1, x1, y1]);
+    page.pen(THIN);
+    let from = x0;
+    if (logo) {
+      const room = y1 - y0 - 2;
+      // 띠가 좁으면 로고를 줄여 이름의 자리를 남긴다
+      const k = Math.min(room / logo.h, Math.min(MARK, 0.3 * (x1 - x0)) / logo.w);
+      const [x, y] = [x0 + 2, (y0 + y1 + logo.h * k) / 2];
+      page.fill(logo.rings.map((r) => r.map((v, i) => (i % 2 ? y - v * k : x + v * k))), true);
+      from = x + logo.w * k + 2;
+      if (work || author) page.line([from, y0], [from, y1]);
+    }
+    const cells = ([['공사 이름', work], ['설계자', author]] as const).flatMap(([label, value]) => (value ? [{ label, value }] : []));
+    const [wide, high] = foot ? [(x1 - from) / (cells.length || 1), foot] : [x1 - from, (y1 - y0) / (cells.length || 1)];
+    cells.forEach(({ label, value }, i) => {
+      const [x, y] = foot ? [from + i * wide, y0] : [from, y1 - (i + 1) * high];
+      if (i) page.line(foot ? [x, y0] : [x, y + high], foot ? [x, y1] : [x1, y + high]);
+      const mid = y + high / 2;
+      type.draw(page, uiText(label), [x + 1.5, mid + 1.6], 1.5);
+      // 긴 이름은 1.6 mm까지 줄여 보고, 그래도 넘치면 가운데를 줄인다
+      const size = Math.max(1.6, Math.min(2.2, (wide - 3) / type.wide(value)));
+      type.draw(page, type.fit(value, (wide - 3) / size), [x + 1.5, mid - 2.5], size);
     });
   }
   /** 방위: 북쪽을 가리키는 화살과 N */

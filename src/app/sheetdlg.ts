@@ -8,6 +8,7 @@
  * 85차: 「입면도 저장(PDF·DXF)」도 이 창이다(elevationdlg.ts). DXF를 고르면 용지와 축척 없이, 고른 방향을 한 도면에 나란히 놓는다(facade.ts sideBySide)
  * 87차: 도면 묶음도 DXF로(쪽마다 배치 하나 — dxfset.ts). 용지와 축척은 PDF와 같이 고른다
  * 90차: 도면 묶음에서 앞 판의 파일을 고르면 달라진 곳에 구름과 번호를 두르고 목록을 넣는다(revision.ts). 앞 판은 한 번만 읽어 창을 닫을 때까지 들고 있고, 읽는 동안 다른 고르기를 바꿔도 처음부터 다시 읽지 않는다
+ * 95차: 도면 묶음에는 틀과 표제란의 값과 쪽마다 미리 보기가 있다(setdesk.ts — SheetPanel로 이 창의 칸들을 읽고 바꾼다). 틀에 적힌 단면은 화면에 켜 두지 않았어도 목록에 더한다
  * 만드는 동안 고르기를 바꾸면 그 자리에서 그만두고 바꾼 대로 이어서 한다. 만들어 둔 도면은 다시 쓴다
  */
 import type { ModelIndexData } from '../contracts';
@@ -19,7 +20,10 @@ import type { LevelCounts } from './levelmarks';
 import { inker } from './glyphink';
 import { uiText } from './screen';
 import { PAPERS, papersOf, scaleList, scaleText, Sheet, type Paper, type SheetAsk } from './sheet';
-import type { DrawSet, SetPlaced, TABLES } from './drawset';
+import type { DrawSet, SetAsk, SetPlaced, TABLES } from './drawset';
+import type { Which } from './revise';
+import type { SetState } from './setfit';
+import type { Tick } from './setform';
 import type { Named } from './facade';
 import type { PastSet } from './revision';
 import { drive, SheetSet, type Leaf, type SetLaid, type Watch } from './sheetset';
@@ -42,7 +46,29 @@ export interface PastHost {
   /** 「비교」 탭에서 견준 앞 판(없으면 null) */
   file: File | null;
   /** 앞 판을 읽어 견준다. 그만두었으면 null, 견줄 수 없으면 그 까닭 */
-  open: (file: File, tell: (f: number) => void, stopped: () => boolean) => Promise<PastSet | { why: string } | null>;
+  open: (file: File, tell: (f: number) => void, stopped: () => boolean, picks: readonly SheetPick[]) => Promise<PastSet | { why: string } | null>;
+}
+/** 창의 칸들을 틀과 미리 보기가 읽고 바꾸는 길(95차). write는 다시 놓지 않는다: 이어서 redo를 부른다 */
+export interface SheetPanel {
+  picks: readonly SheetPick[];
+  /** 도면마다의 처음 번호 */
+  nos: readonly string[];
+  read(): Omit<SetState, 'seq' | 'drop'>;
+  /** on · tables · ticks는 통째로 바꾸고, off와 without은 그 도면과 표만 끈다 */
+  write(next: { on?: readonly boolean[]; tables?: readonly Which[]; ticks?: readonly Tick[]; sheet?: SetState['sheet']; off?: number; without?: Which }): void;
+  add(pick: SheetPick): void;
+  redo(): void;
+}
+/** 도면 묶음의 창에 더 놓는 칸들(95차 — setdesk.ts) */
+export interface SetDeskLike {
+  /** 맨 위 · 넣을 것들의 밑 · 맨 밑에 놓을 것 */
+  top: HTMLElement;
+  title: HTMLElement;
+  low: HTMLElement;
+  /** 도면들(차례)을 옮긴 차례로, 놓을 때 함께 줄 것, 놓은 묶음(놓지 못했으면 null) */
+  sorted(on: readonly number[]): number[];
+  ask(on: readonly number[]): Pick<SetAsk, 'keys' | 'seq' | 'drop' | 'number' | 'more'>;
+  show(pack: SetPlaced | null, set?: SheetSet, watch?: Watch): void;
 }
 export interface SheetHost {
   title: string;
@@ -56,7 +82,7 @@ export interface SheetHost {
   /** 겹친 파일(77차 — 보이는 것이 없으면 없다): 함께 자를 것과 멀어서 넣지 않은 것의 이름들, 처음 연 파일에 높이가 같은 층이 없는 층의 수 */
   over?: { names: readonly string[]; far: readonly string[]; lone: number };
   /** 도면 묶음(84차): 묶는 것과, 함께 넣을 수 있는 표들, 쪽이 될 도면마다의 번호 */
-  bound?: { set: DrawSet; tables: typeof TABLES; nos: readonly string[]; bare: typeof DrawSet.bare; past?: PastHost };
+  bound?: { set: DrawSet; tables: typeof TABLES; nos: (picks: readonly SheetPick[]) => string[]; bare: typeof DrawSet.bare; past?: PastHost; desk?: (panel: SheetPanel) => SetDeskLike };
   /** 입면도의 창(85차): 고른 도면들을 DXF로 적는 법 */
   dxf?: (list: readonly Named[]) => Blob;
   /** 입면도를 고르면 늘 할 말: 이름을 어떻게 지었는지와 돌린 각 */
@@ -84,6 +110,8 @@ export const today = (): string => {
   const d = new Date();
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((v) => String(v).padStart(2, '0')).join('-');
 };
+/** 뺀 쪽을 찾지 못한 표들의 앞에(95차 — 틀의 칸에서도 말한다) */
+export const LOST = '용지나 내용이 달라져, 빼 둔 쪽을 찾지 못하고 다시 넣은 표:';
 const nameOf = ({ paper }: { paper: Paper }): string => `${paper.name} ${uiText(paper.w > paper.h ? '가로' : '세로')}`;
 /** 쪽마다의 수를 더한 것. 층 높이는 단면에만 있어 하나뿐이다 */
 function summed(list: readonly DrawingCounts[], files: readonly string[] = []): DrawingCounts {
@@ -152,9 +180,12 @@ export function sheetDialog(host: SheetHost): void {
   tags.addEventListener('change', () => void (tags.checked && (ceiling.checked = true)));
   ceiling.addEventListener('change', () => void (ceiling.checked || (tags.checked = false)));
   const told = h('div', { class: 'told', role: 'status' });
-  // 쪽이 될 도면들
-  const names = host.picks.map(({ job }) => job.title.storey ?? titleOf(job.title, lengthUnit.name));
-  const rows = host.picks.map(({ on, floor }, i) => tick(on, data(names[i]!), ...(floor === undefined ? [] : [h('span', { class: 'sub', translate: 'no' }, fmtLength(floor, lengthUnit))])));
+  // 쪽이 될 도면들. 틀이 단면을 더할 수 있다(95차)
+  const picks = [...host.picks];
+  const nameOne = ({ job }: SheetPick): string => job.title.storey ?? titleOf(job.title, lengthUnit.name);
+  const rowOf = ({ on, floor }: SheetPick, name: string): ReturnType<typeof tick> => tick(on, data(name), ...(floor === undefined ? [] : [h('span', { class: 'sub', translate: 'no' }, fmtLength(floor, lengthUnit))]));
+  const names = picks.map(nameOne);
+  const rows = picks.map((p, i) => rowOf(p, names[i]!));
   const boxes = rows.map(([el]) => el);
   const all = h('button', { type: 'button', class: 'mini' }, '모두 고르기');
   const none = h('button', { type: 'button', class: 'mini' }, '모두 빼기');
@@ -164,11 +195,49 @@ export function sheetDialog(host: SheetHost): void {
       void update();
     });
   const { bound } = host;
+  /** 도면마다의 처음 번호와, 지금 놓은 묶음의 번호 */
+  const nos = bound?.nos(picks) ?? [];
+  const given = [...nos];
+  const leafList = h('div', { class: 'leaf-list' }, ...rows.map(([, el]) => el));
   const kinds = (bound?.tables ?? []).map((t) => ({ ...t, tick: tick(!t.off, h('span', {}, t.name)) }));
   // 전개도를 넣으면 평면에도 그 표시를
   for (const k of kinds) if (k.which === 'interiors') k.tick[0].addEventListener('change', () => void (interiors.checked = k.tick[0].checked));
-  if (host.picks.length > 1 || (bound && host.picks.length))
-    body.append(h('fieldset', { class: 'leaves' }, h('legend', {}, host.dxf ? '저장할 방향' : '넣을 도면(한 장에 하나씩)'), h('div', { class: 'acts' }, all, none), h('div', { class: 'leaf-list' }, ...rows.map(([, el]) => el))));
+  if (picks.length > 1 || (bound && picks.length))
+    body.append(h('fieldset', { class: 'leaves' }, h('legend', {}, host.dxf ? '저장할 방향' : '넣을 도면(한 장에 하나씩)'), h('div', { class: 'acts' }, all, none), leafList));
+  const ticks: Readonly<Record<Tick, HTMLInputElement>> = { sized, inside, layered, ceiling, tags, marks, walls, frames, decks, interiors };
+  const listen = (el: HTMLElement): void => el.addEventListener('change', () => void update());
+  const desk = bound?.desk?.({
+    picks,
+    nos,
+    read: () => ({ on: boxes.map((b) => b.checked), tables: kinds.filter((k) => k.tick[0].checked).map((k) => k.which), ticks: (Object.keys(ticks) as Tick[]).filter((k) => ticks[k].checked), sheet: { paper: paper.value, way: way.value as SheetChoice['way'], scale: Number(scale.value), form: form.value === 'dxf' ? 'dxf' : 'pdf' } }),
+    write: ({ on, tables, ticks: want, sheet, off, without }) => {
+      on?.forEach((v, i) => void (boxes[i]!.checked = v));
+      if (off !== undefined) boxes[off]!.checked = false;
+      for (const { which, tick: [el] } of kinds) el.checked = tables ? tables.includes(which) : el.checked && which !== without;
+      for (const [k, el] of want ? Object.entries(ticks) : []) el.checked = want!.includes(k as Tick);
+      if (!sheet) return;
+      paper.value = sheet.paper;
+      way.value = sheet.way;
+      scale.value = String(sheet.scale);
+      form.value = sheet.form;
+    },
+    add: (p) => {
+      const i = picks.push(p) - 1;
+      names.push(nameOne(p));
+      const own = rowOf(p, names[i]!);
+      rows.push(own);
+      boxes.push(own[0]);
+      leafList.append(own[1]);
+      listen(own[0]);
+      nos.splice(0, nos.length, ...bound.nos(picks));
+      given[i] = nos[i]!;
+      for (const { leaves, make } of sets.values()) leaves.push(make(p, i));
+      // 앞 판과의 짝은 도면의 목록에서 찾은 것이다
+      forget();
+    },
+    redo: () => void update(),
+  });
+  if (desk) body.prepend(desk.top);
   if (bound) body.append(h('fieldset', { class: 'leaves' }, h('legend', {}, '함께 넣을 표'), h('div', { class: 'leaf-list' }, ...kinds.map((k) => k.tick[1]))));
   // 앞 판과 달라진 곳(90차)
   const before = bound?.past;
@@ -227,8 +296,10 @@ export function sheetDialog(host: SheetHost): void {
   const spaced = h('p', { class: 'hint' }, '쪽마다 배치(Layout) 하나에 테두리와 표제란을 넣고, 도면은 제 축척의 뷰포트로 보입니다. 모형 공간에는 모든 도면이 실제 크기로 떨어져 놓입니다. 뷰포트는 축척이 달라지지 않게 잠가 둡니다.');
   body.append(
     ...paged,
-    h('div', { class: 'checks' }, sizedRow, ...(host.picks.some((p) => p.job.symbols) ? [insideRow, layeredRow, ceilingRow, tagsRow, marksRow, wallsRow, framesRow, decksRow, interiorsRow] : [host.dxf ? marksRow : layeredRow])),
+    h('div', { class: 'checks' }, sizedRow, ...(picks.some((p) => p.job.symbols) ? [insideRow, layeredRow, ceilingRow, tagsRow, marksRow, wallsRow, framesRow, decksRow, interiorsRow] : [host.dxf ? marksRow : layeredRow])),
+    ...(desk ? [desk.title] : []),
     told,
+    ...(desk ? [desk.low] : []),
     ...(bound ? [h('p', { class: 'hint' }, '첫 쪽에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다. 표는 숨기거나 격리한 것과 상관없이 파일의 모든 층을 셉니다.'), spaced] : []),
     ruled,
   );
@@ -241,23 +312,26 @@ export function sheetDialog(host: SheetHost): void {
   const choice = (): SheetChoice => ({ paper: paper.value, way: way.value as SheetChoice['way'], scale: Number(scale.value), sized: sized.checked, inside: inside.checked, layered: layered.checked, ceiling: ceiling.checked, tags: tags.checked, marks: marks.checked, walls: walls.checked, frames: frames.checked, decks: decks.checked, interiors: interiors.checked, ...(host.dxf || bound ? { form: form.value as NonNullable<SheetChoice['form']> } : {}) });
 
   /** 켜를 나눈 도면들과 나누지 않은 도면들, 천장 설비를 그린 도면들과 그리지 않은 도면들, 번호를 붙인 도면들과 붙이지 않은 도면들. 마지막에 쓴 둘까지만 들고 있는다 */
-  const sets = new Map<string, { set: SheetSet; leaves: Leaf[] }>();
+  const sets = new Map<string, { set: SheetSet; leaves: Leaf[]; make: (p: SheetPick, i: number) => Leaf }>();
   const setOf = (split = layered.checked, above = ceiling.checked, named = marks.checked, typed = walls.checked, framed = frames.checked, decked = decks.checked, faced = interiors.checked): { set: SheetSet; leaves: Leaf[] } => {
     const old = clouds.checked && reading?.got && 'rev' in reading.got ? reading.got : null;
     const key = `${split} ${above} ${named} ${typed} ${framed} ${decked} ${faced} ${old ? `${reading!.file.name} ${reading!.at}` : ''}`;
     let one = sets.get(key);
     if (!one) {
-      const leaves = host.picks.map(({ job, house, draw }, i): Leaf => ({
+      const make = ({ job, house, draw }: SheetPick, i: number): Leaf => ({
         name: names[i]!,
-        ...(bound ? { no: bound.nos[i]! } : {}),
         ...(house === undefined ? {} : { stack: house }),
         draw: async (stopped) => {
           const d = await draw(split, stopped, above, named, typed, framed, decked, faced);
           return d && old && !stopped() ? old.lay(i, d, above, stopped) : d;
         },
-        info: (d) => ({ file: host.name, title: titleOf(job.title, lengthUnit.name), date: today(), unit: lengthUnit, north: northOf(host.index, d.cut), ...(bound ? { no: bound.nos[i]! } : {}) }),
-      }));
-      one = { set: new SheetSet(lengthUnit, inker()), leaves };
+        // 번호와 표제란에 더 적을 것은 그릴 때의 것이다(95차): 고쳐도 도면을 다시 만들지 않는다
+        info: (d) => {
+          const base = { file: host.name, title: titleOf(job.title, lengthUnit.name), date: today(), unit: lengthUnit, north: northOf(host.index, d.cut) };
+          return bound ? Object.defineProperties(base, { no: { get: () => given[i] }, more: { get: () => titled } }) : base;
+        },
+      });
+      one = { set: new SheetSet(lengthUnit, inker()), leaves: picks.map(make), make };
     }
     sets.delete(key);
     sets.set(key, one);
@@ -267,6 +341,8 @@ export function sheetDialog(host: SheetHost): void {
   let turn = 0;
   let placed: SetLaid | null = null;
   let packed: SetPlaced | null = null;
+  /** 마지막에 놓은 묶음의 표제란에 더 적을 것 */
+  let titled: SetPlaced['more'];
   /** DXF에 놓을 도면들 */
   let loose: { list: Named[]; tail: string } | null = null;
   /** 파일을 만드는 중 */
@@ -294,7 +370,7 @@ export function sheetDialog(host: SheetHost): void {
   /** 앞 판을 읽기 시작한다. 읽는 동안 고르기를 바꿔도 이어서 읽는다 */
   const read = (file: File): NonNullable<typeof reading> => {
     const one: NonNullable<typeof reading> = { file, stop: false, at: ++reads, got: null, run: Promise.resolve() };
-    one.run = before!.open(file, (f) => one.tell?.(f), () => one.stop || !open || !host.alive()).then((got) => {
+    one.run = before!.open(file, (f) => one.tell?.(f), () => one.stop || !open || !host.alive(), picks).then((got) => {
       if (one.stop && got && 'rev' in got) return got.rev.dispose();
       one.got = got;
     });
@@ -324,13 +400,16 @@ export function sheetDialog(host: SheetHost): void {
         old = mine.got;
       }
       const { set, leaves } = setOf();
-      const chosen = host.picks.flatMap((p, i) => (boxes[i]!.checked ? [{ p, leaf: leaves[i]! }] : []));
+      const ticked = picks.flatMap((_, i) => (boxes[i]!.checked ? [i] : []));
+      const chosen = (desk?.sorted(ticked) ?? ticked).map((i) => ({ p: picks[i]!, leaf: leaves[i]! }));
       const all = yield* set.survey(chosen.map((c) => c.leaf), watch);
       // 그릴 것이 없는 도면은 전처럼 이름을 말하고, 그대로인 도면은 말없이 뺀다(목록에 수를 적는다)
       const drawn = old && only.checked ? all.filter((l) => set.changed(l)) : all;
       if (!all.length && !tables.length) return say(['form-error', '그릴 형상이 없습니다. 숨긴 요소와 단면의 자리를 확인해 주세요.']);
       const list = flat ? yield* set.loose(drawn, ask.sized, watch) : [];
-      const got = flat ? null : drawn.length ? yield* set.place(drawn, ask, watch) : bound!.bare(papersOf(ask)[0]!);
+      const more = desk?.ask(drawn.map((l) => leaves.indexOf(l)));
+      const sheet = more?.more ? { ...ask, titled: true } : ask;
+      const got = flat ? null : drawn.length ? yield* set.place(drawn, sheet, watch) : bound!.bare(papersOf(sheet)[0]!);
       const gone = chosen.filter((c) => !all.includes(c.leaf)).map((c) => c.leaf.name);
       const hidden = chosen.reduce((n, c) => n + (drawn.includes(c.leaf) ? c.p.hidden : 0), 0);
       const notes: [string, ...(string | HTMLElement)[]][] = [
@@ -343,14 +422,14 @@ export function sheetDialog(host: SheetHost): void {
       ];
       if (flat) {
         const counts = summed(list.map((d) => d.counts), host.over?.names);
-        const jobs = drawn.map((l) => host.picks[leaves.indexOf(l)]!.job);
+        const jobs = drawn.map((l) => picks[leaves.indexOf(l)]!.job);
         loose = { list: jobs.map(({ title }, i) => ({ title: titleOf(title, lengthUnit.name), plan: list[i]!.plan })), tail: jobs.length > 1 ? 'elevations' : jobs[0]!.tail };
         save.disabled = false;
         return say(['chosen', drawn.length > 1 ? `입면도 ${fmtCount(drawn.length)}장을 한 DXF에 나란히 놓습니다. 높이는 모형의 것 그대로이고, 가로는 맨 왼쪽 것만 제자리입니다.` : '입면도를 모형의 좌표 그대로 저장합니다.'], ...notes, ...overText(counts, host.over?.far ?? [], false).map(([, t]): [string, string] => ['note', t]), ...sizesText(counts, lengthUnit).map(([, t]): [string, string] => ['note', t]));
       }
       if (!got) {
         if (!ask.scale) return say(['form-error', '이 용지에는 어느 축척으로도 들어가지 않습니다.'], ['note', ask.sized ? '더 큰 용지를 고르거나 치수를 빼세요.' : '더 큰 용지를 고르세요.'], ...notes);
-        const { smaller, larger } = yield* set.other(drawn, ask, watch);
+        const { smaller, larger } = yield* set.other(drawn, sheet, watch);
         return say(
           ['form-error', drawn.length > 1 ? '고른 축척으로는 이 용지에 들어가지 않는 도면이 있습니다.' : '고른 축척으로는 이 용지에 들어가지 않습니다.'],
           ...(smaller ? [['note', '이 용지에 들어가는 가장 큰 축척:', data(scaleText(smaller.scale, feet))] as [string, string, HTMLElement]] : []),
@@ -361,12 +440,12 @@ export function sheetDialog(host: SheetHost): void {
       const counts = summed(got.counts, host.over?.names);
       let pack: SetPlaced | null = null;
       if (bound) {
-        const planned = host.picks.flatMap((p, i) => (p.job.symbols ? [{ i, on: drawn.includes(leaves[i]!) }] : []));
+        const planned = picks.flatMap((p, i) => (p.job.symbols ? [{ i, on: drawn.includes(leaves[i]!) }] : []));
         const made = yield* bound.set.place(
           {
             laid: got,
-            titles: drawn.map((l) => titleOf(host.picks[leaves.indexOf(l)]!.job.title, lengthUnit.name)),
-            nos: drawn.map((l) => l.no!),
+            titles: drawn.map((l) => titleOf(picks[leaves.indexOf(l)]!.job.title, lengthUnit.name)),
+            nos: drawn.map((l) => nos[leaves.indexOf(l)]!),
             tables,
             marks: !!ask.marks,
             walls: !!ask.walls,
@@ -374,9 +453,10 @@ export function sheetDialog(host: SheetHost): void {
             decks: !!ask.decks,
             interiors: !!ask.interiors,
             ...(drawn.length ? { counts } : {}),
-            ...(host.picks.some((p, i) => p.job.face && drawn.includes(leaves[i]!)) ? { sides: host.sides } : {}),
+            ...(picks.some((p, i) => p.job.face && drawn.includes(leaves[i]!)) ? { sides: host.sides } : {}),
             missing: planned.filter((p) => !p.on).map((p) => names[p.i]!),
             ...(old ? { past: { rev: old.rev, only: only.checked } } : {}),
+            ...more,
           },
           set,
           watch,
@@ -384,18 +464,21 @@ export function sheetDialog(host: SheetHost): void {
         if ('tight' in made) return say(['form-error', made.tight ? '이 용지에 들어가지 않는 표가 있습니다.' : '이 용지에는 어느 축척으로도 들어가지 않습니다.'], ...(made.tight ? [['note', '들어가지 않는 표:', data(uiText(made.tight))] as [string, string, HTMLElement]] : []), ['note', '더 큰 용지를 고르세요.'], ...notes);
         if (!drawn.length && !made.tables.length && !made.past?.unseen.length) return say(['form-error', old && only.checked ? '앞 판과 달라진 도면과 표가 없습니다.' : '넣을 도면과 표가 없습니다.'], ...made.gone.map((t): [string, string] => ['note', t]), ...notes);
         pack = made;
+        titled = made.more;
+        drawn.forEach((l, k) => void (given[leaves.indexOf(l)] = made.nos.leaves[k]!));
       }
       placed = got;
       packed = pack;
       save.disabled = false;
-      const more: string[] = !drawn.length ? [] : [
+      desk?.show(pack, set, watch);
+      const extra: string[] = !drawn.length ? [] : [
         ...(counts.brief ? [`방 ${fmtCount(counts.brief)}개는 자리가 좁아 번호나 이름만 적었습니다.`] : []),
         ...(counts.tight ? [tightText(counts.tight)] : []),
         ...(counts.split === undefined ? [] : [layersText(counts)]),
         ...(counts.ceiling === undefined ? [] : ceilingText(counts.ceiling).map(([, text]) => text)),
         ...sizesText(counts, lengthUnit).map(([, text]) => text),
       ];
-      if (set.coded && !book) more.push('브라우저가 그리지 못한 글자는 유니코드 번호로 적었습니다.');
+      if (set.coded && !book) extra.push('브라우저가 그리지 못한 글자는 유니코드 번호로 적었습니다.');
       const files = !drawn.length ? [] : [
         ...overText(counts, host.over?.far ?? [], !book).map(([, text]) => text),
         ...(host.over?.lone && chosen.some((c) => c.p.job.symbols) ? [`겹친 파일의 층 ${fmtCount(host.over.lone)}개는 처음 연 파일에 높이가 같은 층이 없어 층 평면에 나오지 않습니다.`] : []),
@@ -407,25 +490,30 @@ export function sheetDialog(host: SheetHost): void {
         return say(
           ['chosen', drawn.length ? label : data(nameOf(got)), `모두 ${fmtCount(pack.total)}장입니다: 도면 목록 ${fmtCount(lead)}장, 도면 ${fmtCount(drawn.length)}장, 표 ${fmtCount(sheets)}장.`],
           ...(pack.past ? [['note', pack.past.clouds ? `앞 판과 달라진 ${fmtCount(pack.past.clouds)}곳에 구름을 둘렀습니다. 바뀐 곳의 목록 ${fmtCount(pack.past.sheet.pages.length)}장을 함께 넣습니다.` : '이 묶음의 도면과 표에는 앞 판과 달라진 곳이 없습니다.'] as [string, string]] : []),
+          ...pack.twice.map(([no, own]): [string, string, HTMLElement] => ['form-error', '도면 번호가 겹칩니다:', data(`${no} (${own.join(', ')})`)]),
+          ...(pack.lost.length ? [['note', LOST, data(pack.lost.map((l) => l.name).join(' · '))] as [string, string, HTMLElement]] : []),
           ...pack.gone.map((t): [string, string] => ['note', t]),
           ...(pack.turned.length ? [['note', '방향을 돌려 놓은 표:', data(pack.turned.join(' · '))] as [string, string, HTMLElement]] : []),
           ...pack.warn.map((t): [string, HTMLElement] => ['note', data(t)]),
           ...files,
           ...notes,
-          ...more.map((t): [string, string] => ['note', t]),
+          ...extra.map((t): [string, string] => ['note', t]),
           ...pack.tables.flatMap((t) => [t.made.count, ...t.made.notes]).map((t): [string, string] => ['note', t]),
         );
       }
-      say(drawn.length > 1 ? ['chosen', label, `모두 ${fmtCount(drawn.length)}장입니다. 축척은 모든 장이 같습니다.`] : ['chosen', label, '도면의 크기(종이 mm):', size], ...files, ...notes, ...more.map((t): [string, string] => ['note', t]));
+      say(drawn.length > 1 ? ['chosen', label, `모두 ${fmtCount(drawn.length)}장입니다. 축척은 모든 장이 같습니다.`] : ['chosen', label, '도면의 크기(종이 mm):', size], ...files, ...notes, ...extra.map((t): [string, string] => ['note', t]));
     };
+    /** 놓지 못했으면 미리 볼 쪽도 없다 */
+    const ended = (): void => void (packed || watch.stopped() || desk?.show(null));
     try {
       const run = drive(steps(), watch.stopped);
-      if (run instanceof Promise) return run.catch((e: unknown) => failed(watch, e));
+      if (run instanceof Promise) return run.then(ended).catch((e: unknown) => failed(watch, e));
+      ended();
     } catch (e) {
       failed(watch, e);
     }
   };
-  for (const el of [...boxes, ...kinds.map((k) => k.tick[0]), form, paper, way, scale, sized, inside, layered, ceiling, tags, marks, walls, frames, decks, interiors, only]) el.addEventListener('change', () => void update());
+  for (const el of [...boxes, ...kinds.map((k) => k.tick[0]), form, paper, way, scale, ...Object.values(ticks), only]) listen(el);
   no.addEventListener('click', () => (writing ? void update() : close()));
   save.addEventListener('click', () => {
     const [at, pack, flat] = [placed, packed, loose];
@@ -455,7 +543,7 @@ export function sheetDialog(host: SheetHost): void {
     const watch = begin(book ? 'DXF로 적는 중입니다:' : 'PDF로 적는 중입니다:');
     const n = pack?.total ?? at.leaves.length;
     if (n > 1) busy(true);
-    const used = host.picks.filter((_, i) => at.leaves.includes(leaves[i]!));
+    const used = picks.filter((_, i) => at.leaves.includes(leaves[i]!));
     const tail = pack ? 'drawing-set' : n === 1 ? used[0]!.job.tail : used.every((p) => p.job.symbols) ? 'plans' : used.every((p) => p.job.face) ? 'elevations' : 'drawings';
     // 하나뿐이면 놓은 것을 알린 글을 그대로 둔다
     Promise.resolve()

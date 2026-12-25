@@ -1,0 +1,82 @@
+/* 도면 묶음의 틀과 표제란의 값과 쪽마다 미리 보기(95차 — setdesk.ts) */
+.sheet-dlg .leaves > .acts,
+.sheet-dlg .preview > .acts,
+.sheet-dlg .groups .field .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sheet-dlg .leaves > .acts > select,
+.sheet-dlg .leaves > .acts > input[type='text'] {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+.sheet-dlg .form-says:empty,
+.sheet-dlg .form-lack:empty {
+  display: none;
+}
+.sheet-dlg .form-says,
+.sheet-dlg .form-lack {
+  display: grid;
+  gap: 2px;
+}
+/* 이 파일에 쓰지 못한 것은 고르는 칸과 갈라 보인다 */
+.sheet-dlg .form-lack {
+  padding: 6px 8px;
+  border-left: 3px solid var(--border);
+}
+.sheet-dlg .form-says .ftext,
+.sheet-dlg .form-lack .ftext {
+  overflow-wrap: anywhere;
+}
+.sheet-dlg .logo-view .logo {
+  display: block;
+  max-width: 160px;
+  height: 36px;
+  padding: 4px;
+  background: #fff;
+  fill: #000;
+}
+.sheet-dlg .pages {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 12px;
+  max-height: 60vh;
+  margin: 0;
+  padding: 2px;
+  overflow: auto;
+  list-style: none;
+}
+.sheet-dlg .pages li {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-width: 0;
+}
+/* 종이는 어두운 화면에서도 희다 */
+.sheet-dlg .pages canvas {
+  justify-self: center;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  background: #fff;
+}
+.sheet-dlg .pages .cap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+.sheet-dlg .pages .cap input[type='text'] {
+  width: 6.5em;
+  min-width: 0;
+}
+.sheet-dlg .pages .cap .ftext {
+  overflow-wrap: anywhere;
+}
+.sheet-dlg .pages .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}

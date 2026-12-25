@@ -245,20 +245,21 @@ export interface PastSet {
   lay(i: number, d: Drawing, ceiling: boolean, stopped: () => boolean): Promise<Drawing | null>;
 }
 /** 쪽이 될 도면들(picks — 지금 모형의 것)마다 앞 판의 짝을 찾아 둔다: 층 평면은 짝인 층의 것, 입면도는 같은 쪽에서 같은 각으로 본 것, 단면은 같은 자리를 자른 것이다. 앞 판에 없던 층이면 짝이 없다 */
-export function pastSet(rev: Revision, now: CutHost, view: CutView, job: DxfJob | null, picks: readonly SheetPick[]): PastSet {
+export function pastSet(rev: Revision, now: CutHost, view: CutView, picks: readonly SheetPick[]): PastSet {
   const { host, counted } = rev;
   const { index, tree } = host;
   // 격자는 앞 판의 것으로: 번호가 판마다 다르다
-  const section = job && !job.symbols ? { ...job, cut: { ...job.cut, grids: job.cut.grids?.length ? (index.grids ?? []) : [] } } : null;
+  const section = (job: DxfJob): DxfJob => ({ ...job, cut: { ...job.cut, grids: job.cut.grids?.length ? (index.grids ?? []) : [] } });
   /** 지금 모형에서 격자를 감춘 층이면 앞 판의 것에서도 뺀다 */
   const shown = (old: ModelIndexData['storeys'][number]): boolean => now.index.storeys.some((s) => rev.pairs.get(s.id) === old.id && view.grids(s).length > 0);
-  const flat = sheetPicks(host, { ...view, planned: null, grids: (s) => (shown(s) ? gridsOn(index.grids ?? [], index.storeys, s, tree) : []) }, section, false, counted).picks;
+  const was = { ...view, planned: null, grids: (s: ModelIndexData['storeys'][number]) => (shown(s) ? gridsOn(index.grids ?? [], index.storeys, s, tree) : []) };
+  const flat = sheetPicks(host, was, null, false, counted).picks;
   const turn = picks.find((p) => p.job.face)?.turn;
   const faces = turn === undefined ? [] : elevationsOf(host, { turn, exact: true, narrow: view.narrow, index: now.index }, counted).picks;
   let face = 0;
   const pairs = picks.map((p): SheetPick | null => {
     if (p.job.face) return faces[face++] ?? null;
-    if (!p.job.symbols) return flat.find((o) => !o.job.symbols) ?? null;
+    if (!p.job.symbols) return sheetPicks(host, was, section(p.job), false, counted).picks.find((o) => !o.job.symbols) ?? null;
     const old = flat.find((o) => o.storey !== undefined && o.storey === rev.pairs.get(p.storey!)) ?? flat.find((o) => o.floor !== undefined && Math.abs(o.floor - p.floor!) < 1e-3 && ![...rev.pairs.values()].includes(o.storey!));
     return old ?? null;
   });

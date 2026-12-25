@@ -4,7 +4,8 @@
  *
  * - 품목: 관은 갈래 · 재료 · 바깥 크기 · 호칭, 이음쇠와 밸브는 클래스 · 종류 · 타입 · 재료와 닿은 관들의 크기, 그 밖의 기구와 장비는 클래스 · 종류 · 타입이다. 재료가 적혀 있지 않으면 타입의 이름이 재료의 자리에 온다.
  *   크기는 0.1 mm까지 같으면 같은 것이다
- * - 이음쇠의 크기: 포트로 이어진 관과, 끝이 이음쇠에 닿은 관의 단면이다. 입구의 수(포트의 수, 없으면 엘보와 리듀서 둘 · 티 셋)보다 적게 알면 크기를 모르는 입구가 있다고 말한다. 이음쇠끼리 바로 맞댄 데가 그렇다
+ * - 이음쇠의 크기: 포트로 이어진 관과, 끝이 이음쇠에 닿은 관의 단면이다. 이음쇠끼리 바로 맞댄 입구는 이음쇠의 형상에서 잰다(95차 — mouthgauge.ts). 입구의 수(포트의 수, 없으면 엘보와 리듀서 둘 · 티 셋)보다 적게 알면 크기를 모르는 입구가 있다고 말한다
+ * - 호칭이 일부에만 적힌 같은 관(95차): 갈래 · 재료 · 크기 · 계통이 같고 적힌 호칭이 하나뿐이면 적히지 않은 것도 그 품목이다. 계통이 다르거나 적힌 호칭이 여럿이면 짐작하지 않고 따로 둔다
  * - 보온의 두께: 속이 빈 것은 그 두께, 속이 찬 것은 덮은 관과의 지름의 차의 반이다. 계통이 없으면 덮은 관의 계통이다
  * - 같은 자리에 두 번 적은 것(겹친 파일까지)은 한 번만 센다: 관은 단면과 두 끝, 그 밖의 것은 클래스와 놓인 상자가 1 mm 안에서 같은 것이다. X자로 엇갈린 두 관은 상자가 같아도 끝이 다르다
  * - 층과 계통은 파일에 적힌 것이다. 층을 지나는 입상관은 든 층에 다 센다. 이어진 것을 따라가 계통을 짐작하지 않는다
@@ -16,6 +17,7 @@ import { floorsBy, type CutHost } from './cutjobs';
 import { gauge, prismsOf, soup, Spots } from './ductgauge';
 import { pacer } from './dxf';
 import type { JoineryFloor } from './joinery';
+import { facingMouths } from './mouthgauge';
 import { drawnId, fileOf, planElements, type CutElement, type Paced } from './plancut';
 
 export interface ServicesFound {
@@ -30,6 +32,8 @@ export interface ServicesFound {
   short: number;
   /** 속이 찬 상자로만 적혀 있어 길이의 근거가 없이 훨씬 긴 쪽을 길이로 본 것의 수 */
   guessed: number;
+  /** 이음쇠끼리 맞대어 이음쇠의 형상에서 크기를 잰 입구의 수(95차) */
+  faced: number;
   /** 포트가 적힌 것의 수와, 그 가운데 어느 포트도 이어지지 않은 것의 수 */
   ported: number;
   lone: number;
@@ -202,10 +206,42 @@ function snapped(list: readonly One[]): One[] {
   });
 }
 
-/** 품목마다의 몫으로 */
-function partsOf(list: readonly One[], met: ReadonlyMap<ExpressId, ReadonlySet<ExpressId>>, floorOf: (id: ExpressId) => JoineryFloor | null): BillPart[] {
+/** 이음쇠의 입구의 수. 이음쇠가 아니면 0 */
+const mouthsIn = ({ kind, ports, pre }: ServiceFact): number => (kind === 'fitting' ? (ports?.[0] ?? MOUTHS[pre] ?? 0) : 0);
+/** 관이 닿지 않은 입구를 이음쇠의 형상에서(95차) */
+function mouthed(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement>, met: ReadonlyMap<ExpressId, ReadonlySet<ExpressId>>): Paced<Map<ExpressId, RunSize[]>> {
   const by = new Map(list.map((o) => [o.id, o]));
-  return list.map(({ id, file, fact, shape }): BillPart => {
+  return facingMouths(list.flatMap((o) => {
+    const shape = shapes.get(o.id);
+    const mates = met.get(o.id);
+    if (!shape || !mates) return [];
+    const runs = [...mates].flatMap((m) => ((s) => (s?.ends && sizeOf(s) ? [{ ends: s.ends, size: sizeOf(s)! }] : []))(by.get(m)?.shape));
+    return [{ id: o.id, shape, runs, blind: mouthsIn(o.fact) - mates.size }];
+  }));
+}
+/** 호칭이 적히지 않은 관을 같은 관의 품목으로(맨 위 주석). bare는 호칭을 뺀 품목의 열쇠와, 파일에 호칭이 적혀 있는지 */
+function joined(parts: readonly BillPart[], bare: ReadonlyMap<ExpressId, { tag: string; told: boolean }>): BillPart[] {
+  const keyOf = (p: BillPart, tag: string): string => JSON.stringify([p.group, p.stuff, !!p.word, tag, p.mark]);
+  const told = new Map<string, Map<string, ServiceTag>>();
+  for (const p of parts) {
+    const b = bare.get(p.id);
+    if (!b?.told) continue;
+    const key = keyOf(p, b.tag);
+    told.set(key, (told.get(key) ?? new Map<string, ServiceTag>()).set(p.tag!, p.svc!));
+  }
+  return parts.map((p) => {
+    const b = bare.get(p.id);
+    const met = b && !b.told ? told.get(keyOf(p, b.tag)) : undefined;
+    const [tag, svc] = met?.size === 1 ? [...met][0]! : [];
+    return svc?.nominal ? { ...p, tag: tag!, svc: { ...p.svc!, nominal: svc.nominal, silent: true } } : p;
+  });
+}
+
+/** 품목마다의 몫으로 */
+function partsOf(list: readonly One[], met: ReadonlyMap<ExpressId, ReadonlySet<ExpressId>>, faced: ReadonlyMap<ExpressId, readonly RunSize[]>, floorOf: (id: ExpressId) => JoineryFloor | null): BillPart[] {
+  const by = new Map(list.map((o) => [o.id, o]));
+  const bare = new Map<ExpressId, { tag: string; told: boolean }>();
+  const parts = list.map(({ id, file, fact, shape }): BillPart => {
     const { kind, cls, pre, type, said } = fact;
     const hosts = (fact.hosts ?? []).map((h) => drawnId(file, h));
     const size = sizeOf(shape);
@@ -215,12 +251,13 @@ function partsOf(list: readonly One[], met: ReadonlyMap<ExpressId, ReadonlySet<E
     const base = { id, mark, floor, group: kind };
     if (kind === 'fitting' || kind === 'device') {
       const mates = [...(met.get(id) ?? [])];
-      const sizes = unlike(mates.flatMap((m) => sizeOf(by.get(m)?.shape) ?? []));
-      const mouths = met.has(id) && kind === 'fitting' ? (fact.ports?.[0] ?? MOUTHS[pre] ?? 0) : 0;
+      const own = faced.get(id) ?? [];
+      const sizes = unlike([...mates.flatMap((m) => sizeOf(by.get(m)?.shape) ?? []), ...own]);
+      const mouths = met.has(id) ? mouthsIn(fact) : 0;
       const called = kind === 'fitting' && pre ? '' : plain(type);
       const svc: ServiceTag = { cls, pre, type: called, sizes, ...(!sizes.length && said.nominal ? { nominal: said.nominal } : {}) };
       const tag = [cls, pre, called, sizes.map(sizeKey).join('/') || (said.nominal?.map(tenth).join('x') ?? '')].join(' ');
-      return { ...base, stuff, svc, tag, amounts: { count: 1 }, miss: [], ...(mates.length < mouths ? { blind: true as const } : {}) };
+      return { ...base, stuff, svc, tag, amounts: { count: 1 }, miss: [], ...(mates.length + own.length < mouths ? { blind: true as const } : {}) };
     }
     const named = stuff ? { stuff } : type ? { stuff: plain(type) } : { stuff: '재료 모름', word: true as const };
     const nominal = nominalOf(fact, size);
@@ -232,15 +269,18 @@ function partsOf(list: readonly One[], met: ReadonlyMap<ExpressId, ReadonlySet<E
     // 종류는 플렉시블과 트레이처럼 다른 물건일 때만 가른다
     const other = kind === 'carrier' || pre === 'FLEXIBLESEGMENT' ? pre : '';
     const svc: ServiceTag = { cls, pre: other, type: '', sizes: size ? [size] : [], ...(least ? { least } : {}), ...(nominal ? { nominal } : {}), ...(thick === undefined ? {} : { thick, on }) };
-    const tag = [other, ...(thick === undefined ? [] : [thick === null ? '?' : tenth(thick), on.map(sizeKey).join('/')]), size ? sizeKey(size) : '', least ? `> ${sizeKey(least)}` : '', nominal ? `(${nominal.map(tenth).join('x')})` : ''].filter((s) => s !== '').join(' ');
+    const tag = [other, ...(thick === undefined ? [] : [thick === null ? '?' : tenth(thick), on.map(sizeKey).join('/')]), size ? sizeKey(size) : '', least ? `> ${sizeKey(least)}` : ''].filter((s) => s !== '');
+    const called = nominal ? [...tag, `(${nominal.map(tenth).join('x')})`] : tag;
+    if (size) bare.set(id, { tag: tag.join(' '), told: !!said.nominal });
     const long = shape?.long;
     const broad = kind !== 'cable';
     const area = long !== undefined && broad && shape?.rim !== undefined && !least ? shape.rim * long : undefined;
     const skin = broad && shape?.form !== 'open' && area === undefined;
     const off = (a: number | undefined, b: number | undefined, share: number, floor_: number): boolean => a !== undefined && b !== undefined && Math.abs(a - b) > Math.max(floor_, share * b);
     const odd = off(said.long, long, 0.01, NEAR) || off(said.area, area, 0.01, 1e-3) || (size?.form === 'round' && off(said.outer, size.w, 0, NEAR)) || (kind === 'duct' && !!nominal && !!size);
-    return { ...base, ...named, svc, tag, amounts: { ...(long === undefined ? {} : { length: long }), ...(area === undefined ? {} : { area }) }, miss: [...(long === undefined ? (['length'] as const) : []), ...(skin ? (['area'] as const) : [])], ...((why) => (why ? { why } : {}))(shape?.why ?? (least && broad ? '단면이 길이를 따라 달라짐' : '')), ...(said.long ? { told: said.long } : {}), ...(odd ? { odd: true as const } : {}) };
+    return { ...base, ...named, svc, tag: called.join(' '), amounts: { ...(long === undefined ? {} : { length: long }), ...(area === undefined ? {} : { area }) }, miss: [...(long === undefined ? (['length'] as const) : []), ...(skin ? (['area'] as const) : [])], ...((why) => (why ? { why } : {}))(shape?.why ?? (least && broad ? '단면이 길이를 따라 달라짐' : '')), ...(said.long ? { told: said.long } : {}), ...(odd ? { odd: true as const } : {}) };
   });
+  return joined(parts, bare);
 }
 
 /** 모든 설비. 다른 종류표처럼 숨기기 · 격리와 상관없다. 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
@@ -271,8 +311,9 @@ export async function servicesFound(host: CutHost, stopped: () => boolean): Prom
   const gone = twinsIn(sure, shapes);
   const list = snapped(sure.filter((o) => !gone.has(o.id)));
   const met = await run(touching(list, shapes));
-  if (!met || stopped()) return null;
-  const parts = partsOf(list, met, floorsBy(host, over));
+  const faced = met && (await run(mouthed(list, shapes, met)));
+  if (!met || !faced || stopped()) return null;
+  const parts = partsOf(list, met, faced, floorsBy(host, over));
   const floors = new Map(parts.flatMap((p) => (p.floor ? [[p.floor.key, p.floor] as const] : [])));
   const ported = list.filter((o) => o.fact.ports);
   return {
@@ -285,6 +326,7 @@ export async function servicesFound(host: CutHost, stopped: () => boolean): Prom
     twins: gone.size,
     short: list.filter((o) => o.shape?.short).length,
     guessed: list.filter((o) => o.shape?.guess).length,
+    faced: [...faced.values()].reduce((n, l) => n + l.length, 0),
     ported: ported.length,
     lone: ported.filter((o) => !o.fact.ports![1]).length,
     mute: over ? over.names.filter((_, i) => !more[i]) : [],

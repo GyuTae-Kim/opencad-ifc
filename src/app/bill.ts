@@ -29,6 +29,8 @@ export interface ServiceTag {
   least?: RunSize;
   /** 잰 크기와 다른 호칭 */
   nominal?: readonly number[];
+  /** 이 요소에는 호칭이 적혀 있지 않고 같은 관의 것을 따랐다(95차) */
+  silent?: true;
   /** 보온의 두께(모르면 null)와 그것이 덮은 관들의 크기 */
   thick?: number | null;
   on?: readonly RunSize[];

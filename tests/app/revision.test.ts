@@ -6,12 +6,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { changesCsv } from '../../src/app/changesheet';
 import { blobsOf, cloudsOver, scallop } from '../../src/app/clouds';
 import { Counted, sheetPicks, type CutHost, type CutView } from '../../src/app/cutjobs';
-import { DrawSet, numbersOf, withSides, type SetPlaced } from '../../src/app/drawset';
+import { DrawSet, numbersOf, printOf, withSides, type SetAsk, type SetPlaced } from '../../src/app/drawset';
 import { CHANGE_LAYERS } from '../../src/app/dxf';
 import type { Inker } from '../../src/app/glyphink';
 import { howOf, openRevision, pastSet, Strangers, type Revision } from '../../src/app/revision';
 import { northOf } from '../../src/app/sheetdlg';
 import { PLAIN } from '../../src/app/roomtext';
+import { papersOf } from '../../src/app/sheet';
 import { drive, SheetSet, type Leaf } from '../../src/app/sheetset';
 import { kindDiff, remarked } from '../../src/app/tablediff';
 import { Visibility } from '../../src/app/visibility';
@@ -63,7 +64,7 @@ const picksOf = ({ host, o, counted }: Pair) => withSides(sheetPicks(host, VIEW,
 /** 도면마다 구름에 든 것의 이름들 */
 async function clouded(p: Pair): Promise<Record<string, string[]>> {
   const picks = picksOf(p);
-  const past = pastSet(p.rev, p.host, VIEW, null, picks);
+  const past = pastSet(p.rev, p.host, VIEW, picks);
   const out: Record<string, string[]> = {};
   for (const [i, pick] of picks.entries()) {
     const d = (await past.lay(i, (await pick.draw(false, () => false))!, false, () => false))!;
@@ -84,7 +85,7 @@ describe('고친 집', () => {
   });
   it('묶음에는 쪽마다의 번호가 이어지고, 목록과 표와 전개도와 도면층이 그것을 따른다', async () => {
     const picks = picksOf(p);
-    const past = pastSet(p.rev, p.host, VIEW, null, picks);
+    const past = pastSet(p.rev, p.host, VIEW, picks);
     const nos = numbersOf(picks);
     const set = new SheetSet(p.o.index.lengthUnit, boxes);
     const leaves = picks.map((pick, i): Leaf => ({ name: VIEWS[i]!, no: nos[i]!, ...(pick.house === undefined ? {} : { stack: pick.house }), draw: async (s) => past.lay(i, (await pick.draw(false, s, false, true))!, false, s), info: () => ({ file: '집.ifc', title: VIEWS[i]!, no: nos[i]!, date: '2026-12-25', unit: p.o.index.lengthUnit }) }));
@@ -124,6 +125,23 @@ describe('고친 집', () => {
     const on = (layer: string): number => dxf.split(`\r\n  8\r\n${layer}\r\n`).length - 1;
     expect([on(CHANGE_LAYERS.number[0]), on(CHANGE_LAYERS.cloud[0]) >= clouds, on(CHANGE_LAYERS.lost[0]) > 0]).toEqual([clouds * 2, true, true]);
     expect(changesCsv(items, [{ sheet: '', what: '벽', how: '속성' }]).slice(-1)).toEqual([['', '(도면에 보이지 않음)', '벽', '속성']]);
+  });
+  it('달라진 칸이 있는 쪽을 빼도(95차) 달라진 것은 번호 없이 목록에 남고, 옮긴 차례와 바꾼 번호는 목록과 표제란이 함께 따른다', async () => {
+    const set = new SheetSet(p.o.index.lengthUnit, boxes);
+    const binder = new DrawSet(p.host, p.counted, '집.ifc', p.o.index.lengthUnit);
+    const ask: SetAsk = { laid: DrawSet.bare(papersOf({ paper: 'A4', way: 'wide' })[0]!), titles: [], nos: [], tables: ['interiors', 'joinery'], marks: false, walls: false, frames: false, decks: false, missing: [], past: { rev: p.rev, only: true }, seq: ['joinery', 'interiors'], number: (l) => l.map((_, i) => `S${i + 1}`) };
+    const put = async (more: Partial<SetAsk> = {}): Promise<SetPlaced> => (await drive(binder.place({ ...ask, ...more }, set, watch), watch.stopped)) as SetPlaced;
+    /** 목록에 적힌 달라진 것들: 번호를 단 줄과, 어느 쪽에도 보이지 않는다고 적은 줄 */
+    const says = ({ past }: SetPlaced): string[] => [...new Set([...past!.items, ...past!.unseen].map((i) => i.what.replace(' (앞 판의 자리)', '')))].sort();
+    const whole = await put();
+    const pages = whole.tables.find((t) => t.which === 'interiors')!.placed.pages;
+    const at = pages.findIndex((x) => x.clouds?.length);
+    // 지문은 쪽에 적힌 글의 것이라 구름을 둘러도 같다
+    const less = await put({ drop: new Map([['interiors', new Set([printOf(pages[at]!)])]]) });
+    expect([pages.length > 1, says(less), whole.total - less.total, less.past!.clouds < whole.past!.clouds]).toEqual([true, says(whole), 1, true]);
+    const lead = less.total - (pages.length - 1);
+    const { names, pages: made } = readBook(await (await drive(binder.pdf(less, set, '2026-12-25', watch), watch.stopped)).text());
+    expect([names, made.map((q) => q.marks.filter(isText).map((t) => t.text)).map((l) => l[l.indexOf('도면 번호') + 1])]).toEqual([['S1 도면 목록', 'S2 바뀐 곳의 목록', 'S3 창호표', 'S4 전개도'], made.map((_, i) => (i ? (i === lead - 1 ? 'S3' : i < lead ? 'S2' : 'S4') : 'S1'))]);
   });
 });
 

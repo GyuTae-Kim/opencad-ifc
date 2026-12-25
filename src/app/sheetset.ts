@@ -22,7 +22,7 @@ export interface Leaf {
   /** 책갈피와 진행 글의 이름 */
   name: string;
   /** 도면 번호(84차 도면 묶음 — 책갈피에 이름과 함께) */
-  no?: string;
+  readonly no?: string;
   /** 같은 묶음의 쪽은 도면을 종이의 같은 자리에 놓는다. 없으면 저마다 가운데 */
   stack?: number;
   /** 도면을 만든다. 그릴 것이 없으면 null. 만드는 동안 stopped가 참이면 그만둔다 */
@@ -226,16 +226,20 @@ export class SheetSet {
   mats(leaves: readonly Leaf[]): string[] {
     return [...new Set(leaves.flatMap((l) => this.seen.get(l)!.mats))].sort();
   }
-  /** 쪽마다 하나씩 만들어 put에 준다. before와 total은 앞에 놓인 쪽의 수와 모든 쪽의 수(84차 도면 묶음), firsts는 도면마다 구름의 첫 번호(90차) */
-  *walk({ leaves, paper, scale, sized, middles }: SetLaid, watch: Watch, { before, total, firsts }: { before: number; total: number; firsts?: readonly number[] }, put: (sheet: Sheet, at: Leafed, among: Among, leaf: Leaf) => void): Steps<void> {
-    const tones = this.mats(leaves);
-    const rows = this.rows(leaves, paper);
-    for (const [i, l] of leaves.entries()) {
+  /** 모든 쪽이 나눠 쓰는 것: 채움의 차례와 재질 줄의 수 */
+  shared({ leaves, paper }: Pick<SetLaid, 'leaves' | 'paper'>): Pick<Among, 'tones' | 'rows'> {
+    return { tones: this.mats(leaves), rows: this.rows(leaves, paper) };
+  }
+  /** 쪽마다 하나씩 만들어 put에 준다. before와 total은 앞에 놓인 쪽의 수와 모든 쪽의 수(84차 도면 묶음), firsts는 도면마다 구름의 첫 번호(90차), one은 도면 하나만 before의 바로 뒤 쪽으로 만들 때(95차 — 표와 차례를 섞은 묶음)의 그 차례와 나눠 쓰는 것 */
+  *walk(laid: SetLaid, watch: Watch, { before, total, firsts, one }: { before: number; total: number; firsts?: readonly number[]; one?: { i: number; shared: Pick<Among, 'tones' | 'rows'> } }, put: (sheet: Sheet, at: Leafed, among: Among, leaf: Leaf) => void): Steps<void> {
+    const { leaves, paper, scale, sized, middles } = laid;
+    const { tones, rows } = one?.shared ?? this.shared(laid);
+    for (const [i, l] of one ? ([[one.i, leaves[one.i]!]] as const) : leaves.entries()) {
       watch.tell(l, i, leaves.length);
       const sheet = (yield* this.sheet(l, watch))!;
       const { plan } = yield* sheet.dress(scale, sized.sized, sized.inside, sized.tags);
       plan.clouds?.forEach((c, j) => (c.text.text = String((firsts?.[i] ?? 1) + j)));
-      put(sheet, { paper, scale, plan }, { tones, rows, middle: middles.get(l.stack ?? l)!, leaf: [before + i + 1, total] }, l);
+      put(sheet, { paper, scale, plan }, { tones, rows, middle: middles.get(l.stack ?? l)!, leaf: [before + (one ? 0 : i) + 1, total] }, l);
       yield;
     }
   }

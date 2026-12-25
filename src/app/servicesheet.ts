@@ -1,7 +1,7 @@
 /**
  * 설비 물량표(94차, 순수 — DOM 없음): 배관 · 덕트 · 전선관 · 보온의 크기마다의 길이와 겉넓이, 이음쇠 · 밸브 · 기구의 수를 계통마다 나눠 적는다. 모으는 것은 servicejobs.ts, 줄을 더하고 쪽에 놓는 것은 물량 내역서(bill.ts · billsheet.ts)와 같다.
  *
- * - 크기는 형상에서 잰 바깥 치수다. 둥근 것은 지름(Ø), 네모는 폭×높이다. 파일에 적힌 호칭은 잰 것과 다를 때만 함께 적는다
+ * - 크기는 형상에서 잰 바깥 치수다. 둥근 것은 지름(Ø), 네모는 폭×높이다. 파일에 적힌 호칭은 잰 것과 다를 때만 함께 적는다. 같은 관의 일부에만 적혀 있으면 그렇다고 말한다(95차)
  * - 파일에 적힌 길이가 있으면 비고에 그 합을 적고, 형상과 다른 것의 수를 말한다
  */
 import type { BillRow, Group, Measure, RunSize } from './bill';
@@ -60,7 +60,7 @@ export class ServiceBoard extends ListBoard<ServicesFound> {
     const { group, stuff, word } = row;
     const { cls, pre, type, thick, on } = row.svc!;
     const nominal = this.nominalOf(row);
-    const sized = [this.sizesOf(row), nominal && uiText(`호칭 ${nominal}`)].filter(Boolean).join(', ');
+    const sized = [this.sizesOf(row), nominal && uiText(row.parts.some((p) => p.svc!.silent) ? `호칭 ${nominal}(일부에만 적힘)` : `호칭 ${nominal}`)].filter(Boolean).join(', ');
     const made = word ? uiText(stuff) : stuff;
     if (group === 'cover') return [made, thick == null ? uiText('두께 모름') : uiText(`두께 ${this.say(thick)}`), (on!.length ? on!.map((s) => this.sizeText(s)).join(' × ') : this.sizesOf(row))].filter(Boolean).join(' · ');
     if (group === 'fitting') return [Object.hasOwn(CLASSES, cls) ? uiText(CLASSES[cls]!) : cls, typed(pre), type, sized, made].filter(Boolean).join(' · ');
@@ -92,6 +92,7 @@ export class ServiceBoard extends ListBoard<ServicesFound> {
       ...(found.guessed ? [uiText(`속이 찬 상자로만 그려진 ${fmtCount(found.guessed)}개는 훨씬 긴 쪽을 길이로 봤습니다.`)] : []),
       uiText('계통과 층은 파일에 적힌 것입니다. 이어진 것을 따라가 짐작하지 않았고, 여러 층을 지나는 것은 든 층에 모두 셌습니다.'),
       ...(rows.some((r) => (r.group === 'fitting' || r.group === 'device') && r.svc!.sizes.length) ? [uiText('이음쇠와 밸브의 크기는 거기 닿은 관의 크기입니다.')] : []),
+      ...(found.faced ? [uiText(`이음쇠끼리 맞댄 입구 ${fmtCount(found.faced)}개의 크기는 이음쇠의 형상에서 쟀습니다.`)] : []),
       uiText('볼트, 행거, 용접처럼 형상에 없는 것은 세지 않았습니다. 양에는 할증이 들어 있지 않습니다.'),
       ...(this.counts.priced ? [uiText('금액: 할증한 양에 단가를 곱한 것입니다. 단가와 할증률은 사용자가 넣은 것입니다.')] : []),
       ...(this.files.length ? [`${uiText('함께 센 겹친 파일:')} ${this.files.join(' · ')}`] : []),

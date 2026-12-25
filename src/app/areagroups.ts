@@ -3,6 +3,7 @@
  *
  * - 맞춘 자리(seats.ts)처럼 이 브라우저의 localStorage에만 두고 파일에는 적지 않는다. 어느 파일인지는 IfcProject의 GlobalId로 안다. 그래서 같은 파일의 새 판에서도 이어진다
  * - 방은 GlobalId로 찾고, 없으면(내보낼 때마다 새로 붙이는 파일) 층의 이름과 번호와 이름이 모두 같은 하나뿐인 방으로 찾는다
+ * - 도면 묶음의 틀(95차 — setform.ts)에는 층 · 번호 · 이름과 묶음만 넣는다(keptGroups). 다른 파일에서는 그 셋이 모두 같은 방에만 붙인다(keptIn)
  * - GlobalId가 없는 프로젝트와 저장이 막힌 브라우저에서는 창을 닫을 때까지만 남는다
  */
 import type { ExpressId } from '../contracts';
@@ -38,6 +39,41 @@ function read(): Store {
   } catch {
     return [];
   }
+}
+
+/** 이름을 견줄 꼴(95차): 나눠 적은 자모 · 전각 · 빈칸의 수만 다른 것은 같은 이름이다 */
+export const nameKey = (s: string): string => s.normalize('NFKC').replace(/\s+/g, ' ').trim();
+const spotKey = (spot: string): string => {
+  try {
+    return JSON.stringify((JSON.parse(spot) as unknown[]).map((v) => nameKey(String(v))));
+  } catch {
+    return spot;
+  }
+};
+/** 이 파일에 적어 둔 묶음들: 방의 [층 · 번호 · 이름]과 묶음(95차) */
+export async function keptGroups({ client, index }: Pick<CutHost, 'client' | 'index'>): Promise<(readonly [spot: string, group: string])[]> {
+  const { guids } = client as Partial<Pick<ModelClient, 'guids'>>;
+  const project = guids ? await projectOf(index, (ids) => guids.call(client, ids)) : '';
+  return project ? (read().find(([p]) => p === project)?.[1] ?? []).map(([, spot, group]) => [spot, group] as const) : [];
+}
+/** 적힌 묶음을 이 파일의 방에. 층 · 번호 · 이름이 같은 방이 여럿이면, 적힌 것도 같은 수이고 묶음이 모두 같을 때만 붙인다 */
+export function keptIn(rooms: readonly GroupRoom[], groups: readonly (readonly [spot: string, group: string])[]): { of: Map<ExpressId, string>; lost: string[]; twice: string[] } {
+  const mine = new Map<string, GroupRoom[]>();
+  for (const r of rooms) ((k) => mine.get(k)?.push(r) ?? mine.set(k, [r]))(spotKey(spotOf(r)));
+  const told = new Map<string, string[]>();
+  for (const [spot, group] of groups) ((k) => told.get(k)?.push(group) ?? told.set(k, [group]))(spotKey(spot));
+  const out = { of: new Map<ExpressId, string>(), lost: [] as string[], twice: [] as string[] };
+  for (const [key, list] of told) {
+    const met = mine.get(key) ?? [];
+    const name = (): string => {
+      const [floor, number, label] = JSON.parse(key) as string[];
+      return [floor, number, label === number ? '' : label].filter(Boolean).join(' · ');
+    };
+    if (!met.length) out.lost.push(name());
+    else if (new Set(list).size > 1 || (met.length > 1 && met.length !== list.length)) out.twice.push(name());
+    else for (const r of met) out.of.set(r.id, list[0]!);
+  }
+  return out;
 }
 
 export class RoomGroups {

@@ -122,7 +122,8 @@ function titler({ draw, hatch, write }: DxfDoc, mats: HatchLayers): Scribe {
     poly,
     line: (a, b) => poly([...a, ...b]),
     // 서로 떨어진 네모들이라 하나씩
-    fill: (rings) => rings.forEach((r) => hatch([r], TITLE_LAYER)),
+    // 로고(95차)는 구멍이 있는 한 그림이다
+    fill: (rings, whole) => (whole ? hatch(rings, TITLE_LAYER) : rings.forEach((r) => hatch([r], TITLE_LAYER))),
     shade: () => undefined,
     say: (text, [x, y], height, width, { mid, turn }) => write({ text, x: mid ? x : x + width / 2, y: mid ? y : y + height / 2, height, width, ...(mid ? {} : { left: true }), ...(turn ? { turn } : {}) }, TITLE_LAYER),
     chip(box, of) {

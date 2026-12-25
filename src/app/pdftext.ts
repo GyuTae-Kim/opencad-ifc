@@ -57,6 +57,18 @@ export class Type {
     }
     return row;
   }
+  /** 미리 그려 보는 동안(95차) 더해진 글자를 남기지 않는다: 어느 쪽을 먼저 보았는지에 따라 파일에 담는 글자의 차례가 달라지지 않게 */
+  hush<T>(run: () => T): T {
+    const { units, rows, glyphs, coded } = this;
+    const [n, u, r] = [glyphs.length, units.size, rows.size];
+    try {
+      return run();
+    } finally {
+      for (const [map, had] of [[units, u], [rows, r]] as const) for (const key of [...map.keys()].slice(had)) map.delete(key);
+      glyphs.length = n;
+      this.coded = coded;
+    }
+  }
   /** 글의 너비(대문자 높이의 배수) */
   wide(text: string): number {
     return this.row(text).reduce((n, u) => n + u.w, 0) / CAP;

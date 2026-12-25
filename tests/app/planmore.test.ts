@@ -583,7 +583,7 @@ it('도면 묶음에서 앞 판을 고르면 구름의 수를 말하고, 달라�
   const form = (): HTMLSelectElement => document.querySelector<HTMLSelectElement>('.sheet-dlg select[aria-label="파일 형식"]')!;
   const csv = (): HTMLOptionElement => form().querySelector('option[value="csv"]')!;
   const choose = async (parts: Part[], name: string): Promise<void> => {
-    const input = document.querySelector<HTMLInputElement>('.sheet-dlg input[type="file"]')!;
+    const input = document.querySelector<HTMLInputElement>('.sheet-dlg input[type="file"][accept*=".ifc"]')!;
     Object.defineProperty(input, 'files', { value: [new File([file(parts)], name)], configurable: true });
     input.dispatchEvent(new Event('change'));
   };

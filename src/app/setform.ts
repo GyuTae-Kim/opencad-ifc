@@ -1,0 +1,162 @@
+/**
+ * 도면 묶음의 틀(95차, 순수 — DOM 없음): 고른 도면과 표, 넣을 것, 용지와 축척, 차례와 뺀 쪽, 단가와 한계 값과 방의 묶음을 이름 붙여 이 브라우저에 두고 파일로 주고받는다. 이 파일의 도면과 짝짓는 것은 setfit.ts, 고르는 칸은 setdesk.ts.
+ *
+ * - 자리는 번호가 아니라 이름으로 적는다: 층은 이름, 단면은 나란한 축의 이름(수평 단면은 층의 이름)과 거기서 잰 거리, 방은 층 · 번호 · 이름, 표와 입면도는 갈래와 차례. 이름으로 적을 수 없는 자리(이름 없는 층, 격자가 없는 파일의 단면)는 같은 파일
+ *   (IfcProject의 GlobalId)에서만 쓴다
+ * - 층을 모두 골랐으면 「모든 층」이다. 결정(2026-12-26): 두 층 집에서 만든 틀을 다섯 층 건물에 쓰면 다섯 층을 다 넣는다. 일부만 골랐으면 그 이름들이다
+ * - 단가 · 한계 값 · 방의 묶음은 그것을 쓰는 표를 넣었을 때만 담는다. 표제란에 적는 것과 도면 번호는 담지 않는다(titleblock.ts). 앞 판도 담지 않는다: 파일을 다시 골라야 한다
+ * - 앱이 정해 둔 것은 셋뿐이고(PRESETS), 용지와 축척은 정하지 않는다. 어느 도면을 내야 하는지는 나라와 발주처마다 다르다
+ */
+import { MEASURES, type Measure } from './bill';
+import type { PriceBook } from './billprices';
+import type { Which } from './revise';
+import { PAPERS } from './sheet';
+import type { SheetChoice } from './sheetdlg';
+import { LIMITS, type Limits } from './stairlimits';
+import { safeLocalStorage } from './theme';
+
+const KEY = 'opencad-ifc.sets';
+const VERSION = 1;
+const KIND = 'drawing-sets';
+export const WHICH: readonly Which[] = ['interiors', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services'];
+/** 켜고 끄는 것들과 화면의 이름 */
+export const TICKS = { sized: '치수', inside: '방 안 치수', layered: '켜 나눠 그리기', ceiling: '천장 설비', tags: '덕트·배관 크기와 높이', marks: '창호 번호', walls: '벽의 번호', frames: '기둥·보 번호', decks: '바닥·지붕·천장 번호', interiors: '전개도 표시' } as const;
+export type Tick = keyof typeof TICKS;
+
+/** 층 하나: 이름과, 같은 이름의 층 of개 가운데 몇째인지(0부터). id는 이름이 없는 층(같은 파일에서만) */
+export interface PlanMemo {
+  storey: string;
+  nth: number;
+  of: number;
+  id?: number;
+}
+/** 단면 하나: 평면의 종류와 (기울인 것이면) 법선, 뒤집었는지, 자리 — 나란한 축이나 층의 이름과 거기서 잰 거리(m), 이름이 없으면 모형 좌표(m — 같은 파일에서만) */
+export interface CutMemo {
+  as: 'x' | 'y' | 'z' | 'face' | 'view';
+  dir?: number[];
+  flip?: true;
+  grid?: string;
+  storey?: string;
+  off: number;
+}
+export interface SetForm {
+  name: string;
+  /** 만든 파일의 IfcProject GlobalId */
+  project?: string;
+  plans: 'all' | PlanMemo[];
+  /** 입면도: 0 앞 · 1 오른쪽 · 2 뒤 · 3 왼쪽 */
+  sides: number[];
+  /** now면 그때 화면에 켜 둔 단면 */
+  cuts: 'now' | CutMemo[];
+  tables: Which[];
+  ticks: Tick[];
+  /** 용지 · 방향 · 축척 · 파일 형식. 없으면 고른 것을 그대로 둔다 */
+  sheet?: Pick<SheetChoice, 'paper' | 'way' | 'scale'> & { form: 'pdf' | 'dxf' };
+  /** 옮긴 차례(setfit.ts keysOf의 열쇠) */
+  seq?: string[];
+  /** 표마다 뺀 쪽의 지문(drawset.ts printOf) */
+  drop?: [Which, string[]][];
+  prices?: { list: [key: string, by: Measure, price: number, waste: number][]; floors: boolean };
+  limits?: Limits;
+  groups?: [spot: string, group: string][];
+}
+
+const ALL: Pick<SetForm, 'plans' | 'sides' | 'cuts'> = { plans: 'all', sides: [0, 1, 2, 3], cuts: 'now' };
+const MARKS: Tick[] = ['sized', 'marks', 'walls', 'frames', 'decks'];
+/** 앱이 정해 둔 것 셋(이름은 사전의 열쇠) */
+export const PRESETS: readonly SetForm[] = [
+  { name: '허가용', ...ALL, tables: ['stairs', 'joinery', 'rooms', 'areas'], ticks: ['sized', 'marks'] },
+  { name: '시공용', ...ALL, tables: ['interiors', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks'], ticks: [...MARKS, 'inside', 'interiors'] },
+  { name: '견적용', ...ALL, sides: [], cuts: [], tables: ['joinery', 'rooms', 'walls', 'frames', 'decks', 'bill', 'services'], ticks: MARKS },
+];
+
+export const bookOf = ({ list, floors }: NonNullable<SetForm['prices']>): PriceBook => ({ prices: new Map(list.map(([key, by, price, waste]) => [key, { by, price, waste }])), floors });
+export const listOf = ({ prices, floors }: PriceBook): NonNullable<SetForm['prices']> => ({ list: [...prices].map(([key, p]) => [key, p.by, p.price, p.waste]), floors });
+
+const text = (x: unknown): x is string => typeof x === 'string';
+const real = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+const whole = (x: unknown): x is number => Number.isInteger(x) && (x as number) >= 0;
+const items = <T>(x: unknown, is: (v: unknown) => v is T): T[] => (Array.isArray(x) ? x.filter(is) : []);
+const spot = (x: unknown): boolean => {
+  try {
+    const l = JSON.parse(String(x)) as unknown;
+    return Array.isArray(l) && l.length === 3 && l.every(text);
+  } catch {
+    return false;
+  }
+};
+/** 읽은 것에서 틀 하나를. 틀이 아니면 null. strange에는 이 앱이 모르는 표와 칸의 이름을 더한다 */
+export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | null {
+  const f = x as Partial<Record<keyof SetForm, unknown>> | null;
+  if (!f || typeof f !== 'object' || !text(f.name) || !f.name.trim() || !(f.plans === 'all' || Array.isArray(f.plans))) return null;
+  const known = <T extends string>(l: unknown, of: readonly T[]): T[] => {
+    const all = items(l, text);
+    for (const s of all) if (!of.includes(s as T)) strange.add(s);
+    return of.filter((s) => all.includes(s));
+  };
+  const plan = (v: unknown): v is PlanMemo => ((p) => !!p && text(p.storey) && whole(p.nth) && whole(p.of) && (p.id === undefined || whole(p.id)))(v as PlanMemo | null);
+  const cut = (v: unknown): v is CutMemo =>
+    ((c) => !!c && ['x', 'y', 'z', 'face', 'view'].includes(c.as) && real(c.off) && [c.grid, c.storey].every((s) => s === undefined || text(s)) && (c.dir === undefined ? c.as === 'x' || c.as === 'y' || c.as === 'z' : Array.isArray(c.dir) && c.dir.length === 3 && c.dir.every(real) && Math.abs(Math.hypot(...c.dir) - 1) < 1e-6))(v as CutMemo | null);
+  const sheet = f.sheet as SetForm['sheet'];
+  const [prices, limits] = [f.prices as SetForm['prices'], f.limits as Record<string, unknown> | undefined];
+  const list = items(prices?.list, (p): p is NonNullable<SetForm['prices']>['list'][number] => Array.isArray(p) && text(p[0]) && MEASURES.includes(p[1] as Measure) && [p[2], p[3]].every((v) => real(v) && v >= 0));
+  const own = Object.fromEntries(LIMITS.flatMap((k) => (real(limits?.[k]) && (limits[k] as number) > 0 ? [[k, limits[k]]] : []))) as Limits;
+  const groups = items(f.groups, (g): g is [string, string] => Array.isArray(g) && spot(g[0]) && text(g[1]) && !!g[1].trim());
+  const drop = items(f.drop, (d): d is [Which, string[]] => Array.isArray(d) && WHICH.includes(d[0] as Which) && Array.isArray(d[1]) && d[1].every(text));
+  const seq = items(f.seq, text);
+  return {
+    name: f.name.trim(),
+    ...(text(f.project) && f.project ? { project: f.project } : {}),
+    plans: f.plans === 'all' ? 'all' : items(f.plans, plan),
+    sides: [0, 1, 2, 3].filter((i) => items(f.sides, whole).includes(i)),
+    cuts: f.cuts === 'now' ? 'now' : items(f.cuts, cut),
+    tables: known(f.tables, WHICH),
+    ticks: known(f.ticks, Object.keys(TICKS) as Tick[]),
+    ...(sheet && PAPERS.some(([n]) => n === sheet.paper) && ['', 'wide', 'tall'].includes(sheet.way) && real(sheet.scale) && sheet.scale >= 0 ? { sheet: { paper: sheet.paper, way: sheet.way, scale: sheet.scale, form: sheet.form === 'dxf' ? ('dxf' as const) : ('pdf' as const) } } : {}),
+    ...(seq.length ? { seq } : {}),
+    ...(drop.length ? { drop } : {}),
+    ...(list.length || prices?.floors === true ? { prices: { list, floors: prices!.floors === true } } : {}),
+    ...(Object.keys(own).length ? { limits: own } : {}),
+    ...(groups.length ? { groups } : {}),
+  };
+}
+
+export function readForms(): SetForm[] {
+  try {
+    const x: unknown = JSON.parse(safeLocalStorage()?.getItem(KEY) ?? '[]');
+    return Array.isArray(x) ? x.flatMap((f) => formOf(f) ?? []) : [];
+  } catch {
+    return [];
+  }
+}
+/** 기억한다. 하지 못했으면 false */
+export function keepForms(list: readonly SetForm[]): boolean {
+  try {
+    const to = safeLocalStorage();
+    to?.setItem(KEY, JSON.stringify(list));
+    return !!to;
+  } catch {
+    return false;
+  }
+}
+
+/** 주고받는 파일의 글 */
+export const packForms = (sets: readonly SetForm[]): string => `${JSON.stringify({ app: 'opencad-ifc', kind: KIND, version: VERSION, sets }, null, 1)}\n`;
+/** 받은 파일에서. 틀의 파일이 아니면 null. bad는 읽지 못한 틀의 수, strange는 모르는 표와 칸의 이름, later면 더 새 판에서 적은 것 */
+export function parseForms(source: string): { sets: SetForm[]; bad: number; strange: string[]; later: boolean } | null {
+  try {
+    const x = JSON.parse(source.replace(/^\u{feff}/u, '')) as { app?: unknown; kind?: unknown; version?: unknown; sets?: unknown } | null;
+    if (x?.app !== 'opencad-ifc' || x.kind !== KIND || !Array.isArray(x.sets)) return null;
+    const strange = new Set<string>();
+    const sets = x.sets.flatMap((f) => formOf(f, strange) ?? []);
+    return { sets, bad: x.sets.length - sets.length, strange: [...strange], later: real(x.version) && x.version > VERSION };
+  } catch {
+    return null;
+  }
+}
+/** 이미 있는 이름이면 뒤에 수를 붙인다 */
+export function freshName(name: string, taken: readonly string[]): string {
+  let own = name;
+  for (let n = 2; taken.includes(own); n++) own = `${name} (${n})`;
+  return own;
+}
