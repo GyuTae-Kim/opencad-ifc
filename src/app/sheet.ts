@@ -234,6 +234,10 @@ export class Sheet {
     if (!d) this.laid.set(key, (d = yield* this.drawing.dressing(sized, this.pen(scale), inside, tags)));
     return d;
   }
+  /** 종이에 놓지 않은, 1:100의 글자를 놓은 도면(85차 — 여러 입면도를 DXF로) */
+  *loose(sized: boolean): Steps<Dressed> {
+    return yield* this.drawing.dressing(sized);
+  }
   /** 도면 단위 하나(m 배율 k)가 종이의 몇 mm인지 */
   static unit(k: number, scale: number): number {
     return ((k > 0 && Number.isFinite(k) ? k : 1) * 1000) / scale;
@@ -321,7 +325,9 @@ export class Sheet {
 
     if (overBeyond.length) page.pen(THIN, [], OVER.faint);
     for (const e of overBeyond) lines(e.lines);
-    page.pen(THIN, [], 0.35);
+    // 입면도에서는 보이는 모서리가 도면의 선이다(85차)
+    if (d.facade) page.pen(FINE);
+    else page.pen(THIN, [], 0.35);
     for (const e of beyond) lines(e.lines);
     if (said.length) blank(said);
     for (const e of [...fills, ...overFills.filter((x) => !x.twin)]) for (const r of e.regions) this.region(page, r.map(on), e.mat === undefined ? fileFill(fileOf(e.id)) : fillOf(tones.indexOf(e.mat)));

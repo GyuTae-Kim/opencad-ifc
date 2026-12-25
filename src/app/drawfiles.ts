@@ -66,6 +66,10 @@ export class DrawFiles {
     private readonly now: Drafts,
   ) {}
 
+  /** 화면에서 보는 층과 상관없이 모든 층의 것을 그릴 것(85차 입면도) */
+  whole(): DrawFiles {
+    return new DrawFiles(this.first, { ...this.now, storey: null, xray: false });
+  }
   get names(): string[] {
     return this.now.files.map((f) => f.name);
   }

@@ -5,7 +5,7 @@
  * - 여섯모를 두른 가로 글이고, 치수의 수와 섞이지 않는다. 제 것의 앞이나 뒤에 바로 놓고, 그럴 자리가 없으면 떨어진 데에 놓고 지시선으로 잇는다
  * - 다른 문이나 창의 번호로 읽히지 않게: 지시선이 없는 것은 글에서 가장 가까운 문이나 창이 제 것이고(다음 것이 1.4배 넘게 멀고), 글과 제 것 사이에 벽이 없어야 한다. 지시선은 다른 문과 창을 지나지 않는다
  * - 벽과 가구의 단면선 · 벽의 속 · 방의 글 · 격자의 이름 · 치수의 글과 선 · 덕트의 글에 겹치지 않고, 문 열림과 너머의 선은 되도록 비킨다. 자리가 없으면 줄이고(종이에서는 읽을 수 있는 크기까지), 그래도 안 되면 빼고 센다
- * - 일의 양: 문과 창마다 (글의 크기, 많아야 넷) × (자리, 많아야 120) × (그 둘레의 선과 글의 수)
+ * - 일의 양: 문과 창마다 (글의 크기, 많아야 넷) × (자리, 많아야 120) × (그 둘레의 선과 글의 수). 벽의 번호가 다른 자리를 하나도 찾지 못했을 때만 보는 먼 자리(stray, 85차)는 면마다 많아야 넷 × 336 × 둘
  */
 import type { ExpressId } from '../contracts';
 import { inLoop } from './beyond';
@@ -87,8 +87,10 @@ function spotOf(id: ExpressId, kind: JoineryKind, { frame, box, sized }: Gauged,
   return { id, key: id, mark: kind.mark, layer: kind.door ? 'IfcDoor' : 'IfcWindow', at: [u[0] * s + n[0] * t, u[1] * s + n[1] * t], u, n, w: (b[2]! - b[0]!) / 2, d: (b[3]! - b[1]!) / 2 };
 }
 
+/** 글자의 크기와 이미 놓은 글을 받아 번호를 놓는 함수 */
+export type Marker = (pen: Lettering, laid: Pick<PlanCut, 'rooms' | 'grids' | 'dims' | 'inner' | 'tags'>) => Paced<{ signs: NonNullable<PlanCut['signs']>; counts: MarkCounts }>;
 /** 도면(plan — 글과 치수를 놓기 전의 것)에서 붙일 것과 비킬 것을 한 번 읽고, 글자의 크기와 이미 놓은 글을 받아 번호를 놓는 함수를 돌려준다. own은 이 층에 그리는 요소인지 */
-export function* joineryMarks(plan: PlanCut, cut: CutOptions, F: Frame | undefined, { of, owner }: MarkSource, own: (id: ExpressId) => boolean): Paced<(pen: Lettering, laid: Pick<PlanCut, 'rooms' | 'grids' | 'dims' | 'inner' | 'tags'>) => Paced<{ signs: NonNullable<PlanCut['signs']>; counts: MarkCounts }>> {
+export function* joineryMarks(plan: PlanCut, cut: CutOptions, F: Frame | undefined, { of, owner }: MarkSource, own: (id: ExpressId) => boolean): Paced<Marker> {
   const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
   const [su, sv] = [cut.shift[0] ?? 0, cut.shift[1] ?? 0];
   const metre = (p: readonly number[]): number[] => p.map((v, i) => v * k - (i % 2 ? sv : su));
@@ -135,6 +137,10 @@ export function* joineryMarks(plan: PlanCut, cut: CutOptions, F: Frame | undefin
   };
 }
 
+/** within이 보는 자리: 가운데부터, 남는 폭과 높이에 견준 비 */
+const INSIDE = [0, 0.35, -0.35, 0.7, -0.7, 1, -1].flatMap((q) => [0, 0.35, -0.35, 0.7, -0.7, 1, -1].map((p): P2 => [p, q])).sort((a, b) => Math.hypot(...a) - Math.hypot(...b));
+/** stray가 보는 자리(글자 크기 배율 1에 견준 m): 면에서 글까지의 틈과 면을 따라 비킨 거리, 지시선의 길이로 삼는 값. 짧은 것부터 */
+const STRAYS = [0.15, 0.35, 0.6, 0.8, 1.3, 1.9, 2.6, 3.4].flatMap((far) => Array.from({ length: 21 }, (_, i) => (i - 10) / 4).map((slide) => ({ far, slide, long: Math.hypot(far, slide) }))).sort((a, b) => a.long - b.long);
 /** 번호를 놓은 자리: 글의 가운데와 크기, 있으면 지시선, 걸치는 것이 적을수록 작은 값 */
 export interface Seat {
   x: number;
@@ -143,9 +149,13 @@ export interface Seat {
   lead?: Line;
   cost: number;
 }
-/** 자리를 찾고(없으면 null), 정한 자리에 번호를 놓는다. 놓은 것은 다음 번호가 비킨다 */
+/** 자리를 찾고(없으면 null. clean이면 가는 선에도 걸치지 않고 그 너머도 아닌 바로 곁만 — 85차 입면도), 정한 자리에 번호를 놓는다. 놓은 것은 다음 번호가 비킨다 */
 export interface Seater {
-  seat(s: Spot): Seat | null;
+  seat(s: Spot, clean?: boolean): Seat | null;
+  /** 제 네모의 속에서 어느 선에도 닿지 않는 자리(85차 입면도). least는 줄여도 되는 비 */
+  within(s: Spot, least?: number): Seat | null;
+  /** seat가 어느 면에서도 자리를 찾지 못했을 때(85차): 면을 따라 글의 너비보다 멀리 비켜 지시선으로 잇는다 */
+  stray(s: Spot): Seat | null;
   put(s: Spot, at: Seat): NonNullable<PlanCut['signs']>[number];
 }
 /** 번호의 자리 찾기(83차에 벽 번호 wallmarks.ts와 함께 쓰게 나눔). keyOf는 도면의 요소가 어느 것의 선인지, spots는 번호로 가릴 모든 것, frame은 글을 두르는 볼록한 테두리 */
@@ -196,7 +206,7 @@ export function* seater(plan: PlanCut, cut: CutOptions, keyOf: (id: ExpressId) =
       return Math.min(6, soft.count(box, (l) => !!within(l, 0, box))) * 0.1 + axes.count(box, (l) => !!within(l, 0, box)) * 0.15;
     };
     const clear = (l: Line, own: number): boolean => !texts.some(boxOf(l), (t) => !apart(t, [[l[0], l[1]], [l[2], l[3]], [l[2], l[3]], [l[0], l[1]]])) && !rects.some(boxOf(l), (s) => s.key !== own && !apart(quadOf(s), [[l[0], l[1]], [l[2], l[3]], [l[2], l[3]], [l[0], l[1]]]));
-    const seat = (s: Spot): Seat | null => {
+    const seat = (s: Spot, clean = false): Seat | null => {
       for (let size = full; size >= full * (pen.least ?? 0.5) - 1e-9; size *= 0.8) {
         // 여섯모까지의 반 너비와 반 높이
         const [hw, hh] = [(pen.wide(s.mark) * size) / 2 + size * 0.7, size * 0.85];
@@ -211,7 +221,7 @@ export function* seater(plan: PlanCut, cut: CutOptions, keyOf: (id: ExpressId) =
               const t = side * (s.d + far + pad + reach);
               const [x, y]: P2 = [s.at[0] + s.u[0] * slide + s.n[0] * t, s.at[1] + s.u[1] * slide + s.n[1] * t];
               const c = cost([x - hw - pad, y - hh - pad, x + hw + pad, y + hh + pad]);
-              if (c === null) continue;
+              if (c === null || (clean && c)) continue;
               const all = c + (far / size) * 0.08 + (Math.abs(slide) / (s.w || 1)) * 0.1 + (side < 0 ? 0.02 : 0);
               if (best && all >= best.cost) continue;
               // 가장 가까운 문이나 창이 제 것이고 그 사이에 벽이 없는지
@@ -220,10 +230,14 @@ export function* seater(plan: PlanCut, cut: CutOptions, keyOf: (id: ExpressId) =
               const wide = gap * 1.4;
               if (rects.some([x - wide, y - wide, x + wide, y + wide], (o) => o.key !== s.key && ((q) => Math.hypot(x - q[0], y - q[1]) <= wide)(near(o, [x, y])))) continue;
               if (hard.some(boxOf([x, y, ...p]), ({ l, key }) => key !== s.key && meets(l, [x, y, ...p]))) continue;
+              // 제 것의 테두리에 닿기 바로 앞까지
+              const to: Line = [x, y, p[0] + ((x - p[0]) * 0.01) / (gap || 1), p[1] + ((y - p[1]) * 0.01) / (gap || 1)];
+              if (clean && soft.some(boxOf(to), (l) => meets(l, to))) continue;
               best = { x, y, size, cost: all };
             }
         }
         if (best) return best;
+        if (clean) continue;
         // 떨어진 데: 지시선은 제 것의 앞이나 뒤의 가운데에서 나간다
         for (const far of [0.8, 1.3, 1.9, 2.6, 3.4].map((v) => v * pen.size)) {
           for (const side of [1, -1])
@@ -243,6 +257,52 @@ export function* seater(plan: PlanCut, cut: CutOptions, keyOf: (id: ExpressId) =
       }
       return null;
     };
+    // 짧은 토막은 귀나 문설주에 붙어 있어, 글을 그 앞에 두면 너비가 옆 벽에 걸린다(85차): 면에 더 가까운 데와, 글의 반 너비보다 멀리 비킨 데를 지시선이 짧은 것부터 본다. over면 지시선이 치수의 선을 지나도 된다
+    const strays = (s: Spot, over: boolean): Seat | null => {
+      for (let size = full; size >= full * (pen.least ?? 0.5) - 1e-9; size *= 0.8) {
+        const [hw, hh, pad] = [(pen.wide(s.mark) * size) / 2 + size * 0.7, size * 0.85, size * 0.15];
+        const reach = Math.abs(s.n[0]) * hw + Math.abs(s.n[1]) * hh;
+        let best: Seat | null = null;
+        for (const { far, slide, long } of STRAYS) {
+          if (best && long >= best.cost) break;
+          for (const side of [1, -1]) {
+            const tip: P2 = [s.at[0] + s.n[0] * side * s.d, s.at[1] + s.n[1] * side * s.d];
+            const t = side * (far * pen.size + reach);
+            const [x, y]: P2 = [tip[0] + s.u[0] * slide * pen.size + s.n[0] * t, tip[1] + s.u[1] * slide * pen.size + s.n[1] * t];
+            const c = cost([x - hw - pad, y - hh - pad, x + hw + pad, y + hh + pad]);
+            if (c === null || (best && long + c >= best.cost)) continue;
+            const end = met(tip, [x, y], frame(x, y, pen.wide(s.mark) * size, size).points);
+            const l = Math.hypot(end[0] - tip[0], end[1] - tip[1]);
+            // 벽면에 누운 선은 벽과 가려 볼 수 없다
+            if (l < 0.1 * pen.size || Math.abs((end[0] - tip[0]) * s.n[0] + (end[1] - tip[1]) * s.n[1]) < l * 0.2) continue;
+            const lead: Line = [...tip, ...end];
+            const off: Line = [tip[0] + ((end[0] - tip[0]) * 0.001) / l, tip[1] + ((end[1] - tip[1]) * 0.001) / l, ...end];
+            // 벽은 제 무리의 것이라도 지나지 않는다. 벽 속 5 mm부터 본다: 다른 벽에 묻힌 토막의 면은 그 벽의 면으로 보인다
+            if (!clear([tip[0] - s.n[0] * side * 0.005, tip[1] - s.n[1] * side * 0.005, ...end], s.key) || hard.some(boxOf(off), (o) => meets(o.l, off))) continue;
+            const passed = lines.count(boxOf(lead), (o) => meets(o, lead));
+            if (passed && !over) continue;
+            const all = long + c + passed * 0.5;
+            if (!best || all < best.cost) best = { x, y, size, lead, cost: all };
+          }
+        }
+        if (best) return best;
+      }
+      return null;
+    };
+    const stray: Seater['stray'] = (s) => strays(s, false) ?? strays(s, true);
+    const inRect: Seater['within'] = (s, least = 0) => {
+      for (let size = full; size >= full * Math.max(least, pen.least ?? 0.5) - 1e-9; size *= 0.8) {
+        const pad = size * 0.15;
+        const [hw, hh] = [(pen.wide(s.mark) * size) / 2 + size * 0.7 + pad, size * 0.85 + pad];
+        const [a, b] = [s.w - hw, s.d - hh];
+        if (a < 0 || b < 0) continue;
+        for (const [p, q] of INSIDE) {
+          const [x, y] = [s.at[0] + p * a, s.at[1] + q * b];
+          if (cost([x - hw, y - hh, x + hw, y + hh]) === 0) return { x, y, size, cost: 0 };
+        }
+      }
+      return null;
+    };
     const back = (points: readonly number[]): number[] => points.map((v, i) => (v + (i % 2 ? sv : su)) / k);
     const put: Seater['put'] = (s, { x, y, size, lead }) => {
       const wide = pen.wide(s.mark) * size;
@@ -253,6 +313,6 @@ export function* seater(plan: PlanCut, cut: CutOptions, keyOf: (id: ExpressId) =
       if (lead) lines.add(boxOf(lead), lead);
       return { id: s.id, layer: s.layer, lines: [{ points: back(round.points), closed: true }, ...(lead ? [{ points: back(lead), closed: false }] : [])], texts: [{ text: s.mark, x: px, y: py, height: size / k, width: wide / k }] };
     };
-    return { seat, put };
+    return { seat, within: inRect, stray, put };
   };
 }

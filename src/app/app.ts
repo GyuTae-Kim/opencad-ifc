@@ -106,8 +106,10 @@ export const ROOMS_HINT = '방마다 바닥·벽·천장의 넓이와 둘레, �
 /** 「벽 종류표 저장(PDF·DXF·CSV)」과 「DXF에 벽 번호 넣기」의 것(83차) */
 export const WALLS_HINT = '벽을 종류마다 묶어 번호, 켜의 재질과 두께, 수평으로 자른 그림, 층마다의 길이·넓이·부피를 한 표로 저장합니다. 켜는 파일에 적힌 것이고 물량은 형상에서 잽니다. 겹쳐 연 파일의 것도 셉니다.';
 export const WALL_MARKS_HINT = '층 평면에서 자른 벽 곁에 벽 종류표와 같은 번호를 붙입니다. 이어진 같은 종류의 벽에는 하나만 붙입니다. 자리가 없으면 붙이지 않고 수를 알립니다.';
+/** 「입면도 저장(PDF·DXF)」의 것(85차) */
+export const SIDES_HINT = '건물을 네 방향에서 똑바로 본 모습을 저장합니다. 밖에서 보이는 모서리와 층의 높이, 처마와 용마루의 높이, 창호 번호를 넣습니다.';
 /** 「도면 묶음 PDF로 저장」의 것(84차) */
-export const SET_HINT = '층 평면들과 켜 둔 단면, 창호표, 방 마감표, 벽 종류표를 골라 한 PDF로 묶습니다. 첫 쪽에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다.';
+export const SET_HINT = '층 평면들과 입면도 네 방향, 켜 둔 단면, 창호표, 방 마감표, 벽 종류표를 골라 한 PDF로 묶습니다. 첫 쪽에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -288,6 +290,8 @@ export class IfcApp {
   private dxfTags = false;
   /** 층 평면 DXF의 문과 창에 창호표의 번호를 붙인다(80차 — dxfLayers와 같다) */
   private dxfMarks = false;
+  /** 입면도의 창에서 지난번에 고른 것(85차) */
+  private readonly sides: import('./elevationdlg').SideMemo = {};
   /** 창호표 PDF 창에서 지난번에 고른 것 */
   private readonly joinery: import('./joinerydlg').JoineryMemo = {};
   /** 방 마감표 창에서 지난번에 고른 것(82차) */
@@ -1982,6 +1986,7 @@ export class IfcApp {
           // 축 단면·섹션 박스가 켜졌을 때만(18차)
           { label: '단면 DXF로 저장', title: SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: noCut },
           { label: '단면 PDF로 저장', title: SHEET_HINT, run: () => void this.saveSectionDxf(undefined, true), disabled: noCut },
+          { label: '입면도 저장(PDF·DXF)', title: SIDES_HINT, run: () => void this.saveSides(), disabled: !this.index },
           { label: '창호표 DXF로 저장', title: JOINERY_HINT, run: () => void this.saveJoinery(false), disabled: !this.index },
           { label: '창호표 PDF로 저장', title: JOINERY_HINT, run: () => void this.saveJoinery(true), disabled: !this.index },
           { label: '방 마감표 저장(PDF·DXF·CSV)', title: ROOMS_HINT, run: () => void this.saveBoard('rooms'), disabled: !this.index },
@@ -2351,7 +2356,9 @@ export class IfcApp {
         const counted = new cuts.Counted(host);
         const binder = pdf === 'set' ? await import('./drawset') : null;
         if (b !== this.builder) return;
-        const { picks, lost } = cuts.sheetPicks(host, { planned: this.planned, narrow, turn: this.cutter?.turned ?? 0, grids: (s) => this.planGrids(s, !narrow) }, j, sure, counted);
+        const turn = this.cutter?.turned ?? 0;
+        const { picks: flat, lost } = cuts.sheetPicks(host, { planned: this.planned, narrow, turn, grids: (s) => this.planGrids(s, !narrow) }, j, sure, counted);
+        const [picks, sides] = binder?.withSides(flat, host, { turn, narrow, index: d }, counted) ?? [flat];
         return part.sheetDialog({
           title: binder ? '도면 묶음 PDF로 저장' : j && !j.symbols && sure ? '단면 PDF로 저장' : '층 평면 PDF로 저장',
           name,
@@ -2361,6 +2368,7 @@ export class IfcApp {
           // 묶음에는 켜 둔 단면도 처음부터 골라 둔다
           picks: binder ? picks.map((p) => ({ ...p, on: true })) : picks,
           lost,
+          sides,
           ...(binder ? { bound: { set: new binder.DrawSet(host, counted, name, d.lengthUnit), tables: binder.TABLES, nos: binder.numbersOf(picks), bare: binder.DrawSet.bare } } : {}),
           choice: binder ? this.setChoice : this.sheetChoice,
           alive: () => b === this.builder,
@@ -2419,6 +2427,20 @@ export class IfcApp {
     try {
       const part = await import('./joinerydlg');
       if (alive()) await part.saveJoinery({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), making: (text, run) => this.making(text, run), memo: this.joinery }, pdf);
+    } catch (e) {
+      if (alive()) this.notify('error', () => saveErrorText(e));
+    }
+  }
+
+  /** 입면도(85차): 방향과 형식과 용지를 고르는 창을 연다(나눠 받는 elevationdlg.ts) */
+  async saveSides(): Promise<void> {
+    const [index, tree, builder] = [this.index, this.tree, this.builder];
+    if (!index || !tree || !builder) return;
+    const alive = (): boolean => builder === this.builder;
+    const { vis, client } = this;
+    try {
+      const { saveSides } = await import('./elevationdlg');
+      if (alive()) saveSides({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: this.sides, turn: this.cutter?.turned ?? 0, narrow: !!vis.isolated && this.storeyOnly === null });
     } catch (e) {
       if (alive()) this.notify('error', () => saveErrorText(e));
     }

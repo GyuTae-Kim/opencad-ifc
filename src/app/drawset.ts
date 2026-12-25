@@ -2,7 +2,7 @@
  * 도면 묶음(84차, 순수 — DOM 없음): 층 평면들 · 단면 · 창호표 · 방 마감표 · 벽 종류표를 PDF 한 파일로. 창은 sheetdlg.ts(누를 때 나눠 받는다), 층 평면과 단면을 놓는 것은 sheetset.ts, 표는 저마다의 창이 쓰는 것(joinerydlg.ts · roomdlg.ts · walldlg.ts)과 같다.
  *
  * - 번호가 맞는다: 문과 창과 벽을 한 번 세어(cutjobs.ts Counted) 평면과 세 표가 나눠 쓴다. 겹친 파일도 창을 연 때의 것 하나다. 따로 저장하면 그 사이 켜고 끈 겹친 파일 때문에 번호가 달라질 수 있다
- * - 도면 번호. 결정(2026-12-25): 건축을 뜻하는 A와, 도면의 갈래 한 자리(0 목록 · 1 평면 · 3 단면 · 6 표)와, 갈래 안의 차례 두 자리다. 갈래의 숫자는 미국 국가 CAD 표준의 시트 번호를 설명한 글(Archtoolbox — 읽음)에서 따랐다.
+ * - 도면 번호. 결정(2026-12-25): 건축을 뜻하는 A와, 도면의 갈래 한 자리(0 목록 · 1 평면 · 2 입면 — 85차 · 3 단면 · 6 표)와, 갈래 안의 차례 두 자리다. 갈래의 숫자는 미국 국가 CAD 표준의 시트 번호를 설명한 글(Archtoolbox — 읽음)에서 따랐다.
  *   평면의 차례는 고른 층이 아니라 파일의 모든 층에서 센 것이고, 표의 번호는 정해져 있다: 층을 빼거나 표가 여러 장이 되어도 같은 도면은 같은 번호라, 다시 보낸 묶음과 앞의 것을 번호로 견줄 수 있다. 차례가 비어도 된다(같은 글).
  *   여러 장인 표는 번호 하나를 나눠 쓰고 몇째 장인지 이름에 적는다(ISO 7200의 식별 번호와 시트 번호 — 검색 요지)
  * - 용지와 방향은 모든 쪽이 같고, 축척은 층 평면과 단면끼리 같다. 표는 그 용지에서 저마다의 「맞춤」이라 따로 저장한 것과 같다. 표가 그 방향에 들어가지 않으면 그 표만 돌려 놓고 말한다
@@ -11,6 +11,7 @@
  */
 import type { ModelIndexData } from '../contracts';
 import type { Counted, CutHost, SheetPick } from './cutjobs';
+import { elevationsOf } from './elevation';
 import type { DrawingCounts } from './dxf';
 import { fmtCount } from './format';
 import { IndexSheet, type IndexRow } from './indexsheet';
@@ -56,6 +57,8 @@ export interface SetAsk {
   counts?: DrawingCounts;
   /** 이 묶음에 평면이 없는 층들 */
   missing: readonly string[];
+  /** 입면도의 이름을 어떻게 지었는지(입면도를 넣었을 때만 — 85차) */
+  sides?: readonly string[];
 }
 /** 다 놓은 묶음 */
 export interface SetPlaced {
@@ -71,10 +74,15 @@ export interface SetPlaced {
   warn: readonly string[];
 }
 
-/** 쪽이 될 도면의 번호: 평면은 파일의 모든 층에서의 차례 */
+/** 층 평면과 단면 사이에 입면도 넷을 끼운 것(85차)과, 입면도의 이름을 어떻게 지었는지 */
+export function withSides(picks: readonly SheetPick[], ...of: Parameters<typeof elevationsOf>): [picks: SheetPick[], notes: string[]] {
+  const { picks: sides, notes } = elevationsOf(...of);
+  return [[...picks.filter((p) => p.job.symbols), ...sides, ...picks.filter((p) => !p.job.symbols)], notes];
+}
+/** 쪽이 될 도면의 번호: 평면은 파일의 모든 층에서의 차례, 입면도는 앞 · 오른쪽 · 뒤 · 왼쪽의 차례(elevation.ts) */
 export function numbersOf(picks: readonly Pick<SheetPick, 'job'>[]): string[] {
-  const at = { plan: 0, cut: 0 };
-  return picks.map(({ job }) => (job.symbols ? `A-1${String(++at.plan).padStart(2, '0')}` : `A-3${String(++at.cut).padStart(2, '0')}`));
+  const at = { 1: 0, 2: 0, 3: 0 };
+  return picks.map(({ job }) => ((kind: 1 | 2 | 3) => `A-${kind}${String(++at[kind]).padStart(2, '0')}`)(job.symbols ? 1 : job.face ? 2 : 3));
 }
 
 export class DrawSet {
@@ -139,7 +147,7 @@ export class DrawSet {
   }
 
   /** 목록 밑에 적을 것: 평면의 번호가 어느 표의 것인지와, 평면에 없는 것. warn은 저장하기 전에 창에서도 말할 것 */
-  private notes({ marks, walls, counts, missing, laid }: SetAsk, tables: readonly Bound[]): { all: string[]; warn: string[] } {
+  private notes({ marks, walls, counts, missing, laid, sides = [] }: SetAsk, tables: readonly Bound[]): { all: string[]; warn: string[] } {
     const n = fmtCount;
     const [doors, rooms, types] = (['창호표', '방 마감표', '벽 종류표'] as const).map((name) => tables.find((t) => t.name === name));
     const plans = laid.leaves.some((l) => l.stack !== undefined);
@@ -152,6 +160,13 @@ export class DrawSet {
       if (table && (c.tight || c.unseen)) all.push(uiText(`평면에 번호가 없는 것: 자리가 좁은 데 ${n(c.tight)}곳, 절단 높이(층 바닥 + 1.2 m)에서 보이지 않는 것 ${n(c.unseen)}개. 표에는 모두 있습니다.`));
     };
     say(plans && marks, doors, counts?.marks, `평면의 여섯모 번호는 문과 창의 종류이고, 창호표(${doors?.no})에 같은 번호로 적었습니다.`, '평면의 여섯모 번호는 문과 창의 종류입니다. 창호표는 이 묶음에 없습니다.');
+    // 입면도의 번호(85차)
+    const faces = marks ? counts?.facade?.marks : undefined;
+    if (faces && (faces.said || faces.tight)) {
+      all.push(uiText(doors ? `입면도의 여섯모 번호도 창호표(${doors.no})의 것입니다.` : '입면도의 여섯모 번호는 문과 창의 종류입니다.'));
+      if (doors && (faces.tight || faces.unseen)) all.push(uiText(`입면도에 번호가 없는 것: 자리가 좁은 데 ${n(faces.tight)}곳, 비스듬히 보이거나 반 넘게 가려진 것 ${n(faces.unseen)}곳. 표에는 모두 있습니다.`));
+    }
+    all.push(...sides.map(uiText));
     say(plans && walls, types, counts?.types, `평면의 네모 번호는 벽의 종류이고, 벽 종류표(${types?.no})에 같은 번호로 적었습니다. 이어진 같은 종류의 벽에는 하나만 붙입니다.`, '평면의 네모 번호는 벽의 종류입니다. 벽 종류표는 이 묶음에 없습니다.');
     if (rooms && plans) all.push(uiText(`평면의 방 번호와 이름은 방 마감표(${rooms.no})와 같습니다.`));
     if (rooms && doors) all.push(uiText(`방 마감표의 문과 창 번호는 창호표(${doors.no})와 같습니다.`));
