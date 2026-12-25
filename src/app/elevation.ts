@@ -51,7 +51,7 @@ export interface Elevations {
   notes: string[];
 }
 /** 입면도 넷. turn은 「돌리기」에서 고른 각(고르지 않았으면 0), narrow면 고른 것이나 찾은 것만 보는 중이다. 그릴 것이 없으면 빈 목록 */
-export function elevationsOf(host: CutHost, { turn: chosen, narrow, index }: { turn: number; narrow: boolean; index: Pick<ModelIndexData, 'lengthUnit' | 'map' | 'north' | 'shift'> }, counted: Counted): Elevations {
+export function elevationsOf(host: CutHost, { turn: chosen, exact, narrow, index }: { turn: number; /** 벽의 방향을 찾지 않고 turn 그대로(90차 — 앞 판을 같은 각으로) */ exact?: boolean; narrow: boolean; index: Pick<ModelIndexData, 'lengthUnit' | 'map' | 'north' | 'shift'> }, counted: Counted): Elevations {
   const { tree, builder, vis } = host;
   const floors = floorsIn(host);
   const whole = drawWhole(host, narrow);
@@ -64,8 +64,8 @@ export function elevationsOf(host: CutHost, { turn: chosen, narrow, index }: { t
   const body = (): ReturnType<typeof planElements> => planElements(scene.products, scene.meshes, (id) => include(id) && !GROUND.test(whole.layer(id)), whole.layer);
   // 벽의 방향. 벽이 없거나 한 방향으로 모이지 않으면 모형의 축
   const walls = planElements(scene.products, scene.meshes, (id) => include(id) && whole.layer(id).startsWith('IfcWall'), whole.layer).flatMap((e) => e.meshes);
-  const own = chosen ? null : neat(wayOf(walls));
-  const turn = chosen || settle(own ?? 0, Math.hypot(...((b) => (b ? [b[3] - b[0], b[4] - b[1]] : [0, 0]))(boundsIn(walls, 0))));
+  const own = chosen || exact ? null : neat(wayOf(walls));
+  const turn = chosen || exact ? chosen : settle(own ?? 0, Math.hypot(...((b) => (b ? [b[3] - b[0], b[4] - b[1]] : [0, 0]))(boundsIn(walls, 0))));
   const north = northOf(index, { z: 0, shift: index.shift, toMetre: 1 });
   const names = sidesOf(turn, north);
   let box: ReturnType<typeof boundsIn> | undefined;
@@ -78,6 +78,7 @@ export function elevationsOf(host: CutHost, { turn: chosen, narrow, index }: { t
       job: { cut, tail: `elevation-${tail}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText, title: { what: name, ...(turn ? { turn: degText(turn) } : {}) }, face: true },
       on: true,
       other: true,
+      turn,
       hidden,
       draw: async (_layered, stopped, _ceiling, marked = false) => {
         if (made.has(marked)) return made.get(marked)!;

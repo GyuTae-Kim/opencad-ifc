@@ -9,6 +9,7 @@
  * - 겹친 파일(77차): 처음 연 파일은 그대로 그리고, 겹친 파일의 것은 회색의 가는 선과, 옅은 채움 대신 파일마다 다른 빗금으로 그 밑에 그린다(OVER). 두 파일이 꼭 같은 자리에 적은 것은 처음 연 파일의 것으로 보인다.
  *   그런 것이 있는 쪽에는 파일마다의 견본과 이름을 도면 아래에 적는다
  * - 천장 설비(78차 — 켰을 때만): 자른 것 위에 0.18의 검은 실선으로, 다른 설비에 가려진 데는 0.13의 파선으로. 겹친 파일의 것은 0.25의 회색이다. 방의 글자와 치수가 지나는 데는 비운다
+ * - 앞 판과 달라진 곳(90차 — 도면 묶음에서 켰을 때만): 0.35의 구름과 번호를 맨 위에, 빠진 것은 앞 판의 자리에 0.25의 파선으로 그린다(clouds.ts)
  * - 축척: 「용지에 맞춤」은 흔한 축척 가운데 글자와 치수까지 들어가는 가장 큰 것이다. 미터법 파일은 1 · 2 · 3 · 4 · 5 · 6과 그 10의 거듭제곱(삼각 스케일에 새긴 1/100 ~ 1/600 — 검색 요지),
  *   피트 · 인치 파일은 건축 스케일(3" ~ 1/16" = 1'-0")과 토목 스케일(1" = 10' ~ 60'과 그 열 배 — 검색 요지)이다. 고른 축척으로 들어가지 않으면 줄이지 않고 들어가는 축척과 용지를 알린다
  * - 용지는 ISO 216의 A4 ~ A0와 북미의 Letter · Tabloid. 인쇄할 때 100%로 뽑았는지 표제란의 눈금 막대를 자로 재어 본다
@@ -225,6 +226,10 @@ export class Sheet {
     return this.type.coded;
   }
 
+  /** 앞 판과 달라진 데가 있는지(90차) */
+  get changed(): boolean {
+    return !!this.drawing.changed;
+  }
   /** 글자와 치수를 뺀 도면의 범위 */
   get bare(): Bounds {
     return this.drawing.bare;
@@ -373,6 +378,9 @@ export class Sheet {
     }
     page.pen(THIN, CHAIN, 0.2);
     for (const e of grids) lines(e.lines);
+    // 비켜 갈 자리가 없던 방의 글(90차): 파선과 문 열림과 축선도 지나지 않게
+    const over = (d.rooms ?? []).flatMap((e) => (e.over ? e.lines : []));
+    if (over.length) blank(over);
     if (notes.length) blank(notes);
     page.pen(THIN);
     for (const e of grids) lines([...(e.leads ?? []), ...(e.dims?.lines ?? [])]);
@@ -381,6 +389,19 @@ export class Sheet {
     for (const e of [...(d.tags ?? []), ...(d.signs ?? [])]) lines(e.lines);
     lines(d.levels?.lines);
     for (const l of [...said, ...notes]) this.type.draw(page, l.text, go(l.x, l.y), l.height * mm, { mid: true, turn: l.turn });
+    // 앞 판과 달라진 곳(90차): 굵은 구름과 속을 비운 세모의 번호, 빠진 것은 굵은 파선
+    if (d.lost?.length) page.pen(OVER.heavy, DASHED);
+    lines(d.lost);
+    if (!d.clouds?.length) return;
+    page.pen(HEAVY);
+    for (const c of d.clouds) lines(c.lines.slice(0, -1));
+    page.pen(FINE, [], 1);
+    for (const c of d.clouds) page.fill([on(c.lines.at(-1)!.points)]);
+    page.pen(FINE);
+    for (const c of d.clouds) {
+      lines(c.lines.slice(-1));
+      this.type.draw(page, c.text.text, go(c.text.x, c.text.y), c.text.height * mm, { mid: true });
+    }
   }
   /** 채움 하나(종이의 고리들) */
   private region(page: Page | Scribe, rings: readonly (readonly number[])[], { tone, slopes, gap }: Fill): void {

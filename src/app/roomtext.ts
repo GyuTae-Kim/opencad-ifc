@@ -10,6 +10,9 @@
  * - 단면(37차): 세로로 자른 방은 자른 윤곽 안에 번호·이름만 놓는다(면적은 바닥에서 본 넓이다). 섹션 박스면 상자 안에 남은 윤곽에 놓는다.
  * - 종이(75차 — sheet.ts가 축척에 맞춘 글자 pen을 준다): 읽을 수 있는 크기까지만 줄이고, 그래도 들어가지 않으면 면적을 빼고, 그다음은 번호(없으면 이름)만 적는다. 그것도 들어가지 않는 방은 수를 알린다.
  *   기둥처럼 방 안에서 잘린 것(solid)에는 얹지 않고, 문 열림 · 격자 축선 · 계단 화살표(loose)는 비켜 갈 자리가 있을 때 비켜 간다.
+ * - 가구와 보(90차): 정한 자리의 글을 가구나 바닥의 선, 절단 높이 위의 파선(soft)이 지나면 같은 크기로 선이 지나지 않는 가장 가까운 자리로 옮긴다. 글이 가구의 윤곽 안에 온전히 들면 그대로 둔다.
+ *   옮길 자리가 없으면 종이에서는 그 글의 자리를 비우고(over — sheet.ts), 선을 비울 수 없는 DXF에서는 0.64배까지 줄여 본다. DXF의 글도 잘린 것과 문 열림과 축선을 비킨다.
+ *   선이 지나지 않던 글은 전과 같은 자리라 도면이 바이트까지 같다
  * - 겹친 파일(77차): 두 파일이 같은 방을 저마다 적었으면(건축의 방과 설비의 공간) 앞 파일의 것 하나만 적는다. 글이 겹쳐 읽을 수 없게 되기 때문이다. 자리가 겹치지 않는 방은 모두 적는다
  * - 글자 너비는 글꼴을 모르므로 넉넉히 잡는다(TrueType의 대문자 높이가 TEXT 높이 — 라틴 글자 0.85배, 한글·한자·가나 1.45배).
  */
@@ -18,6 +21,7 @@ import { groupLoops, inLoop, loopArea, traceLoops } from './beyond';
 import { fmtNum } from './format';
 import { cutEdges, DRAWING_AXES, drawingSign, fileOf, joinSegments, joinTol, straddles, type CutElement, type CutOptions } from './plancut';
 import { uiText } from './screen';
+import { boxOf, Near, within } from './shelf';
 
 /** 글자 높이(m — 1:100 종이에서 2 mm), 면적 줄의 비, 줄 사이(높이의 비) */
 const HEIGHT = 0.2;
@@ -46,6 +50,8 @@ export interface RoomText {
   id: ExpressId;
   layer: string;
   lines: TextLine[];
+  /** 옮길 자리가 없어 선이 지나는 글(90차): 종이에서는 그 자리의 선을 비운다 */
+  over?: true;
 }
 
 /** 글자 높이 1에 견준 너비(어림) */
@@ -79,10 +85,11 @@ function middle(region: readonly number[][]): [number, number] {
   return [ox + x / (3 * a), oy + y / (3 * a)];
 }
 
-/** 방의 글자가 비켜 갈 것(75차 — 도면 좌표): 속에 들어가지 않을 고리들과, 걸치지 않을 토막들(x0, y0, x1, y1 차례) */
+/** 방의 글자가 비켜 갈 것(75차 — 도면 좌표): 속에 들어가지 않을 고리들과, 걸치지 않을 토막들(x0, y0, x1, y1 차례). soft는 글이 지날 때만 비키는 가구와 파선의 토막들(90차) */
 export interface Around {
   solid: readonly (readonly number[])[];
   loose: readonly number[];
+  soft?: readonly number[];
 }
 const NOTHING: Around = { solid: [], loose: [] };
 
@@ -229,13 +236,20 @@ export function roomSurvey(elements: Iterable<CutElement>, cut: CutOptions, symb
   }
   const list = lone(all, 0.01 / k);
   let owns: Around[] | undefined;
+  /** 가구와 파선의 토막들(m) */
+  let soft: Near | undefined;
   const lay = (pen: Lettering = PLAIN): { texts: RoomText[]; tight: number; brief: number } => {
-    if (pen.least && around) owns ??= nearest(list.map((r) => r.region[0]!), around());
+    if (around && !owns) {
+      const all = around();
+      owns = nearest(list.map((r) => r.region[0]!), all);
+      soft = new Near((all.soft ?? []).map((v) => v * k));
+    }
     const texts: RoomText[] = [];
     let [tight, brief] = [0, 0];
     const unitH = (HEIGHT * pen.size) / k;
     list.forEach(({ id, layer, region, at, rows: all, trimmed }, n) => {
-      const own = (pen.least && owns?.[n]) || NOTHING;
+      const met = owns?.[n] ?? NOTHING;
+      const own = pen.least ? met : NOTHING;
       // 종이: 면적을 빼고, 그다음은 첫 줄만
       const ways = pen.least ? [all, all.filter(([, s]) => s === 1), all.slice(0, 1)].filter((w, i, l) => w.length && (!i || w.length < l[i - 1]!.length)) : [all];
       const least = pen.least ?? (trimmed ? CUT_LEAST : LEAST);
@@ -249,14 +263,32 @@ export function roomSurvey(elements: Iterable<CutElement>, cut: CutOptions, symb
         c = seat(region, wide * 1.1, tall * 1.1, at, by);
         while (!c && (pen.least ? scale * SHRINK >= least - 1e-9 : scale > least)) c = seat(region, wide * 1.1 * (scale *= SHRINK), tall * 1.1 * scale, at, by);
         if (!c) continue;
-        const lines: TextLine[] = [];
-        let y = c[1] + (tall * scale) / 2;
-        for (const [text, s] of rows) {
-          const height = unitH * scale * s;
-          lines.push({ text, x: c[0], y: y - height / 2, height, width: pen.wide(text) * height });
-          y -= height + GAP * unitH * scale;
+        const write = (c: Readonly<[number, number]>, scale: number): TextLine[] => {
+          const lines: TextLine[] = [];
+          let y = c[1] + (tall * scale) / 2;
+          for (const [text, s] of rows) {
+            const height = unitH * scale * s;
+            lines.push({ text, x: c[0], y: y - height / 2, height, width: pen.wide(text) * height });
+            y -= height + GAP * unitH * scale;
+          }
+          return lines;
+        };
+        let lines = write(c, scale);
+        // 지나는 선이 있으면 그것까지 비키는 자리로. 없앨 수 있는 것이 많은 차례로 본다
+        let crossed = crossings(lines, met, soft, k);
+        const more = crossed ? soft!.in(boxOf(region[0]!.map((v) => v * k))).map((v) => v / k) : [];
+        const clear: [left: number, loose: readonly number[]][] = [[0, [...met.loose, ...more]], pen.least ? [LOOSE, more] : [SOFT, met.loose], [SOFT | LOOSE, []]];
+        search: for (const [left, loose] of crossed ? clear : []) {
+          if (crossed <= left) continue;
+          for (const less of pen.least ? [1] : [1, SHRINK, SHRINK ** 2]) {
+            const to = seat(region, wide * 1.1 * scale * less, tall * 1.1 * scale * less, at, { solid: met.solid, loose });
+            if (!to) continue;
+            lines = write(to, scale * less);
+            crossed = crossings(lines, met, soft, k);
+            break search;
+          }
         }
-        texts.push({ id, layer, lines });
+        texts.push({ id, layer, lines, ...(crossed && crossed < SOLID ? { over: true as const } : {}) });
         if (rows.length < all.length) brief++;
         break;
       }
@@ -265,6 +297,25 @@ export function roomSurvey(elements: Iterable<CutElement>, cut: CutOptions, symb
     return { texts, tight, brief };
   };
   return Object.assign(lay, { list });
+}
+
+/** 글에 걸친 것(더한 값): 가구와 파선, 문 열림과 축선과 화살표, 잘린 것 */
+const [SOFT, LOOSE, SOLID] = [1, 2, 4];
+function crossings(lines: readonly TextLine[], { solid, loose }: Around, soft: Near | undefined, k: number): number {
+  let n = 0;
+  for (const [i, { x, y, width, height }] of lines.entries()) {
+    // 줄과 줄 사이를 지나는 선도 글을 지나는 것이다: 이웃한 줄과의 가운데까지 본다
+    const [over, under] = [lines[i - 1], lines[i + 1]];
+    const box: [number, number, number, number] = [x - width / 2, under ? (y - height / 2 + under.y + under.height / 2) / 2 : y - height / 2, x + width / 2, over ? (y + height / 2 + over.y - over.height / 2) / 2 : y + height / 2];
+    const hit = (segs: readonly number[]): boolean => {
+      for (let i = 0; i + 3 < segs.length; i += 4) if (within(segs, i, box)) return true;
+      return false;
+    };
+    if (soft && hit(soft.in(box.map((v) => v * k) as typeof box).map((v) => v / k))) n |= SOFT;
+    if (hit(loose)) n |= LOOSE;
+    if (solid.some((p) => inLoop(p, x, y) || hit(p.flatMap((_, i) => (i % 2 ? [] : [p[i]!, p[i + 1]!, p[(i + 2) % p.length]!, p[(i + 3) % p.length]!]))))) n |= SOLID;
+  }
+  return n;
 }
 
 /** 방마다 그 상자에 닿는 것만. 일의 양은 방의 수 × (고리와 토막의 수) */

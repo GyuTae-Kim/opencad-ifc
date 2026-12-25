@@ -23,6 +23,7 @@
 import type { ExpressId, GridLines } from '../contracts';
 import type { SwingLeaf } from './doorswing';
 import type { GridText } from './griddraw';
+import type { Cloud } from './clouds';
 import type { RoomText, TextLine } from './roomtext';
 
 /** 나눠 하는 셈(80차): yield마다 부르는 쪽이 쉴 수 있다. 어디서 쉬어도 답은 같다 */
@@ -140,6 +141,11 @@ export interface PlanCut {
   inner?: { layer: string; lines: PlanLine[]; texts: TextLine[] };
   /** 단면의 층 높이 표시(73차 levelmarks.ts) */
   levels?: { layer: string; lines: PlanLine[]; texts: TextLine[] };
+  /** 앞 판과 달라진 곳의 구름과 번호, 앞 판의 자리에 그린 빠진 것(90차 clouds.ts — 켰을 때만) */
+  clouds?: Cloud[];
+  lost?: PlanLine[];
+  /** 표의 칸들(90차 — 그리지 않는다): 무엇의 칸인지와 그 네모, 전개도면 그림의 왼쪽 아래 */
+  cells?: { key: string; box: [number, number, number, number]; at?: [number, number] }[];
 }
 
 export interface CutOptions {

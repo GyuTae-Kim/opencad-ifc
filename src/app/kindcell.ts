@@ -49,6 +49,7 @@ export function kindCell({ id, layer, mark, plate, count, rows: said, whole = ''
     tall: art ? art.high + art.below + art.over + 2 * pad : 0,
     drop: (art?.below ?? 0) + pad,
     foot: rows.length * 1.6 * t + tableHigh + 2 * pad,
+    key: mark,
     marked: false,
     put: (sheet, x, top, base, floor, low) => {
       const sign: Sign = { id, layer, lines: [], texts: [] };

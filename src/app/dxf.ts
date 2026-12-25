@@ -188,6 +188,8 @@ export interface DrawingCounts {
   rough?: number;
   /** 겹친 파일들의 이름(77차 — 있을 때만): 이 도면에 그린 것, 그릴 것이 없던 것, 해석이 멈춰 문 · 방 · 위쪽 파선을 묻지 못한 것 */
   over?: { drawn: string[]; bare: string[]; mute: string[] };
+  /** 앞 판과 달라진 곳의 구름마다 거기 든 것들(90차 — 켰을 때만. 견준 목록의 차례)과, 앞 판의 선만 있던 자리인지 */
+  clouds?: { rows: number[]; was?: true }[];
 }
 /** 저장한 뒤 알림 */
 export const planSavedText = (c: DrawingCounts): string =>
@@ -467,6 +469,8 @@ export const GRID_LAYER = '-GRID';
 export const DIM_LAYER = '-DIMS';
 /** 켜와 켜 사이의 선 도면층 꼬리(71차) */
 export const LAYER_LAYER = '-LAYR';
+/** 앞 판과 달라진 곳의 구름 · 번호 · 빠진 것(90차)의 도면층 이름과 색 · 선가중치 · 선 종류 */
+export const CHANGE_LAYERS = { cloud: ['A-ANNO-REVC', 1, 35, 'Continuous'], number: ['A-ANNO-REVS', 1, 18, 'Continuous'], lost: ['A-ANNO-REVC-DEMO', 1, 18, 'DASHED'] } as const;
 /** 재질마다의 해치 색(71차): 회색과 옅은 색들. AutoCAD 색 번호의 끝자리 1이 같은 색조의 옅은 색이라는 것은 흔히 알려진 표에서 옮겼고 원문은 읽지 않았다 */
 const HATCH_COLORS = [9, 11, 31, 51, 71, 91, 111, 131, 151, 171, 191, 211, 231];
 /** 꼬리마다 색·선가중치·선 종류(꼬리가 없으면 단면선 — 클래스 색·기본 선가중치·실선) */
@@ -612,6 +616,8 @@ export interface DxfLook {
   color?: number;
   weight?: number;
 }
+/** 도형의 클래스와 상관없이 따로 둔 도면층: 인쇄하지 않는 것(mute), 파선인 것(dash — 90차) */
+type OwnLayer = Required<DxfLook> & { mute?: true; dash?: true };
 export type DxfDoc = ReturnType<typeof dxfDoc>;
 /**
  * DXF 하나를 적는 것들(17차 planDxf를 87차에 나눔). 핸들은 부르는 차례대로 나눠 준다. 표에 적을 것(도면층 · 선 종류 · 글자 모양 · 범위)은 look으로 모은다.
@@ -685,7 +691,7 @@ export function dxfDoc(toMetre: number, mats: HatchLayers, set = false) {
   /** 재질마다의 해치 도면층의 색(이름이 다른 꼬리로 끝나는 재질도 있다) */
   const tints = new Map<string, number>();
   /** 배치에 쓰는 도면층: 이름과 색 · 선가중치, 인쇄하지 않는지 */
-  const own = new Map<string, Required<DxfLook> & { mute?: true }>();
+  const own = new Map<string, OwnLayer>();
   /** 쓰는 선 종류와 글자 모양, 도면들의 범위와 높이 */
   const uses = { dashed: false, chain: false, text: set };
   let b: [number, number, number, number] | null = null;
@@ -704,9 +710,11 @@ export function dxfDoc(toMetre: number, mats: HatchLayers, set = false) {
     // 표에는 겹친 파일의 이름이 없어 도면층도 처음 연 파일의 것이다
     for (const [name, file] of layersOf(cut, mats)) owners.set(name, set && !cut.files ? 0 : file);
     for (const e of cut.fills ?? []) if (e.mat !== undefined) tints.set(nameOf(e, mats.get(e.mat)!.tail), mats.get(e.mat)!.color);
-    uses.dashed ||= !!cut.overhead?.length || !!cut.ceiling?.some((e) => e.under.length);
+    for (const [key, on] of [['cloud', cut.clouds?.length], ['number', cut.clouds?.length], ['lost', cut.lost?.length]] as const)
+      if (on) ((l) => own.set(l[0], { color: l[1], weight: l[2], ...(l[3] === 'DASHED' ? { dash: true } : {}) }))(CHANGE_LAYERS[key]);
+    uses.dashed ||= !!cut.overhead?.length || !!cut.ceiling?.some((e) => e.under.length) || !!cut.lost?.length;
     uses.chain ||= !!cut.grids?.length;
-    uses.text ||= !!(cut.rooms?.length || cut.dims || cut.inner || cut.tags || cut.signs || cut.levels || cut.grids?.some((e) => e.tags.length || e.dims));
+    uses.text ||= !!(cut.rooms?.length || cut.dims || cut.inner || cut.tags || cut.signs || cut.levels || cut.clouds?.length || cut.grids?.some((e) => e.tags.length || e.dims));
     if (cut.bounds) growBounds((b ??= [Infinity, Infinity, -Infinity, -Infinity]), cut.bounds.map((v, i) => v + by[i % 2]!));
     if (!set) z = r(cut.z);
   };
@@ -782,10 +790,10 @@ export function dxfDoc(toMetre: number, mats: HatchLayers, set = false) {
       put(370, tail ? tail[2] : -3);
       put(390, plotStyleNormal);
     }
-    for (const [name, { color, weight, mute }] of own) {
+    for (const [name, { color, weight, mute, dash }] of own) {
       record('LAYER', t, 'AcDbLayerTableRecord', name);
       put(62, color);
-      put(6, 'Continuous');
+      put(6, dash ? 'DASHED' : 'Continuous');
       if (mute) put(290, 0);
       put(370, weight);
       put(390, plotStyleNormal);
@@ -990,6 +998,10 @@ export function dxfDoc(toMetre: number, mats: HatchLayers, set = false) {
       ...(cut.signs ?? []).map((e): [string, TextLine[]] => [nameOf(e, ROOM_LAYER), e.texts]),
     ];
     for (const [layer, list] of texts) for (const l of list) write(l, layer);
+    // 앞 판과 달라진 곳(90차)이 맨 위다
+    for (const l of cut.lost ?? []) draw(l, CHANGE_LAYERS.lost[0]);
+    for (const c of cut.clouds ?? []) c.lines.forEach((l, i) => draw(l, CHANGE_LAYERS[i < c.lines.length - 1 ? 'cloud' : 'number'][0]));
+    for (const c of cut.clouds ?? []) write(c.text, CHANGE_LAYERS.number[0]);
     [dx, dy] = [0, 0];
   };
 
@@ -1187,7 +1199,7 @@ export function dxfDoc(toMetre: number, mats: HatchLayers, set = false) {
     section,
     parts,
     /** 배치에 쓰는 도면층을 표에 */
-    layer: (name: string, how: Required<DxfLook> & { mute?: true }): void => void own.set(name, how),
+    layer: (name: string, how: OwnLayer): void => void own.set(name, how),
     /** 배치 하나를 더한다. run은 그 도형들을 적고, 배치를 여는 뷰포트의 핸들을 준다 */
     tab(page: DxfTab, run: () => string): void {
       const one = { ...page, view: '' };
@@ -1267,6 +1279,8 @@ export interface Drawing {
   bare: readonly [number, number, number, number];
   /** sized면 치수를 넣는다(종이에는 거짓이면 격자 치수도 넣지 않는다 — DXF에는 늘 있다). inside면 층 평면에 방 안 치수를(78차), tagged면 그린 천장 설비에 크기와 높이를(79차) 넣는다. 도면의 선과 해치(배열)는 부를 때마다 같은 것이다 */
   dress(sized: boolean, pen?: Lettering, inside?: boolean, tagged?: boolean): Dressed;
+  /** 앞 판과 달라진 데가 있는지(90차 clouds.ts — 견준 도면에만) */
+  changed?: boolean;
   /** dress와 같은 것을 나눠서(80차 — 글과 치수가 많은 층에서 화면이 멈추지 않게) */
   dressing(sized: boolean, pen?: Lettering, inside?: boolean, tagged?: boolean): Paced<Dressed>;
 }
@@ -1493,7 +1507,8 @@ export async function drawCut(
   // 숨긴 이음쇠도 덕트의 끝을 말한다
   const tagger = onceEven(() => ductTags(services, gather((id) => !include(id) && PIECE.test(layer(id))), { ...plan, fills }, cut, cut.z - PLAN_CUT_HEIGHT, digits));
   const drawing: Drawing = {
-    cut,
+    // 틀은 turnCut이 떼어 냈다: 표제란의 방위가 돌린 도면에서도 맞게 다시 붙인다(90차). shift는 이미 틀의 것이다
+    cut: F ? { ...cut, frame: F } : cut,
     bare,
     dress: (...how) => toEnd(drawing.dressing(...how)),
     *dressing(sized, pen = PLAIN, inside = false, tagged = false) {
@@ -1581,12 +1596,14 @@ function onceEven<T>(make: () => Paced<T>): () => Paced<T> {
   };
 }
 
-/** 방의 글자가 종이에서 비켜 갈 것(75차): 잘린 것의 고리들과, 문 열림 · 계단 화살표 · 격자 축선의 토막들 */
+/** 방의 글자가 비켜 갈 것(75차): 잘린 것의 고리들과, 문 열림 · 계단 화살표 · 격자 축선의 토막들, 그리고 너머의 선과 절단 높이 위의 선과 천장 설비의 토막들(90차) */
 function around(plan: PlanCut, cut: CutOptions): Around {
-  const loose: number[] = [];
-  const run = (p: readonly number[]): void => {
-    for (let i = 0; i + 3 < p.length; i += 2) loose.push(p[i]!, p[i + 1]!, p[i + 2]!, p[i + 3]!);
+  const [loose, soft]: [number[], number[]] = [[], []];
+  const run = (p: readonly number[], to = loose): void => {
+    for (let i = 0; i + 3 < p.length; i += 2) to.push(p[i]!, p[i + 1]!, p[i + 2]!, p[i + 3]!);
   };
+  const ring = (l: PlanLine): readonly number[] => (l.closed ? [...l.points, l.points[0]!, l.points[1]!] : l.points);
+  for (const list of [plan.beyond, plan.overhead, plan.ceiling, plan.ceiling?.map((e) => ({ lines: e.under }))]) for (const e of list ?? []) for (const l of e.lines) run(ring(l), soft);
   for (const s of plan.swings ?? []) {
     for (const l of s.leaves) {
       const sweep = ((l.to - l.from + 360) % 360) / 6;
@@ -1596,8 +1613,8 @@ function around(plan: PlanCut, cut: CutOptions): Around {
     for (const l of (s.marks ?? []).flat()) run(l.points);
   }
   for (const e of plan.climbs ?? []) for (const l of e.lines) run(l.points);
-  if ((cut.axis ?? 2) === 2) for (const g of cut.grids?.length ? gridAxes(cut.grids, cut) : []) for (const l of g.lines) run(l.closed ? [...l.points, l.points[0]!, l.points[1]!] : l.points);
-  return { solid: (plan.fills ?? []).flatMap((e) => e.regions.map((r) => r[0]!)), loose };
+  if ((cut.axis ?? 2) === 2) for (const g of cut.grids?.length ? gridAxes(cut.grids, cut) : []) for (const l of g.lines) run(ring(l));
+  return { solid: (plan.fills ?? []).flatMap((e) => e.regions.map((r) => r[0]!)), loose, soft };
 }
 
 /** 도면 하나를 DXF 글까지(17차). ceil과 inside(78차)는 천장 설비와 방 안 치수, tagged(79차)는 그 설비의 크기와 높이, marks(80차)는 문과 창의 번호, types(83차)는 벽의 번호, framed(86차)는 기둥과 보의 번호, decked(88차)는 바닥과 지붕과 천장의 번호, faced(89차)는 전개도의 표시. sized(72차)가 참이면 치수를 더한다: 층 평면에는 바깥벽의 치수(walldims.ts), 세로로 자른 단면에는 층 높이(73차). 거짓이면 도면이 전과 바이트까지 같다. 나머지 인자는 drawCut */

@@ -1,0 +1,146 @@
+/**
+ * 앞 판과 달라진 표와 전개도의 칸에 구름을 두르고, 묶음 전체의 달라진 것을 모은다(90차, 순수 — DOM 없음). 도면의 구름은 clouds.ts, 표의 줄을 견주는 것은 tablediff.ts, 전개도는 viewdiff.ts, 목록을 놓는 것은 changesheet.ts.
+ *
+ * - 번호는 쪽의 차례로 이어진다: 도면마다의 구름, 그다음 표의 칸들
+ * - 표에서 없어진 종류와 방은 두를 칸이 없어 번호 없이 그 표의 줄로 목록에 적는다. 번호만 바뀐 종류는 목록 밑에 한 줄로 모은다
+ */
+import type { ExpressId, ModelIndexData } from '../contracts';
+import type { BoardMade } from './boarddlg';
+import { ChangeSheet, grouped, type ChangeItem } from './changesheet';
+import { blobsOf, cloudOn, cloudsOver, leftIn, type Cloud } from './clouds';
+import type { Counted, CutHost } from './cutjobs';
+import { decksMade } from './deckdlg';
+import type { DrawingCounts } from './dxf';
+import { framesMade } from './framedlg';
+import type { WallView } from './interior';
+import { viewKey } from './interiorsheet';
+import type { Placed } from './joinerydlg';
+import type { Type } from './pdftext';
+import { fileOf, type PlanCut, type PlanLine } from './plancut';
+import type { Revision } from './revision';
+import { roomsMade } from './roomdlg';
+import { roomsIn } from './roomjobs';
+import type { RoomBoard } from './roomsheet';
+import { uiText } from './screen';
+import type { Box } from './shelf';
+import { Sheet, type Paper } from './sheet';
+import { joineryCsv, kindDiff, marksOver, roomDiff, type Csv, type Kinds, type TableDiff } from './tablediff';
+import { viewTraces } from './viewdiff';
+import { wallsMade } from './walldlg';
+
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks';
+/** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
+export type Compared = TableDiff & { /** 줄로 적은 표(마감표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
+
+const marked = (of: ReadonlyMap<ExpressId, { mark: string }>): Map<ExpressId, string> => new Map([...of].map(([id, k]) => [id, k.mark]));
+const board = (made: BoardMade | { why: string }): BoardMade['board'] | null => ('why' in made ? null : made.board);
+
+/** 지금 모형의 표를 앞 판의 것과 견준다. 물을 수 없거나 그만두었으면 null */
+export async function compareTable(which: Which, host: CutHost, counted: Counted, rev: Revision, unit: ModelIndexData['lengthUnit'], stopped: () => boolean): Promise<Compared | null> {
+  // 겹친 파일은 두 판에서 같은 것이다
+  const pairs = { get: (id: ExpressId) => (fileOf(id) ? id : rev.pairs.get(id)) } as ReadonlyMap<ExpressId, ExpressId>;
+  const changed = rev.changed.any.now;
+  const k = unit.toMetre > 0 && Number.isFinite(unit.toMetre) ? unit.toMetre : 1;
+  const joinery = async (c: Counted): Promise<Kinds | null> => ((f) => f && { of: new Map([...f.survey.of].map(([id, x]) => [id, x.kind.mark])), csv: joineryCsv(f.survey, k), col: 0 })(await c.joinery(stopped));
+  const both = async <T>(make: (c: Counted, h: CutHost) => Promise<T | null>): Promise<[T, T] | null> => {
+    const a = await make(counted, host);
+    const b = a && !stopped() ? await make(rev.counted, rev.host) : null;
+    return a && b && !stopped() ? [a, b] : null;
+  };
+  const kinds = async (make: (c: Counted, h: CutHost) => Promise<{ of: ReadonlyMap<ExpressId, { mark: string }>; csv: Csv | undefined } | null>, col: number): Promise<TableDiff | null> => {
+    const got = await both(make);
+    if (!got) return null;
+    const [a, b] = got.map(({ of, csv }): Kinds => ({ of: marked(of), csv: csv ?? [[]], col })) as [Kinds, Kinds];
+    return kindDiff({ ...a, csv: a.csv[0]!.length ? a.csv : [b.csv[0]!] }, { ...b, csv: b.csv[0]!.length ? b.csv : [a.csv[0]!] }, changed, pairs);
+  };
+  if (which === 'joinery') {
+    const got = await both(joinery);
+    return got && kindDiff(...got, changed, pairs);
+  }
+  if (which === 'walls') return kinds(async (c, h) => ((f) => f && { of: f.survey.of, csv: board(wallsMade(f, unit, h.over))?.csv() })(await c.walls(stopped)), 1);
+  if (which === 'frames') return kinds(async (c, h) => ((f) => f && { of: f.survey.of, csv: board(framesMade(f, unit, h.over))?.csv() })(await c.frames(stopped)), 2);
+  if (which === 'decks') return kinds(async (c, h) => ((f) => f && { of: f.survey.of, csv: board(decksMade(f, unit, h.over))?.csv() })(await c.decks(stopped)), 2);
+  if (which === 'rooms') {
+    const names = await both(joinery);
+    const got = await both(async (c, h) => ((f) => f && { board: board(roomsMade(f, unit, h.over)) as RoomBoard | null })(await roomsIn(h, stopped, (_, s) => c.joinery(s))));
+    if (!got || !names) return null;
+    const [a, b] = got.map(({ board }) => ({ csv: board?.csv() ?? [[]], ids: board?.ids ?? [] }));
+    return { ...roomDiff(a!, b!.csv[0]!.length ? b! : { csv: [a!.csv[0]!], ids: [] }, pairs, marksOver(names[0].of, names[1].of, pairs)), aside: true };
+  }
+  const got = await both((c) => c.interiors(stopped));
+  if (!got) return null;
+  const views: NonNullable<Compared['views']> = new Map();
+  for (const [id, now] of got[0].of) {
+    const steps = viewTraces(now, got[1].of.get(pairs.get(id) ?? -1), rev.changed);
+    for (let s = steps.next(); ; s = steps.next()) {
+      if (!s.done) continue;
+      for (const [view, how] of s.value) views.set(viewKey(now, view), { view, ...how });
+      break;
+    }
+  }
+  return { changes: [], renamed: [], views };
+}
+
+/** 구름 하나의 줄들. was면 옮겨 가고 남은 자리다 */
+const itemsOf = (rev: Revision, no: number, rows: readonly number[], was: boolean): Omit<ChangeItem, 'sheet' | 'to'>[] =>
+  grouped(rev.rows, rows).map((g, i) => ({ ...(i ? {} : { no }), what: was && g.moved ? `${g.what} ${uiText('(앞 판의 자리)')}` : g.what, how: g.how }));
+/** 표의 쪽들에 구름을 두른 것과, 거기서 목록에 적을 줄들. from은 첫 번호 */
+export function clouded(placed: Placed, got: Compared, rev: Revision, type: Type, k: number, from: number): { placed: Placed; items: Omit<ChangeItem, 'sheet' | 'to'>[]; next: number } {
+  const pen = Sheet.pen(type, placed.scale);
+  const items: Omit<ChangeItem, 'sheet' | 'to'>[] = [];
+  let next = from;
+  const by = new Map(got.changes.flatMap((c) => (c.key === undefined ? [] : [[c.key, c] as const])));
+  const named = (c: Cloud): Cloud => ((c.text.text = String(next++)), c);
+  const pages = placed.pages.map((p): PlanCut => {
+    const clouds: Cloud[] = [];
+    const lost: PlanLine[] = [];
+    for (const { key, box, at } of p.cells ?? []) {
+      const change = by.get(key);
+      if (change) {
+        clouds.push(named(cloudOn(box.map((v) => v * k) as Box, pen, k, got.aside)));
+        items.push({ no: next - 1, what: change.what, how: change.how });
+      }
+      const view = at && got.views?.get(key);
+      if (!view) continue;
+      const go = (l: PlanLine): PlanLine => ({ ...l, points: l.points.map((v, i) => v + at[i % 2]!) });
+      const texts = [...(p.tags ?? []), ...(p.signs ?? [])].flatMap((e) => e.texts).map((l): Box => {
+        const [w, h] = l.turn ? [l.height, l.width] : [l.width, l.height];
+        return [(l.x - w / 2 - at[0]) * k, (l.y - h / 2 - at[1]) * k, (l.x + w / 2 - at[0]) * k, (l.y + h / 2 - at[1]) * k];
+      });
+      const lines = [...view.view.outline, ...view.view.lines.flatMap((e) => e.lines)].flatMap(({ points: q, closed }) => Array.from({ length: q.length / 2 - (closed ? 0 : 1) }, (_, i) => [q[i * 2]!, q[i * 2 + 1]!, q[(i * 2 + 2) % q.length]!, q[(i * 2 + 3) % q.length]!]).flat());
+      for (const c of cloudsOver(blobsOf(view.traces, pen.size), pen, k, texts, lines, box.map((v, i) => (v - at[i % 2]!) * k) as Box)) {
+        clouds.push(named({ ...c, lines: c.lines.map(go), text: { ...c.text, x: c.text.x + at[0], y: c.text.y + at[1] } }));
+        lost.push(...leftIn([c], rev.changed.gone).map(go));
+        items.push(...itemsOf(rev, next - 1, c.rows, !!c.was));
+      }
+      lost.push(...view.lost.map((l) => go({ ...l, points: l.points.map((v) => v / k) })));
+    }
+    return clouds.length || lost.length ? { ...p, clouds, lost } : p;
+  });
+  for (const c of got.changes) if (c.key === undefined) items.push({ what: c.what, how: c.how });
+  return { placed: { ...placed, pages }, items, next };
+}
+
+/** 도면마다의 구름에서 목록의 줄들을. 번호는 1부터 */
+export function drawnItems(counts: readonly DrawingCounts[], nos: readonly string[], rev: Revision): { items: ChangeItem[]; firsts: number[]; next: number } {
+  let next = 1;
+  const items: ChangeItem[] = [];
+  const firsts = counts.map((c, i) => {
+    const first = next;
+    for (const { rows, was } of c.clouds ?? []) items.push(...itemsOf(rev, next++, rows, !!was).map((x) => ({ ...x, sheet: nos[i]!, to: i })));
+    return first;
+  });
+  return { items, firsts, next };
+}
+/** 어느 구름에도 들지 않은 줄들 */
+export function unseenItems(rev: Revision, seen: ReadonlySet<number>): ChangeItem[] {
+  return grouped(rev.rows, rev.rows.flatMap((_, i) => (seen.has(i) ? [] : [i]))).map(({ what, how }) => ({ sheet: '', what, how }));
+}
+/** 목록의 쪽들. 용지가 너무 작으면 null */
+export function changeSheet(type: Type, paper: Paper, items: readonly ChangeItem[], unseen: readonly ChangeItem[], rev: Revision, renamed: readonly string[]): ChangeSheet | null {
+  return ChangeSheet.of(type, paper, items, unseen, [
+    `${uiText('견준 앞 판:')} ${rev.name}`,
+    ...(renamed.length ? [`${uiText('번호만 바뀌고 내용은 그대로인 종류:')} ${renamed.join(' · ')}`] : []),
+    ...rev.notes,
+  ]);
+}

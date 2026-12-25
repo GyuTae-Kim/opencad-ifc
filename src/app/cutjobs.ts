@@ -234,8 +234,11 @@ export async function servicesIn(host: CutHost, job: DxfJob): Promise<boolean> {
 /** PDF의 쪽이 될 수 있는 도면 하나 */
 export interface SheetPick {
   job: DxfJob;
-  /** 층 평면이면 바닥의 높이(m) */
+  /** 층 평면이면 바닥의 높이(m)와 그 층(90차 — 앞 판에서 짝인 층을 찾는다) */
   floor?: number;
+  storey?: ExpressId;
+  /** 입면도를 본 각(90차) */
+  turn?: number;
   /** 건물마다의 번호(층 평면만): 같은 건물의 층은 종이의 같은 자리에 놓는다 */
   house?: number;
   /** 창을 열 때 골라 둘지 */
@@ -275,6 +278,7 @@ export function sheetPicks(host: CutHost, view: CutView, now: DxfJob | null, sur
     return {
       job: many && house >= 0 ? { ...job, title: { ...job.title, storey: `${tree.label(house)} · ${job.title.storey}` } } : job,
       floor: s.elevation,
+      storey: s.id,
       house,
       on: sure ? here : true,
       other: !here,

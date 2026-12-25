@@ -43,6 +43,9 @@ export function ordered(rooms: readonly RoomViews[]): RoomViews[] {
 /** 방의 이름: 번호와 이름. 둘 다 없으면 파일의 번호 */
 export const roomName = ({ room: { fact, id } }: RoomViews): string => [fact.number, ...(fact.name && fact.name !== fact.number ? [fact.name] : [])].filter(Boolean).join(' ') || `#${id}`;
 
+/** 그림 한 칸의 열쇠(90차) */
+export const viewKey = ({ room }: RoomViews, { letter }: WallView): string => `${room.id} ${letter}`;
+
 /** 그림 한 칸의 치수 줄들 */
 interface Rows {
   below: Chains;
@@ -148,6 +151,8 @@ export class InteriorBoard {
         tall: high - low + 2 * pad,
         drop: -low + pad,
         foot: lines.length ? lines.length * 1.6 * t + pad : 0,
+        key: viewKey(r, v),
+        at: (most[i]! - x1 + x0) / 2 - x0,
         marked: false,
         put: (sheet, x, top, base, floor, lowest) => {
           const { id } = r.room;
