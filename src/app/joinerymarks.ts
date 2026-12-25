@@ -23,6 +23,8 @@ export interface MarkCounts {
   said: number;
   tight: number;
   unseen: number;
+  /** 문이나 창 너머로 이어진 벽들에 하나만 붙인 번호의 수(84차 — 벽의 번호에만, 있을 때만) */
+  once?: number;
 }
 /** 위에서 보인다고 할 만한 깊이(m) */
 const THIN = 0.01;

@@ -1,5 +1,5 @@
 /**
- * 벡터 PDF 쓰기(75차, 순수 — DOM 없음. 76차부터 여러 쪽과 책갈피). 같은 주인의 OpenCAD STEP 앱(src/app/pdf.ts)에서 필요한 만큼 가져왔다. PDF 1.4의 기본만 쓴다: 압축하지 않은 쪽 내용, 선 · 원호 · 채움,
+ * 벡터 PDF 쓰기(75차, 순수 — DOM 없음. 76차부터 여러 쪽과 책갈피, 84차부터 쪽으로 가는 링크). 같은 주인의 OpenCAD STEP 앱(src/app/pdf.ts)에서 필요한 만큼 가져왔다. PDF 1.4의 기본만 쓴다: 압축하지 않은 쪽 내용, 선 · 원호 · 채움,
  * 뷰어가 늘 가진 글꼴 Helvetica(넣지 않음). 라이브러리를 쓰지 않는다.
  * - 좌표는 종이의 mm(왼쪽 아래가 원점)로 받아 그대로 적고, 쪽의 처음에 1 mm = 72/25.4 pt로 한 번 늘린다. 소수 넷째 자리(0.0001 mm)까지 적는다
  * - 기본 글꼴에 없는 글자는 pdftext.ts가 글꼴(Type 3)을 더해 적는다
@@ -89,16 +89,27 @@ interface Leaf {
   w: number;
   h: number;
   body: Piece;
-  /** 책갈피의 이름 */
+  /** 책갈피의 이름(여러 쪽인 표의 둘째 쪽처럼 책갈피가 없으면 빈 글 — 84차) */
   name: string;
+  /** 이 쪽에서 누르면 다른 쪽으로 가는 자리들(84차) */
+  links: readonly PageLink[];
+}
+/** 종이의 네모(mm — 왼쪽 · 아래 · 오른쪽 · 위)와, 누르면 갈 쪽의 차례(0부터) */
+export interface PageLink {
+  box: readonly [number, number, number, number];
+  to: number;
 }
 
-/** 쪽들 → 파일의 토막들. 쪽이 둘 이상이면 책갈피를 넣고, 뷰어가 책갈피를 편 채로 열게 한다 */
+/** 쪽들 → 파일의 토막들. 쪽이 둘 이상이면 이름이 있는 쪽마다 책갈피를 넣고, 뷰어가 책갈피를 편 채로 열게 한다 */
 function assemble(leaves: readonly Leaf[], title: string, more: MoreFonts): Piece[] {
   const first = 5 + 2 * leaves.length;
   const own = more(first);
   const root = first + own.objects.length;
-  const many = leaves.length > 1;
+  const marked = leaves.length > 1 ? leaves.flatMap(({ name }, i) => (name ? [{ name, i }] : [])) : [];
+  const many = marked.length > 0;
+  /** 링크들의 개체 번호: 책갈피 다음 */
+  let next = root + (many ? 1 + marked.length : 0);
+  const linked = leaves.map(({ links }) => links.map(() => next++));
   const objects: Piece[] = [
     // 인쇄 창의 처음 배율을 100%로(PrintScaling — 따르지 않는 뷰어도 있다)
     `<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >>${many ? ` /Outlines ${root} 0 R /PageMode /UseOutlines` : ''} >>`,
@@ -106,7 +117,7 @@ function assemble(leaves: readonly Leaf[], title: string, more: MoreFonts): Piec
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
     `<< /Title <feff${hex16(title)}> /Producer (OpenCAD IFC) >>`,
     ...leaves.flatMap(({ w, h, body }, i) => [
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(w * PT)} ${num(h * PT)}] /Resources << /Font << /F1 3 0 R${own.names ? ` ${own.names}` : ''} >> >> /Contents ${6 + 2 * i} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(w * PT)} ${num(h * PT)}] /Resources << /Font << /F1 3 0 R${own.names ? ` ${own.names}` : ''} >> >> /Contents ${6 + 2 * i} 0 R${linked[i]!.length ? ` /Annots [${linked[i]!.map((n) => `${n} 0 R`).join(' ')}]` : ''} >>`,
       body,
     ]),
     ...own.objects,
@@ -114,10 +125,12 @@ function assemble(leaves: readonly Leaf[], title: string, more: MoreFonts): Piec
   if (many) {
     const at = (i: number): number => root + 1 + i;
     objects.push(
-      `<< /Type /Outlines /First ${at(0)} 0 R /Last ${at(leaves.length - 1)} 0 R /Count ${leaves.length} >>`,
-      ...leaves.map(({ name }, i) => `<< /Title <feff${hex16(name)}> /Parent ${root} 0 R${i ? ` /Prev ${at(i - 1)} 0 R` : ''}${i + 1 < leaves.length ? ` /Next ${at(i + 1)} 0 R` : ''} /Dest [${5 + 2 * i} 0 R /Fit] >>`),
+      `<< /Type /Outlines /First ${at(0)} 0 R /Last ${at(marked.length - 1)} 0 R /Count ${marked.length} >>`,
+      ...marked.map(({ name, i: leaf }, i) => `<< /Title <feff${hex16(name)}> /Parent ${root} 0 R${i ? ` /Prev ${at(i - 1)} 0 R` : ''}${i + 1 < marked.length ? ` /Next ${at(i + 1)} 0 R` : ''} /Dest [${5 + 2 * leaf} 0 R /Fit] >>`),
     );
   }
+  // 테두리를 그리지 않는 링크: 인쇄에 남지 않는다
+  for (const { links } of leaves) for (const { box, to } of links) objects.push(`<< /Type /Annot /Subtype /Link /Rect [${box.map((v) => num(v * PT)).join(' ')}] /Border [0 0 0] /Dest [${5 + 2 * to} 0 R /Fit] >>`);
   let at = 0;
   const parts: Piece[] = [];
   const put = (p: Piece): void => {
@@ -139,13 +152,13 @@ function assemble(leaves: readonly Leaf[], title: string, more: MoreFonts): Piec
 }
 
 /** 쪽 하나 → PDF 글. title은 뷰어의 제목에 보일 글 — 어느 글자든 된다 */
-export const pdfFile = (page: Page, title: string, more: MoreFonts): string => assemble([{ w: page.w, h: page.h, body: stream(page.body()), name: '' }], title, more).join('');
+export const pdfFile = (page: Page, title: string, more: MoreFonts): string => assemble([{ w: page.w, h: page.h, body: stream(page.body()), name: '', links: [] }], title, more).join('');
 
 /** 여러 쪽을 한 파일에(76차). 쪽의 내용은 받는 대로 Blob에 옮겨, 다 적을 때까지 쪽마다의 도면을 들고 있지 않는다 */
 export class PdfBook {
   private readonly leaves: Leaf[] = [];
-  add(page: Page, name: string): void {
-    this.leaves.push({ w: page.w, h: page.h, body: new Blob([stream(page.body())]), name });
+  add(page: Page, name: string, links: readonly PageLink[] = []): void {
+    this.leaves.push({ w: page.w, h: page.h, body: new Blob([stream(page.body())]), name, links });
   }
   /** 다 더한 뒤에(글꼴은 모든 쪽을 그린 뒤에야 정해진다) */
   file(title: string, more: MoreFonts): Blob {

@@ -1,19 +1,20 @@
 /**
- * 벽 종류표와 평면의 벽 번호(83차 — wallgauge.ts · walltypes.ts · wallsheet.ts · wallmarks.ts · src/ifc/model/walls.ts). IFC는 벽의 표(wallhouse.ts, mm)에서 짓고 형상은 진짜 모델 워커가 읽는다. 답은 그 표에서 손으로 셈했다.
+ * 벽 종류표와 평면의 벽 번호(83차 — wallgauge.ts · walltypes.ts · wallsheet.ts · wallmarks.ts · src/ifc/model/walls.ts, 84차 wallruns.ts). IFC는 벽의 표(wallhouse.ts, mm)에서 짓고 형상은 진짜 모델 워커가 읽는다. 답은 그 표에서 손으로 셈했다.
  * 화면에서 저장하는 길은 planmore.test.ts, 겹친 파일은 drawfiles.test.ts
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { jobDxf, type CutHost } from '../../src/app/cutjobs';
-import { planDxf, planJob, storeyAbove } from '../../src/app/dxf';
+import { planDxf, planJob, storeyAbove, typesText } from '../../src/app/dxf';
 import { toEnd, type PlanCut } from '../../src/app/plancut';
 import { planCutZ } from '../../src/app/section';
 import { Visibility } from '../../src/app/visibility';
 import { wallsText } from '../../src/app/walldlg';
 import { wallsIn, type WallsFound } from '../../src/app/walljobs';
+import { facesOf } from '../../src/app/wallmarks';
 import { WALL_PEN, WallBoard } from '../../src/app/wallsheet';
 import type { WallKind } from '../../src/app/walltypes';
 import { opened, type Opened } from './modelcheck';
-import { wallIfc, type House, type WallRow } from './wallhouse';
+import { wallIfc, type FitRow, type House, type WallRow } from './wallhouse';
 
 const all: Opened[] = [];
 afterAll(() => all.forEach((o) => o.c.dispose()));
@@ -168,5 +169,55 @@ describe('종류와 켜', () => {
     // 남쪽과 북쪽의 외벽, 동쪽과 서쪽의 측벽은 떨어져 있고, 칸막이 둘은 이어졌다
     const marks = [...on!.text.matchAll(/\r\n +1\r\n(WT\d)\r\n/g)].map((m) => m[1]).sort();
     expect([marks, on!.counts.types]).toEqual([['WT1', 'WT1', 'WT2', 'WT2', 'WT4'], { said: 5, tight: 0, unseen: 2 }]);
+  });
+});
+/** 줄마다 벽 두 토막 사이를 무엇이 채우는지(84차): 벽의 종류는 줄마다 하나라, 번호의 수가 곧 무리의 수다 */
+describe('문이나 창을 사이에 두고 따로 그린 벽의 번호', () => {
+  it('비스듬히 맞댄 끝도 두께보다 길어 벽의 면으로 본다. 지시선이 닿을 두 면의 가운데는 그 끝에서도 벽을 벗어나지 않는다', () => {
+    // 두께 0.239, 안쪽 0.765 · 바깥 1.015, 한 끝은 0.25를 비스듬히 깎은 토막. 깎은 변(0.346)의 가운데에서 두께만큼 들어가면 바깥 면을 53 mm 벗어난다
+    const loop = [0, 0, 0.239, 0, 0.239, 0.765, 0, 1.015];
+    const faces = facesOf(loop, 0.239);
+    const tips = faces.flatMap(({ at, n, d }) => [1, -1].map((s) => [at[0] + n[0] * d * s, at[1] + n[1] * d * s] as const));
+    expect(faces.length).toBe(3);
+    // 벽 안이거나 면 위: 가로는 0 ~ 0.239, 위는 깎은 줄 아래
+    expect(tips.filter(([x, y]) => x < -1e-9 || x > 0.239 + 1e-9 || y < -1e-9 || y > 1.015 - (x * 0.25) / 0.239 + 1e-9)).toEqual([]);
+  });
+  const fit = (cls: string, x: number, long: number, over: Partial<FitRow> = {}): FitRow => ({ storey: 0, p: [x, 35], long, thick: 80, z: 0, high: 2100, cls, ...over });
+  const one = (x: number, long: number, over: Partial<WallRow> = {}): WallRow => wall([x, 0], 0, long, 150, 0, over);
+  /** 토막은 0 ~ 1000과 2000 ~ 3000(따로 적지 않으면). 둘째 토막의 자리와, 그 사이에 놓은 것, 번호의 수 */
+  const rows: [string, WallRow[], FitRow[], number][] = [
+    ['문', [one(2000, 1000)], [fit('IFCDOOR', 1010, 980)], 1],
+    ['문과 곁의 창', [one(2000, 1000)], [fit('IFCDOOR', 1000, 600), fit('IFCWINDOW', 1600, 400, { z: 900, high: 1200 })], 1],
+    ['절단 높이보다 낮은 문', [one(2000, 1000)], [fit('IFCDOOR', 1000, 1000, { high: 1000 })], 1],
+    ['두 부품으로 이룬 문', [one(2000, 1000)], [fit('IFCDOOR', 1000, 1000, { parts: true })], 1],
+    ['벽면에 붙은 미닫이문', [one(2000, 1000)], [fit('IFCDOOR', 950, 1100, { p: [950, -45], thick: 45 })], 1],
+    ['문 없이 인방만', [one(2000, 1000), one(1000, 1000, { z: 2100, high: 700 })], [], 1],
+    ['두께보다 짧은 토막까지 문 둘', [one(2000, 90), one(3090, 1000)], [fit('IFCDOOR', 1000, 1000), fit('IFCDOOR', 2090, 1000)], 1],
+    ['문 곁에서 가로지르는 같은 벽', [one(2150, 1000), wall([2150, 0], 90, 1200, 150, 0)], [fit('IFCDOOR', 1000, 1000)], 1],
+    // 한 벽이라고 말해 주는 것이 없다
+    ['빈틈', [one(2000, 1000)], [], 2],
+    ['문과 기둥', [one(2400, 1000)], [fit('IFCDOOR', 1000, 1000), fit('IFCCOLUMN', 2000, 400, { p: [2000, 0], thick: 150, high: 3000 })], 2],
+    ['60 어긋난 줄', [wall([2000, 60], 0, 1000, 150, 0)], [fit('IFCDOOR', 1000, 1000)], 2],
+    ['문 너머에서 꺾여 가는 벽', [wall([2150, 0], 90, 1200, 150, 0)], [fit('IFCDOOR', 1000, 1000)], 2],
+    ['문 곁에서 가로지르는 다른 벽', [one(2100, 1000), wall([2100, 0], 90, 1200, 100, -1)], [fit('IFCDOOR', 1000, 1000)], 2],
+  ];
+  it('같은 줄이고 그 사이가 문 · 창 · 같은 벽으로 채워졌으면 하나만 붙이고 그 수를 말한다. 사이가 비었거나 다른 것이 있으면 저마다 붙인다. 돌린 도면도 같다', async () => {
+    const house: House = {
+      storeys: [{ name: '1층', z: 0 }],
+      types: [...rows.map(([name]) => ({ name, layers: [['콘크리트', 150]] as [string, number][] })), { name: '다른 벽', layers: [['벽돌', 100]] }],
+      walls: rows.flatMap(([, more], i) => [one(0, 1000), ...more].map((w) => ({ ...w, p: [w.p[0], w.p[1] + i * 4000] as P2, type: w.type === -1 ? rows.length : i }))),
+      fits: rows.flatMap(([, , fits], i) => fits.map((f) => ({ ...f, p: [f.p[0], f.p[1] + i * 4000] as P2 }))),
+    };
+    const { o, found } = await find(house);
+    // 두께보다 짧은 토막도 켜의 합과 맞는 쪽이 두께다: 줄마다 한 종류다
+    expect(found.survey.kinds.map((k) => k.type).sort()).toEqual(house.types.map((t) => t.name).sort());
+    const s = o.index.storeys[0]!;
+    for (const turn of [0, 30]) {
+      const job = planJob(planCutZ(s, o.index.shift), s.name, o.index.shift, 1e-3, storeyAbove(o.index, o.tree, s.id), undefined, turn);
+      const out = (await jobDxf(hostOf(o), job, false, false, () => false, { walls: true }))!;
+      const marks = [...out.text.matchAll(/\r\n +1\r\n(WT\d+)\r\n/g)].map((m) => m[1]);
+      expect(rows.map(([name]) => [name, marks.filter((m) => m === named(found, name).mark).length])).toEqual(rows.map(([name, , , n]) => [name, n]));
+      expect([out.counts.types, typesText(out.counts.types!)[1]![1]]).toEqual([{ said: 19, tight: 0, unseen: 1, once: 8 }, '그 가운데 8개는 문이나 창을 사이에 두고 같은 줄로 이어진 벽들에 하나만 붙인 것입니다.']);
+    }
   });
 });

@@ -11,14 +11,14 @@ import type { Drafts } from './drawfiles';
 import { planDxf } from './dxf';
 import { fmtCount } from './format';
 import { inker } from './glyphink';
-import { boardPdf, type Ask, type Placed } from './joinerydlg';
+import { boardPdf, type Ask, type Made, type Placed } from './joinerydlg';
 import { BOARD_PEN, type Room } from './joinerysheet';
 import { Type } from './pdftext';
 import type { Paced, PlanCut } from './plancut';
 import type { Lettering } from './roomtext';
 import { saveBlob } from './save';
 import { uiText } from './screen';
-import { PAPERS, scaleList, scaleText, Sheet, type Steps } from './sheet';
+import { PAPERS, scaleList, scaleText, Sheet } from './sheet';
 import { today } from './sheetdlg';
 import { drive } from './sheetset';
 import './sheetdlg.css';
@@ -40,12 +40,9 @@ export interface BoardApp extends Omit<CutHost, 'over'> {
   notify: (kind: ToastKind, text: string) => void;
   memo: BoardMemo;
 }
-/** 잰 표: 창에서 말할 것들과, 종이에 놓는 법 */
-export interface Made {
+/** 잰 표와, 다른 형식으로 적는 법 */
+export interface BoardMade extends Made {
   board: { width(pen: Lettering): number; lay(pen: Lettering, room: Room): Paced<PlanCut[] | null>; csv(): (string | number | null)[][] };
-  count: string;
-  notes: readonly string[];
-  place(type: Type, ask: Ask): Steps<Placed | null>;
   /** DXF의 글자(없으면 1:50에 맞춘 것) */
   pen?: Lettering;
 }
@@ -63,7 +60,7 @@ export interface BoardPlan {
   /** 축척을 고를 수 있는지(그림이 있는 표) */
   scaled?: boolean;
   /** 모두 재어 표를 만든다. 만들 것이 없으면 그 까닭 */
-  find(host: CutHost, stopped: () => boolean): Promise<Made | { why: string }>;
+  find(host: CutHost, stopped: () => boolean): Promise<BoardMade | { why: string }>;
 }
 
 /** 창을 연다 */
@@ -97,8 +94,8 @@ export function boardDialog({ name, drafts, alive, notify, memo, ...cut }: Board
     told.replaceChildren(...rows.map(([cls, ...parts]) => h('p', { class: cls }, ...parts.flatMap((p, i) => [...(i ? [' '] : []), typeof p === 'string' ? h('span', {}, p) : p]))));
 
   const type = new Type(inker());
-  let finding: Promise<Made | { why: string }> | undefined;
-  let made: Made | null = null;
+  let finding: Promise<BoardMade | { why: string }> | undefined;
+  let made: BoardMade | null = null;
   let ready: { form: Form; placed: Placed | null } | null = null;
   let turn = 0;
   const choice = (): FormAsk => ({ form: form.value as Form, paper: paper.value, way: way.value as Ask['way'], scale: Number(scale.value) });

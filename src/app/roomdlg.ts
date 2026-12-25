@@ -3,7 +3,8 @@
  * 표에는 축척이 없어 용지와 방향만 고른다
  */
 import type { ModelIndexData } from '../contracts';
-import { boardDialog, type BoardApp, type BoardMemo } from './boarddlg';
+import { boardDialog, type BoardApp, type BoardMade, type BoardMemo } from './boarddlg';
+import type { CutHost } from './cutjobs';
 import { isFoot, sayer } from './footinch';
 import { fmtCount, fmtLength } from './format';
 import type { Placed } from './joinerydlg';
@@ -51,6 +52,13 @@ export function* placeRooms(board: RoomBoard, type: Type, ask: Pick<SheetAsk, 'p
   return best;
 }
 
+/** 잰 방들에서 마감표를. 만들 것이 없으면 그 까닭 */
+export function roomsMade(found: RoomsFound | null, unit: ModelIndexData['lengthUnit'], over?: CutHost['over']): BoardMade | { why: string } {
+  if (!found) return { why: ROOMS_MUTE };
+  if (!found.rooms.length) return { why: ROOMS_EMPTY };
+  const board = new RoomBoard(found, unit, (over?.names ?? []).filter((_, i) => found.rooms.some((r) => fileOf(r.id) === i + 1)));
+  return { board, count: `방 ${fmtCount(board.counts.rooms)}개를 적습니다.`, notes: roomsText(board.counts, found, unit, over?.far), place: (type, ask) => placeRooms(board, type, ask) };
+}
 /** 창을 연다 */
 export function saveRooms(app: BoardApp & { memo: BoardMemo }): void {
   const unit = app.index.lengthUnit;
@@ -62,12 +70,6 @@ export function saveRooms(app: BoardApp & { memo: BoardMemo }): void {
     early: '형상을 다 만든 뒤에 방 마감표를 저장할 수 있습니다.',
     busy: '방을 재는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '방 마감표 CSV를 저장했습니다.', dxf: '방 마감표 DXF를 저장했습니다.', pdf: '방 마감표 PDF를 저장했습니다.' },
-    async find(host, stopped) {
-      const found = await roomsIn(host, stopped);
-      if (!found) return { why: ROOMS_MUTE };
-      if (!found.rooms.length) return { why: ROOMS_EMPTY };
-      const board = new RoomBoard(found, unit, (host.over?.names ?? []).filter((_, i) => found.rooms.some((r) => fileOf(r.id) === i + 1)));
-      return { board, count: `방 ${fmtCount(board.counts.rooms)}개를 적습니다.`, notes: roomsText(board.counts, found, unit, host.over?.far), place: (type, ask) => placeRooms(board, type, ask) };
-    },
+    find: async (host, stopped) => roomsMade(await roomsIn(host, stopped), unit, host.over),
   });
 }

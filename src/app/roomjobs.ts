@@ -20,8 +20,8 @@ export interface RoomsFound {
   gross: number;
   mute: readonly string[];
 }
-/** 처음 연 파일과 보이는 겹친 파일의 방을 모두 잰다. 창호표처럼 숨기기 · 격리와 상관없다. 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
-export async function roomsIn(host: CutHost, stopped: () => boolean): Promise<RoomsFound | null> {
+/** 처음 연 파일과 보이는 겹친 파일의 방을 모두 잰다. 창호표처럼 숨기기 · 격리와 상관없다. joinery는 문과 창을 세는 법(84차 — 도면 묶음은 한 번 센 것을 나눠 쓴다). 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
+export async function roomsIn(host: CutHost, stopped: () => boolean, joinery: typeof joineryIn = joineryIn): Promise<RoomsFound | null> {
   const { builder, client, tree } = host;
   const over = host.over?.names.length ? host.over : undefined;
   const [own, more] = await Promise.all([client.rooms().catch(() => null), over ? over.rooms() : []]);
@@ -33,7 +33,7 @@ export async function roomsIn(host: CutHost, stopped: () => boolean): Promise<Ro
   const none: JoinerySurvey = { kinds: [], of: new Map(), floors: [], tagged: {}, twins: 0 };
   if (!facts.length) return { ...base, rooms: [], gauges: new Map(), survey: none, twins: 0 };
   // 문과 창을 묻지 못했으면 벽에서 뺄 것을 알 수 없다
-  const found = await joineryIn(host, stopped);
+  const found = await joinery(host, stopped);
   if (!found) return null;
   const floorOf = floorsBy(host, over);
   const scene = over ? over.scene(builder) : builder;
