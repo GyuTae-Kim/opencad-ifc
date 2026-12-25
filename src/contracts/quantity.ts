@@ -286,6 +286,16 @@ export interface DeckList {
   areaUnit: { symbol: string; toSI: number };
   volumeUnit: { symbol: string; toSI: number };
 }
+/** 계단이나 경사로에 적힌 것(92차 계단 상세도 — m): 단의 수 · 디딤판의 수 · 단 높이 · 단 너비 · 머리 위 높이 */
+export type StairSaid = Partial<Record<'risers' | 'treads' | 'rise' | 'going' | 'head', number>>;
+/** 계단이나 경사로, 또는 그것을 이루는 오르는 부분 하나(src/ifc/model/stairs.ts). up은 그것을 품은 가장 큰 계단이나 경사로(없으면 0) */
+export interface StairFact {
+  id: ExpressId;
+  cls: 'IfcStair' | 'IfcRamp' | 'IfcStairFlight' | 'IfcRampFlight';
+  name: string;
+  up: ExpressId;
+  said: StairSaid;
+}
 /** 아직 다 셈하지 못했다 — 같은 질의를 다시 보내면 이어서 셈한다(사이사이 다른 질의가 끼어든다) */
 export interface Measuring {
   measured: number;

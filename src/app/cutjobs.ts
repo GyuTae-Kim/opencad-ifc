@@ -13,6 +13,7 @@ import { DrawFiles, gateOf, type Drafts } from './drawfiles';
 import { hangsIn } from './ceiling';
 import type { AreasFound } from './areajobs';
 import type { DecksFound } from './deckjobs';
+import type { StairsFound } from './stairjobs';
 import type { FramesFound } from './framejobs';
 import type { InteriorsFound } from './interiorjobs';
 import { cutDxf, drawCut, floorsOf, pacer, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
@@ -31,7 +32,7 @@ export interface CutHost {
   tree: TreeModel;
   builder: SceneBuilder;
   vis: Visibility;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs'>;
   /** 함께 자를 겹친 파일들(77차 — 없으면 처음 연 파일만) */
   over?: DrawFiles;
 }
@@ -86,7 +87,7 @@ function waysOf(host: CutHost, job: DxfJob, layered: boolean, stopped: () => boo
 }
 
 /** 요소가 든 건물의 마디(없으면 -1) */
-const hallsIn = (tree: TreeModel) => (id: ExpressId): number => {
+export const hallsIn = (tree: TreeModel) => (id: ExpressId): number => {
   let n = tree.nodeOf(id);
   while (n >= 0 && tree.className(n) !== 'IfcBuilding') n = tree.t.parent[n]!;
   return n;
@@ -172,6 +173,7 @@ export class Counted {
   private decking: DecksFound | null = null;
   private facing: InteriorsFound | null = null;
   private sizing: AreasFound | null = null;
+  private climbing: StairsFound | null = null;
   constructor(private readonly host: CutHost) {}
   async joinery(stopped: () => boolean): Promise<JoineryFound | null> {
     return (this.found ??= await joineryIn(this.host, stopped));
@@ -189,6 +191,10 @@ export class Counted {
   /** 층마다의 바닥 넓이(91차) */
   async areas(stopped: () => boolean): Promise<AreasFound | null> {
     return (this.sizing ??= await (await import('./areajobs')).areasIn(this.host, stopped, this));
+  }
+  /** 계단과 경사로(92차) */
+  async stairs(stopped: () => boolean): Promise<StairsFound | null> {
+    return (this.climbing ??= await (await import('./stairjobs')).stairsIn(this.host, stopped));
   }
   /** 방마다의 전개도(89차): 문과 창과 벽의 번호는 여기서 센 것이다 */
   async interiors(stopped: () => boolean): Promise<InteriorsFound | null> {

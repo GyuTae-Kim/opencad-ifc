@@ -7,7 +7,8 @@
  *   안벽이 바깥벽에 닿은 데와 벽의 끝(들어간 깊이가 폭의 두 배를 넘는 데)은 두께로 보지 않는다
  * - 결정(2026-12-26): 기둥이 벽면 밖이나 안으로 나온 만큼은 더하거나 빼지 않는다. 재는 선이 벽면의 직선이라 셋의 기준이 같다. 벽이 건물을 지나 밖으로 뻗은 데(날개벽 — 두 면이 다 바깥)도 넣지 않는다
  * - 문이나 창만 있는 변(양옆 벽의 끝 사이가 다 문)은 두 벽 끝을 이은 선이 바깥 면이고, 그 문이나 창의 안쪽까지가 두께다. 유리벽은 창틀과 유리를 다 담은 띠를 벽으로 본다
- * - 짐작하지 않는다: 바깥벽이 이어지지 않거나, 이웃한 두 벽면의 직선이 1.5 m 넘게 떨어진 데서 만나거나, 만든 선이 저를 지나면 그 까닭을 준다(why)
+ * - 짐작하지 않는다: 바깥벽이 이어지지 않거나, 이웃한 두 벽면의 직선이 1.5 m 넘게 떨어진 데서 만나거나, 만든 선이 저를 지나면 그 까닭을 준다(why).
+ *   거의 한 직선인 두 벽면(1° 안팎)은 개구부가 1.5 m보다 넓어도 멀지 않다(92차): 한 직선인 것과 같은 벽이다
  * - 굽은 벽은 화면에 그리는 다각형이라 원호로 잰 것과 조금 다르다. 그런 층인지 말한다(bent)
  * - 일의 양: 벽의 변마다 그 곁의 변의 수, 외곽선의 토막마다 그 앞 1.6 m 안의 변의 수의 제곱
  */
@@ -311,7 +312,7 @@ function ringsOf(list: readonly Piece[]): [number[], number[], number[]] | null 
       const [u, v] = [unit(sub(p[1], p[0])), unit(sub(q[1], q[0]))];
       const X = meetOf(p[1], u, q[0], v);
       if (X) {
-        if (tooFar(X, p[1], q[0], y)) return null;
+        if (!level(u, v) && tooFar(X, p[1], q[0], y)) return null;
         out.push(...X);
         continue;
       }
@@ -460,6 +461,8 @@ export function* outlineFloor(all: readonly Body[], roofed: Roofed): Paced<Floor
   const loose = walls.filter((b) => !b.regions.some((r) => kept.some((o) => inLoop(o, r[0]![0]!, r[0]![1]!)))).length;
   return { ...base, ...(why ? { why } : { lines }), houses, yards, glassy, loose, bent, solids };
 }
+/** 같은 쪽으로 거의 나란한지(1° 안팎) */
+const level = (u: P2, v: P2): boolean => dot(u, v) > 0 && Math.abs(cross(u, v)) <= LEVEL;
 /** 점 p에서 끝난 u의 직선과 점 q에서 시작하는 v의 직선이 만나는 점. 거의 나란하면(1° 안팎) 두 끝의 사이에서 만날 때만이고(조금 꺾인 벽), 아니면 어긋난 두 벽면이라 null이다 */
 function meetOf(p: P2, u: P2, q: P2, v: P2): P2 | null {
   const c = cross(u, v);
@@ -473,7 +476,7 @@ const tooFar = (X: P2, p: P2, q: P2, { before }: Piece): boolean => (Math.hypot(
 function apart(x: Piece, y: Piece): boolean {
   const [u, v] = [x, y].map(({ a }) => unit(sub(a[1], a[0]))) as [P2, P2];
   const X = meetOf(x.a[1], u, y.a[0], v);
-  return X ? tooFar(X, x.a[1], y.a[0], y) : dot(u, v) < 0;
+  return X ? !level(u, v) && tooFar(X, x.a[1], y.a[0], y) : dot(u, v) < 0;
 }
 
 /** 고리들의 넓이와 둘레 */

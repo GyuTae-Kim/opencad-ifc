@@ -13,7 +13,7 @@
  * - 일의 양: 요소의 수, 겹친 격자의 축 × 앞 파일들의 축
  */
 import type { Mesh3d } from 'opencad-viewer3d';
-import { TREE_SPACE, type DeckList, type DrawnLayers, type ExpressId, type FrameList, type GridLines, type Joinery, type JoineryList, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList, type WallList, type WallShape } from '../contracts';
+import { TREE_SPACE, type DeckList, type DrawnLayers, type ExpressId, type FrameList, type GridLines, type Joinery, type JoineryList, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList, type StairFact, type WallList, type WallShape } from '../contracts';
 import { into, sameLevel, seated, seatedBox, type Box, type Frame } from './align';
 import type { ModelClient, Watch } from './client';
 import { gridsOn } from './gridlayer';
@@ -27,7 +27,7 @@ type Storey = ModelIndexData['storeys'][number];
 export interface Draft {
   name: string;
   tree: TreeModel;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs'>;
   index: Pick<ModelIndexData, 'storeys' | 'grids'>;
   /** 파일에 적힌 자리의 그물과 상자(실까지)와, 거기서 지금 자리로 */
   raw: { meshes: readonly Mesh3d[]; boxes: ReadonlyMap<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }> };
@@ -212,6 +212,11 @@ export class DrawFiles {
       const got = await client.decks(watch).catch(() => null);
       return got && { ...got, decks: got.decks.map((d) => ({ ...d, shape: seatSolids(d.shape, at) })) };
     }));
+  }
+
+  /** 파일마다의 계단과 경사로에 적힌 것(92차. 번호는 그 파일의 것). 워커가 멈춘 파일은 null */
+  stairs(): Promise<(StairFact[] | null)[]> {
+    return Promise.all(this.now.files.map(({ client }) => client.stairs().catch(() => null)));
   }
 
   /** 덧그림 자료를 그 파일의 워커에. 멈췄으면 null */

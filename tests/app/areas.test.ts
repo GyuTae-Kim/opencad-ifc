@@ -54,6 +54,8 @@ describe('재는 선(10 × 8 m)', () => {
     ['틈을 두고 켜를 나눈 벽', [W(flat(0, 0, 10, 0.1)), W(flat(0.2, 0.15, 9.6, 0.15)), rest[0]!, W(flat(0, 0.1, 0.2, 7.7)), W(flat(9.8, 0.1, 0.2, 7.7))], [80, 9.8 * 7.75, 9.6 * 7.5]],
     ['유리벽', [...rest.slice(0, 1), W(flat(0, 0, 0.2, 7.8)), W(flat(9.8, 0, 0.2, 7.8)), ...[0, 1, 2, 3, 4].map((i) => D(flat(0.25 + i * 1.92, 0.06, 1.87, 0.03), 'IfcPlate')), ...[0, 1, 2, 3, 4, 5].map((i) => D(flat(0.2 + i * 1.91, 0, 0.05, 0.15), 'IfcMember'))], [80, 9.8 * 7.825, 9.6 * 7.65]],
     ['문만 있는 변', [W(flat(0, 0, 3, 0.2)), W(flat(0, 1.2, 3, 0.2)), W(flat(0, 0.2, 0.2, 1)), D(flat(2.9, 0.2, 0.08, 1))], [4.2, 2.85 * 1.2, 2.7]],
+    // 92차: 안쪽 면이 끝에서 1 mm 얇아져 개구부 양옆의 벽면이 꼭 한 직선은 아니다
+    ['1.8 m 개구부 너머로 1 mm 얇아진 벽', [W(flat(0, 0, 4, 0.2), [5.8, 0, 10, 0, 10, 0.199, 5.8, 0.2]), ...rest], [80, 9.8 * 7.8 + (4.1 ** 2 * 5e-4) / 8.4, 9.6 * 7.6 + (4 ** 2 * 1e-3) / 8.4]],
     ['끊긴 벽', [W(flat(0, 0, 10, 0.2)), rest[0]!, rest[1]!, W(flat(9.8, 0.2, 0.2, 3))], 'open'],
     ['벽이 없는 층', [D(flat(0, 0, 0.4, 0.4), 'IfcColumn')], 'none'],
   ])('%s', (_, all, want) => {
@@ -134,4 +136,20 @@ describe('파일에서', () => {
     const was = { ...now, csv: now.csv.map((r) => (r[0] === '층' && r[2] === '2층' ? r.map((v) => (v === 80 ? 70 : v)) : r)) };
     expect(floorDiff(now, was, (f) => f).changes).toEqual([{ key: '2층', what: '2층', how: expect.stringContaining('바깥 면 (m²): 70 → 80') }]);
   });
+});
+
+it('위층을 재지 못하면 그 층이 빠진 수마다 그렇다고 적고, 아래층의 위층 밑은 비운다', async () => {
+  const one = await opened(siteIfc({ storeys: [{ name: '아래', z: 0 }, { name: '위', z: 3000 }], blocks: [...ring(0, 0, 0, 6000, 4000), ...ring(1, 0, 0, 9000, 4000).slice(1)] }));
+  try {
+    const all = (await new Counted({ index: one.index, tree: one.tree, builder: one.b, vis: new Visibility(one.tree), client: one.c }).areas(() => false))!;
+    expect(all.floors.map((f) => [f.why, f.veiled])).toEqual([[undefined, '위'], ['open', undefined]]);
+    const { board, place } = areasMade(all, one.index.lengthUnit) as BoardMade;
+    const words = (await drive(place(new Type(null), { paper: 'A3', way: 'wide', scale: 0 }), () => false))!.pages.flatMap((p) => p.signs!.flatMap((e) => e.texts.map((t) => t.text))).join('\n');
+    for (const text of ['위에서 본 건물의 넓이: 바깥 면까지 24 m²', '(재지 못한 층이 빠진 값: 위)', '합계(재지', '「위층 밑의 벽 밖」을 적지 않음: 위']) expect(words.replace(/\n/g, ' ')).toContain(text);
+    const csv = board.csv();
+    const at = csv[0]!.findIndex((h) => String(h).startsWith('위층 밑의'));
+    expect([csv[1]![at], csv.filter((r) => String(r[0]).startsWith('위에서 본')).map((r) => r.at(-1))]).toEqual([null, ['재지 못한 층이 빠진 값: 위', '재지 못한 층이 빠진 값: 위']]);
+  } finally {
+    one.c.dispose();
+  }
 });

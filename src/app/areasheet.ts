@@ -58,7 +58,8 @@ interface Line {
   walls: number | null;
   rooms: number;
   outside: number;
-  under: number;
+  /** 바로 위층을 재지 못했으면 모른다(null) */
+  under: number | null;
   notes: string[];
 }
 const total = (l: readonly Patch[]): number => l.reduce((s, p) => s + p.area, 0);
@@ -110,7 +111,7 @@ export class AreaBoard {
   private line(f: AreaFloor): Line {
     const n = fmtCount;
     const [sizes, voids] = [(f.sizes ?? []).map((s) => this.size(s.area)), f.voids && this.size(total(f.voids))];
-    const [outside, under, rooms] = [this.size(total(f.outside)), this.size(total(f.under)), this.sum(f.rooms.map((r) => this.roomSize(r.area)))];
+    const [outside, under, rooms] = [this.size(total(f.outside)), f.veiled === undefined ? this.size(total(f.under)) : null, this.sum(f.rooms.map((r) => this.roomSize(r.area)))];
     const symbol = this.found.area.symbol;
     const notes = [
       ...(f.why ? [uiText(WHY[f.why])] : []),
@@ -119,7 +120,8 @@ export class AreaBoard {
       ...(f.sizes && !f.voids ? [uiText(this.found.deckless ? '바닥판을 묻지 못해 뚫린 데를 찾지 못함' : '이 층의 바닥판이 없어 뚫린 데를 찾지 못함')] : []),
       ...(f.yards ? [uiText(`위가 트인 안마당 ${n(f.yards)}곳은 넣지 않음`)] : []),
       ...(f.outside.length ? [uiText(`벽 밖의 바닥 ${fmtNum(outside)} ${symbol}(발코니 · 테라스 등): 넣지 않음`)] : []),
-      ...(f.under.length ? [uiText(`위층 밑의 벽 밖 ${fmtNum(under)} ${symbol}(필로티 등): 넣지 않음`)] : []),
+      ...(under !== null && f.under.length ? [uiText(`위층 밑의 벽 밖 ${fmtNum(under)} ${symbol}(필로티 등): 넣지 않음`)] : []),
+      ...(f.veiled === undefined ? [] : [`${uiText('바로 위층을 재지 못해 「위층 밑의 벽 밖」을 적지 않음:')} ${f.veiled}`]),
       ...(f.glassy ? [uiText(`문이나 창만 있는 변 ${n(f.glassy)}곳: 양옆 벽의 끝과 창틀로 잼`)] : []),
       ...(f.sizes && f.loose ? [uiText(`건물을 두르지 않아 넣지 않은 벽 ${n(f.loose)}개(담 · 홀로 선 벽 등)`)] : []),
       ...(f.bent ? [uiText('굽은 벽은 화면에 그린 다각형으로 잼')] : []),
@@ -157,15 +159,17 @@ export class AreaBoard {
     const measured = this.lines.filter((l) => l.f.sizes);
     const most = measured.reduce<Line | null>((m, l) => (!m || l.sizes[0]! > m.sizes[0]! ? l : m), null);
     const { top } = found;
+    // 재지 못한 층이 빠져 작을 수 있는 수에는 그 자리에 적는다(92차)
+    const lost = top?.missing.length ? ` (${uiText('재지 못한 층이 빠진 값:')} ${top.missing.join(' · ')})` : '';
     return [
       uiText('재는 선: 층의 바닥에서 1.2 m 위에서 자른 바깥벽에서 잽니다. 바깥 면은 그 벽의 바깥쪽 면, 중심선은 두께의 가운데, 안쪽 면은 안쪽 면입니다. 안벽이 차지한 데는 셋 모두에 듭니다.'),
       uiText('셋 가운데 어느 것이 법이나 계약의 바닥 면적인지는 이 표가 정하지 않습니다. 발코니와 필로티와 뚫린 데를 넣는지도 나라와 쓰임마다 다릅니다.'),
       uiText('그림: 굵은 선이 재는 선, 옅게 칠한 데가 그 넓이, 가위표가 뚫린 데(계단 · 샤프트 · 두 층 높이의 방)입니다. 파선은 벽이 둘러싸지 않아 넣지 않은 데입니다.'),
       ...(this.lines.some((l) => l.outside && l.under) ? [uiText('「벽 밖의 바닥」과 「위층 밑의 벽 밖」은 서로 겹칠 수 있으니 더하지 마세요.')] : []),
-      ...(top ? [uiText(`위에서 본 건물의 넓이: 바깥 면까지 ${fmtNum(this.size(top.bare))} ${symbol}, 지붕과 바닥판의 끝까지 ${fmtNum(this.size(top.eaves))} ${symbol}`)] : []),
+      ...(top ? [uiText(`위에서 본 건물의 넓이: 바깥 면까지 ${fmtNum(this.size(top.bare))} ${symbol}, 지붕과 바닥판의 끝까지 ${fmtNum(this.size(top.eaves))} ${symbol}`) + lost] : []),
       ...(top?.sunk.length ? [`${uiText('위에서 본 넓이에서 지하로 보고 뺀 층(바닥이 기준 높이보다 0.5 m 넘게 낮음):')} ${top.sunk.join(' · ')}`] : []),
       ...(top?.missing.length ? [`${uiText('재지 못해 합과 위에서 본 넓이에 넣지 않은 층:')} ${top.missing.join(' · ')}`] : []),
-      ...(most && measured.length > 1 ? [`${uiText('가장 넓은 층:')} ${most.f.floor.name} ${fmtNum(most.sizes[0]!)} ${symbol}(${uiText(BASES[0])})`] : []),
+      ...(most && measured.length > 1 ? [`${uiText('가장 넓은 층:')} ${most.f.floor.name} ${fmtNum(most.sizes[0]!)} ${symbol}(${uiText(BASES[0])})${lost}`] : []),
       ...(c.rooms ? [uiText(`방 넓이의 합: 방 요소(IfcSpace) ${n(c.rooms)}개의 바닥 넓이로, 방 마감표와 같은 값입니다.`)] : []),
       ...(this.files.length ? [`${uiText('함께 센 겹친 파일:')} ${this.files.join(' · ')}`] : []),
     ];
@@ -191,7 +195,7 @@ export class AreaBoard {
     const heads = [uiText('층'), ...BASES.map((b) => uiText(b)), uiText('뚫린 데'), ...NETS.map((b) => uiText(b)), uiText('방 넓이의 합'), uiText('벽과 기둥'), uiText('벽 밖의 바닥'), uiText('위층 밑의 벽 밖')];
     const cellsOf = (l: Line): (number | null)[] => (l.f.sizes ? [...l.sizes, l.voids, ...l.nets, l.rooms, l.walls, l.outside, l.under] : [null, null, null, null, null, null, null, l.rooms, null, l.f.why === 'none' ? l.outside : null, l.f.why === 'none' ? l.under : null]);
     const rows = this.lines.map((l) => [l.f.floor.name, ...cellsOf(l).map((v) => this.text(v))]);
-    if (rows.length > 1) rows.push([uiText('합계'), ...cellsOf(this.lines[0]!).map((_, i) => ((l) => this.text(l.length ? this.sum(l) : null))(this.lines.flatMap((x) => cellsOf(x)[i] ?? [])))]);
+    if (rows.length > 1) rows.push([this.counts.failed ? uiText(`합계(재지 못한 층 ${fmtCount(this.counts.failed)}개 빠짐)`) : uiText('합계'), ...cellsOf(this.lines[0]!).map((_, i) => ((l) => this.text(l.length ? this.sum(l) : null))(this.lines.flatMap((x) => cellsOf(x)[i] ?? [])))]);
     const most = Math.max(4, Math.floor((Math.min(high, 400 * t) / t - 26) / 1.75));
     /** 고른 칸들만의 표 */
     const table = (at: readonly number[], more: boolean): Cell[] =>
@@ -300,7 +304,8 @@ export class AreaBoard {
     out.push([u('합계'), '', '', ...sums, this.counts.rooms, this.sum(this.lines.map((l) => l.rooms)), '', '', '', null, null, null, lost.length ? `${u('재지 못해 합과 위에서 본 넓이에 넣지 않은 층:')} ${lost.join(' · ')}` : '']);
     const { top } = this.found;
     const blank = (n: number): null[] => Array.from({ length: n }, () => null);
-    if (top) for (const [name, v] of [['위에서 본 넓이(바깥 면까지)', top.bare], ['위에서 본 넓이(지붕과 바닥판의 끝까지)', top.eaves]] as const) out.push([u(name), '', '', this.size(v), ...blank(12), null, null, '', '', '', null, null, null, top.sunk.length ? `${u('위에서 본 넓이에서 지하로 보고 뺀 층(바닥이 기준 높이보다 0.5 m 넘게 낮음):')} ${top.sunk.join(' · ')}` : '']);
+    const less = top?.missing.length ? [`${u('재지 못한 층이 빠진 값:')} ${top.missing.join(' · ')}`] : [];
+    if (top) for (const [name, v] of [['위에서 본 넓이(바깥 면까지)', top.bare], ['위에서 본 넓이(지붕과 바닥판의 끝까지)', top.eaves]] as const) out.push([u(name), '', '', this.size(v), ...blank(12), null, null, '', '', '', null, null, null, [...less, ...(top.sunk.length ? [`${u('위에서 본 넓이에서 지하로 보고 뺀 층(바닥이 기준 높이보다 0.5 m 넘게 낮음):')} ${top.sunk.join(' · ')}`] : [])].join(' · ')]);
     const at = new Map(this.found.floors.flatMap((f) => f.rooms.map((r) => [r.room.id, r.room] as const)));
     for (const g of this.grouped()) {
       out.push([u('묶음'), '', '', ...blank(13), g.rooms.length, this.sum(g.rooms.map((r) => r.area)), g.name, '', '', null, null, null, '']);

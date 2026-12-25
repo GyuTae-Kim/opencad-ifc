@@ -69,3 +69,16 @@
   border: 1px solid var(--border);
   border-radius: 8px;
 }
+/* 계단의 한계(92차 — stairdlg.ts) */
+.sheet-dlg .groups .field {
+  margin-top: 6px;
+}
+.sheet-dlg .limit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sheet-dlg .limit input {
+  width: 9em;
+  min-width: 0;
+}
