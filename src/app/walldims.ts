@@ -17,6 +17,7 @@
 import type { ExpressId } from '../contracts';
 import { inLoop, loopArea } from './beyond';
 import { acrossOf, chainsOf, DIM, TICK, type Mark, type View } from './chains';
+import { sayer } from './footinch';
 import type { CutOptions, PlanCut, PlanLine } from './plancut';
 import { PLAIN, type Lettering, type TextLine } from './roomtext';
 
@@ -584,8 +585,9 @@ export function wallSurvey(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings'>,
   for (const e of edges) { const b = ground.body(e.p); bodies.get(b)?.push(e) ?? bodies.set(b, [e]); }
   /** 좌표의 반올림이 0.1 mm에 보일 만큼 장면의 원점에서 먼 층은 한 자리 덜 적는다 */
   const reach = edges.reduce((m, e) => Math.max(m, Math.abs(e.p[0] + ox * k - (cut.shift[0] ?? 0)), Math.abs(e.p[1] + oy * k - (cut.shift[1] ?? 0))), 0);
-  const places = Math.max(0, digits - (reach * 2 ** -21 > 1e-4 ? 2 : 1));
-  const say = (v: number): string => String(Number((v / k).toFixed(places)));
+  const blur = reach * 2 ** -21;
+  const words = sayer(k, Math.max(0, digits - (blur > 1e-4 ? 2 : 1)), blur);
+  const say = (row: readonly number[]): string[] => words(row.map((v) => v / k));
   const quad = (e: Edge): Quad => [e.p, e.q, e.q, e.p];
   const lone = (e: Edge): boolean => ground.rooms[ground.body(e.p)]! < 1;
   const swung = (plan.swings ?? []).flatMap((s) => s.leaves.map((l) => pairs(metre([...l.tip]))[0]!));

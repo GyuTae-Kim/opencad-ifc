@@ -1,0 +1,202 @@
+/**
+ * 여러 층과 단면을 PDF 한 파일로(76차, 순수 — DOM 없음): 쪽마다 도면 하나. 종이에 그리는 것은 sheet.ts, 파일의 짜임과 책갈피는 pdf.ts, 어느 도면을 어떻게 자르는지는 cutjobs.ts.
+ *
+ * - 축척과 용지는 모든 쪽이 같다: 「용지에 맞춤」은 가장 큰 도면이 글자와 치수까지 들어가는 가장 큰 흔한 축척이다
+ * - 한 묶음(stack — 한 건물의 층들)의 도면은 종이의 같은 자리에 놓는다: 묶음의 도면들을 모두 담는 범위의 가운데가 종이의 가운데다. 넘겨 보면 벽이 겹친다.
+ *   다른 건물과 단면은 저마다 가운데에 놓는다. 멀리 떨어진 두 동을 한 범위에 담으면 두 동 모두 작아진다
+ * - 켜를 나눠 그리면 같은 재질은 모든 쪽에서 같은 채움이다. 재질의 이름은 그 쪽에 있는 것만 적는다
+ * - 도면은 하나씩 만든다. 만든 것은 KEEP까지 들고 있다가 축척을 바꿀 때 다시 쓰고, 넘치는 것은 범위와 수만 남기고 버렸다가 쓸 때 다시 만든다. 적은 쪽은 바로 Blob으로 옮긴다: 메모리가 층의 수만큼 늘지 않는다
+ * - 일은 SLICE마다 화면에 차례를 넘기고(drive), 그때 그만두었는지 본다
+ * - 일의 양: 도면마다 한 번 만들고, 본 축척마다 글자를 한 번 놓는다(sheet.ts). 들고 있지 못한 도면은 새 축척을 볼 때마다 다시 만든다
+ */
+import { Cancelled } from './client';
+import type { Drawing, DrawingCounts } from './dxf';
+import type { Inker } from './glyphink';
+import { PdfBook } from './pdf';
+import { Type } from './pdftext';
+import type { PlanCut } from './plancut';
+import { fitting, others, rowsOf, Sheet, type Bounds, type Paper, type Placed, type SheetAsk, type SheetInfo, type Steps } from './sheet';
+
+/** 한 파일에 적을 도면 하나 */
+export interface Leaf {
+  /** 책갈피와 진행 글의 이름 */
+  name: string;
+  /** 같은 묶음의 쪽은 도면을 종이의 같은 자리에 놓는다. 없으면 저마다 가운데 */
+  stack?: number;
+  /** 도면을 만든다. 그릴 것이 없으면 null. 만드는 동안 stopped가 참이면 그만둔다 */
+  draw: (stopped: () => boolean) => Promise<Drawing | null>;
+  /** 표제란에 적을 것 */
+  info: (d: Drawing) => SheetInfo;
+}
+/** 그만두었는지와, 도면을 만들거나 적기 시작할 때마다 알릴 곳(n장 가운데 i번째 — 0부터) */
+export interface Watch {
+  stopped: () => boolean;
+  tell: (leaf: Leaf, i: number, n: number) => void;
+}
+/** 종이에 놓은 쪽들. counts는 쪽마다의 수, middles는 묶음마다 종이의 가운데에 놓을 자리 */
+export interface SetLaid extends Placed {
+  leaves: readonly Leaf[];
+  sized: boolean;
+  counts: readonly DrawingCounts[];
+  middles: ReadonlyMap<Leaf | number, readonly [number, number]>;
+}
+
+/** 이만큼(ms) 일할 때마다 화면에 차례를 넘긴다 */
+const SLICE = 50;
+/** 만든 도면을 들고 있는 한도(바이트의 어림) */
+const KEEP = 128 * 2 ** 20;
+
+/** 일을 끝까지. 기다릴 것이 없고 SLICE 안에 끝나면 바로 답을 준다. 그만두었으면 Cancelled를 던진다 */
+export function drive<T>(steps: Steps<T>, stopped: () => boolean): T | Promise<T> {
+  let from = performance.now();
+  const go = (): T | Promise<T> => {
+    for (;;) {
+      const s = steps.next();
+      if (s.done) return s.value;
+      if (!s.value && performance.now() - from < SLICE) continue;
+      return (s.value ?? new Promise<void>((r) => setTimeout(r))).then(() => {
+        if (stopped()) throw new Cancelled();
+        from = performance.now();
+        return go();
+      });
+    }
+  };
+  return go();
+}
+
+/** 도면이 차지하는 메모리의 어림: 선과 해치의 수와, 벽 치수를 재며 들고 있는 칸(walldims.ts Ground — 5 cm나 긴 변의 2,000분의 1) */
+function weightOf(plan: PlanCut, b: Bounds, toMetre: number): number {
+  let n = 0;
+  for (const list of [plan.elements, plan.beyond, plan.overhead, plan.climbs, plan.seams]) for (const e of list ?? []) for (const l of e.lines) n += l.points.length + 4;
+  for (const e of plan.fills ?? []) for (const r of e.regions) for (const p of r) n += p.length + 4;
+  const [w, h] = [(b[2] - b[0]) * toMetre, (b[3] - b[1]) * toMetre];
+  const cell = Math.max(0.05, Math.max(w, h) / 2000);
+  return n * 8 + ((w * h) / cell / cell) * 5;
+}
+
+/** 만들어 본 도면 하나 */
+interface Seen {
+  bare: Bounds;
+  mats: readonly string[];
+  /** 축척과 치수마다 글자까지의 범위와 수 */
+  dressed: Map<string, { b: Bounds; counts: DrawingCounts }>;
+  /** 들고 있는 것 */
+  sheet?: Sheet;
+}
+
+export class SheetSet {
+  private readonly type: Type;
+  private readonly seen = new Map<Leaf, Seen | null>();
+  private held = 0;
+  /** 들고 있지 못하는 도면 가운데 마지막에 만든 것 */
+  private last?: { leaf: Leaf; sheet: Sheet };
+  constructor(
+    private readonly unit: SheetInfo['unit'],
+    pen: Inker | null,
+    private readonly keep = KEEP,
+  ) {
+    this.type = new Type(pen);
+  }
+  /** 브라우저가 글자를 그리지 못해 유니코드 번호로 적은 글이 있다 */
+  get coded(): boolean {
+    return this.type.coded;
+  }
+
+  private *sheet(leaf: Leaf, { stopped }: Watch): Steps<Sheet | null> {
+    const known = this.seen.get(leaf);
+    if (known === null) return null;
+    if (known?.sheet) return known.sheet;
+    if (this.last?.leaf === leaf) return this.last.sheet;
+    const got: { d: Drawing | null } = { d: null };
+    yield leaf.draw(stopped).then((d) => void (got.d = d));
+    if (!got.d) return this.seen.set(leaf, null), null;
+    const sheet = new Sheet(got.d, leaf.info(got.d), this.type);
+    const seen: Seen = known ?? { bare: sheet.bare, mats: sheet.mats, dressed: new Map() };
+    this.seen.set(leaf, seen);
+    const weight = weightOf(sheet.plan, sheet.bare, this.unit.toMetre);
+    if (this.held + weight <= this.keep) {
+      this.held += weight;
+      seen.sheet = sheet;
+    } else this.last = { leaf, sheet };
+    return sheet;
+  }
+  /** 처음 보는 도면을 만들어, 그릴 것이 있는 것만 */
+  *survey(leaves: readonly Leaf[], watch: Watch): Steps<Leaf[]> {
+    for (const [i, leaf] of leaves.entries()) {
+      if (this.seen.has(leaf)) continue;
+      watch.tell(leaf, i, leaves.length);
+      yield* this.sheet(leaf, watch);
+      yield;
+    }
+    return leaves.filter((l) => this.seen.get(l));
+  }
+
+  private rows(leaves: readonly Leaf[], paper: Paper): number {
+    return leaves.reduce((n, l) => Math.max(n, rowsOf(this.type, this.seen.get(l)!.mats, paper)), 0);
+  }
+  private *lay(leaves: readonly Leaf[], watch: Watch, paper: Paper, scale: number, sized: boolean): Steps<SetLaid | null | undefined> {
+    const room = Sheet.area(paper, this.rows(leaves, paper));
+    if (!(room.h > 0)) return null;
+    const mm = Sheet.unit(this.unit.toMetre, scale);
+    const stacks = new Map<Leaf | number, Bounds>();
+    /** 묶음의 범위에 더하고, 넘치는지 */
+    const over = (leaf: Leaf, b: Bounds): boolean => {
+      const key = leaf.stack ?? leaf;
+      const a = stacks.get(key) ?? b;
+      const all: Bounds = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+      stacks.set(key, all);
+      return Sheet.over(all, room, mm);
+    };
+    for (const l of leaves) if (over(l, this.seen.get(l)!.bare)) return undefined;
+    const counts: DrawingCounts[] = [];
+    for (const [i, l] of leaves.entries()) {
+      const { dressed, sheet } = this.seen.get(l)!;
+      const key = `${scale} ${sized}`;
+      let got = dressed.get(key);
+      if (!got) {
+        if (!sheet) watch.tell(l, i, leaves.length);
+        const d = (yield* this.sheet(l, watch))!.dress(scale, sized);
+        dressed.set(key, (got = { b: d.plan.bounds!, counts: d.counts }));
+        yield;
+      }
+      if (over(l, got.b)) return null;
+      counts.push(got.counts);
+    }
+    const all = [...stacks];
+    return {
+      paper,
+      scale,
+      sized,
+      leaves,
+      counts,
+      size: [0, 1].map((i) => all.reduce((m, [, b]) => Math.max(m, (b[i + 2]! - b[i]!) * mm), 0)) as [number, number],
+      middles: new Map(all.map(([key, b]) => [key, [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]])),
+    };
+  }
+  /** 고른 대로 놓은 것(sheet.ts fitting). leaves는 survey가 준 것 */
+  place(leaves: readonly Leaf[], ask: SheetAsk, watch: Watch): Steps<SetLaid | null> {
+    return fitting<SetLaid>(ask, Sheet.feet(this.unit.toMetre), (...p) => this.lay(leaves, watch, ...p));
+  }
+  /** 고른 축척으로 들어가지 않을 때 권할 것(sheet.ts others) */
+  other(leaves: readonly Leaf[], ask: SheetAsk, watch: Watch): Steps<{ smaller: SetLaid | null; larger: SetLaid | null }> {
+    return others<SetLaid>(ask, Sheet.feet(this.unit.toMetre), (...p) => this.lay(leaves, watch, ...p));
+  }
+
+  /** 쪽마다 하나씩 적는다. 한 장이면 책갈피와 쪽 번호가 없고, 뷰어의 제목에 도면의 이름까지 */
+  *pdf({ leaves, paper, scale, sized, middles }: SetLaid, file: string, watch: Watch): Steps<Blob> {
+    const book = new PdfBook();
+    const many = leaves.length > 1;
+    const tones = [...new Set(leaves.flatMap((l) => this.seen.get(l)!.mats))].sort();
+    const rows = this.rows(leaves, paper);
+    let title = file;
+    for (const [i, l] of leaves.entries()) {
+      watch.tell(l, i, leaves.length);
+      const sheet = (yield* this.sheet(l, watch))!;
+      const { plan } = sheet.dress(scale, sized);
+      book.add(sheet.page({ paper, scale, plan }, many ? { tones, rows, middle: middles.get(l.stack ?? l)!, leaf: [i + 1, leaves.length] } : undefined), l.name);
+      if (!many) title = sheet.name;
+      yield;
+    }
+    return book.file(title, this.type.fonts);
+  }
+}

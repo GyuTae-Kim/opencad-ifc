@@ -15,6 +15,7 @@
  */
 import type { ExpressId, GridLines } from '../contracts';
 import { acrossOf, chainsOf, DIM, GAP, ROW, spread, TICK } from './chains';
+import { sayer } from './footinch';
 import { DRAWING_AXES, clipSegments, drawingSign, type CutOptions, type PlanLine } from './plancut';
 import { PLAIN, widthOf, type Lettering, type TextLine } from './roomtext';
 
@@ -206,6 +207,7 @@ function gridDims(parallel: readonly Row[], k: number, digits: number, pen: Lett
   const lines: PlanLine[] = [];
   const texts: TextLine[] = [];
   const done: P2[] = [];
+  const say = sayer(k, digits);
   // 치수선이 모든 축 이름 바깥에 오게: 세로 축의 치수는 세로 축들의 가장 아래, 가로 축의 치수는 가로 축들의 가장 왼쪽에서
   for (const { dir, axes: list } of parallel) {
     const across = acrossOf(dir);
@@ -227,7 +229,7 @@ function gridDims(parallel: readonly Row[], k: number, digits: number, pen: Lett
     const line = (u0: number, v0: number, u1: number, v1: number): void => void lines.push({ points: [...xy(u0, v0), ...xy(u1, v1)], closed: false });
     const base = Math.min(...axes.map((s) => s.end));
     if (pen.least) {
-      const chains = chainsOf({ n: [0 - dir[0], 0 - dir[1]], u: across }, axes.map((s) => ({ t: s.at * k, w: 0 - s.end * k })), (v) => String(Number((v / k).toFixed(digits))), pen);
+      const chains = chainsOf({ n: [0 - dir[0], 0 - dir[1]], u: across }, axes.map((s) => ({ t: s.at * k, w: 0 - s.end * k })), (row) => say(row.map((v) => v / k)), pen);
       chains.draw(
         0 - base * k,
         false,
@@ -244,9 +246,10 @@ function gridDims(parallel: readonly Row[], k: number, digits: number, pen: Lett
       line(ends[0].at, v, ends[1].at, v);
       const t = TICK / k;
       for (const s of row) line(s.at - t, v - t, s.at + t, v + t);
+      const said = say(row.slice(1).map((s, j) => s.at - row[j]!.at));
       for (let j = 1; j < row.length; j++) {
         const [from, to] = [row[j - 1]!.at, row[j]!.at];
-        const text = String(Number((to - from).toFixed(digits)));
+        const text = said[j - 1]!;
         const width = widthOf(text) * (DIM / k);
         const scale = Math.min(1, (to - from) / (width * 1.1));
         const height = (DIM / k) * scale;

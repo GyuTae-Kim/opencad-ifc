@@ -16,6 +16,8 @@
  * - 묶음: 도면의 가로에서 겹쳐 선 층들끼리 한 줄이다(stacks). 층의 높이가 다른 두 동이나 반 층씩 어긋난 건물을 한 줄에 섞으면 층 사이의 치수가 어느 동의 것도 아니게 된다.
  *   층의 높이가 같은 동은 한 줄로 합쳐 이름을 함께 적는다. 줄이 하나면 단면의 왼쪽, 둘이면 양쪽이고, 더 있으면 동 사이에 자리가 있을 때만 놓는다(없으면 센다 — crammed).
  *   건물이 다르면 줄마다 위에 건물의 이름을 적는다
+ * - 맨 위층 위(76차): 파일에 지붕층이 없으면 맨 위층의 층고를 말하는 것이 없었다. 그 건물의 가장 높은 층 위에 자른 지붕 바닥판(IfcSlab · IfcRoof)이 있고, 평평한 윗면 하나가 그 층이 차지하는 너비의 반 넘게 덮고,
+ *   그 위를 다시 덮는 것이 없으면 그 윗면의 높이를 「지붕 바닥판 윗면」이라고 적어 줄을 잇는다. 이것만은 층의 자리가 아니라 도면에서 잰 값이다. 기운 지붕처럼 높이를 하나로 말할 수 없으면 놓지 않고 센다(odd)
  * - 이웃한 층이 가까우면(구조 바닥과 마감 바닥을 다른 층으로 적은 파일) 글을 위아래로 벌리고 꺾은 선으로 잇는다. 세모와 선의 첫머리는 늘 참된 높이에 있다
  * - 일의 양: 요소의 수, 도면의 선의 수 × 줄의 수, 줄마다 층의 수 × 바닥판 윗면의 수
  */
@@ -23,11 +25,13 @@ import type { ExpressId, StoreyHeight } from '../contracts';
 import { TREE_SPATIAL } from '../contracts';
 import { loopArea } from './beyond';
 import { chainsOf, DIM, FIRST, GAP, spread } from './chains';
+import { sayAt, sayer } from './footinch';
 import { cutSide, DRAWING_AXES, drawingSign, overlaps, type CutElement, type CutOptions, type PlanCut, type PlanLine } from './plancut';
 import { PLAIN, type Lettering, type TextLine } from './roomtext';
+import { uiText } from './screen';
 import type { TreeModel } from './tree';
 
-/** 그린 층 높이의 수와 층 사이 치수의 수, 적힌 높이가 놓인 자리와 다른 층(moved) · 바닥판의 윗면이 다른 층(off, 가장 큰 차이 most m) · 놓지 않은 층(unknown · behind) · 놓지 않은 동(crammed) */
+/** 그린 층 높이의 수와 층 사이 치수의 수, 적힌 높이가 놓인 자리와 다른 층(moved) · 바닥판의 윗면이 다른 층(off, 가장 큰 차이 most m) · 놓지 않은 층(unknown · behind) · 놓지 않은 동(crammed), 지붕 바닥판의 윗면을 적은 줄(roofs)과 적지 못한 줄(odd — 있을 때만) */
 export interface LevelCounts {
   marks: number;
   values: number;
@@ -37,6 +41,8 @@ export interface LevelCounts {
   unknown: number;
   behind: number;
   crammed: number;
+  roofs?: number;
+  odd?: number;
 }
 
 /** 층 사이 치수(dims)와 층 높이 표시(tags — 세모와 선, 이름과 높이) */
@@ -75,6 +81,8 @@ const SAME = 1e-3;
 /** 한 표시로 합치는 층들의 높이 차이(m) — 도면 좌표를 적는 자리 */
 const HAIR = 1e-5;
 const NEAR = 0.5;
+/** 층의 바닥에서 이보다 낮은 바닥판은 지붕이 아니라 계단참이나 단이다(m) */
+const ROOF = 1.8;
 const APART = 1;
 /** 바닥판(위아래 어디든)과, 바닥에 서는 것(밑)의 클래스 */
 const FLAT = /^Ifc(Slab|Roof|Footing|Stair|Ramp)/;
@@ -175,6 +183,7 @@ function stacks(list: readonly { level: Level; box: Box }[]): { levels: Level[];
 interface Row {
   p: number;
   value: number;
+  /** 비었으면 지붕 바닥판의 윗면 */
   levels: Set<Level>;
 }
 interface Column {
@@ -183,6 +192,8 @@ interface Column {
   at: number;
   /** 묶음의 층들이 차지하는 네모 */
   box: Box;
+  /** 맨 위층 위의 지붕 바닥판 윗면들(높이를 하나로 말할 수 없으면 NaN). 합친 묶음이면 여럿 */
+  roofs: number[];
 }
 
 function rowsOf(levels: readonly Level[]): Row[] {
@@ -208,6 +219,7 @@ function merged(columns: readonly Column[]): Column[] {
     }
     c.rows.forEach((r, i) => r.levels.forEach((l) => host.rows[first(host) + i]!.levels.add(l)));
     [host.at, host.box] = [Math.min(host.at, c.at), grown(host.box, c.box)];
+    host.roofs.push(...c.roofs);
   }
   return out.sort((a, b) => a.at - b.at);
 }
@@ -277,6 +289,47 @@ export function levelSurvey(
   }
   const inBox = (p: number): boolean => Number.isFinite(p) && (!clip || (p >= clip[1] + up - SAME && p <= clip[3] + up + SAME));
 
+  // 자른 바닥판의 윗면(가로 변 가운데 속이 아래인 것)과, 자른 바닥판과 지붕이 차지하는 네모
+  const tops: { y: number; x0: number; x1: number; slab: boolean; id: ExpressId }[] = [];
+  const decks: { id: ExpressId; box: Box }[] = [];
+  for (const e of fills) {
+    if (!/^Ifc(Slab|Covering|Roof)/.test(e.layer)) continue;
+    const slab = !/^IfcCovering/.test(e.layer);
+    for (const [p] of e.regions) {
+      const ccw = loopArea(p!) > 0;
+      if (slab) decks.push({ id: e.id, box: boxOf({ points: p!, closed: true }) });
+      for (let i = 0, j = p!.length - 2; i < p!.length; j = i, i += 2) {
+        const [x0, y0, x1, y1] = [p![j]! * k, p![j + 1]! * k, p![i]! * k, p![i + 1]! * k];
+        if (Math.abs(y1 - y0) <= SAME / 10 && Math.abs(x1 - x0) >= 0.3 && x1 < x0 === ccw) tops.push({ y: y1, x0: Math.min(x0, x1), x1: Math.max(x0, x1), slab, id: e.id });
+      }
+    }
+  }
+  /** 가로 구간들이 [x0, x1]을 덮는 길이가 그 반이 넘는지 */
+  const mostly = (list: readonly { x0: number; x1: number }[], x0: number, x1: number): boolean => {
+    let [sum, at] = [0, x0];
+    for (const s of [...list].sort((p, q) => p.x0 - q.x0)) (sum += Math.max(0, Math.min(s.x1, x1) - Math.max(s.x0, at))), (at = Math.max(at, s.x1));
+    return sum > (x1 - x0) / 2;
+  };
+  /** 맨 위층(top — 도면에서 box를 차지한다) 위의 지붕 바닥판 윗면(맨 위 주석). 지붕이 없으면 null, 있으나 높이를 하나로 말할 수 없으면 NaN */
+  const roofOver = (top: Level, box: Box): number | null => {
+    const mine = (id: ExpressId): boolean => {
+      const of = floors.of(id);
+      return of.length ? of.some((s) => known.get(s)?.house === top.house) : floors.housed(id);
+    };
+    const over = decks.filter((d) => d.box[3] > top.p + ROOF && Math.min(d.box[2], box[2]) - Math.max(d.box[0], box[0]) >= 0.3 && mine(d.id));
+    if (!over.length) return null;
+    const flat: { y: number; list: typeof tops }[] = [];
+    for (const t of tops.filter((x) => x.slab && x.y > top.p + ROOF && mine(x.id)).sort((p, q) => p.y - q.y)) {
+      const last = flat[flat.length - 1];
+      if (last && t.y - last.y <= SAME) last.list.push(t);
+      else flat.push({ y: t.y, list: [t] });
+    }
+    const full = flat.filter((f) => mostly(f.list, box[0], box[2]));
+    // 그 위를 다시 덮는 것이 있으면(기운 지붕 밑의 천장 바닥판) 지붕이 아니다
+    const roof = full.length === 1 && !mostly(over.filter((d) => d.box[3] > full[0]!.y + NEAR).map((d) => ({ x0: d.box[0], x1: d.box[2] })), box[0], box[2]) ? full[0]!.y : NaN;
+    return Math.round(roof * 1e4) / 1e4;
+  };
+
   const columns: Column[] = [];
   const known = new Map<ExpressId, Level>();
   for (const list of houses.values()) {
@@ -296,27 +349,31 @@ export function levelSurvey(
       if (sets.length > 1 || sets[0]!.levels.some((o) => Math.abs(o.p - l.p) < APART) || !(l.p >= whole[1] - NEAR && l.p <= whole[3] + NEAR) || !stood(l.p)) unknown++;
       else sets[0]!.levels.push(l);
     }
-    for (const { levels: set, at } of sets) if (set.length) columns.push({ rows: rowsOf(set), at, box: set.reduce<Box | undefined>((b, l) => (shown.has(l.id) ? grown(b, shown.get(l.id)!) : b), undefined) ?? whole });
-  }
-  const list = merged(columns);
-  const halls = new Set(list.flatMap((c) => c.rows.flatMap((r) => Array.from(r.levels, (l) => l.house))));
-
-  // 자른 바닥판의 윗면(가로 변 가운데 속이 아래인 것)
-  const tops: { y: number; x0: number; x1: number; slab: boolean }[] = [];
-  for (const e of fills) {
-    if (!/^Ifc(Slab|Covering)/.test(e.layer)) continue;
-    for (const [p] of e.regions) {
-      const ccw = loopArea(p!) > 0;
-      for (let i = 0, j = p!.length - 2; i < p!.length; j = i, i += 2) {
-        const [x0, y0, x1, y1] = [p![j]! * k, p![j + 1]! * k, p![i]! * k, p![i + 1]! * k];
-        if (Math.abs(y1 - y0) <= SAME / 10 && Math.abs(x1 - x0) >= 0.3 && x1 < x0 === ccw) tops.push({ y: y1, x0: Math.min(x0, x1), x1: Math.max(x0, x1), slab: /^IfcSlab/.test(e.layer) });
-      }
+    // 그 건물에서 가장 높은 층이 있는 묶음에만 지붕을 잇는다: 위층을 숨긴 단면에서 위층의 바닥판을 지붕이라고 하지 않는다. 놓지 않은 빈 층은 층으로 보지 않는다
+    const peak = levels.reduce((m, l) => (l.p > m && (!l.bare || sets.some((s) => s.levels.includes(l))) ? l.p : m), -Infinity);
+    for (const { levels: set, at } of sets) {
+      if (!set.length) continue;
+      const box = set.reduce<Box | undefined>((b, l) => (shown.has(l.id) ? grown(b, shown.get(l.id)!) : b), undefined) ?? whole;
+      const top = set.reduce((a, l) => (l.p > a.p ? l : a));
+      const roof = top.p >= peak - HAIR ? roofOver(top, shown.get(top.id) ?? box) : null;
+      columns.push({ rows: rowsOf(set), at, box, roofs: roof === null ? [] : [roof] });
     }
   }
+  const list = merged(columns);
+  let odd = 0;
+  for (const c of list) {
+    const top = c.rows[c.rows.length - 1]!;
+    const left = c.roofs.filter((y, i, l) => !l.slice(0, i).some((o) => Math.abs(o - y) <= SAME) && !c.rows.some((r) => Math.abs(r.p - y) <= SAME));
+    if (!left.length) continue;
+    if (left.length === 1 && left[0]! > top.p && inBox(left[0]!)) c.rows.push({ p: left[0]!, value: top.value + left[0]! - top.p, levels: new Set() });
+    else if (left.some((y) => Number.isNaN(y) || inBox(y))) odd++;
+  }
+  const halls = new Set(list.flatMap((c) => c.rows.flatMap((r) => Array.from(r.levels, (l) => l.house))));
 
   const places = Math.max(0, digits - 1);
-  const say = (v: number): string => String(Number((v / k).toFixed(places)));
-  const signed = (v: number): string => (say(v) === '0' ? '±0' : `${v > 0 ? '+' : ''}${say(v)}`);
+  const words = sayer(k, places);
+  const say = (row: readonly number[]): string[] => words(row.map((v) => v / k));
+  const signed = (v: number): string => sayAt(v / k, k, places, true);
   const meets = (a: Box, b: Box): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   /** 건물에 든 것의 선들 */
   const lines = [...plan.elements, ...(plan.beyond ?? [])].filter((e) => floors.housed(e.id)).flatMap((e) => e.lines);
@@ -345,7 +402,7 @@ export function levelSurvey(
       const ys = rows.map((r) => r.p);
       const at = spread(ys, dim * 1.6);
       const slant = at.some((y, i) => y !== ys[i]) ? slope : 0;
-      const names = rows.map((r) => `${joined(Array.from(r.levels, (l) => l.name))} ${signed(r.value)}`);
+      const names = rows.map((r) => `${r.levels.size ? joined(Array.from(r.levels, (l) => l.name)) : uiText('지붕 바닥판 윗면')} ${signed(r.value)}`);
       const title = halls.size > 1 && list.length > 1 ? joined(rows.flatMap((r) => Array.from(r.levels, (l) => l.hall))) : '';
       const wide = (s: string): number => pen.wide(s) * dim;
       const marks = ys.map((t) => ({ t, w: 0 }));
@@ -405,7 +462,9 @@ export function levelSurvey(
         counts.most = Math.max(counts.most, Math.round(miss * 1e4) / 1e4);
       }
     }
-    counts.marks = placed.size;
+    const roofs = [...placed].filter((r) => !r.levels.size).length;
+    counts.marks = placed.size - roofs;
+    Object.assign(counts, { ...(roofs ? { roofs } : {}), ...(odd ? { odd } : {}) });
     counts.values = out.dims.texts.length;
     counts.moved = new Set([...placed].flatMap((r) => [...r.levels].filter((l) => l.moved))).size;
     for (const id of past.keys()) {

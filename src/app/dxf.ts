@@ -91,6 +91,7 @@ export { floorsOf } from './levelmarks';
 import type { DrawnLayers, ExpressId, GridLines, ModelIndexData, PlanSymbols } from '../contracts';
 import { beyondSteps } from './beyond';
 import { doorSwings, swingPoints } from './doorswing';
+import { isFoot, isRough, sayAt, sayer } from './footinch';
 import { fmtCount, fmtLength, lengthDecimals } from './format';
 import { cutPlan, DRAWING_AXES, growBounds, planElements, type CutAxis, type CutElement, type CutOptions, type PlanCut, type PlanLine, type SceneMesh } from './plancut';
 import { arrow, stairClimbs } from './planmarks';
@@ -134,6 +135,8 @@ export interface DrawingCounts {
   walls?: { sides: number; values: number; bare: number; loose: number };
   /** 층 높이(73차 — 단면에 치수를 넣을 때만). 세로로 자른 단면이 아니면 null */
   levels?: LevelCounts | null;
+  /** 피트 파일에서 1/32인치로 떨어지지 않아 가장 가까운 값을 적은 치수의 수(76차 — 있을 때만) */
+  rough?: number;
 }
 /** 저장한 뒤 알림 */
 export const planSavedText = (c: DrawingCounts): string =>
@@ -173,15 +176,24 @@ export function levelsText(c: LevelCounts | null, unit: ModelIndexData['lengthUn
   if (c.values) out.push(['info', `단면의 바깥에 층 높이 ${fmtCount(c.marks)}개와 층 사이의 치수 ${fmtCount(c.values)}개를 넣었습니다.`]);
   else if (c.marks) out.push(['info', `단면의 바깥에 층 높이 ${fmtCount(c.marks)}개를 넣었습니다.`]);
   else if (!c.unknown && !c.crammed) out.push(['warn', '이 단면에는 높이를 적을 층이 없습니다.']);
+  if (c.roofs) out.push(['info', '지붕층의 높이가 없어, 자른 지붕 바닥판의 윗면 높이를 함께 적었습니다.']);
+  if (c.odd) out.push(['info', `맨 위층 ${fmtCount(c.odd)}곳은 층고를 넣지 않았습니다. 지붕의 윗면이 평평하지 않거나 높이가 여럿입니다.`]);
   if (c.moved) out.push(['warn', `층 ${fmtCount(c.moved)}개는 파일에 적힌 높이(Elevation)가 층이 놓인 자리와 다릅니다. 도면에는 놓인 자리의 높이를 적었습니다.`]);
-  if (c.off) out.push(['info', `층 ${fmtCount(c.off)}개는 자른 바닥판의 윗면이 층 높이와 다릅니다(가장 큰 차이 ${fmtLength(c.most, unit)}). 도면에는 층 높이를 적었습니다.`]);
+  const most = isFoot(unit.toMetre) ? sayer(unit.toMetre, 0)([c.most / unit.toMetre])[0]! : fmtLength(c.most, unit);
+  if (c.off) out.push(['info', `층 ${fmtCount(c.off)}개는 자른 바닥판의 윗면이 층 높이와 다릅니다(가장 큰 차이 ${most}). 도면에는 층 높이를 적었습니다.`]);
   if (c.unknown) out.push(['warn', `층 ${fmtCount(c.unknown)}개는 높이를 확인할 수 없어 넣지 않았습니다. 높이가 적혀 있지 않거나, 적힌 높이에 그 층의 바닥이나 벽이 없는 층입니다.`]);
   if (c.behind) out.push(['info', `층 ${fmtCount(c.behind)}개는 자른 자리에 없고 그 너머로만 보여 높이를 넣지 않았습니다.`]);
   if (c.crammed) out.push(['warn', `건물 ${fmtCount(c.crammed)}채는 옆에 자리가 없어 층 높이를 넣지 않았습니다. 섹션 박스로 그 건물만 담아 저장하면 들어갑니다.`]);
   return out;
 }
-/** 치수 넣기를 켜고 저장했을 때의 알림들: 층 평면이면 벽 치수, 단면이면 층 높이 */
-export const sizesText = (c: DrawingCounts, unit: ModelIndexData['lengthUnit']): ['info' | 'warn', string][] => (c.walls ? wallsText(c.walls) : c.levels === undefined ? [] : levelsText(c.levels, unit));
+/** 가장 가까운 값을 적은 치수가 있을 때의 알림(76차) */
+export const roughText = (n: number): string => `치수 ${fmtCount(n)}개는 1/32인치로 떨어지지 않습니다. 가장 가까운 값을 적고 앞에 ~를 붙였습니다.`;
+/** 치수에 대한 알림들: 치수 넣기를 켰으면 층 평면에는 벽 치수, 단면에는 층 높이(여러 장을 한 파일에 넣으면 둘 다 — 76차). 가장 가까운 값을 적은 것은 켜지 않아도(격자 치수) */
+export const sizesText = (c: DrawingCounts, unit: ModelIndexData['lengthUnit']): ['info' | 'warn', string][] => [
+  ...(c.walls ? wallsText(c.walls) : []),
+  ...(c.levels === undefined ? [] : levelsText(c.levels, unit)),
+  ...(c.rough ? [['info', roughText(c.rough)] as ['info', string]] : []),
+];
 /** 섹션 박스에서 자를 면을 고르는 메뉴 이름(18차) */
 export const BOX_FACE_MENU = '자를 섹션 박스 면';
 /**
@@ -811,6 +823,7 @@ const SLICE_MS = 50;
 export function planCounts(cut: PlanCut): DrawingCounts {
   const grids = (cut.grids ?? []).reduce((n, e) => n + e.lines.length, 0);
   const dims = (cut.grids ?? []).reduce((n, e) => n + (e.dims?.texts.length ?? 0), 0);
+  const rough = [...(cut.grids ?? []).flatMap((e) => e.dims?.texts ?? []), ...(cut.dims?.texts ?? []), ...(cut.levels?.texts ?? [])].filter((t) => isRough(t.text)).length;
   return {
     lines: cut.elements.reduce((n, e) => n + e.lines.length, 0),
     fills: (cut.fills ?? []).reduce((n, e) => n + e.regions.length, 0),
@@ -822,6 +835,7 @@ export function planCounts(cut: PlanCut): DrawingCounts {
     ...(cut.tight ? { tight: cut.tight } : {}),
     ...(grids ? { grids } : {}),
     ...(dims ? { dims } : {}),
+    ...(rough ? { rough } : {}),
     layers: new Set(layersOf(cut)).size,
   };
 }
@@ -1077,7 +1091,10 @@ export function sectionJob(all: readonly SectionPlaneLike[], face: number | null
   const kind = sectionKind(all);
   const k = toMetre > 0 && Number.isFinite(toMetre) ? toMetre : 1;
   const coord = (p: SectionPlaneLike | undefined, a: number): number => (p ? p.offset / p.normal[a]! : NaN);
-  const pos = (v: number, a: number, by = shift): string => String(Number(((v + (by[a] ?? 0)) / k).toFixed(lengthDecimals(k))));
+  const digits = lengthDecimals(k);
+  const pos = (v: number, a: number, by = shift): string => String(Number(((v + (by[a] ?? 0)) / k).toFixed(digits)));
+  /** 표제란에 적을 자리: 치수와 같은 꼴(76차 — 피트 파일이면 피트-인치). 파일 이름의 것은 전처럼 수다 */
+  const said = (v: number, a: number, by = shift): string => sayAt((v + (by[a] ?? 0)) / k, k, digits);
   if (face === null) {
     if (kind === null || kind === 'plan' || kind === 'box') return null;
     const p = all[0]!;
@@ -1088,16 +1105,16 @@ export function sectionJob(all: readonly SectionPlaneLike[], face: number | null
       const z = p.flip ? -p.offset : p.offset;
       if (!frame || !Number.isFinite(z)) return null;
       // 이름의 좌표는 모형 원점에서 평면의 앞쪽으로 잰 값
-      const at = String(Number(((z + intoFrame(frame, shift)[0]!) / k).toFixed(lengthDecimals(k))));
+      const moved = intoFrame(frame, shift);
       const name = kind === 'x' || kind === 'y' ? kind.toUpperCase() : kind;
       const flat = kind === 'y' ? [dir[1]!, -dir[0]!] : dir;
-      return { cut: { z, axis: 0, side: p.flip ? -1 : 1, frame, shift, toMetre, ...lines }, tail: `section-${name}-${at}${dir[2] ? '' : degTail(flat)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText, title: { what: CUT_NAMES[kind], at, ...(dir[2] ? {} : { turn: degOf(flat) }) } };
+      return { cut: { z, axis: 0, side: p.flip ? -1 : 1, frame, shift, toMetre, ...lines }, tail: `section-${name}-${pos(z, 0, moved)}${dir[2] ? '' : degTail(flat)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText, title: { what: CUT_NAMES[kind], at: said(z, 0, moved), ...(dir[2] ? {} : { turn: degOf(flat) }) } };
     }
     const axis = 'xyz'.indexOf(own) as CutAxis;
     const z = coord(all[0], axis);
     if (!Number.isFinite(z)) return null;
     const by = axis === 2 ? turn : 0;
-    return { cut: { z, axis, side: all[0]!.normal[axis]! < 0 ? -1 : 1, shift, toMetre, ...lines, ...levelTurn(by) }, tail: `section-${'XYZ'[axis]}-${pos(z, axis)}${turnTail(by)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText, title: { what: CUT_NAMES[own], at: pos(z, axis), ...(by ? { turn: degText(by) } : {}) } };
+    return { cut: { z, axis, side: all[0]!.normal[axis]! < 0 ? -1 : 1, shift, toMetre, ...lines, ...levelTurn(by) }, tail: `section-${'XYZ'[axis]}-${pos(z, axis)}${turnTail(by)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText, title: { what: CUT_NAMES[own], at: said(z, axis), ...(by ? { turn: degText(by) } : {}) } };
   }
   if (kind !== 'box' || !Number.isInteger(face) || face < 0 || face >= BOX_IDS.length) return null;
   // 상자 [x0, y0, z0, x1, y1, z1](장면 좌표): 평면 i는 축 i >> 1의 최대(짝수)·최소(홀수) 쪽
@@ -1116,6 +1133,6 @@ export function sectionJob(all: readonly SectionPlaneLike[], face: number | null
     tail: `box-${'XYZ'[axis]}${face % 2 ? 'min' : 'max'}-${pos(z, axis, moved)}${frame ? degTail(frame[0]!) : ''}`,
     empty: BOX_DXF_EMPTY,
     saved: sectionSavedText,
-    title: { what: '섹션 박스', face: BOX_FACES.find(([i]) => i === face)![1], at: pos(z, axis, moved), ...(frame ? { turn: degOf(frame[0]!) } : {}) },
+    title: { what: '섹션 박스', face: BOX_FACES.find(([i]) => i === face)![1], at: said(z, axis, moved), ...(frame ? { turn: degOf(frame[0]!) } : {}) },
   };
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * 문서 메뉴의 「층 평면 PDF로 저장」·「단면 PDF로 저장」과 그 창(75차 — sheetdlg.ts). 진짜 모델 워커로 손으로 적은 집을 열고, 창에서 고른 대로 저장된 PDF를 읽개(pdfread.ts)로 다시 읽는다.
- * 종이에 놓는 셈은 sheet.test.ts
+ * 종이에 놓는 셈은 sheet.test.ts, 여러 쪽을 함께 놓는 셈은 sheetset.test.ts
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
@@ -11,7 +11,7 @@ import { closeMenu } from '../../src/app/menu';
 import { northOf, titleOf } from '../../src/app/sheetdlg';
 import { until } from './fakes';
 import { asViewer, client, file, Seen3d, type Opts, type Part } from './house';
-import { isText, readPdf, type Pdf } from './pdfread';
+import { isText, readBook, readPdf, type Pdf } from './pdfread';
 
 const HOUSE: Part[] = [
   { g: 1, name: '남', size: [8000, 200, 3000], material: '콘크리트' },
@@ -70,14 +70,19 @@ const choose = (i: number, value: string): void => {
 };
 const chosen = (): string[] => [...document.querySelectorAll<HTMLSelectElement>('.sheet-dlg select')].map((x) => x.value);
 const check = (i: number): void => document.querySelectorAll<HTMLInputElement>('.sheet-dlg .checks input')[i]!.click();
+/** 쪽이 될 도면들: 골라 둔 것은 이름 앞에 * */
+const leaves = (): string[] => [...document.querySelectorAll('.sheet-dlg .leaf-list label')].map((l) => `${l.querySelector('input')!.checked ? '*' : ''}${l.querySelector('.ftext')!.textContent}`);
+const leaf = (i: number): void => document.querySelectorAll<HTMLInputElement>('.sheet-dlg .leaf-list input')[i]!.click();
 const item = (label: string): HTMLButtonElement => {
   closeMenu();
   $('button[aria-haspopup="menu"][aria-label="문서 메뉴"], button[aria-label="문서 메뉴"], button[aria-label="Document menu"]').click();
   return [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === label)!;
 };
+/** 놓은 것이 있어 저장할 수 있다 */
+const able = (): Promise<void> => until(() => dlg() && !primary().disabled);
 const ready = (): Promise<void> => until(() => dlg() && !/만드는 중|Making/.test(told()));
 
-async function start({ opts = {}, path = '/', parts = HOUSE }: { opts?: Opts; path?: string; parts?: Part[] } = {}): Promise<{ app: IfcApp; view: Seen3d; plan: () => void }> {
+async function start({ opts = {}, path = '/', parts = HOUSE }: { opts?: Opts; path?: string; parts?: Part[] } = {}): Promise<{ app: IfcApp; view: Seen3d; plan: (storey?: string) => void }> {
   history.replaceState(null, '', path);
   document.body.innerHTML = '<div id="app"></div>';
   const view = new Seen3d();
@@ -88,15 +93,16 @@ async function start({ opts = {}, path = '/', parts = HOUSE }: { opts?: Opts; pa
   if (path !== '/') undo = await installLocalization(root);
   await expect(app.openFile(new File([file(parts, opts)], '집.ifc'), '집.ifc')).resolves.toBe(true);
   await until(() => view.ready);
-  return { app, view, plan: () => [...[...document.querySelectorAll('.plist.storeys .plist-row')].find((r) => r.textContent!.includes('1층'))!.querySelectorAll<HTMLButtonElement>('.chip')].find((b) => /^(평면|Plan)$/.test(b.textContent!))!.click() };
+  return { app, view, plan: (storey = '1층') => [...[...document.querySelectorAll('.plist.storeys .plist-row')].find((r) => r.textContent!.includes(storey))!.querySelectorAll<HTMLButtonElement>('.chip')].find((b) => /^(평면|Plan)$/.test(b.textContent!))!.click() };
 }
-const last = async (): Promise<Pdf> => readPdf(new TextDecoder().decode(await readBytes(saves.at(-1)!.blob)));
+const textOf = async (i = -1): Promise<string> => new TextDecoder().decode(await readBytes(saves.at(i)!.blob));
+const last = async (): Promise<Pdf> => readPdf(await textOf());
 const words = (p: Pdf): string[] => p.marks.filter(isText).map((t) => t.text);
 
 describe('PDF로 저장하는 창', () => {
-  it('층 평면을 켰을 때만 열리고, 고른 용지와 축척으로 저장한다. 다시 열면 지난번에 고른 대로다', async () => {
+  it('켜 둔 층을 고른 용지와 축척으로 저장한다. 다시 열면 지난번에 고른 대로다', async () => {
     const { app, plan } = await start({ opts: { north: [0, 1] } });
-    expect([item('층 평면 PDF로 저장').disabled, item('단면 PDF로 저장').disabled, item('층 평면 PDF로 저장').title]).toEqual([true, true, SHEET_HINT]);
+    expect([item('층 평면 DXF로 저장').disabled, item('단면 PDF로 저장').disabled, item('층 평면 PDF로 저장').title]).toEqual([true, true, SHEET_HINT]);
     plan();
     item('층 평면 PDF로 저장').click();
     await ready();
@@ -110,7 +116,7 @@ describe('PDF로 저장하는 창', () => {
     expect(told()).toContain('A4 세로 · 1:100');
     refuse = true;
     primary().click();
-    await until(() => !primary().disabled);
+    await able();
     expect([saves.length, !!dlg()]).toEqual([0, true]);
     refuse = false;
     primary().click();
@@ -172,6 +178,107 @@ describe('PDF로 저장하는 창', () => {
     item('층 평면 PDF로 저장').click();
     await ready();
     expect([told(), primary().disabled]).toEqual(['그릴 형상이 없습니다. 숨긴 요소와 단면의 자리를 확인해 주세요.', true]);
+  });
+});
+
+/** 2층은 폭이 다르고, 3층(층 목록에 없음)은 없다 */
+const TWO: Part[] = [...HOUSE, { g: 21, storey: 2, name: '남', size: [5000, 200, 3000] }, { g: 22, storey: 2, name: '북', at: [0, 5800, 0], size: [5000, 200, 3000] }, { g: 23, storey: 2, name: '서', at: [0, 200, 0], size: [200, 5600, 3000] }, { g: 24, storey: 2, name: '동', at: [4800, 200, 0], size: [200, 5600, 3000] }];
+/** 표제란 뒤의 것들: 처음 그린 것의 자리를 0으로 */
+const art = (p: Pdf): string[] => {
+  const list = p.marks.slice(p.marks.findIndex((m) => isText(m) && / = [\d.]+ mm$/.test(m.text)) + 1);
+  const all = list.flatMap((m) => (isText(m) ? [] : m.at.flat()));
+  const [x, y] = [0, 1].map((k) => all.reduce((n, q) => Math.min(n, q[k]!), Infinity)) as [number, number];
+  const at = (q: readonly number[]): string => `${(q[0]! - x).toFixed(1)},${(q[1]! - y).toFixed(1)}`;
+  return list.map((m) => (isText(m) ? `${m.text} ${at(m.at)}` : `${m.width.toFixed(2)} ${m.at.map((l) => l.map(at).join(' ')).join('|')}`));
+};
+
+describe('여러 층을 한 파일에(76차)', () => {
+  it('층 평면을 켜지 않아도 층을 모두 골라 둔 창이 열리고, 쪽마다의 도면은 그 층을 켜서 혼자 저장한 것과 같다. 화면은 그대로다', async () => {
+    const { view, plan } = await start({ parts: TWO });
+    const before = [JSON.stringify(view.sections), [...view.shown].join()];
+    item('층 평면 PDF로 저장').click();
+    await able();
+    expect([leaves(), told()]).toEqual([['*1층', '*2층'], expect.stringMatching(/^A3 가로 · 1:30 모두 2장입니다\. 축척은 모든 장이 같습니다\./)]);
+    choose(2, '50');
+    primary().click();
+    await until(() => !dlg());
+    expect([saves[0]!.name, JSON.stringify(view.sections), [...view.shown].join()]).toEqual(['집-plans.pdf', ...before]);
+    await until(() => toasts().includes('2장짜리 PDF를 저장했습니다(A3 가로, 1:50).'));
+    const { pages, names } = readBook(await textOf());
+    expect([names, pages.map((p) => words(p).slice(0, 8))]).toEqual([['1층', '2층'], ['1층', '2층'].map((s, i) => ['파일', '집.ifc', '도면', `층 평면 · ${s}`, '쪽', `${i + 1}/2`, '축척', '1:50'])]);
+    // 층마다 켜서 혼자
+    for (const [i, s] of ['1층', '2층'].entries()) {
+      plan(s);
+      item('층 평면 PDF로 저장').click();
+      await able();
+      expect(leaves()).toEqual(i ? ['1층', '*2층'] : ['*1층', '2층']);
+      primary().click();
+      await until(() => !dlg());
+      expect(saves.at(-1)!.name).toBe(`집-${s}-plan.pdf`);
+      expect(art(pages[i]!)).toEqual(art(await last()));
+    }
+  });
+
+  it('켜 둔 단면을 층들 뒤에 함께 넣는다', async () => {
+    const { view } = await start({ parts: TWO });
+    view.sections = [{ axis: 'x', normal: [1, 0, 0], offset: 2.5 }];
+    item('단면 PDF로 저장').click();
+    await able();
+    expect([leaves(), /벽 치수/.test(told()), /층 높이 2개/.test(told())]).toEqual([['1층', '2층', expect.stringMatching(/^\*단면 X · \d+ mm$/)], false, true]);
+    [...document.querySelectorAll<HTMLButtonElement>('.sheet-dlg .leaves button')].find((b) => b.textContent === '모두 고르기')!.click();
+    await able();
+    // 층 평면의 벽 치수와 단면의 층 높이를 모두 말한다
+    expect([/^A3 .*모두 3장입니다/.test(told()), /바깥 8쪽에 벽 치수/.test(told()), /층 높이 2개/.test(told())]).toEqual([true, true, true]);
+    primary().click();
+    await until(() => !dlg());
+    const { pages, names } = readBook(await textOf());
+    expect([saves[0]!.name, names, new Set(pages.map((p) => words(p)[words(p).indexOf('축척') + 1])).size]).toEqual(['집-drawings.pdf', ['1층', '2층', expect.stringMatching(/^단면 X · /)], 1]);
+    expect(words(pages[2]!)).toEqual(expect.arrayContaining(['1층 ±0', '2층 +3000', '3000']));
+  });
+
+  it('그릴 것이 없는 층은 이름을 말하고 빼며, 따로 숨긴 요소는 빼고 수를 말한다', async () => {
+    const { app } = await start();
+    app.select([...(await app.client.byGuid(['2'.padStart(22, '0')]))]);
+    app.hideSelected();
+    item('층 평면 PDF로 저장').click();
+    await able();
+    expect(told()).toContain('그릴 것이 없어 뺀 도면: 2층따로 숨긴 요소 1개는 넣지 않았습니다.');
+    primary().click();
+    await until(() => !dlg());
+    // 남은 한 장은 혼자 저장한 것과 같은 이름이고 쪽 번호가 없다
+    expect([saves[0]!.name, words(await last()).includes('쪽')]).toEqual(['집-1층-plan.pdf', false]);
+    // 모두 빼면 저장하지 못한다
+    item('층 평면 PDF로 저장').click();
+    await able();
+    [0, 1].forEach(leaf);
+    expect([told(), primary().disabled]).toEqual(['저장할 도면을 하나 이상 고르세요.', true]);
+  });
+
+  it('몇 번째 도면을 만드는지 말하고, 만드는 동안 고르기를 바꾸면 바꾼 대로 이어서 하며, 적는 동안 그만둘 수 있다', async () => {
+    const { app } = await start({ parts: TWO });
+    const waits: (() => void)[] = [];
+    const ask = app.client.planSymbols.bind(app.client);
+    vi.spyOn(app.client, 'planSymbols').mockImplementation(async (ids) => (await new Promise<void>((r) => waits.push(r)), ask(ids)));
+    item('층 평면 PDF로 저장').click();
+    await until(() => waits.length);
+    expect([told(), primary().disabled]).toEqual(['도면을 만드는 중입니다: 1층 (1/2)', true]);
+    leaf(0);
+    await until(() => waits.length > 1);
+    expect(told()).toBe('도면을 만드는 중입니다. 큰 모형은 시간이 걸립니다.');
+    waits.splice(0).forEach((go) => go());
+    await able();
+    // 1층은 그만두었으므로 다시 만든다
+    leaf(0);
+    await until(() => waits.length);
+    expect(told()).toBe('도면을 만드는 중입니다: 1층 (1/2)');
+    waits.splice(0).forEach((go) => go());
+    await able();
+    primary().click();
+    const [stop] = document.querySelectorAll<HTMLButtonElement>('.sheet-dlg .dlg-foot button');
+    expect(stop!.textContent).toBe('그만두기');
+    stop!.click();
+    await able();
+    expect([stop!.textContent, saves.length, !!dlg()]).toEqual(['닫기', 0, true]);
   });
 });
 

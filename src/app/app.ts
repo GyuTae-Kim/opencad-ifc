@@ -89,7 +89,7 @@ export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.
 /** 「단면 DXF로 저장」 곁 안내(툴팁, 18차). 쓸 수 있는 때(축 단면·섹션 박스)와 섹션 박스는 고른 면 하나에서 상자 안만 그린다는 것까지 */
 export const SECTION_DXF_HINT = '단면 메뉴의 단면이나 섹션 박스가 켜졌을 때 보이는 요소를 그 단면에서 자른 단면선과 해치, 그 너머로 보이는 모서리, 방의 번호·이름을 IFC 클래스별 도면층의 DXF로 저장합니다. 섹션 박스는 고른 면 하나에서 상자 안만 그립니다.';
 /** 「층 평면 PDF로 저장」·「단면 PDF로 저장」 곁 안내(툴팁, 75차) */
-export const SHEET_HINT = 'DXF와 같은 도면을 용지와 축척을 골라 벡터 PDF 한 장으로 저장합니다. CAD가 없어도 열고 축척대로 인쇄할 수 있습니다.';
+export const SHEET_HINT = 'DXF와 같은 도면을 용지와 축척을 골라 벡터 PDF로 저장합니다. 층을 여럿 고르면 같은 축척으로 한 장에 하나씩 한 파일에 넣습니다. CAD가 없어도 열고 축척대로 인쇄할 수 있습니다.';
 /** 「DXF에 켜 나눠 그리기」 곁 안내(툴팁, 71차) */
 export const LAYERS_HINT = '층 평면과 단면 DXF에서 재질의 켜가 적힌 벽·바닥·지붕을 켜 사이의 선으로 나누고, 해치를 재질마다의 도면층에 둡니다. 켜의 자리를 알 수 없는 요소는 한 덩어리로 그리고 수를 알립니다.';
 /** 「DXF에 치수 넣기」 곁 안내(툴팁, 72차 층 평면 · 73차 단면) */
@@ -962,9 +962,8 @@ export class IfcApp {
   }
 
   /** 층 평면에 그릴 격자(37차 — GridLayer.forPlan). 층 평면이 아니면 없다 */
-  private planGrids(): GridLines[] {
-    const s = this.index?.storeys.find((x) => x.id === this.planned);
-    return (s && this.tree && this.gridLayer?.forPlan(this.index!.storeys, s, this.tree, this.vis, this.storeyOnly === s.id)) || [];
+  private planGrids(s = this.index?.storeys.find((x) => x.id === this.planned), whole = this.storeyOnly === s?.id): GridLines[] {
+    return (s && this.tree && this.gridLayer?.forPlan(this.index!.storeys, s, this.tree, this.vis, whole)) || [];
   }
 
   /** 문서를 닫고 상태를 비운다(작업 화면은 그대로 — 부르는 쪽이 정한다) */
@@ -1948,9 +1947,9 @@ export class IfcApp {
           { label: '화면 그림 저장(PNG)', run: () => void this.saveImage(), disabled: !this.viewer },
           ...(this.docName ? [{ label: '공유용 HTML로 저장', title: SHARE_HINT, run: () => void this.saveShareHtml() }] : []),
           { label: '3D 모델로 저장(GLB·STL)', run: () => void this.saveModel(), disabled: !this.viewer },
-          // 층 평면 보기가 켜졌을 때만(17차)
+          // DXF는 층 평면 보기가 켜졌을 때만(17차). PDF는 켜지 않아도 층을 골라 만든다(76차)
           { label: '층 평면 DXF로 저장', title: PLAN_DXF_HINT, run: () => void this.savePlanDxf(), disabled: this.planned === null },
-          { label: '층 평면 PDF로 저장', title: SHEET_HINT, run: () => void this.savePlanDxf(true), disabled: this.planned === null },
+          { label: '층 평면 PDF로 저장', title: SHEET_HINT, run: () => void this.savePlanDxf(true), disabled: !this.index?.storeys.some((s) => Number.isFinite(s.elevation)) },
           // 축 단면·섹션 박스가 켜졌을 때만(18차)
           { label: '단면 DXF로 저장', title: SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: noCut },
           { label: '단면 PDF로 저장', title: SHEET_HINT, run: () => void this.saveSectionDxf(undefined, true), disabled: noCut },
@@ -2258,8 +2257,13 @@ export class IfcApp {
     const d = this.index;
     const s = d?.storeys.find((x) => x.id === this.planned);
     const t = this.tree;
-    if (!d || !s || !t) return;
-    return this.saveCutDxf((dxf) => dxf.planJob(planCutZ(s, d.shift), s.name || `#${s.id}`, d.shift, d.lengthUnit.toMetre, this.storeyOnly === s.id ? dxf.storeyAbove(d, t, s.id) : undefined, this.planGrids(), this.cutter?.turned), pdf);
+    if (!d || !t || !(s || pdf)) return;
+    // 층 평면을 켜지 않았으면 층을 모두 골라 둔 창을 연다. 켜 둔 단면도 고를 수 있다
+    if (!s) return this.saveCutDxf((dxf) => this.sectionJob(dxf, d, null), pdf, false);
+    return this.saveCutDxf((dxf) => dxf.planJob(planCutZ(s, d.shift), s.name || `#${s.id}`, d.shift, d.lengthUnit.toMetre, this.storeyOnly === s.id ? dxf.storeyAbove(d, t, s.id) : undefined, this.planGrids(s), this.cutter?.turned), pdf);
+  }
+  private sectionJob(dxf: typeof import('./dxf'), d: ModelIndexData, face: number | null): import('./dxf').DxfJob | null {
+    return dxf.sectionJob(this.viewer?.sections ?? [], face, d.shift, d.lengthUnit.toMetre, this.gridLayer?.seen(this.vis), this.cutter?.turned);
   }
 
   /**
@@ -2280,7 +2284,7 @@ export class IfcApp {
       }
       return;
     }
-    return this.saveCutDxf((dxf, d) => dxf.sectionJob(v.sections, face ?? null, d.shift, d.lengthUnit.toMetre, this.gridLayer?.seen(this.vis), this.cutter?.turned), pdf);
+    return this.saveCutDxf((dxf, d) => this.sectionJob(dxf, d, face ?? null), pdf);
   }
 
   /**
@@ -2288,60 +2292,44 @@ export class IfcApp {
    * 자를 요소는 보이는 요소(숨긴 것·숨긴 클래스(실·개구부)·X-ray로 옅게 그린 것 빼고), 도면층은 IFC 클래스, 좌표는 모형 좌표(shift를 되돌림)·모형 길이 단위.
    * 형상을 만드는 중이면 다 만든 뒤에 하라고 알리고, 그릴 형상이 없으면 빈 파일을 만들지 않고 알린다. 방문 통계: 저장을 마치면 내보내기 dxf로 센다
    */
-  private async saveCutDxf(job: (dxf: typeof import('./dxf'), d: ModelIndexData) => import('./dxf').DxfJob | null, pdf: boolean): Promise<void> {
+  private async saveCutDxf(job: (dxf: typeof import('./dxf'), d: ModelIndexData) => import('./dxf').DxfJob | null, pdf: boolean, sure = true): Promise<void> {
     const d = this.index;
     const t = this.tree;
     const b = this.builder;
     if (!d || !t || !b) return;
     const model = this.model;
     try {
-      const [dxf, part] = await Promise.all([import('./dxf'), pdf ? import('./sheetdlg') : null]);
+      const [dxf, cuts, part] = await Promise.all([import('./dxf'), import('./cutjobs'), pdf ? import('./sheetdlg') : null]);
       if (model !== this.model) return;
       if (this.client.openReq) return void this.notify('warn', pdf ? '형상을 다 만든 뒤에 PDF로 저장할 수 있습니다.' : dxf.PLAN_DXF_LOADING);
       const j = job(dxf, d);
-      if (!j || this.dxfBusy) return;
-      const vis = this.vis;
-      const floors = dxf.floorsOf(d.storeys, t);
-      const args = (layered: boolean, stopped: () => boolean) =>
-        [
-          b,
-          (id: ExpressId) => vis.visible(id) && !vis.ghosted(id),
-          (id: ExpressId) => {
-            const n = t.nodeOf(id);
-            return n >= 0 ? t.className(n) : '';
-          },
-          j.cut,
-          () => !stopped(),
-          // 문 열림·위쪽 보·지붕(20차): 모델 워커가 멈췄으면(따로 알렸다) 그것만 빼고 저장한다
-          j.symbols && ((ids: Uint32Array) => this.client.planSymbols(ids).catch(() => null)),
-          j.above && { include: (id: ExpressId) => j.above!.ids.has(id) && vis.outside(id), top: j.above.top },
-          // 방 글자(36차 — 37차부터 단면에도): 실 클래스는 기본으로 숨어 있으므로 클래스를 숨긴 것과 상관없이, 그 방을 따로 숨겼거나 격리 밖이면 뺀다
-          (id: ExpressId) => !vis.hidden.has(id) && !vis.ghosted(id) && (!vis.isolated || vis.isolated.has(id)),
-          (ids: Uint32Array) => this.client.planSymbols(ids).catch(() => null),
-          // 켜(71차): 형상을 재는 동안 문서를 바꾸면 그만둔다
-          layered ? (ids: Uint32Array) => this.client.layers(ids, { stopped }).catch((e: unknown) => (stopped() ? null : Promise.reject(e))) : undefined,
-        ] as const;
-      if (part)
+      if (this.dxfBusy || (sure && !j)) return;
+      const host = { index: d, tree: t, builder: b, vis: this.vis, client: this.client };
+      if (part) {
+        const narrow = !!this.vis.isolated && this.storeyOnly === null;
         return part.sheetDialog({
+          title: j && !j.symbols && sure ? '단면 PDF로 저장' : '층 평면 PDF로 저장',
           name: this.docName ?? 'model',
-          job: j,
           index: d,
+          narrow,
+          ...cuts.sheetPicks(host, { planned: this.planned, narrow, turn: this.cutter?.turned ?? 0, grids: (s) => this.planGrids(s, !narrow) }, j, sure),
           choice: this.sheetChoice,
-          draw: (layered, stopped) => dxf.drawCut(...args(layered, stopped), floors),
           alive: () => b === this.builder,
-          save: async (blob, at, choice) => {
-            if ((await saveBlob(blob, exportName(this.docName ?? 'model', j.tail, 'pdf'))).via === 'cancelled') return false;
+          save: async (blob, at, tail, n, choice) => {
+            if ((await saveBlob(blob, exportName(this.docName ?? 'model', tail, 'pdf'))).via === 'cancelled') return false;
             this.sheetChoice = choice;
             trackExport('pdf');
-            this.notify('info', `PDF를 저장했습니다(${at}).`);
+            this.notify('info', n > 1 ? `${fmtCount(n)}장짜리 PDF를 저장했습니다(${at}).` : `PDF를 저장했습니다(${at}).`);
             return true;
           },
           why: saveErrorText,
         });
+      }
+      if (!j) return;
       this.dxfBusy = true;
       let hush: (() => void) | undefined;
       const wait = setTimeout(() => (hush = this.notify('info', dxf.DXF_WORKING, undefined, 600_000)), 1000);
-      const out = await dxf.cutDxf(...args(this.dxfLayers, () => b !== this.builder), this.dxfDims, floors).finally(() => {
+      const out = await cuts.jobDxf(host, j, this.dxfLayers, this.dxfDims, () => b !== this.builder).finally(() => {
         clearTimeout(wait);
         hush?.();
         this.dxfBusy = false;

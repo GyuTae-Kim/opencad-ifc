@@ -2150,7 +2150,7 @@ describe('grid dimensions, grid axes in sections and rooms without space for tex
     };
     const values = (turn: number, toMetre: number): string[] | undefined => gridAxes(axes(turn), { shift: [1000, 2000, 0], toMetre }, coordDecimals(toMetre))[0]!.dims?.texts.map((t) => t.text);
     // 7.62 m = 25 ft = 300 in
-    expect([values(0, 1), values(0, 0.3048), values(0, 0.0254), values(0, 0.001)]).toEqual([['7.62', '7.62', '15.24'], ['25', '25', '50'], ['300', '300', '600'], ['7620', '7620', '15240']]);
+    expect([values(0, 1), values(0, 0.3048), values(0, 0.0254), values(0, 0.001)]).toEqual([['7.62', '7.62', '15.24'], [`25'-0"`, `25'-0"`, `50'-0"`], ['300', '300', '600'], ['7620', '7620', '15240']]);
     // 90도 돌리면 가로 축, 1도·-37도 돌리면 그 방향의 치수(38차까지는 없었다)
     for (const turn of [Math.PI / 2, Math.PI / 180, (-37 * Math.PI) / 180, 3]) expect(values(turn, 1)).toEqual(['7.62', '7.62', '15.24']);
   });
@@ -2663,9 +2663,11 @@ describe('「DXF에 치수 넣기」 in the document menu (72차)', () => {
     closeMenu();
     const sized = readDxf(await save());
     const words = (tail: string): string[] => onLayers(sized, `IfcBuildingStorey-${tail}`).filter((e) => e.type === 'TEXT').map((e) => one(e, 1)).sort();
-    expect([words('IDEN'), words('DIMS')]).toEqual([['1F \\U+00B10', '2F +3000'], ['3000']]);
-    await until(() => toasts(root).at(-1)!.startsWith('단면의 바깥에'));
-    expect(toasts(root).at(-1)).toBe('단면의 바깥에 층 높이 2개와 층 사이의 치수 1개를 넣었습니다.');
+    // 지붕층이 없는 파일이다: 지붕 바닥판의 윗면(6200)까지 잇는다(76차)
+    const [roof] = words('IDEN').splice(2);
+    expect([words('IDEN').slice(0, 2), roof!.replace(/\\U\+([0-9A-F]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16))), words('DIMS')]).toEqual([['1F \\U+00B10', '2F +3000'], '지붕 바닥판 윗면 +6200', ['3000', '3200', '6200']]);
+    await until(() => toasts(root).at(-1)!.startsWith('지붕층'));
+    expect(toasts(root).slice(-2)).toEqual(['단면의 바깥에 층 높이 2개와 층 사이의 치수 3개를 넣었습니다.', '지붕층의 높이가 없어, 자른 지붕 바닥판의 윗면 높이를 함께 적었습니다.']);
     // 수평 단면에는 없다
     fake.mid[2] = 1.2;
     sectionMenu(root, '단면 Z(수평)');
