@@ -25,7 +25,7 @@ const TRIES = 12;
 export const tile = (x: number, y: number, wide: number, high: number): PlanLine => ((a, b) => ({ points: [x - a, y - b, x + a, y - b, x + a, y + b, x - a, y + b], closed: true }))(wide / 2 + high * 0.45, high * 0.78);
 
 /** 잘린 면의 긴 변마다 벽의 두께만큼의 네모 */
-function facesOf(loop: readonly number[], thick: number): Omit<Spot, 'id' | 'key' | 'mark' | 'layer'>[] {
+export function facesOf(loop: readonly number[], thick: number): Omit<Spot, 'id' | 'key' | 'mark' | 'layer'>[] {
   const p = points(loop);
   const area = p.reduce((s, [x, y], i) => ((q) => s + x * q[1] - q[0] * y)(p[(i + 1) % p.length]!), 0);
   const edges = p.map((a, i) => ({ a, b: p[(i + 1) % p.length]!, l: Math.hypot(p[(i + 1) % p.length]![0] - a[0], p[(i + 1) % p.length]![1] - a[1]) })).sort((x, y) => y.l - x.l);
@@ -41,7 +41,17 @@ function facesOf(loop: readonly number[], thick: number): Omit<Spot, 'id' | 'key
     if (!l) return [];
     const u: P2 = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
     const n: P2 = [-u[1], u[0]];
-    const deep = Math.min(thick, deepOf(e));
+    // 가운데에서 안쪽으로 곧게 가서 벽을 벗어나는 데까지. 비스듬히 맞댄 벽의 끝도 두께보다 길면 여기 드는데, 거기서는 두께보다 얕을 수 있다(84차 검토): 지시선의 끝은 늘 벽에 닿는다
+    const [mx, my, dx, dy] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, n[0] * side, n[1] * side];
+    let deep = Math.min(thick, deepOf(e));
+    for (const [i, c] of p.entries()) {
+      const q = p[(i + 1) % p.length]!;
+      const [ex, ey] = [q[0] - c[0], q[1] - c[1]];
+      const turn = dx * ey - dy * ex;
+      if (Math.abs(turn) < 1e-12) continue;
+      const [t, w] = [((c[0] - mx) * ey - (c[1] - my) * ex) / turn, ((c[0] - mx) * dy - (c[1] - my) * dx) / turn];
+      if (t > 1e-6 && w >= 0 && w <= 1) deep = Math.min(deep, t);
+    }
     const at: P2 = [(a[0] + b[0]) / 2 + (n[0] * side * deep) / 2, (a[1] + b[1]) / 2 + (n[1] * side * deep) / 2];
     // 마주 보는 두 면의 네모는 같은 것이다
     const key = at.map((v) => Math.round(v * 20)).join();

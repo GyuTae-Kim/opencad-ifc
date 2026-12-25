@@ -10,6 +10,7 @@ import { planCutZ } from '../../src/app/section';
 import { Visibility } from '../../src/app/visibility';
 import { wallsText } from '../../src/app/walldlg';
 import { wallsIn, type WallsFound } from '../../src/app/walljobs';
+import { facesOf } from '../../src/app/wallmarks';
 import { WALL_PEN, WallBoard } from '../../src/app/wallsheet';
 import type { WallKind } from '../../src/app/walltypes';
 import { opened, type Opened } from './modelcheck';
@@ -172,6 +173,15 @@ describe('종류와 켜', () => {
 });
 /** 줄마다 벽 두 토막 사이를 무엇이 채우는지(84차): 벽의 종류는 줄마다 하나라, 번호의 수가 곧 무리의 수다 */
 describe('문이나 창을 사이에 두고 따로 그린 벽의 번호', () => {
+  it('비스듬히 맞댄 끝도 두께보다 길어 벽의 면으로 본다. 지시선이 닿을 두 면의 가운데는 그 끝에서도 벽을 벗어나지 않는다', () => {
+    // 두께 0.239, 안쪽 0.765 · 바깥 1.015, 한 끝은 0.25를 비스듬히 깎은 토막. 깎은 변(0.346)의 가운데에서 두께만큼 들어가면 바깥 면을 53 mm 벗어난다
+    const loop = [0, 0, 0.239, 0, 0.239, 0.765, 0, 1.015];
+    const faces = facesOf(loop, 0.239);
+    const tips = faces.flatMap(({ at, n, d }) => [1, -1].map((s) => [at[0] + n[0] * d * s, at[1] + n[1] * d * s] as const));
+    expect(faces.length).toBe(3);
+    // 벽 안이거나 면 위: 가로는 0 ~ 0.239, 위는 깎은 줄 아래
+    expect(tips.filter(([x, y]) => x < -1e-9 || x > 0.239 + 1e-9 || y < -1e-9 || y > 1.015 - (x * 0.25) / 0.239 + 1e-9)).toEqual([]);
+  });
   const fit = (cls: string, x: number, long: number, over: Partial<FitRow> = {}): FitRow => ({ storey: 0, p: [x, 35], long, thick: 80, z: 0, high: 2100, cls, ...over });
   const one = (x: number, long: number, over: Partial<WallRow> = {}): WallRow => wall([x, 0], 0, long, 150, 0, over);
   /** 토막은 0 ~ 1000과 2000 ~ 3000(따로 적지 않으면). 둘째 토막의 자리와, 그 사이에 놓은 것, 번호의 수 */
