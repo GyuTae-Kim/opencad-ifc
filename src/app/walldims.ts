@@ -262,6 +262,43 @@ export class Ground {
     for (let i = 0; i < of.length; i++) if (of[i]! < 0) of[i] = 0;
     return { of, cells };
   }
+  /** 빈칸 덩어리의 둘레들(81차): 덩어리를 왼쪽에 두고 도는 칸의 변마다 가운데와, 밖을 보는 쪽 */
+  *rim(cells: readonly number[], own: (i: number) => boolean): Paced<{ at: P2; out: P2 }[][]> {
+    // 칸의 귀에서 나가는 변들: 0 오른쪽 · 1 위 · 2 왼쪽 · 3 아래로 가는 것의 비트
+    const w = this.w + 1;
+    const from = new Map<number, number>();
+    for (const [n, i] of cells.entries()) {
+      if (n % PACE === PACE - 1) yield;
+      const v = Math.floor(i / this.w) * w + (i % this.w);
+      for (const [k, near, corner] of [[0, i - this.w, v], [1, i + 1, v + 1], [2, i + this.w, v + w + 1], [3, i - 1, v + w]] as const) if (!own(near)) from.set(corner, (from.get(corner) ?? 0) | (1 << k));
+    }
+    const out: { at: P2; out: P2 }[][] = [];
+    let n = 0;
+    for (const start of from.keys()) while (from.get(start)) {
+      if (++n % 1024 === 0) yield;
+      const loop: { at: P2; out: P2 }[] = [];
+      let v = start;
+      let k = [0, 1, 2, 3].find((b) => from.get(start)! & (1 << b))!;
+      for (;;) {
+        const dirs = from.get(v)!;
+        // 귀만 맞닿은 두 칸은 이어진 것이 아니다: 왼쪽으로 꺾는 것이 먼저다
+        k = [(k + 1) % 4, k, (k + 3) % 4].find((b) => dirs & (1 << b)) ?? -1;
+        if (k < 0) break;
+        from.set(v, dirs & ~(1 << k));
+        const [dx, dy] = ([[1, 0], [0, 1], [-1, 0], [0, -1]] as const)[k]!;
+        loop.push({ at: [this.x0 + ((v % w) + dx / 2) * this.cell, this.y0 + (Math.floor(v / w) + dy / 2) * this.cell], out: [dy, 0 - dx] });
+        v += dx + dy * w;
+        if (v === start) break;
+      }
+      out.push(loop);
+    }
+    return out;
+  }
+  /** 점이 건물의 바깥인지 */
+  outside(x: number, y: number): boolean {
+    const i = this.cellAt(x, y);
+    return i < 0 || this.at[i] === 2;
+  }
   /** 점이 든 칸(밖이면 -1) */
   cellAt(x: number, y: number): number {
     const [i, j] = [Math.floor((x - this.x0) / this.cell), Math.floor((y - this.y0) / this.cell)];
@@ -311,7 +348,7 @@ interface Gap {
 }
 
 /** 점이 어느 벽이나 기둥의 속에 있는지(잘린 면들을 2 m 칸에 나눠 담는다) */
-function solidAt(regions: readonly (readonly (readonly number[])[])[]): (p: P2) => boolean {
+export function solidAt(regions: readonly (readonly (readonly number[])[])[]): (p: P2) => boolean {
   const cells = new Map<string, number[]>();
   const c = (v: number): number => Math.floor(v / 2);
   regions.forEach(([loop], i) => {

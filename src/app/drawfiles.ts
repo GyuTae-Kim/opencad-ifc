@@ -227,7 +227,7 @@ export class DrawFiles {
 /** 문과 창의 축과 개구부를 맞춘 자리로(80차) */
 export function seatJoinery(i: Joinery, f: Frame): Joinery {
   const three = (l: readonly number[], to: (p: number[]) => readonly number[]): number[] => l.flatMap((_, k) => (k % 3 ? [] : to(l.slice(k, k + 3))));
-  return { ...i, ...(i.axes ? { axes: three(i.axes, ([x, y, z]) => [f.c * x! - f.s * y!, f.s * x! + f.c * y!, z!]) } : {}), ...(i.opening ? { opening: three(i.opening, (p) => into(f, p)) } : {}) };
+  return { ...i, ...(i.axes ? { axes: three(i.axes, ([x, y, z]) => [f.c * x! - f.s * y!, f.s * x! + f.c * y!, z!]) } : {}), ...(i.opening ? { opening: three(i.opening, (p) => into(f, p)) } : {}), ...(i.rim ? { rim: three(i.rim, (p) => into(f, p)) } : {}) };
 }
 
 /** 켜의 자리(그 파일의 장면 좌표)를 맞춘 자리로 */

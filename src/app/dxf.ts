@@ -246,7 +246,10 @@ export function innerText(c: RoomCounts, unit: ModelIndexData['lengthUnit']): ['
   const out: ['info' | 'warn', string][] = [];
   if (c.rooms) out.push(['info', `방 ${fmtCount(c.rooms)}개에 안쪽 치수 ${fmtCount(c.values)}개를 넣었습니다. 도면에 그린 벽면 사이를 잰 값입니다.`]);
   else if (!c.vague && !c.tight && !c.bare) out.push(['warn', '벽으로 둘러싸인 방이 없어 안쪽 치수를 넣지 않았습니다.']);
-  if (c.vague) out.push(['warn', `방 ${fmtCount(c.vague)}개는 폭이나 깊이를 하나로 말할 수 없어 그 치수를 넣지 않았습니다. 벽이 비스듬하거나 굽었거나, 자리마다 폭이 다르거나, 벽이 아닌 것으로 막힌 방입니다.`]);
+  if (c.walled) out.push(['info', `방 ${fmtCount(c.walled)}개는 폭과 깊이만으로 말할 수 없어 벽마다의 길이를 넣었습니다. 치수선은 제 벽의 바로 앞에 있습니다.`]);
+  if (c.holes) out.push(['info', `안벽의 문과 개구부 ${fmtCount(c.holes)}개에 가까운 벽의 귀에서 떨어진 거리와 폭을 넣었습니다.`]);
+  if (c.lost) out.push(['warn', `안벽의 문과 개구부 ${fmtCount(c.lost)}개는 글자가 들어갈 자리가 없거나 벽의 귀를 알 수 없어, 떨어진 거리를 넣지 못했습니다.`]);
+  if (c.vague) out.push(['warn', `방 ${fmtCount(c.vague)}개는 폭이나 깊이를 하나로 말할 수 없어 그 치수를 넣지 않았습니다. 굽은 벽이 있거나, 유리벽처럼 벽이 아닌 것으로 막혔거나, 옆으로 트인 방입니다.`]);
   if (c.bare) out.push(['warn', `방 ${fmtCount(c.bare)}개는 벽으로 둘러싸이지 않아 안쪽 치수를 넣지 않았습니다.`]);
   if (c.tight) out.push(['warn', `방 ${fmtCount(c.tight)}개는 글자가 들어갈 자리가 없어 안쪽 치수를 다 넣지 못했습니다.`]);
   const most = isFoot(unit.toMetre) ? sayer(unit.toMetre, 0)([c.most / unit.toMetre])[0]! : fmtLength(c.most, unit);

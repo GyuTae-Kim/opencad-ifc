@@ -56,7 +56,7 @@ export interface Part {
   /** 부재의 x축과 z축의 방향(47차 — turn 대신. inPoints·inSolids에는 듣지 않는다) */
   axes?: [x: readonly [number, number, number], z: readonly [number, number, number]];
   /** 부재에서 뺄 개구부 상자들(부재의 좌표) */
-  cuts?: { g: number; at: [number, number, number]; size: [number, number, number] }[];
+  cuts?: { g: number; at: [number, number, number]; size: [number, number, number]; /** 둥근 개구부의 반지름. at은 그 가운데 */ round?: number }[];
 }
 /** 그 단위 하나가 몇 mm인지 */
 export const PER = { mm: 1, cm: 10, m: 1000, in: 25.4, ft: 304.8 };
@@ -186,7 +186,7 @@ export function file(parts: readonly Part[], { from = 100, by = 1, unit = 'mm', 
       own.set(500 + p.g, o);
     }
     for (const c of p.cuts ?? []) {
-      const o = add(`IFCOPENINGELEMENT('${G(c.g)}',$,'개구부',$,$,${place(at, c.at)},${shape(box(c.size))},$,.OPENING.)`);
+      const o = add(`IFCOPENINGELEMENT('${G(c.g)}',$,'개구부',$,$,${place(at, c.at, 0, c.round ? [[0, 1, 0], [0, 0, 1]] : undefined)},${shape(c.round ? tube(c.round, c.size[1]) : box(c.size))},$,.OPENING.)`);
       link('IFCRELVOIDSELEMENT', `${id},${o}`);
       own.set(c.g, o);
     }
