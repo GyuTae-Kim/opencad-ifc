@@ -1,6 +1,6 @@
 /**
  * 단면 DXF의 층 높이(73차, 순수 — DOM 없음): 세로로 자른 단면의 바깥에 층마다의 이름과 높이, 층 사이의 치수, 맨 아래층에서 맨 위층까지의 치수를 놓는다.
- * 앱은 메뉴의 「DXF에 치수 넣기」를 켰을 때만 부른다(dxf.ts cutDxf). 치수 줄의 꼴은 벽 치수와 같다(walldims.ts chainsOf).
+ * 앱은 메뉴의 「DXF에 치수 넣기」를 켰을 때만 부른다(dxf.ts cutDxf). 치수 줄의 꼴은 벽 치수와 같다(chains.ts).
  *
  * - 자리는 층 바닥의 모형 높이(층 목록 · 층 평면과 같은 셈 — 모델의 storeyHeights)이고, 도면의 세로 좌표가 모형의 높이라 그대로 놓인다. 도면에 그린 바닥판에서 재지 않는다
  * - 적는 값은 파일의 Elevation이다. 명세(IfcBuildingStorey)의 Elevation은 건물의 0.00에서 잰 높이라 모형의 높이와 기준이 다를 수 있으므로, 건물마다 기준 하나(datum)를 정해 모든 층에 같게 쓴다:
@@ -22,11 +22,10 @@
 import type { ExpressId, StoreyHeight } from '../contracts';
 import { TREE_SPATIAL } from '../contracts';
 import { loopArea } from './beyond';
-import { DIM, GAP } from './griddraw';
+import { chainsOf, DIM, FIRST, GAP, spread } from './chains';
 import { cutSide, DRAWING_AXES, drawingSign, overlaps, type CutElement, type CutOptions, type PlanCut, type PlanLine } from './plancut';
-import { widthOf, type TextLine } from './roomtext';
+import { PLAIN, type Lettering, type TextLine } from './roomtext';
 import type { TreeModel } from './tree';
-import { chainsOf, FIRST } from './walldims';
 
 /** 그린 층 높이의 수와 층 사이 치수의 수, 적힌 높이가 놓인 자리와 다른 층(moved) · 바닥판의 윗면이 다른 층(off, 가장 큰 차이 most m) · 놓지 않은 층(unknown · behind) · 놓지 않은 동(crammed) */
 export interface LevelCounts {
@@ -68,6 +67,8 @@ export function floorsOf(storeys: readonly { id: ExpressId }[], tree: TreeModel)
   };
 }
 
+export { spread } from './chains';
+
 const LAYER = 'IfcBuildingStorey';
 /** 도면의 것과 같은 높이로 보는 차이, 층의 바닥으로 보는 차이, 요소가 없는 층이 다른 층에서 떨어져야 하는 거리(m) */
 const SAME = 1e-3;
@@ -78,8 +79,7 @@ const APART = 1;
 /** 바닥판(위아래 어디든)과, 바닥에 서는 것(밑)의 클래스 */
 const FLAT = /^Ifc(Slab|Roof|Footing|Stair|Ramp)/;
 const STANDS = /^Ifc(Wall|Column|CurtainWall|Door|Space|Furni)/;
-/** 층 높이 글의 줄 사이(m), 세모의 반 너비와 높이, 줄에서 글까지, 벌린 글까지 꺾은 길이 */
-const PITCH = DIM * 1.6;
+/** 세모의 반 너비와 높이, 줄에서 글까지, 벌린 글까지 꺾은 길이(m) */
 const [WING, RISE, STEM, SLANT] = [0.1, 0.17, 0.35, 0.2];
 
 type P2 = [number, number];
@@ -215,26 +215,16 @@ function merged(columns: readonly Column[]): Column[] {
 /** 이름들(같은 이름은 한 번) */
 const joined = (names: Iterable<string>): string => [...new Set(names)].filter(Boolean).join(' · ');
 
-/** 오름차순의 자리들을 gap 넘게 벌린다(옮긴 거리의 제곱의 합이 가장 작게) */
-export function spread(at: readonly number[], gap: number): number[] {
-  const runs: { sum: number; n: number }[] = [];
-  at.forEach((y, i) => {
-    let run = { sum: y - i * gap, n: 1 };
-    while (runs.length && runs[runs.length - 1]!.sum / runs[runs.length - 1]!.n > run.sum / run.n) {
-      const last = runs.pop()!;
-      run = { sum: last.sum + run.sum, n: last.n + run.n };
-    }
-    runs.push(run);
-  });
-  return runs.flatMap(({ sum, n }) => Array.from({ length: n }, () => sum / n)).map((v, i) => (Math.abs(v + i * gap - at[i]!) < 1e-9 ? at[i]! : v + i * gap));
-}
+/** 세로로 자른 단면의 층 높이를 1:100 크기로 놓는다(levelSurvey) */
+export const levelMarks = (plan: Parameters<typeof levelSurvey>[0] & Pick<PlanCut, 'grids'>, ...rest: Rest): LevelMarks => levelSurvey(plan, ...rest)(plan.grids);
+type Rest = Parameters<typeof levelSurvey> extends [unknown, ...infer R] ? R : never;
 
 /**
- * 세로로 자른 단면(plan)의 층 높이. elements는 자른 요소들(cut의 틀), all은 숨긴 것까지 모든 요소의 장면 상자, fills는 켜로 나누기 전의 해치 영역,
- * digits는 도면 좌표의 소수 자리(dxf.ts coordDecimals)
+ * 세로로 자른 단면(plan)의 층 높이: 층의 높이와 묶음을 한 번 정하고, 격자와 글자의 크기를 받아 놓는 함수를 돌려준다(75차 — 종이에는 축척마다 다시 놓는다).
+ * elements는 자른 요소들(cut의 틀), all은 숨긴 것까지 모든 요소의 장면 상자, fills는 켜로 나누기 전의 해치 영역, digits는 도면 좌표의 소수 자리(dxf.ts coordDecimals)
  */
-export function levelMarks(
-  plan: Pick<PlanCut, 'elements' | 'beyond' | 'grids'>,
+export function levelSurvey(
+  plan: Pick<PlanCut, 'elements' | 'beyond'>,
   fills: NonNullable<PlanCut['fills']>,
   elements: readonly CutElement[],
   all: Iterable<readonly [ExpressId, { bbox: ArrayLike<number> }]>,
@@ -243,16 +233,11 @@ export function levelMarks(
   floors: Floors,
   cut: CutOptions,
   digits: number,
-): LevelMarks {
+): (grids: PlanCut['grids'], pen?: Lettering) => LevelMarks {
   const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
   const { clip } = cut;
   const up = cut.shift[2] ?? 0;
-  const out: LevelMarks = {
-    dims: { layer: LAYER, lines: [], texts: [] },
-    tags: { layer: LAYER, lines: [], texts: [] },
-    counts: { marks: 0, values: 0, moved: 0, off: 0, most: 0, unknown: 0, behind: 0, crammed: 0 },
-  };
-  const { counts } = out;
+  let unknown = 0;
 
   // 층마다 든 요소들의 위아래와, 건물마다의 층 높이
   const held = new Map<ExpressId, Held[]>(floors.ids.map((id) => [id, []]));
@@ -299,7 +284,7 @@ export function levelMarks(
     for (const l of levels) known.set(l.id, l);
     const here = levels.filter((l) => shown.has(l.id));
     if (!here.length) continue;
-    counts.unknown += here.filter((l) => Number.isNaN(l.p)).length;
+    unknown += here.filter((l) => Number.isNaN(l.p)).length;
     const own = here.filter((l) => inBox(l.p));
     const sets = own.length ? stacks(own.map((level) => ({ level, box: shown.get(level.id)! }))) : [];
     const whole = here.reduce<Box | undefined>((b, l) => grown(b, shown.get(l.id)!), undefined)!;
@@ -308,7 +293,7 @@ export function levelMarks(
     for (const l of levels) {
       if (!l.bare || !(Number.isNaN(l.p) || inBox(l.p))) continue;
       if (!sets.length) sets.push({ levels: [], at: (whole[0] + whole[2]) / 2 });
-      if (sets.length > 1 || sets[0]!.levels.some((o) => Math.abs(o.p - l.p) < APART) || !(l.p >= whole[1] - NEAR && l.p <= whole[3] + NEAR) || !stood(l.p)) counts.unknown++;
+      if (sets.length > 1 || sets[0]!.levels.some((o) => Math.abs(o.p - l.p) < APART) || !(l.p >= whole[1] - NEAR && l.p <= whole[3] + NEAR) || !stood(l.p)) unknown++;
       else sets[0]!.levels.push(l);
     }
     for (const { levels: set, at } of sets) if (set.length) columns.push({ rows: rowsOf(set), at, box: set.reduce<Box | undefined>((b, l) => (shown.has(l.id) ? grown(b, shown.get(l.id)!) : b), undefined) ?? whole });
@@ -343,81 +328,90 @@ export function levelMarks(
         see([Math.min(p[i]!, p[j]!) * k, Math.min(p[i + 1]!, p[j + 1]!) * k, Math.max(p[i]!, p[j]!) * k, Math.max(p[i + 1]!, p[j + 1]!) * k]);
       }
   };
-  /** 비켜 갈 것: 격자의 축선과 이름, 먼저 놓은 줄 */
-  const grid: Box[] = (plan.grids ?? []).flatMap((g) => [...g.lines.map(boxOf), ...g.tags.map((t): Box => [(t.x - t.width / 2) * k, (t.y - t.height / 2) * k, (t.x + t.width / 2) * k, (t.y + t.height / 2) * k])]);
-  const taken: Box[] = [];
+  return (grids, pen = PLAIN) => {
+    const [dim, gap, first, wing, rise, stem, slope] = [DIM, GAP, FIRST, WING, RISE, STEM, SLANT].map((v) => v * pen.size) as [number, number, number, number, number, number, number];
+    const out: LevelMarks = {
+      dims: { layer: LAYER, lines: [], texts: [] },
+      tags: { layer: LAYER, lines: [], texts: [] },
+      counts: { marks: 0, values: 0, moved: 0, off: 0, most: 0, unknown, behind: 0, crammed: 0 },
+    };
+    const { counts } = out;
+    /** 비켜 갈 것: 격자의 축선과 이름, 먼저 놓은 줄 */
+    const grid: Box[] = (grids ?? []).flatMap((g) => [...[...g.lines, ...(g.leads ?? [])].map(boxOf), ...g.tags.map((t): Box => [(t.x - t.width / 2) * k, (t.y - t.height / 2) * k, (t.x + t.width / 2) * k, (t.y + t.height / 2) * k])]);
+    const taken: Box[] = [];
 
-  /** 묶음 하나를 side 쪽에 놓는다. outer면 단면의 바깥이라 늘 자리가 있고, 아니면 동 사이가 비어 있을 때만 */
-  const put = ({ rows, box }: Column, side: -1 | 1, outer: boolean): boolean => {
-    const ys = rows.map((r) => r.p);
-    const at = spread(ys, PITCH);
-    const slant = at.some((y, i) => y !== ys[i]) ? SLANT : 0;
-    const names = rows.map((r) => `${joined(Array.from(r.levels, (l) => l.name))} ${signed(r.value)}`);
-    const title = halls.size > 1 && list.length > 1 ? joined(rows.flatMap((r) => Array.from(r.levels, (l) => l.hall))) : '';
-    const wide = (s: string): number => widthOf(s) * DIM;
-    const marks = ys.map((t) => ({ t, w: 0 }));
-    const chains = marks.length > 1 ? chainsOf({ n: [side, 0], u: [0, 1] }, marks, say) : null;
-    // 줄에서 바깥으로: 치수 줄, 세모, 글
-    const head = chains ? chains.depth : FIRST;
-    const text = head + STEM + slant + GAP / 2;
-    const end = text + [...names, title].reduce((m, s) => Math.max(m, wide(s)), 0) + GAP / 2;
-    const [low, high] = [Math.min(chains?.lo ?? ys[0]!, at[0]!) - GAP, Math.max(chains?.hi ?? ys[0]!, at[at.length - 1]! + DIM * (title ? 3 : 1.5)) + GAP];
-    // 건물의 바깥 면(바깥쪽이 +)
-    let base = -Infinity;
-    if (outer) eachBox((b) => void (b[1] < high && b[3] > low && (base = Math.max(base, side > 0 ? b[2] : -b[0]))));
-    base = Math.max(base, side > 0 ? box[2] : -box[0]);
-    const band = (): Box => (side > 0 ? [base + GAP, low, base + end, high] : [-base - end, low, -base - GAP, high]);
-    if (outer) while (grid.some((g) => meets(g, band()))) base += 0.25;
-    else {
-      let free = ![...grid, ...taken].some((g) => meets(g, band()));
-      if (free) eachBox((b) => void (free &&= !meets(b, band())));
-      if (!free) return false;
+    /** 묶음 하나를 side 쪽에 놓는다. outer면 단면의 바깥이라 늘 자리가 있고, 아니면 동 사이가 비어 있을 때만 */
+    const put = ({ rows, box }: Column, side: -1 | 1, outer: boolean): boolean => {
+      const ys = rows.map((r) => r.p);
+      const at = spread(ys, dim * 1.6);
+      const slant = at.some((y, i) => y !== ys[i]) ? slope : 0;
+      const names = rows.map((r) => `${joined(Array.from(r.levels, (l) => l.name))} ${signed(r.value)}`);
+      const title = halls.size > 1 && list.length > 1 ? joined(rows.flatMap((r) => Array.from(r.levels, (l) => l.hall))) : '';
+      const wide = (s: string): number => pen.wide(s) * dim;
+      const marks = ys.map((t) => ({ t, w: 0 }));
+      const chains = marks.length > 1 ? chainsOf({ n: [side, 0], u: [0, 1] }, marks, say, pen) : null;
+      // 줄에서 바깥으로: 치수 줄, 세모, 글
+      const head = chains ? chains.depth : first;
+      const text = head + stem + slant + gap / 2;
+      const end = text + [...names, title].reduce((m, s) => Math.max(m, wide(s)), 0) + gap / 2;
+      const [low, high] = [Math.min(chains?.lo ?? ys[0]!, at[0]!) - gap, Math.max(chains?.hi ?? ys[0]!, at[at.length - 1]! + dim * (title ? 3 : 1.5)) + gap];
+      // 건물의 바깥 면(바깥쪽이 +)
+      let base = -Infinity;
+      if (outer) eachBox((b) => void (b[1] < high && b[3] > low && (base = Math.max(base, side > 0 ? b[2] : -b[0]))));
+      base = Math.max(base, side > 0 ? box[2] : -box[0]);
+      const band = (): Box => (side > 0 ? [base + gap, low, base + end, high] : [-base - end, low, -base - gap, high]);
+      if (outer) while (grid.some((g) => meets(g, band()))) base += 0.25 * pen.size;
+      else {
+        let free = ![...grid, ...taken].some((g) => meets(g, band()));
+        if (free) eachBox((b) => void (free &&= !meets(b, band())));
+        if (!free) return false;
+      }
+      taken.push(band());
+      const X = (w: number): number => (side * (base + w)) / k;
+      const draw = (to: LevelMarks['dims'], closed: boolean, ...p: P2[]): void => void to.lines.push({ points: p.flatMap(([w, y]) => [X(w), y / k]), closed });
+      for (const m of marks) m.w = base;
+      chains?.draw(
+        base,
+        false,
+        (...p) => void out.dims.lines.push({ points: p.flatMap(([x, y]) => [x / k, y / k]), closed: false }),
+        (l) => void out.dims.texts.push({ ...l, x: l.x / k, y: l.y / k, height: l.height / k, width: l.width / k }),
+      );
+      const write = (s: string, y: number): void => void out.tags.texts.push({ text: s, x: X(text + wide(s) / 2), y: y / k, height: dim / k, width: wide(s) / k });
+      rows.forEach(({ p }, i) => {
+        const [y, long] = [at[i]!, text + wide(names[i]!) + gap / 2];
+        draw(out.tags, true, [head + stem / 2 - wing, p + rise], [head + stem / 2 + wing, p + rise], [head + stem / 2, p]);
+        draw(out.tags, false, [head, p], ...(y === p ? [] : [[head + stem, p], [head + stem + slope, y]] as P2[]), [long, y]);
+        write(names[i]!, y + dim * 0.8);
+      });
+      if (title) write(title, at[at.length - 1]! + dim * 2.4);
+      return true;
+    };
+
+    const placed = new Set<Row>();
+    const order = list.map((c, i): [Column, number] => [c, i]).sort(([, i], [, j]) => Number(i > 0 && i < list.length - 1) - Number(j > 0 && j < list.length - 1));
+    for (const [c, i] of order) {
+      const ok = !i ? put(c, -1, true) : i === list.length - 1 ? put(c, 1, true) : put(c, -1, false) || put(c, 1, false);
+      if (!ok) {
+        counts.crammed++;
+        continue;
+      }
+      for (const r of c.rows) {
+        placed.add(r);
+        const near = tops.filter((t) => t.x1 > c.box[0] && t.x0 < c.box[2] && Math.abs(t.y - r.p) <= NEAR);
+        const miss = near.reduce((m, t) => (t.slab ? Math.min(m, Math.abs(t.y - r.p)) : m), Infinity);
+        if (miss === Infinity || near.some((t) => Math.abs(t.y - r.p) <= SAME)) continue;
+        counts.off++;
+        // 그물이 float32라 0.1 mm까지만
+        counts.most = Math.max(counts.most, Math.round(miss * 1e4) / 1e4);
+      }
     }
-    taken.push(band());
-    const X = (w: number): number => (side * (base + w)) / k;
-    const draw = (to: LevelMarks['dims'], closed: boolean, ...p: P2[]): void => void to.lines.push({ points: p.flatMap(([w, y]) => [X(w), y / k]), closed });
-    for (const m of marks) m.w = base;
-    chains?.draw(
-      base,
-      false,
-      (...p) => void out.dims.lines.push({ points: p.flatMap(([x, y]) => [x / k, y / k]), closed: false }),
-      (l) => void out.dims.texts.push({ ...l, x: l.x / k, y: l.y / k, height: l.height / k, width: l.width / k }),
-    );
-    const write = (s: string, y: number): void => void out.tags.texts.push({ text: s, x: X(text + wide(s) / 2), y: y / k, height: DIM / k, width: wide(s) / k });
-    rows.forEach(({ p }, i) => {
-      const [y, long] = [at[i]!, text + wide(names[i]!) + GAP / 2];
-      draw(out.tags, true, [head + STEM / 2 - WING, p + RISE], [head + STEM / 2 + WING, p + RISE], [head + STEM / 2, p]);
-      draw(out.tags, false, [head, p], ...(y === p ? [] : [[head + STEM, p], [head + STEM + SLANT, y]] as P2[]), [long, y]);
-      write(names[i]!, y + DIM * 0.8);
-    });
-    if (title) write(title, at[at.length - 1]! + DIM * 2.4);
-    return true;
+    counts.marks = placed.size;
+    counts.values = out.dims.texts.length;
+    counts.moved = new Set([...placed].flatMap((r) => [...r.levels].filter((l) => l.moved))).size;
+    for (const id of past.keys()) {
+      const l = known.get(id);
+      if (l && !shown.has(id) && inBox(l.p) && ![...placed].some((r) => Math.abs(r.p - l.p) <= SAME)) counts.behind++;
+    }
+    return out;
   };
-
-  const placed = new Set<Row>();
-  const order = list.map((c, i): [Column, number] => [c, i]).sort(([, i], [, j]) => Number(i > 0 && i < list.length - 1) - Number(j > 0 && j < list.length - 1));
-  for (const [c, i] of order) {
-    const ok = !i ? put(c, -1, true) : i === list.length - 1 ? put(c, 1, true) : put(c, -1, false) || put(c, 1, false);
-    if (!ok) {
-      counts.crammed++;
-      continue;
-    }
-    for (const r of c.rows) {
-      placed.add(r);
-      const near = tops.filter((t) => t.x1 > c.box[0] && t.x0 < c.box[2] && Math.abs(t.y - r.p) <= NEAR);
-      const gap = near.reduce((m, t) => (t.slab ? Math.min(m, Math.abs(t.y - r.p)) : m), Infinity);
-      if (gap === Infinity || near.some((t) => Math.abs(t.y - r.p) <= SAME)) continue;
-      counts.off++;
-      // 그물이 float32라 0.1 mm까지만
-      counts.most = Math.max(counts.most, Math.round(gap * 1e4) / 1e4);
-    }
-  }
-  counts.marks = placed.size;
-  counts.values = out.dims.texts.length;
-  counts.moved = new Set([...placed].flatMap((r) => [...r.levels].filter((l) => l.moved))).size;
-  for (const id of past.keys()) {
-    const l = known.get(id);
-    if (l && !shown.has(id) && inBox(l.p) && ![...placed].some((r) => Math.abs(r.p - l.p) <= SAME)) counts.behind++;
-  }
-  return out;
 }

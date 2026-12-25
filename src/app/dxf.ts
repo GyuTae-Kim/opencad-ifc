@@ -93,16 +93,16 @@ import { beyondSteps } from './beyond';
 import { doorSwings, swingPoints } from './doorswing';
 import { fmtCount, fmtLength, lengthDecimals } from './format';
 import { cutPlan, DRAWING_AXES, growBounds, planElements, type CutAxis, type CutElement, type CutOptions, type PlanCut, type PlanLine, type SceneMesh } from './plancut';
-import { stairClimbs } from './planmarks';
+import { arrow, stairClimbs } from './planmarks';
 import { gridAxes, gridCuts } from './griddraw';
 import { drawLayers } from './layerdraw';
-import { levelMarks, type Floors, type LevelCounts } from './levelmarks';
-import { roomTexts, type TextLine } from './roomtext';
+import { levelSurvey, type Floors, type LevelCounts } from './levelmarks';
+import { PLAIN, roomSurvey, type Around, type Lettering, type TextLine } from './roomtext';
 import { BOX_IDS, PLAN_CUT_HEIGHT, planCutZ, sectionKind } from './section';
 import { degText } from './sectionturn';
 import type { TreeModel } from './tree';
 import { frameOf, intoFrame, levelFrame, turnCut, turnElements } from './turnedcut';
-import { wallDims } from './walldims';
+import { wallSurvey } from './walldims';
 
 /** 절단 높이와 그 아래에 그릴 형상이 없을 때(빈 도면을 저장하지 않는다). 19차: 잘린 형상이 없어도 아래로 보이는 모서리가 있으면 저장한다 */
 export const PLAN_DXF_EMPTY = '이 층의 절단 높이(바닥 + 1.2 m)와 그 아래에 보이는 형상이 없어 DXF를 만들지 않았습니다.';
@@ -120,8 +120,9 @@ export interface DrawingCounts {
   overhead: number;
   /** 글자를 넣은 방 수(36차) */
   rooms: number;
-  /** 글자가 들어갈 자리가 없어 뺀 방 수(38차 — 있을 때만) */
+  /** 글자가 들어갈 자리가 없어 뺀 방 수(38차 — 있을 때만)와, 번호나 이름만 적은 방 수(75차 — 종이에만) */
   tight?: number;
+  brief?: number;
   /** 격자 축선 수(37차 — 있을 때만)와 축 사이 치수의 값 수(38차 — 치수가 있을 때만) */
   grids?: number;
   dims?: number;
@@ -218,6 +219,9 @@ export function insUnits(toMetre: number): number {
 function measurement(code: number): number {
   return code === 1 || code === 2 || code === 3 || code === 10 ? 0 : 1;
 }
+
+/** 미터법으로 보는 단위인지(75차 — 종이의 축척 목록과 눈금 막대). 모르는 배율도 미터법 */
+export const measured = (toMetre: number): boolean => ![0.0254, 0.3048, 0.9144, 1609.344].some((v) => Math.abs(toMetre / v - 1) < 1e-4);
 
 /** 좌표 소수 자리: 모형 단위로 10 µm까지(mm 2 · cm 3 · m 5 · in 4 · ft 5) */
 export function coordDecimals(toMetre: number): number {
@@ -822,19 +826,34 @@ export function planCounts(cut: PlanCut): DrawingCounts {
   };
 }
 
+/** 글자와 치수를 놓은 도면과, 알림에 쓸 수 */
+export interface Dressed {
+  plan: PlanCut;
+  counts: DrawingCounts;
+}
+/** 자른 도면(75차): 선과 해치는 한 번 셈하고, 글자와 치수는 부를 때마다 그 크기로 놓는다 — DXF와 종이(sheet.ts)가 같은 선을 쓴다 */
+export interface Drawing {
+  /** 자른 자리(비스듬한 평면이면 틀까지) */
+  cut: CutOptions;
+  /** 글자와 치수를 뺀 도면의 범위 */
+  bare: readonly [number, number, number, number];
+  /** sized면 치수를 넣는다(종이에는 거짓이면 격자 치수도 넣지 않는다 — DXF에는 늘 있다). 도면의 선과 해치(배열)는 부를 때마다 같은 것이다 */
+  dress(sized: boolean, pen?: Lettering): Dressed;
+}
+
 /**
- * 앱 장면(SceneBuilder의 products·meshes)에서 층 평면·단면 DXF 글까지: include(id)가 참인 요소를 cut(절단 평면 — 섹션 박스는 면의 사각형 clip까지)에서 자르고
- * 그 너머로 보이는 모서리를 더해(19차) DXF로. 그릴 것이 없으면 null(앱이 그 DxfJob의 empty 글을 알린다).
+ * 앱 장면(SceneBuilder의 products·meshes)에서 도면 하나를 만든다: include(id)가 참인 요소를 cut(절단 평면 — 섹션 박스는 면의 사각형 clip까지)에서 자르고
+ * 그 너머로 보이는 모서리를 더한다(19차). 그릴 것이 없으면 null(앱이 그 DxfJob의 empty 글을 알린다).
  * 너머 모서리는 큰 모형에서 몇 초 걸리므로 SLICE_MS마다 화면에 차례를 넘기고, 그때 live()가 거짓이면(문서를 바꿈) 그치고 null.
  * symbols(20차 — 층 평면만: 자른 요소 id들의 덧그림 자료를 워커에서 받는 길)를 주면 문 열림과 절단 높이 위의 보·지붕 모서리를 더한다(받지 못하면 null — 빼고 그린다).
  * 22차: 층 평면이면 계단 오름 화살표도 더한다(장면 형상만 쓴다).
  * above(21차)는 그 보·지붕을 다른 층에서도 찾는 범위: include가 참이고 맨 아래가 장면 높이 top보다 낮은 것(맨 위 주석)
  * rooms(36차)는 글자를 넣을 방(IfcSpace)인지 — 보이는 요소가 아니어도 된다. 방만 있고 그릴 형상이 없으면 전처럼 null
  * named(37차)는 단면(symbols가 없는 도면)에서 그 방들의 번호·이름을 받는 길
- * sized(72차)가 참이면 치수를 더한다: 층 평면에는 바깥벽의 치수(walldims.ts), 세로로 자른 단면에는 층 높이(73차 levelmarks.ts — 요소가 든 층 floors를 주면). 거짓이면 도면이 전과 바이트까지 같다
+ * floors(73차)는 세로로 자른 단면에 높이를 적을 층(levelmarks.ts)
  * layered(71차)를 주면 해치가 있는 요소들의 켜를 받아 나눠 그린다(받는 동안 문서를 바꿨으면 null을 받는다). 주지 않으면 도면이 전과 바이트까지 같다
  */
-export async function cutDxf(
+export async function drawCut(
   scene: { products: ReadonlyMap<ExpressId, { meshes: readonly string[]; bbox: ArrayLike<number> }>; meshes: readonly SceneMesh[] },
   include: (id: ExpressId) => boolean,
   layer: (id: ExpressId) => string,
@@ -845,9 +864,8 @@ export async function cutDxf(
   rooms?: (id: ExpressId) => boolean,
   named?: (ids: Uint32Array) => Promise<PlanSymbols | null>,
   layered?: (ids: Uint32Array) => Promise<(DrawnLayers | null)[] | null>,
-  sized = false,
   floors?: Floors,
-): Promise<{ text: string; counts: DrawingCounts } | null> {
+): Promise<Drawing | null> {
   // 비스듬한 평면(55차)이면 형상을 그 틀로 옮겨 축 단면으로 자른다
   const F = cut.frame;
   const gather = (want: (id: ExpressId) => boolean): CutElement[] => {
@@ -901,39 +919,91 @@ export async function cutDxf(
     if (!over) return null;
     plan.overhead = over.beyond;
   }
-  const storeys = sized && !symbols && upright ? (floors?.ids ?? []) : [];
+  const storeys = !symbols && upright ? (floors?.ids ?? []) : [];
   const said = symbols || !(spaces.length || storeys.length) ? extra : await named?.(Uint32Array.from([...spaces.map((e) => e.id), ...storeys]));
   if (!live()) return null;
-  if (said?.rooms) {
-    const { texts, tight } = roomTexts(spaces, cut, said);
-    Object.assign(plan, { rooms: texts, tight });
-  }
   // 범위: 너머 모서리·문 열림·계단 오름·절단 높이 위까지(해치는 단면선 안쪽이라 넓히지 않는다)
-  const grow = (p: readonly number[]): void => growBounds((plan.bounds ??= [Infinity, Infinity, -Infinity, -Infinity]), p);
-  for (const e of [...plan.beyond!, ...(plan.overhead ?? []), ...(plan.climbs ?? [])]) for (const l of e.lines) grow(l.points);
+  const grow = (b: PlanCut['bounds'], p: readonly number[]): [number, number, number, number] => (growBounds((b ??= [Infinity, Infinity, -Infinity, -Infinity]), p), b);
+  for (const e of [...plan.beyond!, ...(plan.overhead ?? []), ...(plan.climbs ?? [])]) for (const l of e.lines) plan.bounds = grow(plan.bounds, l.points);
   for (const e of plan.swings ?? []) {
-    for (const l of e.leaves) grow(swingPoints(l));
-    for (const l of (e.marks ?? []).flat()) grow(l.points);
+    for (const l of e.leaves) plan.bounds = grow(plan.bounds, swingPoints(l));
+    for (const l of (e.marks ?? []).flat()) plan.bounds = grow(plan.bounds, l.points);
   }
-  // 격자(층 평면이면 치수까지): 단면의 축선은 형상의 도면 범위를 가로지른다
-  if (cut.grids?.length && plan.bounds) plan.grids = symbols ? gridAxes(cut.grids, cut, coordDecimals(cut.toMetre)) : gridCuts(cut.grids, cut, plan.bounds);
-  // 바깥벽 치수: 켜를 나누기 전의 잘린 면에서, 격자의 이름과 치수를 비켜
-  const made = sized && symbols ? wallDims({ ...plan, fills }, cut, coordDecimals(cut.toMetre)) : null;
-  if (made?.sides) plan.dims = made;
-  // 층 높이: 단면의 바깥에, 격자를 비켜
-  const levels = storeys.length && said?.levels ? levelMarks(plan, fills, elements, scene.products, layer, said.levels, floors!, cut, coordDecimals(cut.toMetre)) : null;
-  if (levels?.counts.marks) Object.assign(plan, { levels: levels.tags, ...(levels.dims.texts.length ? { dims: levels.dims } : {}) });
-  for (const l of [...(plan.grids ?? []).flatMap((e) => [...e.lines, ...(e.dims?.lines ?? [])]), ...(plan.dims?.lines ?? []), ...(plan.levels?.lines ?? [])]) grow(l.points);
-  for (const l of [...(plan.rooms ?? []).flatMap((e) => e.lines), ...(plan.grids ?? []).flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(plan.dims?.texts ?? []), ...(plan.levels?.texts ?? [])]) {
-    const [c, s] = turnOf(l).map(Math.abs) as [number, number];
-    const [w, h] = [(l.width * c + l.height * s) / 2, (l.width * s + l.height * c) / 2];
-    grow([l.x - w, l.y - h, l.x + w, l.y + h]);
-  }
-  const walls = sized && symbols ? { walls: { sides: made?.sides ?? 0, values: made?.texts.length ?? 0, bare: made?.bare ?? 0, loose: made?.loose ?? 0 } } : {};
-  const heights = sized && floors && !symbols && (levels || !upright) ? { levels: levels?.counts ?? null } : {};
-  const counts = { ...planCounts(plan), ...parted, ...walls, ...heights };
-  return counts.lines + counts.beyond + counts.overhead ? { text: planDxf(plan, cut.toMetre), counts } : null;
+  const bare = plan.bounds;
+  if (!bare || !(plan.elements.length || plan.beyond!.length || plan.overhead?.length)) return null;
+  const digits = coordDecimals(cut.toMetre);
+  const said_ = said?.rooms ? roomSurvey(spaces, cut, said, () => around(plan, cut)) : null;
+  // 바깥벽 치수: 켜를 나누기 전의 잘린 면에서. 층 높이: 단면의 바깥에. 재는 일은 치수를 처음 넣을 때 한 번만 한다
+  let walls: ReturnType<typeof wallSurvey> | undefined;
+  let heights: ReturnType<typeof levelSurvey> | undefined;
+  return {
+    cut,
+    bare,
+    dress(sized, pen = PLAIN) {
+      const out: PlanCut = { ...plan };
+      let brief = 0;
+      if (said_) {
+        const { texts, tight, brief: few } = said_(pen);
+        Object.assign(out, { rooms: texts, tight });
+        brief = few;
+      }
+      if (pen.least && plan.climbs) out.climbs = plan.climbs.map((e) => ({ ...e, lines: arrow(e.lines[0]!.points, pen.size / (cut.toMetre > 0 ? cut.toMetre : 1)) }));
+      // 격자(층 평면이면 치수까지): 단면의 축선은 형상의 도면 범위를 가로지른다
+      if (cut.grids?.length) out.grids = symbols ? gridAxes(cut.grids, cut, sized || !pen.least ? digits : undefined, pen) : gridCuts(cut.grids, cut, bare, pen);
+      // 격자의 이름과 치수를 비켜
+      const made = sized && symbols ? (walls === undefined ? (walls = wallSurvey({ ...plan, fills }, cut, digits)) : walls)?.(out.grids, pen) : null;
+      if (made?.sides) out.dims = made;
+      const levels = sized && storeys.length && said?.levels ? (heights ??= levelSurvey(plan, fills, elements, scene.products, layer, said.levels, floors!, cut, digits))(out.grids, pen) : null;
+      if (levels?.counts.marks) Object.assign(out, { levels: levels.tags, ...(levels.dims.texts.length ? { dims: levels.dims } : {}) });
+      const b: [number, number, number, number] = [...bare];
+      for (const l of [...(out.grids ?? []).flatMap((e) => [...e.lines, ...(e.leads ?? []), ...(e.dims?.lines ?? [])]), ...(out.dims?.lines ?? []), ...(out.levels?.lines ?? [])]) growBounds(b, l.points);
+      for (const l of [...(out.rooms ?? []).flatMap((e) => e.lines), ...(out.grids ?? []).flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(out.dims?.texts ?? []), ...(out.levels?.texts ?? [])]) {
+        const [c, s] = turnOf(l).map(Math.abs) as [number, number];
+        const [w, h] = [(l.width * c + l.height * s) / 2, (l.width * s + l.height * c) / 2];
+        growBounds(b, [l.x - w, l.y - h, l.x + w, l.y + h]);
+      }
+      out.bounds = b;
+      return {
+        plan: out,
+        counts: {
+          ...planCounts(out),
+          ...(brief ? { brief } : {}),
+          ...parted,
+          ...(sized && symbols ? { walls: { sides: made?.sides ?? 0, values: made?.texts.length ?? 0, bare: made?.bare ?? 0, loose: made?.loose ?? 0 } } : {}),
+          ...(sized && floors && !symbols && (levels || !upright) ? { levels: levels?.counts ?? null } : {}),
+        },
+      };
+    },
+  };
 }
+
+/** 방의 글자가 종이에서 비켜 갈 것(75차): 잘린 것의 고리들과, 문 열림 · 계단 화살표 · 격자 축선의 토막들 */
+function around(plan: PlanCut, cut: CutOptions): Around {
+  const loose: number[] = [];
+  const run = (p: readonly number[]): void => {
+    for (let i = 0; i + 3 < p.length; i += 2) loose.push(p[i]!, p[i + 1]!, p[i + 2]!, p[i + 3]!);
+  };
+  for (const s of plan.swings ?? []) {
+    for (const l of s.leaves) {
+      const sweep = ((l.to - l.from + 360) % 360) / 6;
+      run([...l.hinge, ...l.tip]);
+      run(Array.from({ length: 14 }, (_, i) => ((l.from + sweep * (i >> 1)) * Math.PI) / 180).map((a, i) => l.hinge[i % 2]! + l.radius * (i % 2 ? Math.sin(a) : Math.cos(a))));
+    }
+    for (const l of (s.marks ?? []).flat()) run(l.points);
+  }
+  for (const e of plan.climbs ?? []) for (const l of e.lines) run(l.points);
+  if ((cut.axis ?? 2) === 2) for (const g of cut.grids?.length ? gridAxes(cut.grids, cut) : []) for (const l of g.lines) run(l.closed ? [...l.points, l.points[0]!, l.points[1]!] : l.points);
+  return { solid: (plan.fills ?? []).flatMap((e) => e.regions.map((r) => r[0]!)), loose };
+}
+
+/** 도면 하나를 DXF 글까지(17차). sized(72차)가 참이면 치수를 더한다: 층 평면에는 바깥벽의 치수(walldims.ts), 세로로 자른 단면에는 층 높이(73차). 거짓이면 도면이 전과 바이트까지 같다. 나머지 인자는 drawCut */
+export async function cutDxf(...[scene, include, layer, cut, live, symbols, above, rooms, named, layered, sized = false, floors]: [...DrawArgs, sized?: boolean, floors?: Floors]): Promise<{ text: string; counts: DrawingCounts } | null> {
+  const d = await drawCut(scene, include, layer, cut, live, symbols, above, rooms, named, layered, sized ? floors : undefined);
+  if (!d) return null;
+  const { plan, counts } = d.dress(sized);
+  return { text: planDxf(plan, cut.toMetre), counts };
+}
+type DrawArgs = Parameters<typeof drawCut> extends [...infer A, floors?: Floors] ? A : never;
 
 /** 저장할 DXF 하나(18차 — 앱 saveCutDxf가 받는다): 자를 평면, 파일 이름 꼬리(<원본 이름>-<꼬리>.dxf), 잘린 형상이 없을 때 알림, 저장한 뒤 알림 */
 export interface DxfJob {
@@ -941,6 +1011,8 @@ export interface DxfJob {
   tail: string;
   empty: string;
   saved: (c: DrawingCounts) => string;
+  /** 표제란에 적을 이름(75차 — 종이): 도면의 종류, 섹션 박스의 면, 층의 이름, 자른 자리(모형의 길이 단위), 돌린 각(도) */
+  title: { what: string; face?: string; storey?: string; at?: string; turn?: string };
   /** 문 열림과 절단 높이 위의 보·지붕을 더하는 도면(20차 — 층 평면) */
   symbols?: true;
   /** 다른 층에 든 보·지붕을 찾을 범위(21차 — 층 격리가 그대로일 때만) */
@@ -956,7 +1028,7 @@ const turnTail = (turn: number): string => (turn ? `-${degText(turn)}deg` : '');
  * turn(69차)은 「돌리기」에서 고른 각(°): 그 방향이 도면의 오른쪽이 되고, 좌표는 모형 원점에서 돌린 두 축을 따라 잰 값이다(돌린 단면·상자와 같다). 이름 뒤에 각을 더한다
  */
 export function planJob(z: number, storey: string, shift: readonly number[], toMetre: number, above?: AboveScope, grids?: readonly GridLines[], turn = 0): DxfJob {
-  return { cut: { z, shift, toMetre, ...(grids?.length ? { grids } : {}), ...levelTurn(turn) }, tail: `${storey}-plan${turnTail(turn)}`, empty: PLAN_DXF_EMPTY, saved: planSavedText, symbols: true, above };
+  return { cut: { z, shift, toMetre, ...(grids?.length ? { grids } : {}), ...levelTurn(turn) }, tail: `${storey}-plan${turnTail(turn)}`, empty: PLAN_DXF_EMPTY, saved: planSavedText, title: { what: '층 평면', storey, ...(turn ? { turn: degText(turn) } : {}) }, symbols: true, above };
 }
 
 /** 다른 층에 든 보·지붕을 찾을 범위(21차 — 맨 위 주석 「절단 높이 위」): 같은 건물의 요소들과 바로 위층의 절단 높이(장면 z, 위층이 없으면 Infinity) */
@@ -985,8 +1057,11 @@ export interface SectionPlaneLike {
   flip?: boolean;
 }
 
-/** 모형 X축에서 돌린 각의 이름 꼬리(「-17.3deg」) */
-const degTail = (n: ArrayLike<number>): string => `-${degText((Math.atan2(n[1]!, n[0]!) * 180) / Math.PI)}deg`;
+/** 모형 X축에서 돌린 각과, 그 이름 꼬리(「-17.3deg」) */
+const degOf = (n: ArrayLike<number>): string => degText((Math.atan2(n[1]!, n[0]!) * 180) / Math.PI);
+const degTail = (n: ArrayLike<number>): string => `-${degOf(n)}deg`;
+/** 단면 메뉴의 이름(이슈 시점의 기운 평면은 메뉴에 없다) */
+const CUT_NAMES = { x: '단면 X', y: '단면 Y', z: '단면 Z(수평)', face: '고른 면에 나란한 단면', view: '단면' };
 
 /**
  * 지금 켜진 단면에서 자를 평면(18차 — 「단면 DXF로 저장」). face가 null이면 축 단면(X·Y·Z — 평면 하나), 아니면 섹션 박스의 그 면(section.ts boxPlanes 차례 번호)을
@@ -1015,13 +1090,14 @@ export function sectionJob(all: readonly SectionPlaneLike[], face: number | null
       // 이름의 좌표는 모형 원점에서 평면의 앞쪽으로 잰 값
       const at = String(Number(((z + intoFrame(frame, shift)[0]!) / k).toFixed(lengthDecimals(k))));
       const name = kind === 'x' || kind === 'y' ? kind.toUpperCase() : kind;
-      return { cut: { z, axis: 0, side: p.flip ? -1 : 1, frame, shift, toMetre, ...lines }, tail: `section-${name}-${at}${dir[2] ? '' : degTail(kind === 'y' ? [dir[1]!, -dir[0]!] : dir)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText };
+      const flat = kind === 'y' ? [dir[1]!, -dir[0]!] : dir;
+      return { cut: { z, axis: 0, side: p.flip ? -1 : 1, frame, shift, toMetre, ...lines }, tail: `section-${name}-${at}${dir[2] ? '' : degTail(flat)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText, title: { what: CUT_NAMES[kind], at, ...(dir[2] ? {} : { turn: degOf(flat) }) } };
     }
     const axis = 'xyz'.indexOf(own) as CutAxis;
     const z = coord(all[0], axis);
     if (!Number.isFinite(z)) return null;
     const by = axis === 2 ? turn : 0;
-    return { cut: { z, axis, side: all[0]!.normal[axis]! < 0 ? -1 : 1, shift, toMetre, ...lines, ...levelTurn(by) }, tail: `section-${'XYZ'[axis]}-${pos(z, axis)}${turnTail(by)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText };
+    return { cut: { z, axis, side: all[0]!.normal[axis]! < 0 ? -1 : 1, shift, toMetre, ...lines, ...levelTurn(by) }, tail: `section-${'XYZ'[axis]}-${pos(z, axis)}${turnTail(by)}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText, title: { what: CUT_NAMES[own], at: pos(z, axis), ...(by ? { turn: degText(by) } : {}) } };
   }
   if (kind !== 'box' || !Number.isInteger(face) || face < 0 || face >= BOX_IDS.length) return null;
   // 상자 [x0, y0, z0, x1, y1, z1](장면 좌표): 평면 i는 축 i >> 1의 최대(짝수)·최소(홀수) 쪽
@@ -1040,5 +1116,6 @@ export function sectionJob(all: readonly SectionPlaneLike[], face: number | null
     tail: `box-${'XYZ'[axis]}${face % 2 ? 'min' : 'max'}-${pos(z, axis, moved)}${frame ? degTail(frame[0]!) : ''}`,
     empty: BOX_DXF_EMPTY,
     saved: sectionSavedText,
+    title: { what: '섹션 박스', face: BOX_FACES.find(([i]) => i === face)![1], at: pos(z, axis, moved), ...(frame ? { turn: degOf(frame[0]!) } : {}) },
   };
 }

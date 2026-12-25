@@ -163,7 +163,7 @@ export class ModelSession {
     const map = safe(() => mapConversion(store, modelContext(store)));
     if (map) index.map = sceneMap(store, map, index.shift);
     const north = safe(() => trueNorth(store, modelContext(store)));
-    if (north) index.north = north;
+    if (typeof north === 'number') index.north = north;
     const grids = safe(() => gridLines(store, { ...units, shift: index.shift }));
     if (grids?.length) index.grids = grids;
     // 배치는 원점인데 형상의 점에 먼 좌표를 적은 파일(제품마다 세지 않아 개수는 없다)

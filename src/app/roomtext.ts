@@ -8,6 +8,8 @@
  *   38차: 가장 작은 글자(4 mm)도 들어가지 않는 방, 섹션 박스가 스쳐 조금만 남긴 방(글자가 5 cm — 1:100 종이에서 0.5 mm — 보다 작아져야 하는 곳)은 글자를 빼고 그 수를 알린다.
  *   상자에 잘리지 않은 좁은 방(설비 샤프트)은 전처럼 줄여 넣는다.
  * - 단면(37차): 세로로 자른 방은 자른 윤곽 안에 번호·이름만 놓는다(면적은 바닥에서 본 넓이다). 섹션 박스면 상자 안에 남은 윤곽에 놓는다.
+ * - 종이(75차 — sheet.ts가 축척에 맞춘 글자 pen을 준다): 읽을 수 있는 크기까지만 줄이고, 그래도 들어가지 않으면 면적을 빼고, 그다음은 번호(없으면 이름)만 적는다. 그것도 들어가지 않는 방은 수를 알린다.
+ *   기둥처럼 방 안에서 잘린 것(solid)에는 얹지 않고, 문 열림 · 격자 축선 · 계단 화살표(loose)는 비켜 갈 자리가 있을 때 비켜 간다.
  * - 글자 너비는 글꼴을 모르므로 넉넉히 잡는다(TrueType의 대문자 높이가 TEXT 높이 — 라틴 글자 0.85배, 한글·한자·가나 1.45배).
  */
 import type { ExpressId, PlanSymbols } from '../contracts';
@@ -46,6 +48,17 @@ export interface RoomText {
 /** 글자 높이 1에 견준 너비(어림) */
 export const widthOf = (s: string): number => [...s].reduce((n, c) => n + (/[\u1100-\u11ff\u2e80-\u9fff\ua960-\ua97f\uac00-\ud7ff\uf900-\ufaff\uff00-\uff60]|[\ud800-\udbff]/.test(c) ? 1.45 : 0.85), 0);
 
+/**
+ * 도면의 글자와 표시의 크기(75차). size는 1:100 종이에 맞춘 크기에 곱할 배율, wide는 글자 높이 1에 견준 글의 너비, least는 자리가 좁을 때 줄여도 되는 가장 작은 비(종이에만 — 읽을 수 있는 크기까지).
+ * DXF는 축척을 모르므로 PLAIN이고, 종이에는 고른 축척에서 글자가 종이의 mm로 같게 준다(sheet.ts)
+ */
+export interface Lettering {
+  size: number;
+  wide: (s: string) => number;
+  least?: number;
+}
+export const PLAIN: Lettering = { size: 1, wide: widthOf };
+
 /** 영역(바깥 고리, 구멍…)의 넓이와 무게 중심 */
 function middle(region: readonly number[][]): [number, number] {
   let a = 0, x = 0, y = 0;
@@ -63,8 +76,15 @@ function middle(region: readonly number[][]): [number, number] {
   return [ox + x / (3 * a), oy + y / (3 * a)];
 }
 
+/** 방의 글자가 비켜 갈 것(75차 — 도면 좌표): 속에 들어가지 않을 고리들과, 걸치지 않을 토막들(x0, y0, x1, y1 차례) */
+export interface Around {
+  solid: readonly (readonly number[])[];
+  loose: readonly number[];
+}
+const NOTHING: Around = { solid: [], loose: [] };
+
 /** 너비 w · 높이 h 상자가 영역 안에 들어가는 가운데 점 가운데 at에 가장 가까운 것. 없으면 null */
-export function seat(region: readonly number[][], w: number, h: number, at: readonly [number, number]): [number, number] | null {
+export function seat(region: readonly number[][], w: number, h: number, at: readonly [number, number], { solid, loose }: Around = NOTHING): [number, number] | null {
   const ys = region[0]!.filter((_, i) => i % 2);
   const y0 = Math.min(...ys), y1 = Math.max(...ys);
   const tries = [at[1]];
@@ -81,20 +101,29 @@ export function seat(region: readonly number[][], w: number, h: number, at: read
     // 띠를 지나는 변의 x 범위. 띠의 가운데에서 안인지는 짝홀로 본다
     const walls: [number, number][] = [];
     const cross: number[] = [];
-    for (const p of region)
-      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
-        const ax = p[j]!, ay = p[j + 1]!, bx = p[i]!, by = p[i + 1]!;
-        if (Math.max(ay, by) <= lo + slack || Math.min(ay, by) >= hi - slack) continue;
-        const xAt = (v: number): number => ax + ((bx - ax) * (Math.min(Math.max(v, Math.min(ay, by)), Math.max(ay, by)) - ay)) / (by - ay);
-        const [u, v] = ay === by ? [ax, bx] : [xAt(lo), xAt(hi)];
-        walls.push([Math.min(u, v), Math.max(u, v)]);
-        if (ay > y !== by > y) cross.push(xAt(y));
-      }
+    const pass = (ax: number, ay: number, bx: number, by: number, own?: number[]): void => {
+      if (Math.max(ay, by) <= lo + slack || Math.min(ay, by) >= hi - slack) return;
+      const xAt = (v: number): number => ax + ((bx - ax) * (Math.min(Math.max(v, Math.min(ay, by)), Math.max(ay, by)) - ay)) / (by - ay);
+      const [u, v] = ay === by ? [ax, bx] : [xAt(lo), xAt(hi)];
+      walls.push([Math.min(u, v), Math.max(u, v)]);
+      if (own && ay > y !== by > y) own.push(xAt(y));
+    };
+    const loop = (p: readonly number[], own: number[]): void => {
+      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) pass(p[j]!, p[j + 1]!, p[i]!, p[i + 1]!, own);
+    };
+    for (const p of region) loop(p, cross);
+    const blocks = solid.map((p) => {
+      const own: number[] = [];
+      loop(p, own);
+      return own;
+    });
+    for (let i = 0; i + 3 < loose.length; i += 4) pass(loose[i]!, loose[i + 1]!, loose[i + 2]!, loose[i + 3]!);
+    const odd = (l: readonly number[], x: number): boolean => l.filter((c) => c < x).length % 2 > 0;
     walls.sort((a, b) => a[0] - b[0]);
     let from = -Infinity;
     for (const [a, b] of walls) {
       const x = (from + a) / 2;
-      if (a - from >= w && Number.isFinite(x) && cross.filter((c) => c < x).length % 2) {
+      if (a - from >= w && Number.isFinite(x) && odd(cross, x) && !blocks.some((l) => odd(l, x))) {
         const cx = Math.min(Math.max(at[0], from + w / 2), a - w / 2);
         const d = Math.hypot(cx - at[0], y - at[1]);
         if (d < near) {
@@ -104,6 +133,8 @@ export function seat(region: readonly number[][], w: number, h: number, at: read
       }
       from = Math.max(from, b);
     }
+    // 무게 중심에 그대로 들어가면 더 볼 것이 없다
+    if (!near) break;
   }
   return best;
 }
@@ -126,8 +157,21 @@ function clipLoop(p: number[], box: readonly number[]): number[] {
   return p;
 }
 
-/** 방들(elements — 실만)을 절단 평면에서 잘라 글자를 놓는다. 그 평면에 걸치지 않는 방과 글이 없는 방은 뺀다. tight: 글자가 들어갈 자리가 없어 뺀 방 수(38차) */
-export function roomTexts(elements: Iterable<CutElement>, cut: CutOptions, symbols: Pick<PlanSymbols, 'rooms' | 'areaUnit'>): { texts: RoomText[]; tight: number } {
+/** 자른 방 하나: 글자를 놓을 영역(가장 넓은 것)과 그 무게 중심, 적을 줄들(글과 높이의 비), 섹션 박스에 잘렸는지 */
+interface Room {
+  id: ExpressId;
+  layer: string;
+  region: number[][];
+  at: [number, number];
+  rows: [string, number][];
+  trimmed: boolean;
+}
+
+/**
+ * 방들(elements — 실만)을 절단 평면에서 한 번 자르고, 글자의 크기를 받아 글자를 놓는 함수를 돌려준다(75차 — 종이에는 축척마다 다시 놓는다). 그 평면에 걸치지 않는 방과 글이 없는 방은 뺀다.
+ * around: 종이에서 비켜 갈 것(축척과 상관없어 방마다 한 번만 고른다). tight: 글자가 들어갈 자리가 없어 뺀 방 수(38차), brief: 줄을 다 적지 못한 방 수(75차 — 종이에만)
+ */
+export function roomSurvey(elements: Iterable<CutElement>, cut: CutOptions, symbols: Pick<PlanSymbols, 'rooms' | 'areaUnit'>, around?: () => Around): (pen?: Lettering) => { texts: RoomText[]; tight: number; brief: number } {
   const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
   const axis = cut.axis ?? 2;
   const [ua, va] = DRAWING_AXES[axis]!;
@@ -137,8 +181,7 @@ export function roomTexts(elements: Iterable<CutElement>, cut: CutOptions, symbo
   const xs = c4 ? [(c4[0] + su) / ku, (c4[2] + su) / ku].sort((a, b) => a - b) : null;
   const box = c4 && xs ? [xs[0]!, (c4[1] + sv) / k, xs[1]!, (c4[3] + sv) / k] : null;
   const said = new Map((symbols.rooms ?? []).map((r) => [r.id, r]));
-  const out: RoomText[] = [];
-  let tight = 0;
+  const list: Room[] = [];
   for (const el of elements) {
     const room = said.get(el.id);
     if (!room || !straddles(el.bbox, cut.z, axis)) continue;
@@ -162,26 +205,57 @@ export function roomTexts(elements: Iterable<CutElement>, cut: CutOptions, symbo
     const area = room.area ? `${room.area.name} ${room.area.text}` : `${uiText('자른 윤곽')} ${fmtNum(Number(total.toPrecision(5)))} ${unit.symbol}`;
     const rows = [[room.number, 1], [room.name === room.number ? '' : room.name, 1], [axis === 2 ? area : '', SMALL]].filter(([t]) => t) as [string, number][];
     if (!rows.length) continue;
-    const unitH = HEIGHT / k;
-    const wide = Math.max(...rows.map(([t, s]) => widthOf(t) * s)) * unitH;
-    const tall = (rows.reduce((n, [, s]) => n + s, 0) + GAP * (rows.length - 1)) * unitH;
-    const at = middle(region);
-    let scale = 1;
-    let c = seat(region, wide * 1.1, tall * 1.1, at);
-    const least = trimmed ? CUT_LEAST : LEAST;
-    while (!c && scale > least) c = seat(region, wide * 1.1 * (scale *= SHRINK), tall * 1.1 * scale, at);
-    if (!c) {
-      tight++;
-      continue;
-    }
-    const lines: TextLine[] = [];
-    let y = c[1] + (tall * scale) / 2;
-    for (const [text, s] of rows) {
-      const height = unitH * scale * s;
-      lines.push({ text, x: c[0], y: y - height / 2, height, width: widthOf(text) * height });
-      y -= height + GAP * unitH * scale;
-    }
-    out.push({ id: el.id, layer: el.layer, lines });
+    list.push({ id: el.id, layer: el.layer, region, at: middle(region), rows, trimmed });
   }
-  return { texts: out, tight };
+  let owns: Around[] | undefined;
+  return (pen = PLAIN) => {
+    if (pen.least && around) owns ??= nearest(list.map((r) => r.region[0]!), around());
+    const texts: RoomText[] = [];
+    let [tight, brief] = [0, 0];
+    const unitH = (HEIGHT * pen.size) / k;
+    list.forEach(({ id, layer, region, at, rows: all, trimmed }, n) => {
+      const own = (pen.least && owns?.[n]) || NOTHING;
+      // 종이: 면적을 빼고, 그다음은 첫 줄만
+      const ways = pen.least ? [all, all.filter(([, s]) => s === 1), all.slice(0, 1)].filter((w, i, l) => w.length && (!i || w.length < l[i - 1]!.length)) : [all];
+      const least = pen.least ?? (trimmed ? CUT_LEAST : LEAST);
+      const tries = ways.flatMap((rows) => (own.loose.length ? [{ rows, own }, { rows, own: { ...own, loose: [] } }] : [{ rows, own }]));
+      if (own.solid.length) tries.push({ rows: all, own: NOTHING });
+      let c: [number, number] | null = null;
+      for (const { rows, own: by } of tries) {
+        const wide = Math.max(...rows.map(([t, s]) => pen.wide(t) * s)) * unitH;
+        const tall = (rows.reduce((n, [, s]) => n + s, 0) + GAP * (rows.length - 1)) * unitH;
+        let scale = 1;
+        c = seat(region, wide * 1.1, tall * 1.1, at, by);
+        while (!c && (pen.least ? scale * SHRINK >= least - 1e-9 : scale > least)) c = seat(region, wide * 1.1 * (scale *= SHRINK), tall * 1.1 * scale, at, by);
+        if (!c) continue;
+        const lines: TextLine[] = [];
+        let y = c[1] + (tall * scale) / 2;
+        for (const [text, s] of rows) {
+          const height = unitH * scale * s;
+          lines.push({ text, x: c[0], y: y - height / 2, height, width: pen.wide(text) * height });
+          y -= height + GAP * unitH * scale;
+        }
+        texts.push({ id, layer, lines });
+        if (rows.length < all.length) brief++;
+        break;
+      }
+      if (!c) tight++;
+    });
+    return { texts, tight, brief };
+  };
+}
+
+/** 방마다 그 상자에 닿는 것만. 일의 양은 방의 수 × (고리와 토막의 수) */
+function nearest(rooms: readonly (readonly number[])[], { solid, loose }: Around): Around[] {
+  const box = (p: readonly number[]): number[] => p.reduce((b, v, i) => ((b[i % 2] = Math.min(b[i % 2]!, v)), (b[2 + (i % 2)] = Math.max(b[2 + (i % 2)]!, v)), b), [Infinity, Infinity, -Infinity, -Infinity]);
+  const blocks = solid.map((p) => ({ p, b: box(p) }));
+  return rooms.map((r) => {
+    const [x0, y0, x1, y1] = box(r) as [number, number, number, number];
+    const kept: number[] = [];
+    for (let i = 0; i + 3 < loose.length; i += 4) {
+      const [ax, ay, bx, by] = [loose[i]!, loose[i + 1]!, loose[i + 2]!, loose[i + 3]!];
+      if (Math.min(ax, bx) < x1 && Math.max(ax, bx) > x0 && Math.min(ay, by) < y1 && Math.max(ay, by) > y0) kept.push(ax, ay, bx, by);
+    }
+    return { solid: blocks.filter(({ b }) => b[0]! < x1 && b[2]! > x0 && b[1]! < y1 && b[3]! > y0).map(({ p }) => p), loose: kept };
+  });
 }

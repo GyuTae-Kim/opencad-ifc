@@ -10,10 +10,13 @@
  *   끝이 자른 평면에 닿기만 한 축은 그린다(39차 — 전에는 축을 적은 방향이 아니라 어느 쪽에서 닿는지에 따라 그려지거나 빠졌다).
  *   축선이 파일에 적힌(끝없는 직선은 37차가 자른) 범위 밖에서 자르면 만나지 않는다. 층마다 같은 격자를 적은 파일이 많아 같은 자리의 같은 이름은 한 번만 그린다.
  * - 수평 단면(Z): 층 평면과 같은 축선·이름(치수 없음). 섹션 박스면 상자의 사각형 안만.
+ * - 종이(75차 — sheet.ts가 축척에 맞춘 글자 pen을 준다): 작은 축척에서는 이웃한 축의 이름이 서로 겹치므로, 나란히 끝나는 축들의 이름을 옆으로 벌리고 축 끝에서 비스듬한 선으로 잇는다(leads).
+ *   치수는 벽 치수처럼 놓는다(chains.ts) — 좁은 칸의 값을 읽지 못할 만큼 줄이지 않고 줄에서 떼어 적는다
  */
 import type { ExpressId, GridLines } from '../contracts';
+import { acrossOf, chainsOf, DIM, GAP, ROW, spread, TICK } from './chains';
 import { DRAWING_AXES, clipSegments, drawingSign, type CutOptions, type PlanLine } from './plancut';
-import { widthOf, type TextLine } from './roomtext';
+import { PLAIN, widthOf, type Lettering, type TextLine } from './roomtext';
 
 /** 격자 하나의 도면: 축선과 축 이름, 치수(38차 — 층 평면. 선과 값 글자) */
 export interface GridText {
@@ -22,6 +25,8 @@ export interface GridText {
   lines: PlanLine[];
   tags: TextLine[];
   dims?: { lines: PlanLine[]; texts: TextLine[] };
+  /** 벌린 이름까지 가는 선(75차 — 종이에만) */
+  leads?: PlanLine[];
 }
 
 /** 축 이름의 글자 높이(m — 1:100 종이에서 3 mm) */
@@ -30,11 +35,6 @@ const TAG = 0.3;
 const OFF = 0.75;
 /** 단면의 축선이 도면 밖으로 나가는 길이(m — 층 평면의 끝없는 축과 같다) */
 const REACH = 1;
-/** 치수(m): 글자 높이(방 글자와 같다), 이름에서 첫 치수선까지·치수선 사이, 이름과 보조선 사이·보조선이 치수선을 넘는 길이, 빗금 반쪽 */
-export const DIM = 0.2;
-export const ROW = 0.5;
-export const GAP = 0.1;
-export const TICK = 0.08;
 /** 도면 좌표를 적는 자리(m — dxf.ts coordDecimals) */
 const DIGIT = 1e-5;
 
@@ -57,11 +57,6 @@ interface Axis {
 interface Row {
   dir: P2;
   axes: Axis[];
-}
-
-/** 방향 dir을 따르는 축들을 가로지르는 단위 벡터: 치수를 읽는 쪽(-90°보다 크고 90° 이하) */
-export function acrossOf([x, y]: P2): P2 {
-  return y > 1e-12 || (y > -1e-12 && x < 0) ? [y, 0 - x] : [0 - y, x];
 }
 
 /** 점들이 방향 dir의 한 직선 위인지 */
@@ -90,16 +85,70 @@ function slanted(axes: readonly Axis[], k: number): Row[] {
   return rows.filter((r) => r.axes.length > 1).sort((a, b) => b.axes.length - a.axes.length);
 }
 
+/** 축의 끝 하나에 놓은 이름: 밖을 보는 단위 벡터와 축의 끝, 벌린 만큼을 알릴 곳 */
+interface Pin {
+  tag: TextLine;
+  out: P2;
+  end: P2;
+  leads: PlanLine[];
+  moved?: (by: number) => void;
+}
+/** 겹치는 이름을 벌린다(맨 위 주석 「종이」). 이름마다 밖을 보는 방향이 같고 끝이 나란한 것끼리 한 줄로 보고, 줄이 다른 이름과 아직 겹치면 밖으로 민다 */
+function fan(pins: readonly Pin[]): void {
+  const rows: { out: P2; at: number; list: { pin: Pin; s: number }[] }[] = [];
+  for (const pin of pins) {
+    const at = dot2(pin.end, pin.out);
+    const s = pin.end[1] * pin.out[0] - pin.end[0] * pin.out[1];
+    const row = rows.find((r) => dot2(r.out, pin.out) > 1 - 1e-6 && Math.abs(r.at - at) < pin.tag.height);
+    if (row) row.list.push({ pin, s });
+    else rows.push({ out: pin.out, at, list: [{ pin, s }] });
+  }
+  const placed: TextLine[] = [];
+  for (const { out: [ux, uy], list } of rows) {
+    list.sort((a, b) => a.s - b.s);
+    // 이웃한 두 이름의 가운데가 떨어져야 하는 거리. 층마다 적은 같은 격자는 같은 자리에 같은 이름이다
+    const wide = ({ width, height }: TextLine): number => Math.abs(uy) * width + Math.abs(ux) * height;
+    let sum = 0;
+    const need = list.map(({ pin: { tag }, s }, i) => {
+      const last = list[i - 1];
+      if (last && !(last.pin.tag.text === tag.text && s - last.s < tag.height * 0.05)) sum += (wide(last.pin.tag) + wide(tag)) / 2 + tag.height * 0.3;
+      return sum;
+    });
+    const to = spread(list.map(({ s }, i) => s - need[i]!), 0).map((v, i) => v + need[i]!);
+    const bent = to.some((v, i) => Math.abs(v - list[i]!.s) > list[i]!.pin.tag.height * 1e-3);
+    list.forEach(({ pin: { tag, end, leads, moved }, s }, i) => {
+      const side = bent ? to[i]! - s : 0;
+      const [x, y] = [tag.x - uy * side, tag.y + ux * side];
+      let by = bent ? tag.height * 0.8 : 0;
+      const near = (o: TextLine): boolean => Math.abs(o.x - tag.x) < (o.width + tag.width) / 2 + tag.height * 0.2 && Math.abs(o.y - tag.y) < tag.height * 1.2 && !(o.text === tag.text && Math.hypot(o.x - tag.x, o.y - tag.y) < tag.height * 0.05);
+      for (;;) {
+        [tag.x, tag.y] = [x + ux * by, y + uy * by];
+        if (!placed.some(near)) break;
+        by += tag.height * 0.6;
+      }
+      placed.push(tag);
+      if (!by) return;
+      moved?.(by);
+      const edge = (Math.abs(ux) * tag.width + Math.abs(uy) * tag.height) / 2 + tag.height * 0.15;
+      leads.push({ points: [end[0] + ux * tag.height * 0.1, end[1] + uy * tag.height * 0.1, tag.x - ux * edge, tag.y - uy * edge], closed: false });
+    });
+  }
+}
+
 /**
  * 격자 축선(장면 좌표)을 위에서 본 도면 좌표로 옮기고, 축 이름을 축선의 양 끝 바깥에 놓는다(닫힌 원은 시작점 바깥에 한 번). 이름이 빈 축은 선만 그린다.
  * 위에서 보면 점이 되는 축(세워 놓은 격자)은 뺀다. digits(소수 자리)를 주면 축 사이 치수도 놓는다
  */
-export function gridAxes(grids: readonly GridLines[], cut: Pick<CutOptions, 'shift' | 'toMetre'>, digits?: number): GridText[] {
+export function gridAxes(grids: readonly GridLines[], cut: Pick<CutOptions, 'shift' | 'toMetre'>, digits?: number, pen: Lettering = PLAIN): GridText[] {
   const k = metres(cut);
   const out: GridText[] = [];
+  const pins: Pin[] = [];
+  /** 이름을 벌린 뒤에 놓을 치수 */
+  const later: (() => void)[] = [];
   for (const g of grids) {
     const lines: PlanLine[] = [];
     const tags: TextLine[] = [];
+    const leads: PlanLine[] = [];
     // 세로 축들과 가로 축들, 그 밖의 축들
     const rows: [Row, Row] = [{ dir: [0, 1], axes: [] }, { dir: [1, 0], axes: [] }];
     const rest: Axis[] = [];
@@ -110,8 +159,8 @@ export function gridAxes(grids: readonly GridLines[], cut: Pick<CutOptions, 'shi
       if (!p.some((_, i) => i % 2 === 0 && far(i, 0) > 1e-3 / k)) continue;
       const closed = n > 6 && far(0, n - 2) <= 1e-6 / k;
       lines.push({ points: closed ? p.slice(0, -2) : p, closed });
-      const height = TAG / k;
-      const width = widthOf(tag) * height;
+      const height = (TAG * pen.size) / k;
+      const width = pen.wide(tag) * height;
       const off = Math.max(width, height) * OFF;
       const axis: Axis = { points: p.flatMap((x, i): P2[] => (i % 2 ? [] : [[x, p[i + 1]!]])), off: tag ? off : 0, size: tag ? [width, height] : [0, 0] };
       const straight = rows.filter((r) => along(axis.points, r.dir, k));
@@ -120,7 +169,9 @@ export function gridAxes(grids: readonly GridLines[], cut: Pick<CutOptions, 'shi
       if (!tag) continue;
       const put = (at: number, dx: number, dy: number): void => {
         const l = Math.hypot(dx, dy) || 1;
-        tags.push({ text: tag, x: p[at]! + (dx / l) * off, y: p[at + 1]! + (dy / l) * off, height, width });
+        const t: TextLine = { text: tag, x: p[at]! + (dx / l) * off, y: p[at + 1]! + (dy / l) * off, height, width };
+        tags.push(t);
+        pins.push({ tag: t, out: [dx / l, dy / l], end: [p[at]!, p[at + 1]!], leads, moved: (by) => (axis.off = Math.max(axis.off, off + by)) });
       };
       // 닫힌 원은 맞은편 점에서 멀어지는 쪽
       const m = Math.floor(n / 4) * 2;
@@ -130,9 +181,17 @@ export function gridAxes(grids: readonly GridLines[], cut: Pick<CutOptions, 'shi
         put(n - 2, p[n - 2]! - p[n - 4]!, p[n - 1]! - p[n - 3]!);
       }
     }
-    const dims = digits === undefined ? null : gridDims([...rows, ...slanted(rest, k)], k, digits);
-    if (lines.length) out.push({ id: g.id, layer: 'IfcGrid', lines, tags, ...(dims ? { dims } : {}) });
+    if (!lines.length) continue;
+    const own: GridText = { id: g.id, layer: 'IfcGrid', lines, tags };
+    out.push(own);
+    later.push(() => {
+      const dims = digits === undefined ? null : gridDims([...rows, ...slanted(rest, k)], k, digits, pen);
+      if (dims) own.dims = dims;
+      if (leads.length) own.leads = leads;
+    });
   }
+  if (pen.least) fan(pins);
+  for (const f of later) f();
   return out;
 }
 
@@ -143,7 +202,7 @@ interface Straight {
 }
 
 /** 나란한 축들의 치수(맨 위 주석). 둘 것이 없으면 null */
-function gridDims(parallel: readonly Row[], k: number, digits: number): GridText['dims'] | null {
+function gridDims(parallel: readonly Row[], k: number, digits: number, pen: Lettering): GridText['dims'] | null {
   const lines: PlanLine[] = [];
   const texts: TextLine[] = [];
   const done: P2[] = [];
@@ -167,6 +226,16 @@ function gridDims(parallel: readonly Row[], k: number, digits: number): GridText
     const xy = (u: number, v: number): P2 => [across[0] * u + dir[0] * v, across[1] * u + dir[1] * v];
     const line = (u0: number, v0: number, u1: number, v1: number): void => void lines.push({ points: [...xy(u0, v0), ...xy(u1, v1)], closed: false });
     const base = Math.min(...axes.map((s) => s.end));
+    if (pen.least) {
+      const chains = chainsOf({ n: [0 - dir[0], 0 - dir[1]], u: across }, axes.map((s) => ({ t: s.at * k, w: 0 - s.end * k })), (v) => String(Number((v / k).toFixed(digits))), pen);
+      chains.draw(
+        0 - base * k,
+        false,
+        (...p) => void lines.push({ points: p.flatMap(([x, y]) => [x / k, y / k]), closed: false }),
+        (l) => void texts.push({ ...l, x: l.x / k, y: l.y / k, height: l.height / k, width: l.width / k }),
+      );
+      continue;
+    }
     const ends: [Straight, Straight] = [axes[0]!, axes[axes.length - 1]!];
     const rows = [axes, ...(axes.length > 2 ? [ends] : [])];
     axes.forEach((s) => line(s.at, s.end - GAP / k, s.at, base - (ROW * (rows.length > 1 && ends.includes(s) ? 2 : 1) + GAP) / k));
@@ -191,16 +260,18 @@ function gridDims(parallel: readonly Row[], k: number, digits: number): GridText
 }
 
 /** 단면(축 단면·섹션 박스의 한 면)에 그릴 격자 축선(38차 — 맨 위 주석). bounds는 축선이 가로지를 도면 범위 */
-export function gridCuts(grids: readonly GridLines[], cut: CutOptions, bounds: readonly number[]): GridText[] {
+export function gridCuts(grids: readonly GridLines[], cut: CutOptions, bounds: readonly number[], pen: Lettering = PLAIN): GridText[] {
   const k = metres(cut);
   const axis = cut.axis ?? 2;
-  if (axis === 2) return gridAxes(once(grids, cut), cut);
+  if (axis === 2) return gridAxes(once(grids, cut), cut, undefined, pen);
   const [ua] = DRAWING_AXES[axis]!;
   const [ku, su] = [k * drawingSign(cut), cut.shift[ua] ?? 0];
   const out: GridText[] = [];
   const seen = new Set<string>();
-  const height = TAG / k;
+  const height = (TAG * pen.size) / k;
+  const pins: Pin[] = [];
   for (const g of grids) {
+    const leads: PlanLine[] = [];
     const hits: { tag: string; x: number }[] = [];
     for (const { tag, points: p } of g.axes) {
       // 눕혀 놓은 격자만(기울거나 세워 놓은 격자의 축은 세로 면이 아니다)
@@ -221,17 +292,21 @@ export function gridCuts(grids: readonly GridLines[], cut: CutOptions, bounds: r
       }
     }
     if (!hits.length) continue;
-    const [y0, y1] = [bounds[1]! - REACH / k, bounds[3]! + REACH / k];
+    const [y0, y1] = [bounds[1]! - (REACH * pen.size) / k, bounds[3]! + (REACH * pen.size) / k];
     out.push({
       id: g.id,
       layer: 'IfcGrid',
       lines: hits.map(({ x }) => ({ points: [x, y0, x, y1], closed: false })),
       tags: hits.flatMap(({ tag, x }) => {
         const off = height * OFF;
-        return tag ? [y0 - off, y1 + off].map((y) => ({ text: tag, x, y, height, width: widthOf(tag) * height })) : [];
+        const both = tag ? [y0 - off, y1 + off].map((y): TextLine => ({ text: tag, x, y, height, width: pen.wide(tag) * height })) : [];
+        both.forEach((t, i) => pins.push({ tag: t, out: [0, i ? 1 : -1], end: [x, i ? y1 : y0], leads }));
+        return both;
       }),
+      ...(pen.least ? { leads } : {}),
     });
   }
+  if (pen.least) fan(pins);
   return out;
 }
 

@@ -1,0 +1,13 @@
+/* 층 평면과 단면을 PDF로 저장하는 창(75차 — sheetdlg.ts) */
+.sheet-dlg p {
+  margin: 0;
+}
+.sheet-dlg .told {
+  display: grid;
+  gap: 4px;
+  min-height: 5em;
+  align-content: start;
+}
+.sheet-dlg .told .ftext {
+  white-space: nowrap;
+}

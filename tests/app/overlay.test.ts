@@ -199,7 +199,7 @@ describe('좌표 기준이 다른 파일', () => {
   it('파일에 적힌 진북과 지도 변환을 읽어 알린다', async () => {
     const MAPPED: Opts = { map: [200000, 500000, 12, 30] };
     const { app, lay } = await start(file(HOUSE, { ...MAPPED, north: [0, 1] }));
-    expect([inner(app).index.north, inner(app).index.map!.toMetre]).toEqual([undefined, 1]);
+    expect([inner(app).index.north, inner(app).index.map!.toMetre]).toEqual([0, 1]);
     await lay(
       file(HOUSE, { ...MAPPED, unit: 'm', move: [0, 0, 0] }),
       file(HOUSE, { map: [200000, 500100, 12, 30] }),

@@ -22,7 +22,7 @@ export interface ModelIndexData {
    * 측정하며 찍은 점의 지도 좌표 글과, 겹친 파일의 자리를 견주는 데(42차)만 쓴다 — 화면·측정 값·DXF는 모형 좌표 그대로다
    */
   map?: { unit: string; toMetre: number; digits: number; rows: [MapRow, MapRow, MapRow]; crs?: string };
-  /** 진북이 모형의 +Y에서 시계 반대로 돌아간 각(도, 42차 — TrueNorth가 +Y와 다른 파일만). 다른 파일을 겹칠 때 견준다 */
+  /** 진북이 모형의 +Y에서 시계 반대로 돌아간 각(도, 42차 — TrueNorth를 적은 파일만). 다른 파일을 겹칠 때 견주고, 종이의 방위를 그린다(75차) */
   north?: number;
   /** 공간 트리(IfcProject → Site → Building → Storey → Space → 요소). first/next는 자식 연결 목록, -1 = 없음 */
   tree: { ids: Uint32Array; parent: Int32Array; first: Int32Array; next: Int32Array; cls: Uint16Array; flags: Uint8Array; names: string[] };
