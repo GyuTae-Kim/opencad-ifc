@@ -32,7 +32,7 @@ const dot = (a: Readonly<P2>, b: Readonly<P2>): number => a[0] * b[0] + a[1] * b
 
 /** 두 끝의 밑면을 다르다고 보는 차이(m) */
 const LEVEL = 1e-3;
-/** 지시선의 끝이 제 옆선인지 가를 수 있는 둘레(m) */
+/** 제 옆선인지 다른 설비의 것인지 가를 수 있는 거리(m) */
 const TIP = 0.02;
 
 /** 상자마다 2 m 칸에 나눠 담아, 상자에 닿는 것만 본다 */
@@ -144,12 +144,13 @@ export function ductTags(services: readonly CutElement[], near: readonly CutElem
   const known = new Set(runs.flatMap((r) => [...r.ids]));
   for (const e of plan.ceiling ?? []) if (known.has(e.id)) lay(seams, e.lines);
   else for (const l of [...e.lines, ...e.under]) each(l, (s) => loose.add(boxOf(s), { l: s, id: e.id }));
-  // 재지 못한 것의 속(위에서 본 볼록한 둘레)에 놓인 글은 그것의 크기로 읽힌다
+  // 재지 못한 것의 속(위에서 본 볼록한 둘레)에 놓인 글이나 지시선의 끝은 그것의 크기로 읽힌다
+  const vague = new Shelf<readonly (readonly number[])[]>();
   for (const e of services) {
     if (known.has(e.id)) continue;
     const { P } = soup(e);
     const m = [hullOf(Array.from({ length: P.length / 3 }, (_, i): P2 => [P[i * 3]!, P[i * 3 + 1]!]), LEVEL).flat()];
-    held.add(boxOf(m[0]!), m);
+    for (const shelf of [held, vague]) shelf.add(boxOf(m[0]!), m);
   }
   const others = new Shelf<{ q: Quad; w: Way }>();
   for (const w of ways) ((q) => others.add(boxOf(q.flat()), { q, w }))(quadOf(w, [w.s - w.half, w.v - w.side, w.s + w.half, w.v + w.side]));
@@ -180,19 +181,21 @@ export function ductTags(services: readonly CutElement[], near: readonly CutElem
     for (const g of grids ?? []) lay(axes, g.lines);
 
     const crosses = (w: Way, [x0, y0, x1, y1]: Line, box: Box): boolean => !!within([dot([x0, y0], w.u), dot([x0, y0], w.up), dot([x1, y1], w.u), dot([x1, y1], w.up)], 0, box);
+    /** 상자가 재지 못한 설비의 선에 걸치는지. 그런 것에는 제 글이 없어, 옆선이 겹치거나 가까우면 이 글이 그것의 크기로 읽힌다 */
+    const mixes = (w: Way, box: Box): boolean => loose.some(boxOf(quadOf(w, box).flat()), ({ l, id }) => !w.run.ids.has(id) && crosses(w, l, box));
     /** 상자가 다른 설비에 걸치는지 */
     const met = (w: Way, box: Box): boolean => {
       const q = quadOf(w, box);
-      const b = boxOf(q.flat());
-      return others.some(b, (o) => o.w !== w && !apart(o.q, q)) || loose.some(b, ({ l, id }) => !w.run.ids.has(id) && crosses(w, l, box));
+      return others.some(boxOf(q.flat()), (o) => o.w !== w && !apart(o.q, q)) || mixes(w, box);
     };
+    const inside = (shelf: typeof held, p: P2): boolean => shelf.some([...p, ...p], (r) => r.reduce((on, loop) => on !== inLoop(loop, ...p), false));
     /** 글을 놓을 수 없으면 null, 있으면 걸치는 것이 적을수록 작은 값 */
     const cost = (w: Way, box: Box): number | null => {
       const q = quadOf(w, box);
       const b = boxOf(q.flat());
       const mid = point(w, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2);
       if (met(w, box) || texts.some(b, (t) => !apart(t, q)) || [hard, lines].some((s) => s.some(b, (l) => crosses(w, l, box)))) return null;
-      if (held.some([...mid, ...mid], (r) => r.reduce((on, loop) => on !== inLoop(loop, ...mid), false))) return null;
+      if (inside(held, mid)) return null;
       // 제 토막들의 이음매는 조금만 비킨다: 짧은 토막이 이어진 넓은 덕트에서도 글이 안에 놓이게
       return ([[soft, 0.15], [axes, 0.15], [seams, 0.01]] as const).reduce((n, [s, each]) => n + s.count(b, (l) => crosses(w, l, box)) * each, 0);
     };
@@ -214,6 +217,7 @@ export function ductTags(services: readonly CutElement[], near: readonly CutElem
             if (c === null || (best && c + step * 0.02 + more >= best.cost)) continue;
             // 곁의 글과 제 옆선의 사이나 글 너머에 바로 다른 설비가 있으면 어느 것의 글인지 알 수 없다
             if (v && met(w, v > 0 ? [b[0], w.v + w.side + 2 * LEVEL, b[2], b[3] + size * 0.7] : [b[0], b[1] - size * 0.7, b[2], w.v - w.side - 2 * LEVEL])) continue;
+            if (v && mixes(w, v > 0 ? [b[0], w.v + w.side - TIP, b[2], w.v + w.side + TIP] : [b[0], w.v - w.side - TIP, b[2], w.v - w.side + TIP])) continue;
             best = { s, v: w.v + v, size, cost: c + step * 0.02 + more };
           }
         }
@@ -232,7 +236,10 @@ export function ductTags(services: readonly CutElement[], near: readonly CutElem
                 const [p, q] = [point(w, ...tip), point(w, head, base)];
                 if (texts.some(boxOf([...p, ...q]), (t) => !apart(t, [p, q, q, p]))) continue;
                 if ([[p, q], [q, point(w, head + way * 2 * wide, base)]].some(([a, b]) => ((l: Box) => lines.some(boxOf(l), (o) => meets(l, o)))([...a!, ...b!] as Box))) continue;
-                const all = c + Math.abs(at / w.half) * 0.05 + (to < 0 ? 0.05 : 0) + (met(w, [tip[0] - TIP, tip[1] - TIP, tip[0] + TIP, tip[1] + TIP]) ? 0.5 : 0);
+                // 지시선의 끝이 재지 못한 설비의 옆선이나 속이면 놓지 않는다. 제 글이 있는 설비와 겹친 것(위아래로 놓인 두 관)은 되도록만 비킨다
+                const end: Box = [tip[0] - TIP, tip[1] - TIP, tip[0] + TIP, tip[1] + TIP];
+                if (mixes(w, end) || inside(vague, p)) continue;
+                const all = c + Math.abs(at / w.half) * 0.05 + (to < 0 ? 0.05 : 0) + (met(w, end) ? 0.5 : 0);
                 if (!best || all < best.cost) best = { s, v, size, leader: [tip, [head, base], [head + way * 2 * wide, base]], cost: all };
               }
           if (best) return best;

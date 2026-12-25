@@ -95,6 +95,13 @@ describe('곧은 덕트와 관의 크기와 높이', () => {
     expect(tags.flatMap((a, i) => tags.slice(i + 1).filter((b) => Math.abs(a.at[0] - b.at[0]) < wide(a) + wide(b) && Math.abs(a.at[1] - b.at[1]) < (a.h + b.h) / 2))).toEqual([]);
   });
 
+  it('재지 못한 기기와 옆선이 겹친 덕트의 크기는 그 기기의 것으로 읽히므로 적지 않고 센다. 위아래로 겹친 두 관은 저마다 적는다', async () => {
+    // 폭 1002의 기기와 폭 100의 덕트: 옆선이 1 mm 차이로 겹친 것과, 기기가 0.2 m 물러난 것
+    const near = (gap: number): Part[] => [duct(11, [0, 4810, 2650], [5000, 100, 200]), { ...duct(12, [0, 3909 - gap, 2700], [5000, 1002, 100]), cls: 'IFCUNITARYEQUIPMENT' }];
+    const [on, off, two] = [await draw(near(0)), await draw(near(200)), await draw([pipe(21, [0, 1000, 2800], 3000, 50), pipe(22, [0, 1000, 2600], 3000, 50)])];
+    expect([said(on), on.counts.tags!.tight, said(off), said(two)]).toEqual([[], 1, ['100×200 +2650'], ['Ø100 +2550', 'Ø100 +2750']]);
+  });
+
   it('위층에 적힌 배수관은 바로 아래층의 천장에 한 번 나오고, 높이는 그 층의 바닥에서 잰다', async () => {
     const parts = [
       { ...pipe(11, [0, 1000, -400], 3000, 50), storey: 2 as const }, { ...pipe(12, [0, 2000, 2600], 3000, 40), storey: 2 as const },
