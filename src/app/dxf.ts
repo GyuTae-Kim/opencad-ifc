@@ -88,6 +88,8 @@
  *   · 보와 지붕(-OVHD)처럼 파선으로 하지 않는다: 켠 사람에게는 이 선이 도면의 본론이고, 파선은 다른 설비 밑으로 지나는 데를 말하는 데 쓴다. 겹친 파일의 것은 그 파일의 또렷한 색이다
  *   79차: 다른 층에 적혀 있지만 이 층의 천장에 있는 것도 같은 도면층에(ceiling.ts hangsIn). 글로 적는 크기와 높이(ducttags.ts — 「DXF에 덕트·배관 크기와 높이 넣기」를 켰을 때만)는 <클래스>-DIMS 도면층에, 무엇을 잰 값인지는
  *   IfcDistributionElement-DIMS 도면층에. 겹친 파일의 것은 그 파일의 도면층이라 덕트와 함께 켜고 끈다
+ * 문과 창의 번호(80차 joinerymarks.ts — 「DXF에 창호 번호 넣기」를 켰을 때만): <클래스>-IDEN 도면층에 여섯모와 글로. 켜지 않았으면 도면이 전과 바이트까지 같다. 창호표(joinerysheet.ts)도 같은 도면층을 쓴다: 그림은 <클래스>,
+ *   여는 선은 <클래스>-SWNG, 치수는 <클래스>-DIMS, 칸과 글은 <클래스>-IDEN
  * 방 안 치수(78차 roomdims.ts — 「DXF에 방 안 치수 넣기」를 켰을 때만): 방마다 안쪽 폭과 깊이를 IfcSpace-DIMS 도면층에. 꼴은 격자 치수와 같다. 켜지 않았으면 도면이 전과 바이트까지 같다.
  * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 절단 높이 위 → 문 열림 → 계단 오름 → 켜 사이의 선 → 단면선 → 천장 설비의 가려진 데 → 천장 설비 → 격자 축선 → 격자 치수선 → 벽 치수선(층 사이의 치수선) → 방 안 치수선 → 덕트와 배관의 지시선 → 층 높이의 선 → 방 글자 → 축 이름 → 격자 치수 값 → 벽 치수 값 → 방 안 치수 값 → 덕트와 배관의 크기와 높이 → 층의 이름과 높이.
  * 근거는 Autodesk 「DXF Reference」(AutoCAD DXF 도움말)만 — 읽은 쪽: 「Writing a DXF File」(LTYPE 표는 LAYER 표보다 앞, 끝은 EOF),
@@ -108,9 +110,10 @@ import { PIECE } from './ductgauge';
 import { ductTags, tagNote, type TagCounts } from './ducttags';
 import { isFoot, isRough, sayAt, sayer } from './footinch';
 import { fmtCount, fmtLength, lengthDecimals } from './format';
-import { cutPlan, DRAWING_AXES, drawnId, fileOf, growBounds, ownId, planElements, type CutAxis, type CutElement, type CutOptions, type PlanCut, type PlanLine, type SceneMesh } from './plancut';
+import { cutPlan, DRAWING_AXES, drawnId, fileOf, growBounds, ownId, planElements, toEnd, type CutAxis, type CutElement, type CutOptions, type Paced, type PlanCut, type PlanLine, type SceneMesh } from './plancut';
 import { arrow, stairClimbs } from './planmarks';
 import { gridAxes, gridCuts } from './griddraw';
+import { joineryMarks, type MarkCounts, type MarkSource } from './joinerymarks';
 import { drawLayers } from './layerdraw';
 import { levelSurvey, type Floors, type LevelCounts } from './levelmarks';
 import { roomDims, type RoomCounts } from './roomdims';
@@ -157,6 +160,8 @@ export interface DrawingCounts {
   tags?: TagCounts;
   /** 방 안 치수(78차 — 켰을 때만) */
   inner?: RoomCounts;
+  /** 문과 창의 번호(80차 — 켰을 때만). 문과 창을 묻지 못했으면 null */
+  marks?: MarkCounts | null;
   /** 피트 파일에서 1/32인치로 떨어지지 않아 가장 가까운 값을 적은 치수의 수(76차 — 있을 때만) */
   rough?: number;
   /** 겹친 파일들의 이름(77차 — 있을 때만): 이 도면에 그린 것, 그릴 것이 없던 것, 해석이 멈춰 문 · 방 · 위쪽 파선을 묻지 못한 것 */
@@ -227,6 +232,15 @@ export const tagsText = (c: TagCounts): ['info' | 'warn', string][] => [
   ...(c.odd ? [['info', `덕트·배관·이음쇠 ${fmtCount(c.odd)}개에는 크기를 적지 않았습니다. 이음쇠이거나, 곧지 않거나, 네모나 둥근 모양이 아니거나, 가파르게 서 있거나, 짧아서 어느 쪽이 길이인지 알 수 없는 것입니다.`] as ['info', string]] : []),
   ...(c.tight ? [['warn', `덕트와 배관 ${fmtCount(c.tight)}곳은 글자가 들어갈 자리가 없어 크기와 높이를 적지 않았습니다.`] as ['warn', string]] : []),
 ];
+/** 창호 번호 넣기를 켜고 저장했을 때의 알림들(80차). 붙이지 않은 것은 까닭과 수를 말한다 */
+export const marksText = (c: MarkCounts | null): ['info' | 'warn', string][] =>
+  !c
+    ? [['warn', '해석 기능이 멈춰 문과 창을 묻지 못했습니다. 번호를 붙이지 않았습니다.']]
+    : [
+        c.said ? ['info', `문과 창 ${fmtCount(c.said)}개에 창호표와 같은 번호를 붙였습니다.`] : ['info', '이 도면에 번호를 붙일 문과 창이 없습니다.'],
+        ...(c.unseen ? [['info', `이 층의 문과 창 ${fmtCount(c.unseen)}개는 절단 높이에 걸리지 않거나 형상이 없어 도면에 그려지지 않습니다. 번호도 붙이지 않았습니다.`] as ['info', string]] : []),
+        ...(c.tight ? [['warn', `문과 창 ${fmtCount(c.tight)}개는 자리가 없어 번호를 붙이지 않았습니다.`] as ['warn', string]] : []),
+      ];
 /** 방 안 치수 넣기를 켜고 저장했을 때의 알림들(78차). 넣지 않은 것은 까닭과 수를 말한다 */
 export function innerText(c: RoomCounts, unit: ModelIndexData['lengthUnit']): ['info' | 'warn', string][] {
   const out: ['info' | 'warn', string][] = [];
@@ -247,6 +261,7 @@ export const sizesText = (c: DrawingCounts, unit: ModelIndexData['lengthUnit']):
   ...(c.levels === undefined ? [] : levelsText(c.levels, unit)),
   ...(c.inner ? innerText(c.inner, unit) : []),
   ...(c.tags ? tagsText(c.tags) : []),
+  ...(c.marks === undefined ? [] : marksText(c.marks)),
   ...(c.rough ? [['info', roughText(c.rough)] as ['info', string]] : []),
 ];
 /** 만드는 동안 겹친 파일을 목록에서 뺐을 때(77차): 문과 방을 물을 워커가 없어 반쪽 도면이 된다 */
@@ -444,6 +459,7 @@ function layersOf(cut: PlanCut, mats = hatchLayers(cut)): Map<string, number> {
   if (cut.dims) all.push([0, layerOf(cut.dims.layer, DIM_LAYER)]);
   if (cut.inner) all.push([0, layerOf(cut.inner.layer, DIM_LAYER)]);
   add(cut.tags, DIM_LAYER);
+  add(cut.signs, ROOM_LAYER);
   if (cut.levels) all.push([0, layerOf(cut.levels.layer, ROOM_LAYER)]);
   return new Map(all.map(([id, name]) => [name, fileOf(id)]));
 }
@@ -612,7 +628,7 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   put(0, 'ENDTAB');
   // 글자 모양 Standard(높이 0 = 정하지 않음, 너비 비 1, 글꼴 txt)
   const rooms = cut.rooms ?? [];
-  const styles = [['Standard', 'txt'], ...(rooms.length || cut.dims || cut.inner || cut.tags || cut.levels || grids.some((e) => e.tags.length || e.dims) ? [[ROOM_STYLE, 'arial.ttf']] : [])] as [string, string][];
+  const styles = [['Standard', 'txt'], ...(rooms.length || cut.dims || cut.inner || cut.tags || cut.signs || cut.levels || grids.some((e) => e.tags.length || e.dims) ? [[ROOM_STYLE, 'arial.ttf']] : [])] as [string, string][];
   t = table('STYLE', styles.length);
   for (const [name, font] of styles) {
     record('STYLE', t, 'AcDbTextStyleTableRecord', name);
@@ -761,6 +777,7 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   for (const l of cut.inner?.lines ?? []) draw(l, layerOf(cut.inner!.layer, DIM_LAYER));
   for (const e of cut.tags ?? []) for (const l of e.lines) draw(l, nameOf(e, DIM_LAYER));
   for (const l of cut.levels?.lines ?? []) draw(l, layerOf(cut.levels!.layer, ROOM_LAYER));
+  for (const e of cut.signs ?? []) for (const l of e.lines) draw(l, nameOf(e, ROOM_LAYER));
   const texts: [string, TextLine[]][] = [
     ...rooms.map((e): [string, TextLine[]] => [nameOf(e, ROOM_LAYER), e.lines]),
     ...grids.map((e): [string, TextLine[]] => [nameOf(e, ROOM_LAYER), e.tags]),
@@ -769,6 +786,7 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
     ...(cut.inner ? [[layerOf(cut.inner.layer, DIM_LAYER), cut.inner.texts] as [string, TextLine[]]] : []),
     ...(cut.tags ?? []).map((e): [string, TextLine[]] => [nameOf(e, DIM_LAYER), e.texts]),
     ...(cut.levels ? [[layerOf(cut.levels.layer, ROOM_LAYER), cut.levels.texts] as [string, TextLine[]]] : []),
+    ...(cut.signs ?? []).map((e): [string, TextLine[]] => [nameOf(e, ROOM_LAYER), e.texts]),
   ];
   for (const [layer, list] of texts)
     for (const l of list) {
@@ -930,8 +948,22 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   return [...head, ...body].join('\r\n') + '\r\n';
 }
 
-/** 너머 모서리를 이만큼(ms) 만들 때마다 화면에 차례를 넘긴다 */
+/** 이만큼(ms) 셈할 때마다 화면에 차례를 넘긴다 */
 const SLICE_MS = 50;
+/** 나눠 도는 셈을 끝까지. 쉬는 동안 live()가 거짓이 되면 그치고 null */
+export function pacer(live: () => boolean): <T>(steps: Paced<T>) => Promise<T | null> {
+  let from = performance.now();
+  return async (steps) => {
+    for (;;) {
+      const s = steps.next();
+      if (s.done) return s.value;
+      if (performance.now() - from < SLICE_MS) continue;
+      await new Promise((r) => setTimeout(r));
+      if (!live()) return null;
+      from = performance.now();
+    }
+  };
+}
 
 /** 도형 수와 도형이 놓인 도면층 수 */
 export function planCounts(cut: PlanCut): DrawingCounts {
@@ -970,6 +1002,8 @@ export interface Drawing {
   bare: readonly [number, number, number, number];
   /** sized면 치수를 넣는다(종이에는 거짓이면 격자 치수도 넣지 않는다 — DXF에는 늘 있다). inside면 층 평면에 방 안 치수를(78차), tagged면 그린 천장 설비에 크기와 높이를(79차) 넣는다. 도면의 선과 해치(배열)는 부를 때마다 같은 것이다 */
   dress(sized: boolean, pen?: Lettering, inside?: boolean, tagged?: boolean): Dressed;
+  /** dress와 같은 것을 나눠서(80차 — 글과 치수가 많은 층에서 화면이 멈추지 않게) */
+  dressing(sized: boolean, pen?: Lettering, inside?: boolean, tagged?: boolean): Paced<Dressed>;
 }
 
 /** 요소들에 대해 파일 하나의 워커에 묻는 길: 그 파일의 번호들과, 파일의 차례(0이 처음 연 파일 — 77차) */
@@ -1061,6 +1095,7 @@ export function markTwins(fills: Required<PlanCut>['fills'], toMetre: number): v
  * floors(73차)는 세로로 자른 단면에 높이를 적을 층(levelmarks.ts)
  * scene.files(77차)는 장면에 더한 겹친 파일들의 이름. 그 요소의 번호는 plancut.ts drawnId이고, 문 · 방 · 켜는 파일마다 따로 묻는다
  * ceil(78차)이면 층 평면에 절단 높이 위의 설비를 더한다. 그것만 있어도 도면이다
+ * marks(80차)를 주면 층 평면의 문과 창에 창호표의 번호를 붙인다(null은 묻지 못한 것)
  * layered(71차)를 주면 해치가 있는 요소들의 켜를 받아 나눠 그린다(받는 동안 문서를 바꿨으면 null을 받는다). 주지 않으면 도면이 전과 바이트까지 같다
  */
 export async function drawCut(
@@ -1076,6 +1111,7 @@ export async function drawCut(
   layered?: Ask<(DrawnLayers | null)[]>,
   floors?: Floors,
   ceil = false,
+  marks?: MarkSource | null,
 ): Promise<Drawing | null> {
   // 비스듬한 평면(55차)이면 형상을 그 틀로 옮겨 축 단면으로 자른다
   const F = cut.frame;
@@ -1088,18 +1124,7 @@ export async function drawCut(
   const upright = (cut.axis ?? 2) !== 2 && (!F || Math.hypot(F[2]![0]!, F[2]![1]!) < 1e-7);
   if (F) cut = turnCut(cut, elements);
   const plan = cutPlan(elements, cut);
-  let from = performance.now();
-  /** 나눠 돌린다(그만둘 때는 null) */
-  const run = async <T>(steps: Generator<undefined, T, undefined>): Promise<T | null> => {
-    for (;;) {
-      const s = steps.next();
-      if (s.done) return s.value;
-      if (performance.now() - from < SLICE_MS) continue;
-      await new Promise((r) => setTimeout(r));
-      if (!live()) return null;
-      from = performance.now();
-    }
-  };
+  const run = pacer(live);
   const seen = await run(beyondSteps(elements, cut));
   if (!seen) return null;
   Object.assign(plan, seen);
@@ -1167,43 +1192,53 @@ export async function drawCut(
   const digits = coordDecimals(cut.toMetre);
   const said_ = said?.rooms ? roomSurvey(spaces, cut, said, () => around(plan, cut)) : null;
   /** 치수를 잴 벽들: 켜를 나누기 전의 잘린 면. 두 파일이 같은 자리에 적은 것은 하나로(77차) */
-  const solid = (): Parameters<typeof wallSurvey>[0] => {
+  const solid = (): Parameters<typeof wallsOf>[0] => {
     const twins = new Set(fills.flatMap((e) => (e.twin ? [e.id] : [])));
     return twins.size ? { ...plan, elements: plan.elements.filter((e) => !twins.has(e.id)), fills: fills.filter((e) => !e.twin) } : { ...plan, fills };
   };
   // 바깥벽 치수는 이 벽들에서, 층 높이는 단면의 바깥에. 재는 일은 치수를 처음 넣을 때 한 번만 한다
-  let read: ReturnType<typeof wallsOf> | undefined;
-  const wallsIn = (): ReturnType<typeof wallsOf> => (read === undefined ? (read = wallsOf(solid(), cut, digits)) : read);
-  let walls: ReturnType<typeof wallSurvey> | undefined;
-  let inners: ReturnType<typeof roomDims> | undefined;
+  const wallsIn = onceEven(() => wallsOf(solid(), cut, digits));
+  const walls = onceEven(function* () {
+    return yield* wallSurvey(plan, yield* wallsIn());
+  });
+  const inners = onceEven(function* () {
+    return yield* roomDims({ ...plan, fills, grids: cut.grids?.length ? gridAxes(cut.grids, cut) : undefined }, yield* wallsIn(), said_?.list ?? []);
+  });
+  const marker = onceEven(() => joineryMarks({ ...plan, fills }, cut, F, marks!, include));
   let heights: ReturnType<typeof levelSurvey> | undefined;
-  let tagger: ReturnType<typeof ductTags> | undefined;
-  return {
+  // 숨긴 이음쇠도 덕트의 끝을 말한다
+  const tagger = onceEven(() => ductTags(services, gather((id) => !include(id) && PIECE.test(layer(id))), { ...plan, fills }, cut, cut.z - PLAN_CUT_HEIGHT, digits));
+  const drawing: Drawing = {
     cut,
     bare,
-    dress(sized, pen = PLAIN, inside = false, tagged = false) {
+    dress: (...how) => toEnd(drawing.dressing(...how)),
+    *dressing(sized, pen = PLAIN, inside = false, tagged = false) {
       const out: PlanCut = { ...plan };
       let brief = 0;
       if (said_) {
         const { texts, tight, brief: few } = said_(pen);
         Object.assign(out, { rooms: texts, tight });
         brief = few;
+        yield;
       }
       if (pen.least && plan.climbs) out.climbs = plan.climbs.map((e) => ({ ...e, lines: arrow(e.lines[0]!.points, pen.size / (cut.toMetre > 0 ? cut.toMetre : 1)) }));
       // 격자(층 평면이면 치수까지): 단면의 축선은 형상의 도면 범위를 가로지른다
       if (cut.grids?.length) out.grids = symbols ? gridAxes(cut.grids, cut, sized || !pen.least ? digits : undefined, pen) : gridCuts(cut.grids, cut, bare, pen);
       // 격자의 이름과 치수를 비켜
-      const made = sized && symbols ? (walls === undefined ? (walls = wallSurvey(solid(), cut, digits, wallsIn())) : walls)?.(out.grids, pen) : null;
+      const outside = sized && symbols ? yield* walls() : null;
+      const made = outside && (yield* outside(out.grids, pen));
       if (made?.sides) out.dims = made;
       const levels = sized && storeys.length && said?.levels ? (heights ??= levelSurvey(plan, fills, elements, scene.products, layer, said.levels, floors!, cut, digits))(out.grids, pen) : null;
       if (levels?.counts.marks) Object.assign(out, { levels: levels.tags, ...(levels.dims.texts.length ? { dims: levels.dims } : {}) });
-      const inner = inside && symbols ? (inners ??= roomDims({ ...plan, fills, grids: cut.grids?.length ? gridAxes(cut.grids, cut) : undefined }, wallsIn(), said_?.list ?? []))(pen, out.rooms, out.grids) : null;
+      const inner = inside && symbols ? yield* (yield* inners())(pen, out.rooms, out.grids) : null;
       if (inner?.dims.texts.length) out.inner = inner.dims;
-      // 숨긴 이음쇠도 덕트의 끝을 말한다
-      const marked = tagged && ceiling ? (tagger ??= ductTags(services, gather((id) => !include(id) && PIECE.test(layer(id))), { ...plan, fills }, cut, cut.z - PLAN_CUT_HEIGHT, digits))(pen, out) : null;
+      const marked = tagged && ceiling ? yield* (yield* tagger())(pen, out) : null;
+      yield;
       if (marked?.tags.length) out.tags = marked.tags;
+      const plates = marks && symbols ? yield* (yield* marker())(pen, out) : null;
+      if (plates?.signs.length) out.signs = plates.signs;
       const b: [number, number, number, number] = [...bare];
-      for (const l of [...(out.grids ?? []).flatMap((e) => [...e.lines, ...(e.leads ?? []), ...(e.dims?.lines ?? [])]), ...(out.dims?.lines ?? []), ...(out.inner?.lines ?? []), ...(out.tags ?? []).flatMap((e) => e.lines), ...(out.levels?.lines ?? [])]) growBounds(b, l.points);
+      for (const l of [...(out.grids ?? []).flatMap((e) => [...e.lines, ...(e.leads ?? []), ...(e.dims?.lines ?? [])]), ...(out.dims?.lines ?? []), ...(out.inner?.lines ?? []), ...(out.tags ?? []).flatMap((e) => e.lines), ...(out.signs ?? []).flatMap((e) => e.lines), ...(out.levels?.lines ?? [])]) growBounds(b, l.points);
       const growText = (l: TextLine): void => {
         const [c, s] = turnOf(l).map(Math.abs) as [number, number];
         const [w, h] = [(l.width * c + l.height * s) / 2, (l.width * s + l.height * c) / 2];
@@ -1226,12 +1261,22 @@ export async function drawCut(
           ...(ceiling === undefined ? {} : { ceiling }),
           ...(inner ? { inner: inner.counts } : {}),
           ...(marked ? { tags: marked.counts } : {}),
+          ...(marks === undefined || !symbols ? {} : { marks: plates?.counts ?? null }),
           ...(sized && symbols ? { walls: { sides: made?.sides ?? 0, values: made?.texts.length ?? 0, bare: made?.bare ?? 0, loose: made?.loose ?? 0 } } : {}),
           ...(sized && floors && !symbols && (levels || !upright) ? { levels: levels?.counts ?? null } : {}),
           ...(met ? { over: { drawn: plan.files!.filter((_, i) => met.has(i + 1)), bare: plan.files!.filter((_, i) => !met.has(i + 1) && !mute.has(i + 1)), mute: plan.files!.filter((_, i) => mute.has(i + 1)) } } : {}),
         },
       };
     },
+  };
+  return drawing;
+}
+
+/** 나눠 도는 셈을 한 번만 하고 답을 기억한다. 도중에 그만둔 셈은 다음에 처음부터 한다 */
+function onceEven<T>(make: () => Paced<T>): () => Paced<T> {
+  let kept: { v: T } | undefined;
+  return function* () {
+    return (kept ??= { v: yield* make() }).v;
   };
 }
 
@@ -1254,14 +1299,16 @@ function around(plan: PlanCut, cut: CutOptions): Around {
   return { solid: (plan.fills ?? []).flatMap((e) => e.regions.map((r) => r[0]!)), loose };
 }
 
-/** 도면 하나를 DXF 글까지(17차). ceil과 inside(78차)는 천장 설비와 방 안 치수, tagged(79차)는 그 설비의 크기와 높이. sized(72차)가 참이면 치수를 더한다: 층 평면에는 바깥벽의 치수(walldims.ts), 세로로 자른 단면에는 층 높이(73차). 거짓이면 도면이 전과 바이트까지 같다. 나머지 인자는 drawCut */
-export async function cutDxf(...[scene, include, layer, cut, live, symbols, above, rooms, named, layered, sized = false, floors, ceil = false, inside = false, tagged = false]: [...DrawArgs, sized?: boolean, floors?: Floors, ceil?: boolean, inside?: boolean, tagged?: boolean]): Promise<{ text: string; counts: DrawingCounts } | null> {
-  const d = await drawCut(scene, include, layer, cut, live, symbols, above, rooms, named, layered, sized ? floors : undefined, ceil);
+/** 도면 하나를 DXF 글까지(17차). ceil과 inside(78차)는 천장 설비와 방 안 치수, tagged(79차)는 그 설비의 크기와 높이, marks(80차)는 문과 창의 번호. sized(72차)가 참이면 치수를 더한다: 층 평면에는 바깥벽의 치수(walldims.ts), 세로로 자른 단면에는 층 높이(73차). 거짓이면 도면이 전과 바이트까지 같다. 나머지 인자는 drawCut */
+export async function cutDxf(...[scene, include, layer, cut, live, symbols, above, rooms, named, layered, sized = false, floors, ceil = false, inside = false, tagged = false, marks]: [...DrawArgs, sized?: boolean, floors?: Floors, ceil?: boolean, inside?: boolean, tagged?: boolean, marks?: MarkSource | null]): Promise<{ text: string; counts: DrawingCounts } | null> {
+  const d = await drawCut(scene, include, layer, cut, live, symbols, above, rooms, named, layered, sized ? floors : undefined, ceil, marks);
   if (!d) return null;
-  const { plan, counts } = d.dress(sized, PLAIN, inside, tagged);
+  const got = await pacer(live ?? (() => true))(d.dressing(sized, PLAIN, inside, tagged));
+  if (!got) return null;
+  const { plan, counts } = got;
   return { text: planDxf(plan, cut.toMetre), counts };
 }
-type DrawArgs = Parameters<typeof drawCut> extends [...infer A, floors?: Floors, ceil?: boolean] ? A : never;
+type DrawArgs = Parameters<typeof drawCut> extends [...infer A, floors?: Floors, ceil?: boolean, marks?: MarkSource | null] ? A : never;
 
 /** 저장할 DXF 하나(18차 — 앱 saveCutDxf가 받는다): 자를 평면, 파일 이름 꼬리(<원본 이름>-<꼬리>.dxf), 잘린 형상이 없을 때 알림, 저장한 뒤 알림 */
 export interface DxfJob {

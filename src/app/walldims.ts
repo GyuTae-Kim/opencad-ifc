@@ -18,7 +18,7 @@ import type { ExpressId } from '../contracts';
 import { inLoop, loopArea } from './beyond';
 import { acrossOf, chainsOf, DIM, TICK, type Mark, type View } from './chains';
 import { sayer } from './footinch';
-import type { CutOptions, PlanCut, PlanLine } from './plancut';
+import { toEnd, type CutOptions, type Paced, type PlanCut, type PlanLine } from './plancut';
 import { PLAIN, type Lettering, type TextLine } from './roomtext';
 
 /** 바깥벽 치수: 선과 값, 치수를 둔 쪽의 수 · 바깥벽인데 두지 못한 면의 수(형상이 닫히지 않은 벽까지) · 건물을 두르지 않는 벽의 수 */
@@ -128,6 +128,8 @@ export function edgesOf(regions: readonly (readonly (readonly number[])[])[], id
   });
 }
 
+/** 칸을 이만큼 볼 때마다 쉰다 */
+const PACE = 2 ** 18;
 /** 바깥과 건물을 가르는 칸(맨 위 주석). fine이면(78차 — 방을 찾을 때) 칸을 긴 변이 아니라 넓이에 맞춘다: 길쭉한 큰 건물에서도 방의 벽이 갈리게 */
 export class Ground {
   private readonly cell: number;
@@ -140,7 +142,7 @@ export class Ground {
   private readonly part: Int32Array;
   /** 덩어리마다 속의 빈칸 넓이(m²) */
   readonly rooms: number[] = [];
-  constructor(segs: readonly Seg[], solid: readonly (readonly (readonly number[])[])[], fine = false) {
+  private constructor(segs: readonly Seg[], fine: boolean) {
     const box = [Infinity, Infinity, -Infinity, -Infinity];
     for (const [p, q] of segs) for (const [x, y] of [p, q]) (box[0] = Math.min(box[0]!, x)), (box[1] = Math.min(box[1]!, y)), (box[2] = Math.max(box[2]!, x)), (box[3] = Math.max(box[3]!, y));
     const [wide, tall] = [box[2]! - box[0]!, box[3]! - box[1]!];
@@ -148,10 +150,22 @@ export class Ground {
     [this.x0, this.y0] = [box[0]! - 2.5 * c, box[1]! - 2.5 * c];
     [this.w, this.h] = [Math.ceil((box[2]! - this.x0) / c) + 3, Math.ceil((box[3]! - this.y0) / c) + 3];
     this.at = new Uint8Array(this.w * this.h);
-    for (const s of segs) this.mark(s);
-    for (const region of solid) this.fill(region);
-    this.flood();
-    this.part = this.join();
+    this.part = new Int32Array(this.at.length);
+  }
+  /** 나눠 짓는다(80차 — 칸이 4백만 개까지다) */
+  static *of(segs: readonly Seg[], solid: readonly (readonly (readonly number[])[])[], fine = false): Paced<Ground> {
+    const g = new Ground(segs, fine);
+    for (const [i, s] of segs.entries()) {
+      if (i % 1024 === 1023) yield;
+      g.mark(s);
+    }
+    for (const [i, region] of solid.entries()) {
+      if (i % 256 === 255) yield;
+      g.fill(region);
+    }
+    yield* g.flood();
+    yield* g.join();
+    return g;
   }
   /** 선분이 지나는 칸을 모두: 스치기만 한 칸을 빼면 비스듬한 벽에 바짝 붙어 지나는 눈길이 그 칸을 방으로 본다 */
   private mark([p, q]: Seg): void {
@@ -188,11 +202,12 @@ export class Ground {
       for (let i = 0; i + 1 < hits.length; i += 2) for (let x = Math.max(0, Math.ceil(hits[i]!)); x <= Math.min(this.w - 1, hits[i + 1]!); x++) visit(r * this.w + x);
     }
   }
-  private flood(): void {
+  private *flood(): Paced<void> {
     const { at, w } = this;
     const todo = [0];
     at[0] = 2;
-    while (todo.length) {
+    for (let n = 1; todo.length; n++) {
+      if (n % PACE === 0) yield;
       const i = todo.pop()!;
       const x = i % w;
       for (const [n, ok] of [[i - 1, x > 0], [i + 1, x < w - 1], [i - w, i >= w], [i + w, i + w < at.length]] as const)
@@ -200,26 +215,27 @@ export class Ground {
     }
   }
   /** 바깥이 아닌 칸들을 여덟 이웃으로 이은 덩어리의 번호(1부터) */
-  private join(): Int32Array {
-    const { at, w } = this;
-    const part = new Int32Array(at.length);
+  private *join(): Paced<void> {
+    const { at, w, part } = this;
     this.rooms.push(0);
     // 둘레의 칸은 모두 바깥이라 이웃이 배열 밖으로 나가지 않는다
     const around = [-w - 1, -w, -w + 1, -1, 1, w - 1, w, w + 1];
+    let n = 0;
     for (let s = 0; s < at.length; s++) {
+      if (++n % PACE === 0) yield;
       if (at[s] === 2 || part[s]) continue;
       const own = this.rooms.length;
       let empty = 0;
       const todo = [s];
       part[s] = own;
       while (todo.length) {
+        if (++n % PACE === 0) yield;
         const i = todo.pop()!;
         if (!at[i]) empty++;
         for (const d of around) if (at[i + d] !== 2 && !part[i + d]) (part[i + d] = own), todo.push(i + d);
       }
       this.rooms.push(empty * this.cell * this.cell);
     }
-    return part;
   }
   /** 칸 한 변의 길이(m)와, 칸 i의 가운데 */
   get size(): number {
@@ -229,11 +245,12 @@ export class Ground {
     return [this.x0 + ((i % this.w) + 0.5) * this.cell, this.y0 + (Math.floor(i / this.w) + 0.5) * this.cell];
   }
   /** 벽과 막는 것으로 나뉜 건물 속의 빈칸들(78차 — 방): 칸마다의 번호(0은 방이 아님)와, 번호마다의 칸들. 넓이가 least(m²)에 못 미치는 것은 뺀다 */
-  inner(least: number): { of: Int32Array; cells: number[][] } {
+  *inner(least: number): Paced<{ of: Int32Array; cells: number[][] }> {
     const { at, w, part } = this;
     const of = new Int32Array(at.length);
     const cells: number[][] = [[]];
     for (let s = 0; s < at.length; s++) {
+      if (s % PACE === PACE - 1) yield;
       if (at[s] || of[s] || this.rooms[part[s]!]! < 1) continue;
       const own = cells.length;
       const list = [s];
@@ -560,7 +577,10 @@ export function apart(a: Quad, b: Quad): boolean {
 }
 
 /** 층 평면(plan — 해치 영역과 단면선, 이미 놓은 격자와 문 열림)의 바깥벽 치수. 벽이 하나도 없으면 null. digits는 도면 좌표의 소수 자리(dxf.ts coordDecimals) */
-export const wallDims = (plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | 'grids'>, cut: Pick<CutOptions, 'shift' | 'toMetre'>, digits: number): WallDims | null => wallSurvey(plan, cut, digits)?.(plan.grids) ?? null;
+export const wallDims = (plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | 'grids'>, cut: Pick<CutOptions, 'shift' | 'toMetre'>, digits: number): WallDims | null => {
+  const lay = toEnd(wallSurvey(plan, toEnd(wallsOf(plan, cut, digits))));
+  return lay && toEnd(lay(plan.grids));
+};
 
 /** 벽이 향하는 한쪽: none은 치수를 두지 않으면 두지 못한 것으로 셀 면의 수, study는 잰 것(치수가 될 자리가 둘이 안 되면 null) */
 interface Way {
@@ -602,7 +622,7 @@ export interface Walls {
 const pairs = (p: readonly number[]): P2[] => Array.from({ length: p.length / 2 }, (_, i) => [p[i * 2]!, p[i * 2 + 1]!]);
 
 /** 층의 벽과 기둥을 읽는다. 벽이 하나도 없으면 null. digits는 도면 좌표의 소수 자리(dxf.ts coordDecimals) */
-export function wallsOf(plan: Pick<PlanCut, 'elements' | 'fills'>, cut: Pick<CutOptions, 'shift' | 'toMetre'>, digits: number): Walls | null {
+export function* wallsOf(plan: Pick<PlanCut, 'elements' | 'fills'>, cut: Pick<CutOptions, 'shift' | 'toMetre'>, digits: number): Paced<Walls | null> {
   const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
   const solids = (plan.fills ?? []).filter((e) => WALL.test(e.layer) || COLUMN.test(e.layer));
   const first = solids.find((e) => WALL.test(e.layer));
@@ -611,16 +631,18 @@ export function wallsOf(plan: Pick<PlanCut, 'elements' | 'fills'>, cut: Pick<Cut
   const metre = (p: readonly number[]): number[] => p.map((v, i) => (v - (i % 2 ? oy : ox)) * k);
   const regions: number[][][] = [];
   const edges = solids.flatMap((e) => edgesOf(e.regions.map((r) => (regions.push(r.map(metre)), regions[regions.length - 1]!)), e.id, regions.length - e.regions.length, WALL.test(e.layer)));
+  yield;
   const solid = solidAt(regions);
   let gaps = gapsOf(edges, solid);
+  yield;
   // 창 · 문 · 커튼월과, 닫히지 않아 속을 모르는 벽의 선
   const filled = new Set(solids.map((e) => e.id));
   const open = new Set(plan.elements.filter((e) => WALL.test(e.layer) && e.lines.some((l) => !l.closed)).map((e) => e.id));
   const fillers = plan.elements.flatMap((e): Seg[] =>
     FILLER.test(e.layer) || WALL.test(e.layer) ? e.lines.filter((l) => FILLER.test(e.layer) || !l.closed || !filled.has(e.id)).flatMap((l) => { const p = pairs(metre(l.points)); return p.flatMap((q, i): Seg[] => (i ? [[p[i - 1]!, q]] : l.closed ? [[p[p.length - 1]!, q]] : [])); }) : [],
   );
-  const shut = (list: readonly Gap[]): Ground => new Ground([...edges.map((e): Seg => [e.p, e.q]), ...fillers, ...list.flatMap((g) => g.sides)], regions);
-  let ground = shut(gaps);
+  const shut = (list: readonly Gap[]): Paced<Ground> => Ground.of([...edges.map((e): Seg => [e.p, e.q]), ...fillers, ...list.flatMap((g) => g.sides)], regions);
+  let ground = yield* shut(gaps);
   // 움푹 들어간 자리의 어귀(73차): 밖에서 볼 때 벽이 틈을 끼고 더 들어가고, 창 · 문이 없고, 그 안이 건물의 작은 쪽이고 모두 그 벽으로 둘렸으면 개구부가 아니라 바깥이다(칸막이로 나눈 차고의 어귀는 개구부다)
   const nook = ({ id, sides: [[a, b], [c, d]], deep }: Gap): boolean =>
     !fillers.some(([p, q]) => [0.02, 0.25, 0.5, 0.75, 0.98].some((t) => inLoop([...a, ...b, ...d, ...c], p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))) &&
@@ -630,8 +652,9 @@ export function wallsOf(plan: Pick<PlanCut, 'elements' | 'fills'>, cut: Pick<Cut
       const inside = ground.open(near, [0 - n[0], 0 - n[1]]) ? ground.nook(ground.ahead(far, n)) : null;
       return !!inside && !edges.some((e) => e.id !== id && inside.has(ground.ahead(mid([e.p, e.q]), e.n)));
     });
+  yield;
   const real = gaps.filter((g) => !g.deep.length || !nook(g));
-  if (real.length < gaps.length) [gaps, ground] = [real, shut(real)];
+  if (real.length < gaps.length) [gaps, ground] = [real, yield* shut(real)];
   /** 좌표의 반올림이 0.1 mm에 보일 만큼 장면의 원점에서 먼 층은 한 자리 덜 적는다 */
   const reach = edges.reduce((m, e) => Math.max(m, Math.abs(e.p[0] + ox * k - (cut.shift[0] ?? 0)), Math.abs(e.p[1] + oy * k - (cut.shift[1] ?? 0))), 0);
   const blur = reach * 2 ** -21;
@@ -641,9 +664,9 @@ export function wallsOf(plan: Pick<PlanCut, 'elements' | 'fills'>, cut: Pick<Cut
 
 /**
  * 벽을 한 번 재고, 격자와 글자의 크기를 받아 치수를 놓는 함수를 돌려준다(75차 — 종이에는 축척마다 다시 놓는다. 벽을 재는 일은 되풀이하지 않는다). 벽이 하나도 없으면 null.
- * read는 층의 벽을 이미 읽었으면 그것
+ * read는 층의 벽(wallsOf)
  */
-export function wallSurvey(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings'>, cut: Pick<CutOptions, 'shift' | 'toMetre'>, digits: number, read = wallsOf(plan, cut, digits)): ((grids: PlanCut['grids'], pen?: Lettering) => WallDims) | null {
+export function* wallSurvey(plan: Pick<PlanCut, 'swings'>, read: Walls | null): Paced<((grids: PlanCut['grids'], pen?: Lettering) => Paced<WallDims>) | null> {
   if (!read) return null;
   const { k, ox, oy, edges, solid, gaps, fillers, open, ground, metre, say } = read;
   // 건물마다
@@ -657,6 +680,7 @@ export function wallSurvey(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings'>,
   const [firm, loose] = [false, true].map((x) => new Set(edges.filter((e) => e.wall && lone(e) === x).map((e) => e.id))) as [Set<ExpressId>, Set<ExpressId>];
   const houses: { others: Quad[]; bent: number; ways: Way[] }[] = [];
   for (const [body, own] of bodies) {
+    yield;
     if (ground.rooms[body]! < 1) continue;
     const walls = own.filter((e) => e.wall);
     const inside = (p: P2): boolean => ground.body(p) === body;
@@ -730,7 +754,7 @@ export function wallSurvey(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings'>,
     });
   }
 
-  return (grids, pen = PLAIN) => {
+  return function* (grids, pen = PLAIN) {
     const [dim, tick] = [DIM * pen.size, TICK * pen.size];
     const out: WallDims = { layer: 'IfcWall', lines: [], texts: [], sides: 0, bare: open.size, loose: [...loose].filter((id) => !firm.has(id)).length };
     const boxed = (l: TextLine): Quad => {
@@ -748,6 +772,7 @@ export function wallSurvey(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings'>,
       out.bare += bent;
       const done: P2[] = [];
       for (const way of ways) {
+        yield;
         const { V } = way;
         const { n } = V;
         const seen = done.some((d) => dot(d, n) > 0 && Math.abs(cross(d, n)) < NEAR) ? null : way.study();

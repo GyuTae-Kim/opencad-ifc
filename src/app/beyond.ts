@@ -34,9 +34,11 @@ import {
   overlaps,
   simplify,
   straddles,
+  toEnd,
   type CutElement,
   type CutMesh,
   type CutOptions,
+  type Paced,
   type PlanCut,
 } from './plancut';
 
@@ -339,11 +341,7 @@ type Beyond = Required<Pick<PlanCut, 'fills' | 'beyond'>>;
 
 /** beyondSteps를 끝까지 한 번에 */
 export function lookBeyond(elements: readonly CutElement[], opts: CutOptions): Beyond {
-  const steps = beyondSteps(elements, opts);
-  for (;;) {
-    const s = steps.next();
-    if (s.done) return s.value;
-  }
+  return toEnd(beyondSteps(elements, opts));
 }
 
 /**
@@ -352,7 +350,7 @@ export function lookBeyond(elements: readonly CutElement[], opts: CutOptions): B
  * only를 주면 그 요소들만 너머 모서리를 그리고 가린다(20차 층 평면 절단 높이 위의 보·지붕 — 다른 요소는 잘린 면과 단면선만 가린다).
  * veil(21차)은 only에 더해 뒤를 가리기만 하는 요소들(모서리는 그리지 않고 겹친 선을 고를 때도 빼 둔다 — 층 사이의 바닥 슬래브)
  */
-export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, only?: ReadonlySet<ExpressId>, veil?: ReadonlySet<ExpressId>): Generator<undefined, Beyond, undefined> {
+export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, only?: ReadonlySet<ExpressId>, veil?: ReadonlySet<ExpressId>): Paced<Beyond> {
   const axis = opts.axis ?? 2;
   const side = cutSide(opts);
   const [ua, va] = DRAWING_AXES[axis]!;

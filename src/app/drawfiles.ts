@@ -13,7 +13,7 @@
  * - 일의 양: 요소의 수, 겹친 격자의 축 × 앞 파일들의 축
  */
 import type { Mesh3d } from 'opencad-viewer3d';
-import { TREE_SPACE, type DrawnLayers, type ExpressId, type GridLines, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols } from '../contracts';
+import { TREE_SPACE, type DrawnLayers, type ExpressId, type GridLines, type Joinery, type JoineryList, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols } from '../contracts';
 import { into, sameLevel, seated, seatedBox, type Box, type Frame } from './align';
 import type { ModelClient, Watch } from './client';
 import { gridsOn } from './gridlayer';
@@ -27,7 +27,7 @@ type Storey = ModelIndexData['storeys'][number];
 export interface Draft {
   name: string;
   tree: TreeModel;
-  client: Pick<ModelClient, 'planSymbols' | 'layers'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery'>;
   index: Pick<ModelIndexData, 'storeys' | 'grids'>;
   /** 파일에 적힌 자리의 그물과 상자(실까지)와, 거기서 지금 자리로 */
   raw: { meshes: readonly Mesh3d[]; boxes: ReadonlyMap<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }> };
@@ -151,10 +151,27 @@ export class DrawFiles {
 
   /** 요소가 든 그 파일의 층의 높이(처음 연 파일의 모형 좌표 — 79차). 층에 들지 않았으면 없다 */
   floorOf(drawn: ExpressId): number | undefined {
+    return this.storeyOf(drawn)?.elevation;
+  }
+  /** 요소가 든 그 파일의 층(높이는 처음 연 파일의 모형 좌표) */
+  storeyOf(drawn: ExpressId): Storey | undefined {
     const { tree, index, rise } = this.file(drawn);
     const [at] = floorsOf(index.storeys, tree).of(ownId(drawn));
     const s = at === undefined ? undefined : index.storeys.find((x) => x.id === at);
-    return s && s.elevation + rise;
+    return s && { ...s, elevation: s.elevation + rise };
+  }
+  /** 요소와 그 부품들의 도면 번호(80차) */
+  partsOf(drawn: ExpressId): ExpressId[] {
+    const { tree } = this.file(drawn);
+    const n = tree.nodeOf(ownId(drawn));
+    return n >= 0 ? tree.subtreeIds(n).map((id) => drawnId(fileOf(drawn), id)) : [drawn];
+  }
+  /** 파일마다의 문과 창(80차 — 맞춘 자리로. 번호는 그 파일의 것). 워커가 멈춘 파일은 null */
+  joinery(): Promise<(JoineryList | null)[]> {
+    return Promise.all(this.now.files.map(async ({ client, at }) => {
+      const got = await client.joinery().catch(() => null);
+      return got && { ...got, items: got.items.map((i) => seatJoinery(i, at)) };
+    }));
   }
 
   /** 덧그림 자료를 그 파일의 워커에. 멈췄으면 null */
@@ -205,6 +222,12 @@ export class DrawFiles {
       housed: (id) => all[fileOf(id) - 1]?.floors.housed(ownId(id)) ?? own.housed(id),
     };
   }
+}
+
+/** 문과 창의 축과 개구부를 맞춘 자리로(80차) */
+export function seatJoinery(i: Joinery, f: Frame): Joinery {
+  const three = (l: readonly number[], to: (p: number[]) => readonly number[]): number[] => l.flatMap((_, k) => (k % 3 ? [] : to(l.slice(k, k + 3))));
+  return { ...i, ...(i.axes ? { axes: three(i.axes, ([x, y, z]) => [f.c * x! - f.s * y!, f.s * x! + f.c * y!, z!]) } : {}), ...(i.opening ? { opening: three(i.opening, (p) => into(f, p)) } : {}) };
 }
 
 /** 켜의 자리(그 파일의 장면 좌표)를 맞춘 자리로 */

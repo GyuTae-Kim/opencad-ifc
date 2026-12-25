@@ -5,7 +5,7 @@
  * 형상은 묶음마다 잠깐씩 쉬어 취소 메시지를 받을 틈을 둔다. 큰 파일이면 도우미 워커들과 나눠 만든다(74차 — crew.ts). 형상을 묻는 다른 것
  * (수량·간섭·견주기 등)은 이 워커 혼자 답한다.
  */
-import type { EditCommand, ExpressId, ExtrasPart, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, ModelId, ModelIndexData, PropPath, Query, ToModel } from '../contracts';
+import type { EditCommand, ExpressId, ExtrasPart, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, JoineryList, ModelId, ModelIndexData, PropPath, Query, ToModel } from '../contracts';
 import type { WorkerLike } from '../app/client';
 import { createStore, IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
 import { buildModelIndex, colorBy, colorTargets, elementInfo, groupLists, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search, ties, trueNorth } from '../ifc/model';
@@ -19,7 +19,7 @@ import type { QuantityBook } from './quantity';
 type IdsQuery = Extract<Query, { q: 'idsFind' | 'idsCheck' }>;
 type MeasureQuery = Extract<Query, { q: 'measure' | 'overlap' | 'solids' | 'layers' }>;
 type MergeQuery = Extract<Query, { q: 'merge' }>;
-type ExtrasQuery = Extract<Query, { q: 'extras' }>;
+type ExtrasQuery = Extract<Query, { q: 'extras' | 'joinery' }>;
 export type Post = (msg: FromModel | FromGeom, transfer?: Transferable[]) => void;
 
 /** 한 묶음의 시간 상한(ms) — 넘으면 보내고 잠깐 쉰다 */
@@ -89,7 +89,7 @@ export class ModelSession {
           }
         case 'query': {
           const { q } = msg;
-          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' || q.q === 'overlap' || q.q === 'solids' || q.q === 'layers' ? await this.measure(q) : q.q === 'merge' ? await this.merge(q) : q.q === 'extras' ? await this.extras(q) : ((await this.gauged(q)) ?? this.query(q));
+          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' || q.q === 'overlap' || q.q === 'solids' || q.q === 'layers' ? await this.measure(q) : q.q === 'merge' ? await this.merge(q) : q.q === 'extras' ? await this.extras(q) : q.q === 'joinery' ? await this.joinery() : ((await this.gauged(q)) ?? this.query(q));
           return this.post({ t: 'result', req, value }, q.q === 'meshes' ? batchTransfers(value as GeometryBatch) : transfersOf(this.lastTransfer));
         }
         case 'edit':
@@ -302,10 +302,23 @@ export class ModelSession {
   }
 
   /** GLB에 더할 속성(61차): 처음 쓸 때 나눠 받는다 */
-  private async extras(q: ExtrasQuery): Promise<ExtrasPart> {
+  private async extras(q: Extract<ExtrasQuery, { q: 'extras' }>): Promise<ExtrasPart> {
     const { extrasOf } = await import('../ifc/model/extras');
     this.lastTransfer = undefined;
     return extrasOf(this.need().store, q.ids);
+  }
+
+  /** 창호표와 평면의 번호에 쓸 문과 창(80차): 처음 쓸 때 나눠 받는다 */
+  private async joinery(): Promise<JoineryList> {
+    const { joineryOf } = await import('../ifc/model/joinery');
+    const doc = this.need();
+    this.lastTransfer = undefined;
+    return joineryOf(doc.store, doc.geom, (id) => this.placed(id), modelUnits(doc.store).toMetre);
+  }
+  /** 요소 배치의 세계 행렬(풀지 못하면 null) */
+  private placed(id: ExpressId): ArrayLike<number> | null {
+    const { store } = this.need();
+    return refOf(store.attr(id, 'ObjectPlacement')) ? safe(() => productMatrix(store, id)) : null;
   }
 
   /** 형상에서 셈한 수량(53차): 셈은 처음 쓸 때 나눠 받는다 */
@@ -369,7 +382,7 @@ export class ModelSession {
         return planSymbols(
           doc.store,
           q.ids,
-          (id) => (refOf(doc.store.attr(id, 'ObjectPlacement')) ? safe(() => productMatrix(doc.store, id)) : null),
+          (id) => this.placed(id),
           modelUnits(doc.store).toMetre,
         );
       case 'members':

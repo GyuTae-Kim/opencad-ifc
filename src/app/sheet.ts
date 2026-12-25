@@ -64,12 +64,12 @@ export interface Placed {
 export interface Laid extends Dressed, Placed {}
 /** 도면의 범위 [왼쪽, 아래, 오른쪽, 위] */
 export type Bounds = readonly [number, number, number, number];
-/** 여러 쪽을 한 파일에 적을 때 쪽끼리 맞추는 것(76차): 채움을 정하는 재질의 차례, 재질 줄이 가장 많은 쪽의 줄 수, 종이의 가운데에 놓을 자리(도면 좌표), 쪽 번호와 쪽의 수 */
+/** 여러 쪽을 한 파일에 적을 때 쪽끼리 맞추는 것(76차): 채움을 정하는 재질의 차례, 재질 줄이 가장 많은 쪽의 줄 수, 종이의 가운데에 놓을 자리(도면 좌표), 쪽 번호와 쪽의 수(한 장이면 없다) */
 export interface Among {
   tones: readonly string[];
   rows: number;
   middle: readonly [number, number];
-  leaf: readonly [number, number];
+  leaf?: readonly [number, number];
 }
 
 /** 종이의 mm: 글자 높이(1:100에서 2 mm로 놓는 도면의 글자를 이만큼 키운다)와 줄여도 되는 비(1.6 mm) */
@@ -115,18 +115,19 @@ export const scaleText = (n: number, feet: boolean): string => {
   return inch ? `1:${n} (${inch}" = 1'-0")` : feet && n % 12 === 0 ? `1:${n} (1" = ${n / 12}')` : `1:${n}`;
 };
 
-const pages = ({ paper, way }: Pick<SheetAsk, 'paper' | 'way'>): Paper[] => {
+/** 고른 용지를 놓을 수 있는 방향들 */
+export const papersOf = ({ paper, way }: Pick<SheetAsk, 'paper' | 'way'>): Paper[] => {
   const [name, a, b] = PAPERS.find(([n]) => n === paper) ?? PAPERS[1]!;
   return [...(way === 'tall' ? [] : [{ name, w: a, h: b }]), ...(way === 'wide' ? [] : [{ name, w: b, h: a }])];
 };
-/** 나눠 하는 일(76차): 쉬어도 되는 자리에서 그냥 멈추고, 기다릴 것이 있으면 그 약속을 준다 */
+/** 나눠 하는 일(76차): 쉬어도 되는 자리에서 그냥 멈추고, 기다릴 것이 있으면 그 약속을 준다. 기다릴 것이 없는 셈(plancut.ts Paced)도 그대로 이어 부른다 */
 export type Steps<T> = Generator<Promise<void> | undefined, T, void>;
 /** 이 용지와 축척에 놓아 본다: 놓은 것, 글자까지는 들어가지 않으면 null, 선부터 들어가지 않으면 undefined */
 export type Lay<T> = (paper: Paper, scale: number, sized: Sized) => Steps<T | null | undefined>;
 /** 고른 대로 놓은 것. 들어가지 않으면 null. 글자가 자리를 다 쓰면(긴 층 이름) 더 줄여도 들지 않으므로, 선이 들어간 뒤로 열두 단까지만 본다 */
 export function* fitting<T extends Placed>(ask: SheetAsk, feet: boolean, lay: Lay<T>): Steps<T | null> {
   let best: T | null = null;
-  for (const paper of pages(ask)) {
+  for (const paper of papersOf(ask)) {
     let tries = 0;
     for (const scale of ask.scale ? [ask.scale] : scales(feet)) {
       const got = yield* lay(paper, scale, ask);
@@ -182,6 +183,10 @@ export class Sheet {
   static feet(toMetre: number): boolean {
     return !measured(toMetre);
   }
+  /** 이 축척에서 종이의 mm로 같은 글자 */
+  static pen(type: Type, scale: number): Lettering {
+    return { size: (scale / 100) * (TEXT / 2), wide: (s) => type.wide(s), least: LEAST };
+  }
   private readonly feet: boolean;
   private readonly type: Type;
   private readonly pen: (scale: number) => Lettering;
@@ -198,11 +203,12 @@ export class Sheet {
     private readonly drawing: Drawing,
     private readonly info: SheetInfo,
     pen: Inker | Type | null,
+    plan = drawing.dress(false, { ...PLAIN }).plan,
   ) {
     this.feet = Sheet.feet(info.unit.toMetre);
     this.type = pen instanceof Type ? pen : new Type(pen);
-    this.pen = (scale) => ({ size: (scale / 100) * (TEXT / 2), wide: (s) => this.type.wide(s), least: LEAST });
-    this.plan = drawing.dress(false, { ...PLAIN }).plan;
+    this.pen = (scale) => Sheet.pen(this.type, scale);
+    this.plan = plan;
     this.mats = [...new Set((this.plan.fills ?? []).flatMap((e) => (e.mat === undefined ? [] : [e.mat])))].sort();
     const over = this.plan.files ? [...filesIn(this.plan)].sort((a, b) => a - b) : [];
     this.files = over.length ? [0, ...over] : [];
@@ -218,10 +224,10 @@ export class Sheet {
     return this.drawing.bare;
   }
   /** 이 축척에서 글자와 치수를 놓은 것 */
-  dress(scale: number, sized: boolean, inside = false, tags = false): Dressed {
+  *dress(scale: number, sized: boolean, inside = false, tags = false): Steps<Dressed> {
     const key = `${scale} ${sized} ${inside} ${tags}`;
     let d = this.laid.get(key);
-    if (!d) this.laid.set(key, (d = this.drawing.dress(sized, this.pen(scale), inside, tags)));
+    if (!d) this.laid.set(key, (d = yield* this.drawing.dressing(sized, this.pen(scale), inside, tags)));
     return d;
   }
   /** 도면 단위 하나(m 배율 k)가 종이의 몇 mm인지 */
@@ -246,7 +252,7 @@ export class Sheet {
     if (!(room.h > 0)) return null;
     const mm = this.unit(scale);
     if (Sheet.over(this.bare, room, mm)) return undefined;
-    const d = this.dress(scale, sized.sized, sized.inside, sized.tags);
+    const d = yield* this.dress(scale, sized.sized, sized.inside, sized.tags);
     const b = d.plan.bounds!;
     return Sheet.over(b, room, mm) ? null : { ...d, paper, scale, size: [(b[2] - b[0]) * mm, (b[3] - b[1]) * mm] };
   }
@@ -307,7 +313,7 @@ export class Sheet {
     const [fills, overFills] = parted(d.fills);
     const [above, overAbove] = parted(d.overhead);
     const [cuts, overCuts] = parted(d.elements);
-    const notes = [...grids.flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(d.dims?.texts ?? []), ...(d.inner?.texts ?? []), ...(d.tags ?? []).flatMap((e) => e.texts), ...(d.levels?.texts ?? [])];
+    const notes = [...grids.flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(d.dims?.texts ?? []), ...(d.inner?.texts ?? []), ...(d.tags ?? []).flatMap((e) => e.texts), ...(d.signs ?? []).flatMap((e) => e.texts), ...(d.levels?.texts ?? [])];
 
     if (overBeyond.length) page.pen(THIN, [], OVER.faint);
     for (const e of overBeyond) lines(e.lines);
@@ -354,7 +360,7 @@ export class Sheet {
     for (const e of grids) lines([...(e.leads ?? []), ...(e.dims?.lines ?? [])]);
     lines(d.dims?.lines);
     lines(d.inner?.lines);
-    for (const e of d.tags ?? []) lines(e.lines);
+    for (const e of [...(d.tags ?? []), ...(d.signs ?? [])]) lines(e.lines);
     lines(d.levels?.lines);
     for (const l of [...said, ...notes]) this.type.draw(page, l.text, go(l.x, l.y), l.height * mm, { mid: true, turn: l.turn });
   }

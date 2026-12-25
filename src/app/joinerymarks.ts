@@ -1,0 +1,234 @@
+/**
+ * 층 평면의 문과 창 곁에 창호표의 번호를 붙인다(80차, 순수 — DOM 없음). 앱은 「창호 번호 넣기」를 켰을 때만 부른다(dxf.ts). 번호는 joinery.ts가 매긴 것이라 창호표와 같다.
+ *
+ * - 도면에 그린 것(절단 높이에서 잘렸거나 그 아래로 폭과 깊이가 보이는 것)에만 하나씩 붙인다. 절단 높이에 걸리지 않는 높은 창과 낮은 창은 도면에 없으므로 붙이지 않고 수를 말한다
+ * - 여섯모를 두른 가로 글이고, 치수의 수와 섞이지 않는다. 제 것의 앞이나 뒤에 바로 놓고, 그럴 자리가 없으면 떨어진 데에 놓고 지시선으로 잇는다
+ * - 다른 문이나 창의 번호로 읽히지 않게: 지시선이 없는 것은 글에서 가장 가까운 문이나 창이 제 것이고(다음 것이 1.4배 넘게 멀고), 글과 제 것 사이에 벽이 없어야 한다. 지시선은 다른 문과 창을 지나지 않는다
+ * - 벽과 가구의 단면선 · 벽의 속 · 방의 글 · 격자의 이름 · 치수의 글과 선 · 덕트의 글에 겹치지 않고, 문 열림과 너머의 선은 되도록 비킨다. 자리가 없으면 줄이고(종이에서는 읽을 수 있는 크기까지), 그래도 안 되면 빼고 센다
+ * - 일의 양: 문과 창마다 (글의 크기, 많아야 넷) × (자리, 많아야 120) × (그 둘레의 선과 글의 수)
+ */
+import type { ExpressId } from '../contracts';
+import { inLoop } from './beyond';
+import { DIM } from './chains';
+import { boxOf, meets, Shelf } from './ducttags';
+import type { Gauged, JoineryKind } from './joinery';
+import { plate } from './joinerysheet';
+import type { CutOptions, Paced, PlanCut, PlanLine } from './plancut';
+import { within } from './roomdims';
+import type { Lettering } from './roomtext';
+import { intoFrame, type Frame } from './turnedcut';
+import { apart, type Quad } from './walldims';
+
+/** 붙인 것, 자리가 없던 것, 이 층의 것이지만 도면에 그려지지 않은 것의 수 */
+export interface MarkCounts {
+  said: number;
+  tight: number;
+  unseen: number;
+}
+/** 위에서 보인다고 할 만한 깊이(m) */
+const THIN = 0.01;
+type P2 = [number, number];
+type Box = [number, number, number, number];
+type Line = [number, number, number, number];
+/** 번호를 붙일 것 하나(도면의 m): 가운데, 폭의 방향과 앞뒤의 방향, 반 폭과 반 깊이 */
+interface Spot {
+  id: ExpressId;
+  mark: string;
+  layer: string;
+  at: P2;
+  u: P2;
+  n: P2;
+  w: number;
+  d: number;
+}
+/** 창호표의 종류를 요소마다. owner는 문과 창을 이루는 부품에서 그 문이나 창으로 */
+export interface MarkSource {
+  of: ReadonlyMap<ExpressId, { kind: JoineryKind; one: Gauged }>;
+  owner: ReadonlyMap<ExpressId, ExpressId>;
+}
+
+const near = ({ at, u, n, w, d }: Spot, [x, y]: P2): P2 => {
+  const [p, q] = [(x - at[0]) * u[0] + (y - at[1]) * u[1], (x - at[0]) * n[0] + (y - at[1]) * n[1]];
+  const [s, t] = [Math.max(-w, Math.min(w, p)), Math.max(-d, Math.min(d, q))];
+  return [at[0] + u[0] * s + n[0] * t, at[1] + u[1] * s + n[1] * t];
+};
+
+/** p에서 볼록한 고리의 속 q로 가는 선이 고리와 만나는 데 */
+function met(p: P2, q: P2, ring: readonly number[]): P2 {
+  const [dx, dy] = [q[0] - p[0], q[1] - p[1]];
+  let first = 1;
+  ring.forEach((_, i) => {
+    if (i % 2) return;
+    const [ax, ay, bx, by] = [ring[i]! - p[0], ring[i + 1]! - p[1], ring[(i + 2) % ring.length]! - p[0], ring[(i + 3) % ring.length]! - p[1]];
+    const [ex, ey] = [bx - ax, by - ay];
+    const det = dx * ey - dy * ex;
+    if (!det) return;
+    const [t, u] = [(ax * ey - ay * ex) / det, (ax * dy - ay * dx) / det];
+    if (t >= 0 && u >= 0 && u <= 1) first = Math.min(first, t);
+  });
+  return [p[0] + dx * first, p[1] + dy * first];
+}
+
+/** 위에서 본 네모: 틀의 상자의 여덟 귀를 폭의 방향과 그 직각으로 잰다. F는 돌린 도면의 틀 */
+function spotOf(id: ExpressId, kind: JoineryKind, { frame, box, sized }: Gauged, F: Frame | undefined): Spot | null {
+  if (!box) return null;
+  const [X, Y, Z] = frame.map((v) => (F ? intoFrame(F, v) : v)) as [number[], number[], number[]];
+  const l = Math.hypot(X[0]!, X[1]!);
+  const u: P2 = l > 1e-6 ? [X[0]! / l, X[1]! / l] : [1, 0];
+  const n: P2 = [0 - u[1], u[0]];
+  const b = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const x of [sized[0], sized[2]]) for (const y of [box[4], box[5]]) for (const z of [box[1], box[3]]) {
+    const p = [0, 1].map((i) => X[i]! * x + Y[i]! * y + Z[i]! * z) as P2;
+    const [s, t] = [p[0] * u[0] + p[1] * u[1], p[0] * n[0] + p[1] * n[1]];
+    [b[0], b[1], b[2], b[3]] = [Math.min(b[0]!, s), Math.min(b[1]!, t), Math.max(b[2]!, s), Math.max(b[3]!, t)];
+  }
+  const [s, t] = [(b[0]! + b[2]!) / 2, (b[1]! + b[3]!) / 2];
+  return { id, mark: kind.mark, layer: kind.door ? 'IfcDoor' : 'IfcWindow', at: [u[0] * s + n[0] * t, u[1] * s + n[1] * t], u, n, w: (b[2]! - b[0]!) / 2, d: (b[3]! - b[1]!) / 2 };
+}
+
+/** 도면(plan — 글과 치수를 놓기 전의 것)에서 붙일 것과 비킬 것을 한 번 읽고, 글자의 크기와 이미 놓은 글을 받아 번호를 놓는 함수를 돌려준다. own은 이 층에 그리는 요소인지 */
+export function* joineryMarks(plan: PlanCut, cut: CutOptions, F: Frame | undefined, { of, owner }: MarkSource, own: (id: ExpressId) => boolean): Paced<(pen: Lettering, laid: Pick<PlanCut, 'rooms' | 'grids' | 'dims' | 'inner' | 'tags'>) => Paced<{ signs: NonNullable<PlanCut['signs']>; counts: MarkCounts }>> {
+  const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
+  const [su, sv] = [cut.shift[0] ?? 0, cut.shift[1] ?? 0];
+  const metre = (p: readonly number[]): number[] => p.map((v, i) => v * k - (i % 2 ? sv : su));
+  const all = new Map<ExpressId, Spot | null>();
+  const at = (id: ExpressId): Spot | null => {
+    if (!all.has(id)) all.set(id, ((x) => x ? spotOf(id, x.kind, x.one, F) : null)(of.get(id)));
+    return all.get(id)!;
+  };
+  const seen = new Set(plan.elements.flatMap((e) => owner.get(e.id) ?? []));
+  // 자르지 않은 것은 위에서 보아 폭과 깊이가 있어야 한다: 벽 속에 든 낮은 창은 벽면과 겹친 선 하나로만 남는다
+  const low = new Map<ExpressId, number[]>();
+  for (const e of plan.beyond ?? []) {
+    const id = owner.get(e.id);
+    if (id === undefined || seen.has(id)) continue;
+    const list = low.get(id) ?? [];
+    low.set(id, list);
+    for (const l of e.lines) for (const v of metre(l.points)) list.push(v);
+  }
+  for (const [id, p] of low) {
+    const s = at(id);
+    if (!s) continue;
+    const reach = (d: P2): number => {
+      let [a, b] = [Infinity, -Infinity];
+      for (let i = 0; i + 1 < p.length; i += 2) ((v) => ([a, b] = [Math.min(a, v), Math.max(b, v)]))(p[i]! * d[0] + p[i + 1]! * d[1]);
+      return b - a;
+    };
+    if (reach(s.u) > s.w && reach(s.n) > THIN) seen.add(id);
+  }
+  const spots = [...seen].sort((a, b) => a - b).flatMap((id) => at(id) ?? []);
+  const unseen = [...of.keys()].filter((id) => own(id) && !seen.has(id)).length;
+  yield;
+  const [hard, soft] = [new Shelf<{ l: Line; id: ExpressId | undefined }>(), new Shelf<Line>()];
+  const each = ({ points, closed }: PlanLine, put: (l: Line) => void): void => {
+    const p = metre(points);
+    for (let i = 0; i + 3 < p.length; i += 2) put([p[i]!, p[i + 1]!, p[i + 2]!, p[i + 3]!]);
+    if (closed) put([p[p.length - 2]!, p[p.length - 1]!, p[0]!, p[1]!]);
+  };
+  const lay = (shelf: Shelf<Line>, list: readonly PlanLine[]): void => list.forEach((l) => each(l, (s) => shelf.add(boxOf(s), s)));
+  for (const e of plan.elements) for (const l of e.lines) each(l, (s) => hard.add(boxOf(s), { l: s, id: owner.get(e.id) }));
+  const held = new Shelf<readonly (readonly number[])[]>();
+  for (const e of plan.fills ?? []) for (const r of e.regions) ((m) => held.add(boxOf(m[0]!), m))(r.map(metre));
+  yield;
+  for (const list of [plan.beyond, plan.overhead, plan.climbs, plan.seams, plan.ceiling]) for (const e of list ?? []) lay(soft, e.lines);
+  for (const { leaves, marks } of plan.swings ?? []) {
+    lay(soft, (marks ?? []).flat());
+    for (const { hinge, tip, radius, from, to } of leaves) {
+      const sweep = (((to - from + 360) % 360) * Math.PI) / 180;
+      lay(soft, [{ points: [...hinge, ...tip], closed: false }, { points: Array.from({ length: 9 }, (_, i) => (from * Math.PI) / 180 + (sweep * i) / 8).flatMap((a) => [hinge[0] + radius * Math.cos(a), hinge[1] + radius * Math.sin(a)]), closed: false }]);
+    }
+  }
+  const rects = new Shelf<Spot>();
+  const quadOf = ({ at, u, n, w, d }: Spot): Quad => [[-w, -d], [w, -d], [w, d], [-w, d]].map(([p, q]): P2 => [at[0] + u[0] * p! + n[0] * q!, at[1] + u[1] * p! + n[1] * q!]);
+  for (const s of spots) rects.add(boxOf(quadOf(s).flat()), s);
+
+  return function* (pen, { rooms, grids, dims, inner, tags }) {
+    const full = DIM * pen.size;
+    const [texts, lines, axes] = [new Shelf<Quad>(), new Shelf<Line>(), new Shelf<Line>()];
+    for (const l of [...(rooms ?? []).flatMap((r) => r.lines), ...(grids ?? []).flatMap((g) => [...g.tags, ...(g.dims?.texts ?? [])]), ...(dims?.texts ?? []), ...(inner?.texts ?? []), ...(tags ?? []).flatMap((t) => t.texts)]) {
+      const a = ((l.turn ?? 0) * Math.PI) / 180;
+      const [c, s, w, h] = [Math.cos(a), Math.sin(a), (l.width * k) / 2 + full / 8, (l.height * k) / 2 + full / 8];
+      const [x, y] = metre([l.x, l.y]) as P2;
+      const q = [[-w, -h], [w, -h], [w, h], [-w, h]].map(([p, r]): P2 => [x + p! * c - r! * s, y + p! * s + r! * c]);
+      texts.add(boxOf(q.flat()), q);
+    }
+    for (const list of [...(grids ?? []).flatMap((g) => [g.leads, g.dims?.lines]), dims?.lines, inner?.lines, ...(tags ?? []).map((t) => t.lines)]) lay(lines, list ?? []);
+    for (const g of grids ?? []) lay(axes, g.lines);
+    const inside = (p: P2): boolean => held.some([...p, ...p], (r) => r.reduce((on, loop) => on !== inLoop(loop, ...p), false));
+    const quad = ([a, b, c, d]: Box): Quad => [[a, b], [c, b], [c, d], [a, d]];
+    /** 글을 놓을 수 없으면 null, 있으면 걸치는 것이 적을수록 작은 값 */
+    const cost = (box: Box): number | null => {
+      if (texts.some(box, (t) => !apart(t, quad(box))) || hard.some(box, ({ l }) => !!within(l, 0, box)) || lines.some(box, (l) => !!within(l, 0, box)) || inside([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2])) return null;
+      return Math.min(6, soft.count(box, (l) => !!within(l, 0, box))) * 0.1 + axes.count(box, (l) => !!within(l, 0, box)) * 0.15;
+    };
+    const clear = (l: Line, own: ExpressId): boolean => !texts.some(boxOf(l), (t) => !apart(t, [[l[0], l[1]], [l[2], l[3]], [l[2], l[3]], [l[0], l[1]]])) && !rects.some(boxOf(l), (s) => s.id !== own && !apart(quadOf(s), [[l[0], l[1]], [l[2], l[3]], [l[2], l[3]], [l[0], l[1]]]));
+    interface Seat { x: number; y: number; size: number; lead?: Line; cost: number }
+    const seat = (s: Spot): Seat | null => {
+      for (let size = full; size >= full * (pen.least ?? 0.5) - 1e-9; size *= 0.8) {
+        // 여섯모까지의 반 너비와 반 높이
+        const [hw, hh] = [(pen.wide(s.mark) * size) / 2 + size * 0.7, size * 0.85];
+        const pad = size * 0.15;
+        let best: Seat | null = null;
+        const reach = Math.abs(s.n[0]) * hw + Math.abs(s.n[1]) * hh;
+        for (const far of [0, 0.5, 1, 1.6, 2.4].map((v) => v * size)) {
+          // 더 가까운 데에 걸리는 선이 있으면 조금 더 떨어진 데도 본다
+          if (best && (far / size) * 0.08 >= best.cost) break;
+          for (const side of [1, -1])
+            for (const slide of [0, 0.35, -0.35, 0.7, -0.7].map((v) => v * s.w)) {
+              const t = side * (s.d + far + pad + reach);
+              const [x, y]: P2 = [s.at[0] + s.u[0] * slide + s.n[0] * t, s.at[1] + s.u[1] * slide + s.n[1] * t];
+              const c = cost([x - hw - pad, y - hh - pad, x + hw + pad, y + hh + pad]);
+              if (c === null) continue;
+              const all = c + (far / size) * 0.08 + (Math.abs(slide) / (s.w || 1)) * 0.1 + (side < 0 ? 0.02 : 0);
+              if (best && all >= best.cost) continue;
+              // 가장 가까운 문이나 창이 제 것이고 그 사이에 벽이 없는지
+              const p = near(s, [x, y]);
+              const gap = Math.hypot(x - p[0], y - p[1]);
+              const wide = gap * 1.4;
+              if (rects.some([x - wide, y - wide, x + wide, y + wide], (o) => o.id !== s.id && ((q) => Math.hypot(x - q[0], y - q[1]) <= wide)(near(o, [x, y])))) continue;
+              if (hard.some(boxOf([x, y, ...p]), ({ l, id }) => id !== s.id && meets(l, [x, y, ...p]))) continue;
+              best = { x, y, size, cost: all };
+            }
+        }
+        if (best) return best;
+        // 떨어진 데: 지시선은 제 것의 앞이나 뒤의 가운데에서 나간다
+        for (const far of [0.8, 1.3, 1.9, 2.6, 3.4].map((v) => v * pen.size)) {
+          for (const side of [1, -1])
+            for (const slide of [0, 0.4, -0.4, 0.9, -0.9, 1.5, -1.5].map((v) => v * pen.size)) {
+              const t = side * (s.d + far + reach);
+              const [x, y]: P2 = [s.at[0] + s.u[0] * slide + s.n[0] * t, s.at[1] + s.u[1] * slide + s.n[1] * t];
+              const c = cost([x - hw - pad, y - hh - pad, x + hw + pad, y + hh + pad]);
+              if (c === null) continue;
+              const tip: P2 = [s.at[0] + s.n[0] * side * s.d, s.at[1] + s.n[1] * side * s.d];
+              const lead: Line = [...tip, ...met(tip, [x, y], plate(x, y, pen.wide(s.mark) * size, size).points)];
+              if (!clear(lead, s.id) || lines.some(boxOf(lead), (l) => meets(l, lead))) continue;
+              const all = c + Math.abs(slide / pen.size) * 0.1 + (side < 0 ? 0.02 : 0);
+              if (!best || all < best.cost) best = { x, y, size, lead, cost: all };
+            }
+          if (best) return best;
+        }
+      }
+      return null;
+    };
+    const signs: NonNullable<PlanCut['signs']> = [];
+    let tight = 0;
+    const back = (points: readonly number[]): number[] => points.map((v, i) => (v + (i % 2 ? sv : su)) / k);
+    for (const s of spots) {
+      yield;
+      const got = seat(s);
+      if (!got) {
+        tight++;
+        continue;
+      }
+      const { x, y, size, lead } = got;
+      const wide = pen.wide(s.mark) * size;
+      const round = plate(x, y, wide, size);
+      const [px, py] = back([x, y]) as P2;
+      signs.push({ id: s.id, layer: s.layer, lines: [{ points: back(round.points), closed: true }, ...(lead ? [{ points: back(lead), closed: false }] : [])], texts: [{ text: s.mark, x: px, y: py, height: size / k, width: wide / k }] });
+      const b = boxOf(round.points);
+      texts.add(b, quad(b));
+      if (lead) lines.add(boxOf(lead), lead);
+    }
+    return { signs, counts: { said: signs.length, tight, unseen } };
+  };
+}

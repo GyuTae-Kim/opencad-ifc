@@ -25,6 +25,16 @@ import type { SwingLeaf } from './doorswing';
 import type { GridText } from './griddraw';
 import type { RoomText, TextLine } from './roomtext';
 
+/** 나눠 하는 셈(80차): yield마다 부르는 쪽이 쉴 수 있다. 어디서 쉬어도 답은 같다 */
+export type Paced<T> = Generator<undefined, T, void>;
+/** 쉬지 않고 끝까지 */
+export function toEnd<T>(steps: Paced<T>): T {
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+  }
+}
+
 /** 자를 그물 하나(뷰어 Mesh3d의 일부 — 세계 = matrix · (origin + position)) */
 export interface CutMesh {
   positions: Float32Array;
@@ -114,6 +124,8 @@ export interface PlanCut {
   ceiling?: { id: ExpressId; layer: string; lines: PlanLine[]; under: PlanLine[] }[];
   /** 천장의 곧은 덕트와 관의 크기와 높이, 끝에는 무엇을 잰 값인지(79차 ducttags.ts — 켰을 때만) */
   tags?: { id: ExpressId; layer: string; lines: PlanLine[]; texts: TextLine[] }[];
+  /** 문과 창의 번호와 그 테두리 · 지시선(80차 joinerymarks.ts — 켰을 때만), 창호표의 칸과 글(joinerysheet.ts) */
+  signs?: { id: ExpressId; layer: string; lines: PlanLine[]; texts: TextLine[] }[];
   /** 층 평면의 방 번호·이름·면적(36차 roomtext.ts — 37차부터 단면에도 번호·이름) */
   rooms?: RoomText[];
   /** 글자가 들어갈 자리가 없어 뺀 방 수(38차) */

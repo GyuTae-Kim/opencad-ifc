@@ -13,7 +13,7 @@ import { inLoop } from './beyond';
 import { DIM, GAP, TICK } from './chains';
 import { gauge, hullOf, soup, type Straight } from './ductgauge';
 import { sayAt, sayer } from './footinch';
-import type { CutElement, CutOptions, PlanCut, PlanLine } from './plancut';
+import type { CutElement, CutOptions, Paced, PlanCut, PlanLine } from './plancut';
 import { readable, within } from './roomdims';
 import type { Lettering, TextLine } from './roomtext';
 import { uiText } from './screen';
@@ -36,7 +36,7 @@ const LEVEL = 1e-3;
 const TIP = 0.02;
 
 /** 상자마다 2 m 칸에 나눠 담아, 상자에 닿는 것만 본다 */
-class Shelf<T> {
+export class Shelf<T> {
   private readonly bins = new Map<number, number[]>();
   private readonly items: { box: Box; v: T }[] = [];
   /** visit가 참을 돌려주면 그친다 */
@@ -62,10 +62,10 @@ class Shelf<T> {
     return seen.size;
   }
 }
-const boxOf = (p: readonly number[]): Box => p.reduce<Box>((b, v, i) => ((b[i % 2] = Math.min(b[i % 2]!, v)), (b[2 + (i % 2)] = Math.max(b[2 + (i % 2)]!, v)), b), [Infinity, Infinity, -Infinity, -Infinity]);
+export const boxOf = (p: readonly number[]): Box => p.reduce<Box>((b, v, i) => ((b[i % 2] = Math.min(b[i % 2]!, v)), (b[2 + (i % 2)] = Math.max(b[2 + (i % 2)]!, v)), b), [Infinity, Infinity, -Infinity, -Infinity]);
 
 /** 두 토막이 만나는지 */
-function meets([ax, ay, bx, by]: Box, [cx, cy, dx, dy]: Box): boolean {
+export function meets([ax, ay, bx, by]: Box, [cx, cy, dx, dy]: Box): boolean {
   const side = (px: number, py: number, qx: number, qy: number, x: number, y: number): number => (qx - px) * (y - py) - (qy - py) * (x - px);
   return side(ax, ay, bx, by, cx, cy) * side(ax, ay, bx, by, dx, dy) < 0 && side(cx, cy, dx, dy, ax, ay) * side(cx, cy, dx, dy, bx, by) < 0;
 }
@@ -102,7 +102,7 @@ function wordsOf(cut: CutOptions, floor: number, digits: number, reach: number):
  * 천장의 설비 요소들(services — 도면을 돌렸으면 틀로 옮긴 것)을 한 번 재고, 글자의 크기와 이미 놓은 글을 받아 크기와 높이를 놓는 함수를 돌려준다. near는 끝을 맞댄 것을 찾을 때만 보는 것(숨긴 이음쇠),
  * floor는 이 층의 바닥(장면 z), digits는 도면 좌표의 소수 자리
  */
-export function ductTags(services: readonly CutElement[], near: readonly CutElement[], plan: PlanCut, cut: CutOptions, floor: number, digits: number): (pen: Lettering, laid: Pick<PlanCut, 'rooms' | 'grids' | 'dims' | 'inner'>) => { tags: Tags; note: readonly string[]; counts: TagCounts } {
+export function* ductTags(services: readonly CutElement[], near: readonly CutElement[], plan: PlanCut, cut: CutOptions, floor: number, digits: number): Paced<(pen: Lettering, laid: Pick<PlanCut, 'rooms' | 'grids' | 'dims' | 'inner'>) => Paced<{ tags: Tags; note: readonly string[]; counts: TagCounts }>> {
   const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
   const [su, sv] = [cut.shift[0] ?? 0, cut.shift[1] ?? 0];
   const metre = (p: readonly number[]): number[] => p.map((v, i) => v * k - (i % 2 ? sv : su));
@@ -110,7 +110,7 @@ export function ductTags(services: readonly CutElement[], near: readonly CutElem
   const sliced = new Set(plan.elements.map((e) => e.id));
   /** 천장에 그린 것인지: 잘린 단면선으로만 보이는 것(곧게 선 입상관, 절단 높이에 걸친 관)은 적지도 세지도 않는다 */
   const hangs = (id: ExpressId): boolean => shown.has(id) || !sliced.has(id);
-  const { runs: all, mute } = gauge(services, near);
+  const { runs: all, mute } = yield* gauge(services, near);
   const runs = all.filter((r) => [...r.ids].some(hangs));
   const words = wordsOf(cut, floor, digits, runs.reduce((m, r) => r.ends.reduce((n, p) => Math.max(n, Math.abs(p[0]), Math.abs(p[1])), m), 0));
   let tilted = false;
@@ -138,9 +138,11 @@ export function ductTags(services: readonly CutElement[], near: readonly CutElem
     if (closed) put([p[p.length - 2]!, p[p.length - 1]!, p[0]!, p[1]!]);
   };
   const lay = (shelf: Shelf<Line>, lines: readonly PlanLine[]): void => lines.forEach((l) => each(l, (s) => shelf.add(boxOf(s), s)));
+  yield;
   for (const e of plan.elements) lay(hard, e.lines);
   const held = new Shelf<readonly (readonly number[])[]>();
   for (const e of plan.fills ?? []) for (const r of e.regions) ((m) => held.add(boxOf(m[0]!), m))(r.map(metre));
+  yield;
   const known = new Set(runs.flatMap((r) => [...r.ids]));
   for (const e of plan.ceiling ?? []) if (known.has(e.id)) lay(seams, e.lines);
   else for (const l of [...e.lines, ...e.under]) each(l, (s) => loose.add(boxOf(s), { l: s, id: e.id }));
@@ -148,13 +150,17 @@ export function ductTags(services: readonly CutElement[], near: readonly CutElem
   const vague = new Shelf<readonly (readonly number[])[]>();
   for (const e of services) {
     if (known.has(e.id)) continue;
+    yield;
     const { P } = soup(e);
     const m = [hullOf(Array.from({ length: P.length / 3 }, (_, i): P2 => [P[i * 3]!, P[i * 3 + 1]!]), LEVEL).flat()];
     for (const shelf of [held, vague]) shelf.add(boxOf(m[0]!), m);
   }
   const others = new Shelf<{ q: Quad; w: Way }>();
   for (const w of ways) ((q) => others.add(boxOf(q.flat()), { q, w }))(quadOf(w, [w.s - w.half, w.v - w.side, w.s + w.half, w.v + w.side]));
-  for (const list of [plan.beyond, plan.overhead, plan.climbs]) for (const e of list ?? []) lay(soft, e.lines);
+  for (const list of [plan.beyond, plan.overhead, plan.climbs]) {
+    yield;
+    for (const e of list ?? []) lay(soft, e.lines);
+  }
   for (const { leaves, marks } of plan.swings ?? []) {
     lay(soft, (marks ?? []).flat());
     for (const { hinge, tip, radius, from, to } of leaves) {
@@ -165,7 +171,7 @@ export function ductTags(services: readonly CutElement[], near: readonly CutElem
   const odd = mute.filter(hangs).length;
   const note = !ways.length ? [] : [uiText('Ø · 폭×높이: 형상의 바깥을 잰 값'), uiText(`+ : 이 층의 바닥(${words.at})에서 밑면까지`), ...(tilted ? [uiText('→ : 기울어진 것의 두 끝')] : [])];
 
-  return (pen, { rooms, grids, dims, inner }) => {
+  return function* (pen, { rooms, grids, dims, inner }) {
     const full = DIM * pen.size;
     const texts = new Shelf<Quad>();
     const lines = new Shelf<Line>();
@@ -251,6 +257,7 @@ export function ductTags(services: readonly CutElement[], near: readonly CutElem
     const tags: Tags = [];
     let tight = 0;
     for (const w of ways) {
+      yield;
       const got = seat(w);
       if (!got) {
         tight++;

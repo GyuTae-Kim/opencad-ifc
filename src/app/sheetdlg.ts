@@ -3,6 +3,7 @@
  * 창을 열면 바로 도면을 만들기 시작한다. 다 만들면 고르는 대로 그 용지에 어느 축척으로 들어가는지 말하고, 고른 축척으로 들어가지 않으면 줄이지 않고 들어가는 축척과 용지를 알린다(그때는 저장하지 못한다)
  * 76차: 층과 켜 둔 단면이 둘 이상이면 쪽이 될 도면을 고르는 목록이 있다(cutjobs.ts sheetPicks). 여러 장은 하나씩 만들며 몇 번째인지 말하고(sheetset.ts), 그릴 것이 없는 도면은 이름을 말하고 뺀다.
  * 78차: 층 평면에 천장 설비와 방 안 치수를 고를 수 있다(처음에는 꺼 둠). 79차: 그 설비의 덕트와 배관에 크기와 높이도(켜면 천장 설비도 켜지고, 천장 설비를 끄면 함께 꺼진다)
+ * 80차: 문과 창에 창호표의 번호를 붙일 수 있다(처음에는 꺼 둠)
  * 만드는 동안 고르기를 바꾸면 그 자리에서 그만두고 바꾼 대로 이어서 한다. 만들어 둔 도면은 다시 쓴다
  */
 import type { ModelIndexData } from '../contracts';
@@ -20,6 +21,7 @@ import './sheetdlg.css';
 export interface SheetChoice extends SheetAsk {
   layered: boolean;
   ceiling?: boolean;
+  marks?: boolean;
 }
 export interface SheetHost {
   title: string;
@@ -51,7 +53,7 @@ export function northOf({ map, north }: SheetHost['index'], { axis = 2, frame }:
 }
 /** 도면의 이름: 종류와 층 · 자리(피트-인치로 적은 것에는 단위가 들어 있다) · 돌린 각 */
 export const titleOf = ({ what, face = '', storey = '', at, turn }: DxfJob['title'], unit: string): string => [uiText(what), uiText(face), storey, at && (at.endsWith('"') ? at : `${at} ${unit}`), turn && `${turn}°`].filter(Boolean).join(' · ');
-const today = (): string => {
+export const today = (): string => {
   const d = new Date();
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((v) => String(v).padStart(2, '0')).join('-');
 };
@@ -65,6 +67,7 @@ function summed(list: readonly DrawingCounts[], files: readonly string[] = []): 
     out.levels ??= c.levels;
     if (c.ceiling !== undefined) out.ceiling = out.ceiling === undefined ? c.ceiling : out.ceiling && c.ceiling && { drawn: out.ceiling.drawn + c.ceiling.drawn, same: out.ceiling.same + c.ceiling.same, hung: (out.ceiling.hung ?? 0) + (c.ceiling.hung ?? 0) };
     if (c.tags) out.tags = out.tags ? { said: out.tags.said + c.tags.said, odd: out.tags.odd + c.tags.odd, tight: out.tags.tight + c.tags.tight } : c.tags;
+    if (c.marks !== undefined) out.marks = out.marks === undefined ? c.marks : out.marks && c.marks && { said: out.marks.said + c.marks.said, tight: out.marks.tight + c.marks.tight, unseen: out.marks.unseen + c.marks.unseen };
     if (c.inner) {
       const [a, b] = [out.inner, c.inner];
       out.inner = a ? { rooms: a.rooms + b.rooms, values: a.values + b.values, vague: a.vague + b.vague, bare: a.bare + b.bare, tight: a.tight + b.tight, off: a.off + b.off, most: Math.max(a.most, b.most) } : b;
@@ -104,6 +107,7 @@ export function sheetDialog(host: SheetHost): void {
   const [layered, layeredRow] = tick(was.layered, h('span', {}, '켜 나눠 그리기'));
   const [ceiling, ceilingRow] = tick(!!was.ceiling, h('span', {}, '천장 설비 그리기'));
   const [tags, tagsRow] = tick(!!was.tags, h('span', {}, '덕트·배관 크기와 높이 넣기'));
+  const [marks, marksRow] = tick(!!was.marks, h('span', {}, '창호 번호 넣기'));
   tags.addEventListener('change', () => void (tags.checked && (ceiling.checked = true)));
   ceiling.addEventListener('change', () => void (ceiling.checked || (tags.checked = false)));
   const told = h('div', { class: 'told', role: 'status' });
@@ -124,7 +128,7 @@ export function sheetDialog(host: SheetHost): void {
     row('용지', paper),
     row('방향', way),
     row('축척', scale),
-    h('div', { class: 'checks' }, sizedRow, ...(host.picks.some((p) => p.job.symbols) ? [insideRow, layeredRow, ceilingRow, tagsRow] : [layeredRow])),
+    h('div', { class: 'checks' }, sizedRow, ...(host.picks.some((p) => p.job.symbols) ? [insideRow, layeredRow, ceilingRow, tagsRow, marksRow] : [layeredRow])),
     told,
     h('p', { class: 'hint' }, '글자의 높이와 선의 굵기는 어느 축척에서도 종이에서 같습니다. 인쇄할 때는 배율을 100%(실제 크기)로 고르세요. 표제란의 눈금 막대를 자로 재면 축척대로 나왔는지 알 수 있습니다.'),
   );
@@ -134,18 +138,18 @@ export function sheetDialog(host: SheetHost): void {
 
   const say = (...rows: [cls: string, ...parts: (string | HTMLElement)[]][]): void =>
     told.replaceChildren(...rows.map(([cls, ...parts]) => h('p', { class: cls }, ...parts.flatMap((p, i) => [...(i ? [' '] : []), typeof p === 'string' ? h('span', {}, p) : p]))));
-  const choice = (): SheetChoice => ({ paper: paper.value, way: way.value as SheetChoice['way'], scale: Number(scale.value), sized: sized.checked, inside: inside.checked, layered: layered.checked, ceiling: ceiling.checked, tags: tags.checked });
+  const choice = (): SheetChoice => ({ paper: paper.value, way: way.value as SheetChoice['way'], scale: Number(scale.value), sized: sized.checked, inside: inside.checked, layered: layered.checked, ceiling: ceiling.checked, tags: tags.checked, marks: marks.checked });
 
-  /** 켜를 나눈 도면들과 나누지 않은 도면들, 천장 설비를 그린 도면들과 그리지 않은 도면들. 마지막에 쓴 둘까지만 들고 있는다 */
+  /** 켜를 나눈 도면들과 나누지 않은 도면들, 천장 설비를 그린 도면들과 그리지 않은 도면들, 번호를 붙인 도면들과 붙이지 않은 도면들. 마지막에 쓴 둘까지만 들고 있는다 */
   const sets = new Map<string, { set: SheetSet; leaves: Leaf[] }>();
-  const setOf = (split = layered.checked, above = ceiling.checked): { set: SheetSet; leaves: Leaf[] } => {
-    const key = `${split} ${above}`;
+  const setOf = (split = layered.checked, above = ceiling.checked, named = marks.checked): { set: SheetSet; leaves: Leaf[] } => {
+    const key = `${split} ${above} ${named}`;
     let one = sets.get(key);
     if (!one) {
       const leaves = host.picks.map(({ job, house, draw }, i): Leaf => ({
         name: names[i]!,
         ...(house === undefined ? {} : { stack: house }),
-        draw: (stopped) => draw(split, stopped, above),
+        draw: (stopped) => draw(split, stopped, above, named),
         info: (d) => ({ file: host.name, title: titleOf(job.title, lengthUnit.name), date: today(), unit: lengthUnit, north: northOf(host.index, d.cut) }),
       }));
       one = { set: new SheetSet(lengthUnit, inker()), leaves };
@@ -235,7 +239,7 @@ export function sheetDialog(host: SheetHost): void {
       failed(watch, e);
     }
   };
-  for (const el of [...boxes, paper, way, scale, sized, inside, layered, ceiling, tags]) el.addEventListener('change', () => void update());
+  for (const el of [...boxes, paper, way, scale, sized, inside, layered, ceiling, tags, marks]) el.addEventListener('change', () => void update());
   no.addEventListener('click', () => (writing ? void update() : close()));
   save.addEventListener('click', () => {
     const at = placed;

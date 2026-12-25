@@ -12,7 +12,7 @@
  * - 일의 양: 요소마다 (삼각형의 수) × (윤곽의 변의 수, 네모는 넷), 잇기는 끝의 수, 맞댄 이음쇠 찾기는 설비의 점의 수
  */
 import type { ExpressId } from '../contracts';
-import type { CutElement } from './plancut';
+import type { CutElement, Paced } from './plancut';
 
 type V3 = [number, number, number];
 type P2 = [number, number];
@@ -250,11 +250,15 @@ class Spots {
  * 설비 요소들(elements — 도면을 돌렸으면 틀로 옮긴 것)에서 곧은 덕트와 관을 재고 잇는다. near는 끝을 맞댄 것을 찾을 때만 보는 것들(숨긴 이음쇠).
  * mute는 재지 못한 덕트와 관, 이음쇠의 번호들
  */
-export function gauge(elements: readonly CutElement[], near: readonly CutElement[] = []): { runs: Straight[]; mute: ExpressId[] } {
+export function* gauge(elements: readonly CutElement[], near: readonly CutElement[] = []): Paced<{ runs: Straight[]; mute: ExpressId[] }> {
   interface Node { e: CutElement; p: Prism; of: number }
   const nodes: Node[] = [];
   const own = new Map<ExpressId, number[]>();
-  for (const e of elements) if (SEGMENT.test(e.layer)) own.set(e.id, prismsOf(e).map((p) => nodes.push({ e, p, of: nodes.length }) - 1));
+  for (const e of elements) {
+    if (!SEGMENT.test(e.layer)) continue;
+    yield;
+    own.set(e.id, prismsOf(e).map((p) => nodes.push({ e, p, of: nodes.length }) - 1));
+  }
 
   // 같은 쪽으로 이어진 토막들
   const root = (n: number): number => {
@@ -265,9 +269,11 @@ export function gauge(elements: readonly CutElement[], near: readonly CutElement
     a.round === b.round && Math.hypot(...cross(a.t, b.t)) <= PARALLEL && Math.abs(a.w - b.w) <= ALIKE && Math.abs(a.h - b.h) <= ALIKE && a.corners.every((p) => b.corners.some((q) => Math.hypot(...add(p, q, -1)) <= 2 * MEET));
   const tips = new Spots(MEET);
   for (const { p } of nodes) for (const v of p.ends) tips.add(v);
-  nodes.forEach(({ p }, n) => {
+  for (const [n, { p }] of nodes.entries()) {
+    if (n % 256 === 255) yield;
     for (const v of p.ends) for (const m of tips.at(v)) if (m >> 1 < n && alike(p, nodes[m >> 1]!.p)) nodes[root(n)]!.of = root(m >> 1);
-  });
+  }
+  yield;
   const groups = new Map<number, number[]>();
   nodes.forEach((_, n) => ((r) => groups.get(r)?.push(n) ?? groups.set(r, [n]))(root(n)));
   /** 이어진 것들의 축을 따른 처음과 끝: 토막의 번호와 끝의 차례 */
@@ -288,11 +294,13 @@ export function gauge(elements: readonly CutElement[], near: readonly CutElement
   const spots: V3[] = [];
   const solid = [...own.values()].filter((l) => l.length > 1).flat();
   for (const n of solid) for (const v of nodes[n]!.p.ends) {
+    if (faces.length % 256 === 255) yield;
     faces.push({ n, ids: new Map() });
     for (const c of nodes[n]!.p.corners) corners.add((spots.push(add(v, c, 1)), spots[spots.length - 1]!));
   }
   if (faces.length)
     for (const e of [...elements, ...near]) {
+      yield;
       const seen = new Map<number, boolean>();
       const { P } = soup(e);
       for (let i = 0; i < P.length; i += 3) {

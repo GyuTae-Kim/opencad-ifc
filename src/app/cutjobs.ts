@@ -7,12 +7,14 @@
  * - 결정(2026-12-25): 고른 것이나 찾은 것만 보는 중(narrow)이면 켜지 않은 층도 그 안의 것만 그린다. 벽만 찾아 격리하고 모든 층을 저장하면 모든 쪽이 벽만이다
  * - 겹친 파일이 화면에 보이면 함께 자른다(77차 — drawfiles.ts). 숨기기와 격리는 처음 연 파일의 것이라, 겹친 파일은 고른 것만 보는 중에도 화면에서처럼 그 층의 것을 모두 그린다
  */
-import type { ExpressId, GridLines, ModelIndexData } from '../contracts';
+import type { ExpressId, GridLines, JoineryList, ModelIndexData } from '../contracts';
 import type { ModelClient } from './client';
 import { DrawFiles, type Drafts } from './drawfiles';
 import { hangsIn } from './ceiling';
-import { cutDxf, drawCut, floorsOf, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
-import { fileOf, ownId } from './plancut';
+import { cutDxf, drawCut, floorsOf, pacer, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
+import { surveyJoinery, type Fitting, type JoineryFloor, type JoinerySurvey } from './joinery';
+import type { MarkSource } from './joinerymarks';
+import { drawnId, fileOf, ownId, planElements } from './plancut';
 import type { SceneBuilder } from './scene';
 import { PLAN_CUT_HEIGHT, planCutZ } from './section';
 import type { TreeModel } from './tree';
@@ -23,7 +25,7 @@ export interface CutHost {
   tree: TreeModel;
   builder: SceneBuilder;
   vis: Visibility;
-  client: Pick<ModelClient, 'planSymbols' | 'layers'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery'>;
   /** 함께 자를 겹친 파일들(77차 — 없으면 처음 연 파일만) */
   over?: DrawFiles;
 }
@@ -76,18 +78,72 @@ function waysOf(host: CutHost, job: DxfJob, layered: boolean, stopped: () => boo
   ] as const;
 }
 
+/** 요소가 든 건물의 마디(없으면 -1) */
+const hallsIn = (tree: TreeModel) => (id: ExpressId): number => {
+  let n = tree.nodeOf(id);
+  while (n >= 0 && tree.className(n) !== 'IfcBuilding') n = tree.t.parent[n]!;
+  return n;
+};
 /** 요소가 어느 층에 들었는지(겹친 파일의 것까지) */
 const floorsIn = ({ index, tree, over }: CutHost): Floors => (over ? over.floorsWith(floorsOf(index.storeys, tree)) : floorsOf(index.storeys, tree));
 
-/** 층 평면에 고르는 것(78차): 절단 높이 위의 설비, 방 안의 치수, 설비의 크기와 높이(79차 — 설비도 함께 그린다) */
+/** 모든 문과 창(80차 — 창호표와 평면의 번호). owner는 문과 창을 이루는 부품에서 그 문이나 창으로, mute는 해석이 멈춰 세지 못한 겹친 파일의 이름들, curtains는 커튼월의 수 */
+export interface JoineryFound {
+  survey: JoinerySurvey;
+  owner: ReadonlyMap<ExpressId, ExpressId>;
+  mute: readonly string[];
+  curtains: number;
+}
+/** 처음 연 파일과 보이는 겹친 파일의 문과 창을 모두 재고 묶는다. 결정(2026-12-25): 숨기기 · 격리와 상관없이 파일의 모든 것이다(물건을 세는 표라 화면의 상태로 개수가 달라지면 안 된다). 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
+export async function joineryIn(host: CutHost, stopped: () => boolean): Promise<JoineryFound | null> {
+  const { index, tree, builder, client } = host;
+  const over = host.over?.names.length ? host.over : undefined;
+  const [own, more] = await Promise.all([client.joinery().catch(() => null), over ? over.joinery() : []]);
+  if (!own || stopped()) return null;
+  const lists: (JoineryList | null)[] = [own, ...more];
+  const floors = floorsIn(host);
+  const houseOf = hallsIn(tree);
+  const many = new Set(index.storeys.map((s) => houseOf(s.id))).size > 1;
+  const known = new Map<ExpressId, JoineryFloor>(index.storeys.map((s) => [s.id, { key: String(s.id), name: `${many && houseOf(s.id) >= 0 ? `${tree.label(houseOf(s.id))} · ` : ''}${s.name || `#${s.id}`}`, z: s.elevation - (index.shift[2] ?? 0) }]));
+  const floorOf = (id: ExpressId): JoineryFloor | null => {
+    const at = floors.of(id)[0];
+    if (at !== undefined) return known.get(at) ?? null;
+    const s = fileOf(id) ? over!.storeyOf(id) : undefined;
+    return s ? { key: `${fileOf(id)}:${s.id}`, name: s.name || `#${s.id}`, z: s.elevation - (index.shift[2] ?? 0) } : null;
+  };
+  // 제 형상 없이 부품으로 이룬 문과 창까지
+  const parts = new Map<ExpressId, ExpressId>();
+  const said = lists.flatMap((l, f) => (l?.items ?? []).map((i) => ({ id: drawnId(f, i.id), i })));
+  for (const { id } of said) {
+    const n = fileOf(id) ? -1 : tree.nodeOf(id);
+    for (const p of fileOf(id) ? over!.partsOf(id) : n >= 0 ? tree.subtreeIds(n) : [id]) parts.set(p, id);
+  }
+  const scene = over ? over.scene(builder) : builder;
+  const shapes = new Map<ExpressId, NonNullable<Fitting['shape']>>();
+  for (const e of planElements(scene.products, scene.meshes, (id) => parts.has(id), () => '')) {
+    const id = parts.get(e.id)!;
+    const was = shapes.get(id);
+    const b = Array.from(e.bbox!);
+    shapes.set(id, was ? { ...was, meshes: [...was.meshes, ...e.meshes], bbox: b.map((v, k) => (k < 3 ? Math.min : Math.max)(v, was.bbox![k]!)) } : { ...e, id, bbox: b });
+  }
+  const survey = await pacer(() => !stopped())(surveyJoinery(said.map(({ id, i }): Fitting => ({ id, said: i, shape: shapes.get(id) ?? null, floor: floorOf(id) })), fileOf));
+  return survey && { survey, owner: parts, mute: over ? over.names.filter((_, i) => !more[i]) : [], curtains: lists.reduce((n, l) => n + (l?.curtains ?? 0), 0) };
+}
+
+/** 층 평면에 고르는 것(78차): 절단 높이 위의 설비, 방 안의 치수, 설비의 크기와 높이(79차 — 설비도 함께 그린다), 문과 창의 번호(80차) */
 export interface PlanMore {
   ceiling?: boolean;
   inside?: boolean;
   tags?: boolean;
+  marks?: boolean;
 }
 /** 화면에 켜 둔 도면을 DXF로(sized면 치수까지) */
-export const jobDxf = (host: CutHost, job: DxfJob, layered: boolean, sized: boolean, stopped: () => boolean, more: PlanMore = {}): Promise<{ text: string; counts: DrawingCounts } | null> =>
-  cutDxf(...waysOf(host, job, layered, stopped), sized, floorsIn(host), more.ceiling || more.tags, more.inside, more.tags);
+export async function jobDxf(host: CutHost, job: DxfJob, layered: boolean, sized: boolean, stopped: () => boolean, more: PlanMore = {}): Promise<{ text: string; counts: DrawingCounts } | null> {
+  const marks = more.marks && job.symbols ? await joineryIn(host, stopped) : undefined;
+  return stopped() ? null : cutDxf(...waysOf(host, job, layered, stopped), sized, floorsIn(host), more.ceiling || more.tags, more.inside, more.tags, marksOf(marks));
+}
+/** 도면에 줄 번호들. 켜지 않았으면 undefined, 해석이 멈췄으면 null */
+const marksOf = (found: JoineryFound | null | undefined): MarkSource | null | undefined => found && { of: found.survey.of, owner: found.owner };
 
 /** 화면에 켜 둔 층 평면에 설비 요소가 있는지(78차 — 그릴 것이 없을 때 천장 설비를 켜 보라고 말하려고) */
 export async function servicesIn(host: CutHost, job: DxfJob): Promise<boolean> {
@@ -112,7 +168,7 @@ export interface SheetPick {
   other: boolean;
   /** 이 층에서 사용자가 따로 숨겨 뺀 요소의 수(켜지 않은 층만) */
   hidden: number;
-  draw: (layered: boolean, stopped: () => boolean, ceiling?: boolean) => Promise<Drawing | null>;
+  draw: (layered: boolean, stopped: () => boolean, ceiling?: boolean, marks?: boolean) => Promise<Drawing | null>;
 }
 /** 화면의 상태: 켜 둔 층 평면의 층, 고른 것이나 찾은 것만 보는 중인지, 도면을 돌린 각, 층마다 그릴 격자 */
 export interface CutView {
@@ -130,14 +186,13 @@ export function sheetPicks(host: CutHost, view: CutView, now: DxfJob | null, sur
   const { index, tree, builder, vis } = host;
   const { storeys, shift, lengthUnit } = index;
   const floors = floorsIn(host);
-  const houseOf = (id: ExpressId): number => {
-    let n = tree.nodeOf(id);
-    while (n >= 0 && tree.className(n) !== 'IfcBuilding') n = tree.t.parent[n]!;
-    return n;
-  };
+  const houseOf = hallsIn(tree);
   const list = storeys.filter((s) => Number.isFinite(planCutZ(s, shift))).map((s) => ({ s, house: houseOf(s.id) }));
   const many = new Set(list.map((x) => x.house)).size > 1;
   list.sort((a, b) => a.house - b.house || a.s.elevation - b.s.elevation);
+  // 번호는 파일 전체를 보고 매긴다: 층마다 다시 세지 않는다. 그만둔 것은 기억하지 않는다
+  let found: JoineryFound | null = null;
+  const numbers = async (stopped: () => boolean): Promise<JoineryFound | null> => (found ??= await joineryIn(host, stopped));
   const picks = list.map(({ s, house }): SheetPick => {
     const here = !!now?.symbols && s.id === view.planned;
     const n = tree.nodeOf(s.id);
@@ -150,7 +205,10 @@ export function sheetPicks(host: CutHost, view: CutView, now: DxfJob | null, sur
       on: sure ? here : true,
       other: !here,
       hidden: own ? [...vis.hidden].filter((id) => own.ids.has(id) && builder.products.has(id) && !vis.classHidden(id)).length : 0,
-      draw: (layered, stopped, ceiling) => drawCut(...waysOf(host, job, layered, stopped, own), floors, ceiling),
+      draw: async (layered, stopped, ceiling, marked) => {
+        const marks = marked ? await numbers(stopped) : undefined;
+        return stopped() ? null : drawCut(...waysOf(host, job, layered, stopped, own), floors, ceiling, marksOf(marks));
+      },
     };
   });
   if (now && !now.symbols) picks.push({ job: now, on: sure, other: false, hidden: 0, draw: (layered, stopped) => drawCut(...waysOf(host, now, layered, stopped), floors) });

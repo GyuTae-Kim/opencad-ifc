@@ -190,6 +190,34 @@ export interface DoorSwing {
   y: [number, number];
 }
 
+/** 문이나 창 하나(80차 창호표와 평면의 번호 — src/ifc/model/joinery.ts) */
+export interface Joinery {
+  id: ExpressId;
+  /** 문인지(아니면 창) */
+  door: boolean;
+  /** 타입의 이름(없으면 빈 글)과 타입 객체(없으면 0), 요소의 Tag */
+  type: string;
+  typeId: ExpressId;
+  tag: string;
+  /** 여는 방식(문)이나 나눈 꼴(창)의 열거 값과, 창짝마다의 여는 방식(IfcWindowPanelOperationEnum) */
+  operation: string;
+  panels: string[];
+  /** 두 짝 문에서 왼쪽 짝의 너비 비 */
+  split: number;
+  /** 파일에 적힌 크기(OverallWidth · OverallHeight, m — 없으면 0) */
+  width: number;
+  height: number;
+  /** 배치의 세 축(모형 좌표의 단위 벡터 셋). 배치를 풀지 못하면 없다 */
+  axes?: number[];
+  /** 이 문이나 창만 든 개구부의 점들(장면 좌표 m — x, y, z 차례) */
+  opening?: number[];
+}
+export interface JoineryList {
+  items: Joinery[];
+  /** 커튼월의 수 */
+  curtains: number;
+}
+
 /** 층 평면 DXF의 덧그림 자료(20차) */
 export interface PlanSymbols {
   doors: DoorSwing[];

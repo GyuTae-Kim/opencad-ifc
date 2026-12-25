@@ -112,7 +112,7 @@ export class SheetSet {
     const got: { d: Drawing | null } = { d: null };
     yield leaf.draw(stopped).then((d) => void (got.d = d));
     if (!got.d) return this.seen.set(leaf, null), null;
-    const sheet = new Sheet(got.d, leaf.info(got.d), this.type);
+    const sheet = new Sheet(got.d, leaf.info(got.d), this.type, (yield* got.d.dressing(false)).plan);
     const seen: Seen = known ?? { bare: sheet.bare, mats: sheet.mats, names: sheet.names, dressed: new Map() };
     this.seen.set(leaf, seen);
     const weight = weightOf(sheet.plan, sheet.bare, this.unit.toMetre);
@@ -157,7 +157,7 @@ export class SheetSet {
       let got = dressed.get(key);
       if (!got) {
         if (!sheet) watch.tell(l, i, leaves.length);
-        const d = (yield* this.sheet(l, watch))!.dress(scale, sized.sized, sized.inside, sized.tags);
+        const d = yield* (yield* this.sheet(l, watch))!.dress(scale, sized.sized, sized.inside, sized.tags);
         dressed.set(key, (got = { b: d.plan.bounds!, counts: d.counts }));
         yield;
       }
@@ -194,7 +194,7 @@ export class SheetSet {
     for (const [i, l] of leaves.entries()) {
       watch.tell(l, i, leaves.length);
       const sheet = (yield* this.sheet(l, watch))!;
-      const { plan } = sheet.dress(scale, sized.sized, sized.inside, sized.tags);
+      const { plan } = yield* sheet.dress(scale, sized.sized, sized.inside, sized.tags);
       book.add(sheet.page({ paper, scale, plan }, many ? { tones, rows, middle: middles.get(l.stack ?? l)!, leaf: [i + 1, leaves.length] } : undefined), l.name);
       if (!many) title = sheet.name;
       yield;

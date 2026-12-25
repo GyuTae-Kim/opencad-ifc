@@ -98,6 +98,9 @@ export const DIMS_HINT = '층 평면에는 건물의 바깥에 벽의 귀, 개�
 export const CEILING_HINT = '층 평면에 절단 높이(층 바닥 + 1.2 m)보다 위에 있는 덕트·배관·전등 같은 설비 요소를 위에서 본 모양으로 넣습니다. 위층에 적혀 있어도 이 층의 천장에 있으면 넣습니다. 다른 설비에 가려진 데는 파선입니다. 겹쳐 연 설비 파일도 됩니다.';
 export const TAGS_HINT = '천장에 그린 설비 가운데 곧은 덕트와 배관에 크기(폭×높이나 지름)와, 이 층의 바닥에서 밑면까지의 높이를 적습니다. 형상의 바깥을 잰 값이고, 이어진 것에는 한 번만 적습니다.';
 export const INSIDE_HINT = '층 평면에 방마다 안쪽 폭과 깊이를 넣습니다. 도면에 그린 벽면 사이를 잰 값입니다. 폭이나 깊이를 하나로 말할 수 없는 방은 그 치수를 넣지 않고 수를 알립니다.';
+/** 「창호표 DXF로 저장」 · 「창호표 PDF로 저장」과 「DXF에 창호 번호 넣기」의 것(80차) */
+export const JOINERY_HINT = '파일의 모든 문과 창을 종류마다 묶어 번호, 앞에서 본 그림, 형상에서 잰 크기, 층마다의 개수를 한 표로 저장합니다. 겹쳐 연 파일의 것도 셉니다.';
+export const MARKS_HINT = '층 평면에 그린 문과 창 곁에 창호표와 같은 번호를 붙입니다. 자리가 없으면 붙이지 않고 수를 알립니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -276,6 +279,10 @@ export class IfcApp {
   private dxfCeiling = false;
   private dxfInside = false;
   private dxfTags = false;
+  /** 층 평면 DXF의 문과 창에 창호표의 번호를 붙인다(80차 — dxfLayers와 같다) */
+  private dxfMarks = false;
+  /** 창호표 PDF 창에서 지난번에 고른 것 */
+  private readonly joinery: import('./joinerydlg').JoineryMemo = {};
   /** 층 평면·단면 PDF의 창에서 마지막으로 저장한 것(75차 — 용지와 축척) */
   private sheetChoice?: import('./sheetdlg').SheetChoice;
   /** 「이슈」 탭(BCF, 38차 — 처음 열 때 나눠 받는다) */
@@ -1961,11 +1968,14 @@ export class IfcApp {
           // 축 단면·섹션 박스가 켜졌을 때만(18차)
           { label: '단면 DXF로 저장', title: SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: noCut },
           { label: '단면 PDF로 저장', title: SHEET_HINT, run: () => void this.saveSectionDxf(undefined, true), disabled: noCut },
+          { label: '창호표 DXF로 저장', title: JOINERY_HINT, run: () => void this.saveJoinery(false), disabled: !this.index },
+          { label: '창호표 PDF로 저장', title: JOINERY_HINT, run: () => void this.saveJoinery(true), disabled: !this.index },
           { label: 'DXF에 켜 나눠 그리기', title: LAYERS_HINT, toggle: () => this.dxfLayers, run: () => (this.dxfLayers = !this.dxfLayers) },
           { label: 'DXF에 치수 넣기', title: DIMS_HINT, toggle: () => this.dxfDims, run: () => (this.dxfDims = !this.dxfDims) },
           { label: 'DXF에 방 안 치수 넣기', title: INSIDE_HINT, toggle: () => this.dxfInside, run: () => (this.dxfInside = !this.dxfInside) },
           { label: 'DXF에 천장 설비 그리기', title: CEILING_HINT, toggle: () => this.dxfCeiling, run: () => ((this.dxfCeiling = !this.dxfCeiling), (this.dxfTags &&= this.dxfCeiling)) },
           { label: 'DXF에 덕트·배관 크기와 높이 넣기', title: TAGS_HINT, toggle: () => this.dxfTags, run: () => ((this.dxfTags = !this.dxfTags), (this.dxfCeiling ||= this.dxfTags)) },
+          { label: 'DXF에 창호 번호 넣기', title: MARKS_HINT, toggle: () => this.dxfMarks, run: () => (this.dxfMarks = !this.dxfMarks) },
           // 주소로 연 문서만(끌어 놓기·파일 고르기로 연 문서는 주소가 없다)
           ...(this.sourceUrl ? [{ label: '링크 복사', run: () => this.copyLink() }] : []),
           'sep',
@@ -2339,14 +2349,7 @@ export class IfcApp {
         });
       }
       if (!j) return;
-      this.dxfBusy = true;
-      let hush: (() => void) | undefined;
-      const wait = setTimeout(() => (hush = this.notify('info', dxf.DXF_WORKING, undefined, 600_000)), 1000);
-      const out = await cuts.jobDxf(host, j, this.dxfLayers, this.dxfDims, () => b !== this.builder || !!over?.gone, { ceiling: this.dxfCeiling, inside: this.dxfInside, tags: this.dxfTags }).finally(() => {
-        clearTimeout(wait);
-        hush?.();
-        this.dxfBusy = false;
-      });
+      const out = await this.making(dxf.DXF_WORKING, cuts.jobDxf(host, j, this.dxfLayers, this.dxfDims, () => b !== this.builder || !!over?.gone, { ceiling: this.dxfCeiling, inside: this.dxfInside, tags: this.dxfTags, marks: this.dxfMarks }));
       // 문서를 닫기만 하면 model은 그대로라 장면으로 가린다
       if (b !== this.builder) return;
       if (over?.gone) return void this.notify('warn', dxf.OVER_GONE);
@@ -2365,6 +2368,32 @@ export class IfcApp {
       for (const [kind, text] of [...(out.counts.ceiling === undefined ? [] : dxf.ceilingText(out.counts.ceiling)), ...dxf.sizesText(out.counts, d.lengthUnit), ...dxf.overText(out.counts, over?.far ?? [])]) this.notify(kind, text);
     } catch (e) {
       if (model === this.model) this.notify('error', () => saveErrorText(e));
+    }
+  }
+
+  /** DXF를 만드는 동안 다시 누르지 못하게 하고, 1초가 넘으면 만드는 중이라고 알린다 */
+  private making<T>(text: string, run: Promise<T>): Promise<T> {
+    this.dxfBusy = true;
+    let hush: (() => void) | undefined;
+    const wait = setTimeout(() => (hush = this.notify('info', text, undefined, 600_000)), 1000);
+    return run.finally(() => {
+      clearTimeout(wait);
+      hush?.();
+      this.dxfBusy = false;
+    });
+  }
+
+  /** 창호표(80차): 파일의 모든 문과 창을 종류마다. DXF는 바로 저장하고, PDF는 용지와 축척을 고르는 창을 연다(나눠 받는 joinerydlg.ts) */
+  async saveJoinery(pdf: boolean): Promise<void> {
+    const [index, tree, builder] = [this.index, this.tree, this.builder];
+    if (!index || !tree || !builder || this.dxfBusy) return;
+    const alive = (): boolean => builder === this.builder;
+    const { vis, client } = this;
+    try {
+      const part = await import('./joinerydlg');
+      if (alive()) await part.saveJoinery({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), making: (text, run) => this.making(text, run), memo: this.joinery }, pdf);
+    } catch (e) {
+      if (alive()) this.notify('error', () => saveErrorText(e));
     }
   }
 
