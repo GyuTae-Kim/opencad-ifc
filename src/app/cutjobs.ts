@@ -10,10 +10,11 @@
 import type { ExpressId, GridLines, ModelIndexData } from '../contracts';
 import type { ModelClient } from './client';
 import { DrawFiles, type Drafts } from './drawfiles';
+import { hangsIn } from './ceiling';
 import { cutDxf, drawCut, floorsOf, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
 import { fileOf, ownId } from './plancut';
 import type { SceneBuilder } from './scene';
-import { planCutZ } from './section';
+import { PLAN_CUT_HEIGHT, planCutZ } from './section';
 import type { TreeModel } from './tree';
 import type { Visibility } from './visibility';
 
@@ -36,7 +37,8 @@ interface Own {
 }
 
 /** drawCut에 줄 것. own이 없으면 화면에서 보이는 대로 */
-function waysOf({ tree, builder, vis, client, over: all }: CutHost, job: DxfJob, layered: boolean, stopped: () => boolean, own?: Own) {
+function waysOf(host: CutHost, job: DxfJob, layered: boolean, stopped: () => boolean, own?: Own) {
+  const { index, tree, builder, vis, client, over: all } = host;
   const over = all?.names.length ? all : undefined;
   const s = own?.storey;
   /** 처음 연 파일의 것이면 a, 겹친 파일의 것이면 b */
@@ -46,6 +48,13 @@ function waysOf({ tree, builder, vis, client, over: all }: CutHost, job: DxfJob,
   const mine = own && ((id: ExpressId): boolean => own.ids.has(id) && (!own.narrow || vis.isolated!.has(id)));
   const symbols = (ids: Uint32Array, file: number) => (file ? over!.symbols(ids, file) : client.planSymbols(ids).catch(() => null));
   const above = job.above;
+  // 요소가 든 층의 바닥(장면 z — 79차). 겹친 파일의 것은 짝인 층의 것이고, 짝이 없으면 그 파일의 층의 것이다
+  let floors: Floors | undefined;
+  const floorOf = (id: ExpressId): number | undefined => {
+    const [at] = (floors ??= floorsIn(host)).of(id);
+    const z = at === undefined ? (fileOf(id) ? over!.floorOf(id) : undefined) : index.storeys.find((x) => x.id === at)!.elevation;
+    return z === undefined || !Number.isFinite(z) ? undefined : z - (index.shift[2] ?? 0);
+  };
   return [
     over ? over.scene(builder) : builder,
     either(mine ? (id) => mine(id) && kept(id) : (id) => vis.visible(id) && !vis.ghosted(id), (id) => over!.drawn(id, s)),
@@ -58,7 +67,7 @@ function waysOf({ tree, builder, vis, client, over: all }: CutHost, job: DxfJob,
     () => !stopped(),
     // 문 열림·위쪽 보·지붕(20차): 모델 워커가 멈췄으면(따로 알렸다) 그것만 빼고 저장한다
     job.symbols && symbols,
-    above && { include: either((id) => above.ids.has(id) && (own ? !own.ids.has(id) && kept(id) : vis.outside(id)), (id) => over!.above(id, s)), top: above.top },
+    above && { include: either((id) => above.ids.has(id) && (own ? !own.ids.has(id) && kept(id) : vis.outside(id)), (id) => over!.above(id, s)), top: above.top, floor: floorOf },
     // 방 글자(36차 — 37차부터 단면에도): 실 클래스는 기본으로 숨어 있으므로 클래스를 숨긴 것과 상관없이, 그 방을 따로 숨겼거나 격리 밖이면 뺀다
     either(mine ? (id) => mine(id) && !vis.hidden.has(id) : (id) => !vis.hidden.has(id) && !vis.ghosted(id) && (!vis.isolated || vis.isolated.has(id)), (id) => over!.drawn(id, s, true)),
     symbols,
@@ -70,21 +79,22 @@ function waysOf({ tree, builder, vis, client, over: all }: CutHost, job: DxfJob,
 /** 요소가 어느 층에 들었는지(겹친 파일의 것까지) */
 const floorsIn = ({ index, tree, over }: CutHost): Floors => (over ? over.floorsWith(floorsOf(index.storeys, tree)) : floorsOf(index.storeys, tree));
 
-/** 층 평면에 고르는 것(78차): 절단 높이 위의 설비, 방 안의 치수 */
+/** 층 평면에 고르는 것(78차): 절단 높이 위의 설비, 방 안의 치수, 설비의 크기와 높이(79차 — 설비도 함께 그린다) */
 export interface PlanMore {
   ceiling?: boolean;
   inside?: boolean;
+  tags?: boolean;
 }
 /** 화면에 켜 둔 도면을 DXF로(sized면 치수까지) */
 export const jobDxf = (host: CutHost, job: DxfJob, layered: boolean, sized: boolean, stopped: () => boolean, more: PlanMore = {}): Promise<{ text: string; counts: DrawingCounts } | null> =>
-  cutDxf(...waysOf(host, job, layered, stopped), sized, floorsIn(host), more.ceiling, more.inside);
+  cutDxf(...waysOf(host, job, layered, stopped), sized, floorsIn(host), more.ceiling || more.tags, more.inside, more.tags);
 
 /** 화면에 켜 둔 층 평면에 설비 요소가 있는지(78차 — 그릴 것이 없을 때 천장 설비를 켜 보라고 말하려고) */
 export async function servicesIn(host: CutHost, job: DxfJob): Promise<boolean> {
-  const [scene, include, , , , symbols] = waysOf(host, job, false, () => false);
+  const [scene, include, , , , symbols, above] = waysOf(host, job, false, () => false);
   if (!symbols) return false;
   const by = new Map<number, ExpressId[]>();
-  for (const id of scene.products.keys()) if (include(id)) by.get(fileOf(id))?.push(ownId(id)) ?? by.set(fileOf(id), [ownId(id)]);
+  for (const [id, { bbox }] of scene.products) if (include(id) || (above?.include(id) && hangsIn(bbox, above.floor(id), job.cut.z - PLAN_CUT_HEIGHT, PLAN_CUT_HEIGHT, above.top))) by.get(fileOf(id))?.push(ownId(id)) ?? by.set(fileOf(id), [ownId(id)]);
   for (const [file, ids] of by) if ((await symbols(Uint32Array.from(ids), file))?.services?.length) return true;
   return false;
 }

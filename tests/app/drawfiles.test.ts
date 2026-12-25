@@ -113,14 +113,15 @@ describe('나눠 적은 건물', () => {
     expect(seen['단면']).toEqual(expect.arrayContaining(['IfcBuildingStorey-DIMS', 'IfcBuildingStorey-IDEN', `${S}IfcBeam`, `${S}IfcSlab`, '설비$0$IfcBuildingElementProxy']));
   });
 
-  it('천장 설비와 방 안 치수도 한 파일로 지은 것과 같다(78차). 설비 파일의 덕트는 그 파일의 또렷한 색이다', async () => {
-    const more = { ceiling: true, inside: true };
+  it('천장 설비와 방 안 치수와 덕트의 크기도 한 파일로 지은 것과 같다(78차 · 79차). 설비 파일의 덕트는 그 파일의 또렷한 색이다', async () => {
+    const more = { ceiling: true, inside: true, tags: true };
     const one = await dxf(hostOf(whole, [], { storey: whole.index.storeys[0]! }), planOf(whole), more);
     const many = await dxf(hostOf(first, files, { storey: first.index.storeys[0]! }), planOf(first), more);
     expect(flat(shapes(many.text))).toEqual(flat(shapes(one.text)));
     expect(shapes(many.text).filter((x) => x.layer === 'IfcSpace-DIMS' && x.shape.startsWith('TEXT')).map((x) => x.shape.split(' ')[1]).sort()).toEqual(['2700', '4800', '5600', '5600']);
     expect(layers(many.text).filter((l) => l.includes('CLNG'))).toEqual(['설비$0$IfcDuctSegment-CLNG', '설비$0$IfcLightFixture-CLNG', '설비$0$IfcLightFixture-CLNG-HIDN']);
-    expect([one.counts.ceiling, many.counts.ceiling, many.counts.inner]).toEqual([{ drawn: 2, same: 0 }, { drawn: 2, same: 0 }, one.counts.inner]);
+    expect([one.counts.ceiling, many.counts.ceiling, many.counts.inner, many.counts.tags]).toEqual([{ drawn: 2, same: 0 }, { drawn: 2, same: 0 }, one.counts.inner, one.counts.tags]);
+    expect([one.counts.tags!.said, layers(many.text).filter((l) => /(Segment|Element)-DIMS/.test(l))]).toEqual([1, ['설비$0$IfcDistributionElement-DIMS', '설비$0$IfcDuctSegment-DIMS']]);
     const dead = { planSymbols: () => Promise.reject(new Error('멈춤')) } as unknown as Draft['client'];
     const mute = await dxf(hostOf(first, [files[0]!, { ...files[1]!, client: dead }], { storey: first.index.storeys[0]! }), planOf(first), more);
     expect([mute.counts.ceiling, mute.counts.over!.mute]).toEqual([{ drawn: 0, same: 0 }, ['설비.ifc']]);

@@ -90,11 +90,12 @@ describe('절단 높이 위의 설비', () => {
     expect([bent!.solid, bent!.dashed]).toEqual([{ DuctSegment: 5300 + 2300 }, {}]);
   });
 
-  it('둥근 관은 옆 윤곽과 두 끝이고, 그 위를 가로지르는 관에 가려진 데만 파선이다', async () => {
+  it('둥근 관은 옆 윤곽과 두 끝이고, 그 위를 가로지르는 관에 가려진 데만 파선이다. 측량 좌표를 쓰는 파일에서도 같다(79차)', async () => {
     const pipe = (g: number, at: V3, turn: number): Part => ({ ...box(g, 'IFCPIPESEGMENT', at, [3000, 0, 0]), round: 60, turn });
-    const { solid, dashed } = (await draw([WALL, pipe(11, [0, 1000, 2800], 0), pipe(12, [1500, -500, 2500], 90)]))!;
+    const parts = [WALL, pipe(11, [0, 1000, 2800], 0), pipe(12, [1500, -500, 2500], 90)];
+    const seen = [await draw(parts), await draw(parts, { opts: { move: [203_456_780, 451_234_560, 38_000] } })];
     // 관마다 3000 × 120의 둘레 6240. 아래 관은 옆 윤곽 둘이 120씩 가려진다
-    expect([solid, dashed]).toEqual([{ PipeSegment: 6240 * 2 - 240 }, { PipeSegment: 240 }]);
+    expect(seen.map((s) => [s!.solid, s!.dashed])).toEqual([0, 1].map(() => [{ PipeSegment: 6240 * 2 - 240 }, { PipeSegment: 240 }]));
   });
 
   it('설비만 든 층은 켜야 도면이 되고, 단위 · 돌린 건물 · 돌린 도면 · IFC2X3에서도 같다', async () => {

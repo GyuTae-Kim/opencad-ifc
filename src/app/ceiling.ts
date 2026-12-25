@@ -3,6 +3,8 @@
  *
  * - 무엇이 설비인지는 클래스가 정한다: IfcDistributionElement와 그 아래(워커 plansymbols.ts). 이름이나 계통은 보지 않는다. 단열재(IfcCovering)와 행거처럼 다른 클래스로 적은 것은 넣지 않는다
  * - 어느 층의 것인지는 든 층이 정한다. 높이의 위쪽 끝은 없다. 자른 평면에 걸친 것(입상관에서 꺾여 천장으로 가는 덕트)은 평면 위의 부분만 본다
+ * - 위층에 적혀 있지만 이 층의 천장에 있는 것(79차 — 위층 화장실의 배수관)도 그린다: 제 층의 천장에 나오지 않고(윗면이 그 층의 절단 높이보다 낮고) 제 층의 바닥보다 아래로 내려온 것을, 윗면이 든 층(절단 높이에서 바로 위층의
+ *   절단 높이까지 — 보와 지붕을 층에 나누는 21차의 규칙) 하나에만 둔다. 어느 층에도 들지 않고 건물에 바로 든 것도 같다. 이런 것이 절단 높이에 걸치면 잘린 자리의 윤곽도 겉선으로 그린다(해치와 단면선은 그 층의 것만)
  * - 위에서 내려다본다. 위층 바닥판 · 보 · 벽은 가리지 않고 설비끼리만 가린다. 위의 것은 실선이고 그 밑을 지나는 것은 가려진 데가 파선이다. 덕트 밑의 전등이 말없이 사라지지 않는다
  *   (Autodesk Revit 도움말 「Specify Hidden Line Settings for Duct」를 읽음: 엇갈린 덕트와 관은 보는 쪽에서 먼 것의 선을 가려진 선의 꼴로 바꾼다)
  * - 가려진 선은 다른 설비에 가려진 것만이다: 제 몸에 가려진 선(덕트의 밑면)은 그리지 않는다. 요소를 혼자 본 겉선에서 함께 본 겉선을 뺀다
@@ -10,13 +12,25 @@
  * - 일의 양: 함께 보는 한 번(beyond.ts), 요소마다 혼자 보는 한 번, 모서리마다 그 자리에 놓인 선의 수
  */
 import { beyondSteps, Levels } from './beyond';
-import { joinSegments, joinTol, type CutElement, type CutOptions, type PlanCut, type PlanLine } from './plancut';
+import { cutPlan, joinSegments, joinTol, type CutElement, type CutOptions, type PlanCut, type PlanLine } from './plancut';
 
 type Ceiling = NonNullable<PlanCut['ceiling']>;
+
+/**
+ * 다른 층에 적힌 설비가 이 층의 천장에 있는지(맨 위 주석). box는 장면의 상자, own은 그것이 든 층의 바닥(어느 층에도 들지 않았으면 undefined), floor는 이 층의 바닥, high는 층의 바닥에서 절단 높이까지,
+ * top은 바로 위층의 절단 높이(없으면 Infinity)
+ */
+export function hangsIn(box: ArrayLike<number>, own: number | undefined, floor: number, high: number, top: number): boolean {
+  const [low, tip] = [box[2]!, box[5]!];
+  return tip > floor + high + SAME && tip <= top + SAME && low < top - high - SHORT && (own === undefined || (own > floor + SHORT && low < own - SHORT && tip <= own + high + SAME));
+}
 
 /** 같은 선으로 보는 거리와 그을 만한 가장 짧은 길이(m) */
 const SAME = 1e-4;
 const SHORT = 1e-3;
+
+/** 절단 높이 z(장면)보다 위에 형상이 있는지 */
+export const overCut = (e: CutElement, z: number): boolean => !e.empty && !!e.bbox && e.bbox[5]! > z + SAME;
 
 /** 선의 토막들(x0, y0, x1, y1 차례) */
 const segsOf = (lines: readonly PlanLine[]): number[] =>
@@ -36,7 +50,7 @@ class Strokes {
     private readonly k: number,
     count: number,
   ) {
-    this.at = new Levels(0, 0, Math.max((box[2]! - box[0]!) * k, (box[3]! - box[1]!) * k, 1e-3), count);
+    this.at = new Levels(0, 0, Math.max((box[2]! - box[0]!) * k, 1e-3), Math.max((box[3]! - box[1]!) * k, 1e-3), count);
   }
   /** 토막을 m로(격자의 칸과 허용 오차가 m다) */
   private metre(seg: readonly number[], i: number): [number, number, number, number] {
@@ -85,9 +99,9 @@ class Strokes {
   }
 }
 
-/** elements(층 평면에 그리는 설비 요소들 — 도면을 돌렸으면 틀로 옮긴 것)에서 절단 평면 위의 겉선. drawn은 단면선. same은 겉선이 다른 설비와 꼭 겹쳐 따로 보이지 않는 요소의 수 */
-export function* ceilingSteps(elements: readonly CutElement[], cut: CutOptions, drawn: PlanCut['elements']): Generator<undefined, { ceiling: Ceiling; same: number }, undefined> {
-  const list = elements.filter((e) => !e.empty && e.bbox && e.bbox[5]! > cut.z + SAME);
+/** elements(층 평면에 그리는 설비 요소들 — 도면을 돌렸으면 틀로 옮긴 것)에서 절단 평면 위의 겉선. drawn은 단면선, hung은 다른 층에 적힌 것(단면선이 없다). same은 겉선이 다른 설비와 꼭 겹쳐 따로 보이지 않는 요소의 수 */
+export function* ceilingSteps(elements: readonly CutElement[], cut: CutOptions, drawn: PlanCut['elements'], hung: ReadonlySet<number> = new Set()): Generator<undefined, { ceiling: Ceiling; same: number }, undefined> {
+  const list = elements.filter((e) => overCut(e, cut.z));
   if (!list.length) return { ceiling: [], same: 0 };
   const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
   const top = list.reduce((m, e) => Math.max(m, e.bbox![5]!), cut.z);
@@ -112,12 +126,14 @@ export function* ceilingSteps(elements: readonly CutElement[], cut: CutOptions, 
   const [sliced, all] = [new Strokes(box, k, count), new Strokes(box, k, count)];
   for (const seg of cuts.values()) sliced.add(seg), all.add(seg);
   for (const seg of seen.values()) all.add(seg);
-  const joined = (seg: readonly number[]): PlanLine[] => joinSegments(seg, joinTol(seg));
+  // 끝을 합치는 거리는 장면의 좌표에서 정한다(79차 — 전에는 도면의 좌표에서 정해, 측량 좌표를 쓰는 파일에서 폭이 0.2 m보다 좁은 관의 두 옆선이 한 점으로 합쳐졌다)
+  const tol = joinTol(list.flatMap((e) => Array.from(e.bbox!).slice(0, 6))) / k;
+  const joined = (seg: readonly number[]): PlanLine[] => joinSegments(seg, tol);
   const ceiling: Ceiling = [];
   let same = 0;
   for (const e of list) {
     yield;
-    const lines = joined(sliced.rest(seen.get(e.id) ?? []));
+    const lines = [...(hung.has(e.id) ? cutPlan([e], cut).elements.flatMap((x) => x.lines) : []), ...joined(sliced.rest(seen.get(e.id) ?? []))];
     const hid = all.rest(alone.get(e.id)!);
     all.add(hid);
     const under = joined(hid);

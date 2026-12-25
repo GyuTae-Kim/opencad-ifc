@@ -38,6 +38,8 @@ export interface TextLine {
   width: number;
   /** 돌려 놓은 글의 각(도, 반시계 — 세로 치수는 90, 돌려 놓은 격자의 치수는 그 방향). 너비는 읽는 쪽으로 잰다 */
   turn?: number;
+  /** DXF에서 왼쪽에 맞춘다(79차 — 여러 줄의 앞을 맞춘 글. 자리는 그대로 가운데다) */
+  left?: true;
 }
 
 export interface RoomText {

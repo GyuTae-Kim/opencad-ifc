@@ -112,6 +112,8 @@ export interface PlanCut {
   overhead?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
   /** 절단 높이 위의 설비를 위에서 본 겉선과, 다른 설비에 가려진 데(78차 ceiling.ts — 켰을 때만) */
   ceiling?: { id: ExpressId; layer: string; lines: PlanLine[]; under: PlanLine[] }[];
+  /** 천장의 곧은 덕트와 관의 크기와 높이, 끝에는 무엇을 잰 값인지(79차 ducttags.ts — 켰을 때만) */
+  tags?: { id: ExpressId; layer: string; lines: PlanLine[]; texts: TextLine[] }[];
   /** 층 평면의 방 번호·이름·면적(36차 roomtext.ts — 37차부터 단면에도 번호·이름) */
   rooms?: RoomText[];
   /** 글자가 들어갈 자리가 없어 뺀 방 수(38차) */

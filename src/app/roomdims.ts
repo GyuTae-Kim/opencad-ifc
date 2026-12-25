@@ -97,7 +97,7 @@ interface Unit {
 }
 
 /** 치수를 읽는 쪽(-90°보다 크고 90° 이하). 축과 거의 나란하면 축으로 */
-function readable([x, y]: Readonly<P2>): P2 {
+export function readable([x, y]: Readonly<P2>): P2 {
   const [a, b] = [Math.abs(x) < 1e-5 ? 0 : Math.abs(y) < 1e-5 ? Math.sign(x) : x, Math.abs(y) < 1e-5 ? 0 : Math.abs(x) < 1e-5 ? Math.sign(y) : y];
   return a > 0 || (a === 0 && b > 0) ? [a, b] : [0 - a, 0 - b];
 }
@@ -109,7 +109,7 @@ const point = ({ u, up }: Way, x: number, y: number): P2 => [u[0] * x + up[0] * 
 const turned = (segs: readonly number[], u: P2, up: P2): number[] => segs.map((_, i) => (i % 2 ? segs[i - 1]! * up[0] + segs[i]! * up[1] : segs[i]! * u[0] + segs[i + 1]! * u[1]));
 
 /** i에서 시작하는 토막이 상자의 속을 지나는 구간(토막의 길이에 견준 비). 지나지 않으면 null */
-function within(segs: readonly number[], i: number, [x0, y0, x1, y1]: Box): [number, number] | null {
+export function within(segs: readonly number[], i: number, [x0, y0, x1, y1]: Box): [number, number] | null {
   const [ax, ay, bx, by] = [segs[i]!, segs[i + 1]!, segs[i + 2]!, segs[i + 3]!];
   if ((ax <= x0 && bx <= x0) || (ax >= x1 && bx >= x1) || (ay <= y0 && by <= y0) || (ay >= y1 && by >= y1)) return null;
   let [s, t] = [0, 1];
