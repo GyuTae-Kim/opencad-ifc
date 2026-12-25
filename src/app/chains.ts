@@ -91,6 +91,27 @@ export interface Chains {
   draw(base: number, shy: boolean, line: (...p: P2[]) => void, text: (l: TextLine) => void): void;
 }
 
+/**
+ * 줄들이 위쪽에 파선으로 그린 지붕과 보(plan.overhead — 처마)에 걸치면 그 바깥으로 옮긴 base(89차): 처마에서 첫 줄까지가 벽에서 첫 줄까지와 같다. 걸치지 않으면 그대로다.
+ * eaves는 그 토막들(m). 줄의 폭(lo ~ hi)에 든 데만 본다. 줄과 처마의 사이는 GAP까지이고 foot은 늘 그보다 크므로, 옮길 때마다 밖으로 나가 토막의 수 안에서 그친다
+ */
+export function pastEaves({ n, u }: View, { lo, hi, foot, depth }: Pick<Chains, 'lo' | 'hi' | 'foot' | 'depth'>, base: number, eaves: readonly (readonly [P2, P2])[], size = 1): number {
+  const [gap, tick] = [GAP * size, TICK * size];
+  /** 토막마다 줄의 폭에 든 데의 깊이 */
+  const deep = eaves.flatMap(([p, q]): P2[] => {
+    const [a, b, v, w] = [dot(p, u), dot(q, u), dot(p, n), dot(q, n)];
+    const [from, to] = [lo - tick - gap, hi + tick + gap];
+    if (Math.max(a, b) <= from || Math.min(a, b) >= to) return [];
+    const at = (t: number): number => (a === b ? NaN : v + ((w - v) * (Math.max(Math.min(a, b), Math.min(Math.max(a, b), t)) - a)) / (b - a));
+    return [a === b ? [Math.min(v, w), Math.max(v, w)] : ([at(from), at(to)].sort((x, y) => x - y) as P2)];
+  });
+  for (;;) {
+    const past = deep.reduce((m, [near, far]) => (far > base + foot - gap && near < base + depth + gap ? Math.max(m, far) : m), base);
+    if (past === base) return base;
+    base = past;
+  }
+}
+
 /** 이웃한 자리 사이의 줄과, 자리가 셋 이상이면 첫 자리에서 끝 자리까지의 줄(맨 위 주석). say는 한 줄의 값들(m)과 그 전체를 글로(footinch.ts). 단면의 층 사이 치수도 이것이다(levelmarks.ts) */
 export function chainsOf({ n, u }: View, marks: readonly Mark[], say: Say, pen: Lettering = PLAIN): Chains {
   const [dim, step, gap, tick, near] = [DIM, ROW, GAP, TICK, FIRST].map((v) => v * pen.size) as [number, number, number, number, number];

@@ -251,6 +251,55 @@ describe('짧은 구간과 비켜 놓기', () => {
     expect([near[0]! < near[1]!, wide[0]! > -1500]).toEqual([true, true]);
   });
 
+  describe('위쪽에 파선으로 그린 처마(89차)', () => {
+    const cut = { shift: [0, 0, 0], toMetre: 1e-3 };
+    const f = new Floor().house(0, 0, 8000, 6000, { s: [[1000, 2500]] }).wall(3000, 200, 3200, 5800);
+    /** 벽에서 저마다 이만큼(mm) 나온 지붕과 가운데의 용마루. 서 · 남 · 동 · 북 */
+    const roof = (w: number, s: number, e: number, n: number): NonNullable<PlanCut['overhead']> => [{ id: 90, layer: 'IfcSlab', lines: [{ points: [-w, -s, 8000 + e, -s, 8000 + e, 6000 + n, -w, 6000 + n], closed: true }, { points: [-w, 3000, 8000 + e, 3000], closed: false }] }];
+    const segs = (list: NonNullable<PlanCut['overhead']>): [P2, P2][] => list.flatMap((x) => x.lines).flatMap(({ points: p, closed }) => Array.from({ length: p.length / 2 - (closed ? 0 : 1) }, (_, i): [P2, P2] => [[p[i * 2]!, p[i * 2 + 1]!], [p[(i * 2 + 2) % p.length]!, p[(i * 2 + 3) % p.length]!]]));
+    /** 파선이 지나는 글. 파선은 모두 가로나 세로다 */
+    const crossed = (texts: readonly { text: string; x: number; y: number; width: number; height: number; turn?: number }[], over: NonNullable<PlanCut['overhead']>): string[] =>
+      texts.filter((t) => ((w, h) => segs(over).some(([p, q]) => Math.min(p[0], q[0]) < t.x + w && Math.max(p[0], q[0]) > t.x - w && Math.min(p[1], q[1]) < t.y + h && Math.max(p[1], q[1]) > t.y - h))((t.turn ? t.height : t.width) / 2, (t.turn ? t.width : t.height) / 2)).map((t) => t.text);
+    const plain = wallDims(f.plan(), cut, 2)!;
+
+    it('줄이 파선에 걸치는 쪽만 처마 밖으로 0.5 m를 띄우고, 값과 줄의 수는 그대로다', () => {
+      for (const over of [roof(300, 600, 300, 600), roof(100, 900, 1300, 2000), roof(420, 500, 0, 700)]) {
+        expect(crossed(plain.texts, over)).not.toEqual([]);
+        const d = wallDims({ ...f.plan(), overhead: over }, cut, 2)!;
+        expect([crossed(d.texts, over), rows(d), d.sides]).toEqual([[], rows(plain), plain.sides]);
+      }
+      // 남쪽의 첫 줄은 벽에서 0.6 m인 처마에서 0.5 m 더 밖이고, 벽에서 처마를 지나 보조선이 이어진다
+      const { lines, texts } = wallDims({ ...f.plan(), overhead: roof(300, 600, 300, 600) }, cut, 2)!;
+      const south = lines.filter(({ points: p }) => p.length === 4 && p[0] === p[2] && p[0] === 0 && Math.max(p[1]!, p[3]!) < 0).map(({ points: p }) => [Math.max(p[1]!, p[3]!), Math.min(p[1]!, p[3]!)].map(Math.round));
+      expect(Math.max(...texts.filter((t) => t.y < 0 && !t.turn).map((t) => t.y + t.height / 2))).toBeLessThan(-600);
+      expect(south.some(([a, b]) => a! > -600 && b! < -600)).toBe(true);
+    });
+
+    it('줄에 걸치지 않는 파선(집 안의 보, 벽면에서 끝난 지붕, 줄보다 먼 것)은 아무것도 바꾸지 않는다', () => {
+      for (const over of [roof(0, 0, 0, 0), roof(-500, -500, -500, -500), roof(9000, 9000, 9000, 9000).map((e) => ({ ...e, lines: e.lines.slice(0, 1) })), []]) expect(wallDims({ ...f.plan(), overhead: over }, cut, 2)).toEqual(plain);
+    });
+
+    it('처마 밖으로 옮기면 이웃한 건물과 겹치는 쪽은 옮기지 않고 전의 자리에 둔다', () => {
+      const pair = new Floor().house(0, 0, 8000, 6000).house(0, -7800, 8000, 6000);
+      const over = roof(300, 600, 300, 600);
+      const [was, now] = [[], over].map((x) => wallDims({ ...pair.plan(), overhead: x }, cut, 2)!);
+      expect([now!.sides, rows(now!)]).toEqual([was!.sides, rows(was!)]);
+    });
+
+    it('축 이름은 축을 따라 처마 밖으로 밀고 선으로 잇는다. 축 치수도 그 밖이다. 걸치지 않으면 그대로다', () => {
+      const axes = (reach: number) => [{ id: 9, axes: [['1', 0.1, -reach, 0.1, 6 + reach], ['2', 7.9, -reach, 7.9, 6 + reach], ['A', -reach, 0.1, 8 + reach, 0.1], ['B', -reach, 5.9, 8 + reach, 5.9]].map(([tag, a, b, c, d]) => ({ tag: String(tag), points: [a, b, 0, c, d, 0] as number[] })) }];
+      const over = roof(600, 600, 600, 600);
+      const of = (reach: number, x = over) => gridAxes(axes(reach), cut, 2, undefined, x)[0]!;
+      const [was, now] = [of(0.45, []), of(0.45)];
+      expect([crossed(was.tags, over).length, crossed([...now.tags, ...now.dims!.texts], over), now.leads?.length, now.dims!.texts.map((t) => t.text)]).toEqual([8, [], 8, was.dims!.texts.map((t) => t.text)]);
+      expect(now.tags.map((t, i) => (Math.abs(t.x - was.tags[i]!.x) < 1e-6 ? 'y' : 'x')).join('')).toBe('yyyyxxxx');
+      expect(of(2)).toEqual(of(2, []));
+      // 건물 속에서 용마루를 따라 끝나는 축의 이름은 멀리 밀지 않는다
+      const ridge = [{ id: 9, axes: [{ tag: 'C', points: [2, 3, 0, 5, 3, 0] }] }];
+      expect(gridAxes(ridge, cut, 2, undefined, roof(9000, 600, 9000, 600))).toEqual(gridAxes(ridge, cut, 2));
+    });
+  });
+
   it('알림은 둔 수와 두지 못한 까닭을 말한다', () => {
     const say = (sides: number, values: number, bare: number, loose: number): string[] => wallsText({ sides, values, bare, loose }).map(([k, t]) => `${k}: ${t.split('.')[0]}`);
     expect(say(4, 16, 0, 0)).toEqual(['info: 건물의 바깥 4쪽에 벽 치수 16개를 넣었습니다']);

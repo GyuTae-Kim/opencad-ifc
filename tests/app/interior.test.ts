@@ -1,0 +1,150 @@
+/**
+ * 방마다의 전개도(89차 — interior.ts · interiorsheet.ts · interiormarks.ts)와 그것이 쓰는 방의 면(roomgauge.ts). 방과 벽과 개구부의 표(mm)에서 지은 집을 진짜 모델 워커로 읽고, 답은 그 표에서 손으로 냈다. 메뉴와 창은 planmore.test.ts, 도면 묶음은 drawset.test.ts
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { Counted, sheetPicks, type CutHost } from '../../src/app/cutjobs';
+import { letterOf, type RoomViews, type WallView } from '../../src/app/interior';
+import type { InteriorsFound } from '../../src/app/interiorjobs';
+import { InteriorBoard, ordered } from '../../src/app/interiorsheet';
+import { BOARD_PEN } from '../../src/app/joinerysheet';
+import { toEnd } from '../../src/app/plancut';
+import { roomsIn } from '../../src/app/roomjobs';
+import { Visibility } from '../../src/app/visibility';
+import { file, type Part } from './house';
+import { opened, type Opened } from './modelcheck';
+
+vi.mock('../../src/ifc/geom/jobs', async (load) => (await import('./roomy')).roomy(await load()));
+
+const room = (g: number, name: string, x: number, y: number, w: number, d: number, h = 2700): Part => ({ g, name, cls: 'IFCSPACE', at: [x, y, 0], size: [w, d, h], tail: `'방',.ELEMENT.,.INTERNAL.,$` });
+const wall = (g: number, x: number, y: number, w: number, d: number, cuts: [x: number, y: number, z: number, w: number, d: number, h: number][] = [], h = 3000): Part => ({ g, at: [x, y, 0], size: [w, d, h], cuts: cuts.map(([a, b, z, p, q, r], i) => ({ g: g * 10 + 5000 + i, at: [a, b, z], size: [p, q, r] })) });
+const thing = (g: number, cls: string, x: number, y: number, z: number, w: number, d: number, h: number): Part => ({ g, cls, at: [x, y, z], size: [w, d, h] });
+/**
+ * 방 101: 안쪽 4000 × 3000(방 요소는 벽의 가운데 선까지 4200 × 3200). 남쪽에 문(500 ~ 1400)과 통로(2000 ~ 2900), 북쪽에 창(1000 ~ 2500, 900 ~ 2100). 서쪽 벽에 옷장, 북쪽 벽에 세면대, 가운데에 탁자, 벽 뒤에 상자
+ * 방 102: 안쪽 3000 × 3000. 101과는 벽(4000 ~ 4200)으로 나뉘고, 103(3000 × 3000)과는 1.1 m 낮은 벽이 남쪽 2 m에만 있다
+ */
+const HOUSE: Part[] = [
+  wall(1, -200, -200, 10600, 200, [[700, 0, 0, 900, 200, 2100], [2200, 0, 0, 900, 200, 2100]]),
+  wall(2, -200, 3000, 10600, 200, [[1200, 0, 900, 1500, 200, 1200]]),
+  wall(3, -200, 0, 200, 3000), wall(4, 4000, 0, 200, 3000), wall(5, 10200, 0, 200, 3000), wall(6, 7200, 0, 100, 2000, [], 1100),
+  { g: 11, cls: 'IFCDOOR', object: '문', at: [500, -140, 0], size: [900, 80, 2100], tail: '$,2100.,900.,$,$,$' },
+  { g: 12, cls: 'IFCWINDOW', object: '창', at: [1000, 3060, 900], size: [1500, 80, 1200], tail: '$,1200.,1500.,$,$,$' },
+  thing(21, 'IFCFURNITURE', 0, 500, 0, 600, 1200, 2200), thing(22, 'IFCSANITARYTERMINAL', 3000, 2600, 700, 500, 400, 200),
+  thing(23, 'IFCFURNITURE', 1800, 1300, 0, 800, 600, 750), thing(24, 'IFCFURNITURE', 1000, 3250, 0, 600, 400, 2000),
+  room(31, '101', -100, -100, 4200, 3200), room(32, '102', 4200, 0, 3000, 3000), room(33, '103', 7300, 0, 2900, 3000),
+];
+const all: Opened[] = [];
+afterAll(() => all.forEach((o) => o.c.dispose()));
+const hostOf = async (parts: Part[], rels?: [string, string][]): Promise<CutHost> => {
+  const o = await opened(file(parts, rels ? { rels } : {}));
+  all.push(o);
+  return { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
+};
+const mm = (v: number): number => Math.round(v * 1e4) / 10 + 0;
+const named = (f: InteriorsFound, no: string): RoomViews => f.rooms.find((r) => r.room.fact.number === no)!;
+/** 글자 · 폭 × 높이 · 깊이가 바뀌는 자리 · 개구부들 */
+const told = ({ letter, w, h, breaks, holes }: WallView): string => [`${letter} ${mm(w)}×${mm(h)}`, ...breaks.map((b) => `| ${mm(b)}`), ...holes.map((o) => `${o.kind?.mark ?? (o.open ? '벽 없음' : '통로')} ${o.box.map(mm)}`)].join(' ');
+/** 요소마다 그린 선의 범위 */
+const drawn = (v: WallView, like: RegExp): string[] => v.lines.filter((l) => like.test(l.layer)).map((l) => { const p = l.lines.flatMap((x) => x.points); const [x, z] = [0, 1].map((k) => p.filter((_, i) => i % 2 === k)); return `${l.layer} ${[Math.min(...x!), Math.min(...z!), Math.max(...x!), Math.max(...z!)].map(mm)}`; });
+
+let host: CutHost;
+let counted: Counted;
+let found: InteriorsFound;
+beforeAll(async () => {
+  host = await hostOf(HOUSE, [['IFCRELFILLSELEMENT', '@5010,@11'], ['IFCRELFILLSELEMENT', '@5020,@12']]);
+  counted = new Counted(host);
+  found = (await counted.interiors(() => false))!;
+});
+
+describe('벽을 마주 본 그림', () => {
+  it('위쪽 벽부터 시계 방향으로, 폭은 방 요소가 아니라 벽면 사이이고, 문과 창과 통로가 벽을 보는 사람의 왼쪽부터 놓인다', () => {
+    expect(named(found, '101').views.map(told)).toEqual(['A 4000×2700 W1 1000,900,2500,2100', 'B 3000×2700', 'C 4000×2700 통로 1100,0,2000,2100 D1 2600,0,3500,2100', 'D 3000×2700']);
+  });
+
+  it('벽에 붙은 것만 그린다: 방 가운데의 탁자와 벽 뒤의 상자는 어느 그림에도 없고, 옷장은 옆에서 본 벽에는 없다', () => {
+    expect(named(found, '101').views.map((v) => drawn(v, /Furn|Sanitary/))).toEqual([['IfcSanitaryTerminal 3000,700,3500,900'], [], [], ['IfcFurniture 500,0,1700,2200']]);
+  });
+
+  it('낮은 벽은 그 위를, 벽이 없는 데는 바닥까지 벽 없음으로 말한다. 통째로 트인 변은 그리지 않고 센다', async () => {
+    expect(named(found, '102').views.map(told)[1]).toBe('B 3000×2700 벽 없음 0,0,1000,2700 벽 없음 1000,1100,3000,2700');
+    const flat = await hostOf([wall(1, -200, -200, 7400, 200), wall(2, -200, 3000, 7400, 200), wall(3, -200, 0, 200, 3000), wall(4, 7000, 0, 200, 3000), room(31, '1', 0, 0, 4000, 3000), room(32, '2', 4000, 0, 3000, 3000)]);
+    const open = (await new Counted(flat).interiors(() => false))!;
+    expect(open.rooms.map((r) => [r.open, r.views.map(told)])).toEqual([[1, ['A 4000×2700', 'B 4000×2700', 'C 3000×2700']], [1, ['A 3000×2700', 'B 3000×2700', 'C 3000×2700']]]);
+  });
+
+  it('글자는 스물여섯을 넘으면 두 자다', () => {
+    expect([0, 25, 26, 51, 52].map(letterOf)).toEqual(['A', 'Z', 'AA', 'AZ', 'BA']);
+  });
+});
+
+/** 다각형(반시계)을 위로 민 방과, 그 변마다 바깥에 두께 200인 벽. 벽은 면 여섯의 상자가 아니라 돌려 놓은 상자다 */
+const around = (poly: [number, number][], tops: number[]): Part[] => poly.flatMap(([x, y], i): Part[] => {
+  const [p, q] = poly[(i + 1) % poly.length]!;
+  const l = Math.hypot(p - x, q - y);
+  const [u, v] = [(p - x) / l, (q - y) / l];
+  return tops[i] ? [{ g: 100 + i, at: [x + v * 200, y - u * 200, 0], turn: (Math.atan2(v, u) * 180) / Math.PI, size: [l, 200, tops[i]!] }] : [];
+});
+
+describe('네모가 아닌 방', () => {
+  // 방 요소는 상자뿐이라, ㄴ자는 상자 둘을 한 요소로 적지 못한다. 손으로 적은 다각형의 돌출로 바꿔 넣는다
+  const shaped = (poly: [number, number][]): string => {
+    const text = file([...around(poly, poly.map(() => 3000)), room(31, '101', 0, 0, 1000, 1000)]);
+    const at = Math.max(...[...text.matchAll(/^#(\d+)=/gm)].map((m) => Number(m[1]))) + 1;
+    const pts = [...poly, poly[0]!].map(([x, y], i) => `#${at + i}=IFCCARTESIANPOINT((${x}.,${y}.));`);
+    const [line, area] = [at + pts.length, at + pts.length + 1];
+    const solid = /#(\d+)=IFCEXTRUDEDAREASOLID\((#\d+),(#\d+,#\d+,2700\.)\);/.exec(text)!;
+    return text.replace(solid[0], `${pts.join('\n')}\n#${line}=IFCPOLYLINE((${pts.map((_, i) => `#${at + i}`)}));\n#${area}=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#${line});\n#${solid[1]}=IFCEXTRUDEDAREASOLID(#${area},${solid[3]});`).replace(/(IFCAXIS2PLACEMENT2D\()#(\d+),\$\)/g, '$1#$2,$)');
+  };
+  const views = async (poly: [number, number][]): Promise<RoomViews> => {
+    const o = await opened(shaped(poly));
+    all.push(o);
+    return (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).interiors(() => false))!.rooms[0]!;
+  };
+
+  it('ㄴ자 방에서 앞뒤로 물러난 두 벽은 한 그림이고 깊이가 바뀌는 데를 말한다. 벽에서 나온 기둥의 옆면은 그리지 않고 센다', async () => {
+    const l = await views([[0, 0], [6000, 0], [6000, 3000], [3000, 3000], [3000, 5000], [0, 5000]]);
+    expect(l.views.map(told)).toEqual(['A 6000×2700 | 3000', 'B 5000×2700 | 2000', 'C 6000×2700', 'D 5000×2700']);
+    const pier = await views([[0, 0], [5000, 0], [5000, 3000], [2800, 3000], [2800, 2600], [2300, 2600], [2300, 3000], [0, 3000]]);
+    expect([pier.views.map(told), pier.narrow]).toEqual([['A 5000×2700 | 2300 | 2800', 'B 3000×2700', 'C 5000×2700', 'D 3000×2700'], 2]);
+  });
+
+  it('비스듬한 벽은 제 길이로 따로 그리고, 둥근 벽은 이어 펴서 하나로 그린다', async () => {
+    expect((await views([[0, 0], [4000, 0], [4000, 1000], [0, 4000]])).views.map(told)).toEqual(['A 5000×2700', 'B 1000×2700', 'C 4000×2700', 'D 4000×2700']);
+    const arc = Array.from({ length: 11 }, (_, i): [number, number] => ((a) => [Math.round(2000 + 2000 * Math.cos(a)), Math.round(2000 + 2000 * Math.sin(a))])(((i + 1) * Math.PI) / 12));
+    const round = await views([[0, 0], [4000, 0], [4000, 2000], ...arc, [0, 2000]]);
+    // 곧은 두 벽 2 m씩과, 반지름 2 m의 반원을 열둘로 나눈 현
+    expect([round.views.length, round.views[0]!.bent, round.views[0]!.w]).toEqual([2, true, expect.closeTo(4 + 12 * 4 * Math.sin(Math.PI / 24), 2)]);
+  });
+});
+
+it('좁은 틈 너머의 벽에는 앞벽의 창이 나지 않는다: 마감표의 창도 하나다', async () => {
+  // 두 방 사이에 0.4 m 샤프트. 창은 왼쪽 방의 동쪽 벽(4000 ~ 4200)에만 있다
+  const shaft = await hostOf([wall(1, 4000, 0, 200, 3000, [[0, 1000, 900, 200, 1200, 1000]]), wall(2, 4600, 0, 200, 3000), wall(3, 0, -200, 9000, 200), wall(4, 0, 3000, 9000, 200), wall(5, -200, 0, 200, 3000), wall(6, 9000, 0, 200, 3000), thing(12, 'IFCWINDOW', 4060, 1000, 900, 80, 1200, 1000), room(31, '1', 0, 0, 4000, 3000), room(32, '2', 4800, 0, 4200, 3000)].map((p) => (p.g === 12 ? { ...p, tail: '$,1000.,1200.,$,$,$' } : p)), [['IFCRELFILLSELEMENT', '@5010,@12']]);
+  const f = (await new Counted(shaft).interiors(() => false))!;
+  expect(f.rooms.map((r) => r.views.map((v) => v.holes.length).join(''))).toEqual(['0100', '0000']);
+  const { rooms, gauges } = (await roomsIn(shaft, () => false))!;
+  expect(rooms.map((r) => [...gauges.get(r.id)!.marks.values()])).toEqual([[1], []]);
+});
+
+describe('종이와 평면', () => {
+  const board = (): InteriorBoard => new InteriorBoard(found, host.index.lengthUnit);
+
+  it('칸마다 아래의 줄은 벽의 끝과 개구부의 옆 사이, 왼쪽의 줄은 개구부의 밑과 위이고, 이어진 값을 더하면 전체다', () => {
+    const [page] = toEnd(board().lay(BOARD_PEN, { w: 1000, h: Infinity }))!;
+    const [north, , south, west] = page!.tags!.map((t) => t.texts.map((x) => x.text));
+    expect([north, south, west]).toEqual([['1000', '1500', '1500', '4000', '900', '1200', '600', '2700', 'W1'], ['1100', '900', '600', '900', '500', '4000', '2100', '600', '2700', '개구부', 'D1'], ['3000', '2700']]);
+    expect(page!.signs!.flatMap((s) => s.texts.map((t) => t.text)).filter((t) => /^(101|10[23]) 방 · 1층$|^벽 번호 W/.test(t)).length).toBe(2 * board().counts.views);
+    // 층과 번호의 차례이고, 한 방만 고를 수 있다
+    expect([ordered(found.rooms).map((r) => r.room.fact.number), new InteriorBoard(found, host.index.lengthUnit, [], [named(found, '103')]).counts]).toMatchObject([['101', '102', '103'], { rooms: 1, views: 4 }]);
+    expect(board().csv().slice(1, 4)).toEqual([['1층', '101', '방', 'A', 4000, 2700, '', 'W1', 'WT1', ''], ['1층', '101', '방', 'B', 3000, 2700, '', '', 'WT1', ''], ['1층', '101', '방', 'C', 4000, 2700, 'D1', '', 'WT1', '']]);
+  });
+
+  it('평면의 표시는 제 벽 앞 방 안에 놓이고 뾰족한 쪽이 그 벽이다. 켜지 않은 평면은 그대로다', async () => {
+    const pick = sheetPicks(host, { planned: null, narrow: false, turn: 0, grids: () => [] }, null, false, counted).picks[0]!;
+    const [off, on] = await Promise.all([undefined, true].map(async (x) => (await pick.draw(false, () => false, false, false, false, false, false, x))!.dress(true)));
+    expect([on!.counts.interiors, off!.counts.interiors, { ...on!.plan, signs: undefined, bounds: null }]).toEqual([{ said: 12, tight: 0, unseen: 0 }, undefined, { ...off!.plan, signs: undefined, bounds: null }]);
+    const marks = on!.plan.signs!.slice(0, 4).map(({ lines, texts: [t] }) => ({ text: t!.text, x: t!.x, y: t!.y, tip: lines[0]!.points.slice(0, 2) }));
+    // 101의 북 · 동 · 남 · 서
+    expect(marks.map((m) => [m.text, Math.sign(Math.round(m.tip[0]! - m.x)), Math.sign(Math.round(m.tip[1]! - m.y))])).toEqual([['A', 0, 1], ['B', 1, 0], ['C', 0, -1], ['D', -1, 0]]);
+    expect(marks.every((m) => m.x > 0 && m.x < 4000 && m.y > 0 && m.y < 3000)).toBe(true);
+  });
+});

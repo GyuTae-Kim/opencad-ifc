@@ -12,12 +12,14 @@
  * - 수평 단면(Z): 층 평면과 같은 축선·이름(치수 없음). 섹션 박스면 상자의 사각형 안만.
  * - 종이(75차 — sheet.ts가 축척에 맞춘 글자 pen을 준다): 작은 축척에서는 이웃한 축의 이름이 서로 겹치므로, 나란히 끝나는 축들의 이름을 옆으로 벌리고 축 끝에서 비스듬한 선으로 잇는다(leads).
  *   치수는 벽 치수처럼 놓는다(chains.ts) — 좁은 칸의 값을 읽지 못할 만큼 줄이지 않고 줄에서 떼어 적는다
+ * - 처마(89차): 축 이름이 절단 높이 위의 지붕과 보(파선)에 걸치면 축을 따라 그 밖으로 밀고 축 끝에서 선으로 잇는다. 축 치수의 줄도 파선의 밖에 놓는다(chains.ts pastEaves)
  */
 import type { ExpressId, GridLines } from '../contracts';
-import { acrossOf, chainsOf, DIM, GAP, ROW, spread, TICK } from './chains';
+import { acrossOf, chainsOf, DIM, GAP, pastEaves, ROW, spread, TICK, type View } from './chains';
 import { sayer } from './footinch';
-import { DRAWING_AXES, clipSegments, drawingSign, type CutOptions, type PlanLine } from './plancut';
+import { DRAWING_AXES, clipSegments, drawingSign, type CutOptions, type PlanCut, type PlanLine } from './plancut';
 import { PLAIN, widthOf, type Lettering, type TextLine } from './roomtext';
+import { within } from './shelf';
 
 /** 격자 하나의 도면: 축선과 축 이름, 치수(38차 — 층 평면. 선과 값 글자) */
 export interface GridText {
@@ -38,6 +40,8 @@ const OFF = 0.75;
 const REACH = 1;
 /** 도면 좌표를 적는 자리(m — dxf.ts coordDecimals) */
 const DIGIT = 1e-5;
+/** 처마를 비켜 이름을 미는 가장 먼 거리(m — 작은 축척에서는 글자와 함께 늘린다). 건물 속에서 끝나는 축의 이름이 용마루를 따라 멀리 가지 않게 */
+const SHOVE = 3;
 
 const metres = (cut: Pick<CutOptions, 'toMetre'>): number => (cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1);
 
@@ -92,7 +96,40 @@ interface Pin {
   out: P2;
   end: P2;
   leads: PlanLine[];
+  /** 이름까지 그은 선과, 축 끝에서 밀어 낸 거리 */
+  lead?: PlanLine;
+  by?: number;
   moved?: (by: number) => void;
+}
+/** 이름의 가까운 변까지의 선 */
+const leadTo = ({ tag, out: [ux, uy] }: Pin): [number, number] => ((edge) => [tag.x - ux * edge, tag.y - uy * edge])((Math.abs(ux) * tag.width + Math.abs(uy) * tag.height) / 2 + tag.height * 0.15);
+/** 절단 높이 위의 파선(eaves — 도면 좌표의 토막들 x0, y0, x1, y1 차례)에 걸친 이름을 축을 따라 밖으로 민다(89차). 이름마다 (밀어 본 걸음 — 글자 높이의 0.2배씩 3 m까지) × (토막과 이름의 수) */
+function shove(pins: readonly Pin[], eaves: readonly number[], most: number): void {
+  for (const pin of pins) {
+    const { tag, out: [ux, uy], end } = pin;
+    const { x, y, height: h } = tag;
+    const [w2, h2] = [tag.width / 2 + h * 0.15, h * 0.65];
+    const hit = (): boolean => {
+      for (let i = 0; i + 3 < eaves.length; i += 4) if (within(eaves, i, [tag.x - w2, tag.y - h2, tag.x + w2, tag.y + h2])) return true;
+      return false;
+    };
+    if (!hit()) continue;
+    // 벌린 이름의 선은 비스듬하다: 처음 자리에서 민 거리만 센다
+    let by = 0;
+    const near = ({ tag: o }: Pin): boolean => o !== tag && Math.abs(o.x - tag.x) < (o.width + tag.width) / 2 + h * 0.2 && Math.abs(o.y - tag.y) < h * 1.2 && !(o.text === tag.text && Math.hypot(o.x - tag.x, o.y - tag.y) < h * 0.05);
+    do {
+      by += h * 0.2;
+      [tag.x, tag.y] = [x + ux * by, y + uy * by];
+    } while (by <= most && (hit() || pins.some(near)));
+    if (by > most) {
+      [tag.x, tag.y] = [x, y];
+      continue;
+    }
+    pin.by = (pin.by ?? 0) + by;
+    pin.moved?.(pin.by);
+    if (pin.lead) pin.lead.points.splice(-2, 2, ...leadTo(pin));
+    else pin.leads.push((pin.lead = { points: [end[0] + ux * h * 0.1, end[1] + uy * h * 0.1, ...leadTo(pin)], closed: false }));
+  }
 }
 /** 겹치는 이름을 벌린다(맨 위 주석 「종이」). 이름마다 밖을 보는 방향이 같고 끝이 나란한 것끼리 한 줄로 보고, 줄이 다른 이름과 아직 겹치면 밖으로 민다 */
 function fan(pins: readonly Pin[]): void {
@@ -117,7 +154,8 @@ function fan(pins: readonly Pin[]): void {
     });
     const to = spread(list.map(({ s }, i) => s - need[i]!), 0).map((v, i) => v + need[i]!);
     const bent = to.some((v, i) => Math.abs(v - list[i]!.s) > list[i]!.pin.tag.height * 1e-3);
-    list.forEach(({ pin: { tag, end, leads, moved }, s }, i) => {
+    list.forEach(({ pin, s }, i) => {
+      const { tag, end, leads, moved } = pin;
       const side = bent ? to[i]! - s : 0;
       const [x, y] = [tag.x - uy * side, tag.y + ux * side];
       let by = bent ? tag.height * 0.8 : 0;
@@ -129,21 +167,21 @@ function fan(pins: readonly Pin[]): void {
       }
       placed.push(tag);
       if (!by) return;
-      moved?.(by);
-      const edge = (Math.abs(ux) * tag.width + Math.abs(uy) * tag.height) / 2 + tag.height * 0.15;
-      leads.push({ points: [end[0] + ux * tag.height * 0.1, end[1] + uy * tag.height * 0.1, tag.x - ux * edge, tag.y - uy * edge], closed: false });
+      moved?.((pin.by = by));
+      leads.push((pin.lead = { points: [end[0] + ux * tag.height * 0.1, end[1] + uy * tag.height * 0.1, ...leadTo(pin)], closed: false }));
     });
   }
 }
 
 /**
  * 격자 축선(장면 좌표)을 위에서 본 도면 좌표로 옮기고, 축 이름을 축선의 양 끝 바깥에 놓는다(닫힌 원은 시작점 바깥에 한 번). 이름이 빈 축은 선만 그린다.
- * 위에서 보면 점이 되는 축(세워 놓은 격자)은 뺀다. digits(소수 자리)를 주면 축 사이 치수도 놓는다
+ * 위에서 보면 점이 되는 축(세워 놓은 격자)은 뺀다. digits(소수 자리)를 주면 축 사이 치수도 놓는다. overhead(89차)는 절단 높이 위의 파선(도면 좌표)
  */
-export function gridAxes(grids: readonly GridLines[], cut: Pick<CutOptions, 'shift' | 'toMetre'>, digits?: number, pen: Lettering = PLAIN): GridText[] {
+export function gridAxes(grids: readonly GridLines[], cut: Pick<CutOptions, 'shift' | 'toMetre'>, digits?: number, pen: Lettering = PLAIN, overhead: PlanCut['overhead'] = []): GridText[] {
   const k = metres(cut);
   const out: GridText[] = [];
   const pins: Pin[] = [];
+  const eaves = overhead.flatMap((e) => e.lines.flatMap(({ points: p, closed }) => Array.from({ length: p.length / 2 - (closed ? 0 : 1) }, (_, i) => [p[i * 2]!, p[i * 2 + 1]!, p[(i * 2 + 2) % p.length]!, p[(i * 2 + 3) % p.length]!]).flat()));
   /** 이름을 벌린 뒤에 놓을 치수 */
   const later: (() => void)[] = [];
   for (const g of grids) {
@@ -188,12 +226,13 @@ export function gridAxes(grids: readonly GridLines[], cut: Pick<CutOptions, 'shi
     if (!own.lines.length) continue;
     out.push(own, ...guests.values());
     later.push(() => {
-      const dims = digits === undefined ? null : gridDims([...rows, ...slanted(rest, k)], k, digits, pen);
+      const dims = digits === undefined ? null : gridDims([...rows, ...slanted(rest, k)], k, digits, pen, eaves);
       if (dims) own.dims = dims;
       if (leads.length) own.leads = leads;
     });
   }
   if (pen.least) fan(pins);
+  if (eaves.length) shove(pins, eaves, (SHOVE * Math.max(1, pen.size)) / k);
   for (const f of later) f();
   return out;
 }
@@ -205,7 +244,8 @@ interface Straight {
 }
 
 /** 나란한 축들의 치수(맨 위 주석). 둘 것이 없으면 null */
-function gridDims(parallel: readonly Row[], k: number, digits: number, pen: Lettering): GridText['dims'] | null {
+function gridDims(parallel: readonly Row[], k: number, digits: number, pen: Lettering, eaves: readonly number[]): GridText['dims'] | null {
+  const over = Array.from({ length: eaves.length / 4 }, (_, i): [P2, P2] => [[eaves[i * 4]! * k, eaves[i * 4 + 1]! * k], [eaves[i * 4 + 2]! * k, eaves[i * 4 + 3]! * k]]);
   const lines: PlanLine[] = [];
   const texts: TextLine[] = [];
   const done: P2[] = [];
@@ -229,11 +269,12 @@ function gridDims(parallel: readonly Row[], k: number, digits: number, pen: Lett
     /** (축을 가로지르는 좌표, 축을 따르는 좌표) → 도면 x, y */
     const xy = (u: number, v: number): P2 => [across[0] * u + dir[0] * v, across[1] * u + dir[1] * v];
     const line = (u0: number, v0: number, u1: number, v1: number): void => void lines.push({ points: [...xy(u0, v0), ...xy(u1, v1)], closed: false });
-    const base = Math.min(...axes.map((s) => s.end));
+    let base = Math.min(...axes.map((s) => s.end));
+    const V: View = { n: [0 - dir[0], 0 - dir[1]], u: across };
     if (pen.least) {
-      const chains = chainsOf({ n: [0 - dir[0], 0 - dir[1]], u: across }, axes.map((s) => ({ t: s.at * k, w: 0 - s.end * k })), (row, total) => say(row.map((v) => v / k), total! / k), pen);
+      const chains = chainsOf(V, axes.map((s) => ({ t: s.at * k, w: 0 - s.end * k })), (row, total) => say(row.map((v) => v / k), total! / k), pen);
       chains.draw(
-        0 - base * k,
+        pastEaves(V, chains, 0 - base * k, over, pen.size),
         false,
         (...p) => void lines.push({ points: p.flatMap(([x, y]) => [x / k, y / k]), closed: false }),
         (l) => void texts.push({ ...l, x: l.x / k, y: l.y / k, height: l.height / k, width: l.width / k }),
@@ -242,6 +283,7 @@ function gridDims(parallel: readonly Row[], k: number, digits: number, pen: Lett
     }
     const ends: [Straight, Straight] = [axes[0]!, axes[axes.length - 1]!];
     const rows = [axes, ...(axes.length > 2 ? [ends] : [])];
+    if (over.length) base = Math.min(base, (0 - pastEaves(V, { lo: ends[0].at * k, hi: ends[1].at * k, foot: ROW - DIM * 1.3, depth: ROW * rows.length + DIM * 1.3 }, 0 - base * k, over)) / k);
     axes.forEach((s) => line(s.at, s.end - GAP / k, s.at, base - (ROW * (rows.length > 1 && ends.includes(s) ? 2 : 1) + GAP) / k));
     const all = say(axes.slice(1).map((s, j) => s.at - axes[j]!.at), ends[1].at - ends[0].at);
     rows.forEach((row, i) => {

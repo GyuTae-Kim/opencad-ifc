@@ -12,12 +12,14 @@
  * - 굽은 벽은 화면에 그리는 다각형의 변이라 그 귀가 파일의 자리가 아니다. 굽은 면에는 놓지 않고 센다(bend)
  * - 짧은 구간(0.2 m 글자가 들어가지 않는 두께나 문설주)의 값은 줄에서 떼어 위에 적고 구간의 가운데에서 지시선을 긋는다(줄의 끝에서는 보조선 너머에 적는다 — 73차). 이어지면 층을 달리해 겹치지 않게 하고, 세 층으로 모자라면 그 줄의 글자를 함께 줄인다.
  * - 줄은 건물 밖 0.5 m에서 시작한다. 격자의 축 이름 · 격자 치수나 먼저 놓은 줄과 겹치면 그 바깥으로 밀고(그때 보조선은 줄 가까이에서만 긋는다), 이웃한 건물과 겹치면 놓지 않고 센다
+ * - 처마(89차): 절단 높이 위의 지붕과 보는 파선으로 그린다. 줄이 그 파선에 걸치면 처마의 밖에서 다시 0.5 m를 띄우고(chains.ts pastEaves), 보조선은 벽에서 처마를 지나 줄까지 긋는다.
+ *   결정(2026-12-25): 글과 겹치는 데의 파선을 비우지 않고 줄을 옮긴다 — 비우면 치수선이 처마의 선과 나란히 붙어 어느 것이 건물의 끝인지 읽기 어렵다. 옮기면 이웃한 건물과 겹치는 데서는 옮기지 않는다
  * - 결정(2026-12-25): 안벽은 가운데 선이 아니라 두 면을 적는다 — 도면에 그린 선에서 바로 잴 수 있는 자리다. 글자는 격자 치수처럼 파일의 길이 단위이고, 그물이 float32라 0.1 mm까지만 적는다(좌표가 큰 층은 1 mm)
  * - 일의 양: 채우기는 칸의 수(많아야 2,000 × 2,000), 틈 찾기는 벽마다 (끝의 수)², look은 방향마다 (변의 수) × (한 자리에서 앞뒤로 겹친 변의 수), 안벽 찾기는 walllegs.ts
  */
 import type { ExpressId } from '../contracts';
 import { inLoop, loopArea } from './beyond';
-import { acrossOf, chainsOf, DIM, TICK, type Mark, type View } from './chains';
+import { acrossOf, chainsOf, DIM, pastEaves, TICK, type Mark, type View } from './chains';
 import { sayer, type Say } from './footinch';
 import { toEnd, type CutOptions, type Paced, type PlanCut, type PlanLine } from './plancut';
 import { PLAIN, type Lettering, type TextLine } from './roomtext';
@@ -540,7 +542,7 @@ export function apart(a: Quad, b: Quad): boolean {
 }
 
 /** 층 평면(plan — 해치 영역과 단면선, 이미 놓은 격자와 문 열림)의 바깥벽 치수. 벽이 하나도 없으면 null. digits는 도면 좌표의 소수 자리(dxf.ts coordDecimals) */
-export const wallDims = (plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | 'grids'>, cut: Pick<CutOptions, 'shift' | 'toMetre'> & { z?: number }, digits: number, holes?: readonly WallHole[], shapeOf?: Parameters<typeof wallsOf>[4]): WallDims | null => {
+export const wallDims = (plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | 'grids' | 'overhead'>, cut: Pick<CutOptions, 'shift' | 'toMetre'> & { z?: number }, digits: number, holes?: readonly WallHole[], shapeOf?: Parameters<typeof wallsOf>[4]): WallDims | null => {
   const lay = toEnd(wallSurvey(plan, toEnd(wallsOf(plan, cut, digits, holes, shapeOf))));
   return lay && toEnd(lay(plan.grids));
 };
@@ -653,7 +655,7 @@ export function* wallsOf(plan: Pick<PlanCut, 'elements' | 'fills'>, cut: Pick<Cu
  * 벽을 한 번 재고, 격자와 글자의 크기를 받아 치수를 놓는 함수를 돌려준다(75차 — 종이에는 축척마다 다시 놓는다. 벽을 재는 일은 되풀이하지 않는다). 벽이 하나도 없으면 null.
  * read는 층의 벽(wallsOf)
  */
-export function* wallSurvey(plan: Pick<PlanCut, 'swings'>, read: Walls | null): Paced<((grids: PlanCut['grids'], pen?: Lettering) => Paced<WallDims>) | null> {
+export function* wallSurvey(plan: Pick<PlanCut, 'swings' | 'overhead'>, read: Walls | null): Paced<((grids: PlanCut['grids'], pen?: Lettering) => Paced<WallDims>) | null> {
   if (!read) return null;
   const { k, ox, oy, edges, solid, gaps, wides, fillers, doors, body, open, ground, metre, say } = read;
   // 건물마다
@@ -662,6 +664,7 @@ export function* wallSurvey(plan: Pick<PlanCut, 'swings'>, read: Walls | null): 
   const quad = (e: Edge): Quad => [e.p, e.q, e.q, e.p];
   const lone = (e: Edge): boolean => ground.rooms[ground.body(e.p)]! < 1;
   const swung = (plan.swings ?? []).flatMap((s) => s.leaves.map((l) => pairs(metre([...l.tip]))[0]!));
+  const eaves = (plan.overhead ?? []).flatMap((e) => e.lines.flatMap((l) => ((p) => p.flatMap((q, i): Seg[] => (i ? [[p[i - 1]!, q]] : l.closed ? [[p[p.length - 1]!, q]] : [])))(pairs(metre(l.points)))));
 
   // 건물을 두르지 않는 벽(한 벽의 토막들이 흩어져 있어도 하나로 센다)
   const [firm, loose] = [false, true].map((x) => new Set(edges.filter((e) => e.wall && lone(e) === x).map((e) => e.id))) as [Set<ExpressId>, Set<ExpressId>];
@@ -773,30 +776,32 @@ export function* wallSurvey(plan: Pick<PlanCut, 'swings'>, read: Walls | null): 
         const chains = chainsOf(V, seen.marks, say, pen);
         const { lo, hi, foot, depth } = chains;
         const point = (t: number, w: number): P2 => [V.u[0] * t + n[0] * w, V.u[1] * t + n[1] * w];
-        let { base } = seen;
-        const band = (): Quad => [point(lo - tick, base + foot), point(hi + tick, base + foot), point(hi + tick, base + depth), point(lo - tick, base + depth)];
-        let clear = true;
-        // 격자를 비켜 밖으로 밀렸는지
-        let shy = false;
-        for (;;) {
-          const q = band();
-          if (others.some((e) => !apart(q, e))) {
-            clear = false;
-            break;
+        const band = (base: number, from = base + foot, to = base + depth): Quad => [point(lo - tick, from), point(hi + tick, from), point(hi + tick, to), point(lo - tick, to)];
+        /** 줄을 놓을 깊이와, 격자를 비켜 밖으로 밀렸는지. 이웃한 건물과 겹치면 null */
+        const seat = (past: typeof eaves): { base: number; shy: boolean } | null => {
+          let shy = false;
+          for (let base = seen.base; ; base += 0.25 * pen.size) {
+            const far = pastEaves(V, chains, base, past, pen.size);
+            // 처마를 비키며 격자의 이름과 치수를 건너뛰었으면, 벽에서 그은 보조선이 그것을 지난다
+            if (far > base) shy ||= [...marked].some((x) => !apart(band(base, base + foot, far + foot), x));
+            base = far;
+            const q = band(base);
+            if (others.some((e) => !apart(q, e))) return null;
+            const hit = taken.filter((x) => !apart(q, x));
+            if (!hit.length) return { base, shy };
+            shy ||= hit.some((x) => marked.has(x));
           }
-          const hit = taken.filter((x) => !apart(q, x));
-          if (!hit.length) break;
-          shy ||= hit.some((x) => marked.has(x));
-          base += 0.25 * pen.size;
-        }
-        if (!clear) {
+        };
+        const at = seat(eaves) ?? (eaves.length ? seat([]) : null);
+        if (!at) {
           out.bare += way.none();
           continue;
         }
+        const { base, shy } = at;
         out.bare += seen.some();
         done.push(n);
         out.sides++;
-        taken.push(band());
+        taken.push(band(base));
         chains.draw(
           base,
           shy,

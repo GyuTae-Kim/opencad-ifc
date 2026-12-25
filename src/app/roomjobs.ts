@@ -5,8 +5,8 @@ import type { ExpressId, RoomList } from '../contracts';
 import { floorsBy, joineryIn, type CutHost } from './cutjobs';
 import { pacer } from './dxf';
 import type { JoinerySurvey } from './joinery';
-import { drawnId, fileOf, planElements } from './plancut';
-import { gaugeRooms, loneRooms, type RoomGauge, type RoomIn } from './roomgauge';
+import { drawnId, fileOf, planElements, type CutElement } from './plancut';
+import { gaugeRooms, loneRooms, type RoomGauge, type RoomIn, type Shell } from './roomgauge';
 
 /** 모든 방(82차 — 마감표). survey는 문과 창의 번호, twins는 다른 파일이 같은 자리에 적어 뺀 방의 수, parted · gross는 부분으로 나눠 적었거나 연면적을 적은 것이라 뺀 방의 수 */
 export interface RoomsFound {
@@ -20,8 +20,14 @@ export interface RoomsFound {
   gross: number;
   mute: readonly string[];
 }
+/** 재며 담아 둘 것(89차 — 전개도): 방마다의 면, 방이 아닌 모든 요소, 문과 창을 이루는 부품에서 그 문이나 창으로 */
+export interface Around {
+  shells: Map<ExpressId, Shell>;
+  all: CutElement[];
+  owner: ReadonlyMap<ExpressId, ExpressId>;
+}
 /** 처음 연 파일과 보이는 겹친 파일의 방을 모두 잰다. 창호표처럼 숨기기 · 격리와 상관없다. joinery는 문과 창을 세는 법(84차 — 도면 묶음은 한 번 센 것을 나눠 쓴다). 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
-export async function roomsIn(host: CutHost, stopped: () => boolean, joinery: typeof joineryIn = joineryIn): Promise<RoomsFound | null> {
+export async function roomsIn(host: CutHost, stopped: () => boolean, joinery: typeof joineryIn = joineryIn, around?: Around): Promise<RoomsFound | null> {
   const { builder, client, tree } = host;
   const over = host.over?.names.length ? host.over : undefined;
   const [own, more] = await Promise.all([client.rooms().catch(() => null), over ? over.rooms() : []]);
@@ -44,6 +50,7 @@ export async function roomsIn(host: CutHost, stopped: () => boolean, joinery: ty
   const every = facts.map(({ id, fact }): RoomIn => ({ id, fact, shape: shapes.get(id) ?? null, floor: floorOf(id) }));
   const rooms = loneRooms(every);
   const holes = lists.flatMap((l, f) => (l?.holes ?? []).map((h) => ({ points: h.points, wall: shapes.get(drawnId(f, h.wall)) ?? null, empty: !h.fills })));
-  const gauges = await pacer(() => !stopped())(gaugeRooms(rooms, found.survey.of, holes, all));
+  const gauges = await pacer(() => !stopped())(gaugeRooms(rooms, found.survey.of, holes, all, around?.shells));
+  if (around) (around.all = all.filter((e) => !wanted.has(e.id))), (around.owner = found.owner);
   return gauges && { ...base, rooms, gauges, survey: found.survey, twins: every.length - rooms.length };
 }
