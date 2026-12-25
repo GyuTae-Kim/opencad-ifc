@@ -9,20 +9,25 @@
  * - 파일의 수량과 견주는 것은 뜻이 같은 것만이다(buildingSMART IFC4.3의 Qto_ 여섯 세트를 직접 읽음). 1%보다 많이 다르면 「다름」 — 어느 쪽이 맞는지는 말하지 않는다
  */
 import { UNNAMED_LAYER } from '../contracts';
-import type { DrawnLayers, EntityStore, ExpressId, LapSolid, MaterialSplit, Measuring, OverlapRows, ProductJob, ShapeKey, ShapeMatch, ShapeOverlap, ShapePath, ShapeQuantity, WallFact, WallList, WallShape } from '../contracts';
+import type { DrawnLayers, EntityStore, ExpressId, FrameFact, FrameList, FrameShape, LapSolid, MaterialSplit, Measuring, OverlapRows, ProductJob, ShapeKey, ShapeMatch, ShapeOverlap, ShapePath, ShapeQuantity, WallFact, WallList, WallShape } from '../contracts';
 import { finish, type Shape, shapeOf } from '../app/clashgeom';
+import { gaugeFrame } from '../app/framegauge';
 import { type Cuts, type Kin, lapVolumes, moveCuts } from '../app/lapvolume';
 import { CUT_WHY } from '../app/layersplit';
-import { blank, type Gauge, type GaugeKind, gaugeShape, KEYS, WHY } from '../app/solidgauge';
+import { blank, closed, type Gauge, type GaugeKind, gaugeShape, KEYS, overlaps, WHY } from '../app/solidgauge';
 import { closeBy, placeOf, type Prints, shapePrint } from '../ifc/compare';
-import { buildProducts, type GeomOptions, planProductJob, productBody, resetGeometrySession } from '../ifc/geom';
+import { buildProducts, extrusionOf, type GeomOptions, planProductJob, productBody, resetGeometrySession } from '../ifc/geom';
 import { type MaterialForm, materialForm, type MaterialName, materialSet, modelUnits, type PathValue, propEntry, setShapeValues, type UnitInfo, wholeOf } from '../ifc/model';
-import { attr, idsOf, isA, ref, refs, withUnit } from '../ifc/model/util';
+import { frameFacts } from '../ifc/model/frames';
+import { attr, idsOf, isA, ref, refs, textAttr, withUnit } from '../ifc/model/util';
 import { piecesOf, wallFacts } from '../ifc/model/walls';
 import { aspectPieces, type Cut, cutKey, cutMaterials, cutPlain, faced, type Laid, type Piece, upOf } from './materialcut';
 
 /** 원 한 바퀴의 토막(넓이가 (2π/128)²/6 = 0.04% 작다) */
 const ROUND = 128;
+/** 기둥과 보가 서로 겹친 데를 셈할 때의 것(86차 — 넓이가 1%쯤 작다)과, 삼각형이 이보다 적으면 다시 짓지 않는 수 */
+const COARSE = 24;
+const PLAIN = 64;
 /** 한 번에 셈하는 시간(ms) — 사이사이 다른 질의가 끼어든다 */
 const STEP_MS = 200;
 /** 파일의 수량과 다르다고 보는 몫 */
@@ -80,6 +85,8 @@ export class QuantityBook {
   private drawn: { ids: Uint32Array; forms: (MaterialForm | null)[] } | null = null;
   /** 벽 종류표에 줄 벽들(83차)과 지금 만드는 것 */
   private walling: { facts: WallFact[]; out: WallShape[]; run: Generator<void, WallShape> | null } | null = null;
+  /** 기둥과 보도(86차) */
+  private framing: { facts: FrameFact[]; out: FrameShape[]; run: Generator<void, FrameShape> | null; twins: Map<string, { made: FrameShape; spot: V3 }> } | null = null;
   private readonly added: ReadonlySet<ExpressId>;
 
   constructor(
@@ -390,17 +397,86 @@ export class QuantityBook {
     return { walls: facts.map((f, i) => ({ ...f, shape: out[i]! })), curtains: idsOf(store, 'IfcCurtainWall').length, areaUnit: area, volumeUnit: volume };
   }
 
-  /** 벽 하나의 형상과 두께의 방향, 켜를 쌓은 쪽. 제 형상이 없으면 부품들의 것 */
-  private *wallShape({ id, layers }: WallFact): Generator<void, WallShape> {
+  /** 요소의 형상을 짓는 법(제 형상이 없으면 부품들의 것): whole이면 개구부를 뚫기 전의 것 */
+  private gatherer(id: ExpressId, round = ROUND) {
     const { store } = this;
-    const none = (why: string): WallShape => ({ why, solids: [], at: [0, 0, 0] });
-    const opts: GeomOptions = { ...closeBy(store, id, this.geom), arcLeast: ROUND, apart: true };
+    const opts: GeomOptions = { ...closeBy(store, id, this.geom), arcLeast: round, apart: true };
     const own = productBody(store, id)?.items.length ? [id] : piecesOf(store, id).filter((p) => productBody(store, p)?.items.length);
     const gather = (whole: boolean): { pieces: Piece[]; holes: number; job?: ProductJob; why?: 'none' | 'partial' } => {
       const all = own.map((p) => this.build(p, opts, whole));
       const bad = all.find((b) => 'why' in b);
       return { pieces: all.flatMap((b) => ('why' in b ? [] : b.pieces)), holes: all.reduce((n, b) => n + ('why' in b ? 0 : b.holes), 0), job: all.flatMap((b) => ('why' in b ? [] : [b.job]))[0], ...(bad && 'why' in bad ? { why: bad.why } : {}) };
     };
+    return { own, opts, gather };
+  }
+
+  /** 파일의 모든 기둥과 보에 적힌 것과 형상을 잰 것(86차 — 기둥 · 보 일람표). walls처럼 나눠 셈한다. 일의 양: 부재마다 형상 한 번, 개구부가 있으면 두 번, 축을 찾아 자르는 셈(framegauge.ts) */
+  frames(ms = STEP_MS): Measuring | FrameList {
+    const { store } = this;
+    const end = performance.now() + ms;
+    const now = (this.framing ??= { facts: frameFacts(store), out: [], run: null, twins: new Map<string, { made: FrameShape; spot: V3 }>() });
+    const { facts, out } = now;
+    for (let moved = false; out.length < facts.length; moved = true) {
+      if (moved && performance.now() > end) return { measured: out.length, of: facts.length };
+      now.run ??= this.frameOnce(facts[out.length]!, now.twins);
+      const r = now.run.next();
+      if (r.done) out.push(r.value), (now.run = null);
+    }
+    this.framing = null;
+    const [area, volume] = [this.unit('face'), this.unit('volume')].map(({ symbol, toSI }) => ({ symbol, toSI })) as [FrameList['areaUnit'], FrameList['volumeUnit']];
+    return { frames: facts.map((f, i) => ({ ...f, shape: out[i]! })), members: idsOf(store, 'IfcMember').length, areaUnit: area, volumeUnit: volume };
+  }
+  /** 형상 정의와 놓인 방향이 같은 부재는 한 번만 잰다: 자리만 옮긴다 */
+  private *frameOnce(fact: FrameFact, twins: Map<string, { made: FrameShape; spot: V3 }>): Generator<void, FrameShape> {
+    const { id, beam } = fact;
+    const print = shapePrint(this.store, id, this.geom, this.prints);
+    const turned = (placeOf(this.store, id, this.geom) ?? []).slice(0, 9).map((v) => Math.round(v * 1e9) / 1e9);
+    const key = print && print !== '?' ? `${beam}|${print}|${turned.join()}` : '';
+    const spot = this.spot(id);
+    const known = key ? twins.get(key) : undefined;
+    if (known) return { ...known.made, at: plus(known.made.at, plus(spot, known.spot, -1)) };
+    const made = yield* this.frameShape(fact);
+    if (key) twins.set(key, { made, spot });
+    return made;
+  }
+  private *frameShape({ id, beam }: FrameFact): Generator<void, FrameShape> {
+    const none = (why: string): FrameShape => ({ why, solids: [], at: [0, 0, 0], volume: 0, gross: 0 });
+    const { own, opts, gather } = this.gatherer(id);
+    if (!own.length) return none(WHY.none);
+    const made = gather(false);
+    if (made.why || !made.job) return none(WHY[made.why ?? 'none']);
+    const net = yield* shapeOf(made.pieces);
+    if (!net.tris) return none(WHY.none);
+    if (!closed(net)) return none(WHY.open);
+    if (yield* overlaps(net)) return none(WHY.overlap);
+    let whole = net;
+    if (made.holes) {
+      yield;
+      const full = gather(true);
+      const s = full.why ? null : yield* shapeOf(full.pieces);
+      if (s?.tris && closed(s) && !(yield* overlaps(s))) whole = s;
+    }
+    yield;
+    const { world: m } = made.job;
+    const turn = ([x, y, z]: Readonly<V3>): V3 => ((d) => ((l) => d.map((v) => v / l) as V3)(Math.hypot(...d) || 1))([0, 1, 2].map((k) => m[k]! * x + m[k + 4]! * y + m[k + 8]! * z) as V3);
+    const swept = own[0] === id ? extrusionOf(this.store, id) : null;
+    const g = yield* gaugeFrame(whole.solids.map((x) => x.P), whole.vol, beam, swept ? turn(swept.way) : undefined, ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const).map(turn));
+    const profile = swept ? textAttr(this.store, swept.profile, 'ProfileName').trim() : '';
+    // 부재끼리 겹친 부피를 셈할 형상은 원을 성기게 나눈다: 필릿을 128각으로 나눈 형강 스무남은 개가 만나면 겹침 셈이 몇십 배 걸린다
+    let light = net;
+    if (net.tris > PLAIN) {
+      yield;
+      const rough = this.gatherer(id, COARSE).gather(false);
+      const s = rough.why ? null : yield* shapeOf(rough.pieces);
+      if (s?.tris && closed(s)) light = s;
+    }
+    return { solids: light.solids.map((x) => x.P), at: plus(opts.shift, this.geom.shift, -1), volume: net.vol, gross: whole.vol, ...g, ...(profile ? { profile } : {}) };
+  }
+
+  /** 벽 하나의 형상과 두께의 방향, 켜를 쌓은 쪽. 제 형상이 없으면 부품들의 것 */
+  private *wallShape({ id, layers }: WallFact): Generator<void, WallShape> {
+    const none = (why: string): WallShape => ({ why, solids: [], at: [0, 0, 0] });
+    const { own, opts, gather } = this.gatherer(id);
     if (!own.length) return none(WHY.none);
     if (own[0] === id && layers.filter((l) => l.thick > 0).length > 1) while (this.step([id], true, 0)) yield;
     const made = gather(false);

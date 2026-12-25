@@ -231,7 +231,7 @@ function gridDims(parallel: readonly Row[], k: number, digits: number, pen: Lett
     const line = (u0: number, v0: number, u1: number, v1: number): void => void lines.push({ points: [...xy(u0, v0), ...xy(u1, v1)], closed: false });
     const base = Math.min(...axes.map((s) => s.end));
     if (pen.least) {
-      const chains = chainsOf({ n: [0 - dir[0], 0 - dir[1]], u: across }, axes.map((s) => ({ t: s.at * k, w: 0 - s.end * k })), (row) => say(row.map((v) => v / k)), pen);
+      const chains = chainsOf({ n: [0 - dir[0], 0 - dir[1]], u: across }, axes.map((s) => ({ t: s.at * k, w: 0 - s.end * k })), (row, total) => say(row.map((v) => v / k), total! / k), pen);
       chains.draw(
         0 - base * k,
         false,
@@ -243,12 +243,13 @@ function gridDims(parallel: readonly Row[], k: number, digits: number, pen: Lett
     const ends: [Straight, Straight] = [axes[0]!, axes[axes.length - 1]!];
     const rows = [axes, ...(axes.length > 2 ? [ends] : [])];
     axes.forEach((s) => line(s.at, s.end - GAP / k, s.at, base - (ROW * (rows.length > 1 && ends.includes(s) ? 2 : 1) + GAP) / k));
+    const all = say(axes.slice(1).map((s, j) => s.at - axes[j]!.at), ends[1].at - ends[0].at);
     rows.forEach((row, i) => {
       const v = base - (ROW * (i + 1)) / k;
       line(ends[0].at, v, ends[1].at, v);
       const t = TICK / k;
       for (const s of row) line(s.at - t, v - t, s.at + t, v + t);
-      const said = say(row.slice(1).map((s, j) => s.at - row[j]!.at));
+      const said = i ? all.slice(-1) : all;
       for (let j = 1; j < row.length; j++) {
         const [from, to] = [row[j - 1]!.at, row[j]!.at];
         const text = said[j - 1]!;

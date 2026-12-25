@@ -44,6 +44,8 @@ export type Query =
   | { q: 'layers'; ids: Uint32Array }
   /** 파일의 모든 벽에 적힌 것과 그 형상(WallList — 83차 벽 종류표). measure처럼 다 셈하기 전이면 Measuring을 준다 */
   | { q: 'walls' }
+  /** 파일의 모든 기둥과 보에 적힌 것과 그 형상을 잰 것(FrameList — 86차 기둥 · 보 일람표). measure처럼 다 셈하기 전이면 Measuring을 준다 */
+  | { q: 'frames' }
   /** 존·시스템·그룹(id)에 든 요소들(안에 든 그룹의 것까지 — 37차) */
   | { q: 'members'; id: ExpressId }
   /** 두 판 견주기(39차): 요소마다의 견줄 자료(ElementDigest[]). ids가 비면 지문의 기억을 버린다 */

@@ -29,7 +29,12 @@ const floor = (storey: 1 | 2, g: number, door: string): Part[] => [
   { g: g + 5, storey, cls: 'IFCWINDOW', object: '창', at: [3000, 60, 900], size: [1500, 80, 1200], tail: '$,1200.,1500.,$,$,$' },
   { g: g + 6, storey, name: `${storey}01`, cls: 'IFCSPACE', at: [200, 200, 0], size: [7600, 5600, 2800], tail: `'거실',.ELEMENT.,.INTERNAL.,$` },
 ];
-const HOUSE = [...floor(1, 1, '가 문'), ...floor(2, 21, '나 문')];
+const HOUSE = [
+  ...floor(1, 1, '가 문'),
+  ...floor(2, 21, '나 문'),
+  { g: 41, storey: 1, cls: 'IFCCOLUMN', at: [5000, 3500, 0], size: [400, 600, 3000] },
+  { g: 42, storey: 1, cls: 'IFCBEAM', at: [2000, 3650, 2500], size: [3000, 300, 500] },
+] satisfies Part[];
 
 let o: Opened;
 let host: CutHost;
@@ -53,18 +58,18 @@ async function bind(on: readonly number[], tables: SetAsk['tables'], over: Parti
   const nos = numbersOf(picks);
   const set = new SheetSet(o.index.lengthUnit, boxes);
   const names = picks.map((p) => p.job.title.storey ?? '단면');
-  const leaves = on.map((i): Leaf => ({ name: names[i]!, no: nos[i]!, ...(picks[i]!.house === undefined ? {} : { stack: picks[i]!.house! }), draw: (stopped) => picks[i]!.draw(false, stopped, false, true, true), info: () => ({ file: '집.ifc', title: names[i]!, no: nos[i]!, date: '2026-12-25', unit: o.index.lengthUnit }) }));
+  const leaves = on.map((i): Leaf => ({ name: names[i]!, no: nos[i]!, ...(picks[i]!.house === undefined ? {} : { stack: picks[i]!.house! }), draw: (stopped) => picks[i]!.draw(false, stopped, false, true, true, true), info: () => ({ file: '집.ifc', title: names[i]!, no: nos[i]!, date: '2026-12-25', unit: o.index.lengthUnit }) }));
   const drawn = await drive(set.survey(leaves, watch), watch.stopped);
   const ask = { paper: 'A4', way: 'wide', scale: 0, sized: true } as const;
   const laid: SetLaid = drawn.length ? (await drive(set.place(drawn, ask, watch), watch.stopped))! : DrawSet.bare(papersOf(ask)[0]!);
   const binder = new DrawSet(host, counted, '집.ifc', o.index.lengthUnit);
-  const pack = (await drive(binder.place({ laid, titles: drawn.map((l) => l.name), nos: drawn.map((l) => l.no!), tables, marks: true, walls: true, counts: laid.counts[0], missing: [], ...over }, set, watch), watch.stopped)) as SetPlaced;
+  const pack = (await drive(binder.place({ laid, titles: drawn.map((l) => l.name), nos: drawn.map((l) => l.no!), tables, marks: true, walls: true, frames: true, counts: laid.counts[0], missing: [], ...over }, set, watch), watch.stopped)) as SetPlaced;
   return { pack, laid, set, ...readBook(await (await drive(binder.pdf(pack, set, '2026-12-25', watch), watch.stopped)).text()) };
 }
 
 describe('한 묶음', () => {
   let all: Awaited<ReturnType<typeof bind>>;
-  beforeAll(async () => void (all = await bind([0, 1, 2], ['joinery', 'rooms', 'walls'])));
+  beforeAll(async () => void (all = await bind([0, 1, 2], ['joinery', 'rooms', 'walls', 'frames'])));
 
   it('목록의 줄마다 번호와 축척과 쪽이 그 쪽의 표제란과 같고, 줄의 링크와 책갈피가 그 쪽으로 간다', () => {
     const { pages, names, heads, pack } = all;
@@ -73,18 +78,18 @@ describe('한 묶음', () => {
     // 링크의 네모에 든 글: 번호 · 이름 · 축척 · 쪽
     const rows = list.links.map(({ box: [x0, y0, x1, y1], to }) => ({ to, text: list.marks.filter(isText).filter((t) => t.at[0] > x0 && t.at[0] < x1 && t.at[1] > y0 && t.at[1] < y1).map((t) => t.text) }));
     expect(rows.map((r) => r.text)).toEqual(rows.map(({ to }) => [cell(pages[to]!, '도면 번호'), cell(pages[to]!, '도면'), cell(pages[to]!, '축척'), String(to + 1)]));
-    expect(rows.map((r) => r.text.slice(0, 2).join(' '))).toEqual(['A-101 1층', 'A-102 2층', 'A-301 단면', 'A-601 창호표', 'A-602 방 마감표', 'A-603 벽 종류표']);
+    expect(rows.map((r) => r.text.slice(0, 2).join(' '))).toEqual(['A-101 1층', 'A-102 2층', 'A-301 단면', 'A-601 창호표', 'A-602 방 마감표', 'A-603 벽 종류표', 'A-604 기둥·보 일람표']);
     expect([names, heads]).toEqual([['A-001 도면 목록', ...rows.map((r) => r.text.slice(0, 2).join(' '))], [0, ...rows.map((r) => r.to)]]);
     expect(rest.map((p) => p.links.length)).toEqual(rest.map(() => 0));
   });
 
   it('평면의 문과 창과 벽과 방의 번호가 모두 표에 있고, 표의 층마다의 개수가 평면에서 센 것과 같다', () => {
     const page = (no: string): string[] => words(all.pages.find((p) => cell(p, '도면 번호') === no)!);
-    const marks = (no: string): string[] => page(no).filter((t) => /^([DW]|WT)\d$|^\d01$/.test(t)).sort();
+    const marks = (no: string): string[] => page(no).filter((t) => /^([DWCB]|WT)\d$|^\d01$/.test(t)).sort();
     // 두 층의 문은 종류가 다르고 창과 벽은 같다
-    expect([marks('A-101'), marks('A-102')]).toEqual([['101', 'D1', 'W1', 'WT1'], ['201', 'D2', 'W1', 'WT1']]);
-    expect([marks('A-601'), marks('A-602'), marks('A-603')]).toEqual([['D1', 'D2', 'W1'], ['101', '201', 'D1', 'D2', 'W1', 'W1'], ['WT1']]);
-    expect([page('A-601').filter((t) => /^[12]층 1( · 2층 1)?$/.test(t)).sort(), page('A-001').filter((t) => /A-60\d\)/.test(t)).map((t) => /A-60\d/.exec(t)![0])]).toEqual([['1층 1', '1층 1 · 2층 1', '2층 1'], ['A-601', 'A-603', 'A-602', 'A-601']]);
+    expect([marks('A-101'), marks('A-102')]).toEqual([['101', 'B1', 'C1', 'D1', 'W1', 'WT1'], ['201', 'D2', 'W1', 'WT1']]);
+    expect([marks('A-601'), marks('A-602'), marks('A-603'), marks('A-604')]).toEqual([['D1', 'D2', 'W1'], ['101', '201', 'D1', 'D2', 'W1', 'W1'], ['WT1'], ['B1', 'C1']]);
+    expect([page('A-601').filter((t) => /^[12]층 1( · 2층 1)?$/.test(t)).sort(), page('A-001').filter((t) => /A-60\d\)/.test(t)).map((t) => /A-60\d/.exec(t)![0])]).toEqual([['1층 1', '1층 1 · 2층 1', '2층 1'], ['A-601', 'A-603', 'A-604', 'A-602', 'A-601']]);
   });
 
   it('표제란 밖은 저마다 따로 저장한 쪽과 같다', async () => {
@@ -118,5 +123,5 @@ it('줄이 많은 목록은 여러 쪽이고, 어느 쪽에도 넘치지 않는�
   // 테두리(10)와 표제란(17)과 여백(3) 안
   expect([sheet.pages.length > 1, links.map((l) => l.to), links.every(({ box: [x0, y0, x1, y1] }) => x0 >= 13 && y0 >= 30 - 1e-6 && x1 <= paper.w - 13 + 1e-6 && y1 <= paper.h - 13 + 1e-6)]).toEqual([true, rows.map((_, i) => i + 5), true]);
   expect([links[7]!.box[3] - links[7]!.box[1] > 2 * (links[6]!.box[3] - links[6]!.box[1]), made.at(-1)!.text.includes('(65 ~ 67) Tj')]).toEqual([true, true]);
-  expect(TABLES.map((t) => t.no)).toEqual(['A-601', 'A-602', 'A-603']);
+  expect(TABLES.map((t) => t.no)).toEqual(['A-601', 'A-602', 'A-603', 'A-604']);
 });

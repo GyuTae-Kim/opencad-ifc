@@ -91,14 +91,15 @@ export interface Chains {
   draw(base: number, shy: boolean, line: (...p: P2[]) => void, text: (l: TextLine) => void): void;
 }
 
-/** 이웃한 자리 사이의 줄과, 자리가 셋 이상이면 첫 자리에서 끝 자리까지의 줄(맨 위 주석). say는 한 줄의 값들(m)을 글로(footinch.ts). 단면의 층 사이 치수도 이것이다(levelmarks.ts) */
+/** 이웃한 자리 사이의 줄과, 자리가 셋 이상이면 첫 자리에서 끝 자리까지의 줄(맨 위 주석). say는 한 줄의 값들(m)과 그 전체를 글로(footinch.ts). 단면의 층 사이 치수도 이것이다(levelmarks.ts) */
 export function chainsOf({ n, u }: View, marks: readonly Mark[], say: Say, pen: Lettering = PLAIN): Chains {
   const [dim, step, gap, tick, near] = [DIM, ROW, GAP, TICK, FIRST].map((v) => v * pen.size) as [number, number, number, number, number];
   // 줄에서 글까지. 종이에서는 빗금의 위 끝보다 높이 — 좁은 칸의 글에 빗금이 걸치지 않게
   const lift = pen.least ? tick * 1.1 : dim * 0.3;
   const [from, to] = [marks[0]!.t, marks[marks.length - 1]!.t];
-  const rows = [marks, ...(marks.length > 2 ? [[marks[0]!, marks[marks.length - 1]!]] : [])].map((row) => {
-    const texts = say(row.slice(1).map((m, i) => m.t - row[i]!.t));
+  const said = say(marks.slice(1).map((m, i) => m.t - marks[i]!.t), to - from);
+  const rows = [marks, ...(marks.length > 2 ? [[marks[0]!, marks[marks.length - 1]!]] : [])].map((row, i) => {
+    const texts = i ? said.slice(-1) : said;
     return { row, ...labelsOf(row.slice(1).map((m, i) => ({ a: row[i]!.t, b: m.t, text: texts[i]! })), pen) };
   });
   const up: P2 = [0 - u[1], u[0]];

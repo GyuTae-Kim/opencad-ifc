@@ -13,7 +13,7 @@
 import type { ExpressId, WallFact, WallShape } from '../contracts';
 import { soup, type Soup } from './clashgeom';
 import type { JoineryFloor } from './joinery';
-import { lapVolumes, type LapAsk } from './lapvolume';
+import { lapVolumes, type LapAsk, volumeOf } from './lapvolume';
 import type { Paced } from './plancut';
 import { Ground, type Seg } from './walldims';
 
@@ -201,15 +201,6 @@ interface Body {
   cut: Region;
   whole: WallGauge['whole'];
 }
-const volumeOf = (P: Float64Array): number => {
-  let v = 0;
-  const [x, y, z] = [P[0]!, P[1]!, P[2]!];
-  for (let o = 0; o < P.length; o += 9) {
-    const [a, b, c, d, e, f, g, h, i] = Array.from(P.subarray(o, o + 9), (n, k) => n - [x, y, z][k % 3]!) as [number, number, number, number, number, number, number, number, number];
-    v += a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-  }
-  return v / 6;
-};
 const cross = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 function bodyOf({ id, shape }: WallIn): Body | null {

@@ -160,7 +160,7 @@ function kinked(soups: readonly Float64Array[], n: Readonly<V3>, skin: number, f
 }
 
 /** 그 방향의 가장 먼 두 끝 */
-function reach(soups: readonly Float64Array[], d: Readonly<V3>): [number, number] {
+export function reach(soups: readonly Float64Array[], d: Readonly<V3>): [number, number] {
   let [lo, hi] = [Infinity, -Infinity];
   for (const P of soups)
     for (let i = 0; i < P.length; i += 3) {
@@ -204,7 +204,7 @@ function split(soups: readonly Float64Array[], d: Readonly<V3>): boolean {
 }
 
 /** 입체끼리 DEEP보다 깊게 겹친 짝이 있는지 */
-function* overlaps(s: Shape): Generator<void, boolean> {
+export function* overlaps(s: Shape): Generator<void, boolean> {
   if (s.solids.length < 2) return false;
   const tree = (s.tree ??= yield* soupTree(s.solids));
   const alone = (x: Solid): Shape => ({ solids: [x], sheet: null, box: x.box, tris: x.n, vol: x.vol, area: 0, tree: null });
@@ -279,7 +279,7 @@ function common(A: Float64Array, B: Float64Array, m: Readonly<V3>): number {
 }
 
 /** m에 수직인 두 방향(u × v = m) */
-function across(m: Readonly<V3>): [V3, V3] {
+export function across(m: Readonly<V3>): [V3, V3] {
   const u = unit(Math.abs(m[2]) < 0.9 ? cross([0, 0, 1], m) : cross([1, 0, 0], m));
   return [u, cross(m, u)];
 }
@@ -303,7 +303,7 @@ function facing(P: Float64Array, o: number): V3 {
 }
 
 /** 대칭 3×3(xx, yy, zz, xy, xz, yz)의 고유 벡터를 고윳값이 작은 것부터(야코비 돌리기) */
-function axes(M: readonly number[]): V3[] {
+export function axes(M: readonly number[]): V3[] {
   const A = [
     [M[0]!, M[3]!, M[4]!],
     [M[3]!, M[1]!, M[5]!],
@@ -422,7 +422,7 @@ function* plateOf(soups: readonly Float64Array[], vol: number, skin: number): Ge
 }
 
 /** 곧은 부재면 그 길이 */
-function* barOf(soups: readonly Float64Array[], vol: number): Generator<void, { d: V3; long: number; even: boolean } | null> {
+export function* barOf(soups: readonly Float64Array[], vol: number): Generator<void, { d: V3; long: number; even: boolean } | null> {
   let d = axes(spread(soups, () => true))[0]!;
   // 두 끝의 면을 빼고 옆면만으로 다시(끝을 비스듬히 자른 부재)
   for (const near of [0.3, 0.05]) {

@@ -28,7 +28,7 @@ import type { ExpressId, StoreyHeight } from '../contracts';
 import { TREE_SPATIAL } from '../contracts';
 import { loopArea } from './beyond';
 import { chainsOf, DIM, FIRST, GAP, spread } from './chains';
-import { sayAt, sayer } from './footinch';
+import { climber, sayAt } from './footinch';
 import { soup } from './ductgauge';
 import { cutSide, DRAWING_AXES, drawingSign, overlaps, type CutElement, type CutOptions, type PlanCut, type PlanLine } from './plancut';
 import { PLAIN, type Lettering, type TextLine } from './roomtext';
@@ -446,8 +446,6 @@ export function levelSurvey(
   const halls = new Set(list.flatMap((c) => c.rows.flatMap((r) => Array.from(r.levels, (l) => l.house))));
 
   const places = Math.max(0, digits - 1);
-  const words = sayer(k, places);
-  const say = (row: readonly number[]): string[] => words(row.map((v) => v / k));
   const signed = (v: number): string => sayAt(v / k, k, places, true);
   const meets = (a: Box, b: Box): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   /** 건물에 든 것의 선들. 입면도에서 자른 것은 땅 선뿐이고, 건물의 양쪽으로 조금만 나가므로 그것도 비킨다 */
@@ -481,7 +479,8 @@ export function levelSurvey(
       const title = halls.size > 1 && list.length > 1 ? joined(rows.flatMap((r) => Array.from(r.levels, (l) => l.hall))) : '';
       const wide = (s: string): number => pen.wide(s) * dim;
       const marks = ys.map((t) => ({ t, w: 0 }));
-      const chains = marks.length > 1 ? chainsOf({ n: [side, 0], u: [0, 1] }, marks, say, pen) : null;
+      const steps = climber(k, places, rows[0]!.value / k);
+      const chains = marks.length > 1 ? chainsOf({ n: [side, 0], u: [0, 1] }, marks, (row, total) => steps(row.map((v) => v / k), total! / k), pen) : null;
       // 줄에서 바깥으로: 치수 줄, 세모, 글
       const head = chains ? chains.depth : first;
       const text = head + stem + slant + gap / 2;

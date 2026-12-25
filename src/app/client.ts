@@ -11,7 +11,7 @@
  * - 워커 만들기는 바꿔 끼울 수 있다(시험은 가짜 워커, 앱은 workers.ts).
  */
 import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel } from '../contracts';
-import type { ColorByResult, DrawnLayers, ElementInfo, ExtrasPart, JoineryList, LapSolid, Measuring, OverlapRows, PlanSymbols, RoomList, ScheduleResult, ShapeOverlap, WallList, ShapeQuantity } from '../contracts';
+import type { ColorByResult, DrawnLayers, ElementInfo, ExtrasPart, FrameList, JoineryList, LapSolid, Measuring, OverlapRows, PlanSymbols, RoomList, ScheduleResult, ShapeOverlap, WallList, ShapeQuantity } from '../contracts';
 import { uiText } from './screen';
 
 /** 워커가 갖춰야 할 것(Worker의 일부 — 시험의 가짜 워커도 이 꼴) */
@@ -256,6 +256,10 @@ export class ModelClient {
   /** 파일의 모든 벽(83차 — 벽 종류표와 평면의 벽 번호) */
   walls(watch?: Watch): Promise<WallList> {
     return this.gauged<WallList>({ q: 'walls' }, watch);
+  }
+  /** 파일의 모든 기둥과 보(86차 — 기둥 · 보 일람표와 평면의 번호) */
+  frames(watch?: Watch): Promise<FrameList> {
+    return this.gauged<FrameList>({ q: 'frames' }, watch);
   }
   /** 형상을 셈해야 하는 질의: 워커가 잠깐씩 나눠 셈하고 진행을 답하면 다시 묻는다(사이사이 다른 질의가 끼어든다). 그만두면 Cancelled */
   private async gauged<T extends object>(q: Query, watch?: Watch): Promise<T> {

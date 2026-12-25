@@ -78,6 +78,17 @@ export interface LapAsk {
   pair?(p: LapPair): void;
 }
 
+/** 닫힌 입체 하나의 부피(첫 꼭짓점에서 재어 먼 자리의 반올림을 피한다) */
+export const volumeOf = (P: Float64Array): number => {
+  let v = 0;
+  const [x, y, z] = [P[0]!, P[1]!, P[2]!];
+  for (let o = 0; o < P.length; o += 9) {
+    const [a, b, c, d, e, f, g, h, i] = Array.from(P.subarray(o, o + 9), (n, k) => n - [x, y, z][k % 3]!) as [number, number, number, number, number, number, number, number, number];
+    v += a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+  }
+  return v / 6;
+};
+
 /** 겹친 곳의 평균 두께가 이보다 얇으면 맞닿은 것이다(m — 요소 안의 입체끼리 겹침을 보는 0.1 mm와 같다) */
 const THIN = 1e-4;
 /** 요소마다 미는 거리(m) */

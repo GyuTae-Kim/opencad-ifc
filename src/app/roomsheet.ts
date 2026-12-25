@@ -9,7 +9,7 @@
  * - 종이에서는 축척이 없는 표다: 글자 2.5 mm, 넓으면 글 칸을 좁혀 꺾고, 그래도 넘치면 1.6 mm까지 줄인다. 줄이 넘치면 다음 장에 머리줄을 다시 적는다
  */
 import { coordDecimals } from './dxf';
-import { isFoot, sayer } from './footinch';
+import { isFoot, lengthNumber, sayer } from './footinch';
 import { fmtCount, fmtNum } from './format';
 import { inUnits, wrapped, type Room } from './joinerysheet';
 import { DIM } from './chains';
@@ -292,7 +292,7 @@ export class RoomBoard {
     const area = found.area.symbol;
     const long = isFoot(k) ? 'ft' : this.unit.name;
     const names = [...new Set(found.rooms.flatMap((r) => Object.values(r.fact.said).flatMap((l) => (l ?? []).map((s) => s.name))))].sort();
-    const len = (v: number | undefined): number | null => (v === undefined ? null : Number((v / k).toFixed(Math.max(0, coordDecimals(k) - 1))));
+    const len = (v: number | undefined): number | null => (v === undefined ? null : lengthNumber(v / k, k, Math.max(0, coordDecimals(k) - 1)));
     const size = (v: number | undefined): number | null => (v === undefined ? null : Number(this.area(v)));
     const u = uiText;
     const head = [u('구분'), u('건물'), u('층'), u('번호'), u('방 이름'), `${u('바닥 넓이')} (${area})`, `${u('둘레')} (${long})`, `${u('걸레받이 길이')} (${long})`, `${u('천장 높이(낮은 데)')} (${long})`, `${u('천장 높이(높은 데)')} (${long})`, `${u('벽 넓이')} (${area})`, `${u('문과 창을 뺀 벽')} (${area})`, `${u('천장 넓이')} (${area})`, u('문의 수'), u('문'), u('창의 수'), u('창'), u('문 없는 통로'), `${u('벽 없이 트인 변')} (${long})`, u('바닥 마감'), u('벽 마감'), u('천장 마감'), u('걸레받이'), ...names.map((name) => `${u('파일')} ${name} (${/Area/.test(name) ? area : long})`), u('비고')];
