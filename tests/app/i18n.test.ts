@@ -110,7 +110,9 @@ describe('catalogs', () => {
      * 근거: 층 = Geschoss·Storey(buildingSMART IFC4 「IfcBuildingStorey」 Natural language names). 나머지는 사전에서 가장 많이 쓰던 말로 맞췄다
      */
     const TERMS: [ko: RegExp, en: RegExp, de: RegExp, ja: RegExp, zh: RegExp][] = [
-      [/일람표/, /schedule/i, /Bauteilliste/, /集計表/, /明细表/],
+      // 부재의 일람표(86차)는 속성의 일람표와 다른 표다
+      [/(?<!기둥·보 )일람표/, /schedule/i, /Bauteilliste/, /集計表/, /明细表/],
+      [/기둥·보 일람표/, /column and beam schedule/i, /Stützen- und Trägerliste/, /柱・梁リスト/, /梁柱表/],
       [/속성 세트/, /property ?set/i, /Eigenschaftss[aä]tz/, /プロパティセット/, /属性集/],
       [/수량 세트/, /quantity ?set/i, /Mengens[aä]tz/, /数量セット/, /工程量集/],
       [/속성별|속성 패널|속성·수량/, /propert/i, /Eigenschaft/, /プロパティ/, /属性/],
@@ -126,7 +128,8 @@ describe('catalogs', () => {
       [/(?:^|[·\s(])실(?:\(|을|도|은|는|에|의|로| 101| Qto| 바닥)/, /space/i, /Raum|Räume/, /空間/, /空间/],
       [/공간 트리/, /spatial tree/i, /Raumstruktur/, /空間ツリー/, /空间结构/],
       [/공간 구조/, /spatial structure/i, /Raumstruktur/, /空間構造/, /空间结构/],
-      [/단면/, /section/i, /Schnitt/, /断面/, /剖切/],
+      // 부재의 단면(86차)은 모형을 자른 것과 다른 말이다
+      [/단면/, /section/i, /Schnitt|Querschnitt/, /断面/, /剖切|截面/],
       [/섹션 박스/, /section box/i, /Schnittbox/, /断面ボックス/, /剖切框/],
       [/도면층/, /layer/i, /Layer/, /画層/, /图层/],
       [/모서리/, /edge/i, /Kante/, /エッジ/, /边线/],

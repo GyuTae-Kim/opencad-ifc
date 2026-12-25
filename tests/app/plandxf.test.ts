@@ -2143,14 +2143,16 @@ describe('grid dimensions, grid axes in sections and rooms without space for tex
   });
 
   it('writes the values in the unit of the file, also for a grid turned off the drawing directions (39차)', () => {
-    const axes = (turn: number): { id: number; axes: { tag: string; points: number[] }[] }[] => {
+    const axes = (turn: number, at = [0, 7.62, 15.24]): { id: number; axes: { tag: string; points: number[] }[] }[] => {
       const [c, s] = [Math.cos(turn), Math.sin(turn)];
       const p = (x: number, y: number): number[] => [x * c - y * s, x * s + y * c, 0];
-      return [{ id: 1, axes: [0, 7.62, 15.24].map((x, i) => ({ tag: String(i), points: [...p(x, 0), ...p(x, 5)] })) }];
+      return [{ id: 1, axes: at.map((x, i) => ({ tag: String(i), points: [...p(x, 0), ...p(x, 5)] })) }];
     };
-    const values = (turn: number, toMetre: number): string[] | undefined => gridAxes(axes(turn), { shift: [1000, 2000, 0], toMetre }, coordDecimals(toMetre))[0]!.dims?.texts.map((t) => t.text);
+    const values = (turn: number, toMetre: number, at?: number[]): string[] | undefined => gridAxes(axes(turn, at), { shift: [1000, 2000, 0], toMetre }, coordDecimals(toMetre))[0]!.dims?.texts.map((t) => t.text);
     // 7.62 m = 25 ft = 300 in
     expect([values(0, 1), values(0, 0.3048), values(0, 0.0254), values(0, 0.001)]).toEqual([['7.62', '7.62', '15.24'], [`25'-0"`, `25'-0"`, `50'-0"`], ['300', '300', '600'], ['7620', '7620', '15240']]);
+    // 8.4 m = 330.70866 in: 다섯 칸을 더하면 전체다(86차)
+    expect(values(0, 0.0254, [0, 8.4, 16.8, 25.2, 33.6, 42])).toEqual(['330.7087', '330.7086', '330.7087', '330.7086', '330.7087', '1653.5433']);
     // 90도 돌리면 가로 축, 1도·-37도 돌리면 그 방향의 치수(38차까지는 없었다)
     for (const turn of [Math.PI / 2, Math.PI / 180, (-37 * Math.PI) / 180, 3]) expect(values(turn, 1)).toEqual(['7.62', '7.62', '15.24']);
   });

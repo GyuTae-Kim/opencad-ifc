@@ -18,7 +18,7 @@
 import type { ExpressId } from '../contracts';
 import { inLoop, loopArea } from './beyond';
 import { acrossOf, chainsOf, DIM, TICK, type Mark, type View } from './chains';
-import { sayer } from './footinch';
+import { sayer, type Say } from './footinch';
 import { toEnd, type CutOptions, type Paced, type PlanCut, type PlanLine } from './plancut';
 import { PLAIN, type Lettering, type TextLine } from './roomtext';
 import { blocked, type Bodies, cross, dot, facing, legsOf, middle, PARALLEL, SAME, SLIT } from './walllegs';
@@ -587,8 +587,8 @@ export interface Walls {
   /** 닫히지 않아 속을 모르는 벽 */
   open: ReadonlySet<ExpressId>;
   ground: Ground;
-  /** 길이들(m)을 글로 */
-  say: (row: readonly number[]) => string[];
+  /** 길이들(m)을 글로(footinch.ts) */
+  say: Say;
   /** 도면 좌표를 m로 */
   metre: (p: readonly number[]) => number[];
 }
@@ -646,7 +646,7 @@ export function* wallsOf(plan: Pick<PlanCut, 'elements' | 'fills'>, cut: Pick<Cu
     bodies.set(id, list);
     return list;
   };
-  return { k, ox, oy, regions, edges, solid, gaps, wides, fillers, doors: linesOf((layer) => DOOR.test(layer)), body, open, ground, metre, say: (row) => words(row.map((v) => v / k)) };
+  return { k, ox, oy, regions, edges, solid, gaps, wides, fillers, doors: linesOf((layer) => DOOR.test(layer)), body, open, ground, metre, say: (row, total) => words(row.map((v) => v / k), total === undefined ? total : total / k) };
 }
 
 /**

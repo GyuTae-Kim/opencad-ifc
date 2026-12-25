@@ -195,6 +195,9 @@ function project(m: CutMesh, P: ArrayLike<number>, axis: number, ua: number, va:
   return out;
 }
 
+/** 좌우가 뒤집힌 자리인지(삼각형이 도는 쪽이 바뀐다) */
+const mirrored = (M: ArrayLike<number>): boolean => M[0]! * (M[5]! * M[10]! - M[6]! * M[9]!) - M[4]! * (M[1]! * M[10]! - M[2]! * M[9]!) + M[8]! * (M[1]! * M[6]! - M[2]! * M[5]!) < 0;
+
 /**
  * 완만하게 꺾인 변 [정점 a, 정점 b, 삼각형 s의 세 정점, 삼각형 t의 세 정점](정점 번호 × 3): 두 삼각형이 한 평면이 아니고 꺾임이 특징 모서리(40°를 넘음 —
  * src/ifc/geom/pack.ts featureEdges)에 못 미치는 변. 둥근 기둥·관의 옆면이 그렇다
@@ -475,7 +478,13 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
       }
       let round = gentle.get(m.positions);
       if (!round) gentle.set(m.positions, (round = gentleEdges(m)));
-      const facing = (a: number, b: number, c: number): boolean => (V[b]! - V[a]!) * (V[c + 1]! - V[a + 1]!) - (V[b + 1]! - V[a + 1]!) * (V[c]! - V[a]!) > 0;
+      // 보는 쪽을 향한 면인지. 옆으로 선 면은 아니라고 본다: 둥근 귀의 각관을 아래나 뒤에서 볼 때 가까운 쪽의 귀가 외형선이 되게(86차 — 전에는 먼 쪽을 골라 제 몸에 가려졌다)
+      const way = side * (axis === 1 ? -1 : 1) * (m.matrix && mirrored(m.matrix) ? -1 : 1);
+      const facing = (a: number, b: number, c: number): boolean => {
+        const [p, q, r, s, t, e] = [V[b]! - V[a]!, V[b + 1]! - V[a + 1]!, V[b + 2]! - V[a + 2]!, V[c]! - V[a]!, V[c + 1]! - V[a + 1]!, V[c + 2]! - V[a + 2]!];
+        const nd = p * t - q * s;
+        return nd * way > 1e-5 * Math.hypot(q * e - r * t, r * s - p * e, nd);
+      };
       for (let i = 0; i < round.length; i += 8) {
         const [a, b] = [round[i]!, round[i + 1]!];
         if (facing(round[i + 2]!, round[i + 3]!, round[i + 4]!) !== facing(round[i + 5]!, round[i + 6]!, round[i + 7]!))

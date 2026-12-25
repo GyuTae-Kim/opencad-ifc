@@ -3,7 +3,7 @@
  * - planProductJob: 제품 하나의 세계 행렬·Body 항목·개구부·색
  * - buildProducts: 작업들 → GeometryBatch(큰 버퍼의 부분 배열, 사상 항목 공유 그물)
  */
-export { planProductJob, productAnchor, productMatrix } from './product';
+export { extrusionOf, planProductJob, productAnchor, productMatrix } from './product';
 export { buildProducts, resendShared, resetGeometrySession, sharedMap } from './jobs';
 export { worldMatrix } from './objectplacement';
 export { gridLines } from './grids';

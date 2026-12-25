@@ -4,7 +4,7 @@
  * 재는 셈은 roomdims.test.ts와 ducttags.test.ts, 겉선은 ceiling.test.ts, 종류를 묶는 것은 joinery.test.ts
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CEILING_HINT, IfcApp, INSIDE_HINT, JOINERY_HINT, MARKS_HINT, readBytes, ROOMS_HINT, SET_HINT, SIDES_HINT, TAGS_HINT, WALL_MARKS_HINT, WALLS_HINT } from '../../src/app/app';
+import { CEILING_HINT, FRAME_MARKS_HINT, FRAMES_HINT, IfcApp, INSIDE_HINT, JOINERY_HINT, MARKS_HINT, readBytes, ROOMS_HINT, SET_HINT, SIDES_HINT, TAGS_HINT, WALL_MARKS_HINT, WALLS_HINT } from '../../src/app/app';
 import { CEILING_TIP, PLAN_DXF_EMPTY } from '../../src/app/dxf';
 import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
@@ -102,7 +102,7 @@ it('두 항목은 꺼져 있고, 켜면 그것만 더해지고, 끄면 처음과
   const box = (label: string): HTMLInputElement => [...document.querySelectorAll<HTMLElement>('.sheet-dlg .checks label')].find((l) => l.textContent === label)!.querySelector('input')!;
   const primary = (): HTMLButtonElement | null => document.querySelector('.sheet-dlg button.primary');
   await until(() => primary() && !primary()!.disabled);
-  expect([...document.querySelectorAll<HTMLInputElement>('.sheet-dlg .checks input')].map((x) => x.checked)).toEqual([true, false, false, false, false, false, false]);
+  expect([...document.querySelectorAll<HTMLInputElement>('.sheet-dlg .checks input')].map((x) => x.checked)).toEqual([true, false, false, false, false, false, false, false]);
   box('방 안 치수 넣기').click();
   box('덕트·배관 크기와 높이 넣기').click();
   expect(box('천장 설비 그리기').checked).toBe(true);
@@ -264,6 +264,38 @@ it('벽 종류표를 같은 창에서 PDF · DXF · CSV로 저장하고, 같은 
   expect([told(), primary().disabled]).toEqual(['벽(IfcWall)이 없어 벽 종류표를 만들 수 없습니다.', true]);
 });
 
+it('기둥·보 일람표를 같은 창에서 저장하고, 같은 번호를 평면에 붙인다. 기둥도 보도 없으면 까닭을 말한다(86차)', async () => {
+  const open = start();
+  const told = (): string => document.querySelector('.sheet-dlg .told')!.textContent!;
+  const primary = (): HTMLButtonElement => document.querySelector('.sheet-dlg button.primary')!;
+  const show = async (): Promise<void> => {
+    const it = item('기둥·보 일람표 저장(PDF·DXF·CSV)');
+    expect([it.title, it.disabled]).toEqual([FRAMES_HINT, false]);
+    it.click();
+    await until(() => !!document.querySelector('.sheet-dlg .told > :not(.note:only-child)'));
+  };
+  await open([...HOUSE, { g: 90, storey: 1, cls: 'IFCCOLUMN', at: [3000, 2000, 0], size: [400, 600, 3000] }, { g: 91, storey: 1, cls: 'IFCBEAM', at: [3000, 200, 2500], size: [300, 4000, 500] }], '집.ifc');
+  await show();
+  expect(told()).toMatch(/^A3 가로 · 1:\d+ 모두 1장입니다\. 기둥 1종류 1개와 보 1종류 1개를 적습니다\./);
+  primary().click();
+  await until(() => !document.querySelector('.sheet-dlg'));
+  expect(readPdf(await text()).marks.filter(isText).map((t) => t.text)).toEqual(expect.arrayContaining(['C1', '400', '600', 'B1', '300', '500', '4000', '0.72', '0.6']));
+  expect([saves.at(-1)!.name, toasts().at(-1)]).toEqual(['집-column-beam-schedule.pdf', '기둥·보 일람표 PDF를 저장했습니다.']);
+
+  const plain = await save();
+  const marks = item('DXF에 기둥·보 번호 넣기');
+  expect([marks.title, marks.getAttribute('aria-checked'), plain.includes('IfcColumn-IDEN')]).toEqual([FRAME_MARKS_HINT, 'false', false]);
+  marks.click();
+  expect([...(await save()).matchAll(/\r\n +1\r\n([CB]\d)\r\n/g)].map((m) => m[1])).toEqual(['C1', 'B1']);
+  expect(toasts().at(-1)).toBe('기둥과 보 2개에 기둥·보 일람표와 같은 번호를 붙였습니다.');
+  item('DXF에 기둥·보 번호 넣기').click();
+  expect(await save()).toBe(plain);
+
+  await open([DUCT], '설비.ifc');
+  await show();
+  expect([told(), primary().disabled]).toEqual(['기둥(IfcColumn)과 보(IfcBeam)가 없어 기둥·보 일람표를 만들 수 없습니다.', true]);
+});
+
 it('층과 표를 골라 한 PDF로 묶는다. 번호는 처음부터 켜져 있고, 몇 장인지 먼저 말하고, 고른 것은 층 평면의 창과 따로 기억한다(84차)', async () => {
   const open = start();
   await open(HOUSE, '집.ifc');
@@ -277,9 +309,9 @@ it('층과 표를 골라 한 PDF로 묶는다. 번호는 처음부터 켜져 있
   };
   expect(item('도면 묶음 PDF로 저장').title).toBe(SET_HINT);
   await show('도면 묶음 PDF로 저장');
-  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['*창호표', '*방 마감표', '*벽 종류표']], true, true]);
+  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['*창호표', '*방 마감표', '*벽 종류표', '*기둥·보 일람표']], true, true]);
   // 2층에는 그릴 것이 없고, 문과 창이 없다
-  expect(told()).toMatch(/^A3 가로 · 1:30 모두 8장입니다: 도면 목록 1장, 도면 5장, 표 2장\.문과 창이 없어 창호표를 만들지 않았습니다\.표는 파일의 모든 층을 셉니다\. 이 묶음에 평면이 없는 층: 2층그릴 것이 없어 뺀 도면: 2층/);
+  expect(told()).toMatch(/^A3 가로 · 1:30 모두 8장입니다: 도면 목록 1장, 도면 5장, 표 2장\.문과 창이 없어 창호표를 만들지 않았습니다\.기둥\(IfcColumn\)과 보\(IfcBeam\)가 없어 기둥·보 일람표를 만들 수 없습니다\.표는 파일의 모든 층을 셉니다\. 이 묶음에 평면이 없는 층: 2층그릴 것이 없어 뺀 도면: 2층/);
   expect(told()).toContain('파일에 북쪽이 적혀 있지 않아 앞 · 오른쪽 · 뒤 · 왼쪽으로 이름을 지었습니다.');
   for (const l of ['방 마감표', '앞쪽 입면도', '뒤쪽 입면도', '왼쪽 입면도']) tick(l).click();
   await until(() => told().includes('모두 4장입니다'));
@@ -293,7 +325,7 @@ it('층과 표를 골라 한 PDF로 묶는다. 번호는 처음부터 켜져 있
   expect([lists().length, tick('벽 번호 넣기').checked]).toEqual([1, false]);
   document.querySelector<HTMLButtonElement>('.sheet-dlg button:not(.primary):not(.mini)')!.click();
   await show('도면 묶음 PDF로 저장');
-  for (const l of ['창호표', '방 마감표', '벽 종류표']) tick(l).click();
+  for (const l of ['창호표', '방 마감표', '벽 종류표', '기둥·보 일람표']) tick(l).click();
   [...document.querySelectorAll<HTMLButtonElement>('.sheet-dlg .mini')].at(-1)!.click();
   expect([told(), primary().disabled]).toEqual(['저장할 도면을 하나 이상 고르세요.', true]);
 });

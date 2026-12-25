@@ -189,6 +189,59 @@ export interface WallList {
   areaUnit: { symbol: string; toSI: number };
   volumeUnit: { symbol: string; toSI: number };
 }
+/** 기둥이나 보에 적힌 수량(86차 기둥 · 보 일람표 — m · m² · m³): 길이 · 단면의 넓이 · 가공과 개구부를 빼지 않은 부피 · 뺀 부피 */
+export type FrameSaid = Partial<Record<'long' | 'area' | 'gross' | 'volume', number>>;
+/** 기둥이나 보 하나에 적힌 것(src/ifc/model/frames.ts) */
+export interface FrameFact {
+  id: ExpressId;
+  /** 보인지(아니면 기둥) */
+  beam: boolean;
+  /** 타입의 이름(없으면 빈 글)과, 프로젝트가 그 종류에 붙인 이름(Pset_ColumnCommon · Pset_BeamCommon의 Reference) */
+  type: string;
+  reference: string;
+  materials: string[];
+  said: FrameSaid;
+}
+/** 부재를 축에 똑바로 자른 단면(m). 점들은 단면을 두른 네모의 왼쪽 아래에서 잰다: 보는 위가 모형의 위이고, 기둥은 긴 쪽이 위다 */
+export interface FrameSection {
+  /** 바깥 고리(반시계)와 구멍(시계). x, y의 차례 */
+  loops: number[][];
+  w: number;
+  h: number;
+  area: number;
+  /** 도심을 지나는 가로 축과 세로 축에서 본 단면의 2차 모멘트(m⁴): 폭과 높이와 넓이가 같은 다른 꼴을 가린다 */
+  ix: number;
+  iy: number;
+}
+/** 기둥이나 보의 형상을 잰 것. 좌표는 그 파일의 장면 좌표(m) */
+export interface FrameShape {
+  /** 부피를 셈하지 못한 까닭(사전 열쇠). 있으면 형상이 없다 */
+  why?: string;
+  /** 입체마다의 삼각형(아홉 수씩 — 원을 성기게 나눈 것이라 겹친 데를 셈할 때만 쓴다). at을 더하면 장면 좌표다 */
+  solids: Float64Array[];
+  at: [number, number, number];
+  /** 개구부를 뺀 부피와 빼지 않은 부피 */
+  volume: number;
+  gross: number;
+  /** 축을 따라 잰 끝에서 끝까지의 길이. 축을 정할 수 없으면 길이도 단면도 없다 */
+  long?: number;
+  section?: FrameSection;
+  /** 굽거나 꺾인 부재: 길이는 단면의 도심을 따라 잰 것(부피 ÷ 단면) */
+  bent?: true;
+  /** 단면이 길이를 따라 달라진다: section은 가장 큰 데고, 이것은 가장 작은 데의 폭과 높이(m)다 */
+  varies?: [w: number, h: number];
+  /** 끝을 비스듬히 잘랐거나, 파냈거나, 덧붙인 데가 있다: 길이 × 단면이 부피와 다르다 */
+  cut?: true;
+  /** 파일에 적힌 단면의 이름(ProfileName) */
+  profile?: string;
+}
+export interface FrameList {
+  frames: (FrameFact & { shape: FrameShape })[];
+  /** 넣지 않은 다른 부재(IfcMember)의 수 */
+  members: number;
+  areaUnit: { symbol: string; toSI: number };
+  volumeUnit: { symbol: string; toSI: number };
+}
 /** 아직 다 셈하지 못했다 — 같은 질의를 다시 보내면 이어서 셈한다(사이사이 다른 질의가 끼어든다) */
 export interface Measuring {
   measured: number;

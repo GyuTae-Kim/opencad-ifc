@@ -3,13 +3,13 @@
  * 형상을 만드는 워커(모델 워커와 도우미 — worker/crew.ts)가 제 몫의 제품마다 부른다.
  */
 import type { EntityStore, ExpressId, ProductJob } from '../../contracts';
-import { invert, mul, transformPoint, type M4, type V3 } from '../../kernel/math';
+import { invert, len, mul, scale, transformDir, transformPoint, type M4, type V3 } from '../../kernel/math';
 import type { StepValue } from '../../kernel/part21';
 import { contextWcs, productBody } from './context';
 import { type PlacementSink, worldMatrix } from './objectplacement';
 import { placementMatrix, toScene, transformOperator } from './placement';
 import { resolveItemColors } from './styles';
-import { argsOf, attrNamed, farEps, type GeomOptions, listOf, numsOf, pointOf, refOf, type Warning } from './util';
+import { argsOf, attrNamed, dirOf, farEps, type GeomOptions, listOf, numOf, numsOf, pointOf, refOf, refsOf, type Warning } from './util';
 
 /** 제품 배치의 파일 단위 세계 행렬(WCS 포함 여부는 opts.applyWcs) */
 function fileWorld(store: EntityStore, productId: ExpressId, context: ExpressId, opts: GeomOptions, sink?: PlacementSink): M4 {
@@ -66,6 +66,35 @@ function firstRef(v: StepValue | undefined): ExpressId {
     if (r) return r;
   }
   return refOf(v);
+}
+
+/**
+ * 제품의 Body에서 가장 길게 민 단면(86차 — 기둥과 보의 축): 민 쪽(제품 좌표, 길이는 1)과 그 단면(IfcProfileDef). 형상을 만들지 않고 참조만 따라간다.
+ * 사상 항목은 그 표현을, 잘라 낸 입체(IfcBooleanResult)는 바탕이 된 첫 입체를 본다. 돌출이 없으면 null
+ */
+export function extrusionOf(store: EntityStore, productId: ExpressId): { way: V3; profile: ExpressId } | null {
+  let best: { way: V3; profile: ExpressId } | null = null;
+  const see = (id: ExpressId, m: M4 | null, depth: number): void => {
+    if (!id || depth > 24) return;
+    const t = store.typeName(id);
+    const a = argsOf(store, id);
+    if (/^IFCEXTRUDEDAREASOLID/.test(t)) {
+      const d = dirOf(store, refOf(a[2]));
+      const long = numOf(a[3]);
+      if (!d || !(long > 0) || !len(d)) return;
+      const own = transformDir(placementMatrix(store, refOf(a[1])), scale(d, long / len(d)));
+      const way = m ? transformDir(m, own) : own;
+      if (!best || len(way) > len(best.way)) best = { way, profile: refOf(a[0]) };
+    } else if (t === 'IFCMAPPEDITEM') {
+      const map = argsOf(store, refOf(a[0]));
+      const own = mul(transformOperator(store, refOf(a[1])), placementMatrix(store, refOf(map[0])));
+      for (const i of refsOf(argsOf(store, refOf(map[1]))[3])) see(i, m ? mul(m, own) : own, depth + 1);
+    } else if (/^IFCBOOLEAN(CLIPPING)?RESULT$/.test(t)) see(refOf(a[1]), m, depth + 1);
+    else if (t === 'IFCCSGSOLID') see(refOf(a[0]), m, depth + 1);
+  };
+  for (const i of productBody(store, productId)?.items ?? []) see(i, null, 0);
+  const got = best as { way: V3; profile: ExpressId } | null;
+  return got && { way: scale(got.way, 1 / len(got.way)), profile: got.profile };
 }
 
 /** 표현이 없거나 Body를 고를 수 없으면 null */

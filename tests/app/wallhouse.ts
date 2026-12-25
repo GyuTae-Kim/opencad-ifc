@@ -49,10 +49,10 @@ export interface FitRow {
   cls: string;
   parts?: boolean;
 }
-export function wallIfc({ storeys, types, walls, fits = [] }: House, { unit = 'mm', turn = 0, at = [0, 0, 0] as V3 }: { unit?: 'mm' | 'm' | 'ft'; turn?: number; at?: V3 } = {}): string {
+export function wallIfc({ storeys, types, walls, fits = [] }: House, { unit = 'mm', turn = 0, at = [0, 0, 0] as V3 }: { unit?: 'mm' | 'm' | 'ft' | 'in'; turn?: number; at?: V3 } = {}): string {
   const lines: string[] = [];
   const add = (t: string): string => `#${lines.push(`#${lines.length + 1}=${t};`)}`;
-  const k = { mm: 1, m: 1e-3, ft: 1 / 304.8 }[unit];
+  const k = { mm: 1, m: 1e-3, ft: 1 / 304.8, in: 1 / 25.4 }[unit];
   const R = (v: number): string => (Number.isInteger(v) ? `${v}.` : String(v).includes('e') ? v.toFixed(15) : String(v));
   const L = (v: number): string => R(Number((v * k).toPrecision(15)));
   const S = (s: string | null | undefined): string => (s ? `'${s.replace(/[^\x20-\x7e]/g, (c) => `\\X2\\${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}\\X0\\`)}'` : '$');
@@ -62,7 +62,7 @@ export function wallIfc({ storeys, types, walls, fits = [] }: House, { unit = 'm
   const dir = (p: readonly number[]): string => add(`IFCDIRECTION((${p.map(R)}))`);
   const axis = (p: readonly number[], deg = 0): string => add(`IFCAXIS2PLACEMENT3D(${pt(p)},${dir([0, 0, 1])},${dir([Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180), 0])})`);
   const metre = add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)');
-  const length = unit === 'm' ? metre : unit === 'mm' ? add('IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)') : add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)')},.LENGTHUNIT.,'FOOT',${add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),${metre})`)})`);
+  const length = unit === 'm' ? metre : unit === 'mm' ? add('IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)') : add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)')},.LENGTHUNIT.,'${unit === 'in' ? 'INCH' : 'FOOT'}',${add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(${unit === 'in' ? 0.0254 : 0.3048}),${metre})`)})`);
   const ctx = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,${axis([0, 0, 0])},$)`);
   const project = add(`IFCPROJECT(${id()},$,'P',$,$,$,$,(${ctx}),${add(`IFCUNITASSIGNMENT((${length},${add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)')},${add('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)')},${add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')}))`)})`);
   const home = add(`IFCLOCALPLACEMENT($,${axis(at, turn)})`);

@@ -104,6 +104,9 @@ describe('층마다의 높이와 층 사이의 치수(손셈)', () => {
     expect([m.tags.layer, m.dims.layer, said(m.counts)]).toEqual(['IfcBuildingStorey', 'IfcBuildingStorey', '어긋남 0 · 바닥판 0 · 모름 0 · 너머 0 · 자리 0']);
     const foot = draw([{ storeys: [{ name: 'L1', z: 0, has: floor(0, 3.3528) }, { name: 'L2', z: 3.3528, has: floor(3.3528, 0) }] }], { k: 0.3048 });
     expect([read(foot, '왼쪽', 0.3048), dims(foot)]).toEqual([[`L1 ±0'-0" @0`, `L2 +11'-0" @11`], [`11'-0"`]]);
+    // 인치 파일(86차): 층 사이의 치수는 곁에 적은 높이의 차이다. 3600 mm = 141.7323″
+    const inch = draw([{ storeys: [0, 3.6, 7.2].map((z, i) => ({ name: `${i + 1}F`, z, has: floor(z, i < 2 ? 3.6 : 0) })) }], { k: 0.0254 });
+    expect([read(inch, '왼쪽', 0.0254).map((t) => t.split(' @')[0]), dims(inch)]).toEqual([['1F ±0', '2F +141.732', '3F +283.465'], ['141.732 141.733', '283.465']]);
   });
 
   // 표: 건물 → 왼쪽의 표시들, 알리는 수
