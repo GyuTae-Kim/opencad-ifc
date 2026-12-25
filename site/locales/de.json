@@ -744,6 +744,7 @@
   "DXF에 창호 번호 넣기": "Tür- und Fensternummern ins DXF einfügen",
   "층 평면에 그린 문과 창 곁에 창호표와 같은 번호를 붙입니다. 자리가 없으면 붙이지 않고 수를 알립니다.": "Setzt im Geschossgrundriss die Nummern der Tür- und Fensterliste neben die gezeichneten Türen und Fenster. Wo kein Platz ist, entfällt die Nummer und wird gezählt.",
   "창호표 DXF를 저장했습니다.": "Tür- und Fensterliste als DXF gespeichert.",
+  "천장에 닿지 않는 벽(길이 {0}): 그 높이까지만 셈": "Wand reicht nicht bis zur Decke (Länge {0}): nur bis zu ihrer Höhe gezählt",
   "유리벽 {0}도 벽에서 뺌": "Glaswand {0} ebenfalls von der Wand abgezogen",
   "방 마감표 저장(PDF·DXF·CSV)": "Raumbuch speichern (PDF, DXF, CSV)",
   "방마다 바닥·벽·천장의 넓이와 둘레, 천장 높이, 문과 창의 번호, 파일에 적힌 마감을 층마다의 합과 함께 한 표로 저장합니다. 방의 형상에서 재고, 파일에 적힌 수량이 다르면 둘 다 적습니다.": "Speichert eine Tabelle mit Boden-, Wand- und Deckenflächen, Umfang, Deckenhöhe, Tür- und Fensternummern und den angegebenen Oberflächen jedes Raums, mit Summen je Geschoss. Gemessen an der Geometrie der Räume; weichen die Mengen in der Datei ab, werden beide Werte genannt.",

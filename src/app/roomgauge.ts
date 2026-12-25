@@ -5,11 +5,12 @@
  *   기운 천장은 비춘 넓이가 아니다). 결정(2026-12-25): 연직에서 30° 안으로 기운 면은 벽, 그보다 누운 면은 천장이나 바닥이다
  * - 둘레는 바닥의 가장자리다. 문을 뺀 둘레는 바닥까지 내려온 문과 통로, 벽이 없는 변을 뺀 것이다(걸레받이의 길이)
  * - 벽의 넓이: 벽 · 기둥이 있거나 문 · 창 · 유리벽으로 막힌 면이다. 옆방과 그냥 트인 변(가상의 경계)은 벽이 아니라 빼고 그 길이를 준다. 트인 데 위에 벽이 걸쳐 있으면(문 없는 통로) 그 밑만 개구부로 친다.
- *   밑에 낮은 벽이 있으면 그 위만 트인 것이다. 유리벽(커튼월)은 벽에 넣되 문과 창처럼 뺀 넓이도 준다.
+ *   밑에 낮은 벽이 있으면 그 위만 트인 것이고, 벽이 천장에 0.1 m 넘게 못 미치면 그 벽의 높이까지만 센다(천장이 평평한 데에서만). 유리벽(커튼월)은 벽에 넣되 문과 창처럼 뺀 넓이도 준다.
  *   곁에 벽이 하나도 없는 방(방만 든 파일)은 트인 데를 가를 수 없어 옆면을 모두 벽으로 센다(walled가 거짓)
  * - 문과 창: 개구부의 양쪽에서 가장 가까운 방의 면에 붙인다. 그 면에 비춘 개구부의 넓이를 벽에서 빼고, 겹친 것(겹벽의 두 개구부)은 한 번만 뺀다. 둥근 창은 둥근 넓이다(볼록한 둘레 — joinery.ts ringOf)
- * - 방의 윤곽이 벽면과 다르면(벽의 가운데 선까지 그린 파일 · 마감 두께만큼 들인 파일) 가장 크게 다른 거리를 준다. 벽면은 그 방의 바닥에서 1.2 m 높이의 단면이다
- * - 일의 양: 방마다 삼각형의 수 × 면의 수(많아야 몇십), 개구부마다 그 둘레의 면의 수, 단면은 바닥의 높이마다 한 번(벽의 수)
+ * - 방의 윤곽이 벽면과 다르면(벽의 가운데 선까지 그린 파일 · 마감 두께만큼 들인 파일) 가장 크게 다른 거리를 준다. 벽면은 그 방의 바닥에서 1.2 m 높이의 단면이다.
+ *   창턱이나 문의 위가 꼭 단면의 높이이면 벽은 뚫리고 개구부는 걸리지 않아 어긋나므로, 단면을 1.3 mm 위에서 자른다(82차 검토)
+ * - 일의 양: 방마다 삼각형의 수 × 면의 수(많아야 몇십), 개구부마다 그 둘레의 면의 수, 단면은 바닥과 천장의 높이마다, 트인 구간이 있으면 그 자리의 천장마다 한 번(벽의 수). 1 mm 안에서 같은 높이는 나눠 쓴다
  */
 import type { ExpressId, RoomFact } from '../contracts';
 import { cutRegions, inLoop, loopArea } from './beyond';
@@ -62,6 +63,8 @@ export interface RoomGauge {
   glass: number;
   /** 벽이 없는 변의 길이와, 윤곽이 벽면과 가장 크게 다른 거리(윤곽이 벽 속으로 들어갔으면 +, 벽면에 못 미치면 -). 곁에 벽이 없으면 walled가 거짓 */
   open: number;
+  /** 천장에 닿지 않는 벽의 길이(82차 검토) */
+  short: number;
   off: number;
   walled: boolean;
   /** 굽은 벽이 있어 둥근 데를 토막으로 나눈 만큼 작게 잰 것 */
@@ -78,8 +81,13 @@ const LAYER = 0.12;
 /** 벽면을 찾는 거리, 벽이 없다고 보는 가장 짧은 길이(m), 벽면과 다르다고 보는 차이 */
 const NEAR = 0.6;
 const GAP = 0.5;
-/** 트인 데의 위에 벽이 걸쳐 있는지 보는 자리(천장에서 내려온 거리, m) */
-const TOP = 0.01;
+/** 트인 데의 위에 벽이 걸쳐 있는지 보는 자리와, 벽이 천장에 닿았다고 보는 거리(천장에서 내려온 거리, m) */
+const TOP = 0.0087;
+const SHORT = 0.1;
+/** 단면을 개구부의 모서리에서 비키는 거리와, 천장이 1.2 m보다 낮은 데와 낮은 벽을 보는 자리(바닥에서 — m) */
+const ASIDE = 0.0013;
+const KNEE = 0.3;
+const FOOT = 0.05;
 /** 유리벽의 이웃한 판과 틀 사이를 잇는 거리의 반(m) */
 const PANE = 0.1;
 export const OFF = 2e-3;
@@ -212,7 +220,7 @@ function facesOf({ shape, floor }: RoomIn): Work | null {
   }).filter((t) => Math.hypot(...t.m) > 1e-10);
   if (!all.length) return null;
   if (volume < 0) for (const t of all) (t.m = t.m.map((v) => -v) as V3), t.p.reverse();
-  const gauge: RoomGauge = { floor: 0, around: 0, skirt: 0, low: 0, high: 0, gross: 0, net: 0, ceiling: 0, marks: new Map(), passes: 0, glass: 0, open: 0, off: 0, walled: false, bent: false };
+  const gauge: RoomGauge = { floor: 0, around: 0, skirt: 0, low: 0, high: 0, gross: 0, net: 0, ceiling: 0, marks: new Map(), passes: 0, glass: 0, open: 0, short: 0, off: 0, walled: false, bent: false };
   const work: Work = { gauge, faces: [], base: Infinity, top: -Infinity };
   const ground: P2[][] = [];
   const levels: { z: number; area: number }[] = [];
@@ -305,9 +313,8 @@ interface Cover {
   glass: boolean;
   from: CutElement;
 }
-/** 높이 h에서 면 f를 덮는 벽면들(가까운 것부터)과, 면이 벽의 속을 지나는 데들(벽의 가운데 선까지 그린 방의 귀) */
-function coverOf(f: Face, h: number, { edges }: Section): Cover[] {
-  const spans = spansAt(f.tris, h);
+/** 높이 h에서 면 f의 구간들(spans)을 덮는 벽면들(가까운 것부터)과, 면이 벽의 속을 지나는 데들(벽의 가운데 선까지 그린 방의 귀) */
+function coverOf(f: Face, h: number, { edges }: Section, spans: readonly Span[]): Cover[] {
   if (!spans.length) return [];
   const flat = Math.hypot(f.n[0], f.n[1]);
   const n: P2 = [f.n[0] / flat, f.n[1] / flat];
@@ -344,10 +351,10 @@ function coverOf(f: Face, h: number, { edges }: Section): Cover[] {
   return out;
 }
 
-/** 요소의 형상에서 점 (x, y)의 위(up) 또는 아래로 z에서 가장 가까운 면의 높이. 없으면 끝없는 수 */
-function reachOf(el: CutElement, x: number, y: number, z: number, up: boolean): number {
+/** 요소의 형상에서 점 (x, y)의 위(up) 또는 아래로 z에서 가장 가까운 면의 높이. 없으면 끝없는 수. way가 top이면 가장 높은 면 */
+function reachOf(el: CutElement, x: number, y: number, z: number, way: 'up' | 'down' | 'top'): number {
   const { P, T } = soup(el);
-  let best = up ? Infinity : -Infinity;
+  let best = way === 'up' ? Infinity : -Infinity;
   for (let i = 0; i + 2 < T.length; i += 3) {
     const [a, b, c] = [T[i]!, T[i + 1]!, T[i + 2]!];
     const [ax, ay, bx, by, cx, cy] = [P[a]! - x, P[a + 1]! - y, P[b]! - x, P[b + 1]! - y, P[c]! - x, P[c + 1]! - y];
@@ -355,7 +362,7 @@ function reachOf(el: CutElement, x: number, y: number, z: number, up: boolean): 
     const s = u + v + w;
     if (Math.abs(s) < 1e-9 || (u > 0 || v > 0 || w > 0) === (u < 0 || v < 0 || w < 0)) continue;
     const h = (P[a + 2]! * u + P[b + 2]! * v + P[c + 2]! * w) / s;
-    if (up ? h > z && h < best : h < z && h > best) best = h;
+    if (way === 'up' ? h > z && h < best : (way === 'top' || h < z) && h > best) best = h;
   }
   return best;
 }
@@ -473,55 +480,101 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
   for (const work of works) {
     yield;
     const { gauge, base, top } = work;
-    const z = top - base > PLAN_CUT_HEIGHT + 0.1 ? base + PLAN_CUT_HEIGHT : (base + top) / 2;
+    const z = (top - base > PLAN_CUT_HEIGHT + 0.1 ? base + PLAN_CUT_HEIGHT : (base + top) / 2) + ASIDE;
     const cut = yield* section(z);
-    /** 면마다 그 높이의 세로 자리와 덮은 것 */
-    const looked = work.faces.filter((f) => f.wall && f.z[0] < z && f.z[1] > z).map((f) => ({ f, h: heightIn(f, z), cover: coverOf(f, heightIn(f, z), cut) }));
-    gauge.walled = looked.some((l) => l.cover.length > 0);
+    /** 면마다 두 높이에서 본 구간들과 그것을 덮은 것: 단면의 높이와, 천장이 그보다 낮은 데는 바닥 가까이 */
+    const looked: { f: Face; views: { z: number; spans: Span[]; cover: Cover[] }[] }[] = [];
+    for (const f of work.faces) {
+      if (!f.wall || f.z[0] >= z) continue;
+      const low = f.z[0] + KNEE + ASIDE;
+      const high = f.z[1] > z ? spansAt(f.tris, heightIn(f, z)) : [];
+      const under = low < z && f.z[1] > low ? minus(spansAt(f.tris, heightIn(f, low)), high).filter(([a, b]) => b - a > SHORT) : [];
+      looked.push({ f, views: [
+        ...(high.length ? [{ z, spans: high, cover: coverOf(f, heightIn(f, z), cut, high) }] : []),
+        ...(under.length ? [{ z: low, spans: under, cover: coverOf(f, heightIn(f, low), yield* section(low), under) }] : []),
+      ] });
+    }
+    gauge.walled = looked.some((l) => l.views.some((v) => v.cover.length > 0));
     let most = 0;
-    for (const { f, h, cover } of looked) {
+    for (const { f, views } of looked) {
       if (!gauge.walled) break;
-      const spans = spansAt(f.tris, h);
-      // 윤곽과 벽면: 가까운 벽면부터 아직 덮지 않은 데를 덮은 길이
-      let rest = spans;
-      for (const c of cover) {
-        if (c.glass || Number.isNaN(c.d)) continue;
-        const next = minus(rest, [c.span]);
-        const long = lengthOf(rest) - lengthOf(next);
-        if ((long >= 0.3 || long > lengthOf(spans) / 2) && Math.abs(c.d) > Math.abs(most)) most = -c.d;
-        rest = next;
+      const whole = lengthOf(views.flatMap((v) => v.spans));
+      for (const { spans, cover } of views) {
+        // 윤곽과 벽면: 가까운 벽면부터 아직 덮지 않은 데를 덮은 길이
+        let rest = spans;
+        for (const c of cover) {
+          if (c.glass || Number.isNaN(c.d)) continue;
+          const next = minus(rest, [c.span]);
+          const long = lengthOf(rest) - lengthOf(next);
+          if ((long >= 0.3 || long > whole / 2) && Math.abs(c.d) > Math.abs(most)) most = -c.d;
+          rest = next;
+        }
+        // 유리벽: 판과 틀을 이어 한 구간으로 보고, 그 요소들의 높이까지
+        const panes = cover.filter((c) => c.glass);
+        for (const [a, b] of minus(spans, minus(spans, panesOf(cover).map(([p, q]): Span => [p + PANE, q - PANE]))).flatMap((s) => minus([s], cover.filter((c) => !c.glass).map((c) => c.span)))) {
+          if (b - a < GAP) continue;
+          const own = panes.filter(({ span: [p, q] }) => q > a && p < b).map((c) => c.from.bbox!);
+          const [lo, hi] = [own.reduce((m, x) => Math.min(m, x[2]!), Infinity), own.reduce((m, x) => Math.max(m, x[5]!), -Infinity)].map((v) => heightIn(f, v)) as Span;
+          const before = union(f);
+          f.holes.push({ ring: [[a, lo], [b, lo], [b, hi], [a, hi]], pass: false, glass: true });
+          gauge.glass += union(f) - before;
+        }
       }
-      // 유리벽: 판과 틀을 이어 한 구간으로 보고, 그 요소들의 높이까지
-      const panes = cover.filter((c) => c.glass);
-      for (const [a, b] of minus(spans, minus(spans, merged(panes.map(({ span: [p, q] }): Span => [p - PANE, q + PANE])))).flatMap((s) => minus([s], cover.filter((c) => !c.glass).map((c) => c.span)))) {
-        if (b - a < GAP) continue;
-        const own = panes.filter(({ span: [p, q] }) => q > a && p < b).map((c) => c.from.bbox!);
-        const [lo, hi] = [own.reduce((m, x) => Math.min(m, x[2]!), Infinity), own.reduce((m, x) => Math.max(m, x[5]!), -Infinity)].map((v) => heightIn(f, v)) as Span;
-        const ring: P2[] = [[a, lo], [b, lo], [b, hi], [a, hi]];
-        const before = union(f);
-        f.holes.push({ ring, pass: false, glass: true });
-        gauge.glass += union(f) - before;
+      const foot = f.tris.flat().reduce((m, p) => Math.min(m, p[1]), Infinity);
+      /** 벽이 아닌 데를 면에서 뺀다(문과 창을 빼지 않은 넓이에서도) */
+      const lose = ([a, b]: Span, from: number, to: number): void => {
+        const ring: P2[] = [[a, from], [b, from], [b, to], [a, to]];
+        const gone = f.tris.reduce((n, t) => n + Math.abs(areaOf(clip(ring, t))), 0);
+        f.area -= gone;
+        f.holes.push({ ring, pass: false });
+        gauge.net += gone;
+      };
+      /** 구간의 가운데에서 그 벽을 따라 z의 위아래로 */
+      const edge = (c: Cover, [a, b]: Span, from: number, way: 'up' | 'down' | 'top'): number => {
+        const [s, h] = [(Math.max(c.span[0], a) + Math.min(c.span[1], b)) / 2, heightIn(f, from)];
+        return reachOf(c.from, ...([0, 1].map((k) => f.u[k]! * s + f.v[k]! * h + f.n[k]! * (f.at + c.d + 0.02)) as P2), from, way);
+      };
+      const rings = f.holes.filter((o) => !o.glass).map((o) => o.ring);
+      const gaps = merged(views.flatMap(({ z: at, spans, cover }) => minus(spans, [...cover.map((c) => c.span), ...panesOf(cover), ...spansAt(rings, heightIn(f, at))]))).filter(([a, b]) => b - a >= GAP);
+      for (const wide of gaps) {
+        const tall = heightOf(f, topOf(f, wide)[1]);
+        const from = tall > z ? z : f.z[0] + KNEE + ASIDE;
+        // 위에 벽이 걸쳐 있으면 그 밑면까지가 통로다. 천장이 기울었으면 그 구간에서 가장 높은 데를 본다
+        const over = tall - TOP > from + SHORT ? coverOf(f, heightIn(f, tall - TOP), yield* section(tall - TOP), [wide]).filter((c) => !c.glass) : [];
+        const under = f.z[0] + FOOT + ASIDE < from - SHORT ? coverOf(f, heightIn(f, f.z[0] + FOOT + ASIDE), yield* section(f.z[0] + FOOT + ASIDE), [wide]).filter((c) => !c.glass) : [];
+        // 가운데 선까지 그린 방의 귀에서 직각인 벽에 창이 나 있으면 단면에서는 비어 보인다: 위나 밑에서 벽의 속이면 트인 데가 아니다
+        const ends = [...over, ...under].filter(({ d, span: [a, b] }) => Number.isNaN(d) && b - a <= NEAR && (a <= wide[0] + FLUSH || b >= wide[1] - FLUSH)).map((c) => c.span);
+        const [gap] = minus([wide], ends).sort((a, b) => b[1] - b[0] - a[1] + a[0]);
+        if (!gap || gap[1] - gap[0] < GAP) continue;
+        // 걸친 벽을 토막으로 나눠 적었어도 통로는 하나다
+        let told = false;
+        for (const { span, c } of partsOf(gap, over, GAP)) {
+          const sill = under.find((o) => o.d <= NEAR && Math.min(o.span[1], span[1]) - Math.max(o.span[0], span[0]) > (span[1] - span[0]) / 2);
+          const [lintel, low] = [c ? edge(c, span, from, 'up') : Infinity, sill ? edge(sill, span, from, 'down') : -Infinity];
+          const bottom = low > -Infinity ? heightIn(f, low) : foot;
+          // 걸친 벽의 밑면이 그 자리의 천장보다 높으면 방에서는 보이지 않는다
+          if (lintel < heightOf(f, topOf(f, span)[1]) - TOP) f.holes.push({ ring: [[span[0], bottom], [span[1], bottom], [span[1], heightIn(f, lintel)], [span[0], heightIn(f, lintel)]], pass: !told }), (told = true);
+          else {
+            gauge.open += span[1] - span[0];
+            lose(span, bottom, heightIn(f, f.z[1]) + 1);
+          }
+        }
       }
-      const open = minus(spans, [...cover.map((c) => c.span), ...spansAt(f.holes.map((o) => o.ring), h)]).filter(([a, b]) => b - a >= GAP);
-      for (const [a, b] of open) {
-        const [lo, hi] = [f.tris.flat().reduce((m, p) => Math.min(m, p[1]), Infinity), f.tris.flat().reduce((m, p) => Math.max(m, p[1]), -Infinity)];
-        // 위에 벽이 걸쳐 있으면 그 밑면까지가 통로다
-        const over = f.z[1] - TOP > z + 0.1 ? half(coverOf(f, heightIn(f, f.z[1] - TOP), yield* section(f.z[1] - TOP)), a, b) : undefined;
-        /** 트인 데의 가운데에서 그 벽을 따라 위아래로 */
-        const edge = (c: Cover | undefined, up: boolean): number => {
-          const s = c && (Math.max(c.span[0], a) + Math.min(c.span[1], b)) / 2;
-          return !c ? (up ? Infinity : -Infinity) : reachOf(c.from, ...([0, 1].map((k) => f.u[k]! * s! + f.v[k]! * h + f.n[k]! * (f.at + c.d + 0.02)) as P2), z, up);
-        };
-        const sill = f.z[0] + 0.05 < z - 0.1 ? half(coverOf(f, heightIn(f, f.z[0] + 0.05), yield* section(f.z[0] + 0.05)), a, b) : undefined;
-        const [lintel, low] = [edge(over, true), edge(sill, false)];
-        const ring: P2[] = (([q, t]) => [[a, q], [b, q], [b, t], [a, t]] as P2[])([low > -Infinity ? heightIn(f, low) : lo, lintel < Infinity ? heightIn(f, lintel) : hi]);
-        if (lintel < Infinity) f.holes.push({ ring, pass: true });
-        else {
-          gauge.open += b - a;
-          const gone = f.tris.reduce((n, t) => n + Math.abs(areaOf(clip(ring, t))), 0);
-          f.area -= gone;
-          f.holes.push({ ring, pass: false });
-          gauge.net += gone;
+      // 천장에 닿지 않는 벽: 그 위는 벽이 아니다. 천장이 기운 데에서는 벽도 따라 기울었는지 알 수 없어 보지 않는다
+      const main = views.find((v) => v.z === z);
+      for (const wall of main ? minus(main.spans, gaps) : []) {
+        const [flat, tall] = topOf(f, wall).map((v) => heightOf(f, v)) as Span;
+        if (tall - flat > OFF || tall - SHORT <= z + SHORT) continue;
+        const h = heightIn(f, tall - SHORT);
+        const upper = coverOf(f, h, yield* section(tall - SHORT), [wall]);
+        for (const bare of minus([wall], [...upper.map((c) => c.span), ...panesOf(upper), ...spansAt(rings, h)])) {
+          if (bare[1] - bare[0] < GAP) continue;
+          for (const { span, c } of partsOf(bare, main!.cover, Infinity)) {
+            const end = !c ? Infinity : c.glass ? c.from.bbox![5]! : edge(c, span, z, 'top');
+            if (!(end < tall - SHORT) || end < z) continue;
+            gauge.short += span[1] - span[0];
+            lose(span, heightIn(f, end), heightIn(f, tall) + 1);
+          }
         }
       }
     }
@@ -542,10 +595,38 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
   }
   return out;
 }
-/** 구간 [a, b]의 반 넘게 덮은 벽면 */
-const half = (list: readonly Cover[], a: number, b: number): Cover | undefined => list.find((c) => c.d <= NEAR && !c.glass && Math.min(c.span[1], b) - Math.max(c.span[0], a) > (b - a) / 2);
+/** 유리벽의 판과 틀을 이은 구간들 */
+const panesOf = (cover: readonly Cover[]): Span[] => merged(cover.filter((c) => c.glass).map(({ span: [p, q] }): Span => [p - PANE, q + PANE]));
+/** 구간을 덮은 것마다 나눈다(가까운 것부터). 덮지 않은 자투리가 least보다 짧으면 바로 옆의 것에 붙인다 */
+function partsOf(whole: Span, cover: readonly Cover[], least: number): { span: Span; c?: Cover }[] {
+  const out: { span: Span; c?: Cover }[] = [];
+  let rest: Span[] = [whole];
+  for (const c of cover) {
+    if (Number.isNaN(c.d)) continue;
+    const next = minus(rest, [c.span]);
+    for (const span of minus(rest, next)) out.push({ span, c });
+    rest = next;
+  }
+  const own = [...out];
+  for (const span of rest) {
+    if (!own.length || span[1] - span[0] >= least) out.push({ span });
+    else {
+      const apart = ({ span: [a, b] }: { span: Span }): number => Math.max(a - span[1], span[0] - b);
+      const near = own.reduce((m, o) => (apart(o) < apart(m) ? o : m));
+      near.span = [Math.min(near.span[0], span[0]), Math.max(near.span[1], span[1])];
+    }
+  }
+  return out;
+}
+/** 구간에서 면의 위 끝이 가장 낮은 데와 높은 데(면의 세로 자리) */
+function topOf(f: Face, [a, b]: Span): Span {
+  const at = (s: number): number => f.tris.reduce((m, t) => t.reduce((n, p, i) => ((q) => (p[0] > s === q[0] > s ? n : Math.max(n, p[1] + ((q[1] - p[1]) * (s - p[0])) / (q[0] - p[0]))))(t[(i + 1) % 3]!), m), -Infinity);
+  const all = [a + 1e-4, b - 1e-4, ...f.tris.flat().flatMap(([s]) => (s > a + 1e-4 && s < b - 1e-4 ? [s - 1e-5, s + 1e-5] : []))].map(at).filter(Number.isFinite);
+  return [all.reduce((m, v) => Math.min(m, v), Infinity), all.reduce((m, v) => Math.max(m, v), -Infinity)];
+}
 /** 높이 z에서 면의 세로 자리 */
 const heightIn = (f: Face, z: number): number => (z - f.n[2] * f.at) / f.v[2];
+const heightOf = (f: Face, v: number): number => v * f.v[2] + f.n[2] * f.at;
 /** 면에 비춘 개구부들이 차지하는 넓이: 겹친 데는 한 번만. 거의 같은 것이 겹쳤으면(겹벽의 두 개구부) 넓은 것 하나만 본다 */
 function union(f: Face): number {
   const size = (r: readonly P2[]): number => f.tris.reduce((n, t) => n + Math.abs(areaOf(clip(r, t))), 0);

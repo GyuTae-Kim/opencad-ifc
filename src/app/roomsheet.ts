@@ -135,6 +135,7 @@ export class RoomBoard {
       }
       if (g.open > OFF) (c.open++, notes.push(uiText(`벽 없이 트인 변 ${this.say(g.open)}`)));
       if (g.glass > OFF) notes.push(uiText(`유리벽 ${area(g.glass)}도 벽에서 뺌`));
+      if (g.short > OFF) notes.push(uiText(`천장에 닿지 않는 벽(길이 ${this.say(g.short)}): 그 높이까지만 셈`));
       if (g.passes) notes.push(uiText(`문 없는 통로 ${n(g.passes)}곳`));
       if (!g.walled) (c.loose++, notes.push(uiText('곁에 벽이 없어 옆면을 모두 셈')));
       if (g.bent) (c.bent++, notes.push(uiText('굽은 벽을 토막으로 나눠 조금 작게 잼')));

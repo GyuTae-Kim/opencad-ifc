@@ -744,6 +744,7 @@
   "DXF에 창호 번호 넣기": "Add door and window marks to DXF",
   "층 평면에 그린 문과 창 곁에 창호표와 같은 번호를 붙입니다. 자리가 없으면 붙이지 않고 수를 알립니다.": "Places the marks of the door and window schedule next to the doors and windows drawn in a storey plan. Where there is no space, the mark is left out and counted.",
   "창호표 DXF를 저장했습니다.": "Door and window schedule saved as DXF.",
+  "천장에 닿지 않는 벽(길이 {0}): 그 높이까지만 셈": "Wall not reaching the ceiling (length {0}): counted up to its own height",
   "유리벽 {0}도 벽에서 뺌": "Glazed wall {0} also subtracted from the wall",
   "방 마감표 저장(PDF·DXF·CSV)": "Save room finish schedule (PDF, DXF, CSV)",
   "방마다 바닥·벽·천장의 넓이와 둘레, 천장 높이, 문과 창의 번호, 파일에 적힌 마감을 층마다의 합과 함께 한 표로 저장합니다. 방의 형상에서 재고, 파일에 적힌 수량이 다르면 둘 다 적습니다.": "Saves one table with the floor, wall and ceiling areas, perimeter, ceiling height, door and window marks and stated finishes of each room, with totals per storey. Measured on the room geometry; where the quantities in the file differ, both are shown.",

@@ -136,9 +136,9 @@ function prism(id: number, layer: string, poly: P2[], top: (p: P2) => number, z 
 const rect = (x0: number, y0: number, x1: number, y1: number): P2[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const wall = (id: number, x0: number, y0: number, x1: number, y1: number, z = 0, high = 3, layer = 'IfcWall'): CutElement => prism(id, layer, rect(x0, y0, x1, y1), () => high, z);
 const fact = (id: number): RoomFact => ({ id, number: String(id), name: '', said: {}, covers: {} });
-const gauge = (poly: P2[], top: (p: P2) => number, walls: CutElement[]): RoomGauge => {
+const gauge = (poly: P2[], top: (p: P2) => number, walls: CutElement[], bare: Parameters<typeof gaugeRooms>[2] = []): RoomGauge => {
   const one: RoomIn = { id: 1, fact: fact(1), shape: prism(1, 'IfcSpace', poly, top), floor: { key: 'a', name: '1층', z: 0 } };
-  return toEnd(gaugeRooms([one], new Map(), [], walls)).get(1)!;
+  return toEnd(gaugeRooms([one], new Map(), bare, walls)).get(1)!;
 };
 /** 5 × 4 m 방을 벽면에서 두르는 벽 셋(동쪽이 비었다) */
 const THREE = [wall(2, -0.2, -0.2, 5, 0), wall(3, -0.2, 4, 5, 4.2), wall(4, -0.2, 0, 0, 4)];
@@ -161,6 +161,34 @@ describe('방의 꼴(손셈)', () => {
     // 유리벽으로 막힌 변은 트인 데가 아니고, 그 넓이는 창처럼 뺀다
     const glass = gauge(rect(0, 0, 5, 4), flat, [...THREE, wall(5, 5, 0, 5.05, 4, 0, 3, 'IfcCurtainWall')]);
     expect([glass.gross, glass.net, glass.glass, glass.open, glass.skirt].map(round)).toEqual([45, 35, 10, 0, 18]);
+  });
+
+  it('천장이 기울어 걸친 벽이 일부에서만 보여도 통로이고, 그 자리의 천장보다 높이 걸친 벽은 없는 것이다. 걸친 벽을 토막으로 나눠 적어도 통로는 하나다', () => {
+    // 남쪽 2.8 m에서 북쪽 2.0 m로: 2.2 m에 걸친 벽은 y = 3까지만 보인다. y가 0.5까지는 벽이 바닥까지 있다
+    const slope = ([, y]: P2): number => 2.8 - y / 5;
+    const side = wall(5, 5, -0.2, 5.1, 0.5);
+    const sums = (g: RoomGauge): number[] => [g.gross, g.net, g.skirt, g.open, g.passes].map(round);
+    const all = 5 * 2.8 + 5 * 2 + 2 * 4 * 2.4;
+    // 비운 넓이: 0.5 ~ 3 m는 2.2, 3 ~ 4 m는 천장(2.2 ~ 2.0)까지
+    const free = 2.5 * 2.2 + 2.1;
+    const seen = [round(all), round(all - free), 14.5, 0, 1];
+    expect(sums(gauge(rect(0, 0, 5, 4), slope, [...THREE, side, wall(6, 5, 0.5, 5.1, 4.2, 2.2)]))).toEqual(seen);
+    expect(sums(gauge(rect(0, 0, 5, 4), slope, [...THREE, side, wall(6, 5, 0.5, 5.1, 2, 2.2), wall(7, 5, 2, 5.1, 4.2, 2.2)]))).toEqual(seen);
+    // 북쪽의 반(2 ~ 4 m)에만 2.5 m에 걸친 벽: 천장이 2.4 m 아래라 보이지 않는다
+    const lost = 1.5 * 2.55 + 2 * 2.2;
+    expect(sums(gauge(rect(0, 0, 5, 4), slope, [...THREE, side, wall(6, 5, 2, 5.1, 4.2, 2.5)]))).toEqual([round(all - lost), round(all - lost), 14.5, 3.5, 0]);
+  });
+
+  it('창턱이 꼭 단면의 높이(1.2 m)인 창의 밑은 벽이다. 천장에 닿지 않는 칸막이는 제 높이까지만 벽이다', () => {
+    const flat = (): number => 2.5;
+    const parts = [wall(5, 5, -0.2, 5.2, 1.5), wall(6, 5, 2.5, 5.2, 4.2), wall(7, 5, 1.5, 5.2, 2.5, 0, 1.2), wall(8, 5, 1.5, 5.2, 2.5, 2.2, 3)];
+    const points = [5, 5.2].flatMap((x) => [1.5, 2.5].flatMap((y) => [1.2, 2.2].flatMap((z) => [x, y, z])));
+    const g = gauge(rect(0, 0, 5, 4), flat, [...THREE, ...parts], [{ points, wall: parts[0]!, empty: true }]);
+    expect([g.gross, g.net, g.skirt, g.open, g.passes].map(round)).toEqual([45, 44, 18, 0, 1]);
+    const half = gauge(rect(0, 0, 5, 4), flat, [...THREE, wall(5, 5, 0, 5.1, 4, 0, 2)]);
+    expect([half.gross, half.net, half.skirt, half.open, half.short].map(round)).toEqual([43, 43, 18, 0, 4]);
+    // 천장에 0.1 m 안으로 다가간 벽은 닿은 것이다
+    expect(round(gauge(rect(0, 0, 5, 4), flat, [...THREE, wall(5, 5, 0, 5.1, 4, 0, 2.45)]).gross)).toBe(45);
   });
 
   it('벽의 가운데 선까지 그린 방과 마감만큼 들인 방은 벽면과 얼마나 다른지 말한다. 벽의 속을 지나는 데는 트인 데가 아니다', () => {
