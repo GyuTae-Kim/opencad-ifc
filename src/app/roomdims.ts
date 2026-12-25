@@ -349,6 +349,7 @@ function surveyOne(plan: PlanCut, read: Walls, ground: Ground, homeless: Set<Roo
   const [swings, loose] = clutter(plan, read);
   const [swingBins, looseBins] = [new Near(swings), new Near(loose)];
   // 창과 문, 개구부의 틈의 두 옆선: 글이 문틀이나 옆방에 걸치지 않게
+  const holeBins = new Near(read.gaps.flatMap((g) => g.sides).flatMap(([p, q]) => [...p, ...q]));
   const sillBins = new Near([...read.fillers, ...read.gaps.flatMap((g) => g.sides)].flatMap(([p, q]) => [...p, ...q]));
 
   const measure = (list: readonly number[], own: (i: number) => boolean): { box: Box; ways: Way[] } => {
@@ -385,7 +386,7 @@ function surveyOne(plan: PlanCut, read: Walls, ground: Ground, homeless: Set<Roo
     for (const { u } of turns.sort((x, y) => y.long - x.long).slice(0, 4)) {
       if (ways.length === 2 || (ways[0] && Math.abs(cross(ways[0].u, u)) < 0.5)) continue;
       const up: P2 = [0 - u[1], u[0]];
-      const found = spotsOf(list, near, u, up, fronts);
+      const found = spotsOf(list, near, holeBins.in(wide), u, up, fronts);
       if (!found) continue;
       const [hard, soft] = [[...solidBins.in(wide), ...sillBins.in(wide), ...swingBins.in(wide)], looseBins.in(wide)].map((l) => turned(l, u, up)) as [number[], number[]];
       const stuck = turned(solidBins.in(wide), u, up);
@@ -406,7 +407,7 @@ function surveyOne(plan: PlanCut, read: Walls, ground: Ground, homeless: Set<Roo
   };
 
   /** 한쪽의 폭: 그 폭인 줄들이 셋에 둘을 넘으면 그 줄들 */
-  const spotsOf = (list: readonly number[], near: readonly Edge[], u: P2, up: P2, fronts: (x: number, y: number, n: Readonly<P2>, most?: number) => boolean): { spots: { v: number; a: number; b: number }[]; from: number; to: number } | null => {
+  const spotsOf = (list: readonly number[], near: readonly Edge[], holes: readonly number[], u: P2, up: P2, fronts: (x: number, y: number, n: Readonly<P2>, most?: number) => boolean): { spots: { v: number; a: number; b: number }[]; from: number; to: number } | null => {
     let [from, to] = [Infinity, -Infinity];
     for (const i of list) {
       const v = dot(ground.middle(i), up);
@@ -415,22 +416,25 @@ function surveyOne(plan: PlanCut, read: Walls, ground: Ground, homeless: Set<Roo
     [from, to] = [from - c / 2, to + c / 2];
     const n = Math.min(ROWS, Math.max(8, Math.ceil((to - from) / STEP)));
     const gap = (to - from) / n;
-    const rows = Array.from({ length: n }, (_, r) => ({ v: from + (r + 0.5) * gap, lo: Infinity, hi: -Infinity, hits: [] as { t: number; e: Edge }[], spans: [] as [number, number][], lefts: [] as number[], rights: [] as number[] }));
+    const rows = Array.from({ length: n }, (_, r) => ({ v: from + (r + 0.5) * gap, lo: Infinity, hi: -Infinity, hits: [] as { t: number; e: Edge }[], spans: [] as [number, number][], lefts: [] as number[], rights: [] as number[], holes: [] as number[] }));
     for (const i of list) {
       const p = ground.middle(i);
       const row = rows[Math.min(n - 1, Math.floor((dot(p, up) - from) / gap))]!;
       const s = dot(p, u);
       [row.lo, row.hi] = [Math.min(row.lo, s), Math.max(row.hi, s)];
     }
-    for (const e of near) {
-      const [v0, v1] = [dot(e.p, up), dot(e.q, up)];
-      if (v0 === v1) continue;
+    /** 토막 pq가 지나는 줄마다 그 자리 */
+    const across = (p: P2, q: P2, visit: (row: (typeof rows)[number], t: number) => void): void => {
+      const [v0, v1] = [dot(p, up), dot(q, up)];
+      if (v0 === v1) return;
       const [first, last] = [(Math.min(v0, v1) - from) / gap - 0.5, (Math.max(v0, v1) - from) / gap - 0.5];
       for (let r = Math.max(0, Math.floor(first)); r <= Math.min(n - 1, Math.ceil(last)); r++) {
-        const { v, hits } = rows[r]!;
-        if (v0 > v !== v1 > v) hits.push({ t: dot(e.p, u) + ((dot(e.q, u) - dot(e.p, u)) * (v - v0)) / (v1 - v0), e });
+        const { v } = rows[r]!;
+        if (v0 > v !== v1 > v) visit(rows[r]!, dot(p, u) + ((dot(q, u) - dot(p, u)) * (v - v0)) / (v1 - v0));
       }
-    }
+    };
+    for (const e of near) across(e.p, e.q, (row, t) => void row.hits.push({ t, e }));
+    for (let i = 0; i + 3 < holes.length; i += 4) across([holes[i]!, holes[i + 1]!], [holes[i + 2]!, holes[i + 3]!], (row, t) => void row.holes.push(t));
     const square = (e: Edge): boolean => !e.bent && Math.abs(cross(e.n, u)) <= TURN;
     for (const { v, hits, spans, lefts, rights } of rows) {
       hits.sort((x, y) => x.t - y.t);
@@ -446,12 +450,27 @@ function surveyOne(plan: PlanCut, read: Walls, ground: Ground, homeless: Set<Roo
     }
     const used = rows.filter((r) => r.lo <= r.hi);
     const like = ([a, b]: readonly [number, number], [x, y]: readonly [number, number]): boolean => Math.abs(a - x) <= LOOSE && Math.abs(b - y) <= LOOSE && Math.abs(b - a - y + x) <= LOOSE;
-    /** 벽면 a · b가 이 줄에서도 방의 양쪽인지. 마주 보는 두 벽면이 없는 줄(문 앞, 기둥 앞)이면 두 면 사이에 벽이 없고, 한쪽에 보이는 벽면이 있으면 그 면이고, 방이 거기까지 닿고(기둥이 막았으면 닿은 것), 그 너머로 더 이어지지 않아야 한다(문의 깊이까지는 본다) */
+    /** 이 방에 보이는 벽면의 자리들(1 mm로 묶어) */
+    const [lefts, rights] = [used.flatMap((r) => r.lefts), used.flatMap((r) => r.rights)].map((l) => [...new Map(l.map((t) => [Math.round(t * 1e3), t])).values()]) as [number[], number[]];
+    /**
+     * 벽면 a · b가 이 줄에서도 방의 양쪽인지. 마주 보는 두 벽면이 없는 줄(문 앞, 기둥 앞)이면 두 면 사이에 벽이 없고, 보이는 벽면이 있는 쪽은 그 면이고, 방이 거기까지 닿아야 한다(기둥이 막았으면 닿은 것).
+     * 보이는 벽면이 없는 쪽은 방이 끝나는 데로 본다. 개구부의 틈이면 그 옆선이 벽면을 이은 것이다. 문 양옆이 서로 다른 벽이라 틈이 없으면 문까지의 깊이는 보되, 그 사이에 이 방의 다른 벽면이 있으면
+     * 그 벽에 난 문이다: 얕은 샤프트가 있는 방에서 건너편의 문을 지나는 줄을 샤프트 앞의 폭으로 세지 않는다. 기둥에 막혀 끝난 줄도 그 면을 지났으면 그 폭이 아니다
+     */
     const holds = (r: (typeof rows)[number], [a, b]: readonly [number, number]): boolean => {
       if (r.spans.length) return r.spans.length === 1 && like(r.spans[0]!, [a, b]);
+      if (r.hits.some((h) => h.t > a + LOOSE && h.t < b - LOOSE)) return false;
       const blocked = (t: number): boolean => solid([u[0] * t + up[0] * r.v, u[1] * t + up[1] * r.v]);
-      const [here, there] = [[r.lefts, a], [r.rights, b]].map(([l, at]) => !(l as number[]).length || (l as number[]).some((t) => Math.abs(t - (at as number)) <= LOOSE)) as [boolean, boolean];
-      return here && there && !r.hits.some((h) => h.t > a + LOOSE && h.t < b - LOOSE) && r.lo >= a - 0.5 && r.hi <= b + 0.5 && (r.lo <= a + 0.5 || blocked(a + 2 * c)) && (r.hi >= b - 0.5 || blocked(b - 2 * c));
+      // side는 바깥쪽(왼쪽 -1, 오른쪽 1), past는 그 면을 지나 더 나간 길이
+      const ends = (side: 1 | -1, at: number, end: number, own: readonly number[], all: readonly number[]): boolean => {
+        const past = (t: number): number => (t - at) * side;
+        if (own.length) return own.some((t) => Math.abs(past(t)) <= LOOSE);
+        const hole = r.holes.filter((t) => Math.abs(t - end) <= 2 * c).sort((x, y) => Math.abs(x - end) - Math.abs(y - end))[0];
+        if (hole !== undefined) return Math.abs(past(hole)) <= LOOSE;
+        if (past(end) > c && (past(end) > 0.5 || blocked(end + 1.5 * c * side) || all.some((t) => past(t) > LOOSE && past(t) <= past(end) + c))) return false;
+        return past(end) >= -0.5 || blocked(at - 2 * c * side);
+      };
+      return ends(-1, a, r.lo, r.lefts, lefts) && ends(1, b, r.hi, r.rights, rights);
     };
     const kinds: { span: [number, number]; n: number }[] = [];
     for (const { spans } of used) {

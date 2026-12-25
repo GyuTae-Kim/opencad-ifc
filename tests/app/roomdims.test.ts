@@ -97,6 +97,18 @@ describe('방 안 치수', () => {
     expect([slight.counts.vague, slight.values.map((v) => Math.abs(Number(v) - 4597) < 3.2 || v === '3600')]).toEqual([0, [true, true]]);
   });
 
+  it('얕은 샤프트가 있는 방에서 건너편의 문을 지나는 줄을 샤프트 앞의 폭으로 세지 않는다', () => {
+    // 안쪽 3000 × 2400. 오른쪽 벽에 폭 900의 문, 그 아래 귀에 벽에서 400 나온 샤프트(높이 tall)
+    const shaft = (tall: number): Part[] => [box(2800, 200, 100, tall), box(2900, 100 + tall, 300, 100)];
+    const door = box(3260, 1300, 40, 900, 'IfcDoor');
+    const apart = [...ring(3400, 2800).slice(0, 3), box(3200, 200, 200, 1100), box(3200, 2200, 200, 400), door];
+    const one: Part[] = [['IfcWall', [[[3400, 1300], [3200, 1300], [3200, 200], [200, 200], [200, 2600], [3200, 2600], [3200, 2200], [3400, 2200], [3400, 2800], [0, 2800], [0, 0], [3400, 0]]]], door];
+    for (const [name, walls] of [['문 양옆이 다른 벽', apart], ['한 벽에 뚫은 문', one]] as const) {
+      const [half, low] = [read([...walls, ...shaft(960)]), read([...walls, ...shaft(500)])];
+      expect([name, half.values, half.counts.vague, low.values]).toEqual([name, ['2400'], 1, ['2400', '3000']]);
+    }
+  });
+
   it('트인 데서 이어진 방은 통째로 보고, 통째로 말할 수 없으면 방 요소마다 본다. 벽이 두르지 않은 방 요소는 센다', () => {
     const open = [space(1, 200, 200, 4000, 3600), space(2, 4200, 200, 4600, 3600)];
     expect(read(ring(9000, 4000), { spaces: open }).values).toEqual(['3600', '8600']);
