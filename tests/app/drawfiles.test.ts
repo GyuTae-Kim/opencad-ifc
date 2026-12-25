@@ -4,12 +4,12 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { frameOf, seated, seatedBox, type Pose } from '../../src/app/align';
-import { filesOf, jobDxf, sheetPicks, type CutHost, type PlanMore } from '../../src/app/cutjobs';
+import { filesOf, jobDxf, joineryIn, sheetPicks, type CutHost, type PlanMore } from '../../src/app/cutjobs';
 import { DrawFiles, joinGrids, seatLayers, type Draft, type Drafts } from '../../src/app/drawfiles';
 import { fileTags, markTwins, overText, planJob, sectionJob, storeyAbove, type DrawingCounts, type DxfJob } from '../../src/app/dxf';
 import type { Inker } from '../../src/app/glyphink';
 import { offset } from '../../src/app/overlay';
-import { drawnId, fileOf, ownId, type PlanCut } from '../../src/app/plancut';
+import { drawnId, fileOf, ownId, toEnd, type PlanCut } from '../../src/app/plancut';
 import { planCutZ } from '../../src/app/section';
 import { drive, SheetSet, type Leaf } from '../../src/app/sheetset';
 import { Visibility } from '../../src/app/visibility';
@@ -159,6 +159,28 @@ describe('나눠 적은 건물', () => {
     const { text, counts } = await dxf(hostOf(first, [{ ...files[0]!, client: dead }], { storey: first.index.storeys[0]! }), planOf(first));
     expect([layers(text).filter((l) => l.endsWith('-OVHD')), counts.swings, counts.over]).toEqual([[], 1, { drawn: ['구조 A동.ifc'], bare: [], mute: ['구조 A동.ifc'] }]);
     expect(overText(counts, ['대지.ifc']).map(([kind]) => kind)).toEqual(['info', 'warn', 'warn']);
+  });
+
+  it('겹친 파일의 문도 한 표에 세고 평면에 같은 번호를 붙인다. 돌려 맞춘 파일에서도 크기가 같고, 꼭 같은 자리에 적은 것은 한 번만 세고, 워커가 멈춘 파일은 이름을 말한다(80차)', async () => {
+    const wing = draft(first, first, 2, '별동.ifc', { move: [20, 3, 0], turn: 40, origin: true });
+    const over = [draft(first, first, 1, '사본.ifc'), wing, { ...draft(first, first, 3, '멈춘 것.ifc'), client: { joinery: () => Promise.reject(new Error('멈춤')) } as unknown as Draft['client'] }];
+    const { survey, mute } = (await joineryIn(hostOf(first, over), () => false))!;
+    const kind = survey.kinds[0]!;
+    expect([survey.kinds.length, survey.twins, mute, kind.items.map((i) => [fileOf(i.id), i.floor!.name, Math.round(i.w * 1e4), Math.round(i.h * 1e4), i.sure])]).toEqual([1, 1, ['멈춘 것.ifc'], [[0, '1층', 10_000, 21_000, true], [2, '1층', 10_000, 21_000, true]]]);
+    const { text, counts } = await dxf(hostOf(first, [wing], { storey: first.index.storeys[0]! }), planOf(first), { marks: true });
+    expect([counts.marks, shapes(text).filter((x) => x.shape.startsWith('TEXT D1')).map((x) => x.layer).sort()]).toEqual([{ said: 2, tight: 0, unseen: 0 }, ['IfcDoor-IDEN', '별동$0$IfcDoor-IDEN']]);
+  });
+
+  it('글과 치수를 놓는 셈은 방과 덕트마다 쉬고, 나눠 셈한 답이 한 번에 셈한 것과 같다(80차)', async () => {
+    const { picks } = sheetPicks(hostOf(whole), { planned: null, narrow: false, turn: 0, grids: () => [] }, null, false);
+    const drawn = async (): Promise<NonNullable<Awaited<ReturnType<(typeof picks)[0]['draw']>>>> => (await picks[0]!.draw(false, () => false, true))!;
+    const steps = (await drawn()).dressing(true, undefined, true, true);
+    let rests = 0;
+    let got = steps.next();
+    for (; !got.done; got = steps.next()) rests++;
+    const once = toEnd((await drawn()).dressing(true, undefined, true, true));
+    expect([rests >= 12, got.value.counts, got.value.plan.inner, got.value.plan.tags]).toEqual([true, once.counts, once.plan.inner, once.plan.tags]);
+    expect([once.plan.inner!.texts.length, once.plan.tags!.length]).toEqual([4, 2]);
   });
 
   it('층은 0.5 m 안의 것끼리 짝이고, 위쪽의 보는 짝인 층의 건물에서만 찾는다. 짝이 없는 층은 센다', async () => {

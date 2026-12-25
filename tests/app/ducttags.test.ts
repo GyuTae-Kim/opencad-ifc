@@ -8,7 +8,7 @@ import { hangsIn } from '../../src/app/ceiling';
 import { jobDxf, type CutHost } from '../../src/app/cutjobs';
 import { gauge } from '../../src/app/ductgauge';
 import { planJob, storeyAbove, tagsText, type DrawingCounts } from '../../src/app/dxf';
-import type { CutElement } from '../../src/app/plancut';
+import { toEnd, type CutElement } from '../../src/app/plancut';
 import { planCutZ } from '../../src/app/section';
 import { Visibility } from '../../src/app/visibility';
 import { file, type Opts, type Part } from './house';
@@ -140,7 +140,7 @@ function bar(id: number, ring: P2[], { x = 0, long = 3, end = ring, hole, layer 
 }
 const rect = (w: number, h: number, y = 0): P2[] => [[y - w / 2, 2], [y + w / 2, 2], [y + w / 2, 2 + h], [y - w / 2, 2 + h]];
 const ngon = (n: number, r: number): P2[] => Array.from({ length: n }, (_, i) => [r * Math.cos((2 * Math.PI * i) / n), 2 + r * Math.sin((2 * Math.PI * i) / n)]);
-const sizes = (list: CutElement[], near?: CutElement[]): string[] => gauge(list, near).runs.map((r) => `${r.round ? 'Ø' : ''}${Math.round(r.w * 1e4) / 10}×${Math.round(r.h * 1e4) / 10}`);
+const sizes = (list: CutElement[], near?: CutElement[]): string[] => toEnd(gauge(list, near)).runs.map((r) => `${r.round ? 'Ø' : ''}${Math.round(r.w * 1e4) / 10}×${Math.round(r.h * 1e4) / 10}`);
 
 describe('형상에서 재기', () => {
   it('끝이 1 mm 얇아졌거나, 위가 트였거나, 변이 열둘보다 적은 것은 말하지 않는다. 면이 나뉘어도, 속이 비어도 잰다', () => {
@@ -159,7 +159,7 @@ describe('형상에서 재기', () => {
     // 길이 900에 폭 400: 끝에 이음쇠가 맞닿으면 안다
     const mid = bar(1, rect(0.4, 0.2), { long: 0.9 });
     expect([sizes([mid]), sizes([mid, bar(9, rect(0.4, 0.2), { x: 0.9, long: 0.4, layer: 'IfcDuctFitting' })])]).toEqual([[], ['400×200']]);
-    expect(gauge([stub, fit(0.3)]).mute).toEqual([1, 9]);
+    expect(toEnd(gauge([stub, fit(0.3)])).mute).toEqual([1, 9]);
   });
 
   it('두 파일에 꼭 같은 자리로 적힌 덕트는 하나이고, 5 mm 떨어지거나 2 mm 굵은 이웃은 따로다', () => {

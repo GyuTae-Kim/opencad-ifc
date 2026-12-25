@@ -32,7 +32,7 @@ export interface SwingLeaf {
 }
 
 /** 여는 방식 → 짝마다 [경첩(0 왼쪽 · 1 오른쪽), 두 짝 문의 반쪽인지, 양쪽으로 열리는지] */
-const LEAVES: Record<string, readonly (readonly [0 | 1, boolean, boolean])[]> = {
+export const LEAVES: Record<string, readonly (readonly [0 | 1, boolean, boolean])[]> = {
   SINGLE_SWING_LEFT: [[0, false, false]],
   SINGLE_SWING_RIGHT: [[1, false, false]],
   DOUBLE_SWING_LEFT: [[0, false, true]],
@@ -44,7 +44,7 @@ const LEAVES: Record<string, readonly (readonly [0 | 1, boolean, boolean])[]> = 
 };
 
 /** 미닫이·접이 → 짝마다 [여는 쪽(0 왼쪽 · 1 오른쪽), 두 짝 문의 반쪽인지, 접이인지](22차) */
-const SHIFTS: Record<string, readonly (readonly [0 | 1, boolean, boolean])[]> = {
+export const SHIFTS: Record<string, readonly (readonly [0 | 1, boolean, boolean])[]> = {
   SLIDING_TO_LEFT: [[0, false, false]],
   SLIDING_TO_RIGHT: [[1, false, false]],
   DOUBLE_DOOR_SLIDING: [[0, true, false], [1, true, false]],

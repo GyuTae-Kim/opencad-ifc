@@ -11,7 +11,7 @@
  * - 워커 만들기는 바꿔 끼울 수 있다(시험은 가짜 워커, 앱은 workers.ts).
  */
 import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel } from '../contracts';
-import type { ColorByResult, DrawnLayers, ElementInfo, ExtrasPart, LapSolid, Measuring, OverlapRows, PlanSymbols, ScheduleResult, ShapeOverlap, ShapeQuantity } from '../contracts';
+import type { ColorByResult, DrawnLayers, ElementInfo, ExtrasPart, JoineryList, LapSolid, Measuring, OverlapRows, PlanSymbols, ScheduleResult, ShapeOverlap, ShapeQuantity } from '../contracts';
 import { uiText } from './screen';
 
 /** 워커가 갖춰야 할 것(Worker의 일부 — 시험의 가짜 워커도 이 꼴) */
@@ -279,6 +279,11 @@ export class ModelClient {
   /** 층 평면 DXF의 덧그림 자료(20차 — 문 열림 · 절단 높이 위의 보·지붕) */
   planSymbols(ids: Uint32Array): Promise<PlanSymbols> {
     return this.query<PlanSymbols>({ q: 'planSymbols', ids });
+  }
+
+  /** 파일의 모든 문과 창(80차 — 창호표와 평면의 번호) */
+  joinery(): Promise<JoineryList> {
+    return this.query<JoineryList>({ q: 'joinery' });
   }
 
   /** 존·시스템·그룹에 든 요소들(37차) */

@@ -15,19 +15,19 @@ import { typeObjectOf } from './types';
 import { modelUnits } from './units';
 import { attr, isA, numOf, ref, refs, str } from './util';
 
-const enumOf = (store: EntityStore, id: ExpressId, name: string): string => {
+export const enumOf = (store: EntityStore, id: ExpressId, name: string): string => {
   const v = id ? attr(store, id, name) : undefined;
   return v instanceof StepEnum ? v.value : '';
 };
 
 /** 종류(OperationType·PredefinedType): 타입이 정한 값, 타입이 없거나 NOTDEFINED면 요소의 값 */
-const kindOf = (store: EntityStore, id: ExpressId, name: string): string => {
+export const kindOf = (store: EntityStore, id: ExpressId, name: string): string => {
   const set = enumOf(store, typeObjectOf(store, id), name);
   return (set !== 'NOTDEFINED' && set) || enumOf(store, id, name);
 };
 
 /** 두 짝 문의 왼쪽 짝 너비 비(IfcDoorPanelProperties의 PanelPosition LEFT·RIGHT와 PanelWidth). 한쪽만 적었으면 나머지, 없으면 반반 */
-function leftShare(store: EntityStore, type: ExpressId): number {
+export function leftShare(store: EntityStore, type: ExpressId): number {
   for (const set of typeSetIds(store, type)) {
     if (!isA(store, set, 'IfcDoorPanelProperties')) continue;
     const w = numOf(attr(store, set, 'PanelWidth'));

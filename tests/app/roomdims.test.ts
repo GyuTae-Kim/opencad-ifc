@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { innerText } from '../../src/app/dxf';
-import type { PlanCut } from '../../src/app/plancut';
+import { toEnd, type PlanCut } from '../../src/app/plancut';
 import { roomDims, type RoomCounts } from '../../src/app/roomdims';
 import { PLAIN, type Lettering, type Room, type RoomText, type TextLine } from '../../src/app/roomtext';
 import { wallsOf } from '../../src/app/walldims';
@@ -36,7 +36,7 @@ function read(parts: Part[], { spaces = [], rooms, swings, pen = PLAIN, deg = 0,
   const all = parts.map(([layer, loops], i) => ({ id: i + 1, layer, regions: [loops.map((l) => turn(l.flat()))] }));
   const plan: PlanCut = { z: 0, axis: 2, at: 0, bounds: null, swings, fills: all.filter((e) => !/Door|Plate/.test(e.layer)), elements: all.map((e) => ({ id: e.id, layer: e.layer, lines: e.regions.flat().map((points) => ({ points, closed: true })) })) };
   const toMetre = 1e-3 / k;
-  const { dims, counts } = roomDims(plan, wallsOf(plan, { shift: [0, 0, 0], toMetre }, 2), spaces.map((r) => ({ ...r, region: r.region.map(turn) })))(pen, rooms, undefined);
+  const { dims, counts } = toEnd(toEnd(roomDims(plan, toEnd(wallsOf(plan, { shift: [0, 0, 0], toMetre }, 2)), spaces.map((r) => ({ ...r, region: r.region.map(turn) }))))(pen, rooms, undefined));
   const lines: Got['lines'] = [];
   const bad: string[] = [];
   for (const t of dims.texts) {

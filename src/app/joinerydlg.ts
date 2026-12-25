@@ -1,0 +1,259 @@
+/**
+ * 「창호표 DXF로 저장」과 「창호표 PDF로 저장」의 창(80차). 누를 때 나눠 받는다. 종류를 묶는 것은 joinery.ts, 칸을 놓는 것은 joinerysheet.ts, 용지의 테두리와 표제란은 sheet.ts.
+ * 창을 열면 바로 문과 창을 재고, 고르는 대로 몇 장이 되는지 말한다. 「맞춤」은 한 장에 다 들어가는 가장 큰 축척(1:20 ~ 1:100)이고, 한 장에 들어가지 않으면 1:50으로 여러 장이다(칸 하나가 용지보다 크면 들어갈 때까지 줄인다)
+ */
+import { trackExport } from 'opencad-site-kit/analytics';
+import type { ModelIndexData } from '../contracts';
+import { saveErrorText } from './client';
+import { exportName } from './csv';
+import { filesOf, joineryIn, type CutHost, type JoineryFound } from './cutjobs';
+import { data, dialogFrame, h, openDialog, type ToastKind } from './dom';
+import type { Drafts } from './drawfiles';
+import { DXF_WORKING, OVER_GONE, pacer, planDxf, roughText } from './dxf';
+import { fmtCount } from './format';
+import { inker } from './glyphink';
+import { BOARD_PEN, JoineryBoard, type BoardCounts } from './joinerysheet';
+import { PdfBook } from './pdf';
+import { Type } from './pdftext';
+import { fileOf, type PlanCut } from './plancut';
+import { saveBlob } from './save';
+import { uiText } from './screen';
+import { PAPERS, papersOf, scaleList, scales, scaleText, Sheet, type Paper, type SheetAsk, type Steps } from './sheet';
+import { today } from './sheetdlg';
+import { drive } from './sheetset';
+import './sheetdlg.css';
+
+interface JoineryHost {
+  /** 파일 이름 */
+  name: string;
+  unit: ModelIndexData['lengthUnit'];
+  /** 함께 센 겹친 파일들과 멀어서 넣지 않은 것의 이름 */
+  over?: { names: readonly string[]; far: readonly string[] };
+  /** 모든 문과 창을 재고 묶는다. 해석이 멈췄으면 null */
+  find: (stopped: () => boolean) => Promise<JoineryFound | null>;
+  alive: () => boolean;
+}
+interface JoineryDialogHost extends JoineryHost {
+  choice?: Ask;
+  /** 저장하고(pages는 쪽의 수), 사용자가 그만두면 false */
+  save: (blob: Blob, at: string, pages: number, choice: Ask) => Promise<boolean>;
+  why: (e: unknown) => string;
+}
+/** 파일 이름의 꼬리 */
+const JOINERY_TAIL = 'door-window-schedule';
+/** 문과 창이 하나도 없을 때와, 물을 수 없을 때 */
+const JOINERY_EMPTY = '문과 창이 없어 창호표를 만들지 않았습니다.';
+const JOINERY_MUTE = '해석 기능이 멈춰 문과 창을 묻지 못했습니다. 창호표를 만들지 않았습니다.';
+
+/** 만든 뒤에 할 말들: 센 것, 적힌 크기가 다른 것, 세지 않은 것과 까닭 */
+export function joineryText(c: BoardCounts, { survey, mute, curtains }: JoineryFound, far?: readonly string[]): ['info' | 'warn', string][] {
+  const n = fmtCount;
+  const [doors, windows] = [c.doors, c.windows];
+  return [
+    ['info', doors[1] && windows[1] ? `문 ${n(doors[0])}종류 ${n(doors[1])}개와 창 ${n(windows[0])}종류 ${n(windows[1])}개를 적었습니다.` : doors[1] ? `문 ${n(doors[0])}종류 ${n(doors[1])}개를 적었습니다. 창은 없습니다.` : `창 ${n(windows[0])}종류 ${n(windows[1])}개를 적었습니다. 문은 없습니다.`],
+    ...(c.off ? [['warn', `${n(c.off)}종류는 파일에 적힌 크기가 형상과 다릅니다. 형상에서 잰 크기를 적고, 적힌 크기를 그 밑에 덧붙였습니다.`] as ['warn', string]] : []),
+    ...(c.bare ? [['warn', `문과 창 ${n(c.bare)}개는 형상이 없습니다. 크기는 개구부에서 재거나 파일에 적힌 것을 옮겼습니다.`] as ['warn', string]] : []),
+    ...(survey.twins ? [['info', `다른 파일과 꼭 같은 자리에 적힌 문과 창 ${n(survey.twins)}개는 한 번만 셌습니다.`] as ['info', string]] : []),
+    ...(curtains ? [['info', `커튼월 ${n(curtains)}개는 넣지 않았습니다. 커튼월 속에 문이나 창으로 적힌 것은 넣었습니다.`] as ['info', string]] : []),
+    ...(c.rough ? [['info', roughText(c.rough)] as ['info', string]] : []),
+    ...(mute.length ? [['warn', `해석 기능이 멈춰 문과 창을 세지 못한 겹친 파일: ${mute.join(' · ')}`] as ['warn', string]] : []),
+    ...(far?.length ? [['warn', `아주 멀리 떨어져 있어 넣지 않은 겹친 파일: ${far.join(' · ')}`] as ['warn', string]] : []),
+  ];
+}
+/** 문과 창이 든 겹친 파일의 이름들 */
+const drawnIn = ({ survey }: JoineryFound, names: readonly string[]): string[] => names.filter((_, i) => [...survey.of.keys()].some((id) => fileOf(id) === i + 1));
+
+/** 창호표 한 장을 DXF 글로. 만들 것이 없으면 그 까닭 */
+async function joineryDxf(host: JoineryHost): Promise<{ text: string; notes: ['info' | 'warn', string][] } | { why: string } | null> {
+  const stopped = (): boolean => !host.alive();
+  const found = await host.find(stopped);
+  if (stopped()) return null;
+  if (!found) return { why: JOINERY_MUTE };
+  if (!found.survey.of.size) return { why: JOINERY_EMPTY };
+  const board = new JoineryBoard(found.survey, host.unit.toMetre, drawnIn(found, host.over?.names ?? []));
+  const pages = await pacer(host.alive)(
+    (function* () {
+      return (yield* board.lay(BOARD_PEN, { w: yield* board.width(BOARD_PEN), h: Infinity }))!;
+    })(),
+  );
+  return pages && { text: planDxf(pages[0]!, host.unit.toMetre), notes: joineryText(board.counts, found, host.over?.far) };
+}
+
+/** 지난번에 고른 것(화면을 닫을 때까지 앱이 들고 있는다) */
+export interface JoineryMemo {
+  choice?: Ask;
+}
+/** 앱이 주는 것: 연 문서와 겹친 파일들, 알림, 만드는 동안 다시 누르지 못하게 하는 것 */
+export interface JoineryApp extends Omit<CutHost, 'over'> {
+  client: CutHost['client'] & { readonly openReq: number };
+  name: string;
+  drafts?: Drafts;
+  alive: () => boolean;
+  notify: (kind: ToastKind, text: string) => void;
+  making: <T>(text: string, run: Promise<T>) => Promise<T>;
+  memo: JoineryMemo;
+}
+/** 메뉴에서 고른 대로 저장한다 */
+export async function saveJoinery({ name, drafts, alive, notify, making, memo, ...cut }: JoineryApp, pdf: boolean): Promise<void> {
+  if (cut.client.openReq) return notify('warn', pdf ? '형상을 다 만든 뒤에 PDF로 저장할 수 있습니다.' : '형상을 다 만든 뒤에 DXF로 저장할 수 있습니다.');
+  const over = filesOf(cut.index, drafts);
+  const host: JoineryHost = { name, unit: cut.index.lengthUnit, over, alive: () => alive() && !over?.gone, find: (stopped) => joineryIn({ ...cut, over }, stopped) };
+  if (pdf) {
+    return joineryDialog({
+      ...host,
+      choice: memo.choice,
+      save: async (blob, at, n, choice) => {
+        if ((await saveBlob(blob, exportName(name, JOINERY_TAIL, 'pdf'))).via === 'cancelled') return false;
+        memo.choice = choice;
+        trackExport('pdf');
+        notify('info', n > 1 ? `${fmtCount(n)}장짜리 PDF를 저장했습니다(${at}).` : `PDF를 저장했습니다(${at}).`);
+        return true;
+      },
+      why: saveErrorText,
+    });
+  }
+  const out = await making(DXF_WORKING, joineryDxf(host));
+  if (!alive()) return;
+  if (!out) return notify('warn', OVER_GONE);
+  if ('why' in out) return notify('warn', out.why);
+  if ((await saveBlob(new Blob([out.text], { type: 'image/vnd.dxf' }), exportName(name, JOINERY_TAIL, 'dxf'))).via === 'cancelled') return;
+  trackExport('dxf');
+  notify('info', '창호표 DXF를 저장했습니다.');
+  for (const [kind, text] of out.notes) notify(kind, text);
+}
+
+/** 놓은 것 */
+export interface Placed {
+  paper: Paper;
+  scale: number;
+  pages: PlanCut[];
+}
+type Ask = Pick<SheetAsk, 'paper' | 'way' | 'scale'>;
+/** 이 축척에서 장수가 가장 적은 방향으로. 칸 하나라도 들어가지 않으면 null */
+function* layAt(board: JoineryBoard, type: Type, ask: Ask, at: number): Steps<Placed | null> {
+  let best: Placed | null = null;
+  for (const p of papersOf(ask)) {
+    const { w, h: high } = Sheet.area(p, 0);
+    const pages = yield* board.lay(Sheet.pen(type, at), { w: (w * at) / 1000, h: (high * at) / 1000 });
+    if (pages && (!best || pages.length < best.pages.length)) best = { paper: p, scale: at, pages };
+  }
+  return best;
+}
+/** 고른 대로. 맞춤이면 한 장에 드는 가장 큰 축척, 없으면 1:50(피트 파일은 1:48)부터 들어갈 때까지 */
+export function* placeBoard(board: JoineryBoard, type: Type, ask: Ask, feet: boolean): Steps<Placed | null> {
+  if (ask.scale) return yield* layAt(board, type, ask, ask.scale);
+  const [least, most, usual] = feet ? [24, 96, 48] : [20, 100, 50];
+  for (const n of scales(feet)) {
+    if (n > most) break;
+    const got = n >= least ? yield* layAt(board, type, ask, n) : null;
+    if (got?.pages.length === 1) return got;
+  }
+  for (const n of scales(feet)) {
+    if (n > 7200) break;
+    const got = n >= usual ? yield* layAt(board, type, ask, n) : null;
+    if (got) return got;
+  }
+  return null;
+}
+/** 쪽마다 하나씩, 왼쪽 위에 맞춰 */
+export function* boardPdf({ paper, scale, pages }: Placed, type: Type, { name, unit }: Pick<JoineryHost, 'name' | 'unit'>, date: string): Steps<Blob> {
+  const book = new PdfBook();
+  const title = uiText('창호표');
+  const { w, h: high } = Sheet.area(paper, 0);
+  const mm = Sheet.unit(unit.toMetre, scale);
+  const many = pages.length > 1;
+  for (const [i, plan] of pages.entries()) {
+    const sheet = new Sheet(JoineryBoard.drawing(plan, unit.toMetre), { file: name, title, date, unit }, type, plan);
+    book.add(sheet.page({ paper, scale, plan }, { tones: [], rows: 0, middle: [w / 2 / mm, -high / 2 / mm], ...(many ? { leaf: [i + 1, pages.length] } : {}) }), many ? `${title} ${i + 1}` : title);
+    yield;
+  }
+  return book.file(`${name} - ${title}`, type.fonts);
+}
+/** 창을 연다 */
+function joineryDialog(host: JoineryDialogHost): void {
+  const { unit } = host;
+  const feet = Sheet.feet(unit.toMetre);
+  let open = true;
+  const { dlg, body, foot, close } = dialogFrame('창호표 PDF로 저장', 'sheet-dlg', () => (open = false));
+  const pick = (label: string, options: readonly (readonly [string, string])[], value: string): [HTMLSelectElement, HTMLElement] => {
+    const el = h('select', { 'aria-label': label }, ...options.map(([v, name]) => h('option', { value: v }, name)));
+    el.value = value;
+    return [el, h('label', { class: 'field' }, h('span', {}, label), el)];
+  };
+  const was = host.choice ?? { paper: feet ? 'Tabloid' : 'A3', way: '', scale: 0 };
+  const list = scaleList(feet);
+  const [paper, paperRow] = pick('용지', PAPERS.map(([n]) => [n, n] as const), was.paper);
+  const [way, wayRow] = pick('방향', [['', '장수가 적은 쪽'], ['wide', '가로'], ['tall', '세로']], was.way);
+  const [scale, scaleRow] = pick('축척', [['0', '맞춤'], ...list.map((n) => [String(n), scaleText(n, feet)] as const)], String(list.includes(was.scale) ? was.scale : 0));
+  const told = h('div', { class: 'told', role: 'status' });
+  body.append(paperRow, wayRow, scaleRow, told, h('p', { class: 'hint' }, '파일의 모든 문과 창을 셉니다. 숨기거나 격리한 것과 상관없습니다. 층 평면에 같은 번호를 붙이려면 「창호 번호 넣기」를 켜세요.'));
+  const no = h('button', { type: 'button' }, '닫기');
+  const save = h('button', { type: 'button', class: 'primary' }, '저장');
+  save.disabled = true;
+  foot.append(no, save);
+  no.addEventListener('click', () => close());
+  const say = (...rows: [cls: string, ...parts: (string | HTMLElement)[]][]): void =>
+    told.replaceChildren(...rows.map(([cls, ...parts]) => h('p', { class: cls }, ...parts.flatMap((p, i) => [...(i ? [' '] : []), typeof p === 'string' ? h('span', {}, p) : p]))));
+
+  const type = new Type(inker());
+  let finding: Promise<JoineryFound | null> | undefined;
+  let made: { found: JoineryFound; board: JoineryBoard } | null = null;
+  let placed: Placed | null = null;
+  let turn = 0;
+  const choice = (): Ask => ({ paper: paper.value, way: way.value as SheetAsk['way'], scale: Number(scale.value) });
+
+  const failed = (stopped: () => boolean, e: unknown): void => {
+    finding = undefined;
+    if (!stopped()) return say(['form-error', host.why(e)]);
+    if (open && !host.alive()) close();
+  };
+  const update = async (): Promise<void> => {
+    const mine = ++turn;
+    const stopped = (): boolean => !open || mine !== turn || !host.alive();
+    placed = null;
+    save.disabled = true;
+    say(['note', '문과 창을 재는 중입니다. 큰 모형은 시간이 걸립니다.']);
+    try {
+      if (!made) {
+        const found = await (finding ??= host.find(() => !open || !host.alive()));
+        if (stopped()) return failed(stopped, null);
+        if (!found) return say(['form-error', JOINERY_MUTE]);
+        if (!found.survey.of.size) return say(['form-error', JOINERY_EMPTY]);
+        made = { found, board: new JoineryBoard(found.survey, unit.toMetre, drawnIn(found, host.over?.names ?? [])) };
+      }
+      const { board, found } = made;
+      const ask = choice();
+      const got = await drive(placeBoard(board, type, ask, feet), stopped);
+      const notes = joineryText(board.counts, found, host.over?.far).map(([, t]): [string, string] => ['note', t]);
+      if (!got) {
+        const smaller = ask.scale ? await drive(placeBoard(board, type, { ...ask, scale: 0 }, feet), stopped) : null;
+        return say(['form-error', ask.scale ? '고른 축척으로는 이 용지에 들어가지 않는 문이나 창이 있습니다.' : '이 용지에는 어느 축척으로도 들어가지 않습니다.'], smaller ? ['note', '이 용지에 들어가는 축척:', data(scaleText(smaller.scale, feet))] : ['note', '더 큰 용지를 고르세요.'], ...notes);
+      }
+      placed = got;
+      save.disabled = false;
+      say(['chosen', data(`${got.paper.name} ${uiText(got.paper.w > got.paper.h ? '가로' : '세로')} · ${scaleText(got.scale, feet)}`), `모두 ${fmtCount(got.pages.length)}장입니다.`], ...notes, ...(type.coded ? [['note', '브라우저가 그리지 못한 글자는 유니코드 번호로 적었습니다.'] as [string, string]] : []));
+    } catch (e) {
+      failed(stopped, e);
+    }
+  };
+  for (const el of [paper, way, scale]) el.addEventListener('change', () => void update());
+
+  save.addEventListener('click', () => {
+    const at = placed;
+    if (!at) return;
+    const mine = ++turn;
+    const stopped = (): boolean => !open || mine !== turn || !host.alive();
+    save.disabled = true;
+    Promise.resolve()
+      .then(() => drive(boardPdf(at, type, host, today()), stopped))
+      .then((blob) => host.save(blob, `${at.paper.name} ${uiText(at.paper.w > at.paper.h ? '가로' : '세로')}, ${scaleText(at.scale, feet)}`, at.pages.length, choice()))
+      .then((ok) => (ok ? close() : void update()))
+      .catch((e: unknown) => {
+        if (stopped()) return failed(stopped, e);
+        save.disabled = false;
+        say(['form-error', host.why(e)]);
+      });
+  });
+  openDialog(dlg);
+  void update();
+}

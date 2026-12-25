@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 /**
- * 화면에서 켜는 천장 설비와 방 안 치수(78차), 덕트의 크기와 높이(79차): 문서 메뉴의 「DXF에 방 안 치수 넣기」·「DXF에 천장 설비 그리기」·「DXF에 덕트·배관 크기와 높이 넣기」와 PDF 창의 세 칸. 진짜 모델 워커로 손으로 적은 집을 열고 저장한 파일을 다시 읽는다.
- * 재는 셈은 roomdims.test.ts와 ducttags.test.ts, 겉선은 ceiling.test.ts
+ * 화면에서 켜는 천장 설비와 방 안 치수(78차), 덕트의 크기와 높이(79차), 창호표와 번호(80차): 문서 메뉴의 「DXF에 방 안 치수 넣기」·「DXF에 천장 설비 그리기」·「DXF에 덕트·배관 크기와 높이 넣기」와 PDF 창의 칸들, 「창호표 DXF로 저장」·「창호표 PDF로 저장」. 진짜 모델 워커로 손으로 적은 집을 열고 저장한 파일을 다시 읽는다.
+ * 재는 셈은 roomdims.test.ts와 ducttags.test.ts, 겉선은 ceiling.test.ts, 종류를 묶는 것은 joinery.test.ts
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CEILING_HINT, IfcApp, INSIDE_HINT, readBytes, TAGS_HINT } from '../../src/app/app';
+import { CEILING_HINT, IfcApp, INSIDE_HINT, JOINERY_HINT, MARKS_HINT, readBytes, TAGS_HINT } from '../../src/app/app';
 import { CEILING_TIP, PLAN_DXF_EMPTY } from '../../src/app/dxf';
 import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
-import { asViewer, client, file, Seen3d, type Part } from './house';
+import { asViewer, client, file, Seen3d, type Opts, type Part } from './house';
 import { isText, readPdf, type PdfPath } from './pdfread';
 
 const DUCT: Part = { g: 6, cls: 'IFCDUCTSEGMENT', at: [1000, 2000, 2500], size: [5000, 400, 300] };
@@ -51,17 +51,22 @@ const save = async (): Promise<string> => {
   return text();
 };
 
-it('두 항목은 꺼져 있고, 켜면 그것만 더해지고, 끄면 처음과 바이트까지 같다. PDF 창에서도 고르고, 설비만 든 파일에서는 켜 보라고 말한다', async () => {
+/** 앱을 띄우고 파일을 연 뒤 1층의 「평면」을 켠다 */
+const start = (): ((parts: Part[], name: string, opts?: Opts) => Promise<void>) => {
   document.body.innerHTML = '<div id="app"></div>';
   const view = new Seen3d();
   app = new IfcApp(document.querySelector<HTMLElement>('#app')!, { client: client(), otherClient: client, viewer: () => asViewer(view) });
   app.mount();
-  const open = async (parts: Part[], name: string): Promise<void> => {
-    expect(await app.openFile(new File([file(parts)], name), name)).toBe(true);
+  return async (parts, name, opts) => {
+    expect(await app.openFile(new File([file(parts, opts)], name), name)).toBe(true);
     await until(() => view.ready);
     const row = [...document.querySelectorAll('.plist.storeys .plist-row')].find((x) => x.textContent!.includes('1층'))!;
     [...row.querySelectorAll<HTMLButtonElement>('.chip')].find((b) => b.textContent === '평면')!.click();
   };
+};
+
+it('두 항목은 꺼져 있고, 켜면 그것만 더해지고, 끄면 처음과 바이트까지 같다. PDF 창에서도 고르고, 설비만 든 파일에서는 켜 보라고 말한다', async () => {
+  const open = start();
   await open(HOUSE, '집.ifc');
   const plain = await save();
   expect([layers(plain), toasts().join().includes('설비'), toasts().join().includes('안쪽')]).toEqual([[], false, false]);
@@ -97,7 +102,7 @@ it('두 항목은 꺼져 있고, 켜면 그것만 더해지고, 끄면 처음과
   const box = (label: string): HTMLInputElement => [...document.querySelectorAll<HTMLElement>('.sheet-dlg .checks label')].find((l) => l.textContent === label)!.querySelector('input')!;
   const primary = (): HTMLButtonElement | null => document.querySelector('.sheet-dlg button.primary');
   await until(() => primary() && !primary()!.disabled);
-  expect([...document.querySelectorAll<HTMLInputElement>('.sheet-dlg .checks input')].map((x) => x.checked)).toEqual([true, false, false, false, false]);
+  expect([...document.querySelectorAll<HTMLInputElement>('.sheet-dlg .checks input')].map((x) => x.checked)).toEqual([true, false, false, false, false, false]);
   box('방 안 치수 넣기').click();
   box('덕트·배관 크기와 높이 넣기').click();
   expect(box('천장 설비 그리기').checked).toBe(true);
@@ -118,4 +123,57 @@ it('두 항목은 꺼져 있고, 켜면 그것만 더해지고, 끄면 처음과
   expect(toasts().slice(-2)).toEqual([PLAN_DXF_EMPTY, CEILING_TIP]);
   item(ceiling).click();
   expect(layers(await save())).toEqual(['IfcDuctSegment-CLNG']);
+});
+
+it('창호표를 DXF와 PDF로 저장하고, 같은 번호를 평면에 붙인다. 보고 있는 층 밖의 문도 세고, 문과 창이 없으면 그렇게 말한다', async () => {
+  const open = start();
+  const tail = (w: number, h: number): string => `$,${h}.,${w}.,$,$,$`;
+  const parts: Part[] = [
+    { g: 1, size: [8000, 200, 3000], cuts: [{ g: 501, at: [1000, 0, 0], size: [900, 200, 2100] }, { g: 502, at: [3000, 0, 900], size: [1500, 200, 1200] }] },
+    { g: 11, cls: 'IFCDOOR', object: '현관', at: [1000, 60, 0], size: [900, 80, 2100], tail: tail(900, 2100) },
+    { g: 12, cls: 'IFCWINDOW', object: 'W1500', at: [3000, 60, 900], size: [1500, 80, 1200], tail: tail(1400, 1200) },
+    { g: 13, cls: 'IFCDOOR', object: '현관', storey: 2, at: [1000, 60, 0], size: [900, 80, 2100], tail: tail(900, 2100) },
+  ];
+  await open(parts, '문집.ifc', { rels: [['IFCRELFILLSELEMENT', '@501,@11'], ['IFCRELFILLSELEMENT', '@502,@12']] });
+  const words = (dxf: string): string[] => [...dxf.matchAll(/\r\n +1\r\n([^\r]*)\r\n/g)].map((m) => m[1]!.replace(/\\U\+([0-9A-F]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16))));
+  expect([item('창호표 DXF로 저장').title, item('창호표 PDF로 저장').disabled]).toEqual([JOINERY_HINT, false]);
+  await app.saveJoinery(false);
+  expect([saves.at(-1)!.name, toasts().slice(-3)]).toEqual(['문집-door-window-schedule.dxf', ['창호표 DXF를 저장했습니다.', '문 2종류 2개와 창 1종류 1개를 적었습니다.', '1종류는 파일에 적힌 크기가 형상과 다릅니다. 형상에서 잰 크기를 적고, 적힌 크기를 그 밑에 덧붙였습니다.']]);
+  expect(words(await text())).toEqual(expect.arrayContaining(['D1', 'D2', 'W1', '개구부 900×2100', '문틀 바깥 900×2100', '개구부 1500×1200', '파일에 적힌 크기는 1400×1200', '창턱 900', '2층 1']));
+
+  // 평면의 번호는 처음에 꺼져 있다
+  const plain = await save();
+  const marks = item('DXF에 창호 번호 넣기');
+  expect([marks.title, marks.getAttribute('aria-checked'), plain.includes('IDEN')]).toEqual([MARKS_HINT, 'false', false]);
+  marks.click();
+  expect(words(await save()).filter((w) => /^[DW]\d$/.test(w))).toEqual(['D1', 'W1']);
+  expect(toasts().at(-1)).toBe('문과 창 2개에 창호표와 같은 번호를 붙였습니다.');
+
+  // PDF: 한 장에 드는 가장 큰 축척을 고르고, 고른 축척으로 들어가지 않으면 저장하지 못한다
+  item('창호표 PDF로 저장').click();
+  const primary = (): HTMLButtonElement | null => document.querySelector('.sheet-dlg button.primary');
+  const told = (): string => document.querySelector('.sheet-dlg .told')!.textContent!;
+  await until(() => primary() && !primary()!.disabled);
+  expect(told()).toMatch(/^A3 가로 · 1:20 모두 1장입니다\.문 2종류 2개와 창 1종류 1개를/);
+  const [paper, way, scale] = [...document.querySelectorAll<HTMLSelectElement>('.sheet-dlg select')];
+  const choose = async (el: HTMLSelectElement, v: string): Promise<void> => {
+    el.value = v;
+    el.dispatchEvent(new Event('change'));
+    await until(() => !told().includes('재는 중'));
+  };
+  await choose(paper!, 'A4');
+  await choose(way!, 'wide');
+  await choose(scale!, '10');
+  expect([primary()!.disabled, told()]).toEqual([true, expect.stringMatching(/^고른 축척으로는 이 용지에 들어가지 않는 문이나 창이 있습니다\.이 용지에 들어가는 축척: 1:\d0/)]);
+  await choose(scale!, '40');
+  expect(told()).toMatch(/^A4 가로 · 1:40 모두 1장입니다\./);
+  primary()!.click();
+  await until(() => !document.querySelector('.sheet-dlg'));
+  const pdf = readPdf(await text());
+  expect([saves.at(-1)!.name, pdf.marks.filter(isText).map((t) => t.text)]).toEqual(['문집-door-window-schedule.pdf', expect.arrayContaining(['D1', 'D2', 'W1', '1500', '2100', '1:40'])]);
+
+  // 문도 창도 없는 파일
+  await open([DUCT], '설비.ifc');
+  await app.saveJoinery(false);
+  expect(toasts().at(-1)).toBe('문과 창이 없어 창호표를 만들지 않았습니다.');
 });
