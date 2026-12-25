@@ -2,6 +2,7 @@
  * 도면의 치수 줄(75차에 walldims.ts · griddraw.ts에서 옮김, 순수 — DOM 없음): 한 줄에 놓인 자리들 사이의 값과 전체를, 겹치지 않게 놓는다. 벽 치수 · 층 높이 · 종이의 격자 치수가 함께 쓴다.
  * 크기는 모두 1:100 종이에 맞춘 m이고, pen.size를 곱해 쓴다(DXF는 1 — 종이에 그릴 때는 고른 축척에서 글자가 종이의 mm로 같게 — sheet.ts)
  */
+import type { Say } from './footinch';
 import { PLAIN, type Lettering, type TextLine } from './roomtext';
 
 /** 치수(m): 글자 높이(방 글자와 같다), 이름에서 첫 치수선까지·치수선 사이, 이름과 보조선 사이·보조선이 치수선을 넘는 길이, 빗금 반쪽 */
@@ -90,13 +91,16 @@ export interface Chains {
   draw(base: number, shy: boolean, line: (...p: P2[]) => void, text: (l: TextLine) => void): void;
 }
 
-/** 이웃한 자리 사이의 줄과, 자리가 셋 이상이면 첫 자리에서 끝 자리까지의 줄(맨 위 주석). 단면의 층 사이 치수도 이것이다(levelmarks.ts) */
-export function chainsOf({ n, u }: View, marks: readonly Mark[], say: (v: number) => string, pen: Lettering = PLAIN): Chains {
+/** 이웃한 자리 사이의 줄과, 자리가 셋 이상이면 첫 자리에서 끝 자리까지의 줄(맨 위 주석). say는 한 줄의 값들(m)을 글로(footinch.ts). 단면의 층 사이 치수도 이것이다(levelmarks.ts) */
+export function chainsOf({ n, u }: View, marks: readonly Mark[], say: Say, pen: Lettering = PLAIN): Chains {
   const [dim, step, gap, tick, near] = [DIM, ROW, GAP, TICK, FIRST].map((v) => v * pen.size) as [number, number, number, number, number];
   // 줄에서 글까지. 종이에서는 빗금의 위 끝보다 높이 — 좁은 칸의 글에 빗금이 걸치지 않게
   const lift = pen.least ? tick * 1.1 : dim * 0.3;
   const [from, to] = [marks[0]!.t, marks[marks.length - 1]!.t];
-  const rows = [marks, ...(marks.length > 2 ? [[marks[0]!, marks[marks.length - 1]!]] : [])].map((row) => ({ row, ...labelsOf(row.slice(1).map((m, i) => ({ a: row[i]!.t, b: m.t, text: say(m.t - row[i]!.t) })), pen) }));
+  const rows = [marks, ...(marks.length > 2 ? [[marks[0]!, marks[marks.length - 1]!]] : [])].map((row) => {
+    const texts = say(row.slice(1).map((m, i) => m.t - row[i]!.t));
+    return { row, ...labelsOf(row.slice(1).map((m, i) => ({ a: row[i]!.t, b: m.t, text: texts[i]! })), pen) };
+  });
   const up: P2 = [0 - u[1], u[0]];
   const sense = dot(up, n) > 0 ? 1 : -1;
   // 줄마다 위(글이 놓이는 쪽)로 쓰는 높이

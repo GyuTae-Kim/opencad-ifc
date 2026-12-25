@@ -11,3 +11,31 @@
 .sheet-dlg .told .ftext {
   white-space: nowrap;
 }
+/* 쪽이 될 도면들(76차): 층이 많으면 목록 안에서 밀어 본다 */
+.sheet-dlg .leaves {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.sheet-dlg .leaves .acts {
+  display: flex;
+  gap: 6px;
+}
+.sheet-dlg .leaf-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 4px 12px;
+  max-height: 30vh;
+  overflow: auto;
+}
+/* 긴 층 이름은 꺾고 높이는 꺾지 않는다 */
+.sheet-dlg .leaf-list label > .ftext {
+  overflow-wrap: anywhere;
+}
+.sheet-dlg .leaf-list .sub {
+  white-space: nowrap;
+}

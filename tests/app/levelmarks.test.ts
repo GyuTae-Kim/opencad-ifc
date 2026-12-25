@@ -103,7 +103,7 @@ describe('층마다의 높이와 층 사이의 치수(손셈)', () => {
     expect([...m.tags.lines, ...m.dims.lines].flatMap((l) => points(l).filter(([x]) => x >= 0))).toEqual([]);
     expect([m.tags.layer, m.dims.layer, said(m.counts)]).toEqual(['IfcBuildingStorey', 'IfcBuildingStorey', '어긋남 0 · 바닥판 0 · 모름 0 · 너머 0 · 자리 0']);
     const foot = draw([{ storeys: [{ name: 'L1', z: 0, has: floor(0, 3.3528) }, { name: 'L2', z: 3.3528, has: floor(3.3528, 0) }] }], { k: 0.3048 });
-    expect([read(foot, '왼쪽', 0.3048), dims(foot)]).toEqual([['L1 ±0 @0', 'L2 +11 @11'], ['11']]);
+    expect([read(foot, '왼쪽', 0.3048), dims(foot)]).toEqual([[`L1 ±0'-0" @0`, `L2 +11'-0" @11`], [`11'-0"`]]);
   });
 
   // 표: 건물 → 왼쪽의 표시들, 알리는 수
@@ -217,6 +217,38 @@ describe('여러 동과 섹션 박스', () => {
   });
 });
 
+describe('지붕층이 적히지 않은 파일의 맨 위층(76차)', () => {
+  /** 두 층과, 2층에 담은 지붕들. slab은 윗면이 z인 두께 0.2의 바닥판 */
+  const slab = (z: number, x0 = 0, x1 = 8, cls = 'IfcSlab'): [string, ...Box] => [cls, x0, 0, z - 0.2, x1, 6, z];
+  const two = (...roof: [string, ...Box][]): Storey[] => [{ name: '1F', z: 0, has: floor(0) }, { name: '2F', z: 3, has: [...floor(3), ...roof] }];
+  const told = (houses: House[], o?: Setup): string => { const m = draw(houses, o); return [...read(m).map((t) => t.replace('지붕 바닥판 윗면', '지붕')), ...read(m, '오른쪽').map((t) => `오른쪽 ${t}`), ...dims(m), `못 함 ${m.counts.odd ?? 0}`].join(' / '); };
+  const [plain, none] = ['1F ±0 @0 / 2F +3000 @3000', '3000 / 못 함'];
+  const roofed = (z: number, odd = 0): string => `${plain} / 지붕 +${z} @${z} / 3000 ${z - 3000} / ${z} / 못 함 ${odd}`;
+  const cases: [string, House[], string, Setup?][] = [
+    ['평평한 지붕 바닥판', [{ storeys: two(slab(6)) }], roofed(6000)],
+    ['IfcRoof로 적은 지붕', [{ storeys: two(slab(5.9, -0.5, 8.5, 'IfcRoof')) }], roofed(5900)],
+    ['둘로 나눈 바닥판도 함께 덮으면 하나다', [{ storeys: two(slab(6, 0, 3), slab(6, 3, 8)) }], roofed(6000)],
+    ['마감이 위에 있어도 바닥판의 윗면이다', [{ storeys: two(slab(6), slab(6.1, 0, 8, 'IfcCovering')) }], roofed(6000)],
+    ['작은 옥탑의 지붕은 보지 않는다', [{ storeys: two(slab(6), slab(8.5, 1, 3)) }], roofed(6000)],
+    ['지붕층이 있으면 전과 같다', [{ storeys: [...three().slice(0, 2), { name: 'RF', z: 6, has: [...floor(6, 0), slab(6.1)] }] }], '1F ±0 @0 / 2F +3000 @3000 / RF +6000 @6000 / 3000 3000 / 6000 / 못 함 0'],
+    ['그 위에 빈 층이 적혀 있어도', [{ storeys: [...two(slab(6)), { name: '빈 층', z: 12 }] }], roofed(6000)],
+    ['지붕이 없으면 말하지 않는다', [{ storeys: two() }], `${plain} / ${none} 0`],
+    ['계단참과 다락의 낮은 바닥판은 지붕이 아니다', [{ storeys: two(slab(4.5)) }], `${plain} / ${none} 0`],
+    ['높이가 둘인 지붕', [{ storeys: two(slab(6, 0, 4), slab(6.5, 4, 8)) }], `${plain} / ${none} 1`],
+    ['위아래로 겹친 바닥판', [{ storeys: two(slab(6), slab(9)) }], `${plain} / ${none} 1`],
+    ['좁은 차양뿐인 층', [{ storeys: two(slab(6, 0, 3)) }], `${plain} / ${none} 1`],
+    ['층이 하나인 창고', [{ storeys: [{ name: '1F', z: 0, has: [...floor(0, 4), slab(4.2)] }] }], '1F ±0 @0 / 지붕 +4200 @4200 / 4200 / 못 함 0'],
+    // 1층에 담은 바닥판(윗면 3 m)은 숨긴 2층의 바닥이다
+    ['위층을 숨긴 단면', [{ storeys: [{ name: '1F', z: 0, has: [...floor(0), slab(3)] }, { name: '2F', z: 3, has: floor(3) }] }], '1F ±0 @0 / 못 함 0', { hide: ['2F'] }],
+    ['섹션 박스가 지붕 밑에서 끊긴 단면', [{ storeys: two(slab(6)) }], `${plain} / ${none} 0`, { clip: [-1, -1, 9, 5] }],
+    ['해발로 적은 파일은 같은 기준으로', [{ storeys: two(slab(6)).map((s) => ({ ...s, said: s.z + 53 })) }], '1F +53000 @0 / 2F +56000 @3000 / 지붕 +59000 @6000 / 3000 3000 / 6000 / 못 함 0'],
+    ['층의 높이가 같은 두 동은 지붕도 같아야 한 줄이다', [{ name: 'A', storeys: two(slab(6)) }, { name: 'B', storeys: [{ name: '1F', z: 0, has: floor(0, 3, { x: 20 }) }, { name: '2F', z: 3, has: [...floor(3, 3, { x: 20 }), slab(6.4, 20, 28)] }] }], `${plain} / ${none} 1`],
+  ];
+  it('자른 지붕 바닥판의 윗면까지 줄을 잇고, 높이를 하나로 말할 수 없으면 놓지 않고 센다', () => {
+    expect(cases.flatMap(([name, houses, want, o]) => { const got = told(houses, o); return got === want ? [] : [`${name}: ${got} ≠ ${want}`]; })).toEqual([]);
+  });
+});
+
 describe('저장한 뒤의 알림', () => {
   const none: LevelCounts = { marks: 0, values: 0, moved: 0, off: 0, most: 0, unknown: 0, behind: 0, crammed: 0 };
   const say = (c: Partial<LevelCounts> | null): string[] => levelsText(c && { ...none, ...c }, { name: 'MILLIMETRE', toMetre: 1e-3 }).map(([kind, t]) => `${kind}: ${t.split('.')[0]}`);
@@ -225,6 +257,7 @@ describe('저장한 뒤의 알림', () => {
     expect(say({ marks: 1 })).toEqual(['info: 단면의 바깥에 층 높이 1개를 넣었습니다']);
     expect(say({})).toEqual(['warn: 이 단면에는 높이를 적을 층이 없습니다']);
     expect(say(null)).toEqual(['info: 층 높이는 세로로 자른 단면에만 넣습니다']);
+    expect(say({ marks: 2, values: 3, roofs: 1, odd: 2 }).slice(1)).toEqual(['info: 지붕층의 높이가 없어, 자른 지붕 바닥판의 윗면 높이를 함께 적었습니다', 'info: 맨 위층 2곳은 층고를 넣지 않았습니다']);
     expect(say({ unknown: 2 })).toEqual(['warn: 층 2개는 높이를 확인할 수 없어 넣지 않았습니다']);
     expect(say({ marks: 3, values: 3, moved: 1, off: 2, most: 0.05, behind: 1, crammed: 1 }).slice(1)).toEqual([
       'warn: 층 1개는 파일에 적힌 높이(Elevation)가 층이 놓인 자리와 다릅니다',

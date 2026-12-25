@@ -1,0 +1,116 @@
+/**
+ * 도면마다 무엇을 어떻게 자르는지(76차에 app.ts에서 옮김, 순수 — DOM 없음): 화면에 켜 둔 층 평면이나 단면 하나와, PDF 한 파일에 함께 넣을 수 있는 다른 층들. 앱은 도면을 저장할 때만 받는다.
+ *
+ * - 켜 둔 도면은 화면에서 보이는 요소다: 숨긴 것 · 숨긴 클래스(실 · 개구부) · 격리 밖의 것 · X-ray로 옅게 그린 것을 뺀다
+ * - 켜지 않은 층은 층 목록에서 그 층의 「평면」을 켰을 때와 같은 요소다: 그 층에 든 것(위쪽의 보 · 지붕과 격자를 고르는 법까지). 화면의 상태는 읽기만 한다
+ * - 결정(2026-12-25): 사용자가 따로 숨긴 요소는 켜지 않은 층에서도 뺀다(「평면」을 켜면 그 층의 숨김이 풀리는 것과 다르다). 숨긴 것이 말없이 도면에 나오는 것보다, 뺀 수를 알리는 것이 낫다
+ * - 결정(2026-12-25): 고른 것이나 찾은 것만 보는 중(narrow)이면 켜지 않은 층도 그 안의 것만 그린다. 벽만 찾아 격리하고 모든 층을 저장하면 모든 쪽이 벽만이다
+ */
+import type { ExpressId, GridLines, ModelIndexData } from '../contracts';
+import type { ModelClient } from './client';
+import { cutDxf, drawCut, floorsOf, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob } from './dxf';
+import type { SceneBuilder } from './scene';
+import { planCutZ } from './section';
+import type { TreeModel } from './tree';
+import type { Visibility } from './visibility';
+
+export interface CutHost {
+  index: ModelIndexData;
+  tree: TreeModel;
+  builder: SceneBuilder;
+  vis: Visibility;
+  client: Pick<ModelClient, 'planSymbols' | 'layers'>;
+}
+/** 화면에 켜지 않은 층의 요소들과, 지금 격리한 것 안에서만 볼지 */
+interface Own {
+  ids: ReadonlySet<ExpressId>;
+  narrow: boolean;
+}
+
+/** drawCut에 줄 것. own이 없으면 화면에서 보이는 대로 */
+function waysOf({ tree, builder, vis, client }: CutHost, job: DxfJob, layered: boolean, stopped: () => boolean, own?: Own) {
+  const kept = (id: ExpressId): boolean => !vis.hidden.has(id) && !vis.classHidden(id);
+  const mine = own && ((id: ExpressId): boolean => own.ids.has(id) && (!own.narrow || vis.isolated!.has(id)));
+  const symbols = (ids: Uint32Array) => client.planSymbols(ids).catch(() => null);
+  const above = job.above;
+  return [
+    builder,
+    mine ? (id: ExpressId) => mine(id) && kept(id) : (id: ExpressId) => vis.visible(id) && !vis.ghosted(id),
+    (id: ExpressId) => {
+      const n = tree.nodeOf(id);
+      return n >= 0 ? tree.className(n) : '';
+    },
+    job.cut,
+    () => !stopped(),
+    // 문 열림·위쪽 보·지붕(20차): 모델 워커가 멈췄으면(따로 알렸다) 그것만 빼고 저장한다
+    job.symbols && symbols,
+    above && { include: (id: ExpressId) => above.ids.has(id) && (own ? !own.ids.has(id) && kept(id) : vis.outside(id)), top: above.top },
+    // 방 글자(36차 — 37차부터 단면에도): 실 클래스는 기본으로 숨어 있으므로 클래스를 숨긴 것과 상관없이, 그 방을 따로 숨겼거나 격리 밖이면 뺀다
+    mine ? (id: ExpressId) => mine(id) && !vis.hidden.has(id) : (id: ExpressId) => !vis.hidden.has(id) && !vis.ghosted(id) && (!vis.isolated || vis.isolated.has(id)),
+    symbols,
+    // 켜(71차): 형상을 재는 동안 문서를 바꾸면 그만둔다
+    layered ? (ids: Uint32Array) => client.layers(ids, { stopped }).catch((e: unknown) => (stopped() ? null : Promise.reject(e))) : undefined,
+  ] as const;
+}
+
+/** 화면에 켜 둔 도면을 DXF로(sized면 치수까지) */
+export const jobDxf = (host: CutHost, job: DxfJob, layered: boolean, sized: boolean, stopped: () => boolean): Promise<{ text: string; counts: DrawingCounts } | null> =>
+  cutDxf(...waysOf(host, job, layered, stopped), sized, floorsOf(host.index.storeys, host.tree));
+
+/** PDF의 쪽이 될 수 있는 도면 하나 */
+export interface SheetPick {
+  job: DxfJob;
+  /** 층 평면이면 바닥의 높이(m) */
+  floor?: number;
+  /** 건물마다의 번호(층 평면만): 같은 건물의 층은 종이의 같은 자리에 놓는다 */
+  house?: number;
+  /** 창을 열 때 골라 둘지 */
+  on: boolean;
+  /** 화면에 켜 둔 도면이 아니다 */
+  other: boolean;
+  /** 이 층에서 사용자가 따로 숨겨 뺀 요소의 수(켜지 않은 층만) */
+  hidden: number;
+  draw: (layered: boolean, stopped: () => boolean) => Promise<Drawing | null>;
+}
+/** 화면의 상태: 켜 둔 층 평면의 층, 고른 것이나 찾은 것만 보는 중인지, 도면을 돌린 각, 층마다 그릴 격자 */
+export interface CutView {
+  planned: ExpressId | null;
+  narrow: boolean;
+  turn: number;
+  grids: (s: ModelIndexData['storeys'][number]) => GridLines[];
+}
+
+/**
+ * 쪽이 될 수 있는 도면들을 쪽의 차례대로: 건물마다 낮은 층부터, 끝에 단면. now는 화면에 켜 둔 층 평면이나 단면(없으면 null), sure면 now를 골라 두고 아니면 층을 모두 골라 둔다.
+ * lost는 바닥 높이를 알 수 없어 층 평면으로 자를 수 없는 층의 수
+ */
+export function sheetPicks(host: CutHost, view: CutView, now: DxfJob | null, sure: boolean): { picks: SheetPick[]; lost: number } {
+  const { index, tree, builder, vis } = host;
+  const { storeys, shift, lengthUnit } = index;
+  const floors = floorsOf(storeys, tree);
+  const houseOf = (id: ExpressId): number => {
+    let n = tree.nodeOf(id);
+    while (n >= 0 && tree.className(n) !== 'IfcBuilding') n = tree.t.parent[n]!;
+    return n;
+  };
+  const list = storeys.filter((s) => Number.isFinite(planCutZ(s, shift))).map((s) => ({ s, house: houseOf(s.id) }));
+  const many = new Set(list.map((x) => x.house)).size > 1;
+  list.sort((a, b) => a.house - b.house || a.s.elevation - b.s.elevation);
+  const picks = list.map(({ s, house }): SheetPick => {
+    const here = !!now?.symbols && s.id === view.planned;
+    const n = tree.nodeOf(s.id);
+    const own: Own | undefined = here ? undefined : { ids: new Set(n >= 0 ? tree.subtreeIds(n) : [s.id]), narrow: view.narrow };
+    const job = here ? now : planJob(planCutZ(s, shift), s.name || `#${s.id}`, shift, lengthUnit.toMetre, view.narrow ? undefined : storeyAbove(index, tree, s.id), view.grids(s), view.turn);
+    return {
+      job: many && house >= 0 ? { ...job, title: { ...job.title, storey: `${tree.label(house)} · ${job.title.storey}` } } : job,
+      floor: s.elevation,
+      house,
+      on: sure ? here : true,
+      other: !here,
+      hidden: own ? [...vis.hidden].filter((id) => own.ids.has(id) && builder.products.has(id) && !vis.classHidden(id)).length : 0,
+      draw: (layered, stopped) => drawCut(...waysOf(host, job, layered, stopped, own), floors),
+    };
+  });
+  if (now && !now.symbols) picks.push({ job: now, on: sure, other: false, hidden: 0, draw: (layered, stopped) => drawCut(...waysOf(host, now, layered, stopped), floors) });
+  return { picks, lost: storeys.length - list.length };
+}

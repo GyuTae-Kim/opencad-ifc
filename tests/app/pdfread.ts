@@ -38,9 +38,16 @@ const MM = 25.4 / 72;
 /** 대문자의 높이(Helvetica — 글꼴 크기의 배수) */
 const CAP = 0.718;
 /** Helvetica의 너비(크기의 배수): 숫자와 흔한 부호는 꼭 맞게, 그 밖은 넉넉히 대문자의 너비 */
-const plain = (s: string): number => [...s].reduce((n, c) => n + (/[\d=+±²_]/.test(c) ? 0.584 : /[., :;/|ilI1'’()-]/.test(c) ? 0.334 : /[a-z]/.test(c) ? 0.6 : 0.78), 0);
+const plain = (s: string): number => [...s].reduce((n, c) => n + (/[\d_]/.test(c) ? 0.557 : /[=+±²~]/.test(c) ? 0.585 : c === "'" ? 0.2 : /[., :;/|ilI1"’()-]/.test(c) ? 0.355 : /[a-z]/.test(c) ? 0.6 : 0.78), 0);
 
+/** 쪽이 하나인 파일 */
 export function readPdf(text: string): Pdf {
+  const { pages, names } = readBook(text);
+  if (pages.length !== 1 || names.length) throw new Error(`PDF: 쪽 ${pages.length} · 책갈피 ${names.length}`);
+  return pages[0]!;
+}
+/** 쪽들과 책갈피의 이름들(책갈피는 차례대로 제 쪽을 가리켜야 한다) */
+export function readBook(text: string): { pages: Pdf[]; names: string[] } {
   const must = (ok: unknown, why: string): void => {
     if (!ok) throw new Error(`PDF: ${why}`);
   };
@@ -88,13 +95,35 @@ export function readPdf(text: string): Pdf {
   must(Number(/\/Size (\d+)/.exec(trailer)![1]) === count, '개수');
   const catalog = object(ref(trailer, 'Root'));
   must(catalog.includes('/PrintScaling /None'), '인쇄 배율');
-  const [, kid] = /\/Count 1 \/Kids \[(\d+) 0 R\]/.exec(object(ref(catalog, 'Pages')))!;
-  const page = object(Number(kid));
-  const hex = /\/Title <feff([0-9a-f]*)>/.exec(object(ref(trailer, 'Info')))![1]!;
-  const [, w, h] = /\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(page)!;
-  const fonts = new Map([...page.matchAll(/\/(F\d+) (\d+) 0 R/g)].map(([, name, at]) => [`/${name}`, font(Number(at))]));
-  must(fonts.get('/F1') === null, '기본 글꼴');
-  return { w: Number(w) * MM, h: Number(h) * MM, title: String.fromCharCode(...(hex.match(/.{4}/g) ?? []).map((x) => parseInt(x, 16))), marks: marksOf(stream(ref(page, 'Contents')), fonts) };
+  const [, many, list] = /^<< \/Type \/Pages \/Count (\d+) \/Kids \[([^\]]*)\] >>$/.exec(object(ref(catalog, 'Pages')))!;
+  const kids = [...list!.matchAll(/(\d+) 0 R/g)].map((m) => Number(m[1]));
+  must(kids.length === Number(many) && new Set(kids).size === kids.length, '쪽의 수');
+  const titleIn = (o: string): string => String.fromCharCode(...(/\/Title <feff([0-9a-f]*)>/.exec(o)![1]!.match(/.{4}/g) ?? []).map((x) => parseInt(x, 16)));
+  const title = titleIn(object(ref(trailer, 'Info')));
+  const names: string[] = [];
+  if (catalog.includes('/Outlines')) {
+    must(catalog.includes('/PageMode /UseOutlines'), '책갈피를 펴기');
+    const root = ref(catalog, 'Outlines');
+    const top = object(root);
+    let before = NaN;
+    for (let n = ref(top, 'First'); n; n = ref(object(n), 'Next')) {
+      const o = object(n);
+      must(ref(o, 'Parent') === root && Object.is(ref(o, 'Prev'), before) && o.includes(`/Dest [${kids[names.length]} 0 R /Fit]`), `책갈피 ${names.length + 1}`);
+      names.push(titleIn(o));
+      before = n;
+    }
+    must(before === ref(top, 'Last') && Number(/\/Count (\d+)/.exec(top)![1]) === names.length && names.length === kids.length, '책갈피의 수');
+  }
+  const made = new Map<number, Glyph[] | null>();
+  const fontAt = (n: number): Glyph[] | null => (made.has(n) || made.set(n, font(n)), made.get(n)!);
+  const pages = kids.map((kid): Pdf => {
+    const page = object(kid);
+    const [, w, h] = /\/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]/.exec(page)!;
+    const fonts = new Map([...page.matchAll(/\/(F\d+) (\d+) 0 R/g)].map(([, name, at]) => [`/${name}`, fontAt(Number(at))]));
+    must(fonts.get('/F1') === null, '기본 글꼴');
+    return { w: Number(w) * MM, h: Number(h) * MM, title, marks: marksOf(stream(ref(page, 'Contents')), fonts) };
+  });
+  return { pages, names };
 }
 
 function marksOf(body: string, fonts: ReadonlyMap<string, Glyph[] | null>): Pdf['marks'] {

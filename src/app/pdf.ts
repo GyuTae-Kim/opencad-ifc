@@ -1,5 +1,5 @@
 /**
- * 벡터 PDF 쓰기(75차, 순수 — DOM 없음). 같은 주인의 OpenCAD STEP 앱(src/app/pdf.ts)에서 필요한 만큼 가져왔다. PDF 1.4의 기본만 쓴다: 압축하지 않은 쪽 내용, 선 · 원호 · 채움,
+ * 벡터 PDF 쓰기(75차, 순수 — DOM 없음. 76차부터 여러 쪽과 책갈피). 같은 주인의 OpenCAD STEP 앱(src/app/pdf.ts)에서 필요한 만큼 가져왔다. PDF 1.4의 기본만 쓴다: 압축하지 않은 쪽 내용, 선 · 원호 · 채움,
  * 뷰어가 늘 가진 글꼴 Helvetica(넣지 않음). 라이브러리를 쓰지 않는다.
  * - 좌표는 종이의 mm(왼쪽 아래가 원점)로 받아 그대로 적고, 쪽의 처음에 1 mm = 72/25.4 pt로 한 번 늘린다. 소수 넷째 자리(0.0001 mm)까지 적는다
  * - 기본 글꼴에 없는 글자는 pdftext.ts가 글꼴(Type 3)을 더해 적는다
@@ -82,33 +82,73 @@ const ring = (p: readonly number[]): string => {
 /** 더 쓰는 글꼴: 첫 개체의 번호를 받아 쪽에 적을 이름표와 개체들을 돌려준다 */
 export type MoreFonts = (first: number) => { names: string; objects: string[] };
 
-/** 쪽 하나 → PDF 글(아스키만이라 글자 수가 곧 바이트 수). title은 뷰어의 제목에 보일 글 — 어느 글자든 된다 */
-export function pdfFile(page: Page, title: string, more: MoreFonts): string {
-  const own = more(7);
-  const objects = [
+/** 파일에 이어 붙일 토막: 글(아스키만이라 글자 수가 곧 바이트 수)이나, 이미 적어 둔 쪽의 내용 */
+type Piece = string | Blob;
+const sizeOf = (p: Piece): number => (typeof p === 'string' ? p.length : p.size);
+interface Leaf {
+  w: number;
+  h: number;
+  body: Piece;
+  /** 책갈피의 이름 */
+  name: string;
+}
+
+/** 쪽들 → 파일의 토막들. 쪽이 둘 이상이면 책갈피를 넣고, 뷰어가 책갈피를 편 채로 열게 한다 */
+function assemble(leaves: readonly Leaf[], title: string, more: MoreFonts): Piece[] {
+  const first = 5 + 2 * leaves.length;
+  const own = more(first);
+  const root = first + own.objects.length;
+  const many = leaves.length > 1;
+  const objects: Piece[] = [
     // 인쇄 창의 처음 배율을 100%로(PrintScaling — 따르지 않는 뷰어도 있다)
-    '<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >> >>',
-    '<< /Type /Pages /Count 1 /Kids [5 0 R] >>',
+    `<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >>${many ? ` /Outlines ${root} 0 R /PageMode /UseOutlines` : ''} >>`,
+    `<< /Type /Pages /Count ${leaves.length} /Kids [${leaves.map((_, i) => `${5 + 2 * i} 0 R`).join(' ')}] >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
     `<< /Title <feff${hex16(title)}> /Producer (OpenCAD IFC) >>`,
-    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(page.w * PT)} ${num(page.h * PT)}] /Resources << /Font << /F1 3 0 R${own.names ? ` ${own.names}` : ''} >> >> /Contents 6 0 R >>`,
-    stream(page.body()),
+    ...leaves.flatMap(({ w, h, body }, i) => [
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(w * PT)} ${num(h * PT)}] /Resources << /Font << /F1 3 0 R${own.names ? ` ${own.names}` : ''} >> >> /Contents ${6 + 2 * i} 0 R >>`,
+      body,
+    ]),
     ...own.objects,
   ];
+  if (many) {
+    const at = (i: number): number => root + 1 + i;
+    objects.push(
+      `<< /Type /Outlines /First ${at(0)} 0 R /Last ${at(leaves.length - 1)} 0 R /Count ${leaves.length} >>`,
+      ...leaves.map(({ name }, i) => `<< /Title <feff${hex16(name)}> /Parent ${root} 0 R${i ? ` /Prev ${at(i - 1)} 0 R` : ''}${i + 1 < leaves.length ? ` /Next ${at(i + 1)} 0 R` : ''} /Dest [${5 + 2 * i} 0 R /Fit] >>`),
+    );
+  }
   let at = 0;
-  const parts: string[] = [];
-  const put = (s: string): void => {
-    parts.push(s);
-    at += s.length;
+  const parts: Piece[] = [];
+  const put = (p: Piece): void => {
+    parts.push(p);
+    at += sizeOf(p);
   };
   put('%PDF-1.4\n');
   const seats = objects.map((o, i) => {
     const from = at;
-    put(`${i + 1} 0 obj\n${o}\nendobj\n`);
+    put(`${i + 1} 0 obj\n`);
+    put(o);
+    put('\nendobj\n');
     return from;
   });
   const table = at;
   put(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${seats.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`);
   put(`trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 4 0 R >>\nstartxref\n${table}\n%%EOF\n`);
-  return parts.join('');
+  return parts;
+}
+
+/** 쪽 하나 → PDF 글. title은 뷰어의 제목에 보일 글 — 어느 글자든 된다 */
+export const pdfFile = (page: Page, title: string, more: MoreFonts): string => assemble([{ w: page.w, h: page.h, body: stream(page.body()), name: '' }], title, more).join('');
+
+/** 여러 쪽을 한 파일에(76차). 쪽의 내용은 받는 대로 Blob에 옮겨, 다 적을 때까지 쪽마다의 도면을 들고 있지 않는다 */
+export class PdfBook {
+  private readonly leaves: Leaf[] = [];
+  add(page: Page, name: string): void {
+    this.leaves.push({ w: page.w, h: page.h, body: new Blob([stream(page.body())]), name });
+  }
+  /** 다 더한 뒤에(글꼴은 모든 쪽을 그린 뒤에야 정해진다) */
+  file(title: string, more: MoreFonts): Blob {
+    return new Blob(assemble(this.leaves, title, more), { type: 'application/pdf' });
+  }
 }

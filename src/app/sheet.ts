@@ -1,5 +1,5 @@
 /**
- * 층 평면과 단면을 종이 한 장에(75차, 순수 — DOM 없음): 용지와 축척을 정하고 벡터 PDF로 적는다. 앱은 창(sheetdlg.ts)을 열 때만 받는다.
+ * 층 평면과 단면을 종이 한 장에(75차, 순수 — DOM 없음): 용지와 축척을 정하고 벡터 PDF로 적는다. 앱은 창(sheetdlg.ts)을 열 때만 받는다. 여러 도면을 한 파일에 묶는 것은 sheetset.ts(76차).
  *
  * - 그리는 것은 DXF와 같은 도면(dxf.ts drawCut)이다. 선과 해치를 다시 셈하지 않고, 글자와 치수만 고른 축척에 맞는 크기로 다시 놓는다(Drawing.dress)
  * - 길이: 종이의 mm = 모형의 m × 1000 ÷ 축척의 분모. 파일의 단위와 상관없다. 큰 측량 좌표에서도 도면의 가운데를 뺀 뒤에 곱한다
@@ -12,6 +12,7 @@
  * - 일의 양: 축척 하나를 볼 때마다 글자를 놓는 일(방의 수 × 방에 닿는 토막의 수, 벽 치수는 줄의 수 × 놓은 것의 수) 한 번이고, 본 축척은 기억한다. 벽을 재고 방을 자르는 일은 도면마다 한 번이다
  */
 import { measured, type Drawing, type Dressed } from './dxf';
+import { FINEST, isFoot } from './footinch';
 import type { Inker } from './glyphink';
 import { Page, pdfFile } from './pdf';
 import { Type } from './pdftext';
@@ -46,11 +47,22 @@ export interface SheetInfo {
   /** 도면에서 북쪽을 가리키는 방향(수평으로 자른 도면이고 파일에 적혀 있을 때만) */
   north?: readonly [number, number];
 }
-/** 종이에 놓은 도면: 용지 · 축척과 도면이 차지하는 크기(종이 mm) */
-export interface Laid extends Dressed {
+/** 놓은 용지와 축척, 도면이 차지하는 크기(종이 mm) */
+export interface Placed {
   paper: Paper;
   scale: number;
   size: readonly [number, number];
+}
+/** 종이에 놓은 도면 */
+export interface Laid extends Dressed, Placed {}
+/** 도면의 범위 [왼쪽, 아래, 오른쪽, 위] */
+export type Bounds = readonly [number, number, number, number];
+/** 여러 쪽을 한 파일에 적을 때 쪽끼리 맞추는 것(76차): 채움을 정하는 재질의 차례, 재질 줄이 가장 많은 쪽의 줄 수, 종이의 가운데에 놓을 자리(도면 좌표), 쪽 번호와 쪽의 수 */
+export interface Among {
+  tones: readonly string[];
+  rows: number;
+  middle: readonly [number, number];
+  leaf: readonly [number, number];
 }
 
 /** 종이의 mm: 글자 높이(1:100에서 2 mm로 놓는 도면의 글자를 이만큼 키운다)와 줄여도 되는 비(1.6 mm) */
@@ -98,8 +110,54 @@ const pages = ({ paper, way }: Pick<SheetAsk, 'paper' | 'way'>): Paper[] => {
   const [name, a, b] = PAPERS.find(([n]) => n === paper) ?? PAPERS[1]!;
   return [...(way === 'tall' ? [] : [{ name, w: a, h: b }]), ...(way === 'wide' ? [] : [{ name, w: b, h: a }])];
 };
+/** 나눠 하는 일(76차): 쉬어도 되는 자리에서 그냥 멈추고, 기다릴 것이 있으면 그 약속을 준다 */
+export type Steps<T> = Generator<Promise<void> | undefined, T, void>;
+/** 이 용지와 축척에 놓아 본다: 놓은 것, 글자까지는 들어가지 않으면 null, 선부터 들어가지 않으면 undefined */
+export type Lay<T> = (paper: Paper, scale: number, sized: boolean) => Steps<T | null | undefined>;
+/** 고른 대로 놓은 것. 들어가지 않으면 null. 글자가 자리를 다 쓰면(긴 층 이름) 더 줄여도 들지 않으므로, 선이 들어간 뒤로 열두 단까지만 본다 */
+export function* fitting<T extends Placed>(ask: SheetAsk, feet: boolean, lay: Lay<T>): Steps<T | null> {
+  let best: T | null = null;
+  for (const paper of pages(ask)) {
+    let tries = 0;
+    for (const scale of ask.scale ? [ask.scale] : scales(feet)) {
+      const got = yield* lay(paper, scale, ask.sized);
+      if (got && (!best || got.scale < best.scale)) best = got;
+      if (got || (got === null && ++tries > 12)) break;
+    }
+  }
+  return best;
+}
+/** 고른 축척으로 들어가지 않을 때: 그 용지에 들어가는 가장 큰 축척으로 놓은 것과, 그 축척으로 들어가는 가장 작은 용지에 놓은 것(없으면 null). 용지는 같은 계열(A · 북미)에서 먼저 찾는다 */
+export function* others<T extends Placed>(ask: SheetAsk, feet: boolean, lay: Lay<T>): Steps<{ smaller: T | null; larger: T | null }> {
+  const iso = /^A\d$/.test(ask.paper);
+  let larger: T | null = null;
+  if (ask.scale) for (const [paper] of [true, false].flatMap((same) => PAPERS.filter(([n]) => (/^A\d$/.test(n) === iso) === same))) larger ??= yield* fitting({ ...ask, paper, way: '' }, feet, lay);
+  return { smaller: yield* fitting({ ...ask, scale: 0 }, feet, lay), larger };
+}
+/** 쉬지 않고 끝까지 */
+export function finish<T>(steps: Steps<T>): T {
+  for (;;) {
+    const s = steps.next();
+    if (s.done) return s.value;
+  }
+}
 /** 재질마다의 채움: 짙기와 빗금의 방향(0 없음) */
 const fillOf = (i: number): { tone: number; slope: -1 | 0 | 1 } => ({ tone: TONES[i % TONES.length]!, slope: ([0, 1, -1] as const)[Math.floor(i / TONES.length) % 3]! });
+
+/** 재질의 이름을 놓은 줄들: [재질 번호, 줄의 왼쪽에서 잰 자리] */
+const legendOf = (type: Type, mats: readonly string[], paper: Paper): { i: number; x: number; row: number }[] => {
+  const w = paper.w - 2 * (EDGE + INSET);
+  let [x, row] = [0, 0];
+  return mats.map((name, i) => {
+    const wide = CHIP[0] + 1.5 + Math.min(type.wide(name) * 2, w - CHIP[0] - 1.5) + 5;
+    if (x && x + wide - 5 > w) [x, row] = [0, row + 1];
+    const at = { i, x, row };
+    x += wide;
+    return at;
+  });
+};
+/** 이 용지에서 재질의 이름이 차지하는 줄의 수 */
+export const rowsOf = (type: Type, mats: readonly string[], paper: Paper): number => (mats.length ? legendOf(type, mats, paper).at(-1)!.row + 1 : 0);
 
 /** 도면 하나를 종이에 놓는 것. 본 축척은 기억한다 */
 export class Sheet {
@@ -111,100 +169,95 @@ export class Sheet {
   private readonly type: Type;
   private readonly pen: (scale: number) => Lettering;
   private readonly laid = new Map<string, Dressed>();
-  private readonly mats: string[];
+  /** 글자를 종이에 맞추기 전의 도면(선과 해치를 보는 데만 쓴다) */
+  readonly plan: PlanCut;
+  /** 켜를 나눠 그린 도면의 재질들 */
+  readonly mats: readonly string[];
+  /** pen은 글자를 그리는 것. 여러 쪽이 글꼴을 나눠 쓰면 그 Type */
   constructor(
     private readonly drawing: Drawing,
     private readonly info: SheetInfo,
-    ink: Inker | null,
+    pen: Inker | Type | null,
   ) {
     this.feet = Sheet.feet(info.unit.toMetre);
-    this.type = new Type(ink);
+    this.type = pen instanceof Type ? pen : new Type(pen);
     this.pen = (scale) => ({ size: (scale / 100) * (TEXT / 2), wide: (s) => this.type.wide(s), least: LEAST });
-    this.mats = [...new Set((drawing.dress(false, { ...PLAIN }).plan.fills ?? []).flatMap((e) => (e.mat === undefined ? [] : [e.mat])))].sort();
+    this.plan = drawing.dress(false, { ...PLAIN }).plan;
+    this.mats = [...new Set((this.plan.fills ?? []).flatMap((e) => (e.mat === undefined ? [] : [e.mat])))].sort();
   }
   /** 브라우저가 글자를 그리지 못해 유니코드 번호로 적은 글이 있다 */
   get coded(): boolean {
     return this.type.coded;
   }
 
-  private dress(scale: number, sized: boolean): Dressed {
+  /** 글자와 치수를 뺀 도면의 범위 */
+  get bare(): Bounds {
+    return this.drawing.bare;
+  }
+  /** 이 축척에서 글자와 치수를 놓은 것 */
+  dress(scale: number, sized: boolean): Dressed {
     const key = `${scale} ${sized}`;
     let d = this.laid.get(key);
     if (!d) this.laid.set(key, (d = this.drawing.dress(sized, this.pen(scale))));
     return d;
   }
-  /** 도면 단위 하나가 종이의 몇 mm인지 */
-  private unit(scale: number): number {
-    const k = this.info.unit.toMetre;
+  /** 도면 단위 하나(m 배율 k)가 종이의 몇 mm인지 */
+  static unit(k: number, scale: number): number {
     return ((k > 0 && Number.isFinite(k) ? k : 1) * 1000) / scale;
   }
-  /** 재질의 이름을 놓은 줄들: [재질 번호, 줄의 왼쪽에서 잰 자리] */
-  private legend(w: number): { i: number; x: number; row: number }[] {
-    let [x, row] = [0, 0];
-    return this.mats.map((name, i) => {
-      const wide = CHIP[0] + 1.5 + Math.min(this.type.wide(name) * 2, w - CHIP[0] - 1.5) + 5;
-      if (x && x + wide - 5 > w) [x, row] = [0, row + 1];
-      const at = { i, x, row };
-      x += wide;
-      return at;
-    });
+  private unit(scale: number): number {
+    return Sheet.unit(this.info.unit.toMetre, scale);
   }
-  /** 도면을 놓을 자리(왼쪽 아래와 크기, mm) */
-  private area(p: Paper): { x: number; y: number; w: number; h: number } {
-    const w = p.w - 2 * (EDGE + INSET);
-    const rows = this.mats.length ? this.legend(w).at(-1)!.row + 1 : 0;
+  /** 재질 줄이 rows개일 때 도면을 놓을 자리(왼쪽 아래와 크기, mm) */
+  static area(p: Paper, rows: number): { x: number; y: number; w: number; h: number } {
     const y = EDGE + TITLE[1] + INSET + (rows ? rows * ROW + 2 : 0);
-    return { x: EDGE + INSET, y, w, h: p.h - EDGE - INSET - y };
+    return { x: EDGE + INSET, y, w: p.w - 2 * (EDGE + INSET), h: p.h - EDGE - INSET - y };
   }
-  private lay(paper: Paper, scale: number, sized: boolean): Laid | null {
-    const { w, h } = this.area(paper);
+  /** 범위 b가 그 자리에 들어가지 않는지(mm는 도면 단위 하나의 종이 길이) */
+  static over(b: Bounds, { w, h }: { w: number; h: number }, mm: number): boolean {
+    return (b[2] - b[0]) * mm > w + 1e-6 || (b[3] - b[1]) * mm > h + 1e-6;
+  }
+  private *lay(paper: Paper, scale: number, sized: boolean): Steps<Laid | null | undefined> {
+    const room = Sheet.area(paper, rowsOf(this.type, this.mats, paper));
+    // 재질의 이름만으로 용지가 차면 어느 축척으로도 놓지 못한다
+    if (!(room.h > 0)) return null;
     const mm = this.unit(scale);
-    const over = (b: readonly number[]): boolean => (b[2]! - b[0]!) * mm > w + 1e-6 || (b[3]! - b[1]!) * mm > h + 1e-6;
-    if (over(this.drawing.bare)) return null;
+    if (Sheet.over(this.bare, room, mm)) return undefined;
     const d = this.dress(scale, sized);
     const b = d.plan.bounds!;
-    return over(b) ? null : { ...d, paper, scale, size: [(b[2] - b[0]) * mm, (b[3] - b[1]) * mm] };
+    return Sheet.over(b, room, mm) ? null : { ...d, paper, scale, size: [(b[2] - b[0]) * mm, (b[3] - b[1]) * mm] };
   }
-  /** 이 용지에 들어가는 가장 큰 흔한 축척. 글자가 자리를 다 쓰면(긴 층 이름) 더 줄여도 들지 않으므로, 선이 들어간 뒤로 열두 단까지만 본다 */
-  private best(paper: Paper, sized: boolean): Laid | null {
-    const { w, h } = this.area(paper);
-    const [x0, y0, x1, y1] = this.drawing.bare;
-    let tries = 0;
-    for (const n of scales(this.feet)) {
-      const mm = this.unit(n);
-      if ((x1 - x0) * mm > w || (y1 - y0) * mm > h) continue;
-      const got = this.lay(paper, n, sized);
-      if (got || ++tries > 12) return got;
-    }
-    return null;
-  }
-
-  /** 고른 대로 놓은 것. 들어가지 않으면 null */
+  /** 고른 대로 놓은 것(fitting) */
   place(ask: SheetAsk): Laid | null {
-    const all = pages(ask).flatMap((p) => (ask.scale ? this.lay(p, ask.scale, ask.sized) : this.best(p, ask.sized)) ?? []);
-    return all.reduce<Laid | null>((a, b) => (a && a.scale <= b.scale ? a : b), null);
+    return finish(fitting<Laid>(ask, this.feet, (...p) => this.lay(...p)));
   }
-  /** 고른 축척으로 들어가지 않을 때: 그 용지에 들어가는 가장 큰 축척으로 놓은 것과, 그 축척으로 들어가는 가장 작은 용지에 놓은 것(없으면 null). 용지는 같은 계열(A · 북미)에서 먼저 찾는다 */
+  /** 고른 축척으로 들어가지 않을 때 권할 것(others) */
   other(ask: SheetAsk): { smaller: Laid | null; larger: Laid | null } {
-    const iso = /^A\d$/.test(ask.paper);
-    let larger: Laid | null = null;
-    for (const [paper] of [true, false].flatMap((same) => PAPERS.filter(([n]) => (/^A\d$/.test(n) === iso) === same))) larger ??= ask.scale ? this.place({ ...ask, paper, way: '' }) : null;
-    return { smaller: this.place({ ...ask, scale: 0 }), larger };
+    return finish(others<Laid>(ask, this.feet, (...p) => this.lay(...p)));
   }
 
   pdf(at: Laid): string {
+    return pdfFile(this.page(at), this.name, this.type.fonts);
+  }
+  /** 뷰어의 제목에 보일 이름 */
+  get name(): string {
+    return `${this.info.file} - ${this.info.title}`;
+  }
+  /** 쪽 하나. among은 한 파일에 묶을 때 다른 쪽들과 맞추는 것 */
+  page(at: Pick<Laid, 'paper' | 'scale' | 'plan'>, among?: Among): Page {
     const page = new Page(at.paper.w, at.paper.h);
-    this.frame(page, at);
-    const { x, y, w, h } = this.area(at.paper);
+    const tones = among?.tones ?? this.mats;
+    this.frame(page, at, tones, among?.leaf);
+    const { x, y, w, h } = Sheet.area(at.paper, among?.rows ?? rowsOf(this.type, this.mats, at.paper));
     const mm = this.unit(at.scale);
     const b = at.plan.bounds!;
-    const [cx, cy] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
-    this.draw(page, at.plan, (u, v) => [x + w / 2 + (u - cx) * mm, y + h / 2 + (v - cy) * mm], mm);
-    return pdfFile(page, `${this.info.file} - ${this.info.title}`, this.type.fonts);
+    const [cx, cy] = among?.middle ?? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+    this.draw(page, at.plan, (u, v) => [x + w / 2 + (u - cx) * mm, y + h / 2 + (v - cy) * mm], mm, tones);
+    return page;
   }
 
   /** 도면. 뒤에 그린 것이 위에 놓인다 */
-  private draw(page: Page, d: PlanCut, go: (x: number, y: number) => [number, number], mm: number): void {
+  private draw(page: Page, d: PlanCut, go: (x: number, y: number) => [number, number], mm: number, tones: readonly string[]): void {
     const on = (p: readonly number[]): number[] => {
       const out: number[] = [];
       for (let i = 0; i + 1 < p.length; i += 2) out.push(...go(p[i]!, p[i + 1]!));
@@ -230,7 +283,7 @@ export class Sheet {
     page.pen(THIN, [], 0.35);
     for (const e of d.beyond ?? []) lines(e.lines);
     if (said.length) blank(said);
-    for (const e of d.fills ?? []) for (const r of e.regions) this.region(page, r.map(on), e.mat === undefined ? { tone: BODY, slope: 0 } : fillOf(this.mats.indexOf(e.mat)));
+    for (const e of d.fills ?? []) for (const r of e.regions) this.region(page, r.map(on), e.mat === undefined ? { tone: BODY, slope: 0 } : fillOf(tones.indexOf(e.mat)));
     page.pen(THIN, DASHED, 0.35);
     for (const e of d.overhead ?? []) lines(e.lines);
     page.pen(THIN);
@@ -263,7 +316,7 @@ export class Sheet {
   }
 
   /** 테두리 · 표제란 · 재질의 이름 */
-  private frame(page: Page, { paper, scale }: Laid): void {
+  private frame(page: Page, { paper, scale }: Pick<Laid, 'paper' | 'scale'>, tones: readonly string[], leaf?: Among['leaf']): void {
     const { type, info } = this;
     const [x1, y0] = [paper.w - EDGE, EDGE];
     const [left, top, half] = [x1 - TITLE[0], y0 + TITLE[1], y0 + TITLE[1] / 2];
@@ -283,23 +336,26 @@ export class Sheet {
       type.draw(page, label, [x + 1.5, y + 6], 1.5);
       type.draw(page, type.fit(value, (wide - 3) / 2.2), [x + 1.5, y + 1.9], 2.2);
     };
-    const mid = left + Math.round((right - left) / 2);
+    const end = right - (leaf ? 16 : 0);
+    const mid = left + Math.round((end - left) / 2);
     cell(left, half, mid - left, uiText('파일'), info.file);
-    cell(mid, half, right - mid, uiText('도면'), info.title);
+    cell(mid, half, end - mid, uiText('도면'), info.title);
+    if (leaf) cell(end, half, 16, uiText('쪽'), leaf.join('/'));
     let x = left;
-    for (const [wide, label, value] of [[this.feet ? 38 : 22, uiText('축척'), scaleText(scale, this.feet)], [16, uiText('용지'), paper.name], [24, uiText('날짜'), info.date], [20, uiText('치수 단위'), info.unit.name]] as const) {
+    for (const [wide, label, value] of [[this.feet ? 38 : 22, uiText('축척'), scaleText(scale, this.feet)], [16, uiText('용지'), paper.name], [24, uiText('날짜'), info.date], [20, uiText('치수 단위'), isFoot(info.unit.toMetre) ? `ft-in (1/${FINEST}")` : info.unit.name]] as const) {
       cell(x, y0, wide, label, value);
       x += wide;
     }
     page.line([x, y0], [x, half]);
     this.ruler(page, [x + 3, y0 + 3], right - x - 6, scale);
-    this.legend(this.area(paper).w).forEach(({ i, x: at, row }) => {
+    const { w } = Sheet.area(paper, 0);
+    legendOf(type, this.mats, paper).forEach(({ i, x: at, row }) => {
       const [u, v] = [EDGE + INSET + at, top + INSET + row * ROW];
       const box = [u, v, u + CHIP[0], v, u + CHIP[0], v + CHIP[1], u, v + CHIP[1]];
-      this.region(page, [box], fillOf(i));
+      this.region(page, [box], fillOf(tones.indexOf(this.mats[i]!)));
       page.pen(THIN);
       page.poly(box, true);
-      type.draw(page, type.fit(this.mats[i]!, (this.area(paper).w - CHIP[0] - 1.5) / 2), [u + CHIP[0] + 1.5, v + 0.5], 2);
+      type.draw(page, type.fit(this.mats[i]!, (w - CHIP[0] - 1.5) / 2), [u + CHIP[0] + 1.5, v + 0.5], 2);
     });
   }
   /** 방위: 북쪽을 가리키는 화살과 N */
