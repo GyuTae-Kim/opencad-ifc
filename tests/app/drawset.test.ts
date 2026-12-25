@@ -147,6 +147,21 @@ it('층을 빼도 같은 층은 같은 번호이고, 없는 층과 평면에 번
   expect([only.names, only.pages[0]!.links.map((l) => l.to)]).toEqual([['A-001 도면 목록', 'A-601 창호표'], [1]]);
 });
 
+it('표제란에 더 적은 것(95차)은 모든 쪽에 있고 DXF의 배치에서도 같다. 왼쪽에 자리가 없는 세로 용지에서는 도면의 자리를 줄여 위에 한 줄을 더한다', async () => {
+  const more = { work: '한강로 집', author: '아무개', logo: { w: 30, h: 10, rings: [[0, 0, 10, 0, 10, 10, 0, 10], [3, 3, 3, 7, 7, 7, 7, 3], [15, 2, 30, 2, 30, 8, 15, 8]] } };
+  for (const way of ['wide', 'tall'] as const) {
+    const [paper] = papersOf({ paper: 'A4', way, titled: true });
+    const { pages, dxf, set, pack } = await bind([], ['joinery', 'rooms'], { more, laid: DrawSet.bare(paper!), seq: ['rooms', 'joinery'] });
+    expect([paper!.foot, pack.tables.map((t) => t.placed.paper.foot), pages.map((p) => [cell(p, '공사 이름'), cell(p, '설계자')])]).toEqual([way === 'tall' ? 9 : undefined, pack.tables.map(() => (way === 'tall' ? 9 : undefined)), pages.map(() => ['한강로 집', '아무개'])]);
+    // 로고의 구멍은 비어 있다: 채움 하나에 고리가 셋이다
+    const top = 10 + 17 + (way === 'tall' ? 9 : 0);
+    expect(pages.every((p) => p.marks.some((m) => !isText(m) && m.fill && m.at.length === 3 && m.at.flat().every(([x, y]) => x > 10 && y > 10 && y < top)))).toBe(true);
+    // 표와 목록은 표제란에 걸리지 않는다
+    expect(pages.flatMap((p) => p.marks.filter(isText).filter((t) => /^(D1|W1|101|201)$/.test(t.text) && t.at[1] < top))).toEqual([]);
+    expect((await dxf()).layouts.flatMap((l, i) => unlike(pages[i]!, l, (t) => set.type.wide(t)).bad)).toEqual([]);
+  }
+});
+
 it('줄이 많은 목록은 여러 쪽이고, 어느 쪽에도 넘치지 않는다. 긴 이름은 줄이지 않고 꺾고 여러 장인 도면은 첫 쪽과 끝 쪽을 적는다', () => {
   const paper = papersOf({ paper: 'A4', way: 'wide' })[0]!;
   const rows = Array.from({ length: 60 }, (_, i) => ({ no: `A-${101 + i}`, name: i === 7 ? '아주 긴 층 이름 '.repeat(20).trim() : `${i + 1}층`, scale: '1:100', pages: i === 59 ? 3 : 1 }));

@@ -35,8 +35,8 @@ const unit = (a: Readonly<V3>): V3 => ((l) => [a[0] / l, a[1] / l, a[2] / l] as 
 const boxOf = (l: readonly number[]): [number, number, number, number] => l.reduce((b, v, i) => ((b[i % 2] = Math.min(b[i % 2]!, v)), (b[2 + (i % 2)] = Math.max(b[2 + (i % 2)]!, v)), b), [Infinity, Infinity, -Infinity, -Infinity] as [number, number, number, number]);
 const pairs = (l: readonly number[]): P2[] => l.flatMap((x, i): P2[] => (i % 2 ? [] : [[x, l[i + 1]!]]));
 
-/** 고르게 나눈 원이면 꼭짓점이 놓인 원의 지름 */
-function roundOf(l: readonly number[]): number | null {
+/** 고르게 나눈 원이면 꼭짓점이 놓인 원의 지름. slack은 점의 자리의 반올림(m) */
+function roundOf(l: readonly number[], slack = 0): number | null {
   const p = pairs(l);
   if (p.length < ROUND) return null;
   // 고르지 않게 나뉘었어도(두 개구부 사이) 원이면 되게 서로 먼 세 점에서
@@ -46,7 +46,7 @@ function roundOf(l: readonly number[]): number | null {
   const [a, b, c] = [ax * ax + ay * ay, bx * bx + by * by, cx * cx + cy * cy];
   const [x, y] = [(a * (by - cy) + b * (cy - ay) + c * (ay - by)) / d, (a * (cx - bx) + b * (ax - cx) + c * (bx - ax)) / d];
   const r = p.reduce((s, q) => s + Math.hypot(q[0] - x, q[1] - y), 0) / p.length;
-  if (p.some((q) => Math.abs(Math.hypot(q[0] - x, q[1] - y) - r) > Math.max(1e-5, EVEN * r))) return null;
+  if (p.some((q) => Math.abs(Math.hypot(q[0] - x, q[1] - y) - r) > Math.max(1e-5, EVEN * r, slack))) return null;
   const turn = p.map((q) => Math.atan2(q[1] - y, q[0] - x)).sort((m, n) => m - n);
   return turn.every((t, i) => (i ? t - turn[i - 1]! : t + 2 * Math.PI - turn[turn.length - 1]!) < (2 * Math.PI) / (ROUND - 1)) ? 2 * r : null;
 }
@@ -58,15 +58,15 @@ function rings(loops: readonly number[][]): { outer: number[]; hole?: number[]; 
   const hole = rest.find(inside);
   return { outer, ...(hole ? { hole } : {}), alone: rest.every(inside) };
 }
-/** 단면의 꼴과 바깥 치수 */
-export function faceOf({ loops, w: wide, h: high }: Pick<FrameSection, 'loops' | 'w' | 'h'>): Pick<Required<ServiceShape>, 'form' | 'w' | 'h'> & Pick<ServiceShape, 'rim' | 'wall'> {
+/** 단면의 꼴과 바깥 치수. slack은 화면에 그린 그물에서 잴 때(95차 — mouthgauge.ts)의 반올림 */
+export function faceOf({ loops, w: wide, h: high }: Pick<FrameSection, 'loops' | 'w' | 'h'>, slack = 0): Pick<Required<ServiceShape>, 'form' | 'w' | 'h'> & Pick<ServiceShape, 'rim' | 'wall'> {
   const { outer, hole, alone } = rings(loops);
   if (!alone) return { form: 'open', w: wide, h: high };
   const [a, b] = [boxOf(outer), hole && boxOf(hole)];
   const [w, h] = [a[2] - a[0], a[3] - a[1]];
   const size = Math.abs(loopArea(outer));
-  const round = roundOf(outer);
-  const inner = hole && roundOf(hole);
+  const round = roundOf(outer, slack);
+  const inner = hole && roundOf(hole, slack);
   const gaps = round !== null ? (inner ? [(round - inner) / 2] : []) : b ? [b[0] - a[0], b[1] - a[1], a[2] - b[2], a[3] - b[3]] : [];
   const wall = gaps.length && gaps.every((v) => Math.abs(v - gaps[0]!) <= SAME) ? { wall: gaps.reduce((s, v) => s + v, 0) / gaps.length } : {};
   if (round !== null) return { form: 'round', w: round, h: round, rim: Math.PI * round, ...wall };

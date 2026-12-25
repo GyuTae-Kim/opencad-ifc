@@ -3,7 +3,7 @@
  * 「맞춤」은 한 장에 다 들어가는 가장 큰 축척(1:50 ~ 1:400)이고, 한 장에 들어가지 않으면 1:200부터 여러 장이다
  */
 import type { ExpressId, ModelIndexData } from '../contracts';
-import { RoomGroups } from './areagroups';
+import { RoomGroups, type GroupRoom } from './areagroups';
 import type { AreasFound } from './areajobs';
 import { AREA_PEN, AreaBoard, type AreaCounts } from './areasheet';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
@@ -133,7 +133,10 @@ export function saveAreas(app: BoardApp): void {
     },
   });
 }
-/** 도면 묶음에 넣을 표: 기억해 둔 묶음을 함께 쓴다 */
-export async function areasBound(found: AreasFound | null, host: CutHost, unit: ModelIndexData['lengthUnit']): Promise<BoardMade | { why: string }> {
-  return areasMade(found, unit, host.over, found ? (await RoomGroups.open(host, found)).of : undefined);
+/** 도면 묶음에 넣을 표: 기억해 둔 묶음을 함께 쓴다. given은 틀에 적힌 묶음(95차)이고, 두 곳에 다 있으면 틀의 것이다 */
+export async function areasBound(found: AreasFound | null, host: CutHost, unit: ModelIndexData['lengthUnit'], given?: (rooms: readonly GroupRoom[]) => ReadonlyMap<ExpressId, string> | undefined): Promise<BoardMade | { why: string }> {
+  if (!found) return areasMade(null, unit);
+  const { of, rooms } = await RoomGroups.open(host, found);
+  const more = given?.(rooms);
+  return areasMade(found, unit, host.over, more ? new Map([...of, ...more]) : of);
 }

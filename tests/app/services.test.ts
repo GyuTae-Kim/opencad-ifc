@@ -126,6 +126,29 @@ it('계통과 층으로 나눈 것을 더하면 품목의 양이다. 계통 둘�
   expect(rows.find((r) => r[1] === '유리솜 · 두께 25 · Ø114.3')!.slice(-6)).toEqual(['유리솜', 'Ø164.3', '', '25', 'IfcCovering', '']);
 });
 
+it('이음쇠끼리 맞댄 입구는 형상에서 재되 소켓의 바깥을 관의 크기로 적지 않고, 호칭이 일부에만 적힌 같은 관은 한 줄이다(95차)', async () => {
+  const pipe = (y: number, a: number, b: number, d: number, more: Partial<Item> = {}): Item => ({ ...at(y, a, b), sec: { d }, stuff: 'S', systems: ['급수'], ...more });
+  /** x를 따라 놓은 이음쇠: [처음, 가운데, 끝]과 앞뒤의 지름 */
+  const fit = (pre: string, y: number, [a, m, b]: P3, d: number, e = d): Item => ({ cls: FIT, pre, stuff: 'S', systems: ['급수'], pieces: [[[a, y, 2500], [m, y, 2500], { d }], [[m, y, 2500], [b, y, 2500], { d: e }]] });
+  const nominal = { props: { NominalDiameter: 50 } };
+  const joined = await open([
+    // 114.3에서 60.3으로 줄였다가 엘보 둘을 지나 다시 늘림: 60.3의 관은 없다
+    pipe(0, 0, 1000, 114.3), fit('TRANSITION', 0, [1000, 1100, 1200], 114.3, 60.3), fit('BEND', 0, [1200, 1300, 1400], 60.3), fit('BEND', 0, [1400, 1500, 1600], 60.3), fit('TRANSITION', 0, [1600, 1700, 1800], 60.3, 114.3), pipe(0, 1800, 3000, 114.3),
+    // 소켓(바깥 58)인 엘보 둘은 관(48.3)의 크기로, 작은 쪽의 관이 없는 소켓 리듀서는 모르는 것으로
+    pipe(1000, 0, 1000, 48.3), fit('BEND', 1000, [980, 1100, 1200], 58), fit('BEND', 1000, [1200, 1300, 1420], 58), pipe(1000, 1400, 2000, 48.3),
+    pipe(2000, 0, 1000, 48.3), fit('TRANSITION', 2000, [980, 1100, 1200], 58, 32), fit('BEND', 2000, [1200, 1300, 1400], 32),
+    // 같은 계통의 하나는 호칭이 없고, 다른 계통의 것과 호칭이 둘로 갈린 것은 따로 둔다
+    pipe(3000, 0, 1000, 60.5, nominal), pipe(3500, 0, 1000, 60.5), pipe(4000, 0, 1000, 60.5, { systems: ['배수'] }),
+    pipe(5000, 0, 1000, 76.3, nominal), pipe(5500, 0, 1000, 76.3, { props: { NominalDiameter: 65 } }), pipe(6000, 0, 1000, 76.3),
+  ]);
+  const got = (await new Counted(hostOf(joined)).services(() => false))!;
+  expect([got.faced, say(boardOf(got, joined)).filter((s) => !/Ø(114.3|48.3) 길이/.test(s)).map((s) => s.replace(/ 겉넓이.*/, ''))]).toEqual([8, [
+    'S · Ø60.5 길이 1', 'S · Ø60.5, 호칭 50(일부에만 적힘) 길이 2', 'S · Ø76.3 길이 1', 'S · Ø76.3, 호칭 50 길이 1', 'S · Ø76.3, 호칭 65 길이 1',
+    '배관 · 엘보 · S 개수 1 | 크기를 모르는 입구가 있는 것 1개', '배관 · 엘보 · Ø48.3 · S 개수 2', '배관 · 엘보 · Ø60.3 · S 개수 2',
+    '배관 · 리듀서 · Ø48.3 · S 개수 1 | 크기를 모르는 입구가 있는 것 1개', '배관 · 리듀서 · Ø114.3 × Ø60.3 · S 개수 2',
+  ]]);
+});
+
 it('단위와 돌린 자리와 옛 판본이 달라도, 두 파일로 나눠 겹쳐도 같다', async () => {
   const feet = await open(PLANT.map(({ typed: _, ...x }) => x), { unit: 'ft', turn: 30, at: [2e8, 5e8, 4e4] });
   const got = (await new Counted(hostOf(feet)).services(() => false))!;

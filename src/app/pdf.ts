@@ -39,8 +39,8 @@ export class Page {
   line(a: P2, b: P2): void {
     this.poly([...a, ...b]);
   }
-  /** 닫힌 꺾은선들을 채운다(겹친 데는 빈다 — 구멍과 글자의 속) */
-  fill(rings: readonly (readonly number[])[]): void {
+  /** 닫힌 꺾은선들을 채운다(겹친 데는 빈다 — 구멍과 글자의 속). whole은 고리들이 한 그림인지(95차 로고 — DXF의 배치에서만 가린다) */
+  fill(rings: readonly (readonly number[])[], _whole?: boolean): void {
     if (rings.length) this.put(`${rings.map(ring).join('\n')}\nf*`);
   }
   /** 닫힌 꺾은선들의 속에 빗금을 긋는다(그 속만 보이게 가린다). slope 1은 오른쪽 위로, -1은 오른쪽 아래로, gap은 가로로 잰 사이. 자리는 쪽에서 정해져 이웃한 채움의 빗금이 이어진다 */
