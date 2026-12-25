@@ -11,7 +11,7 @@ import type { ExpressId, GridLines, ModelIndexData } from '../contracts';
 import type { ModelClient } from './client';
 import { DrawFiles, type Drafts } from './drawfiles';
 import { cutDxf, drawCut, floorsOf, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
-import { fileOf } from './plancut';
+import { fileOf, ownId } from './plancut';
 import type { SceneBuilder } from './scene';
 import { planCutZ } from './section';
 import type { TreeModel } from './tree';
@@ -70,9 +70,24 @@ function waysOf({ tree, builder, vis, client, over: all }: CutHost, job: DxfJob,
 /** 요소가 어느 층에 들었는지(겹친 파일의 것까지) */
 const floorsIn = ({ index, tree, over }: CutHost): Floors => (over ? over.floorsWith(floorsOf(index.storeys, tree)) : floorsOf(index.storeys, tree));
 
+/** 층 평면에 고르는 것(78차): 절단 높이 위의 설비, 방 안의 치수 */
+export interface PlanMore {
+  ceiling?: boolean;
+  inside?: boolean;
+}
 /** 화면에 켜 둔 도면을 DXF로(sized면 치수까지) */
-export const jobDxf = (host: CutHost, job: DxfJob, layered: boolean, sized: boolean, stopped: () => boolean): Promise<{ text: string; counts: DrawingCounts } | null> =>
-  cutDxf(...waysOf(host, job, layered, stopped), sized, floorsIn(host));
+export const jobDxf = (host: CutHost, job: DxfJob, layered: boolean, sized: boolean, stopped: () => boolean, more: PlanMore = {}): Promise<{ text: string; counts: DrawingCounts } | null> =>
+  cutDxf(...waysOf(host, job, layered, stopped), sized, floorsIn(host), more.ceiling, more.inside);
+
+/** 화면에 켜 둔 층 평면에 설비 요소가 있는지(78차 — 그릴 것이 없을 때 천장 설비를 켜 보라고 말하려고) */
+export async function servicesIn(host: CutHost, job: DxfJob): Promise<boolean> {
+  const [scene, include, , , , symbols] = waysOf(host, job, false, () => false);
+  if (!symbols) return false;
+  const by = new Map<number, ExpressId[]>();
+  for (const id of scene.products.keys()) if (include(id)) by.get(fileOf(id))?.push(ownId(id)) ?? by.set(fileOf(id), [ownId(id)]);
+  for (const [file, ids] of by) if ((await symbols(Uint32Array.from(ids), file))?.services?.length) return true;
+  return false;
+}
 
 /** PDF의 쪽이 될 수 있는 도면 하나 */
 export interface SheetPick {
@@ -87,7 +102,7 @@ export interface SheetPick {
   other: boolean;
   /** 이 층에서 사용자가 따로 숨겨 뺀 요소의 수(켜지 않은 층만) */
   hidden: number;
-  draw: (layered: boolean, stopped: () => boolean) => Promise<Drawing | null>;
+  draw: (layered: boolean, stopped: () => boolean, ceiling?: boolean) => Promise<Drawing | null>;
 }
 /** 화면의 상태: 켜 둔 층 평면의 층, 고른 것이나 찾은 것만 보는 중인지, 도면을 돌린 각, 층마다 그릴 격자 */
 export interface CutView {
@@ -125,7 +140,7 @@ export function sheetPicks(host: CutHost, view: CutView, now: DxfJob | null, sur
       on: sure ? here : true,
       other: !here,
       hidden: own ? [...vis.hidden].filter((id) => own.ids.has(id) && builder.products.has(id) && !vis.classHidden(id)).length : 0,
-      draw: (layered, stopped) => drawCut(...waysOf(host, job, layered, stopped, own), floors),
+      draw: (layered, stopped, ceiling) => drawCut(...waysOf(host, job, layered, stopped, own), floors, ceiling),
     };
   });
   if (now && !now.symbols) picks.push({ job: now, on: sure, other: false, hidden: 0, draw: (layered, stopped) => drawCut(...waysOf(host, now, layered, stopped), floors) });
