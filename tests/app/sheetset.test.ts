@@ -81,6 +81,27 @@ describe('한 건물의 층들', () => {
     expect([smaller!.scale, larger!.paper.name, smaller!.leaves.length]).toEqual([30, 'A2', 2]);
   });
 
+  it('이름이 긴 단면 하나가 들어가지 않으면 다음 축척에서는 그것부터 본다: 층마다 글자를 다시 놓지 않는다(84차)', async () => {
+    const watch = { stopped: () => false, tell: () => undefined };
+    const dressed: string[] = [];
+    // 단면의 글이 1:200까지 용지보다 넓다
+    const list = leavesOf(o, cutX(o, 5)).map((l): Leaf => ({ ...l, draw: async (s) => {
+      const d = (await l.draw(s))!;
+      return { ...d, *dressing(...how: Parameters<typeof d.dressing>) {
+        const got = yield* d.dressing(...how);
+        const scale = how[1] ? how[1].size * 80 : 0;
+        if (scale) dressed.push(`${l.name} ${scale}`);
+        return l.name === '단면' && scale && scale < 199 ? { ...got, plan: { ...got.plan, bounds: [-1e6, 0, 1e6, 1] as [number, number, number, number] } } : got;
+      } };
+    } }));
+    const set = new SheetSet(o.index.lengthUnit, boxes);
+    const drawn = await drive(set.survey(list, watch), watch.stopped);
+    const at = await drive(set.place(drawn, ask({ way: 'wide' }), watch), watch.stopped);
+    const [floors, cuts] = [(s: string) => !s.startsWith('단면'), (s: string) => s.startsWith('단면')].map((f) => dressed.filter(f).length);
+    // 층은 처음 본 축척과 마지막 축척에서만
+    expect([at!.scale, floors, cuts! > 3, at!.counts.length]).toEqual([200, 4, true, 3]);
+  });
+
   it('그만두면 하던 일을 그치고, 만들던 도면은 다음에 다시 만든다', async () => {
     let stop = false;
     const made: string[] = [];

@@ -4,12 +4,12 @@
  * 재는 셈은 roomdims.test.ts와 ducttags.test.ts, 겉선은 ceiling.test.ts, 종류를 묶는 것은 joinery.test.ts
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CEILING_HINT, IfcApp, INSIDE_HINT, JOINERY_HINT, MARKS_HINT, readBytes, ROOMS_HINT, TAGS_HINT, WALL_MARKS_HINT, WALLS_HINT } from '../../src/app/app';
+import { CEILING_HINT, IfcApp, INSIDE_HINT, JOINERY_HINT, MARKS_HINT, readBytes, ROOMS_HINT, SET_HINT, TAGS_HINT, WALL_MARKS_HINT, WALLS_HINT } from '../../src/app/app';
 import { CEILING_TIP, PLAN_DXF_EMPTY } from '../../src/app/dxf';
 import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
 import { asViewer, client, file, Seen3d, type Opts, type Part } from './house';
-import { isText, readPdf, type PdfPath } from './pdfread';
+import { isText, readBook, readPdf, type PdfPath } from './pdfread';
 
 const DUCT: Part = { g: 6, cls: 'IFCDUCTSEGMENT', at: [1000, 2000, 2500], size: [5000, 400, 300] };
 const HOUSE: Part[] = [
@@ -262,4 +262,37 @@ it('벽 종류표를 같은 창에서 PDF · DXF · CSV로 저장하고, 같은 
   await open([DUCT], '설비.ifc');
   await show();
   expect([told(), primary().disabled]).toEqual(['벽(IfcWall)이 없어 벽 종류표를 만들 수 없습니다.', true]);
+});
+
+it('층과 표를 골라 한 PDF로 묶는다. 번호는 처음부터 켜져 있고, 몇 장인지 먼저 말하고, 고른 것은 층 평면의 창과 따로 기억한다(84차)', async () => {
+  const open = start();
+  await open(HOUSE, '집.ifc');
+  const told = (): string => document.querySelector('.sheet-dlg .told')!.textContent!;
+  const primary = (): HTMLButtonElement => document.querySelector('.sheet-dlg button.primary')!;
+  const lists = (): string[][] => [...document.querySelectorAll('.sheet-dlg .leaf-list')].map((l) => [...l.querySelectorAll('label')].map((x) => `${x.querySelector('input')!.checked ? '*' : ''}${x.querySelector('span')!.textContent}`));
+  const tick = (label: string): HTMLInputElement => [...document.querySelectorAll('.sheet-dlg label.inline')].find((l) => l.querySelector('span')?.textContent === label)!.querySelector('input')!;
+  const show = async (label: string): Promise<void> => {
+    item(label).click();
+    await until(() => !!document.querySelector('.sheet-dlg') && !primary().disabled);
+  };
+  expect(item('도면 묶음 PDF로 저장').title).toBe(SET_HINT);
+  await show('도면 묶음 PDF로 저장');
+  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층'], ['*창호표', '*방 마감표', '*벽 종류표']], true, true]);
+  // 2층에는 그릴 것이 없고, 문과 창이 없다
+  expect(told()).toMatch(/^A3 가로 · 1:30 모두 4장입니다: 도면 목록 1장, 도면 1장, 표 2장\.문과 창이 없어 창호표를 만들지 않았습니다\.표는 파일의 모든 층을 셉니다\. 이 묶음에 평면이 없는 층: 2층그릴 것이 없어 뺀 도면: 2층/);
+  tick('방 마감표').click();
+  await until(() => told().includes('모두 3장입니다'));
+  primary().click();
+  await until(() => !document.querySelector('.sheet-dlg'));
+  const { names, pages } = readBook(await text());
+  expect([saves.at(-1)!.name, names, pages[0]!.links.map((l) => l.to), toasts().at(-1)]).toEqual(['집-drawing-set.pdf', ['A-001 도면 목록', 'A-101 1층', 'A-603 벽 종류표'], [1, 2], '3장짜리 PDF를 저장했습니다(A3 가로, 1:30).']);
+
+  // 층 평면의 창은 전처럼 번호가 꺼져 있다. 아무것도 고르지 않으면 저장하지 못한다
+  await show('층 평면 PDF로 저장');
+  expect([lists().length, tick('벽 번호 넣기').checked]).toEqual([1, false]);
+  document.querySelector<HTMLButtonElement>('.sheet-dlg button:not(.primary):not(.mini)')!.click();
+  await show('도면 묶음 PDF로 저장');
+  for (const l of ['창호표', '방 마감표', '벽 종류표']) tick(l).click();
+  [...document.querySelectorAll<HTMLButtonElement>('.sheet-dlg .mini')].at(-1)!.click();
+  expect([told(), primary().disabled]).toEqual(['저장할 도면을 하나 이상 고르세요.', true]);
 });

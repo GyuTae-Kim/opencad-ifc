@@ -35,8 +35,21 @@ export interface House {
   storeys: { name: string; z: number }[];
   types: TypeRow[];
   walls: WallRow[];
+  /** 벽과 상관없이 놓은 상자(문 · 창 · 기둥): 벽과 같은 자리의 적는 법. parts면 형상을 두 부품에 나눠 적는다 */
+  fits?: FitRow[];
 }
-export function wallIfc({ storeys, types, walls }: House, { unit = 'mm', turn = 0, at = [0, 0, 0] as V3 }: { unit?: 'mm' | 'm' | 'ft'; turn?: number; at?: V3 } = {}): string {
+export interface FitRow {
+  storey: number;
+  p: P2;
+  turn?: number;
+  long: number;
+  thick: number;
+  z?: number;
+  high: number;
+  cls: string;
+  parts?: boolean;
+}
+export function wallIfc({ storeys, types, walls, fits = [] }: House, { unit = 'mm', turn = 0, at = [0, 0, 0] as V3 }: { unit?: 'mm' | 'm' | 'ft'; turn?: number; at?: V3 } = {}): string {
   const lines: string[] = [];
   const add = (t: string): string => `#${lines.push(`#${lines.length + 1}=${t};`)}`;
   const k = { mm: 1, m: 1e-3, ft: 1 / 304.8 }[unit];
@@ -84,6 +97,14 @@ export function wallIfc({ storeys, types, walls }: House, { unit = 'mm', turn = 
     if (t?.material) add(`IFCRELASSOCIATESMATERIAL(${id()},$,$,$,(${own}),${matter(t.material)})`);
     if (t?.reference) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'Pset_WallCommon',$,(${add(`IFCPROPERTYSINGLEVALUE('Reference',$,IFCIDENTIFIER(${S(t.reference)}),$)`)}))`)})`);
     if (w.said) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCELEMENTQUANTITY(${id()},$,'Qto_WallBaseQuantities',$,$,(${Object.entries(w.said).map(([q, v]) => add(/Area/.test(q) ? `IFCQUANTITYAREA('${q}',$,$,${R(v)},$)` : /Volume/.test(q) ? `IFCQUANTITYVOLUME('${q}',$,$,${R(v)},$)` : `IFCQUANTITYLENGTH('${q}',$,$,${L(v)},$)`))}))`)})`);
+  }
+  for (const { storey, p: at, turn: deg, long, thick, z = 0, high, cls, parts } of fits) {
+    const p = add(`IFCLOCALPLACEMENT(${floors[storey]!.p},${axis([...at, 0], deg)})`);
+    const box = (x: number, wide: number): string => shape(prism([[x, 0], [x + wide, 0], [x + wide, thick], [x, thick]], z, high));
+    const tail = { IFCDOOR: ',$,$,$,$', IFCWINDOW: ',$,$,$,$' }[cls] ?? '';
+    const own = add(`${cls}(${id()},$,$,$,$,${p},${parts ? '$' : box(0, long)},$,$${tail})`);
+    floors[storey]!.kids.push(own);
+    if (parts) add(`IFCRELAGGREGATES(${id()},$,$,$,${own},(${[0, long / 2].map((x) => add(`IFCMEMBER(${id()},$,$,$,$,${p},${box(x, long / 2)},$,$)`))}))`);
   }
   for (const f of floors) if (f.kids.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${id()},$,$,$,(${f.kids}),${f.id})`);
   return `ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nFILE_NAME('a.ifc','2026-12-25T00:00:00',(''),(''),'','','');\nFILE_SCHEMA(('IFC4'));\nENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;

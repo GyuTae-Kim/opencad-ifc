@@ -124,7 +124,8 @@ import { degText } from './sectionturn';
 import type { TreeModel } from './tree';
 import { frameOf, intoFrame, levelFrame, turnCut, turnElements } from './turnedcut';
 import { wallsOf, wallSurvey } from './walldims';
-import { wallMarks, type WallMarkSource } from './wallmarks';
+import { wallMarks } from './wallmarks';
+import type { WallMarkSource } from './wallruns';
 
 /** 절단 높이와 그 아래에 그릴 형상이 없을 때(빈 도면을 저장하지 않는다). 19차: 잘린 형상이 없어도 아래로 보이는 모서리가 있으면 저장한다 */
 export const PLAN_DXF_EMPTY = '이 층의 절단 높이(바닥 + 1.2 m)와 그 아래에 보이는 형상이 없어 DXF를 만들지 않았습니다.';
@@ -254,6 +255,7 @@ export const typesText = (c: MarkCounts | null): ['info' | 'warn', string][] =>
     ? [['warn', '해석 기능이 멈춰 벽을 묻지 못했습니다. 벽 번호를 붙이지 않았습니다.']]
     : [
         c.said ? ['info', `벽 번호 ${fmtCount(c.said)}개를 붙였습니다. 벽 종류표와 같은 번호이고, 이어진 같은 종류의 벽에는 하나만 붙습니다.`] : ['info', '이 도면에 번호를 붙일 벽이 없습니다.'],
+        ...(c.once ? [['info', `그 가운데 ${fmtCount(c.once)}개는 문이나 창을 사이에 두고 같은 줄로 이어진 벽들에 하나만 붙인 것입니다.`] as ['info', string]] : []),
         ...(c.unseen ? [['info', `이 층의 벽 ${fmtCount(c.unseen)}개는 절단 높이에 걸리지 않거나 형상이 없어 번호를 붙이지 않았습니다.`] as ['info', string]] : []),
         ...(c.tight ? [['warn', `벽 ${fmtCount(c.tight)}곳은 자리가 없어 번호를 붙이지 않았습니다.`] as ['warn', string]] : []),
       ];
@@ -1235,7 +1237,7 @@ export async function drawCut(
     return yield* roomDims({ ...plan, fills, grids: cut.grids?.length ? gridAxes(cut.grids, cut) : undefined }, yield* wallsIn(), said_?.list ?? []);
   });
   const marker = onceEven(() => joineryMarks({ ...plan, fills }, cut, F, marks!, include));
-  const typer = onceEven(() => wallMarks({ ...plan, fills }, cut, types!, include));
+  const typer = onceEven(() => wallMarks({ ...plan, fills }, cut, F, types!, include));
   let heights: ReturnType<typeof levelSurvey> | undefined;
   // 숨긴 이음쇠도 덕트의 끝을 말한다
   const tagger = onceEven(() => ductTags(services, gather((id) => !include(id) && PIECE.test(layer(id))), { ...plan, fills }, cut, cut.z - PLAN_CUT_HEIGHT, digits));

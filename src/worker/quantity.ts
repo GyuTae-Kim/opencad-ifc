@@ -418,8 +418,9 @@ export class QuantityBook {
       if (s && now?.is.volume !== undefined) (whole = s), (g = now);
     }
     const at = plus(opts.shift, this.geom.shift, -1);
-    const n = !g.bent && g.is.face !== undefined ? g.plate?.n : undefined;
-    const box = n || g.bent ? undefined : this.slim(whole ?? net, made.job, layers);
+    const seen = !g.bent && g.is.face !== undefined ? g.plate?.n : undefined;
+    const box = g.bent || (seen && !layers.length) ? undefined : this.slim(whole ?? net, made.job, layers, seen);
+    const n = box ? undefined : seen;
     const cuts = own[0] === id ? this.seats(id)?.cuts : undefined;
     const way = cuts && this.wayOf(moveCuts(cuts, plus(this.spot(id), this.geom.shift, -1)), plus(at, [0, 1, 2].map((k) => (net.box[k]! + net.box[k + 3]!) / 2) as V3));
     return {
@@ -431,8 +432,9 @@ export class QuantityBook {
       ...(way ? { way } : {}),
     };
   }
-  /** 넓은 면으로 두께의 방향을 정하지 못한 짧은 벽과, 사이가 빈 두 장으로 된 벽: 배치의 가로 두 축으로 잰 네모를 거의 채우거나, 켜의 합과 두께가 맞거나, 입체마다 벽의 길이와 높이를 다 덮은 판이면 켜의 합과 맞는 쪽이나 얇은 쪽 */
-  private slim(s: Shape, { world: m }: ProductJob, layers: WallFact['layers']): V3 | undefined {
+  /** 넓은 면으로 두께의 방향을 정하지 못한 짧은 벽과, 사이가 빈 두 장으로 된 벽: 배치의 가로 두 축으로 잰 네모를 거의 채우거나, 켜의 합과 두께가 맞거나, 입체마다 벽의 길이와 높이를 다 덮은 판이면 켜의 합과 맞는 쪽이나 얇은 쪽.
+   * seen은 넓은 면이 말한 두께의 방향이다. 문과 문 사이처럼 두께보다 짧은 벽은 넓은 면이 벽의 끝이므로, 켜의 합이 다른 쪽하고만 맞으면 그쪽이 두께다(84차). 아니면 없다 */
+  private slim(s: Shape, { world: m }: ProductJob, layers: WallFact['layers'], seen?: Readonly<V3>): V3 | undefined {
     const axes = [0, 4].map((k): V3 => ((l) => [m[k]! / l, m[k + 1]! / l, m[k + 2]! / l])(Math.hypot(m[k]!, m[k + 1]!, m[k + 2]!) || 1));
     const spansOf = (list: Shape['solids']): V3 => [...axes, upOf({ world: m } as ProductJob)].map((d) => {
       let [lo, hi] = [Infinity, -Infinity];
@@ -442,6 +444,7 @@ export class QuantityBook {
     const spans = spansOf(s.solids);
     const sum = layers.reduce((t, l) => t + l.thick, 0);
     const near = [0, 1].filter((k) => Math.abs(spans[k]! - sum) < 1e-3);
+    if (seen) return near.length === 1 && spans[near[0]!]! > spans[1 - near[0]!]! && Math.abs(axes[near[0]!]!.reduce((t, v, k) => t + v * seen[k]!, 0)) < 0.01 ? axes[near[0]!] : undefined;
     const thin = near.length === 1 ? near[0]! : spans[0] < spans[1] ? 0 : 1;
     const full = (vol: number, b: V3): boolean => vol >= 0.9 * b[0] * b[1] * b[2];
     const leaves = (): boolean => s.solids.length > 1 && s.solids.every((x) => ((b) => full(x.vol, b) && [1 - thin, 2].every((k) => b[k]! >= 0.8 * spans[k]!))(spansOf([x])));

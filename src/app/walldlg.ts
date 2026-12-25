@@ -2,7 +2,9 @@
  * 「벽 종류표 저장(PDF·DXF·CSV)」의 창(83차). 누를 때 나눠 받는다. 창은 boarddlg.ts, 벽을 재고 묶는 것은 walljobs.ts, 칸을 놓는 것은 wallsheet.ts.
  * 「맞춤」은 한 장에 다 들어가는 가장 큰 축척(1:5 ~ 1:20)이고, 한 장에 들어가지 않으면 1:10으로 여러 장이다: 12.5 mm의 마감이 종이에서 1 mm를 넘어야 켜로 보인다
  */
-import { boardDialog, type BoardApp } from './boarddlg';
+import type { ModelIndexData } from '../contracts';
+import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
+import type { CutHost } from './cutjobs';
 import { roughText } from './dxf';
 import { fmtCount } from './format';
 import { placeBoard } from './joinerydlg';
@@ -34,10 +36,16 @@ export function wallsText(c: WallCounts, { survey, mute, curtains }: WallsFound,
   ];
 }
 
+/** 잰 벽들에서 벽 종류표를. 만들 것이 없으면 그 까닭 */
+export function wallsMade(found: WallsFound | null, unit: ModelIndexData['lengthUnit'], over?: CutHost['over']): BoardMade | { why: string } {
+  if (!found) return { why: WALLS_MUTE };
+  if (!found.survey.kinds.length) return { why: WALLS_EMPTY };
+  const feet = Sheet.feet(unit.toMetre);
+  const board = new WallBoard(found, unit, (over?.names ?? []).filter((_, i) => [...found.survey.of.keys()].some((id) => fileOf(id) === i + 1)));
+  return { board, pen: WALL_PEN, count: `벽 ${fmtCount(board.counts.kinds)}종류 ${fmtCount(board.counts.walls)}개를 적습니다.`, notes: wallsText(board.counts, found, over?.far), place: (type, ask) => placeBoard(board, type, ask, feet, feet ? [4, 24, 12] : [5, 20, 10]) };
+}
 /** 창을 연다 */
 export function saveWalls(app: BoardApp): void {
-  const unit = app.index.lengthUnit;
-  const feet = Sheet.feet(unit.toMetre);
   boardDialog(app, {
     title: '벽 종류표 저장',
     table: '벽 종류표',
@@ -47,12 +55,6 @@ export function saveWalls(app: BoardApp): void {
     busy: '벽을 재는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '벽 종류표 CSV를 저장했습니다.', dxf: '벽 종류표 DXF를 저장했습니다.', pdf: '벽 종류표 PDF를 저장했습니다.' },
     scaled: true,
-    async find(host, stopped) {
-      const found = await wallsIn(host, stopped);
-      if (!found) return { why: WALLS_MUTE };
-      if (!found.survey.kinds.length) return { why: WALLS_EMPTY };
-      const board = new WallBoard(found, unit, (host.over?.names ?? []).filter((_, i) => [...found.survey.of.keys()].some((id) => fileOf(id) === i + 1)));
-      return { board, pen: WALL_PEN, count: `벽 ${fmtCount(board.counts.kinds)}종류 ${fmtCount(board.counts.walls)}개를 적습니다.`, notes: wallsText(board.counts, found, host.over?.far), place: (type, ask) => placeBoard(board, type, ask, feet, feet ? [4, 24, 12] : [5, 20, 10]) };
-    },
+    find: async (host, stopped) => wallsMade(await wallsIn(host, stopped), app.index.lengthUnit, host.over),
   });
 }

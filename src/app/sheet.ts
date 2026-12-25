@@ -53,6 +53,8 @@ export interface SheetInfo {
   unit: { name: string; toMetre: number };
   /** 도면에서 북쪽을 가리키는 방향(수평으로 자른 도면이고 파일에 적혀 있을 때만) */
   north?: readonly [number, number];
+  /** 도면 번호(84차 도면 묶음 — 없으면 표제란에 그 칸이 없다) */
+  no?: string;
   /** 축척이 없는 표인지(82차 방 마감표): 표제란에 축척과 눈금 막대를 두지 않는다 */
   table?: true;
 }
@@ -394,11 +396,12 @@ export class Sheet {
       type.draw(page, label, [x + 1.5, y + 6], 1.5);
       type.draw(page, type.fit(value, (wide - 3) / 2.2), [x + 1.5, y + 1.9], 2.2);
     };
-    const end = right - (leaf ? 16 : 0);
+    const [last, end] = ((x) => [x, x - (info.no ? 22 : 0)] as const)(right - (leaf ? 16 : 0));
     const mid = left + Math.round((end - left) / 2);
     cell(left, half, mid - left, uiText('파일'), info.file);
     cell(mid, half, end - mid, uiText('도면'), info.title);
-    if (leaf) cell(end, half, 16, uiText('쪽'), leaf.join('/'));
+    if (info.no) cell(end, half, 22, uiText('도면 번호'), info.no);
+    if (leaf) cell(last, half, 16, uiText('쪽'), leaf.join('/'));
     let x = left;
     for (const [wide, label, value] of [[this.feet ? 38 : 22, uiText('축척'), info.table ? '-' : scaleText(scale, this.feet)], [16, uiText('용지'), paper.name], [24, uiText('날짜'), info.date], [20, uiText('치수 단위'), isFoot(info.unit.toMetre) ? `ft-in (1/${FINEST}")` : info.unit.name]] as const) {
       cell(x, y0, wide, label, value);

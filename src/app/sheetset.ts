@@ -21,6 +21,8 @@ import { fitting, others, rowsOf, Sheet, type Bounds, type Paper, type Placed, t
 export interface Leaf {
   /** 책갈피와 진행 글의 이름 */
   name: string;
+  /** 도면 번호(84차 도면 묶음 — 책갈피에 이름과 함께) */
+  no?: string;
   /** 같은 묶음의 쪽은 도면을 종이의 같은 자리에 놓는다. 없으면 저마다 가운데 */
   stack?: number;
   /** 도면을 만든다. 그릴 것이 없으면 null. 만드는 동안 stopped가 참이면 그만둔다 */
@@ -31,7 +33,7 @@ export interface Leaf {
 /** 그만두었는지와, 도면을 만들거나 적기 시작할 때마다 알릴 곳(n장 가운데 i번째 — 0부터) */
 export interface Watch {
   stopped: () => boolean;
-  tell: (leaf: Leaf, i: number, n: number) => void;
+  tell(leaf: Pick<Leaf, 'name'>, i: number, n: number): void;
 }
 /** 종이에 놓은 쪽들. counts는 쪽마다의 수, middles는 묶음마다 종이의 가운데에 놓을 자리 */
 export interface SetLaid extends Placed {
@@ -87,11 +89,14 @@ interface Seen {
 }
 
 export class SheetSet {
-  private readonly type: Type;
+  /** 모든 쪽이 나눠 쓰는 글꼴 */
+  readonly type: Type;
   private readonly seen = new Map<Leaf, Seen | null>();
   private held = 0;
   /** 들고 있지 못하는 도면 가운데 마지막에 만든 것 */
   private last?: { leaf: Leaf; sheet: Sheet };
+  /** 마지막에 글자까지 들어가지 않던 도면. 다음 축척에서는 이것부터 본다(84차): 층이 많으면, 이름이 긴 단면 하나 때문에 축척마다 모든 층의 글자를 놓지 않는다 */
+  private stuck?: Leaf;
   constructor(
     private readonly unit: SheetInfo['unit'],
     pen: Inker | null,
@@ -151,7 +156,10 @@ export class SheetSet {
     };
     for (const l of leaves) if (over(l, this.seen.get(l)!.bare)) return undefined;
     const counts: DrawingCounts[] = [];
-    for (const [i, l] of leaves.entries()) {
+    const first = this.stuck ? leaves.indexOf(this.stuck) : -1;
+    for (const i of [...(first < 0 ? [] : [first]), ...leaves.keys()]) {
+      if (counts[i]) continue;
+      const l = leaves[i]!;
       const { dressed, sheet } = this.seen.get(l)!;
       const key = `${scale} ${sized.sized} ${sized.inside} ${sized.tags}`;
       let got = dressed.get(key);
@@ -161,8 +169,11 @@ export class SheetSet {
         dressed.set(key, (got = { b: d.plan.bounds!, counts: d.counts }));
         yield;
       }
-      if (over(l, got.b)) return null;
-      counts.push(got.counts);
+      if (over(l, got.b)) {
+        this.stuck = l;
+        return null;
+      }
+      counts[i] = got.counts;
     }
     const all = [...stacks];
     return {
@@ -185,20 +196,26 @@ export class SheetSet {
   }
 
   /** 쪽마다 하나씩 적는다. 한 장이면 책갈피와 쪽 번호가 없고, 뷰어의 제목에 도면의 이름까지 */
-  *pdf({ leaves, paper, scale, sized, middles }: SetLaid, file: string, watch: Watch): Steps<Blob> {
+  *pdf(laid: SetLaid, file: string, watch: Watch): Steps<Blob> {
     const book = new PdfBook();
-    const many = leaves.length > 1;
+    const name = yield* this.write(book, laid, watch);
+    return book.file(name ?? file, this.type.fonts);
+  }
+  /** 쪽마다 하나씩 book에 더한다. 한 장뿐이면 뷰어의 제목에 보일 이름을 준다. within은 도면 묶음에서의 자리(84차): 앞에 놓인 쪽의 수와 모든 쪽의 수 */
+  *write(book: PdfBook, { leaves, paper, scale, sized, middles }: SetLaid, watch: Watch, within?: { before: number; total: number }): Steps<string | undefined> {
+    const many = leaves.length > 1 || !!within;
+    const { before, total } = within ?? { before: 0, total: leaves.length };
     const tones = [...new Set(leaves.flatMap((l) => this.seen.get(l)!.mats))].sort();
     const rows = this.rows(leaves, paper);
-    let title = file;
+    let title: string | undefined;
     for (const [i, l] of leaves.entries()) {
       watch.tell(l, i, leaves.length);
       const sheet = (yield* this.sheet(l, watch))!;
       const { plan } = yield* sheet.dress(scale, sized.sized, sized.inside, sized.tags);
-      book.add(sheet.page({ paper, scale, plan }, many ? { tones, rows, middle: middles.get(l.stack ?? l)!, leaf: [i + 1, leaves.length] } : undefined), l.name);
+      book.add(sheet.page({ paper, scale, plan }, many ? { tones, rows, middle: middles.get(l.stack ?? l)!, leaf: [before + i + 1, total] } : undefined), l.no ? `${l.no} ${l.name}` : l.name);
       if (!many) title = sheet.name;
       yield;
     }
-    return book.file(title, this.type.fonts);
+    return title;
   }
 }

@@ -106,6 +106,8 @@ export const ROOMS_HINT = '방마다 바닥·벽·천장의 넓이와 둘레, �
 /** 「벽 종류표 저장(PDF·DXF·CSV)」과 「DXF에 벽 번호 넣기」의 것(83차) */
 export const WALLS_HINT = '벽을 종류마다 묶어 번호, 켜의 재질과 두께, 수평으로 자른 그림, 층마다의 길이·넓이·부피를 한 표로 저장합니다. 켜는 파일에 적힌 것이고 물량은 형상에서 잽니다. 겹쳐 연 파일의 것도 셉니다.';
 export const WALL_MARKS_HINT = '층 평면에서 자른 벽 곁에 벽 종류표와 같은 번호를 붙입니다. 이어진 같은 종류의 벽에는 하나만 붙입니다. 자리가 없으면 붙이지 않고 수를 알립니다.';
+/** 「도면 묶음 PDF로 저장」의 것(84차) */
+export const SET_HINT = '층 평면들과 켜 둔 단면, 창호표, 방 마감표, 벽 종류표를 골라 한 PDF로 묶습니다. 첫 쪽에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -295,6 +297,8 @@ export class IfcApp {
   private readonly walls: import('./boarddlg').BoardMemo = {};
   /** 층 평면·단면 PDF의 창에서 마지막으로 저장한 것(75차 — 용지와 축척) */
   private sheetChoice?: import('./sheetdlg').SheetChoice;
+  /** 도면 묶음의 창에서 마지막으로 저장한 것(84차) */
+  private setChoice?: import('./sheetdlg').SheetChoice;
   /** 「이슈」 탭(BCF, 38차 — 처음 열 때 나눠 받는다) */
   private issueStart: Promise<BcfPanel | null> | null = null;
   /** 비교 탭(39차). 탭을 처음 열 때 나눠 받는다 */
@@ -1982,6 +1986,7 @@ export class IfcApp {
           { label: '창호표 PDF로 저장', title: JOINERY_HINT, run: () => void this.saveJoinery(true), disabled: !this.index },
           { label: '방 마감표 저장(PDF·DXF·CSV)', title: ROOMS_HINT, run: () => void this.saveBoard('rooms'), disabled: !this.index },
           { label: '벽 종류표 저장(PDF·DXF·CSV)', title: WALLS_HINT, run: () => void this.saveBoard('walls'), disabled: !this.index },
+          { label: '도면 묶음 PDF로 저장', title: SET_HINT, run: () => void this.savePlanDxf('set'), disabled: !this.index },
           { label: 'DXF에 켜 나눠 그리기', title: LAYERS_HINT, toggle: () => this.dxfLayers, run: () => (this.dxfLayers = !this.dxfLayers) },
           { label: 'DXF에 치수 넣기', title: DIMS_HINT, toggle: () => this.dxfDims, run: () => (this.dxfDims = !this.dxfDims) },
           { label: 'DXF에 방 안 치수 넣기', title: INSIDE_HINT, toggle: () => this.dxfInside, run: () => (this.dxfInside = !this.dxfInside) },
@@ -2285,16 +2290,16 @@ export class IfcApp {
    * (그 층 격리 안 — 숨긴 것·숨긴 클래스(실·개구부)·X-ray로 옅게 그린 것 빼고)의 그물을 잘라 단면선(19차: 해치·아래로 보이는 모서리도)을 DXF로 저장한다.
    * 이름은 <원본 이름>-<층 이름>-plan.dxf(exportName).
    * 21차: 층 격리가 그대로면(고른 것·검색 결과만 보기로 바꾸지 않았으면) 그 격리로만 안 보이는 바로 위의 보·지붕도 파선으로 넣는다(dxf.ts storeyAbove)
-   * 75차: pdf면 같은 도면을 용지와 축척을 고르는 창(sheetdlg.ts)에 넘긴다
+   * 75차: pdf면 같은 도면을 용지와 축척을 고르는 창(sheetdlg.ts)에 넘긴다. 84차: 'set'이면 같은 창에서 표까지 골라 묶는다(drawset.ts)
    */
-  async savePlanDxf(pdf = false): Promise<void> {
+  async savePlanDxf(pdf: boolean | 'set' = false): Promise<void> {
     const d = this.index;
     const s = d?.storeys.find((x) => x.id === this.planned);
     const t = this.tree;
     if (!d || !t || !(s || pdf)) return;
     // 층 평면을 켜지 않았으면 층을 모두 골라 둔 창을 연다. 켜 둔 단면도 고를 수 있다
     if (!s) return this.saveCutDxf((dxf) => this.sectionJob(dxf, d, null), pdf, false);
-    return this.saveCutDxf((dxf) => dxf.planJob(planCutZ(s, d.shift), s.name || `#${s.id}`, d.shift, d.lengthUnit.toMetre, this.storeyOnly === s.id ? dxf.storeyAbove(d, t, s.id) : undefined, this.planGrids(s), this.cutter?.turned), pdf);
+    return this.saveCutDxf((dxf) => dxf.planJob(planCutZ(s, d.shift), s.name || `#${s.id}`, d.shift, d.lengthUnit.toMetre, this.storeyOnly === s.id ? dxf.storeyAbove(d, t, s.id) : undefined, this.planGrids(s), this.cutter?.turned), pdf, pdf !== 'set');
   }
   private sectionJob(dxf: typeof import('./dxf'), d: ModelIndexData, face: number | null): import('./dxf').DxfJob | null {
     return dxf.sectionJob(this.viewer?.sections ?? [], face, d.shift, d.lengthUnit.toMetre, this.gridLayer?.seen(this.vis), this.cutter?.turned);
@@ -2326,7 +2331,7 @@ export class IfcApp {
    * 자를 요소는 보이는 요소(숨긴 것·숨긴 클래스(실·개구부)·X-ray로 옅게 그린 것 빼고), 도면층은 IFC 클래스, 좌표는 모형 좌표(shift를 되돌림)·모형 길이 단위.
    * 형상을 만드는 중이면 다 만든 뒤에 하라고 알리고, 그릴 형상이 없으면 빈 파일을 만들지 않고 알린다. 방문 통계: 저장을 마치면 내보내기 dxf로 센다
    */
-  private async saveCutDxf(job: (dxf: typeof import('./dxf'), d: ModelIndexData) => import('./dxf').DxfJob | null, pdf: boolean, sure = true): Promise<void> {
+  private async saveCutDxf(job: (dxf: typeof import('./dxf'), d: ModelIndexData) => import('./dxf').DxfJob | null, pdf: boolean | 'set', sure = true): Promise<void> {
     const d = this.index;
     const t = this.tree;
     const b = this.builder;
@@ -2342,18 +2347,27 @@ export class IfcApp {
       const host = { index: d, tree: t, builder: b, vis: this.vis, client: this.client, over };
       if (part) {
         const narrow = !!this.vis.isolated && this.storeyOnly === null;
+        const name = this.docName ?? 'model';
+        const counted = new cuts.Counted(host);
+        const binder = pdf === 'set' ? await import('./drawset') : null;
+        if (b !== this.builder) return;
+        const { picks, lost } = cuts.sheetPicks(host, { planned: this.planned, narrow, turn: this.cutter?.turned ?? 0, grids: (s) => this.planGrids(s, !narrow) }, j, sure, counted);
         return part.sheetDialog({
-          title: j && !j.symbols && sure ? '단면 PDF로 저장' : '층 평면 PDF로 저장',
-          name: this.docName ?? 'model',
+          title: binder ? '도면 묶음 PDF로 저장' : j && !j.symbols && sure ? '단면 PDF로 저장' : '층 평면 PDF로 저장',
+          name,
           index: d,
           narrow,
           over,
-          ...cuts.sheetPicks(host, { planned: this.planned, narrow, turn: this.cutter?.turned ?? 0, grids: (s) => this.planGrids(s, !narrow) }, j, sure),
-          choice: this.sheetChoice,
+          // 묶음에는 켜 둔 단면도 처음부터 골라 둔다
+          picks: binder ? picks.map((p) => ({ ...p, on: true })) : picks,
+          lost,
+          ...(binder ? { bound: { set: new binder.DrawSet(host, counted, name, d.lengthUnit), tables: binder.TABLES, nos: binder.numbersOf(picks), bare: binder.DrawSet.bare } } : {}),
+          choice: binder ? this.setChoice : this.sheetChoice,
           alive: () => b === this.builder,
           save: async (blob, at, tail, n, choice) => {
-            if ((await saveBlob(blob, exportName(this.docName ?? 'model', tail, 'pdf'))).via === 'cancelled') return false;
-            this.sheetChoice = choice;
+            if ((await saveBlob(blob, exportName(name, tail, 'pdf'))).via === 'cancelled') return false;
+            if (binder) this.setChoice = choice;
+            else this.sheetChoice = choice;
             trackExport('pdf');
             this.notify('info', n > 1 ? `${fmtCount(n)}장짜리 PDF를 저장했습니다(${at}).` : `PDF를 저장했습니다(${at}).`);
             return true;

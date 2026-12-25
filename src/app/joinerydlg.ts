@@ -13,12 +13,12 @@ import { DXF_WORKING, OVER_GONE, pacer, planDxf, roughText } from './dxf';
 import { fmtCount } from './format';
 import { inker } from './glyphink';
 import { BOARD_PEN, JoineryBoard, type BoardCounts } from './joinerysheet';
-import { PdfBook } from './pdf';
+import { PdfBook, type Page } from './pdf';
 import { Type } from './pdftext';
 import { fileOf, type PlanCut } from './plancut';
 import { saveBlob } from './save';
 import { uiText } from './screen';
-import { PAPERS, papersOf, scaleList, scales, scaleText, Sheet, type Paper, type SheetAsk, type Steps } from './sheet';
+import { PAPERS, papersOf, scaleList, scales, scaleText, Sheet, type Paper, type SheetAsk, type SheetInfo, type Steps } from './sheet';
 import { today } from './sheetdlg';
 import { drive } from './sheetset';
 import './sheetdlg.css';
@@ -62,6 +62,15 @@ export function joineryText(c: BoardCounts, { survey, mute, curtains }: JoineryF
 }
 /** 문과 창이 든 겹친 파일의 이름들 */
 const drawnIn = ({ survey }: JoineryFound, names: readonly string[]): string[] => names.filter((_, i) => [...survey.of.keys()].some((id) => fileOf(id) === i + 1));
+
+/** 센 것에서 창호표를(84차 — 도면 묶음). 만들 것이 없으면 그 까닭 */
+export function joineryMade(found: JoineryFound | null, unit: ModelIndexData['lengthUnit'], over?: JoineryHost['over']): Made | { why: string } {
+  if (!found) return { why: JOINERY_MUTE };
+  if (!found.survey.of.size) return { why: JOINERY_EMPTY };
+  const board = new JoineryBoard(found.survey, unit.toMetre, drawnIn(found, over?.names ?? []));
+  const [count, ...notes] = joineryText(board.counts, found, over?.far).map(([, t]) => t);
+  return { count: count!, notes, place: (type, ask) => placeBoard(board, type, ask, Sheet.feet(unit.toMetre)) };
+}
 
 /** 창호표 한 장을 DXF 글로. 만들 것이 없으면 그 까닭 */
 async function joineryDxf(host: JoineryHost): Promise<{ text: string; notes: ['info' | 'warn', string][] } | { why: string } | null> {
@@ -122,6 +131,12 @@ export async function saveJoinery({ name, drafts, alive, notify, making, memo, .
   for (const [kind, text] of out.notes) notify(kind, text);
 }
 
+/** 잰 표: 창에서 말할 것들과, 종이에 놓는 법 */
+export interface Made {
+  count: string;
+  notes: readonly string[];
+  place(type: Type, ask: Ask): Steps<Placed | null>;
+}
 /** 놓은 것 */
 export interface Placed {
   paper: Paper;
@@ -154,15 +169,19 @@ export function* placeBoard(board: Pick<JoineryBoard, 'lay'>, type: Type, ask: A
   }
   return null;
 }
-/** 쪽마다 하나씩, 왼쪽 위에 맞춰. table이면 축척이 없는 표다(82차 — 방 마감표) */
-export function* boardPdf({ paper, scale, pages }: Placed, type: Type, { name, unit }: Pick<JoineryHost, 'name' | 'unit'>, date: string, title = uiText('창호표'), table = false): Steps<Blob> {
-  const book = new PdfBook();
+/** 표의 i째 쪽을 왼쪽 위에 맞춰(84차 — 도면 묶음과 함께 쓴다). leaf는 쪽 번호와 쪽의 수 */
+export function boardPage({ paper, scale, pages }: Placed, i: number, type: Type, info: SheetInfo, leaf?: readonly [number, number]): Page {
   const { w, h: high } = Sheet.area(paper, 0);
-  const mm = Sheet.unit(unit.toMetre, scale);
-  const many = pages.length > 1;
-  for (const [i, plan] of pages.entries()) {
-    const sheet = new Sheet(JoineryBoard.drawing(plan, unit.toMetre), { file: name, title, date, unit, ...(table ? { table } : {}) }, type, plan);
-    book.add(sheet.page({ paper, scale, plan }, { tones: [], rows: 0, middle: [w / 2 / mm, -high / 2 / mm], ...(many ? { leaf: [i + 1, pages.length] } : {}) }), many ? `${title} ${i + 1}` : title);
+  const mm = Sheet.unit(info.unit.toMetre, scale);
+  const plan = pages[i]!;
+  return new Sheet(JoineryBoard.drawing(plan, info.unit.toMetre), info, type, plan).page({ paper, scale, plan }, { tones: [], rows: 0, middle: [w / 2 / mm, -high / 2 / mm], ...(leaf ? { leaf } : {}) });
+}
+/** 쪽마다 하나씩. table이면 축척이 없는 표다(82차 — 방 마감표) */
+export function* boardPdf(placed: Placed, type: Type, { name, unit }: Pick<JoineryHost, 'name' | 'unit'>, date: string, title = uiText('창호표'), table = false): Steps<Blob> {
+  const book = new PdfBook();
+  const n = placed.pages.length;
+  for (let i = 0; i < n; i++) {
+    book.add(boardPage(placed, i, type, { file: name, title, date, unit, ...(table ? { table } : {}) }, n > 1 ? [i + 1, n] : undefined), n > 1 ? `${title} ${i + 1}` : title);
     yield;
   }
   return book.file(`${name} - ${title}`, type.fonts);

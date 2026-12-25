@@ -166,6 +166,11 @@ export class DrawFiles {
     const n = tree.nodeOf(ownId(drawn));
     return n >= 0 ? tree.subtreeIds(n).map((id) => drawnId(fileOf(drawn), id)) : [drawn];
   }
+  /** 요소가 문이나 창(그 부품까지)이면 그 문이나 창의 도면 번호(84차) */
+  gateOf(drawn: ExpressId): ExpressId | undefined {
+    const id = gateOf(this.file(drawn).tree, ownId(drawn));
+    return id === undefined ? undefined : drawnId(fileOf(drawn), id);
+  }
   /** 파일마다의 문과 창(80차 — 맞춘 자리로. 번호는 그 파일의 것). 워커가 멈춘 파일은 null */
   joinery(): Promise<(JoineryList | null)[]> {
     return Promise.all(this.now.files.map(async ({ client, at }) => {
@@ -241,6 +246,12 @@ export class DrawFiles {
   }
 }
 
+/** 요소가 문이나 창이거나 그것을 이룬 부품이면 그 문이나 창(84차) */
+export function gateOf(tree: TreeModel, id: ExpressId): ExpressId | undefined {
+  let n = tree.nodeOf(id);
+  while (n >= 0 && !/^Ifc(Door|Window)/.test(tree.className(n))) n = tree.t.parent[n]!;
+  return n >= 0 ? tree.t.ids[n] : undefined;
+}
 /** 셋씩 옮긴 수들 */
 const threes = (l: readonly number[], to: (p: number[]) => readonly number[]): number[] => l.flatMap((_, k) => (k % 3 ? [] : to(l.slice(k, k + 3))));
 /** 문과 창의 축과 개구부를 맞춘 자리로(80차) */
