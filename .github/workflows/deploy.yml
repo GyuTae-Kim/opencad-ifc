@@ -17,14 +17,64 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # 아래 판정이 이 커밋의 병합 PR · 트리 · PR 머리의 검사 결과를 읽는다(읽기만)
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
     steps:
+      # main 커밋이 PR 스쿼시 병합이고 그 트리가 PR 머리의 트리와 같으며 PR 머리의 시험(ci.yml의 test — 같은 명령)이 통과했으면 같은 것을 다시 시험하지 않는다.
+      # 병합 PR 없는 push · 트리 다름 · 시험 실패 · API 실패 · 손으로 돌린 실행은 까닭 한 줄과 함께 전처럼 시험한다
+      - name: Check whether a pull request already passed the tests on this tree
+        id: proven
+        if: github.event_name == 'push'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # 커밋 글은 env로만 받는다(run 글에 식으로 넣지 않는다 — 셸 주입 막기)
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          head=$(gh api "$api/commits/$GITHUB_SHA/pulls" --jq '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == env.GITHUB_SHA)][0].head.sha // empty' || true)
+          # 병합 직후에는 커밋과 PR의 연결이 몇 초 늦다. 비면 커밋 글 첫 줄 끝 (#N)의 PR이 정말 이 커밋으로 병합됐는지 본다
+          if [ -z "$head" ]; then
+            n=$(printf '%s\n' "$HEAD_MESSAGE" | sed -n '1s/.*(#\([0-9][0-9]*\))$/\1/p')
+            if [ -n "$n" ]; then
+              pr=$(gh api "$api/pulls/$n" --jq '[(.merged_at != null), .base.ref, .merge_commit_sha, .head.sha] | map(tostring) | join(" ")' || true)
+              case "$pr" in "true main $GITHUB_SHA "*) head=${pr##* } ;; esac
+            fi
+          fi
+          why=""
+          if [ -z "$head" ]; then
+            why="no pull request merged into main as $GITHUB_SHA"
+          else
+            tree=$(gh api "$api/git/commits/$GITHUB_SHA" --jq .tree.sha || true)
+            head_tree=$(gh api "$api/git/commits/$head" --jq .tree.sha || true)
+            if [ -z "$tree" ] || [ "$tree" != "$head_tree" ]; then
+              why="tree ${tree:-unknown} is not the pull request head $head tree ${head_tree:-unknown}"
+            else
+              passed=$(gh api "$api/commits/$head/check-runs?per_page=100" --jq '[.check_runs[] | select(.name == "test" and .app.slug == "github-actions")] | sort_by(.started_at) | last | .conclusion // empty' || true)
+              if [ "$passed" != "success" ]; then why="tests on pull request head $head: ${passed:-unknown}"; fi
+            fi
+          fi
+          if [ -n "$why" ]; then
+            echo "Tests run: $why" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "proven=true" >> "$GITHUB_OUTPUT"
+          echo "Tests skipped: pull request head $head passed them on the same tree $tree" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v5
+        if: steps.proven.outputs.proven != 'true'
       - uses: actions/setup-node@v5
+        if: steps.proven.outputs.proven != 'true'
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci --no-audit --no-fund
+        if: steps.proven.outputs.proven != 'true'
       - run: npx vitest run
+        if: steps.proven.outputs.proven != 'true'
 
   # 빌드와 게시를 한 작업에서 — 작업 사이에 dist를 artifact로 넘기지 않는다
   deploy:

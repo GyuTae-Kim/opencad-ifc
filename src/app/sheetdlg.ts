@@ -70,7 +70,7 @@ function summed(list: readonly DrawingCounts[], files: readonly string[] = []): 
     if (c.marks !== undefined) out.marks = out.marks === undefined ? c.marks : out.marks && c.marks && { said: out.marks.said + c.marks.said, tight: out.marks.tight + c.marks.tight, unseen: out.marks.unseen + c.marks.unseen };
     if (c.inner) {
       const [a, b] = [out.inner, c.inner];
-      out.inner = a ? { rooms: a.rooms + b.rooms, values: a.values + b.values, vague: a.vague + b.vague, bare: a.bare + b.bare, tight: a.tight + b.tight, off: a.off + b.off, most: Math.max(a.most, b.most) } : b;
+      out.inner = a ? { rooms: a.rooms + b.rooms, values: a.values + b.values, walled: a.walled + b.walled, holes: a.holes + b.holes, lost: a.lost + b.lost, vague: a.vague + b.vague, bare: a.bare + b.bare, tight: a.tight + b.tight, off: a.off + b.off, most: Math.max(a.most, b.most) } : b;
     }
   }
   // 겹친 파일은 목록의 차례로. 어느 쪽에도 그릴 것이 없는 파일만 없다고 한다

@@ -3,6 +3,7 @@
  *
  * - 그림은 너머 모서리를 그리는 셈(beyond.ts)으로 앞에서 본 겉선이다. 문은 열려 나가는 쪽을 바라본다(명세의 배치 +Y). 유리도 뒤를 가린다
  * - 여는 선은 평면의 문 열림(doorswing.ts)과 같은 문에만 긋는다: 여는 방식이 적혀 있고, 어느 짝이 어느 쪽인지 명세가 정한 것. 창은 창짝마다의 방식을 글로만 적는다(창짝이 창의 어디에 있는지 재지 않는다).
+ *   네모가 아닌 문(81차)에서는 여는 선의 끝이 문짝의 귀에 닿는다: 아치의 원호가 시작하는 데, 기운 윗변의 낮은 쪽 끝. 옆이 곧지 않으면(둥근 문) 폭의 15% 안쪽에서 잰다
  *   결정(2026-12-25): 여닫이는 꼭짓점이 경첩 쪽인 두 선이다. 반대로 그리는 나라가 있어(호주 · 뉴질랜드 — 검색 요지) 어느 쪽인지 표에 적는다. 미닫이와 접이는 미는 쪽을 가리키는 화살표다
  * - 칸의 너비는 그림과 글 가운데 넓은 쪽이고, 왼쪽 위부터 놓아 줄이 차면 다음 줄, 종이가 차면 다음 장이다. 한 줄의 칸은 높이가 같고 그림의 밑이 한 줄에 놓인다. 긴 글은 자르지 않고 꺾는다
  * - DXF는 축척을 모르므로 글자를 1:50에 맞춘다(종이에서 2 mm). 칸들은 한 장에 놓는다
@@ -14,7 +15,7 @@ import { LEAVES, SHIFTS } from './doorswing';
 import { coordDecimals, type Drawing } from './dxf';
 import { isRough, sayer } from './footinch';
 import { fmtCount } from './format';
-import type { JoineryKind, JoinerySurvey } from './joinery';
+import { ringOf, type JoineryKind, type JoinerySurvey } from './joinery';
 import { growBounds, type Paced, type PlanCut, type PlanLine } from './plancut';
 import { arrow } from './planmarks';
 import type { Lettering, TextLine } from './roomtext';
@@ -130,18 +131,32 @@ export class JoineryBoard {
     return out;
   }
   /** 여는 선(그림과 같은 좌표). 그릴 수 없으면 빈 것 */
-  private leaves({ face, door }: JoineryKind, { box }: Picture, pen: Lettering): PlanLine[] {
+  private leaves({ face, door }: JoineryKind, { box, lines }: Picture, pen: Lettering): PlanLine[] {
     const { operation, split } = face.said;
     const [turns, shifts] = [LEAVES[operation], SHIFTS[operation]];
     if (!door || !face.sure || !(turns || shifts)) return [];
     const [x0, y0, x1, y1] = [Math.max(0, box[0]), Math.max(0, box[1]), Math.min(face.w, box[2]), Math.min(face.h, box[3])];
     const mid = (y0 + y1) / 2;
+    const ring = ringOf(lines.flatMap((l) => l.points.flatMap((x, i): P2[] => (i % 2 ? [] : [[x, l.points[i + 1]!]]))), box);
+    /** 자리 x에서 문의 아래와 위 */
+    const reach = (x: number): P2 => {
+      if (!ring) return [y0, y1];
+      const hits = ring.flatMap(([px, py], i) => {
+        const [qx, qy] = ring[(i + 1) % ring.length]!;
+        if (Math.min(px, qx) > x + 1e-6 || Math.max(px, qx) < x - 1e-6) return [];
+        return Math.abs(qx - px) < 1e-6 ? [py, qy] : [py + ((qy - py) * Math.max(0, Math.min(1, (x - px) / (qx - px))))];
+      });
+      return hits.length ? [hits.reduce((m, v) => Math.min(m, v), y1), hits.reduce((m, v) => Math.max(m, v), y0)] : [mid, mid];
+    };
     const span = (hand: 0 | 1, half: boolean): P2 => (!half ? [x0, x1] : hand ? [x0 + (x1 - x0) * split, x1] : [x0, x0 + (x1 - x0) * split]);
     return [
       ...(turns ?? []).map(([hand, half]): PlanLine => {
         const [a, b] = span(hand, half);
         const [hinge, edge] = hand ? [b, a] : [a, b];
-        return { points: [edge, y0, hinge, mid, edge, y1], closed: false };
+        const [low, high] = reach(edge);
+        const side = high - low < (y1 - y0) / 2 ? edge + (hinge - edge) * 0.15 : edge;
+        const [[lo, hi], [p, q]] = [reach(side), reach(hinge)];
+        return { points: [side, lo, hinge, (p + q) / 2, side, hi], closed: false };
       }),
       ...(shifts ?? []).flatMap(([to, half]) => {
         const [a, b] = span(to, half);
@@ -163,6 +178,8 @@ export class JoineryBoard {
     return [
       k.type || uiText('타입의 이름 없음'),
       k.by === 'opening' ? uiText(`개구부 ${size}`) : k.by === 'frame' ? uiText(k.door ? `문틀 바깥 ${size}` : `창틀 바깥 ${size}`) : k.by === 'file' ? uiText(`파일에 적힌 크기 ${size}(형상 없음)`) : uiText('크기를 알 수 없음(형상 없음)'),
+      ...(k.face.sides ? [uiText('네모가 아님: 가장 넓은 폭과 가장 높은 높이')] : []),
+      ...(k.face.sides && k.by === 'opening' && k.face.sides.some((v) => v > 1e-3) ? [uiText(`양옆의 곧은 변: 왼쪽 ${this.say(k.face.sides[0])} · 오른쪽 ${this.say(k.face.sides[1])}`)] : []),
       ...(k.told.length ? [uiText(`파일에 적힌 크기는 ${k.told.map(([w, h]) => `${w ? this.say(w) : '?'}×${h ? this.say(h) : '?'}`).join(' · ')}`)] : []),
       ...(ways || hands ? [[ways, hands].filter(Boolean).join(': ')] : []),
       ...(k.door && !k.face.sure && (LEAVES[k.face.said.operation] || SHIFTS[k.face.said.operation]) && k.face.shape ? [uiText('배치가 형상과 어긋나 여는 선을 긋지 않음')] : []),

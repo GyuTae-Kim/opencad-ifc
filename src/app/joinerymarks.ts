@@ -10,12 +10,11 @@
 import type { ExpressId } from '../contracts';
 import { inLoop } from './beyond';
 import { DIM } from './chains';
-import { boxOf, meets, Shelf } from './ducttags';
 import type { Gauged, JoineryKind } from './joinery';
 import { plate } from './joinerysheet';
 import type { CutOptions, Paced, PlanCut, PlanLine } from './plancut';
-import { within } from './roomdims';
 import type { Lettering } from './roomtext';
+import { boxOf, meets, Shelf, within, type Box } from './shelf';
 import { intoFrame, type Frame } from './turnedcut';
 import { apart, type Quad } from './walldims';
 
@@ -28,7 +27,6 @@ export interface MarkCounts {
 /** 위에서 보인다고 할 만한 깊이(m) */
 const THIN = 0.01;
 type P2 = [number, number];
-type Box = [number, number, number, number];
 type Line = [number, number, number, number];
 /** 번호를 붙일 것 하나(도면의 m): 가운데, 폭의 방향과 앞뒤의 방향, 반 폭과 반 깊이 */
 interface Spot {

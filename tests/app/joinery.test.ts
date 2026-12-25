@@ -1,10 +1,11 @@
 /**
  * 창호표와 평면의 번호(80차 — joinery.ts · joinerysheet.ts · joinerymarks.ts). IFC는 손으로 적었고(mm) 형상과 관계는 진짜 모델 워커가 읽는다. 답은 표에 적은 크기와 개수에서 손으로 셌다.
- * 화면에서 저장하는 길은 joineryview.test.ts, 겹친 파일의 자리는 drawfiles.test.ts
+ * 네모가 아닌 문과 창(81차)의 그림은 윤곽을 민 입체를 바로 준다. 화면에서 저장하는 길은 joineryview.test.ts, 겹친 파일의 자리는 drawfiles.test.ts
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { jobDxf, joineryIn, type CutHost, type JoineryFound } from '../../src/app/cutjobs';
 import { planDxf, planJob, storeyAbove } from '../../src/app/dxf';
+import { surveyJoinery, type Fitting } from '../../src/app/joinery';
 import { BOARD_PEN, JoineryBoard } from '../../src/app/joinerysheet';
 import { toEnd, type PlanCut } from '../../src/app/plancut';
 import { planCutZ } from '../../src/app/section';
@@ -144,5 +145,47 @@ describe('번호와 크기의 규칙', () => {
     const { found } = await find([loose(1, [0, 0, 0], {}), loose(2, [3000, 500, 0], { turn: 33 }), loose(3, [6000, 0, 0], { size: [900, 80, 2000] }), loose(4, [9000, 0, 0], { bare: true })], { inPoints: true });
     expect([said(found), found.survey.kinds.map((k) => k.by)]).toEqual([['D1 - 900×2100 2', 'D2 - 900×2100 1', 'D3 - 900×2000 1'], ['frame', 'file', 'frame']]);
     expect(new JoineryBoard(found.survey, 1e-3).counts).toEqual({ doors: [3, 4], windows: [0, 0], bare: 1, off: 1, rough: 0 });
+  });
+});
+
+describe('네모가 아닌 문과 창', () => {
+  it('둥근 개구부는 그리는 그물이 아니라 원의 지름으로 재고, 개구부가 없는 둥근 창도 같다. 적힌 크기와 다르다고 하지 않는다', async () => {
+    // 지름 1000과 1200: 그리는 그물로는 1000×998과 1199×1199.5다
+    const rounds = [1000, 1200];
+    const tail = (d: number): string => `$,${d}.,${d}.,$,$,$`;
+    const { found } = await find([
+      { g: 1, size: [9000, 200, 3000], cuts: rounds.map((d, i) => ({ g: 501 + i, at: [2000 + 3000 * i, 0, 1500] as V3, size: [d, 200, d] as V3, round: d / 2 })) },
+      ...rounds.map((d, i): Part => ({ g: 11 + i, cls: 'IFCWINDOW', at: [1650 + 3000 * i, 60, 1150], size: [700, 80, 700], tail: tail(d) })),
+      { g: 21, cls: 'IFCWINDOW', at: [2000, 5000, 1500], axes: [[0, 1, 0], [0, 0, 1]], size: [80, 0, 0], round: 450, tail: tail(900) },
+    ], { rels: rounds.map((_, i) => ['IFCRELFILLSELEMENT', `@${501 + i},@${11 + i}`]) });
+    expect([said(found), found.survey.kinds.map((k) => [k.by, k.told, k.face.sides?.map((v) => Math.round(v * 1000))])]).toEqual([['W1 - 1200×1200 1', 'W2 - 1000×1000 1', 'W3 - 900×900 1'], [['opening', [], [0, 0]], ['opening', [], [0, 0]], ['frame', [], [0, 0]]]]);
+  });
+
+  /** 앞에서 본 윤곽(반시계, m)을 뒤로 80 mm 민 문 하나. 개구부도 그 윤곽이다 */
+  const leaf = (id: number, ring: [number, number][], operation: string): Fitting => {
+    const n = ring.length;
+    const points = [0, 0.08].flatMap((y) => ring.flatMap(([x, z]) => [x, y, z]));
+    const fan = ring.slice(2).map((_, i) => [0, i + 1, i + 2]);
+    const pair = (i: number): [number, number] => [i, (i + 1) % n];
+    const edges = ring.flatMap((_, i) => { const [a, b] = pair(i); return [[a, b], [a + n, b + n], [a, a + n]]; }).flat().flatMap((v) => points.slice(v * 3, v * 3 + 3));
+    const indices = [...fan.flat(), ...fan.flatMap(([a, b, c]) => [a! + n, c! + n, b! + n]), ...ring.flatMap((_, i) => { const [a, b] = pair(i); return [a, a + n, b, b, a + n, b + n]; })];
+    const [w, h] = [0, 1].map((k) => Math.max(...ring.map((p) => p[k]!))) as [number, number];
+    return { id, floor: null, shape: { id, layer: 'IfcDoor', meshes: [{ positions: Float32Array.from(points), indices: Uint32Array.from(indices), edges: Float32Array.from(edges), closed: true }], bbox: [0, 0, 0, w, 0.08, h] }, said: { id, door: true, type: `${id}`, typeId: id, tag: '', operation, panels: [], split: 0.5, width: w, height: h, axes: [1, 0, 0, 0, 1, 0, 0, 0, 1], opening: points } };
+  };
+  it('칸에 바깥 상자의 크기라고 말하고 양옆의 곧은 변을 적는다. 여는 선은 문짝의 귀에 닿고 윤곽 밖으로 나가지 않는다', () => {
+    const arch: [number, number][] = [[0, 0], [0.9, 0], ...Array.from({ length: 25 }, (_, i): [number, number] => [0.45 + 0.45 * Math.cos((i * Math.PI) / 24), 1.95 + 0.45 * Math.sin((i * Math.PI) / 24)])];
+    const rake: [number, number][] = [[0, 0], [0.9, 0], [0.9, 2.4], [0, 1.9]];
+    const box: [number, number][] = [[0, 0], [0.9, 0], [0.9, 2.4], [0, 2.4]];
+    const cell = (ring: [number, number][], operation: string): [string[], number[][]] => {
+      const board = new JoineryBoard(toEnd(surveyJoinery([leaf(1, ring, operation)], () => 0)), 1e-3);
+      const { texts, lines } = read(planDxf(toEnd(board.lay(BOARD_PEN, { w: 40, h: Infinity }))![0]!, 1e-3));
+      const pic = lines.filter((l) => l.layer === 'IfcDoor').flatMap((l) => l.p);
+      const [x0, y0] = [0, 1].map((k) => Math.min(...pic.map((p) => p[k]!))) as [number, number];
+      return [texts.map((t) => t.text).filter((t) => /개구부 9|네모|높은 높이|곧은|^오른쪽 \d+$/.test(t)), lines.filter((l) => /-SWNG$/.test(l.layer)).flatMap((l) => l.p.map((p) => [Math.round(p[0] - x0), Math.round(p[1] - y0)]))];
+    };
+    const told = ['개구부 900×2400', '네모가 아님: 가장 넓은 폭과', '가장 높은 높이'];
+    expect(cell(arch, 'SINGLE_SWING_LEFT')).toEqual([[...told, '양옆의 곧은 변: 왼쪽 1950', '오른쪽 1950'], [[900, 0], [0, 975], [900, 1950]]]);
+    expect(cell(rake, 'SINGLE_SWING_RIGHT')).toEqual([[...told, '양옆의 곧은 변: 왼쪽 1900', '오른쪽 2400'], [[0, 0], [900, 1200], [0, 1900]]]);
+    expect(cell(box, 'SINGLE_SWING_LEFT')).toEqual([['개구부 900×2400'], [[900, 0], [0, 1200], [900, 2400]]]);
   });
 });

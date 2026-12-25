@@ -211,6 +211,8 @@ export interface Joinery {
   axes?: number[];
   /** 이 문이나 창만 든 개구부의 점들(장면 좌표 m — x, y, z 차례) */
   opening?: number[];
+  /** 그런 개구부가 없는 것의 형상에서 배치의 세 축과 위아래로 가장 멀리 나온 점들(81차 — 둥근 데를 잘게 나눠 잰 것. 같은 차례) */
+  rim?: number[];
 }
 export interface JoineryList {
   items: Joinery[];

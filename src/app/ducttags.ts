@@ -14,7 +14,7 @@ import { DIM, GAP, TICK } from './chains';
 import { gauge, hullOf, soup, type Straight } from './ductgauge';
 import { sayAt, sayer } from './footinch';
 import type { CutElement, CutOptions, Paced, PlanCut, PlanLine } from './plancut';
-import { readable, within } from './roomdims';
+import { boxOf, meets, readable, Shelf, within, type Box } from './shelf';
 import type { Lettering, TextLine } from './roomtext';
 import { uiText } from './screen';
 import { apart, type Quad } from './walldims';
@@ -27,48 +27,12 @@ export interface TagCounts {
 }
 type Tags = NonNullable<PlanCut['tags']>;
 type P2 = [number, number];
-type Box = [number, number, number, number];
 const dot = (a: Readonly<P2>, b: Readonly<P2>): number => a[0] * b[0] + a[1] * b[1];
 
 /** 두 끝의 밑면을 다르다고 보는 차이(m) */
 const LEVEL = 1e-3;
 /** 제 옆선인지 다른 설비의 것인지 가를 수 있는 거리(m) */
 const TIP = 0.02;
-
-/** 상자마다 2 m 칸에 나눠 담아, 상자에 닿는 것만 본다 */
-export class Shelf<T> {
-  private readonly bins = new Map<number, number[]>();
-  private readonly items: { box: Box; v: T }[] = [];
-  /** visit가 참을 돌려주면 그친다 */
-  private each([x0, y0, x1, y1]: Box, visit: (key: number) => boolean | void): boolean {
-    for (let x = Math.floor(x0 / 2); x <= Math.floor(x1 / 2); x++) for (let y = Math.floor(y0 / 2); y <= Math.floor(y1 / 2); y++) if (visit((x + 2 ** 24) * 2 ** 26 + y + 2 ** 24)) return true;
-    return false;
-  }
-  add(box: Box, v: T): void {
-    const n = this.items.push({ box, v }) - 1;
-    this.each(box, (key) => void (this.bins.get(key)?.push(n) ?? this.bins.set(key, [n])));
-  }
-  /** 상자에 닿는 것 가운데 test를 지나는 것이 있는지 */
-  some(b: Box, test: (v: T) => boolean): boolean {
-    return this.each(b, (key) => this.bins.get(key)?.some((n) => {
-      const { box: o, v } = this.items[n]!;
-      return o[0] <= b[2] && o[2] >= b[0] && o[1] <= b[3] && o[3] >= b[1] && test(v);
-    }));
-  }
-  /** 상자에 닿는 것 가운데 test를 지나는 것의 수 */
-  count(b: Box, test: (v: T) => boolean): number {
-    const seen = new Set<T>();
-    this.some(b, (v) => (test(v) && seen.add(v), false));
-    return seen.size;
-  }
-}
-export const boxOf = (p: readonly number[]): Box => p.reduce<Box>((b, v, i) => ((b[i % 2] = Math.min(b[i % 2]!, v)), (b[2 + (i % 2)] = Math.max(b[2 + (i % 2)]!, v)), b), [Infinity, Infinity, -Infinity, -Infinity]);
-
-/** 두 토막이 만나는지 */
-export function meets([ax, ay, bx, by]: Box, [cx, cy, dx, dy]: Box): boolean {
-  const side = (px: number, py: number, qx: number, qy: number, x: number, y: number): number => (qx - px) * (y - py) - (qy - py) * (x - px);
-  return side(ax, ay, bx, by, cx, cy) * side(ax, ay, bx, by, dx, dy) < 0 && side(cx, cy, dx, dy, ax, ay) * side(cx, cy, dx, dy, bx, by) < 0;
-}
 
 /** 이어진 것 하나를 읽는 쪽 u와 그 위쪽 up, 그 좌표에서의 가운데와 반 길이 · 반 폭, 적을 글 */
 interface Way {
