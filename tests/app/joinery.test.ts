@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { jobDxf, joineryIn, type CutHost, type JoineryFound } from '../../src/app/cutjobs';
-import { planDxf, planJob, storeyAbove } from '../../src/app/dxf';
+import { planDxf, planJob, storeyAbove, wideText } from '../../src/app/dxf';
 import { surveyJoinery, type Fitting } from '../../src/app/joinery';
 import { BOARD_PEN, JoineryBoard } from '../../src/app/joinerysheet';
 import { toEnd, type PlanCut } from '../../src/app/plancut';
@@ -159,6 +159,25 @@ describe('네모가 아닌 문과 창', () => {
       { g: 21, cls: 'IFCWINDOW', at: [2000, 5000, 1500], axes: [[0, 1, 0], [0, 0, 1]], size: [80, 0, 0], round: 450, tail: tail(900) },
     ], { rels: rounds.map((_, i) => ['IFCRELFILLSELEMENT', `@${501 + i},@${11 + i}`]) });
     expect([said(found), found.survey.kinds.map((k) => [k.by, k.told, k.face.sides?.map((v) => Math.round(v * 1000))])]).toEqual([['W1 - 1200×1200 1', 'W2 - 1000×1000 1', 'W3 - 900×900 1'], [['opening', [], [0, 0]], ['opening', [], [0, 0]], ['frame', [], [0, 0]]]]);
+  });
+
+  it('평면의 치수도 창호표와 같은 폭이다: 바깥벽과 안벽의 둥근 창에 절단 높이의 폭이 아니라 지름을 적는다(82차)', async () => {
+    const hole = (g: number, x: number, d: number, z: number, deep: number): NonNullable<Part['cuts']>[number] => ({ g, at: [x, 0, z], size: [d, deep, d], round: d / 2 });
+    const pane = (g: number, at: V3, d: number, turn = 0): Part => ({ g, cls: 'IFCWINDOW', at, turn, size: [d * 0.7, 60, d * 0.7], tail: `$,${d}.,${d}.,$,$,$` });
+    const { o, found } = await find([
+      { g: 1, size: [9000, 200, 3000], cuts: [hole(501, 3000, 1000, 1400, 200)] }, { g: 2, at: [0, 5800, 0], size: [9000, 200, 3000] }, { g: 3, at: [0, 200, 0], size: [200, 5600, 3000] }, { g: 4, at: [8800, 200, 0], size: [200, 5600, 3000] },
+      { g: 5, at: [5000, 200, 0], turn: 90, size: [5600, 100, 3000], cuts: [hole(502, 2000, 800, 1000, 100)] },
+      pane(11, [2650, 60, 1050], 1000), pane(12, [4980, 1920, 720], 800, 90),
+    ], { rels: [['IFCRELFILLSELEMENT', '@501,@11'], ['IFCRELFILLSELEMENT', '@502,@12']] });
+    const s = o.index.storeys[0]!;
+    const out = (await jobDxf(hostOf(o), planJob(planCutZ(s, o.index.shift), s.name, o.index.shift, 1e-3, storeyAbove(o.index, o.tree, s.id)), false, true, () => false, { inside: true }))!;
+    const { texts } = read(out.text);
+    const values = (layer: string): string[] => texts.filter((t) => t.layer === layer).map((t) => t.text);
+    // 남쪽 줄: 2500 · 1000 · 안벽까지 1400 · 안벽 100 · 4000. 안벽의 창은 가까운 귀에서 1600
+    expect(said(found)).toEqual(['W1 - 1000×1000 1', 'W2 - 800×800 1']);
+    expect(values('IfcWall-DIMS')).toEqual(expect.arrayContaining(['2500', '1000', '1400', '100', '4000']));
+    expect(values('IfcSpace-DIMS').filter((t) => Number(t) < 3000).sort()).toEqual(['1600', '800']);
+    expect([out.counts.wide, wideText(out.counts.wide!).map(([kind]) => kind), wideText({ said: 0, kept: 1 }).map(([kind]) => kind)]).toEqual([{ said: 2, kept: 0 }, ['info'], ['warn']]);
   });
 
   /** 앞에서 본 윤곽(반시계, m)을 뒤로 80 mm 민 문 하나. 개구부도 그 윤곽이다 */

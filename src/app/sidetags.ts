@@ -40,6 +40,8 @@ export interface Run {
   whole: boolean;
   first: number;
   cost: number;
+  /** 문의 자리면 그 개구부 */
+  hole?: Hole;
 }
 export interface Laid {
   cost: number;
@@ -143,9 +145,10 @@ export function holesIn(zones: readonly Zone[]): Run[][] {
       }
   return out;
 }
-function ways(zone: Zone, side: Side, { s, e, lo, hi }: Hole): Run[] {
+function ways(zone: Zone, side: Side, hole: Hole): Run[] {
+  const { s, e, lo, hi } = hole;
   const [left, right] = [lo === null ? Infinity : s - lo, hi === null ? Infinity : hi - e];
-  const run = (far: number, corner: number, other: number): Run[] => (far === Infinity ? [] : [runOf(zone, side, far > SAME ? [corner, s, e] : [s, e], 0.3, 0.03 * far + (far > other + SAME ? 0.6 : 0))]);
+  const run = (far: number, corner: number, other: number): Run[] => (far === Infinity ? [] : [{ ...runOf(zone, side, far > SAME ? [corner, s, e] : [s, e], 0.3, 0.03 * far + (far > other + SAME ? 0.6 : 0)), hole }]);
   return [...run(left, lo!, right), ...run(right, hi!, left)];
 }
 

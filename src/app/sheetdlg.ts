@@ -64,13 +64,14 @@ function summed(list: readonly DrawingCounts[], files: readonly string[] = []): 
   for (const c of list.slice(1)) {
     for (const k of ['brief', 'tight', 'split', 'whole', 'rough'] as const) if (c[k] !== undefined) out[k] = (out[k] ?? 0) + c[k];
     if (c.walls) out.walls = out.walls ? { sides: out.walls.sides + c.walls.sides, values: out.walls.values + c.walls.values, bare: out.walls.bare + c.walls.bare, loose: out.walls.loose + c.walls.loose } : c.walls;
+    if (c.wide) out.wide = { said: (out.wide?.said ?? 0) + c.wide.said, kept: (out.wide?.kept ?? 0) + c.wide.kept };
     out.levels ??= c.levels;
     if (c.ceiling !== undefined) out.ceiling = out.ceiling === undefined ? c.ceiling : out.ceiling && c.ceiling && { drawn: out.ceiling.drawn + c.ceiling.drawn, same: out.ceiling.same + c.ceiling.same, hung: (out.ceiling.hung ?? 0) + (c.ceiling.hung ?? 0) };
     if (c.tags) out.tags = out.tags ? { said: out.tags.said + c.tags.said, odd: out.tags.odd + c.tags.odd, tight: out.tags.tight + c.tags.tight } : c.tags;
     if (c.marks !== undefined) out.marks = out.marks === undefined ? c.marks : out.marks && c.marks && { said: out.marks.said + c.marks.said, tight: out.marks.tight + c.marks.tight, unseen: out.marks.unseen + c.marks.unseen };
     if (c.inner) {
       const [a, b] = [out.inner, c.inner];
-      out.inner = a ? { rooms: a.rooms + b.rooms, values: a.values + b.values, walled: a.walled + b.walled, holes: a.holes + b.holes, lost: a.lost + b.lost, vague: a.vague + b.vague, bare: a.bare + b.bare, tight: a.tight + b.tight, off: a.off + b.off, most: Math.max(a.most, b.most) } : b;
+      out.inner = a ? { rooms: a.rooms + b.rooms, values: a.values + b.values, walled: a.walled + b.walled, holes: a.holes + b.holes, lost: a.lost + b.lost, vague: a.vague + b.vague, bare: a.bare + b.bare, tight: a.tight + b.tight, off: a.off + b.off, most: Math.max(a.most, b.most)} : b;
     }
   }
   // 겹친 파일은 목록의 차례로. 어느 쪽에도 그릴 것이 없는 파일만 없다고 한다

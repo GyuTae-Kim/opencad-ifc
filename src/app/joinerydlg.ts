@@ -155,15 +155,14 @@ export function* placeBoard(board: JoineryBoard, type: Type, ask: Ask, feet: boo
   }
   return null;
 }
-/** 쪽마다 하나씩, 왼쪽 위에 맞춰 */
-export function* boardPdf({ paper, scale, pages }: Placed, type: Type, { name, unit }: Pick<JoineryHost, 'name' | 'unit'>, date: string): Steps<Blob> {
+/** 쪽마다 하나씩, 왼쪽 위에 맞춰. table이면 축척이 없는 표다(82차 — 방 마감표) */
+export function* boardPdf({ paper, scale, pages }: Placed, type: Type, { name, unit }: Pick<JoineryHost, 'name' | 'unit'>, date: string, title = uiText('창호표'), table = false): Steps<Blob> {
   const book = new PdfBook();
-  const title = uiText('창호표');
   const { w, h: high } = Sheet.area(paper, 0);
   const mm = Sheet.unit(unit.toMetre, scale);
   const many = pages.length > 1;
   for (const [i, plan] of pages.entries()) {
-    const sheet = new Sheet(JoineryBoard.drawing(plan, unit.toMetre), { file: name, title, date, unit }, type, plan);
+    const sheet = new Sheet(JoineryBoard.drawing(plan, unit.toMetre), { file: name, title, date, unit, ...(table ? { table } : {}) }, type, plan);
     book.add(sheet.page({ paper, scale, plan }, { tones: [], rows: 0, middle: [w / 2 / mm, -high / 2 / mm], ...(many ? { leaf: [i + 1, pages.length] } : {}) }), many ? `${title} ${i + 1}` : title);
     yield;
   }

@@ -5,6 +5,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { frameOf, seated, seatedBox, type Pose } from '../../src/app/align';
 import { filesOf, jobDxf, joineryIn, sheetPicks, type CutHost, type PlanMore } from '../../src/app/cutjobs';
+import type { RoomGauge } from '../../src/app/roomgauge';
+import { roomsIn } from '../../src/app/roomjobs';
 import { DrawFiles, joinGrids, seatLayers, type Draft, type Drafts } from '../../src/app/drawfiles';
 import { fileTags, markTwins, overText, planJob, sectionJob, storeyAbove, type DrawingCounts, type DxfJob } from '../../src/app/dxf';
 import type { Inker } from '../../src/app/glyphink';
@@ -167,6 +169,11 @@ describe('나눠 적은 건물', () => {
     const { survey, mute } = (await joineryIn(hostOf(first, over), () => false))!;
     const kind = survey.kinds[0]!;
     expect([survey.kinds.length, survey.twins, mute, kind.items.map((i) => [fileOf(i.id), i.floor!.name, Math.round(i.w * 1e4), Math.round(i.h * 1e4), i.sure])]).toEqual([1, 1, ['멈춘 것.ifc'], [[0, '1층', 10_000, 21_000, true], [2, '1층', 10_000, 21_000, true]]]);
+    // 방도 그렇다(82차): 같은 자리의 방은 한 번, 돌려 맞춘 파일의 방은 같은 넓이로
+    const rooms = (await roomsIn(hostOf(first, [over[0]!, wing, { ...over[2]!, client: { ...over[2]!.client, rooms: () => Promise.reject(new Error('멈춤')) } as unknown as Draft['client'] }]), () => false))!;
+    expect([rooms.twins, rooms.mute, rooms.rooms.map((r) => [fileOf(r.id), r.floor!.name])]).toEqual([1, ['멈춘 것.ifc'], [[0, '1층'], [2, '1층']]]);
+    const [own, turned] = rooms.rooms.map((r) => rooms.gauges.get(r.id)!) as [RoomGauge, RoomGauge];
+    expect([turned.floor, turned.around, turned.net, turned.marks].map((v, i) => (typeof v === 'number' ? Math.abs(v - [own.floor, own.around, own.net][i]!) < 1e-3 : v))).toEqual([true, true, true, own.marks]);
     const { text, counts } = await dxf(hostOf(first, [wing], { storey: first.index.storeys[0]! }), planOf(first), { marks: true });
     expect([counts.marks, shapes(text).filter((x) => x.shape.startsWith('TEXT D1')).map((x) => x.layer).sort()]).toEqual([{ said: 2, tight: 0, unseen: 0 }, ['IfcDoor-IDEN', '별동$0$IfcDoor-IDEN']]);
   });

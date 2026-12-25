@@ -93,7 +93,7 @@ export const SHEET_HINT = 'DXF와 같은 도면을 용지와 축척을 골라 �
 /** 「DXF에 켜 나눠 그리기」 곁 안내(툴팁, 71차) */
 export const LAYERS_HINT = '층 평면과 단면 DXF에서 재질의 켜가 적힌 벽·바닥·지붕을 켜 사이의 선으로 나누고, 해치를 재질마다의 도면층에 둡니다. 켜의 자리를 알 수 없는 요소는 한 덩어리로 그리고 수를 알립니다.';
 /** 「DXF에 치수 넣기」 곁 안내(툴팁, 72차 층 평면 · 73차 단면) */
-export const DIMS_HINT = '층 평면에는 건물의 바깥에 벽의 귀, 개구부의 두 옆, 안벽이 만나는 자리 사이의 치수를 넣습니다. 도면에 그린 벽에서 잰 값이라, 절단 높이(층 바닥 + 1.2 m)에 잘리지 않는 창은 없습니다. 세로로 자른 단면에는 파일에 적힌 층의 이름과 높이, 층 사이의 치수를 넣습니다.';
+export const DIMS_HINT = '층 평면에는 건물의 바깥에 벽의 귀, 개구부의 두 옆, 안벽이 만나는 자리 사이의 치수를 넣습니다. 도면에 그린 벽에서 잰 값이라, 절단 높이(층 바닥 + 1.2 m)에 잘리지 않는 창은 없습니다. 둥근 창처럼 높이마다 폭이 다른 것은 가장 넓은 폭을 적습니다. 세로로 자른 단면에는 파일에 적힌 층의 이름과 높이, 층 사이의 치수를 넣습니다.';
 /** 「DXF에 천장 설비 그리기」 · 「DXF에 방 안 치수 넣기」 곁 안내(툴팁, 78차)와, 「DXF에 덕트·배관 크기와 높이 넣기」의 것(79차) */
 export const CEILING_HINT = '층 평면에 절단 높이(층 바닥 + 1.2 m)보다 위에 있는 덕트·배관·전등 같은 설비 요소를 위에서 본 모양으로 넣습니다. 위층에 적혀 있어도 이 층의 천장에 있으면 넣습니다. 다른 설비에 가려진 데는 파선입니다. 겹쳐 연 설비 파일도 됩니다.';
 export const TAGS_HINT = '천장에 그린 설비 가운데 곧은 덕트와 배관에 크기(폭×높이나 지름)와, 이 층의 바닥에서 밑면까지의 높이를 적습니다. 형상의 바깥을 잰 값이고, 이어진 것에는 한 번만 적습니다.';
@@ -101,6 +101,8 @@ export const INSIDE_HINT = '층 평면에 방마다 안쪽 폭과 깊이를, 안
 /** 「창호표 DXF로 저장」 · 「창호표 PDF로 저장」과 「DXF에 창호 번호 넣기」의 것(80차) */
 export const JOINERY_HINT = '파일의 모든 문과 창을 종류마다 묶어 번호, 앞에서 본 그림, 형상에서 잰 크기, 층마다의 개수를 한 표로 저장합니다. 겹쳐 연 파일의 것도 셉니다.';
 export const MARKS_HINT = '층 평면에 그린 문과 창 곁에 창호표와 같은 번호를 붙입니다. 자리가 없으면 붙이지 않고 수를 알립니다.';
+/** 「방 마감표 저장(PDF·DXF·CSV)」의 것(82차) */
+export const ROOMS_HINT = '방마다 바닥·벽·천장의 넓이와 둘레, 천장 높이, 문과 창의 번호, 파일에 적힌 마감을 층마다의 합과 함께 한 표로 저장합니다. 방의 형상에서 재고, 파일에 적힌 수량이 다르면 둘 다 적습니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -283,6 +285,8 @@ export class IfcApp {
   private dxfMarks = false;
   /** 창호표 PDF 창에서 지난번에 고른 것 */
   private readonly joinery: import('./joinerydlg').JoineryMemo = {};
+  /** 방 마감표 창에서 지난번에 고른 것(82차) */
+  private readonly rooms: import('./roomdlg').RoomsMemo = {};
   /** 층 평면·단면 PDF의 창에서 마지막으로 저장한 것(75차 — 용지와 축척) */
   private sheetChoice?: import('./sheetdlg').SheetChoice;
   /** 「이슈」 탭(BCF, 38차 — 처음 열 때 나눠 받는다) */
@@ -1970,6 +1974,7 @@ export class IfcApp {
           { label: '단면 PDF로 저장', title: SHEET_HINT, run: () => void this.saveSectionDxf(undefined, true), disabled: noCut },
           { label: '창호표 DXF로 저장', title: JOINERY_HINT, run: () => void this.saveJoinery(false), disabled: !this.index },
           { label: '창호표 PDF로 저장', title: JOINERY_HINT, run: () => void this.saveJoinery(true), disabled: !this.index },
+          { label: '방 마감표 저장(PDF·DXF·CSV)', title: ROOMS_HINT, run: () => void this.saveRooms(), disabled: !this.index },
           { label: 'DXF에 켜 나눠 그리기', title: LAYERS_HINT, toggle: () => this.dxfLayers, run: () => (this.dxfLayers = !this.dxfLayers) },
           { label: 'DXF에 치수 넣기', title: DIMS_HINT, toggle: () => this.dxfDims, run: () => (this.dxfDims = !this.dxfDims) },
           { label: 'DXF에 방 안 치수 넣기', title: INSIDE_HINT, toggle: () => this.dxfInside, run: () => (this.dxfInside = !this.dxfInside) },
@@ -2392,6 +2397,20 @@ export class IfcApp {
     try {
       const part = await import('./joinerydlg');
       if (alive()) await part.saveJoinery({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), making: (text, run) => this.making(text, run), memo: this.joinery }, pdf);
+    } catch (e) {
+      if (alive()) this.notify('error', () => saveErrorText(e));
+    }
+  }
+
+  /** 방 마감표(82차): 형식과 용지를 고르는 창을 연다(나눠 받는 roomdlg.ts) */
+  async saveRooms(): Promise<void> {
+    const [index, tree, builder] = [this.index, this.tree, this.builder];
+    if (!index || !tree || !builder) return;
+    const alive = (): boolean => builder === this.builder;
+    const { vis, client } = this;
+    try {
+      const part = await import('./roomdlg');
+      if (alive()) part.saveRooms({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: this.rooms });
     } catch (e) {
       if (alive()) this.notify('error', () => saveErrorText(e));
     }

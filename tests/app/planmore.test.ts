@@ -4,7 +4,7 @@
  * 재는 셈은 roomdims.test.ts와 ducttags.test.ts, 겉선은 ceiling.test.ts, 종류를 묶는 것은 joinery.test.ts
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CEILING_HINT, IfcApp, INSIDE_HINT, JOINERY_HINT, MARKS_HINT, readBytes, TAGS_HINT } from '../../src/app/app';
+import { CEILING_HINT, IfcApp, INSIDE_HINT, JOINERY_HINT, MARKS_HINT, readBytes, ROOMS_HINT, TAGS_HINT } from '../../src/app/app';
 import { CEILING_TIP, PLAN_DXF_EMPTY } from '../../src/app/dxf';
 import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
@@ -176,4 +176,43 @@ it('창호표를 DXF와 PDF로 저장하고, 같은 번호를 평면에 붙인�
   await open([DUCT], '설비.ifc');
   await app.saveJoinery(false);
   expect(toasts().at(-1)).toBe('문과 창이 없어 창호표를 만들지 않았습니다.');
+});
+
+it('방 마감표를 한 창에서 PDF · DXF · CSV로 저장한다. 고른 형식을 기억하고, 방이 없으면 까닭을 말한다(82차)', async () => {
+  const open = start();
+  await open(HOUSE.map((p) => (p.g === 5 ? { ...p, sets: [['Pset_SpaceCoveringRequirements', [['FloorCovering', "IFCLABEL('강마루')"]]]] as Part['sets'] } : p)), '집.ifc');
+  const told = (): string => document.querySelector('.sheet-dlg .told')!.textContent!;
+  const primary = (): HTMLButtonElement => document.querySelector('.sheet-dlg button.primary')!;
+  const selects = (): HTMLSelectElement[] => [...document.querySelectorAll<HTMLSelectElement>('.sheet-dlg select')];
+  const show = async (): Promise<void> => {
+    const it = item('방 마감표 저장(PDF·DXF·CSV)');
+    expect([it.title, it.disabled]).toEqual([ROOMS_HINT, false]);
+    it.click();
+    await until(() => !!document.querySelector('.sheet-dlg .told > :not(.note:only-child)'));
+  };
+  const write = async (form: string): Promise<string> => {
+    selects()[0]!.value = form;
+    selects()[0]!.dispatchEvent(new Event('change'));
+    await until(() => !primary().disabled);
+    primary().click();
+    await until(() => !document.querySelector('.sheet-dlg'));
+    return text();
+  };
+  await show();
+  expect(told()).toMatch(/^A3 가로 모두 1장입니다\. 방 1개를 적습니다\./);
+  const pdf = readPdf(await write('pdf')).marks.filter(isText).map((t) => t.text);
+  expect(pdf).toEqual(expect.arrayContaining(['101', '42.56', '26400', '73.92', '-', 'A3']));
+  await show();
+  const dxf = await write('dxf');
+  expect([dxf.includes('IfcSpace-IDEN'), dxf.includes('42.56')]).toEqual([true, true]);
+  await show();
+  // 용지는 PDF에만 있고, 지난번의 형식이 남아 있다
+  expect([selects()[0]!.value, selects().slice(1).map((s) => s.closest('label')!.hidden)]).toEqual(['dxf', [true, true]]);
+  const csv = await write('csv');
+  expect(csv.split('\r\n')[1]).toMatch(/^방,,1층,101,거실,42\.56,26400,26400,2800,2800,73\.92,73\.92,42\.56,0,,0,,0,0,강마루,/);
+  expect([saves.map((s) => s.name), toasts().at(-1)]).toEqual([['pdf', 'dxf', 'csv'].map((x) => `집-room-finish-schedule.${x}`), '방 마감표 CSV를 저장했습니다.']);
+
+  await open([DUCT], '설비.ifc');
+  await show();
+  expect([told().startsWith('방 요소(IfcSpace)가 없어'), primary().disabled]).toEqual([true, true]);
 });

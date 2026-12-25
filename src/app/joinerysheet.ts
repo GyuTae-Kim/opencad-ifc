@@ -80,7 +80,7 @@ type P2 = [number, number];
 type Sign = NonNullable<PlanCut['signs']>[number];
 
 /** 글을 너비 most에 들게 꺾는다: 가운뎃점으로 나눈 데서, 한 토막이 넘치면 빈칸(인치의 분수 앞은 빼고)에서, 한 낱말이 넘치면 글자에서 */
-function wrapped(text: string, most: number, wide: (s: string) => number): string[] {
+export function wrapped(text: string, most: number, wide: (s: string) => number): string[] {
   const out: string[] = [];
   const trim = (s: string): string => s.replace(/\s+(·\s*)?$/, '');
   let line = '';
@@ -366,7 +366,7 @@ export function plate(x: number, y: number, wide: number, high: number): PlanLin
 }
 
 /** m로 놓은 쪽을 파일의 길이 단위로, 범위까지 */
-function inUnits(p: PlanCut, k: number): PlanCut {
+export function inUnits(p: PlanCut, k: number): PlanCut {
   const b: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
   const lines = (list: readonly PlanLine[]): PlanLine[] => list.map((l) => {
     const points = l.points.map((v) => v / k);
@@ -380,7 +380,7 @@ function inUnits(p: PlanCut, k: number): PlanCut {
     return out;
   });
   const signed = (list: readonly Sign[]): Sign[] => list.map((e) => ({ ...e, lines: lines(e.lines), texts: texts(e.texts) }));
-  const out: PlanCut = { ...p, elements: p.elements.map((e) => ({ ...e, lines: lines(e.lines) })), swings: p.swings!.map((e) => ({ ...e, marks: e.marks!.map(lines) })), tags: signed(p.tags!), signs: signed(p.signs!) };
+  const out: PlanCut = { ...p, elements: p.elements.map((e) => ({ ...e, lines: lines(e.lines) })), ...(p.swings ? { swings: p.swings.map((e) => ({ ...e, marks: e.marks!.map(lines) })) } : {}), ...(p.tags ? { tags: signed(p.tags) } : {}), signs: signed(p.signs!) };
   out.bounds = b;
   return out;
 }

@@ -220,6 +220,28 @@ export interface JoineryList {
   curtains: number;
 }
 
+/** 방에 적힌 수량(82차 방의 마감표 — m · m²): 바닥 · 둘레 · 문과 트인 데를 뺀 둘레 · 천장 높이 · 벽(문과 창을 빼지 않은 것 · 뺀 것) · 천장 */
+export type RoomSaid = Partial<Record<'floor' | 'around' | 'skirt' | 'height' | 'gross' | 'net' | 'ceiling', { name: string; value: number }[]>>;
+/** 방에 적힌 마감의 이름 */
+export type RoomCover = Partial<Record<'floor' | 'wall' | 'ceiling' | 'skirting', string>>;
+/** 방(IfcSpace) 하나에 적힌 것(82차 — src/ifc/model/rooms.ts) */
+export interface RoomFact {
+  id: ExpressId;
+  number: string;
+  name: string;
+  said: RoomSaid;
+  covers: RoomCover;
+}
+export interface RoomList {
+  rooms: RoomFact[];
+  /** 부분으로 나눠 적어 뺀 방과, 연면적을 적은 것이라 뺀 것의 수 */
+  parted: number;
+  gross: number;
+  /** 벽의 개구부 가운데 문이나 창이 하나만 끼워지지 않은 것: 그 벽과 끼워진 것의 수, 점들(장면 좌표 m — x, y, z 차례) */
+  holes: { wall: ExpressId; fills: number; points: number[] }[];
+  areaUnit: { symbol: string; toSI: number };
+}
+
 /** 층 평면 DXF의 덧그림 자료(20차) */
 export interface PlanSymbols {
   doors: DoorSwing[];
@@ -233,6 +255,8 @@ export interface PlanSymbols {
   areaUnit?: { symbol: string; toSI: number };
   /** ids에 든 층마다 파일에 적힌 높이(73차). 층을 묻지 않았으면 없다 */
   levels?: StoreyHeight[];
+  /** ids에 든 벽에 뚫린 개구부 가운데 높이마다 폭이 다를 수 있는 것(82차 — 둥근 창 · 아치): 벽의 id와 점들(장면 좌표 m — x, y, z 차례). 없으면 없다 */
+  holes?: { id: ExpressId; points: number[] }[];
 }
 /**
  * 층에 적힌 높이(73차 단면 DXF — 모형 좌표 z, m). z는 층 목록과 같은 바닥, said는 건물의 0.00에 Elevation을 더한 것(둘 다 적지 않았으면 NaN), base는 건물의 0.00(건물의 배치).

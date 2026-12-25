@@ -21,9 +21,10 @@ import type { Paced, PlanCut, PlanLine } from './plancut';
 import { DIM, TICK } from './chains';
 import type { Lettering, Room, RoomText, TextLine } from './roomtext';
 import { bandsOf, sidesOf, strays, type Bands } from './roomsides';
-import { Near, readable, touching, turned, within, type Box } from './shelf';
+import { Near, readable, Shelf, touching, turned, within, type Box } from './shelf';
 import { holesIn, lengthsOf, SideTags, Taken, type Laid, type Run, type Zone } from './sidetags';
 import { apart, edgesOf, Ground, solidAt, type Edge, type Quad, type Seg, type Walls } from './walldims';
+import type { Wide } from './widest';
 
 /** 넣은 방과 값의 수(그 가운데 벽마다의 길이로 적은 방 — walled), 안벽의 문과 창 가운데 자리를 적은 것과 적지 못한 것의 수, 폭이나 깊이를 하나로 말할 수 없던 방 · 벽으로 둘러싸이지 않은 방 요소 · 자리가 없어 다 넣지 못한 방의 수, 방 요소의 윤곽이 벽면과 다른 방의 수와 가장 큰 차이(m) */
 export interface RoomCounts {
@@ -37,6 +38,9 @@ export interface RoomCounts {
   tight: number;
   off: number;
   most: number;
+  /** 안벽의 문과 창 가운데 가장 넓은 폭으로 적은 것과, 이웃한 것과 겹쳐 절단 높이의 폭으로 적은 것의 수(82차 widest.ts — 있을 때만) */
+  wide?: number;
+  kept?: number;
 }
 
 /** 같은 폭으로 보는 차이(m)와, 한쪽이 그 폭이어야 하는 줄의 비 */
@@ -172,6 +176,8 @@ export function* roomDims(plan: PlanCut, read: Walls | null, spaces: readonly Ro
     const near = new Map<Zone, typeof lengths>();
     for (const l of lengths) ((z) => near.get(z)?.push(l) ?? near.set(z, [l]))(l.runs[0]!.zone);
     const found: Laid[] = [];
+    /** 가장 넓은 폭의 자리에 긋는 점선(82차) */
+    const marks: [P2, P2][] = [];
     for (const runs of holes) {
       yield;
       let laid = tags.put(runs);
@@ -188,8 +194,14 @@ export function* roomDims(plan: PlanCut, read: Walls | null, spaces: readonly Ro
           laid = null;
         }
       }
-      if (laid) found.push(laid), counts.holes++;
-      else counts.lost++;
+      if (laid) {
+        found.push(laid);
+        counts.holes++;
+        const { wide, kept } = runs[0]!.hole!;
+        if (kept) counts.kept = (counts.kept ?? 0) + 1;
+        if (wide?.marks.length) counts.wide = (counts.wide ?? 0) + 1;
+        marks.push(...(wide?.marks ?? []));
+      } else counts.lost++;
     }
     const walled = new Set<Unit>();
     for (const { unit, laid } of lengths) {
@@ -201,6 +213,7 @@ export function* roomDims(plan: PlanCut, read: Walls | null, spaces: readonly Ro
       for (const l of lines) dims.lines.push({ points: l.flatMap(([x, y]) => [x / k + ox, y / k + oy]), closed: false });
       for (const t of texts) dims.texts.push({ ...t, x: t.x / k + ox, y: t.y / k + oy, height: t.height / k, width: t.width / k });
     }
+    for (const l of marks) dims.lines.push({ points: l.flatMap(([x, y]) => [x / k + ox, y / k + oy]), closed: false });
     [counts.rooms, counts.tight] = [told.size, short.size];
     return { dims, counts };
   };
@@ -505,8 +518,10 @@ function* surveyOne(plan: PlanCut, read: Walls, ground: Ground, homeless: Set<Ro
     return { spots: used.flatMap((r) => (r.spans.length === 1 && like(r.spans[0]!, span) ? [{ v: r.v, a: r.spans[0]![0], b: r.spans[0]![1] }] : [])), from, to };
   };
 
+  const wides = new Shelf<{ from: P2; to: P2; wide: Wide }>();
+  for (const wide of read.wides) for (const m of wide.moves) wides.add([...m.from, ...m.from], { ...m, wide });
   const [skinBins, all, clad] = [new Near(flat(skins)), [...read.edges, ...skins], solidAt(covers.flatMap((e) => e.regions))];
-  const look = { walls: (b: Box) => wallBins.at(b).map((i) => bareWalls[i / 4]!), skins: (b: Box) => skinBins.at(b).map((i) => skins[i / 4]!), solids: (b: Box) => solidBins.at(b).map((i) => all[i / 4]!), solid: (p: P2) => solid(p) || clad(p), bands };
+  const look = { walls: (b: Box) => wallBins.at(b).map((i) => bareWalls[i / 4]!), skins: (b: Box) => skinBins.at(b).map((i) => skins[i / 4]!), solids: (b: Box) => solidBins.at(b).map((i) => all[i / 4]!), solid: (p: P2) => solid(p) || clad(p), bands, wides };
   let vague = 0;
   /** 방 하나(트인 데서 이어진 방들이면 그 모두)의 벽면을 찾고, 폭과 깊이를 말할 수 없는 것은 벽마다의 길이로 적을 수 있는지 본다 */
   const add = function* (list: readonly number[], own: (i: number) => boolean, found: readonly Unit[]): Paced<void> {
