@@ -39,3 +39,33 @@
 .sheet-dlg .leaf-list .sub {
   white-space: nowrap;
 }
+/* 방의 묶음(91차 — areadlg.ts) */
+.sheet-dlg .groups[open] {
+  display: grid;
+  gap: 6px;
+}
+.sheet-dlg .groups summary {
+  cursor: pointer;
+}
+.sheet-dlg .groups .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sheet-dlg .groups .acts input[type='text'] {
+  flex: 1 1 10em;
+  min-width: 0;
+}
+/* 붙인 묶음의 이름은 꺾지 않는다 */
+.sheet-dlg .groups .leaf-list {
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+}
+.sheet-dlg .group-of {
+  white-space: nowrap;
+}
+.sheet-dlg .group-of:not(:empty) {
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}

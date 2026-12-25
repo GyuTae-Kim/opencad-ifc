@@ -7,8 +7,10 @@
 import type { ExpressId, ModelIndexData } from '../contracts';
 import type { BoardMade } from './boarddlg';
 import { ChangeSheet, grouped, type ChangeItem } from './changesheet';
-import { blobsOf, cloudOn, cloudsOver, leftIn, type Cloud } from './clouds';
+import { blobsOf, cleared, cloudOn, cloudsOver, leftIn, spotsOf, type Cloud } from './clouds';
 import type { Counted, CutHost } from './cutjobs';
+import { areasMade } from './areadlg';
+import type { AreaBoard } from './areasheet';
 import { decksMade } from './deckdlg';
 import type { DrawingCounts } from './dxf';
 import { framesMade } from './framedlg';
@@ -24,11 +26,11 @@ import type { RoomBoard } from './roomsheet';
 import { uiText } from './screen';
 import type { Box } from './shelf';
 import { Sheet, type Paper } from './sheet';
-import { joineryCsv, kindDiff, marksOver, roomDiff, type Csv, type Kinds, type TableDiff } from './tablediff';
+import { floorDiff, joineryCsv, kindDiff, marksOver, roomDiff, type Csv, type Kinds, type TableDiff } from './tablediff';
 import { viewTraces } from './viewdiff';
 import { wallsMade } from './walldlg';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -67,6 +69,13 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const [a, b] = got.map(({ board }) => ({ csv: board?.csv() ?? [[]], ids: board?.ids ?? [] }));
     return { ...roomDiff(a!, b!.csv[0]!.length ? b! : { csv: [a!.csv[0]!], ids: [] }, pairs, marksOver(names[0].of, names[1].of, pairs)), aside: true };
   }
+  if (which === 'areas') {
+    const got = await both(async (c, h) => ((f) => f && { board: board(areasMade(f, unit, h.over)) as AreaBoard | null })(await c.areas(stopped)));
+    if (!got) return null;
+    const [a, b] = got.map(({ board }) => ({ csv: board?.csv() ?? [[]], ids: board?.ids ?? [] }));
+    // 겹친 파일의 층은 두 판에서 같은 것이다
+    return floorDiff(a!, b!, (floor) => (floor.includes(':') ? floor : ((old) => (old ? String(old) : undefined))(rev.pairs.get(Number(floor)))));
+  }
   const got = await both((c) => c.interiors(stopped));
   if (!got) return null;
   const views: NonNullable<Compared['views']> = new Map();
@@ -103,17 +112,15 @@ export function clouded(placed: Placed, got: Compared, rev: Revision, type: Type
       const view = at && got.views?.get(key);
       if (!view) continue;
       const go = (l: PlanLine): PlanLine => ({ ...l, points: l.points.map((v, i) => v + at[i % 2]!) });
-      const texts = [...(p.tags ?? []), ...(p.signs ?? [])].flatMap((e) => e.texts).map((l): Box => {
-        const [w, h] = l.turn ? [l.height, l.width] : [l.width, l.height];
-        return [(l.x - w / 2 - at[0]) * k, (l.y - h / 2 - at[1]) * k, (l.x + w / 2 - at[0]) * k, (l.y + h / 2 - at[1]) * k];
-      });
+      // 그림의 좌표로. 칸이 좁아 구름을 키우지 않고 글의 자리를 비우기만 한다: 키우면 이웃한 칸까지 넘어간다
+      const texts = spotsOf(p, k).map((b) => b.map((v, i) => v - at[i % 2]! * k) as Box);
       const lines = [...view.view.outline, ...view.view.lines.flatMap((e) => e.lines)].flatMap(({ points: q, closed }) => Array.from({ length: q.length / 2 - (closed ? 0 : 1) }, (_, i) => [q[i * 2]!, q[i * 2 + 1]!, q[(i * 2 + 2) % q.length]!, q[(i * 2 + 3) % q.length]!]).flat());
       for (const c of cloudsOver(blobsOf(view.traces, pen.size), pen, k, texts, lines, box.map((v, i) => (v - at[i % 2]!) * k) as Box)) {
         clouds.push(named({ ...c, lines: c.lines.map(go), text: { ...c.text, x: c.text.x + at[0], y: c.text.y + at[1] } }));
-        lost.push(...leftIn([c], rev.changed.gone).map(go));
+        lost.push(...cleared(leftIn([c], rev.changed.gone), texts, k).map(go));
         items.push(...itemsOf(rev, next - 1, c.rows, !!c.was));
       }
-      lost.push(...view.lost.map((l) => go({ ...l, points: l.points.map((v) => v / k) })));
+      lost.push(...cleared(view.lost.map((l) => ({ ...l, points: l.points.map((v) => v / k) })), texts, k).map(go));
     }
     return clouds.length || lost.length ? { ...p, clouds, lost } : p;
   });

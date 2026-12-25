@@ -137,6 +137,9 @@ it('층을 빼도 같은 층은 같은 번호이고, 없는 층과 평면에 번
   const some = await bind([1], ['walls', 'rooms'], { walls: false, missing: ['1층'] });
   expect([some.names, some.pack.warn]).toEqual([['A-001 도면 목록', 'A-102 2층', 'A-602 방 마감표', 'A-603 벽 종류표'], ['번호를 평면에 적지 않은 표: 벽 종류표(A-603)', '표는 파일의 모든 층을 셉니다. 이 묶음에 평면이 없는 층: 1층']]);
   expect(words(some.pages[0]!)).toEqual(expect.arrayContaining([...some.pack.warn, '평면의 여섯모 번호는 문과 창의 종류입니다. 창호표는 이 묶음에 없습니다.']));
+  const areas = await bind([], ['areas']);
+  // 넓이 표(91차): 칠한 넓이와 파선도 DXF의 배치에서 PDF와 같은 자리다
+  expect([areas.names, (await areas.dxf()).layouts.flatMap((l, i) => unlike(areas.pages[i]!, l, (t) => areas.set.type.wide(t)).bad), words(areas.pages[1]!)]).toEqual([['A-001 도면 목록', 'A-606 넓이 표'], [], expect.arrayContaining(['바깥 면', '중심선', '안쪽 면'])]);
   const only = await bind([], ['joinery']);
   expect([only.names, only.pages[0]!.links.map((l) => l.to)]).toEqual([['A-001 도면 목록', 'A-601 창호표'], [1]]);
 });
@@ -151,5 +154,5 @@ it('줄이 많은 목록은 여러 쪽이고, 어느 쪽에도 넘치지 않는�
   // 테두리(10)와 표제란(17)과 여백(3) 안
   expect([sheet.pages.length > 1, links.map((l) => l.to), links.every(({ box: [x0, y0, x1, y1] }) => x0 >= 13 && y0 >= 30 - 1e-6 && x1 <= paper.w - 13 + 1e-6 && y1 <= paper.h - 13 + 1e-6)]).toEqual([true, rows.map((_, i) => i + 5), true]);
   expect([links[7]!.box[3] - links[7]!.box[1] > 2 * (links[6]!.box[3] - links[6]!.box[1]), made.at(-1)!.text.includes('(65 ~ 67) Tj')]).toEqual([true, true]);
-  expect(TABLES.map((t) => t.no)).toEqual(['A-401', 'A-601', 'A-602', 'A-603', 'A-604', 'A-605']);
+  expect(TABLES.map((t) => t.no)).toEqual(['A-401', 'A-601', 'A-602', 'A-603', 'A-604', 'A-605', 'A-606']);
 });

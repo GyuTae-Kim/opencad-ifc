@@ -369,7 +369,7 @@ export function solidAt(regions: readonly (readonly (readonly number[])[])[]): (
  * 창 사이의 짧은 벽은 앞면도 두 귀가 볼록해 안마당 건너와 마주 볼 수 있다: 두 끝이 모두 이웃한 면에서 더 가까운 짝을 찾았으면 틈이 아니다.
  * 서로 다른 두 벽 사이가 창 · 문도 없이 비어 있으면 틈이 아니라 바깥으로 본다: 움푹 들어간 현관 앞과 가를 수 없고, 보이는 벽의 치수는 어느 쪽이든 맞다
  */
-function gapsOf(edges: readonly Edge[], solid: (p: P2) => boolean): Gap[] {
+export function gapsOf(edges: readonly Edge[], solid: (p: P2) => boolean): Gap[] {
   const own = new Map<ExpressId, Edge[]>();
   for (const e of edges) if (e.cap && e.wall) own.get(e.id)?.push(e) ?? own.set(e.id, [e]);
   const met = new Map<Edge, { f: Edge; d: number }>();

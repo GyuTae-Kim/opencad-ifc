@@ -4,13 +4,14 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { changesCsv } from '../../src/app/changesheet';
-import { blobsOf, scallop } from '../../src/app/clouds';
+import { blobsOf, cloudsOver, scallop } from '../../src/app/clouds';
 import { Counted, sheetPicks, type CutHost, type CutView } from '../../src/app/cutjobs';
 import { DrawSet, numbersOf, withSides, type SetPlaced } from '../../src/app/drawset';
 import { CHANGE_LAYERS } from '../../src/app/dxf';
 import type { Inker } from '../../src/app/glyphink';
 import { howOf, openRevision, pastSet, Strangers, type Revision } from '../../src/app/revision';
 import { northOf } from '../../src/app/sheetdlg';
+import { PLAIN } from '../../src/app/roomtext';
 import { drive, SheetSet, type Leaf } from '../../src/app/sheetset';
 import { kindDiff, remarked } from '../../src/app/tablediff';
 import { Visibility } from '../../src/app/visibility';
@@ -182,6 +183,27 @@ it('가까운 토막은 한 덩어리로 묶고 먼 것은 가르며, 둘러선 
   const { points } = scallop(near[1]!.loops[0]!, 1);
   const outside = points.filter((v, i) => (i % 2 ? v < 0 || v > 1 : v < 9 || v > 10)).length;
   expect([points.length > 60, outside > 0, Math.min(...points.filter((_, i) => i % 2)) < -0.16]).toEqual([true, true, true]);
+});
+
+it('구름의 둘레는 글을 지나지 않는다: 길게 지나면 글까지 안고, 짧게 지나거나 다른 구름에 붙으면 글의 자리를 비운다. 속이 빈 고리는 안쪽을 두르지 않는다', () => {
+  type Box = [number, number, number, number];
+  const box = (x: number, y: number, w: number, h: number, row: number) => ([[x, y, x + w, y], [x + w, y, x + w, y + h], [x + w, y + h, x, y + h], [x, y + h, x, y]] as const).map((seg) => ({ seg, row }));
+  const drawn = (traces: Parameters<typeof blobsOf>[0], texts: Box[], lines: number[] = []) => cloudsOver(blobsOf(traces, 1, texts), PLAIN, 1, texts, lines).map((c) => c.lines.slice(0, -1));
+  /** 호의 점들이 글의 속에 드는 수 */
+  const inside = (all: ReturnType<typeof drawn>, texts: readonly Box[]): number => all.flat().flatMap(({ points: p }) => p.flatMap((_, i) => (i % 2 ? [] : texts.filter((b) => p[i]! > b[0] && p[i]! < b[2] && p[i + 1]! > b[1] && p[i + 1]! < b[3])))).length;
+  // 둘러선 것의 안쪽 고리를 따라 누운 치수: 고리가 그 글을 안고 닫힌다
+  const along: Box = [5, 8.55, 6.4, 8.8];
+  const held = [6, 4, 7, 4];
+  const grown = drawn(box(0, 0, 12, 9, 0), [along], held);
+  expect([grown.map((l) => l.map((x) => x.closed)), inside(grown, [along])]).toEqual([[[true, true]], 0]);
+  // 고리를 가로지르는 글과, 두 구름 사이에 낀 글: 둘레를 비운다
+  const across: Box = [11.5, 4, 11.8, 4.3];
+  const wedge: Box = [1.05, 0.2, 2.15, 0.5];
+  for (const [traces, text] of [[box(0, 0, 12, 9, 0), across], [[...box(0, 0, 1, 1, 0), ...box(2.2, 0, 1, 1, 1)], wedge]] as const) {
+    const cut = drawn(traces, [text], held);
+    expect([cut.flat().some((l) => !l.closed), inside(cut, [text])]).toEqual([true, 0]);
+  }
+  expect([drawn(box(0, 0, 12, 9, 0), []), drawn(box(0, 0, 12, 9, 0), [], held)].map((l) => l[0]!.length)).toEqual([1, 2]);
 });
 
 it('종류의 짝은 번호가 아니라 요소로 맞춘다: 번호만 밀린 종류는 달라진 것이 아니다', () => {

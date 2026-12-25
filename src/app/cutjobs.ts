@@ -11,6 +11,7 @@ import type { ExpressId, GridLines, JoineryList, ModelIndexData } from '../contr
 import type { ModelClient } from './client';
 import { DrawFiles, gateOf, type Drafts } from './drawfiles';
 import { hangsIn } from './ceiling';
+import type { AreasFound } from './areajobs';
 import type { DecksFound } from './deckjobs';
 import type { FramesFound } from './framejobs';
 import type { InteriorsFound } from './interiorjobs';
@@ -170,6 +171,7 @@ export class Counted {
   private framing: FramesFound | null = null;
   private decking: DecksFound | null = null;
   private facing: InteriorsFound | null = null;
+  private sizing: AreasFound | null = null;
   constructor(private readonly host: CutHost) {}
   async joinery(stopped: () => boolean): Promise<JoineryFound | null> {
     return (this.found ??= await joineryIn(this.host, stopped));
@@ -183,6 +185,10 @@ export class Counted {
   }
   async decks(stopped: () => boolean): Promise<DecksFound | null> {
     return (this.decking ??= await (await import('./deckjobs')).decksIn(this.host, stopped));
+  }
+  /** 층마다의 바닥 넓이(91차) */
+  async areas(stopped: () => boolean): Promise<AreasFound | null> {
+    return (this.sizing ??= await (await import('./areajobs')).areasIn(this.host, stopped, this));
   }
   /** 방마다의 전개도(89차): 문과 창과 벽의 번호는 여기서 센 것이다 */
   async interiors(stopped: () => boolean): Promise<InteriorsFound | null> {
