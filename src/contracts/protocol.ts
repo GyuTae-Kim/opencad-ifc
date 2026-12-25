@@ -31,6 +31,8 @@ export type Query =
   | { q: 'planSymbols'; ids: Uint32Array }
   /** 창호표와 평면의 번호(80차): 파일의 모든 문과 창(JoineryList) */
   | { q: 'joinery' }
+  /** 방의 마감표(82차): 파일의 모든 방과 문 없는 개구부(RoomList) */
+  | { q: 'rooms' }
   /** 요소들의 형상에서 셈한 수량(ShapeQuantity[] — 53차). 다 셈하기 전이면 Measuring을 주고, 같은 질의를 다시 받으면 잇는다. schedule·colorBy도 형상 경로가 있으면 그렇다 */
   /** split: 재질마다 나눈 몫까지(56차) */
   | { q: 'measure'; ids: Uint32Array; split?: boolean }

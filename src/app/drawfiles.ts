@@ -13,7 +13,7 @@
  * - 일의 양: 요소의 수, 겹친 격자의 축 × 앞 파일들의 축
  */
 import type { Mesh3d } from 'opencad-viewer3d';
-import { TREE_SPACE, type DrawnLayers, type ExpressId, type GridLines, type Joinery, type JoineryList, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols } from '../contracts';
+import { TREE_SPACE, type DrawnLayers, type ExpressId, type GridLines, type Joinery, type JoineryList, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList } from '../contracts';
 import { into, sameLevel, seated, seatedBox, type Box, type Frame } from './align';
 import type { ModelClient, Watch } from './client';
 import { gridsOn } from './gridlayer';
@@ -27,7 +27,7 @@ type Storey = ModelIndexData['storeys'][number];
 export interface Draft {
   name: string;
   tree: TreeModel;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms'>;
   index: Pick<ModelIndexData, 'storeys' | 'grids'>;
   /** 파일에 적힌 자리의 그물과 상자(실까지)와, 거기서 지금 자리로 */
   raw: { meshes: readonly Mesh3d[]; boxes: ReadonlyMap<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }> };
@@ -174,12 +174,21 @@ export class DrawFiles {
     }));
   }
 
+  /** 파일마다의 방(82차 — 맞춘 자리로. 번호는 그 파일의 것). 워커가 멈춘 파일은 null */
+  rooms(): Promise<(RoomList | null)[]> {
+    return Promise.all(this.now.files.map(async ({ client, at }) => {
+      const got = await client.rooms().catch(() => null);
+      return got && { ...got, holes: got.holes.map((h) => ({ ...h, points: threes(h.points, (p) => into(at, p)) })) };
+    }));
+  }
+
   /** 덧그림 자료를 그 파일의 워커에. 멈췄으면 null */
   async symbols(ids: Uint32Array, file: number): Promise<PlanSymbols | null> {
     const { client, at } = this.now.files[file - 1]!;
     const got = await client.planSymbols(ids).catch(() => null);
     const turn = ([x, y]: readonly [number, number]): [number, number] => [at.c * x - at.s * y, at.s * x + at.c * y];
-    return got && (at.s || at.c !== 1) ? { ...got, doors: got.doors.map((d) => ({ ...d, x: turn(d.x), y: turn(d.y) })) } : got;
+    if (!got) return got;
+    return { ...got, ...(at.s || at.c !== 1 ? { doors: got.doors.map((d) => ({ ...d, x: turn(d.x), y: turn(d.y) })) } : {}), ...(got.holes ? { holes: got.holes.map((h) => ({ ...h, points: threes(h.points, (p) => into(at, p)) })) } : {}) };
   }
   /** 켜의 자리를 그 파일의 워커에. 멈췄으면 자리를 모르는 것으로 */
   async layers(ids: Uint32Array, file: number, watch: Watch): Promise<(DrawnLayers | null)[]> {
@@ -224,9 +233,11 @@ export class DrawFiles {
   }
 }
 
+/** 셋씩 옮긴 수들 */
+const threes = (l: readonly number[], to: (p: number[]) => readonly number[]): number[] => l.flatMap((_, k) => (k % 3 ? [] : to(l.slice(k, k + 3))));
 /** 문과 창의 축과 개구부를 맞춘 자리로(80차) */
 export function seatJoinery(i: Joinery, f: Frame): Joinery {
-  const three = (l: readonly number[], to: (p: number[]) => readonly number[]): number[] => l.flatMap((_, k) => (k % 3 ? [] : to(l.slice(k, k + 3))));
+  const three = threes;
   return { ...i, ...(i.axes ? { axes: three(i.axes, ([x, y, z]) => [f.c * x! - f.s * y!, f.s * x! + f.c * y!, z!]) } : {}), ...(i.opening ? { opening: three(i.opening, (p) => into(f, p)) } : {}), ...(i.rim ? { rim: three(i.rim, (p) => into(f, p)) } : {}) };
 }
 

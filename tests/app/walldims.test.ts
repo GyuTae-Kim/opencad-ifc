@@ -140,6 +140,39 @@ describe('바깥벽의 치수(손셈)', () => {
   });
 });
 
+describe('높이마다 폭이 다른 개구부(82차)', () => {
+  /** 벽 1(남쪽)에 뚫린 원: 가운데 x · 반지름 · 가운데의 높이(m). 벽보다 100 mm씩 깊다 */
+  const disc = (x: number, r: number, z: number): { id: number; points: number[] } => ({ id: 1, points: [-0.1, 0.3].flatMap((y) => Array.from({ length: 720 }, (_, i) => (i * Math.PI) / 360).flatMap((a) => [x + r * Math.cos(a), y, z + r * Math.sin(a)])) });
+  /** 높이 1.2 m에서 잘린 자리(mm) */
+  const chord = (x: number, r: number, z: number): P2 => ((h) => [(x - h) * 1000, (x + h) * 1000])(Math.sqrt(r * r - (1.2 - z) ** 2));
+  const south = (list: [number, number, number][], deg = 0): [WallDims, string] => {
+    const plan = new Floor().house(0, 0, 8000, 6000, { s: list.map((o) => chord(...o)) }).plan(deg);
+    const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+    const turn = (p: number[]): number[] => p.flatMap((_, i) => (i % 3 ? [] : [p[i]! * c - p[i + 1]! * s, p[i]! * s + p[i + 1]! * c, p[i + 2]!]));
+    const d = wallDims(plan, { shift: [0, 0, 0], toMetre: 1e-3, z: 1.2 }, 2, list.map((o) => ((h) => ({ ...h, points: turn(h.points) }))(disc(...o))))!;
+    return [d, rows({ ...d, lines: d.lines.filter((l) => !short(l.points)) }).find((r) => r.split(' ').length > 2)!];
+  };
+  /** 점선의 토막: 벽 두께 200의 일곱째 */
+  const short = ([x0, y0, x1, y1]: number[]): boolean => Math.abs(Math.hypot(x1! - x0!, y1! - y0!) - 200 / 7) < 1e-3;
+
+  it('절단 높이의 폭이 아니라 가장 넓은 폭을 적고, 그 두 자리에 벽을 건너는 점선을 긋는다. 돌린 집도 같다', () => {
+    const [d, row] = south([[3, 0.5, 1.4], [6, 0.4, 1]]);
+    expect([row, d.wide, d.kept]).toEqual(['0° 2500 1000 2100 800 1600', 2, 0]);
+    const marks = d.lines.filter((l) => short(l.points));
+    expect([marks.length, [...new Set(marks.map((l) => Math.round(l.points[0]!)))].sort((a, b) => a - b)]).toEqual([16, [2500, 3500, 5600, 6400]]);
+    expect(south([[3, 0.5, 1.4], [6, 0.4, 1]], 30)[1]).toBe('30° 2500 1000 2100 800 1600');
+  });
+
+  it('넓은 데가 이웃한 개구부와 겹치면 둘 다 절단 높이의 폭 그대로이고 센다. 다른 높이의 개구부와 네모난 개구부는 치수를 바꾸지 않는다', () => {
+    const [d, row] = south([[3, 0.5, 1.6], [3.85, 0.5, 1.6]]);
+    expect([row, d.wide, d.kept]).toEqual(['0° 2700 600 250 600 3850', 0, 2]);
+    const plan = new Floor().house(0, 0, 8000, 6000, { s: [[1000, 2500]] }).plan();
+    const box = { id: 1, points: [1, 2.5].flatMap((x) => [-0.1, 0.3].flatMap((y) => [0.9, 2.1].flatMap((z) => [x, y, z]))) };
+    const at = (holes: Parameters<typeof wallDims>[3]): WallDims => wallDims(plan, { shift: [0, 0, 0], toMetre: 1e-3, z: 1.2 }, 2, holes)!;
+    expect([at([box]), at([disc(1.75, 0.9, 2.4)]), at([{ ...disc(1.75, 0.9, 1.3), id: 2 }])]).toEqual([at([]), at([]), at([])]);
+  });
+});
+
 describe('짧은 구간과 비켜 놓기', () => {
   it('글자가 들어가지 않는 값은 지시선으로 떼어 서로 겹치지 않게 쌓고, 세 층으로 모자라면 그 줄의 글자를 줄인다', () => {
     const spans = (list: number[]): { a: number; b: number; text: string }[] => { let t = 0; return list.map((v) => ({ a: t, b: (t += v / 1000), text: String(v) })); };

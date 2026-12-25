@@ -53,6 +53,8 @@ export interface SheetInfo {
   unit: { name: string; toMetre: number };
   /** 도면에서 북쪽을 가리키는 방향(수평으로 자른 도면이고 파일에 적혀 있을 때만) */
   north?: readonly [number, number];
+  /** 축척이 없는 표인지(82차 방 마감표): 표제란에 축척과 눈금 막대를 두지 않는다 */
+  table?: true;
 }
 /** 놓은 용지와 축척, 도면이 차지하는 크기(종이 mm) */
 export interface Placed {
@@ -398,12 +400,12 @@ export class Sheet {
     cell(mid, half, end - mid, uiText('도면'), info.title);
     if (leaf) cell(end, half, 16, uiText('쪽'), leaf.join('/'));
     let x = left;
-    for (const [wide, label, value] of [[this.feet ? 38 : 22, uiText('축척'), scaleText(scale, this.feet)], [16, uiText('용지'), paper.name], [24, uiText('날짜'), info.date], [20, uiText('치수 단위'), isFoot(info.unit.toMetre) ? `ft-in (1/${FINEST}")` : info.unit.name]] as const) {
+    for (const [wide, label, value] of [[this.feet ? 38 : 22, uiText('축척'), info.table ? '-' : scaleText(scale, this.feet)], [16, uiText('용지'), paper.name], [24, uiText('날짜'), info.date], [20, uiText('치수 단위'), isFoot(info.unit.toMetre) ? `ft-in (1/${FINEST}")` : info.unit.name]] as const) {
       cell(x, y0, wide, label, value);
       x += wide;
     }
     page.line([x, y0], [x, half]);
-    this.ruler(page, [x + 3, y0 + 3], right - x - 6, scale);
+    if (!info.table) this.ruler(page, [x + 3, y0 + 3], right - x - 6, scale);
     const { w } = Sheet.area(paper, 0);
     legendOf(type, this.names, paper).forEach(({ i, x: at, row }) => {
       const file = this.files[i];

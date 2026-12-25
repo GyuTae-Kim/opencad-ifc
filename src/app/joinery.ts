@@ -34,6 +34,8 @@ export interface JoineryFloor {
   key: string;
   name: string;
   z: number;
+  /** 건물의 이름(건물이 여럿일 때만 — 82차) */
+  house?: string;
 }
 /** 문이나 창 하나: 파일에 적힌 것(축과 개구부는 처음 연 파일의 장면 좌표)과 그 형상(부품까지), 든 층 */
 export interface Fitting {

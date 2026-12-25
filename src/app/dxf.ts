@@ -74,6 +74,7 @@
  *   · 도면층 이름에는 < > / \ " : ; ? * | , = ' `를 쓰지 못하고 255자까지다(AutoCAD 도움말의 검색 요지 — 쪽은 열리지 않아 읽지 못했다). 그런 글자는 _로 바꾸고, ASCII 밖 글자는 방 글자처럼
  *     \U+XXXX로 적는다. AutoCAD는 이름의 크고 작은 글자를 가르지 않으므로, 바꾼 뒤 같아지는 재질에는 -2 · -3을 붙여 다른 재질이 한 도면층에 섞이지 않게 한다.
  * 벽 치수(72차 walldims.ts — 문서 메뉴의 「DXF에 치수 넣기」를 켰을 때만): 층 평면에서 바깥벽의 귀 · 개구부의 옆 · 안벽의 자리 사이와 전체를 IfcWall-DIMS 도면층에. 꼴은 격자 치수와 같다.
+ *   높이마다 폭이 다른 개구부의 가장 넓은 자리를 보이는 점선(82차 widest.ts)도 이 도면층이다: 치수가 가리키는 자리라 치수와 함께 켜고 끈다.
  *   켜지 않았으면 도면이 전과 바이트까지 같다.
  * 층 높이(73차 levelmarks.ts — 같은 항목을 켰을 때만): 세로로 자른 단면의 바깥에 층마다의 이름과 높이를 IfcBuildingStorey-IDEN 도면층에, 층 사이의 치수를 IfcBuildingStorey-DIMS 도면층에.
  *   꼬리는 격자의 이름과 치수를 따랐다.
@@ -160,6 +161,8 @@ export interface DrawingCounts {
   tags?: TagCounts;
   /** 방 안 치수(78차 — 켰을 때만) */
   inner?: RoomCounts;
+  /** 높이마다 폭이 다른 개구부(82차 — 있을 때만): 가장 넓은 폭을 적은 것과, 이웃한 것과 겹쳐 절단 높이의 폭을 적은 것의 수 */
+  wide?: { said: number; kept: number };
   /** 문과 창의 번호(80차 — 켰을 때만). 문과 창을 묻지 못했으면 null */
   marks?: MarkCounts | null;
   /** 피트 파일에서 1/32인치로 떨어지지 않아 가장 가까운 값을 적은 치수의 수(76차 — 있을 때만) */
@@ -256,6 +259,11 @@ export function innerText(c: RoomCounts, unit: ModelIndexData['lengthUnit']): ['
   if (c.off) out.push(['info', `방 ${fmtCount(c.off)}개는 파일에 적힌 방의 윤곽이 벽면과 다릅니다(가장 큰 차이 ${most}). 도면에는 벽면 사이를 적었습니다.`]);
   return out;
 }
+/** 둥근 창처럼 높이마다 폭이 다른 개구부에 치수를 넣었을 때의 알림들(82차) */
+export const wideText = ({ said, kept }: NonNullable<DrawingCounts['wide']>): ['info' | 'warn', string][] => [
+  ...(said ? [['info', `둥근 창이나 아치 창처럼 높이마다 폭이 다른 개구부 ${fmtCount(said)}개에는 가장 넓은 폭을 적었습니다. 창호표와 같은 값이고, 치수가 가리키는 자리는 벽 속의 점선입니다.`] as ['info', string]] : []),
+  ...(kept ? [['warn', `높이마다 폭이 다른 개구부 ${fmtCount(kept)}개는 가장 넓은 데가 이웃한 벽이나 개구부와 겹쳐, 절단 높이의 폭을 적었습니다.`] as ['warn', string]] : []),
+];
 /** 그릴 것이 없을 때, 천장 설비 그리기를 켜지 않았으면 덧붙일 말(78차 — 설비만 든 파일) */
 export const CEILING_TIP = '천장의 설비만 든 파일이면 문서 메뉴의 「DXF에 천장 설비 그리기」를 켜고 다시 저장해 주세요.';
 /** 치수에 대한 알림들: 치수 넣기를 켰으면 층 평면에는 벽 치수, 단면에는 층 높이(여러 장을 한 파일에 넣으면 둘 다 — 76차). 가장 가까운 값을 적은 것은 켜지 않아도(격자 치수) */
@@ -263,6 +271,7 @@ export const sizesText = (c: DrawingCounts, unit: ModelIndexData['lengthUnit']):
   ...(c.walls ? wallsText(c.walls) : []),
   ...(c.levels === undefined ? [] : levelsText(c.levels, unit)),
   ...(c.inner ? innerText(c.inner, unit) : []),
+  ...(c.wide ? wideText(c.wide) : []),
   ...(c.tags ? tagsText(c.tags) : []),
   ...(c.marks === undefined ? [] : marksText(c.marks)),
   ...(c.rough ? [['info', roughText(c.rough)] as ['info', string]] : []),
@@ -1023,6 +1032,7 @@ interface Extra extends RoomSaid {
   overhead: Iterable<ExpressId>;
   services?: Iterable<ExpressId>;
   levels?: PlanSymbols['levels'];
+  holes?: PlanSymbols['holes'];
 }
 /** 파일마다 묻고 하나로 모은다. 겹친 파일이 답하지 못하면 mute에 적고 그 파일의 것만 뺀다. 모두 답하지 못하면 null */
 async function askEach(ask: Ask<PlanSymbols>, ids: Iterable<ExpressId>, mute: Set<number>): Promise<Extra | null> {
@@ -1041,6 +1051,7 @@ async function askEach(ask: Ask<PlanSymbols>, ids: Iterable<ExpressId>, mute: Se
     services: all.flatMap(({ r, at }) => Array.from(r.services ?? [], at)),
     rooms: all.flatMap(({ r, at }) => (r.rooms ?? []).map((x) => ({ ...x, id: at(x.id), unit: r.areaUnit }))),
     levels: got[0]?.levels,
+    holes: all.flatMap(({ r, at }) => (r.holes ?? []).map((h) => ({ ...h, id: at(h.id) }))),
   };
 }
 
@@ -1200,7 +1211,8 @@ export async function drawCut(
     return twins.size ? { ...plan, elements: plan.elements.filter((e) => !twins.has(e.id)), fills: fills.filter((e) => !e.twin) } : { ...plan, fills };
   };
   // 바깥벽 치수는 이 벽들에서, 층 높이는 단면의 바깥에. 재는 일은 치수를 처음 넣을 때 한 번만 한다
-  const wallsIn = onceEven(() => wallsOf(solid(), cut, digits));
+  const holes = (extra?.holes ?? []).map((h) => (F ? { id: h.id, points: h.points.flatMap((_, i) => (i % 3 ? [] : intoFrame(F, h.points, i))) } : h));
+  const wallsIn = onceEven(() => wallsOf(solid(), cut, digits, holes));
   const walls = onceEven(function* () {
     return yield* wallSurvey(plan, yield* wallsIn());
   });
@@ -1265,6 +1277,7 @@ export async function drawCut(
           ...(inner ? { inner: inner.counts } : {}),
           ...(marked ? { tags: marked.counts } : {}),
           ...(marks === undefined || !symbols ? {} : { marks: plates?.counts ?? null }),
+          ...(((said, kept) => (said || kept ? { wide: { said, kept } } : {}))((made?.sides ? made.wide : 0) + (inner?.counts.wide ?? 0), (made?.kept ?? 0) + (inner?.counts.kept ?? 0))),
           ...(sized && symbols ? { walls: { sides: made?.sides ?? 0, values: made?.texts.length ?? 0, bare: made?.bare ?? 0, loose: made?.loose ?? 0 } } : {}),
           ...(sized && floors && !symbols && (levels || !upright) ? { levels: levels?.counts ?? null } : {}),
           ...(met ? { over: { drawn: plan.files!.filter((_, i) => met.has(i + 1)), bare: plan.files!.filter((_, i) => !met.has(i + 1) && !mute.has(i + 1)), mute: plan.files!.filter((_, i) => mute.has(i + 1)) } } : {}),

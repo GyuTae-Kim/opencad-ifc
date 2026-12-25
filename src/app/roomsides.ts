@@ -13,6 +13,7 @@
 import type { Paced } from './plancut';
 import { boxOf, Near, Shelf, touching, turned, within, type Box } from './shelf';
 import { solidAt, type Edge, type Ground, type Walls } from './walldims';
+import type { Wide } from './widest';
 
 type P2 = [number, number];
 const dot = (a: Readonly<P2>, b: Readonly<P2>): number => a[0] * b[0] + a[1] * b[1];
@@ -43,6 +44,9 @@ export interface Hole {
   hi: number | null;
   /** 벽의 두께 가운데에서 본 가운데: 벽 너머의 방에서 본 것과 같은 것인지 */
   mid: P2;
+  /** 절단 높이의 폭이 아니라 가장 넓은 폭으로 적은 것(82차), 이웃한 것과 겹쳐 그러지 못한 것 */
+  wide?: Wide;
+  kept?: true;
 }
 /** 벽면 하나: 방을 보는 단위 벡터 n과 그 좌표 w, 방을 왼쪽에 두고 걷는 쪽 t와 그 좌표의 두 귀(모르면 null) */
 export interface Side {
@@ -62,6 +66,8 @@ export interface Lookup {
   solids: (b: Box) => Edge[];
   solid: (p: P2) => boolean;
   bands: Bands;
+  /** 높이마다 폭이 다른 개구부(82차)의 문설주 자리들 */
+  wides: Shelf<{ from: P2; to: P2; wide: Wide }>;
 }
 /** 개구부들이 벽의 두께에서 차지하는 네모 */
 export interface Bands {
@@ -391,7 +397,7 @@ function corner(a: Run, b: Run): [P2, P2] | null {
 }
 
 /** 벽면에 난 문과 창을 찾는다 */
-function holesOf({ side, run }: Found, ground: Ground, { solids, solid, bands }: Lookup): void {
+function holesOf({ side, run }: Found, ground: Ground, { solids, solid, bands, wides }: Lookup): void {
   const { n, t, w } = side;
   const c = ground.size;
   const [from, to] = [side.a ?? dot(run.from, t), side.b ?? dot(run.to, t)];
@@ -450,4 +456,21 @@ function holesOf({ side, run }: Found, ground: Ground, { solids, solid, bands }:
       mid: at(mid, w - deep / 2),
     });
   }
+  // 가장 넓은 폭으로: 귀나 이웃한 개구부에 닿으면 절단 높이의 폭 그대로다
+  const wider = side.holes.map((h): Hole => {
+    let [s, e, wide] = [h.s, h.e, undefined as Wide | undefined];
+    for (const x of [h.s, h.e]) wides.some(around(at(x, w), JOINT), (m) => {
+      if (Math.hypot(m.from[0] - at(x, w)[0], m.from[1] - at(x, w)[1]) > JOINT) return false;
+      wide = m.wide;
+      if (x === h.s) s = dot(m.to, t);
+      else e = dot(m.to, t);
+      return true;
+    });
+    return wide ? { ...h, s, e, wide } : h;
+  });
+  side.holes = wider.map((h, i) => {
+    const { s, e, lo, hi, wide } = h;
+    if (!wide || ((lo === null || s >= lo) && (hi === null || e <= hi) && (!i || wider[i - 1]!.e < s) && (i + 1 === wider.length || wider[i + 1]!.s > e))) return h;
+    return { ...side.holes[i]!, ...(wide.marks.length ? { kept: true as const } : {}) };
+  });
 }

@@ -5,10 +5,11 @@
  * 형상은 묶음마다 잠깐씩 쉬어 취소 메시지를 받을 틈을 둔다. 큰 파일이면 도우미 워커들과 나눠 만든다(74차 — crew.ts). 형상을 묻는 다른 것
  * (수량·간섭·견주기 등)은 이 워커 혼자 답한다.
  */
-import type { EditCommand, ExpressId, ExtrasPart, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, JoineryList, ModelId, ModelIndexData, PropPath, Query, ToModel } from '../contracts';
+import type { EditCommand, ExpressId, ExtrasPart, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, JoineryList, ModelId, ModelIndexData, PlanSymbols, PropPath, Query, RoomList, ToModel } from '../contracts';
 import type { WorkerLike } from '../app/client';
 import { createStore, IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
 import { buildModelIndex, colorBy, colorTargets, elementInfo, groupLists, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search, ties, trueNorth } from '../ifc/model';
+import { isA } from '../ifc/model/util';
 import { contextWcs, gridLines, modelContext, productAnchor, productMatrix, resetGeometrySession, sharedMap, worldMatrix, type GeomOptions } from '../ifc/geom';
 import { identity, transformPoint } from '../kernel/math';
 import { digest, drawnShapes, shapeSamples, type Prints } from '../ifc/compare';
@@ -19,7 +20,7 @@ import type { QuantityBook } from './quantity';
 type IdsQuery = Extract<Query, { q: 'idsFind' | 'idsCheck' }>;
 type MeasureQuery = Extract<Query, { q: 'measure' | 'overlap' | 'solids' | 'layers' }>;
 type MergeQuery = Extract<Query, { q: 'merge' }>;
-type ExtrasQuery = Extract<Query, { q: 'extras' | 'joinery' }>;
+type ExtrasQuery = Extract<Query, { q: 'extras' | 'joinery' | 'rooms' | 'planSymbols' }>;
 export type Post = (msg: FromModel | FromGeom, transfer?: Transferable[]) => void;
 
 /** 한 묶음의 시간 상한(ms) — 넘으면 보내고 잠깐 쉰다 */
@@ -89,7 +90,7 @@ export class ModelSession {
           }
         case 'query': {
           const { q } = msg;
-          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' || q.q === 'overlap' || q.q === 'solids' || q.q === 'layers' ? await this.measure(q) : q.q === 'merge' ? await this.merge(q) : q.q === 'extras' ? await this.extras(q) : q.q === 'joinery' ? await this.joinery() : ((await this.gauged(q)) ?? this.query(q));
+          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' || q.q === 'overlap' || q.q === 'solids' || q.q === 'layers' ? await this.measure(q) : q.q === 'merge' ? await this.merge(q) : q.q === 'extras' ? await this.extras(q) : q.q === 'joinery' ? await this.joinery() : q.q === 'rooms' ? await this.rooms() : q.q === 'planSymbols' ? await this.symbols(q.ids) : ((await this.gauged(q)) ?? this.query(q));
           return this.post({ t: 'result', req, value }, q.q === 'meshes' ? batchTransfers(value as GeometryBatch) : transfersOf(this.lastTransfer));
         }
         case 'edit':
@@ -315,6 +316,24 @@ export class ModelSession {
     this.lastTransfer = undefined;
     return joineryOf(doc.store, doc.geom, (id) => this.placed(id), modelUnits(doc.store).toMetre);
   }
+  /** 방의 마감표에 쓸 방들(82차): 처음 쓸 때 나눠 받는다 */
+  private async rooms(): Promise<RoomList> {
+    const { roomsOf } = await import('../ifc/model/rooms');
+    const doc = this.need();
+    this.lastTransfer = undefined;
+    return roomsOf(doc.store, doc.geom);
+  }
+  /** 층 평면의 덧그림 자료(20차)와, 82차부터 그 벽들에 뚫린 네모가 아닌 개구부(셈은 벽을 물을 때만 나눠 받는다) */
+  private async symbols(ids: Uint32Array): Promise<PlanSymbols> {
+    const { store, geom } = this.need();
+    this.lastTransfer = undefined;
+    const out = planSymbols(store, ids, (id) => this.placed(id), modelUnits(store).toMetre);
+    if (!ids.some((id) => store.has(id) && isA(store, id, 'IfcWall'))) return out;
+    // 조각을 받지 못해도 문 열림과 방의 글자는 준다
+    const part = await import('../ifc/model/joinery').catch(() => null);
+    const holes = part?.wallHoles(store, geom, ids);
+    return holes?.length ? { ...out, holes } : out;
+  }
   /** 요소 배치의 세계 행렬(풀지 못하면 null) */
   private placed(id: ExpressId): ArrayLike<number> | null {
     const { store } = this.need();
@@ -378,13 +397,6 @@ export class ModelSession {
         const span = doc.store.rawSpan(q.id);
         return span ? latin1.decode(doc.bytes.subarray(span[0], span[1])) : '';
       }
-      case 'planSymbols':
-        return planSymbols(
-          doc.store,
-          q.ids,
-          (id) => this.placed(id),
-          modelUnits(doc.store).toMetre,
-        );
       case 'members':
         return groupMembers(doc.store, q.id);
       case 'digest':

@@ -25,7 +25,7 @@ export interface CutHost {
   tree: TreeModel;
   builder: SceneBuilder;
   vis: Visibility;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms'>;
   /** 함께 자를 겹친 파일들(77차 — 없으면 처음 연 파일만) */
   over?: DrawFiles;
 }
@@ -87,6 +87,24 @@ const hallsIn = (tree: TreeModel) => (id: ExpressId): number => {
 /** 요소가 어느 층에 들었는지(겹친 파일의 것까지) */
 const floorsIn = ({ index, tree, over }: CutHost): Floors => (over ? over.floorsWith(floorsOf(index.storeys, tree)) : floorsOf(index.storeys, tree));
 
+/** 요소가 든 층: 건물이 여럿이면 이름 앞에 건물의 이름을 붙인다. 겹친 파일의 것은 높이가 같은 처음 연 파일의 층, 없으면 그 파일의 층 */
+export function floorsBy(host: CutHost, over: DrawFiles | undefined): (id: ExpressId) => JoineryFloor | null {
+  const { index, tree } = host;
+  const floors = floorsIn(host);
+  const houseOf = hallsIn(tree);
+  const many = new Set(index.storeys.map((s) => houseOf(s.id))).size > 1;
+  const known = new Map<ExpressId, JoineryFloor>(index.storeys.map((s) => {
+    const house = many && houseOf(s.id) >= 0 ? tree.label(houseOf(s.id)) : '';
+    return [s.id, { key: String(s.id), name: `${house && `${house} · `}${s.name || `#${s.id}`}`, z: s.elevation - (index.shift[2] ?? 0), ...(house ? { house } : {}) }];
+  }));
+  return (id) => {
+    const at = floors.of(id)[0];
+    if (at !== undefined) return known.get(at) ?? null;
+    const s = fileOf(id) ? over!.storeyOf(id) : undefined;
+    return s ? { key: `${fileOf(id)}:${s.id}`, name: s.name || `#${s.id}`, z: s.elevation - (index.shift[2] ?? 0) } : null;
+  };
+}
+
 /** 모든 문과 창(80차 — 창호표와 평면의 번호). owner는 문과 창을 이루는 부품에서 그 문이나 창으로, mute는 해석이 멈춰 세지 못한 겹친 파일의 이름들, curtains는 커튼월의 수 */
 export interface JoineryFound {
   survey: JoinerySurvey;
@@ -96,21 +114,12 @@ export interface JoineryFound {
 }
 /** 처음 연 파일과 보이는 겹친 파일의 문과 창을 모두 재고 묶는다. 결정(2026-12-25): 숨기기 · 격리와 상관없이 파일의 모든 것이다(물건을 세는 표라 화면의 상태로 개수가 달라지면 안 된다). 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
 export async function joineryIn(host: CutHost, stopped: () => boolean): Promise<JoineryFound | null> {
-  const { index, tree, builder, client } = host;
+  const { tree, builder, client } = host;
   const over = host.over?.names.length ? host.over : undefined;
   const [own, more] = await Promise.all([client.joinery().catch(() => null), over ? over.joinery() : []]);
   if (!own || stopped()) return null;
   const lists: (JoineryList | null)[] = [own, ...more];
-  const floors = floorsIn(host);
-  const houseOf = hallsIn(tree);
-  const many = new Set(index.storeys.map((s) => houseOf(s.id))).size > 1;
-  const known = new Map<ExpressId, JoineryFloor>(index.storeys.map((s) => [s.id, { key: String(s.id), name: `${many && houseOf(s.id) >= 0 ? `${tree.label(houseOf(s.id))} · ` : ''}${s.name || `#${s.id}`}`, z: s.elevation - (index.shift[2] ?? 0) }]));
-  const floorOf = (id: ExpressId): JoineryFloor | null => {
-    const at = floors.of(id)[0];
-    if (at !== undefined) return known.get(at) ?? null;
-    const s = fileOf(id) ? over!.storeyOf(id) : undefined;
-    return s ? { key: `${fileOf(id)}:${s.id}`, name: s.name || `#${s.id}`, z: s.elevation - (index.shift[2] ?? 0) } : null;
-  };
+  const floorOf = floorsBy(host, over);
   // 제 형상 없이 부품으로 이룬 문과 창까지
   const parts = new Map<ExpressId, ExpressId>();
   const said = lists.flatMap((l, f) => (l?.items ?? []).map((i) => ({ id: drawnId(f, i.id), i })));

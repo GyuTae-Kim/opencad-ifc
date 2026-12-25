@@ -43,6 +43,39 @@ function farthest(P: readonly number[], axes: readonly number[]): number[] {
   return out;
 }
 
+/** 요소마다 형상의 점들(장면 좌표). 원호는 잘게 나눈다 */
+export function finePoints(store: EntityStore, geom: GeomOptions, ids: readonly ExpressId[]): (number[] | undefined)[] {
+  const shift = geom.shift ?? [0, 0, 0];
+  const { points, shapes } = shapeSamples(store, ids, { ...geom, arcLeast: ROUND });
+  return shapes.map((s) => (s && s.to > s.from ? Array.from({ length: s.to - s.from }, (_, k) => points[s.from + k]! + s.origin[k % 3]! - shift[k % 3]!) : undefined));
+}
+/** 점들이 세로로 곧게 민 기둥인지: 맨 아래와 맨 위에만 있고 두 끝의 평면 자리가 같다. 어느 높이에서 잘라도 폭이 같다 */
+function upright(P: readonly number[]): boolean {
+  const zs = P.filter((_, i) => i % 3 === 2);
+  const [lo, hi] = [zs.reduce((m, v) => Math.min(m, v)), zs.reduce((m, v) => Math.max(m, v))];
+  const [low, high] = [new Set<string>(), new Set<string>()];
+  for (let i = 0; i + 2 < P.length; i += 3) {
+    const end = Math.abs(P[i + 2]! - lo) <= FLAT ? low : Math.abs(P[i + 2]! - hi) <= FLAT ? high : null;
+    if (!end) return false;
+    end.add([P[i]!, P[i + 1]!].map((v) => Math.round(v / FLAT / 4)).join());
+  }
+  return low.size === high.size && [...low].every((k) => high.has(k));
+}
+/** 같은 자리로 보는 차이(m) */
+const FLAT = 5e-5;
+/**
+ * 벽들에 뚫린 개구부 가운데 높이마다 폭이 다를 수 있는 것(82차 — 층 평면의 치수가 가장 넓은 폭을 적는다): 벽의 id와 창호표의 것과 같은 점들. 근거: 명세 「IfcRelVoidsElement」(읽음) — 요소에서 개구부를 뺀다.
+ * 일의 양: 그 벽들의 개구부마다 형상 하나
+ */
+export function wallHoles(store: EntityStore, geom: GeomOptions, ids: Iterable<ExpressId>): { id: ExpressId; points: number[] }[] {
+  const own = [...ids].filter((id) => store.has(id) && isA(store, id, 'IfcWall')).flatMap((id) =>
+    [...store.relationsOf(id, 'IfcRelVoidsElement')].flatMap((r) => (ref(attr(store, r, 'RelatingBuildingElement')) === id ? [{ id, hole: ref(attr(store, r, 'RelatedOpeningElement')) }] : [])).filter((x) => x.hole),
+  );
+  if (!own.length) return [];
+  const made = finePoints(store, geom, own.map((x) => x.hole));
+  return own.flatMap(({ id }, i) => (made[i] && !upright(made[i]) ? [{ id, points: made[i] }] : []));
+}
+
 /** matrixOf: 요소 배치의 세계 행렬(열 우선 4×4 — 방향만 쓴다. 풀지 못하면 null), toMetre: 모형 길이 단위의 m 배율 */
 export function joineryOf(store: EntityStore, geom: GeomOptions, matrixOf: (id: ExpressId) => ArrayLike<number> | null, toMetre: number): JoineryList {
   const whole = wholeOf(store);
@@ -73,13 +106,7 @@ export function joineryOf(store: EntityStore, geom: GeomOptions, matrixOf: (id: 
       ...(m ? { axes: [0, 1, 2, 4, 5, 6, 8, 9, 10].map((i) => m[i]!) } : {}),
     }];
   });
-  const shift = geom.shift ?? [0, 0, 0];
-  const fine = { ...geom, arcLeast: ROUND };
-  /** 요소마다 형상의 점들(장면 좌표) */
-  const pointsOf = (ids: readonly ExpressId[]): (number[] | undefined)[] => {
-    const { points, shapes } = shapeSamples(store, ids, fine);
-    return shapes.map((s) => (s && s.to > s.from ? Array.from({ length: s.to - s.from }, (_, k) => points[s.from + k]! + s.origin[k % 3]! - shift[k % 3]!) : undefined));
-  };
+  const pointsOf = (ids: readonly ExpressId[]): (number[] | undefined)[] => finePoints(store, geom, ids);
   const cut = holes.length ? pointsOf(holes) : [];
   items.forEach((x, i) => {
     const p = cut[own[i]!];
