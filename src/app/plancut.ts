@@ -110,6 +110,8 @@ export interface PlanCut {
   swings?: { id: ExpressId; layer: string; leaves: SwingLeaf[]; marks?: PlanLine[][] }[];
   climbs?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
   overhead?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
+  /** 절단 높이 위의 설비를 위에서 본 겉선과, 다른 설비에 가려진 데(78차 ceiling.ts — 켰을 때만) */
+  ceiling?: { id: ExpressId; layer: string; lines: PlanLine[]; under: PlanLine[] }[];
   /** 층 평면의 방 번호·이름·면적(36차 roomtext.ts — 37차부터 단면에도 번호·이름) */
   rooms?: RoomText[];
   /** 글자가 들어갈 자리가 없어 뺀 방 수(38차) */
@@ -118,6 +120,8 @@ export interface PlanCut {
   grids?: GridText[];
   /** 층 평면의 바깥벽 치수(72차 walldims.ts), 단면의 층 사이 치수(73차 levelmarks.ts) */
   dims?: { layer: string; lines: PlanLine[]; texts: TextLine[] };
+  /** 층 평면의 방 안 치수(78차 roomdims.ts — 켰을 때만) */
+  inner?: { layer: string; lines: PlanLine[]; texts: TextLine[] };
   /** 단면의 층 높이 표시(73차 levelmarks.ts) */
   levels?: { layer: string; lines: PlanLine[]; texts: TextLine[] };
 }

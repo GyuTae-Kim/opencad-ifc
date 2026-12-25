@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { frameOf, seated, seatedBox, type Pose } from '../../src/app/align';
-import { filesOf, jobDxf, sheetPicks, type CutHost } from '../../src/app/cutjobs';
+import { filesOf, jobDxf, sheetPicks, type CutHost, type PlanMore } from '../../src/app/cutjobs';
 import { DrawFiles, joinGrids, seatLayers, type Draft, type Drafts } from '../../src/app/drawfiles';
 import { fileTags, markTwins, overText, planJob, sectionJob, storeyAbove, type DrawingCounts, type DxfJob } from '../../src/app/dxf';
 import type { Inker } from '../../src/app/glyphink';
@@ -34,7 +34,7 @@ const STR: Part[] = [
   { g: 32, cls: 'IFCSLAB', at: [0, 0, -250], size: [8000, 6000, 250] },
   { g: 33, cls: 'IFCBEAM', storey: 2, at: [0, 2800, -500], size: [8000, 300, 400] },
 ];
-const MEP: Part[] = [{ g: 51, cls: 'IFCBUILDINGELEMENTPROXY', at: [6000, 3500, 0], size: [500, 300, 2900] }];
+const MEP: Part[] = [{ g: 51, cls: 'IFCBUILDINGELEMENTPROXY', at: [6000, 3500, 0], size: [500, 300, 2900] }, { g: 52, cls: 'IFCDUCTSEGMENT', at: [1000, 2500, 2500], size: [6500, 400, 300] }, { g: 53, cls: 'IFCLIGHTFIXTURE', at: [2000, 2200, 2400], size: [600, 600, 80] }];
 const AXES: NonNullable<Opts['axes']> = [['1', 100, -1500, 100, 7500], ['2', 7900, -1500, 7900, 7500], ['A', -1500, 100, 9500, 100]];
 
 const all: Opened[] = [];
@@ -62,7 +62,7 @@ const hostOf = (o: Opened, files: readonly Draft[] = [], now: Partial<Drafts> = 
 };
 const planOf = ({ index: d, tree }: Opened, turn = 0): DxfJob => planJob(planCutZ(d.storeys[0]!, d.shift), '1층', d.shift, d.lengthUnit.toMetre, storeyAbove(d, tree, d.storeys[0]!.id), d.grids, turn);
 const cutX = ({ index: d }: Opened, x: number): DxfJob => sectionJob([{ normal: [1, 0, 0], offset: x - d.shift[0], axis: 'x' }], null, d.shift, d.lengthUnit.toMetre, d.grids)!;
-const dxf = async (host: CutHost, job: DxfJob): Promise<{ text: string; counts: DrawingCounts }> => (await jobDxf(host, job, false, true, () => false))!;
+const dxf = async (host: CutHost, job: DxfJob, more?: PlanMore): Promise<{ text: string; counts: DrawingCounts }> => (await jobDxf(host, job, false, true, () => false, more))!;
 
 /** DXF의 도형마다 한 줄: 종류, 도면층, 0.1 mm까지의 좌표(닫힌 고리는 가장 작은 점에서 시작) */
 function shapes(text: string): { layer: string; shape: string }[] {
@@ -111,6 +111,19 @@ describe('나눠 적은 건물', () => {
     const S = '구조 A동$0$';
     expect(seen['평면']).toEqual(['IfcDoor', 'IfcDoor-PATT', 'IfcDoor-SWNG', 'IfcSpace-IDEN', 'IfcWall', 'IfcWall-DIMS', 'IfcWall-PATT', '구조 A동$0$IfcBeam-OVHD', `${S}IfcColumn`, `${S}IfcColumn-PATT`, `${S}IfcGrid-DIMS`, `${S}IfcGrid-GRID`, `${S}IfcGrid-IDEN`, `${S}IfcSlab-MBND`, '설비$0$IfcBuildingElementProxy', '설비$0$IfcBuildingElementProxy-PATT']);
     expect(seen['단면']).toEqual(expect.arrayContaining(['IfcBuildingStorey-DIMS', 'IfcBuildingStorey-IDEN', `${S}IfcBeam`, `${S}IfcSlab`, '설비$0$IfcBuildingElementProxy']));
+  });
+
+  it('천장 설비와 방 안 치수도 한 파일로 지은 것과 같다(78차). 설비 파일의 덕트는 그 파일의 또렷한 색이다', async () => {
+    const more = { ceiling: true, inside: true };
+    const one = await dxf(hostOf(whole, [], { storey: whole.index.storeys[0]! }), planOf(whole), more);
+    const many = await dxf(hostOf(first, files, { storey: first.index.storeys[0]! }), planOf(first), more);
+    expect(flat(shapes(many.text))).toEqual(flat(shapes(one.text)));
+    expect(shapes(many.text).filter((x) => x.layer === 'IfcSpace-DIMS' && x.shape.startsWith('TEXT')).map((x) => x.shape.split(' ')[1]).sort()).toEqual(['2700', '4800', '5600', '5600']);
+    expect(layers(many.text).filter((l) => l.includes('CLNG'))).toEqual(['설비$0$IfcDuctSegment-CLNG', '설비$0$IfcLightFixture-CLNG', '설비$0$IfcLightFixture-CLNG-HIDN']);
+    expect([one.counts.ceiling, many.counts.ceiling, many.counts.inner]).toEqual([{ drawn: 2, same: 0 }, { drawn: 2, same: 0 }, one.counts.inner]);
+    const dead = { planSymbols: () => Promise.reject(new Error('멈춤')) } as unknown as Draft['client'];
+    const mute = await dxf(hostOf(first, [files[0]!, { ...files[1]!, client: dead }], { storey: first.index.storeys[0]! }), planOf(first), more);
+    expect([mute.counts.ceiling, mute.counts.over!.mute]).toEqual([{ drawn: 0, same: 0 }, ['설비.ifc']]);
   });
 
   it('겹친 파일마다 한 색조다: 단면선은 그 색, 해치는 옅게, 너머와 파선은 어둡게. 격자는 처음 연 파일의 것과 같은 색이다', async () => {

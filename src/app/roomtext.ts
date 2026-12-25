@@ -158,8 +158,8 @@ function clipLoop(p: number[], box: readonly number[]): number[] {
   return p;
 }
 
-/** 자른 방 하나: 글자를 놓을 영역(가장 넓은 것)과 그 무게 중심, 적을 줄들(글과 높이의 비), 섹션 박스에 잘렸는지 */
-interface Room {
+/** 자른 방 하나: 글자를 놓을 영역(가장 넓은 것 — 도면 좌표)과 그 무게 중심, 적을 줄들(글과 높이의 비), 섹션 박스에 잘렸는지 */
+export interface Room {
   id: ExpressId;
   layer: string;
   region: number[][];
@@ -187,9 +187,9 @@ function lone(rooms: readonly Room[], small: number): Room[] {
 
 /**
  * 방들(elements — 실만)을 절단 평면에서 한 번 자르고, 글자의 크기를 받아 글자를 놓는 함수를 돌려준다(75차 — 종이에는 축척마다 다시 놓는다). 그 평면에 걸치지 않는 방과 글이 없는 방은 뺀다.
- * around: 종이에서 비켜 갈 것(축척과 상관없어 방마다 한 번만 고른다). tight: 글자가 들어갈 자리가 없어 뺀 방 수(38차), brief: 줄을 다 적지 못한 방 수(75차 — 종이에만)
+ * list는 글을 놓을 방들(78차 — 방 안 치수가 그 윤곽을 본다). around: 종이에서 비켜 갈 것(축척과 상관없어 방마다 한 번만 고른다). tight: 글자가 들어갈 자리가 없어 뺀 방 수(38차), brief: 줄을 다 적지 못한 방 수(75차 — 종이에만)
  */
-export function roomSurvey(elements: Iterable<CutElement>, cut: CutOptions, symbols: RoomSaid, around?: () => Around): (pen?: Lettering) => { texts: RoomText[]; tight: number; brief: number } {
+export function roomSurvey(elements: Iterable<CutElement>, cut: CutOptions, symbols: RoomSaid, around?: () => Around): ((pen?: Lettering) => { texts: RoomText[]; tight: number; brief: number }) & { list: readonly Room[] } {
   const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
   const axis = cut.axis ?? 2;
   const [ua, va] = DRAWING_AXES[axis]!;
@@ -227,7 +227,7 @@ export function roomSurvey(elements: Iterable<CutElement>, cut: CutOptions, symb
   }
   const list = lone(all, 0.01 / k);
   let owns: Around[] | undefined;
-  return (pen = PLAIN) => {
+  const lay = (pen: Lettering = PLAIN): { texts: RoomText[]; tight: number; brief: number } => {
     if (pen.least && around) owns ??= nearest(list.map((r) => r.region[0]!), around());
     const texts: RoomText[] = [];
     let [tight, brief] = [0, 0];
@@ -262,6 +262,7 @@ export function roomSurvey(elements: Iterable<CutElement>, cut: CutOptions, symb
     });
     return { texts, tight, brief };
   };
+  return Object.assign(lay, { list });
 }
 
 /** 방마다 그 상자에 닿는 것만. 일의 양은 방의 수 × (고리와 토막의 수) */

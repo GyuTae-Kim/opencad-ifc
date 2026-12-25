@@ -235,7 +235,7 @@ function gentleEdges(m: CutMesh): number[] {
  * 찾을 때는 층마다 선분이 지나는 칸을 본다.
  * 층은 물건 수에 맞춘다(가장 촘촘한 칸이 물건 수의 1/16쯤 — 더 잘면 긴 모서리가 빈 칸만 많이 지난다). 넣은 차례가 칸 안의 차례다
  */
-class Levels {
+export class Levels {
   private readonly cells: (number[] | undefined)[][] = [];
   private readonly deepest: number;
   constructor(

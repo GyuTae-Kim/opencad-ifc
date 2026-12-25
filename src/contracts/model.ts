@@ -195,6 +195,8 @@ export interface PlanSymbols {
   doors: DoorSwing[];
   /** 절단 높이 위를 파선으로 그릴 요소(보·지붕) */
   overhead: Uint32Array;
+  /** 설비 요소(78차 — IfcDistributionElement와 그 아래. 층 평면에서 절단 높이 위의 것까지 그릴 때 쓴다) */
+  services?: Uint32Array;
   /** 방(IfcSpace)의 번호(Name)·이름(LongName)과 파일에 적힌 바닥 면적(수량 이름과 속성 칸과 같은 글 — 없으면 화면이 자른 윤곽에서 셈한다). 방이 없으면 없다(36차) */
   rooms?: { id: ExpressId; number: string; name: string; area?: { name: string; text: string } }[];
   /** 모형의 넓이 단위(rooms와 함께) */

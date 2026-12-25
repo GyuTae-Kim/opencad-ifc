@@ -15,7 +15,7 @@ import type { Inker } from './glyphink';
 import { PdfBook } from './pdf';
 import { Type } from './pdftext';
 import type { PlanCut } from './plancut';
-import { fitting, others, rowsOf, Sheet, type Bounds, type Paper, type Placed, type SheetAsk, type SheetInfo, type Steps } from './sheet';
+import { fitting, others, rowsOf, Sheet, type Bounds, type Paper, type Placed, type SheetAsk, type SheetInfo, type Sized, type Steps } from './sheet';
 
 /** 한 파일에 적을 도면 하나 */
 export interface Leaf {
@@ -36,7 +36,7 @@ export interface Watch {
 /** 종이에 놓은 쪽들. counts는 쪽마다의 수, middles는 묶음마다 종이의 가운데에 놓을 자리 */
 export interface SetLaid extends Placed {
   leaves: readonly Leaf[];
-  sized: boolean;
+  sized: Sized;
   counts: readonly DrawingCounts[];
   middles: ReadonlyMap<Leaf | number, readonly [number, number]>;
 }
@@ -67,7 +67,7 @@ export function drive<T>(steps: Steps<T>, stopped: () => boolean): T | Promise<T
 /** 도면이 차지하는 메모리의 어림: 선과 해치의 수와, 벽 치수를 재며 들고 있는 칸(walldims.ts Ground — 5 cm나 긴 변의 2,000분의 1) */
 function weightOf(plan: PlanCut, b: Bounds, toMetre: number): number {
   let n = 0;
-  for (const list of [plan.elements, plan.beyond, plan.overhead, plan.climbs, plan.seams]) for (const e of list ?? []) for (const l of e.lines) n += l.points.length + 4;
+  for (const list of [plan.elements, plan.beyond, plan.overhead, plan.climbs, plan.seams, plan.ceiling, plan.ceiling?.map((e) => ({ lines: e.under }))]) for (const e of list ?? []) for (const l of e.lines) n += l.points.length + 4;
   for (const e of plan.fills ?? []) for (const r of e.regions) for (const p of r) n += p.length + 4;
   const [w, h] = [(b[2] - b[0]) * toMetre, (b[3] - b[1]) * toMetre];
   const cell = Math.max(0.05, Math.max(w, h) / 2000);
@@ -136,7 +136,7 @@ export class SheetSet {
   private rows(leaves: readonly Leaf[], paper: Paper): number {
     return leaves.reduce((n, l) => Math.max(n, rowsOf(this.type, this.seen.get(l)!.names, paper)), 0);
   }
-  private *lay(leaves: readonly Leaf[], watch: Watch, paper: Paper, scale: number, sized: boolean): Steps<SetLaid | null | undefined> {
+  private *lay(leaves: readonly Leaf[], watch: Watch, paper: Paper, scale: number, sized: Sized): Steps<SetLaid | null | undefined> {
     const room = Sheet.area(paper, this.rows(leaves, paper));
     if (!(room.h > 0)) return null;
     const mm = Sheet.unit(this.unit.toMetre, scale);
@@ -153,11 +153,11 @@ export class SheetSet {
     const counts: DrawingCounts[] = [];
     for (const [i, l] of leaves.entries()) {
       const { dressed, sheet } = this.seen.get(l)!;
-      const key = `${scale} ${sized}`;
+      const key = `${scale} ${sized.sized} ${sized.inside}`;
       let got = dressed.get(key);
       if (!got) {
         if (!sheet) watch.tell(l, i, leaves.length);
-        const d = (yield* this.sheet(l, watch))!.dress(scale, sized);
+        const d = (yield* this.sheet(l, watch))!.dress(scale, sized.sized, sized.inside);
         dressed.set(key, (got = { b: d.plan.bounds!, counts: d.counts }));
         yield;
       }
@@ -194,7 +194,7 @@ export class SheetSet {
     for (const [i, l] of leaves.entries()) {
       watch.tell(l, i, leaves.length);
       const sheet = (yield* this.sheet(l, watch))!;
-      const { plan } = sheet.dress(scale, sized);
+      const { plan } = sheet.dress(scale, sized.sized, sized.inside);
       book.add(sheet.page({ paper, scale, plan }, many ? { tones, rows, middle: middles.get(l.stack ?? l)!, leaf: [i + 1, leaves.length] } : undefined), l.name);
       if (!many) title = sheet.name;
       yield;

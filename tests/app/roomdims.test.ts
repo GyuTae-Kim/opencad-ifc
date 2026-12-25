@@ -1,0 +1,163 @@
+/**
+ * 층 평면의 방 안 치수(78차 — roomdims.ts). 층은 벽의 표(자리와 길이, mm)로 짓고 답은 그 표에서 손으로 셈한 것이다. 치수선 · 빗금 · 글을 자리로만 짝지어 되읽는다.
+ * 화면에서 켜고 저장하는 길은 planmore.test.ts
+ */
+import { describe, expect, it } from 'vitest';
+import { innerText } from '../../src/app/dxf';
+import type { PlanCut } from '../../src/app/plancut';
+import { roomDims, type RoomCounts } from '../../src/app/roomdims';
+import { PLAIN, type Lettering, type Room, type RoomText, type TextLine } from '../../src/app/roomtext';
+import { wallsOf } from '../../src/app/walldims';
+
+type P2 = [number, number];
+/** 잘린 것 하나: 클래스와 고리들(바깥, 구멍…) */
+type Part = [layer: string, loops: P2[][]];
+const box = (x: number, y: number, w: number, h: number, layer = 'IfcWall'): Part => [layer, [[[x, y], [x + w, y], [x + w, y + h], [x, y + h]]]];
+/** 두께 200인 네모 집 */
+const ring = (w: number, h: number, x = 0, y = 0): Part[] => [box(x, y, w, 200), box(x, y + h - 200, w, 200), box(x, y + 200, 200, h - 400), box(x + w - 200, y + 200, 200, h - 400)];
+/** 안쪽이 이 다각형(반시계)인 두께 200의 벽 하나 */
+const around = (inner: P2[]): Part => {
+  const at = (i: number): P2 => inner[(i + inner.length) % inner.length]!;
+  const out = (a: P2, b: P2): P2 => [(b[1] - a[1]) / Math.hypot(b[0] - a[0], b[1] - a[1]), (a[0] - b[0]) / Math.hypot(b[0] - a[0], b[1] - a[1])];
+  return ['IfcWall', [inner.map((p, i): P2 => {
+    const [m, n] = [out(at(i - 1), p), out(p, at(i + 1))];
+    const f = 200 / (1 + m[0] * n[0] + m[1] * n[1]);
+    return [p[0] + (m[0] + n[0]) * f, p[1] + (m[1] + n[1]) * f];
+  }), inner]];
+};
+const space = (id: number, x: number, y: number, w: number, h: number): Room => ({ id, layer: 'IfcSpace', region: [[x, y, x + w, y, x + w, y + h, x, y + h]], at: [x + w / 2, y + h / 2], rows: [['101', 1]], trimmed: false });
+
+interface Opts { spaces?: Room[]; rooms?: RoomText[]; swings?: PlanCut['swings']; pen?: Lettering; deg?: number; k?: number }
+interface Got { values: string[]; counts: RoomCounts; lines: { a: P2; b: P2; cuts: number }[]; texts: TextLine[] }
+/** 치수를 놓고 되읽는다. 값마다 그 글 밑의 두 빗금 사이가 적힌 값과 같은지까지 본다. deg만큼 돌리고 단위 하나가 k⁻¹ mm인 도면 */
+function read(parts: Part[], { spaces = [], rooms, swings, pen = PLAIN, deg = 0, k = 1 }: Opts = {}): Got {
+  const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+  const turn = (p: readonly number[]): number[] => p.map((_, i) => (i % 2 ? (p[i - 1]! * s + p[i]! * c) * k : (p[i]! * c - p[i + 1]! * s) * k));
+  const all = parts.map(([layer, loops], i) => ({ id: i + 1, layer, regions: [loops.map((l) => turn(l.flat()))] }));
+  const plan: PlanCut = { z: 0, axis: 2, at: 0, bounds: null, swings, fills: all.filter((e) => !/Door|Plate/.test(e.layer)), elements: all.map((e) => ({ id: e.id, layer: e.layer, lines: e.regions.flat().map((points) => ({ points, closed: true })) })) };
+  const toMetre = 1e-3 / k;
+  const { dims, counts } = roomDims(plan, wallsOf(plan, { shift: [0, 0, 0], toMetre }, 2), spaces.map((r) => ({ ...r, region: r.region.map(turn) })))(pen, rooms, undefined);
+  const lines: Got['lines'] = [];
+  const bad: string[] = [];
+  for (const t of dims.texts) {
+    const [u, v] = [Math.cos(((t.turn ?? 0) * Math.PI) / 180), Math.sin(((t.turn ?? 0) * Math.PI) / 180)];
+    const local = dims.lines.map(({ points: p }) => [0, 2].map((i): P2 => [(p[i]! - t.x) * u + (p[i + 1]! - t.y) * v, (p[i + 1]! - t.y) * u - (p[i]! - t.x) * v]) as [P2, P2]);
+    const y = -t.height / 2 - (pen.least ? 0.088 : 0.06) * pen.size / toMetre;
+    const on = local.filter(([a, b]) => Math.abs((a[1] + b[1]) / 2 - y) < 1e-6 * t.height);
+    const ticks = on.filter(([a, b]) => Math.abs(a[1] - b[1]) > t.height / 100).map(([a, b]) => (a[0] + b[0]) / 2);
+    const [l, r] = [ticks.filter((x) => x < 0).reduce((m, x) => Math.max(m, x), -Infinity), ticks.filter((x) => x > 0).reduce((m, x) => Math.min(m, x), Infinity)];
+    if (k === 1 && Math.abs(r - l - Number(t.text)) > 0.051) bad.push(`${t.text} ≠ ${r - l}`);
+    const back = (x: number): P2 => [t.x + x * u - y * v, t.y + x * v + y * u];
+    lines.push({ a: back(l), b: back(r), cuts: on.filter(([a, b]) => Math.abs(a[1] - b[1]) <= t.height / 100 && a[0] > l - 1 && b[0] < r + 1).length - 1 });
+  }
+  expect(bad).toEqual([]);
+  return { values: dims.texts.map((t) => t.text).sort((a, b) => Number(a) - Number(b)), counts, lines, texts: dims.texts };
+}
+const none = { rooms: 0, values: 0, vague: 0, bare: 0, tight: 0, off: 0, most: 0 };
+
+describe('방 안 치수', () => {
+  it('방마다 폭과 깊이를 벽면에서 벽면까지 적는다. 방 요소가 없어도 되고, 돌린 집도 같다', () => {
+    const plain = read(ring(5000, 4000));
+    expect([plain.values, plain.counts]).toEqual([['3600', '4600'], { ...none, rooms: 1, values: 2 }]);
+    expect(plain.lines.map(({ a, b }) => [a, b].map((p) => p.map((v) => Math.round(v))))).toEqual([[[expect.any(Number), 200], [expect.any(Number), 3800]], [[200, expect.any(Number)], [4800, expect.any(Number)]]]);
+    expect(read([...ring(5000, 4000), box(2200, 200, 100, 3600)]).values).toEqual(['2000', '2500', '3600', '3600']);
+    const turned = read(ring(5000, 4000), { deg: 33.3 });
+    expect([turned.values, turned.texts.map((t) => Math.round(t.turn! * 10) / 10)]).toEqual([['3600', '4600'], [-56.7, 33.3]]);
+    expect(read(ring(5000, 4000), { k: 1 / 304.8 }).values.sort()).toEqual(['~11\'-9 23/32"', '~15\'-1 3/32"']);
+  });
+
+  it('기둥 · 귀의 샤프트 · 문이 난 벽 · 두 겹 벽 · 붙인 마감은 폭을 바꾸거나 바꾸지 않는다', () => {
+    const cases: [string, Part[], string][] = [
+      ['벽에서 나온 기둥과 가운데 기둥', [...ring(5000, 4000), box(2200, 200, 600, 500, 'IfcColumn'), box(2400, 1800, 500, 500, 'IfcColumn')], '3600 4600'],
+      ['귀의 샤프트(깊이의 4분의 1)', [...ring(6000, 5000), box(200, 4000, 900, 100), box(1000, 4100, 100, 700)], '4600 5600'],
+      ['칸막이의 문(벽이 두 토막)', [...ring(5000, 4000), box(2200, 200, 100, 1000), box(2200, 2200, 100, 1600), box(2230, 1200, 40, 1000, 'IfcDoor')], '2000 2500 3600 3600'],
+      ['사이가 빈 두 겹 벽', [...ring(5000, 4000), ...ring(4400, 3400, 300, 300)], '3000 4000'],
+      ['벽에 붙인 석고보드', [...ring(5000, 4000), box(200, 200, 12.5, 3600, 'IfcCovering'), box(4787.5, 200, 12.5, 3600, 'IfcCovering')], '3600 4575'],
+      ['한쪽 벽감', [box(0, 0, 5000, 200), box(0, 3800, 5000, 200), box(0, 200, 200, 3600), box(4800, 200, 200, 1200), box(4800, 2400, 200, 1400), box(5000, 1200, 600, 200), box(5000, 2400, 600, 200), box(5600, 1200, 200, 1400)], '3600 4600'],
+    ];
+    expect(cases.map(([name, parts]) => [name, read(parts).values.join(' ')])).toEqual(cases.map(([name, , want]) => [name, want]));
+  });
+
+  it('폭이나 깊이를 하나로 말할 수 없으면 그쪽을 넣지 않고 센다', () => {
+    const half: P2[] = Array.from({ length: 11 }, (_, i): P2 => [4000 + 2000 * Math.sin(((i + 1) * Math.PI) / 12), 2000 - 2000 * Math.cos(((i + 1) * Math.PI) / 12)]);
+    const cases: [string, Part[], string][] = [
+      ['ㄱ자', [around([[0, 0], [6000, 0], [6000, 2300], [3000, 2300], [3000, 4600], [0, 4600]])], ''],
+      ['ㄷ자', [around([[0, 0], [6000, 0], [6000, 4000], [4000, 4000], [4000, 1500], [2000, 1500], [2000, 4000], [0, 4000]])], ''],
+      ['여섯모', [around([[0, 0], [3000, 0], [4500, 2598], [3000, 5196], [0, 5196], [-1500, 2598]])], ''],
+      ['두 벽만 나란함', [around([[0, 0], [5000, 0], [4000, 4000], [0, 4000]])], '4000'],
+      ['한쪽이 굽음', [around([[0, 0], [4000, 0], ...half, [4000, 4000], [0, 4000]])], '4000'],
+      ['한쪽이 유리', [box(0, 0, 5000, 200), box(0, 3800, 5000, 200), box(0, 200, 200, 3600), box(4900, 200, 20, 3600, 'IfcPlate')], '3600'],
+      ['1° 기운 벽', [box(0, 0, 5200, 200), box(0, 3800, 5200, 200), box(0, 200, 200, 3600), ['IfcWall', [[[4800, 200], [5000, 200], [5063, 3800], [4863, 3800]]]]], '3600'],
+      // 왼쪽 벽이 문으로 끊긴 줄에서도 오른쪽 벽면은 보인다: 귀에서 좁아진 폭 2230으로 읽지 않는다
+      ['반쯤 좁아지고 양쪽에 문', [box(0, 0, 3200, 200), box(0, 4010, 3200, 200), box(0, 200, 200, 400), box(0, 1500, 200, 2510), box(3000, 200, 200, 200), box(3000, 1300, 200, 2710), box(80, 600, 40, 900, 'IfcDoor'), box(3080, 400, 40, 900, 'IfcDoor'), box(200, 2000, 570, 100), box(670, 2100, 100, 1910)], '3810'],
+    ];
+    expect(cases.map(([name, parts]) => { const { values, counts } = read(parts); return [name, values.join(' '), counts.vague]; })).toEqual(cases.map(([name, , want]) => [name, want, 1]));
+    // 0.1°는 3.6 m에 6 mm라 한 폭이다: 줄이 놓인 자리의 값
+    const slight = read([box(0, 0, 5200, 200), box(0, 3800, 5200, 200), box(0, 200, 200, 3600), ['IfcWall', [[[4800, 200], [5000, 200], [4993.7, 3800], [4793.7, 3800]]]]]);
+    expect([slight.counts.vague, slight.values.map((v) => Math.abs(Number(v) - 4597) < 3.2 || v === '3600')]).toEqual([0, [true, true]]);
+  });
+
+  it('얕은 샤프트가 있는 방에서 건너편의 문을 지나는 줄을 샤프트 앞의 폭으로 세지 않는다', () => {
+    // 안쪽 3000 × 2400. 오른쪽 벽에 폭 900의 문, 그 아래 귀에 벽에서 400 나온 샤프트(높이 tall)
+    const shaft = (tall: number): Part[] => [box(2800, 200, 100, tall), box(2900, 100 + tall, 300, 100)];
+    const door = box(3260, 1300, 40, 900, 'IfcDoor');
+    const apart = [...ring(3400, 2800).slice(0, 3), box(3200, 200, 200, 1100), box(3200, 2200, 200, 400), door];
+    const one: Part[] = [['IfcWall', [[[3400, 1300], [3200, 1300], [3200, 200], [200, 200], [200, 2600], [3200, 2600], [3200, 2200], [3400, 2200], [3400, 2800], [0, 2800], [0, 0], [3400, 0]]]], door];
+    for (const [name, walls] of [['문 양옆이 다른 벽', apart], ['한 벽에 뚫은 문', one]] as const) {
+      const [half, low] = [read([...walls, ...shaft(960)]), read([...walls, ...shaft(500)])];
+      expect([name, half.values, half.counts.vague, low.values]).toEqual([name, ['2400'], 1, ['2400', '3000']]);
+    }
+  });
+
+  it('트인 데서 이어진 방은 통째로 보고, 통째로 말할 수 없으면 방 요소마다 본다. 벽이 두르지 않은 방 요소는 센다', () => {
+    const open = [space(1, 200, 200, 4000, 3600), space(2, 4200, 200, 4600, 3600)];
+    expect(read(ring(9000, 4000), { spaces: open }).values).toEqual(['3600', '8600']);
+    // 거실(4600 × 3600)의 벽이 트여 폭 1200인 복도로 이어진다. 복도의 한쪽 끝은 거실이다
+    const hall: Part[] = [box(0, 0, 9000, 200), box(0, 200, 200, 3800), box(200, 3800, 4800, 200), box(4800, 1600, 200, 2200), box(4800, 1400, 4200, 200), box(8800, 200, 200, 1200)];
+    const parted = read(hall, { spaces: [space(1, 200, 200, 4600, 3600), space(2, 4800, 200, 4000, 1200)] });
+    expect([parted.values, parted.counts.vague]).toEqual([['1200', '3600', '4600'], 1]);
+    const bare = read(ring(5000, 4000).slice(0, 3), { spaces: [space(1, 200, 200, 4600, 3600)] });
+    expect([bare.values, bare.counts.bare]).toEqual([[], 1]);
+    expect(read([], { spaces: [space(1, 0, 0, 1, 1)] }).counts).toEqual({ ...none, bare: 1 });
+  });
+
+  it('긴 건물의 끝 방과 멀리 떨어진 건물의 방도 빠뜨리지 않는다', () => {
+    // 200 m를 지나는 바깥벽의 끝에 너비 3 m와 2 m인 방. 다른 건물은 대각선으로 150 m 밖에 있다
+    const long = [...ring(200_000, 4000), box(194_700, 200, 100, 3600), box(197_700, 200, 100, 3600)];
+    expect(read([...long, ...ring(3000, 2500, 250_000, 150_000)]).values).toEqual(['2000', '2100', '2600', '2900', '3600', '3600', '3600', '194500']);
+  });
+
+  it('방 요소의 윤곽이 벽면과 다르면 벽면 사이를 적고 얼마나 다른지 말한다', () => {
+    const { values, counts } = read(ring(5000, 4000), { spaces: [space(1, 100, 100, 4800, 3800)] });
+    expect([values, counts.off, counts.most.toFixed(4)]).toEqual([['3600', '4600'], 1, '0.2000']);
+    expect(read(ring(5000, 4000), { spaces: [space(1, 200, 200, 4600, 3600)] }).counts.off).toBe(0);
+    const said = innerText({ ...none, rooms: 3, values: 5, vague: 1, bare: 2, tight: 1, off: 1, most: 0.2 }, { name: 'mm', toMetre: 1e-3 } as never).map(([, t]) => t.split(/[.(]/)[0]);
+    expect(said).toEqual(['방 3개에 안쪽 치수 5개를 넣었습니다', '방 1개는 폭이나 깊이를 하나로 말할 수 없어 그 치수를 넣지 않았습니다', '방 2개는 벽으로 둘러싸이지 않아 안쪽 치수를 넣지 않았습니다', '방 1개는 글자가 들어갈 자리가 없어 안쪽 치수를 다 넣지 못했습니다', '방 1개는 파일에 적힌 방의 윤곽이 벽면과 다릅니다']);
+    expect(innerText(none, { name: 'mm', toMetre: 1e-3 } as never)).toEqual([['warn', '벽으로 둘러싸인 방이 없어 안쪽 치수를 넣지 않았습니다.']]);
+  });
+
+  it('글은 방의 글과 문 열림을 비켜 놓고, 비킬 데가 없으면 줄을 끊거나 줄이거나 뺀다', () => {
+    /** 방의 글: 가운데 (x, y), 너비 w · 높이 h인 한 줄 */
+    const said = (x: number, y: number, w: number, h: number): RoomText[] => [{ id: 9, layer: 'IfcSpace', lines: [{ text: 'x', x, y, width: w, height: h }] }];
+    const clash = (g: Got, x0: number, y0: number, x1: number, y1: number): boolean =>
+      g.texts.some((t) => { const [w, h] = t.turn ? [t.height, t.width] : [t.width, t.height]; return t.x - w / 2 < x1 && t.x + w / 2 > x0 && t.y - h / 2 < y1 && t.y + h / 2 > y0; });
+    // 넓은 방: 줄도 글도 방의 글을 비킨다
+    const wide = read(ring(5000, 4000), { rooms: said(2500, 2000, 1500, 900) });
+    expect([wide.values, wide.lines.map((l) => l.cuts), clash(wide, 1750, 1550, 3250, 2450)]).toEqual([['3600', '4600'], [0, 0], false]);
+    // 방의 글이 폭을 거의 채운다: 세로줄을 글에서 끊는다
+    const narrow = read(ring(2400, 4000), { rooms: said(1200, 2000, 1900, 900) });
+    expect([narrow.values, narrow.lines.map((l) => l.cuts).sort(), clash(narrow, 250, 1550, 2150, 2450)]).toEqual([['2000', '3600'], [0, 1], false]);
+    // 작은 축척의 큰 글이 벽을 넘어 옆방에 놓이지 않는다: 1.3 m인 가운데 방에는 0.5 m 높이의 가로 글이 줄과 함께 들지 않는 자리가 많다
+    const pen: Lettering = { ...PLAIN, size: 2.5, least: 0.64 };
+    const three = read([...ring(6000, 5200), box(200, 1800, 5600, 100), box(200, 3200, 5600, 100)], { pen, rooms: said(3000, 2550, 2400, 700) });
+    const cells = [[200, 1800], [1900, 3200], [3300, 5000]] as const;
+    const out = three.texts.filter((t, i) => { const at = (three.lines[i]!.a[1] + three.lines[i]!.b[1]) / 2; const [lo, hi] = cells.find(([a, b]) => at > a - 1 && at < b + 1)!; const h = t.turn ? t.width : t.height; return t.y - h / 2 < lo || t.y + h / 2 > hi; });
+    expect([three.counts.rooms, out]).toEqual([3, []]);
+    // 문이 방을 거의 다 쓸면 글을 줄이고, 종이에서 읽을 수 없게 되면 뺀다
+    const swings: PlanCut['swings'] = [{ id: 5, layer: 'IfcDoor', leaves: [{ hinge: [200, 200], tip: [200, 1100], radius: 900, from: 0, to: 90 }] }];
+    const small = read(ring(1500, 1700), { swings });
+    expect([small.values, small.texts.some((t) => t.height < 200), small.counts.tight]).toEqual([['1100', '1300'], true, 0]);
+    const paper = read(ring(1500, 1700), { swings, pen });
+    expect([paper.values, paper.counts]).toEqual([[], { ...none, tight: 1 }]);
+  });
+});

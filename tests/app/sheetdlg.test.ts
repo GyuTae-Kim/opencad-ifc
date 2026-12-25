@@ -146,7 +146,7 @@ describe('PDF로 저장하는 창', () => {
     await until(label);
     label()!.click();
     await ready();
-    check(1);
+    check(2);
     await ready();
     await until(() => dlg()!.querySelector('.field span')!.textContent === 'Paper');
     primary().click();
