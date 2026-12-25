@@ -10,12 +10,13 @@
  * - 단면(37차): 세로로 자른 방은 자른 윤곽 안에 번호·이름만 놓는다(면적은 바닥에서 본 넓이다). 섹션 박스면 상자 안에 남은 윤곽에 놓는다.
  * - 종이(75차 — sheet.ts가 축척에 맞춘 글자 pen을 준다): 읽을 수 있는 크기까지만 줄이고, 그래도 들어가지 않으면 면적을 빼고, 그다음은 번호(없으면 이름)만 적는다. 그것도 들어가지 않는 방은 수를 알린다.
  *   기둥처럼 방 안에서 잘린 것(solid)에는 얹지 않고, 문 열림 · 격자 축선 · 계단 화살표(loose)는 비켜 갈 자리가 있을 때 비켜 간다.
+ * - 겹친 파일(77차): 두 파일이 같은 방을 저마다 적었으면(건축의 방과 설비의 공간) 앞 파일의 것 하나만 적는다. 글이 겹쳐 읽을 수 없게 되기 때문이다. 자리가 겹치지 않는 방은 모두 적는다
  * - 글자 너비는 글꼴을 모르므로 넉넉히 잡는다(TrueType의 대문자 높이가 TEXT 높이 — 라틴 글자 0.85배, 한글·한자·가나 1.45배).
  */
 import type { ExpressId, PlanSymbols } from '../contracts';
-import { groupLoops, loopArea, traceLoops } from './beyond';
+import { groupLoops, inLoop, loopArea, traceLoops } from './beyond';
 import { fmtNum } from './format';
-import { cutEdges, DRAWING_AXES, drawingSign, joinSegments, joinTol, straddles, type CutElement, type CutOptions } from './plancut';
+import { cutEdges, DRAWING_AXES, drawingSign, fileOf, joinSegments, joinTol, straddles, type CutElement, type CutOptions } from './plancut';
 import { uiText } from './screen';
 
 /** 글자 높이(m — 1:100 종이에서 2 mm), 면적 줄의 비, 줄 사이(높이의 비) */
@@ -167,11 +168,28 @@ interface Room {
   trimmed: boolean;
 }
 
+/** 방에 적을 것(워커의 답). unit은 그 방의 파일이 쓰는 넓이 단위(77차 — 파일이 여럿일 때만) */
+export interface RoomSaid extends Pick<PlanSymbols, 'areaUnit'> {
+  rooms?: (NonNullable<PlanSymbols['rooms']>[number] & { unit?: PlanSymbols['areaUnit'] })[];
+}
+
+/** 다른 앞 파일의 방과 자리가 겹치는 방을 뺀다: 한 방의 속(가운데에 가장 가까운 자리)이 다른 방에 들면 겹친 것이다. 겹친 파일이 없으면 그대로. 일의 양은 방의 수 × 겹친 파일의 방의 수 */
+function lone(rooms: readonly Room[], small: number): Room[] {
+  if (!rooms.some((r) => fileOf(r.id))) return [...rooms];
+  const kept: { r: Room; at: [number, number] }[] = [];
+  const holds = (r: Room, p: readonly [number, number]): boolean => r.region.reduce((on, loop) => on !== inLoop(loop, p[0], p[1]), false);
+  for (const r of rooms) {
+    const at = seat(r.region, small, small, r.at) ?? r.at;
+    if (!kept.some((o) => fileOf(o.r.id) !== fileOf(r.id) && (holds(o.r, at) || holds(r, o.at)))) kept.push({ r, at });
+  }
+  return kept.map((o) => o.r);
+}
+
 /**
  * 방들(elements — 실만)을 절단 평면에서 한 번 자르고, 글자의 크기를 받아 글자를 놓는 함수를 돌려준다(75차 — 종이에는 축척마다 다시 놓는다). 그 평면에 걸치지 않는 방과 글이 없는 방은 뺀다.
  * around: 종이에서 비켜 갈 것(축척과 상관없어 방마다 한 번만 고른다). tight: 글자가 들어갈 자리가 없어 뺀 방 수(38차), brief: 줄을 다 적지 못한 방 수(75차 — 종이에만)
  */
-export function roomSurvey(elements: Iterable<CutElement>, cut: CutOptions, symbols: Pick<PlanSymbols, 'rooms' | 'areaUnit'>, around?: () => Around): (pen?: Lettering) => { texts: RoomText[]; tight: number; brief: number } {
+export function roomSurvey(elements: Iterable<CutElement>, cut: CutOptions, symbols: RoomSaid, around?: () => Around): (pen?: Lettering) => { texts: RoomText[]; tight: number; brief: number } {
   const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
   const axis = cut.axis ?? 2;
   const [ua, va] = DRAWING_AXES[axis]!;
@@ -181,7 +199,7 @@ export function roomSurvey(elements: Iterable<CutElement>, cut: CutOptions, symb
   const xs = c4 ? [(c4[0] + su) / ku, (c4[2] + su) / ku].sort((a, b) => a - b) : null;
   const box = c4 && xs ? [xs[0]!, (c4[1] + sv) / k, xs[1]!, (c4[3] + sv) / k] : null;
   const said = new Map((symbols.rooms ?? []).map((r) => [r.id, r]));
-  const list: Room[] = [];
+  const all: Room[] = [];
   for (const el of elements) {
     const room = said.get(el.id);
     if (!room || !straddles(el.bbox, cut.z, axis)) continue;
@@ -200,13 +218,14 @@ export function roomSurvey(elements: Iterable<CutElement>, cut: CutOptions, symb
     const size = (r: readonly number[][]): number => r.reduce((a, p, i) => a + Math.abs(loopArea(p)) * (i ? -1 : 1), 0);
     const region = regions.sort((a, b) => size(b) - size(a))[0];
     if (!region) continue;
-    const unit = symbols.areaUnit ?? { symbol: 'm²', toSI: 1 };
+    const unit = room.unit ?? symbols.areaUnit ?? { symbol: 'm²', toSI: 1 };
     const total = (regions.reduce((a, r) => a + size(r), 0) * k * k) / unit.toSI;
     const area = room.area ? `${room.area.name} ${room.area.text}` : `${uiText('자른 윤곽')} ${fmtNum(Number(total.toPrecision(5)))} ${unit.symbol}`;
     const rows = [[room.number, 1], [room.name === room.number ? '' : room.name, 1], [axis === 2 ? area : '', SMALL]].filter(([t]) => t) as [string, number][];
     if (!rows.length) continue;
-    list.push({ id: el.id, layer: el.layer, region, at: middle(region), rows, trimmed });
+    all.push({ id: el.id, layer: el.layer, region, at: middle(region), rows, trimmed });
   }
+  const list = lone(all, 0.01 / k);
   let owns: Around[] | undefined;
   return (pen = PLAIN) => {
     if (pen.least && around) owns ??= nearest(list.map((r) => r.region[0]!), around());

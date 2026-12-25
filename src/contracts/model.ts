@@ -35,8 +35,8 @@ export interface ModelIndexData {
   /** 모델 진단(작성 프로그램·단위·프록시 비율·층 미배정·수량 누락·원점 거리 등) */
   diagnostics: { code: string; level: 'info' | 'warn' | 'error'; count?: number; detail?: string }[];
 }
-/** 격자(IfcGrid) 하나: 축마다 이름(AxisTag — 비었으면 빈 글)과 꺾은선의 점(장면 좌표 xyz 차례) */
-export interface GridLines { id: ExpressId; axes: { tag: string; points: number[] }[] }
+/** 격자(IfcGrid) 하나: 축마다 이름(AxisTag — 비었으면 빈 글)과 꺾은선의 점(장면 좌표 xyz 차례). of는 도면에서 이 격자에 이어 놓은 다른 파일의 격자(77차 — src/app/drawfiles.ts) */
+export interface GridLines { id: ExpressId; axes: { tag: string; points: number[]; of?: ExpressId }[] }
 /** tree.flags 비트 */
 export const TREE_SPATIAL = 1, TREE_HAS_GEOMETRY = 2, TREE_OPENING = 4, TREE_SPACE = 8;
 

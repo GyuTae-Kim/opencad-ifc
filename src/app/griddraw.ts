@@ -147,19 +147,22 @@ export function gridAxes(grids: readonly GridLines[], cut: Pick<CutOptions, 'shi
   /** 이름을 벌린 뒤에 놓을 치수 */
   const later: (() => void)[] = [];
   for (const g of grids) {
-    const lines: PlanLine[] = [];
-    const tags: TextLine[] = [];
     const leads: PlanLine[] = [];
+    const own: GridText = { id: g.id, layer: 'IfcGrid', lines: [], tags: [] };
+    const guests = new Map<ExpressId, GridText & { leads: PlanLine[] }>();
     // 세로 축들과 가로 축들, 그 밖의 축들
     const rows: [Row, Row] = [{ dir: [0, 1], axes: [] }, { dir: [1, 0], axes: [] }];
     const rest: Axis[] = [];
-    for (const { tag, points } of g.axes) {
+    for (const { tag, points, of } of g.axes) {
       const p = points.filter((_, i) => i % 3 < 2).map((v, i) => (v + (cut.shift[i % 2] ?? 0)) / k);
       const n = p.length;
       const far = (i: number, j: number): number => Math.hypot(p[i]! - p[j]!, p[i + 1]! - p[j + 1]!);
       if (!p.some((_, i) => i % 2 === 0 && far(i, 0) > 1e-3 / k)) continue;
       const closed = n > 6 && far(0, n - 2) <= 1e-6 / k;
-      lines.push({ points: closed ? p.slice(0, -2) : p, closed });
+      // 다른 파일의 격자에서 이어 온 축(77차)
+      if (of !== undefined && !guests.has(of)) guests.set(of, { id: of, layer: 'IfcGrid', lines: [], tags: [], leads: [] });
+      const to = of === undefined ? own : guests.get(of)!;
+      to.lines.push({ points: closed ? p.slice(0, -2) : p, closed });
       const height = (TAG * pen.size) / k;
       const width = pen.wide(tag) * height;
       const off = Math.max(width, height) * OFF;
@@ -171,8 +174,8 @@ export function gridAxes(grids: readonly GridLines[], cut: Pick<CutOptions, 'shi
       const put = (at: number, dx: number, dy: number): void => {
         const l = Math.hypot(dx, dy) || 1;
         const t: TextLine = { text: tag, x: p[at]! + (dx / l) * off, y: p[at + 1]! + (dy / l) * off, height, width };
-        tags.push(t);
-        pins.push({ tag: t, out: [dx / l, dy / l], end: [p[at]!, p[at + 1]!], leads, moved: (by) => (axis.off = Math.max(axis.off, off + by)) });
+        to.tags.push(t);
+        pins.push({ tag: t, out: [dx / l, dy / l], end: [p[at]!, p[at + 1]!], leads: to.leads ?? leads, moved: (by) => (axis.off = Math.max(axis.off, off + by)) });
       };
       // 닫힌 원은 맞은편 점에서 멀어지는 쪽
       const m = Math.floor(n / 4) * 2;
@@ -182,9 +185,8 @@ export function gridAxes(grids: readonly GridLines[], cut: Pick<CutOptions, 'shi
         put(n - 2, p[n - 2]! - p[n - 4]!, p[n - 1]! - p[n - 3]!);
       }
     }
-    if (!lines.length) continue;
-    const own: GridText = { id: g.id, layer: 'IfcGrid', lines, tags };
-    out.push(own);
+    if (!own.lines.length) continue;
+    out.push(own, ...guests.values());
     later.push(() => {
       const dims = digits === undefined ? null : gridDims([...rows, ...slanted(rest, k)], k, digits, pen);
       if (dims) own.dims = dims;
@@ -274,9 +276,8 @@ export function gridCuts(grids: readonly GridLines[], cut: CutOptions, bounds: r
   const height = (TAG * pen.size) / k;
   const pins: Pin[] = [];
   for (const g of grids) {
-    const leads: PlanLine[] = [];
-    const hits: { tag: string; x: number }[] = [];
-    for (const { tag, points: p } of g.axes) {
+    const hits: { tag: string; x: number; of: ExpressId }[] = [];
+    for (const { tag, points: p, of = g.id } of g.axes) {
       // 눕혀 놓은 격자만(기울거나 세워 놓은 격자의 축은 세로 면이 아니다)
       if (p.some((v, i) => i % 3 === 2 && Math.abs(v - p[2]!) > 1e-3)) continue;
       // 자른 평면에서 1 µm 안은 평면 위로 본다(나란히 놓인 축이 반올림 때문에 만나지 않게)
@@ -291,23 +292,26 @@ export function gridCuts(grids: readonly GridLines[], cut: CutOptions, bounds: r
         const key = `${tag}\n${Math.round((x * k) / 1e-3)}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        hits.push({ tag, x });
+        hits.push({ tag, x, of });
       }
     }
-    if (!hits.length) continue;
     const [y0, y1] = [bounds[1]! - (REACH * pen.size) / k, bounds[3]! + (REACH * pen.size) / k];
-    out.push({
-      id: g.id,
-      layer: 'IfcGrid',
-      lines: hits.map(({ x }) => ({ points: [x, y0, x, y1], closed: false })),
-      tags: hits.flatMap(({ tag, x }) => {
-        const off = height * OFF;
-        const both = tag ? [y0 - off, y1 + off].map((y): TextLine => ({ text: tag, x, y, height, width: pen.wide(tag) * height })) : [];
-        both.forEach((t, i) => pins.push({ tag: t, out: [0, i ? 1 : -1], end: [x, i ? y1 : y0], leads }));
-        return both;
-      }),
-      ...(pen.least ? { leads } : {}),
-    });
+    for (const id of new Set(hits.map((x) => x.of))) {
+      const leads: PlanLine[] = [];
+      const own = hits.filter((x) => x.of === id);
+      out.push({
+        id,
+        layer: 'IfcGrid',
+        lines: own.map(({ x }) => ({ points: [x, y0, x, y1], closed: false })),
+        tags: own.flatMap(({ tag, x }) => {
+          const off = height * OFF;
+          const both = tag ? [y0 - off, y1 + off].map((y): TextLine => ({ text: tag, x, y, height, width: pen.wide(tag) * height })) : [];
+          both.forEach((t, i) => pins.push({ tag: t, out: [0, i ? 1 : -1], end: [x, i ? y1 : y0], leads }));
+          return both;
+        }),
+        ...(pen.least ? { leads } : {}),
+      });
+    }
   }
   if (pen.least) fan(pins);
   return out;
@@ -320,12 +324,12 @@ function once(grids: readonly GridLines[], cut: CutOptions): GridLines[] {
   const clip = cut.clip && (cut.snap ? cut.clip.map((v, i) => v + (i < 2 ? -1e-6 : 1e-6)) : cut.clip);
   return grids.map((g) => ({
     id: g.id,
-    axes: g.axes.flatMap(({ tag, points }) => {
+    axes: g.axes.flatMap(({ tag, points, ...from }) => {
       const flat = points.filter((_, i) => i % 3 < 2);
       const key = `${tag}\n${flat.map((v) => Math.round(v * 1e3)).join()}`;
       if (seen.has(key)) return [];
       seen.add(key);
-      if (!clip) return [{ tag, points }];
+      if (!clip) return [{ tag, points, ...from }];
       const runs: number[][] = [];
       for (let i = 0; i + 3 < flat.length; i += 2) {
         const s = clipSegments(flat.slice(i, i + 4), clip);
@@ -334,7 +338,7 @@ function once(grids: readonly GridLines[], cut: CutOptions): GridLines[] {
         if (last && last[last.length - 2] === s[0] && last[last.length - 1] === s[1]) last.push(s[2]!, s[3]!);
         else runs.push(s);
       }
-      return runs.map((r) => ({ tag, points: r.flatMap((v, i) => (i % 2 ? [v, points[2]!] : [v])) }));
+      return runs.map((r) => ({ ...from, tag, points: r.flatMap((v, i) => (i % 2 ? [v, points[2]!] : [v])) }));
     }),
   }));
 }

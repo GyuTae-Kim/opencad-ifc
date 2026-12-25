@@ -2304,7 +2304,8 @@ export class IfcApp {
       if (this.client.openReq) return void this.notify('warn', pdf ? '형상을 다 만든 뒤에 PDF로 저장할 수 있습니다.' : dxf.PLAN_DXF_LOADING);
       const j = job(dxf, d);
       if (this.dxfBusy || (sure && !j)) return;
-      const host = { index: d, tree: t, builder: b, vis: this.vis, client: this.client };
+      const over = cuts.filesOf(d, this.overlay?.drafts());
+      const host = { index: d, tree: t, builder: b, vis: this.vis, client: this.client, over };
       if (part) {
         const narrow = !!this.vis.isolated && this.storeyOnly === null;
         return part.sheetDialog({
@@ -2312,6 +2313,7 @@ export class IfcApp {
           name: this.docName ?? 'model',
           index: d,
           narrow,
+          over,
           ...cuts.sheetPicks(host, { planned: this.planned, narrow, turn: this.cutter?.turned ?? 0, grids: (s) => this.planGrids(s, !narrow) }, j, sure),
           choice: this.sheetChoice,
           alive: () => b === this.builder,
@@ -2329,13 +2331,14 @@ export class IfcApp {
       this.dxfBusy = true;
       let hush: (() => void) | undefined;
       const wait = setTimeout(() => (hush = this.notify('info', dxf.DXF_WORKING, undefined, 600_000)), 1000);
-      const out = await cuts.jobDxf(host, j, this.dxfLayers, this.dxfDims, () => b !== this.builder).finally(() => {
+      const out = await cuts.jobDxf(host, j, this.dxfLayers, this.dxfDims, () => b !== this.builder || !!over?.gone).finally(() => {
         clearTimeout(wait);
         hush?.();
         this.dxfBusy = false;
       });
       // 문서를 닫기만 하면 model은 그대로라 장면으로 가린다
       if (b !== this.builder) return;
+      if (over?.gone) return void this.notify('warn', dxf.OVER_GONE);
       if (!out) return void this.notify('warn', j.empty);
       const saved = await saveBlob(new Blob([out.text], { type: 'image/vnd.dxf' }), exportName(this.docName ?? 'model', j.tail, 'dxf'));
       if (saved.via === 'cancelled') return;
@@ -2343,7 +2346,7 @@ export class IfcApp {
       this.notify('info', j.saved(out.counts));
       if (out.counts.tight) this.notify('warn', dxf.tightText(out.counts.tight));
       if (out.counts.split !== undefined) this.notify(out.counts.whole ? 'warn' : 'info', dxf.layersText(out.counts));
-      for (const [kind, text] of dxf.sizesText(out.counts, d.lengthUnit)) this.notify(kind, text);
+      for (const [kind, text] of [...dxf.sizesText(out.counts, d.lengthUnit), ...dxf.overText(out.counts, over?.far ?? [])]) this.notify(kind, text);
     } catch (e) {
       if (model === this.model) this.notify('error', () => saveErrorText(e));
     }

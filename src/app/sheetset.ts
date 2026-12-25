@@ -78,6 +78,8 @@ function weightOf(plan: PlanCut, b: Bounds, toMetre: number): number {
 interface Seen {
   bare: Bounds;
   mats: readonly string[];
+  /** 도면 아래에 적을 이름들(파일과 재질) */
+  names: readonly string[];
   /** 축척과 치수마다 글자까지의 범위와 수 */
   dressed: Map<string, { b: Bounds; counts: DrawingCounts }>;
   /** 들고 있는 것 */
@@ -111,7 +113,7 @@ export class SheetSet {
     yield leaf.draw(stopped).then((d) => void (got.d = d));
     if (!got.d) return this.seen.set(leaf, null), null;
     const sheet = new Sheet(got.d, leaf.info(got.d), this.type);
-    const seen: Seen = known ?? { bare: sheet.bare, mats: sheet.mats, dressed: new Map() };
+    const seen: Seen = known ?? { bare: sheet.bare, mats: sheet.mats, names: sheet.names, dressed: new Map() };
     this.seen.set(leaf, seen);
     const weight = weightOf(sheet.plan, sheet.bare, this.unit.toMetre);
     if (this.held + weight <= this.keep) {
@@ -132,7 +134,7 @@ export class SheetSet {
   }
 
   private rows(leaves: readonly Leaf[], paper: Paper): number {
-    return leaves.reduce((n, l) => Math.max(n, rowsOf(this.type, this.seen.get(l)!.mats, paper)), 0);
+    return leaves.reduce((n, l) => Math.max(n, rowsOf(this.type, this.seen.get(l)!.names, paper)), 0);
   }
   private *lay(leaves: readonly Leaf[], watch: Watch, paper: Paper, scale: number, sized: boolean): Steps<SetLaid | null | undefined> {
     const room = Sheet.area(paper, this.rows(leaves, paper));

@@ -87,7 +87,7 @@ async function start({ opts = {}, path = '/', parts = HOUSE }: { opts?: Opts; pa
   document.body.innerHTML = '<div id="app"></div>';
   const view = new Seen3d();
   const root = $('#app');
-  const app = new IfcApp(root, { client: client(), viewer: () => asViewer(view) });
+  const app = new IfcApp(root, { client: client(), otherClient: client, viewer: () => asViewer(view) });
   app.mount();
   apps.push(app);
   if (path !== '/') undo = await installLocalization(root);
@@ -193,6 +193,32 @@ const art = (p: Pdf): string[] => {
 };
 
 describe('여러 층을 한 파일에(76차)', () => {
+  it('겹친 파일을 함께 그리고, 도면 아래와 창에 이름을 적는다. 감추면 겹치지 않은 것과 같다(77차)', async () => {
+    const { app } = await start({ parts: TWO });
+    const save = async (): Promise<Pdf[]> => {
+      const n = saves.length;
+      item('층 평면 PDF로 저장').click();
+      await able();
+      primary().click();
+      await until(() => saves.length > n);
+      await until(() => !dlg());
+      return readBook(await textOf()).pages;
+    };
+    const alone = await save();
+    // 기둥은 2층에만 있고, 층 하나는 처음 연 파일에 높이가 같은 층이 없다
+    await app.layOver([new File([file([{ g: 71, storey: 2, cls: 'IFCCOLUMN', at: [2000, 2000, 0], size: [500, 500, 3000] }], { unit: 'm' })], '구조.ifc'), new File([file([{ g: 81 }], { storeyZ: 9000 })], '설비.ifc')]);
+    const both = await save();
+    const key = (p: Pdf): string[] => words(p).filter((t) => t.endsWith('.ifc')).slice(1);
+    expect([alone, both].map((l) => l.map(key))).toEqual([[[], []], [['집.ifc', '설비.ifc'], ['집.ifc', '구조.ifc']]]);
+    item('층 평면 PDF로 저장').click();
+    await able();
+    expect(told()).toContain('함께 그린 겹친 파일: 구조.ifc · 설비.ifc');
+    expect(told()).toContain('겹친 파일의 층 1개는 처음 연 파일에 높이가 같은 층이 없어 층 평면에 나오지 않습니다.');
+    dlg()!.querySelector<HTMLButtonElement>('button:not(.primary):not(.mini):not([aria-label])')!.click();
+    for (const b of document.querySelectorAll<HTMLButtonElement>('.over-row button[aria-label^="보이기"]')) b.click();
+    expect((await save()).map(art)).toEqual(alone.map(art));
+  });
+
   it('층 평면을 켜지 않아도 층을 모두 골라 둔 창이 열리고, 쪽마다의 도면은 그 층을 켜서 혼자 저장한 것과 같다. 화면은 그대로다', async () => {
     const { view, plan } = await start({ parts: TWO });
     const before = [JSON.stringify(view.sections), [...view.shown].join()];

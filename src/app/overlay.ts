@@ -15,12 +15,13 @@
  */
 import type { LineSet3d, Mesh3d, Viewer3d } from 'opencad-viewer3d';
 import { TREE_SPACE, type ExpressId, type GridLines, type ModelIndexData, type Rgba } from '../contracts';
-import { fitMaps, fitPoints, frameOf, into, mapGap, otherCrs, seated, seatedBox, type Box, type Fit, type Frame, type P3, type Pose, type Seat } from './align';
+import { fitMaps, fitPoints, frameOf, into, mapGap, otherCrs, sameLevel, seated, seatedBox, type Box, type Fit, type Frame, type P3, type Pose, type Seat } from './align';
 import { alignDialog, PointPicker, poseText } from './alignview';
 import type { ClashFile, Place } from './clash';
 import { Cancelled, ModelClient, openErrorText, OUT_OF_MEMORY, propsErrorText, type Stage } from './client';
 import { exportName } from './csv';
 import { data, h, icon, setPressed, type ToastAction, type ToastKind } from './dom';
+import type { Draft, Drafts } from './drawfiles';
 import { fmtCount } from './format';
 import { GridLayer } from './gridlayer';
 import { fmtMeasureLength } from './measure';
@@ -39,7 +40,7 @@ import { defaultHiddenClasses, spotLook, wear } from './visibility';
 import { createModelWorker, helperCount } from './workers';
 import './overlay.css';
 
-export type { Box } from './align';
+export { sameLevel, type Box } from './align';
 type Storey = ModelIndexData['storeys'][number];
 /** 자리를 견줄 것(첫 모형·겹친 파일). 상자는 그 파일의 장면 좌표(m) */
 export type Placed = { index: Pick<ModelIndexData, 'shift' | 'map' | 'north'>; box: Box | null };
@@ -94,8 +95,6 @@ const FAR_LEAST = 100;
 /** 지도 위의 자리(m)와 진북(도)이 이만큼 안이면 같은 것으로 본다 */
 const MAP_SLACK = 0.01;
 const NORTH_SLACK = 0.01;
-/** 층의 바닥 높이가 이만큼(m) 안이면 같은 층으로 본다: 건축의 마감면과 구조의 슬래브 윗면은 마감·이중 바닥만큼 다르다(44차에 정한 값) */
-const LEVEL_SLACK = 0.5;
 
 const size = (b: Box): number => Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]);
 const moveBox = (b: ArrayLike<number>, d: P3): Box => [0, 1, 2, 3, 4, 5].map((k) => b[k]! + d[k % 3]!) as Box;
@@ -154,9 +153,6 @@ export function misfits(first: Placed, own: Placed, at?: { f: Frame; box: Box | 
   if (!a !== !b) notes.push('지도 좌표 변환이 두 파일 가운데 하나에만 있음');
   return { far, notes, differs };
 }
-
-/** 높이(모형 z, m) at의 층이 첫 모형의 층(높이 z)과 같은 층인지. floors는 첫 모형의 층 높이들 — 더 가까운 층이 따로 있으면 아니다 */
-export const sameLevel = (floors: readonly number[], z: number, at: number): boolean => Math.abs(at - z) <= LEVEL_SLACK && !floors.some((f) => Math.abs(at - f) < Math.abs(at - z) - 1e-3);
 
 /** 파일에 적힌 대로의 것(그 파일의 장면 좌표). 자리를 바꿀 때마다 여기서 다시 놓는다 */
 interface Raw {
@@ -778,6 +774,21 @@ export class Overlays {
     });
   }
 
+  /** 도면에 함께 자를 파일들(77차 — drawfiles.ts): 보이는 것만, 지금 자리로 */
+  drafts(): Drafts {
+    const first = this.host.first();
+    const on = this.layers.filter((l) => l.ready && l.shown);
+    return {
+      files: on.flatMap((l): Draft[] => {
+        const { raw, tree, meshes, parts, rooms, grids, name, client, pose } = l;
+        return !first || !raw || !tree || l.far ? [] : [{ name, tree, client, index: raw.index, raw, at: frameOf(pose, this.seat(l, first)), rise: pose?.move[2] ?? 0, meshes, parts, rooms, grids, gone: () => !this.has(l) }];
+      }),
+      far: on.filter((l) => l.far).map((l) => l.name),
+      storey: this.host.storey()?.storey ?? null,
+      xray: this.host.xray(),
+    };
+  }
+
   /** 3D 모델로 저장할 파일들(54차). 켠 실도 넣는다. X-ray로 첫 모형의 일부만 남기면 겹친 파일은 고른 층에 든 것만 제대로 보인다(dress) */
   sheets(): SaveSource[] {
     const xray = this.host.xray();
@@ -937,7 +948,7 @@ export class Overlays {
     if (this.layers.some((l) => l.ready)) act('merge', 'IFC 하나로 저장', '처음 연 파일에 겹친 파일을 지금 자리로 더해 IFC 파일 하나로 저장합니다. 파일마다 무엇이 바뀌는지 먼저 보입니다', () => this.host.merge());
     if (moved) act('pack', '자리 저장', '맞춘 자리를 작은 파일로 저장해 다른 기기로 옮깁니다. 두 파일의 이름과 프로젝트의 GlobalId, 지도 좌표와 진북, 놓인 범위, 옮긴 값만 담습니다', () => void this.pack());
     if (this.layers.some((l) => l.ready)) act('unpack', '자리 불러오기', '다른 기기에서 저장한 맞춘 자리를 불러옵니다. 그때와 다른 것이 있으면 옮기지 않고 묻습니다', () => this.input.click());
-    fold.append(h('ul', { class: 'legend-list', role: 'list' }, ...rows), own, h('p', { class: 'hint' }, '겹친 파일은 고치지 않습니다. 측정·단면·층·간섭 찾기·3D 모델 저장은 겹친 파일도 함께 다루고, 숨기기·격리·색칠·일람표·검사·비교·이슈와 Ctrl+S 저장은 처음 연 파일만 다룹니다. 모두 담은 IFC는 「IFC 하나로 저장」으로 만듭니다.'));
+    fold.append(h('ul', { class: 'legend-list', role: 'list' }, ...rows), own, h('p', { class: 'hint' }, '겹친 파일은 고치지 않습니다. 측정·단면·층·간섭 찾기·도면(DXF·PDF)·3D 모델 저장은 겹친 파일도 함께 다루고, 숨기기·격리·색칠·일람표·검사·비교·이슈와 Ctrl+S 저장은 처음 연 파일만 다룹니다. 모두 담은 IFC는 「IFC 하나로 저장」으로 만듭니다.'));
     fold.addEventListener('toggle', () => (this.folded = !fold.open));
     this.el.replaceChildren(h('section', { class: 'legend over', 'aria-label': '겹친 파일' }, fold), this.input);
     if (at) this.el.querySelector<HTMLElement>(`[data-key="${at}"]`)?.focus({ preventScroll: true });

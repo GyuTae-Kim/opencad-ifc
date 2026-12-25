@@ -283,7 +283,7 @@ export function* drawLayers(plan: PlanCut, list: readonly (DrawnLayers | null)[]
     own.parts.forEach((part, m) => {
       const mine = got.flatMap((g) => g!.layers[m] ?? []);
       // 공기층은 채우지 않고, 재질이 적히지 않은 켜는 클래스의 해치 도면층에 둔다
-      if (mine.length && !(part.word && part.name === AIR_LAYER)) fills.push({ id: f.id, layer: f.layer, regions: mine.map((r) => r.map(back)), ...(part.word ? {} : { mat: part.name }) });
+      if (mine.length && !(part.word && part.name === AIR_LAYER)) fills.push({ id: f.id, layer: f.layer, regions: mine.map((r) => r.map(back)), ...(part.word ? {} : { mat: part.name }), ...(f.twin ? { twin: true } : {}) });
     });
     const seg = got.flatMap((g) => g!.seams);
     if (seg.length) seams.push({ id: f.id, layer: f.layer, lines: joinSegments(seg.map((v) => v / k), 1e-6 / k) });
