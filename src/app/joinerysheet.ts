@@ -241,8 +241,7 @@ export class JoineryBoard {
   }
   /** DXF 한 장의 너비(m): 칸들이 가로로 긴 네모가 되게 */
   *width(pen: Lettering): Paced<number> {
-    const cells = yield* this.cells(pen);
-    return Math.max(cells.reduce((m, c) => Math.max(m, c.w), 0), Math.sqrt(cells.reduce((n, c) => n + c.w * (c.head + c.tall + c.foot), 0) * 1.6), 40 * DIM * pen.size);
+    return widthFor(yield* this.cells(pen), pen);
   }
 
   /** 칸마다의 크기와, 자리를 받아 그리는 함수 */
@@ -304,43 +303,9 @@ export class JoineryBoard {
 
   /** 자리 room에 놓은 쪽들(파일의 길이 단위, 왼쪽 위가 원점). 칸 하나가 들어가지 않으면 null */
   *lay(pen: Lettering, room: Room): Paced<PlanCut[] | null> {
-    const t = DIM * pen.size;
     const cells = yield* this.cells(pen);
-    const pages: PlanCut[] = [];
-    let y = 0;
-    const page = (): PlanCut => {
-      y = 0;
-      pages.push({ z: 0, axis: 1, at: 0, elements: [], bounds: null, swings: [], tags: [], signs: [] });
-      return pages[pages.length - 1]!;
-    };
-    let sheet = page();
     const first = this.survey.kinds[0];
-    if (first) {
-      const notes = this.notes(cells.some((c) => c.marked)).flatMap((r) => wrapped(r, room.w / t, pen.wide));
-      sheet.signs!.push({ id: first.face.id, layer: first.door ? 'IfcDoor' : 'IfcWindow', lines: [], texts: notes.map((text, i): TextLine => ({ text, x: (pen.wide(text) * t) / 2, y: -(0.5 + 1.6 * i) * t, height: t, width: pen.wide(text) * t, left: true })) });
-      y = -(notes.length * 1.6 + 0.6) * t;
-      if (-y > room.h) return null;
-    }
-    for (let i = 0; i < cells.length; ) {
-      let [j, wide] = [i, 0];
-      while (j < cells.length && wide + cells[j]!.w <= room.w + 1e-9) wide += cells[j++]!.w;
-      if (j === i) return null;
-      const row = cells.slice(i, j);
-      const [drop, foot] = (['drop', 'foot'] as const).map((k) => row.reduce((m, c) => Math.max(m, c[k]), 0)) as [number, number];
-      const { head } = row[0]!;
-      const high = head + drop + row.reduce((m, c) => Math.max(m, c.tall - c.drop), 0) + foot;
-      if (high > room.h) return null;
-      if (-y + high > room.h) sheet = page();
-      let x = 0;
-      for (const c of row) {
-        c.put(sheet, x, y, y - high + foot + drop, y - high + foot, y - high);
-        x += c.w;
-      }
-      y -= high;
-      i = j;
-    }
-    const k = this.toMetre > 0 && Number.isFinite(this.toMetre) ? this.toMetre : 1;
-    return pages.map((p) => inUnits(p, k));
+    return layCells(cells, first ? { id: first.face.id, layer: first.door ? 'IfcDoor' : 'IfcWindow', notes: this.notes(cells.some((c) => c.marked)) } : null, this.toMetre, pen, room);
   }
   /** 쪽 하나를 종이에 그릴 도면으로(sheet.ts). 이미 놓은 것이라 축척을 바꿔 다시 놓지 않는다 */
   static drawing(plan: PlanCut, toMetre: number): Drawing {
@@ -348,7 +313,49 @@ export class JoineryBoard {
     return { cut: { z: 0, axis: 1, shift: [0, 0, 0], toMetre }, bare: plan.bounds!, dress: () => drawn, *dressing() { return drawn; } };
   }
 }
-interface Cell {
+/** 칸들을 한 장에 놓을 때의 너비(m): 칸들이 가로로 긴 네모가 되게 */
+export const widthFor = (cells: readonly Cell[], pen: Lettering): number => Math.max(cells.reduce((m, c) => Math.max(m, c.w), 0), Math.sqrt(cells.reduce((n, c) => n + c.w * (c.head + c.tall + c.foot), 0) * 1.6), 40 * DIM * pen.size);
+
+/** 칸들을 왼쪽 위부터 자리 room에 놓은 쪽들(파일의 길이 단위, 왼쪽 위가 원점 — 83차에 벽 종류표와 함께 쓴다). head는 표의 머리에 적을 글들과 그 도면층. 칸 하나가 들어가지 않으면 null */
+export function layCells(cells: readonly Cell[], head: { id: Sign['id']; layer: string; notes: readonly string[] } | null, toMetre: number, pen: Lettering, room: Room): PlanCut[] | null {
+  const t = DIM * pen.size;
+  const pages: PlanCut[] = [];
+  let y = 0;
+  const page = (): PlanCut => {
+    y = 0;
+    pages.push({ z: 0, axis: 1, at: 0, elements: [], bounds: null, swings: [], tags: [], signs: [] });
+    return pages[pages.length - 1]!;
+  };
+  let sheet = page();
+  if (head) {
+    const notes = head.notes.flatMap((r) => wrapped(r, room.w / t, pen.wide));
+    sheet.signs!.push({ id: head.id, layer: head.layer, lines: [], texts: notes.map((text, i): TextLine => ({ text, x: (pen.wide(text) * t) / 2, y: -(0.5 + 1.6 * i) * t, height: t, width: pen.wide(text) * t, left: true })) });
+    y = -(notes.length * 1.6 + 0.6) * t;
+    if (-y > room.h) return null;
+  }
+  for (let i = 0; i < cells.length; ) {
+    let [j, wide] = [i, 0];
+    while (j < cells.length && wide + cells[j]!.w <= room.w + 1e-9) wide += cells[j++]!.w;
+    if (j === i) return null;
+    const row = cells.slice(i, j);
+    const [drop, foot] = (['drop', 'foot'] as const).map((k) => row.reduce((m, c) => Math.max(m, c[k]), 0)) as [number, number];
+    const { head: top } = row[0]!;
+    const high = top + drop + row.reduce((m, c) => Math.max(m, c.tall - c.drop), 0) + foot;
+    if (high > room.h) return null;
+    if (-y + high > room.h) sheet = page();
+    let x = 0;
+    for (const c of row) {
+      c.put(sheet, x, y, y - high + foot + drop, y - high + foot, y - high);
+      x += c.w;
+    }
+    y -= high;
+    i = j;
+  }
+  const k = toMetre > 0 && Number.isFinite(toMetre) ? toMetre : 1;
+  return pages.map((p) => inUnits(p, k));
+}
+
+export interface Cell {
   w: number;
   /** 머리(번호와 개수) · 그림 · 글의 높이와, 그림의 밑(크기를 잰 네모의 아래)에서 그림 칸의 밑까지 */
   head: number;

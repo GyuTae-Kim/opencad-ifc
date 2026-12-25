@@ -9,7 +9,7 @@
  * - 파일의 수량과 견주는 것은 뜻이 같은 것만이다(buildingSMART IFC4.3의 Qto_ 여섯 세트를 직접 읽음). 1%보다 많이 다르면 「다름」 — 어느 쪽이 맞는지는 말하지 않는다
  */
 import { UNNAMED_LAYER } from '../contracts';
-import type { DrawnLayers, EntityStore, ExpressId, LapSolid, MaterialSplit, Measuring, OverlapRows, ProductJob, ShapeKey, ShapeMatch, ShapeOverlap, ShapePath, ShapeQuantity } from '../contracts';
+import type { DrawnLayers, EntityStore, ExpressId, LapSolid, MaterialSplit, Measuring, OverlapRows, ProductJob, ShapeKey, ShapeMatch, ShapeOverlap, ShapePath, ShapeQuantity, WallFact, WallList, WallShape } from '../contracts';
 import { finish, type Shape, shapeOf } from '../app/clashgeom';
 import { type Cuts, type Kin, lapVolumes, moveCuts } from '../app/lapvolume';
 import { CUT_WHY } from '../app/layersplit';
@@ -18,6 +18,7 @@ import { closeBy, placeOf, type Prints, shapePrint } from '../ifc/compare';
 import { buildProducts, type GeomOptions, planProductJob, productBody, resetGeometrySession } from '../ifc/geom';
 import { type MaterialForm, materialForm, type MaterialName, materialSet, modelUnits, type PathValue, propEntry, setShapeValues, type UnitInfo, wholeOf } from '../ifc/model';
 import { attr, idsOf, isA, ref, refs, withUnit } from '../ifc/model/util';
+import { piecesOf, wallFacts } from '../ifc/model/walls';
 import { aspectPieces, type Cut, cutKey, cutMaterials, cutPlain, faced, type Laid, type Piece, upOf } from './materialcut';
 
 /** 원 한 바퀴의 토막(넓이가 (2π/128)²/6 = 0.04% 작다) */
@@ -77,6 +78,8 @@ export class QuantityBook {
   private laps: { ids: Uint32Array; lines: OverlapRows | undefined; run: Generator<void, ShapeOverlap> | null; at: number; late: boolean } | null = null;
   /** 도면에 나눠 그릴 켜를 묻는 요소들과 그 재질의 꼴 */
   private drawn: { ids: Uint32Array; forms: (MaterialForm | null)[] } | null = null;
+  /** 벽 종류표에 줄 벽들(83차)과 지금 만드는 것 */
+  private walling: { facts: WallFact[]; out: WallShape[]; run: Generator<void, WallShape> | null } | null = null;
   private readonly added: ReadonlySet<ExpressId>;
 
   constructor(
@@ -370,21 +373,107 @@ export class QuantityBook {
     });
   }
 
-  /** 요소 가까이에 원점을 두고 항목마다 따로 만든 그물 */
-  private build(id: ExpressId, opts: GeomOptions): { pieces: Piece[]; job: ProductJob; cut: boolean } | { why: 'none' | 'partial'; cut: boolean } {
+  /** 파일의 모든 벽에 적힌 것과 형상(83차 — 벽 종류표). 다 셈하기 전이면 그 진행이고, 다시 부르면 잇는다. 일의 양: 벽마다 형상 한 번, 개구부가 있으면 두 번, 켜가 여럿이면 재질마다 나누기까지 */
+  walls(ms = STEP_MS): Measuring | WallList {
+    const { store } = this;
+    const end = performance.now() + ms;
+    const now = (this.walling ??= { facts: wallFacts(store), out: [], run: null });
+    const { facts, out } = now;
+    for (let moved = false; out.length < facts.length; moved = true) {
+      if (moved && performance.now() > end) return { measured: out.length, of: facts.length };
+      now.run ??= this.wallShape(facts[out.length]!);
+      const r = now.run.next();
+      if (r.done) out.push(r.value), (now.run = null);
+    }
+    this.walling = null;
+    const [area, volume] = [this.unit('face'), this.unit('volume')].map(({ symbol, toSI }) => ({ symbol, toSI })) as [WallList['areaUnit'], WallList['volumeUnit']];
+    return { walls: facts.map((f, i) => ({ ...f, shape: out[i]! })), curtains: idsOf(store, 'IfcCurtainWall').length, areaUnit: area, volumeUnit: volume };
+  }
+
+  /** 벽 하나의 형상과 두께의 방향, 켜를 쌓은 쪽. 제 형상이 없으면 부품들의 것 */
+  private *wallShape({ id, layers }: WallFact): Generator<void, WallShape> {
+    const { store } = this;
+    const none = (why: string): WallShape => ({ why, solids: [], at: [0, 0, 0] });
+    const opts: GeomOptions = { ...closeBy(store, id, this.geom), arcLeast: ROUND, apart: true };
+    const own = productBody(store, id)?.items.length ? [id] : piecesOf(store, id).filter((p) => productBody(store, p)?.items.length);
+    const gather = (whole: boolean): { pieces: Piece[]; holes: number; job?: ProductJob; why?: 'none' | 'partial' } => {
+      const all = own.map((p) => this.build(p, opts, whole));
+      const bad = all.find((b) => 'why' in b);
+      return { pieces: all.flatMap((b) => ('why' in b ? [] : b.pieces)), holes: all.reduce((n, b) => n + ('why' in b ? 0 : b.holes), 0), job: all.flatMap((b) => ('why' in b ? [] : [b.job]))[0], ...(bad && 'why' in bad ? { why: bad.why } : {}) };
+    };
+    if (!own.length) return none(WHY.none);
+    if (own[0] === id && layers.filter((l) => l.thick > 0).length > 1) while (this.step([id], true, 0)) yield;
+    const made = gather(false);
+    if (made.why || !made.job) return none(WHY[made.why ?? 'none']);
+    const up = upOf(made.job);
+    const net = yield* shapeOf(made.pieces);
+    let g = yield* gaugeShape(net, 'wall', up);
+    if (g.is.volume === undefined) return none(WHY[g.why.volume ?? 'none']);
+    let whole: Shape | undefined;
+    if (made.holes) {
+      yield;
+      const full = gather(true);
+      const s = full.why ? null : yield* shapeOf(full.pieces);
+      const now = s && (yield* gaugeShape(s, 'wall', up));
+      if (s && now?.is.volume !== undefined) (whole = s), (g = now);
+    }
+    const at = plus(opts.shift, this.geom.shift, -1);
+    const n = !g.bent && g.is.face !== undefined ? g.plate?.n : undefined;
+    const box = n || g.bent ? undefined : this.slim(whole ?? net, made.job, layers);
+    const cuts = own[0] === id ? this.seats(id)?.cuts : undefined;
+    const way = cuts && this.wayOf(moveCuts(cuts, plus(this.spot(id), this.geom.shift, -1)), plus(at, [0, 1, 2].map((k) => (net.box[k]! + net.box[k + 3]!) / 2) as V3));
+    return {
+      solids: net.solids.map((x) => x.P),
+      ...(whole ? { whole: whole.solids.map((x) => x.P) } : {}),
+      at,
+      ...(n || box ? { n: [...(n ?? box!)] as V3 } : {}),
+      ...(g.bent ? { bent: { thick: g.thick!, ...(g.is.length === undefined ? {} : { long: g.is.length }) } } : {}),
+      ...(way ? { way } : {}),
+    };
+  }
+  /** 넓은 면으로 두께의 방향을 정하지 못한 짧은 벽과, 사이가 빈 두 장으로 된 벽: 배치의 가로 두 축으로 잰 네모를 거의 채우거나, 켜의 합과 두께가 맞거나, 입체마다 벽의 길이와 높이를 다 덮은 판이면 켜의 합과 맞는 쪽이나 얇은 쪽 */
+  private slim(s: Shape, { world: m }: ProductJob, layers: WallFact['layers']): V3 | undefined {
+    const axes = [0, 4].map((k): V3 => ((l) => [m[k]! / l, m[k + 1]! / l, m[k + 2]! / l])(Math.hypot(m[k]!, m[k + 1]!, m[k + 2]!) || 1));
+    const spansOf = (list: Shape['solids']): V3 => [...axes, upOf({ world: m } as ProductJob)].map((d) => {
+      let [lo, hi] = [Infinity, -Infinity];
+      for (const { P } of list) for (let i = 0; i < P.length; i += 3) ((v) => ((lo = Math.min(lo, v)), (hi = Math.max(hi, v))))(d[0] * P[i]! + d[1] * P[i + 1]! + d[2] * P[i + 2]!);
+      return hi - lo;
+    }) as V3;
+    const spans = spansOf(s.solids);
+    const sum = layers.reduce((t, l) => t + l.thick, 0);
+    const near = [0, 1].filter((k) => Math.abs(spans[k]! - sum) < 1e-3);
+    const thin = near.length === 1 ? near[0]! : spans[0] < spans[1] ? 0 : 1;
+    const full = (vol: number, b: V3): boolean => vol >= 0.9 * b[0] * b[1] * b[2];
+    const leaves = (): boolean => s.solids.length > 1 && s.solids.every((x) => ((b) => full(x.vol, b) && [1 - thin, 2].every((k) => b[k]! >= 0.8 * spans[k]!))(spansOf([x])));
+    return full(s.vol, spans) || near.length === 1 || leaves() ? axes[thin] : undefined;
+  }
+  /** 켜의 경계(장면 좌표)에서 첫 켜 쪽에서 끝 켜 쪽으로 가는 방향. mid는 벽의 가운데 */
+  private wayOf(cuts: Cuts, mid: V3): WallShape['way'] {
+    if (!('rows' in cuts)) return { p: mid, d: [...cuts.n] };
+    const { x, y, rows } = cuts;
+    const r = rows[rows.length >> 1]!;
+    const at = (i: number): V3 => [0, 1, 2].map((k) => x[k]! * r[i]! + y[k]! * r[i + 1]!) as V3;
+    const [a, b] = [at(0), at(r.length - 2)];
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1;
+    return { p: a.map((v, k) => (v + b[k]!) / 2) as V3, d: b.map((v, k) => (v - a[k]!) / l) as V3 };
+  }
+
+  /** 요소 가까이에 원점을 두고 항목마다 따로 만든 그물. whole이면 개구부를 뚫지 않는다(83차) */
+  private build(id: ExpressId, opts: GeomOptions, whole = false): { pieces: Piece[]; job: ProductJob; cut: boolean; holes: number } | { why: 'none' | 'partial'; cut: boolean } {
     const { store } = this;
     let cut = false;
     // 화면에 보낸 그물의 기록과 섞이지 않고, 앞 요소가 먼저 겪은 경고가 가려지지 않게 요소마다 형상 기록을 비운다
     resetGeometrySession(store);
     try {
-      const job = planProductJob(store, id, opts);
-      if (!job?.items.length) return { why: 'none', cut };
+      const plan = planProductJob(store, id, opts);
+      if (!plan?.items.length) return { why: 'none', cut };
+      const job = whole ? { ...plan, openings: [] } : plan;
       cut = !!job.openings.length || job.items.some((x) => this.carved(x));
       const batch = buildProducts(store, [job], opts);
       const [made] = batch.products;
       if (made!.status !== 'ok') return { why: 'partial', cut };
       const from = new Map(made!.pieces.map((p) => [p.mesh, p.from ?? []]));
-      return { pieces: batch.meshes.map((m) => ({ id: m.key, positions: m.positions, indices: m.indices, color: [0, 0, 0, 1], closed: m.closed, ...(m.origin ? { origin: m.origin } : {}), from: from.get(m.key) ?? [] })), job, cut };
+      return { pieces: batch.meshes.map((m) => ({ id: m.key, positions: m.positions, indices: m.indices, color: [0, 0, 0, 1], closed: m.closed, ...(m.origin ? { origin: m.origin } : {}), from: from.get(m.key) ?? [] })), job, cut, holes: job.openings.length };
     } catch {
       return { why: 'partial', cut };
     } finally {

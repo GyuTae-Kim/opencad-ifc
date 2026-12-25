@@ -155,6 +155,40 @@ export interface OverlapPart {
   volume: number;
   pairs: number;
 }
+/** 벽에 적힌 수량(83차 벽 종류표 — m · m² · m³): 길이 · 두께 · 개구부를 빼지 않은 넓이 · 뺀 넓이 · 뺀 부피 */
+export type WallSaid = Partial<Record<'long' | 'thick' | 'gross' | 'net' | 'volume', number>>;
+/** 벽 하나에 적힌 것(83차 — src/ifc/model/walls.ts) */
+export interface WallFact {
+  id: ExpressId;
+  /** 타입의 이름(없으면 빈 글)과, 프로젝트가 그 종류에 붙인 이름(Pset_WallCommon의 Reference) */
+  type: string;
+  reference: string;
+  /** 켜(적힌 차례)의 재질과 두께(m — 읽지 못했으면 NaN). 켜로 적히지 않았으면 비었고, materials가 재질의 이름들이다 */
+  layers: { name: string; word?: true; thick: number }[];
+  materials: string[];
+  said: WallSaid;
+}
+/** 벽의 형상. 좌표는 그 파일의 장면 좌표(m) */
+export interface WallShape {
+  /** 부피를 셈하지 못한 까닭(사전 열쇠). 있으면 형상이 없다 */
+  why?: string;
+  /** 입체마다의 삼각형(아홉 수씩)과, 개구부를 뚫기 전의 것(뚫지 않은 벽이면 없다). at을 더하면 장면 좌표다 */
+  solids: Float64Array[];
+  whole?: Float64Array[];
+  at: [number, number, number];
+  /** 곧은 벽의 두께 방향(단위 벡터). 굽거나 꺾인 벽이면 대신 두께와, 두께의 가운데를 따라 잰 길이 */
+  n?: [number, number, number];
+  bent?: { thick: number; long?: number };
+  /** 첫 켜에서 끝 켜로 가는 방향과, 그것을 본 자리(벽의 두께 속). 켜의 자리를 정하지 못했으면 없다 */
+  way?: { p: [number, number, number]; d: [number, number, number] };
+}
+export interface WallList {
+  walls: (WallFact & { shape: WallShape })[];
+  /** 커튼월의 수 */
+  curtains: number;
+  areaUnit: { symbol: string; toSI: number };
+  volumeUnit: { symbol: string; toSI: number };
+}
 /** 아직 다 셈하지 못했다 — 같은 질의를 다시 보내면 이어서 셈한다(사이사이 다른 질의가 끼어든다) */
 export interface Measuring {
   measured: number;

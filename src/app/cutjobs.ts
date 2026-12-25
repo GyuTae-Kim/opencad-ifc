@@ -19,13 +19,14 @@ import type { SceneBuilder } from './scene';
 import { PLAN_CUT_HEIGHT, planCutZ } from './section';
 import type { TreeModel } from './tree';
 import type { Visibility } from './visibility';
+import type { WallMarkSource } from './wallmarks';
 
 export interface CutHost {
   index: ModelIndexData;
   tree: TreeModel;
   builder: SceneBuilder;
   vis: Visibility;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls'>;
   /** 함께 자를 겹친 파일들(77차 — 없으면 처음 연 파일만) */
   over?: DrawFiles;
 }
@@ -145,12 +146,17 @@ export interface PlanMore {
   inside?: boolean;
   tags?: boolean;
   marks?: boolean;
+  /** 벽의 번호(83차) */
+  walls?: boolean;
 }
 /** 화면에 켜 둔 도면을 DXF로(sized면 치수까지) */
 export async function jobDxf(host: CutHost, job: DxfJob, layered: boolean, sized: boolean, stopped: () => boolean, more: PlanMore = {}): Promise<{ text: string; counts: DrawingCounts } | null> {
   const marks = more.marks && job.symbols ? await joineryIn(host, stopped) : undefined;
-  return stopped() ? null : cutDxf(...waysOf(host, job, layered, stopped), sized, floorsIn(host), more.ceiling || more.tags, more.inside, more.tags, marksOf(marks));
+  const walls = more.walls && job.symbols ? await typesIn(host, stopped) : undefined;
+  return stopped() ? null : cutDxf(...waysOf(host, job, layered, stopped), sized, floorsIn(host), more.ceiling || more.tags, more.inside, more.tags, marksOf(marks), walls);
 }
+/** 벽 종류표와 같은 벽의 번호(83차). 재는 셈은 고를 때 나눠 받는다. 해석이 멈췄으면 null */
+const typesIn = async (host: CutHost, stopped: () => boolean): Promise<WallMarkSource | null> => (await (await import('./walljobs')).wallsIn(host, stopped))?.survey ?? null;
 /** 도면에 줄 번호들. 켜지 않았으면 undefined, 해석이 멈췄으면 null */
 const marksOf = (found: JoineryFound | null | undefined): MarkSource | null | undefined => found && { of: found.survey.of, owner: found.owner };
 
@@ -177,7 +183,7 @@ export interface SheetPick {
   other: boolean;
   /** 이 층에서 사용자가 따로 숨겨 뺀 요소의 수(켜지 않은 층만) */
   hidden: number;
-  draw: (layered: boolean, stopped: () => boolean, ceiling?: boolean, marks?: boolean) => Promise<Drawing | null>;
+  draw: (layered: boolean, stopped: () => boolean, ceiling?: boolean, marks?: boolean, walls?: boolean) => Promise<Drawing | null>;
 }
 /** 화면의 상태: 켜 둔 층 평면의 층, 고른 것이나 찾은 것만 보는 중인지, 도면을 돌린 각, 층마다 그릴 격자 */
 export interface CutView {
@@ -202,6 +208,7 @@ export function sheetPicks(host: CutHost, view: CutView, now: DxfJob | null, sur
   // 번호는 파일 전체를 보고 매긴다: 층마다 다시 세지 않는다. 그만둔 것은 기억하지 않는다
   let found: JoineryFound | null = null;
   const numbers = async (stopped: () => boolean): Promise<JoineryFound | null> => (found ??= await joineryIn(host, stopped));
+  let types: WallMarkSource | null = null;
   const picks = list.map(({ s, house }): SheetPick => {
     const here = !!now?.symbols && s.id === view.planned;
     const n = tree.nodeOf(s.id);
@@ -214,9 +221,10 @@ export function sheetPicks(host: CutHost, view: CutView, now: DxfJob | null, sur
       on: sure ? here : true,
       other: !here,
       hidden: own ? [...vis.hidden].filter((id) => own.ids.has(id) && builder.products.has(id) && !vis.classHidden(id)).length : 0,
-      draw: async (layered, stopped, ceiling, marked) => {
+      draw: async (layered, stopped, ceiling, marked, typed) => {
         const marks = marked ? await numbers(stopped) : undefined;
-        return stopped() ? null : drawCut(...waysOf(host, job, layered, stopped, own), floors, ceiling, marksOf(marks));
+        const walls = typed ? (types ??= await typesIn(host, stopped)) : undefined;
+        return stopped() ? null : drawCut(...waysOf(host, job, layered, stopped, own), floors, ceiling, marksOf(marks), walls);
       },
     };
   });

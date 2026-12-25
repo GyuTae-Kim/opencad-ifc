@@ -28,9 +28,10 @@ export interface MarkCounts {
 const THIN = 0.01;
 type P2 = [number, number];
 type Line = [number, number, number, number];
-/** 번호를 붙일 것 하나(도면의 m): 가운데, 폭의 방향과 앞뒤의 방향, 반 폭과 반 깊이 */
-interface Spot {
+/** 번호를 붙일 것 하나(도면의 m): 가운데, 폭의 방향과 앞뒤의 방향, 반 폭과 반 깊이. key가 같은 것끼리는 한 번호를 나눠 쓴다(벽 — 83차) */
+export interface Spot {
   id: ExpressId;
+  key: number;
   mark: string;
   layer: string;
   at: P2;
@@ -81,7 +82,7 @@ function spotOf(id: ExpressId, kind: JoineryKind, { frame, box, sized }: Gauged,
     [b[0], b[1], b[2], b[3]] = [Math.min(b[0]!, s), Math.min(b[1]!, t), Math.max(b[2]!, s), Math.max(b[3]!, t)];
   }
   const [s, t] = [(b[0]! + b[2]!) / 2, (b[1]! + b[3]!) / 2];
-  return { id, mark: kind.mark, layer: kind.door ? 'IfcDoor' : 'IfcWindow', at: [u[0] * s + n[0] * t, u[1] * s + n[1] * t], u, n, w: (b[2]! - b[0]!) / 2, d: (b[3]! - b[1]!) / 2 };
+  return { id, key: id, mark: kind.mark, layer: kind.door ? 'IfcDoor' : 'IfcWindow', at: [u[0] * s + n[0] * t, u[1] * s + n[1] * t], u, n, w: (b[2]! - b[0]!) / 2, d: (b[3]! - b[1]!) / 2 };
 }
 
 /** 도면(plan — 글과 치수를 놓기 전의 것)에서 붙일 것과 비킬 것을 한 번 읽고, 글자의 크기와 이미 놓은 글을 받아 번호를 놓는 함수를 돌려준다. own은 이 층에 그리는 요소인지 */
@@ -117,14 +118,47 @@ export function* joineryMarks(plan: PlanCut, cut: CutOptions, F: Frame | undefin
   const spots = [...seen].sort((a, b) => a - b).flatMap((id) => at(id) ?? []);
   const unseen = [...of.keys()].filter((id) => own(id) && !seen.has(id)).length;
   yield;
-  const [hard, soft] = [new Shelf<{ l: Line; id: ExpressId | undefined }>(), new Shelf<Line>()];
+  const place = yield* seater(plan, cut, (id) => owner.get(id), spots, plate);
+  return function* (pen, laid) {
+    const { seat, put } = place(pen, laid);
+    const signs: NonNullable<PlanCut['signs']> = [];
+    let tight = 0;
+    for (const s of spots) {
+      yield;
+      const got = seat(s);
+      if (got) signs.push(put(s, got));
+      else tight++;
+    }
+    return { signs, counts: { said: signs.length, tight, unseen } };
+  };
+}
+
+/** 번호를 놓은 자리: 글의 가운데와 크기, 있으면 지시선, 걸치는 것이 적을수록 작은 값 */
+export interface Seat {
+  x: number;
+  y: number;
+  size: number;
+  lead?: Line;
+  cost: number;
+}
+/** 자리를 찾고(없으면 null), 정한 자리에 번호를 놓는다. 놓은 것은 다음 번호가 비킨다 */
+export interface Seater {
+  seat(s: Spot): Seat | null;
+  put(s: Spot, at: Seat): NonNullable<PlanCut['signs']>[number];
+}
+/** 번호의 자리 찾기(83차에 벽 번호 wallmarks.ts와 함께 쓰게 나눔). keyOf는 도면의 요소가 어느 것의 선인지, spots는 번호로 가릴 모든 것, frame은 글을 두르는 볼록한 테두리 */
+export function* seater(plan: PlanCut, cut: CutOptions, keyOf: (id: ExpressId) => number | undefined, spots: readonly Spot[], frame: (x: number, y: number, wide: number, high: number) => PlanLine): Paced<(pen: Lettering, laid: Pick<PlanCut, 'rooms' | 'grids' | 'dims' | 'inner' | 'tags' | 'signs'>) => Seater> {
+  const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
+  const [su, sv] = [cut.shift[0] ?? 0, cut.shift[1] ?? 0];
+  const metre = (p: readonly number[]): number[] => p.map((v, i) => v * k - (i % 2 ? sv : su));
+  const [hard, soft] = [new Shelf<{ l: Line; key: number | undefined }>(), new Shelf<Line>()];
   const each = ({ points, closed }: PlanLine, put: (l: Line) => void): void => {
     const p = metre(points);
     for (let i = 0; i + 3 < p.length; i += 2) put([p[i]!, p[i + 1]!, p[i + 2]!, p[i + 3]!]);
     if (closed) put([p[p.length - 2]!, p[p.length - 1]!, p[0]!, p[1]!]);
   };
   const lay = (shelf: Shelf<Line>, list: readonly PlanLine[]): void => list.forEach((l) => each(l, (s) => shelf.add(boxOf(s), s)));
-  for (const e of plan.elements) for (const l of e.lines) each(l, (s) => hard.add(boxOf(s), { l: s, id: owner.get(e.id) }));
+  for (const e of plan.elements) for (const l of e.lines) each(l, (s) => hard.add(boxOf(s), { l: s, key: keyOf(e.id) }));
   const held = new Shelf<readonly (readonly number[])[]>();
   for (const e of plan.fills ?? []) for (const r of e.regions) ((m) => held.add(boxOf(m[0]!), m))(r.map(metre));
   yield;
@@ -140,17 +174,17 @@ export function* joineryMarks(plan: PlanCut, cut: CutOptions, F: Frame | undefin
   const quadOf = ({ at, u, n, w, d }: Spot): Quad => [[-w, -d], [w, -d], [w, d], [-w, d]].map(([p, q]): P2 => [at[0] + u[0] * p! + n[0] * q!, at[1] + u[1] * p! + n[1] * q!]);
   for (const s of spots) rects.add(boxOf(quadOf(s).flat()), s);
 
-  return function* (pen, { rooms, grids, dims, inner, tags }) {
+  return (pen, { rooms, grids, dims, inner, tags, signs }) => {
     const full = DIM * pen.size;
     const [texts, lines, axes] = [new Shelf<Quad>(), new Shelf<Line>(), new Shelf<Line>()];
-    for (const l of [...(rooms ?? []).flatMap((r) => r.lines), ...(grids ?? []).flatMap((g) => [...g.tags, ...(g.dims?.texts ?? [])]), ...(dims?.texts ?? []), ...(inner?.texts ?? []), ...(tags ?? []).flatMap((t) => t.texts)]) {
+    for (const l of [...(rooms ?? []).flatMap((r) => r.lines), ...(grids ?? []).flatMap((g) => [...g.tags, ...(g.dims?.texts ?? [])]), ...(dims?.texts ?? []), ...(inner?.texts ?? []), ...(tags ?? []).flatMap((t) => t.texts), ...(signs ?? []).flatMap((t) => t.texts)]) {
       const a = ((l.turn ?? 0) * Math.PI) / 180;
       const [c, s, w, h] = [Math.cos(a), Math.sin(a), (l.width * k) / 2 + full / 8, (l.height * k) / 2 + full / 8];
       const [x, y] = metre([l.x, l.y]) as P2;
       const q = [[-w, -h], [w, -h], [w, h], [-w, h]].map(([p, r]): P2 => [x + p! * c - r! * s, y + p! * s + r! * c]);
       texts.add(boxOf(q.flat()), q);
     }
-    for (const list of [...(grids ?? []).flatMap((g) => [g.leads, g.dims?.lines]), dims?.lines, inner?.lines, ...(tags ?? []).map((t) => t.lines)]) lay(lines, list ?? []);
+    for (const list of [...(grids ?? []).flatMap((g) => [g.leads, g.dims?.lines]), dims?.lines, inner?.lines, ...(tags ?? []).map((t) => t.lines), ...(signs ?? []).map((t) => t.lines)]) lay(lines, list ?? []);
     for (const g of grids ?? []) lay(axes, g.lines);
     const inside = (p: P2): boolean => held.some([...p, ...p], (r) => r.reduce((on, loop) => on !== inLoop(loop, ...p), false));
     const quad = ([a, b, c, d]: Box): Quad => [[a, b], [c, b], [c, d], [a, d]];
@@ -159,8 +193,7 @@ export function* joineryMarks(plan: PlanCut, cut: CutOptions, F: Frame | undefin
       if (texts.some(box, (t) => !apart(t, quad(box))) || hard.some(box, ({ l }) => !!within(l, 0, box)) || lines.some(box, (l) => !!within(l, 0, box)) || inside([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2])) return null;
       return Math.min(6, soft.count(box, (l) => !!within(l, 0, box))) * 0.1 + axes.count(box, (l) => !!within(l, 0, box)) * 0.15;
     };
-    const clear = (l: Line, own: ExpressId): boolean => !texts.some(boxOf(l), (t) => !apart(t, [[l[0], l[1]], [l[2], l[3]], [l[2], l[3]], [l[0], l[1]]])) && !rects.some(boxOf(l), (s) => s.id !== own && !apart(quadOf(s), [[l[0], l[1]], [l[2], l[3]], [l[2], l[3]], [l[0], l[1]]]));
-    interface Seat { x: number; y: number; size: number; lead?: Line; cost: number }
+    const clear = (l: Line, own: number): boolean => !texts.some(boxOf(l), (t) => !apart(t, [[l[0], l[1]], [l[2], l[3]], [l[2], l[3]], [l[0], l[1]]])) && !rects.some(boxOf(l), (s) => s.key !== own && !apart(quadOf(s), [[l[0], l[1]], [l[2], l[3]], [l[2], l[3]], [l[0], l[1]]]));
     const seat = (s: Spot): Seat | null => {
       for (let size = full; size >= full * (pen.least ?? 0.5) - 1e-9; size *= 0.8) {
         // 여섯모까지의 반 너비와 반 높이
@@ -183,8 +216,8 @@ export function* joineryMarks(plan: PlanCut, cut: CutOptions, F: Frame | undefin
               const p = near(s, [x, y]);
               const gap = Math.hypot(x - p[0], y - p[1]);
               const wide = gap * 1.4;
-              if (rects.some([x - wide, y - wide, x + wide, y + wide], (o) => o.id !== s.id && ((q) => Math.hypot(x - q[0], y - q[1]) <= wide)(near(o, [x, y])))) continue;
-              if (hard.some(boxOf([x, y, ...p]), ({ l, id }) => id !== s.id && meets(l, [x, y, ...p]))) continue;
+              if (rects.some([x - wide, y - wide, x + wide, y + wide], (o) => o.key !== s.key && ((q) => Math.hypot(x - q[0], y - q[1]) <= wide)(near(o, [x, y])))) continue;
+              if (hard.some(boxOf([x, y, ...p]), ({ l, key }) => key !== s.key && meets(l, [x, y, ...p]))) continue;
               best = { x, y, size, cost: all };
             }
         }
@@ -198,8 +231,8 @@ export function* joineryMarks(plan: PlanCut, cut: CutOptions, F: Frame | undefin
               const c = cost([x - hw - pad, y - hh - pad, x + hw + pad, y + hh + pad]);
               if (c === null) continue;
               const tip: P2 = [s.at[0] + s.n[0] * side * s.d, s.at[1] + s.n[1] * side * s.d];
-              const lead: Line = [...tip, ...met(tip, [x, y], plate(x, y, pen.wide(s.mark) * size, size).points)];
-              if (!clear(lead, s.id) || lines.some(boxOf(lead), (l) => meets(l, lead))) continue;
+              const lead: Line = [...tip, ...met(tip, [x, y], frame(x, y, pen.wide(s.mark) * size, size).points)];
+              if (!clear(lead, s.key) || lines.some(boxOf(lead), (l) => meets(l, lead))) continue;
               const all = c + Math.abs(slide / pen.size) * 0.1 + (side < 0 ? 0.02 : 0);
               if (!best || all < best.cost) best = { x, y, size, lead, cost: all };
             }
@@ -208,25 +241,16 @@ export function* joineryMarks(plan: PlanCut, cut: CutOptions, F: Frame | undefin
       }
       return null;
     };
-    const signs: NonNullable<PlanCut['signs']> = [];
-    let tight = 0;
     const back = (points: readonly number[]): number[] => points.map((v, i) => (v + (i % 2 ? sv : su)) / k);
-    for (const s of spots) {
-      yield;
-      const got = seat(s);
-      if (!got) {
-        tight++;
-        continue;
-      }
-      const { x, y, size, lead } = got;
+    const put: Seater['put'] = (s, { x, y, size, lead }) => {
       const wide = pen.wide(s.mark) * size;
-      const round = plate(x, y, wide, size);
+      const round = frame(x, y, wide, size);
       const [px, py] = back([x, y]) as P2;
-      signs.push({ id: s.id, layer: s.layer, lines: [{ points: back(round.points), closed: true }, ...(lead ? [{ points: back(lead), closed: false }] : [])], texts: [{ text: s.mark, x: px, y: py, height: size / k, width: wide / k }] });
       const b = boxOf(round.points);
       texts.add(b, quad(b));
       if (lead) lines.add(boxOf(lead), lead);
-    }
-    return { signs, counts: { said: signs.length, tight, unseen } };
+      return { id: s.id, layer: s.layer, lines: [{ points: back(round.points), closed: true }, ...(lead ? [{ points: back(lead), closed: false }] : [])], texts: [{ text: s.mark, x: px, y: py, height: size / k, width: wide / k }] };
+    };
+    return { seat, put };
   };
 }

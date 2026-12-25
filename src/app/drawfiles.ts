@@ -13,7 +13,7 @@
  * - 일의 양: 요소의 수, 겹친 격자의 축 × 앞 파일들의 축
  */
 import type { Mesh3d } from 'opencad-viewer3d';
-import { TREE_SPACE, type DrawnLayers, type ExpressId, type GridLines, type Joinery, type JoineryList, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList } from '../contracts';
+import { TREE_SPACE, type DrawnLayers, type ExpressId, type GridLines, type Joinery, type JoineryList, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList, type WallList, type WallShape } from '../contracts';
 import { into, sameLevel, seated, seatedBox, type Box, type Frame } from './align';
 import type { ModelClient, Watch } from './client';
 import { gridsOn } from './gridlayer';
@@ -27,7 +27,7 @@ type Storey = ModelIndexData['storeys'][number];
 export interface Draft {
   name: string;
   tree: TreeModel;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls'>;
   index: Pick<ModelIndexData, 'storeys' | 'grids'>;
   /** 파일에 적힌 자리의 그물과 상자(실까지)와, 거기서 지금 자리로 */
   raw: { meshes: readonly Mesh3d[]; boxes: ReadonlyMap<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }> };
@@ -182,6 +182,14 @@ export class DrawFiles {
     }));
   }
 
+  /** 파일마다의 벽(83차 — 맞춘 자리로. 번호는 그 파일의 것). 워커가 멈춘 파일은 null */
+  walls(watch: Watch): Promise<(WallList | null)[]> {
+    return Promise.all(this.now.files.map(async ({ client, at }) => {
+      const got = await client.walls(watch).catch(() => null);
+      return got && { ...got, walls: got.walls.map((w) => ({ ...w, shape: seatWall(w.shape, at) })) };
+    }));
+  }
+
   /** 덧그림 자료를 그 파일의 워커에. 멈췄으면 null */
   async symbols(ids: Uint32Array, file: number): Promise<PlanSymbols | null> {
     const { client, at } = this.now.files[file - 1]!;
@@ -241,6 +249,15 @@ export function seatJoinery(i: Joinery, f: Frame): Joinery {
   return { ...i, ...(i.axes ? { axes: three(i.axes, ([x, y, z]) => [f.c * x! - f.s * y!, f.s * x! + f.c * y!, z!]) } : {}), ...(i.opening ? { opening: three(i.opening, (p) => into(f, p)) } : {}), ...(i.rim ? { rim: three(i.rim, (p) => into(f, p)) } : {}) };
 }
 
+/** 입체마다의 삼각형을 돌린 것(돌리지 않았으면 그대로) */
+const turned = (l: readonly Float64Array[], f: Frame): Float64Array[] => (f.s || f.c !== 1 ? l.map((P) => P.map((v, i) => (i % 3 === 0 ? f.c * v - f.s * P[i + 1]! : i % 3 === 1 ? f.s * P[i - 1]! + f.c * v : v))) : [...l]);
+/** 벽의 형상과 두께의 방향을 맞춘 자리로(83차) */
+export function seatWall(w: WallShape, f: Frame): WallShape {
+  const turn = (v: readonly number[]): [number, number, number] => [f.c * v[0]! - f.s * v[1]!, f.s * v[0]! + f.c * v[1]!, v[2]!];
+  const move = (p: readonly number[]): [number, number, number] => [...into(f, p)] as [number, number, number];
+  return { ...w, solids: turned(w.solids, f), ...(w.whole ? { whole: turned(w.whole, f) } : {}), at: move(w.at), ...(w.n ? { n: turn(w.n) } : {}), ...(w.way ? { way: { p: move(w.way.p), d: turn(w.way.d) } } : {}) };
+}
+
 /** 켜의 자리(그 파일의 장면 좌표)를 맞춘 자리로 */
 export function seatLayers(l: DrawnLayers, f: Frame): DrawnLayers {
   const turn = (v: readonly number[]): [number, number, number] => [f.c * v[0]! - f.s * v[1]!, f.s * v[0]! + f.c * v[1]!, v[2]!];
@@ -257,7 +274,7 @@ export function seatLayers(l: DrawnLayers, f: Frame): DrawnLayers {
   return {
     ...l,
     ...(l.cuts ? { cuts: cuts(l.cuts) } : {}),
-    ...(l.solids ? { solids: f.s || f.c !== 1 ? l.solids.map((P) => P.map((v, i) => (i % 3 === 0 ? f.c * v - f.s * P[i + 1]! : i % 3 === 1 ? f.s * P[i - 1]! + f.c * v : v))) : l.solids, at: into(f, l.at!) } : {}),
+    ...(l.solids ? { solids: turned(l.solids, f), at: into(f, l.at!) } : {}),
   };
 }
 

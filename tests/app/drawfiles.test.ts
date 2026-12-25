@@ -7,6 +7,7 @@ import { frameOf, seated, seatedBox, type Pose } from '../../src/app/align';
 import { filesOf, jobDxf, joineryIn, sheetPicks, type CutHost, type PlanMore } from '../../src/app/cutjobs';
 import type { RoomGauge } from '../../src/app/roomgauge';
 import { roomsIn } from '../../src/app/roomjobs';
+import { wallsIn } from '../../src/app/walljobs';
 import { DrawFiles, joinGrids, seatLayers, type Draft, type Drafts } from '../../src/app/drawfiles';
 import { fileTags, markTwins, overText, planJob, sectionJob, storeyAbove, type DrawingCounts, type DxfJob } from '../../src/app/dxf';
 import type { Inker } from '../../src/app/glyphink';
@@ -174,6 +175,10 @@ describe('나눠 적은 건물', () => {
     expect([rooms.twins, rooms.mute, rooms.rooms.map((r) => [fileOf(r.id), r.floor!.name])]).toEqual([1, ['멈춘 것.ifc'], [[0, '1층'], [2, '1층']]]);
     const [own, turned] = rooms.rooms.map((r) => rooms.gauges.get(r.id)!) as [RoomGauge, RoomGauge];
     expect([turned.floor, turned.around, turned.net, turned.marks].map((v, i) => (typeof v === 'number' ? Math.abs(v - [own.floor, own.around, own.net][i]!) < 1e-3 : v))).toEqual([true, true, true, own.marks]);
+    // 벽도 그렇다(83차): 같은 자리의 벽은 한 번, 돌려 맞춘 파일의 벽은 같은 길이와 부피로
+    const walls = (await wallsIn(hostOf(first, [over[0]!, wing, { ...over[2]!, client: { ...over[2]!.client, walls: () => Promise.reject(new Error('멈춤')) } as unknown as Draft['client'] }]), () => false))!;
+    const list = (f: number): number[] => walls.survey.kinds.flatMap((k) => k.items).filter((i) => fileOf(i.id) === f).flatMap((i) => [i.gauge!.size!.long, i.gauge!.size!.net, i.gauge!.volume].map((v) => Math.round(v * 1e3)));
+    expect([walls.mute, walls.survey.gone.size, list(0).length > 0, list(1), list(2)]).toEqual([['멈춘 것.ifc'], list(0).length / 3, true, [], list(0)]);
     const { text, counts } = await dxf(hostOf(first, [wing], { storey: first.index.storeys[0]! }), planOf(first), { marks: true });
     expect([counts.marks, shapes(text).filter((x) => x.shape.startsWith('TEXT D1')).map((x) => x.layer).sort()]).toEqual([{ said: 2, tight: 0, unseen: 0 }, ['IfcDoor-IDEN', '별동$0$IfcDoor-IDEN']]);
   });
