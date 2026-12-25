@@ -1,0 +1,236 @@
+/**
+ * 「나가는 길 점검(PDF·DXF·CSV)」의 창(96차). 누를 때 나눠 받는다. 창은 boarddlg.ts, 모으고 셈하는 것은 walkjobs.ts · walkmath.ts, 칸을 놓는 것은 walksheet.ts, 넣은 값과 켜고 끈 문을 기억하는 것은 walkbook.ts.
+ * 창에서 띄우는 거리와 한계를 넣고, 나가는 문과 계단을 켜고 끄고, 방을 누르면 그 길을 화면에서 본다. 고르기를 바꾸면 모은 것은 두고 길만 다시 셈한다
+ */
+import type { LineSet3d } from 'opencad-viewer3d';
+import type { ExpressId, ModelIndexData, Rgba } from '../contracts';
+import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
+import type { Counted, CutHost } from './cutjobs';
+import { data, h } from './dom';
+import { pacer } from './dxf';
+import { fmtCount, readNumber } from './format';
+import { placeBoard } from './joinerydlg';
+import { fileOf } from './plancut';
+import { uiText } from './screen';
+import { Sheet } from './sheet';
+import { askOf, ExitBook, keepWalk, overOf, readWalk, WALK_LIMITS, type WalkLimit, type WalkSet } from './walkbook';
+import { walkOut, type Gate, type WalkRoom, type WalksFound, type Way } from './walkjobs';
+import { GATE_NO, GATE_YES, roomName, thinnest, WALK_PEN, WALK_WHY, WalkBoard } from './walksheet';
+
+/** 파일 이름의 꼬리 */
+const TAIL = 'exit-routes';
+const EMPTY = '방(IfcSpace)이 없어 나가는 길을 셈할 수 없습니다.';
+const MUTE = '해석 기능이 멈춰 방과 문을 묻지 못했습니다. 나가는 길을 셈할 수 없습니다.';
+
+/** 화면에 보일 길 하나(app.ts showRoute) */
+export interface Route {
+  label: string;
+  /** 방이 든 층(처음 연 파일의 것이면) */
+  storey?: ExpressId;
+  /** 장면에 얹을 선 */
+  line: LineSet3d;
+}
+/** 자른 자리의 분홍과 갈리는 초록 */
+const WAY_COLOR: Rgba = [0.07, 0.65, 0.36, 1];
+/** 길을 장면에 얹을 선으로: 꺾은선, 가장 먼 자리의 가위표, 나가는 쪽의 화살촉. 바닥에 묻히지 않게 8 cm 띄운다 */
+export function lineOf({ points, heights }: Way): LineSet3d {
+  type P3 = [number, number, number];
+  const list = points.map((p, i): P3 => [p[0], p[1], heights[i]! + 0.08]);
+  const origin = list[0]!;
+  const seg: number[] = [];
+  const line = (a: Readonly<P3>, b: Readonly<P3>): void => {
+    for (const p of [a, b]) for (const k of [0, 1, 2] as const) seg.push(p[k] - origin[k]);
+  };
+  list.forEach((p, i) => i && line(list[i - 1]!, p));
+  const [x, y, z] = origin;
+  for (const s of [0.18, -0.18]) line([x - 0.18, y - s, z], [x + 0.18, y + s, z]);
+  const [a, b] = [list.at(-2) ?? origin, list.at(-1)!];
+  const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const [ux, uy] = [((b[0] - a[0]) / l) * 0.35, ((b[1] - a[1]) / l) * 0.35];
+  for (const s of [0.45, -0.45]) line(b, [b[0] - ux - uy * s, b[1] - uy + ux * s, b[2]]);
+  return { id: 'way', positions: Float32Array.from(seg), origin, color: WAY_COLOR, width: 3, fit: false };
+}
+
+/** 셈한 뒤에 할 말들 */
+export function walksText({ counts: c }: WalkBoard, found: WalksFound, far: readonly string[] = []): string[] {
+  const n = fmtCount;
+  return [
+    ...(c.over ? [`방 ${n(c.over)}개가 넣은 한계를 넘었습니다. 표의 맨 앞에 모았습니다.`] : []),
+    ...(c.whys.shut ? [`방 ${n(c.whys.shut)}개는 나가는 문이나 트인 데가 없습니다.`] : []),
+    ...(c.whys.cut ? [`방 ${n(c.whys.cut)}개는 나가는 데까지 이어지지 않습니다. 나가는 문과 계단을 확인해 주세요.`] : []),
+    ...((k) => (k ? [`방 ${n(k)}개는 형상이 없거나 설 자리가 없어 셈하지 않았습니다.`] : []))((c.whys.bare ?? 0) + (c.whys.void ?? 0) + (c.whys.full ?? 0)),
+    ...(c.tight ? [`방 ${n(c.tight)}개는 길에 좁은 데가 있어 벽에서 띄우는 거리를 줄였습니다. 줄인 값을 비고에 적었습니다.`] : []),
+    ...(c.lost ? [`방 ${n(c.lost)}개는 일부에 닿지 못했습니다. 그 넓이를 비고에 적었습니다.`] : []),
+    ...(c.loose ? [`방 ${n(c.loose)}개의 길은 방으로 적히지 않은 바닥을 지납니다.`] : []),
+    ...(c.unused ? [`문과 계단 ${n(c.unused)}개는 나가는 데인지 알 수 없거나 아니라고 적혀 있어 쓰지 않았습니다. 「나가는 문과 계단」에서 켤 수 있습니다.`] : []),
+    ...(found.blind ? [`계단 ${n(found.blind)}개는 형상에서 단을 읽지 못해 나가는 데로 쓰지 못했습니다.`] : []),
+    ...(found.failed.length ? [`바닥의 도형을 셈하지 못한 층: ${found.failed.join(' · ')}`] : []),
+    ...(found.mute.length ? [`해석 기능이 멈춰 묻지 못한 겹친 파일: ${found.mute.join(' · ')}`] : []),
+    ...(far.length ? [`아주 멀리 떨어져 있어 넣지 않은 겹친 파일: ${far.join(' · ')}`] : []),
+  ];
+}
+
+/** 셈한 길에서 표를. 만들 것이 없으면 그 까닭 */
+export function walksMade(found: WalksFound | null, unit: ModelIndexData['lengthUnit'], set: WalkSet, over?: CutHost['over']): (BoardMade & { board: WalkBoard }) | { why: string } {
+  if (!found) return { why: MUTE };
+  if (!found.rooms.length) return { why: EMPTY };
+  const feet = Sheet.feet(unit.toMetre);
+  const seen = new Set([...found.rooms.map((r) => fileOf(r.room.id)), ...found.gates.map((g) => fileOf(g.id))]);
+  const board = new WalkBoard(found, unit, set, (over?.names ?? []).filter((_, i) => seen.has(i + 1)));
+  const { counts: c } = board;
+  return {
+    board,
+    pen: WALK_PEN,
+    count: `방 ${fmtCount(c.rooms)}개 가운데 ${fmtCount(c.found)}개의 나가는 길을 그립니다.`,
+    notes: walksText(board, found, over?.far),
+    place: (type, ask) => placeBoard(board, type, ask, feet, feet ? [48, 384, 192] : [50, 400, 200]),
+  };
+}
+/** 도면 묶음에 넣을 표: 기억해 둔 값(틀이 있으면 틀의 값)과 켜고 끈 문으로 */
+export async function walksBound(counted: Counted, unit: ModelIndexData['lengthUnit'], over: CutHost['over'], stopped: () => boolean): Promise<ReturnType<typeof walksMade>> {
+  const got = await counted.routes(stopped);
+  return walksMade(got && got.found, unit, got?.set ?? {}, over);
+}
+
+const FIELDS: Readonly<Record<WalkLimit | 'off', string>> = { off: '벽에서 띄우는 거리', long: '거리 최대', door: '문의 폭 최소', neck: '좁은 데 최소' };
+
+/** 값을 넣고 문을 고르고 방을 누르는 칸 */
+function walkPanel(book: ExitBook, first: { found: WalksFound; board: WalkBoard }, unit: ModelIndexData['lengthUnit'], solve: (set: WalkSet) => Promise<{ found: WalksFound; board: WalkBoard } | null>, show: ((r: WalkRoom, board: WalkBoard) => void) | undefined): HTMLElement {
+  const inches = Sheet.feet(unit.toMetre);
+  const [name, scale] = inches ? (['in', 0.0254] as const) : (['mm', 1e-3] as const);
+  const set = readWalk();
+  const told = h('p', { class: 'note', role: 'status' });
+  const gates = h('div', { class: 'leaf-list walk-list' });
+  const rooms = h('div', { class: 'leaf-list walk-list' });
+  const seek = h('input', { type: 'text', 'aria-label': '방 찾기', placeholder: '방 찾기(층 · 번호 · 이름)', autocomplete: 'off' });
+  const inner = h('input', { type: 'checkbox' });
+  let now = first;
+  let turn = 0;
+  const again = async (): Promise<void> => {
+    const mine = ++turn;
+    const got = await solve({ ...set });
+    if (!got || mine !== turn) return;
+    now = got;
+    paint();
+  };
+  const limit = (key: WalkLimit | 'off'): HTMLElement => {
+    const [unitName, by] = key === 'long' ? (inches ? (['ft', 0.3048] as const) : (['m', 1] as const)) : [name, scale];
+    const was = set[key];
+    const el = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: was === undefined ? '' : String(Number((was / by).toFixed(3))), placeholder: key === 'off' ? '띄우지 않음' : '견주지 않음', 'aria-describedby': 'walk-hint' });
+    /** 쓰는 동안에도 댄다(계단의 한계와 같다) */
+    const apply = (done: boolean): void => {
+      const { v, note } = el.value.trim() ? readNumber(el.value, unitName) : { v: 0, note: '' };
+      const bad = v === undefined ? note! : v < 0 ? '0 이상으로 넣어 주세요' : '';
+      if (done || !bad) {
+        told.textContent = bad || (note ?? '');
+        bad ? el.setAttribute('aria-invalid', 'true') : el.removeAttribute('aria-invalid');
+      }
+      const next = v ? v * by : undefined;
+      if (bad || next === set[key]) return;
+      if (next === undefined) delete set[key];
+      else set[key] = next;
+      if (!keepWalk(set)) told.textContent = '값을 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.';
+      void again();
+    };
+    el.addEventListener('input', () => apply(false));
+    el.addEventListener('change', () => apply(true));
+    el.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      apply(true);
+    });
+    return h('label', { class: 'field' }, h('span', {}, FIELDS[key]), h('span', { class: 'limit' }, el, data(unitName)));
+  };
+  const soft = h('input', { type: 'checkbox' });
+  soft.checked = !!set.furniture;
+  soft.addEventListener('change', () => {
+    if (soft.checked) set.furniture = true;
+    else delete set.furniture;
+    keepWalk(set);
+    void again();
+  });
+  const gateRow = (g: Gate): HTMLElement => {
+    const box = h('input', { type: 'checkbox' });
+    box.checked = !!g.yes;
+    box.addEventListener('change', () => {
+      const kept = book.set(g.id, box.checked);
+      told.textContent = kept ? '' : '켜고 끈 것을 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.';
+      void again();
+    });
+    return h('label', { class: 'inline' }, box, data([g.mark, g.floor, g.name].filter(Boolean).join(' · ')), ' ', h('span', { class: 'sub' }, g.yes ? GATE_YES[g.yes] : GATE_NO[g.no!]));
+  };
+  const rank = (r: WalkRoom): number => (overOf(r, set).length ? 0 : r.why ? 1 : 2);
+  const roomRow = (r: WalkRoom): HTMLElement => {
+    const { board } = now;
+    const door = r.first && thinnest(r.first);
+    const over = overOf(r, set).length > 0;
+    const size = r.first ? [board.far(r.first.long), board.gate(r.first.gate), door ? `${uiText('문의 폭')} ${board.wide(door.w)}` : '', r.first.neck ? `${uiText('좁은 데')} ${board.wide(r.first.neck.w)}` : ''].filter(Boolean).join(' · ') : uiText(WALK_WHY[r.why!]);
+    const el = h('button', { type: 'button', class: `walk-row${over ? ' over' : ''}`, ...(r.first && show ? {} : { disabled: true }) }, data([r.floor?.name ?? '', roomName(r)].filter(Boolean).join(' · ')), h('span', { class: 'sub', translate: 'no' }, size), ...(over ? [h('span', { class: 'over-mark' }, '한계를 넘음')] : []));
+    el.addEventListener('click', () => show?.(r, now.board));
+    return el;
+  };
+  const filter = (): void => {
+    const words = seek.value.trim().toLocaleLowerCase().split(/\s+/);
+    for (const el of rooms.children) (el as HTMLElement).hidden = !words.every((w) => el.textContent!.toLocaleLowerCase().includes(w));
+  };
+  function paint(): void {
+    const list = now.found.gates;
+    const at = document.activeElement instanceof HTMLInputElement && gates.contains(document.activeElement) ? [...gates.querySelectorAll('input')].indexOf(document.activeElement) : -1;
+    gates.replaceChildren(...list.filter((g) => inner.checked || (g.no !== 'inner' && g.no !== 'away')).map(gateRow));
+    if (at >= 0) gates.querySelectorAll('input')[at]?.focus({ preventScroll: true });
+    rooms.replaceChildren(...[...now.found.rooms].sort((a, b) => rank(a) - rank(b) || (b.first?.long ?? 0) - (a.first?.long ?? 0)).map(roomRow));
+    filter();
+  }
+  inner.addEventListener('change', paint);
+  seek.addEventListener('input', filter);
+  paint();
+  return h('div', {},
+    h('details', { class: 'groups', open: '' }, h('summary', {}, '띄우는 거리와 한계'), h('p', { class: 'hint', id: 'walk-hint' }, '넣은 한계를 넘은 방을 먼저 보입니다. 어떤 값이 법에 맞는지는 앱이 정하지 않습니다. 값은 이 브라우저에만 저장합니다.'), ...(['off', ...WALK_LIMITS] as const).map(limit), h('label', { class: 'inline' }, soft, h('span', {}, '가구를 피해 가기')), told),
+    h('details', { class: 'groups' }, h('summary', {}, '나가는 문과 계단'), h('p', { class: 'hint' }, '파일에 적힌 것과 형상으로 안 것을 켜 두었습니다. 켜고 끈 것은 이 기기의 이 브라우저에만 저장하고, 같은 파일을 다시 열면 되살립니다.'), h('label', { class: 'inline' }, inner, h('span', {}, '안의 문도 모두 보이기')), gates),
+    h('details', { class: 'groups', open: '' }, h('summary', {}, '방마다의 길'), ...(show ? [h('p', { class: 'hint' }, '방을 누르면 이 창을 닫고 그 층의 평면에서 길을 보입니다.')] : []), seek, rooms),
+  );
+}
+
+/** 창을 연다 */
+export function saveWalks(app: BoardApp): void {
+  const unit = app.index.lengthUnit;
+  boardDialog(app, {
+    title: '나가는 길 점검',
+    table: '나가는 길',
+    which: 'walks',
+    tail: TAIL,
+    hint: '방(IfcSpace)마다 걸어서 가장 먼 자리에서 밖으로 나가는 문이나 계단까지의 가장 짧은 길을 셈합니다. 숨기거나 격리한 것과 상관없습니다. 벽, 기둥, 창, 난간을 피하고 문은 폭의 가운데를 지납니다.',
+    early: '형상을 다 만든 뒤에 나가는 길을 셈할 수 있습니다.',
+    busy: '방과 문과 계단을 이어 나가는 길을 찾는 중입니다. 큰 모형은 시간이 걸립니다.',
+    saved: { csv: '나가는 길 CSV를 저장했습니다.', dxf: '나가는 길 DXF를 저장했습니다.', pdf: '나가는 길 PDF를 저장했습니다.' },
+    scaled: true,
+    find: async (host, stopped, counted) => {
+      const site = await counted.walks(stopped);
+      if (!site) return { why: MUTE };
+      const book = await ExitBook.open(host, [...site.doors, ...site.stairs].map((x) => x.id));
+      const solve = async (set: WalkSet) => {
+        const found = await pacer(() => !stopped())(walkOut(site, askOf(set, book)));
+        return found && !stopped() ? { found, made: walksMade(found, unit, set, host.over) } : null;
+      };
+      const got = await solve(readWalk());
+      if (!got) return { why: MUTE };
+      const { found, made } = got;
+      if ('why' in made) return made;
+      const storeys = new Set(app.index.storeys.map((s) => s.id));
+      return {
+        ...made,
+        panel: (redo, close) =>
+          walkPanel(book, { found, board: made.board }, unit, async (set) => {
+            const next = await solve(set);
+            if (!next || 'why' in next.made) return null;
+            redo(next.made);
+            return { found: next.found, board: next.made.board };
+          }, app.route && ((r, board) => {
+            const own = Number(r.floor?.key);
+            close();
+            app.route!({ label: [r.floor?.name ?? '', roomName(r), board.far(r.first!.long)].filter(Boolean).join(' · '), ...(storeys.has(own) ? { storey: own } : {}), line: lineOf(r.first!) });
+          })),
+      };
+    },
+  });
+}

@@ -286,6 +286,8 @@ export function sideBySide(list: readonly Named[], toMetre: number, wide: (s: st
   let from: number | null = null;
   const dims = { layer: 'IfcBuildingStorey', lines: [] as PlanLine[], texts: [] as NonNullable<PlanCut['dims']>['texts'] };
   const tags = { layer: 'IfcBuildingStorey', lines: [] as PlanLine[], texts: [] as typeof dims.texts };
+  const clouds: NonNullable<PlanCut['clouds']> = [];
+  const lost: PlanLine[] = [];
   for (const { title, plan } of list) {
     const b = plan.bounds!;
     const long = wide(title) * high;
@@ -298,11 +300,14 @@ export function sideBySide(list: readonly Named[], toMetre: number, wide: (s: st
     out.beyond!.push(...each(plan.beyond));
     out.signs!.push(...each(plan.signs).map((e) => ({ ...e, texts: say(e.texts) })));
     for (const [to, have] of [[dims, plan.dims], [tags, plan.levels]] as const) if (have) (to.lines.push(...go(have.lines)), to.texts.push(...say(have.texts)));
+    // 앞 판과 달라진 곳(96차)
+    clouds.push(...each(plan.clouds).map((c) => ({ ...c, text: say([c.text])[0]! })));
+    lost.push(...go(plan.lost ?? []));
     const [mid, y] = [(b[0] + b[2]) / 2 + by, low - foot - high / 2];
     out.signs!.push({ id: 0, layer: 'IfcBuilding', lines: [{ points: [mid - long / 2, y - high * 0.8, mid + long / 2, y - high * 0.8], closed: false }], texts: [{ text: title, x: mid, y, height: high, width: long }] });
     const [x0, x1] = [Math.min(b[0] + by, mid - long / 2), Math.max(b[2] + by, mid + long / 2)];
     growBounds(all, [x0, y - high, x1, b[3]]);
     from = x1 + gap;
   }
-  return { ...out, ...(dims.texts.length ? { dims } : {}), ...(tags.texts.length ? { levels: tags } : {}), bounds: all };
+  return { ...out, ...(dims.texts.length ? { dims } : {}), ...(tags.texts.length ? { levels: tags } : {}), ...(clouds.length ? { clouds } : {}), ...(lost.length ? { lost } : {}), bounds: all };
 }

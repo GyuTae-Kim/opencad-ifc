@@ -65,11 +65,12 @@ export function saveRooms(app: BoardApp & { memo: BoardMemo }): void {
   boardDialog(app, {
     title: '방 마감표 저장',
     table: '방 마감표',
+    which: 'rooms',
     tail: ROOMS_TAIL,
     hint: '파일의 모든 방(IfcSpace)을 층마다 적습니다. 숨기거나 격리한 것과 상관없습니다. 넓이와 둘레는 방의 형상에서 재고, 문과 창의 번호는 창호표와 같습니다.',
     early: '형상을 다 만든 뒤에 방 마감표를 저장할 수 있습니다.',
     busy: '방을 재는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '방 마감표 CSV를 저장했습니다.', dxf: '방 마감표 DXF를 저장했습니다.', pdf: '방 마감표 PDF를 저장했습니다.' },
-    find: async (host, stopped) => roomsMade(await roomsIn(host, stopped), unit, host.over),
+    find: async (host, stopped, counted) => roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over),
   });
 }

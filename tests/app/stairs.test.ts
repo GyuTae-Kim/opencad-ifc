@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BoardMade } from '../../src/app/boarddlg';
-import { Counted } from '../../src/app/cutjobs';
+import { Counted, sheetPicks, type CutHost } from '../../src/app/cutjobs';
 import { planDxf } from '../../src/app/dxf';
 import { boardPdf } from '../../src/app/joinerydlg';
 import { Type } from '../../src/app/pdftext';
@@ -80,9 +80,11 @@ it('넣은 한계를 벗어난 것만 가장 벗어난 값과 자리와 함께 �
 describe('파일에서', () => {
   let o: Opened;
   let found: StairsFound;
+  let host: CutHost;
   beforeAll(async () => {
     o = await opened(stairIfc(SITE, { turn: 20, at: [50_000, 70_000, 0] }));
-    found = (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).stairs(() => false))!;
+    host = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
+    found = (await new Counted(host).stairs(() => false))!;
   });
   afterAll(() => o.c.dispose());
   const of = (name: string): StairIn => found.stairs.find((s) => s.name === name)!;
@@ -107,6 +109,21 @@ describe('파일에서', () => {
     expect([mm(run('나').head!.clear), mm(run('나').head!.tread), run('나').head!.tread_]).toEqual([2800 - 187.5 * 5, 2800 - 187.5 * 4, 3]);
     expect([run('가').head, run('라').head!.clear]).toEqual([null, 0]);
     expect(run('가').flights.map((f) => f.rails.map((r) => r && r.map(mm)))).toEqual([[[1050, 1050], null], [null, null]]);
+  });
+
+  it('층 평면에 같은 번호를 제 계단의 곁에 붙이고, 오르는 화살표에 걸치지 않는다', async () => {
+    const [first] = sheetPicks(host, { planned: null, narrow: false, turn: 0, grids: () => [] }, null, false).picks;
+    const { plan, counts } = (await first!.draw(false, () => false, false, false, false, false, false, false, true))!.dress(false);
+    expect(counts.stairs).toEqual({ said: 7, tight: 0, unseen: 0 });
+    const signs = plan.signs!;
+    expect(signs.map((s) => s.texts[0]!.text).sort()).toEqual(['RP1', 'RP2', 'ST1', 'ST2', 'ST3', 'ST4', 'ST5']);
+    const span = (p: readonly number[], k: number): [number, number] => p.reduce<[number, number]>((b, v, i) => (i % 2 === k ? [Math.min(b[0], v), Math.max(b[1], v)] : b), [Infinity, -Infinity]);
+    // 화살표를 잘게 짚어 번호의 네모에 드는 점이 없다
+    const wrong = signs.filter((s) => {
+      const [x, y] = [span(s.lines[1]!.points, 0), span(s.lines[1]!.points, 1)];
+      return plan.climbs!.some((c) => c.lines.some(({ points: p }) => Array.from({ length: p.length / 2 - 1 }, (_, i) => i * 2).some((i) => Array.from({ length: 101 }, (_, t) => t / 100).some((t) => ((a, b) => a > x[0] && a < x[1] && b > y[0] && b < y[1])(p[i]! + (p[i + 2]! - p[i]!) * t, p[i + 1]! + (p[i + 3]! - p[i + 1]!) * t)))));
+    });
+    expect([plan.climbs!.length > 1, wrong.map((s) => s.texts[0]!.text), signs.every((s) => found.of.get(s.id)!.mark === s.texts[0]!.text)]).toEqual([true, [], true]);
   });
 
   it('부품에 적힌 값이 형상과 다르면 어느 부품의 무엇인지 말한다', () => {

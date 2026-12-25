@@ -14,13 +14,14 @@ import { PAPERS } from './sheet';
 import type { SheetChoice } from './sheetdlg';
 import { LIMITS, type Limits } from './stairlimits';
 import { safeLocalStorage } from './theme';
+import { walkSetOf, type WalkSet } from './walkbook';
 
 const KEY = 'opencad-ifc.sets';
 const VERSION = 1;
 const KIND = 'drawing-sets';
-export const WHICH: readonly Which[] = ['interiors', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services'];
+export const WHICH: readonly Which[] = ['interiors', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services', 'walks'];
 /** 켜고 끄는 것들과 화면의 이름 */
-export const TICKS = { sized: '치수', inside: '방 안 치수', layered: '켜 나눠 그리기', ceiling: '천장 설비', tags: '덕트·배관 크기와 높이', marks: '창호 번호', walls: '벽의 번호', frames: '기둥·보 번호', decks: '바닥·지붕·천장 번호', interiors: '전개도 표시' } as const;
+export const TICKS = { sized: '치수', inside: '방 안 치수', layered: '켜 나눠 그리기', ceiling: '천장 설비', tags: '덕트·배관 크기와 높이', marks: '창호 번호', walls: '벽의 번호', frames: '기둥·보 번호', decks: '바닥·지붕·천장 번호', interiors: '전개도 표시', stairs: '계단 번호', ways: '나가는 길' } as const;
 export type Tick = keyof typeof TICKS;
 
 /** 층 하나: 이름과, 같은 이름의 층 of개 가운데 몇째인지(0부터). id는 이름이 없는 층(같은 파일에서만) */
@@ -58,6 +59,8 @@ export interface SetForm {
   drop?: [Which, string[]][];
   prices?: { list: [key: string, by: Measure, price: number, waste: number][]; floors: boolean };
   limits?: Limits;
+  /** 나가는 길의 띄우는 거리와 한계(96차). 켜고 끈 문은 담지 않는다: 파일마다 다르다 */
+  walk?: WalkSet;
   groups?: [spot: string, group: string][];
 }
 
@@ -65,8 +68,8 @@ const ALL: Pick<SetForm, 'plans' | 'sides' | 'cuts'> = { plans: 'all', sides: [0
 const MARKS: Tick[] = ['sized', 'marks', 'walls', 'frames', 'decks'];
 /** 앱이 정해 둔 것 셋(이름은 사전의 열쇠) */
 export const PRESETS: readonly SetForm[] = [
-  { name: '허가용', ...ALL, tables: ['stairs', 'joinery', 'rooms', 'areas'], ticks: ['sized', 'marks'] },
-  { name: '시공용', ...ALL, tables: ['interiors', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks'], ticks: [...MARKS, 'inside', 'interiors'] },
+  { name: '허가용', ...ALL, tables: ['stairs', 'joinery', 'rooms', 'areas'], ticks: ['sized', 'marks', 'stairs'] },
+  { name: '시공용', ...ALL, tables: ['interiors', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks'], ticks: [...MARKS, 'inside', 'interiors', 'stairs'] },
   { name: '견적용', ...ALL, sides: [], cuts: [], tables: ['joinery', 'rooms', 'walls', 'frames', 'decks', 'bill', 'services'], ticks: MARKS },
 ];
 
@@ -101,6 +104,7 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
   const [prices, limits] = [f.prices as SetForm['prices'], f.limits as Record<string, unknown> | undefined];
   const list = items(prices?.list, (p): p is NonNullable<SetForm['prices']>['list'][number] => Array.isArray(p) && text(p[0]) && MEASURES.includes(p[1] as Measure) && [p[2], p[3]].every((v) => real(v) && v >= 0));
   const own = Object.fromEntries(LIMITS.flatMap((k) => (real(limits?.[k]) && (limits[k] as number) > 0 ? [[k, limits[k]]] : []))) as Limits;
+  const walk = walkSetOf(f.walk);
   const groups = items(f.groups, (g): g is [string, string] => Array.isArray(g) && spot(g[0]) && text(g[1]) && !!g[1].trim());
   const drop = items(f.drop, (d): d is [Which, string[]] => Array.isArray(d) && WHICH.includes(d[0] as Which) && Array.isArray(d[1]) && d[1].every(text));
   const seq = items(f.seq, text);
@@ -117,6 +121,7 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
     ...(drop.length ? { drop } : {}),
     ...(list.length || prices?.floors === true ? { prices: { list, floors: prices!.floors === true } } : {}),
     ...(Object.keys(own).length ? { limits: own } : {}),
+    ...(Object.keys(walk).length ? { walk } : {}),
     ...(groups.length ? { groups } : {}),
   };
 }

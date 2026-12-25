@@ -295,6 +295,8 @@ export interface StairFact {
   name: string;
   up: ExpressId;
   said: StairSaid;
+  /** 불이 났을 때 나가는 계단인지(96차 — FireExit). 적히지 않았으면 없다 */
+  exit?: boolean;
 }
 /** 설비의 갈래(94차 설비 물량표): 배관 · 덕트 · 전선관과 케이블 트레이 · 케이블 · 갈래를 모르는 관 · 이음쇠 · 밸브와 기구와 장비 · 관을 덮은 보온과 피복 */
 export type ServiceKind = 'pipe' | 'duct' | 'carrier' | 'cable' | 'flow' | 'fitting' | 'device' | 'cover';

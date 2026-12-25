@@ -128,7 +128,7 @@ export interface PlanCut {
   /** 천장의 곧은 덕트와 관의 크기와 높이, 끝에는 무엇을 잰 값인지(79차 ducttags.ts — 켰을 때만) */
   tags?: { id: ExpressId; layer: string; lines: PlanLine[]; texts: TextLine[] }[];
   /** 문과 창의 번호와 그 테두리 · 지시선(80차 joinerymarks.ts — 켰을 때만), 창호표의 칸과 글(joinerysheet.ts) */
-  signs?: { id: ExpressId; layer: string; lines: PlanLine[]; texts: TextLine[] }[];
+  signs?: { id: ExpressId; layer: string; lines: PlanLine[]; texts: TextLine[]; /** 굵게 그릴 선(96차 — 나가는 길) */ bold?: true }[];
   /** 층 평면의 방 번호·이름·면적(36차 roomtext.ts — 37차부터 단면에도 번호·이름) */
   rooms?: RoomText[];
   /** 글자가 들어갈 자리가 없어 뺀 방 수(38차) */

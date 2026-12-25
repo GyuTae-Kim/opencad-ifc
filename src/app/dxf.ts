@@ -111,7 +111,9 @@ import { beyondSteps, loopArea } from './beyond';
 import { ceilingSteps, hangsIn, overCut } from './ceiling';
 import { doorSwings, swingPoints } from './doorswing';
 import { deckMarks, type DeckMarkSource } from './deckmarks';
+import { stairMarks, type StairMarkSource } from './climbmarks';
 import { interiorMarks, type InteriorMarkSource } from './interiormarks';
+import { wayMarks, type WayMarkSource } from './walkmarks';
 import { frameMarks, type FrameMarkSource } from './framemarks';
 import { PIECE, soup } from './ductgauge';
 import { ductTags, tagNote, type TagCounts } from './ducttags';
@@ -184,6 +186,10 @@ export interface DrawingCounts {
   decks?: MarkCounts | null;
   /** 전개도의 표시(89차 — 켰을 때만) */
   interiors?: MarkCounts | null;
+  /** 계단의 번호(96차 — 켰을 때만) */
+  stairs?: MarkCounts | null;
+  /** 나가는 길(96차 — 켰을 때만): 길을 그린 방, 거리를 적을 자리가 없던 방, 길이 없는 방 */
+  ways?: MarkCounts | null;
   /** 피트 파일에서 1/32인치로 떨어지지 않아 가까운 값을 적은 치수의 수(76차 — 있을 때만) */
   rough?: number;
   /** 겹친 파일들의 이름(77차 — 있을 때만): 이 도면에 그린 것, 그릴 것이 없던 것, 해석이 멈춰 문 · 방 · 위쪽 파선을 묻지 못한 것 */
@@ -315,6 +321,24 @@ export const interiorsText = (c: MarkCounts | null): ['info' | 'warn', string][]
         c.said ? ['info', `방의 벽 ${fmtCount(c.said)}곳에 전개도의 글자를 적었습니다. 표시의 뾰족한 쪽이 그 그림이 보는 벽입니다.`] : ['info', '이 도면에 전개도를 표시할 방(IfcSpace)이 없습니다.'],
         ...(c.tight ? [['warn', `방의 벽 ${fmtCount(c.tight)}곳은 자리가 없어 전개도의 글자를 적지 않았습니다.`] as ['warn', string]] : []),
       ];
+/** 계단 번호 넣기를 켜고 저장했을 때의 알림들(96차) */
+export const stairMarksText = (c: MarkCounts | null): ['info' | 'warn', string][] =>
+  !c
+    ? [['warn', '해석 기능이 멈춰 계단을 묻지 못했습니다. 계단 번호를 붙이지 않았습니다.']]
+    : [
+        c.said ? ['info', `계단과 경사로 ${fmtCount(c.said)}개에 계단 상세도와 같은 번호를 붙였습니다.`] : ['info', '이 도면에 번호를 붙일 계단과 경사로가 없습니다.'],
+        ...(c.unseen ? [['info', `이 층의 계단과 경사로 ${fmtCount(c.unseen)}개는 도면에 그려지지 않아 번호를 붙이지 않았습니다.`] as ['info', string]] : []),
+        ...(c.tight ? [['warn', `계단과 경사로 ${fmtCount(c.tight)}개는 자리가 없어 번호를 붙이지 않았습니다.`] as ['warn', string]] : []),
+      ];
+/** 나가는 길 넣기를 켜고 저장했을 때의 알림들(96차) */
+export const waysText = (c: MarkCounts | null): ['info' | 'warn', string][] =>
+  !c
+    ? [['warn', '해석 기능이 멈춰 방과 문을 묻지 못했습니다. 나가는 길을 그리지 않았습니다.']]
+    : [
+        c.said ? ['info', `방 ${fmtCount(c.said)}개의 가장 먼 자리에서 나가는 길과 거리를 그렸습니다.`] : ['info', '이 도면에 나가는 길을 그릴 방이 없습니다.'],
+        ...(c.unseen ? [['warn', `방 ${fmtCount(c.unseen)}개는 나가는 길이 없습니다. 까닭은 나가는 길 점검의 표에 있습니다.`] as ['warn', string]] : []),
+        ...(c.tight ? [['info', `방 ${fmtCount(c.tight)}개는 자리가 없어 길만 그리고 거리를 적지 않았습니다.`] as ['info', string]] : []),
+      ];
 /** 바닥 · 지붕 · 천장 번호 넣기를 켜고 저장했을 때의 알림들(88차) */
 export const decksText = (c: MarkCounts | null): ['info' | 'warn', string][] =>
   !c
@@ -359,6 +383,8 @@ export const sizesText = (c: DrawingCounts, unit: ModelIndexData['lengthUnit']):
   ...(c.frames === undefined ? [] : framesText(c.frames)),
   ...(c.decks === undefined ? [] : decksText(c.decks)),
   ...(c.interiors === undefined ? [] : interiorsText(c.interiors)),
+  ...(c.stairs === undefined ? [] : stairMarksText(c.stairs)),
+  ...(c.ways === undefined ? [] : waysText(c.ways)),
   ...(c.rough ? [['info', roughText(c.rough)] as ['info', string]] : []),
 ];
 /** 만드는 동안 겹친 파일을 목록에서 뺐을 때(77차): 문과 방을 물을 워커가 없어 반쪽 도면이 된다 */
@@ -1397,6 +1423,7 @@ export async function drawCut(
   framed?: FrameMarkSource | null,
   decked?: DeckMarkSource | null,
   faced?: InteriorMarkSource | null,
+  { stairs: climbed, ways: walked }: PlanExtras = {},
 ): Promise<Drawing | null> {
   // 비스듬한 평면(55차)이면 형상을 그 틀로 옮겨 축 단면으로 자른다
   const F = cut.frame;
@@ -1503,6 +1530,8 @@ export async function drawCut(
   const framer = onceEven(() => frameMarks({ ...plan, fills }, cut, framed!, include));
   const decker = onceEven(() => deckMarks({ ...plan, fills }, cut, F, decked!, include));
   const facer = onceEven(() => interiorMarks({ ...plan, fills }, cut, F, faced!, rooms ?? include));
+  const walker = onceEven(() => wayMarks({ ...plan, fills }, cut, F, walked!, rooms ?? include));
+  const climber = onceEven(() => stairMarks({ ...plan, fills }, cut, F, climbed!, include));
   let heights: ReturnType<typeof levelSurvey> | undefined;
   // 숨긴 이음쇠도 덕트의 끝을 말한다
   const tagger = onceEven(() => ductTags(services, gather((id) => !include(id) && PIECE.test(layer(id))), { ...plan, fills }, cut, cut.z - PLAN_CUT_HEIGHT, digits));
@@ -1540,6 +1569,9 @@ export async function drawCut(
       // 창호의 번호를 먼저 놓고 기둥과 보, 벽의 번호가 차례로 비킨다: 벽의 번호는 이어진 벽의 아무 데나 놓을 수 있다
       const named = framed && symbols ? yield* (yield* framer())(pen, out) : null;
       if (named?.signs.length) out.signs = [...(out.signs ?? []), ...named.signs];
+      // 계단의 번호는 놓을 데가 첫 단의 앞과 참뿐이라 벽보다 먼저
+      const stepped = climbed && symbols ? yield* (yield* climber())(pen, out) : null;
+      if (stepped?.signs.length) out.signs = [...(out.signs ?? []), ...stepped.signs];
       const typed = types && symbols ? yield* (yield* typer())(pen, out) : null;
       if (typed?.signs.length) out.signs = [...(out.signs ?? []), ...typed.signs];
       const viewed = faced && symbols ? yield* (yield* facer())(pen, out) : null;
@@ -1547,6 +1579,8 @@ export async function drawCut(
       // 판의 속 어디에나 놓을 수 있는 것이 맨 나중이다
       const laid = decked && symbols ? yield* (yield* decker())(pen, out) : null;
       if (laid?.signs.length) out.signs = [...(out.signs ?? []), ...laid.signs];
+      const gone = walked && symbols ? yield* (yield* walker())(pen, out) : null;
+      if (gone?.signs.length) out.signs = [...(out.signs ?? []), ...gone.signs];
       const b: [number, number, number, number] = [...bare];
       for (const l of [...(out.grids ?? []).flatMap((e) => [...e.lines, ...(e.leads ?? []), ...(e.dims?.lines ?? [])]), ...(out.dims?.lines ?? []), ...(out.inner?.lines ?? []), ...(out.tags ?? []).flatMap((e) => e.lines), ...(out.signs ?? []).flatMap((e) => e.lines), ...(out.levels?.lines ?? [])]) growBounds(b, l.points);
       const growText = (l: TextLine): void => {
@@ -1577,6 +1611,8 @@ export async function drawCut(
           ...(framed === undefined || !symbols ? {} : { frames: named?.counts ?? null }),
           ...(decked === undefined || !symbols ? {} : { decks: laid?.counts ?? null }),
           ...(faced === undefined || !symbols ? {} : { interiors: viewed?.counts ?? null }),
+          ...(climbed === undefined || !symbols ? {} : { stairs: stepped?.counts ?? null }),
+          ...(walked === undefined || !symbols ? {} : { ways: gone?.counts ?? null }),
           ...(((said, kept) => (said || kept ? { wide: { said, kept } } : {}))((made?.sides ? made.wide : 0) + (inner?.counts.wide ?? 0), (made?.kept ?? 0) + (inner?.counts.kept ?? 0))),
           ...(sized && symbols ? { walls: { sides: made?.sides ?? 0, values: made?.texts.length ?? 0, bare: made?.bare ?? 0, loose: made?.loose ?? 0, ...(made?.legs ? { legs: made.legs } : {}) } } : {}),
           ...(sized && floors && !symbols && !cut.facade && (levels || !upright) ? { levels: levels?.counts ?? null } : {}),
@@ -1618,15 +1654,20 @@ function around(plan: PlanCut, cut: CutOptions): Around {
 }
 
 /** 도면 하나를 DXF 글까지(17차). ceil과 inside(78차)는 천장 설비와 방 안 치수, tagged(79차)는 그 설비의 크기와 높이, marks(80차)는 문과 창의 번호, types(83차)는 벽의 번호, framed(86차)는 기둥과 보의 번호, decked(88차)는 바닥과 지붕과 천장의 번호, faced(89차)는 전개도의 표시. sized(72차)가 참이면 치수를 더한다: 층 평면에는 바깥벽의 치수(walldims.ts), 세로로 자른 단면에는 층 높이(73차). 거짓이면 도면이 전과 바이트까지 같다. 나머지 인자는 drawCut */
-export async function cutDxf(...[scene, include, layer, cut, live, symbols, above, rooms, named, layered, sized = false, floors, ceil = false, inside = false, tagged = false, marks, types, framed, decked, faced]: [...DrawArgs, sized?: boolean, floors?: Floors, ceil?: boolean, inside?: boolean, tagged?: boolean, marks?: MarkSource | null, types?: WallMarkSource | null, framed?: FrameMarkSource | null, decked?: DeckMarkSource | null, faced?: InteriorMarkSource | null]): Promise<{ text: string; counts: DrawingCounts } | null> {
-  const d = await drawCut(scene, include, layer, cut, live, symbols, above, rooms, named, layered, sized ? floors : undefined, ceil, marks, types, framed, decked, faced);
+export async function cutDxf(...[scene, include, layer, cut, live, symbols, above, rooms, named, layered, sized = false, floors, ceil = false, inside = false, tagged = false, marks, types, framed, decked, faced, more]: [...DrawArgs, sized?: boolean, floors?: Floors, ceil?: boolean, inside?: boolean, tagged?: boolean, marks?: MarkSource | null, types?: WallMarkSource | null, framed?: FrameMarkSource | null, decked?: DeckMarkSource | null, faced?: InteriorMarkSource | null, more?: PlanExtras]): Promise<{ text: string; counts: DrawingCounts } | null> {
+  const d = await drawCut(scene, include, layer, cut, live, symbols, above, rooms, named, layered, sized ? floors : undefined, ceil, marks, types, framed, decked, faced, more);
   if (!d) return null;
   const got = await pacer(live ?? (() => true))(d.dressing(sized, PLAIN, inside, tagged));
   if (!got) return null;
   const { plan, counts } = got;
   return { text: planDxf(plan, cut.toMetre), counts };
 }
-type DrawArgs = Parameters<typeof drawCut> extends [...infer A, floors?: Floors, ceil?: boolean, marks?: MarkSource | null, types?: WallMarkSource | null, framed?: FrameMarkSource | null, decked?: DeckMarkSource | null, faced?: InteriorMarkSource | null] ? A : never;
+type DrawArgs = Parameters<typeof drawCut> extends [...infer A, floors?: Floors, ceil?: boolean, marks?: MarkSource | null, types?: WallMarkSource | null, framed?: FrameMarkSource | null, decked?: DeckMarkSource | null, faced?: InteriorMarkSource | null, more?: PlanExtras] ? A : never;
+/** 층 평면에 더 적을 것(96차): 계단의 번호와 나가는 길. null은 묻지 못한 것 */
+export interface PlanExtras {
+  stairs?: StairMarkSource | null;
+  ways?: WayMarkSource | null;
+}
 
 /** 저장할 DXF 하나(18차 — 앱 saveCutDxf가 받는다): 자를 평면, 파일 이름 꼬리(<원본 이름>-<꼬리>.dxf), 잘린 형상이 없을 때 알림, 저장한 뒤 알림 */
 export interface DxfJob {

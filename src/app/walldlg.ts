@@ -10,7 +10,7 @@ import { fmtCount } from './format';
 import { placeBoard } from './joinerydlg';
 import { fileOf } from './plancut';
 import { Sheet } from './sheet';
-import { wallsIn, type WallsFound } from './walljobs';
+import type { WallsFound } from './walljobs';
 import { WALL_PEN, WallBoard, type WallCounts } from './wallsheet';
 
 /** 파일 이름의 꼬리 */
@@ -49,12 +49,13 @@ export function saveWalls(app: BoardApp): void {
   boardDialog(app, {
     title: '벽 종류표 저장',
     table: '벽 종류표',
+    which: 'walls',
     tail: WALLS_TAIL,
     hint: '파일의 모든 벽(IfcWall)을 종류마다 셉니다. 숨기거나 격리한 것과 상관없습니다. 켜는 파일에 적힌 것이고, 길이와 넓이와 부피는 형상에서 잽니다. 층 평면에 같은 번호를 붙이려면 「벽 번호 넣기」를 켜세요.',
     early: '형상을 다 만든 뒤에 벽 종류표를 저장할 수 있습니다.',
     busy: '벽을 재는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '벽 종류표 CSV를 저장했습니다.', dxf: '벽 종류표 DXF를 저장했습니다.', pdf: '벽 종류표 PDF를 저장했습니다.' },
     scaled: true,
-    find: async (host, stopped) => wallsMade(await wallsIn(host, stopped), app.index.lengthUnit, host.over),
+    find: async (host, stopped, counted) => wallsMade(await counted.walls(stopped), app.index.lengthUnit, host.over),
   });
 }

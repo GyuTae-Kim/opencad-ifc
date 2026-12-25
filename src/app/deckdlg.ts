@@ -5,7 +5,7 @@
 import type { ModelIndexData } from '../contracts';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import type { CutHost } from './cutjobs';
-import { decksIn, type DecksFound } from './deckjobs';
+import type { DecksFound } from './deckjobs';
 import { DECK_PEN, DeckBoard, type DeckCounts } from './decksheet';
 import { roughText } from './dxf';
 import { fmtCount, fmtNum } from './format';
@@ -63,12 +63,13 @@ export function saveDecks(app: BoardApp): void {
   boardDialog(app, {
     title: '바닥·지붕·천장 종류표 저장',
     table: '바닥·지붕·천장 종류표',
+    which: 'decks',
     tail: DECKS_TAIL,
     hint: '파일의 모든 바닥판(IfcSlab)과 지붕(IfcRoof)과 바닥·지붕·천장 마감(IfcCovering)을 종류마다 셉니다. 숨기거나 격리한 것과 상관없습니다. 켜는 파일에 적힌 것이고, 두께와 넓이와 부피는 형상에서 잽니다. 층 평면에 같은 번호를 붙이려면 「바닥·지붕·천장 번호 넣기」를 켜세요.',
     early: '형상을 다 만든 뒤에 바닥·지붕·천장 종류표를 저장할 수 있습니다.',
     busy: '바닥과 지붕과 천장을 재는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '바닥·지붕·천장 종류표 CSV를 저장했습니다.', dxf: '바닥·지붕·천장 종류표 DXF를 저장했습니다.', pdf: '바닥·지붕·천장 종류표 PDF를 저장했습니다.' },
     scaled: true,
-    find: async (host, stopped) => decksMade(await decksIn(host, stopped), app.index.lengthUnit, host.over),
+    find: async (host, stopped, counted) => decksMade(await counted.decks(stopped), app.index.lengthUnit, host.over),
   });
 }

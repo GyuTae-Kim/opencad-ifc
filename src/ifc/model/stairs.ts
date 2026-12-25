@@ -33,7 +33,8 @@ export function stairFacts(store: EntityStore): StairFact[] {
         if (v > 0) said[key] = v;
       }
       const up: ExpressId = whole(id).filter((w) => isA(store, w, 'IfcStair') || isA(store, w, 'IfcRamp')).at(-1) ?? 0;
-      return { id, cls, name: nameOf(store, id).trim(), up, said };
+      const exit = propEntry(store, id, set, 'FireExit')?.bool;
+      return { id, cls, name: nameOf(store, id).trim(), up, said, ...(typeof exit === 'boolean' ? { exit } : {}) };
     }),
   );
 }

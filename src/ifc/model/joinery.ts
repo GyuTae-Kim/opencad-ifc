@@ -6,13 +6,14 @@
  * - 타입: 타입 객체의 이름, 타입 객체가 없거나 이름이 비었으면 ObjectType
  * - 여는 방식: 문은 OperationType(plansymbols.ts와 같은 규칙), 창은 나눈 꼴(PartitioningType — IFC2X3은 IfcWindowStyle의 OperationType)과 창짝마다의 방식(IfcWindowPanelProperties)
  * - 원호는 한 바퀴를 720토막으로 나눠 잰다(81차): 그리는 그물은 12 ~ 64토막이라 꼭대기에 꼭짓점이 없으면 지름 1000인 둥근 창이 1000×998, 폭 2400인 아치 창이 3 mm 낮게 나왔다. 720토막이면 반지름 5 m에서 0.05 mm다
+ * - 나가는 문(96차 — 「Pset_DoorCommon」, IFC4.3에서 읽음): FireExit는 불이 났을 때 나가는 데로 쓰는 것인지, IsExternal은 바깥에 쓰는 것인지다. 지나는 폭의 속성은 이 세트에 없다
  * - 개구부 하나에 둘 넘게 끼웠으면(문과 옆 창) 그 크기는 어느 것의 것도 아니라 주지 않는다. 다른 문이나 창을 이루는 부품인 문과 창은 따로 세지 않는다
  */
 import type { EntityStore, ExpressId, Joinery, JoineryList } from '../../contracts';
 import { shapeSamples } from '../compare';
 import type { GeomOptions } from '../geom';
 import { enumOf, kindOf, leftShare } from './plansymbols';
-import { typeSetIds } from './psets';
+import { propEntry, typeSetIds } from './psets';
 import { wholeOf } from './spatial';
 import { typeObjectOf } from './types';
 import { attr, idsOf, isA, nameOf, numOf, ref, textAttr } from './util';
@@ -103,6 +104,7 @@ export function joineryOf(store: EntityStore, geom: GeomOptions, matrixOf: (id: 
       split: leftShare(store, type),
       width: size('OverallWidth'),
       height: size('OverallHeight'),
+      ...(door ? ((exit, outer) => ({ ...(typeof exit === 'boolean' ? { exit } : {}), ...(typeof outer === 'boolean' ? { outer } : {}) }))(propEntry(store, id, 'Pset_DoorCommon', 'FireExit')?.bool, propEntry(store, id, 'Pset_DoorCommon', 'IsExternal')?.bool) : {}),
       ...(m ? { axes: [0, 1, 2, 4, 5, 6, 8, 9, 10].map((i) => m[i]!) } : {}),
     }];
   });

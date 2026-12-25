@@ -4,10 +4,11 @@
  * 재는 셈은 roomdims.test.ts와 ducttags.test.ts, 겉선은 ceiling.test.ts, 종류를 묶는 것은 joinery.test.ts
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { AREAS_HINT, BILL_HINT, CEILING_HINT, DECK_MARKS_HINT, DECKS_HINT, FRAME_MARKS_HINT, FRAMES_HINT, IfcApp, INSIDE_HINT, INTERIOR_MARKS_HINT, INTERIORS_HINT, JOINERY_HINT, MARKS_HINT, readBytes, ROOMS_HINT, SERVICES_HINT, SET_HINT, SIDES_HINT, STAIRS_HINT, TAGS_HINT, WALL_MARKS_HINT, WALLS_HINT } from '../../src/app/app';
-import { CEILING_TIP, PLAN_DXF_EMPTY } from '../../src/app/dxf';
+import { AREAS_HINT, BILL_HINT, CEILING_HINT, DECK_MARKS_HINT, DECKS_HINT, FRAME_MARKS_HINT, FRAMES_HINT, IfcApp, INSIDE_HINT, INTERIOR_MARKS_HINT, INTERIORS_HINT, JOINERY_HINT, MARKS_HINT, readBytes, ROOMS_HINT, SERVICES_HINT, SET_HINT, SIDES_HINT, STAIRS_HINT, TAGS_HINT, WALKS_HINT, WALL_MARKS_HINT, WALLS_HINT } from '../../src/app/app';
+import { CEILING_TIP, CHANGE_LAYERS, PLAN_DXF_EMPTY } from '../../src/app/dxf';
 import { ModelClient } from '../../src/app/client';
 import { closeMenu } from '../../src/app/menu';
+import { keepForms, type SetForm } from '../../src/app/setform';
 import { until } from './fakes';
 import { asViewer, client, file, Seen3d, type Opts, type Part } from './house';
 import { readLayouts } from './layoutread';
@@ -104,7 +105,7 @@ it('두 항목은 꺼져 있고, 켜면 그것만 더해지고, 끄면 처음과
   const box = (label: string): HTMLInputElement => [...document.querySelectorAll<HTMLElement>('.sheet-dlg .checks label')].find((l) => l.textContent === label)!.querySelector('input')!;
   const primary = (): HTMLButtonElement | null => document.querySelector('.sheet-dlg button.primary');
   await until(() => primary() && !primary()!.disabled);
-  expect([...document.querySelectorAll<HTMLInputElement>('.sheet-dlg .checks input')].map((x) => x.checked)).toEqual([true, false, false, false, false, false, false, false, false, false]);
+  expect([...document.querySelectorAll<HTMLInputElement>('.sheet-dlg .checks input')].map((x) => x.checked)).toEqual([true, false, false, false, false, false, false, false, false, false, false, false]);
   box('방 안 치수 넣기').click();
   box('덕트·배관 크기와 높이 넣기').click();
   expect(box('천장 설비 그리기').checked).toBe(true);
@@ -538,7 +539,7 @@ it('층과 표를 골라 한 PDF로 묶는다. 번호는 처음부터 켜져 있
   };
   expect(item('도면 묶음 저장(PDF·DXF)').title).toBe(SET_HINT);
   await show('도면 묶음 저장(PDF·DXF)');
-  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['전개도', '계단 상세도', '*창호표', '*방 마감표', '*벽 종류표', '*기둥·보 일람표', '*바닥·지붕·천장 종류표', '넓이 표', '물량 내역서', '설비 물량표'], ['달라진 곳에 구름과 번호 두르기', '달라진 도면과 표만 넣기']], true, true]);
+  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['전개도', '계단 상세도', '*창호표', '*방 마감표', '*벽 종류표', '*기둥·보 일람표', '*바닥·지붕·천장 종류표', '넓이 표', '물량 내역서', '설비 물량표', '나가는 길'], ['달라진 곳에 구름과 번호 두르기', '달라진 도면과 표만 넣기']], true, true]);
   // 2층에는 그릴 것이 없고, 문과 창이 없다
   expect(told()).toMatch(/^A3 가로 · 1:30 모두 8장입니다: 도면 목록 1장, 도면 5장, 표 2장\.문과 창이 없어 창호표를 만들지 않았습니다\.기둥\(IfcColumn\)과 보\(IfcBeam\)가 없어 기둥·보 일람표를 만들 수 없습니다\.바닥판\(IfcSlab\)과 지붕\(IfcRoof\)과 천장\(IfcCovering\)이 없어 바닥·지붕·천장 종류표를 만들 수 없습니다\.표는 파일의 모든 층을 셉니다\. 이 묶음에 평면이 없는 층: 2층그릴 것이 없어 뺀 도면: 2층/);
   expect(told()).toContain('파일에 북쪽이 적혀 있지 않아 앞 · 오른쪽 · 뒤 · 왼쪽으로 이름을 지었습니다.');
@@ -565,7 +566,7 @@ it('층과 표를 골라 한 PDF로 묶는다. 번호는 처음부터 켜져 있
 
   // 층 평면의 창은 전처럼 번호가 꺼져 있다. 아무것도 고르지 않으면 저장하지 못한다
   await show('층 평면 PDF로 저장');
-  expect([lists().length, tick('벽 번호 넣기').checked]).toEqual([1, false]);
+  expect([lists().length, tick('벽 번호 넣기').checked]).toEqual([2, false]);
   document.querySelector<HTMLButtonElement>('.sheet-dlg button:not(.primary):not(.mini)')!.click();
   await show('도면 묶음 저장(PDF·DXF)');
   expect(form().value).toBe('dxf');
@@ -642,12 +643,12 @@ it('입면도의 창에서 방향을 골라 한 DXF나 여러 장의 PDF로 저�
     return text();
   };
   await show();
-  expect(labels()).toEqual(['*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도', '파일 형식', '용지', '방향', '축척', '*치수 넣기', '*창호 번호 넣기']);
+  expect(labels()).toEqual(['*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도', '달라진 곳에 구름과 번호 두르기', '달라진 도면만 넣기', '파일 형식', '용지', '방향', '축척', '*치수 넣기', '*창호 번호 넣기']);
   expect(told()).toMatch(/^A3 가로 · 1:30 모두 4장입니다\. 축척은 모든 장이 같습니다\.파일에 북쪽이 적혀 있지 않아/);
   form().value = 'dxf';
   form().dispatchEvent(new Event('change'));
   await until(() => told().startsWith('입면도 4장을 한 DXF에'));
-  expect([labels().slice(4), document.querySelector('.sheet-dlg legend')!.textContent, document.querySelector<HTMLElement>('.sheet-dlg p.hint')!.hidden]).toEqual([['파일 형식', '*치수 넣기', '*창호 번호 넣기'], '저장할 방향', true]);
+  expect([labels().slice(6), document.querySelector('.sheet-dlg legend')!.textContent, document.querySelector<HTMLElement>('.sheet-dlg p.hint')!.hidden]).toEqual([['파일 형식', '*치수 넣기', '*창호 번호 넣기'], '저장할 방향', true]);
   const dxf = await write();
   expect([saves.at(-1)!.name, dxf.match(/\\U\+C785\\U\+BA74\\U\+B3C4\r\n/g)?.length, toasts().at(-1)]).toEqual(['집-elevations.dxf', 4, '입면도 4장을 DXF로 저장했습니다.']);
 
@@ -660,4 +661,125 @@ it('입면도의 창에서 방향을 골라 한 DXF나 여러 장의 PDF로 저�
   await until(() => told().startsWith('A3') && !primary().disabled);
   const page = readPdf(await write());
   expect([saves.at(-1)!.name, page.title, page.marks.filter(isText).some((t) => t.text.endsWith('±0'))]).toEqual(['집-elevation-front.pdf', '집.ifc - 앞쪽 입면도', true]);
+});
+
+it('나가는 길을 창에서 셈하고, 한계와 나가는 문을 고르면 다시 셈하고, 방을 누르면 화면에 길을 그린다(96차)', async () => {
+  localStorage.clear();
+  const open = start();
+  // 남쪽에 바깥 문 하나(창호표 번호가 붙는다)와 방 하나
+  const door: Part = { g: 20, name: '현관', cls: 'IFCDOOR', object: '현관문', at: [1000, 60, 0], size: [900, 80, 2100], tail: '$,2100.,900.,$,.SINGLE_SWING_LEFT.,$' };
+  await open([{ ...HOUSE[0]!, cuts: [{ g: 60, at: [1000, 0, 0], size: [900, 200, 2100] }] }, ...HOUSE.slice(1, 5), door], '집.ifc', { rels: [['IFCRELFILLSELEMENT', '@60,@20']] });
+  const told = (): string => document.querySelector('.sheet-dlg .told')!.textContent!;
+  const primary = (): HTMLButtonElement => document.querySelector('.sheet-dlg button.primary')!;
+  const rows = (): string[] => [...document.querySelectorAll('.walk-row')].map((r) => r.textContent!);
+  const field = (label: string): HTMLInputElement => [...document.querySelectorAll('.sheet-dlg .groups label.field')].find((l) => l.querySelector('span')!.textContent === label)!.querySelector('input')!;
+  const put = async (label: string, v: string): Promise<void> => {
+    field(label).value = v;
+    field(label).dispatchEvent(new Event('input'));
+  };
+  const it_ = item('나가는 길 점검(PDF·DXF·CSV)');
+  expect([it_.title, it_.disabled]).toEqual([WALKS_HINT, false]);
+  it_.click();
+  await until(() => !!document.querySelector('.walk-row') && !primary().disabled);
+  // 오른쪽 위 귀(7800, 5800)에서 문의 가운데(1450)로: √(6350² + 5600²) + 벽의 반
+  const long = (Math.ceil((Math.hypot(6350, 5600) + 100) / 10 - 1e-6) / 100).toFixed(2);
+  expect([told().includes('방 1개 가운데 1개의 나가는 길을 그립니다.'), rows()]).toEqual([true, [`1층 · 101 거실${long} m · D1 1층 · 문의 폭 900`]]);
+  await put('거리 최대', '8');
+  await until(() => told().includes('방 1개가 넣은 한계를 넘었습니다.') && rows()[0]!.endsWith('한계를 넘음') && !primary().disabled);
+  // 문을 끄면 나갈 데가 없다
+  const gate = (): HTMLInputElement => [...document.querySelectorAll('.sheet-dlg .leaf-list label.inline')].find((l) => l.textContent!.startsWith('D1'))!.querySelector('input')!;
+  expect(gate().checked).toBe(true);
+  gate().click();
+  await until(() => rows()[0]!.includes('목적지까지 이어지지 않음') && told().includes('나가는 데까지 이어지지 않습니다') && !primary().disabled);
+  expect(document.querySelector<HTMLButtonElement>('.walk-row')!.disabled).toBe(true);
+  gate().click();
+  await until(() => rows()[0]!.includes(`${long} m`) && !primary().disabled);
+  document.querySelector<HTMLButtonElement>('.walk-row')!.click();
+  await until(() => toasts().some((t) => t === `나가는 길: 1층 · 101 거실 · ${long} m`));
+  const drawn = (): boolean => !!(app as unknown as { wayLine: unknown }).wayLine;
+  expect([!!document.querySelector('.sheet-dlg'), drawn()]).toEqual([false, true]);
+  [...document.querySelectorAll<HTMLButtonElement>('.toast button')].find((b) => b.textContent === '길 지우기')!.click();
+  expect(drawn()).toBe(false);
+  // 다시 열어도 한계를 기억하고, 층 평면에도 같은 길을 넣는다
+  item('DXF에 나가는 길 넣기').click();
+  const dxf = await save();
+  expect([dxf.includes('A-EGRS-IDEN'), toasts().includes('방 1개의 가장 먼 자리에서 나가는 길과 거리를 그렸습니다.')]).toEqual([true, true]);
+  item('나가는 길 점검(PDF·DXF·CSV)').click();
+  await until(() => !!document.querySelector('.walk-row') && !primary().disabled);
+  expect([field('거리 최대').value, field('벽에서 띄우는 거리').value]).toEqual(['8', '']);
+  document.querySelector<HTMLButtonElement>('.sheet-dlg .dlg-x')!.click();
+
+  // 묶음의 틀에 든 값은 그 묶음의 평면에만 쓴다. 틀만 바꾸어도 평면의 길을 다시 그린다
+  const form = (name: string, walk: SetForm['walk']): SetForm => ({ name, plans: 'all', sides: [], cuts: [], tables: ['walks'], ticks: ['ways'], ...(walk ? { walk } : {}) });
+  keepForms([form('띄움', { off: 0.3 }), form('한계', { long: 5 })]);
+  item('도면 묶음 저장(PDF·DXF)').click();
+  await until(() => !!document.querySelector('.sheet-dlg') && !primary().disabled);
+  const use = async (name: string): Promise<void> => {
+    const el = document.querySelector<HTMLSelectElement>('.sheet-dlg select[aria-label="틀"]')!;
+    el.value = `u${name}`;
+    el.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect([told().includes('모두 3장입니다'), primary().disabled]).toEqual([true, false]));
+  };
+  await use('띄움');
+  await use('한계');
+  primary().click();
+  await until(() => !document.querySelector('.sheet-dlg'));
+  const book = readBook(await text());
+  const said = book.pages.map((p) => p.marks.filter(isText).map((t) => t.text).filter((t) => t.includes(long)));
+  expect([book.names, said[1], said[2]!.length > 0, JSON.parse(localStorage.getItem('opencad-ifc.walkways')!)]).toEqual([['A-001 도면 목록', 'A-101 1층', 'A-609 나가는 길'], [`${long} m !`], true, { long: 8 }]);
+});
+
+it('층 평면이나 표 하나만 저장하는 창에서도 앞 판을 고르면 구름을 두르고 바뀐 곳의 목록을 붙인다(96차)', async () => {
+  const open = start();
+  await open(HOUSE.map((p) => (p.g === 2 ? { ...p, size: [8000, 200, 2600] } : p.g === 5 ? { ...p, tail: `'가족실',.ELEMENT.,.INTERNAL.,$` } : p)), '집.ifc');
+  const told = (): string => document.querySelector('.sheet-dlg .told')!.textContent!;
+  const primary = (): HTMLButtonElement => document.querySelector('.sheet-dlg button.primary')!;
+  const form = (): HTMLSelectElement => document.querySelector<HTMLSelectElement>('.sheet-dlg select[aria-label="파일 형식"]')!;
+  const choose = (): void => {
+    const input = document.querySelector<HTMLInputElement>('.sheet-dlg input[type="file"][accept*=".ifc"]')!;
+    Object.defineProperty(input, 'files', { value: [new File([file(HOUSE)], '앞.ifc')], configurable: true });
+    input.dispatchEvent(new Event('change'));
+  };
+  const words = async (): Promise<string[][]> => readBook(await text()).pages.map((p) => p.marks.filter(isText).map((t) => t.text.replace(/<([0-9A-F]{4})>/g, (_, h: string) => String.fromCharCode(parseInt(h, 16)))));
+  const store = async (label: string): Promise<void> => {
+    item(label).click();
+    await until(() => !!document.querySelector('.sheet-dlg') && !primary().disabled);
+    choose();
+    await until(() => told().includes('바뀐 곳의 목록을 끝에 넣습니다.') && !primary().disabled);
+    primary().click();
+    await until(() => !document.querySelector('.sheet-dlg'));
+  };
+  await store('층 평면 PDF로 저장');
+  const plan = await words();
+  // 앞쪽은 도면과 구름의 번호, 끝 쪽은 목록이다
+  expect([plan.length, plan[0]!.includes('가족실'), plan[0]!.includes('1'), plan[1]!.includes('바뀐 곳의 목록'), plan[1]!.some((t) => t.includes('거실'))]).toEqual([2, true, true, true, true]);
+  await store('방 마감표 저장(PDF·DXF·CSV)');
+  const rooms = await words();
+  expect([rooms.length, rooms[1]!.includes('바뀐 곳의 목록'), rooms[1]!.some((t) => t.includes('가족실'))]).toEqual([2, true, true]);
+  // 입면도의 DXF에도 구름을 두른다. 목록은 넣지 않고 CSV로 저장하라고 말한다
+  item('입면도 저장(PDF·DXF)').click();
+  await until(() => !!document.querySelector('.sheet-dlg') && !primary().disabled);
+  form().value = 'dxf';
+  form().dispatchEvent(new Event('change'));
+  choose();
+  await until(() => told().includes('구름을 둘렀습니다.') && !primary().disabled);
+  expect(told()).toContain('바뀐 곳의 목록은 파일 형식을 CSV로 바꿔 저장합니다.');
+  primary().click();
+  await until(() => !document.querySelector('.sheet-dlg'));
+  expect([saves.at(-1)!.name, (await text()).includes(`\r\n  8\r\n${CHANGE_LAYERS.cloud[0]}\r\n`)]).toEqual(['집-elevations.dxf', true]);
+  // 목록만 CSV로도. 다음에 창을 열면 PDF다
+  item('벽 종류표 저장(PDF·DXF·CSV)').click();
+  await until(() => !!document.querySelector('.sheet-dlg') && !primary().disabled);
+  expect(form().querySelector<HTMLOptionElement>('option[value="changes"]')!.disabled).toBe(true);
+  choose();
+  await until(() => told().includes('구름을 둘렀습니다.') && !primary().disabled);
+  form().value = 'changes';
+  form().dispatchEvent(new Event('change'));
+  await until(() => !primary().disabled);
+  primary().click();
+  await until(() => !document.querySelector('.sheet-dlg'));
+  expect([saves.at(-1)!.name, toasts().at(-1), (await text()).replace('\ufeff', '').split('\r\n')[0]]).toEqual(['집-wall-type-schedule-changes.csv', '바뀐 곳의 목록을 CSV로 저장했습니다.', '번호,도면,달라진 것,어떻게 달라졌는지']);
+  item('벽 종류표 저장(PDF·DXF·CSV)').click();
+  await until(() => !!document.querySelector('.sheet-dlg') && !primary().disabled);
+  expect(form().value).toBe('pdf');
 });

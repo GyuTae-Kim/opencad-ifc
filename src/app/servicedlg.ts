@@ -6,7 +6,7 @@ import { money } from './bill';
 import { pricePanel } from './billdlg';
 import { type PriceBook, readPrices } from './billprices';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
-import { Counted, type CutHost } from './cutjobs';
+import type { CutHost } from './cutjobs';
 import { fmtCount } from './format';
 import { fileOf } from './plancut';
 import { placeRooms } from './roomdlg';
@@ -51,13 +51,14 @@ export function saveServices(app: BoardApp): void {
   boardDialog(app, {
     title: '설비 물량표 저장',
     table: '설비 물량표',
+    which: 'services',
     tail: 'services',
     hint: '배관, 덕트, 전선관, 보온의 길이와 겉넓이를 크기마다, 이음쇠와 밸브와 기구의 수를 종류마다 적고 계통마다 나눕니다. 크기와 길이는 형상에서 잽니다. 숨기거나 격리한 것과 상관없습니다.',
     early: '형상을 다 만든 뒤에 설비 물량표를 저장할 수 있습니다.',
     busy: '설비마다의 크기와 길이를 재는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '설비 물량표 CSV를 저장했습니다.', dxf: '설비 물량표 DXF를 저장했습니다.', pdf: '설비 물량표 PDF를 저장했습니다.' },
-    find: async (host, stopped) => {
-      const found = await new Counted(host).services(stopped);
+    find: async (host, stopped, counted) => {
+      const found = await counted.services(stopped);
       const book = readPrices();
       const made = servicesMade(found, unit, host.over, book);
       if ('why' in made) return made;

@@ -8,7 +8,7 @@ import type { BillFound } from './billjobs';
 import { keepPrices, type PriceBook, readPrices } from './billprices';
 import { BillBoard, type BillCounts, type ListBoard } from './billsheet';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
-import { Counted, type CutHost } from './cutjobs';
+import type { CutHost } from './cutjobs';
 import { DeckBoard } from './decksheet';
 import { data, h } from './dom';
 import { fmtCount, fmtNum, readNumber } from './format';
@@ -130,13 +130,14 @@ export function saveBill(app: BoardApp): void {
   boardDialog(app, {
     title: '물량 내역서 저장',
     table: '물량 내역서',
+    which: 'bill',
     tail: TAIL,
     hint: '재료마다 부피, 넓이, 길이, 무게, 개수를 어느 표의 어느 번호에서 온 것인지와 함께 적습니다. 서로 파고든 자리와 두 번 적힌 것은 한 번만 셉니다. 숨기거나 격리한 것과 상관없습니다.',
     early: '형상을 다 만든 뒤에 물량 내역서를 저장할 수 있습니다.',
     busy: '재료마다의 양을 모으는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '물량 내역서 CSV를 저장했습니다.', dxf: '물량 내역서 DXF를 저장했습니다.', pdf: '물량 내역서 PDF를 저장했습니다.' },
-    find: async (host, stopped) => {
-      const found = await new Counted(host).bill(stopped);
+    find: async (host, stopped, counted) => {
+      const found = await counted.bill(stopped);
       const book = readPrices();
       const made = billMade(found, unit, host.over, book);
       if ('why' in made) return made;

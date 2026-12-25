@@ -31,10 +31,14 @@ export interface StairIn {
   odd: StairOdd[];
   /** 적힌 값 가운데 형상과 같은 것의 수 */
   met: number;
+  /** 불이 났을 때 나가는 계단인지 적힌 것(96차) */
+  exit?: boolean;
 }
 export interface StairsFound {
   stairs: StairIn[];
-  of: ReadonlyMap<ExpressId, { mark: string }>;
+  of: ReadonlyMap<ExpressId, StairIn>;
+  /** 부품에서 그 계단으로(제 것도 — 96차) */
+  owner: ReadonlyMap<ExpressId, ExpressId>;
   mute: readonly string[];
 }
 
@@ -92,8 +96,10 @@ export async function stairsIn(host: CutHost, stopped: () => boolean): Promise<S
   const levels = index.storeys.filter((s) => Number.isFinite(s.elevation)).map((s): Level & { house: string } => ({ z: s.elevation - (index.shift[2] ?? 0), name: s.name || `#${s.id}`, house: ((h) => (h >= 0 ? tree.label(h) : ''))(houseOf(s.id)) }));
   const run = pacer(() => !stopped());
   const out: (Omit<StairIn, 'mark'> & { box: number[] })[] = [];
+  const owner = new Map<ExpressId, ExpressId>();
   for (const f of whole) {
     const ids = partsOf(f.id);
+    for (const id of ids) owner.set(id, f.id);
     const parts: CutElement[] = [];
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     for (const e of all) if (ids.has(e.id)) (parts.push(e), box.forEach((v, k) => (box[k] = (k < 3 ? Math.min : Math.max)(v, e.bbox![k]!))));
@@ -105,11 +111,11 @@ export async function stairsIn(host: CutHost, stopped: () => boolean): Promise<S
     const odd: StairOdd[] = [];
     let met = against({ ...f, name: '' }, gauge.runs, null, odd);
     for (const x of facts) if (x.up === f.id) met += against({ ...x, name: x.name || `#${x.id}` }, gauge.runs, partsOf(x.id), odd);
-    out.push({ id: f.id, name: f.name, ramp, floor, gauge, odd, met, box });
+    out.push({ id: f.id, name: f.name, ramp, floor, gauge, odd, met, ...(f.exit === undefined ? {} : { exit: f.exit }), box });
   }
   const at = (s: (typeof out)[number]): number => s.floor?.z ?? s.box[2]!;
   out.sort((a, b) => (a.floor?.house ?? '').localeCompare(b.floor?.house ?? '') || Number(a.ramp) - Number(b.ramp) || at(a) - at(b) || a.box[0]! - b.box[0]! || a.box[1]! - b.box[1]! || a.id - b.id);
   const no = [0, 0];
   const stairs = out.map(({ box: _, ...s }): StairIn => ({ ...s, mark: s.ramp ? `RP${++no[1]!}` : `ST${++no[0]!}` }));
-  return { stairs, of: new Map(stairs.map((s) => [s.id, s])), mute: over ? over.names.filter((_, i) => !more[i]) : [] };
+  return { stairs, of: new Map(stairs.map((s) => [s.id, s])), owner, mute: over ? over.names.filter((_, i) => !more[i]) : [] };
 }

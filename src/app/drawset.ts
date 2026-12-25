@@ -20,7 +20,6 @@ import { fmtCount } from './format';
 import { IndexSheet, type IndexRow } from './indexsheet';
 import { DxfBook, type SetPage } from './dxfset';
 import { boardLeaf, boardMiddle, joineryMade, type Made, type Placed } from './joinerydlg';
-import { JoineryBoard } from './joinerysheet';
 import { PdfBook } from './pdf';
 import type { PlanCut } from './plancut';
 import { roomsMade } from './roomdlg';
@@ -34,7 +33,9 @@ import { areasBound } from './areadlg';
 import { billMade } from './billdlg';
 import { decksMade } from './deckdlg';
 import { servicesMade } from './servicedlg';
-import type { ChangeItem, ChangeSheet } from './changesheet';
+import { walksBound } from './walkdlg';
+import type { WalkSet } from './walkbook';
+import { blankLeaf, type ChangeItem, type ChangeSheet } from './changesheet';
 import { keptIn, type GroupRoom } from './areagroups';
 import { framesMade } from './framedlg';
 import { interiorsMade } from './interiordlg';
@@ -55,6 +56,7 @@ export const TABLES: readonly { which: Which; no: string; name: string; scaled: 
   { which: 'areas', no: 'A-606', name: '넓이 표', scaled: true, off: true },
   { which: 'bill', no: 'A-607', name: '물량 내역서', scaled: false, off: true },
   { which: 'services', no: 'A-608', name: '설비 물량표', scaled: false, off: true },
+  { which: 'walks', no: 'A-609', name: '나가는 길', scaled: true, off: true },
 ];
 const INDEX = 'A-001';
 /** 바뀐 곳의 목록(90차) */
@@ -85,6 +87,8 @@ export interface SetAsk {
   frames: boolean;
   decks: boolean;
   interiors?: boolean;
+  stairs?: boolean;
+  ways?: boolean;
   /** 놓은 도면들에서 센 것 */
   counts?: DrawingCounts;
   /** 이 묶음에 평면이 없는 층들 */
@@ -106,6 +110,8 @@ export interface SetAsk {
 export interface SetValues {
   prices?: PriceBook;
   limits?: Limits;
+  /** 나가는 길에 넣은 값(96차) */
+  walk?: WalkSet;
   /** 방의 [층 · 번호 · 이름]과 묶음 */
   groups?: readonly (readonly [spot: string, group: string])[];
 }
@@ -198,7 +204,8 @@ export class DrawSet {
     if (!Object.keys(values).length && !Object.keys(this.values).length) return;
     this.values = values;
     this.unused.clear();
-    for (const which of ['bill', 'services', 'stairs', 'areas'] as const) {
+    this.counted.walkSet = values.walk;
+    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks'] as const) {
       this.made.delete(which);
       for (const key of [...this.laid.keys()]) if (key.startsWith(`${which} `)) this.laid.delete(key);
     }
@@ -236,7 +243,7 @@ export class DrawSet {
     const known = this.made.get(which);
     if (known) return known;
     const made =
-      which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.bill(stopped), unit, host.over, values.prices) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
+      which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.bill(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
     // 그만둔 것은 기억하지 않는다
     if (stopped()) return null;
     if (which === 'bill' || which === 'services') this.priced(which, made as ReturnType<typeof billMade>);
@@ -367,9 +374,9 @@ export class DrawSet {
   }
 
   /** 목록 밑에 적을 것: 평면의 번호가 어느 표의 것인지와, 평면에 없는 것. warn은 저장하기 전에 창에서도 말할 것 */
-  private notes({ marks, walls, frames, decks, interiors, counts, missing, laid, sides = [] }: SetAsk, tables: readonly Bound[]): { all: string[]; warn: string[] } {
+  private notes({ marks, walls, frames, decks, interiors, stairs, ways, counts, missing, laid, sides = [] }: SetAsk, tables: readonly Bound[]): { all: string[]; warn: string[] } {
     const n = fmtCount;
-    const [doors, rooms, types, members, floors, faces_, areas] = (['창호표', '방 마감표', '벽 종류표', '기둥·보 일람표', '바닥·지붕·천장 종류표', '전개도', '넓이 표'] as const).map((name) => tables.find((t) => t.name === name));
+    const [doors, rooms, types, members, floors, faces_, areas, climbs] = (['창호표', '방 마감표', '벽 종류표', '기둥·보 일람표', '바닥·지붕·천장 종류표', '전개도', '넓이 표', '계단 상세도'] as const).map((name) => tables.find((t) => t.name === name));
     const plans = laid.leaves.some((l) => l.stack !== undefined);
     const all: string[] = [];
     const warn: string[] = [];
@@ -390,7 +397,10 @@ export class DrawSet {
     say(plans && walls, types, counts?.types, `평면의 네모 번호는 벽의 종류이고, 벽 종류표(${types?.no})에 같은 번호로 적었습니다. 이어진 같은 종류의 벽에는 하나만 붙입니다.`, '평면의 네모 번호는 벽의 종류입니다. 벽 종류표는 이 묶음에 없습니다.');
     say(plans && frames, members, counts?.frames, `평면의 양 끝이 둥근 번호는 기둥과 보의 종류이고, 기둥·보 일람표(${members?.no})에 같은 번호로 적었습니다.`, '평면의 양 끝이 둥근 번호는 기둥과 보의 종류입니다. 기둥·보 일람표는 이 묶음에 없습니다.');
     say(plans && decks, floors, counts?.decks, `평면의 기울어진 네모 번호는 그 자리의 바닥과 지붕과 천장의 종류이고, 바닥·지붕·천장 종류표(${floors?.no})에 같은 번호로 적었습니다.`, '평면의 기울어진 네모 번호는 그 자리의 바닥과 지붕과 천장의 종류입니다. 바닥·지붕·천장 종류표는 이 묶음에 없습니다.');
+    say(plans && !!stairs, climbs, counts?.stairs, `평면의 두 겹 네모 번호는 계단과 경사로이고, 계단 상세도(${climbs?.no})에 같은 번호로 그렸습니다.`, '평면의 두 겹 네모 번호는 계단과 경사로입니다. 계단 상세도는 이 묶음에 없습니다.');
     say(plans && !!interiors, faces_, counts?.interiors, `평면의 방 안에 있는 물방울 표시는 그 방의 전개도(${faces_?.no})의 글자이고, 뾰족한 쪽이 그 그림이 보는 벽입니다.`, '평면의 방 안에 있는 물방울 표시는 그 방의 전개도의 글자입니다. 전개도는 이 묶음에 없습니다.');
+    const routes = tables.find((t) => t.which === 'walks');
+    say(plans && !!ways, routes, counts?.ways && { ...counts.ways, tight: 0, unseen: 0 }, `평면의 굵은 꺾은선은 방의 가장 먼 자리에서 나가는 길이고, 나가는 길의 표(${routes?.no})와 같습니다.`, '평면의 굵은 꺾은선은 방의 가장 먼 자리에서 나가는 길입니다. 나가는 길의 표는 이 묶음에 없습니다.');
     if (faces_ && doors) all.push(uiText(`전개도의 여섯모 번호도 창호표(${doors.no})의 것입니다.`));
     if (rooms && plans) all.push(uiText(`평면의 방 번호와 이름은 방 마감표(${rooms.no})와 같습니다.`));
     if (areas && rooms) all.push(uiText(`넓이 표(${areas.no})의 방 넓이의 합은 방 마감표(${rooms.no})의 바닥 넓이를 더한 것입니다.`));
@@ -414,14 +424,12 @@ export class DrawSet {
     const lead = list + (past?.sheet.pages.length ?? 0);
     const all = laid.leaves.length + tables.length;
     const info = (title: string, no: string): SheetInfo => ({ file, title, no, date, unit, ...(more ? { more } : {}) });
-    const empty: PlanCut = { z: 0, axis: 1, at: 0, elements: [], bounds: [0, 0, 0, 0], signs: [] };
     /** 여러 장이면 몇째 장인지 */
     const part = (i: number, n: number): string => (n > 1 ? ` (${i + 1}/${n})` : '');
     for (let n = 0; n < lead; n++) {
       if (on && !on(n)) continue;
       const [own, i, many, no, title] = n < list ? ([index, n, list, nos.index, uiText('도면 목록')] as const) : ([past!.sheet, n - list, lead - list, nos.changes, uiText('바뀐 곳의 목록')] as const);
-      const sheet = new Sheet(JoineryBoard.drawing(empty, unit.toMetre), { ...info(`${title}${part(i, many)}`, no), table: true }, set.type, empty);
-      put({ sheet, at: { paper: laid.paper, scale: 100, plan: empty }, among: { tones: [], rows: 0, middle: [0, 0], leaf: [n + 1, total] }, name: `${no} ${title}`, part: i, list: (page) => own.draw(page, i, (row) => starts[own === index ? order[row]! : row]!) }, n);
+      put({ ...blankLeaf(set.type, laid.paper, info(`${title}${part(i, many)}`, no), [n + 1, total]), name: `${no} ${title}`, part: i, list: (page) => own.draw(page, i, (row) => starts[own === index ? order[row]! : row]!) }, n);
       yield;
     }
     const shared = laid.leaves.length ? set.shared(laid) : null;
