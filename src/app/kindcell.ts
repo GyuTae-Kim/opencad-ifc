@@ -18,7 +18,7 @@ export interface KindCell {
   mark: string;
   /** 번호를 두르는 테두리(가운데와 글의 너비 · 높이) */
   plate: (x: number, y: number, wide: number, high: number) => PlanLine;
-  /** 모두 몇 개인지 */
+  /** 모두 몇 개인지(없으면 빈 글) */
   count: string;
   /** 그림과 표 사이의 글들 */
   rows: readonly string[];
@@ -61,7 +61,7 @@ export function kindCell({ id, layer, mark, plate, count, rows: said, whole = ''
       if (floor < cut - 1e-9) line([x, floor], [x + most, floor]);
       sign.lines.push(plate(x + pad + long / 2 + 0.8 * t, cut + 1.2 * t, long, t));
       text(mark, x + pad + 0.8 * t, cut + 1.2 * t);
-      text(count, x + most - pad - wide(count), cut + 1.2 * t);
+      if (count) text(count, x + most - pad - wide(count), cut + 1.2 * t);
       rows.forEach((r, i) => text(r, x + pad, floor - pad / 2 - (0.8 + 1.6 * i) * t));
       // 표
       let y = floor - pad - rows.length * 1.6 * t;

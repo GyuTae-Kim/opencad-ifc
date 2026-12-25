@@ -394,6 +394,9 @@ export function inUnits(p: PlanCut, k: number): PlanCut {
   });
   const signed = (list: readonly Sign[]): Sign[] => list.map((e) => ({ ...e, lines: lines(e.lines), texts: texts(e.texts) }));
   const out: PlanCut = { ...p, elements: p.elements.map((e) => ({ ...e, lines: lines(e.lines) })), ...(p.beyond ? { beyond: p.beyond.map((e) => ({ ...e, lines: lines(e.lines) })) } : {}), ...(p.swings ? { swings: p.swings.map((e) => ({ ...e, marks: e.marks!.map(lines) })) } : {}), ...(p.tags ? { tags: signed(p.tags) } : {}), signs: signed(p.signs!) };
+  // 넓이의 표(91차): 칠한 넓이와 파선
+  if (p.fills) out.fills = p.fills.map((e) => ({ ...e, regions: e.regions.map((r) => r.map((l) => l.map((v) => v / k))) }));
+  if (p.overhead) out.overhead = p.overhead.map((e) => ({ ...e, lines: lines(e.lines) }));
   if (p.cells) out.cells = p.cells.map((c) => ({ ...c, box: c.box.map((v) => v / k) as [number, number, number, number], ...(c.at ? { at: c.at.map((v) => v / k) as [number, number] } : {}) }));
   out.bounds = b;
   return out;

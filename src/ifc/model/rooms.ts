@@ -7,8 +7,10 @@
  * - 「Pset_SpaceCoveringRequirements」: FloorCovering · WallCovering · CeilingCovering · SkirtingBoard. 그 자리의 IfcCovering을 붙이지 않았을 때 쓰는 값이라, 붙인 마감 요소가 있으면 그것이 먼저다
  * - 「IfcCovering」 · 「IfcCoveringTypeEnum」: IfcRelCoversSpaces로 방에 붙이거나, 제 형상이 있으면 방에 담는다(IfcRelContainedInSpatialStructure). FLOORING 바닥 · CLADDING 벽 · CEILING 천장 · SKIRTINGBOARD 걸레받이
  * - 「IfcSpace」 · 「IfcSpaceTypeEnum」: 방은 IfcRelAggregates로 부분 방이나 방 묶음을 이룬다. 부분이 있는 방은 부분만 준다(같은 넓이를 두 번 더하지 않는다). GFA는 층마다 바깥벽까지 넣은 연면적이라 방이 아니다
+ * - 「Qto_BuildingStoreyBaseQuantities」(91차 — IFC4.3 판을 읽음): GrossFloorArea는 층의 벽 같은 구조가 차지한 데까지 넣은 바닥, NetFloorArea는 그것을 뺀 쓸 수 있는 바닥, GrossPerimeter는 바깥 둘레.
+ *   바깥벽의 어느 면까지인지는 적혀 있지 않다
  */
-import type { EntityStore, ExpressId, RoomCover, RoomFact, RoomList, RoomSaid } from '../../contracts';
+import type { EntityStore, ExpressId, FloorSaid, RoomCover, RoomFact, RoomList, RoomSaid } from '../../contracts';
 import type { GeomOptions } from '../geom';
 import { finePoints } from './joinery';
 import { kindOf } from './plansymbols';
@@ -29,6 +31,9 @@ const SAID: Readonly<Record<keyof RoomSaid, readonly string[]>> = {
 };
 const LENGTHS = new Set<string>(['around', 'skirt', 'height']);
 const SETS = ['Qto_SpaceBaseQuantities', 'BaseQuantities'];
+/** 층의 수량들 */
+const FLOOR_SETS = ['Qto_BuildingStoreyBaseQuantities', 'BaseQuantities'];
+const FLOOR_SAID = { gross: 'GrossFloorArea', net: 'NetFloorArea', around: 'GrossPerimeter' } as const;
 /** 마감의 자리마다 IfcCovering의 갈래와 방의 속성 이름 */
 const COVERS: Readonly<Record<keyof RoomCover, readonly [kind: string, prop: string]>> = {
   floor: ['FLOORING', 'FloorCovering'],
@@ -84,8 +89,18 @@ export function roomsOf(store: EntityStore, geom: GeomOptions): RoomList {
     return fills === 1 ? [] : [{ id, wall, fills }];
   });
   const made = holes.length ? finePoints(store, geom, holes.map((h) => h.id)) : [];
+  const floors = [...idsOf(store, 'IfcBuildingStorey')].flatMap((id) => {
+    const said: FloorSaid = {};
+    for (const [key, name] of Object.entries(FLOOR_SAID) as [keyof FloorSaid, string][]) {
+      const long = key === 'around';
+      const e = FLOOR_SETS.reduce((m, set) => m ?? propEntry(store, id, set, name), undefined as ReturnType<typeof propEntry>);
+      if (e && e.unitType === (long ? 'LENGTHUNIT' : 'AREAUNIT') && e.norm! > 0) said[key] = e.norm! * (long ? toMetre : area.toSI);
+    }
+    return Object.keys(said).length ? [{ id, said }] : [];
+  });
   return {
     rooms,
+    floors,
     parted: parted.size,
     gross: gross.length,
     holes: holes.flatMap(({ wall, fills }, i) => (made[i] ? [{ wall, fills, points: made[i] }] : [])),

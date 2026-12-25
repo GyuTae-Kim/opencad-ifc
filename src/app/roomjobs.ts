@@ -1,7 +1,7 @@
 /**
  * 방 마감표에 쓸 방들을 모은다(82차, 순수 — DOM 없음): 처음 연 파일과 보이는 겹친 파일의 방에 파일에 적힌 것과 형상과 든 층을 짝지어 잰다. 앱은 표를 고를 때만 받는다(roomdlg.ts). 재는 셈은 roomgauge.ts, 문과 창은 cutjobs.ts joineryIn
  */
-import type { ExpressId, RoomList } from '../contracts';
+import type { ExpressId, FloorSaid, RoomList } from '../contracts';
 import { floorsBy, joineryIn, type CutHost } from './cutjobs';
 import { pacer } from './dxf';
 import type { JoinerySurvey } from './joinery';
@@ -19,6 +19,8 @@ export interface RoomsFound {
   parted: number;
   gross: number;
   mute: readonly string[];
+  /** 층마다 파일에 적힌 넓이(91차) */
+  levels: readonly { id: ExpressId; said: FloorSaid }[];
 }
 /** 재며 담아 둘 것(89차 — 전개도): 방마다의 면, 방이 아닌 모든 요소, 문과 창을 이루는 부품에서 그 문이나 창으로 */
 export interface Around {
@@ -34,7 +36,7 @@ export async function roomsIn(host: CutHost, stopped: () => boolean, joinery: ty
   if (!own || stopped()) return null;
   const lists: (RoomList | null)[] = [own, ...more];
   const total = (key: 'parted' | 'gross'): number => lists.reduce((n, l) => n + (l?.[key] ?? 0), 0);
-  const base = { area: own.areaUnit, parted: total('parted'), gross: total('gross'), mute: over ? over.names.filter((_, i) => !more[i]) : [] };
+  const base = { area: own.areaUnit, parted: total('parted'), gross: total('gross'), levels: lists.flatMap((l, f) => (l?.floors ?? []).map(({ id, said }) => ({ id: drawnId(f, id), said }))), mute: over ? over.names.filter((_, i) => !more[i]) : [] };
   const facts = lists.flatMap((l, f) => (l?.rooms ?? []).map((fact) => ({ id: drawnId(f, fact.id), fact })));
   const none: JoinerySurvey = { kinds: [], of: new Map(), floors: [], tagged: {}, twins: 0 };
   if (!facts.length) return { ...base, rooms: [], gauges: new Map(), survey: none, twins: 0 };

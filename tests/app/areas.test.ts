@@ -1,0 +1,137 @@
+/**
+ * 층의 넓이(91차 — areajobs.ts · areagauge.ts · planarea.ts · areasheet.ts): 바깥벽의 바깥 면 · 중심선 · 안쪽 면으로 잰 넓이와 둘레, 뚫린 데 · 안마당 · 발코니 · 필로티. 답은 벽의 표에서 손으로 셈한 것이다.
+ * 도형만 넣는 것은 형상을 만들지 않아 빠르다. 파일부터 가는 길은 층마다 다른 꼴을 넣은 한 파일로 본다. 창은 planmore.test.ts
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { measureOf, outlineFloor, type Body } from '../../src/app/areagauge';
+import { areasMade } from '../../src/app/areadlg';
+import type { AreasFound } from '../../src/app/areajobs';
+import type { BoardMade } from '../../src/app/boarddlg';
+import { Counted } from '../../src/app/cutjobs';
+import { boardPdf } from '../../src/app/joinerydlg';
+import { Type } from '../../src/app/pdftext';
+import { areaOf, loopsIn, outlineOf, segsOf } from '../../src/app/planarea';
+import { toEnd } from '../../src/app/plancut';
+import { drive } from '../../src/app/sheetset';
+import { floorDiff } from '../../src/app/tablediff';
+import { Visibility } from '../../src/app/visibility';
+import { box, siteIfc, type Block, type P2 } from './areahouse';
+import { opened, type Opened } from './modelcheck';
+import { isText, readBook } from './pdfread';
+
+/** 네모의 고리(m) */
+const flat = (x: number, y: number, w: number, d: number): number[] => box(x, y, w, d).flat();
+const round = (v: number): number => Number(v.toFixed(4));
+
+it('겹친 도형들의 둘레: 더하고 빼고 겹친 데의 넓이가 손셈과 같다. 어긋난 변과 거의 겹친 변도 이어진다', () => {
+  const [a, b] = [segsOf(flat(0, 0, 4, 3)), segsOf(flat(3, 1, 4, 4))];
+  const by = (inside: (has: (g: number) => boolean) => boolean): number => round(areaOf(toEnd(outlineOf([a, b], inside))!));
+  expect([by((h) => h(0) || h(1)), by((h) => h(0) && h(1)), by((h) => h(0) && !h(1))]).toEqual([26, 2, 10]);
+  // 0.01 mm 어긋나 맞닿은 두 네모는 하나의 고리다
+  const near = [...segsOf(flat(0, 0, 2, 1)), ...segsOf(flat(2.00001, 0.00001, 2, 1))];
+  expect(loopsIn(toEnd(outlineOf([near], (h) => h(0)))!).map((l) => l.length / 2)).toEqual([4]);
+  // 속이 빈 고리: 바깥은 반시계, 구멍은 시계 방향
+  const ring = [...segsOf(flat(0, 0, 5, 5)), ...segsOf([1, 1, 1, 4, 4, 4, 4, 1])];
+  expect(loopsIn(toEnd(outlineOf([ring], (h) => h(0)))!).map((l) => round(areaOf(segsOf(l))))).toEqual([25, -9]);
+});
+
+describe('재는 선(10 × 8 m)', () => {
+  let id = 1;
+  const W = (...p: number[][]): Body => ({ id: id++, layer: 'IfcWall', regions: p.map((r) => [r]) });
+  const D = (r: number[], layer = 'IfcDoor'): Body => ({ id: id++, layer, regions: [[r]] });
+  /** 북 · 서 · 동의 벽 */
+  const rest = [W(flat(0, 7.8, 10, 0.2)), W(flat(0, 0.2, 0.2, 7.6)), W(flat(9.8, 0.2, 0.2, 7.6))];
+  const plain = [80, 9.8 * 7.8, 9.6 * 7.6];
+  it.each<[string, Body[], number[] | string]>([
+    ['맞댄 벽', [W(flat(0, 0, 10, 0.2)), ...rest], plain],
+    ['귀에서 서로 못 미친 벽', [W(flat(0.2, 0, 9.6, 0.2)), W(flat(0.2, 7.8, 9.6, 0.2)), ...rest.slice(1)], plain],
+    ['문과 귀의 창', [W(flat(0, 0, 2, 0.2), flat(3, 0, 5, 0.2)), rest[0]!, rest[1]!, W(flat(9.8, 2.2, 0.2, 5.6)), D(flat(2, 0.06, 1, 0.08)), D(flat(8, 0.06, 1.94, 0.08), 'IfcWindow'), D(flat(9.86, 0.06, 0.08, 2.14), 'IfcWindow')], plain],
+    ['기둥과 안벽과 날개벽', [W(flat(-1, 0, 12, 0.2)), ...rest, W(flat(4, 0.2, 0.1, 7.6)), D(flat(4.8, -0.1, 0.4, 0.4), 'IfcColumn')], plain],
+    ['한 직선에 두께가 둘(바뀌는 데를 안벽이 가림)', [W(flat(0, 0, 4, 0.3)), W(flat(4, 0, 6, 0.2)), ...rest, W(flat(3.9, 0.3, 0.3, 7.5))], [80, 9.8 * 7.8 - 3.9 * 0.05, 9.6 * 7.6 - 3.8 * 0.1]],
+    // 남쪽 벽의 가운데가 8 cm 나왔다: 속으로 갈수록 조금씩 좁은 세모가 더해진다
+    ['1°쯤 꺾인 벽', [W([0, 0, 5, -0.08, 5, 0.12, 0, 0.2]), W([5, -0.08, 10, 0, 10, 0.2, 5, 0.12]), ...rest], [80 + 5 * 0.08, 9.8 * 7.8 + 4.998 * 0.08, 9.6 * 7.6 + 4.992 * 0.08]],
+    ['2 mm 어긋난 두 벽', [W(flat(0, 0, 4, 0.2)), W(flat(4, -0.002, 6, 0.202)), ...rest], [80.012, 9.8 * 7.8 + 5.9 * 0.001, 9.6 * 7.6]],
+    ['틈을 두고 켜를 나눈 벽', [W(flat(0, 0, 10, 0.1)), W(flat(0.2, 0.15, 9.6, 0.15)), rest[0]!, W(flat(0, 0.1, 0.2, 7.7)), W(flat(9.8, 0.1, 0.2, 7.7))], [80, 9.8 * 7.75, 9.6 * 7.5]],
+    ['유리벽', [...rest.slice(0, 1), W(flat(0, 0, 0.2, 7.8)), W(flat(9.8, 0, 0.2, 7.8)), ...[0, 1, 2, 3, 4].map((i) => D(flat(0.25 + i * 1.92, 0.06, 1.87, 0.03), 'IfcPlate')), ...[0, 1, 2, 3, 4, 5].map((i) => D(flat(0.2 + i * 1.91, 0, 0.05, 0.15), 'IfcMember'))], [80, 9.8 * 7.825, 9.6 * 7.65]],
+    ['문만 있는 변', [W(flat(0, 0, 3, 0.2)), W(flat(0, 1.2, 3, 0.2)), W(flat(0, 0.2, 0.2, 1)), D(flat(2.9, 0.2, 0.08, 1))], [4.2, 2.85 * 1.2, 2.7]],
+    ['끊긴 벽', [W(flat(0, 0, 10, 0.2)), rest[0]!, rest[1]!, W(flat(9.8, 0.2, 0.2, 3))], 'open'],
+    ['벽이 없는 층', [D(flat(0, 0, 0.4, 0.4), 'IfcColumn')], 'none'],
+  ])('%s', (_, all, want) => {
+    const o = toEnd(outlineFloor(all, function* () { return true; }));
+    expect(typeof want === 'string' ? o.why : (o.why ?? o.lines.map((l) => round(measureOf(l).area)))).toEqual(typeof want === 'string' ? want : want.map(round));
+  });
+});
+
+/** 층마다 다른 꼴을 넣은 한 파일(mm). 층 사이는 넉넉히 띄운다 */
+const ring = (storey: number, x: number, y: number, w: number, d: number, t = 200): Block[] => [box(x, y, w, t), box(x, y + d - t, w, t), box(x, y + t, t, d - 2 * t), box(x + w - t, y + t, t, d - 2 * t)].map((r) => ({ storey, ring: r }));
+const slab = (storey: number, r: P2[], more: Partial<Block> = {}): Block => ({ storey, cls: 'SLAB', ring: r, z: -200, h: 200, pt: 'FLOOR', ...more });
+const room = (storey: number, r: P2[], name: string, long: string): Block => ({ storey, cls: 'SPACE', ring: r, h: 2600, name, long });
+const SITE = siteIfc(
+  {
+    storeys: [{ name: '지하', z: -4000 }, { name: '1층', z: 0 }, { name: '2층', z: 4000, said: { GrossFloorArea: 80, NetFloorArea: 50, GrossPerimeter: 35200 } }, { name: '3층', z: 8000 }],
+    blocks: [
+      // 벽이 이어지지 않은 층
+      ...ring(0, 0, 0, 10000, 8000).slice(1),
+      // 필로티: 3 × 3 m의 계단실과 기둥
+      ...ring(1, 0, 0, 3000, 3000), { storey: 1, cls: 'COLUMN', ring: box(9600, 7600, 400, 400) }, slab(1, box(0, 0, 10000, 8000)),
+      // 계단이 뚫린 바닥과 작은 구멍과 발코니, 방 둘
+      ...ring(2, 0, 0, 10000, 8000), slab(2, box(0, 0, 10000, 8000), { voids: [box(200, 5000, 2400, 2800), box(5000, 5000, 200, 200)] }), slab(2, box(2000, -1500, 4000, 1500)),
+      room(2, box(200, 200, 6000, 4800), '201', '거실'), room(2, box(6200, 200, 3600, 4800), '202', '복도'),
+      // 안마당: 지붕이 뚫렸다
+      ...ring(3, 0, 0, 10000, 8000), ...ring(3, 4000, 3000, 2400, 2400), slab(3, box(0, 0, 10000, 8000)), { storey: 3, cls: 'SLAB', pt: 'ROOF', ring: box(-500, -500, 11000, 9000), voids: [box(4000, 3000, 2400, 2400)], z: 2800, h: 200 },
+    ],
+  },
+  { turn: 20, at: [50000, 70000, 0] },
+);
+
+describe('파일에서', () => {
+  let o: Opened;
+  let found: AreasFound;
+  beforeAll(async () => {
+    o = await opened(SITE);
+    found = (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).areas(() => false))!;
+  });
+  afterAll(() => o.c.dispose());
+  const made = (groups?: Map<number, string>): BoardMade => areasMade(found, o.index.lengthUnit, undefined, groups) as BoardMade;
+
+  it('층마다의 넓이와 뚫린 데와 벽 밖의 바닥이 손셈과 같고, 이어지지 않은 층은 까닭만 준다', () => {
+    const sum = (l: readonly { area: number }[] | null): number | null => l && Number(l.reduce((s, p) => s + p.area, 0).toFixed(3));
+    expect(found.floors.map((f) => [f.floor.name, f.why ?? f.sizes!.map((s) => Number(s.area.toFixed(3))), sum(f.voids), sum(f.outside), sum(f.under), f.yards, f.small])).toEqual([
+      ['지하', 'open', null, 0, 0, 0, 0],
+      ['1층', [9, 7.84, 6.76], 0, 71, 71, 0, 0],
+      ['2층', [80, 76.44, 72.96], 6.72, 6, 0, 0, 1],
+      ['3층', [76, 71.6, 67.2], 0, 4, 0, 1, 0],
+    ]);
+    // 둘레는 안마당의 것까지
+    expect(found.floors[3]!.sizes!.map((s) => Number(s.around.toFixed(3)))).toEqual([44, 44, 44]);
+    // 위에서 본 것: 2층이 안마당을 덮는다. 지붕의 끝은 11 × 9 m이고 발코니는 그 밖으로 4 × 1 m 나온다
+    expect([Number(found.top!.bare.toFixed(3)), Number(found.top!.eaves.toFixed(3)), found.top!.sunk]).toEqual([80, 99 + 4, ['지하']]);
+  });
+
+  it('CSV의 합은 적은 값을 더한 것이고, 파일의 수량이 어느 기준과 같은지 말하고, 묶음마다 방을 더한다', () => {
+    const id = found.floors[2]!.rooms.find((r) => r.room.fact.name === '거실')!.room.id;
+    const csv = made(new Map([[id, '전용']])).board.csv();
+    const at = (name: string): number => csv[0]!.findIndex((h) => String(h).startsWith(name));
+    const rows = (kind: string) => csv.filter((r) => r[0] === kind);
+    expect(rows('층').map((r) => r[at('바깥 면 (')])).toEqual([null, 9, 80, 76]);
+    expect(['바깥 면 (', '중심선 (', '안쪽 면 (', '뚫린 데 (', '안쪽 면에서 뚫린', '벽 밖의', '위층 밑의'].map((n) => rows('합계')[0]![at(n)])).toEqual([165, 155.88, 146.92, 6.72, 140.2, 81, 71]);
+    expect(String(rows('층')[2]![at('비고')])).toMatch(/GrossFloorArea 80 m²와 같은 것: 바깥 면 · 파일의 NetFloorArea 50 m²와 같은 기준이 없음 · 파일의 GrossPerimeter 35200와 같은 것: 중심선의 둘레$/);
+    expect(rows('묶음').map((r) => [r[at('묶음')], r[at('방의 수')], r[at('방 넓이')]])).toEqual([['전용', 1, 28.8], ['묶지 않은 방', 1, 17.28]]);
+    expect(rows('방').map((r) => [r[at('번호')], r[at('묶음')]])).toEqual([['201', '전용'], ['202', '묶지 않은 방']]);
+  });
+
+  it('PDF의 쪽에 층마다의 줄과 재는 선의 그림이 있다. 앞 판과는 층끼리 견준다', async () => {
+    const { board, place } = made();
+    const type = new Type(null);
+    const placed = (await drive(place(type, { paper: 'A3', way: 'wide', scale: 0 }), () => false))!;
+    const { pages } = readBook(await (await drive(boardPdf(placed, type, { name: '집.ifc', unit: o.index.lengthUnit }, '2026-12-26', 'T'), () => false)).text());
+    const words = pages.flatMap((p) => p.marks.filter(isText).map((t) => t.text));
+    // 합은 층마다의 표에 한 번, 층의 값은 표와 그림 밑에 한 번씩
+    expect([words.filter((t) => t === '165').length, words.filter((t) => t === '76.44').length]).toEqual([1, 2]);
+    // 칠한 넓이는 잰 층 셋에 셋씩이다
+    expect(placed.pages.reduce((n, p) => n + (p.fills?.length ?? 0), 0)).toBe(9);
+    const now = { csv: board.csv(), ids: (board as unknown as { ids: { floor: string; key: string }[] }).ids };
+    const was = { ...now, csv: now.csv.map((r) => (r[0] === '층' && r[2] === '2층' ? r.map((v) => (v === 80 ? 70 : v)) : r)) };
+    expect(floorDiff(now, was, (f) => f).changes).toEqual([{ key: '2층', what: '2층', how: expect.stringContaining('바깥 면 (m²): 70 → 80') }]);
+  });
+});

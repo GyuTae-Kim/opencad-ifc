@@ -7,18 +7,21 @@
  * - 자른 선, 너머의 선, 위쪽의 파선은 따로 견준다: 절단 높이 아래로 낮아진 벽은 같은 자리에 있어도 다르게 보인다
  * - 크기는 그대로이고 옮겨지기만 한 것은 남은 토막만이 아니라 앞뒤의 윤곽을 다 두른다: 식탁을 100 mm 옮기면 앞뒤의 변만 달라져 구름이 둘로 갈렸다
  * - 구름은 달라진 선을 따라간다: 종이의 2 mm 칸으로 나눠 달라진 선이 지나는 칸과 그 곁의 칸을 한 덩어리로 묶고 그 둘레를 5 mm쯤의 호로 두른다. 6 mm 안의 것끼리 한 구름이 된다.
- *   큰 지붕의 처마처럼 둘러선 것은 둘러선 대로 두르므로, 그 안의 그대로인 데를 덮지 않는다
+ *   큰 지붕의 처마처럼 둘러선 것은 둘러선 대로 두르므로, 그 안의 그대로인 데를 덮지 않는다. 안에 선도 글도 없으면 안쪽은 두르지 않는다
+ * - 글(91차): 구름의 둘레가 치수나 방의 글, 번호의 테두리를 호 하나(5 mm)보다 길게 지나면 그 글을 다 안는 데까지 구름을 키운다. 짧게 지나거나, 키우면 다른 구름과 붙거나, 글이 구름보다 넓으면 글의 자리만큼 둘레를 비운다.
+ *   빠진 것의 파선도 글의 자리에서는 비운다. 키우기만 하므로 둘러야 할 것이 구름 밖으로 나가지 않는다
  * - 개구부에 꼭 맞는 문과 창은 정면에서 제 겉선이 개구부의 변과 겹쳐 한 번만 그려지고 그 선은 벽의 것이다. 그런 문과 창은 끼운 벽의 달라진 선이 그 둘레에 있으면 함께 적는다
  * - 빠진 것은 앞 판의 자리에 파선으로 그린다. 옮긴 것은 앞 자리와 지금 자리를 함께 두르고, 멀리 옮겨 앞 자리의 구름이 따로 떨어지면 그 속에 앞 판의 선을 파선으로 그린다(빈 구름이 되지 않게)
  * - 결정(2026-12-25): 0.5 mm 안은 같은 선이다. 그물이 float32라 그 아래는 도면에서 가릴 수 없다. 그보다 작게 달라진 것은 목록에만 적는다
- * - 일의 양: 달라진 요소의 토막마다 그 곁에 있는 앞 판의 달라진 토막, 달라진 선이 지나는 칸의 수, 구름마다 도면의 토막의 수
+ * - 일의 양: 달라진 요소의 토막마다 그 곁에 있는 앞 판의 달라진 토막, 달라진 선이 지나는 칸의 수(글을 안으려고 키웠으면 한 번 더), 구름마다 도면의 토막의 수
  */
 import type { ExpressId } from '../contracts';
 import { DIM } from './chains';
 import type { Drawing, DrawingCounts, Dressed } from './dxf';
 import { DRAWING_AXES, drawingSign, growBounds, toEnd, type CutOptions, type Paced, type PlanCut, type PlanLine } from './plancut';
 import { PLAIN, type Lettering, type TextLine } from './roomtext';
-import { boxOf, Near, within, type Box } from './shelf';
+import { inLoop } from './beyond';
+import { boxOf, Near, Shelf, within, type Box } from './shelf';
 import { intoFrame } from './turnedcut';
 
 type P2 = [number, number];
@@ -59,6 +62,8 @@ const NEXT = 0.1;
 const CELL = 0.16;
 const CHORD = 2.5;
 const HOLE = 150;
+/** 글의 자리에서 비우는 여유(칸의 비 — 0.3 mm) */
+const ROOM = 0.15;
 
 const segsOf = ({ points: p, closed }: PlanLine, k: number, put: (s: [number, number, number, number]) => void): void => {
   for (let i = closed ? 0 : 2; i < p.length; i += 2) {
@@ -183,11 +188,12 @@ interface Blob {
   rows: number[];
   was?: Trace[];
 }
-/** 달라진 토막들을 가까운 것끼리 묶은 덩어리마다: 둘레의 고리들(m — 바깥은 반시계, 큰 구멍은 시계 방향)과 거기 든 줄들. size는 글자의 배율(Lettering) */
-export function blobsOf(traces: readonly Trace[], size: number): Blob[] {
+const STEP = 2 ** 26;
+const cellKey = (x: number, y: number): number => (x + STEP / 2) * STEP + y + STEP / 2;
+/** 달라진 토막들을 가까운 것끼리 묶은 덩어리마다: 둘레의 고리들(m — 바깥은 반시계, 큰 구멍은 시계 방향)과 거기 든 줄들. size는 글자의 배율(Lettering), texts는 둘레가 지나지 않을 글의 상자들(m) */
+export function blobsOf(traces: readonly Trace[], size: number, texts: readonly Box[] = []): Blob[] {
   const cell = CELL * size;
-  const STEP = 2 ** 26;
-  const key = (x: number, y: number): number => (x + STEP / 2) * STEP + y + STEP / 2;
+  const key = cellKey;
   const near = new Set<number>();
   /** 토막이 지나는 칸마다 그 토막들의 차례 */
   const core = new Map<number, Set<number>>();
@@ -205,9 +211,40 @@ export function blobsOf(traces: readonly Trace[], size: number): Blob[] {
       for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) near.add(key(x + dx, y + dy));
     }
   }
+  const got = rimmed(near, core, traces, cell);
+  if (!texts.length) return got.blobs;
+  const shelf = new Shelf<Box>();
+  for (const b of texts) shelf.add(b, b);
+  const owner = new Map(got.cells.flatMap((l, i) => l.map((at) => [at, i] as const)));
+  const size0 = near.size;
+  for (const [i, { loops }] of got.blobs.entries())
+    for (const b of crossedBy(loops.map((l) => scallop(l, size)), shelf, ROOM * cell, CHORD * cell)) {
+      const [x0, y0, x1, y1] = b.map((v, n) => Math.floor(v / cell) + (n < 2 ? -1 : 1)) as Box;
+      const more: number[] = [];
+      let apart = true;
+      for (let x = x0 - 1; x <= x1 + 1 && apart; x++)
+        for (let y = y0 - 1; y <= y1 + 1 && apart; y++) {
+          const at = owner.get(key(x, y));
+          apart = at === undefined || at === i;
+          if (at === undefined && x >= x0 && x <= x1 && y >= y0 && y <= y1) more.push(key(x, y));
+        }
+      if (apart && more.length <= got.cells[i]!.length) for (const at of more) (near.add(at), owner.set(at, i));
+    }
+  return near.size > size0 ? rimmed(near, core, traces, cell).blobs : got.blobs;
+}
+/** 선들이 most보다 길게 지나는 글의 상자들(사방으로 more만큼 넓혀서) */
+function crossedBy(lines: readonly PlanLine[], shelf: Shelf<Box>, more: number, most: number): Box[] {
+  const long = new Map<Box, number>();
+  for (const l of lines) segsOf(l, 1, (s) => void shelf.some(wider(boxOf(s), more), (b) => ((w) => (w && long.set(b, (long.get(b) ?? 0) + (w[1] - w[0]) * Math.hypot(s[2] - s[0], s[3] - s[1])), false))(within(s, 0, wider(b, more)))));
+  return [...long].flatMap(([b, v]) => (v > most ? [b] : []));
+}
+const wider = ([a, b, c, d]: Box, by: number): Box => [a - by, b - by, c + by, d + by];
+/** 칸들을 이어진 것끼리 나누고 그 둘레를 두른 것과, 덩어리마다의 칸들 */
+function rimmed(near: ReadonlySet<number>, core: ReadonlyMap<number, ReadonlySet<number>>, traces: readonly Trace[], cell: number): { blobs: Blob[]; cells: number[][] } {
+  const key = cellKey;
   const sides = [[1, 0], [0, 1], [-1, 0], [0, -1]] as const;
   const seen = new Set<number>();
-  const out: Blob[] = [];
+  const out: (Blob & { cells: number[] })[] = [];
   for (const start of near) {
     if (seen.has(start)) continue;
     seen.add(start);
@@ -249,17 +286,45 @@ export function blobsOf(traces: readonly Trace[], size: number): Blob[] {
           const turn = next.findIndex((n) => n === (s + 1) % 4);
           s = next.splice(turn < 0 ? 0 : turn, 1)[0]!;
         }
-        const area = loop.reduce((sum, a, i) => ((b) => sum + a[0] * b[1] - b[0] * a[1])(loop[(i + 1) % loop.length]!), 0) / 2;
+        const area = areaOf(loop);
         if (area > 0 || -area > HOLE * cell * cell) loops.push(loop);
       }
     const list = [...held].map((i) => traces[i]!);
-    out.push({ loops, rows: [...new Set(list.map((t) => t.row))].sort((a, b) => a - b), ...(list.every((t) => t.old) ? { was: list } : {}) });
+    out.push({ cells: own, loops, rows: [...new Set(list.map((t) => t.row))].sort((a, b) => a - b), ...(list.every((t) => t.old) ? { was: list } : {}) });
   }
   // 위에서 아래로, 왼쪽에서 오른쪽으로(5 cm까지 같은 높이면 같은 줄)
   const top = (b: (typeof out)[number]): P2 => ((box) => [box[0], -box[3]])(boxOf(b.loops.flat(2)));
-  return out.map((b) => ({ b, at: top(b) })).sort((p, q) => (Math.abs(p.at[1] - q.at[1]) > cell * 4 ? p.at[1] - q.at[1] : p.at[0] - q.at[0])).map((x) => x.b);
+  const list = out.map((b) => ({ b, at: top(b) })).sort((p, q) => (Math.abs(p.at[1] - q.at[1]) > cell * 4 ? p.at[1] - q.at[1] : p.at[0] - q.at[0])).map((x) => x.b);
+  return { blobs: list.map(({ cells: _, ...b }) => b), cells: list.map((b) => b.cells) };
+}
+/** 선들에서 글의 상자들(사방으로 more만큼 넓혀서) 속을 지나는 데를 비운 것. 지나지 않는 선은 그대로다(상자도 선도 같은 단위). 비우고 남은 토막 가운데 least보다 짧은 것은 뺀다 */
+export function clearOf(lines: readonly PlanLine[], texts: Shelf<Box>, more = 0, least = 0): PlanLine[] {
+  return lines.flatMap((l) => {
+    const out: number[][] = [];
+    /** 비운 데가 있는지와, 앞 토막의 끝까지 그렸는지 */
+    let [cut, on] = [false, false];
+    segsOf(l, 1, (s) => {
+      const gaps: P2[] = [];
+      texts.some(wider(boxOf(s), more), (b) => ((w) => (w && gaps.push(w), false))(within(s, 0, wider(b, more))));
+      const at = (t: number): P2 => [s[0] + (s[2] - s[0]) * t, s[1] + (s[3] - s[1]) * t];
+      let from = 0;
+      for (const [a, b] of [...gaps.sort((p, q) => p[0] - q[0]), [1, 1] as P2]) {
+        if (a > from) {
+          if (on && !from) out.at(-1)!.push(...at(a));
+          else out.push([...at(from), ...at(a)]);
+        }
+        from = Math.max(from, b);
+        on = a === 1;
+      }
+      cut ||= gaps.length > 0;
+      on &&= !gaps.some((g) => g[1] === 1);
+    });
+    const long = (p: readonly number[]): number => p.reduce((s, v, i) => (i % 2 && i > 2 ? s + Math.hypot(v - p[i - 2]!, p[i - 1]! - p[i - 3]!) : s), 0);
+    return cut ? out.flatMap((points) => (least && long(points) < least ? [] : [{ points, closed: false }])) : [l];
+  });
 }
 
+const areaOf = (loop: readonly P2[]): number => loop.reduce((sum, a, i) => ((b) => sum + a[0] * b[1] - b[0] * a[1])(loop[(i + 1) % loop.length]!), 0) / 2;
 /** 고리를 따라 바깥으로 부푼 호들(m). chord는 호의 현이 묶는 칸의 몇 배인지 */
 export function scallop(loop: readonly P2[], size: number, chord = CHORD): PlanLine {
   const cell = CELL * size;
@@ -290,14 +355,24 @@ export const delta = (x: number, y: number, wide: number, high: number): PlanLin
 /** 번호의 글의 크기: 세 자리까지 들어가는 너비로 잡아 둔다 */
 const DIGITS = '000';
 
-/** 덩어리들에 구름과 번호를 놓는다(도면의 단위로). texts는 비킬 글의 상자들, lines는 되도록 비킬 토막들, room은 번호가 벗어나지 않을 네모(전개도의 칸)(m) */
+/** 덩어리들에 구름과 번호를 놓는다(도면의 단위로). texts는 비킬 글의 상자들(둘레가 지나면 그만큼 비운다), lines는 되도록 비킬 토막들, room은 번호가 벗어나지 않을 네모(전개도의 칸)(m) */
 export function cloudsOver(blobs: ReturnType<typeof blobsOf>, pen: Lettering, k: number, texts: readonly Box[], lines: readonly number[], room?: Box): Cloud[] {
   const t = DIM * pen.size * 0.9;
   const wide = pen.wide(DIGITS) * t;
   const taken = [...texts];
   const meets = (a: Box, b: Box): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
   const boxAt = (x: number, y: number): Box => boxOf(delta(x, y, wide, t).points);
-  const shapes = blobs.map(({ loops }) => loops.map((l) => scallop(l, pen.size)));
+  // 안쪽 고리는 그 안에 그대로인 것이 있을 때만
+  const holds = (loop: readonly P2[]): boolean => {
+    const [p, b] = [loop.flat(), boxOf(loop.flat())];
+    const on = (x: number, y: number): boolean => x > b[0] && x < b[2] && y > b[1] && y < b[3] && inLoop(p, x, y);
+    if (texts.some((t) => on((t[0] + t[2]) / 2, (t[1] + t[3]) / 2))) return true;
+    for (let i = 0; i + 3 < lines.length; i += 4) if (on((lines[i]! + lines[i + 2]!) / 2, (lines[i + 1]! + lines[i + 3]!) / 2)) return true;
+    return false;
+  };
+  const shapes = blobs.map(({ loops }) => loops.flatMap((l) => (areaOf(l) > 0 || holds(l) ? [scallop(l, pen.size)] : [])));
+  const shelf = new Shelf<Box>();
+  for (const b of texts) shelf.add(b, b);
   const rims = shapes.map((l) => l.flatMap((s) => s.points));
   const alls = rims.map(boxOf);
   return blobs.map(({ rows, was }, i): Cloud => {
@@ -331,7 +406,7 @@ export function cloudsOver(blobs: ReturnType<typeof blobsOf>, pen: Lettering, k:
     const { x, y } = best!;
     taken.push(boxAt(x, y));
     const down = (p: readonly number[]): number[] => p.map((v) => v / k);
-    return { lines: [...shapes[i]!, delta(x, y, wide, t)].map((l) => ({ points: down(l.points), closed: true })), text: { text: '', x: x / k, y: y / k, height: t / k, width: wide / k }, rows, ...(was ? { was: was.map((x) => ({ points: down(x.seg), closed: false })) } : {}) };
+    return { lines: [...clearOf(shapes[i]!, shelf, ROOM * CELL * pen.size, CELL * pen.size), delta(x, y, wide, t)].map((l) => ({ points: down(l.points), closed: l.closed })), text: { text: '', x: x / k, y: y / k, height: t / k, width: wide / k }, rows, ...(was ? { was: was.map((x) => ({ points: down(x.seg), closed: false })) } : {}) };
   });
 }
 
@@ -340,8 +415,22 @@ const boxText = (l: TextLine, k: number): Box => {
   return [(l.x - w / 2) * k, (l.y - h / 2) * k, (l.x + w / 2) * k, (l.y + h / 2) * k];
 };
 const ring = ([a, b, c, d]: Box, row: number): Trace[] => [[a, b, c, b], [c, b, c, d], [c, d, a, d], [a, d, a, b]].map((seg) => ({ seg: seg as [number, number, number, number], row }));
-/** 도면의 모든 글 */
-const textsIn = (p: PlanCut): TextLine[] => [...(p.rooms ?? []).flatMap((e) => e.lines), ...(p.grids ?? []).flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(p.dims?.texts ?? []), ...(p.inner?.texts ?? []), ...[...(p.tags ?? []), ...(p.signs ?? [])].flatMap((e) => e.texts), ...(p.levels?.texts ?? [])];
+/** 구름이 지나지 않을 글의 자리들(m): 방의 글은 줄을 모두 묶어서, 번호와 표시는 그 테두리까지 */
+export function spotsOf(p: Pick<PlanCut, 'rooms' | 'grids' | 'dims' | 'inner' | 'tags' | 'signs' | 'levels'>, k: number): Box[] {
+  const framed = ({ lines, texts }: { lines: readonly PlanLine[]; texts: readonly TextLine[] }): Box[] => {
+    const rims = lines.flatMap((l) => (l.closed ? [boxOf(l.points)] : []));
+    return texts.map((l) => {
+      const [t, h] = [boxText(l, 1), 3 * l.height];
+      const rim = rims.find((r) => r[0] < l.x && r[2] > l.x && r[1] < l.y && r[3] > l.y && r[2] - r[0] < t[2] - t[0] + h && r[3] - r[1] < t[3] - t[1] + h);
+      return (rim ? boxOf([...t, ...rim]) : t).map((v) => v * k) as Box;
+    });
+  };
+  return [
+    ...(p.rooms ?? []).map((e) => boxOf(e.lines.flatMap((l) => boxText(l, k)))),
+    ...[...(p.grids ?? []).flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(p.dims?.texts ?? []), ...(p.inner?.texts ?? []), ...(p.levels?.texts ?? [])].map((l) => boxText(l, k)),
+    ...[...(p.tags ?? []), ...(p.signs ?? [])].flatMap(framed),
+  ];
+}
 const wordsOf = (p: PlanCut | undefined): Map<ExpressId, TextLine[]> => new Map((p?.rooms ?? []).map((r) => [r.id, r.lines]));
 
 /** 제 토막이 하나도 없는 문과 창에, 그 둘레에 있는 벽의 토막들을(맨 위 주석) */
@@ -405,15 +494,23 @@ export function* revised(d: Drawing, was: Drawing | null, of: Changed): Paced<Re
       const more: Trace[] = [];
       for (const r of got.plan.rooms ?? []) if (rooms.has(r.id)) for (const l of r.lines) more.push(...ring(boxText(l, k), rooms.get(r.id)!));
       for (const l of got.plan.levels?.texts ?? []) if (levels.has(l.text)) more.push(...ring(boxText(l, k), levels.get(l.text)!));
-      const clouds = cloudsOver(blobsOf([...traces, ...more], letters.size), letters, k, textsIn(got.plan).map((l) => boxText(l, k)), lines);
+      const spots = spotsOf(got.plan, k);
+      const clouds = cloudsOver(blobsOf([...traces, ...more], letters.size, spots), letters, k, spots, lines);
       const b: [number, number, number, number] = [...got.plan.bounds!];
-      const dashed = [...lost, ...leftIn(clouds, of.gone)];
+      const dashed = cleared([...lost, ...leftIn(clouds, of.gone)], spots, k);
       for (const l of [...dashed, ...clouds.flatMap((c) => c.lines)]) growBounds(b, l.points);
       const counts: DrawingCounts = { ...got.counts, clouds: clouds.map(({ rows, was }) => ({ rows, ...(was ? { was: true as const } : {}) })) };
       return { plan: { ...got.plan, ...(clouds.length ? { clouds } : {}), ...(dashed.length ? { lost: dashed } : {}), bounds: b }, counts };
     },
   };
   return drawing;
+}
+/** 앞 판의 선들(도면의 단위)에서 글의 자리(m)를 비운 것 */
+export function cleared(lines: readonly PlanLine[], spots: readonly Box[], k: number): PlanLine[] {
+  const shelf = new Shelf<Box>();
+  for (const b of spots) shelf.add(b, b);
+  const by = (l: readonly PlanLine[], f: number): PlanLine[] => l.map((x) => ({ ...x, points: x.points.map((v) => v * f) }));
+  return lines.length && spots.length ? by(clearOf(by(lines, k), shelf), 1 / k) : [...lines];
 }
 /** 앞 자리만 두른 구름들 속의 선들. 빠진 것이 든 구름에는 그 선이 이미 있다(창을 없앤 벽의 개구부는 창과 같은 자리다) */
 export const leftIn = (clouds: readonly Cloud[], gone: ReadonlySet<number>): PlanLine[] => clouds.flatMap((c) => (c.was && !c.rows.some((r) => gone.has(r)) ? c.was : []));

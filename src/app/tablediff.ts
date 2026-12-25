@@ -120,6 +120,26 @@ export function marksOver(now: ReadonlyMap<ExpressId, string>, was: ReadonlyMap<
   for (const [id, m] of now) ((o) => o !== undefined && ((v) => v.set(m, (v.get(m) ?? 0) + 1))(votes.get(o) ?? votes.set(o, new Map()).get(o)!))(was.get(pairs.get(id) ?? -1));
   return new Map([...votes].map(([o, v]) => [o, [...v].sort((p, q) => q[1] - p[1])[0]![0]]));
 }
+/** 넓이의 표끼리(91차): 층마다 한 줄. ids는 CSV에서 층의 줄의 차례대로, 층과 그 칸의 열쇠. mate는 앞 판에서 짝인 층 */
+export function floorDiff(now: { csv: Csv; ids: readonly { floor: string; key: string }[] }, was: { csv: Csv; ids: readonly { floor: string; key: string }[] }, mate: (floor: string) => string | undefined): TableDiff {
+  const [head, oldHead] = [now.csv[0]!, was.csv[0]!];
+  const rows = ({ csv, ids }: typeof now): { floor: string; key: string; r: Csv[number] }[] => csv.slice(1).filter((r) => r[0] === uiText('층')).map((r, i) => ({ ...ids[i]!, r }));
+  const [a, b] = [rows(now), rows(was)];
+  const met = new Set<string>();
+  const changes: TableChange[] = [];
+  for (const { floor, key, r } of a) {
+    const old = b.find((x) => x.floor === mate(floor));
+    if (!old) {
+      changes.push({ key, what: key, how: uiText('더해진 것') });
+      continue;
+    }
+    met.add(old.floor);
+    const how = cellsApart(head, r, oldHead, old.r, new Set([uiText('비고')]));
+    if (how.length) changes.push({ key, what: key, how: how.slice(0, 6).join(' · ') });
+  }
+  for (const { floor, key } of b) if (!met.has(floor)) changes.push({ what: key, how: uiText('빠진 것') });
+  return { changes, renamed: [] };
+}
 /** 마감표끼리: 방마다 한 줄(ids는 CSV에서 방의 줄의 차례대로) */
 export function roomDiff(now: { csv: Csv; ids: readonly ExpressId[] }, was: { csv: Csv; ids: readonly ExpressId[] }, pairs: ReadonlyMap<ExpressId, ExpressId>, marks: ReadonlyMap<string, string>): TableDiff {
   const [head, oldHead] = [now.csv[0]!, was.csv[0]!];

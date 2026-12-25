@@ -47,6 +47,8 @@ export interface BoardMade extends Made {
   pen?: Lettering;
   /** 일부만 골라 저장할 수 있는 표(89차 — 전개도의 방): 고르는 칸의 이름과 고를 것들, i째만의 표 */
   parts?: { label: string; names: readonly string[]; only(i: number): BoardMade };
+  /** 표에 넣을 것을 더 고르는 칸(91차 — 방의 묶음). 고르면 다시 지은 표를 redo에 준다 */
+  panel?: (redo: (made: BoardMade) => void) => HTMLElement;
 }
 export interface BoardPlan {
   title: string;
@@ -122,7 +124,14 @@ export function boardDialog({ name, drafts, alive, notify, memo, ...cut }: Board
         if (stopped()) return failed(stopped, null);
         if ('why' in found) return say(['form-error', found.why]);
         made = found;
-        const { parts } = found;
+        const { parts, panel } = found;
+        if (panel)
+          partly.append(
+            panel((next) => {
+              made = next;
+              void update();
+            }),
+          );
         if (parts && parts.names.length > 1) {
           const [el, row] = pick(parts.label, [], '');
           el.append(...parts.names.map((text, i) => h('option', { value: String(i), translate: 'no' }, data(text))));

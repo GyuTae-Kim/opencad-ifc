@@ -239,8 +239,12 @@ export interface RoomList {
   gross: number;
   /** 벽의 개구부 가운데 문이나 창이 하나만 끼워지지 않은 것: 그 벽과 끼워진 것의 수, 점들(장면 좌표 m — x, y, z 차례) */
   holes: { wall: ExpressId; fills: number; points: number[] }[];
+  /** 층마다 파일에 적힌 넓이와 둘레(91차 — Qto_BuildingStoreyBaseQuantities. m² · m). 적힌 층만 */
+  floors: { id: ExpressId; said: FloorSaid }[];
   areaUnit: { symbol: string; toSI: number };
 }
+/** 층에 적힌 수량: 구조가 차지한 데까지 넣은 바닥(GrossFloorArea) · 뺀 바닥(NetFloorArea) · 둘레(GrossPerimeter) */
+export type FloorSaid = Partial<Record<'gross' | 'net' | 'around', number>>;
 
 /** 층 평면 DXF의 덧그림 자료(20차) */
 export interface PlanSymbols {
