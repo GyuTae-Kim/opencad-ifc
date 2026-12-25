@@ -18,7 +18,7 @@ import { batchTransfers, buildSlice, Crew, crewSize, mapsOf, unitsOf } from './c
 import type { QuantityBook } from './quantity';
 
 type IdsQuery = Extract<Query, { q: 'idsFind' | 'idsCheck' }>;
-type MeasureQuery = Extract<Query, { q: 'measure' | 'overlap' | 'solids' | 'layers' }>;
+type MeasureQuery = Extract<Query, { q: 'measure' | 'overlap' | 'solids' | 'layers' | 'walls' }>;
 type MergeQuery = Extract<Query, { q: 'merge' }>;
 type ExtrasQuery = Extract<Query, { q: 'extras' | 'joinery' | 'rooms' | 'planSymbols' }>;
 export type Post = (msg: FromModel | FromGeom, transfer?: Transferable[]) => void;
@@ -90,7 +90,7 @@ export class ModelSession {
           }
         case 'query': {
           const { q } = msg;
-          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' || q.q === 'overlap' || q.q === 'solids' || q.q === 'layers' ? await this.measure(q) : q.q === 'merge' ? await this.merge(q) : q.q === 'extras' ? await this.extras(q) : q.q === 'joinery' ? await this.joinery() : q.q === 'rooms' ? await this.rooms() : q.q === 'planSymbols' ? await this.symbols(q.ids) : ((await this.gauged(q)) ?? this.query(q));
+          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' || q.q === 'overlap' || q.q === 'solids' || q.q === 'layers' || q.q === 'walls' ? await this.measure(q) : q.q === 'merge' ? await this.merge(q) : q.q === 'extras' ? await this.extras(q) : q.q === 'joinery' ? await this.joinery() : q.q === 'rooms' ? await this.rooms() : q.q === 'planSymbols' ? await this.symbols(q.ids) : ((await this.gauged(q)) ?? this.query(q));
           return this.post({ t: 'result', req, value }, q.q === 'meshes' ? batchTransfers(value as GeometryBatch) : transfersOf(this.lastTransfer));
         }
         case 'edit':
@@ -349,7 +349,7 @@ export class ModelSession {
   }
   private async measure(q: MeasureQuery): Promise<unknown> {
     const book = await this.book();
-    return q.q === 'overlap' ? book.overlap(q.ids, q.lines) : q.q === 'solids' ? book.solids(q.ids) : q.q === 'layers' ? book.layers(q.ids) : (book.step(q.ids, q.split) ?? book.answer(q.ids));
+    return q.q === 'overlap' ? book.overlap(q.ids, q.lines) : q.q === 'solids' ? book.solids(q.ids) : q.q === 'layers' ? book.layers(q.ids) : q.q === 'walls' ? book.walls() : (book.step(q.ids, q.split) ?? book.answer(q.ids));
   }
   /** 형상 경로가 든 일람표·색칠과 재질마다 나눈 일람표(56차)면 그 요소들을 먼저 셈한다. 다 셈하기 전이면 그 진행(Measuring) */
   private async gauged(q: Exclude<Query, IdsQuery | MeasureQuery | MergeQuery | ExtrasQuery>): Promise<unknown> {

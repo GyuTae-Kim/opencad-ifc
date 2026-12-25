@@ -1,39 +1,18 @@
 /**
- * 「방 마감표 저장(PDF·DXF·CSV)」의 창(82차). 누를 때 나눠 받는다. 방을 재는 것은 roomgauge.ts, 표를 놓는 것은 roomsheet.ts, 용지의 테두리와 표제란은 sheet.ts.
- * 창을 열면 바로 방을 재고, 무엇을 재었는지와 파일에 적힌 값과 다른 것을 저장하기 전에 말한다. 파일 형식을 바꿔도 다시 재지 않는다. 표에는 축척이 없어 용지와 방향만 고른다
+ * 「방 마감표 저장(PDF·DXF·CSV)」의 창(82차). 누를 때 나눠 받는다. 창은 boarddlg.ts, 방을 재는 것은 roomgauge.ts, 표를 놓는 것은 roomsheet.ts.
+ * 표에는 축척이 없어 용지와 방향만 고른다
  */
-import { trackExport } from 'opencad-site-kit/analytics';
 import type { ModelIndexData } from '../contracts';
-import { saveErrorText } from './client';
-import { csvBlob, exportName, toCsv } from './csv';
-import { filesOf, type CutHost } from './cutjobs';
-import { data, dialogFrame, h, openDialog, type ToastKind } from './dom';
-import type { Drafts } from './drawfiles';
-import { planDxf } from './dxf';
+import { boardDialog, type BoardApp, type BoardMemo } from './boarddlg';
 import { isFoot, sayer } from './footinch';
 import { fmtCount, fmtLength } from './format';
-import { inker } from './glyphink';
-import { boardPdf, type Placed } from './joinerydlg';
-import { BOARD_PEN } from './joinerysheet';
-import { Type } from './pdftext';
+import type { Placed } from './joinerydlg';
+import type { Type } from './pdftext';
 import { fileOf } from './plancut';
 import { roomsIn, type RoomsFound } from './roomjobs';
 import { RoomBoard } from './roomsheet';
-import { saveBlob } from './save';
-import { uiText } from './screen';
-import { PAPERS, papersOf, Sheet, type SheetAsk, type Steps } from './sheet';
-import { today } from './sheetdlg';
-import { drive } from './sheetset';
-import './sheetdlg.css';
+import { papersOf, Sheet, type SheetAsk, type Steps } from './sheet';
 
-type Form = 'pdf' | 'dxf' | 'csv';
-interface Ask extends Pick<SheetAsk, 'paper' | 'way'> {
-  form: Form;
-}
-/** 지난번에 고른 것(화면을 닫을 때까지 앱이 들고 있는다) */
-export interface RoomsMemo {
-  choice?: Ask;
-}
 /** 파일 이름의 꼬리 */
 const ROOMS_TAIL = 'room-finish-schedule';
 /** 방이 하나도 없을 때와, 물을 수 없을 때 */
@@ -60,7 +39,7 @@ export function roomsText(c: RoomBoard['counts'], found: RoomsFound, unit: Model
 }
 
 /** 이 용지에서 장수가 가장 적은 방향으로. 어느 쪽으로도 들어가지 않으면 null */
-export function* placeRooms(board: RoomBoard, type: Type, ask: Pick<Ask, 'paper' | 'way'>): Steps<Placed | null> {
+export function* placeRooms(board: RoomBoard, type: Type, ask: Pick<SheetAsk, 'paper' | 'way'>): Steps<Placed | null> {
   let best: Placed | null = null;
   // 축척이 없는 표라 종이의 mm만 맞춘다
   const at = 100;
@@ -72,110 +51,23 @@ export function* placeRooms(board: RoomBoard, type: Type, ask: Pick<Ask, 'paper'
   return best;
 }
 
-/** 앱이 주는 것: 연 문서와 겹친 파일들, 알림 */
-export interface RoomsApp extends Omit<CutHost, 'over'> {
-  client: CutHost['client'] & { readonly openReq: number };
-  name: string;
-  drafts?: Drafts;
-  alive: () => boolean;
-  notify: (kind: ToastKind, text: string) => void;
-  memo: RoomsMemo;
-}
 /** 창을 연다 */
-export function saveRooms({ name, drafts, alive, notify, memo, ...cut }: RoomsApp): void {
-  if (cut.client.openReq) return notify('warn', '형상을 다 만든 뒤에 방 마감표를 저장할 수 있습니다.');
-  const over = filesOf(cut.index, drafts);
-  const unit = cut.index.lengthUnit;
-  const live = (): boolean => alive() && !over?.gone;
-  let open = true;
-  const { dlg, body, foot, close } = dialogFrame('방 마감표 저장', 'sheet-dlg', () => (open = false));
-  const pick = (label: string, options: readonly (readonly [string, string])[], value: string): [HTMLSelectElement, HTMLElement] => {
-    const el = h('select', { 'aria-label': label }, ...options.map(([v, text]) => h('option', { value: v }, text)));
-    el.value = value;
-    return [el, h('label', { class: 'field' }, h('span', {}, label), el)];
-  };
-  const was: Ask = memo.choice ?? { form: 'pdf', paper: Sheet.feet(unit.toMetre) ? 'Tabloid' : 'A3', way: '' };
-  const [form, formRow] = pick('파일 형식', [['pdf', 'PDF'], ['dxf', 'DXF'], ['csv', 'CSV']], was.form);
-  const [paper, paperRow] = pick('용지', PAPERS.map(([p]) => [p, p] as const), was.paper);
-  const [way, wayRow] = pick('방향', [['', '장수가 적은 쪽'], ['wide', '가로'], ['tall', '세로']], was.way);
-  const told = h('div', { class: 'told', role: 'status' });
-  body.append(formRow, paperRow, wayRow, told, h('p', { class: 'hint' }, '파일의 모든 방(IfcSpace)을 층마다 적습니다. 숨기거나 격리한 것과 상관없습니다. 넓이와 둘레는 방의 형상에서 재고, 문과 창의 번호는 창호표와 같습니다.'));
-  const no = h('button', { type: 'button' }, '닫기');
-  const save = h('button', { type: 'button', class: 'primary' }, '저장');
-  save.disabled = true;
-  foot.append(no, save);
-  no.addEventListener('click', () => close());
-  const say = (...rows: [cls: string, ...parts: (string | HTMLElement)[]][]): void =>
-    told.replaceChildren(...rows.map(([cls, ...parts]) => h('p', { class: cls }, ...parts.flatMap((p, i) => [...(i ? [' '] : []), typeof p === 'string' ? h('span', {}, p) : p]))));
-
-  const type = new Type(inker());
-  let finding: Promise<RoomsFound | null> | undefined;
-  let made: { found: RoomsFound; board: RoomBoard } | null = null;
-  let ready: { form: Form; placed: Placed | null } | null = null;
-  let turn = 0;
-  const choice = (): Ask => ({ form: form.value as Form, paper: paper.value, way: way.value as Ask['way'] });
-  const failed = (stopped: () => boolean, e: unknown): void => {
-    finding = undefined;
-    if (!stopped()) return say(['form-error', saveErrorText(e)]);
-    if (open && !live()) close();
-  };
-  const update = async (): Promise<void> => {
-    const mine = ++turn;
-    const stopped = (): boolean => !open || mine !== turn || !live();
-    ready = null;
-    save.disabled = true;
-    const ask = choice();
-    paperRow.hidden = wayRow.hidden = ask.form !== 'pdf';
-    say(['note', '방을 재는 중입니다. 큰 모형은 시간이 걸립니다.']);
-    try {
-      if (!made) {
-        const found = await (finding ??= roomsIn({ ...cut, over }, () => !open || !live()));
-        if (stopped()) return failed(stopped, null);
-        if (!found) return say(['form-error', ROOMS_MUTE]);
-        if (!found.rooms.length) return say(['form-error', ROOMS_EMPTY]);
-        made = { found, board: new RoomBoard(found, unit, (over?.names ?? []).filter((_, i) => found.rooms.some((r) => fileOf(r.id) === i + 1))) };
-      }
-      const { board, found } = made;
-      const notes = roomsText(board.counts, found, unit, over?.far).map((t): [string, string] => ['note', t]);
-      const placed = ask.form === 'pdf' ? await drive(placeRooms(board, type, ask), stopped) : null;
-      if (ask.form === 'pdf' && !placed) return say(['form-error', '표가 이 용지보다 넓습니다.'], ['note', '더 큰 용지를 고르세요.'], ...notes);
-      ready = { form: ask.form, placed };
-      save.disabled = false;
-      const count = `방 ${fmtCount(board.counts.rooms)}개를 적습니다.`;
-      say(placed ? ['chosen', data(`${placed.paper.name} ${uiText(placed.paper.w > placed.paper.h ? '가로' : '세로')}`), `모두 ${fmtCount(placed.pages.length)}장입니다.`, count] : ['chosen', count], ...notes, ...(type.coded ? [['note', '브라우저가 그리지 못한 글자는 유니코드 번호로 적었습니다.'] as [string, string]] : []));
-    } catch (e) {
-      failed(stopped, e);
-    }
-  };
-  for (const el of [form, paper, way]) el.addEventListener('change', () => void update());
-
-  save.addEventListener('click', () => {
-    const [at, sheet] = [ready, made];
-    if (!at || !sheet) return;
-    const mine = ++turn;
-    const stopped = (): boolean => !open || mine !== turn || !live();
-    save.disabled = true;
-    const make = async (): Promise<Blob> => {
-      if (at.form === 'csv') return csvBlob(toCsv(sheet.board.csv()));
-      if (at.placed) return drive(boardPdf(at.placed, type, { name, unit }, today(), uiText('방 마감표'), true), stopped);
-      const pages = await drive(sheet.board.lay(BOARD_PEN, { w: sheet.board.width(BOARD_PEN), h: Infinity }), stopped);
-      return new Blob([planDxf(pages![0]!, unit.toMetre)], { type: 'image/vnd.dxf' });
-    };
-    make()
-      .then(async (blob) => (await saveBlob(blob, exportName(name, ROOMS_TAIL, at.form))).via !== 'cancelled')
-      .then((ok) => {
-        if (!ok) return void update();
-        memo.choice = choice();
-        trackExport(at.form);
-        notify('info', at.form === 'csv' ? '방 마감표 CSV를 저장했습니다.' : at.form === 'dxf' ? '방 마감표 DXF를 저장했습니다.' : '방 마감표 PDF를 저장했습니다.');
-        close();
-      })
-      .catch((e: unknown) => {
-        if (stopped()) return failed(stopped, e);
-        save.disabled = false;
-        say(['form-error', saveErrorText(e)]);
-      });
+export function saveRooms(app: BoardApp & { memo: BoardMemo }): void {
+  const unit = app.index.lengthUnit;
+  boardDialog(app, {
+    title: '방 마감표 저장',
+    table: '방 마감표',
+    tail: ROOMS_TAIL,
+    hint: '파일의 모든 방(IfcSpace)을 층마다 적습니다. 숨기거나 격리한 것과 상관없습니다. 넓이와 둘레는 방의 형상에서 재고, 문과 창의 번호는 창호표와 같습니다.',
+    early: '형상을 다 만든 뒤에 방 마감표를 저장할 수 있습니다.',
+    busy: '방을 재는 중입니다. 큰 모형은 시간이 걸립니다.',
+    saved: { csv: '방 마감표 CSV를 저장했습니다.', dxf: '방 마감표 DXF를 저장했습니다.', pdf: '방 마감표 PDF를 저장했습니다.' },
+    async find(host, stopped) {
+      const found = await roomsIn(host, stopped);
+      if (!found) return { why: ROOMS_MUTE };
+      if (!found.rooms.length) return { why: ROOMS_EMPTY };
+      const board = new RoomBoard(found, unit, (host.over?.names ?? []).filter((_, i) => found.rooms.some((r) => fileOf(r.id) === i + 1)));
+      return { board, count: `방 ${fmtCount(board.counts.rooms)}개를 적습니다.`, notes: roomsText(board.counts, found, unit, host.over?.far), place: (type, ask) => placeRooms(board, type, ask) };
+    },
   });
-  openDialog(dlg);
-  void update();
 }

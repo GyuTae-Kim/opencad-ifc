@@ -128,9 +128,9 @@ export interface Placed {
   scale: number;
   pages: PlanCut[];
 }
-type Ask = Pick<SheetAsk, 'paper' | 'way' | 'scale'>;
+export type Ask = Pick<SheetAsk, 'paper' | 'way' | 'scale'>;
 /** 이 축척에서 장수가 가장 적은 방향으로. 칸 하나라도 들어가지 않으면 null */
-function* layAt(board: JoineryBoard, type: Type, ask: Ask, at: number): Steps<Placed | null> {
+function* layAt(board: Pick<JoineryBoard, 'lay'>, type: Type, ask: Ask, at: number): Steps<Placed | null> {
   let best: Placed | null = null;
   for (const p of papersOf(ask)) {
     const { w, h: high } = Sheet.area(p, 0);
@@ -139,10 +139,9 @@ function* layAt(board: JoineryBoard, type: Type, ask: Ask, at: number): Steps<Pl
   }
   return best;
 }
-/** 고른 대로. 맞춤이면 한 장에 드는 가장 큰 축척, 없으면 1:50(피트 파일은 1:48)부터 들어갈 때까지 */
-export function* placeBoard(board: JoineryBoard, type: Type, ask: Ask, feet: boolean): Steps<Placed | null> {
+/** 고른 대로. 맞춤이면 한 장에 드는 가장 큰 축척, 없으면 1:50(피트 파일은 1:48)부터 들어갈 때까지. range는 맞춤에서 볼 가장 큰 축척 · 가장 작은 축척 · 여러 장일 때의 축척(벽 종류표는 더 크다 — 83차) */
+export function* placeBoard(board: Pick<JoineryBoard, 'lay'>, type: Type, ask: Ask, feet: boolean, [least, most, usual]: readonly [number, number, number] = feet ? [24, 96, 48] : [20, 100, 50]): Steps<Placed | null> {
   if (ask.scale) return yield* layAt(board, type, ask, ask.scale);
-  const [least, most, usual] = feet ? [24, 96, 48] : [20, 100, 50];
   for (const n of scales(feet)) {
     if (n > most) break;
     const got = n >= least ? yield* layAt(board, type, ask, n) : null;

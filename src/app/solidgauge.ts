@@ -48,6 +48,8 @@ export interface Gauge {
   plate?: { n: readonly [number, number, number]; thick: number };
   /** 굽거나 꺾인 벽(마감 · 판)으로 잰 것이면 그때 위로 본 쪽(67차). 재질의 켜로 나눌 때도 그쪽에서 본다(68차) */
   bent?: Readonly<V3>;
+  /** 그때 두 면 사이(m) */
+  thick?: number;
 }
 export const KEYS: readonly ShapeKey[] = ['volume', 'surface', 'plan', 'face', 'length', 'height'];
 
@@ -104,6 +106,7 @@ export function* gaugeShape(s: Shape, kind: GaugeKind, up: Readonly<V3> = UP): G
       part = !!plate && kinked(outer, plate.face, skin, true);
     } else if (bent !== 'straight') {
       out.bent = top;
+      out.thick = bent.thick;
       out.is.face = bent.face;
       out.square = wall && bent.square;
       if (!wall) off('kind', 'length');

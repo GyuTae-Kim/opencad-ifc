@@ -19,6 +19,7 @@ export interface Band {
   face: number;
   /** 두께의 가운데를 따라 잰 길이(m). 떨어진 조각으로 나뉘었으면 null */
   long: number | null;
+  thick: number;
   /** 두 끝이 똑바로 잘렸고 구멍이나 파인 데가 없는지(파일의 길이와 견줄 수 있는지) */
   square: boolean;
 }
@@ -455,5 +456,5 @@ export function* bandOf(soups: readonly Float64Array[], up: V3, vol: number, ski
   const full = (face * mid * thick) / long[wide];
   if (face < skin / 3 || vol < 0.9 * full) return null;
   const over = sum(s.over);
-  return { face, long: sides.length > 1 ? null : mid + over / 2, square: sides.length === 1 && over < OUT && vol >= 0.999 * full };
+  return { face, thick, long: sides.length > 1 ? null : mid + over / 2, square: sides.length === 1 && over < OUT && vol >= 0.999 * full };
 }
