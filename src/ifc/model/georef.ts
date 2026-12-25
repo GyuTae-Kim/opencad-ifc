@@ -93,13 +93,13 @@ export function sceneMap(store: EntityStore, m: MapConversion, shift: readonly [
 }
 
 /**
- * 진북이 모형의 +Y에서 시계 반대로 돌아간 각(도). 없거나 +Y 그대로면 undefined.
+ * 진북이 모형의 +Y에서 시계 반대로 돌아간 각(도). 적혀 있지 않으면 undefined(75차 — 전에는 +Y 그대로 적은 파일도 undefined였다. 종이의 방위는 적은 파일에만 그린다).
  * IFC4.3 IfcGeometricRepresentationContext 쪽(42차에 읽음): TrueNorth는 모형 xy 평면의 방향이고 없으면 [0, 1]이다. IfcMapConversion이 있으면 참고일 뿐이라 그 변환이 앞선다
  */
 export function trueNorth(store: EntityStore, context: ExpressId): number | undefined {
   const r = attr(store, ref(attr(store, context, 'TrueNorth')), 'DirectionRatios');
   const [x, y] = Array.isArray(r) ? r.map(numOf) : [];
-  return (x || y) && Number.isFinite(x! + y!) ? (Math.atan2(-x!, y!) * 180) / Math.PI || undefined : undefined;
+  return (x || y) && Number.isFinite(x! + y!) ? (Math.atan2(-x!, y!) * 180) / Math.PI || 0 : undefined;
 }
 
 /** 이 세트의 이름(화면 사전 열쇠 — app/propsview KIND_TEXT.map과 같은 글) */

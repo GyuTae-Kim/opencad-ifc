@@ -163,9 +163,9 @@ describe('지도 좌표(IfcMapConversion)', () => {
     for (const x of [angle, other]) expect([await x.map(40), x.index.map]).toEqual([[undefined, undefined, undefined], undefined]);
   });
 
-  it('진북은 +Y에서 시계 반대로 잰 각이고, 없거나 +Y 그대로거나 방향이 아니면 싣지 않는다(42차)', async () => {
+  it('진북은 +Y에서 시계 반대로 잰 각이고(+Y 그대로 적었으면 0 — 75차), 없거나 방향이 아니면 싣지 않는다(42차)', async () => {
     const at = async (north?: string, schema = 'IFC4'): Promise<number | undefined> => (await open({ schema, north })).index.north;
-    expect([await at(), await at('0.,1.'), await at('0.,2.'), await at('0.,0.')]).toEqual([undefined, undefined, undefined, undefined]);
+    expect([await at(), await at('0.,1.'), await at('0.,2.'), await at('0.,0.')]).toEqual([undefined, 0, 0, undefined]);
     expect(await at('-0.5,0.8660254037844386')).toBeCloseTo(30, 9);
     expect([await at('1.,0.'), await at('0.,-1.', 'IFC2X3')].map((v) => Math.abs(v!))).toEqual([90, 180]);
     expect(await at('1.,0.')).toBe(-90);

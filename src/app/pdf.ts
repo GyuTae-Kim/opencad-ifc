@@ -1,0 +1,114 @@
+/**
+ * 벡터 PDF 쓰기(75차, 순수 — DOM 없음). 같은 주인의 OpenCAD STEP 앱(src/app/pdf.ts)에서 필요한 만큼 가져왔다. PDF 1.4의 기본만 쓴다: 압축하지 않은 쪽 내용, 선 · 원호 · 채움,
+ * 뷰어가 늘 가진 글꼴 Helvetica(넣지 않음). 라이브러리를 쓰지 않는다.
+ * - 좌표는 종이의 mm(왼쪽 아래가 원점)로 받아 그대로 적고, 쪽의 처음에 1 mm = 72/25.4 pt로 한 번 늘린다. 소수 넷째 자리(0.0001 mm)까지 적는다
+ * - 기본 글꼴에 없는 글자는 pdftext.ts가 글꼴(Type 3)을 더해 적는다
+ */
+const PT = 72 / 25.4;
+/** 글꼴 크기 1000에서 대문자 · 숫자의 높이(Helvetica의 CapHeight) */
+export const CAP = 718;
+/** 소수 넷째 자리까지, 끝 0은 지운 수 */
+export const num = (v: number): string => String(Number(v.toFixed(4)) + 0);
+/** 내용이 든 개체 */
+export const stream = (body: string): string => `<< /Length ${body.length} >>\nstream\n${body}\nendstream`;
+/** 글 → 16진수로 적은 UTF-16(제목 · 글로 찾을 글자) */
+export const hex16 = (s: string): string => Array.from({ length: s.length }, (_, i) => s.charCodeAt(i).toString(16).padStart(4, '0')).join('');
+
+type P2 = readonly [number, number];
+
+/** 쪽에 그린다 */
+export class Page {
+  private readonly out: string[] = [];
+  /** w · h는 종이의 mm */
+  constructor(
+    readonly w: number,
+    readonly h: number,
+  ) {}
+  /** 선의 굵기(mm) · 끊긴 꼴([] = 이어진 선) · 회색(0 검정 ~ 1 흰색 — 선과 채움에 함께). 이어진 선은 끝을 둥글게: 따로 적은 두 선이 만나는 귀가 비지 않는다 */
+  pen(width: number, dash: readonly number[] = [], tint = 0): void {
+    this.put(`${num(width)} w ${dash.length ? 0 : 1} J 1 j [${dash.map(num).join(' ')}] 0 d ${num(tint)} G ${num(tint)} g`);
+  }
+  /** 다른 데서 만든 명령을 그대로(글 — pdftext.ts) */
+  put(op: string): void {
+    this.out.push(op);
+  }
+  /** 꺾은선(x, y 차례의 종이 좌표). close면 닫는다 */
+  poly(p: readonly number[], close = false): void {
+    if (p.length >= 4) this.put(`${ring(p)}\n${close ? 'h S' : 'S'}`);
+  }
+  line(a: P2, b: P2): void {
+    this.poly([...a, ...b]);
+  }
+  /** 닫힌 꺾은선들을 채운다(겹친 데는 빈다 — 구멍과 글자의 속) */
+  fill(rings: readonly (readonly number[])[]): void {
+    if (rings.length) this.put(`${rings.map(ring).join('\n')}\nf*`);
+  }
+  /** 닫힌 꺾은선들의 속에 빗금을 긋는다(그 속만 보이게 가린다). slope 1은 오른쪽 위로, -1은 오른쪽 아래로, gap은 가로로 잰 사이. 자리는 쪽에서 정해져 이웃한 채움의 빗금이 이어진다 */
+  shade(rings: readonly (readonly number[])[], slope: 1 | -1, gap: number, width: number): void {
+    const [x, y] = [0, 1].map((k) => rings[0]!.filter((_, i) => i % 2 === k)) as [number[], number[]];
+    const [x0, x1, y0, y1] = [x.reduce((a, b) => Math.min(a, b)), x.reduce((a, b) => Math.max(a, b)), y.reduce((a, b) => Math.min(a, b)), y.reduce((a, b) => Math.max(a, b))];
+    const [from, to] = slope > 0 ? [x0 - y1, x1 - y0] : [x0 + y0, x1 + y1];
+    const out: string[] = [];
+    for (let n = Math.ceil(from / gap); n * gap < to; n++) out.push(`${num(n * gap + slope * y0)} ${num(y0)} m ${num(n * gap + slope * y1)} ${num(y1)} l`);
+    if (out.length) this.put(`q ${rings.map((r) => `${ring(r)} h`).join('\n')}\nW* n\n${num(width)} w 0 J [] 0 d 0 G\n${out.join('\n')}\nS Q`);
+  }
+  /** 원호: 가운데 c, 반지름 r, from에서 반시계로 sweep(도)만큼. 45°마다 3차 베지에 하나라 반지름의 4백만분의 1보다 덜 벗어난다 */
+  arc(c: P2, r: number, from: number, sweep: number): void {
+    const n = Math.max(1, Math.ceil(sweep / 45 - 1e-9));
+    const step = ((sweep / n) * Math.PI) / 180;
+    const k = (4 / 3) * Math.tan(step / 4) * r;
+    const out: string[] = [];
+    for (let i = 0; i <= n; i++) {
+      const a = (from * Math.PI) / 180 + step * i;
+      const [cos, sin] = [Math.cos(a), Math.sin(a)];
+      const at = [c[0] + r * cos, c[1] + r * sin] as const;
+      if (i) out.push(`${num(at[0] + k * sin)} ${num(at[1] - k * cos)} ${num(at[0])} ${num(at[1])} c`);
+      else out.push(`${num(at[0])} ${num(at[1])} m`);
+      if (i < n) out.push(`${num(at[0] - k * sin)} ${num(at[1] + k * cos)}`);
+    }
+    this.put(`${out.join('\n')}\nS`);
+  }
+  /** 쪽 내용 */
+  body(): string {
+    return `${PT.toFixed(9)} 0 0 ${PT.toFixed(9)} 0 0 cm\n${this.out.join('\n')}`;
+  }
+}
+const ring = (p: readonly number[]): string => {
+  const out: string[] = [];
+  for (let i = 0; i + 1 < p.length; i += 2) out.push(`${num(p[i]!)} ${num(p[i + 1]!)} ${i ? 'l' : 'm'}`);
+  return out.join('\n');
+};
+
+/** 더 쓰는 글꼴: 첫 개체의 번호를 받아 쪽에 적을 이름표와 개체들을 돌려준다 */
+export type MoreFonts = (first: number) => { names: string; objects: string[] };
+
+/** 쪽 하나 → PDF 글(아스키만이라 글자 수가 곧 바이트 수). title은 뷰어의 제목에 보일 글 — 어느 글자든 된다 */
+export function pdfFile(page: Page, title: string, more: MoreFonts): string {
+  const own = more(7);
+  const objects = [
+    // 인쇄 창의 처음 배율을 100%로(PrintScaling — 따르지 않는 뷰어도 있다)
+    '<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >> >>',
+    '<< /Type /Pages /Count 1 /Kids [5 0 R] >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    `<< /Title <feff${hex16(title)}> /Producer (OpenCAD IFC) >>`,
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(page.w * PT)} ${num(page.h * PT)}] /Resources << /Font << /F1 3 0 R${own.names ? ` ${own.names}` : ''} >> >> /Contents 6 0 R >>`,
+    stream(page.body()),
+    ...own.objects,
+  ];
+  let at = 0;
+  const parts: string[] = [];
+  const put = (s: string): void => {
+    parts.push(s);
+    at += s.length;
+  };
+  put('%PDF-1.4\n');
+  const seats = objects.map((o, i) => {
+    const from = at;
+    put(`${i + 1} 0 obj\n${o}\nendobj\n`);
+    return from;
+  });
+  const table = at;
+  put(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${seats.map((n) => `${String(n).padStart(10, '0')} 00000 n \n`).join('')}`);
+  put(`trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 4 0 R >>\nstartxref\n${table}\n%%EOF\n`);
+  return parts.join('');
+}

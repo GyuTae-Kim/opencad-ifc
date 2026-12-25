@@ -16,9 +16,9 @@
  */
 import type { ExpressId } from '../contracts';
 import { inLoop, loopArea } from './beyond';
-import { acrossOf, DIM, GAP, ROW, TICK } from './griddraw';
+import { acrossOf, chainsOf, DIM, TICK, type Mark, type View } from './chains';
 import type { CutOptions, PlanCut, PlanLine } from './plancut';
-import { widthOf, type TextLine } from './roomtext';
+import { PLAIN, type Lettering, type TextLine } from './roomtext';
 
 /** 바깥벽 치수: 선과 값, 치수를 둔 쪽의 수 · 바깥벽인데 두지 못한 면의 수(형상이 닫히지 않은 벽까지) · 건물을 두르지 않는 벽의 수 */
 export interface WallDims {
@@ -29,6 +29,8 @@ export interface WallDims {
   bare: number;
   loose: number;
 }
+
+export { labelsOf } from './chains';
 
 const WALL = /^IfcWall/;
 const COLUMN = /^IfcColumn/;
@@ -47,10 +49,6 @@ const NOOK = 100;
 /** 나란하다고 보는 각의 sin(0.1° — 10 m에서 길이의 차이 0.02 mm)과, 먼저 놓은 줄과 겹친다고 보는 각의 sin(2°) */
 const PARALLEL = 0.00175;
 const NEAR = 0.035;
-/** 첫 줄이 건물에서 떨어진 거리(m)와 줄의 위로 값을 쌓는 층의 높이(글자 높이의 비), 층의 수가 이보다 많으면 글자를 줄인다 */
-export const FIRST = 0.5;
-const LANE = 1.4;
-const LANES = 3;
 
 type P2 = [number, number];
 const dot = (a: Readonly<P2>, b: Readonly<P2>): number => a[0] * b[0] + a[1] * b[1];
@@ -322,11 +320,6 @@ interface Piece {
   e: Edge | null;
 }
 
-/** 치수 줄의 방향: n은 벽이 향하는 쪽, u는 줄을 읽는 쪽 */
-export interface View {
-  n: P2;
-  u: P2;
-}
 /** 변이 (u, n) 좌표에서 지나는 직선 */
 const height = (V: View, p: P2, q: P2, t: number): number => {
   const [a, b] = [dot(p, V.u), dot(q, V.u)];
@@ -514,115 +507,6 @@ function legsOf(V: View, runs: readonly Run[], edges: readonly Edge[], gaps: rea
   return out;
 }
 
-/** 줄 하나의 값들: 가운데 자리, 글, 놓는 층(0 = 줄 바로 위)과 지시선에서 글이 놓이는 쪽 */
-interface Label {
-  text: string;
-  mid: number;
-  width: number;
-  lane: number;
-  side: -1 | 0 | 1;
-}
-
-/** 값들을 겹치지 않게 놓는다(맨 위 주석). size는 글자 높이(m) */
-export function labelsOf(spans: readonly { a: number; b: number; text: string }[]): { size: number; lanes: number; labels: Label[] } {
-  for (let size = DIM; ; size *= 0.8) {
-    const labels = spans.map(({ a, b, text }): Label => ({ text, mid: (a + b) / 2, width: widthOf(text) * size, lane: 0, side: 0 }));
-    const short = labels.filter((l, i) => l.width * 1.08 > spans[i]!.b - spans[i]!.a);
-    // 떼어 적을 값들의 무리: 왼쪽 반은 지시선 왼쪽으로, 오른쪽 반은 오른쪽으로. 두 무리의 글이 부딪치면 한 무리로 합친다
-    const groups: Label[][] = [];
-    const half = (g: readonly Label[]): number => g.length >> 1;
-    const right = (g: readonly Label[]): number => g.slice(half(g)).reduce((m, l) => Math.max(m, l.mid + l.width), -Infinity);
-    const left = (g: readonly Label[]): number => g.slice(0, half(g)).reduce((m, l) => Math.min(m, l.mid - l.width), g[0]!.mid);
-    for (const l of short) {
-      let g = [l];
-      while (groups.length && right(groups[groups.length - 1]!) + size > left(g)) g = [...groups.pop()!, ...g];
-      groups.push(g);
-    }
-    // 바깥 것이 낮은 층에: 안쪽 것의 지시선이 바깥 것의 글을 지나지 않는다
-    for (const g of groups) g.forEach((l, i) => Object.assign(l, i < half(g) ? { side: -1, lane: i + 1 } : { side: 1, lane: g.length - i }));
-    const lanes = labels.reduce((m, l) => Math.max(m, l.lane), 0);
-    if (lanes <= LANES || size < DIM * 0.3) return { size, lanes, labels };
-  }
-}
-
-/** 줄 위의 자리 하나: 줄을 읽는 쪽의 좌표 t와, 보조선이 시작하는 깊이 w(m) */
-export interface Mark {
-  t: number;
-  w: number;
-}
-
-/** 한쪽에 놓는 치수 줄들. foot · depth는 줄들이 차지하는 깊이(건물의 바깥 면에서), lo · hi는 줄 밖까지 나간 값의 끝 */
-export interface Chains {
-  lo: number;
-  hi: number;
-  foot: number;
-  depth: number;
-  /** base는 건물의 바깥 면. shy면 보조선을 줄 가까이에서만 긋는다(격자의 이름과 치수를 비켜 밀린 줄). 선과 글은 m로 넘긴다 */
-  draw(base: number, shy: boolean, line: (...p: P2[]) => void, text: (l: TextLine) => void): void;
-}
-
-/** 이웃한 자리 사이의 줄과, 자리가 셋 이상이면 첫 자리에서 끝 자리까지의 줄(맨 위 주석). 단면의 층 사이 치수도 이것이다(levelmarks.ts) */
-export function chainsOf({ n, u }: View, marks: readonly Mark[], say: (v: number) => string): Chains {
-  const [from, to] = [marks[0]!.t, marks[marks.length - 1]!.t];
-  const rows = [marks, ...(marks.length > 2 ? [[marks[0]!, marks[marks.length - 1]!]] : [])].map((row) => ({ row, ...labelsOf(row.slice(1).map((m, i) => ({ a: row[i]!.t, b: m.t, text: say(m.t - row[i]!.t) }))) }));
-  const up: P2 = [0 - u[1], u[0]];
-  const sense = dot(up, n) > 0 ? 1 : -1;
-  // 줄마다 위(글이 놓이는 쪽)로 쓰는 높이
-  const tall = rows.map((r) => DIM * 0.3 + r.size * (1 + LANE * r.lanes));
-  const seat: number[] = [];
-  rows.forEach((_, i) => seat.push(i ? seat[i - 1]! + Math.max(ROW, (sense > 0 ? tall[i - 1]! : tall[i]!) + GAP) : sense > 0 ? FIRST : Math.max(FIRST, tall[0]! + 2 * GAP)));
-  const depth = seat[seat.length - 1]! + (sense > 0 ? tall[tall.length - 1]! : 0) + GAP;
-  const point = (t: number, w: number): P2 => [u[0] * t + n[0] * w, u[1] * t + n[1] * w];
-  /**
-   * 떼어 적은 값들이 시작하는 자리: 구간의 가운데. 안쪽 줄의 끝에서는 바깥 줄까지 가는 보조선이 글을 지나지 않게 그 너머에서 시작한다.
-   * 비스듬해진 지시선이 다른 글을 지나지 않게, 끝까지의 구간이 모두 떼어 적은 것일 때만 함께 옮긴다
-   */
-  const starts = rows.map(({ labels }, i): number[] => {
-    const at = labels.map((l) => l.mid);
-    for (const side of [-1, 1] as const) {
-      const [end, list] = side < 0 ? [from, labels.map((_, j) => j)] : [to, labels.map((_, j) => labels.length - 1 - j)];
-      let near = 0;
-      while (near < list.length && labels[list[near]!]!.side === side) near++;
-      const over = (l: Label): boolean => (l.mid + side * 1.2 * l.width - end) * side > 0;
-      const last = list.slice(0, near).reduce((m, j, n) => (over(labels[j]!) ? n : m), -1);
-      if (i + 1 < rows.length) for (const j of list.slice(0, last + 1)) at[j] = end;
-    }
-    return at;
-  });
-  // 줄의 끝에서 떼어 적은 값은 줄 밖까지 나간다
-  const [lo, hi] = rows.flatMap((r, i) => r.labels.map((l, j) => ({ ...l, at: starts[i]![j]! }))).reduce(([a, b], l) => [Math.min(a, l.at - (l.side < 0 ? 1.2 * l.width : 0)), Math.max(b, l.at + (l.side > 0 ? 1.2 * l.width : 0))], [from, to] as [number, number]);
-  const foot = seat[0]! - (sense < 0 ? tall[0]! : 0) - TICK;
-  return {
-    lo,
-    hi,
-    foot,
-    depth,
-    draw(base, shy, line, text) {
-      // 아래쪽 · 오른쪽의 줄은 값이 건물 쪽에 있다: 떼어 적은 값이 있으면 보조선이 글을 지나지 않게 그 사이를 띄운다(73차)
-      const broken = sense < 0 && rows[0]!.lanes > 0;
-      for (const m of marks) {
-        const [start, end] = [shy ? base + foot : m.w + GAP, base + seat[rows.length > 1 && (m === marks[0] || m === marks[marks.length - 1]) ? 1 : 0]! + GAP];
-        if (broken && base + foot - start >= GAP) line(point(m.t, start), point(m.t, base + foot));
-        line(point(m.t, broken ? base + seat[0]! - DIM * 0.2 : start), point(m.t, end));
-      }
-      const turn = (Math.atan2(u[1], u[0]) * 180) / Math.PI;
-      rows.forEach(({ row, size, labels }, i) => {
-        const w = base + seat[i]!;
-        line(point(from, w), point(to, w));
-        for (const m of row) line(point(m.t - TICK, w - sense * TICK), point(m.t + TICK, w + sense * TICK));
-        labels.forEach((l, j) => {
-          const rise = DIM * 0.3 + l.lane * LANE * size;
-          const head = starts[i]![j]!;
-          const at = head + (l.side * (l.width + size * 0.2)) / 2;
-          if (l.side) line(point(l.mid, w), point(head, w + sense * (rise - size * 0.15)), point(head + l.side * (l.width + size * 0.2), w + sense * (rise - size * 0.15)));
-          const [x, y] = point(at, w + sense * (rise + size / 2));
-          text({ text: l.text, x, y, height: size, width: l.width, ...(turn ? { turn } : {}) });
-        });
-      });
-    },
-  };
-}
-
 /** 도면의 네모(m): 네 꼭짓점 */
 type Quad = P2[];
 /** 두 네모가 떨어져 있는지(변마다 가르는 축을 본다) */
@@ -641,7 +525,29 @@ function apart(a: Quad, b: Quad): boolean {
 }
 
 /** 층 평면(plan — 해치 영역과 단면선, 이미 놓은 격자와 문 열림)의 바깥벽 치수. 벽이 하나도 없으면 null. digits는 도면 좌표의 소수 자리(dxf.ts coordDecimals) */
-export function wallDims(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | 'grids'>, cut: Pick<CutOptions, 'shift' | 'toMetre'>, digits: number): WallDims | null {
+export const wallDims = (plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | 'grids'>, cut: Pick<CutOptions, 'shift' | 'toMetre'>, digits: number): WallDims | null => wallSurvey(plan, cut, digits)?.(plan.grids) ?? null;
+
+/** 벽이 향하는 한쪽: none은 치수를 두지 않으면 두지 못한 것으로 셀 면의 수, study는 잰 것(치수가 될 자리가 둘이 안 되면 null) */
+interface Way {
+  V: View;
+  none: () => number;
+  study: () => Study | null;
+}
+/** 한쪽을 잰 것: 치수가 될 자리들, 이 줄이 지나는 범위에서 가장 바깥에 있는 것의 깊이, 치수를 두어도 두지 못한 것으로 셀 면의 수 */
+interface Study {
+  marks: Mark[];
+  base: number;
+  some: () => number;
+}
+const once = <T>(make: () => T): (() => T) => {
+  let kept: { v: T } | undefined;
+  return () => (kept ??= { v: make() }).v;
+};
+
+/**
+ * 벽을 한 번 재고, 격자와 글자의 크기를 받아 치수를 놓는 함수를 돌려준다(75차 — 종이에는 축척마다 다시 놓는다. 벽을 재는 일은 되풀이하지 않는다). 벽이 하나도 없으면 null
+ */
+export function wallSurvey(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings'>, cut: Pick<CutOptions, 'shift' | 'toMetre'>, digits: number): ((grids: PlanCut['grids'], pen?: Lettering) => WallDims) | null {
   const k = cut.toMetre > 0 && Number.isFinite(cut.toMetre) ? cut.toMetre : 1;
   const solids = (plan.fills ?? []).filter((e) => WALL.test(e.layer) || COLUMN.test(e.layer));
   const first = solids.find((e) => WALL.test(e.layer));
@@ -676,29 +582,17 @@ export function wallDims(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | '
   // 건물마다
   const bodies = new Map<number, Edge[]>();
   for (const e of edges) { const b = ground.body(e.p); bodies.get(b)?.push(e) ?? bodies.set(b, [e]); }
-  const out: WallDims = { layer: 'IfcWall', lines: [], texts: [], sides: 0, bare: open.size, loose: 0 };
   /** 좌표의 반올림이 0.1 mm에 보일 만큼 장면의 원점에서 먼 층은 한 자리 덜 적는다 */
   const reach = edges.reduce((m, e) => Math.max(m, Math.abs(e.p[0] + ox * k - (cut.shift[0] ?? 0)), Math.abs(e.p[1] + oy * k - (cut.shift[1] ?? 0))), 0);
   const places = Math.max(0, digits - (reach * 2 ** -21 > 1e-4 ? 2 : 1));
   const say = (v: number): string => String(Number((v / k).toFixed(places)));
-  const boxed = (l: TextLine): Quad => {
-    const a = ((l.turn ?? 0) * Math.PI) / 180;
-    const [c, s, w, h] = [Math.cos(a), Math.sin(a), l.width / 2 + DIM / 4 / k, l.height / 2 + DIM / 4 / k];
-    return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => [(l.x + x! * c - y! * s - ox) * k, (l.y + x! * s + y! * c - oy) * k]);
-  };
-  /** 비켜 갈 것: 격자의 축 이름과 치수, 먼저 놓은 줄 */
-  const taken: Quad[] = (plan.grids ?? []).flatMap((g) => [...g.tags, ...(g.dims?.texts ?? [])].map(boxed));
-  for (const l of (plan.grids ?? []).flatMap((g) => g.dims?.lines ?? [])) { const [p, q] = pairs(metre(l.points)) as [P2, P2]; taken.push([p, q, q, p]); }
-  const marked = new Set(taken);
-  // 홀로 선 벽은 비켜 가고, 이웃한 건물과 겹치면 놓지 않는다
   const quad = (e: Edge): Quad => [e.p, e.q, e.q, e.p];
   const lone = (e: Edge): boolean => ground.rooms[ground.body(e.p)]! < 1;
-  for (const e of edges) if (lone(e)) taken.push(quad(e));
   const swung = (plan.swings ?? []).flatMap((s) => s.leaves.map((l) => pairs(metre([...l.tip]))[0]!));
 
   // 건물을 두르지 않는 벽(한 벽의 토막들이 흩어져 있어도 하나로 센다)
   const [firm, loose] = [false, true].map((x) => new Set(edges.filter((e) => e.wall && lone(e) === x).map((e) => e.id))) as [Set<ExpressId>, Set<ExpressId>];
-  out.loose = [...loose].filter((id) => !firm.has(id)).length;
+  const houses: { others: Quad[]; bent: number; ways: Way[] }[] = [];
   for (const [body, own] of bodies) {
     if (ground.rooms[body]! < 1) continue;
     const walls = own.filter((e) => e.wall);
@@ -711,7 +605,6 @@ export function wallDims(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | '
       return ground.open(p, e.n) && !solid([p[0] + (e.n[0] * SLIT) / 4, p[1] + (e.n[1] * SLIT) / 4]);
     };
     const outer = walls.filter((e) => bare(e));
-    out.bare += new Set(outer.filter((e) => e.bent).map((e) => e.id)).size;
     // 벽이 향하는 쪽들(긴 변부터)
     const ways: { n: P2; long: number; list: Edge[] }[] = [];
     for (const e of outer.filter((x) => !x.bent && x.len > SLIT).sort((x, y) => y.len - x.len)) {
@@ -719,89 +612,114 @@ export function wallDims(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings' | '
       if (way) (way.long += e.len), way.list.push(e);
       else ways.push({ n: e.n.map((v, i) => (Math.abs(v) < 1e-5 ? 0 : Math.abs(e.n[1 - i]!) < 1e-5 ? Math.sign(v) : v)) as P2, long: e.len, list: [e] });
     }
-    const done: P2[] = [];
-    for (const { n, list } of ways.filter((w) => w.long >= LEAST).sort((x, y) => y.long - x.long)) {
-      const V: View = { n, u: acrossOf(n) };
-      const seen = new Map<Edge, number>();
-      /** 치수를 두지 못한 면의 수: 한 직선에 놓인 벽면은 창으로 나뉘어도 하나이고, 바깥에 드러난 길이(0.1 m마다 봄 — 겹쳐 적은 벽은 한 번)의 반 넘게 보이면 둔 것이다 */
-      const left = (): number => {
-        const faces = new Map<number, { spots: Set<number>; shown: number }>();
-        for (const e of list) {
-          const key = Math.round(dot(e.p, n) / SAME);
-          const f = faces.get(key) ?? { spots: new Set(), shown: 0 };
-          faces.set(key, f);
-          f.shown += seen.get(e) ?? 0;
-          const [a, b] = [dot(e.p, V.u), dot(e.q, V.u)];
-          for (let t = Math.ceil(Math.min(a, b) * 10); t <= Math.max(a, b) * 10; t++) if (bare(e, (t / 10 - a) / (b - a))) f.spots.add(t);
-        }
-        return [...faces.values()].filter((f) => f.spots.size / 10 >= LEAST && f.shown < f.spots.size / 20).length;
-      };
-      if (done.some((d) => dot(d, n) > 0 && Math.abs(cross(d, n)) < NEAR)) {
-        out.bare += left();
-        continue;
-      }
-      const pieces = look(V, own, mine, near, (p) => ground.clear(p, n, body));
-      const runs = runsOf(V, pieces);
-      const fail = (): void => (seen.clear(), void (out.bare += left()));
-      if (runs.reduce((m, r) => m + (r.wall ? r.b - r.a : 0), 0) < LEAST) {
-        fail();
-        continue;
-      }
-      for (const p of pieces) if (p.e) seen.set(p.e, (seen.get(p.e) ?? 0) + p.b - p.a);
-      // 자리: 1 mm 안이면 하나로 — 줄에 가까운 귀를 남긴다
-      const found = [
-        ...runs.flatMap((r) => [...(r.okA ? [{ t: r.a, w: r.topA }] : []), ...(r.okB ? [{ t: r.b, w: r.topB }] : [])]),
-        ...legsOf(V, runs, own, mine).map(({ t, run }) => ({ t, w: run.wa })),
-      ].sort((x, y) => x.t - y.t);
-      const marks: Mark[] = [];
-      for (const m of found) {
-        const last = marks[marks.length - 1];
-        if (!last || m.t - last.t > SAME) marks.push({ ...m });
-        else if (m.w > last.w + SAME) Object.assign(last, m);
-      }
-      if (marks.length < 2) {
-        fail();
-        continue;
-      }
-      const [from, to] = [marks[0]!.t, marks[marks.length - 1]!.t];
-      const chains = chainsOf(V, marks, say);
-      const { lo, hi, foot, depth } = chains;
-      const point = (t: number, w: number): P2 => [V.u[0] * t + n[0] * w, V.u[1] * t + n[1] * w];
-      // 이 줄이 지나는 범위에서 가장 바깥에 있는 것(창틀과 바깥으로 여는 문까지)
-      const spans = (p: P2, q: P2): boolean => Math.min(dot(p, V.u), dot(q, V.u)) < to + 0.2 && Math.max(dot(p, V.u), dot(q, V.u)) > from - 0.2;
-      let base = marks.reduce((m, x) => Math.max(m, x.w), -Infinity);
-      for (const [p, q] of [...own.map((e): Seg => [e.p, e.q]), ...near, ...swung.filter((s) => dot(s, V.u) > from && dot(s, V.u) < to && dot(s, n) < base + 2).map((s): Seg => [s, s])]) if (spans(p, q)) base = Math.max(base, dot(p, n), dot(q, n));
-      const band = (): Quad => [point(lo - TICK, base + foot), point(hi + TICK, base + foot), point(hi + TICK, base + depth), point(lo - TICK, base + depth)];
-      const others = edges.filter((e) => !inside(e.p) && !lone(e));
-      let clear = true;
-      // 격자를 비켜 밖으로 밀렸는지
-      let shy = false;
-      for (;;) {
-        const q = band();
-        if (others.some((e) => !apart(q, quad(e)))) {
-          clear = false;
-          break;
-        }
-        const hit = taken.filter((x) => !apart(q, x));
-        if (!hit.length) break;
-        shy ||= hit.some((x) => marked.has(x));
-        base += 0.25;
-      }
-      if (!clear) {
-        fail();
-        continue;
-      }
-      out.bare += left();
-      done.push(n);
-      out.sides++;
-      taken.push(band());
-      chains.draw(
-        base,
-        shy,
-        (...p) => void out.lines.push({ points: p.flatMap(([x, y]) => [x / k + ox, y / k + oy]), closed: false }),
-        (l) => void out.texts.push({ ...l, x: l.x / k + ox, y: l.y / k + oy, height: l.height / k, width: l.width / k }),
-      );
-    }
+    houses.push({
+      others: edges.filter((e) => !inside(e.p) && !lone(e)).map(quad),
+      bent: new Set(outer.filter((e) => e.bent).map((e) => e.id)).size,
+      ways: ways.filter((w) => w.long >= LEAST).sort((x, y) => y.long - x.long).map(({ n, list }): Way => {
+        const V: View = { n, u: acrossOf(n) };
+        /** 치수를 두지 못한 면의 수: 한 직선에 놓인 벽면은 창으로 나뉘어도 하나이고, 바깥에 드러난 길이(0.1 m마다 봄 — 겹쳐 적은 벽은 한 번)의 반 넘게 보이면 둔 것이다 */
+        const left = (seen: ReadonlyMap<Edge, number>): number => {
+          const faces = new Map<number, { spots: Set<number>; shown: number }>();
+          for (const e of list) {
+            const key = Math.round(dot(e.p, n) / SAME);
+            const f = faces.get(key) ?? { spots: new Set(), shown: 0 };
+            faces.set(key, f);
+            f.shown += seen.get(e) ?? 0;
+            const [a, b] = [dot(e.p, V.u), dot(e.q, V.u)];
+            for (let t = Math.ceil(Math.min(a, b) * 10); t <= Math.max(a, b) * 10; t++) if (bare(e, (t / 10 - a) / (b - a))) f.spots.add(t);
+          }
+          return [...faces.values()].filter((f) => f.spots.size / 10 >= LEAST && f.shown < f.spots.size / 20).length;
+        };
+        const study = (): Study | null => {
+          const pieces = look(V, own, mine, near, (p) => ground.clear(p, n, body));
+          const runs = runsOf(V, pieces);
+          if (runs.reduce((m, r) => m + (r.wall ? r.b - r.a : 0), 0) < LEAST) return null;
+          const seen = new Map<Edge, number>();
+          for (const p of pieces) if (p.e) seen.set(p.e, (seen.get(p.e) ?? 0) + p.b - p.a);
+          // 자리: 1 mm 안이면 하나로 — 줄에 가까운 귀를 남긴다
+          const found = [
+            ...runs.flatMap((r) => [...(r.okA ? [{ t: r.a, w: r.topA }] : []), ...(r.okB ? [{ t: r.b, w: r.topB }] : [])]),
+            ...legsOf(V, runs, own, mine).map(({ t, run }) => ({ t, w: run.wa })),
+          ].sort((x, y) => x.t - y.t);
+          const marks: Mark[] = [];
+          for (const m of found) {
+            const last = marks[marks.length - 1];
+            if (!last || m.t - last.t > SAME) marks.push({ ...m });
+            else if (m.w > last.w + SAME) Object.assign(last, m);
+          }
+          if (marks.length < 2) return null;
+          const [from, to] = [marks[0]!.t, marks[marks.length - 1]!.t];
+          // 이 줄이 지나는 범위에서 가장 바깥에 있는 것(창틀과 바깥으로 여는 문까지)
+          const spans = (p: P2, q: P2): boolean => Math.min(dot(p, V.u), dot(q, V.u)) < to + 0.2 && Math.max(dot(p, V.u), dot(q, V.u)) > from - 0.2;
+          let base = marks.reduce((m, x) => Math.max(m, x.w), -Infinity);
+          for (const [p, q] of [...own.map((e): Seg => [e.p, e.q]), ...near, ...swung.filter((s) => dot(s, V.u) > from && dot(s, V.u) < to && dot(s, n) < base + 2).map((s): Seg => [s, s])]) if (spans(p, q)) base = Math.max(base, dot(p, n), dot(q, n));
+          return { marks, base, some: once(() => left(seen)) };
+        };
+        return { V, none: once(() => left(new Map())), study: once(study) };
+      }),
+    });
   }
-  return out;
+
+  return (grids, pen = PLAIN) => {
+    const [dim, tick] = [DIM * pen.size, TICK * pen.size];
+    const out: WallDims = { layer: 'IfcWall', lines: [], texts: [], sides: 0, bare: open.size, loose: [...loose].filter((id) => !firm.has(id)).length };
+    const boxed = (l: TextLine): Quad => {
+      const a = ((l.turn ?? 0) * Math.PI) / 180;
+      const [c, s, w, h] = [Math.cos(a), Math.sin(a), l.width / 2 + dim / 4 / k, l.height / 2 + dim / 4 / k];
+      return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([x, y]) => [(l.x + x! * c - y! * s - ox) * k, (l.y + x! * s + y! * c - oy) * k]);
+    };
+    /** 비켜 갈 것: 격자의 축 이름과 치수, 먼저 놓은 줄 */
+    const taken: Quad[] = (grids ?? []).flatMap((g) => [...g.tags, ...(g.dims?.texts ?? [])].map(boxed));
+    for (const l of (grids ?? []).flatMap((g) => [...(g.leads ?? []), ...(g.dims?.lines ?? [])])) pairs(metre(l.points)).forEach((q, i, all) => i && taken.push([all[i - 1]!, q, q, all[i - 1]!]));
+    const marked = new Set(taken);
+    // 홀로 선 벽은 비켜 가고, 이웃한 건물과 겹치면 놓지 않는다
+    for (const e of edges) if (lone(e)) taken.push(quad(e));
+    for (const { others, bent, ways } of houses) {
+      out.bare += bent;
+      const done: P2[] = [];
+      for (const way of ways) {
+        const { V } = way;
+        const { n } = V;
+        const seen = done.some((d) => dot(d, n) > 0 && Math.abs(cross(d, n)) < NEAR) ? null : way.study();
+        if (!seen) {
+          out.bare += way.none();
+          continue;
+        }
+        const chains = chainsOf(V, seen.marks, say, pen);
+        const { lo, hi, foot, depth } = chains;
+        const point = (t: number, w: number): P2 => [V.u[0] * t + n[0] * w, V.u[1] * t + n[1] * w];
+        let { base } = seen;
+        const band = (): Quad => [point(lo - tick, base + foot), point(hi + tick, base + foot), point(hi + tick, base + depth), point(lo - tick, base + depth)];
+        let clear = true;
+        // 격자를 비켜 밖으로 밀렸는지
+        let shy = false;
+        for (;;) {
+          const q = band();
+          if (others.some((e) => !apart(q, e))) {
+            clear = false;
+            break;
+          }
+          const hit = taken.filter((x) => !apart(q, x));
+          if (!hit.length) break;
+          shy ||= hit.some((x) => marked.has(x));
+          base += 0.25 * pen.size;
+        }
+        if (!clear) {
+          out.bare += way.none();
+          continue;
+        }
+        out.bare += seen.some();
+        done.push(n);
+        out.sides++;
+        taken.push(band());
+        chains.draw(
+          base,
+          shy,
+          (...p) => void out.lines.push({ points: p.flatMap(([x, y]) => [x / k + ox, y / k + oy]), closed: false }),
+          (l) => void out.texts.push({ ...l, x: l.x / k + ox, y: l.y / k + oy, height: l.height / k, width: l.width / k }),
+        );
+      }
+    }
+    return out;
+  };
 }

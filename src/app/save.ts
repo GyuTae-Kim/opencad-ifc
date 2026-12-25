@@ -47,6 +47,8 @@ const PICK_TYPES: Record<string, { description: string; accept: Record<string, s
   html: { description: 'HTML', accept: { 'text/html': ['.html'] } },
   // 층 평면 DXF(17차)
   dxf: { description: 'DXF', accept: { 'image/vnd.dxf': ['.dxf'] } },
+  // 층 평면과 단면의 종이(75차)
+  pdf: { description: 'PDF', accept: { 'application/pdf': ['.pdf'] } },
   // 3D 모델(54차)
   glb: { description: 'GLB', accept: { 'model/gltf-binary': ['.glb'] } },
   stl: { description: 'STL', accept: { 'model/stl': ['.stl'] } },
