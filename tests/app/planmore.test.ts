@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 /**
- * 화면에서 켜는 천장 설비와 방 안 치수(78차): 문서 메뉴의 「DXF에 방 안 치수 넣기」·「DXF에 천장 설비 그리기」와 PDF 창의 두 칸. 진짜 모델 워커로 손으로 적은 집을 열고 저장한 파일을 다시 읽는다.
- * 재는 셈은 roomdims.test.ts, 겉선은 ceiling.test.ts
+ * 화면에서 켜는 천장 설비와 방 안 치수(78차), 덕트의 크기와 높이(79차): 문서 메뉴의 「DXF에 방 안 치수 넣기」·「DXF에 천장 설비 그리기」·「DXF에 덕트·배관 크기와 높이 넣기」와 PDF 창의 세 칸. 진짜 모델 워커로 손으로 적은 집을 열고 저장한 파일을 다시 읽는다.
+ * 재는 셈은 roomdims.test.ts와 ducttags.test.ts, 겉선은 ceiling.test.ts
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { CEILING_HINT, IfcApp, INSIDE_HINT, readBytes } from '../../src/app/app';
+import { CEILING_HINT, IfcApp, INSIDE_HINT, readBytes, TAGS_HINT } from '../../src/app/app';
 import { CEILING_TIP, PLAN_DXF_EMPTY } from '../../src/app/dxf';
 import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
@@ -77,21 +77,36 @@ it('두 항목은 꺼져 있고, 켜면 그것만 더해지고, 끄면 처음과
   expect([layers(await save()), toasts().at(-1)]).toEqual([['IfcDuctSegment-CLNG', 'IfcLightFixture-CLNG-HIDN'], '절단 높이 위의 설비 2개를 위에서 본 모양으로 그렸습니다. 다른 설비에 가려진 데는 파선입니다.']);
   item(ceiling).click();
   expect(await save()).toBe(plain);
+  // 크기와 높이를 켜면 천장 설비도 켜지고, 천장 설비를 끄면 함께 꺼진다
+  const tags = 'DXF에 덕트·배관 크기와 높이 넣기';
+  const on = (): (string | null)[] => [ceiling, tags].map((l) => item(l).getAttribute('aria-checked'));
+  expect([item(tags).title, on()]).toEqual([TAGS_HINT, ['false', 'false']]);
+  item(tags).click();
+  // 열어 둔 메뉴에서도 두 표시가 함께 바뀐다
+  const now = [...document.querySelectorAll('.menu [aria-checked=true]')].map((b) => b.textContent);
+  expect([now, on()]).toEqual([[`✓${ceiling}`, `✓${tags}`], ['true', 'true']]);
+  const sized = await save();
+  expect(layers(sized)).toEqual(['IfcDistributionElement-DIMS', 'IfcDuctSegment-CLNG', 'IfcDuctSegment-DIMS', 'IfcLightFixture-CLNG-HIDN']);
+  expect(sized).toContain('\r\n400\\U+00D7300 +2500\r\n');
+  expect(toasts().at(-1)).toBe('곧은 덕트와 배관 1곳에 크기와 높이를 적었습니다. 형상의 바깥을 잰 값이고, 높이는 이 층의 바닥에서 밑면까지입니다.');
+  item(ceiling).click();
+  expect([on(), await save()]).toEqual([['false', 'false'], plain]);
 
   // PDF 창의 두 칸도 처음에는 꺼져 있다
   item('층 평면 PDF로 저장').click();
   const box = (label: string): HTMLInputElement => [...document.querySelectorAll<HTMLElement>('.sheet-dlg .checks label')].find((l) => l.textContent === label)!.querySelector('input')!;
   const primary = (): HTMLButtonElement | null => document.querySelector('.sheet-dlg button.primary');
   await until(() => primary() && !primary()!.disabled);
-  expect([...document.querySelectorAll<HTMLInputElement>('.sheet-dlg .checks input')].map((x) => x.checked)).toEqual([true, false, false, false]);
+  expect([...document.querySelectorAll<HTMLInputElement>('.sheet-dlg .checks input')].map((x) => x.checked)).toEqual([true, false, false, false, false]);
   box('방 안 치수 넣기').click();
-  box('천장 설비 그리기').click();
+  box('덕트·배관 크기와 높이 넣기').click();
+  expect(box('천장 설비 그리기').checked).toBe(true);
   await until(() => !primary()!.disabled);
-  expect(document.querySelector('.sheet-dlg .told')!.textContent).toMatch(/절단 높이 위의 설비 2개를.*방 1개에 안쪽 치수 2개를/);
+  expect(document.querySelector('.sheet-dlg .told')!.textContent).toMatch(/절단 높이 위의 설비 2개를.*방 1개에 안쪽 치수 2개를.*곧은 덕트와 배관 1곳에/);
   primary()!.click();
   await until(() => !document.querySelector('.sheet-dlg'));
   const { marks } = readPdf(await text());
-  expect(marks.filter(isText).map((t) => t.text)).toEqual(expect.arrayContaining(['7600', '5600', '8000']));
+  expect(marks.filter(isText).map((t) => t.text)).toEqual(expect.arrayContaining(['7600', '5600', '8000', '400×300 +2500']));
   // 덕트의 네모는 0.18의 검은 실선, 그 밑의 전등은 0.13의 검은 파선
   const strokes = (width: number, dash: number): number => marks.filter((m): m is PdfPath => !isText(m) && !m.fill && !m.clip && Math.abs(m.width - width) < 1e-6 && m.dash.length === dash && m.gray === 0).length;
   expect([strokes(0.18, 0), strokes(0.13, 2)]).toEqual([1, 1]);

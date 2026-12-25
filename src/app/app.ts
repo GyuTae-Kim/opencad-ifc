@@ -94,8 +94,9 @@ export const SHEET_HINT = 'DXF와 같은 도면을 용지와 축척을 골라 �
 export const LAYERS_HINT = '층 평면과 단면 DXF에서 재질의 켜가 적힌 벽·바닥·지붕을 켜 사이의 선으로 나누고, 해치를 재질마다의 도면층에 둡니다. 켜의 자리를 알 수 없는 요소는 한 덩어리로 그리고 수를 알립니다.';
 /** 「DXF에 치수 넣기」 곁 안내(툴팁, 72차 층 평면 · 73차 단면) */
 export const DIMS_HINT = '층 평면에는 건물의 바깥에 벽의 귀, 개구부의 두 옆, 안벽이 만나는 자리 사이의 치수를 넣습니다. 도면에 그린 벽에서 잰 값이라, 절단 높이(층 바닥 + 1.2 m)에 잘리지 않는 창은 없습니다. 세로로 자른 단면에는 파일에 적힌 층의 이름과 높이, 층 사이의 치수를 넣습니다.';
-/** 「DXF에 천장 설비 그리기」 · 「DXF에 방 안 치수 넣기」 곁 안내(툴팁, 78차) */
-export const CEILING_HINT = '층 평면에 절단 높이(층 바닥 + 1.2 m)보다 위에 있는 덕트·배관·전등 같은 설비 요소를 위에서 본 모양으로 넣습니다. 그 층에 든 것만이고, 다른 설비에 가려진 데는 파선입니다. 겹쳐 연 설비 파일도 됩니다.';
+/** 「DXF에 천장 설비 그리기」 · 「DXF에 방 안 치수 넣기」 곁 안내(툴팁, 78차)와, 「DXF에 덕트·배관 크기와 높이 넣기」의 것(79차) */
+export const CEILING_HINT = '층 평면에 절단 높이(층 바닥 + 1.2 m)보다 위에 있는 덕트·배관·전등 같은 설비 요소를 위에서 본 모양으로 넣습니다. 위층에 적혀 있어도 이 층의 천장에 있으면 넣습니다. 다른 설비에 가려진 데는 파선입니다. 겹쳐 연 설비 파일도 됩니다.';
+export const TAGS_HINT = '천장에 그린 설비 가운데 곧은 덕트와 배관에 크기(폭×높이나 지름)와, 이 층의 바닥에서 밑면까지의 높이를 적습니다. 형상의 바깥을 잰 값이고, 이어진 것에는 한 번만 적습니다.';
 export const INSIDE_HINT = '층 평면에 방마다 안쪽 폭과 깊이를 넣습니다. 도면에 그린 벽면 사이를 잰 값입니다. 폭이나 깊이를 하나로 말할 수 없는 방은 그 치수를 넣지 않고 수를 알립니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
@@ -274,6 +275,7 @@ export class IfcApp {
   /** 층 평면 DXF에 절단 높이 위의 설비와 방 안의 치수를 넣는다(78차 — dxfLayers와 같다) */
   private dxfCeiling = false;
   private dxfInside = false;
+  private dxfTags = false;
   /** 층 평면·단면 PDF의 창에서 마지막으로 저장한 것(75차 — 용지와 축척) */
   private sheetChoice?: import('./sheetdlg').SheetChoice;
   /** 「이슈」 탭(BCF, 38차 — 처음 열 때 나눠 받는다) */
@@ -1959,10 +1961,11 @@ export class IfcApp {
           // 축 단면·섹션 박스가 켜졌을 때만(18차)
           { label: '단면 DXF로 저장', title: SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: noCut },
           { label: '단면 PDF로 저장', title: SHEET_HINT, run: () => void this.saveSectionDxf(undefined, true), disabled: noCut },
-          { label: 'DXF에 켜 나눠 그리기', title: LAYERS_HINT, checked: this.dxfLayers, toggle: true, run: () => (this.dxfLayers = !this.dxfLayers) },
-          { label: 'DXF에 치수 넣기', title: DIMS_HINT, checked: this.dxfDims, toggle: true, run: () => (this.dxfDims = !this.dxfDims) },
-          { label: 'DXF에 방 안 치수 넣기', title: INSIDE_HINT, checked: this.dxfInside, toggle: true, run: () => (this.dxfInside = !this.dxfInside) },
-          { label: 'DXF에 천장 설비 그리기', title: CEILING_HINT, checked: this.dxfCeiling, toggle: true, run: () => (this.dxfCeiling = !this.dxfCeiling) },
+          { label: 'DXF에 켜 나눠 그리기', title: LAYERS_HINT, toggle: () => this.dxfLayers, run: () => (this.dxfLayers = !this.dxfLayers) },
+          { label: 'DXF에 치수 넣기', title: DIMS_HINT, toggle: () => this.dxfDims, run: () => (this.dxfDims = !this.dxfDims) },
+          { label: 'DXF에 방 안 치수 넣기', title: INSIDE_HINT, toggle: () => this.dxfInside, run: () => (this.dxfInside = !this.dxfInside) },
+          { label: 'DXF에 천장 설비 그리기', title: CEILING_HINT, toggle: () => this.dxfCeiling, run: () => ((this.dxfCeiling = !this.dxfCeiling), (this.dxfTags &&= this.dxfCeiling)) },
+          { label: 'DXF에 덕트·배관 크기와 높이 넣기', title: TAGS_HINT, toggle: () => this.dxfTags, run: () => ((this.dxfTags = !this.dxfTags), (this.dxfCeiling ||= this.dxfTags)) },
           // 주소로 연 문서만(끌어 놓기·파일 고르기로 연 문서는 주소가 없다)
           ...(this.sourceUrl ? [{ label: '링크 복사', run: () => this.copyLink() }] : []),
           'sep',
@@ -2339,7 +2342,7 @@ export class IfcApp {
       this.dxfBusy = true;
       let hush: (() => void) | undefined;
       const wait = setTimeout(() => (hush = this.notify('info', dxf.DXF_WORKING, undefined, 600_000)), 1000);
-      const out = await cuts.jobDxf(host, j, this.dxfLayers, this.dxfDims, () => b !== this.builder || !!over?.gone, { ceiling: this.dxfCeiling, inside: this.dxfInside }).finally(() => {
+      const out = await cuts.jobDxf(host, j, this.dxfLayers, this.dxfDims, () => b !== this.builder || !!over?.gone, { ceiling: this.dxfCeiling, inside: this.dxfInside, tags: this.dxfTags }).finally(() => {
         clearTimeout(wait);
         hush?.();
         this.dxfBusy = false;

@@ -233,18 +233,30 @@ function gentleEdges(m: CutMesh): number[] {
 /**
  * 크기마다 눈금이 다른 격자: 물건(상자)을 열여섯 칸까지만 덮는 층 가운데 가장 촘촘한 층에 넣는다(길고 가는 관·보의 삼각형이 성긴 칸에 몰리지 않게).
  * 찾을 때는 층마다 선분이 지나는 칸을 본다.
- * 층은 물건 수에 맞춘다(가장 촘촘한 칸이 물건 수의 1/16쯤 — 더 잘면 긴 모서리가 빈 칸만 많이 지난다). 넣은 차례가 칸 안의 차례다
+ * 층은 물건 수에 맞춘다(가장 촘촘한 칸이 물건 수의 1/16쯤 — 더 잘면 긴 모서리가 빈 칸만 많이 지난다). 넣은 차례가 칸 안의 차례다.
+ * 칸은 네모(긴 변의 2^층 등분)이고 짧은 변에는 그 칸이 덮을 만큼만 둔다: 길쭉한 층에서도 칸의 수가 물건의 수를 따라간다(79차 — 전에는 두 변에 같은 수를 두어 길이 800 m인 층에서 거의 모든 칸이 비고 한 칸에 몰렸다)
  */
 export class Levels {
   private readonly cells: (number[] | undefined)[][] = [];
   private readonly deepest: number;
+  /** 긴 변의 길이와, 그것에 견준 두 변의 비 */
+  private readonly size: number;
+  private readonly part: readonly [number, number];
   constructor(
     private readonly x0: number,
     private readonly y0: number,
-    private readonly size: number,
+    w: number,
+    h: number,
     count: number,
   ) {
-    this.deepest = Math.max(2, Math.min(9, Math.round(Math.log2(Math.sqrt(count + 1) / 4))));
+    this.size = Math.max(w, h);
+    this.part = [w / this.size, h / this.size];
+    const most = Math.log2((count + 1) / 16);
+    this.deepest = Math.max(2, Math.min(12, Math.round(Math.min(most, (most - Math.log2(Math.min(w, h) / this.size)) / 2))));
+  }
+  /** 그 층에서 변 k(0 가로 · 1 세로)의 칸 수 */
+  private count(k: 0 | 1, level: number): number {
+    return Math.max(1, Math.ceil(2 ** level * this.part[k] - 1e-9));
   }
   add(id: number, x0: number, y0: number, x1: number, y1: number): void {
     let level = this.deepest;
@@ -252,13 +264,14 @@ export class Levels {
       const s = this.size / 2 ** level;
       if ((Math.ceil((x1 - x0) / s) + 1) * (Math.ceil((y1 - y0) / s) + 1) <= 16) break;
     }
-    const cells = (this.cells[level] ??= new Array<number[] | undefined>(4 ** level));
-    const x = this.at(x0 - EPS - this.x0, level), X = this.at(x1 + EPS - this.x0, level);
-    const y = this.at(y0 - EPS - this.y0, level), Y = this.at(y1 + EPS - this.y0, level);
-    for (let ix = x; ix <= X; ix++) for (let iy = y; iy <= Y; iy++) (cells[ix * 2 ** level + iy] ??= []).push(id);
+    const [cols, rows] = [this.count(0, level), this.count(1, level)];
+    const cells = (this.cells[level] ??= new Array<number[] | undefined>(cols * rows));
+    const x = this.at(x0 - EPS - this.x0, level, cols), X = this.at(x1 + EPS - this.x0, level, cols);
+    const y = this.at(y0 - EPS - this.y0, level, rows), Y = this.at(y1 + EPS - this.y0, level, rows);
+    for (let ix = x; ix <= X; ix++) for (let iy = y; iy <= Y; iy++) (cells[ix * rows + iy] ??= []).push(id);
   }
-  private at(v: number, level: number): number {
-    return Math.max(0, Math.min(2 ** level - 1, Math.floor((v / this.size) * 2 ** level)));
+  private at(v: number, level: number, count: number): number {
+    return Math.max(0, Math.min(count - 1, Math.floor((v / this.size) * 2 ** level)));
   }
   /** 선분이 지나는 칸(EPS만큼 넓혀)의 물건 모음들. 같은 물건이 여러 모음에 있을 수 있다 */
   along(x0: number, y0: number, x1: number, y1: number, out: (readonly number[])[]): void {
@@ -267,7 +280,8 @@ export class Levels {
       const cells = this.cells[level];
       if (!cells) continue;
       const s = this.size / 2 ** level;
-      const from = this.at(x0 - EPS - this.x0, level), to = this.at(x1 + EPS - this.x0, level);
+      const [cols, rows] = [this.count(0, level), this.count(1, level)];
+      const from = this.at(x0 - EPS - this.x0, level, cols), to = this.at(x1 + EPS - this.x0, level, cols);
       for (let ix = from; ix <= to; ix++) {
         // 이 세로줄 안에서 선분의 y 범위(거의 세로인 선분은 통째로 — 칸 경계에 걸쳐 두 줄을 볼 때 기울기가 0으로 나뉘지 않게)
         let ya = y0, yb = y1;
@@ -276,9 +290,9 @@ export class Levels {
           ya = y0 + (Math.max(x0, Math.min(x1, this.x0 + ix * s - EPS)) - x0) * k;
           yb = y0 + (Math.max(x0, Math.min(x1, this.x0 + (ix + 1) * s + EPS)) - x0) * k;
         }
-        const lo = this.at(Math.min(ya, yb) - EPS - this.y0, level), hi = this.at(Math.max(ya, yb) + EPS - this.y0, level);
+        const lo = this.at(Math.min(ya, yb) - EPS - this.y0, level, rows), hi = this.at(Math.max(ya, yb) + EPS - this.y0, level, rows);
         for (let iy = lo; iy <= hi; iy++) {
-          const list = cells[ix * 2 ** level + iy];
+          const list = cells[ix * rows + iy];
           if (list) out.push(list);
         }
       }
@@ -459,14 +473,14 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
 
   const beyond: Required<PlanCut>['beyond'] = [];
   if (!(box[0] <= box[2])) return { fills, beyond };
-  const size = Math.max(box[2] - box[0], box[3] - box[1]) + 4 * EPS;
+  const [wide, tall] = [box[2] - box[0] + 4 * EPS, box[3] - box[1] + 4 * EPS];
   /** 가까운 차례(같으면 넣은 차례)로 놓은 번호들. 격자에는 이 차례의 자리를 넣는다 — 작은 자리가 앞에 있다 */
   const nearest = (n: number, near: (i: number) => number): Uint32Array => {
     const depth = Float64Array.from({ length: n }, (_, i) => near(i));
     return Uint32Array.from({ length: n }, (_, i) => i).sort((a, b) => depth[a]! - depth[b]! || a - b);
   };
   const front = nearest(tris.length / TRI, (i) => tris[i * TRI + 10]!);
-  const walls = new Levels(box[0], box[1], size, front.length);
+  const walls = new Levels(box[0], box[1], wide, tall, front.length);
   for (let r = 0; r < front.length; r++) {
     const i = front[r]! * TRI;
     const x0 = Math.max(box[0], Math.min(tris[i]!, tris[i + 2]!, tris[i + 4]!)), x1 = Math.min(box[2], Math.max(tris[i]!, tris[i + 2]!, tris[i + 4]!));
@@ -474,7 +488,7 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
     if (x0 <= x1 + EPS && y0 <= y1 + EPS) walls.add(r, x0, y0, x1, y1);
   }
   const ahead = nearest(owner.length, (i) => Math.min(segs[i * SEG + 2]!, segs[i * SEG + 5]!));
-  const lines = new Levels(box[0], box[1], size, ahead.length);
+  const lines = new Levels(box[0], box[1], wide, tall, ahead.length);
   for (let r = 0; r < ahead.length; r++) {
     const i = ahead[r]! * SEG;
     lines.add(r, Math.min(segs[i]!, segs[i + 3]!), Math.min(segs[i + 1]!, segs[i + 4]!), Math.max(segs[i]!, segs[i + 3]!), Math.max(segs[i + 1]!, segs[i + 4]!));

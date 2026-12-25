@@ -31,16 +31,17 @@ export interface Paper {
 }
 /** 용지의 이름과 긴 변 · 짧은 변 */
 export const PAPERS: readonly (readonly [string, number, number])[] = [['A4', 297, 210], ['A3', 420, 297], ['A2', 594, 420], ['A1', 841, 594], ['A0', 1189, 841], ['Letter', 279.4, 215.9], ['Tabloid', 431.8, 279.4]];
-/** 고른 것: 용지, 놓는 방향('' = 도면이 더 크게 들어가는 쪽), 축척의 분모(0 = 용지에 맞춤), 치수를 넣는지, 층 평면에 방 안 치수도 넣는지(78차) */
+/** 고른 것: 용지, 놓는 방향('' = 도면이 더 크게 들어가는 쪽), 축척의 분모(0 = 용지에 맞춤), 치수를 넣는지, 층 평면에 방 안 치수도(78차), 천장 설비의 크기와 높이도(79차) 넣는지 */
 export interface SheetAsk {
   paper: string;
   way: '' | 'wide' | 'tall';
   scale: number;
   sized: boolean;
   inside?: boolean;
+  tags?: boolean;
 }
 /** 넣을 치수 */
-export type Sized = Pick<SheetAsk, 'sized' | 'inside'>;
+export type Sized = Pick<SheetAsk, 'sized' | 'inside' | 'tags'>;
 /** 표제란에 적을 것 */
 export interface SheetInfo {
   file: string;
@@ -217,10 +218,10 @@ export class Sheet {
     return this.drawing.bare;
   }
   /** 이 축척에서 글자와 치수를 놓은 것 */
-  dress(scale: number, sized: boolean, inside = false): Dressed {
-    const key = `${scale} ${sized} ${inside}`;
+  dress(scale: number, sized: boolean, inside = false, tags = false): Dressed {
+    const key = `${scale} ${sized} ${inside} ${tags}`;
     let d = this.laid.get(key);
-    if (!d) this.laid.set(key, (d = this.drawing.dress(sized, this.pen(scale), inside)));
+    if (!d) this.laid.set(key, (d = this.drawing.dress(sized, this.pen(scale), inside, tags)));
     return d;
   }
   /** 도면 단위 하나(m 배율 k)가 종이의 몇 mm인지 */
@@ -245,7 +246,7 @@ export class Sheet {
     if (!(room.h > 0)) return null;
     const mm = this.unit(scale);
     if (Sheet.over(this.bare, room, mm)) return undefined;
-    const d = this.dress(scale, sized.sized, sized.inside);
+    const d = this.dress(scale, sized.sized, sized.inside, sized.tags);
     const b = d.plan.bounds!;
     return Sheet.over(b, room, mm) ? null : { ...d, paper, scale, size: [(b[2] - b[0]) * mm, (b[3] - b[1]) * mm] };
   }
@@ -306,7 +307,7 @@ export class Sheet {
     const [fills, overFills] = parted(d.fills);
     const [above, overAbove] = parted(d.overhead);
     const [cuts, overCuts] = parted(d.elements);
-    const notes = [...grids.flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(d.dims?.texts ?? []), ...(d.inner?.texts ?? []), ...(d.levels?.texts ?? [])];
+    const notes = [...grids.flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(d.dims?.texts ?? []), ...(d.inner?.texts ?? []), ...(d.tags ?? []).flatMap((e) => e.texts), ...(d.levels?.texts ?? [])];
 
     if (overBeyond.length) page.pen(THIN, [], OVER.faint);
     for (const e of overBeyond) lines(e.lines);
@@ -353,6 +354,7 @@ export class Sheet {
     for (const e of grids) lines([...(e.leads ?? []), ...(e.dims?.lines ?? [])]);
     lines(d.dims?.lines);
     lines(d.inner?.lines);
+    for (const e of d.tags ?? []) lines(e.lines);
     lines(d.levels?.lines);
     for (const l of [...said, ...notes]) this.type.draw(page, l.text, go(l.x, l.y), l.height * mm, { mid: true, turn: l.turn });
   }

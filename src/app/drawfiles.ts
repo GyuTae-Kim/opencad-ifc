@@ -149,6 +149,14 @@ export class DrawFiles {
     return above.has(ownId(drawn)) && !floor?.has(ownId(drawn)) && !this.space(drawn);
   }
 
+  /** 요소가 든 그 파일의 층의 높이(처음 연 파일의 모형 좌표 — 79차). 층에 들지 않았으면 없다 */
+  floorOf(drawn: ExpressId): number | undefined {
+    const { tree, index, rise } = this.file(drawn);
+    const [at] = floorsOf(index.storeys, tree).of(ownId(drawn));
+    const s = at === undefined ? undefined : index.storeys.find((x) => x.id === at);
+    return s && s.elevation + rise;
+  }
+
   /** 덧그림 자료를 그 파일의 워커에. 멈췄으면 null */
   async symbols(ids: Uint32Array, file: number): Promise<PlanSymbols | null> {
     const { client, at } = this.now.files[file - 1]!;

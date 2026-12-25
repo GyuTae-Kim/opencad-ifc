@@ -153,11 +153,11 @@ export class SheetSet {
     const counts: DrawingCounts[] = [];
     for (const [i, l] of leaves.entries()) {
       const { dressed, sheet } = this.seen.get(l)!;
-      const key = `${scale} ${sized.sized} ${sized.inside}`;
+      const key = `${scale} ${sized.sized} ${sized.inside} ${sized.tags}`;
       let got = dressed.get(key);
       if (!got) {
         if (!sheet) watch.tell(l, i, leaves.length);
-        const d = (yield* this.sheet(l, watch))!.dress(scale, sized.sized, sized.inside);
+        const d = (yield* this.sheet(l, watch))!.dress(scale, sized.sized, sized.inside, sized.tags);
         dressed.set(key, (got = { b: d.plan.bounds!, counts: d.counts }));
         yield;
       }
@@ -194,7 +194,7 @@ export class SheetSet {
     for (const [i, l] of leaves.entries()) {
       watch.tell(l, i, leaves.length);
       const sheet = (yield* this.sheet(l, watch))!;
-      const { plan } = sheet.dress(scale, sized.sized, sized.inside);
+      const { plan } = sheet.dress(scale, sized.sized, sized.inside, sized.tags);
       book.add(sheet.page({ paper, scale, plan }, many ? { tones, rows, middle: middles.get(l.stack ?? l)!, leaf: [i + 1, leaves.length] } : undefined), l.name);
       if (!many) title = sheet.name;
       yield;

@@ -7,8 +7,8 @@ export interface MenuItem {
   label: string;
   run: () => void;
   checked?: boolean;
-  /** 홀로 켜고 끄는 항목(checked와 함께): 눌러도 메뉴를 닫지 않고 표시만 바꾼다(71차) */
-  toggle?: true;
+  /** 홀로 켜고 끄는 항목(checked 대신): 지금 켜져 있는지. 눌러도 메뉴를 닫지 않고 표시만 바꾼다(71차). 하나가 다른 것도 켜고 끄므로 모두 다시 묻는다(79차) */
+  toggle?: () => boolean;
   disabled?: boolean;
   /** 단축키 표시(글 그대로) */
   key?: string;
@@ -30,22 +30,27 @@ export function openMenu(anchor: HTMLElement, items: readonly (MenuItem | 'sep')
   closeMenu();
   const menu = h('div', { class: 'menu', role: 'menu', 'aria-label': label });
   const buttons: HTMLButtonElement[] = [];
+  const marks: (() => void)[] = [];
   for (const it of items) {
     if (it === 'sep') {
       menu.append(h('div', { class: 'menu-sep', role: 'separator' }));
       continue;
     }
-    const b = h('button', { type: 'button', class: 'menu-item', role: it.checked === undefined ? 'menuitem' : it.toggle ? 'menuitemcheckbox' : 'menuitemradio', tabindex: -1, disabled: !!it.disabled, title: it.title });
-    if (it.checked !== undefined) b.setAttribute('aria-checked', it.checked ? 'true' : 'false');
-    b.append(h('span', { class: 'check', 'aria-hidden': 'true' }, it.checked ? '✓' : ''), h('span', { class: 'menu-label' }, it.label));
+    const b = h('button', { type: 'button', class: 'menu-item', role: it.toggle ? 'menuitemcheckbox' : it.checked === undefined ? 'menuitem' : 'menuitemradio', tabindex: -1, disabled: !!it.disabled, title: it.title });
+    const check = h('span', { class: 'check', 'aria-hidden': 'true' });
+    const mark = (): void => {
+      const on = it.toggle ? it.toggle() : it.checked;
+      if (on !== undefined) b.setAttribute('aria-checked', String(on));
+      check.textContent = on ? '✓' : '';
+    };
+    mark();
+    if (it.toggle) marks.push(mark);
+    b.append(check, h('span', { class: 'menu-label' }, it.label));
     if (it.key) b.append(h('span', { class: 'menu-key', translate: 'no' }, it.key));
     b.addEventListener('click', () => {
       if (it.toggle) {
         it.run();
-        const on = b.getAttribute('aria-checked') !== 'true';
-        b.setAttribute('aria-checked', String(on));
-        b.firstElementChild!.textContent = on ? '✓' : '';
-        return;
+        return marks.forEach((m) => m());
       }
       closeMenu();
       // 누른 항목은 메뉴와 함께 없어지므로 초점을 메뉴를 연 단추로 돌린다(24차 — 전에는 문서로 빠졌다. 항목이 대화 상자를 열면 닫은 뒤 여기로 돌아온다)
@@ -97,7 +102,7 @@ export function openMenu(anchor: HTMLElement, items: readonly (MenuItem | 'sep')
     openMenuEl = null;
     closeOpen = null;
   };
-  focusAt(Math.max(0, items.filter((x) => x !== 'sep').findIndex((x) => (x as MenuItem).checked && !(x as MenuItem).toggle)));
+  focusAt(Math.max(0, items.filter((x) => x !== 'sep').findIndex((x) => (x as MenuItem).checked)));
 }
 
 export interface TabDef {
