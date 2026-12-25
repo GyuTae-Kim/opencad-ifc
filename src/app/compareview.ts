@@ -4,9 +4,9 @@
  * 형상은 정의가 다른 요소만 양쪽에서 만들어 견준다. 탭을 열 때 나눠 받는다.
  */
 import { trackExport } from 'opencad-site-kit/analytics';
-import { TREE_OPENING, type ExpressId, type GroupMembers, type ModelIndexData } from '../contracts';
+import type { ExpressId, ModelIndexData } from '../contracts';
 import { ModelClient, openErrorText } from './client';
-import { BLOCKS, CHANGES, comparisonCsv, compareModels, STATES, wholeDiffs, type Block, type Change, type Comparison, type Diff, type Row, type Side, type Whole } from './compare';
+import { BLOCKS, CHANGES, comparisonCsv, compareModels, sideOf, STATES, wholeDiffs, type Change, type Comparison, type Diff, type Row, type Whole } from './compare';
 import { csvBlob } from './csv';
 import { data, h, logicalText } from './dom';
 import { fmtCount, fmtLength, logicalWords } from './format';
@@ -71,6 +71,11 @@ export class ComparePanel {
       if (f) void this.run(f);
     });
     this.draw();
+  }
+
+  /** 견준 앞 판(90차 — 도면 묶음에서 그대로 쓴다) */
+  get past(): File | null {
+    return this.file;
   }
 
   /** 모형을 닫을 때 */
@@ -390,39 +395,3 @@ function line(d: Diff): HTMLElement {
 
 /** 지금 모형에 있는 요소의 번호(존·시스템·그룹은 뺀다) */
 const present = (rows: readonly Row[]): ExpressId[] => rows.filter((r) => r.id && !r.group).map((r) => r.id);
-
-/** 구조 자료의 마디마다 그것이 든 가장 가까운 동(IfcBuilding), 없으면 현장(IfcSite) */
-function blocksOf({ tree: t, classes }: ModelIndexData): (node: number) => number {
-  const code = (name: string): number => classes.find((c) => c.name === name)?.cls ?? -1;
-  const [building, site] = [code('IfcBuilding'), code('IfcSite')];
-  return (node) => {
-    let n = node;
-    while (n >= 0 && t.cls[n] !== building) n = t.parent[n]!;
-    if (n >= 0) return n;
-    for (n = node; n >= 0 && t.cls[n] !== site; ) n = t.parent[n]!;
-    return n;
-  };
-}
-
-/** 견줄 것: 공간 트리의 요소(개구부는 뚫린 요소의 형상으로 본다. 번호가 0인 마디는 「미배정」 묶음이다)와 존·시스템·그룹(41차) */
-export async function sideOf(client: ModelClient, d: ModelIndexData): Promise<Side> {
-  const lists = await client.query<GroupMembers[]>({ q: 'groups' });
-  const ids = Uint32Array.from(new Set([...d.tree.ids.filter((id, i) => id && !(d.tree.flags[i]! & TREE_OPENING)), ...lists.map((g) => g.id)]));
-  const members = Uint32Array.from(new Set(lists.flatMap((g) => Array.from(g.members))));
-  const [guids, names] = await Promise.all([client.guids(ids), client.guids(members)]);
-  const guid = new Map(Array.from(members, (id, i) => [id, names[i]!]));
-  const { shift, tree } = d;
-  const block = blocksOf(d);
-  const at = new Map(Array.from(tree.ids, (id, n) => [id, block(n)]));
-  const tops = [...new Set(at.values())].filter((n) => n >= 0);
-  const named = await client.guids(Uint32Array.from(tops, (n) => tree.ids[n]!));
-  const blocks = new Map(tops.map((n, i): [number, Block] => [n, { cls: d.classes.find((c) => c.cls === tree.cls[n])!.name as Block['cls'], guid: named[i]!, name: tree.names[n]! }]));
-  return {
-    ids,
-    guids,
-    query: (q) => client.query(q),
-    grids: new Map(d.grids?.map((g) => [g.id, g.axes.map((a) => ({ tag: a.tag, points: a.points.map((v, i) => v + shift[i % 3]!) }))])),
-    blocks: Array.from(ids, (id) => blocks.get(at.get(id) ?? -1)),
-    groups: new Map(lists.map((g) => [g.id, { ids: Array.from(g.members), guids: Array.from(g.members, (id) => guid.get(id)!) }])),
-  };
-}

@@ -10,6 +10,7 @@
  * - 일의 양: 층 평면과 표를 저마다 만드는 일의 합. 표는 한 번 재어 고르기를 바꿔도 다시 쓰고, 용지와 방향마다 한 번 놓는다
  */
 import type { ModelIndexData } from '../contracts';
+import type { BoardMade } from './boarddlg';
 import type { Counted, CutHost, SheetPick } from './cutjobs';
 import { elevationsOf } from './elevation';
 import type { DrawingCounts } from './dxf';
@@ -22,15 +23,18 @@ import { PdfBook } from './pdf';
 import type { PlanCut } from './plancut';
 import { roomsMade } from './roomdlg';
 import { roomsIn } from './roomjobs';
+import type { RoomBoard } from './roomsheet';
 import { uiText } from './screen';
 import { scaleText, Sheet, type Paper, type SheetInfo, type Steps } from './sheet';
 import type { SetLaid, SheetSet, Watch } from './sheetset';
 import { wallsMade } from './walldlg';
 import { decksMade } from './deckdlg';
+import type { ChangeItem, ChangeSheet } from './changesheet';
 import { framesMade } from './framedlg';
 import { interiorsMade } from './interiordlg';
+import type { Compared, Which } from './revise';
+import type { Revision } from './revision';
 
-type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks';
 /** 넣을 수 있는 표들: 도면 번호와 이름(사전의 열쇠), 축척이 있는지, 처음에 꺼 둘지. 전개도(89차)는 표처럼 제 축척으로 여러 장에 나눠 담는다 */
 export const TABLES: readonly { which: Which; no: string; name: string; scaled: boolean; off?: true }[] = [
   { which: 'interiors', no: 'A-401', name: '전개도', scaled: true, off: true },
@@ -41,6 +45,8 @@ export const TABLES: readonly { which: Which; no: string; name: string; scaled: 
   { which: 'decks', no: 'A-605', name: '바닥·지붕·천장 종류표', scaled: true },
 ];
 const INDEX = 'A-001';
+/** 바뀐 곳의 목록(90차) */
+const CHANGES = 'A-002';
 
 /** 묶음에 넣은 표 하나 */
 interface Bound {
@@ -69,6 +75,8 @@ export interface SetAsk {
   missing: readonly string[];
   /** 입면도의 이름을 어떻게 지었는지(입면도를 넣었을 때만 — 85차) */
   sides?: readonly string[];
+  /** 견준 앞 판(90차)과, 달라진 표만 넣을지. 놓은 도면은 앞 판과 견준 것이다 */
+  past?: { rev: Revision; only: boolean };
 }
 /** 다 놓은 묶음 */
 export interface SetPlaced {
@@ -82,6 +90,8 @@ export interface SetPlaced {
   turned: readonly string[];
   /** 저장하기 전에 말할 것들(목록에도 적는다) */
   warn: readonly string[];
+  /** 앞 판과 견준 것(90차): 목록의 쪽들과 줄들, 도면마다 구름의 첫 번호, 구름의 수 */
+  past?: { sheet: ChangeSheet; items: readonly ChangeItem[]; unseen: readonly ChangeItem[]; firsts: readonly number[]; clouds: number };
 }
 
 /** 층 평면과 단면 사이에 입면도 넷을 끼운 것(85차)과, 입면도의 이름을 어떻게 지었는지 */
@@ -98,6 +108,9 @@ export function numbersOf(picks: readonly Pick<SheetPick, 'job'>[]): string[] {
 export class DrawSet {
   private readonly made = new Map<Which, Made | { why: string }>();
   private readonly laid = new Map<string, Placed | null>();
+  /** 앞 판과 견준 표들(90차) */
+  private readonly compared = new Map<string, Compared | null>();
+  private last?: Revision;
   constructor(
     private readonly host: CutHost,
     private readonly counted: Counted,
@@ -135,7 +148,9 @@ export class DrawSet {
       const wide = paper.w > paper.h;
       let placed: Placed | null = null;
       for (const way of wide ? (['wide', 'tall'] as const) : (['tall', 'wide'] as const)) {
-        const key = `${which} ${paper.name} ${way}`;
+        const key = `${which} ${paper.name} ${way}${ask.past ? ' +' : ''}`;
+        // 마감표의 달라진 줄의 번호는 표의 오른쪽 밖에 놓는다(90차)
+        if (which === 'rooms') ((got.made as BoardMade).board as RoomBoard).aside = ask.past ? 4.4 : 0;
         if (!this.laid.has(key)) this.laid.set(key, yield* got.made.place(set.type, { paper: paper.name, way, scale: 0 }));
         placed = this.laid.get(key)!;
         if (placed) break;
@@ -146,14 +161,51 @@ export class DrawSet {
       yield;
     }
     const feet = Sheet.feet(this.unit.toMetre);
+    const met = ask.past ? yield* this.compare(ask, tables, set, watch) : null;
     const rows: IndexRow[] = [
-      ...ask.titles.map((name, i) => ({ no: ask.nos[i]!, name, scale: scaleText(ask.laid.scale, feet), pages: 1 })),
-      ...tables.map(({ no, name, placed, scaled }) => ({ no, name: uiText(name), scale: scaled ? scaleText(placed.scale, feet) : '-', pages: placed.pages.length })),
+      ...ask.titles.map((name, i) => ({ no: ask.nos[i]!, name, scale: scaleText(ask.laid.scale, feet), pages: 1, ...(met ? { changes: ask.laid.counts[i]?.clouds?.length ?? 0 } : {}) })),
+      ...tables.map(({ no, name, placed, scaled }) => ({ no, name: uiText(name), scale: scaled ? scaleText(placed.scale, feet) : '-', pages: placed.pages.length, ...(met ? { changes: placed.pages.reduce((n, p) => n + (p.clouds?.length ?? 0), 0) } : {}) })),
     ];
     const { all, warn } = this.notes(ask, tables);
-    const index = IndexSheet.of(set.type, paper, rows, all);
-    if (!index) return { tight: '' };
-    return { laid: ask.laid, tables, index, total: index.pages.length + rows.reduce((n, r) => n + r.pages, 0), gone, turned, warn };
+    const index = IndexSheet.of(set.type, paper, rows, met ? [...all, uiText(`구름을 두른 데가 앞 판과 달라진 곳입니다. 번호마다 무엇이 달라졌는지는 바뀐 곳의 목록(${CHANGES})에 적었습니다. 파선은 앞 판에 있다가 빠졌거나 옮겨 간 것의 앞 자리입니다.`)] : all);
+    if (!index || (met && !met.sheet)) return { tight: '' };
+    return { laid: ask.laid, tables, index, total: index.pages.length + (met?.sheet!.pages.length ?? 0) + rows.reduce((n, r) => n + r.pages, 0), gone, turned, warn, ...(met ? { past: { ...met, sheet: met.sheet! } } : {}) };
+  }
+
+  /** 앞 판과 견줘 표에 구름을 두르고 목록을 짓는다(90차). 달라진 표만 넣으면 그대로인 표를 tables에서 뺀다 */
+  private *compare({ past, laid, nos }: SetAsk, tables: Bound[], set: SheetSet, watch: Watch): Steps<Omit<NonNullable<SetPlaced['past']>, 'sheet'> & { sheet: ChangeSheet | null }> {
+    const { rev, only } = past!;
+    if (rev !== this.last) this.compared.clear();
+    this.last = rev;
+    const got: { m?: typeof import('./revise') } = {};
+    yield import('./revise').then((m) => void (got.m = m));
+    const m = got.m!;
+    const drawn = m.drawnItems(laid.counts, nos, rev);
+    const items = [...drawn.items];
+    const seen = new Set(laid.counts.flatMap((c) => c.clouds ?? []).flatMap((c) => c.rows));
+    const renamed: string[] = [];
+    let { next } = drawn;
+    for (const [i, t] of [...tables].entries()) {
+      const { which } = TABLES.find((x) => x.no === t.no)!;
+      watch.tell({ name: uiText(t.name) }, i, tables.length);
+      if (!this.compared.has(which)) yield m.compareTable(which, this.host, this.counted, rev, this.unit, watch.stopped).then((c) => void (watch.stopped() || this.compared.set(which, c)));
+      const diff = this.compared.get(which);
+      if (!diff) continue;
+      renamed.push(...diff.renamed.map(([a, b]) => `${a} → ${b}`));
+      if (only && !diff.changes.length && !diff.views?.size) {
+        tables.splice(tables.indexOf(t), 1);
+        continue;
+      }
+      const made = m.clouded(t.placed, diff, rev, set.type, this.unit.toMetre, next);
+      next = made.next;
+      t.placed = made.placed;
+      const to = laid.leaves.length + tables.indexOf(t);
+      items.push(...made.items.map((x) => ({ ...x, sheet: t.no, to })));
+      for (const v of diff.views?.values() ?? []) for (const x of v.traces) seen.add(x.row);
+      yield;
+    }
+    const unseen = m.unseenItems(rev, seen);
+    return { sheet: m.changeSheet(set.type, laid.paper, items, unseen, rev, renamed), items, unseen, firsts: drawn.firsts, clouds: next - 1 };
   }
 
   /** 목록 밑에 적을 것: 평면의 번호가 어느 표의 것인지와, 평면에 없는 것. warn은 저장하기 전에 창에서도 말할 것 */
@@ -192,9 +244,10 @@ export class DrawSet {
   }
 
   /** 목록, 층 평면과 단면, 표의 차례로 쪽마다 하나씩 만들어 put에 준다 */
-  private *each({ laid, tables, index, total }: SetPlaced, set: SheetSet, date: string, watch: Watch, put: (page: SetPage) => void): Steps<void> {
+  private *each({ laid, tables, index, total, past }: SetPlaced, set: SheetSet, date: string, watch: Watch, put: (page: SetPage) => void): Steps<void> {
     const { file, unit } = this;
-    const lead = index.pages.length;
+    const list = index.pages.length;
+    const lead = list + (past?.sheet.pages.length ?? 0);
     const all = laid.leaves.length + tables.length;
     /** 도면마다 첫 쪽의 차례 */
     const starts = laid.leaves.map((_, i) => lead + i);
@@ -207,13 +260,13 @@ export class DrawSet {
     const empty: PlanCut = { z: 0, axis: 1, at: 0, elements: [], bounds: [0, 0, 0, 0], signs: [] };
     /** 여러 장이면 몇째 장인지 */
     const part = (i: number, n: number): string => (n > 1 ? ` (${i + 1}/${n})` : '');
-    for (let i = 0; i < lead; i++) {
-      const title = uiText('도면 목록');
-      const sheet = new Sheet(JoineryBoard.drawing(empty, unit.toMetre), { ...info(`${title}${part(i, lead)}`, INDEX), table: true }, set.type, empty);
-      put({ sheet, at: { paper: laid.paper, scale: 100, plan: empty }, among: { tones: [], rows: 0, middle: [0, 0], leaf: [i + 1, total] }, name: `${INDEX} ${title}`, part: i, list: (page) => index.draw(page, i, (row) => starts[row]!) });
+    for (let n = 0; n < lead; n++) {
+      const [own, i, many, no, title] = n < list ? ([index, n, list, INDEX, uiText('도면 목록')] as const) : ([past!.sheet, n - list, lead - list, CHANGES, uiText('바뀐 곳의 목록')] as const);
+      const sheet = new Sheet(JoineryBoard.drawing(empty, unit.toMetre), { ...info(`${title}${part(i, many)}`, no), table: true }, set.type, empty);
+      put({ sheet, at: { paper: laid.paper, scale: 100, plan: empty }, among: { tones: [], rows: 0, middle: [0, 0], leaf: [n + 1, total] }, name: `${no} ${title}`, part: i, list: (page) => own.draw(page, i, (row) => starts[row]!) });
       yield;
     }
-    if (laid.leaves.length) yield* set.walk(laid, { ...watch, tell: (l, i) => watch.tell(l, i, all) }, { before: lead, total }, (sheet, at, among, l) => put({ sheet, at, among, name: `${l.no} ${l.name}`, part: 0 }));
+    if (laid.leaves.length) yield* set.walk(laid, { ...watch, tell: (l, i) => watch.tell(l, i, all) }, { before: lead, total, ...(past ? { firsts: past.firsts } : {}) }, (sheet, at, among, l) => put({ sheet, at, among, name: `${l.no} ${l.name}`, part: 0 }));
     for (const [k, { no, name, placed, scaled }] of tables.entries()) {
       const title = uiText(name);
       watch.tell({ name: title }, laid.leaves.length + k, all);

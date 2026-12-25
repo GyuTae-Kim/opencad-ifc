@@ -9,8 +9,9 @@
  * - 41차: 모형 전체가 함께 옮겨 간 이동(wholemove.ts)은 한 번만 알리고 뺀다. 좌표를 반올림해 적은 파일이면 그 어긋남까지(많아야 2 mm) 같은 자리로 본다
  * - 42차: 동(IfcBuilding)마다 다르게 옮겨졌으면 동마다 한 번씩 알리고 뺀다. 한 동으로 보는 끝은 전체 이동과 같다(동에 들지 않은 현장 부재도 한 묶음)
  */
-import type { DigestValue, ElementDigest, ExpressId, Measuring, Query, ShapeQuantity, ShapeSample, ShapeSamples } from '../contracts';
-import { NO_MATERIAL } from '../contracts';
+import type { DigestValue, ElementDigest, ExpressId, GroupMembers, Measuring, ModelIndexData, Query, ShapeQuantity, ShapeSample, ShapeSamples } from '../contracts';
+import { NO_MATERIAL, TREE_OPENING } from '../contracts';
+import type { ModelClient } from './client';
 import { diffAxes, type Axis } from './compareaxes';
 import { toCsv } from './csv';
 import { angleOf, carryPlace, carryPoint, commonMotion, LOOSE, NEAR, spin, spread, TURN, twist, undo, type Motion, type P3, type Seen } from './wholemove';
@@ -677,4 +678,42 @@ export function comparisonCsv(rows: readonly Row[], text: (ko: string) => string
     for (const d of r.diffs) out.push(line(head, d));
   }
   return toCsv(out);
+}
+
+// ───────────────────────── 견줄 것 ─────────────────────────
+
+/** 구조 자료의 마디마다 그것이 든 가장 가까운 동(IfcBuilding), 없으면 현장(IfcSite) */
+function blocksOf({ tree: t, classes }: ModelIndexData): (node: number) => number {
+  const code = (name: string): number => classes.find((c) => c.name === name)?.cls ?? -1;
+  const [building, site] = [code('IfcBuilding'), code('IfcSite')];
+  return (node) => {
+    let n = node;
+    while (n >= 0 && t.cls[n] !== building) n = t.parent[n]!;
+    if (n >= 0) return n;
+    for (n = node; n >= 0 && t.cls[n] !== site; ) n = t.parent[n]!;
+    return n;
+  };
+}
+
+/** 견줄 것: 공간 트리의 요소(개구부는 뚫린 요소의 형상으로 본다. 번호가 0인 마디는 「미배정」 묶음이다)와 존·시스템·그룹(41차) */
+export async function sideOf(client: Pick<ModelClient, 'query' | 'guids'>, d: ModelIndexData): Promise<Side> {
+  const lists = await client.query<GroupMembers[]>({ q: 'groups' });
+  const ids = Uint32Array.from(new Set([...d.tree.ids.filter((id, i) => id && !(d.tree.flags[i]! & TREE_OPENING)), ...lists.map((g) => g.id)]));
+  const members = Uint32Array.from(new Set(lists.flatMap((g) => Array.from(g.members))));
+  const [guids, names] = await Promise.all([client.guids(ids), client.guids(members)]);
+  const guid = new Map(Array.from(members, (id, i) => [id, names[i]!]));
+  const { shift, tree } = d;
+  const block = blocksOf(d);
+  const at = new Map(Array.from(tree.ids, (id, n) => [id, block(n)]));
+  const tops = [...new Set(at.values())].filter((n) => n >= 0);
+  const named = await client.guids(Uint32Array.from(tops, (n) => tree.ids[n]!));
+  const blocks = new Map(tops.map((n, i): [number, Block] => [n, { cls: d.classes.find((c) => c.cls === tree.cls[n])!.name as Block['cls'], guid: named[i]!, name: tree.names[n]! }]));
+  return {
+    ids,
+    guids,
+    query: (q) => client.query(q),
+    grids: new Map(d.grids?.map((g) => [g.id, g.axes.map((a) => ({ tag: a.tag, points: a.points.map((v, i) => v + shift[i % 3]!) }))])),
+    blocks: Array.from(ids, (id) => blocks.get(at.get(id) ?? -1)),
+    groups: new Map(lists.map((g) => [g.id, { ids: Array.from(g.members), guids: Array.from(g.members, (id) => guid.get(id)!) }])),
+  };
 }

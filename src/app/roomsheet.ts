@@ -8,6 +8,7 @@
  * - 방 요소가 없는 파일에서는 표를 만들지 않는다. 결정(2026-12-25): 벽으로 닫힌 빈칸을 방으로 세지 않는다. 번호와 이름이 없어 표의 줄을 도면의 방과 이을 수 없고, 샤프트나 겹벽의 사이와 가를 근거가 없고, 천장의 높이도 알 수 없다
  * - 종이에서는 축척이 없는 표다: 글자 2.5 mm, 넓으면 글 칸을 좁혀 꺾고, 그래도 넘치면 1.6 mm까지 줄인다. 줄이 넘치면 다음 장에 머리줄을 다시 적는다
  */
+import type { ExpressId } from '../contracts';
 import { coordDecimals } from './dxf';
 import { isFoot, lengthNumber, sayer } from './footinch';
 import { fmtCount, fmtNum } from './format';
@@ -90,6 +91,12 @@ export class RoomBoard {
     if (floors.length > 1) this.rows.push(this.total('all', uiText('전체 합계'), every));
     const has = (key: Key): boolean => this.rows.some((r) => r.cells[key]?.length);
     this.keys = (['number', 'name', 'floor', 'around', 'skirt', 'height', 'gross', 'net', 'ceiling', 'doors', 'windows', 'coverFloor', 'coverWall', 'coverCeiling', 'coverSkirt', 'note'] as const).filter((key) => !/^(cover|note|doors|windows|name)/.test(key) || has(key));
+  }
+  /** 표의 오른쪽에 비워 둘 너비(글자 높이의 배 — 90차: 달라진 줄의 번호를 놓는다) */
+  aside = 0;
+  /** CSV에서 방의 줄마다의 방(90차) */
+  get ids(): ExpressId[] {
+    return this.rows.flatMap((r) => (r.room ? [r.room.id] : []));
   }
   /** 넓이의 글(평면의 넓이 글과 같은 자리까지) */
   private area(v: number): string {
@@ -221,13 +228,14 @@ export class RoomBoard {
     let at = pen;
     let cols = this.columns(pen, 1);
     const wide = (): number => cols.reduce((n, w) => n + w, 0);
+    const most = (): number => room.w - this.aside * DIM * at.size;
     for (const [size, loose] of [[1, 1], [1, 0.6], [1, 0.3], [1, 0], [0.8, 0.6], [0.8, 0], [0.64, 0.6], [0.64, 0]] as const) {
       if (size < (pen.least ?? 1)) return null;
       at = { ...pen, size: pen.size * size };
       cols = this.columns(at, loose);
-      if (wide() <= room.w + 1e-9) break;
+      if (wide() <= most() + 1e-9) break;
     }
-    if (wide() > room.w + 1e-9) return null;
+    if (wide() > most() + 1e-9) return null;
     const t = DIM * at.size;
     const step = 1.6 * t;
     const full = wide();
@@ -236,9 +244,11 @@ export class RoomBoard {
     type Sign = NonNullable<PlanCut['signs']>[number];
     let sign: Sign;
     let y = 0;
+    /** 마지막에 놓은 줄의 위 */
+    let last = 0;
     const page = (): void => {
       sign = { id, layer: 'IfcSpace', lines: [], texts: [] };
-      pages.push({ z: 0, axis: 1, at: 0, elements: [], bounds: null, signs: [sign] });
+      pages.push({ z: 0, axis: 1, at: 0, elements: [], bounds: null, signs: [sign], cells: [] });
       y = 0;
     };
     const text = (s: string, x: number, mid: number): void => void sign.texts.push({ text: s, x: x + (at.wide(s) * t) / 2, y: mid, height: t, width: at.wide(s) * t, left: true });
@@ -253,6 +263,7 @@ export class RoomBoard {
       const high = list.reduce((m, c) => Math.max(m, c.length), Math.max(1, named.length)) * step + 0.4 * t;
       if (-y + high > room.h) return false;
       const from = y - 0.2 * t - step / 2;
+      last = y;
       list.forEach((c, i) => c.forEach((s, j) => {
         const free = kind === 'head' ? 0 : (cols[i]! - at.wide(s) * t) / 2;
         // 글 칸은 왼쪽에, 수는 가운데에
@@ -282,6 +293,7 @@ export class RoomBoard {
         page();
         if (!top() || (row.kind === 'room' && floor && !put([[...(floor.cells.number ?? []), uiText('(이어서)')]], 'head')) || !put(cells, row.kind)) return null;
       }
+      if (row.room) pages.at(-1)!.cells!.push({ key: String(row.room.id), box: [0, y, full, last] });
     }
     return pages.map((p) => inUnits(p, this.k));
   }

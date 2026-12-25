@@ -18,6 +18,8 @@ export interface IndexRow {
   scale: string;
   /** 그 도면의 쪽의 수 */
   pages: number;
+  /** 앞 판과 달라진 곳의 수(90차 — 견준 묶음에만) */
+  changes?: number;
 }
 /** 글자의 높이, 글줄의 사이, 표의 줄에서 글 밖의 높이, 칸의 옆 여백(mm) */
 const TEXT = 2.5;
@@ -26,7 +28,7 @@ const ROW = 2.6;
 const PAD = 2;
 /** 표의 가장 넓은 너비와 이름 밖의 칸의 너비(mm) */
 const WIDE = 190;
-const [NO, SCALE, PAGE] = [22, 44, 26];
+const [NO, SCALE, PAGE, CHANGE] = [22, 44, 26, 24];
 const HEAD = 9;
 
 /** 쪽마다 놓을 것: 위에서 잰 자리(mm) */
@@ -35,6 +37,8 @@ type Item = { y: number; high: number } & ({ row: number; lines: string[] } | { 
 export class IndexSheet {
   readonly pages: Item[][] = [[]];
   private readonly wide: number;
+  /** 달라진 곳의 수를 적는 칸의 너비(견주지 않은 묶음에는 없다) */
+  private readonly change: number;
   /** 용지가 너무 작아 머리줄과 한 줄도 들어가지 않으면 null */
   static of(type: Type, paper: Paper, rows: readonly IndexRow[], notes: readonly string[]): IndexSheet | null {
     const sheet = new IndexSheet(type, paper, rows);
@@ -46,6 +50,7 @@ export class IndexSheet {
     private readonly rows: readonly IndexRow[],
   ) {
     this.wide = Math.min(WIDE, Sheet.area(paper, 0).w);
+    this.change = rows.some((r) => r.changes !== undefined) ? CHANGE : 0;
   }
   private fill(notes: readonly string[]): boolean {
     const { h } = Sheet.area(this.paper, 0);
@@ -64,7 +69,7 @@ export class IndexSheet {
     y = HEAD;
     if (!put({ title: true, y, high: ROW + LINE })) return false;
     for (const [row, r] of this.rows.entries()) {
-      const lines = say(r.name, this.wide - NO - SCALE - PAGE - 2 * PAD);
+      const lines = say(r.name, this.wide - NO - SCALE - PAGE - this.change - 2 * PAD);
       if (!put({ row, lines, y, high: ROW + Math.max(1, lines.length) * LINE }, true)) return false;
     }
     y += LINE;
@@ -81,7 +86,8 @@ export class IndexSheet {
     const { x, y: low, h } = Sheet.area(this.paper, 0);
     const top = low + h;
     const links: PageLink[] = [];
-    const edges = [0, NO, wide - SCALE - PAGE, wide - PAGE, wide].map((v) => x + v);
+    const { change } = this;
+    const edges = [0, NO, wide - SCALE - PAGE - change, wide - PAGE - change, ...(change ? [wide - change] : []), wide].map((v) => x + v);
     /** 줄 하나: 칸마다의 글줄들 */
     const line = (y: number, high: number, cells: readonly (readonly string[])[]): void => {
       for (const e of edges) page.line([e, top - y], [e, top - y - high]);
@@ -92,12 +98,12 @@ export class IndexSheet {
     if (!i) type.draw(page, uiText('도면 목록'), [x, top - 5], 4);
     for (const item of this.pages[i]!) {
       const { y, high } = item;
-      if ('title' in item) line(y, high, ['번호', '이름', '축척', '쪽'].map((s) => [uiText(s)]));
+      if ('title' in item) line(y, high, ['번호', '이름', '축척', '쪽', ...(change ? ['바뀐 곳'] : [])].map((s) => [uiText(s)]));
       else if ('note' in item) item.note.forEach((s, j) => type.draw(page, s, [x, top - y - (j + 0.75) * LINE], TEXT));
       else {
-        const { no, scale, pages } = rows[item.row]!;
+        const { no, scale, pages, changes } = rows[item.row]!;
         const to = pageOf(item.row);
-        line(y, high, [[no], item.lines, [scale], [pages > 1 ? `${to + 1} ~ ${to + pages}` : String(to + 1)]]);
+        line(y, high, [[no], item.lines, [scale], [pages > 1 ? `${to + 1} ~ ${to + pages}` : String(to + 1)], ...(change ? [[changes ? String(changes) : '-']] : [])]);
         links.push({ box: [x, top - y - high, x + wide, top - y], to });
       }
     }

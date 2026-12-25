@@ -272,6 +272,7 @@ export class JoineryBoard {
         tall: pic ? over - under + 2 * pad : 0,
         drop: -under + pad,
         foot: rows.length * 1.6 * t + pad,
+        key: kind.mark,
         marked: opens.length > 0,
         put: (sheet, x, top, base, floor, low) => {
           const sign: Sign = { id, layer, lines: [], texts: [] };
@@ -323,7 +324,7 @@ export function layCells(cells: readonly Cell[], head: { id: Sign['id']; layer: 
   let y = 0;
   const page = (): PlanCut => {
     y = 0;
-    pages.push({ z: 0, axis: 1, at: 0, elements: [], bounds: null, swings: [], tags: [], signs: [] });
+    pages.push({ z: 0, axis: 1, at: 0, elements: [], bounds: null, swings: [], tags: [], signs: [], cells: [] });
     return pages[pages.length - 1]!;
   };
   let sheet = page();
@@ -346,6 +347,7 @@ export function layCells(cells: readonly Cell[], head: { id: Sign['id']; layer: 
     let x = 0;
     for (const c of row) {
       c.put(sheet, x, y, y - high + foot + drop, y - high + foot, y - high);
+      sheet.cells!.push({ key: c.key, box: [x, y - high, x + c.w, y], ...(c.at === undefined ? {} : { at: [x + c.at, y - high + foot + drop] as [number, number] }) });
       x += c.w;
     }
     y -= high;
@@ -356,6 +358,10 @@ export function layCells(cells: readonly Cell[], head: { id: Sign['id']; layer: 
 }
 
 export interface Cell {
+  /** 무엇의 칸인지(90차 — 번호나 방의 그림): 달라진 칸에 구름을 두른다 */
+  key: string;
+  /** 그림의 왼쪽 아래(칸의 왼쪽과 그림의 밑에서 — 전개도) */
+  at?: number;
   w: number;
   /** 머리(번호와 개수) · 그림 · 글의 높이와, 그림의 밑(크기를 잰 네모의 아래)에서 그림 칸의 밑까지 */
   head: number;
@@ -388,6 +394,7 @@ export function inUnits(p: PlanCut, k: number): PlanCut {
   });
   const signed = (list: readonly Sign[]): Sign[] => list.map((e) => ({ ...e, lines: lines(e.lines), texts: texts(e.texts) }));
   const out: PlanCut = { ...p, elements: p.elements.map((e) => ({ ...e, lines: lines(e.lines) })), ...(p.beyond ? { beyond: p.beyond.map((e) => ({ ...e, lines: lines(e.lines) })) } : {}), ...(p.swings ? { swings: p.swings.map((e) => ({ ...e, marks: e.marks!.map(lines) })) } : {}), ...(p.tags ? { tags: signed(p.tags) } : {}), signs: signed(p.signs!) };
+  if (p.cells) out.cells = p.cells.map((c) => ({ ...c, box: c.box.map((v) => v / k) as [number, number, number, number], ...(c.at ? { at: c.at.map((v) => v / k) as [number, number] } : {}) }));
   out.bounds = b;
   return out;
 }

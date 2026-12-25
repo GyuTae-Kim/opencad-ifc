@@ -118,7 +118,7 @@ export const INTERIOR_MARKS_HINT = '층 평면의 방마다 어느 벽이 전개
 /** 「입면도 저장(PDF·DXF)」의 것(85차) */
 export const SIDES_HINT = '건물을 네 방향에서 똑바로 본 모습을 저장합니다. 밖에서 보이는 모서리와 층의 높이, 처마와 용마루의 높이, 창호 번호를 넣습니다.';
 /** 「도면 묶음 저장(PDF·DXF)」의 것(84차) */
-export const SET_HINT = '층 평면들과 입면도 네 방향, 켜 둔 단면, 방의 전개도, 창호표, 방 마감표, 벽 종류표, 기둥·보 일람표, 바닥·지붕·천장 종류표를 골라 여러 장짜리 PDF나, 장마다 배치(Layout)가 있는 DXF 하나로 묶습니다. 첫 장에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다.';
+export const SET_HINT = '층 평면들과 입면도 네 방향, 켜 둔 단면, 방의 전개도, 창호표, 방 마감표, 벽 종류표, 기둥·보 일람표, 바닥·지붕·천장 종류표를 골라 여러 장짜리 PDF나, 장마다 배치(Layout)가 있는 DXF 하나로 묶습니다. 첫 장에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다. 앞 판의 파일을 고르면 달라진 곳에 구름과 번호를 두르고 바뀐 곳의 목록을 넣습니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -2381,7 +2381,8 @@ export class IfcApp {
         const binder = pdf === 'set' ? await import('./drawset') : null;
         if (b !== this.builder) return;
         const turn = this.cutter?.turned ?? 0;
-        const { picks: flat, lost } = cuts.sheetPicks(host, { planned: this.planned, narrow, turn, grids: (s) => this.planGrids(s, !narrow) }, j, sure, counted);
+        const view = { planned: this.planned, narrow, turn, grids: (s: ModelIndexData['storeys'][number]) => this.planGrids(s, !narrow) };
+        const { picks: flat, lost } = cuts.sheetPicks(host, view, j, sure, counted);
         const [picks, sides] = binder?.withSides(flat, host, { turn, narrow, index: d }, counted) ?? [flat];
         return part.sheetDialog({
           title: binder ? '도면 묶음 저장' : j && !j.symbols && sure ? '단면 PDF로 저장' : '층 평면 PDF로 저장',
@@ -2393,7 +2394,19 @@ export class IfcApp {
           picks: binder ? picks.map((p) => ({ ...p, on: true })) : picks,
           lost,
           sides,
-          ...(binder ? { bound: { set: new binder.DrawSet(host, counted, name, d.lengthUnit), tables: binder.TABLES, nos: binder.numbersOf(picks), bare: binder.DrawSet.bare } } : {}),
+          ...(binder ? { bound: { set: new binder.DrawSet(host, counted, name, d.lengthUnit), tables: binder.TABLES, nos: binder.numbersOf(picks), bare: binder.DrawSet.bare, past: {
+            file: this.comparePanel?.past ?? null,
+            open: async (file, tell, stopped) => {
+              const [{ openRevision, pastSet, Strangers }, { openErrorText }] = await Promise.all([import('./revision'), import('./client')]);
+              if (!/\.(ifc|ifczip)$/i.test(file.name)) return { why: '.ifc·.ifczip 파일만 열 수 있습니다.' };
+              try {
+                const rev = await openRevision({ ...host, client: this.client }, { name: file.name, bytes: () => readBytes(file), client: this.opts.otherClient ?? (() => new ModelClient({ createModelWorker })) }, narrow, tell, stopped);
+                return rev && pastSet(rev, host, view, j, picks);
+              } catch (e) {
+                return { why: e instanceof Strangers ? '두 파일에서 같은 요소를 거의 찾지 못했습니다. 이 모형의 앞 판인지 확인해 주세요.' : openErrorText(e) };
+              }
+            },
+          } } } : {}),
           choice: binder ? this.setChoice : this.sheetChoice,
           alive: () => b === this.builder,
           save: async (blob, at, tail, n, choice) => {
@@ -2402,7 +2415,7 @@ export class IfcApp {
             if (binder) this.setChoice = choice;
             else this.sheetChoice = choice;
             trackExport(form);
-            this.notify('info', form === 'dxf' ? `배치 ${fmtCount(n)}개가 든 DXF를 저장했습니다(${at}).` : n > 1 ? `${fmtCount(n)}장짜리 PDF를 저장했습니다(${at}).` : `PDF를 저장했습니다(${at}).`);
+            this.notify('info', form === 'csv' ? '바뀐 곳의 목록을 CSV로 저장했습니다.' : form === 'dxf' ? `배치 ${fmtCount(n)}개가 든 DXF를 저장했습니다(${at}).` : n > 1 ? `${fmtCount(n)}장짜리 PDF를 저장했습니다(${at}).` : `PDF를 저장했습니다(${at}).`);
             return true;
           },
           why: saveErrorText,

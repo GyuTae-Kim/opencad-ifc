@@ -82,6 +82,8 @@ interface Seen {
   mats: readonly string[];
   /** 도면 아래에 적을 이름들(파일과 재질) */
   names: readonly string[];
+  /** 앞 판과 달라진 데가 있는지(90차) */
+  changed: boolean;
   /** 축척과 치수마다 글자까지의 범위와 수 */
   dressed: Map<string, { b: Bounds; counts: DrawingCounts }>;
   /** 들고 있는 것 */
@@ -118,7 +120,7 @@ export class SheetSet {
     yield leaf.draw(stopped).then((d) => void (got.d = d));
     if (!got.d) return this.seen.set(leaf, null), null;
     const sheet = new Sheet(got.d, leaf.info(got.d), this.type, (yield* got.d.dressing(false)).plan);
-    const seen: Seen = known ?? { bare: sheet.bare, mats: sheet.mats, names: sheet.names, dressed: new Map() };
+    const seen: Seen = known ?? { bare: sheet.bare, mats: sheet.mats, names: sheet.names, changed: sheet.changed, dressed: new Map() };
     this.seen.set(leaf, seen);
     const weight = weightOf(sheet.plan, sheet.bare, this.unit.toMetre);
     if (this.held + weight <= this.keep) {
@@ -138,6 +140,10 @@ export class SheetSet {
     return leaves.filter((l) => this.seen.get(l));
   }
 
+  /** 앞 판과 달라진 도면인지(90차). survey가 준 것 */
+  changed(leaf: Leaf): boolean {
+    return !!this.seen.get(leaf)?.changed;
+  }
   private rows(leaves: readonly Leaf[], paper: Paper): number {
     return leaves.reduce((n, l) => Math.max(n, rowsOf(this.type, this.seen.get(l)!.names, paper)), 0);
   }
@@ -220,14 +226,15 @@ export class SheetSet {
   mats(leaves: readonly Leaf[]): string[] {
     return [...new Set(leaves.flatMap((l) => this.seen.get(l)!.mats))].sort();
   }
-  /** 쪽마다 하나씩 만들어 put에 준다. before와 total은 앞에 놓인 쪽의 수와 모든 쪽의 수(84차 도면 묶음) */
-  *walk({ leaves, paper, scale, sized, middles }: SetLaid, watch: Watch, { before, total }: { before: number; total: number }, put: (sheet: Sheet, at: Leafed, among: Among, leaf: Leaf) => void): Steps<void> {
+  /** 쪽마다 하나씩 만들어 put에 준다. before와 total은 앞에 놓인 쪽의 수와 모든 쪽의 수(84차 도면 묶음), firsts는 도면마다 구름의 첫 번호(90차) */
+  *walk({ leaves, paper, scale, sized, middles }: SetLaid, watch: Watch, { before, total, firsts }: { before: number; total: number; firsts?: readonly number[] }, put: (sheet: Sheet, at: Leafed, among: Among, leaf: Leaf) => void): Steps<void> {
     const tones = this.mats(leaves);
     const rows = this.rows(leaves, paper);
     for (const [i, l] of leaves.entries()) {
       watch.tell(l, i, leaves.length);
       const sheet = (yield* this.sheet(l, watch))!;
       const { plan } = yield* sheet.dress(scale, sized.sized, sized.inside, sized.tags);
+      plan.clouds?.forEach((c, j) => (c.text.text = String((firsts?.[i] ?? 1) + j)));
       put(sheet, { paper, scale, plan }, { tones, rows, middle: middles.get(l.stack ?? l)!, leaf: [before + i + 1, total] }, l);
       yield;
     }

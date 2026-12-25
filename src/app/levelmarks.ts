@@ -482,7 +482,11 @@ export function levelSurvey(
       const steps = climber(k, places, rows.map((r) => r.value / k));
       const chains = marks.length > 1 ? chainsOf({ n: [side, 0], u: [0, 1] }, marks, (row, total) => steps(row.map((v) => v / k), total! / k), pen) : null;
       // 줄에서 바깥으로: 치수 줄, 세모, 글
-      const head = chains ? chains.depth : first;
+      // 바깥 줄의 값이 층의 표시와 나란하면(층이 둘이면 전체의 값이 가운데 층의 높이에 놓인다) 조금 더 띄운다(90차)
+      const said: TextLine[] = [];
+      chains?.draw(0, false, () => undefined, (l) => said.push(l));
+      const close = said.some((l) => side * l.x + l.height / 2 > chains!.depth - gap * 1.5 && ys.some((y) => y + rise > l.y - l.width / 2 && y < l.y + l.width / 2));
+      const head = chains ? chains.depth + (close ? 2 * gap : 0) : first;
       const text = head + stem + slant + gap / 2;
       const end = text + [...names, title].reduce((m, s) => Math.max(m, wide(s)), 0) + gap / 2;
       const [low, high] = [Math.min(chains?.lo ?? ys[0]!, at[0]!) - gap, Math.max(chains?.hi ?? ys[0]!, at[at.length - 1]! + dim * (title ? 3 : 1.5)) + gap];

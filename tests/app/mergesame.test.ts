@@ -6,8 +6,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import type { ModelClient } from '../../src/app/client';
-import { compareModels } from '../../src/app/compare';
-import { sideOf } from '../../src/app/compareview';
+import { compareModels, sideOf } from '../../src/app/compare';
 import { installLocalization } from '../../src/app/i18n';
 import type { ScheduleSpec } from '../../src/contracts';
 import { makeSame, type Mat, type SameSpec } from '../ifc/write/samemake';
