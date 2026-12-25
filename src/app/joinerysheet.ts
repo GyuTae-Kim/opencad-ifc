@@ -387,7 +387,7 @@ export function inUnits(p: PlanCut, k: number): PlanCut {
     return out;
   });
   const signed = (list: readonly Sign[]): Sign[] => list.map((e) => ({ ...e, lines: lines(e.lines), texts: texts(e.texts) }));
-  const out: PlanCut = { ...p, elements: p.elements.map((e) => ({ ...e, lines: lines(e.lines) })), ...(p.swings ? { swings: p.swings.map((e) => ({ ...e, marks: e.marks!.map(lines) })) } : {}), ...(p.tags ? { tags: signed(p.tags) } : {}), signs: signed(p.signs!) };
+  const out: PlanCut = { ...p, elements: p.elements.map((e) => ({ ...e, lines: lines(e.lines) })), ...(p.beyond ? { beyond: p.beyond.map((e) => ({ ...e, lines: lines(e.lines) })) } : {}), ...(p.swings ? { swings: p.swings.map((e) => ({ ...e, marks: e.marks!.map(lines) })) } : {}), ...(p.tags ? { tags: signed(p.tags) } : {}), signs: signed(p.signs!) };
   out.bounds = b;
   return out;
 }

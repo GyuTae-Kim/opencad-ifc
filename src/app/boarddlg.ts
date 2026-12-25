@@ -45,6 +45,8 @@ export interface BoardMade extends Made {
   board: { width(pen: Lettering): number; lay(pen: Lettering, room: Room): Paced<PlanCut[] | null>; csv(): (string | number | null)[][] };
   /** DXF의 글자(없으면 1:50에 맞춘 것) */
   pen?: Lettering;
+  /** 일부만 골라 저장할 수 있는 표(89차 — 전개도의 방): 고르는 칸의 이름과 고를 것들, i째만의 표 */
+  parts?: { label: string; names: readonly string[]; only(i: number): BoardMade };
 }
 export interface BoardPlan {
   title: string;
@@ -84,7 +86,9 @@ export function boardDialog({ name, drafts, alive, notify, memo, ...cut }: Board
   const [way, wayRow] = pick('방향', [['', '장수가 적은 쪽'], ['wide', '가로'], ['tall', '세로']], was.way);
   const [scale, scaleRow] = pick('축척', [['0', '맞춤'], ...list.map((n) => [String(n), scaleText(n, feet)] as const)], String(list.includes(was.scale) ? was.scale : 0));
   const told = h('div', { class: 'told', role: 'status' });
-  body.append(formRow, paperRow, wayRow, ...(plan.scaled ? [scaleRow] : []), told, h('p', { class: 'hint' }, plan.hint));
+  /** 일부만 고르는 칸은 재고 나서 놓는다 */
+  const partly = h('div', {});
+  body.append(partly, formRow, paperRow, wayRow, ...(plan.scaled ? [scaleRow] : []), told, h('p', { class: 'hint' }, plan.hint));
   const no = h('button', { type: 'button' }, '닫기');
   const save = h('button', { type: 'button', class: 'primary' }, '저장');
   save.disabled = true;
@@ -118,6 +122,16 @@ export function boardDialog({ name, drafts, alive, notify, memo, ...cut }: Board
         if (stopped()) return failed(stopped, null);
         if ('why' in found) return say(['form-error', found.why]);
         made = found;
+        const { parts } = found;
+        if (parts && parts.names.length > 1) {
+          const [el, row] = pick(parts.label, [], '');
+          el.append(...parts.names.map((text, i) => h('option', { value: String(i), translate: 'no' }, data(text))));
+          el.addEventListener('change', () => {
+            made = parts.only(el.selectedIndex);
+            void update();
+          });
+          partly.append(row);
+        }
       }
       const { count } = made;
       const notes = made.notes.map((t): [string, string] => ['note', t]);

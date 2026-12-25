@@ -60,7 +60,7 @@ async function bind(on: readonly number[], tables: SetAsk['tables'], over: Parti
   const nos = numbersOf(picks);
   const set = new SheetSet(o.index.lengthUnit, boxes);
   const names = picks.map((p) => p.job.title.storey ?? '단면');
-  const leaves = on.map((i): Leaf => ({ name: names[i]!, no: nos[i]!, ...(picks[i]!.house === undefined ? {} : { stack: picks[i]!.house! }), draw: (stopped) => picks[i]!.draw(false, stopped, false, true, true, true, true), info: () => ({ file: '집.ifc', title: names[i]!, no: nos[i]!, date: '2026-12-25', unit: o.index.lengthUnit }) }));
+  const leaves = on.map((i): Leaf => ({ name: names[i]!, no: nos[i]!, ...(picks[i]!.house === undefined ? {} : { stack: picks[i]!.house! }), draw: (stopped) => picks[i]!.draw(false, stopped, false, true, true, true, true, over.interiors), info: () => ({ file: '집.ifc', title: names[i]!, no: nos[i]!, date: '2026-12-25', unit: o.index.lengthUnit }) }));
   const drawn = await drive(set.survey(leaves, watch), watch.stopped);
   const ask = { paper: 'A4', way: 'wide', scale: 0, sized: true } as const;
   const laid: SetLaid = drawn.length ? (await drive(set.place(drawn, ask, watch), watch.stopped))! : DrawSet.bare(papersOf(ask)[0]!);
@@ -121,6 +121,18 @@ describe('한 묶음', () => {
   });
 });
 
+it('방의 전개도(89차)는 표처럼 제 축척으로 여러 장에 나눠 담는다. 평면의 글자와 창호표의 번호가 같고, DXF의 배치도 PDF와 같다', async () => {
+  const { pages, names, dxf, set } = await bind([0, 1], ['interiors', 'joinery'], { interiors: true });
+  const of = (no: string): string[] => pages.filter((p) => cell(p, '도면 번호') === no).flatMap(words);
+  expect(names).toEqual(['A-001 도면 목록', 'A-101 1층', 'A-102 2층', 'A-401 전개도', 'A-601 창호표']);
+  expect(['A-101', 'A-102', 'A-401'].map((no) => of(no).filter((t) => /^[A-Z]$/.test(t)).join(''))).toEqual(['ABCD', 'ABCD', 'ABCDABCD']);
+  // 그림마다 개구부의 줄 위와 창호 속에 한 번씩
+  expect(of('A-401').filter((t) => /^[DW]\d$/.test(t)).sort()).toEqual(['D1', 'D1', 'D2', 'D2', 'W1', 'W1', 'W1', 'W1']);
+  expect(of('A-001')).toEqual(expect.arrayContaining(['전개도의 여섯모 번호도 창호표(A-601)의 것입니다.']));
+  const { layouts } = await dxf();
+  expect(layouts.flatMap((l, i) => unlike(pages[i]!, l, (t) => set.type.wide(t)).bad)).toEqual([]);
+});
+
 it('층을 빼도 같은 층은 같은 번호이고, 없는 층과 평면에 번호를 적지 않은 표를 목록에 적는다. 층 없이 표만 묶을 수도 있다', async () => {
   const some = await bind([1], ['walls', 'rooms'], { walls: false, missing: ['1층'] });
   expect([some.names, some.pack.warn]).toEqual([['A-001 도면 목록', 'A-102 2층', 'A-602 방 마감표', 'A-603 벽 종류표'], ['번호를 평면에 적지 않은 표: 벽 종류표(A-603)', '표는 파일의 모든 층을 셉니다. 이 묶음에 평면이 없는 층: 1층']]);
@@ -139,5 +151,5 @@ it('줄이 많은 목록은 여러 쪽이고, 어느 쪽에도 넘치지 않는�
   // 테두리(10)와 표제란(17)과 여백(3) 안
   expect([sheet.pages.length > 1, links.map((l) => l.to), links.every(({ box: [x0, y0, x1, y1] }) => x0 >= 13 && y0 >= 30 - 1e-6 && x1 <= paper.w - 13 + 1e-6 && y1 <= paper.h - 13 + 1e-6)]).toEqual([true, rows.map((_, i) => i + 5), true]);
   expect([links[7]!.box[3] - links[7]!.box[1] > 2 * (links[6]!.box[3] - links[6]!.box[1]), made.at(-1)!.text.includes('(65 ~ 67) Tj')]).toEqual([true, true]);
-  expect(TABLES.map((t) => t.no)).toEqual(['A-601', 'A-602', 'A-603', 'A-604', 'A-605']);
+  expect(TABLES.map((t) => t.no)).toEqual(['A-401', 'A-601', 'A-602', 'A-603', 'A-604', 'A-605']);
 });

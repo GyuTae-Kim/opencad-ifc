@@ -1,8 +1,8 @@
 /**
- * 도면 묶음(84차, 순수 — DOM 없음): 층 평면들 · 단면 · 창호표 · 방 마감표 · 벽 종류표 · 기둥 · 보 일람표(86차) · 바닥 · 지붕 · 천장 종류표(88차)를 PDF 한 파일이나 배치가 든 DXF 하나로(87차 — dxfset.ts). 창은 sheetdlg.ts(누를 때 나눠 받는다), 층 평면과 단면을 놓는 것은 sheetset.ts, 표는 저마다의 창이 쓰는 것(joinerydlg.ts · roomdlg.ts · walldlg.ts · framedlg.ts · deckdlg.ts)과 같다.
+ * 도면 묶음(84차, 순수 — DOM 없음): 층 평면들 · 단면 · 창호표 · 방 마감표 · 벽 종류표 · 기둥 · 보 일람표(86차) · 바닥 · 지붕 · 천장 종류표(88차) · 방의 전개도(89차)를 PDF 한 파일이나 배치가 든 DXF 하나로(87차 — dxfset.ts). 창은 sheetdlg.ts(누를 때 나눠 받는다), 층 평면과 단면을 놓는 것은 sheetset.ts, 표는 저마다의 창이 쓰는 것(joinerydlg.ts · roomdlg.ts · walldlg.ts · framedlg.ts · deckdlg.ts)과 같다.
  *
  * - 번호가 맞는다: 문과 창과 벽과 기둥과 보와 바닥 · 지붕 · 천장을 한 번 세어(cutjobs.ts Counted) 평면과 표들이 나눠 쓴다. 겹친 파일도 창을 연 때의 것 하나다. 따로 저장하면 그 사이 켜고 끈 겹친 파일 때문에 번호가 달라질 수 있다
- * - 도면 번호. 결정(2026-12-25): 건축을 뜻하는 A와, 도면의 갈래 한 자리(0 목록 · 1 평면 · 2 입면 — 85차 · 3 단면 · 6 표)와, 갈래 안의 차례 두 자리다. 갈래의 숫자는 미국 국가 CAD 표준의 시트 번호를 설명한 글(Archtoolbox — 읽음)에서 따랐다.
+ * - 도면 번호. 결정(2026-12-25): 건축을 뜻하는 A와, 도면의 갈래 한 자리(0 목록 · 1 평면 · 2 입면 — 85차 · 3 단면 · 4 크게 그린 평면과 입면, 곧 방의 전개도 — 89차 · 6 표)와, 갈래 안의 차례 두 자리다. 갈래의 숫자는 미국 국가 CAD 표준의 시트 번호를 설명한 글(Archtoolbox — 읽음)에서 따랐다.
  *   평면의 차례는 고른 층이 아니라 파일의 모든 층에서 센 것이고, 표의 번호는 정해져 있다: 층을 빼거나 표가 여러 장이 되어도 같은 도면은 같은 번호라, 다시 보낸 묶음과 앞의 것을 번호로 견줄 수 있다. 차례가 비어도 된다(같은 글).
  *   여러 장인 표는 번호 하나를 나눠 쓰고 몇째 장인지 이름에 적는다(ISO 7200의 식별 번호와 시트 번호 — 검색 요지)
  * - 용지와 방향은 모든 쪽이 같고, 축척은 층 평면과 단면끼리 같다. 표는 그 용지에서 저마다의 「맞춤」이라 따로 저장한 것과 같다. 표가 그 방향에 들어가지 않으면 그 표만 돌려 놓고 말한다
@@ -28,10 +28,12 @@ import type { SetLaid, SheetSet, Watch } from './sheetset';
 import { wallsMade } from './walldlg';
 import { decksMade } from './deckdlg';
 import { framesMade } from './framedlg';
+import { interiorsMade } from './interiordlg';
 
-type Which = 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks';
-/** 넣을 수 있는 표들: 도면 번호와 이름(사전의 열쇠), 축척이 있는지 */
-export const TABLES: readonly { which: Which; no: string; name: string; scaled: boolean }[] = [
+type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks';
+/** 넣을 수 있는 표들: 도면 번호와 이름(사전의 열쇠), 축척이 있는지, 처음에 꺼 둘지. 전개도(89차)는 표처럼 제 축척으로 여러 장에 나눠 담는다 */
+export const TABLES: readonly { which: Which; no: string; name: string; scaled: boolean; off?: true }[] = [
+  { which: 'interiors', no: 'A-401', name: '전개도', scaled: true, off: true },
   { which: 'joinery', no: 'A-601', name: '창호표', scaled: true },
   { which: 'rooms', no: 'A-602', name: '방 마감표', scaled: false },
   { which: 'walls', no: 'A-603', name: '벽 종류표', scaled: true },
@@ -60,6 +62,7 @@ export interface SetAsk {
   walls: boolean;
   frames: boolean;
   decks: boolean;
+  interiors?: boolean;
   /** 놓은 도면들에서 센 것 */
   counts?: DrawingCounts;
   /** 이 묶음에 평면이 없는 층들 */
@@ -107,7 +110,7 @@ export class DrawSet {
     const known = this.made.get(which);
     if (known) return known;
     const made =
-      which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
+      which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
     // 그만둔 것은 기억하지 않는다
     if (stopped()) return null;
     if (!('why' in made)) this.made.set(which, made);
@@ -154,9 +157,9 @@ export class DrawSet {
   }
 
   /** 목록 밑에 적을 것: 평면의 번호가 어느 표의 것인지와, 평면에 없는 것. warn은 저장하기 전에 창에서도 말할 것 */
-  private notes({ marks, walls, frames, decks, counts, missing, laid, sides = [] }: SetAsk, tables: readonly Bound[]): { all: string[]; warn: string[] } {
+  private notes({ marks, walls, frames, decks, interiors, counts, missing, laid, sides = [] }: SetAsk, tables: readonly Bound[]): { all: string[]; warn: string[] } {
     const n = fmtCount;
-    const [doors, rooms, types, members, floors] = (['창호표', '방 마감표', '벽 종류표', '기둥·보 일람표', '바닥·지붕·천장 종류표'] as const).map((name) => tables.find((t) => t.name === name));
+    const [doors, rooms, types, members, floors, faces_] = (['창호표', '방 마감표', '벽 종류표', '기둥·보 일람표', '바닥·지붕·천장 종류표', '전개도'] as const).map((name) => tables.find((t) => t.name === name));
     const plans = laid.leaves.some((l) => l.stack !== undefined);
     const all: string[] = [];
     const warn: string[] = [];
@@ -177,6 +180,8 @@ export class DrawSet {
     say(plans && walls, types, counts?.types, `평면의 네모 번호는 벽의 종류이고, 벽 종류표(${types?.no})에 같은 번호로 적었습니다. 이어진 같은 종류의 벽에는 하나만 붙입니다.`, '평면의 네모 번호는 벽의 종류입니다. 벽 종류표는 이 묶음에 없습니다.');
     say(plans && frames, members, counts?.frames, `평면의 양 끝이 둥근 번호는 기둥과 보의 종류이고, 기둥·보 일람표(${members?.no})에 같은 번호로 적었습니다.`, '평면의 양 끝이 둥근 번호는 기둥과 보의 종류입니다. 기둥·보 일람표는 이 묶음에 없습니다.');
     say(plans && decks, floors, counts?.decks, `평면의 기울어진 네모 번호는 그 자리의 바닥과 지붕과 천장의 종류이고, 바닥·지붕·천장 종류표(${floors?.no})에 같은 번호로 적었습니다.`, '평면의 기울어진 네모 번호는 그 자리의 바닥과 지붕과 천장의 종류입니다. 바닥·지붕·천장 종류표는 이 묶음에 없습니다.');
+    say(plans && !!interiors, faces_, counts?.interiors, `평면의 방 안에 있는 물방울 표시는 그 방의 전개도(${faces_?.no})의 글자이고, 뾰족한 쪽이 그 그림이 보는 벽입니다.`, '평면의 방 안에 있는 물방울 표시는 그 방의 전개도의 글자입니다. 전개도는 이 묶음에 없습니다.');
+    if (faces_ && doors) all.push(uiText(`전개도의 여섯모 번호도 창호표(${doors.no})의 것입니다.`));
     if (rooms && plans) all.push(uiText(`평면의 방 번호와 이름은 방 마감표(${rooms.no})와 같습니다.`));
     if (rooms && doors) all.push(uiText(`방 마감표의 문과 창 번호는 창호표(${doors.no})와 같습니다.`));
     const bare = plans ? [...(doors && !marks ? [doors] : []), ...(types && !walls ? [types] : []), ...(members && !frames ? [members] : []), ...(floors && !decks ? [floors] : [])] : [];
