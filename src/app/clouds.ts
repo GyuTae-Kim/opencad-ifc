@@ -10,6 +10,7 @@
  *   큰 지붕의 처마처럼 둘러선 것은 둘러선 대로 두르므로, 그 안의 그대로인 데를 덮지 않는다. 안에 선도 글도 없으면 안쪽은 두르지 않는다
  * - 글(91차): 구름의 둘레가 치수나 방의 글, 번호의 테두리를 호 하나(5 mm)보다 길게 지나면 그 글을 다 안는 데까지 구름을 키운다. 짧게 지나거나, 키우면 다른 구름과 붙거나, 글이 구름보다 넓으면 글의 자리만큼 둘레를 비운다.
  *   빠진 것의 파선도 글의 자리에서는 비운다. 키우기만 하므로 둘러야 할 것이 구름 밖으로 나가지 않는다
+ * - 전개도와 상세도의 칸(92차): 구름도 번호도 앞 판의 파선도 제 칸 안에 둔다(confined · cloudsOver의 room). 칸의 변에 가까운 호는 납작해진다. 방이 좁아져 앞 판의 자리가 칸 밖이면 그 토막은 그리지 않는다
  * - 개구부에 꼭 맞는 문과 창은 정면에서 제 겉선이 개구부의 변과 겹쳐 한 번만 그려지고 그 선은 벽의 것이다. 그런 문과 창은 끼운 벽의 달라진 선이 그 둘레에 있으면 함께 적는다
  * - 빠진 것은 앞 판의 자리에 파선으로 그린다. 옮긴 것은 앞 자리와 지금 자리를 함께 두르고, 멀리 옮겨 앞 자리의 구름이 따로 떨어지면 그 속에 앞 판의 선을 파선으로 그린다(빈 구름이 되지 않게)
  * - 결정(2026-12-25): 0.5 mm 안은 같은 선이다. 그물이 float32라 그 아래는 도면에서 가릴 수 없다. 그보다 작게 달라진 것은 목록에만 적는다
@@ -64,6 +65,9 @@ const CHORD = 2.5;
 const HOLE = 150;
 /** 글의 자리에서 비우는 여유(칸의 비 — 0.3 mm) */
 const ROOM = 0.15;
+/** 칸의 변에서 구름의 둘레(호의 현)와 앞 판의 토막까지 띄우는 거리(묶는 칸의 비). 그림은 칸의 변에서 0.75보다 안쪽이다(interiorsheet.ts의 pad) */
+const EDGE = 0.35;
+const KEEP = 0.7;
 
 const segsOf = ({ points: p, closed }: PlanLine, k: number, put: (s: [number, number, number, number]) => void): void => {
   for (let i = closed ? 0 : 2; i < p.length; i += 2) {
@@ -325,8 +329,35 @@ export function clearOf(lines: readonly PlanLine[], texts: Shelf<Box>, more = 0,
 }
 
 const areaOf = (loop: readonly P2[]): number => loop.reduce((sum, a, i) => ((b) => sum + a[0] * b[1] - b[0] * a[1])(loop[(i + 1) % loop.length]!), 0) / 2;
-/** 고리를 따라 바깥으로 부푼 호들(m). chord는 호의 현이 묶는 칸의 몇 배인지 */
-export function scallop(loop: readonly P2[], size: number, chord = CHORD): PlanLine {
+/** 선분에서 네모 안의 데(없으면 null) */
+export function insideBox(seg: readonly [number, number, number, number], box: Box): [number, number, number, number] | null {
+  const [x0, y0, x1, y1] = seg;
+  let [from, to] = [0, 1];
+  for (const [a, d, lo, hi] of [[x0, x1 - x0, box[0], box[2]], [y0, y1 - y0, box[1], box[3]]] as const) {
+    if (!d) {
+      if (a < lo || a > hi) return null;
+      continue;
+    }
+    const [p, q] = [(lo - a) / d, (hi - a) / d];
+    [from, to] = [Math.max(from, Math.min(p, q)), Math.min(to, Math.max(p, q))];
+  }
+  return from < to ? [x0 + (x1 - x0) * from, y0 + (y1 - y0) * from, x0 + (x1 - x0) * to, y0 + (y1 - y0) * to] : null;
+}
+/** 칸(m) 안의 토막들만. gone은 토막이 모두 칸 밖이라 두를 데가 없는 줄들 */
+export function confined(traces: readonly Trace[], room: Box, size: number): { traces: Trace[]; gone: number[] } {
+  const box = wider(room, 0 - KEEP * CELL * size);
+  const kept = traces.flatMap((t): Trace[] => ((seg) => (seg ? [{ ...t, seg }] : []))(insideBox(t.seg, box)));
+  const held = new Set(kept.map((t) => t.row));
+  return { traces: kept, gone: [...new Set(traces.flatMap((t) => (held.has(t.row) ? [] : [t.row])))] };
+}
+/** 고리를 칸 안으로 당긴 것 */
+function pulled(loop: readonly P2[], room: Box, size: number): P2[] {
+  const [x0, y0, x1, y1] = wider(room, 0 - EDGE * CELL * size);
+  const out = loop.map(([x, y]): P2 => [Math.min(x1, Math.max(x0, x)), Math.min(y1, Math.max(y0, y))]);
+  return out.filter((p, i) => ((q) => p[0] !== q[0] || p[1] !== q[1])(out[(i + 1) % out.length]!));
+}
+/** 고리를 따라 바깥으로 부푼 호들(m). chord는 호의 현이 묶는 칸의 몇 배인지. room이 있으면 호가 그 네모를 나가지 않게 납작해진다 */
+export function scallop(loop: readonly P2[], size: number, chord = CHORD, room?: Box): PlanLine {
   const cell = CELL * size;
   const long = loop.map((a, i) => ((b) => Math.hypot(b[0] - a[0], b[1] - a[1]))(loop[(i + 1) % loop.length]!));
   const whole = long.reduce((s, v) => s + v, 0);
@@ -345,7 +376,10 @@ export function scallop(loop: readonly P2[], size: number, chord = CHORD): PlanL
     points: at.flatMap((a, j) => {
       const b = at[(j + 1) % n]!;
       const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-      return [0, 1, 2, 3, 4].flatMap((s) => ((t) => [a[0] + dx * t + dy * 1.2 * t * (1 - t), a[1] + dy * t - dx * 1.2 * t * (1 - t)])(s / 5));
+      // 호의 가운데가 현에서 0.3만큼 나간다
+      const [ox, oy] = [0.3 * dy, -0.3 * dx];
+      const fit = room ? Math.max(0, Math.min(1, ox ? (ox > 0 ? room[2] - Math.max(a[0], b[0]) : Math.min(a[0], b[0]) - room[0]) / Math.abs(ox) : 1, oy ? (oy > 0 ? room[3] - Math.max(a[1], b[1]) : Math.min(a[1], b[1]) - room[1]) / Math.abs(oy) : 1)) : 1;
+      return [0, 1, 2, 3, 4].flatMap((s) => ((t) => [a[0] + dx * t + dy * 1.2 * fit * t * (1 - t), a[1] + dy * t - dx * 1.2 * fit * t * (1 - t)])(s / 5));
     }),
     closed: true,
   };
@@ -355,7 +389,7 @@ export const delta = (x: number, y: number, wide: number, high: number): PlanLin
 /** 번호의 글의 크기: 세 자리까지 들어가는 너비로 잡아 둔다 */
 const DIGITS = '000';
 
-/** 덩어리들에 구름과 번호를 놓는다(도면의 단위로). texts는 비킬 글의 상자들(둘레가 지나면 그만큼 비운다), lines는 되도록 비킬 토막들, room은 번호가 벗어나지 않을 네모(전개도의 칸)(m) */
+/** 덩어리들에 구름과 번호를 놓는다(도면의 단위로). texts는 비킬 글의 상자들(둘레가 지나면 그만큼 비운다), lines는 되도록 비킬 토막들, room은 구름과 번호가 벗어나지 않을 네모(전개도의 칸)(m) */
 export function cloudsOver(blobs: ReturnType<typeof blobsOf>, pen: Lettering, k: number, texts: readonly Box[], lines: readonly number[], room?: Box): Cloud[] {
   const t = DIM * pen.size * 0.9;
   const wide = pen.wide(DIGITS) * t;
@@ -370,7 +404,7 @@ export function cloudsOver(blobs: ReturnType<typeof blobsOf>, pen: Lettering, k:
     for (let i = 0; i + 3 < lines.length; i += 4) if (on((lines[i]! + lines[i + 2]!) / 2, (lines[i + 1]! + lines[i + 3]!) / 2)) return true;
     return false;
   };
-  const shapes = blobs.map(({ loops }) => loops.flatMap((l) => (areaOf(l) > 0 || holds(l) ? [scallop(l, pen.size)] : [])));
+  const shapes = blobs.map(({ loops }) => loops.map((l) => (room ? pulled(l, room, pen.size) : l)).flatMap((l) => (l.length > 2 && (areaOf(l) > 0 || holds(l)) ? [scallop(l, pen.size, CHORD, room)] : [])));
   const shelf = new Shelf<Box>();
   for (const b of texts) shelf.add(b, b);
   const rims = shapes.map((l) => l.flatMap((s) => s.points));
@@ -387,22 +421,24 @@ export function cloudsOver(blobs: ReturnType<typeof blobsOf>, pen: Lettering, k:
     const count = rim.length / 2;
     const step = Math.max(1, Math.floor(count / 40));
     let best: { x: number; y: number; cost: number } | null = null;
+    const weigh = (x: number, y: number): void => {
+      const box = boxAt(x, y);
+      // 제 구름의 둘레에 걸치지 않게
+      let cross = 0;
+      for (let n = 0; n < rim.length && cross < 4; n += 2) if (rim[n]! > box[0] && rim[n]! < box[2] && rim[n + 1]! > box[1] && rim[n + 1]! < box[3]) cross++;
+      let cost = cross * 0.5 + taken.filter((b) => meets(b, box)).length * 20;
+      if (room && !(box[0] > room[0] && box[1] > room[1] && box[2] < room[2] && box[3] < room[3])) cost += 200;
+      alls.forEach((r, n) => n !== i && meets(r, box) && (cost += 0.5));
+      for (let n = 0; n + 3 < own.length && cost < 60; n += 4) if (within(own, n, box)) cost += 0.4;
+      cost += Math.hypot(x - Math.max(all[2], mid[0]), y - all[3]) / (reach * 40) + (x > all[0] && x < all[2] && y > all[1] && y < all[3] ? 1.5 : 0);
+      if (!best || cost < best.cost) best = { x, y, cost };
+    };
     for (let j = 0; j < count; j += step) {
       const [px, py] = [rim[j * 2]!, rim[j * 2 + 1]!];
-      for (const [dx, dy] of [[1, 1], [1, 0], [0, 1], [-1, 1], [1, -1], [-1, 0], [0, -1], [-1, -1]] as const) {
-        const [x, y] = [px + dx * (wide * 1.2 + t * 0.3), py + dy * t * 1.7 - (dy ? 0 : t * 0.4)];
-        const box = boxAt(x, y);
-        // 제 구름의 둘레에 걸치지 않게
-        let cross = 0;
-        for (let n = 0; n < rim.length && cross < 4; n += 2) if (rim[n]! > box[0] && rim[n]! < box[2] && rim[n + 1]! > box[1] && rim[n + 1]! < box[3]) cross++;
-        let cost = cross * 0.5 + taken.filter((b) => meets(b, box)).length * 20;
-        if (room && !(box[0] > room[0] && box[1] > room[1] && box[2] < room[2] && box[3] < room[3])) cost += 10;
-        alls.forEach((r, n) => n !== i && meets(r, box) && (cost += 0.5));
-        for (let n = 0; n + 3 < own.length && cost < 60; n += 4) if (within(own, n, box)) cost += 0.4;
-        cost += Math.hypot(x - Math.max(all[2], mid[0]), y - all[3]) / (reach * 40) + (x > all[0] && x < all[2] && y > all[1] && y < all[3] ? 1.5 : 0);
-        if (!best || cost < best.cost) best = { x, y, cost };
-      }
+      for (const [dx, dy] of [[1, 1], [1, 0], [0, 1], [-1, 1], [1, -1], [-1, 0], [0, -1], [-1, -1]] as const) weigh(px + dx * (wide * 1.2 + t * 0.3), py + dy * t * 1.7 - (dy ? 0 : t * 0.4));
     }
+    // 둘레의 곁에는 글에 닿지 않는 자리가 없으면 칸 전체에서(가로세로 스무 자리씩)
+    if (room && best!.cost >= 20) for (let a = 1; a < 20; a++) for (let b = 1; b < 20; b++) weigh(room[0] + ((room[2] - room[0]) * a) / 20, room[1] + ((room[3] - room[1]) * b) / 20);
     const { x, y } = best!;
     taken.push(boxAt(x, y));
     const down = (p: readonly number[]): number[] => p.map((v) => v / k);

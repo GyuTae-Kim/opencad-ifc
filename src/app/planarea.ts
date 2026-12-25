@@ -193,6 +193,33 @@ function* settle(bits: Map<string, [number, number]>, xs: readonly number[], ys:
   }
 }
 
+/** 위에서 본 그림자의 둘레: 서지 않은 삼각형들(점 xyz와 그 자리)의 변에서 맞닿은 것을 지운 것 */
+export function shadowIn(P: ArrayLike<number>, T: readonly number[]): Segs {
+  const at = new Map<string, number>();
+  const spots: number[] = [];
+  const node = (i: number): number => {
+    const key = `${Math.round(P[i]! * 1e4)},${Math.round(P[i + 1]! * 1e4)}`;
+    let n = at.get(key);
+    if (n === undefined) (at.set(key, (n = spots.length / 2)), spots.push(P[i]!, P[i + 1]!));
+    return n;
+  };
+  const edges = new Map<string, { a: number; b: number; n: number }>();
+  for (let t = 0; t + 2 < T.length; t += 3) {
+    const [a, b, c] = [node(T[t]!), node(T[t + 1]!), node(T[t + 2]!)];
+    const twice = (spots[b * 2]! - spots[a * 2]!) * (spots[c * 2 + 1]! - spots[a * 2 + 1]!) - (spots[b * 2 + 1]! - spots[a * 2 + 1]!) * (spots[c * 2]! - spots[a * 2]!);
+    if (Math.abs(twice) < 1e-9 || a === b || b === c || c === a) continue;
+    for (const [p, q] of twice > 0 ? [[a, b], [b, c], [c, a]] : [[b, a], [c, b], [a, c]]) {
+      const [lo, hi] = p! < q! ? [p!, q!] : [q!, p!];
+      const e = edges.get(`${lo},${hi}`) ?? { a: lo, b: hi, n: 0 };
+      e.n += p === lo ? 1 : -1;
+      edges.set(`${lo},${hi}`, e);
+    }
+  }
+  const out: Segs = [];
+  for (const { a, b, n } of edges.values()) for (let i = Math.abs(n); i > 0; i--) ((p, q) => out.push(spots[p * 2]!, spots[p * 2 + 1]!, spots[q * 2]!, spots[q * 2 + 1]!))(n > 0 ? a : b, n > 0 ? b : a);
+  return out;
+}
+
 /** 둘레의 토막들(outlineOf의 답)을 고리로. 한 직선 위의 가운데 점은 뺀다 */
 export function loopsIn(segs: readonly number[]): Loops {
   const from = new Map<string, number[]>();

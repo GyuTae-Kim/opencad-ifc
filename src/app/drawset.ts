@@ -23,6 +23,7 @@ import { PdfBook } from './pdf';
 import type { PlanCut } from './plancut';
 import { roomsMade } from './roomdlg';
 import { roomsIn } from './roomjobs';
+import { stairsMade } from './stairdlg';
 import type { RoomBoard } from './roomsheet';
 import { uiText } from './screen';
 import { scaleText, Sheet, type Paper, type SheetInfo, type Steps } from './sheet';
@@ -39,6 +40,7 @@ import type { Revision } from './revision';
 /** 넣을 수 있는 표들: 도면 번호와 이름(사전의 열쇠), 축척이 있는지, 처음에 꺼 둘지. 전개도(89차)는 표처럼 제 축척으로 여러 장에 나눠 담는다 */
 export const TABLES: readonly { which: Which; no: string; name: string; scaled: boolean; off?: true }[] = [
   { which: 'interiors', no: 'A-401', name: '전개도', scaled: true, off: true },
+  { which: 'stairs', no: 'A-501', name: '계단 상세도', scaled: true, off: true },
   { which: 'joinery', no: 'A-601', name: '창호표', scaled: true },
   { which: 'rooms', no: 'A-602', name: '방 마감표', scaled: false },
   { which: 'walls', no: 'A-603', name: '벽 종류표', scaled: true },
@@ -125,7 +127,7 @@ export class DrawSet {
     const known = this.made.get(which);
     if (known) return known;
     const made =
-      which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
+      which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
     // 그만둔 것은 기억하지 않는다
     if (stopped()) return null;
     if (!('why' in made)) this.made.set(which, made);

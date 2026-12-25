@@ -7,7 +7,7 @@
 import type { ExpressId, ModelIndexData } from '../contracts';
 import type { BoardMade } from './boarddlg';
 import { ChangeSheet, grouped, type ChangeItem } from './changesheet';
-import { blobsOf, cleared, cloudOn, cloudsOver, leftIn, spotsOf, type Cloud } from './clouds';
+import { blobsOf, cleared, cloudOn, cloudsOver, confined, insideBox, leftIn, spotsOf, type Cloud } from './clouds';
 import type { Counted, CutHost } from './cutjobs';
 import { areasMade } from './areadlg';
 import type { AreaBoard } from './areasheet';
@@ -26,11 +26,12 @@ import type { RoomBoard } from './roomsheet';
 import { uiText } from './screen';
 import type { Box } from './shelf';
 import { Sheet, type Paper } from './sheet';
+import { stairsMade } from './stairdlg';
 import { floorDiff, joineryCsv, kindDiff, marksOver, roomDiff, type Csv, type Kinds, type TableDiff } from './tablediff';
 import { viewTraces } from './viewdiff';
 import { wallsMade } from './walldlg';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -62,6 +63,16 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
   if (which === 'walls') return kinds(async (c, h) => ((f) => f && { of: f.survey.of, csv: board(wallsMade(f, unit, h.over))?.csv() })(await c.walls(stopped)), 1);
   if (which === 'frames') return kinds(async (c, h) => ((f) => f && { of: f.survey.of, csv: board(framesMade(f, unit, h.over))?.csv() })(await c.frames(stopped)), 2);
   if (which === 'decks') return kinds(async (c, h) => ((f) => f && { of: f.survey.of, csv: board(decksMade(f, unit, h.over))?.csv() })(await c.decks(stopped)), 2);
+  if (which === 'stairs') {
+    // 계단마다 온 줄 하나를 견준다. 곁의 바닥판만 달라져도 첫 단과 머리 위 높이가 달라지므로 요소가 그대로인 계단도 본다
+    const got = await both(async (c, h) => ((f) => f && { of: f.of, csv: board(stairsMade(f, unit, h, {}))?.csv() })(await c.stairs(stopped)));
+    if (!got) return null;
+    const [a, b] = got.map(({ of, csv = [[]] }): Kinds => {
+      const own = csv.filter((r, i) => !i || r[0] === uiText('계단') || r[0] === uiText('경사로'));
+      return { of: marked(of), csv: own.map((r) => r.slice(0, -2)), col: 1 };
+    }) as [Kinds, Kinds];
+    return kindDiff({ ...a, csv: a.csv[0]!.length ? a.csv : [b.csv[0]!] }, { ...b, csv: b.csv[0]!.length ? b.csv : [a.csv[0]!] }, new Map([...a.of.keys()].map((id) => [id, 0])), pairs);
+  }
   if (which === 'rooms') {
     const names = await both(joinery);
     const got = await both(async (c, h) => ((f) => f && { board: board(roomsMade(f, unit, h.over)) as RoomBoard | null })(await roomsIn(h, stopped, (_, s) => c.joinery(s))));
@@ -112,15 +123,19 @@ export function clouded(placed: Placed, got: Compared, rev: Revision, type: Type
       const view = at && got.views?.get(key);
       if (!view) continue;
       const go = (l: PlanLine): PlanLine => ({ ...l, points: l.points.map((v, i) => v + at[i % 2]!) });
-      // 그림의 좌표로. 칸이 좁아 구름을 키우지 않고 글의 자리를 비우기만 한다: 키우면 이웃한 칸까지 넘어간다
+      // 그림의 좌표로. 칸이 좁아 구름을 키우지 않고 글의 자리를 비우기만 하고, 구름과 번호와 파선은 제 칸을 나가지 않는다(92차)
       const texts = spotsOf(p, k).map((b) => b.map((v, i) => v - at[i % 2]! * k) as Box);
       const lines = [...view.view.outline, ...view.view.lines.flatMap((e) => e.lines)].flatMap(({ points: q, closed }) => Array.from({ length: q.length / 2 - (closed ? 0 : 1) }, (_, i) => [q[i * 2]!, q[i * 2 + 1]!, q[(i * 2 + 2) % q.length]!, q[(i * 2 + 3) % q.length]!]).flat());
-      for (const c of cloudsOver(blobsOf(view.traces, pen.size), pen, k, texts, lines, box.map((v, i) => (v - at[i % 2]!) * k) as Box)) {
+      const room = box.map((v, i) => (v - at[i % 2]!) * k) as Box;
+      const { traces, gone } = confined(view.traces, room, pen.size);
+      for (const c of cloudsOver(blobsOf(traces, pen.size), pen, k, texts, lines, room)) {
         clouds.push(named({ ...c, lines: c.lines.map(go), text: { ...c.text, x: c.text.x + at[0], y: c.text.y + at[1] } }));
         lost.push(...cleared(leftIn([c], rev.changed.gone), texts, k).map(go));
         items.push(...itemsOf(rev, next - 1, c.rows, !!c.was));
       }
-      lost.push(...cleared(view.lost.map((l) => ({ ...l, points: l.points.map((v) => v / k) })), texts, k).map(go));
+      // 앞 판의 자리가 칸 밖뿐인 것은 번호 없이 목록에만
+      if (gone.length) items.push(...itemsOf(rev, 0, gone, true).map(({ no: _, ...x }) => x));
+      lost.push(...cleared(view.lost.flatMap((l) => ((seg) => (seg ? [{ ...l, points: seg.map((v) => v / k) }] : []))(insideBox(l.points as [number, number, number, number], room))), texts, k).map(go));
     }
     return clouds.length || lost.length ? { ...p, clouds, lost } : p;
   });

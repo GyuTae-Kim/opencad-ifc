@@ -68,8 +68,8 @@ export function kindDiff(now: Kinds, was: Kinds, changed: ReadonlyMap<ExpressId,
   const used = new Set<string>();
   const [head, oldHead] = [now.csv[0]!, was.csv[0]!];
   const skip = new Set([String(head[now.col]), String(oldHead[was.col])]);
-  /** 종류의 이름: 타입의 이름 */
-  const named = (h: Csv[number], r: Csv[number] | undefined): string => ((i) => (i < 0 || !r ? '' : String(r[i] ?? '')))(h.indexOf(uiText('타입의 이름')));
+  /** 종류의 이름: 타입의 이름(계단은 제 이름) */
+  const named = (h: Csv[number], r: Csv[number] | undefined): string => ((i) => (i < 0 || !r ? '' : String(r[i] ?? '')))(Math.max(h.indexOf(uiText('타입의 이름')), h.indexOf(uiText('이름'))));
   /** 종류마다의 짝: 그대로인 요소가 많은 것부터, 그다음 함께 든 요소가 많은 것부터. 창 하나만 넓혀 새 종류가 되면 그대로인 창들이 앞 판의 종류를 잇는다 */
   const mates = new Map<string, { old: string; met: number }>();
   const votes = [...a.keys()].flatMap((mark) => {

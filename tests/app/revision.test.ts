@@ -102,6 +102,10 @@ describe('고친 집', () => {
     expect(says('A-203')).toEqual([expect.stringContaining('IfcWall 북쪽 2 | 부피'), 'IfcWindow 새 창 | 더해진 것']);
     // 전개도: 칸막이가 옮겨진 두 방의 앞뒤 벽, 넓어진 창, 새 창
     expect(new Set(says('A-401').map((s) => s.split(' | ')[0]))).toEqual(new Set(['IfcSpace 101', 'IfcSpace 102', 'IfcWindow 창 1', 'IfcWindow 새 창']));
+    // 전개도의 구름과 번호와 앞 판의 파선은 제 칸을 나가지 않는다(92차)
+    const faces = pack.tables.find((t) => t.no === 'A-401')!.placed.pages;
+    const within = ({ points: p }: { points: readonly number[] }, [x0, y0, x1, y1]: readonly number[]): boolean => p.every((v, i) => (i % 2 ? v >= y0! - 0.01 && v <= y1! + 0.01 : v >= x0! - 0.01 && v <= x1! + 0.01));
+    expect(faces.flatMap((p) => [...(p.clouds ?? []).map((c) => c.lines), ...(p.lost ?? []).map((l) => [l])].map((l) => p.cells!.some((c) => l.every((x) => within(x, c.box)))))).toEqual(expect.not.arrayContaining([false]));
     // 창호표: 2층에 그대로 있는 창은 하나가 줄었고, 넓어진 창과 새 창은 새 종류다. 여는 쪽만 다른 문은 그대로 한 종류다
     expect(says('A-601')).toEqual([expect.stringMatching(/^W\d 창 1800 \| 더해진 것/), expect.stringMatching(/^W\d 창 1500 \| 개수: 2 → 1/), expect.stringMatching(/^W\d 가는 창 \| 더해진 것/)]);
     expect(says('A-602').map((s) => s.split(' | ')[0])).toEqual(['101 가족실', '102 침실', '201 서재']);

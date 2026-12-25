@@ -26,16 +26,18 @@ export interface KindCell {
   whole?: string;
   /** 표의 칸 이름들(첫 칸은 왼쪽, 나머지는 오른쪽에 맞춘다)과 줄들. line이면 그 줄의 위에 선을 긋는다 */
   heads: readonly string[];
+  /** 칸 이름을 꺾는 너비(글자 높이의 배수 — 없으면 7) */
+  fold?: number;
   lines: readonly { words: readonly string[]; line?: boolean }[];
   /** 그림(m): 너비와 높이, 그 밑과 위에 더 드는 높이. draw의 x와 y는 그림 칸의 왼쪽과 그림의 밑이고, room은 칸의 너비다 */
   art: { wide: number; high: number; below: number; over: number; draw: (sheet: PlanCut, x: number, y: number, room: number) => void } | null;
 }
 
-export function kindCell({ id, layer, mark, plate, count, rows: said, whole = '', heads: titles, lines, art }: KindCell, pen: Lettering): Cell {
+export function kindCell({ id, layer, mark, plate, count, rows: said, whole = '', heads: titles, fold = 7, lines, art }: KindCell, pen: Lettering): Cell {
   const t = DIM * pen.size;
   const pad = 0.6 * t;
   const wide = (s: string): number => pen.wide(s) * t;
-  const heads = titles.map((s) => wrapped(s, 7, pen.wide));
+  const heads = titles.map((s) => wrapped(s, fold, pen.wide));
   const widths = heads.map((h, i) => [...h, ...lines.map((l) => l.words[i]!)].reduce((m, s) => Math.max(m, wide(s)), 0) + 1.2 * t);
   const full = widths.reduce((s, w) => s + w, 0);
   const headRows = heads.reduce((m, l) => Math.max(m, l.length), 1);

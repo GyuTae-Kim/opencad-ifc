@@ -17,7 +17,7 @@ import type { JoineryFloor } from './joinery';
 import { cutEdges, fileOf, joinSegments, joinTol, planElements, straddles, type CutElement, type Paced } from './plancut';
 import { cutRegions } from './beyond';
 import { measureOf, NONE, outlineFloor, patchesOf, type AreaWhy, type Body, type FloorOutline, type Patch } from './areagauge';
-import { areaOf, Cover, lengthOf, loopsIn, outlineOf, segsOf, type Loops, type Segs } from './planarea';
+import { areaOf, Cover, lengthOf, loopsIn, outlineOf, segsOf, shadowIn, type Loops, type Segs } from './planarea';
 import type { RoomIn } from './roomgauge';
 import { roomsIn } from './roomjobs';
 import { PLAN_CUT_HEIGHT } from './section';
@@ -36,6 +36,8 @@ export interface AreaFloor extends Omit<FloorOutline, 'lines'> {
   /** 벽 밖의 바닥판, 위층 밑의 벽 밖 */
   outside: readonly Patch[];
   under: readonly Patch[];
+  /** 바로 위층을 재지 못해 그 밑을 모르면 위층의 이름(92차) */
+  veiled?: string;
   /** 든 방들과, 외곽선 밖에 있는 방의 수 */
   rooms: readonly { room: RoomIn; area: number }[];
   bare: number;
@@ -61,33 +63,8 @@ const LID = /^Ifc(Plate|Window|BuildingElementProxy)/;
 const LEAST = 0.1;
 const SLIM = 0.05;
 
-/** 위에서 본 그림자의 둘레: 서지 않은 삼각형들의 변에서 맞닿은 것을 지운 것 */
-export function shadowOf(el: CutElement): Segs {
-  const { P, T } = soup(el);
-  const at = new Map<string, number>();
-  const spots: number[] = [];
-  const node = (i: number): number => {
-    const key = `${Math.round(P[i]! * 1e4)},${Math.round(P[i + 1]! * 1e4)}`;
-    let n = at.get(key);
-    if (n === undefined) (at.set(key, (n = spots.length / 2)), spots.push(P[i]!, P[i + 1]!));
-    return n;
-  };
-  const edges = new Map<string, { a: number; b: number; n: number }>();
-  for (let t = 0; t + 2 < T.length; t += 3) {
-    const [a, b, c] = [node(T[t]!), node(T[t + 1]!), node(T[t + 2]!)];
-    const twice = (spots[b * 2]! - spots[a * 2]!) * (spots[c * 2 + 1]! - spots[a * 2 + 1]!) - (spots[b * 2 + 1]! - spots[a * 2 + 1]!) * (spots[c * 2]! - spots[a * 2]!);
-    if (Math.abs(twice) < 1e-9 || a === b || b === c || c === a) continue;
-    for (const [p, q] of twice > 0 ? [[a, b], [b, c], [c, a]] : [[b, a], [c, b], [a, c]]) {
-      const [lo, hi] = p! < q! ? [p!, q!] : [q!, p!];
-      const e = edges.get(`${lo},${hi}`) ?? { a: lo, b: hi, n: 0 };
-      e.n += p === lo ? 1 : -1;
-      edges.set(`${lo},${hi}`, e);
-    }
-  }
-  const out: Segs = [];
-  for (const { a, b, n } of edges.values()) for (let i = Math.abs(n); i > 0; i--) ((p, q) => out.push(spots[p * 2]!, spots[p * 2 + 1]!, spots[q * 2]!, spots[q * 2 + 1]!))(n > 0 ? a : b, n > 0 ? b : a);
-  return out;
-}
+/** 요소를 위에서 본 그림자의 둘레 */
+export const shadowOf = (el: CutElement): Segs => (({ P, T }) => shadowIn(P, T))(soup(el));
 /** 요소를 높이 z에서 자른 면들 */
 function bodyAt(el: CutElement, z: number): Body {
   const out: Body = { id: el.id, layer: el.layer, regions: [], lines: [] };
@@ -173,6 +150,7 @@ function* gaugeFloors(floors: readonly { floor: JoineryFloor; solids: CutElement
   for (const f of out) {
     if (f.why && f.why !== 'none') continue;
     const next = out.filter((o) => near(o.floor.house, f.floor.house) && o.floor.z > f.floor.z + 1).sort((a, b) => a.floor.z - b.floor.z)[0];
+    if (next?.why && next.why !== 'none') f.veiled = next.floor.name;
     if (!next?.sizes) continue;
     const got = yield* outlineOf([f.segs, next.segs], (has) => !has(0) && has(1));
     const all = got ? patchesOf(loopsIn(got)) : [];

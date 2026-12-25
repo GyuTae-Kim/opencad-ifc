@@ -11,7 +11,7 @@
  * - 워커 만들기는 바꿔 끼울 수 있다(시험은 가짜 워커, 앱은 workers.ts).
  */
 import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel } from '../contracts';
-import type { ColorByResult, DeckList, DrawnLayers, ElementInfo, ExtrasPart, FrameList, JoineryList, LapSolid, Measuring, OverlapRows, PlanSymbols, RoomList, ScheduleResult, ShapeOverlap, WallList, ShapeQuantity } from '../contracts';
+import type { ColorByResult, DeckList, DrawnLayers, ElementInfo, ExtrasPart, FrameList, JoineryList, LapSolid, Measuring, OverlapRows, PlanSymbols, RoomList, ScheduleResult, ShapeOverlap, StairFact, WallList, ShapeQuantity } from '../contracts';
 import { uiText } from './screen';
 
 /** 워커가 갖춰야 할 것(Worker의 일부 — 시험의 가짜 워커도 이 꼴) */
@@ -293,6 +293,10 @@ export class ModelClient {
     return this.query<PlanSymbols>({ q: 'planSymbols', ids });
   }
 
+  /** 파일의 모든 계단과 경사로에 적힌 것(92차 — 계단 상세도) */
+  stairs(): Promise<StairFact[]> {
+    return this.query<StairFact[]>({ q: 'stairs' });
+  }
   /** 파일의 모든 문과 창(80차 — 창호표와 평면의 번호) */
   joinery(): Promise<JoineryList> {
     return this.query<JoineryList>({ q: 'joinery' });
