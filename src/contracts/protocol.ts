@@ -35,6 +35,8 @@ export type Query =
   | { q: 'rooms' }
   /** 계단 상세도(92차): 파일의 모든 계단과 경사로에 적힌 것(StairFact[]) */
   | { q: 'stairs' }
+  /** 설비 물량표(94차): 파일의 모든 설비에 적힌 것과 관 · 덕트 · 보온의 형상을 잰 것(ServiceList). measure처럼 다 셈하기 전이면 Measuring을 준다 */
+  | { q: 'services' }
   /** 물량 내역서(93차): 재질의 이름마다 적힌 밀도({ name, density }[] — kg/m³) */
   | { q: 'densities' }
   /** 요소들의 형상에서 셈한 수량(ShapeQuantity[] — 53차). 다 셈하기 전이면 Measuring을 주고, 같은 질의를 다시 받으면 잇는다. schedule·colorBy도 형상 경로가 있으면 그렇다 */

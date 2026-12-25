@@ -6,7 +6,7 @@ import type { ExpressId, ModelIndexData } from '../contracts';
 import { type Measure, money, type Price } from './bill';
 import type { BillFound } from './billjobs';
 import { keepPrices, type PriceBook, readPrices } from './billprices';
-import { BillBoard, type BillCounts } from './billsheet';
+import { BillBoard, type BillCounts, type ListBoard } from './billsheet';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import { Counted, type CutHost } from './cutjobs';
 import { DeckBoard } from './decksheet';
@@ -18,6 +18,7 @@ import { placeRooms } from './roomdlg';
 import { RoomBoard } from './roomsheet';
 import { WallBoard } from './wallsheet';
 
+const PRICE_HINT = '부피나 넓이처럼 단가를 매길 것을 고르고 값을 넣으면 금액을 셈합니다. 할증은 양에 더하는 몫(%)입니다. 값은 재료의 이름마다 이 브라우저에만 저장하고, 같은 이름의 재료에 다시 씁니다.';
 /** 파일 이름의 꼬리 */
 const TAIL = 'quantity-takeoff';
 const EMPTY = '재료를 셀 벽, 바닥, 기둥, 보, 문, 창이 없어 물량 내역서를 만들 수 없습니다.';
@@ -52,8 +53,8 @@ export function billMade(found: BillFound | null, unit: ModelIndexData['lengthUn
   return { board, count: c.joinery ? `재료 ${fmtCount(c.stuffs)}가지, 문과 창 ${fmtCount(c.joinery)}가지를 적습니다.` : `재료 ${fmtCount(c.stuffs)}가지를 적습니다.`, notes: billText(c, found, differsIn(found, unit), over?.far), place: (type, ask) => placeRooms(board, type, ask) };
 }
 
-/** 층마다 나눌지와, 단가와 할증률을 넣는 칸들 */
-function pricePanel(board: BillBoard, book: PriceBook, redo: () => void, show: ((ids: readonly ExpressId[]) => void) | undefined): HTMLElement {
+/** 층마다 나눌지와, 단가와 할증률을 넣는 칸들(94차 설비 물량표도 쓴다) */
+export function pricePanel(board: Pick<ListBoard, 'rows' | 'nameOf' | 'kindOf'>, book: PriceBook, redo: () => void, show: ((ids: readonly ExpressId[]) => void) | undefined, hint = PRICE_HINT): HTMLElement {
   const told = h('p', { class: 'note', role: 'status' });
   const keep = (): void => {
     if (!keepPrices(book)) told.textContent = '단가를 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.';
@@ -116,7 +117,7 @@ function pricePanel(board: BillBoard, book: PriceBook, redo: () => void, show: (
     'details',
     { class: 'groups' },
     h('summary', {}, '단가와 할증 넣기'),
-    h('p', { class: 'hint' }, '부피나 넓이처럼 단가를 매길 것을 고르고 값을 넣으면 금액을 셈합니다. 할증은 양에 더하는 몫(%)입니다. 값은 재료의 이름마다 이 브라우저에만 저장하고, 같은 이름의 재료에 다시 씁니다.'),
+    h('p', { class: 'hint' }, hint),
     h('div', { class: 'price-list' }, h('div', { class: 'priced heads' }, ...([['bill-by', '단가를 매길 것'], ['bill-price', '단가'], ['bill-waste', '할증 %']] as const).map(([id, text]) => h('span', { id }, text))), ...rows),
     told,
   );

@@ -120,10 +120,12 @@ export const STAIRS_HINT = '계단과 경사로마다 층마다의 평면과 오
 export const AREAS_HINT = '층마다의 바닥 넓이와 둘레를 바깥벽의 바깥 면, 중심선, 안쪽 면으로 재어 재는 선의 그림과 함께 한 표로 저장합니다. 뚫린 데와 발코니와 필로티는 따로 적고, 방을 묶음으로 나눠 합을 냅니다.';
 /** 「물량 내역서 저장(PDF·DXF·CSV)」의 것(93차) */
 export const BILL_HINT = '벽과 바닥의 켜, 기둥, 보, 계단, 기초, 난간, 방의 마감, 문과 창을 재료마다 모아 부피·넓이·길이·무게·개수를 한 표로 저장합니다. 어느 표의 어느 번호에서 온 것인지 적고, 겹친 자리는 한 번만 셉니다. 단가와 할증률을 넣으면 금액을 셈합니다.';
+/** 「설비 물량표 저장(PDF·DXF·CSV)」의 것(94차) */
+export const SERVICES_HINT = '배관, 덕트, 전선관, 보온의 길이와 겉넓이를 크기마다, 이음쇠와 밸브와 기구의 수를 종류마다 계통과 층으로 나눠 한 표로 저장합니다. 크기는 형상에서 재고, 파일의 호칭이 다르면 함께 적습니다. 단가와 할증률을 넣으면 금액을 셈합니다.';
 /** 「입면도 저장(PDF·DXF)」의 것(85차) */
 export const SIDES_HINT = '건물을 네 방향에서 똑바로 본 모습을 저장합니다. 밖에서 보이는 모서리와 층의 높이, 처마와 용마루의 높이, 창호 번호를 넣습니다.';
 /** 「도면 묶음 저장(PDF·DXF)」의 것(84차) */
-export const SET_HINT = '층 평면들과 입면도 네 방향, 켜 둔 단면, 방의 전개도, 계단 상세도, 창호표, 방 마감표, 벽 종류표, 기둥·보 일람표, 바닥·지붕·천장 종류표, 넓이 표, 물량 내역서를 골라 여러 장짜리 PDF나, 장마다 배치(Layout)가 있는 DXF 하나로 묶습니다. 첫 장에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다. 앞 판의 파일을 고르면 달라진 곳에 구름과 번호를 두르고 바뀐 곳의 목록을 넣습니다.';
+export const SET_HINT = '층 평면들과 입면도 네 방향, 켜 둔 단면, 방의 전개도, 계단 상세도, 창호표, 방 마감표, 벽 종류표, 기둥·보 일람표, 바닥·지붕·천장 종류표, 넓이 표, 물량 내역서, 설비 물량표를 골라 여러 장짜리 PDF나, 장마다 배치(Layout)가 있는 DXF 하나로 묶습니다. 첫 장에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다. 앞 판의 파일을 고르면 달라진 곳에 구름과 번호를 두르고 바뀐 곳의 목록을 넣습니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -325,6 +327,7 @@ export class IfcApp {
   private readonly areas: import('./boarddlg').BoardMemo = {};
   private readonly stairs: import('./boarddlg').BoardMemo = {};
   private readonly bill: import('./boarddlg').BoardMemo = {};
+  private readonly services: import('./boarddlg').BoardMemo = {};
   /** 층 평면·단면 PDF의 창에서 마지막으로 저장한 것(75차 — 용지와 축척) */
   private sheetChoice?: import('./sheetdlg').SheetChoice;
   /** 도면 묶음의 창에서 마지막으로 저장한 것(84차) */
@@ -2023,6 +2026,7 @@ export class IfcApp {
           { label: '바닥·지붕·천장 종류표 저장(PDF·DXF·CSV)', title: DECKS_HINT, run: () => void this.saveBoard('decks'), disabled: !this.index },
           { label: '넓이 표 저장(PDF·DXF·CSV)', title: AREAS_HINT, run: () => void this.saveBoard('areas'), disabled: !this.index },
           { label: '물량 내역서 저장(PDF·DXF·CSV)', title: BILL_HINT, run: () => void this.saveBoard('bill'), disabled: !this.index },
+          { label: '설비 물량표 저장(PDF·DXF·CSV)', title: SERVICES_HINT, run: () => void this.saveBoard('services'), disabled: !this.index },
           { label: '도면 묶음 저장(PDF·DXF)', title: SET_HINT, run: () => void this.savePlanDxf('set'), disabled: !this.index },
           { label: 'DXF에 켜 나눠 그리기', title: LAYERS_HINT, toggle: () => this.dxfLayers, run: () => (this.dxfLayers = !this.dxfLayers) },
           { label: 'DXF에 치수 넣기', title: DIMS_HINT, toggle: () => this.dxfDims, run: () => (this.dxfDims = !this.dxfDims) },
@@ -2495,15 +2499,15 @@ export class IfcApp {
     }
   }
 
-  /** 방 마감표(82차)와 벽 종류표(83차)와 기둥 · 보 일람표(86차)와 바닥 · 지붕 · 천장 종류표(88차)와 전개도(89차)와 넓이의 표(91차)와 계단 상세도(92차)와 물량 내역서(93차): 형식과 용지를 고르는 창을 연다(나눠 받는 roomdlg.ts · walldlg.ts · framedlg.ts · deckdlg.ts · interiordlg.ts · areadlg.ts · stairdlg.ts · billdlg.ts) */
-  async saveBoard(which: 'rooms' | 'walls' | 'frames' | 'decks' | 'interiors' | 'areas' | 'stairs' | 'bill'): Promise<void> {
+  /** 방 마감표(82차)와 벽 종류표(83차)와 기둥 · 보 일람표(86차)와 바닥 · 지붕 · 천장 종류표(88차)와 전개도(89차)와 넓이의 표(91차)와 계단 상세도(92차)와 물량 내역서(93차)와 설비 물량표(94차): 형식과 용지를 고르는 창을 연다(나눠 받는 roomdlg.ts · walldlg.ts · framedlg.ts · deckdlg.ts · interiordlg.ts · areadlg.ts · stairdlg.ts · billdlg.ts · servicedlg.ts) */
+  async saveBoard(which: 'rooms' | 'walls' | 'frames' | 'decks' | 'interiors' | 'areas' | 'stairs' | 'bill' | 'services'): Promise<void> {
     const [index, tree, builder] = [this.index, this.tree, this.builder];
     if (!index || !tree || !builder) return;
     const alive = (): boolean => builder === this.builder;
     const { vis, client } = this;
     try {
-      const open = which === 'rooms' ? (await import('./roomdlg')).saveRooms : which === 'walls' ? (await import('./walldlg')).saveWalls : which === 'frames' ? (await import('./framedlg')).saveFrames : which === 'decks' ? (await import('./deckdlg')).saveDecks : which === 'areas' ? (await import('./areadlg')).saveAreas : which === 'stairs' ? (await import('./stairdlg')).saveStairs : which === 'bill' ? (await import('./billdlg')).saveBill : (await import('./interiordlg')).saveInteriors;
-      if (alive()) open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: this[which], show: (ids) => this.isolate(ids, '물량 내역서', ids) });
+      const open = which === 'rooms' ? (await import('./roomdlg')).saveRooms : which === 'walls' ? (await import('./walldlg')).saveWalls : which === 'frames' ? (await import('./framedlg')).saveFrames : which === 'decks' ? (await import('./deckdlg')).saveDecks : which === 'areas' ? (await import('./areadlg')).saveAreas : which === 'stairs' ? (await import('./stairdlg')).saveStairs : which === 'bill' ? (await import('./billdlg')).saveBill : which === 'services' ? (await import('./servicedlg')).saveServices : (await import('./interiordlg')).saveInteriors;
+      if (alive()) open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: this[which], show: (ids) => this.isolate(ids, which === 'services' ? '설비 물량표' : '물량 내역서', ids) });
     } catch (e) {
       if (alive()) this.notify('error', () => saveErrorText(e));
     }

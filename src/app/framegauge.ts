@@ -32,12 +32,12 @@ const FLAT = 1e-5;
 /** 끝의 단면을 볼 때 끝면에서 떨어지는 거리(m) */
 const EDGE = 1e-5;
 
-interface View {
+export interface View {
   n: V3;
   u: V3;
   v: V3;
 }
-interface Cross {
+export interface Cross {
   loops: number[][];
   area: number;
   at: P2;
@@ -46,10 +46,10 @@ interface Cross {
   iy: number;
 }
 const dot = (a: Readonly<V3>, x: number, y: number, z: number): number => a[0] * x + a[1] * y + a[2] * z;
-const viewOf = (n: V3): View => ((l) => ({ n, u: l[0], v: l[1] }))(across(n));
+export const viewOf = (n: V3): View => ((l) => ({ n, u: l[0], v: l[1] }))(across(n));
 
 /** 고리들이 두른 넓이와 도심, 도심에서 본 2차 모멘트, 상자 */
-function measured(loops: number[][]): Cross | null {
+export function measured(loops: number[][]): Cross | null {
   let [a, sx, sy, xx, yy] = [0, 0, 0, 0, 0];
   const box: Cross['box'] = [Infinity, Infinity, -Infinity, -Infinity];
   const [ox, oy] = [loops[0]?.[0] ?? 0, loops[0]?.[1] ?? 0];
@@ -73,7 +73,7 @@ function measured(loops: number[][]): Cross | null {
 }
 
 /** 평면 n·p = at에서 자른 단면. 잘리는 것이 없으면 null */
-function crossAt(soups: readonly Float64Array[], { n, u, v }: View, at: number): Cross | null {
+export function crossAt(soups: readonly Float64Array[], { n, u, v }: View, at: number): Cross | null {
   const loops: number[][] = [];
   // 넓이는 점을 솎기 전의 고리에서 잰다: 작은 필릿은 솎은 만큼도 부피와의 차이로 보인다
   const fine: number[][] = [];
@@ -107,7 +107,7 @@ function crossAt(soups: readonly Float64Array[], { n, u, v }: View, at: number):
 const level = (a: Cross, b: Cross): boolean => Math.abs(a.area - b.area) <= AREA * Math.max(a.area, b.area);
 const wideOf = (c: Cross): number => Math.max(c.box[2] - c.box[0], c.box[3] - c.box[1]);
 
-interface Probe {
+export interface Probe {
   view: View;
   lo: number;
   hi: number;
@@ -116,7 +116,8 @@ interface Probe {
   best?: Cross;
   firm?: boolean;
 }
-function probe(soups: readonly Float64Array[], d: V3): Probe {
+/** short는 단면보다 얼마나 짧아도 되는지(폭의 몫). 기둥과 보는 0.25, 이음쇠 사이의 짧은 덕트를 보는 설비(94차)는 0이다 */
+export function probe(soups: readonly Float64Array[], d: V3, short = 0.25): Probe {
   const view = viewOf(d);
   const [lo, hi] = reach(soups, d);
   const cuts = STATIONS.map((f) => crossAt(soups, view, lo + (hi - lo) * f));
@@ -130,7 +131,7 @@ function probe(soups: readonly Float64Array[], d: V3): Probe {
   const most = groups.reduce<Cross[]>((a, b) => (b.length > a.length ? b : a), []);
   // 구멍을 줄지어 낸 보: 상자가 같은 것들을 함께 센다
   const kin = most.length ? groups.filter((g) => g[0]!.box.every((v, k) => Math.abs(v - most[0]!.box[k]!) <= SAME)) : [];
-  if (kin.reduce((n, g) => n + g.length, 0) * 2 <= cuts.length || hi - lo < 0.25 * wideOf(most[0]!)) return { view, lo, hi, cuts };
+  if (kin.reduce((n, g) => n + g.length, 0) * 2 <= cuts.length || hi - lo < short * wideOf(most[0]!)) return { view, lo, hi, cuts };
   const full = kin.filter((g) => g.length > 1 || g === most).reduce((a, b) => (b[0]!.area > a[0]!.area ? b : a));
   const best = full[full.length >> 1]!;
   const holds = (a: Cross['box'], b: Cross['box']): boolean => [0, 1, 2, 3].every((k) => (k < 2 ? b[k]! - a[k]! : a[k]! - b[k]!) >= -SAME);
@@ -138,7 +139,7 @@ function probe(soups: readonly Float64Array[], d: V3): Probe {
 }
 
 /** 단면을 제 방향으로 돌려 왼쪽 아래를 원점으로: 가장 긴 변에 맞추고, 보는 위에 가까운 쪽을, 기둥은 긴 쪽(같으면 센 쪽)을 위로 */
-function seated(c: Cross, { u, v }: View, beam: boolean): FrameSection {
+export function seated(c: Cross, { u, v }: View, beam: boolean): FrameSection {
   let [long, dx, dy] = [0, 1, 0];
   for (const l of c.loops)
     for (let i = 0; i < l.length; i += 2) {
@@ -264,7 +265,7 @@ export function* gaugeFrame(soups: readonly Float64Array[], vol: number, beam: b
 }
 
 /** 도심들이 처음과 끝을 이은 곧은 선에서 가장 멀리 벗어난 거리 */
-function crooked(cuts: readonly Cross[]): number {
+export function crooked(cuts: readonly Cross[]): number {
   const [a, b] = [cuts[0]!.at, cuts[cuts.length - 1]!.at];
   return cuts.reduce((m, c, i) => ((f) => Math.max(m, Math.hypot(c.at[0] - a[0] - (b[0] - a[0]) * f, c.at[1] - a[1] - (b[1] - a[1]) * f)))((STATIONS[i]! - STATIONS[0]!) / (STATIONS[STATIONS.length - 1]! - STATIONS[0]!)), 0);
 }

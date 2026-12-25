@@ -15,6 +15,7 @@ import type { AreasFound } from './areajobs';
 import type { BillFound } from './billjobs';
 import type { DecksFound } from './deckjobs';
 import type { StairsFound } from './stairjobs';
+import type { ServicesFound } from './servicejobs';
 import type { FramesFound } from './framejobs';
 import type { InteriorsFound } from './interiorjobs';
 import { cutDxf, drawCut, floorsOf, pacer, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
@@ -33,7 +34,7 @@ export interface CutHost {
   tree: TreeModel;
   builder: SceneBuilder;
   vis: Visibility;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'densities' | 'measure' | 'solids'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'services' | 'densities' | 'measure' | 'solids'>;
   /** 함께 자를 겹친 파일들(77차 — 없으면 처음 연 파일만) */
   over?: DrawFiles;
 }
@@ -176,6 +177,7 @@ export class Counted {
   private sizing: AreasFound | null = null;
   private climbing: StairsFound | null = null;
   private billing: BillFound | null = null;
+  private piping: ServicesFound | null = null;
   constructor(private readonly host: CutHost) {}
   async joinery(stopped: () => boolean): Promise<JoineryFound | null> {
     return (this.found ??= await joineryIn(this.host, stopped));
@@ -201,6 +203,10 @@ export class Counted {
   /** 재료마다의 물량(93차): 벽과 기둥과 바닥의 번호는 여기서 센 것이다 */
   async bill(stopped: () => boolean): Promise<BillFound | null> {
     return (this.billing ??= await (await import('./billjobs')).billIn(this.host, stopped, this));
+  }
+  /** 배관과 덕트와 기구의 물량(94차) */
+  async services(stopped: () => boolean): Promise<ServicesFound | null> {
+    return (this.piping ??= await (await import('./servicejobs')).servicesFound(this.host, stopped));
   }
   /** 방마다의 전개도(89차): 문과 창과 벽의 번호는 여기서 센 것이다 */
   async interiors(stopped: () => boolean): Promise<InteriorsFound | null> {

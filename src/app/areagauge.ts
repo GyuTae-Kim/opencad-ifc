@@ -479,5 +479,43 @@ function apart(x: Piece, y: Piece): boolean {
   return X ? !level(u, v) && tooFar(X, x.a[1], y.a[0], y) : dot(u, v) < 0;
 }
 
+/** 벽에 못 미친 틈으로 보는 가장 깊은 데(m), 벽면이 바닥판의 변과 어긋난 각의 sin의 처음과 끝(0.1° · 5°), 그 각을 재는 벽면의 가장 짧은 길이(m) */
+const SHALLOW = 0.3;
+const [SKEW, SLANT] = [1.75e-3, 0.0872];
+const FACE = 0.3;
+/**
+ * 바닥판도 벽도 없는 데가, 뚫은 것이 아니라 바닥판의 가장자리가 조금 기운 벽에 못 미쳐 남은 틈인지(94차). 셋이 다 참일 때만이다.
+ *
+ * - 바닥판에 닿은 변이 한 줄이고, 거기에 바닥판을 파낸 귀가 없다. 샤프트는 바닥판을 파낸 것이라 귀가 있거나 둘레가 다 바닥판이다.
+ *   귀가 하나인데 반대쪽 끝이 뾰족하면(5°가 안 된다) 틈이 이어진 발코니에서 끊긴 것이라 여전히 틈이다. 방 구석의 샤프트는 두 끝이 다 뭉툭하다
+ * - 가장 깊은 데가 30 cm가 안 된다
+ * - 마주한 벽면이 바닥판의 그 변과 나란하지 않다(0.1° ~ 5°). 벽 끝에서 끝까지 곧게 남긴 얕은 홈(나란하다)은 뚫린 데다
+ *
+ * laid는 바닥판, walled는 벽이 있는 데다
+ */
+export function fellShort({ loops }: Patch, laid: Cover, walled: Cover): boolean {
+  if (loops.length !== 1) return false;
+  const p = pairs(loops[0]!);
+  const ways = p.map((a, i) => unit(sub(p[(i + 1) % p.length]!, a)));
+  // 바로 바깥이 바닥판인 변들
+  const deck = p.map((a, i) => {
+    const [b, u] = [p[(i + 1) % p.length]!, ways[i]!];
+    const [x, y] = [(a[0] + b[0]) / 2 + u[1] * 1e-3, (a[1] + b[1]) / 2 - u[0] * 1e-3];
+    return laid.has(x, y) && !walled.has(x, y);
+  });
+  const starts = deck.flatMap((on, i) => (on && !deck.at(i - 1) ? [i] : []));
+  if (starts.length !== 1) return false;
+  const run: number[] = [];
+  for (let i = starts[0]!; deck[i % p.length]; i++) run.push(i % p.length);
+  const slant = (i: number, j: number): number => (dot(ways[i]!, ways[j]!) < 0 ? Math.abs(cross(ways[i]!, ways[j]!)) : 1);
+  const turns = run.flatMap((i, k) => (k && cross(ways[run[k - 1]!]!, ways[i]!) > LEVEL ? [k] : []));
+  if (turns.length > 1) return false;
+  const [head, tail] = [run[0]!, run.at(-1)!];
+  if (turns.length && !(turns[0] === 1 && slant(tail, (tail + 1) % p.length) <= SLANT) && !(turns[0] === run.length - 1 && slant(head, (head || p.length) - 1) <= SLANT)) return false;
+  const off = (q: P2): number => Math.min(...run.map((i) => ((a, b) => ((t) => Math.hypot(...sub(q, along(a, sub(b, a), t))))(Math.min(1, Math.max(0, dot(sub(q, a), sub(b, a)) / (dot(sub(b, a), sub(b, a)) || 1)))))(p[i]!, p[(i + 1) % p.length]!)));
+  if (p.some((q) => off(q) >= SHALLOW)) return false;
+  return p.some((a, i) => !deck[i] && Math.hypot(...sub(p[(i + 1) % p.length]!, a)) >= FACE && run.some((k) => ((c) => c > SKEW && c <= SLANT)(slant(k, i))));
+}
+
 /** 고리들의 넓이와 둘레 */
 export const measureOf = (loops: Loops): { area: number; around: number } => ((s) => ({ area: areaOf(s), around: lengthOf(s) }))(loops.flatMap((l) => segsOf(l)));
