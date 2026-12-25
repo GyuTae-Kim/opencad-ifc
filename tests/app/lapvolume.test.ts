@@ -1,8 +1,10 @@
 /** 겹친 부피의 셈 자체(57차): 상자의 반올림, 이웃이 아주 많은 요소. 무작위 묶음과 재질은 tests/worker/overlap.test.ts, 켜로 된 벽은 laplayers.test.ts */
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { Mesh3d } from 'opencad-viewer3d';
-import { finish, shapeOf } from '../../src/app/clashgeom';
+import { finish, shapeOf, soup } from '../../src/app/clashgeom';
 import { lapVolumes, type LapPair, type Laps } from '../../src/app/lapvolume';
+import { toEnd } from '../../src/app/plancut';
+import { laps as twins, type Lapping } from '../../src/app/twins';
 import { random } from '../worker/layercases';
 import { between, cluster, truth } from './lapcases';
 
@@ -44,6 +46,58 @@ it('이웃을 고르는 상자가 형상과 마지막 자리에서 어긋나도,
     seen++;
   }
   expect(seen).toBe(81);
+});
+
+describe('같은 자리에 두 번 적은 것(93차)', () => {
+  /** 위에서 본 고리를 두께 t로 세우고, 물매 rise로 y 쪽으로 기울이고 옮긴 판. 좌표는 파일에서처럼 float32다 */
+  const plate = (ring: readonly (readonly [number, number])[], tris: readonly (readonly [number, number, number])[], t: number, rise = 0, [x, y, z]: V3 = [0, 0, 0]): Float64Array => {
+    const at = (i: number, h: number): number[] => ((l, [p, q]: readonly [number, number]) => [p + x, (q - h * rise) / l + y, (q * rise + h) / l + z].map(Math.fround))(Math.hypot(1, rise), ring[i]!);
+    const side = ring.flatMap((_, i) => ((j) => [...at(i, 0), ...at(j, 0), ...at(j, t), ...at(i, 0), ...at(j, t), ...at(i, t)])((i + 1) % ring.length));
+    return Float64Array.from([...tris.flatMap(([a, b, c]) => [...at(a, t), ...at(b, t), ...at(c, t), ...at(a, 0), ...at(c, 0), ...at(b, 0)]), ...(t ? side : [])]);
+  };
+  /** ㄷ자(4.38 × 3.3 m)와 네모 */
+  const U: [readonly [number, number][], readonly [number, number, number][]] = [[[0, 0], [4.38, 0], [4.38, 3.3], [3.07, 3.3], [3.07, 2], [1.31, 2], [1.31, 3.3], [0, 3.3]], [[0, 1, 4], [0, 4, 5], [1, 2, 3], [1, 3, 4], [0, 5, 6], [0, 6, 7]]];
+  const R = (w: number, d: number): typeof U => [[[0, 0], [w, 0], [w, d], [0, d]], [[0, 1, 2], [0, 2, 3]]];
+  const gone = (...list: Omit<Lapping, 'id'>[]): { gone: number[]; lap: number } => ((r) => ({ gone: [...r.gone], lap: Number(r.lap.toFixed(4)) }))(toEnd(twins(list.map((x, i) => ({ ...x, id: i + 1 })))));
+  const at = [0, 0, 0];
+  const one = (P: Float64Array, more: Partial<Lapping> = {}): Omit<Lapping, 'id'> => ({ shape: { solids: [P], at }, ...more });
+
+  it('ㄷ자 판 둘은 어느 물매에서도 하나다. y로 45° 기운 판에서도 겹친 부피가 판의 부피다', () => {
+    const got = [0, 0.2, 1, -1, 2].map((rise) => {
+      const P = plate(...U, 0.2, rise);
+      const pairs: number[] = [];
+      const run = lapVolumes(2, Float64Array.from([...soup(P).box, ...soup(P).box]), function* () { return { shape: { solids: [soup(P)], box: soup(P).box }, at: [0, 0, 0] as const }; }, { kin: () => 0, pair: (p) => void pairs.push(Number(p.volume.toFixed(4))) });
+      while (!run.next().done);
+      return [pairs, gone(one(P), one(P)).gone];
+    });
+    // (4.38 × 3.3 − 1.76 × 1.3) × 0.2 = 2.4332
+    expect(got).toEqual(got.map(() => [[2.4332], [2]]));
+  });
+
+  it('작은 개구부가 한쪽에만 있거나 서로 다른 데 있는 판도 하나다. 살짝 겹친 이웃, 큰 구멍을 메운 판, 두께가 다른 판은 둘이다', () => {
+    const whole = plate(...R(4, 3), 0.2);
+    /** 네모 구멍 하나가 난 판: 구멍의 둘레를 네 토막으로 */
+    const holed = (x: number, w: number): Omit<Lapping, 'id'> => ({ full: 2.4, shape: { at, solids: [plate(...R(x, 3), 0.2), plate(...R(4 - x - w, 3), 0.2, 0, [x + w, 0, 0]), plate(...R(w, 1), 0.2, 0, [x, 0, 0]), plate(...R(w, 1), 0.2, 0, [x, 2, 0])] } });
+    const full = one(whole, { full: 2.4 });
+    expect([gone(full, holed(1, 0.5)), gone(holed(1, 0.5), holed(2, 0.5)), gone(full, one(plate(...R(4, 3), 0.2, 0, [0.1, 0, 0]), { full: 2.4 })), gone(holed(1, 0.5), one(plate(...R(0.7, 1.2), 0.2, 0, [0.9, 0.9, 0]), { full: 0.168 })), gone(full, one(plate(...R(4, 3), 0.15), { full: 1.8 }))].map((x) => [x.gone, x.lap])).toEqual([[[2], 0], [[2], 0], [[], 2.34], [[], 0.068], [[], 1.8]]);
+  });
+
+  it('부피가 없는 면은 상자와 넓이와 보는 쪽이 같아야 하나다. 한 상자에서 엇갈린 두 면은 둘이다', () => {
+    const leaf = (rise: number, move?: V3): Omit<Lapping, 'id'> => one(plate(...R(4, 3), 0, rise, move), { open: true });
+    const l = Math.hypot(1, 0.5);
+    expect([gone(leaf(0.5), leaf(0.5)).gone, gone(leaf(0.5), leaf(-0.5, [0, 0, 1.5 / l])).gone, gone(leaf(0), leaf(0, [0.01, 0, 0])).gone, gone(one(plate(...R(4, 3), 0.2)), leaf(0)).gone]).toEqual([[2], [], [], []]);
+  });
+});
+
+it('겹친 자리를 하나에게만 주면, 요소의 켜마다 넘겨준 부피가 손셈과 같다(93차)', () => {
+  // 켜 셋(0.1 · 0.2 · 0.1)의 벽 0을 기둥 1이 바깥 켜와 가운데 켜의 절반까지 파고들고, 판 2가 둘의 밑 0.2를 지난다. 판 > 기둥 > 벽
+  const boxes: Box[] = [[0, 0, 0, 4, 0.4, 2.5], [1, -0.2, 0, 1.5, 0.2, 2.5], [0, -1, 0, 4, 2, 0.2]];
+  const shapes = boxes.map((b) => finish(shapeOf([skin(b)])));
+  const got: string[] = [];
+  const run = lapVolumes(3, Float64Array.from(boxes.flat()), function* (i) { return { shape: shapes[i]!, at: [0, 0, 0] as const, ...(i ? {} : { cuts: { n: [0, 1, 0] as const, at: [0.1, 0.3] } }) }; }, { kin: () => 0, owner: (m, others) => ((best) => (best > m ? best : -1))(others.reduce((a, b) => Math.max(a, b), -1)), taken: (t) => void got.push(`${t.m}.${t.s} > ${t.by}: ${Number(t.volume.toFixed(5))}`) });
+  while (!run.next().done);
+  // 판에: 켜마다 4 × 두께 × 0.2. 기둥에: 0.5 × 0.1 × 2.3 두 켜. 기둥은 판에 0.5 × 0.4 × 0.2
+  expect(got.sort()).toEqual(['0.0 > 1: 0.115', '0.0 > 2: 0.08', '0.1 > 1: 0.115', '0.1 > 2: 0.16', '0.2 > 2: 0.08', '1.0 > 2: 0.04']);
 });
 
 it('이웃이 수백 개인 슬래브: 지나는 기둥, 면에 걸쳐 나란히 누운 철근과 서로 겹친 띠, 같은 자리의 기둥 넷', () => {

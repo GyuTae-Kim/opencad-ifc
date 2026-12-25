@@ -140,6 +140,21 @@ export function floorDiff(now: { csv: Csv; ids: readonly { floor: string; key: s
   for (const { floor, key } of b) if (!met.has(floor)) changes.push({ what: key, how: uiText('빠진 것') });
   return { changes, renamed: [] };
 }
+/** 물량 내역서끼리(93차): 재료마다 양이 얼마나 늘고 줄었는지. 번호가 밀린 것은 보지 않는다 */
+export function billDiff(now: readonly { key: string; name: string; amounts: readonly [string, number][] }[], was: typeof now): TableDiff {
+  const old = new Map(was.map((r) => [r.key, r]));
+  const more = (v: number): string => `${v > 0 ? '+' : ''}${Number(v.toPrecision(5))}`;
+  const changes = now.flatMap((r): TableChange[] => {
+    const before = old.get(r.key);
+    old.delete(r.key);
+    if (!before) return [{ key: r.key, what: r.name, how: uiText('더해진 것') }];
+    const names = [...new Set([...r.amounts, ...before.amounts].map(([n]) => n))];
+    const at = (l: typeof r.amounts, n: string): number => l.find(([x]) => x === n)?.[1] ?? 0;
+    const how = names.flatMap((n) => ((a, b) => (alike(a, b) ? [] : [`${n}: ${b} → ${a} (${more(a - b)})`]))(at(r.amounts, n), at(before.amounts, n)));
+    return how.length ? [{ key: r.key, what: r.name, how: how.join(' · ') }] : [];
+  });
+  return { changes: [...changes, ...[...old.values()].map((r) => ({ what: r.name, how: uiText('빠진 것') }))], renamed: [] };
+}
 /** 마감표끼리: 방마다 한 줄(ids는 CSV에서 방의 줄의 차례대로) */
 export function roomDiff(now: { csv: Csv; ids: readonly ExpressId[] }, was: { csv: Csv; ids: readonly ExpressId[] }, pairs: ReadonlyMap<ExpressId, ExpressId>, marks: ReadonlyMap<string, string>): TableDiff {
   const [head, oldHead] = [now.csv[0]!, was.csv[0]!];

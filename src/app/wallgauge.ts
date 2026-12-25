@@ -39,6 +39,8 @@ export interface WallGauge {
   /** 겹친 데를 빼지 않은 것 */
   whole: Partial<Amounts> & { volume: number };
   bent: boolean;
+  /** 겹친 자리를 넘겨준 벽들과, 두께를 다 넣어 묻혀 넓이에서도 뺐는지(93차 — 물량 내역서가 그 자리를 다시 빼지 않게) */
+  to?: ReadonlyMap<ExpressId, boolean>;
   /** 바깥을 보는 쪽: 첫 켜 · 끝 켜 · 양쪽 다 건물 속(안벽) · 모름. 켜의 자리를 모르면 없다 */
   side?: 'first' | 'last' | 'inside' | '';
   /** 다른 벽 속에 모두 들어 세지 않는 것 */
@@ -312,7 +314,7 @@ export function* gaugeWalls(walls: readonly WallIn[], fences: (floor: JoineryFlo
     const volume = twins.has(i) ? 0 : Math.max(0, body.vol - gone);
     const [g, n] = covers.length ? [sweep(body.gross, covers), sweep(body.cut, covers)] : [];
     const size = g && n ? { long: g.long, gross: g.area, net: n.area } : whole.long !== undefined && whole.gross !== undefined ? { long: whole.long, gross: whole.gross, net: whole.net! } : undefined;
-    out.set(body.id, { ...(thick === undefined ? {} : { thick }), ...(size ? { size } : {}), volume, whole, bent: !view && thick !== undefined, ...(twins.has(i) || (volume < GONE * body.vol && size && size.gross < GONE * whole.gross!) ? { twin: true as const } : {}) });
+    out.set(body.id, { ...(thick === undefined ? {} : { thick }), ...(size ? { size } : {}), volume, whole, bent: !view && thick !== undefined, ...(mine.length ? { to: new Map(mine.map((l) => [bodies[l.to]!.id, l.at.length > 0])) } : {}), ...(twins.has(i) || (volume < GONE * body.vol && size && size.gross < GONE * whole.gross!) ? { twin: true as const } : {}) });
   }
   yield* sides(walls, bodies, out, fences);
   return out;

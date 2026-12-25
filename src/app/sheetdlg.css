@@ -82,3 +82,48 @@
   width: 9em;
   min-width: 0;
 }
+/* 재료마다의 단가(93차 — billdlg.ts) */
+.sheet-dlg .price-list {
+  display: grid;
+  gap: 8px;
+  max-height: 40vh;
+  overflow: auto;
+}
+.sheet-dlg .priced {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 7em 5em 8.5em;
+  gap: 4px 6px;
+  align-items: center;
+}
+.sheet-dlg .priced > .ftext {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+.sheet-dlg .priced input,
+.sheet-dlg .priced select {
+  width: 100%;
+  min-width: 0;
+}
+.sheet-dlg .priced button {
+  justify-content: center;
+}
+/* 값을 넣은 뒤에도 무엇의 칸인지 보이게 칸의 이름이 위에 붙어 있다 */
+.sheet-dlg .priced.heads {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-bottom: 4px;
+  background: var(--card);
+  color: var(--text-dim);
+  font-size: 12px;
+}
+@media (max-width: 480px) {
+  .sheet-dlg .priced {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .sheet-dlg .priced select,
+  .sheet-dlg .priced button,
+  .sheet-dlg .priced.heads > :first-child {
+    grid-column: 1 / -1;
+  }
+}

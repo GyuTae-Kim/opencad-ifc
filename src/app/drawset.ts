@@ -1,5 +1,5 @@
 /**
- * 도면 묶음(84차, 순수 — DOM 없음): 층 평면들 · 단면 · 창호표 · 방 마감표 · 벽 종류표 · 기둥 · 보 일람표(86차) · 바닥 · 지붕 · 천장 종류표(88차) · 방의 전개도(89차) · 넓이의 표(91차)를 PDF 한 파일이나 배치가 든 DXF 하나로(87차 — dxfset.ts). 창은 sheetdlg.ts(누를 때 나눠 받는다), 층 평면과 단면을 놓는 것은 sheetset.ts, 표는 저마다의 창이 쓰는 것(joinerydlg.ts · roomdlg.ts · walldlg.ts · framedlg.ts · deckdlg.ts · areadlg.ts)과 같다.
+ * 도면 묶음(84차, 순수 — DOM 없음): 층 평면들 · 단면 · 창호표 · 방 마감표 · 벽 종류표 · 기둥 · 보 일람표(86차) · 바닥 · 지붕 · 천장 종류표(88차) · 방의 전개도(89차) · 넓이의 표(91차) · 물량 내역서(93차)를 PDF 한 파일이나 배치가 든 DXF 하나로(87차 — dxfset.ts). 창은 sheetdlg.ts(누를 때 나눠 받는다), 층 평면과 단면을 놓는 것은 sheetset.ts, 표는 저마다의 창이 쓰는 것(joinerydlg.ts · roomdlg.ts · walldlg.ts · framedlg.ts · deckdlg.ts · areadlg.ts · billdlg.ts)과 같다.
  *
  * - 번호가 맞는다: 문과 창과 벽과 기둥과 보와 바닥 · 지붕 · 천장을 한 번 세어(cutjobs.ts Counted) 평면과 표들이 나눠 쓴다. 겹친 파일도 창을 연 때의 것 하나다. 따로 저장하면 그 사이 켜고 끈 겹친 파일 때문에 번호가 달라질 수 있다
  * - 도면 번호. 결정(2026-12-25): 건축을 뜻하는 A와, 도면의 갈래 한 자리(0 목록 · 1 평면 · 2 입면 — 85차 · 3 단면 · 4 크게 그린 평면과 입면, 곧 방의 전개도 — 89차 · 6 표)와, 갈래 안의 차례 두 자리다. 갈래의 숫자는 미국 국가 CAD 표준의 시트 번호를 설명한 글(Archtoolbox — 읽음)에서 따랐다.
@@ -24,12 +24,12 @@ import type { PlanCut } from './plancut';
 import { roomsMade } from './roomdlg';
 import { roomsIn } from './roomjobs';
 import { stairsMade } from './stairdlg';
-import type { RoomBoard } from './roomsheet';
 import { uiText } from './screen';
 import { scaleText, Sheet, type Paper, type SheetInfo, type Steps } from './sheet';
 import type { SetLaid, SheetSet, Watch } from './sheetset';
 import { wallsMade } from './walldlg';
 import { areasBound } from './areadlg';
+import { billMade } from './billdlg';
 import { decksMade } from './deckdlg';
 import type { ChangeItem, ChangeSheet } from './changesheet';
 import { framesMade } from './framedlg';
@@ -47,6 +47,7 @@ export const TABLES: readonly { which: Which; no: string; name: string; scaled: 
   { which: 'frames', no: 'A-604', name: '기둥·보 일람표', scaled: true },
   { which: 'decks', no: 'A-605', name: '바닥·지붕·천장 종류표', scaled: true },
   { which: 'areas', no: 'A-606', name: '넓이 표', scaled: true, off: true },
+  { which: 'bill', no: 'A-607', name: '물량 내역서', scaled: false, off: true },
 ];
 const INDEX = 'A-001';
 /** 바뀐 곳의 목록(90차) */
@@ -127,7 +128,7 @@ export class DrawSet {
     const known = this.made.get(which);
     if (known) return known;
     const made =
-      which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
+      which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host) : which === 'bill' ? billMade(await counted.bill(stopped), unit, host.over) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
     // 그만둔 것은 기억하지 않는다
     if (stopped()) return null;
     if (!('why' in made)) this.made.set(which, made);
@@ -153,8 +154,8 @@ export class DrawSet {
       let placed: Placed | null = null;
       for (const way of wide ? (['wide', 'tall'] as const) : (['tall', 'wide'] as const)) {
         const key = `${which} ${paper.name} ${way}${ask.past ? ' +' : ''}`;
-        // 마감표의 달라진 줄의 번호는 표의 오른쪽 밖에 놓는다(90차)
-        if (which === 'rooms') ((got.made as BoardMade).board as RoomBoard).aside = ask.past ? 4.4 : 0;
+        // 마감표와 물량 내역서의 달라진 줄의 번호는 표의 오른쪽 밖에 놓는다(90차)
+        if (which === 'rooms' || which === 'bill') (got.made as BoardMade).board.aside = ask.past ? 4.4 : 0;
         if (!this.laid.has(key)) this.laid.set(key, yield* got.made.place(set.type, { paper: paper.name, way, scale: 0 }));
         placed = this.laid.get(key)!;
         if (placed) break;
@@ -240,6 +241,9 @@ export class DrawSet {
     if (faces_ && doors) all.push(uiText(`전개도의 여섯모 번호도 창호표(${doors.no})의 것입니다.`));
     if (rooms && plans) all.push(uiText(`평면의 방 번호와 이름은 방 마감표(${rooms.no})와 같습니다.`));
     if (areas && rooms) all.push(uiText(`넓이 표(${areas.no})의 방 넓이의 합은 방 마감표(${rooms.no})의 바닥 넓이를 더한 것입니다.`));
+    const bill = tables.find((t) => t.name === '물량 내역서');
+    const under = [doors, rooms, types, members, floors].flatMap((t) => t ?? []);
+    if (bill && under.length) all.push(`${uiText(`물량 내역서(${bill.no})의 번호는 이 표들의 번호입니다:`)} ${under.map((t) => `${uiText(t.name)}(${t.no})`).join(' · ')}`);
     if (rooms && doors) all.push(uiText(`방 마감표의 문과 창 번호는 창호표(${doors.no})와 같습니다.`));
     const bare = plans ? [...(doors && !marks ? [doors] : []), ...(types && !walls ? [types] : []), ...(members && !frames ? [members] : []), ...(floors && !decks ? [floors] : [])] : [];
     if (bare.length) warn.push(`${uiText('번호를 평면에 적지 않은 표:')} ${bare.map((t) => `${uiText(t.name)}(${t.no})`).join(' · ')}`);

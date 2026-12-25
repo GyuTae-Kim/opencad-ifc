@@ -191,6 +191,9 @@ function seat(now: CutHost, d: ModelIndexData, client: ModelClient, b: SceneBuil
       frames: (watch) => need(files.frames(watch ?? {})),
       decks: (watch) => need(files.decks(watch ?? {})),
       stairs: () => need(files.stairs()),
+      densities: () => need(files.densities()),
+      measure: (ids, watch) => files.measure(ids, 1, watch ?? {}),
+      solids: (ids, watch) => files.solids(ids, 1, watch ?? {}),
     },
     ...(now.over ? { over: now.over } : {}),
   };
