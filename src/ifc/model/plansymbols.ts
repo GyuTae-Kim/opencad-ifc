@@ -37,11 +37,11 @@ export function leftShare(store: EntityStore, type: ExpressId): number {
   return 0.5;
 }
 
-/** 지붕인지: IfcRoof, 지붕 슬래브(PredefinedType ROOF — 타입이 정했으면 타입의 것), IfcRoof를 이루는 부재 */
-function isRoof(store: EntityStore, id: ExpressId): boolean {
+/** 위쪽에 파선으로 그릴 것인지: 보(IfcBeam)와 지붕(IfcRoof), 지붕 슬래브(PredefinedType ROOF — 타입이 정했으면 타입의 것), 보나 지붕을 이루는 부재(보의 부품은 87차부터 — 판을 붙인 보는 제 형상이 없고 부품에만 있다) */
+function isAbove(store: EntityStore, id: ExpressId): boolean {
   if (isA(store, id, 'IfcSlab') && kindOf(store, id, 'PredefinedType') === 'ROOF') return true;
   for (let cur = id, guard = 0; cur && guard < 64; guard++) {
-    if (isA(store, cur, 'IfcRoof')) return true;
+    if (isA(store, cur, 'IfcRoof') || isA(store, cur, 'IfcBeam')) return true;
     const rel: ExpressId | undefined = [...store.relationsOf(cur, 'IfcRelAggregates')].find((r) => refs(attr(store, r, 'RelatedObjects')).includes(cur));
     cur = rel ? ref(attr(store, rel, 'RelatingObject')) : 0;
   }
@@ -80,7 +80,7 @@ export function planSymbols(store: EntityStore, ids: Iterable<ExpressId>, matrix
       rooms.push({ id, number: str(attr(store, id, 'Name')).trim(), name: str(attr(store, id, 'LongName')).trim(), ...(area ? { area } : {}) });
     } else if (isStorey(store, id)) storeys.push(id);
     else if (isA(store, id, 'IfcDistributionElement')) services.push(id);
-    else if (isA(store, id, 'IfcBeam') || isRoof(store, id)) overhead.push(id);
+    else if (isAbove(store, id)) overhead.push(id);
   }
   const out: PlanSymbols = { doors, overhead: Uint32Array.from(overhead) };
   if (rooms.length) {

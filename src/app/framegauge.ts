@@ -7,10 +7,13 @@
  * - 단면: 자른 데들 가운데 가장 많이 나온 것. 웨브에 구멍을 줄지어 낸 보처럼 폭과 높이가 같으면서 더 넓은 것이 두 번 넘게 나오면 그것이다
  * - 굽거나 꺾인 부재: 도심을 이은 선이 곧지 않고, 그 선에 똑바로 자른 일곱 군데 가운데 넷 이상의 단면이 같으면 길이는 부피 ÷ 단면이다(도심을 따라 민 입체의 부피가 단면 × 도심이 간 길이다 — 파푸스의 정리)
  * - 단면이 길이를 따라 달라지는 곧은 부재(가늘어지는 기둥, 헌치만으로 된 보)는 가장 큰 단면과 끝에서 끝까지의 길이를 주고 그렇다고 말한다(varies). 어느 것도 아니면 부피만이다
+ * - 둥근 단면(87차): 원과 원관은 원에 안에서 닿는 다각형으로 그려져 있어 넓이가 조금 작다(128각이면 0.04%). 단면을 원이나 원관으로 알아보았으면 넓이는 식으로(πr²) 셈하고, 부피는 그 비만큼 키운다(round).
+ *   결정(2026-12-25): 파일이 처음부터 다각형으로 적은 원기둥도 같다. 표에 Ø500이라고 적으므로 부피도 그 지름으로 셈한 것이어야 읽는 사람의 셈과 맞는다
  * - 일의 양: 삼각형의 수 × 자른 데의 수(축으로 볼 쪽마다 11, 굽은 것은 80쯤)
  */
 import type { FrameSection } from '../contracts';
 import { traceLoops } from './beyond';
+import { nameSection } from './framesection';
 import { simplify } from './plancut';
 import { across, axes, barOf, reach } from './solidgauge';
 
@@ -168,6 +171,20 @@ function seated(c: Cross, { u, v }: View, beam: boolean): FrameSection {
   return { loops: got.loops.map((l) => l.map((t, i) => t - (i % 2 ? y0 : x0))), w: x1 - x0, h: y1 - y0, area: c.area, ix: got.ix, iy: got.iy };
 }
 
+/** 원이나 원관인 단면의 넓이와 2차 모멘트를 식으로 셈한 것과, 다각형으로 잰 넓이와의 비. 다른 꼴이면 없다 */
+function rounded(s: FrameSection): { of: Pick<FrameSection, 'area' | 'ix' | 'iy'>; round: number } | null {
+  const { form, sizes: [d, t] } = nameSection(s);
+  if (form !== 'round' && form !== 'pipe') return null;
+  const by = (n: number): number => d! ** n - (form === 'pipe' ? (d! - 2 * t!) ** n : 0);
+  const [area, i] = [(Math.PI * by(2)) / 4, (Math.PI * by(4)) / 64];
+  return { of: { area, ix: i, iy: i }, round: area / s.area };
+}
+/** 단면과, 둥근 것이면 부피에 곱할 비. least는 가늘어지는 부재의 가장 작은 데 */
+function sectionOf(s: FrameSection, least = s): Pick<FrameMade, 'section' | 'round'> {
+  const r = rounded(least) && rounded(s);
+  return r ? { section: { ...s, ...r.of }, round: r.round } : { section: s };
+}
+
 /** 잰 것(FrameShape의 것). 축을 정할 수 없으면 빈 것 */
 export interface FrameMade {
   long?: number;
@@ -175,6 +192,8 @@ export interface FrameMade {
   bent?: true;
   varies?: [w: number, h: number];
   cut?: true;
+  /** 둥근 단면(맨 위 주석): 형상의 부피에 곱할 비 */
+  round?: number;
 }
 /**
  * soups는 개구부를 뚫기 전의 입체마다의 삼각형, vol은 그 부피. way는 파일이 단면을 민 쪽, spots는 배치의 세 축(모두 형상의 좌표의 단위 벡터)
@@ -190,7 +209,7 @@ export function* gaugeFrame(soups: readonly Float64Array[], vol: number, beam: b
   };
   const done = (p: Probe): FrameMade => {
     const [long, { area }] = [p.hi - p.lo, p.best!];
-    return { long, section: seated(p.best!, p.view, beam), ...(Math.abs(vol - area * long) > TRIM * area * long ? { cut: true as const } : {}) };
+    return { long, ...sectionOf(seated(p.best!, p.view, beam)), ...(Math.abs(vol - area * long) > TRIM * area * long ? { cut: true as const } : {}) };
   };
   const fits = (d: Readonly<V3>): boolean => (beam ? Math.abs(d[2]) < 0.9 : Math.abs(d[2]) >= 0.5);
   if (way && fits(way)) {
@@ -227,7 +246,7 @@ export function* gaugeFrame(soups: readonly Float64Array[], vol: number, beam: b
   const chord = axes(M)[2]!;
   yield;
   const bent = curved(soups, chord, vol);
-  if (bent) return { long: vol / bent.cut.area, section: seated(bent.cut, bent.view, beam), bent: true };
+  if (bent) return { long: vol / bent.cut.area, ...sectionOf(seated(bent.cut, bent.view, beam)), bent: true };
   yield;
   for (const d of order) if (look(d).best) return done(look(d));
   for (const d of [...(bar ? [bar] : []), ...own.filter(fits), chord]) {
@@ -239,7 +258,7 @@ export function* gaugeFrame(soups: readonly Float64Array[], vol: number, beam: b
     const [big, small] = [1, -1].map((s) => [...cuts, ...ends].reduce((a, b) => ((b.area - a.area) * s > 0 ? b : a))) as [Cross, Cross];
     if (small.area < 0.1 * big.area || p.hi - p.lo < 1.2 * wideOf(big) || crooked(cuts) > 0.02 * (p.hi - p.lo)) continue;
     const least = seated(small, p.view, beam);
-    return { long: p.hi - p.lo, section: seated(big, p.view, beam), varies: [least.w, least.h] };
+    return { long: p.hi - p.lo, ...sectionOf(seated(big, p.view, beam), least), varies: [least.w, least.h] };
   }
   return {};
 }

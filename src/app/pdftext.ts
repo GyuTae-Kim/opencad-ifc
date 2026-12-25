@@ -5,7 +5,7 @@
  * - 이어 쓰거나 오른쪽에서 쓰는 글자(아랍 · 히브리 …)가 든 줄은 그 줄을 통째로 그린다: 글자의 차례와 이어진 꼴이 화면과 같다
  */
 import { type Inker, letters, plainOf, SHAPED } from './glyphink';
-import { CAP, hex16, type MoreFonts, num, type Page, stream } from './pdf';
+import { CAP, hex16, type MoreFonts, num, type Page, type Scribe, stream } from './pdf';
 
 /** Helvetica의 글자 너비(크기 1000 — 아스키 32 ~ 126 차례) */
 const WIDE = [
@@ -72,11 +72,12 @@ export class Type {
   }
 
   /** 한 줄을 적는다. at은 기준선의 왼쪽(mid면 글자의 가운데), h는 대문자 높이(mm), turn은 읽는 쪽의 각(도, 반시계) */
-  draw(page: Page, text: string, at: readonly [number, number], h: number, { mid = false, turn = 0 }: { mid?: boolean; turn?: number } = {}): void {
+  draw(page: Page | Scribe, text: string, at: readonly [number, number], h: number, { mid = false, turn = 0 }: { mid?: boolean; turn?: number } = {}): void {
     const row = this.row(text);
     const size = h / CAP;
     const wide = row.reduce((n, u) => n + u.w, 0) * size;
     if (!wide) return;
+    if ('say' in page) return page.say(text.replace(SPACES, ' ').trim(), at, h, wide, { mid, turn });
     const a = (turn * Math.PI) / 180;
     const [cos, sin] = turn === 90 ? [0, 1] : turn ? [Math.cos(a), Math.sin(a)] : [1, 0];
     const [dx, dy] = mid ? [-wide / 2, -h / 2] : [0, 0];

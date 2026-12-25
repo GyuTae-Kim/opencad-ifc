@@ -6,7 +6,7 @@
  * - 줄마다 그 도면의 첫 쪽으로 가는 링크를 준다
  */
 import { wrapped } from './joinerysheet';
-import type { Page, PageLink } from './pdf';
+import type { Page, PageLink, Scribe } from './pdf';
 import type { Type } from './pdftext';
 import { uiText } from './screen';
 import { Sheet, type Paper } from './sheet';
@@ -76,7 +76,7 @@ export class IndexSheet {
   }
 
   /** i째 쪽에 그린다. pageOf는 도면마다 그 첫 쪽의 차례(0부터) */
-  draw(page: Page, i: number, pageOf: (row: number) => number): PageLink[] {
+  draw(page: Page | Scribe, i: number, pageOf: (row: number) => number): PageLink[] {
     const { type, rows, wide } = this;
     const { x, y: low, h } = Sheet.area(this.paper, 0);
     const top = low + h;

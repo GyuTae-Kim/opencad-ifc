@@ -460,7 +460,7 @@ export class QuantityBook {
     const { world: m } = made.job;
     const turn = ([x, y, z]: Readonly<V3>): V3 => ((d) => ((l) => d.map((v) => v / l) as V3)(Math.hypot(...d) || 1))([0, 1, 2].map((k) => m[k]! * x + m[k + 4]! * y + m[k + 8]! * z) as V3);
     const swept = own[0] === id ? extrusionOf(this.store, id) : null;
-    const g = yield* gaugeFrame(whole.solids.map((x) => x.P), whole.vol, beam, swept ? turn(swept.way) : undefined, ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const).map(turn));
+    const { round = 1, ...g } = yield* gaugeFrame(whole.solids.map((x) => x.P), whole.vol, beam, swept ? turn(swept.way) : undefined, ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const).map(turn));
     const profile = swept ? textAttr(this.store, swept.profile, 'ProfileName').trim() : '';
     // 부재끼리 겹친 부피를 셈할 형상은 원을 성기게 나눈다: 필릿을 128각으로 나눈 형강 스무남은 개가 만나면 겹침 셈이 몇십 배 걸린다
     let light = net;
@@ -470,7 +470,7 @@ export class QuantityBook {
       const s = rough.why ? null : yield* shapeOf(rough.pieces);
       if (s?.tris && closed(s)) light = s;
     }
-    return { solids: light.solids.map((x) => x.P), at: plus(opts.shift, this.geom.shift, -1), volume: net.vol, gross: whole.vol, ...g, ...(profile ? { profile } : {}) };
+    return { solids: light.solids.map((x) => x.P), at: plus(opts.shift, this.geom.shift, -1), volume: net.vol * round, gross: whole.vol * round, ...g, ...(profile ? { profile } : {}) };
   }
 
   /** 벽 하나의 형상과 두께의 방향, 켜를 쌓은 쪽. 제 형상이 없으면 부품들의 것 */

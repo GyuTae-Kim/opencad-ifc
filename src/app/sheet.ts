@@ -17,7 +17,7 @@
 import { filesIn, measured, type Drawing, type Dressed } from './dxf';
 import { FINEST, isFoot } from './footinch';
 import type { Inker } from './glyphink';
-import { Page, pdfFile } from './pdf';
+import { Page, pdfFile, type Scribe } from './pdf';
 import { Type } from './pdftext';
 import { fileOf, type PlanCut, type PlanLine } from './plancut';
 import { PLAIN, type Lettering, type TextLine } from './roomtext';
@@ -66,6 +66,8 @@ export interface Placed {
 }
 /** 종이에 놓은 도면 */
 export interface Laid extends Dressed, Placed {}
+/** 쪽 하나에 놓은 것 */
+export type Leafed = Pick<Laid, 'paper' | 'scale' | 'plan'>;
 /** 도면의 범위 [왼쪽, 아래, 오른쪽, 위] */
 export type Bounds = readonly [number, number, number, number];
 /** 여러 쪽을 한 파일에 적을 때 쪽끼리 맞추는 것(76차): 채움을 정하는 재질의 차례, 재질 줄이 가장 많은 쪽의 줄 수, 종이의 가운데에 놓을 자리(도면 좌표), 쪽 번호와 쪽의 수(한 장이면 없다) */
@@ -281,16 +283,22 @@ export class Sheet {
     return `${this.info.file} - ${this.info.title}`;
   }
   /** 쪽 하나. among은 한 파일에 묶을 때 다른 쪽들과 맞추는 것 */
-  page(at: Pick<Laid, 'paper' | 'scale' | 'plan'>, among?: Among): Page {
+  page(at: Leafed, among?: Among): Page {
     const page = new Page(at.paper.w, at.paper.h);
-    const tones = among?.tones ?? this.mats;
-    this.frame(page, at, tones, among?.leaf);
-    const { x, y, w, h } = Sheet.area(at.paper, among?.rows ?? rowsOf(this.type, this.names, at.paper));
-    const mm = this.unit(at.scale);
-    const b = at.plan.bounds!;
-    const [cx, cy] = among?.middle ?? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
-    this.draw(page, at.plan, (u, v) => [x + w / 2 + (u - cx) * mm, y + h / 2 + (v - cy) * mm], mm, tones);
+    this.border(page, at, among);
+    const { x, y, middle: [cx, cy], mm } = this.seat(at, among);
+    this.draw(page, at.plan, (u, v) => [x + (u - cx) * mm, y + (v - cy) * mm], mm, among?.tones ?? this.mats);
     return page;
+  }
+  /** 테두리와 표제란, 도면 아래의 이름들만(87차 — DXF의 배치에도 같은 것을 적는다) */
+  border(page: Page | Scribe, at: Leafed, among?: Among): void {
+    this.frame(page, at, among?.tones ?? this.mats, among?.leaf);
+  }
+  /** 도면을 놓는 자리: 종이에서의 가운데와 크기(mm), 그 가운데에 놓이는 도면의 점, 도면 단위 하나의 종이 길이(mm) */
+  seat(at: Leafed, among?: Among): { x: number; y: number; w: number; h: number; middle: readonly [number, number]; mm: number } {
+    const { x, y, w, h } = Sheet.area(at.paper, among?.rows ?? rowsOf(this.type, this.names, at.paper));
+    const b = at.plan.bounds!;
+    return { x: x + w / 2, y: y + h / 2, w, h, middle: among?.middle ?? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], mm: this.unit(at.scale) };
   }
 
   /** 도면. 뒤에 그린 것이 위에 놓인다 */
@@ -315,8 +323,8 @@ export class Sheet {
     };
     const said = (d.rooms ?? []).flatMap((e) => e.lines);
     const grids = d.grids ?? [];
-    /** 처음 연 파일의 것과 겹친 파일의 것 */
-    const parted = <T extends { id: number }>(list: readonly T[] | undefined): [T[], T[]] => [(list ?? []).filter((e) => !fileOf(e.id)), d.files ? (list ?? []).filter((e) => fileOf(e.id)) : []];
+    /** 처음 연 파일의 것과 겹친 파일의 것. 표에는 겹친 파일이 없다: 겹친 파일에서 센 종류의 그림도 다른 것과 같다(87차 — 그 그림이 빠졌다) */
+    const parted = <T extends { id: number }>(list: readonly T[] | undefined): [T[], T[]] => (d.files ? [(list ?? []).filter((e) => !fileOf(e.id)), (list ?? []).filter((e) => fileOf(e.id))] : [[...(list ?? [])], []]);
     const [beyond, overBeyond] = parted(d.beyond);
     const [fills, overFills] = parted(d.fills);
     const [above, overAbove] = parted(d.overhead);
@@ -330,7 +338,7 @@ export class Sheet {
     else page.pen(THIN, [], 0.35);
     for (const e of beyond) lines(e.lines);
     if (said.length) blank(said);
-    for (const e of [...fills, ...overFills.filter((x) => !x.twin)]) for (const r of e.regions) this.region(page, r.map(on), e.mat === undefined ? fileFill(fileOf(e.id)) : fillOf(tones.indexOf(e.mat)));
+    for (const e of [...fills, ...overFills.filter((x) => !x.twin)]) for (const r of e.regions) this.region(page, r.map(on), e.mat === undefined ? fileFill(d.files ? fileOf(e.id) : 0) : fillOf(tones.indexOf(e.mat)));
     if (overAbove.length) page.pen(THIN, DASHED, OVER.faint);
     for (const e of overAbove) lines(e.lines);
     page.pen(THIN, DASHED, 0.35);
@@ -375,14 +383,14 @@ export class Sheet {
     for (const l of [...said, ...notes]) this.type.draw(page, l.text, go(l.x, l.y), l.height * mm, { mid: true, turn: l.turn });
   }
   /** 채움 하나(종이의 고리들) */
-  private region(page: Page, rings: readonly (readonly number[])[], { tone, slopes, gap }: Fill): void {
+  private region(page: Page | Scribe, rings: readonly (readonly number[])[], { tone, slopes, gap }: Fill): void {
     page.pen(THIN, [], tone);
     page.fill(rings);
     for (const slope of slopes) page.shade(rings, slope, gap, 0.1);
   }
 
   /** 테두리 · 표제란 · 파일과 재질의 이름 */
-  private frame(page: Page, { paper, scale }: Pick<Laid, 'paper' | 'scale'>, tones: readonly string[], leaf?: Among['leaf']): void {
+  private frame(page: Page | Scribe, { paper, scale }: Pick<Laid, 'paper' | 'scale'>, tones: readonly string[], leaf?: Among['leaf']): void {
     const { type, info } = this;
     const [x1, y0] = [paper.w - EDGE, EDGE];
     const [left, top, half] = [x1 - TITLE[0], y0 + TITLE[1], y0 + TITLE[1] / 2];
@@ -421,16 +429,20 @@ export class Sheet {
       const mat = this.names[i]!;
       const [u, v] = [EDGE + INSET + at, top + INSET + row * ROW];
       const box = [u, v, u + CHIP[0], v, u + CHIP[0], v + CHIP[1], u, v + CHIP[1]];
-      this.region(page, [box], file === undefined ? fillOf(tones.indexOf(mat)) : fileFill(file));
-      if (file === undefined) page.pen(THIN);
-      else page.pen(file ? OVER.heavy : HEAVY, [], file ? OVER.tint : 0);
-      page.poly(box, true);
-      if (file) page.pen(THIN);
+      // DXF의 배치에서는 그 도면층의 색이다
+      if ('chip' in page) page.chip(box, file ?? mat);
+      else {
+        this.region(page, [box], file === undefined ? fillOf(tones.indexOf(mat)) : fileFill(file));
+        if (file === undefined) page.pen(THIN);
+        else page.pen(file ? OVER.heavy : HEAVY, [], file ? OVER.tint : 0);
+        page.poly(box, true);
+        if (file) page.pen(THIN);
+      }
       type.draw(page, type.fit(mat, (w - CHIP[0] - 1.5) / 2), [u + CHIP[0] + 1.5, v + 0.5], 2);
     });
   }
   /** 방위: 북쪽을 가리키는 화살과 N */
-  private compass(page: Page, [x, y]: readonly [number, number], [u, v]: readonly [number, number]): void {
+  private compass(page: Page | Scribe, [x, y]: readonly [number, number], [u, v]: readonly [number, number]): void {
     const l = Math.hypot(u, v);
     const at = (along: number, side: number): number[] => [x + (u * along - v * side) / l, y + (v * along + u * side) / l];
     const [tip, west, tail, east] = [at(3.6, 0), at(-3.6, 1.8), at(-2.4, 0), at(-3.6, -1.8)];
@@ -439,7 +451,7 @@ export class Sheet {
     this.type.draw(page, 'N', at(5.6, 0) as [number, number], 2, { mid: true });
   }
   /** 눈금 막대: 실제 길이와 종이의 길이를 함께 적어, 뽑은 종이를 자로 재어 볼 수 있다 */
-  private ruler(page: Page, [x, y]: readonly [number, number], room: number, scale: number): void {
+  private ruler(page: Page | Scribe, [x, y]: readonly [number, number], room: number, scale: number): void {
     const unit = this.feet ? 304.8 : 1000;
     const most = Math.min(60, room - 34);
     let [step, ten] = [1, 10 ** Math.floor(Math.log10((most * scale) / unit))];

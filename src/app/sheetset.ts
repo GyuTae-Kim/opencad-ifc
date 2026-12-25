@@ -15,7 +15,7 @@ import type { Inker } from './glyphink';
 import { PdfBook } from './pdf';
 import { Type } from './pdftext';
 import type { PlanCut } from './plancut';
-import { fitting, others, rowsOf, Sheet, type Bounds, type Paper, type Placed, type SheetAsk, type SheetInfo, type Sized, type Steps } from './sheet';
+import { fitting, others, rowsOf, Sheet, type Among, type Bounds, type Leafed, type Paper, type Placed, type SheetAsk, type SheetInfo, type Sized, type Steps } from './sheet';
 
 /** 한 파일에 적을 도면 하나 */
 export interface Leaf {
@@ -208,24 +208,28 @@ export class SheetSet {
   /** 쪽마다 하나씩 적는다. 한 장이면 책갈피와 쪽 번호가 없고, 뷰어의 제목에 도면의 이름까지 */
   *pdf(laid: SetLaid, file: string, watch: Watch): Steps<Blob> {
     const book = new PdfBook();
-    const name = yield* this.write(book, laid, watch);
-    return book.file(name ?? file, this.type.fonts);
+    const many = laid.leaves.length > 1;
+    let title = file;
+    yield* this.walk(laid, watch, { before: 0, total: laid.leaves.length }, (sheet, at, among, l) => {
+      book.add(sheet.page(at, many ? among : undefined), l.name);
+      if (!many) title = sheet.name;
+    });
+    return book.file(title, this.type.fonts);
   }
-  /** 쪽마다 하나씩 book에 더한다. 한 장뿐이면 뷰어의 제목에 보일 이름을 준다. within은 도면 묶음에서의 자리(84차): 앞에 놓인 쪽의 수와 모든 쪽의 수 */
-  *write(book: PdfBook, { leaves, paper, scale, sized, middles }: SetLaid, watch: Watch, within?: { before: number; total: number }): Steps<string | undefined> {
-    const many = leaves.length > 1 || !!within;
-    const { before, total } = within ?? { before: 0, total: leaves.length };
-    const tones = [...new Set(leaves.flatMap((l) => this.seen.get(l)!.mats))].sort();
+  /** 도면들의 재질의 이름. leaves는 survey가 준 것 */
+  mats(leaves: readonly Leaf[]): string[] {
+    return [...new Set(leaves.flatMap((l) => this.seen.get(l)!.mats))].sort();
+  }
+  /** 쪽마다 하나씩 만들어 put에 준다. before와 total은 앞에 놓인 쪽의 수와 모든 쪽의 수(84차 도면 묶음) */
+  *walk({ leaves, paper, scale, sized, middles }: SetLaid, watch: Watch, { before, total }: { before: number; total: number }, put: (sheet: Sheet, at: Leafed, among: Among, leaf: Leaf) => void): Steps<void> {
+    const tones = this.mats(leaves);
     const rows = this.rows(leaves, paper);
-    let title: string | undefined;
     for (const [i, l] of leaves.entries()) {
       watch.tell(l, i, leaves.length);
       const sheet = (yield* this.sheet(l, watch))!;
       const { plan } = yield* sheet.dress(scale, sized.sized, sized.inside, sized.tags);
-      book.add(sheet.page({ paper, scale, plan }, many ? { tones, rows, middle: middles.get(l.stack ?? l)!, leaf: [before + i + 1, total] } : undefined), l.no ? `${l.no} ${l.name}` : l.name);
-      if (!many) title = sheet.name;
+      put(sheet, { paper, scale, plan }, { tones, rows, middle: middles.get(l.stack ?? l)!, leaf: [before + i + 1, total] }, l);
       yield;
     }
-    return title;
   }
 }

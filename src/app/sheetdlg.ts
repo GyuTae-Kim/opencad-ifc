@@ -4,8 +4,9 @@
  * 76차: 층과 켜 둔 단면이 둘 이상이면 쪽이 될 도면을 고르는 목록이 있다(cutjobs.ts sheetPicks). 여러 장은 하나씩 만들며 몇 번째인지 말하고(sheetset.ts), 그릴 것이 없는 도면은 이름을 말하고 뺀다.
  * 78차: 층 평면에 천장 설비와 방 안 치수를 고를 수 있다(처음에는 꺼 둠). 79차: 그 설비의 덕트와 배관에 크기와 높이도(켜면 천장 설비도 켜지고, 천장 설비를 끄면 함께 꺼진다)
  * 80차: 문과 창에 창호표의 번호를 붙일 수 있다(처음에는 꺼 둠). 83차: 벽에 벽 종류표의 번호도. 86차: 기둥과 보에 일람표의 번호도
- * 84차: 「도면 묶음 PDF로 저장」도 이 창이다. 표 셋을 함께 고르고 번호를 처음부터 켜 두며, 첫 쪽에 도면 목록을 넣는다(drawset.ts)
+ * 84차: 「도면 묶음 저장(PDF·DXF)」도 이 창이다. 표 셋을 함께 고르고 번호를 처음부터 켜 두며, 첫 쪽에 도면 목록을 넣는다(drawset.ts)
  * 85차: 「입면도 저장(PDF·DXF)」도 이 창이다(elevationdlg.ts). DXF를 고르면 용지와 축척 없이, 고른 방향을 한 도면에 나란히 놓는다(facade.ts sideBySide)
+ * 87차: 도면 묶음도 DXF로(쪽마다 배치 하나 — dxfset.ts). 용지와 축척은 PDF와 같이 고른다
  * 만드는 동안 고르기를 바꾸면 그 자리에서 그만두고 바꾼 대로 이어서 한다. 만들어 둔 도면은 다시 쓴다
  */
 import type { ModelIndexData } from '../contracts';
@@ -29,7 +30,7 @@ export interface SheetChoice extends SheetAsk {
   marks?: boolean;
   walls?: boolean;
   frames?: boolean;
-  /** 파일의 형식(85차 입면도 — 없으면 PDF) */
+  /** 파일의 형식(85차 입면도, 87차 도면 묶음 — 없으면 PDF) */
   form?: 'pdf' | 'dxf';
 }
 export interface SheetHost {
@@ -155,12 +156,14 @@ export function sheetDialog(host: SheetHost): void {
   const paged = [row('용지', paper), row('방향', way), row(bound ? '도면의 축척' : '축척', scale)];
   /** DXF에는 듣지 않는 것 */
   const printed = [...paged, ruled];
-  if (host.dxf) body.append(row('파일 형식', form));
+  if (host.dxf || bound) body.append(row('파일 형식', form));
+  /** 도면 묶음의 DXF에 든 것 */
+  const spaced = h('p', { class: 'hint' }, '쪽마다 배치(Layout) 하나에 테두리와 표제란을 넣고, 도면은 제 축척의 뷰포트로 보입니다. 모형 공간에는 모든 도면이 실제 크기로 떨어져 놓입니다. 뷰포트는 축척이 달라지지 않게 잠가 둡니다.');
   body.append(
     ...paged,
     h('div', { class: 'checks' }, sizedRow, ...(host.picks.some((p) => p.job.symbols) ? [insideRow, layeredRow, ceilingRow, tagsRow, marksRow, wallsRow, framesRow] : [host.dxf ? marksRow : layeredRow])),
     told,
-    ...(bound ? [h('p', { class: 'hint' }, '첫 쪽에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다. 표는 숨기거나 격리한 것과 상관없이 파일의 모든 층을 셉니다.')] : []),
+    ...(bound ? [h('p', { class: 'hint' }, '첫 쪽에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다. 표는 숨기거나 격리한 것과 상관없이 파일의 모든 층을 셉니다.'), spaced] : []),
     ruled,
   );
   const no = h('button', { type: 'button' }, '닫기');
@@ -169,7 +172,7 @@ export function sheetDialog(host: SheetHost): void {
 
   const say = (...rows: [cls: string, ...parts: (string | HTMLElement)[]][]): void =>
     told.replaceChildren(...rows.map(([cls, ...parts]) => h('p', { class: cls }, ...parts.flatMap((p, i) => [...(i ? [' '] : []), typeof p === 'string' ? h('span', {}, p) : p]))));
-  const choice = (): SheetChoice => ({ paper: paper.value, way: way.value as SheetChoice['way'], scale: Number(scale.value), sized: sized.checked, inside: inside.checked, layered: layered.checked, ceiling: ceiling.checked, tags: tags.checked, marks: marks.checked, walls: walls.checked, frames: frames.checked, ...(host.dxf ? { form: form.value as 'pdf' | 'dxf' } : {}) });
+  const choice = (): SheetChoice => ({ paper: paper.value, way: way.value as SheetChoice['way'], scale: Number(scale.value), sized: sized.checked, inside: inside.checked, layered: layered.checked, ceiling: ceiling.checked, tags: tags.checked, marks: marks.checked, walls: walls.checked, frames: frames.checked, ...(host.dxf || bound ? { form: form.value as 'pdf' | 'dxf' } : {}) });
 
   /** 켜를 나눈 도면들과 나누지 않은 도면들, 천장 설비를 그린 도면들과 그리지 않은 도면들, 번호를 붙인 도면들과 붙이지 않은 도면들. 마지막에 쓴 둘까지만 들고 있는다 */
   const sets = new Map<string, { set: SheetSet; leaves: Leaf[] }>();
@@ -221,7 +224,10 @@ export function sheetDialog(host: SheetHost): void {
   /** 고른 도면을 만들고 놓아 본다. 만들어 둔 것이면 바로 끝난다 */
   const update = (): void | Promise<void> => {
     const flat = !!host.dxf && form.value === 'dxf';
+    /** 도면 묶음을 DXF로 */
+    const book = !!bound && form.value === 'dxf';
     for (const el of printed) el.hidden = flat;
+    spaced.hidden = !book;
     busy(false);
     const watch = begin('도면을 만드는 중입니다:');
     const ask = choice();
@@ -294,9 +300,9 @@ export function sheetDialog(host: SheetHost): void {
         ...(counts.ceiling === undefined ? [] : ceilingText(counts.ceiling).map(([, text]) => text)),
         ...sizesText(counts, lengthUnit).map(([, text]) => text),
       ];
-      if (set.coded) more.push('브라우저가 그리지 못한 글자는 유니코드 번호로 적었습니다.');
+      if (set.coded && !book) more.push('브라우저가 그리지 못한 글자는 유니코드 번호로 적었습니다.');
       const files = !drawn.length ? [] : [
-        ...overText(counts, host.over?.far ?? [], true).map(([, text]) => text),
+        ...overText(counts, host.over?.far ?? [], !book).map(([, text]) => text),
         ...(host.over?.lone && chosen.some((c) => c.p.job.symbols) ? [`겹친 파일의 층 ${fmtCount(host.over.lone)}개는 처음 연 파일에 높이가 같은 층이 없어 층 평면에 나오지 않습니다.`] : []),
       ].map((t): [string, string] => ['note', t]);
       const label = data(`${nameOf(got)} · ${scaleText(got.scale, feet)}`);
@@ -341,14 +347,15 @@ export function sheetDialog(host: SheetHost): void {
     }
     if (!at) return;
     const { set, leaves } = setOf();
-    const watch = begin('PDF로 적는 중입니다:');
+    const book = !!pack && form.value === 'dxf';
+    const watch = begin(book ? 'DXF로 적는 중입니다:' : 'PDF로 적는 중입니다:');
     const n = pack?.total ?? at.leaves.length;
     if (n > 1) busy(true);
     const used = host.picks.filter((_, i) => at.leaves.includes(leaves[i]!));
     const tail = pack ? 'drawing-set' : n === 1 ? used[0]!.job.tail : used.every((p) => p.job.symbols) ? 'plans' : used.every((p) => p.job.face) ? 'elevations' : 'drawings';
     // 하나뿐이면 놓은 것을 알린 글을 그대로 둔다
     Promise.resolve()
-      .then(() => drive(pack ? bound!.set.pdf(pack, set, today(), watch) : set.pdf(at, host.name, n > 1 ? watch : { ...watch, tell: () => undefined }), watch.stopped))
+      .then(() => drive(pack ? bound!.set[book ? 'dxf' : 'pdf'](pack, set, today(), watch) : set.pdf(at, host.name, n > 1 ? watch : { ...watch, tell: () => undefined }), watch.stopped))
       .then((blob) => (busy(false), host.save(blob, at.leaves.length ? `${nameOf(at)}, ${scaleText(at.scale, feet)}` : nameOf(at), tail, n, choice())))
       .then((ok) => (ok ? close() : void update()))
       .catch((e: unknown) => {

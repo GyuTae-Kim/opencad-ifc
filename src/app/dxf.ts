@@ -92,6 +92,8 @@
  * 문과 창의 번호(80차 joinerymarks.ts — 「DXF에 창호 번호 넣기」를 켰을 때만): <클래스>-IDEN 도면층에 여섯모와 글로. 켜지 않았으면 도면이 전과 바이트까지 같다. 창호표(joinerysheet.ts)도 같은 도면층을 쓴다: 그림은 <클래스>,
  *   여는 선은 <클래스>-SWNG, 치수는 <클래스>-DIMS, 칸과 글은 <클래스>-IDEN
  * 방 안 치수(78차 roomdims.ts — 「DXF에 방 안 치수 넣기」를 켰을 때만): 방마다 안쪽 폭과 깊이를 IfcSpace-DIMS 도면층에. 꼴은 격자 치수와 같다. 켜지 않았으면 도면이 전과 바이트까지 같다.
+ * 여러 도면과 배치(87차 dxfset.ts — 도면 묶음을 DXF로): dxfDoc이 도면마다의 도형을 먼저 적어 두고 표를 나중에 적는다. 배치 · 블록 · 뷰포트의 이음은 dxfset.ts 맨 위의 표. 여기서는 모든 도면의 높이가 0이다: 층마다 높이가 다르면 나란히 놓은 도면 사이를 잴 때 비스듬한 거리가 나온다.
+ *   도면 하나를 저장하는 planDxf는 전과 바이트까지 같다
  * 도형 차례(뒤에 쓴 것이 위에 그려짐): 해치 → 너머 모서리 → 절단 높이 위 → 문 열림 → 계단 오름 → 켜 사이의 선 → 단면선 → 천장 설비의 가려진 데 → 천장 설비 → 격자 축선 → 격자 치수선 → 벽 치수선(층 사이의 치수선) → 방 안 치수선 → 덕트와 배관의 지시선 → 층 높이의 선 → 방 글자 → 축 이름 → 격자 치수 값 → 벽 치수 값 → 방 안 치수 값 → 덕트와 배관의 크기와 높이 → 층의 이름과 높이.
  * 근거는 Autodesk 「DXF Reference」(AutoCAD DXF 도움말)만 — 읽은 쪽: 「Writing a DXF File」(LTYPE 표는 LAYER 표보다 앞, 끝은 EOF),
  * 「HEADER Section Group Codes」($ACADVER AC1015 = AutoCAD 2000, $HANDSEED = 다음에 쓸 핸들, $INSUNITS 0 단위 없음 · 1 in · 2 ft · 4 mm · 5 cm · 6 m ·
@@ -462,10 +464,12 @@ const NOTES = [ROOM_LAYER, GRID_LAYER, DIM_LAYER];
 const DASH_METRES = 0.254;
 const layerOf = (cls: string, tail = ''): string => (layerName(cls) || '0') + tail;
 /** 재질 이름을 도면층 이름에 쓸 수 있게(71차 — 맨 위 주석 「켜」): 쓰지 못하는 글자는 _, 이어진 빈칸은 하나, 길이는 120자까지 */
-const matWord = (s: string): string =>
+export const matWord = (s: string): string =>
   [...s.replace(/[\s\x00-\x1f\x7f]+/g, ' ').replace(/[<>/\\":;?*|,=`'^%]/g, '_').trim()].slice(0, 120).join('').trim() || '_';
 /** 겹친 파일마다의 색조(77차 — AutoCAD 색 번호의 열 자리. 끝자리 0은 또렷하고 1은 옅고 2는 어둡다는 것도 위의 표에서 옮겼다). 클래스의 색과 겹치지 않는 것만 */
 const FILE_HUES = [20, 160, 100, 220, 60, 190, 120, 240];
+/** 겹친 파일(차례 1부터)의 또렷한 색 */
+export const fileHue = (file: number): number => FILE_HUES[(file - 1) % FILE_HUES.length]!;
 /** 겹친 파일마다 도면층 이름의 앞에 붙일 글(77차 — 맨 위 주석 「겹친 파일」). 바꾼 뒤 이름이 같아지면 -2 · -3 */
 export function fileTags(names: readonly string[]): string[] {
   const used = new Set<string>();
@@ -482,11 +486,14 @@ function namer(cut: PlanCut): (e: { id: ExpressId; layer: string }, tail?: strin
   const tags = fileTags(cut.files ?? []);
   return (e, tail) => (tags[fileOf(e.id) - 1] ?? '') + layerOf(e.layer, tail);
 }
-/** 재질마다의 해치 도면층 꼬리(-PATT-<이름>)와 색. 색은 이름에서 고르고 겹치면 다음 것(재질이 색보다 많으면 겹친다) */
-function hatchLayers(cut: PlanCut): Map<string, { tail: string; color: number }> {
+/** 도면에 있는 재질의 이름들 */
+const matsIn = (cut: PlanCut): string[] => [...new Set((cut.fills ?? []).flatMap((e) => (e.mat === undefined ? [] : [e.mat])))].sort();
+/** 재질마다의 해치 도면층 꼬리와 색 */
+export type HatchLayers = ReadonlyMap<string, { tail: string; color: number }>;
+/** 재질마다의 해치 도면층 꼬리(-PATT-<이름>)와 색. 색은 이름에서 고르고 겹치면 다음 것(재질이 색보다 많으면 겹친다). names는 차례대로 놓은 것 */
+export function hatchLayers(names: readonly string[]): HatchLayers {
   const out = new Map<string, { tail: string; color: number }>();
   const used = new Set<string>();
-  const names = [...new Set((cut.fills ?? []).flatMap((e) => (e.mat === undefined ? [] : [e.mat])))].sort();
   const taken = new Set<number>();
   for (const name of names) {
     let at = [...name].reduce((h, c) => (h * 31 + c.codePointAt(0)!) % 65_521, 7) % HATCH_COLORS.length;
@@ -502,7 +509,7 @@ function hatchLayers(cut: PlanCut): Map<string, { tail: string; color: number }>
   return out;
 }
 /** PlanCut의 도형이 놓일 도면층 이름들과, 겹친 파일의 것이면 그 파일의 차례(그리는 차례 — 해치 · 너머 · 절단 높이 위 · 문 열림 · 계단 오름 · 켜 사이의 선 · 단면선) */
-function layersOf(cut: PlanCut, mats = hatchLayers(cut)): Map<string, number> {
+function layersOf(cut: PlanCut, mats = hatchLayers(matsIn(cut))): Map<string, number> {
   const nameOf = namer(cut);
   const all: [ExpressId, string][] = [];
   const add = (list: readonly { id: ExpressId; layer: string }[] | undefined, tail?: string): void => {
@@ -559,9 +566,43 @@ const CLASSES = [
  * 절 차례는 HEADER · CLASSES · TABLES · BLOCKS · ENTITIES · OBJECTS · EOF
  */
 export function planDxf(cut: PlanCut, toMetre: number): string {
+  const doc = dxfDoc(toMetre, hatchLayers(matsIn(cut)));
+  doc.look(cut);
+  doc.tables();
+  doc.blocks();
+  doc.section('ENTITIES', () => doc.drawing(cut));
+  doc.objects();
+  return doc.parts().join('');
+}
+
+/** 배치 하나(87차 — dxfset.ts): 이름(DXF에 적을 글)과 용지(종이의 mm)와 그 이름 */
+export interface DxfTab {
+  name: string;
+  w: number;
+  h: number;
+  media: string;
+}
+/** 도형의 색(AutoCAD 색 번호)과 선가중치(100분의 1 mm). 없으면 도면층의 것 */
+export interface DxfLook {
+  color?: number;
+  weight?: number;
+}
+export type DxfDoc = ReturnType<typeof dxfDoc>;
+/**
+ * DXF 하나를 적는 것들(17차 planDxf를 87차에 나눔). 핸들은 부르는 차례대로 나눠 준다. 표에 적을 것(도면층 · 선 종류 · 글자 모양 · 범위)은 look으로 모은다.
+ * set이면 여러 도면과 배치를 담는 파일이다(87차): 빈 Layout1 대신 tab으로 배치를, leaf로 도면을 하나씩 더하고 close로 마친다. 도형을 먼저 적어 Blob에 내려놓고 표는 나중에 적으므로 도면을 모두 들고 있지 않는다.
+ * 첫 배치가 *Paper_Space이고 다음부터 *Paper_Space0 · *Paper_Space1 …이다
+ */
+export function dxfDoc(toMetre: number, mats: HatchLayers, set = false) {
   const dec = coordDecimals(toMetre);
   const r = (v: number): string => dxfReal(v, dec);
-  const body: string[] = [];
+  let body: string[] = [];
+  /** 이미 적은 토막들 */
+  let done: (string | Blob)[] = [];
+  const flush = (): void => {
+    if (body.length) done.push(`${body.join('\r\n')}\r\n`);
+    body = [];
+  };
   const put = (code: number, value: string | number): void => void body.push(String(code).padStart(3), String(value));
   let next = 1;
   const handle = (): string => (next++).toString(16).toUpperCase();
@@ -580,8 +621,7 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
    * 표 항목 머리(핸들 — DIMSTYLE만 105 · 330 그 표 · 100 AcDbSymbolTableRecord · 100 하위 표지 · 2 이름 · 70 0) — 항목 핸들을 돌려준다.
    * BLOCK_RECORD는 70을 두지 않는다(R2000 — 부르는 쪽이 340을 잇는다. 맨 위 주석)
    */
-  const record = (type: string, owner: string, marker: string, name: string, code = 5): string => {
-    const h = handle();
+  const record = (type: string, owner: string, marker: string, name: string, code = 5, h = handle()): string => {
     put(0, type);
     put(code, h);
     put(330, owner);
@@ -603,415 +643,550 @@ export function planDxf(cut: PlanCut, toMetre: number): string {
   const group = handle();
   const layoutDict = handle();
   const modelLayout = handle();
-  const paperLayout = handle();
+  const tabs: (DxfTab & { view: string })[] = [];
+  const paperLayouts = set ? [] : [handle()];
   const mlineDict = handle();
   const mlineStandard = handle();
   const plotSettingsDict = handle();
   const plotStyleDict = handle();
   const plotStyleNormal = handle();
 
-  const mats = hatchLayers(cut);
-  const nameOf = namer(cut);
-  const owners = layersOf(cut, mats);
-  const layers = [...owners.keys()].filter((n) => n !== '0').sort();
-  /** 재질마다의 해치 도면층의 색(이름이 다른 꼬리로 끝나는 재질도 있다) */
-  const tints = new Map((cut.fills ?? []).flatMap((e) => (e.mat === undefined ? [] : [[nameOf(e, mats.get(e.mat)!.tail), mats.get(e.mat)!.color] as const])));
-  const b = cut.bounds ?? [0, 0, 0, 0];
-  const z = r(cut.z);
   const metric = measurement(insUnits(toMetre)) === 1;
-  put(0, 'SECTION');
-  put(2, 'CLASSES');
-  for (const [name, cpp] of CLASSES) {
-    put(0, 'CLASS');
-    put(1, name);
-    put(2, cpp);
-    put(3, 'ObjectDBX Classes');
-    put(90, 0);
-    put(280, 0);
-    put(281, 0);
-  }
-  put(0, 'ENDSEC');
-  put(0, 'SECTION');
-  put(2, 'TABLES');
-  // 뷰포트: 처음 열 때 도면 범위 가운데를 범위보다 조금 크게 본다(41 = 화면 가로세로 비)
-  let t = table('VPORT', 1);
-  const vport = record('VPORT', t, 'AcDbViewportTableRecord', '*ACTIVE');
-  const aspect = 1.5;
-  const span = Math.max(b[3] - b[1], (b[2] - b[0]) / aspect);
-  put(10, '0.0');
-  put(20, '0.0');
-  put(11, '1.0');
-  put(21, '1.0');
-  put(12, r((b[0] + b[2]) / 2));
-  put(22, r((b[1] + b[3]) / 2));
-  put(40, r(span > 0 ? span * 1.1 : 1));
-  put(41, dxfReal(aspect, 1));
-  put(0, 'ENDTAB');
-  // 선 종류(도면층 표보다 앞): ByBlock · ByLayer · 실선 · 파선(절단 높이 위를 그릴 때만 — 20차)
   const dash = metric ? 12.7 : 0.5;
-  const grids = cut.grids ?? [];
-  // 이름 · 설명 · 무늬(그음 +, 띔 −). 쓰는 것만 둔다
-  const patterns = [
-    ...((cut.overhead ?? []).length || cut.ceiling?.some((e) => e.under.length) ? [['DASHED', 'Dashed __ __ __ __ __ __ __ __ __ __ __ __ __ _', [dash, -dash / 2]]] : []),
-    ...(grids.length ? [['CENTER', 'Center ____ _ ____ _ ____ _ ____ _ ____ _ ____', [dash * 2.5, -dash / 2, dash / 2, -dash / 2]]] : []),
-  ] as [string, string, number[]][];
-  const dashed = patterns.length > 0;
-  t = table('LTYPE', 3 + patterns.length);
-  for (const [name, text] of [['ByBlock', ''], ['ByLayer', ''], ['Continuous', 'Solid line']] as const) {
-    record('LTYPE', t, 'AcDbLinetypeTableRecord', name);
-    put(3, text);
-    put(72, 65);
-    put(73, 0);
-    put(40, '0.0');
-  }
-  for (const [name, text, marks] of patterns) {
-    record('LTYPE', t, 'AcDbLinetypeTableRecord', name);
-    put(3, text);
-    put(72, 65);
-    put(73, marks.length);
-    put(40, dxfReal(marks.reduce((n, v) => n + Math.abs(v), 0), 4));
-    for (const v of marks) {
-      put(49, dxfReal(v, 4));
-      put(74, 0);
-    }
-  }
-  put(0, 'ENDTAB');
-  // 도면층: 「0」과 클래스별
-  t = table('LAYER', layers.length + 1);
-  let spare = 0;
-  for (const name of ['0', ...layers]) {
-    record('LAYER', t, 'AcDbLayerTableRecord', name);
-    const tint = tints.get(name);
-    const tail = tint === undefined ? TAILS.find(([end]) => name.endsWith(end)) : ([name, tint, -3, 'Continuous'] as const);
-    const file = owners.get(name);
-    const hue = file && tint === undefined && !NOTES.includes(tail?.[0] ?? '') ? FILE_HUES[(file - 1) % FILE_HUES.length]! + (!tail || tail[0] === CEILING_LAYER ? 0 : tail[0] === HATCH_LAYER ? 1 : 2) : 0;
-    put(62, hue || (tail ? tail[1] : name === '0' ? 7 : (CLASS_COLORS[name] ?? LAYER_COLORS[spare++ % LAYER_COLORS.length]!)));
-    put(6, tail ? tail[3] : 'Continuous');
-    put(370, tail ? tail[2] : -3);
-    put(390, plotStyleNormal);
-  }
-  put(0, 'ENDTAB');
-  // 글자 모양 Standard(높이 0 = 정하지 않음, 너비 비 1, 글꼴 txt)
-  const rooms = cut.rooms ?? [];
-  const styles = [['Standard', 'txt'], ...(rooms.length || cut.dims || cut.inner || cut.tags || cut.signs || cut.levels || grids.some((e) => e.tags.length || e.dims) ? [[ROOM_STYLE, 'arial.ttf']] : [])] as [string, string][];
-  t = table('STYLE', styles.length);
-  for (const [name, font] of styles) {
-    record('STYLE', t, 'AcDbTextStyleTableRecord', name);
-    put(40, '0.0');
-    put(41, '1.0');
-    put(50, '0.0');
-    put(71, 0);
-    put(42, '2.5');
-    put(3, font);
-  }
-  put(0, 'ENDTAB');
-  // 빈 뷰·UCS 표
-  for (const name of ['VIEW', 'UCS']) {
-    table(name, 0);
-    put(0, 'ENDTAB');
-  }
-  t = table('APPID', 1);
-  record('APPID', t, 'AcDbRegAppTableRecord', 'ACAD');
-  put(0, 'ENDTAB');
-  t = table('DIMSTYLE', 1);
-  record('DIMSTYLE', t, 'AcDbDimStyleTableRecord', 'Standard', 105);
-  put(0, 'ENDTAB');
-  // 블록 기록: 모형 공간·도면 공간(340 = 그 공간의 배치 — 18차)
-  t = table('BLOCK_RECORD', 2);
-  const model = record('BLOCK_RECORD', t, 'AcDbBlockTableRecord', '*Model_Space');
-  put(340, modelLayout);
-  const paper = record('BLOCK_RECORD', t, 'AcDbBlockTableRecord', '*Paper_Space');
-  put(340, paperLayout);
-  put(0, 'ENDTAB');
-  put(0, 'ENDSEC');
+  /** 공간의 BLOCK_RECORD(0 모형, 1부터 배치) */
+  const spaces: string[] = [];
+  const space = (i: number): string => (spaces[i] ??= handle());
+  const owners = new Map<string, number>();
+  /** 재질마다의 해치 도면층의 색(이름이 다른 꼬리로 끝나는 재질도 있다) */
+  const tints = new Map<string, number>();
+  /** 배치에 쓰는 도면층: 이름과 색 · 선가중치, 인쇄하지 않는지 */
+  const own = new Map<string, Required<DxfLook> & { mute?: true }>();
+  /** 쓰는 선 종류와 글자 모양, 도면들의 범위와 높이 */
+  const uses = { dashed: false, chain: false, text: set };
+  let b: [number, number, number, number] | null = null;
+  let z = '0.0';
+  /** 처음 여는 뷰포트(VPORT *ACTIVE) */
+  let vport = '';
+  /** 도면을 옮겨 적을 거리 */
+  let [dx, dy] = [0, 0];
+  /** 도형을 적고 있는 공간과, 배치면 그 이름 */
+  let [here, tab] = [0, ''];
+  const x = (v: number): string => r(v + dx);
+  const y = (v: number): string => r(v + dy);
 
-  // 블록: 두 공간의 BLOCK·ENDBLK(속은 비었다 — 모형 공간 도형은 ENTITIES 절에)
-  put(0, 'SECTION');
-  put(2, 'BLOCKS');
-  for (const [name, owner, inPaper] of [['*Model_Space', model, false], ['*Paper_Space', paper, true]] as const) {
-    put(0, 'BLOCK');
-    put(5, handle());
-    put(330, owner);
-    put(100, 'AcDbEntity');
-    if (inPaper) put(67, 1);
-    put(8, '0');
-    put(100, 'AcDbBlockBegin');
-    put(2, name);
-    put(70, 0);
+  const look = (cut: PlanCut, by: readonly [number, number] = [0, 0]): void => {
+    const nameOf = namer(cut);
+    // 표에는 겹친 파일의 이름이 없어 도면층도 처음 연 파일의 것이다
+    for (const [name, file] of layersOf(cut, mats)) owners.set(name, set && !cut.files ? 0 : file);
+    for (const e of cut.fills ?? []) if (e.mat !== undefined) tints.set(nameOf(e, mats.get(e.mat)!.tail), mats.get(e.mat)!.color);
+    uses.dashed ||= !!cut.overhead?.length || !!cut.ceiling?.some((e) => e.under.length);
+    uses.chain ||= !!cut.grids?.length;
+    uses.text ||= !!(cut.rooms?.length || cut.dims || cut.inner || cut.tags || cut.signs || cut.levels || cut.grids?.some((e) => e.tags.length || e.dims));
+    if (cut.bounds) growBounds((b ??= [Infinity, Infinity, -Infinity, -Infinity]), cut.bounds.map((v, i) => v + by[i % 2]!));
+    if (!set) z = r(cut.z);
+  };
+
+  const tables = (): void => {
+    const layers = [...owners.keys()].filter((n) => n !== '0').sort();
+    const [x0, y0, x1, y1] = b ?? [0, 0, 0, 0];
+    put(0, 'SECTION');
+    put(2, 'CLASSES');
+    for (const [name, cpp] of CLASSES) {
+      put(0, 'CLASS');
+      put(1, name);
+      put(2, cpp);
+      put(3, 'ObjectDBX Classes');
+      put(90, 0);
+      put(280, 0);
+      put(281, 0);
+    }
+    put(0, 'ENDSEC');
+    put(0, 'SECTION');
+    put(2, 'TABLES');
+    // 뷰포트: 처음 열 때 도면 범위 가운데를 범위보다 조금 크게 본다(41 = 화면 가로세로 비)
+    let t = table('VPORT', 1);
+    vport = record('VPORT', t, 'AcDbViewportTableRecord', '*ACTIVE');
+    const aspect = 1.5;
+    const span = Math.max(y1 - y0, (x1 - x0) / aspect);
     put(10, '0.0');
     put(20, '0.0');
-    put(30, '0.0');
-    put(3, name);
-    put(1, '');
-    put(0, 'ENDBLK');
-    put(5, handle());
-    put(330, owner);
-    put(100, 'AcDbEntity');
-    if (inPaper) put(67, 1);
-    put(8, '0');
-    put(100, 'AcDbBlockEnd');
-  }
-  put(0, 'ENDSEC');
+    put(11, '1.0');
+    put(21, '1.0');
+    put(12, r((x0 + x1) / 2));
+    put(22, r((y0 + y1) / 2));
+    put(40, r(span > 0 ? span * 1.1 : 1));
+    put(41, dxfReal(aspect, 1));
+    put(0, 'ENDTAB');
+    // 선 종류(도면층 표보다 앞): ByBlock · ByLayer · 실선 · 파선(절단 높이 위를 그릴 때만 — 20차)
+    // 이름 · 설명 · 무늬(그음 +, 띔 −). 쓰는 것만 둔다
+    const patterns = [
+      ...(uses.dashed ? [['DASHED', 'Dashed __ __ __ __ __ __ __ __ __ __ __ __ __ _', [dash, -dash / 2]]] : []),
+      ...(uses.chain ? [['CENTER', 'Center ____ _ ____ _ ____ _ ____ _ ____ _ ____', [dash * 2.5, -dash / 2, dash / 2, -dash / 2]]] : []),
+    ] as [string, string, number[]][];
+    t = table('LTYPE', 3 + patterns.length);
+    for (const [name, text] of [['ByBlock', ''], ['ByLayer', ''], ['Continuous', 'Solid line']] as const) {
+      record('LTYPE', t, 'AcDbLinetypeTableRecord', name);
+      put(3, text);
+      put(72, 65);
+      put(73, 0);
+      put(40, '0.0');
+    }
+    for (const [name, text, marks] of patterns) {
+      record('LTYPE', t, 'AcDbLinetypeTableRecord', name);
+      put(3, text);
+      put(72, 65);
+      put(73, marks.length);
+      put(40, dxfReal(marks.reduce((n, v) => n + Math.abs(v), 0), 4));
+      for (const v of marks) {
+        put(49, dxfReal(v, 4));
+        put(74, 0);
+      }
+    }
+    put(0, 'ENDTAB');
+    // 도면층: 「0」과 클래스별
+    t = table('LAYER', layers.length + 1 + own.size);
+    let spare = 0;
+    for (const name of ['0', ...layers]) {
+      record('LAYER', t, 'AcDbLayerTableRecord', name);
+      const tint = tints.get(name);
+      const tail = tint === undefined ? TAILS.find(([end]) => name.endsWith(end)) : ([name, tint, -3, 'Continuous'] as const);
+      const file = owners.get(name);
+      const hue = file && tint === undefined && !NOTES.includes(tail?.[0] ?? '') ? fileHue(file) + (!tail || tail[0] === CEILING_LAYER ? 0 : tail[0] === HATCH_LAYER ? 1 : 2) : 0;
+      put(62, hue || (tail ? tail[1] : name === '0' ? 7 : (CLASS_COLORS[name] ?? LAYER_COLORS[spare++ % LAYER_COLORS.length]!)));
+      put(6, tail ? tail[3] : 'Continuous');
+      put(370, tail ? tail[2] : -3);
+      put(390, plotStyleNormal);
+    }
+    for (const [name, { color, weight, mute }] of own) {
+      record('LAYER', t, 'AcDbLayerTableRecord', name);
+      put(62, color);
+      put(6, 'Continuous');
+      if (mute) put(290, 0);
+      put(370, weight);
+      put(390, plotStyleNormal);
+    }
+    put(0, 'ENDTAB');
+    // 글자 모양 Standard(높이 0 = 정하지 않음, 너비 비 1, 글꼴 txt)
+    const styles = [['Standard', 'txt'], ...(uses.text ? [[ROOM_STYLE, 'arial.ttf']] : [])] as [string, string][];
+    t = table('STYLE', styles.length);
+    for (const [name, font] of styles) {
+      record('STYLE', t, 'AcDbTextStyleTableRecord', name);
+      put(40, '0.0');
+      put(41, '1.0');
+      put(50, '0.0');
+      put(71, 0);
+      put(42, '2.5');
+      put(3, font);
+    }
+    put(0, 'ENDTAB');
+    // 빈 뷰·UCS 표
+    for (const name of ['VIEW', 'UCS']) {
+      table(name, 0);
+      put(0, 'ENDTAB');
+    }
+    t = table('APPID', 1);
+    record('APPID', t, 'AcDbRegAppTableRecord', 'ACAD');
+    put(0, 'ENDTAB');
+    t = table('DIMSTYLE', 1);
+    record('DIMSTYLE', t, 'AcDbDimStyleTableRecord', 'Standard', 105);
+    put(0, 'ENDTAB');
+    // 블록 기록: 모형 공간·도면 공간(340 = 그 공간의 배치 — 18차)
+    t = table('BLOCK_RECORD', 1 + paperLayouts.length);
+    [modelLayout, ...paperLayouts].forEach((layout, i) => {
+      record('BLOCK_RECORD', t, 'AcDbBlockTableRecord', spaceName(i), 5, space(i));
+      put(340, layout);
+    });
+    put(0, 'ENDTAB');
+    put(0, 'ENDSEC');
+  };
 
-  put(0, 'SECTION');
-  put(2, 'ENTITIES');
-  /** 모형 공간 도형 머리(핸들 · 주인 · 도면층 · 하위 표지) */
-  const entity = (type: string, layer: string, marker: string): void => {
+  /** 블록: 공간마다의 BLOCK·ENDBLK. 모형 공간과 첫 배치의 도형은 ENTITIES 절에 있어 속이 비었고, 다음 배치들의 도형(inside — 배치의 차례)은 그 속에 적는다(87차) */
+  const blocks = (inside?: (i: number) => void): void => {
+    put(0, 'SECTION');
+    put(2, 'BLOCKS');
+    for (let i = 0; i <= paperLayouts.length; i++) {
+      const [name, owner, inPaper] = [spaceName(i), space(i), i > 0];
+      put(0, 'BLOCK');
+      put(5, handle());
+      put(330, owner);
+      put(100, 'AcDbEntity');
+      if (inPaper) put(67, 1);
+      put(8, '0');
+      put(100, 'AcDbBlockBegin');
+      put(2, name);
+      put(70, 0);
+      put(10, '0.0');
+      put(20, '0.0');
+      put(30, '0.0');
+      put(3, name);
+      put(1, '');
+      if (i > 1) inside?.(i);
+      put(0, 'ENDBLK');
+      put(5, handle());
+      put(330, owner);
+      put(100, 'AcDbEntity');
+      if (inPaper) put(67, 1);
+      put(8, '0');
+      put(100, 'AcDbBlockEnd');
+    }
+    put(0, 'ENDSEC');
+  };
+
+  /** 도형 머리(핸들 · 주인 · 도면층 · 하위 표지. 배치의 것이면 67 1과 배치의 이름 410). 핸들을 돌려준다 */
+  const entity = (type: string, layer: string, marker: string, { color, weight }: DxfLook = {}): string => {
+    const h = handle();
     put(0, type);
-    put(5, handle());
-    put(330, model);
+    put(5, h);
+    put(330, space(here));
     put(100, 'AcDbEntity');
+    if (here) {
+      put(67, 1);
+      put(410, tab);
+    }
     put(8, layer);
+    if (color !== undefined) put(62, color);
+    if (weight !== undefined) put(370, weight);
     put(100, marker);
+    return h;
   };
   const vertices = (p: readonly number[]): void => {
     for (let i = 0; i + 1 < p.length; i += 2) {
-      put(10, r(p[i]!));
-      put(20, r(p[i + 1]!));
+      put(10, x(p[i]!));
+      put(20, y(p[i + 1]!));
     }
   };
   /** flag: LWPOLYLINE의 70에 더할 비트(128 = 선 무늬를 꼭짓점마다 다시 시작하지 않음) */
-  const draw = (l: PlanLine, layer: string, flag = 0): void => {
+  const draw = (l: PlanLine, layer: string, flag = 0, how?: DxfLook): void => {
     const p = l.points;
     if (p.length === 4 && !l.closed) {
-      entity('LINE', layer, 'AcDbLine');
-      put(10, r(p[0]!));
-      put(20, r(p[1]!));
+      entity('LINE', layer, 'AcDbLine', how);
+      put(10, x(p[0]!));
+      put(20, y(p[1]!));
       put(30, z);
-      put(11, r(p[2]!));
-      put(21, r(p[3]!));
+      put(11, x(p[2]!));
+      put(21, y(p[3]!));
       put(31, z);
       return;
     }
-    entity('LWPOLYLINE', layer, 'AcDbPolyline');
+    entity('LWPOLYLINE', layer, 'AcDbPolyline', how);
     put(90, p.length / 2);
     put(70, (l.closed ? 1 : 0) + flag);
     put(38, z);
     vertices(p);
   };
-  for (const e of cut.fills ?? [])
-    for (const region of e.regions) {
-      entity('HATCH', nameOf(e, e.mat === undefined ? HATCH_LAYER : mats.get(e.mat)!.tail), 'AcDbHatch');
-      put(10, '0.0');
-      put(20, '0.0');
-      put(30, z);
-      put(210, '0.0');
-      put(220, '0.0');
-      put(230, '1.0');
-      put(2, 'SOLID');
-      put(70, 1);
-      put(71, 0);
-      put(91, region.length);
-      region.forEach((p, i) => {
-        put(92, i ? 18 : 3);
-        put(72, 0);
-        put(73, 1);
-        put(93, p.length / 2);
-        vertices(p);
-        put(97, 0);
-      });
-      put(75, 0);
-      put(76, 1);
-      put(98, 0);
-    }
-  for (const e of cut.beyond ?? []) for (const l of e.lines) draw(l, nameOf(e, BEYOND_LAYER));
-  for (const e of cut.overhead ?? []) for (const l of e.lines) draw(l, nameOf(e, OVERHEAD_LAYER));
-  for (const e of cut.swings ?? []) {
-    for (const l of (e.marks ?? []).flat()) draw(l, nameOf(e, SWING_LAYER));
-    for (const l of e.leaves) {
-      const layer = nameOf(e, SWING_LAYER);
-      draw({ points: [...l.hinge, ...l.tip], closed: false }, layer);
-      entity('ARC', layer, 'AcDbCircle');
-      put(10, r(l.hinge[0]));
-      put(20, r(l.hinge[1]));
-      put(30, z);
-      put(40, r(l.radius));
-      put(100, 'AcDbArc');
-      put(50, dxfReal(l.from, 6));
-      put(51, dxfReal(l.to, 6));
-    }
-  }
-  for (const e of cut.climbs ?? []) for (const l of e.lines) draw(l, nameOf(e, CLIMB_LAYER));
-  for (const e of cut.seams ?? []) for (const l of e.lines) draw(l, nameOf(e, LAYER_LAYER));
-  for (const e of cut.elements) for (const l of e.lines) draw(l, nameOf(e));
-  for (const e of cut.ceiling ?? []) for (const l of e.under) draw(l, nameOf(e, UNDER_LAYER));
-  for (const e of cut.ceiling ?? []) for (const l of e.lines) draw(l, nameOf(e, CEILING_LAYER));
-  for (const e of grids) for (const l of e.lines) draw(l, nameOf(e, GRID_LAYER), 128);
-  for (const e of grids) for (const l of e.dims?.lines ?? []) draw(l, nameOf(e, DIM_LAYER));
-  for (const l of cut.dims?.lines ?? []) draw(l, layerOf(cut.dims!.layer, DIM_LAYER));
-  for (const l of cut.inner?.lines ?? []) draw(l, layerOf(cut.inner!.layer, DIM_LAYER));
-  for (const e of cut.tags ?? []) for (const l of e.lines) draw(l, nameOf(e, DIM_LAYER));
-  for (const l of cut.levels?.lines ?? []) draw(l, layerOf(cut.levels!.layer, ROOM_LAYER));
-  for (const e of cut.signs ?? []) for (const l of e.lines) draw(l, nameOf(e, ROOM_LAYER));
-  const texts: [string, TextLine[]][] = [
-    ...rooms.map((e): [string, TextLine[]] => [nameOf(e, ROOM_LAYER), e.lines]),
-    ...grids.map((e): [string, TextLine[]] => [nameOf(e, ROOM_LAYER), e.tags]),
-    ...grids.map((e): [string, TextLine[]] => [nameOf(e, DIM_LAYER), e.dims?.texts ?? []]),
-    ...(cut.dims ? [[layerOf(cut.dims.layer, DIM_LAYER), cut.dims.texts] as [string, TextLine[]]] : []),
-    ...(cut.inner ? [[layerOf(cut.inner.layer, DIM_LAYER), cut.inner.texts] as [string, TextLine[]]] : []),
-    ...(cut.tags ?? []).map((e): [string, TextLine[]] => [nameOf(e, DIM_LAYER), e.texts]),
-    ...(cut.levels ? [[layerOf(cut.levels.layer, ROOM_LAYER), cut.levels.texts] as [string, TextLine[]]] : []),
-    ...(cut.signs ?? []).map((e): [string, TextLine[]] => [nameOf(e, ROOM_LAYER), e.texts]),
-  ];
-  for (const [layer, list] of texts)
-    for (const l of list) {
-      entity('TEXT', layer, 'AcDbText');
-      // 왼쪽 아래 점: 가운데에서 읽는 쪽으로 너비의 반, 그 위쪽으로 높이의 반을 뺀다
-      const [c, s] = turnOf(l);
-      put(10, r(l.x - (l.width * c - l.height * s) / 2));
-      put(20, r(l.y - (l.width * s + l.height * c) / 2));
-      put(30, z);
-      put(40, r(l.height));
-      put(1, dxfText(l.text));
-      if (l.turn) put(50, dxfReal(l.turn, 9));
-      put(7, ROOM_STYLE);
-      put(72, l.left ? 0 : 1);
-      put(11, r(l.left ? l.x - l.width / 2 : l.x));
-      put(21, r(l.y));
-      put(31, z);
-      put(100, 'AcDbText');
-      put(73, 2);
-    }
-  put(0, 'ENDSEC');
-
-  // 객체: 루트 사전 안에 빈 ACAD_GROUP·ACAD_PLOTSETTINGS와 ACAD_LAYOUT(배치 Model·Layout1 — 18차)·ACAD_MLINESTYLE·ACAD_PLOTSTYLENAME 사전(19차)
-  put(0, 'SECTION');
-  put(2, 'OBJECTS');
-  /** 사전(281 1 = 같은 이름은 있는 것을 둠). 루트(주인 0)만 반응자가 없다. fallback은 기본값이 있는 사전의 기본 객체 */
-  const dictionary = (h: string, owner: string, entries: readonly (readonly [string, string])[], fallback?: string): void => {
-    put(0, fallback ? 'ACDBDICTIONARYWDFLT' : 'DICTIONARY');
-    put(5, h);
-    if (owner === '0') put(330, 0);
-    else owned(owner);
-    put(100, 'AcDbDictionary');
-    put(281, 1);
-    for (const [name, ref] of entries) {
-      put(3, name);
-      put(350, ref);
-    }
-    if (!fallback) return;
-    put(100, 'AcDbDictionaryWithDefault');
-    put(340, fallback);
-  };
-  dictionary(root, '0', [
-    ['ACAD_GROUP', group],
-    ['ACAD_LAYOUT', layoutDict],
-    ['ACAD_MLINESTYLE', mlineDict],
-    ['ACAD_PLOTSETTINGS', plotSettingsDict],
-    ['ACAD_PLOTSTYLENAME', plotStyleDict],
-  ]);
-  dictionary(group, root, []);
-  dictionary(layoutDict, root, [
-    ['Model', modelLayout],
-    ['Layout1', paperLayout],
-  ]);
-  const far = dxfReal(1e20, dec);
-  for (const [h, name, space, tab] of [[modelLayout, 'Model', model, 0], [paperLayout, 'Layout1', paper, 1]] as const) {
-    const isModel = tab === 0;
-    put(0, 'LAYOUT');
-    put(5, h);
-    owned(layoutDict);
-    // 페이지 설정: 플롯 장치 없음, 여백 없는 A3(미터법) · ANSI A(영국식) 용지, 1:1(OpenCAD DWG 앱 새 도면 꼴 — 맨 위 주석)
-    put(100, 'AcDbPlotSettings');
-    put(1, '');
-    put(2, 'none_device');
-    put(4, metric ? 'ISO_full_bleed_A3_(420.00_x_297.00_MM)' : 'ANSI_full_bleed_A_(11.00_x_8.50_Inches)');
-    put(6, '');
-    for (const code of [40, 41, 42, 43]) put(code, '0.0');
-    put(44, metric ? '420.0' : '279.4');
-    put(45, metric ? '297.0' : '215.9');
-    for (const code of [46, 47, 48, 49, 140, 141]) put(code, '0.0');
-    put(142, '1.0');
-    put(143, '1.0');
-    put(70, isModel ? 1712 : 688);
-    put(72, metric ? 1 : 0);
-    put(73, 0);
-    put(74, isModel ? 0 : 5);
-    put(7, '');
-    put(75, isModel ? 0 : 16);
-    put(100, 'AcDbLayout');
-    put(1, name);
-    put(70, 1);
-    put(71, tab);
-    // 한계: 용지 크기(Model 미터법 420 × 297 · 영국식 12 × 9, Layout1 영국식 11 × 8.5)
+  /** 단색 채움: 바깥 고리와 구멍들 */
+  const hatch = (region: readonly (readonly number[])[], layer: string, how?: DxfLook): void => {
+    entity('HATCH', layer, 'AcDbHatch', how);
     put(10, '0.0');
     put(20, '0.0');
-    put(11, metric ? '420.0' : isModel ? '12.0' : '11.0');
-    put(21, metric ? '297.0' : isModel ? '9.0' : '8.5');
-    put(12, '0.0');
-    put(22, '0.0');
-    put(32, '0.0');
-    // 범위: Model은 도면 범위($EXTMIN/$EXTMAX), 도형이 없는 Layout1은 빈 범위(최소 > 최대)
-    put(14, isModel ? r(b[0]) : far);
-    put(24, isModel ? r(b[1]) : far);
-    put(34, isModel ? z : far);
-    put(15, isModel ? r(b[2]) : `-${far}`);
-    put(25, isModel ? r(b[3]) : `-${far}`);
-    put(35, isModel ? z : `-${far}`);
-    put(146, '0.0');
-    for (const [code, v] of [[13, 0], [23, 0], [33, 0], [16, 1], [26, 0], [36, 0], [17, 0], [27, 1], [37, 0]] as const) put(code, dxfReal(v, 1));
-    put(76, 0);
-    put(330, space);
-    if (isModel) put(331, vport);
-  }
-  dictionary(mlineDict, root, [['Standard', mlineStandard]]);
-  put(0, 'MLINESTYLE');
-  put(5, mlineStandard);
-  owned(mlineDict);
-  put(100, 'AcDbMlineStyle');
-  put(2, 'Standard');
-  put(70, 0);
-  put(3, '');
-  put(62, 256);
-  put(51, '90.0');
-  put(52, '90.0');
-  put(71, 2);
-  for (const offset of ['0.5', '-0.5']) {
-    put(49, offset);
-    put(62, 256);
-    put(6, 'BYLAYER');
-  }
-  dictionary(plotSettingsDict, root, []);
-  dictionary(plotStyleDict, root, [['Normal', plotStyleNormal]], plotStyleNormal);
-  put(0, 'ACDBPLACEHOLDER');
-  put(5, plotStyleNormal);
-  owned(plotStyleDict);
-  put(0, 'ENDSEC');
-  put(0, 'EOF');
+    put(30, z);
+    put(210, '0.0');
+    put(220, '0.0');
+    put(230, '1.0');
+    put(2, 'SOLID');
+    put(70, 1);
+    put(71, 0);
+    put(91, region.length);
+    region.forEach((p, i) => {
+      put(92, i ? 18 : 3);
+      put(72, 0);
+      put(73, 1);
+      put(93, p.length / 2);
+      vertices(p);
+      put(97, 0);
+    });
+    put(75, 0);
+    put(76, 1);
+    put(98, 0);
+  };
+  /** 글 한 줄: 가운데(left면 왼쪽 끝의 가운데 높이)에 맞춘다 */
+  const write = (l: TextLine, layer: string): void => {
+    entity('TEXT', layer, 'AcDbText');
+    // 왼쪽 아래 점: 가운데에서 읽는 쪽으로 너비의 반, 그 위쪽으로 높이의 반을 뺀다
+    const [c, s] = turnOf(l);
+    put(10, x(l.x - (l.width * c - l.height * s) / 2));
+    put(20, y(l.y - (l.width * s + l.height * c) / 2));
+    put(30, z);
+    put(40, r(l.height));
+    put(1, dxfText(l.text));
+    if (l.turn) put(50, dxfReal(l.turn, 9));
+    put(7, ROOM_STYLE);
+    put(72, l.left ? 0 : 1);
+    put(11, x(l.left ? l.x - l.width / 2 : l.x));
+    put(21, y(l.y));
+    put(31, z);
+    put(100, 'AcDbText');
+    put(73, 2);
+  };
+  /** 도면 하나를 by만큼 옮겨 모형 공간에. 도면층은 look으로 먼저 모은다 */
+  const drawing = (cut: PlanCut, by: readonly [number, number] = [0, 0]): void => {
+    [dx, dy] = by;
+    const nameOf = namer(cut);
+    const grids = cut.grids ?? [];
+    for (const e of cut.fills ?? []) for (const region of e.regions) hatch(region, nameOf(e, e.mat === undefined ? HATCH_LAYER : mats.get(e.mat)!.tail));
+    for (const e of cut.beyond ?? []) for (const l of e.lines) draw(l, nameOf(e, BEYOND_LAYER));
+    for (const e of cut.overhead ?? []) for (const l of e.lines) draw(l, nameOf(e, OVERHEAD_LAYER));
+    for (const e of cut.swings ?? []) {
+      for (const l of (e.marks ?? []).flat()) draw(l, nameOf(e, SWING_LAYER));
+      for (const l of e.leaves) {
+        const layer = nameOf(e, SWING_LAYER);
+        draw({ points: [...l.hinge, ...l.tip], closed: false }, layer);
+        entity('ARC', layer, 'AcDbCircle');
+        put(10, x(l.hinge[0]));
+        put(20, y(l.hinge[1]));
+        put(30, z);
+        put(40, r(l.radius));
+        put(100, 'AcDbArc');
+        put(50, dxfReal(l.from, 6));
+        put(51, dxfReal(l.to, 6));
+      }
+    }
+    for (const e of cut.climbs ?? []) for (const l of e.lines) draw(l, nameOf(e, CLIMB_LAYER));
+    for (const e of cut.seams ?? []) for (const l of e.lines) draw(l, nameOf(e, LAYER_LAYER));
+    for (const e of cut.elements) for (const l of e.lines) draw(l, nameOf(e));
+    for (const e of cut.ceiling ?? []) for (const l of e.under) draw(l, nameOf(e, UNDER_LAYER));
+    for (const e of cut.ceiling ?? []) for (const l of e.lines) draw(l, nameOf(e, CEILING_LAYER));
+    for (const e of grids) for (const l of e.lines) draw(l, nameOf(e, GRID_LAYER), 128);
+    for (const e of grids) for (const l of e.leads ?? []) draw(l, nameOf(e, ROOM_LAYER));
+    for (const e of grids) for (const l of e.dims?.lines ?? []) draw(l, nameOf(e, DIM_LAYER));
+    for (const l of cut.dims?.lines ?? []) draw(l, layerOf(cut.dims!.layer, DIM_LAYER));
+    for (const l of cut.inner?.lines ?? []) draw(l, layerOf(cut.inner!.layer, DIM_LAYER));
+    for (const e of cut.tags ?? []) for (const l of e.lines) draw(l, nameOf(e, DIM_LAYER));
+    for (const l of cut.levels?.lines ?? []) draw(l, layerOf(cut.levels!.layer, ROOM_LAYER));
+    for (const e of cut.signs ?? []) for (const l of e.lines) draw(l, nameOf(e, ROOM_LAYER));
+    const texts: [string, TextLine[]][] = [
+      ...(cut.rooms ?? []).map((e): [string, TextLine[]] => [nameOf(e, ROOM_LAYER), e.lines]),
+      ...grids.map((e): [string, TextLine[]] => [nameOf(e, ROOM_LAYER), e.tags]),
+      ...grids.map((e): [string, TextLine[]] => [nameOf(e, DIM_LAYER), e.dims?.texts ?? []]),
+      ...(cut.dims ? [[layerOf(cut.dims.layer, DIM_LAYER), cut.dims.texts] as [string, TextLine[]]] : []),
+      ...(cut.inner ? [[layerOf(cut.inner.layer, DIM_LAYER), cut.inner.texts] as [string, TextLine[]]] : []),
+      ...(cut.tags ?? []).map((e): [string, TextLine[]] => [nameOf(e, DIM_LAYER), e.texts]),
+      ...(cut.levels ? [[layerOf(cut.levels.layer, ROOM_LAYER), cut.levels.texts] as [string, TextLine[]]] : []),
+      ...(cut.signs ?? []).map((e): [string, TextLine[]] => [nameOf(e, ROOM_LAYER), e.texts]),
+    ];
+    for (const [layer, list] of texts) for (const l of list) write(l, layer);
+    [dx, dy] = [0, 0];
+  };
 
-  // 머리: 핸들을 다 쓴 뒤라 $HANDSEED(쓴 핸들 최댓값 + 1)를 안다
-  const head: string[] = [];
-  const hput = (code: number, value: string | number): void => void head.push(String(code).padStart(3), String(value));
-  const units = insUnits(toMetre);
-  hput(0, 'SECTION');
-  hput(2, 'HEADER');
-  hput(9, '$ACADVER');
-  hput(1, 'AC1015');
-  hput(9, '$DWGCODEPAGE');
-  hput(3, 'ANSI_1252');
-  hput(9, '$EXTMIN');
-  hput(10, r(b[0]));
-  hput(20, r(b[1]));
-  hput(30, z);
-  hput(9, '$EXTMAX');
-  hput(10, r(b[2]));
-  hput(20, r(b[3]));
-  hput(30, z);
-  hput(9, '$INSUNITS');
-  hput(70, units);
-  hput(9, '$MEASUREMENT');
-  hput(70, measurement(units));
-  if (dashed) {
-    hput(9, '$LTSCALE');
-    hput(40, dxfReal(DASH_METRES / dash / (toMetre > 0 && Number.isFinite(toMetre) ? toMetre : 1), 6));
-  }
-  hput(9, '$PSTYLEMODE');
-  hput(290, 1);
-  hput(9, '$HANDSEED');
-  hput(5, next.toString(16).toUpperCase());
-  hput(0, 'ENDSEC');
-  return [...head, ...body].join('\r\n') + '\r\n';
+  const objects = (): void => {
+    // 객체: 루트 사전 안에 빈 ACAD_GROUP·ACAD_PLOTSETTINGS와 ACAD_LAYOUT(배치 Model·Layout1 — 18차)·ACAD_MLINESTYLE·ACAD_PLOTSTYLENAME 사전(19차)
+    put(0, 'SECTION');
+    put(2, 'OBJECTS');
+    /** 사전(281 1 = 같은 이름은 있는 것을 둠). 루트(주인 0)만 반응자가 없다. fallback은 기본값이 있는 사전의 기본 객체 */
+    const dictionary = (h: string, owner: string, entries: readonly (readonly [string, string])[], fallback?: string): void => {
+      put(0, fallback ? 'ACDBDICTIONARYWDFLT' : 'DICTIONARY');
+      put(5, h);
+      if (owner === '0') put(330, 0);
+      else owned(owner);
+      put(100, 'AcDbDictionary');
+      put(281, 1);
+      for (const [name, ref] of entries) {
+        put(3, name);
+        put(350, ref);
+      }
+      if (!fallback) return;
+      put(100, 'AcDbDictionaryWithDefault');
+      put(340, fallback);
+    };
+    dictionary(root, '0', [
+      ['ACAD_GROUP', group],
+      ['ACAD_LAYOUT', layoutDict],
+      ['ACAD_MLINESTYLE', mlineDict],
+      ['ACAD_PLOTSETTINGS', plotSettingsDict],
+      ['ACAD_PLOTSTYLENAME', plotStyleDict],
+    ]);
+    dictionary(group, root, []);
+    dictionary(layoutDict, root, [
+      ['Model', modelLayout],
+      ...paperLayouts.map((h, i): [string, string] => [tabs[i]?.name ?? 'Layout1', h]),
+    ]);
+    const far = dxfReal(1e20, dec);
+    const [x0, y0, x1, y1] = b ?? [0, 0, 0, 0];
+    for (const [at, h] of [modelLayout, ...paperLayouts].entries()) {
+      const isModel = at === 0;
+      const page = isModel ? undefined : tabs[at - 1];
+      put(0, 'LAYOUT');
+      put(5, h);
+      owned(layoutDict);
+      // 페이지 설정: 플롯 장치 없음, 여백 없는 A3(미터법) · ANSI A(영국식) 용지, 1:1(OpenCAD DWG 앱 새 도면 꼴 — 맨 위 주석)
+      put(100, 'AcDbPlotSettings');
+      put(1, '');
+      put(2, 'none_device');
+      put(4, page?.media ?? (metric ? 'ISO_full_bleed_A3_(420.00_x_297.00_MM)' : 'ANSI_full_bleed_A_(11.00_x_8.50_Inches)'));
+      put(6, '');
+      for (const code of [40, 41, 42, 43]) put(code, '0.0');
+      put(44, page ? dxfReal(page.w, 4) : metric ? '420.0' : '279.4');
+      put(45, page ? dxfReal(page.h, 4) : metric ? '297.0' : '215.9');
+      for (const code of [46, 47, 48, 49, 140, 141]) put(code, '0.0');
+      put(142, '1.0');
+      put(143, '1.0');
+      put(70, isModel ? 1712 : 688);
+      // 배치를 둔 파일의 종이는 모형의 단위와 상관없이 mm로 적는다(87차)
+      put(72, metric || page ? 1 : 0);
+      put(73, 0);
+      put(74, isModel ? 0 : 5);
+      put(7, '');
+      put(75, isModel ? 0 : 16);
+      put(100, 'AcDbLayout');
+      put(1, isModel ? 'Model' : (page?.name ?? 'Layout1'));
+      // 1은 종이에서의 크기로 선 무늬를 맞추는 것($PSLTSCALE). 배치를 둔 파일은 $LTSCALE을 도면의 축척에 맞춰 두어 끈다
+      put(70, page ? 0 : 1);
+      put(71, at);
+      // 한계: 용지 크기(Model 미터법 420 × 297 · 영국식 12 × 9, Layout1 영국식 11 × 8.5)
+      put(10, '0.0');
+      put(20, '0.0');
+      put(11, page ? dxfReal(page.w, 4) : metric ? '420.0' : isModel ? '12.0' : '11.0');
+      put(21, page ? dxfReal(page.h, 4) : metric ? '297.0' : isModel ? '9.0' : '8.5');
+      put(12, '0.0');
+      put(22, '0.0');
+      put(32, '0.0');
+      // 범위: Model은 도면 범위($EXTMIN/$EXTMAX), 도형이 없는 Layout1은 빈 범위(최소 > 최대)
+      put(14, isModel ? r(x0) : page ? '0.0' : far);
+      put(24, isModel ? r(y0) : page ? '0.0' : far);
+      put(34, isModel ? z : page ? '0.0' : far);
+      put(15, isModel ? r(x1) : page ? dxfReal(page.w, 4) : `-${far}`);
+      put(25, isModel ? r(y1) : page ? dxfReal(page.h, 4) : `-${far}`);
+      put(35, isModel ? z : page ? '0.0' : `-${far}`);
+      put(146, '0.0');
+      for (const [code, v] of [[13, 0], [23, 0], [33, 0], [16, 1], [26, 0], [36, 0], [17, 0], [27, 1], [37, 0]] as const) put(code, dxfReal(v, 1));
+      put(76, 0);
+      put(330, space(at));
+      if (isModel) put(331, vport);
+      else if (page) put(331, page.view);
+    }
+    dictionary(mlineDict, root, [['Standard', mlineStandard]]);
+    put(0, 'MLINESTYLE');
+    put(5, mlineStandard);
+    owned(mlineDict);
+    put(100, 'AcDbMlineStyle');
+    put(2, 'Standard');
+    put(70, 0);
+    put(3, '');
+    put(62, 256);
+    put(51, '90.0');
+    put(52, '90.0');
+    put(71, 2);
+    for (const offset of ['0.5', '-0.5']) {
+      put(49, offset);
+      put(62, 256);
+      put(6, 'BYLAYER');
+    }
+    dictionary(plotSettingsDict, root, []);
+    dictionary(plotStyleDict, root, [['Normal', plotStyleNormal]], plotStyleNormal);
+    put(0, 'ACDBPLACEHOLDER');
+    put(5, plotStyleNormal);
+    owned(plotStyleDict);
+    put(0, 'ENDSEC');
+    put(0, 'EOF');
+  };
+
+  /** 머리: 핸들을 다 쓴 뒤라 $HANDSEED(쓴 핸들 최댓값 + 1)를 안다. scale은 파선을 맞출 축척의 분모(배치가 없으면 1:100) */
+  const header = (scale = 100): string => {
+    const [x0, y0, x1, y1] = b ?? [0, 0, 0, 0];
+    const head: string[] = [];
+    const hput = (code: number, value: string | number): void => void head.push(String(code).padStart(3), String(value));
+    const units = insUnits(toMetre);
+    hput(0, 'SECTION');
+    hput(2, 'HEADER');
+    hput(9, '$ACADVER');
+    hput(1, 'AC1015');
+    hput(9, '$DWGCODEPAGE');
+    hput(3, 'ANSI_1252');
+    hput(9, '$EXTMIN');
+    hput(10, r(x0));
+    hput(20, r(y0));
+    hput(30, z);
+    hput(9, '$EXTMAX');
+    hput(10, r(x1));
+    hput(20, r(y1));
+    hput(30, z);
+    hput(9, '$INSUNITS');
+    hput(70, units);
+    hput(9, '$MEASUREMENT');
+    hput(70, measurement(units));
+    if (uses.dashed || uses.chain) {
+      hput(9, '$LTSCALE');
+      hput(40, dxfReal(((DASH_METRES / dash / (toMetre > 0 && Number.isFinite(toMetre) ? toMetre : 1)) * scale) / 100, 6));
+    }
+    if (set) {
+      hput(9, '$PSLTSCALE');
+      hput(70, 0);
+    }
+    hput(9, '$PSTYLEMODE');
+    hput(290, 1);
+    hput(9, '$HANDSEED');
+    hput(5, next.toString(16).toUpperCase());
+    hput(0, 'ENDSEC');
+    return `${head.join('\r\n')}\r\n`;
+  };
+
+  const section = (name: string, run: () => void): void => {
+    put(0, 'SECTION');
+    put(2, name);
+    run();
+    put(0, 'ENDSEC');
+  };
+  /** 머리부터 끝까지의 토막들. set이 아니면 모두 글이다 */
+  const parts = (scale?: number): (string | Blob)[] => {
+    flush();
+    return [header(scale), ...done];
+  };
+  /** 배치마다와 도면마다 적어 둔 도형들 */
+  const papers: Blob[] = [];
+  const leaves: Blob[] = [];
+  /** run이 적는 것을 Blob으로. i는 그 도형들의 공간(0 모형, 1부터 배치) */
+  const capture = (i: number, run: () => void): Blob => {
+    [here, tab] = [i, tabs[i - 1]?.name ?? ''];
+    run();
+    flush();
+    const out = new Blob(done);
+    [done, here, tab] = [[], 0, ''];
+    return out;
+  };
+  const paste = (piece: Blob): void => {
+    flush();
+    done.push(piece);
+  };
+
+  return {
+    put,
+    entity,
+    draw,
+    hatch,
+    write,
+    look,
+    drawing,
+    tables,
+    blocks,
+    objects,
+    section,
+    parts,
+    /** 배치에 쓰는 도면층을 표에 */
+    layer: (name: string, how: Required<DxfLook> & { mute?: true }): void => void own.set(name, how),
+    /** 배치 하나를 더한다. run은 그 도형들을 적고, 배치를 여는 뷰포트의 핸들을 준다 */
+    tab(page: DxfTab, run: () => string): void {
+      const one = { ...page, view: '' };
+      const i = tabs.push(one);
+      paperLayouts.push(handle());
+      papers.push(capture(i, () => void (one.view = run())));
+    },
+    /** 도면 하나를 by만큼 옮겨 모형 공간에 더한다 */
+    leaf(cut: PlanCut, by: readonly [number, number]): void {
+      look(cut, by);
+      leaves.push(capture(0, () => drawing(cut, by)));
+    },
+    /** 더한 것들로 파일을 짓는다. scale은 파선을 맞출 축척의 분모 */
+    close(scale: number): (string | Blob)[] {
+      tables();
+      blocks((i) => paste(papers[i - 1]!));
+      section('ENTITIES', () => [...papers.slice(0, 1), ...leaves].forEach(paste));
+      objects();
+      return parts(scale);
+    },
+  };
 }
+/** 공간의 블록 이름: 모형, 첫 배치, 다음 배치들(DXF Reference 「BLOCK」 — 검색 요지) */
+const spaceName = (i: number): string => (i ? `*Paper_Space${i > 1 ? i - 2 : ''}` : '*Model_Space');
 
 /** 이만큼(ms) 셈할 때마다 화면에 차례를 넘긴다 */
 const SLICE_MS = 50;

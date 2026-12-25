@@ -1,5 +1,5 @@
 /**
- * 도면 묶음(84차, 순수 — DOM 없음): 층 평면들 · 단면 · 창호표 · 방 마감표 · 벽 종류표 · 기둥 · 보 일람표(86차)를 PDF 한 파일로. 창은 sheetdlg.ts(누를 때 나눠 받는다), 층 평면과 단면을 놓는 것은 sheetset.ts, 표는 저마다의 창이 쓰는 것(joinerydlg.ts · roomdlg.ts · walldlg.ts · framedlg.ts)과 같다.
+ * 도면 묶음(84차, 순수 — DOM 없음): 층 평면들 · 단면 · 창호표 · 방 마감표 · 벽 종류표 · 기둥 · 보 일람표(86차)를 PDF 한 파일이나 배치가 든 DXF 하나로(87차 — dxfset.ts). 창은 sheetdlg.ts(누를 때 나눠 받는다), 층 평면과 단면을 놓는 것은 sheetset.ts, 표는 저마다의 창이 쓰는 것(joinerydlg.ts · roomdlg.ts · walldlg.ts · framedlg.ts)과 같다.
  *
  * - 번호가 맞는다: 문과 창과 벽과 기둥과 보를 한 번 세어(cutjobs.ts Counted) 평면과 표들이 나눠 쓴다. 겹친 파일도 창을 연 때의 것 하나다. 따로 저장하면 그 사이 켜고 끈 겹친 파일 때문에 번호가 달라질 수 있다
  * - 도면 번호. 결정(2026-12-25): 건축을 뜻하는 A와, 도면의 갈래 한 자리(0 목록 · 1 평면 · 2 입면 — 85차 · 3 단면 · 6 표)와, 갈래 안의 차례 두 자리다. 갈래의 숫자는 미국 국가 CAD 표준의 시트 번호를 설명한 글(Archtoolbox — 읽음)에서 따랐다.
@@ -15,7 +15,8 @@ import { elevationsOf } from './elevation';
 import type { DrawingCounts } from './dxf';
 import { fmtCount } from './format';
 import { IndexSheet, type IndexRow } from './indexsheet';
-import { boardPage, joineryMade, type Made, type Placed } from './joinerydlg';
+import { DxfBook, type SetPage } from './dxfset';
+import { boardLeaf, boardMiddle, joineryMade, type Made, type Placed } from './joinerydlg';
 import { JoineryBoard } from './joinerysheet';
 import { PdfBook } from './pdf';
 import type { PlanCut } from './plancut';
@@ -181,10 +182,9 @@ export class DrawSet {
     return { all: [...all, ...warn, ...(names.length ? [`${uiText('함께 그리고 센 겹친 파일:')} ${names.join(' · ')}`] : [])], warn };
   }
 
-  /** 목록, 층 평면과 단면, 표의 차례로 적는다 */
-  *pdf({ laid, tables, index, total }: SetPlaced, set: SheetSet, date: string, watch: Watch): Steps<Blob> {
+  /** 목록, 층 평면과 단면, 표의 차례로 쪽마다 하나씩 만들어 put에 준다 */
+  private *each({ laid, tables, index, total }: SetPlaced, set: SheetSet, date: string, watch: Watch, put: (page: SetPage) => void): Steps<void> {
     const { file, unit } = this;
-    const book = new PdfBook();
     const lead = index.pages.length;
     const all = laid.leaves.length + tables.length;
     /** 도면마다 첫 쪽의 차례 */
@@ -196,24 +196,43 @@ export class DrawSet {
     }
     const info = (title: string, no: string): SheetInfo => ({ file, title, no, date, unit });
     const empty: PlanCut = { z: 0, axis: 1, at: 0, elements: [], bounds: [0, 0, 0, 0], signs: [] };
+    /** 여러 장이면 몇째 장인지 */
+    const part = (i: number, n: number): string => (n > 1 ? ` (${i + 1}/${n})` : '');
     for (let i = 0; i < lead; i++) {
       const title = uiText('도면 목록');
-      const page = new Sheet(JoineryBoard.drawing(empty, unit.toMetre), { ...info(lead > 1 ? `${title} (${i + 1}/${lead})` : title, INDEX), table: true }, set.type, empty).page({ paper: laid.paper, scale: 100, plan: empty }, { tones: [], rows: 0, middle: [0, 0], leaf: [i + 1, total] });
-      const links = index.draw(page, i, (row) => starts[row]!);
-      book.add(page, i ? '' : `${INDEX} ${title}`, links);
+      const sheet = new Sheet(JoineryBoard.drawing(empty, unit.toMetre), { ...info(`${title}${part(i, lead)}`, INDEX), table: true }, set.type, empty);
+      put({ sheet, at: { paper: laid.paper, scale: 100, plan: empty }, among: { tones: [], rows: 0, middle: [0, 0], leaf: [i + 1, total] }, name: `${INDEX} ${title}`, part: i, list: (page) => index.draw(page, i, (row) => starts[row]!) });
       yield;
     }
-    if (laid.leaves.length) yield* set.write(book, laid, { ...watch, tell: (l, i) => watch.tell(l, i, all) }, { before: lead, total });
+    if (laid.leaves.length) yield* set.walk(laid, { ...watch, tell: (l, i) => watch.tell(l, i, all) }, { before: lead, total }, (sheet, at, among, l) => put({ sheet, at, among, name: `${l.no} ${l.name}`, part: 0 }));
     for (const [k, { no, name, placed, scaled }] of tables.entries()) {
       const title = uiText(name);
       watch.tell({ name: title }, laid.leaves.length + k, all);
       const n = placed.pages.length;
       for (let i = 0; i < n; i++) {
-        book.add(boardPage(placed, i, set.type, { ...info(n > 1 ? `${title} (${i + 1}/${n})` : title, no), ...(scaled ? {} : { table: true }) }, [starts[laid.leaves.length + k]! + i + 1, total]), i ? '' : `${no} ${title}`);
+        put({ ...boardLeaf(placed, i, set.type, { ...info(`${title}${part(i, n)}`, no), ...(scaled ? {} : { table: true }) }, [starts[laid.leaves.length + k]! + i + 1, total]), name: `${no} ${title}`, part: i });
         yield;
       }
     }
-    return book.file(`${file} - ${uiText('도면 묶음')}`, set.type.fonts);
+  }
+  *pdf(pack: SetPlaced, set: SheetSet, date: string, watch: Watch): Steps<Blob> {
+    const book = new PdfBook();
+    yield* this.each(pack, set, date, watch, ({ sheet, at, among, name, part, list }) => {
+      const page = sheet.page(at, among);
+      book.add(page, part ? '' : name, list?.(page));
+    });
+    return book.file(`${this.file} - ${uiText('도면 묶음')}`, set.type.fonts);
+  }
+  /** 같은 쪽들을 DXF 하나로(87차): 쪽마다 배치 하나와, 모형 공간에 실제 크기로 떨어뜨려 놓은 도면들 */
+  *dxf(pack: SetPlaced, set: SheetSet, date: string, watch: Watch): Steps<Blob> {
+    const { laid, tables } = pack;
+    const { toMetre } = this.unit;
+    const book = new DxfBook(toMetre, set.mats(laid.leaves), laid.scale, [
+      ...laid.leaves.map((l) => ({ row: l.stack === undefined ? 1 : 0, middle: laid.middles.get(l.stack ?? l)!, paper: laid.paper, scale: laid.scale })),
+      ...tables.flatMap(({ placed }) => placed.pages.map(() => ({ row: 2, middle: boardMiddle(placed, toMetre), paper: placed.paper, scale: placed.scale }))),
+    ]);
+    yield* this.each(pack, set, date, watch, (page) => book.add(page));
+    return book.file();
   }
   /** 용지에 놓을 층 평면과 단면이 없을 때의 빈 것 */
   static bare(paper: Paper): SetLaid {

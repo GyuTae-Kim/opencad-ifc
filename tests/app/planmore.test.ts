@@ -9,6 +9,7 @@ import { CEILING_TIP, PLAN_DXF_EMPTY } from '../../src/app/dxf';
 import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
 import { asViewer, client, file, Seen3d, type Opts, type Part } from './house';
+import { readLayouts } from './layoutread';
 import { isText, readBook, readPdf, type PdfPath } from './pdfread';
 
 const DUCT: Part = { g: 6, cls: 'IFCDUCTSEGMENT', at: [1000, 2000, 2500], size: [5000, 400, 300] };
@@ -307,8 +308,8 @@ it('층과 표를 골라 한 PDF로 묶는다. 번호는 처음부터 켜져 있
     item(label).click();
     await until(() => !!document.querySelector('.sheet-dlg') && !primary().disabled);
   };
-  expect(item('도면 묶음 PDF로 저장').title).toBe(SET_HINT);
-  await show('도면 묶음 PDF로 저장');
+  expect(item('도면 묶음 저장(PDF·DXF)').title).toBe(SET_HINT);
+  await show('도면 묶음 저장(PDF·DXF)');
   expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['*창호표', '*방 마감표', '*벽 종류표', '*기둥·보 일람표']], true, true]);
   // 2층에는 그릴 것이 없고, 문과 창이 없다
   expect(told()).toMatch(/^A3 가로 · 1:30 모두 8장입니다: 도면 목록 1장, 도면 5장, 표 2장\.문과 창이 없어 창호표를 만들지 않았습니다\.기둥\(IfcColumn\)과 보\(IfcBeam\)가 없어 기둥·보 일람표를 만들 수 없습니다\.표는 파일의 모든 층을 셉니다\. 이 묶음에 평면이 없는 층: 2층그릴 것이 없어 뺀 도면: 2층/);
@@ -320,11 +321,26 @@ it('층과 표를 골라 한 PDF로 묶는다. 번호는 처음부터 켜져 있
   const { names, pages } = readBook(await text());
   expect([saves.at(-1)!.name, names, pages[0]!.links.map((l) => l.to), toasts().at(-1)]).toEqual(['집-drawing-set.pdf', ['A-001 도면 목록', 'A-101 1층', 'A-202 오른쪽 입면도', 'A-603 벽 종류표'], [1, 2, 3], '4장짜리 PDF를 저장했습니다(A3 가로, 1:30).']);
 
+  // DXF를 고르면 쪽마다 배치 하나인 파일이다(87차). 고른 용지는 그대로고, 고른 형식을 기억한다
+  const form = (): HTMLSelectElement => document.querySelector<HTMLSelectElement>('.sheet-dlg select[aria-label="파일 형식"]')!;
+  const about = (): boolean => [...document.querySelectorAll<HTMLElement>('.sheet-dlg .hint')].some((e) => !e.hidden && e.textContent!.includes('모형 공간에는 모든 도면이 실제 크기로'));
+  await show('도면 묶음 저장(PDF·DXF)');
+  expect([form().value, about()]).toEqual(['pdf', false]);
+  for (const l of ['방 마감표', '앞쪽 입면도', '뒤쪽 입면도', '왼쪽 입면도']) tick(l).click();
+  form().value = 'dxf';
+  form().dispatchEvent(new Event('change'));
+  await until(() => told().includes('모두 4장입니다') && !primary().disabled);
+  expect(about()).toBe(true);
+  primary().click();
+  await until(() => !document.querySelector('.sheet-dlg'));
+  expect([saves.at(-1)!.name, readLayouts(await text()).layouts.map((l) => l.name), toasts().at(-1)]).toEqual(['집-drawing-set.dxf', names, '배치 4개가 든 DXF를 저장했습니다(A3 가로, 1:30).']);
+
   // 층 평면의 창은 전처럼 번호가 꺼져 있다. 아무것도 고르지 않으면 저장하지 못한다
   await show('층 평면 PDF로 저장');
   expect([lists().length, tick('벽 번호 넣기').checked]).toEqual([1, false]);
   document.querySelector<HTMLButtonElement>('.sheet-dlg button:not(.primary):not(.mini)')!.click();
-  await show('도면 묶음 PDF로 저장');
+  await show('도면 묶음 저장(PDF·DXF)');
+  expect(form().value).toBe('dxf');
   for (const l of ['창호표', '방 마감표', '벽 종류표', '기둥·보 일람표']) tick(l).click();
   [...document.querySelectorAll<HTMLButtonElement>('.sheet-dlg .mini')].at(-1)!.click();
   expect([told(), primary().disabled]).toEqual(['저장할 도면을 하나 이상 고르세요.', true]);
