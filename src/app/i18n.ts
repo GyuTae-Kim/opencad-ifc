@@ -5,7 +5,7 @@ import { VIEW_LABELS } from 'opencad-viewer3d/viewkeys';
  * 파일 글(요소 이름·속성 값·GUID — dom.ts data()의 translate="no")과 입력 칸 값은 건드리지 않는다.
  * 사전은 site/locales/*.json(한국어 원문이 열쇠). 첫 사전을 받지 못하면 한국어로 세우고 failed로 알린다.
  */
-import { currentLanguage, languages, languageUrl, metadataForLanguage, registerCatalog, sourceMessage, translate } from '../../site/i18n-core.mjs';
+import { catalogs, currentLanguage, languages, languageUrl, metadataForLanguage, registerCatalog, sourceMessage, translate } from '../../site/i18n-core.mjs';
 import { setScreenLanguage } from './screen';
 
 const loaders: Record<string, () => Promise<{ default: Record<string, string> }>> = {
@@ -59,8 +59,13 @@ export async function installLocalization(
   const attributes = new WeakMap<Element, Map<string, RecordValue>>();
   const control = createLanguageMenu(languages, language, changeLanguage);
 
+  /**
+   * 한국어(원문) 화면이고 받은 사전이 없는 동안: 옮길 글도 되찾을 원문도 없다(sourceMessage와 translate가 받은 글을 그대로 준다). 링크의 주소만 본다 — 전에는 바뀐 요소마다
+   * 속성 여섯과 글 마디를 모두 훑어, 큰 목록을 다시 그릴 때마다 그 시간이 들었다. 처음 다른 언어로 바꾸는 훑기(changeLanguage)에서는 화면의 글이 모두 원문이다
+   */
+  let plain = language === 'ko' && !Object.keys(catalogs).length;
   function value(current: string, record?: RecordValue): RecordValue {
-    const source = record && current === record.rendered ? record.source : sourceMessage(current);
+    const source = record && current === record.rendered ? record.source : plain ? current : sourceMessage(current);
     const rendered = translate(source, language);
     // 나뉜 글 마디·인라인 요소 둘레 빈칸을 지킨다
     return { source, rendered: rendered === source ? source : (source.match(/^\s*/)?.[0] ?? '') + rendered + (source.match(/\s*$/)?.[0] ?? '') };
@@ -106,6 +111,12 @@ export async function installLocalization(
     }
     element(node);
     for (const child of [...node.childNodes]) update(child, true);
+  }
+  /** 원문 화면에서 바뀐 것(plain). deep이 아니면 그 요소만(속성이나 글이 바뀐 것) */
+  function links(node: Node, deep = true): void {
+    if (!(node instanceof Element)) return;
+    if (node.localName === 'a') update(node);
+    else if (deep) for (const a of node.querySelectorAll('a')) update(a);
   }
   function mountSelector(): void {
     const label = translate('언어 선택', language);
@@ -173,18 +184,21 @@ export async function installLocalization(
     metadata();
     canvasLabels();
     update(presentationRoot);
+    plain &&= next === 'ko';
     mountSelector();
     root.dispatchEvent(new CustomEvent('languagechange', { detail: language }));
   }
   const observer = new MutationObserver((records) => {
     for (const record of records) {
-      if (record.type === 'childList') for (const node of Array.from(record.addedNodes)) update(node);
+      if (record.type === 'childList') for (const node of Array.from(record.addedNodes)) plain ? links(node) : update(node);
+      else if (plain) links(record.target, false);
       else update(record.target);
     }
     mountSelector();
   });
   metadata();
-  update(presentationRoot);
+  if (plain) links(presentationRoot);
+  else update(presentationRoot);
   mountSelector();
   const title = document.querySelector('title');
   const titleObserver = new MutationObserver(() => {
