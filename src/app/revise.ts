@@ -11,6 +11,7 @@ import { blobsOf, cleared, cloudOn, cloudsOver, confined, insideBox, leftIn, spo
 import type { Counted, CutHost } from './cutjobs';
 import { areasMade } from './areadlg';
 import type { AreaBoard } from './areasheet';
+import { billMade } from './billdlg';
 import { decksMade } from './deckdlg';
 import type { DrawingCounts } from './dxf';
 import { framesMade } from './framedlg';
@@ -27,13 +28,13 @@ import { uiText } from './screen';
 import type { Box } from './shelf';
 import { Sheet, type Paper } from './sheet';
 import { stairsMade } from './stairdlg';
-import { floorDiff, joineryCsv, kindDiff, marksOver, roomDiff, type Csv, type Kinds, type TableDiff } from './tablediff';
+import { billDiff, floorDiff, joineryCsv, kindDiff, marksOver, roomDiff, type Csv, type Kinds, type TableDiff } from './tablediff';
 import { viewTraces } from './viewdiff';
 import { wallsMade } from './walldlg';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
-export type Compared = TableDiff & { /** 줄로 적은 표(마감표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
+export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
 const marked = (of: ReadonlyMap<ExpressId, { mark: string }>): Map<ExpressId, string> => new Map([...of].map(([id, k]) => [id, k.mark]));
 const board = (made: BoardMade | { why: string }): BoardMade['board'] | null => ('why' in made ? null : made.board);
@@ -86,6 +87,12 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const [a, b] = got.map(({ board }) => ({ csv: board?.csv() ?? [[]], ids: board?.ids ?? [] }));
     // 겹친 파일의 층은 두 판에서 같은 것이다
     return floorDiff(a!, b!, (floor) => (floor.includes(':') ? floor : ((old) => (old ? String(old) : undefined))(rev.pairs.get(Number(floor)))));
+  }
+  if (which === 'bill') {
+    const got = await both(async (c, h) => ((f) => f && { board: ((m) => ('why' in m ? null : m.board))(billMade(f, unit, h.over)) })(await c.bill(stopped)));
+    if (!got) return null;
+    const [a, b] = got.map(({ board: x }) => (x ? x.rows.map((r) => ({ key: r.key, name: x.nameOf(r), amounts: r.lines.map((l): [string, number] => [x.kindOf(l.measure), l.total]) })) : []));
+    return { ...billDiff(a!, b!), aside: true };
   }
   const got = await both((c) => c.interiors(stopped));
   if (!got) return null;

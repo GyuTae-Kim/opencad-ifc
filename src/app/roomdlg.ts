@@ -39,8 +39,8 @@ export function roomsText(c: RoomBoard['counts'], found: RoomsFound, unit: Model
   ];
 }
 
-/** 이 용지에서 장수가 가장 적은 방향으로. 어느 쪽으로도 들어가지 않으면 null */
-export function* placeRooms(board: RoomBoard, type: Type, ask: Pick<SheetAsk, 'paper' | 'way'>): Steps<Placed | null> {
+/** 축척이 없는 표(93차부터 물량 내역서도)를 이 용지에서 장수가 가장 적은 방향으로. 어느 쪽으로도 들어가지 않으면 null */
+export function* placeRooms(board: Pick<RoomBoard, 'lay'>, type: Type, ask: Pick<SheetAsk, 'paper' | 'way'>): Steps<Placed | null> {
   let best: Placed | null = null;
   // 축척이 없는 표라 종이의 mm만 맞춘다
   const at = 100;

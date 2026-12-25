@@ -20,7 +20,7 @@ import type { QuantityBook } from './quantity';
 type IdsQuery = Extract<Query, { q: 'idsFind' | 'idsCheck' }>;
 type MeasureQuery = Extract<Query, { q: 'measure' | 'overlap' | 'solids' | 'layers' | 'walls' | 'frames' | 'decks' }>;
 type MergeQuery = Extract<Query, { q: 'merge' }>;
-type ExtrasQuery = Extract<Query, { q: 'extras' | 'joinery' | 'rooms' | 'planSymbols' | 'stairs' }>;
+type ExtrasQuery = Extract<Query, { q: 'extras' | 'joinery' | 'rooms' | 'planSymbols' | 'stairs' | 'densities' }>;
 export type Post = (msg: FromModel | FromGeom, transfer?: Transferable[]) => void;
 
 /** 한 묶음의 시간 상한(ms) — 넘으면 보내고 잠깐 쉰다 */
@@ -90,7 +90,7 @@ export class ModelSession {
           }
         case 'query': {
           const { q } = msg;
-          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' || q.q === 'overlap' || q.q === 'solids' || q.q === 'layers' || q.q === 'walls' || q.q === 'frames' || q.q === 'decks' ? await this.measure(q) : q.q === 'merge' ? await this.merge(q) : q.q === 'extras' ? await this.extras(q) : q.q === 'joinery' ? await this.joinery() : q.q === 'rooms' ? await this.rooms() : q.q === 'stairs' ? await this.stairs() : q.q === 'planSymbols' ? await this.symbols(q.ids) : ((await this.gauged(q)) ?? this.query(q));
+          const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' || q.q === 'overlap' || q.q === 'solids' || q.q === 'layers' || q.q === 'walls' || q.q === 'frames' || q.q === 'decks' ? await this.measure(q) : q.q === 'merge' ? await this.merge(q) : q.q === 'extras' ? await this.extras(q) : q.q === 'joinery' ? await this.joinery() : q.q === 'rooms' ? await this.rooms() : q.q === 'stairs' ? await this.stairs() : q.q === 'densities' ? await this.densities() : q.q === 'planSymbols' ? await this.symbols(q.ids) : ((await this.gauged(q)) ?? this.query(q));
           return this.post({ t: 'result', req, value }, q.q === 'meshes' ? batchTransfers(value as GeometryBatch) : transfersOf(this.lastTransfer));
         }
         case 'edit':
@@ -321,6 +321,12 @@ export class ModelSession {
     const { stairFacts } = await import('../ifc/model/stairs');
     this.lastTransfer = undefined;
     return stairFacts(this.need().store);
+  }
+  /** 물량 내역서에 쓸 재질의 밀도(93차): 처음 쓸 때 나눠 받는다 */
+  private async densities(): Promise<{ name: string; density: number }[]> {
+    const { densities } = await import('../ifc/model/density');
+    this.lastTransfer = undefined;
+    return densities(this.need().store);
   }
   /** 방의 마감표에 쓸 방들(82차): 처음 쓸 때 나눠 받는다 */
   private async rooms(): Promise<RoomList> {

@@ -3,6 +3,7 @@
  * 창을 열면 바로 재고, 무엇을 재었는지와 파일에 적힌 값과 다른 것을 저장하기 전에 말한다. 파일 형식을 바꿔도 다시 재지 않는다
  */
 import { trackExport } from 'opencad-site-kit/analytics';
+import type { ExpressId } from '../contracts';
 import { saveErrorText } from './client';
 import { csvBlob, exportName, toCsv } from './csv';
 import { filesOf, type CutHost } from './cutjobs';
@@ -39,16 +40,19 @@ export interface BoardApp extends Omit<CutHost, 'over'> {
   alive: () => boolean;
   notify: (kind: ToastKind, text: string) => void;
   memo: BoardMemo;
+  /** 요소들만 화면에 보이고 거기로 간다(93차 — 물량 내역서) */
+  show?: (ids: readonly ExpressId[]) => void;
 }
 /** 잰 표와, 다른 형식으로 적는 법 */
 export interface BoardMade extends Made {
-  board: { width(pen: Lettering): number; lay(pen: Lettering, room: Room): Paced<PlanCut[] | null>; csv(): (string | number | null)[][] };
+  /** aside는 표의 오른쪽에 비워 둘 너비(글자 높이의 배 — 줄로 적은 표) */
+  board: { aside?: number; width(pen: Lettering): number; lay(pen: Lettering, room: Room): Paced<PlanCut[] | null>; csv(): (string | number | null)[][] };
   /** DXF의 글자(없으면 1:50에 맞춘 것) */
   pen?: Lettering;
   /** 일부만 골라 저장할 수 있는 표(89차 — 전개도의 방): 고르는 칸의 이름과 고를 것들, i째만의 표 */
   parts?: { label: string; names: readonly string[]; only(i: number): BoardMade };
-  /** 표에 넣을 것을 더 고르는 칸(91차 — 방의 묶음). 고르면 다시 지은 표를 redo에 준다 */
-  panel?: (redo: (made: BoardMade) => void) => HTMLElement;
+  /** 표에 넣을 것을 더 고르는 칸(91차 — 방의 묶음). 고르면 다시 지은 표를 redo에 준다. close는 창을 닫는다 */
+  panel?: (redo: (made: BoardMade) => void, close: () => void) => HTMLElement;
 }
 export interface BoardPlan {
   title: string;
@@ -68,7 +72,7 @@ export interface BoardPlan {
 }
 
 /** 창을 연다 */
-export function boardDialog({ name, drafts, alive, notify, memo, ...cut }: BoardApp, plan: BoardPlan): void {
+export function boardDialog({ name, drafts, alive, notify, memo, show: _, ...cut }: BoardApp, plan: BoardPlan): void {
   if (cut.client.openReq) return notify('warn', plan.early);
   const over = filesOf(cut.index, drafts);
   const unit = cut.index.lengthUnit;
@@ -130,7 +134,7 @@ export function boardDialog({ name, drafts, alive, notify, memo, ...cut }: Board
             panel((next) => {
               made = next;
               void update();
-            }),
+            }, () => close()),
           );
         if (parts && parts.names.length > 1) {
           const [el, row] = pick(parts.label, [], '');

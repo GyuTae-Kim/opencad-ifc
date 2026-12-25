@@ -33,7 +33,7 @@ export async function framesIn(host: CutHost, stopped: () => boolean): Promise<F
   const lists: (FrameList | null)[] = [own, ...more];
   const floorOf = floorsBy(host, over);
   const all = lists.flatMap((l, f) => (l?.frames ?? []).map(({ shape, ...fact }): FrameIn => ((id) => ({ id, fact, shape, floor: floorOf(id) }))(drawnId(f, fact.id))));
-  const met = await pacer(() => !stopped())(laps(all));
+  const met = await pacer(() => !stopped())(laps(all.map(({ id, shape }) => ({ id, shape, full: shape.gross }))));
   if (!met) return null;
   const owner = new Map<ExpressId, ExpressId>();
   for (const { id } of all) {

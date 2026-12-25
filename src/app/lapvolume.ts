@@ -14,6 +14,7 @@
  *   요소를 평면으로 자른 자리를 같은 셈으로 훑으므로 홈이나 구멍이 있어도 실패하지 않고, 켜마다의 것을 더하면 늘 가르지 않은 부피다. 겹친 상대가 어느 켜인지는 그 경계를 반쪽 공간으로 보아 함께 센다
  * - 굽거나 꺾인 벽의 켜(66차)는 똑바로 선 네모 기둥들을 이어 붙인 것이다. 뚜껑은 기둥마다 하나씩이고, 겉면이 어느 켜인지는 기둥의 네 면으로 잘라 가린다. 이웃한 두 기둥은 한 면을 같은 셈으로 나눠 쓰므로
  *   그 면에 꼭 놓인 겉면도 한쪽에만 든다
+ * - 겹친 데를 하나에게만 주기(93차 — 물량 내역서): 한 점에 든 요소들 가운데 누가 그 자리를 갖는지를 owner가 정하면, 요소의 자리(켜)마다 누구에게 얼마를 넘겨주는지를 낸다. 셋 넘게 겹친 데에서도 넘겨준 것을 뺀 부피를 모두 더하면 합친 부피다
  */
 import type { LayerFold, LayerPlanes } from '../contracts';
 import { BoxTree, type Soup, treeOf } from './clashgeom';
@@ -68,6 +69,15 @@ export interface LapPair {
 }
 /** 요소 a의 자리 s와 요소 b의 자리 t의 재질 사이 */
 export type KinOf = (a: number, b: number, s: number, t: number) => Kin;
+/** 요소 m이 든 점에 함께 든 다른 요소들을 보고 그 자리를 갖는 것의 표(0 이상 — 요소의 번호가 아니어도 된다). m이 그대로 가지면 −1 */
+export type OwnerOf = (m: number, others: readonly number[]) => number;
+/** 요소 m의 자리 s에서 by(OwnerOf가 준 표)에게 넘겨준 부피 */
+export interface Taken {
+  m: number;
+  s: number;
+  by: number;
+  volume: number;
+}
 /** 요소 i의 자리 s가 든 줄. 정할 수 없으면 −1 */
 export type RowOf = (i: number, s: number) => number;
 export interface LapAsk {
@@ -76,6 +86,9 @@ export interface LapAsk {
   progress?(f: number): void;
   /** 겹친 짝마다 부른다 */
   pair?(p: LapPair): void;
+  /** 겹친 데를 하나에게만 줄 때: 누가 갖는지와, 넘겨준 것들을 받는 곳 */
+  owner?: OwnerOf;
+  taken?(t: Taken): void;
 }
 
 /** 닫힌 입체 하나의 부피(첫 꼭짓점에서 재어 먼 자리의 반올림을 피한다) */
@@ -93,6 +106,11 @@ export const volumeOf = (P: Float64Array): number => {
 const THIN = 1e-4;
 /** 요소마다 미는 거리(m) */
 const NUDGE = 2e-8;
+/**
+ * 요소의 차례에 곱해 미는 쪽을 정하는 세 수: x⁴ = x + 1의 근의 역수와 그 제곱과 세제곱. 셋과 1을 정수 배로 더해 0이 되는 짝이 없어, 두 요소가 어느 정수 비의 면을 따라서도 나란히 밀리지 않는다.
+ * 93차 전의 것(x³ = x + 1의 근)은 뒤의 두 수를 더하면 꼭 1이라, y와 z로 45° 기운 면에서는 어느 두 요소도 서로 밀리지 않아 똑같이 겹친 지붕판의 두 면을 어느 쪽에서도 세지 않았다
+ */
+const PUSH: Readonly<V3> = [0.8191725133961645, 0.671043606703789, 0.5497004779019703];
 
 /** 상자(여섯 수씩)를 1 µm와 크기의 백만분의 일만큼 넓힌 것 */
 function widen(boxes: Float64Array): Float64Array {
@@ -113,7 +131,7 @@ interface Room {
 const thinRoom = (r: Room): boolean => 2 * r.vol <= THIN * r.skin;
 
 /** 요소 n개(상자는 여섯 수씩 모두의 좌표)의 겹친 부피. body는 형상을 준다(만들지 못하면 null) */
-export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) => Generator<void, Body | null>, { kin, row = () => 0, progress, pair }: LapAsk): Generator<void, Laps> {
+export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) => Generator<void, Body | null>, { kin, row = () => 0, progress, pair, owner, taken }: LapAsk): Generator<void, Laps> {
   // 상자는 형상과 따로 셈한 것이라 마지막 자리가 다르다. 맞닿은 요소를 이웃에서 빠뜨리면 셋이 맞닿은 면을 한쪽에서만 세므로, 좌표의 반올림보다 넉넉히 넓혀 고른다
   const wide = widen(boxes);
   const tree = yield* BoxTree.grow(n, wide);
@@ -135,6 +153,17 @@ export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) =>
     if (!r) all.set(key, (r = { vol: 0, skin: 0 }));
     return r;
   };
+  /** 넘겨준 것: 요소의 자리(m × WIDE + s)마다 받는 요소로 */
+  const given = new Map<number, Map<number, Room>>();
+  const give = (m: number, s: number, by: number, vol: number, skin: number): void => {
+    const key = m * WIDE + s;
+    const to = given.get(key) ?? new Map<number, Room>();
+    given.set(key, to);
+    const r = to.get(by) ?? { vol: 0, skin: 0 };
+    to.set(by, r);
+    r.vol += vol;
+    r.skin += skin;
+  };
   const volume: V3 = [0, 0, 0];
   const rows: Laps['rows'] = new Map();
   const loose: Lapped = { volume: 0, pairs: 0 };
@@ -144,7 +173,7 @@ export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) =>
     x.volume += vol;
     x.pairs += one;
   };
-  const nudge = (i: number, k: number): number => NUDGE * ((((i + 1) * [0.7548776662, 0.5698402909, 0.4301597091][k]!) % 1) - 0.5);
+  const nudge = (i: number, k: number): number => NUDGE * ((((i + 1) * PUSH[k]!) % 1) - 0.5);
   const work = { n: 0 };
   // 가까운 요소끼리 이어서 보면 형상을 덜 다시 만든다
   for (let s = 0; s < n; s++) {
@@ -193,9 +222,9 @@ export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) =>
     const add = (area: number, cover: number[], N: V3, a: V3, k: number, slot: number, cap: number): void => {
       const key = `${slot},${cap}|${cover}`;
       let patch = memo.get(key);
-      if (patch === undefined) memo.set(key, (patch = patchOf(cover.map((c) => tags[c]!), i, slot, cap, kin, row)));
+      if (patch === undefined) memo.set(key, (patch = patchOf(cover.map((c) => tags[c]!), i, slot, cap, kin, row, owner)));
       if (!patch) return;
-      const { on, under, over, jumps } = patch;
+      const { on, under, over, jumps, moves } = patch;
       const w = area / Math.abs(N[k]!);
       const lever = (mid: Readonly<V3>): number => (N[0] * (a[0] + own.at[0] - mid[0]) + N[1] * (a[1] + own.at[1] - mid[1]) + N[2] * (a[2] + own.at[2] - mid[2])) / 3;
       const skin = Math.hypot(...N) * w;
@@ -220,6 +249,10 @@ export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) =>
         const v = lever([(b[0]! + b[3]!) / 2, (b[1]! + b[4]!) / 2, (b[2]! + b[5]!) / 2]) * w;
         for (let l = 0; l < 3; l++) volume[l]! += jump[l]! * v;
         for (const [r, x] of turns) inRow(r, x * v, 0);
+      }
+      for (const [m, s, by, turn] of moves) {
+        const b = box(m);
+        give(m, s, by, turn * lever([(b[0]! + b[3]!) / 2, (b[1]! + b[4]!) / 2, (b[2]! + b[5]!) / 2]) * w, skin);
       }
     };
     const reach = new Float64Array(others.length * 6);
@@ -268,6 +301,7 @@ export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) =>
     for (const r of homes) if (r > -2) inRow(r, 0, 1);
     if (homes.has(-2)) across.pairs++;
   }
+  if (taken) for (const [key, to] of given) for (const [by, r] of to) if (!thinRoom(r)) taken({ m: Math.floor(key / WIDE), s: key % WIDE, by, volume: r.vol });
   across.volume = volume[0] + volume[1] + volume[2] - loose.volume;
   for (const x of rows.values()) across.volume -= x.volume;
   return { volume: volume.map((v) => Math.max(0, v)) as V3, pairs: count, count: total, rows, across, loose };
@@ -295,11 +329,13 @@ interface Patch {
   under: number;
   over: number;
   jumps: Jump[];
+  /** 넘겨주는 것이 달라지는 요소의 자리: 받는 요소와, 이 면의 안쪽에서만이면 1 · 바깥쪽에서만이면 −1 */
+  moves: [m: number, s: number, by: number, turn: 1 | -1][];
 }
 /** 요소 m의 몫: 재질 사이마다, 그리고 줄마다 */
 type Jump = [m: number, kinds: V3, rows: [row: number, by: number][]];
 
-function patchOf(cover: readonly Tag[], i: number, slot: number, cap: number, kin: KinOf, row: RowOf): Patch | null {
+function patchOf(cover: readonly Tag[], i: number, slot: number, cap: number, kin: KinOf, row: RowOf, owner?: OwnerOf): Patch | null {
   const at = new Map<number, number>([[i, slot]]);
   let inside = false;
   for (const c of cover) {
@@ -312,7 +348,21 @@ function patchOf(cover: readonly Tag[], i: number, slot: number, cap: number, ki
   const under = cap ? cap - 1 : at.get(i)!;
   at.delete(i);
   const on = [...at].map(([id, s]): Spot => ({ id, slot: s })).sort((x, y) => x.id - y.id);
-  const out: Patch = { on, under, over: cap, jumps: [] };
+  const out: Patch = { on, under, over: cap, jumps: [], moves: [] };
+  if (owner) {
+    const ids = on.map((x) => x.id);
+    const own = owner(i, ids);
+    if (own >= 0) out.moves.push([i, under, own, 1], ...(cap ? [[i, cap, own, -1] as Patch['moves'][number]] : []));
+    // 뚜껑을 넘어도 이 요소의 속이라 다른 요소의 것은 그대로다
+    if (!cap)
+      for (const { id: m, slot: s } of on) {
+        const rest = ids.filter((x) => x !== m);
+        const [a, b] = [owner(m, [...rest, i]), rest.length ? owner(m, rest) : -1];
+        if (a === b) continue;
+        if (a >= 0) out.moves.push([m, s, a, 1]);
+        if (b >= 0) out.moves.push([m, s, b, -1]);
+      }
+  }
   if (on.length < 2) return out;
   // 이 면을 넘어 밖(뚜껑이면 다음 자리)으로 나갈 때 줄어드는 만큼
   const put = (s: number): Spot[] => [...on, { id: i, slot: s }].sort((x, y) => x.id - y.id);

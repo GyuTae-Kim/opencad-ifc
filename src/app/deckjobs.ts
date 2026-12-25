@@ -1,7 +1,7 @@
 /**
  * 바닥 · 지붕 · 천장 종류표와 평면의 번호에 쓸 것들을 모은다(88차, 순수 — DOM 없음): 처음 연 파일과 보이는 겹친 파일의 것에 든 층을 짝지어 묶는다. 앱은 그것을 고를 때만 받는다. 재는 것은 모델 워커(deckgauge.ts), 묶는 것은 decktypes.ts.
  *
- * - 꼭 같은 자리에 두 번 적은 것(건축 파일과 구조 파일에 함께 든 바닥판)은 앞의 것 하나만 센다. 일부만 겹친 데는 빼지 않고, 두 번 더해진 부피를 셈해 말한다(twins.ts — 기둥 · 보 일람표와 같다)
+ * - 꼭 같은 자리에 두 번 적은 것(건축 파일과 구조 파일에 함께 든 바닥판. 작은 개구부가 한쪽에만 있거나 면만 적었어도 — 93차)은 앞의 것 하나만 센다. 일부만 겹친 데는 빼지 않고, 두 번 더해진 부피를 셈해 말한다(twins.ts — 기둥 · 보 일람표와 같다)
  * - 구조 바닥판과 그 위에 따로 그린 마감은 맞닿을 뿐 겹치지 않는다. 저마다 제 종류로 센다
  */
 import type { DeckList, ExpressId } from '../contracts';
@@ -50,7 +50,7 @@ export async function decksIn(host: CutHost, stopped: () => boolean): Promise<De
   const lists: (DeckList | null)[] = [own, ...more];
   const floorOf = floorsBy(host, over);
   const all = lists.flatMap((l, f) => (l?.decks ?? []).map(({ shape, ...fact }): DeckIn => ((id) => ({ id, fact, shape, floor: floorOf(id) }))(drawnId(f, fact.id))));
-  const met = await pacer(() => !stopped())(laps(all.filter((d) => d.shape.volume !== undefined)));
+  const met = await pacer(() => !stopped())(laps(all.map(({ id, shape }) => ({ id, shape, ...(shape.volume === undefined ? { open: true } : shape.thick && shape.gross && !shape.hollow ? { full: shape.thick * shape.gross } : {}) }))));
   if (!met) return null;
   const owner = new Map<ExpressId, ExpressId>();
   for (const { id } of all) {

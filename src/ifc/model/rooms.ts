@@ -74,12 +74,15 @@ export function roomsOf(store: EntityStore, geom: GeomOptions): RoomList {
       if (list.length) said[key] = key === 'floor' ? list.slice(0, 1) : list;
     }
     const covers: RoomCover = {};
+    const drawn: (keyof RoomCover)[] = [];
     for (const [key, [kind, prop]] of Object.entries(COVERS) as [keyof RoomCover, readonly [string, string]][]) {
-      const names = [...new Set((laid.get(id) ?? []).filter((c) => kindOf(store, c, 'PredefinedType') === kind).map(called).filter(Boolean))];
+      const own = (laid.get(id) ?? []).filter((c) => kindOf(store, c, 'PredefinedType') === kind);
+      const names = [...new Set(own.map(called).filter(Boolean))];
       const text = names.length ? names.join(' · ') : (propEntry(store, id, '*', prop)?.label ?? '').trim();
       if (text) covers[key] = text;
+      if (names.length && own.some((c) => ref(attr(store, c, 'Representation')))) drawn.push(key);
     }
-    return { id, number: str(attr(store, id, 'Name')).trim(), name: str(attr(store, id, 'LongName')).trim(), said, covers };
+    return { id, number: str(attr(store, id, 'Name')).trim(), name: str(attr(store, id, 'LongName')).trim(), said, covers, ...(drawn.length ? { drawn } : {}) };
   });
   // 문이나 창이 하나만 든 것은 창호표의 자료(joinery.ts)에 있다
   const holes = !rooms.length ? [] : [...idsOf(store, 'IfcRelVoidsElement')].flatMap((r) => {

@@ -231,6 +231,8 @@ export interface RoomFact {
   name: string;
   said: RoomSaid;
   covers: RoomCover;
+  /** covers 가운데 방에 붙인, 제 형상이 있는 마감 요소(IfcCovering)에서 온 것(93차 — 그 요소를 따로 센다) */
+  drawn?: (keyof RoomCover)[];
 }
 export interface RoomList {
   rooms: RoomFact[];

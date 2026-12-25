@@ -293,6 +293,10 @@ export class ModelClient {
     return this.query<PlanSymbols>({ q: 'planSymbols', ids });
   }
 
+  /** 재질의 이름마다 적힌 밀도(kg/m³ — 93차 물량 내역서) */
+  densities(): Promise<{ name: string; density: number }[]> {
+    return this.query<{ name: string; density: number }[]>({ q: 'densities' });
+  }
   /** 파일의 모든 계단과 경사로에 적힌 것(92차 — 계단 상세도) */
   stairs(): Promise<StairFact[]> {
     return this.query<StairFact[]>({ q: 'stairs' });

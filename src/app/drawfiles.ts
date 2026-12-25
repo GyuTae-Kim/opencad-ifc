@@ -13,7 +13,7 @@
  * - 일의 양: 요소의 수, 겹친 격자의 축 × 앞 파일들의 축
  */
 import type { Mesh3d } from 'opencad-viewer3d';
-import { TREE_SPACE, type DeckList, type DrawnLayers, type ExpressId, type FrameList, type GridLines, type Joinery, type JoineryList, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList, type StairFact, type WallList, type WallShape } from '../contracts';
+import { TREE_SPACE, type DeckList, type DrawnLayers, type ExpressId, type FrameList, type GridLines, type Joinery, type JoineryList, type LapSolid, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList, type ShapeQuantity, type StairFact, type WallList, type WallShape } from '../contracts';
 import { into, sameLevel, seated, seatedBox, type Box, type Frame } from './align';
 import type { ModelClient, Watch } from './client';
 import { gridsOn } from './gridlayer';
@@ -27,7 +27,7 @@ type Storey = ModelIndexData['storeys'][number];
 export interface Draft {
   name: string;
   tree: TreeModel;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'densities' | 'measure' | 'solids'>;
   index: Pick<ModelIndexData, 'storeys' | 'grids'>;
   /** 파일에 적힌 자리의 그물과 상자(실까지)와, 거기서 지금 자리로 */
   raw: { meshes: readonly Mesh3d[]; boxes: ReadonlyMap<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }> };
@@ -217,6 +217,22 @@ export class DrawFiles {
   /** 파일마다의 계단과 경사로에 적힌 것(92차. 번호는 그 파일의 것). 워커가 멈춘 파일은 null */
   stairs(): Promise<(StairFact[] | null)[]> {
     return Promise.all(this.now.files.map(({ client }) => client.stairs().catch(() => null)));
+  }
+
+  /** 파일마다의 모든 요소의 도면 번호와, 재질의 밀도(93차 물량 내역서). 워커가 멈춘 파일은 null */
+  elements(): ExpressId[] {
+    return this.now.files.flatMap(({ tree }, i) => Array.from(tree.t.ids, (id) => drawnId(i + 1, id)));
+  }
+  densities(): Promise<({ name: string; density: number }[] | null)[]> {
+    return Promise.all(this.now.files.map(({ client }) => client.densities().catch(() => null)));
+  }
+  /** 그 파일의 요소들의 수량과 형상(93차 — 맞춘 자리로). 멈췄으면 버린다 */
+  measure(ids: Uint32Array, file: number, watch: Watch): Promise<ShapeQuantity[]> {
+    return this.now.files[file - 1]!.client.measure(ids, watch);
+  }
+  async solids(ids: Uint32Array, file: number, watch: Watch): Promise<LapSolid[]> {
+    const { client, at } = this.now.files[file - 1]!;
+    return (await client.solids(ids, watch)).map((s) => seatSolids(s, at));
   }
 
   /** 덧그림 자료를 그 파일의 워커에. 멈췄으면 null */
