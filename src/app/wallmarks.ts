@@ -24,15 +24,15 @@ const TRIES = 12;
 /** 번호를 두르는 네모(벽 종류표의 번호도) */
 export const tile = (x: number, y: number, wide: number, high: number): PlanLine => ((a, b) => ({ points: [x - a, y - b, x + a, y - b, x + a, y + b, x - a, y + b], closed: true }))(wide / 2 + high * 0.45, high * 0.78);
 
-/** 잘린 면의 긴 변마다 벽의 두께만큼의 네모 */
-export function facesOf(loop: readonly number[], thick: number): Omit<Spot, 'id' | 'key' | 'mark' | 'layer'>[] {
+/** 잘린 면의 긴 변마다 벽의 두께만큼의 네모. every면 문설주의 끝면까지 5 cm 넘는 모든 변(85차) */
+export function facesOf(loop: readonly number[], thick: number, every = false): Omit<Spot, 'id' | 'key' | 'mark' | 'layer'>[] {
   const p = points(loop);
   const area = p.reduce((s, [x, y], i) => ((q) => s + x * q[1] - q[0] * y)(p[(i + 1) % p.length]!), 0);
   const edges = p.map((a, i) => ({ a, b: p[(i + 1) % p.length]!, l: Math.hypot(p[(i + 1) % p.length]![0] - a[0], p[(i + 1) % p.length]![1] - a[1]) })).sort((x, y) => y.l - x.l);
   // 속은 반시계 고리의 왼쪽이다
   const side = area > 0 ? 1 : -1;
   const deepOf = ({ a, b, l }: (typeof edges)[number]): number => p.reduce((m, [x, y]) => Math.max(m, (((y - a[1]) * (b[0] - a[0]) - (x - a[0]) * (b[1] - a[1])) / l) * side), 0);
-  const long = edges.filter((e) => e.l >= FACE * thick);
+  const long = edges.filter((e) => e.l >= (every ? 0.05 : FACE * thick));
   // 문설주 사이의 짧은 토막은 벽의 두께보다 짧을 수 있다: 깊이가 두께인 변이 벽의 면이다(84차)
   const faces = long.length ? long : [edges.find((e) => e.l && Math.abs(deepOf(e) - thick) < 0.01) ?? edges[0]!];
   const seen = new Set<string>();
@@ -54,7 +54,7 @@ export function facesOf(loop: readonly number[], thick: number): Omit<Spot, 'id'
     }
     const at: P2 = [(a[0] + b[0]) / 2 + (n[0] * side * deep) / 2, (a[1] + b[1]) / 2 + (n[1] * side * deep) / 2];
     // 마주 보는 두 면의 네모는 같은 것이다
-    const key = at.map((v) => Math.round(v * 20)).join();
+    const key = [...at, ...(every ? n.map(Math.abs) : [])].map((v) => Math.round(v * 20)).join();
     if (seen.has(key)) return [];
     seen.add(key);
     return [{ at, u, n, w: l / 2, d: deep / 2 }];
@@ -72,14 +72,24 @@ export function* wallMarks(plan: PlanCut, cut: CutOptions, F: Frame | undefined,
   const groups = new Map<number, Spot[]>();
   for (const s of spots) if (s.mark) groups.get(s.key)?.push(s) ?? groups.set(s.key, [s]);
   const list = [...groups.values()].map((l) => l.sort((a, b) => b.w - a.w).slice(0, TRIES));
+  const runs = new Map<number, typeof walls>();
+  for (const w of walls) runs.get(w.run)?.push(w) ?? runs.set(w.run, [w]);
+  /** 한 무리의 모든 변. 긴 것부터 */
+  const ends = ({ key }: Spot): Spot[] =>
+    runs
+      .get(key)!
+      .flatMap(({ id, kind, loops }) => loops.flatMap((l) => facesOf(l, kind?.thick ?? 0.1, true)).map((s): Spot => ({ ...s, id, key, mark: kind?.mark ?? '', layer: 'IfcWall' })))
+      .sort((a, b) => b.w - a.w)
+      .slice(0, TRIES);
   const cutIds = new Set(walls.map((w) => w.id));
   const unseen = [...source.of.keys()].filter((id) => own(id) && !cutIds.has(id)).length;
   yield;
   const place = yield* seater(plan, cut, (id) => keyOf.get(id), spots, tile);
   return function* (pen, laid) {
-    const { seat, put } = place(pen, laid);
+    const { seat, stray, put } = place(pen, laid);
     const signs: NonNullable<PlanCut['signs']> = [];
-    let [tight, once] = [0, 0];
+    let once = 0;
+    const left: Spot[][] = [];
     for (const faces of list) {
       let best: { s: Spot; at: Seat } | undefined;
       const rank = (x: Seat): number => (DIM * pen.size) / x.size + (x.lead ? 0.5 : 0) + x.cost * 0.3;
@@ -90,11 +100,25 @@ export function* wallMarks(plan: PlanCut, cut: CutOptions, F: Frame | undefined,
         if (best && rank(best.at) < 1.1) break;
       }
       if (!best) {
-        tight++;
+        left.push(faces);
         continue;
       }
       signs.push(put(best.s, best.at));
       if (joined.has(best.s.key)) once++;
+    }
+    // 문설주와 귀 곁의 짧은 토막에만 남은 무리(85차). 다른 번호의 자리가 바뀌지 않게 모두 놓은 뒤에 본다
+    let tight = 0;
+    for (const faces of left) {
+      let best: { s: Spot; at: Seat } | undefined;
+      for (const s of ends(faces[0]!)) {
+        yield;
+        const at = stray(s);
+        if (at && (!best || at.size > best.at.size + 1e-9 || (at.size > best.at.size - 1e-9 && at.cost < best.at.cost))) best = { s, at };
+      }
+      if (best) {
+        signs.push(put(best.s, best.at));
+        if (joined.has(best.s.key)) once++;
+      } else tight++;
     }
     return { signs, counts: { said: signs.length, tight, unseen, ...(once ? { once } : {}) } };
   };

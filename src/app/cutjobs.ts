@@ -14,7 +14,7 @@ import { hangsIn } from './ceiling';
 import { cutDxf, drawCut, floorsOf, pacer, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
 import { surveyJoinery, type Fitting, type JoineryFloor, type JoinerySurvey } from './joinery';
 import type { MarkSource } from './joinerymarks';
-import { drawnId, fileOf, ownId, planElements } from './plancut';
+import { drawnId, fileOf, ownId, planElements, type CutOptions } from './plancut';
 import type { SceneBuilder } from './scene';
 import { PLAN_CUT_HEIGHT, planCutZ } from './section';
 import type { TreeModel } from './tree';
@@ -35,8 +35,9 @@ export interface CutHost {
 export const filesOf = (index: ModelIndexData, now: Drafts | undefined): DrawFiles | undefined => (now && (now.files.length || now.far.length) ? new DrawFiles(index, now) : undefined);
 /** 화면에 켜지 않은 층과 그 요소들, 지금 격리한 것 안에서만 볼지 */
 interface Own {
-  storey: ModelIndexData['storeys'][number];
-  ids: ReadonlySet<ExpressId>;
+  /** 없으면 모든 층(85차 입면도) */
+  storey?: ModelIndexData['storeys'][number];
+  ids: Pick<ReadonlySet<ExpressId>, 'has'>;
   narrow: boolean;
 }
 
@@ -87,7 +88,7 @@ const hallsIn = (tree: TreeModel) => (id: ExpressId): number => {
   return n;
 };
 /** 요소가 어느 층에 들었는지(겹친 파일의 것까지) */
-const floorsIn = ({ index, tree, over }: CutHost): Floors => (over ? over.floorsWith(floorsOf(index.storeys, tree)) : floorsOf(index.storeys, tree));
+export const floorsIn = ({ index, tree, over }: CutHost): Floors => (over ? over.floorsWith(floorsOf(index.storeys, tree)) : floorsOf(index.storeys, tree));
 
 /** 요소가 든 층: 건물이 여럿이면 이름 앞에 건물의 이름을 붙인다. 겹친 파일의 것은 높이가 같은 처음 연 파일의 층, 없으면 그 파일의 층 */
 export function floorsBy(host: CutHost, over: DrawFiles | undefined): (id: ExpressId) => JoineryFloor | null {
@@ -104,6 +105,24 @@ export function floorsBy(host: CutHost, over: DrawFiles | undefined): (id: Expre
     if (at !== undefined) return known.get(at) ?? null;
     const s = fileOf(id) ? over!.storeyOf(id) : undefined;
     return s ? { key: `${fileOf(id)}:${s.id}`, name: s.name || `#${s.id}`, z: s.elevation - (index.shift[2] ?? 0) } : null;
+  };
+}
+
+/** 층을 가리지 않고 그릴 수 있는 모든 것(85차 입면도): 숨긴 것과 숨긴 클래스를 빼고, narrow면 고른 것이나 찾은 것 안에서만. draw는 그 가운데 include인 것을 cut에서 본 도면을 만든다 */
+export function drawWhole(host: CutHost, narrow: boolean) {
+  const all: CutHost = { ...host, over: host.over?.whole() };
+  const own: Own = { ids: { has: () => true }, narrow };
+  const ways = (cut: CutOptions, stopped: () => boolean) => waysOf(all, { cut, tail: '', empty: '', saved: () => '', title: { what: '' } }, false, stopped, own);
+  const [scene, include, layer] = ways({ z: 0, shift: [], toMetre: 1 }, () => false);
+  const floors = floorsIn(all);
+  return {
+    scene,
+    include,
+    layer,
+    draw: (cut: CutOptions, include: (id: ExpressId) => boolean, stopped: () => boolean, marks: JoineryFound | null | undefined): Promise<Drawing | null> => {
+      const [, , , , live, , , , named] = ways(cut, stopped);
+      return drawCut(scene, include, layer, cut, live, undefined, undefined, undefined, named, undefined, floors, false, marksOf(marks));
+    },
   };
 }
 

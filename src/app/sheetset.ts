@@ -10,7 +10,7 @@
  * - 일의 양: 도면마다 한 번 만들고, 본 축척마다 글자를 한 번 놓는다(sheet.ts). 들고 있지 못한 도면은 새 축척을 볼 때마다 다시 만든다
  */
 import { Cancelled } from './client';
-import type { Drawing, DrawingCounts } from './dxf';
+import type { Drawing, DrawingCounts, Dressed } from './dxf';
 import type { Inker } from './glyphink';
 import { PdfBook } from './pdf';
 import { Type } from './pdftext';
@@ -189,6 +189,16 @@ export class SheetSet {
   /** 고른 대로 놓은 것(sheet.ts fitting). leaves는 survey가 준 것 */
   place(leaves: readonly Leaf[], ask: SheetAsk, watch: Watch): Steps<SetLaid | null> {
     return fitting<SetLaid>(ask, Sheet.feet(this.unit.toMetre), (...p) => this.lay(leaves, watch, ...p));
+  }
+  /** 종이에 놓지 않은 도면들(85차 — DXF). leaves는 survey가 준 것 */
+  *loose(leaves: readonly Leaf[], sized: boolean, watch: Watch): Steps<Dressed[]> {
+    const out: Dressed[] = [];
+    for (const [i, l] of leaves.entries()) {
+      if (!this.seen.get(l)!.sheet) watch.tell(l, i, leaves.length);
+      out.push(yield* (yield* this.sheet(l, watch))!.loose(sized));
+      yield;
+    }
+    return out;
   }
   /** 고른 축척으로 들어가지 않을 때 권할 것(sheet.ts others) */
   other(leaves: readonly Leaf[], ask: SheetAsk, watch: Watch): Steps<{ smaller: SetLaid | null; larger: SetLaid | null }> {

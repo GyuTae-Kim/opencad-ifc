@@ -117,6 +117,7 @@ import { gridAxes, gridCuts } from './griddraw';
 import { joineryMarks, type MarkCounts, type MarkSource } from './joinerymarks';
 import { drawLayers } from './layerdraw';
 import { levelSurvey, type Floors, type LevelCounts } from './levelmarks';
+import { facadeMarks, GROUND, groundLine, sightsOf, tightened } from './facade';
 import { roomDims, type RoomCounts } from './roomdims';
 import { PLAIN, roomSurvey, type Around, type Lettering, type RoomSaid, type TextLine } from './roomtext';
 import { BOX_IDS, PLAN_CUT_HEIGHT, planCutZ, sectionKind } from './section';
@@ -157,6 +158,8 @@ export interface DrawingCounts {
   walls?: { sides: number; values: number; bare: number; loose: number; /** 바깥벽에 닿는 자리를 적지 못한 굽은 안벽(83차 — 있을 때만) */ legs?: number };
   /** 층 높이(73차 — 단면에 치수를 넣을 때만). 세로로 자른 단면이 아니면 null */
   levels?: LevelCounts | null;
+  /** 입면도(85차): 층 높이와 문과 창의 번호(넣을 때만 — 뜻은 levels · marks와 같다. marks의 unseen은 비스듬히 보이거나 반 넘게 가려진 것), 땅 선을 그었는지, 건물에 들지 않아 그리지 않은 요소의 수 */
+  facade?: { levels?: LevelCounts | null; marks?: MarkCounts | null; ground: boolean; out: number };
   /** 천장 설비(78차 — 켰을 때만): 그린 요소와, 겉선이 다른 설비와 꼭 겹쳐 보이지 않는 요소의 수. 무엇이 설비인지 묻지 못했으면 null */
   ceiling?: { drawn: number; same: number; /** 다른 층이나 건물에 적힌 것(79차 — 있을 때만) */ hung?: number } | null;
   /** 천장의 덕트와 관의 크기와 높이(79차 — 켰을 때만) */
@@ -214,6 +217,11 @@ export function levelsText(c: LevelCounts | null, unit: ModelIndexData['lengthUn
   else if (c.marks) out.push(['info', `단면의 바깥에 층 높이 ${fmtCount(c.marks)}개를 넣었습니다.`]);
   else if (!c.unknown && !c.crammed) out.push(['warn', '이 단면에는 높이를 적을 층이 없습니다.']);
   if (c.roofs) out.push(['info', '지붕층의 높이가 없어, 자른 지붕 바닥판의 윗면 높이를 함께 적었습니다.']);
+  return [...out, ...levelNotes(c, unit)];
+}
+/** 층 높이를 놓지 못했거나 파일에 적힌 것과 다를 때의 말들(단면과 입면도) */
+function levelNotes(c: LevelCounts, unit: ModelIndexData['lengthUnit']): ['info' | 'warn', string][] {
+  const out: ['info' | 'warn', string][] = [];
   if (c.odd) out.push(['info', `맨 위층 ${fmtCount(c.odd)}곳은 층고를 넣지 않았습니다. 지붕의 윗면이 평평하지 않거나 높이가 여럿입니다.`]);
   if (c.moved) out.push(['warn', `층 ${fmtCount(c.moved)}개는 파일에 적힌 높이(Elevation)가 층이 놓인 자리와 다릅니다. 도면에는 놓인 자리의 높이를 적었습니다.`]);
   const most = isFoot(unit.toMetre) ? sayer(unit.toMetre, 0)([c.most / unit.toMetre])[0]! : fmtLength(c.most, unit);
@@ -249,6 +257,23 @@ export const marksText = (c: MarkCounts | null): ['info' | 'warn', string][] =>
         ...(c.unseen ? [['info', `이 층의 문과 창 ${fmtCount(c.unseen)}개는 절단 높이에 걸리지 않거나 형상이 없어 도면에 그려지지 않습니다. 번호도 붙이지 않았습니다.`] as ['info', string]] : []),
         ...(c.tight ? [['warn', `문과 창 ${fmtCount(c.tight)}개는 자리가 없어 번호를 붙이지 않았습니다.`] as ['warn', string]] : []),
       ];
+/** 입면도를 저장할 때의 알림들(85차). 넣지 않은 것은 까닭과 수를 말한다 */
+export function facadeText({ levels, marks, ground, out }: NonNullable<DrawingCounts['facade']>, unit: ModelIndexData['lengthUnit']): ['info' | 'warn', string][] {
+  const list: ['info' | 'warn', string][] = [];
+  if (levels?.marks) list.push(['info', '입면도의 바깥에 층 높이와 층 사이의 치수를 넣었습니다.']);
+  else if (levels !== undefined && !levels?.unknown && !levels?.crammed) list.push(['warn', '입면도에 높이를 적을 층이 없습니다.']);
+  if (levels?.crests || levels?.roofs) list.push(['info', '지붕의 높이는 지붕의 윗면에서 잰 값입니다.']);
+  if (levels) list.push(...levelNotes(levels, unit));
+  if (marks === null) list.push(...marksText(null));
+  else if (marks) {
+    list.push(['info', marks.said ? `입면도의 문과 창 ${fmtCount(marks.said)}곳에 창호표와 같은 번호를 붙였습니다.` : '입면도에 번호를 붙일 문과 창이 없습니다.']);
+    if (marks.unseen) list.push(['info', `문과 창 ${fmtCount(marks.unseen)}곳은 비스듬히 보이거나 반 넘게 가려져 번호를 붙이지 않았습니다.`]);
+    if (marks.tight) list.push(['warn', `입면도의 문과 창 ${fmtCount(marks.tight)}곳은 자리가 없어 번호를 붙이지 않았습니다.`]);
+  }
+  if (ground) list.push(['info', '땅은 건물의 맨 앞에서 자른 선으로 그리고, 그 아래로 묻힌 선은 뺐습니다.']);
+  if (out) list.push(['info', `건물에 들지 않은 요소 ${fmtCount(out)}개(대지의 나무와 담 등)는 그리지 않았습니다.`]);
+  return list;
+}
 /** 벽 번호 넣기를 켜고 저장했을 때의 알림들(83차) */
 export const typesText = (c: MarkCounts | null): ['info' | 'warn', string][] =>
   !c
@@ -284,6 +309,7 @@ export const CEILING_TIP = '천장의 설비만 든 파일이면 문서 메뉴�
 /** 치수에 대한 알림들: 치수 넣기를 켰으면 층 평면에는 벽 치수, 단면에는 층 높이(여러 장을 한 파일에 넣으면 둘 다 — 76차). 가장 가까운 값을 적은 것은 켜지 않아도(격자 치수) */
 export const sizesText = (c: DrawingCounts, unit: ModelIndexData['lengthUnit']): ['info' | 'warn', string][] => [
   ...(c.walls ? wallsText(c.walls) : []),
+  ...(c.facade ? facadeText(c.facade, unit) : []),
   ...(c.levels === undefined ? [] : levelsText(c.levels, unit)),
   ...(c.inner ? innerText(c.inner, unit) : []),
   ...(c.wide ? wideText(c.wide) : []),
@@ -1150,16 +1176,24 @@ export async function drawCut(
     const list = planElements(scene.products, scene.meshes, want, layer);
     return F ? turnElements(F, list) : list;
   };
-  const elements = gather(include);
+  const whole = gather(include);
+  const run = pacer(live);
+  // 입면도(85차)의 땅은 가려진 선을 지우는 데 넣지 않고 따로 자른다
+  const built = whole.filter((e) => !cut.facade || !GROUND.test(e.layer));
+  const elements = cut.facade && F ? await run(tightened(built)) : built;
+  if (!elements) return null;
   // 층 높이를 적을 수 있는 단면: 도면의 세로가 모형의 높이다
   const upright = (cut.axis ?? 2) !== 2 && (!F || Math.hypot(F[2]![0]!, F[2]![1]!) < 1e-7);
-  if (F) cut = turnCut(cut, elements);
+  if (F) cut = turnCut(cut, whole);
   const plan = cutPlan(elements, cut);
-  const run = pacer(live);
-  const seen = await run(beyondSteps(elements, cut));
-  if (!seen) return null;
+  const sights = cut.facade && marks ? sightsOf(cut, F, marks) : null;
+  const made = await run(beyondSteps(elements, cut, undefined, undefined, sights?.probes));
+  if (!made) return null;
+  const { sights: spied, ...seen } = made;
   Object.assign(plan, seen);
   const { fills } = seen;
+  const soil = cut.facade && groundLine(plan, whole.filter((e) => GROUND.test(e.layer)), cut);
+  if (soil) plan.facade = true;
   const mute = new Set<number>();
   if (scene.files?.length) {
     plan.files = scene.files;
@@ -1236,7 +1270,7 @@ export async function drawCut(
   const inners = onceEven(function* () {
     return yield* roomDims({ ...plan, fills, grids: cut.grids?.length ? gridAxes(cut.grids, cut) : undefined }, yield* wallsIn(), said_?.list ?? []);
   });
-  const marker = onceEven(() => joineryMarks({ ...plan, fills }, cut, F, marks!, include));
+  const marker = onceEven(() => (soil ? facadeMarks(plan, cut, marks!, sights!, spied ?? new Uint8Array(sights!.probes.at.length / 3), soil.under) : joineryMarks({ ...plan, fills }, cut, F, marks!, include)));
   const typer = onceEven(() => wallMarks({ ...plan, fills }, cut, F, types!, include));
   let heights: ReturnType<typeof levelSurvey> | undefined;
   // 숨긴 이음쇠도 덕트의 끝을 말한다
@@ -1261,14 +1295,15 @@ export async function drawCut(
       const outside = sized && symbols ? yield* walls() : null;
       const made = outside && (yield* outside(out.grids, pen));
       if (made?.sides) out.dims = made;
-      const levels = sized && storeys.length && said?.levels ? (heights ??= levelSurvey(plan, fills, elements, scene.products, layer, said.levels, floors!, cut, digits))(out.grids, pen) : null;
+      const levels = sized && storeys.length && said?.levels ? (heights ??= levelSurvey(plan, fills, soil ? elements.filter((e) => !soil.buried(e)) : elements, scene.products, layer, said.levels, floors!, cut, digits))(out.grids, pen) : null;
       if (levels?.counts.marks) Object.assign(out, { levels: levels.tags, ...(levels.dims.texts.length ? { dims: levels.dims } : {}) });
       const inner = inside && symbols ? yield* (yield* inners())(pen, out.rooms, out.grids) : null;
       if (inner?.dims.texts.length) out.inner = inner.dims;
       const marked = tagged && ceiling ? yield* (yield* tagger())(pen, out) : null;
       yield;
       if (marked?.tags.length) out.tags = marked.tags;
-      const plates = marks && symbols ? yield* (yield* marker())(pen, out) : null;
+      // 입면도에서는 층 높이의 줄도 비킨다
+      const plates = marks && (symbols || cut.facade) ? yield* (yield* marker())(pen, cut.facade ? { dims: levels ? { layer: '', lines: [...levels.dims.lines, ...levels.tags.lines], texts: [...levels.dims.texts, ...levels.tags.texts] } : undefined } : out) : null;
       if (plates?.signs.length) out.signs = plates.signs;
       // 창호의 번호를 먼저 놓고 벽의 번호가 비킨다
       const typed = types && symbols ? yield* (yield* typer())(pen, out) : null;
@@ -1297,11 +1332,12 @@ export async function drawCut(
           ...(ceiling === undefined ? {} : { ceiling }),
           ...(inner ? { inner: inner.counts } : {}),
           ...(marked ? { tags: marked.counts } : {}),
+          ...(cut.facade ? { facade: { ...(sized && floors ? { levels: levels?.counts ?? null } : {}), ...(marks === undefined ? {} : { marks: plates?.counts ?? null }), ground: plan.elements.length > 0, out: cut.facade.out } } : {}),
           ...(marks === undefined || !symbols ? {} : { marks: plates?.counts ?? null }),
           ...(types === undefined || !symbols ? {} : { types: typed?.counts ?? null }),
           ...(((said, kept) => (said || kept ? { wide: { said, kept } } : {}))((made?.sides ? made.wide : 0) + (inner?.counts.wide ?? 0), (made?.kept ?? 0) + (inner?.counts.kept ?? 0))),
           ...(sized && symbols ? { walls: { sides: made?.sides ?? 0, values: made?.texts.length ?? 0, bare: made?.bare ?? 0, loose: made?.loose ?? 0, ...(made?.legs ? { legs: made.legs } : {}) } } : {}),
-          ...(sized && floors && !symbols && (levels || !upright) ? { levels: levels?.counts ?? null } : {}),
+          ...(sized && floors && !symbols && !cut.facade && (levels || !upright) ? { levels: levels?.counts ?? null } : {}),
           ...(met ? { over: { drawn: plan.files!.filter((_, i) => met.has(i + 1)), bare: plan.files!.filter((_, i) => !met.has(i + 1) && !mute.has(i + 1)), mute: plan.files!.filter((_, i) => mute.has(i + 1)) } } : {}),
         },
       };
@@ -1358,6 +1394,8 @@ export interface DxfJob {
   title: { what: string; face?: string; storey?: string; at?: string; turn?: string };
   /** 문 열림과 절단 높이 위의 보·지붕을 더하는 도면(20차 — 층 평면) */
   symbols?: true;
+  /** 입면도(85차 — elevation.ts) */
+  face?: true;
   /** 다른 층에 든 보·지붕을 찾을 범위(21차 — 층 격리가 그대로일 때만) */
   above?: AboveScope;
 }

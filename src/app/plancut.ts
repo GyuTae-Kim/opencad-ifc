@@ -108,6 +108,8 @@ export interface PlanCut {
   files?: readonly string[];
   /** 단면선이 생긴 요소(받은 차례) */
   elements: { id: ExpressId; layer: string; lines: PlanLine[] }[];
+  /** 입면도(85차): 보이는 모서리가 도면의 주된 선이다(종이에서 검게) */
+  facade?: true;
   /** 모든 점의 상자 [minX, minY, maxX, maxY](도면 좌표, 점이 없으면 null) */
   bounds: [number, number, number, number] | null;
   /** 잘린 면의 해치 영역(19차 beyond.ts — 영역마다 바깥 고리, 구멍 고리…: 도면 좌표 x, y 차례) */
@@ -159,6 +161,8 @@ export interface CutOptions {
   grids?: readonly GridLines[];
   /** 비스듬한 평면의 틀(55차 turnedcut.ts — 행마다 틀의 축 하나, 장면 좌표의 단위 벡터). 있으면 z·clip은 이 틀의 좌표이고, dxf.ts cutDxf가 형상을 틀로 옮긴 뒤 자른다 */
   frame?: readonly (readonly number[])[];
+  /** 건물의 밖에서 본 입면도(85차 — facade.ts): 땅 선을 긋고, 층 높이에 처마와 용마루를 더한다. out은 건물에 들지 않아 그리지 않은 요소의 수 */
+  facade?: { out: number };
   /** 이만큼(m) 평면 위로 나온 꼭짓점은 평면에 놓인 것으로 센다(55차 — 돌려 놓은 면이 평면과 겹칠 때 반올림이 가는 조각을 만들지 않게. 틀로 옮긴 것에만) */
   snap?: number;
 }

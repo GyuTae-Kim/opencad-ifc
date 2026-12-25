@@ -172,6 +172,36 @@ describe('종류와 켜', () => {
   });
 });
 /** 줄마다 벽 두 토막 사이를 무엇이 채우는지(84차): 벽의 종류는 줄마다 하나라, 번호의 수가 곧 무리의 수다 */
+describe('문설주 곁의 짧은 토막에만 남은 벽의 번호(85차)', () => {
+  // 가로벽은 문을 빼면 세로벽에 붙은 토막(x 2018.5 ~ 2118.5)만 보이고, 다른 토막은 바깥벽에 묻혔다. 2층은 토막의 왼쪽을 긴 치수선이 지난다(x 2082.5 ~ 2182.5)
+  const house: House = {
+    storeys: [{ name: '1층', z: 0 }, { name: '2층', z: 3200 }],
+    types: [{ name: '긴 벽', layers: [['콘크리트', 148.5]] }, { name: '토막', layers: [['벽돌', 302.5]] }, { name: '두꺼운 벽', layers: [['콘크리트', 362.5]] }, { name: '칸막이', layers: [['석고보드', 100]] }, { name: '둘째 토막', layers: [['벽돌', 257.5]] }],
+    walls: [
+      wall([0, 0], 0, 8160, 148.5, 0), wall([8160, 0], 90, 8540, 148.5, 0), wall([8160, 8540], 180, 8160, 148.5, 0), wall([0, 8540], 270, 8540, 148.5, 0), wall([2267, 118.5], 90, 8421.5, 148.5, 0),
+      wall([0, 6068.5], 0, 2118.5, 302.5, 1, { holes: [[148.5, 1870, 0, 2100]] }),
+      ...[wall([0, 0], 0, 8730, 362.5, 2), wall([8730, 362.5], 90, 9625, 362.5, 2), wall([8730, 10350], 180, 8730, 362.5, 2), wall([0, 9987.5], 270, 9625, 362.5, 2), wall([2282.5, 181.25], 90, 9987.5, 100, 3), wall([362.5, 2662.5], 0, 1850, 257.5, 4, { holes: [[0, 1720, 0, 3000]] })].map((w) => ({ ...w, storey: 1 })),
+    ],
+  };
+  it('벽을 따라 비켜 지시선으로 잇는다. 끝은 도면에 보이는 제 토막에 닿고 어느 벽도 지나지 않으며, 다른 번호의 자리는 그대로다', async () => {
+    const { o, found } = await find(house);
+    const look = async (n: number): Promise<{ counts: unknown; at: (name: string) => number[][]; lead: number[][] }> => {
+      const s = o.index.storeys[n]!;
+      const out = (await jobDxf(hostOf(o), planJob(planCutZ(s, o.index.shift), s.name, o.index.shift, 1e-3, storeyAbove(o.index, o.tree, s.id)), false, true, () => false, { inside: true, walls: true }))!;
+      // 도면층이 벽 번호인 것: 글의 자리와, 점이 둘뿐인 선
+      const parts = out.text.slice(out.text.indexOf('ENTITIES')).split(/\r\n +0\r\n/).filter((e) => e.includes('\r\nIfcWall-IDEN\r\n')).map((e) => ({ kind: e.split('\r\n')[0]!, name: /\r\n +1\r\n([^\r]+)/.exec(e)?.[1], p: [10, 20, 11, 21].map((c) => Number(new RegExp(`\\r\\n +${c}\\r\\n([^\\r]+)`).exec(e)?.[1])) }));
+      return { counts: out.counts.types, at: (name) => parts.filter((e) => e.name === named(found, name).mark).map((e) => (Number.isFinite(e.p[2]!) ? e.p.slice(2) : e.p.slice(0, 2))), lead: parts.filter((e) => e.kind === 'LINE').map((e) => e.p) };
+    };
+    for (const [n, name, said, box, wallX] of [[0, '토막', 2, [2018.5, 6068.5, 2118.5, 6371], 2118.5], [1, '둘째 토막', 3, [2082.5, 2662.5, 2182.5, 2920], 2182.5]] as const) {
+      const { counts, at, lead } = await look(n);
+      expect(counts, name).toMatchObject({ said, tight: 0 });
+      const [[x, y]] = at(name) as [number[]];
+      const ends = lead.filter((l) => [[l[0]!, l[1]!], [l[2]!, l[3]!]].some(([a, b]) => a! >= box[0] - 0.5 && a! <= box[2] + 0.5 && b! >= box[1] - 0.5 && b! <= box[3] + 0.5));
+      expect([ends.length, x! < box[0], Math.hypot(x! - box[0], y! - box[1]) < 2500, ends.flatMap((l) => [l[0]!, l[2]!]).every((v) => v <= wallX + 0.5)], `${name} ${JSON.stringify([x, y, lead])}`).toEqual([1, true, true, true]);
+    }
+  });
+});
+
 describe('문이나 창을 사이에 두고 따로 그린 벽의 번호', () => {
   it('비스듬히 맞댄 끝도 두께보다 길어 벽의 면으로 본다. 지시선이 닿을 두 면의 가운데는 그 끝에서도 벽을 벗어나지 않는다', () => {
     // 두께 0.239, 안쪽 0.765 · 바깥 1.015, 한 끝은 0.25를 비스듬히 깎은 토막. 깎은 변(0.346)의 가운데에서 두께만큼 들어가면 바깥 면을 53 mm 벗어난다

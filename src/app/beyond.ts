@@ -339,6 +339,15 @@ const SEG = 6;
 
 type Beyond = Required<Pick<PlanCut, 'fills' | 'beyond'>>;
 
+/** 요소의 면이 어디에서 보이는지 물을 점들(85차 입면도의 창호 번호): 요소마다의 열쇠(key — 부품도 제 것으로), 점마다 물을 열쇠와 장면의 도면 축 좌표 */
+export interface Probes {
+  key: (id: ExpressId) => number | undefined;
+  /** key, u, v 차례 */
+  at: readonly number[];
+}
+/** 점마다: 그 자리에 제 면이 없음 · 다른 것에 가려짐 · 보임 */
+export const [NOWHERE, COVERED, IN_SIGHT] = [0, 1, 2] as const;
+
 /** beyondSteps를 끝까지 한 번에 */
 export function lookBeyond(elements: readonly CutElement[], opts: CutOptions): Beyond {
   return toEnd(beyondSteps(elements, opts));
@@ -348,9 +357,10 @@ export function lookBeyond(elements: readonly CutElement[], opts: CutOptions): B
  * 보이는 요소의 해치 영역과 너머 모서리(PlanCut의 fills·beyond — 도면 좌표). opts는 cutPlan에 준 것 그대로.
  * 요소마다 모서리를 잇는다(차례는 받은 요소 차례). 요소·모서리 묶음마다 쉴 자리를 내어(yield) 부르는 쪽이 나눠 돌릴 수 있다.
  * only를 주면 그 요소들만 너머 모서리를 그리고 가린다(20차 층 평면 절단 높이 위의 보·지붕 — 다른 요소는 잘린 면과 단면선만 가린다).
+ * probes(85차)를 주면 그 점들에서 저마다의 면이 보이는지도 답한다(sights). 일의 양: 점마다 그 칸의 삼각형의 수
  * veil(21차)은 only에 더해 뒤를 가리기만 하는 요소들(모서리는 그리지 않고 겹친 선을 고를 때도 빼 둔다 — 층 사이의 바닥 슬래브)
  */
-export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, only?: ReadonlySet<ExpressId>, veil?: ReadonlySet<ExpressId>): Paced<Beyond> {
+export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, only?: ReadonlySet<ExpressId>, veil?: ReadonlySet<ExpressId>, probes?: Probes): Paced<Beyond & { sights?: Uint8Array }> {
   const axis = opts.axis ?? 2;
   const side = cutSide(opts);
   const [ua, va] = DRAWING_AXES[axis]!;
@@ -364,6 +374,9 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
 
   const fills: Required<PlanCut>['fills'] = [];
   const tris: number[] = [];
+  /** 삼각형의 요소의 열쇠(probes를 줄 때만) */
+  const whose: (number | undefined)[] = [];
+  let whom: number | undefined;
   const segs: number[] = [];
   /** 모서리의 요소(−1 = 단면선 — 겹친 모서리를 빼기만 한다) */
   const owner: number[] = [];
@@ -384,6 +397,7 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
     const ccw = nd > 0;
     nd /= l;
     tris.push(u0, v0, ...(ccw ? [V[b]!, V[b + 1]!, V[c]!, V[c + 1]!] : [V[c]!, V[c + 1]!, V[b]!, V[b + 1]!]), nu, nv, nd, nu * u0 + nv * v0 + nd * d0, near);
+    if (probes) whose.push(whom);
   };
   /** 모서리 하나: 남긴 쪽(d ≥ 0)·상자 안으로 자르고, 보는 방향으로 선 것(점으로 보임)은 뺀다 */
   const addSeg = (el: number, u0: number, v0: number, d0: number, u1: number, v1: number, d1: number): void => {
@@ -448,6 +462,7 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
   const gentle = new Map<Float32Array, number[]>();
   for (const n of kept) {
     yield;
+    whom = probes?.key(elements[n]!.id);
     for (const m of elements[n]!.meshes) {
       const V = project(m, m.positions, axis, ua, va, z, side);
       const I = m.indices;
@@ -493,6 +508,29 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
   }
 
   const lists: (readonly number[])[] = [];
+  const sights = probes && new Uint8Array(probes.at.length / 3);
+  for (let i = 0; sights && i < sights.length; i++) {
+    if (i % 1024 === 1023) yield;
+    const [key, u, v] = [probes!.at[i * 3]!, probes!.at[i * 3 + 1]!, probes!.at[i * 3 + 2]!];
+    if (!(u >= box[0] && u <= box[2] && v >= box[1] && v <= box[3])) continue;
+    lists.length = 0;
+    walls.along(u, v, u, v, lists);
+    let [own, other] = [Infinity, Infinity];
+    ascending(lists, (r) => {
+      const w = front[r]! * TRI;
+      if (tris[w + 10]! > own) return true;
+      for (let e = 0; e < 3; e++) {
+        const [p, q] = [w + e * 2, w + ((e + 1) % 3) * 2];
+        if ((tris[q]! - tris[p]!) * (v - tris[p + 1]!) - (tris[q + 1]! - tris[p + 1]!) * (u - tris[p]!) < 0) return false;
+      }
+      const d = (tris[w + 9]! - tris[w + 6]! * u - tris[w + 7]! * v) / tris[w + 8]!;
+      if (d < -EPS) return false;
+      if (whose[front[r]!] === key) own = Math.min(own, d);
+      else other = Math.min(other, d);
+      return false;
+    });
+    sights[i] = own === Infinity ? NOWHERE : other < own - EPS ? COVERED : IN_SIGHT;
+  }
   /** 지금 보는 것이 가리는 구간 [a, b]를 여유 f(t)가 lim보다 큰 데로 좁힌다(판단은 lim, 끊는 자리는 f = 0) */
   let a = 0, b = 1;
   const narrow = (f0: number, f1: number, lim: number): boolean => {
@@ -617,5 +655,5 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
     }
   }
   if (current >= 0) flush(current);
-  return { fills, beyond };
+  return { fills, beyond, ...(sights ? { sights } : {}) };
 }
