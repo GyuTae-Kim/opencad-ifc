@@ -144,7 +144,7 @@ function circleOf(ring: readonly P2[]): { at: P2; r: number } | null {
 }
 
 /** 요소가 곧게 뻗었다고 볼 수 있는 쪽들(맨 위 주석 「곧은 것」) */
-function prismsOf(e: CutElement): Prism[] {
+export function prismsOf(e: CutElement): Prism[] {
   const { P, T } = soup(e);
   const at = (i: number): V3 => [P[i]!, P[i + 1]!, P[i + 2]!];
   const faces: { n: V3; area: number; v: number[] }[] = [];
@@ -226,7 +226,7 @@ function prismAlong(P: Float64Array, faces: readonly { n: V3; area: number; v: n
 }
 
 /** 가까이(as 안) 놓인 점을 찾는 칸들 */
-class Spots {
+export class Spots {
   private readonly bins = new Map<string, number[]>();
   private readonly points: V3[] = [];
   constructor(private readonly as: number) {}

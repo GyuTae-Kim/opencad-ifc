@@ -13,7 +13,7 @@
  * - 일의 양: 요소의 수, 겹친 격자의 축 × 앞 파일들의 축
  */
 import type { Mesh3d } from 'opencad-viewer3d';
-import { TREE_SPACE, type DeckList, type DrawnLayers, type ExpressId, type FrameList, type GridLines, type Joinery, type JoineryList, type LapSolid, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList, type ShapeQuantity, type StairFact, type WallList, type WallShape } from '../contracts';
+import { TREE_SPACE, type DeckList, type DrawnLayers, type ExpressId, type FrameList, type GridLines, type Joinery, type JoineryList, type LapSolid, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList, type ServiceList, type ShapeQuantity, type StairFact, type WallList, type WallShape } from '../contracts';
 import { into, sameLevel, seated, seatedBox, type Box, type Frame } from './align';
 import type { ModelClient, Watch } from './client';
 import { gridsOn } from './gridlayer';
@@ -27,7 +27,7 @@ type Storey = ModelIndexData['storeys'][number];
 export interface Draft {
   name: string;
   tree: TreeModel;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'densities' | 'measure' | 'solids'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'services' | 'densities' | 'measure' | 'solids'>;
   index: Pick<ModelIndexData, 'storeys' | 'grids'>;
   /** 파일에 적힌 자리의 그물과 상자(실까지)와, 거기서 지금 자리로 */
   raw: { meshes: readonly Mesh3d[]; boxes: ReadonlyMap<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }> };
@@ -217,6 +217,15 @@ export class DrawFiles {
   /** 파일마다의 계단과 경사로에 적힌 것(92차. 번호는 그 파일의 것). 워커가 멈춘 파일은 null */
   stairs(): Promise<(StairFact[] | null)[]> {
     return Promise.all(this.now.files.map(({ client }) => client.stairs().catch(() => null)));
+  }
+
+  /** 파일마다의 설비(94차 — 관의 두 끝은 맞춘 자리로. 번호는 그 파일의 것). 워커가 멈춘 파일은 null */
+  services(watch: Watch): Promise<(ServiceList | null)[]> {
+    return Promise.all(this.now.files.map(async ({ client, at }) => {
+      const got = await client.services(watch).catch(() => null);
+      const seat = (p: readonly number[]): [number, number, number] => into(at, p) as [number, number, number];
+      return got && { ...got, services: got.services.map((s) => (s.shape?.ends ? { ...s, shape: { ...s.shape, ends: [seat(s.shape.ends[0]), seat(s.shape.ends[1])] } } : s)) };
+    }));
   }
 
   /** 파일마다의 모든 요소의 도면 번호와, 재질의 밀도(93차 물량 내역서). 워커가 멈춘 파일은 null */

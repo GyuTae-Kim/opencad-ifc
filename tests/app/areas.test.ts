@@ -3,14 +3,15 @@
  * 도형만 넣는 것은 형상을 만들지 않아 빠르다. 파일부터 가는 길은 층마다 다른 꼴을 넣은 한 파일로 본다. 창은 planmore.test.ts
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { measureOf, outlineFloor, type Body } from '../../src/app/areagauge';
+import { fellShort, measureOf, outlineFloor, type Body } from '../../src/app/areagauge';
+import { loopArea } from '../../src/app/beyond';
 import { areasMade } from '../../src/app/areadlg';
 import type { AreasFound } from '../../src/app/areajobs';
 import type { BoardMade } from '../../src/app/boarddlg';
 import { Counted } from '../../src/app/cutjobs';
 import { boardPdf } from '../../src/app/joinerydlg';
 import { Type } from '../../src/app/pdftext';
-import { areaOf, loopsIn, outlineOf, segsOf } from '../../src/app/planarea';
+import { areaOf, Cover, loopsIn, outlineOf, segsOf } from '../../src/app/planarea';
 import { toEnd } from '../../src/app/plancut';
 import { drive } from '../../src/app/sheetset';
 import { floorDiff } from '../../src/app/tablediff';
@@ -85,6 +86,46 @@ const SITE = siteIfc(
   },
   { turn: 20, at: [50000, 70000, 0] },
 );
+
+it('바닥판의 곧은 변이 조금 기운 벽에 못 미친 틈은 뚫린 데가 아니다. 진짜 샤프트는 겉모습이 비슷해도 뚫린 데다(94차)', () => {
+  // 벽의 안쪽 면은 y = 0의 아래로 조금 꺾여 있고, 바닥판은 y = 0에서 끝난다. 답은 그림에서 바로 안다
+  const at = (loop: number[][], deck: number[][][], walls: number[][][]): boolean => {
+    const cover = (l: number[][][]): Cover => new Cover(l.flatMap((p) => segsOf(p.flat())));
+    return fellShort({ loops: [loop.flat()], area: loopArea(loop.flat()) }, cover(deck), cover(walls));
+  };
+  const wall = (...p: number[][]): number[][] => [[-50, -50], [50, -50], [50, p.at(-1)![1]!], ...p.slice().reverse(), [-50, p[0]![1]!]];
+  const kink = wall([0, 0], [4, -0.14], [10, 0]);
+  const deck = [[-50, 0], [50, 0], [50, 50], [-50, 50]];
+  const hole = (x: number, y: number, w: number, d: number): number[][] => box(x, y, w, d).reverse();
+  expect([
+    // 꺾인 벽 하나, 그 사이의 칸막이로 나뉜 토막, 발코니에서 끊긴 것, 한쪽으로만 벌어진 것
+    at([[0, 0], [4, -0.14], [10, 0]], [deck], [kink]),
+    at([[2, -0.07], [4, -0.14], [6, -0.0933], [6, 0], [2, 0]], [deck], [kink, box(1.9, -1, 0.1, 3), box(6, -1, 0.1, 3)]),
+    at([[2, -0.07], [4, -0.14], [10, 0], [2, 0]], [deck, box(-50, -1, 52, 1)], [kink]),
+    at([[0, 0], [10, -0.17], [10, 0]], [deck], [wall([0, 0], [10, -0.17]), box(10, -1, 0.1, 3)]),
+  ]).toEqual([true, true, true, true]);
+  expect([
+    // 기운 벽에 붙여 파낸 것, 바닥판 속의 것, 방 구석의 것
+    at([[1, -0.035], [2.5, -0.0875], [2.5, 0.2], [1, 0.2]], [deck, hole(1, 0, 1.5, 0.2)], [kink]),
+    at([[1, 1], [2, 1], [2, 1.3], [1, 1.3]], [deck, hole(1, 1, 1, 0.3)], [kink]),
+    at([[0, 0], [0.5, -0.0175], [0.5, 0.25], [0, 0.25]], [deck, hole(0, 0, 0.5, 0.25)], [kink, box(-0.1, -1, 0.1, 3)]),
+    // 벽 끝에서 끝까지 곧게 남긴 얕은 홈, 30 cm보다 깊은 것
+    at([[0, -0.15], [2, -0.15], [2, 0], [0, 0]], [deck], [wall([0, -0.15], [2, -0.15]), box(-0.1, -1, 0.1, 3), box(2, -1, 0.1, 3)]),
+    at([[0, 0], [4, -0.35], [10, 0]], [deck], [wall([0, 0], [4, -0.35], [10, 0])]),
+  ]).toEqual([false, false, false, false, false]);
+});
+
+it('기운 벽에 못 미친 틈은 빼지 않고 비고에 적는다(94차)', async () => {
+  // 앞 벽만 4 m에서 14 cm 밖으로 꺾였다: 틈은 두께 0.1 m를 뺀 삼각형이고, 가장 깊은 데가 4 cm다. 뒤쪽 벽에는 0.3 m² 샤프트를 파냈다
+  const front: P2[][] = [[[0, 0], [8000, -280], [8000, -180], [0, 100]], [[8000, -280], [20000, 0], [20000, 100], [8000, -180]]];
+  const o = await opened(siteIfc({ storeys: [{ name: '1층', z: 0 }], blocks: [...[...front, box(0, 9900, 20000, 100), box(0, 100, 100, 9800), box(19900, 100, 100, 9800)].map((r) => ({ storey: 0, ring: r })), slab(0, box(0, 0, 20000, 10000), { voids: [box(9000, 9700, 1500, 250)] })] }));
+  const found = (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).areas(() => false))!;
+  o.c.dispose();
+  const [f] = found.floors;
+  expect([f!.voids!.map((v) => Number(v.area.toFixed(2))), f!.slips.length]).toEqual([[0.3], 1]);
+  const { board } = areasMade(found, o.index.lengthUnit) as BoardMade;
+  expect(board.csv().flat().join()).toMatch(/뚫린 데 1곳 0\.3 m² · 바닥판이 기운 벽에 못 미친 틈 1곳 1\.\d+ m²는 빼지 않음/);
+});
 
 describe('파일에서', () => {
   let o: Opened;

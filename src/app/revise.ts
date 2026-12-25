@@ -13,6 +13,7 @@ import { areasMade } from './areadlg';
 import type { AreaBoard } from './areasheet';
 import { billMade } from './billdlg';
 import { decksMade } from './deckdlg';
+import { servicesMade } from './servicedlg';
 import type { DrawingCounts } from './dxf';
 import { framesMade } from './framedlg';
 import type { WallView } from './interior';
@@ -32,9 +33,9 @@ import { billDiff, floorDiff, joineryCsv, kindDiff, marksOver, roomDiff, type Cs
 import { viewTraces } from './viewdiff';
 import { wallsMade } from './walldlg';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
-export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
+export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
 const marked = (of: ReadonlyMap<ExpressId, { mark: string }>): Map<ExpressId, string> => new Map([...of].map(([id, k]) => [id, k.mark]));
 const board = (made: BoardMade | { why: string }): BoardMade['board'] | null => ('why' in made ? null : made.board);
@@ -88,8 +89,11 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     // 겹친 파일의 층은 두 판에서 같은 것이다
     return floorDiff(a!, b!, (floor) => (floor.includes(':') ? floor : ((old) => (old ? String(old) : undefined))(rev.pairs.get(Number(floor)))));
   }
-  if (which === 'bill') {
-    const got = await both(async (c, h) => ((f) => f && { board: ((m) => ('why' in m ? null : m.board))(billMade(f, unit, h.over)) })(await c.bill(stopped)));
+  if (which === 'bill' || which === 'services') {
+    const got = await both(async (c, h) => {
+      const made = which === 'bill' ? ((f) => f && billMade(f, unit, h.over))(await c.bill(stopped)) : ((f) => f && servicesMade(f, unit, h.over))(await c.services(stopped));
+      return made && { board: 'why' in made ? null : made.board };
+    });
     if (!got) return null;
     const [a, b] = got.map(({ board: x }) => (x ? x.rows.map((r) => ({ key: r.key, name: x.nameOf(r), amounts: r.lines.map((l): [string, number] => [x.kindOf(l.measure), l.total]) })) : []));
     return { ...billDiff(a!, b!), aside: true };

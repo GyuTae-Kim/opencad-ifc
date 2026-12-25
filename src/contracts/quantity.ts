@@ -296,6 +296,58 @@ export interface StairFact {
   up: ExpressId;
   said: StairSaid;
 }
+/** 설비의 갈래(94차 설비 물량표): 배관 · 덕트 · 전선관과 케이블 트레이 · 케이블 · 갈래를 모르는 관 · 이음쇠 · 밸브와 기구와 장비 · 관을 덮은 보온과 피복 */
+export type ServiceKind = 'pipe' | 'duct' | 'carrier' | 'cable' | 'flow' | 'fitting' | 'device' | 'cover';
+/** 설비 하나에 적힌 것(src/ifc/model/services.ts — m · m²) */
+export interface ServiceFact {
+  id: ExpressId;
+  kind: ServiceKind;
+  /** IFC 클래스. IFC2X3의 IfcFlowSegment처럼 갈래가 없으면 타입에서 읽은 것이다 */
+  cls: string;
+  /** 종류(PredefinedType. USERDEFINED면 사용자가 적은 글, 없으면 빈 글)와 타입의 이름 */
+  pre: string;
+  type: string;
+  materials: string[];
+  /** 든 계통의 이름들(이름이 없는 계통은 빈 글). 아무 데도 적히지 않았으면 빈 줄이다 */
+  systems: string[];
+  /** 길이 · 바깥 겉넓이 · 바깥 지름 · 호칭 크기(지름, 또는 폭과 높이) */
+  said: { long?: number; area?: number; outer?: number; nominal?: number[] };
+  /** 포트의 수와, 그 가운데 다른 포트와 이어진 수. 포트가 적혀 있지 않으면 없다 */
+  ports?: [all: number, joined: number];
+  /** 포트로 이어진 요소들과, 이것이 덮은 것 */
+  mates?: ExpressId[];
+  hosts?: ExpressId[];
+}
+/** 관의 단면: 원 · 네모 · 타원 덕트 · 속이 트였거나 여러 토막인 것(트레이) · 그 밖 */
+export type RunForm = 'round' | 'rect' | 'oval' | 'open' | '';
+/** 관이나 덕트나 보온 하나를 형상에서 잰 것(src/app/rungauge.ts — m) */
+export interface ServiceShape {
+  /** 재지 못한 까닭(사전 열쇠) */
+  why?: string;
+  form?: RunForm;
+  /** 바깥의 폭과 높이(원이면 둘 다 지름. 곧게 선 것은 긴 쪽이 폭이다) */
+  w?: number;
+  h?: number;
+  /** 바깥 둘레. 트인 단면에는 없다 */
+  rim?: number;
+  /** 속이 빈 것의 고른 두께 */
+  wall?: number;
+  /** 단면의 가운데를 따라 잰 길이와 두 끝(장면 좌표) */
+  long?: number;
+  ends?: [[number, number, number], [number, number, number]];
+  /** 굽은 것: 길이는 굽은 선을 따라 잰 것이다 */
+  bent?: true;
+  /** 단면이 달라지는 것: 가장 작은 데의 폭과 높이 */
+  varies?: [w: number, h: number];
+  /** 속이 찬 상자라 어느 쪽이 길이인지 근거가 없다: 훨씬 긴 쪽으로 보았거나(long), 그런 쪽도 없다(none) */
+  guess?: 'long' | 'none';
+  /** 단면보다 짧은 속이 찬 상자라 파일이 단면을 민 쪽을 길이로 본 것 */
+  short?: true;
+}
+export interface ServiceList {
+  services: (ServiceFact & { shape?: ServiceShape })[];
+  areaUnit: { symbol: string; toSI: number };
+}
 /** 아직 다 셈하지 못했다 — 같은 질의를 다시 보내면 이어서 셈한다(사이사이 다른 질의가 끼어든다) */
 export interface Measuring {
   measured: number;

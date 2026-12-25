@@ -3,6 +3,7 @@
  *
  * - 층의 것: 그 층에 든 것 가운데 절단 높이(바닥 + 1.2 m)에 걸친 것. 다른 층에 든 벽도 이 층의 바닥(0.3 m 위까지)부터 2 m 위까지 걸쳐 있으면 넣는다(여러 층을 지나는 벽). 반 층 어긋난 옆 층의 벽은 그래서 들지 않는다
  * - 뚫린 데: 안쪽 면 안에서 이 층의 바닥판도 벽도 없는 데(계단 · 샤프트 · 두 층 높이의 방). 바닥판은 윗면이 층의 바닥에서 0.9 m 아래 ~ 0.6 m 위에 있는 것이다. 0.1 m²가 안 되거나 폭이 5 cm가 안 되는 틈은 빼지 않는다(배관이 지나는 구멍, 벽과 바닥판의 틈).
+ *   바닥판의 가장자리가 조금 기운 벽에 못 미쳐 남은 30 cm보다 얕은 틈도 빼지 않고 따로 말한다(94차 — areagauge.ts fellShort).
  *   바닥판이 안쪽의 1할도 덮지 않으면 바닥판을 그리지 않은 층이라 뚫린 데를 말하지 않는다(null)
  * - 안마당: 벽으로 둘린 방 가운데 그 위에 바닥판 · 지붕 · 유리 천장이 1할도 없는 데. 모든 방이 그러면 지붕을 그리지 않은 것으로 보고 방으로 센다
  * - 벽이 둘러싸지 않은 데는 넓이에 넣지 않고 따로 준다: 외곽선 밖의 이 층 바닥판(발코니 · 테라스 · 바깥 계단참)과, 바로 위층의 외곽선 밑인데 이 층의 벽 밖인 데(필로티)
@@ -16,7 +17,7 @@ import { pacer } from './dxf';
 import type { JoineryFloor } from './joinery';
 import { cutEdges, fileOf, joinSegments, joinTol, planElements, straddles, type CutElement, type Paced } from './plancut';
 import { cutRegions } from './beyond';
-import { measureOf, NONE, outlineFloor, patchesOf, type AreaWhy, type Body, type FloorOutline, type Patch } from './areagauge';
+import { fellShort, measureOf, NONE, outlineFloor, patchesOf, type AreaWhy, type Body, type FloorOutline, type Patch } from './areagauge';
 import { areaOf, Cover, lengthOf, loopsIn, outlineOf, segsOf, shadowIn, type Loops, type Segs } from './planarea';
 import type { RoomIn } from './roomgauge';
 import { roomsIn } from './roomjobs';
@@ -33,6 +34,8 @@ export interface AreaFloor extends Omit<FloorOutline, 'lines'> {
   /** 뚫린 데들과, 작아서 빼지 않은 구멍의 수. 바닥판을 그리지 않은 층이면 null */
   voids: readonly Patch[] | null;
   small: number;
+  /** 바닥판의 가장자리가 조금 기운 벽에 못 미쳐 남은 틈들. 뚫린 데로 세지 않는다(94차) */
+  slips: readonly Patch[];
   /** 벽 밖의 바닥판, 위층 밑의 벽 밖 */
   outside: readonly Patch[];
   under: readonly Patch[];
@@ -112,6 +115,8 @@ function* gaugeFloors(floors: readonly { floor: JoineryFloor; solids: CutElement
       const laid = yield* outlineOf([inner, slabs], (has) => has(0) && has(1));
       if (laid && areaOf(laid) >= 0.1 * areaOf(inner)) voids = yield* patches([inner, slabs, walls], (has) => has(0) && !has(1) && !has(2));
     }
+    // 벽만 조금 꺾이고 바닥판은 곧은 데의 틈은 뚫은 것이 아니다
+    const slips = voids?.list.length ? ((a, b) => voids.list.filter((v) => fellShort(v, a, b)))(new Cover(slabs), new Cover(walls)) : [];
     const filled = fine ? yield* outlineOf([outer, walls], (has) => has(0) && has(1)) : null;
     const within = new Cover(outer);
     const astray = fine
@@ -133,8 +138,9 @@ function* gaugeFloors(floors: readonly { floor: JoineryFloor; solids: CutElement
       lines: fine ? o.lines : NONE,
       sizes: fine ? o.lines.map(measureOf) : null,
       walls: filled ? areaOf(filled) : 0,
-      voids: voids?.list ?? null,
+      voids: voids && voids.list.filter((v) => !slips.includes(v)),
       small: voids?.small ?? 0,
+      slips,
       outside: fine || o.why === 'none' ? (yield* patches([outer, slabs], (has) => !has(0) && has(1))).list : [],
       under: [],
       rooms: rooms.map(({ room, area }) => ({ room, area })),

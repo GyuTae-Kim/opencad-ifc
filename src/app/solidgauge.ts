@@ -285,7 +285,7 @@ export function across(m: Readonly<V3>): [V3, V3] {
 }
 
 /** 삼각형 넓이로 저울질한 법선들의 퍼짐. keep이 고른 삼각형만 */
-function spread(soups: readonly Float64Array[], keep: (n: V3) => boolean): number[] {
+export function spread(soups: readonly Float64Array[], keep: (n: V3) => boolean): number[] {
   const M = [0, 0, 0, 0, 0, 0];
   for (const P of soups)
     for (let o = 0; o < P.length; o += 9) {

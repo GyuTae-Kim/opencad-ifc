@@ -9,18 +9,21 @@
  * - 파일의 수량과 견주는 것은 뜻이 같은 것만이다(buildingSMART IFC4.3의 Qto_ 여섯 세트를 직접 읽음). 1%보다 많이 다르면 「다름」 — 어느 쪽이 맞는지는 말하지 않는다
  */
 import { UNNAMED_LAYER } from '../contracts';
-import type { DeckList, DeckShape, DrawnLayers, EntityStore, ExpressId, FrameFact, FrameList, FrameShape, LapSolid, MaterialSplit, Measuring, OverlapRows, ProductJob, ShapeKey, ShapeMatch, ShapeOverlap, ShapePath, ShapeQuantity, WallFact, WallList, WallShape } from '../contracts';
+import type { DeckList, DeckShape, DrawnLayers, EntityStore, ExpressId, FrameFact, FrameList, FrameShape, LapSolid, MaterialSplit, Measuring, OverlapRows, ProductJob, ShapeKey, ShapeMatch, ServiceFact, ServiceList, ServiceShape, ShapeOverlap, ShapePath, ShapeQuantity, WallFact, WallList, WallShape } from '../contracts';
 import { finish, type Shape, shapeOf } from '../app/clashgeom';
 import { gaugeDeck } from '../app/deckgauge';
 import { gaugeFrame } from '../app/framegauge';
 import { type Cuts, type Kin, lapVolumes, moveCuts } from '../app/lapvolume';
 import { CUT_WHY } from '../app/layersplit';
+import { gaugeRun, type RunHint } from '../app/rungauge';
 import { blank, closed, contact, type Gauge, type GaugeKind, gaugeShape, KEYS, overlaps, WHY } from '../app/solidgauge';
 import { closeBy, placeOf, type Prints, shapePrint } from '../ifc/compare';
 import { buildProducts, extrusionOf, type GeomOptions, planProductJob, productBody, resetGeometrySession } from '../ifc/geom';
+import { diskOf } from '../ifc/geom/disk';
 import { type MaterialForm, materialForm, type MaterialName, materialSet, modelUnits, type PathValue, propEntry, setShapeValues, type UnitInfo, wholeOf } from '../ifc/model';
 import { deckFacts } from '../ifc/model/decks';
 import { frameFacts } from '../ifc/model/frames';
+import { portsBy, serviceFacts } from '../ifc/model/services';
 import { attr, idsOf, isA, ref, refs, textAttr, withUnit } from '../ifc/model/util';
 import { piecesOf, wallFacts } from '../ifc/model/walls';
 import { aspectPieces, type Cut, cutKey, cutMaterials, cutPlain, faced, type Laid, type Piece, topLayer, upOf } from './materialcut';
@@ -29,6 +32,8 @@ import { aspectPieces, type Cut, cutKey, cutMaterials, cutPlain, faced, type Lai
 const ROUND = 128;
 /** 기둥과 보가 서로 겹친 데를 셈할 때의 것(86차 — 넓이가 1%쯤 작다)과, 삼각형이 이보다 적으면 다시 짓지 않는 수 */
 const COARSE = 24;
+/** 관의 단면을 볼 때의 것(94차). 지름은 꼭짓점이 놓인 원에서 읽으므로 성겨도 같다 */
+const TUBE = 64;
 const PLAIN = 64;
 /** 한 번에 셈하는 시간(ms) — 사이사이 다른 질의가 끼어든다 */
 const STEP_MS = 200;
@@ -69,6 +74,8 @@ interface Held {
   from: V3;
   of?: number[];
 }
+/** 잰 관과, 그 좌표에 더하면 장면 좌표가 되는 자리 */
+type RunSeat = ServiceShape & { at: V3 };
 type V3 = [number, number, number];
 const plus = (a: Readonly<V3>, b: Readonly<V3>, k = 1): V3 => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
 
@@ -91,6 +98,8 @@ export class QuantityBook {
   private framing: { facts: FrameFact[]; out: FrameShape[]; run: Generator<void, FrameShape> | null; twins: Map<string, { made: FrameShape; spot: V3 }> } | null = null;
   /** 바닥과 지붕과 천장도(88차) */
   private decking: (ReturnType<typeof deckFacts> & { out: DeckShape[]; run: Generator<void, DeckShape> | null; twins: Map<string, { made: DeckShape; spot: V3 }> }) | null = null;
+  /** 관과 덕트와 보온도(94차). ends는 형상의 좌표 그대로다(at을 더하면 장면 좌표) */
+  private piping: { facts: ServiceFact[]; out: (ServiceShape | undefined)[]; ports: Map<ExpressId, ExpressId[]>; run: Generator<void, RunSeat> | null; twins: Map<string, { made: RunSeat; spot: V3 }> } | null = null;
   private readonly added: ReadonlySet<ExpressId>;
 
   constructor(
@@ -491,6 +500,64 @@ export class QuantityBook {
     yield;
     const g = yield* gaugeDeck(full, net, sum > 0 ? sum : undefined);
     return { solids: net.soups, at: plus(opts.shift, this.geom.shift, -1), ...(net.vol === undefined ? {} : { volume: net.vol }), ...g };
+  }
+  /** 파일의 모든 설비에 적힌 것과, 관 · 덕트 · 보온의 형상을 잰 것(94차 — 설비 물량표). walls처럼 나눠 셈한다. 이음쇠와 기구는 형상을 만들지 않는다. 일의 양: 관마다 형상 한 번과 단면을 자르는 셈(rungauge.ts) */
+  services(ms = STEP_MS): Measuring | ServiceList {
+    const { store } = this;
+    const end = performance.now() + ms;
+    const now = (this.piping ??= { facts: serviceFacts(store), out: [], ports: portsBy(store), run: null, twins: new Map<string, { made: RunSeat; spot: V3 }>() });
+    const { facts, out } = now;
+    for (let moved = false; out.length < facts.length; moved = true) {
+      if (moved && performance.now() > end) return { measured: out.length, of: facts.length };
+      const fact = facts[out.length]!;
+      if (fact.kind === 'fitting' || fact.kind === 'device') {
+        out.push(undefined);
+        continue;
+      }
+      now.run ??= this.runOnce(fact, now.ports.get(fact.id) ?? [], now.twins);
+      const r = now.run.next();
+      if (!r.done) continue;
+      const { at, ends, ...shape } = r.value;
+      out.push({ ...shape, ...(ends ? { ends: ends.map((p) => plus(p, at)) as [V3, V3] } : {}) });
+      now.run = null;
+    }
+    this.piping = null;
+    const { symbol, toSI } = this.unit('face');
+    return { services: facts.map((f, i) => ({ ...f, ...(out[i] ? { shape: out[i] } : {}) })), areaUnit: { symbol, toSI } };
+  }
+  private runOnce({ id, said }: ServiceFact, ports: readonly ExpressId[], twins: Map<string, { made: RunSeat; spot: V3 }>): Generator<void, RunSeat> {
+    // 포트 둘을 이은 벡터: 셋이 넘거나 자리가 적혀 있지 않으면 쓰지 않는다
+    const [a, b] = ports.length === 2 ? ports.map((p) => (ref(attr(this.store, p, 'ObjectPlacement')) ? this.spot(p) : null)) : [];
+    const port = a && b ? plus(b, a, -1) : undefined;
+    return this.once(id, `${port?.map((v) => v.toFixed(5)).join() ?? ''} ${said.long?.toFixed(5) ?? ''}`, twins, () => this.runShape(id, port, said.long));
+  }
+  private *runShape(id: ExpressId, port: V3 | undefined, long: number | undefined): Generator<void, RunSeat> {
+    const none = (why: string): RunSeat => ({ why, at: [0, 0, 0] });
+    const { own, opts, gather } = this.gatherer(id, TUBE);
+    if (!own.length) return none(WHY.none);
+    // 옆에 낸 구멍은 길이도 단면도 바꾸지 않는다
+    const full = gather(true);
+    const made = full.why ? gather(false) : full;
+    if (made.why || !made.job) return none(WHY[made.why ?? 'none']);
+    const shape = yield* shapeOf(made.pieces);
+    if (!shape.tris) return none(WHY.none);
+    const at = plus(opts.shift, this.geom.shift, -1);
+    const disk = own[0] === id ? diskOf(this.store, id, opts) : null;
+    if (disk?.bent) return { at, form: 'round', w: disk.outer, h: disk.outer, rim: Math.PI * disk.outer, ...(disk.inner ? { wall: (disk.outer - disk.inner) / 2 } : {}), long: disk.long, bent: true };
+    const { world: m } = made.job;
+    const turn = ([x, y, z]: Readonly<V3>): V3 => ((d) => ((l) => d.map((v) => v / l) as V3)(Math.hypot(...d) || 1))([0, 1, 2].map((k) => m[k]! * x + m[k + 4]! * y + m[k + 8]! * z) as V3);
+    const swept = own[0] === id ? extrusionOf(this.store, id) : null;
+    const soups = [...shape.solids, ...(shape.sheet ? [shape.sheet] : [])].map((x) => x.P);
+    const vol = closed(shape) ? shape.vol : undefined;
+    const hint: RunHint = { ...(port ? { port } : {}), ...(swept ? { way: turn(swept.way) } : {}), spots: ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const).map(turn), ...(long ? { long } : {}) };
+    let got = yield* gaugeRun(soups, vol, hint);
+    if (got?.bent) {
+      // 굽은 것의 길이는 원을 나눈 만큼 짧다: 곱게 다시
+      const fine = this.gatherer(id).gather(true);
+      const s = fine.why ? null : yield* shapeOf(fine.pieces);
+      if (s?.tris && closed(s)) got = (yield* gaugeRun(s.solids.map((x) => x.P), s.vol, hint)) ?? got;
+    }
+    return got ? { at, ...got } : none('단면이 고르지 않음');
   }
   private *frameShape({ id, beam }: FrameFact): Generator<void, FrameShape> {
     const none = (why: string): FrameShape => ({ why, solids: [], at: [0, 0, 0], volume: 0, gross: 0 });

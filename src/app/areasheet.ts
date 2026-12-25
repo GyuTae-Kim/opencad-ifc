@@ -117,6 +117,7 @@ export class AreaBoard {
       ...(f.why ? [uiText(WHY[f.why])] : []),
       ...(f.voids?.length ? [uiText(`뚫린 데 ${n(f.voids.length)}곳 ${fmtNum(voids!)} ${symbol}`)] : []),
       ...(f.small ? [uiText(`0.1 m²가 안 되는 구멍 ${n(f.small)}개는 빼지 않음`)] : []),
+      ...(f.slips.length ? [uiText(`바닥판이 기운 벽에 못 미친 틈 ${n(f.slips.length)}곳 ${fmtNum(this.size(total(f.slips)))} ${symbol}는 빼지 않음`)] : []),
       ...(f.sizes && !f.voids ? [uiText(this.found.deckless ? '바닥판을 묻지 못해 뚫린 데를 찾지 못함' : '이 층의 바닥판이 없어 뚫린 데를 찾지 못함')] : []),
       ...(f.yards ? [uiText(`위가 트인 안마당 ${n(f.yards)}곳은 넣지 않음`)] : []),
       ...(f.outside.length ? [uiText(`벽 밖의 바닥 ${fmtNum(outside)} ${symbol}(발코니 · 테라스 등): 넣지 않음`)] : []),

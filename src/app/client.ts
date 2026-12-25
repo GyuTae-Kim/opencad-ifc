@@ -11,7 +11,7 @@
  * - 워커 만들기는 바꿔 끼울 수 있다(시험은 가짜 워커, 앱은 workers.ts).
  */
 import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel } from '../contracts';
-import type { ColorByResult, DeckList, DrawnLayers, ElementInfo, ExtrasPart, FrameList, JoineryList, LapSolid, Measuring, OverlapRows, PlanSymbols, RoomList, ScheduleResult, ShapeOverlap, StairFact, WallList, ShapeQuantity } from '../contracts';
+import type { ColorByResult, DeckList, DrawnLayers, ElementInfo, ExtrasPart, FrameList, JoineryList, LapSolid, Measuring, OverlapRows, PlanSymbols, RoomList, ScheduleResult, ServiceList, ShapeOverlap, StairFact, WallList, ShapeQuantity } from '../contracts';
 import { uiText } from './screen';
 
 /** 워커가 갖춰야 할 것(Worker의 일부 — 시험의 가짜 워커도 이 꼴) */
@@ -293,6 +293,10 @@ export class ModelClient {
     return this.query<PlanSymbols>({ q: 'planSymbols', ids });
   }
 
+  /** 파일의 모든 설비에 적힌 것과 관 · 덕트 · 보온을 잰 것(94차 — 설비 물량표) */
+  services(watch?: Watch): Promise<ServiceList> {
+    return this.gauged<ServiceList>({ q: 'services' }, watch);
+  }
   /** 재질의 이름마다 적힌 밀도(kg/m³ — 93차 물량 내역서) */
   densities(): Promise<{ name: string; density: number }[]> {
     return this.query<{ name: string; density: number }[]>({ q: 'densities' });

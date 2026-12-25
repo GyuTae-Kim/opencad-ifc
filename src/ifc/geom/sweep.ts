@@ -17,7 +17,8 @@ import { placementMatrix } from './placement';
 import { profileOf } from './profiles';
 import { argsOf, dirOf, type Geo, listOf, numOf, type P2, refOf } from './util';
 
-export function sweptDiskSolid(g: Geo, id: ExpressId): TriMesh | null {
+/** 쓸어 만든 원(관)의 준선 점들과 바깥 · 안쪽 반지름(파일 단위). 설비 물량표(94차)도 길이를 여기서 잰다 */
+export function diskPath(g: Geo, id: ExpressId): { pts: V3[]; R: number; ri: number } | null {
   const s = g.store;
   const a = argsOf(s, id);
   // (Directrix, Radius, InnerRadius?, StartParam?, EndParam?[, FilletRadius])
@@ -33,6 +34,12 @@ export function sweptDiskSolid(g: Geo, id: ExpressId): TriMesh | null {
     const f = numOf(a[5], 0);
     if (f > 0) pts = filletPolyline(g, pts, f);
   }
+  return { pts, R, ri: ri > 0 && ri < R ? ri : 0 };
+}
+export function sweptDiskSolid(g: Geo, id: ExpressId): TriMesh | null {
+  const path = diskPath(g, id);
+  if (!path) return null;
+  const { pts, R, ri } = path;
   const n = Math.max(8, g.arcSegments(R, 2 * Math.PI));
   const circle = (r: number): P2[] => {
     const out: P2[] = [];
@@ -40,7 +47,7 @@ export function sweptDiskSolid(g: Geo, id: ExpressId): TriMesh | null {
     return out;
   };
   const outer = circle(R);
-  const holes = ri > 0 && ri < R ? [circle(ri).reverse()] : [];
+  const holes = ri ? [circle(ri).reverse()] : [];
   return sweepRegion(g, pts, { outer, holes }, null);
 }
 
