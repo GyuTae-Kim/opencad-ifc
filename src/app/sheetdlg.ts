@@ -3,7 +3,7 @@
  * 창을 열면 바로 도면을 만들기 시작한다. 다 만들면 고르는 대로 그 용지에 어느 축척으로 들어가는지 말하고, 고른 축척으로 들어가지 않으면 줄이지 않고 들어가는 축척과 용지를 알린다(그때는 저장하지 못한다)
  * 76차: 층과 켜 둔 단면이 둘 이상이면 쪽이 될 도면을 고르는 목록이 있다(cutjobs.ts sheetPicks). 여러 장은 하나씩 만들며 몇 번째인지 말하고(sheetset.ts), 그릴 것이 없는 도면은 이름을 말하고 뺀다.
  * 78차: 층 평면에 천장 설비와 방 안 치수를 고를 수 있다(처음에는 꺼 둠). 79차: 그 설비의 덕트와 배관에 크기와 높이도(켜면 천장 설비도 켜지고, 천장 설비를 끄면 함께 꺼진다)
- * 80차: 문과 창에 창호표의 번호를 붙일 수 있다(처음에는 꺼 둠). 83차: 벽에 벽 종류표의 번호도. 86차: 기둥과 보에 일람표의 번호도
+ * 80차: 문과 창에 창호표의 번호를 붙일 수 있다(처음에는 꺼 둠). 83차: 벽에 벽 종류표의 번호도. 86차: 기둥과 보에 일람표의 번호도. 88차: 바닥과 지붕과 천장에 종류표의 번호도
  * 84차: 「도면 묶음 저장(PDF·DXF)」도 이 창이다. 표 셋을 함께 고르고 번호를 처음부터 켜 두며, 첫 쪽에 도면 목록을 넣는다(drawset.ts)
  * 85차: 「입면도 저장(PDF·DXF)」도 이 창이다(elevationdlg.ts). DXF를 고르면 용지와 축척 없이, 고른 방향을 한 도면에 나란히 놓는다(facade.ts sideBySide)
  * 87차: 도면 묶음도 DXF로(쪽마다 배치 하나 — dxfset.ts). 용지와 축척은 PDF와 같이 고른다
@@ -30,6 +30,7 @@ export interface SheetChoice extends SheetAsk {
   marks?: boolean;
   walls?: boolean;
   frames?: boolean;
+  decks?: boolean;
   /** 파일의 형식(85차 입면도, 87차 도면 묶음 — 없으면 PDF) */
   form?: 'pdf' | 'dxf';
 }
@@ -89,7 +90,7 @@ function summed(list: readonly DrawingCounts[], files: readonly string[] = []): 
     }
     if (c.ceiling !== undefined) out.ceiling = out.ceiling === undefined ? c.ceiling : out.ceiling && c.ceiling && { drawn: out.ceiling.drawn + c.ceiling.drawn, same: out.ceiling.same + c.ceiling.same, hung: (out.ceiling.hung ?? 0) + (c.ceiling.hung ?? 0) };
     if (c.tags) out.tags = out.tags ? { said: out.tags.said + c.tags.said, odd: out.tags.odd + c.tags.odd, tight: out.tags.tight + c.tags.tight } : c.tags;
-    for (const k of ['marks', 'types', 'frames'] as const) ((a, b) => b !== undefined && (out[k] = a === undefined ? b : a && b && { said: a.said + b.said, tight: a.tight + b.tight, unseen: a.unseen + b.unseen, ...(a.once || b.once ? { once: (a.once ?? 0) + (b.once ?? 0) } : {}) }))(out[k], c[k]);
+    for (const k of ['marks', 'types', 'frames', 'decks'] as const) ((a, b) => b !== undefined && (out[k] = a === undefined ? b : a && b && { said: a.said + b.said, tight: a.tight + b.tight, unseen: a.unseen + b.unseen, ...(a.once || b.once ? { once: (a.once ?? 0) + (b.once ?? 0) } : {}) }))(out[k], c[k]);
     if (c.inner) {
       const [a, b] = [out.inner, c.inner];
       out.inner = a ? { rooms: a.rooms + b.rooms, values: a.values + b.values, walled: a.walled + b.walled, holes: a.holes + b.holes, lost: a.lost + b.lost, vague: a.vague + b.vague, bare: a.bare + b.bare, tight: a.tight + b.tight, off: a.off + b.off, most: Math.max(a.most, b.most)} : b;
@@ -119,7 +120,7 @@ export function sheetDialog(host: SheetHost): void {
     el.checked = on;
     return [el, h('label', { class: 'inline' }, el, ...label)];
   };
-  const was: SheetChoice = host.choice ?? { paper: feet ? 'Tabloid' : 'A3', way: '', scale: 0, sized: true, layered: false, marks: !!host.bound || !!host.dxf, walls: !!host.bound, frames: !!host.bound };
+  const was: SheetChoice = host.choice ?? { paper: feet ? 'Tabloid' : 'A3', way: '', scale: 0, sized: true, layered: false, marks: !!host.bound || !!host.dxf, walls: !!host.bound, frames: !!host.bound, decks: !!host.bound };
   const list = scaleList(feet);
   const form = pick('파일 형식', [['pdf', 'PDF'], ['dxf', 'DXF']], was.form ?? 'pdf');
   const paper = pick('용지', PAPERS.map(([n]) => [n, n] as const), was.paper);
@@ -133,6 +134,7 @@ export function sheetDialog(host: SheetHost): void {
   const [marks, marksRow] = tick(!!was.marks, h('span', {}, '창호 번호 넣기'));
   const [walls, wallsRow] = tick(!!was.walls, h('span', {}, '벽 번호 넣기'));
   const [frames, framesRow] = tick(!!was.frames, h('span', {}, '기둥·보 번호 넣기'));
+  const [decks, decksRow] = tick(!!was.decks, h('span', {}, '바닥·지붕·천장 번호 넣기'));
   tags.addEventListener('change', () => void (tags.checked && (ceiling.checked = true)));
   ceiling.addEventListener('change', () => void (ceiling.checked || (tags.checked = false)));
   const told = h('div', { class: 'told', role: 'status' });
@@ -161,7 +163,7 @@ export function sheetDialog(host: SheetHost): void {
   const spaced = h('p', { class: 'hint' }, '쪽마다 배치(Layout) 하나에 테두리와 표제란을 넣고, 도면은 제 축척의 뷰포트로 보입니다. 모형 공간에는 모든 도면이 실제 크기로 떨어져 놓입니다. 뷰포트는 축척이 달라지지 않게 잠가 둡니다.');
   body.append(
     ...paged,
-    h('div', { class: 'checks' }, sizedRow, ...(host.picks.some((p) => p.job.symbols) ? [insideRow, layeredRow, ceilingRow, tagsRow, marksRow, wallsRow, framesRow] : [host.dxf ? marksRow : layeredRow])),
+    h('div', { class: 'checks' }, sizedRow, ...(host.picks.some((p) => p.job.symbols) ? [insideRow, layeredRow, ceilingRow, tagsRow, marksRow, wallsRow, framesRow, decksRow] : [host.dxf ? marksRow : layeredRow])),
     told,
     ...(bound ? [h('p', { class: 'hint' }, '첫 쪽에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다. 표는 숨기거나 격리한 것과 상관없이 파일의 모든 층을 셉니다.'), spaced] : []),
     ruled,
@@ -172,19 +174,19 @@ export function sheetDialog(host: SheetHost): void {
 
   const say = (...rows: [cls: string, ...parts: (string | HTMLElement)[]][]): void =>
     told.replaceChildren(...rows.map(([cls, ...parts]) => h('p', { class: cls }, ...parts.flatMap((p, i) => [...(i ? [' '] : []), typeof p === 'string' ? h('span', {}, p) : p]))));
-  const choice = (): SheetChoice => ({ paper: paper.value, way: way.value as SheetChoice['way'], scale: Number(scale.value), sized: sized.checked, inside: inside.checked, layered: layered.checked, ceiling: ceiling.checked, tags: tags.checked, marks: marks.checked, walls: walls.checked, frames: frames.checked, ...(host.dxf || bound ? { form: form.value as 'pdf' | 'dxf' } : {}) });
+  const choice = (): SheetChoice => ({ paper: paper.value, way: way.value as SheetChoice['way'], scale: Number(scale.value), sized: sized.checked, inside: inside.checked, layered: layered.checked, ceiling: ceiling.checked, tags: tags.checked, marks: marks.checked, walls: walls.checked, frames: frames.checked, decks: decks.checked, ...(host.dxf || bound ? { form: form.value as 'pdf' | 'dxf' } : {}) });
 
   /** 켜를 나눈 도면들과 나누지 않은 도면들, 천장 설비를 그린 도면들과 그리지 않은 도면들, 번호를 붙인 도면들과 붙이지 않은 도면들. 마지막에 쓴 둘까지만 들고 있는다 */
   const sets = new Map<string, { set: SheetSet; leaves: Leaf[] }>();
-  const setOf = (split = layered.checked, above = ceiling.checked, named = marks.checked, typed = walls.checked, framed = frames.checked): { set: SheetSet; leaves: Leaf[] } => {
-    const key = `${split} ${above} ${named} ${typed} ${framed}`;
+  const setOf = (split = layered.checked, above = ceiling.checked, named = marks.checked, typed = walls.checked, framed = frames.checked, decked = decks.checked): { set: SheetSet; leaves: Leaf[] } => {
+    const key = `${split} ${above} ${named} ${typed} ${framed} ${decked}`;
     let one = sets.get(key);
     if (!one) {
       const leaves = host.picks.map(({ job, house, draw }, i): Leaf => ({
         name: names[i]!,
         ...(bound ? { no: bound.nos[i]! } : {}),
         ...(house === undefined ? {} : { stack: house }),
-        draw: (stopped) => draw(split, stopped, above, named, typed, framed),
+        draw: (stopped) => draw(split, stopped, above, named, typed, framed, decked),
         info: (d) => ({ file: host.name, title: titleOf(job.title, lengthUnit.name), date: today(), unit: lengthUnit, north: northOf(host.index, d.cut), ...(bound ? { no: bound.nos[i]! } : {}) }),
       }));
       one = { set: new SheetSet(lengthUnit, inker()), leaves };
@@ -279,6 +281,7 @@ export function sheetDialog(host: SheetHost): void {
             marks: !!ask.marks,
             walls: !!ask.walls,
             frames: !!ask.frames,
+            decks: !!ask.decks,
             ...(drawn.length ? { counts } : {}),
             ...(host.picks.some((p, i) => p.job.face && drawn.includes(leaves[i]!)) ? { sides: host.sides } : {}),
             missing: planned.filter((p) => !p.on).map((p) => names[p.i]!),
@@ -329,7 +332,7 @@ export function sheetDialog(host: SheetHost): void {
       failed(watch, e);
     }
   };
-  for (const el of [...boxes, ...kinds.map((k) => k.tick[0]), form, paper, way, scale, sized, inside, layered, ceiling, tags, marks, walls, frames]) el.addEventListener('change', () => void update());
+  for (const el of [...boxes, ...kinds.map((k) => k.tick[0]), form, paper, way, scale, sized, inside, layered, ceiling, tags, marks, walls, frames, decks]) el.addEventListener('change', () => void update());
   no.addEventListener('click', () => (writing ? void update() : close()));
   save.addEventListener('click', () => {
     const [at, pack, flat] = [placed, packed, loose];

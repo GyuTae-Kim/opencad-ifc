@@ -1,29 +1,26 @@
 /**
  * 벽 종류표(83차, 순수 — DOM 없음): 벽의 종류마다 번호 · 두께 · 수평으로 자른 그림(켜마다 다른 무늬) · 켜의 재질과 두께 · 층마다의 개수와 길이와 넓이와 부피를 한 칸에 적는다.
- * 재는 것은 wallgauge.ts, 묶고 번호를 매기는 것은 walltypes.ts, 칸을 늘어놓는 것은 joinerysheet.ts layCells, DXF는 dxf.ts, CSV는 csv.ts.
+ * 재는 것은 wallgauge.ts, 묶고 번호를 매기는 것은 walltypes.ts, 켜의 그림은 layerart.ts, 칸을 늘어놓는 것은 joinerysheet.ts layCells, DXF는 dxf.ts, CSV는 csv.ts.
  *
  * - 그림은 파일에 적힌 켜를 적힌 두께대로 쌓은 것이다. 위가 바깥이고(바깥을 아는 종류만), 모든 칸이 같은 축척이다. 형상의 두께가 켜의 합과 다르면 둘 다 적는다
- * - 무늬는 재질마다 하나이고 표에 나온 차례로 고른다. 결정(2026-12-25): 재질의 이름에서 무늬를 짐작하지 않는다(71차와 같음). 어느 무늬가 어느 재질인지는 지시선으로 잇는다. 공기층과 재질이 적히지 않은 켜는 비운다
  * - 합은 적은 값을 더한 것이라 표의 수를 더한 것과 같다(피트-인치로 적는 길이는 잰 값을 더해 적는다). 형상이 없거나 두 면을 정할 수 없는 벽은 개수에만 들고 몇 개인지 적는다
  * - 파일에 적힌 수량(Qto_WallBaseQuantities)이 잰 것과 다르면 합의 밑에 「파일」로 함께 적는다. 결정(2026-12-25): 다르다고 보는 차이는 마감표(82차)와 같이 길이 1 mm · 넓이 0.005 m² · 부피 0.0005 m³와 값의 0.2% 가운데 큰 것이다.
  *   벽의 끝을 어디까지로 보는지는 프로그램마다 다르므로, 겹친 데를 뺀 것과 빼지 않은 것 가운데 하나와 맞으면 같은 것으로 본다
  */
-import { chainsOf, DIM, spread } from './chains';
 import { coordDecimals } from './dxf';
 import { isFoot, isRough, lengthNumber, sayer } from './footinch';
 import { fmtCount, fmtNum } from './format';
-import { layCells, widthFor, wrapped, type Cell, type Room } from './joinerysheet';
+import { layCells, widthFor, type Cell, type Room } from './joinerysheet';
 import { kindCell } from './kindcell';
-import type { Paced, PlanCut, PlanLine } from './plancut';
-import { widthOf, type Lettering, type TextLine } from './roomtext';
+import { LayerArt } from './layerart';
+import type { Paced, PlanCut } from './plancut';
+import { widthOf, type Lettering } from './roomtext';
 import { uiText } from './screen';
-import { AIR_LAYER, type WallSaid } from '../contracts';
+import type { WallSaid } from '../contracts';
 import type { WallsFound } from './walljobs';
 import { tile } from './wallmarks';
 import type { WallItem, WallKind } from './walltypes';
 
-type P2 = [number, number];
-type Sign = NonNullable<PlanCut['signs']>[number];
 type Key = 'long' | 'gross' | 'net' | 'volume';
 const KEYS = ['long', 'gross', 'net', 'volume'] as const;
 /** 다르다고 보는 가장 작은 차이(m · m² · m³)와 그 몫 */
@@ -52,42 +49,6 @@ interface Line {
   cells: Partial<Record<Key, string>>;
 }
 
-/** 무늬마다의 [기울기(도), 사이(글자 높이의 비)] */
-const PATTERNS: readonly (readonly (readonly [deg: number, gap: number])[])[] = [
-  [[45, 0.9]],
-  [[-45, 0.9]],
-  [[45, 1.5], [-45, 1.5]],
-  [[90, 0.7]],
-  [[60, 0.5]],
-  [[-60, 0.5]],
-  [[90, 1.6], [45, 1.6]],
-  [[30, 0.45]],
-  [[45, 0.8], [-45, 0.8]],
-  [[90, 0.35]],
-  [[90, 1.6], [-45, 1.6]],
-  [[-30, 0.45]],
-];
-/** 네모(왼쪽 아래가 원점, 너비 w와 높이 h)에 deg로 기운 줄들을 gap 사이로 */
-function hatch(w: number, h: number, deg: number, gap: number): number[][] {
-  const a = (deg * Math.PI) / 180;
-  const [c, s] = [Math.cos(a), Math.sin(a)];
-  const at = [[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => y! * c - x! * s);
-  const [lo, hi] = [at.reduce((m, v) => Math.min(m, v)), at.reduce((m, v) => Math.max(m, v))];
-  const out: number[][] = [];
-  for (let k = Math.ceil(lo / gap + 0.5) - 0.5; k * gap < hi; k++) {
-    // 줄의 한 점에서 네모 안의 구간만
-    const [x0, y0] = [-s * k * gap, c * k * gap];
-    let [p, q] = [-Infinity, Infinity];
-    for (const [d, o, m] of [[c, x0, w], [s, y0, h]] as const) {
-      if (Math.abs(d) < 1e-9) continue;
-      const [u, v] = [-o / d, (m - o) / d].sort((x, y) => x - y) as P2;
-      [p, q] = [Math.max(p, u), Math.min(q, v)];
-    }
-    if (q - p > 1e-4 * gap) out.push([x0 + c * p, y0 + s * p, x0 + c * q, y0 + s * q]);
-  }
-  return out;
-}
-
 /** DXF에 적는 글자: 1:10에서 2 mm. 켜는 창호보다 얇아 창호표(1:50)보다 크게 본다 */
 export const WALL_PEN: Lettering = { size: 0.1, wide: widthOf };
 
@@ -96,7 +57,7 @@ export class WallBoard {
   readonly counts: WallCounts;
   private readonly k: number;
   private readonly say: (m: number) => string;
-  private readonly tones = new Map<string, number>();
+  private readonly pictures: LayerArt;
   private readonly tables = new Map<WallKind, { floors: Line[]; total: Line; file?: Line; notes: string[] }>();
   constructor(
     private readonly found: WallsFound,
@@ -106,11 +67,11 @@ export class WallBoard {
     const k = (this.k = unit.toMetre > 0 && Number.isFinite(unit.toMetre) ? unit.toMetre : 1);
     const say = sayer(k, Math.max(0, coordDecimals(k) - 1));
     this.say = (m) => say([m / k])[0]!;
+    this.pictures = new LayerArt(this.say);
     const { kinds } = found.survey;
     this.counts = { kinds: kinds.length, walls: 0, differs: 0, off: 0, unknown: 0, bare: 0, blind: 0, bent: 0, rough: 0 };
     for (const kind of kinds) {
-      for (const l of kind.layers) if (!l.word && !this.tones.has(l.name)) this.tones.set(l.name, this.tones.size);
-      for (const name of kind.materials) if (!this.tones.has(name)) this.tones.set(name, this.tones.size);
+      this.pictures.note(kind);
       this.tables.set(kind, this.table(kind));
       const { counts: c } = this;
       c.walls += kind.items.length;
@@ -222,8 +183,6 @@ export class WallBoard {
   }
 
   private cells(pen: Lettering): Cell[] {
-    const t = DIM * pen.size;
-    const wide = (s: string): number => pen.wide(s) * t;
     return this.found.survey.kinds.map((kind): Cell => {
       const { id } = kind.items[0]!;
       const table = this.tables.get(kind)!;
@@ -232,50 +191,6 @@ export class WallBoard {
       const lines = [...table.floors, ...(table.floors.length > 1 ? [table.total] : []), ...(table.file ? [table.file] : [])];
       const word = (l: Line, key: (typeof keys)[number]): string => (key === 'floor' ? l.name : key === 'count' ? l.count : (l.cells[key] ?? ''));
 
-      // 그림: 켜를 적힌 두께대로 쌓은 띠와, 오른쪽에 켜마다의 글
-      const layers = kind.layers.length ? kind.layers.map((l) => ({ ...l, text: `${l.word ? uiText(l.name) : l.name} ${l.thick ? this.say(l.thick) : uiText('(막)')}` })) : (kind.thick ?? 0) > 0 ? [{ name: kind.materials.length === 1 ? kind.materials[0]! : '', thick: kind.thick!, text: kind.materials.length ? kind.materials.join(' + ') : uiText('재질이 적혀 있지 않음') }] : [];
-      const high = layers.reduce((s, l) => s + (l.thick > 0 ? l.thick : 0), 0);
-      const strip = 11 * t;
-      const say = layers.map((l) => wrapped(l.text, 20, pen.wide));
-      /** 글마다의 높이와, 띠의 밑에서 잰 글의 가운데: 켜의 가운데에 맞추고 서로 겹치면 벌린다(아래 것부터) */
-      const tall = say.map((l) => (l.length * 1.5 + 0.3) * t);
-      const mids = ((): number[] => {
-        const from = layers.map((_, i) => layers.slice(i + 1).reduce((s, l) => s + Math.max(0, l.thick || 0), 0) + Math.max(0, layers[i]!.thick || 0) / 2).reverse();
-        const step = [...tall].reverse();
-        const off = step.map((_, i) => step.slice(0, i).reduce((s, h) => s + h, 0) + step[i]! / 2);
-        return spread(from.map((v, i) => v - off[i]!), 0).map((v, i) => v + off[i]!).reverse();
-      })();
-      const out = kind.order === 'out' ? [uiText('바깥'), uiText('안')] : null;
-      const chain = high ? chainsOf({ n: [-1, 0], u: [0, 1] }, [{ t: 0, w: 0 }, { t: high, w: 0 }], () => [this.say(high)], pen) : null;
-      const left = chain ? chain.depth : 0;
-      const [below, over] = high ? [Math.max(out ? 1.6 * t : 0, tall[tall.length - 1]! / 2 - mids[mids.length - 1]!, -(chain?.lo ?? 0)), Math.max(out ? 1.6 * t : 0, mids[0]! + tall[0]! / 2 - high, (chain?.hi ?? 0) - high)] : [0, 0];
-      const listWide = say.flat().reduce((m, s) => Math.max(m, wide(s)), 0);
-      const draw = (sheet: PlanCut, x: number, base: number): void => {
-        // base가 띠의 밑이다
-        const from = x + left;
-        const box = (y0: number, y1: number): PlanLine => ({ points: [from, y0, from + strip, y0, from + strip, y1, from, y1], closed: true });
-        sheet.elements.push({ id, layer: 'IfcWall', lines: [box(base, base + high)] });
-        const art: Sign = { id, layer: 'IfcWall', lines: [], texts: [] };
-        let at = base + high;
-        layers.forEach((l, i) => {
-          const thick = l.thick > 0 ? l.thick : 0;
-          const tone = this.tones.get(l.name);
-          if (thick && tone !== undefined && !('word' in l && l.word && l.name === AIR_LAYER))
-            for (const [deg, gap] of PATTERNS[tone % PATTERNS.length]!) for (const p of hatch(strip, thick, deg, gap * t)) art.lines.push({ points: p.map((v, k) => v + (k % 2 ? at - thick : from)), closed: false });
-          if (i) art.lines.push({ points: [from, at, from + strip, at], closed: false });
-          const own = say[i]!;
-          const mid = base + mids[i]!;
-          // 켜의 가운데에서 글로
-          art.lines.push({ points: [from + strip, at - thick / 2, from + strip + 1.6 * t, mid, from + strip + 2.2 * t, mid], closed: false });
-          own.forEach((s, j) => art.texts.push({ text: s, x: from + strip + 2.6 * t + wide(s) / 2, y: mid + (own.length / 2 - 0.5 - j) * 1.5 * t, height: t, width: wide(s), left: true }));
-          at -= thick;
-        });
-        out?.forEach((s, i) => art.texts.push({ text: s, x: from + strip / 2, y: i ? base - 0.9 * t : base + high + 0.9 * t, height: t, width: wide(s) } as TextLine));
-        sheet.signs!.push(art);
-        const dims: Sign = { id, layer: 'IfcWall', lines: [], texts: [] };
-        chain!.draw(0, false, (...p) => void dims.lines.push({ points: p.flatMap(([px, py]) => [px + from, py + base]), closed: false }), (l) => void dims.texts.push({ ...l, x: l.x + from, y: l.y + base }));
-        sheet.tags!.push(dims);
-      };
       return kindCell(
         {
           id,
@@ -286,7 +201,7 @@ export class WallBoard {
           rows: this.rows(kind),
           heads: keys.map((key) => this.title(key)),
           lines: lines.map((l) => ({ words: keys.map((key) => word(l, key)), ...(l === table.total ? { line: true } : {}) })),
-          art: high ? { wide: left + strip + 2.6 * t + listWide, high, below, over, draw } : null,
+          art: this.pictures.art(id, 'IfcWall', kind, kind.order === 'out' ? [uiText('바깥'), uiText('안')] : null, pen),
         },
         pen,
       );

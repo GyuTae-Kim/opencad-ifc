@@ -6,12 +6,11 @@
  *   명세의 Length와 NetVolume도 다른 부재에 묻힌 데를 말하지 않는다
  */
 import type { ExpressId, FrameList } from '../contracts';
-import { soup } from './clashgeom';
 import { floorsBy, type CutHost } from './cutjobs';
 import { pacer } from './dxf';
 import { surveyFrames, type FrameIn, type FrameSurvey } from './frametypes';
-import { lapVolumes, volumeOf } from './lapvolume';
-import { drawnId, fileOf, type Paced } from './plancut';
+import { drawnId, fileOf } from './plancut';
+import { laps } from './twins';
 
 /** 모든 기둥과 보. owner는 부품에서 그 기둥이나 보로(제 것도), twins는 같은 자리에 적혀 세지 않은 것의 수, lap은 부재끼리 겹쳐 두 번 더해진 부피(m³), members는 넣지 않은 다른 부재(IfcMember)의 수, mute는 해석이 멈춘 겹친 파일의 이름들 */
 export interface FramesFound {
@@ -24,34 +23,6 @@ export interface FramesFound {
   volume: FrameList['volumeUnit'];
   mute: readonly string[];
 }
-/** 같은 것으로 보는, 겹친 부피의 몫 */
-const TWIN = 0.99;
-
-/** 겹친 부피. 같은 자리의 것을 먼저 찾아 빼고 남은 것끼리 다시 셈한다 */
-function* laps(all: readonly FrameIn[]): Paced<{ gone: Set<ExpressId>; lap: number }> {
-  const bodies: { id: ExpressId; volume: number; solids: ReturnType<typeof soup>[]; box: Float64Array }[] = [];
-  for (const { id, shape: { solids, at } } of all) {
-    if (!solids.length) continue;
-    yield;
-    const list = solids.map((P) => soup(P.map((v, i) => v + at[i % 3]!)));
-    bodies.push({ id, volume: list.reduce((v, x) => v + volumeOf(x.P), 0), solids: list, box: list.reduce((m, s) => m.map((v, k) => (k < 3 ? Math.min : Math.max)(v, s.box[k]!)), new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity])) });
-  }
-  const gone = new Set<ExpressId>();
-  const run = function* (list: typeof bodies, twins: boolean): Paced<number> {
-    if (list.length < 2) return 0;
-    const g = lapVolumes(list.length, new Float64Array(list.flatMap((b) => [...b.box])), function* (i) {
-      return { shape: list[i]!, at: [0, 0, 0] as const };
-    }, { kin: () => 0, ...(twins ? { pair: ({ a, b, volume }) => void (volume >= TWIN * Math.max(list[a]!.volume, list[b]!.volume) && gone.add(Math.max(list[a]!.id, list[b]!.id))) } : {}) });
-    for (;;) {
-      const r = g.next();
-      if (r.done) return r.value.volume.reduce((s, v) => s + v, 0);
-      yield;
-    }
-  };
-  const lap = yield* run(bodies, true);
-  return { gone, lap: gone.size ? yield* run(bodies.filter((b) => !gone.has(b.id)), false) : lap };
-}
-
 /** 처음 연 파일과 보이는 겹친 파일의 기둥과 보를 모두 묶는다. 벽 종류표처럼 숨기기 · 격리와 상관없다. 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
 export async function framesIn(host: CutHost, stopped: () => boolean): Promise<FramesFound | null> {
   const { client, tree } = host;

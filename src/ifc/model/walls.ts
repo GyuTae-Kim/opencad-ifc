@@ -24,27 +24,36 @@ const SAID: Readonly<Record<keyof WallSaid, readonly [name: string, unit: string
   volume: ['NetVolume', 'VOLUMEUNIT'],
 };
 
-export function wallFacts(store: EntityStore): WallFact[] {
-  const { toMetre, length, area, volume } = modelUnits(store);
-  const whole = wholeOf(store);
+/** 요소에 적힌 수량들(m · m² · m³). sets는 먼저 볼 세트의 차례, names는 [수량의 이름, 단위의 갈래] */
+export function saidIn<K extends string>(store: EntityStore, id: ExpressId, sets: readonly string[], names: Readonly<Record<K, readonly [name: string, unit: string]>>): Partial<Record<K, number>> {
+  const { length, area, volume } = modelUnits(store);
   const scale: Readonly<Record<string, number>> = { LENGTHUNIT: length.toSI, AREAUNIT: area.toSI, VOLUMEUNIT: volume.toSI };
-  return [...idsOf(store, 'IfcWall')].filter((id) => !whole(id).some((w) => isA(store, w, 'IfcWall'))).map((id): WallFact => {
-    const form = materialForm(store, id);
-    const said: WallSaid = {};
-    for (const [key, [name, unit]] of Object.entries(SAID) as [keyof WallSaid, readonly [string, string]][]) {
-      const e = SETS.reduce((m, set) => m ?? propEntry(store, id, set, name), undefined as ReturnType<typeof propEntry>);
-      if (e && e.unitType === unit && e.norm! > 0) said[key] = e.norm! * (e.scale?.toSI ?? scale[unit]!);
-    }
-    return {
-      id,
-      type: (nameOf(store, typeObjectOf(store, id)) || textAttr(store, id, 'ObjectType')).trim(),
-      reference: (propEntry(store, id, 'Pset_WallCommon', 'Reference')?.label ?? '').trim(),
-      layers: form?.k === 'layers' ? form.layers.map(({ name, word, thick }) => ({ name, ...(word ? { word } : {}), thick: thick * toMetre })) : [],
-      materials: !form || form.k === 'layers' ? [] : form.k === 'one' ? [form.name] : form.k === 'parts' ? form.parts.map((p) => p.name) : form.names,
-      said,
-    };
-  });
+  const said: Partial<Record<K, number>> = {};
+  for (const [key, [name, unit]] of Object.entries(names) as [K, readonly [string, string]][]) {
+    const e = sets.reduce((m, set) => m ?? propEntry(store, id, set, name), undefined as ReturnType<typeof propEntry>);
+    if (e && e.unitType === unit && e.norm! > 0) said[key] = e.norm! * (e.scale?.toSI ?? scale[unit]!);
+  }
+  return said;
 }
+/** 요소에 적힌 켜(두께는 m)나, 켜가 아닌 재질의 이름들 */
+export function stuffIn(store: EntityStore, id: ExpressId): Pick<WallFact, 'layers' | 'materials'> {
+  const form = materialForm(store, id);
+  const { toMetre } = modelUnits(store);
+  return {
+    layers: form?.k === 'layers' ? form.layers.map(({ name, word, thick }) => ({ name, ...(word ? { word } : {}), thick: thick * toMetre })) : [],
+    materials: !form || form.k === 'layers' ? [] : form.k === 'one' ? [form.name] : form.k === 'parts' ? form.parts.map((p) => p.name) : form.names,
+  };
+}
+
+export function wallFacts(store: EntityStore): WallFact[] {
+  const whole = wholeOf(store);
+  return [...idsOf(store, 'IfcWall')].filter((id) => !whole(id).some((w) => isA(store, w, 'IfcWall'))).map((id): WallFact => ({ id, ...namesIn(store, id, 'Pset_WallCommon'), ...stuffIn(store, id), said: saidIn(store, id, SETS, SAID) }));
+}
+/** 타입의 이름(타입이 없으면 ObjectType)과, 프로젝트가 그 종류를 부르는 이름(세트 set의 Reference) */
+export const namesIn = (store: EntityStore, id: ExpressId, set: string): Pick<WallFact, 'type' | 'reference'> => ({
+  type: (nameOf(store, typeObjectOf(store, id)) || textAttr(store, id, 'ObjectType')).trim(),
+  reference: (propEntry(store, id, set, 'Reference')?.label ?? '').trim(),
+});
 
 /** 요소를 이루는 부품들(부품의 부품까지) */
 export function piecesOf(store: EntityStore, id: ExpressId, depth = 0): ExpressId[] {

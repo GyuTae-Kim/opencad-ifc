@@ -242,6 +242,50 @@ export interface FrameList {
   areaUnit: { symbol: string; toSI: number };
   volumeUnit: { symbol: string; toSI: number };
 }
+/** 바닥 · 지붕 · 천장에 적힌 수량(88차 종류표 — m · m² · m³): 두께 · 개구부를 빼지 않은 넓이 · 뺀 넓이 · 땅에 내려 본 넓이(지붕) · 뺀 부피 */
+export type DeckSaid = Partial<Record<'thick' | 'gross' | 'net' | 'plan' | 'volume', number>>;
+/** 바닥이나 지붕이나 천장 하나에 적힌 것(src/ifc/model/decks.ts) */
+export interface DeckFact extends Pick<WallFact, 'id' | 'type' | 'reference' | 'layers' | 'materials'> {
+  role: 'floor' | 'roof' | 'ceiling';
+  cls: 'IfcSlab' | 'IfcRoof' | 'IfcCovering';
+  said: DeckSaid;
+}
+/** 바닥이나 지붕이나 천장의 형상을 잰 것(src/app/deckgauge.ts). 좌표는 그 파일의 장면 좌표(m) */
+export interface DeckShape {
+  /** 형상이 없는 까닭(사전 열쇠) */
+  why?: string;
+  /** 입체마다의 삼각형(아홉 수씩). at을 더하면 장면 좌표다 */
+  solids: Float64Array[];
+  at: [number, number, number];
+  /** 개구부를 뺀 부피. 닫혀 있지 않거나 입체끼리 겹치면 없다 */
+  volume?: number;
+  /** 고른 두께나, 고르지 않으면 가장 얇은 데와 두꺼운 데 */
+  thick?: number;
+  range?: [thin: number, thick: number];
+  /** 면을 따라 잰 넓이: 개구부를 빼지 않은 것과 뺀 것 */
+  gross?: number;
+  net?: number;
+  /** 그 면을 위에서 내려다본 넓이(개구부를 빼지 않은 것) */
+  plan?: number;
+  /** 기운 각(도)의 가장 작은 것과 큰 것. 평평하면 없다 */
+  slope?: [number, number];
+  /** 여러 면으로 꺾이거나 굽었다 */
+  bent?: true;
+  /** 두께는 고르지만 속이 비거나 파낸 데가 있어 넓이 × 두께가 부피와 다르다 */
+  hollow?: true;
+  /** 어느 켜가 위인지. 켜를 쌓는 쪽이 적혀 있지 않으면 없다 */
+  top?: 'first' | 'last';
+}
+export interface DeckList {
+  decks: (DeckFact & { shape: DeckShape })[];
+  /** 지붕판으로 이룬 지붕(IfcRoof)에 적힌 수량과 그 지붕판들: 지붕판만 센다 */
+  roofs: { said: DeckSaid; parts: ExpressId[] }[];
+  /** 넣지 않은 것의 수: 계단이나 경사로를 이루는 바닥판, 바닥 · 지붕 · 천장이 아닌 마감(IfcCovering) */
+  stairs: number;
+  others: number;
+  areaUnit: { symbol: string; toSI: number };
+  volumeUnit: { symbol: string; toSI: number };
+}
 /** 아직 다 셈하지 못했다 — 같은 질의를 다시 보내면 이어서 셈한다(사이사이 다른 질의가 끼어든다) */
 export interface Measuring {
   measured: number;

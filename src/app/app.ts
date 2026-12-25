@@ -109,10 +109,13 @@ export const WALL_MARKS_HINT = '층 평면에서 자른 벽 곁에 벽 종류표
 /** 「기둥·보 일람표 저장(PDF·DXF·CSV)」과 「DXF에 기둥·보 번호 넣기」의 것(86차) */
 export const FRAMES_HINT = '기둥과 보를 종류마다 묶어 번호, 단면의 그림과 치수, 재질, 층마다의 개수·길이·부피를 한 표로 저장합니다. 단면과 물량은 형상에서 잽니다. 겹쳐 연 파일의 것도 셉니다.';
 export const FRAME_MARKS_HINT = '층 평면에서 자른 기둥과 점선으로 그린 위쪽의 보 곁에 기둥·보 일람표와 같은 번호를 붙입니다. 자리가 없으면 붙이지 않고 수를 알립니다.';
+/** 「바닥·지붕·천장 종류표 저장(PDF·DXF·CSV)」과 「DXF에 바닥·지붕·천장 번호 넣기」의 것(88차) */
+export const DECKS_HINT = '바닥과 지붕과 천장을 종류마다 묶어 번호, 켜의 재질과 두께, 세로로 자른 그림, 층마다의 넓이와 부피를 한 표로 저장합니다. 켜는 파일에 적힌 것이고 물량은 형상에서 잽니다. 겹쳐 연 파일의 것도 셉니다.';
+export const DECK_MARKS_HINT = '층 평면에 바닥·지붕·천장 종류표와 같은 번호를 적습니다. 번호가 놓인 자리의 바닥과 지붕과 천장이 그 종류입니다. 자리가 없으면 적지 않고 수를 알립니다.';
 /** 「입면도 저장(PDF·DXF)」의 것(85차) */
 export const SIDES_HINT = '건물을 네 방향에서 똑바로 본 모습을 저장합니다. 밖에서 보이는 모서리와 층의 높이, 처마와 용마루의 높이, 창호 번호를 넣습니다.';
 /** 「도면 묶음 저장(PDF·DXF)」의 것(84차) */
-export const SET_HINT = '층 평면들과 입면도 네 방향, 켜 둔 단면, 창호표, 방 마감표, 벽 종류표, 기둥·보 일람표를 골라 여러 장짜리 PDF나, 장마다 배치(Layout)가 있는 DXF 하나로 묶습니다. 첫 장에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다.';
+export const SET_HINT = '층 평면들과 입면도 네 방향, 켜 둔 단면, 창호표, 방 마감표, 벽 종류표, 기둥·보 일람표, 바닥·지붕·천장 종류표를 골라 여러 장짜리 PDF나, 장마다 배치(Layout)가 있는 DXF 하나로 묶습니다. 첫 장에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -303,8 +306,11 @@ export class IfcApp {
   private dxfWalls = false;
   /** 층 평면 DXF의 기둥과 보에 일람표의 번호를 붙인다(86차) */
   private dxfFrames = false;
+  /** 층 평면 DXF에 바닥과 지붕과 천장의 번호를 적는다(88차) */
+  private dxfDecks = false;
   private readonly walls: import('./boarddlg').BoardMemo = {};
   private readonly frames: import('./boarddlg').BoardMemo = {};
+  private readonly decks: import('./boarddlg').BoardMemo = {};
   /** 층 평면·단면 PDF의 창에서 마지막으로 저장한 것(75차 — 용지와 축척) */
   private sheetChoice?: import('./sheetdlg').SheetChoice;
   /** 도면 묶음의 창에서 마지막으로 저장한 것(84차) */
@@ -1998,6 +2004,7 @@ export class IfcApp {
           { label: '방 마감표 저장(PDF·DXF·CSV)', title: ROOMS_HINT, run: () => void this.saveBoard('rooms'), disabled: !this.index },
           { label: '벽 종류표 저장(PDF·DXF·CSV)', title: WALLS_HINT, run: () => void this.saveBoard('walls'), disabled: !this.index },
           { label: '기둥·보 일람표 저장(PDF·DXF·CSV)', title: FRAMES_HINT, run: () => void this.saveBoard('frames'), disabled: !this.index },
+          { label: '바닥·지붕·천장 종류표 저장(PDF·DXF·CSV)', title: DECKS_HINT, run: () => void this.saveBoard('decks'), disabled: !this.index },
           { label: '도면 묶음 저장(PDF·DXF)', title: SET_HINT, run: () => void this.savePlanDxf('set'), disabled: !this.index },
           { label: 'DXF에 켜 나눠 그리기', title: LAYERS_HINT, toggle: () => this.dxfLayers, run: () => (this.dxfLayers = !this.dxfLayers) },
           { label: 'DXF에 치수 넣기', title: DIMS_HINT, toggle: () => this.dxfDims, run: () => (this.dxfDims = !this.dxfDims) },
@@ -2007,6 +2014,7 @@ export class IfcApp {
           { label: 'DXF에 창호 번호 넣기', title: MARKS_HINT, toggle: () => this.dxfMarks, run: () => (this.dxfMarks = !this.dxfMarks) },
           { label: 'DXF에 벽 번호 넣기', title: WALL_MARKS_HINT, toggle: () => this.dxfWalls, run: () => (this.dxfWalls = !this.dxfWalls) },
           { label: 'DXF에 기둥·보 번호 넣기', title: FRAME_MARKS_HINT, toggle: () => this.dxfFrames, run: () => (this.dxfFrames = !this.dxfFrames) },
+          { label: 'DXF에 바닥·지붕·천장 번호 넣기', title: DECK_MARKS_HINT, toggle: () => this.dxfDecks, run: () => (this.dxfDecks = !this.dxfDecks) },
           // 주소로 연 문서만(끌어 놓기·파일 고르기로 연 문서는 주소가 없다)
           ...(this.sourceUrl ? [{ label: '링크 복사', run: () => this.copyLink() }] : []),
           'sep',
@@ -2393,7 +2401,7 @@ export class IfcApp {
         });
       }
       if (!j) return;
-      const out = await this.making(dxf.DXF_WORKING, cuts.jobDxf(host, j, this.dxfLayers, this.dxfDims, () => b !== this.builder || !!over?.gone, { ceiling: this.dxfCeiling, inside: this.dxfInside, tags: this.dxfTags, marks: this.dxfMarks, walls: this.dxfWalls, frames: this.dxfFrames }));
+      const out = await this.making(dxf.DXF_WORKING, cuts.jobDxf(host, j, this.dxfLayers, this.dxfDims, () => b !== this.builder || !!over?.gone, { ceiling: this.dxfCeiling, inside: this.dxfInside, tags: this.dxfTags, marks: this.dxfMarks, walls: this.dxfWalls, frames: this.dxfFrames, decks: this.dxfDecks }));
       // 문서를 닫기만 하면 model은 그대로라 장면으로 가린다
       if (b !== this.builder) return;
       if (over?.gone) return void this.notify('warn', dxf.OVER_GONE);
@@ -2455,14 +2463,14 @@ export class IfcApp {
     }
   }
 
-  /** 방 마감표(82차)와 벽 종류표(83차)와 기둥 · 보 일람표(86차): 형식과 용지를 고르는 창을 연다(나눠 받는 roomdlg.ts · walldlg.ts · framedlg.ts) */
-  async saveBoard(which: 'rooms' | 'walls' | 'frames'): Promise<void> {
+  /** 방 마감표(82차)와 벽 종류표(83차)와 기둥 · 보 일람표(86차)와 바닥 · 지붕 · 천장 종류표(88차): 형식과 용지를 고르는 창을 연다(나눠 받는 roomdlg.ts · walldlg.ts · framedlg.ts · deckdlg.ts) */
+  async saveBoard(which: 'rooms' | 'walls' | 'frames' | 'decks'): Promise<void> {
     const [index, tree, builder] = [this.index, this.tree, this.builder];
     if (!index || !tree || !builder) return;
     const alive = (): boolean => builder === this.builder;
     const { vis, client } = this;
     try {
-      const open = which === 'rooms' ? (await import('./roomdlg')).saveRooms : which === 'walls' ? (await import('./walldlg')).saveWalls : (await import('./framedlg')).saveFrames;
+      const open = which === 'rooms' ? (await import('./roomdlg')).saveRooms : which === 'walls' ? (await import('./walldlg')).saveWalls : which === 'frames' ? (await import('./framedlg')).saveFrames : (await import('./deckdlg')).saveDecks;
       if (alive()) open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: this[which] });
     } catch (e) {
       if (alive()) this.notify('error', () => saveErrorText(e));
