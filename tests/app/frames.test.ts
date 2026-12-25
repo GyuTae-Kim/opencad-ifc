@@ -30,12 +30,12 @@ const ONE = [{ name: '1층', z: 0 }];
 describe('형상에서 읽은 단면과 길이와 부피', () => {
   type Row = [name: string, row: Omit<FrameRow, 'storey' | 'p'>, section: string, long: number, volume: number, more?: string];
   const poly = (add: (t: string) => string, L: (v: number) => string, p: number[][]): string => add(`IFCEXTRUDEDAREASOLID(${add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${add(`IFCPOLYLINE((${[...p, p[0]!].map((q) => add(`IFCCARTESIANPOINT((${q.map(L)}))`))}))`)})`)},$,${add('IFCDIRECTION((0.,0.,1.))')},${L(200)})`);
-  /** 원호를 128토막으로 나눈 원의 넓이의 몫 */
-  const ring = (128 / (2 * Math.PI)) * Math.sin((2 * Math.PI) / 128);
   const rows: Row[] = [
     ['돌려 세운 기둥', { cut: ['rect', 600, 400], long: 3000, roll: 30 }, '400×600', 3000, 0.72],
-    ['원기둥', { cut: ['round', 500], long: 3000 }, 'Ø500', 3000, Math.PI * 0.0625 * 3 * ring],
-    ['원관 기둥', { cut: ['pipe', 200, 10], long: 3000 }, 'Ø200×10', 3000, Math.PI * (0.01 - 0.0081) * 3 * ring],
+    ['원기둥', { cut: ['round', 500], long: 3000 }, 'Ø500', 3000, Math.PI * 0.0625 * 3],
+    ['원관 기둥', { cut: ['pipe', 200, 10], long: 3000 }, 'Ø200×10', 3000, Math.PI * (0.01 - 0.0081) * 3],
+    // 그물로 적어 24각인 원기둥도 이름의 지름으로(87차)
+    ['24각 원기둥', { cut: ['round', 400], long: 3000, how: 'mesh' }, 'Ø400', 3000, Math.PI * 0.04 * 3],
     // 어느 쪽이 길이인지 형상만으로는 알 수 없는 토막: 기둥은 서 있는 쪽
     ['짧은 기둥', { cut: ['rect', 800, 800], long: 400, how: 'mesh' }, '800×800', 400, 0.256],
     ['가늘어지는 기둥', { cut: ['rect', 600, 600], long: 3000, end: ['rect', 300, 300] }, '600×600', 3000, 0.63, '가장 작은 데 300×300'],
@@ -146,6 +146,19 @@ describe('종류와 층마다의 물량', () => {
     // 두 번 적은 것은 하나만 붙인다
     expect([at(two.plan), two.counts.frames]).toEqual([['C2 IfcColumn 0,5000', 'C3 IfcColumn 0,0', 'C3 IfcColumn 6000,0'], { said: 3, tight: 0, unseen: 1 }]);
     expect(marksSaid(two.counts.frames!).map(([, t]) => t.split('.')[0])).toEqual(['기둥과 보 3개에 기둥·보 일람표와 같은 번호를 붙였습니다', '이 층의 기둥과 보 1개는 도면에 그려지지 않아 번호를 붙이지 않았습니다']);
+  });
+
+  it('부품으로 이룬 보도 위쪽에 파선으로 그리고 번호를 붙인다. 한 덩어리로 적은 같은 보와 차지하는 자리가 같다(87차)', async () => {
+    const beam: FrameRow = { ...B, storey: 0, p: [0, 0, 2900], long: 6000, type: '보' };
+    const a = await find({ storeys: ONE, frames: [{ ...C, storey: 0, p: [0, 9000, 0], type: '기둥' }, beam, { ...beam, p: [0, 4000, 2900], parts: true }] });
+    const { picks } = sheetPicks(hostOf(a.o), { planned: null, narrow: false, turn: 0, grids: () => [] }, null, false);
+    const { plan, counts } = (await picks[0]!.draw(false, () => false, false, false, false, true))!.dress(true);
+    const box = (part: boolean): number[] => {
+      const p = plan.overhead!.filter((e) => (e.layer === 'IfcMember') === part).flatMap((e) => e.lines.flatMap((l) => l.points));
+      return [0, 1].flatMap((k) => ((l) => [Math.min(...l), Math.max(...l)])(p.filter((_, i) => i % 2 === k))).map(Math.round);
+    };
+    expect([box(false), box(true)]).toEqual([[0, 6000, -150, 150], [0, 6000, 3850, 4150]]);
+    expect([plan.signs!.flatMap((e) => e.texts.map((t) => t.text)).sort(), counts.frames]).toEqual([['B1', 'B1', 'C1'], { said: 3, tight: 0, unseen: 0 }]);
   });
 
   it('종류마다 하나인 짧은 Reference가 있으면 그것이 번호다. 기둥과 보를 따로 본다. 겹친 파일의 같은 기둥은 하나만 센다', async () => {

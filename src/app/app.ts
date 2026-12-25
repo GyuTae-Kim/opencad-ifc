@@ -111,8 +111,8 @@ export const FRAMES_HINT = '기둥과 보를 종류마다 묶어 번호, 단면�
 export const FRAME_MARKS_HINT = '층 평면에서 자른 기둥과 점선으로 그린 위쪽의 보 곁에 기둥·보 일람표와 같은 번호를 붙입니다. 자리가 없으면 붙이지 않고 수를 알립니다.';
 /** 「입면도 저장(PDF·DXF)」의 것(85차) */
 export const SIDES_HINT = '건물을 네 방향에서 똑바로 본 모습을 저장합니다. 밖에서 보이는 모서리와 층의 높이, 처마와 용마루의 높이, 창호 번호를 넣습니다.';
-/** 「도면 묶음 PDF로 저장」의 것(84차) */
-export const SET_HINT = '층 평면들과 입면도 네 방향, 켜 둔 단면, 창호표, 방 마감표, 벽 종류표, 기둥·보 일람표를 골라 한 PDF로 묶습니다. 첫 쪽에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다.';
+/** 「도면 묶음 저장(PDF·DXF)」의 것(84차) */
+export const SET_HINT = '층 평면들과 입면도 네 방향, 켜 둔 단면, 창호표, 방 마감표, 벽 종류표, 기둥·보 일람표를 골라 여러 장짜리 PDF나, 장마다 배치(Layout)가 있는 DXF 하나로 묶습니다. 첫 장에 도면 목록을 넣고, 평면과 표의 번호를 한 번에 세어 서로 맞춥니다.';
 /** 「공유용 HTML로 저장」 곁 안내(툴팁). 파일이 HTML 안에 그대로 든다는 것까지 */
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 
@@ -1998,7 +1998,7 @@ export class IfcApp {
           { label: '방 마감표 저장(PDF·DXF·CSV)', title: ROOMS_HINT, run: () => void this.saveBoard('rooms'), disabled: !this.index },
           { label: '벽 종류표 저장(PDF·DXF·CSV)', title: WALLS_HINT, run: () => void this.saveBoard('walls'), disabled: !this.index },
           { label: '기둥·보 일람표 저장(PDF·DXF·CSV)', title: FRAMES_HINT, run: () => void this.saveBoard('frames'), disabled: !this.index },
-          { label: '도면 묶음 PDF로 저장', title: SET_HINT, run: () => void this.savePlanDxf('set'), disabled: !this.index },
+          { label: '도면 묶음 저장(PDF·DXF)', title: SET_HINT, run: () => void this.savePlanDxf('set'), disabled: !this.index },
           { label: 'DXF에 켜 나눠 그리기', title: LAYERS_HINT, toggle: () => this.dxfLayers, run: () => (this.dxfLayers = !this.dxfLayers) },
           { label: 'DXF에 치수 넣기', title: DIMS_HINT, toggle: () => this.dxfDims, run: () => (this.dxfDims = !this.dxfDims) },
           { label: 'DXF에 방 안 치수 넣기', title: INSIDE_HINT, toggle: () => this.dxfInside, run: () => (this.dxfInside = !this.dxfInside) },
@@ -2368,7 +2368,7 @@ export class IfcApp {
         const { picks: flat, lost } = cuts.sheetPicks(host, { planned: this.planned, narrow, turn, grids: (s) => this.planGrids(s, !narrow) }, j, sure, counted);
         const [picks, sides] = binder?.withSides(flat, host, { turn, narrow, index: d }, counted) ?? [flat];
         return part.sheetDialog({
-          title: binder ? '도면 묶음 PDF로 저장' : j && !j.symbols && sure ? '단면 PDF로 저장' : '층 평면 PDF로 저장',
+          title: binder ? '도면 묶음 저장' : j && !j.symbols && sure ? '단면 PDF로 저장' : '층 평면 PDF로 저장',
           name,
           index: d,
           narrow,
@@ -2381,11 +2381,12 @@ export class IfcApp {
           choice: binder ? this.setChoice : this.sheetChoice,
           alive: () => b === this.builder,
           save: async (blob, at, tail, n, choice) => {
-            if ((await saveBlob(blob, exportName(name, tail, 'pdf'))).via === 'cancelled') return false;
+            const form = choice.form ?? 'pdf';
+            if ((await saveBlob(blob, exportName(name, tail, form))).via === 'cancelled') return false;
             if (binder) this.setChoice = choice;
             else this.sheetChoice = choice;
-            trackExport('pdf');
-            this.notify('info', n > 1 ? `${fmtCount(n)}장짜리 PDF를 저장했습니다(${at}).` : `PDF를 저장했습니다(${at}).`);
+            trackExport(form);
+            this.notify('info', form === 'dxf' ? `배치 ${fmtCount(n)}개가 든 DXF를 저장했습니다(${at}).` : n > 1 ? `${fmtCount(n)}장짜리 PDF를 저장했습니다(${at}).` : `PDF를 저장했습니다(${at}).`);
             return true;
           },
           why: saveErrorText,

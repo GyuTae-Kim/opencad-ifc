@@ -6,7 +6,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { cutDxf, drawCut, floorsOf, planJob, sectionJob, type Drawing, type DxfJob } from '../../src/app/dxf';
 import type { Inker } from '../../src/app/glyphink';
 import { planCutZ } from '../../src/app/section';
-import { PAPERS, scaleList, scales, scaleText, Sheet, type SheetAsk } from '../../src/app/sheet';
+import { JoineryBoard } from '../../src/app/joinerysheet';
+import { pdfFile } from '../../src/app/pdf';
+import { Type } from '../../src/app/pdftext';
+import { drawnId, type PlanCut } from '../../src/app/plancut';
+import { PAPERS, papersOf, scaleList, scales, scaleText, Sheet, type SheetAsk } from '../../src/app/sheet';
 import { file, type Opts, type Part } from './house';
 import { opened, type Opened } from './modelcheck';
 import { cornersOf, isText, overlap, readPdf, type P2, type Pdf, type PdfPath, type PdfText } from './pdfread';
@@ -191,4 +195,14 @@ describe('격자와 단면', () => {
     expect([job.title, plan(o, 17.3).title]).toEqual([{ what: '단면 X', at: '5000' }, { what: '층 평면', storey: '1층', turn: '17.3' }]);
     o.c.dispose();
   });
+});
+
+it('겹친 파일에서 센 종류의 그림도 표에 그린다(87차)', () => {
+  // 표에는 겹친 파일의 목록이 없고, 도형의 번호에만 파일의 차례가 있다. 900 × 2100인 문을 1:20으로: 45 × 105 mm
+  const plan: PlanCut = { z: 0, axis: 1, at: 0, elements: [{ id: drawnId(1, 9), layer: 'IfcDoor', lines: [{ points: [0, -2100, 900, -2100, 900, 0, 0, 0], closed: true }] }], bounds: [0, -2100, 900, 0], signs: [] };
+  const type = new Type(boxes);
+  const sheet = new Sheet(JoineryBoard.drawing(plan, 1e-3), { file: '집.ifc', title: '창호표', date: '2026-12-25', unit: { name: 'mm', toMetre: 1e-3 } }, type, plan);
+  const [paper] = papersOf({ paper: 'A4', way: 'wide' });
+  const p = readPdf(pdfFile(sheet.page({ paper: paper!, scale: 20, plan }), '표', type.fonts));
+  expect(art(p).filter(isPath).map((m) => [span(m.at[0]!, [1, 0]), span(m.at[0]!, [0, 1])].map((v) => Math.round(v * 100) / 100))).toEqual([[45, 105]]);
 });

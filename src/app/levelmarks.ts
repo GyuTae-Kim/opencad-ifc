@@ -479,7 +479,7 @@ export function levelSurvey(
       const title = halls.size > 1 && list.length > 1 ? joined(rows.flatMap((r) => Array.from(r.levels, (l) => l.hall))) : '';
       const wide = (s: string): number => pen.wide(s) * dim;
       const marks = ys.map((t) => ({ t, w: 0 }));
-      const steps = climber(k, places, rows[0]!.value / k);
+      const steps = climber(k, places, rows.map((r) => r.value / k));
       const chains = marks.length > 1 ? chainsOf({ n: [side, 0], u: [0, 1] }, marks, (row, total) => steps(row.map((v) => v / k), total! / k), pen) : null;
       // 줄에서 바깥으로: 치수 줄, 세모, 글
       const head = chains ? chains.depth : first;

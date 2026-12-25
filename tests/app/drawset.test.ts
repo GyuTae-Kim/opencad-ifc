@@ -1,5 +1,5 @@
 /**
- * 도면 묶음(84차 — drawset.ts · indexsheet.ts · pdf.ts의 링크). 벽과 문과 창과 방의 표(mm)에서 지은 두 층 집을 한 PDF로 적어 되읽고(pdfread.ts), 그 표와 견준다. 창과 메뉴는 planmore.test.ts
+ * 도면 묶음(84차 — drawset.ts · indexsheet.ts · pdf.ts의 링크, 87차부터 DXF의 배치 — dxfset.ts). 벽과 문과 창과 방의 표(mm)에서 지은 두 층 집을 한 PDF로 적어 되읽고(pdfread.ts), 그 표와 견준다. 창과 메뉴는 planmore.test.ts
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Counted, sheetPicks, type CutHost } from '../../src/app/cutjobs';
@@ -14,6 +14,7 @@ import { papersOf } from '../../src/app/sheet';
 import { drive, SheetSet, type Leaf, type SetLaid } from '../../src/app/sheetset';
 import { Visibility } from '../../src/app/visibility';
 import { file, type Part } from './house';
+import { readLayouts, unlike } from './layoutread';
 import { opened, type Opened } from './modelcheck';
 import { isText, readBook, type Pdf } from './pdfread';
 
@@ -64,7 +65,8 @@ async function bind(on: readonly number[], tables: SetAsk['tables'], over: Parti
   const laid: SetLaid = drawn.length ? (await drive(set.place(drawn, ask, watch), watch.stopped))! : DrawSet.bare(papersOf(ask)[0]!);
   const binder = new DrawSet(host, counted, '집.ifc', o.index.lengthUnit);
   const pack = (await drive(binder.place({ laid, titles: drawn.map((l) => l.name), nos: drawn.map((l) => l.no!), tables, marks: true, walls: true, frames: true, counts: laid.counts[0], missing: [], ...over }, set, watch), watch.stopped)) as SetPlaced;
-  return { pack, laid, set, ...readBook(await (await drive(binder.pdf(pack, set, '2026-12-25', watch), watch.stopped)).text()) };
+  const dxf = async () => readLayouts(await (await drive(binder.dxf(pack, set, '2026-12-25', watch), watch.stopped)).text());
+  return { pack, laid, set, dxf, ...readBook(await (await drive(binder.pdf(pack, set, '2026-12-25', watch), watch.stopped)).text()) };
 }
 
 describe('한 묶음', () => {
@@ -90,6 +92,19 @@ describe('한 묶음', () => {
     expect([marks('A-101'), marks('A-102')]).toEqual([['101', 'B1', 'C1', 'D1', 'W1', 'WT1'], ['201', 'D2', 'W1', 'WT1']]);
     expect([marks('A-601'), marks('A-602'), marks('A-603'), marks('A-604')]).toEqual([['D1', 'D2', 'W1'], ['101', '201', 'D1', 'D2', 'W1', 'W1'], ['WT1'], ['B1', 'C1']]);
     expect([page('A-601').filter((t) => /^[12]층 1( · 2층 1)?$/.test(t)).sort(), page('A-001').filter((t) => /A-60\d\)/.test(t)).map((t) => /A-60\d/.exec(t)![0])]).toEqual([['1층 1', '1층 1 · 2층 1', '2층 1'], ['A-601', 'A-603', 'A-604', 'A-602', 'A-601']]);
+  });
+
+  it('DXF로 묶으면 쪽마다 배치 하나이고, 차례와 이름은 책갈피와, 보이는 것은 PDF의 그 쪽과 같다(87차)', async () => {
+    const { pages, names, heads, set, dxf } = all;
+    const { layouts, layers, all: model } = await dxf();
+    expect([layouts.length, heads.map((i) => layouts[i]!.name)]).toEqual([pages.length, names]);
+    expect(layouts.flatMap((l, i) => unlike(pages[i]!, l, (t) => set.type.wide(t)).bad)).toEqual([]);
+    expect(layouts.reduce((n, l) => n + l.model.length, 0)).toBe(model.length);
+    // 도면층은 따로 저장하는 DXF의 것과, 테두리와 뷰포트의 것
+    expect([...layers.keys()].filter((n) => !n.startsWith('Ifc'))).toEqual(['0', 'A-ANNO-TTLB', 'A-ANNO-NPLT']);
+    // 층은 모형의 좌표에서 오른쪽으로 10 m의 배수만큼: 남쪽 벽의 왼쪽 아래 귀는 두 층 모두 (0, 0)이다
+    const lefts = [1, 2].map((i) => layouts[i]!).map((l) => ((p) => [l.view!.box[0] + 0, p])(l.model.filter((s) => s.layer === 'IfcWall').flatMap((s) => s.at.flat()).reduce((a, b) => (b[0] < a[0] || (b[0] === a[0] && b[1] < a[1]) ? b : a))));
+    expect(lefts[0]).toEqual(lefts[1]);
   });
 
   it('표제란 밖은 저마다 따로 저장한 쪽과 같다', async () => {

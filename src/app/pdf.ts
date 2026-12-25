@@ -73,6 +73,15 @@ export class Page {
     return `${PT.toFixed(9)} 0 0 ${PT.toFixed(9)} 0 0 cm\n${this.out.join('\n')}`;
   }
 }
+/**
+ * 테두리 · 표제란 · 도면 목록을 쪽(Page) 대신 받아 적는 것(87차 — DXF의 배치, dxfset.ts). 선과 채움은 쪽과 같은 명령이고, 글은 그린 꼴이 아니라 글자 그대로 받는다
+ */
+export interface Scribe extends Pick<Page, 'pen' | 'poly' | 'line' | 'fill' | 'shade'> {
+  /** 글 한 줄. at은 기준선의 왼쪽(mid면 글자의 가운데), h는 대문자의 높이, wide는 너비(mm), turn은 읽는 쪽의 각(도) */
+  say(text: string, at: P2, h: number, wide: number, how: { mid: boolean; turn: number }): void;
+  /** 도면 아래에 적는 이름의 견본(종이의 네모): of는 재질의 이름이나 파일의 차례(0이 처음 연 파일) */
+  chip(box: readonly number[], of: string | number): void;
+}
 const ring = (p: readonly number[]): string => {
   const out: string[] = [];
   for (let i = 0; i + 1 < p.length; i += 2) out.push(`${num(p[i]!)} ${num(p[i + 1]!)} ${i ? 'l' : 'm'}`);

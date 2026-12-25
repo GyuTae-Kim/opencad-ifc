@@ -18,7 +18,7 @@ import { Type } from './pdftext';
 import { fileOf, type PlanCut } from './plancut';
 import { saveBlob } from './save';
 import { uiText } from './screen';
-import { PAPERS, papersOf, scaleList, scales, scaleText, Sheet, type Paper, type SheetAsk, type SheetInfo, type Steps } from './sheet';
+import { PAPERS, papersOf, scaleList, scales, scaleText, Sheet, type Among, type Leafed, type Paper, type SheetAsk, type SheetInfo, type Steps } from './sheet';
 import { today } from './sheetdlg';
 import { drive } from './sheetset';
 import './sheetdlg.css';
@@ -169,13 +169,19 @@ export function* placeBoard(board: Pick<JoineryBoard, 'lay'>, type: Type, ask: A
   }
   return null;
 }
-/** 표의 i째 쪽을 왼쪽 위에 맞춰(84차 — 도면 묶음과 함께 쓴다). leaf는 쪽 번호와 쪽의 수 */
-export function boardPage({ paper, scale, pages }: Placed, i: number, type: Type, info: SheetInfo, leaf?: readonly [number, number]): Page {
+/** 표의 쪽에서 종이의 가운데에 놓이는 자리: 왼쪽 위에 맞춘다 */
+export function boardMiddle({ paper, scale }: Pick<Placed, 'paper' | 'scale'>, toMetre: number): [number, number] {
   const { w, h: high } = Sheet.area(paper, 0);
-  const mm = Sheet.unit(info.unit.toMetre, scale);
-  const plan = pages[i]!;
-  return new Sheet(JoineryBoard.drawing(plan, info.unit.toMetre), info, type, plan).page({ paper, scale, plan }, { tones: [], rows: 0, middle: [w / 2 / mm, -high / 2 / mm], ...(leaf ? { leaf } : {}) });
+  const mm = Sheet.unit(toMetre, scale);
+  return [w / 2 / mm, -high / 2 / mm];
 }
+/** 표의 i째 쪽을 종이에 놓는 것(84차 — 도면 묶음과 함께 쓴다). leaf는 쪽 번호와 쪽의 수 */
+export function boardLeaf(placed: Placed, i: number, type: Type, info: SheetInfo, leaf?: readonly [number, number]): { sheet: Sheet; at: Leafed; among: Among } {
+  const { paper, scale } = placed;
+  const plan = placed.pages[i]!;
+  return { sheet: new Sheet(JoineryBoard.drawing(plan, info.unit.toMetre), info, type, plan), at: { paper, scale, plan }, among: { tones: [], rows: 0, middle: boardMiddle(placed, info.unit.toMetre), ...(leaf ? { leaf } : {}) } };
+}
+const boardPage = (...of: Parameters<typeof boardLeaf>): Page => (({ sheet, at, among }) => sheet.page(at, among))(boardLeaf(...of));
 /** 쪽마다 하나씩. table이면 축척이 없는 표다(82차 — 방 마감표) */
 export function* boardPdf(placed: Placed, type: Type, { name, unit }: Pick<JoineryHost, 'name' | 'unit'>, date: string, title = uiText('창호표'), table = false): Steps<Blob> {
   const book = new PdfBook();

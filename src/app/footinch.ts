@@ -11,7 +11,8 @@
  *   결정(2026-12-25): 긴 칸부터 옮긴다 — 같은 눈금이면 긴 칸이 가장 적게 틀리고, 창호표와 벽 종류표에도 적힌 문의 폭과 벽의 두께는 그대로 남는다. 길이가 같은 칸이 여럿이면 고르게 띄워 옮긴다.
  *   피트 파일에서는 `~`를 붙인 칸만 옮긴다. 층 높이의 줄은 곁에 층마다의 높이도 적으므로 적은 높이의 차이를 그대로 적는다(climber): 이것도 더하면 전체다
  * - 인치 파일의 값이 1/32인치로 떨어지면(적을 소수 자리에서 반올림한 것보다 가까울 때) 소수를 자르지 않는다(`4.8125`, 86차). 세 자리로 자르면 같은 두께가 4.812와 4.813으로 갈리고 더한 값도 어긋난다
- * - 미터법 파일은 자르고 옮기는 일 없이 전과 같다: 0.1 mm로 떨어지게 지은 건물은 저마다 적어도 더하면 맞는다
+ * - 미터법 파일(87차): 저마다 반올림해 적은 것을 더해 전체가 되면 그대로 둔다. 0.1 mm로 떨어지게 지은 건물은 늘 그렇다. 비스듬한 벽이나 인치로 지은 건물처럼 어긋나는 줄만 같은 규칙으로 옮겨 적고, 전체의 글은 바꾸지 않는다.
+ *   층 높이의 줄도 어긋날 때만 적은 높이의 차이로 적는다
  * - 장면의 원점에서 먼 층은 그물의 자리가 거칠다. 그만큼 눈금도 거칠게 한다(1/16, 1/8 …)
  */
 
@@ -32,10 +33,8 @@ export const measured = (toMetre: number): boolean => ![0.0254, 0.3048, 0.9144, 
 /** 반올림. 꼭 가운데에 놓인 값이 셈하는 차례(칸을 더한 것과 전체를 잰 것)에 따라 갈리지 않게 조금 위로 */
 const near = (v: number): number => Math.floor(v + 0.5 + 1e-6);
 
-/** 눈금으로 잰 값들을 정수로: 더하면 그 합을 반올림한 것과 같다(맨 위 주석). fixed는 옮기지 않을 것 */
-function evened(at: readonly number[], fixed: (i: number) => boolean = () => false): number[] {
-  const n = at.map(near);
-  const rest = near(at.reduce((s, v, i) => s + v - n[i]!, 0));
+/** 눈금으로 잰 값들을 정수로: 더하면 그 합을 반올림한 것과 같다(맨 위 주석). fixed는 옮기지 않을 것, n은 저마다 반올림한 것, rest는 옮길 눈금의 수 */
+function evened(at: readonly number[], fixed: (i: number) => boolean = () => false, n = at.map(near), rest = near(at.reduce((s, v, i) => s + v - n[i]!, 0))): number[] {
   const side = Math.sign(rest);
   /** 그쪽으로 벗어난 만큼. 옮겨도 한 눈금 안에 남는 것은 이미 그쪽으로 벗어난 것이다 */
   const lean = (i: number): number => (at[i]! - n[i]!) * side;
@@ -60,6 +59,16 @@ function decimals(row: readonly number[], toMetre: number, digits: number, whole
   if (Math.abs(toMetre / 0.0254 - 1) < 1e-4 && digits >= 3 && row.every((v) => Math.abs(v - near(v * FINEST) / FINEST) <= 0.5 / parts)) return row.map((v) => near(v * FINEST) / FINEST);
   const at = row.map((v) => v * parts);
   return (whole ? [...evened(at.slice(0, -1)), near(at[at.length - 1]!)] : evened(at)).map((n) => n / parts);
+}
+/** 미터법 파일의 값들을 눈금(10^-digits)의 수로, 전체와 함께(맨 위 주석). 더해서 전체가 되지 않는 줄은 row를 고쳐 적는 fix에 맡긴다 */
+function metric(row: readonly number[], total: number | undefined, digits: number, fix: (n: number[], all: number) => number[]): number[] {
+  const parts = 10 ** digits;
+  // 저마다의 글은 전처럼 toFixed가 정한다
+  const seen = (v: number): number => Math.round(Number(v.toFixed(digits)) * parts);
+  const n = row.map(seen);
+  const all = seen(total ?? row.reduce((s, v) => s + v, 0));
+  const out = n.reduce((s, v) => s + v, 0) === all ? [...n, all] : fix(n, all);
+  return (total === undefined ? out.slice(0, n.length) : out).map((v) => v / parts);
 }
 /** 1/32인치까지 떨어지는 소수의 자리(1/32 = 0.03125) */
 const plain = (v: number, digits: number): string => String(Number(v.toFixed(Math.max(5, digits))));
@@ -101,7 +110,7 @@ export const lengthNumber = (v: number, toMetre: number, digits: number): number
 
 /** 치수를 적는 함수. digits는 피트가 아닌 파일의 소수 자리, sure는 잰 값의 정밀도(m) */
 export function sayer(toMetre: number, digits: number, sure = SURE): Say {
-  if (measured(toMetre)) return (row, total) => [...row, ...(total === undefined ? [] : [total])].map((v) => String(Number(v.toFixed(digits))));
+  if (measured(toMetre)) return (row, total) => metric(row, total, digits, (n, all) => [...evened(row.map((v) => v * 10 ** digits), undefined, n, all - n.reduce((s, v) => s + v, 0)), all]).map(String);
   if (!isFoot(toMetre)) return (row, total) => decimals([...row, ...(total === undefined ? [] : [total])], toMetre, digits, total !== undefined).map((v) => plain(v, digits));
   const say = (row: readonly number[]): string[] => {
     const { parts, n, rough } = graded(row, toMetre, Math.max(sure, SURE));
@@ -110,20 +119,28 @@ export function sayer(toMetre: number, digits: number, sure = SURE): Say {
   return (row, total) => [...say(row), ...(total === undefined ? [] : say([total]))];
 }
 
-/** 층 사이의 치수를 적는 함수(맨 위 주석): 맨 아래의 높이 from(파일의 단위)에서 쌓아 올린 높이를 sayAt이 적는 대로 적었을 때의 차이 */
-export function climber(toMetre: number, digits: number, from: number): Say {
-  if (measured(toMetre)) return sayer(toMetre, digits);
+/** 층 사이의 치수를 적는 함수(맨 위 주석): 맨 아래의 높이 from(파일의 단위)에서 쌓아 올린 높이를 sayAt이 적는 대로 적었을 때의 차이. from이 높이들이면 쌓지 않고 그것을 쓴다(꼭 반 눈금인 높이도 곁에 적은 것과 같게) */
+export function climber(toMetre: number, digits: number, from: number | readonly number[]): Say {
+  /** 층마다의 높이 */
+  const climb = (row: readonly number[]): readonly number[] => {
+    if (typeof from !== 'number') return from;
+    let at = from;
+    return [from, ...row.map((v) => (at += v))];
+  };
+  if (measured(toMetre)) {
+    const seen = (v: number): number => Math.round(Number(v.toFixed(digits)) * 10 ** digits);
+    return (row, total) =>
+      metric(row, total, digits, () => {
+        const heights = climb(row).map(seen);
+        return [...row.map((_, i) => heights[i + 1]! - heights[i]!), heights[row.length]! - heights[0]!];
+      }).map(String);
+  }
   const foot = isFoot(toMetre);
   const seen = (v: number): number => (foot ? near(v * 12 * FINEST) : decimals([v], toMetre, digits)[0]!);
-  const base = seen(from);
   return (row, total) => {
-    let at = from;
-    let last = base;
-    const list = row.map((v) => {
-      const next = seen((at += v));
-      return [next - last, v, (last = next)];
-    });
-    return [...list, ...(total === undefined ? [] : [[last - base, total]])].map(([n, v]) => (foot ? `${Math.abs(n! / 12 / FINEST - v!) * toMetre > SURE ? '~' : ''}${written(n!, FINEST, false)}` : plain(n!, digits)));
+    const heights = climb(row).map(seen);
+    const list = row.map((v, i) => [heights[i + 1]! - heights[i]!, v]);
+    return [...list, ...(total === undefined ? [] : [[heights[row.length]! - heights[0]!, total]])].map(([n, v]) => (foot ? `${Math.abs(n! / 12 / FINEST - v!) * toMetre > SURE ? '~' : ''}${written(n!, FINEST, false)}` : plain(n!, digits)));
   };
 }
 
