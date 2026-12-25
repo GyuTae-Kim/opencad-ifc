@@ -20,8 +20,8 @@
 import type { Paced, PlanCut, PlanLine } from './plancut';
 import { DIM, TICK } from './chains';
 import type { Lettering, Room, RoomText, TextLine } from './roomtext';
-import { readable, touching, turned, within, type Box } from './shelf';
-import { sidesOf } from './roomsides';
+import { bandsOf, sidesOf, strays, type Bands } from './roomsides';
+import { Near, readable, touching, turned, within, type Box } from './shelf';
 import { holesIn, lengthsOf, SideTags, Taken, type Laid, type Run, type Zone } from './sidetags';
 import { apart, edgesOf, Ground, solidAt, type Edge, type Quad, type Seg, type Walls } from './walldims';
 
@@ -61,30 +61,6 @@ type P2 = [number, number];
 const dot = (a: Readonly<P2>, b: Readonly<P2>): number => a[0] * b[0] + a[1] * b[1];
 const cross = (a: Readonly<P2>, b: Readonly<P2>): number => a[0] * b[1] - a[1] * b[0];
 
-/** 토막들(x0, y0, x1, y1 차례 — m)을 4 m 칸에 나눠 담아, 상자에 닿는 것만 꺼낸다 */
-class Near {
-  private readonly bins = new Map<string, number[]>();
-  constructor(private readonly segs: readonly number[]) {
-    for (let i = 0; i + 3 < segs.length; i += 4) this.each(this.boxOf(i), (key) => void (this.bins.get(key)?.push(i) ?? this.bins.set(key, [i])));
-  }
-  private boxOf(i: number): Box {
-    const [a, b, c, d] = [0, 1, 2, 3].map((j) => this.segs[i + j]!) as Box;
-    return [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
-  }
-  private each([x0, y0, x1, y1]: Box, visit: (key: string) => void): void {
-    for (let x = Math.floor(x0 / 4); x <= Math.floor(x1 / 4); x++) for (let y = Math.floor(y0 / 4); y <= Math.floor(y1 / 4); y++) visit(`${x},${y}`);
-  }
-  /** 상자에 닿는 토막들의 첫 자리 */
-  at(b: Box): number[] {
-    const out = new Set<number>();
-    this.each(b, (key) => this.bins.get(key)?.forEach((i) => out.add(i)));
-    return [...out].filter((i) => ((o) => o[0] <= b[2] && o[2] >= b[0] && o[1] <= b[3] && o[3] >= b[1])(this.boxOf(i))).sort((p, q) => p - q);
-  }
-  in(b: Box): number[] {
-    return this.at(b).flatMap((i) => this.segs.slice(i, i + 4));
-  }
-}
-
 /** 줄 하나를 놓을 수 있는 자리: 줄의 높이 v와 두 벽면의 자리 a · b(읽는 쪽 u를 따라). cost가 작을수록 좋다 */
 interface Spot {
   v: number;
@@ -116,10 +92,10 @@ const point = ({ u, up }: Way, x: number, y: number): P2 => [u[0] * x + up[0] * 
  * 방들을 한 번 재고, 글자의 크기와 이미 놓은 글(방의 글 · 격자)을 받아 치수를 놓는 함수를 돌려준다. read는 층의 벽(벽이 없으면 null), spaces는 이 층의 방 요소들(roomtext.ts — 도면 좌표의 윤곽)
  */
 export function* roomDims(plan: PlanCut, read: Walls | null, spaces: readonly Room[]): Paced<(pen: Lettering, rooms: readonly RoomText[] | undefined, grids: PlanCut['grids']) => Paced<{ dims: NonNullable<PlanCut['inner']>; counts: RoomCounts }>> {
-  const { units, bare, vague, holes } = read ? yield* survey(plan, read, spaces) : { units: [], bare: spaces.length, vague: 0, holes: [] };
+  const { units, bare, vague, holes, stray } = read ? yield* survey(plan, read, spaces) : { units: [], bare: spaces.length, vague: 0, holes: [], stray: 0 };
   return function* (pen, rooms, grids) {
     const dims: NonNullable<PlanCut['inner']> = { layer: 'IfcSpace', lines: [], texts: [] };
-    const counts: RoomCounts = { rooms: 0, values: 0, walled: 0, holes: 0, lost: 0, vague, bare, tight: 0, off: 0, most: 0 };
+    const counts: RoomCounts = { rooms: 0, values: 0, walled: 0, holes: 0, lost: stray, vague, bare, tight: 0, off: 0, most: 0 };
     if (!read) return { dims, counts };
     const { k, ox, oy, say, metre } = read;
     const boxed = (l: TextLine): { q: Quad; b: Box } => {
@@ -341,19 +317,21 @@ function blocks(segs: readonly Seg[]): Seg[][] {
 }
 
 /** 층의 방들을 찾아 잰다 */
-function* survey(plan: PlanCut, read: Walls, spaces: readonly Room[]): Paced<{ units: Unit[]; bare: number; vague: number; holes: Run[][] }> {
+function* survey(plan: PlanCut, read: Walls, spaces: readonly Room[]): Paced<{ units: Unit[]; bare: number; vague: number; holes: Run[][]; stray: number }> {
   const lines = (): Seg[] => [...read.edges.map((e): Seg => [e.p, e.q]), ...read.fillers, ...read.gaps.flatMap((g) => g.sides)];
   const homeless = new Set(spaces);
   const units: Unit[] = [];
   const zones: Zone[] = [];
   let vague = 0;
-  for (const segs of read.ground.size > 0.05 ? blocks(lines()) : [null]) vague += yield* surveyOne(plan, read, segs ? yield* Ground.of(segs, read.regions, true) : read.ground, homeless, units, zones);
   yield;
-  return { units, bare: homeless.size, vague, holes: holesIn(zones) };
+  const bands = yield* bandsOf(read);
+  for (const segs of read.ground.size > 0.05 ? blocks(lines()) : [null]) vague += yield* surveyOne(plan, read, segs ? yield* Ground.of(segs, read.regions, true) : read.ground, homeless, units, zones, bands);
+  yield;
+  return { units, bare: homeless.size, vague, holes: holesIn(zones), stray: strays(bands, zones.flatMap((z) => z.sides.flatMap((s) => s.holes.map((h) => h.mid))), read.ground) };
 }
 
 /** 건물 하나의 방들을 units에, 그 벽면들을 zones에 더하고, 찾은 방 요소를 homeless에서 뺀다. 폭이나 깊이를 말할 수 없는 방의 수를 돌려준다 */
-function* surveyOne(plan: PlanCut, read: Walls, ground: Ground, homeless: Set<Room>, units: Unit[], zones: Zone[]): Paced<number> {
+function* surveyOne(plan: PlanCut, read: Walls, ground: Ground, homeless: Set<Room>, units: Unit[], zones: Zone[], bands: Bands): Paced<number> {
   const { solid, metre } = read;
   const c = ground.size;
   const { of, cells } = yield* ground.inner(0.3);
@@ -389,6 +367,7 @@ function* surveyOne(plan: PlanCut, read: Walls, ground: Ground, homeless: Set<Ro
   const holeBins = new Near(read.gaps.flatMap((g) => g.sides).flatMap(([p, q]) => [...p, ...q]));
   const sillBins = new Near([...read.fillers, ...read.gaps.flatMap((g) => g.sides)].flatMap(([p, q]) => [...p, ...q]));
 
+  const doorBins = new Near(bands.list.flatMap((b) => b.faces.flatMap((f) => [...f.p, ...f.q])));
   const measure = (list: readonly number[], own: (i: number) => boolean): { box: Box; ways: Way[] } => {
     const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
     for (const i of list) {
@@ -426,11 +405,11 @@ function* surveyOne(plan: PlanCut, read: Walls, ground: Ground, homeless: Set<Ro
       const found = spotsOf(list, near, holeBins.in(wide), u, up, fronts);
       if (!found) continue;
       const [hard, soft] = [[...solidBins.in(wide), ...sillBins.in(wide), ...swingBins.in(wide)], looseBins.in(wide)].map((l) => turned(l, u, up)) as [number[], number[]];
-      const stuck = turned(solidBins.in(wide), u, up);
+      const [stuck, doorways] = [turned(solidBins.in(wide), u, up), turned(doorBins.in(wide), u, up)];
       const door = turned(swingBins.in(wide), u, up);
       const spots = found.spots.flatMap(({ v, a, b }): Spot[] => {
-        // 기둥이나 벽을 지나는 줄은 놓지 않는다
-        if (touching(stuck, [a + LOOSE, v - 1e-3, b - LOOSE, v + 1e-3], 1)) return [];
+        // 기둥이나 벽을 지나는 줄, 마주 보는 두 문을 지나 다른 방을 가로지르는 줄은 놓지 않는다
+        if (touching(stuck, [a + LOOSE, v - 1e-3, b - LOOSE, v + 1e-3], 1) || touching(doorways, [a + LOOSE, v - 1e-3, b - LOOSE, v + 1e-3], 1)) return [];
         const f = (v - found.from) / (found.to - found.from);
         // 방의 글이 놓이는 가운데와 벽 바로 곁의 사이가 좋다. 벽에 바짝 붙거나 문 열림을 지나거나 다른 선에 포개지면 나쁘다
         const hug = Math.min(v - found.from, found.to - v) < DIM ? 0.3 : 0;
@@ -527,7 +506,7 @@ function* surveyOne(plan: PlanCut, read: Walls, ground: Ground, homeless: Set<Ro
   };
 
   const [skinBins, all, clad] = [new Near(flat(skins)), [...read.edges, ...skins], solidAt(covers.flatMap((e) => e.regions))];
-  const look = { walls: (b: Box) => wallBins.at(b).map((i) => bareWalls[i / 4]!), skins: (b: Box) => skinBins.at(b).map((i) => skins[i / 4]!), solids: (b: Box) => solidBins.at(b).map((i) => all[i / 4]!), solid: (p: P2) => solid(p) || clad(p) };
+  const look = { walls: (b: Box) => wallBins.at(b).map((i) => bareWalls[i / 4]!), skins: (b: Box) => skinBins.at(b).map((i) => skins[i / 4]!), solids: (b: Box) => solidBins.at(b).map((i) => all[i / 4]!), solid: (p: P2) => solid(p) || clad(p), bands };
   let vague = 0;
   /** 방 하나(트인 데서 이어진 방들이면 그 모두)의 벽면을 찾고, 폭과 깊이를 말할 수 없는 것은 벽마다의 길이로 적을 수 있는지 본다 */
   const add = function* (list: readonly number[], own: (i: number) => boolean, found: readonly Unit[]): Paced<void> {
@@ -544,8 +523,9 @@ function* surveyOne(plan: PlanCut, read: Walls, ground: Ground, homeless: Set<Ro
     const ends = sides.flatMap(({ t, n, w, a, b }) => [a, b].flatMap((s): P2[] => (s === null ? [] : [[t[0] * s + n[0] * w, t[1] * s + n[1] * w]])));
     const part = ({ u, spots: [s] }: Way): boolean => !!s && ends.some((p) => dot(p, u) < s.a - BEYOND || dot(p, u) > s.b + BEYOND);
     const short = found.filter((u) => u.ways.length < 2 || (found.length === 1 && u.ways.some(part)));
+    // 벽마다의 길이가 있어야 하는데 귀를 모르면 센다
     if (closed && short.length) short[0]!.walls = lengthsOf(zone, found.flatMap((u) => u.ways.flatMap((w) => (w.spots[0] ? [{ u: w.u, a: w.spots[0].a, b: w.spots[0].b }] : []))));
-    else vague += found.filter((u) => u.ways.length < 2).length;
+    else vague += short.length;
   };
   let owners: Int32Array | undefined;
   for (const [n, list] of cells.entries()) {

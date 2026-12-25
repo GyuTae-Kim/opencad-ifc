@@ -203,6 +203,49 @@ describe('방 안 치수', () => {
     expect(read(cases[0]![1], { swings }).lines.filter(({ a, b }) => Math.abs(a[0] - b[0]) < 1 && b[1] - a[1] < 1500 && a[0] < 2200)).toEqual([]);
   });
 
+  it('귀 양쪽의 벽에 모두 귀 가까이 개구부가 있어 남은 벽 조각이 칸보다 좁아도, 길이는 문설주가 아니라 귀에서 잰다(81차 검토)', () => {
+    // 안쪽이 5860 × 7560인 ㄱ자. 아래벽의 창은 왼쪽 귀에서 60, 왼쪽 벽의 문은 같은 귀에서 45. 벽은 토막마다 다른 요소다
+    const [t, w, d] = [180, 6220, 7920];
+    const shell: Part[] = [
+      box(0, 0, t + 60, t), box(t + 60, 60, 900, 60, 'IfcWindow'), box(t + 960, 0, w - t - 960, t),
+      box(0, t, t, 45), box(60, t + 45, 60, 800, 'IfcDoor'), box(0, t + 845, t, d - 2 * t - 845),
+      box(0, d - t, w, t), box(w - t, t, t, d - 2 * t),
+      // 왼쪽 위를 파낸 방: 벽 두께 100, 바깥 크기 2000 × 3000
+      box(t, d - t - 3000, 2000, 100), box(t + 1900, d - t - 2900, 100, 2900),
+    ];
+    const want = ['2000', '3000', '3860', '4560', '5860', '7560'];
+    for (const deg of [0, 27, 55.3, 61]) {
+      const { values, counts } = read(shell, { deg });
+      expect([deg, want.filter((v) => !values.includes(v)), values.filter((v) => ![...want, '1900', '2900'].includes(v)), counts.vague]).toEqual([deg, [], [], 0]);
+    }
+    // 안벽의 두 끝에 귀에서 30인 문: 떨어진 거리와 폭이 30과 900, 30과 800이다
+    const doors: Part[] = [...ring(5000, 4000), cut(2200, 200, 100, 3600, [30, 930], [2770, 3570]), box(2230, 230, 40, 900, 'IfcDoor'), box(2230, 2970, 40, 800, 'IfcDoor')];
+    for (const deg of [0, 27, 61]) expect([deg, read(doors, { deg }).values]).toEqual([deg, ['30', '30', '800', '900', '2000', '2500', '3600', '3600']]);
+    // 한쪽 벽이 거의 다 창이고 40 mm씩만 남아도 그 창이 난 직선이 벽면이다
+    const blind = [box(0, 0, 6400, 200), box(0, 200, 200, 40), box(60, 240, 60, 2220, 'IfcWindow'), box(0, 2460, 200, 40), box(0, 2500, 3400, 200), box(3200, 2700, 200, 2300), box(3200, 5000, 3200, 200), box(6200, 200, 200, 4800)];
+    for (const deg of [0, 27]) expect([deg, read(blind, { deg }).values]).toEqual([deg, ['2300', '2500', '2800', '3200', '4800', '6000']]);
+    // 마주 보는 두 벽의 같은 자리에 문이 있으면 치수선은 저마다 제 벽에 더 가깝다
+    const pair: Part[] = [...ring(6000, 3000), cut(1500, 200, 100, 2600, [100, 1000]), box(1530, 300, 40, 900, 'IfcDoor'), cut(3500, 200, 100, 2600, [100, 1000]), box(3530, 300, 40, 900, 'IfcDoor')];
+    const lines = read(pair).lines.filter(({ a, b }) => Math.abs(a[1] - 300) < 1 && Math.abs(b[1] - 1200) < 1).map(({ a }) => a[0]);
+    expect([lines.length, lines.filter((x) => Math.min(Math.abs(x - 1500), Math.abs(x - 1600)) < 950).length, lines.filter((x) => Math.min(Math.abs(x - 3500), Math.abs(x - 3600)) < 950).length]).toEqual([2, 1, 1]);
+  });
+
+  it('폭의 줄이 마주 보는 두 문을 지나 다른 방을 가로지르지 않는다', () => {
+    // 안쪽 9800 × 5000인 방의 위쪽 가운데에 다른 방(양옆 벽의 같은 높이에 문). 아래쪽은 방의 글이 다 차지한다
+    const parts: Part[] = [...ring(10200, 5400), box(2200, 3200, 5400, 100), cut(2200, 3300, 100, 1900, [300, 1500]), cut(7500, 3300, 100, 1900, [300, 1500]), box(2230, 3600, 40, 1200, 'IfcDoor'), box(7530, 3600, 40, 1200, 'IfcDoor')];
+    const rooms: RoomText[] = [{ id: 9, layer: 'IfcSpace', lines: [{ text: 'x', x: 5100, y: 1700, width: 9400, height: 2900 }] }];
+    const across = read(parts, { rooms }).lines.filter(({ a, b }) => Math.abs(a[1] - b[1]) < 1 && a[1] > 3300 && Math.min(a[0], b[0]) < 2100 && Math.max(a[0], b[0]) > 7700);
+    expect([across, read(parts).values.includes('9800')]).toEqual([[], true]);
+  });
+
+  it('굽은 벽에 난 안벽의 문은 자리를 적지 못한 것으로 센다', () => {
+    const arc = (r: number, a: number, b: number): P2[] => Array.from({ length: 7 }, (_, i): P2 => { const f = ((a + ((b - a) * i) / 6) * Math.PI) / 180; return [2500 + r * Math.cos(f), 200 + r * Math.sin(f)]; });
+    const piece = (a: number, b: number): P2[][] => [[...arc(1500, a, b), ...arc(1400, b, a)]];
+    // 반지름 1.4 m의 굽은 안벽이 아래벽에서 아래벽까지. 가운데 20°가 문
+    const { counts } = read([...ring(5000, 4000), ['IfcWall', piece(0, 80), piece(100, 180)], ['IfcDoor', [[...arc(1470, 80, 100), ...arc(1430, 100, 80)]]]]);
+    expect([counts.holes, counts.lost]).toEqual([0, 1]);
+  });
+
   it('ㄱ자 방의 치수선은 제 벽의 두 귀 사이이고 그 벽 바로 앞에 있다. 칸막이의 두 면은 한 번만, 방 안의 문은 그 벽의 길이와 따로 적는다', () => {
     const plain = read([around([[0, 0], [6000, 0], [6000, 2300], [3200, 2300], [3200, 4700], [0, 4700]])]);
     const want: [string, P2, P2, P2][] = [['6000', [0, 0], [6000, 0], [0, 1]], ['2300', [6000, 0], [6000, 2300], [-1, 0]], ['2800', [3200, 2300], [6000, 2300], [0, -1]], ['2400', [3200, 2300], [3200, 4700], [-1, 0]], ['3200', [0, 4700], [3200, 4700], [0, -1]], ['4700', [0, 0], [0, 4700], [1, 0]]];

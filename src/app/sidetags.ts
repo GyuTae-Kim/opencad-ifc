@@ -225,6 +225,12 @@ export class SideTags {
       const d = ((y0 + y1) / 2 - v) * sense;
       if (Math.abs(y1 - y0) < 0.02 * Math.abs(x1 - x0) && (x1 < x0 ? 1 : -1) !== sense && d > 0 && d < far && Math.min(Math.max(x0, x1), b) - Math.max(Math.min(x0, x1), a) > 0.15) return null;
     }
+    // 그 벽이 거의 다 문이나 창이어도
+    for (let i = 0; i + 3 < view.sills.length; i += 4) {
+      const [x0, y0, x1, y1] = [0, 1, 2, 3].map((k) => view.sills[i + k]!) as Box;
+      const d = ((y0 + y1) / 2 - v) * sense;
+      if (Math.abs(y1 - y0) < 0.02 * Math.abs(x1 - x0) && d > 0 && d < far && Math.min(Math.max(x0, x1), b) - Math.max(Math.min(x0, x1), a) > 0.15) return null;
+    }
     // 나란한 다른 치수선에 붙지 않는지
     const strip = quad([a, v - full * 1.2, b, v + full * 1.2]);
     if (taken.drawn(strip, (l) => ((p) => !!within(p, 0, [a + 0.01, v - full * 1.2, b - 0.01, v + full * 1.2]) && Math.abs(p[3]! - p[1]!) < 0.1 * Math.abs(p[2]! - p[0]!))(turned(l, u, up)))) return null;

@@ -32,6 +32,30 @@ export class Shelf<T> {
     return seen.size;
   }
 }
+/** 토막들(x0, y0, x1, y1 차례 — m)을 4 m 칸에 나눠 담아, 상자에 닿는 것만 꺼낸다 */
+export class Near {
+  private readonly bins = new Map<string, number[]>();
+  constructor(private readonly segs: readonly number[]) {
+    for (let i = 0; i + 3 < segs.length; i += 4) this.each(this.boxOf(i), (key) => void (this.bins.get(key)?.push(i) ?? this.bins.set(key, [i])));
+  }
+  private boxOf(i: number): Box {
+    const [a, b, c, d] = [0, 1, 2, 3].map((j) => this.segs[i + j]!) as Box;
+    return [Math.min(a, c), Math.min(b, d), Math.max(a, c), Math.max(b, d)];
+  }
+  private each([x0, y0, x1, y1]: Box, visit: (key: string) => void): void {
+    for (let x = Math.floor(x0 / 4); x <= Math.floor(x1 / 4); x++) for (let y = Math.floor(y0 / 4); y <= Math.floor(y1 / 4); y++) visit(`${x},${y}`);
+  }
+  /** 상자에 닿는 토막들의 첫 자리 */
+  at(b: Box): number[] {
+    const out = new Set<number>();
+    this.each(b, (key) => this.bins.get(key)?.forEach((i) => out.add(i)));
+    return [...out].filter((i) => ((o) => o[0] <= b[2] && o[2] >= b[0] && o[1] <= b[3] && o[3] >= b[1])(this.boxOf(i))).sort((p, q) => p - q);
+  }
+  in(b: Box): number[] {
+    return this.at(b).flatMap((i) => this.segs.slice(i, i + 4));
+  }
+}
+
 export const boxOf = (p: readonly number[]): Box => p.reduce<Box>((b, v, i) => ((b[i % 2] = Math.min(b[i % 2]!, v)), (b[2 + (i % 2)] = Math.max(b[2 + (i % 2)]!, v)), b), [Infinity, Infinity, -Infinity, -Infinity]);
 
 /** 두 토막이 만나는지 */
