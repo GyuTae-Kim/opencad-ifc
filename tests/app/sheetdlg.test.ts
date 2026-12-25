@@ -68,10 +68,11 @@ const choose = (i: number, value: string): void => {
   el.value = value;
   el.dispatchEvent(new Event('change'));
 };
-const chosen = (): string[] => [...document.querySelectorAll<HTMLSelectElement>('.sheet-dlg select')].map((x) => x.value);
+/** 보이는 고르기들(파일 형식은 앞 판과 견줄 때만 보인다 — 96차) */
+const chosen = (): string[] => [...document.querySelectorAll<HTMLSelectElement>('.sheet-dlg select')].filter((x) => !x.closest('label')!.hidden).map((x) => x.value);
 const check = (i: number): void => document.querySelectorAll<HTMLInputElement>('.sheet-dlg .checks input')[i]!.click();
 /** 쪽이 될 도면들: 골라 둔 것은 이름 앞에 * */
-const leaves = (): string[] => [...document.querySelectorAll('.sheet-dlg .leaf-list label')].map((l) => `${l.querySelector('input')!.checked ? '*' : ''}${l.querySelector('.ftext')!.textContent}`);
+const leaves = (): string[] => [...document.querySelectorAll('.sheet-dlg .leaf-list label')].filter((l) => l.querySelector('.ftext')).map((l) => `${l.querySelector('input')!.checked ? '*' : ''}${l.querySelector('.ftext')!.textContent}`);
 const leaf = (i: number): void => document.querySelectorAll<HTMLInputElement>('.sheet-dlg .leaf-list input')[i]!.click();
 const item = (label: string): HTMLButtonElement => {
   closeMenu();

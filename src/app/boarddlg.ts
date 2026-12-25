@@ -4,27 +4,32 @@
  */
 import { trackExport } from 'opencad-site-kit/analytics';
 import type { ExpressId } from '../contracts';
+import { DIM } from './chains';
 import { saveErrorText } from './client';
 import { csvBlob, exportName, toCsv } from './csv';
-import { filesOf, type CutHost } from './cutjobs';
+import { Counted, filesOf, type CutHost } from './cutjobs';
 import { data, dialogFrame, h, openDialog, type ToastKind } from './dom';
 import type { Drafts } from './drawfiles';
 import { planDxf } from './dxf';
 import { fmtCount } from './format';
 import { inker } from './glyphink';
-import { boardPdf, type Ask, type Made, type Placed } from './joinerydlg';
+import { boardPdf, changedText, type Ask, type Made, type Placed } from './joinerydlg';
 import { BOARD_PEN, type Room } from './joinerysheet';
 import { Type } from './pdftext';
 import type { Paced, PlanCut } from './plancut';
+import { marked, PastPick, type Marked, type PastReader } from './pastpick';
+import type { Which } from './revise';
 import type { Lettering } from './roomtext';
 import { saveBlob } from './save';
 import { uiText } from './screen';
-import { PAPERS, scaleList, scaleText, Sheet } from './sheet';
+import { PAPERS, papersOf, scaleList, scaleText, Sheet } from './sheet';
 import { today } from './sheetdlg';
 import { drive } from './sheetset';
+import type { Route } from './walkdlg';
 import './sheetdlg.css';
 
-type Form = 'pdf' | 'dxf' | 'csv';
+/** changes는 바뀐 곳의 목록만 CSV로(96차 — 앞 판을 골랐을 때. 다음에 창을 열 때는 PDF로 돌아간다) */
+type Form = 'pdf' | 'dxf' | 'csv' | 'changes';
 interface FormAsk extends Ask {
   form: Form;
 }
@@ -40,6 +45,9 @@ export interface BoardApp extends Omit<CutHost, 'over'> {
   alive: () => boolean;
   notify: (kind: ToastKind, text: string) => void;
   memo: BoardMemo;
+  past?: PastReader<CutHost>;
+  /** 길 하나를 그 층의 평면에 보인다(96차 — 나가는 길) */
+  route?: (r: Route) => void;
   /** 요소들만 화면에 보이고 거기로 간다(93차 — 물량 내역서) */
   show?: (ids: readonly ExpressId[]) => void;
 }
@@ -58,27 +66,32 @@ export interface BoardPlan {
   title: string;
   /** 표의 이름(표제란) */
   table: string;
+  /** 앞 판과 견줄 때의 갈래(96차) */
+  which: Which;
   /** 파일 이름의 꼬리 */
   tail: string;
   hint: string;
   /** 형상을 다 만들기 전에 눌렀을 때와 재는 동안의 말, 저장한 뒤의 말 */
   early: string;
   busy: string;
-  saved: Readonly<Record<Form, string>>;
+  saved: Readonly<Record<Exclude<Form, 'changes'>, string>>;
   /** 축척을 고를 수 있는지(그림이 있는 표) */
   scaled?: boolean;
-  /** 모두 재어 표를 만든다. 만들 것이 없으면 그 까닭 */
-  find(host: CutHost, stopped: () => boolean): Promise<BoardMade | { why: string }>;
+  /** 모두 재어 표를 만든다. counted는 앞 판과 견줄 때 다시 세지 않게 나눠 쓴다. 만들 것이 없으면 그 까닭 */
+  find(host: CutHost, stopped: () => boolean, counted: Counted): Promise<BoardMade | { why: string }>;
 }
 
 /** 창을 연다 */
-export function boardDialog({ name, drafts, alive, notify, memo, show: _, ...cut }: BoardApp, plan: BoardPlan): void {
+export function boardDialog({ name, drafts, alive, notify, memo, show: _, route: __, past, ...cut }: BoardApp, plan: BoardPlan): void {
   if (cut.client.openReq) return notify('warn', plan.early);
   const over = filesOf(cut.index, drafts);
   const unit = cut.index.lengthUnit;
   const live = (): boolean => alive() && !over?.gone;
+  const host: CutHost = { ...cut, over };
+  const counted = new Counted(host);
   let open = true;
-  const { dlg, body, foot, close } = dialogFrame(plan.title, 'sheet-dlg', () => (open = false));
+  const { dlg, body, foot, close } = dialogFrame(plan.title, 'sheet-dlg', () => ((open = false), picker?.forget()));
+  const picker: PastPick | null = past ? new PastPick({ file: past.file, read: (...of) => past.read(host, ...of) }, () => void update(), () => open && live()) : null;
   const pick = (label: string, options: readonly (readonly [string, string])[], value: string): [HTMLSelectElement, HTMLElement] => {
     const el = h('select', { 'aria-label': label }, ...options.map(([v, text]) => h('option', { value: v }, text)));
     el.value = value;
@@ -87,14 +100,15 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, ...cut
   const feet = Sheet.feet(unit.toMetre);
   const was: FormAsk = memo.choice ?? { form: 'pdf', paper: feet ? 'Tabloid' : 'A3', way: '', scale: 0 };
   const list = scaleList(feet);
-  const [form, formRow] = pick('파일 형식', [['pdf', 'PDF'], ['dxf', 'DXF'], ['csv', 'CSV']], was.form);
+  const [form, formRow] = pick('파일 형식', [['pdf', 'PDF'], ['dxf', 'DXF'], ['csv', 'CSV'], ...(past ? [['changes', 'CSV(바뀐 곳의 목록)'] as const] : [])], was.form === 'changes' ? 'pdf' : was.form);
+  const lists = form.querySelector<HTMLOptionElement>('option[value="changes"]');
   const [paper, paperRow] = pick('용지', PAPERS.map(([p]) => [p, p] as const), was.paper);
   const [way, wayRow] = pick('방향', [['', '장수가 적은 쪽'], ['wide', '가로'], ['tall', '세로']], was.way);
   const [scale, scaleRow] = pick('축척', [['0', '맞춤'], ...list.map((n) => [String(n), scaleText(n, feet)] as const)], String(list.includes(was.scale) ? was.scale : 0));
   const told = h('div', { class: 'told', role: 'status' });
   /** 일부만 고르는 칸은 재고 나서 놓는다 */
   const partly = h('div', {});
-  body.append(partly, formRow, paperRow, wayRow, ...(plan.scaled ? [scaleRow] : []), told, h('p', { class: 'hint' }, plan.hint));
+  body.append(partly, formRow, paperRow, wayRow, ...(plan.scaled ? [scaleRow] : []), ...(picker ? [picker.el] : []), told, h('p', { class: 'hint' }, plan.hint));
   const no = h('button', { type: 'button' }, '닫기');
   const save = h('button', { type: 'button', class: 'primary' }, '저장');
   save.disabled = true;
@@ -106,7 +120,7 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, ...cut
   const type = new Type(inker());
   let finding: Promise<BoardMade | { why: string }> | undefined;
   let made: BoardMade | null = null;
-  let ready: { form: Form; placed: Placed | null } | null = null;
+  let ready: { form: Form; placed: Placed | null; changes: Marked | null } | null = null;
   let turn = 0;
   const choice = (): FormAsk => ({ form: form.value as Form, paper: paper.value, way: way.value as Ask['way'], scale: Number(scale.value) });
   const failed = (stopped: () => boolean, e: unknown): void => {
@@ -119,12 +133,14 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, ...cut
     const stopped = (): boolean => !open || mine !== turn || !live();
     ready = null;
     save.disabled = true;
+    if (lists) lists.disabled = !picker!.on;
+    if (lists?.disabled && form.value === 'changes') form.value = 'pdf';
     const ask = choice();
     paperRow.hidden = wayRow.hidden = scaleRow.hidden = ask.form !== 'pdf';
     say(['note', plan.busy]);
     try {
       if (!made) {
-        const found = await (finding ??= plan.find({ ...cut, over }, () => !open || !live()));
+        const found = await (finding ??= plan.find(host, () => !open || !live(), counted));
         if (stopped()) return failed(stopped, null);
         if ('why' in found) return say(['form-error', found.why]);
         made = found;
@@ -148,12 +164,25 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, ...cut
       }
       const { count } = made;
       const notes = made.notes.map((t): [string, string] => ['note', t]);
-      const placed = ask.form === 'pdf' ? await drive(made.place(type, ask), stopped) : null;
+      const old = picker?.on && ask.form !== 'csv' ? await picker.diff(async (rev) => (await import('./revise')).compareTable(plan.which, host, counted, rev, unit, stopped), say, stopped) : undefined;
+      if (stopped()) return failed(stopped, null);
+      if (old === null) return;
+      // 줄로 적은 표의 번호는 표의 오른쪽 밖에 놓는다(90차)
+      made.board.aside = old?.diff?.aside ? 4.4 : 0;
+      let placed = ask.form === 'pdf' ? await drive(made.place(type, ask), stopped) : null;
       if (ask.form === 'pdf' && !placed) return say(['form-error', '표가 이 용지보다 넓습니다.'], ['note', '더 큰 용지를 고르세요.'], ...notes);
-      ready = { form: ask.form, placed };
+      let changes: Marked | null = null;
+      if (old) {
+        const pen = made.pen ?? BOARD_PEN;
+        const loose = async (): Promise<Placed> => ({ paper: papersOf({ paper: ask.paper, way: 'wide' })[0]!, scale: 1, pages: (await drive(made!.board.lay(pen, { w: made!.board.width(pen) + (made!.board.aside ?? 0) * DIM * pen.size, h: Infinity }), stopped))! });
+        changes = await marked(placed ?? (await loose()), old, type, unit.toMetre, placed ? undefined : pen);
+        if (stopped()) return;
+        if (placed) placed = changes.placed;
+      }
+      ready = { form: ask.form, placed, changes };
       save.disabled = false;
       const sheet = placed && [`${placed.paper.name} ${uiText(placed.paper.w > placed.paper.h ? '가로' : '세로')}`, ...(plan.scaled ? [scaleText(placed.scale, feet)] : [])].join(' · ');
-      say(placed ? ['chosen', data(sheet!), `모두 ${fmtCount(placed.pages.length)}장입니다.`, count] : ['chosen', count], ...notes, ...(type.coded ? [['note', '브라우저가 그리지 못한 글자는 유니코드 번호로 적었습니다.'] as [string, string]] : []));
+      say(placed ? ['chosen', data(sheet!), `모두 ${fmtCount(placed.pages.length + (changes?.list?.pages.length ?? 0))}장입니다.`, count] : ['chosen', count], ...changedText(changes && !placed ? { ...changes, list: null } : changes), ...notes, ...(type.coded ? [['note', '브라우저가 그리지 못한 글자는 유니코드 번호로 적었습니다.'] as [string, string]] : []));
     } catch (e) {
       failed(stopped, e);
     }
@@ -168,18 +197,20 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, ...cut
     save.disabled = true;
     const make = async (): Promise<Blob> => {
       if (at.form === 'csv') return csvBlob(toCsv(sheet.board.csv()));
-      if (at.placed) return drive(boardPdf(at.placed, type, { name, unit }, today(), uiText(plan.table), !plan.scaled), stopped);
+      if (at.form === 'changes') return csvBlob(toCsv((await import('./changesheet')).changesCsv(at.changes!.items, [])));
+      if (at.placed) return drive(boardPdf(at.placed, type, { name, unit }, today(), uiText(plan.table), !plan.scaled, at.changes?.list), stopped);
+      if (at.changes) return new Blob([planDxf(at.changes.placed.pages[0]!, unit.toMetre)], { type: 'image/vnd.dxf' });
       const pen = sheet.pen ?? BOARD_PEN;
       const pages = await drive(sheet.board.lay(pen, { w: sheet.board.width(pen), h: Infinity }), stopped);
       return new Blob([planDxf(pages![0]!, unit.toMetre)], { type: 'image/vnd.dxf' });
     };
     make()
-      .then(async (blob) => (await saveBlob(blob, exportName(name, plan.tail, at.form))).via !== 'cancelled')
+      .then(async (blob) => (await saveBlob(blob, exportName(name, at.form === 'changes' ? `${plan.tail}-changes` : plan.tail, at.form === 'changes' ? 'csv' : at.form))).via !== 'cancelled')
       .then((ok) => {
         if (!ok) return void update();
         memo.choice = choice();
-        trackExport(at.form);
-        notify('info', plan.saved[at.form]);
+        trackExport(at.form === 'changes' ? 'csv' : at.form);
+        notify('info', at.form === 'changes' ? '바뀐 곳의 목록을 CSV로 저장했습니다.' : plan.saved[at.form]);
         close();
       })
       .catch((e: unknown) => {

@@ -4,7 +4,7 @@
  */
 import type { ExpressId, ModelIndexData } from '../contracts';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
-import { Counted, type CutHost } from './cutjobs';
+import type { CutHost } from './cutjobs';
 import { data, h } from './dom';
 import { fmtCount, readNumber } from './format';
 import { placeBoard } from './joinerydlg';
@@ -101,14 +101,15 @@ export function saveStairs(app: BoardApp): void {
   boardDialog(app, {
     title: '계단 상세도 저장',
     table: '계단 상세도',
+    which: 'stairs',
     tail: TAIL,
     hint: '계단과 경사로마다 층마다의 평면과 오르는 길을 편 단면을 그리고, 단의 수와 높이와 너비, 참, 난간, 가장 낮은 머리 위 높이를 형상에서 재어 적습니다. 숨기거나 격리한 것과 상관없습니다.',
     early: '형상을 다 만든 뒤에 계단 상세도를 저장할 수 있습니다.',
     busy: '계단의 단과 그 위에 있는 것을 재는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '계단 상세도 CSV를 저장했습니다.', dxf: '계단 상세도 DXF를 저장했습니다.', pdf: '계단 상세도 PDF를 저장했습니다.' },
     scaled: true,
-    find: async (host, stopped) => {
-      const found = await new Counted(host).stairs(stopped);
+    find: async (host, stopped, counted) => {
+      const found = await counted.stairs(stopped);
       const made = stairsMade(found, unit, host);
       return 'why' in made ? made : { ...made, panel: (redo) => limitPanel(unit, (limits) => redo(stairsMade(found, unit, host, limits) as BoardMade)) };
     },

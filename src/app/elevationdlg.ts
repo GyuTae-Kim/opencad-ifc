@@ -26,7 +26,7 @@ export interface SideApp extends Omit<BoardApp, 'memo'> {
 }
 
 /** 창을 연다 */
-export function saveSides({ name, drafts, alive, notify, memo, turn, narrow, ...cut }: SideApp): void {
+export function saveSides({ name, drafts, alive, notify, memo, past, turn, narrow, ...cut }: SideApp): void {
   const { index } = cut;
   if (cut.client.openReq) return notify('warn', '형상을 다 만든 뒤에 입면도를 저장할 수 있습니다.');
   const over = filesOf(index, drafts);
@@ -45,13 +45,14 @@ export function saveSides({ name, drafts, alive, notify, memo, turn, narrow, ...
     sides: notes,
     dxf: (list) => new Blob([planDxf(sideBySide(list, toMetre, PLAIN.wide), toMetre)], { type: 'image/vnd.dxf' }),
     choice: memo.choice,
+    ...(past ? { past: { file: past.file, open: async (file, tell, stopped, list) => ((rev) => rev && ('why' in rev ? rev : import('./revision').then((m) => m.pastSet(rev, host, { planned: null, narrow, turn, grids: () => [] }, list))))(await past.read(host, file, tell, stopped)) } } : {}),
     alive: () => alive() && !over?.gone,
     save: async (blob, at, tail, n, choice) => {
       const form = choice.form ?? 'pdf';
       if ((await saveBlob(blob, exportName(name, tail, form))).via === 'cancelled') return false;
       memo.choice = choice;
       trackExport(form);
-      notify('info', form === 'dxf' ? `입면도 ${fmtCount(n)}장을 DXF로 저장했습니다.` : `입면도 ${fmtCount(n)}장을 PDF로 저장했습니다(${at}).`);
+      notify('info', form === 'csv' ? '바뀐 곳의 목록을 CSV로 저장했습니다.' : form === 'dxf' ? `입면도 ${fmtCount(n)}장을 DXF로 저장했습니다.` : `입면도 ${fmtCount(n)}장을 PDF로 저장했습니다(${at}).`);
       return true;
     },
     why: saveErrorText,

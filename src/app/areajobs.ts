@@ -20,7 +20,6 @@ import { cutRegions } from './beyond';
 import { fellShort, measureOf, NONE, outlineFloor, patchesOf, type AreaWhy, type Body, type FloorOutline, type Patch } from './areagauge';
 import { areaOf, Cover, lengthOf, loopsIn, outlineOf, segsOf, shadowIn, type Loops, type Segs } from './planarea';
 import type { RoomIn } from './roomgauge';
-import { roomsIn } from './roomjobs';
 import { PLAN_CUT_HEIGHT } from './section';
 
 /** 한 층을 잰 것(m² · m, 장면 좌표) */
@@ -69,7 +68,7 @@ const SLIM = 0.05;
 /** 요소를 위에서 본 그림자의 둘레 */
 export const shadowOf = (el: CutElement): Segs => (({ P, T }) => shadowIn(P, T))(soup(el));
 /** 요소를 높이 z에서 자른 면들 */
-function bodyAt(el: CutElement, z: number): Body {
+export function bodyAt(el: CutElement, z: number): Body {
   const out: Body = { id: el.id, layer: el.layer, regions: [], lines: [] };
   for (const m of el.meshes) {
     const seg: number[] = [];
@@ -169,7 +168,7 @@ function* gaugeFloors(floors: readonly { floor: JoineryFloor; solids: CutElement
 export async function areasIn(host: CutHost, stopped: () => boolean, counted: Counted): Promise<AreasFound | null> {
   const { builder, tree, index } = host;
   const over = host.over?.names.length ? host.over : undefined;
-  const found = await roomsIn(host, stopped, (_, s) => counted.joinery(s));
+  const found = await counted.rooms(stopped);
   if (!found || stopped()) return null;
   const laid = await counted.decks(stopped);
   if (stopped()) return null;

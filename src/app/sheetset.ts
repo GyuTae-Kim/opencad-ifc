@@ -9,6 +9,7 @@
  * - 일은 SLICE마다 화면에 차례를 넘기고(drive), 그때 그만두었는지 본다
  * - 일의 양: 도면마다 한 번 만들고, 본 축척마다 글자를 한 번 놓는다(sheet.ts). 들고 있지 못한 도면은 새 축척을 볼 때마다 다시 만든다
  */
+import type { ChangeSheet } from './changesheet';
 import { Cancelled } from './client';
 import type { Drawing, DrawingCounts, Dressed } from './dxf';
 import type { Inker } from './glyphink';
@@ -211,15 +212,22 @@ export class SheetSet {
     return others<SetLaid>(ask, Sheet.feet(this.unit.toMetre), (...p) => this.lay(leaves, watch, ...p));
   }
 
-  /** 쪽마다 하나씩 적는다. 한 장이면 책갈피와 쪽 번호가 없고, 뷰어의 제목에 도면의 이름까지 */
-  *pdf(laid: SetLaid, file: string, watch: Watch): Steps<Blob> {
+  /** 쪽마다 하나씩 적는다. past(96차)면 구름의 번호를 매기고 바뀐 곳의 목록을 끝에 붙인다. 한 장이면 책갈피와 쪽 번호가 없고, 뷰어의 제목에 도면의 이름까지 */
+  *pdf(laid: SetLaid, file: string, watch: Watch, past?: { firsts: readonly number[]; list: ChangeSheet | null; info: Omit<SheetInfo, 'title'> }): Steps<Blob> {
     const book = new PdfBook();
-    const many = laid.leaves.length > 1;
+    const own = laid.leaves.length;
+    const total = own + (past?.list?.pages.length ?? 0);
+    const many = total > 1;
     let title = file;
-    yield* this.walk(laid, watch, { before: 0, total: laid.leaves.length }, (sheet, at, among, l) => {
+    yield* this.walk(laid, watch, { before: 0, total, ...(past ? { firsts: past.firsts } : {}) }, (sheet, at, among, l) => {
       book.add(sheet.page(at, many ? among : undefined), l.name);
       if (!many) title = sheet.name;
     });
+    if (past?.list) {
+      const got: { m?: typeof import('./joinerydlg') } = {};
+      yield import('./joinerydlg').then((m) => void (got.m = m));
+      yield* got.m!.listPages(book, past.list, this.type, laid.paper, past.info, own, total);
+    }
     return book.file(title, this.type.fonts);
   }
   /** 도면들의 재질의 이름. leaves는 survey가 준 것 */

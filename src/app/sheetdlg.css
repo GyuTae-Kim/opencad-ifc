@@ -127,3 +127,27 @@
     grid-column: 1 / -1;
   }
 }
+/* 방마다의 나가는 길과 나가는 문(96차 — walkdlg.ts): 방을 누르면 화면에서 길을 본다. 한 줄에 하나씩, 긴 까닭은 꺾는다 */
+.sheet-dlg .groups .walk-list {
+  grid-template-columns: minmax(0, 1fr);
+}
+.sheet-dlg .walk-list .sub {
+  margin-left: 0;
+  white-space: normal;
+}
+.sheet-dlg .walk-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 2px 8px;
+  width: 100%;
+  text-align: left;
+}
+.sheet-dlg .walk-row > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sheet-dlg .walk-row .over-mark {
+  color: var(--danger);
+  font-weight: 600;
+}

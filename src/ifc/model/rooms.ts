@@ -104,6 +104,7 @@ export function roomsOf(store: EntityStore, geom: GeomOptions): RoomList {
   return {
     rooms,
     floors,
+    entrances: [...idsOf(store, 'IfcBuildingStorey')].filter((id) => propEntry(store, id, 'Pset_BuildingStoreyCommon', 'EntranceLevel')?.bool === true),
     parted: parted.size,
     gross: gross.length,
     holes: holes.flatMap(({ wall, fills }, i) => (made[i] ? [{ wall, fills, points: made[i] }] : [])),

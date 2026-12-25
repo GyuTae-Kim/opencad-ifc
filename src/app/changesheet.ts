@@ -7,12 +7,13 @@
  */
 import type { Row } from './compare';
 import { fmtCount } from './format';
-import { wrapped } from './joinerysheet';
+import { JoineryBoard, wrapped } from './joinerysheet';
 import type { Page, PageLink, Scribe } from './pdf';
 import type { Type } from './pdftext';
 import { howOf } from './revision';
 import { uiText } from './screen';
-import { Sheet, type Paper } from './sheet';
+import type { PlanCut } from './plancut';
+import { Sheet, type Among, type Leafed, type Paper, type SheetInfo } from './sheet';
 
 /** 목록의 줄 하나. to는 도면 목록에서 그 도면의 차례 */
 export interface ChangeItem {
@@ -93,9 +94,9 @@ export class ChangeSheet {
     };
     const line = (s: string): void => ((note) => put({ note, y, high: note.length * LINE + 1.5 }))(say(s, this.wide));
     if (items.length) rows(items);
-    else line(uiText('이 묶음의 도면과 표에서 달라진 곳이 없습니다.'));
+    else line(uiText('이 파일의 도면과 표에서 달라진 곳이 없습니다.'));
     if (unseen.length) {
-      line(uiText('이 묶음의 도면에는 보이지 않는 달라진 것(속성만 달라진 것, 넣지 않은 층의 것, 절단면에 닿지 않는 것)'));
+      line(uiText('이 파일의 도면에는 보이지 않는 달라진 것(속성만 달라진 것, 넣지 않은 층의 것, 절단면에 닿지 않는 것)'));
       rows(unseen);
     }
     notes.forEach(line);
@@ -124,6 +125,11 @@ export class ChangeSheet {
     }
     return links;
   }
+}
+/** 목록의 쪽을 놓을 빈 종이(96차 — 도면이나 표 하나만 저장할 때 끝에 붙인다). leaf는 쪽 번호와 쪽의 수 */
+export function blankLeaf(type: Type, paper: Paper, info: SheetInfo, leaf: readonly [number, number]): { sheet: Sheet; at: Leafed; among: Among } {
+  const plan: PlanCut = { z: 0, axis: 1, at: 0, elements: [], bounds: [0, 0, 0, 0], signs: [] };
+  return { sheet: new Sheet(JoineryBoard.drawing(plan, info.unit.toMetre), { ...info, table: true }, type, plan), at: { paper, scale: 100, plan }, among: { tones: [], rows: 0, middle: [0, 0], leaf } };
 }
 /** 목록을 CSV의 줄들로 */
 export const changesCsv = (items: readonly ChangeItem[], unseen: readonly ChangeItem[]): (string | number)[][] => [

@@ -10,7 +10,7 @@
  */
 import type { ElementDigest, ExpressId, ModelIndexData } from '../contracts';
 import { into, seated, seatedBox, type Frame } from './align';
-import type { ModelClient } from './client';
+import { openErrorText, type ModelClient } from './client';
 import { revised, type Changed } from './clouds';
 import { BLOCKS, compareModels, sideOf, STATES, wholeDiffs, type Diff, type Row, type Side } from './compare';
 import { Counted, sheetPicks, type CutHost, type CutView, type SheetPick } from './cutjobs';
@@ -155,6 +155,16 @@ export async function openRevision(now: CutHost & { client: ModelClient }, past:
     drop();
     if (stopped()) return null;
     throw e;
+  }
+}
+
+/** 고른 앞 판을 읽어 견준다(96차에 app.ts에서 옮김). 견줄 수 없으면 그 까닭 */
+export async function readPast(now: Parameters<typeof openRevision>[0], narrow: boolean, past: Past, tell: (f: number) => void, stopped: () => boolean): Promise<Revision | { why: string } | null> {
+  if (!/\.(ifc|ifczip)$/i.test(past.name)) return { why: '.ifc·.ifczip 파일만 열 수 있습니다.' };
+  try {
+    return await openRevision(now, past, narrow, tell, stopped);
+  } catch (e) {
+    return { why: e instanceof Strangers ? '두 파일에서 같은 요소를 거의 찾지 못했습니다. 이 모형의 앞 판인지 확인해 주세요.' : openErrorText(e) };
   }
 }
 

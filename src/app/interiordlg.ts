@@ -4,7 +4,7 @@
  */
 import type { ModelIndexData } from '../contracts';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
-import { Counted, type CutHost } from './cutjobs';
+import type { CutHost } from './cutjobs';
 import { roughText } from './dxf';
 import { fmtCount } from './format';
 import type { RoomViews } from './interior';
@@ -62,14 +62,15 @@ export function saveInteriors(app: BoardApp): void {
   boardDialog(app, {
     title: '전개도 저장',
     table: '전개도',
+    which: 'interiors',
     tail: TAIL,
     hint: '방 요소(IfcSpace)마다 방 안에서 벽을 마주 보고 그립니다. 숨기거나 격리한 것과 상관없습니다. 벽마다의 폭과 높이, 문과 창의 자리는 형상에서 잽니다. 층 평면에 어느 벽인지 표시하려면 「전개도 표시 넣기」를 켜세요.',
     early: '형상을 다 만든 뒤에 전개도를 저장할 수 있습니다.',
     busy: '방의 벽을 재는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '전개도의 벽 목록 CSV를 저장했습니다.', dxf: '전개도 DXF를 저장했습니다.', pdf: '전개도 PDF를 저장했습니다.' },
     scaled: true,
-    find: async (host, stopped) => {
-      const found = await new Counted(host).interiors(stopped);
+    find: async (host, stopped, counted) => {
+      const found = await counted.interiors(stopped);
       const whole = interiorsMade(found, unit, host.over);
       if (!found || 'why' in whole) return whole;
       const list = choicesOf(found);

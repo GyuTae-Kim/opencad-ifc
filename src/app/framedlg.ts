@@ -7,7 +7,7 @@ import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import type { CutHost } from './cutjobs';
 import { roughText } from './dxf';
 import { fmtCount, fmtNum } from './format';
-import { framesIn, type FramesFound } from './framejobs';
+import type { FramesFound } from './framejobs';
 import { FRAME_PEN, FrameBoard, type FrameCounts } from './framesheet';
 import { placeBoard } from './joinerydlg';
 import { fileOf } from './plancut';
@@ -58,12 +58,13 @@ export function saveFrames(app: BoardApp): void {
   boardDialog(app, {
     title: '기둥·보 일람표 저장',
     table: '기둥·보 일람표',
+    which: 'frames',
     tail: FRAMES_TAIL,
     hint: '파일의 모든 기둥(IfcColumn)과 보(IfcBeam)를 종류마다 셉니다. 숨기거나 격리한 것과 상관없습니다. 단면과 길이와 부피는 형상에서 잽니다. 층 평면에 같은 번호를 붙이려면 「기둥·보 번호 넣기」를 켜세요.',
     early: '형상을 다 만든 뒤에 기둥·보 일람표를 저장할 수 있습니다.',
     busy: '기둥과 보를 재는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '기둥·보 일람표 CSV를 저장했습니다.', dxf: '기둥·보 일람표 DXF를 저장했습니다.', pdf: '기둥·보 일람표 PDF를 저장했습니다.' },
     scaled: true,
-    find: async (host, stopped) => framesMade(await framesIn(host, stopped), app.index.lengthUnit, host.over),
+    find: async (host, stopped, counted) => framesMade(await counted.frames(stopped), app.index.lengthUnit, host.over),
   });
 }

@@ -7,7 +7,7 @@ import { RoomGroups, type GroupRoom } from './areagroups';
 import type { AreasFound } from './areajobs';
 import { AREA_PEN, AreaBoard, type AreaCounts } from './areasheet';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
-import { Counted, type CutHost } from './cutjobs';
+import type { CutHost } from './cutjobs';
 import { data, h } from './dom';
 import { fmtCount, fmtNum } from './format';
 import { placeBoard } from './joinerydlg';
@@ -117,14 +117,15 @@ export function saveAreas(app: BoardApp): void {
   boardDialog(app, {
     title: '넓이 표 저장',
     table: '넓이 표',
+    which: 'areas',
     tail: TAIL,
     hint: '층마다의 바닥 넓이를 바깥벽의 바깥 면, 중심선, 안쪽 면으로 재고 재는 선을 그림으로 보입니다. 숨기거나 격리한 것과 상관없습니다. 어느 것이 법이나 계약의 바닥 면적인지는 정하지 않습니다.',
     early: '형상을 다 만든 뒤에 넓이 표를 저장할 수 있습니다.',
     busy: '층마다 바깥벽과 바닥판을 재는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '넓이 표 CSV를 저장했습니다.', dxf: '넓이 표 DXF를 저장했습니다.', pdf: '넓이 표 PDF를 저장했습니다.' },
     scaled: true,
-    find: async (host, stopped) => {
-      const found = await new Counted(host).areas(stopped);
+    find: async (host, stopped, counted) => {
+      const found = await counted.areas(stopped);
       const groups = found && (await RoomGroups.open(host, found));
       const make = (): BoardMade | { why: string } => areasMade(found, unit, host.over, groups?.of);
       const made = make();

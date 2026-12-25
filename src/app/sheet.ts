@@ -409,7 +409,14 @@ export class Sheet {
     for (const e of grids) lines([...(e.leads ?? []), ...(e.dims?.lines ?? [])]);
     lines(d.dims?.lines);
     lines(d.inner?.lines);
-    for (const e of [...(d.tags ?? []), ...(d.signs ?? [])]) lines(e.lines);
+    for (const e of [...(d.tags ?? []), ...(d.signs ?? []).filter((x) => !x.bold)]) lines(e.lines);
+    // 나가는 길(96차)
+    const ways = (d.signs ?? []).filter((x) => x.bold);
+    if (ways.length) {
+      page.pen(HEAVY);
+      for (const e of ways) lines(e.lines);
+      page.pen(THIN);
+    }
     lines(d.levels?.lines);
     for (const l of [...said, ...notes]) this.type.draw(page, l.text, go(l.x, l.y), l.height * mm, { mid: true, turn: l.turn });
     // 앞 판과 달라진 곳(90차): 굵은 구름과 속을 비운 세모의 번호, 빠진 것은 굵은 파선

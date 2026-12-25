@@ -95,7 +95,7 @@ describe('고친 집', () => {
     expect(drawn.map((l) => l.no)).toEqual(['A-101', 'A-102', 'A-201', 'A-203']);
     const laid = (await drive(set.place(drawn, { paper: 'A3', way: 'wide', scale: 0, sized: true }, watch), watch.stopped))!;
     const binder = new DrawSet(p.host, p.counted, '집.ifc', p.o.index.lengthUnit);
-    const pack = (await drive(binder.place({ laid, titles: drawn.map((l) => l.name), nos: drawn.map((l) => l.no!), tables: ['interiors', 'joinery', 'rooms', 'walls'], marks: true, walls: false, frames: false, decks: false, counts: laid.counts[0]!, missing: [], past: { rev: p.rev, only: true } }, set, watch), watch.stopped)) as SetPlaced;
+    const pack = (await drive(binder.place({ laid, titles: drawn.map((l) => l.name), nos: drawn.map((l) => l.no!), tables: ['interiors', 'joinery', 'rooms', 'walls', 'walks'], marks: true, walls: false, frames: false, decks: false, counts: laid.counts[0]!, missing: [], past: { rev: p.rev, only: true } }, set, watch), watch.stopped)) as SetPlaced;
     const { items, unseen, clouds } = pack.past!;
     // 번호는 쪽의 차례로 하나씩 이어진다
     expect(items.flatMap((i) => i.no ?? [])).toEqual(Array.from({ length: clouds }, (_, i) => i + 1));
@@ -111,6 +111,9 @@ describe('고친 집', () => {
     expect(says('A-601')).toEqual([expect.stringMatching(/^W\d 창 1800 \| 더해진 것/), expect.stringMatching(/^W\d 창 1500 \| 개수: 2 → 1/), expect.stringMatching(/^W\d 가는 창 \| 더해진 것/)]);
     expect(says('A-602').map((s) => s.split(' | ')[0])).toEqual(['101 가족실', '102 침실', '201 서재']);
     expect(says('A-602')[0]).toContain('방 이름: 거실 → 가족실');
+    // 나가는 길(96차): 칸막이가 밀려 멀어진 방 하나. 먼 귀에서 문의 가운데(1250, 200)까지와 벽의 반(100)이고, 0.01 m까지 올린다. 문이 없는 옆방과 2층은 그대로다
+    const far = (x: number): string => (Math.ceil((Math.hypot(x - 1250, 5600) + 100) / 10 - 1e-6) / 100).toFixed(2);
+    expect(says('A-609')).toEqual([`1층 | 101 가족실: ${far(4000)} m D1 1층 → ${far(4500)} m D1 1층`]);
     expect(unseen).toEqual([]);
     const { pages, names, heads } = readBook(await (await drive(binder.pdf(pack, set, '2026-12-25', watch), watch.stopped)).text());
     const words = (q: Pdf): string[] => q.marks.filter(isText).map((t) => t.text);

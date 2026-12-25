@@ -1,0 +1,165 @@
+/**
+ * 나가는 길(96차 — walkmath.ts · walkjobs.ts · walkbook.ts · walksheet.ts · walkmarks.ts): 방마다 가장 먼 자리에서 밖이나 계단까지의 거리와, 지나는 문과 길의 가장 좁은 폭. 답은 표(mm)에서 손으로 셈한 것이다.
+ * 여러 꼴의 집을 멀리 떨어뜨려 놓은 한 파일을 나눠 쓴다. 창은 planmore.test.ts
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ExpressId } from '../../src/contracts';
+import { Counted, sheetPicks, type CutHost } from '../../src/app/cutjobs';
+import { planDxf } from '../../src/app/dxf';
+import { loopsIn, segsOf } from '../../src/app/planarea';
+import { toEnd } from '../../src/app/plancut';
+import { formOf } from '../../src/app/setform';
+import { drive } from '../../src/app/sheetset';
+import { Shelf, type Box } from '../../src/app/shelf';
+import { Visibility } from '../../src/app/visibility';
+import { overOf, walkSetOf } from '../../src/app/walkbook';
+import { walksMade } from '../../src/app/walkdlg';
+import { walkOut, type WalkAsk, type WalkRoom, type WalksFound, type WalkSite, type Way } from '../../src/app/walkjobs';
+import { farthest, Field, necksIn, shrunk, Sight, spread, type Spot } from '../../src/app/walkmath';
+import { WALK_PEN, wayArt } from '../../src/app/walksheet';
+import { opened, type Opened } from './modelcheck';
+import { box, wall, walkIfc, type Hole, type Level, type P2, type Thing } from './walkhouse';
+
+const H = Math.hypot;
+
+it('벽에서 띄운 바닥은 튀어나온 귀에서 두 벽을 모두 띄우고, 가장 먼 자리는 귀가 아니라 두 목적지의 사이일 수 있다', () => {
+  // ㄱ자: 6 × 4에서 오른쪽 위 3 × 2를 뺀 것
+  const ring = [0, 0, 6, 0, 6, 2, 3, 2, 3, 4, 0, 4];
+  const thin = new Sight(loopsIn(toEnd(shrunk(segsOf(ring), [ring], 0.5))!));
+  expect(thin.edges.length / 4).toBe(6);
+  expect([thin.has(2.5, 2), thin.has(2.6, 2), thin.has(2.6, 1.5), thin.sees([0.5, 3.5], [5.5, 1.5])]).toEqual([true, false, true, false]);
+  const room = [[0, 0, 10, 0, 10, 4, 0, 4]];
+  const sight = new Sight(room);
+  const spots: Spot[] = [2, 6].map((x, goal) => ({ at: [x, 0], area: 0, to: [], goal }));
+  const field = new Field(sight, 0, spots, toEnd(spread([sight], spots)));
+  // 오른쪽 위 귀까지 √(4² + 4²)보다 먼 데가 없다. 목적지를 9에 두면 두 목적지의 가운데 5.5의 벽면이 가장 멀다
+  expect(toEnd(farthest(field, room))!.long).toBeCloseTo(H(4, 4), 6);
+  const wide: Spot[] = [2, 9].map((x, goal) => ({ at: [x, 0], area: 0, to: [], goal }));
+  const far = toEnd(farthest(new Field(sight, 0, wide, toEnd(spread([sight], wide))), room))!;
+  expect(Math.abs(far.long - H(3.5, 4))).toBeLessThan(3e-4);
+  expect([far.at[1], Math.abs(far.at[0] - 5.5) < 0.05]).toEqual([4, true]);
+  // 기둥과 벽 사이: 기둥의 귀에서 벽까지가 아니라 마주 보는 면 사이는 두 귀가 다 가장 가깝다
+  expect([...new Set(toEnd(necksIn(new Sight([[0, 0, 10, 0, 10, 4, 0, 4], [4, 1, 4, 2, 5, 2, 5, 1]]), 1.5)).map((n) => n.w))]).toEqual([1]);
+});
+
+/** 10 × 6 m 집: 남쪽에 바깥 문(x = 9000), 가운데 벽(x = 5000)에 안의 문(y = 5000). 방 둘은 벽면까지 */
+const D = (more: Partial<Hole> = {}): Hole => ({ at: [5000, 5000], turn: 90, w: 900, ...more });
+const OUT = (more: Partial<Hole> = {}): Hole => ({ at: [9000, 0], w: 1000, outer: true, ...more });
+interface Plot { holes?: Hole[]; mid?: Hole[]; more?: Thing[]; o?: number; bare?: true }
+const plot = (i: number, { holes = [OUT()], mid = [D()], more = [], o = 0, bare }: Plot): Pick<Level, 'rooms' | 'things'> => {
+  const dy = i * 20_000;
+  const up = (p: readonly P2[]): P2[] => p.map(([x, y]) => [x, y + dy]);
+  const lift = (l: readonly Hole[]): Hole[] => l.map((h) => ({ ...h, at: [h.at[0], h.at[1] + dy] }));
+  const walls: Thing[] = [{ ring: wall([-100, 0], [10100, 0]), holes }, { ring: wall([-100, 6000], [10100, 6000]) }, { ring: wall([0, 0], [0, 6000]) }, { ring: wall([10000, 0], [10000, 6000]) }, { ring: wall([5000, 0], [5000, 6000]), holes: mid }];
+  return {
+    rooms: [{ ring: up(box(100 - o, 100 - o, 4800 + 2 * o, 5800 + 2 * o)), no: `${i}01` }, ...(bare ? [] : [{ ring: up(box(5100 - o, 100 - o, 4800 + 2 * o, 5800 + 2 * o)), no: `${i}02` }])],
+    things: [...walls, ...more].map((t) => ({ ...t, ring: up(t.ring), ...(t.holes ? { holes: lift(t.holes) } : {}) })),
+  };
+};
+/** 왼쪽 방의 왼쪽 아래 귀에서 안의 문과 바깥 문까지, 오른쪽 방의 왼쪽 위 귀에서 바깥 문까지(m) */
+const left = (d = 0): number => (H(4800 - 2 * d, 4900 - d) + 200 + 2 * d + H(3900 - d, 4900 - d) + 100 + d) / 1e3;
+const right = (d = 0): number => (H(3900 - d, 5800 - 2 * d) + 100 + d) / 1e3;
+const table: Thing = { cls: 'FURNISHINGELEMENT', ring: box(6000, 2000, 2500, 1000), h: 700 };
+const PLOTS: Plot[] = [
+  {},
+  // 테두리가 벽의 가운데, 문턱, 문짝이 한쪽 면에 붙은 미닫이, 적히지 않은 바깥 문
+  { o: 100, holes: [OUT({ outer: undefined })], mid: [D({ off: 120, op: 'SLIDING_TO_LEFT' })], more: [{ cls: 'BUILDINGELEMENTPROXY', ring: box(4900, 4550, 200, 900), h: 60 }] },
+  // 문 없는 통로와, 사람이 지나지 못하는 틈
+  { mid: [D({ bare: true }), D({ at: [5000, 1000], w: 300, bare: true })] },
+  { mid: [] },
+  // 비상구가 아니라고 적힘
+  { holes: [OUT({ exit: false })] },
+  { more: [table] },
+  // 머리가 닿는 통로와, 바닥까지 내려온 창이 막은 통로
+  { mid: [D({ h: 1700, bare: true }), D({ at: [5000, 2000], w: 1500, bare: true })], more: [{ cls: 'WINDOW', ring: box(4950, 1250, 100, 1500), h: 2100 }] },
+  // 폭이 문과 거의 같은 복도의 끝에 있는 문: 양옆이 다 직각인 벽이다
+  { holes: [], mid: [], bare: true, more: [{ ring: wall([5100, 5000], [10000, 5000]) }] },
+];
+const none: WalkAsk = { off: 0, furniture: false, picked: new Map() };
+
+it('표의 그림에서 거리의 글은 곁이 다른 길로 막혀 있으면 막히지 않은 데까지 물러난다', () => {
+  const said = new Shelf<Box>();
+  // 동그라미의 위아래로 4 m까지 0.5 m마다 지나는 다른 길들(글의 높이 1 m)
+  for (let y = -4; y <= 4; y += 0.5) said.add([-30, y, 30, y], [-30, y, 30, y]);
+  const { x, y, width, height } = wayArt({ points: [[0, 0], [0, -20]] } as Way, (p) => p, '101 4.93 m', 1, WALK_PEN, said, new Shelf<Box>(), [-30, -30, 30, 30], 1 as ExpressId).texts[0]!;
+  expect([Math.abs(y) - height / 2 > 4, Math.abs(x) + width! / 2 < 30]).toEqual([true, true]);
+});
+
+describe('파일에서', () => {
+  let o: Opened;
+  let host: CutHost;
+  let counted: Counted;
+  let site: WalkSite;
+  let found: WalksFound;
+  const STAIRS: Level['stairs'] = [{ at: [6000, 2200], dir: 0, n: 11, rise: 3000 / 11, going: 280, wide: 1200 }];
+  beforeAll(async () => {
+    const plots = PLOTS.map((p, i) => plot(i, p));
+    // 여덟째: 오른쪽 위의 좁은 복도(폭 900)와 그 동쪽 끝의 문
+    plots[7]!.rooms = [...plots[7]!.rooms!, { ring: box(5100, 145_100, 4800, 800), no: '702' }];
+    plots[7]!.things = plots[7]!.things!.map((t, i) => (i === 3 ? { ...t, holes: [{ at: [10_000, 145_500], turn: 90, w: 780 }] } : t));
+    const upper = plot(9, { mid: [D()], more: [{ cls: 'SLAB', ring: box(-100, -100, 10_200, 6200), voids: [box(6000, 181_000, 2800, 1200)], z: -200, h: 200 }] });
+    const lower = plot(9, {});
+    o = await opened(walkIfc([
+      { name: '1층', z: 0, rooms: [...plots, lower].flatMap((p) => p.rooms!), things: [...plots, lower].flatMap((p) => p.things!), stairs: [{ ...STAIRS[0]!, at: [6000, 182_200] }] },
+      { name: '2층', z: 3000, rooms: upper.rooms!.map((r) => ({ ...r, no: `2층 ${r.no}` })), things: upper.things! },
+    ], { turn: 25, at: [40_000, -70_000, 0] }));
+    host = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
+    counted = new Counted(host);
+    site = (await counted.walks(() => false))!;
+    found = toEnd(walkOut(site, none));
+  });
+  afterAll(() => o.c.dispose());
+  const of = (no: string, all = found): WalkRoom => all.rooms.find((r) => r.room.fact.number === no)!;
+  const far = (no: string, all = found): number | string => ((r) => (r.first ? Math.round(r.first.long * 1e4) / 1e4 : r.why!))(of(no, all));
+  const m = (v: number): number => Math.round(v * 1e4) / 1e4;
+
+  it('거리가 손셈과 같고, 이어지지 않은 방은 까닭을 말한다', () => {
+    const through = (H(4800, 4450) + 200 + H(3900, 4450) + 100) / 1e3;
+    expect(Object.fromEntries(['001', '002', '101', '102', '201', '202', '301', '302', '401', '402', '501', '601', '602', '701', '702'].map((no) => [no, far(no)]))).toEqual({
+      '001': m(left()), '002': m(right()), '101': m(left()), '102': m(right()), '201': m(through), '202': m(right()), '301': 'shut', '302': m(right()), '401': 'cut', '402': 'cut', '501': m(left()), '601': 'shut', '602': m(right()), '701': 'shut', '702': m((H(4800, 400) + 100) / 1e3),
+    });
+    // 지나는 문과 가장 좁은 데
+    expect([of('001').first!.doors.map((d) => m(d.w)), of('201').first!.doors.map((d) => m(d.w)), m(of('201').first!.neck!.w), m(of('702').first!.neck!.w)]).toEqual([[0.9, 1], [1], 0.9, 0.8]);
+  });
+
+  it('띄운 거리만큼 귀에서 떨어지고, 그만큼 띄울 수 없는 방은 줄인 값을 말한다. 가구는 고를 때만 피한다', () => {
+    const wide = toEnd(walkOut(site, { ...none, off: 0.3, furniture: true }));
+    const close = (no: string, all: WalksFound, v: number): boolean => Math.abs(of(no, all).first!.long - v) < 5e-4;
+    expect([close('001', wide, left(300)), close('002', wide, right(300)), of('001', wide).tight, far('502')]).toEqual([true, true, undefined, m(right())]);
+    // 식탁의 오른쪽 위 귀를 돈다
+    expect(far('502', toEnd(walkOut(site, { ...none, furniture: true })))).toBe(m((H(3400, 2900) + H(500, 2900) + 100) / 1e3));
+    const most = toEnd(walkOut(site, { ...none, off: 0.6 }));
+    expect([of('702', most).tight, of('002', most).tight, close('702', most, (H(4200, 100) + 300 + 100) / 1e3)]).toEqual([0.3, undefined, true]);
+  });
+
+  it('위층에서는 내려가는 계단까지이고 바깥 문은 쓰지 않는다. 켜고 끄면 그대로 따른다', () => {
+    const kinds = (all: WalksFound): string[] => all.gates.filter((g) => g.no !== 'inner').map((g) => g.yes ?? g.no!).sort();
+    expect(kinds(found)).toEqual(['denied', ...Array.from({ length: 6 }, () => 'outer'), 'shape', 'shape', 'stair', 'upper']);
+    // 뚫린 데의 귀(8800, 2200)를 돌아 마지막 단의 앞 끝(8800, 1600)으로
+    expect([of('2층 902').first!.gate.mark, far('2층 902')]).toEqual(['ST1', m((H(3700, 3700) + 600) / 1e3)]);
+    const [balcony, stair] = [found.gates.find((g) => g.no === 'upper')!.id, found.gates.find((g) => g.yes === 'stair')!.id];
+    const other = toEnd(walkOut(site, { ...none, picked: new Map([[balcony, true], [stair, false]]) }));
+    expect([kinds(other).filter((k) => /picked|dropped/.test(k)), of('2층 902', other).first!.gate.yes]).toEqual([['dropped', 'picked'], 'picked']);
+  });
+
+  it('한계를 넘은 방을 먼저 적고, 평면에도 같은 거리를 적는다', async () => {
+    const set = walkSetOf({ long: 13, door: 0.95, neck: -1, off: 'x' });
+    expect([set, overOf(of('001'), set), overOf(of('002'), set), overOf(of('301'), set)]).toEqual([{ long: 13, door: 0.95 }, ['long', 'door'], [], []]);
+    const made = walksMade(found, o.index.lengthUnit, set);
+    if ('why' in made) throw new Error(made.why);
+    const csv = made.board.csv();
+    expect([csv.length, csv[1]![13], csv.find((r) => r[2] === '301')!.slice(4, 6), csv.find((r) => r[2] === '002')!.slice(4, 7)]).toEqual([found.rooms.length + 1, '한계를 넘음: 거리, 문의 폭', [null, ''], [7089.3, 'D1 1층', '바깥 문으로 적힘(IsExternal)']]);
+    const pages = (await drive(made.board.lay(WALK_PEN, { w: made.board.width(WALK_PEN), h: Infinity }), () => false))!;
+    expect([...new Set(pages[0]!.cells!.map((c) => c.key.replace(' (이어서)', '')))]).toEqual(['한계를 넘은 방', '1층', '2층']);
+    counted.walkSet = set;
+    const { picks } = sheetPicks(host, { planned: null, narrow: false, turn: 0, grids: () => [] }, null, false, counted);
+    const d = (await picks[1]!.draw(false, () => false, false, false, false, false, false, false, true, true))!;
+    const { plan, counts } = d.dress(false);
+    expect([counts.ways, counts.stairs]).toEqual([{ said: 2, tight: 0, unseen: 0 }, { said: 0, tight: 0, unseen: 0 }]);
+    const words = plan.signs!.filter((s) => s.bold).flatMap((s) => s.texts.map((t) => t.text));
+    expect(words).toContain(made.board.far(of('2층 902').first!.long));
+    expect(planDxf(plan, 1e-3)).toContain('A-EGRS-IDEN');
+    // 틀에는 값만 담는다
+    expect(formOf({ name: '가', plans: 'all', sides: [], cuts: [], tables: ['walks'], ticks: ['ways', 'stairs'], walk: { ...set, junk: 1 } })).toMatchObject({ tables: ['walks'], ticks: ['stairs', 'ways'], walk: set });
+  });
+});

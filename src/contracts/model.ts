@@ -213,6 +213,9 @@ export interface Joinery {
   opening?: number[];
   /** 그런 개구부가 없는 것의 형상에서 배치의 세 축과 위아래로 가장 멀리 나온 점들(81차 — 둥근 데를 잘게 나눠 잰 것. 같은 차례) */
   rim?: number[];
+  /** 문에 적힌 것(96차 나가는 길): 불이 났을 때 나가는 문인지(FireExit), 바깥에 쓰는 문인지(IsExternal). 적히지 않았으면 없다 */
+  exit?: boolean;
+  outer?: boolean;
 }
 export interface JoineryList {
   items: Joinery[];
@@ -243,6 +246,8 @@ export interface RoomList {
   holes: { wall: ExpressId; fills: number; points: number[] }[];
   /** 층마다 파일에 적힌 넓이와 둘레(91차 — Qto_BuildingStoreyBaseQuantities. m² · m). 적힌 층만 */
   floors: { id: ExpressId; said: FloorSaid }[];
+  /** 드나드는 층이라고 적힌 층들(96차 — Pset_BuildingStoreyCommon의 EntranceLevel) */
+  entrances: ExpressId[];
   areaUnit: { symbol: string; toSI: number };
 }
 /** 층에 적힌 수량: 구조가 차지한 데까지 넣은 바닥(GrossFloorArea) · 뺀 바닥(NetFloorArea) · 둘레(GrossPerimeter) */

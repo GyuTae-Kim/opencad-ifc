@@ -14,7 +14,7 @@ import type { AreaBoard } from './areasheet';
 import { billMade } from './billdlg';
 import { decksMade } from './deckdlg';
 import { servicesMade } from './servicedlg';
-import type { DrawingCounts } from './dxf';
+import { pacer, type DrawingCounts } from './dxf';
 import { framesMade } from './framedlg';
 import type { WallView } from './interior';
 import { viewKey } from './interiorsheet';
@@ -32,8 +32,10 @@ import { stairsMade } from './stairdlg';
 import { billDiff, floorDiff, joineryCsv, kindDiff, marksOver, roomDiff, type Csv, type Kinds, type TableDiff } from './tablediff';
 import { viewTraces } from './viewdiff';
 import { wallsMade } from './walldlg';
+import { walkOut, type WalkRoom } from './walkjobs';
+import { roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -98,6 +100,19 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const [a, b] = got.map(({ board: x }) => (x ? x.rows.map((r) => ({ key: r.key, name: x.nameOf(r), amounts: r.lines.map((l): [string, number] => [x.kindOf(l.measure), l.total]) })) : []));
     return { ...billDiff(a!, b!), aside: true };
   }
+  if (which === 'walks') {
+    // 층마다 한 칸이다: 길이 달라진 방들을 그 층의 줄에 적는다. 앞 판은 켜고 끈 문을 모르므로 두 판 모두 파일에서 안 목적지로 본다
+    const got = await both(async (c) => ((s) => s && pacer(() => !stopped())(walkOut(s, { off: 0, furniture: false, picked: new Map() })))(await c.walks(stopped)));
+    if (!got) return null;
+    const board = new WalkBoard(got[0], unit);
+    const said = (r: WalkRoom | undefined): string => (!r ? uiText('(없음)') : r.first ? `${board.far(r.first.long)} ${board.gate(r.first.gate)}`.trim() : uiText(WALK_WHY[r.why!]));
+    const old = new Map(got[1].rooms.map((r) => [r.room.id, r]));
+    const changes = got[0].floors.flatMap(({ floor, rooms }) => {
+      const list = rooms.flatMap((r) => ((was) => (said(r) === said(was) ? [] : [`${roomName(r)}: ${said(was)} → ${said(r)}`]))(old.get(pairs.get(r.room.id) ?? -1)));
+      return list.length ? [{ key: floor.name, what: floor.name, how: list.join(' · ') }] : [];
+    });
+    return { changes, renamed: [] };
+  }
   const got = await both((c) => c.interiors(stopped));
   if (!got) return null;
   const views: NonNullable<Compared['views']> = new Map();
@@ -115,9 +130,8 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
 /** 구름 하나의 줄들. was면 옮겨 가고 남은 자리다 */
 const itemsOf = (rev: Revision, no: number, rows: readonly number[], was: boolean): Omit<ChangeItem, 'sheet' | 'to'>[] =>
   grouped(rev.rows, rows).map((g, i) => ({ ...(i ? {} : { no }), what: was && g.moved ? `${g.what} ${uiText('(앞 판의 자리)')}` : g.what, how: g.how }));
-/** 표의 쪽들에 구름을 두른 것과, 거기서 목록에 적을 줄들. from은 첫 번호 */
-export function clouded(placed: Placed, got: Compared, rev: Revision, type: Type, k: number, from: number): { placed: Placed; items: Omit<ChangeItem, 'sheet' | 'to'>[]; next: number } {
-  const pen = Sheet.pen(type, placed.scale);
+/** 표의 쪽들에 구름을 두른 것과, 거기서 목록에 적을 줄들. from은 첫 번호, pen은 종이에 놓지 않은 표(DXF)의 글자 */
+export function clouded(placed: Placed, got: Compared, rev: Revision, type: Type, k: number, from: number, pen = Sheet.pen(type, placed.scale)): { placed: Placed; items: Omit<ChangeItem, 'sheet' | 'to'>[]; next: number } {
   const items: Omit<ChangeItem, 'sheet' | 'to'>[] = [];
   let next = from;
   const by = new Map(got.changes.flatMap((c) => (c.key === undefined ? [] : [[c.key, c] as const])));

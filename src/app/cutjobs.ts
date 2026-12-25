@@ -15,6 +15,10 @@ import type { AreasFound } from './areajobs';
 import type { BillFound } from './billjobs';
 import type { DecksFound } from './deckjobs';
 import type { StairsFound } from './stairjobs';
+import type { RoomsFound } from './roomjobs';
+import type { WalksFound, WalkSite } from './walkjobs';
+import type { WalkSet } from './walkbook';
+import type { WayMarkSource } from './walkmarks';
 import type { ServicesFound } from './servicejobs';
 import type { FramesFound } from './framejobs';
 import type { InteriorsFound } from './interiorjobs';
@@ -178,6 +182,11 @@ export class Counted {
   private climbing: StairsFound | null = null;
   private billing: BillFound | null = null;
   private piping: ServicesFound | null = null;
+  private housing: RoomsFound | null = null;
+  private walking: WalkSite | null = null;
+  private walked: { key: string; found: WalksFound; set: WalkSet } | null = null;
+  /** 틀에 든 나가는 길의 값(96차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  walkSet?: WalkSet;
   constructor(private readonly host: CutHost) {}
   async joinery(stopped: () => boolean): Promise<JoineryFound | null> {
     return (this.found ??= await joineryIn(this.host, stopped));
@@ -199,6 +208,36 @@ export class Counted {
   /** 계단과 경사로(92차) */
   async stairs(stopped: () => boolean): Promise<StairsFound | null> {
     return (this.climbing ??= await (await import('./stairjobs')).stairsIn(this.host, stopped));
+  }
+  /** 방들(96차부터 넓이의 표와 나가는 길이 나눠 쓴다) */
+  async rooms(stopped: () => boolean): Promise<RoomsFound | null> {
+    return (this.housing ??= await (await import('./roomjobs')).roomsIn(this.host, stopped, (_, s) => this.joinery(s)));
+  }
+  /** 걸을 수 있는 바닥과 문과 계단(96차 나가는 길) */
+  async walks(stopped: () => boolean): Promise<WalkSite | null> {
+    return (this.walking ??= await (await import('./walkjobs')).walkSite(this.host, stopped, this));
+  }
+  /** 기억해 둔 띄우는 거리와 켜고 끈 문으로 셈한 길들(96차 — 도면 묶음의 평면과 표가 나눠 쓴다) */
+  async routes(stopped: () => boolean): Promise<{ key: string; found: WalksFound; set: WalkSet } | null> {
+    const site = await this.walks(stopped);
+    if (!site) return null;
+    const [{ walkOut }, { askOf, ExitBook, readWalk }] = await Promise.all([import('./walkjobs'), import('./walkbook')]);
+    const set = this.walkSet ?? readWalk();
+    const book = await ExitBook.open(this.host, [...site.doors, ...site.stairs].map((x) => x.id));
+    const ask = askOf(set, book);
+    const key = JSON.stringify([set, [...ask.picked]]);
+    if (this.walked?.key === key) return this.walked;
+    const found = await pacer(() => !stopped())(walkOut(site, ask));
+    return found && !stopped() ? (this.walked = { key, found, set }) : null;
+  }
+  /** 평면에 그릴 길들과 적을 거리(96차) */
+  async ways(stopped: () => boolean): Promise<WayMarkSource | null> {
+    const got = await this.routes(stopped);
+    if (!got) return null;
+    const [{ WalkBoard }, { overOf }] = await Promise.all([import('./walksheet'), import('./walkbook')]);
+    const { found, set } = got;
+    const board = new WalkBoard(found, this.host.index.lengthUnit, set);
+    return { rooms: found.rooms, text: (r) => board.far(r.first!.long) + (overOf(r, set).length ? ' !' : '') };
   }
   /** 재료마다의 물량(93차): 벽과 기둥과 바닥의 번호는 여기서 센 것이다 */
   async bill(stopped: () => boolean): Promise<BillFound | null> {
@@ -228,6 +267,10 @@ export interface PlanMore {
   decks?: boolean;
   /** 전개도의 표시(89차) */
   interiors?: boolean;
+  /** 계단의 번호(96차) */
+  stairs?: boolean;
+  /** 나가는 길(96차) */
+  ways?: boolean;
 }
 /** 화면에 켜 둔 도면을 DXF로(sized면 치수까지) */
 export async function jobDxf(host: CutHost, job: DxfJob, layered: boolean, sized: boolean, stopped: () => boolean, more: PlanMore = {}): Promise<{ text: string; counts: DrawingCounts } | null> {
@@ -236,7 +279,9 @@ export async function jobDxf(host: CutHost, job: DxfJob, layered: boolean, sized
   const frames = more.frames && job.symbols ? framedOf(await new Counted(host).frames(stopped)) : undefined;
   const decks = more.decks && job.symbols ? framedOf(await new Counted(host).decks(stopped)) : undefined;
   const views = more.interiors && job.symbols ? await new Counted(host).interiors(stopped) : undefined;
-  return stopped() ? null : cutDxf(...waysOf(host, job, layered, stopped), sized, floorsIn(host), more.ceiling || more.tags, more.inside, more.tags, marksOf(marks), walls, frames, decks, views);
+  const stairs = more.stairs && job.symbols ? await new Counted(host).stairs(stopped) : undefined;
+  const ways = more.ways && job.symbols ? await new Counted(host).ways(stopped) : undefined;
+  return stopped() ? null : cutDxf(...waysOf(host, job, layered, stopped), sized, floorsIn(host), more.ceiling || more.tags, more.inside, more.tags, marksOf(marks), walls, frames, decks, views, { stairs, ways });
 }
 /** 벽 종류표와 같은 벽의 번호(83차). 해석이 멈췄으면 null */
 const typesOf = (host: CutHost, found: WallsFound | null): WallMarkSource | null => found && { of: found.survey.of, gone: found.survey.gone, gate: (id) => (fileOf(id) ? host.over!.gateOf(id) : gateOf(host.tree, id)) };
@@ -271,7 +316,7 @@ export interface SheetPick {
   other: boolean;
   /** 이 층에서 사용자가 따로 숨겨 뺀 요소의 수(켜지 않은 층만) */
   hidden: number;
-  draw: (layered: boolean, stopped: () => boolean, ceiling?: boolean, marks?: boolean, walls?: boolean, frames?: boolean, decks?: boolean, interiors?: boolean) => Promise<Drawing | null>;
+  draw: (layered: boolean, stopped: () => boolean, ceiling?: boolean, marks?: boolean, walls?: boolean, frames?: boolean, decks?: boolean, interiors?: boolean, stairs?: boolean, ways?: boolean) => Promise<Drawing | null>;
 }
 /** 화면의 상태: 켜 둔 층 평면의 층, 고른 것이나 찾은 것만 보는 중인지, 도면을 돌린 각, 층마다 그릴 격자 */
 export interface CutView {
@@ -307,13 +352,15 @@ export function sheetPicks(host: CutHost, view: CutView, now: DxfJob | null, sur
       on: sure ? here : true,
       other: !here,
       hidden: own ? [...vis.hidden].filter((id) => own.ids.has(id) && builder.products.has(id) && !vis.classHidden(id)).length : 0,
-      draw: async (layered, stopped, ceiling, marked, typed, framed, decked, faced) => {
+      draw: async (layered, stopped, ceiling, marked, typed, framed, decked, faced, climbed, walked) => {
         const marks = marked ? await counted.joinery(stopped) : undefined;
         const walls = typed ? typesOf(host, await counted.walls(stopped)) : undefined;
         const frames = framed ? framedOf(await counted.frames(stopped)) : undefined;
         const decks = decked ? framedOf(await counted.decks(stopped)) : undefined;
         const views = faced ? await counted.interiors(stopped) : undefined;
-        return stopped() ? null : drawCut(...waysOf(host, job, layered, stopped, own), floors, ceiling, marksOf(marks), walls, frames, decks, views);
+        const stairs = climbed ? await counted.stairs(stopped) : undefined;
+        const ways = walked ? await counted.ways(stopped) : undefined;
+        return stopped() ? null : drawCut(...waysOf(host, job, layered, stopped, own), floors, ceiling, marksOf(marks), walls, frames, decks, views, { stairs, ways });
       },
     };
   });
