@@ -55,7 +55,7 @@ export function turnCut(cut: CutOptions, elements: readonly CutElement[]): CutOp
   const level = up[0] === 0 && up[1] === 0;
   let reach = Math.abs(cut.z);
   for (const e of elements) for (let i = 0; i < 6; i++) reach = Math.max(reach, Math.abs(e.bbox?.[i] ?? 0));
-  const grids = level ? (cut.grids ?? []).map((g): GridLines => ({ id: g.id, axes: g.axes.map((a) => ({ tag: a.tag, points: a.points.flatMap((_, i) => (i % 3 ? [] : intoFrame(F, a.points, i))) })) })) : [];
+  const grids = level ? (cut.grids ?? []).map((g): GridLines => ({ id: g.id, axes: g.axes.map((a) => ({ ...a, points: a.points.flatMap((_, i) => (i % 3 ? [] : intoFrame(F, a.points, i))) })) })) : [];
   // 수평으로 자르고 상자도 없으면 옮기며 흔들린 좌표가 자르는 자리에 들지 않는다
   const snap = level && (cut.axis ?? 2) === 2 && !cut.clip ? undefined : Math.max(1e-6, reach * 2 ** -21);
   return { ...cut, frame: undefined, shift: intoFrame(F, cut.shift), snap, grids: grids.length ? grids : undefined };

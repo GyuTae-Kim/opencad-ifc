@@ -61,9 +61,11 @@ describe('묶는 거리', () => {
     await until(() => rows().length === 2);
     expect(field('pass-join-said').value).toBe('90');
     put('pass-said', '10');
-    await until(() => lines()[0]!.includes('4곳'));
+    // 줄의 글은 여유를 바꾸기 전과 같아 다 되었는지 말하지 않는다. 먼저 펴면 새 목록이 그려지며 닫힌다
+    expect(panel().textContent).toContain('묶는 중…');
+    await until(() => !panel().textContent!.includes('묶는 중…'));
     rows()[0]!.click();
-    await until(() => cells(rows()[0]!.closest('li')!)['필요한 구멍'] === '730 × 130 mm');
+    expect(cells(rows()[0]!.closest('li')!)['필요한 구멍']).toBe('730 × 130 mm');
     join('');
     expect([lines(), notes().at(-1)]).toEqual([ALONE, expect.stringContaining('관통 자리 5곳')]);
   });

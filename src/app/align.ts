@@ -105,6 +105,13 @@ function tight(meshes: readonly Mesh3d[]): Box {
   return b;
 }
 
+// ───────────────────────── 층 짝짓기 ─────────────────────────
+
+/** 층의 바닥 높이가 이만큼(m) 안이면 같은 층으로 본다: 건축의 마감면과 구조의 슬래브 윗면은 마감·이중 바닥만큼 다르다(44차에 정한 값) */
+const LEVEL_SLACK = 0.5;
+/** 높이(모형 z, m) at의 층이 첫 모형의 층(높이 z)과 같은 층인지. floors는 첫 모형의 층 높이들 — 더 가까운 층이 따로 있으면 아니다 */
+export const sameLevel = (floors: readonly number[], z: number, at: number): boolean => Math.abs(at - z) <= LEVEL_SLACK && !floors.some((f) => Math.abs(at - f) < Math.abs(at - z) - 1e-3);
+
 // ───────────────────────── 점으로 맞추기 ─────────────────────────
 
 /**

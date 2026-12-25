@@ -5,10 +5,13 @@
  * - 켜지 않은 층은 층 목록에서 그 층의 「평면」을 켰을 때와 같은 요소다: 그 층에 든 것(위쪽의 보 · 지붕과 격자를 고르는 법까지). 화면의 상태는 읽기만 한다
  * - 결정(2026-12-25): 사용자가 따로 숨긴 요소는 켜지 않은 층에서도 뺀다(「평면」을 켜면 그 층의 숨김이 풀리는 것과 다르다). 숨긴 것이 말없이 도면에 나오는 것보다, 뺀 수를 알리는 것이 낫다
  * - 결정(2026-12-25): 고른 것이나 찾은 것만 보는 중(narrow)이면 켜지 않은 층도 그 안의 것만 그린다. 벽만 찾아 격리하고 모든 층을 저장하면 모든 쪽이 벽만이다
+ * - 겹친 파일이 화면에 보이면 함께 자른다(77차 — drawfiles.ts). 숨기기와 격리는 처음 연 파일의 것이라, 겹친 파일은 고른 것만 보는 중에도 화면에서처럼 그 층의 것을 모두 그린다
  */
 import type { ExpressId, GridLines, ModelIndexData } from '../contracts';
 import type { ModelClient } from './client';
-import { cutDxf, drawCut, floorsOf, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob } from './dxf';
+import { DrawFiles, type Drafts } from './drawfiles';
+import { cutDxf, drawCut, floorsOf, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
+import { fileOf } from './plancut';
 import type { SceneBuilder } from './scene';
 import { planCutZ } from './section';
 import type { TreeModel } from './tree';
@@ -20,42 +23,56 @@ export interface CutHost {
   builder: SceneBuilder;
   vis: Visibility;
   client: Pick<ModelClient, 'planSymbols' | 'layers'>;
+  /** 함께 자를 겹친 파일들(77차 — 없으면 처음 연 파일만) */
+  over?: DrawFiles;
 }
-/** 화면에 켜지 않은 층의 요소들과, 지금 격리한 것 안에서만 볼지 */
+/** 겹친 파일들(overlay.ts drafts). 보이는 것이 하나도 없으면 없는 것과 같다 */
+export const filesOf = (index: ModelIndexData, now: Drafts | undefined): DrawFiles | undefined => (now && (now.files.length || now.far.length) ? new DrawFiles(index, now) : undefined);
+/** 화면에 켜지 않은 층과 그 요소들, 지금 격리한 것 안에서만 볼지 */
 interface Own {
+  storey: ModelIndexData['storeys'][number];
   ids: ReadonlySet<ExpressId>;
   narrow: boolean;
 }
 
 /** drawCut에 줄 것. own이 없으면 화면에서 보이는 대로 */
-function waysOf({ tree, builder, vis, client }: CutHost, job: DxfJob, layered: boolean, stopped: () => boolean, own?: Own) {
+function waysOf({ tree, builder, vis, client, over: all }: CutHost, job: DxfJob, layered: boolean, stopped: () => boolean, own?: Own) {
+  const over = all?.names.length ? all : undefined;
+  const s = own?.storey;
+  /** 처음 연 파일의 것이면 a, 겹친 파일의 것이면 b */
+  const either = (a: (id: ExpressId) => boolean, b: (id: ExpressId) => boolean) => (over ? (id: ExpressId): boolean => (fileOf(id) ? b(id) : a(id)) : a);
+  const grids = over?.grids(job.cut.grids, !!job.symbols, s);
   const kept = (id: ExpressId): boolean => !vis.hidden.has(id) && !vis.classHidden(id);
   const mine = own && ((id: ExpressId): boolean => own.ids.has(id) && (!own.narrow || vis.isolated!.has(id)));
-  const symbols = (ids: Uint32Array) => client.planSymbols(ids).catch(() => null);
+  const symbols = (ids: Uint32Array, file: number) => (file ? over!.symbols(ids, file) : client.planSymbols(ids).catch(() => null));
   const above = job.above;
   return [
-    builder,
-    mine ? (id: ExpressId) => mine(id) && kept(id) : (id: ExpressId) => vis.visible(id) && !vis.ghosted(id),
+    over ? over.scene(builder) : builder,
+    either(mine ? (id) => mine(id) && kept(id) : (id) => vis.visible(id) && !vis.ghosted(id), (id) => over!.drawn(id, s)),
     (id: ExpressId) => {
+      if (fileOf(id)) return over!.className(id);
       const n = tree.nodeOf(id);
       return n >= 0 ? tree.className(n) : '';
     },
-    job.cut,
+    grids?.length ? { ...job.cut, grids } : job.cut,
     () => !stopped(),
     // 문 열림·위쪽 보·지붕(20차): 모델 워커가 멈췄으면(따로 알렸다) 그것만 빼고 저장한다
     job.symbols && symbols,
-    above && { include: (id: ExpressId) => above.ids.has(id) && (own ? !own.ids.has(id) && kept(id) : vis.outside(id)), top: above.top },
+    above && { include: either((id) => above.ids.has(id) && (own ? !own.ids.has(id) && kept(id) : vis.outside(id)), (id) => over!.above(id, s)), top: above.top },
     // 방 글자(36차 — 37차부터 단면에도): 실 클래스는 기본으로 숨어 있으므로 클래스를 숨긴 것과 상관없이, 그 방을 따로 숨겼거나 격리 밖이면 뺀다
-    mine ? (id: ExpressId) => mine(id) && !vis.hidden.has(id) : (id: ExpressId) => !vis.hidden.has(id) && !vis.ghosted(id) && (!vis.isolated || vis.isolated.has(id)),
+    either(mine ? (id) => mine(id) && !vis.hidden.has(id) : (id) => !vis.hidden.has(id) && !vis.ghosted(id) && (!vis.isolated || vis.isolated.has(id)), (id) => over!.drawn(id, s, true)),
     symbols,
     // 켜(71차): 형상을 재는 동안 문서를 바꾸면 그만둔다
-    layered ? (ids: Uint32Array) => client.layers(ids, { stopped }).catch((e: unknown) => (stopped() ? null : Promise.reject(e))) : undefined,
+    layered ? (ids: Uint32Array, file: number) => (file ? over!.layers(ids, file, { stopped }) : client.layers(ids, { stopped })).catch((e: unknown) => (stopped() ? null : Promise.reject(e))) : undefined,
   ] as const;
 }
 
+/** 요소가 어느 층에 들었는지(겹친 파일의 것까지) */
+const floorsIn = ({ index, tree, over }: CutHost): Floors => (over ? over.floorsWith(floorsOf(index.storeys, tree)) : floorsOf(index.storeys, tree));
+
 /** 화면에 켜 둔 도면을 DXF로(sized면 치수까지) */
 export const jobDxf = (host: CutHost, job: DxfJob, layered: boolean, sized: boolean, stopped: () => boolean): Promise<{ text: string; counts: DrawingCounts } | null> =>
-  cutDxf(...waysOf(host, job, layered, stopped), sized, floorsOf(host.index.storeys, host.tree));
+  cutDxf(...waysOf(host, job, layered, stopped), sized, floorsIn(host));
 
 /** PDF의 쪽이 될 수 있는 도면 하나 */
 export interface SheetPick {
@@ -87,7 +104,7 @@ export interface CutView {
 export function sheetPicks(host: CutHost, view: CutView, now: DxfJob | null, sure: boolean): { picks: SheetPick[]; lost: number } {
   const { index, tree, builder, vis } = host;
   const { storeys, shift, lengthUnit } = index;
-  const floors = floorsOf(storeys, tree);
+  const floors = floorsIn(host);
   const houseOf = (id: ExpressId): number => {
     let n = tree.nodeOf(id);
     while (n >= 0 && tree.className(n) !== 'IfcBuilding') n = tree.t.parent[n]!;
@@ -99,7 +116,7 @@ export function sheetPicks(host: CutHost, view: CutView, now: DxfJob | null, sur
   const picks = list.map(({ s, house }): SheetPick => {
     const here = !!now?.symbols && s.id === view.planned;
     const n = tree.nodeOf(s.id);
-    const own: Own | undefined = here ? undefined : { ids: new Set(n >= 0 ? tree.subtreeIds(n) : [s.id]), narrow: view.narrow };
+    const own: Own | undefined = here ? undefined : { storey: s, ids: new Set(n >= 0 ? tree.subtreeIds(n) : [s.id]), narrow: view.narrow };
     const job = here ? now : planJob(planCutZ(s, shift), s.name || `#${s.id}`, shift, lengthUnit.toMetre, view.narrow ? undefined : storeyAbove(index, tree, s.id), view.grids(s), view.turn);
     return {
       job: many && house >= 0 ? { ...job, title: { ...job.title, storey: `${tree.label(house)} · ${job.title.storey}` } } : job,

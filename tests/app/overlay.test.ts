@@ -328,7 +328,7 @@ describe('첫 모형과 섞이지 않는다', () => {
     expect(app.snapshot()).toMatchObject({ dirty: false, elements: 2, products: 2 });
   });
 
-  it('층 평면 DXF에는 겹친 파일이 들지 않는다', async () => {
+  it('층 평면 DXF에 보이는 겹친 파일이 제 도면층으로 함께 들고, 감추면 겹치기 전과 바이트까지 같다(77차)', async () => {
     let text = '';
     vi.stubGlobal('showSaveFilePicker', async (o: { suggestedName: string }) => ({ name: o.suggestedName, createWritable: async () => ({ write: async (b: Blob) => void (text = new TextDecoder().decode(await readBytes(b))), close: async () => {} }) }));
     try {
@@ -341,8 +341,26 @@ describe('첫 모형과 섞이지 않는다', () => {
       };
       const before = await save();
       expect(before).toContain('IfcWall');
-      await lay(file(HOUSE), file(WALL));
+      // 둘째는 층의 높이가 5 m 다르고, 셋째는 4,000 km 떨어져 있다
+      await lay(file(HOUSE), file(WALL, { move: [0, 0, 5000] }), file(WALL, { move: SURVEY }));
+      const both = await save();
+      const layers = (t: string): string[] => [...new Set([...t.matchAll(/AcDbEntity\r\n +8\r\n(.*)\r\n/g)].map((m) => m[1]!))].filter((n) => n !== '0').sort();
+      expect([layers(before), layers(both)]).toEqual([['IfcWall', 'IfcWall-PATT'], ['IfcWall', 'IfcWall-PATT', 'over1$0$IfcWall', 'over1$0$IfcWall-PATT']]);
+      // 1층의 벽 넷만
+      expect(both.match(/\nover1\$0\$IfcWall\r\n100\r\nAcDbPolyline/g)).toHaveLength(4);
+      expect(toasts().slice(-3)).toEqual(['겹친 파일 1개를 함께 그렸습니다. 그 파일의 도면층 이름은 「파일 이름$0$」으로 시작합니다.', '그릴 것이 없는 겹친 파일: over2.ifc', '아주 멀리 떨어져 있어 넣지 않은 겹친 파일: over3.ifc']);
+      for (const i of [0, 1, 2]) row(i, '보이기').click();
       expect(await save()).toBe(before);
+      // 만드는 동안 빼면 저장하지 않고 말한다
+      row(0, '보이기').click();
+      let go: () => void = () => undefined;
+      const ask = app.client.planSymbols.bind(app.client);
+      vi.spyOn(app.client, 'planSymbols').mockImplementation(async (ids) => (await new Promise<void>((r) => (go = r)), ask(ids)));
+      const saving = save();
+      await until(() => vi.mocked(app.client.planSymbols).mock.calls.length > 0);
+      row(0, '빼기').click();
+      go();
+      expect([await saving, toasts().at(-1)]).toEqual(['', '도면을 만드는 동안 겹친 파일을 빼서 저장하지 않았습니다. 다시 저장해 주세요.']);
     } finally {
       vi.unstubAllGlobals();
     }

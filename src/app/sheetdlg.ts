@@ -7,7 +7,7 @@
 import type { ModelIndexData } from '../contracts';
 import type { SheetPick } from './cutjobs';
 import { data, dialogFrame, h, openDialog } from './dom';
-import { layersText, sizesText, tightText, type Drawing, type DrawingCounts, type DxfJob } from './dxf';
+import { layersText, overText, sizesText, tightText, type Drawing, type DrawingCounts, type DxfJob } from './dxf';
 import { fmtCount, fmtLength } from './format';
 import { inker } from './glyphink';
 import { uiText } from './screen';
@@ -28,6 +28,8 @@ export interface SheetHost {
   picks: readonly SheetPick[];
   lost: number;
   narrow: boolean;
+  /** 겹친 파일(77차 — 보이는 것이 없으면 없다): 함께 자를 것과 멀어서 넣지 않은 것의 이름들, 처음 연 파일에 높이가 같은 층이 없는 층의 수 */
+  over?: { names: readonly string[]; far: readonly string[]; lone: number };
   /** 지난번에 고른 것(처음이면 없다) */
   choice?: SheetChoice;
   /** 연 문서가 그대로인지 */
@@ -53,12 +55,17 @@ const today = (): string => {
 };
 const nameOf = ({ paper }: { paper: Paper }): string => `${paper.name} ${uiText(paper.w > paper.h ? '가로' : '세로')}`;
 /** 쪽마다의 수를 더한 것. 층 높이는 단면에만 있어 하나뿐이다 */
-function summed(list: readonly DrawingCounts[]): DrawingCounts {
+function summed(list: readonly DrawingCounts[], files: readonly string[] = []): DrawingCounts {
   const out: DrawingCounts = { ...list[0]! };
   for (const c of list.slice(1)) {
     for (const k of ['brief', 'tight', 'split', 'whole', 'rough'] as const) if (c[k] !== undefined) out[k] = (out[k] ?? 0) + c[k];
     if (c.walls) out.walls = out.walls ? { sides: out.walls.sides + c.walls.sides, values: out.walls.values + c.walls.values, bare: out.walls.bare + c.walls.bare, loose: out.walls.loose + c.walls.loose } : c.walls;
     out.levels ??= c.levels;
+  }
+  // 겹친 파일은 목록의 차례로. 어느 쪽에도 그릴 것이 없는 파일만 없다고 한다
+  if (out.over) {
+    const [drawn, bare, mute] = (['drawn', 'bare', 'mute'] as const).map((k) => files.filter((n) => list.some((c) => c.over?.[k].includes(n)))) as [string[], string[], string[]];
+    out.over = { drawn, bare: bare.filter((n) => !drawn.includes(n)), mute };
   }
   return out;
 }
@@ -187,7 +194,7 @@ export function sheetDialog(host: SheetHost): void {
       }
       placed = got;
       save.disabled = false;
-      const counts = summed(got.counts);
+      const counts = summed(got.counts, host.over?.names);
       const more = [
         ...(counts.brief ? [`방 ${fmtCount(counts.brief)}개는 자리가 좁아 번호나 이름만 적었습니다.`] : []),
         ...(counts.tight ? [tightText(counts.tight)] : []),
@@ -195,9 +202,13 @@ export function sheetDialog(host: SheetHost): void {
         ...sizesText(counts, lengthUnit).map(([, text]) => text),
         ...(set.coded ? ['브라우저가 그리지 못한 글자는 유니코드 번호로 적었습니다.'] : []),
       ];
+      const files = [
+        ...overText(counts, host.over?.far ?? [], true).map(([, text]) => text),
+        ...(host.over?.lone && chosen.some((c) => c.p.job.symbols) ? [`겹친 파일의 층 ${fmtCount(host.over.lone)}개는 처음 연 파일에 높이가 같은 층이 없어 층 평면에 나오지 않습니다.`] : []),
+      ].map((t): [string, string] => ['note', t]);
       const label = data(`${nameOf(got)} · ${scaleText(got.scale, feet)}`);
       const size = data(got.size.map((v) => Math.round(v)).join(' × '));
-      say(drawn.length > 1 ? ['chosen', label, `모두 ${fmtCount(drawn.length)}장입니다. 축척은 모든 장이 같습니다.`] : ['chosen', label, '도면의 크기(종이 mm):', size], ...notes, ...more.map((t): [string, string] => ['note', t]));
+      say(drawn.length > 1 ? ['chosen', label, `모두 ${fmtCount(drawn.length)}장입니다. 축척은 모든 장이 같습니다.`] : ['chosen', label, '도면의 크기(종이 mm):', size], ...files, ...notes, ...more.map((t): [string, string] => ['note', t]));
     };
     try {
       const run = drive(steps(), watch.stopped);

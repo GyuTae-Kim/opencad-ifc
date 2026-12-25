@@ -51,6 +51,15 @@ export interface CutElement {
 /** 재질이 없는 클래스(19차 — 실·공간 구역·개구부·가상 경계) */
 const VOID_CLASSES = new Set(['IfcSpace', 'IfcSpatialZone', 'IfcExternalSpatialElement', 'IfcOpeningElement', 'IfcOpeningStandardCase', 'IfcVoidingFeature', 'IfcVirtualElement']);
 
+/**
+ * 겹친 파일(77차 — drawfiles.ts)의 요소가 도면에서 갖는 번호: 파일의 차례 × 2³² + 그 파일의 번호. 파일마다 같은 번호가 있어도 섞이지 않는다.
+ * 처음 연 파일은 0째라 번호가 그대로다. 32비트 배열에는 담지 못한다
+ */
+const FILE_STEP = 2 ** 32;
+export const drawnId = (file: number, id: ExpressId): ExpressId => file * FILE_STEP + id;
+export const fileOf = (drawn: ExpressId): number => Math.floor(drawn / FILE_STEP);
+export const ownId = (drawn: ExpressId): ExpressId => drawn % FILE_STEP;
+
 /** 절단 평면 축(0 X · 1 Y · 2 Z) */
 export type CutAxis = 0 | 1 | 2;
 
@@ -85,12 +94,14 @@ export interface PlanCut {
   /** 절단 평면 축(18차)과 그 축의 절단 좌표(모형 좌표, 모형 길이 단위) */
   axis: CutAxis;
   at: number;
+  /** 겹친 파일들의 이름(77차 — 1째 파일부터. 겹친 파일이 없으면 없다). 도형이 어느 파일의 것인지는 번호가 말한다(fileOf) */
+  files?: readonly string[];
   /** 단면선이 생긴 요소(받은 차례) */
   elements: { id: ExpressId; layer: string; lines: PlanLine[] }[];
   /** 모든 점의 상자 [minX, minY, maxX, maxY](도면 좌표, 점이 없으면 null) */
   bounds: [number, number, number, number] | null;
   /** 잘린 면의 해치 영역(19차 beyond.ts — 영역마다 바깥 고리, 구멍 고리…: 도면 좌표 x, y 차례) */
-  fills?: { id: ExpressId; layer: string; regions: number[][][]; /** 재질 이름(71차 — 켜를 나눠 그릴 때 재질마다의 해치 도면층) */ mat?: string }[];
+  fills?: { id: ExpressId; layer: string; regions: number[][][]; /** 재질 이름(71차 — 켜를 나눠 그릴 때 재질마다의 해치 도면층) */ mat?: string; /** 앞 파일에 꼭 같은 자리의 것이 있다(77차 — 건축과 구조가 저마다 적은 기둥) */ twin?: true }[];
   /** 켜와 켜 사이의 선(71차 layerdraw.ts) */
   seams?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
   /** 절단 평면 너머로 보이는 모서리(19차 beyond.ts — 가려진 선은 뺐다) */

@@ -606,7 +606,14 @@ export function wallSurvey(plan: Pick<PlanCut, 'elements' | 'fills' | 'swings'>,
       const p: P2 = [e.p[0] + (e.q[0] - e.p[0]) * f, e.p[1] + (e.q[1] - e.p[1]) * f];
       return ground.open(p, e.n) && !solid([p[0] + (e.n[0] * SLIT) / 4, p[1] + (e.n[1] * SLIT) / 4]);
     };
-    const outer = walls.filter((e) => bare(e));
+    /** 바깥에 드러난 변인지. 가운데에 기둥이나 다른 벽이 닿아 있으면(77차 — 전에는 그쪽 벽의 치수가 말없이 빠졌다) 변을 따라 드러난 길이를 본다 */
+    const shown = (e: Edge): boolean => {
+      if (bare(e)) return true;
+      const spots = Math.min(32, Math.max(3, Math.ceil(e.len * 10)));
+      const free = Array.from({ length: spots }, (_, i) => bare(e, (i + 0.5) / spots)).filter(Boolean).length / spots;
+      return free * e.len >= Math.min(LEAST, e.len / 2);
+    };
+    const outer = walls.filter(shown);
     // 벽이 향하는 쪽들(긴 변부터)
     const ways: { n: P2; long: number; list: Edge[] }[] = [];
     for (const e of outer.filter((x) => !x.bent && x.len > SLIT).sort((x, y) => y.len - x.len)) {

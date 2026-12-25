@@ -6,17 +6,19 @@
  * - 글자와 굵기는 축척과 상관없이 종이의 mm다: 글자 2.5, 축 이름 3.75, 자리가 좁으면 1.6까지만 줄인다. 자른 벽 · 바닥 · 기둥은 0.35, 창과 문은 0.18, 너머와 치수는 0.13
  * - 색을 쓰지 않는다: 자른 것은 굵은 선과 옅은 회색 채움, 너머는 가는 회색 선, 절단 높이 위는 파선, 격자는 일점쇄선이라 흑백 프린터에서도 갈린다. 켜를 나눠 그리면 재질마다 회색의 짙기(다섯)와
  *   빗금으로 가르고 도면 아래에 재질의 이름을 적는다
+ * - 겹친 파일(77차): 처음 연 파일은 그대로 그리고, 겹친 파일의 것은 회색의 가는 선과, 옅은 채움 대신 파일마다 다른 빗금으로 그 밑에 그린다(OVER). 두 파일이 꼭 같은 자리에 적은 것은 처음 연 파일의 것으로 보인다.
+ *   그런 것이 있는 쪽에는 파일마다의 견본과 이름을 도면 아래에 적는다
  * - 축척: 「용지에 맞춤」은 흔한 축척 가운데 글자와 치수까지 들어가는 가장 큰 것이다. 미터법 파일은 1 · 2 · 3 · 4 · 5 · 6과 그 10의 거듭제곱(삼각 스케일에 새긴 1/100 ~ 1/600 — 검색 요지),
  *   피트 · 인치 파일은 건축 스케일(3" ~ 1/16" = 1'-0")과 토목 스케일(1" = 10' ~ 60'과 그 열 배 — 검색 요지)이다. 고른 축척으로 들어가지 않으면 줄이지 않고 들어가는 축척과 용지를 알린다
  * - 용지는 ISO 216의 A4 ~ A0와 북미의 Letter · Tabloid. 인쇄할 때 100%로 뽑았는지 표제란의 눈금 막대를 자로 재어 본다
  * - 일의 양: 축척 하나를 볼 때마다 글자를 놓는 일(방의 수 × 방에 닿는 토막의 수, 벽 치수는 줄의 수 × 놓은 것의 수) 한 번이고, 본 축척은 기억한다. 벽을 재고 방을 자르는 일은 도면마다 한 번이다
  */
-import { measured, type Drawing, type Dressed } from './dxf';
+import { filesIn, measured, type Drawing, type Dressed } from './dxf';
 import { FINEST, isFoot } from './footinch';
 import type { Inker } from './glyphink';
 import { Page, pdfFile } from './pdf';
 import { Type } from './pdftext';
-import type { PlanCut, PlanLine } from './plancut';
+import { fileOf, type PlanCut, type PlanLine } from './plancut';
 import { PLAIN, type Lettering, type TextLine } from './roomtext';
 import { uiText } from './screen';
 
@@ -81,6 +83,8 @@ const SOLID = /^Ifc(Wall|Column|Slab|Beam|Footing|Pile|Roof|Stair|Ramp|Site|Geo)
 /** 채움의 짙기: 한 덩어리로 그린 것, 재질마다의 것 */
 const BODY = 0.85;
 const TONES = [0.92, 0.72, 0.55, 0.82, 0.64];
+/** 겹친 파일의 자른 것 · 자른 창과 문의 굵기와, 자른 선 · 그 밖의 선의 회색 */
+const OVER = { heavy: 0.25, fine: 0.13, tint: 0.45, faint: 0.6 };
 const DASHED = [2, 1];
 const CHAIN = [8, 1.5, 1.5, 1.5];
 
@@ -141,14 +145,22 @@ export function finish<T>(steps: Steps<T>): T {
     if (s.done) return s.value;
   }
 }
-/** 재질마다의 채움: 짙기와 빗금의 방향(0 없음) */
-const fillOf = (i: number): { tone: number; slope: -1 | 0 | 1 } => ({ tone: TONES[i % TONES.length]!, slope: ([0, 1, -1] as const)[Math.floor(i / TONES.length) % 3]! });
+/** 채움: 짙기와, 그 위에 긋는 빗금의 방향들과 사이(mm) */
+interface Fill {
+  tone: number;
+  slopes: readonly (1 | -1)[];
+  gap: number;
+}
+/** 재질마다의 채움 */
+const fillOf = (i: number): Fill => ({ tone: TONES[i % TONES.length]!, slopes: ([[], [1], [-1]] as const)[Math.floor(i / TONES.length) % 3]!, gap: 1.2 });
+/** 파일마다의 채움(i째 — 0이 처음 연 파일). 겹친 파일은 빗금의 방향과 사이로 여섯까지 가른다 */
+const fileFill = (i: number): Fill => (i ? { tone: 1, slopes: ([[1], [-1], [1, -1]] as const)[(i - 1) % 3]!, gap: i % 6 && i % 6 < 4 ? 1.2 : 2.4 } : { tone: BODY, slopes: [], gap: 1.2 });
 
-/** 재질의 이름을 놓은 줄들: [재질 번호, 줄의 왼쪽에서 잰 자리] */
-const legendOf = (type: Type, mats: readonly string[], paper: Paper): { i: number; x: number; row: number }[] => {
+/** 도면 아래에 적는 이름들(파일 · 재질)을 놓은 줄들: [번호, 줄의 왼쪽에서 잰 자리] */
+const legendOf = (type: Type, names: readonly string[], paper: Paper): { i: number; x: number; row: number }[] => {
   const w = paper.w - 2 * (EDGE + INSET);
   let [x, row] = [0, 0];
-  return mats.map((name, i) => {
+  return names.map((name, i) => {
     const wide = CHIP[0] + 1.5 + Math.min(type.wide(name) * 2, w - CHIP[0] - 1.5) + 5;
     if (x && x + wide - 5 > w) [x, row] = [0, row + 1];
     const at = { i, x, row };
@@ -156,8 +168,8 @@ const legendOf = (type: Type, mats: readonly string[], paper: Paper): { i: numbe
     return at;
   });
 };
-/** 이 용지에서 재질의 이름이 차지하는 줄의 수 */
-export const rowsOf = (type: Type, mats: readonly string[], paper: Paper): number => (mats.length ? legendOf(type, mats, paper).at(-1)!.row + 1 : 0);
+/** 이 용지에서 이름들이 차지하는 줄의 수 */
+export const rowsOf = (type: Type, names: readonly string[], paper: Paper): number => (names.length ? legendOf(type, names, paper).at(-1)!.row + 1 : 0);
 
 /** 도면 하나를 종이에 놓는 것. 본 축척은 기억한다 */
 export class Sheet {
@@ -173,6 +185,9 @@ export class Sheet {
   readonly plan: PlanCut;
   /** 켜를 나눠 그린 도면의 재질들 */
   readonly mats: readonly string[];
+  /** 겹친 파일도 그린 도면의 파일들(차례 — 0이 처음 연 파일)과, 도면 아래에 적을 이름들: 파일들, 그다음 재질들 */
+  private readonly files: readonly number[];
+  readonly names: readonly string[];
   /** pen은 글자를 그리는 것. 여러 쪽이 글꼴을 나눠 쓰면 그 Type */
   constructor(
     private readonly drawing: Drawing,
@@ -184,6 +199,9 @@ export class Sheet {
     this.pen = (scale) => ({ size: (scale / 100) * (TEXT / 2), wide: (s) => this.type.wide(s), least: LEAST });
     this.plan = drawing.dress(false, { ...PLAIN }).plan;
     this.mats = [...new Set((this.plan.fills ?? []).flatMap((e) => (e.mat === undefined ? [] : [e.mat])))].sort();
+    const over = this.plan.files ? [...filesIn(this.plan)].sort((a, b) => a - b) : [];
+    this.files = over.length ? [0, ...over] : [];
+    this.names = [...this.files.map((i) => (i ? this.plan.files![i - 1]! : info.file)), ...this.mats];
   }
   /** 브라우저가 글자를 그리지 못해 유니코드 번호로 적은 글이 있다 */
   get coded(): boolean {
@@ -218,8 +236,8 @@ export class Sheet {
     return (b[2] - b[0]) * mm > w + 1e-6 || (b[3] - b[1]) * mm > h + 1e-6;
   }
   private *lay(paper: Paper, scale: number, sized: boolean): Steps<Laid | null | undefined> {
-    const room = Sheet.area(paper, rowsOf(this.type, this.mats, paper));
-    // 재질의 이름만으로 용지가 차면 어느 축척으로도 놓지 못한다
+    const room = Sheet.area(paper, rowsOf(this.type, this.names, paper));
+    // 이름만으로 용지가 차면 어느 축척으로도 놓지 못한다
     if (!(room.h > 0)) return null;
     const mm = this.unit(scale);
     if (Sheet.over(this.bare, room, mm)) return undefined;
@@ -248,7 +266,7 @@ export class Sheet {
     const page = new Page(at.paper.w, at.paper.h);
     const tones = among?.tones ?? this.mats;
     this.frame(page, at, tones, among?.leaf);
-    const { x, y, w, h } = Sheet.area(at.paper, among?.rows ?? rowsOf(this.type, this.mats, at.paper));
+    const { x, y, w, h } = Sheet.area(at.paper, among?.rows ?? rowsOf(this.type, this.names, at.paper));
     const mm = this.unit(at.scale);
     const b = at.plan.bounds!;
     const [cx, cy] = among?.middle ?? [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
@@ -278,14 +296,24 @@ export class Sheet {
     };
     const said = (d.rooms ?? []).flatMap((e) => e.lines);
     const grids = d.grids ?? [];
+    /** 처음 연 파일의 것과 겹친 파일의 것 */
+    const parted = <T extends { id: number }>(list: readonly T[] | undefined): [T[], T[]] => [(list ?? []).filter((e) => !fileOf(e.id)), d.files ? (list ?? []).filter((e) => fileOf(e.id)) : []];
+    const [beyond, overBeyond] = parted(d.beyond);
+    const [fills, overFills] = parted(d.fills);
+    const [above, overAbove] = parted(d.overhead);
+    const [cuts, overCuts] = parted(d.elements);
     const notes = [...grids.flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(d.dims?.texts ?? []), ...(d.levels?.texts ?? [])];
 
+    if (overBeyond.length) page.pen(THIN, [], OVER.faint);
+    for (const e of overBeyond) lines(e.lines);
     page.pen(THIN, [], 0.35);
-    for (const e of d.beyond ?? []) lines(e.lines);
+    for (const e of beyond) lines(e.lines);
     if (said.length) blank(said);
-    for (const e of d.fills ?? []) for (const r of e.regions) this.region(page, r.map(on), e.mat === undefined ? { tone: BODY, slope: 0 } : fillOf(tones.indexOf(e.mat)));
+    for (const e of [...fills, ...overFills.filter((x) => !x.twin)]) for (const r of e.regions) this.region(page, r.map(on), e.mat === undefined ? fileFill(fileOf(e.id)) : fillOf(tones.indexOf(e.mat)));
+    if (overAbove.length) page.pen(THIN, DASHED, OVER.faint);
+    for (const e of overAbove) lines(e.lines);
     page.pen(THIN, DASHED, 0.35);
-    for (const e of d.overhead ?? []) lines(e.lines);
+    for (const e of above) lines(e.lines);
     page.pen(THIN);
     for (const e of d.swings ?? []) {
       lines((e.marks ?? []).flat());
@@ -295,9 +323,14 @@ export class Sheet {
       }
     }
     for (const e of [...(d.climbs ?? []), ...(d.seams ?? [])]) lines(e.lines);
+    if (overCuts.length)
+      for (const heavy of [false, true]) {
+        page.pen(heavy ? OVER.heavy : OVER.fine, [], OVER.tint);
+        for (const e of overCuts) if (SOLID.test(e.layer) === heavy) lines(e.lines);
+      }
     for (const heavy of [false, true]) {
       page.pen(heavy ? HEAVY : FINE);
-      for (const e of d.elements) if (SOLID.test(e.layer) === heavy) lines(e.lines);
+      for (const e of cuts) if (SOLID.test(e.layer) === heavy) lines(e.lines);
     }
     page.pen(THIN, CHAIN, 0.2);
     for (const e of grids) lines(e.lines);
@@ -309,13 +342,13 @@ export class Sheet {
     for (const l of [...said, ...notes]) this.type.draw(page, l.text, go(l.x, l.y), l.height * mm, { mid: true, turn: l.turn });
   }
   /** 채움 하나(종이의 고리들) */
-  private region(page: Page, rings: readonly (readonly number[])[], { tone, slope }: ReturnType<typeof fillOf>): void {
+  private region(page: Page, rings: readonly (readonly number[])[], { tone, slopes, gap }: Fill): void {
     page.pen(THIN, [], tone);
     page.fill(rings);
-    if (slope) page.shade(rings, slope, 1.2, 0.1);
+    for (const slope of slopes) page.shade(rings, slope, gap, 0.1);
   }
 
-  /** 테두리 · 표제란 · 재질의 이름 */
+  /** 테두리 · 표제란 · 파일과 재질의 이름 */
   private frame(page: Page, { paper, scale }: Pick<Laid, 'paper' | 'scale'>, tones: readonly string[], leaf?: Among['leaf']): void {
     const { type, info } = this;
     const [x1, y0] = [paper.w - EDGE, EDGE];
@@ -349,13 +382,17 @@ export class Sheet {
     page.line([x, y0], [x, half]);
     this.ruler(page, [x + 3, y0 + 3], right - x - 6, scale);
     const { w } = Sheet.area(paper, 0);
-    legendOf(type, this.mats, paper).forEach(({ i, x: at, row }) => {
+    legendOf(type, this.names, paper).forEach(({ i, x: at, row }) => {
+      const file = this.files[i];
+      const mat = this.names[i]!;
       const [u, v] = [EDGE + INSET + at, top + INSET + row * ROW];
       const box = [u, v, u + CHIP[0], v, u + CHIP[0], v + CHIP[1], u, v + CHIP[1]];
-      this.region(page, [box], fillOf(tones.indexOf(this.mats[i]!)));
-      page.pen(THIN);
+      this.region(page, [box], file === undefined ? fillOf(tones.indexOf(mat)) : fileFill(file));
+      if (file === undefined) page.pen(THIN);
+      else page.pen(file ? OVER.heavy : HEAVY, [], file ? OVER.tint : 0);
       page.poly(box, true);
-      type.draw(page, type.fit(this.mats[i]!, (w - CHIP[0] - 1.5) / 2), [u + CHIP[0] + 1.5, v + 0.5], 2);
+      if (file) page.pen(THIN);
+      type.draw(page, type.fit(mat, (w - CHIP[0] - 1.5) / 2), [u + CHIP[0] + 1.5, v + 0.5], 2);
     });
   }
   /** 방위: 북쪽을 가리키는 화살과 N */

@@ -39,6 +39,25 @@ export function slide(a: { x: number; y: number }, b: { x: number; y: number }, 
   return lo <= hi ? [a.x + (b.x - a.x) * lo, a.y + (b.y - a.y) * lo] : null;
 }
 
+/**
+ * 층 s의 평면에 그릴 격자: 그 층에 든 것, 없으면 어느 층에도 들지 않은 것, 그것도 없으면 같은 건물에서 바닥 높이가 가장 가까운 층의 것(격자를 한 층에만 적은 파일).
+ * s의 마디가 음수면 그 높이에 층이 없는 파일이고(77차 — 겹친 파일), 어느 건물에서든 가장 가까운 층의 것이다
+ */
+export function gridsOn(all: readonly GridLines[], storeys: ModelIndexData['storeys'], s: { node: number; elevation: number }, t: TreeModel): GridLines[] {
+  const nodes = new Set(storeys.map((x) => x.node));
+  const storeyOf = (id: ExpressId): number => {
+    let n = t.nodeOf(id);
+    while (n >= 0 && !nodes.has(n)) n = t.t.parent[n]!;
+    return n;
+  };
+  const on = (n: number): GridLines[] => all.filter((g) => storeyOf(g.id) === n);
+  const own = [s.node, -1].map(on).find((l) => l.length);
+  if (own) return own;
+  const far = (x: { elevation: number }): number => Math.abs(x.elevation - s.elevation);
+  const near = storeys.filter((x) => (s.node < 0 || t.t.parent[x.node] === t.t.parent[s.node]) && Number.isFinite(far(x)) && on(x.node).length).sort((a, b) => far(a) - far(b))[0];
+  return near ? on(near.node) : [];
+}
+
 export class GridLayer {
   private grids: readonly GridLines[] = [];
   private tags: Tag[] = [];
@@ -159,25 +178,10 @@ export class GridLayer {
     return new Promise((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error('image'))), 'image/png'));
   }
 
-  /**
-   * 층 s의 평면에 그릴 격자: 그 층에 든 것, 없으면 어느 층에도 들지 않은 것, 그것도 없으면 같은 건물에서 바닥 높이가 가장 가까운 층의 것(격자를 한 층에만 적은 파일).
-   * 숨긴 격자·클래스는 뺀다. 평면 안에서 고른 것·검색 결과만 보는 중(whole이 거짓)이면 보이는 것만
-   */
+  /** 층 s의 평면에 그릴 격자(gridsOn). 숨긴 격자·클래스는 뺀다. 평면 안에서 고른 것·검색 결과만 보는 중(whole이 거짓)이면 보이는 것만 */
   forPlan(storeys: ModelIndexData['storeys'], s: ModelIndexData['storeys'][number], t: TreeModel, vis: Visibility, whole: boolean): GridLines[] {
     if (!whole) return this.seen(vis);
-    const all = this.grids.filter((g) => !vis.hidden.has(g.id) && !vis.classHidden(g.id));
-    const nodes = new Set(storeys.map((x) => x.node));
-    const storeyOf = (id: ExpressId): number => {
-      let n = t.nodeOf(id);
-      while (n >= 0 && !nodes.has(n)) n = t.t.parent[n]!;
-      return n;
-    };
-    const on = (n: number): GridLines[] => all.filter((g) => storeyOf(g.id) === n);
-    const own = [s.node, -1].map(on).find((l) => l.length);
-    if (own) return own;
-    const far = (x: { elevation: number }): number => Math.abs(x.elevation - s.elevation);
-    const near = storeys.filter((x) => t.t.parent[x.node] === t.t.parent[s.node] && Number.isFinite(far(x)) && on(x.node).length).sort((a, b) => far(a) - far(b))[0];
-    return near ? on(near.node) : [];
+    return gridsOn(this.grids.filter((g) => !vis.hidden.has(g.id) && !vis.classHidden(g.id)), storeys, s, t);
   }
 
   /** 지금 보이는 격자(38차 — 단면 DXF) */
