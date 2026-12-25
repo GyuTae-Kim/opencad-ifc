@@ -156,7 +156,9 @@ export interface Seater {
   within(s: Spot, least?: number): Seat | null;
   /** seat가 어느 면에서도 자리를 찾지 못했을 때(85차): 면을 따라 글의 너비보다 멀리 비켜 지시선으로 잇는다 */
   stray(s: Spot): Seat | null;
-  put(s: Spot, at: Seat): NonNullable<PlanCut['signs']>[number];
+  /** 가운데를 놓을 후보 at(앞의 것이 나은 자리) 가운데 테두리가 holds를 만족하는 첫 빈자리(88차 — 바닥 · 지붕 · 천장의 번호). 빈자리가 없으면 가는 선에 가장 적게 걸치는 자리 */
+  among(mark: string, at: readonly P2[], holds: (box: Box) => boolean): Seat | null;
+  put(s: Pick<Spot, 'id' | 'mark' | 'layer'>, at: Seat): NonNullable<PlanCut['signs']>[number];
 }
 /** 번호의 자리 찾기(83차에 벽 번호 wallmarks.ts와 함께 쓰게 나눔). keyOf는 도면의 요소가 어느 것의 선인지, spots는 번호로 가릴 모든 것, frame은 글을 두르는 볼록한 테두리 */
 export function* seater(plan: PlanCut, cut: CutOptions, keyOf: (id: ExpressId) => number | undefined, spots: readonly Spot[], frame: (x: number, y: number, wide: number, high: number) => PlanLine): Paced<(pen: Lettering, laid: Pick<PlanCut, 'rooms' | 'grids' | 'dims' | 'inner' | 'tags' | 'signs'>) => Seater> {
@@ -303,6 +305,22 @@ export function* seater(plan: PlanCut, cut: CutOptions, keyOf: (id: ExpressId) =
       }
       return null;
     };
+    const among: Seater['among'] = (mark, at, holds) => {
+      for (let size = full; size >= full * (pen.least ?? 0.5) - 1e-9; size *= 0.8) {
+        const pad = size * 0.15;
+        // 기울어진 테두리의 귀는 글에서 0.85배까지 나간다
+        const [hw, hh] = [(pen.wide(mark) * size) / 2 + size * 0.85 + 2 * pad, size * 0.85 + pad];
+        let best: Seat | null = null;
+        for (const [x, y] of at) {
+          const box: Box = [x - hw, y - hh, x + hw, y + hh];
+          const c = holds(box) ? cost(box) : null;
+          if (c !== null && (!best || c < best.cost)) best = { x, y, size, cost: c };
+          if (best?.cost === 0) return best;
+        }
+        if (best) return best;
+      }
+      return null;
+    };
     const back = (points: readonly number[]): number[] => points.map((v, i) => (v + (i % 2 ? sv : su)) / k);
     const put: Seater['put'] = (s, { x, y, size, lead }) => {
       const wide = pen.wide(s.mark) * size;
@@ -313,6 +331,6 @@ export function* seater(plan: PlanCut, cut: CutOptions, keyOf: (id: ExpressId) =
       if (lead) lines.add(boxOf(lead), lead);
       return { id: s.id, layer: s.layer, lines: [{ points: back(round.points), closed: true }, ...(lead ? [{ points: back(lead), closed: false }] : [])], texts: [{ text: s.mark, x: px, y: py, height: size / k, width: wide / k }] };
     };
-    return { seat, within: inRect, stray, put };
+    return { seat, within: inRect, stray, among, put };
   };
 }

@@ -217,7 +217,7 @@ export function* overlaps(s: Shape): Generator<void, boolean> {
 }
 
 /** 입체끼리 맞닿은 면의 넓이(마주 보는 두 삼각형이 한 평면에 놓이면 겹친 만큼)와, 그 넓이로 다 덮인 삼각형을 뺀 겉의 삼각형들(조각을 나눈 안쪽 면은 판이나 길이의 방향이 아니다) */
-function* contact(s: Shape): Generator<void, { sum: number; outer: Float64Array[] }> {
+export function* contact(s: Shape): Generator<void, { sum: number; outer: Float64Array[] }> {
   if (s.solids.length < 2) return { sum: 0, outer: s.solids.map((x) => x.P) };
   const hid = s.solids.map((x) => new Float64Array(x.n));
   const tree = (s.tree ??= yield* soupTree(s.solids));

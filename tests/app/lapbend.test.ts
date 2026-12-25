@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ASKEW, CrossedLayers, type Crossing } from '../../src/app/laplayers';
 import { hasVolume, lapText, partsLine, type LayerText, type PairLap, type PartLap } from '../../src/app/laptext';
 import { CUT_WHY } from '../../src/app/layersplit';
-import { bendCase, bendScene, lapDiffers } from '../worker/bendcases';
+import { bendCase, bendScene, facets, lapDiffers } from '../worker/bendcases';
 import { random } from '../worker/layercases';
 import { opened, solidIfc, type El, type Mat } from '../worker/solidifc';
 import { measureAll, openAll, type Opened } from './layermeasure';
@@ -82,11 +82,11 @@ describe('겹친 켜', () => {
     const bad: string[] = [];
     while (kinds.length < 5) {
       const c = bendCase(r);
-      // 온 바퀴 둘과 그 밖의 셋. 재질의 이름은 켜마다 다르게 한다
+      // 온 바퀴 둘과 그 밖의 셋. 재질의 이름은 켜마다 다르게 한다. 온 바퀴는 24각으로 적는다: 원으로 적으면 128토막이라 세모가 천 개인데, 이음매는 토막의 수와 상관없이 하나다(88차)
       const ring = c.wall.closed ? '온 바퀴' : '끝이 있음';
       if (c.first === null || kinds.filter((k) => k === ring).length === (c.wall.closed ? 2 : 3)) continue;
       kinds.push(ring);
-      const wall: Omit<El, 'g'> = { ...c.el, mat: { ...(c.el.mat as { use: [2, 1, number] }), layers: c.layers.map(([, t], k): [string, number] => [`켜${k}`, t]) } };
+      const wall: Omit<El, 'g'> = { ...c.el, ...(c.wall.closed ? { items: facets(c.wall, () => Array.from({ length: 23 }, (_, i) => (i + 1) / 24)) } : {}), mat: { ...(c.el.mat as { use: [2, 1, number] }), layers: c.layers.map(([, t], k): [string, number] => [`켜${k}`, t]) } };
       open = await openAll([{ els: [{ g: 1, ...wall }, { g: 2, ...wall }] }]);
       const [q] = await open.files[0]!.client.measure(open.id.slice(0, 1));
       const [l] = await measureAll(open, [{ a: 0, b: 1 }]);

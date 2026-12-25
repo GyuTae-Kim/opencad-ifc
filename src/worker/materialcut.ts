@@ -15,7 +15,7 @@ import { splitStrip } from '../app/layerstrip';
 import { type Gauge, type GaugeKind, gaugeShape } from '../app/solidgauge';
 import { planAxes } from '../app/wallband';
 import { curvePoints, Geo, type GeomOptions, mappedInfo, newCaches, partNames, placementMatrix } from '../ifc/geom';
-import type { MaterialForm, MaterialName } from '../ifc/model';
+import { type MaterialForm, materialForm, type MaterialName } from '../ifc/model';
 import { attr, isA, ref, refs, str } from '../ifc/model/util';
 import { cross, dot, type M4, mul, normalize, type V3 } from '../kernel/math';
 
@@ -122,6 +122,15 @@ function* byAspect(store: EntityStore, parts: readonly { name: string; at: strin
   // 입체 하나의 면을 여러 항목에 나눠 적은 형상은 부분마다 닫혀 있지 않다
   const sum = shares.reduce((t, x) => t + x.volume, 0);
   return Math.abs(sum - vol) <= 1e-6 * vol ? { shares, laid: { of: shares.map(({ name }) => ({ name })) } } : { why: 'spot' };
+}
+
+/** 켜를 쌓는 쪽이 적힌 요소에서 어느 켜가 위인지(88차 — 바닥 · 지붕 · 천장). 적혀 있지 않거나 옆으로 쌓았으면 없다 */
+export function topLayer(store: EntityStore, job: ProductJob, opts: GeomOptions): 'first' | 'last' | undefined {
+  const form = materialForm(store, job.id);
+  if (form?.k !== 'layers' || !form.use) return undefined;
+  const { axis, sense } = form.use;
+  const ups = layerAxes(store, job, opts, axis, 0).map((a) => a.d[2] * sense);
+  return ups.every((z) => z > 0.05) ? 'last' : ups.every((z) => z < -0.05) ? 'first' : undefined;
 }
 
 /** 켜를 쌓는 축들(장면 좌표). 축 번호는 배치의 x · y · z이고, z면 돌출 입체마다 그 Position의 z축이다 */

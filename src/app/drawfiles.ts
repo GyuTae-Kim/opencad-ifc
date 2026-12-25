@@ -13,7 +13,7 @@
  * - 일의 양: 요소의 수, 겹친 격자의 축 × 앞 파일들의 축
  */
 import type { Mesh3d } from 'opencad-viewer3d';
-import { TREE_SPACE, type DrawnLayers, type ExpressId, type FrameList, type FrameShape, type GridLines, type Joinery, type JoineryList, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList, type WallList, type WallShape } from '../contracts';
+import { TREE_SPACE, type DeckList, type DrawnLayers, type ExpressId, type FrameList, type GridLines, type Joinery, type JoineryList, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList, type WallList, type WallShape } from '../contracts';
 import { into, sameLevel, seated, seatedBox, type Box, type Frame } from './align';
 import type { ModelClient, Watch } from './client';
 import { gridsOn } from './gridlayer';
@@ -27,7 +27,7 @@ type Storey = ModelIndexData['storeys'][number];
 export interface Draft {
   name: string;
   tree: TreeModel;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks'>;
   index: Pick<ModelIndexData, 'storeys' | 'grids'>;
   /** 파일에 적힌 자리의 그물과 상자(실까지)와, 거기서 지금 자리로 */
   raw: { meshes: readonly Mesh3d[]; boxes: ReadonlyMap<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }> };
@@ -203,7 +203,14 @@ export class DrawFiles {
   frames(watch: Watch): Promise<(FrameList | null)[]> {
     return Promise.all(this.now.files.map(async ({ client, at }) => {
       const got = await client.frames(watch).catch(() => null);
-      return got && { ...got, frames: got.frames.map((f) => ({ ...f, shape: seatFrame(f.shape, at) })) };
+      return got && { ...got, frames: got.frames.map((f) => ({ ...f, shape: seatSolids(f.shape, at) })) };
+    }));
+  }
+  /** 파일마다의 바닥과 지붕과 천장(88차 — 맞춘 자리로) */
+  decks(watch: Watch): Promise<(DeckList | null)[]> {
+    return Promise.all(this.now.files.map(async ({ client, at }) => {
+      const got = await client.decks(watch).catch(() => null);
+      return got && { ...got, decks: got.decks.map((d) => ({ ...d, shape: seatSolids(d.shape, at) })) };
     }));
   }
 
@@ -281,8 +288,8 @@ export function seatWall(w: WallShape, f: Frame): WallShape {
   return { ...w, solids: turned(w.solids, f), ...(w.whole ? { whole: turned(w.whole, f) } : {}), at: move(w.at), ...(w.n ? { n: turn(w.n) } : {}), ...(w.way ? { way: { p: move(w.way.p), d: turn(w.way.d) } } : {}) };
 }
 
-/** 기둥이나 보의 형상을 맞춘 자리로(86차). 위아래로는 돌리지 않으므로 단면은 그대로다 */
-export const seatFrame = (s: FrameShape, f: Frame): FrameShape => ({ ...s, solids: turned(s.solids, f), at: [...into(f, s.at)] as [number, number, number] });
+/** 기둥이나 보(86차), 바닥이나 지붕이나 천장(88차)의 형상을 맞춘 자리로. 위아래로는 돌리지 않으므로 단면과 넓이는 그대로다 */
+export const seatSolids = <T extends { solids: Float64Array[]; at: [number, number, number] }>(s: T, f: Frame): T => ({ ...s, solids: turned(s.solids, f), at: [...into(f, s.at)] as [number, number, number] });
 
 /** 켜의 자리(그 파일의 장면 좌표)를 맞춘 자리로 */
 export function seatLayers(l: DrawnLayers, f: Frame): DrawnLayers {
