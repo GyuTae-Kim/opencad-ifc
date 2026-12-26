@@ -5,14 +5,17 @@
  * - 창을 닫고 막대로 가도, 다시 창을 열어도 같은 때를 본다
  */
 import { type Act, closed, type Closing, joined, keepProgress, mark, type Progress, readProgress, reopened, undone } from './progbook';
-import { closingLines, faceOf, type Period, progressOf, type ProgElement, type ProgFound, type ProgLine, type ProgSite } from './progjobs';
+import { faceOf, type Period, progressOf, type ProgElement, type ProgFound, type ProgLine, type ProgSite } from './progjobs';
 import type { PlanFound } from './planjobs';
+import { closingOf } from './progpaper';
 import type { Day } from './plandays';
 
 /** 표에 넣을 때를 고른 것(창을 닫아도 앱이 들고 있는다). from은 마감한 회차의 이름표나 날, 없으면 처음부터 */
 export interface When {
   day?: Day;
   from?: string | Day;
+  /** 다시 뽑을 회차의 이름표(111차). 없으면 지금의 기성이다 */
+  view?: string;
 }
 export class ProgWork {
   book: Progress;
@@ -26,6 +29,11 @@ export class ProgWork {
   }
   get last(): Closing | undefined {
     return this.book.closings.reduce<Closing | undefined>((m, c) => (!m || c.at > m.at ? c : m), undefined);
+  }
+  /** 다시 뽑기로 고른 회차 */
+  get past(): Closing | undefined {
+    const { view } = this.when;
+    return view === undefined ? undefined : this.book.closings.find((c) => c.id === view);
   }
   get period(): Period {
     const { day = this.today, from } = this.when;
@@ -50,7 +58,7 @@ export class ProgWork {
   }
   close(name: string): void {
     const { found, period } = this;
-    this.put(closed(this.book, { day: period.day, name, lines: closingLines(found, this.nameOf) }));
+    this.put(closed(this.book, { day: period.day, name, ...closingOf(found, this.nameOf) }));
     // 다음 기성은 여기서부터다
     this.when.from = this.last!.id;
   }

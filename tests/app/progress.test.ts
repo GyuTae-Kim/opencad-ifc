@@ -14,7 +14,8 @@ import { areaOf } from '../../src/app/planarea';
 import { toEnd } from '../../src/app/plancut';
 import { emptyProgress, joined, mark, packProgress, type Progress, progressIn, Records, undone, unpackProgress } from '../../src/app/progbook';
 import { actualsOf, progressMade } from '../../src/app/progdlg';
-import { closingLines, type ProgElement, type ProgFound, progressOf, progressSite, type ProgSite, sumsOf } from '../../src/app/progjobs';
+import { type ProgElement, type ProgFound, progressOf, progressSite, type ProgSite, sameSize, sumsOf } from '../../src/app/progjobs';
+import { closingOf } from '../../src/app/progpaper';
 import { ProgBoard, STATE_WORDS, strokesIn } from '../../src/app/progsheet';
 import { ProgWork } from '../../src/app/progwork';
 import { Visibility } from '../../src/app/visibility';
@@ -89,7 +90,7 @@ describe('양과 금액(손셈)', () => {
     expect(lines(first)).toEqual(['1층 미장 0.12 0 0', '1층 벽돌 6 0 6 0 300000', '1층 콘크리트 2.4 0 1.2 0 126000', '2층 콘크리트 0.48 0 0 0 0']);
     expect(sumsOf(first.lines)).toEqual({ total: 602_400, prev: 0, cum: 426_000, least: { total: true, prev: false, now: false, cum: false } });
     const kept = book;
-    book = { ...book, closings: [{ id: 'c1', at: new Date(Date.parse(book.acts.at(-1)!.at) + 1).toISOString(), day: day(11, 30), name: '1회', lines: closingLines(first, () => '이름') }] };
+    book = { ...book, closings: [{ id: 'c1', at: new Date(Date.parse(book.acts.at(-1)!.at) + 1).toISOString(), day: day(11, 30), name: '1회', ...closingOf(first, () => '이름') }] };
     say('벽1', 11, 25);
     say('기둥', 12, 10);
     say('벽2', 12, 5, 0, stuff('벽돌'), true);
@@ -131,6 +132,67 @@ describe('양과 금액(손셈)', () => {
     expect(progressMade(Object.assign(work, { site: next.site }), unit).notes.filter((n) => /바뀐|없는 부재/.test(n))).toHaveLength(2);
   });
   const minusOf = (f: ProgFound): number => ((s) => s.cum - s.prev)(sumsOf(f.lines));
+});
+
+describe('마감한 회차를 다시 뽑기와 설비(111차)', () => {
+  it('다시 내보내 넷째 자리의 반올림만 갈린 부재는 바뀐 것이 아니고, 그보다 다르거나 재료가 다르면 바뀐 것이다', () => {
+    const size = (v: string, key = '["stuff","A:1;B"]'): string => `${key}:${v},2.4,,;["stuff","C"]:,,3,1`;
+    expect([['0.3311', '0.3312'], ['0.9999', '1'], ['0.3311', '0.3313'], ['0.3311', ''], ['12.5', '12.5']].map(([a, b]) => sameSize(size(a!), size(b!)))).toEqual([true, true, false, false, true]);
+    expect(sameSize(size('1'), size('1', '["stuff","D"]'))).toBe(false);
+  });
+  const PIPES: ThermItem[] = [
+    W('벽', 0, 3000, [['콘크리트', 200]]),
+    { cls: 'DUCTSEGMENT', storey: 0, name: '덕트', ring: box(0, 1000, 300, 200), side: { ring: box(0, 2600, 300, 200), from: 1000, to: 5000 }, material: '강판' },
+    { cls: 'COVERING', storey: 0, name: '보온', pt: 'INSULATION', of: '덕트', ring: box(0, 1000, 300, 200), side: { ring: box(-25, 2575, 350, 250), from: 1000, to: 5000 }, material: '유리솜' },
+    ...[0, 1].map((i): ThermItem => ({ cls: 'AIRTERMINAL', storey: 1, name: `디퓨저${i}`, ring: box(5000, i * 1000, 400, 400), z: 2500, h: 100, type: 'D' })),
+  ];
+  it('덕트와 보온과 기구를 적으면 설비 물량표의 양과 단가로 든다. 보온은 물량 내역서의 재료로 또 세지 않는다', async () => {
+    const own = await siteOf(PIPES);
+    const key = (group: string): string => own.site.rows.find((r) => r.group === group)!.key;
+    expect(own.site.rows.map((r) => `${r.group} ${r.lines.map((l) => `${l.measure} ${l.total}`).join(' ')}`)).toEqual(['stuff volume 1.8 area 9', 'duct length 4 area 4', 'cover length 4 area 4.8', 'device count 2']);
+    expect([own.site.both, own.site.elements.map((e) => `${e.name} ${e.kind}`)]).toEqual([1, ['덕트 duct', '디퓨저0 device', '디퓨저1 device', '벽 wall', '보온 cover']]);
+    // 보온에 물량 내역서의 단가만 있으면 그쪽에서 센다
+    const site = (await progressSite(own.host, no, new Counted(own.host), { ...BOOK, prices: new Map<string, Price>([[key('duct'), { by: 'area', price: 20_000, waste: 10 }], [key('device'), { by: 'count', price: 50_000, waste: 0 }], [stuff('유리솜'), { by: 'volume', price: 100_000, waste: 0 }]]) }))!;
+    expect(site.rows.map((r) => r.group)).toEqual(['stuff', 'stuff', 'duct', 'device']);
+    const say = (book: Progress, name: string, pct: number): Progress => mark(book, { day: day(11, 5), pct, work: '', keys: [site.elements.find((e) => e.name === name)!.key] }, {});
+    const found = progressOf(site, say(say(emptyProgress(), '덕트', 50), '디퓨저0', 100), { day: day(11, 30) }, null);
+    // 덕트의 겉넓이 4 m²의 반에 할증 10 %와 20,000원, 디퓨저 둘 가운데 하나
+    expect(found.lines.filter((l) => l.main && l.cum).map((l) => [l.floor, l.measure, l.total, l.cum, l.cost?.cum])).toEqual([['1층', 'area', 4, 2, 44_000], ['2층', 'count', 2, 1, 50_000]]);
+    expect(new ProgBoard(found, own.o.index.lengthUnit).notes().filter((t) => /설비/.test(t))).toHaveLength(3);
+  });
+  it('마감한 뒤에 표시와 모형과 단가와 화폐를 바꿔도, 파일로 주고받아도 그 회차의 표가 꼭 같다. 누계만 떠 둔 옛 마감은 전체를 0으로 적지 않는다', async () => {
+    const own = await siteOf(HOUSE);
+    const unit = own.o.index.lengthUnit;
+    const work = new ProgWork(own.site, null, '', {}, day(11, 30), (l) => new ProgBoard(work.found, unit).nameOf(l));
+    work.mark([own.by('벽1')], { day: day(11, 10), work: '', pct: 50 });
+    work.close('1회');
+    work.when.day = day(12, 31);
+    work.mark([own.by('벽1'), own.by('벽2')], { day: day(12, 20), work: '', pct: 100 });
+    const live = progressMade(work, unit);
+    const [tables, csv] = [live.board.tables(), live.board.csv().filter((r) => r[0] !== '부재마다')];
+    work.close('2회');
+    const id = work.last!.id;
+    // 그 뒤: 지난 날짜로 지우고, 첫 회차의 마감을 지우고, 벽이 줄고 기둥이 없는 판에서 두 배의 단가와 다른 화폐로 연다
+    work.mark([own.by('벽1')], { day: day(11, 1), work: '', pct: 0, clear: true });
+    work.reopen(work.book.closings[0]!.id);
+    const next = await siteOf([W('벽1', 0, 1000, [['콘크리트', 200]])]);
+    const later = (await progressSite(next.host, no, new Counted(next.host), { prices: new Map([...PRICES].map(([k, p]) => [k, { ...p, price: p.price! * 2 }])), floors: false, cash: { sign: '$', digits: 2 } }))!;
+    const again = new ProgWork(later, null, '', { view: id }, day(12, 31), () => '');
+    again.join(unpackProgress(packProgress('', work.book))!.book);
+    const made = progressMade(again, unit);
+    expect([made.board.tables(), made.board.csv()]).toEqual([tables, csv]);
+    expect([made.fixed, made.tail, made.count, made.notes[0]]).toEqual([true, 'progress-2026-12-31', '2회(2026-12-31까지)의 기성 내역서를 마감할 때의 값 그대로 적습니다.', '이번 금액: ≥ ₩426,000']);
+    // 표는 그려지고, 지금의 모형에서 온 평면은 없다
+    const [page] = toEnd(made.board.lay({ ...COURSE_PEN, size: 1 }, { w: 40, h: Infinity }))!;
+    expect([page!.fills ?? [], page!.signs!.some((s) => s.texts.some((t) => t.text.includes('2회를 마감할 때')))]).toEqual([[], true]);
+    // 마감한 때는 UTC로 적혀 있어도 이 기기의 날로 적는다
+    const early = new ProgBoard({ closing: { ...work.last!, at: new Date(2026, 11, 31, 0, 30).toISOString() }, site: later }, unit);
+    expect(early.notes()[0]).toContain('2회를 마감할 때(2026-12-31)의');
+    // 110차의 꼴: 줄에 전체와 지난번까지가 없다
+    const old = progressIn({ closings: [{ ...work.last!, paper: undefined, lines: work.last!.lines.map(({ total: _, prev: __, cost: ___, why: ____, ...l }) => l) }] }).book.closings[0]!;
+    const bare = new ProgBoard({ closing: old, site: later }, unit);
+    expect([bare.tables().map((t) => [t.heads.length, t.rows.at(-1)!]), bare.csv()[1]!.slice(5, 9), bare.notes()[1]]).toEqual([[[2, ['합계', '≥ 552,000']], [7, ['콘크리트', '1층', '골조', 'm³', '2.4', '252,000', '']]], [null, null, null, 0.12], '이 회차는 마감할 때 누계만 떠 두어 전체와 지난번까지의 양은 적지 못했습니다.']);
+  });
 });
 
 it('일정에 견줘 늦은 일과 표시가 없는 부재를 찾고, 파일의 일에 실제로 한 날과 마친 몫을 적으면 다시 읽힌다', async () => {

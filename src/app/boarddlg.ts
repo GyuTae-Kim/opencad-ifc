@@ -60,6 +60,8 @@ export interface BoardApp extends Omit<CutHost, 'over'> {
   show?: (ids: readonly ExpressId[]) => void;
   /** 화면에서 고른 요소 · 검색에서 찾은 요소 · IDS에서 어긋난 요소(105차 — 속성 표) */
   chosen?: () => { picked: readonly ExpressId[]; found?: ArrayLike<ExpressId> | undefined; odd?: readonly ExpressId[] | undefined };
+  /** 속성 표에서 채울 빈 칸(111차 — 준공 인수인계 장부): 그 요소들과, 표에 둘 속성의 이름과 형 */
+  fill?: { ids: readonly ExpressId[]; props: readonly (readonly [name: string, type: string])[] };
   /** 고친 것을 편집 기록에 넣는다(103차 — 공정표를 파일에 적기). 하지 못하면 알리고 던진다 */
   edit?: (cmd: EditCommand) => Promise<void>;
   /** 이슈(BCF)로 적는다(103차 — 현장 점검). 새로 적은 수를 준다 */
@@ -77,6 +79,10 @@ export interface BoardMade extends Made {
   parts?: { label: string; names: readonly string[]; only(i: number): BoardMade };
   /** 표에 넣을 것을 더 고르는 칸(91차 — 방의 묶음). 고르면 다시 지은 표를 redo에 준다. close는 창을 닫는다 */
   panel?: (redo: (made: BoardMade) => void, close: () => void) => HTMLElement;
+  /** 떠 둔 표라 앞 판과 견주지 않는다(111차 — 마감한 기성). tail과 table은 이 표의 파일 이름의 꼬리와 표제란의 이름 */
+  fixed?: true;
+  tail?: string;
+  table?: string;
 }
 export interface BoardPlan {
   title: string;
@@ -149,7 +155,7 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
     const stopped = (): boolean => !open || mine !== turn || !live();
     ready = null;
     save.disabled = true;
-    if (lists) lists.disabled = !picker!.on;
+    if (lists) lists.disabled = !picker!.on || !!made?.fixed;
     if (lists?.disabled && form.value === 'changes') form.value = 'pdf';
     const ask = choice();
     paperRow.hidden = wayRow.hidden = scaleRow.hidden = ask.form !== 'pdf';
@@ -181,7 +187,7 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
       const { count } = made;
       const notes = made.notes.map((t): [string, string] => ['note', t]);
       if (made.empty) return say(['form-error', made.empty], ...notes);
-      const old = picker?.on && ask.form !== 'csv' && ask.form !== 'xlsx' ? await picker.diff(async (rev) => (await import('./revise')).compareTable(plan.which, host, counted, rev, unit, stopped), say, stopped) : undefined;
+      const old = picker?.on && !made.fixed && ask.form !== 'csv' && ask.form !== 'xlsx' ? await picker.diff(async (rev) => (await import('./revise')).compareTable(plan.which, host, counted, rev, unit, stopped), say, stopped) : undefined;
       if (stopped()) return failed(stopped, null);
       if (old === null) return;
       // 줄로 적은 표의 번호는 표의 오른쪽 밖에 놓는다(90차)
@@ -215,19 +221,19 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
     const make = async (): Promise<Blob> => {
       if (at.form === 'csv') return csvBlob(toCsv(sheet.board.csv()));
       if (at.form === 'xlsx') {
-        const blob = await (await import('./boardbook')).boardXlsx(sheet.board.csv(), uiText(plan.table));
+        const blob = await (await import('./boardbook')).boardXlsx(sheet.board.csv(), sheet.table ?? uiText(plan.table));
         if (!blob) throw new ModelError('xlsx', '엑셀의 한 시트에 들어가지 않습니다. CSV로 저장해 주세요.');
         return blob;
       }
       if (at.form === 'changes') return csvBlob(toCsv((await import('./changesheet')).changesCsv(at.changes!.items, [])));
-      if (at.placed) return drive(boardPdf(at.placed, type, { name, unit }, today(), uiText(plan.table), !plan.scaled, at.changes?.list), stopped);
+      if (at.placed) return drive(boardPdf(at.placed, type, { name, unit }, today(), sheet.table ?? uiText(plan.table), !plan.scaled, at.changes?.list), stopped);
       if (at.changes) return new Blob([planDxf(at.changes.placed.pages[0]!, unit.toMetre)], { type: 'image/vnd.dxf' });
       const pen = sheet.pen ?? BOARD_PEN;
       const pages = await drive(sheet.board.lay(pen, { w: sheet.board.width(pen), h: Infinity }), stopped);
       return new Blob([planDxf(pages![0]!, unit.toMetre)], { type: 'image/vnd.dxf' });
     };
     make()
-      .then(async (blob) => (await saveBlob(blob, exportName(name, at.form === 'changes' ? `${plan.tail}-changes` : plan.tail, at.form === 'changes' ? 'csv' : at.form))).via !== 'cancelled')
+      .then(async (blob) => (await saveBlob(blob, exportName(name, at.form === 'changes' ? `${plan.tail}-changes` : (sheet.tail ?? plan.tail), at.form === 'changes' ? 'csv' : at.form))).via !== 'cancelled')
       .then((ok) => {
         if (!ok) return void update();
         memo.choice = choice();
