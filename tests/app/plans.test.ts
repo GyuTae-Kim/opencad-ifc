@@ -116,6 +116,22 @@ describe('골조 하나', () => {
     expect([tasks, links, cmd.tasks.map((t) => [t.long, t.worked, t.items.map(g)]), cmd.rest]).toEqual([2, 2, [[2, true, [3]], [2, undefined, [4]]], { name: '쉬는 날', ...rest }]);
   });
 
+  it('일마다 고른 달력(104차)으로 나눠 싣고 쉬는 날에 걸친 일과 앞당김을 센다. 표는 어느 일이 어느 달력인지 적는다', async () => {
+    const rest = { week: [5, 6], days: [], work: [[day('03-07'), day('03-07')] as [number, number]] };
+    const calendars = [{ name: '쉼 없음', week: [], days: [] }];
+    // 보는 6일(금) · 7일(토, 대체 근무) · 9일(월) 사흘이라 두 주에 2 : 1, 바닥판은 7 · 8일(토 · 일)을 다 일한다
+    const slab = { ...task('바닥판', '03-07', '03-08', [4]), cal: '쉼 없음', before: [{ id: '보', tie: 'FS' as const, lag: -2 }] };
+    const f = await link([task('보', '03-06', '03-09', [3]), slab], { spread: true, rest, calendars });
+    const b = board(f, o);
+    expect([b.weeks.map((w) => [said(w.day), w.concrete]), f.weekend, f.resting, b.csv()[0]!.slice(-2), b.csv().filter((r) => r[0] === '일').map((r) => r.slice(-2))]).toEqual([[['03-02', 2.62], ['03-09', 0.23]], [], [], ['일하는 날의 수', '달력'], [[3, ''], [2, '쉼 없음']]]);
+    // 앞당김 이틀은 뒤의 일의 달력으로 센다: 쉬는 날이 없으니 7일부터 된다
+    expect([f.backward.length, b.notes().filter((n) => n.startsWith('달력')), b.notes().find((n) => n.startsWith('쉬는 날:'))?.endsWith('(일하는 날: 2026-03-07)')]).toEqual([0, ['달력 쉼 없음: 쉬는 날 없음 — 바닥판'], true]);
+    const { cmd } = tasksToWrite(f, day('03-01'), { name: '공정', rest: '쉬는 날' });
+    expect([cmd.tasks.map((t) => [t.long, t.cal]), cmd.calendars, cmd.rest]).toEqual([[[3, undefined], [2, '쉼 없음']], calendars, { name: '쉬는 날', ...rest }]);
+    // 고르지 않은 일만 있고 일정의 쉬는 날이 없으면 주말이라고도 하지 않는다
+    expect((await link([slab, task('보', '03-07', '03-09', [3])], { calendars })).weekend).toEqual([]);
+  });
+
   it('앞 판의 모형에 같은 일정을 이어, 주마다의 양이 얼마나 달라졌는지 적는다', async () => {
     counted.planning = { from: 'own', tasks: [task('기둥', '03-02', '03-03', [1, 2]), task('바닥판', '03-09', '03-10', [4])] };
     const past = HOUSE.filter((p) => p.g !== 5).map((p) => (p.g === 4 ? { ...p, size: [5400, 2000, 150] as [number, number, number] } : p));

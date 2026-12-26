@@ -20,6 +20,7 @@ import { readPrices } from './billprices';
 import { decksMade } from './deckdlg';
 import { servicesMade } from './servicedlg';
 import { pacer, type DrawingCounts } from './dxf';
+import { fmtNum } from './format';
 import { framesMade } from './framedlg';
 import { readHoles } from './holebook';
 import { moldsMade } from './molddlg';
@@ -39,6 +40,9 @@ import { uiText } from './screen';
 import type { Box } from './shelf';
 import { Sheet, type Paper } from './sheet';
 import { stairsMade } from './stairdlg';
+import { COLD_WORDS, PART_WORDS, readTherm } from './thermbook';
+import type { ThermsFound } from './thermjobs';
+import { uText } from './thermsheet';
 import type { Cash } from './money';
 import type { Task } from './planbook';
 import { dayText } from './plandays';
@@ -50,7 +54,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'inspect' | 'therm';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -140,6 +144,14 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const set = counted.checkSet ?? readChecks();
     return checkDiff(await both((c) => c.checks(stopped, set.through, true)), set, unit, pairs);
   }
+  // 현장 점검의 표시는 이 기기의 것이라 견줄 앞 판의 것이 없다(104차). 고친 판에서 바뀐 부재는 표가 스스로 말한다
+  if (which === 'inspect') return null;
+  if (which === 'therm') {
+    // 두 판에 같은 열전도율과 열저항을 쓴다: 달라진 것이 켜와 넓이 때문이게
+    const set = counted.thermSet ?? readTherm();
+    const got = await both((c) => ((c.thermSet = set), c.therms(stopped)));
+    return got && thermDiff(...got);
+  }
   if (which === 'plan') {
     const plan = counted.planning;
     const book = counted.prices ?? readPrices();
@@ -195,6 +207,25 @@ function holeDiff(now: HoleBoard | null, was: HoleBoard | null, pairs: ReadonlyM
   }
   const gone = [...left].map((x) => ({ what: `${uiText('빠진 구멍')} ${[x.floor?.name, was!.whereOf(x)].filter(Boolean).join(' · ')}`, how: [was!.sizeOf(x), ...was!.placeOf(x), ...(x.slab ? [] : [`${uiText('층 바닥에서 가운데')} ${was!.level(x.mid)}`])].join(' · ') }));
   return { changes: [...[...cells].map(([k, { what, list }]) => ({ key: k, what, how: list.join(' · ') })), ...gone], renamed: [] };
+}
+
+/** 열관류율 표(104차): 같은 값으로 낸 두 판의 부위끼리(번호 · 부위 · 닿는 데). 넓이와 열관류율이 달라진 것과, 더해지고 빠진 부위 */
+function thermDiff(now: ThermsFound, was: ThermsFound): Compared {
+  const keyOf = (k: ThermsFound['kinds'][number]): string => `${k.key} ${k.part} ${k.cold}`;
+  const old = new Map(was.kinds.map((k) => [keyOf(k), k]));
+  const nameOf = (k: ThermsFound['kinds'][number]): string => `${k.name} ${uiText(PART_WORDS[k.part])}(${uiText(COLD_WORDS[k.cold])})`;
+  const m2 = (v: number): string => `${fmtNum(Number(v.toFixed(2)))} m²`;
+  const u = (v: number | undefined): string => (v === undefined ? '-' : uText(v));
+  const list = now.kinds.flatMap((k) => {
+    const o = old.get(keyOf(k));
+    old.delete(keyOf(k));
+    if (!o) return [`${uiText('더해진 것')}: ${nameOf(k)} ${m2(k.area)}`];
+    const how = [...(Math.abs(k.area - o.area) > 0.005 ? [`${m2(o.area)} → ${m2(k.area)}`] : []), ...(u(k.solved.u) === u(o.solved.u) ? [] : [`${uiText('열관류율')} ${u(o.solved.u)} → ${u(k.solved.u)}`])];
+    return how.length ? [`${nameOf(k)}: ${how.join(', ')}`] : [];
+  });
+  for (const o of old.values()) list.push(`${uiText('빠진 것')}: ${nameOf(o)} ${m2(o.area)}`);
+  const what = uiText('부위마다의 열관류율');
+  return { changes: list.length ? [{ key: what, what, how: list.join(' · ') }] : [], renamed: [] };
 }
 
 /** 공정표(102차): 같은 일정과 규칙으로 두 판을 이은 것끼리. 파일에 든 일이면 판마다 제 파일의 날이라 달라진 날도 적는다. 칸은 막대 그림 하나와 주마다의 표 하나다 */

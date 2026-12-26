@@ -3,16 +3,24 @@
  *
  * - 앱은 공휴일을 짐작해 넣지 않는다: 나라와 현장마다 다르고 해마다 바뀐다. 파일에 달력(IfcWorkCalendar)이 있으면 사용자가 골라 쓴다
  * - 날은 해부터 적은 것만 읽는다(2026-05-05 · 2026.5.5 · 2026년 5월 5일). 날이 둘인 줄은 그 사이 모두다. 뒤에 붙인 글(어린이날)은 그대로 두고 보지 않는다
+ * - 일하는 날들(104차): 쉬는 요일이나 쉬는 날과 겹쳐도 일하는 날이다(대체 근무)
+ * - 이름 붙인 달력(104차): 일마다 고른다(양생은 쉬는 날이 없고, 마감은 토요일도 쉰다). 저마다 온전한 달력이라 일정의 쉬는 날을 이어받지 않는다. 고르지 않은 일은 일정의 것이다
  * - 일의 양: 쉬는 날의 수, 일마다 그 기간의 날 수
  */
 import type { TaskCalendar } from '../contracts';
+import type { Plan, Task } from './planbook';
 import { dayOf, dayText, weekOf, type Day } from './plandays';
-import { screenLanguage } from './screen';
+import { screenLanguage, uiText } from './screen';
 
-/** 쉬는 요일(0이 월요일)과, 쉬는 날들(시작과 끝, 끝도 쉰다) */
+/** 쉬는 요일(0이 월요일)과, 쉬는 날들(시작과 끝, 끝도 쉰다). work는 거기 들어도 일하는 날들 */
 export interface Rest {
   week: number[];
   days: [from: Day, to: Day][];
+  work?: [from: Day, to: Day][];
+}
+/** 일마다 고르는 달력. 쉬는 날이 하나도 없어도 된다 */
+export interface NamedRest extends Rest {
+  name: string;
 }
 export interface Calendar {
   rests(d: Day): boolean;
@@ -23,12 +31,17 @@ export interface Calendar {
 }
 const weekday = (d: Day): number => d - weekOf(d);
 
-export function calendarOf(rest: Rest | undefined): Calendar | undefined {
-  if (!rest || !hasRest(rest)) return undefined;
+/** 쉬는 날을 넣지 않았으면 모르는 것이다. 이름 붙인 달력(named)은 비어 있어도 쉬는 날이 없다는 뜻이다 */
+export function calendarOf(rest: Rest | undefined, named = false): Calendar | undefined {
+  if (!rest || !(named || hasRest(rest))) return undefined;
   const week = new Set(rest.week);
-  const days = new Set<Day>();
-  for (const [from, to] of rest.days) for (let d = from; d <= to; d++) days.add(d);
-  const rests = (d: Day): boolean => week.has(weekday(d)) || days.has(d);
+  const spread = (l: Rest['days'] = []): Set<Day> => {
+    const out = new Set<Day>();
+    for (const [from, to] of l) for (let d = from; d <= to; d++) out.add(d);
+    return out;
+  };
+  const [days, work] = [spread(rest.days), spread(rest.work)];
+  const rests = (d: Day): boolean => (week.has(weekday(d)) || days.has(d)) && !work.has(d);
   return {
     rests,
     works: (from, to) => {
@@ -44,9 +57,15 @@ export function calendarOf(rest: Rest | undefined): Calendar | undefined {
     },
   };
 }
+/** 일마다의 달력: 고른 것, 없으면 일정의 것 */
+export function calendarsOf({ rest, calendars = [] }: Pick<Plan, 'rest' | 'calendars'>): (t: Pick<Task, 'cal'>) => Calendar | undefined {
+  const base = calendarOf(rest);
+  const own = new Map(calendars.map((c) => [c.name, calendarOf(c, true)]));
+  return (t) => (t.cal === undefined ? base : (own.get(t.cal) ?? base));
+}
 /** 화면 언어의 요일(0이 월요일). 1970-01-05가 월요일이다 */
 export const dayName = (i: number, form: 'short' | 'long' = 'short'): string => new Intl.DateTimeFormat(screenLanguage(), { weekday: form, timeZone: 'UTC' }).format((4 + i) * 86_400_000);
-export const restText = (r: Rest): string => [...(r.week.length ? [r.week.map((i) => dayName(i)).join(' · ')] : []), ...r.days.map(spanText)].join(', ');
+export const restText = (r: Rest): string => [...(r.week.length ? [r.week.map((i) => dayName(i)).join(' · ')] : []), ...r.days.map(spanText)].join(', ') + (r.work?.length ? ` (${uiText('일하는 날:')} ${r.work.map(spanText).join(', ')})` : '');
 export const hasRest = (r: Rest): boolean => r.week.length > 0 || r.days.length > 0;
 
 const DATE = /(\d{4})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})(?!\d)/g;
@@ -76,16 +95,26 @@ function joined(days: Rest['days']): Rest['days'] {
 export const spanText = ([a, z]: Rest['days'][number]): string => (a === z ? dayText(a) : `${dayText(a)} ~ ${dayText(z)}`);
 
 const whole = (v: unknown): v is number => Number.isInteger(v);
-/** 읽은 것에서. 꼴이 아니면 없는 것이다. 요일이 모두 쉬는 날이면 일하는 날이 없으므로 받지 않는다 */
-export function restIn(x: unknown): Rest | undefined {
+/** 쉬는 날들에서 일하는 날들을 도려낸 것: 파일에는 예외가 일하는 때를 이긴다(plantasks.ts) */
+export function restLeft({ days, work = [] }: Rest): Rest['days'] {
+  let left = days;
+  for (const [a, z] of work) left = left.flatMap(([p, q]): Rest['days'] => (z < p || q < a ? [[p, q]] : [...(p < a ? [[p, a - 1] as [Day, Day]] : []), ...(z < q ? [[z + 1, q] as [Day, Day]] : [])]));
+  return left;
+}
+/** 읽은 것에서. 꼴이 아니면 없는 것이다 */
+export const restIn = (x: unknown): Rest | undefined => ((r) => (hasRest(r) ? r : undefined))(restMade(x));
+export const namedIn = (x: unknown): NamedRest | undefined => ((name) => (typeof name === 'string' && name.trim() ? { name: name.trim(), ...restMade(x) } : undefined))((x as { name?: unknown } | null)?.name);
+/** 요일이 모두 쉬는 날이면 일하는 날이 없으므로 받지 않는다 */
+function restMade(x: unknown): Rest {
   const f = (x ?? {}) as Record<string, unknown>;
   const week = [...new Set((Array.isArray(f.week) ? f.week : []).filter((d): d is number => whole(d) && d >= 0 && d < 7))].sort((a, b) => a - b);
-  const days = joined((Array.isArray(f.days) ? f.days : []).flatMap((d: unknown): Rest['days'] => (Array.isArray(d) && whole(d[0]) && whole(d[1]) && d[0] <= d[1] && dayOf(1900, 1, 1)! <= d[0] && d[1] <= dayOf(2200, 12, 31)! ? [[d[0], d[1]]] : [])));
-  const rest = { week: week.length < 7 ? week : [], days };
-  return hasRest(rest) ? rest : undefined;
+  const spans = (l: unknown): Rest['days'] => joined((Array.isArray(l) ? l : []).flatMap((d: unknown): Rest['days'] => (Array.isArray(d) && whole(d[0]) && whole(d[1]) && d[0] <= d[1] && dayOf(1900, 1, 1)! <= d[0] && d[1] <= dayOf(2200, 12, 31)! ? [[d[0], d[1]]] : [])));
+  const work = spans(f.work);
+  return { week: week.length < 7 ? week : [], days: spans(f.days), ...(work.length ? { work } : {}) };
 }
 /** 파일의 달력에서 */
-export function restOf({ week, days }: TaskCalendar): Rest | undefined {
+export function restOf({ name, week, days, work }: TaskCalendar): NamedRest {
   const day = (s: string): Day | undefined => ((m) => (m ? dayOf(Number(m[1]), Number(m[2]), Number(m[3])) : undefined))(/^(\d{4})-?(\d\d)-?(\d\d)/.exec(s));
-  return restIn({ week, days: days.map((d) => d.map(day)) });
+  const spans = (l: TaskCalendar['days'] = []): (Day | undefined)[][] => l.map((d) => d.map(day));
+  return { name, ...restMade({ week, days: spans(days), work: spans(work) }) };
 }

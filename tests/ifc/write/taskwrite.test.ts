@@ -39,7 +39,7 @@ it('작업 일정 · 요약 일 · 날 · 차례 · 부재 · 달력을 명세�
   ]);
   const said = await read();
   expect(planOf(said).tasks.map((t) => [t.name, dayText(t.start!), dayText(t.end!), t.job, t.items, t.before.length])).toEqual([['1층 벽', '2026-03-02', '2026-03-06', 'build', ids.slice(0, 2), 0], ['2층 벽', '2026-03-09', '2026-03-13', 'build', [ids[2]], 1], ['벽 헐기', '2026-03-20', '2026-03-20', 'remove', [ids[0]], 0]]);
-  expect(restOf(said.calendars![0]!)).toEqual({ week: [5, 6], days: [[day(5, 5), day(5, 5)], [day(9, 24), day(9, 26)]] });
+  expect(restOf(said.calendars![0]!)).toEqual({ name: '쉬는 날', week: [5, 6], days: [[day(5, 5), day(5, 5)], [day(9, 24), day(9, 26)]] });
   c.dispose();
 });
 
@@ -62,6 +62,32 @@ it('다시 적으면 앞에 적은 것을 고친다: 남은 일의 GlobalId는 �
   await c.undo();
   expect(await save()).toBe(first);
   c.dispose();
+});
+
+it('대체 근무일은 일하는 때로 적고, 일마다 고른 달력(104차)은 그 일들에 건다. 다시 읽으면 일마다의 달력이고, 고쳐 적으면 쓰지 않는 달력이 사라진다', async () => {
+  for (const schema of ['IFC4', 'IFC4X3_ADD2']) {
+    const { c, save, ids, read } = await open(house({ schema }));
+    const first = await save();
+    const tasks = base(ids).map((t) => (t.key === 'a' ? t : { ...t, cal: '양생' }));
+    const cmd = order(tasks, { rest: { name: '쉬는 날', week: [5, 6], days: [], work: [[day(5, 9), day(5, 9)]] }, calendars: [{ name: '양생', week: [], days: [[day(5, 5), day(5, 5)]] }, { name: '안 씀', week: [6], days: [] }] });
+    await c.edit(cmd);
+    const text = await save();
+    expect([lines(text, 'IFCWORKCALENDAR').map((l) => /'([^']*)',\$,\$,'([^']*)'/.exec(l)!.slice(2)), lines(text, 'IFCRECURRENCEPATTERN').map((l) => l.slice(0, 26)), lines(text, 'IFCWORKTIME').map((l) => l.split(',').slice(-2).join())]).toEqual([[['opencad-ifc.plan'], [expect.stringMatching(/^opencad-ifc\.plan:/)]], ['.WEEKLY.,$,(1,2,3,4,5),$,$,', '.WEEKLY.,$,(1,2,3,4,5,6,7)'].map((x) => x.slice(0, 26)), ['$,$', "'2026-05-09','2026-05-09'", '$,$', "'2026-05-05','2026-05-05'"]]);
+    const said = await read();
+    const name = new Map(said.tasks.map((t) => [t.id, t.name]));
+    expect(said.calendars!.map((x) => [restOf(x), x.odd, x.tasks!.map((t) => name.get(t))])).toEqual([
+      [{ name: '쉬는 날', week: [5, 6], days: [], work: [[day(5, 9), day(5, 9)]] }, undefined, ['골조 공정', '1층 벽']],
+      [{ name: '양생', week: [], days: [[day(5, 5), day(5, 5)]] }, undefined, ['2층 벽', '벽 헐기']],
+    ]);
+    await c.edit(cmd);
+    expect(await save()).toBe(text);
+    await c.edit(order(base(ids).slice(0, 1).map((t) => ({ ...t, cal: '양생' })), { calendars: [{ name: '양생', week: [6], days: [] }] }));
+    const next = await read();
+    expect([next.calendars!.map((x) => [x.name, x.week, x.days, x.tasks!.length]), lines(await save(), 'IFCWORKTIME').length]).toEqual([[['양생', [6], [], 1]], 1]);
+    for (let i = 0; i < 3; i++) await c.undo();
+    expect(await save()).toBe(first);
+    c.dispose();
+  }
 });
 
 it('IFC2X3은 날을 IfcScheduleTimeControl에, 지연을 초로 적는다. 파일에 있던 일에는 부재만 더 잇는다', async () => {

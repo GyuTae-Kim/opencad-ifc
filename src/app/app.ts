@@ -120,6 +120,8 @@ export const INTERIORS_HINT = '방 안에서 벽을 하나씩 마주 보고 그�
 /** 「구멍 도면 저장(PDF·DXF·CSV)」의 것(100차) */
 export const HOLES_HINT = '배관과 덕트가 바닥, 벽, 보를 지나는 자리마다 구멍의 크기와 축에서의 거리와 층 바닥에서의 높이를 평면과 벽의 그림과 표로 저장합니다. 이미 난 개구부가 모자라면 얼마나 모자라는지도 적습니다.';
 export const MOLDS_HINT = '콘크리트 부재마다 거푸집을 대는 면의 넓이를 다른 콘크리트에 닿은 데를 빼고 한 표로 저장합니다. 단가를 넣으면 금액까지 적습니다.';
+/** 「열관류율 표 저장(PDF·DXF·CSV)」의 것(104차) */
+export const THERM_HINT = '밖에 닿는 벽, 지붕, 바닥, 창, 문의 넓이를 층과 방위마다 재고, 켜와 열전도율로 낸 열관류율과 함께 한 표로 저장합니다.';
 /** 「현장 점검(PDF·DXF·CSV)」의 것(103차) */
 export const INSPECT_HINT = '모형에서 부재를 눌러 합격과 고칠 것, 잰 값, 메모, 사진을 적고 점검표로 저장합니다.';
 /** 「공정표 저장(PDF·DXF·CSV)」의 것(102차) */
@@ -2068,6 +2070,7 @@ export class IfcApp {
           { label: '물량 내역서 저장(PDF·DXF·CSV)', title: BILL_HINT, run: () => void this.saveBoard('bill'), disabled: !this.index },
           { label: '설비 물량표 저장(PDF·DXF·CSV)', title: SERVICES_HINT, run: () => void this.saveBoard('services'), disabled: !this.index },
           { label: '거푸집 넓이표 저장(PDF·DXF·CSV)', title: MOLDS_HINT, run: () => void this.saveBoard('molds'), disabled: !this.index },
+          { label: '열관류율 표 저장(PDF·DXF·CSV)', title: THERM_HINT, run: () => void this.saveBoard('therm'), disabled: !this.index },
           { label: '공정표 저장(PDF·DXF·CSV)', title: PLAN_HINT, run: () => void this.saveBoard('plan'), disabled: !this.index },
           { label: '현장 점검(PDF·DXF·CSV)', title: INSPECT_HINT, run: () => void this.saveBoard('inspect'), disabled: !this.index },
           { label: '나가는 길 점검(PDF·DXF·CSV)', title: WALKS_HINT, run: () => void this.saveBoard('walks'), disabled: !this.index },

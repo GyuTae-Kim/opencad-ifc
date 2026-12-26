@@ -2,6 +2,7 @@
  * 「공정표 저장(PDF·DXF·CSV)」의 창(102차). 누를 때 나눠 받는다. 창은 boarddlg.ts, 부재와 물량을 모으고 잇는 것은 planjobs.ts, 표는 plansheet.ts, 일을 기억하는 것은 planbook.ts, 날짜 막대는 planbar.ts.
  *
  * - 일을 넣는 길 셋: 파일에 든 일, 다른 프로그램의 표(CSV), 층과 갈래마다의 틀. 앱은 날짜를 짐작해 넣지 않는다
+ * - 달력(104차): 일정의 쉬는 날과 대체 근무일, 이름을 붙여 일마다 고르는 달력. 다른 탭에서 고친 일정은 바로 가져온다: 나중에 고친 탭이 앞의 것을 지우지 않게
  * - 일마다 규칙이나 고른 부재로 잇는다. 고칠 때마다 다시 잇고, 형상과 물량은 다시 모으지 않는다
  */
 import type { ExpressId, ModelIndexData } from '../contracts';
@@ -11,9 +12,9 @@ import type { Counted, CutHost } from './cutjobs';
 import { data, h } from './dom';
 import { fmtCount, fmtNum, readErrorText } from './format';
 import { cellsOf, textOf } from './pricelist';
-import { blank, frameTasks, JOBS, keepPlan, KIND_WORDS, KINDS, planOf, readPlan, withKept, type Job, type PartKind, type Plan, type Rule, type Task } from './planbook';
+import { blank, frameTasks, JOBS, keepPlan, KIND_WORDS, KINDS, planIn, planOf, PLANS_KEY, readPlan, withKept, type Job, type PartKind, type Plan, type Rule, type Task } from './planbook';
 import { COLUMN_WORDS, COLUMNS, guessColumns, tasksIn, type Column, type Columns, type CsvPlan } from './plancsv';
-import { dayName, restDays, restIn, restOf, spanText, type Rest } from './plancal';
+import { dayName, hasRest, restDays, restIn, restOf, spanText, type NamedRest, type Rest } from './plancal';
 import { dayOf, dayText, type Day, type DayOrder } from './plandays';
 import { askRules, linkPlan, pickedIn, planSite, type Asked, type PlanFound, type PlanSite } from './planjobs';
 import { JOB_WORDS, PlanBoard } from './plansheet';
@@ -79,7 +80,7 @@ export function planText(board: PlanBoard): string[] {
     ...(found.shared.length ? [`두 일 이상에 든 부재가 ${n(found.shared.length)}개 있습니다. 물량은 마지막에 끝나는 일에 한 번만 실었습니다.`] : []),
     ...(found.undone.length ? [`세우기를 마치기 전에 철거하는 부재가 ${n(found.undone.length)}개 있습니다.`] : []),
     ...(found.empty.length ? [`부재가 없는 일이 ${n(found.empty.length)}개 있습니다.`] : []),
-    ...(found.weekend.length ? [found.plan.rest ? `쉬는 날에 시작하거나 끝나는 일이 ${n(found.weekend.length)}개 있습니다.` : `토요일이나 일요일에 시작하거나 끝나는 일이 ${n(found.weekend.length)}개 있습니다.`] : []),
+    ...(found.weekend.length ? [found.rested ? `쉬는 날에 시작하거나 끝나는 일이 ${n(found.weekend.length)}개 있습니다.` : `토요일이나 일요일에 시작하거나 끝나는 일이 ${n(found.weekend.length)}개 있습니다.`] : []),
     ...(found.resting.length ? [`쉬는 날에만 하는 일이 ${n(found.resting.length)}개 있습니다. 나눈 물량은 그 쉬는 날들에 넣었습니다.`] : []),
     ...(found.missing ? [`골라서 이은 부재 가운데 ${n(found.missing)}개는 이 파일에 없습니다.`] : []),
     ...(found.plan.tasks.length && left.concrete ? [`주에 싣지 못한 콘크리트는 ${fmtNum(left.concrete)} ${units.volume.symbol}입니다.`] : []),
@@ -99,6 +100,8 @@ export function planMade(found: PlanFound, unit: ModelIndexData['lengthUnit'], o
   };
 }
 
+/** 같은 공정인지: 기억하는 꼴로 견준다(파일의 요소는 기억하지 않는다) */
+const samePlan = (a: Plan, b: Plan): boolean => JSON.stringify(planIn(a)) === JSON.stringify(planIn(b));
 const dayIn = (el: HTMLInputElement): Day | undefined => ((m) => (m ? dayOf(Number(m[1]), Number(m[2]), Number(m[3])) : undefined))(/^(\d{4})-(\d\d)-(\d\d)$/.exec(el.value));
 
 /** 창 안의 칸들 */
@@ -120,6 +123,9 @@ class PlanDesk {
       /** 고친 공정으로 다시 잇는다 */
       solve(plan: Plan): Promise<PlanFound | null>;
       keep(plan: Plan): boolean;
+      /** 이 브라우저에 지금 기억해 둔 공정 */
+      kept(): Plan | undefined;
+      live(): boolean;
       guids(ids: readonly ExpressId[]): Promise<string[]>;
       show?: (ids: readonly ExpressId[]) => void;
       film?: () => void;
@@ -147,6 +153,19 @@ class PlanDesk {
       this.set(spread.value ? { ...own, spread: true } : own);
     });
     this.calendar();
+    const stored = (e: StorageEvent): void => {
+      if (!ways.live()) return removeEventListener('storage', stored);
+      const kept = e.key === null || e.key === PLANS_KEY ? ways.kept() : undefined;
+      if (!kept || samePlan(kept, this.plan)) return;
+      this.plan = kept;
+      spread.value = kept.spread ? 'even' : '';
+      this.calendar();
+      this.fill();
+      this.sheet.replaceChildren();
+      this.say('다른 탭에서 고친 일정을 가져왔습니다.');
+      void ways.solve(kept).then((f) => f && this.after());
+    };
+    addEventListener('storage', stored);
     this.el.append(
       h('details', { class: 'groups', open: '' },
         h('summary', {}, '일정 넣기'),
@@ -175,47 +194,155 @@ class PlanDesk {
   }
   private replace(plan: Plan): void {
     this.say('');
-    this.set({ ...plan, ...(this.plan.spread ? { spread: true } : {}), ...(this.plan.rest ? { rest: this.plan.rest } : {}) });
+    this.set({ ...plan, ...(this.plan.spread ? { spread: true } : {}), ...(this.plan.rest ? { rest: this.plan.rest } : {}), ...(this.plan.calendars ? { calendars: this.plan.calendars } : {}) });
     this.fill();
   }
   private edit(id: string, change: (t: Task) => Task): void {
     this.set({ ...this.plan, tasks: this.plan.tasks.map((t) => (t.id === id ? change(t) : t)) });
   }
-  /** 쉬는 날을 넣는 칸(103차) */
+  /** 달력 하나의 칸들: 쉬는 요일, 쉬는 날들, 거기 들어도 일하는 날들 */
+  private restRows(now: Rest, put: (rest: Rest) => void): HTMLElement[] {
+    const bad = h('p', { class: 'note', role: 'status' });
+    const boxes = [0, 1, 2, 3, 4, 5, 6].map((i) => h('input', { type: 'checkbox', value: String(i), ...(now.week.includes(i) ? { checked: '' } : {}) }));
+    const lines = (label: string, hint: string, days: Rest['days']): HTMLTextAreaElement => {
+      const el = h('textarea', { rows: '3', placeholder: hint, translate: 'no', autocomplete: 'off', spellcheck: 'false', 'aria-label': label });
+      el.value = days.map(spanText).join('\n');
+      return el;
+    };
+    const [off, on] = [lines('쉬는 날들', '2026-05-05\n2026-09-24 ~ 2026-09-26', now.days), lines('일하는 날들', '2026-05-09', now.work ?? [])];
+    const read = (): void => {
+      const [a, b] = [restDays(off.value), restDays(on.value)];
+      const lost = [...a.bad, ...b.bad];
+      const week = boxes.flatMap((x, i) => (x.checked ? [i] : []));
+      bad.replaceChildren(
+        ...(week.length === 7 ? [h('span', {}, '일하는 요일이 하나는 있어야 합니다. 쉬는 요일은 쓰지 않았습니다.'), ' '] : []),
+        ...(lost.length ? [h('span', {}, `읽지 못한 줄 ${fmtCount(lost.length)}개: ${lost.slice(0, 5).map((x) => uiText(`${fmtCount(x.line)}번째 줄 「${x.text}」`)).join(', ')}${lost.length > 5 ? ' …' : ''}`), ' ', h('span', {}, '2026-05-05처럼 해부터 적어 주세요.')] : []),
+      );
+      put({ week: week.length < 7 ? week : [], days: a.days, ...(b.days.length ? { work: b.days } : {}) });
+    };
+    for (const el of [...boxes, off, on]) el.addEventListener('change', read);
+    return [
+      h('div', { class: 'plan-week' }, ...boxes.map((b, i) => h('label', { class: 'inline' }, b, data(dayName(i))))),
+      h('label', { class: 'field' }, h('span', {}, '쉬는 날들(한 줄에 하루나 기간 하나)'), off),
+      h('label', { class: 'field' }, h('span', {}, '쉬는 요일이나 쉬는 날이어도 일하는 날들(대체 근무)'), on),
+      bad,
+    ];
+  }
+  /** 쉬는 날(103차)과 일마다 고르는 달력들(104차)을 넣는 칸 */
   private calendar(): void {
     const put = (rest: Rest | undefined): void => {
       const { rest: _, ...own } = this.plan;
       this.set(rest ? { ...own, rest } : own);
     };
-    const now = this.plan.rest ?? { week: [], days: [] };
-    const bad = h('p', { class: 'note', role: 'status' });
-    const boxes = [0, 1, 2, 3, 4, 5, 6].map((i) => h('input', { type: 'checkbox', value: String(i), ...(now.week.includes(i) ? { checked: '' } : {}) }));
-    const area = h('textarea', { rows: '3', placeholder: '2026-05-05\n2026-09-24 ~ 2026-09-26', translate: 'no', autocomplete: 'off', spellcheck: 'false', 'aria-label': '쉬는 날들' });
-    area.value = now.days.map(spanText).join('\n');
-    const read = (): void => {
-      const got = restDays(area.value);
-      const week = boxes.flatMap((b, i) => (b.checked ? [i] : []));
-      bad.replaceChildren(
-        ...(week.length === 7 ? [h('span', {}, '일하는 요일이 하나는 있어야 합니다. 쉬는 요일은 쓰지 않았습니다.'), ' '] : []),
-        ...(got.bad.length ? [h('span', {}, `읽지 못한 줄 ${fmtCount(got.bad.length)}개: ${got.bad.slice(0, 5).map((b) => uiText(`${fmtCount(b.line)}번째 줄 「${b.text}」`)).join(', ')}${got.bad.length > 5 ? ' …' : ''}`), ' ', h('span', {}, '2026-05-05처럼 해부터 적어 주세요.')] : []),
-      );
-      put(restIn({ week, days: got.days }));
+    const act = (label: string, run: () => void, name = ''): HTMLButtonElement => {
+      const b = h('button', { type: 'button', class: 'mini' }, h('span', {}, label), ...(name ? [' ', data(name)] : []));
+      b.addEventListener('click', run);
+      return b;
     };
-    for (const b of boxes) b.addEventListener('change', read);
-    area.addEventListener('change', read);
-    const files = (this.site.said.calendars ?? []).flatMap((c) => ((rest) => (rest ? [{ c, rest }] : []))(restOf(c)));
+    const files = this.site.said.calendars ?? [];
+    const odd = (l: readonly { odd?: true }[]): void => void (l.some((c) => c.odd) && this.say('이 달력의 되풀이 가운데 읽지 못한 것이 있습니다. 쉬는 날을 확인하세요.'));
+    // 파일의 일을 쓰는 중이고 일마다 다른 달력이 걸려 있으면 그대로 옮길 수 있다
+    const used = this.plan.from === 'file' ? files.filter((c) => c.tasks?.length) : [];
+    const each = (): void => {
+      const ids = new Map(this.site.said.tasks.map((t) => [t.id, t.guid || `#${t.id}`]));
+      const list: NamedRest[] = [];
+      const of = new Map<string, string>();
+      for (const c of used) {
+        const name = this.freeName(c.name || uiText('파일의 달력'), list);
+        list.push({ ...restOf(c), name });
+        for (const t of c.tasks!) of.set(ids.get(t)!, name);
+      }
+      this.set({ ...this.plan, calendars: list, tasks: this.plan.tasks.map(({ cal: _, ...t }) => ((name) => (name === undefined ? t : { ...t, cal: name }))(of.get(t.id))) });
+      this.calendar();
+      this.fill();
+      odd(used);
+    };
     this.rest.replaceChildren(
       h('summary', {}, '쉬는 날'),
-      h('div', { class: 'plan-week' }, ...boxes.map((b, i) => h('label', { class: 'inline' }, b, data(dayName(i))))),
-      h('label', { class: 'field' }, h('span', {}, '쉬는 날들(한 줄에 하루나 기간 하나)'), area),
-      ...files.map(({ c, rest }) => {
-        const b = h('button', { type: 'button', class: 'mini' }, h('span', {}, '파일의 달력 쓰기'), ...(c.name ? [' ', data(c.name)] : []));
-        b.addEventListener('click', () => (put(rest), this.calendar(), c.odd && this.say('이 달력의 되풀이 가운데 읽지 못한 것이 있습니다. 쉬는 날을 확인하세요.')));
-        return b;
-      }),
-      bad,
+      ...this.restRows(this.plan.rest ?? { week: [], days: [] }, (rest) => put(restIn(rest))),
+      ...files.flatMap((c) => ((rest) => (hasRest(rest) ? [act('파일의 달력 쓰기', () => (put(restIn(rest)), this.calendar(), odd([c])), c.name)] : []))(restOf(c))),
+      ...(used.length > 1 ? [act('파일의 달력을 일마다 쓰기', each)] : []),
       h('p', { class: 'hint' }, '쉬는 날을 넣으면 일하는 날에만 물량을 나눠 싣고, 쉬는 날에 시작하거나 끝나는 일을 말합니다. 앱은 공휴일을 짐작해 넣지 않습니다.'),
+      ...(this.plan.calendars ?? []).map((c) => this.named(c)),
+      act('다른 달력 더하기', () => {
+        const name = this.freeName(uiText('새 달력'));
+        // 일정의 쉬는 날에서 시작한다: 대개 한두 가지만 다르다
+        this.set({ ...this.plan, calendars: [...(this.plan.calendars ?? []), { ...(this.plan.rest ?? { week: [], days: [] }), name }] });
+        this.opened.add(name);
+        this.calendar();
+        this.fill();
+      }),
+      h('p', { class: 'hint' }, '쉬지 않는 양생이나 토요일에도 일하는 골조처럼 달력이 다른 일이 있으면 달력을 더하고, 일마다 고르거나 이름에 든 말로 한꺼번에 고릅니다.'),
     );
+  }
+  /** 이미 있는 이름이면 뒤에 수를 붙인다 */
+  private freeName(name: string, list: readonly NamedRest[] = this.plan.calendars ?? [], but?: string): string {
+    for (let n = 1; ; n++) {
+      const next = n > 1 ? `${name} (${n})` : name;
+      if (!list.some((c) => c.name !== but && c.name === next)) return next;
+    }
+  }
+  /** 펼쳐 둔 달력들의 이름 */
+  private readonly opened = new Set<string>();
+  /** 이름 붙인 달력 하나의 칸 */
+  private named(c: NamedRest): HTMLElement {
+    const swap = (next: NamedRest | null): void => {
+      const { calendars = [], ...own } = this.plan;
+      const list = calendars.flatMap((x) => (x.name === c.name ? (next ?? []) : x));
+      this.set({ ...own, ...(list.length ? { calendars: list } : {}), tasks: own.tasks.map(({ cal, ...t }) => (cal === undefined ? t : cal !== c.name ? { ...t, cal } : next ? { ...t, cal: next.name } : t)) });
+    };
+    const many = h('span', { class: 'sub' });
+    const count = (): void => void (many.textContent = `일 ${fmtCount(this.plan.tasks.filter((t) => t.cal === c.name).length)}개`);
+    count();
+    const name = h('input', { type: 'text', autocomplete: 'off', value: c.name });
+    name.addEventListener('change', () => {
+      const to = this.freeName(name.value.trim() || c.name, undefined, c.name);
+      this.opened.delete(c.name);
+      this.opened.add(to);
+      swap({ ...this.plan.calendars!.find((x) => x.name === c.name)!, name: to });
+      this.calendar();
+      this.fill();
+    });
+    const word = h('input', { type: 'text', autocomplete: 'off', placeholder: uiText('양생') });
+    const button = (label: string, run: () => void): HTMLButtonElement => {
+      const b = h('button', { type: 'button', class: 'mini' }, label);
+      b.addEventListener('click', run);
+      return b;
+    };
+    const use = (): void => {
+      const want = word.value.normalize('NFKC').trim().toLowerCase();
+      const hit = want ? this.plan.tasks.filter((t) => t.name.normalize('NFKC').toLowerCase().includes(want)) : [];
+      if (!hit.length) return this.say('이름에 그 말이 든 일이 없습니다.');
+      this.set({ ...this.plan, tasks: this.plan.tasks.map((t) => (hit.includes(t) ? { ...t, cal: c.name } : t)) });
+      this.say(`일 ${fmtCount(hit.length)}개가 이 달력을 씁니다.`);
+      this.calendar();
+      this.fill();
+    };
+    word.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      use();
+    });
+    const box = h('details', { class: 'groups plan-calendar', ...(this.opened.has(c.name) ? { open: '' } : {}) },
+      h('summary', {}, data(c.name), ' ', many),
+      h('label', { class: 'field' }, h('span', {}, '달력의 이름'), name),
+      ...this.restRows(c, (rest) => swap({ ...rest, name: c.name })),
+      h('div', { class: 'plan-row' }, h('label', { class: 'field' }, h('span', {}, '이름에 이 말이 든 일'), word), button('이 달력을 쓰기', use)),
+      button('이 달력 지우기', () => (swap(null), this.calendar(), this.fill())));
+    box.addEventListener('toggle', () => void (box.open ? this.opened.add(c.name) : this.opened.delete(c.name)));
+    return box;
+  }
+  /** 일의 달력을 고르는 칸. 더한 달력이 없으면 두지 않는다 */
+  private calendarOf(id: string): HTMLElement[] {
+    const { calendars = [] } = this.plan;
+    if (!calendars.length) return [];
+    const el = h('select', {}, h('option', { value: '' }, '일정의 쉬는 날'), ...calendars.map((c, i) => h('option', { value: String(i + 1), translate: 'no' }, c.name)));
+    el.value = String(1 + calendars.findIndex((c) => c.name === this.plan.tasks.find((t) => t.id === id)?.cal) || '');
+    el.addEventListener('change', () => {
+      this.edit(id, ({ cal: _, ...t }) => (el.value ? { ...t, cal: calendars[Number(el.value) - 1]!.name } : t));
+      this.calendar();
+    });
+    return [h('label', { class: 'field' }, h('span', {}, '달력'), el)];
   }
   /** 이은 뒤: 일마다의 수와, 살펴볼 것을 모형에서 보는 단추 */
   private after(): void {
@@ -274,7 +401,7 @@ class PlanDesk {
       const { from } = this.plan;
       // 같은 표를 다시 읽으면 이은 것은 그대로 둔다
       const old = from === 'csv' ? new Map(this.plan.tasks.map((t) => [t.id, t])) : new Map<string, Task>();
-      this.replace({ from: 'csv', name: f.name, tasks: got.tasks.map((t) => ((o) => (o && o.name === t.name && !t.rules.length && !t.picks.length ? { ...t, rules: o.rules, picks: o.picks } : t))(old.get(t.id))) });
+      this.replace({ from: 'csv', name: f.name, tasks: got.tasks.map((t) => ((o) => (o && o.name === t.name && !t.rules.length && !t.picks.length ? { ...t, rules: o.rules, picks: o.picks, ...(o.cal === undefined ? {} : { cal: o.cal }) } : t))(old.get(t.id))) });
       this.heard(got, ask, (o) => ((order = o), use()));
     };
     const pick = (c: Column): HTMLElement => {
@@ -325,7 +452,7 @@ class PlanDesk {
     const box = h('details', { class: 'plan-task' }, h('summary', {}, data(t.name), ' ', count));
     box.addEventListener('toggle', () => {
       if (!box.open || box.childElementCount > 1) return;
-      box.append(h('div', { class: 'plan-days' }, date('start', '시작'), date('end', '끝'), h('label', { class: 'field' }, h('span', {}, '하는 일'), job)), this.rules(t.id));
+      box.append(h('div', { class: 'plan-days' }, date('start', '시작'), date('end', '끝'), h('label', { class: 'field' }, h('span', {}, '하는 일'), job), ...this.calendarOf(t.id)), this.rules(t.id));
     });
     return box;
   }
@@ -422,6 +549,8 @@ export function savePlan(app: BoardApp): void {
               return found;
             },
             keep: (plan) => keepPlan(project, plan),
+            kept: () => ((kept) => (kept?.from === 'file' ? withKept(planOf(site.said), kept) : kept))(readPlan(project)),
+            live: () => !stopped(),
             guids: (ids) => guids(Uint32Array.from(ids, ownId)).catch(() => []),
             board: () => made.board,
             ...(app.edit ? {

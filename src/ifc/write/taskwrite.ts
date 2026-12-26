@@ -2,14 +2,15 @@
  * 공정표의 일들을 파일의 일(IfcTask)로 적는다(103차). 무엇을 적을지는 화면 쪽(src/app/plantasks.ts)이 정하고, 다시 읽는 것은 src/ifc/model/tasks.ts다.
  *
  * - 꼴(IFC4 · IFC4X3): 작업 일정(IfcWorkSchedule) ← IfcRelAssignsToControl − 요약 일 ← IfcRelNests − 일들. 요약 일과 작업 일정은 IfcRelDeclares로 프로젝트에 둔다. 날은 IfcTaskTime, 앞뒤는 IfcRelSequence와 IfcLagTime.
- *   일이 만들어 내는 부재는 IfcRelAssignsToProduct(제품마다 하나), 철거하거나 다루는 부재는 IfcRelAssignsToProcess(일마다 하나). 쉬는 날은 요약 일에 건 IfcWorkCalendar: 일하는 요일은 WorkingTimes의 매주 되풀이, 쉬는 날들은 ExceptionTimes
+ *   일이 만들어 내는 부재는 IfcRelAssignsToProduct(제품마다 하나), 철거하거나 다루는 부재는 IfcRelAssignsToProcess(일마다 하나). 쉬는 날은 요약 일에 건 IfcWorkCalendar: 일하는 요일은 WorkingTimes의 매주 되풀이, 쉬는 날들은 ExceptionTimes. 일마다 고른 달력(104차)은 그 일들에 건 다른 IfcWorkCalendar
  * - IFC2X3에는 IfcTaskTime과 달력과 IfcRelDeclares가 없다. 날은 IfcRelAssignsTasks의 IfcScheduleTimeControl에 IfcCalendarDate로, 지연은 초로 적고 달력은 적지 못한다
  * - 근거(buildingSMART IFC4.3 문서를 읽음 — 103차): 「IfcWorkSchedule」 — 요약 일만 작업 일정에 걸면 되고, 맨 위의 일은 IfcProject에 선언하고, 달력은 작업 일정이 아니라 요약 일에 건다. 「IfcWorkCalendar」 — ExceptionTimes는 일하지 않는 예외다. 「IfcDayInWeekNumber」 — 월요일이 1, 일요일이 7
+ *   104차에 읽음: 「IfcWorkTime」 — 되풀이가 없으면 시작하는 날 0시부터 끝나는 날 24시까지의 한 기간이다. 「IfcWorkCalendar」 — 예외가 일하는 때를 이기고, 일에 IfcRelAssignsToControl로 건다. 그래서 대체 근무일은 WorkingTimes에 날로 적고 예외에서 도려낸다
  * - 다시 적으면 앞에 적은 것을 고친다: 작업 일정과 일은 식별자(Identification · TaskId)로 알아보고 GlobalId를 지킨다. 다른 프로그램이 만든 일정은 건드리지 않는다. 이름만 같은 것을 제 것으로 보지 않게 식별자를 이 앱의 것으로 둔다
  * - 파일에 이미 있던 일(at)은 날과 이름을 고치지 않고 부재만 더 잇는다
  * - 일의 양: 일 · 차례 · 이은 부재의 수
  */
-import type { EditCommand, RawArg, TaskWrite } from '../../contracts/edit';
+import type { CalendarWrite, EditCommand, RawArg, TaskWrite } from '../../contracts/edit';
 import type { ExpressId } from '../../contracts/ids';
 import { enumRaw, optStrRaw, refListRaw, refRaw, strRaw } from './encode';
 import { EditError } from './errors';
@@ -107,6 +108,8 @@ export function writeTasks(b: TxBuilder, oh: OwnerHistories, cmd: Command): void
     }
     const nest = top ? (rels(top, 'IFCRELNESTS', 'RelatingObject')[0] ?? 0) : 0;
     const before = new Map((nest ? refsOf(v.attr(nest, 'RelatedObjects')) : []).map((x) => [textOf(v.attr(x, taskId)) ?? '', x]));
+    /** 앞에 이 앱이 건 달력들: 일을 지우기 전에 찾는다 */
+    const hung = new Map(old ? [] : [...(top ? [top] : []), ...before.values()].flatMap((x) => rels(x, control, 'RelatedObjects')).flatMap((r): [string, ExpressId][] => ((c) => ((key) => (key === KEY || key?.startsWith(`${KEY}:`) ? [[key, c] as [string, ExpressId]] : []))(v.isA(c, 'IFCWORKCALENDAR') ? textOf(v.attr(c, 'Identification')) : undefined))(refOf(v.attr(r, 'RelatingControl')))));
     for (const t of fresh) {
       at.set(t.key, task(before.get(t.key) ?? 0, t));
       before.delete(t.key);
@@ -114,7 +117,7 @@ export function writeTasks(b: TxBuilder, oh: OwnerHistories, cmd: Command): void
     put('IFCRELNESTS', nest, { RelatingObject: refRaw(root), RelatedObjects: refListRaw(fresh.map((t) => at.get(t.key)!)) });
     for (const gone of before.values()) drop(b, gone);
     sequences(fresh);
-    if (!old) calendar(root);
+    if (!old) calendars(root, hung);
   }
   products();
 
@@ -185,11 +188,13 @@ export function writeTasks(b: TxBuilder, oh: OwnerHistories, cmd: Command): void
     }
   }
 
-  /** 요약 일에 건 달력. 넣은 것이 없으면 이 앱이 건 것을 뗀다 */
-  function calendar(root: ExpressId): void {
-    const rel = rels(root, 'IFCRELASSIGNSTOCONTROL', 'RelatedObjects').find((r) => ((c) => v.isA(c, 'IFCWORKCALENDAR') && textOf(v.attr(c, 'Identification')) === KEY)(refOf(v.attr(r, 'RelatingControl')))) ?? 0;
-    const own = rel ? refOf(v.attr(rel, 'RelatingControl')) : 0;
-    const timesOf = (slot: string): ExpressId[] => (own ? refsOf(v.attr(own, slot)) : []);
+  /** 이 앱이 건 달력들: 요약 일의 것(KEY)과 일마다 고른 것(KEY:이름 — 104차). 앞에 적은 것(was)을 고치고, 쓰지 않게 된 것은 뗀다 */
+  function calendars(root: ExpressId, was: ReadonlyMap<string, ExpressId>): void {
+    // IFC4는 Start · Finish, IFC4X3은 StartDate · FinishDate
+    const [start, finish] = b.schema.attrIndex(b.schema.code('IFCWORKTIME'), 'StartDate') < 0 ? (['Start', 'Finish'] as const) : (['StartDate', 'FinishDate'] as const);
+    const want = new Map<string, { rest: CalendarWrite; tasks: ExpressId[] }>(cmd.rest ? [[KEY, { rest: cmd.rest, tasks: [root] }]] : []);
+    for (const rest of cmd.calendars ?? []) ((tasks) => tasks.length && want.set(`${KEY}:${rest.name}`, { rest, tasks }))(fresh.flatMap((t) => (t.cal === rest.name ? [at.get(t.key)!] : [])));
+    const timesOf = (own: ExpressId, slot: string): ExpressId[] => (own ? refsOf(v.attr(own, slot)) : []);
     const wipe = (times: readonly ExpressId[]): void => {
       for (const t of times) {
         const p = refOf(v.attr(t, 'RecurrencePattern'));
@@ -197,29 +202,36 @@ export function writeTasks(b: TxBuilder, oh: OwnerHistories, cmd: Command): void
         if (p) b.remove(p);
       }
     };
-    const { rest } = cmd;
-    if (!rest) {
-      if (!own) return;
-      const times = [...timesOf('WorkingTimes'), ...timesOf('ExceptionTimes')];
-      b.remove(rel);
+    /** 때 하나의 글: 요일의 되풀이나 시작과 끝 */
+    const said = (t: ExpressId): string => ((p) => `${p ? v.attrRaw(p, 'WeekdayComponent') : ''} ${v.attrRaw(t, start)} ${v.attrRaw(t, finish)}`)(refOf(v.attr(t, 'RecurrencePattern')));
+    const span = ([a, z]: readonly [number, number]): { text: string; make: () => ExpressId } => ({ text: ` ${strRaw(dateOf(a))} ${strRaw(dateOf(z))}`, make: () => put('IFCWORKTIME', 0, { [start]: strRaw(dateOf(a)), [finish]: strRaw(dateOf(z)) }) });
+    for (const [key, own] of was) {
+      if (want.has(key)) continue;
+      const times = [...timesOf(own, 'WorkingTimes'), ...timesOf(own, 'ExceptionTimes')];
+      for (const r of rels(own, 'IFCRELASSIGNSTOCONTROL', 'RelatingControl')) b.remove(r);
       b.remove(own);
-      return wipe(times);
+      wipe(times);
     }
-    // IFC4는 Start · Finish, IFC4X3은 StartDate · FinishDate
-    const [start, finish] = b.schema.attrIndex(b.schema.code('IFCWORKTIME'), 'StartDate') < 0 ? ['Start', 'Finish'] : ['StartDate', 'FinishDate'];
-    const work = [1, 2, 3, 4, 5, 6, 7].filter((d) => !rest.week.includes(d - 1));
-    const week = `(${work.join(',')})`;
-    const [was, off] = [timesOf('WorkingTimes'), timesOf('ExceptionTimes')];
-    const same = was.length === 1 && v.attrRaw(refOf(v.attr(was[0]!, 'RecurrencePattern')), 'WeekdayComponent') === week;
-    const offRaw = rest.days.map(([a, z]) => `${strRaw(dateOf(a))} ${strRaw(dateOf(z))}`);
-    const alike = !!own && off.length === offRaw.length && off.every((t, i) => `${v.attrRaw(t, start!)} ${v.attrRaw(t, finish!)}` === offRaw[i]);
-    const values: Values = { Name: optStrRaw(rest.name) };
-    if (!same) values.WorkingTimes = refListRaw([put('IFCWORKTIME', 0, { RecurrencePattern: refRaw(put('IFCRECURRENCEPATTERN', 0, { RecurrenceType: '.WEEKLY.', WeekdayComponent: week })) })]);
-    if (!alike) values.ExceptionTimes = rest.days.length ? refListRaw(rest.days.map(([a, z]) => put('IFCWORKTIME', 0, { [start!]: strRaw(dateOf(a)), [finish!]: strRaw(dateOf(z)) }))) : '$';
-    const now = put('IFCWORKCALENDAR', own, values, () => ({ Identification: strRaw(KEY) }));
-    if (!same) wipe(was);
-    if (!alike) wipe(off);
-    if (!rel) put('IFCRELASSIGNSTOCONTROL', 0, { RelatedObjects: refListRaw([root]), RelatingControl: refRaw(now) });
+    for (const [key, { rest, tasks }] of want) {
+      const own = was.get(key) ?? 0;
+      const week = `(${[1, 2, 3, 4, 5, 6, 7].filter((d) => !rest.week.includes(d - 1)).join(',')})`;
+      // 되풀이가 없는 때는 시작부터 끝까지 한 기간이다: 쉬는 요일이어도 일하는 날(104차)
+      const lists = {
+        WorkingTimes: [{ text: `${week} $ $`, make: () => put('IFCWORKTIME', 0, { RecurrencePattern: refRaw(put('IFCRECURRENCEPATTERN', 0, { RecurrenceType: '.WEEKLY.', WeekdayComponent: week })) }) }, ...(rest.work ?? []).map(span)],
+        ExceptionTimes: rest.days.map(span),
+      };
+      const values: Values = { Name: optStrRaw(rest.name) };
+      const gone: ExpressId[] = [];
+      for (const slot of ['WorkingTimes', 'ExceptionTimes'] as const) {
+        const [had, list] = [timesOf(own, slot), lists[slot]];
+        if (own && had.length === list.length && had.every((t, i) => said(t) === list[i]!.text)) continue;
+        values[slot] = list.length ? refListRaw(list.map((x) => x.make())) : '$';
+        gone.push(...had);
+      }
+      const now = put('IFCWORKCALENDAR', own, values, () => ({ Identification: strRaw(key) }));
+      wipe(gone);
+      put('IFCRELASSIGNSTOCONTROL', own ? (rels(own, 'IFCRELASSIGNSTOCONTROL', 'RelatingControl')[0] ?? 0) : 0, { RelatedObjects: refListRaw(tasks), RelatingControl: refRaw(now) });
+    }
   }
 }
 

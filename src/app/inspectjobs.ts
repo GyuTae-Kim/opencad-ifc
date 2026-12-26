@@ -6,13 +6,14 @@
  * - 바뀐 부재: 적을 때의 꼴(상자 · 겉넓이 · 부피 · 형식 · 재료)과 지금 것을 견준다. 합격한 부재가 바뀌었으면 「다시 볼 것」이다. 앱은 앞의 합격을 지우지 않는다
  * - 결정(2026-12-26): 크기는 2 mm, 자리는 5 mm, 겉넓이는 20 cm²와 만분의 1을 넘게 다르면 바뀐 것으로 본다. 화면의 좌표는 원점에서 100 m쯤 떨어지면 0.01 mm까지, 삼각형으로 나눈 둥근 면은 내보내는 프로그램마다 조금씩 다르다.
  *   적은 부재의 반 넘게(셋 이상) 같은 쪽으로 같은 만큼 옮겨졌으면 모형 전체를 옮긴 것이라 그만큼을 빼고 본다. 모형을 돌린 것은 가리지 않는다: 모두 다시 볼 것이 된다
+ * - 구획으로 나눈 부재(104차): 구획이 모두 합격이어야 그 부재가 합격이다. 구획 하나라도 고칠 것이면 고칠 것이고, 온 부재에 고칠 것이라고 적은 것도 그대로 남는다. 바뀐 것은 부재의 꼴로 본다: 앱은 어느 구획이 바뀌었는지 모른다
  * - 일의 양: 부재의 수, 꼴을 잴 때 표시한 부재의 삼각형의 수
  */
 import type { ColorByResult, ExpressId, ModelIndexData, WallFact } from '../contracts';
 import { BUILD, NONE, SMALL } from './billjobs';
 import { finish, measure, trianglesOf } from './clashgeom';
 import { floorsBy, type Counted, type CutHost } from './cutjobs';
-import { isBare, verdictOf, type Face, type Mark, type Marks, type Sig } from './inspectbook';
+import { homeOf, isBare, verdictOf, type Face, type Mark, type Marks, type Sig } from './inspectbook';
 import type { JoineryFloor } from './joinery';
 import { nearAxes } from './pass';
 import type { PartKind } from './planbook';
@@ -194,39 +195,62 @@ export interface Standing {
   mark?: Mark;
   changes: Change[];
 }
+/** 구획 하나의 결과 */
+export interface Piece extends Standing {
+  mark: Mark;
+}
+/** 부재의 결과. 구획으로 나눴으면 state는 모두를 아우른 것이고 own은 온 부재에 적은 것이다 */
+export interface Whole extends Standing {
+  own: Standing;
+  pieces: readonly Piece[];
+}
+/** 여럿을 아우른 결과: 앞의 것이 하나라도 있으면 그것 */
+const WORST: readonly State[] = ['fix', 'again', 'none', 'ok'];
 /** 표시들을 이 판의 부재에 이은 것 */
 export class Stand {
   readonly whole: V3 | null;
-  private readonly known = new Map<string, Standing>();
+  private readonly known = new Map<string, { mark: Mark | undefined; beat: number; got: Whole }>();
   constructor(readonly site: InspectSite, readonly marks: Marks) {
     this.whole = wholeMove([...marks.of.values()].flatMap((m) => {
-      const e = m.sig && site.byKey.get(m.key);
+      const e = m.sig && site.byKey.get(homeOf(m));
       const now = e && site.sig(e);
       return now ? [[m.sig!, now] as const] : [];
     }));
   }
-  of(e: InspectElement): Standing {
-    const mark = this.marks.of.get(e.key);
+  of(e: InspectElement): Whole {
+    const { marks } = this;
+    const [mark, beat] = [marks.of.get(e.key), marks.beat(e.key)];
     const old = this.known.get(e.key);
-    if (old && old.mark === mark) return old;
+    if (old && old.mark === mark && old.beat === beat) return old.got;
+    const own = this.stand(e, mark);
+    const pieces = marks.parts(e.key).map((m): Piece => ({ ...this.stand(e, m), mark: m }));
+    const states = new Set([...pieces.map((p) => p.state), ...(own.state === 'fix' ? [own.state] : [])]);
+    const got: Whole = { ...own, own, pieces, ...(pieces.length ? { state: WORST.find((s) => states.has(s))! } : {}) };
+    this.known.set(e.key, { mark, beat, got });
+    return got;
+  }
+  /** 온 부재(key가 없거나 그 부재의 것)나 구획 하나의 결과 */
+  at(e: InspectElement, key?: string): Standing {
+    const { own, pieces } = this.of(e);
+    return pieces.find((p) => p.mark.key === key) ?? own;
+  }
+  private stand(e: InspectElement, mark: Mark | undefined): Standing {
     const verdict = verdictOf(mark);
     const now = verdict && mark!.sig ? this.site.sig(e) : undefined;
     const changes = now ? changesIn(mark!.sig!, now, this.moved(mark!)) : [];
-    const next: Standing = { state: !verdict ? 'none' : verdict === 'fix' ? 'fix' : changes.length ? 'again' : 'ok', ...(mark && !isBare(mark) ? { mark } : {}), changes };
-    this.known.set(e.key, next);
-    return next;
+    return { state: !verdict ? 'none' : verdict === 'fix' ? 'fix' : changes.length ? 'again' : 'ok', ...(mark && !isBare(mark) ? { mark } : {}), changes };
   }
   /** 모형이 옮겨진 뒤에 적은 것은 이미 지금 자리의 것이다 */
   private moved(m: Mark): V3 {
     const { whole } = this;
     if (!whole) return [0, 0, 0];
-    const e = this.site.byKey.get(m.key)!;
+    const e = this.site.byKey.get(homeOf(m))!;
     const [a, b] = [mid(m.sig!), mid(this.site.sig(e)!)];
     return Math.hypot(...([0, 1, 2].map((k) => b[k]! - a[k]!) as V3)) <= PLACE ? [0, 0, 0] : whole;
   }
   /** 이 판에 없는 부재의 표시들(비운 것은 빼고) */
   gone(): Mark[] {
-    return [...this.marks.of.values()].filter((m) => !this.site.byKey.has(m.key) && !isBare(m));
+    return [...this.marks.of.values()].filter((m) => !this.site.byKey.has(homeOf(m)) && !isBare(m));
   }
   count(list: readonly InspectElement[] = this.site.elements): Record<State, number> {
     const out: Record<State, number> = { none: 0, again: 0, fix: 0, ok: 0 };

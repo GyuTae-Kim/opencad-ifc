@@ -6,12 +6,12 @@
  * - 값은 프로젝트(IfcProject의 GlobalId)마다 이 브라우저에만 두고, 파일에는 적지 않는다. 고른 부재는 GlobalId로 둔다: 다시 내보낸 파일에서도 같은 부재다
  */
 import type { TaskPlan } from '../contracts';
-import { restIn, type Rest } from './plancal';
+import { namedIn, restIn, type NamedRest, type Rest } from './plancal';
 import { rangeOf, TIES, type Day, type Tie } from './plandays';
 import { uiText } from './screen';
 import { safeLocalStorage } from './theme';
 
-const KEY = 'opencad-ifc.plans';
+export const PLANS_KEY = 'opencad-ifc.plans';
 /** 기억하는 프로젝트의 수. 넘으면 오래된 것부터 버린다 */
 const MOST = 20;
 
@@ -51,6 +51,8 @@ export interface Task {
   rules: Rule[];
   /** 고른 부재의 GlobalId */
   picks: string[];
+  /** 고른 달력의 이름(104차). 없으면 일정의 쉬는 날이다 */
+  cal?: string;
   /** 파일에서 이 일에 이어진 요소(파일의 일만) */
   items?: readonly number[];
 }
@@ -65,6 +67,8 @@ export interface Plan {
   spread?: true;
   /** 쉬는 날(103차 — 사용자가 넣은 것). 없으면 모르는 것이다 */
   rest?: Rest;
+  /** 일마다 고르는 달력들(104차). 이름이 겹치지 않는다 */
+  calendars?: NamedRest[];
 }
 
 const DOWN = /^(DEMOLITION|DISMANTLE|REMOVAL)$/;
@@ -104,7 +108,7 @@ export function planOf({ tasks, links }: TaskPlan): Plan {
 export function withKept(plan: Plan, kept: Plan | undefined): Plan {
   if (kept?.from !== 'file') return plan;
   const own = new Map(kept.tasks.map((t) => [t.id, t]));
-  return { ...plan, ...(kept.spread ? { spread: true } : {}), ...(kept.rest ? { rest: kept.rest } : {}), tasks: plan.tasks.map((t) => ((k) => (k ? { ...t, job: k.job, rules: k.rules, picks: k.picks } : t))(own.get(t.id))) };
+  return { ...plan, ...(kept.spread ? { spread: true } : {}), ...(kept.rest ? { rest: kept.rest } : {}), ...(kept.calendars ? { calendars: kept.calendars } : {}), tasks: plan.tasks.map((t) => ((k) => (k ? { ...t, job: k.job, rules: k.rules, picks: k.picks, ...(k.cal === undefined ? {} : { cal: k.cal }) } : t))(own.get(t.id))) };
 }
 
 /** 날을 쓸 수 없는 까닭: 시작이 없음 · 끝이 없음 · 둘 다 없음 · 끝이 시작보다 앞섬 */
@@ -133,19 +137,21 @@ export const blank = (r: Rule): boolean => !RULE_KEYS.some((k) => k !== 'value' 
 export function planIn(x: unknown): Plan | undefined {
   const f = (x ?? {}) as Record<string, unknown>;
   if (!SOURCES.includes(f.from as Source) || !Array.isArray(f.tasks)) return undefined;
+  const calendars = (Array.isArray(f.calendars) ? f.calendars : []).flatMap((c) => namedIn(c) ?? []).filter((c, i, l) => l.findIndex((x) => x.name === c.name) === i);
+  const named = new Set(calendars.map((c) => c.name));
   const tasks = f.tasks.flatMap((e: unknown): Task[] => {
     const t = (e ?? {}) as Record<string, unknown>;
     if (!text(t.id) || typeof t.name !== 'string') return [];
     const before = (Array.isArray(t.before) ? t.before : []).flatMap((b: Record<string, unknown> | null): Before[] => (b && text(b.id) && TIES.includes(b.tie as Tie) ? [{ id: b.id, tie: b.tie as Tie, ...(b.lag === null || (typeof b.lag === 'number' && Number.isFinite(b.lag)) ? { lag: b.lag } : {}) }] : []));
-    return [{ id: t.id, name: t.name, ...(whole(t.start) ? { start: t.start } : {}), ...(whole(t.end) ? { end: t.end } : {}), job: JOBS.includes(t.job as Job) ? (t.job as Job) : 'build', ...(t.point === true ? { point: true as const } : {}), before, rules: (Array.isArray(t.rules) ? t.rules : []).map(ruleOf), picks: (Array.isArray(t.picks) ? t.picks : []).filter(text) }];
+    return [{ id: t.id, name: t.name, ...(whole(t.start) ? { start: t.start } : {}), ...(whole(t.end) ? { end: t.end } : {}), job: JOBS.includes(t.job as Job) ? (t.job as Job) : 'build', ...(t.point === true ? { point: true as const } : {}), before, rules: (Array.isArray(t.rules) ? t.rules : []).map(ruleOf), picks: (Array.isArray(t.picks) ? t.picks : []).filter(text), ...(named.has(t.cal as string) ? { cal: t.cal as string } : {}) }];
   });
-  return { from: f.from as Source, ...(text(f.name) ? { name: f.name } : {}), tasks, ...(f.spread === true ? { spread: true as const } : {}), ...((r) => (r ? { rest: r } : {}))(restIn(f.rest)) };
+  return { from: f.from as Source, ...(text(f.name) ? { name: f.name } : {}), tasks, ...(f.spread === true ? { spread: true as const } : {}), ...((r) => (r ? { rest: r } : {}))(restIn(f.rest)), ...(calendars.length ? { calendars } : {}) };
 }
 
 type Store = [project: string, plan: unknown][];
 const stored = (): Store => {
   try {
-    const x: unknown = JSON.parse(safeLocalStorage()?.getItem(KEY) ?? 'null');
+    const x: unknown = JSON.parse(safeLocalStorage()?.getItem(PLANS_KEY) ?? 'null');
     return Array.isArray(x) ? x.filter((e): e is Store[number] => Array.isArray(e) && typeof e[0] === 'string') : [];
   } catch {
     return [];
@@ -158,7 +164,7 @@ export function keepPlan(project: string, plan: Plan): boolean {
   try {
     const to = safeLocalStorage();
     const own: Plan = { ...plan, tasks: plan.tasks.map(({ items: _, ...t }) => t) };
-    to?.setItem(KEY, JSON.stringify([...stored().filter(([p]) => p !== project), [project, own]].slice(-MOST)));
+    to?.setItem(PLANS_KEY, JSON.stringify([...stored().filter(([p]) => p !== project), [project, own]].slice(-MOST)));
     return !!to;
   } catch {
     return false;

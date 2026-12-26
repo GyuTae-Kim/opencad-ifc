@@ -264,6 +264,7 @@
   max-height: 50vh;
   overflow: auto;
 }
+.sheet-dlg .plan-calendar,
 .sheet-dlg .plan-task {
   border: 1px solid var(--border);
   border-radius: 6px;

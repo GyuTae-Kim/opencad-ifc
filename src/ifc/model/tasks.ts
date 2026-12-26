@@ -44,18 +44,33 @@ function lagOf(store: EntityStore, rel: ExpressId): number | null | undefined {
 
 /**
  * 달력들(103차). 일하는 요일은 WorkingTimes의 매주 되풀이에 적힌 요일(1이 월요일 — 「IfcDayInWeekNumber」를 읽음), 쉬는 날은 ExceptionTimes의 시작과 끝이다.
+ * 되풀이 없이 시작과 끝만 적은 일하는 때는 그 날들에 일한다는 뜻이다(「IfcWorkTime」을 읽음 — 104차). 예외가 일하는 때를 이긴다(「IfcWorkCalendar」를 읽음). 요일의 되풀이 없이 그런 때만 적은 달력은 나머지 날을 모두 쉰다는 것인지 알 수 없어 odd다
  * 격주 · 횟수 · 달마다 되풀이처럼 요일과 날의 목록으로 옮길 수 없는 것은 읽지 않고 odd로 말한다. 일하는 요일이 적혀 있지 않으면 쉬는 요일을 짐작하지 않는다
  */
-function calendarsIn(store: EntityStore): TaskCalendar[] {
-  return [...idsOf(store, 'IfcWorkCalendar')].map((id): TaskCalendar => {
+function calendarsIn(store: EntityStore, tasks: readonly ExpressId[], up: ReadonlyMap<ExpressId, ExpressId>): TaskCalendar[] {
+  const all = [...idsOf(store, 'IfcWorkCalendar')];
+  const set = new Map<ExpressId, ExpressId>();
+  for (const rel of all.length ? idsOf(store, 'IfcRelAssignsToControl') : []) ((c) => c && isA(store, c, 'IfcWorkCalendar') && refs(attr(store, rel, 'RelatedObjects')).forEach((t) => set.has(t) || set.set(t, c)))(ref(attr(store, rel, 'RelatingControl')));
+  const of = new Map<ExpressId, ExpressId[]>();
+  for (const t of tasks) {
+    const seen = new Set<ExpressId>();
+    let at: ExpressId | undefined = t;
+    while (at && !set.has(at) && !seen.has(at)) seen.add(at), (at = up.get(at));
+    const c = at && set.get(at);
+    if (c) of.get(c)?.push(t) ?? of.set(c, [t]);
+  }
+  return all.map((id): TaskCalendar => {
     let odd = false;
     const work = new Set<number>();
+    const more: [string, string][] = [];
     for (const t of refs(attr(store, id, 'WorkingTimes'))) {
       const p = ref(attr(store, t, 'RecurrencePattern'));
       const list = p ? attr(store, p, 'WeekdayComponent') : null;
       const days = Array.isArray(list) ? list.map(numOf) : [];
       const once = p ? [numOf(attr(store, p, 'Interval')), numOf(attr(store, p, 'Occurrences'))] : [];
-      if (!p || !/^(WEEKLY|DAILY)$/.test(enumOf(store, p, 'RecurrenceType')) || (once[0]! > 1) || once[1]! >= 0 || dateIn(store, t, 'Start') || dateIn(store, t, 'Finish')) odd = true;
+      const [from, to] = [dateIn(store, t, 'Start'), dateIn(store, t, 'Finish')];
+      if (from && to && (!p || (enumOf(store, p, 'RecurrenceType') === 'DAILY' && !days.length && !(once[0]! > 1) && !(once[1]! >= 0)))) more.push([from, to]);
+      else if (!p || !/^(WEEKLY|DAILY)$/.test(enumOf(store, p, 'RecurrenceType')) || (once[0]! > 1) || once[1]! >= 0 || from || to) odd = true;
       else for (const d of days.length ? days : [1, 2, 3, 4, 5, 6, 7]) work.add(d);
     }
     const days = refs(attr(store, id, 'ExceptionTimes')).flatMap((t): [string, string][] => {
@@ -64,7 +79,8 @@ function calendarsIn(store: EntityStore): TaskCalendar[] {
       if (!(from || to) || (p && enumOf(store, p, 'RecurrenceType') !== 'DAILY')) return (odd = true), [];
       return [[from || to, to || from]];
     });
-    return { name: nameOf(store, id).trim(), week: work.size ? [0, 1, 2, 3, 4, 5, 6].filter((d) => !work.has(d + 1)) : [], days, ...(odd ? { odd: true as const } : {}) };
+    if (more.length && !work.size) odd = true;
+    return { name: nameOf(store, id).trim(), ...((l) => (l ? { tasks: l } : {}))(of.get(id)), ...(more.length && work.size ? { work: more } : {}), week: work.size ? [0, 1, 2, 3, 4, 5, 6].filter((d) => !work.has(d + 1)) : [], days, ...(odd ? { odd: true as const } : {}) };
   });
 }
 /** IFC4는 Start · Finish, IFC4X3은 StartDate · FinishDate */
@@ -135,5 +151,5 @@ export function taskPlan(store: EntityStore): TaskPlan {
     const lag = lagOf(store, rel);
     return known.has(from) && known.has(to) ? [{ from, to, type: enumOf(store, rel, 'SequenceType'), ...(lag === undefined ? {} : { lag }) }] : [];
   });
-  return { schedules: [...idsOf(store, 'IfcWorkSchedule')].map((id) => nameOf(store, id).trim()).filter(Boolean), tasks: facts.map((x) => x.fact), links, ...((c) => (c.length ? { calendars: c } : {}))(calendarsIn(store)) };
+  return { schedules: [...idsOf(store, 'IfcWorkSchedule')].map((id) => nameOf(store, id).trim()).filter(Boolean), tasks: facts.map((x) => x.fact), links, ...((c) => (c.length ? { calendars: c } : {}))(calendarsIn(store, ids, up)) };
 }
