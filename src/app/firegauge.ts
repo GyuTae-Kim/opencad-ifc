@@ -167,6 +167,7 @@ const SLIT = 0.1;
 const SHARED = 0.05;
 const TOUCH = 0.02;
 const SAME = 1e-4;
+const AROUND = [0, 1, 2, 3, 4, 5, 6, 7].map((k): P2 => [Math.cos((k * Math.PI) / 4), Math.sin((k * Math.PI) / 4)]);
 
 const dot = (a: Readonly<P2>, b: Readonly<P2>): number => a[0] * b[0] + a[1] * b[1];
 const least = (l: readonly number[]): number => l.reduce((m, v) => Math.min(m, v), Infinity);
@@ -268,7 +269,8 @@ export function* gaugeFire({ rooms, solids, holes }: FireWorld, rule: FireRule =
         const o: P2 = [c[0] - n[0] * 1e-3, c[1] - n[1] * 1e-3];
         const to: P2 = [u[0] * way, u[1] * way];
         const next = least(by.flatMap((x) => (x.kind === 'leaf' ? [] : x.print.along(o, to).flatMap(([x0, x1]) => (x1 > SAME ? [Math.max(0, x0)] : [])))));
-        return next > 5e-4 && next <= SUNK && !plans[a]!.cover.has(o[0] + (to[0] * next) / 2, o[1] + (to[1] * next) / 2) ? next : 0;
+        // 늘인 자리가 이미 다른 방이면 그 방의 변이 본다: 네 방이 만나는 데서 마주 보지 않는 방끼리의 틈을 적지 않게(110차 검토)
+        return next > 5e-4 && next <= SUNK && ![a, ...near].some((j) => plans[j]!.cover.has(o[0] + (to[0] * next) / 2, o[1] + (to[1] * next) / 2)) ? next : 0;
       }) as [number, number];
       const stops = [-head, 0, l, l + tail];
       for (const s of [...near.map((j) => plans[j]!), ...by.map((b) => b.print)])
@@ -587,7 +589,8 @@ function* roundsOf(list: readonly Piece[], near: readonly Body[], others: (box: 
   const all = yield* joined([], ends);
   if (!all) return null;
   for (const holds of all) {
-    const own = slits.filter((s) => holds(s.spot)).sort((p, q) => p.gap - q.gap);
+    // 방을 벽의 가운데 선까지 그렸으면 틈의 가운데가 꼭 방들의 귀일 수 있다: 바로 곁이 이 덩어리면 여기의 틈이다(110차 검토)
+    const own = slits.filter(({ spot: [x, y], gap }) => holds([x, y]) || AROUND.some(([i, j]) => ((k) => holds([x + i * k, y + j * k]))(Math.min(1e-3, gap / 4)))).sort((p, q) => p.gap - q.gap);
     const open = list.filter((x) => x.is === 'open' && holds([(x.from[0] + x.to[0]) / 2, (x.from[1] + x.to[1]) / 2]));
     const mine = [ends[0].filter(holds), ends[1].filter(holds)] as const;
     // 좁은 데부터 막아 본다: 두 쪽이 끊기는 데가 지나는 길의 가장 좁은 데다. 벽 곁의 기둥처럼 길이 아닌 틈은 막아도 이어진다

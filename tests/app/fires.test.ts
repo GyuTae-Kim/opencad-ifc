@@ -245,3 +245,19 @@ it('공간 구역(IfcSpatialZone)으로 적은 방화구획도 읽고, 이름을
   await o.c.undo();
   expect([names(first), first.blind, next, names(await read())]).toEqual([['101 East', '102 East'], 1, ['102 East', '103 East'], ['101 East', '102 East']]);
 });
+
+it('구획벽의 끝에 만나는 벽이 없으면 두 방이 벽 없이 맞닿은 만큼만 틈이고, 네 방이 만나는 데서는 두 벽의 사이를 마주 보는 방의 짝마다 한 번 적는다(110차 검토)', async () => {
+  // 방은 벽의 가운데 선(x 4100, y 3100)까지 그렸다. 가로 벽은 없고 세로 벽 둘이 s에서 끝나고 n에서 시작한다
+  const W = (name: string, x: number, y: number, w: number, d: number, more: Partial<FireThing> = {}): FireThing => ({ cls: 'WALL', storey: 0, name, ring: box(x, y, w, d), ...more });
+  const R = (name: string, x: number, y: number, w = 4100): FireThing => ({ cls: 'SPACE', storey: 0, name, ring: box(x, y, w, 3100), h: 2700 });
+  const plan = (rooms: FireThing[], s: number, n: number): FireThing[] => [
+    W('O', -200, -200, 8600, 200), W('O', -200, 6200, 8600, 200), W('O', -200, 0, 200, 6200), W('O', 8200, 0, 200, 6200), ...(s ? [W('S', 4000, 0, 200, s, { rate: 'EI 60' })] : []), W('N', 4000, n, 200, 6200 - n, { rate: 'EI 60' }),
+    ...rooms, { cls: 'SLAB', storey: 0, name: '판', ring: box(-200, -200, 8600, 6600), z: 2800, h: 200 },
+  ];
+  const upper = [R('21', 0, 3100), R('22', 4100, 3100)];
+  const gaps = async (rooms: FireThing[], s: number, n: number, names?: Record<string, string>): Promise<string[]> => told(await solve(await siteOf([{ name: '1층', z: 0 }], plan(rooms, s, n), { turn: 17, unit: 'ft' }), {}, names)).filter((x) => x.startsWith('gap'));
+  const hall = { 10: 'A', 21: 'B', 22: 'C' };
+  expect([await gaps([R('10', 0, 0, 8200), ...upper], 0, 3200, hall), await gaps([R('10', 0, 0, 8200), ...upper], 0, 3100, hall)]).toEqual([['gap 21|22 100'], []]);
+  // 전에는 11|22와 12|21의 틈도 적고, 11|12의 폭을 100이라고 했다
+  expect(await gaps([R('11', 0, 0), R('12', 4100, 0), ...upper], 3000, 3200)).toEqual(['gap 11|12 200', 'gap 21|22 200']);
+});
