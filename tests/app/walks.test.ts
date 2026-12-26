@@ -8,6 +8,8 @@ import { Counted, sheetPicks, type CutHost } from '../../src/app/cutjobs';
 import { planDxf } from '../../src/app/dxf';
 import { loopsIn, segsOf } from '../../src/app/planarea';
 import { toEnd } from '../../src/app/plancut';
+import { compareTable } from '../../src/app/revise';
+import type { Revision } from '../../src/app/revision';
 import { formOf } from '../../src/app/setform';
 import { drive } from '../../src/app/sheetset';
 import { Shelf, type Box } from '../../src/app/shelf';
@@ -16,7 +18,7 @@ import { overOf, walkSetOf } from '../../src/app/walkbook';
 import { walksMade } from '../../src/app/walkdlg';
 import { walkOut, type WalkAsk, type WalkRoom, type WalksFound, type WalkSite, type Way } from '../../src/app/walkjobs';
 import { farthest, Field, necksIn, shrunk, Sight, spread, Web, type Spot } from '../../src/app/walkmath';
-import { WALK_PEN, wayArt, type WayRoom } from '../../src/app/walksheet';
+import { exitName, gateText, WALK_PEN, wayArt, type WayRoom } from '../../src/app/walksheet';
 import { opened, type Opened } from './modelcheck';
 import { box, wall, walkIfc, type Hole, type Level, type P2, type Thing } from './walkhouse';
 
@@ -160,6 +162,22 @@ describe('파일에서', () => {
     const [balcony, stair] = [found.gates.find((g) => g.no === 'upper')!.id, found.gates.find((g) => g.yes === 'stair')!.id];
     const other = toEnd(walkOut(site, { ...none, picked: new Map([[balcony, true], [stair, false]]) }));
     expect([kinds(other).filter((k) => /picked|dropped/.test(k)), of('2층 902', other).first!.gate.yes]).toEqual([['dropped', 'picked'], 'picked']);
+    // 번호는 낮은 층부터 자리의 차례다. 켠 것은 끝에 잇고, 꺼도 나머지의 번호는 그대로다
+    const nths = (all: WalksFound): string[] => all.gates.flatMap((g) => (g.nth ? [`${g.nth} ${g.id}`] : [])).sort((a, b) => parseInt(a) - parseInt(b));
+    const told = nths(found);
+    expect([told.map((t) => parseInt(t)), told.at(-1), nths(other)]).toEqual([told.map((_, i) => i + 1), `${told.length} ${stair}`, [...told, `${told.length + 1} ${balcony}`]]);
+    expect(new Set(found.gates.filter((g) => g.nth).map(gateText)).size).toBe(told.length);
+  });
+
+  it('앞 판에 없던 문이 끼어 번호가 밀려도, 그 문을 쓰는 방만 달라진 것이다', async () => {
+    const first = found.gates.find((g) => g.nth === 1)!;
+    const users = found.rooms.filter((r) => r.first?.gate === first).map((r) => r.room.id);
+    const past = { ...site, prints: new Map(), doors: site.doors.filter((d) => d.id !== first.id) };
+    const same = new Map([...site.rooms.map((r) => r.room.id), ...site.doors.map((d) => d.id), ...site.stairs.map((s) => s.id)].map((id) => [id, id]));
+    const rev = { host, counted: { walks: async () => past }, pairs: same, changed: { any: { now: new Map() } } } as unknown as Revision;
+    const { changes } = (await compareTable('walks', host, counted, rev, o.index.lengthUnit, () => false))!;
+    const said = changes.flatMap((c) => c.how.split(' · '));
+    expect([users.length > 0, said.length, said.every((t) => t.endsWith(gateText(first)))]).toEqual([true, users.length, true]);
   });
 
   it('한계를 넘은 방을 먼저 적고, 평면에도 같은 거리를 적는다', async () => {
@@ -168,7 +186,7 @@ describe('파일에서', () => {
     const made = walksMade(found, o.index.lengthUnit, set);
     if ('why' in made) throw new Error(made.why);
     const csv = made.board.csv();
-    expect([csv.length, csv[1]!.at(-1), csv.find((r) => r[2] === '301')!.slice(4, 6), csv.find((r) => r[2] === '002')!.slice(4, 7)]).toEqual([found.rooms.length + 1, '한계를 넘음: 거리, 문의 폭 · 나가는 데가 하나뿐', [null, ''], [7089.3, 'D1 1층', '바깥 문으로 적힘(IsExternal)']]);
+    expect([csv.length, csv[1]!.at(-1), csv.find((r) => r[2] === '301')!.slice(4, 6), csv.find((r) => r[2] === '002')!.slice(4, 7)]).toEqual([found.rooms.length + 1, '한계를 넘음: 거리, 문의 폭 · 나가는 데가 하나뿐', [null, ''], [7089.3, gateText(of('002').first!.gate), '바깥 문으로 적힘(IsExternal)']]);
     const pages = (await drive(made.board.lay(WALK_PEN, { w: made.board.width(WALK_PEN), h: Infinity }), () => false))!;
     expect([...new Set(pages[0]!.cells!.map((c) => c.key.replace(' (이어서)', '')))]).toEqual(['한계를 넘은 방', '1층', '2층']);
     counted.walkSet = set;
@@ -178,6 +196,8 @@ describe('파일에서', () => {
     expect([counts.ways, counts.stairs]).toEqual([{ said: 2, tight: 0, unseen: 0 }, { said: 0, tight: 0, unseen: 0 }]);
     const words = plan.signs!.filter((s) => s.bold).flatMap((s) => s.texts.map((t) => t.text));
     expect(words).toContain(made.board.far(of('2층 902').first!.long));
+    // 평면의 나가는 데의 이름도 표와 같다
+    expect(plan.signs!.flatMap((s) => s.texts.map((t) => t.text)).filter((t) => t.startsWith('나감'))).toEqual([exitName(of('2층 902').first!.gate)]);
     expect(planDxf(plan, 1e-3)).toContain('A-EGRS-IDEN');
     // 틀에는 값만 담는다
     expect(formOf({ name: '가', plans: 'all', sides: [], cuts: [], tables: ['walks'], ticks: ['ways', 'stairs'], walk: { ...set, junk: 1 } })).toMatchObject({ tables: ['walks'], ticks: ['stairs', 'ways'], walk: set });

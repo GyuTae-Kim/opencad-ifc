@@ -13,6 +13,7 @@ import { DrawFiles, gateOf, type Drafts } from './drawfiles';
 import { hangsIn } from './ceiling';
 import type { AreasFound } from './areajobs';
 import type { BillFound } from './billjobs';
+import type { PriceBook } from './billprices';
 import type { DecksFound } from './deckjobs';
 import type { StairsFound } from './stairjobs';
 import type { Around, RoomsFound } from './roomjobs';
@@ -40,7 +41,7 @@ export interface CutHost {
   tree: TreeModel;
   builder: SceneBuilder;
   vis: Visibility;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'services' | 'densities' | 'measure' | 'solids'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'services' | 'densities' | 'weights' | 'measure' | 'solids'>;
   /** 함께 자를 겹친 파일들(77차 — 없으면 처음 연 파일만) */
   over?: DrawFiles;
 }
@@ -185,6 +186,8 @@ export class Counted {
   private sizing: AreasFound | null = null;
   private climbing: StairsFound | null = null;
   private billing: BillFound | null = null;
+  /** 묶음의 틀이나 창에서 고치는 중인 재료의 장부(99차 — 앞 판과 견줄 때도 같은 것을 쓴다). 없으면 이 브라우저에 적어 둔 것 */
+  prices?: PriceBook;
   private piping: ServicesFound | null = null;
   private housing: RoomsFound | null = null;
   private shelling: { found: RoomsFound; around: Around } | null = null;
@@ -250,10 +253,10 @@ export class Counted {
   async ways(stopped: () => boolean): Promise<WayMarkSource | null> {
     const got = await this.routes(stopped);
     if (!got) return null;
-    const [{ WalkBoard }, { overOf }] = await Promise.all([import('./walksheet'), import('./walkbook')]);
+    const [{ exitName, outward, WalkBoard }, { overOf }] = await Promise.all([import('./walksheet'), import('./walkbook')]);
     const { found, set } = got;
     const board = new WalkBoard(found, this.host.index.lengthUnit, set);
-    return { rooms: found.rooms, text: (r) => board.far(r.first!.long) + (overOf(r, set).length ? ' !' : '') };
+    return { rooms: found.rooms, text: (r) => board.far(r.first!.long) + (overOf(r, set).length ? ' !' : ''), gates: found.floors.flatMap(({ rooms, gates }) => gates.map(({ gate, at }) => ({ rooms, id: gate.id, at, name: exitName(gate), from: outward(at, rooms) }))) };
   }
   /** 설계 점검(97차): 방과 계단마다 잰 값. through는 밖으로 볼 방의 이름, bare면 넣은 띄우는 거리와 켜고 끈 문을 쓰지 않는다(앞 판과 견줄 때) */
   async checks(stopped: () => boolean, through = '', bare = false): Promise<ChecksFound | null> {

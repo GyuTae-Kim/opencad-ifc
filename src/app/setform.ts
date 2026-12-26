@@ -7,8 +7,7 @@
  * - 단가 · 한계 값 · 방의 묶음은 그것을 쓰는 표를 넣었을 때만 담는다. 표제란에 적는 것과 도면 번호는 담지 않는다(titleblock.ts). 앞 판도 담지 않는다: 파일을 다시 골라야 한다
  * - 앱이 정해 둔 것은 셋뿐이고(PRESETS), 용지와 축척은 정하지 않는다. 어느 도면을 내야 하는지는 나라와 발주처마다 다르다
  */
-import { MEASURES, type Measure } from './bill';
-import type { PriceBook } from './billprices';
+import { bookIn, storedOf, type Kept, type PriceBook, type Stored } from './billprices';
 import type { Which } from './revise';
 import { PAPERS } from './sheet';
 import type { SheetChoice } from './sheetdlg';
@@ -58,7 +57,8 @@ export interface SetForm {
   seq?: string[];
   /** 표마다 뺀 쪽의 지문(drawset.ts printOf) */
   drop?: [Which, string[]][];
-  prices?: { list: [key: string, by: Measure, price: number, waste: number][]; floors: boolean };
+  /** 재료의 장부(billprices.ts — 99차부터 밀도 · 공종 · 단위 · 화폐 · 다른 이름까지) */
+  prices?: Omit<Stored, 'prices'> & { list: Kept[] };
   limits?: Limits;
   /** 나가는 길의 띄우는 거리와 한계(96차). 켜고 끈 문은 담지 않는다: 파일마다 다르다 */
   walk?: WalkSet;
@@ -76,8 +76,10 @@ export const PRESETS: readonly SetForm[] = [
   { name: '견적용', ...ALL, sides: [], cuts: [], tables: ['joinery', 'rooms', 'walls', 'frames', 'decks', 'bill', 'services'], ticks: MARKS },
 ];
 
-export const bookOf = ({ list, floors }: NonNullable<SetForm['prices']>): PriceBook => ({ prices: new Map(list.map(([key, by, price, waste]) => [key, { by, price, waste }])), floors });
-export const listOf = ({ prices, floors }: PriceBook): NonNullable<SetForm['prices']> => ({ list: [...prices].map(([key, p]) => [key, p.by, p.price, p.waste]), floors });
+export const bookOf = ({ list, ...rest }: NonNullable<SetForm['prices']>): PriceBook => bookIn({ ...rest, prices: list });
+export const listOf = (book: PriceBook): NonNullable<SetForm['prices']> => (({ prices, ...rest }) => ({ list: prices, ...rest }))(storedOf(book));
+/** 담을 것이 있는 장부인지 */
+export const hasPrices = ({ list, floors, trades, cash }: NonNullable<SetForm['prices']>): boolean => list.length > 0 || floors || !!trades || !!cash;
 
 const text = (x: unknown): x is string => typeof x === 'string';
 const real = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
@@ -104,8 +106,8 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
   const cut = (v: unknown): v is CutMemo =>
     ((c) => !!c && ['x', 'y', 'z', 'face', 'view'].includes(c.as) && real(c.off) && [c.grid, c.storey].every((s) => s === undefined || text(s)) && (c.dir === undefined ? c.as === 'x' || c.as === 'y' || c.as === 'z' : Array.isArray(c.dir) && c.dir.length === 3 && c.dir.every(real) && Math.abs(Math.hypot(...c.dir) - 1) < 1e-6))(v as CutMemo | null);
   const sheet = f.sheet as SetForm['sheet'];
-  const [prices, limits] = [f.prices as SetForm['prices'], f.limits as Record<string, unknown> | undefined];
-  const list = items(prices?.list, (p): p is NonNullable<SetForm['prices']>['list'][number] => Array.isArray(p) && text(p[0]) && MEASURES.includes(p[1] as Measure) && [p[2], p[3]].every((v) => real(v) && v >= 0));
+  const limits = f.limits as Record<string, unknown> | undefined;
+  const prices = f.prices && typeof f.prices === 'object' ? listOf(bookOf(f.prices as NonNullable<SetForm['prices']>)) : undefined;
   const own = Object.fromEntries(LIMITS.flatMap((k) => (real(limits?.[k]) && (limits[k] as number) > 0 ? [[k, limits[k]]] : []))) as Limits;
   const walk = walkSetOf(f.walk);
   const checks = checkSetOf(f.checks);
@@ -123,7 +125,7 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
     ...(sheet && PAPERS.some(([n]) => n === sheet.paper) && ['', 'wide', 'tall'].includes(sheet.way) && real(sheet.scale) && sheet.scale >= 0 ? { sheet: { paper: sheet.paper, way: sheet.way, scale: sheet.scale, form: sheet.form === 'dxf' ? ('dxf' as const) : ('pdf' as const) } } : {}),
     ...(seq.length ? { seq } : {}),
     ...(drop.length ? { drop } : {}),
-    ...(list.length || prices?.floors === true ? { prices: { list, floors: prices!.floors === true } } : {}),
+    ...(prices && hasPrices(prices) ? { prices } : {}),
     ...(Object.keys(own).length ? { limits: own } : {}),
     ...(Object.keys(walk).length ? { walk } : {}),
     ...(checks.rules.length || checks.through ? { checks } : {}),

@@ -15,7 +15,7 @@ import { uiText } from './screen';
 import { Sheet } from './sheet';
 import { askOf, ExitBook, keepWalk, overOf, readWalk, WALK_LIMITS, type WalkLimit, type WalkSet } from './walkbook';
 import { LANE, walkOut, type Gate, type WalkRoom, type WalksFound, type Way } from './walkjobs';
-import { GATE_NO, GATE_YES, roomName, thinnest, WALK_PEN, WALK_WHY, WalkBoard } from './walksheet';
+import { GATE_NO, GATE_YES, gateText, roomName, thinnest, WALK_PEN, WALK_WHY, WalkBoard } from './walksheet';
 import { partedAt } from './walkmath';
 
 /** 파일 이름의 꼬리 */
@@ -81,6 +81,7 @@ export function walksText({ counts: c }: WalkBoard, found: WalksFound, far: read
     ...(c.whys.cut ? [`방 ${n(c.whys.cut)}개는 나가는 데까지 이어지지 않습니다. 나가는 문과 계단을 확인해 주세요.`] : []),
     ...((k) => (k ? [`방 ${n(k)}개는 형상이 없거나 설 자리가 없어 셈하지 않았습니다.`] : []))((c.whys.bare ?? 0) + (c.whys.void ?? 0) + (c.whys.full ?? 0)),
     ...(c.sole ? [`방 ${n(c.sole)}개는 나가는 데가 하나뿐입니다.`] : []),
+    ...(c.met ? [`방 ${n(c.met)}개는 길이 둘로 갈라지지만, 밖까지는 다른 층에서 모두 한 데를 지납니다. 어디인지는 비고에 적었습니다.`] : []),
     ...(c.stuck ? [`방 ${n(c.stuck)}개는 계단이 밖까지 이어지지 않아 밖까지의 거리를 셈하지 못했습니다. 아래층의 바깥 문과 방을 확인해 주세요.`] : []),
     ...(c.tight ? [`방 ${n(c.tight)}개는 길에 좁은 데가 있어 벽에서 띄우는 거리를 줄였습니다. 줄인 값을 비고에 적었습니다.`] : []),
     ...(c.lost ? [`방 ${n(c.lost)}개는 일부에 닿지 못했습니다. 그 넓이를 비고에 적었습니다.`] : []),
@@ -129,6 +130,8 @@ function walkPanel(book: ExitBook, first: { found: WalksFound; board: WalkBoard 
   const inner = h('input', { type: 'checkbox' });
   let now = first;
   let turn = 0;
+  /** 나가는 데의 번호의 차례. 켜고 꺼도 누른 줄이 자리를 옮기지 않게 창을 연 때의 것을 쓴다 */
+  const order = new Map([...first.found.gates].sort((a, b) => (a.nth ?? 1e9) - (b.nth ?? 1e9)).map((g, i) => [g.id, i]));
   const again = async (): Promise<void> => {
     const mine = ++turn;
     const got = await solve({ ...set });
@@ -180,7 +183,7 @@ function walkPanel(book: ExitBook, first: { found: WalksFound; board: WalkBoard 
       told.textContent = kept ? '' : '켜고 끈 것을 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.';
       void again();
     });
-    return h('label', { class: 'inline' }, box, data([g.mark, g.floor, g.name].filter(Boolean).join(' · ')), ' ', h('span', { class: 'sub' }, g.yes ? GATE_YES[g.yes] : GATE_NO[g.no!]));
+    return h('label', { class: 'inline' }, box, data([gateText(g), g.name].filter(Boolean).join(' · ')), ' ', h('span', { class: 'sub' }, g.yes ? GATE_YES[g.yes] : GATE_NO[g.no!]));
   };
   const rank = (r: WalkRoom): number => (overOf(r, set).length ? 0 : r.why ? 1 : 2);
   const roomRow = (r: WalkRoom): HTMLElement => {
@@ -197,7 +200,7 @@ function walkPanel(book: ExitBook, first: { found: WalksFound; board: WalkBoard 
     for (const el of rooms.children) (el as HTMLElement).hidden = !words.every((w) => el.textContent!.toLocaleLowerCase().includes(w));
   };
   function paint(): void {
-    const list = now.found.gates;
+    const list = [...now.found.gates].sort((a, b) => (order.get(a.id) ?? 1e9) - (order.get(b.id) ?? 1e9));
     const at = document.activeElement instanceof HTMLInputElement && gates.contains(document.activeElement) ? [...gates.querySelectorAll('input')].indexOf(document.activeElement) : -1;
     gates.replaceChildren(...list.filter((g) => inner.checked || (g.no !== 'inner' && g.no !== 'away')).map(gateRow));
     if (at >= 0) gates.querySelectorAll('input')[at]?.focus({ preventScroll: true });
@@ -251,7 +254,7 @@ export function saveWalks(app: BoardApp): void {
           }, app.route && ((r, board) => {
             const own = Number(r.floor?.key);
             close();
-            app.route!({ label: [r.floor?.name ?? '', roomName(r), board.far(r.first!.long)].filter(Boolean).join(' · '), ...(storeys.has(own) ? { storey: own } : {}), line: lineOf(r.first!, r.alone, r.other ?? r.second) });
+            app.route!({ label: [r.floor?.name ?? '', roomName(r), gateText(r.first!.gate), board.far(r.first!.long)].filter(Boolean).join(' · '), ...(storeys.has(own) ? { storey: own } : {}), line: lineOf(r.first!, r.alone, r.other ?? r.second) });
           })),
       };
     },

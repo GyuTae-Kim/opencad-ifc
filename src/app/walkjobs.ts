@@ -9,6 +9,7 @@
  * - 높이: 바닥의 높이가 0.25 m 안에서 이어지는 방들을 한 바닥으로 본다. 1.2 m보다 낮은 계단은 바닥과 바닥을 잇는 길이고, 그보다 높은 계단이 목적지다
  * - 목적지: 불이 났을 때 나가는 문이라고 적힌 문(FireExit)은 어느 층에서나, 바깥 문은 드나드는 층에서만. 바깥 문은 적힌 것(IsExternal)이거나 형상으로 안 것(한쪽은 방이고 한쪽은 외곽선의 밖)이다.
  *   드나드는 층은 적힌 것(EntranceLevel)이고, 적히지 않았으면 바깥 문이 있는 층 가운데 기준 높이에서 0.5 m보다 더 묻히지 않은 가장 낮은 층이다. 그 위의 층에서는 내려가는 계단, 그 아래의 층에서는 올라가는 계단까지다
+ * - 나가는 데의 차례(99차): 「나감 1」 · 「나감 2」로 부를 번호다. 파일과 형상에서 안 것을 건물, 낮은 바닥, 자리의 차례로 매기고, 사용자가 켠 것은 그 뒤에 잇는다: 켜고 꺼도 나머지의 번호는 그대로다
  * - 짐작하지 않는다: 드나드는 층이 아닌 층의 바깥 문(발코니일 수 있다), 안마당으로 난 문, 방도 밖도 아닌 데로 난 문은 쓰지 않고 그렇다고 한다. 나가는 문이 아니라고 적힌 것도 쓰지 않는다. 사용자가 문과 계단마다 켜고 끈다
  * - 벽에서 띄우는 거리는 사용자가 넣는다(없으면 0 — 벽을 스친다). 그만큼 띄우면 지나갈 수 없는 방은 띄우는 거리를 반씩 줄여 보고, 얼마로 줄였는지 말한다
  * - 결정(2026-12-26): 0.1 · 1.8 · 0.4 · 0.25 · 1.2 · 0.5 m는 스스로 정했다
@@ -26,7 +27,7 @@ import type { RoomIn } from './roomgauge';
 import { boxOf, Near, Seats, type Box } from './shelf';
 import type { StairIn } from './stairjobs';
 import { normalOf, sideOf } from './stairtops';
-import { all, HOLE, pour, slab, SLIM, solveAt, width } from './walksolve';
+import { all, HOLE, pour, SHORT, slab, SLIM, solveAt, width } from './walksolve';
 import { gap, necksIn, Sight, type Neck, type P2 } from './walkmath';
 
 /** 고르는 것: 벽에서 띄우는 거리(m), 가구를 피할지, 사용자가 켜고 끈 문과 계단 */
@@ -50,6 +51,14 @@ export interface Gate {
   floor: string;
   yes?: GateYes;
   no?: GateNo;
+  /** 나가는 데의 번호(1부터 — 99차). 나가는 데가 아닌 것에는 없다 */
+  nth?: number;
+}
+/** 밖까지의 모든 길이 지나는 한 데(99차): 다른 층의 문이나 계단. 안의 문은 번호가 종류의 것이라 어느 방과 방의 사이인지로 안다. sole이면 이 층의 계단 가운데 밖까지 이어지는 것이 그것뿐이다 */
+export interface Funnel {
+  gate: Gate;
+  between?: readonly string[];
+  sole?: true;
 }
 /** 목적지까지의 길 하나 */
 export interface Way {
@@ -90,6 +99,8 @@ export interface WalkRoom {
   dead?: { long: number; points: P2[]; z: number };
   /** 가장 먼 자리에서 계단으로 밖까지: 거리와 그 가운데 계단의 길이, 지나는 계단들, 밖으로 난 문 */
   out?: { long: number; stairs: number; marks: readonly string[]; gate: Gate } | undefined;
+  /** 이 층에서는 길이 둘로 갈라지지만 밖까지는 모두 지나는 한 데(99차) */
+  via?: Funnel;
 }
 /** 한 층의 서로 다른 두 나가는 데 가운데 가장 떨어진 것(98차): 곧게 잰 사이와, 층의 외곽선에서 가장 먼 두 점의 사이. 하나뿐이면 b가 없다 */
 export interface Apart {
@@ -98,6 +109,8 @@ export interface Apart {
   long: number;
   span: number;
   points: P2[];
+  /** 두 길이 있는 방마다 밖까지는 한 데를 지나면 그것(99차) */
+  via?: Funnel;
 }
 export interface WalksFound {
   rooms: readonly WalkRoom[];
@@ -108,19 +121,19 @@ export interface WalksFound {
   blind: number;
   mute: readonly string[];
   /** 층마다 그림에 그릴 것: 벽과 붙은 것의 둘레 */
-  floors: readonly { floor: JoineryFloor; solid: Loops; rooms: readonly WalkRoom[]; apart?: Apart }[];
+  floors: readonly { floor: JoineryFloor; solid: Loops; rooms: readonly WalkRoom[]; apart?: Apart; gates: readonly { gate: Gate; at: P2 }[] }[];
   /** 셈하지 못한 바닥의 층 이름들 */
   failed: readonly string[];
 }
 
 const touching = (a: Box, b: Box, by = 0): boolean => a[0] <= b[2] + by && a[2] >= b[0] - by && a[1] <= b[3] + by && a[3] >= b[1] - by;
+const inBox4 = (b: Box, x: number, y: number): boolean => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
 const flatBox = (b: ArrayLike<number>): Box => [b[0]!, b[1]!, b[3]!, b[4]!];
-/** 보는 높이(바닥에서), 한 바닥으로 보는 높이의 차이, 바닥을 잇는 계단의 가장 큰 높이, 방 사이의 벽의 가장 큰 두께(m) */
+/** 보는 높이(바닥에서), 한 바닥으로 보는 높이의 차이, 방 사이의 벽의 가장 큰 두께(m) */
 const [LOW, HIGH] = [0.1, 1.8];
 const STEP = 0.25;
 /** 한 길로 보는 폭을 넣지 않았을 때(m) */
 export const LANE = 3;
-const SHORT = 1.2;
 const THICK = 1;
 /** 문의 자리에서 양옆의 벽을 찾는 거리(m): 문짝을 연 꼴로 그린 문은 벽에서 떨어져 있다 */
 const REACH = 1.5;
@@ -533,6 +546,23 @@ export function* walkOut(site: WalkSite, ask: WalkAsk): Paced<WalksFound> {
   const { gates, blind, ...ways } = gatesOf(site, floors, ask);
   const lane = ask.lane ?? LANE;
   const { rooms: best, pairs } = yield* solveAt(floors, ways, ask.off, lane);
+  const gateOf = new Map(gates.map((g) => [g.id, g]));
+  /** 한 데로 모이는 문이나 계단: 나가는 데가 아닌 안의 문이면 번호 없이 양쪽의 방으로 부른다 */
+  const funnels = new Map<ExpressId, Funnel>();
+  const funnel = ({ id, sole }: { id: ExpressId; sole?: true }): Funnel => {
+    let own = funnels.get(id);
+    if (!own) {
+      const gate = gateOf.get(id)!;
+      const door = gate.nth ? undefined : site.doors.find((d) => d.id === id);
+      const between = door && [1, -1].flatMap((side) => {
+        const [x, y] = [0, 1].map((k) => door.c[k]! + door.n[k]! * side * (door.deep + 0.3)) as P2;
+        const room = site.rooms.find((r) => Math.abs(r.z - door.z) < STEP + 0.05 && inBox4(boxOf(r.segs), x, y) && new Cover(r.segs).has(x, y))?.room.fact;
+        return room ? [room.number || room.name || ''] : [];
+      }).filter(Boolean);
+      funnels.set(id, (own = { gate, ...(between?.length ? { between } : {}) }));
+    }
+    return sole ? { ...own, sole } : own;
+  };
   const solve = function* (off: number, only: ReadonlySet<ExpressId>): Paced<typeof best> {
     return (yield* solveAt(floors, ways, off, lane, only)).rooms;
   };
@@ -557,7 +587,7 @@ export function* walkOut(site: WalkSite, ask: WalkAsk): Paced<WalksFound> {
     }
   }
   const rooms: WalkRoom[] = [
-    ...site.rooms.map(({ room }): WalkRoom => ({ room, floor: room.floor, ...(best.get(room.id) ?? { why: 'cut' as const }) })),
+    ...site.rooms.map(({ room }): WalkRoom => ({ room, floor: room.floor, ...((got) => (got ? ((({ via, ...rest }) => ({ ...rest, ...(via && gateOf.has(via.id) ? { via: funnel(via) } : {}) }))(got)) : { why: 'cut' as const }))(best.get(room.id)) })),
     ...site.bare.map((room): WalkRoom => ({ room, floor: room.floor, why: 'bare' })),
   ];
   const order = new Intl.Collator('en', { numeric: true });
@@ -565,22 +595,26 @@ export function* walkOut(site: WalkSite, ask: WalkAsk): Paced<WalksFound> {
   // 다른 방들이 지나는 방만 막다른 거리를 적는다: 방 하나의 막다른 구석은 함께 가는 길로 안다
   const corridors = new Set([...best.values()].flatMap((r) => r.through ?? []));
   for (const r of rooms) if (r.dead && !corridors.has(r.room.id)) delete r.dead;
-  const byFloor = new Map<string, { floor: JoineryFloor; solid: Loops; rooms: WalkRoom[]; apart?: Apart }>();
+  const byFloor = new Map<string, { floor: JoineryFloor; solid: Loops; rooms: WalkRoom[]; apart?: Apart; gates: { gate: Gate; at: P2 }[] }>();
   for (const r of rooms) {
     if (!r.floor) continue;
-    const own = byFloor.get(r.floor.key) ?? { floor: r.floor, solid: [], rooms: [] };
+    const own = byFloor.get(r.floor.key) ?? { floor: r.floor, solid: [], rooms: [], gates: [] };
     byFloor.set(r.floor.key, own);
     own.rooms.push(r);
   }
   for (const f of byFloor.values()) {
     const own = decks.map((d, i) => ({ d, i, size: d.rooms.reduce((s, r) => s + (r.room.floor?.key === f.floor.key ? Math.abs(areaOf(r.segs)) : 0), 0) })).filter((x) => x.size > 0);
     f.solid = own.flatMap(({ d }) => loopsIn(d.solid));
+    f.gates = ways.usable.flatMap(({ deck, goal, door, mouth }) => (own.some((x) => x.i === deck) ? [{ gate: ways.goals[goal]!.gate, at: door?.c ?? mouth!.at }] : []));
     // 높이가 갈린 층이면 가장 넓은 바닥의 것
     const { d, i } = own.reduce((m, x) => (x.size > m.size ? x : m));
     const pair = pairs[i];
     if (!pair) continue;
     const rim = site.rims.find((r) => r.floor.key === f.floor.key && r.outer.length)?.outer ?? d.rooms.flatMap((r) => loopsIn(r.segs));
     f.apart = { a: pair.a, ...(pair.b ? { b: pair.b } : {}), long: pair.ends ? gap(...pair.ends) : 0, span: spanOf(rim.flat()), points: pair.ends ?? [] };
+    // 두 길이 있는 모든 방이 같은 데를 지날 때만
+    const vias = f.rooms.flatMap((r) => (r.ways === 2 ? [r.via] : []));
+    if (pair.b && vias[0] && vias.every((v) => v?.gate === vias[0]!.gate)) f.apart.via = vias[0];
   }
   return { rooms, gates, lane, blind, mute: site.mute, floors: [...byFloor.values()], failed };
 }
@@ -644,20 +678,20 @@ function gatesOf(site: WalkSite, floors: readonly { deck: Deck; doors: { door: D
   const climbs: Climb[] = [];
   const nameOf = (deck: number): string => floors[deck]!.deck.rooms[0]!.room.floor?.name ?? '';
   const made = new Map<ExpressId, Gate>();
+  /** 나가는 데마다: 파일과 형상에서 안 것인지, 가장 낮은 바닥과 거기서의 자리 */
+  const spots: { gate: Gate; told: boolean; deck: number; at: P2 }[] = [];
   for (const s of seen) {
     const { door } = s;
     if (made.has(door.id)) continue;
     const said = picked.get(door.id);
     const gate: Gate = { id: door.id, door: true, mark: door.mark, name: door.name, floor: door.floor?.name ?? nameOf(s.deck) };
     const level = at(s.deck);
-    if (said !== undefined) said ? (gate.yes = 'picked') : (gate.no = 'dropped');
-    else if (door.exit) gate.yes = 'exit';
-    else if (s.side === 'both') gate.no = 'inner';
-    else if (door.exit === false) gate.no = 'denied';
-    else if (outward(s)) level === 0 ? (gate.yes = door.outer ? 'outer' : 'shape') : (gate.no = 'upper');
-    else gate.no = s.side === 'yard' ? 'yard' : 'blind';
+    /** 파일과 형상에서 안 것 */
+    const own: Pick<Gate, 'yes' | 'no'> = door.exit ? { yes: 'exit' } : s.side === 'both' ? { no: 'inner' } : door.exit === false ? { no: 'denied' } : outward(s) ? (level === 0 ? { yes: door.outer ? 'outer' : 'shape' } : { no: 'upper' }) : { no: s.side === 'yard' ? 'yard' : 'blind' };
+    Object.assign(gate, said === undefined ? own : said ? { yes: 'picked' } : { no: 'dropped' });
     made.set(door.id, gate);
     gates.push(gate);
+    if (own.yes || gate.yes) spots.push({ gate, told: !!own.yes, deck: s.deck, at: door.c });
     if (gate.yes) usable.push({ deck: s.deck, goal: goals.push({ gate }) - 1, door });
   }
   // 계단의 두 끝
@@ -702,7 +736,8 @@ function gatesOf(site: WalkSite, floors: readonly { deck: Deck; doors: { door: D
       continue;
     }
     // 드나드는 층의 위에서는 내려가는 쪽, 밑에서는 오르는 쪽. 드나드는 층을 모르면 둘 다
-    const fit = ends.filter((e) => ((level) => Number.isNaN(level) || (level > 0 && e.down) || (level < 0 && !e.down) || said === true)(at(e.deck)));
+    const own = ends.filter((e) => ((level) => Number.isNaN(level) || (level > 0 && e.down) || (level < 0 && !e.down))(at(e.deck)));
+    const fit = said ? ends : own;
     if (said === false) gate.no = 'dropped';
     else if (said === undefined && stair.exit === false) gate.no = 'denied';
     else if (!fit.length) gate.no = 'away';
@@ -712,7 +747,13 @@ function gatesOf(site: WalkSite, floors: readonly { deck: Deck; doors: { door: D
       for (const e of fit) usable.push({ deck: e.deck, goal, mouth: e.mouth });
     }
     gates.push(gate);
+    const told = stair.exit !== false && own.length > 0;
+    if (told || gate.yes) spots.push(((e) => ({ gate, told, deck: e.deck, at: e.mouth.at }))((told ? own : fit).reduce((m, e) => (e.deck < m.deck ? e : m))));
     if (gate.no !== 'dropped' && gate.no !== 'denied') for (const stops of runs) if (stops.length > 1) climbs.push({ gate, stops });
   }
+  // 바닥은 건물과 높이의 차례다. 자리는 0.1 m까지: 같은 줄에 놓인 두 문의 차례가 좌표의 반올림으로 바뀌지 않게
+  const by = (v: number): number => Math.round(v * 10);
+  spots.sort((a, b) => Number(b.told) - Number(a.told) || a.deck - b.deck || by(a.at[0]) - by(b.at[0]) || by(a.at[1]) - by(b.at[1]) || a.gate.id - b.gate.id);
+  spots.forEach(({ gate }, i) => (gate.nth = i + 1));
   return { gates, goals, usable, links, climbs, blind };
 }

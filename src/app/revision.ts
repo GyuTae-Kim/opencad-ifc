@@ -203,6 +203,7 @@ function seat(now: CutHost, d: ModelIndexData, client: ModelClient, b: SceneBuil
       stairs: () => need(files.stairs()),
       services: (watch) => need(files.services(watch ?? {})),
       densities: () => need(files.densities()),
+      weights: () => need(files.weights()),
       measure: (ids, watch) => files.measure(ids, 1, watch ?? {}),
       solids: (ids, watch) => files.solids(ids, 1, watch ?? {}),
     },

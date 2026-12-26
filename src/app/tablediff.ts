@@ -8,6 +8,7 @@
  */
 import type { ExpressId } from '../contracts';
 import type { JoinerySurvey } from './joinery';
+import { change, money, sumOf, type Cash } from './money';
 import { uiText } from './screen';
 
 export type Csv = readonly (readonly (string | number | null)[])[];
@@ -140,20 +141,35 @@ export function floorDiff(now: { csv: Csv; ids: readonly { floor: string; key: s
   for (const { floor, key } of b) if (!met.has(floor)) changes.push({ what: key, how: uiText('빠진 것') });
   return { changes, renamed: [] };
 }
-/** 물량 내역서끼리(93차): 재료마다 양이 얼마나 늘고 줄었는지. 번호가 밀린 것은 보지 않는다 */
-export function billDiff(now: readonly { key: string; name: string; amounts: readonly [string, number][] }[], was: typeof now): TableDiff {
+/** 견줄 재료 하나: 재는 것마다의 양과, 적은 금액(99차) */
+export interface BillSide {
+  key: string;
+  name: string;
+  amounts: readonly [string, number][];
+  cost?: number | undefined;
+}
+/**
+ * 물량 내역서끼리(93차): 재료마다 양이 얼마나 늘고 줄었는지. 번호가 밀린 것은 보지 않는다. 두 판에 같은 장부를 쓰므로 금액의 차는 양의 차다(99차).
+ * 더해진 재료와 빠진 재료의 금액까지 줄마다 있어, 적힌 차를 모두 더하면 금액 합계의 차다. 끝에 그 합계를 적는다
+ */
+export function billDiff(now: readonly BillSide[], was: typeof now, cash?: Cash): TableDiff {
   const old = new Map(was.map((r) => [r.key, r]));
   const more = (v: number): string => `${v > 0 ? '+' : ''}${Number(v.toPrecision(5))}`;
   const changes = now.flatMap((r): TableChange[] => {
     const before = old.get(r.key);
     old.delete(r.key);
-    if (!before) return [{ key: r.key, what: r.name, how: uiText('더해진 것') }];
+    const spent = ((a, b) => (a === undefined && b === undefined ? 0 : sumOf([a ?? 0, 0 - (b ?? 0)])))(r.cost, before?.cost);
+    if (!before) return [{ key: r.key, what: r.name, how: [uiText('더해진 것'), ...(spent ? [`${uiText('금액')}: ${change(spent, cash)}`] : [])].join(' · ') }];
     const names = [...new Set([...r.amounts, ...before.amounts].map(([n]) => n))];
     const at = (l: typeof r.amounts, n: string): number => l.find(([x]) => x === n)?.[1] ?? 0;
     const how = names.flatMap((n) => ((a, b) => (alike(a, b) ? [] : [`${n}: ${b} → ${a} (${more(a - b)})`]))(at(r.amounts, n), at(before.amounts, n)));
+    // 재지 못하던 것을 재게 되어 금액이 생긴 재료도 여기 든다
+    if (spent || (r.cost === undefined) !== (before.cost === undefined)) how.push(`${uiText('금액')}: ${before.cost === undefined ? uiText('(없음)') : money(before.cost, cash)} → ${r.cost === undefined ? uiText('(없음)') : money(r.cost, cash)} (${change(spent, cash)})`);
     return how.length ? [{ key: r.key, what: r.name, how: how.join(' · ') }] : [];
   });
-  return { changes: [...changes, ...[...old.values()].map((r) => ({ what: r.name, how: uiText('빠진 것') }))], renamed: [] };
+  const gone = [...old.values()].map((r) => ({ what: r.name, how: [uiText('빠진 것'), ...(r.cost ? [`${uiText('금액')}: ${change(0 - r.cost, cash)}`] : [])].join(' · ') }));
+  const [a, b] = [now, was].map((l) => sumOf(l.map((r) => r.cost ?? 0))) as [number, number];
+  return { changes: [...changes, ...gone, ...(a === b ? [] : [{ what: uiText('금액 합계'), how: `${money(b, cash)} → ${money(a, cash)} (${change(sumOf([a, 0 - b]), cash)})` }])], renamed: [] };
 }
 /** 마감표끼리: 방마다 한 줄(ids는 CSV에서 방의 줄의 차례대로) */
 export function roomDiff(now: { csv: Csv; ids: readonly ExpressId[] }, was: { csv: Csv; ids: readonly ExpressId[] }, pairs: ReadonlyMap<ExpressId, ExpressId>, marks: ReadonlyMap<string, string>): TableDiff {

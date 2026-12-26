@@ -266,11 +266,10 @@ export class Cells {
   }
 }
 
-/** 점 0(밖)에서 훑어, 점마다 밖까지의 모든 길이 지나는 점 가운데 밖에 가장 가까운 것(want가 참인 것만). 없으면 -1, 밖과 이어지지 않으면 -2 */
-export function gatesTo(to: readonly (readonly number[])[], want: (n: number) => boolean): Int32Array {
-  const top = new Int32Array(to.length).fill(-2);
+/** 점 0(밖)에서 훑어, 점마다 밖까지의 모든 길이 지나는 점 가운데 저에게 가장 가까운 것. 그 점의 것을 이어 따라가면 밖까지 지나는 차례다. 없으면 -1, 밖과 이어지지 않으면 -2. line에는 훑은 차례를 넣는다 */
+export function cutsTo(to: readonly (readonly number[])[], line: number[] = []): Int32Array {
+  const next = new Int32Array(to.length).fill(-2);
   const [order, low, parent, at] = [new Int32Array(to.length).fill(-1), new Int32Array(to.length), new Int32Array(to.length).fill(-1), new Int32Array(to.length)];
-  const line: number[] = [];
   let n = 0;
   const stack = [0];
   order[0] = low[0] = n++;
@@ -289,12 +288,15 @@ export function gatesTo(to: readonly (readonly number[])[], want: (n: number) =>
       stack.push(v);
     } else if (v !== parent[u]) low[u] = Math.min(low[u]!, order[v]!);
   }
-  top[0] = -1;
-  for (const v of line) {
-    const p = parent[v]!;
-    if (p < 0) continue;
-    top[v] = top[p]! >= 0 ? top[p]! : p > 0 && low[v]! >= order[p]! && want(p) ? p : -1;
-  }
+  next[0] = -1;
+  for (const v of line) ((p) => p >= 0 && (next[v] = p > 0 && low[v]! >= order[p]! ? p : next[p]!))(parent[v]!);
+  return next;
+}
+/** 점마다 밖까지의 모든 길이 지나는 점 가운데 밖에 가장 가까운 것(want가 참인 것만). 없으면 -1, 밖과 이어지지 않으면 -2 */
+export function gatesTo(to: readonly (readonly number[])[], want: (n: number) => boolean): Int32Array {
+  const line: number[] = [];
+  const top = cutsTo(to, line);
+  for (const v of line) ((p) => p >= 0 && (top[v] = top[p]! >= 0 ? top[p]! : want(p) ? p : -1))(top[v]!);
   return top;
 }
 

@@ -13,7 +13,7 @@
  * - 방에 적힌 마감(글)은 그 방에 따로 그린 마감(IfcCovering)이 있거나 같은 이름의 재료가 이미 있으면 더하지 않고 말한다
  * - 일의 양: 표들을 만드는 일과, 표에 없는 요소마다 형상 한 번, 겹친 짝마다 두 요소의 삼각형의 수
  */
-import type { DrawnLayers, ExpressId, LapSolid, ShapeQuantity, WallFact } from '../contracts';
+import type { DrawnLayers, ExpressId, LapSolid, ShapeQuantity, WallFact, Weights } from '../contracts';
 import { AIR_LAYER, UNNAMED_LAYER } from '../contracts';
 import type { BillPart } from './bill';
 import { BoxTree, soup, type Soup } from './clashgeom';
@@ -42,6 +42,8 @@ export interface BillFound {
   floors: readonly JoineryFloor[];
   /** 재질의 이름마다 적힌 밀도(kg/m³) */
   density: ReadonlyMap<string, number>;
+  /** 처음 연 파일의 화폐(IfcMonetaryUnit — 99차). 고르는 칸에서 권하기만 한다 */
+  currency?: string;
   area: { symbol: string; toSI: number };
   volume: { symbol: string; toSI: number };
   /** 표들과 표에 없는 것의 부피를 그대로 더한 것과, 공기층의 부피(m³) */
@@ -332,6 +334,8 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
   const given = new Map<string, Given>();
   const markOf = new Map<ExpressId, string>([...[...walls.survey.of, ...decks.survey.of, ...frames.survey.of].map(([id, k]): [ExpressId, string] => [id, k.mark]), ...extra.map((m): [ExpressId, string] => [m.id, m.mark])]);
   let [whole, air] = [0, 0];
+  /** 요소마다 겹친 데를 넘겨주기 전의 온 부피: 파일에 적힌 무게와 견준다(99차) */
+  const bulk = new Map<ExpressId, number>();
   /** 표에서 아직 빼지 않은, 넘겨준 것 */
   const goneOf = (id: ExpressId): NonNullable<ReturnType<Lost['get']>> => ((s) => (lost.get(id) ?? []).filter((l) => !s?.to?.has(l.by)))(by.get(id));
   const note = (id: ExpressId): number => {
@@ -353,7 +357,7 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
     const shares: (Share & { area?: number })[] = pieces ? pieces.flatMap((p) => p.list.map((x) => ({ ...x, part: (x.part * p.volume) / made, slot: 0 }))) : sharesOf(fact);
     const { volume, full = volume, area, thick } = is;
     const gone = note(id);
-    if (volume !== undefined) whole += volume;
+    if (volume !== undefined) (whole += volume), bulk.set(id, volume);
     const s = by.get(id);
     const all = lost.get(id) ?? [];
     const cut = !!s?.cuts;
@@ -383,7 +387,7 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
     for (const { id, floor, fact, shape } of k.items) {
       const { stuff, word } = inner.get(id)?.[0]?.list[0] ?? sharesOf({ layers: [], materials: fact.materials })[0]!;
       const gone = note(id);
-      if (!shape.why) whole += shape.volume;
+      if (!shape.why) (whole += shape.volume), bulk.set(id, shape.volume);
       // 속이 찬 기둥과 보(콘크리트 · 목재)는 부피로 세고, 길이는 형강에만 적는다
       const long = by.get(id)?.rank === RANK.lean ? shape.long : undefined;
       parts.push({ id, mark: k.mark, floor, group: 'stuff', stuff, ...(word ? { word } : {}), amounts: { ...(shape.why ? {} : { volume: Math.max(0, shape.volume - gone) }), ...(long === undefined ? {} : { length: long }) }, miss: shape.why ? ['volume'] : [] });
@@ -392,7 +396,7 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
     const floor = floorOf(id);
     const [volume, long] = [siOf(amounts, 'volume'), /^IfcRailing/.test(cls) ? railLong(solid.solids) : LONG.test(cls) ? siOf(amounts, 'length') : undefined];
     const gone = note(id);
-    if (volume !== undefined) whole += volume;
+    if (volume !== undefined) (whole += volume), bulk.set(id, volume);
     piecesIn(amounts).forEach((x, i) => {
       const v = volume === undefined ? undefined : x.part * Math.max(0, volume - gone);
       if (!x.stuff) return void (air += v ?? 0);
@@ -413,6 +417,8 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
   const again = roomParts(rooms, decks, parts);
   for (const k of joinery.survey.kinds) for (const i of k.items) parts.push({ id: i.id, mark: k.mark, floor: i.floor, group: 'joinery', stuff: k.type, size: { door: k.door, w: k.w, h: k.h }, amounts: { count: 1 }, miss: [] });
   const [mine, theirs] = await Promise.all([client.densities().catch(() => []), over ? over.densities() : []]);
+  const [hefts, others] = await Promise.all([client.weights().catch(() => null), over ? over.weights() : []]);
+  weigh(parts, [hefts, ...others].flatMap((w) => w?.list ?? []), bulk);
   const density = new Map<string, number>();
   for (const d of [mine, ...theirs]) for (const { name, density: v } of d ?? []) if (!density.has(plain(name))) density.set(plain(name), v);
   const floors = new Map(parts.flatMap((p) => (p.floor ? [[p.floor.key, p.floor] as const] : [])));
@@ -421,6 +427,7 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
     given: [...given.values()],
     floors: [...floors.values()].sort((a, b) => (a.house ?? '').localeCompare(b.house ?? '') || a.z - b.z),
     density,
+    ...(hefts?.currency ? { currency: hefts.currency } : {}),
     area: walls.area,
     volume: walls.volume,
     whole,
@@ -434,6 +441,13 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
   };
 }
 
+/** 파일에 적힌 무게를 재료 하나로 된 요소의 몫에 붙인다. 재료가 여럿인 요소의 무게는 나눌 수 없어 쓰지 않는다 */
+function weigh(parts: readonly BillPart[], list: Weights['list'], full: ReadonlyMap<ExpressId, number>): void {
+  if (!list.length) return;
+  const own = new Map<ExpressId, BillPart | null>();
+  for (const p of parts) if (p.group === 'stuff') own.set(p.id, own.has(p.id) ? null : p);
+  for (const { id, kg, net } of list) ((p, volume) => p && volume && (p.heft = { kg, net, volume }))(own.get(id), full.get(id));
+}
 const COVERS = [['floor', 'floor', 'area'], ['wall', 'net', 'area'], ['ceiling', 'ceiling', 'area'], ['skirting', 'skirt', 'length']] as const;
 /** 방에 적힌 마감. 따로 그린 마감이 그 방의 바닥이나 천장을 절반 넘게 덮거나, 같은 이름의 재료가 이미 있으면 더하지 않는다. 더하지 않은 이름과 방의 수를 준다 */
 function roomParts({ rooms, gauges }: RoomsFound, { survey }: DecksFound, parts: BillPart[]): [string, number][] {

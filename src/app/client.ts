@@ -10,7 +10,7 @@
  *   다음 열기가 워커를 새로 만든다.
  * - 워커 만들기는 바꿔 끼울 수 있다(시험은 가짜 워커, 앱은 workers.ts).
  */
-import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel } from '../contracts';
+import type { ChangeSummary, EditCommand, ExpressId, Filter, GeometryBatch, ModelId, ModelIndexData, PropPath, Query, SaveReport, ScheduleSpec, ToModel, Weights } from '../contracts';
 import type { ColorByResult, DeckList, DrawnLayers, ElementInfo, ExtrasPart, FrameList, JoineryList, LapSolid, Measuring, OverlapRows, PlanSymbols, RoomList, ScheduleResult, ServiceList, ShapeOverlap, StairFact, WallList, ShapeQuantity } from '../contracts';
 import { uiText } from './screen';
 
@@ -300,6 +300,10 @@ export class ModelClient {
   /** 재질의 이름마다 적힌 밀도(kg/m³ — 93차 물량 내역서) */
   densities(): Promise<{ name: string; density: number }[]> {
     return this.query<{ name: string; density: number }[]>({ q: 'densities' });
+  }
+  /** 요소마다 적힌 무게와 파일의 화폐(99차 — 견적) */
+  weights(): Promise<Weights> {
+    return this.query<Weights>({ q: 'weights' });
   }
   /** 파일의 모든 계단과 경사로에 적힌 것(92차 — 계단 상세도) */
   stairs(): Promise<StairFact[]> {

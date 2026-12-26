@@ -338,6 +338,7 @@ export const waysText = (c: MarkCounts | null): ['info' | 'warn', string][] =>
         c.said ? ['info', `방 ${fmtCount(c.said)}개의 가장 먼 자리에서 나가는 길과 거리를 그렸습니다.`] : ['info', '이 도면에 나가는 길을 그릴 방이 없습니다.'],
         ...(c.unseen ? [['warn', `방 ${fmtCount(c.unseen)}개는 나가는 길이 없습니다. 까닭은 나가는 길 점검의 표에 있습니다.`] as ['warn', string]] : []),
         ...(c.tight ? [['info', `방 ${fmtCount(c.tight)}개는 자리가 없어 길만 그리고 거리를 적지 않았습니다.`] as ['info', string]] : []),
+        ...(c.unnamed ? [['info', `나가는 데 ${fmtCount(c.unnamed)}곳은 자리가 없어 이름을 적지 않았습니다.`] as ['info', string]] : []),
       ];
 /** 바닥 · 지붕 · 천장 번호 넣기를 켜고 저장했을 때의 알림들(88차) */
 export const decksText = (c: MarkCounts | null): ['info' | 'warn', string][] =>

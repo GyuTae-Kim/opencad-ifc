@@ -41,6 +41,7 @@ import { blankLeaf, type ChangeItem, type ChangeSheet } from './changesheet';
 import { keptIn, type GroupRoom } from './areagroups';
 import { framesMade } from './framedlg';
 import { interiorsMade } from './interiordlg';
+import { entryKey } from './bill';
 import type { PriceBook } from './billprices';
 import type { Limits } from './stairlimits';
 import type { Compared, Which } from './revise';
@@ -211,6 +212,8 @@ export class DrawSet {
     this.unused.clear();
     this.counted.walkSet = values.walk;
     this.counted.checkSet = values.checks;
+    this.counted.prices = values.prices;
+    this.compared.clear();
     for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks'] as const) {
       this.made.delete(which);
       for (const key of [...this.laid.keys()]) if (key.startsWith(`${which} `)) this.laid.delete(key);
@@ -225,7 +228,7 @@ export class DrawSet {
   private priced(which: 'bill' | 'services', made: ReturnType<typeof billMade> | ReturnType<typeof servicesMade>): void {
     const { prices } = this.values;
     if (!prices) return;
-    const rows = new Set('why' in made ? [] : made.board.rows.map((r) => r.key));
+    const rows = new Set('why' in made ? [] : made.board.rows.flatMap((r) => entryKey(prices, r.key) ?? []));
     const own = (key: string): string | null => {
       try {
         const [group, stuff, ...rest] = JSON.parse(key.replace(/\][^\]]*$/, ']')) as [string, string, ...unknown[]];

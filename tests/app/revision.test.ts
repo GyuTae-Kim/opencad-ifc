@@ -122,7 +122,7 @@ describe('고친 집', () => {
     expect(says('A-602')[0]).toContain('방 이름: 거실 → 가족실');
     // 나가는 길(96차): 칸막이가 밀려 멀어진 방 하나. 먼 귀에서 문의 가운데(1250, 200)까지와 벽의 반(100)이고, 0.01 m까지 올린다. 문이 없는 옆방과 2층은 그대로다
     const far = (x: number): string => (Math.ceil((Math.hypot(x - 1250, 5600) + 100) / 10 - 1e-6) / 100).toFixed(2);
-    expect(says('A-609')).toEqual([`1층 | 101 가족실: ${far(4000)} m D1 1층 → ${far(4500)} m D1 1층`]);
+    expect(says('A-609')).toEqual([`1층 | 101 가족실: ${far(4000)} m 나감 1 (D1 1층) → ${far(4500)} m 나감 1 (D1 1층)`]);
     expect(unseen).toEqual([]);
     const { pages, names, heads } = readBook(await (await drive(binder.pdf(pack, set, '2026-12-25', watch), watch.stopped)).text());
     const words = (q: Pdf): string[] => q.marks.filter(isText).map((t) => t.text);
