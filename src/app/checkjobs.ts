@@ -347,14 +347,14 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
     }
     const sure = side === 'out';
     const most = tallest(w);
-    const share: Record<(typeof KEYS)[number], number | undefined> = { light: 1, glass: glazed, air: opens };
+    const share: Record<(typeof KEYS)[number], readonly [number, number]> = { light: [1, 1], glass: glazed === undefined ? [0, 1] : [glazed, glazed], air: opens ?? [0, 1] };
     for (const [k, key] of KEYS.entries()) {
-      const part = share[key];
-      if (sure && part !== undefined) own.lo[key] += w.area * part;
-      own.hi[key] += most * (part ?? 1);
+      const [least, full] = share[key];
+      if (sure) own.lo[key] += w.area * least;
+      own.hi[key] += most * full;
       if (most > w.area + 1e-4) own.why[k]!.add('top');
       if (!sure) own.why[k]!.add('side');
-      if (part === undefined) own.why[k]!.add(key === 'glass' ? 'pane' : 'sash');
+      if (full - least > 1e-9) own.why[k]!.add(key === 'glass' ? 'pane' : 'sash');
     }
     own.spots.push([...w.ring, w.ring[0]!].map((p) => spotOf(w, p)));
   }

@@ -116,8 +116,8 @@ export interface Face {
   /** 세로로 선 면인지(아니면 천장) */
   wall: boolean;
   z: Span;
-  /** 비춘 개구부들. open은 벽이 없는 데. id와 kind는 거기 끼워진 문이나 창, key는 여러 면에 비춘 것이 같은 개구부인지(89차 전개도), mid는 면에서 개구부의 가운데까지(바깥이 +, 105차) */
-  holes: { ring: P2[]; pass: boolean; glass?: true; open?: true; id?: ExpressId; kind?: JoineryKind; key?: number; mid?: number }[];
+  /** 비춘 개구부들. open은 벽이 없는 데. id와 kind는 거기 끼워진 문이나 창, key는 여러 면에 비춘 것이 같은 개구부인지(89차 전개도), mid는 면에서 개구부의 가운데까지(바깥이 +, 105차), past는 벽면에서 본 통로가 면의 끝을 넘어 어디까지 트였는지(106차 — 방이 벽면에 못 미치게 그려졌으면 면의 끝이 벽의 끝이 아니다) */
+  holes: { ring: P2[]; pass: boolean; glass?: true; open?: true; id?: ExpressId; kind?: JoineryKind; key?: number; mid?: number; past?: Span }[];
   /** 벽면이 이 면에서 떨어진 거리(바깥이 +)와, 이 면을 이루는 벽들(89차 — 1.2 m 높이에서 본 것) */
   off: number;
   walls: ExpressId[];
@@ -402,7 +402,7 @@ function reachOf(el: CutElement, x: number, y: number, z: number, way: 'up' | 'd
 }
 
 /** 개구부 하나: 벽을 보는 단위 벡터와 가운데, 볼록한 둘레의 점들 */
-interface Opening {
+export interface Opening {
   n: V3;
   mid: V3;
   ring: V3[];
@@ -432,7 +432,7 @@ function fitted({ one, kind }: { one: Gauged; kind: JoineryKind }): Opening[] {
   return [openingOf(P, frame, b - a > 1.5 && box ? (box[4] + box[5]) / 2 : (a + b) / 2, kind)];
 }
 /** 문도 창도 하나만 끼워지지 않은 개구부: 벽에서 그 둘레의 가장 넓은 세로 면이 보는 쪽이 앞이다 */
-function bareOf({ points, wall, empty }: BareHole): Opening[] {
+export function bareOf({ points, wall, empty }: BareHole): Opening[] {
   if (!wall || points.length < 9) return [];
   const b = [0, 1, 2].map((k) => spread(points, [Number(k === 0), Number(k === 1), Number(k === 2)]));
   const [x, y] = [(b[0]![0] + b[0]![1]) / 2, (b[1]![0] + b[1]![1]) / 2];
@@ -600,6 +600,11 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
         const [s, h] = [(Math.max(c.span[0], a) + Math.min(c.span[1], b)) / 2, heightIn(f, from)];
         return reachOf(c.from, ...([0, 1].map((k) => f.u[k]! * s + f.v[k]! * h + f.n[k]! * (f.at + c.d + 0.02)) as P2), from, way);
       };
+      /** 구간이 면의 끝에 닿았으면 그 너머로 같은 벽면이 다시 나올 때까지 */
+      const beyond = ([a, b]: Span, seen: typeof views): Span => {
+        const jambs = seen.flatMap((v) => v.cover.flatMap((c) => (!c.glass && Math.abs(c.d - f.off) < TOP ? [c.span] : [])));
+        return [jambs.reduce((m, [, q]) => (q <= a + FLUSH ? Math.max(m, q) : m), -Infinity), jambs.reduce((m, [p]) => (p >= b - FLUSH ? Math.min(m, p) : m), Infinity)];
+      };
       const rings = f.holes.filter((o) => !o.glass).map((o) => o.ring);
       const gaps = merged(views.flatMap(({ z: at, spans, cover }) => minus(spans, [...cover.map((c) => c.span), ...panesOf(cover), ...spansAt(rings, heightIn(f, at))]))).filter(([a, b]) => b - a >= GAP);
       for (const wide of gaps) {
@@ -619,7 +624,7 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
           const [lintel, low] = [c ? edge(c, span, from, 'up') : Infinity, sill ? edge(sill, span, from, 'down') : -Infinity];
           const bottom = low > -Infinity ? heightIn(f, low) : foot;
           // 걸친 벽의 밑면이 그 자리의 천장보다 높으면 방에서는 보이지 않는다
-          if (lintel < heightOf(f, topOf(f, span)[1]) - TOP) f.holes.push({ ring: [[span[0], bottom], [span[1], bottom], [span[1], heightIn(f, lintel)], [span[0], heightIn(f, lintel)]], pass: !told }), (told = true);
+          if (lintel < heightOf(f, topOf(f, span)[1]) - TOP) f.holes.push({ ring: [[span[0], bottom], [span[1], bottom], [span[1], heightIn(f, lintel)], [span[0], heightIn(f, lintel)]], pass: !told, past: beyond(span, views) }), (told = true);
           else {
             gauge.open += span[1] - span[0];
             lose(span, bottom, heightIn(f, f.z[1]) + 1);

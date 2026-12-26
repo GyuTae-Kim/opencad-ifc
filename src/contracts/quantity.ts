@@ -362,6 +362,13 @@ export interface Measuring {
   of: number;
 }
 
+/** 파일에 적힌 방화의 값(106차 — src/ifc/model/fire.ts) */
+export interface FireFacts {
+  /** rating은 적힌 등급의 글, line은 방화구획으로 쓰는 것인지(Compartmentation), damper는 방화 댐퍼, stop은 이름이 관통부의 채움인 것 */
+  said: { id: ExpressId; rating?: string; line?: boolean; damper?: true; stop?: true }[];
+  /** 벽에 뚫고 아무것도 끼우지 않은 개구부(host는 그 벽)와, 등급이나 보호한 것이라고 적힌 그 밖의 개구부(host가 0). points는 장면 좌표 m */
+  holes: { id: ExpressId; host: ExpressId; rating?: string; guard?: boolean; points: number[] }[];
+}
 /** 파일에 적힌 열의 값(104차 — src/ifc/model/thermal.ts): 재질마다의 열전도율(W/(m·K))과, 요소마다의 열관류율(W/(m²·K)) · 밖에 쓰는 것인지(IsExternal) */
 export interface ThermalFacts {
   conductivity: { name: string; value: number }[];

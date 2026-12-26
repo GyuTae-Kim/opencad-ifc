@@ -193,8 +193,10 @@ export function boardMiddle({ paper, scale }: Pick<Placed, 'paper' | 'scale'>, t
 export function boardLeaf(placed: Placed, i: number, type: Type, info: SheetInfo, leaf?: readonly [number, number]): { sheet: Sheet; at: Leafed; among: Among } {
   const { paper, scale } = placed;
   const plan = placed.pages[i]!;
-  return { sheet: new Sheet(JoineryBoard.drawing(plan, info.unit.toMetre), info, type, plan), at: { paper, scale, plan }, among: { tones: [], rows: 0, middle: boardMiddle(placed, info.unit.toMetre), ...(leaf ? { leaf } : {}) } };
+  return { sheet: new Sheet(JoineryBoard.drawing(plan, info.unit.toMetre), info, type, plan), at: { paper, scale, plan }, among: { tones: matsOf(placed), rows: 0, middle: boardMiddle(placed, info.unit.toMetre), ...(leaf ? { leaf } : {}) } };
 }
+/** 표의 그림에서 칠을 가르는 이름들(106차 — 방화구획). 모든 쪽에서 같은 이름은 같은 칠이다. 이름은 그림에 적혀 있어 용지 아래에 따로 적지 않는다 */
+export const matsOf = ({ pages }: Placed): string[] => [...new Set(pages.flatMap((p) => (p.fills ?? []).flatMap((e) => (e.mat === undefined ? [] : [e.mat]))))].sort();
 const boardPage = (...of: Parameters<typeof boardLeaf>): Page => (({ sheet, at, among }) => sheet.page(at, among))(boardLeaf(...of));
 /** 바뀐 곳의 목록의 쪽들을 끝에(96차). before는 앞에 놓은 쪽의 수, total은 모든 쪽의 수 */
 export function* listPages(book: PdfBook, list: ChangeSheet | null, type: Type, paper: Paper, info: Omit<SheetInfo, 'title'>, before: number, total: number): Steps<void> {

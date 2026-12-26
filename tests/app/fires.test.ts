@@ -1,0 +1,138 @@
+/**
+ * 방화구획도(106차 — firebook.ts · firegauge.ts · firejobs.ts · firesheet.ts · ifc/model/fire.ts): 표(mm)에서 지은 작은 건물을 진짜 모델 워커로 읽고, 구획과 뚫린 데가 표에서 손으로 낸 답과 같은지. 무작위 견줌은 저장소에 넣지 않았다. 창은 firedesk.test.ts
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Counted, type CutHost } from '../../src/app/cutjobs';
+import { minutesOf, type FireSet } from '../../src/app/firebook';
+import { bareWalls, firesMade, issuesOf } from '../../src/app/firedlg';
+import { fireOf, fireSite, type FireFound, type FireSite } from '../../src/app/firejobs';
+import { FIRE_PEN, type FireBoard } from '../../src/app/firesheet';
+import { toEnd } from '../../src/app/plancut';
+import { compareTable } from '../../src/app/revise';
+import type { Revision } from '../../src/app/revision';
+import { formOf } from '../../src/app/setform';
+import { Visibility } from '../../src/app/visibility';
+import { box, fireIfc, type FireOpts, type FireThing } from './firehouse';
+import { opened, type Opened } from './modelcheck';
+
+const no = (): boolean => false;
+const all: Opened[] = [];
+afterAll(() => all.forEach((o) => o.c.dispose()));
+interface Site {
+  o: Opened;
+  host: CutHost;
+  site: FireSite;
+}
+async function siteOf(storeys: { name: string; z: number }[], things: FireThing[], opts: FireOpts = {}): Promise<Site> {
+  const o = await opened(fireIfc(storeys, things, opts));
+  all.push(o);
+  const host: CutHost = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
+  return { o, host, site: (await fireSite(host, no, new Counted(host)))! };
+}
+/** names는 방의 번호마다의 구획 */
+const solve = async ({ site }: Site, set: FireSet = {}, names: Record<string, string> = {}): Promise<FireFound> =>
+  (await fireOf(site, set, new Map(site.rooms.flatMap(({ room }) => (names[room.fact.number] ? [[room.id, names[room.fact.number]!] as const] : []))), no))!;
+/** 구획(방의 번호들과 넓이)과 뚫린 데와 닫히지 않은 벽을 한 줄씩 */
+function told({ site, solved }: FireFound): string[] {
+  const name = (i: number): string => site.rooms[i]!.room.fact.number;
+  return [
+    ...solved.parts.map((c) => `구획 ${c.rooms.map(name).sort().join('+')} ${c.area.toFixed(1)}`).sort(),
+    ...solved.breaches.map((b) => [b.kind, b.why ?? '', [b.a, b.b].map(name).sort().join('|'), b.ids[0] ? site.whom(b.ids[0]).name : '', b.need ? `<${b.need}` : '', b.gap === undefined ? '' : Math.round(b.gap * 1e3), b.area ? b.area.toFixed(2) : ''].filter((s) => s !== '').join(' ')).sort(),
+    ...solved.loose.map((l) => `열림 ${site.whom(l.wall).name} ${l.through.map(name).join('>')} ${l.by.map((x) => x.is).join('>')}`).sort(),
+  ];
+}
+/** 안쪽 4000 × 3000인 방 여섯이 2층에 셋씩 나란하고 벽은 200, 바닥판은 2800 ~ 3000. inset은 방 요소가 벽면에서 들어온 거리 */
+const house = (inset = 0): FireThing[] =>
+  [0, 1].flatMap((storey): FireThing[] => {
+    const wall = (name: string, x: number, y: number, w: number, d: number, more: Partial<FireThing> = {}): FireThing => ({ cls: 'WALL', storey, name, ring: box(x, y, w, d), ...more });
+    const pipe = (name: string, x: number, y: number, cls = 'PIPESEGMENT'): FireThing => ({ cls, storey, name, ring: box(x, y, 1200, 100), z: 2300, h: 100 });
+    const outer = [wall('S', -200, -200, 12800, 200), wall('N', -200, 3000, 12800, 200), wall('W', -200, 0, 200, 3000), wall('E', 12400, 0, 200, 3000)];
+    const rooms = [0, 1, 2].map((i): FireThing => ({ cls: 'SPACE', storey, name: `${storey + 1}0${i + 1}`, ring: box(i * 4200 + inset, inset, 4000 - 2 * inset, 3000 - 2 * inset), h: 2700 }));
+    const door = (x: number, name: string, more: object) => ({ cls: 'DOOR' as const, ring: box(x, 1000, 200, 900), z: 0, h: 2100, name, ...more });
+    return [
+      ...outer, ...rooms,
+      // 1층: P1은 60분(형식에만)이고 북쪽 끝이 50 모자란다. P2는 90분인데 300 낮고 빈 개구부가 났다. 2층: P1은 등급이 없고, P2는 등급이 있지만 구획이 아니라고 적혔다
+      ...(storey ? [wall('P1', 4000, 0, 200, 3000), wall('P2', 8200, 0, 200, 3000, { rate: 'REI 120', line: false })] : [
+        wall('P1', 4000, 0, 200, 2950, { typed: 'EI 60', holes: [door(4000, 'D1', { rate: 'EI2 30-C5' }), { cls: 'WINDOW', ring: box(4000, 2200, 200, 400), z: 1500, h: 600, name: 'W1' }] }),
+        wall('P2', 8200, 0, 200, 3000, { rate: '1-1/2 HR', h: 2500, holes: [door(8200, '', { cls: 'NONE' })] }),
+        pipe('관', 3500, 500), pipe('덕트', 7700, 500, 'DUCTSEGMENT'), { cls: 'DAMPER', storey, name: 'FD', pt: 'FIREDAMPER', ring: box(8250, 490, 100, 120), z: 2290, h: 120 },
+      ]),
+      { cls: 'SLAB', storey, name: '판', ring: box(-200, -200, 12800, 3400), z: 2800, h: 200, voids: storey ? [] : [box(500, 500, 2500, 1200), box(9000, 500, 400, 300)] },
+    ];
+  });
+const TWO = [{ name: '1층', z: 0 }, { name: '2층', z: 3000 }];
+// 101과 위층은 계단실의 뚫린 바닥으로 이어진다. 103의 위는 400 × 300만 뚫렸다
+const ANSWER = ['구획 101+201+202+203 48.0', '구획 102 12.0', '구획 103 12.0', 'door low 101|102 D1 <60', 'gap 101|102 50', 'hole 102|103 IfcOpeningElement', 'pass 101|102 관', 'short 102|103 P2 300', 'well 103|203 0.12', 'window none 101|102 W1 <60'];
+
+it('등급의 글에서 분을 읽고, 두 가지로 읽히는 글은 읽지 않는다', () => {
+  const texts: [string, number | undefined][] = [['REI 60', 60], ['EI2 30-C5', 30], ['EI120', 120], ['EI230', 30], ['F90-A', 90], ['T30-RS', 30], ['R 120 / EI 60', 60], ['1시간', 60], ['1시간 30분', 90], ['1.5시간', 90], ['60分', 60], ['1-1/2 HR', 90], ['1½ hr', 90], ['3/4 hr', 45], ['2 hours', 120], ['60/60/30', 30], ['120/-/-', 0], ['90', 90], ['없음', 0], ['N/A', 0], ['2', undefined], ['11/2 HR', undefined], ['1~2시간', undefined], ['30/60분', undefined], ['갑종', undefined]];
+  expect(texts.map(([s]) => [s, minutesOf(s)])).toEqual(texts);
+});
+
+describe('파일에서 방화구획을', () => {
+  let own: Site;
+  let found: FireFound;
+  beforeAll(async () => {
+    own = await siteOf(TWO, house());
+    found = await solve(own);
+  });
+  const made = (f = found): FireBoard => (firesMade(f, own.o.index.lengthUnit) as { board: FireBoard }).board;
+
+  it('등급이 적힌 벽을 따라 방을 묶고, 구획선에서 뚫린 데를 모두 찾는다', () => {
+    expect(told(found)).toEqual(ANSWER);
+    expect([...found.site.texts]).toEqual([['EI 60', 1], ['1-1/2 HR', 1], ['REI 120', 1], ['EI2 30-C5', 1]]);
+  });
+  it('방 요소를 벽면에서 들여 그리거나 벽 속까지 그렸고 돌린 피트 파일이어도 같다', async () => {
+    const [inner, sunk] = [await siteOf(TWO, house(15), { turn: 30, at: [250_000, 480_000, 12_000], unit: 'ft' }), await siteOf(TWO, house(-100))];
+    const bare = (l: string[]): string[] => l.map((s) => s.replace(/(구획 .*) [\d.]+$/, '$1'));
+    expect([bare(told(await solve(inner))), bare(told(await solve(sunk)))]).toEqual([bare(ANSWER), bare(ANSWER)]);
+  });
+  it('넣은 값과 견주고, 바닥판에 등급이 없으면 이어진 것으로 볼 수 있다', async () => {
+    const strict = told(await solve(own, { leaf: 30, wall: 120 }));
+    expect(strict.filter((s) => /^(door|window|weak)/.test(s))).toEqual(['weak low 101|102 P1 <120', 'weak low 102|103 P2 <120', 'window none 101|102 W1 <30']);
+    expect(told(await solve(own, { slabs: true }))[0]).toBe('구획 101+102+103+201+202+203 72.0');
+    // 읽는 법을 바꾸면: EI 60이 등급 없는 것이면 P1은 구획선이 아니다
+    expect(told(await solve(own, { texts: { 'EI 60': 0 } })).slice(0, 2)).toEqual(['구획 101+102+201+202+203 60.0', '구획 103 12.0']);
+  });
+  it('방에 붙인 구획의 이름이 앞서고, 그 구획선의 등급 없는 벽에 등급을 적으면 뚫린 데에서 빠진다', async () => {
+    const names = { 201: 'A', 202: 'B', 203: 'B' };
+    const before = await solve(own, {}, names);
+    const walls = bareWalls(made(before));
+    expect([told(before).filter((s) => s.startsWith('bare')), walls.map((id) => own.site.whom(id).name)]).toEqual([['bare 201|202 P1'], ['P1']]);
+    await own.o.c.edit({ c: 'cells', targets: walls, changes: [{ path: { set: 'Pset_WallCommon', prop: 'FireRating' }, value: 'EI 90', type: 'IFCLABEL', ids: walls, at: [0] }] });
+    const again = await solve({ ...own, site: (await fireSite(own.host, no, new Counted(own.host)))! }, {}, names);
+    await own.o.c.undo();
+    expect(told(again).filter((s) => s.startsWith('bare'))).toEqual([]);
+  });
+  it('표와 그림과 CSV와 이슈가 같은 것을 말하고, 넣은 값은 틀에 남는다', () => {
+    const board = made();
+    const [page] = toEnd(board.lay(FIRE_PEN, { w: board.width(FIRE_PEN), h: Infinity }))!;
+    const texts = page!.signs!.flatMap((s) => s.texts.map((t) => t.text));
+    expect([new Set(page!.fills!.map((f) => f.mat)).size, page!.fills!.length, page!.signs!.filter((s) => s.bold).length, ['구획의 뚫린 데', '방화구획 1', 'EI2 30-C5 (30분)', '필요한 등급 60분', '폭 50'].filter((s) => !texts.some((t) => t.includes(s)))]).toEqual([3, 6, 1, []]);
+    const rows = board.csv();
+    const kinds = rows.slice(1).map((r) => r[0]);
+    expect([rows.every((r) => r.length === rows[0]!.length), ['방화구획', '방', '구획의 뚫린 데'].map((k) => kinds.filter((x) => x === k).length)]).toEqual([true, [3, 6, 7]]);
+    const issues = issuesOf(board, new Map(found.site.solids.map((s) => [s.id, 'g'])), own.o.index.shift);
+    const door = issues.find((x) => x.title.includes('D1'))!;
+    expect([issues.length, door.title, door.description.split('\n')[1], door.box.map((v) => Math.round(v * 1e3))]).toEqual([7, '방화구획 · 구획선의 문 · D1 · 1층', 'EI2 30-C5 (30분) · 필요한 등급 60분', [3600, 950, 550, 4600, 1950, 1550]]);
+    expect(formOf({ name: '틀', plans: [], sides: [], cuts: [], tables: ['fires'], ticks: [], fire: { leaf: 30, wall: 'x', texts: { 갑종: 60 }, area: -1 } })?.fire).toEqual({ texts: { 갑종: 60 }, leaf: 30 });
+  });
+});
+
+it('앞 판과 견주면 새로 뚫린 데와 막힌 데와 방이 달라진 구획을 적는다', async () => {
+  const [now, was] = [await siteOf(TWO, house()), await siteOf(TWO, house().filter((x) => x.name !== '관').map((x) => (x.name === 'P2' && !x.storey ? { ...x, h: 2800 } : x.name === 'P1' && x.storey ? { ...x, rate: 'EI 60' } : x)))];
+  const rev = { host: was.host, counted: new Counted(was.host), pairs: new Map(), changed: { any: { now: new Set() } } } as unknown as Revision;
+  const got = (await compareTable('fires', now.host, new Counted(now.host), rev, now.o.index.lengthUnit, no))!;
+  expect(got.changes.map((c) => [c.key, c.how.split(' · ').filter((s) => /^(더해진|빠진) 것/.test(s)).sort()])).toEqual([
+    ['구획의 뚫린 데', ['더해진 것: 배관과 덕트의 관통', '더해진 것: 윗바닥에 닿지 않는 벽']],
+    ['방화구획', ['더해진 것: 101, 201, 202, 203 48 m²', '빠진 것: 101, 201 24 m²', '빠진 것: 202, 203 24 m²']],
+  ]);
+});
+
+it('한 토막만 등급이 없는 벽은 구획을 잇고, 어디로 이어지는지 말한다. 벽선의 기둥은 잇지 않는다', async () => {
+  const wall = (name: string, x: number, y: number, w: number, d: number, rate?: string): FireThing => ({ cls: 'WALL', storey: 0, name, ring: box(x, y, w, d), ...(rate ? { rate } : {}) });
+  const outer = [wall('S', -200, -200, 12800, 200), wall('N', -200, 3000, 12800, 200), wall('W', -200, 0, 200, 3000), wall('E', 12400, 0, 200, 3000)];
+  const rooms = [0, 1, 2].map((i): FireThing => ({ cls: 'SPACE', storey: 0, name: `10${i + 1}`, ring: box(i * 4200, 0, 4000, 3000), h: 2700 }));
+  const own = await siteOf([{ name: '1층', z: 0 }], [...outer, ...rooms, wall('P1', 4000, 0, 200, 1200, 'EI 60'), wall('X', 4000, 1200, 200, 1800), wall('P2', 8200, 0, 200, 1200, 'EI 60'), { cls: 'COLUMN', storey: 0, name: 'C', ring: box(8100, 1200, 400, 400) }, wall('P3', 8200, 1600, 200, 1400, 'EI 60')]);
+  expect(told(await solve(own))).toEqual(['구획 101+102 24.0', '구획 103 12.0', '열림 P1 101>102 bare']);
+});

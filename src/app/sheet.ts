@@ -322,7 +322,7 @@ export class Sheet {
   }
   /** 테두리와 표제란, 도면 아래의 이름들만(87차 — DXF의 배치에도 같은 것을 적는다) */
   border(page: Page | Scribe, at: Leafed, among?: Among): void {
-    this.frame(page, at, among?.tones ?? this.mats, among?.leaf);
+    this.frame(page, at, among?.tones ?? this.mats, among?.leaf, among?.rows === 0);
   }
   /** 도면을 놓는 자리: 종이에서의 가운데와 크기(mm), 그 가운데에 놓이는 도면의 점, 도면 단위 하나의 종이 길이(mm) */
   seat(at: Leafed, among?: Among): { x: number; y: number; w: number; h: number; middle: readonly [number, number]; mm: number } {
@@ -452,7 +452,7 @@ export class Sheet {
   }
 
   /** 테두리 · 표제란 · 파일과 재질의 이름 */
-  private frame(page: Page | Scribe, { paper, scale }: Pick<Laid, 'paper' | 'scale'>, tones: readonly string[], leaf?: Among['leaf']): void {
+  private frame(page: Page | Scribe, { paper, scale }: Pick<Laid, 'paper' | 'scale'>, tones: readonly string[], leaf?: Among['leaf'], nameless = false): void {
     const { type, info } = this;
     const [x1, y0] = [paper.w - EDGE, EDGE];
     const [left, top, half] = [x1 - TITLE[0], y0 + TITLE[1], y0 + TITLE[1] / 2];
@@ -488,7 +488,7 @@ export class Sheet {
     if (info.more) this.more(page, paper, info.more, left, top);
     const roof = top + (paper.foot ?? 0);
     const { w } = Sheet.area(paper, 0);
-    legendOf(type, this.names, paper).forEach(({ i, x: at, row }) => {
+    legendOf(type, nameless ? [] : this.names, paper).forEach(({ i, x: at, row }) => {
       const file = this.files[i];
       const mat = this.names[i]!;
       const [u, v] = [EDGE + INSET + at, roof + INSET + row * ROW];

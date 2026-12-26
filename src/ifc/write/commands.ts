@@ -4,6 +4,7 @@
  * 속성 세트는 여러 요소가 함께 쓰는 일이 흔하다(IfcRelDefinesByProperties 하나에 요소 여럿, 타입의 HasPropertySets).
  * 고르지 않은 요소의 값까지 바뀌지 않게, 세트를 쓰는 개체가 모두 대상일 때만 제자리에서 고치고
  * 아니면 대상만 새 세트(속성 사본 포함)와 새 관계로 옮긴다(쓸 때 베끼기). 옛 관계에서 대상을 빼고, 비면 관계를 지운다.
+ * 갈라 새로 단 세트는 관계의 번호가 뒤라, 한 요소에 이름이 같은 세트가 둘이면 다른 세트의 값이 앞으로 온다. 그런 요소에는 세트들을 앞의 차례대로 다시 단다(105차 표, 106차 속성 칸 — keepOrder).
  * 속성 개체(IfcPropertySingleValue)도 다른 세트가 함께 쓰면 제자리에서 고치지 않고 새 속성으로 바꿔 끼운다.
  *
  * 원본에서 온 속성 개체는 세트에서 빠져도 지우지 않는다. 다른 개체(복합 속성·의존 관계 등)가 가리킬 수 있는데
@@ -112,7 +113,7 @@ export class Ctx {
   }
 }
 
-function push(m: Map<ExpressId, ExpressId[]>, k: ExpressId, v: ExpressId): void {
+function push<K>(m: Map<K, ExpressId[]>, k: K, v: ExpressId): void {
   let l = m.get(k);
   if (!l) m.set(k, (l = []));
   if (!l.includes(v)) l.push(v);
@@ -319,29 +320,106 @@ function clonePset(ctx: Ctx, p: ExpressId, edit: PsetEdit): ExpressId {
   return newPset(ctx, v.attrRaw(p, 'Name') ?? '$', v.attrRaw(p, 'Description') ?? '$', props);
 }
 
+type Member = (r: ExpressId, id: ExpressId) => boolean;
+/** 관계 r이 개체 id에 거는지. 5,000개가 관계 하나를 함께 쓰면 요소마다 그 목록을 훑는 일이 수의 제곱이 되므로 관계마다 한 번만 읽는다(읽은 뒤에 고친 것은 모른다) */
+export function memberIn(v: ModelView): Member {
+  const members = new Map<ExpressId, ReadonlySet<ExpressId>>();
+  return (r, id) => (members.get(r) ?? members.set(r, new Set(refsOf(v.attr(r, 'RelatedObjects')))).get(r)!).has(id);
+}
+
+/** 개체에 관계로 단 세트들을 관계의 번호 차례로: 읽는 쪽(model/psets.ts)이 앞의 것을 먼저 본다 */
+export function orderOf(v: ModelView, id: ExpressId, has: Member): ExpressId[] {
+  const rels = v.relationsOf(id, REL_PROPS).filter((r) => has(r, id));
+  return [...rels].sort((a, b) => a - b).flatMap((r) => defsOf(v, r));
+}
+
+/** 한 개체에 단 세트들의 차례와, 그 가운데 이름이 같은 것들 */
+export interface Twins {
+  all: ExpressId[];
+  groups: ExpressId[][];
+}
+/** 개체들에서 이름(대소문자 무시)이 같은 세트가 둘 이상인 것과, 그 개체에 단 세트들의 지금 차례 */
+export function twinSets(v: ModelView, ids: Iterable<ExpressId>, has = memberIn(v)): Map<ExpressId, Twins> {
+  const titles = new Map<ExpressId, string>();
+  const titled = (p: ExpressId): string => titles.get(p) ?? titles.set(p, v.isA(p, PSET) ? (textOf(v.attr(p, 'Name')) ?? '').toLowerCase() : '').get(p)!;
+  const out = new Map<ExpressId, Twins>();
+  for (const id of ids) {
+    const all = orderOf(v, id, has);
+    const by = new Map<string, ExpressId[]>();
+    for (const p of all) if (titled(p)) push(by, titled(p), p);
+    const groups = [...by.values()].filter((l) => l.length > 1);
+    if (groups.length) out.set(id, { all, groups });
+  }
+  return out;
+}
+
+/**
+ * 이름이 같은 세트들이 앞의 차례(twins)를 잃었으면 세트들을 그 차례대로 다시 단다. now는 세트가 그 개체에서 무엇이 되었는지(그대로면 저 자신, 없어졌으면 0).
+ * 한 관계가 세트 여럿을 달 수 있어(IFC4), 하나를 떼면 그 관계의 다른 세트도 뒤로 간다. 그래서 어긋난 것부터 끝까지, 그 뒤의 것과 관계를 나눠 쓰는 앞의 세트까지 차례대로 다시 단다. 일의 양: 개체마다 단 세트의 수, 차례가 같은 개체끼리 관계 하나
+ */
+export function keepOrder(ctx: Ctx, twins: ReadonlyMap<ExpressId, Twins>, now: (id: ExpressId, p: ExpressId) => ExpressId): void {
+  const { v } = ctx;
+  const has = memberIn(v);
+  const same = new Map<string, { sets: ExpressId[]; ids: ExpressId[] }>();
+  for (const [id, { all, groups }] of twins) {
+    const own = orderOf(v, id, has);
+    const want = all.map((p) => now(id, p));
+    let from = want.length;
+    for (const l of groups) {
+      const mine = l.map((p) => now(id, p)).filter((p) => p);
+      const have = own.filter((p) => mine.includes(p));
+      const at = mine.findIndex((p, i) => p !== have[i]);
+      if (at >= 0) from = Math.min(from, want.indexOf(mine[at]!));
+    }
+    if (from === want.length) continue;
+    const shared = v.relationsOf(id, REL_PROPS).flatMap((r) => (has(r, id) ? [defsOf(v, r).map((p) => want.indexOf(p)).filter((i) => i >= 0)] : [])).filter((l) => l.length > 1);
+    for (let was = -1; was !== from; ) {
+      was = from;
+      for (const l of shared) if (l.some((i) => i >= from)) from = l.reduce((m, i) => Math.min(m, i), from);
+    }
+    const sets = want.slice(from).filter((p) => p);
+    const key = sets.join();
+    (same.get(key) ?? same.set(key, { sets, ids: [] }).get(key)!).ids.push(id);
+  }
+  for (const { sets, ids } of same.values())
+    for (const p of sets) {
+      untie(ctx, p, new Set(ids), psetUsers(ctx, p).rels);
+      newRelProps(ctx, ids, p);
+    }
+}
+
+/** 개체들을 관계 rels(세트 p를 단 것들)에서 뗀다. 뗀 것들을 준다 */
+export function untie(ctx: Ctx, p: ExpressId, ids: ReadonlySet<ExpressId>, rels: readonly ExpressId[]): Set<ExpressId> {
+  const { b, v } = ctx;
+  const gone = new Set<ExpressId>();
+  for (const r of rels) {
+    const list = refsOf(v.attr(r, 'RelatedObjects'));
+    const out = list.filter((id) => ids.has(id));
+    if (!out.length) continue;
+    // 세트 여럿을 한 관계로 단 것(IFC4 IfcPropertySetDefinitionSet)은 대상을 빼면 다른 세트까지 떨어지므로 그 세트들을 새 관계로 다시 단다
+    const others = defsOf(v, r).filter((q) => q !== p);
+    if (out.length < list.length) b.setAttr(r, 'RelatedObjects', refListRaw(list.filter((id) => !ids.has(id))));
+    else b.remove(r);
+    for (const q of others) newRelProps(ctx, out, q);
+    for (const id of out) gone.add(id);
+  }
+  return gone;
+}
+
 /** 대상들을 세트 p에서 떼고 p2(있으면)에 단다 */
 function detach(ctx: Ctx, hs: readonly Holder[], p: ExpressId, users: Users, p2: ExpressId): void {
   const { b, v } = ctx;
   const ids = new Set(hs.map((h) => h.id));
-  const moved = new Set<ExpressId>();
-  for (const r of users.rels) {
-    const list = refsOf(v.attr(r, 'RelatedObjects'));
-    const out = list.filter((x) => ids.has(x));
-    if (!out.length) continue;
-    for (const x of out) moved.add(x);
-    // 세트 여럿을 한 관계로 단 것(IFC4 IfcPropertySetDefinitionSet)은 대상을 빼면 다른 세트까지 떨어지므로 그 세트들을 새 관계로 다시 단다
-    const others = defsOf(v, r).filter((q) => q !== p);
-    if (out.length < list.length) b.setAttr(r, 'RelatedObjects', refListRaw(list.filter((x) => !ids.has(x))));
-    else b.remove(r);
-    for (const q of others) newRelProps(ctx, out, q);
-  }
-  const occ = hs.map((h) => h.id).filter((id) => moved.has(id));
+  const twins = twinSets(v, ids);
+  const moved = untie(ctx, p, ids, users.rels);
+  const occ = [...ids].filter((id) => moved.has(id));
   if (p2 && occ.length) newRelProps(ctx, occ, p2);
   for (const h of hs) {
     if (h.kind !== 'type' || !users.types.has(h.id)) continue;
     const next = refsOf(v.attr(h.id, 'HasPropertySets')).flatMap((x) => (x === p ? (p2 ? [p2] : []) : [x]));
     b.setAttr(h.id, 'HasPropertySets', next.length ? refListRaw(next) : '$');
   }
+  keepOrder(ctx, twins, (id, q) => (q === p && moved.has(id) ? p2 : q));
 }
 
 /** 새 세트 p를 대상들에 단다 */

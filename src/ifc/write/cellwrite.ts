@@ -16,16 +16,18 @@ import type { RawArg } from '../../contracts/edit';
 import {
   buildClassReference,
   type Ctx,
-  defsOf,
   dropOrphanProp,
   findClassification,
   findPset,
   type Holder,
   idAttrName,
+  keepOrder,
+  memberIn,
   needed,
   newProp,
   newPset,
   newRelProps,
+  orderOf,
   propNamed,
   psetsOf,
   psetUsers,
@@ -33,12 +35,13 @@ import {
   putFor,
   rawValues,
   REL_CLASS,
-  REL_PROPS,
   sameValue,
   SHAPE,
   shapeCells,
   STRING_ATTRS,
+  twinSets,
   unitsAt,
+  untie,
 } from './commands';
 import { buildArgs } from './view';
 import { optStrRaw, refListRaw, refRaw, strRaw } from './encode';
@@ -71,9 +74,7 @@ export function writeCells(ctx: Ctx, changes: readonly CellChange[]): void {
     else m.set(h.id, { h, puts: [put] });
     done++;
   };
-  /** 관계마다의 대상. 5,000개가 관계 하나를 함께 쓰면 요소마다 그 목록을 훑는 일이 수의 제곱이 된다 */
-  const members = new Map<ExpressId, ReadonlySet<ExpressId>>();
-  const has = (r: ExpressId, id: ExpressId): boolean => (members.get(r) ?? members.set(r, new Set(refsOf(v.attr(r, 'RelatedObjects')))).get(r)!).has(id);
+  const has = memberIn(v);
   // 먼저 모두 읽고 나서 쓴다
   for (const ch of changes) {
     const { path } = ch;
@@ -95,7 +96,7 @@ export function writeCells(ctx: Ctx, changes: readonly CellChange[]): void {
         if (!v.has(id)) throw new EditError('target.missing', `#${id} 개체가 없습니다`, id);
         const h: Holder = { kind: v.isA(id, 'IFCTYPEOBJECT') ? 'type' : 'occ', id };
         let mine = own.get(id);
-        if (!mine) own.set(id, (mine = new Set(h.kind === 'type' ? psetsOf(v, h) : orderOf(ctx, id, has))));
+        if (!mine) own.set(id, (mine = new Set(h.kind === 'type' ? psetsOf(v, h) : orderOf(v, id, has))));
         const p = mine.has(ch.at[i]!) ? ch.at[i]! : findPset(v, h, path.set, path.prop);
         const x = p ? propNamed(v, p, path.prop) : 0;
         if (!x) {
@@ -119,27 +120,10 @@ export function writeCells(ctx: Ctx, changes: readonly CellChange[]): void {
       }
     });
   }
-  /** 이름이 같은 세트가 둘인 요소들: 그 세트들의 차례 */
-  const twins = new Map<ExpressId, ExpressId[][]>();
-  for (const id of new Set([...sets.values()].flatMap((at) => [...at.values()].flatMap((w) => (w.h.kind === 'occ' ? [w.h.id] : []))))) {
-    const by = new Map<string, ExpressId[]>();
-    for (const p of own.get(id)!) if (titled(p)) push(by, titled(p), p);
-    const more = [...by.values()].filter((l) => l.length > 1);
-    if (more.length) twins.set(id, more);
-  }
+  const twins = twinSets(v, new Set([...sets.values()].flatMap((at) => [...at.values()].flatMap((w) => (w.h.kind === 'occ' ? [w.h.id] : [])))), has);
   const copies = new Map<ExpressId, Map<ExpressId, ExpressId>>();
   for (const [p, at] of sets) for (const [id, copy] of rewrite(ctx, p, at)) if (twins.has(id)) (copies.get(id) ?? copies.set(id, new Map()).get(id)!).set(p, copy);
-  for (const [id, groups] of twins)
-    for (const l of groups) {
-      const want = l.map((p) => copies.get(id)?.get(p) ?? p);
-      const now = orderOf(ctx, id).filter((p) => want.includes(p));
-      const from = want.findIndex((p, i) => p !== now[i]);
-      if (from < 0) continue;
-      for (const p of want.slice(from)) {
-        untie(ctx, p, new Set([id]));
-        newRelProps(ctx, [id], p);
-      }
-    }
+  keepOrder(ctx, twins, (id, p) => copies.get(id)?.get(p) ?? p);
   for (const { name, at } of fresh.values()) {
     const same = new Map<string, Work[]>();
     // 요소들은 값이 같으면 새 세트 하나를 함께 쓰고, 형식에는 하나씩 단다
@@ -162,30 +146,6 @@ function emptied({ v }: Ctx, x: ExpressId, base: Put): Put {
   if (!v.isA(x, cls)) throw new EditError('prop.kind', `#${x} ${v.typeName(x)}는 값의 종류가 달라 고칠 수 없습니다`, x);
   if (base.shape === 'range' || (base.shape !== 'one' && !v.attrDef(x, at)?.optional)) throw new EditError('value.empty', '이 속성은 값이 하나 이상 있어야 합니다', x);
   return base;
-}
-
-/** 요소에 단 세트들을 관계의 번호 차례로: 읽는 쪽(model/psets.ts)이 앞의 것을 먼저 본다 */
-function orderOf({ v }: Ctx, id: ExpressId, has = (r: ExpressId, id: ExpressId): boolean => refsOf(v.attr(r, 'RelatedObjects')).includes(id)): ExpressId[] {
-  const rels = v.relationsOf(id, REL_PROPS).filter((r) => has(r, id));
-  return [...rels].sort((a, b) => a - b).flatMap((r) => defsOf(v, r));
-}
-
-/** 요소들을 세트 p에서 뗀다. 뗀 것들을 준다 */
-function untie(ctx: Ctx, p: ExpressId, ids: ReadonlySet<ExpressId>, rels: readonly ExpressId[] = psetUsers(ctx, p).rels): Set<ExpressId> {
-  const { b, v } = ctx;
-  const gone = new Set<ExpressId>();
-  for (const r of rels) {
-    const list = refsOf(v.attr(r, 'RelatedObjects'));
-    const out = list.filter((id) => ids.has(id));
-    if (!out.length) continue;
-    // 세트 여럿을 한 관계로 단 것은, 떠나는 요소에 다른 세트들을 새 관계로 다시 단다
-    const others = defsOf(v, r).filter((q) => q !== p);
-    if (out.length < list.length) b.setAttr(r, 'RelatedObjects', refListRaw(list.filter((id) => !ids.has(id))));
-    else b.remove(r);
-    for (const q of others) newRelProps(ctx, out, q);
-    for (const id of out) gone.add(id);
-  }
-  return gone;
 }
 
 /** 세트 p를 단 자리들(at)의 고친 것을 적는다. 사본으로 옮긴 자리마다 그 사본을 준다 */

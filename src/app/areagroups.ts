@@ -32,9 +32,9 @@ type Kept = [guid: string, spot: string, group: string];
 type Store = [project: string, rooms: Kept[]][];
 const spotOf = ({ floor, number, name }: GroupRoom): string => JSON.stringify([floor, number, name]);
 
-function read(): Store {
+function read(key: string): Store {
   try {
-    const x: unknown = JSON.parse(safeLocalStorage()?.getItem(KEY) ?? '[]');
+    const x: unknown = JSON.parse(safeLocalStorage()?.getItem(key) ?? '[]');
     return Array.isArray(x) ? x.filter((e): e is Store[number] => Array.isArray(e) && typeof e[0] === 'string' && Array.isArray(e[1]) && e[1].every((k: unknown) => Array.isArray(k) && k.length === 3 && k.every((v) => typeof v === 'string'))) : [];
   } catch {
     return [];
@@ -54,7 +54,7 @@ const spotKey = (spot: string): string => {
 export async function keptGroups({ client, index }: Pick<CutHost, 'client' | 'index'>): Promise<(readonly [spot: string, group: string])[]> {
   const { guids } = client as Partial<Pick<ModelClient, 'guids'>>;
   const project = guids ? await projectOf(index, (ids) => guids.call(client, ids)) : '';
-  return project ? (read().find(([p]) => p === project)?.[1] ?? []).map(([, spot, group]) => [spot, group] as const) : [];
+  return project ? (read(KEY).find(([p]) => p === project)?.[1] ?? []).map(([, spot, group]) => [spot, group] as const) : [];
 }
 /** 적힌 묶음을 이 파일의 방에. 층 · 번호 · 이름이 같은 방이 여럿이면, 적힌 것도 같은 수이고 묶음이 모두 같을 때만 붙인다 */
 export function keptIn(rooms: readonly GroupRoom[], groups: readonly (readonly [spot: string, group: string])[]): { of: Map<ExpressId, string>; lost: string[]; twice: string[] } {
@@ -81,8 +81,10 @@ export class RoomGroups {
   private constructor(
     readonly rooms: readonly GroupRoom[],
     private readonly project: string,
+    /** 무엇의 묶음인지(106차 — 방화구획의 이름은 넓이의 묶음과 따로 둔다) */
+    private readonly key = KEY,
   ) {
-    const kept = read().find(([p]) => p === project && p)?.[1] ?? [];
+    const kept = read(key).find(([p]) => p === project && p)?.[1] ?? [];
     const byGuid = new Map(kept.map((k) => [k[0], k[2]]));
     const spots = (l: readonly string[]): Set<string> => new Set(l.filter((s, _, all) => all.indexOf(s) === all.lastIndexOf(s)));
     const [mine, theirs] = [spots(rooms.map(spotOf)), spots(kept.map((k) => k[1]))];
@@ -93,14 +95,16 @@ export class RoomGroups {
     }
   }
   /** 잰 방들과 기억해 둔 묶음. 겹친 파일의 방은 GlobalId 없이 층과 번호와 이름으로 기억한다 */
-  static async open({ client, index }: CutHost, found: AreasFound): Promise<RoomGroups> {
+  static open(host: CutHost, found: AreasFound): Promise<RoomGroups> {
+    return RoomGroups.of(host, found.floors.flatMap((f) => f.rooms.map(({ room, area }) => ({ id: room.id, floor: f.floor.name, number: room.fact.number, name: room.fact.name, area }))), KEY);
+  }
+  static async of({ client, index }: CutHost, list: readonly Omit<GroupRoom, 'guid'>[], key: string): Promise<RoomGroups> {
     const { guids } = client as Partial<Pick<ModelClient, 'guids'>>;
     const ask = (ids: Uint32Array): Promise<string[]> => (guids ? guids.call(client, ids) : Promise.resolve([...ids].map(() => '')));
-    const list = found.floors.flatMap((f) => f.rooms.map(({ room, area }) => ({ id: room.id, floor: f.floor.name, number: room.fact.number, name: room.fact.name, area })));
     const own = list.filter((r) => !fileOf(r.id));
     const [project, got] = await Promise.all([projectOf(index, ask), ask(Uint32Array.from(own, (r) => ownId(r.id))).catch(() => [])]);
     const by = new Map(own.map((r, i) => [r.id, got[i] ?? '']));
-    return new RoomGroups(list.map((r) => ({ ...r, guid: by.get(r.id) ?? '' })), project);
+    return new RoomGroups(list.map((r) => ({ ...r, guid: by.get(r.id) ?? '' })), project, key);
   }
   /** 쓰고 있는 묶음의 이름들 */
   get names(): string[] {
@@ -114,12 +118,12 @@ export class RoomGroups {
     const mine = this.rooms.flatMap((r): Kept[] => ((g) => (g ? [[r.guid, spotOf(r), g]] : []))(this.of.get(r.id)));
     // 지금 파일에 없는 방(겹치지 않은 파일의 것, 다른 판의 것)에 적어 둔 것은 그대로 둔다
     const [guids, spots] = [new Set(this.rooms.map((r) => r.guid).filter(Boolean)), new Set(this.rooms.map(spotOf))];
-    const store = read();
+    const store = read(this.key);
     const old = (store.find(([p]) => p === this.project)?.[1] ?? []).filter(([g, s]) => !guids.has(g) && !spots.has(s));
     const next: Store = [...store.filter(([p]) => p !== this.project), ...(mine.length || old.length ? [[this.project, [...old, ...mine]] as Store[number]] : [])].slice(-MOST);
     try {
       const to = safeLocalStorage();
-      to?.setItem(KEY, JSON.stringify(next));
+      to?.setItem(this.key, JSON.stringify(next));
       return !!to;
     } catch {
       return false;

@@ -19,7 +19,7 @@ import type { DrawingCounts } from './dxf';
 import { fmtCount } from './format';
 import { IndexSheet, type IndexRow } from './indexsheet';
 import { DxfBook, type SetPage } from './dxfset';
-import { boardLeaf, boardMiddle, joineryMade, type Made, type Placed } from './joinerydlg';
+import { boardLeaf, boardMiddle, joineryMade, matsOf, type Made, type Placed } from './joinerydlg';
 import { PdfBook } from './pdf';
 import type { PlanCut } from './plancut';
 import { roomsMade } from './roomdlg';
@@ -46,6 +46,8 @@ import type { MoldSet } from './moldbook';
 import { moldsMade } from './molddlg';
 import { planBound } from './plandlg';
 import { inspectBound } from './inspectdlg';
+import { firesBound } from './firedlg';
+import type { FireSet } from './firebook';
 import { thermBound } from './thermdlg';
 import type { ThermSet } from './thermbook';
 import { moldName } from './moldname';
@@ -75,6 +77,7 @@ export const TABLES: readonly { which: Which; no: string; name: string; scaled: 
   { which: 'plan', no: 'A-612', name: '공정표', scaled: false, off: true },
   { which: 'inspect', no: 'A-613', name: '현장 점검표', scaled: false, off: true },
   { which: 'therm', no: 'A-614', name: '열관류율 표', scaled: false, off: true },
+  { which: 'fires', no: 'A-615', name: '방화구획도', scaled: true, off: true },
 ];
 const INDEX = 'A-001';
 /** 바뀐 곳의 목록(90차) */
@@ -137,6 +140,8 @@ export interface SetValues {
   molds?: MoldSet;
   /** 열관류율 표에 넣은 값(104차) */
   therm?: ThermSet;
+  /** 방화구획도에 넣은 값(106차) */
+  fire?: FireSet;
   /** 방의 [층 · 번호 · 이름]과 묶음 */
   groups?: readonly (readonly [spot: string, group: string])[];
 }
@@ -234,9 +239,10 @@ export class DrawSet {
     this.counted.holeSet = values.holes;
     this.counted.moldSet = values.molds;
     this.counted.thermSet = values.therm;
+    this.counted.fireSet = values.fire;
     this.counted.prices = values.prices;
     this.compared.clear();
-    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks', 'holes', 'molds', 'plan', 'therm'] as const) {
+    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks', 'holes', 'molds', 'plan', 'therm', 'fires'] as const) {
       this.made.delete(which);
       for (const key of [...this.laid.keys()]) if (key.startsWith(`${which} `)) this.laid.delete(key);
     }
@@ -275,7 +281,7 @@ export class DrawSet {
     const known = this.made.get(which);
     if (known) return known;
     const made =
-      which === 'holes' ? await holesBound(counted, unit, host.over, stopped) : which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.billed(stopped), unit, host.over, values.prices) : which === 'plan' ? await planBound(host, counted, unit, stopped, values.prices) : which === 'therm' ? await thermBound(counted, unit, stopped) : which === 'inspect' ? await inspectBound(host, counted, this.file, stopped) : which === 'molds' ? moldsMade(await counted.molds(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host.over, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
+      which === 'fires' ? await firesBound(counted, unit, host.over, stopped) : which === 'holes' ? await holesBound(counted, unit, host.over, stopped) : which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.billed(stopped), unit, host.over, values.prices) : which === 'plan' ? await planBound(host, counted, unit, stopped, values.prices) : which === 'therm' ? await thermBound(counted, unit, stopped) : which === 'inspect' ? await inspectBound(host, counted, this.file, stopped) : which === 'molds' ? moldsMade(await counted.molds(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host.over, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
     // 그만둔 것은 기억하지 않는다
     if (stopped()) return null;
     if (made && !('why' in made) && made.empty) return { why: made.empty };
@@ -502,7 +508,9 @@ export class DrawSet {
   *dxf(pack: SetPlaced, set: SheetSet, date: string, watch: Watch): Steps<Blob> {
     const { laid, tables, order } = pack;
     const { toMetre } = this.unit;
-    const book = new DxfBook(toMetre, set.mats(laid.leaves), laid.scale, [
+    // 표의 그림에도 칠을 가르는 이름이 있다(106차 — 방화구획)
+    const mats = [...new Set([...set.mats(laid.leaves), ...tables.flatMap((x) => matsOf(x.placed))])].sort();
+    const book = new DxfBook(toMetre, mats, laid.scale, [
       ...order.flatMap((u) => {
         const l = laid.leaves[u];
         if (l) return [{ row: l.stack === undefined ? 1 : 0, middle: laid.middles.get(l.stack ?? l)!, paper: laid.paper, scale: laid.scale }];

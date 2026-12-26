@@ -140,6 +140,10 @@ it('층을 빼도 같은 층은 같은 번호이고, 없는 층과 평면에 번
   const areas = await bind([], ['areas']);
   // 넓이 표(91차): 칠한 넓이와 파선도 DXF의 배치에서 PDF와 같은 자리다
   expect([areas.names, (await areas.dxf()).layouts.flatMap((l, i) => unlike(areas.pages[i]!, l, (t) => areas.set.type.wide(t)).bad), words(areas.pages[1]!)]).toEqual([['A-001 도면 목록', 'A-606 넓이 표'], [], expect.arrayContaining(['바깥 면', '중심선', '안쪽 면'])]);
+  // 방화구획도(106차): 표의 그림에도 칠을 가르는 이름이 있다. DXF에서는 구획마다의 도면층이다
+  const fires = await bind([], ['fires']);
+  const cut = await fires.dxf();
+  expect([fires.names, cut.layouts.flatMap((l, i) => unlike(fires.pages[i]!, l, (t) => fires.set.type.wide(t)).bad), words(fires.pages[1]!).includes('방화구획 1')]).toEqual([['A-001 도면 목록', 'A-615 방화구획도'], [], true]);
   // 물량 내역서(93차)는 어느 표의 번호인지 말하고, 줄로 적은 표라 축척이 없다
   const bill = await bind([], ['walls', 'bill']);
   expect([bill.names, (await bill.dxf()).layouts.flatMap((l, i) => unlike(bill.pages[i]!, l, (t) => bill.set.type.wide(t)).bad), words(bill.pages[0]!).includes('물량 내역서(A-607)의 번호는 이 표들의 번호입니다: 벽 종류표(A-603)'), cell(bill.pages[2]!, '축척')]).toEqual([['A-001 도면 목록', 'A-603 벽 종류표', 'A-607 물량 내역서'], [], true, '-']);
@@ -177,5 +181,5 @@ it('줄이 많은 목록은 여러 쪽이고, 어느 쪽에도 넘치지 않는�
   // 테두리(10)와 표제란(17)과 여백(3) 안
   expect([sheet.pages.length > 1, links.map((l) => l.to), links.every(({ box: [x0, y0, x1, y1] }) => x0 >= 13 && y0 >= 30 - 1e-6 && x1 <= paper.w - 13 + 1e-6 && y1 <= paper.h - 13 + 1e-6)]).toEqual([true, rows.map((_, i) => i + 5), true]);
   expect([links[7]!.box[3] - links[7]!.box[1] > 2 * (links[6]!.box[3] - links[6]!.box[1]), made.at(-1)!.text.includes('(65 ~ 67) Tj')]).toEqual([true, true]);
-  expect(TABLES.map((t) => t.no)).toEqual(['A-401', 'A-402', 'A-501', 'A-601', 'A-602', 'A-603', 'A-604', 'A-605', 'A-606', 'A-607', 'A-608', 'A-609', 'A-610', 'A-611', 'A-612', 'A-613', 'A-614']);
+  expect(TABLES.map((t) => t.no)).toEqual(['A-401', 'A-402', 'A-501', 'A-601', 'A-602', 'A-603', 'A-604', 'A-605', 'A-606', 'A-607', 'A-608', 'A-609', 'A-610', 'A-611', 'A-612', 'A-613', 'A-614', 'A-615']);
 });

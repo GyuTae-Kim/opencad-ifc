@@ -20,6 +20,8 @@ import { readPrices } from './billprices';
 import { decksMade } from './deckdlg';
 import { servicesMade } from './servicedlg';
 import { pacer, type DrawingCounts } from './dxf';
+import { readFire, readRating } from './firebook';
+import { FireBoard } from './firesheet';
 import { fmtNum } from './format';
 import { framesMade } from './framedlg';
 import { readHoles } from './holebook';
@@ -54,7 +56,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'inspect' | 'therm';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'inspect' | 'therm' | 'fires';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -152,6 +154,12 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const got = await both((c) => ((c.thermSet = set), c.therms(stopped)));
     return got && thermDiff(...got);
   }
+  if (which === 'fires') {
+    // 두 판의 등급을 같은 법으로 읽는다
+    const set = counted.fireSet ?? readFire();
+    const got = await both((c) => ((c.fireSet = set), c.fires(stopped)));
+    return got && fireDiff(got.map((f) => new FireBoard(f, unit, [], (text) => readRating(text, set))) as [FireBoard, FireBoard]);
+  }
   if (which === 'plan') {
     const plan = counted.planning;
     const book = counted.prices ?? readPrices();
@@ -209,6 +217,18 @@ function holeDiff(now: HoleBoard | null, was: HoleBoard | null, pairs: ReadonlyM
   return { changes: [...[...cells].map(([k, { what, list }]) => ({ key: k, what, how: list.join(' · ') })), ...gone], renamed: [] };
 }
 
+/** 방화구획도(106차): 새로 뚫린 데와 막힌 데(갈래와 부재의 이름과 두 방의 번호로 짝짓는다), 방들이 달라진 구획. 구획은 이름이 아니라 거기 든 방으로 짝짓는다: 번호는 앞의 구획이 하나 늘면 밀린다 */
+function fireDiff([now, was]: readonly [FireBoard, FireBoard]): Compared {
+  const spots = (b: FireBoard): string[] => b.lines.map(({ b: x }) => [b.kind(x), x.ids[0] ? b.name(x.ids[0]) : '', [x.a, x.b].map((i) => b.room(i)).sort().join(' - '), b.why(x)].filter(Boolean).join(' · '));
+  const parts = (b: FireBoard): string[] => b.found.solved.parts.map((p) => `${p.rooms.map((i) => b.room(i)).sort().join(', ')} ${fmtNum(Number(p.area.toFixed(2)))} m²`);
+  const diff = (of: (b: FireBoard) => string[], what: string): Compared['changes'] => {
+    const old = of(was);
+    const added = of(now).filter((s) => ((i) => (i < 0 ? true : (old.splice(i, 1), false)))(old.indexOf(s)));
+    const how = [...added.map((s) => `${uiText('더해진 것')}: ${s}`), ...old.map((s) => `${uiText('빠진 것')}: ${s}`)];
+    return how.length ? [{ key: what, what, how: how.join(' · ') }] : [];
+  };
+  return { changes: [...diff(spots, uiText('구획의 뚫린 데')), ...diff(parts, uiText('방화구획'))], renamed: [] };
+}
 /** 열관류율 표(104차): 같은 값으로 낸 두 판의 부위끼리(번호 · 부위 · 닿는 데). 넓이와 열관류율이 달라진 것과, 더해지고 빠진 부위 */
 function thermDiff(now: ThermsFound, was: ThermsFound): Compared {
   const keyOf = (k: ThermsFound['kinds'][number]): string => `${k.key} ${k.part} ${k.cold}`;

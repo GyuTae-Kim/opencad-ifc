@@ -216,9 +216,9 @@ export interface Joinery {
   /** 불이 났을 때 나가는 문인지(96차 — FireExit), 바깥에 쓰는 문이나 창인지(IsExternal — 창은 97차). 적히지 않았으면 없다 */
   exit?: boolean;
   outer?: boolean;
-  /** 온 넓이에 견준 유리의 몫(97차 — GlazingAreaFraction)과, 창에서 열리는 넓이의 몫. 알 수 없으면 없다 */
+  /** 온 넓이에 견준 유리의 몫(97차 — GlazingAreaFraction)과, 창에서 열리는 넓이의 몫(가장 작을 때와 클 때 — 106차). 알 수 없으면 없다 */
   glazed?: number;
-  opens?: number;
+  opens?: [number, number];
 }
 export interface JoineryList {
   items: Joinery[];

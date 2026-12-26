@@ -185,7 +185,7 @@ export interface WalkSite {
 
 
 /** 방의 밑면(아래를 보는 면)의 둘레. 닫히지 않은 형상은 위에서 본 그림자 */
-function baseOf(shape: CutElement): Segs {
+export function baseOf(shape: CutElement): Segs {
   const { P, T } = soup(shape);
   const side = sideOf(P, T, shape.meshes.every((m) => m.closed));
   if (!side) return shadowOf(shape);
@@ -253,7 +253,7 @@ type P3 = [number, number, number];
 const turned = (p: readonly number[]): number[] => Array.from({ length: p.length }, (_, i) => p[p.length - 2 - (i - (i % 2)) + (i % 2)]!);
 
 /** 문 하나를 평면에서: 개구부의 가운데와 폭의 방향 */
-function doorOf(id: ExpressId, mark: string, { frame, sized, box, said, floor, w }: Gauged): Door | null {
+export function doorOf(id: ExpressId, mark: string, { frame, sized, box, said, floor, w }: Gauged): Door | null {
   const [X, Y, Z] = frame as [number[], number[], number[]];
   if (Math.abs(Z[2]!) < 0.99 || !(w > 0)) return null;
   const [front, back] = box ? [box[4], box[5]] : ((p) => (p.length ? [p.reduce((m, v) => Math.min(m, v)), p.reduce((m, v) => Math.max(m, v))] : [0, 0]))((said.opening ?? []).flatMap((_, i, P) => (i % 3 ? [] : [Y[0]! * P[i]! + Y[1]! * P[i + 1]! + Y[2]! * P[i + 2]!])));
