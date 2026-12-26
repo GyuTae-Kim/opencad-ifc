@@ -18,10 +18,22 @@ export interface Hole {
   op?: string;
   exit?: boolean;
   outer?: boolean;
+  /** 문이 아니라 창(97차): 온 넓이에 견준 유리의 몫과, 창짝마다의 여는 방식(타입에 적는다) */
+  win?: { glazed?: number; panels?: readonly string[] };
+  /** 문의 유리의 몫 */
+  glazed?: number;
+}
+/** 옆에서 본 꼴을 옆으로 민 것(97차): at에서 dir(도) 쪽이 가로 x, 위가 z인 점들을 오른쪽에서 왼쪽으로 wide만큼 */
+export interface Slope {
+  at: P2;
+  dir?: number;
+  side: readonly P2[];
+  wide: number;
 }
 export interface Thing {
   cls?: string;
-  ring: readonly P2[];
+  ring?: readonly P2[];
+  slope?: Slope;
   voids?: readonly (readonly P2[])[];
   z?: number;
   h?: number;
@@ -32,7 +44,7 @@ export interface Level {
   name: string;
   z: number;
   entrance?: boolean;
-  rooms?: readonly { ring: readonly P2[]; voids?: readonly (readonly P2[])[]; no: string; name?: string; z?: number; h?: number }[];
+  rooms?: readonly { ring?: readonly P2[]; slope?: Slope; outside?: boolean; voids?: readonly (readonly P2[])[]; no: string; name?: string; z?: number; h?: number }[];
   things?: readonly Thing[];
   /** 첫 단의 앞에서 dir(도) 쪽으로 오르는 곧은 계단: 오른쪽 귀, 단의 수(위 바닥까지), 단 높이와 너비, 폭 */
   stairs?: readonly { at: P2; dir: number; n: number; rise: number; going: number; wide: number; z?: number; exit?: boolean }[];
@@ -60,6 +72,16 @@ export function walkIfc(levels: readonly Level[], { unit = 'mm', turn = 0, at = 
     const told = Object.entries(list).filter(([, v]) => v !== undefined);
     if (told.length) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'${set}',$,(${told.map(([k, v]) => add(`IFCPROPERTYSINGLEVALUE('${k}',$,IFCBOOLEAN(${v ? '.T.' : '.F.'}),$)`))}))`)})`);
   };
+  const ratio = (own: string, set: string, v: number | undefined): void => {
+    if (v !== undefined) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'${set}',$,(${add(`IFCPROPERTYSINGLEVALUE('GlazingAreaFraction',$,IFCPOSITIVERATIOMEASURE(${t.R(v)}),$)`)}))`)})`);
+  };
+  /** 옆에서 본 꼴을 옆으로 민 입체 */
+  const slid = ({ at, dir = 0, side, wide }: Slope, z = 0): string => {
+    const d = (dir * Math.PI) / 180;
+    const line = add(`IFCPOLYLINE((${[...side, side[0]!].map(t.point)}))`);
+    return add(`IFCEXTRUDEDAREASOLID(${add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${line})`)},${add(`IFCAXIS2PLACEMENT3D(${t.point([...at, z])},${t.way([Math.sin(d), 0 - Math.cos(d), 0])},${t.way([Math.cos(d), Math.sin(d), 0])})`)},${t.way([0, 0, 1])},${L(wide)})`);
+  };
+  const bodyOf = (b: { ring?: readonly P2[]; slope?: Slope; voids?: readonly (readonly P2[])[]; z?: number; h?: number }, h: number): string => t.shape(b.slope ? slid(b.slope, b.z) : t.prism([b.ring!, ...(b.voids ?? [])], b.z ?? 0, b.h ?? h));
   const floors = levels.map((s) => {
     const p = local(home, place([0, 0, s.z]));
     const own = add(`IFCBUILDINGSTOREY(${id()},$,${text(s.name)},$,$,${p},$,$,.ELEMENT.,${L(s.z)})`);
@@ -69,7 +91,7 @@ export function walkIfc(levels: readonly Level[], { unit = 'mm', turn = 0, at = 
     for (const b of s.things ?? []) {
       const cls = b.cls ?? 'WALL';
       const tail = cls === 'WINDOW' ? '$,$,$,$,$,$' : cls.startsWith('FURNISHING') ? '$' : `$,${b.pt ? `.${b.pt}.` : '$'}`;
-      const own_ = add(`IFC${cls}(${id()},$,$,$,$,${here()},${t.shape(t.prism([b.ring, ...(b.voids ?? [])], b.z ?? 0, b.h ?? 2800))},${tail})`);
+      const own_ = add(`IFC${cls}(${id()},$,$,$,$,${here()},${bodyOf(b, 2800)},${tail})`);
       kids.push(own_);
       for (const o of b.holes ?? []) {
         const r = ((o.turn ?? 0) * Math.PI) / 180;
@@ -79,9 +101,19 @@ export function walkIfc(levels: readonly Level[], { unit = 'mm', turn = 0, at = 
         add(`IFCRELVOIDSELEMENT(${id()},$,$,$,${own_},${hole})`);
         if (o.bare) continue;
         const leaf = o.leaf ?? 50;
+        if (o.win) {
+          const win = add(`IFCWINDOW(${id()},$,${text(o.name ?? '')},$,${text(o.name ?? '')},${local(axis, place([0, 0, 0]))},${t.shape(t.prism([box(-o.w / 2, (o.off ?? 0) - leaf / 2, o.w, leaf)], 0, o.h ?? 2100))},$,${L(o.h ?? 2100)},${L(o.w)},$,$,$)`);
+          add(`IFCRELFILLSELEMENT(${id()},$,$,$,${hole},${win})`);
+          props(win, 'Pset_WindowCommon', { IsExternal: o.outer });
+          ratio(win, 'Pset_WindowCommon', o.win.glazed);
+          if (o.win.panels) add(`IFCRELDEFINESBYTYPE(${id()},$,$,$,(${win}),${add(`IFCWINDOWTYPE(${id()},$,${text(o.name ?? '')},$,$,(${o.win.panels.map((p) => add(`IFCWINDOWPANELPROPERTIES(${id()},$,$,$,.${p}.,.NOTDEFINED.,$,$,$)`))}),$,$,$,.WINDOW.,${o.win.panels.length === 1 ? '.SINGLE_PANEL.' : o.win.panels.length === 2 ? '.DOUBLE_PANEL_VERTICAL.' : '.NOTDEFINED.'},$,$)`)})`);
+          kids.push(win);
+          continue;
+        }
         const door = add(`IFCDOOR(${id()},$,${text(o.name ?? '')},$,${text(o.name ?? '')},${local(axis, place([0, 0, 0]))},${t.shape(t.prism([box(-o.w / 2, (o.off ?? 0) - leaf / 2, o.w, leaf)], 0, o.h ?? 2100))},$,${L(o.h ?? 2100)},${L(o.w)},$,${o.op ? `.${o.op}.` : '$'},$)`);
         add(`IFCRELFILLSELEMENT(${id()},$,$,$,${hole},${door})`);
         props(door, 'Pset_DoorCommon', { FireExit: o.exit, IsExternal: o.outer });
+        ratio(door, 'Pset_DoorCommon', o.glazed);
         kids.push(door);
       }
     }
@@ -96,7 +128,7 @@ export function walkIfc(levels: readonly Level[], { unit = 'mm', turn = 0, at = 
       props(own_, 'Pset_StairCommon', { FireExit: c.exit });
       kids.push(own_);
     }
-    const rooms = (s.rooms ?? []).map((r) => add(`IFCSPACE(${id()},$,${text(r.no)},$,$,${here()},${t.shape(t.prism([r.ring, ...(r.voids ?? [])], r.z ?? 0, r.h ?? 2600))},${text(r.name ?? '')},.ELEMENT.,$,$)`));
+    const rooms = (s.rooms ?? []).map((r) => add(`IFCSPACE(${id()},$,${text(r.no)},$,$,${here()},${bodyOf(r, 2600)},${text(r.name ?? '')},.ELEMENT.,${r.outside ? '.EXTERNAL.' : '$'},$)`));
     if (kids.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${id()},$,$,$,(${kids}),${own})`);
     if (rooms.length) add(`IFCRELAGGREGATES(${id()},$,$,$,${own},(${rooms}))`);
     return own;

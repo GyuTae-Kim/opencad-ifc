@@ -149,6 +149,24 @@ it('이음쇠끼리 맞댄 입구는 형상에서 재되 소켓의 바깥을 관
   ]]);
 });
 
+it('비스듬히 놓은 넓은 덕트의 끝은 짧은 이음쇠 너머에 닿지 않고, 보온은 이웃을 보고 길이를 안 덕트를 따르고, 먼 데의 가는 관도 둥글다(97차)', async () => {
+  const duct = (cls: string, a: number, b: number, w: number, h: number, more: Partial<Item> = {}): Item => ({ cls, path: [[a, 0, 2500], [b, 0, 2500]], sec: { w, h }, stuff: 'S', systems: ['SA'], ...more });
+  const fit = (pre: string, a: number, b: number, from: { w: number; h: number } | { d: number }, to = from, y = 0): Item => ({ cls: 'd' in from ? FIT : 'DUCTFITTING', pre, stuff: 'S', systems: ['SA'], pieces: [[[a, y, 2500], [(a + b) / 2, y, 2500], from], [[(a + b) / 2, y, 2500], [b, y, 2500], to]] });
+  const [small, big] = [{ w: 600, h: 250 }, { w: 1000, h: 200 }];
+  const turned = await open([
+    duct('DUCTSEGMENT', 0, 3000, 600, 250), fit('BEND', 3000, 3300, small), fit('TRANSITION', 3300, 3600, small, big), duct('DUCTSEGMENT', 3600, 6600, 1000, 200),
+    // 속이 찬 면으로만 적은 덕트와 그 보온: 덕트의 길이는 짐작한 것이라 이웃까지 보고 정한다
+    { ...duct('DUCTSEGMENT', 0, 5870, 800, 400, { by: 'faces' }), path: [[0, 5000, 2500], [5870, 5000, 2500]] }, { ...duct('COVERING', 0, 5870, 850, 450, { by: 'faces', pre: 'INSULATION', covers: 4, systems: [] }), path: [[0, 5000, 2500], [5870, 5000, 2500]] },
+  ], { turn: 45 });
+  const got = say(boardOf((await new Counted(hostOf(turned)).services(() => false))!, turned)).map((s) => s.replace(/ 겉넓이.*/, ''));
+  expect(got).toEqual(['S · 600×250 길이 3', 'S · 800×400 길이 5.87', 'S · 1000×200 길이 3', 'S · 두께 25 · 800×400 길이 5.87', '덕트 · 엘보 · 600×250 · S 개수 1', '덕트 · 리듀서 · 1000×200 × 600×250 · S 개수 1']);
+  // 원점의 관 하나가 장면의 원점을 붙들고, 나머지는 700 m 밖이다
+  const far = 700_000;
+  const thin = { d: 26.9 };
+  const away = await open([{ ...at(0, 0, 500), sec: { d: 10 }, stuff: 'Z' }, ...[0, 1, 2].flatMap((k): Item[] => ((y) => [{ ...at(y, 0, 1000), sec: thin, stuff: 'S' }, fit('BEND', 1000, 1300, thin, thin, y), fit('BEND', 1300, 1600, thin, thin, y)])(far + k * 777))], { turn: 30 });
+  expect((await new Counted(hostOf(away)).services(() => false))!.parts.filter((p) => p.group === 'fitting').map((p) => p.svc!.sizes.map((s) => `${s.form} ${Math.round(s.w * 1e4) / 10}`).join())).toEqual(Array(6).fill('round 26.9'));
+});
+
 it('단위와 돌린 자리와 옛 판본이 달라도, 두 파일로 나눠 겹쳐도 같다', async () => {
   const feet = await open(PLANT.map(({ typed: _, ...x }) => x), { unit: 'ft', turn: 30, at: [2e8, 5e8, 4e4] });
   const got = (await new Counted(hostOf(feet)).services(() => false))!;

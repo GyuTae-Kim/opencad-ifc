@@ -15,9 +15,11 @@ import type { AreasFound } from './areajobs';
 import type { BillFound } from './billjobs';
 import type { DecksFound } from './deckjobs';
 import type { StairsFound } from './stairjobs';
-import type { RoomsFound } from './roomjobs';
+import type { Around, RoomsFound } from './roomjobs';
 import type { WalksFound, WalkSite } from './walkjobs';
 import type { WalkSet } from './walkbook';
+import type { CheckSet } from './checkbook';
+import type { ChecksFound } from './checkjobs';
 import type { WayMarkSource } from './walkmarks';
 import type { ServicesFound } from './servicejobs';
 import type { FramesFound } from './framejobs';
@@ -183,10 +185,13 @@ export class Counted {
   private billing: BillFound | null = null;
   private piping: ServicesFound | null = null;
   private housing: RoomsFound | null = null;
+  private shelling: { found: RoomsFound; around: Around } | null = null;
   private walking: WalkSite | null = null;
   private walked: { key: string; found: WalksFound; set: WalkSet } | null = null;
   /** 틀에 든 나가는 길의 값(96차). 없으면 이 브라우저에 기억해 둔 것이다 */
   walkSet?: WalkSet;
+  /** 틀에 든 점검의 한계들(97차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  checkSet?: CheckSet | undefined;
   constructor(private readonly host: CutHost) {}
   async joinery(stopped: () => boolean): Promise<JoineryFound | null> {
     return (this.found ??= await joineryIn(this.host, stopped));
@@ -213,6 +218,15 @@ export class Counted {
   async rooms(stopped: () => boolean): Promise<RoomsFound | null> {
     return (this.housing ??= await (await import('./roomjobs')).roomsIn(this.host, stopped, (_, s) => this.joinery(s)));
   }
+  /** 방들과, 방마다의 면과 방이 아닌 모든 요소(97차 설계 점검표). 여기서 잰 방들을 다른 표도 쓴다 */
+  async shelled(stopped: () => boolean): Promise<{ found: RoomsFound; around: Around } | null> {
+    if (this.shelling) return this.shelling;
+    const around: Around = { shells: new Map(), all: [], owner: new Map() };
+    const found = await (await import('./roomjobs')).roomsIn(this.host, stopped, (_, s) => this.joinery(s), around);
+    if (!found) return null;
+    this.housing ??= found;
+    return (this.shelling = { found, around });
+  }
   /** 걸을 수 있는 바닥과 문과 계단(96차 나가는 길) */
   async walks(stopped: () => boolean): Promise<WalkSite | null> {
     return (this.walking ??= await (await import('./walkjobs')).walkSite(this.host, stopped, this));
@@ -238,6 +252,10 @@ export class Counted {
     const { found, set } = got;
     const board = new WalkBoard(found, this.host.index.lengthUnit, set);
     return { rooms: found.rooms, text: (r) => board.far(r.first!.long) + (overOf(r, set).length ? ' !' : '') };
+  }
+  /** 설계 점검(97차): 방과 계단마다 잰 값. through는 밖으로 볼 방의 이름, bare면 넣은 띄우는 거리와 켜고 끈 문을 쓰지 않는다(앞 판과 견줄 때) */
+  async checks(stopped: () => boolean, through = '', bare = false): Promise<ChecksFound | null> {
+    return (await import('./checkjobs')).checksIn(stopped, this, through, bare);
   }
   /** 재료마다의 물량(93차): 벽과 기둥과 바닥의 번호는 여기서 센 것이다 */
   async bill(stopped: () => boolean): Promise<BillFound | null> {

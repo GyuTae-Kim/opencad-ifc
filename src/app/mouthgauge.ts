@@ -47,20 +47,25 @@ export function mouthsOf(el: CutElement): Mouth[] {
   const planes = new Map<string, Plane[]>();
   const spot = (i: number): V3 => [P[i]!, P[i + 1]!, P[i + 2]!];
   const slack = FAR * P.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-  const flat = Math.max(FLAT, slack);
-  const faces: { t: number; m: V3; l: number; points: [V3, V3, V3] }[] = [];
+  // 가장 넓은 삼각형의 법선도 조금 기울어 뚜껑의 건너편에서 그만큼 더 벗어난다
+  const flat = Math.max(FLAT, 2 * slack);
+  const faces: { t: number; m: V3; l: number; lean: number; points: [V3, V3, V3] }[] = [];
   for (let t = 0; t + 2 < T.length; t += 3) {
     const [a, b, c] = [spot(T[t]!), spot(T[t + 1]!), spot(T[t + 2]!)];
     const [u, v] = [[b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]] as [V3, V3];
     const n: V3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
     const l = Math.hypot(...n);
-    if (l >= 1e-9) faces.push({ t, m: [n[0] / l, n[1] / l, n[2] / l], l, points: [a, b, c] });
+    if (l < 1e-9) continue;
+    // 점의 반올림이 삼각형의 높이만큼에서 법선을 기울이는 각: 먼 데의 가는 삼각형은 0.01을 넘는다(97차)
+    const wide = Math.max(Math.hypot(...u), Math.hypot(...v), Math.hypot(b[0] - c[0], b[1] - c[1], b[2] - c[2]));
+    faces.push({ t, m: [n[0] / l, n[1] / l, n[2] / l], l, lean: Math.min(0.3, (slack * wide) / l), points: [a, b, c] });
   }
   // 넓은 삼각형부터: 원을 나눈 가는 삼각형의 법선은 그물의 반올림에 흔들려 평면을 정하지 못한다
-  for (const { t, m, points } of faces.sort((a, b) => b.l - a.l)) {
-    const near = m.map((x) => [...new Set([Math.round(x * 4 - 0.04), Math.round(x * 4 + 0.04)])]) as [number[], number[], number[]];
+  for (const { t, m, lean, points } of faces.sort((a, b) => b.l - a.l)) {
+    const reach = 0.04 + 4 * lean;
+    const near = m.map((x) => ((from) => Array.from({ length: Math.round(x * 4 + reach) - from + 1 }, (_, i) => from + i))(Math.round(x * 4 - reach))) as [number[], number[], number[]];
     const keys = near[0].flatMap((x) => near[1].flatMap((y) => near[2].map((z) => `${x},${y},${z}`)));
-    const own = keys.flatMap((k) => planes.get(k) ?? []).find((q) => dot(q.n, m) > 0.9999 && points.every((p) => Math.abs(dot(q.n, p) - q.d) < flat));
+    const own = keys.flatMap((k) => planes.get(k) ?? []).find((q) => dot(q.n, m) > 0.9999 - (lean * lean) / 2 && points.every((p) => Math.abs(dot(q.n, p) - q.d) < flat));
     if (own) own.tris.push(t);
     else ((key) => planes.get(key)?.push({ n: m, d: dot(m, points[0]), tris: [t] }) ?? planes.set(key, [{ n: m, d: dot(m, points[0]), tris: [t] }]))(m.map((x) => Math.round(x * 4)).join());
   }

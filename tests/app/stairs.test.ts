@@ -77,6 +77,20 @@ it('넣은 한계를 벗어난 것만 가장 벗어난 값과 자리와 함께 �
   ]);
 });
 
+it('나선의 좁은 끝에서도 옆 끝 3 cm 안은 머리 위로 보지 않는다(97차)', async () => {
+  // 안쪽 반지름 200, 폭 1000, 30°씩 여덟 단(높이 195). 보는 y ≥ -Y에만 걸려, 끝 단의 안쪽 끝 가까이가 가장 낮다
+  const at = (r: number, deg: number): P2 => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)];
+  const Y = 189.23;
+  const solids = Array.from({ length: 8 }, (_, i) => ({ ring: [at(200, i * 30), at(1200, i * 30), at(1200, i * 30 + 30), at(200, i * 30 + 30)], z: i * 195, h: 195 }));
+  const o = await opened(stairIfc({ storeys: [{ name: '1', z: 0 }, { name: '2', z: 9 * 195 }], stairs: [{ cls: 'STAIR', solids }], blocks: [{ cls: 'SLAB', solids: [{ ring: box(-4000, -4000, 9000, 9000), z: -200, h: 200 }] }, { cls: 'BEAM', solids: [{ ring: box(-1500, -Y, 3000, 200), z: 3240, h: 250 }] }] }));
+  const { stairs } = (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).stairs(() => false))!;
+  o.c.dispose();
+  // 끝 단(210° ~ 240°)의 안쪽 변에서 30 mm인 선은 |x| + |y| = (200 cos 15° + 30)√2다. 보의 가장자리에서 두 앞 끝까지의 거리로 이은 선의 높이를 셈한다
+  const x = (200 * Math.cos(Math.PI / 12) + 30) * Math.SQRT2 - Y;
+  const [d0, d1] = [Math.abs(x * 0.5 - Y * Math.cos(Math.PI / 6)), Math.abs(x * Math.cos(Math.PI / 6) - Y * 0.5)];
+  expect(stairs[0]!.gauge.runs[0]!.head!.clear * 1000).toBeCloseTo(3240 - 8 * 195 - (195 * d0) / (d0 + d1), 0);
+});
+
 describe('파일에서', () => {
   let o: Opened;
   let found: StairsFound;

@@ -31,7 +31,7 @@ export interface Item {
   sides?: number;
   /** 두 끝을 세로로 비스듬히 자른 각의 tan(faces · sheet) */
   skew?: P2;
-  /** 토막마다 [처음, 끝, 단면]인 속이 찬 물건(이음쇠) */
+  /** 토막마다 [처음, 끝, 단면]인 물건(이음쇠). 속이 찼거나, by가 sheet면 옆면만 */
   pieces?: readonly (readonly [P3, P3, Section])[];
   /** 네모난 물건: 가장 작은 귀와 크기 */
   box?: readonly [P3, P3];
@@ -137,7 +137,7 @@ export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, 
     let [where, shape] = [local(f.p, place([0, 0, 0])), '$'];
     if (box) shape = t.shape(t.prism([[[box[0][0], box[0][1]], [box[0][0] + box[1][0], box[0][1]], [box[0][0] + box[1][0], box[0][1] + box[1][1]], [box[0][0], box[0][1] + box[1][1]]]], box[0][2] - z0, box[1][2]));
     else if (path && sec && by === 'disk') shape = body('AdvancedSweptSolid', add(`IFCSWEPTDISKSOLID(${add(`IFCPOLYLINE((${path.map((p) => point(low(p)))}))`)},${L(sec.d! / 2)},${sec.t ? L(sec.d! / 2 - sec.t) : '$'},$,$)`));
-    else if (item.pieces) shape = body('Tessellation', item.pieces.map(([p, q, sec]) => faces({ path: [low(p), low(q)], sec, sides: item.sides ?? 24 })).join());
+    else if (item.pieces) shape = body('Tessellation', item.pieces.map(([p, q, sec]) => faces({ path: [low(p), low(q)], sec, sides: item.sides ?? 24, ...(by ? { by } : {}) })).join());
     else if (path && sec && by) shape = body('Tessellation', faces({ ...item, path: path.map(low) }));
     else if (path && sec) {
       const [p, q] = path as [P3, P3];

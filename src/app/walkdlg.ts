@@ -29,6 +29,8 @@ export interface Route {
   storey?: ExpressId;
   /** 장면에 얹을 선 */
   line: LineSet3d;
+  /** 길이 아니라 설계 점검의 자리(97차) */
+  spot?: true;
 }
 /** 자른 자리의 분홍과 갈리는 초록 */
 const WAY_COLOR: Rgba = [0.07, 0.65, 0.36, 1];

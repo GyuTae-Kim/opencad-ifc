@@ -16,7 +16,7 @@ import { overOf, walkSetOf } from '../../src/app/walkbook';
 import { walksMade } from '../../src/app/walkdlg';
 import { walkOut, type WalkAsk, type WalkRoom, type WalksFound, type WalkSite, type Way } from '../../src/app/walkjobs';
 import { farthest, Field, necksIn, shrunk, Sight, spread, type Spot } from '../../src/app/walkmath';
-import { WALK_PEN, wayArt } from '../../src/app/walksheet';
+import { WALK_PEN, wayArt, type WayRoom } from '../../src/app/walksheet';
 import { opened, type Opened } from './modelcheck';
 import { box, wall, walkIfc, type Hole, type Level, type P2, type Thing } from './walkhouse';
 
@@ -53,7 +53,7 @@ const plot = (i: number, { holes = [OUT()], mid = [D()], more = [], o = 0, bare 
   const walls: Thing[] = [{ ring: wall([-100, 0], [10100, 0]), holes }, { ring: wall([-100, 6000], [10100, 6000]) }, { ring: wall([0, 0], [0, 6000]) }, { ring: wall([10000, 0], [10000, 6000]) }, { ring: wall([5000, 0], [5000, 6000]), holes: mid }];
   return {
     rooms: [{ ring: up(box(100 - o, 100 - o, 4800 + 2 * o, 5800 + 2 * o)), no: `${i}01` }, ...(bare ? [] : [{ ring: up(box(5100 - o, 100 - o, 4800 + 2 * o, 5800 + 2 * o)), no: `${i}02` }])],
-    things: [...walls, ...more].map((t) => ({ ...t, ring: up(t.ring), ...(t.holes ? { holes: lift(t.holes) } : {}) })),
+    things: [...walls, ...more].map((t) => ({ ...t, ring: up(t.ring!), ...(t.holes ? { holes: lift(t.holes) } : {}) })),
   };
 };
 /** 왼쪽 방의 왼쪽 아래 귀에서 안의 문과 바깥 문까지, 오른쪽 방의 왼쪽 위 귀에서 바깥 문까지(m) */
@@ -81,8 +81,28 @@ it('표의 그림에서 거리의 글은 곁이 다른 길로 막혀 있으면 �
   const said = new Shelf<Box>();
   // 동그라미의 위아래로 4 m까지 0.5 m마다 지나는 다른 길들(글의 높이 1 m)
   for (let y = -4; y <= 4; y += 0.5) said.add([-30, y, 30, y], [-30, y, 30, y]);
-  const { x, y, width, height } = wayArt({ points: [[0, 0], [0, -20]] } as Way, (p) => p, '101 4.93 m', 1, WALK_PEN, said, new Shelf<Box>(), [-30, -30, 30, 30], 1 as ExpressId).texts[0]!;
+  const { x, y, width, height } = wayArt({ points: [[0, 0], [0, -20]] } as Way, (p) => p, '101 4.93 m', 1, WALK_PEN, { said, words: new Shelf<Box>(), leads: new Shelf<Box>(), hard: new Shelf<Box>(), area: [-30, -30, 30, 30] }, 1 as ExpressId).signs[0]!.texts[0]!;
   expect([Math.abs(y) - height / 2 > 4, Math.abs(x) + width! / 2 < 30]).toEqual([true, true]);
+});
+
+it('멀리 물러난 글은 가는 지시선으로 자리에 잇고, 옆의 글과 틈을 둔다(97차)', () => {
+  const set = (): WayRoom => ({ said: new Shelf<Box>(), words: new Shelf<Box>(), leads: new Shelf<Box>(), hard: new Shelf<Box>(), area: [-30, -30, 30, 30] });
+  const draw = (x: number, room: WayRoom) => wayArt({ points: [[x, 0], [x, -20]] } as Way, (p) => p, '101 4.93 m', 1, WALK_PEN, room, 1 as ExpressId);
+  const boxOf_ = ({ signs }: ReturnType<typeof draw>): Box => ((t) => [t.x - t.width! / 2, t.y - 0.6, t.x + t.width! / 2, t.y + 0.6] as Box)(signs[0]!.texts[0]!);
+  // 가까이 놓인 글에는 지시선이 없다
+  const near = set();
+  const one = draw(0, near);
+  expect([one.signs.length, one.fits]).toEqual([1, true]);
+  // 바로 옆의 자리: 글의 높이의 0.6배보다 가까이 붙지 않는다
+  const [a, b] = [boxOf_(one), boxOf_(draw(3, near))];
+  expect(a[1] >= b[3] || a[3] <= b[1] || Math.max(b[0] - a[2], a[0] - b[2]) >= 0.6 - 1e-9).toBe(true);
+  // 위아래가 다른 길로 막히면 물러나고, 얇은 선이 동그라미의 가에서 글의 네모까지 간다
+  const far = set();
+  for (let y = -4; y <= 4; y += 0.5) far.said.add([-30, y, 30, y], [-30, y, 30, y]);
+  const two = draw(0, far);
+  const [x0, y0, x1, y1] = two.signs[1]!.lines[0]!.points as Box;
+  const own = boxOf_(two);
+  expect([two.signs.length, two.signs[1]!.bold, Math.abs(Math.hypot(x0, y0) - 0.35) < 1e-9, x1 >= own[0] - 1e-9 && x1 <= own[2] + 1e-9 && y1 >= own[1] - 1e-9 && y1 <= own[3] + 1e-9]).toEqual([2, undefined, true, true]);
 });
 
 describe('파일에서', () => {
