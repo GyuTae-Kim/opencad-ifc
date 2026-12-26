@@ -14,12 +14,13 @@ import { PAPERS } from './sheet';
 import type { SheetChoice } from './sheetdlg';
 import { LIMITS, type Limits } from './stairlimits';
 import { safeLocalStorage } from './theme';
+import { checkSetOf, type CheckSet } from './checkbook';
 import { walkSetOf, type WalkSet } from './walkbook';
 
 const KEY = 'opencad-ifc.sets';
 const VERSION = 1;
 const KIND = 'drawing-sets';
-export const WHICH: readonly Which[] = ['interiors', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services', 'walks'];
+export const WHICH: readonly Which[] = ['interiors', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services', 'walks', 'checks'];
 /** 켜고 끄는 것들과 화면의 이름 */
 export const TICKS = { sized: '치수', inside: '방 안 치수', layered: '켜 나눠 그리기', ceiling: '천장 설비', tags: '덕트·배관 크기와 높이', marks: '창호 번호', walls: '벽의 번호', frames: '기둥·보 번호', decks: '바닥·지붕·천장 번호', interiors: '전개도 표시', stairs: '계단 번호', ways: '나가는 길' } as const;
 export type Tick = keyof typeof TICKS;
@@ -61,6 +62,8 @@ export interface SetForm {
   limits?: Limits;
   /** 나가는 길의 띄우는 거리와 한계(96차). 켜고 끈 문은 담지 않는다: 파일마다 다르다 */
   walk?: WalkSet;
+  /** 설계 점검의 한계들과 밖으로 볼 방(97차) */
+  checks?: CheckSet;
   groups?: [spot: string, group: string][];
 }
 
@@ -105,6 +108,7 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
   const list = items(prices?.list, (p): p is NonNullable<SetForm['prices']>['list'][number] => Array.isArray(p) && text(p[0]) && MEASURES.includes(p[1] as Measure) && [p[2], p[3]].every((v) => real(v) && v >= 0));
   const own = Object.fromEntries(LIMITS.flatMap((k) => (real(limits?.[k]) && (limits[k] as number) > 0 ? [[k, limits[k]]] : []))) as Limits;
   const walk = walkSetOf(f.walk);
+  const checks = checkSetOf(f.checks);
   const groups = items(f.groups, (g): g is [string, string] => Array.isArray(g) && spot(g[0]) && text(g[1]) && !!g[1].trim());
   const drop = items(f.drop, (d): d is [Which, string[]] => Array.isArray(d) && WHICH.includes(d[0] as Which) && Array.isArray(d[1]) && d[1].every(text));
   const seq = items(f.seq, text);
@@ -122,6 +126,7 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
     ...(list.length || prices?.floors === true ? { prices: { list, floors: prices!.floors === true } } : {}),
     ...(Object.keys(own).length ? { limits: own } : {}),
     ...(Object.keys(walk).length ? { walk } : {}),
+    ...(checks.rules.length || checks.through ? { checks } : {}),
     ...(groups.length ? { groups } : {}),
   };
 }

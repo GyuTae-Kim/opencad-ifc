@@ -13,7 +13,7 @@
 import type { EntityStore, ExpressId, FloorSaid, RoomCover, RoomFact, RoomList, RoomSaid } from '../../contracts';
 import type { GeomOptions } from '../geom';
 import { finePoints } from './joinery';
-import { kindOf } from './plansymbols';
+import { enumOf, kindOf } from './plansymbols';
 import { materialOf, propEntry } from './psets';
 import { typeObjectOf } from './types';
 import { modelUnits } from './units';
@@ -82,7 +82,8 @@ export function roomsOf(store: EntityStore, geom: GeomOptions): RoomList {
       if (text) covers[key] = text;
       if (names.length && own.some((c) => ref(attr(store, c, 'Representation')))) drawn.push(key);
     }
-    return { id, number: str(attr(store, id, 'Name')).trim(), name: str(attr(store, id, 'LongName')).trim(), said, covers, ...(drawn.length ? { drawn } : {}) };
+    const outside = ['PredefinedType', 'InteriorOrExteriorSpace'].some((a) => enumOf(store, id, a) === 'EXTERNAL');
+    return { id, number: str(attr(store, id, 'Name')).trim(), name: str(attr(store, id, 'LongName')).trim(), said, covers, ...(drawn.length ? { drawn } : {}), ...(outside ? { outside } : {}) };
   });
   // 문이나 창이 하나만 든 것은 창호표의 자료(joinery.ts)에 있다
   const holes = !rooms.length ? [] : [...idsOf(store, 'IfcRelVoidsElement')].flatMap((r) => {

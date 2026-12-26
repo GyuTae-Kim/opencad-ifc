@@ -76,16 +76,29 @@ function* settled(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElemen
   const by = new Map(runs.flatMap((r) => [...r.ids].map((id) => [id, r] as const)));
   const ways = new Map(list.flatMap((o) => (o.shape?.ends && !o.shape.guess ? [[o.id, o.shape.ends] as const] : [])));
   const level = ([a, b]: readonly [V3, V3], [p, q]: readonly [V3, V3]): boolean => Math.abs([0, 1, 2].reduce((s, k) => s + (b[k]! - a[k]!) * (q[k]! - p[k]!), 0)) >= 0.9998 * apart(a, b) * apart(p, q);
-  return list.map((o): One => {
+  // 덮은 관의 쪽을 따르는 보온은 뒤에: 그 관의 쪽도 여기서 정해질 수 있다(97차)
+  const made = new Map<ExpressId, One>();
+  const guessed = new Set<ExpressId>();
+  for (const cover of [false, true]) for (const o of list) if ((o.fact.kind === 'cover') === cover) {
+    const got = one(o);
+    made.set(o.id, got);
+    if (!o.shape?.guess || !got.shape?.ends) continue;
+    ways.set(o.id, got.shape.ends);
+    if (got.shape.guess) guessed.add(o.id);
+  }
+  return list.map((o) => made.get(o.id)!);
+
+  function one(o: One): One {
     const { shape } = o;
     if (!shape?.guess) return o;
     const [r, el] = [by.get(o.id), shapes.get(o.id)];
     const { guess, ...rest } = shape;
     const [p, q] = shape.ends!;
     if (!r || !el) {
-      const hosts = (o.fact.hosts ?? []).flatMap((h) => (ways.has(drawnId(o.file, h)) ? [ways.get(drawnId(o.file, h))!] : []));
-      const fine = hosts.length ? hosts.some((h) => level(h, [p, q])) : guess === 'long' && (Math.abs(q[2] - p[2]) > Math.SQRT1_2 * apart(p, q) || (!!el && !prismsOf(el).length));
-      return { ...o, shape: fine ? (hosts.length ? rest : { ...rest, guess: 'long' }) : { why: '어느 쪽이 길이인지 알 수 없음' } };
+      const hosts = (o.fact.hosts ?? []).map((h) => drawnId(o.file, h)).filter((h) => ways.has(h));
+      const met = hosts.filter((h) => level(ways.get(h)!, [p, q]));
+      const fine = hosts.length ? met.length > 0 : guess === 'long' && (Math.abs(q[2] - p[2]) > Math.SQRT1_2 * apart(p, q) || (!!el && !prismsOf(el).length));
+      return { ...o, shape: fine ? (met.some((h) => !guessed.has(h)) ? rest : { ...rest, guess: 'long' }) : { why: '어느 쪽이 길이인지 알 수 없음' } };
     }
     const long = apart(...r.ends);
     const way = [0, 1, 2].map((k) => (r.ends[1][k]! - r.ends[0][k]!) / long);
@@ -95,7 +108,7 @@ function* settled(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElemen
     for (let i = 0; i < P.length; i += 3) ((s) => ((lo = Math.min(lo, s)), (hi = Math.max(hi, s))))((P[i]! - mid[0]) * way[0]! + (P[i + 1]! - mid[1]) * way[1]! + (P[i + 2]! - mid[2]) * way[2]!);
     const at = (s: number): V3 => mid.map((v, k) => v + way[k]! * s) as V3;
     return { ...o, shape: { form: 'rect', w: r.w, h: r.h, rim: 2 * (r.w + r.h), long: hi - lo, ends: [at(lo), at(hi)], guess: 'long' } };
-  });
+  }
 }
 
 /** 같은 자리에 두 번 적은 것 */
@@ -143,7 +156,13 @@ function within({ P, T }: ReturnType<typeof soup>, p: V3, far: number): boolean 
   }
   return false;
 }
-/** 이음쇠와 밸브마다 닿은 관들. 포트로 이어진 것과, 관의 끝이 이음쇠의 면에서 관의 반지름의 한 배 반 안에 있고 이음쇠가 그 끝의 바깥쪽에 있는 것(소켓에 들어간 관까지) */
+/** 그물이 끝(at)의 평면이나 그보다 관 쪽(way의 반대)에서 시작하는지 */
+const reaches = ({ P }: ReturnType<typeof soup>, { at, way }: { at: V3; way: V3 }): boolean => {
+  for (let i = 0; i < P.length; i += 3) if ((P[i]! - at[0]) * way[0] + (P[i + 1]! - at[1]) * way[1] + (P[i + 2]! - at[2]) * way[2] <= TOUCH) return true;
+  return false;
+};
+/** 이음쇠와 밸브마다 닿은 관들. 포트로 이어진 것과, 관의 끝이 이음쇠의 면에서 관의 반지름의 한 배 반 안에 있고 이음쇠가 그 끝의 바깥쪽에 있는 것(소켓에 들어간 관까지).
+ * 이음쇠는 관의 끝이 놓인 평면이나 그보다 앞에서 시작해야 한다: 비스듬히 놓은 넓은 덕트에서는 짧은 이음쇠 너머의 이음쇠도 놓인 상자가 그 끝을 덮는다(97차) */
 function* touching(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement>): Paced<Map<ExpressId, Set<ExpressId>>> {
   const out = new Map<ExpressId, Set<ExpressId>>();
   const cell = 0.5;
@@ -179,6 +198,7 @@ function* touching(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutEleme
       if (met.has(e.id) || e.at.some((v, k) => v < box[k]! - TOUCH || v > box[k + 3]! + TOUCH)) continue;
       if (e.way.reduce((s, v, k) => s + v * (mid[k]! - e.at[k]!), 0) <= 0) continue;
       mesh ??= soup(el);
+      if (!reaches(mesh, e)) continue;
       if (within(mesh, e.at, e.reach * 1.5 + TOUCH)) met.add(e.id);
     }
   }

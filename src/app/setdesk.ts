@@ -27,6 +27,7 @@ import { scaleText, Sheet } from './sheet';
 import { LOST, today, type SetDeskLike, type SheetPanel } from './sheetdlg';
 import { drive, type SheetSet, type Watch } from './sheetset';
 import { readLimits } from './stairlimits';
+import { readChecks } from './checkbook';
 import { readWalk } from './walkbook';
 import { TitleBook } from './titleblock';
 import { titlePanel } from './titlepanel';
@@ -42,12 +43,13 @@ type Says = (string | { label?: string; data: string })[];
 /** 틀에 무엇이 들었는지: 줄마다 이름과 낱말들 */
 export function describe(form: SetForm, feet: boolean): [label: string, words: Says][] {
   const n = fmtCount;
-  const { plans, sides, cuts, tables, ticks, sheet, seq, drop, prices, limits, walk, groups } = form;
+  const { plans, sides, cuts, tables, ticks, sheet, seq, drop, prices, limits, walk, checks, groups } = form;
   const named = (label: string, l: readonly string[]): { label: string; data: string } => ({ label, data: l.join(', ') });
   const kept: Says = [
     ...(prices ? [`단가 ${n(prices.list.length)}가지`] : []),
     ...(limits ? [`계단의 한계 값 ${n(Object.keys(limits).length)}개`] : []),
     ...(walk ? [`나가는 길의 값 ${n(Object.keys(walk).length)}개`] : []),
+    ...(checks ? [`설계 점검의 한계 ${n(checks.rules.length)}개`] : []),
     ...(groups ? [`묶음을 붙인 방 ${n(groups.length)}개`] : []),
     ...(seq ? ['옮긴 차례'] : []),
     ...(drop ? [`뺀 표의 쪽 ${n(drop.reduce((s, [, l]) => s + l.length, 0))}개`] : []),
@@ -217,7 +219,7 @@ export class SetDesk implements SetDeskLike {
     const { panel, own } = this;
     this.seq = [...(form?.seq ?? [])];
     this.drop = new Map((form?.drop ?? []).map(([w, l]) => [w, new Map(l.map((p) => [p, '']))]));
-    own.set.use(form ? { ...(form.prices ? { prices: bookOf(form.prices) } : {}), ...(form.limits ? { limits: form.limits } : {}), ...(form.walk ? { walk: form.walk } : {}), ...(form.groups ? { groups: form.groups } : {}) } : {});
+    own.set.use(form ? { ...(form.prices ? { prices: bookOf(form.prices) } : {}), ...(form.limits ? { limits: form.limits } : {}), ...(form.walk ? { walk: form.walk } : {}), ...(form.checks ? { checks: form.checks } : {}), ...(form.groups ? { groups: form.groups } : {}) } : {});
     this.missing = null;
     if (form) {
       const got = fit(form, this.doc);
@@ -252,8 +254,9 @@ export class SetDesk implements SetDeskLike {
     const prices = listOf(values.prices ?? readPrices());
     const limits = values.limits ?? readLimits();
     const walk = values.walk ?? readWalk();
+    const checks = values.checks ?? readChecks();
     const groups = has('areas') ? [...new Map([...(await keptGroups(own.host)), ...(values.groups ?? [])])] : [];
-    return { form: { ...form, ...(has('bill', 'services') && (prices.list.length || prices.floors) ? { prices } : {}), ...(has('stairs') && Object.keys(limits).length ? { limits } : {}), ...((has('walks') || form.ticks.includes('ways')) && Object.keys(walk).length ? { walk } : {}), ...(groups.length ? { groups } : {}) }, left };
+    return { form: { ...form, ...(has('bill', 'services') && (prices.list.length || prices.floors) ? { prices } : {}), ...(has('stairs') && Object.keys(limits).length ? { limits } : {}), ...((has('walks') || form.ticks.includes('ways')) && Object.keys(walk).length ? { walk } : {}), ...(has('checks') && (checks.rules.length || checks.through) ? { checks } : {}), ...(groups.length ? { groups } : {}) }, left };
   }
 
   /** 도면들의 열쇠(차례대로) */

@@ -9,6 +9,9 @@ import type { BoardMade } from './boarddlg';
 import { ChangeSheet, grouped, type ChangeItem } from './changesheet';
 import { blobsOf, cleared, cloudOn, cloudsOver, confined, insideBox, leftIn, spotsOf, type Cloud } from './clouds';
 import type { Counted, CutHost } from './cutjobs';
+import { CHECKS, KINDS, readChecks, type CheckKind, type CheckSet } from './checkbook';
+import type { CheckRow, ChecksFound } from './checkjobs';
+import { CheckBoard } from './checksheet';
 import { areasMade } from './areadlg';
 import type { AreaBoard } from './areasheet';
 import { billMade } from './billdlg';
@@ -35,7 +38,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type WalkRoom } from './walkjobs';
 import { roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -113,6 +116,10 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     });
     return { changes, renamed: [] };
   }
+  if (which === 'checks') {
+    const set = counted.checkSet ?? readChecks();
+    return checkDiff(await both((c) => c.checks(stopped, set.through, true)), set, unit, pairs);
+  }
   const got = await both((c) => c.interiors(stopped));
   if (!got) return null;
   const views: NonNullable<Compared['views']> = new Map();
@@ -125,6 +132,35 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     }
   }
   return { changes: [], renamed: [], views };
+}
+
+/** 설계 점검표(97차): 층마다 한 칸이다. 새로 넘은 것과 풀린 것, 그 밖에 값이 달라진 것을 그 층의 줄에 적는다. 나가는 길은 두 판 모두 파일에서 안 목적지로 본다 */
+function checkDiff(got: [ChecksFound, ChecksFound] | null, set: CheckSet, unit: ModelIndexData['lengthUnit'], pairs: ReadonlyMap<ExpressId, ExpressId>): Compared | null {
+  if (!got) return null;
+  const [now, was] = got.map((f) => new CheckBoard(f, unit, set)) as [CheckBoard, CheckBoard];
+  const old = new Map([...got[1].rooms, ...got[1].stairs].map((r) => [r.id, r]));
+  const over = (b: CheckBoard): Map<CheckRow, Set<CheckKind>> => {
+    const by = new Map<CheckRow, Set<CheckKind>>();
+    for (const l of b.lines) if (l.verdict === 'over') (by.get(l.row) ?? by.set(l.row, new Set()).get(l.row)!).add(l.kind);
+    return by;
+  };
+  const [bad, past] = [over(now), over(was)];
+  const said = (b: CheckBoard, r: CheckRow | undefined, k: CheckKind): string => (r?.values[k]?.v ? b.range(k, r.values[k].v) : '-');
+  const floors = new Map<string, [rank: number, text: string][]>();
+  for (const r of [...got[0].rooms, ...got[0].stairs]) {
+    const o = old.get(pairs.get(r.id) ?? -1);
+    const shown = new Set([...now.kindsOf(!!r.stair), ...was.kindsOf(!!r.stair)]);
+    const list = KINDS.filter((k) => shown.has(k)).flatMap((k): [rank: number, text: string][] => {
+      const [a, b] = [said(was, o, k), said(now, r, k)];
+      const [x, y] = [!!o && !!past.get(o)?.has(k), !!bad.get(r)?.has(k)];
+      if (a === b && x === y) return [];
+      const text = `${r.title} ${uiText(CHECKS[k].name)}: ${o ? a : uiText('(없음)')} → ${b}`;
+      return [x === y ? [2, text] : y ? [0, `${text} (${uiText('새로 넘음')})`] : [1, `${text} (${uiText('풀림')})`]];
+    });
+    const key = r.stair ? uiText('계단과 경사로') : (r.floor?.name ?? uiText('층 없음'));
+    if (list.length) (floors.get(key) ?? floors.set(key, []).get(key)!).push(...list);
+  }
+  return { changes: [...floors].map(([key, list]) => ({ key, what: key, how: list.sort((p, q) => p[0] - q[0]).map((x) => x[1]).join(' · ') })), renamed: [] };
 }
 
 /** 구름 하나의 줄들. was면 옮겨 가고 남은 자리다 */

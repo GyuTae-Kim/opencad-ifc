@@ -41,15 +41,19 @@ export interface Past {
   count: number;
   at: number;
 }
-/** 길 하나에서 한계를 벗어난 것들. 경사로에는 단이 없다. 돌음단의 너비는 좁은 쪽에서 잰 것까지 본다 */
-export function pastOf(run: StairRun, limits: Limits): Past[] {
-  const values: Record<Limit, { v: number; at: number }[]> = {
+/** 길 하나의 값들과 그 자리(단이나 면의 차례, 1부터). 경사로에는 단이 없다. 돌음단의 너비는 좁은 쪽에서 잰 것까지 본다 */
+export function valuesOf(run: StairRun): Record<Limit, { v: number; at: number }[]> {
+  return {
     rise: run.kind === 'ramp' ? [] : run.rises.flatMap((v, i) => (v === null ? [] : [{ v, at: i + 1 }])),
     going: run.treads.flatMap((t, i) => (t.landing || t.slope !== undefined ? [] : [{ v: Math.min(t.going, t.inner ?? Infinity), at: i + 1 }])),
     wide: run.treads.map((t, i) => ({ v: t.landing ? Math.min(t.wide, t.going) : t.wide, at: i + 1 })),
     head: run.treads.flatMap((t, i) => (t.head ? [{ v: t.head.clear, at: i + 1 }] : [])),
     drop: run.flights.map((f) => ({ v: f.total, at: f.first + 1 })),
   };
+}
+/** 길 하나에서 한계를 벗어난 것들 */
+export function pastOf(run: StairRun, limits: Limits): Past[] {
+  const values = valuesOf(run);
   return LIMITS.flatMap((key): Past[] => {
     const limit = limits[key];
     if (limit === undefined) return [];

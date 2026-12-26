@@ -151,3 +151,41 @@
   color: var(--danger);
   font-weight: 600;
 }
+/* 설계 점검의 한계(97차 — checkdlg.ts): 점검 · 방의 이름 · 값 · 빼기가 한 줄, 좁은 화면에서는 두 줄 */
+.sheet-dlg .check-rules {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.sheet-dlg .check-rule {
+  display: grid;
+  grid-template-columns: minmax(0, 2.1fr) minmax(0, 1fr) minmax(0, 0.9fr) auto;
+  gap: 4px 6px;
+  align-items: center;
+}
+.sheet-dlg .check-rule select,
+.sheet-dlg .check-rule > input {
+  width: 100%;
+  min-width: 0;
+}
+.sheet-dlg .check-rule .limit {
+  min-width: 0;
+}
+.sheet-dlg .check-rule .limit input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+}
+@media (min-width: 481px) {
+  .sheet-dlg .check-rule select {
+    font-size: 13px;
+  }
+}
+@media (max-width: 480px) {
+  .sheet-dlg .check-rule {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+  .sheet-dlg .check-rule select {
+    grid-column: 1 / -1;
+  }
+}

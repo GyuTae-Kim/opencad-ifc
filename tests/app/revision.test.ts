@@ -9,6 +9,7 @@ import { Counted, sheetPicks, type CutHost, type CutView } from '../../src/app/c
 import { DrawSet, numbersOf, printOf, withSides, type SetAsk, type SetPlaced } from '../../src/app/drawset';
 import { CHANGE_LAYERS } from '../../src/app/dxf';
 import type { Inker } from '../../src/app/glyphink';
+import { compareTable } from '../../src/app/revise';
 import { howOf, openRevision, pastSet, Strangers, type Revision } from '../../src/app/revision';
 import { northOf } from '../../src/app/sheetdlg';
 import { PLAIN } from '../../src/app/roomtext';
@@ -82,6 +83,14 @@ describe('고친 집', () => {
 
   it('도면마다 거기서 달라져 보이는 것만 구름에 든다', async () => {
     expect(await clouded(p)).toEqual({ '1층': ['101', '102', '남쪽 1', '문 1', '식탁', '창 1', '칸막이 1'], '2층': ['북쪽 2', '새 창'], 앞: ['남쪽 1', '창 1'], 뒤: ['북쪽 2', '새 창'] });
+  });
+  it('설계 점검표는 새로 넘은 것과 풀린 것을 먼저, 달라진 값을 뒤에 적는다(97차)', async () => {
+    // 칸막이가 500 옮겨져 101은 넓어지고 102는 좁아졌다
+    p.counted.checkSet = { rules: [{ kind: 'wide', names: '101', limit: 4 }, { kind: 'wide', names: '102', limit: 4.5 }] };
+    const { changes } = (await compareTable('checks', p.host, p.counted, p.rev, p.o.index.lengthUnit, () => false))!;
+    p.counted.checkSet = undefined;
+    const [one, two, ...rest] = changes[0]!.how.split(' · ');
+    expect([changes.map((c) => c.key), [one, two], rest.length > 0 && rest.every((s) => !/넘음|풀림/.test(s))]).toEqual([['1층', '2층'], ['102 침실 방의 폭(가장 좁은 데): 4700 → 4200 (새로 넘음)', '101 가족실 방의 폭(가장 좁은 데): 3800 → 4300 (풀림)'], true]);
   });
   it('묶음에는 쪽마다의 번호가 이어지고, 목록과 표와 전개도와 도면층이 그것을 따른다', async () => {
     const picks = picksOf(p);

@@ -190,7 +190,16 @@ export class WalkBoard {
         for (const r of ways) r.first!.points.forEach((p, i, l) => i && ((s) => said.add(boxOf(s), s))([l[i - 1]![0] + dx, l[i - 1]![1] + dy, p[0] + dx, p[1] + dy] as Box));
         // 가장 먼 자리의 동그라미들도 글이 비킬 것이다
         for (const r of ways) ((x, y, a) => (said.add([x - a, y - a, x + a, y + a], [x - a, y - a, x + a, y + a]), said.add([x - a, y - a, x + a, y + a], [x - a, y + a, x + a, y - a])))(r.first!.points[0]![0] + dx, r.first!.points[0]![1] + dy, RING * t);
-        for (const r of ways) sheet.signs!.push(wayArt(r.first!, (p) => [p[0] + dx, p[1] + dy], `${r.room.fact.number || r.room.fact.name} ${this.far(r.first!.long)}`.trim(), t, pen, said, hard, area, r.room.id));
+        // 맞는 자리가 없던 글은 먼저 놓아 다시 해 본다. 가장 적게 남은 것을 쓴다
+        let best: { art: WayArt[]; bad: number } | null = null;
+        for (let turn = 0, order = ways; turn < 4 && best?.bad !== 0; turn++) {
+          const set: WayRoom = { said, words: new Shelf<Box>(), leads: new Shelf<Box>(), hard, area };
+          const art = order.map((r) => wayArt(r.first!, (p) => [p[0] + dx, p[1] + dy], `${r.room.fact.number || r.room.fact.name} ${this.far(r.first!.long)}`.trim(), t, pen, set, r.room.id));
+          const off = new Set(order.filter((_, i) => !art[i]!.fits));
+          if (!best || off.size < best.bad) best = { art, bad: off.size };
+          order = [...order.filter((r) => off.has(r)), ...order.filter((r) => !off.has(r))];
+        }
+        for (const { signs } of best?.art ?? []) sheet.signs!.push(...signs);
         // 비킬 데가 없어 벽에 걸친 글은 벽의 선을 비운다
         const over = sheet.signs!.slice(from).flatMap((s) => s.texts.map((w): Box => [w.x - w.width! / 2, w.y - 0.6 * t, w.x + w.width! / 2, w.y + 0.6 * t]));
         walls.lines = cleared(walls.lines, over.filter((b) => hard.some(b, (p) => inBox(p, b))), 1);
@@ -223,8 +232,25 @@ export class WalkBoard {
   }
 }
 
-/** 길 하나의 그림: 꺾은선과 화살촉, 가장 먼 자리의 동그라미와 글. at은 자리를 그림으로, t는 글의 높이(m), said는 길의 토막들과 이미 놓은 글들(네모의 두 귀를 이은 것), hard는 벽의 토막들, area는 글이 나가지 않을 데 */
-export function wayArt(way: Way, at: (p: P2) => P2, text: string, t: number, pen: Lettering, said: Shelf<Box>, hard: Shelf<Box>, area: Box, id: ExpressId): NonNullable<PlanCut['signs']>[number] {
+/** 글이 비킬 것들: 길의 토막들과 동그라미들(네모의 두 귀를 이은 것), 이미 놓은 글의 네모들과 지시선들, 벽의 토막들, 글이 나가지 않을 데 */
+export interface WayRoom {
+  said: Shelf<Box>;
+  words: Shelf<Box>;
+  leads: Shelf<Box>;
+  hard: Shelf<Box>;
+  area: Box;
+}
+/** 길 하나의 그림과, 글이 아무것에도 걸치지 않는 자리에 놓였는지 */
+export interface WayArt {
+  signs: NonNullable<PlanCut['signs']>;
+  fits: boolean;
+}
+/** 글의 네모에서 가장 가까운 점까지 이만큼(글의 높이에 견줘) 떨어졌으면 지시선으로 잇는다 */
+const LEAD = 2;
+/** 옆의 글과 띄우는 틈 */
+const GAP = 0.6;
+/** 길 하나의 그림: 꺾은선과 화살촉, 가장 먼 자리의 동그라미와 글. 글이 멀면 동그라미에서 가는 지시선을 잇는다(97차). at은 자리를 그림으로, t는 글의 높이(m) */
+export function wayArt(way: Way, at: (p: P2) => P2, text: string, t: number, pen: Lettering, { said, words, leads, hard, area }: WayRoom, id: ExpressId): WayArt {
   const points = way.points.map(at);
   const [x, y] = points[0]!;
   const r = RING * t;
@@ -234,19 +260,33 @@ export function wayArt(way: Way, at: (p: P2) => P2, text: string, t: number, pen
   const [ux, uy, s] = [(b[0] - a[0]) / l, (b[1] - a[1]) / l, 0.9 * t];
   const tip: PlanLine = { closed: true, points: [b[0], b[1], b[0] - ux * s - uy * s * 0.35, b[1] - uy * s + ux * s * 0.35, b[0] - ux * s + uy * s * 0.35, b[1] - uy * s - ux * s * 0.35] };
   const [wide, high] = [pen.wide(text) * t, 1.2 * t];
-  // 길이 나가는 쪽의 반대쪽부터, 비어 있는 데에. 곁이 다 막혔으면 건물 밖까지 물러난다: 글에 방의 번호가 있다
+  // 길이 나가는 쪽의 반대쪽부터, 비어 있는 데에. 곁이 다 막혔으면 건물 밖까지 물러난다: 글에 방의 번호가 있고 지시선이 자리를 잇는다
   const next = points[1] ?? points[0]!;
   const from = Math.atan2(y - next[1], x - next[0]);
-  const seats = [0.6, 1.4, 2.4, 3.6, 5, 6.5, 8, 10].flatMap((far) => [0, 1, -1, 2, -2, 3, -3, 4].map((n): Box => {
+  const seats = [0.6, 1.4, 2.4, 3.6, 5, 6.5, 8, 10].flatMap((far) => [0, 1, -1, 2, -2, 3, -3, 4, ...(far > LEAD ? [0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 3.5, -3.5] : [])].map((n): Box => {
     const [c, d] = [Math.cos(from + (n * Math.PI) / 4), Math.sin(from + (n * Math.PI) / 4)];
     const [cx, cy] = [x + c * (wide / 2 + far * t) , y + d * (high / 2 + far * t)];
     return [cx - wide / 2, cy - high / 2, cx + wide / 2, cy + high / 2];
   }));
+  /** 동그라미에서 글의 네모까지의 지시선. 가까우면 없다 */
+  const lead = (o: Box): Box | null => {
+    const [px, py] = [Math.min(o[2], Math.max(o[0], x)), Math.min(o[3], Math.max(o[1], y))];
+    const far = Math.hypot(px - x, py - y);
+    return far <= LEAD * t ? null : [x + ((px - x) / far) * r, y + ((py - y) / far) * r, px, py];
+  };
   const kept = seats.filter((o) => o[0] >= area[0] && o[1] >= area[1] && o[2] <= area[2] && o[3] <= area[3]);
-  const open = (o: Box): boolean => !said.some(o, (p) => inBox(p, o));
-  const box = kept.find((o) => open(o) && !hard.some(o, (p) => inBox(p, o))) ?? kept.find(open) ?? kept[0] ?? seats[0]!;
-  // 글은 상자의 두 대각선으로 담는다: 토막과 같은 꼴이라 한 번에 볼 수 있다
-  said.add(box, box);
-  said.add(box, [box[0], box[3], box[2], box[1]]);
-  return { id, layer: 'A-EGRS', bold: true, lines: [{ points: points.flat(), closed: false }, ring, tip], texts: [{ text, x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2, height: t, width: wide }] };
+  const open = (o: Box): boolean => !said.some(o, (p) => inBox(p, o)) && !leads.some(o, (p) => inBox(p, o)) && !words.some(o, (w) => w[0] < o[2] && w[2] > o[0] && w[1] < o[3] && w[3] > o[1]);
+  const loose = (o: Box): boolean => !words.some([o[0] - GAP * t, o[1], o[2] + GAP * t, o[3]], (w) => w[0] < o[2] + GAP * t && w[2] > o[0] - GAP * t && w[1] < o[3] && w[3] > o[1]);
+  const plain = (o: Box): boolean => ((s) => !s || !words.some(boxOf(s), (w) => inBox(s, w)))(lead(o));
+  const free = (o: Box): boolean => open(o) && !hard.some(o, (p) => inBox(p, o));
+  const best = kept.find((o) => free(o) && loose(o) && plain(o));
+  const box = best ?? kept.find((o) => free(o) && loose(o)) ?? kept.find(free) ?? kept.find((o) => open(o) && loose(o)) ?? kept.find(open) ?? kept[0] ?? seats[0]!;
+  words.add(box, box);
+  const line = lead(box);
+  if (line) leads.add(boxOf(line), line);
+  const signs: WayArt['signs'] = [
+    { id, layer: 'A-EGRS', bold: true, lines: [{ points: points.flat(), closed: false }, ring, tip], texts: [{ text, x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2, height: t, width: wide }] },
+    ...(line ? [{ id, layer: 'A-EGRS', lines: [{ points: [...line], closed: false }], texts: [] }] : []),
+  ];
+  return { signs, fits: !!best };
 }

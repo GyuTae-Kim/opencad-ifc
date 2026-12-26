@@ -213,9 +213,12 @@ export interface Joinery {
   opening?: number[];
   /** 그런 개구부가 없는 것의 형상에서 배치의 세 축과 위아래로 가장 멀리 나온 점들(81차 — 둥근 데를 잘게 나눠 잰 것. 같은 차례) */
   rim?: number[];
-  /** 문에 적힌 것(96차 나가는 길): 불이 났을 때 나가는 문인지(FireExit), 바깥에 쓰는 문인지(IsExternal). 적히지 않았으면 없다 */
+  /** 불이 났을 때 나가는 문인지(96차 — FireExit), 바깥에 쓰는 문이나 창인지(IsExternal — 창은 97차). 적히지 않았으면 없다 */
   exit?: boolean;
   outer?: boolean;
+  /** 온 넓이에 견준 유리의 몫(97차 — GlazingAreaFraction)과, 창에서 열리는 넓이의 몫. 알 수 없으면 없다 */
+  glazed?: number;
+  opens?: number;
 }
 export interface JoineryList {
   items: Joinery[];
@@ -236,6 +239,8 @@ export interface RoomFact {
   covers: RoomCover;
   /** covers 가운데 방에 붙인, 제 형상이 있는 마감 요소(IfcCovering)에서 온 것(93차 — 그 요소를 따로 센다) */
   drawn?: (keyof RoomCover)[];
+  /** 건물 밖의 공간이라고 적힌 것(97차 — 발코니 · 마당. PredefinedType이나 InteriorOrExteriorSpace가 EXTERNAL) */
+  outside?: true;
 }
 export interface RoomList {
   rooms: RoomFact[];

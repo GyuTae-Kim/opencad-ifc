@@ -431,8 +431,14 @@ function* overhead(run: StairRun, nodes: readonly Node[], lids: readonly Segs[],
       if ([a, b].some((l) => Math.abs(dot(sub(p, l.m), l.n)) < 8e-3 && Math.abs(dot(sub(q, l.m), l.n)) < 8e-3)) continue;
       const u = unit(sub(q, p));
       const v: P2 = [0 - u[1], u[0]];
-      // 앞 끝에 닿은 귀에서는 늘이지 않는다
-      const [s, e] = [on(p) ? 0 : EDGE, on(q) ? 0 : EDGE];
+      // 앞 끝에 닿은 귀에서는 띠의 안쪽 변이 앞 끝의 선에 닿을 때까지만 늘인다: 돌음단처럼 귀가 90°보다 벌어졌으면 띠와 앞 끝 사이에 가는 쐐기가 남는다(97차)
+      const past = (c: P2, way: 1 | -1): number => {
+        const l = [a, b].find((x) => Math.abs(dot(sub(c, x.m), x.n)) < 8e-3)!;
+        const w: P2 = [0 - l.n[1], l.n[0]];
+        const deep = dot(w, v);
+        return Math.abs(deep) < 0.3 ? 0 : EDGE * Math.max(0, (way * dot(w, u)) / deep);
+      };
+      const [s, e] = [on(p) ? past(p, -1) : EDGE, on(q) ? past(q, 1) : EDGE];
       segsOf([...go(go(p, u, -s), v, -EDGE), ...go(go(q, u, e), v, -EDGE), ...go(go(q, u, e), v, EDGE), ...go(go(p, u, -s), v, EDGE)], side);
     }
     const solid: Segs = [];

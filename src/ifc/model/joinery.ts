@@ -7,6 +7,8 @@
  * - 여는 방식: 문은 OperationType(plansymbols.ts와 같은 규칙), 창은 나눈 꼴(PartitioningType — IFC2X3은 IfcWindowStyle의 OperationType)과 창짝마다의 방식(IfcWindowPanelProperties)
  * - 원호는 한 바퀴를 720토막으로 나눠 잰다(81차): 그리는 그물은 12 ~ 64토막이라 꼭대기에 꼭짓점이 없으면 지름 1000인 둥근 창이 1000×998, 폭 2400인 아치 창이 3 mm 낮게 나왔다. 720토막이면 반지름 5 m에서 0.05 mm다
  * - 나가는 문(96차 — 「Pset_DoorCommon」, IFC4.3에서 읽음): FireExit는 불이 났을 때 나가는 데로 쓰는 것인지, IsExternal은 바깥에 쓰는 것인지다. 지나는 폭의 속성은 이 세트에 없다
+ * - 유리와 여는 넓이(97차 설계 점검표 — 「Pset_WindowCommon」과 「IfcWindowPanelOperationEnum」, IFC4.3에서 읽음): GlazingAreaFraction은 끼운 것의 온 넓이에 견준 유리의 몫이다(1보다 크면 읽지 않는다 — 백분율로 적은 것인지 알 수 없다).
+ *   창짝마다의 방식이 모두 적혀 있을 때만 여는 몫을 준다: 경첩이나 축으로 여는 것과 떼어 내는 것은 온 넓이, FIXEDCASEMENT는 0, 두 짝이 다 미닫이면 절반이다. 섞였거나 미닫이가 두 짝이 아니면 창짝의 폭과 레일의 수를 몰라 주지 않는다
  * - 개구부 하나에 둘 넘게 끼웠으면(문과 옆 창) 그 크기는 어느 것의 것도 아니라 주지 않는다. 다른 문이나 창을 이루는 부품인 문과 창은 따로 세지 않는다
  */
 import type { EntityStore, ExpressId, Joinery, JoineryList } from '../../contracts';
@@ -20,6 +22,17 @@ import { attr, idsOf, isA, nameOf, numOf, ref, textAttr } from './util';
 
 /** 원 한 바퀴의 토막(맨 위 주석) */
 const ROUND = 720;
+
+/** 나눈 꼴마다의 창짝의 수 */
+const PANELS: Readonly<Record<string, number>> = { SINGLE: 1, DOUBLE: 2, TRIPLE: 3 };
+/** 창에서 열리는 넓이의 몫(맨 위 주석). 모르면 undefined */
+function openShare(partition: string, panels: readonly string[]): number | undefined {
+  const many = PANELS[partition.split('_')[0]!];
+  if (!panels.length || (many !== undefined && many !== panels.length)) return undefined;
+  if (panels.every((p) => p === 'FIXEDCASEMENT')) return 0;
+  if (panels.every((p) => /^(SIDEHUNG|TILTANDTURN|TOPHUNG|BOTTOMHUNG|PIVOT|REMOVABLE)/.test(p))) return 1;
+  return panels.length === 2 && panels.every((p) => p.startsWith('SLIDING')) ? 0.5 : undefined;
+}
 
 /** 요소가 끼워진 개구부(혼자 끼워졌을 때만) */
 function openingOf(store: EntityStore, id: ExpressId): ExpressId {
@@ -92,6 +105,9 @@ export function joineryOf(store: EntityStore, geom: GeomOptions, matrixOf: (id: 
     const hole = openingOf(store, id);
     if (hole) own.push(holes.push(hole) - 1);
     else own.push(-1);
+    const operation = (!door && kindOf(store, id, 'PartitioningType')) || kindOf(store, id, 'OperationType');
+    const [set, opens] = [door ? 'Pset_DoorCommon' : 'Pset_WindowCommon', door ? undefined : openShare(operation, panels)];
+    const [outer, glazed] = [propEntry(store, id, set, 'IsExternal')?.bool, propEntry(store, id, set, 'GlazingAreaFraction')?.norm];
     const size = (name: string): number => Math.max(0, numOf(attr(store, id, name)) * toMetre || 0);
     return [{
       id,
@@ -99,12 +115,15 @@ export function joineryOf(store: EntityStore, geom: GeomOptions, matrixOf: (id: 
       type: (nameOf(store, type) || textAttr(store, id, 'ObjectType')).trim(),
       typeId: type,
       tag: textAttr(store, id, 'Tag').trim(),
-      operation: (!door && kindOf(store, id, 'PartitioningType')) || kindOf(store, id, 'OperationType'),
+      operation,
       panels: panels.filter((p) => p && p !== 'NOTDEFINED').sort(),
       split: leftShare(store, type),
       width: size('OverallWidth'),
       height: size('OverallHeight'),
-      ...(door ? ((exit, outer) => ({ ...(typeof exit === 'boolean' ? { exit } : {}), ...(typeof outer === 'boolean' ? { outer } : {}) }))(propEntry(store, id, 'Pset_DoorCommon', 'FireExit')?.bool, propEntry(store, id, 'Pset_DoorCommon', 'IsExternal')?.bool) : {}),
+      ...(door ? ((exit) => (typeof exit === 'boolean' ? { exit } : {}))(propEntry(store, id, set, 'FireExit')?.bool) : {}),
+      ...(typeof outer === 'boolean' ? { outer } : {}),
+      ...(typeof glazed === 'number' && glazed >= 0 && glazed <= 1 ? { glazed } : {}),
+      ...(opens === undefined ? {} : { opens }),
       ...(m ? { axes: [0, 1, 2, 4, 5, 6, 8, 9, 10].map((i) => m[i]!) } : {}),
     }];
   });
