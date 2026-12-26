@@ -9,11 +9,13 @@ import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { dayOf, dayText, type Day } from '../../src/app/plandays';
 import { planNow } from '../../src/app/plandlg';
 import type { PlanFound } from '../../src/app/planjobs';
+import { planDxf } from '../../src/app/dxf';
+import { areaOf } from '../../src/app/planarea';
 import { toEnd } from '../../src/app/plancut';
 import { emptyProgress, joined, mark, packProgress, type Progress, progressIn, Records, undone, unpackProgress } from '../../src/app/progbook';
 import { actualsOf, progressMade } from '../../src/app/progdlg';
 import { closingLines, type ProgElement, type ProgFound, progressOf, progressSite, type ProgSite, sumsOf } from '../../src/app/progjobs';
-import { ProgBoard } from '../../src/app/progsheet';
+import { ProgBoard, STATE_WORDS, strokesIn } from '../../src/app/progsheet';
 import { ProgWork } from '../../src/app/progwork';
 import { Visibility } from '../../src/app/visibility';
 import type { TaskPlan } from '../../src/contracts';
@@ -111,8 +113,8 @@ describe('양과 금액(손셈)', () => {
     const books = bookSheets(board.csv(), '기성 내역서');
     expect([books.map((b) => b.name), board.csv().every((r, _, l) => r.length === l[0]!.length)]).toEqual([['층과 재료마다', '부재마다', '날마다의 누계'], true]);
     const [page] = toEnd(board.lay({ ...COURSE_PEN, size: 1 }, { w: 40, h: Infinity }))!;
-    // 1층의 두 벽은 일부만 한 것이고, 2층의 기둥은 아직이라 무늬가 없다
-    expect(page!.fills!.map((f) => f.mat)).toEqual(['일부만 한 것', '일부만 한 것']);
+    // 1층의 두 벽은 일부만 한 것(셋째는 그 뜻을 적은 네모)이고, 2층의 기둥은 아직이라 무늬가 없다
+    expect(page!.fills!.map((f) => f.mat)).toEqual(['일부만 한 것', '일부만 한 것', '일부만 한 것']);
   });
   it('다시 내보낸 파일에서도 GlobalId로 이어지고, 양이 바뀐 부재와 사라진 부재를 말하며, 낸 금액은 그대로 두고 차이를 이번에 뺀다', async () => {
     const work = new ProgWork(own.site, null, '', {}, day(11, 30), () => '');
@@ -150,4 +152,33 @@ it('일정에 견줘 늦은 일과 표시가 없는 부재를 찾고, 파일의 
   await own.o.c.edit({ c: 'schedule', targets: [], name: '', made: day(11, 30), tasks });
   const { tasks: said } = await own.o.c.query<TaskPlan>({ q: 'tasks' });
   expect(said.filter((t) => !t.whole).map((t) => [t.name, t.start, t.realStart, t.realEnd])).toEqual([['1층 벽', '2026-11-02T00:00:00', '2026-11-12T00:00:00', '2026-11-24T23:59:59'], ['2층 기둥', '2026-11-23T00:00:00', '2026-11-26T00:00:00', undefined]]);
+});
+
+it('층의 평면 밑에 나온 상태마다 네모와 뜻이 있고, 많이 한 것일수록 짙고 빗금이 달라 흑백에서도 갈린다. DXF에는 지난번까지 마친 것만 채운다(110차 검토)', async () => {
+  const own = await siteOf([0, 1, 2, 3].map((i) => W(`벽${i}`, i * 1000, 3000, [['콘크리트', 200]])));
+  const say = (book: Progress, i: number, d: number, pct: number): Progress => mark(book, { day: day(11, d), pct, work: '', keys: [own.by(`벽${i}`).key] }, {});
+  const draw = (book: Progress) => toEnd(new ProgBoard(progressOf(own.site, book, { day: day(11, 30), from: day(11, 15) }, null), own.o.index.lengthUnit).lay({ ...COURSE_PEN, size: 1 }, { w: 40, h: Infinity }))![0]!;
+  const page = draw(say(say(say(emptyProgress(), 0, 10, 100), 1, 20, 100), 2, 20, 50));
+  // 이름의 차례(가나다)가 아니라 한 만큼의 차례다. 부재와 그 뜻의 네모가 같은 무늬다
+  const looks = page.fills!.map(({ mat, look }) => ({ mat, tone: look!.tone, color: look!.color, lines: !!look!.strokes.length }));
+  expect(looks.slice(0, 3)).toEqual([{ mat: '지난번까지 마친 것', tone: 0.42, color: 150, lines: false }, { mat: '이번에 마친 것', tone: 0.76, color: 112, lines: true }, { mat: '일부만 한 것', tone: 0.94, color: 40, lines: true }]);
+  expect(looks.slice(3)).toEqual(looks.slice(0, 3));
+  // 두 빗금은 기운 쪽이 다르다
+  expect([1, 2].map((i) => page.fills![i]!.look!.strokes.every(([x0, y0, x1, y1]) => Math.abs((y1! - y0!) / (x1! - x0!) - (i === 1 ? 1 : -1)) < 1e-6))).toEqual([true, true]);
+  // 뜻의 글은 상태의 차례로, 저마다 제 네모의 오른쪽에. 남은 부재의 네모는 비어 있다
+  const words = page.signs!.flatMap((e) => e.texts).filter((t) => Object.values(STATE_WORDS).includes(t.text) && t.left).slice(-4);
+  const chips = page.signs!.flatMap((e) => e.lines).filter((l) => l.closed && l.points.length === 8);
+  expect(words.map((t) => t.text)).toEqual(['지난번까지 마친 것', '이번에 마친 것', '일부만 한 것', '남은 부재']);
+  const boxes = words.map((t) => chips.find(({ points: [x0, y0, x1, , , y2] }) => y0! < t.y && y2! > t.y && x1! < t.x - t.width! / 2 && x1! - x0! < 3 * t.height && t.x - t.width! / 2 - x1! < t.height)!);
+  expect([boxes.every(Boolean), boxes.map((b) => page.fills!.find((f) => f.regions[0]![0]!.join() === b.points.join())?.mat)]).toEqual([true, ['지난번까지 마친 것', '이번에 마친 것', '일부만 한 것', undefined]]);
+  // 나오지 않은 상태는 적지 않는다
+  expect(draw(say(emptyProgress(), 1, 20, 100)).fills!.map((f) => f.mat)).toEqual(['이번에 마친 것', '이번에 마친 것']);
+  const dxf = planDxf(page, own.o.index.lengthUnit.toMetre).split('\r\n');
+  expect([dxf.filter((v, i) => v === 'HATCH' && dxf[i - 1]!.trim() === '0').length, page.fills!.filter((f) => !f.look!.strokes.length).length]).toEqual([2, 2]);
+  // 벽 속의 창은 남은 부재다: 벽의 무늬가 창틀의 자리(1500 × 60)를 지나지 않는다
+  const wide = await siteOf([{ ...W('창 난 벽', 0, 4000, [['콘크리트', 200]]), holes: [{ cls: 'WINDOW', ring: box(1000, 0, 1500, 200), z: 900, h: 1200 }] }]);
+  const seen = [...wide.site.prints.values()][0]!.find((p) => p.e.kind === 'wall')!;
+  expect(Math.round(Math.abs(areaOf(seen.segs)) * 1e4) / 1e4).toBe(0.71);
+  // 구멍 난 도형의 빗금은 구멍을 비운다: 네모(0 ~ 10)의 가운데 구멍(4 ~ 6)을 지나는 y = x
+  expect(strokesIn([[0, 0, 10, 0, 10, 10, 0, 10], [4, 4, 4, 6, 6, 6, 6, 4]], 1, 100)).toEqual([[0, 0, 4, 4], [6, 6, 10, 10]]);
 });

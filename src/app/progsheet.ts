@@ -5,7 +5,7 @@
  * - 재료마다 한 줄이다: 단가를 매긴 것(m³ · m² · t …)이고, 단가가 없으면 물량 내역서의 첫째 양이다. CSV에는 잰 것을 모두 적는다
  * - 합 앞의 「≥」: 단가가 없거나 양을 재지 못한 것이 그 칸에 들어 있다. 무엇인지는 비고와 그 밑의 줄에 적는다
  * - %는 금액의 몫이고, 금액이 하나도 없으면 마친 부재의 수다. 0.1 %까지 버려 적는다: 덜 한 것을 100 %로 적지 않는다
- * - 평면은 벽과 기둥처럼 선 부재의 자리에 상태마다의 무늬를 넣은 것이고, 용지에 들게 줄인 그림이라 축척이 없다. 바닥판과 보는 표와 모형에서 본다
+ * - 평면은 벽과 기둥처럼 선 부재의 자리에 상태마다의 무늬를 넣은 것이고, 용지에 들게 줄인 그림이라 축척이 없다. 많이 한 것일수록 짙고, 빗금의 쪽과 사이도 달라 흑백에서도 갈린다. 그 층에 나온 상태의 뜻을 그림 밑에 적는다(110차 검토). 바닥판과 보는 표와 모형에서 본다
  */
 import type { ModelIndexData } from '../contracts';
 import { patchesOf } from './areagauge';
@@ -30,11 +30,33 @@ const LAYER = 'IfcTask';
 export const STATE_WORDS: Readonly<Record<State, string>> = { done: '지난번까지 마친 것', now: '이번에 마친 것', part: '일부만 한 것', left: '남은 부재' };
 const PACE_WORDS: Readonly<Record<Pace, string>> = { late: '늦음', over: '늦게 마침', early: '이르게 마침', right: '제날에 마침', doing: '하는 중', ahead: '시작하는 날 전에 함', wait: '시작 전' };
 const SKIPPED: Readonly<Record<Skip, string>> = { price: '값 없음', measure: '재지 못함', density: '밀도 없음', currency: '화폐가 다름' };
+/** 상태마다의 무늬: 종이에서의 짙기, DXF의 색(3D의 막대와 같은 파랑 · 초록 · 노랑), 빗금의 쪽과 사이(글자 높이의 배수). 남은 부재는 비운다 */
+const LOOKS: Readonly<Record<Exclude<State, 'left'>, { tone: number; color: number; slope?: 1 | -1; gap?: number }>> = { done: { tone: 0.42, color: 150 }, now: { tone: 0.76, color: 112, slope: 1, gap: 0.4 }, part: { tone: 0.94, color: 40, slope: -1, gap: 0.8 } };
 /** 평면을 줄여 보는 배수들 */
 const FOLDS = [1, 2, 4, 5, 10, 20, 40, 100, 200];
 /** 한 줄에 적을 이름의 수 */
 const NAMES = 24;
 const pct = (part: number, all: number): string => (all ? `${fmtNum(Math.floor((part / all) * 1000 + 1e-6) / 10)} %` : '-');
+
+/** 도형(바깥 고리와 구멍들)에 든 45° 빗금의 토막들. 사이의 배수마다 그어 이웃한 도형과 이어진다 */
+export function strokesIn(region: readonly (readonly number[])[], slope: 1 | -1, gap: number): number[][] {
+  const at = (l: readonly number[], i: number): [number, number] => [l[i % l.length]!, l[(i + 1) % l.length]!];
+  const over = (x: number, y: number): number => (y - slope * x) / (gap * Math.SQRT2);
+  const [lo, hi] = region.flatMap((l) => l.flatMap((_, i) => (i % 2 ? [] : [over(...at(l, i))]))).reduce<[number, number]>((m, v) => [Math.min(m[0], v), Math.max(m[1], v)], [Infinity, -Infinity]);
+  const out: number[][] = [];
+  for (let k = Math.ceil(lo); k <= hi; k++) {
+    const met: [number, number][] = [];
+    for (const l of region)
+      for (let i = 0; i < l.length; i += 2) {
+        const [p, q] = [at(l, i), at(l, i + 2)];
+        const [a, b] = [over(...p), over(...q)];
+        if (a < k !== b < k) met.push([p[0] + ((q[0] - p[0]) * (k - a)) / (b - a), p[1] + ((q[1] - p[1]) * (k - a)) / (b - a)]);
+      }
+    met.sort((p, q) => p[0] - q[0]);
+    for (let i = 0; i + 1 < met.length; i += 2) if (met[i + 1]![0] - met[i]![0] > 1e-9) out.push([...met[i]!, ...met[i + 1]!]);
+  }
+  return out;
+}
 
 export class ProgBoard {
   readonly sums: Sums;
@@ -151,19 +173,37 @@ export class ProgBoard {
         if (!list?.length) return [];
         let out!: Cell;
         for (const by of FOLDS) {
-          out = put(f.name, STATES.filter((s) => list.some((p) => this.found.states.get(p.e) === s)).map((s) => uiText(STATE_WORDS[s])).join(' · '), this.plan(list, pen, by));
+          out = put(f.name, '', this.plan(list, pen, by));
           if (out.w <= room.w && out.head + out.tall + out.foot <= room.h) break;
         }
         return [out];
       }),
     ];
   }
-  /** 한 층의 선 부재들: 상태마다의 무늬 */
+  /** 한 층의 선 부재들: 상태마다의 무늬와, 그 밑에 나온 상태의 뜻 */
   private plan(list: readonly { e: Parameters<ProgFound['states']['get']>[0]; segs: readonly number[] }[], pen: Lettering, by: number): KindCell['art'] {
     const pad = DIM * pen.size;
     const [x0, y0, x1, y1] = list.map((p) => boxOf(p.segs)).reduce<Box>((m, b) => [Math.min(m[0], b[0]), Math.min(m[1], b[1]), Math.max(m[2], b[2]), Math.max(m[3], b[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+    const t = pad;
+    // 뜻을 적은 줄들: 그림의 너비에 드는 만큼 한 줄에
+    const words = STATES.filter((s) => list.some((p) => this.found.states.get(p.e) === s)).map((s) => ({ s, text: uiText(STATE_WORDS[s]) })).map((w) => ({ ...w, long: pen.wide(w.text) * t }));
+    const wide = words.reduce((m, w) => Math.max(m, 2.8 * t + w.long), Math.max((x1 - x0) / by + 2 * pad, 24 * t));
+    let [col, row] = [0, 0];
+    const keys = words.map((w) => {
+      const full = 2.8 * t + w.long;
+      if (col && col + full > wide) [col, row] = [0, row + 1];
+      const own = { ...w, x: col, row };
+      col += full + 1.4 * t;
+      return own;
+    });
+    /** 도형 하나의 무늬(그림의 m) */
+    const paint = (sheet: PlanCut, id: number, s: State, regions: number[][][]): void => {
+      if (s === 'left') return;
+      const { tone, color, slope, gap } = LOOKS[s];
+      (sheet.fills ??= []).push({ id, layer: 'IfcWall', regions, mat: uiText(STATE_WORDS[s]), look: { tone, color, strokes: slope ? regions.flatMap((r) => strokesIn(r, slope, gap! * t)) : [] } });
+    };
     return {
-      wide: (x1 - x0) / by + 2 * pad, high: (y1 - y0) / by + 2 * pad, below: 0, over: 0,
+      wide, high: (y1 - y0) / by + 2 * pad, below: (1.7 * (row + 1) + 0.2) * t, over: 0,
       draw: (sheet, x, base, room): void => {
         const [dx, dy] = [x + (room - (x1 - x0) / by) / 2, base + pad];
         const go = (l: readonly number[]): number[] => l.map((v, i) => (i % 2 ? (v - y0) / by + dy : (v - x0) / by + dx));
@@ -171,10 +211,17 @@ export class ProgBoard {
         for (const { e, segs } of list) {
           const loops = loopsIn(segs);
           rim.lines.push(...loops.map((l): PlanLine => ({ points: go(l), closed: true })));
-          const state = this.found.states.get(e)!;
-          if (state !== 'left') (sheet.fills ??= []).push({ id: e.id, layer: 'IfcWall', regions: patchesOf(loops).map((p) => p.loops.map(go)), mat: uiText(STATE_WORDS[state]) });
+          paint(sheet, e.id, this.found.states.get(e)!, patchesOf(loops).map((p) => p.loops.map(go)));
         }
-        sheet.signs!.push(rim);
+        const key: typeof rim = { id: this.id, layer: LAYER, lines: [], texts: [] };
+        for (const { s, text, long, x: at, row: down } of keys) {
+          const [u, v] = [x + at, base - (0.7 + 1.7 * down) * t];
+          const chip = [u, v - 0.6 * t, u + 2.2 * t, v - 0.6 * t, u + 2.2 * t, v + 0.6 * t, u, v + 0.6 * t];
+          paint(sheet, this.id, s, [[chip]]);
+          key.lines.push({ points: chip, closed: true });
+          key.texts.push({ text, x: u + 2.8 * t + long / 2, y: v, height: t, width: long, left: true });
+        }
+        sheet.signs!.push(rim, key);
       },
     };
   }

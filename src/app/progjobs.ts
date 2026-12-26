@@ -25,6 +25,7 @@ import type { Day } from './plandays';
 import type { PlanFound } from './planjobs';
 import { outlineOf, type Segs } from './planarea';
 import { fileOf, ownId, planElements } from './plancut';
+import { boxOf, Seats } from './shelf';
 import { printOf } from './walkjobs';
 
 /** 표시하는 부재 하나와, 거기서 센 재료의 몫들 */
@@ -121,6 +122,19 @@ function* standing({ builder }: Pick<CutHost, 'builder'>, floors: readonly Joine
       yield;
       const segs = yield* outlineOf([printOf(el, f.z + LOW, f.z + HIGH)], (has) => has(0));
       if (segs?.length) (out.get(f.key) ?? out.set(f.key, []).get(f.key)!).push({ e, segs });
+    }
+  }
+  // 벽 속의 창과 문과 기둥은 저마다의 상태로 그린다: 벽의 자리에서 뺀다(110차 검토 — 하지 않은 창에 벽의 빗금이 지나갔다)
+  for (const list of out.values()) {
+    const set = list.filter((x) => x.e.kind === 'opening' || x.e.kind === 'column');
+    const seats = new Seats(set.map((x) => boxOf(x.segs)));
+    for (const x of list) {
+      if (x.e.kind !== 'wall') continue;
+      const own = seats.at(boxOf(x.segs)).map((k) => set[k]!.segs);
+      if (!own.length) continue;
+      yield;
+      const left = yield* outlineOf([x.segs, ...own], (has) => has(0) && !own.some((_, k) => has(k + 1)));
+      if (left?.length) x.segs = left;
     }
   }
   return out;

@@ -747,7 +747,7 @@ export function dxfDoc(toMetre: number, mats: HatchLayers, set = false) {
     const nameOf = namer(cut);
     // 표에는 겹친 파일의 이름이 없어 도면층도 처음 연 파일의 것이다
     for (const [name, file] of layersOf(cut, mats)) owners.set(name, set && !cut.files ? 0 : file);
-    for (const e of cut.fills ?? []) if (e.mat !== undefined) tints.set(nameOf(e, mats.get(e.mat)!.tail), mats.get(e.mat)!.color);
+    for (const e of cut.fills ?? []) if (e.mat !== undefined) tints.set(nameOf(e, mats.get(e.mat)!.tail), e.look?.color ?? mats.get(e.mat)!.color);
     for (const [key, on] of [['cloud', cut.clouds?.length], ['number', cut.clouds?.length], ['lost', cut.lost?.length]] as const)
       if (on) ((l) => own.set(l[0], { color: l[1], weight: l[2], ...(l[3] === 'DASHED' ? { dash: true } : {}) }))(CHANGE_LAYERS[key]);
     uses.dashed ||= !!cut.overhead?.length || !!cut.ceiling?.some((e) => e.under.length) || !!cut.lost?.length;
@@ -994,7 +994,11 @@ export function dxfDoc(toMetre: number, mats: HatchLayers, set = false) {
     [dx, dy] = by;
     const nameOf = namer(cut);
     const grids = cut.grids ?? [];
-    for (const e of cut.fills ?? []) for (const region of e.regions) hatch(region, nameOf(e, e.mat === undefined ? HATCH_LAYER : mats.get(e.mat)!.tail));
+    for (const e of cut.fills ?? []) {
+      const own = nameOf(e, e.mat === undefined ? HATCH_LAYER : mats.get(e.mat)!.tail);
+      if (e.look?.strokes.length) for (const points of e.look.strokes) draw({ points, closed: false }, own);
+      else for (const region of e.regions) hatch(region, own);
+    }
     for (const e of cut.beyond ?? []) for (const l of e.lines) draw(l, nameOf(e, BEYOND_LAYER), 0, cut.facade && { weight: FACADE_WEIGHTS[l.rim ? 'rim' : 'seen'] });
     for (const e of cut.overhead ?? []) for (const l of e.lines) draw(l, nameOf(e, OVERHEAD_LAYER));
     for (const e of cut.swings ?? []) {
