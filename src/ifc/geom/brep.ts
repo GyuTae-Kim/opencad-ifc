@@ -6,9 +6,10 @@
 import type { ExpressId } from '../../contracts';
 import { orientFaces } from '../../kernel/analysis';
 import type { V3 } from '../../kernel/math';
-import { newell, tessellatePlanarLoops, type MeshOut } from '../../kernel/tessellate';
+import type { MeshOut } from '../../kernel/tessellate';
 import { surfaceFaceInto } from './advanced';
-import { finishMesh, flipMesh, signedVolume, type TriMesh } from './mesh';
+import { finishMesh, flipMesh, isWatertight, signedVolume, type TriMesh } from './mesh';
+import { type FaceSoup, faceSoup, planarInto, resewn } from './seams';
 import { argsOf, boolOf, type Geo, pointOf, refOf, refsOf } from './util';
 
 /** 면의 고리들(방향 적용)과 바깥 고리 번호. 읽을 수 없으면 null */
@@ -49,25 +50,19 @@ export function faceLoops(g: Geo, face: ExpressId): { loops: V3[][]; outer: numb
 }
 
 /** 평면 면 하나를 out에 삼각화(위치·삼각형만 — 법선은 나중에 꺾임 각으로). 삼각형 수 */
-export function triangulateFace(loops: V3[][], outer: number, out: MeshOut): number {
+export function triangulateFace(loops: V3[][], outer: number, out: FaceSoup): number {
   if (loops.length === 1 && loops[0]!.length === 3) {
     const base = out.positions.length / 3;
     for (const p of loops[0]!) out.positions.push(p[0], p[1], p[2]);
     out.indices.push(base, base + 1, base + 2);
     return 1;
   }
-  const hint = newell(loops[outer]!);
-  const tmp: MeshOut = { positions: [], normals: [], indices: [] };
-  const n = tessellatePlanarLoops(loops, hint, tmp);
-  const base = out.positions.length / 3;
-  for (const v of tmp.positions) out.positions.push(v);
-  for (const i of tmp.indices) out.indices.push(i + base);
-  return n;
+  return planarInto(loops, outer, out);
 }
 
 /** 면 목록 → 위치·삼각형(면별 삼각형 범위 faceTri) */
-export function facesToSoup(g: Geo, faces: ExpressId[]): { soup: MeshOut; faceTri: number[] } {
-  const soup: MeshOut = { positions: [], normals: [], indices: [] };
+export function facesToSoup(g: Geo, faces: ExpressId[]): { soup: FaceSoup; faceTri: number[] } {
+  const soup = faceSoup();
   const faceTri: number[] = [0];
   for (const f of faces) {
     const t = g.store.typeName(f);
@@ -93,28 +88,39 @@ export function shellMesh(g: Geo, shell: ExpressId, outward: 1 | -1 | 0): TriMes
   const faces = refsOf(argsOf(g.store, shell)[0]);
   const { soup, faceTri } = facesToSoup(g, faces);
   if (!soup.indices.length) return null;
-  if (outward !== 0) {
-    try {
-      const flips = orientFaces(Float32Array.from(soup.positions), soup.indices, faceTri);
-      if (flips)
-        for (let f = 0; f + 1 < faceTri.length; f++)
-          if (flips[f])
-            for (let t = faceTri[f]!; t < faceTri[f + 1]!; t++) {
-              const k = t * 3;
-              const x = soup.indices[k + 1]!;
-              soup.indices[k + 1] = soup.indices[k + 2]!;
-              soup.indices[k + 2] = x;
-            }
-    } catch {
-      /* 맞출 수 없으면 그대로 */
-    }
+  let mesh = shellOf(soup, faceTri, outward !== 0);
+  // 닫힌 껍질인데 점을 빼고 나눈 면 때문에 벌어졌으면 그 면들만 다시 나눈다(102차)
+  if (outward !== 0 && soup.slim.length && !isWatertight(mesh.p, mesh.i)) {
+    const again = resewn(soup);
+    const m = shellOf(again.soup, again.bound(faceTri), true);
+    if (isWatertight(m.p, m.i)) mesh = m;
   }
-  const mesh = finishMesh({ p: soup.positions, i: soup.indices });
   if (outward !== 0) {
     const v = signedVolume(mesh);
     if ((outward > 0 && v < 0) || (outward < 0 && v > 0)) flipMesh(mesh);
   }
   return mesh;
+}
+
+/** 면들의 방향을 맞춰(turn) 이은 그물 */
+function shellOf({ positions, indices }: MeshOut, faceTri: number[], turn: boolean): TriMesh {
+  if (turn) {
+    try {
+      const flips = orientFaces(Float32Array.from(positions), indices, faceTri);
+      if (flips)
+        for (let f = 0; f + 1 < faceTri.length; f++)
+          if (flips[f])
+            for (let t = faceTri[f]!; t < faceTri[f + 1]!; t++) {
+              const k = t * 3;
+              const x = indices[k + 1]!;
+              indices[k + 1] = indices[k + 2]!;
+              indices[k + 2] = x;
+            }
+    } catch {
+      /* 맞출 수 없으면 그대로 */
+    }
+  }
+  return finishMesh({ p: positions, i: indices });
 }
 
 export function facetedBrep(g: Geo, id: ExpressId): TriMesh | null {

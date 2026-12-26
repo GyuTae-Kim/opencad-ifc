@@ -202,10 +202,11 @@ export interface FrameFact {
   materials: string[];
   said: FrameSaid;
 }
-/** 파일의 화폐(IfcMonetaryUnit — 없으면 빈 글)와, 요소마다 적힌 무게(kg). net이면 가공한 데를 뺀 것(NetWeight), 아니면 GrossWeight(99차 — src/ifc/model/density.ts) */
+/** 파일의 화폐(IfcMonetaryUnit — 없으면 빈 글)와, 요소마다 적힌 무게(kg). net이면 가공한 데를 뺀 것(NetWeight), 아니면 GrossWeight(99차 — src/ifc/model/density.ts). made는 공장이나 현장 밖에서 만든다고 적힌 요소(102차 — 「Pset_ConcreteElementGeneral」의 AssemblyPlace가 FACTORY나 OFFSITE) */
 export interface Weights {
   currency: string;
   list: { id: ExpressId; kg: number; net: boolean }[];
+  made: ExpressId[];
 }
 /** 부재를 축에 똑바로 자른 단면(m). 점들은 단면을 두른 네모의 왼쪽 아래에서 잰다: 보는 위가 모형의 위이고, 기둥은 긴 쪽이 위다 */
 export interface FrameSection {
@@ -359,4 +360,42 @@ export interface ServiceList {
 export interface Measuring {
   measured: number;
   of: number;
+}
+
+/** 파일에 든 일 하나(102차 공정표 — src/ifc/model/tasks.ts). 날과 기간은 적힌 글 그대로다 */
+export interface TaskFact {
+  id: ExpressId;
+  guid: string;
+  name: string;
+  /** 일의 번호(IFC4는 Identification, IFC2X3은 TaskId) */
+  number: string;
+  /** 위의 일들의 이름(맨 위부터) */
+  path: string[];
+  start?: string;
+  end?: string;
+  /** 실제로 시작하고 끝난 날 */
+  realStart?: string;
+  realEnd?: string;
+  long?: string;
+  milestone?: true;
+  /** IfcTaskTypeEnum */
+  type: string;
+  /** 아래에 일을 거느린다 */
+  whole?: true;
+  /** 이어진 제품들(그룹이면 거기 든 것) */
+  items: ExpressId[];
+}
+/** 앞선 일(from)과 뒤의 일(to). lag는 날(읽지 못했으면 null) */
+export interface TaskLink {
+  from: ExpressId;
+  to: ExpressId;
+  /** IfcSequenceEnum */
+  type: string;
+  lag?: number | null;
+}
+export interface TaskPlan {
+  /** 공정표(IfcWorkSchedule)의 이름들 */
+  schedules: string[];
+  tasks: TaskFact[];
+  links: TaskLink[];
 }

@@ -29,6 +29,7 @@ import type { HolesFound } from './holejobs';
 import type { HoleSet } from './holebook';
 import type { MoldSet } from './moldbook';
 import type { MoldsFound } from './moldjobs';
+import type { Plan } from './planbook';
 import { cutDxf, drawCut, floorsOf, pacer, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
 import { surveyJoinery, type Fitting, type JoineryFloor, type JoinerySurvey } from './joinery';
 import type { MarkSource } from './joinerymarks';
@@ -199,6 +200,8 @@ export class Counted {
   holeSet?: HoleSet | undefined;
   /** 틀에 든 거푸집의 규칙(101차). 없으면 이 브라우저에 기억해 둔 것이다 */
   moldSet?: MoldSet | undefined;
+  /** 공정표의 창에서 고치는 공정(102차 — 앞 판과 견줄 때도 같은 것을 쓴다) */
+  planning?: Plan;
   private molding: { key: string; found: MoldsFound } | null = null;
   private housing: RoomsFound | null = null;
   private shelling: { found: RoomsFound; around: Around } | null = null;

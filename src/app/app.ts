@@ -120,6 +120,8 @@ export const INTERIORS_HINT = '방 안에서 벽을 하나씩 마주 보고 그�
 /** 「구멍 도면 저장(PDF·DXF·CSV)」의 것(100차) */
 export const HOLES_HINT = '배관과 덕트가 바닥, 벽, 보를 지나는 자리마다 구멍의 크기와 축에서의 거리와 층 바닥에서의 높이를 평면과 벽의 그림과 표로 저장합니다. 이미 난 개구부가 모자라면 얼마나 모자라는지도 적습니다.';
 export const MOLDS_HINT = '콘크리트 부재마다 거푸집을 대는 면의 넓이를 다른 콘크리트에 닿은 데를 빼고 한 표로 저장합니다. 단가를 넣으면 금액까지 적습니다.';
+/** 「공정표 저장(PDF·DXF·CSV)」의 것(102차) */
+export const PLAN_HINT = '일정의 일마다 부재를 이어 날짜마다 무엇이 서는지 모형에서 보고, 주마다의 콘크리트와 거푸집과 금액을 막대 그림과 함께 저장합니다.';
 export const WALKS_HINT = '방마다 걸어서 가장 먼 자리에서 밖으로 나가는 문이나 계단까지의 가장 짧은 길과 거리, 지나는 문의 가장 좁은 폭을 셈해 표와 그림으로 저장합니다. 방을 누르면 길을 평면에서 봅니다.';
 export const CHECKS_HINT = '방마다 창 넓이의 비, 반자 높이, 문과 방의 폭, 나가는 거리를, 계단마다 단과 폭을 재어 넣은 한계와 견준 표로 저장합니다. 넘은 것을 누르면 그 자리를 봅니다.';
 export const WAYS_HINT = '층 평면에 방마다 가장 먼 자리에서 나가는 길과 그 거리를 그립니다. 띄우는 거리와 나가는 문은 「나가는 길 점검」에서 고른 것입니다.';
@@ -1062,6 +1064,7 @@ export class IfcApp {
     this.extra = null;
     this.wayLine = null;
     this.wayFaces = [];
+    this.viewHost.parentElement?.querySelector('.plan-bar')?.remove();
     this.overlay?.clear();
     this.issuePanel?.close();
     this.comparePanel?.close();
@@ -2063,6 +2066,7 @@ export class IfcApp {
           { label: '물량 내역서 저장(PDF·DXF·CSV)', title: BILL_HINT, run: () => void this.saveBoard('bill'), disabled: !this.index },
           { label: '설비 물량표 저장(PDF·DXF·CSV)', title: SERVICES_HINT, run: () => void this.saveBoard('services'), disabled: !this.index },
           { label: '거푸집 넓이표 저장(PDF·DXF·CSV)', title: MOLDS_HINT, run: () => void this.saveBoard('molds'), disabled: !this.index },
+          { label: '공정표 저장(PDF·DXF·CSV)', title: PLAN_HINT, run: () => void this.saveBoard('plan'), disabled: !this.index },
           { label: '나가는 길 점검(PDF·DXF·CSV)', title: WALKS_HINT, run: () => void this.saveBoard('walks'), disabled: !this.index },
           { label: '설계 점검표 저장(PDF·DXF·CSV)', title: CHECKS_HINT, run: () => void this.saveBoard('checks'), disabled: !this.index },
           { label: '도면 묶음 저장(PDF·DXF)', title: SET_HINT, run: () => void this.savePlanDxf('set'), disabled: !this.index },
@@ -2555,7 +2559,7 @@ export class IfcApp {
     try {
       const { BOARDS, SHOWN } = await import('./boards');
       const open = await BOARDS[which]();
-      if (alive()) open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: (this.boards[which] ??= {}), past: this.pastReader(), route: (r) => this.showRoute(r), show: (ids) => this.isolate(ids, SHOWN[which] ?? '물량 내역서', ids) });
+      if (alive()) open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: (this.boards[which] ??= {}), past: this.pastReader(), route: (r) => this.showRoute(r), show: (ids) => this.isolate(ids, SHOWN[which] ?? '물량 내역서', ids), stage: { box: this.viewHost.parentElement!, redraw: () => this.visChanged(), clear: () => (this.clearColors(), this.leavePlan([])), fit: (ids) => this.fitTo(ids) } });
     } catch (e) {
       if (alive()) this.notify('error', () => saveErrorText(e));
     }

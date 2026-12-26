@@ -9,10 +9,10 @@
  */
 import type { ExpressId, Rgba } from '../../contracts';
 import type { V3 } from '../../kernel/math';
-import type { MeshOut } from '../../kernel/tessellate';
 import { triangulateFace } from './brep';
 import { pointList } from './curves';
 import { finishMesh, flipMesh, isWatertight, signedVolume, type TriMesh } from './mesh';
+import { faceSoup, resewn } from './seams';
 import { faceColours } from './styles';
 import { argsOf, type Geo, listOf, numOf, numsOf, refOf, refsOf } from './util';
 
@@ -73,7 +73,7 @@ export function polygonalFaceSet(g: Geo, id: ExpressId): TriMesh | null {
     }
     return out;
   };
-  const soup: MeshOut = { positions: [], normals: [], indices: [] };
+  const soup = faceSoup();
   const colour = faceColours(s, id);
   const tint: (Rgba | null)[] = [];
   for (const [face, f] of refsOf(a[2]).entries()) {
@@ -88,7 +88,13 @@ export function polygonalFaceSet(g: Geo, id: ExpressId): TriMesh | null {
   }
   if (bad) g.warn('bad-index', `#${id}`);
   if (!soup.indices.length) return null;
-  return outward(finishMesh({ p: soup.positions, i: soup.indices }, undefined, colour ? tint : undefined));
+  const mesh = finishMesh({ p: soup.positions, i: soup.indices }, undefined, colour ? tint : undefined);
+  if (soup.slim.length && !isWatertight(mesh.p, mesh.i)) {
+    const again = resewn(soup);
+    const m = finishMesh({ p: again.soup.positions, i: again.soup.indices }, undefined, colour ? again.each(tint) : undefined);
+    if (isWatertight(m.p, m.i)) return outward(m);
+  }
+  return outward(mesh);
 }
 
 /** 닫힌 면 모임은 면이 바깥을 본다(IfcTriangulatedFaceSet.Closed). 모두 안쪽으로 적은 파일은 뒤집는다 — 닫힌 그물은 바깥 면만 그린다 */

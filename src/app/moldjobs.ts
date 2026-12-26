@@ -3,6 +3,7 @@
  *
  * - 콘크리트인지는 재료의 이름으로 보고(moldbook.ts), 겹친 파일의 콘크리트도 함께 본다. 콘크리트로 고르지 않은 것(강구조 · 벽돌 · 설비)은 닿아 있어도 빼지 않는다
  * - 켜로 된 벽과 바닥은 콘크리트인 켜만 잘라 그 겉을 잰다: 단열재와 마감은 거푸집을 뗀 뒤에 붙인다. 켜의 자리를 알 수 없거나 굽은 벽이면 온 두께의 겉으로 재고 그 수를 말한다
+ * - 파일에 공장이나 현장 밖에서 만든다고 적힌 부재(102차 — AssemblyPlace)는 재료가 거푸집을 댈 콘크리트여도 닿은 데만 뺀다. 창에서 끌 수 있다
  * - 겹쳐 그린 면을 누가 세는지의 차례는 물량 내역서와 같다: 기초, 바닥판, 기둥, 보, 벽, 계단, 그 밖
  * - 말뚝은 닿은 데를 빼는 데만 쓴다: 땅에 박거나 구멍에 붓는 것이라 거푸집이 없다
  * - 일의 양: 물량 내역서를 모으는 일과, 켜를 자르는 형상의 수, moldgauge.ts의 셈
@@ -37,6 +38,8 @@ export interface MoldSite {
   /** 온 두께로 잰 것과 말뚝의 수, 형상이 닫혀 있지 않아 재지 못한 부재 */
   thick: number;
   piles: number;
+  /** 거푸집을 댈 재료인데 다른 데서 만든다고 적힌 것의 수(규칙을 껐어도) */
+  made: number;
   blind: ExpressId[];
 }
 export interface MoldsFound {
@@ -52,7 +55,7 @@ export interface MoldsFound {
   site: MoldSite;
   gauges: readonly (MoldGauge | null)[];
   /** 모두 더한 것(m²) */
-  sums: { faces: number; top: number; tilted: number; touch: number; shared: number; ground: number; filled: number; skipped: number; holes: number; bare: number };
+  sums: { faces: number; top: number; tilted: number; touch: number; shared: number; ground: number; filled: number; skipped: number; holes: number; joints: number; joined: number; bare: number };
   twins: number;
   mute: readonly string[];
 }
@@ -92,6 +95,10 @@ async function siteOf(host: CutHost, bill: BillFound, set: MoldSet, stopped: () 
   const over = host.over?.names.length ? host.over : undefined;
   const uses = new Map<ExpressId, Set<MoldUse>>();
   for (const p of bill.parts) if (p.group === 'stuff') (uses.get(p.id) ?? uses.set(p.id, new Set()).get(p.id)!).add(useOf(set, p.word ? '' : p.stuff));
+  // 다른 데서 만든다고 적힌 것
+  const away = [...uses].filter(([id, u]) => bill.made?.has(id) && u.has('form'));
+  if (set.place !== false) for (const [id, u] of away) uses.set(id, new Set([...u].map((x) => (x === 'form' ? 'touch' : x))));
+  const useIn = (id: ExpressId, stuff: string): MoldUse => ((u) => (u === 'form' && set.place !== false && bill.made?.has(id) ? 'touch' : u))(useOf(set, stuff));
   const bare = new Set(bill.parts.flatMap((p) => (p.word ? [p.id] : [])));
   const wanted = bill.solids.filter((s) => {
     const u = uses.get(s.id);
@@ -110,7 +117,7 @@ async function siteOf(host: CutHost, bill: BillFound, set: MoldSet, stopped: () 
       ids.forEach((id, k) => got[k] && layers.set(id, got[k]!));
     }
   }
-  const site: MoldSite = { ids: [], bodies: [], members: [], thick: 0, piles: 0, blind: [] };
+  const site: MoldSite = { ids: [], bodies: [], members: [], thick: 0, piles: 0, made: away.length, blind: [] };
   const put = (s: BillSolid, solids: readonly Soup[], own: boolean): void => {
     if (!solids.length) return;
     site.ids.push(s.id);
@@ -126,7 +133,7 @@ async function siteOf(host: CutHost, bill: BillFound, set: MoldSet, stopped: () 
     }
     const l = layers.get(s.id);
     if (own.size > 1) {
-      const slots = (l?.parts ?? []).map((p) => useOf(set, p.word ? '' : p.name.normalize('NFC').replace(/\s+/g, ' ').trim()));
+      const slots = (l?.parts ?? []).map((p) => useIn(s.id, p.word ? '' : p.name.normalize('NFC').replace(/\s+/g, ' ').trim()));
       const cuts = l?.cuts;
       let done = !!cuts && !('rows' in cuts) && slots.length === cuts.at.length + 1;
       for (const use of done ? (['form', 'touch'] as const) : []) {
@@ -157,13 +164,13 @@ export async function moldsIn(host: CutHost, stopped: () => boolean, counted: Co
   const bill = await counted.bill(stopped);
   if (!bill) return null;
   // 콘크리트로 볼 재료가 그대로면 형상을 다시 모으지 않는다
-  const same = was && JSON.stringify(was.set.uses ?? {}) === JSON.stringify(set.uses ?? {});
+  const same = was && JSON.stringify([was.set.uses ?? {}, was.set.place]) === JSON.stringify([set.uses ?? {}, set.place]);
   const site = same ? was.site : await siteOf(host, bill, set, stopped);
   if (!site) return null;
   const levels = floorsBy(host, host.over).all.map((f) => f.z).filter(Number.isFinite);
   const low = levels.reduce((m, z) => Math.min(m, z), Infinity);
   const floor = Number.isFinite(low) ? low : site.bodies.flatMap((b) => b.solids.map((s) => s.box[2]!)).reduce((m, z) => Math.min(m, z), Infinity);
-  const rule: MoldRule = { ...(set.steep === undefined ? {} : { steep: set.steep }), ...(set.high === undefined ? {} : { high: set.high }), ...(set.hole === undefined ? {} : { hole: set.hole }), floor, ground: set.ground === undefined ? floor : set.ground - (host.index.shift[2] ?? 0) };
+  const rule: MoldRule = { ...(set.steep === undefined ? {} : { steep: set.steep }), ...(set.high === undefined ? {} : { high: set.high }), ...(set.hole === undefined ? {} : { hole: set.hole }), ...(set.joint === undefined ? {} : { joint: set.joint }), floor, ground: set.ground === undefined ? floor : set.ground - (host.index.shift[2] ?? 0) };
   const gauges = await pacer(() => !stopped())(gaugeMolds(site.bodies, rule));
   if (!gauges || stopped()) return null;
 
@@ -171,7 +178,7 @@ export async function moldsIn(host: CutHost, stopped: () => boolean, counted: Co
   for (const p of bill.parts) if (p.group === 'stuff' && !about.has(p.id)) about.set(p.id, p);
   const parts: BillPart[] = [];
   const given = new Map<string, Given>();
-  const sums: MoldsFound['sums'] = { faces: 0, top: 0, tilted: 0, touch: 0, shared: 0, ground: 0, filled: 0, skipped: 0, holes: 0, bare: 0 };
+  const sums: MoldsFound['sums'] = { faces: 0, top: 0, tilted: 0, touch: 0, shared: 0, ground: 0, filled: 0, skipped: 0, holes: 0, joints: 0, joined: 0, bare: 0 };
   gauges.forEach((g, i) => {
     if (!g) return;
     const { id, mark, floor } = about.get(site.ids[i]!)!;
@@ -196,6 +203,8 @@ export async function moldsIn(host: CutHost, stopped: () => boolean, counted: Co
     sums.filled += g.holes.filled;
     sums.skipped += g.holes.skipped;
     sums.holes += g.holes.count;
+    sums.joints += g.joints.count;
+    sums.joined += g.joints.area;
     sums.bare += g.bare;
   });
   for (const id of site.blind) ((p) => parts.push({ id, mark: p.mark, floor: p.floor, group: 'mold', stuff: moldCode('other', { face: 'side', bend: '', high: false }), amounts: {}, miss: ['area'] }))(about.get(id)!);

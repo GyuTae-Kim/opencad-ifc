@@ -43,6 +43,8 @@ export function moldText(board: MoldBoard, { sums: s, set, site, stuffs, twins, 
     ...(blank?.use === 'none' ? [`재료가 적히지 않은 부재 ${n(blank.count)}개는 세지 않았습니다. 콘크리트면 아래에서 「거푸집을 댐」으로 고르세요.`] : []),
     ...(s.ground > 1e-6 && !set.soil ? [`땅에 닿은 밑면 ${board.areaText(s.ground)}는 넣지 않았습니다. 넣을지 아래에서 골라 주세요.`] : []),
     ...(s.holes ? [`작은 구멍 ${n(s.holes)}개는 빼지 않았습니다.`] : []),
+    ...(s.joints ? [`작은 접합부 ${n(s.joints)}곳은 빼지 않았습니다.`] : []),
+    ...(site.made && set.place !== false ? [`공장이나 현장 밖에서 만든다고 파일에 적힌 부재 ${n(site.made)}개는 닿은 데만 뺐습니다.`] : []),
     ...(site.thick ? [`켜의 자리를 알 수 없는 ${n(site.thick)}개는 콘크리트만이 아니라 온 두께의 겉으로 쟀습니다.`] : []),
     ...(site.blind.length ? [`형상이 닫혀 있지 않아 재지 못한 콘크리트 부재는 ${n(site.blind.length)}개입니다. 비고에 번호가 있습니다.`] : []),
     ...(c.skips.price && parts.length ? [`단가를 넣지 않은 갈래 ${n(c.skips.price)}가지는 합계에 넣지 않았습니다.`] : []),
@@ -62,7 +64,7 @@ export function moldsMade(found: MoldsFound | null, unit: ModelIndexData['length
 }
 
 /** 어느 재료를 콘크리트로 볼지와 규칙의 칸들. 고칠 때마다 새로 잰다 */
-function rulePanel(stuffs: readonly MoldStuff[], solve: (set: MoldSet) => Promise<void>, { inches, area }: { inches: boolean; area: { symbol: string; toSI: number } }): HTMLElement {
+function rulePanel(stuffs: readonly MoldStuff[], made: number, solve: (set: MoldSet) => Promise<void>, { inches, area }: { inches: boolean; area: { symbol: string; toSI: number } }): HTMLElement {
   const set = readMolds();
   const told = h('p', { class: 'note', role: 'status' });
   const keep = (): void => {
@@ -83,7 +85,7 @@ function rulePanel(stuffs: readonly MoldStuff[], solve: (set: MoldSet) => Promis
     return h('label', { class: 'field' }, h('span', {}, s.name ? data(s.name) : '재료 모름', ' ', data(`×${fmtCount(s.count)}`)), el);
   });
   const [len, by] = inches ? (['in', 0.0254] as const) : (['mm', 1e-3] as const);
-  const field = (key: 'steep' | 'high' | 'hole' | 'ground', label: string, blank: string, unit: string, per: number): HTMLElement => {
+  const field = (key: 'steep' | 'high' | 'hole' | 'joint' | 'ground', label: string, blank: string, unit: string, per: number): HTMLElement => {
     const was = set[key];
     const el = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: was === undefined ? '' : String(Number((was / per).toFixed(4))), placeholder: blank });
     el.addEventListener('change', () => {
@@ -114,6 +116,13 @@ function rulePanel(stuffs: readonly MoldStuff[], solve: (set: MoldSet) => Promis
     else delete set.soil;
     keep();
   });
+  const place = h('input', { type: 'checkbox' });
+  place.checked = set.place !== false;
+  place.addEventListener('change', () => {
+    if (place.checked) delete set.place;
+    else set.place = false;
+    keep();
+  });
   const bill = h('input', { type: 'checkbox' });
   bill.checked = !!set.bill;
   bill.addEventListener('change', () => {
@@ -122,13 +131,14 @@ function rulePanel(stuffs: readonly MoldStuff[], solve: (set: MoldSet) => Promis
     keep();
   });
   return h('div', {},
-    h('details', { class: 'groups', ...(stuffs.some((s) => s.use === 'form') ? {} : { open: '' }) }, h('summary', {}, '콘크리트로 볼 재료'), h('p', { class: 'hint' }, '재료의 이름으로 알아본 것입니다. 공장에서 만들어 오는 콘크리트는 「닿은 데만 뺌」으로 두면 제 면은 세지 않고, 거기 닿은 다른 부재의 면에서 뺍니다.'), h('div', { class: 'mold-list' }, ...uses)),
+    h('details', { class: 'groups', ...(stuffs.some((s) => s.use === 'form') ? {} : { open: '' }) }, h('summary', {}, '콘크리트로 볼 재료'), h('p', { class: 'hint' }, '재료의 이름으로 알아본 것입니다. 공장에서 만들어 오는 콘크리트는 「닿은 데만 뺌」으로 두면 제 면은 세지 않고, 거기 닿은 다른 부재의 면에서 뺍니다.'), h('div', { class: 'mold-list' }, ...uses), ...(made ? [h('label', { class: 'inline' }, place, h('span', {}, `공장이나 현장 밖에서 만든다고 파일에 적힌 부재 ${fmtCount(made)}개는 닿은 데만 빼기`))] : [])),
     h('details', { class: 'groups', open: '' },
       h('summary', {}, '무엇을 넣고 뺄지'),
       h('p', { class: 'hint' }, '셈의 규칙은 나라와 계약마다 다릅니다. 어떤 값이 맞는지는 앱이 정하지 않고, 넣은 값과 뺀 넓이를 표에 적습니다. 값은 이 브라우저에만 저장합니다.'),
       h('label', { class: 'field' }, h('span', {}, '땅에 닿은 밑면 넣기'), soil),
       field('ground', '땅의 높이', '맨 아래층의 바닥', len, by),
       field('hole', '빼지 않을 구멍의 넓이', '모두 뺌', area.symbol, area.toSI),
+      field('joint', '빼지 않을 접합부의 넓이', '모두 뺌', area.symbol, area.toSI),
       field('steep', '윗면에도 댈 기울기', '대지 않음', '°', 1),
       field('high', '높은 곳으로 가를 높이', '가르지 않음', len, by),
       h('label', { class: 'inline' }, bill, h('span', {}, '물량 내역서에도 적기')), told),
@@ -202,7 +212,7 @@ export function saveMolds(app: BoardApp): void {
           const paint = h('button', { type: 'button', class: 'mini' }, '세는 면을 모형에 칠해 보기');
           paint.addEventListener('click', () => show?.());
           let money = prices(made.board);
-          const rules = rulePanel(made.board.stuffs, async (set) => {
+          const rules = rulePanel(made.board.stuffs, found!.site.made, async (set) => {
             const mine = ++turn;
             counted.moldSet = set;
             const next = await counted.molds(() => stopped() || mine !== turn);

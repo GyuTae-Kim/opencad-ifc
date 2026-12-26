@@ -13,6 +13,7 @@ export const BOARDS = {
   bill: async () => (await import('./billdlg')).saveBill,
   services: async () => (await import('./servicedlg')).saveServices,
   molds: async () => (await import('./molddlg')).saveMolds,
+  plan: async () => (await import('./plandlg')).savePlan,
   walks: async () => (await import('./walkdlg')).saveWalks,
   checks: async () => (await import('./checkdlg')).saveChecks,
   holes: async () => (await import('./holedlg')).saveHoles,
@@ -20,4 +21,4 @@ export const BOARDS = {
 } satisfies Record<string, () => Promise<(app: BoardApp) => void>>;
 export type BoardName = keyof typeof BOARDS;
 /** 「모형에서 보기」로 남긴 것의 이름(사전 열쇠) */
-export const SHOWN: Partial<Record<BoardName, string>> = { services: '설비 물량표', molds: '거푸집 넓이표' };
+export const SHOWN: Partial<Record<BoardName, string>> = { services: '설비 물량표', molds: '거푸집 넓이표', plan: '공정표' };

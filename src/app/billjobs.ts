@@ -51,6 +51,8 @@ export interface BillFound {
   floors: readonly JoineryFloor[];
   /** 재질의 이름마다 적힌 밀도(kg/m³) */
   density: ReadonlyMap<string, number>;
+  /** 공장이나 현장 밖에서 만든다고 적힌 요소(102차 거푸집) */
+  made?: ReadonlySet<ExpressId>;
   /** 처음 연 파일의 화폐(IfcMonetaryUnit — 99차). 고르는 칸에서 권하기만 한다 */
   currency?: string;
   area: { symbol: string; toSI: number };
@@ -438,6 +440,7 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
     given: [...given.values()],
     floors: [...floors.values()].sort((a, b) => (a.house ?? '').localeCompare(b.house ?? '') || a.z - b.z),
     density,
+    made: new Set([hefts, ...others].flatMap((w) => w?.made ?? [])),
     ...(hefts?.currency ? { currency: hefts.currency } : {}),
     area: walls.area,
     volume: walls.volume,
