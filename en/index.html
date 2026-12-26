@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <base href="../">
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- localized-metadata:start --><title translate="no">OpenCAD Free IFC Viewer | Open BIM models and edit properties</title>
+    <link rel="canonical" href="https://gyutae-kim.github.io/opencad-ifc/en/">
+    <link rel="sitemap" type="application/xml" href="https://gyutae-kim.github.io/opencad-ifc/sitemap.xml">
+    <meta name="description" content="A free IFC viewer that opens IFC (BIM) files without installing anything. Explore the spatial structure, properties and quantities of IFC2X3, IFC4 and IFC4X3 models, export schedules to CSV, and edit and save properties. Files are processed in your browser.">
+    <meta name="robots" content="index, follow, max-image-preview:large">
+    <meta name="author" content="Sean Kim">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="OpenCAD Free IFC Viewer | Open BIM models and edit properties">
+    <meta name="twitter:description" content="A free IFC viewer that opens IFC (BIM) files without installing anything. Explore the spatial structure, properties and quantities of IFC2X3, IFC4 and IFC4X3 models, export schedules to CSV, and edit and save properties. Files are processed in your browser.">
+    <meta name="twitter:image" content="https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg">
+    <meta name="twitter:image:alt" content="OpenCAD IFC viewer with the sample two-storey house open and one wall selected">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="OpenCAD IFC Viewer">
+    <meta property="og:locale" content="en_US">
+    <meta property="og:title" content="OpenCAD Free IFC Viewer | Open BIM models and edit properties">
+    <meta property="og:description" content="A free IFC viewer that opens IFC (BIM) files without installing anything. Explore the spatial structure, properties and quantities of IFC2X3, IFC4 and IFC4X3 models, export schedules to CSV, and edit and save properties. Files are processed in your browser.">
+    <meta property="og:url" content="https://gyutae-kim.github.io/opencad-ifc/en/">
+    <meta property="og:image" content="https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg">
+    <meta property="og:image:secure_url" content="https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="OpenCAD IFC viewer with the sample two-storey house open and one wall selected">
+    <link rel="alternate" hreflang="ko" href="https://gyutae-kim.github.io/opencad-ifc/">
+    <link rel="alternate" hreflang="en" href="https://gyutae-kim.github.io/opencad-ifc/en/">
+    <link rel="alternate" hreflang="ja" href="https://gyutae-kim.github.io/opencad-ifc/ja/">
+    <link rel="alternate" hreflang="zh-CN" href="https://gyutae-kim.github.io/opencad-ifc/zh-CN/">
+    <link rel="alternate" hreflang="de" href="https://gyutae-kim.github.io/opencad-ifc/de/">
+    <link rel="alternate" hreflang="x-default" href="https://gyutae-kim.github.io/opencad-ifc/">
+    <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://gyutae-kim.github.io/opencad-ifc/en/#app","name":"OpenCAD IFC Viewer","alternateName":"OpenCAD free IFC viewer","applicationCategory":"DesignApplication","operatingSystem":"Web browser","browserRequirements":"A browser with JavaScript and WebGL2","isAccessibleForFree":true,"license":"https://github.com/GyuTae-Kim/opencad-ifc/blob/main/LICENSE","offers":{"@type":"Offer","price":"0","priceCurrency":"KRW"},"featureList":["View IFC2X3, IFC4 and IFC4X3 BIM models","Hide and isolate by spatial tree, class or storey","Check properties and quantities, colour by property","Schedule CSV export, property editing and saving"],"sameAs":"https://github.com/GyuTae-Kim/opencad-ifc","url":"https://gyutae-kim.github.io/opencad-ifc/en/","description":"A free IFC viewer that opens IFC (BIM) files without installing anything. Explore the spatial structure, properties and quantities of IFC2X3, IFC4 and IFC4X3 models, export schedules to CSV, and edit and save properties. Files are processed in your browser.","inLanguage":"en","image":"https://gyutae-kim.github.io/opencad-ifc/og-opencad-ifc.jpg","author":{"@type":"Person","name":"Sean Kim","url":"https://gyutae-kim.github.io/en/"},"dateModified":"2026-12-26T21:24:41Z"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Sean Kim","item":"https://gyutae-kim.github.io/en/"},{"@type":"ListItem","position":2,"name":"OpenCAD","item":"https://gyutae-kim.github.io/en/opencad"},{"@type":"ListItem","position":3,"name":"OpenCAD IFC Viewer","item":"https://gyutae-kim.github.io/opencad-ifc/en/"}]}]}</script><!-- localized-metadata:end -->
+    <meta name="theme-color" content="#1d2229" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="manifest" href="./en/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="IFC Viewer" />
+    <script>
+      // 첫 그림 전에 테마를 정한다(깜빡임 방지). 기억한 선택이 없으면 시스템 설정을 따른다(src/app/theme.ts와 같은 열쇠).
+      (function () {
+        var t = null;
+        try {
+          t = localStorage.getItem('opencad-ifc.theme');
+        } catch (e) {}
+        if (t !== 'light' && t !== 'dark') t = window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        document.documentElement.setAttribute('data-theme', t);
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', t === 'dark' ? '#1d2229' : '#f4f5f7');
+      })();
+    </script>
+    <style>
+      html, body { margin: 0; height: 100%; }
+      .site-intro { max-width: 760px; margin: 0 auto; padding: 32px 16px; font: 16px/1.7 system-ui, -apple-system, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; color: #1d2530; }
+      .site-intro h1 { font-size: 26px; line-height: 1.3; }
+      .site-intro a { color: #1f6fd1; }
+      .site-intro h2 { font-size: 20px; line-height: 1.4; margin-top: 32px; }
+      .site-intro h3 { font-size: 17px; margin-top: 24px; }
+      .site-intro figure { margin: 16px 0; }
+      .site-intro img { max-width: 100%; height: auto; border-radius: 8px; }
+      .site-intro figcaption { font-size: 14px; opacity: 0.75; }
+      [data-theme='dark'] body { background: #1d2229; }
+      [data-theme='dark'] .site-intro { color: #e8ebf0; }
+      [data-theme='dark'] .site-intro a { color: #8cc5ff; }
+    </style>
+    <script type="module" crossorigin src="./assets/index-C69tsmW1.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/format-DIfy6XhJ.js">
+    <link rel="modulepreload" crossorigin href="./assets/workers-RQZIG998.js">
+    <link rel="stylesheet" crossorigin href="./assets/index-ChA08rEY.css">
+  </head>
+  <body>
+    <div id="app">
+      <!-- 앱이 준비되면 같은 내용을 안내하는 시작 화면으로 바뀝니다. -->
+      <main class="site-intro"><nav data-static-languages aria-label="Language"><a href="https://gyutae-kim.github.io/opencad-ifc/" lang="ko" hreflang="ko">한국어</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/en/" lang="en" hreflang="en" aria-current="true">English</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ja/" lang="ja" hreflang="ja">日本語</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/zh-CN/" lang="zh-CN" hreflang="zh-CN">简体中文</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/de/" lang="de" hreflang="de">Deutsch</a></nav>
+        <h1>OpenCAD IFC Viewer</h1>
+        <p>Open BIM models saved as IFC2X3, IFC4 or IFC4X3 (.ifc, compressed .ifczip) in your browser, with no installation or sign-up.</p>
+        <p>Find elements through the spatial tree of site, building, storeys and spaces or through the class, type and storey lists, and check property sets and quantities with their units. Hide or isolate elements, look inside with sections, a section box or storey plans, and measure distances, angles and areas.</p>
+        <p>Search elements by property conditions, colour them by property, and export schedules and quantities to CSV. You can edit properties, names and classifications and save the result as an IFC file again.</p>
+        <p>Files are read inside this browser and never sent to a server. A modern browser with JavaScript and WebGL2 is required.</p>
+        <!-- 시작 페이지 안내(예제로 따라 하기 — site/start-guide.html): 빌드가 이 자리에 넣고 앱 시작 화면도 같은 글을 쓴다 -->
+        <section id="start-guide" class="start-guide" aria-labelledby="start-guide-title">
+<h2 id="start-guide-title">Try it with the sample: select a wall in the spatial tree and check its properties and quantities</h2>
+<p>These steps use the sample house model that comes with the app (IFC4, 2 storeys, 37 elements) to check the spatial structure, property sets and quantities of a BIM model. The sample is a file published on this site, so there is no file to choose or upload.</p>
+<p class="sg-open"><a href="https://gyutae-kim.github.io/opencad-ifc/en/?sample">Open the sample model</a></p>
+<ol class="sg-steps">
+<li><b>Open sample</b> Select the &quot;Open the sample model&quot; link or the &quot;Open sample&quot; button on the start screen. The status bar shows IFC4, unit mm and 37 elements.</li>
+<li><b>Expand the spatial tree</b> The &quot;Spatial tree&quot; tab opens with IfcProject, IfcSite and IfcBuilding already expanded. Expand IfcBuildingStorey 1F to see space 101, a door, a floor slab, four walls and six windows.</li>
+<li><b>Select a wall</b> Select &quot;1F exterior wall S&quot;. The wall is highlighted in the 3D view and the status bar shows &quot;1 selected&quot;.</li>
+<li><b>Check the properties</b> The &quot;Properties&quot; tab shows the type Exterior wall 200 (IfcWallType) and IsExternal and LoadBearing in Pset_WallCommon. A second Pset_WallCommon, marked &quot;From type&quot;, holds FireRating REI 60.</li>
+<li><b>Check the quantities</b> In Qto_WallBaseQuantities, read Length 10000 mm, Height 3000 mm, Width 200 mm, GrossVolume 6 m³ and NetVolume 4.86 m³.</li>
+</ol>
+<figure class="sg-figure"><img src="guide-sample-house-720.webp" width="720" height="450" loading="lazy" decoding="async" alt="The sample house with 1F exterior wall E selected: the spatial tree, the 2-storey house in the 3D view, and Pset_WallCommon and Qto_WallBaseQuantities in the properties panel"><figcaption>&quot;1F exterior wall E&quot; selected. When you select an element in the spatial tree, the properties panel shows its property sets and quantities.</figcaption></figure>
+<h3>Reading the result</h3>
+<ul class="sg-list">
+<li>NetVolume is the volume without openings such as doors and windows. This wall has one door and two windows, so it is 1.14 m³ less than GrossVolume.</li>
+<li>A property set marked &quot;From type&quot; holds values stored on the type (IfcWallType), not on the element. The &quot;Shared by 8&quot; mark means that the 8 walls using the same type share these values.</li>
+<li>The same tab also shows the material (Concrete C30/37) and the classification (Uniclass EF_25_10 Walls).</li>
+</ul>
+<h3>When an element is not visible: what to check</h3>
+<ol class="sg-list">
+<li><b>Hidden elements</b> Dimmed rows in the tree are hidden elements. Turn one on with the &quot;Show&quot; button in its row, or clear all hiding and isolation at once with &quot;Show all&quot;.</li>
+<li><b>Hidden classes</b> Spaces (IfcSpace) and openings (IfcOpeningElement) are hidden as whole classes from the start. That is why space 101 in the sample is dimmed, and &quot;Show all&quot; does not turn it on. Check IfcSpace on the &quot;Class&quot; tab and it appears.</li>
+<li><b>Isolate</b> Select &quot;Isolate&quot; to show only the selected elements; the status bar then shows that isolation is on. Go back with &quot;Show all&quot;.</li>
+<li><b>No geometry</b> If the element is listed under &quot;Elements whose geometry failed&quot; on the &quot;Diagnostics&quot; tab, the file has no geometry to draw for it or the geometry could not be read.</li>
+</ol>
+<h3>Files it opens and common messages</h3>
+<ul class="sg-list">
+<li>It opens .ifc files and compressed .ifczip files saved as IFC2X3, IFC4 or IFC4X3. You can edit properties, names and classifications and save the result as an IFC file again, and export schedules and quantities to CSV.</li>
+<li>If a &quot;Couldn't open the file&quot; error mentions ISO-10303-21, the file only has an .ifc name and its contents are not IFC. Export it to IFC again from the design program, then open it.</li>
+<li>If &quot;The file ends early (truncated file)&quot; appears on the &quot;Diagnostics&quot; tab, the download or copy did not finish. Only the part that was read is shown, so download the whole file and open it again.</li>
+</ul>
+<p class="sg-more">Learn more: <a href="https://gyutae-kim.github.io/en/opencad/projects/ifc-viewer">OpenCAD IFC viewer: how to use it and what it supports</a> · <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/">IFC CSV converter</a></p>
+</section>
+        <p><a href="https://gyutae-kim.github.io/en/opencad">OpenCAD tools</a> · <a href="https://github.com/GyuTae-Kim/opencad-ifc">Source code on GitHub</a> · <a href="https://gyutae-kim.github.io/en/">Developer portfolio</a></p>
+        <!-- 앱 안 도구 쪽(site/pages.mjs). 앱 뿌리 기준 주소라 빌드 번역기가 언어 쪽마다 그 언어 도구 주소(ifc-csv-converter/en/ …)로 바꾼다 -->
+        <p>Tools: <a href="https://gyutae-kim.github.io/opencad-ifc/ifc-csv-converter/en/">IFC CSV converter</a></p>
+      </main>
+    </div>
+    <noscript>This viewer requires JavaScript.</noscript>
+  </body>
+</html>

@@ -1,0 +1,2 @@
+import{f as a,o as u,d as m}from"./dxf-CNcilguy.js";const l=(e,r)=>e-r;async function h({client:e,over:r},w){const f=new Map;for(const s of new Set(w))f.get(a(s))?.push(u(s))??f.set(a(s),[u(s)]);const c=new Map;for(const[s,t]of f){const i=Uint32Array.from(t),p=await(async()=>s?r.guids(i,s):e.query({q:"guids",ids:i}))().catch(()=>[]);t.map((o,n)=>[p[n]??"",m(s,o)]).sort(([o,n],[d,g])=>o===d?n-g:o<d?-1:1).forEach(([,o],n)=>c.set(o,n))}return(s,t)=>a(s)-a(t)||c.get(s)-c.get(t)||s-t}export{l as b,h as t};
+//# sourceMappingURL=turns-D_XW99NL.js.map
