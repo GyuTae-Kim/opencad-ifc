@@ -2970,5 +2970,7 @@
   "자리 지우기": "Stelle entfernen",
   "설계 점검표 저장(PDF·DXF·CSV)": "Entwurfsprüfliste speichern (PDF, DXF, CSV)",
   "새로 넘음": "neu außerhalb des Grenzwerts",
-  "설계 점검의 한계 {0}개": "Grenzwerte der Entwurfsprüfung: {0}"
+  "설계 점검의 한계 {0}개": "Grenzwerte der Entwurfsprüfung: {0}",
+  "비는 0.1%까지 버려 적었습니다.": "Verhältnisse sind auf 0,1 % abgerundet.",
+  "비는 0.1%까지 버리고, 거리는 0.01 m까지 올려 적었습니다.": "Verhältnisse sind auf 0,1 % abgerundet, Entfernungen auf 0,01 m aufgerundet."
 }

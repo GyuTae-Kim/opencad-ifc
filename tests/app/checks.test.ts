@@ -100,6 +100,8 @@ describe('파일에서', () => {
     // 넘은 것이 없고 비고가 빈 방까지 모두 한 줄씩
     const words = pages.flatMap((p) => p.signs!.flatMap((s) => s.texts.map((t) => t.text)));
     expect(found.rooms.filter((r) => !words.includes(r.title)).map((r) => r.title)).toEqual([]);
+    // 버리고 올려 적는다는 것을 종이에 말한다
+    expect(words.filter((t) => t.includes('0.1%까지 버리고'))).toHaveLength(1);
     // 좁은 용지에서는 갈래를 나눈 두 표로
     const half = (await drive(board.lay(CHECK_PEN, { w: board.width(CHECK_PEN) * 0.6, h: Infinity }), () => false))!;
     expect([...new Set(half.flatMap((p) => p.cells!.map((c) => c.key)).filter((k) => k.startsWith('1층')))]).toEqual(['1층', '1층 (이어서)']);

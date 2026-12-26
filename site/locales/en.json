@@ -2970,5 +2970,7 @@
   "자리 지우기": "Clear place",
   "설계 점검표 저장(PDF·DXF·CSV)": "Save design checklist (PDF, DXF, CSV)",
   "새로 넘음": "newly beyond limit",
-  "설계 점검의 한계 {0}개": "Design check limits: {0}"
+  "설계 점검의 한계 {0}개": "Design check limits: {0}",
+  "비는 0.1%까지 버려 적었습니다.": "Ratios are rounded down to 0.1%.",
+  "비는 0.1%까지 버리고, 거리는 0.01 m까지 올려 적었습니다.": "Ratios are rounded down to 0.1%, distances up to 0.01 m."
 }
