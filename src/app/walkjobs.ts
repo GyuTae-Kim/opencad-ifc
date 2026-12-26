@@ -503,12 +503,14 @@ function* deckFloor(site: WalkSite, d: Pick<Deck, 'z' | 'house' | 'rooms' | 'box
     const own = areaOf(s) > 0 ? s : segsOf([[b.at, -1], [b.at, 1], [a.at, 1], [a.at, -1]].flatMap(([p, k]) => [(p as P2)[0] + u[0] * half * (k as number), (p as P2)[1] + u[1] * half * (k as number)]));
     pour(blocks, own);
   }
-  const pick = function* (inside: (has: (g: number) => boolean) => boolean, least: number, slim: number): Paced<Segs> {
+  const pick = function* (inside: (has: (g: number) => boolean) => boolean, least: number, slim: number): Paced<Segs | null> {
     const got = yield* outlineOf([rooms, plates, solids, blocks], inside);
-    return (got ? patchesOf(loopsIn(got)) : []).filter((p) => p.area >= least && width(all(p.loops)) >= slim).flatMap((p) => all(p.loops));
+    return got && patchesOf(loopsIn(got)).filter((p) => p.area >= least && width(all(p.loops)) >= slim).flatMap((p) => all(p.loops));
   };
   const voids = laid ? yield* pick((has) => has(0) && !has(1) && !has(2) && !has(3), HOLE, WIDE / 2) : [];
   const extra = laid ? yield* pick((has) => !has(0) && has(1) && !has(2) && !has(3), HOLE, SLIM / 2) : [];
+  // 고르지 못한 것을 더할 바닥이 없는 것으로 보면, 방을 그리지 않은 복도가 사라져 길이 없다고 한다
+  if (!voids || !extra) return null;
   const joints = yield* jointsOf(d.rooms, new Mass([...solids, ...blocks]));
   const first = yield* outlineOf([rooms, extra, joints, solids, blocks, voids], (has) => (has(0) || has(1) || has(2)) && !has(3) && !has(4) && !has(5));
   if (!first) return null;

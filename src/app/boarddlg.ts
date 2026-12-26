@@ -25,6 +25,7 @@ import { uiText } from './screen';
 import { PAPERS, papersOf, scaleList, scaleText, Sheet } from './sheet';
 import { today } from './sheetdlg';
 import { drive } from './sheetset';
+import type { PlanStage } from './planbar';
 import type { Route } from './walkdlg';
 import './sheetdlg.css';
 
@@ -50,6 +51,8 @@ export interface BoardApp extends Omit<CutHost, 'over'> {
   route?: (r: Route) => void;
   /** 요소들만 화면에 보이고 거기로 간다(93차 — 물량 내역서) */
   show?: (ids: readonly ExpressId[]) => void;
+  /** 날짜 막대를 달 데(102차 — 공정표) */
+  stage?: PlanStage;
 }
 /** 잰 표와, 다른 형식으로 적는 법 */
 export interface BoardMade extends Made {
@@ -82,7 +85,7 @@ export interface BoardPlan {
 }
 
 /** 창을 연다 */
-export function boardDialog({ name, drafts, alive, notify, memo, show: _, route: __, past, ...cut }: BoardApp, plan: BoardPlan): void {
+export function boardDialog({ name, drafts, alive, notify, memo, show: _, route: __, stage: ___, past, ...cut }: BoardApp, plan: BoardPlan): void {
   if (cut.client.openReq) return notify('warn', plan.early);
   const over = filesOf(cut.index, drafts);
   const unit = cut.index.lengthUnit;

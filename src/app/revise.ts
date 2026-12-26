@@ -39,13 +39,18 @@ import { uiText } from './screen';
 import type { Box } from './shelf';
 import { Sheet, type Paper } from './sheet';
 import { stairsMade } from './stairdlg';
-import { billDiff, floorDiff, joineryCsv, kindDiff, marksOver, roomDiff, type Csv, type Kinds, type TableDiff } from './tablediff';
+import type { Cash } from './money';
+import type { Task } from './planbook';
+import { dayText } from './plandays';
+import { plannedIn } from './plandlg';
+import { PlanBoard } from './plansheet';
+import { billDiff, floorDiff, joineryCsv, kindDiff, marksOver, roomDiff, type BillSide, type Csv, type Kinds, type TableChange, type TableDiff } from './tablediff';
 import { viewTraces } from './viewdiff';
 import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -135,6 +140,15 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const set = counted.checkSet ?? readChecks();
     return checkDiff(await both((c) => c.checks(stopped, set.through, true)), set, unit, pairs);
   }
+  if (which === 'plan') {
+    const plan = counted.planning;
+    const book = counted.prices ?? readPrices();
+    const got = plan && (await both(async (c, h) => {
+      if (c !== counted) c.moldSet = counted.moldSet;
+      return ((f) => f && new PlanBoard(f, unit, book))(await plannedIn(h, c, stopped, plan));
+    }));
+    return got ? planDiff(...got, book.cash) : null;
+  }
   if (which === 'holes') {
     // 두 판에 같은 여유와 묶는 거리를 쓴다
     const set = counted.holeSet ?? readHoles();
@@ -181,6 +195,22 @@ function holeDiff(now: HoleBoard | null, was: HoleBoard | null, pairs: ReadonlyM
   }
   const gone = [...left].map((x) => ({ what: `${uiText('빠진 구멍')} ${[x.floor?.name, was!.whereOf(x)].filter(Boolean).join(' · ')}`, how: [was!.sizeOf(x), ...was!.placeOf(x), ...(x.slab ? [] : [`${uiText('층 바닥에서 가운데')} ${was!.level(x.mid)}`])].join(' · ') }));
   return { changes: [...[...cells].map(([k, { what, list }]) => ({ key: k, what, how: list.join(' · ') })), ...gone], renamed: [] };
+}
+
+/** 공정표(102차): 같은 일정과 규칙으로 두 판을 이은 것끼리. 파일에 든 일이면 판마다 제 파일의 날이라 달라진 날도 적는다. 칸은 막대 그림 하나와 주마다의 표 하나다 */
+function planDiff(now: PlanBoard, was: PlanBoard, cash?: Cash): Compared {
+  const days = (t: Task): string => (t.start === undefined && t.end === undefined ? '-' : `${t.start === undefined ? '?' : dayText(t.start)} ~ ${t.end === undefined ? '?' : dayText(t.end)}`);
+  const old = new Map(was.found.plan.tasks.map((t) => [t.id, t]));
+  const moved = now.found.plan.tasks.flatMap((t) => {
+    const o = old.get(t.id);
+    old.delete(t.id);
+    return !o ? [`${uiText('더해진 것')}: ${t.name} ${days(t)}`] : days(o) === days(t) ? [] : [`${t.name}: ${days(o)} → ${days(t)}`];
+  });
+  for (const t of old.values()) moved.push(`${uiText('빠진 것')}: ${t.name} ${days(t)}`);
+  const sides = [now, was].map((b) => b.weeks.map((w): BillSide => ({ key: String(w.day), name: b.weekName(w.day), amounts: [[uiText('끝나는 부재'), w.built], [`${uiText('콘크리트')} (${b.units.volume.symbol})`, w.concrete], [`${uiText('거푸집')} (${b.units.area.symbol})`, w.mold], ...(w.removed ? [[uiText('철거하는 부재'), w.removed] as [string, number]] : [])], cost: w.cost })));
+  const list = billDiff(sides[0]!, sides[1]!, cash).changes.map((c) => `${c.what}: ${c.how}`);
+  const one = (key: string, there: boolean, what: string, l: readonly string[]): TableChange[] => (l.length ? [{ ...(there ? { key } : {}), what, how: l.join(' · ') }] : []);
+  return { changes: [...one('bars', !!now.found.range, uiText('일정'), moved), ...one(uiText('주마다의 물량'), now.weeks.length > 0, uiText('주마다의 물량'), list)], renamed: [] };
 }
 
 /** 설계 점검표(97차): 층마다 한 칸이다. 새로 넘은 것과 풀린 것, 그 밖에 값이 달라진 것을 그 층의 줄에 적는다. 나가는 길은 두 판 모두 파일에서 안 목적지로 본다 */

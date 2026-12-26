@@ -9,10 +9,11 @@ import { BSplineCurve, CircleCurve, type Curve, EllipseCurve, LineCurve, Polylin
 import { dist, type Frame, normalize, scale, transformPoint, type V3 } from '../../kernel/math';
 import { expandKnots, NurbsCurve, NurbsSurface } from '../../kernel/nurbs';
 import { BSplineSurface, CylinderSurface, ExtrusionSurface, PlaneSurface, RevolutionSurface, SphereSurface, type Surface, TorusSurface } from '../../kernel/surfaces';
-import { newell, tessellateFace, tessellatePlanarLoops, type MeshOut } from '../../kernel/tessellate';
+import { tessellateFace, type MeshOut } from '../../kernel/tessellate';
 import { curvePoints } from './curves';
 import { placementMatrix } from './placement';
 import { profileOf } from './profiles';
+import { type FaceSoup, planarInto } from './seams';
 import { argsOf, boolOf, dirOf, type Geo, listOf, numOf, numsOf, pointOf, refOf, refsOf } from './util';
 
 const edgeCache = new WeakMap<object, Map<ExpressId, V3[] | null>>();
@@ -201,7 +202,7 @@ function profileCurve(g: Geo, profile: ExpressId, placement: ExpressId): Curve |
  * 곡면 면 하나를 out에 삼각화. IfcAdvancedFace·IfcFaceSurface(Bounds, FaceSurface, SameSense).
  * 평면이거나 평면으로 무너진 곡면, 곡면을 모르면 경계 고리 평면으로 삼각화한다.
  */
-export function surfaceFaceInto(g: Geo, face: ExpressId, out: MeshOut): boolean {
+export function surfaceFaceInto(g: Geo, face: ExpressId, out: FaceSoup): boolean {
   const s = g.store;
   const a = argsOf(s, face);
   const loops: V3[][] = [];
@@ -238,11 +239,5 @@ export function surfaceFaceInto(g: Geo, face: ExpressId, out: MeshOut): boolean 
     }
   } else if (!surf) g.warn('unsupported-surface', s.typeName(refOf(a[1])));
   // 평면(또는 물러남): 바깥 고리 법선(곡면 방향 반영) 평면에 투영
-  const hint = newell(loops[outer]!);
-  const tmp: MeshOut = { positions: [], normals: [], indices: [] };
-  tessellatePlanarLoops(loops, hint, tmp);
-  const base = out.positions.length / 3;
-  for (const v of tmp.positions) out.positions.push(v);
-  for (const i of tmp.indices) out.indices.push(base + i);
-  return tmp.indices.length > 0;
+  return planarInto(loops, outer, out) > 0;
 }

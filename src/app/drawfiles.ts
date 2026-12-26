@@ -251,7 +251,7 @@ export class DrawFiles {
   }
   /** 겹친 파일마다 적힌 무게(99차). 요소의 번호는 겹친 파일의 것이다 */
   weights(): Promise<(Weights | null)[]> {
-    return Promise.all(this.now.files.map(({ client }, i) => client.weights().then((w) => ({ ...w, list: w.list.map((x) => ({ ...x, id: drawnId(i + 1, x.id) })) }), () => null)));
+    return Promise.all(this.now.files.map(({ client }, i) => client.weights().then((w) => ({ ...w, list: w.list.map((x) => ({ ...x, id: drawnId(i + 1, x.id) })), made: w.made.map((id) => drawnId(i + 1, id)) }), () => null)));
   }
   /** 그 파일의 요소들의 수량과 형상(93차 — 맞춘 자리로). 멈췄으면 버린다 */
   measure(ids: Uint32Array, file: number, watch: Watch): Promise<ShapeQuantity[]> {

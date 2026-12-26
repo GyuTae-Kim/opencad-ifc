@@ -2540,7 +2540,7 @@ function samePt(a: V3, b: V3): boolean {
 }
 
 /** 평면 다각형(구멍 포함)을 뉴얼 법선 평면에 투영해 삼각화(FACE·POLY_LOOP, 곡면을 모를 때) */
-export function tessellatePlanarLoops(loops: V3[][], normalHint: V3 | null, out: MeshOut): number {
+export function tessellatePlanarLoops(loops: V3[][], normalHint: V3 | null, out: MeshOut, every = false): number {
   const rings = loops.filter((l) => l.length >= 3);
   if (!rings.length) return 0;
   // 뉴얼 법선(가장 큰 고리)
@@ -2581,7 +2581,11 @@ export function tessellatePlanarLoops(loops: V3[][], normalHint: V3 | null, out:
       pts.push(p);
     }
   }
-  const tris = earcut(xy, holes.length ? holes : null, 2);
+  const tris = every ? triangulateRobust(xy, holes, pts.length) : earcut(xy, holes.length ? holes : null, 2);
+  const cross2 = (a: number, b: number, c: number): number => (xy[b * 2]! - xy[a * 2]!) * (xy[c * 2 + 1]! - xy[a * 2 + 1]!) - (xy[c * 2]! - xy[a * 2]!) * (xy[b * 2 + 1]! - xy[a * 2 + 1]!);
+  // 점을 모두 쓴 삼각형들은 이미 한쪽으로 돈다. 거의 곧은 세 점의 부호는 반올림이라 하나씩 보지 않고 모두 합친 넓이로 정한다
+  let all = 0;
+  if (every) for (let t = 0; t < tris.length; t += 3) all += cross2(tris[t]!, tris[t + 1]!, tris[t + 2]!);
   const base = out.positions.length / 3;
   for (const p of pts) {
     out.positions.push(p[0], p[1], p[2]);
@@ -2592,8 +2596,7 @@ export function tessellatePlanarLoops(loops: V3[][], normalHint: V3 | null, out:
     const a = tris[t]!;
     let b = tris[t + 1]!;
     let cc = tris[t + 2]!;
-    const ar = (xy[b * 2]! - xy[a * 2]!) * (xy[cc * 2 + 1]! - xy[a * 2 + 1]!) - (xy[cc * 2]! - xy[a * 2]!) * (xy[b * 2 + 1]! - xy[a * 2 + 1]!);
-    if (ar < 0) [b, cc] = [cc, b];
+    if ((every ? all : cross2(a, b, cc)) < 0) [b, cc] = [cc, b];
     out.indices.push(base + a, base + b, base + cc);
     c++;
   }

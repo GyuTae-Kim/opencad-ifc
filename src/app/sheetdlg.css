@@ -257,3 +257,54 @@
     grid-column: 1 / -1;
   }
 }
+/* 공정표의 일과 규칙(102차 — plandlg.ts) */
+.sheet-dlg .plan-list {
+  display: grid;
+  gap: 4px;
+  max-height: 50vh;
+  overflow: auto;
+}
+.sheet-dlg .plan-task {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.sheet-dlg .plan-task summary {
+  overflow-wrap: anywhere;
+}
+.sheet-dlg .plan-days,
+.sheet-dlg .plan-columns,
+.sheet-dlg .plan-rule {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px 10px;
+}
+.sheet-dlg .plan-rule {
+  min-width: 0;
+  margin: 8px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.sheet-dlg .plan-days .field,
+.sheet-dlg .plan-columns .field,
+.sheet-dlg .plan-rule .field {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 2px;
+  margin: 0;
+}
+.sheet-dlg .plan-looks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.sheet-dlg .plan-days :is(input, select),
+.sheet-dlg .plan-columns select,
+.sheet-dlg .plan-rule :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}
+.sheet-dlg .plan-rule button {
+  align-self: end;
+}

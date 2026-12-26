@@ -1,0 +1,370 @@
+/**
+ * 「공정표 저장(PDF·DXF·CSV)」의 창(102차). 누를 때 나눠 받는다. 창은 boarddlg.ts, 부재와 물량을 모으고 잇는 것은 planjobs.ts, 표는 plansheet.ts, 일을 기억하는 것은 planbook.ts, 날짜 막대는 planbar.ts.
+ *
+ * - 일을 넣는 길 셋: 파일에 든 일, 다른 프로그램의 표(CSV), 층과 갈래마다의 틀. 앱은 날짜를 짐작해 넣지 않는다
+ * - 일마다 규칙이나 고른 부재로 잇는다. 고칠 때마다 다시 잇고, 형상과 물량은 다시 모으지 않는다
+ */
+import type { ExpressId, ModelIndexData } from '../contracts';
+import { type PriceBook, readPrices } from './billprices';
+import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
+import type { Counted, CutHost } from './cutjobs';
+import { data, h } from './dom';
+import { fmtCount, fmtNum, readErrorText } from './format';
+import { cellsOf, textOf } from './pricelist';
+import { blank, frameTasks, JOBS, keepPlan, KIND_WORDS, KINDS, planOf, readPlan, withKept, type Job, type PartKind, type Plan, type Rule, type Task } from './planbook';
+import { COLUMN_WORDS, COLUMNS, guessColumns, tasksIn, type Column, type Columns, type CsvPlan } from './plancsv';
+import { dayOf, dayText, type Day, type DayOrder } from './plandays';
+import { askRules, linkPlan, pickedIn, planSite, type Asked, type PlanFound, type PlanSite } from './planjobs';
+import { JOB_WORDS, PlanBoard } from './plansheet';
+import { fileOf, ownId } from './plancut';
+import { placeRooms } from './roomdlg';
+import { screenLanguage, uiText } from './screen';
+import { projectOf } from './seats';
+
+const EMPTY = '벽, 바닥, 기둥, 보처럼 공정에 이을 부재가 없어 공정표를 만들 수 없습니다.';
+const MUTE = '해석 기능이 멈춰 부재를 묻지 못했습니다. 공정표를 만들 수 없습니다.';
+const ORDER_WORDS: Readonly<Record<DayOrder, string>> = { ymd: '년 · 월 · 일', dmy: '일 · 월 · 년', mdy: '월 · 일 · 년' };
+
+/** 창에서 고치는 공정: 앞 판과 견줄 때도 같은 것을 쓴다 */
+export interface Planning {
+  site: PlanSite;
+  plan: Plan;
+}
+/** 공정 하나를 모형에 잇는다. 물은 것은 known에 남겨 다시 묻지 않는다 */
+export async function linked(host: Pick<CutHost, 'client' | 'tree'>, { site, plan }: Planning, known: { asked: Asked; guids: Map<string, ExpressId> } = { asked: new Map(), guids: new Map() }): Promise<PlanFound> {
+  await askRules(host, plan, known.asked);
+  await pickedIn(host, plan, known.guids);
+  return linkPlan(site, plan, known.asked, known.guids, host.tree);
+}
+/** 앞 판의 모형에 같은 공정을 잇는다. 파일의 일이면 앞 판의 파일에 든 일과 날이다 */
+export async function plannedIn(host: CutHost, counted: Counted, stopped: () => boolean, plan: Plan): Promise<PlanFound | null> {
+  const site = await planSite(host, stopped, counted);
+  return site && linked(host, { site, plan: plan.from === 'file' ? withKept(planOf(site.said), plan) : plan });
+}
+
+/** 잇고 나서 할 말들 */
+export function planText(board: PlanBoard): string[] {
+  const { found, units, left } = board;
+  const n = fmtCount;
+  return [
+    ...(found.flaws.length ? [`날짜를 쓸 수 없는 일 ${n(found.flaws.length)}개는 막대와 주마다의 물량에 넣지 못했습니다.`] : []),
+    ...(found.backward.length ? [`앞선 일보다 먼저 하는 일이 ${n(found.backward.length)}개 있습니다.`] : []),
+    ...(found.floating.length ? [`받치는 것보다 먼저 서는 부재가 ${n(new Set(found.floating.map((f) => f.id)).size)}개 있습니다.`] : []),
+    ...(found.plan.tasks.length && found.free.length ? [`어느 일에도 들지 않은 부재가 ${n(found.free.length)}개 있습니다.`] : []),
+    ...(found.shared.length ? [`두 일 이상에 든 부재가 ${n(found.shared.length)}개 있습니다. 물량은 마지막에 끝나는 일에 한 번만 실었습니다.`] : []),
+    ...(found.undone.length ? [`세우기를 마치기 전에 철거하는 부재가 ${n(found.undone.length)}개 있습니다.`] : []),
+    ...(found.empty.length ? [`부재가 없는 일이 ${n(found.empty.length)}개 있습니다.`] : []),
+    ...(found.weekend.length ? [`토요일이나 일요일에 시작하거나 끝나는 일이 ${n(found.weekend.length)}개 있습니다.`] : []),
+    ...(found.missing ? [`골라서 이은 부재 가운데 ${n(found.missing)}개는 이 파일에 없습니다.`] : []),
+    ...(found.plan.tasks.length && left.concrete ? [`주에 싣지 못한 콘크리트는 ${fmtNum(left.concrete)} ${units.volume.symbol}입니다.`] : []),
+  ];
+}
+type Planned = BoardMade & { board: PlanBoard };
+export function planMade(found: PlanFound, unit: ModelIndexData['lengthUnit'], over?: CutHost['over'], book: PriceBook = readPrices()): Planned {
+  const files = (over?.names ?? []).filter((_, i) => found.site.elements.some((e) => fileOf(e.id) === i + 1));
+  const board = new PlanBoard(found, unit, book, files);
+  const { tasks } = found.plan;
+  return {
+    board,
+    ...(!tasks.length ? { empty: '아직 일이 없습니다. 아래에서 일정을 넣어 주세요.' } : !found.range ? { empty: '날짜가 있는 일이 없습니다. 일마다 시작하는 날과 끝나는 날을 넣어 주세요.' } : {}),
+    count: `일 ${fmtCount(tasks.length)}개를 ${fmtCount(board.weeks.length)}주에 적습니다. 끝나는 부재는 ${fmtCount(board.total.built)}개입니다.`,
+    notes: planText(board),
+    place: (type, ask) => placeRooms(board, type, ask),
+  };
+}
+
+const dayIn = (el: HTMLInputElement): Day | undefined => ((m) => (m ? dayOf(Number(m[1]), Number(m[2]), Number(m[3])) : undefined))(/^(\d{4})-(\d\d)-(\d\d)$/.exec(el.value));
+
+/** 창 안의 칸들 */
+class PlanDesk {
+  readonly el = h('div', {});
+  private readonly told = h('p', { class: 'note', role: 'status' });
+  private readonly list = h('div', { class: 'plan-list' });
+  private readonly sheet = h('div', {});
+  private readonly looks = h('div', { class: 'plan-looks' });
+  private readonly count = h('span', {});
+  /** 일마다 이어진 부재의 수를 적는 칸 */
+  private readonly counts = new Map<string, HTMLElement>();
+  constructor(
+    private plan: Plan,
+    private readonly site: PlanSite,
+    private readonly picked: readonly ExpressId[],
+    private readonly ways: {
+      /** 고친 공정으로 다시 잇는다 */
+      solve(plan: Plan): Promise<PlanFound | null>;
+      keep(plan: Plan): boolean;
+      guids(ids: readonly ExpressId[]): Promise<string[]>;
+      show?: (ids: readonly ExpressId[]) => void;
+      film?: () => void;
+      board(): PlanBoard;
+    },
+  ) {
+    const file = planOf(site.said).tasks.length;
+    const act = (label: string, run: () => void): HTMLButtonElement => {
+      const b = h('button', { type: 'button', class: 'mini' }, label);
+      b.addEventListener('click', run);
+      return b;
+    };
+    const csv = h('input', { type: 'file', accept: '.csv,.tsv,.txt,text/csv', hidden: true });
+    csv.addEventListener('change', () => {
+      const f = csv.files?.[0];
+      csv.value = '';
+      if (f) void this.read(f);
+    });
+    const spread = h('select', {}, h('option', { value: '' }, '일이 끝나는 주에'), h('option', { value: 'even' }, '일하는 날에 고르게 나눠'));
+    spread.value = plan.spread ? 'even' : '';
+    spread.addEventListener('change', () => {
+      const { spread: _, ...own } = this.plan;
+      this.set(spread.value ? { ...own, spread: true } : own);
+    });
+    this.el.append(
+      h('details', { class: 'groups', open: '' },
+        h('summary', {}, '일정 넣기'),
+        h('div', { class: 'acts' },
+          ...(file ? [act(`파일에 든 일 ${fmtCount(file)}개 쓰기`, () => this.replace(withKept(planOf(site.said), undefined)))] : []),
+          act('공정표 CSV 읽기', () => csv.click()), csv,
+          act('층과 갈래로 틀 만들기', () => this.frame())),
+        h('p', { class: 'hint' }, file ? '파일에 일(IfcTask)이 들어 있습니다. 다른 프로그램의 표를 읽거나, 층과 갈래마다 일을 만들어 날짜를 넣을 수도 있습니다.' : '이 파일에는 일(IfcTask)이 없습니다. 다른 프로그램의 표를 읽거나, 층과 갈래마다 일을 만들어 날짜를 넣으세요.'),
+        h('p', { class: 'hint' }, '앱은 날짜를 짐작해 넣지 않습니다. 일정은 이 브라우저에만 저장하고 파일에는 적지 않습니다.'),
+        this.sheet,
+        h('label', { class: 'field' }, h('span', {}, '물량을 싣는 주'), spread), this.told),
+      h('details', { class: 'groups' }, h('summary', {}, '일마다 부재 잇기', ' ', this.count), h('p', { class: 'hint' }, '규칙에 넣은 것을 모두 만족하는 부재를 잇습니다. 모형에서 부재를 고른 뒤 이 창을 열면 고른 것도 이을 수 있습니다.'), this.list),
+      this.looks,
+    );
+    this.fill();
+    this.after();
+  }
+  private say(...text: string[]): void {
+    this.told.replaceChildren(...text.flatMap((t, i) => [...(i ? [' '] : []), h('span', {}, t)]));
+  }
+  /** 고친 공정을 기억하고 다시 잇는다 */
+  private set(plan: Plan): void {
+    this.plan = plan;
+    if (!this.ways.keep(plan)) this.say('일정을 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.');
+    void this.ways.solve(plan).then((f) => f && this.after());
+  }
+  private replace(plan: Plan): void {
+    this.say('');
+    this.set({ ...plan, ...(this.plan.spread ? { spread: true } : {}) });
+    this.fill();
+  }
+  private edit(id: string, change: (t: Task) => Task): void {
+    this.set({ ...this.plan, tasks: this.plan.tasks.map((t) => (t.id === id ? change(t) : t)) });
+  }
+  /** 이은 뒤: 일마다의 수와, 살펴볼 것을 모형에서 보는 단추 */
+  private after(): void {
+    const { found, troubles } = this.ways.board();
+    for (const [id, el] of this.counts) el.textContent = `부재 ${fmtCount(found.of.get(id)?.length ?? 0)}개`;
+    this.count.textContent = `(${fmtCount(this.plan.tasks.length)})`;
+    const { show, film } = this.ways;
+    const see = troubles.filter((t) => t.rows.some((r) => r.ids.length) && t.key !== 'flaw');
+    const play = h('button', { type: 'button' }, '모형에서 날짜별로 보기');
+    play.addEventListener('click', () => film?.());
+    this.looks.replaceChildren(
+      ...(film && found.range ? [play] : []),
+      ...(show ? see.map((t) => {
+        const b = h('button', { type: 'button', class: 'mini' }, data(t.title), ' ', h('span', {}, '모형에서 보기'));
+        b.addEventListener('click', () => show([...new Set(t.rows.flatMap((r) => r.ids))]));
+        return b;
+      }) : []),
+    );
+  }
+
+  /** 층과 갈래마다의 틀: 부재가 있는 짝만, 낮은 층부터 */
+  private frame(): void {
+    const { elements, floors } = this.site;
+    const rank = new Map(floors.map((f, i) => [f.key, i]));
+    const cells = new Map<string, { floor: string; kind: PartKind; at: number }>();
+    for (const e of elements) if (e.kind !== 'skin') cells.set(`${e.floor?.name ?? ''}\n${e.kind}`, { floor: e.floor?.name ?? '', kind: e.kind, at: e.floor ? (rank.get(e.floor.key) ?? floors.length) : -1 });
+    const list = [...cells.values()].sort((a, b) => a.at - b.at || KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind));
+    this.sheet.replaceChildren();
+    this.replace({ from: 'own', tasks: frameTasks(list) });
+    this.say(`층과 갈래마다 일 ${fmtCount(list.length)}개를 만들었습니다. 날짜는 비어 있습니다.`);
+    (this.list.parentElement as HTMLDetailsElement).open = true;
+  }
+
+  /** CSV를 읽어 열을 고르는 칸을 놓는다 */
+  private async read(f: File): Promise<void> {
+    let why = '';
+    const bytes = await f.arrayBuffer().catch((e: unknown) => ((why = readErrorText(e, false)), null));
+    if (!bytes) return this.say(why);
+    const text = textOf(bytes, screenLanguage()).replace(/^\u{feff}/u, '');
+    const cells = cellsOf(text);
+    // 머리줄 앞에 제목을 적은 표가 있다: 이름과 날을 알아본 첫 줄부터다
+    const top = Math.max(0, cells.slice(0, 20).findIndex((r) => ((g) => g.name !== undefined && (g.start !== undefined || g.end !== undefined))(guessColumns(r))));
+    const rows = cells.slice(top);
+    if (rows.length < 2) return this.say('이 파일에서 표를 읽지 못했습니다. 첫 줄에 열의 이름이 있는 CSV 파일이어야 합니다.');
+    const at: Columns = guessColumns(rows[0]!);
+    let order: DayOrder | undefined;
+    const ask = h('div', {});
+    const use = (): void => {
+      const got = tasksIn(rows, at, order);
+      const { from } = this.plan;
+      // 같은 표를 다시 읽으면 이은 것은 그대로 둔다
+      const old = from === 'csv' ? new Map(this.plan.tasks.map((t) => [t.id, t])) : new Map<string, Task>();
+      this.replace({ from: 'csv', name: f.name, tasks: got.tasks.map((t) => ((o) => (o && o.name === t.name && !t.rules.length && !t.picks.length ? { ...t, rules: o.rules, picks: o.picks } : t))(old.get(t.id))) });
+      this.heard(got, ask, (o) => ((order = o), use()));
+    };
+    const pick = (c: Column): HTMLElement => {
+      const el = h('select', {}, h('option', { value: '' }, '없음'), ...rows[0]!.map((s, i) => h('option', { value: String(i), translate: 'no' }, s.trim() || String(i + 1))));
+      el.value = at[c] === undefined ? '' : String(at[c]);
+      el.addEventListener('change', () => {
+        if (el.value) at[c] = Number(el.value);
+        else delete at[c];
+        order = undefined;
+        use();
+      });
+      return h('label', { class: 'field' }, h('span', {}, COLUMN_WORDS[c]), el);
+    };
+    this.sheet.replaceChildren(h('details', { class: 'groups', open: '' }, h('summary', {}, '표의 열 고르기'), h('p', { class: 'hint' }, data(f.name)), h('div', { class: 'plan-columns' }, ...COLUMNS.map(pick)), ask));
+    use();
+  }
+  /** 읽은 표에서 할 말과, 월과 일의 차례를 묻는 칸 */
+  private heard({ tasks, bad, orders, lost }: CsvPlan, ask: HTMLElement, choose: (o: DayOrder) => void): void {
+    const n = fmtCount;
+    this.say(
+      `표에서 일 ${n(tasks.length)}개를 읽었습니다.`,
+      ...(bad.length ? [`날짜로 읽지 못한 칸 ${n(bad.length)}개: ${bad.slice(0, 5).map((b) => `${n(b.line)}번째 줄 「${b.text}」`).join(', ')}${bad.length > 5 ? ' …' : ''}`] : []),
+      ...(lost.length ? [`찾지 못한 앞선 일 ${n(lost.length)}개: ${lost.slice(0, 5).map((l) => `${l.task} ← ${l.text}`).join(', ')}${lost.length > 5 ? ' …' : ''}`] : []),
+    );
+    if (orders.length < 2) return ask.replaceChildren();
+    const el = h('select', {}, h('option', { value: '' }, '고르세요'), ...orders.map((o) => h('option', { value: o }, ORDER_WORDS[o])));
+    el.addEventListener('change', () => el.value && choose(el.value as DayOrder));
+    ask.replaceChildren(h('label', { class: 'field' }, h('span', {}, '날짜의 차례'), el), h('p', { class: 'note' }, '이 표의 날짜는 어느 쪽이 월이고 어느 쪽이 일인지 알 수 없습니다. 고르기 전에는 그 날짜를 비워 둡니다.'));
+  }
+
+  private fill(): void {
+    this.counts.clear();
+    this.list.replaceChildren(...this.plan.tasks.map((t) => this.row(t)));
+  }
+  /** 일 하나의 칸. 규칙은 펼칠 때 만든다 */
+  private row(t: Task): HTMLElement {
+    const fixed = this.plan.from === 'file';
+    const count = h('span', { class: 'sub' });
+    this.counts.set(t.id, count);
+    const date = (key: 'start' | 'end', label: string): HTMLElement => {
+      const el = h('input', { type: 'date', value: t[key] === undefined ? '' : dayText(t[key]!), ...(fixed ? { disabled: '' } : {}) });
+      el.addEventListener('change', () => this.edit(t.id, ({ [key]: _, ...own }) => ((d) => (d === undefined ? own : { ...own, [key]: d }) as Task)(dayIn(el))));
+      return h('label', { class: 'field' }, h('span', {}, label), el);
+    };
+    const job = h('select', {}, ...JOBS.map((j) => h('option', { value: j }, JOB_WORDS[j])));
+    job.value = t.job;
+    job.addEventListener('change', () => this.edit(t.id, (x) => ({ ...x, job: job.value as Job })));
+    const box = h('details', { class: 'plan-task' }, h('summary', {}, data(t.name), ' ', count));
+    box.addEventListener('toggle', () => {
+      if (!box.open || box.childElementCount > 1) return;
+      box.append(h('div', { class: 'plan-days' }, date('start', '시작'), date('end', '끝'), h('label', { class: 'field' }, h('span', {}, '하는 일'), job)), this.rules(t.id));
+    });
+    return box;
+  }
+  private rules(id: string): HTMLElement {
+    const box = h('div', { class: 'plan-rules' });
+    const draw = (): void => {
+      const t = this.plan.tasks.find((x) => x.id === id)!;
+      const rules = t.rules.length ? t.rules : [{}];
+      const put = (i: number, r: Rule | null): void => this.edit(id, (x) => ({ ...x, rules: (r ? rules.map((o, k) => (k === i ? r : o)) : rules.filter((_, k) => k !== i)).filter((o) => !blank(o) || !!o.value) }));
+      const more = h('button', { type: 'button', class: 'mini' }, '규칙 더하기');
+      more.addEventListener('click', () => {
+        const at = this.rule({}, rules.length, (r) => this.edit(id, (x) => ({ ...x, rules: r && !blank(r) ? [...x.rules.slice(0, rules.length), r] : x.rules.slice(0, rules.length) })));
+        more.before(at);
+        at.querySelector('select')!.focus({ preventScroll: true });
+        more.disabled = true;
+      });
+      const own = this.picked.filter((x) => !fileOf(x));
+      const link = h('button', { type: 'button', class: 'mini' }, `모형에서 고른 ${fmtCount(own.length)}개 잇기`);
+      link.addEventListener('click', () => void this.ways.guids(own).then((g) => (this.edit(id, (x) => ({ ...x, picks: [...new Set([...x.picks, ...g.filter(Boolean)])] })), draw())));
+      const cut = h('button', { type: 'button', class: 'mini' }, `골라서 이은 ${fmtCount(t.picks.length)}개 풀기`);
+      cut.addEventListener('click', () => (this.edit(id, (x) => ({ ...x, picks: [] })), draw()));
+      box.replaceChildren(...rules.map((r, i) => this.rule(r, i, (next) => (put(i, next), next || draw()))), more, ...(own.length ? [link] : []), ...(t.picks.length ? [cut] : []), ...(t.items?.length ? [h('p', { class: 'hint' }, `파일에서 이 일에 이어진 요소 ${fmtCount(t.items.length)}개는 언제나 넣습니다.`)] : []));
+    };
+    draw();
+    return box;
+  }
+  /** 규칙 하나의 칸들. put(null)이면 지운다 */
+  private rule(was: Rule, i: number, put: (r: Rule | null) => void): HTMLElement {
+    const now: Rule = { ...was };
+    const names = [...new Set(this.site.floors.map((f) => f.name))];
+    if (now.floor && !names.includes(now.floor)) names.push(now.floor);
+    const change = <K extends keyof Rule>(k: K, v: string): void => {
+      if (v.trim()) now[k] = v.trim() as NonNullable<Rule[K]>;
+      else delete now[k];
+      put({ ...now });
+    };
+    const floor = h('select', {}, h('option', { value: '' }, '모든 층'), ...names.map((s) => h('option', { value: s, translate: 'no' }, s)));
+    floor.value = now.floor ?? '';
+    const kind = h('select', {}, h('option', { value: '' }, '모든 갈래'), ...KINDS.map((k) => h('option', { value: k }, KIND_WORDS[k])));
+    kind.value = now.kind ?? '';
+    floor.addEventListener('change', () => change('floor', floor.value));
+    kind.addEventListener('change', () => change('kind', kind.value));
+    const field = (k: 'mark' | 'stuff' | 'prop' | 'value' | 'zone', label: string, hint: string): HTMLElement => {
+      const el = h('input', { type: 'text', autocomplete: 'off', value: now[k] ?? '', placeholder: hint });
+      el.addEventListener('change', () => change(k, el.value));
+      // Enter는 창의 저장이 아니라 이 칸을 마치는 것이다
+      el.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        e.preventDefault();
+        el.dispatchEvent(new Event('change'));
+      });
+      return h('label', { class: 'field' }, h('span', {}, label), el);
+    };
+    const drop = h('button', { type: 'button', class: 'mini' }, '규칙 지우기');
+    drop.addEventListener('click', () => put(null));
+    return h('fieldset', { class: 'plan-rule' }, h('legend', {}, `규칙 ${fmtCount(i + 1)}`), h('label', { class: 'field' }, h('span', {}, '층'), floor), h('label', { class: 'field' }, h('span', {}, '부재의 갈래'), kind), field('mark', '부재 번호', 'C1, C2'), field('stuff', '재료', 'C24'), field('prop', '속성 이름', 'Pset_WallCommon.LoadBearing'), field('value', '속성 값', 'TRUE'), field('zone', '구역', 'Zone A'), drop);
+  }
+}
+
+/** 창을 연다 */
+export function savePlan(app: BoardApp): void {
+  const unit = app.index.lengthUnit;
+  boardDialog(app, {
+    title: '공정표 저장',
+    table: '공정표',
+    which: 'plan',
+    tail: 'schedule',
+    hint: uiText('일마다 부재를 이어 날짜마다 무엇이 서는지 보고, 주마다의 콘크리트와 거푸집과 금액을 적습니다. 받치는 것보다 먼저 서는 부재와 차례가 뒤바뀐 일도 말합니다.'),
+    early: '형상을 다 만든 뒤에 공정표를 저장할 수 있습니다.',
+    busy: '부재와 물량을 모으고 무엇에 얹혔는지 재는 중입니다. 큰 모형은 시간이 걸립니다.',
+    saved: { csv: '공정표 CSV를 저장했습니다.', dxf: '공정표 DXF를 저장했습니다.', pdf: '공정표 PDF를 저장했습니다.' },
+    find: async (host, stopped, counted) => {
+      const site = await planSite(host, stopped, counted);
+      if (!site) return { why: MUTE };
+      if (!site.elements.length) return { why: EMPTY };
+      const book = (counted.prices = readPrices());
+      const guids = (ids: Uint32Array): Promise<string[]> => host.client.query<string[]>({ q: 'guids', ids });
+      const project = await projectOf(host.index, guids);
+      const kept = readPlan(project);
+      const first: Plan = site.said.tasks.length && (!kept || kept.from === 'file') ? withKept(planOf(site.said), kept) : (kept ?? { from: 'own', tasks: [] });
+      const known = { asked: new Map() as Asked, guids: new Map<string, ExpressId>() };
+      counted.planning = first;
+      let made = planMade(await linked(host, { site, plan: first }, known), unit, host.over, book);
+      let turn = 0;
+      return {
+        ...made,
+        panel: (redo, close) =>
+          new PlanDesk(first, site, [...app.vis.selected], {
+            solve: async (plan) => {
+              const mine = ++turn;
+              counted.planning = plan;
+              const found = await linked(host, { site, plan }, known);
+              if (mine !== turn || stopped()) return null;
+              made = planMade(found, unit, host.over, book);
+              redo(made);
+              return found;
+            },
+            keep: (plan) => keepPlan(project, plan),
+            guids: (ids) => guids(Uint32Array.from(ids, ownId)).catch(() => []),
+            board: () => made.board,
+            ...(app.show ? { show: (ids: readonly ExpressId[]) => (close(), app.show!(ids)) } : {}),
+            ...(app.stage ? {
+              film: () => void import('./planbar').then(({ planBar }) => {
+                const { found } = made.board;
+                if (!found.range || stopped()) return;
+                close();
+                planBar(found, app, app.stage!, app.alive);
+              }),
+            } : {}),
+          }).el,
+      };
+    },
+  });
+}

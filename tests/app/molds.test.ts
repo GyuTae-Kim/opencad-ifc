@@ -102,6 +102,23 @@ describe('골조 하나', () => {
     expect([steel['보: 밑면'], steel['바닥판: 밑면']]).toEqual([2.28, r3(UNDER - 1.7 - 0.6 + 0.04)]);
   });
 
+  it('작은 접합부는 넓은 쪽의 면에서 빼지 않는다: 보의 끝이 닿은 기둥, 기둥이 닿은 바닥판의 밑. 보의 묻힌 끝과 넓은 접합부는 그대로다(102차)', async () => {
+    const [was, f] = [said(await by(counted, {})), await by(counted, { joint: 0.5 })];
+    const now = said(f);
+    // 기둥마다: 보 0.3 × 0.4. 바닥판의 두께에 묻힌 네 면은 바닥판이 앞서므로 그대로 뺀다. 바닥판의 밑: 기둥 둘. 보 1.68과 벽의 위 0.6은 넓다. 벽의 밑은 고르지 않은 땅이다
+    expect(Object.keys(now).filter((k) => now[k] !== was[k]).sort().map((k) => [k, r3(now[k]! - was[k]!)])).toEqual([['기둥: 옆면', 0.24], ['바닥판: 밑면', 0.32]]);
+    expect([f.sums.joints, r3(f.sums.joined)]).toEqual([4, 0.56]);
+    const made = moldsMade(f, o.index.lengthUnit, undefined, { prices: new Map(), floors: false });
+    expect('why' in made ? [] : made.notes).toContain('작은 접합부 4곳은 빼지 않았습니다.');
+    // 겉넓이는 남김없이 나뉘고, 칠한 것은 센 것이다
+    expect(f.gauges.flatMap((g) => (g ? [g.skin - g.top - g.shared - g.inner - g.faces.reduce((s, x) => s + x.area, 0) - [...g.touch.values()].reduce((s, v) => s + v, 0)] : [])).filter((v) => Math.abs(v) > 1e-9)).toEqual([]);
+    let sum = 0;
+    await moldPaint(f, no, (_, __, P) => void (sum += areaOf(P)));
+    expect(sum).toBeCloseTo(f.sums.faces, 5);
+    // 꼭 그 넓이인 것은 작은 것이 아니다
+    expect((await by(counted, { joint: 0.12 })).sums.joints).toBe(0);
+  });
+
   it('단가를 넣으면 물량 내역서의 줄이 되고, 앞 판과는 갈래마다 견준다', async () => {
     const price = { prices: new Map([['["mold","2.0.0.0"]', { by: 'area' as const, price: 1000, waste: 0 }]]), floors: false };
     await by(counted, { bill: true });
@@ -160,6 +177,25 @@ it('바닥판과 그것을 뚫고 선 기둥이 한 입체여도 기둥의 옆�
   }
 });
 
+it('공장이나 현장 밖에서 만든다고 적힌 부재는 닿은 데만 뺀다. 형식에 적힌 것도 읽고, 창에서 끌 수 있다(102차)', async () => {
+  const place = (v: string): string => `IFCPROPERTYENUMERATEDVALUE('AssemblyPlace',$,(IFCLABEL('${v}')),$)`;
+  const parts = ['FACTORY', 'OFFSITE', 'SITE', 'NOTKNOWN'].map((_, i) => box(i + 1, 'IFCWALL', [i * 5000, 0, 0], [2000, 200, 1000]));
+  // 속성은 부재 셋에 바로, 하나는 형식에 적는다
+  const bare = file(parts);
+  const at = (g: number): string => `#${new RegExp(`#(\\d+)=IFCWALL\\('${String(g).padStart(22, '0')}'`).exec(bare)![1]}`;
+  const text = bare.replace(/ENDSEC;\s*END-ISO/, (m) => {
+    const sets = ['FACTORY', 'OFFSITE', 'SITE', 'NOTKNOWN'].flatMap((v, i) => [`#${8000 + i * 10}=${place(v)};`, `#${8001 + i * 10}=IFCPROPERTYSET('s${i}',$,'Pset_ConcreteElementGeneral',$,(#${8000 + i * 10}));`, i === 1 ? `#8012=IFCWALLTYPE('t',$,'PC',$,$,(#8011),$,$,$,.STANDARD.);\n#8013=IFCRELDEFINESBYTYPE('r1',$,$,$,(${at(2)}),#8012);` : `#${8002 + i * 10}=IFCRELDEFINESBYPROPERTIES('r${i}',$,$,$,(${at(i + 1)}),#${8001 + i * 10});`]);
+    return `${sets.join('\n')}\n${m}`;
+  });
+  const o = await opened(text);
+  all.push(o);
+  const counted = new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c });
+  const [on, off] = [await by(counted, {}), await by(counted, { place: false })];
+  expect([on.site.made, said(on), off.site.made, said(off)]).toEqual([2, { '벽: 옆면': 8.8 }, 2, { '벽: 옆면': 17.6 }]);
+  const made = moldsMade(await by(counted, {}), o.index.lengthUnit);
+  expect('why' in made ? [] : made.notes).toContain('공장이나 현장 밖에서 만든다고 파일에 적힌 부재 2개는 닿은 데만 뺐습니다.');
+});
+
 it('콘크리트로 보이는 재료가 없으면 표를 놓지 않고 그렇다고 말한다. 재료를 고르면 놓는다', async () => {
   const { o, counted } = await load([box(1, 'IFCWALL', [0, 0, 0], [3000, 200, 2500], { material: '석고보드' })]);
   const made = async (set: MoldSet): Promise<string | undefined> => ((m) => ('why' in m ? m.why : m.empty))(moldsMade(await by(counted, set), o.index.lengthUnit));
@@ -168,7 +204,7 @@ it('콘크리트로 보이는 재료가 없으면 표를 놓지 않고 그렇다
 
 it('콘크리트인지는 이름으로 알아보고, 넣은 값은 꼴이 맞는 것만 읽는다', () => {
   expect(['콘크리트 C24', 'Stahlbeton C25/30', 'RC 벽', 'C30/37', '混凝土', 'Concrete block', '경량기포콘크리트', '프리캐스트 콘크리트', 'PC 거더', 'SS275', '석고보드', 'Arc steel', ''].map(useBy)).toEqual(['form', 'form', 'form', 'form', 'form', 'none', 'none', 'touch', 'touch', 'none', 'none', 'none', 'none']);
-  expect([moldSetOf({ uses: { a: 'form', b: '?' }, steep: 95, high: 0, hole: 0.5, soil: 'x', ground: -1.5, bill: 1 }), moldSetOf(null)]).toEqual([{ uses: { a: 'form' }, hole: 0.5, ground: -1.5 }, {}]);
+  expect([moldSetOf({ uses: { a: 'form', b: '?' }, steep: 95, high: 0, hole: 0.5, joint: 1, place: true, soil: 'x', ground: -1.5, bill: 1 }), moldSetOf({ joint: 0, place: false })]).toEqual([{ uses: { a: 'form' }, hole: 0.5, joint: 1, ground: -1.5 }, { place: false }]);
   const form = { name: '가', plans: 'all', sides: [], cuts: [], tables: ['molds'], ticks: [] };
   expect([formOf({ ...form, molds: { soil: 'in' } })!.molds, formOf(form)!.molds, formOf(form)!.tables]).toEqual([{ soil: 'in' }, undefined, ['molds']]);
 });

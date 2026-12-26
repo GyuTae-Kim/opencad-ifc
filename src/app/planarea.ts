@@ -275,7 +275,8 @@ export function* outlineOf(all: readonly (Segs | Mass)[], inside: Inside): Paced
     for (const g of all) if (!(g instanceof Mass)) for (let i = 0; i < g.length; i++) ((box[i % 2] = Math.min(box[i % 2]!, g[i]!)), (box[2 + (i % 2)] = Math.max(box[2 + (i % 2)]!, g[i]!)));
     groups = all.map((g) => (g instanceof Mass ? g.in([box[0] - MEND, box[1] - MEND, box[2] + MEND, box[3] + MEND]) : g));
   }
-  for (const by of [1, 2.7, 0.6, 5]) {
+  // 1 mm 어긋난 테두리처럼 거의 겹친 줄이 많으면 어느 폭에서는 고리가 이어지지 않는다. 앞의 넷이 모두 안 되는 도형이 있어 더 좁은 것과 넓은 것까지 본다(102차 검토)
+  for (const by of [1, 2.7, 0.6, 5, 0.3, 17, 40]) {
     const got = yield* outlined(groups, covers, inside, Math.max(TOL, far * 2 ** -20) * by);
     if (got) return got;
   }

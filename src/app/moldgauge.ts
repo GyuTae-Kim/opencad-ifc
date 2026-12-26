@@ -8,6 +8,8 @@
  * - 굽은 면: 이웃한 평면과 25° 안으로 꺾이며 이어진 좁은 평면들. 넓이는 평면으로 나누기 전의 원호로 바로잡는다(점이 원 위에 있으므로 꺾인 각에서 정해진다). 기운 면: 수직이나 수평에서 0.5° 넘게 벗어난 평면
  * - 개구부의 옆면: 평면 하나의 속에 난 고리에서 안쪽으로 들어간 면들이다. 어느 쪽을 보든(창의 밑턱도) 댄다. 부재의 가장자리에 닿은 문 자리는 고리가 아니라 그 양옆과 위가 벽의 옆면과 밑면이다
  *   고리의 넓이가 넣은 넓이보다 작으면 그 구멍은 없는 것으로 본다: 면은 메우고 옆면은 대지 않는다
+ * - 작은 접합부(102차): 다른 부재에 닿은 자리의 넓이가 넣은 넓이보다 작으면 빼지 않는다. 맞댄 두 면 가운데 넓은 쪽(보의 끝이 닿은 기둥의 옆면)에서만이다: 좁은 쪽은 그 부재의 끝이라 거푸집이 없다.
+ *   넓이가 같으면 두 면이 서로를 다 덮은 것이라 둘 다 뺀다. 파고든 자리에서는 차례가 앞선 부재의 면이 넓은 쪽이고, 뒤에 오는 부재의 묻힌 면은 언제나 뺀다. 자리의 넓이는 평면 하나(굽은 면은 이어진 면 모두)에서 한 부재에 닿은 만큼이다
  * - 밑면의 높이: 그 바로 밑에 있는 콘크리트의 윗면까지. 밑에 아무것도 없으면 맨 아래층의 바닥까지다. 넣은 높이보다 높은 데를 넓이로 가른다. 기운 밑면은 0.25 m마다 나눠 본다
  * - 일의 양: 평면(이웃한 나란한 삼각형의 묶음)마다 곁의 입체를 자른 선분의 수. 평면의 수 × 곁의 입체의 수를 넘지 않는다
  */
@@ -32,6 +34,7 @@ export interface MoldRule {
   steep?: number;
   high?: number;
   hole?: number;
+  joint?: number;
   ground: number;
   floor: number;
 }
@@ -61,6 +64,8 @@ export interface MoldGauge {
   shared: number;
   /** 작아서 메운 구멍: 수, 메운 넓이(faces에 들었다), 대지 않는 그 옆면 */
   holes: { count: number; filled: number; skipped: number };
+  /** 작아서 빼지 않은 접합부: 수와 넓이(faces에 들었다) */
+  joints: { count: number; area: number };
   /** 밑에 콘크리트가 없지만 맨 아래층의 바닥에서 재어 높은 곳이 아니라고 본 밑면 */
   bare: number;
 }
@@ -79,6 +84,8 @@ const BAND = 0.25;
 const STEP = 0.1;
 const NEAR = 1e-3;
 
+/** 덮은 것이 띄운 자리(out)에 있는지, 들어간 자리에 있는지(in은 겹친 면을 먼저 갖는 것, core는 그 밖), 밑에 있는지 */
+type How = 'out' | 'in' | 'core' | 'low' | 'deep';
 /** 칠할 조각: v의 두 끝과, 그 높이의 왼쪽과 오른쪽 u */
 interface Strip {
   v0: number;
@@ -95,6 +102,8 @@ interface Plane {
   /** 원호로 바로잡는 배 */
   grow: number;
   curved: boolean;
+  /** 이어진 굽은 평면들의 첫 차례. 평평한 것은 제 차례 */
+  band: number;
 }
 const cross = (a: Readonly<V3>, b: Readonly<V3>): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a: Readonly<V3>, b: Readonly<V3>): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -112,7 +121,7 @@ function* planesOf({ n, P, N }: Soup): Paced<{ planes: Plane[]; edges: number[][
   const planes: Plane[] = [];
   for (let t = 0; t < n; t++) {
     if (of[t]! >= 0 || !live(t)) continue;
-    const p: Plane = { tris: [], n: at(N, t * 3), area: 0, grow: 1, curved: false };
+    const p: Plane = { tris: [], n: at(N, t * 3), area: 0, grow: 1, curved: false, band: planes.length };
     const id = planes.push(p) - 1;
     of[t] = id;
     const todo = [t];
@@ -160,6 +169,12 @@ function* planesOf({ n, P, N }: Soup): Paced<{ planes: Plane[]; edges: number[][
     const all = [...by.values()].sort((a, b) => b - a).slice(0, 2);
     const half = all.length ? all.reduce((s, a) => s + a, 0) / all.length / 2 : 0;
     p.grow = half > 1e-6 ? half / Math.sin(half) : 1;
+  });
+  // 이어진 굽은 평면들을 한 면으로
+  planes.forEach((p, i) => {
+    if (!p.curved || p.band !== i) return;
+    const todo = [i];
+    for (let q = todo.pop(); q !== undefined; q = todo.pop()) for (const [to] of smooth[q]!) if (planes[to]!.curved && planes[to]!.band === to && to > i) (planes[to]!.band = i), todo.push(to);
   });
   return { planes, edges };
 }
@@ -290,7 +305,7 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
   const tree = yield* BoxTree.grow(all.length, boxes) as Generator<undefined, BoxTree>;
   const tops = new Map<number, number[]>();
   const work: Work = { n: 0 };
-  const out: (MoldGauge | null)[] = bodies.map((b) => (b.own ? { skin: 0, faces: [], top: 0, tilted: 0, touch: new Map(), inner: 0, shared: 0, holes: { count: 0, filled: 0, skipped: 0 }, bare: 0 } : null));
+  const out: (MoldGauge | null)[] = bodies.map((b) => (b.own ? { skin: 0, faces: [], top: 0, tilted: 0, touch: new Map(), inner: 0, shared: 0, holes: { count: 0, filled: 0, skipped: 0 }, joints: { count: 0, area: 0 }, bare: 0 } : null));
 
   /** 입체마다의 평면과, 구멍의 옆면인 삼각형(메울 만큼 작은지)과, 평면마다 메울 삼각형. plugs는 메운 윗면의 높이와 그 마개 */
   const cuts: { planes: Plane[]; small: Map<number, boolean>; fills: number[][]; count: number; plugs: { c: number; s: Soup }[] }[] = [];
@@ -298,7 +313,7 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
     yield;
     const own: (typeof cuts)[number] = { planes: [], small: new Map(), fills: [], count: 0, plugs: [] };
     cuts.push(own);
-    if (!bodies[body]!.own && !whole[body]!.own) continue;
+    if (!bodies[body]!.own && !whole[body]!.own && rule.joint === undefined) continue;
     const { planes, edges } = yield* planesOf(s);
     own.planes = planes;
     own.fills = planes.map((): number[] => []);
@@ -323,6 +338,14 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
     });
     own.count = met.length;
   }
+
+  /** 빼지 않을 만큼 작은지 끝에서 정할 자리: 면과 닿은 부재마다. put은 그 면에 넣는다 */
+  const joints = new Map<string, { me: number; planes: Set<number>; to: number; core: boolean; area: number; put: (() => void)[] }>();
+  const kept = new Set<string>();
+  const spotOf = (me: number, i: number, to: string): string => `${me} ${cuts[me]!.planes[i]!.band} ${to.split(':', 2).join(':')}`;
+  const draws: (() => Paced<void>)[] = [];
+  const solidsOf = bodies.map((): number[] => []);
+  all.forEach(({ body }, j) => solidsOf[body]!.push(j));
 
   for (const [me, { s, body }] of all.entries()) {
     const g = out[body];
@@ -367,6 +390,8 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
         for (const band of down && kind !== 'hole' && bend && rule.high !== undefined ? bandsOf(P) : [{ z: zs.reduce((m, v) => Math.min(m, v), Infinity), P }]) {
           const face: Face = kind === 'hole' ? 'hole' : stands ? 'side' : !down ? 'slant' : bodies[body]!.footing || band.z <= rule.ground + 0.05 ? 'ground' : 'soffit';
           const z = face === 'soffit' && rule.high !== undefined ? band.z : null;
+          /** 밑에 무엇이 있는지 모르는 조각이 높은 곳인지: 맨 아래층의 바닥에서 잰다 */
+          const lofty = z !== null && z - rule.floor > rule.high! + 1e-3;
           const put = (area: number, high: boolean): void => {
             if (area < 1e-9) return;
             const f = g.faces.find((x) => x.face === face && x.bend === bend && x.high === high);
@@ -382,28 +407,78 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
             if (!to.startsWith('t') && to !== 'shared') put(a, to === 'high');
             else if (kind === 'fill') continue;
             else if (to === 'shared') g.shared += a;
-            else if (Number(to.slice(1)) === body) g.inner += a;
-            else ((o) => g.touch.set(o, (g.touch.get(o) ?? 0) + a))(Number(to.slice(1)));
+            else if (Number.parseInt(to.slice(1), 10) === body) g.inner += a;
+            else {
+              const o = Number.parseInt(to.slice(1), 10);
+              const cut = (): void => void g.touch.set(o, (g.touch.get(o) ?? 0) + a);
+              if (rule.joint === undefined) cut();
+              else {
+                const key = spotOf(me, i, to);
+                const j = joints.get(key) ?? { me, planes: new Set(), to: o, core: to.includes(':core'), area: 0, put: [] };
+                joints.set(key, j);
+                j.planes.add(i);
+                j.area += a;
+                j.put.push(() => {
+                  if (!kept.has(key)) return cut();
+                  g.joints.area += a;
+                  put(a, to.endsWith(':high') || (lofty && !to.endsWith(':low')));
+                  if (z !== null && !lofty && to.endsWith(':')) g.bare += a;
+                });
+              }
+            }
           }
           // 아무것에도 덮이지 않았고, 밑면이면 그 밑에 콘크리트도 없다
           if (open > least) {
-            put(open, z !== null && z - rule.floor > rule.high! + 1e-3);
-            if (z !== null && z - rule.floor <= rule.high! + 1e-3) g.bare += open;
+            put(open, lofty);
+            if (z !== null && !lofty) g.bare += open;
           }
-          if (paint) yield* drawn(me, band.P, n, z, (high, P) => paint(body, { face, bend, high }, P));
+          if (!paint) continue;
+          const draw = (): Paced<void> => drawn(me, i, band.P, n, z, (high, P) => paint(body, { face, bend, high }, P));
+          if (rule.joint === undefined) yield* draw();
+          else draws.push(draw);
         }
       }
     }
   }
+  for (const [key, j] of joints) {
+    if (work.n > 2e4) yield void (work.n = 0);
+    // 끝이 스친 자리(1 cm²까지)는 접합부가 아니다
+    if (j.area >= 1e-4 && j.area < rule.joint! * (1 - 1e-4) && broad(j)) {
+      kept.add(key);
+      out[all[j.me]!.body]!.joints.count++;
+    }
+    for (const put of j.put) put();
+  }
+  for (const draw of draws) yield* draw();
   return out;
 
+  /** 맞댄 두 면 가운데 이쪽이 넓은지 */
+  function broad({ me, planes, to, core, area }: NonNullable<ReturnType<typeof joints.get>>): boolean {
+    const { body } = all[me]!;
+    const sizeOf = (l: readonly Plane[], band: number): number => l.reduce((m, p) => (p.band === band ? m + p.area * p.grow : m), 0);
+    const mine = sizeOf(cuts[me]!.planes, cuts[me]!.planes[[...planes][0]!]!.band);
+    if (core) return (bodies[body]!.rank - bodies[to]!.rank || body - to) < 0 && mine > area * (1 + 1e-4);
+    let theirs = -1;
+    for (const i of planes) {
+      const p = cuts[me]!.planes[i]!;
+      const box = boxAt(all[me]!.s, p);
+      for (const j of solidsOf[to]!) {
+        const x = all[j]!;
+        const l = cuts[j]!.planes;
+        work.n += l.length;
+        for (const q of l) if (dot(q.n, p.n) < -0.96 && boxAt(x.s, q).every((v, k) => (k < 3 ? v <= box[k + 3]! + 2 * GAP : v >= box[k - 3]! - 2 * GAP))) theirs = Math.max(theirs, sizeOf(l, q.band));
+      }
+    }
+    return theirs >= 0 && mine > theirs * (1 + 1e-4);
+  }
+
   /** 곁의 입체들: 면을 띄운 자리에서 자를 것과, 밑에 있는 것의 윗면 */
-  function* around(me: number, P: readonly number[], n: V3, z: number | null): Paced<{ others: Other[]; about: BoxTree; says: ((c: number) => { how: 'out' | 'in' | 'low' | 'deep'; of: number }) }> {
+  function* around(me: number, P: readonly number[], n: V3, z: number | null): Paced<{ others: Other[]; about: BoxTree; says: ((c: number) => { how: How; of: number }) }> {
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
     P.forEach((v, i) => ((box[i % 3] = Math.min(box[i % 3]!, v)), (box[(i % 3) + 3] = Math.max(box[(i % 3) + 3]!, v))));
     const pad = 2 * GAP;
     const others: Other[] = [];
-    const meta: { how: 'out' | 'in' | 'low' | 'deep'; of: number }[] = [];
+    const meta: { how: How; of: number }[] = [];
     const reach: number[] = [];
     const push = (of: number, how: (typeof meta)[number]['how'], by: V3, tree: BoxTree, flat?: Other['flat'], solid = all[of]!.s): void => {
       const code = meta.push({ how, of }) - 1;
@@ -417,7 +492,8 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
       const t = yield* treeOf(all[j]!.s) as Generator<undefined, BoxTree>;
       push(j, 'out', n.map((v) => 0 - v * GAP) as V3, t);
       // 뒤에 오는 것은 이 면을 갖지 않는다
-      if (before(j, me) && whole[all[j]!.body]!.own) push(j, 'in', n.map((v) => v * GAP) as V3, t);
+      const first = before(j, me) && whole[all[j]!.body]!.own;
+      if (first || rule.joint !== undefined) push(j, first ? 'in' : 'core', n.map((v) => v * GAP) as V3, t);
     }
     // 맨 아래층의 바닥에서도 넣은 높이보다 높으면, 그보다 밑에 무엇이 있든 높은 곳이다: 층이 많아도 바로 밑의 층까지만 본다
     const reachDown = z === null ? 0 : z - rule.floor > rule.high! + 1e-3 ? z - rule.high! - 0.02 : -Infinity;
@@ -433,17 +509,21 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
       }
     return { others, about: yield* BoxTree.grow(others.length, Float64Array.from(reach)) as Generator<undefined, BoxTree>, says: (c) => meta[c]! };
   }
-  /** 덮은 것들이 뜻하는 것: 닿은 부재(t와 그 차례) · 다른 부재가 셈(shared) · 밑이 가까움(low) · 멂(high) */
+  /** 덮은 것들이 뜻하는 것: 닿은 부재(t와 그 차례. 작은 접합부를 가를 때는 파고든 자리인지와 밑이 가까운지까지 — t3:core:low) · 다른 부재가 셈(shared) · 밑이 가까움(low) · 멂(high) */
   function verdict(cover: readonly number[], says: (c: number) => { how: string; of: number }, me: number): string {
-    let [touch, shared, low, deep] = [-1, false, false, false];
+    let [touch, shared] = [-1, false];
     for (const c of cover) {
       const { how, of } = says(c);
       if (how === 'out') ((b) => (touch = touch < 0 || touch === all[me]!.body || (b !== all[me]!.body && bodies[b]!.rank * 1e6 + b < bodies[touch]!.rank * 1e6 + touch) ? b : touch))(all[of]!.body);
       else if (how === 'in') shared = true;
-      else if (how === 'low') low = true;
-      else deep = true;
     }
-    return touch >= 0 ? `t${touch}` : shared ? 'shared' : low ? 'low' : deep ? 'high' : '';
+    if (touch >= 0 && (rule.joint === undefined || touch === all[me]!.body)) return `t${touch}`;
+    if (touch < 0 && shared) return 'shared';
+    const met = cover.map(says);
+    // 이 자리까지 올라온 입체는 그 중간의 윗면(창의 밑턱)이 바닥이 아니다
+    const below = (how: How): boolean => met.some((x) => x.how === how && (touch < 0 || !met.some((y) => y.how === 'out' && y.of === x.of)));
+    const under = below('low') ? 'low' : below('deep') ? 'high' : '';
+    return touch < 0 ? under : `t${touch}:${met.some((x) => (x.how === 'in' || x.how === 'core') && all[x.of]!.body === touch) ? 'core' : ''}:${under}`;
   }
   function* covered(me: number, P: readonly number[], n: V3, z: number | null): Paced<Map<string, number>> {
     const { others, about, says } = yield* around(me, P, n, z);
@@ -456,7 +536,7 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
     return sum;
   }
   /** 대는 조각들을 삼각형으로 */
-  function* drawn(me: number, P: readonly number[], n: V3, z: number | null, put: (high: boolean, P: number[]) => void): Paced<void> {
+  function* drawn(me: number, plane: number, P: readonly number[], n: V3, z: number | null, put: (high: boolean, P: number[]) => void): Paced<void> {
     const { others, about, says } = yield* around(me, P, n, z);
     const parts: Record<'low' | 'high', number[]> = { low: [], high: [] };
     for (let o = 0; o < P.length; o += 9) {
@@ -488,8 +568,10 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
         n: 0,
         trace: (cover, v0, v1, l, r) => {
           const to = verdict(cover, says, me);
-          if (to.startsWith('t') || to === 'shared') return;
-          const far = to === 'high' || (!to && z !== null && z - rule.floor > rule.high! + 1e-3);
+          const joint = to.includes(':') && kept.has(spotOf(me, plane, to));
+          if ((to.startsWith('t') && !joint) || to === 'shared') return;
+          const under = joint ? to.slice(to.lastIndexOf(':') + 1) : to;
+          const far = under === 'high' || (!under && z !== null && z - rule.floor > rule.high! + 1e-3);
           if (v0 !== level) {
             flush(open.values());
             [open, next, level] = [next, new Map(), v0];
@@ -513,6 +595,16 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
     if (parts.low.length) put(false, parts.low);
     if (parts.high.length) put(true, parts.high);
   }
+}
+const reaches = new WeakMap<Plane, Float64Array>();
+/** 평면의 상자(다시 물으면 앞의 것) */
+function boxAt({ P }: Soup, p: Plane): Float64Array {
+  const was = reaches.get(p);
+  if (was) return was;
+  const b = new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+  for (const t of p.tris) for (let k = 0; k < 9; k++) ((v) => ((b[k % 3] = Math.min(b[k % 3]!, v)), (b[(k % 3) + 3] = Math.max(b[(k % 3) + 3]!, v))))(P[t * 9 + k]!);
+  reaches.set(p, b);
+  return b;
 }
 /** 삼각형들의 넓이 */
 export function areaOf(P: ArrayLike<number>): number {

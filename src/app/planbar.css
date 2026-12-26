@@ -1,0 +1,44 @@
+/* 날짜 막대(102차 — planbar.ts): 3D 보기의 밑 가운데 */
+.plan-bar {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  right: 8px;
+  max-width: 720px;
+  max-height: 45%;
+  margin: 0 auto;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--shadow);
+}
+.plan-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.plan-row button {
+  white-space: nowrap;
+}
+.plan-row input[type='range'] {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.plan-bar p {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+/* 좁은 자리에서도 날짜와 닫기가 먼저 보이게 */
+.plan-top {
+  margin-bottom: 4px;
+}
+.plan-when {
+  flex: 1 1 auto;
+}
+.plan-day span + span::before {
+  content: '· ';
+}
