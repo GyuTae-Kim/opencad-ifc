@@ -27,7 +27,7 @@ import { pacer } from './dxf';
 import type { Gauged, JoineryFloor } from './joinery';
 import { areaOf as sizeOf, Cover, Mass, outlineOf, segsOf, type Segs } from './planarea';
 import type { CutElement, Paced } from './plancut';
-import { areaOf, clip, OFF, type Face, type RoomGauge, type RoomIn, type Shell } from './roomgauge';
+import { areaOf, clip, type Face, type RoomGauge, type RoomIn, type Shell } from './roomgauge';
 import { boxOf, Shelf, type Box } from './shelf';
 import type { StairIn } from './stairjobs';
 import { valuesOf } from './stairlimits';
@@ -280,7 +280,7 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
     if (!shape?.bbox || !gauge) continue;
     yield;
     const b = shape.bbox;
-    const tall = yield* tallOf(shape, over, gauge.off > OFF ? (o) => wallsIn(b[2]!, [b[0]!, b[1]!, b[3]!, b[4]!], o) : null);
+    const tall = yield* tallOf(shape, over, gauge.into ? (o) => wallsIn(b[2]!, [b[0]!, b[1]!, b[3]!, b[4]!], o) : null);
     if (tall) talls.set(row, tall);
   }
   /** 방의 형상이 윗바닥보다 낮아 창이 그 위까지 올라갔으면, 윗바닥까지 본 넓이 */
