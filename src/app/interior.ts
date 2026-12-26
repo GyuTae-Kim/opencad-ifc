@@ -317,8 +317,8 @@ function* viewOf(list: readonly Piece[], bent: boolean, letter: string, all: rea
     const after = list[i + 1];
     x0 += p.b - p.a;
     joints.push({ x: x0, smooth: !after || dot(after.n, p.n) < 0.99996 || Math.abs(after.at - p.at) < SAME, left: spanned(right), right: [] });
-    // 개구부: 겹벽의 두 개구부는 문이나 창이 끼워진 것 하나만
-    const own = p.f.holes.map((o) => ({ o, ring: turned(o.ring.map((v): P2 => ((q) => (o.open || o.glass ? [Math.abs(q[0] - p.from) < SAME ? p.a : Math.abs(q[0] - p.to) < SAME ? p.b : q[0], q[1]] : q))(seen(p.f, v)))) }));
+    // 개구부: 겹벽의 두 개구부는 문이나 창이 끼워진 것 하나만. 단면에서 본 것은 면의 끝에서 끊겼으므로 옮긴 귀까지 늘인다(통로는 그 너머의 벽면까지만 — 106차)
+    const own = p.f.holes.map((o) => ({ o, ring: turned(o.ring.map((v): P2 => ((q) => (o.open || o.glass || o.past ? [Math.abs(q[0] - p.from) < SAME ? Math.max(p.a, 0 - (o.past?.[1] ?? Infinity)) : Math.abs(q[0] - p.to) < SAME ? Math.min(p.b, 0 - (o.past?.[0] ?? -Infinity)) : q[0], q[1]] : q))(seen(p.f, v)))) }));
     const rings: { ring: P2[]; hole: ViewHole; id?: ExpressId; glass: boolean }[] = [];
     const edge = turned([[p.a, p.low - 1], [p.b, p.low - 1], [p.b, tall + 1], [p.a, tall + 1]]);
     const body = loopsOf(rims.map(([s, t]): Seg => [slope(s, t), slope(t, s)].map((v, k) => (Math.abs(s[0] - t[0]) < 1e-4 ? [v[0], heightAt.get(name(k ? t : s)) ?? v[1]] : v)) as Seg));

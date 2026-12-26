@@ -155,10 +155,10 @@ describe('ㄷ자 방의 날개를 가르는 벽이 거의 다 문일 때(105차)
   const walls = [[-200, -200, 3150, 200], [2750, 0, 200, 2800], [1550, 2600, 1200, 200], [1000, 1850, 750, 200], [1000, 2050, 200, 750], [-200, 2600, 1200, 200], [-200, 0, 200, 2600]] as const;
   /** 방 요소가 벽면에서 d만큼 들어온 것 */
   const inner = (d: number): [number, number][] => [[d, d], [2750 - d, d], [2750 - d, 2600 - d], [1750 + d, 2600 - d], [1750 + d, 1850 - d], [1000 - d, 1850 - d], [1000 - d, 2600 - d], [d, 2600 - d]];
-  /** right는 문이 난 벽. flip이면 가로와 세로를 바꾼 집이고 방 요소가 벽면에 꼭 맞는다 */
-  const views = async (right: ThermItem, flip = false): Promise<string[]> => {
+  /** right는 문이 난 벽. flip이면 가로와 세로를 바꾼 집이고 방 요소가 벽면에서 inset만큼 들어온다 */
+  const views = async (right: ThermItem, flip = false, inset = 0): Promise<string[]> => {
     const items = walls.map(([x, y, w, d]): ThermItem => ({ cls: 'WALL', storey: 0, ring: flip ? box(y, x, d, w) : box(x, y, w, d), h: 2900 }));
-    const ring = flip ? inner(0).map(([x, y]): [number, number] => [y, x]).reverse() : inner(15);
+    const ring = flip ? inner(inset).map(([x, y]): [number, number] => [y, x]).reverse() : inner(15);
     const o = await opened(thermIfc({ storeys: [{ name: '1층', z: 0 }], items: [...items, right, { cls: 'SPACE', storey: 0, ring, h: 2700, name: '101' }] }));
     all.push(o);
     return (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).interiors(() => false))!.rooms[0]!.views.map(told);
@@ -170,5 +170,9 @@ describe('ㄷ자 방의 날개를 가르는 벽이 거의 다 문일 때(105차)
   it('개구부 요소 없이 벽의 형상에만 파인 문도 그렇다', async () => {
     const side = [[2050, 0], [2070, 0], [2070, 2100], [2600, 2100], [2600, 0], [2800, 0], [2800, 2900], [2050, 2900]] as const;
     expect(await views({ cls: 'WALL', storey: 0, ring: [], side: { ring: side.map(([x, z]): [number, number] => [x, z]), from: 1550, to: 1750 } }, true)).toEqual(['A 2600×2700', 'B 750×2700', 'C 2750×2700 | 1000 | 1750', 'D 2600×2700', 'E 750×2700 통로 0,0,530,2100', 'F 2750×2700']);
+  });
+  it('벽의 끝에 닿은 통로는 방 요소가 안으로 들어왔어도 벽면에서 시작하고, 10 mm 떨어진 문설주는 남긴다(106차)', async () => {
+    const at = async (end: number): Promise<string> => (await views({ cls: 'WALL', storey: 0, ring: [], side: { ring: ([[2050, 0], [2070, 0], [2070, 2100], [end, 2100], [end, 0], [2800, 0], [2800, 2900], [2050, 2900]] as const).map(([x, z]): [number, number] => [x, z]), from: 1550, to: 1750 } }, true, 15))[4]!;
+    expect([await at(2600), await at(2590)]).toEqual(['E 750×2700 통로 0,0,530,2100', 'E 750×2700 통로 10,0,530,2100']);
   });
 });

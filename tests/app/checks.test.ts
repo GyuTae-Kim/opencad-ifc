@@ -1,6 +1,7 @@
 /** 설계 점검표(97차): 표에서 지은 작은 집들에서 잰 값이 손셈과 같은지, 한계를 넘은 것과 견줄 수 없는 것을 가르는지. 무작위 견줌은 저장소에 넣지 않았다 */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkSetOf, judge, limitOf, type CheckKind, type CheckRule } from '../../src/app/checkbook';
+import { openShare } from '../../src/ifc/model/windowshare';
 import { checksMade, lineAt } from '../../src/app/checkdlg';
 import type { ChecksFound, CheckRow } from '../../src/app/checkjobs';
 import { nearby } from '../../src/app/checkmath';
@@ -46,6 +47,11 @@ const PLOTS: Record<string, (y: number) => Plot> = {
   걸침: (y) => ({ rooms: [{ ring: box(0, y, 1950, 3000), name: '침실', want: { light: (1.45 * 1.2 / 5.85) * 100, door: 900, wide: 1950 } }, { ring: box(2050, y, 1950, 3000), name: '붙박이장', want: { light: (1.45 * 1.2 / 5.85) * 100, door: 600 } }], things: [...shell(y, 4000, 3000, [out(y)], [win(2000, y + 3100, { w: 3000 })]), { ring: wall([2000, y], [2000, y + 3000], 100), holes: [{ at: [2000, y + 600], turn: 90, w: 600 }] }] }),
   // 벽에서 나온 기둥과 가운데 선 기둥, 문이 들어간 자리
   복도: (y) => ({ rooms: [{ ring: box(0, y, 8000, 2400), name: '복도', want: { wide: 1000 } }], things: [...shell(y, 8000, 2400, [out(y)]), { cls: 'COLUMN', ring: box(4000, y + 1000, 400, 400) }] }),
+  // 나란히 선 두 기둥(틈 1200 · 500 · 600)과, 길이 쪽으로 늘어선 기둥(틈 900, 옆 2000)
+  기둥둘: (y) => ({ rooms: [{ ring: box(0, y, 8000, 2900), name: '복도', want: { wide: 1200 } }], things: [...shell(y, 8000, 2900, [out(y)]), ...[1200, 2000].map((d) => ({ cls: 'COLUMN', ring: box(4000, y + d, 300, 300) }))] }),
+  기둥줄: (y) => ({ rooms: [{ ring: box(0, y, 14000, 4300), name: '복도', want: { wide: 2000 } }], things: [...shell(y, 14000, 4300, [out(y)]), ...[0, 1, 2, 3, 4, 5, 6].map((i) => ({ cls: 'COLUMN', ring: box(3000 + i * 1200, y + 2000, 300, 300) }))] }),
+  // 붙박이(왼쪽 70%)와 여닫이, 위가 붙박이(40%)이고 아래가 미닫이 두 짝(1 : 2)
+  섞인창: (y) => ({ rooms: [{ ring: box(0, y, 4000, 3000), name: '공부방', want: { light: 30, air: [15 * (0.3 + 0.6 / 3), 15 * (0.3 + 0.6 / 3) + 15.75] } }], things: shell(y, 4000, 3000, [out(y)], [win(1000, y + 3100, { win: { panels: ['SIDEHUNGLEFTHAND', 'FIXEDCASEMENT'], seats: ['RIGHT', 'LEFT'], split: [0.7] } }), win(3000, y + 3100, { win: { panels: ['FIXEDCASEMENT', ...SLIDE], seats: ['TOP', 'LEFT', 'RIGHT'], parts: 'TRIPLE_PANEL_TOP', split: [1 / 3, null, 0.6] } })]) }),
   벽감: (y) => ({ rooms: [{ ring: [[0, y], [8000, y], [8000, y + 1500], [4900, y + 1500], [4900, y + 2100], [4000, y + 2100], [4000, y + 1500], [0, y + 1500]], name: '중복도', want: { wide: 1200 } }], things: [...shell(y, 8000, 2100, [out(y)]), { ring: box(0, y + 1500, 4000, 600) }, { ring: box(4900, y + 1500, 3100, 600) }, { cls: 'COLUMN', ring: box(6000, y + 1200, 300, 300) }] }),
   // 벽의 가운데 선까지 그린 방: 넓이는 그 윤곽의 것이고 높이와 폭은 벽 안쪽이다
   중심선: (y) => ({ rooms: [{ ring: box(-100, y - 100, 4200, 3200), h: 2800, name: '서재', want: { light: (1.8 / 13.44) * 100, low: 2400, mean: 2400, wide: 3000 } }], things: [...shell(y, 4000, 3000, [out(y)], [win(2000, y + 3100)]), ceiling(0, y, 4000, 3000, 2400)] }),
@@ -146,4 +152,28 @@ it('한계를 고르고 견주는 법: 가장 까다로운 것, 큰 것이 나�
   const checks = { rules: [{ kind: 'light', names: '침실', limit: 0.1 }], through: '발코니' };
   expect(checkSetOf({ rules: [...checks.rules, { kind: '없는 것', names: '', limit: 1 }, { kind: 'low', names: 3, limit: -1 }, null], through: ' 발코니 ' })).toEqual(checks);
   expect(formOf({ name: '가', plans: 'all', sides: [], cuts: [], tables: ['checks'], ticks: [], checks })).toMatchObject({ tables: ['checks'], checks });
+});
+
+describe('창에서 열리는 몫(106차)', () => {
+  const F = 'FIXEDCASEMENT';
+  const H = 'TILTANDTURNLEFTHAND';
+  const S = 'SLIDINGHORIZONTAL';
+  /** 짝을 「자리:방식」으로 */
+  const share = (shape: string, list: string, split: (number | undefined)[] = []): string => ((r) => (r ? r.map((v) => Math.round(v * 1e3) / 10).join('~') : '모름'))(openShare(shape, list.split(' ').map((p) => ((q) => ({ at: q[0]!, way: q[1]! }))(p.split(':'))), split));
+  it('나누는 선의 자리에서 짝마다의 넓이를 얻어 여는 짝만 센다', () => {
+    const told = [
+      share('DOUBLE_PANEL_VERTICAL', `LEFT:${F} RIGHT:${H}`, [0.7]), share('DOUBLE_PANEL_HORIZONTAL', `TOP:TOPHUNG BOTTOM:${F}`, [undefined, undefined, 0.75]),
+      share('TRIPLE_PANEL_VERTICAL', `LEFT:${H} MIDDLE:${F} RIGHT:${H}`, [0.2, 0.7]), share('TRIPLE_PANEL_LEFT', `LEFT:${H} TOP:${F} BOTTOM:TOPHUNG`, [0.4, undefined, 0.5]), share('TRIPLE_PANEL_BOTTOM', `BOTTOM:${F} LEFT:${H} RIGHT:${F}`, [0.5, undefined, 0.2]),
+    ];
+    expect(told).toEqual(['30~30', '25~25', '50~50', '70~70', '40~40']);
+  });
+  it('미닫이는 곁의 짝에 겹치는 만큼이고, 세 짝이면 레일의 수를 몰라 두 값이다', () => {
+    const told = [share('DOUBLE_PANEL_VERTICAL', `LEFT:${S} RIGHT:${S}`, [0.4]), share('DOUBLE_PANEL_VERTICAL', `LEFT:${F} RIGHT:${S}`, [0.4]), share('TRIPLE_PANEL_VERTICAL', `LEFT:${S} MIDDLE:${S} RIGHT:${S}`, [1 / 3, 2 / 3]), share('TRIPLE_PANEL_VERTICAL', `LEFT:${S} MIDDLE:${H} RIGHT:${F}`, [0.25, 0.75])];
+    expect(told).toEqual(['40~40', '40~40', '33.3~66.7', '50~75']);
+  });
+  it('짝의 자리나 방식이나 나누는 선이 적히지 않았으면 모르는 만큼을 남긴다', () => {
+    const N = 'NOTDEFINED';
+    const told = [share('DOUBLE_PANEL_VERTICAL', `${N}:${F} ${N}:${H}`, [0.7]), share('DOUBLE_PANEL_VERTICAL', `LEFT:${N} RIGHT:${H}`, [0.7]), share('DOUBLE_PANEL_VERTICAL', `LEFT:${F} RIGHT:${H}`), share('DOUBLE_PANEL_VERTICAL', `LEFT:${F} RIGHT:${S}`), share('DOUBLE_PANEL_VERTICAL', `LEFT:${S} RIGHT:${S}`), share('TRIPLE_PANEL_VERTICAL', `${N}:${H} ${N}:${H} ${N}:${H}`), share('DOUBLE_PANEL_VERTICAL', `LEFT:${F}`, [0.5])];
+    expect(told).toEqual(['30~70', '30~100', '모름', '0~50', '50~50', '100~100', '모름']);
+  });
 });

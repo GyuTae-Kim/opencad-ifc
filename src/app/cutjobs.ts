@@ -31,6 +31,8 @@ import type { MoldSet } from './moldbook';
 import type { MoldsFound } from './moldjobs';
 import type { ThermSet } from './thermbook';
 import type { ThermsFound } from './thermjobs';
+import type { FireSet } from './firebook';
+import type { FireFound, FireSite } from './firejobs';
 import type { Plan } from './planbook';
 import { cutDxf, drawCut, floorsOf, pacer, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
 import { surveyJoinery, type Fitting, type JoineryFloor, type JoinerySurvey } from './joinery';
@@ -216,6 +218,9 @@ export class Counted {
   private warming: ThermsFound | null = null;
   /** 틀에 든 열관류율 표의 값들(104차). 없으면 이 브라우저에 기억해 둔 것이다 */
   thermSet?: ThermSet | undefined;
+  private burning: FireSite | null = null;
+  /** 틀에 든 방화구획도의 값들(106차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  fireSet?: FireSet | undefined;
   constructor(private readonly host: CutHost) {}
   async joinery(stopped: () => boolean): Promise<JoineryFound | null> {
     return (this.found ??= await joineryIn(this.host, stopped));
@@ -284,6 +289,12 @@ export class Counted {
     const parts = this.warming?.parts ?? (await thermParts(this.host, stopped, this));
     const found = parts && (await thermsOf(parts, set, stopped, this.warming ?? undefined));
     return found && (this.warming = found);
+  }
+  /** 방화구획과 뚫린 데(106차). 넣은 값이나 방에 붙인 구획의 이름만 바뀌면 다시 모으지 않는다 */
+  async fires(stopped: () => boolean, names?: ReadonlyMap<ExpressId, string>): Promise<FireFound | null> {
+    const [{ fireGroups, fireOf, fireSite }, { readFire }] = await Promise.all([import('./firejobs'), import('./firebook')]);
+    const site = (this.burning ??= await fireSite(this.host, stopped, this));
+    return site && fireOf(site, this.fireSet ?? readFire(), names ?? (await fireGroups(this.host, site)).of, stopped);
   }
   /** 설계 점검(97차): 방과 계단마다 잰 값. through는 밖으로 볼 방의 이름, bare면 넣은 띄우는 거리와 켜고 끈 문을 쓰지 않는다(앞 판과 견줄 때) */
   async checks(stopped: () => boolean, through = '', bare = false): Promise<ChecksFound | null> {

@@ -22,6 +22,8 @@ export const BOARDS = {
   services: async () => (await import('./servicedlg')).saveServices,
   molds: async () => (await import('./molddlg')).saveMolds,
   therm: async () => (await import('./thermdlg')).saveTherm,
+  /** 방화구획도(106차) */
+  fires: async () => (await import('./firedlg')).saveFires,
   plan: async () => (await import('./plandlg')).savePlan,
   inspect: async () => (await import('./inspectdlg')).saveInspect,
   walks: async () => (await import('./walkdlg')).saveWalks,

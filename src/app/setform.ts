@@ -9,6 +9,7 @@
  */
 import { bookIn, storedOf, type Kept, type PriceBook, type Stored } from './billprices';
 import type { Which } from './revise';
+import { fireSetOf, type FireSet } from './firebook';
 import { thermSetOf, type ThermSet } from './thermbook';
 import { PAPERS } from './sheet';
 import type { SheetChoice } from './sheetdlg';
@@ -22,7 +23,7 @@ import { walkSetOf, type WalkSet } from './walkbook';
 const KEY = 'opencad-ifc.sets';
 const VERSION = 1;
 const KIND = 'drawing-sets';
-export const WHICH: readonly Which[] = ['interiors', 'holes', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services', 'walks', 'checks', 'molds', 'plan', 'inspect', 'therm'];
+export const WHICH: readonly Which[] = ['interiors', 'holes', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services', 'walks', 'checks', 'molds', 'plan', 'inspect', 'therm', 'fires'];
 /** 켜고 끄는 것들과 화면의 이름 */
 export const TICKS = { sized: '치수', inside: '방 안 치수', layered: '켜 나눠 그리기', ceiling: '천장 설비', tags: '덕트·배관 크기와 높이', marks: '창호 번호', walls: '벽의 번호', frames: '기둥·보 번호', decks: '바닥·지붕·천장 번호', interiors: '전개도 표시', stairs: '계단 번호', ways: '나가는 길' } as const;
 export type Tick = keyof typeof TICKS;
@@ -73,6 +74,8 @@ export interface SetForm {
   molds?: MoldSet;
   /** 열관류율 표에 넣은 값(104차) */
   therm?: ThermSet;
+  /** 방화구획도에 넣은 값(106차) */
+  fire?: FireSet;
   groups?: [spot: string, group: string][];
 }
 
@@ -141,6 +144,7 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
     ...(f.holes && typeof f.holes === 'object' ? { holes: holeSetOf(f.holes) } : {}),
     ...(f.molds && typeof f.molds === 'object' ? { molds: moldSetOf(f.molds) } : {}),
     ...(f.therm && typeof f.therm === 'object' ? { therm: thermSetOf(f.therm) } : {}),
+    ...(f.fire && typeof f.fire === 'object' ? { fire: fireSetOf(f.fire) } : {}),
     ...(groups.length ? { groups } : {}),
   };
 }

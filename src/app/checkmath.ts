@@ -4,9 +4,10 @@
  * - 높이는 어림하지 않는다: 위에 있는 면들을 평면마다 묶고, 바닥의 둘레 안에서 저보다 낮은 면에 가리지 않은 데의 둘레를 구해(planarea.ts) 거기서 가장 낮은 데와 부피를 셈한다. 부피 ÷ 넓이가 평균이다. 기운 바닥과 기운 천장은 두 평면의 차이로 본다
  * - 폭이 5 cm가 안 되는 평평한 자투리는 가장 낮은 데로 치지 않는다: 옆방의 낮은 반자가 벽을 1 cm 넘어온 것 같은 데다. 평균에는 든다
  * - 방의 폭은 지나가며 만나는 가장 좁은 데다: 튀어나온 귀에서 맞은편까지(walkmath.ts necksIn)와, 마주 보는 나란한 두 벽 사이. 그 선이 가르는 두 쪽이 모두 폭 × 폭보다 넓을 때만이다. 문이 들어간 자리나 얕은 벽감은 지나가는 데가 아니다.
- *   따로 선 기둥은 양옆 가운데 넓은 쪽으로 지난다. 벽이 없는 변(옆방과 트인 데)은 벽으로 보지 않는다. 5 m보다 넓으면 답하지 않는다
- * - 결정(2026-12-26): 5 cm · 폭 × 폭은 스스로 정했다
- * - 일의 양: 면마다 저보다 낮고 자리가 겹친 면들의 변의 수(바닥이 다 가려지면 그친다). 폭은 귀마다, 변마다 5 m 안의 변의 수
+ *   따로 선 기둥은 양옆 가운데 넓은 쪽으로 지난다. 기둥이 여럿이면 벽에서 기둥들을 거쳐 맞은편 벽까지 이은 틈들이 함께 방을 가르고, 그 가운데 가장 넓은 틈으로 지난다(106차 — 전에는 기둥마다 양옆만 보아, 복도를 따라 늘어선 기둥끼리의 틈이나 나란한 두 기둥의 좁은 쪽을 방의 폭이라고 했다). 벽이 없는 변(옆방과 트인 데)은 벽으로 보지 않는다. 5 m보다 넓으면 답하지 않는다
+ *   기둥을 둘 넘게 거친 줄은 폭 × 그 줄의 길이보다 넓고 틈들이 줄에서 60° 안으로 놓일 때만이다: 벽에 바짝 붙어 늘어선 기둥의 뒤는 방이 아니다
+ * - 결정(2026-12-26): 5 cm · 폭 × 폭 · 폭 × 줄의 길이는 스스로 정했다
+ * - 일의 양: 면마다 저보다 낮고 자리가 겹친 면들의 변의 수(바닥이 다 가려지면 그친다). 폭은 귀마다, 변마다 5 m 안의 변의 수. 기둥이 여럿이면 벽에 닿은 틈마다 이미 찾은 것보다 좁은 틈으로 이어지는 기둥의 수
  */
 import { patchesOf } from './areagauge';
 import { areaOf, Cover, lengthOf, loopsIn, Mass, outlineOf, segsOf, shadowIn, type Segs } from './planarea';
@@ -38,6 +39,8 @@ export interface Piece {
 const LEVEL = 1e-4;
 const SAME = 1e-4;
 const SLIVER = 0.05;
+/** 틈이 다른 기둥의 귀를 스친다고 보는 거리(m) */
+const GRAZE = 1e-3;
 /** 5 m를 재는 데 반올림을 더한 것 */
 const FAR = WIDEST + 1e-3;
 const at = (p: Plane, x: number, y: number): number => p[0] * x + p[1] * y + p[2];
@@ -243,6 +246,12 @@ class Ring {
   }
 }
 
+/** 기둥에서 나가는 틈: a가 그 기둥에, b가 to에 붙는다(-1이면 벽). back은 건너편에서 본 것 */
+interface Step extends Neck {
+  to: number;
+  back?: Step;
+}
+
 /** 방의 바닥(벽과 기둥을 뺀 것)에서 가장 좁은 데. solid가 null이면(벽이 없는 파일) 모든 변을 벽으로 본다. 5 m보다 넓거나 정할 수 없으면 null */
 export function* tightest(floor: Segs, solid: Cover | null): Paced<Neck | null> {
   let best: Neck | null = null;
@@ -266,7 +275,20 @@ export function* tightest(floor: Segs, solid: Cover | null): Paced<Neck | null> 
     const rings = holes.map((h) => new Ring(h));
     const seats = new Seats(holes.map((h) => boxOf(h)));
     const loopOf = (p: P2): number => seats.at([p[0] - 1e-3, p[1] - 1e-3, p[0] + 1e-3, p[1] + 1e-3]).find((k) => rings[k]!.on(p)) ?? -1;
-    const round = new Map<number, Neck[]>();
+    const round = new Map<number, Step[]>();
+    /** 두 점 사이에서 다른 것의 귀를 스치는지: 한 줄로 늘어선 기둥의 옆면을 따라 멀리 있는 것까지 이은 것은 틈이 아니다 */
+    const grazes = ({ a, b, w }: Neck): boolean =>
+      sight.near(boxOf([...a, ...b])).some((i) => {
+        const [x, y] = [sight.edges[i]! - a[0], sight.edges[i + 1]! - a[1]];
+        const [dx, dy] = [(b[0] - a[0]) / w, (b[1] - a[1]) / w];
+        return Math.abs(x * dy - y * dx) < GRAZE && x * dx + y * dy > GRAZE && x * dx + y * dy < w - GRAZE;
+      });
+    const tie = (n: Neck, i: number, j: number): void => {
+      if (i === j || grazes(n)) return;
+      const [there, back]: Step[] = [{ ...n, to: j }, { a: n.b, b: n.a, w: n.w, to: i }] as [Step, Step];
+      [there!.back, back!.back] = [back!, there!];
+      for (const [k, s] of [[i, there], [j, back]] as const) if (k >= 0) round.get(k)?.push(s!) ?? round.set(k, [s!]);
+    };
     for (const n of yield* necksIn(sight, WIDEST)) {
       if (!hard(n.a, n.b) || !hard(n.b, n.a)) continue;
       const [i, j] = [loopOf(n.a), loopOf(n.b)];
@@ -275,8 +297,7 @@ export function* tightest(floor: Segs, solid: Cover | null): Paced<Neck | null> 
         if (one !== null && Math.min(one, size - one) >= n.w * n.w) put(n);
         continue;
       }
-      // 따로 선 기둥: 그 기둥에서 본 것으로
-      for (const [k, from, to] of [[i, n.a, n.b], [j, n.b, n.a]] as const) if (k >= 0 && i !== j) (round.get(k) ?? round.set(k, []).get(k)!).push({ a: from, b: to, w: n.w });
+      tie(n, i, j);
     }
     const wide: Neck[] = [];
     const e = sight.edges;
@@ -298,19 +319,48 @@ export function* tightest(floor: Segs, solid: Cover | null): Paced<Neck | null> 
         const [m0, m1] = [loopOf(p), loopOf(q)];
         if (m0 < 0 && m1 < 0) hi - lo >= w - 1e-3 ? put({ a: p, b: q, w }) : wide.push({ a: p, b: q, w });
         // 기둥의 옆면과 벽 사이
-        else if (m0 !== m1) for (const [k, from, to] of [[m0, p, q], [m1, q, p]] as const) if (k >= 0) (round.get(k) ?? round.set(k, []).get(k)!).push({ a: from, b: to, w });
+        else tie({ a: p, b: q, w }, m0, m1);
       }
     }
-    for (const list of round.values())
-      for (const [i, n] of list.entries())
-        for (const m of list.slice(i + 1)) {
-          if (((n.b[0] - n.a[0]) * (m.b[0] - m.a[0]) + (n.b[1] - n.a[1]) * (m.b[1] - m.a[1])) / (n.w * m.w) > -0.5) continue;
-          // 두 틈이 함께 방을 가른다: 넓은 쪽으로 지난다
-          const own = m.w > n.w ? m : n;
-          const one = rim.side(n.b, m.b);
-          if (one === null || Math.min(one, size - one) >= own.w * own.w) put(own);
+    // 벽에 닿은 틈에서 시작해, 기둥마다 들어온 쪽의 맞은편 틈으로 나가 다시 벽에 닿을 때까지. 이미 찾은 것보다 좁은 틈으로만 간다
+    const starts = [...round].flatMap(([k, l]) => l.flatMap((first) => (first.to < 0 ? [{ first, k }] : []))).sort((p, q) => p.first.w - q.first.w);
+    for (const { first, k } of starts) {
+      if (best && first.w >= (best as Neck).w - 1e-6) break;
+      yield;
+      const o = first.b;
+      const cross = (p: P2, q: P2): number => (p[0] - o[0]) * (q[1] - o[1]) - (q[0] - o[0]) * (p[1] - o[1]);
+      /** 지나온 틈들과 그 가운데 가장 넓은 것, 그 길이 벽과 이루는 넓이의 두 배 */
+      const open: { in: Step; at: number; most: Step; swept: number; path: readonly Step[] }[] = [{ in: first, at: k, most: first, swept: 0, path: [first] }];
+      const been = new Set<Step>();
+      while (open.length) {
+        // 가장 좁은 것부터: 처음 닿은 것이 가장 좁다
+        const [now] = open.splice(open.reduce((m, x, i) => (x.most.w < open[m]!.most.w ? i : m), 0), 1);
+        const { in: was, at, most, swept, path } = now!;
+        if (been.has(was)) continue;
+        been.add(was);
+        if (best && most.w >= (best as Neck).w - 1e-6) break;
+        for (const s of round.get(at) ?? []) {
+          if (((was.b[0] - was.a[0]) * (s.b[0] - s.a[0]) + (was.b[1] - was.a[1]) * (s.b[1] - s.a[1])) / (was.w * s.w) > -0.5) continue;
+          const top = s.w > most.w ? s : most;
+          const area = swept + cross(was.a, s.a) + cross(s.a, s.b);
+          if (s.to >= 0) {
+            open.push({ in: s.back!, at: s.to, most: top, swept: area, path: [...path, s.back!] });
+            continue;
+          }
+          const side = rim.side(o, s.b);
+          const one = side === null ? null : side - area / 2;
+          // 기둥을 둘 넘게 거친 줄은 그 뒤의 깊이도 폭만큼은 되어야 하고(벽에 바짝 붙어 늘어선 기둥의 뒤는 지나가는 데가 아니다), 틈마다 줄을 따라야 한다(옆 줄로 건너갔다 돌아오면 그 사이의 칸을 두를 뿐이다)
+          const long = path.length > 1 ? gap(o, s.b) : 0;
+          const along = (t: Step, way: 1 | -1): boolean => ((t.b[0] - t.a[0]) * (s.b[0] - o[0]) + (t.b[1] - t.a[1]) * (s.b[1] - o[1])) * way >= t.w * long * 0.5;
+          if (long && !(along(s, 1) && path.every((t) => along(t, -1)))) continue;
+          const room = one === null ? Infinity : Math.min(one, size - one);
+          const neck: Neck = { a: top.a, b: top.b, w: top.w };
+          if (room >= neck.w * Math.max(neck.w, long)) put(neck);
+          else if (room >= neck.w * neck.w && room > 0.3 * size && long * long <= size) wide.push(neck);
         }
-    // 양 끝이 트인 짧은 데뿐이면
+      }
+    }
+    // 양 끝이 트인 짧은 데나, 방의 가운데를 짧은 쪽으로 가로지르는데 뒤가 얕은 줄뿐이면
     if (!best) for (const n of wide) put(n);
   }
   return best;

@@ -51,9 +51,11 @@ export function areasMade(found: AreasFound | null, unit: ModelIndexData['length
   };
 }
 
-/** 방을 묶음으로 나누는 칸: 방을 고르고 이름을 붙인다 */
-function groupPanel(groups: RoomGroups, unit: { symbol: string; toSI: number }, redo: () => void): HTMLElement {
-  const name = h('input', { type: 'text', 'aria-label': '묶음의 이름', placeholder: '예: 전용, 공용', list: 'room-groups', autocomplete: 'off' });
+/** 방의 묶음을 이르는 말들(사전 열쇠) */
+const AREA_WORDS = { title: '방을 묶음으로 나누기', hint: '묶음마다 방 넓이의 합을 냅니다. 이름은 마음대로 정합니다. 묶음은 이 기기의 이 브라우저에만 저장하고, 같은 파일을 다시 열면 되살립니다.', name: '묶음의 이름', eg: '예: 전용, 공용' };
+/** 방을 묶음으로 나누는 칸: 방을 고르고 이름을 붙인다. 106차부터 방화구획도도 쓴다 */
+export function groupPanel(groups: RoomGroups, unit: { symbol: string; toSI: number }, redo: () => void, words: typeof AREA_WORDS = AREA_WORDS): HTMLElement {
+  const name = h('input', { type: 'text', 'aria-label': words.name, placeholder: words.eg, list: 'room-groups', autocomplete: 'off' });
   const names = h('datalist', { id: 'room-groups' });
   const seek = h('input', { type: 'text', 'aria-label': '방 찾기', placeholder: '방 찾기(층 · 번호 · 이름)', autocomplete: 'off' });
   const every = h('input', { type: 'checkbox' });
@@ -108,7 +110,7 @@ function groupPanel(groups: RoomGroups, unit: { symbol: string; toSI: number }, 
   const list = h('div', { class: 'leaf-list' }, ...rows.map((x) => x.row));
   list.addEventListener('change', paint);
   paint();
-  return h('details', { class: 'groups' }, h('summary', {}, '방을 묶음으로 나누기'), h('p', { class: 'hint' }, '묶음마다 방 넓이의 합을 냅니다. 이름은 마음대로 정합니다. 묶음은 이 기기의 이 브라우저에만 저장하고, 같은 파일을 다시 열면 되살립니다.'), h('div', { class: 'acts' }, seek, h('label', { class: 'inline' }, every, h('span', {}, '보이는 방 모두'))), list, h('div', { class: 'acts' }, name, names, put, drop), told);
+  return h('details', { class: 'groups' }, h('summary', {}, words.title), h('p', { class: 'hint' }, words.hint), h('div', { class: 'acts' }, seek, h('label', { class: 'inline' }, every, h('span', {}, '보이는 방 모두'))), list, h('div', { class: 'acts' }, name, names, put, drop), told);
 }
 
 /** 창을 연다 */

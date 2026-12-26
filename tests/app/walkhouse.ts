@@ -19,7 +19,7 @@ export interface Hole {
   exit?: boolean;
   outer?: boolean;
   /** 문이 아니라 창(97차): 온 넓이에 견준 유리의 몫과, 창짝마다의 여는 방식(타입에 적는다) */
-  win?: { glazed?: number; panels?: readonly string[] };
+  win?: { glazed?: number; panels?: readonly string[]; /** 짝마다의 자리, 나눈 꼴, 나누는 선의 자리(106차 — 세로 틀 둘, 가로 틀 둘) */ seats?: readonly string[]; parts?: string; split?: readonly (number | null)[] };
   /** 문의 유리의 몫 */
   glazed?: number;
 }
@@ -106,7 +106,7 @@ export function walkIfc(levels: readonly Level[], { unit = 'mm', turn = 0, at = 
           add(`IFCRELFILLSELEMENT(${id()},$,$,$,${hole},${win})`);
           props(win, 'Pset_WindowCommon', { IsExternal: o.outer });
           ratio(win, 'Pset_WindowCommon', o.win.glazed);
-          if (o.win.panels) add(`IFCRELDEFINESBYTYPE(${id()},$,$,$,(${win}),${add(`IFCWINDOWTYPE(${id()},$,${text(o.name ?? '')},$,$,(${o.win.panels.map((p) => add(`IFCWINDOWPANELPROPERTIES(${id()},$,$,$,.${p}.,.NOTDEFINED.,$,$,$)`))}),$,$,$,.WINDOW.,${o.win.panels.length === 1 ? '.SINGLE_PANEL.' : o.win.panels.length === 2 ? '.DOUBLE_PANEL_VERTICAL.' : '.NOTDEFINED.'},$,$)`)})`);
+          if (o.win.panels) add(`IFCRELDEFINESBYTYPE(${id()},$,$,$,(${win}),${add(`IFCWINDOWTYPE(${id()},$,${text(o.name ?? '')},$,$,(${[...o.win.panels.map((p, i) => add(`IFCWINDOWPANELPROPERTIES(${id()},$,$,$,.${p}.,.${o.win!.seats?.[i] ?? 'NOTDEFINED'}.,$,$,$)`)), ...(o.win.split ? [add(`IFCWINDOWLININGPROPERTIES(${id()},$,$,$,$,$,$,$,${[2, 3, 0, 1].map((k) => ((v) => (v == null ? '$' : t.R(v)))(o.win!.split![k]))},$,$,$,$)`)] : [])]}),$,$,$,.WINDOW.,${o.win.parts ? `.${o.win.parts}.` : o.win.panels.length === 1 ? '.SINGLE_PANEL.' : o.win.panels.length === 2 ? '.DOUBLE_PANEL_VERTICAL.' : '.NOTDEFINED.'},$,$)`)})`);
           kids.push(win);
           continue;
         }

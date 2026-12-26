@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type CellHost, columnsOf, commandOf, review, type Review, sheetIn, sorted, tableOut } from '../../src/app/celljobs';
 import { type Choice, csvOf, csvRaw, fragile, mangled, numbersIn } from '../../src/app/celltable';
 import type { ModelClient } from '../../src/app/client';
+import type { EditCommand } from '../../src/contracts';
 import { setScreenLanguage } from '../../src/app/screen';
 import { TreeModel } from '../../src/app/tree';
 import { dateText } from '../../src/app/xlsx';
@@ -119,6 +120,23 @@ describe('되돌려 넣기', () => {
     expect(await saved(s.c)).toBe(s.text);
   });
 
+  it('속성 칸에서 하나를 고치거나 지워도 이름이 같은 둘째 세트의 값이 앞으로 오지 않는다(106차)', async () => {
+    const { text, walls } = cellIfc();
+    const [, , , fourth, fifth] = walls;
+    const after = async (cmd: EditCommand): Promise<string[][]> => {
+      const c = client();
+      await c.open(1, 'a.ifc', utf8(text), { geometry: false }).done;
+      await c.edit(cmd);
+      const saved = await (await c.save({ zip: false, touchHeader: false })).file.text();
+      c.dispose();
+      return [propsIn(saved, fourth!), propsIn(saved, fifth!)];
+    };
+    const was = propsIn(text, fourth!);
+    const set = await after({ c: 'setProp', targets: [fourth!], pset: 'Data', prop: 'Mark', value: { type: 'IFCIDENTIFIER', value: '새' }, scope: 'occurrence' });
+    const gone = await after({ c: 'deleteProp', targets: [fourth!], pset: 'Data', prop: 'Mark' });
+    expect([was.length, set[0]!.slice(1), gone[0], set[1], gone[1]]).toEqual([4, was.slice(1), was.slice(1), propsIn(text, fifth!), propsIn(text, fifth!)]);
+    expect(set[0]![0]).not.toBe(was[0]);
+  });
   it('이름이 같은 세트가 둘이면 둘 다 고치고, 고치지 않은 속성은 앞의 세트의 값으로 남는다', async () => {
     await put(s, await look(s, edited(s, [[4, 'Data.Mark', '7-7']]), s.base));
     const after = await saved(s.c);
