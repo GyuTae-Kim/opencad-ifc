@@ -2025,6 +2025,7 @@ export class IfcApp {
           board('공정표 저장(PDF·DXF·CSV)', 'plan'),
           board('진도와 기성(PDF·DXF·CSV·XLSX)', 'progress'),
           board('현장 점검(PDF·DXF·CSV)', 'inspect'),
+          board('준공 인수인계 장부(PDF·DXF·CSV·XLSX)', 'assets'),
           board('나가는 길 점검(PDF·DXF·CSV)', 'walks'),
           board('설계 점검표 저장(PDF·DXF·CSV)', 'checks'),
           board('속성 표 내고 넣기(XLSX·CSV)', 'cells'),

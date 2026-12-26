@@ -2,6 +2,7 @@
  * 「속성 표 내고 넣기(XLSX·CSV)」의 창(105차). 누를 때 나눠 받는다. 만들고 견주는 일은 celljobs.ts, 무엇이 달라졌는지의 셈은 celltable.ts
  *
  * - 넣기 전에 달라진 칸을 모두 보인다(전 → 뒤). 빈 칸 · 없던 속성 · 형식의 값 · 엑셀이 바꾼 것 · 그 사이 바뀐 값을 어떻게 할지는 여기서 고르고, 고르지 않으면 넣지 않는 쪽이다
+ * - 준공 인수인계 장부에서 열면(app.fill — 111차) 빈 칸이 있는 요소와 채울 속성만 고른 채로 연다. 파일에 없는 속성도 빈 열로 둔다
  * - 목록은 보이는 줄만 만든다(vlist.ts): 수만 칸이어도 끝까지 볼 수 있다
  */
 import type { CellColumn, ExpressId } from '../contracts';
@@ -34,7 +35,9 @@ type Told = { e: Edited; why?: Why } | { row: BadRow };
 /** 창을 연다 */
 export function openCells(app: BoardApp): void {
   const { index, tree, client, vis, name, notify } = app;
-  const memo = app.memo as CellMemo;
+  const { fill } = app;
+  // 채우려고 연 창에서 고른 열은 다음에 열 때의 것이 아니다
+  const memo = (fill ? {} : app.memo) as CellMemo;
   const host: CellHost = { client, tree };
   let open = true;
   const { dlg, body, foot, close } = dialogFrame('속성 표', 'sheet-dlg cell-dlg', () => {
@@ -54,16 +57,18 @@ export function openCells(app: BoardApp): void {
   const chosen = app.chosen?.() ?? { picked: [] };
   // 번호 0은 층에 들지 않은 요소를 모은 마디다(파일의 개체가 아니다)
   const all: ExpressId[] = [...new Set(tree.t.ids)].filter((id) => id > 0);
+  const wanted = new Set(fill?.props.map(([name]) => name.toLowerCase()));
   const places = new Map<string, readonly ExpressId[]>([
+    ['fill', (fill?.ids ?? []).filter((id) => tree.nodeOf(id) >= 0)],
     ['all', all],
     ['seen', all.filter((id) => vis.visible(id))],
     ['picked', chosen.picked.filter((id) => tree.nodeOf(id) >= 0)],
     ['found', Array.from(chosen.found ?? []).filter((id) => tree.nodeOf(id) >= 0)],
     ['odd', (chosen.odd ?? []).filter((id) => tree.nodeOf(id) >= 0)],
   ]);
-  const WHERE = { all: '모든 요소', seen: '화면에 보이는 요소', picked: '고른 요소', found: '검색에서 찾은 요소', odd: 'IDS에서 어긋난 요소' } as const;
+  const WHERE = { fill: '장부에 빈 칸이 있는 요소', all: '모든 요소', seen: '화면에 보이는 요소', picked: '고른 요소', found: '검색에서 찾은 요소', odd: 'IDS에서 어긋난 요소' } as const;
   const where = h('select', {}, ...Object.entries(WHERE).flatMap(([k, w]) => (places.get(k)!.length ? [option(k, w)] : [])));
-  where.value = places.get('picked')!.length > 1 ? 'picked' : 'all';
+  where.value = places.get('fill')!.length ? 'fill' : places.get('picked')!.length > 1 ? 'picked' : 'all';
   const cls = h('select', {}, option('', '모든 클래스'), ...[...index.classes].sort((a, b) => a.name.localeCompare(b.name)).map((c) => h('option', { value: c.cls, translate: 'no' }, c.name)));
   const storey = h('select', {}, option('', '모든 층'), ...[...index.storeys].sort((a, b) => b.elevation - a.elevation).map((s) => h('option', { value: s.node, translate: 'no' }, s.name || `#${s.id}`)));
   const form = h('select', {}, option('xlsx', '엑셀(XLSX)'), option('csv', 'CSV'));
@@ -77,7 +82,7 @@ export function openCells(app: BoardApp): void {
   let asked = 0;
   const key = (c: CellColumn): string => nameOfPath(c.path);
   /** 처음에는 고칠 수 있는 것만 고른다 */
-  const isOn = (c: CellColumn): boolean => (off.has(key(c)) ? false : off.has(`+${key(c)}`) || c.kind !== 'read' || 'info' in c.path);
+  const isOn = (c: CellColumn): boolean => (off.has(key(c)) ? false : off.has(`+${key(c)}`) || (fill ? wanted.has(key(c).toLowerCase()) || 'info' in c.path || ('attr' in c.path && c.path.attr === 'Name') : c.kind !== 'read' || 'info' in c.path));
   const turn = (c: CellColumn, on: boolean): void => {
     off.delete(key(c));
     off.delete(`+${key(c)}`);
@@ -144,7 +149,7 @@ export function openCells(app: BoardApp): void {
     ids = places.get(where.value)!.filter((id) => (!inside || inside.has(id)) && (kind === null || tree.clsOf(id) === kind));
     count.textContent = '속성을 찾는 중…';
     saveIt.disabled = true;
-    const got = ids.length ? await columnsOf(host, ids).catch(() => null) : [];
+    const got = ids.length ? await columnsOf(host, ids, fill?.props.map(([name, type]) => ({ name, set: name.split('.')[0]!, kind: 'text', type }))).catch(() => null) : [];
     if (turn_ !== asked || !alive()) return;
     columns = got ?? [];
     drawColumns();

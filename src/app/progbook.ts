@@ -6,8 +6,10 @@
  * - 마감: 기성을 낼 때의 양과 금액을 그대로 떠 둔다. 다음 기성의 「지난번까지」는 그것이라, 마감한 뒤에 지난달의 날짜로 적은 것이나 지운 것이나 모형이 바뀐 것이 모두 이번의 양에 한 번 든다(줄었으면 빼는 것으로). 날짜로만 나누면 그런 것은 어느 달에도 들지 않거나 두 번 든다
  * - 공종의 열쇠는 물량 내역서의 줄의 열쇠(재료 · 거푸집 · 문과 창의 크기)다. 빈 글이면 그 부재의 모든 것이다
  * - 두 기기의 표시는 저마다의 이름(id)으로 합친다: 같은 것은 한 번이고, 한쪽에서 되돌린 것은 다른 쪽에서도 없앤다
+ * - 마감할 때 표에 적은 값을 모두 함께 떠 둔다(paper — 111차): 그 회차를 언제든 그대로 다시 뽑는다. 담고 꺼내는 것은 progpaper.ts. 110차에 마감한 것에는 누계만 있다
  * - 이 브라우저에 프로젝트(IfcProject의 GlobalId)마다 둔다. 부재는 GlobalId로 알아 다시 내보낸 파일에서도 이어진다. 적을 때의 번호와 양을 함께 두어 바뀐 부재를 말한다
  */
+import { cashOf, type Cash } from './money';
 import type { Day } from './plandays';
 import { safeLocalStorage } from './theme';
 
@@ -39,6 +41,30 @@ export interface Closed {
   amount: number | null;
   name: string;
   trade: string;
+  /** 다시 뽑을 때 쓰는 것(111차): 전체와 지난번까지의 양, 금액이 있으면 단가 · 그 단위 · 전체 · 지난번까지, 비고의 까닭 */
+  total?: number;
+  prev?: number;
+  cost?: [price: number, per: string, total: number, prev: number];
+  why?: Why[];
+}
+/** 비고에 적는 까닭: 금액을 매기지 못함(bill.ts Skip) · 재지 못한 부재가 있음 · 지난번에는 금액이 없었음 · 모형에 이제 없음 */
+export const WHYS = ['price', 'measure', 'density', 'currency', 'short', 'prevless', 'gone'] as const;
+export type Why = (typeof WHYS)[number];
+type Spot = [day: Day, v: number];
+/** 마감할 때의 종이에서 줄 말고 적힌 것(111차) */
+export interface Paper {
+  /** 지난번: 날짜로 골랐는지 마감한 회차인지, 적은 글, 그날 */
+  since?: [how: 'day' | 'round', text: string, day: Day];
+  priced: boolean;
+  cash: Cash;
+  /** 층마다 지난번까지 마친 것 · 이번에 마친 것 · 일부만 한 것 · 남은 것 */
+  floors: [name: string, done: number, now: number, part: number, left: number][];
+  curve: { by: 'cost' | 'count'; real: Spot[]; plan: Spot[] };
+  /** progpaper.ts TaskRow */
+  tasks?: (string | number | null)[][];
+  changed: [mark: string, floor: string, name: string][];
+  missing: [name: string, floor: string, count: number][];
+  told: { lost: number; far: number; both: number; unmeasured: string[]; services: number };
 }
 export interface Closing {
   id: string;
@@ -46,6 +72,7 @@ export interface Closing {
   day: Day;
   name: string;
   lines: Closed[];
+  paper?: Paper;
 }
 export interface Progress {
   acts: Act[];
@@ -113,7 +140,7 @@ export function undone(book: Progress): Progress {
   const last = book.acts.reduce<Act | null>((m, a) => (!m || a.at > m.at ? a : m), null);
   return last ? { ...book, acts: book.acts.filter((a) => a !== last), gone: [...book.gone, last.id] } : book;
 }
-export const closed = (book: Progress, what: Pick<Closing, 'day' | 'name' | 'lines'>): Progress => ({ ...book, closings: [...book.closings, { id: newId(), at: nextAt(book), ...what }] });
+export const closed = (book: Progress, what: Pick<Closing, 'day' | 'name' | 'lines' | 'paper'>): Progress => ({ ...book, closings: [...book.closings, { id: newId(), at: nextAt(book), ...what }] });
 export const reopened = (book: Progress, id: string): Progress => ({ ...book, closings: book.closings.filter((c) => c.id !== id), gone: [...book.gone, id] });
 /** 받은 표시를 합친다. 새로 든 것의 수를 함께 준다 */
 export function joined(mine: Progress, theirs: Progress): { book: Progress; acts: number; closings: number } {
@@ -130,6 +157,21 @@ const STAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 /** 날로 읽을 수 있는 수(1696 ~ 2243년) */
 const dayIn = (v: unknown): v is Day => Number.isInteger(v) && Math.abs(v as number) < 1e5;
 const stamp = (v: unknown): v is string => text(v) && STAMP.test(v) && Number.isFinite(Date.parse(v));
+const PACES = ['late', 'over', 'early', 'right', 'doing', 'ahead', 'wait'];
+/** 떠 둔 종이. 하나라도 꼴이 아니면 없는 것으로 본다: 반쯤 읽어 다른 금액을 적지 않는다 */
+function paperIn(x: unknown): Paper | undefined {
+  if (!x || typeof x !== 'object') return undefined;
+  const { since, priced, cash, floors, curve, tasks, changed, missing, told } = x as Record<string, unknown>;
+  type Test = (v: unknown) => boolean;
+  const row = (...of: Test[]) => (v: unknown): boolean => Array.isArray(v) && v.length === of.length && of.every((f, i) => f(v[i]));
+  const rows = (v: unknown, of: Test): boolean => Array.isArray(v) && v.every(of);
+  const { by, real: done, plan } = (curve ?? {}) as Record<string, unknown>;
+  const { lost, far, both, unmeasured, services } = (told ?? {}) as Record<string, unknown>;
+  const spot = row(dayIn, real);
+  const ok = (since === undefined || row((v) => v === 'day' || v === 'round', text, dayIn)(since)) && typeof priced === 'boolean' && rows(floors, row(text, real, real, real, real)) && (by === 'cost' || by === 'count') && rows(done, spot) && rows(plan, spot)
+    && (tasks === undefined || rows(tasks, row(text, dayIn, dayIn, real, real, real, real, (v) => v === null || dayIn(v), (v) => PACES.includes(v as string), real))) && rows(changed, row(text, text, text)) && rows(missing, row(text, text, real)) && [lost, far, both, services].every(real) && rows(unmeasured, text);
+  return ok ? ({ ...(since ? { since } : {}), priced, cash: cashOf(cash), floors, curve: { by, real: done, plan }, ...(tasks ? { tasks } : {}), changed, missing, told: { lost, far, both, unmeasured, services } } as Paper) : undefined;
+}
 /** 읽은 것에서. 꼴이 아닌 것은 빼고 그 수를 준다 */
 export function progressIn(x: unknown): { book: Progress; bad: number } {
   const f = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
@@ -138,7 +180,13 @@ export function progressIn(x: unknown): { book: Progress; bad: number } {
   const keep = <T>(ok: boolean, make: () => T): T[] => (ok ? [make()] : (bad++, []));
   const acts = list(f.acts).flatMap((a) => keep(text(a.id) && stamp(a.at) && dayIn(a.day) && text(a.work) && real(a.pct) && a.pct >= 0 && a.pct <= 100 && Array.isArray(a.keys) && a.keys.every(text), (): Act => ({ id: a.id as string, at: a.at as string, day: a.day as Day, work: a.work as string, pct: a.pct as number, keys: a.keys as string[], ...(a.clear === true ? { clear: true as const } : {}) })));
   const line = (l: Record<string, unknown>): boolean => text(l.floor) && text(l.key) && text(l.measure) && real(l.value) && text(l.unit) && real(l.toSI) && l.toSI > 0 && typeof l.main === 'boolean' && (l.amount === null || real(l.amount)) && text(l.name) && text(l.trade);
-  const closings = list(f.closings).flatMap((c) => keep(text(c.id) && stamp(c.at) && dayIn(c.day) && text(c.name) && Array.isArray(c.lines) && list(c.lines).every(line), (): Closing => ({ id: c.id as string, at: c.at as string, day: c.day as Day, name: c.name as string, lines: list(c.lines).map(({ floor, key, measure, value, unit, toSI, main, amount, name, trade }) => ({ floor, key, measure, value, unit, toSI, main, amount, name, trade }) as unknown as Closed) })));
+  /** 다시 뽑을 때 쓰는 것까지 온전한 줄인지 */
+  const whole = (l: Record<string, unknown>): boolean => real(l.total) && real(l.prev) && (l.amount === null ? l.cost === undefined : Array.isArray(l.cost) && l.cost.length === 4 && l.cost.every((v, i) => (i === 1 ? text(v) : real(v)))) && (l.why === undefined || (Array.isArray(l.why) && l.why.every((w) => WHYS.includes(w as Why))));
+  const closings = list(f.closings).flatMap((c) => keep(text(c.id) && stamp(c.at) && dayIn(c.day) && text(c.name) && Array.isArray(c.lines) && list(c.lines).every(line), (): Closing => {
+    const lines = list(c.lines);
+    const paper = lines.every(whole) ? paperIn(c.paper) : undefined;
+    return { id: c.id as string, at: c.at as string, day: c.day as Day, name: c.name as string, lines: lines.map(({ floor, key, measure, value, unit, toSI, main, amount, name, trade, total, prev, cost, why }) => ({ floor, key, measure, value, unit, toSI, main, amount, name, trade, ...(paper ? { total, prev, ...(cost ? { cost } : {}), ...(why ? { why } : {}) } : {}) }) as unknown as Closed), ...(paper ? { paper } : {}) };
+  }));
   const faces = Object.fromEntries(Object.entries(f.faces && typeof f.faces === 'object' ? f.faces : {}).filter((e): e is [string, Face] => Array.isArray(e[1]) && e[1].length === 4 && e[1].every(text)));
   return { book: { acts, closings, faces, gone: (Array.isArray(f.gone) ? f.gone : []).filter(text) }, bad };
 }

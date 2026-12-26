@@ -4,12 +4,13 @@
  * - 양은 물량 내역서와 같은 것이다: 부재에서 재료마다의 몫(겹친 자리를 한 번만 센 것)에 그 부재의 그 공종의 누계 %를 곱해, 물량 내역서와 같은 셈(billRows)으로 더하고 매긴다. 그래서 모두 100 %면 물량 내역서의 층마다의 수와 꼭 같다
  * - 적은 수끼리 맞는다: 이번 = 누계 - 지난번까지, 남은 것 = 전체 - 누계다. 금액도 누계의 양에 매긴 금액에서 지난번까지의 금액을 뺀 것이라, 회차마다 끝수를 처리해도 더하면 누계의 금액이다
  * - 지난번까지: 마감한 회차를 고르면 그때 떠 둔 양과 금액이다. 마감한 뒤에 바뀐 것(지난 날짜로 적은 것 · 지운 것 · 모형의 양 · 단가)은 이번에 든다. 날짜를 고르면 그날까지 적은 것으로 셈한다
+ * - 설비(111차): 배관 · 덕트 · 전선관 · 보온의 길이와 겉넓이, 이음쇠와 기구의 수는 설비 물량표(servicejobs.ts)의 줄과 같은 것이다. 하나하나가 부재다. 보온처럼 물량 내역서에도 재료로 든 것은 한쪽에서만 센다: 단가를 매긴 쪽, 가릴 수 없으면 설비 물량표
  * - 부재의 부품(켜 · 판)은 그 부재의 것이다. 방에 글로 적힌 마감은 방이 그 부재다. 겹친 파일의 부재는 표시할 수 없어 양에서도 뺀다
  * - 단가를 매기지 못했거나 재지 못한 것이 든 합은 「적어도」다. 까닭은 물량 내역서의 것이다
  * - 하는 그래프: 금액이 있으면 금액의 몫, 하나도 없으면 부재의 수의 몫이다. 일정의 줄은 부재마다 그것을 세우는 마지막 일이 끝나는 날에 모두 한 것으로 놓은 것이다
  * - 일의 양: 재료의 몫의 수 × (그 부재에 적은 것의 수), 층의 그림은 벽과 기둥의 수
  */
-import type { ExpressId } from '../contracts';
+import type { ExpressId, ServiceKind } from '../contracts';
 import { billRows, type BillPart, type BillRow, costIn, type Measure, skipsOf, type Skip, type Units, unitsOf } from './bill';
 import type { BillFound } from './billjobs';
 import type { PriceBook } from './billprices';
@@ -18,15 +19,19 @@ import { pacer } from './dxf';
 import { type InspectElement, inspectSite, type InspectSite } from './inspectjobs';
 import type { JoineryFloor } from './joinery';
 import { sumOf } from './money';
-import type { Act, Closed, Closing, Face, Progress } from './progbook';
+import type { Act, Closing, Face, Progress } from './progbook';
 import { Records } from './progbook';
 import type { PartKind, Task } from './planbook';
 import type { Day } from './plandays';
 import type { PlanFound } from './planjobs';
 import { outlineOf, type Segs } from './planarea';
 import { fileOf, ownId, planElements } from './plancut';
+import type { ServicesFound } from './servicejobs';
 import { boxOf, Seats } from './shelf';
 import { printOf } from './walkjobs';
+
+/** 부재의 갈래: 골조와 마감, 또는 설비의 갈래(111차) */
+export type ProgKind = PartKind | ServiceKind;
 
 /** 표시하는 부재 하나와, 거기서 센 재료의 몫들 */
 export interface ProgElement {
@@ -35,7 +40,10 @@ export interface ProgElement {
   mark: string;
   name: string;
   floor: JoineryFloor | null;
-  kind: PartKind;
+  kind: ProgKind;
+  /** 설비인지와 그 계통들 */
+  service?: true;
+  systems?: readonly string[];
   /** 화면에 그리는 것들 */
   drawn: readonly ExpressId[];
   /** 공종(물량 내역서의 줄의 열쇠)마다의 몫들 */
@@ -50,6 +58,7 @@ export interface ProgSite {
   owner: ReadonlyMap<BillPart, ProgElement>;
   workOf: ReadonlyMap<BillPart, string>;
   bill: BillFound;
+  piped: ServicesFound;
   /** 전체의 줄들(층마다 매긴 것) */
   rows: readonly BillRow[];
   units: Units;
@@ -57,6 +66,8 @@ export interface ProgSite {
   floors: readonly JoineryFloor[];
   /** 겹친 파일의 것이라 넣지 않은 요소의 수 */
   far: number;
+  /** 물량 내역서와 설비 물량표에 모두 있어 한쪽에서만 센 것의 수 */
+  both: number;
   /** 층(열쇠)마다 벽과 기둥처럼 바닥에서 선 부재가 위에서 보아 차지한 자리 */
   prints: ReadonlyMap<string, readonly { e: ProgElement; segs: Segs }[]>;
 }
@@ -65,13 +76,18 @@ const [LOW, HIGH] = [0.5, 1.5];
 
 /** 부재와 양을 모은다. 그만두었거나 해석이 멈췄으면 null */
 export async function progressSite(host: CutHost, stopped: () => boolean, counted: Counted, book: PriceBook): Promise<ProgSite | null> {
-  const bill = await counted.billed(stopped);
-  const seen = bill && (await inspectSite(host, stopped, counted));
-  if (!bill || !seen || stopped()) return null;
-  const parts = bill.parts.filter((p) => !fileOf(p.id));
+  const built = await counted.billed(stopped);
+  const seen = built && (await inspectSite(host, stopped, counted));
+  const piped = seen && (await counted.services(stopped));
+  if (!piped || stopped()) return null;
   const { tree, index } = host;
-  const units = unitsOf(bill, index.lengthUnit.toMetre);
-  const rows = billRows({ ...bill, parts }, units, { ...book, floors: true });
+  const units = unitsOf(built, index.lengthUnit.toMetre);
+  const ledger = { ...book, floors: true };
+  const { parts, both } = once(built.parts.filter((p) => !fileOf(p.id)), piped.parts.filter((p) => !fileOf(p.id)), (own) => billRows({ ...built, parts: own }, units, ledger));
+  const floorKeys = new Set(built.floors.map((f) => f.key));
+  const bill: BillFound = { ...built, floors: [...built.floors, ...piped.floors.filter((f) => !floorKeys.has(f.key))].sort((a, b) => (a.house ?? '').localeCompare(b.house ?? '') || a.z - b.z) };
+  const rows = billRows({ ...bill, parts }, units, ledger);
+  const pipes = new Map(parts.flatMap((p) => (p.svc ? [[p.id, p] as const] : [])));
   // 점검의 부재에 없는 것(철근 · 방에 글로 적힌 마감): 그 요소가 부재다
   const lone = [...new Set(parts.map((p) => p.id))].filter((id) => !seen.of(id));
   const guids = lone.length ? await host.client.query<string[]>({ q: 'guids', ids: Uint32Array.from(lone, ownId) }).catch(() => null) : [];
@@ -79,38 +95,53 @@ export async function progressSite(host: CutHost, stopped: () => boolean, counte
   const by = new Map<ExpressId, ProgElement>();
   const byKey = new Map<string, ProgElement>();
   const floorOf = floorsBy(host, undefined);
-  const make = (key: string, e: Pick<InspectElement, 'id' | 'mark' | 'name' | 'floor' | 'kind'>, drawn: readonly ExpressId[]): ProgElement => {
+  const make = (key: string, e: Pick<ProgElement, 'id' | 'mark' | 'name' | 'floor' | 'kind' | 'service' | 'systems'>, drawn: readonly ExpressId[]): ProgElement => {
     let own = key;
     for (let n = 2; byKey.has(own); n++) own = `${key}#${n}`;
-    const x: ProgElement = { id: e.id, key: own, mark: e.mark, name: e.name, floor: e.floor, kind: e.kind, drawn, works: new Map() };
+    const x: ProgElement = { id: e.id, key: own, mark: e.mark, name: e.name, floor: e.floor, kind: e.kind, ...(e.service ? { service: e.service, systems: e.systems! } : {}), drawn, works: new Map() };
     byKey.set(own, x);
     return x;
   };
   const wholes = new Map<InspectElement, ProgElement>();
+  /** 설비면 갈래와 계통 */
+  const piping = (pipe: BillPart): Pick<ProgElement, 'kind' | 'service' | 'systems'> => ({ kind: pipe.group as ServiceKind, service: true, systems: pipe.mark ? pipe.mark.split(' + ').map((x) => x.trim()) : [] });
   lone.forEach((id, i) => {
     const n = tree.nodeOf(id);
-    by.set(id, make(guids[i] || `#${id}`, { id, mark: '', name: n >= 0 ? tree.label(n) : `#${id}`, floor: floorOf(id), kind: 'other' }, n >= 0 ? tree.subtreeIds(n) : [id]));
+    const pipe = pipes.get(id);
+    by.set(id, make(guids[i] || `#${id}`, { id, mark: '', name: n >= 0 ? tree.label(n) : `#${id}`, floor: pipe ? pipe.floor : floorOf(id), kind: 'other', ...(pipe ? piping(pipe) : {}) }, n >= 0 ? tree.subtreeIds(n) : [id]));
   });
   const elementOf = (id: ExpressId): ProgElement => {
     const own = by.get(id);
     if (own) return own;
     const e = seen.of(id)!;
-    return wholes.get(e) ?? wholes.set(e, make(e.key, e, seen.drawn(e))).get(e)!;
+    const pipe = pipes.get(e.id);
+    return wholes.get(e) ?? wholes.set(e, make(e.key, pipe ? { ...e, ...piping(pipe) } : e, seen.drawn(e))).get(e)!;
   };
   const [owner, workOf] = [new Map<BillPart, ProgElement>(), new Map<BillPart, string>()];
   for (const r of rows)
     for (const p of r.parts) {
       const e = elementOf(p.id);
-      if (!e.mark) e.mark = p.mark;
+      // 설비의 mark는 번호가 아니라 계통이다
+      if (!e.mark && !p.svc) e.mark = p.mark;
       (e.works.get(r.key) ?? e.works.set(r.key, []).get(r.key)!).push(p);
       owner.set(p, e);
       workOf.set(p, r.key);
     }
   const elements = [...byKey.values()].filter((e) => e.works.size);
   const known = new Map(elements.flatMap((e) => e.drawn.map((id) => [id, e] as const)));
-  const prints = await pacer(() => !stopped())(standing(host, floorOf.all, known));
+  const prints = await pacer(() => !stopped())(standing(host, floorOf.all, new Map([...known].filter(([, e]) => !e.service))));
   if (!prints || stopped()) return null;
-  return { elements, byKey: new Map(elements.map((e) => [e.key, e])), of: (id) => known.get(id), parts, owner, workOf, bill, rows, units, book, floors: floorOf.all, far: new Set(bill.parts.flatMap((p) => (fileOf(p.id) ? [p.id] : []))).size, prints };
+  return { elements, byKey: new Map(elements.map((e) => [e.key, e])), of: (id) => known.get(id), parts, owner, workOf, bill, piped, rows, units, book, floors: floorOf.all, both, far: new Set([...built.parts, ...piped.parts].flatMap((p) => (fileOf(p.id) ? [p.id] : []))).size, prints };
+}
+/** 물량 내역서의 몫과 설비 물량표의 몫을 함께: 둘에 모두 있는 요소(관을 덮은 보온)는 한쪽의 것만 남긴다 */
+function once(bill: readonly BillPart[], piped: readonly BillPart[], rowsOf: (parts: BillPart[]) => BillRow[]): { parts: BillPart[]; both: number } {
+  const pipes = new Set(piped.map((p) => p.id));
+  const twice = new Set(bill.flatMap((p) => (pipes.has(p.id) ? [p.id] : [])));
+  if (!twice.size) return { parts: [...bill, ...piped], both: 0 };
+  const paid = (l: readonly BillPart[]): Set<ExpressId> => new Set(rowsOf(l.filter((p) => twice.has(p.id))).flatMap((r) => (costIn(r) ? [...r.ids] : [])));
+  const [there, here] = [paid(bill), paid(piped)];
+  const stays = new Set([...twice].filter((id) => there.has(id) && !here.has(id)));
+  return { parts: [...bill.filter((p) => !twice.has(p.id) || stays.has(p.id)), ...piped.filter((p) => !stays.has(p.id))], both: twice.size };
 }
 function* standing({ builder }: Pick<CutHost, 'builder'>, floors: readonly JoineryFloor[], known: ReadonlyMap<ExpressId, ProgElement>): Generator<undefined, Map<string, { e: ProgElement; segs: Segs }[]>, void> {
   const out = new Map<string, { e: ProgElement; segs: Segs }[]>();
@@ -142,6 +173,15 @@ function* standing({ builder }: Pick<CutHost, 'builder'>, floors: readonly Joine
 
 /** 부재의 크기를 한 글로: 재료마다 잰 양들. 적은 뒤에 양이 바뀌었는지 견준다 */
 export const sizeOf = (e: ProgElement): string => [...e.works].map(([k, l]) => `${k}:${(['volume', 'area', 'length', 'count'] as const).map((m) => ((v) => (v ? Number(v.toPrecision(4)) : ''))(l.reduce((s, p) => s + (p.amounts[m] ?? 0), 0))).join(',')}`).sort().join(';');
+/** 적어 둔 글의 양이 지금의 것과 같은지. 넷째 자리의 반올림은 다시 내보낸 파일에서 갈릴 수 있어(0.33115가 0.3311과 0.3312) 끝자리 하나까지는 같은 것이다(111차) */
+export function sameSize(was: string, now: string): boolean {
+  const cut = (s: string): { keys: string; nums: number[] } => {
+    const nums: number[] = [];
+    return { keys: s.replace(/:([\d.e+-]*),([\d.e+-]*),([\d.e+-]*),([\d.e+-]*)(?=;|$)/g, (_, ...v: string[]) => (nums.push(...v.slice(0, 4).map(Number)), ':')), nums };
+  };
+  const [a, b] = [cut(was), cut(now)];
+  return a.keys === b.keys && a.nums.length === b.nums.length && a.nums.every((v, i) => ((m) => !m || Math.abs(v - b.nums[i]!) <= 1.01 * 10 ** (Math.floor(Math.log10(m)) - 3))(Math.max(v, b.nums[i]!)));
+}
 export const faceOf = (e: ProgElement): Face => [e.mark, e.name, e.floor?.name ?? '', sizeOf(e)];
 
 /** 표에 넣을 때를 고른 것: 이번까지의 날과, 지난번(마감한 회차나 날짜, 없으면 처음) */
@@ -204,6 +244,8 @@ function rowsAt(site: ProgSite, records: Records, day: Day): Map<string, BillRow
   const parts = site.parts.map((p) => shared(p, records.done(site.owner.get(p)!.key, site.workOf.get(p)!, day)));
   return new Map(billRows({ ...site.bill, parts }, site.units, { ...site.book, floors: true }).map((r) => [r.key, r]));
 }
+/** 표에 한 줄로 적을 것: 단가를 매긴 것, 없으면 물량 내역서의 첫째 양 */
+const mainOf = (row: BillRow): Measure | undefined => (row.entry && row.lines.some((l) => l.measure === row.entry!.by) ? row.entry.by : row.lines[0]?.measure);
 const spotOf = (floor: string, key: string, measure: string): string => JSON.stringify([floor, key, measure]);
 
 function linesOf(site: ProgSite, records: Records, { day, from }: Period): ProgLine[] {
@@ -212,12 +254,12 @@ function linesOf(site: ProgSite, records: Records, { day, from }: Period): ProgL
   const kept = new Map(from !== undefined && typeof from !== 'number' ? from.lines.map((l) => [spotOf(l.floor, l.key, l.measure), l]) : []);
   /** 매길 것을 재지 못했는데 표시한 부재가 있는 줄과 층 */
   const blind = new Set<string>();
-  for (const r of site.rows) for (const p of r.parts) if (p.miss.length && records.done(site.owner.get(p)!.key, r.key, day) > 0) blind.add(`${r.key} ${p.floor?.key ?? ''}`);
+  for (const r of site.rows) for (const p of r.parts) if (p.miss.includes(((m) => (m === 'weight' ? 'volume' : m))(mainOf(r) ?? 'volume')) && records.done(site.owner.get(p)!.key, r.key, day) > 0) blind.add(`${r.key} ${p.floor?.key ?? ''}`);
   const floors = [...site.floors.map((f) => [f.key, f.name] as const), ['', ''] as const];
   const out: ProgLine[] = [];
   for (const [f, floor] of floors)
     for (const row of site.rows) {
-      const main = row.entry && row.lines.some((l) => l.measure === row.entry!.by) ? row.entry.by : row.lines[0]?.measure;
+      const main = mainOf(row);
       for (const l of row.lines) {
         const total = l.floors.get(f);
         if (total === undefined) continue;
@@ -245,11 +287,11 @@ function linesOf(site: ProgSite, records: Records, { day, from }: Period): ProgL
   return out;
 }
 /** 줄들의 금액의 합 */
-export function sumsOf(lines: readonly ProgLine[]): Sums {
+export function sumsOf(lines: readonly Pick<ProgLine, 'main' | 'cost' | 'short' | 'total' | 'prev' | 'cum'>[]): Sums {
   const own = lines.filter((l) => l.main);
   const bare = own.filter((l) => !l.cost || l.short);
   const add = (k: 'total' | 'prev' | 'cum'): number => sumOf(own.flatMap((l) => (l.cost ? [l.cost[k]] : [])));
-  const some = (of: (l: ProgLine) => number): boolean => bare.some((l) => of(l) !== 0 || l.short);
+  const some = (of: (l: (typeof lines)[number]) => number): boolean => bare.some((l) => of(l) !== 0 || l.short);
   return { total: add('total'), prev: add('prev'), cum: add('cum'), least: { total: some((l) => l.total), prev: some((l) => l.prev) || own.some((l) => l.cost?.prevless), now: some((l) => l.cum - l.prev), cum: some((l) => l.cum) } };
 }
 
@@ -356,14 +398,11 @@ export function progressOf(site: ProgSite, book: Progress, period: Period, plan:
   return {
     site, book, period, lines, states,
     priced: lines.some((l) => l.cost),
-    changed: marked.flatMap((e) => ((was) => (was && was[3] !== sizeOf(e) ? [{ e, was }] : []))(book.faces[e.key])),
+    changed: marked.flatMap((e) => ((was) => (was && !sameSize(was[3], sizeOf(e)) ? [{ e, was }] : []))(book.faces[e.key])),
     missing: keys.filter((k) => !site.byKey.has(k)).map((key) => ({ key, face: book.faces[key] })),
     lost: marked.reduce((n, e) => n + records.works(e.key).filter((w) => !e.works.has(w)).length, 0),
     curve: curveOf(site, records, day, plan),
     tasks: plan && plan.plan.tasks.length ? against(site, plan, records, day) : null,
   };
 }
-/** 마감할 때 떠 둘 줄들: 누계가 있는 것만 */
-export const closingLines = ({ lines, site }: Pick<ProgFound, 'lines' | 'site'>, name: (l: ProgLine) => string): Closed[] =>
-  lines.filter((l) => l.cum || l.cost?.cum).map((l) => ({ floor: l.floor, key: l.key, measure: l.measure, value: l.cum, unit: l.unit, toSI: site.units[l.measure].toSI, main: l.main, amount: l.cost ? l.cost.cum : null, name: name(l), trade: l.trade }));
 export type { Act, InspectSite };

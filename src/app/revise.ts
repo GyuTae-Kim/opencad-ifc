@@ -63,7 +63,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -154,7 +154,7 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     return checkDiff(await both((c) => c.checks(stopped, set.through, true)), set, unit, pairs);
   }
   // 현장 점검과 진도의 표시는 이 기기의 것이라 견줄 앞 판의 것이 없다(104차). 고친 판에서 바뀐 부재는 표가 스스로 말한다
-  if (which === 'inspect' || which === 'progress') return null;
+  if (which === 'inspect' || which === 'progress' || which === 'assets') return null;
   if (which === 'therm') {
     // 두 판에 같은 열전도율과 열저항을 쓴다: 달라진 것이 켜와 넓이 때문이게
     const set = counted.thermSet ?? readTherm();

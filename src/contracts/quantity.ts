@@ -384,6 +384,42 @@ export interface FixtureFact {
   name: string;
   of?: ExpressId;
 }
+/** 준공 인수인계 장부(111차 — src/ifc/model/assets.ts)가 관리할 것의 갈래. etc는 무슨 설비인지 적히지 않은 것 */
+export type AssetGroup = 'door' | 'window' | 'sanitary' | 'mech' | 'elec' | 'fire' | 'lift' | 'etc' | 'furniture';
+/** 장부의 칸. 날은 적힌 글(IFC2X3의 달력의 날은 yyyy-mm-dd), 기간은 ISO 8601의 글(초로 적힌 것은 해나 달이나 날로 바꾼 것) */
+export type AssetField = 'maker' | 'model' | 'article' | 'serial' | 'code' | 'installed' | 'running' | 'start' | 'end' | 'period' | 'contact' | 'life' | 'cycle';
+/** 적힌 글: 하나하나에 적힌 것과 형식에 적힌 것 */
+export interface AssetSaid {
+  own?: string;
+  type?: string;
+}
+export interface AssetDoc {
+  name: string;
+  url: string;
+  type?: true;
+}
+export interface AssetFact {
+  id: ExpressId;
+  guid: string;
+  /** IFC2X3처럼 요소가 갈래를 말하지 않으면 형식의 클래스에서 */
+  cls: string;
+  pre: string;
+  group: AssetGroup;
+  name: string;
+  tag: string;
+  type?: { guid: string; name: string };
+  /** 파일의 관계에 적힌 방: 담긴 것(held)이나, 문과 창이면 방의 경계로 적힌 것(bound) */
+  held?: ExpressId[];
+  bound?: ExpressId[];
+  systems: string[];
+  said: Partial<Record<AssetField, AssetSaid>>;
+  docs?: AssetDoc[];
+}
+export interface AssetList {
+  assets: AssetFact[];
+  /** 방을 묶은 존(IfcZone)의 이름과 방들 */
+  zones: { name: string; rooms: ExpressId[] }[];
+}
 /** 파일에 적힌 열의 값(104차 — src/ifc/model/thermal.ts): 재질마다의 열전도율(W/(m·K))과, 요소마다의 열관류율(W/(m²·K)) · 밖에 쓰는 것인지(IsExternal) */
 export interface ThermalFacts {
   conductivity: { name: string; value: number }[];

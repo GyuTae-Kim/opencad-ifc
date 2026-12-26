@@ -4,13 +4,16 @@
  * - 크기는 형상에서 잰 바깥 치수다. 둥근 것은 지름(Ø), 네모는 폭×높이다. 파일에 적힌 호칭은 잰 것과 다를 때만 함께 적는다. 같은 관의 일부에만 적혀 있으면 그렇다고 말한다(95차)
  * - 파일에 적힌 길이가 있으면 비고에 그 합을 적고, 형상과 다른 것의 수를 말한다
  */
+import type { ServiceKind } from '../contracts';
 import type { BillRow, Group, Measure, RunSize } from './bill';
 import { ListBoard, type TitleKey } from './billsheet';
 import { fmtCount, fmtNum } from './format';
 import type { ServicesFound } from './servicejobs';
 import { uiText } from './screen';
 
-const HEADS: Readonly<Partial<Record<Group, string>>> = { pipe: '배관', duct: '덕트', carrier: '전선관과 케이블 트레이', cable: '케이블', flow: '갈래를 모르는 관', cover: '보온과 피복', fitting: '이음쇠', device: '밸브, 기구, 장비' };
+/** 설비의 갈래의 이름(사전 열쇠) */
+export const SERVICE_WORDS = { pipe: '배관', duct: '덕트', carrier: '전선관과 케이블 트레이', cable: '케이블', flow: '갈래를 모르는 관', cover: '보온과 피복', fitting: '이음쇠', device: '밸브, 기구, 장비' } as const satisfies Record<ServiceKind, string>;
+const HEADS: Readonly<Partial<Record<Group, string>>> = SERVICE_WORDS;
 /** 이음쇠의 클래스와 종류의 이름(사전 열쇠). 없는 것은 파일의 낱말 그대로 */
 const CLASSES: Readonly<Record<string, string>> = { IfcPipeFitting: '배관', IfcDuctFitting: '덕트', IfcCableCarrierFitting: '전선관과 케이블 트레이', IfcCableFitting: '케이블' };
 const TYPES: Readonly<Record<string, string>> = { BEND: '엘보', JUNCTION: '티(갈래)', TRANSITION: '리듀서', OBSTRUCTION: '막음쇠', FLEXIBLESEGMENT: '플렉시블', CONDUITSEGMENT: '전선관', CABLETRAYSEGMENT: '케이블 트레이', CABLELADDERSEGMENT: '케이블 래더' };

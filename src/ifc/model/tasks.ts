@@ -14,7 +14,7 @@ import { attr, attrAny, idsOf, isA, nameOf, numOf, ref, refs, str, textAttr } fr
 
 const two = (v: number): string => String(v).padStart(2, '0');
 /** 날의 글. IFC4는 적힌 글 그대로, IFC2X3은 달력의 날과 시각을 같은 꼴로 */
-function dayText(store: EntityStore, id: ExpressId, name: string): string {
+export function dayText(store: EntityStore, id: ExpressId, name: string): string {
   const v = attr(store, id, name);
   const text = str(v).trim();
   if (text) return text;
