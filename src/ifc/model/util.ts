@@ -181,3 +181,5 @@ export function naturalCompare(a: string, b: string): number {
 
 /** 존의 갈래(ObjectType)가 방화구획인지(107차). 띄어 적거나 소문자로 적은 것까지 */
 export const isFireZone = (kind: string): boolean => /^fire[\s_-]*compartment$/i.test(kind.trim());
+/** 공간 구역(IfcSpatialZone)이 방화구획인지(108차): 종류(PredefinedType)가 FIRESAFETY이거나, 스스로 정한 종류의 이름이 방화구획이다 */
+export const isFireSpace = (type: string, kind: string): boolean => type.toUpperCase() === 'FIRESAFETY' || isFireZone(kind);

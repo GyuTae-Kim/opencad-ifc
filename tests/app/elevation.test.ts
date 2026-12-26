@@ -154,6 +154,16 @@ it('맨 위층의 지붕이 평평하면 그 윗면이고, 곁에 보이는 낮�
   expect(levels((await view(hostOf(s), 1)).dress(true).plan)).toEqual(['1층 ±0', '2층 +3000', '지붕 바닥판 윗면 +6000']);
 });
 
+it('한 줄로 합친 두 동에서 평평한 지붕이 다른 동의 처마와 용마루 사이면 높이의 차례대로 놓고, 사이의 치수는 음수가 되지 않는다(108차)', async () => {
+  // 앞집에 평평한 지붕(윗면 3800), 뒷집에 박공지붕(3120 ~ 4620). 두 집은 건물이 다르고 층의 높이가 같다
+  const back = HOUSE.filter((p) => p.storey === 1 && p.g < 15).map((p): Part => ({ ...p, cuts: [] }));
+  const lids = HOUSE.filter((p) => p.g > 30).map((p): Part => ({ ...p, storey: 1 }));
+  const front = [...HOUSE.slice(0, 4).map((p): Part => ({ ...p, cuts: [] })), { g: 61, cls: 'IFCSLAB', at: [0, 0, 3000], size: [8000, 4000, 800] } satisfies Part];
+  const s = await load([...front, ...back, ...lids], { blocks: [{ g: 901, name: '가', has: [...back, ...lids].map((p) => p.g) }, { g: 902, name: '나', has: front.map((p) => p.g) }] });
+  const { plan } = (await view(hostOf(s), 1)).dress(true);
+  expect([levels(plan), plan.dims!.texts.map((t) => t.text)]).toEqual([['가 1층 · 나 1층 ±0', '처마 +3120', '지붕 바닥판 윗면 +3800', '용마루 +4620'], ['3120', '680', '820', '4620']]);
+});
+
 describe('땅 선과 나란히 놓기', () => {
   it('겹친 토막들의 맨 윗선은 엇갈리는 데서 갈아타고, 뛰는 데는 곧게 서고, 없는 데서는 끊긴다', () => {
     const list = [0, 0, 10, 10, 0, 6, 10, 6, 10, 2, 14, 2, 18, 5, 16, 5];

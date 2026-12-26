@@ -2020,6 +2020,7 @@ export class IfcApp {
           board('열관류율 표 저장(PDF·DXF·CSV)', 'therm'),
           board('방마다의 열손실 저장(PDF·DXF·CSV)', 'losses'),
           board('방화구획도 저장(PDF·DXF·CSV)', 'fires'),
+          board('천장도 저장(PDF·DXF·CSV·XLSX)', 'ceilings'),
           board('공정표 저장(PDF·DXF·CSV)', 'plan'),
           board('현장 점검(PDF·DXF·CSV)', 'inspect'),
           board('나가는 길 점검(PDF·DXF·CSV)', 'walks'),
@@ -2393,7 +2394,7 @@ export class IfcApp {
         const narrow = !!this.vis.isolated && this.storeyOnly === null;
         const name = this.docName ?? 'model';
         const counted = new cuts.Counted(host);
-        const [binder, desks] = pdf === 'set' ? await Promise.all([import('./drawset'), import('./setdesk')]) : [];
+        const [binder, desks] = pdf === 'set' ? await (await import('./boards')).binding() : [];
         if (b !== this.builder) return;
         const turn = this.cutter?.turned ?? 0;
         const view = { planned: this.planned, narrow, turn, grids: (s: ModelIndexData['storeys'][number]) => this.planGrids(s, !narrow) };

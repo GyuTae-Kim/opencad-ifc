@@ -197,7 +197,7 @@ export function baseOf(shape: CutElement): Segs {
   return own.length ? shadowIn(P, own) : shadowOf(shape);
 }
 /** 요소가 높이 lo와 hi 사이에서 차지한 자리: 그 사이의 단면들과, 서지 않은 면의 그림자 */
-function printOf(el: CutElement, lo: number, hi: number): Segs {
+export function printOf(el: CutElement, lo: number, hi: number): Segs {
   const { P, T } = soup(el);
   const out: Segs = [];
   /** 삼각형을 높이 사이로 자른 것 */

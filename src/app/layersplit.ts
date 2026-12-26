@@ -8,6 +8,7 @@
  * - 켜의 넓이는 켜의 두 면 가운데 넓은 쪽이다(요소의 「넓은 면 넓이」와 같은 뜻). 두께가 0인 켜(방습층)도 넓이가 있다.
  * - 켜를 쌓는 쪽이 하나로 정해지지 않으면 놓일 수 있는 대로 다 나눠 보고, 재질마다의 값이 같을 때만 낸다.
  * - 켜의 자리(Stack)는 요소끼리 겹친 곳을 켜마다 가를 때도 쓴다(62차 — lapvolume.ts). 재질마다의 값이 같아도 뒤집으면 켜가 다른 자리에 놓이면 자리는 정해지지 않은 것이다.
+ *   자리는 두께가 있는 켜로만 가린다(108차): 두께가 0인 막은 부피를 갖지 않으니, 앞뒤가 같은 켜의 한쪽 끝에 막이 붙어도 다른 켜의 자리는 정해진 것이다. 막이 어느 쪽인지에 따라 넓이가 다르면 그 넓이만 비운다.
  */
 import { NO_CUT, NO_PLATE } from '../contracts';
 
@@ -61,6 +62,24 @@ const FIT = 1e-4;
 const PLACE = 1.5e-3;
 /** 두 가지로 쌓아 보아 같은 값으로 보는 몫(요소의 부피 · 재질의 넓이에 대해) */
 const SAME = 5e-5;
+
+/** 두 가지로 쌓아 본 재질마다의 값을 하나로. 다르면 null이고, 두께가 0인 켜(막)가 든 재질의 넓이만 다르면 그 넓이만 비운다(NaN) */
+export function agreed(one: readonly Share[], two: readonly Share[], vol: number, { thick, of }: Pick<Layers, 'thick' | 'of'>): Share[] | null {
+  const out: Share[] = [];
+  for (const [k, s] of one.entries()) {
+    const { volume, area } = two[k]!;
+    if (Math.abs(s.volume - volume) > SAME * vol) return null;
+    const off = Math.abs(s.area - area) > SAME * Math.max(s.area, area);
+    if (off && !thick.some((t, i) => !t && of[i] === k)) return null;
+    out.push(off ? { ...s, area: NaN } : s);
+  }
+  return out;
+}
+/** 두께가 있는 켜들이 앞뒤가 같은지: 어느 쪽에서 쌓아도 같은 재질이 같은 곳에 놓인다 */
+export function mirrored({ thick, of }: Pick<Layers, 'thick' | 'of'>): boolean {
+  const solid = [...thick.keys()].filter((i) => thick[i]! > 0);
+  return solid.every((i, k) => ((j) => Math.abs(thick[i]! - thick[j]!) <= FIT && of[i] === of[j])(solid.at(-1 - k)!));
+}
 
 const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const turn = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
@@ -151,14 +170,13 @@ function apart(soups: Soups, { n, at }: Stack): boolean {
   });
 }
 
-/** 놓일 수 있는 자리가 여럿이어도 어느 것이든 같은 재질이 같은 곳에 놓이면(앞뒤가 같은 켜) 그 자리다 */
-function settled(list: readonly Stack[], of: readonly number[]): Stack | null {
+/** 놓일 수 있는 자리가 여럿이어도 어느 것이든 같은 재질이 같은 곳에 놓이면(두께가 있는 켜가 앞뒤로 같음) 그 자리다 */
+function settled(list: readonly Stack[], l: Layers): Stack | null {
   const [one, ...rest] = list as [Stack, ...Stack[]];
+  const ends = (s: Stack, c: number): [number, number] => (c > 0 ? [s.at[0]!, s.at.at(-1)!] : [-s.at.at(-1)!, -s.at[0]!]);
   const same = (s: Stack): boolean => {
     const c = dot(s.n, one.n);
-    if (Math.abs(c) < 1 - 1e-9) return false;
-    const [at, mats] = c > 0 ? [s.at, of] : [s.at.map((x) => -x).reverse(), [...of].reverse()];
-    return at.every((x, i) => Math.abs(x - one.at[i]!) <= FIT) && mats.every((m, i) => m === of[i]);
+    return Math.abs(c) >= 1 - 1e-9 && ends(s, c).every((x, i) => Math.abs(x - ends(one, 1)[i]!) <= FIT) && (c > 0 || mirrored(l));
   };
   return rest.every(same) ? one : null;
 }
@@ -195,8 +213,8 @@ export function* splitLayers(soups: Soups, vol: number, l: Layers, plate: { n: V
       s.area += Math.max((yield* under(soups, n, a)).area, (yield* under(soups, n, b)).area);
       below = upto;
     }
-    if (out?.some((s, k) => Math.abs(s.volume - got[k]!.volume) > SAME * vol || Math.abs(s.area - got[k]!.area) > SAME * Math.max(s.area, got[k]!.area))) return { why: 'side' };
-    out ??= got;
+    out = out ? agreed(out, got, vol, l) : got;
+    if (!out) return { why: 'side' };
   }
-  return { shares: out!, stack: settled(list, l.of) };
+  return { shares: out!, stack: settled(list, l) };
 }

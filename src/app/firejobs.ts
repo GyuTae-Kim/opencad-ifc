@@ -31,8 +31,10 @@ export interface FireSite {
   /** 요소의 이름과 클래스 */
   whom(id: ExpressId): { name: string; cls: string };
   boxOf(id: ExpressId): ArrayLike<number> | undefined;
-  /** 파일의 방화구획(IfcZone — 107차)에 든 방과 그 이름 */
+  /** 파일의 방화구획(IfcZone — 107차 · IfcSpatialZone — 108차)에 든 방과 그 이름 */
   zoned: ReadonlyMap<ExpressId, string>;
+  /** 방을 가리키지 않아 읽지 못한 방화구획의 공간 구역의 수 */
+  blind: number;
   /** 형상이 없어 넣지 못한 방의 수, 밖의 공간이라 넣지 않은 방의 수 */
   bare: number;
   outside: number;
@@ -158,6 +160,7 @@ export async function fireSite(host: CutHost, stopped: () => boolean, counted: C
     floors: floorsBy(host, over).all,
     whom: (id) => (id ? ((t, n) => (n >= 0 ? { name: t.label(n), cls: t.className(n) } : { name: `#${ownId(id)}`, cls: '' }))(...nodeOf(id)) : { name: '', cls: '' }),
     zoned: new Map(facts.flatMap((l, f) => (l?.zones ?? []).flatMap((z) => z.rooms.map((r) => [drawnId(f, r), z.name] as const)))),
+    blind: facts.reduce((n, l) => n + (l?.blind ?? 0), 0),
     boxOf: (id) => scene.products.get(id)?.bbox ?? shapes.get(id)?.bbox ?? undefined,
     bare: inside.length - kept.length,
     outside: found.rooms.length - inside.length,

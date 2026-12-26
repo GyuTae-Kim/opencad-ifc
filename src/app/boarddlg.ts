@@ -1,12 +1,12 @@
 /**
- * 표 하나를 PDF · DXF · CSV로 저장하는 창(83차에 roomdlg.ts에서 옮김): 방 마감표(82차)와 벽 종류표(83차)가 함께 쓴다. 무엇을 재고 어떻게 놓는지는 부르는 쪽(BoardPlan)이 준다.
+ * 표 하나를 PDF · DXF · CSV · 엑셀(108차 — boardbook.ts)로 저장하는 창(83차에 roomdlg.ts에서 옮김): 방 마감표(82차)와 벽 종류표(83차)가 함께 쓴다. 무엇을 재고 어떻게 놓는지는 부르는 쪽(BoardPlan)이 준다.
  * 창을 열면 바로 재고, 무엇을 재었는지와 파일에 적힌 값과 다른 것을 저장하기 전에 말한다. 파일 형식을 바꿔도 다시 재지 않는다
  */
 import { trackExport } from 'opencad-site-kit/analytics';
 import type { ExpressId } from '../contracts';
 import type { EditCommand } from '../contracts/edit';
 import { DIM } from './chains';
-import { saveErrorText } from './client';
+import { ModelError, saveErrorText } from './client';
 import { csvBlob, exportName, toCsv } from './csv';
 import { Counted, filesOf, type CutHost } from './cutjobs';
 import { data, dialogFrame, h, openDialog, type ToastKind } from './dom';
@@ -32,7 +32,7 @@ import type { Route } from './walkdlg';
 import './sheetdlg.css';
 
 /** changes는 바뀐 곳의 목록만 CSV로(96차 — 앞 판을 골랐을 때. 다음에 창을 열 때는 PDF로 돌아간다) */
-type Form = 'pdf' | 'dxf' | 'csv' | 'changes';
+type Form = 'pdf' | 'dxf' | 'csv' | 'xlsx' | 'changes';
 interface FormAsk extends Ask {
   form: Form;
 }
@@ -90,7 +90,7 @@ export interface BoardPlan {
   /** 형상을 다 만들기 전에 눌렀을 때와 재는 동안의 말, 저장한 뒤의 말 */
   early: string;
   busy: string;
-  saved: Readonly<Record<Exclude<Form, 'changes'>, string>>;
+  saved: Readonly<Record<Exclude<Form, 'changes' | 'xlsx'>, string>>;
   /** 축척을 고를 수 있는지(그림이 있는 표) */
   scaled?: boolean;
   /** 모두 재어 표를 만든다. counted는 앞 판과 견줄 때 다시 세지 않게 나눠 쓴다. 만들 것이 없으면 그 까닭 */
@@ -116,7 +116,7 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
   const feet = Sheet.feet(unit.toMetre);
   const was: FormAsk = memo.choice ?? { form: 'pdf', paper: feet ? 'Tabloid' : 'A3', way: '', scale: 0 };
   const list = scaleList(feet);
-  const [form, formRow] = pick('파일 형식', [['pdf', 'PDF'], ['dxf', 'DXF'], ['csv', 'CSV'], ...(past ? [['changes', 'CSV(바뀐 곳의 목록)'] as const] : [])], was.form === 'changes' ? 'pdf' : was.form);
+  const [form, formRow] = pick('파일 형식', [['pdf', 'PDF'], ['dxf', 'DXF'], ['csv', 'CSV'], ['xlsx', '엑셀(XLSX)'], ...(past ? [['changes', 'CSV(바뀐 곳의 목록)'] as const] : [])], was.form === 'changes' ? 'pdf' : was.form);
   const lists = form.querySelector<HTMLOptionElement>('option[value="changes"]');
   const [paper, paperRow] = pick('용지', PAPERS.map(([p]) => [p, p] as const), was.paper);
   const [way, wayRow] = pick('방향', [['', '장수가 적은 쪽'], ['wide', '가로'], ['tall', '세로']], was.way);
@@ -181,7 +181,7 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
       const { count } = made;
       const notes = made.notes.map((t): [string, string] => ['note', t]);
       if (made.empty) return say(['form-error', made.empty], ...notes);
-      const old = picker?.on && ask.form !== 'csv' ? await picker.diff(async (rev) => (await import('./revise')).compareTable(plan.which, host, counted, rev, unit, stopped), say, stopped) : undefined;
+      const old = picker?.on && ask.form !== 'csv' && ask.form !== 'xlsx' ? await picker.diff(async (rev) => (await import('./revise')).compareTable(plan.which, host, counted, rev, unit, stopped), say, stopped) : undefined;
       if (stopped()) return failed(stopped, null);
       if (old === null) return;
       // 줄로 적은 표의 번호는 표의 오른쪽 밖에 놓는다(90차)
@@ -214,6 +214,11 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
     save.disabled = true;
     const make = async (): Promise<Blob> => {
       if (at.form === 'csv') return csvBlob(toCsv(sheet.board.csv()));
+      if (at.form === 'xlsx') {
+        const blob = await (await import('./boardbook')).boardXlsx(sheet.board.csv(), uiText(plan.table));
+        if (!blob) throw new ModelError('xlsx', '엑셀의 한 시트에 들어가지 않습니다. CSV로 저장해 주세요.');
+        return blob;
+      }
       if (at.form === 'changes') return csvBlob(toCsv((await import('./changesheet')).changesCsv(at.changes!.items, [])));
       if (at.placed) return drive(boardPdf(at.placed, type, { name, unit }, today(), uiText(plan.table), !plan.scaled, at.changes?.list), stopped);
       if (at.changes) return new Blob([planDxf(at.changes.placed.pages[0]!, unit.toMetre)], { type: 'image/vnd.dxf' });
@@ -226,8 +231,8 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
       .then((ok) => {
         if (!ok) return void update();
         memo.choice = choice();
-        trackExport(at.form === 'changes' ? 'csv' : at.form);
-        notify('info', at.form === 'changes' ? '바뀐 곳의 목록을 CSV로 저장했습니다.' : plan.saved[at.form]);
+        trackExport(at.form === 'changes' || at.form === 'xlsx' ? 'csv' : at.form);
+        notify('info', at.form === 'changes' ? '바뀐 곳의 목록을 CSV로 저장했습니다.' : at.form === 'xlsx' ? '표를 엑셀 파일로 저장했습니다.' : plan.saved[at.form]);
         close();
       })
       .catch((e: unknown) => {

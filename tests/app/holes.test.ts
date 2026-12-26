@@ -218,3 +218,29 @@ it('모인 구멍의 이름표는 다른 이름표와 벽의 끝선을 덮지 �
   const bad = boxes.flatMap((b, i) => [...boxes.flatMap((c, j) => (j > i && b[0]! < c[2]! && b[2]! > c[0]! && b[1]! < c[3]! && b[3]! > c[1]! ? [`${names[i]!.text} ~ ${names[j]!.text}`] : [])), ...(leads.some((l) => hits(l, b)) ? [`${names[i]!.text} 지시선`] : []), ...(b[0]! < right && b[2]! > right ? [`${names[i]!.text} 끝선`] : [])]);
   expect([names.length, rings.length, through, bad]).toEqual([8, 8, [], []]);
 });
+
+it('벽을 따라 구멍 열다섯이 겹쳐 보이는 평면에서도 이름표는 치수선과 글을 덮지 않고, 지시선이 없으면 제 구멍에 가장 가깝다(108차)', async () => {
+  const across = [636, 736, 976, 1096, 1146, 1406, 1476, 1526, 1566, 1606, 1726, 1756, 2196, 2406, 2636];
+  const host = hostOf(await load([wall(1, -100, -100, 12200, 200), ...across.map((x, i) => pipe(20 + i, 30, [x, -500, 400 + (i % 6) * 350], [x, 600, 400 + (i % 6) * 350]))]));
+  const page = toEnd((await boardOf(host)).lay({ ...HOLE_PEN, size: HOLE_PEN.size * 2 }, { w: 40, h: 27 }))!.find((p) => p.cells!.some((c) => c.key.startsWith('plan')))!;
+  const own = page.cells!.find((c) => c.key.startsWith('plan'))!.box;
+  const inside = (x: number, y: number): boolean => x > own[0]! && x < own[2]! && y > own[1]! && y < own[3]!;
+  const names = page.signs!.flatMap((e) => e.texts).filter((t) => /^OP\d+$/.test(t.text) && inside(t.x, t.y));
+  const four = (l: { points: readonly number[] }): number[][] => Array.from({ length: l.points.length / 2 - 1 }, (_, i) => l.points.slice(i * 2, i * 2 + 4) as number[]);
+  const [dims, leads] = [page.tags!.flatMap((e) => e.lines).flatMap(four).filter((l) => inside(l[0]!, l[1]!)), page.signs!.filter((e) => !e.bold).flatMap((e) => e.lines).filter((l) => l.points.length === 4 && inside(l.points[0]!, l.points[1]!)).map((l) => [...l.points])];
+  const rings = page.signs!.filter((e) => e.bold).flatMap((e) => e.lines).filter((l) => l.closed && inside(l.points[0]!, l.points[1]!)).map(({ points: p }) => [0, 1].map((k) => Math.min(...p.filter((_, i) => i % 2 === k))).concat([0, 1].map((k) => Math.max(...p.filter((_, i) => i % 2 === k)))));
+  const hits = (p: readonly number[], b: readonly number[]): boolean => Array.from({ length: 101 }, (_, k) => [p[0]! + ((p[2]! - p[0]!) * k) / 100, p[1]! + ((p[3]! - p[1]!) * k) / 100]).some(([x, y]) => x! > b[0]! && x! < b[2]! && y! > b[1]! && y! < b[3]!);
+  const taken = new Map<number, string>();
+  const bad = names.flatMap((t) => {
+    const b = [t.x - t.width / 2, t.y - t.height / 2, t.x + t.width / 2, t.y + t.height / 2].map((v, i) => v + (i < 2 ? 1 : -1) * 0.02 * t.height);
+    const lead = leads.find((l) => l[2]! > b[0]! - 0.5 * t.height && l[2]! < b[2]! + 0.5 * t.height && l[3]! > b[1]! - 0.6 * t.height && l[3]! < b[3]! + 0.6 * t.height && rings.some((c) => l[0]! >= c[0]! - 1 && l[0]! <= c[2]! + 1 && l[1]! >= c[1]! - 1 && l[1]! <= c[3]! + 1));
+    // 지시선이 없는 이름표마다 가장 가까운 구멍은 하나씩이다
+    const far = rings.map((c, k) => [Math.hypot(Math.max(0, c[0]! - b[2]!, b[0]! - c[2]!), Math.max(0, c[1]! - b[3]!, b[1]! - c[3]!)), Math.abs((c[0]! + c[2]!) / 2 - t.x), k] as const);
+    const low = Math.min(...far.map((f) => f[0]));
+    const k = far.filter((f) => f[0] < low + 0.1 * t.height).sort((p, q) => p[1] - q[1])[0]![2];
+    const twice = !lead && taken.has(k);
+    if (!lead) taken.set(k, t.text);
+    return [...(dims.some((l) => hits(l, b)) ? [`${t.text} 치수선`] : []), ...(leads.some((l) => hits(l, b)) ? [`${t.text} 지시선`] : []), ...(twice ? [`${t.text} 헷갈림`] : [])];
+  });
+  expect([names.length, rings.length, bad]).toEqual([15, 15, []]);
+});

@@ -8,8 +8,8 @@
  * - 기준선은 어느 쪽이 첫 켜인지 알려 줄 때만 쓴다. 없거나 벽과 나란하지 않으면 양쪽에서 쌓아 보아 재질마다의 값이 같을 때만 낸다
  */
 import { BoxTree } from './clashgeom';
-import { type Arc, type Bend, type Bent, COARSE, FINE, FIT, look, type P2, type Piece, piecesOf, PLACE, SAME, tidy, weigh } from './layerbend';
-import type { Share } from './layersplit';
+import { type Arc, type Bend, type Bent, COARSE, FINE, FIT, look, type P2, type Piece, piecesOf, PLACE, tidy, weigh } from './layerbend';
+import { agreed, mirrored, type Share } from './layersplit';
 import { type Chain, stripsOf } from './wallband';
 
 /** 기준선이 없는 것까지: path와 use는 읽은 것만 */
@@ -401,8 +401,7 @@ function* stacked(soups: readonly Float64Array[], vol: number, { thick, of, x, y
     good.push({ shares: out, rows });
   }
   const [one, two] = good as [(typeof good)[0], (typeof good)[0]?];
-  if (two?.shares.some((s, k) => abs(s.volume - one.shares[k]!.volume) > SAME * vol || abs(s.area - one.shares[k]!.area) > SAME * max(s.area, one.shares[k]!.area))) return { why: first === 'askew' ? 'path' : 'side' };
-  // 앞뒤가 같은 켜면 어느 쪽에서 쌓아도 같은 재질이 같은 곳에 놓인다
-  const even = !two || (thick.every((t, i) => abs(t - thick.at(-1 - i)!) <= FIT) && of.every((m, i) => m === of.at(-1 - i)));
-  return { shares: one.shares, fold: even ? { x: [...x], y: [...y], rows: one.rows.map((r) => r.flat()) } : null };
+  const both = two ? agreed(one.shares, two.shares, vol, { thick, of }) : one.shares;
+  if (!both) return { why: first === 'askew' ? 'path' : 'side' };
+  return { shares: both, fold: !two || mirrored({ thick, of }) ? { x: [...x], y: [...y], rows: one.rows.map((r) => r.flat()) } : null };
 }

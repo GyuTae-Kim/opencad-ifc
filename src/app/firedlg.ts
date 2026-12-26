@@ -38,6 +38,7 @@ export function fireText({ counts: c, found }: FireBoard, far: readonly string[]
     ...(c.loose ? [`등급이 적혔지만 양쪽이 이어진 벽이 ${n(c.loose)}개 있습니다. 어디로 이어지는지 적었습니다.`] : []),
     ...(c.unread ? [`읽지 못한 등급의 글이 ${n(c.unread)}가지 있습니다. 몇 분인지 넣어 주세요.`] : []),
     ...(c.wide ? [`넣은 넓이보다 넓은 구획이 ${n(c.wide)}개 있습니다.`] : []),
+    ...(found.site.blind ? [`방을 가리키지 않은 방화구획의 공간 구역(IfcSpatialZone)이 ${n(found.site.blind)}개 있습니다. 어느 방의 것인지 몰라 쓰지 않았습니다.`] : []),
     ...(found.site.mute.length ? [`해석 기능이 멈춰 묻지 못한 겹친 파일: ${found.site.mute.join(' · ')}`] : []),
     ...(far.length ? [`아주 멀리 떨어져 있어 넣지 않은 겹친 파일: ${far.join(' · ')}`] : []),
   ];

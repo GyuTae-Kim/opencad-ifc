@@ -2,7 +2,8 @@
 /** 열관류율 표의 창(104차 — thermdlg.ts): 진짜 모델 워커로 손으로 적은 집을 열고, 없는 열전도율을 넣고, 표면 열저항을 채우고, 한계와 견주고, 면을 모형에 칠하고 저장한다. 셈은 therm.test.ts */
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { IfcApp, readBytes } from '../../src/app/app';
-import { LOSSES_HINT, THERM_HINT } from '../../src/app/hints';
+import { CEILINGS_HINT, LOSSES_HINT, THERM_HINT } from '../../src/app/hints';
+import { readXlsx } from '../../src/app/xlsx';
 import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
 import { asViewer, client, Seen3d } from './house';
@@ -103,4 +104,52 @@ it('방마다의 열손실(107차): 온도와 환기를 넣으면 W가 나오고
   const was = watts();
   await until(() => watts() > was);
   expect([JSON.parse(localStorage.getItem('opencad-ifc.heatloss')!), JSON.parse(localStorage.getItem('opencad-ifc.roomtemps')!)[0][1][0].slice(1)]).toEqual([{ inside: 20, outside: -10, change: 0.5, earth: 8 }, ['["1층","101",""]', '25']]);
+});
+
+/** 연 창의 형식을 골라 저장한 파일 */
+async function saved(form: string): Promise<Uint8Array> {
+  const el = document.querySelector<HTMLSelectElement>('.sheet-dlg select[aria-label="파일 형식"]')!;
+  el.value = form;
+  el.dispatchEvent(new Event('change'));
+  await until(() => !primary().disabled);
+  const n = saves.length;
+  primary().click();
+  await until(() => !document.querySelector('.sheet-dlg') && saves.length > n);
+  return new Uint8Array(await readBytes(saves.at(-1)!));
+}
+
+it('표를 엑셀로 저장하면 방과 면과 합계가 시트마다 있고 W가 수로 든다(108차). 앞 시험에서 넣은 값을 쓴다', async () => {
+  const book = (await readXlsx(await saved('xlsx'), async () => undefined))!;
+  const [rooms, faces, totals] = book;
+  const col = (s: typeof rooms, name: string): number => s!.rows[0]!.findIndex((c) => c?.v === name);
+  const all = rooms!.rows.slice(1).map((r) => (r[col(rooms, '합계 (W)')] as { v: number }).v);
+  // 건물의 합계 한 줄은 층의 시트 끝에 있다
+  expect([book.map((s) => s.name), all.length, faces!.rows.length > 8, Math.abs((totals!.rows.at(-1)![col(totals, '합계 (W)')] as { v: number }).v - all[0]! - all[1]!) < 0.2]).toEqual([['방', '면', '층의 합계'], 2, true, true]);
+});
+
+it('천장도(108차): 판의 크기를 파일의 단위로 넣으면 판의 수가 나오고, 너무 작은 크기와 수가 아닌 것은 받지 않는다. 다시 열어도 값이 남는다', async () => {
+  const open = async (): Promise<void> => {
+    closeMenu();
+    document.querySelector<HTMLButtonElement>('button[aria-label="문서 메뉴"]')!.click();
+    const item = [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === '천장도 저장(PDF·DXF·CSV·XLSX)')!;
+    expect(item.title).toBe(CEILINGS_HINT);
+    item.click();
+    await until(() => told().includes('방 2개의 천장을 쟀습니다.') && !primary().disabled);
+  };
+  await open();
+  const field = (label: string): HTMLInputElement => row('천장판', label);
+  enter(field('판의 긴 쪽'), '넓게');
+  expect(field('판의 긴 쪽').getAttribute('aria-invalid')).toBe('true');
+  enter(field('판의 긴 쪽'), '10');
+  expect([field('판의 긴 쪽').getAttribute('aria-invalid'), document.querySelector('.sheet-dlg details + .note')!.textContent, localStorage.getItem('opencad-ifc.ceilingtiles')]).toEqual(['true', '판의 크기는 50 ~ 100000 mm 안이어야 합니다', null]);
+  enter(field('판의 긴 쪽'), '1200');
+  enter(field('판의 짧은 쪽'), '600');
+  // 이 집에는 천장도 지붕도 없다
+  await until(() => told().includes('판을 놓을 평평한 천장이 없습니다.') && !primary().disabled);
+  expect(JSON.parse(localStorage.getItem('opencad-ifc.ceilingtiles')!)).toEqual({ w: 1.2, h: 0.6 });
+  const csv = new TextDecoder().decode(await saved('csv')).split('\r\n');
+  expect(csv.filter((l) => l.startsWith('방의 천장,')).map((l) => l.includes('천장 없음'))).toEqual([true, true]);
+  await open();
+  expect([field('판의 긴 쪽').value, field('판의 짧은 쪽').value]).toEqual(['1200', '600']);
+  document.querySelector<HTMLButtonElement>('.sheet-dlg footer button, .sheet-dlg button:not(.primary)')!.click();
 });

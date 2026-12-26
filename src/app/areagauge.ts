@@ -299,6 +299,19 @@ function joined(list: readonly Piece[]): Piece[] {
   return merged(plain);
 }
 
+/** 부풀린 폭보다 짧은 약한 토막을 뺀 것(108차). 비스듬한 귀에서 연귀로 깎은 벽의 끝이 몇 mm 드러나면 그 면도 벽면으로 보여, 이웃한 두 벽면이 그것과는 만나지 않았다. 그대로는 이을 수 없을 때만 쓴다 */
+function shed(list: readonly Piece[]): Piece[] {
+  const small = ({ weak, a: [p, q] }: Piece): boolean => weak && Math.hypot(q[0] - p[0], q[1] - p[1]) < SWELL;
+  const out: Piece[] = [];
+  let left: Blank[] = [];
+  for (const x of list) {
+    if (small(x)) left.push(...x.before);
+    else (out.push(left.length ? { ...x, before: [...left, ...x.before] } : x), (left = []));
+  }
+  if (left.length && out.length) out[0] = { ...out[0]!, before: [...left, ...out[0]!.before] };
+  return out;
+}
+
 /** 이웃한 두 벽면 사이에 문이나 창만 있는 변: 벽의 끝들을 이은 직선 */
 function doorSide(x: Piece, y: Piece): Piece | null {
   const [u, v] = [x, y].map(({ a }) => unit(sub(a[1], a[0]))) as [P2, P2];
@@ -473,7 +486,7 @@ export function* outlineFloor(all: readonly Body[], roofed: Roofed): Paced<Floor
         const own = list.length > 1 ? doorSide(list.at(i - 1)!, y) : null;
         return own ? (glassy++, [own, { ...y, before: [] }]) : [y];
       });
-      const rings = filledIn.length > 1 ? ringsOf(filledIn) : null;
+      const rings = filledIn.length > 1 ? (ringsOf(filledIn) ?? ringsOf(shed(filledIn))) : null;
       if (!rings) {
         why ??= 'corner';
         continue;

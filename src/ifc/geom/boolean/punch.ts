@@ -13,7 +13,7 @@ import { add, cross, dot, len, mul, normalize, sub, transformDir, transformPoint
 import type { PrismInfo } from '../extrude';
 import { mainTint, TriMesh, weldMesh } from '../mesh';
 import { area2, farEps, type P2, pointInRing } from '../util';
-import { edgesOf, fillRegions, idRegions, planarFaces, traceRings } from './clip';
+import { edgesOf, fillRegions, idle, idRegions, planarFaces, traceRings } from './clip';
 
 /** 개구부의 기둥(바탕의 좌표): 밑면의 고리와 민 벡터 */
 export interface Bar {
@@ -304,11 +304,12 @@ export class Shell {
         }
       });
     }
+    const slits: number[][] = [];
     for (const [i, rings] of cut) {
       const f = this.faces[i]!;
       const r = traceRings(edgesOf(f.tris.map((t) => [this.tris[t]!, this.tris[t + 1]!, this.tris[t + 2]!])));
       const list: number[] = [];
-      if (!r.ok || !fillRegions(idRegions([...r.rings, ...rings], f.n!, pos, eps), list, false, eps)) return null;
+      if (!r.ok || !fillRegions(idRegions([...r.rings, ...rings], f.n!, pos, eps, slits), list, false, eps)) return null;
       const seat = new Map<number, number>();
       for (const v of list) {
         let id = seat.get(v);
@@ -318,9 +319,12 @@ export class Shell {
       const own = tint && (m.tint![this.origin[f.tris[0]! / 3]!] ?? null);
       for (let k = 0; tint && k < list.length; k += 3) tint.push(own!);
     }
+    // 뚫은 면에서 넓이가 없어 버린 고리를 메우던 삼각형도 함께 버린다(108차)
+    const thin = slits.length ? this.faces.filter((f) => !f.n).flatMap((f) => f.tris) : [];
+    const gone = new Set([...idle(thin.map((t) => [0, 1, 2].map((e) => this.tris[t + e]!)), slits)].map((i) => thin[i]! / 3));
     const seat = new Map<number, number>();
     this.origin.forEach((t, k) => {
-      if (cut.has(this.of[k]!)) return;
+      if (cut.has(this.of[k]!) || gone.has(k)) return;
       for (let e = 0; e < 3; e++) {
         const v = m.i[t * 3 + e]!;
         let id = seat.get(v);

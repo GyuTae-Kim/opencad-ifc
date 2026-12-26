@@ -53,7 +53,10 @@ export function koreanLiterals(src: string): string[] {
         i++;
         template();
         continue;
-      } else if (c === '/' && src[i + 1] !== '/' && src[i + 1] !== '*' && regexStart(i)) {
+      } else if (c === '/' && (src[i + 1] === '/' || src[i + 1] === '*')) {
+        note();
+        continue;
+      } else if (c === '/' && regexStart(i)) {
         i++;
         regex();
         continue;
@@ -81,6 +84,8 @@ export function koreanLiterals(src: string): string[] {
     while (j >= 0 && /\s/.test(src[j]!)) j--;
     if (j < 0) return true;
     const p = src[j]!;
+    // 값 뒤의 !는 TypeScript의 단언이라 그 다음 /는 나눗셈이다(108차 — `${p[i]! / q},${p[j]! / q}`의 두 나눗셈 사이를 정규식으로 보아 그 뒤를 틀 글자로 읽었다)
+    if (p === '!' && /[\w$)\]]/.test(src[j - 1] ?? '')) return false;
     if ('(,=:[!&|?{};+-*%<>~^'.includes(p)) return true;
     const word = /([A-Za-z_$]+)$/.exec(src.slice(Math.max(0, j - 10), j + 1))?.[1];
     return word === 'return' || word === 'typeof' || word === 'case';
@@ -102,13 +107,16 @@ export function koreanLiterals(src: string): string[] {
       }
     }
   };
+  /** 주석 건너뛰기(i는 여는 /) */
+  const note = (): void => {
+    const line = src[i + 1] === '/';
+    const end = src.indexOf(line ? '\n' : '*/', i + 2);
+    i = end < 0 ? n : end + (line ? 0 : 2);
+  };
   while (i < n) {
     const c = src[i]!;
-    if (c === '/' && src[i + 1] === '/') {
-      while (i < n && src[i] !== '\n') i++;
-    } else if (c === '/' && src[i + 1] === '*') {
-      i = src.indexOf('*/', i + 2);
-      i = i < 0 ? n : i + 2;
+    if (c === '/' && (src[i + 1] === '/' || src[i + 1] === '*')) {
+      note();
     } else if (c === '/' && regexStart(i)) {
       i++;
       regex();

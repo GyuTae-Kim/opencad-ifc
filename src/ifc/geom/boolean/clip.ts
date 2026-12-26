@@ -347,17 +347,20 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     if (!l) byFace.set(f, (l = []));
     l.push(filled[i]!);
   }
+  /** 손대지 않은 넓이 0인 삼각형이 outTris에 놓인 자리 */
+  const still: number[] = [];
   for (let t = 0; t < tris0.length; t += 3)
     if (!touched[face.of[t / 3]!]) {
+      if (!face.normal[face.of[t / 3]!]) still.push(outTris.length);
       outTris.push(rep[tris0[t]!]!, rep[tris0[t + 1]!]!, rep[tris0[t + 2]!]!);
       outTint?.push(tint![t / 3]!);
     }
   /** 다시 삼각화할 자리: 손댄 면(pieces가 있음)과 뚜껑. 고리를 잇지 못한 면은 n이 없다(조각 그대로 낸다) */
-  const patches: { n: V3 | null; rings: number[][]; signed: boolean; pieces: number[][] | null; tint: Rgba | null }[] = [];
+  const patches: { n: V3 | null; rings: number[][]; signed: boolean; pieces: number[][] | null; tint: Rgba | null; thin?: boolean }[] = [];
   for (const [f, list] of byFace) {
     const n = face.normal[f];
     const r = n ? traceRings(edgesOf(list)) : null;
-    patches.push({ n: r?.ok ? n! : null, rings: r?.ok ? r.rings : [], signed: false, pieces: list, tint: faceTint[f] ?? null });
+    patches.push({ n: r?.ok ? n! : null, rings: r?.ok ? r.rings : [], signed: false, pieces: list, tint: faceTint[f] ?? null, thin: !n });
   }
   for (const { pi, rings, kept } of drawn) {
     const N = flipPlane(planes[pi]!).n; // 뚜껑 법선 −n
@@ -376,6 +379,18 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     const r = traceRings(edgesOf(list));
     if (r.ok) patches.push({ n: N, rings: r.rings, signed: true, pieces: null, tint: fresh });
     else capsOk = false;
+  }
+  // 넓이가 0인 조각의 두 쪽이 한 면이면, 그 면의 고리에서 넓이가 없어 버리는 자리를 그 조각이 메우고 있었다: 함께 버린다(108차)
+  const thin = patches.filter((p) => p.thin);
+  if (thin.length || still.length) {
+    const slits: number[][] = [];
+    for (const p of patches) if (p.n && p.pieces) idRegions(p.rings, p.n, pos, eps, slits);
+    const list = [...still.map((t) => outTris.slice(t, t + 3)), ...thin.flatMap((p) => p.pieces!)];
+    const gone = idle(list, slits);
+    // 정점이 같은 삼각형은 끝에서 빠진다(compact)
+    still.forEach((t, i) => gone.has(i) && outTris.fill(outTris[t]!, t, t + 3));
+    const idles = new Set([...gone].map((i) => list[i]));
+    if (gone.size) for (const p of thin) p.pieces = p.pieces!.filter((x) => !idles.has(x));
   }
   // 새로 생긴 정점 가운데 지나는 고리마다 곧은 변 가운데에 놓인 것은 뺀다(31차 — 조각을 나누다 원래 면의 바깥 변까지 찍은 점이다.
   // 두면 개구부를 뺄 때마다 삼각형이 불어 다음 빼기가 느려지고, 맞닿은 구멍 둘의 삼각화가 틀어졌다)
@@ -411,8 +426,36 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
   return { mesh, capsOk };
 }
 
-/** 법선 n인 평면 위의 정점 번호 고리들 → 평면 좌표(n 둘레 반시계) → 바깥·구멍 짝 */
-export function idRegions(rings: number[][], n: V3, pos: number[], eps: number): IdRegion[] {
+/**
+ * 넓이가 0인 조각들 가운데 함께 버릴 것의 번호(108차). 고리에서 곧은 변의 가운데에 놓인 점은 넓이 0인 삼각형으로 이웃과 이어지기도 하는데, 그 두 쪽이 한 면이면 면의 고리에는
+ * 넓이 0인 고리(slits — idRegions가 버린 것)로 남는다. 고리를 버리고 조각만 남기면 겉이 열린다. 변을 맞댄 조각들을 묶어, 밖으로 난 변이 모두 버린 고리와 맞닿은 묶음만 버린다
+ */
+export function idle(thin: readonly number[][], slits: number[][]): Set<number> {
+  const out = new Set<number>();
+  if (!slits.length) return out;
+  const held = edgesOf(slits);
+  const at = new Map<number, number>();
+  thin.forEach((p, i) => p.forEach((a, k) => at.set(a * K + p[(k + 1) % p.length]!, i)));
+  const seen = new Set<number>();
+  for (const first of thin.keys()) {
+    if (seen.has(first)) continue;
+    const group = [first];
+    seen.add(first);
+    let whole = true;
+    for (const i of group)
+      thin[i]!.forEach((a, k) => {
+        const b = thin[i]![(k + 1) % thin[i]!.length]!;
+        const next = at.get(b * K + a);
+        if (next === undefined) whole &&= a === b || held.has(b * K + a);
+        else if (!seen.has(next)) seen.add(next), group.push(next);
+      });
+    if (whole) for (const i of group) out.add(i);
+  }
+  return out;
+}
+
+/** 법선 n인 평면 위의 정점 번호 고리들 → 평면 좌표(n 둘레 반시계) → 바깥·구멍 짝. 넓이가 없어 버린 고리는 lost에 */
+export function idRegions(rings: number[][], n: V3, pos: number[], eps: number, lost?: number[][]): IdRegion[] {
   const ax: V3 = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
   const dn = ax[0] * n[0] + ax[1] * n[1] + ax[2] * n[2];
   let u: V3 = [ax[0] - n[0] * dn, ax[1] - n[1] * dn, ax[2] - n[2] * dn];
@@ -425,7 +468,9 @@ export function idRegions(rings: number[][], n: V3, pos: number[], eps: number):
   const prj: P2i[][] = rings.map((r) => r.map((id) => [on(id, u), on(id, v), id] as P2i));
   let span = 0;
   for (const r of prj) for (const p of r) span = Math.max(span, Math.abs(p[0]), Math.abs(p[1]));
-  return nestIdRings(prj, Math.max(eps * eps, span * span * 1e-18));
+  const least = Math.max(eps * eps, span * span * 1e-18);
+  if (lost) prj.forEach((r, i) => Math.abs(area2(r as unknown as P2[])) > least || lost.push(rings[i]!));
+  return nestIdRings(prj, least);
 }
 
 /** 영역들을 삼각화해 덧붙인다(signed면 거꾸로 돌던 영역은 뒤집어서). 못 나누었거나 넓이가 맞지 않는 영역이 있으면 false */

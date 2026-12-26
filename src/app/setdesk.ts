@@ -21,6 +21,7 @@ import { paintPage } from './pagethumb';
 import type { Which } from './revise';
 import { readFire } from './firebook';
 import { readTherm } from './thermbook';
+import { readCeiling } from './ceilingbook';
 import { readLoss } from './lossbook';
 import { roomValues } from './lossjobs';
 import { saveBlob } from './save';
@@ -49,7 +50,7 @@ type Says = (string | { label?: string; data: string })[];
 /** 틀에 무엇이 들었는지: 줄마다 이름과 낱말들 */
 export function describe(form: SetForm, feet: boolean): [label: string, words: Says][] {
   const n = fmtCount;
-  const { plans, sides, cuts, tables, ticks, sheet, seq, drop, prices, limits, walk, checks, holes, molds, therm, fire, groups, compartments, loss, temps, airs } = form;
+  const { plans, sides, cuts, tables, ticks, sheet, seq, drop, prices, limits, walk, checks, holes, molds, therm, fire, groups, compartments, loss, temps, airs, ceiling } = form;
   const named = (label: string, l: readonly string[]): { label: string; data: string } => ({ label, data: l.join(', ') });
   const kept: Says = [
     ...(prices ? [`단가 ${n(prices.list.length)}가지`] : []),
@@ -63,6 +64,7 @@ export function describe(form: SetForm, feet: boolean): [label: string, words: S
     ...(fire ? ['방화구획의 등급'] : []),
     ...(groups ? [`묶음을 붙인 방 ${n(groups.length)}개`] : []),
     ...(loss ? ['열손실의 온도와 환기'] : []),
+    ...(ceiling ? ['천장판의 크기와 놓는 법'] : []),
     ...(temps || airs ? [`온도나 환기 횟수를 붙인 방 ${n(new Set([...(temps ?? []), ...(airs ?? [])].map(([s]) => s)).size)}개`] : []),
     ...(compartments ? [`방화구획의 이름을 붙인 방 ${n(compartments.length)}개`] : []),
     ...(seq ? ['옮긴 차례'] : []),
@@ -233,7 +235,7 @@ export class SetDesk implements SetDeskLike {
     const { panel, own } = this;
     this.seq = [...(form?.seq ?? [])];
     this.drop = new Map((form?.drop ?? []).map(([w, l]) => [w, new Map(l.map((p) => [p, '']))]));
-    own.set.use(form ? { ...(form.prices ? { prices: bookOf(form.prices) } : {}), ...(form.limits ? { limits: form.limits } : {}), ...(form.walk ? { walk: form.walk } : {}), ...(form.checks ? { checks: form.checks } : {}), ...(form.holes ? { holes: form.holes } : {}), ...(form.molds ? { molds: form.molds } : {}), ...(form.therm ? { therm: form.therm } : {}), ...(form.fire ? { fire: form.fire } : {}), ...(form.groups ? { groups: form.groups } : {}), ...(form.compartments ? { compartments: form.compartments } : {}), ...(form.loss ? { loss: form.loss } : {}), ...(form.temps ? { temps: form.temps } : {}), ...(form.airs ? { airs: form.airs } : {}) } : {});
+    own.set.use(form ? { ...(form.prices ? { prices: bookOf(form.prices) } : {}), ...(form.limits ? { limits: form.limits } : {}), ...(form.walk ? { walk: form.walk } : {}), ...(form.checks ? { checks: form.checks } : {}), ...(form.holes ? { holes: form.holes } : {}), ...(form.molds ? { molds: form.molds } : {}), ...(form.therm ? { therm: form.therm } : {}), ...(form.fire ? { fire: form.fire } : {}), ...(form.groups ? { groups: form.groups } : {}), ...(form.compartments ? { compartments: form.compartments } : {}), ...(form.loss ? { loss: form.loss } : {}), ...(form.ceiling ? { ceiling: form.ceiling } : {}), ...(form.temps ? { temps: form.temps } : {}), ...(form.airs ? { airs: form.airs } : {}) } : {});
     this.missing = null;
     if (form) {
       const got = fit(form, this.doc);
@@ -275,9 +277,10 @@ export class SetDesk implements SetDeskLike {
     const fire = values.fire ?? readFire();
     const groups = has('areas') ? [...new Map([...(await keptGroups(own.host)), ...(values.groups ?? [])])] : [];
     const loss = values.loss ?? readLoss();
+    const ceiling = values.ceiling ?? readCeiling();
     const rooms = has('losses') ? await this.roomsKept() : { temps: [], airs: [] };
     const compartments = has('fires') ? (values.compartments ? [...values.compartments.map(([s, g]): [string, string] => [s, g])] : ((await own.counted.fireRooms(() => false).catch(() => null))?.spots() ?? [])) : [];
-    return { form: { ...form, ...(has('bill', 'services', 'molds', 'plan') && hasPrices(prices) ? { prices } : {}), ...(has('stairs') && Object.keys(limits).length ? { limits } : {}), ...((has('walks') || form.ticks.includes('ways')) && Object.keys(walk).length ? { walk } : {}), ...(has('checks') && (checks.rules.length || checks.through) ? { checks } : {}), ...(has('holes') ? { holes } : {}), ...(has('molds') || (has('bill') && molds.bill) ? { molds } : {}), ...(has('therm', 'losses') && Object.keys(therm).length ? { therm } : {}), ...(has('losses') && Object.keys(loss).length ? { loss } : {}), ...(rooms.temps.length ? { temps: rooms.temps } : {}), ...(rooms.airs.length ? { airs: rooms.airs } : {}), ...(has('fires') && Object.keys(fire).length ? { fire } : {}), ...(groups.length ? { groups } : {}), ...(compartments.length ? { compartments } : {}) }, left };
+    return { form: { ...form, ...(has('bill', 'services', 'molds', 'plan') && hasPrices(prices) ? { prices } : {}), ...(has('stairs') && Object.keys(limits).length ? { limits } : {}), ...((has('walks') || form.ticks.includes('ways')) && Object.keys(walk).length ? { walk } : {}), ...(has('checks') && (checks.rules.length || checks.through) ? { checks } : {}), ...(has('holes') ? { holes } : {}), ...(has('molds') || (has('bill') && molds.bill) ? { molds } : {}), ...(has('therm', 'losses') && Object.keys(therm).length ? { therm } : {}), ...(has('losses') && Object.keys(loss).length ? { loss } : {}), ...(has('ceilings') && Object.keys(ceiling).length ? { ceiling } : {}), ...(rooms.temps.length ? { temps: rooms.temps } : {}), ...(rooms.airs.length ? { airs: rooms.airs } : {}), ...(has('fires') && Object.keys(fire).length ? { fire } : {}), ...(groups.length ? { groups } : {}), ...(compartments.length ? { compartments } : {}) }, left };
   }
 
   /** 방에 붙인 온도와 환기 횟수: 틀에서 온 것, 없으면 이 브라우저의 것 */

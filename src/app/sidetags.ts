@@ -9,6 +9,7 @@
  */
 import { DIM, GAP, TICK } from './chains';
 import type { Say } from './footinch';
+import { clipSegments } from './plancut';
 import type { Lettering, TextLine } from './roomtext';
 import type { Hole, Side } from './roomsides';
 import { boxOf, readable, Shelf, touching, turned, within, type Box } from './shelf';
@@ -94,6 +95,12 @@ export class Taken {
     return this.lines.some(boxOf(q.flat()), (l) => !l.off && test(l.at));
   }
 }
+
+/** 선(x0, y0, x1, y1)이 네모를 지나는지 */
+export const crosses = (l: readonly number[], q: Quad): boolean => {
+  const [x0, y0, x1, y1] = boxOf(q.flat());
+  return clipSegments(l, [x0, y0, x1, y1]).length > 0;
+};
 
 /** 벽면 위의 자리들에서 줄 하나를 */
 function runOf(zone: Zone, { n, t, w, lean }: Side, at: readonly number[], first: number, cost?: number): Run {

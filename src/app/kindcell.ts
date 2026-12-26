@@ -55,7 +55,8 @@ export function kindCell({ id, layer, mark, plate, count, rows: said, whole = ''
     marked: false,
     put: (sheet, x, top, base, floor, low) => {
       const sign: Sign = { id, layer, lines: [], texts: [] };
-      const line = (...p: P2[]): void => void sign.lines.push({ points: p.flat(), closed: false });
+      /** 표가 없는 칸의 표 선은 길이가 0이라 종이에 점으로 찍혔다(108차) */
+      const line = (...p: P2[]): void => void ((p[0]![0] !== p[1]![0] || p[0]![1] !== p[1]![1]) && sign.lines.push({ points: p.flat(), closed: false }));
       const text = (s: string, at: number, y: number): void => void sign.texts.push({ text: s, x: at + wide(s) / 2, y, height: t, width: wide(s), left: true });
       sign.lines.push({ points: [x, low, x + most, low, x + most, top, x, top], closed: true });
       const cut = top - 2.4 * t;
