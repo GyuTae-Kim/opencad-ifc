@@ -106,15 +106,15 @@ const SET_KEY = 'opencad-ifc.handover';
 const FIRST: readonly AssetGroup[] = GROUPS.filter((g) => g !== 'furniture');
 const FIRST_NEEDS: readonly Need[] = ['maker', 'model', 'serial', 'installed', 'end', 'cycle'];
 const listOf = <T extends string>(x: unknown, of: readonly T[], first: readonly T[]): Set<T> => new Set(Array.isArray(x) ? of.filter((v) => x.includes(v)) : first);
+/** 형식마다 넣은 주기. 꼴이 아닌 것은 뺀다 */
+export function cyclesIn(own: unknown): Map<string, Cycle> {
+  const good = (c: unknown): c is Cycle => ((x) => !!x && Number.isInteger(x.every) && x.every! > 0 && x.every! <= 9999 && UNITS.includes(x.unit!) && typeof x.alt === 'string' && (x.from === undefined || (Number.isInteger(x.from) && Math.abs(x.from) < 1e5)))(c as Partial<Cycle> | null);
+  return new Map((Array.isArray(own) ? own : []).flatMap((e: unknown): [string, Cycle][] => (Array.isArray(e) && typeof e[0] === 'string' && good(e[1]) ? [[e[0], ((c: Cycle): Cycle => ({ every: c.every, unit: c.unit, ...(c.from === undefined ? {} : { from: c.from }), alt: c.alt }))(e[1])]] : [])));
+}
 /** 읽은 것에서. 꼴이 아닌 것은 뺀다 */
 export function bookOf(set: unknown, own: unknown): AssetBook {
   const f = (set && typeof set === 'object' ? set : {}) as Record<string, unknown>;
-  const good = (c: unknown): c is Cycle => ((x) => !!x && Number.isInteger(x.every) && x.every! > 0 && x.every! <= 9999 && UNITS.includes(x.unit!) && typeof x.alt === 'string' && (x.from === undefined || (Number.isInteger(x.from) && Math.abs(x.from) < 1e5)))(c as Partial<Cycle> | null);
-  return {
-    groups: listOf(f.groups, GROUPS, FIRST),
-    needs: listOf(f.needs, NEEDS, FIRST_NEEDS),
-    cycles: new Map((Array.isArray(own) ? own : []).flatMap((e: unknown): [string, Cycle][] => (Array.isArray(e) && typeof e[0] === 'string' && good(e[1]) ? [[e[0], ((c: Cycle): Cycle => ({ every: c.every, unit: c.unit, ...(c.from === undefined ? {} : { from: c.from }), alt: c.alt }))(e[1])]] : []))),
-  };
+  return { groups: listOf(f.groups, GROUPS, FIRST), needs: listOf(f.needs, NEEDS, FIRST_NEEDS), cycles: cyclesIn(own) };
 }
 const stored = (key: string): unknown => {
   try {

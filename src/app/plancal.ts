@@ -64,7 +64,10 @@ export function calendarsOf({ rest, calendars = [] }: Pick<Plan, 'rest' | 'calen
   return (t) => (t.cal === undefined ? base : (own.get(t.cal) ?? base));
 }
 /** 화면 언어의 요일(0이 월요일). 1970-01-05가 월요일이다 */
-export const dayName = (i: number, form: 'short' | 'long' = 'short'): string => new Intl.DateTimeFormat(screenLanguage(), { weekday: form, timeZone: 'UTC' }).format((4 + i) * 86_400_000);
+export const dayName = (i: number, form: 'short' | 'long' = 'short'): string => namer(screenLanguage(), form).format((4 + i) * 86_400_000);
+/** 언어와 꼴마다 하나 */
+const namers = new Map<string, Intl.DateTimeFormat>();
+const namer = (language: string, form: 'short' | 'long'): Intl.DateTimeFormat => ((key) => namers.get(key) ?? namers.set(key, new Intl.DateTimeFormat(language, { weekday: form, timeZone: 'UTC' })).get(key)!)(`${language} ${form}`);
 export const restText = (r: Rest): string => [...(r.week.length ? [r.week.map((i) => dayName(i)).join(' · ')] : []), ...r.days.map(spanText)].join(', ') + (r.work?.length ? ` (${uiText('일하는 날:')} ${r.work.map(spanText).join(', ')})` : '');
 export const hasRest = (r: Rest): boolean => r.week.length > 0 || r.days.length > 0;
 

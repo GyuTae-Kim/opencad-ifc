@@ -9,11 +9,14 @@
  * - 형식: 형식 개체의 GlobalId로 묶는다. 이름이 같아도 다른 형식이면 다른 것이다. 형식이 없으면 클래스와 종류로 묶는다
  * - 같은 자리(1 mm)에 같은 클래스로 두 번 적은 것은 한 번만 센다(겹친 파일까지)
  * - 점검을 시작한 날: 넣은 날이 먼저이고, 없으면 기기마다 쓰기 시작한 날, 그다음 설치한 날이다. 둘 다 없으면 언제인지 알 수 없어 달력에 넣지 않고 그 수를 말한다
+ * - 점검한 기록(112차 — assetlog.ts): 기록이 있는 기기는 마지막으로 한 날 뒤에 남은 날만 달력에 넣고, 달력의 첫날보다 앞에 남은 날이 있으면 밀린 점검이다. 기록이 없으면 지난 점검을 했는지 알 수 없어 밀렸다고 하지 않는다
+ * - 파일에 적힌 유지 보수의 일(112차 — src/ifc/model/upkeep.ts): 정기 점검과 따로 저마다의 날로 넣는다. 한 번 하는 일은 마친 날이 적혀 있거나 그 일을 했다고 적었으면 뺀다. 자산(IfcAsset)에 적힌 편입한 날은 설치한 날이 없을 때만 쓴다
  * - 결정(2026-12-27): 0.35 m와, 바닥보다 0.5 m 아래까지 묻힌 것(바닥 배수구)은 윗면이 바닥에 닿으면 그 방의 것으로 보는 것은 스스로 정했다
  * - 일의 양: 기기마다 그 자리에 걸친 방과 바닥판의 수(어느 방에도 들지 않으면 그 곁의 벽의 수), 문마다 그 곁의 방의 변의 수
  */
-import type { AssetDoc, AssetFact, AssetGroup, AssetList, ExpressId } from '../contracts';
+import type { AssetDeed, AssetDoc, AssetFact, AssetGroup, AssetJob, AssetList, ExpressId } from '../contracts';
 import { addSpan, type AssetBook, cycleOf, dateOf, datesIn, filled, GROUPS, type Need, NEEDS, sayOf, type Span, spanIn, spanOf } from './assetbook';
+import { dueAfter, emptyLog, fixedDays, linkKeys, type Look, repeatDays, undoneOf, type Visit, type VisitLog } from './assetlog';
 import { shadowOf } from './areajobs';
 import { type Counted, type CutHost, floorsBy } from './cutjobs';
 import { levelsAt, type P2, Print } from './firegauge';
@@ -63,8 +66,15 @@ export interface Kind {
   pre: string;
   name: string;
 }
+/** 파일에 적힌 유지 보수의 일과 자산 대장의 줄. of는 things의 차례 */
+export type Job = Omit<AssetJob, 'items' | 'start' | 'done'> & { of: number[]; start?: Day; done?: Day; /** 읽지 못한 날의 글 */ unread?: string };
+export type Deed = Omit<AssetDeed, 'items' | 'since'> & { of: number[]; since?: Day; money: string };
 export interface AssetSite {
   things: Thing[];
+  /** 기록에 적을 열쇠와 보이는 것(things의 차례) */
+  marks: readonly { key: string; look: Look }[];
+  jobs: Job[];
+  deeds: Deed[];
   kinds: Kind[];
   rooms: AssetRoom[];
   floors: readonly JoineryFloor[];
@@ -141,15 +151,18 @@ export class RoomFinder {
     const same = beside.filter((r) => r.d <= beside[0]!.d + 5e-3);
     return same.length ? { rooms: same.map((r) => r.i), by: same.length > 1 ? 'between' : 'near' } : { rooms: [], by: 'none' };
   }
-  /** 문이나 창의 두 쪽의 방 */
-  sides(o: P2, n: P2, [z0, z1]: readonly [number, number]): number[] {
+  /** 문이나 창의 두 쪽의 방: 보는 쪽(n)의 뒤와 앞. 없으면 -1(112차 — 해와 그늘도 쓴다) */
+  flanks(o: P2, n: P2, [z0, z1]: readonly [number, number]): [back: number, front: number] {
     const best: [number, number][] = [[-1, Infinity], [-1, Infinity]];
     for (const i of this.near(o[0], o[1], REACH)) {
       const r = this.rooms[i]!;
       if (Math.min(r.hi, z1) - Math.max(r.lo, z0) < Math.min(0.1, 0.5 * (z1 - z0))) continue;
       for (const [s, t] of r.print!.along(o, n)) ((k, d) => d < Math.min(REACH, best[k]![1]) && (best[k] = [i, d]))((s + t) / 2 > 0 ? 1 : 0, Math.max(0, (s + t) / 2 > 0 ? s : -t));
     }
-    return [...new Set(best.map(([i]) => i).filter((i) => i >= 0))];
+    return [best[0]![0], best[1]![0]];
+  }
+  sides(o: P2, n: P2, z: readonly [number, number]): number[] {
+    return [...new Set(this.flanks(o, n, z).filter((i) => i >= 0))];
   }
 }
 
@@ -234,7 +247,24 @@ export async function assetSite(host: CutHost, stopped: () => boolean, counted: 
   const order = (t: Thing): [number, number, number] => [GROUPS.indexOf(t.kind.group), rank.get(t.floor?.key ?? '') ?? Infinity, t.rooms[0] ?? Infinity];
   things.sort((a, b) => ((p, q) => p[0] - q[0] || natural.compare(a.kind.name || a.kind.cls, b.kind.name || b.kind.cls) || (a.kind.key < b.kind.key ? -1 : a.kind.key > b.kind.key ? 1 : 0) || (p[1] === q[1] ? 0 : p[1] - q[1]) || (p[2] === q[2] ? 0 : p[2] - q[2]) || natural.compare(a.fact.tag || a.fact.name, b.fact.tag || b.fact.name) || a.id - b.id)(order(a), order(b)));
   const seenFloors = new Map([...floorOf.all, ...things.flatMap((t) => t.floor ?? []), ...rooms.flatMap((r) => r.floor ?? [])].map((f) => [f.key, f]));
-  return { things, kinds: [...new Set(things.map((t) => t.kind))], rooms, floors: [...seenFloors.values()], found, twins, bare, mute: over ? over.names.filter((_, i) => !lists[i + 1]) : [] };
+  const nth = new Map(things.map((t, i) => [t.id, i]));
+  const placed = (file: number, ids: readonly ExpressId[]): number[] => ids.flatMap((id) => nth.get(drawnId(file, id)) ?? []).sort((a, b) => a - b);
+  const jobs = lists.flatMap((l, file) => (l?.jobs ?? []).map(({ items, start, done, ...job }): Job => {
+    const [from, to] = [dateOf(start ?? ''), dateOf(done ?? '')];
+    const odd = [from === null ? start : '', to === null ? done : ''].filter(Boolean).join(', ');
+    return { ...job, of: placed(file, items), ...(typeof from === 'number' ? { start: from } : {}), ...(typeof to === 'number' ? { done: to } : {}), ...(odd ? { unread: odd } : {}) };
+  }));
+  const deeds = lists.flatMap((l, file) => (l?.deeds ?? []).map(({ items, since, ...deed }): Deed => ((d) => ({ ...deed, money: l!.currency, of: placed(file, items), ...(typeof d === 'number' ? { since: d } : {}) }))(dateOf(since ?? ''))));
+  return { things, marks: marksOf(things, rooms), jobs, deeds, kinds: [...new Set(things.map((t) => t.kind))], rooms, floors: [...seenFloors.values()], found, twins, bare, mute: over ? over.names.filter((_, i) => !lists[i + 1]) : [] };
+}
+
+/** 기록에 적을 열쇠: GlobalId. 비었거나 두 번 쓰였으면 보이는 것이고, 그것도 같으면 번호까지 */
+function marksOf(things: readonly Thing[], rooms: readonly AssetRoom[]): AssetSite['marks'] {
+  const looks = things.map((t): Look => [t.kind.alt, t.fact.tag || t.fact.name, t.floor?.name ?? '', t.rooms.map((i) => [rooms[i]!.number, rooms[i]!.name].join(' ').trim()).join(' / ')]);
+  const count = (l: readonly string[]): Map<string, number> => l.reduce((m, k) => m.set(k, (m.get(k) ?? 0) + 1), new Map<string, number>());
+  const texts = looks.map((l) => JSON.stringify(l));
+  const [guids, seen] = [count(things.map((t) => t.fact.guid)), count(texts)];
+  return things.map(({ id, fact: { guid } }, i) => ({ look: looks[i]!, key: guid && guids.get(guid) === 1 ? guid : seen.get(texts[i]!) === 1 ? texts[i]! : `${texts[i]!} #${id}` }));
 }
 
 /** 하나의 값들과 빠진 칸 */
@@ -257,20 +287,26 @@ export interface Asset {
   /** 주기를 어디서 알았는지와, 점검을 시작한 날 */
   how?: 'file' | 'own';
   from?: Day;
+  /** 마지막으로 한 정기 점검(112차) */
+  last?: Visit;
+  /** 설치한 날이 없어 자산의 편입한 날을 쓴 것 */
+  deeded?: true;
   docs: readonly AssetDoc[];
   missing: Need[];
   /** 형식에 적힌 것과 다르게 적힌 칸이 있는지, 읽지 못한 날이나 기간의 글들 */
   over: boolean;
   unread: string[];
 }
-export type What = 'check' | 'warranty' | 'life';
+export type What = 'check' | 'job' | 'warranty' | 'life';
 /** 달력의 한 줄: 하는 일과 층과 방과 형식이 같고 날이 같은 것들 */
 export interface Due {
-  /** yyyy-mm */
+  /** yyyy-mm. 밀린 것이면 빈 글 */
   month: string;
   what: What;
   days: Day[];
   items: Asset[];
+  /** 파일에 적힌 일. 장부의 기기에 잇지 않은 일이면 items가 비었다 */
+  job?: Job;
 }
 export interface AssetsFound {
   site: AssetSite;
@@ -281,21 +317,31 @@ export interface AssetsFound {
   assets: Asset[];
   kinds: { kind: Kind; items: Asset[] }[];
   dues: Due[];
+  /** 달력의 첫날보다 앞인데 하지 않은 점검과 일(112차) */
+  late: Due[];
   /** 보증이 이미 끝난 것, 주기는 있는데 시작한 날을 모르는 것 */
   ended: number;
   adrift: number;
+  /** 이 모형의 기기에 이은 기록들과, 이은 법 */
+  log: { visits: { visit: Visit; items: Asset[]; job?: Job }[]; base: VisitLog['base']; guessed: number; lost: number; /** 시작한 날보다 앞이라 세지 않은 기기와, 주기는 있는데 기록이 없는 기기의 수 */ stale: number; blind: number };
 }
 const YEAR: Span = { months: 12, days: 0 };
 const monthOf = (d: Day): string => new Date(d * 86_400_000).toISOString().slice(0, 7);
 
 /** 고른 갈래와 넣은 주기로 장부를 짓는다 */
-export function assetsOf(site: AssetSite, book: AssetBook, day: Day): AssetsFound {
+export function assetsOf(site: AssetSite, book: AssetBook, day: Day, log: VisitLog = emptyLog()): AssetsFound {
   const until = addSpan(day, YEAR);
   const here = new Set(site.kinds.map((k) => k.key));
   const alike = new Map<string, number>();
   for (const k of site.kinds) alike.set(k.alt, (alike.get(k.alt) ?? 0) + 1);
   const cycles = new Map(site.kinds.map((k) => [k, cycleOf(book.cycles, k, here, alike.get(k.alt)!)]));
-  const assets = site.things.filter((t) => book.groups.has(t.kind.group)).map((thing): Asset => {
+  const linked = linkKeys(log, site.marks);
+  /** 기기와 일마다 마지막으로 한 것: 정기 점검이면 빈 글, 아니면 일의 GlobalId */
+  const done = site.things.map(() => new Map<string, Visit>());
+  for (const v of log.visits) for (const k of v.keys) ((i) => i !== undefined && ((m) => ((w) => (!w || v.day > w.day || (v.day === w.day && v.at > w.at)) && m.set(v.work, v))(m.get(v.work)))(done[i]!))(linked.of.get(k));
+  const since = new Map<number, Day>();
+  for (const d of site.deeds) if (d.since !== undefined) for (const i of d.of) since.set(i, Math.max(since.get(i) ?? -Infinity, d.since));
+  const all = site.things.map((thing, at) => ({ thing, at })).filter(({ thing: t }) => book.groups.has(t.kind.group)).map(({ thing, at }): [number, Asset] => {
     const { said, docs = [] } = thing.fact;
     const unread: string[] = [];
     let over = false;
@@ -306,39 +352,73 @@ export function assetsOf(site: AssetSite, book: AssetBook, day: Day): AssetsFoun
     const end = told ?? (start !== undefined && period ? addSpan(start, period) : undefined);
     const own = cycles.get(thing.kind);
     const span = own ? spanIn(own) : told2;
-    const since = running ?? installed;
-    const from = own?.from ?? since;
+    const deeded = running === undefined && installed === undefined ? since.get(at) : undefined;
+    const begun = running ?? installed ?? deeded;
+    const from = own?.from ?? begun;
+    const last = done[at]!.get('');
     const row = {
       thing, maker: text('maker'), model: text('model'), article: text('article'), serial: text('serial'), code: text('code'), contact: text('contact'),
       ...(installed === undefined ? {} : { installed }), ...(start === undefined ? {} : { start }), ...(end === undefined ? {} : { end, ...(told === undefined ? { made: true as const } : {}) }),
-      ...(life && since !== undefined ? { life: addSpan(since, life) } : {}), ...(span ? { span, how: own ? ('own' as const) : ('file' as const) } : {}), ...(from === undefined ? {} : { from }),
+      ...(life && begun !== undefined ? { life: addSpan(begun, life) } : {}), ...(span ? { span, how: own ? ('own' as const) : ('file' as const) } : {}), ...(from === undefined ? {} : { from }), ...(last ? { last } : {}), ...(deeded === undefined ? {} : { deeded: true as const }),
       docs: docs.filter((d) => filled(d.name) || filled(d.url)), unread,
     };
-    const lacks: Record<Need, boolean> = { maker: !row.maker, model: !row.model && !row.article, serial: !row.serial, installed: since === undefined, end: end === undefined, life: !life, cycle: !span, docs: !row.docs.length };
-    return { ...row, over, missing: NEEDS.filter((n) => book.needs.has(n) && lacks[n]) };
+    const lacks: Record<Need, boolean> = { maker: !row.maker, model: !row.model && !row.article, serial: !row.serial, installed: begun === undefined, end: end === undefined, life: !life, cycle: !span, docs: !row.docs.length };
+    return [at, { ...row, over, missing: NEEDS.filter((n) => book.needs.has(n) && lacks[n]) }];
   });
+  const assets = all.map(([, a]) => a);
+  const rowOf = new Map(all);
   const kinds = new Map<Kind, Asset[]>();
   for (const a of assets) (kinds.get(a.thing.kind) ?? kinds.set(a.thing.kind, []).get(a.thing.kind)!).push(a);
 
   const dues = new Map<string, Due>();
-  const put = (what: What, a: Asset, days: readonly Day[]): void => {
+  const late = new Map<string, Due>();
+  const put = (what: What, a: Asset | undefined, days: readonly Day[], job?: Job): void => {
     const by = new Map<string, Day[]>();
-    for (const d of days) (by.get(monthOf(d)) ?? by.set(monthOf(d), []).get(monthOf(d))!).push(d);
+    // 밀린 것은 달로 나누지 않는다
+    for (const d of days) ((m) => (by.get(m) ?? by.set(m, []).get(m)!).push(d))(d < day ? '' : monthOf(d));
     for (const [month, l] of by) {
-      const key = JSON.stringify([month, what, a.thing.floor?.key ?? '', a.thing.rooms, a.thing.kind.key, l]);
-      (dues.get(key) ?? dues.set(key, { month, what, days: l, items: [] }).get(key)!).items.push(a);
+      const to = month ? dues : late;
+      const key = JSON.stringify([month, what, job?.guid ?? '', a?.thing.floor?.key ?? '', a?.thing.rooms ?? [], a?.thing.kind.key ?? '', l]);
+      const own = to.get(key) ?? to.set(key, { month, what, days: l, items: [], ...(job ? { job } : {}) }).get(key)!;
+      if (a) own.items.push(a);
     }
   };
-  let [ended, adrift] = [0, 0];
+  let [ended, adrift, stale, blind] = [0, 0, 0, 0];
   for (const a of assets) {
-    if (a.span && a.from !== undefined) put('check', a, datesIn(a.from, a.span, day, until));
+    // 시작한 날보다 앞의 기록은 갈기 전의 기기의 것이다
+    const last = a.last && (a.from === undefined || a.last.day >= a.from) ? a.last.day : undefined;
+    if (a.span && last !== undefined) put('check', a, dueAfter(log.base === 'done' ? last : (a.from ?? last), a.span, last, until));
+    else if (a.span && a.from !== undefined) put('check', a, datesIn(a.from, a.span, day, until));
     else if (a.span) adrift++;
+    if (a.span) a.last ? last === undefined && stale++ : blind++;
     if (a.end !== undefined) a.end < day ? ended++ : a.end < until && put('warranty', a, [a.end]);
     if (a.life !== undefined && a.life >= day && a.life < until) put('life', a, [a.life]);
   }
+  for (const job of site.jobs) {
+    const { every, start, done: over } = job;
+    if (job.odd || (every ? start === undefined && !fixedDays(every) : start === undefined || over !== undefined)) continue;
+    const daysFor = (last: Day | undefined): Day[] => {
+      if (!every) return last === undefined ? [start!] : [];
+      const seen = Math.max(last ?? -Infinity, over ?? -Infinity);
+      const list = repeatDays(every, start ?? Math.min(day, Number.isFinite(seen) ? seen : day), until);
+      return Number.isFinite(seen) ? undoneOf(every, list, seen) : list.filter((d) => d >= day);
+    };
+    const own = job.of.flatMap((i) => ((a) => (a ? [[i, a] as const] : []))(rowOf.get(i)));
+    // 기기에 잇지 않았거나 장부에 없는 요소의 일도 달력에는 있어야 한다
+    if (!job.of.length) put('job', undefined, daysFor(undefined), job);
+    for (const [i, a] of own) put('job', a, daysFor(done[i]!.get(job.guid)?.day), job);
+  }
   const rank = new Map(site.floors.map((f, i) => [f.key, i]));
-  const WHATS: readonly What[] = ['check', 'warranty', 'life'];
-  const place = ({ items: [a] }: Due): [number, number] => [rank.get(a!.thing.floor?.key ?? '') ?? Infinity, a!.thing.rooms[0] ?? Infinity];
-  const sorted = [...dues.values()].sort((p, q) => (p.month < q.month ? -1 : p.month > q.month ? 1 : ((a, b) => (a[0] === b[0] ? 0 : a[0] - b[0]) || (a[1] === b[1] ? 0 : a[1] - b[1]))(place(p), place(q)) || WHATS.indexOf(p.what) - WHATS.indexOf(q.what) || p.days[0]! - q.days[0]!));
-  return { site, book, day, until, assets, kinds: [...kinds].map(([kind, items]) => ({ kind, items })), dues: sorted, ended, adrift };
+  const WHATS: readonly What[] = ['check', 'job', 'warranty', 'life'];
+  const place = ({ items: [a] }: Due): [number, number] => [rank.get(a?.thing.floor?.key ?? '') ?? Infinity, a?.thing.rooms[0] ?? Infinity];
+  const order = (p: Due, q: Due): number => (p.month < q.month ? -1 : p.month > q.month ? 1 : ((a, b) => (a[0] === b[0] ? 0 : a[0] - b[0]) || (a[1] === b[1] ? 0 : a[1] - b[1]))(place(p), place(q)) || WHATS.indexOf(p.what) - WHATS.indexOf(q.what) || p.days[0]! - q.days[0]!);
+  const jobOf = new Map(site.jobs.map((j) => [j.guid, j]));
+  const visits = [...log.visits].sort((a, b) => b.day - a.day || (a.at < b.at ? 1 : -1)).flatMap((visit) => {
+    const items = [...new Set(visit.keys.flatMap((k) => ((i) => (i === undefined ? [] : (rowOf.get(i) ?? [])))(linked.of.get(k))))];
+    return items.length ? [{ visit, items, ...((j) => (j ? { job: j } : {}))(jobOf.get(visit.work)) }] : [];
+  });
+  return {
+    site, book, day, until, assets, kinds: [...kinds].map(([kind, items]) => ({ kind, items })), dues: [...dues.values()].sort(order), late: [...late.values()].sort((p, q) => p.days[0]! - q.days[0]! || order(p, q)),
+    ended, adrift, log: { visits, base: log.base, guessed: linked.guessed, lost: linked.lost, stale, blind },
+  };
 }

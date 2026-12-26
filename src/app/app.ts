@@ -418,10 +418,7 @@ export class IfcApp {
     this.rightPanel = h('aside', { class: 'panel right', 'aria-label': '정보' }, this.rightTabs.el);
     // 좁은 화면은 패널이 3D 보기를 덮으므로 처음에는 접어 둔다(도구 막대의 패널 단추로 연다)
     this.narrow = typeof matchMedia === 'function' ? matchMedia('(max-width: 759px)') : null;
-    if (this.narrow?.matches) {
-      this.showPanel('left', false);
-      this.showPanel('right', false);
-    }
+    if (this.narrow?.matches) this.fold();
     // 두 패널을 연 채 휴대폰을 세로로 돌리면 겹치므로 위에 놓이는 오른쪽만 남긴다(23차)
     this.narrow?.addEventListener?.('change', (e) => e.matches && !this.rightPanel.hidden && this.showPanel('left', false));
 
@@ -1427,18 +1424,19 @@ export class IfcApp {
     const v = this.viewer;
     if (!v) return void this.notify('info', label);
     if (storey !== undefined && this.planned !== storey) this.planStorey(storey);
-    this.wayLine = line;
-    this.wayFaces = faces;
-    this.restage(v);
+    this.lay(line, faces);
     // 층 평면이면 위에서 그 층 전체를, 아니면 길만
     if (this.planned !== null) this.cutter?.plan();
     else void v.fitItems([line.id]);
     this.notify('info', () => `${uiText(words[0])} ${label}`, { label: words[1], run: () => this.dropRoute() }, 12_000);
   }
   private dropRoute(): void {
-    if (!this.wayLine) return;
-    this.wayLine = null;
-    this.wayFaces = [];
+    if (this.wayLine) this.lay(null);
+  }
+  /** 장면에 더 얹는 선과 면을 바꾼다 */
+  private lay(line: LineSet3d | null, faces: readonly Mesh3d[] = []): void {
+    this.wayLine = line;
+    this.wayFaces = faces;
     if (this.viewer) this.restage(this.viewer);
   }
 
@@ -2026,6 +2024,7 @@ export class IfcApp {
           board('진도와 기성(PDF·DXF·CSV·XLSX)', 'progress'),
           board('현장 점검(PDF·DXF·CSV)', 'inspect'),
           board('준공 인수인계 장부(PDF·DXF·CSV·XLSX)', 'assets'),
+          board('해와 그늘(PDF·DXF·CSV·XLSX)', 'sun'),
           board('나가는 길 점검(PDF·DXF·CSV)', 'walks'),
           board('설계 점검표 저장(PDF·DXF·CSV)', 'checks'),
           board('속성 표 내고 넣기(XLSX·CSV)', 'cells'),
@@ -2454,9 +2453,7 @@ export class IfcApp {
       if (saved.via === 'cancelled') return;
       trackExport('dxf');
       this.notify('info', j.saved(out.counts));
-      if (out.counts.tight) this.notify('warn', dxf.tightText(out.counts.tight));
-      if (out.counts.split !== undefined) this.notify(out.counts.whole ? 'warn' : 'info', dxf.layersText(out.counts));
-      for (const [kind, text] of [...(out.counts.ceiling === undefined ? [] : dxf.ceilingText(out.counts.ceiling)), ...dxf.sizesText(out.counts, d.lengthUnit), ...dxf.overText(out.counts, over?.far ?? [])]) this.notify(kind, text);
+      for (const [kind, text] of dxf.savedNotes(out.counts, d.lengthUnit, over?.far)) this.notify(kind, text);
     } catch (e) {
       if (model === this.model) this.notify('error', () => saveErrorText(e));
     }
@@ -2490,7 +2487,7 @@ export class IfcApp {
     const { vis, client } = this;
     try {
       const [open, shown] = await (await import('./boards')).boardOf(which);
-      if (alive()) await open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: (this.boards[which] ??= {}), past: this.pastReader(), making: (text, run) => this.making(text, run), turn: this.cutter?.turned ?? 0, narrow: !!vis.isolated && this.storeyOnly === null, route: (r) => this.showRoute(r), show: (ids) => this.isolate(ids, shown, ids), edit: (cmd) => this.edit(cmd), chosen: () => ({ picked: [...this.selected], found: this.search?.ids, odd: this.idsPanel?.odd }), stage: { box: this.viewHost.parentElement!, redraw: () => this.visChanged(), clear: () => (this.clearColors(), this.leavePlan([])), fit: (ids) => this.fitTo(ids), hear: (f) => ((this.heard = f), () => (this.heard = null)), pick: (...ids) => this.select(ids), project: (p) => this.viewer?.project(p), fold: () => (this.showPanel('left', false), this.showPanel('right', false)), floor: (id, plan) => (plan ? this.planStorey(id) : (this.planned !== null && this.planStorey(null), this.onlyStorey(id))) }, issues: async (l, by) => ((p) => (p ? (this.openIssueTab(), p.addMany(l, by)) : 0))(await this.issues()) });
+      if (alive()) await open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: (this.boards[which] ??= {}), past: this.pastReader(), making: (text, run) => this.making(text, run), turn: this.cutter?.turned ?? 0, narrow: !!vis.isolated && this.storeyOnly === null, route: (r) => this.showRoute(r), show: (ids) => this.isolate(ids, shown, ids), edit: (cmd) => this.edit(cmd), chosen: () => ({ picked: [...this.selected], found: this.search?.ids, odd: this.idsPanel?.odd }), stage: { box: this.viewHost.parentElement!, redraw: () => this.visChanged(), clear: () => (this.clearColors(), this.leavePlan([])), fit: (ids) => this.fitTo(ids), hear: (f) => ((this.heard = f), () => (this.heard = null)), pick: (...ids) => this.select(ids), project: (p) => this.viewer?.project(p), fold: () => this.fold(), extra: (l) => this.lay(null, l), floor: (id, plan) => (plan ? this.planStorey(id) : (this.planned !== null && this.planStorey(null), this.onlyStorey(id))) }, issues: async (l, by) => ((p) => (p ? (this.openIssueTab(), p.addMany(l, by)) : 0))(await this.issues()) });
     } catch (e) {
       if (alive()) this.notify('error', () => saveErrorText(e));
     }
@@ -2809,6 +2806,10 @@ export class IfcApp {
     if (on && this.narrow?.matches) this.showPanel(side === 'left' ? 'right' : 'left', false);
   }
 
+  private fold(): void {
+    this.showPanel('left', false);
+    this.showPanel('right', false);
+  }
   private showPanel(side: 'left' | 'right', on: boolean): void {
     (side === 'left' ? this.leftPanel : this.rightPanel).hidden = !on;
     setPressed(side === 'left' ? this.btn.left : this.btn.right, on);

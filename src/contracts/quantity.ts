@@ -415,10 +415,58 @@ export interface AssetFact {
   said: Partial<Record<AssetField, AssetSaid>>;
   docs?: AssetDoc[];
 }
+/** 되풀이(112차 — IfcRecurrencePattern): 몇 단위마다, 달의 며칠들 · 요일들(1이 월요일) · 달들, 몇째 요일인지(음수는 끝에서), 몇 번 하고 마치는지 */
+export interface AssetRepeat {
+  unit: 'day' | 'week' | 'month' | 'year';
+  every: number;
+  days?: number[];
+  weekdays?: number[];
+  months?: number[];
+  nth?: number;
+  times?: number;
+}
+/** 파일에 적힌 유지 보수의 일(112차 — src/ifc/model/upkeep.ts). items는 장부에 드는 기기들, more는 장부에 없는 요소의 수. odd면 되풀이를 읽지 못했다 */
+export interface AssetJob {
+  guid: string;
+  name: string;
+  /** 위 일의 이름들(맨 위부터) */
+  path?: string[];
+  type: string;
+  items: ExpressId[];
+  more: number;
+  start?: string;
+  done?: string;
+  every?: AssetRepeat;
+  odd?: true;
+}
+/** 자산 대장의 줄(112차 — IfcAsset): 번호, 소유 · 사용 · 책임, 편입한 날, 값 넷(취득 · 지금 · 바꾸는 값 · 장부의 값) */
+export interface AssetDeed {
+  guid: string;
+  name: string;
+  number: string;
+  owner?: string;
+  user?: string;
+  keeper?: string;
+  since?: string;
+  costs: [bought: number | null, now: number | null, anew: number | null, book: number | null];
+  items: ExpressId[];
+  more: number;
+}
 export interface AssetList {
   assets: AssetFact[];
   /** 방을 묶은 존(IfcZone)의 이름과 방들 */
   zones: { name: string; rooms: ExpressId[] }[];
+  jobs: AssetJob[];
+  deeds: AssetDeed[];
+  /** 파일의 화폐(IfcMonetaryUnit). 자산이 없으면 빈 글 */
+  currency: string;
+}
+/** 대지에 적힌 자리(112차 — src/ifc/model/place.ts): 북과 동이 +인 도. mixed면 도 · 분 · 초의 부호가 섞여 있어 첫 수의 부호를 따랐다 */
+export interface SitePlace {
+  name: string;
+  lat?: number;
+  lon?: number;
+  mixed?: true;
 }
 /** 파일에 적힌 열의 값(104차 — src/ifc/model/thermal.ts): 재질마다의 열전도율(W/(m·K))과, 요소마다의 열관류율(W/(m²·K)) · 밖에 쓰는 것인지(IsExternal) */
 export interface ThermalFacts {
