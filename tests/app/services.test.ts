@@ -185,6 +185,13 @@ it('단위와 돌린 자리와 옛 판본이 달라도, 두 파일로 나눠 겹
   expect([two.twins, say(boardOf(two, first)).map((s) => s.replace(/ \|.*/, ''))]).toEqual([1, ['강관 · Ø114.3, 호칭 100 길이 3 겉넓이 1.0773', '배관 · 엘보 · Ø114.3 개수 1']]);
 });
 
+it('배치의 축에서 조금 비켜 놓인 가는 전선도 끝을 비스듬히 자른 만큼 길게 적지 않는다(100차)', async () => {
+  // 1350 mm에 20 mm 비켜 놓인 Ø10. 두 끝을 기울기 0.5와 0.7로 잘라 가장 먼 데까지는 1356이다
+  const one = await open([{ cls: 'CABLESEGMENT', path: [[0, 0, 2500], [1350, 20, 2500]], sec: { d: 10 }, by: 'sheet', sides: 12, skew: [0.5, 0.7], stuff: '동' }]);
+  const got = (await new Counted(hostOf(one)).services(() => false))!;
+  expect(got.parts.map((p) => Math.round(p.amounts.length! * 1e5) / 100)).toEqual([1350.15]);
+});
+
 it('단가를 넣으면 금액이 있고, 쪽마다 칸의 이름을 다시 적고, 앞 판과는 품목마다 늘고 준 것을 말한다', () => {
   const key = boardOf(found, o).rows.find((r) => r.svc!.nominal)!.key;
   const board = boardOf(found, o, book([[key, { by: 'length', price: 1000, waste: 10 }]], true));

@@ -157,7 +157,7 @@ interface Family {
   levels: Level[];
 }
 
-function axesOf(n: V3): [V3, V3] {
+export function axesOf(n: V3): [V3, V3] {
   const flat = Math.abs(n[2]) > Math.SQRT1_2;
   const u = flat ? unit([1 - n[0] * n[0], -n[0] * n[1], -n[0] * n[2]]) : unit([-n[1], n[0], 0]);
   const v = cross(n, u);

@@ -68,7 +68,7 @@ describe('방마다의 넓이와 둘레', () => {
     const [door, pass, side] = [0.9 * 2.1, 1.2 * 2.2, 20.6 * 2.4];
     expect(sizes(of('101'))).toEqual([26.32, 20.6, 18.5, 2.4, 2.4, side, side - 1.8 - door - pass, 26.32].map(round));
     expect(sizes(of('102'))).toEqual([21.28, 18.8, 16.7, 2.4, 2.4, 45.12, 45.12 - Math.PI / 4 - door - pass, 21.28].map(round));
-    expect(['101', '102'].map((no) => [[...of(no).marks].map(([k, n]) => `${k.mark} ${n}`), of(no).passes, of(no).open, of(no).off])).toEqual([[['D1 1', 'W1 1'], 1, 0, 0], [['D1 1', 'W2 1'], 1, 0, 0]]);
+    expect(['101', '102'].map((no) => [[...of(no).marks].map(([k, n]) => `${k.mark} ${n}`), of(no).passes, of(no).open, of(no).into + of(no).shy])).toEqual([[['D1 1', 'W1 1'], 1, 0, 0], [['D1 1', 'W2 1'], 1, 0, 0]]);
   });
 
   it('부분으로 나뉜 방은 부분만, 층의 연면적은 빼고 센다. 붙인 마감 요소가 방의 속성보다 먼저다', () => {
@@ -147,7 +147,7 @@ describe('방의 꼴(손셈)', () => {
   it('기운 천장은 그 면을 따라 재고, 바닥은 위에서 본 넓이다. 평면의 윤곽이 바닥보다 좁으면 그 넓이도 준다', () => {
     // 서쪽 0.6 m에서 동쪽 3.1 m로: 5 m에 2.5 m 오른다. 1.2 m 높이의 윤곽은 x = 1.2부터다
     const g = gauge(rect(0, 0, 5, 4), ([x]) => 0.6 + x / 2, [...THREE, wall(5, 5, -0.2, 5.2, 4.2)]);
-    expect([...sizes(g), round(g.contour!), g.off, g.open]).toEqual([20, 18, 18, 0.6, 3.1, round(2 * 9.25 + 2.4 + 12.4), round(2 * 9.25 + 2.4 + 12.4), round(20 * Math.sqrt(1.25)), 15.2, 0, 0]);
+    expect([...sizes(g), round(g.contour!), g.into + g.shy, g.open]).toEqual([20, 18, 18, 0.6, 3.1, round(2 * 9.25 + 2.4 + 12.4), round(2 * 9.25 + 2.4 + 12.4), round(20 * Math.sqrt(1.25)), 15.2, 0, 0]);
   });
 
   it('벽 없이 트인 변은 벽에서 빼고 길이를 준다. 그 위에 벽이 걸쳐 있으면 밑만 통로로 뺀다', () => {
@@ -192,10 +192,25 @@ describe('방의 꼴(손셈)', () => {
   });
 
   it('벽의 가운데 선까지 그린 방과 마감만큼 들인 방은 벽면과 얼마나 다른지 말한다. 벽의 속을 지나는 데는 트인 데가 아니다', () => {
-    const off = (d: number, walls: CutElement[]): number[] => ((g) => [round(g.off), round(g.open), round(g.around)])(gauge(rect(-d, -d, 5 + d, 4 + d), () => 2.5, walls));
+    const off = (d: number, walls: CutElement[]): number[] => ((g) => [round(g.into), round(g.shy), round(g.open), round(g.around)])(gauge(rect(-d, -d, 5 + d, 4 + d), () => 2.5, walls));
     const four = [...THREE, wall(5, 5, -0.2, 5.2, 4.2)];
-    expect([off(0, four), off(0.1, four), off(-0.02, four)]).toEqual([[0, 0, 18], [0.1, 0, 18.8], [-0.02, 0, 17.84]]);
+    expect([off(0, four), off(0.1, four), off(-0.02, four)]).toEqual([[0, 0, 0, 18], [0.1, 0, 0, 18.8], [0, 0.02, 0, 17.84]]);
     // 동쪽이 트였으면 두 옆벽의 속을 뺀 4 m
-    expect(off(0.1, [wall(2, -0.2, -0.2, 6, 0), wall(3, -0.2, 4, 6, 4.2), wall(4, -0.2, 0, 0, 4)])[1]).toBe(4);
+    expect(off(0.1, [wall(2, -0.2, -0.2, 6, 0), wall(3, -0.2, 4, 6, 4.2), wall(4, -0.2, 0, 0, 4)])[2]).toBe(4);
+  });
+
+  it('어느 변은 벽 속으로 들어가고 다른 변은 벽면에 못 미친 방은 둘 다 말한다. 이름이 다른 적힌 높이도 둘 다 적는다(100차)', () => {
+    // 서쪽은 0.1 m 들어가고 동쪽은 0.15 m 못 미친다. 다른 방은 들어가기만 한다
+    const four = [...THREE, wall(5, 5, -0.2, 5.2, 4.2)];
+    const both = gauge(rect(-0.1, 0, 4.85, 4), () => 2.5, four);
+    const deep = gauge(rect(-0.05, 0, 5, 4), () => 2.5, four);
+    expect([both, deep].map((g) => [round(g.into), round(g.shy)])).toEqual([[0.1, 0.15], [0.05, 0]]);
+    const room = (id: number, said: RoomFact['said'] = {}): RoomIn => ({ id, fact: { ...fact(id), said }, shape: null, floor: null });
+    const found = { area: { symbol: 'm²', toSI: 1 }, survey: { kinds: [] }, parted: 0, gross: 0, twins: 0, mute: [], rooms: [room(1, { height: [{ name: 'FinishCeilingHeight', value: 2.2 }, { name: 'Height', value: 2.8 }] }), room(2)], gauges: new Map([[1, both], [2, deep]]) } as unknown as RoomsFound;
+    const own = new RoomBoard(found, MM);
+    const [page] = toEnd(own.lay(BOARD_PEN, { w: own.width(BOARD_PEN), h: Infinity }))!;
+    const words = page!.signs![0]!.texts.map((t) => t.text).join(' ');
+    expect(['벽 속으로 100까지 들어감', '벽면에서 150까지 떨어짐', '파일 2200', '파일 2800', 'FinishCeilingHeight · Height'].filter((t) => !words.includes(t))).toEqual([]);
+    expect(roomsText(own.counts, found, MM).slice(1, 3).map((t) => t.split('. ')[0])).toEqual(['방 2개는 윤곽이 벽 속으로 들어갔습니다(가장 깊은 데 100 mm)', '방 1개는 윤곽이 벽면에 못 미칩니다(가장 먼 데 150 mm)']);
   });
 });

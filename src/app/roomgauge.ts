@@ -9,7 +9,7 @@
  *   곁에 벽이 하나도 없는 방(방만 든 파일)은 트인 데를 가를 수 없어 옆면을 모두 벽으로 센다(walled가 거짓)
  * - 문과 창: 개구부의 양쪽에서 가장 가까운 방의 면에 붙인다. 그 면에 비춘 개구부의 넓이를 벽에서 빼고, 겹친 것(겹벽의 두 개구부)은 한 번만 뺀다. 둥근 창은 둥근 넓이다(볼록한 둘레 — joinery.ts ringOf)
  *   좁은 틈 너머에 다른 벽이 있으면(ㄷ자 방의 두 날개 사이, 샤프트) 개구부의 뒤쪽에서 그 벽의 면이 가장 가깝다. 멀리(0.45 m 넘게) 있는 면은 그 자리가 정말 뚫렸는지 단면에서 보고, 앞쪽은 뚫렸는데 그 면은 막혔으면 뺀다(89차). 벽에서 얇게 나온 기둥의 앞면도 그렇게 본다
- * - 방의 윤곽이 벽면과 다르면(벽의 가운데 선까지 그린 파일 · 마감 두께만큼 들인 파일) 가장 크게 다른 거리를 준다. 벽면은 그 방의 바닥에서 1.2 m 높이의 단면이다.
+ * - 방의 윤곽이 벽면과 다르면(벽의 가운데 선까지 그린 파일 · 마감 두께만큼 들인 파일) 벽 속으로 가장 깊이 들어간 거리와 벽면에 가장 멀리 못 미친 거리를 따로 준다(100차 — 전에는 둘 가운데 큰 것 하나라 다른 것을 가렸다). 벽면은 그 방의 바닥에서 1.2 m 높이의 단면이다.
  *   창턱이나 문의 위가 꼭 단면의 높이이면 벽은 뚫리고 개구부는 걸리지 않아 어긋나므로, 단면을 1.3 mm 위에서 자른다(82차 검토)
  * - 일의 양: 방마다 삼각형의 수 × 면의 수(많아야 몇십), 개구부마다 그 둘레의 면의 수, 단면은 바닥과 천장의 높이마다, 트인 구간이 있으면 그 자리의 천장마다 한 번(벽의 수). 1 mm 안에서 같은 높이는 나눠 쓴다
  */
@@ -62,13 +62,13 @@ export interface RoomGauge {
   passes: number;
   /** 유리벽의 넓이(net에서 뺀 것) */
   glass: number;
-  /** 벽이 없는 변의 길이와, 윤곽이 벽면과 가장 크게 다른 거리(윤곽이 벽 속으로 들어갔으면 +, 벽면에 못 미치면 -). 곁에 벽이 없으면 walled가 거짓 */
+  /** 벽이 없는 변의 길이. 곁에 벽이 없으면 walled가 거짓 */
   open: number;
   /** 천장에 닿지 않는 벽의 길이(82차 검토) */
   short: number;
-  off: number;
-  /** 윤곽이 벽 속으로 가장 깊이 들어간 거리: 다른 변이 벽면에 그만큼 못 미치면 off만으로는 알 수 없다(99차 검토) */
+  /** 윤곽이 벽 속으로 가장 깊이 들어간 거리와, 벽면에 가장 멀리 못 미친 거리. 변마다 달라 둘 다 있을 수 있다 */
   into: number;
+  shy: number;
   walled: boolean;
   /** 굽은 벽이 있어 둥근 데를 토막으로 나눈 만큼 작게 잰 것 */
   bent: boolean;
@@ -233,7 +233,7 @@ function facesOf({ shape, floor }: RoomIn): Work | null {
   }).filter((t) => Math.hypot(...t.m) > 1e-10);
   if (!all.length) return null;
   if (volume < 0) for (const t of all) (t.m = t.m.map((v) => -v) as V3), t.p.reverse();
-  const gauge: RoomGauge = { floor: 0, around: 0, skirt: 0, low: 0, high: 0, gross: 0, net: 0, ceiling: 0, marks: new Map(), passes: 0, glass: 0, open: 0, short: 0, off: 0, into: 0, walled: false, bent: false };
+  const gauge: RoomGauge = { floor: 0, around: 0, skirt: 0, low: 0, high: 0, gross: 0, net: 0, ceiling: 0, marks: new Map(), passes: 0, glass: 0, open: 0, short: 0, into: 0, shy: 0, walled: false, bent: false };
   const ground: P2[][] = [];
   const work: Work = { gauge, faces: [], ground, base: Infinity, top: -Infinity };
   const levels: { z: number; area: number }[] = [];
@@ -536,7 +536,7 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
       ] });
     }
     gauge.walled = looked.some((l) => l.views.some((v) => v.cover.length > 0));
-    let [most, into] = [0, 0];
+    let [into, shy] = [0, 0];
     for (const { f, views } of looked) {
       if (!gauge.walled) break;
       const whole = lengthOf(views.flatMap((v) => v.spans));
@@ -548,8 +548,8 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
           const next = minus(rest, [c.span]);
           const long = lengthOf(rest) - lengthOf(next);
           if (long >= 0.3 || long > whole / 2) {
-            if (Math.abs(c.d) > Math.abs(most)) most = -c.d;
             into = Math.max(into, -c.d);
+            shy = Math.max(shy, c.d);
           }
           rest = next;
           if (long && !/Proxy/.test(c.from.layer) && !f.walls.includes(c.from.id)) f.walls.push(c.from.id);
@@ -624,8 +624,8 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
         }
       }
     }
-    gauge.off = Math.abs(most) > OFF ? most : 0;
     gauge.into = into > OFF ? into : 0;
+    gauge.shy = shy > OFF ? shy : 0;
     gauge.skirt = gauge.around;
     for (const f of work.faces) {
       if (!f.wall) continue;

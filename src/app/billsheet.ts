@@ -9,7 +9,7 @@
  * - 끝에 서로 겹쳐 한쪽에서 뺀 부피를 번호의 짝마다 적는다. 표들의 부피를 그대로 더한 것에서 그만큼과 공기층을 빼면 이 표의 부피다
  */
 import type { BillFound } from './billjobs';
-import { billRows, costIn, costOf, heftOff, SKIPS, unitsOf, type BillLine, type BillRow, type Cost, type Group, type Ledger, type Measure, type Skip, type Units } from './bill';
+import { billRows, costIn, costOf, heftOff, SKIPS, skipsOf, unitsOf, type BillLine, type BillRow, type Cost, type Group, type Ledger, type Measure, type Skip, type Units } from './bill';
 import { DIM } from './chains';
 import { sayer } from './footinch';
 import { coordDecimals } from './dxf';
@@ -31,6 +31,7 @@ const WIDTHS: Partial<Record<Key, readonly [number, number]>> = { name: [24, 8],
 export const MEASURE_NAMES: Readonly<Record<Measure, string>> = { volume: '부피', area: '넓이', length: '길이', weight: '무게', count: '개수' };
 /** 금액의 칸에 적을 까닭과, 합계에 넣지 않은 재료의 이름들 앞에 적을 말(사전 열쇠) */
 const SKIPPED: Readonly<Record<Skip, string>> = { price: '값 없음', measure: '재지 못함', density: '밀도 없음', currency: '화폐가 다름' };
+const skippedIn = (row: BillRow): string => skipsOf(row).map((k) => uiText(SKIPPED[k])).join(' · ');
 const skipText = (skip: Skip, n: string): string => uiText(skip === 'price' ? `합계에 넣지 않음 - 단가를 넣지 않은 것 ${n}가지:` : skip === 'measure' ? `합계에 넣지 않음 - 단가를 매길 것을 재지 못한 것 ${n}가지:` : skip === 'density' ? `합계에 넣지 않음 - 무게에 매겼지만 밀도를 모르는 것 ${n}가지:` : `합계에 넣지 않음 - 단가의 화폐가 다른 것 ${n}가지:`);
 /** 한 줄에 적을 이름의 수: 재료가 아주 많아도 줄 하나가 쪽을 넘지 않게 */
 const NAMES = 24;
@@ -101,7 +102,7 @@ export abstract class ListBoard<F extends ListFound = ListFound> {
     const order = new Intl.Collator('ko', { numeric: true });
     this.rows = this.trades ? [...rows].sort((a, b) => Number(!a.trade) - Number(!b.trade) || order.compare(a.trade ?? '', b.trade ?? '')) : rows;
     const cost = { ...costOf(this.rows), ...withTax(costOf(this.rows).sum, cash) };
-    const skipped = (k: Skip): number => (cost.priced ? this.rows.filter((r) => r.skip === k).length : 0);
+    const skipped = (k: Skip): number => (cost.priced ? this.rows.filter((r) => skipsOf(r).includes(k)).length : 0);
     this.counts = { stuffs: this.rows.filter((r) => r.group !== 'joinery').length, joinery: this.rows.filter((r) => r.group === 'joinery').length, ...cost, missed: this.rows.filter((r) => r.miss.length).length, skips: { price: skipped('price'), measure: skipped('measure'), density: skipped('density'), currency: skipped('currency') }, short: this.rows.filter((r) => r.short).length, heavy: this.rows.filter(heftOff).length };
     if (cost.priced) this.gather();
     let group: string | undefined;
@@ -161,7 +162,7 @@ export abstract class ListBoard<F extends ListFound = ListFound> {
   private leftOut(): [text: string, names: string[]][] {
     const of = (l: readonly BillRow[]): string[] => l.map((r) => this.nameOf(r));
     const short = this.rows.filter((r) => r.short);
-    return [...SKIPS.flatMap((k): [string, string[]][] => ((l) => (l.length ? [[skipText(k, fmtCount(l.length)), of(l)]] : []))(this.rows.filter((r) => r.skip === k))), ...(short.length ? [[uiText(`금액이 모자랄 수 있음 - 일부 요소를 재지 못한 것 ${fmtCount(short.length)}가지:`), of(short)] as [string, string[]]] : [])];
+    return [...SKIPS.flatMap((k): [string, string[]][] => ((l) => (l.length ? [[skipText(k, fmtCount(l.length)), of(l)]] : []))(this.rows.filter((r) => skipsOf(r).includes(k)))), ...(short.length ? [[uiText(`금액이 모자랄 수 있음 - 일부 요소를 재지 못한 것 ${fmtCount(short.length)}가지:`), of(short)] as [string, string[]]] : [])];
   }
   /** 금액의 모음: 표의 맨 앞에 */
   private gather(): void {
@@ -259,13 +260,13 @@ export abstract class ListBoard<F extends ListFound = ListFound> {
   private put(row: BillRow): void {
     const note = this.noteOf(row);
     const { cash } = this;
-    const blank = this.counts.priced > 0 && row.skip;
+    const blank = this.counts.priced > 0 && skippedIn(row);
     // 단가의 단위가 파일의 것과 다르면 할증한 양에도 단위를 적는다
     const own = ({ per }: Cost, m: Measure): string => (per.symbol === this.units[m].symbol ? '' : ` ${this.perOf({ per })}`);
     const cost = ({ cost: c, measure }: BillLine): Row['cells'] => (c ? { waste: `${fmtNum(c.waste)}%`, with: `${c.with}${own(c, measure)}`, price: `${priceText(c.price, cash)}/${this.perOf(c)}`, amount: money(c.amount, cash) } : {});
-    if (!row.lines.length) this.lines.push({ kind: 'line', row, cells: { name: this.nameOf(row), note, ...(blank ? { amount: uiText(SKIPPED[blank]) } : {}) } });
+    if (!row.lines.length) this.lines.push({ kind: 'line', row, cells: { name: this.nameOf(row), note, ...(blank ? { amount: blank } : {}) } });
     row.lines.forEach((l, i) => {
-      this.lines.push({ kind: 'line', row, cells: { name: i ? '' : this.nameOf(row), kind: this.kindOf(l.measure), total: String(l.total), ...cost(l), ...(blank && !i ? { amount: uiText(SKIPPED[blank]) } : {}), ...(i ? {} : { note }) }, from: l.from.map((f) => this.pairOf(f.mark, f.value)) });
+      this.lines.push({ kind: 'line', row, cells: { name: i ? '' : this.nameOf(row), kind: this.kindOf(l.measure), total: String(l.total), ...cost(l), ...(blank && !i ? { amount: blank } : {}), ...(i ? {} : { note }) }, from: l.from.map((f) => this.pairOf(f.mark, f.value)) });
       if (!this.floors || !this.found.floors.length) return;
       for (const [key, v] of l.floors) this.lines.push({ kind: 'floor', row, of: this.kindOf(l.measure), cells: { name: this.floorName(key), total: String(v), ...((x) => (x ? { with: `${x.with}${own(l.cost!, l.measure)}`, amount: money(x.amount, cash) } : {}))(l.cost?.floors?.get(key)) }, from: l.from.flatMap((f) => ((q) => (q === undefined ? [] : [this.pairOf(f.mark, q)]))(f.floors.get(key))) });
     });
@@ -398,11 +399,11 @@ export abstract class ListBoard<F extends ListFound = ListFound> {
       const name = this.nameOf(row);
       const note = this.noteOf(row);
       const more = this.extra?.of(row) ?? [];
-      if (!row.lines.length) out.push([this.wordOf(row.group), name, '', '', null, '', '', '', null, null, null, priced && row.skip ? u(SKIPPED[row.skip]) : null, note, ...four(row), ...more]);
+      if (!row.lines.length) out.push([this.wordOf(row.group), name, '', '', null, '', '', '', null, null, null, priced && row.skip ? skippedIn(row) : null, note, ...four(row), ...more]);
       row.lines.forEach((l, i) => {
         const [kind, unit] = [this.calledOf(l.measure), l.measure === 'count' ? u('개') : this.units[l.measure].symbol];
         const { cost } = l;
-        out.push([this.wordOf(row.group), name, kind, unit, l.total, '', '', l.from.map((f) => this.pairOf(f.mark, f.value)).join(' + '), cost?.waste ?? null, cost?.with ?? null, cost?.price ?? null, cost?.amount ?? (priced && !i && row.skip ? u(SKIPPED[row.skip]) : null), i ? '' : note, ...four(row, cost), ...more]);
+        out.push([this.wordOf(row.group), name, kind, unit, l.total, '', '', l.from.map((f) => this.pairOf(f.mark, f.value)).join(' + '), cost?.waste ?? null, cost?.with ?? null, cost?.price ?? null, cost?.amount ?? (priced && !i && row.skip ? skippedIn(row) : null), i ? '' : note, ...four(row, cost), ...more]);
         for (const [key, v] of l.floors) ((x) => out.push([u('층마다'), name, kind, unit, v, '', this.floorName(key), '', x ? cost!.waste : null, x?.with ?? null, x ? cost!.price : null, x?.amount ?? null, '', ...four(row, x && cost), ...more]))(cost?.floors?.get(key));
         for (const f of l.from) for (const [key, v] of f.floors) out.push([this.title('each'), name, kind, unit, v, this.markOf(f.mark), this.floorName(key), '', null, null, null, null, '', ...four(row), ...more]);
       });

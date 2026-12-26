@@ -36,10 +36,12 @@ import { servicesMade } from './servicedlg';
 import { walksBound } from './walkdlg';
 import { checksBound } from './checkdlg';
 import type { CheckSet } from './checkbook';
+import type { HoleSet } from './holebook';
 import type { WalkSet } from './walkbook';
 import { blankLeaf, type ChangeItem, type ChangeSheet } from './changesheet';
 import { keptIn, type GroupRoom } from './areagroups';
 import { framesMade } from './framedlg';
+import { holesBound } from './holedlg';
 import { interiorsMade } from './interiordlg';
 import { entryKey } from './bill';
 import type { PriceBook } from './billprices';
@@ -50,6 +52,7 @@ import type { Revision } from './revision';
 /** 넣을 수 있는 표들: 도면 번호와 이름(사전의 열쇠), 축척이 있는지, 처음에 꺼 둘지. 전개도(89차)는 표처럼 제 축척으로 여러 장에 나눠 담는다 */
 export const TABLES: readonly { which: Which; no: string; name: string; scaled: boolean; off?: true }[] = [
   { which: 'interiors', no: 'A-401', name: '전개도', scaled: true, off: true },
+  { which: 'holes', no: 'A-402', name: '구멍 도면', scaled: true, off: true },
   { which: 'stairs', no: 'A-501', name: '계단 상세도', scaled: true, off: true },
   { which: 'joinery', no: 'A-601', name: '창호표', scaled: true },
   { which: 'rooms', no: 'A-602', name: '방 마감표', scaled: false },
@@ -118,6 +121,8 @@ export interface SetValues {
   walk?: WalkSet;
   /** 설계 점검의 한계들(97차) */
   checks?: CheckSet;
+  /** 구멍 도면의 여유와 묶는 거리와 한계(100차) */
+  holes?: HoleSet;
   /** 방의 [층 · 번호 · 이름]과 묶음 */
   groups?: readonly (readonly [spot: string, group: string])[];
 }
@@ -212,9 +217,10 @@ export class DrawSet {
     this.unused.clear();
     this.counted.walkSet = values.walk;
     this.counted.checkSet = values.checks;
+    this.counted.holeSet = values.holes;
     this.counted.prices = values.prices;
     this.compared.clear();
-    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks'] as const) {
+    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks', 'holes'] as const) {
       this.made.delete(which);
       for (const key of [...this.laid.keys()]) if (key.startsWith(`${which} `)) this.laid.delete(key);
     }
@@ -252,7 +258,7 @@ export class DrawSet {
     const known = this.made.get(which);
     if (known) return known;
     const made =
-      which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.bill(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host.over, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
+      which === 'holes' ? await holesBound(counted, unit, host.over, stopped) : which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.bill(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host.over, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
     // 그만둔 것은 기억하지 않는다
     if (stopped()) return null;
     if (which === 'bill' || which === 'services') this.priced(which, made as ReturnType<typeof billMade>);

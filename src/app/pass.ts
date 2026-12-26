@@ -363,28 +363,42 @@ export function levelOf(floors: Site['floors'], tree: ClashFile['tree'] | null, 
 
 /** 가장 가까운 이름 있는 축과, 그와 나란하지 않은(30° 넘게 어긋난) 축 가운데 가장 가까운 것. 고르기는 그려진 선까지로, 거리는 곧은 축이면 늘인 선에 수직으로 */
 export function nearAxes(axes: Site['axes'], p: ArrayLike<number>): Near[] {
-  const list = axes.flatMap(({ tag, points: q }) => {
+  const list = axesBy(axes, p);
+  const [one] = list;
+  const two = one && list.find((x) => Math.abs(x.dir[0] * one.dir[1] - x.dir[1] * one.dir[0]) > 0.5);
+  return [one, two].flatMap((x) => (x ? [{ tag: x.tag, far: x.far }] : []));
+}
+/** 이름 있는 축들을 그려진 선이 가까운 것부터(100차 구멍 도면과 나눠 쓴다). foot은 거리 far를 잰 축 위의 점, dir은 거기서 축의 방향, line은 곧은 축인지, i는 받은 차례 */
+export function axesBy(axes: Site['axes'], p: ArrayLike<number>): (Near & { i: number; d: number; foot: [number, number]; dir: [number, number]; line: boolean })[] {
+  const list = axes.flatMap(({ tag, points: q }, n) => {
     if (!tag.trim() || q.length < 6) return [];
-    let best = { d: Infinity, far: 0, dir: [1, 0] as [number, number] };
+    const line = q.length === 6;
+    let best = { d: Infinity, far: 0, dir: [1, 0] as [number, number], foot: [0, 0] as [number, number] };
     for (let i = 0; i + 5 < q.length; i += 3) {
       const [x, y] = [q[i + 3]! - q[i]!, q[i + 4]! - q[i + 1]!];
       const l = Math.hypot(x, y);
       if (!l) continue;
       const [a, b] = [p[0]! - q[i]!, p[1]! - q[i + 1]!];
-      const f = Math.min(1, Math.max(0, (a * x + b * y) / (l * l)));
+      const along = (a * x + b * y) / (l * l);
+      const f = Math.min(1, Math.max(0, along));
       const d = Math.hypot(a - x * f, b - y * f);
-      if (d < best.d) best = { d, far: q.length === 6 ? Math.abs(a * y - b * x) / l : d, dir: [x / l, y / l] };
+      const g = line ? along : f;
+      if (d < best.d) best = { d, far: line ? Math.abs(a * y - b * x) / l : d, dir: [x / l, y / l], foot: [q[i]! + x * g, q[i + 1]! + y * g] };
     }
-    return Number.isFinite(best.d) ? [{ tag, ...best }] : [];
+    return Number.isFinite(best.d) ? [{ i: n, tag, line, ...best }] : [];
   });
-  list.sort((a, b) => a.d - b.d);
-  const [one] = list;
-  const two = one && list.find((x) => Math.abs(x.dir[0] * one.dir[1] - x.dir[1] * one.dir[0]) > 0.5);
-  return [one, two].flatMap((x) => (x ? [{ tag: x.tag, far: x.far }] : []));
+  return list.sort((a, b) => a.d - b.d);
 }
 
 /** 관계를 묻고, 화면을 쉬게 하며 끝까지 찾는다. 멈추면 null */
 export async function runPasses(files: readonly ClashFile[], ask: PassAsk, progress: (f: number) => void, stopped: () => boolean): Promise<PassResult | null> {
+  const got = await askTies(files, stopped);
+  if (!got) return null;
+  let f = 0;
+  return inTurns(findPasses(files, got.parts, got.tied, got.kinds, ask, (v) => (f = v)), () => progress(f), stopped);
+}
+/** 견줄 파일마다의 그물과, 요소의 갈래와 관계. 멈추면 null */
+export async function askTies(files: readonly ClashFile[], stopped: () => boolean): Promise<{ parts: Part[][]; tied: (TieData | null)[]; kinds: Map<ExpressId, number>[] } | null> {
   const tied: (TieData | null)[] = [];
   const kinds: Map<ExpressId, number>[] = [];
   const parts = files.map(partsOf);
@@ -402,8 +416,7 @@ export async function runPasses(files: readonly ClashFile[], ask: PassAsk, progr
     tied.push(got);
     kinds.push(new Map(got ? Array.from(asked, (id, k) => [id, got.kind[k]!]) : []));
   }
-  let f = 0;
-  return inTurns(findPasses(files, parts, tied, kinds, ask, (v) => (f = v)), () => progress(f), stopped);
+  return { parts, tied, kinds };
 }
 
 // ───────────────────────── 글과 표 ─────────────────────────

@@ -21,6 +21,10 @@ import { decksMade } from './deckdlg';
 import { servicesMade } from './servicedlg';
 import { pacer, type DrawingCounts } from './dxf';
 import { framesMade } from './framedlg';
+import { readHoles } from './holebook';
+import { holesMade } from './holedlg';
+import type { HoleItem } from './holegauge';
+import { pipesIn, type HoleBoard } from './holesheet';
 import type { WallView } from './interior';
 import { viewKey } from './interiorsheet';
 import type { Placed } from './joinerydlg';
@@ -40,7 +44,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -128,6 +132,12 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const set = counted.checkSet ?? readChecks();
     return checkDiff(await both((c) => c.checks(stopped, set.through, true)), set, unit, pairs);
   }
+  if (which === 'holes') {
+    // 두 판에 같은 여유와 묶는 거리를 쓴다
+    const set = counted.holeSet ?? readHoles();
+    const got = await both(async (c, h) => ((m) => m && { board: 'why' in m ? null : m.board })(await holesMade(await c.holes(stopped), unit, set, h.over, stopped)));
+    return got && holeDiff(got[0].board, got[1].board, pairs);
+  }
   const got = await both((c) => c.interiors(stopped));
   if (!got) return null;
   const views: NonNullable<Compared['views']> = new Map();
@@ -140,6 +150,34 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     }
   }
   return { changes: [], renamed: [], views };
+}
+
+/** 구멍 도면(100차): 같은 부재를 같은 관이 지나는 구멍끼리, 여럿이면 가까운 것끼리 견준다. 그림마다 달라진 구멍을 한 줄에 적는다. 번호만 밀린 것은 달라진 것이 아니다 */
+function holeDiff(now: HoleBoard | null, was: HoleBoard | null, pairs: ReadonlyMap<ExpressId, ExpressId>): Compared {
+  const said = (b: HoleBoard, x: HoleItem): [name: string, value: string][] => [['구멍 크기', b.sizeOf(x)], ['자리', b.placeOf(x).join(' · ')], ...(x.slab ? [] : [['층 바닥에서 가운데', b.level(x.mid)] as [string, string]]), ['구멍 상태', b.stateOf(x)]];
+  const key = (part: ExpressId | undefined, runs: readonly (ExpressId | undefined)[]): string => `${part ?? ''}|${[...runs].map((r) => r ?? 0).sort((a, b) => a - b).join()}`;
+  const old = new Map<string, HoleItem[]>();
+  for (const x of was?.made.items ?? []) ((k) => old.get(k)?.push(x) ?? old.set(k, [x]))(key(x.member, pipesIn(was!.found, x)));
+  const cells = new Map<string, { what: string; list: string[] }>();
+  const put = (x: HoleItem, text: string): void => {
+    const cell = x.cell.startsWith('plan') ? now!.planName(now!.made.plans.find((p) => `plan ${p.key}` === x.cell)!) : now!.titleOf(now!.made.views.find((v) => v.no === x.cell)!);
+    (cells.get(x.cell) ?? cells.set(x.cell, { what: cell, list: [] }).get(x.cell)!).list.push(text);
+  };
+  const left = new Set(was?.made.items);
+  const far = (a: HoleItem, b: HoleItem): number => Math.hypot(...a.at.map((v, k) => v - b.at[k]!));
+  for (const x of now?.made.items ?? []) {
+    const own = (old.get(key(pairs.get(x.member), pipesIn(now!.found, x).map((id) => pairs.get(id)))) ?? []).filter((y) => left.has(y)).sort((a, b) => far(x, a) - far(x, b))[0];
+    if (!own) {
+      put(x, `${x.no} ${uiText('더해진 것')}: ${now!.sizeOf(x)}`);
+      continue;
+    }
+    left.delete(own);
+    const [a, b] = [said(was!, own), said(now!, x)];
+    const list = b.flatMap(([name, v], i) => (a[i]?.[1] === v ? [] : [`${uiText(name)} ${a[i]?.[1] || '-'} → ${v || '-'}`]));
+    if (list.length) put(x, `${x.no} ${list.join(', ')}`);
+  }
+  const gone = [...left].map((x) => ({ what: `${uiText('빠진 구멍')} ${[x.floor?.name, was!.whereOf(x)].filter(Boolean).join(' · ')}`, how: [was!.sizeOf(x), ...was!.placeOf(x), ...(x.slab ? [] : [`${uiText('층 바닥에서 가운데')} ${was!.level(x.mid)}`])].join(' · ') }));
+  return { changes: [...[...cells].map(([k, { what, list }]) => ({ key: k, what, how: list.join(' · ') })), ...gone], renamed: [] };
 }
 
 /** 설계 점검표(97차): 층마다 한 칸이다. 새로 넘은 것과 풀린 것, 그 밖에 값이 달라진 것을 그 층의 줄에 적는다. 나가는 길은 두 판 모두 파일에서 안 목적지로 본다 */

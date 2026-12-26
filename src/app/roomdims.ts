@@ -158,7 +158,8 @@ export function* roomDims(plan: PlanCut, read: Walls | null, spaces: readonly Ro
         taken.line(point(way, spot.a, spot.v), point(way, spot.b, spot.v));
         if (!unit.space) continue;
         const over = across(turned(unit.space.region.flatMap((p) => around(metre(p))), way.u, way.up), spot.v);
-        if (over) off = Math.max(off, Math.abs(over[1] - over[0] - (spot.b - spot.a)));
+        // 끝마다 본다: 한쪽은 벽 속으로 들어가고 다른 쪽은 그만큼 못 미치면 폭의 차이로는 보이지 않는다(100차)
+        if (over) off = Math.max(off, Math.abs(over[1] - over[0] - (spot.b - spot.a)), Math.abs(over[0] - spot.a), Math.abs(over[1] - spot.b));
       }
       if (off > OFF) counts.off++, (counts.most = Math.max(counts.most, off));
       counts.values += put.length;

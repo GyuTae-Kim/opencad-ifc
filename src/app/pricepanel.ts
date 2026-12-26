@@ -5,6 +5,7 @@
  * - 쓰는 동안에도 셈하고, 잘못은 칸을 마칠 때 말한다. 고친 줄은 장부의 맨 뒤로 간다(오래전 것부터 버린다)
  * - 이름이 비슷한 재료가 장부에 있으면 같은 재료인지 묻는다. 스스로 잇지 않는다. 같다고 하면 장부의 줄 하나를 함께 쓰고, 표에서는 저마다의 이름으로 남는다
  * - 받은 장부가 이미 있는 줄과 다르면 바꿀지 묻는다. 묻는 동안에는 없던 줄도 넣지 않는다
+ * - 이 파일에 없는 재료의 줄도 펼쳐 보고 고치고 지운다(100차 — 전에는 CSV로만). 이름의 차례이고, 펼칠 때 100줄씩 그린다. 지운 것은 창을 닫기 전에 되돌릴 수 있다
  */
 import type { ExpressId } from '../contracts';
 import { entryKey, TON, type BillRow, type Measure, type Per, type Price } from './bill';
@@ -15,7 +16,8 @@ import { data, h } from './dom';
 import { fmtCount, fmtNum, readErrorText, readNumber } from './format';
 import { money, ROUNDS, signOf, type Cash, type Round } from './money';
 import { fileOf } from './plancut';
-import { guesses, nameIn, packList, parseList, sameLine, textOf, type ListRead } from './pricelist';
+import { guesses, nameIn, packList, parseList, sameLine, textOf, UNIT_LIST, type ListRead } from './pricelist';
+import { longList } from './results';
 import { saveBlob } from './save';
 import { screenLanguage, uiText } from './screen';
 
@@ -25,6 +27,7 @@ const SIGNS = ['₩', '$', '€', '¥'];
 const ROUND_WORDS: Readonly<Record<Round, string>> = { near: '반올림', up: '올림', down: '버림' };
 /** 이보다 작은 밀도(kg/m³)는 g/cm³로 적은 것일 수 있다 */
 const LIGHT = 10;
+const natural = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
 /** 금액을 넣은 뒤에 할 말들 */
 export function costText(c: BillCounts, cash: Cash): string[] {
@@ -39,6 +42,20 @@ export function costText(c: BillCounts, cash: Cash): string[] {
   ];
 }
 
+/** 단가를 매길 수 있는 것 하나 */
+interface Unit {
+  measure: Measure;
+  per: Per;
+  text: string;
+}
+/** 줄 하나의 칸들 */
+interface Fields {
+  by: HTMLSelectElement;
+  price: HTMLInputElement;
+  waste: HTMLInputElement;
+  density: HTMLInputElement;
+  trade: HTMLInputElement;
+}
 export interface PanelAsk {
   /** 지금의 장부로 표를 다시 짓는다 */
   redo: () => ListBoard;
@@ -93,7 +110,7 @@ export function pricePanel(first: ListBoard, book: PriceBook, { redo, show, hint
   let fresh: (() => void)[] = [];
   /** 다시 지은 표의 줄들: 밀도를 넣으면 무게의 줄이 생긴다 */
   let rows = new Map<string, BillRow>();
-  const unitsFor = (row: BillRow, entry: Price | undefined): { measure: Measure; per: Per; text: string }[] => {
+  const unitsFor = (row: BillRow, entry: Price | undefined): Unit[] => {
     const own = row.lines.flatMap(({ measure, total }) => {
       const per = board.units[measure];
       return [per, ...(measure === 'weight' ? [TON] : [])].map((p) => ({ measure, per: p, text: `${board.kindOf(measure, p)}: ${fmtNum((total * per.toSI) / p.toSI)}` }));
@@ -108,28 +125,26 @@ export function pricePanel(first: ListBoard, book: PriceBook, { redo, show, hint
     }
     return own;
   };
-  const line = (row: BillRow, i: number): HTMLElement => {
-    const entry = (): Price | undefined => ((k) => (k === undefined ? undefined : book.prices.get(k)))(entryKey(book, row.key));
+  /** 줄 하나를 넣고 고치는 칸들. at은 장부에서 지금 그 줄의 열쇠, fresh는 고를 수 있는 단위들, file은 파일에 적힌 밀도 */
+  const fields = (id: string, { at, unitsOf, file = () => undefined }: { at: () => string; unitsOf: (entry: Price | undefined) => Unit[]; file?: () => number | undefined }): Fields => {
+    const entry = (): Price | undefined => book.prices.get(at());
     const was = entry();
-    const name = data(board.nameOf(row));
-    name.id = `bill-${i}`;
-    const by = h('select', { 'aria-labelledby': `bill-${i} bill-by`, translate: 'no' });
-    const input = (label: string, of: string, v: string | number | undefined, more: Record<string, string> = {}): HTMLInputElement => h('input', { type: 'text', autocomplete: 'off', value: v === undefined ? '' : String(v), placeholder: label, 'aria-labelledby': `bill-${i} ${of}`, ...more });
+    const by = h('select', { 'aria-labelledby': `${id} bill-by`, translate: 'no' });
+    const input = (label: string, of: string, v: string | number | undefined, more: Record<string, string> = {}): HTMLInputElement => h('input', { type: 'text', autocomplete: 'off', value: v === undefined ? '' : String(v), placeholder: label, 'aria-labelledby': `${id} ${of}`, ...more });
     const decimal = { inputmode: 'decimal' };
     const price = input('단가', 'bill-price', was?.price, decimal);
     const waste = input('할증 %', 'bill-waste', was?.waste || undefined, decimal);
     const density = input('밀도 kg/m³', 'bill-density', was?.density, decimal);
     const trade = input('공종', 'bill-trade', was?.trade, { list: 'bill-trades' });
     const valueOf = (measure: Measure, per: Per): string => (per.symbol === board.units[measure].symbol ? measure : `${measure} ${per.symbol}`);
-    let units = unitsFor(row, was);
+    let units = unitsOf(was);
     const fill = (): void => {
       const now = by.value;
-      const own = rows.get(row.key) ?? row;
-      units = unitsFor(own, entry());
+      units = unitsOf(entry());
       by.replaceChildren(...units.map((u) => h('option', { value: valueOf(u.measure, u.per) }, u.text)));
       if (units.some((u) => valueOf(u.measure, u.per) === now)) by.value = now;
-      const file = own.density;
-      density.placeholder = file && !entry()?.density ? String(Number(file.v.toPrecision(6))) : '밀도 kg/m³';
+      const told = file();
+      density.placeholder = told && !entry()?.density ? String(Number(told.toPrecision(6))) : '밀도 kg/m³';
     };
     fill();
     if (was?.price !== undefined) by.value = valueOf(was.by, was.per ?? board.units[was.by]);
@@ -139,15 +154,15 @@ export function pricePanel(first: ListBoard, book: PriceBook, { redo, show, hint
       const w = number(waste, el === waste, done, '%', under(-100, '-100 이상으로 넣어 주세요'));
       const d = number(density, el === density, done, 'kg/m³', (v) => (v > 0 ? '' : '0보다 크게 넣어 주세요'), (v) => (v < LIGHT ? `kg/m³로 읽었습니다. g/cm³로 적은 것이면 ${fmtNum(v * 1000)}을 넣어 주세요.` : ''));
       if (p === null || w === null || d === null) return;
-      const at = units.find((u) => valueOf(u.measure, u.per) === by.value);
+      const unit = units.find((u) => valueOf(u.measure, u.per) === by.value);
       const old = entry();
       const work = trade.value.trim();
       // 단가를 고치지 않았으면 넣을 때의 화폐를 그대로 둔다
       const kept = old?.price === p && old?.cur ? old.cur : book.cash?.sign;
-      const now: Price | undefined = p === undefined && !w && d === undefined && !work ? undefined : { by: at?.measure ?? old?.by ?? 'volume', ...(p === undefined ? {} : { price: p }), waste: w ?? 0, ...(p !== undefined && at ? { per: at.per } : {}), ...(p !== undefined && kept ? { cur: kept } : {}), ...(d === undefined ? {} : { density: d }), ...(work ? { trade: work } : {}) };
+      const now: Price | undefined = p === undefined && !w && d === undefined && !work ? undefined : { by: unit?.measure ?? old?.by ?? 'volume', ...(p === undefined ? {} : { price: p }), waste: w ?? 0, ...(p !== undefined && unit ? { per: unit.per } : {}), ...(p !== undefined && kept ? { cur: kept } : {}), ...(d === undefined ? {} : { density: d }), ...(work ? { trade: work } : {}) };
       if (now && old && sameLine(now, old, board.units)) return;
       if (!now && !old) return;
-      const key = entryKey(book, row.key) ?? row.key;
+      const key = at();
       // 고친 것이 맨 뒤로(오래전 것부터 버린다)
       book.prices.delete(key);
       if (now) book.prices.set(key, now);
@@ -155,6 +170,15 @@ export function pricePanel(first: ListBoard, book: PriceBook, { redo, show, hint
     };
     by.addEventListener('change', () => apply(null, true));
     for (const el of [price, waste, density, trade]) field(el, (done) => apply(el, done));
+    return { by, price, waste, density, trade };
+  };
+  /** 칸의 이름들. named면 칸들이 가리킬 것이고, 아니면 보이기만 한다 */
+  const heads = (named: boolean): HTMLElement => h('div', { class: 'priced heads', ...(named ? {} : { 'aria-hidden': 'true' }) }, ...([['bill-by', '단가를 매길 것'], ['bill-price', '단가'], ['bill-waste', '할증 %'], ['bill-density', '밀도 kg/m³'], ['bill-trade', '공종']] as const).map(([id, text]) => h('span', named ? { id } : {}, text)));
+  const line = (row: BillRow, i: number): HTMLElement => {
+    const name = data(board.nameOf(row));
+    name.id = `bill-${i}`;
+    const now = (): BillRow => rows.get(row.key) ?? row;
+    const { by, price, waste, density, trade } = fields(name.id, { at: () => entryKey(book, row.key) ?? row.key, unitsOf: (entry) => unitsFor(now(), entry), file: () => now().density?.v });
     const own = [...row.ids].filter((id) => !fileOf(id));
     const see = h('button', { type: 'button', 'aria-labelledby': `bill-${i} bill-see-${i}`, disabled: !own.length }, h('span', { id: `bill-see-${i}` }, '모형에서 보기'));
     see.addEventListener('click', () => show?.(own));
@@ -172,6 +196,68 @@ export function pricePanel(first: ListBoard, book: PriceBook, { redo, show, hint
     });
     return h('div', { class: 'priced' }, name, ...(linked ? [h('p', { class: 'note linked' }, h('span', {}, '장부의 이 재료와 같은 줄을 씁니다:'), ' ', data(nameIn(alias).name), ' ', part)] : []), by, price, waste, ...(show ? [see] : []), density, trade);
   };
+
+  /** 장부의 줄 가운데 이 파일에 없는 것(100차). 어느 단위든 고를 수 있다: 파일이 없으니 잰 양은 말하지 않는다 */
+  const absent = (key: string): HTMLElement => {
+    const { name, whole } = nameIn(key);
+    const n = ++drawn;
+    const head = data(name);
+    head.id = `bill-away-${n}`;
+    const unitsOf = (entry: Price | undefined): Unit[] => {
+      const own = entry && (entry.per ?? board.units[entry.by]);
+      const list = [...(own && !UNIT_LIST.some(([m, p]) => m === entry.by && p.symbol === own.symbol) ? [[entry.by, own] as const] : []), ...UNIT_LIST];
+      return list.map(([measure, per]) => ({ measure, per, text: board.kindOf(measure, per) }));
+    };
+    const { by, price, waste, density, trade } = fields(head.id, { at: () => key, unitsOf });
+    if (!whole) density.disabled = true;
+    const drop = h('button', { type: 'button', 'aria-labelledby': `bill-away-${n} bill-drop-${n}` }, h('span', { id: `bill-drop-${n}` }, '지우기'));
+    drop.addEventListener('click', () => {
+      const was = book.prices.get(key);
+      const tied = [...(book.alias ?? [])].filter(([, to]) => to === key);
+      const at = [...away.list.children].indexOf(drop.closest('li')!);
+      book.prices.delete(key);
+      // 이 줄을 함께 쓰던 재료들은 다시 물을 수 있게
+      for (const [k] of tied) book.alias!.delete(k);
+      keep();
+      paintAway();
+      const undo = h('button', { type: 'button', class: 'mini' }, '되돌리기');
+      undo.addEventListener('click', () => {
+        if (was && !book.prices.has(key)) book.prices.set(key, was);
+        for (const [k, to] of tied) book.alias?.set(k, to);
+        gone.replaceChildren();
+        keep();
+        paintAway();
+        find.focus({ preventScroll: true });
+      });
+      gone.replaceChildren(h('span', {}, '장부에서 지웠습니다:'), ' ', data(name), ' ', ...(was ? [undo] : []));
+      (away.list.children[Math.min(at, away.list.childElementCount - 1)]?.querySelector('button') ?? (was ? undo : find)).focus({ preventScroll: true });
+    });
+    return h('li', { class: 'priced' }, head, by, price, waste, drop, density, trade);
+  };
+  /** 이 파일에 없는 재료들의 줄: 펼칠 때 그린다. 적힌 것을 지운 줄도 다시 그릴 때까지는 남아 다시 넣을 수 있다 */
+  let drawn = 0;
+  const away = longList(absent);
+  away.list.classList.add('price-list');
+  const gone = h('p', { class: 'note', role: 'status' });
+  const find = h('input', { type: 'search', autocomplete: 'off', placeholder: '재료의 이름으로 찾기', 'aria-label': '재료의 이름으로 찾기' });
+  const nobody = h('p', { class: 'note', hidden: true }, '찾는 이름의 재료가 없습니다.');
+  const missing = (): string[] => {
+    const here = new Set(board.rows.flatMap((r) => entryKey(book, r.key) ?? []));
+    return [...book.prices.keys()].filter((k) => !here.has(k));
+  };
+  const paintAway = (): void => {
+    const word = find.value.normalize('NFKC').trim().toLowerCase();
+    const list = missing().map((key) => ({ key, name: nameIn(key).name })).filter((x) => x.name.normalize('NFKC').toLowerCase().includes(word));
+    // 앞에 그린 칸들은 버린다: 다시 채울 것은 파일의 재료의 칸들뿐이다
+    fresh = fresh.slice(0, board.rows.length);
+    away.show(list.sort((a, b) => natural.compare(a.name, b.name)).map((x) => x.key));
+    nobody.hidden = !word || !!list.length;
+  };
+  const awayName = h('summary', {});
+  const others = h('details', { class: 'away' }, awayName, find, nobody, heads(false), away.list, away.more, gone);
+  others.addEventListener('toggle', () => others.open && paintAway());
+  find.addEventListener('input', paintAway);
+  find.addEventListener('keydown', (e) => e.key === 'Enter' && !e.isComposing && e.preventDefault());
 
   const asked = h('div', { class: 'asked' });
   const list = h('div', { class: 'price-list' });
@@ -199,16 +285,19 @@ export function pricePanel(first: ListBoard, book: PriceBook, { redo, show, hint
   };
   const paint = (): void => {
     fresh = [];
-    list.replaceChildren(h('div', { class: 'priced heads' }, ...([['bill-by', '단가를 매길 것'], ['bill-price', '단가'], ['bill-waste', '할증 %'], ['bill-density', '밀도 kg/m³'], ['bill-trade', '공종']] as const).map(([id, text]) => h('span', { id }, text))), ...board.rows.map(line));
+    list.replaceChildren(heads(true), ...board.rows.map(line));
     ask();
     refresh();
+    if (others.open) paintAway();
   };
   const refresh = (): void => {
     rows = new Map(board.rows.map((r) => [r.key, r]));
     for (const f of fresh) f();
     trades.replaceChildren(...[...new Set([...book.prices.values()].flatMap((p) => p.trade ?? []))].map((t) => h('option', { value: t })));
-    const here = new Set(board.rows.flatMap((r) => entryKey(book, r.key) ?? []));
-    count.textContent = book.prices.size ? `장부에 든 것은 ${fmtCount(book.prices.size)}가지이고, 그 가운데 ${fmtCount(book.prices.size - here.size)}가지는 이 파일에 없습니다.` : '장부가 비어 있습니다.';
+    const left = missing().length;
+    count.textContent = book.prices.size ? `장부에 든 것은 ${fmtCount(book.prices.size)}가지이고, 그 가운데 ${fmtCount(left)}가지는 이 파일에 없습니다.` : '장부가 비어 있습니다.';
+    awayName.textContent = `이 파일에 없는 재료 ${fmtCount(left)}가지 보기`;
+    others.hidden = !left && !others.open;
   };
 
   // 장부를 표 프로그램과 주고받는다
@@ -261,7 +350,7 @@ export function pricePanel(first: ListBoard, book: PriceBook, { redo, show, hint
   paint();
   return h('div', {},
     h('div', { class: 'checks' }, tick('층마다 나눠 적기', 'floors'), tick('공종마다 모으기', 'trades')),
-    h('details', { class: 'groups' }, h('summary', {}, '단가, 할증, 밀도, 공종 넣기'), h('p', { class: 'hint' }, hint), asked, list, told, trades, count, h('div', { class: 'acts' }, out, into, file), swap, choose),
+    h('details', { class: 'groups' }, h('summary', {}, '단가, 할증, 밀도, 공종 넣기'), h('p', { class: 'hint' }, hint), asked, list, told, trades, count, others, h('div', { class: 'acts' }, out, into, file), swap, choose),
     cashPanel(book, currency, keep, field, (el, done) => number(el, true, done, '%', positive)),
   );
 }

@@ -25,6 +25,8 @@ import type { WayMarkSource } from './walkmarks';
 import type { ServicesFound } from './servicejobs';
 import type { FramesFound } from './framejobs';
 import type { InteriorsFound } from './interiorjobs';
+import type { HolesFound } from './holejobs';
+import type { HoleSet } from './holebook';
 import { cutDxf, drawCut, floorsOf, pacer, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
 import { surveyJoinery, type Fitting, type JoineryFloor, type JoinerySurvey } from './joinery';
 import type { MarkSource } from './joinerymarks';
@@ -41,7 +43,7 @@ export interface CutHost {
   tree: TreeModel;
   builder: SceneBuilder;
   vis: Visibility;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'services' | 'densities' | 'weights' | 'measure' | 'solids'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'services' | 'densities' | 'weights' | 'measure' | 'solids' | 'query'>;
   /** 함께 자를 겹친 파일들(77차 — 없으면 처음 연 파일만) */
   over?: DrawFiles;
 }
@@ -107,7 +109,7 @@ export const floorsIn = ({ index, tree, over }: CutHost): Floors => (over ? over
 /** 층의 이름. 비었거나 빈칸뿐이면(98차) 번호다: 이름 없는 층을 다른 파일의 이름 없는 층과 같은 층으로 보지 않는다 */
 const nameOf = (s: { id: ExpressId; name: string }): string => (s.name.trim() ? s.name : `#${s.id}`);
 /** 요소가 든 층: 건물이 여럿이면 이름 앞에 건물의 이름을 붙인다. 겹친 파일의 것은 높이가 같은 처음 연 파일의 층, 없으면 그 파일의 층 */
-export function floorsBy(host: CutHost, over: DrawFiles | undefined): (id: ExpressId) => JoineryFloor | null {
+export function floorsBy(host: CutHost, over: DrawFiles | undefined): ((id: ExpressId) => JoineryFloor | null) & { all: JoineryFloor[] } {
   const { index, tree } = host;
   const floors = floorsIn(host);
   const houseOf = hallsIn(tree);
@@ -116,12 +118,13 @@ export function floorsBy(host: CutHost, over: DrawFiles | undefined): (id: Expre
     const house = many && houseOf(s.id) >= 0 ? tree.label(houseOf(s.id)) : '';
     return [s.id, { key: String(s.id), name: `${house && `${house} · `}${nameOf(s)}`, z: s.elevation - (index.shift[2] ?? 0), ...(house ? { house } : {}) }];
   }));
-  return (id) => {
+  const of = (id: ExpressId): JoineryFloor | null => {
     const at = floors.of(id)[0];
     if (at !== undefined) return known.get(at) ?? null;
     const s = fileOf(id) ? over!.storeyOf(id) : undefined;
     return s ? { key: `${fileOf(id)}:${s.id}`, name: nameOf(s), z: s.elevation - (index.shift[2] ?? 0) } : null;
   };
+  return Object.assign(of, { all: [...known.values()] });
 }
 
 /** 층을 가리지 않고 그릴 수 있는 모든 것(85차 입면도): 숨긴 것과 숨긴 클래스를 빼고, narrow면 고른 것이나 찾은 것 안에서만. draw는 그 가운데 include인 것을 cut에서 본 도면을 만든다 */
@@ -189,6 +192,9 @@ export class Counted {
   /** 묶음의 틀이나 창에서 고치는 중인 재료의 장부(99차 — 앞 판과 견줄 때도 같은 것을 쓴다). 없으면 이 브라우저에 적어 둔 것 */
   prices?: PriceBook;
   private piping: ServicesFound | null = null;
+  private piercing: HolesFound | null = null;
+  /** 틀에 든 구멍 도면의 값(100차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  holeSet?: HoleSet | undefined;
   private housing: RoomsFound | null = null;
   private shelling: { found: RoomsFound; around: Around } | null = null;
   private walking: WalkSite | null = null;
@@ -269,6 +275,10 @@ export class Counted {
   /** 배관과 덕트와 기구의 물량(94차) */
   async services(stopped: () => boolean): Promise<ServicesFound | null> {
     return (this.piping ??= await (await import('./servicejobs')).servicesFound(this.host, stopped));
+  }
+  /** 설비가 벽과 바닥과 보를 지나는 자리들(100차 구멍 도면) */
+  async holes(stopped: () => boolean): Promise<HolesFound | null> {
+    return (this.piercing ??= await (await import('./holejobs')).holesIn(this.host, stopped));
   }
   /** 방마다의 전개도(89차): 문과 창과 벽의 번호는 여기서 센 것이다 */
   async interiors(stopped: () => boolean): Promise<InteriorsFound | null> {
