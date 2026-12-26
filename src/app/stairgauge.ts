@@ -556,11 +556,13 @@ function* unfolded(run: StairRun, own: readonly CutElement[], near: readonly Cut
 
 /**
  * 앞 끝마다 옆에 있는 난간의 높이를 재고, 편 단면에 그 윗선을 그린다. 되돌아 오르는 계단의 가운데에는 옆 줄의 난간도 있고, 두 줄의 난간이 한 요소일 때도 있다.
- * 제 난간은 단마다 높이가 같으므로, 앞 끝의 반 넘게에서 1 cm 안으로 같은 높이 가운데 가장 높은 것이다. 그런 높이가 없으면(단과 나란하지 않은 난간) 앞 끝마다 1.3 m 안의 가장 높은 것의 처음과 끝이다
+ * 제 난간은 단마다 높이가 같으므로, 앞 끝의 반 넘게에서 1 cm 안으로 같은 높이 가운데 가장 높은 것이다. 그런 높이가 없으면(단과 나란하지 않은 난간) 앞 끝마다 1.3 m 안의 가장 높은 것의 처음과 끝이다.
+ * 오를수록 내려가는 것은 옆 줄의 난간이다(109차): 옆 줄이 짧거나 이 줄이 짧으면 그 난간이 앞 끝의 반 넘게에서 1.3 m 안에 든다
  */
 function* railed(run: StairRun, rails: readonly CutElement[]): Paced<void> {
   const soups = rails.map((e) => ({ e, m: soup(e) }));
   if (!soups.length) return;
+  const top = (i: number): number | undefined => (i < run.treads.length ? run.treads[i]!.z : run.ends[1]?.z);
   for (const f of run.flights) {
     /** 난간의 기울기로 보는 것 */
     const pitch = f.slope ?? (f.treads ? (f.low + f.high) / 2 / (f.run / f.treads) : 0);
@@ -570,7 +572,7 @@ function* railed(run: StairRun, rails: readonly CutElement[]): Paced<void> {
       yield;
       const nose = run.noses[i]!;
       // 단의 앞 끝에서만: 마지막 단의 앞 끝은 참이나 바닥의 끝이다
-      const z = i < run.treads.length ? run.treads[i]!.z : run.ends[1]?.z;
+      const z = top(i);
       if (z === undefined) continue;
       const d = rightOf(nose.n);
       const wide = dot(sub(nose.q, nose.p), d);
@@ -593,11 +595,14 @@ function* railed(run: StairRun, rails: readonly CutElement[]): Paced<void> {
       if (l.length <= half) return [];
       const near = (h: number): [number, number][] => l.flatMap(([i, list]): [number, number][] => ((v) => (Math.abs(v - h) <= 0.01 ? [[i, v]] : []))(list.reduce((m, v) => (Math.abs(v - h) < Math.abs(m - h) ? v : m))));
       const [even] = [...new Set(l.flatMap((x) => x[1]))].sort((a, b) => b - a).map(near).filter((x) => x.length > half);
-      return even ?? l.flatMap(([i, list]): [number, number][] => ((v) => (v.length ? [[i, v.reduce((m, x) => Math.max(m, x))]] : []))(list.filter((v) => v <= OWN_LOW)));
+      if (even) return even;
+      const loose = l.flatMap(([i, list]): [number, number][] => ((v) => (v.length ? [[i, v.reduce((m, x) => Math.max(m, x))]] : []))(list.filter((v) => v <= OWN_LOW)));
+      const [low, high] = [loose[0], loose.at(-1)];
+      return low && high && top(high[0])! + high[1] < top(low[0])! + low[1] - 0.05 ? [] : loose;
     });
     f.rails = lines.map((l) => (l.length > half ? span(l.map((x) => x[1])) : null)) as Flight['rails'];
     const own = lines[f.rails[0] ? 0 : 1]!;
-    if (f.rails.some(Boolean)) run.rail.push({ points: own.flatMap(([i, h]) => [run.stations[i]!, (i < run.treads.length ? run.treads[i]!.z : run.ends[1]!.z) + h]), closed: false });
+    if (f.rails.some(Boolean)) run.rail.push({ points: own.flatMap(([i, h]) => [run.stations[i]!, top(i)! + h]), closed: false });
   }
 }
 

@@ -48,6 +48,13 @@ describe('블록(손셈): 390 × 190에 줄눈 10', () => {
     ['창 위에서 ㄴ자로', said(face(3.99, 1.99, [[1.3, 0.8, 2.1, 1.65]])), '온 80 · 100×190 2 · 190×190 10 · 290×190 2 · 300×190 2 · 390×140 1 · 390×190* 2 · 90×190 2'],
     // 귀: 홀수 켜의 첫 190은 상대의 것이다
     ['귀에서 맞물림', said(face(3.99, 1.99, [], [corner(0, 0, 0.19, 'left')])), '온 95 · 190×190 5'],
+    // 5190 = 13장. 넘겨준 켜는 200 ~ 4990의 12장: 제 것인 켜가 온 장으로 시작하면 자를 것이 없다(전에는 온 161 · 자른 것 28)
+    ['제 것이 홀수 켜인 귀 둘', said(face(5.19, 2.79, [], [corner(1, 0, 0.19, 'left'), corner(1, 5, 5.19, 'right')])), '온 175'],
+    ['제 것이 짝수 켜인 귀 둘', said(face(5.19, 2.79, [], [corner(0, 0, 0.19, 'left'), corner(0, 5, 5.19, 'right')])), '온 175'],
+    // 시작하는 끝의 귀만 본다: 왼쪽 귀는 짝수 켜, 오른쪽 귀는 홀수 켜의 것
+    ['오른쪽에서 시작하면 오른쪽 귀', said(face(5.39, 2.79, [], [corner(0, 0, 0.19, 'left'), corner(1, 5.2, 5.39, 'right')]), {}, true), '온 182'],
+    ['시작하는 끝에 귀가 없으면 짝수 켜가 온 장', said(face(5.19, 2.79, [], [corner(1, 5, 5.19, 'right')])), '온 168 · 190×190 21'],
+    ['삼분의 일은 그대로', said(face(1.19, 0.59, [], [corner(1, 0, 0.19, 'left')]), { bond: 'third' }), '온 6 · 123×190 2 · 190×190 1 · 257×190 1 · 57×190 1'],
     ['가운데에서 만나는 벽', said(face(3.99, 1.99, [], [corner(0, 2, 2.2, 'mid')])), '온 85 · 190×190 15 · 380×190 5'],
   ])('%s', (_, got, want) => expect(got).toBe(want));
   it('시작하는 끝을 바꾸면 그 끝에서 온 장으로 시작하고, 인방의 자리는 물리는 길이까지 비운다', () => {
@@ -149,6 +156,28 @@ describe('파일에서', () => {
     expect(tallyOf(parts.flatMap((p) => p.boards?.map((b) => b.laid) ?? []), 0.05).slim).toBe(2);
   });
 
+  it('벽을 끊은 기둥은 앞에서 본 그림과 평면에 그 자리와 이름이 있고, 치수 줄과 비고와 CSV에 그 폭이 있다(109차 검토)', async () => {
+    // 전에는 2600 ~ 3000이 빈 띠였고 치수는 1000 · 800 · 2190으로 이어졌다
+    const board = boardOn(own);
+    const south = own.found.parts.find((p) => p.floor?.name === '1층' && p.body.name === '블록 190')!;
+    expect(own.found.parts.flatMap((p) => p.breaks.map((b) => `${p.no} ${b.kind} ${b.box.map(mm).join(' ')}`))).toEqual([`${south.no} Column 2600 0 3000 2800`]);
+    const [page] = toEnd(board.lay(COURSE_PEN, { w: board.width(COURSE_PEN), h: Infinity }))! as [PlanCut];
+    expect(page.signs!.flatMap((s) => s.texts).filter((t) => t.text === '기둥')).toHaveLength(1);
+    const chain = page.tags!.filter((s) => s.id === south.body.id).map((s) => s.texts.filter((t) => !t.turn).map((t) => Number(t.text)));
+    expect(chain).toContainEqual([1, 0.8, 0.8, 0.4, 0.99, 3.99]);
+    // 평면의 기둥: 네모와 맞은 귀를 잇는 두 선
+    expect(page.beyond!.filter((e) => e.layer === 'IfcColumn').map((e) => e.lines.map((l) => `${l.points.length / 2}${l.closed ? '닫힘' : ''}`))).toEqual([['4닫힘', '2', '2']]);
+    expect(board.tables()[0]!.rows.map((r) => r.at(-1))).toEqual(own.found.parts.map((p) => (p === south ? '벽을 끊은 것: 기둥 0.4 × 2.8' : expect.not.stringContaining('끊은'))));
+    expect(board.csv().filter((r) => r[0] === '벽을 끊은 것').map((r) => [r[1], ...r.slice(8, 13), r.at(-1)])).toEqual([[south.no, 2.6, 0, 0.4, 2.8, 1.12, '기둥']]);
+    // 글이 들어가지 않는 좁은 것은 비고에만, 앞의 갈래와 겹친 데는 한 번만. 끝에서 멈춘 것은 끊은 것이 아니다
+    const post = (x: number, w: number, more: Partial<ThermItem> = {}): ThermItem => ({ cls: 'COLUMN', storey: 0, ring: box(x, -100, w, 400), h: 2790, ...more });
+    const thin = await siteOf([wall(box(0, 0, 5190, 190), '블록 190', '콘크리트 블록', { h: 2790 }), post(1000, 30), post(2000, 400, { h: 1000 }), post(2000, 400, { z: 1000, h: 1790 }), post(1900, 600, { cls: 'BEAM', z: 2300, h: 490 }), post(5000, 400)], SET);
+    const sheet = boardOn(thin);
+    expect(sheet.tables()[0]!.rows[0]!.at(-1)).toMatch(/벽을 끊은 것: 기둥 30 × 2790, 보 100 × 490 \(2\), 기둥 400 × 2790$/);
+    const words = toEnd(sheet.lay(COURSE_PEN, { w: sheet.width(COURSE_PEN), h: Infinity }))![0]!.signs!.flatMap((s) => s.texts).filter((t) => /^(기둥|보)$/.test(t.text));
+    expect(words.map((t) => `${t.text}${t.turn ? ' 세움' : ''}`)).toEqual(['기둥']);
+  });
+
   it('위층에 적혔지만 아래층부터 선 벽은 아래 토막을 아래층의 것으로 센다', async () => {
     const { found } = await siteOf([wall(box(0, 0, 3990, 190), '블록 190', '콘크리트 블록', { storey: 1, z: -3000, h: 5990 }), wall(box(0, 4000, 3990, 190), '블록 190', '콘크리트 블록', { h: 190 })], SET);
     expect(told(found)).toEqual(['1 1층 블록 190 3990×190 온 10', '2 1층 블록 190 3990×3000 온 143 · 190×190 14', '3 2층 블록 190 3990×2990 온 143 · 190×190 14']);
@@ -168,7 +197,7 @@ describe('파일에서', () => {
   it('엑셀에는 벽 · 층 · 자른 장 · 스터드가 시트마다 있고, 앞 판과는 같은 벽끼리 견주며, 값은 틀에 담긴다', async () => {
     const board = boardOn(own);
     const books = bookSheets(board.csv(), '벽 나눔도');
-    expect(books.map((s) => `${s.name} ${s.rows.length - 1}`)).toEqual([`벽마다 ${own.found.parts.length}`, '층마다 3', `자른 장 ${board.counts.cut}`, '스터드마다 9']);
+    expect(books.map((s) => `${s.name} ${s.rows.length - 1}`)).toEqual([`벽마다 ${own.found.parts.length}`, '층마다 3', `자른 장 ${board.counts.cut}`, '벽을 끊은 것 1', '스터드마다 9']);
     const was = await siteOf(HOUSE.map((x) => (x.type === '건식 100' ? { ...x, h: 1800 } : x)), {}, { turn: 25, unit: 'm', at: [90_000, 40_000, 7000] });
     const pairs = new Map(own.found.site.bodies.map((b, i) => [b.id, was.found.site.bodies[i]!.id]));
     const got = (await compareTable('courses', own.host, own.counted, { counted: was.counted, host: was.host, pairs, changed: { any: { now: new Set() } } } as unknown as Revision, own.o.index.lengthUnit, no))!;

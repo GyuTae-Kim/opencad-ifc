@@ -2,10 +2,11 @@
  * 벽 하나를 앞에서 본 도형에 블록 · 스터드 · 보드를 놓는 셈(109차 벽 나눔도, 순수 — DOM 없음). 벽의 도형을 모으는 것은 coursejobs.ts, 넣은 값은 coursebook.ts. 판 하나를 자르는 셈은 천장판과 같다(tilegauge.ts trimmed).
  *
  * - 좌표는 벽을 따라 오른쪽으로 s, 위로 z(m)다. 도형은 개구부와, 벽을 끊는 기둥 · 보 · 바닥판을 뺀 것이다
- * - 블록: 맨 밑의 켜를 도형의 가장 낮은 데에서 시작해 높이 + 줄눈마다 한 켜씩 올린다(밑의 깔모르타르는 보지 않는다). 켜마다 시작하는 끝에서 길이 + 줄눈마다 한 장이고, 반 장 엇갈림은 홀수째 켜를 반 걸음, 삼분의 일은 켜마다 삼분의 일 걸음씩 옮긴다
+ * - 블록: 맨 밑의 켜를 도형의 가장 낮은 데에서 시작해 높이 + 줄눈마다 한 켜씩 올린다(밑의 깔모르타르는 보지 않는다). 켜마다 시작하는 끝에서 길이 + 줄눈마다 한 장이고, 반 장 엇갈림은 한 켜 걸러 반 걸음, 삼분의 일은 켜마다 삼분의 일 걸음씩 옮긴다
  *   개구부의 위에는 인방의 높이만큼, 양쪽으로 물리는 길이까지 비운다. 맨 위의 켜는 남은 높이로 자른다
  * - 맞물림: 블록 벽끼리 만나는 자리는 켜마다 번갈아 한 벽의 것이다(own은 그 벽의 것인 켜의 짝수 · 홀수). 제 것이 아닌 켜에서는 상대의 면에서 줄눈만큼 떨어져 시작한다
- *   결정(2026-12-27): 켜의 나눔은 맞물리는 자리에서도 옮기지 않는다. 그래서 좁은 조각이 남을 수 있고, 그것은 세어 말한다
+ *   결정(2026-12-27): 반 장 엇갈림은 시작하는 끝의 귀가 이 벽의 것인 켜를 온 장으로 시작한다(그 귀가 홀수 켜의 것이면 짝을 바꾼다). 두께 + 줄눈이 반 걸음인 블록은 그래야 넘겨준 켜도 온 장으로 시작한다.
+ *   시작하는 끝에 귀가 없으면 맨 밑의 켜가 온 장으로 시작하고, 벽의 가운데에서 만나는 자리와 삼분의 일 · 통줄눈에서는 옮기지 않는다. 그래서 좁은 조각이 남을 수 있고, 그것은 세어 말한다
  * - 스터드: 벽의 두 끝과 개구부의 양옆과 만나는 벽의 자리에 세우고, 그 사이에는 시작하는 끝에서 간격마다 가운데가 오게 세운다. 이미 선 것과 겹치면 세우지 않되 사이가 스터드의 폭보다 더 벌어지면 그 곁에 붙여 세우고, 개구부의 옆선에 걸치면 개구부 쪽에 붙인다. 개구부의 위와 아래에는 같은 간격의 짧은 것이 선다
  *   길이는 위아래 러너의 두께를 뺀 것이고, 위가 기울었으면 긴 쪽이다(거기서 비스듬히 자른다). 러너는 세로가 아닌 모든 가를 따라간다
  * - 보드: 시작하는 끝의 밑에서 온 장으로 시작한다. 겹과 면이 하나 넘어갈 때마다 세로 이음을 스터드 간격의 배수로(반 장에 가장 가깝게) 옮기고 위에서부터 붙인다. 눕힌 보드는 줄마다도 옮긴다
@@ -149,10 +150,13 @@ export function* blocksOn(face: Face, { w, h, joint, bond, lintel, bear }: Block
   if (!even || !odd) return null;
   const [pw, ph] = [w + joint, h + joint];
   const parts = bond === 'half' ? 2 : bond === 'third' ? 3 : 1;
+  // 시작하는 끝의 귀(높이가 다른 벽 둘과 만나면 긴 쪽)가 홀수 켜의 것이면 홀수 켜가 온 장으로 시작한다
+  const corner = face.zones.filter((z) => z.at === (right ? 'right' : 'left') && typeof z.own === 'number').sort((p, q) => q.hi - q.lo - (p.hi - p.lo))[0];
+  const first = bond === 'half' && corner?.own === 1 ? 1 : 0;
   const pieces: Piece[] = [];
   for (const [turn, segs] of [even, odd].entries()) {
     const rows = function* (): Generator<{ row: number; y: number; h: number; xs: number[] }> {
-      for (let k = turn; y0 + k * ph < y1 - SNAP; k += 2) yield { row: k, y: y0 + k * ph, h, xs: lefts([x0, x1], w, pw, ((k % parts) * pw) / parts, right) };
+      for (let k = turn; y0 + k * ph < y1 - SNAP; k += 2) yield { row: k, y: y0 + k * ph, h, xs: lefts([x0, x1], w, pw, (((k + first) % parts) * pw) / parts, right) };
     };
     const got = yield* placed(segs, w, rows());
     if (!got) return null;

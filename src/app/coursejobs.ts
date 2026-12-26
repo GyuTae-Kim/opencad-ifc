@@ -15,6 +15,7 @@ import { nameKey } from './areagroups';
 import { blockOf, boardOf, type CourseSet, type CourseUse, guessed } from './coursebook';
 import { type Blocks, blocksOn, boardFace, type Boards, boardsOn, type Face, type Frame, framesOn, packed, type Piece, uprights, type Zone } from './coursegauge';
 import type { Counted, CutHost } from './cutjobs';
+import { patchesOf } from './areagauge';
 import { soup } from './ductgauge';
 import { pacer } from './dxf';
 import type { JoineryFloor } from './joinery';
@@ -39,6 +40,14 @@ interface Leg {
   long: number;
   from: number;
 }
+/** 벽을 끊는 것의 갈래. 겹친 데는 앞의 것이다 */
+const BREAKS = ['Column', 'Pile', 'Beam', 'Slab', 'Roof', 'Footing', 'Wall'] as const;
+export type BreakKind = (typeof BREAKS)[number];
+interface Solid {
+  P: ArrayLike<number>;
+  T: readonly number[] | null;
+  back?: boolean;
+}
 /** 벽 하나를 편 것 */
 export interface CourseBody {
   id: ExpressId;
@@ -58,7 +67,7 @@ export interface CourseBody {
 export interface CourseSite {
   bodies: CourseBody[];
   /** 벽을 끊는 것들(기둥 · 보 · 바닥판 …) */
-  stops: Shelf<{ P: Float64Array; T: readonly number[]; back: boolean; box: ArrayLike<number> }>;
+  stops: Shelf<{ id: ExpressId; layer: string; kind: BreakKind; P: Float64Array; T: readonly number[]; back: boolean; box: ArrayLike<number> }>;
   /** 닫히지 않아 어디가 속인지 몰라 빼지 못한 것의 수 */
   open: number;
   floors: readonly JoineryFloor[];
@@ -79,6 +88,8 @@ export interface CoursePart {
   at: P2;
   box: Box;
   holes: Box[];
+  /** 벽의 속에서 벽을 끊은 것들이 차지한 데(벽의 끝에서 멈춘 것은 넣지 않는다) */
+  breaks: { kind: BreakKind; box: Box; segs: Segs }[];
   blocks?: Blocks;
   frame?: Frame;
   boards?: { side: number; ply: number; laid: Boards }[];
@@ -89,14 +100,14 @@ export interface CoursesFound {
   parts: CoursePart[];
   /** 종류마다 무엇으로 나누는지와, 사용자가 고른 것인지 */
   uses: ReadonlyMap<WallKind, { use: CourseUse; said: boolean }>;
-  /** 층(열쇠)마다 바닥에서 1.2 m 위에서 자른 벽들의 평면 */
-  plans: ReadonlyMap<string, readonly { id: ExpressId; segs: Segs }[]>;
+  /** 층(열쇠)마다 바닥에서 1.2 m 위에서 자른 벽들과, 나눈 벽을 끊은 기둥들(post)의 평면 */
+  plans: ReadonlyMap<string, readonly { id: ExpressId; segs: Segs; post?: string }[]>;
   /** 크기를 넣지 않아 나누지 못한 벽의 수(블록 · 보드), 셈하지 못한 벽 */
   blank: { block: number; board: number };
   failed: ExpressId[];
 }
 
-const STOP = /^Ifc(Column|Beam|Slab|Roof|Footing|Pile)/;
+const STOP = /^Ifc(Column|Pile|Beam|Slab|Roof|Footing)/;
 const PAST = 0.5;
 const NEAR = 0.02;
 const SKEW = 0.5;
@@ -142,7 +153,7 @@ const turnedIn = (P: ArrayLike<number>, T: readonly number[] | null = null): boo
 const flipped = (segs: Segs): Segs => segs.map((_, i) => segs[i - (i % 4) + ((i + 2) % 4)]!);
 
 /** 입체들을 토막마다 잘라 편 도형. 이어지지 않으면 null */
-function* unrolled(solids: readonly { P: ArrayLike<number>; T: readonly number[] | null; back?: boolean }[], legs: readonly Leg[]): Paced<Segs | null> {
+function* unrolled(solids: readonly Solid[], legs: readonly Leg[]): Paced<Segs | null> {
   const all: Segs = [];
   for (const leg of legs) {
     const cut = solids.flatMap(({ P, T, back }) => ((s) => (back ? flipped(s) : s))(sliced(P, T, leg)));
@@ -261,7 +272,7 @@ export async function courseSite(host: CutHost, stopped: () => boolean, counted:
       continue;
     }
     const { P, T } = soup(e);
-    stops.add([e.bbox[0]!, e.bbox[1]!, e.bbox[3]!, e.bbox[4]!], { P, T, back: turnedIn(P, T), box: e.bbox });
+    stops.add([e.bbox[0]!, e.bbox[1]!, e.bbox[3]!, e.bbox[4]!], { id: e.id, layer: e.layer, kind: STOP.exec(e.layer)![1] as BreakKind, P, T, back: turnedIn(P, T), box: e.bbox });
   }
   const own = walls.filter((w) => survey.of.has(w.id));
   const turn = await turnOf(host, own.map((w) => w.id));
@@ -280,12 +291,13 @@ export async function courseSite(host: CutHost, stopped: () => boolean, counted:
   return bodies && { bodies, stops, open, floors: survey.floors, turn, kinds: survey.kinds, odd, mute: found.mute };
 }
 
-/** 높이 z에서 자른 벽의 평면(속이 왼쪽): 형상을 x축으로 눕혀 같은 셈으로 자른다 */
-function* planAt({ P }: Pick<CourseBody, 'P'>, z: number): Paced<Segs> {
-  const segs = P.flatMap((p) => {
-    const laid = p.map((_, i) => (i % 3 === 0 ? p[i]! : i % 3 === 1 ? 0 - p[i + 1]! : p[i - 1]!));
-    const cut = sliced(laid, null, { p: [0, 0 - z], u: [1, 0] });
-    return turnedIn(p) ? flipped(cut) : cut;
+const solidsOf = ({ P }: Pick<CourseBody, 'P'>): Solid[] => P.map((p) => ({ P: p, T: null, back: turnedIn(p) }));
+/** 높이 z에서 자른 평면(속이 왼쪽): 형상을 x축으로 눕혀 같은 셈으로 자른다 */
+function* planAt(solids: readonly Solid[], z: number): Paced<Segs> {
+  const segs = solids.flatMap(({ P: p, T, back }) => {
+    const laid = Float64Array.from(p, (_, i) => (i % 3 === 0 ? p[i]! : i % 3 === 1 ? 0 - p[i + 1]! : p[i - 1]!));
+    const cut = sliced(laid, T, { p: [0, 0 - z], u: [1, 0] });
+    return back ? flipped(cut) : cut;
   });
   return segs.length ? ((yield* outlineOf([segs], (has) => has(0))) ?? []) : [];
 }
@@ -325,7 +337,9 @@ export async function coursesOf(site: CourseSite, set: CourseSet, stopped: () =>
   const near = new Shelf<CourseBody>();
   for (const b of site.bodies) near.add(planOf(b), b);
   const right = !!set.right;
-  const plans = new Map<string, { id: ExpressId; segs: Segs }[]>();
+  const plans = new Map<string, { id: ExpressId; segs: Segs; post?: string }[]>();
+  /** 나눈 벽마다 그 벽을 끊은 기둥들 */
+  const posts = new Map<ExpressId, Set<{ id: ExpressId; layer: string; box: ArrayLike<number> } & Solid>>();
   const made = await pacer(() => !stopped())(
     (function* (): Paced<Omit<CoursePart, 'no'>[]> {
       const out: Omit<CoursePart, 'no'>[] = [];
@@ -340,13 +354,27 @@ export async function coursesOf(site: CourseSite, set: CourseSet, stopped: () =>
         const plan = planOf(body);
         const [, z0, , z1] = boxOf(body.segs);
         // 끊는 것들
-        const cuts: { P: ArrayLike<number>; T: readonly number[] | null; back?: boolean }[] = [];
-        site.stops.some(plan, (e) => (e.box[2]! < z1 && e.box[5]! > z0 && cuts.push(e), false));
+        const cuts = new Map<BreakKind, Set<Solid>>();
+        const cutBy = (kind: BreakKind, s: Solid): unknown => (cuts.get(kind) ?? cuts.set(kind, new Set()).get(kind)!).add(s);
+        site.stops.some(plan, (e) => {
+          if (e.box[2]! >= z1 || e.box[5]! <= z0) return false;
+          cutBy(e.kind, e);
+          if ((e.kind === 'Column' || e.kind === 'Pile') && body.legs.some((l) => ((s) => s.length > 0 && ((b) => b[2] > 1e-3 && b[0] < l.long - 1e-3)(boxOf(s)))(sliced(e.P, e.T, l)))) (posts.get(body.id) ?? posts.set(body.id, new Set()).get(body.id)!).add(e);
+          return false;
+        });
         const around: CourseBody[] = [];
         near.some(plan, (o) => (o !== body && !around.includes(o) && around.push(o), false));
-        for (const o of around) if (useAt(o) === 'none' || (use === 'board' && useAt(o) === 'block')) cuts.push(...o.P.map((P) => ({ P, T: null, back: turnedIn(P) })));
-        const stops = cuts.length ? yield* unrolled([...new Set(cuts)], body.legs) : [];
-        const left = stops && (stops.length ? yield* outlineOf([body.segs, stops], (has) => has(0) && !has(1)) : body.segs);
+        for (const o of around) if (useAt(o) === 'none' || (use === 'board' && useAt(o) === 'block')) for (const s of solidsOf(o)) cutBy('Wall', s);
+        const torn: { kind: BreakKind; segs: Segs }[] = [];
+        let lost = false;
+        for (const kind of BREAKS) {
+          const own = cuts.get(kind);
+          const segs = own ? yield* unrolled([...own], body.legs) : [];
+          lost ||= !segs;
+          if (segs?.length) torn.push({ kind, segs });
+        }
+        const stops = torn.flatMap((x) => x.segs);
+        const left = lost ? null : (stops.length ? yield* outlineOf([body.segs, stops], (has) => has(0) && !has(1)) : body.segs);
         if (!left) {
           failed.push(body.id);
           continue;
@@ -383,9 +411,11 @@ export async function coursesOf(site: CourseSite, set: CourseSet, stopped: () =>
           const clip = (o: Box): Box => [o[0], Math.max(o[1], from), o[2], Math.min(o[3], to)];
           const holes = body.holes.map(clip).filter((o) => o[3] - o[1] > 0.02);
           const b = boxOf(own);
-          const face: Face = { segs: own, holes, zones: zones.map((z) => ({ ...z, lo: Math.max(z.lo, b[1]), hi: Math.min(z.hi, to) })).filter((z) => z.hi > z.lo + 0.02), stops: [...body.open, ...stops!] };
+          const face: Face = { segs: own, holes, zones: zones.map((z) => ({ ...z, lo: Math.max(z.lo, b[1]), hi: Math.min(z.hi, to) })).filter((z) => z.hi > z.lo + 0.02), stops: [...body.open, ...stops] };
           const floor = k ? (floors.find((f) => f.z === from) ?? null) : (lowest ?? body.floor);
-          const base = { body, use, floor, holes: [] as Box[] };
+          const base = { body, use, floor, holes };
+          // 보드 벽끼리 가운데에서 엇갈리면 한 벽이 끊긴다
+          const gaps = [...torn, ...(use === 'board' ? face.zones.filter((z) => z.own === 'none' && z.at === 'mid').map((z) => ({ kind: 'Wall' as const, segs: segsOf([z.a, z.lo, z.b, z.lo, z.b, z.hi, z.a, z.hi]) })) : [])];
           if (use === 'block') {
             const laid = yield* blocksOn(face, block!, right);
             if (!laid) {
@@ -393,7 +423,7 @@ export async function coursesOf(site: CourseSite, set: CourseSet, stopped: () =>
               break;
             }
             // 만나는 자리까지: 그림의 원점은 놓은 것과 벽의 왼쪽 아래다
-            out.push(shiftedPart({ ...base, holes, blocks: laid, segs: own, at: [0, 0], box: b }));
+            out.push(shiftedPart({ ...base, breaks: yield* broken(body.segs, gaps, b), blocks: laid, segs: own, at: [0, 0], box: b }));
             continue;
           }
           const ground = yield* boardFace(face);
@@ -414,15 +444,23 @@ export async function coursesOf(site: CourseSite, set: CourseSet, stopped: () =>
             failed.push(body.id);
             break;
           }
-          out.push(shiftedPart({ ...base, holes, frame, boards, segs: ground, at: [0, 0], box: boxOf(ground) }));
+          out.push(shiftedPart({ ...base, breaks: yield* broken(body.segs, gaps, boxOf(ground)), frame, boards, segs: ground, at: [0, 0], box: boxOf(ground) }));
         }
       }
       for (const floor of new Map(out.map((p) => [p.floor?.key ?? '', p.floor])).values()) {
-        const list: { id: ExpressId; segs: Segs }[] = [];
+        const list: { id: ExpressId; segs: Segs; post?: string }[] = [];
+        const z = (floor?.z ?? 0) + PLAN;
         for (const b of site.bodies) {
           yield;
-          const segs = yield* planAt(b, (floor?.z ?? 0) + PLAN);
+          const segs = yield* planAt(solidsOf(b), z);
           if (segs.length) list.push({ id: b.id, segs });
+        }
+        const own = new Set(out.filter((p) => p.floor?.key === floor?.key).flatMap((p) => [...(posts.get(p.body.id) ?? [])]));
+        for (const e of own) {
+          if (e.box[2]! >= z || e.box[5]! <= z) continue;
+          yield;
+          const segs = yield* planAt([e], z);
+          if (segs.length) list.push({ id: e.id, segs, post: e.layer });
         }
         plans.set(floor?.key ?? '', list);
       }
@@ -435,6 +473,23 @@ export async function coursesOf(site: CourseSite, set: CourseSet, stopped: () =>
   const sorted = made.map((p) => ({ p, z: p.floor?.z ?? Infinity, at: spot(p) })).sort((a, b) => a.z - b.z || Math.round(b.at[1] * 2) - Math.round(a.at[1] * 2) || a.at[0] - b.at[0] || a.p.body.id - b.p.body.id);
   return { site, set, parts: sorted.map(({ p }, i) => ({ ...p, no: String(i + 1) })), uses, plans, blank, failed: [...new Set(failed)] };
 }
+/** 벽에서 끊긴 데들: 갈래마다 그림(box)에 든 덩어리. 폭이나 높이가 2 cm가 안 되는 것은 말하지 않는다 */
+function* broken(wall: Segs, torn: readonly { kind: BreakKind; segs: Segs }[], [x0, y0, x1, y1]: Box): Paced<CoursePart['breaks']> {
+  const out: CoursePart['breaks'] = [];
+  const before: Segs = [];
+  for (const { kind, segs } of torn) {
+    const b = boxOf(segs);
+    if (b[0] < x1 && b[2] > x0 && b[1] < y1 && b[3] > y0) {
+      const got = yield* outlineOf([wall, segs, segsOf([x0, y0, x1, y0, x1, y1, x0, y1]), before], (has) => has(0) && has(1) && has(2) && !has(3));
+      for (const { loops } of patchesOf(loopsIn(got ?? []))) {
+        const box = boxOf(loops[0]!);
+        if (box[2] - box[0] > NEAR && box[3] - box[1] > NEAR) out.push({ kind, box, segs: loops.flatMap((l) => segsOf(l)) });
+      }
+    }
+    before.push(...segs);
+  }
+  return out.sort((a, b) => a.box[0] - b.box[0] || a.box[1] - b.box[1]);
+}
 /** 그림의 원점을 왼쪽 아래로 */
 function shiftedPart(p: Omit<CoursePart, 'no'>): Omit<CoursePart, 'no'> {
   const all = boxOf([...p.box, ...(p.blocks?.pieces.flatMap((x) => x.box) ?? [])]);
@@ -442,7 +497,7 @@ function shiftedPart(p: Omit<CoursePart, 'no'>): Omit<CoursePart, 'no'> {
   const go = (l: readonly number[]): number[] => l.map((v, i) => v + (i % 2 ? y : x));
   const piece = (q: Piece): Piece => ({ ...q, box: go(q.box) as Box, loops: q.loops.map(go) });
   return {
-    ...p, at: [all[0], all[1]], segs: go(p.segs), box: go(all) as Box, holes: p.holes.map((o) => go(o) as Box),
+    ...p, at: [all[0], all[1]], segs: go(p.segs), box: go(all) as Box, holes: p.holes.map((o) => go(o) as Box), breaks: p.breaks.map((x) => ({ ...x, box: go(x.box) as Box, segs: go(x.segs) })),
     ...(p.blocks ? { blocks: { ...p.blocks, pieces: p.blocks.pieces.map(piece), lintels: p.blocks.lintels.map((l) => go(l) as Box) } } : {}),
     ...(p.frame ? { frame: { ...p.frame, studs: p.frame.studs.map((s) => ({ ...s, a: s.a + x, b: s.b + x, lo: s.lo + y, hi: s.hi + y })) } } : {}),
     ...(p.boards ? { boards: p.boards.map((b) => ({ ...b, laid: { ...b.laid, pieces: b.laid.pieces.map(piece), loose: b.laid.loose.map(([s, lo, hi]) => [s + x, lo + y, hi + y] as [number, number, number]) } })) } : {}),
