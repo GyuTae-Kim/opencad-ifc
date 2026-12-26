@@ -13,6 +13,10 @@ import { open } from '../ifc/write/helpers';
 import { FakeWorker, tick } from './fakes';
 import { appLiterals, jsonStrings, koreanLiterals } from './strings';
 
+// 사전의 글마다 expect를 부르면 그것이 시험 시간의 대부분이다: 어긋난 것만 말하고, 멈추지 않아 걸린 글이 한꺼번에 보인다
+const same = (a: unknown, b: unknown, why: string): void => void (Object.is(a, b) || expect.soft(a, why).toBe(b));
+const differs = (a: unknown, b: unknown, why: string): void => void (!Object.is(a, b) || expect.soft(a, why).not.toBe(b));
+
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 
 const root = join(import.meta.dirname, '../..');
@@ -87,11 +91,11 @@ describe('catalogs', () => {
       expect(Object.keys(catalogs[code]!).sort(), code).toEqual(keys);
       for (const key of keys) {
         const value = catalogs[code]![key]!;
-        expect(value.trim(), `${code}: ${key}`).not.toBe('');
-        expect((value.match(/\{\d+\}/g) ?? []).sort(), `${code}: ${key}`).toEqual((key.match(/\{\d+\}/g) ?? []).sort());
-        expect(value.split('\n').length, `${code}: ${key}`).toBe(key.split('\n').length);
+        differs(value.trim(), '', `${code}: ${key}`);
+        same((value.match(/\{\d+\}/g) ?? []).sort().join(), (key.match(/\{\d+\}/g) ?? []).sort().join(), `${code}: ${key}`);
+        same(value.split('\n').length, key.split('\n').length, `${code}: ${key}`);
         // 번역문에 한글이 남지 않는다(파일 형식·제품 이름은 영문)
-        expect(HANGUL.test(value), `${code}: ${key} → ${value}`).toBe(false);
+        same(HANGUL.test(value), false, `${code}: ${key} → ${value}`);
       }
     }
   });
