@@ -9,9 +9,9 @@
  * - 일의 양: 면마다 저보다 낮고 자리가 겹친 면들의 변의 수(바닥이 다 가려지면 그친다). 폭은 귀마다, 변마다 5 m 안의 변의 수
  */
 import { patchesOf } from './areagauge';
-import { areaOf, Cover, lengthOf, loopsIn, outlineOf, segsOf, shadowIn, type Segs } from './planarea';
+import { areaOf, Cover, lengthOf, loopsIn, Mass, outlineOf, segsOf, shadowIn, type Segs } from './planarea';
 import type { Paced } from './plancut';
-import { boxOf, type Box } from './shelf';
+import { boxOf, Near, Seats, type Box } from './shelf';
 import { gap, necksIn, Sight, WIDEST, type Neck, type P2 } from './walkmath';
 
 /** 평면 z = ax + by + c */
@@ -151,7 +151,9 @@ export function* lowest(floor: Segs, base: Plane, sheets: readonly Sheet[]): Pac
  * 도형(닫힌 고리들의 토막)에서 상자 안의 점이 속인지 아는 데 드는 것만 out에 더한다: 상자에 든 토막은 상자에서 자르고, 왼쪽과 위아래의 것은 버리고, 오른쪽의 것은 높이마다 감은 수만 상자의 바로 오른쪽에 세운다.
  * 창이 수백 개인 긴 벽 하나를 방마다 통째로 견주면 방의 수의 제곱이 된다(점이 속인지는 오른쪽으로 그은 선이 만나는 토막으로 안다 — planarea.ts Cover)
  */
-export function nearby(segs: Segs, [x0, y0, x1, y1]: Box, out: Segs, [ox, oy]: P2 = [0, 0]): void {
+export function nearby(all: Segs | Mass, [x0, y0, x1, y1]: Box, out: Segs, [ox, oy]: P2 = [0, 0]): void {
+  // 나눠 담아 둔 도형이면 걸친 토막만 본다. 오른쪽의 것은 상자의 오른쪽 변에서 물어 안다(98차)
+  const segs = all instanceof Mass ? all.in([x0, y0, x1, y1]) : all;
   const turns: [y: number, way: number][] = [];
   for (let i = 0; i + 3 < segs.length; i += 4) {
     let [ax, ay, bx, by] = [segs[i]!, segs[i + 1]!, segs[i + 2]!, segs[i + 3]!];
@@ -175,6 +177,23 @@ export function nearby(segs: Segs, [x0, y0, x1, y1]: Box, out: Segs, [ox, oy]: P
     if (bx > x1) past(t, by);
     if (u !== v || s !== t) out.push(u - ox, s - oy, v - ox, t - oy);
   }
+  if (all instanceof Mass) {
+    const stops = [y0, y1];
+    for (let i = 0; i + 3 < segs.length; i += 4) {
+      const [ax, ay, bx, by] = [segs[i]!, segs[i + 1]!, segs[i + 2]!, segs[i + 3]!];
+      if (Math.max(ax, bx) < x1) continue;
+      stops.push(ay, by);
+      if (ax > x1 !== bx > x1) stops.push(ay + ((by - ay) * (x1 - ax)) / (bx - ax));
+    }
+    const on = [...new Set(stops)].filter((y) => y >= y0 && y <= y1).sort((a, b) => a - b);
+    turns.length = 0;
+    let was = 0;
+    on.forEach((y, i) => {
+      const now = i + 1 < on.length ? all.wind(x1, (y + on[i + 1]!) / 2) : 0;
+      if (now !== was) turns.push([y, now - was]);
+      was = now;
+    });
+  }
   turns.sort((a, b) => a[0] - b[0]);
   let [n, from] = [0, 0];
   for (const [y, way] of turns) {
@@ -183,30 +202,45 @@ export function nearby(segs: Segs, [x0, y0, x1, y1]: Box, out: Segs, [ox, oy]: P
   }
 }
 
-/** 고리에서 p를 지나 q까지 돈 데의 넓이(반시계) */
-function sideArea(loop: readonly number[], p: P2, q: P2): number | null {
-  const n = loop.length / 2;
-  const on = (x: P2): [number, number] | null => {
+/** 고리 하나: 점이 어느 변에 붙었는지와, 두 점 사이를 돈 데의 넓이. 변을 나눠 담고 넓이를 앞에서부터 더해 두어, 기둥이 늘어선 긴 복도에서 자리마다 온 둘레를 돌지 않는다(98차) */
+class Ring {
+  private readonly n: number;
+  private readonly near: Near;
+  /** 처음부터 i번째 귀까지 돈 데의 넓이의 두 배(첫 귀에서 본 것) */
+  private readonly swept: number[] = [0];
+  constructor(private readonly loop: readonly number[]) {
+    const n = (this.n = loop.length / 2);
+    this.near = new Near(Array.from({ length: n }, (_, i) => [...this.at(i), ...this.at(i + 1)]).flat());
+    for (let i = 0; i < 2 * n; i++) this.swept.push(this.swept[i]! + this.turn(this.at(i), this.at(i + 1)));
+  }
+  private at(i: number): P2 {
+    return [this.loop[(i % this.n) * 2]!, this.loop[(i % this.n) * 2 + 1]!];
+  }
+  private turn(p: P2, q: P2): number {
+    const [ox, oy] = [this.loop[0]!, this.loop[1]!];
+    return (p[0] - ox) * (q[1] - oy) - (q[0] - ox) * (p[1] - oy);
+  }
+  /** 점이 붙은 변과 그 변에서의 자리(1 mm까지) */
+  on(x: P2): [number, number] | null {
     let best: [number, number] | null = null;
     let near = 1e-3;
-    for (let i = 0; i < n; i++) {
-      const [ax, ay, bx, by] = [loop[i * 2]!, loop[i * 2 + 1]!, loop[((i + 1) % n) * 2]!, loop[((i + 1) % n) * 2 + 1]!];
+    for (const j of this.near.at([x[0] - near, x[1] - near, x[0] + near, x[1] + near])) {
+      const i = j / 4;
+      const [[ax, ay], [bx, by]] = [this.at(i), this.at(i + 1)];
       const t = Math.max(0, Math.min(1, ((x[0] - ax) * (bx - ax) + (x[1] - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2 || 1)));
       const d = Math.hypot(x[0] - ax - (bx - ax) * t, x[1] - ay - (by - ay) * t);
       if (d < near) [near, best] = [d, [i, t]];
     }
     return best;
-  };
-  const [a, b] = [on(p), on(q)];
-  if (!a || !b) return null;
-  const path: number[] = [...p];
-  for (let i = a[0], k = 0; k <= n; k++) {
-    if (i === b[0] && (k > 0 || b[1] >= a[1])) break;
-    i = (i + 1) % n;
-    path.push(loop[i * 2]!, loop[i * 2 + 1]!);
   }
-  path.push(...q);
-  return Math.abs(areaOf(segsOf(path)));
+  /** 고리에서 p를 지나 q까지 돈 데의 넓이(반시계) */
+  side(p: P2, q: P2): number | null {
+    const [a, b] = [this.on(p), this.on(q)];
+    if (!a || !b) return null;
+    if (a[0] === b[0] && b[1] >= a[1]) return 0;
+    const [from, to] = [a[0] + 1, b[0] <= a[0] ? b[0] + this.n : b[0]];
+    return Math.abs(this.turn(p, this.at(from)) + this.swept[to]! - this.swept[from]! + this.turn(this.at(to), q) + this.turn(q, p)) / 2;
+  }
 }
 
 /** 방의 바닥(벽과 기둥을 뺀 것)에서 가장 좁은 데. solid가 null이면(벽이 없는 파일) 모든 변을 벽으로 본다. 5 m보다 넓거나 정할 수 없으면 null */
@@ -228,13 +262,16 @@ export function* tightest(floor: Segs, solid: Cover | null): Paced<Neck | null> 
     const sight = new Sight(patch.loops);
     const [outer, ...holes] = patch.loops;
     const size = areaOf(segsOf(outer!));
-    const loopOf = (p: P2): number => holes.findIndex((h) => sideArea(h, p, p) !== null);
+    const rim = new Ring(outer!);
+    const rings = holes.map((h) => new Ring(h));
+    const seats = new Seats(holes.map((h) => boxOf(h)));
+    const loopOf = (p: P2): number => seats.at([p[0] - 1e-3, p[1] - 1e-3, p[0] + 1e-3, p[1] + 1e-3]).find((k) => rings[k]!.on(p)) ?? -1;
     const round = new Map<number, Neck[]>();
     for (const n of yield* necksIn(sight, WIDEST)) {
       if (!hard(n.a, n.b) || !hard(n.b, n.a)) continue;
       const [i, j] = [loopOf(n.a), loopOf(n.b)];
       if (i < 0 && j < 0) {
-        const one = sideArea(outer!, n.a, n.b);
+        const one = rim.side(n.a, n.b);
         if (one !== null && Math.min(one, size - one) >= n.w * n.w) put(n);
         continue;
       }
@@ -270,7 +307,7 @@ export function* tightest(floor: Segs, solid: Cover | null): Paced<Neck | null> 
           if (((n.b[0] - n.a[0]) * (m.b[0] - m.a[0]) + (n.b[1] - n.a[1]) * (m.b[1] - m.a[1])) / (n.w * m.w) > -0.5) continue;
           // 두 틈이 함께 방을 가른다: 넓은 쪽으로 지난다
           const own = m.w > n.w ? m : n;
-          const one = sideArea(outer!, n.b, m.b);
+          const one = rim.side(n.b, m.b);
           if (one === null || Math.min(one, size - one) >= own.w * own.w) put(own);
         }
     // 양 끝이 트인 짧은 데뿐이면

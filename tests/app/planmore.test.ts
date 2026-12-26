@@ -683,7 +683,9 @@ it('나가는 길을 창에서 셈하고, 한계와 나가는 문을 고르면 �
   await until(() => !!document.querySelector('.walk-row') && !primary().disabled);
   // 오른쪽 위 귀(7800, 5800)에서 문의 가운데(1450)로: √(6350² + 5600²) + 벽의 반
   const long = (Math.ceil((Math.hypot(6350, 5600) + 100) / 10 - 1e-6) / 100).toFixed(2);
-  expect([told().includes('방 1개 가운데 1개의 나가는 길을 그립니다.'), rows()]).toEqual([true, [`1층 · 101 거실${long} m · D1 1층 · 문의 폭 900`]]);
+  expect([told().includes('방 1개 가운데 1개의 나가는 길을 그립니다.'), rows()]).toEqual([true, [`1층 · 101 거실${long} m · D1 1층 · 나가는 데가 하나뿐 · 문의 폭 900`]]);
+  // 한 길로 보는 폭은 비워 두면 3 m다(98차)
+  expect([field('한 길로 보는 폭').value, field('한 길로 보는 폭').placeholder, told().includes('방 1개는 나가는 데가 하나뿐입니다.')]).toEqual(['', '3000', true]);
   await put('거리 최대', '8');
   await until(() => told().includes('방 1개가 넣은 한계를 넘었습니다.') && rows()[0]!.endsWith('한계를 넘음') && !primary().disabled);
   // 문을 끄면 나갈 데가 없다

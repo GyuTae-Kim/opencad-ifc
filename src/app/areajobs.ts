@@ -18,7 +18,7 @@ import type { JoineryFloor } from './joinery';
 import { cutEdges, fileOf, joinSegments, joinTol, planElements, straddles, type CutElement, type Paced } from './plancut';
 import { cutRegions } from './beyond';
 import { fellShort, measureOf, NONE, outlineFloor, patchesOf, type AreaWhy, type Body, type FloorOutline, type Patch } from './areagauge';
-import { areaOf, Cover, lengthOf, loopsIn, outlineOf, segsOf, shadowIn, type Loops, type Segs } from './planarea';
+import { areaOf, Cover, lengthOf, loopsIn, Mass, outlineOf, segsOf, shadowIn, type Loops, type Segs } from './planarea';
 import type { RoomIn } from './roomgauge';
 import { PLAN_CUT_HEIGHT } from './section';
 
@@ -93,9 +93,10 @@ function* gaugeFloors(floors: readonly { floor: JoineryFloor; solids: CutElement
     const { z, house } = floor;
     const bodies = solids.map((el) => bodyAt(el, z + PLAN_CUT_HEIGHT));
     const above = [...(decks ?? []).map((d) => d.el), ...lids].filter((el) => el.bbox![2]! > z + 1.9);
-    let cover: Segs | undefined;
+    // 방마다 층의 모든 바닥판과 견주지 않게 한 번만 나눠 담는다(98차)
+    let cover: Mass | undefined;
     const roofed = function* (own: Segs, size: number): Paced<boolean> {
-      const met = yield* outlineOf([own, (cover ??= above.flatMap(shade))], (has) => has(0) && has(1));
+      const met = yield* outlineOf([own, (cover ??= new Mass(above.flatMap(shade)))], (has) => has(0) && has(1));
       return !met || areaOf(met) >= 0.1 * size;
     };
     const { solids: walls, ...o } = yield* outlineFloor(bodies, roofed);

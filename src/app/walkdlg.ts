@@ -14,8 +14,9 @@ import { fileOf } from './plancut';
 import { uiText } from './screen';
 import { Sheet } from './sheet';
 import { askOf, ExitBook, keepWalk, overOf, readWalk, WALK_LIMITS, type WalkLimit, type WalkSet } from './walkbook';
-import { walkOut, type Gate, type WalkRoom, type WalksFound, type Way } from './walkjobs';
+import { LANE, walkOut, type Gate, type WalkRoom, type WalksFound, type Way } from './walkjobs';
 import { GATE_NO, GATE_YES, roomName, thinnest, WALK_PEN, WALK_WHY, WalkBoard } from './walksheet';
+import { partedAt } from './walkmath';
 
 /** 파일 이름의 꼬리 */
 const TAIL = 'exit-routes';
@@ -34,8 +35,11 @@ export interface Route {
 }
 /** 자른 자리의 분홍과 갈리는 초록 */
 const WAY_COLOR: Rgba = [0.07, 0.65, 0.36, 1];
-/** 길을 장면에 얹을 선으로: 꺾은선, 가장 먼 자리의 가위표, 나가는 쪽의 화살촉. 바닥에 묻히지 않게 8 cm 띄운다 */
-export function lineOf({ points, heights }: Way): LineSet3d {
+/** 화면에서 굵게 보이려고 곁에 거듭 긋는 선의 사이, 파선의 긋는 길이와 비우는 길이(m) */
+const BESIDE = 0.05;
+const [ON, OFF] = [0.35, 0.25];
+/** 길을 장면에 얹을 선으로: 꺾은선, 가장 먼 자리의 가위표, 나가는 쪽의 화살촉. 바닥에 묻히지 않게 8 cm 띄운다. 길이 하나뿐인 데(alone — m)는 세 겹으로, 갈라진 뒤의 둘째 길은 파선으로(98차) */
+export function lineOf({ points, heights }: Way, alone = 0, other?: Way): LineSet3d {
   type P3 = [number, number, number];
   const list = points.map((p, i): P3 => [p[0], p[1], heights[i]! + 0.08]);
   const origin = list[0]!;
@@ -45,6 +49,21 @@ export function lineOf({ points, heights }: Way): LineSet3d {
   };
   list.forEach((p, i) => i && line(list[i - 1]!, p));
   const [x, y, z] = origin;
+  partedAt(points, alone)[0].forEach((p, i, l) => {
+    if (!i) return;
+    const a = l[i - 1]!;
+    const long = Math.hypot(p[0] - a[0], p[1] - a[1]) || 1;
+    const [nx, ny] = [((a[1] - p[1]) / long) * BESIDE, ((p[0] - a[0]) / long) * BESIDE];
+    for (const s of [1, -1]) line([a[0] + nx * s, a[1] + ny * s, z], [p[0] + nx * s, p[1] + ny * s, z]);
+  });
+  if (other)
+    partedAt(other.points, alone)[1].forEach((p, i, l) => {
+      if (!i) return;
+      const a = l[i - 1]!;
+      const long = Math.hypot(p[0] - a[0], p[1] - a[1]);
+      const at = (s: number): P3 => [a[0] + ((p[0] - a[0]) * s) / long, a[1] + ((p[1] - a[1]) * s) / long, z];
+      for (let s = 0; s < long; s += ON + OFF) line(at(s), at(Math.min(long, s + ON)));
+    });
   for (const s of [0.18, -0.18]) line([x - 0.18, y - s, z], [x + 0.18, y + s, z]);
   const [a, b] = [list.at(-2) ?? origin, list.at(-1)!];
   const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
@@ -61,6 +80,8 @@ export function walksText({ counts: c }: WalkBoard, found: WalksFound, far: read
     ...(c.whys.shut ? [`방 ${n(c.whys.shut)}개는 나가는 문이나 트인 데가 없습니다.`] : []),
     ...(c.whys.cut ? [`방 ${n(c.whys.cut)}개는 나가는 데까지 이어지지 않습니다. 나가는 문과 계단을 확인해 주세요.`] : []),
     ...((k) => (k ? [`방 ${n(k)}개는 형상이 없거나 설 자리가 없어 셈하지 않았습니다.`] : []))((c.whys.bare ?? 0) + (c.whys.void ?? 0) + (c.whys.full ?? 0)),
+    ...(c.sole ? [`방 ${n(c.sole)}개는 나가는 데가 하나뿐입니다.`] : []),
+    ...(c.stuck ? [`방 ${n(c.stuck)}개는 계단이 밖까지 이어지지 않아 밖까지의 거리를 셈하지 못했습니다. 아래층의 바깥 문과 방을 확인해 주세요.`] : []),
     ...(c.tight ? [`방 ${n(c.tight)}개는 길에 좁은 데가 있어 벽에서 띄우는 거리를 줄였습니다. 줄인 값을 비고에 적었습니다.`] : []),
     ...(c.lost ? [`방 ${n(c.lost)}개는 일부에 닿지 못했습니다. 그 넓이를 비고에 적었습니다.`] : []),
     ...(c.loose ? [`방 ${n(c.loose)}개의 길은 방으로 적히지 않은 바닥을 지납니다.`] : []),
@@ -94,7 +115,7 @@ export async function walksBound(counted: Counted, unit: ModelIndexData['lengthU
   return walksMade(got && got.found, unit, got?.set ?? {}, over);
 }
 
-const FIELDS: Readonly<Record<WalkLimit | 'off', string>> = { off: '벽에서 띄우는 거리', long: '거리 최대', door: '문의 폭 최소', neck: '좁은 데 최소' };
+const FIELDS: Readonly<Record<WalkLimit | 'off' | 'lane', string>> = { off: '벽에서 띄우는 거리', lane: '한 길로 보는 폭', long: '거리 최대', door: '문의 폭 최소', neck: '좁은 데 최소' };
 
 /** 값을 넣고 문을 고르고 방을 누르는 칸 */
 function walkPanel(book: ExitBook, first: { found: WalksFound; board: WalkBoard }, unit: ModelIndexData['lengthUnit'], solve: (set: WalkSet) => Promise<{ found: WalksFound; board: WalkBoard } | null>, show: ((r: WalkRoom, board: WalkBoard) => void) | undefined): HTMLElement {
@@ -115,10 +136,10 @@ function walkPanel(book: ExitBook, first: { found: WalksFound; board: WalkBoard 
     now = got;
     paint();
   };
-  const limit = (key: WalkLimit | 'off'): HTMLElement => {
+  const limit = (key: WalkLimit | 'off' | 'lane'): HTMLElement => {
     const [unitName, by] = key === 'long' ? (inches ? (['ft', 0.3048] as const) : (['m', 1] as const)) : [name, scale];
     const was = set[key];
-    const el = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: was === undefined ? '' : String(Number((was / by).toFixed(3))), placeholder: key === 'off' ? '띄우지 않음' : '견주지 않음', 'aria-describedby': 'walk-hint' });
+    const el = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', value: was === undefined ? '' : String(Number((was / by).toFixed(3))), placeholder: key === 'off' ? '띄우지 않음' : key === 'lane' ? String(Number((LANE / by).toFixed(1))) : '견주지 않음', 'aria-describedby': key === 'lane' ? 'walk-lane' : 'walk-hint' });
     /** 쓰는 동안에도 댄다(계단의 한계와 같다) */
     const apply = (done: boolean): void => {
       const { v, note } = el.value.trim() ? readNumber(el.value, unitName) : { v: 0, note: '' };
@@ -166,7 +187,7 @@ function walkPanel(book: ExitBook, first: { found: WalksFound; board: WalkBoard 
     const { board } = now;
     const door = r.first && thinnest(r.first);
     const over = overOf(r, set).length > 0;
-    const size = r.first ? [board.far(r.first.long), board.gate(r.first.gate), door ? `${uiText('문의 폭')} ${board.wide(door.w)}` : '', r.first.neck ? `${uiText('좁은 데')} ${board.wide(r.first.neck.w)}` : ''].filter(Boolean).join(' · ') : uiText(WALK_WHY[r.why!]);
+    const size = r.first ? [board.far(r.first.long), board.gate(r.first.gate), r.ways === 1 ? uiText('나가는 데가 하나뿐') : r.alone === undefined ? '' : `${uiText('함께')} ${board.far(r.alone)}`, r.out?.stairs ? `${uiText('밖까지')} ${board.far(r.out.long)}` : '', door ? `${uiText('문의 폭')} ${board.wide(door.w)}` : '', r.first.neck ? `${uiText('좁은 데')} ${board.wide(r.first.neck.w)}` : ''].filter(Boolean).join(' · ') : uiText(WALK_WHY[r.why!]);
     const el = h('button', { type: 'button', class: `walk-row${over ? ' over' : ''}`, ...(r.first && show ? {} : { disabled: true }) }, data([r.floor?.name ?? '', roomName(r)].filter(Boolean).join(' · ')), h('span', { class: 'sub', translate: 'no' }, size), ...(over ? [h('span', { class: 'over-mark' }, '한계를 넘음')] : []));
     el.addEventListener('click', () => show?.(r, now.board));
     return el;
@@ -187,9 +208,9 @@ function walkPanel(book: ExitBook, first: { found: WalksFound; board: WalkBoard 
   seek.addEventListener('input', filter);
   paint();
   return h('div', {},
-    h('details', { class: 'groups', open: '' }, h('summary', {}, '띄우는 거리와 한계'), h('p', { class: 'hint', id: 'walk-hint' }, '넣은 한계를 넘은 방을 먼저 보입니다. 어떤 값이 법에 맞는지는 앱이 정하지 않습니다. 값은 이 브라우저에만 저장합니다.'), ...(['off', ...WALK_LIMITS] as const).map(limit), h('label', { class: 'inline' }, soft, h('span', {}, '가구를 피해 가기')), told),
+    h('details', { class: 'groups', open: '' }, h('summary', {}, '띄우는 거리와 한계'), h('p', { class: 'hint', id: 'walk-hint' }, '넣은 한계를 넘은 방을 먼저 보입니다. 어떤 값이 법에 맞는지는 앱이 정하지 않습니다. 값은 이 브라우저에만 저장합니다.'), ...(['off', ...WALK_LIMITS] as const).map(limit), limit('lane'), h('p', { class: 'hint', id: 'walk-lane' }, '마주 보는 두 벽의 사이가 한 길로 보는 폭보다 좁은 데는, 거기가 막히면 지나갈 수 없는 데로 봅니다. 처음부터 길이 하나뿐인 거리와 막다른 거리를 여기서 잽니다.'), h('label', { class: 'inline' }, soft, h('span', {}, '가구를 피해 가기')), told),
     h('details', { class: 'groups' }, h('summary', {}, '나가는 문과 계단'), h('p', { class: 'hint' }, '파일에 적힌 것과 형상으로 안 것을 켜 두었습니다. 켜고 끈 것은 이 기기의 이 브라우저에만 저장하고, 같은 파일을 다시 열면 되살립니다.'), h('label', { class: 'inline' }, inner, h('span', {}, '안의 문도 모두 보이기')), gates),
-    h('details', { class: 'groups', open: '' }, h('summary', {}, '방마다의 길'), ...(show ? [h('p', { class: 'hint' }, '방을 누르면 이 창을 닫고 그 층의 평면에서 길을 보입니다.')] : []), seek, rooms),
+    h('details', { class: 'groups', open: '' }, h('summary', {}, '방마다의 길'), ...(show ? [h('p', { class: 'hint' }, '방을 누르면 이 창을 닫고 그 층의 평면에서 길을 보입니다. 길이 하나뿐인 데는 굵게, 갈라진 둘째 길은 파선으로 보입니다.')] : []), seek, rooms),
   );
 }
 
@@ -230,7 +251,7 @@ export function saveWalks(app: BoardApp): void {
           }, app.route && ((r, board) => {
             const own = Number(r.floor?.key);
             close();
-            app.route!({ label: [r.floor?.name ?? '', roomName(r), board.far(r.first!.long)].filter(Boolean).join(' · '), ...(storeys.has(own) ? { storey: own } : {}), line: lineOf(r.first!) });
+            app.route!({ label: [r.floor?.name ?? '', roomName(r), board.far(r.first!.long)].filter(Boolean).join(' · '), ...(storeys.has(own) ? { storey: own } : {}), line: lineOf(r.first!, r.alone, r.other ?? r.second) });
           })),
       };
     },

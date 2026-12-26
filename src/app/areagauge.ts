@@ -16,7 +16,7 @@ import type { ExpressId } from '../contracts';
 import { inLoop, loopArea } from './beyond';
 import type { Paced } from './plancut';
 import { areaOf, Cover, lengthOf, loopsIn, outlineOf, segsOf, type Loops, type Segs } from './planarea';
-import { boxOf, Near } from './shelf';
+import { boxOf, Near, Seats } from './shelf';
 import { edgesOf, gapsOf, solidAt, type Edge } from './walldims';
 
 type P2 = [number, number];
@@ -334,9 +334,12 @@ function ringsOf(list: readonly Piece[]): [number[], number[], number[]] | null 
 /** 덩어리의 바깥 고리와 그 속의 구멍들 */
 export function patchesOf(loops: Loops): Patch[] {
   const outer = loops.filter((l) => loopArea(l) > 0).map((l): Patch => ({ loops: [l], area: loopArea(l) })).sort((a, b) => a.area - b.area);
-  for (const hole of loops.filter((l) => loopArea(l) < 0)) {
+  const holes = loops.filter((l) => loopArea(l) < 0);
+  const seats = holes.length ? new Seats(outer.map((o) => boxOf(o.loops[0]!))) : null;
+  for (const hole of holes) {
     // 가장 작은 바깥 고리에
-    const own = outer.find((o) => inLoop(o.loops[0]!, (hole[0]! + hole[2]!) / 2, (hole[1]! + hole[3]!) / 2));
+    const [x, y] = [(hole[0]! + hole[2]!) / 2, (hole[1]! + hole[3]!) / 2];
+    const own = seats!.at([x, y, x, y]).map((i) => outer[i]!).find((o) => inLoop(o.loops[0]!, x, y));
     if (own) (own.loops.push(hole), (own.area += loopArea(hole)));
   }
   return outer;
@@ -357,9 +360,12 @@ function* housesOf(all: readonly Patch[], roofed: Roofed): Paced<{ outer: number
   }
   const masses = all.map(({ loops: [outer, ...holes] }): Mass => ({ outer: outer!, halls: holes.map((loop) => ({ loop, kids: [], open: false, room: false })) }));
   const halls = masses.flatMap((m) => m.halls).sort((a, b) => loopArea(b.loop) - loopArea(a.loop));
+  const seats = new Seats(halls.map((h) => boxOf(h.loop)));
   const top = masses.filter((m) => {
     // 넓이가 음수라 뒤집어 작은 것부터
-    const own = halls.find((h) => !m.halls.includes(h) && -loopArea(h.loop) > loopArea(m.outer) && inLoop(h.loop, m.outer[0]!, m.outer[1]!));
+    const [x, y] = [m.outer[0]!, m.outer[1]!];
+    const mine = new Set(m.halls);
+    const own = seats.at([x, y, x, y]).map((i) => halls[i]!).find((h) => !mine.has(h) && -loopArea(h.loop) > loopArea(m.outer) && inLoop(h.loop, x, y));
     own?.kids.push(m);
     return !own;
   });
@@ -434,7 +440,8 @@ export function* outlineFloor(all: readonly Body[], roofed: Roofed): Paced<Floor
     kept.push(outer);
     houses++;
     yards += yard.length;
-    const inside = ([x, y]: P2): boolean => inLoop(outer, x, y) && !yard.some((h) => inLoop(h, x, y));
+    const [round, ...open] = [outer, ...yard].map((l) => new Cover(rightward(l)));
+    const inside = ([x, y]: P2): boolean => round!.has(x, y) && !open.some((h) => h.has(x, y));
     for (const loop of [outer, ...yard]) {
       const list = joined(piecesOn(loop, walled, filled, inside, hall, gapped));
       bent ||= list.some((x) => x.bent);
@@ -458,9 +465,12 @@ export function* outlineFloor(all: readonly Body[], roofed: Roofed): Paced<Floor
       const own = yield* outlineOf([segs], (has) => has(0));
       if (!own || Math.abs(areaOf(own) - areaOf(segs)) > 1e-3 + 1e-5 * Math.abs(areaOf(segs))) why = 'odd';
     }
-  const loose = walls.filter((b) => !b.regions.some((r) => kept.some((o) => inLoop(o, r[0]![0]!, r[0]![1]!)))).length;
+  const rounds = kept.map((o) => new Cover(rightward(o)));
+  const loose = walls.filter((b) => !b.regions.some((r) => rounds.some((o) => o.has(r[0]![0]!, r[0]![1]!)))).length;
   return { ...base, ...(why ? { why } : { lines }), houses, yards, glassy, loose, bent, solids };
 }
+/** 고리의 속이 왼쪽인 토막들 */
+const rightward = (l: readonly number[]): Segs => ((s) => (loopArea(l) > 0 ? s : s.map((_, i) => s[i - (i % 4) + ((i + 2) % 4)]!)))(segsOf(l));
 /** 같은 쪽으로 거의 나란한지(1° 안팎) */
 const level = (u: P2, v: P2): boolean => dot(u, v) > 0 && Math.abs(cross(u, v)) <= LEVEL;
 /** 점 p에서 끝난 u의 직선과 점 q에서 시작하는 v의 직선이 만나는 점. 거의 나란하면(1° 안팎) 두 끝의 사이에서 만날 때만이고(조금 꺾인 벽), 아니면 어긋난 두 벽면이라 null이다 */

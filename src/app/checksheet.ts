@@ -6,7 +6,7 @@
  * - 층의 표에는 아는 값이 하나라도 있거나 한계를 넣은 갈래만 적는다
  * - 좋고 나쁨은 앱이 정하지 않는다: 사용자가 넣은 값과만 견준다
  */
-import { CHECKS, judge, KINDS, limitOf, marginOf, mostOf, onStair, type CheckKind, type CheckSet, type Range, type Verdict } from './checkbook';
+import { CHECKS, isLate, judge, KINDS, limitOf, marginOf, mostOf, onWhat, type CheckKind, type CheckOn, type CheckSet, type Range, type Verdict } from './checkbook';
 import type { ChecksFound, CheckRow, CheckWhy, Measure } from './checkjobs';
 import { DIM } from './chains';
 import { plaque } from './climbmarks';
@@ -37,9 +37,13 @@ export const CHECK_WHY: Readonly<Record<Exclude<CheckWhy, 'unwalked'>, string>> 
   doorless: '나설 때 지나는 문이 없음',
   doors: '문이 여럿이고 나가는 길이 없음',
   steps: '계단에서 단을 읽지 못함',
+  sole: '나가는 데가 하나뿐',
+  stuck: '계단이 밖까지 이어지지 않음',
 };
 export const VERDICTS: Readonly<Record<Verdict, string>> = { over: '넘음', unsure: '견줄 수 없음', fine: '맞음' };
 
+/** 줄이 방의 것인지, 계단이나 층의 것인지 */
+export const rowOn = (row: CheckRow): CheckOn => (row.stair ? 'stair' : row.room ? 'room' : 'floor');
 /** 한계를 댄 것 하나 */
 export interface CheckLine {
   row: CheckRow;
@@ -67,8 +71,8 @@ export class CheckBoard {
   private readonly k: number;
   private readonly say: (m: number) => string;
   private readonly by = new Map<CheckRow, Map<CheckKind, CheckLine>>();
-  /** 방과 계단의 표에 적을 갈래들(한 번만 고른다) */
-  private readonly shown: [rooms?: readonly CheckKind[], stairs?: readonly CheckKind[]] = [];
+  /** 방과 계단과 층의 표에 적을 갈래들(한 번만 고른다) */
+  private readonly shown: Partial<Record<CheckOn, readonly CheckKind[]>> = {};
   constructor(
     private readonly found: ChecksFound,
     private readonly unit: { name: string; toMetre: number },
@@ -79,7 +83,7 @@ export class CheckBoard {
     const say = sayer(k, Math.max(0, coordDecimals(k) - 1));
     this.say = (m) => say([m / k])[0]!;
     const rank = { over: 0, unsure: 1, fine: 2 } as const;
-    this.lines = [...found.rooms, ...found.stairs].flatMap((row) =>
+    this.lines = [...found.rooms, ...found.floors, ...found.stairs].flatMap((row) =>
       KINDS.flatMap((kind): CheckLine[] => {
         const m = row.values[kind];
         const limit = m && limitOf(set.rules, kind, row.stair ? `${row.title} ${row.floor?.name ?? ''}` : row.title);
@@ -96,6 +100,7 @@ export class CheckBoard {
   one(kind: CheckKind, v: number, signed = false): string {
     const sign = signed && v > 0 ? '+' : '';
     const { form } = CHECKS[kind];
+    if (form === 'count') return `${v < 0 ? '-' : sign}${fmtCount(Math.abs(v))}`;
     if (form === 'ratio') return `${sign}${fmtNum(Math.floor(v * 1000 + 1e-3) / 10)}%`;
     if (form === 'far' && !isFoot(this.k)) return `${sign}${fmtNum((signed ? Math.floor(v * 100 + 1e-6) : Math.ceil(v * 100 - 1e-6)) / 100)} m`;
     return v < 0 ? `-${this.say(-v)}` : `${sign}${this.say(v)}`;
@@ -109,6 +114,7 @@ export class CheckBoard {
   }
   /** 사용자가 넣은 수 그대로 */
   private plain(kind: CheckKind, v: number): string {
+    if (CHECKS[kind].form === 'count') return fmtNum(v);
     return CHECKS[kind].form === 'ratio' ? `${fmtNum(Number((v * 100).toFixed(4)))}%` : CHECKS[kind].form === 'far' && !isFoot(this.k) ? `${fmtNum(Number(v.toFixed(4)))} m` : this.say(v);
   }
   why(row: CheckRow, kind: CheckKind): string[] {
@@ -127,12 +133,15 @@ export class CheckBoard {
     return l ? `${text} (${this.margin(l)})${l.verdict === 'over' ? ' !' : l.verdict === 'unsure' ? ' ?' : ''}` : text;
   }
   /** 층의 표에 적을 갈래들 */
-  kindsOf(stair: boolean): readonly CheckKind[] {
-    const rows = stair ? this.found.stairs : this.found.rooms;
-    return this.shown[stair ? 1 : 0] ??= KINDS.filter((k) => onStair(k) === stair && (this.lines.some((l) => l.kind === k) || (k !== 'way' && rows.some((r) => ((v) => !!v && (v[0] > 0 || v[1] === v[0]) && v[1] > 0)(r.values[k]?.v)))));
+  kindsOf(on: CheckOn): readonly CheckKind[] {
+    const rows = this.rowsOf(on);
+    return this.shown[on] ??= KINDS.filter((k) => onWhat(k) === on && (this.lines.some((l) => l.kind === k) || (!isLate(k) && rows.some((r) => ((v) => !!v && (v[0] > 0 || v[1] === v[0]) && v[1] > 0)(r.values[k]?.v)))));
+  }
+  private rowsOf(on: CheckOn): readonly CheckRow[] {
+    return on === 'room' ? this.found.rooms : on === 'stair' ? this.found.stairs : this.found.floors;
   }
   private remarks(row: CheckRow): string {
-    const kinds = this.kindsOf(!!row.stair);
+    const kinds = this.kindsOf(rowOn(row));
     return [
       ...new Set(kinds.flatMap((k) => (row.values[k]?.why.includes('doorless') ? [] : this.why(row, k)))),
       ...(row.inner ? [uiText(`다른 방으로 난 창 ${fmtNum(Number(row.inner.toFixed(2)))} m²`)] : []),
@@ -153,6 +162,8 @@ export class CheckBoard {
         // 적은 값이 잰 값보다 좋아 보이지 않게: 받은 사람이 다시 셈해 어긋난다고 하지 않게 말해 둔다
         uiText(isFoot(this.k) ? '비는 0.1%까지 버려 적었습니다.' : '비는 0.1%까지 버리고, 거리는 0.01 m까지 올려 적었습니다.'),
       ] : []),
+      ...(set.rules.some((r) => r.kind === 'ways' || r.kind === 'alone' || r.kind === 'dead') ? [uiText(`함께 가는 거리는 가장 먼 자리에서 처음부터 길이 하나뿐인 거리이고, 막다른 거리는 복도의 귀에서 잰 그런 거리 가운데 가장 긴 것입니다. 마주 보는 두 벽의 사이가 ${this.say(found.lane)}보다 좁은 데를 한 길로 봅니다.`)] : []),
+      ...(set.rules.some((r) => r.kind === 'out') ? [uiText('밖까지의 거리는 계단을 단의 앞 끝에서 앞 끝까지 곧게 이은 길로 보고, 드나드는 층의 바깥 문까지 더한 것입니다. 나가는 데까지의 길과 다른 계단으로 갈 수 있습니다.')] : []),
       ...(set.rules.length ? [`${uiText('넣은 한계:')} ${set.rules.map((r) => `${r.names ? `${r.names} - ` : ''}${uiText(CHECKS[r.kind].name)} ${this.limit(r.kind, r.limit)}`).join(' · ')}`, uiText('괄호는 한계까지의 여유입니다. 「!」는 한계를 넘은 것, 「?」는 견줄 수 없는 것입니다.')] : [uiText('한계를 넣지 않아 잰 값만 적었습니다.')]),
       ...(set.through ? [`${uiText('밖으로 본 방:')} ${set.through}`] : []),
       ...(this.files.length ? [`${uiText('함께 센 겹친 파일:')} ${this.files.join(' · ')}`] : []),
@@ -188,11 +199,13 @@ export class CheckBoard {
       const list = this.lines.filter((l) => l.verdict === verdict);
       table(uiText(name), uiText(`모두 ${fmtCount(list.length)}개`), heads, list.map(line));
     }
-    const kinds = this.kindsOf(false);
+    const kinds = this.kindsOf('room');
     const floors = new Map<string, { name: string; rows: CheckRow[] }>();
     for (const r of this.found.rooms) ((key) => (floors.get(key) ?? floors.set(key, { name: r.floor?.name ?? uiText('층 없음'), rows: [] }).get(key)!).rows.push(r))(r.floor?.key ?? '');
     for (const { name, rows } of floors.values()) split(name, uiText(`방 ${fmtCount(rows.length)}개`), [uiText('방'), uiText('바닥 넓이')], kinds, rows, (r) => [r.title, r.area === undefined ? '-' : `${fmtNum(Number(r.area.toFixed(2)))} m²`], true);
-    const steps = this.kindsOf(true);
+    const gates = this.kindsOf('floor');
+    if (gates.length) split(uiText('층마다의 나가는 데'), uiText(`모두 ${fmtCount(this.found.floors.length)}개`), [uiText('층'), uiText('가장 떨어진 두 나가는 데')], gates, this.found.floors, (r) => [r.title, r.values.apart?.mark ?? ''], true);
+    const steps = this.kindsOf('stair');
     if (steps.length) split(uiText('계단과 경사로'), uiText(`모두 ${fmtCount(this.found.stairs.length)}개`), [uiText('계단'), uiText('층')], steps, this.found.stairs, (r) => [r.title, r.floor?.name ?? ''], true);
     return out;
   }
@@ -208,15 +221,15 @@ export class CheckBoard {
     const u = uiText;
     const foot = isFoot(this.k);
     const digits = Math.max(0, coordDecimals(this.k) - 1);
-    const units = { ratio: '%', size: foot ? 'ft' : this.unit.name, far: foot ? 'ft' : 'm' } as const;
-    const num = (kind: CheckKind, v: number): number => ((form) => (form === 'ratio' ? Number((v * 100).toFixed(2)) : form === 'far' && !foot ? Number(v.toFixed(3)) : lengthNumber(v / this.k, this.k, digits)))(CHECKS[kind].form);
-    const all = [...this.lines, ...[...this.found.rooms, ...this.found.stairs].flatMap((row) => KINDS.flatMap((kind) => ((m) => (m && !this.by.get(row)?.has(kind) ? [{ row, kind, m }] : []))(row.values[kind])))] as (Pick<CheckLine, 'row' | 'kind' | 'm'> & Partial<CheckLine>)[];
+    const units = { ratio: '%', size: foot ? 'ft' : this.unit.name, far: foot ? 'ft' : 'm', count: '' } as const;
+    const num = (kind: CheckKind, v: number): number => ((form) => (form === 'ratio' ? Number((v * 100).toFixed(2)) : form === 'count' ? v : form === 'far' && !foot ? Number(v.toFixed(3)) : lengthNumber(v / this.k, this.k, digits)))(CHECKS[kind].form);
+    const all = [...this.lines, ...[...this.found.rooms, ...this.found.floors, ...this.found.stairs].flatMap((row) => KINDS.flatMap((kind) => ((m) => (m && !this.by.get(row)?.has(kind) ? [{ row, kind, m }] : []))(row.values[kind])))] as (Pick<CheckLine, 'row' | 'kind' | 'm'> & Partial<CheckLine>)[];
     return [
       [u('건물'), u('층'), u('번호'), u('방 이름'), u('바닥 넓이'), u('점검'), u('잰 값'), u('잰 값(가장 클 때)'), u('단위'), u('한계'), u('여유'), u('결과'), u('문이나 계단'), u('비고')],
       ...all.map(({ row, kind, m, limit, verdict }): (string | number | null)[] => {
         const { floor, room, stair } = row;
         const plain = floor ? (floor.house && floor.name.startsWith(`${floor.house} · `) ? floor.name.slice(floor.house.length + 3) : floor.name) : '';
-        return [floor?.house ?? '', plain, room ? room.fact.number : stair!.mark, room ? room.fact.name : stair!.name, row.area === undefined ? null : Number(row.area.toFixed(3)), u(CHECKS[kind].name), m.v ? num(kind, m.v[0]) : null, m.v ? num(kind, m.v[1]) : null, units[CHECKS[kind].form], limit === undefined ? null : num(kind, limit), limit === undefined || !m.v ? null : num(kind, marginOf(kind, m.v, limit)), verdict ? u(VERDICTS[verdict]) : '', m.mark ?? '', this.why(row, kind).join(' · ')];
+        return [floor?.house ?? '', plain, room ? room.fact.number : (stair?.mark ?? ''), room ? room.fact.name : (stair?.name ?? ''), row.area === undefined ? null : Number(row.area.toFixed(3)), u(CHECKS[kind].name), m.v ? num(kind, m.v[0]) : null, m.v ? num(kind, m.v[1]) : null, units[CHECKS[kind].form], limit === undefined ? null : num(kind, limit), limit === undefined || !m.v ? null : num(kind, marginOf(kind, m.v, limit)), verdict ? u(VERDICTS[verdict]) : '', m.mark ?? '', this.why(row, kind).join(' · ')];
       }),
     ];
   }
