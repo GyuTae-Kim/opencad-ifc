@@ -1,11 +1,12 @@
 /**
  * 「천장도 저장(PDF·DXF·CSV·XLSX)」의 창(108차). 누를 때 나눠 받는다. 창은 boarddlg.ts, 모으고 재는 것은 ceilingjobs.ts, 그림과 표는 ceilingsheet.ts, 넣은 값은 ceilingbook.ts.
- * 판의 크기와 시작하는 자리를 이 창에서 넣는다. 값만 바뀌면 다시 재지 않는다
+ * 판의 크기와 시작하는 자리를 이 창에서 넣고, 크기가 다른 방은 방을 골라 붙인다(109차). 값만 바뀌면 다시 재지 않는다
  */
 import type { ModelIndexData } from '../contracts';
+import { groupPanel } from './areadlg';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
-import { type CeilingSet, keepCeiling, readCeiling, sizeFits, TILE_LEAST, TILE_MOST } from './ceilingbook';
-import type { CeilingFound } from './ceilingjobs';
+import { type CeilingSet, keepCeiling, readCeiling, sizeFits, TILE_LEAST, TILE_MOST, tileText } from './ceilingbook';
+import { type CeilingFound, tileRooms } from './ceilingjobs';
 import { CEILING_PEN, CeilingBoard } from './ceilingsheet';
 import type { Counted } from './cutjobs';
 import { data, h } from './dom';
@@ -25,6 +26,7 @@ export function ceilingText({ counts: c, found }: CeilingBoard): string[] {
   return [
     ...(c.bared ? [`천장(IfcCovering)이 없는 방 ${n(c.bared)}개는 바닥판이나 지붕의 밑을 적었습니다.`] : []),
     ...(c.fixtures ? [`천장에 달린 것 ${n(c.fixtures)}개를 넣었습니다.`] : ['천장에 달린 등이나 기구를 찾지 못했습니다.']),
+    ...(c.exposed ? [`천장에 가려지지 않은 덕트와 배관 ${n(c.exposed)}개의 자리와 밑의 높이를 적었습니다.`] : []),
     ...(c.tiled ? [`판을 놓은 천장 ${n(c.tiled)}개: 온 판 ${n(c.whole)}장, 자른 판 ${n(c.cut)}장입니다.`] : set.w && set.h ? ['판을 놓을 평평한 천장이 없습니다.'] : []),
     ...(c.stray ? [`판의 가운데에서 비킨 기구가 ${n(c.stray)}개 있습니다. 얼마나 비켰는지 표에 적었습니다.`] : []),
     ...(site.mute.length ? [`해석 기능이 멈춰 묻지 못한 겹친 파일: ${site.mute.join(' · ')}`] : []),
@@ -54,7 +56,7 @@ export const ceilingsBound = async (counted: Counted, index: Pick<ModelIndexData
 class TileDesk {
   readonly el = h('div', {});
   private readonly told = h('p', { class: 'note', role: 'status' });
-  constructor(private readonly set: CeilingSet, private readonly unit: ModelIndexData['lengthUnit'], private readonly solve: (set: CeilingSet) => void) {
+  constructor(private readonly set: CeilingSet, private readonly unit: ModelIndexData['lengthUnit'], private readonly solve: (set: CeilingSet) => void, rooms: HTMLElement) {
     const pick = (label: string, options: readonly (readonly [string, string])[], value: string, put: (v: string) => void): HTMLElement => {
       const el = h('select', {}, ...options.map(([v, text]) => h('option', { value: v }, text)));
       el.value = value;
@@ -67,6 +69,7 @@ class TileDesk {
         this.field('h', '판의 짧은 쪽'),
         pick('시작하는 자리', [['mid', '가운데 맞춤'], ['corner', '방의 귀']], set.start ?? 'mid', (v) => (v === 'corner' ? (set.start = 'corner') : delete set.start)),
         pick('판의 긴 쪽의 방향', [['', '방의 긴 쪽을 따라'], ['across', '방의 긴 쪽을 가로질러']], set.across ? 'across' : '', (v) => (v ? (set.across = true) : delete set.across)))),
+      rooms,
       this.told,
     );
   }
@@ -114,22 +117,27 @@ export function saveCeilings(app: BoardApp): void {
     busy: '방마다 위의 천장과 거기 달린 것을 재는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '천장도 CSV를 저장했습니다.', dxf: '천장도 DXF를 저장했습니다.', pdf: '천장도 PDF를 저장했습니다.' },
     scaled: true,
-    find: async (_, stopped, counted) => {
-      const made = ceilingsMade(await counted.ceilings(stopped), index);
+    find: async (host, stopped, counted) => {
+      const found = await counted.ceilings(stopped);
+      const made = ceilingsMade(found, index);
       if ('why' in made) return made;
+      const { groups } = await tileRooms(host, found!.site);
       let turn = 0;
       return {
         ...made,
-        panel: (redo) =>
-          new TileDesk({ ...(counted.ceilingSet ?? readCeiling()) }, index.lengthUnit, (set) => {
+        panel: (redo) => {
+          const again = (set?: CeilingSet): void => {
             const mine = ++turn;
-            counted.ceilingSet = set;
-            void counted.ceilings(() => stopped() || mine !== turn).then((next) => {
+            if (set) counted.ceilingSet = set;
+            void counted.ceilings(() => stopped() || mine !== turn, groups.of).then((next) => {
               if (!next || mine !== turn || stopped()) return;
               const fresh = ceilingsMade(next, index);
               if (!('why' in fresh)) redo(fresh);
             });
-          }).el,
+          };
+          const words = { title: '판의 크기가 다른 방', hint: '방을 골라 판의 두 쪽을 붙입니다. 나누지 않을 방에는 -를 붙입니다. 붙이지 않은 방은 위에 넣은 크기입니다. 값은 이 브라우저에만 저장합니다.', name: '붙일 판의 크기', eg: '예: 300 × 600', list: 'room-tiles', bad: (text: string): string => (tileText(text, index.lengthUnit) === undefined ? '두 쪽을 「300 × 600」처럼 넣어 주세요' : '') };
+          return new TileDesk({ ...(counted.ceilingSet ?? readCeiling()) }, index.lengthUnit, again, groupPanel(groups, { symbol: 'm²', toSI: 1 }, () => again(), words)).el;
+        },
       };
     },
   });

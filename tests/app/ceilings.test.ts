@@ -3,9 +3,9 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bookSheets, boardXlsx } from '../../src/app/boardbook';
-import { ceilingSetOf, tileOf, type CeilingSet } from '../../src/app/ceilingbook';
+import { ceilingSetOf, tileInMetres, tileOf, tileText, type CeilingSet } from '../../src/app/ceilingbook';
 import { ceilingsMade } from '../../src/app/ceilingdlg';
-import { ceilingOf, heightsOf, type CeilingFound } from '../../src/app/ceilingjobs';
+import { ceilingOf, heightsOf, tileRooms, type CeilingFound } from '../../src/app/ceilingjobs';
 import { CEILING_PEN, type CeilingBoard } from '../../src/app/ceilingsheet';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { segsOf, type Segs } from '../../src/app/planarea';
@@ -119,6 +119,22 @@ describe('파일에서', () => {
     expect([none.tiles.length, two.site === site, two.tiles.length, tileOf({ w: 0.6 }), ceilingSetOf({ w: 0.001, h: 0.6, start: 'x', across: true })]).toEqual([0, true, 2, null, { h: 0.6, across: true }]);
   });
 
+  it('방에 붙인 크기는 그 방에만 쓰고, 「-」면 나누지 않는다. 붙인 글은 파일의 단위이고 틀에는 m로 담긴다(109차)', async () => {
+    const { o, host, found } = own;
+    const unit = o.index.lengthUnit;
+    expect(['300×600', '0.3 x 0.6 m', '-', '600', '300 × 0', '10 × 600'].map((s) => tileText(s, unit))).toEqual([{ w: 0.3, h: 0.6 }, { w: 0.3, h: 0.6 }, null, undefined, undefined, undefined]);
+    expect([tileInMetres('300 × 600', unit), tileText(tileInMetres('300 × 600', unit), { name: 'ft', toMetre: 0.3048 }), tileInMetres('-', unit)]).toEqual(['0.3 × 0.6 m', { w: 0.3, h: 0.6 }, '-']);
+    const room = (t: string): number => found.site.rooms.find((r) => r.title === t)!.room.id;
+    const of = async (set: CeilingSet, m: [string, { w: number; h: number } | null][]): Promise<string[]> => (await ceilingOf(found.site, set, no, new Map(m.map(([t, x]) => [room(t), x]))))!.tiles.map((t) => `${found.site.rooms[t.room]!.title} ${t.ask.w}×${t.ask.h} ${t.tiled.whole}`).sort();
+    // 6 × 2에 0.3 × 0.6: 10 × 6줄(2 = 6 × 0.3 + 0.2)에서 등 자리 둘을 뺀 것
+    expect(await of({ w: 0.6, h: 0.6, start: 'corner' }, [['101', null]])).toEqual([]);
+    expect((await of({ start: 'corner' }, [['101', { w: 0.3, h: 0.6 }]])).at(0)).toBe('101 0.3×0.6 58');
+    const kept = await tileRooms(host, found.site, [['["1층","101",""]', '0.3 × 0.6 m'], ['["1층","999",""]', '-']]);
+    expect([[...kept.of], kept.lost]).toEqual([[[room('101'), '0.3 × 0.6 m']], ['1층 · 999']]);
+    const board = boardOf({ o, found: (await ceilingOf(found.site, { w: 0.6, h: 0.6 }, no, new Map([[room('101'), { w: 0.3, h: 0.6 }]])))! });
+    expect(board.notes().filter((s) => /판/.test(s) && !/바닥판/.test(s))).toEqual(['판 600 × 600 · 가운데 맞춤. 자른 판은 조각마다 하나로 셌고, 묻힌 기구의 자리는 뺐습니다. 속에 난 구멍만 있는 판은 온 판으로 셌습니다.', '판의 크기를 따로 정한 방: 101 300 × 600']);
+  });
+
   it('그림은 바닥 평면과 같은 방향이다: 구멍의 자리와 번호가 파일의 좌표에서 그만큼 떨어져 있고, 높이와 재료가 제 천장에 적힌다', () => {
     const board = boardOf(own);
     const [page] = toEnd(board.lay(CEILING_PEN, { w: board.width(CEILING_PEN), h: Infinity }))! as [PlanCut];
@@ -163,4 +179,23 @@ describe('파일에서', () => {
     expect(got.changes.map((c) => [c.what, c.how])).toEqual([['방마다의 천장', '1층 · 101: 텍스 2280 → 텍스 2380 · 1층 · 102: - → 등 펜던트 1']]);
     expect(formOf({ name: '가', plans: 'all', tables: ['ceilings'], ticks: [], ceiling: { w: 0.6, h: 1.2, start: 'corner' } })!.ceiling).toEqual({ w: 0.6, h: 1.2, start: 'corner' });
   });
+});
+
+it('천장이 없는 데와 천장 밑을 지나는 덕트와 배관을 방마다 밑의 높이와 함께 적는다. 천장 위의 것과 바닥까지 내려온 관은 넣지 않는다(109차)', async () => {
+  const run = (cls: ThermItem['cls'], type: string, ring: ThermItem['ring'], z: number, h: number, more: Partial<ThermItem> = {}): ThermItem => ({ cls, storey: 0, ring, z, h, type, name: type, ...more });
+  const site = await siteOf([
+    wall(0, box(-200, -200, 10400, 200)), wall(0, box(-200, 4000, 10400, 200)), wall(0, box(-200, 0, 200, 4000)), wall(0, box(10000, 0, 200, 4000)), wall(0, box(5000, 0, 200, 4000)), slab(0, 10000, -200), slab(0, 10000, 3000),
+    { cls: 'SPACE', storey: 0, name: '101', ring: box(0, 0, 5000, 4000), h: 2700 }, { cls: 'SPACE', storey: 0, name: '102', ring: box(5200, 0, 4800, 4000), h: 3000 }, ceil(box(0, 0, 5000, 4000), 2700, '석고보드'),
+    // 두 방을 지나는 덕트는 101에서 천장 위다. 가지 덕트에는 25 mm의 보온이 있다
+    run('DUCTSEGMENT', '주덕트', box(1000, 1000, 8000, 400), 2750, 200), run('DUCTSEGMENT', '가지 덕트', box(6000, 2000, 3000, 400), 2500, 300), run('COVERING', '보온', box(6000, 1975, 3000, 450), 2475, 350, { pt: 'INSULATION', of: '가지 덕트' }),
+    // x 0에서 2650, 10000에서 2550으로 기운 배관: 101에서는 x = 5000의 2600이 가장 낮다
+    run('PIPESEGMENT', '배수', [], 0, 0, { side: { ring: [[0, 2650], [10000, 2550], [10000, 2600], [0, 2700]], from: 3500, to: 3550 } }), run('PIPESEGMENT', '수직관', box(9000, 3000, 100, 100), 0, 3000),
+  ], {}, { turn: 25, at: [90_000, 40_000, 7000] });
+  const board = boardOf(site);
+  const table = board.tables().find((t) => t.mark === '드러난 덕트와 배관')!;
+  expect([table.count, ...table.rows.map((r) => r.join(' '))]).toEqual(['모두 3개', '101 배관 배수 1 2600', '102 덕트 가지 덕트 1 2475', '102 덕트 주덕트 1 2750', '102 배관 배수 1 2550']);
+  const [page] = toEnd(board.lay(CEILING_PEN, { w: board.width(CEILING_PEN), h: Infinity }))! as [PlanCut];
+  const texts = page.signs!.flatMap((s) => s.texts).map((t) => t.text);
+  expect(['덕트 밑 2475', '덕트 밑 2750', '배관 밑 2600', '배관 밑 2550'].filter((t) => !texts.includes(t))).toEqual([]);
+  expect(board.csv().filter((r) => r[0] === '드러난 덕트와 배관').length).toBe(4);
 });

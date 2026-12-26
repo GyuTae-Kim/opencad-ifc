@@ -2,7 +2,7 @@
 /** 열관류율 표의 창(104차 — thermdlg.ts): 진짜 모델 워커로 손으로 적은 집을 열고, 없는 열전도율을 넣고, 표면 열저항을 채우고, 한계와 견주고, 면을 모형에 칠하고 저장한다. 셈은 therm.test.ts */
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { IfcApp, readBytes } from '../../src/app/app';
-import { CEILINGS_HINT, LOSSES_HINT, THERM_HINT } from '../../src/app/hints';
+import { CEILINGS_HINT, COURSES_HINT, LOSSES_HINT, THERM_HINT } from '../../src/app/hints';
 import { readXlsx } from '../../src/app/xlsx';
 import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
@@ -151,5 +151,37 @@ it('천장도(108차): 판의 크기를 파일의 단위로 넣으면 판의 수
   expect(csv.filter((l) => l.startsWith('방의 천장,')).map((l) => l.includes('천장 없음'))).toEqual([true, true]);
   await open();
   expect([field('판의 긴 쪽').value, field('판의 짧은 쪽').value]).toEqual(['1200', '600']);
+  document.querySelector<HTMLButtonElement>('.sheet-dlg footer button, .sheet-dlg button:not(.primary)')!.click();
+});
+
+it('벽 나눔도(109차): 벽 종류마다 나누는 법을 고르고 크기를 넣으면 다시 모으지 않고 나눈다. 넣기 전에는 저장하지 못하고, 값은 다시 열어도 남는다', async () => {
+  const open = async (): Promise<void> => {
+    closeMenu();
+    document.querySelector<HTMLButtonElement>('button[aria-label="문서 메뉴"]')!.click();
+    const item = [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === '벽 나눔도 저장(PDF·DXF·CSV·XLSX)')!;
+    expect(item.title).toBe(COURSES_HINT);
+    item.click();
+    await until(() => !!document.querySelector('.sheet-dlg details') && !told().includes('나누는 중'));
+  };
+  await open();
+  // 콘크리트 벽뿐이라 고른 것이 없다
+  expect([told(), primary().disabled]).toEqual([expect.stringMatching(/^나눌 벽 종류가 없습니다/), true]);
+  const kinds = [...document.querySelectorAll<HTMLSelectElement>('.sheet-dlg details')][0]!.querySelectorAll('select');
+  expect([kinds.length, [...kinds].map((k) => k.value)]).toEqual([2, ['none', 'none']]);
+  kinds[0]!.value = 'block';
+  kinds[0]!.dispatchEvent(new Event('change'));
+  await until(() => told().includes('블록의 길이와 높이를 넣으면 블록 벽 4개를 나눕니다.'));
+  enter(row('블록', '블록의 길이'), '390');
+  enter(row('블록', '블록의 높이'), '1');
+  expect([row('블록', '블록의 높이').getAttribute('aria-invalid'), document.querySelector('.sheet-dlg details + .note')!.textContent]).toEqual(['true', '20 ~ 20000 mm 안에서 넣어 주세요']);
+  enter(row('블록', '블록의 높이'), '190');
+  enter(row('블록', '줄눈'), '10');
+  await until(() => told().includes('벽 4개를 나눴습니다.') && !primary().disabled);
+  const kept = JSON.parse(localStorage.getItem('opencad-ifc.wallcourses')!) as { bw: number; bh: number; joint: number; kinds: object };
+  expect([kept.bw, kept.bh, kept.joint, Object.values(kept.kinds)]).toEqual([0.39, 0.19, 0.01, ['block']]);
+  const book = (await readXlsx(await saved('xlsx'), async () => undefined))!;
+  expect([book.map((s) => s.name), book[0]!.rows.length]).toEqual([['벽마다', '층마다', '자른 장'], 5]);
+  await open();
+  expect(row('블록', '블록의 길이').value).toBe('390');
   document.querySelector<HTMLButtonElement>('.sheet-dlg footer button, .sheet-dlg button:not(.primary)')!.click();
 });

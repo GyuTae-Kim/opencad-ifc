@@ -115,10 +115,41 @@ export function pointInRing(x: number, y: number, ring: readonly P2[]): boolean 
   return inside;
 }
 
-/** 이웃한 같은 점(허용 eps — 먼 좌표면 farEps)과 닫는 점을 뺀다 */
-export function cleanRing(pts: P2[], eps: number): P2[] {
+/**
+ * 고리에서 폭 없는 가시(왔던 선을 되짚어 가는 점)를 뺀 것(109차). 삼각화가 가시의 끝까지 걸친 겹친 삼각형을 내서, 9.0 m²인 방의 바닥이 11.1 m²가 되고
+ * 입체가 열렸다. 좌표를 밀리미터로 끊어 적으면 되짚는 선이 조금 비껴 스스로 엇갈리므로, 되짚는 길이의 천분의 일보다 좁고 widest보다 좁으면 가시로 본다.
+ * cut에는 뺀 점과 그 앞뒤의 점을 준다(귀를 자르듯이). 빼고 남는 것이 없으면 그대로 둔다
+ */
+export function spikeless<T extends readonly number[]>(ring: T[], widest = Infinity, cut?: (a: T, b: T, c: T) => void): T[] {
+  const spike = (a: T, b: T, c: T): boolean => {
+    const p = [b[0]! - a[0]!, b[1]! - a[1]!, (b[2] ?? 0) - (a[2] ?? 0)] as const;
+    const q = [c[0]! - b[0]!, c[1]! - b[1]!, (c[2] ?? 0) - (b[2] ?? 0)] as const;
+    if (p[0] * q[0] + p[1] * q[1] + p[2] * q[2] >= 0) return false;
+    const [u, v] = [Math.hypot(...p), Math.hypot(...q)];
+    // 폭: 짧은 쪽의 끝에서 긴 쪽의 선까지
+    return Math.hypot(p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]) <= Math.min(widest, 1e-3 * Math.min(u, v)) * Math.max(u, v);
+  };
+  if (ring.length < 4 || !ring.some((b, k) => spike(ring.at(k - 1)!, b, ring[(k + 1) % ring.length]!))) return ring;
+  const out = [...ring];
+  const cuts: [T, T, T][] = [];
+  for (let k = 0; k < out.length && out.length > 2; k++) {
+    const [a, b, c] = [out.at(k - 1)!, out[k]!, out[(k + 1) % out.length]!];
+    if (!spike(a, b, c)) continue;
+    cuts.push([a, b, c]);
+    out.splice(k, 1);
+    if (a.every((x, i) => x === c[i])) out.splice(k % out.length, 1);
+    // 앞의 두 점부터 다시 본다. 고리의 끝에서 뺐으면 처음 점의 이웃이 바뀌었다
+    k = k >= out.length - 1 ? -1 : Math.max(-1, k - 3);
+  }
+  if (out.length < 3) return ring;
+  for (const x of cuts) cut?.(...x);
+  return out;
+}
+
+/** 이웃한 같은 점(허용 raw = 1 nm — 먼 좌표면 farEps)과 닫는 점, 폭 없는 가시(1 mm까지)를 뺀다 */
+export function cleanRing(pts: P2[], raw: number): P2[] {
   const out: P2[] = [];
-  if (pts.length) eps = farEps(eps, pts[0]!);
+  const eps = pts.length ? farEps(raw, pts[0]!) : raw;
   for (const p of pts) {
     const q = out[out.length - 1];
     if (q && Math.abs(q[0] - p[0]) <= eps && Math.abs(q[1] - p[1]) <= eps) continue;
@@ -130,7 +161,8 @@ export function cleanRing(pts: P2[], eps: number): P2[] {
     if (Math.abs(a[0] - b[0]) <= eps && Math.abs(a[1] - b[1]) <= eps) out.pop();
     else break;
   }
-  return out;
+  const ring = spikeless(out, 1e6 * raw);
+  return ring === out ? out : cleanRing(ring, raw);
 }
 
 // ── 가공 맥락 ──

@@ -442,10 +442,14 @@ export function* gaugeHoles(found: HolesFound, holes: readonly Hole[], set: Hole
 
 /** 자리마다의 여유 */
 export const sparesIn = ({ kinds, wraps, whom }: Pick<HolesFound, 'kinds' | 'wraps' | 'whom'>, set: HoleSet): ((x: PassRow) => number) => (x) => (set.by?.length ? spareOf(set, kinds.get(whom(x.run).id), (x.dia || Math.max(x.w, x.h)) - 2 * (wraps.get(x)?.thick ?? 0)) : set.spare);
-/** 맞춘 요청의 단면과, 구멍이 그 밖으로 나간 만큼. 요청이 그 부재에 걸치지 않았으면 없다 */
+/**
+ * 맞춘 요청의 단면과, 구멍이 그 밖으로 나간 만큼. 요청이 그 부재에 걸치지 않았으면 없다.
+ * 요청이 부재의 가를 벗어났으면(춤이 작은 보의 큰 요청 — 109차) 부재에서 자른 단면이 없어 요청만의 크기다. 네모가 돌아갔으면 어느 쪽으로 돌았는지 몰라 크기만 준다
+ */
 function askOf(r: PassResult, hole: Hole, ring: readonly V3[], need: { dia: number; w: number; h: number }, u: V3, v: V3): Made | null {
   const x = hole.ask < 0 ? undefined : r.asks.find((a) => a.ask === hole.ask && a.part === hole.part);
-  if (!x?.cut || x.rough) return null;
+  if (!x || x.rough || (!x.cut && x.state !== 'edge')) return null;
+  if (!x.cut && !x.dia && x.turn > 0.05) return { dia: 0, w: x.w, h: x.h, short: null, round: 0 };
   const flat = (p: V3): P2 => [dot(p, u), dot(p, v)];
   const own = ringOf(x, x, ...axesOf(x.n)).map(flat);
   const made = shortOf(ring.map(flat), need, flat(hole.at), own.flat());

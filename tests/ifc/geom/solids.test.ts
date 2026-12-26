@@ -559,3 +559,30 @@ describe('손으로 셈한 답과 견주기(29차)', () => {
     check('#103=IFCSWEPTDISKSOLID(#104,0.1,$,0.,360.);\n#104=IFCCIRCLE(#4,1.);', { v: 2 * Math.PI * disc, tol: 0.004, opts: FINE });
   });
 });
+
+// 109차: 고리가 왔던 선을 되짚으면(폭 없는 가시) 삼각화가 겹친 삼각형을 내서, 9.0 m²인 방의 바닥이 11.1 m²가 되고 입체가 열렸다
+describe('폭 없는 가시가 있는 고리', () => {
+  const H = 2.5;
+  const real = (v: number): string => (Number.isInteger(v) ? `${v}.` : `${v}`);
+  // [고리, 넓이, 가시를 뺀 둘레, 가시의 길이]
+  const rings: Record<string, [[number, number][], number, number, number]> = {
+    '벽의 옆면을 따라 나간 것': [[[0, -3], [3, -3], [3, 0.7], [3, 0], [0, 0]], 9, 12, 0.7],
+    '첫 점이 끝인 것': [[[4, 3], [4, 2], [0, 2], [0, 0], [4, 0]], 8, 12, 1],
+    '두 번 접힌 것': [[[0, 0], [4, 0], [4, 3], [4, 2.5], [4, 2.8], [4, 2], [0, 2]], 8, 12, 1.3],
+    '0.5 mm 비껴 엇갈린 것': [[[0, -3], [3, -3], [2.9995, 0.7], [3, 0], [0, 0]], 9, 12, 0.7],
+    '가는 쐐기는 그대로': [[[0, 0], [4, 0], [4, 2], [2.01, 2], [2, 3], [1.99, 2], [0, 2]], 8.01, 12 - 0.02 + 2.0001, 0],
+  };
+  it.each(Object.entries(rings))('%s: 단면을 밀어 낸 것과 면으로 적은 것의 넓이 · 부피 · 닫힘', (_, [ring, area, around, spike]) => {
+    const n = ring.length;
+    const profile = `#103=IFCEXTRUDEDAREASOLID(#104,#4,#2,${H});\n#104=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#105);\n#105=IFCPOLYLINE((${ring.map((_p, i) => `#${200 + i}`)},#200));\n${ring.map(([x, y], i) => `#${200 + i}=IFCCARTESIANPOINT((${real(x)},${real(y)}));`).join('\n')}`;
+    const sides = ring.map((_p, i) => [i + 1, ((i + 1) % n) + 1, ((i + 1) % n) + 1 + n, i + 1 + n]);
+    const faces = [ring.map((_p, i) => n - i), ring.map((_p, i) => n + i + 1), ...sides];
+    const faceted = `#103=IFCPOLYGONALFACESET(#104,.T.,(${faces.map((_f, i) => `#${200 + i}`)}),$);\n#104=IFCCARTESIANPOINTLIST3D((${[0, H].flatMap((z) => ring.map(([x, y]) => `(${real(x)},${real(y)},${real(z)})`))}));\n${faces.map((f, i) => `#${200 + i}=IFCINDEXEDPOLYGONALFACE((${f}));`).join('\n')}`;
+    for (const [items, fin] of [[profile, 0], [faceted, 2 * spike]] as const) {
+      const { batch } = run(product(items, '#103'));
+      expect(closedOf(batch)).toEqual([true]);
+      close(volumeOf(batch), area * H, 3e-4);
+      close(areaOf(batch), 2 * area + (around + fin) * H, 3e-4);
+    }
+  });
+});

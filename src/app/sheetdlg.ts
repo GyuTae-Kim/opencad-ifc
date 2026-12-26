@@ -42,7 +42,7 @@ export interface SheetChoice extends SheetAsk {
   stairs?: boolean;
   ways?: boolean;
   /** 파일의 형식(85차 입면도, 87차 도면 묶음 — 없으면 PDF). csv는 바뀐 곳의 목록이다(90차 — 다음에 창을 열 때는 PDF로 돌아간다) */
-  form?: 'pdf' | 'dxf' | 'csv';
+  form?: 'pdf' | 'dxf' | 'csv' | 'xlsx';
 }
 /** 앞 판과 견주는 길(90차) */
 export interface PastHost {
@@ -90,6 +90,8 @@ export interface SheetHost {
   past?: PastHost;
   /** 입면도의 창(85차): 고른 도면들을 DXF로 적는 법 */
   dxf?: (list: readonly Named[]) => Blob;
+  /** 고른 도면들의 표를 엑셀로(109차): 번호를 붙여 그린 것을 준다 */
+  xlsx?: (list: readonly Named[]) => Promise<Blob>;
   /** 입면도를 고르면 늘 할 말: 이름을 어떻게 지었는지와 돌린 각 */
   sides?: readonly string[];
   /** 지난번에 고른 것(처음이면 없다) */
@@ -118,6 +120,8 @@ export const today = (): string => {
 /** 뺀 쪽을 찾지 못한 표들의 앞에(95차 — 틀의 칸에서도 말한다) */
 export const LOST = '용지나 내용이 달라져, 빼 둔 쪽을 찾지 못하고 다시 넣은 표:';
 const nameOf = ({ paper }: { paper: Paper }): string => `${paper.name} ${uiText(paper.w > paper.h ? '가로' : '세로')}`;
+/** 저장한 뒤에 할 말(109차에 app.ts에서 옮김 — 첫 화면에 싣지 않게) */
+export const savedText = (form: NonNullable<SheetChoice['form']>, n: number, at: string): string => (form === 'csv' ? '바뀐 곳의 목록을 CSV로 저장했습니다.' : form === 'dxf' ? `배치 ${fmtCount(n)}개가 든 DXF를 저장했습니다(${at}).` : n > 1 ? `${fmtCount(n)}장짜리 PDF를 저장했습니다(${at}).` : `PDF를 저장했습니다(${at}).`);
 /** 쪽마다의 수를 더한 것. 층 높이는 단면에만 있어 하나뿐이다 */
 function summed(list: readonly DrawingCounts[], files: readonly string[] = []): DrawingCounts {
   const out: DrawingCounts = { ...list[0]! };
@@ -168,7 +172,7 @@ export function sheetDialog(host: SheetHost): void {
   };
   const was: SheetChoice = host.choice ?? { paper: feet ? 'Tabloid' : 'A3', way: '', scale: 0, sized: true, layered: false, marks: !!host.bound || !!host.dxf, walls: !!host.bound, frames: !!host.bound, decks: !!host.bound, stairs: !!host.bound };
   const list = scaleList(feet);
-  const form = pick('파일 형식', [['pdf', 'PDF'], ...(host.dxf || host.bound ? [['dxf', 'DXF'] as const] : []), ...(host.past ? [['csv', 'CSV(바뀐 곳의 목록)'] as const] : [])], was.form === 'dxf' && (host.dxf || host.bound) ? 'dxf' : 'pdf');
+  const form = pick('파일 형식', [['pdf', 'PDF'], ...(host.dxf || host.bound ? [['dxf', 'DXF'] as const] : []), ...(host.xlsx ? [['xlsx', '엑셀(XLSX)'] as const] : []), ...(host.past ? [['csv', 'CSV(바뀐 곳의 목록)'] as const] : [])], was.form === 'dxf' && (host.dxf || host.bound) ? 'dxf' : was.form === 'xlsx' && host.xlsx ? 'xlsx' : 'pdf');
   const paper = pick('용지', PAPERS.map(([n]) => [n, n] as const), was.paper);
   const way = pick('방향', [['', '도면이 더 크게 들어가는 쪽'], ['wide', '가로'], ['tall', '세로']], was.way);
   const scale = pick('축척', [['0', '용지에 맞춤'], ...list.map((n) => [String(n), scaleText(n, feet)] as const)], String(list.includes(was.scale) ? was.scale : 0));
@@ -323,7 +327,7 @@ export function sheetDialog(host: SheetHost): void {
 
   /** 켜를 나눈 도면들과 나누지 않은 도면들, 천장 설비를 그린 도면들과 그리지 않은 도면들, 번호를 붙인 도면들과 붙이지 않은 도면들. 나가는 길은 틀에 든 값마다 다르다(96차). 마지막에 쓴 둘까지만 들고 있는다 */
   const sets = new Map<string, { set: SheetSet; leaves: Leaf[]; make: (p: SheetPick, i: number) => Leaf }>();
-  const setOf = (split = layered.checked, above = ceiling.checked, named = marks.checked, typed = walls.checked, framed = frames.checked, decked = decks.checked, faced = interiors.checked, climbed = stairs.checked, walked = ways.checked): { set: SheetSet; leaves: Leaf[] } => {
+  const setOf = (split = layered.checked, above = ceiling.checked, named = marks.checked || form.value === 'xlsx', typed = walls.checked, framed = frames.checked, decked = decks.checked, faced = interiors.checked, climbed = stairs.checked, walked = ways.checked): { set: SheetSet; leaves: Leaf[] } => {
     const old = clouds.checked && reading?.got && 'rev' in reading.got ? reading.got : null;
     const key = `${split} ${above} ${named} ${typed} ${framed} ${decked} ${faced} ${climbed} ${walked && bound ? JSON.stringify(bound.set.values.walk ?? true) : walked} ${old ? `${reading!.file.name} ${reading!.at}` : ''}`;
     let one = sets.get(key);
@@ -390,7 +394,8 @@ export function sheetDialog(host: SheetHost): void {
   };
   /** 고른 도면을 만들고 놓아 본다. 만들어 둔 것이면 바로 끝난다 */
   const update = (): void | Promise<void> => {
-    const flat = !!host.dxf && form.value === 'dxf';
+    const tabled = !!host.xlsx && form.value === 'xlsx';
+    const flat = tabled || (!!host.dxf && form.value === 'dxf');
     /** 도면 묶음을 DXF로 */
     const book = !!bound && form.value === 'dxf';
     for (const el of printed) el.hidden = flat;
@@ -452,6 +457,7 @@ export function sheetDialog(host: SheetHost): void {
           list.forEach(({ plan }, i) => plan.clouds?.forEach((c, j) => (c.text.text = String(changes!.firsts[i]! + j))));
         }
         save.disabled = false;
+        if (tabled) return say(['chosen', '층의 높이와, 입면도마다 보이는 문과 창의 번호와 크기와 개수를 적습니다.'], ...notes, ...(counts.facade?.marks?.unseen ? [['note', `문과 창 ${fmtCount(counts.facade.marks.unseen)}곳은 비스듬히 보이거나 반 넘게 가려져 세지 않았습니다.`] as [string, string]] : []), ...(counts.facade?.marks?.tight ? [['note', `문과 창 ${fmtCount(counts.facade.marks.tight)}곳은 입면도에 번호를 붙일 자리가 없어 세지 않았습니다.`] as [string, string]] : []));
         return say(['chosen', drawn.length > 1 ? `입면도 ${fmtCount(drawn.length)}장을 한 DXF에 나란히 놓습니다. 높이는 모형의 것 그대로이고, 가로는 맨 왼쪽 것만 제자리입니다.` : '입면도를 모형의 좌표 그대로 저장합니다.'], ...cloudy(), ...notes, ...overText(counts, host.over?.far ?? [], false).map(([, t]): [string, string] => ['note', t]), ...sizesText(counts, lengthUnit).map(([, t]): [string, string] => ['note', t]));
       }
       if (!got) {
@@ -559,7 +565,7 @@ export function sheetDialog(host: SheetHost): void {
     if (flat) {
       const watch = begin('');
       Promise.resolve()
-        .then(() => host.save(host.dxf!(flat.list), '', flat.tail, flat.list.length, choice()))
+        .then(async () => host.save(form.value === 'xlsx' ? await host.xlsx!(flat.list) : host.dxf!(flat.list), '', flat.tail, flat.list.length, choice()))
         .then((ok) => (ok ? close() : void update()))
         .catch((e: unknown) => {
           if (watch.stopped()) return failed(watch, e);

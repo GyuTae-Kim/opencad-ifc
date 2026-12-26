@@ -6,7 +6,7 @@ export interface Stuff {
   lambda?: number;
 }
 export interface ThermItem {
-  cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL' | /** 천장에 다는 것들(108차 천장도) */ 'LIGHTFIXTURE' | 'AIRTERMINAL' | 'FIRESUPPRESSIONTERMINAL' | 'SENSOR' | 'BUILDINGELEMENTPROXY';
+  cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL' | /** 천장에 다는 것들(108차 천장도) */ 'LIGHTFIXTURE' | 'AIRTERMINAL' | 'FIRESUPPRESSIONTERMINAL' | 'SENSOR' | 'BUILDINGELEMENTPROXY' | /** 지나가는 것들(109차) */ 'DUCTSEGMENT' | 'PIPESEGMENT' | 'CABLECARRIERSEGMENT';
   storey: number;
   /** 위에서 본 고리를 층의 바닥에서 z만큼 위에 h만큼 세운 것 */
   ring: readonly P2[];
@@ -25,6 +25,8 @@ export interface ThermItem {
   u?: number;
   outer?: boolean;
   pt?: string;
+  /** 이것이 덮은 것(보온)의 이름(109차) */
+  of?: string;
 }
 export interface ThermHouse {
   storeys: readonly { name: string; z: number }[];
@@ -64,6 +66,7 @@ export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = '
     if (list.length) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'${SETS[cls] ?? 'Pset_ElementCommon'}',$,(${list}))`)})`);
   };
   const sets = new Map<string, string>();
+  const named = new Map<string, string>();
   for (const b of items) {
     const f = floors[b.storey]!;
     const p = local(f.p, place([0, 0, 0]));
@@ -76,6 +79,8 @@ export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = '
     const own = add(`IFC${b.cls}(${id()},$,${text(b.name ?? '')},$,${b.type ? text(b.type) : '$'},${p},${t.shape(solid)},${tail})`);
     (b.cls === 'SPACE' ? f.rooms : f.kids).push(own);
     said(own, b.cls, b);
+    if (b.name) named.set(b.name, own);
+    if (b.of) add(`IFCRELCOVERSBLDGELEMENTS(${id()},$,$,$,${named.get(b.of)},(${own}))`);
     if (b.layers) {
       const key = JSON.stringify([b.layers, b.type]);
       if (!sets.has(key)) sets.set(key, add(`IFCMATERIALLAYERSET((${b.layers.map(([s, w]) => add(`IFCMATERIALLAYER(${material(s)},${L(w)},$,$,$,$,$)`))}),${b.type ? text(b.type) : '$'},$)`));

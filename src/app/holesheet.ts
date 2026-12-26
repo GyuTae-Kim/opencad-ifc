@@ -23,7 +23,7 @@ import { clipSegments, type Paced, type PlanCut, type PlanLine } from './plancut
 import { widthOf, type Lettering, type TextLine } from './roomtext';
 import { uiText } from './screen';
 import { boxOf, meets, readable, type Box } from './shelf';
-import { crosses, Taken } from './sidetags';
+import { crosses, crossesBox, Taken } from './sidetags';
 import type { Quad } from './walldims';
 
 /** DXF에 적는 글자: 1:50에서 2.5 mm */
@@ -67,6 +67,9 @@ export interface HoleCounts {
   idle: number;
   rough: number;
 }
+/** 이제까지 그린 것과 놓지 못한 치수로 보아 용지에 들 수 있는지. 아니면 거기서 그친다 */
+type Roomy = (left: readonly string[]) => boolean;
+type Draw = (pic: Pic, roomy: Roomy) => readonly string[];
 /** 그림 하나를 이루는 것들(종이에 놓을 크기의 m) */
 class Pic {
   readonly cut: { id: ExpressId; layer: string; lines: PlanLine[] }[] = [];
@@ -91,8 +94,8 @@ class Pic {
     return { text, x, y, height: this.t, width: this.pen.wide(text) * this.t, ...(turn ? { turn } : {}) };
   }
   /** 네모 q에 글이나 구멍이 있는지 */
-  full(q: Quad): boolean {
-    return this.taken.said(q) || this.holes.said(q);
+  full(q: Quad, b = boxOf(q.flat())): boolean {
+    return this.taken.said(q, undefined, b) || this.holes.said(q, undefined, b);
   }
   /** 그은 선들을 비킬 것으로 적어 둔다 */
   lined(list: readonly { lines: readonly PlanLine[] }[], hard = false): void {
@@ -107,8 +110,10 @@ class Pic {
 }
 /** 글이 차지하는 네모. pad만큼 둘레를 둔다 */
 function quadOf({ x, y, width, height, turn = 0 }: TextLine, pad = 0): Quad {
+  const [w, h] = [width / 2 + pad, height / 2 + pad];
+  if (!turn) return [[x - w, y - h], [x + w, y - h], [x + w, y + h], [x - w, y + h]];
   const a = (turn * Math.PI) / 180;
-  const [c, s, w, h] = [Math.cos(a), Math.sin(a), width / 2 + pad, height / 2 + pad];
+  const [c, s] = [Math.cos(a), Math.sin(a)];
   return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([p, q]): P2 => [x + p! * c - q! * s, y + p! * s + q! * c]) as Quad;
 }
 /** 글의 네모(돌지 않은 것)와 상자 사이의 거리와, 두 가운데의 거리 */
@@ -280,33 +285,43 @@ export class HoleBoard {
     return whole.every((c) => c.w <= wide) ? whole : [...put([0, 1, 2, 3, 4, 5], false), ...put([0, ...all.slice(6)], true)];
   }
 
-  /** 같은 글자로 그린 그림은 다시 그리지 않는다: 용지를 가로와 세로로 놓아 볼 때 */
-  private sketches = new Map<string, { pic: Pic; left: readonly string[] }>();
+  /**
+   * 같은 글자로 그린 그림은 다시 그리지 않는다: 용지를 가로와 세로로 놓아 볼 때.
+   * 글을 놓기 전에도 용지를 넘는 그림(fits가 거짓)은 거기서 그치고(null) 그 상자만 남긴다. 이름표를 놓는 셈이 가장 길고, 놓으면 그림은 커지기만 한다(109차)
+   */
+  private sketches = new Map<string, { pic: Pic; left: readonly string[]; box: Box; whole: boolean }>();
   private sketched = '';
-  private drawn(key: string, pen: Lettering, draw: (pic: Pic) => readonly string[]): { pic: Pic; left: readonly string[] } {
+  private drawn(key: string, pen: Lettering, draw: Draw, fits: (b: Box, left: readonly string[]) => boolean): { pic: Pic; left: readonly string[]; box: Box } | null {
     const of = `${pen.size} ${pen.least}`;
     if (of !== this.sketched) (this.sketches = new Map()), (this.sketched = of);
     let own = this.sketches.get(key);
-    if (!own) {
+    if (!own || (!own.whole && fits(own.box, own.left))) {
       const pic = new Pic(pen);
-      this.sketches.set(key, (own = { left: draw(pic), pic }));
+      let whole = true;
+      const left = draw(pic, (now) => (whole = fits(pic.box(), now)));
+      this.sketches.set(key, (own = { left, pic, box: pic.box(), whole }));
     }
-    return own;
+    return own.whole ? own : null;
   }
   /** 그림 하나의 칸: 용지에 들 때까지 줄여 본다 */
-  private cell(key: string, id: ExpressId, mark: string, title: string, rows: (left: readonly string[]) => string[], draw: (pic: Pic, f: number) => readonly string[], pen: Lettering, room: Room): Cell {
+  private cell(key: string, id: ExpressId, mark: string, title: string, rows: (left: readonly string[]) => string[], draw: (f: number) => Draw, pen: Lettering, room: Room): Cell {
     const t = DIM * pen.size;
     const pad = 0.6 * t;
+    const last = FOLDS[FOLDS.length - 1]!;
     let out!: Cell;
     for (const f of FOLDS) {
-      const { pic, left } = this.drawn(`${key} ${f}`, pen, (p) => draw(p, f));
-      const [x0, y0, x1, y1] = pic.box();
-      const w = Math.max(x1 - x0 + 2 * pad, 26 * t);
       const scale = f === 1 ? '' : ` · ${uiText('축척')} 1:${Math.round(pen.size * 80 * f)}`;
-      const heads = wrapped(title + scale, (w - 2 * pad - (mark ? 3.4 * t : 0)) / t, pen.wide);
-      const lines = rows(left).flatMap((s) => wrapped(s, (w - 2 * pad) / t, pen.wide));
-      const head = heads.length * 1.6 * t + 1.2 * t;
-      const foot = lines.length ? lines.length * 1.6 * t + pad : 0;
+      const headsIn = (w: number): string[] => wrapped(title + scale, (w - 2 * pad - (mark ? 3.4 * t : 0)) / t, pen.wide);
+      const linesIn = (w: number, left: readonly string[]): string[] => rows(left).flatMap((s) => wrapped(s, (w - 2 * pad) / t, pen.wide));
+      const talls = (heads: readonly string[], lines: readonly string[]): [number, number] => [heads.length * 1.6 * t + 1.2 * t, lines.length ? lines.length * 1.6 * t + pad : 0];
+      // 머리와 밑의 글은 칸이 용지만큼 넓을 때 가장 낮다
+      const own = this.drawn(`${key} ${f}`, pen, draw(f), ([x0, y0, x1, y1], left) => f === last || (x1 - x0 + 2 * pad <= room.w && (room.h === Infinity || ((h) => y1 - y0 + 2 * pad + h[0] + h[1] <= room.h)(talls(headsIn(room.w), linesIn(room.w, left))))));
+      if (!own) continue;
+      const { pic, left } = own;
+      const [x0, y0, x1, y1] = own.box;
+      const w = Math.max(x1 - x0 + 2 * pad, 26 * t);
+      const [heads, lines] = [headsIn(w), linesIn(w, left)];
+      const [head, foot] = talls(heads, lines);
       const tall = y1 - y0 + 2 * pad;
       out = {
         w, head, tall, foot, drop: pad - y0, key, marked: false,
@@ -359,9 +374,12 @@ export class HoleBoard {
     }
     /** 글이 덮은 것까지의 값 */
     const covers = (base: number, text: TextLine, least: number): number => {
+      if (base >= least) return base;
       const q = quadOf(text, 0.2 * t);
-      const cost = base < least && pic.full(q) ? base + 100 : base;
-      return cost < least ? cost + (pic.hard.drawn(q, (l) => crosses(l, q)) ? 45 : pic.taken.drawn(q, (l) => crosses(l, q)) ? 4 : 0) : cost;
+      const b = boxOf([...q[0]!, ...q[2]!]);
+      const cost = pic.full(q, b) ? base + 100 : base;
+      const over = (l: readonly number[]): boolean => crossesBox(l, ...b);
+      return cost < least ? cost + (pic.hard.drawn(q, over, b) ? 45 : pic.taken.drawn(q, over, b) ? 4 : 0) : cost;
     };
     /** 자리 하나의 값. least보다 작지 않으면 셈을 그친다 */
     const price = (box: Box, base: number, text: TextLine, line: Put['line'], least: number, over = covers(base, text, least)): number => {
@@ -475,7 +493,7 @@ export class HoleBoard {
   }
 
   /** 벽이나 보의 정면. 그림에 놓지 못한 것들을 돌려준다 */
-  private drawView(pic: Pic, v: HoleView, f: number): string[] {
+  private drawView(pic: Pic, v: HoleView, f: number, roomy: Roomy): string[] {
     const { t, pen } = pic;
     const z0 = v.floor?.z ?? 0;
     const flat = v.holes.map((x) => x.ring.map((p): P2 => [p[0] * v.u[0] + p[1] * v.u[1], p[2]]));
@@ -584,18 +602,19 @@ export class HoleBoard {
         from += Math.max(c.depth, pen.wide(words) * t + 0.6 * t);
       });
     }
+    pic.signs.push(said, own);
+    pic.dims.push(dims);
+    if (!roomy(lost)) return lost;
     // 번호와 크기는 치수를 다 놓은 뒤에: 치수의 자리는 정해져 있다
     for (const l of dims.texts) pic.taken.text(quadOf(l, 0.1 * t));
     pic.lined([dims], true);
     pic.lined(pic.dash);
     this.labels(pic, said, v.holes.map((x, i) => ({ words: `${x.no} ${this.sizeOf(x)}`, box: boxes[i]! })), go(crop) as Box);
-    pic.signs.push(said, own);
-    pic.dims.push(dims);
     return lost;
   }
 
   /** 층의 평면. 치수를 놓지 못한 구멍의 번호들을 돌려준다 */
-  private drawPlan(pic: Pic, p: HolePlan, f: number): string[] {
+  private drawPlan(pic: Pic, p: HolePlan, f: number, roomy: Roomy): string[] {
     const { t, pen } = pic;
     const sides = p.sides.flatMap(({ view, holes }) => holes.map((x) => ({ view, x })));
     const spots = [...p.slabs, ...sides.map((s) => s.x)];
@@ -681,6 +700,9 @@ export class HoleBoard {
       pic.holes.text(squareOf(boxOf(ring)));
       holes.push({ view, at: flat(x), names: [x.no], items: [x], box: boxOf(ring) });
     }
+    pic.signs.push(said, own);
+    pic.dims.push(dims);
+    if (!roomy([])) return [];
     // 벽의 그림의 표시: 보는 사람 쪽에서 벽을 가리킨다
     const pointers = (): void => p.sides.forEach(({ view }) => {
       const own = holes.filter((h) => h.view === view);
@@ -735,12 +757,11 @@ export class HoleBoard {
       for (const h of holes) if (h.view === view && h.items[0]!.refs[0]?.from === 'axis') ((k) => (groups.get(k) ?? groups.set(k, []).get(k)!).push(h))(h.items[0]!.refs[0]!.tag);
       for (const list of groups.values()) row(view.u, go(list[0]!.items[0]!.refs[0]!.foot) as P2, list.map((h) => ({ no: h.names.join(' · '), at: h.at, box: h.box })));
     }
+    if (!roomy([...lost])) return [...lost];
     // 번호와 크기, 그림의 표시는 치수를 놓은 뒤에: 지시선으로 비킬 수 있다
     pic.lined([dims], true);
     this.labels(pic, said, [...p.slabs.map((x) => ({ words: `${x.no} ${this.sizeOf(x)}`, box: boxes.get(x)! })), ...holes.map((h) => ({ words: h.names.join(' · '), box: h.box }))]);
     pointers();
-    pic.signs.push(said, own);
-    pic.dims.push(dims);
     return [...lost];
   }
 
@@ -750,11 +771,11 @@ export class HoleBoard {
     const missing = (left: readonly string[], of: string): string[] => (left.length ? [`${uiText(of)} ${left.join(' · ')}`] : []);
     for (const p of this.made.plans) {
       yield;
-      out.push(this.cell(`plan ${p.key}`, p.walls[0]?.id ?? p.decks[0]?.id ?? 0, '', this.planName(p), (left) => [...missing(left, '자리가 없어 치수를 표에만 적은 구멍:'), ...list(p.slabs)], (pic, f) => this.drawPlan(pic, p, f), pen, room));
+      out.push(this.cell(`plan ${p.key}`, p.walls[0]?.id ?? p.decks[0]?.id ?? 0, '', this.planName(p), (left) => [...missing(left, '자리가 없어 치수를 표에만 적은 구멍:'), ...list(p.slabs)], (f) => (pic, roomy) => this.drawPlan(pic, p, f, roomy), pen, room));
     }
     for (const v of this.made.views) {
       yield;
-      out.push(this.cell(v.no, v.id, v.no, this.titleOf(v), (left) => [...missing(left, '높이를 표에만 적은 구멍:'), ...list(v.holes)], (pic, f) => this.drawView(pic, v, f), pen, room));
+      out.push(this.cell(v.no, v.id, v.no, this.titleOf(v), (left) => [...missing(left, '높이를 표에만 적은 구멍:'), ...list(v.holes)], (f) => (pic, roomy) => this.drawView(pic, v, f, roomy), pen, room));
     }
     return out;
   }

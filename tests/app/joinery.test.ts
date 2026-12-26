@@ -6,6 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { jobDxf, joineryIn, type CutHost, type JoineryFound } from '../../src/app/cutjobs';
 import { planDxf, planJob, storeyAbove, wideText } from '../../src/app/dxf';
 import { surveyJoinery, type Fitting } from '../../src/app/joinery';
+import { bookSheets } from '../../src/app/boardbook';
+import { joineryRows } from '../../src/app/joinerybook';
 import { BOARD_PEN, JoineryBoard } from '../../src/app/joinerysheet';
 import { toEnd, type PlanCut } from '../../src/app/plancut';
 import { planCutZ } from '../../src/app/section';
@@ -102,6 +104,16 @@ describe('종류로 묶고 번호를 매기기', () => {
     const at = (p: readonly (readonly number[])[], i: number): number[] => p.map((v) => Math.round((v[i]! - Math.min(...pic.p.map((q) => q[i]!))) * 10) / 10);
     expect([pic.closed, Math.max(...at(pic.p, 0)), Math.max(...at(pic.p, 1))]).toEqual([true, 880, 2090]);
     expect([open.length, at(open[0]!.p, 0), at(open[0]!.p, 1)]).toEqual([2, [880, 0, 880], [0, 1045, 2090]]);
+  });
+
+  it('표로는 종류마다 한 줄과 하나마다 한 줄이고, 길이는 파일의 단위의 수다(109차)', () => {
+    const [kinds, ones] = bookSheets(joineryRows(made.found.survey, made.o.index.lengthUnit, new Map([[made.found.survey.kinds[1]!.items[0]!.id, 'GUID-22']])), '창호표');
+    const at = (s: typeof kinds, ...names: string[]): unknown[][] => s!.rows.slice(1).map((r) => names.map((n) => r[s!.rows[0]!.indexOf(n)]));
+    expect([kinds!.name, at(kinds, '번호', '종류', '폭 (mm)', '높이 (mm)', '크기를 잰 데', '여는 방식', '왼쪽', '오른쪽', '개수', '1층', '2층', '창턱 높이 (mm)', '가장 높은 창턱 (mm)', '파일에 적힌 크기')]).toEqual(['종류마다', [
+      ['D1', '문', 900, 2100, '개구부', '외여닫이', 3, 1, 4, 3, 1, 0, null, ''], ['D2', '문', 800, 2100, '개구부', '외여닫이', 1, null, 1, 1, null, 0, null, ''],
+      ['W1', '창', 1500, 1200, '개구부', '', null, null, 3, 2, 1, 900, 1000, '1400 × 1200'], ['W2', '창', 600, 600, '개구부', '', null, null, 1, 1, null, 1500, null, ''],
+    ]]);
+    expect([ones!.name, ones!.rows.length - 1, at(ones, '번호', '여는 쪽', '층', '창턱 높이 (mm)', 'GlobalId').filter((r) => r[0] === 'D2' || r[3] === 1000)]).toEqual(['하나하나', 9, [['D2', '왼쪽', '1층', 0, 'GUID-22'], ['W1', '', '2층', 1000, '']]]);
   });
 
   it('종이가 차면 다음 장으로 잇고, 칸 하나가 들어가지 않으면 놓지 않는다', () => {

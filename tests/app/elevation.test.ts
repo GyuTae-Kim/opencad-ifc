@@ -8,6 +8,7 @@ import { facadeText, planDxf, type Drawing } from '../../src/app/dxf';
 import { elevationsOf, sidesOf } from '../../src/app/elevation';
 import { above, sideBySide, skyline } from '../../src/app/facade';
 import { toEnd, type PlanCut, type PlanLine } from '../../src/app/plancut';
+import { elevationRows } from '../../src/app/joinerybook';
 import { PLAIN } from '../../src/app/roomtext';
 import { Visibility } from '../../src/app/visibility';
 import { file, type Opts, type Part } from './house';
@@ -73,6 +74,19 @@ describe('네 방향', () => {
     expect(plan.dims!.texts.map((t) => t.text)).toEqual(['3000', '3120', '1500', '7620']);
     expect(counts.facade).toMatchObject({ marks: { said: 3, tight: 0, unseen: 0 }, ground: false, out: 1 });
     expect(facadeText(counts.facade!, o.index.lengthUnit).map(([, t]) => t)).toEqual(['입면도의 바깥에 층 높이와 층 사이의 치수를 넣었습니다.', '지붕의 높이는 지붕의 윗면에서 잰 값입니다.', '입면도의 문과 창 3곳에 창호표와 같은 번호를 붙였습니다.', '건물에 들지 않은 요소 1개(대지의 나무와 담 등)는 그리지 않았습니다.']);
+  });
+
+  it('표로는 층의 높이와, 입면도마다 번호를 붙인 문과 창의 수를 적는다. 가려진 창은 세지 않는다(109차)', async () => {
+    const host = hostOf(o);
+    const { plan } = (await view(host, 0)).dress(true);
+    const { survey } = (await new Counted(host).joinery(live))!;
+    const [head, ...rows] = elevationRows([{ title: '앞쪽 입면도', plan }], survey, o.index.storeys, o.index.lengthUnit);
+    expect(rows).toEqual([
+      ['층의 높이', '', '1층', 0, 3000, '', '', '', null, null, null, null], ['층의 높이', '', '2층', 3000, null, '', '', '', null, null, null, null],
+      // 0.9 × 2.1, 1.5 × 1.2 × 2: 뒷집 1층의 창은 앞집에 가렸다
+      ['입면도의 문과 창', '앞쪽 입면도', '', null, null, 'D1', '문', '문', 900, 2100, 1.89, 1], ['입면도의 문과 창', '앞쪽 입면도', '', null, null, 'W1', '창', '창', 1500, 1200, 3.6, 2],
+    ]);
+    expect([head!.length, head![10]]).toEqual([12, '개구부의 넓이 (m²)']);
   });
 
   it('뒤에 아무것도 없는 데를 지나는 선이 윤곽이다. 종이와 DXF에서 땅 선 · 윤곽 · 보이는 선의 굵기가 다르다(105차)', async () => {

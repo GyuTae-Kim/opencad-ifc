@@ -26,6 +26,8 @@ export const BOARDS = {
   losses: async () => (await import('./lossdlg')).saveLosses,
   /** 천장도(108차) */
   ceilings: async () => (await import('./ceilingdlg')).saveCeilings,
+  /** 벽 나눔도(109차) */
+  courses: async () => (await import('./coursedlg')).saveCourses,
   /** 방화구획도(106차) */
   fires: async () => (await import('./firedlg')).saveFires,
   plan: async () => (await import('./plandlg')).savePlan,

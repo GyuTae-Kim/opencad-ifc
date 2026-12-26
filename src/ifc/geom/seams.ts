@@ -7,6 +7,7 @@
  */
 import type { V3 } from '../../kernel/math';
 import { type MeshOut, newell, tessellatePlanarLoops } from '../../kernel/tessellate';
+import { spikeless } from './util';
 
 /** 점을 다 쓰지 못한 면: 삼각형의 자리와 수, 고리들 */
 interface Slim {
@@ -33,11 +34,14 @@ export function planarInto(loops: V3[][], outer: number, out: FaceSoup): number 
 
 function append(loops: V3[][], hint: V3, out: MeshOut, every = false): number {
   const tmp: MeshOut = { positions: [], normals: [], indices: [] };
-  const n = tessellatePlanarLoops(loops, hint, tmp, every);
+  // 폭 없는 가시는 겹친 삼각형을 낸다(109차): 떼고 나누되, 이웃 면이 그 변을 쓰므로 뗀 자리에 넓이가 없는 삼각형을 둔다
+  const ears: V3[] = [];
+  const n = tessellatePlanarLoops(loops.map((l) => spikeless(l, undefined, (...ear) => void ears.push(...ear))), hint, tmp, every);
+  for (const p of ears) (tmp.indices.push(tmp.positions.length / 3), tmp.positions.push(...p));
   const base = out.positions.length / 3;
   for (const v of tmp.positions) out.positions.push(v);
   for (const i of tmp.indices) out.indices.push(i + base);
-  return n;
+  return n + ears.length / 3;
 }
 
 const keyOf = (p: V3): string => `${p[0]},${p[1]},${p[2]}`;

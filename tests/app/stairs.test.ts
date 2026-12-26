@@ -91,6 +91,24 @@ it('나선의 좁은 끝에서도 옆 끝 3 cm 안은 머리 위로 보지 않�
   expect(stairs[0]!.gauge.runs[0]!.head!.clear * 1000).toBeCloseTo(3240 - 8 * 195 - (195 * d0) / (d0 + d1), 0);
 });
 
+it('옆 줄의 난간은 오를수록 내려가므로, 짧은 줄의 앞 끝 반 넘게에 들어도 제 난간으로 재지 않는다(109차)', async () => {
+  // 단 높이 150, 앞의 오름 8단의 왼쪽 난간 1100. 뒤의 오름은 4단이라 다섯 앞 끝에서 그 난간이 950 · 650 · 350 위에 있다(전에는 350 ~ 950인 난간이라고 했다)
+  const own = (low: number): Piece => ({ cls: 'RAILING', solids: [{ side: [[0, low + 1050], [1120, low + 1050 + 300], [1120, low + 1100 + 300], [0, low + 1100]] as P2[], at: [2240, 2290] as P2, dir: 180, wide: 50 }] });
+  const railsOf = async (more: Piece[]): Promise<unknown> => {
+    const o = await opened(stairIfc({ storeys: [{ name: '1', z: 0 }, { name: '2', z: 2100 }], stairs: [{ cls: 'STAIR', parts: [
+      { cls: 'STAIRFLIGHT', solids: [{ side: saw(8, 150, 280), at: [0, 1100] as P2, dir: 0, wide: 1100 }] }, { cls: 'SLAB', pt: 'LANDING', solids: [{ ring: box(2240, 0, 1300, 2300), z: 1200, h: 150 }] },
+      { cls: 'STAIRFLIGHT', solids: [{ side: saw(4, 150, 280, { z: 1350 }), at: [2240, 1200] as P2, dir: 180, wide: 1100 }] },
+      { cls: 'RAILING', solids: [{ side: [[0, 1200], [2240, 2400], [2240, 2450], [0, 1250]] as P2[], at: [0, 1160] as P2, dir: 0, wide: 50 }] }, ...more,
+    ] }], blocks: [{ cls: 'SLAB', solids: [{ ring: box(-2000, -2000, 8000, 8000), z: -200, h: 200 }] }, { cls: 'SLAB', solids: [{ ring: box(-2000, 1200, 3120, 1100), z: 1900, h: 200 }] }] }));
+    const { stairs } = (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).stairs(() => false))!;
+    o.c.dispose();
+    return stairs[0]!.gauge.runs[0]!.flights.map((f) => [f.last - f.first + 1, ...f.rails.map((r) => r && r.map((v) => Math.round(v * 1e3)))]);
+  };
+  expect(await railsOf([])).toEqual([[9, [1100, 1100], null], [5, null, null]]);
+  // 단보다 눕게 오르는 제 난간(단마다 75)은 전처럼 처음과 끝을 적는다: 1050에서 단마다 75씩 낮아지고, 넷째 단 다음의 앞 끝에서 꼭 끝나 거기서는 재지 않는다
+  expect(await railsOf([own(1450)])).toEqual([[9, [1100, 1100], null], [5, null, [825, 1050]]]);
+});
+
 describe('파일에서', () => {
   let o: Opened;
   let found: StairsFound;

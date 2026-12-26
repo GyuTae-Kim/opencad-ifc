@@ -9,13 +9,16 @@
  * - 재료: 보이는 면의 켜, 곧 맨 밑의 켜다. 쌓은 쪽이 적혀 있지 않은 여러 켜는 어느 것이 밑인지 몰라 모두 적는다
  * - 달린 것: 위에서 본 가운데가 방 안이고 천장보다 위에 숨지 않은 것이다. 윗면이 천장 위로 올라간 것은 묻힌 것, 3 cm 안에서 닿은 것은 붙은 것, 그보다 낮고 바닥에서 1.8 m보다 높은 것은 매단 것이다. 매단 것 가운데 벽에 닿은 것은 벽에 단 등이라 넣지 않고 수만 말한다
  * - 판은 평평한 천장(IfcCovering)에만 놓는다. 같은 방에서 높이와 재료가 같으면 여러 요소여도 한 천장이고, 묻힌 기구의 자리는 뺀다
+ * - 드러난 덕트와 배관(109차): 천장이 아닌 면(바닥판이나 지붕의 밑)보다 3 cm 넘게 낮고 방의 바닥에서 1.2 m보다 높은 데를 지나는 덕트 · 배관 · 케이블 받침이다. 천장 밑으로 지나는 것도 같다. 그 자리에서 보이는 면보다 위에 있으면 숨은 것이라 넣지 않는다.
+ *   바닥까지 내려오는 곧게 선 관은 천장도의 것이 아니다. 밑의 높이는 그 방에 든 만큼에서 가장 낮은 데이고, 그것을 덮은 보온의 밑이 더 낮으면 보온의 것이다
  * - 결정(2026-12-27): 1.2 m · 1.5 m(열손실의 위아래 방과 같다) · 1.8 m · 3 cm · 3할 · 폭 1 cm가 안 되는 자투리를 적지 않는 것은 스스로 정했다
- * - 일의 양: 방마다 그 위에 걸친 면의 수(checkmath.ts)와 곁의 벽의 수, 기구마다 그 방의 면의 수
+ * - 일의 양: 방마다 그 위에 걸친 면의 수(checkmath.ts)와 곁의 벽의 수, 기구마다 그 방의 면의 수, 지나가는 것마다 그 상자에 걸친 방의 면의 수와 (제 세모의 수 × 그 방에 든 둘레의 토막의 수)
  */
-import { AIR_LAYER, type ExpressId, type FixtureFact, type FixtureKind } from '../contracts';
+import { AIR_LAYER, type ExpressId, type FixtureFact, type FixtureKind, type RunKind } from '../contracts';
 import { regionSegs } from './areagauge';
 import { bodyAt, shadowOf } from './areajobs';
-import { type CeilingSet, tileOf } from './ceilingbook';
+import { keptIn, RoomGroups } from './areagroups';
+import { type CeilingSet, tileOf, TILES_KEY, tileText } from './ceilingbook';
 import { lowest, type Plane, sheetsOf } from './checkmath';
 import type { Counted, CutHost } from './cutjobs';
 import { soup } from './ductgauge';
@@ -29,7 +32,7 @@ import { drawnId, type CutElement, type Paced } from './plancut';
 import type { RoomIn } from './roomgauge';
 import { boxOf, Seats, Shelf, type Box } from './shelf';
 import { normalOf, sideOf } from './stairtops';
-import { gridOn, strayOf, tilesOn, type P2, type Tiled } from './tilegauge';
+import { gridOn, strayOf, type TileAsk, tilesOn, type P2, type Tiled } from './tilegauge';
 import { uiText } from './screen';
 
 export type Over = 'ceiling' | 'slab' | 'roof' | 'beam';
@@ -67,6 +70,14 @@ export interface Fixture {
   /** 위에서 본 네모의 두 변(도면의 축) */
   box: Box;
 }
+/** 방 하나에 드러나 지나가는 것들: 갈래와 이름이 같은 것끼리(109차). low는 밑의 높이(잰 데에서), segs는 위에서 본 둘레. 보온은 of */
+export interface Exposed {
+  kind: RunKind;
+  name: string;
+  room: number;
+  low: number;
+  parts: { id: ExpressId; layer: string; low: number; segs: Segs; of?: ExpressId }[];
+}
 export interface CeilingRoom {
   room: RoomIn;
   title: string;
@@ -89,6 +100,7 @@ export interface CeilingFloor {
 export interface CeilingSite {
   rooms: CeilingRoom[];
   fixtures: Fixture[];
+  exposed: Exposed[];
   floors: CeilingFloor[];
   /** 천장 위에 숨은 것, 벽에 단 것, 어느 방에도 들지 않은 것의 수 */
   hidden: number;
@@ -106,6 +118,7 @@ export interface TiledCeiling {
   h: number;
   stuff: string;
   area: number;
+  ask: TileAsk;
   tiled: Tiled;
   stray: { fixture: number; by: P2 }[];
 }
@@ -125,6 +138,8 @@ const THIN = 0.01;
 const COVERED = 0.3;
 /** 바닥의 높이가 다르다고 보는 차이와, 여럿이라고 말할 몫 */
 const STEP = 5e-3;
+/** 드러나 지나가는 것의 갈래들(적는 차례) */
+export const RUN_KINDS: readonly RunKind[] = ['duct', 'pipe', 'cable', 'run'];
 const PART = 0.1;
 /** 비켰다고 말하는 가장 작은 거리(m) */
 export const STRAY = 5e-3;
@@ -265,10 +280,75 @@ function placed(fact: FixtureFact, el: CutElement, at: readonly [CeilingRoom, nu
   const fixed: Fixed = z1 > top + TOUCH ? 'in' : z1 >= top - TOUCH ? 'on' : 'hung';
   if (fixed === 'hung' && z0 < room.base + STAND) return 'low';
   if (!over) return 'low';
-  return { id: fact.id, kind: fact.kind, name: fact.name, room: i, fixed, at: [x, y], h: z0 - room.base, top, rim: shadowOf(el), box: [x0, y0, x1, y1] };
+  return { id: fact.id, kind: fact.kind as FixtureKind, name: fact.name, room: i, fixed, at: [x, y], h: z0 - room.base, top, rim: shadowOf(el), box: [x0, y0, x1, y1] };
 }
 
-function* gauged(own: readonly { room: RoomIn; title: string; offs: Parameters<typeof settled>[0]['offs'] }[], facts: readonly FixtureFact[], shapes: ReadonlyMap<ExpressId, CutElement>, work: Work): Paced<Pick<CeilingSite, 'rooms' | 'fixtures' | 'floors' | 'hidden' | 'walled' | 'loose' | 'odd'>> {
+/** 요소의 밑이 위에서 본 자리 segs 안에서 가장 낮은 데. 세모마다 안에 든 귀, 둘레의 귀가 놓인 데, 둘레와 만나는 데를 본다 */
+export function lowIn(el: CutElement, segs: Segs): number {
+  const { P, T } = soup(el);
+  const inside = new Cover(segs);
+  let low = Infinity;
+  for (let t = 0; t + 2 < T.length; t += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => [P[T[t + k]!]!, P[T[t + k]! + 1]!, P[T[t + k]! + 2]!] as const) as [Readonly<Spot>, Readonly<Spot>, Readonly<Spot>];
+    if (Math.min(a[2], b[2], c[2]) >= low) continue;
+    for (const p of [a, b, c]) if (p[2] < low && inside.has(p[0], p[1])) low = p[2];
+    const d = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    for (let i = 0; i + 3 < segs.length; i += 4) {
+      const [x, y, u, v] = [segs[i]!, segs[i + 1]!, segs[i + 2]!, segs[i + 3]!];
+      if (Math.abs(d) > 1e-12) {
+        const s = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / d;
+        const r = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / d;
+        if (s >= 0 && r >= 0 && s + r <= 1) low = Math.min(low, a[2] + s * (b[2] - a[2]) + r * (c[2] - a[2]));
+      }
+      for (const [p, q] of [[a, b], [b, c], [c, a]] as const) {
+        const e = (q[0] - p[0]) * (v - y) - (q[1] - p[1]) * (u - x);
+        if (Math.abs(e) < 1e-12) continue;
+        const k = ((x - p[0]) * (v - y) - (y - p[1]) * (u - x)) / e;
+        const m = ((x - p[0]) * (q[1] - p[1]) - (y - p[1]) * (q[0] - p[0])) / e;
+        if (k >= 0 && k <= 1 && m >= 0 && m <= 1) low = Math.min(low, p[2] + k * (q[2] - p[2]));
+      }
+    }
+  }
+  return low;
+}
+type Spot = [number, number, number];
+
+/** 방마다 드러나 지나가는 것들 */
+function* exposedIn(rooms: readonly CeilingRoom[], seats: Seats, runs: readonly FixtureFact[], shapes: ReadonlyMap<ExpressId, CutElement>): Paced<Exposed[]> {
+  const by = new Map<string, Exposed>();
+  for (const f of runs) {
+    const el = shapes.get(f.id);
+    const b = el?.bbox;
+    if (!el || !b || el.empty) continue;
+    yield;
+    let shade: Segs | null = null;
+    for (const i of seats.at([b[0]!, b[1]!, b[3]!, b[4]!])) {
+      const r = rooms[i]!;
+      if (b[5]! < r.base + HEAD) continue;
+      for (const p of r.patches) {
+        // 보 밑으로 지나는 것은 보의 밑보다 낮을 때만 드러난 것이다. 보의 옆이나 속은 다른 면이 본다
+        if (b[2]! > r.base + p.high - TOUCH) continue;
+        const o = boxOf(p.segs);
+        if (o[0] >= b[3]! || o[2] <= b[0]! || o[1] >= b[4]! || o[3] <= b[1]!) continue;
+        shade ??= shadowOf(el);
+        const segs = yield* outlineOf([p.segs, shade], (has) => has(0) && has(1));
+        const plan = segs?.length ? areaOf(segs) : 0;
+        if (!segs || plan < 1e-4) continue;
+        const low = lowIn(el, segs);
+        const box = boxOf(segs);
+        if (!(low < heightOf(p.plane, (box[0] + box[2]) / 2, (box[1] + box[3]) / 2) - TOUCH) || low < r.base + HEAD) continue;
+        const key = `${i} ${f.kind} ${f.name}`;
+        const own = by.get(key) ?? by.set(key, { kind: f.kind as RunKind, name: f.name, room: i, low: Infinity, parts: [] }).get(key)!;
+        own.low = Math.min(own.low, low - r.base);
+        own.parts.push({ id: f.id, layer: el.layer, low: low - r.base, segs, ...(f.of ? { of: f.of } : {}) });
+      }
+    }
+  }
+  // 보온만 걸친 방에는 그것이 덮은 것이 없다: 함께 보이는 것만 적는다
+  return [...by.values()].filter((e) => e.parts.some((p) => !p.of));
+}
+
+function* gauged(own: readonly { room: RoomIn; title: string; offs: Parameters<typeof settled>[0]['offs'] }[], facts: readonly FixtureFact[], shapes: ReadonlyMap<ExpressId, CutElement>, work: Work): Paced<Pick<CeilingSite, 'rooms' | 'fixtures' | 'exposed' | 'floors' | 'hidden' | 'walled' | 'loose' | 'odd'>> {
   const rooms: CeilingRoom[] = [];
   let odd = 0;
   for (const { room, title, offs } of own) {
@@ -280,9 +360,10 @@ function* gauged(own: readonly { room: RoomIn; title: string; offs: Parameters<t
   const covers = rooms.map((r) => new Cover(r.segs));
   const fixtures: Fixture[] = [];
   let [hidden, walled, loose] = [0, 0, 0];
+  const passing = (f: FixtureFact): boolean => RUN_KINDS.includes(f.kind as RunKind);
   for (const f of facts) {
     const el = shapes.get(f.id);
-    if (!el?.bbox || el.empty) continue;
+    if (!el?.bbox || el.empty || passing(f)) continue;
     yield;
     const b = el.bbox;
     const got = placed(f, el, seats.at([b[0]!, b[1]!, b[3]!, b[4]!]).map((i) => [rooms[i]!, i, covers[i]!]));
@@ -323,6 +404,7 @@ function* gauged(own: readonly { room: RoomIn; title: string; offs: Parameters<t
     }
     r.patches = next;
   }
+  const exposed = yield* exposedIn(rooms, seats, facts.filter(passing), shapes);
   const by = new Map<string, CeilingFloor>();
   rooms.forEach((r, i) => ((f) => (by.get(f?.key ?? '') ?? by.set(f?.key ?? '', { floor: f, rooms: [], cut: 0, walls: [] }).get(f?.key ?? '')!).rooms.push(i))(r.room.floor));
   for (const f of by.values()) {
@@ -336,7 +418,7 @@ function* gauged(own: readonly { room: RoomIn; title: string; offs: Parameters<t
     work.walls.some([box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1], (el) => (el.bbox![2]! < f.cut && el.bbox![5]! > f.cut && near.add(el), false));
     f.walls = [...near].map((el) => ({ id: el.id, layer: el.layer, segs: work.slice(el, f.cut) })).filter((w) => w.segs.length);
   }
-  return { rooms, fixtures, floors: [...by.values()].sort((a, b) => (a.floor?.z ?? Infinity) - (b.floor?.z ?? Infinity)), hidden, walled, loose, odd };
+  return { rooms, fixtures, exposed, floors: [...by.values()].sort((a, b) => (a.floor?.z ?? Infinity) - (b.floor?.z ?? Infinity)), hidden, walled, loose, odd };
 }
 
 const WALL = /^Ifc(Wall|Column|CurtainWall|Pile)/;
@@ -389,14 +471,25 @@ export async function ceilingSite(host: CutHost, stopped: () => boolean, counted
   return made && { ...made, bare: inside.length - own.length, outside: found.rooms.length - inside.length, mute: [...new Set([...found.mute, ...decks.mute, ...(over ? over.names.filter((_, i) => !facts[i + 1]) : [])])] };
 }
 
-/** 넣은 크기로 판을 놓는다. 크기를 넣지 않았으면 놓지 않는다. 그만두었으면 null */
-export async function ceilingOf(site: CeilingSite, set: CeilingSet, stopped: () => boolean): Promise<CeilingFound | null> {
-  const ask = tileOf(set);
-  if (!ask) return { site, set, tiles: [], untiled: 0 };
+/** 방마다 붙인 판의 크기(109차 — 글): kept가 있으면(틀의 것) 그것, 없으면 이 브라우저의 것. groups는 고치는 칸에 줄 것, lost와 twice는 맞는 방을 찾지 못한 것 */
+export async function tileRooms(host: CutHost, { rooms }: CeilingSite, kept?: readonly (readonly [spot: string, group: string])[]): Promise<{ of: ReadonlyMap<ExpressId, string>; groups: RoomGroups; lost: string[]; twice: string[] }> {
+  const groups = await RoomGroups.of(host, rooms.map(({ room, segs }) => ({ id: room.id, floor: room.floor?.name ?? '', number: room.fact.number, name: room.fact.name, area: areaOf(segs) })), TILES_KEY);
+  return { ...(kept ? keptIn(groups.rooms, kept) : { of: groups.of, lost: [], twice: [] }), groups };
+}
+/** 붙인 글에서 판의 크기를. 읽을 수 없는 글은 붙이지 않은 것이다 */
+export const tilesFrom = (of: ReadonlyMap<ExpressId, string>, unit: CutHost['index']['lengthUnit']): Map<ExpressId, Pick<TileAsk, 'w' | 'h'> | null> => new Map([...of].flatMap(([id, s]) => ((t) => (t === undefined ? [] : [[id, t] as const]))(tileText(s, unit))));
+
+/** 넣은 크기로 판을 놓는다. 크기를 넣지 않았으면 놓지 않는다. own은 방마다 따로 정한 판(null이면 그 방은 나누지 않는다 — 109차). 그만두었으면 null */
+export async function ceilingOf(site: CeilingSite, set: CeilingSet, stopped: () => boolean, own: ReadonlyMap<ExpressId, Pick<TileAsk, 'w' | 'h'> | null> = new Map()): Promise<CeilingFound | null> {
+  const usual = tileOf(set);
+  const asks = site.rooms.map(({ room }) => ((x) => (x === undefined ? usual : x && tileOf({ ...set, ...x })))(own.get(room.id)));
+  if (!asks.some(Boolean)) return { site, set, tiles: [], untiled: 0 };
   let untiled = 0;
   const lay = function* (): Paced<TiledCeiling[]> {
     const out: TiledCeiling[] = [];
     for (const [i, r] of site.rooms.entries()) {
+      const ask = asks[i];
+      if (!ask) continue;
       const mine = site.fixtures.flatMap((f, k) => (f.room === i ? [{ f, k }] : []));
       const groups = new Map<string, Patch[]>();
       for (const p of r.patches) if (p.over === 'ceiling' && !p.ends) ((k) => (groups.get(k) ?? groups.set(k, []).get(k)!).push(p))(`${Math.round(p.low * 1e3)} ${p.stuff}`);
@@ -417,7 +510,7 @@ export async function ceilingOf(site: CeilingSite, set: CeilingSet, stopped: () 
         }
         const cover = new Cover(whole);
         const near = own.filter(({ f }) => ([[f.at[0], f.at[1]], [f.box[0] - 0.05, f.at[1]], [f.box[2] + 0.05, f.at[1]], [f.at[0], f.box[1] - 0.05], [f.at[0], f.box[3] + 0.05]] as P2[]).some((p) => cover.has(...p)));
-        out.push({ room: i, h: first.low, stuff: first.stuff, area: areaOf(whole), tiled, stray: near.flatMap(({ f, k }) => ((by) => (Math.max(...by) > STRAY ? [{ fixture: k, by }] : []))(strayOf(tiled.grid, f.rim))) });
+        out.push({ room: i, h: first.low, stuff: first.stuff, area: areaOf(whole), ask, tiled, stray: near.flatMap(({ f, k }) => ((by) => (Math.max(...by) > STRAY ? [{ fixture: k, by }] : []))(strayOf(tiled.grid, f.rim))) });
       }
     }
     return out;

@@ -532,18 +532,27 @@ function spreadOut({ n, u }: View, marks: Mark[], wides: readonly Wide[]): Pick<
 /** 도면의 네모(m): 네 꼭짓점 */
 export type Quad = P2[];
 /** 두 네모가 떨어져 있는지(변마다 가르는 축을 본다) */
-export function apart(a: Quad, b: Quad): boolean {
-  return [a, b].some((q) =>
-    [0, 1].some((i) => {
-      const [p, r] = [q[i]!, q[i + 1]!];
-      const n: P2 = [r[1] - p[1], p[0] - r[0]];
-      if (!n[0] && !n[1]) return false;
-      const [x, y] = [a, b].map((s) => s.map((c) => dot(c, n))) as [number[], number[]];
-      const low = (l: number[]): number => l.reduce((m, v) => Math.min(m, v));
-      const high = (l: number[]): number => l.reduce((m, v) => Math.max(m, v));
-      return high(x) <= low(y) || high(y) <= low(x);
-    }),
-  );
+export const apart = (a: Quad, b: Quad): boolean => splits(a, 0, a, b) || splits(a, 1, a, b) || splits(b, 0, a, b) || splits(b, 1, a, b);
+/** 네모 q의 i째 변에 수직인 쪽에서 두 네모가 갈라지는지. 이름표를 놓을 때 수십만 번 부르니 배열을 만들지 않는다(109차) */
+function splits(q: Quad, i: number, a: Quad, b: Quad): boolean {
+  const [p, r] = [q[i]!, q[i + 1]!];
+  const [nx, ny] = [r[1] - p[1], p[0] - r[0]];
+  if (!nx && !ny) return false;
+  let a0 = Infinity;
+  let a1 = -Infinity;
+  for (let k = 0; k < a.length; k++) {
+    const v = a[k]![0] * nx + a[k]![1] * ny;
+    a0 = Math.min(a0, v);
+    a1 = Math.max(a1, v);
+  }
+  let b0 = Infinity;
+  let b1 = -Infinity;
+  for (let k = 0; k < b.length; k++) {
+    const v = b[k]![0] * nx + b[k]![1] * ny;
+    b0 = Math.min(b0, v);
+    b1 = Math.max(b1, v);
+  }
+  return a1 <= b0 || b1 <= a0;
 }
 
 /** 층 평면(plan — 해치 영역과 단면선, 이미 놓은 격자와 문 열림)의 바깥벽 치수. 벽이 하나도 없으면 null. digits는 도면 좌표의 소수 자리(dxf.ts coordDecimals) */

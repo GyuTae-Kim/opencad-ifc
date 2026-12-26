@@ -140,7 +140,7 @@ it('창호표를 DXF와 PDF로 저장하고, 같은 번호를 평면에 붙인�
   ];
   await open(parts, '문집.ifc', { rels: [['IFCRELFILLSELEMENT', '@501,@11'], ['IFCRELFILLSELEMENT', '@502,@12']] });
   const words = (dxf: string): string[] => [...dxf.matchAll(/\r\n +1\r\n([^\r]*)\r\n/g)].map((m) => m[1]!.replace(/\\U\+([0-9A-F]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16))));
-  expect([item('창호표 DXF로 저장').title, item('창호표 PDF로 저장').disabled]).toEqual([JOINERY_HINT, false]);
+  expect([item('창호표 DXF로 저장').title, item('창호표 저장(PDF·CSV·XLSX)').disabled]).toEqual([JOINERY_HINT, false]);
   await app.saveBoard('joineryDxf');
   expect([saves.at(-1)!.name, toasts().slice(-3)]).toEqual(['문집-door-window-schedule.dxf', ['창호표 DXF를 저장했습니다.', '문 2종류 2개와 창 1종류 1개를 적었습니다.', '1종류는 파일에 적힌 크기가 형상과 다릅니다. 형상에서 잰 크기를 적고, 적힌 크기를 그 밑에 덧붙였습니다.']]);
   expect(words(await text())).toEqual(expect.arrayContaining(['D1', 'D2', 'W1', '개구부 900×2100', '문틀 바깥 900×2100', '개구부 1500×1200', '파일에 적힌 크기는 1400×1200', '창턱 900', '2층 1']));
@@ -154,17 +154,21 @@ it('창호표를 DXF와 PDF로 저장하고, 같은 번호를 평면에 붙인�
   expect(toasts().at(-1)).toBe('문과 창 2개에 창호표와 같은 번호를 붙였습니다.');
 
   // PDF: 한 장에 드는 가장 큰 축척을 고르고, 고른 축척으로 들어가지 않으면 저장하지 못한다
-  item('창호표 PDF로 저장').click();
+  item('창호표 저장(PDF·CSV·XLSX)').click();
   const primary = (): HTMLButtonElement | null => document.querySelector('.sheet-dlg button.primary');
   const told = (): string => document.querySelector('.sheet-dlg .told')!.textContent!;
   await until(() => primary() && !primary()!.disabled);
   expect(told()).toMatch(/^A3 가로 · 1:20 모두 1장입니다\.문 2종류 2개와 창 1종류 1개를/);
-  const [paper, way, scale] = [...document.querySelectorAll<HTMLSelectElement>('.sheet-dlg select')];
+  const [form, paper, way, scale] = [...document.querySelectorAll<HTMLSelectElement>('.sheet-dlg select')];
   const choose = async (el: HTMLSelectElement, v: string): Promise<void> => {
     el.value = v;
     el.dispatchEvent(new Event('change'));
     await until(() => !told().includes('재는 중'));
   };
+  // 표에는 용지가 없다(109차)
+  await choose(form!, 'csv');
+  expect([paper!.closest('label')!.hidden, told()]).toEqual([true, expect.stringMatching(/^종류마다 한 줄과/)]);
+  await choose(form!, 'pdf');
   await choose(paper!, 'A4');
   await choose(way!, 'wide');
   await choose(scale!, '10');
@@ -175,6 +179,13 @@ it('창호표를 DXF와 PDF로 저장하고, 같은 번호를 평면에 붙인�
   await until(() => !document.querySelector('.sheet-dlg'));
   const pdf = readPdf(await text());
   expect([saves.at(-1)!.name, pdf.marks.filter(isText).map((t) => t.text)]).toEqual(['문집-door-window-schedule.pdf', expect.arrayContaining(['D1', 'D2', 'W1', '1500', '2100', '1:40'])]);
+
+  item('창호표 저장(PDF·CSV·XLSX)').click();
+  await until(() => primary() && !primary()!.disabled);
+  await choose(document.querySelector<HTMLSelectElement>('.sheet-dlg select')!, 'xlsx');
+  primary()!.click();
+  await until(() => !document.querySelector('.sheet-dlg'));
+  expect([saves.at(-1)!.name, toasts().at(-1)]).toEqual(['문집-door-window-schedule.xlsx', '표를 엑셀 파일로 저장했습니다.']);
 
   // 문도 창도 없는 파일
   await open([DUCT], '설비.ifc');
@@ -609,7 +620,7 @@ it('층과 표를 골라 한 PDF로 묶는다. 번호는 처음부터 켜져 있
   };
   expect(item('도면 묶음 저장(PDF·DXF)').title).toBe(SET_HINT);
   await show('도면 묶음 저장(PDF·DXF)');
-  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['전개도', '구멍 도면', '계단 상세도', '*창호표', '*방 마감표', '*벽 종류표', '*기둥·보 일람표', '*바닥·지붕·천장 종류표', '넓이 표', '물량 내역서', '설비 물량표', '나가는 길', '설계 점검표', '거푸집 넓이표', '공정표', '현장 점검표', '열관류율 표', '방화구획도', '열손실 표', '천장도'], ['달라진 곳에 구름과 번호 두르기', '달라진 도면과 표만 넣기']], true, true]);
+  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['전개도', '구멍 도면', '계단 상세도', '*창호표', '*방 마감표', '*벽 종류표', '*기둥·보 일람표', '*바닥·지붕·천장 종류표', '넓이 표', '물량 내역서', '설비 물량표', '나가는 길', '설계 점검표', '거푸집 넓이표', '공정표', '현장 점검표', '열관류율 표', '방화구획도', '열손실 표', '천장도', '벽 나눔도'], ['달라진 곳에 구름과 번호 두르기', '달라진 도면과 표만 넣기']], true, true]);
   // 2층에는 그릴 것이 없고, 문과 창이 없다
   expect(told()).toMatch(/^A3 가로 · 1:30 모두 8장입니다: 도면 목록 1장, 도면 5장, 표 2장\.문과 창이 없어 창호표를 만들지 않았습니다\.기둥\(IfcColumn\)과 보\(IfcBeam\)가 없어 기둥·보 일람표를 만들 수 없습니다\.바닥판\(IfcSlab\)과 지붕\(IfcRoof\)과 천장\(IfcCovering\)이 없어 바닥·지붕·천장 종류표를 만들 수 없습니다\.표는 파일의 모든 층을 셉니다\. 이 묶음에 평면이 없는 층: 2층그릴 것이 없어 뺀 도면: 2층/);
   expect(told()).toContain('파일에 북쪽이 적혀 있지 않아 앞 · 오른쪽 · 뒤 · 왼쪽으로 이름을 지었습니다.');
@@ -702,7 +713,7 @@ it('입면도의 창에서 방향을 골라 한 DXF나 여러 장의 PDF로 저�
   const labels = (): string[] => [...document.querySelectorAll<HTMLElement>('.sheet-dlg label')].filter((l) => !l.hidden).map((l) => `${l.querySelector('input')?.checked ? '*' : ''}${l.querySelector('span')!.textContent}`);
   const form = (): HTMLSelectElement => document.querySelector<HTMLSelectElement>('.sheet-dlg select[aria-label="파일 형식"]')!;
   const show = async (): Promise<void> => {
-    const it = item('입면도 저장(PDF·DXF)');
+    const it = item('입면도 저장(PDF·DXF·XLSX)');
     expect([it.title, it.disabled]).toEqual([SIDES_HINT, false]);
     it.click();
     await until(() => !!document.querySelector('.sheet-dlg') && !primary().disabled);
@@ -731,6 +742,14 @@ it('입면도의 창에서 방향을 골라 한 DXF나 여러 장의 PDF로 저�
   await until(() => told().startsWith('A3') && !primary().disabled);
   const page = readPdf(await write());
   expect([saves.at(-1)!.name, page.title, page.marks.filter(isText).some((t) => t.text.endsWith('±0'))]).toEqual(['집-elevation-front.pdf', '집.ifc - 앞쪽 입면도', true]);
+
+  // 층의 높이와 문과 창의 표(109차): 용지가 없고, 번호를 켜지 않아도 센다
+  await show();
+  form().value = 'xlsx';
+  form().dispatchEvent(new Event('change'));
+  await until(() => told().startsWith('층의 높이와, 입면도마다') && !primary().disabled);
+  await write();
+  expect([saves.at(-1)!.name, toasts().at(-1)]).toEqual(['집-elevations.xlsx', '표를 엑셀 파일로 저장했습니다.']);
 });
 
 it('나가는 길을 창에서 셈하고, 한계와 나가는 문을 고르면 다시 셈하고, 방을 누르면 화면에 길을 그린다(96차)', async () => {
@@ -982,7 +1001,7 @@ it('층 평면이나 표 하나만 저장하는 창에서도 앞 판을 고르�
   const rooms = await words();
   expect([rooms.length, rooms[1]!.includes('바뀐 곳의 목록'), rooms[1]!.some((t) => t.includes('가족실'))]).toEqual([2, true, true]);
   // 입면도의 DXF에도 구름을 두른다. 목록은 넣지 않고 CSV로 저장하라고 말한다
-  item('입면도 저장(PDF·DXF)').click();
+  item('입면도 저장(PDF·DXF·XLSX)').click();
   await until(() => !!document.querySelector('.sheet-dlg') && !primary().disabled);
   form().value = 'dxf';
   form().dispatchEvent(new Event('change'));
