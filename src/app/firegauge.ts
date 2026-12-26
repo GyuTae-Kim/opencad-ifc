@@ -159,6 +159,8 @@ const LEAST = 0.2;
 /** 벽을 따라 지나는 것으로 보는 길이, 방의 테두리가 벽 속으로 들어간 만큼 */
 const ALONG = 0.6;
 const SUNK = 0.35;
+/** 나란한 두 벽의 사이가 이보다 좁으면 방이 아니라 두 겹 벽의 속으로 본다(111차) */
+const HOLLOW = 0.3;
 /** 변의 앞을 가로지르는 옆면을 찾는 깊이들 */
 const CROSS = [-0.2, 0, 0.2] as const;
 /** 뚫린 바닥의 넓이와 폭, 위아래의 방으로 보는 겹친 넓이, 위에 닿은 것으로 보는 사이, 같은 자리 */
@@ -176,7 +178,7 @@ const most = (l: readonly number[]): number => l.reduce((m, v) => Math.max(m, v)
 const wide = (segs: Segs): number => (2 * Math.abs(areaOf(segs))) / (lengthOf(segs) || 1);
 
 /** 위에서 본 자리 */
-class Print {
+export class Print {
   readonly cover: Cover;
   readonly box: Box;
   constructor(readonly segs: Segs) {
@@ -214,8 +216,14 @@ interface Body extends FireSolid {
   on: boolean;
 }
 
+/** 점 o가 u 쪽으로 나란히 선 두 벽의 좁은 사이인지 */
+function hollow(by: readonly Body[], o: P2, u: P2): boolean {
+  const spans = by.flatMap((x) => (x.kind === 'wall' ? x.print.along(o, u) : []));
+  return most(spans.flatMap(([, y]) => (y <= SAME ? [y] : []))) + HOLLOW > least(spans.flatMap(([x]) => (x >= -SAME ? [x] : [])));
+}
+
 /** 요소의 형상에서 (x, y)를 지나는 면들의 높이 */
-function levelsAt(el: CutElement, x: number, y: number): number[] {
+export function levelsAt(el: CutElement, x: number, y: number): number[] {
   const { P, T } = soup(el);
   const out: number[] = [];
   for (let i = 0; i + 2 < T.length; i += 3) {
@@ -328,6 +336,8 @@ export function* gaugeFire({ rooms, solids, holes }: FireWorld, rule: FireRule =
         const own = across.some((x) => x.on) ? across.filter((x) => x.on) : across;
         const is: Piece['is'] = own.some((x) => x.on) ? 'line' : own.length ? 'plain' : met.some((m) => m.x.kind === 'leaf') ? 'leaf' : met.length ? 'post' : 'open';
         if (lent && is !== 'open') continue;
+        // 두 겹 벽의 끝이 이 변의 앞에서 끝나면 그 속은 방에서 방으로 가는 데가 아니다: 벽을 따라 지나는 자리와 같다(111차)
+        if (is === 'open' && t - s < HOLLOW && ([[lo, -1], [hi, 1]] as const).some(([edge, way]) => [1e-3, ALONG].every((k) => ((c) => hollow(by, [o[0] + n[0] * c, o[1] + n[1] * c], u))(edge + way * k)))) continue;
         const ids = own.map((x) => x.id).sort((x, y) => x - y);
         const mid = far / 2;
         const go = (x: number): P2 => [p[0] + u[0] * x + n[0] * mid, p[1] + u[1] * x + n[1] * mid];
@@ -593,16 +603,22 @@ function* roundsOf(list: readonly Piece[], near: readonly Body[], others: (box: 
     const own = slits.filter(({ spot: [x, y], gap }) => holds([x, y]) || AROUND.some(([i, j]) => ((k) => holds([x + i * k, y + j * k]))(Math.min(1e-3, gap / 4)))).sort((p, q) => p.gap - q.gap);
     const open = list.filter((x) => x.is === 'open' && holds([(x.from[0] + x.to[0]) / 2, (x.from[1] + x.to[1]) / 2]));
     const mine = [ends[0].filter(holds), ends[1].filter(holds)] as const;
-    // 좁은 데부터 막아 본다: 두 쪽이 끊기는 데가 지나는 길의 가장 좁은 데다. 벽 곁의 기둥처럼 길이 아닌 틈은 막아도 이어진다
-    const plugs: Segs = [];
+    // 좁은 데부터 막아 본다: 두 쪽이 끊기면, 막지 않아도 끊긴 것은 길이 아니거나 같은 길의 더 넓은 데다. 넓은 것부터 빼 보고 남은 것이 저마다의 틈이다. 벽의 양 끝이 다 트였으면 둘이다(111차)
+    let cut: { s: Round; plug: Segs }[] = [];
+    const without = (skip?: (typeof cut)[number]): Segs => cut.flatMap((c) => (c === skip ? [] : c.plug));
     for (const s of own) {
       const [dx, dy] = [((s.line[1][0] - s.line[0][0]) / s.gap) * 0.01, ((s.line[1][1] - s.line[0][1]) / s.gap) * 0.01];
       const [[x0, y0], [x1, y1]] = s.line;
-      segsOf([x0 - dx + dy, y0 - dy - dx, x1 + dx + dy, y1 + dy - dx, x1 + dx - dy, y1 + dy + dx, x0 - dx - dy, y0 - dy + dx], plugs);
-      const left = yield* joined(plugs, mine);
+      cut.push({ s, plug: segsOf([x0 - dx + dy, y0 - dy - dx, x1 + dx + dy, y1 + dy - dx, x1 + dx - dy, y1 + dy + dx, x0 - dx - dy, y0 - dy + dx]) });
+      const left = yield* joined(without(), mine);
       if (!left) return null;
       if (left.length) continue;
-      out.push({ ...s, open });
+      for (const c of cut.slice(0, -1).reverse()) {
+        const still = yield* joined(without(c), mine);
+        if (!still) return null;
+        if (!still.length) cut = cut.filter((x) => x !== c);
+      }
+      out.push(...cut.map((c) => ({ ...c.s, open })));
       break;
     }
   }

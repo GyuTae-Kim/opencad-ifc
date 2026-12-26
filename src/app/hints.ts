@@ -74,6 +74,8 @@ export const CEILINGS_HINT = '층마다 천장을 올려다본 그림에 방마�
 export const COURSES_HINT = '벽마다 앞에서 본 그림에 블록이나 스터드와 보드를 놓아 온 장과 자른 장의 자리와 크기와 수를 저장합니다. 크기와 줄눈과 간격과 놓는 법을 넣으면 나눕니다.';
 /** 「진도와 기성(PDF·DXF·CSV·XLSX)」의 것(110차) */
 export const PROGRESS_HINT = '끝낸 부재를 날짜와 함께 표시하면 층과 재료마다 지난번까지, 이번, 누계의 양과 금액을 셈해 저장합니다. 한 것과 남은 것을 모형에서 색으로 보고, 일정에 견줘 늦은 일을 봅니다.';
+/** 「준공 인수인계 장부(PDF·DXF·CSV·XLSX)」의 것(111차) */
+export const ASSETS_HINT = '문과 창, 위생기구, 기계, 전기, 소방 기기를 방과 형식마다 묶어 제조사와 일련번호와 보증을 적고 빠진 칸을 셉니다. 앞으로 열두 달에 점검할 날과 보증이 끝나는 날을 달력으로 냅니다.';
 /** 표와 도면마다의 창의 안내(107차 — app.ts가 이름을 하나씩 적지 않게) */
 export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   sides: SIDES_HINT,
@@ -98,6 +100,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   plan: PLAN_HINT,
   progress: PROGRESS_HINT,
   inspect: INSPECT_HINT,
+  assets: ASSETS_HINT,
   walks: WALKS_HINT,
   checks: CHECKS_HINT,
   cells: CELLS_HINT,

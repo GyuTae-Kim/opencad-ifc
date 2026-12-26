@@ -197,6 +197,17 @@ it('한 토막만 등급이 없는 벽은 구획을 잇고, 어디로 이어지�
   expect(told(await solve(own))).toEqual(['구획 101+102 24.0', '구획 103 12.0', '열림 P1 101>102 bare']);
 });
 
+it('두 끝이 모두 트인 구획벽은 틈이 둘이고, 두 겹 벽의 속은 방에서 방으로 가는 틈이 아니다(111차)', async () => {
+  const wall = (x: number, y: number, w: number, d: number, rate?: string): FireThing => ({ cls: 'WALL', storey: 0, name: 'W', ring: box(x, y, w, d), ...(rate ? { rate } : {}) });
+  const room = (name: string, x: number, y: number, w: number, d: number): FireThing => ({ cls: 'SPACE', storey: 0, name, ring: box(x, y, w, d), h: 2700 });
+  const outer = [wall(-200, -200, 8600, 200), wall(-200, 7200, 8600, 200), wall(-200, 0, 200, 7200), wall(8200, 0, 200, 7200)];
+  const gaps = async (things: FireThing[], names: Record<string, string>): Promise<string[]> => told(await solve(await siteOf([{ name: '1층', z: 0 }], [...outer, ...things]), {}, names)).filter((l) => l.startsWith('gap'));
+  // 남쪽 끝 150, 북쪽 끝 200이 빈 벽
+  expect(await gaps([wall(4000, 150, 200, 6850, 'EI 60'), room('101', 0, 0, 4000, 7200), room('102', 4200, 0, 4000, 7200)], {})).toEqual(['gap 101|102 150', 'gap 101|102 200']);
+  // 방을 벽의 가운데 선까지 그렸고, 90 + 20 + 90인 두 겹 벽이 네 방이 만나는 데의 100 앞에서 끝난다: 속의 반(10)은 102와 112의 사이가 아니다
+  expect(await gaps([wall(4000, 0, 90, 3500, 'EI 60'), wall(4110, 0, 90, 3500), room('101', -100, -100, 4200, 3700), room('102', 4100, -100, 4200, 3700), room('111', -100, 3600, 4200, 3700), room('112', 4100, 3600, 4200, 3700)], { 101: 'A', 102: 'B', 111: 'A', 112: 'C' })).toEqual(['gap 101|102 100']);
+});
+
 it('나가는 길의 표에 그 길이 지나는 방화구획의 문의 수와, 등급이 모자란 것이 있다. 등급이 하나도 없는 파일에는 그 칸이 없다(110차)', async () => {
   // 방 넷이 나란하고 바깥 문은 동쪽 끝 하나다. P1은 60분(문 D1은 등급이 없다), P2는 등급이 없고, P3은 60분(문 D3은 90분): 구획은 101 | 102 + 103 | 104
   const row = (rates: readonly (string | undefined)[], leaf: string | undefined): FireThing[] => {
