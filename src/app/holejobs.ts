@@ -8,10 +8,11 @@
  * - 결정(2026-12-26) 바닥판의 구멍이 어느 층의 것인지: 판의 윗면이 층 높이에서 0.6 m 안에 있는 가장 가까운 층이다. 바닥판을 아래층에 적는 프로그램이 있어, 든 층을 따르면 아래층 도면에 위층 바닥의 구멍이 나온다. 그런 층이 없으면 든 층이다
  * - 일의 양: 관통 자리를 찾는 셈(pass.ts)과, 자리의 수 × 그 곁의 자리의 수
  */
-import type { ExpressId } from '../contracts';
+import type { ExpressId, ServiceFact } from '../contracts';
 import { TIE, TIED } from '../contracts';
 import { inTurns, named, type ClashFile } from './clash';
 import { floorsBy, type CutHost } from './cutjobs';
+import type { HoleKind } from './holebook';
 import type { JoineryFloor } from './joinery';
 import { askTies, findPasses, type PassResult, type PassRow, type Site } from './pass';
 import { drawnId, fileOf, planElements, type CutElement } from './plancut';
@@ -31,6 +32,8 @@ export interface HolesFound {
   own(e: number): readonly ExpressId[];
   floorOf(x: PassRow, slab: boolean): JoineryFloor | null;
   systems: ReadonlyMap<ExpressId, readonly string[]>;
+  /** 설비의 갈래(모르면 없다). 이음쇠와 밸브도 저마다의 갈래다 */
+  kinds: ReadonlyMap<ExpressId, HoleKind>;
   /** 부재와 설비의 GlobalId(물을 수 없으면 빈 글) */
   guids: ReadonlyMap<ExpressId, string>;
   axes: Site['axes'];
@@ -98,6 +101,9 @@ function single(r: PassResult, list: readonly PassRow[]): PassRow[] {
   return list.filter((x) => kept.has(x));
 }
 
+/** 여유를 고를 갈래: 관이면 그 갈래, 이음쇠 · 밸브 · 기구면 클래스에서 */
+const kindOf = ({ kind, cls }: Pick<ServiceFact, 'kind' | 'cls'>): HoleKind | undefined => (kind === 'pipe' || kind === 'duct' ? kind : kind === 'carrier' || kind === 'cable' || /^IfcCable/.test(cls) ? 'cable' : /^Ifc(Duct|Damper|AirTerminal)/.test(cls) ? 'duct' : /^Ifc(Pipe|Valve)/.test(cls) ? 'pipe' : undefined);
+
 /** 처음 연 파일과 보이는 겹친 파일에서 모두 찾는다. 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
 export async function holesIn(host: CutHost, stopped: () => boolean): Promise<HolesFound | null> {
   const { builder, client, index, tree } = host;
@@ -126,9 +132,10 @@ export async function holesIn(host: CutHost, stopped: () => boolean): Promise<Ho
   if (stopped()) return null;
   const systems = new Map([own, ...more].flatMap((l, f) => (l?.services ?? []).map((s) => [drawnId(f, s.id), s.systems.filter((n) => n.trim())] as const)));
 
+  const kinds = new Map([own, ...more].flatMap((l, f) => (l?.services ?? []).flatMap((s) => ((k) => (k ? [[drawnId(f, s.id), k] as const] : []))(kindOf(s)))));
   const id = (e: number): ExpressId => drawnId(all.files[all.file[e]!]!.k, all.id[e]!);
   const guids = new Map<ExpressId, string>();
-  const asked = [...new Set(once.flatMap((x) => [x.part, x.run, x.also].filter((e) => e >= 0)))];
+  const asked = [...new Set(once.flatMap((x) => [x.part, x.run, x.also, x.ask].filter((e) => e >= 0)))];
   for (const [f, { client: ask }] of files.entries()) {
     const list = asked.filter((e) => all.file[e] === f);
     const names = list.length ? await ask.query<string[]>({ q: 'guids', ids: Uint32Array.from(list, (e) => all.id[e]!) }).catch((): string[] => []) : [];
@@ -161,6 +168,7 @@ export async function holesIn(host: CutHost, stopped: () => boolean): Promise<Ho
       return !own || (next && x.at[2] >= next.z) ? (list.filter((f) => f.z <= x.at[2]).at(-1) ?? own ?? list[0] ?? null) : own;
     },
     systems,
+    kinds,
     guids,
     axes: axes.flatMap((g) => g.axes.map(({ tag, points }) => ({ tag, points }))),
     solids,

@@ -22,7 +22,7 @@ const FT3 = { symbol: 'ft³', toSI: 0.028316846592 };
 const [F1, F2] = ['1층', '2층'].map((name, i): JoineryFloor => ({ key: String(i + 1), name, z: i * 3 }) as JoineryFloor);
 let next = 1;
 const part = (stuff: string, amounts: BillPart['amounts'], more: Partial<BillPart> = {}): BillPart => ({ id: next++, mark: 'WT1', floor: F1!, group: 'stuff', stuff, amounts, miss: [], ...more });
-const foundOf = (parts: BillPart[], more: Partial<BillFound> = {}): BillFound => ({ parts, given: [], floors: [F1!, F2!], density: new Map(), area: M2, volume: M3, whole: 0, air: 0, bars: false, twins: 0, out: [], again: [], mute: [], tables: {} as BillFound['tables'], ...more });
+const foundOf = (parts: BillPart[], more: Partial<BillFound> = {}): BillFound => ({ parts, solids: [], given: [], floors: [F1!, F2!], density: new Map(), area: M2, volume: M3, whole: 0, air: 0, bars: false, twins: 0, out: [], again: [], mute: [], tables: {} as BillFound['tables'], ...more });
 const key = (name: string, group = 'stuff'): string => JSON.stringify([group, name]);
 const book = (prices: Record<string, Price>, more: Partial<PriceBook> = {}): PriceBook => ({ prices: new Map(Object.entries(prices).map(([k, p]) => [k.startsWith('[') ? k : key(k), p])), floors: false, ...more });
 const unit = { name: 'mm', toMetre: 1e-3 };

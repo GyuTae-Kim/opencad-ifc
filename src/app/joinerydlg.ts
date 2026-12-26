@@ -146,6 +146,8 @@ export async function saveJoinery({ name, drafts, alive, notify, making, memo, p
 /** 잰 표: 창에서 말할 것들과, 종이에 놓는 법 */
 export interface Made {
   count: string;
+  /** 적을 것이 없다는 말(칸에서 다르게 고르면 생길 수 있어 창은 연다). 묶음에서는 그 표를 넣지 않는다(101차 검토) */
+  empty?: string;
   notes: readonly string[];
   place(type: Type, ask: Ask): Steps<Placed | null>;
 }

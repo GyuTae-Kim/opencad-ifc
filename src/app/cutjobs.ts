@@ -27,6 +27,8 @@ import type { FramesFound } from './framejobs';
 import type { InteriorsFound } from './interiorjobs';
 import type { HolesFound } from './holejobs';
 import type { HoleSet } from './holebook';
+import type { MoldSet } from './moldbook';
+import type { MoldsFound } from './moldjobs';
 import { cutDxf, drawCut, floorsOf, pacer, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
 import { surveyJoinery, type Fitting, type JoineryFloor, type JoinerySurvey } from './joinery';
 import type { MarkSource } from './joinerymarks';
@@ -195,6 +197,9 @@ export class Counted {
   private piercing: HolesFound | null = null;
   /** 틀에 든 구멍 도면의 값(100차). 없으면 이 브라우저에 기억해 둔 것이다 */
   holeSet?: HoleSet | undefined;
+  /** 틀에 든 거푸집의 규칙(101차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  moldSet?: MoldSet | undefined;
+  private molding: { key: string; found: MoldsFound } | null = null;
   private housing: RoomsFound | null = null;
   private shelling: { found: RoomsFound; around: Around } | null = null;
   private walking: WalkSite | null = null;
@@ -271,6 +276,23 @@ export class Counted {
   /** 재료마다의 물량(93차): 벽과 기둥과 바닥의 번호는 여기서 센 것이다 */
   async bill(stopped: () => boolean): Promise<BillFound | null> {
     return (this.billing ??= await (await import('./billjobs')).billIn(this.host, stopped, this));
+  }
+  /** 거푸집을 대는 넓이(101차): 부재의 형상과 번호와 재료는 물량에서 모은 것이다. 규칙만 바뀌면 면만 새로 잰다 */
+  async molds(stopped: () => boolean): Promise<MoldsFound | null> {
+    const [{ moldsIn }, { readMolds }] = await Promise.all([import('./moldjobs'), import('./moldbook')]);
+    const set = this.moldSet ?? readMolds();
+    const key = JSON.stringify(set);
+    if (this.molding?.key === key) return this.molding.found;
+    const found = await moldsIn(this.host, stopped, this, set, this.molding?.found);
+    if (found) this.molding = { key, found };
+    return found;
+  }
+  /** 물량 내역서에 적을 것: 거푸집의 줄도 적기로 했으면 그것까지(101차) */
+  async billed(stopped: () => boolean): Promise<BillFound | null> {
+    const own = await this.bill(stopped);
+    if (!own || !(this.moldSet ?? (await import('./moldbook')).readMolds()).bill) return own;
+    const molds = await this.molds(stopped);
+    return molds && { ...own, parts: [...own.parts, ...molds.parts] };
   }
   /** 배관과 덕트와 기구의 물량(94차) */
   async services(stopped: () => boolean): Promise<ServicesFound | null> {

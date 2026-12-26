@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { DrawFiles, type Draft } from '../../src/app/drawfiles';
 import { planDxf } from '../../src/app/dxf';
-import { holeSetOf, type HoleSet } from '../../src/app/holebook';
+import { holeSetOf, spareOf, type HoleSet } from '../../src/app/holebook';
 import { holesMade } from '../../src/app/holedlg';
 import { HOLE_PEN, type HoleBoard } from '../../src/app/holesheet';
 import { fileOf, toEnd, type PlanCut } from '../../src/app/plancut';
@@ -169,3 +169,52 @@ it('설비 파일을 겹쳐도 같고, 두 파일에 다 있는 벽의 구멍은
   expect(bare).toEqual(['벽의 귀에서 오른쪽으로 2600', '벽의 귀에서 왼쪽으로 3100', '벽의 귀에서 위쪽으로 1400', '벽의 귀에서 위쪽으로 1980', '벽의 귀에서 아래쪽으로 1575', '벽의 귀에서 오른쪽으로 1900', '바닥판의 끝에서 오른쪽으로 1600, 바닥판의 끝에서 위쪽으로 1300', '바닥판의 끝에서 오른쪽으로 2000, 바닥판의 끝에서 위쪽으로 1300', '바닥판의 끝에서 왼쪽으로 3100, 바닥판의 끝에서 아래쪽으로 2100']);
 });
 const head = (b: HoleBoard, name: string): number => b.csv()[0]!.indexOf(name);
+
+it('갈래와 크기마다 다른 여유를 더하고, 구멍 요청과는 여유까지 더한 크기로 견준다. 지나는 관이 없는 요청을 말한다(101차)', async () => {
+  const ask = (g: number, at: V3, size: V3): Part => ({ g, name: `요청 ${g}`, cls: 'IFCBUILDINGELEMENTPROXY', tail: '$,.PROVISIONFORVOID.', at, size });
+  // 관 23(Ø60)은 x 2500 · 높이 2200: 요청은 x 2440 ~ 2550, 높이 2150 ~ 2250. 덕트 27은 y 3100 ~ 3550 · 높이 2000 ~ 2300: 요청은 위로 50 모자란다
+  const host = hostOf(await load([...FRAME, ...MEP, ask(40, [2440, -120, 2150], [110, 240, 100]), ask(41, [5880, 3000, 1950], [240, 700, 300]), ask(42, [9000, 2000, 1000], [200, 200, 200])], { rels: RELS }));
+  const set: HoleSet = { spare: 0.01, by: [{ kind: 'pipe', to: 0.06, spare: 0.03 }, { kind: 'duct', spare: 0.05 }, { to: 0.11, spare: 0.02 }], level: 'mid', join: 0.3 };
+  const counted = new Counted(host);
+  const board = await boardOf(host, set, counted);
+  // 보온 30을 뺀 관 24의 Ø60은 배관의 줄, Ø110은 모든 관의 줄, 그 밖은 10. 여유 20과 10인 입상관을 묶으면 20이다
+  expect(board.made.items.map((x) => `${x.no} ${Math.round(x.spare * 1e3)} ${board.sizeOf(x)} ${board.askText(x)}`)).toEqual([
+    'OP1 30 Ø120 요청에 담김 110 × 100, 여유까지는 모자람: 오른쪽 10 · 아래쪽 10 · 위쪽 10',
+    'OP2 20 Ø120 요청 없음',
+    'OP3 30 Ø180 요청 없음',
+    'OP4 20 Ø188 요청 없음',
+    'OP5 50 550 × 400 요청을 벗어남 700 × 300: 위쪽 100',
+    'OP6 20 Ø140 요청 없음',
+    'OP7 20 575 × 200 요청 없음',
+    'OP8 50 500 × 400 요청 없음',
+  ]);
+  expect([board.counts.idle, board.counts.tight, board.counts.plain]).toEqual([1, 2, 0]);
+  const [head, first] = board.csv();
+  expect(['여유 (mm)', '요청 이름', '요청의 폭 (mm)', '요청 밖으로: 왼쪽 (mm)', '요청 밖으로: 오른쪽 (mm)'].map((n) => first![head!.indexOf(n)])).toEqual([30, '요청 40', 110, null, 10]);
+  const words = toEnd(board.lay(HOLE_PEN, { w: board.width(HOLE_PEN), h: Infinity }))![0]!.signs!.flatMap((e) => e.texts.map((t) => t.text)).join(' ');
+  expect(['여유: 배관 크기 60까지 30 · 덕트 50 · 모든 관 크기 110까지 20 · 그 밖 10', '지나는 관이 없어 넣지 않은 구멍 요청 1개: 요청 42 (1층)', '그 가운데 큰 여유를'].filter((t) => !words.includes(t))).toEqual([]);
+  expect([spareOf(set, 'cable', 0.3), spareOf(set, undefined, 0.1), holeSetOf({ by: [{ kind: '?', spare: 0.1 }, { to: -1, spare: 0.1 }, { spare: 0.02 }, { kind: 'duct' }] })]).toEqual([0.01, 0.02, { spare: 0, by: [{ spare: 0.02 }], level: 'mid' }]);
+});
+
+it('모인 구멍의 이름표는 다른 이름표와 벽의 끝선을 덮지 않고, 지시선은 글과 다른 구멍을 지나지 않는다(101차)', async () => {
+  const spots: [number, number][] = [[10350, 300], [10770, 1000], [11190, 1700], [10600, 420], [11610, 1700], [11700, 1500], [11640, 1320], [10900, 860]];
+  const host = hostOf(await load([wall(1, -100, -100, 12200, 200), ...spots.map(([x, z], i) => pipe(20 + i, 30, [x, -500, z], [x, 600, z]))]));
+  const board = await boardOf(host);
+  // 1:100이면 이름표가 구멍 사이보다 넓다
+  const page = toEnd(board.lay({ ...HOLE_PEN, size: HOLE_PEN.size * 2 }, { w: 40, h: 27 }))!.find((p) => p.cells!.some((c) => c.key === '1'))!;
+  const own = page.cells!.find((c) => c.key === '1')!.box;
+  const inside = (x: number, y: number): boolean => x > own[0]! && x < own[2]! && y > own[1]! && y < own[3]!;
+  const names = page.signs!.flatMap((e) => e.texts).filter((t) => /^OP\d+ Ø/.test(t.text) && inside(t.x, t.y));
+  const boxes = names.map((t) => [t.x - t.width / 2, t.y - t.height / 2, t.x + t.width / 2, t.y + t.height / 2]);
+  /** 선분이 네모를 지나는지: 백 토막의 점으로 */
+  const hits = (p: readonly number[], b: readonly number[]): boolean => Array.from({ length: 101 }, (_, k) => [p[0]! + ((p[2]! - p[0]!) * k) / 100, p[1]! + ((p[3]! - p[1]!) * k) / 100]).some(([x, y]) => x! > b[0]! && x! < b[2]! && y! > b[1]! && y! < b[3]!);
+  const leads = page.signs!.filter((e) => !e.bold).flatMap((e) => e.lines).filter((l) => l.points.length === 4 && inside(l.points[0]!, l.points[1]!)).map((l) => l.points);
+  const [edge] = page.elements.flatMap((e) => e.lines).filter((l) => l.closed && inside(l.points[0]!, l.points[1]!));
+  const right = Math.max(...edge!.points.filter((_, i) => !(i % 2)));
+  const rings = page.signs!.filter((e) => e.bold).flatMap((e) => e.lines).filter((l) => l.closed && inside(l.points[0]!, l.points[1]!)).map(({ points: p }) => [0, 1].map((k) => Math.min(...p.filter((_, i) => i % 2 === k))).concat([0, 1].map((k) => Math.max(...p.filter((_, i) => i % 2 === k)))));
+  // 구멍의 가운데에 긋는 십자는 지시선이 아니다
+  const cross = (l: readonly number[]): boolean => rings.some((c) => Math.hypot(l[0]! + l[2]! - c[0]! - c[2]!, l[1]! + l[3]! - c[1]! - c[3]!) < 1);
+  const through = leads.filter((l) => !cross(l) && rings.some((c) => hits(l, c)));
+  const bad = boxes.flatMap((b, i) => [...boxes.flatMap((c, j) => (j > i && b[0]! < c[2]! && b[2]! > c[0]! && b[1]! < c[3]! && b[3]! > c[1]! ? [`${names[i]!.text} ~ ${names[j]!.text}`] : [])), ...(leads.some((l) => hits(l, b)) ? [`${names[i]!.text} 지시선`] : []), ...(b[0]! < right && b[2]! > right ? [`${names[i]!.text} 끝선`] : [])]);
+  expect([names.length, rings.length, through, bad]).toEqual([8, 8, [], []]);
+});

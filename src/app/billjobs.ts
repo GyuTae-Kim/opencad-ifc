@@ -35,9 +35,18 @@ export interface Given {
   to: string;
   volume: number;
 }
+/** 잰 요소 하나의 형상(101차 — 거푸집 넓이표가 쓴다). lean이면 단면이 얇은 형강과 형재와 판재다 */
+export interface BillSolid {
+  id: ExpressId;
+  kind: 'footing' | 'pile' | 'slab' | 'roof' | 'column' | 'beam' | 'wall' | 'stair' | 'other' | 'skin';
+  lean: boolean;
+  /** 장면 좌표 */
+  solids: readonly Soup[];
+}
 /** 재료마다 나눈 모든 것 */
 export interface BillFound {
   parts: BillPart[];
+  solids: BillSolid[];
   given: Given[];
   floors: readonly JoineryFloor[];
   /** 재질의 이름마다 적힌 밀도(kg/m³) */
@@ -298,6 +307,7 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
   const extra = known.filter((m) => !met.gone.has(m.id));
 
   const list: Solid[] = [];
+  const kinds = new Map<ExpressId, BillSolid['kind']>();
   const layered = new Set<ExpressId>();
   const place = (id: ExpressId, rank: number, { solids, at }: { solids: readonly Float64Array[]; at: readonly number[] }, volume: number, to?: Solid['to']): void => {
     if (!solids.length) return;
@@ -305,10 +315,10 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
     const is = l.reduce((s, x) => s + volumeOf(x.P), 0);
     list.push({ id, rank, solids: l, box: boxOf(l), scale: is > 0 && volume > 0 ? volume / is : 1, ...(to ? { to } : {}) });
   };
-  for (const k of walls.survey.kinds) for (const w of k.items) if (!w.shape.why) (place(w.id, RANK.wall, w.shape, 0, w.gauge?.to), sharesOf(w.fact).filter((s) => s.slot >= 0).length > 1 && layered.add(w.id));
-  for (const k of decks.survey.kinds) for (const d of k.items) if (d.shape.volume !== undefined) (place(d.id, k.skin ? RANK.skin : RANK.slab, d.shape, 0), sharesOf(d.fact).filter((s) => s.slot >= 0).length > 1 && layered.add(d.id));
-  for (const k of frames.survey.kinds) for (const f of k.items) if (!f.shape.why) place(f.id, f.shape.section && f.shape.section.area < FULL * f.shape.section.w * f.shape.section.h ? RANK.lean : k.beam ? RANK.beam : RANK.column, f.shape, f.shape.volume);
-  for (const m of extra) if (!m.solid.why && !SMALL.test(m.cls)) place(m.id, LEAN.test(m.cls) ? RANK.lean : /^IfcFooting/.test(m.cls) ? RANK.footing : climb.has(m.id) ? RANK.stair : /^IfcCovering/.test(m.cls) ? RANK.skin : RANK.other, m.solid, 0);
+  for (const k of walls.survey.kinds) for (const w of k.items) if (!w.shape.why) (kinds.set(w.id, 'wall'), place(w.id, RANK.wall, w.shape, 0, w.gauge?.to), sharesOf(w.fact).filter((s) => s.slot >= 0).length > 1 && layered.add(w.id));
+  for (const k of decks.survey.kinds) for (const d of k.items) if (d.shape.volume !== undefined) (kinds.set(d.id, k.skin ? 'skin' : k.role === 'roof' ? 'roof' : 'slab'), place(d.id, k.skin ? RANK.skin : RANK.slab, d.shape, 0), sharesOf(d.fact).filter((s) => s.slot >= 0).length > 1 && layered.add(d.id));
+  for (const k of frames.survey.kinds) for (const f of k.items) if (!f.shape.why) kinds.set(f.id, k.beam ? 'beam' : 'column'), place(f.id, f.shape.section && f.shape.section.area < FULL * f.shape.section.w * f.shape.section.h ? RANK.lean : k.beam ? RANK.beam : RANK.column, f.shape, f.shape.volume);
+  for (const m of extra) if (!m.solid.why && !SMALL.test(m.cls)) kinds.set(m.id, /^IfcFooting/.test(m.cls) ? 'footing' : /^Ifc(Pile|CaissonFoundation)/.test(m.cls) ? 'pile' : climb.has(m.id) ? 'stair' : /^IfcCovering/.test(m.cls) ? 'skin' : 'other'), place(m.id, LEAN.test(m.cls) ? RANK.lean : /^IfcFooting/.test(m.cls) ? RANK.footing : climb.has(m.id) ? RANK.stair : /^IfcCovering/.test(m.cls) ? RANK.skin : RANK.other, m.solid, 0);
   const near = await run(touching(list, layered));
   if (!near) return null;
   const by = new Map(list.map((s) => [s.id, s]));
@@ -424,6 +434,7 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
   const floors = new Map(parts.flatMap((p) => (p.floor ? [[p.floor.key, p.floor] as const] : [])));
   return stopped() ? null : {
     parts,
+    solids: list.map(({ id, rank, solids }) => ({ id, kind: kinds.get(id)!, lean: rank === RANK.lean, solids })),
     given: [...given.values()],
     floors: [...floors.values()].sort((a, b) => (a.house ?? '').localeCompare(b.house ?? '') || a.z - b.z),
     density,

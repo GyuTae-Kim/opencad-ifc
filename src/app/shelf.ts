@@ -8,19 +8,21 @@ export type Box = [number, number, number, number];
 /** 이보다 많은 칸에 걸친 것은 칸에 담지 않고 따로 둔다: 비스듬히 놓인 긴 벽 하나의 상자가 온 건물을 덮는다(98차) */
 const WIDE = 1024;
 const cellsOf = ([x0, y0, x1, y1]: Box, size: number): number => (Math.floor(x1 / size) - Math.floor(x0 / size) + 1) * (Math.floor(y1 / size) - Math.floor(y0 / size) + 1);
-/** 상자마다 2 m 칸에 나눠 담아, 상자에 닿는 것만 본다 */
+/** 상자마다 칸(보통 2 m)에 나눠 담아, 상자에 닿는 것만 본다 */
 export class Shelf<T> {
   private readonly bins = new Map<number, number[]>();
   private readonly items: { box: Box; v: T }[] = [];
   private readonly wide: number[] = [];
+  constructor(private readonly size = 2) {}
   /** visit가 참을 돌려주면 그친다 */
   private each([x0, y0, x1, y1]: Box, visit: (key: number) => boolean | void): boolean {
-    for (let x = Math.floor(x0 / 2); x <= Math.floor(x1 / 2); x++) for (let y = Math.floor(y0 / 2); y <= Math.floor(y1 / 2); y++) if (visit((x + 2 ** 24) * 2 ** 26 + y + 2 ** 24)) return true;
+    const { size } = this;
+    for (let x = Math.floor(x0 / size); x <= Math.floor(x1 / size); x++) for (let y = Math.floor(y0 / size); y <= Math.floor(y1 / size); y++) if (visit((x + 2 ** 24) * 2 ** 26 + y + 2 ** 24)) return true;
     return false;
   }
   add(box: Box, v: T): void {
     const n = this.items.push({ box, v }) - 1;
-    if (cellsOf(box, 2) > WIDE) return void this.wide.push(n);
+    if (cellsOf(box, this.size) > WIDE) return void this.wide.push(n);
     this.each(box, (key) => void (this.bins.get(key)?.push(n) ?? this.bins.set(key, [n])));
   }
   /** 상자에 닿는 것 가운데 test를 지나는 것이 있는지 */
@@ -30,7 +32,7 @@ export class Shelf<T> {
       return o[0] <= b[2] && o[2] >= b[0] && o[1] <= b[3] && o[3] >= b[1] && test(v);
     };
     // 온 건물을 묻는 상자면 칸을 돌지 않고 담은 것을 모두 본다
-    if (cellsOf(b, 2) > Math.max(WIDE, this.items.length)) return this.items.some((_, n) => on(n));
+    if (cellsOf(b, this.size) > Math.max(WIDE, this.items.length)) return this.items.some((_, n) => on(n));
     return this.each(b, (key) => this.bins.get(key)?.some(on)) || this.wide.some(on);
   }
   /** 상자에 닿는 것 가운데 test를 지나는 것의 수 */

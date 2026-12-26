@@ -164,6 +164,7 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
       }
       const { count } = made;
       const notes = made.notes.map((t): [string, string] => ['note', t]);
+      if (made.empty) return say(['form-error', made.empty], ...notes);
       const old = picker?.on && ask.form !== 'csv' ? await picker.diff(async (rev) => (await import('./revise')).compareTable(plan.which, host, counted, rev, unit, stopped), say, stopped) : undefined;
       if (stopped()) return failed(stopped, null);
       if (old === null) return;

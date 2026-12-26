@@ -2,6 +2,8 @@
  * 구멍 도면(100차)의 셈(순수 — DOM 없음): 모은 자리(holejobs.ts)마다 번호 · 필요한 크기 · 층 바닥에서의 높이 · 축이나 벽면에서의 거리 · 이미 난 개구부와 모자라는 만큼을 내고, 벽과 보마다 정면의 그림을 자른다. 종이에 놓는 것은 holesheet.ts.
  *
  * - 크기는 부재의 면에 곧게 뚫어 두 면의 단면을 모두 담는 것이다(pass.ts needed): 비스듬한 관은 두 면에서 어긋난 만큼 넓다. 사방에 넣은 여유를 더한다
+ * - 여유는 갈래와 크기마다 다를 수 있다(101차 — holebook.ts spareOf). 크기는 보온을 뺀 관의 지름이나 긴 변이다
+ * - 구멍 요청(48차)이 있으면 요청의 단면과도 견준다(101차): 요청에 담기는지는 관으로 본 것이라, 여유까지 든 구멍이 요청 밖으로 나간 만큼을 따로 적는다
  * - 자리는 늘 구멍의 가운데에서 잰다. 결정(2026-12-26): 이름 있는 축이 있으면 축에서 잰다(골조를 치기 전에는 벽이 없다). 없으면 바닥판의 구멍은 가장 가까운 벽면이나 판의 끝에서, 벽의 구멍은 보이는 벽의 귀에서 잰다.
  *   벽의 구멍은 벽을 따라 잰다: 축이 벽에 비스듬하면 축에 곧은 거리와 다르다
  * - 1 m 안에 모인 구멍은 같은 축에서 잰다: 축과 축의 한가운데에 놓인 관 다발이 두 축으로 갈리지 않게. 무리의 가운데에서 가장 가까운 축이다. 무리가 6 m를 넘으면(복도를 따라 늘어선 것) 저마다의 가까운 축이다
@@ -14,9 +16,9 @@ import type { ExpressId } from '../contracts';
 import { cutRegions } from './beyond';
 import { soup } from './ductgauge';
 import type { HolesFound, Wrap } from './holejobs';
-import type { HoleSet } from './holebook';
+import { spareOf, type HoleSet } from './holebook';
 import type { JoineryFloor } from './joinery';
-import { axesBy, isJoin, needed, type Hole, type PassRow, type Site } from './pass';
+import { axesBy, isJoin, needed, type Hole, type PassResult, type PassRow, type Site } from './pass';
 import { axesOf, boxOf as leastBox } from './passgeom';
 import { cutMesh, type CutElement, type Paced } from './plancut';
 import { boxOf, readable, type Box } from './shelf';
@@ -60,6 +62,10 @@ export interface HoleItem {
   high: number;
   refs: Ref[];
   made: Made | null;
+  /** 사방에 더한 여유(m) */
+  spare: number;
+  /** 맞춘 구멍 요청의 크기와, 이 구멍이 그 밖으로 나간 만큼 */
+  ask: Made | null;
   /** 비스듬하면 두 면에서의 자리(가운데에서 어긋난 만큼: 보는 쪽 면, 뒤쪽 면 — 오른쪽과 위가 +) */
   lean: [P2, P2] | null;
   wrap: Wrap;
@@ -268,13 +274,15 @@ function refsOf(at: V3, around: V3, axes: Site['axes'], walls: readonly number[]
 export function* gaugeHoles(found: HolesFound, holes: readonly Hole[], set: HoleSet): Paced<HolesMade> {
   const { r, axes, solids } = found;
   const byId = new Map(solids.map((e) => [e.id, e]));
+  const spare = sparesIn(found, set);
   const shapeOf = (part: number): CutElement[] => found.own(part).flatMap((id) => byId.get(id) ?? []);
   const items: (HoleItem & { u: V3; v: V3; range: P2 })[] = [];
   for (const hole of holes) {
     const rows = isJoin(hole) ? hole.rows.map((i) => r.list[i]!) : [hole];
     const slab = Math.abs(hole.n[2]) > FLAT;
     const floor = found.floorOf(hole, slab);
-    const need = needed(hole, set.spare);
+    const more = isJoin(hole) ? hole.spare : spare(hole);
+    const need = needed(hole, more);
     // 그림의 틀: 바닥판은 평면의 x · y, 벽은 보는 사람의 오른쪽과 위
     const [fu, fv] = axesOf(hole.n);
     let [u, v] = [fu, fv];
@@ -290,7 +298,7 @@ export function* gaugeHoles(found: HolesFound, holes: readonly Hole[], set: Hole
     const span = [hole.t / 2, -hole.t / 2].map((h) => dot(hole.at, crossOf(u, v)) + h);
     const ids = [...new Set(rows.flatMap((x) => [x.run, ...(x.also < 0 ? [] : [x.also])]))].map((e) => found.whom(e).id);
     items.push({
-      no: '', hole, rows, floor, slab, member: found.whom(hole.part).id, at: hole.at, need, ring, low: low(zs) - z, mid: hole.at[2] - z, high: high(zs) - z, refs: [], made: null,
+      no: '', hole, rows, floor, slab, member: found.whom(hole.part).id, at: hole.at, need, ring, low: low(zs) - z, mid: hole.at[2] - z, high: high(zs) - z, refs: [], made: null, spare: more, ask: askOf(r, hole, ring, need, u, v),
       lean: leanOf(hole, u, v), wrap: rows.map((x) => found.wraps.get(x)).find(Boolean) ?? {}, systems: [...new Set(ids.flatMap((id) => found.systems.get(id) ?? []))], ...(hole.t && hole.cut ? {} : { blind: true as const }), cell: '', u, v, range: [low(span), high(span)],
     });
   }
@@ -432,8 +440,19 @@ export function* gaugeHoles(found: HolesFound, holes: readonly Hole[], set: Hole
   return { items, views, plans };
 }
 
+/** 자리마다의 여유 */
+export const sparesIn = ({ kinds, wraps, whom }: Pick<HolesFound, 'kinds' | 'wraps' | 'whom'>, set: HoleSet): ((x: PassRow) => number) => (x) => (set.by?.length ? spareOf(set, kinds.get(whom(x.run).id), (x.dia || Math.max(x.w, x.h)) - 2 * (wraps.get(x)?.thick ?? 0)) : set.spare);
+/** 맞춘 요청의 단면과, 구멍이 그 밖으로 나간 만큼. 요청이 그 부재에 걸치지 않았으면 없다 */
+function askOf(r: PassResult, hole: Hole, ring: readonly V3[], need: { dia: number; w: number; h: number }, u: V3, v: V3): Made | null {
+  const x = hole.ask < 0 ? undefined : r.asks.find((a) => a.ask === hole.ask && a.part === hole.part);
+  if (!x?.cut || x.rough) return null;
+  const flat = (p: V3): P2 => [dot(p, u), dot(p, v)];
+  const own = ringOf(x, x, ...axesOf(x.n)).map(flat);
+  const made = shortOf(ring.map(flat), need, flat(hole.at), own.flat());
+  return x.dia ? made : { ...made, w: x.w, h: x.h };
+}
 /** 두께 가운데에서 필요한 구멍의 둘레. 둥글면 서른두 점 */
-function ringOf(hole: Hole, { dia, w, h }: { dia: number; w: number; h: number }, u: V3, v: V3): V3[] {
+function ringOf(hole: Pick<Hole, 'at' | 'cut'>, { dia, w, h }: { dia: number; w: number; h: number }, u: V3, v: V3): V3[] {
   const put = (x: number, y: number): V3 => [0, 1, 2].map((k) => hole.at[k]! + u[k]! * x + v[k]! * y) as V3;
   if (dia) return Array.from({ length: 32 }, (_, i) => ((a) => put((Math.cos(a) * dia) / 2, (Math.sin(a) * dia) / 2))((i * Math.PI) / 16));
   const e = hole.cut ? leastBox(hole.cut.P).e : ([1, 0] as P2);

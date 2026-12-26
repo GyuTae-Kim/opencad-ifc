@@ -14,6 +14,7 @@ import { DIM } from './chains';
 import { sayer } from './footinch';
 import { coordDecimals } from './dxf';
 import { fmtCount, fmtNum } from './format';
+import { moldName } from './moldname';
 import { inUnits, wrapped, type Room } from './joinerysheet';
 import { money, priceText, sumOf, withTax, type Cash } from './money';
 import type { Paced, PlanCut } from './plancut';
@@ -48,6 +49,8 @@ interface Row {
 /** 표에서 센 것 */
 export interface BillCounts {
   stuffs: number;
+  /** 거푸집의 줄(101차) */
+  molds: number;
   joinery: number;
   /** 단가를 넣은 줄과 넣지 않은 재료의 수, 금액의 합 */
   priced: number;
@@ -103,7 +106,7 @@ export abstract class ListBoard<F extends ListFound = ListFound> {
     this.rows = this.trades ? [...rows].sort((a, b) => Number(!a.trade) - Number(!b.trade) || order.compare(a.trade ?? '', b.trade ?? '')) : rows;
     const cost = { ...costOf(this.rows), ...withTax(costOf(this.rows).sum, cash) };
     const skipped = (k: Skip): number => (cost.priced ? this.rows.filter((r) => skipsOf(r).includes(k)).length : 0);
-    this.counts = { stuffs: this.rows.filter((r) => r.group !== 'joinery').length, joinery: this.rows.filter((r) => r.group === 'joinery').length, ...cost, missed: this.rows.filter((r) => r.miss.length).length, skips: { price: skipped('price'), measure: skipped('measure'), density: skipped('density'), currency: skipped('currency') }, short: this.rows.filter((r) => r.short).length, heavy: this.rows.filter(heftOff).length };
+    this.counts = { stuffs: this.rows.filter((r) => r.group !== 'joinery' && r.group !== 'mold').length, molds: this.rows.filter((r) => r.group === 'mold').length, joinery: this.rows.filter((r) => r.group === 'joinery').length, ...cost, missed: this.rows.filter((r) => r.miss.length).length, skips: { price: skipped('price'), measure: skipped('measure'), density: skipped('density'), currency: skipped('currency') }, short: this.rows.filter((r) => r.short).length, heavy: this.rows.filter(heftOff).length };
     if (cost.priced) this.gather();
     let group: string | undefined;
     const close = (): void => {
@@ -120,12 +123,17 @@ export abstract class ListBoard<F extends ListFound = ListFound> {
     }
     close();
     if (found.given.length) {
-      this.lines.push({ kind: 'head', cells: { name: uiText('서로 겹쳐 한쪽에서 뺀 부피') } });
-      const { symbol, toSI } = this.units.volume;
-      for (const g of this.given()) this.lines.push({ kind: 'lap', cells: { name: g.from, kind: `${uiText('부피')} (${symbol})`, total: `-${fmtNum(Number((g.volume / toSI).toPrecision(5)))}` }, from: [uiText(`${g.to}에 있는 자리`)] });
+      const { head, measure, at } = this.lapIn();
+      this.lines.push({ kind: 'head', cells: { name: uiText(head) } });
+      const { symbol, toSI } = this.units[measure];
+      for (const g of this.given()) this.lines.push({ kind: 'lap', cells: { name: g.from, kind: `${uiText(MEASURE_NAMES[measure])} (${symbol})`, total: `-${fmtNum(Number((g.volume / toSI).toPrecision(5)))}` }, from: [at(g.to)] });
     }
     if (cost.priced) this.lines.push(...this.sums());
     this.keys = KEYS.filter((key) => (cost.priced || !COSTS.has(key)) && (key !== 'note' || this.lines.some((l) => l.cells.note)));
+  }
+  /** 두 번호가 겹치거나 닿아서 뺀 것의 머리와 CSV의 구분, 재는 것, 어디와 겹쳤는지의 글 */
+  protected lapIn(): { head: string; csv: string; measure: 'volume' | 'area'; at: (to: string) => string } {
+    return { head: '서로 겹쳐 한쪽에서 뺀 부피', csv: '겹쳐서 뺀 것', measure: 'volume', at: (to) => uiText(`${to}에 있는 자리`) };
   }
   /** 고른 재료들의 금액의 합 */
   private sumIn(of: (r: BillRow) => boolean): number {
@@ -225,7 +233,8 @@ export abstract class ListBoard<F extends ListFound = ListFound> {
     return [...this.found.given].sort((a, b) => order.compare(a.from, b.from) || order.compare(a.to, b.to));
   }
   /** 재료의 이름. 문과 창은 갈래와 타입과 크기 */
-  nameOf({ stuff, word, size }: BillRow): string {
+  nameOf({ group, stuff, word, size }: BillRow): string {
+    if (group === 'mold') return moldName(stuff);
     if (!size) return word ? uiText(stuff) : stuff;
     const own = [stuff, `${this.say(size.w)} × ${this.say(size.h)}`].filter(Boolean).join(' ');
     return size.door ? uiText(`문: ${own}`) : uiText(`창: ${own}`);
@@ -408,8 +417,9 @@ export abstract class ListBoard<F extends ListFound = ListFound> {
         for (const f of l.from) for (const [key, v] of f.floors) out.push([this.title('each'), name, kind, unit, v, this.markOf(f.mark), this.floorName(key), '', null, null, null, null, '', ...four(row), ...more]);
       });
     }
-    const { symbol, toSI } = this.units.volume;
-    for (const g of this.given()) out.push([u('겹쳐서 뺀 것'), '', u('부피'), symbol, -Number((g.volume / toSI).toPrecision(5)), g.from, '', u(`${g.to}에 있는 자리`), null, null, null, null, '']);
+    const { csv, measure, at } = this.lapIn();
+    const { symbol, toSI } = this.units[measure];
+    for (const g of this.given()) out.push([u(csv), '', u(MEASURE_NAMES[measure]), symbol, -Number((g.volume / toSI).toPrecision(5)), g.from, '', at(g.to), null, null, null, null, '']);
     if (priced) {
       const sum = (what: string, name: string, floor: string, amount: number, note = ''): number => out.push([what, name, '', '', null, '', floor, '', null, null, null, amount, note, ...(cash.sign ? ['', cash.sign] : [])]);
       for (const [name, amount] of this.works) sum(u('공종마다의 금액'), name, '', amount);
@@ -425,10 +435,10 @@ export abstract class ListBoard<F extends ListFound = ListFound> {
 /** 물량 내역서 */
 export class BillBoard extends ListBoard<BillFound> {
   protected headOf(group: Group): string {
-    return uiText({ stuff: '요소의 재료', finish: '방에 적힌 마감', joinery: '문과 창' }[group as 'stuff']);
+    return uiText({ stuff: '요소의 재료', mold: '거푸집을 대는 넓이', finish: '방에 적힌 마감', joinery: '문과 창' }[group as 'stuff']);
   }
   protected wordOf(group: Group): string {
-    return uiText({ stuff: '재료', finish: '방에 적힌 마감', joinery: '문과 창' }[group as 'stuff']);
+    return uiText({ stuff: '재료', mold: '거푸집', finish: '방에 적힌 마감', joinery: '문과 창' }[group as 'stuff']);
   }
   protected notes(): string[] {
     const { found, units } = this;
@@ -442,7 +452,8 @@ export class BillBoard extends ListBoard<BillFound> {
       ...(found.whole > 0 ? [uiText(`표들의 부피를 더한 것 ${v(found.whole)}에서 겹친 데 ${v(lap)}와 공기층 ${v(found.air)}를 뺀 것이 이 표의 부피입니다.`)] : []),
       ...(this.rows.some((r) => r.group === 'finish') ? [uiText('방에 적힌 마감: 파일의 방마다 글로 적힌 마감에 그 방의 넓이나 걸레받이 길이를 붙인 것입니다.')] : []),
       ...(this.rows.some((r) => r.lines.some((l) => l.measure === 'weight')) ? [...this.weightNotes()] : []),
-      uiText('거푸집, 철근, 이음, 못처럼 형상에 없는 것은 세지 않았습니다. 양에는 할증이 들어 있지 않습니다.'),
+      ...(this.counts.molds ? [uiText('거푸집을 대는 넓이는 거푸집 넓이표와 같은 값입니다. 무엇을 넣고 뺐는지는 그 표에 있습니다.')] : []),
+      this.counts.molds ? uiText('철근, 이음, 못처럼 형상에 없는 것은 세지 않았습니다. 양에는 할증이 들어 있지 않습니다.') : uiText('거푸집, 철근, 이음, 못처럼 형상에 없는 것은 세지 않았습니다. 양에는 할증이 들어 있지 않습니다.'),
       ...(found.bars ? [uiText('모형에 그린 철근과 볼트의 부피는 콘크리트에서 빼지 않았습니다.')] : []),
       ...this.costNotes(),
       ...(this.files.length ? [`${uiText('함께 센 겹친 파일:')} ${this.files.join(' · ')}`] : []),

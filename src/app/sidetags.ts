@@ -69,8 +69,13 @@ interface Mark<T> {
 }
 /** 이미 놓은 글과 선 */
 export class Taken {
-  private readonly texts = new Shelf<Mark<Quad>>();
-  private readonly lines = new Shelf<Mark<number[]>>();
+  private readonly texts: Shelf<Mark<Quad>>;
+  private readonly lines: Shelf<Mark<number[]>>;
+  /** size: 나눠 담는 칸의 크기(m) */
+  constructor(size?: number) {
+    this.texts = new Shelf(size);
+    this.lines = new Shelf(size);
+  }
   text(at: Quad): Mark<Quad> {
     const m = { at, off: false };
     this.texts.add(boxOf(at.flat()), m);

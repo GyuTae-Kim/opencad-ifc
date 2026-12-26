@@ -22,6 +22,7 @@ import { servicesMade } from './servicedlg';
 import { pacer, type DrawingCounts } from './dxf';
 import { framesMade } from './framedlg';
 import { readHoles } from './holebook';
+import { moldsMade } from './molddlg';
 import { holesMade } from './holedlg';
 import type { HoleItem } from './holegauge';
 import { pipesIn, type HoleBoard } from './holesheet';
@@ -44,7 +45,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -100,11 +101,13 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     // 겹친 파일의 층은 두 판에서 같은 것이다
     return floorDiff(a!, b!, (floor) => (floor.includes(':') ? floor : ((old) => (old ? String(old) : undefined))(rev.pairs.get(Number(floor)))));
   }
-  if (which === 'bill' || which === 'services') {
+  if (which === 'bill' || which === 'services' || which === 'molds') {
     // 두 판에 같은 장부를 쓴다: 금액의 차가 단가 때문이 아니라 양 때문이게
     const book = counted.prices ?? readPrices();
     const got = await both(async (c, h) => {
-      const made = which === 'bill' ? ((f) => f && billMade(f, unit, h.over, book))(await c.bill(stopped)) : ((f) => f && servicesMade(f, unit, h.over, book))(await c.services(stopped));
+      // 거푸집의 규칙도 두 판에 같은 것이다
+      if (c !== counted) c.moldSet = counted.moldSet;
+      const made = which === 'molds' ? ((f) => f && moldsMade(f, unit, h.over, book))(await c.molds(stopped)) : which === 'bill' ? ((f) => f && billMade(f, unit, h.over, book))(await c.billed(stopped)) : ((f) => f && servicesMade(f, unit, h.over, book))(await c.services(stopped));
       return made && { board: 'why' in made ? null : made.board };
     });
     if (!got) return null;
@@ -154,7 +157,7 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
 
 /** 구멍 도면(100차): 같은 부재를 같은 관이 지나는 구멍끼리, 여럿이면 가까운 것끼리 견준다. 그림마다 달라진 구멍을 한 줄에 적는다. 번호만 밀린 것은 달라진 것이 아니다 */
 function holeDiff(now: HoleBoard | null, was: HoleBoard | null, pairs: ReadonlyMap<ExpressId, ExpressId>): Compared {
-  const said = (b: HoleBoard, x: HoleItem): [name: string, value: string][] => [['구멍 크기', b.sizeOf(x)], ['자리', b.placeOf(x).join(' · ')], ...(x.slab ? [] : [['층 바닥에서 가운데', b.level(x.mid)] as [string, string]]), ['구멍 상태', b.stateOf(x)]];
+  const said = (b: HoleBoard, x: HoleItem): [name: string, value: string][] => [['구멍 크기', b.sizeOf(x)], ['자리', b.placeOf(x).join(' · ')], ...(x.slab ? [] : [['층 바닥에서 가운데', b.level(x.mid)] as [string, string]]), ['구멍 상태', b.stateOf(x)], ['구멍 요청', b.askText(x)]];
   const key = (part: ExpressId | undefined, runs: readonly (ExpressId | undefined)[]): string => `${part ?? ''}|${[...runs].map((r) => r ?? 0).sort((a, b) => a - b).join()}`;
   const old = new Map<string, HoleItem[]>();
   for (const x of was?.made.items ?? []) ((k) => old.get(k)?.push(x) ?? old.set(k, [x]))(key(x.member, pipesIn(was!.found, x)));

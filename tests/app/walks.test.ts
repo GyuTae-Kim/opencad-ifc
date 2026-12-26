@@ -107,6 +107,23 @@ it('멀리 물러난 글은 가는 지시선으로 자리에 잇고, 옆의 글�
   expect([two.signs.length, two.signs[1]!.bold, Math.abs(Math.hypot(x0, y0) - 0.35) < 1e-9, x1 >= own[0] - 1e-9 && x1 <= own[2] + 1e-9 && y1 >= own[1] - 1e-9 && y1 <= own[3] + 1e-9]).toEqual([2, undefined, true, true]);
 });
 
+it('문과 폭이 비슷한 복도의 끝에서, 복도의 옆벽이 가까운 방의 문에서 끊겨도 그 벽을 문틀로 보지 않는다(101차 검토)', async () => {
+  // 폭 950인 복도의 서쪽 끝에 폭 900인 바깥 문. 남쪽 방의 문이 x = 420에서 옆벽을 끊는다
+  const things: Thing[] = [
+    { ring: wall([0, 0], [0, 4200]), holes: [{ at: [0, 3575], turn: 90, w: 900, outer: true }] }, { ring: wall([6000, 0], [6000, 4200]) }, { ring: wall([-100, 0], [6100, 0]) },
+    { ring: wall([0, 3050], [6000, 3050], 100), holes: [{ at: [870, 3050], w: 900 }] }, { ring: wall([0, 4100], [6000, 4100], 100) },
+  ];
+  const o = await opened(walkIfc([{ name: '1층', z: 0, rooms: [{ ring: box(100, 3100, 5800, 950), no: '복도' }, { ring: box(100, 100, 5800, 2900), no: '방' }], things }]));
+  try {
+    const found = toEnd(walkOut((await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).walks(() => false))!, none));
+    const hall = found.rooms.find((r) => r.room.fact.number === '복도')!.first!;
+    // 동쪽 귀에서 문의 안쪽 가운데까지, 이어서 벽 두께의 반. 전에는 끊긴 데까지를 문틀로 보아 0.16 m 짧고 문을 한 번 더 지났다
+    expect([Math.round(hall.long * 1e4) / 1e4, hall.doors.length]).toEqual([Math.round((H(5.8, 0.475) + 0.1) * 1e4) / 1e4, 1]);
+  } finally {
+    o.c.dispose();
+  }
+});
+
 describe('파일에서', () => {
   let o: Opened;
   let host: CutHost;

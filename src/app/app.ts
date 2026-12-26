@@ -119,6 +119,7 @@ export const DECK_MARKS_HINT = '층 평면에 바닥·지붕·천장 종류표�
 export const INTERIORS_HINT = '방 안에서 벽을 하나씩 마주 보고 그린 실내 입면도입니다. 벽마다의 폭과 높이, 문과 창의 자리, 벽에 붙은 가구와 위생기구를 그립니다. 모든 방이나 한 층의 방, 방 하나를 고를 수 있습니다.';
 /** 「구멍 도면 저장(PDF·DXF·CSV)」의 것(100차) */
 export const HOLES_HINT = '배관과 덕트가 바닥, 벽, 보를 지나는 자리마다 구멍의 크기와 축에서의 거리와 층 바닥에서의 높이를 평면과 벽의 그림과 표로 저장합니다. 이미 난 개구부가 모자라면 얼마나 모자라는지도 적습니다.';
+export const MOLDS_HINT = '콘크리트 부재마다 거푸집을 대는 면의 넓이를 다른 콘크리트에 닿은 데를 빼고 한 표로 저장합니다. 단가를 넣으면 금액까지 적습니다.';
 export const WALKS_HINT = '방마다 걸어서 가장 먼 자리에서 밖으로 나가는 문이나 계단까지의 가장 짧은 길과 거리, 지나는 문의 가장 좁은 폭을 셈해 표와 그림으로 저장합니다. 방을 누르면 길을 평면에서 봅니다.';
 export const CHECKS_HINT = '방마다 창 넓이의 비, 반자 높이, 문과 방의 폭, 나가는 거리를, 계단마다 단과 폭을 재어 넣은 한계와 견준 표로 저장합니다. 넘은 것을 누르면 그 자리를 봅니다.';
 export const WAYS_HINT = '층 평면에 방마다 가장 먼 자리에서 나가는 길과 그 거리를 그립니다. 띄우는 거리와 나가는 문은 「나가는 길 점검」에서 고른 것입니다.';
@@ -320,7 +321,6 @@ export class IfcApp {
   /** 창호표 PDF 창에서 지난번에 고른 것 */
   private readonly joinery: import('./joinerydlg').JoineryMemo = {};
   /** 방 마감표 창에서 지난번에 고른 것(82차) */
-  private readonly rooms: import('./boarddlg').BoardMemo = {};
   /** 층 평면 DXF의 벽에 벽 종류표의 번호를 붙인다(83차 — dxfLayers와 같다)와, 벽 종류표 창에서 지난번에 고른 것 */
   private dxfWalls = false;
   /** 층 평면 DXF의 기둥과 보에 일람표의 번호를 붙인다(86차) */
@@ -335,17 +335,10 @@ export class IfcApp {
   private dxfWays = false;
   /** 화면에 그린 나가는 길(96차) */
   private wayLine: LineSet3d | null = null;
-  private readonly walls: import('./boarddlg').BoardMemo = {};
-  private readonly frames: import('./boarddlg').BoardMemo = {};
-  private readonly decks: import('./boarddlg').BoardMemo = {};
-  private readonly interiors: import('./boarddlg').BoardMemo = {};
-  private readonly areas: import('./boarddlg').BoardMemo = {};
-  private readonly stairs: import('./boarddlg').BoardMemo = {};
-  private readonly bill: import('./boarddlg').BoardMemo = {};
-  private readonly services: import('./boarddlg').BoardMemo = {};
-  private readonly walks: import('./boarddlg').BoardMemo = {};
-  private readonly checks: import('./boarddlg').BoardMemo = {};
-  private readonly holes: import('./boarddlg').BoardMemo = {};
+  /** 거푸집을 대는 면(101차) */
+  private wayFaces: readonly Mesh3d[] = [];
+  /** 표마다 지난번에 고른 것 */
+  private readonly boards: Partial<Record<import('./boards').BoardName, import('./boarddlg').BoardMemo>> = {};
   /** 층 평면·단면 PDF의 창에서 마지막으로 저장한 것(75차 — 용지와 축척) */
   private sheetChoice?: import('./sheetdlg').SheetChoice;
   /** 도면 묶음의 창에서 마지막으로 저장한 것(84차) */
@@ -1027,7 +1020,7 @@ export class IfcApp {
     return {
       name: this.docName ?? '',
       units: 'm',
-      meshes: [...this.builder!.meshes, ...(extra?.meshes ?? []), ...over],
+      meshes: [...this.builder!.meshes, ...(extra?.meshes ?? []), ...this.wayFaces, ...over],
       lines: [...gridSets, ...(this.wayLine ? [this.wayLine] : []), ...(extra?.lines ?? []), ...(this.overlay?.lines() ?? [])],
       ...(b ? { bounds: { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]] } } : {}),
       // 멀리 있는 겹친 파일은 장면 범위(단면이 오가는 폭·측정 자릿수)에 들지 않으므로, 그리는 깊이는 보이는 것에서 센다
@@ -1068,6 +1061,7 @@ export class IfcApp {
     this.gridSets = [];
     this.extra = null;
     this.wayLine = null;
+    this.wayFaces = [];
     this.overlay?.clear();
     this.issuePanel?.close();
     this.comparePanel?.close();
@@ -1477,21 +1471,23 @@ export class IfcApp {
     this.visChanged();
   }
 
-  /** 나가는 길이나 점검한 자리(97차) 하나를 그 층의 평면에 그린다(96차). 층 평면을 끄거나 다른 층의 것을 켜면 걷는다 */
-  private showRoute({ label, storey, line, spot }: Route): void {
+  /** 나가는 길이나 점검한 자리(97차) 하나를 그 층의 평면에, 거푸집을 대는 면(101차)을 모형에 그린다(96차). 층 평면을 끄거나 다른 층의 것을 켜면 걷는다 */
+  private showRoute({ label, words, storey, line, faces = [] }: Route): void {
     const v = this.viewer;
     if (!v) return void this.notify('info', label);
     if (storey !== undefined && this.planned !== storey) this.planStorey(storey);
     this.wayLine = line;
+    this.wayFaces = faces;
     this.restage(v);
     // 층 평면이면 위에서 그 층 전체를, 아니면 길만
     if (this.planned !== null) this.cutter?.plan();
     else void v.fitItems([line.id]);
-    this.notify('info', () => `${uiText(spot ? '점검한 자리:' : '나가는 길:')} ${label}`, { label: spot ? '자리 지우기' : '길 지우기', run: () => this.dropRoute() }, 12_000);
+    this.notify('info', () => `${uiText(words[0])} ${label}`, { label: words[1], run: () => this.dropRoute() }, 12_000);
   }
   private dropRoute(): void {
     if (!this.wayLine) return;
     this.wayLine = null;
+    this.wayFaces = [];
     if (this.viewer) this.restage(this.viewer);
   }
 
@@ -2066,6 +2062,7 @@ export class IfcApp {
           { label: '넓이 표 저장(PDF·DXF·CSV)', title: AREAS_HINT, run: () => void this.saveBoard('areas'), disabled: !this.index },
           { label: '물량 내역서 저장(PDF·DXF·CSV)', title: BILL_HINT, run: () => void this.saveBoard('bill'), disabled: !this.index },
           { label: '설비 물량표 저장(PDF·DXF·CSV)', title: SERVICES_HINT, run: () => void this.saveBoard('services'), disabled: !this.index },
+          { label: '거푸집 넓이표 저장(PDF·DXF·CSV)', title: MOLDS_HINT, run: () => void this.saveBoard('molds'), disabled: !this.index },
           { label: '나가는 길 점검(PDF·DXF·CSV)', title: WALKS_HINT, run: () => void this.saveBoard('walks'), disabled: !this.index },
           { label: '설계 점검표 저장(PDF·DXF·CSV)', title: CHECKS_HINT, run: () => void this.saveBoard('checks'), disabled: !this.index },
           { label: '도면 묶음 저장(PDF·DXF)', title: SET_HINT, run: () => void this.savePlanDxf('set'), disabled: !this.index },
@@ -2549,15 +2546,16 @@ export class IfcApp {
     }
   }
 
-  /** 방 마감표(82차)와 벽 종류표(83차)와 기둥 · 보 일람표(86차)와 바닥 · 지붕 · 천장 종류표(88차)와 전개도(89차)와 넓이의 표(91차)와 계단 상세도(92차)와 물량 내역서(93차)와 설비 물량표(94차)와 나가는 길(96차)과 설계 점검표(97차)와 구멍 도면(100차): 형식과 용지를 고르는 창을 연다(나눠 받는 roomdlg.ts · walldlg.ts · framedlg.ts · deckdlg.ts · interiordlg.ts · areadlg.ts · stairdlg.ts · billdlg.ts · servicedlg.ts) */
-  async saveBoard(which: 'rooms' | 'walls' | 'frames' | 'decks' | 'interiors' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes'): Promise<void> {
+  /** 방 마감표(82차)와 벽 종류표(83차)와 기둥 · 보 일람표(86차)와 바닥 · 지붕 · 천장 종류표(88차)와 전개도(89차)와 넓이의 표(91차)와 계단 상세도(92차)와 물량 내역서(93차)와 설비 물량표(94차)와 나가는 길(96차)과 설계 점검표(97차)와 구멍 도면(100차)과 거푸집 넓이표(101차): 형식과 용지를 고르는 창을 연다(나눠 받는 boards.ts) */
+  async saveBoard(which: import('./boards').BoardName): Promise<void> {
     const [index, tree, builder] = [this.index, this.tree, this.builder];
     if (!index || !tree || !builder) return;
     const alive = (): boolean => builder === this.builder;
     const { vis, client } = this;
     try {
-      const open = which === 'rooms' ? (await import('./roomdlg')).saveRooms : which === 'walls' ? (await import('./walldlg')).saveWalls : which === 'frames' ? (await import('./framedlg')).saveFrames : which === 'decks' ? (await import('./deckdlg')).saveDecks : which === 'areas' ? (await import('./areadlg')).saveAreas : which === 'stairs' ? (await import('./stairdlg')).saveStairs : which === 'bill' ? (await import('./billdlg')).saveBill : which === 'services' ? (await import('./servicedlg')).saveServices : which === 'walks' ? (await import('./walkdlg')).saveWalks : which === 'checks' ? (await import('./checkdlg')).saveChecks : which === 'holes' ? (await import('./holedlg')).saveHoles : (await import('./interiordlg')).saveInteriors;
-      if (alive()) open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: this[which], past: this.pastReader(), route: (r) => this.showRoute(r), show: (ids) => this.isolate(ids, which === 'services' ? '설비 물량표' : '물량 내역서', ids) });
+      const { BOARDS, SHOWN } = await import('./boards');
+      const open = await BOARDS[which]();
+      if (alive()) open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: (this.boards[which] ??= {}), past: this.pastReader(), route: (r) => this.showRoute(r), show: (ids) => this.isolate(ids, SHOWN[which] ?? '물량 내역서', ids) });
     } catch (e) {
       if (alive()) this.notify('error', () => saveErrorText(e));
     }

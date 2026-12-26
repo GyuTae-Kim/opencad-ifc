@@ -48,6 +48,8 @@ export interface PassRow extends Pass, Where {
 /** 구멍 하나로 묶은 자리들(50차): 크기·상태·요청은 묶은 네모의 것이고, run은 그 가운데 한 관이다. rows는 묶은 자리들(결과에서의 차례) */
 export interface JoinRow extends PassRow {
   rows: readonly number[];
+  /** 묶을 때 더한 여유(m — 101차) */
+  spare: number;
 }
 /** 필요한 구멍 하나: 자리 하나이거나 묶은 것 */
 export type Hole = PassRow | JoinRow;

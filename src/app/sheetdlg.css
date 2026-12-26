@@ -223,3 +223,37 @@
     grid-column: 1 / -1;
   }
 }
+/* 갈래와 크기마다의 여유(101차 — holedlg.ts): 갈래 · 크기 · 여유 · 빼기가 한 줄, 좁은 화면에서는 두 줄 */
+.sheet-dlg .spares {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0;
+}
+.sheet-dlg .spare {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 4px 6px;
+  align-items: center;
+}
+.sheet-dlg .spare select,
+.sheet-dlg .spare .limit,
+.sheet-dlg .spare .limit input {
+  width: 100%;
+  min-width: 0;
+}
+/* 콘크리트로 볼 재료(101차 — molddlg.ts) */
+.sheet-dlg .mold-list {
+  max-height: 40vh;
+  overflow: auto;
+}
+.sheet-dlg .mold-list .field > span {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 480px) {
+  .sheet-dlg .spare {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+  .sheet-dlg .spare select {
+    grid-column: 1 / -1;
+  }
+}
