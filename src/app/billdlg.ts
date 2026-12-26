@@ -31,6 +31,7 @@ export function differsIn({ tables: { walls, decks, frames, stairs, rooms } }: B
 export function billText(c: BillCounts, found: BillFound, differs: number, far: readonly string[] = [], cash: Cash = {}): string[] {
   const n = fmtCount;
   return [
+    ...(c.molds ? [`거푸집의 갈래 ${n(c.molds)}가지를 함께 적습니다. 무엇을 넣고 뺄지는 「거푸집 넓이표 저장」의 창에서 고른 것입니다.`] : []),
     ...costText(c, cash),
     ...(c.skips.price ? [`단가를 넣지 않은 재료 ${n(c.skips.price)}가지는 합계에 넣지 않았습니다.`] : []),
     ...(c.heavy ? [`재료 ${n(c.heavy)}가지는 파일에 적힌 무게가 부피 × 밀도와 다릅니다. 비고에 두 값을 적었습니다.`] : []),
@@ -66,7 +67,7 @@ export function saveBill(app: BoardApp): void {
     busy: '재료마다의 양을 모으는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '물량 내역서 CSV를 저장했습니다.', dxf: '물량 내역서 DXF를 저장했습니다.', pdf: '물량 내역서 PDF를 저장했습니다.' },
     find: async (host, stopped, counted) => {
-      const found = await counted.bill(stopped);
+      const found = await counted.billed(stopped);
       const book = (counted.prices = readPrices());
       const made = billMade(found, unit, host.over, book);
       if ('why' in made) return made;

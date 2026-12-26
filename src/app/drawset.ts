@@ -42,6 +42,9 @@ import { blankLeaf, type ChangeItem, type ChangeSheet } from './changesheet';
 import { keptIn, type GroupRoom } from './areagroups';
 import { framesMade } from './framedlg';
 import { holesBound } from './holedlg';
+import type { MoldSet } from './moldbook';
+import { moldsMade } from './molddlg';
+import { moldName } from './moldname';
 import { interiorsMade } from './interiordlg';
 import { entryKey } from './bill';
 import type { PriceBook } from './billprices';
@@ -64,6 +67,7 @@ export const TABLES: readonly { which: Which; no: string; name: string; scaled: 
   { which: 'services', no: 'A-608', name: '설비 물량표', scaled: false, off: true },
   { which: 'walks', no: 'A-609', name: '나가는 길', scaled: true, off: true },
   { which: 'checks', no: 'A-610', name: '설계 점검표', scaled: false, off: true },
+  { which: 'molds', no: 'A-611', name: '거푸집 넓이표', scaled: false, off: true },
 ];
 const INDEX = 'A-001';
 /** 바뀐 곳의 목록(90차) */
@@ -123,6 +127,7 @@ export interface SetValues {
   checks?: CheckSet;
   /** 구멍 도면의 여유와 묶는 거리와 한계(100차) */
   holes?: HoleSet;
+  molds?: MoldSet;
   /** 방의 [층 · 번호 · 이름]과 묶음 */
   groups?: readonly (readonly [spot: string, group: string])[];
 }
@@ -218,9 +223,10 @@ export class DrawSet {
     this.counted.walkSet = values.walk;
     this.counted.checkSet = values.checks;
     this.counted.holeSet = values.holes;
+    this.counted.moldSet = values.molds;
     this.counted.prices = values.prices;
     this.compared.clear();
-    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks', 'holes'] as const) {
+    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks', 'holes', 'molds'] as const) {
       this.made.delete(which);
       for (const key of [...this.laid.keys()]) if (key.startsWith(`${which} `)) this.laid.delete(key);
     }
@@ -231,13 +237,14 @@ export class DrawSet {
     return { prices: all.flatMap((u) => u.prices), rooms: all.flatMap((u) => u.rooms), twice: all.flatMap((u) => u.twice) };
   }
   /** 단가의 열쇠 가운데 이 표의 갈래이면서 줄이 없는 것 */
-  private priced(which: 'bill' | 'services', made: ReturnType<typeof billMade> | ReturnType<typeof servicesMade>): void {
+  private priced(which: 'bill' | 'services' | 'molds', made: ReturnType<typeof billMade> | ReturnType<typeof servicesMade> | ReturnType<typeof moldsMade>): void {
     const { prices } = this.values;
     if (!prices) return;
     const rows = new Set('why' in made ? [] : made.board.rows.flatMap((r) => entryKey(prices, r.key) ?? []));
     const own = (key: string): string | null => {
       try {
         const [group, stuff, ...rest] = JSON.parse(key.replace(/\][^\]]*$/, ']')) as [string, string, ...unknown[]];
+        if (group === 'mold' || which === 'molds') return group === 'mold' && which === 'molds' ? moldName(stuff) : null;
         return /^(stuff|finish|joinery)$/.test(group) === (which === 'bill') ? [stuff, ...rest.filter((x) => typeof x === 'string')].join(' ') : null;
       } catch {
         return null;
@@ -258,10 +265,10 @@ export class DrawSet {
     const known = this.made.get(which);
     if (known) return known;
     const made =
-      which === 'holes' ? await holesBound(counted, unit, host.over, stopped) : which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.bill(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host.over, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
+      which === 'holes' ? await holesBound(counted, unit, host.over, stopped) : which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.billed(stopped), unit, host.over, values.prices) : which === 'molds' ? moldsMade(await counted.molds(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host.over, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
     // 그만둔 것은 기억하지 않는다
     if (stopped()) return null;
-    if (which === 'bill' || which === 'services') this.priced(which, made as ReturnType<typeof billMade>);
+    if (which === 'bill' || which === 'services' || which === 'molds') this.priced(which, made as ReturnType<typeof billMade>);
     if (!('why' in made)) this.made.set(which, made);
     return made;
   }
@@ -287,7 +294,7 @@ export class DrawSet {
       for (const way of wide ? (['wide', 'tall'] as const) : (['tall', 'wide'] as const)) {
         const key = `${which} ${paper.name} ${way}${ask.past ? ' +' : ''}${ask.more ? ' ^' : ''}`;
         // 마감표와 물량 내역서와 설비 물량표의 달라진 줄의 번호는 표의 오른쪽 밖에 놓는다(90차)
-        if (which === 'rooms' || which === 'bill' || which === 'services') (got.made as BoardMade).board.aside = ask.past ? 4.4 : 0;
+        if (which === 'rooms' || which === 'bill' || which === 'services' || which === 'molds') (got.made as BoardMade).board.aside = ask.past ? 4.4 : 0;
         if (!this.laid.has(key)) this.laid.set(key, yield* got.made.place(set.type, { paper: paper.name, way, scale: 0, ...(ask.more ? { titled: true } : {}) }));
         placed = this.laid.get(key)!;
         if (placed) break;

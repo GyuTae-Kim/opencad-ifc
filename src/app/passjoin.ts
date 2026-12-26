@@ -5,6 +5,7 @@
  * - 같은 부재의 같은 두 면을 지나는 것끼리만 묶는다: 떨어진 두 장이면 장마다, 켜마다 본 벽이면 켜마다, 다른 쪽 면으로 나가는 관은 따로다. 두 면이나 관의 꼴이 분명하지 않은 자리(굽은 두 면 · 갈래가 여럿 · 곧지 않음)는 묶지 않는다
  * - 묶은 구멍은 네모다: 모든 관의 두 면에서의 단면을 담는 가로·세로(벽이면 수평과 위, 바닥이면 모형의 X쪽과 Y쪽). 네모 덕트가 모두 같은 각으로 돌아갔으면 그 각을 따른다.
  *   관 하나의 구멍이 나머지를 모두 담으면(겹친 이음 부속) 그 관의 것을 그대로 쓴다
+ * - 여유가 관마다 다르면(101차) 거리는 저마다의 여유를 더한 구멍에서 재고, 묶은 네모에는 든 관의 여유 가운데 가장 큰 것을 사방에 더한다
  * - 묶은 네모가 다시 다른 구멍에 그 거리 안으로 다가가면 그것까지 묶는다. 끝나면 같은 두 면의 구멍들은 서로 그 거리보다 멀다. 차례마다 가까운 짝을 한꺼번에 묶는다.
  *   하나씩 묶으면 어느 것부터 보았는지에 따라 답이 갈린다: 비스듬한 관이 홀로일 때의 둥근 구멍은 묶은 네모보다 위아래로 커서, 먼저 묶이면 곁의 관에서 멀어진다
  * - 이미 맞는 구멍을 지나는 관끼리는 묶은 네모도 그 구멍 속에 들 때만 묶는다: 저마다 맞게 뚫린 구멍들을 모자란 구멍 하나로 적지 않는다
@@ -68,6 +69,8 @@ interface Group {
   /** 묶은 네모(여유 없이)와 필요한 구멍 */
   box: Flat;
   need: Flat;
+  /** 더할 여유: 든 관의 것 가운데 가장 큰 것(하나가 나머지를 담으면 그 관의 것) */
+  spare: number;
 }
 const angleOf = (e: P2): number => (Math.atan2(e[1], e[0]) * 180) / Math.PI;
 const areaOf = ({ w, h, dia }: Flat): number => (dia ? (Math.PI / 4) * dia * dia : w * h);
@@ -94,7 +97,8 @@ export interface Joined {
 }
 
 /** 찾은 자리들을 묶는다(조금씩 — inTurns가 돌린다) */
-export function* joinPasses(r: PassResult, join: number, spare: number): Generator<void, Joined> {
+export function* joinPasses(r: PassResult, join: number, spare: number | ((x: PassRow) => number)): Generator<void, Joined> {
+  const by1 = (x: PassRow): number => (typeof spare === 'number' ? spare : spare(x));
   const sets = new Map<string, number[]>();
   r.list.forEach((x, i) => {
     if (!able(x)) return;
@@ -107,15 +111,15 @@ export function* joinPasses(r: PassResult, join: number, spare: number): Generat
     yield;
     if (set.length < 2) continue;
     const { part, cut } = r.list[set[0]!] as PassRow & { cut: Cut };
-    for (const g of yield* clustered(r, set, join, spare)) {
+    for (const g of yield* clustered(r, set, join, by1)) {
       if (g.rows.length < 2) continue;
       if (g.lead >= 0) {
-        made.push({ ...r.list[g.lead]!, rows: g.rows });
+        made.push({ ...r.list[g.lead]!, rows: g.rows, spare: g.spare });
         continue;
       }
       const got = yield* r.boxed(part, cut, cornersOf(g.box));
       if (!got) lost += g.rows.length;
-      else if (!g.good || (got.state === 'hole' && !tight(got, spare))) {
+      else if (!g.good || (got.state === 'hole' && !tight(got, g.spare))) {
         const own = g.rows.map((i) => r.list[i]!);
         const doubt = own.find((x) => x.doubt)?.doubt;
         const ask = own[0]!.ask;
@@ -126,6 +130,7 @@ export function* joinPasses(r: PassResult, join: number, spare: number): Generat
           ...(got.fit !== 'in' && ask >= 0 && own.every((x) => x.fit === 'in' && x.ask === ask) ? { fit: 'unsure' as const, ask } : {}),
           run: own[0]!.run,
           rows: g.rows,
+          spare: g.spare,
         });
       }
     }
@@ -133,11 +138,11 @@ export function* joinPasses(r: PassResult, join: number, spare: number): Generat
   made.sort(inOrder);
   const by: Joined['by'] = new Map();
   made.forEach((hole, k) => hole.rows.forEach((i) => by.set(r.list[i]!, { hole, no: k + 1 })));
-  return { join, spare, by, lost, holes: [...r.list.filter((x) => !by.has(x)), ...made].sort(inOrder) };
+  return { join, spare: typeof spare === 'number' ? spare : 0, by, lost, holes: [...r.list.filter((x) => !by.has(x)), ...made].sort(inOrder) };
 }
 
 /** 같은 두 면을 지나는 자리들을 무리로 */
-function* clustered(r: PassResult, set: readonly number[], join: number, spare: number): Generator<void, Group[]> {
+function* clustered(r: PassResult, set: readonly number[], join: number, spareOf: (x: PassRow) => number): Generator<void, Group[]> {
   const rowOf = (i: number): PassRow & { cut: Cut } => r.list[i] as PassRow & { cut: Cut };
   const { cut, part } = rowOf(set[0]!);
   /** e쪽에서 자리가 차지하는 구간: 두 면의 단면을 모두 담는다 */
@@ -151,15 +156,16 @@ function* clustered(r: PassResult, set: readonly number[], join: number, spare: 
     for (const p of P) [lo, hi] = [Math.min(lo, p[0] * e[0] + p[1] * e[1]), Math.max(hi, p[0] * e[0] + p[1] * e[1])];
     return [mid + lo - lean, mid + hi + lean];
   };
-  const grown = (x: Flat): Flat => ({ ...x, w: x.w + 2 * spare, h: x.h + 2 * spare });
+  const grown = (x: Flat, spare: number): Flat => ({ ...x, w: x.w + 2 * spare, h: x.h + 2 * spare });
   const alone = (i: number): Group => {
     const x = rowOf(i);
+    const spare = spareOf(x);
     const { dia, w, h } = needed(x, spare);
     const { e } = x.dia ? { e: LINE } : boxOf(x.cut.P);
     const dir = x.dia ? null : Math.abs(angleOf(e)) < 0.05 ? LINE : e;
     const [[x0, x1], [y0, y1]] = [reach(i, LINE), reach(i, [0, 1])];
     const flat: Group['flat'] = [x0, y0, x1, y1];
-    return { rows: [i], lead: i, good: x.state === 'hole' && !tight(x, spare), dir, flat, box: boxed(LINE, flat), need: { c: x.cut.c, e, w: x.dia ? dia : w, h: x.dia ? dia : h, dia } };
+    return { rows: [i], lead: i, good: x.state === 'hole' && !tight(x, spare), dir, flat, box: boxed(LINE, flat), spare, need: { c: x.cut.c, e, w: x.dia ? dia : w, h: x.dia ? dia : h, dia } };
   };
   const melt = (list: readonly Group[]): Group => {
     const rows = list.flatMap((g) => g.rows).sort((a, b) => a - b);
@@ -183,7 +189,8 @@ function* clustered(r: PassResult, set: readonly number[], join: number, spare: 
     }
     const best = large.find((g) => g.lead >= 0);
     const lead = best && list.every((g) => g === best || holds(best.need, g.need)) ? best : null;
-    return { rows, lead: lead?.lead ?? -1, good: list.every((g) => g.good), dir, flat, box, need: lead?.need ?? grown(box) };
+    const spare = lead?.spare ?? list.reduce((m, g) => Math.max(m, g.spare), 0);
+    return { rows, lead: lead?.lead ?? -1, good: list.every((g) => g.good), dir, flat, box, spare, need: lead?.need ?? grown(box, spare) };
   };
   function* near(a: Group, b: Group): Generator<void, boolean> {
     if (apart(a.need, b.need) > join + SAME) return false;

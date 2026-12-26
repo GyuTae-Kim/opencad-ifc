@@ -2,7 +2,7 @@
  * 「나가는 길 점검(PDF·DXF·CSV)」의 창(96차). 누를 때 나눠 받는다. 창은 boarddlg.ts, 모으고 셈하는 것은 walkjobs.ts · walkmath.ts, 칸을 놓는 것은 walksheet.ts, 넣은 값과 켜고 끈 문을 기억하는 것은 walkbook.ts.
  * 창에서 띄우는 거리와 한계를 넣고, 나가는 문과 계단을 켜고 끄고, 방을 누르면 그 길을 화면에서 본다. 고르기를 바꾸면 모은 것은 두고 길만 다시 셈한다
  */
-import type { LineSet3d } from 'opencad-viewer3d';
+import type { LineSet3d, Mesh3d } from 'opencad-viewer3d';
 import type { ExpressId, ModelIndexData, Rgba } from '../contracts';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import type { Counted, CutHost } from './cutjobs';
@@ -26,12 +26,14 @@ const MUTE = '해석 기능이 멈춰 방과 문을 묻지 못했습니다. 나�
 /** 화면에 보일 길 하나(app.ts showRoute) */
 export interface Route {
   label: string;
+  /** 알림의 앞말과 지우는 단추의 이름(사전 열쇠) */
+  words: readonly [say: string, clear: string];
   /** 방이 든 층(처음 연 파일의 것이면) */
   storey?: ExpressId;
   /** 장면에 얹을 선 */
   line: LineSet3d;
-  /** 길이 아니라 설계 점검의 자리(97차) */
-  spot?: true;
+  /** 장면에 얹을 면(101차 — 거푸집을 대는 면) */
+  faces?: readonly Mesh3d[];
 }
 /** 자른 자리의 분홍과 갈리는 초록 */
 const WAY_COLOR: Rgba = [0.07, 0.65, 0.36, 1];
@@ -254,7 +256,7 @@ export function saveWalks(app: BoardApp): void {
           }, app.route && ((r, board) => {
             const own = Number(r.floor?.key);
             close();
-            app.route!({ label: [r.floor?.name ?? '', roomName(r), gateText(r.first!.gate), board.far(r.first!.long)].filter(Boolean).join(' · '), ...(storeys.has(own) ? { storey: own } : {}), line: lineOf(r.first!, r.alone, r.other ?? r.second) });
+            app.route!({ label: [r.floor?.name ?? '', roomName(r), gateText(r.first!.gate), board.far(r.first!.long)].filter(Boolean).join(' · '), words: ['나가는 길:', '길 지우기'], ...(storeys.has(own) ? { storey: own } : {}), line: lineOf(r.first!, r.alone, r.other ?? r.second) });
           })),
       };
     },

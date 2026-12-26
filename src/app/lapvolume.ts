@@ -14,6 +14,7 @@
  *   요소를 평면으로 자른 자리를 같은 셈으로 훑으므로 홈이나 구멍이 있어도 실패하지 않고, 켜마다의 것을 더하면 늘 가르지 않은 부피다. 겹친 상대가 어느 켜인지는 그 경계를 반쪽 공간으로 보아 함께 센다
  * - 굽거나 꺾인 벽의 켜(66차)는 똑바로 선 네모 기둥들을 이어 붙인 것이다. 뚜껑은 기둥마다 하나씩이고, 겉면이 어느 켜인지는 기둥의 네 면으로 잘라 가린다. 이웃한 두 기둥은 한 면을 같은 셈으로 나눠 쓰므로
  *   그 면에 꼭 놓인 겉면도 한쪽에만 든다
+ * - 덮은 넓이만 쓰기(101차 — 거푸집 넓이): faces를 그대로 부른다. 면을 조금 띄운 자리에서 자르면 맞닿은 것도 덮은 것이 되고(by), 다른 높이의 수평 단면을 면에 내려놓을 수도 있다(far). 덮은 조각의 자리까지 받으려면 work.trace를 준다
  * - 겹친 데를 하나에게만 주기(93차 — 물량 내역서): 한 점에 든 요소들 가운데 누가 그 자리를 갖는지를 owner가 정하면, 요소의 자리(켜)마다 누구에게 얼마를 넘겨주는지를 낸다. 셋 넘게 겹친 데에서도 넘겨준 것을 뺀 부피를 모두 더하면 합친 부피다
  */
 import type { LayerFold, LayerPlanes } from '../contracts';
@@ -580,7 +581,7 @@ interface Edge {
   c: number;
   code: number;
 }
-interface Other {
+export interface Other {
   id: number;
   /** 선분에 적을 번호 */
   code: number;
@@ -590,6 +591,13 @@ interface Other {
   by: V3;
   /** 이 평면으로 자른다(보는 삼각형이 이 입체의 뚜껑일 때): 겉면을 가를 때와 꼭 같은 셈으로 위와 아래를 가린다 */
   flat?: { n: Readonly<V3>; c: number };
+  /** flat이 보는 삼각형에서 떨어진 수평면이다: 그 높이의 단면을 위아래로 내려놓아 덮은 것으로 센다(101차) */
+  far?: true;
+}
+/** 일의 양을 세는 것. trace가 있으면 삼각형을 나눈 조각마다(덮이지 않은 데까지) v의 두 끝과, 그 높이마다의 왼쪽과 오른쪽 u를 받는다 */
+export interface Work {
+  n: number;
+  trace?: (cover: readonly number[], v0: number, v1: number, left: readonly [number, number], right: readonly [number, number]) => void;
 }
 /** 평면에서 자른 선분: v가 lo~hi인 동안 u는 at + slope · (v − lo). turn은 u가 커지는 쪽으로 지날 때 속으로 들어가면 1, 나오면 −1 */
 interface Line {
@@ -600,7 +608,7 @@ interface Line {
   turn: 1 | -1;
   id: number;
 }
-type Add = (area: number, cover: number[], N: V3, a: V3, k: number) => void;
+export type Add = (area: number, cover: number[], N: V3, a: V3, k: number) => void;
 
 /** 한 걸음(쉬는 곳 사이)에 보는 선분의 수 */
 const STEP = 20_000;
@@ -608,7 +616,7 @@ const STEP = 20_000;
 const MANY = 16;
 
 /** 삼각형들마다 다른 입체들(그 상자의 나무 about)이 덮은 넓이를 add로 낸다. 덮은 요소가 있으면 그 요소들의 자리(edges)와 보는 요소의 자리(mine)도 덮은 것으로 센다 */
-function* faces(P: Float64Array, others: readonly Other[], about: BoxTree, edges: ReadonlyMap<number, Splitter>, mine: Splitter | null, work: { n: number }, add: Add): Generator<void, void> {
+export function* faces(P: Float64Array, others: readonly Other[], about: BoxTree, edges: ReadonlyMap<number, Splitter>, mine: Splitter | null, work: Work, add: Add): Generator<void, void> {
   for (let o = 0; o < P.length; o += 9) {
     if ((work.n += 80) > STEP) yield void (work.n = 0);
     const T = [0, 3, 6].map((e): V3 => [P[o + e]!, P[o + e + 1]!, P[o + e + 2]!]) as [V3, V3, V3];
@@ -626,11 +634,11 @@ function* faces(P: Float64Array, others: readonly Other[], about: BoxTree, edges
       if (lines.length) {
         sheets.push(lines);
         // 보는 요소 자신은 제 뚜껑 자리를 가리는 것이라 덮은 요소로 치지 않는다
-        if (!others[q]!.flat) met.add(others[q]!.id);
+        if (!others[q]!.flat || others[q]!.far) met.add(others[q]!.id);
       }
       if ((work.n += lines.length + 20) > STEP) yield void (work.n = 0);
     }
-    if (!met.size) continue;
+    if (!met.size && !work.trace) continue;
     for (const by of [mine, ...Array.from(met, (id) => edges.get(id))])
       for (const lines of by?.(T, u, v) ?? []) {
         if (lines.length) sheets.push(lines);
@@ -675,7 +683,7 @@ type P2 = [number, number];
 type Cover = (area: number, cover: number[]) => void;
 
 /** 삼각형에서 u가 창 안에 든 곳을 훑는다. 한 높이에 걸리는 선분이 많으면 창을 반으로 나눈다. crowd는 나누기 전의 그 수, spare는 나눠도 줄지 않을 때 더 나눠 볼 횟수 */
-function* halves(T: readonly [P2, P2, P2], window: P2, sheets: readonly Line[][], crowd: number, spare: number, work: { n: number }, add: Cover): Generator<void, void> {
+function* halves(T: readonly [P2, P2, P2], window: P2, sheets: readonly Line[][], crowd: number, spare: number, work: Work, add: Cover): Generator<void, void> {
   const u0 = Math.max(window[0], Math.min(T[0][0], T[1][0], T[2][0]));
   const u1 = Math.min(window[1], Math.max(T[0][0], T[1][0], T[2][0]));
   /** 창 안에 든 꼭짓점과, 변이 창의 가장자리를 지나는 자리의 높이 */
@@ -696,7 +704,7 @@ function* halves(T: readonly [P2, P2, P2], window: P2, sheets: readonly Line[][]
     here.push(left);
     for (const l of left) long += Math.min(l.hi, v1) - Math.max(l.lo, v0);
   }
-  if (!here.length) return;
+  if (!here.length && !work.trace) return;
   const now = long / (v1 - v0);
   const more = now < crowd * 0.9 ? 3 : spare - 1;
   if (now <= MANY || more < 0) return yield* sweep(T, [u0, u1], stops, here.flat(), work, add);
@@ -745,6 +753,7 @@ function section(q: Other, T: readonly V3[], N: V3, k: number, u: number, v: num
   reach[k] = Math.min(...at) - 1e-6;
   reach[k + 3] = Math.max(...at) + 1e-6;
   const { flat } = q;
+  if (flat && q.far) [reach[k], reach[k + 3]] = [flat.c / flat.n[k]! - 1e-6, flat.c / flat.n[k]! + 1e-6];
   const side = flat
     ? (o: number): number => flat.n[0] * P[o]! + flat.n[1] * P[o + 1]! + flat.n[2] * P[o + 2]! - flat.c
     : (o: number): number => N[0] * (P[o]! + q.by[0] - a[0]) + N[1] * (P[o + 1]! + q.by[1] - a[1]) + N[2] * (P[o + 2]! + q.by[2] - a[2]);
@@ -773,7 +782,7 @@ function section(q: Other, T: readonly V3[], N: V3, k: number, u: number, v: num
 }
 
 /** 삼각형의 창 안을 v로 훑으며, 같은 요소들이 덮은 조각의 넓이(du·dv)를 낸다 */
-function* sweep(T: readonly P2[], [u0, u1]: P2, stops: number[], lines: Line[], work: { n: number }, add: Cover): Generator<void, void> {
+function* sweep(T: readonly P2[], [u0, u1]: P2, stops: number[], lines: Line[], work: Work, add: Cover): Generator<void, void> {
   const [a, b, c] = [...T].sort((p, q) => p[1] - q[1]) as [P2, P2, P2];
   const along = (p: P2, q: P2, y: number): number => (q[1] === p[1] ? p[0] : p[0] + ((q[0] - p[0]) * (y - p[1])) / (q[1] - p[1]));
   const clamp = (x: number): number => Math.min(Math.max(x, u0), u1);
@@ -809,6 +818,7 @@ function* sweep(T: readonly P2[], [u0, u1]: P2, stops: number[], lines: Line[], 
     if (!inner.length) {
       const on = cover(base);
       if (on.length) add(((R0 - L0 + R1 - L1) / 2) * (y1 - y0), on);
+      work.trace?.(on, y0, y1, [L0, L1], [R0, R1]);
       continue;
     }
     // 두 끝 사이에서 선분끼리나 삼각형의 변과 엇갈리면 그 자리에서 다시 나눈다
@@ -832,17 +842,25 @@ function* sweep(T: readonly P2[], [u0, u1]: P2, stops: number[], lines: Line[], 
       const [L, R] = [mix(L0, L1), mix(R0, R1)];
       const now = new Map(base);
       let at = L;
+      /** 이 조각의 아래와 위에서의 u */
+      const ends = (p: number, q: number): [number, number] => [p + (q - p) * cuts[i]!, p + (q - p) * cuts[i + 1]!];
+      let from: [number, number] = [L0, L1];
+      const trace = (on: readonly number[], to: [number, number]): void => work.trace!(on, y0 + (y1 - y0) * cuts[i]!, y0 + (y1 - y0) * cuts[i + 1]!, ends(...from), ends(...to));
       for (const x of inner.map((l) => ({ u: mix(l.p, l.q), l })).sort((p, q) => p.u - q.u)) {
         const to = Math.min(Math.max(x.u, L), R);
         if (to > at) {
           const on = cover(now);
           if (on.length) add((to - at) * tall, on);
+          const next: [number, number] = to < x.u ? [R0, R1] : [x.l.p, x.l.q];
+          if (work.trace) trace(on, next);
+          from = next;
           at = to;
         }
         now.set(x.l.id, (now.get(x.l.id) ?? 0) + x.l.turn);
       }
       const on = cover(now);
       if (R > at && on.length) add((R - at) * tall, on);
+      if (R > at && work.trace) trace(on, [R0, R1]);
     }
   }
 }

@@ -4,7 +4,7 @@
  * 재는 셈은 roomdims.test.ts와 ducttags.test.ts, 겉선은 ceiling.test.ts, 종류를 묶는 것은 joinery.test.ts
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { AREAS_HINT, BILL_HINT, CEILING_HINT, CHECKS_HINT, DECK_MARKS_HINT, DECKS_HINT, FRAME_MARKS_HINT, FRAMES_HINT, HOLES_HINT, IfcApp, INSIDE_HINT, INTERIOR_MARKS_HINT, INTERIORS_HINT, JOINERY_HINT, MARKS_HINT, readBytes, ROOMS_HINT, SERVICES_HINT, SET_HINT, SIDES_HINT, STAIRS_HINT, TAGS_HINT, WALKS_HINT, WALL_MARKS_HINT, WALLS_HINT } from '../../src/app/app';
+import { AREAS_HINT, BILL_HINT, CEILING_HINT, CHECKS_HINT, DECK_MARKS_HINT, DECKS_HINT, FRAME_MARKS_HINT, FRAMES_HINT, HOLES_HINT, IfcApp, INSIDE_HINT, INTERIOR_MARKS_HINT, INTERIORS_HINT, JOINERY_HINT, MARKS_HINT, MOLDS_HINT, readBytes, ROOMS_HINT, SERVICES_HINT, SET_HINT, SIDES_HINT, STAIRS_HINT, TAGS_HINT, WALKS_HINT, WALL_MARKS_HINT, WALLS_HINT } from '../../src/app/app';
 import { CEILING_TIP, CHANGE_LAYERS, PLAN_DXF_EMPTY } from '../../src/app/dxf';
 import { ModelClient } from '../../src/app/client';
 import { closeMenu } from '../../src/app/menu';
@@ -608,7 +608,7 @@ it('층과 표를 골라 한 PDF로 묶는다. 번호는 처음부터 켜져 있
   };
   expect(item('도면 묶음 저장(PDF·DXF)').title).toBe(SET_HINT);
   await show('도면 묶음 저장(PDF·DXF)');
-  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['전개도', '구멍 도면', '계단 상세도', '*창호표', '*방 마감표', '*벽 종류표', '*기둥·보 일람표', '*바닥·지붕·천장 종류표', '넓이 표', '물량 내역서', '설비 물량표', '나가는 길', '설계 점검표'], ['달라진 곳에 구름과 번호 두르기', '달라진 도면과 표만 넣기']], true, true]);
+  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['전개도', '구멍 도면', '계단 상세도', '*창호표', '*방 마감표', '*벽 종류표', '*기둥·보 일람표', '*바닥·지붕·천장 종류표', '넓이 표', '물량 내역서', '설비 물량표', '나가는 길', '설계 점검표', '거푸집 넓이표'], ['달라진 곳에 구름과 번호 두르기', '달라진 도면과 표만 넣기']], true, true]);
   // 2층에는 그릴 것이 없고, 문과 창이 없다
   expect(told()).toMatch(/^A3 가로 · 1:30 모두 8장입니다: 도면 목록 1장, 도면 5장, 표 2장\.문과 창이 없어 창호표를 만들지 않았습니다\.기둥\(IfcColumn\)과 보\(IfcBeam\)가 없어 기둥·보 일람표를 만들 수 없습니다\.바닥판\(IfcSlab\)과 지붕\(IfcRoof\)과 천장\(IfcCovering\)이 없어 바닥·지붕·천장 종류표를 만들 수 없습니다\.표는 파일의 모든 층을 셉니다\. 이 묶음에 평면이 없는 층: 2층그릴 것이 없어 뺀 도면: 2층/);
   expect(told()).toContain('파일에 북쪽이 적혀 있지 않아 앞 · 오른쪽 · 뒤 · 왼쪽으로 이름을 지었습니다.');
@@ -907,6 +907,50 @@ it('구멍 도면의 창에서 여유와 높이를 넣으면 다시 찾지 않�
   await until(() => !document.querySelector('.sheet-dlg'));
   const book = readBook(await text());
   expect([book.names, ['OP1 500 × 400', '2650', '2000'].filter((t) => !book.pages[1]!.marks.filter(isText).some((m) => m.text === t))]).toEqual([['A-001 도면 목록', 'A-402 구멍 도면'], []]);
+});
+
+it('거푸집의 창에서 재료와 규칙을 고르면 다시 재어 저장하고, 세는 면을 모형에 칠한다. 묶음에는 틀의 규칙으로 넣는다(101차)', async () => {
+  localStorage.clear();
+  const open = start();
+  const told = (): string => document.querySelector('.sheet-dlg .told')!.textContent!;
+  const primary = (): HTMLButtonElement => document.querySelector('.sheet-dlg button.primary')!;
+  const row = (label: string): HTMLElement => [...document.querySelectorAll<HTMLElement>('.sheet-dlg label.field')].find((l) => l.textContent!.startsWith(label))!;
+  const put = async (el: HTMLInputElement | HTMLSelectElement, v: string, till: () => boolean): Promise<void> => {
+    el.value = v;
+    el.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect([till(), primary().disabled]).toEqual([true, false]));
+  };
+  // 벽 둘(재료를 적지 않은 것과 콘크리트): 8 × 0.2 × 3
+  await open([{ g: 1, size: [8000, 200, 3000] }, { g: 2, at: [0, 5800, 0], size: [8000, 200, 3000], material: 'Concrete C25/30' }], '집.ifc');
+  expect(item('거푸집 넓이표 저장(PDF·DXF·CSV)').title).toBe(MOLDS_HINT);
+  item('거푸집 넓이표 저장(PDF·DXF·CSV)').click();
+  await until(() => !!document.querySelector('.sheet-dlg .mold-list') && !primary().disabled);
+  expect([told().includes('콘크리트 부재 1개에서 거푸집 49.2 m²를 갈래 1가지로 적습니다.'), told().includes('재료가 적히지 않은 부재 1개는 세지 않았습니다.'), told().includes('땅에 닿은 밑면 1.6 m²는 넣지 않았습니다.')]).toEqual([true, true, true]);
+  await put(row('재료 모름').querySelector('select')!, 'form', () => told().includes('거푸집 98.4 m²'));
+  await put(row('땅에 닿은 밑면').querySelector('select')!, 'in', () => told().includes('거푸집 101.6 m²를 갈래 2가지로'));
+  const steep = row('윗면에도 댈 기울기').querySelector('input')!;
+  steep.value = '90';
+  steep.dispatchEvent(new Event('change'));
+  expect([steep.getAttribute('aria-invalid'), JSON.parse(localStorage.getItem('opencad-ifc.molds')!)]).toEqual(['true', { uses: { '': 'form' }, soil: 'in' }]);
+  [...document.querySelectorAll<HTMLButtonElement>('.sheet-dlg button')].find((b) => b.textContent === '세는 면을 모형에 칠해 보기')!.click();
+  await until(() => toasts().includes('거푸집을 대는 면: 부재 2개'));
+  const faces = (): { id: string }[] => (app as unknown as { wayFaces: { id: string }[] }).wayFaces;
+  // 벽마다 옆면과 땅에 닿은 밑면. 누르면 그 벽이 골라지는 이름이다
+  expect([!!document.querySelector('.sheet-dlg'), faces().length, faces().every((m) => /^\d+:\d+\/9\d+$/.test(m.id))]).toEqual([false, 4, true]);
+  [...document.querySelectorAll<HTMLButtonElement>('.toast button')].find((b) => b.textContent === '칠 지우기')!.click();
+  expect(faces()).toEqual([]);
+
+  // 틀의 규칙이 이 브라우저의 것보다 먼저다
+  keepForms([{ name: '골조', plans: [], sides: [], cuts: [], tables: ['molds'], ticks: [], molds: { soil: 'out' } }]);
+  item('도면 묶음 저장(PDF·DXF)').click();
+  await until(() => !!document.querySelector('.sheet-dlg') && !primary().disabled);
+  await put(document.querySelector<HTMLSelectElement>('.sheet-dlg select[aria-label="틀"]')!, 'u골조', () => told().includes('모두 2장입니다'));
+  primary().click();
+  await until(() => !document.querySelector('.sheet-dlg'));
+  const book = readBook(await text());
+  const words = book.pages[1]!.marks.filter(isText).map((t) => t.text);
+  // 용지의 글자에는 한글이 없어 수로 본다: 콘크리트인 벽의 옆면만 있고 땅에 닿은 밑면 1.6은 줄이 아니다
+  expect([book.names, words.includes('49.2'), words.filter((t) => t === '1.6' || t === '98.4')]).toEqual([['A-001 도면 목록', 'A-611 거푸집 넓이표'], true, []]);
 });
 
 it('층 평면이나 표 하나만 저장하는 창에서도 앞 판을 고르면 구름을 두르고 바뀐 곳의 목록을 붙인다(96차)', async () => {

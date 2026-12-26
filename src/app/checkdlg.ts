@@ -228,7 +228,7 @@ export function saveChecks(app: BoardApp): void {
             return again.board;
           }, app.route && ((l) => {
             close();
-            app.route!({ label: [l.row.floor?.name ?? '', l.row.title === l.row.floor?.name ? '' : l.row.title, uiText(CHECKS[l.kind].name), l.m.v ? made.board.range(l.kind, l.m.v) : ''].filter(Boolean).join(' · '), ...storeyOf(l.row, storeys), line: lineAt(l.m.spots, l.row.room?.shape?.bbox?.[2] ?? l.m.spots[0]![0]![2]), spot: true });
+            app.route!({ label: [l.row.floor?.name ?? '', l.row.title === l.row.floor?.name ? '' : l.row.title, uiText(CHECKS[l.kind].name), l.m.v ? made.board.range(l.kind, l.m.v) : ''].filter(Boolean).join(' · '), words: ['점검한 자리:', '자리 지우기'], ...storeyOf(l.row, storeys), line: lineAt(l.m.spots, l.row.room?.shape?.bbox?.[2] ?? l.m.spots[0]![0]![2]) });
           })),
       };
     },

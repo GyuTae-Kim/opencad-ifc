@@ -12,17 +12,17 @@ import { chainsOf, DIM, type Chains, type View } from './chains';
 import { coordDecimals } from './dxf';
 import { isFoot, isRough, lengthNumber, sayer, type Say } from './footinch';
 import { fmtCount } from './format';
-import type { HoleItem, HolePlan, HoleView, HolesMade, P2, Ref } from './holegauge';
-import type { HoleSet, Level } from './holebook';
+import { sparesIn, type HoleItem, type HolePlan, type HoleView, type HolesMade, type P2, type Ref } from './holegauge';
+import type { HoleKind, HoleSet, Level, SpareRule } from './holebook';
 import type { HolesFound } from './holejobs';
 import { drop } from './interiormarks';
 import { layCells, widthFor, wrapped, type Cell, type Room } from './joinerysheet';
 import { kindCell } from './kindcell';
-import { DOUBTS, FITS } from './pass';
+import { DOUBTS, FITS, isJoin, type PassRow } from './pass';
 import { clipSegments, type Paced, type PlanCut, type PlanLine } from './plancut';
 import { widthOf, type Lettering, type TextLine } from './roomtext';
 import { uiText } from './screen';
-import { boxOf, readable, type Box } from './shelf';
+import { boxOf, meets, readable, type Box } from './shelf';
 import { Taken } from './sidetags';
 import type { Quad } from './walldims';
 
@@ -35,9 +35,16 @@ const NEAR = 2;
 const AROUND = 0.8;
 /** 그림을 줄여 보는 배수들 */
 const FOLDS = [1, 2, 4, 5, 10, 20, 40, 100, 200];
+/** 이름표를 놓아 볼 거리(글자 높이의 비)와 방향, 무엇을 덮거나 지난 자리의 값 */
+const SPOTS = [0.35, 1.2, 2.4, 3.8, 5.5, 7.5, 10, 13, 17, 22, 28];
+const ROUND: readonly P2[] = [[1, 1], [-1, 1], [1, -1], [-1, -1], [0, 1], [0, -1], [1, 0], [-1, 0], [0.5, 1], [-0.5, 1], [0.5, -1], [-0.5, -1], [1, 0.5], [-1, 0.5], [1, -0.5], [-1, -0.5]];
+const CLASH = 10;
 export const LEVEL_WORDS: Readonly<Record<Level, string>> = { low: '구멍의 밑', mid: '구멍의 가운데', high: '구멍의 위' };
 const WAYS: Readonly<Record<Ref['way'], string>> = { right: '오른쪽', left: '왼쪽', up: '위쪽', down: '아래쪽' };
 const FROM: Readonly<Record<Exclude<Ref['from'], 'axis'>, string>> = { wall: '벽면', slab: '바닥판의 끝', end: '벽의 귀' };
+
+/** 여유를 다르게 넣는 갈래의 이름 */
+export const KIND_WORDS: Readonly<Record<HoleKind, string>> = { pipe: '배관', duct: '덕트', cable: '전선관과 케이블' };
 
 /** 센 것 */
 export interface HoleCounts {
@@ -54,6 +61,10 @@ export interface HoleCounts {
   past: number;
   /** 보온이 지나지 않는 것 */
   bare: number;
+  /** 여유를 더하지 않은 것, 여유까지 더하면 맞춘 요청보다 큰 것, 지나는 관이 없는 요청(101차) */
+  plain: number;
+  tight: number;
+  idle: number;
   rough: number;
 }
 /** 그림 하나를 이루는 것들(종이에 놓을 크기의 m) */
@@ -64,9 +75,15 @@ class Pic {
   readonly signs: Sign[] = [];
   readonly dims: Sign[] = [];
   /** 놓은 글과 선, 그리고 구멍들: 보조선은 다른 구멍을 지나도 되지만 글은 안 된다 */
-  readonly taken = new Taken();
-  readonly holes = new Taken();
-  constructor(readonly pen: Lettering) {}
+  readonly taken: Taken;
+  readonly holes: Taken;
+  /** 글이 덮으면 안 되는 선: 부재의 윤곽 · 치수 · 지시선. 축과 앞에 선 것은 taken에만 있다 */
+  readonly hard: Taken;
+  constructor(readonly pen: Lettering) {
+    // 줄인 그림에서도 칸 하나에 글 몇 개만 든다
+    const size = 6 * DIM * pen.size;
+    [this.taken, this.holes, this.hard] = [new Taken(size), new Taken(size), new Taken(size)];
+  }
   get t(): number {
     return DIM * this.pen.size;
   }
@@ -76,6 +93,10 @@ class Pic {
   /** 네모 q에 글이나 구멍이 있는지 */
   full(q: Quad): boolean {
     return this.taken.said(q) || this.holes.said(q);
+  }
+  /** 그은 선들을 비킬 것으로 적어 둔다 */
+  lined(list: readonly { lines: readonly PlanLine[] }[], hard = false): void {
+    for (const l of list.flatMap((e) => e.lines)) for (const [a, b, c, d] of pairs(l.closed ? loopSegs(l.points) : loopSegs(l.points).slice(0, -4))) this.taken.line([a!, b!], [c!, d!]), hard && this.hard.line([a!, b!], [c!, d!]);
   }
   /** 모든 점과 글의 상자 */
   box(): Box {
@@ -103,6 +124,7 @@ export class HoleBoard {
   readonly counts: HoleCounts;
   private readonly k: number;
   private readonly say: Say;
+  private readonly spareAt: (x: PassRow) => number;
   constructor(
     readonly found: HolesFound,
     readonly made: HolesMade,
@@ -113,10 +135,11 @@ export class HoleBoard {
     const k = (this.k = unit.toMetre > 0 && Number.isFinite(unit.toMetre) ? unit.toMetre : 1);
     const words = sayer(k, Math.max(0, coordDecimals(k) - 1));
     this.say = (row, total) => words(row.map((v) => v / k), total === undefined ? total : total / k);
+    this.spareAt = sparesIn(found, set);
     const { items, views } = made;
     const count = (is: (x: HoleItem) => unknown): number => items.filter(is).length;
     const beams = new Set(views.filter((v) => v.beam).flatMap((v) => v.holes));
-    this.counts = { holes: items.length, slabs: count((x) => x.slab), walls: count((x) => !x.slab && !beams.has(x)), beams: beams.size, short: count((x) => this.lacks(x)), done: count((x) => x.hole.state === 'hole' && !this.lacks(x)), unsure: count((x) => x.hole.state === 'unsure'), blind: count((x) => x.blind), past: count((x) => this.beyond(x).length), bare: count((x) => x.wrap.stops), rough: items.flatMap((x) => [this.sizeOf(x), ...x.refs.map((r) => this.one(r.far))]).filter((t) => t.split(' × ').some(isRough)).length };
+    this.counts = { holes: items.length, slabs: count((x) => x.slab), walls: count((x) => !x.slab && !beams.has(x)), beams: beams.size, short: count((x) => this.lacks(x)), done: count((x) => x.hole.state === 'hole' && !this.lacks(x)), unsure: count((x) => x.hole.state === 'unsure'), blind: count((x) => x.blind), past: count((x) => this.beyond(x).length), bare: count((x) => x.wrap.stops), plain: count((x) => !x.spare), tight: count((x) => this.shortBy(x.ask).length), idle: this.idle().length, rough: items.flatMap((x) => [this.sizeOf(x), ...x.refs.map((r) => this.one(r.far))]).filter((t) => t.split(' × ').some(isRough)).length };
   }
   one(v: number): string {
     return this.say([v])[0]!;
@@ -130,8 +153,9 @@ export class HoleBoard {
     return blind ? uiText('크기를 알 수 없음') : dia ? `Ø${this.one(dia)}` : `${this.one(w)} × ${this.one(h)}`;
   }
   /** 난 개구부가 모자라는지. 1 mm까지는 모자란 것이 아니다. 네모나 원이 아닌 개구부는 관에서 구멍 벽까지의 거리로도 본다 */
-  private lacks({ made, hole }: HoleItem): boolean {
-    return hole.state === 'short' || (!!made && (made.round > 1e-3 || !!made.short?.some((v) => v > 1e-3))) || (hole.state === 'hole' && hole.gap !== null && hole.gap < this.set.spare - 1e-3);
+  private lacks(x: HoleItem): boolean {
+    const { made, hole } = x;
+    return hole.state === 'short' || (!!made && (made.round > 1e-3 || !!made.short?.some((v) => v > 1e-3))) || (hole.state === 'hole' && hole.gap !== null && hole.gap < x.spare - 1e-3);
   }
   /** 넣은 한계보다 작은 것들 */
   private beyond({ beam }: HoleItem): string[] {
@@ -149,8 +173,31 @@ export class HoleBoard {
     if (hole.state === 'unsure') return [uiText('확실하지 않음'), size].filter(Boolean).join(' ');
     if (hole.state === 'none') return uiText('구멍 없음');
     if (!this.lacks(x)) return [uiText('구멍 있음'), size].filter(Boolean).join(' ');
-    const by = made?.short ? (['left', 'right', 'down', 'up'] as const).flatMap((w, i) => (made.short![i]! > 1e-3 ? [`${uiText(WAYS[w])} ${this.one(made.short![i]!)}`] : [])) : made && made.round > 1e-3 ? [`${uiText('반지름')} ${this.one(made.round)}`] : [];
+    const by = this.shortBy(made);
     return `${uiText(hole.state === 'short' ? '구멍 모자람' : '여유 모자람')}${size ? ` ${size}` : ''}${by.length ? `: ${by.join(' · ')}` : ''}`;
+  }
+  /** 구멍이 난 개구부나 요청 밖으로 나간 쪽과 만큼 */
+  private shortBy(made: HoleItem['made']): string[] {
+    return made?.short ? (['left', 'right', 'down', 'up'] as const).flatMap((w, i) => (made.short![i]! > 1e-3 ? [`${uiText(WAYS[w])} ${this.one(made.short![i]!)}`] : [])) : made && made.round > 1e-3 ? [`${uiText('반지름')} ${this.one(made.round)}`] : [];
+  }
+  /** 맞춘 구멍 요청의 글: 담기는지(관으로 본 것), 요청의 크기, 여유까지 든 구멍이 나간 만큼 */
+  askText({ hole, ask }: HoleItem): string {
+    if (!hole.fit) return '-';
+    const [size, by] = [ask ? (ask.dia ? `Ø${this.one(ask.dia)}` : `${this.one(ask.w)} × ${this.one(ask.h)}`) : '', this.shortBy(ask)];
+    return `${uiText(FITS[hole.fit])}${size ? ` ${size}` : ''}${by.length ? `${hole.fit === 'in' ? `, ${uiText('여유까지는 모자람')}` : ''}: ${by.join(' · ')}` : ''}`;
+  }
+  /** 지나는 관이 없는 구멍 요청: 이름과 층 */
+  private idle(): string[] {
+    const { r, whom } = this.found;
+    const met = new Set(r.list.map((x) => x.ask));
+    const names = new Map(r.asks.filter((a) => !met.has(a.ask)).map((a) => [a.ask, `${whom(a.ask).name || `#${whom(a.ask).id}`}${a.floor ? ` (${a.floor.name})` : ''}`]));
+    return [...names.values()];
+  }
+  /** 갈래와 크기마다의 여유 */
+  private spares(): string {
+    const { spare, by = [] } = this.set;
+    const of = ({ kind, to }: SpareRule): string => `${uiText(kind ? KIND_WORDS[kind] : '모든 관')}${to === undefined ? '' : ` ${uiText(`크기 ${this.one(to)}까지`)}`}`;
+    return [...by.map((r) => `${of(r)} ${this.one(r.spare)}`), `${uiText('그 밖')} ${this.one(spare)}`].join(' · ');
   }
   /** 자리의 글: 「A에서 오른쪽 1200」 */
   placeOf({ refs }: Pick<HoleItem, 'refs'>): string[] {
@@ -200,11 +247,14 @@ export class HoleBoard {
     const n = fmtCount;
     return [
       uiText(`설비가 지나는 구멍 ${n(c.holes)}개: 바닥판 ${n(c.slabs)}개, 벽 ${n(c.walls)}개, 보 ${n(c.beams)}개`),
-      set.spare ? uiText(`크기: 관의 바깥(보온이 지나면 보온의 바깥)에 사방으로 여유 ${this.one(set.spare)}를 더한 것입니다. 비스듬히 지나면 두 면의 단면을 모두 담습니다.`) : uiText('크기: 여유를 넣지 않아 관의 바깥(보온이 지나면 보온의 바깥) 그대로입니다. 비스듬히 지나면 두 면의 단면을 모두 담습니다.'),
+      set.by?.length ? `${uiText('크기: 관의 바깥(보온이 지나면 보온의 바깥)에 사방으로 여유를 더한 것입니다. 비스듬히 지나면 두 면의 단면을 모두 담습니다.')} ${uiText('여유:')} ${this.spares()}` : set.spare ? uiText(`크기: 관의 바깥(보온이 지나면 보온의 바깥)에 사방으로 여유 ${this.one(set.spare)}를 더한 것입니다. 비스듬히 지나면 두 면의 단면을 모두 담습니다.`) : uiText('크기: 여유를 넣지 않아 관의 바깥(보온이 지나면 보온의 바깥) 그대로입니다. 비스듬히 지나면 두 면의 단면을 모두 담습니다.'),
       uiText('자리: 모두 구멍의 가운데에서 잰 거리입니다. 오른쪽과 위쪽은 바닥판의 구멍이면 평면에서, 벽과 보의 구멍이면 그 그림에서 본 것이고, 벽의 구멍은 벽을 따라 잽니다.'),
       uiText('높이: 파일에 적힌 층 높이(±0)에서 잽니다. 마감 바닥의 높이인지 골조의 높이인지는 파일에 적혀 있지 않습니다. 벽 앞 바닥판의 윗면이 다르면 그림에 그 높이를 적습니다.') + ` ${uiText(set.level === 'low' ? '그림의 치수는 구멍의 밑까지입니다.' : set.level === 'high' ? '그림의 치수는 구멍의 위까지입니다.' : '그림의 치수는 구멍의 가운데까지입니다.')}`,
       ...(this.made.views.length ? [uiText('벽과 보의 그림: 평면의 물방울 표시에 든 번호가 그림의 번호이고, 뾰족한 쪽으로 마주 보고 그린 것입니다. 둥근 이름이 붙은 파선은 축입니다.')] : []),
       ...(set.join === undefined ? [] : [uiText(`가장자리 사이가 ${this.one(set.join)} 안인 구멍은 하나로 묶었습니다.`)]),
+      ...(this.made.items.some(({ hole, spare }) => isJoin(hole) && hole.rows.some((i) => this.spareAt(found.r.list[i]!) < spare - 1e-9)) ? [uiText('여유가 다른 관을 함께 묶은 구멍에는 그 가운데 큰 여유를 더했습니다.')] : []),
+      ...(found.r.asked ? [uiText('구멍 요청: 요청에 담기는지는 관으로 보고, 여유까지 더한 구멍이 요청보다 크면 어느 쪽으로 얼마나 큰지 적습니다.')] : []),
+      ...(c.idle ? [`${uiText(`지나는 관이 없어 넣지 않은 구멍 요청 ${n(c.idle)}개:`)} ${this.idle().join(' · ')}`] : []),
       ...(c.unsure ? [uiText(`확실하지 않은 구멍 ${n(c.unsure)}개: 까닭은 그림 밑에 있습니다.`)] : []),
       ...(found.twins ? [uiText(`같은 자리에 두 번 적힌 구멍 ${n(found.twins)}개는 한 번만 셌습니다.`)] : []),
       ...(this.files.length ? [`${uiText('함께 본 겹친 파일:')} ${this.files.join(' · ')}`] : []),
@@ -218,7 +268,7 @@ export class HoleBoard {
     const asked = this.found.r.asked > 0;
     const long = isFoot(this.k) ? 'ft-in' : this.unit.name;
     const heads = [uiText('번호'), uiText('층'), uiText('부재'), `${uiText('구멍 크기')} (${long})`, `${uiText('관')} (${long})`, uiText('자리'), uiText('밑'), uiText('가운데'), uiText('위'), uiText('계통'), uiText('구멍 상태'), ...(asked ? [uiText('구멍 요청')] : [])];
-    const rows = items.map((x) => [x.no, x.floor?.name ?? uiText('층 없음'), this.whereOf(x), this.sizeOf(x), this.pipesOf(x), this.placeOf(x).join(' · ') || '-', ...(x.slab ? ['-', '-', '-'] : x.blind ? ['-', this.level(x.mid), '-'] : [x.low, x.mid, x.high].map((v) => this.level(v))), x.systems.join(' · ') || '-', this.stateOf(x), ...(asked ? [x.hole.fit ? uiText(FITS[x.hole.fit]) : '-'] : [])]);
+    const rows = items.map((x) => [x.no, x.floor?.name ?? uiText('층 없음'), this.whereOf(x), this.sizeOf(x), this.pipesOf(x), this.placeOf(x).join(' · ') || '-', ...(x.slab ? ['-', '-', '-'] : x.blind ? ['-', this.level(x.mid), '-'] : [x.low, x.mid, x.high].map((v) => this.level(v))), x.systems.join(' · ') || '-', this.stateOf(x), ...(asked ? [this.askText(x)] : [])]);
     const most = Math.max(4, Math.floor((Math.min(tall, 400 * t) / t - 40) / 1.75));
     const plate = (x: number, y: number, w: number, h: number): PlanLine => ((a, b) => ({ points: [x - a, y - b, x + a, y - b, x + a, y + b, x - a, y + b], closed: true }))(w / 2 + h * 0.6, h * 0.85);
     const put = (at: readonly number[], more: boolean): Cell[] =>
@@ -293,29 +343,66 @@ export class HoleBoard {
   private scaled(f: number): Say {
     return (row, total) => this.say(row.map((v) => v * f), total === undefined ? total : total * f);
   }
-  /** 번호와 크기를 구멍 곁의 빈 데에. 멀면 지시선을 긋는다. 놓지 못하면 가장 덜 겹치는 데 */
-  private label(pic: Pic, sign: Sign, words: string, box: Box, home?: Box): void {
+  /**
+   * 번호와 크기를 구멍 곁의 빈 데에. 멀면 지시선을 긋는다. 글은 다른 글 · 구멍 · 윤곽 · 치수 · 지시선을 덮지 않고, 지시선은 다른 글과 다른 구멍을 지나지 않는 데를 먼저 고른다(101차).
+   * 다 놓은 뒤에도 무엇을 덮거나 지나는 것은 걷고 다시 놓아 본다. 놓지 못하면 가장 덜 겹치는 데. 일의 양: 구멍의 수 × 자리 백여 개 × 네 번까지
+   */
+  private labels(pic: Pic, sign: Sign, list: readonly { words: string; box: Box }[], home?: Box): void {
     const { t, pen } = pic;
-    const [cx, cy, hw, hh] = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2, (box[2] - box[0]) / 2, (box[3] - box[1]) / 2];
-    const w = (pen.wide(words) * t) / 2;
-    const spots = [0.35, 1.2, 2.4, 3.8, 5.5, 7.5, 10].flatMap((far) =>
-      ([[1, 1], [-1, 1], [1, -1], [-1, -1], [0, 1], [0, -1], [1, 0], [-1, 0]] as P2[]).map(([i, j]) => ({ far, i, j, x: cx + i * (hw + w + far * t * (j ? 0.7 : 1)), y: cy + j * (hh + t / 2 + far * t * (i ? 0.7 : 1)) })),
-    );
-    let best: { at: (typeof spots)[number]; cost: number } | null = null;
-    for (const at of spots) {
-      const q = quadOf(pic.text(words, at.x, at.y), 0.2 * t);
-      if (pic.full(q)) continue;
-      const cost = at.far + (pic.taken.drawn(q, (l) => crosses(l, q)) ? 4 : 0) + (home && (at.y - t < home[1] || at.y + t > home[3] || at.x - w < home[0] || at.x + w > home[2]) ? 3 : 0);
-      if (!best || cost < best.cost) best = { at, cost };
+    interface Put {
+      cost: number;
+      text: TextLine;
+      line: [P2, P2] | null;
     }
-    const { x, y, far, i, j } = best?.at ?? spots[spots.length - 1]!;
-    sign.texts.push(pic.text(words, x, y));
-    pic.taken.text(quadOf(pic.text(words, x, y), 0.1 * t));
-    if (far > 1) {
-      const [p, q]: [P2, P2] = [[cx + i * hw, cy + j * hh], [x - i * (w + 0.1 * t), y - (i ? 0 : j * t * 0.7)]];
-      sign.lines.push({ points: [...p, ...q], closed: false });
-      pic.taken.line(p, q);
+    /** 자리 하나의 값. least보다 작지 않으면 셈을 그친다 */
+    const price = (box: Box, base: number, text: TextLine, line: Put['line'], least: number): number => {
+      const q = quadOf(text, 0.2 * t);
+      let cost = base;
+      if (cost < least && pic.full(q)) cost += 100;
+      if (cost < least) cost += pic.hard.drawn(q, (l) => crosses(l, q)) ? 45 : pic.taken.drawn(q, (l) => crosses(l, q)) ? 4 : 0;
+      if (!line || cost >= least) return cost;
+      const [p, e] = line;
+      const thin = [p, e, e, p] as unknown as Quad;
+      if (pic.taken.said(thin)) cost += 90;
+      // 제 구멍의 귀에서 시작한다
+      if (cost < least) pic.holes.said(thin, ([o]) => void (Math.hypot(o[0] - box[0], o[1] - box[1]) > 1e-9 && (cost += 90)));
+      if (cost < least && pic.hard.drawn(thin, (l) => meets(l as Box, [...p, ...e]))) cost += 8;
+      return cost;
+    };
+    const best = ({ words, box }: (typeof list)[number]): Put & { base: number } => {
+      const [cx, cy, hw, hh, w] = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2, (box[2] - box[0]) / 2, (box[3] - box[1]) / 2, (pen.wide(words) * t) / 2];
+      let out: (Put & { base: number }) | null = null;
+      for (const far of SPOTS) {
+        // 자리의 값은 거리보다 작지 않다
+        if (out && out.cost <= far) break;
+        for (const [i, j] of ROUND) {
+          const [x, y] = [cx + i * (hw + w + far * t * (j ? 0.7 : 1)), cy + j * (hh + t / 2 + far * t * (i ? 0.7 : 1))];
+          const text = pic.text(words, x, y);
+          const line: Put['line'] = far > 1 ? [[cx + i * hw, cy + j * hh], Math.abs(i) === 1 ? [x - i * (w + 0.1 * t), y] : [x - i * w, y - j * t * 0.7]] : null;
+          const base = far + (home && (y - t < home[1] || y + t > home[3] || x - w < home[0] || x + w > home[2]) ? 3 : 0);
+          const cost = price(box, base, text, line, out?.cost ?? Infinity);
+          if (!out || cost < out.cost) out = { cost, text, line, base };
+        }
+      }
+      return out!;
+    };
+    const put = ({ text, line }: Put): { off: boolean }[] => [pic.taken.text(quadOf(text, 0.1 * t)), ...(line ? [pic.taken.line(...line), pic.hard.line(...line)] : [])];
+    const done = list.map((x) => ((p) => ({ p, marks: put(p) }))(best(x)));
+    // 셋에 하나가 넘게 겹치면 이 크기의 그림에는 자리가 없는 것이다: 옮겨도 다른 데서 겹친다
+    const hopeless = done.filter(({ p }) => p.cost >= CLASH).length > Math.max(12, done.length / 3);
+    for (let turn = 0, moved = !hopeless; turn < 3 && moved; turn++) {
+      moved = false;
+      done.forEach((d, i) => {
+        const [x, { base, text, line }] = [list[i]!, d.p];
+        for (const m of d.marks) m.off = true;
+        // 뒤에 놓은 것이 이것을 덮었는지까지 다시 본다. 비어 있으면 그대로 둔다
+        const now = price(x.box, base, text, line, Infinity);
+        const next = now < CLASH ? d.p : best(x);
+        if (next.cost < now - 1e-9) (d.p = next), (moved = true);
+        d.marks = put(d.p);
+      });
     }
+    for (const { p } of done) sign.texts.push(p.text), p.line && sign.lines.push({ points: p.line.flat(), closed: false });
   }
   /** 줄 하나를 비는 자리에. 어디에도 비지 않으면 false */
   private chain(pic: Pic, sign: Sign, make: (n: P2) => { chain: Chains; base: number; view: View }[], ways: readonly P2[]): boolean {
@@ -376,7 +463,8 @@ export class HoleBoard {
       // 비스듬한 관은 두 면에서의 자리를 파선으로
       if (x.lean) for (const [dx, dy] of x.lean) pic.dash.push({ id: v.id, layer: LAYER, lines: [{ points: go(sectionOf(x, v.u).flatMap((p) => [p[0] + dx, p[1] + dy])), closed: true }] });
     });
-    for (const l of [...pic.cut, ...pic.thin].flatMap((e) => e.lines)) pairs(l.closed ? loopSegs(l.points) : l.points).forEach(([a, b, c, d]) => pic.taken.line([a!, b!], [c!, d!]));
+    pic.lined(pic.thin);
+    pic.lined(pic.cut, true);
     // 층의 바닥과, 그와 다른 앞의 바닥판
     const right = Math.max(x1, lined[2]) + 0.4 * t;
     if (v.floor) said.lines.push({ points: [x0 - 0.5 * t, 0, right, 0], closed: false }), said.texts.push({ ...leftText(pic, `${v.floor.name} ±0`, right + 0.3 * t, 0.65 * t), left: true });
@@ -404,6 +492,7 @@ export class HoleBoard {
         const own = pic.text(tag, x, high + 1.5 * t);
         said.lines.push(bubble(x, own.y, own.width, t));
         said.texts.push(own);
+        pic.taken.text(quadOf(own, 0.35 * t));
       }
       pic.dash.push({ id: v.id, layer: 'IfcGrid', lines });
     }
@@ -448,8 +537,9 @@ export class HoleBoard {
     }
     // 번호와 크기는 치수를 다 놓은 뒤에: 치수의 자리는 정해져 있다
     for (const l of dims.texts) pic.taken.text(quadOf(l, 0.1 * t));
-    for (const l of dims.lines) pairs(loopSegs(l.points).slice(0, -4)).forEach(([a, b, c, d]) => pic.taken.line([a!, b!], [c!, d!]));
-    v.holes.forEach((x, i) => this.label(pic, said, `${x.no} ${this.sizeOf(x)}`, boxes[i]!, go(crop) as Box));
+    pic.lined([dims], true);
+    pic.lined(pic.dash);
+    this.labels(pic, said, v.holes.map((x, i) => ({ words: `${x.no} ${this.sizeOf(x)}`, box: boxes[i]! })), go(crop) as Box);
     pic.signs.push(said, own);
     pic.dims.push(dims);
     return lost;
@@ -470,7 +560,7 @@ export class HoleBoard {
     const lines = (loops: readonly (readonly number[])[]): PlanLine[] => loops.flatMap((q) => ((o): PlanLine[] => (o[0] >= crop[0] && o[1] >= crop[1] && o[2] <= crop[2] && o[3] <= crop[3] ? [{ points: go(q), closed: true }] : pairs(clipSegments(loopSegs(q), crop)).map((s) => ({ points: go(s), closed: false }))))(boxOf(q)));
     for (const w of p.walls) ((l) => l.length && pic.thin.push({ id: w.id, layer: 'IfcWall', lines: l }))(lines(w.loops));
     for (const d of p.decks) ((l) => l.length && pic.cut.push({ id: d.id, layer: 'IfcSlab', lines: l }))(lines(d.loops));
-    for (const l of [...pic.thin, ...pic.cut].flatMap((e) => e.lines)) pairs(l.closed ? loopSegs(l.points) : l.points).forEach(([a, b, c, d]) => pic.taken.line([a!, b!], [c!, d!]));
+    pic.lined([...pic.thin, ...pic.cut], true);
     const id = p.walls[0]?.id ?? p.decks[0]?.id ?? 0;
     const own: Sign = { id, layer: LAYER, lines: [], texts: [], bold: true };
     const said: Sign = { id, layer: LAYER, lines: [], texts: [] };
@@ -597,8 +687,8 @@ export class HoleBoard {
       for (const list of groups.values()) row(view.u, go(list[0]!.items[0]!.refs[0]!.foot) as P2, list.map((h) => ({ no: h.names.join(' · '), at: h.at, box: h.box })));
     }
     // 번호와 크기, 그림의 표시는 치수를 놓은 뒤에: 지시선으로 비킬 수 있다
-    for (const x of p.slabs) this.label(pic, said, `${x.no} ${this.sizeOf(x)}`, boxes.get(x)!);
-    for (const h of holes) this.label(pic, said, h.names.join(' · '), h.box);
+    pic.lined([dims], true);
+    this.labels(pic, said, [...p.slabs.map((x) => ({ words: `${x.no} ${this.sizeOf(x)}`, box: boxes.get(x)! })), ...holes.map((h) => ({ words: h.names.join(' · '), box: h.box }))]);
     pointers();
     pic.signs.push(said, own);
     pic.dims.push(dims);
@@ -642,8 +732,9 @@ export class HoleBoard {
     const levels = ['층 바닥에서 밑', '층 바닥에서 가운데', '층 바닥에서 위'].map((s) => `${u(s)} (${long})`);
     const states = [u('구멍 상태'), ...['난 구멍의 지름', '난 구멍의 폭', '난 구멍의 높이', '모자람: 왼쪽', '모자람: 오른쪽', '모자람: 아래쪽', '모자람: 위쪽', '모자람: 반지름'].map((s) => `${u(s)} (${long})`)];
     const beams = ['위로 남는 춤', '아래로 남는 춤', '왼쪽 끝에서', '오른쪽 끝에서'].map((s) => `${u(s)} (${long})`);
+    const asks = ({ hole, ask }: HoleItem): (string | number | null)[] => [hole.fit ? u(FITS[hole.fit]) : '', ...(hole.ask < 0 ? ['', ''] : ((w) => [w.name, w.guid])(whom(hole.ask))), ask?.dia ? len(ask.dia) : null, ask ? len(ask.w) : null, ask ? len(ask.h) : null, ...[0, 1, 2, 3].map((i) => (ask?.short?.[i]! > 1e-3 ? len(ask!.short![i]!) : null)), ask && ask.round > 1e-3 ? len(ask.round) : null];
     return [
-      [...head, ...sizes, u('관'), u('설비 이름'), u('설비 GlobalId'), u('계통'), ...refs, ...levels, `${u('비스듬한 각')} (°)`, ...states, ...beams, ...(found.r.asked ? [u('구멍 요청')] : []), 'X (m)', 'Y (m)', 'Z (m)', u('비고')],
+      [...head, ...sizes, u('관'), u('설비 이름'), u('설비 GlobalId'), u('계통'), ...refs, ...levels, `${u('비스듬한 각')} (°)`, ...states, ...beams, ...(found.r.asked ? [u('구멍 요청'), u('요청 이름'), u('요청 GlobalId'), ...['요청의 지름', '요청의 폭', '요청의 높이', '요청 밖으로: 왼쪽', '요청 밖으로: 오른쪽', '요청 밖으로: 아래쪽', '요청 밖으로: 위쪽', '요청 밖으로: 반지름'].map((s) => `${u(s)} (${long})`)] : []), 'X (m)', 'Y (m)', 'Z (m)', u('비고')],
       ...this.made.items.map((x) => {
         const part = whom(x.hole.part);
         const runs = [...new Set(x.rows.flatMap((r) => [r.run, ...(r.also < 0 ? [] : [r.also])]))].map(whom);
@@ -652,11 +743,11 @@ export class HoleBoard {
         const all = [0, 1].flatMap((i) => ((r) => (r ? [r.from === 'axis' ? r.tag : u(FROM[r.from]), u(WAYS[r.way]), len(r.far)] : ['', '', null]))(x.refs[i]));
         return [
           x.no, x.floor?.name ?? '', this.whereOf(x), part.cls, part.name, part.guid,
-          need.dia && !blind ? len(need.dia) : null, blind ? null : len(need.dia || need.w), blind ? null : len(need.dia || need.h), len(this.set.spare), x.wrap.thick ? len(x.wrap.thick) : null, x.hole.t ? len(x.hole.t) : null,
+          need.dia && !blind ? len(need.dia) : null, blind ? null : len(need.dia || need.w), blind ? null : len(need.dia || need.h), len(x.spare), x.wrap.thick ? len(x.wrap.thick) : null, x.hole.t ? len(x.hole.t) : null,
           this.pipesOf(x), runs.map((r) => r.name).join(' + '), runs.map((r) => r.guid).join(' + '), x.systems.join(' · '), ...all,
           ...(x.slab ? [null, null, null] : x.blind ? [null, len(x.mid), null] : [len(x.low), len(x.mid), len(x.high)]), Number.isFinite(x.hole.angle) ? Number(x.hole.angle.toFixed(1)) : null,
           this.stateOf(x).split(/ [Ø\d~-]/)[0]!, made?.dia ? len(made.dia) : null, made ? len(made.w) : null, made ? len(made.h) : null, lack(0), lack(1), lack(2), lack(3), made && made.round > 1e-3 ? len(made.round) : null,
-          ...(beam ? [len(beam.up), len(beam.down), len(beam.left), len(beam.right)] : [null, null, null, null]), ...(found.r.asked ? [x.hole.fit ? u(FITS[x.hole.fit]) : ''] : []), ...metre(x.at), this.notesOf(x).join(' · '),
+          ...(beam ? [len(beam.up), len(beam.down), len(beam.left), len(beam.right)] : [null, null, null, null]), ...(found.r.asked ? asks(x) : []), ...metre(x.at), this.notesOf(x).join(' · '),
         ];
       }),
     ];
