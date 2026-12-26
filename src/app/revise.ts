@@ -22,6 +22,9 @@ import { servicesMade } from './servicedlg';
 import { pacer, type DrawingCounts } from './dxf';
 import { readFire, readRating } from './firebook';
 import { FireBoard } from './firesheet';
+import { readLoss } from './lossbook';
+import { roomValues } from './lossjobs';
+import { LossBoard, wattText } from './losssheet';
 import { fmtNum } from './format';
 import { framesMade } from './framedlg';
 import { readHoles } from './holebook';
@@ -56,7 +59,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'inspect' | 'therm' | 'fires';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'inspect' | 'therm' | 'fires' | 'losses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -154,10 +157,22 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const got = await both((c) => ((c.thermSet = set), c.therms(stopped)));
     return got && thermDiff(...got);
   }
+  if (which === 'losses') {
+    // 두 판에 같은 온도와 환기와 열전도율을 쓴다. 방에 붙인 것은 층과 번호와 이름이 같은 방에
+    const [set, therm] = [counted.lossSet ?? readLoss(), counted.thermSet ?? readTherm()];
+    const own = await counted.losses(stopped);
+    const kept = counted.lossRooms ?? (own && ((v) => ({ temps: v.temps.spots(), changes: v.changes.spots() }))(await roomValues(host, own.parts)));
+    const got = kept && (await both((c) => {
+      if (c !== counted) (c.lossSet = set), (c.thermSet = therm), (c.lossRooms = kept);
+      return c.losses(stopped);
+    }));
+    return got ? lossDiff(got.map((f) => new LossBoard(f, unit)) as [LossBoard, LossBoard]) : null;
+  }
   if (which === 'fires') {
     // 두 판의 등급을 같은 법으로 읽는다
     const set = counted.fireSet ?? readFire();
-    const got = await both((c) => ((c.fireSet = set), c.fires(stopped)));
+    const names = counted.fireNames;
+    const got = await both((c) => ((c.fireSet = set), (c.fireNames = names), c.fires(stopped)));
     return got && fireDiff(got.map((f) => new FireBoard(f, unit, [], (text) => readRating(text, set))) as [FireBoard, FireBoard]);
   }
   if (which === 'plan') {
@@ -228,6 +243,20 @@ function fireDiff([now, was]: readonly [FireBoard, FireBoard]): Compared {
     return how.length ? [{ key: what, what, how: how.join(' · ') }] : [];
   };
   return { changes: [...diff(spots, uiText('구획의 뚫린 데')), ...diff(parts, uiText('방화구획'))], renamed: [] };
+}
+/** 열손실 표(107차): 같은 온도와 환기로 셈한 두 판의 방끼리(층과 번호와 이름). 합이 1 W 넘게 달라진 방과, 더해지고 빠진 방 */
+function lossDiff([now, was]: readonly [LossBoard, LossBoard]): Compared {
+  const old = new Map(was.totals().map((r) => [r.key, r]));
+  const say = (v: number | undefined): string => (v === undefined ? '-' : `${wattText(v)} W`);
+  const list = now.totals().flatMap((r) => {
+    const o = old.get(r.key);
+    old.delete(r.key);
+    if (!o) return [`${uiText('더해진 것')}: ${r.name} ${say(r.total)}`];
+    return (r.total === undefined) !== (o.total === undefined) || Math.abs((r.total ?? 0) - (o.total ?? 0)) >= 1 ? [`${r.name}: ${say(o.total)} → ${say(r.total)}`] : [];
+  });
+  for (const o of old.values()) list.push(`${uiText('빠진 것')}: ${o.name} ${say(o.total)}`);
+  const what = uiText('방마다의 열손실');
+  return { changes: list.length ? [{ key: what, what, how: list.join(' · ') }] : [], renamed: [] };
 }
 /** 열관류율 표(104차): 같은 값으로 낸 두 판의 부위끼리(번호 · 부위 · 닿는 데). 넓이와 열관류율이 달라진 것과, 더해지고 빠진 부위 */
 function thermDiff(now: ThermsFound, was: ThermsFound): Compared {

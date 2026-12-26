@@ -83,8 +83,12 @@ export class RoomGroups {
     private readonly project: string,
     /** 무엇의 묶음인지(106차 — 방화구획의 이름은 넓이의 묶음과 따로 둔다) */
     private readonly key = KEY,
+    /** 파일에 적힌 묶음(107차). 이 브라우저에 적어 둔 것이 없을 때만 쓴다 */
+    private readonly said: ReadonlyMap<ExpressId, string> = new Map(),
   ) {
-    const kept = read(key).find(([p]) => p === project && p)?.[1] ?? [];
+    const own = read(key).find(([p]) => p === project && p)?.[1];
+    if (!own) for (const r of rooms) ((g) => g && this.of.set(r.id, g))(said.get(r.id));
+    const kept = own ?? [];
     const byGuid = new Map(kept.map((k) => [k[0], k[2]]));
     const spots = (l: readonly string[]): Set<string> => new Set(l.filter((s, _, all) => all.indexOf(s) === all.lastIndexOf(s)));
     const [mine, theirs] = [spots(rooms.map(spotOf)), spots(kept.map((k) => k[1]))];
@@ -98,13 +102,17 @@ export class RoomGroups {
   static open(host: CutHost, found: AreasFound): Promise<RoomGroups> {
     return RoomGroups.of(host, found.floors.flatMap((f) => f.rooms.map(({ room, area }) => ({ id: room.id, floor: f.floor.name, number: room.fact.number, name: room.fact.name, area }))), KEY);
   }
-  static async of({ client, index }: CutHost, list: readonly Omit<GroupRoom, 'guid'>[], key: string): Promise<RoomGroups> {
+  static async of({ client, index }: CutHost, list: readonly Omit<GroupRoom, 'guid'>[], key: string, said?: ReadonlyMap<ExpressId, string>): Promise<RoomGroups> {
     const { guids } = client as Partial<Pick<ModelClient, 'guids'>>;
     const ask = (ids: Uint32Array): Promise<string[]> => (guids ? guids.call(client, ids) : Promise.resolve([...ids].map(() => '')));
     const own = list.filter((r) => !fileOf(r.id));
     const [project, got] = await Promise.all([projectOf(index, ask), ask(Uint32Array.from(own, (r) => ownId(r.id))).catch(() => [])]);
     const by = new Map(own.map((r, i) => [r.id, got[i] ?? '']));
-    return new RoomGroups(list.map((r) => ({ ...r, guid: by.get(r.id) ?? '' })), project, key);
+    return new RoomGroups(list.map((r) => ({ ...r, guid: by.get(r.id) ?? '' })), project, key, said);
+  }
+  /** 방의 [층 · 번호 · 이름]과 묶음(틀에 담을 것 — 107차) */
+  spots(): [spot: string, group: string][] {
+    return this.rooms.flatMap((r) => ((g) => (g ? [[spotOf(r), g] as [string, string]] : []))(this.of.get(r.id)));
   }
   /** 쓰고 있는 묶음의 이름들 */
   get names(): string[] {
@@ -120,7 +128,8 @@ export class RoomGroups {
     const [guids, spots] = [new Set(this.rooms.map((r) => r.guid).filter(Boolean)), new Set(this.rooms.map(spotOf))];
     const store = read(this.key);
     const old = (store.find(([p]) => p === this.project)?.[1] ?? []).filter(([g, s]) => !guids.has(g) && !spots.has(s));
-    const next: Store = [...store.filter(([p]) => p !== this.project), ...(mine.length || old.length ? [[this.project, [...old, ...mine]] as Store[number]] : [])].slice(-MOST);
+    // 파일에 적힌 것을 모두 뗐으면 빈 것을 적어 둔다: 다시 열 때 되살아나지 않게
+    const next: Store = [...store.filter(([p]) => p !== this.project), ...(mine.length || old.length || this.said.size ? [[this.project, [...old, ...mine]] as Store[number]] : [])].slice(-MOST);
     try {
       const to = safeLocalStorage();
       to?.setItem(this.key, JSON.stringify(next));

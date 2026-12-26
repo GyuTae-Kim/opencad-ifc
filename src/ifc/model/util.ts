@@ -178,3 +178,6 @@ const collator = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' })
 export function naturalCompare(a: string, b: string): number {
   return collator.compare(a, b);
 }
+
+/** 존의 갈래(ObjectType)가 방화구획인지(107차). 띄어 적거나 소문자로 적은 것까지 */
+export const isFireZone = (kind: string): boolean => /^fire[\s_-]*compartment$/i.test(kind.trim());

@@ -31,7 +31,10 @@ import type { MoldSet } from './moldbook';
 import type { MoldsFound } from './moldjobs';
 import type { ThermSet } from './thermbook';
 import type { ThermsFound } from './thermjobs';
+import type { LossSet } from './lossbook';
+import type { LossFound, LossParts } from './lossjobs';
 import type { FireSet } from './firebook';
+import type { RoomGroups } from './areagroups';
 import type { FireFound, FireSite } from './firejobs';
 import type { Plan } from './planbook';
 import { cutDxf, drawCut, floorsOf, pacer, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
@@ -218,9 +221,16 @@ export class Counted {
   private warming: ThermsFound | null = null;
   /** 틀에 든 열관류율 표의 값들(104차). 없으면 이 브라우저에 기억해 둔 것이다 */
   thermSet?: ThermSet | undefined;
+  private chilling: ThermsFound | null = null;
+  private losing: LossParts | null = null;
+  /** 틀에 든 열손실의 값들과 방마다의 온도와 환기 횟수(107차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  lossSet?: LossSet | undefined;
+  lossRooms?: { temps: readonly (readonly [spot: string, group: string])[]; changes: readonly (readonly [spot: string, group: string])[] } | undefined;
   private burning: FireSite | null = null;
   /** 틀에 든 방화구획도의 값들(106차). 없으면 이 브라우저에 기억해 둔 것이다 */
   fireSet?: FireSet | undefined;
+  /** 틀에 든 구획의 이름들(107차): 방의 [층 · 번호 · 이름]과 이름. 없으면 이 브라우저에 기억해 둔 것이다 */
+  fireNames?: readonly (readonly [spot: string, group: string])[] | undefined;
   constructor(private readonly host: CutHost) {}
   async joinery(stopped: () => boolean): Promise<JoineryFound | null> {
     return (this.found ??= await joineryIn(this.host, stopped));
@@ -286,15 +296,39 @@ export class Counted {
   async therms(stopped: () => boolean): Promise<ThermsFound | null> {
     const [{ thermParts, thermsOf }, { readTherm }] = await Promise.all([import('./thermjobs'), import('./thermbook')]);
     const set = this.thermSet ?? readTherm();
-    const parts = this.warming?.parts ?? (await thermParts(this.host, stopped, this));
+    const parts = this.warming?.parts ?? this.chilling?.parts ?? (await thermParts(this.host, stopped, this));
     const found = parts && (await thermsOf(parts, set, stopped, this.warming ?? undefined));
     return found && (this.warming = found);
   }
+  /** 난방하지 않는 방을 가르지 않은 바깥쪽 면들(107차 — 열손실). 고른 방이 없으면 열관류율 표의 것이다 */
+  async envelope(stopped: () => boolean): Promise<ThermsFound | null> {
+    const [{ thermParts, thermsOf }, { readTherm }] = await Promise.all([import('./thermjobs'), import('./thermbook')]);
+    const { cool, ...set } = this.thermSet ?? readTherm();
+    if (!cool) return this.therms(stopped);
+    const parts = this.warming?.parts ?? this.chilling?.parts ?? (await thermParts(this.host, stopped, this));
+    const found = parts && (await thermsOf(parts, set, stopped, this.chilling ?? undefined));
+    return found && (this.chilling = found);
+  }
+  /** 방마다의 열손실(107차). 온도와 열관류율만 바뀌면 다시 재지 않는다. 땅의 높이가 바뀌면 다시 잰다 */
+  async losses(stopped: () => boolean, names?: { temps: ReadonlyMap<ExpressId, string>; changes: ReadonlyMap<ExpressId, string> }): Promise<LossFound | null> {
+    const [{ lossOf, lossParts, roomValues }, { readLoss }, { readTherm }, { keptIn }] = await Promise.all([import('./lossjobs'), import('./lossbook'), import('./thermbook'), import('./areagroups')]);
+    const therm = this.thermSet ?? readTherm();
+    if (!this.losing || this.losing.therm.set.ground !== therm.ground) this.losing = await lossParts(stopped, this);
+    if (!this.losing || stopped()) return null;
+    const { temps, changes } = await roomValues(this.host, this.losing);
+    const kept = this.lossRooms;
+    return lossOf(this.losing, this.lossSet ?? readLoss(), therm, names ?? (kept ? { temps: keptIn(temps.rooms, kept.temps).of, changes: keptIn(changes.rooms, kept.changes).of } : { temps: temps.of, changes: changes.of }));
+  }
+  /** 방화구획도의 방들과 거기 붙인 구획의 이름(107차) */
+  async fireRooms(stopped: () => boolean): Promise<RoomGroups | null> {
+    const { fireGroups, fireSite } = await import('./firejobs');
+    const site = (this.burning ??= await fireSite(this.host, stopped, this));
+    return site && fireGroups(this.host, site);
+  }
   /** 방화구획과 뚫린 데(106차). 넣은 값이나 방에 붙인 구획의 이름만 바뀌면 다시 모으지 않는다 */
   async fires(stopped: () => boolean, names?: ReadonlyMap<ExpressId, string>): Promise<FireFound | null> {
-    const [{ fireGroups, fireOf, fireSite }, { readFire }] = await Promise.all([import('./firejobs'), import('./firebook')]);
-    const site = (this.burning ??= await fireSite(this.host, stopped, this));
-    return site && fireOf(site, this.fireSet ?? readFire(), names ?? (await fireGroups(this.host, site)).of, stopped);
+    const [{ fireOf }, { readFire }, { keptIn }, groups] = await Promise.all([import('./firejobs'), import('./firebook'), import('./areagroups'), this.fireRooms(stopped)]);
+    return groups && this.burning && fireOf(this.burning, this.fireSet ?? readFire(), names ?? (this.fireNames ? keptIn(groups.rooms, this.fireNames).of : groups.of), stopped);
   }
   /** 설계 점검(97차): 방과 계단마다 잰 값. through는 밖으로 볼 방의 이름, bare면 넣은 띄우는 거리와 켜고 끈 문을 쓰지 않는다(앞 판과 견줄 때) */
   async checks(stopped: () => boolean, through = '', bare = false): Promise<ChecksFound | null> {

@@ -1,6 +1,8 @@
 /**
  * 문서 메뉴의 항목마다 곁에 뜨는 안내(툴팁)들. 문서를 열 때 받는다(105차): 첫 화면에서는 쓰지 않는데, 항목이 늘 때마다 첫 화면의 묶음이 커졌다
  */
+import type { BoardName } from './boards';
+
 /** 「다른 IFC 겹쳐 보기」 곁 안내(툴팁, 42차) */
 export const OVERLAY_HINT = '연 모형 위에 다른 IFC 파일을 보기만으로 얹습니다. 여러 개를 고를 수 있고, 파일에 적힌 모형 좌표 그대로 겹칩니다.';
 /** 「층 평면 DXF로 저장」 곁 안내(툴팁, 17차). 층 평면 보기에서만 쓸 수 있다는 것까지 */
@@ -38,6 +40,8 @@ export const HOLES_HINT = '배관과 덕트가 바닥, 벽, 보를 지나는 자
 export const MOLDS_HINT = '콘크리트 부재마다 거푸집을 대는 면의 넓이를 다른 콘크리트에 닿은 데를 빼고 한 표로 저장합니다. 단가를 넣으면 금액까지 적습니다.';
 /** 「열관류율 표 저장(PDF·DXF·CSV)」의 것(104차) */
 export const THERM_HINT = '밖에 닿는 벽, 지붕, 바닥, 창, 문의 넓이를 층과 방위마다 재고, 켜와 열전도율로 낸 열관류율과 함께 한 표로 저장합니다.';
+/** 「방마다의 열손실 저장(PDF·DXF·CSV)」의 것(107차) */
+export const LOSSES_HINT = '방을 둘러싼 면이 바깥, 땅, 옆방 가운데 무엇에 닿는지 재고, 넣은 온도와 환기 횟수로 방마다의 열손실을 셈해 표와 그림으로 저장합니다.';
 /** 「방화구획도 저장(PDF·DXF·CSV)」의 것(106차) */
 export const FIRES_HINT = '등급이 적힌 벽을 따라 방을 방화구획으로 묶어 층마다 칠하고, 구획선에서 등급 없는 문과 창, 막지 않은 개구부와 관통, 닿지 않는 벽과 틈을 찾아 표로 저장합니다.';
 /** 「현장 점검(PDF·DXF·CSV)」의 것(103차) */
@@ -64,3 +68,41 @@ export const SET_HINT = '층 평면들과 입면도 네 방향, 켜 둔 단면, 
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 /** 「속성 표 내고 넣기(XLSX·CSV)」의 것(105차) */
 export const CELLS_HINT = '요소마다 한 줄인 속성 표를 엑셀이나 CSV로 저장하고, 고친 표를 되돌려 넣습니다. 달라진 칸만 넣기 전에 보여 주고, 한 번에 되돌릴 수 있습니다.';
+/** 표와 도면마다의 창의 안내(107차 — app.ts가 이름을 하나씩 적지 않게) */
+export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
+  sides: SIDES_HINT,
+  joineryDxf: JOINERY_HINT,
+  joinery: JOINERY_HINT,
+  interiors: INTERIORS_HINT,
+  holes: HOLES_HINT,
+  stairs: STAIRS_HINT,
+  rooms: ROOMS_HINT,
+  walls: WALLS_HINT,
+  frames: FRAMES_HINT,
+  decks: DECKS_HINT,
+  areas: AREAS_HINT,
+  bill: BILL_HINT,
+  services: SERVICES_HINT,
+  molds: MOLDS_HINT,
+  therm: THERM_HINT,
+  losses: LOSSES_HINT,
+  fires: FIRES_HINT,
+  plan: PLAN_HINT,
+  inspect: INSPECT_HINT,
+  walks: WALKS_HINT,
+  checks: CHECKS_HINT,
+  cells: CELLS_HINT,
+};
+/** 도면에 넣고 빼는 것들의 안내 */
+export const FLIP_HINTS = {
+  dxfLayers: LAYERS_HINT,
+  dxfDims: DIMS_HINT,
+  dxfInside: INSIDE_HINT,
+  dxfMarks: MARKS_HINT,
+  dxfWalls: WALL_MARKS_HINT,
+  dxfFrames: FRAME_MARKS_HINT,
+  dxfDecks: DECK_MARKS_HINT,
+  dxfStairs: STAIR_MARKS_HINT,
+  dxfInteriors: INTERIOR_MARKS_HINT,
+  dxfWays: WAYS_HINT,
+} as const;

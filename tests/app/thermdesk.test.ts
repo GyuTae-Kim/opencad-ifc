@@ -2,7 +2,7 @@
 /** 열관류율 표의 창(104차 — thermdlg.ts): 진짜 모델 워커로 손으로 적은 집을 열고, 없는 열전도율을 넣고, 표면 열저항을 채우고, 한계와 견주고, 면을 모형에 칠하고 저장한다. 셈은 therm.test.ts */
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { IfcApp, readBytes } from '../../src/app/app';
-import { THERM_HINT } from '../../src/app/hints';
+import { LOSSES_HINT, THERM_HINT } from '../../src/app/hints';
 import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
 import { asViewer, client, Seen3d } from './house';
@@ -20,7 +20,7 @@ beforeAll(async () => {
   app = new IfcApp(document.querySelector<HTMLElement>('#app')!, { client: client(), otherClient: client, viewer: () => asViewer(view) });
   app.mount();
   const walls = [box(0, 0, 5000, 300), box(0, 3700, 5000, 300), box(0, 300, 300, 3400), box(4700, 300, 300, 3400)].map((ring): ThermItem => ({ cls: 'WALL', storey: 0, ring, h: 3000, layers: [['콘크리트', 200], ['단열재', 100]], type: '외벽' }));
-  const text = thermIfc({ storeys: [{ name: '1층', z: 0 }], stuffs: [{ name: '콘크리트', lambda: 2.3 }], items: [...walls, { cls: 'SLAB', storey: 0, ring: box(0, 0, 5000, 4000), z: -200, h: 200, material: '콘크리트' }] });
+  const text = thermIfc({ storeys: [{ name: '1층', z: 0 }], stuffs: [{ name: '콘크리트', lambda: 2.3 }], items: [...walls, { cls: 'SLAB', storey: 0, ring: box(0, 0, 5000, 4000), z: -200, h: 200, material: '콘크리트' }, { cls: 'WALL', storey: 0, ring: box(2400, 300, 200, 3400), h: 3000, layers: [['콘크리트', 200]], type: '칸막이' }, ...[300, 2600].map((x, i): ThermItem => ({ cls: 'SPACE', storey: 0, name: `10${i + 1}`, ring: box(x, 300, 2100, 3400), h: 2800 }))] });
   expect(await app.openFile(new File([text], '집.ifc'), '집.ifc')).toBe(true);
   await until(() => view.ready);
 });
@@ -36,6 +36,7 @@ const press = (label: string): void => [...document.querySelectorAll<HTMLButtonE
 const row = (group: string, label: string): HTMLInputElement => [...[...document.querySelectorAll('.sheet-dlg details')].find((d) => d.querySelector('summary')!.textContent!.startsWith(group))!.querySelectorAll<HTMLElement>('label.field')].find((l) => l.querySelector('span')!.textContent!.startsWith(label))!.querySelector('input')!;
 const enter = (el: HTMLInputElement, v: string): void => {
   el.value = v;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
 };
 
@@ -74,4 +75,32 @@ it('없는 열전도율을 넣으면 평균이 나오고, 한계를 넘은 부�
   expect(row('재료의', '단열재').value).toBe('0.034');
   press('밖에 닿는 면을 모형에 칠해 보기');
   await until(() => !document.querySelector('.sheet-dlg') && document.body.textContent!.includes('칠 지우기'));
+});
+
+it('방마다의 열손실(107차): 온도와 환기를 넣으면 W가 나오고, 방 하나에 다른 온도를 붙이고, 수가 아닌 것은 받지 않는다. 넣은 값은 남는다', async () => {
+  closeMenu();
+  document.querySelector<HTMLButtonElement>('button[aria-label="문서 메뉴"]')!.click();
+  const item = [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === '방마다의 열손실 저장(PDF·DXF·CSV)')!;
+  expect(item.title).toBe(LOSSES_HINT);
+  item.click();
+  await until(() => told().includes('방의 온도와 바깥의 온도를 넣으면 W로 셈합니다.') && !primary().disabled);
+  enter(row('온도와', '방의 온도'), '20');
+  enter(row('온도와', '바깥의 온도'), '-10');
+  enter(row('온도와', '환기 횟수'), '-1');
+  expect(row('온도와', '환기 횟수').getAttribute('aria-invalid')).toBe('true');
+  enter(row('온도와', '환기 횟수'), '0.5');
+  enter(row('온도와', '땅의 온도'), '8');
+  const watts = (): number => Number(/모두 ([\d,]+) W/.exec(told())?.[1]?.replace(/,/g, '') ?? NaN);
+  await until(() => watts() > 0 && !told().includes('땅의 온도를') && !primary().disabled);
+  // 벽 (2.1 × 2 + 3.4) × 2.8 × 2 ÷ 3.1983 × 30, 바닥 7.14 × 2 × 3.8917 × 12, 환기 7.14 × 2.8 × 2 × 0.5 × 0.335 × 30. 지붕은 그리지 않아 모른다
+  const [walls, floor, air] = [((42.56 / (0.17 + 0.2 / 2.3 + 0.1 / 0.034)) * 30), (14.28 / (0.17 + 0.2 / 2.3)) * 12, 14.28 * 2.8 * 0.5 * 0.335 * 30];
+  expect([watts(), told().includes('모르는 면이 있어 합이 확실하지 않은 방이 2개')]).toEqual([Math.round(walls + floor + air), true]);
+  [...document.querySelectorAll<HTMLElement>('.sheet-dlg .leaf-list label.inline')].find((l) => l.textContent!.includes('101'))!.querySelector('input')!.click();
+  const temp = document.querySelector<HTMLInputElement>('.sheet-dlg input[aria-label="붙일 온도(°C)"]')!;
+  enter(temp, '덥게');
+  expect([temp.getAttribute('aria-invalid'), localStorage.getItem('opencad-ifc.roomtemps')]).toEqual(['true', null]);
+  enter(temp, '25');
+  const was = watts();
+  await until(() => watts() > was);
+  expect([JSON.parse(localStorage.getItem('opencad-ifc.heatloss')!), JSON.parse(localStorage.getItem('opencad-ifc.roomtemps')!)[0][1][0].slice(1)]).toEqual([{ inside: 20, outside: -10, change: 0.5, earth: 8 }, ['["1층","101",""]', '25']]);
 });

@@ -52,6 +52,8 @@ export interface ThermHole {
   dir: V3;
   w: number;
   h: number;
+  /** 폭과 높이를 재는 두 방향(107차 — 열손실이 창의 자리를 방의 면에 비춘다) */
+  sides?: readonly [V3, V3];
 }
 /** 유리벽 하나의 삼각형들(아홉 수씩) */
 export type Glass = Float64Array;
@@ -145,8 +147,8 @@ function joined(spans: [number, number][]): number {
   return sum;
 }
 
-/** 부재들 속을 곧게 지나는 셈 */
-class Rays {
+/** 부재들 속을 곧게 지나는 셈. 방마다의 열손실(lossgauge.ts)도 쓴다 */
+export class Rays {
   private readonly solids: { s: Soup; body: number }[];
   constructor(readonly bodies: readonly ThermBody[]) {
     this.solids = bodies.flatMap((b, body) => (b.kind === 'none' ? [] : b.solids.map((s) => ({ s, body }))));

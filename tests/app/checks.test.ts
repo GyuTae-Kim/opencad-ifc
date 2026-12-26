@@ -31,6 +31,8 @@ interface Plot {
   rooms: (Omit<Room, 'no'> & { want: Values })[];
   things: Thing[];
 }
+/** 붙박이(왼쪽 70%)와 여닫이, 위가 붙박이(40%)이고 아래가 미닫이 두 짝(1 : 2). as는 창짝을 적는 꼴 */
+const mixed = (...as: ('own' | 'type' | 'plates')[]): ((y: number) => Plot) => (y) => ({ rooms: [{ ring: box(0, y, 4000, 3000), name: '공부방', want: { light: 30, air: [15 * (0.3 + 0.6 / 3), 15 * (0.3 + 0.6 / 3) + 15.75] } }], things: shell(y, 4000, 3000, [out(y)], [win(1000, y + 3100, { win: { panels: ['SIDEHUNGLEFTHAND', 'FIXEDCASEMENT'], seats: ['RIGHT', 'LEFT'], split: [0.7], ...(as[0] ? { as: as[0] } : {}) } }), win(3000, y + 3100, { win: { panels: ['FIXEDCASEMENT', ...SLIDE], seats: ['TOP', 'LEFT', 'RIGHT'], parts: 'TRIPLE_PANEL_TOP', split: [1 / 3, null, 0.6], ...(as[1] ? { as: as[1] } : {}) } })]) });
 /** 저마다 20 m 떨어진 집들. 넓이는 4 × 3 = 12 m²가 많다 */
 const PLOTS: Record<string, (y: number) => Plot> = {
   // 방의 형상은 2600까지, 윗바닥은 2800: 어느 쪽이 반자인지 모른다
@@ -50,8 +52,10 @@ const PLOTS: Record<string, (y: number) => Plot> = {
   // 나란히 선 두 기둥(틈 1200 · 500 · 600)과, 길이 쪽으로 늘어선 기둥(틈 900, 옆 2000)
   기둥둘: (y) => ({ rooms: [{ ring: box(0, y, 8000, 2900), name: '복도', want: { wide: 1200 } }], things: [...shell(y, 8000, 2900, [out(y)]), ...[1200, 2000].map((d) => ({ cls: 'COLUMN', ring: box(4000, y + d, 300, 300) }))] }),
   기둥줄: (y) => ({ rooms: [{ ring: box(0, y, 14000, 4300), name: '복도', want: { wide: 2000 } }], things: [...shell(y, 14000, 4300, [out(y)]), ...[0, 1, 2, 3, 4, 5, 6].map((i) => ({ cls: 'COLUMN', ring: box(3000 + i * 1200, y + 2000, 300, 300) }))] }),
-  // 붙박이(왼쪽 70%)와 여닫이, 위가 붙박이(40%)이고 아래가 미닫이 두 짝(1 : 2)
-  섞인창: (y) => ({ rooms: [{ ring: box(0, y, 4000, 3000), name: '공부방', want: { light: 30, air: [15 * (0.3 + 0.6 / 3), 15 * (0.3 + 0.6 / 3) + 15.75] } }], things: shell(y, 4000, 3000, [out(y)], [win(1000, y + 3100, { win: { panels: ['SIDEHUNGLEFTHAND', 'FIXEDCASEMENT'], seats: ['RIGHT', 'LEFT'], split: [0.7] } }), win(3000, y + 3100, { win: { panels: ['FIXEDCASEMENT', ...SLIDE], seats: ['TOP', 'LEFT', 'RIGHT'], parts: 'TRIPLE_PANEL_TOP', split: [1 / 3, null, 0.6] } })]) }),
+  섞인창: mixed(),
+  // IFC4.3이 권하는 속성 세트로 적은 것(107차)
+  섞인창세트: mixed('own', 'plates'),
+  섞인창형식: mixed('type', 'type'),
   벽감: (y) => ({ rooms: [{ ring: [[0, y], [8000, y], [8000, y + 1500], [4900, y + 1500], [4900, y + 2100], [4000, y + 2100], [4000, y + 1500], [0, y + 1500]], name: '중복도', want: { wide: 1200 } }], things: [...shell(y, 8000, 2100, [out(y)]), { ring: box(0, y + 1500, 4000, 600) }, { ring: box(4900, y + 1500, 3100, 600) }, { cls: 'COLUMN', ring: box(6000, y + 1200, 300, 300) }] }),
   // 벽의 가운데 선까지 그린 방: 넓이는 그 윤곽의 것이고 높이와 폭은 벽 안쪽이다
   중심선: (y) => ({ rooms: [{ ring: box(-100, y - 100, 4200, 3200), h: 2800, name: '서재', want: { light: (1.8 / 13.44) * 100, low: 2400, mean: 2400, wide: 3000 } }], things: [...shell(y, 4000, 3000, [out(y)], [win(2000, y + 3100)]), ceiling(0, y, 4000, 3000, 2400)] }),

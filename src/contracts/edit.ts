@@ -25,6 +25,8 @@ export type EditCommand =
   | { c: 'unclassify'; targets: ExpressId[]; ref: ExpressId }
   /** 표에서 고친 속성들을 한 번에(105차 — src/ifc/write/cellwrite.ts) */
   | { c: 'cells'; targets: ExpressId[]; changes: CellChange[] }
+  /** 방마다의 방화구획을 파일의 존으로(107차 — src/ifc/write/zonewrite.ts). name이 없으면 방화구획에서 뺀다 */
+  | { c: 'zones'; targets: ExpressId[]; rooms: { id: ExpressId; name?: string }[] }
   /** 공정표의 일들을 파일의 일로(103차 — src/ifc/write/taskwrite.ts). 이 앱이 앞에 적은 것이 있으면 그것을 고친다. 날은 1970-01-01부터 센 수, made는 적는 날, rest.week의 0은 월요일 */
   | { c: 'schedule'; targets: ExpressId[]; name: string; made: number; tasks: TaskWrite[]; rest?: CalendarWrite; calendars?: CalendarWrite[] };
 /** 파일에 적을 달력 하나(103차). work는 쉬는 요일이어도 일하는 날들(104차) */

@@ -171,6 +171,12 @@ export class Marks {
   }
   /** 적는다. 앞의 것과 같으면 그대로 두고 null */
   write(key: string, to: Edits, how: { face: Face; sig?: Sig; by?: string; at: string }): Mark | null {
+    const mark = this.make(key, to, how);
+    if (mark) this.take([mark]);
+    return mark;
+  }
+  /** 적을 표시를 짓기만 한다. 여럿을 한 걸음으로 넣을 때(take) 쓴다 */
+  make(key: string, to: Edits, how: { face: Face; sig?: Sig; by?: string; at: string }): Mark | null {
     const old = this.of.get(key);
     const said: Said = { answers: old?.answers ?? [], photos: old?.photos ?? [], ...(old?.verdict ? { verdict: old.verdict } : {}), ...(old?.memo ? { memo: old.memo } : {}), ...(old?.part ? { part: old.part } : {}) };
     const next = tidy({ ...said, ...to } as Said);
@@ -179,7 +185,6 @@ export class Marks {
     const seen = 'verdict' in to || 'answers' in to || !old?.sig;
     const mark: Mark = { key, id: newName(), was: old ? [...old.was, old.id] : [], ...next, at: how.at, ...(how.by ? { by: how.by } : {}), ...((sig) => (sig ? { sig } : {}))(seen ? how.sig : old.sig), face: how.face };
     Object.assign(mark, logged(old, mark));
-    this.take([mark]);
     return mark;
   }
   /** 바뀐 부재를 다시 보고 앞의 결과가 그대로라고 한다: 적은 것은 같아도 그때의 꼴이 새것이 된다 */

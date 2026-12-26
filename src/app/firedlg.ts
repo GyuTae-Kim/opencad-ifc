@@ -1,9 +1,11 @@
 /**
  * 「방화구획도 저장(PDF·DXF·CSV)」의 창(106차). 누를 때 나눠 받는다. 창은 boarddlg.ts, 모으는 것은 firejobs.ts, 셈은 firegauge.ts, 표와 그림은 firesheet.ts, 넣은 값은 firebook.ts.
  * 등급의 글을 어떻게 읽었는지 보이고 고치게 한다. 방에 구획의 이름을 붙이면 그 구획선의 벽에 등급을 파일에 적을 수 있다. 뚫린 데를 누르면 그 층의 평면에서 자리를 보고, 모두 이슈(BCF)로 보낼 수 있다
+ * 107차: 구획의 이름을 파일의 존(IfcZone)으로 적고, 뚫린 데를 현장 점검의 표시로 보낸다(firesend.ts)
  */
 import type { ExpressId, ModelIndexData } from '../contracts';
 import { groupPanel } from './areadlg';
+import { nameKey } from './areagroups';
 import type { NewIssue } from './bcfview';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import { lineAt } from './checkdlg';
@@ -17,6 +19,7 @@ import { fmtCount, readNumber } from './format';
 import { placeBoard } from './joinerydlg';
 import { fileOf } from './plancut';
 import { uiText } from './screen';
+import { projectOf } from './seats';
 import { Sheet } from './sheet';
 
 const TAIL = 'fire-compartments';
@@ -75,6 +78,10 @@ interface Tools {
   solve(set: FireSet): Promise<FireBoard | null>;
   show?: ((l: FireLine) => void) | undefined;
   issue?: (() => Promise<string>) | undefined;
+  /** 현장 점검에 적는다 */
+  inspect(): Promise<string[]>;
+  /** 구획의 이름을 파일에 적는다. left는 파일에 적힌 것과 이름이 다른 방의 수 */
+  zone?: { left(): number; run(): Promise<void> } | undefined;
   /** 구획선의 벽들에 등급을 적는다. 적을 벽의 수가 0이면 단추를 끈다 */
   write?: ((text: string, ids: readonly ExpressId[]) => Promise<void>) | undefined;
   groups: HTMLElement;
@@ -91,6 +98,8 @@ class FireDesk {
   private readonly rate = h('input', { type: 'text', autocomplete: 'off', placeholder: 'EI 60', 'aria-label': '적을 등급' });
   private readonly put = h('button', { type: 'button', class: 'mini' });
   private readonly send = h('button', { type: 'button', class: 'mini' }, '뚫린 데를 이슈로 보내기');
+  private readonly visit = h('button', { type: 'button', class: 'mini' }, '뚫린 데를 현장 점검으로 보내기');
+  private readonly zone = h('button', { type: 'button', class: 'mini' });
   constructor(
     private board: FireBoard,
     private readonly set: FireSet,
@@ -111,9 +120,15 @@ class FireDesk {
       this.put.disabled = true;
       this.to.write!(text, ids).catch(() => this.paint());
     });
-    this.send.addEventListener('click', () => {
-      this.send.disabled = true;
-      void this.to.issue!().then((s) => (this.told.textContent = uiText(s)), () => (this.told.textContent = uiText('이슈로 보내지 못했습니다.'))).then(() => this.paint());
+    const sends = (button: HTMLButtonElement, run: () => Promise<string[]>, failed: string): void => button.addEventListener('click', () => {
+      button.disabled = true;
+      void run().catch(() => [failed]).then((l) => (this.told.replaceChildren(...l.flatMap((s, i) => [...(i ? [' '] : []), h('span', {}, s)])), this.paint()));
+    });
+    sends(this.send, async () => [await this.to.issue!()], '이슈로 보내지 못했습니다.');
+    sends(this.visit, () => this.to.inspect(), '현장 점검으로 보내지 못했습니다.');
+    this.zone.addEventListener('click', () => {
+      this.zone.disabled = true;
+      this.to.zone!.run().catch(() => this.paint());
     });
     this.el.append(
       h('details', { class: 'groups', ...(board.counts.unread ? { open: '' } : {}) }, h('summary', {}, '등급의 글을 읽는 법', ' ', data('min')), h('p', { class: 'hint' }, '파일에 적힌 등급의 글마다 몇 분으로 읽었는지 흐리게 보입니다. 다르면 분을 넣고, 등급이 없다는 글이면 0을 넣으세요. 값은 이 브라우저에만 저장하고, 다른 파일에서도 씁니다.'), this.texts),
@@ -123,8 +138,9 @@ class FireDesk {
         this.field(h('span', {}, '구획 하나의 넓이(이하)'), () => set.area, (v) => this.give('area', v), 'm²')),
       h('label', { class: 'inline' }, slabs, h('span', {}, '바닥판에 등급이 없어도 층은 나뉜 것으로 보기'))),
       to.groups,
+      ...(to.zone ? [h('details', { class: 'groups' }, h('summary', {}, '구획의 이름을 파일에 적기'), h('p', { class: 'hint' }, '이름마다 방화구획의 존(IfcZone)을 두고 방을 넣습니다. 다른 기기와 다른 프로그램에서도 보입니다. 이름을 뗀 방은 존에서 뺍니다. IFC로 저장하면 파일에 들어가고, 「되돌리기」로 무를 수 있습니다.'), h('div', { class: 'acts' }, this.zone))] : []),
       ...(to.write ? [h('details', { class: 'groups' }, h('summary', {}, '구획선의 벽에 등급 적기'), h('p', { class: 'hint' }, '구획선에 있는데 등급이 적히지 않은 벽에 한 번에 적습니다. 벽마다 다른 등급은 「속성 표 내고 넣기」로 넣으세요. IFC로 저장하면 파일에 들어가고, 「되돌리기」로 무를 수 있습니다.'), h('div', { class: 'acts' }, this.rate, this.put))] : []),
-      h('details', { class: 'groups', open: '' }, h('summary', {}, '구획의 뚫린 데'), ...(to.show ? [h('p', { class: 'hint' }, '줄을 누르면 이 창을 닫고 그 층의 평면에서 자리를 보입니다.')] : []), this.none, this.lines, ...(to.issue ? [h('div', { class: 'acts' }, this.send)] : [])),
+      h('details', { class: 'groups', open: '' }, h('summary', {}, '구획의 뚫린 데'), ...(to.show ? [h('p', { class: 'hint' }, '줄을 누르면 이 창을 닫고 그 층의 평면에서 자리를 보입니다.')] : []), this.none, this.lines, h('div', { class: 'acts' }, ...(to.issue ? [this.send] : []), this.visit)),
       this.told,
     );
     this.paint();
@@ -178,7 +194,10 @@ class FireDesk {
     const walls = to.write ? bareWalls(board).length : 0;
     this.put.replaceChildren(`벽 ${fmtCount(walls)}개에 적기`);
     this.put.disabled = !walls || !this.rate.value.trim();
-    this.send.disabled = !board.lines.length;
+    this.send.disabled = this.visit.disabled = !board.lines.length;
+    const left = to.zone?.left() ?? 0;
+    this.zone.replaceChildren(left ? `방 ${fmtCount(left)}개의 구획을 적기` : '파일에 적힌 것과 같습니다');
+    this.zone.disabled = !left;
     this.none.hidden = board.lines.length > 0;
     this.lines.replaceChildren(...board.lines.map((l) => {
       const { no, b, floor } = l;
@@ -209,6 +228,9 @@ export function saveFires(app: BoardApp): void {
       const groups = await fireGroups(host, first!.site);
       const storeys = new Set(app.index.storeys.map((s) => s.id));
       let { board } = made;
+      const { zoned } = first!.site;
+      /** 파일에 적힌 것과 구획의 이름이 다른 방들(처음 연 파일의 것) */
+      const moved = (): { id: ExpressId; name?: string }[] => groups.rooms.flatMap(({ id }) => ((name) => (fileOf(id) || nameKey(name ?? '') === nameKey(zoned.get(id) ?? '') ? [] : [{ id, ...(name ? { name } : {}) }]))(groups.of.get(id)));
       let turn = 0;
       return {
         ...made,
@@ -240,6 +262,32 @@ export function saveFires(app: BoardApp): void {
               const n = await app.issues!(issuesOf(board, new Map(ids.map((id, i) => [id, got[i] ?? ''])), app.index.shift), '');
               return n ? `뚫린 데 ${fmtCount(n)}곳을 새 이슈로 적었습니다. 「이슈」 탭에서 BCF 파일로 저장하세요.` : '모두 이미 이슈로 적혀 있습니다.';
             }),
+            inspect: async () => {
+              const [{ sendFires }, { inspectSite }, { Inspection }] = await Promise.all([import('./firesend'), import('./inspectjobs'), import('./inspectwork')]);
+              const ask = (ids: Uint32Array): Promise<string[]> => host.client.query<string[]>({ q: 'guids', ids });
+              const site = await inspectSite(host, stopped, counted);
+              if (!site) throw new Error('inspect');
+              const ids = [...new Set(board.lines.flatMap((l) => l.b.ids))].filter((id) => id && !fileOf(id));
+              const guids = ids.length ? await ask(Uint32Array.from(ids)) : [];
+              const own = await Inspection.open(host, site, await projectOf(host.index, ask), app.name);
+              const { put, same, lost, past, saved } = await sendFires(board, own, new Map(ids.map((id, i) => [id, guids[i] ?? ''])));
+              return [
+                put ? `뚫린 데 ${fmtCount(put)}곳을 현장 점검에 적었습니다. 「현장 점검」에서 부재의 구획으로 보입니다.` : same ? '모두 이미 현장 점검에 적혀 있습니다.' : '현장 점검에 적을 자리가 없습니다.',
+                ...(put && same ? [`${fmtCount(same)}곳은 이미 적혀 있습니다.`] : []),
+                ...(lost ? [`${fmtCount(lost)}곳은 겹친 파일의 것이거나 붙일 부재가 없어 적지 못했습니다.`] : []),
+                ...(past ? [`앞에 보낸 ${fmtCount(past)}곳은 이제 뚫린 데가 아닙니다. 적은 것은 그대로 두었습니다.`] : []),
+                ...(saved ? [] : ['이 기기에 저장하지 못했습니다. 「현장 점검」에서 표시를 파일로 저장하세요.']),
+              ];
+            },
+            zone: app.edit && {
+              left: () => moved().length,
+              run: async () => {
+                const rooms = moved();
+                await app.edit!({ c: 'zones', targets: rooms.map((r) => r.id), rooms });
+                app.notify('info', `방 ${fmtCount(rooms.length)}개의 방화구획을 적었습니다. IFC로 저장하면 파일에 들어가고, 「되돌리기」로 무를 수 있습니다.`);
+                close();
+              },
+            },
             write: app.edit && (async (text, ids) => {
               await app.edit!({ c: 'cells', targets: [...ids], changes: [{ path: { set: 'Pset_WallCommon', prop: 'FireRating' }, value: text, type: 'IFCLABEL', ids: [...ids], at: ids.map(() => 0) }] });
               app.notify('info', `벽 ${fmtCount(ids.length)}개에 등급을 적었습니다. IFC로 저장하면 파일에 들어가고, 「되돌리기」로 무를 수 있습니다.`);

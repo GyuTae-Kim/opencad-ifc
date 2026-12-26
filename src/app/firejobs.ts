@@ -31,6 +31,8 @@ export interface FireSite {
   /** 요소의 이름과 클래스 */
   whom(id: ExpressId): { name: string; cls: string };
   boxOf(id: ExpressId): ArrayLike<number> | undefined;
+  /** 파일의 방화구획(IfcZone — 107차)에 든 방과 그 이름 */
+  zoned: ReadonlyMap<ExpressId, string>;
   /** 형상이 없어 넣지 못한 방의 수, 밖의 공간이라 넣지 않은 방의 수 */
   bare: number;
   outside: number;
@@ -155,6 +157,7 @@ export async function fireSite(host: CutHost, stopped: () => boolean, counted: C
     texts,
     floors: floorsBy(host, over).all,
     whom: (id) => (id ? ((t, n) => (n >= 0 ? { name: t.label(n), cls: t.className(n) } : { name: `#${ownId(id)}`, cls: '' }))(...nodeOf(id)) : { name: '', cls: '' }),
+    zoned: new Map(facts.flatMap((l, f) => (l?.zones ?? []).flatMap((z) => z.rooms.map((r) => [drawnId(f, r), z.name] as const)))),
     boxOf: (id) => scene.products.get(id)?.bbox ?? shapes.get(id)?.bbox ?? undefined,
     bare: inside.length - kept.length,
     outside: found.rooms.length - inside.length,
@@ -163,8 +166,8 @@ export async function fireSite(host: CutHost, stopped: () => boolean, counted: C
   };
 }
 
-/** 사용자가 방에 붙인 구획의 이름들. 넓이의 묶음(91차)처럼 이 브라우저에 둔다 */
-export const fireGroups = (host: CutHost, site: FireSite): Promise<RoomGroups> => RoomGroups.of(host, site.rooms.map(({ room, area }) => ({ id: room.id, floor: room.floor?.name ?? '', number: room.fact.number, name: room.fact.name, area })), 'opencad-ifc.firerooms');
+/** 사용자가 방에 붙인 구획의 이름들. 넓이의 묶음(91차)처럼 이 브라우저에 둔다. 붙인 것이 없으면 파일의 방화구획(IfcZone)에 적힌 이름이다(107차) */
+export const fireGroups = (host: CutHost, site: FireSite): Promise<RoomGroups> => RoomGroups.of(host, site.rooms.map(({ room, area }) => ({ id: room.id, floor: room.floor?.name ?? '', number: room.fact.number, name: room.fact.name, area })), 'opencad-ifc.firerooms', site.zoned);
 
 /** 글을 읽고 구획을 짓는다. 도형을 셈하지 못했거나 그만두었으면 null */
 export async function fireOf(site: FireSite, set: FireSet, names: ReadonlyMap<ExpressId, string>, stopped: () => boolean): Promise<FireFound | null> {

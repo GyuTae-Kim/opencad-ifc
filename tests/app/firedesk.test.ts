@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** 방화구획도의 창(106차 — firedlg.ts): 읽지 못한 등급에 분을 넣고, 방에 구획의 이름을 붙이고, 그 구획선의 벽에 등급을 적고, 뚫린 데의 자리를 본다. 셈은 fires.test.ts */
+/** 방화구획도의 창(106차 — firedlg.ts): 읽지 못한 등급에 분을 넣고, 방에 구획의 이름을 붙이고, 그 구획선의 벽에 등급을 적고, 뚫린 데를 현장 점검으로 보내고, 구획의 이름을 파일의 존으로 적고(107차), 뚫린 데의 자리를 본다. 셈은 fires.test.ts */
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { IfcApp } from '../../src/app/app';
 import { FIRES_HINT } from '../../src/app/hints';
@@ -70,6 +70,17 @@ it('읽지 못한 등급에 분을 넣으면 문이 낮은 것을 찾고, 구획
 
   await open();
   expect(rows().map((r) => [r.includes('D1'), r.includes('P2')])).toEqual([[true, false]]);
+  // 현장 점검으로 보낸다(107차). 다시 눌러도 늘지 않는다
+  button('뚫린 데를 현장 점검으로 보내기').click();
+  await until(() => document.querySelector('.sheet-dlg')!.textContent!.includes('뚫린 데 1곳을 현장 점검에 적었습니다.'));
+  button('뚫린 데를 현장 점검으로 보내기').click();
+  await until(() => document.querySelector('.sheet-dlg')!.textContent!.includes('모두 이미 현장 점검에 적혀 있습니다.'));
+  // 구획의 이름을 파일의 존으로. 이 브라우저의 것을 지워도 파일에서 읽는다
+  button('방 2개의 구획을 적기').click();
+  await until(() => !document.querySelector('.sheet-dlg') && document.body.textContent!.includes('방 2개의 방화구획을 적었습니다.'));
+  localStorage.removeItem('opencad-ifc.firerooms');
+  await open();
+  expect([[...document.querySelectorAll('.sheet-dlg .group-of')].map((m) => m.textContent), button('파일에 적힌 것과 같습니다').disabled]).toEqual([['', '가', '나'], true]);
   document.querySelector<HTMLButtonElement>('.sheet-dlg .walk-row')!.click();
   await until(() => !document.querySelector('.sheet-dlg') && document.body.textContent!.includes('자리 지우기'));
 });

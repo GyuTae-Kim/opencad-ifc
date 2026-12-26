@@ -6,12 +6,16 @@ import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { minutesOf, type FireSet } from '../../src/app/firebook';
 import { bareWalls, firesMade, issuesOf } from '../../src/app/firedlg';
 import { fireOf, fireSite, type FireFound, type FireSite } from '../../src/app/firejobs';
+import { sendFires } from '../../src/app/firesend';
 import { FIRE_PEN, type FireBoard } from '../../src/app/firesheet';
+import { inspectSite } from '../../src/app/inspectjobs';
+import { Inspection } from '../../src/app/inspectwork';
 import { toEnd } from '../../src/app/plancut';
 import { compareTable } from '../../src/app/revise';
 import type { Revision } from '../../src/app/revision';
 import { formOf } from '../../src/app/setform';
 import { Visibility } from '../../src/app/visibility';
+import { type P2 } from './areaifc';
 import { box, fireIfc, type FireOpts, type FireThing } from './firehouse';
 import { opened, type Opened } from './modelcheck';
 
@@ -104,6 +108,22 @@ describe('파일에서 방화구획을', () => {
     await own.o.c.undo();
     expect(told(again).filter((s) => s.startsWith('bare'))).toEqual([]);
   });
+  it('현장 점검으로 보내면 그 부재의 구획이 되고, 다시 보내도 늘지 않고, 한 번에 되돌린다', async () => {
+    const counted = new Counted(own.host);
+    const site = (await inspectSite(own.host, no, counted))!;
+    const desk = await Inspection.open(own.host, site, 'fires', '집.ifc');
+    const guids = new Map([...found.site.solids.map((s) => [s.id, `g${s.id}`] as const)]);
+    const send = () => sendFires(made(), desk, guids);
+    const first = await send();
+    const parts = site.elements.flatMap((e) => desk.stand.of(e).pieces.map((p) => `${e.name}: ${p.mark.part!.name} [${p.state}] ${p.mark.memo!.split('\n')[1]}`)).sort();
+    const again = await send();
+    desk.undo();
+    expect([first, again, parts, desk.marks.parts(site.elements.find((e) => e.name === 'D1')!.key).length]).toEqual([
+      { put: 7, same: 0, lost: 0, past: 0, saved: true }, { put: 0, same: 7, lost: 0, past: 0, saved: true },
+      ['D1: 구획선의 문 [none] EI2 30-C5 (30분) · 필요한 등급 60분', 'P1: 배관과 덕트의 관통 · 관 [none] 채움이 적혀 있지 않음 · 100 × 100', 'P1: 벽 사이의 틈 [none] 폭 50', 'P2: 막지 않은 개구부 · 개구부 [none] 900 × 2100', 'P2: 윗바닥에 닿지 않는 벽 [none] 못 미친 높이 300', 'W1: 구획선의 창 [none] 등급이 적히지 않음 · 필요한 등급 60분', '판: 바닥의 구멍 [none] 400 × 300 · 0.12 m²'],
+      0,
+    ]);
+  });
   it('표와 그림과 CSV와 이슈가 같은 것을 말하고, 넣은 값은 틀에 남는다', () => {
     const board = made();
     const [page] = toEnd(board.lay(FIRE_PEN, { w: board.width(FIRE_PEN), h: Infinity }))!;
@@ -115,7 +135,7 @@ describe('파일에서 방화구획을', () => {
     const issues = issuesOf(board, new Map(found.site.solids.map((s) => [s.id, 'g'])), own.o.index.shift);
     const door = issues.find((x) => x.title.includes('D1'))!;
     expect([issues.length, door.title, door.description.split('\n')[1], door.box.map((v) => Math.round(v * 1e3))]).toEqual([7, '방화구획 · 구획선의 문 · D1 · 1층', 'EI2 30-C5 (30분) · 필요한 등급 60분', [3600, 950, 550, 4600, 1950, 1550]]);
-    expect(formOf({ name: '틀', plans: [], sides: [], cuts: [], tables: ['fires'], ticks: [], fire: { leaf: 30, wall: 'x', texts: { 갑종: 60 }, area: -1 } })?.fire).toEqual({ texts: { 갑종: 60 }, leaf: 30 });
+    expect(formOf({ name: '틀', plans: [], sides: [], cuts: [], tables: ['fires'], ticks: [], fire: { leaf: 30, wall: 'x', texts: { 갑종: 60 }, area: -1 }, compartments: [['["1층","101",""]', 'A'], ['x', 'B'], ['["1층","102",""]', ' ']] })).toMatchObject({ fire: { texts: { 갑종: 60 }, leaf: 30 }, compartments: [['["1층","101",""]', 'A']] });
   });
 });
 
@@ -127,6 +147,44 @@ it('앞 판과 견주면 새로 뚫린 데와 막힌 데와 방이 달라진 구
     ['구획의 뚫린 데', ['더해진 것: 배관과 덕트의 관통', '더해진 것: 윗바닥에 닿지 않는 벽']],
     ['방화구획', ['더해진 것: 101, 201, 202, 203 48 m²', '빠진 것: 101, 201 24 m²', '빠진 것: 202, 203 24 m²']],
   ]);
+});
+
+describe('벽들의 사이와 구획의 이름과 현장 점검', () => {
+  /** 저마다 12 m 떨어진 집들: 남쪽 방 S와 북쪽 방 N은 네모이고, 그 사이에 나란한 벽이 둘. deep은 두 방의 사이 */
+  const plots: [name: string, walls: P2[][], deep?: number][] = [
+    ['엇갈림', [box(0, 3000, 2100, 200), box(1900, 3300, 2100, 200)]],
+    ['마개', [box(0, 3000, 2100, 200), box(1900, 3300, 2100, 200), box(1950, 3200, 100, 100)]],
+    ['두겹', [box(0, 3000, 4000, 200), box(0, 3300, 4000, 200)]],
+    ['한쪽', [box(0, 3000, 4000, 200), box(1900, 3300, 2100, 200)]],
+    ['꺾임', [box(0, 3000, 2700, 200), box(1900, 3800, 2100, 200)], 1000],
+  ];
+  const at = (ring: readonly P2[], y: number): P2[] => ring.map(([a, b]) => [a, b + y]);
+  const things = plots.flatMap(([name, walls, deep = 500], i): FireThing[] => {
+    const wall = (ring: P2[], more: Partial<FireThing> = {}): FireThing => ({ cls: 'WALL', storey: 0, name: `${name}벽`, ring: at(ring, i * 12_000), ...more });
+    const room = (no: string, y: number): FireThing => ({ cls: 'SPACE', storey: 0, name: `${name}${no}`, ring: at(box(0, y, 4000, 3000), i * 12_000), h: 2700 });
+    return [wall(box(-200, -200, 4400, 200)), wall(box(-200, 6000 + deep, 4400, 200)), wall(box(-200, 0, 200, 6000 + deep)), wall(box(4000, 0, 200, 6000 + deep)), room('S', 0), room('N', 3000 + deep), ...walls.map((r) => wall(r, { rate: 'EI 60' }))];
+  });
+  let own: Site;
+  beforeAll(async () => {
+    own = await siteOf([{ name: '1층', z: 0 }], things, { turn: 20, at: [90_000, 40_000, 0] });
+  });
+  it('엇갈려 겹친 두 벽의 사이로 돌아 나가는 데를 찾는다. 막히거나 한쪽으로만 열린 것은 아니고, 0.5 m 넘게 트였으면 한 구획이다', async () => {
+    const lines = told(await solve(own));
+    expect([lines.filter((l) => !l.startsWith('구획')), lines.filter((l) => l.includes('+'))]).toEqual([['gap 엇갈림N|엇갈림S 100', '열림 꺾임벽 꺾임S>꺾임N open', '열림 꺾임벽 꺾임S>꺾임N open'], ['구획 꺾임N+꺾임S 24.0']]);
+  });
+  it('구획의 이름을 존으로 적으면 다시 읽히고, 뗀 방은 빠지고, 빈 존은 지운다', async () => {
+    const id = (no: string): number => own.site.rooms.find((r) => r.room.fact.number === no)!.room.id;
+    const zoned = async (): Promise<string[]> => [...(await fireSite(own.host, no, new Counted(own.host)))!.zoned].map(([r, name]) => `${own.site.rooms.find((x) => x.room.id === r)!.room.fact.number} ${name}`).sort();
+    const put = (rooms: { id: number; name?: string }[]) => own.o.c.edit({ c: 'zones', targets: rooms.map((r) => r.id), rooms });
+    await put([{ id: id('두겹S'), name: 'A 구획' }, { id: id('두겹N'), name: 'A  구획' }, { id: id('마개S'), name: 'B' }]);
+    const first = await zoned();
+    const groups = await new Counted(own.host).fireRooms(no);
+    await put([{ id: id('두겹S'), name: 'B' }, { id: id('두겹N') }]);
+    const again = await zoned();
+    await own.o.c.undo();
+    await own.o.c.undo();
+    expect([first, groups!.spots().length, again, await zoned()]).toEqual([['두겹N A 구획', '두겹S A 구획', '마개S B'], 3, ['두겹S B', '마개S B'], []]);
+  });
 });
 
 it('한 토막만 등급이 없는 벽은 구획을 잇고, 어디로 이어지는지 말한다. 벽선의 기둥은 잇지 않는다', async () => {

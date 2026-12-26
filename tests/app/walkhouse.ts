@@ -19,7 +19,7 @@ export interface Hole {
   exit?: boolean;
   outer?: boolean;
   /** 문이 아니라 창(97차): 온 넓이에 견준 유리의 몫과, 창짝마다의 여는 방식(타입에 적는다) */
-  win?: { glazed?: number; panels?: readonly string[]; /** 짝마다의 자리, 나눈 꼴, 나누는 선의 자리(106차 — 세로 틀 둘, 가로 틀 둘) */ seats?: readonly string[]; parts?: string; split?: readonly (number | null)[] };
+  win?: { glazed?: number; panels?: readonly string[]; /** 짝마다의 자리, 나눈 꼴, 나누는 선의 자리(106차 — 세로 틀 둘, 가로 틀 둘) */ seats?: readonly string[]; parts?: string; split?: readonly (number | null)[]; /** 창짝을 속성 세트로(107차 — IFC4.3): 창에, 형식에, 판마다 */ as?: 'own' | 'type' | 'plates' };
   /** 문의 유리의 몫 */
   glazed?: number;
 }
@@ -106,7 +106,18 @@ export function walkIfc(levels: readonly Level[], { unit = 'mm', turn = 0, at = 
           add(`IFCRELFILLSELEMENT(${id()},$,$,$,${hole},${win})`);
           props(win, 'Pset_WindowCommon', { IsExternal: o.outer });
           ratio(win, 'Pset_WindowCommon', o.win.glazed);
-          if (o.win.panels) add(`IFCRELDEFINESBYTYPE(${id()},$,$,$,(${win}),${add(`IFCWINDOWTYPE(${id()},$,${text(o.name ?? '')},$,$,(${[...o.win.panels.map((p, i) => add(`IFCWINDOWPANELPROPERTIES(${id()},$,$,$,.${p}.,.${o.win!.seats?.[i] ?? 'NOTDEFINED'}.,$,$,$)`)), ...(o.win.split ? [add(`IFCWINDOWLININGPROPERTIES(${id()},$,$,$,$,$,$,$,${[2, 3, 0, 1].map((k) => ((v) => (v == null ? '$' : t.R(v)))(o.win!.split![k]))},$,$,$,$)`)] : [])]}),$,$,$,.WINDOW.,${o.win.parts ? `.${o.win.parts}.` : o.win.panels.length === 1 ? '.SINGLE_PANEL.' : o.win.panels.length === 2 ? '.DOUBLE_PANEL_VERTICAL.' : '.NOTDEFINED.'},$,$)`)})`);
+          if (o.win.panels && o.win.as) {
+            // IFC4.3의 꼴: 창짝마다 속성 세트 하나. 창에, 형식에, 또는 창을 이루는 판마다
+            const { as, panels, seats, split, parts } = o.win;
+            const word = (name: string, v: string): string => add(`IFCPROPERTYENUMERATEDVALUE('${name}',$,(IFCLABEL('${v}')),$)`);
+            const sets = panels.map((p, i) => add(`IFCPROPERTYSET(${id()},$,'Pset_WindowPanelProperties',$,(${word('OperationType', p)}${seats ? `,${word('PanelPosition', seats[i]!)}` : ''}))`));
+            const lining = split ? [add(`IFCPROPERTYSET(${id()},$,'Pset_WindowLiningProperties',$,(${split.flatMap((v, k) => (v == null ? [] : [add(`IFCPROPERTYSINGLEVALUE('${['FirstMullionOffset', 'SecondMullionOffset', 'FirstTransomOffset'][k]}',$,IFCNORMALISEDRATIOMEASURE(${t.R(v)}),$)`)]))}))`)] : [];
+            const bind = (to: string, s: string): string => add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${to}),${s})`);
+            if (as !== 'type') for (const s of lining) bind(win, s);
+            if (as === 'own') for (const s of sets) bind(win, s);
+            if (as === 'plates') add(`IFCRELAGGREGATES(${id()},$,$,$,${win},(${sets.map((s) => ((own) => (bind(own, s), own))(add(`IFCPLATE(${id()},$,$,$,$,${local(axis, place([0, 0, 0]))},$,$,$)`)))}))`);
+            add(`IFCRELDEFINESBYTYPE(${id()},$,$,$,(${win}),${add(`IFCWINDOWTYPE(${id()},$,${text(o.name ?? '')},$,$,${as === 'type' ? `(${[...sets, ...lining]})` : '$'},$,$,$,.WINDOW.,.${parts ?? 'DOUBLE_PANEL_VERTICAL'}.,$,$)`)})`);
+          } else if (o.win.panels) add(`IFCRELDEFINESBYTYPE(${id()},$,$,$,(${win}),${add(`IFCWINDOWTYPE(${id()},$,${text(o.name ?? '')},$,$,(${[...o.win.panels.map((p, i) => add(`IFCWINDOWPANELPROPERTIES(${id()},$,$,$,.${p}.,.${o.win!.seats?.[i] ?? 'NOTDEFINED'}.,$,$,$)`)), ...(o.win.split ? [add(`IFCWINDOWLININGPROPERTIES(${id()},$,$,$,$,$,$,$,${[2, 3, 0, 1].map((k) => ((v) => (v == null ? '$' : t.R(v)))(o.win!.split![k]))},$,$,$,$)`)] : [])]}),$,$,$,.WINDOW.,${o.win.parts ? `.${o.win.parts}.` : o.win.panels.length === 1 ? '.SINGLE_PANEL.' : o.win.panels.length === 2 ? '.DOUBLE_PANEL_VERTICAL.' : '.NOTDEFINED.'},$,$)`)})`);
           kids.push(win);
           continue;
         }

@@ -9,17 +9,19 @@
  * - 나가는 문(96차 — 「Pset_DoorCommon」, IFC4.3에서 읽음): FireExit는 불이 났을 때 나가는 데로 쓰는 것인지, IsExternal은 바깥에 쓰는 것인지다. 지나는 폭의 속성은 이 세트에 없다
  * - 유리와 여는 넓이(97차 설계 점검표 — 「Pset_WindowCommon」과 「IfcWindowPanelOperationEnum」, IFC4.3에서 읽음): GlazingAreaFraction은 끼운 것의 온 넓이에 견준 유리의 몫이다(1보다 크면 읽지 않는다 — 백분율로 적은 것인지 알 수 없다).
  *   창짝마다의 방식에서 여는 몫을 준다: 경첩이나 축으로 여는 것과 떼어 내는 것은 그 짝의 온 넓이, FIXEDCASEMENT는 0, 미닫이는 곁의 짝에 겹치는 만큼이다(windowshare.ts — 106차. 전에는 섞인 창과 세 짝 미닫이는 모른다고 했다)
+ * - IFC4.3의 창짝(107차 — 「Pset_WindowPanelProperties」 · 「Pset_WindowLiningProperties」, IFC4.3.2에서 읽음): 창짝의 여는 방식(OperationType)과 자리(PanelPosition), 나누는 선의 자리를 속성 세트로 적는다. IfcWindowPanelProperties를 갈음하고, 창과 형식, 창을 이루는 판(IfcPlate)에 단다. 형식의 것은 요소에 단 같은 이름의 세트가 덮는다.
+ *   짝이 여럿일 때 어떻게 적는지는 명세에 없다. 결정(2026-12-27): 이름이 같은 세트마다 한 짝, 판마다 한 짝, 한 속성에 값이 여럿이면 차례대로 한 짝씩으로 읽는다. 두 꼴이 다 있으면 앞의 것(IfcWindowPanelProperties)을 쓴다
  * - 개구부 하나에 둘 넘게 끼웠으면(문과 옆 창) 그 크기는 어느 것의 것도 아니라 주지 않는다. 다른 문이나 창을 이루는 부품인 문과 창은 따로 세지 않는다
  */
 import type { EntityStore, ExpressId, Joinery, JoineryList } from '../../contracts';
 import { shapeSamples } from '../compare';
 import type { GeomOptions } from '../geom';
 import { enumOf, kindOf, leftShare } from './plansymbols';
-import { propEntry, typeSetIds } from './psets';
+import { parsedSet, propEntry, psetIndex, typeSetIds, type ParsedSet } from './psets';
 import { wholeOf } from './spatial';
 import { typeObjectOf } from './types';
-import { attr, idsOf, isA, nameOf, numOf, ref, textAttr } from './util';
-import { openShare, SPLITS } from './windowshare';
+import { attr, idsOf, isA, nameOf, numOf, ref, refs, textAttr } from './util';
+import { openShare, SPLITS, type Pane } from './windowshare';
 
 /** 원 한 바퀴의 토막(맨 위 주석) */
 const ROUND = 720;
@@ -80,6 +82,23 @@ export function wallHoles(store: EntityStore, geom: GeomOptions, ids: Iterable<E
   return own.flatMap(({ id }, i) => (made[i] && !upright(made[i]) ? [{ id, points: made[i] }] : []));
 }
 
+/** 창을 이루는 부품들 */
+const partsOf = (store: EntityStore, id: ExpressId): ExpressId[] => [...store.relationsOf(id, 'IfcRelAggregates')].flatMap((r) => (ref(attr(store, r, 'RelatingObject')) === id ? refs(attr(store, r, 'RelatedObjects')) : []));
+/** 속성 세트로 적은 창짝들(IFC4.3 — 맨 위 주석) */
+function panesSaid(store: EntityStore, id: ExpressId, parts: readonly ExpressId[]): Pane[] {
+  const named = (l: Iterable<ExpressId>): ParsedSet[] => [...l].flatMap((s) => ((x) => (x?.name.trim().toLowerCase() === 'pset_windowpanelproperties' ? [x] : []))(parsedSet(store, s)));
+  const panes = (of: ExpressId): Pane[] => {
+    const [own, typed] = [named(psetIndex(store).defs.get(of) ?? []), named(typeSetIds(store, typeObjectOf(store, of)))];
+    return (own.length ? own : typed).flatMap((set) => {
+      const words = (name: string): string[] => ((set.byName.get(name) ?? (own.length === 1 && typed.length === 1 ? typed[0]!.byName.get(name) : undefined))?.texts ?? []).map((t) => t.trim().toUpperCase());
+      const [ways, seats] = [words('operationtype'), words('panelposition')];
+      return ways.map((way, i) => ({ way, at: (ways.length === seats.length ? seats[i] : '') ?? '' }));
+    });
+  };
+  const whole = panes(id);
+  return whole.length ? whole : parts.flatMap(panes);
+}
+
 /** matrixOf: 요소 배치의 세계 행렬(열 우선 4×4 — 방향만 쓴다. 풀지 못하면 null), toMetre: 모형 길이 단위의 m 배율 */
 export function joineryOf(store: EntityStore, geom: GeomOptions, matrixOf: (id: ExpressId) => ArrayLike<number> | null, toMetre: number): JoineryList {
   const whole = wholeOf(store);
@@ -91,14 +110,19 @@ export function joineryOf(store: EntityStore, geom: GeomOptions, matrixOf: (id: 
     const door = isA(store, id, 'IfcDoor');
     const type = typeObjectOf(store, id);
     const typed = door ? [] : typeSetIds(store, type);
-    const panes = typed.filter((s) => isA(store, s, 'IfcWindowPanelProperties')).map((s) => ({ at: enumOf(store, s, 'PanelPosition'), way: enumOf(store, s, 'OperationType') }));
+    const told = typed.filter((s) => isA(store, s, 'IfcWindowPanelProperties')).map((s): Pane => ({ at: enumOf(store, s, 'PanelPosition'), way: enumOf(store, s, 'OperationType') }));
+    const parts = door || told.length ? [] : partsOf(store, id);
+    const panes = door || told.length ? told : panesSaid(store, id, parts);
+    const lining = typed.find((s) => isA(store, s, 'IfcWindowLiningProperties'));
+    /** 나누는 선의 자리: 창이나 창틀(IfcMember)에 단 속성 세트에서도 */
+    const splits = door ? [] : SPLITS.map((name) => (lining ? numOf(attr(store, lining, name)) : [id, ...parts].reduce<number | undefined>((v, x) => v ?? propEntry(store, x, 'Pset_WindowLiningProperties', name)?.norm, undefined)));
     const panels = panes.map((p) => p.way);
     const m = matrixOf(id);
     const hole = openingOf(store, id);
     if (hole) own.push(holes.push(hole) - 1);
     else own.push(-1);
     const operation = (!door && kindOf(store, id, 'PartitioningType')) || kindOf(store, id, 'OperationType');
-    const [set, opens] = [door ? 'Pset_DoorCommon' : 'Pset_WindowCommon', door ? undefined : openShare(operation, panes, typed.filter((s) => isA(store, s, 'IfcWindowLiningProperties')).map((s) => SPLITS.map((name) => numOf(attr(store, s, name))))[0])];
+    const [set, opens] = [door ? 'Pset_DoorCommon' : 'Pset_WindowCommon', door ? undefined : openShare(operation, panes, splits)];
     const [outer, glazed] = [propEntry(store, id, set, 'IsExternal')?.bool, propEntry(store, id, set, 'GlazingAreaFraction')?.norm];
     const size = (name: string): number => Math.max(0, numOf(attr(store, id, name)) * toMetre || 0);
     return [{
