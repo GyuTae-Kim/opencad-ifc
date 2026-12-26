@@ -132,6 +132,8 @@ export interface BillRow {
   trade?: string;
   /** 금액을 적지 못한 까닭. 금액이 있는데 매긴 것을 재지 못한 요소가 있으면 그 수(short) */
   skip?: Skip;
+  /** skip(재지 못함 · 밀도 없음)에 더해 단가의 화폐도 다른지: 하나를 고쳐도 아직 금액이 나오지 않는다(100차) */
+  foreign?: true;
   short?: number;
   /** 무게에 쓴 밀도(kg/m³). told는 그것과 다른, 파일에 적힌 밀도 */
   density?: { v: number; told?: number };
@@ -231,8 +233,9 @@ function price(row: BillRow, { floors: split }: Ledger, units: Units, cash: Cash
   const { entry, lines } = row;
   if (entry?.price === undefined) return void (row.skip = 'price');
   const line = lines.find((l) => l.measure === entry.by);
-  if (!line) return void (row.skip = entry.by === 'weight' && row.group === 'stuff' && lines.some((l) => l.measure === 'volume') ? 'density' : 'measure');
-  if (entry.cur && cash.sign && entry.cur !== cash.sign) return void (row.skip = 'currency');
+  const foreign = !!entry.cur && !!cash.sign && entry.cur !== cash.sign;
+  if (!line) return void ((row.skip = entry.by === 'weight' && row.group === 'stuff' && lines.some((l) => l.measure === 'volume') ? 'density' : 'measure'), foreign && (row.foreign = true));
+  if (foreign) return void (row.skip = 'currency');
   const per = entry.per ?? units[entry.by];
   const ratio = Math.abs(units[entry.by].toSI / per.toSI - 1) < 1e-12 ? 1 : units[entry.by].toSI / per.toSI;
   const of = (v: number): { with: number; amount: number } => ((w) => ({ with: w, amount: amountOf(w, entry.price!, cash) }))(wasted(v, entry.waste, ratio));
@@ -244,6 +247,8 @@ function price(row: BillRow, { floors: split }: Ledger, units: Units, cash: Cash
   const short = row.miss.find((m) => m.measure === (entry.by === 'weight' ? 'volume' : entry.by))?.marks.reduce((s, [, n]) => s + n, 0);
   if (short) row.short = short;
 }
+/** 금액을 적지 못한 까닭들 */
+export const skipsOf = ({ skip, foreign }: BillRow): Skip[] => (skip ? [skip, ...(foreign ? (['currency'] as const) : [])] : []);
 export const costIn = (row: BillRow): Cost | undefined => row.lines.find((l) => l.cost)?.cost;
 /** 적은 금액의 합과, 금액이 있는 재료와 없는 재료의 수 */
 export function costOf(rows: readonly BillRow[]): { sum: number; bare: number; priced: number } {

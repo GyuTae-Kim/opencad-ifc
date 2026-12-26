@@ -15,6 +15,7 @@
 import type { Mesh3d } from 'opencad-viewer3d';
 import { TREE_SPACE, type DeckList, type DrawnLayers, type ExpressId, type FrameList, type GridLines, type Joinery, type JoineryList, type LapSolid, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList, type ServiceList, type ShapeQuantity, type StairFact, type WallList, type WallShape, type Weights } from '../contracts';
 import { into, sameLevel, seated, seatedBox, type Box, type Frame } from './align';
+import type { ClashFile } from './clash';
 import type { ModelClient, Watch } from './client';
 import { gridsOn } from './gridlayer';
 import { floorsOf, type Floors } from './levelmarks';
@@ -27,7 +28,7 @@ type Storey = ModelIndexData['storeys'][number];
 export interface Draft {
   name: string;
   tree: TreeModel;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'services' | 'densities' | 'weights' | 'measure' | 'solids'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'services' | 'densities' | 'weights' | 'measure' | 'solids' | 'query'>;
   index: Pick<ModelIndexData, 'storeys' | 'grids'>;
   /** 파일에 적힌 자리의 그물과 상자(실까지)와, 거기서 지금 자리로 */
   raw: { meshes: readonly Mesh3d[]; boxes: ReadonlyMap<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }> };
@@ -228,6 +229,19 @@ export class DrawFiles {
     }));
   }
 
+  /** 관통 자리를 찾을 파일들(100차 구멍 도면): 맞춘 자리의 그물과, 맞춘 자리의 층과 격자. shift는 처음 연 파일의 것 */
+  piercing(shift: readonly number[]): ClashFile[] {
+    return this.now.files.map((f, i): ClashFile => ({
+      k: i + 1,
+      name: f.name,
+      client: f.client as ModelClient,
+      tree: f.tree,
+      meshes: f.meshes,
+      box: (id) => f.parts.get(id)?.box,
+      failed: 0,
+      place: () => ({ index: { shift: [...shift], storeys: f.index.storeys.map((s) => ({ ...s, elevation: s.elevation + f.rise })), grids: (f.index.grids ?? []).map((g) => ({ ...g, axes: g.axes.map((a) => ({ ...a, points: threes(a.points, (p) => into(f.at, p)) })) })) } as Pick<ModelIndexData, 'storeys' | 'grids' | 'shift'> }),
+    }));
+  }
   /** 파일마다의 모든 요소의 도면 번호와, 재질의 밀도(93차 물량 내역서). 워커가 멈춘 파일은 null */
   elements(): ExpressId[] {
     return this.now.files.flatMap(({ tree }, i) => Array.from(tree.t.ids, (id) => drawnId(i + 1, id)));

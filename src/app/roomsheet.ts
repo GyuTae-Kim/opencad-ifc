@@ -33,11 +33,12 @@ interface Row {
 export interface RoomCounts {
   rooms: number;
   floors: number;
-  /** 파일에 적힌 수량이 다른 방, 형상이 없는 방, 윤곽이 벽면과 다른 방과 가장 큰 차이(m), 옆방과 트인 방, 곁에 벽이 없는 방, 굽은 벽이 있는 방 */
+  /** 파일에 적힌 수량이 다른 방, 형상이 없는 방, 윤곽이 벽면과 다른 방(off), 그 가운데 벽 속으로 들어간 방 · 벽면에 못 미친 방과 저마다의 가장 큰 거리(m), 옆방과 트인 방, 곁에 벽이 없는 방, 굽은 벽이 있는 방 */
   differs: number;
   bare: number;
   off: number;
-  most: number;
+  into: { rooms: number; most: number };
+  shy: { rooms: number; most: number };
   open: number;
   loose: number;
   bent: number;
@@ -68,7 +69,7 @@ export class RoomBoard {
     const k = (this.k = unit.toMetre > 0 && Number.isFinite(unit.toMetre) ? unit.toMetre : 1);
     const say = sayer(k, Math.max(0, coordDecimals(k) - 1));
     this.say = (m) => say([m / k])[0]!;
-    const c: RoomCounts = (this.counts = { rooms: found.rooms.length, floors: 0, differs: 0, bare: 0, off: 0, most: 0, open: 0, loose: 0, bent: 0, covered: found.rooms.some((r) => Object.keys(r.fact.covers).length > 0) });
+    const c: RoomCounts = (this.counts = { rooms: found.rooms.length, floors: 0, differs: 0, bare: 0, off: 0, into: { rooms: 0, most: 0 }, shy: { rooms: 0, most: 0 }, open: 0, loose: 0, bent: 0, covered: found.rooms.some((r) => Object.keys(r.fact.covers).length > 0) });
     const byFloor = new Map<string, RoomIn[]>();
     for (const r of found.rooms) ((key) => byFloor.get(key)?.push(r) ?? byFloor.set(key, [r]))(r.floor?.key ?? '');
     const floors = [...byFloor.values()].sort(([a], [b]) => Number(!a!.floor) - Number(!b!.floor) || natural.compare(a!.floor?.house ?? '', b!.floor?.house ?? '') || (a!.floor?.z ?? 0) - (b!.floor?.z ?? 0));
@@ -114,10 +115,12 @@ export class RoomBoard {
     /** 잰 값과 다른, 파일에 적힌 값들(하나라도 같으면 없다) */
     const told = (key: keyof typeof fact.said, v: number | undefined, least: number, text: (v: number) => string, span = 0): string[] => {
       const list = fact.said[key] ?? [];
-      if (v === undefined) return list.slice(0, 1).map((s) => `${uiText('파일')} ${text(s.value)}`);
+      /** 이름이 다른 두 값(마감까지의 높이와 바닥판 사이의 높이)은 둘 다 적는다(100차) */
+      const all = (): string[] => [...new Set(list.map((s) => `${uiText('파일')} ${text(s.value)}`))];
+      if (v === undefined) return all();
       if (!list.length || list.some((s) => s.value >= v - Math.max(least, share * v) && s.value <= v + span + Math.max(least, share * v))) return [];
-      differ.push(...list.slice(0, 1).map((s) => s.name));
-      return [`${uiText('파일')} ${text(list[0]!.value)}`];
+      differ.push(...list.map((s) => s.name));
+      return all();
     };
     const area = (v: number): string => this.area(v);
     for (const key of AREAS) cells[key] = [...(g ? [area(g[key])] : []), ...told(key, g?.[key], 5e-3, area)];
@@ -135,11 +138,10 @@ export class RoomBoard {
     else {
       if (differ.length) (c.differs++, notes.push(uiText(`파일과 다름: ${differ.join(' · ')}`)));
       if (!fact.said.floor && g.contour !== undefined && area(g.contour) !== area(g.floor) && Math.abs(g.contour - g.floor) > 5e-3) notes.push(uiText(`평면의 넓이는 절단 높이의 윤곽 ${area(g.contour)}`));
-      if (g.off) {
-        c.off++;
-        c.most = Math.max(c.most, Math.abs(g.off));
-        notes.push(uiText(g.off > 0 ? `방의 윤곽이 벽 속으로 ${this.say(g.off)}까지 들어감` : `방의 윤곽이 벽면에서 ${this.say(-g.off)}까지 떨어짐`));
-      }
+      if (g.into || g.shy) c.off++;
+      for (const k of ['into', 'shy'] as const) if (g[k]) c[k] = { rooms: c[k].rooms + 1, most: Math.max(c[k].most, g[k]) };
+      if (g.into) notes.push(uiText(`방의 윤곽이 벽 속으로 ${this.say(g.into)}까지 들어감`));
+      if (g.shy) notes.push(uiText(`방의 윤곽이 벽면에서 ${this.say(g.shy)}까지 떨어짐`));
       if (g.open > OFF) (c.open++, notes.push(uiText(`벽 없이 트인 변 ${this.say(g.open)}`)));
       if (g.glass > OFF) notes.push(uiText(`유리벽 ${area(g.glass)}도 벽에서 뺌`));
       if (g.short > OFF) notes.push(uiText(`천장에 닿지 않는 벽(길이 ${this.say(g.short)}): 그 높이까지만 셈`));

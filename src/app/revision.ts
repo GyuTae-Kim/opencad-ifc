@@ -206,6 +206,8 @@ function seat(now: CutHost, d: ModelIndexData, client: ModelClient, b: SceneBuil
       weights: () => need(files.weights()),
       measure: (ids, watch) => files.measure(ids, 1, watch ?? {}),
       solids: (ids, watch) => files.solids(ids, 1, watch ?? {}),
+      // 요소의 갈래와 관계(100차 구멍 도면): 자리가 들지 않은 답이라 옮길 것이 없다
+      query: (q) => client.query(q),
     },
     ...(now.over ? { over: now.over } : {}),
   };

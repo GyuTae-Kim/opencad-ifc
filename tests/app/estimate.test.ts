@@ -82,6 +82,9 @@ describe('장부로 매기기', () => {
     // 15.5 × 1.01 = 15.655, 20 × 1.05 = 21 × 4200.5, 785 kg = 0.785 t, 방에 적힌 페인트도 재료의 이름으로 찾는다
     expect(['콘크리트', '석고보드', '강재', '고철', '타일'].map((n) => ((c) => [c.with, c.per.symbol, c.amount])(costIn(of(n))!))).toEqual([[15.655, 'm³', 1_487_225], [21, 'm²', 88_211], [0.785, 't', 942_000], [1, 'm³', -300], [0.3, 'm³', 300]]);
     expect(Object.fromEntries(rows.flatMap((r) => (r.skip ? [[r.stuff, r.skip]] : [])))).toEqual({ 철근: 'price', 유리: 'density', 몰탈: 'measure', 페인트: 'currency' });
+    // 밀도를 몰라 매기지 못한 재료의 단가가 화폐도 다르면 둘 다 말한다(100차)
+    const twice = boardOf(found, { ...own, prices: new Map([...own.prices, [key('유리'), { by: 'weight', price: 5, waste: 0, cur: '$' }]]) });
+    expect([twice.counts.skips, table(twice).find((r) => r['재료'] === '유리')!['금액']]).toEqual([{ price: 1, measure: 1, density: 1, currency: 2 }, '밀도 없음 · 화폐가 다름']);
     // 재지 못한 요소가 있는 재료, 파일에 적힌 무게가 다른 재료(0.05 × 7850 = 392.5)
     expect([of('타일').short, of('강재').heft, heftOff(of('강재')), heftOff(of('철근'))]).toEqual([1, { count: 1, kg: 785, is: 785 }, false, true]);
   });

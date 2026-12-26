@@ -23,10 +23,11 @@ const ROOMS_MUTE = '해석 기능이 멈춰 방을 묻지 못했습니다. 방 �
 /** 잰 뒤에 할 말들 */
 export function roomsText(c: RoomBoard['counts'], found: RoomsFound, unit: ModelIndexData['lengthUnit'], far: readonly string[] = []): string[] {
   const n = fmtCount;
-  const most = isFoot(unit.toMetre) ? sayer(unit.toMetre, 0)([c.most / unit.toMetre])[0]! : fmtLength(c.most, unit);
+  const long = (m: number): string => (isFoot(unit.toMetre) ? sayer(unit.toMetre, 0)([m / unit.toMetre])[0]! : fmtLength(m, unit));
   return [
     ...(c.differs ? [`방 ${n(c.differs)}개는 파일에 적힌 수량이 형상과 다릅니다. 형상에서 잰 값을 적고, 적힌 값을 그 밑에 덧붙였습니다.`] : []),
-    ...(c.off ? [`방 ${n(c.off)}개는 윤곽이 벽면과 다릅니다(가장 큰 차이 ${most}). 벽의 가운데 선이나 마감 면까지 그린 방입니다. 넓이와 둘레는 그 윤곽의 것입니다.`] : []),
+    ...(c.into.rooms ? [`방 ${n(c.into.rooms)}개는 윤곽이 벽 속으로 들어갔습니다(가장 깊은 데 ${long(c.into.most)}). 벽의 가운데 선까지 그린 방입니다. 넓이와 둘레는 그 윤곽의 것입니다.`] : []),
+    ...(c.shy.rooms ? [`방 ${n(c.shy.rooms)}개는 윤곽이 벽면에 못 미칩니다(가장 먼 데 ${long(c.shy.most)}). 마감 면까지 그린 방입니다. 넓이와 둘레는 그 윤곽의 것입니다.`] : []),
     ...(c.open ? [`방 ${n(c.open)}개는 옆방과 벽 없이 트여 있습니다. 트인 데는 벽 넓이에 넣지 않았습니다.`] : []),
     ...(c.loose ? [`방 ${n(c.loose)}개는 곁에 벽이 없어 옆면을 모두 벽 넓이로 셌습니다.`] : []),
     ...(c.bare ? [`방 ${n(c.bare)}개는 형상이 없습니다. 파일에 적힌 값만 적고 합에는 넣지 않았습니다.`] : []),

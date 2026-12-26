@@ -1,0 +1,171 @@
+/**
+ * 구멍 도면(100차 — holejobs.ts · holegauge.ts · holesheet.ts · holedlg.ts · holebook.ts). 집은 표(mm)에서 짓고 형상은 진짜 모델 워커가 읽는다. 답은 그 표에서 손으로 셈한 것이다:
+ * 여유 25, 축 A는 x = 0 · B는 6000 · C는 12000, 1은 y = 0 · 2는 5000. 창에서 저장하는 길은 planmore.test.ts
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Counted, type CutHost } from '../../src/app/cutjobs';
+import { DrawFiles, type Draft } from '../../src/app/drawfiles';
+import { planDxf } from '../../src/app/dxf';
+import { holeSetOf, type HoleSet } from '../../src/app/holebook';
+import { holesMade } from '../../src/app/holedlg';
+import { HOLE_PEN, type HoleBoard } from '../../src/app/holesheet';
+import { fileOf, toEnd, type PlanCut } from '../../src/app/plancut';
+import { compareTable } from '../../src/app/revise';
+import { openRevision } from '../../src/app/revision';
+import { formOf } from '../../src/app/setform';
+import { Visibility } from '../../src/app/visibility';
+import { client, file, utf8, type Opts, type Part } from './house';
+import { opened, type Opened } from './modelcheck';
+
+type V3 = [number, number, number];
+/** from에서 to까지의 둥근 관(반지름 r) */
+function pipe(g: number, r: number, from: V3, to: V3, more: Partial<Part> = {}): Part {
+  const d = to.map((v, k) => v - from[k]!);
+  const long = Math.hypot(...d);
+  const x = d.map((v) => v / long) as V3;
+  const up: V3 = Math.abs(x[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1];
+  const k = up.reduce((s, v, i) => s + v * x[i]!, 0);
+  const z = up.map((v, i) => v - k * x[i]!);
+  return { g, name: `관 ${g}`, cls: 'IFCPIPESEGMENT', at: from, axes: [x, z.map((v) => v / Math.hypot(...z)) as V3], size: [long, 0, 0], round: r, ...more };
+}
+const wall = (g: number, x: number, y: number, w: number, d: number, more: Partial<Part> = {}): Part => ({ g, name: `벽 ${g}`, at: [x, y, 0], size: [w, d, 2800], ...more });
+const AXES: NonNullable<Opts['axes']> = [['A', 0, -2000, 0, 7000], ['B', 6000, -2000, 6000, 7000], ['C', 12000, -2000, 12000, 7000], ['1', -2000, 0, 14000, 0], ['2', -2000, 5000, 14000, 5000]];
+/** 칸막이: 500 × 400인 개구부와 문 자리 */
+const PARTY = wall(5, 5900, 100, 200, 4800, { cuts: [{ g: 505, at: [-10, 2900, 1950], size: [220, 500, 400] }, { g: 506, at: [-10, 3800, 0], size: [220, 900, 2100] }] });
+const FRAME: Part[] = [
+  wall(1, -100, -100, 12200, 200), wall(2, -100, 4900, 12200, 200), wall(3, -100, 100, 200, 4800), wall(4, 11900, 100, 200, 4800), PARTY,
+  // 바닥판의 윗면은 층 높이보다 50 낮고, 2층의 바닥판은 1층에 적혀 있다
+  { g: 6, name: '바닥 1', cls: 'IFCSLAB', at: [-100, -900, -250], size: [12200, 6000, 200] },
+  { g: 7, name: '바닥 2', cls: 'IFCSLAB', at: [-100, -100, 2800], size: [12200, 5200, 200] },
+  { g: 8, name: '보 1', cls: 'IFCBEAM', at: [100, 2350, 2300], size: [5800, 300, 500] },
+];
+const RISERS: Part[] = [pipe(20, 55, [1500, 1200, 2300], [1500, 1200, 3500]), pipe(21, 80, [1900, 1200, 2300], [1900, 1200, 3500])];
+const MEP: Part[] = [
+  ...RISERS, { g: 22, name: '덕트 22', cls: 'IFCDUCTSEGMENT', at: [8800, 2850, 2300], size: [400, 300, 1200] },
+  pipe(23, 30, [2500, -500, 2200], [2500, 600, 2200]),
+  // 보온이 벽을 지나는 관과, 벽 앞에서 끝나는 관
+  pipe(24, 30, [5500, 1500, 2300], [6500, 1500, 2300]), pipe(34, 60, [5500, 1500, 2300], [6500, 1500, 2300], { cls: 'IFCCOVERING', name: '보온', tail: '$,.INSULATION.' }),
+  pipe(28, 40, [9000, -500, 1000], [9000, 600, 1000]), pipe(38, 70, [9000, 150, 1000], [9000, 600, 1000], { cls: 'IFCCOVERING', name: '보온', tail: '$,.INSULATION.' }),
+  pipe(25, 40, [5600, 2000, 1000], [6400, 2160, 1200]), pipe(26, 50, [2000, 2000, 2550], [2000, 3000, 2550]),
+  { g: 27, name: '덕트 27', cls: 'IFCDUCTSEGMENT', at: [5400, 3100, 2000], size: [1200, 450, 300] },
+];
+const RELS: [string, string][] = [['IFCRELCOVERSBLDGELEMENTS', '@24,(@34)'], ['IFCRELCOVERSBLDGELEMENTS', '@28,(@38)']];
+const SYSTEMS = [{ g: 90, name: '급수', has: [20, 21, 23], cls: 'IFCSYSTEM' }];
+
+const all: Opened[] = [];
+afterAll(() => all.forEach((o) => o.c.dispose()));
+const load = async (parts: readonly Part[], opts: Opts = {}): Promise<Opened> => {
+  const o = await opened(file(parts, { axes: AXES, ...opts }));
+  all.push(o);
+  return o;
+};
+const hostOf = (o: Opened, over?: DrawFiles): CutHost => ({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c, ...(over ? { over } : {}) });
+const no = (): boolean => false;
+const SET: HoleSet = { spare: 0.025, level: 'mid' };
+async function boardOf(host: CutHost, set: HoleSet = SET, counted = new Counted(host)): Promise<HoleBoard> {
+  const made = await holesMade(await counted.holes(no), host.index.lengthUnit, set, host.over, no);
+  if (!made || 'why' in made) throw new Error(made?.why ?? '없음');
+  return made.board;
+}
+/** 구멍마다 한 줄로: 번호 층 부재 크기 | 자리 | 밑 가운데 위 | 상태 */
+const said = (b: HoleBoard): string[] => b.made.items.map((x) => [`${x.no} ${x.floor!.name} ${b.whereOf(x)} ${b.sizeOf(x)}`, b.placeOf(x).join(', '), ...(x.slab ? [] : [[x.low, x.mid, x.high].map((v) => b.level(v)).join(' ')]), b.stateOf(x)].join(' | '));
+/** 그림의 칸마다 글들 */
+const cellsOf = (page: PlanCut): Map<string, string[]> => new Map(page.cells!.map(({ key, box: [x0, y0, x1, y1] }) => [key, [...page.signs!, ...page.tags!].flatMap((e) => e.texts).filter((t) => t.x > x0 && t.x < x1 && t.y > y0 && t.y < y1).map((t) => t.text)]));
+const WANT = [
+  // Ø60 + 50
+  'OP1 1층 벽 1 Ø110 | A에서 오른쪽으로 2500 | +2145 +2200 +2255 | 구멍 없음',
+  // B와 C의 꼭 가운데면 파일의 차례
+  'OP2 1층 벽 1 Ø130 | B에서 오른쪽으로 3000 | +935 +1000 +1065 | 구멍 없음',
+  // 세로로 선 벽은 동쪽에서 본다: 왼쪽이 평면의 아래. 보온까지 Ø120
+  'OP3 1층 벽 2 Ø170 | 1에서 위쪽으로 1500 | +2215 +2300 +2385 | 구멍 없음',
+  // 80 × √(1 + 0.2² + 0.25²) + 200 × √(0.2² + 0.25²) + 50 = 84 + 64 + 50
+  'OP4 1층 벽 2 Ø198 | 1에서 위쪽으로 2080 | +1001 +1100 +1199 | 구멍 없음',
+  // 덕트는 y 3100 ~ 3550, 개구부는 3000 ~ 3500
+  'OP5 1층 벽 2 500 × 350 | 2에서 아래쪽으로 1675 | +1975 +2150 +2325 | 구멍 모자람 500 × 400: 오른쪽 75',
+  'OP6 1층 보 3 Ø150 | A에서 오른쪽으로 2000 | +2475 +2550 +2625 | 구멍 없음',
+  'OP7 2층 바닥판 Ø160 | A에서 오른쪽으로 1500, 1에서 위쪽으로 1200 | 구멍 없음',
+  'OP8 2층 바닥판 Ø210 | A에서 오른쪽으로 1900, 1에서 위쪽으로 1200 | 구멍 없음',
+  'OP9 2층 바닥판 450 × 350 | B에서 오른쪽으로 3000, 2에서 아래쪽으로 2000 | 구멍 없음',
+];
+
+describe('한 파일의 집', () => {
+  let o: Opened, host: CutHost, counted: Counted, board: HoleBoard;
+  beforeAll(async () => {
+    o = await load([...FRAME, ...MEP], { rels: RELS, zones: SYSTEMS });
+    host = hostOf(o);
+    counted = new Counted(host);
+    board = await boardOf(host, SET, counted);
+  });
+
+  it('구멍마다 크기와 축에서의 거리와 층 바닥에서의 높이가 손셈과 같고, 바닥판의 구멍은 그 윗면의 층에 있다', () => {
+    expect(said(board)).toEqual(WANT);
+    const [head, ...rows] = board.csv();
+    const of = (n: number, ...names: string[]): unknown[] => names.map((name) => rows[n - 1]![head!.indexOf(name)]);
+    expect([of(3, '보온 두께 (mm)', '관'), of(7, '계통', '설비 이름', 'X (m)', 'Y (m)', 'Z (m)'), of(6, '위로 남는 춤 (mm)', '아래로 남는 춤 (mm)', '왼쪽 끝에서 (mm)', '오른쪽 끝에서 (mm)'), of(5, '모자람: 왼쪽 (mm)', '모자람: 오른쪽 (mm)')]).toEqual([[30, 'Ø60 + 보온 30'], ['급수', '관 20', 1.5, 1.2, 2.9], [175, 175, 1900, 3900], [null, 75]]);
+    expect(rows.map((r) => r.at(-1))).toEqual(['', '보온은 이 부재를 지나지 않음', '', '비스듬히 지남(17.8°): 보는 쪽 면에서는 가운데에서 오른쪽 20 · 위쪽 25, 뒤쪽 면에서는 왼쪽 20 · 아래쪽 25', '', '위로 남는 춤 175, 아래로 남는 춤 175, 보의 왼쪽 끝에서 1900, 오른쪽 끝에서 3900', '', '', '']);
+    // 부재와 관의 GlobalId
+    expect([of(1, '부재 GlobalId')[0], of(1, '설비 GlobalId')[0]].map((g) => Number(g))).toEqual([1, 23]);
+  });
+
+  it('평면과 정면에 번호와 치수가 있고, 구멍은 축에서 그만큼 떨어져 그려진다. 좁은 용지에서는 그 그림만 줄이고 축척을 적는다', () => {
+    const [page] = toEnd(board.lay(HOLE_PEN, { w: board.width(HOLE_PEN), h: Infinity }))! as [PlanCut];
+    const cells = cellsOf(page);
+    const [first, second] = [...cells.keys()].filter((k) => k.startsWith('plan')).map((k) => cells.get(k)!) as [string[], string[]];
+    expect([['OP1', 'OP2', 'OP3', 'OP4', 'OP5', 'OP6', '2500', '3000', '1500', '580', '1675', '2000'].filter((t) => !first.includes(t)), ['OP7 Ø160', 'OP8 Ø210', 'OP9 450 × 350', '1500', '400', '1900', '1200', '3000', '2000'].filter((t) => !second.includes(t))]).toEqual([[], []]);
+    // 정면 2: 보이는 벽의 귀(100)에서, 두 축에서, 바닥에서. 정면 1의 바닥판은 50 낮다
+    expect([['1400', '580', '1245', '1575', '4800', '1500', '1675', '5000', '2300', '1100', '2150', '1층 ±0', '1', '2', 'OP4 Ø198'].filter((t) => !cells.get('2')!.includes(t)), cells.get('1')!.includes('바닥판의 윗면 -50'), ['175', '150', '500'].filter((t) => !cells.get('3')!.includes(t))]).toEqual([[], true, []]);
+    // 정면 1의 구멍과 축 A: 도면의 단위(mm)로 2500
+    const own = page.cells!.find((c) => c.key === '1')!.box;
+    const middle = (p: readonly number[]): number => ((xs) => (Math.min(...xs) + Math.max(...xs)) / 2)(p.filter((_, i) => !(i % 2)));
+    const holes = page.signs!.filter((e) => e.bold).flatMap((e) => e.lines).filter((l) => l.points[1]! > own[1] && l.points[1]! < own[3] && l.points[0]! < own[2]).map((l) => middle(l.points));
+    const axis = page.overhead!.filter((e) => e.layer === 'IfcGrid').flatMap((e) => e.lines).filter((l) => l.points[0] === l.points[2] && l.points[0]! < own[2] && l.points[1]! > own[1] && l.points[1]! < own[3]).map((l) => l.points[0]!);
+    expect([holes.map((x) => Math.round(x - axis[0]!)), axis.map((x) => Math.round(x - axis[0]!))]).toEqual([[2500, 9000], [0, 6000, 12000]]);
+    expect(planDxf(page, 1e-3)).toContain('OP9 450 ');
+    const small = toEnd(board.lay(HOLE_PEN, { w: 13, h: 9 }))!;
+    const titles = small.flatMap((p) => p.signs!.flatMap((s) => s.texts.map((t) => t.text))).filter((t) => t.includes('축척'));
+    expect([small.length > 1, titles.length > 0, titles.every((t) => /축척 1:(100|200|250|500)$/.test(t))]).toEqual([true, true, true]);
+  });
+
+  it('여유와 묶는 거리와 높이와 한계를 바꾸면 다시 찾지 않고 새로 셈한다', async () => {
+    const near = await boardOf(host, { spare: 0.025, join: 0.3, level: 'low', rest: 0.18, end: 2 }, counted);
+    // 두 관의 구멍 사이의 살은 400 - 80 - 105 = 215: x 1420 ~ 2005, y 1095 ~ 1305
+    expect([said(near).slice(6), near.counts.past]).toEqual([['OP7 2층 바닥판 585 × 210 | A에서 오른쪽으로 1712.5, 1에서 위쪽으로 1200 | 구멍 없음', WANT[8]!.replace('OP9', 'OP8')], 1]);
+    expect(near.notesOf(near.made.items[5]!).slice(1)).toEqual(['남는 춤이 넣은 한계 180보다 작음', '보의 끝에서의 거리가 넣은 한계 2000보다 작음']);
+    const [page] = toEnd(near.lay(HOLE_PEN, { w: near.width(HOLE_PEN), h: Infinity }))!;
+    expect(cellsOf(page!).get('1')!.filter((t) => t === '2145' || t === '2200')).toEqual(['2145']);
+    // 여유가 없으면 관과 보온의 바깥 그대로다
+    expect(said(await boardOf(host, { spare: 0, level: 'mid' }, counted)).slice(2, 5).map((t) => t.split(' | ')[0])).toEqual(['OP3 1층 벽 2 Ø120', 'OP4 1층 벽 2 Ø148', 'OP5 1층 벽 2 450 × 300']);
+    expect([holeSetOf({ spare: -1, join: 0, level: '옆', rest: 'x', end: 0.5 }), holeSetOf(null)]).toEqual([{ spare: 0, join: 0, level: 'mid', end: 0.5 }, { spare: 0, level: 'mid' }]);
+    const form = { name: '가', plans: 'all', sides: [], cuts: [], tables: ['holes'], ticks: [] };
+    expect([formOf({ ...form, holes: { spare: 0.03, level: 'low' } })!.holes, formOf(form)!.holes]).toEqual([{ spare: 0.03, level: 'low' }, undefined]);
+  });
+
+  it('앞 판과는 같은 부재를 같은 관이 지나는 구멍끼리 견준다. 번호가 밀린 것은 달라진 것이 아니다', async () => {
+    // 앞 판: 첫 관이 300 왼쪽이고 80 낮다. 비스듬한 관이 없고, 지금은 없는 관이 있다
+    const old = [...FRAME, ...MEP.filter((p) => p.g !== 25).map((p) => (p.g === 23 ? { ...p, at: [2200, -500, 2120] as V3 } : p)), pipe(29, 20, [500, 1000, 2300], [500, 1000, 3500])];
+    const rev = (await openRevision({ ...host, client: o.c }, { name: '앞.ifc', bytes: async () => utf8(file(old, { axes: AXES, rels: RELS, zones: SYSTEMS, from: 5000 })), client }, false, () => undefined, no))!;
+    counted.holeSet = SET;
+    const { changes } = (await compareTable('holes', host, counted, rev, o.index.lengthUnit, no))!;
+    rev.dispose();
+    expect(changes).toEqual([
+      { key: '1', what: '벽 1 · 1층 · 벽 1 · 두께 200', how: 'OP1 자리 A에서 오른쪽으로 2200 → A에서 오른쪽으로 2500, 층 바닥에서 가운데 +2120 → +2200' },
+      { key: '2', what: '벽 2 · 1층 · 벽 5 · 두께 200', how: 'OP4 더해진 것: Ø198' },
+      { what: '빠진 구멍 2층 · 바닥판', how: 'Ø90 · A에서 오른쪽으로 500 · 1에서 위쪽으로 1000' },
+    ]);
+  });
+});
+
+it('설비 파일을 겹쳐도 같고, 두 파일에 다 있는 벽의 구멍은 한 번만 센다. 축이 없으면 벽의 귀와 벽면과 바닥판의 끝에서 잰다', async () => {
+  const [first, second] = [await load(FRAME), await load([...MEP, PARTY], { rels: RELS, zones: SYSTEMS, axes: undefined, from: 3 } as Opts)];
+  const t = [0, 1, 2].map((k) => second.index.shift[k]! - first.index.shift[k]!);
+  const meshes = second.b.meshes.map((m) => ({ ...m, id: `o1/${m.id}`, origin: [0, 1, 2].map((k) => (m.origin?.[k] ?? 0) + t[k]!) }));
+  const parts = new Map([...second.b.products].map(([id, p]) => [id, { meshes: p.meshes.map((m) => `o1/${m}`), box: Array.from(p.bbox, (v, k) => v + t[k % 3]!) }]));
+  const draft = { name: '설비.ifc', tree: second.tree, client: second.c, index: second.index, raw: { meshes, boxes: parts }, at: { c: 1, s: 0, at: t }, rise: 0, meshes, parts, rooms: false, grids: false, gone: no } as unknown as Draft;
+  const over = new DrawFiles(first.index, { files: [draft], far: [], storey: null, xray: false });
+  const both = await boardOf(hostOf(first, over));
+  expect([said(both), both.found.twins, both.made.items.map((x) => fileOf(x.member)).every((f) => f === 0), both.csv()[7]![head(both, '계통')]]).toEqual([WANT, 3, true, '급수']);
+  // 축이 없는 파일. 2층에는 벽이 없다
+  const bare = said(await boardOf(hostOf(await load([...FRAME, ...MEP], { rels: RELS, axes: undefined } as unknown as Opts)))).map((s) => s.split(' | ')[1]);
+  expect(bare).toEqual(['벽의 귀에서 오른쪽으로 2600', '벽의 귀에서 왼쪽으로 3100', '벽의 귀에서 위쪽으로 1400', '벽의 귀에서 위쪽으로 1980', '벽의 귀에서 아래쪽으로 1575', '벽의 귀에서 오른쪽으로 1900', '바닥판의 끝에서 오른쪽으로 1600, 바닥판의 끝에서 위쪽으로 1300', '바닥판의 끝에서 오른쪽으로 2000, 바닥판의 끝에서 위쪽으로 1300', '바닥판의 끝에서 왼쪽으로 3100, 바닥판의 끝에서 아래쪽으로 2100']);
+});
+const head = (b: HoleBoard, name: string): number => b.csv()[0]!.indexOf(name);

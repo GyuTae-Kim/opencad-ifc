@@ -142,6 +142,8 @@ describe('방 안 치수', () => {
     const { values, counts } = read(ring(5000, 4000), { spaces: [space(1, 100, 100, 4800, 3800)] });
     expect([values, counts.off, counts.most.toFixed(4)]).toEqual([['3600', '4600'], 1, '0.2000']);
     expect(read(ring(5000, 4000), { spaces: [space(1, 200, 200, 4600, 3600)] }).counts.off).toBe(0);
+    // 폭은 같지만 옆으로 0.1 m 밀린 윤곽: 한쪽은 벽 속이고 다른 쪽은 못 미친다(100차)
+    expect(((c) => [c.off, c.most.toFixed(4)])(read(ring(5000, 4000), { spaces: [space(1, 100, 200, 4600, 3600)] }).counts)).toEqual([1, '0.1000']);
     const said = innerText({ ...none, rooms: 3, values: 5, walled: 1, holes: 2, lost: 1, vague: 1, bare: 2, tight: 1, off: 1, most: 0.2 }, { name: 'mm', toMetre: 1e-3 } as never).map(([, t]) => t.split(/[.(]/)[0]);
     expect(said).toEqual(['방 3개에 안쪽 치수 5개를 넣었습니다', '방 1개는 폭과 깊이만으로 말할 수 없어 벽마다의 길이를 넣었습니다', '안벽의 문과 개구부 2개에 가까운 벽의 귀에서 떨어진 거리와 폭을 넣었습니다', '안벽의 문과 개구부 1개는 글자가 들어갈 자리가 없거나 벽의 귀를 알 수 없어, 떨어진 거리를 넣지 못했습니다', '방 1개는 폭이나 깊이를 하나로 말할 수 없어 그 치수를 넣지 않았습니다', '방 2개는 벽으로 둘러싸이지 않아 안쪽 치수를 넣지 않았습니다', '방 1개는 글자가 들어갈 자리가 없어 안쪽 치수를 다 넣지 못했습니다', '방 1개는 파일에 적힌 방의 윤곽이 벽면과 다릅니다']);
     expect(innerText(none, { name: 'mm', toMetre: 1e-3 } as never)).toEqual([['warn', '벽으로 둘러싸인 방이 없어 안쪽 치수를 넣지 않았습니다.']]);

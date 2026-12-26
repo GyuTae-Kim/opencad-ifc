@@ -30,6 +30,8 @@ const UNITS: Readonly<Record<string, readonly [Measure, Per]>> = {
   t: ['weight', TON],
   lb: ['weight', { symbol: 'lb', toSI: 0.45359237 }],
 };
+/** 고를 수 있는 단위들 */
+export const UNIT_LIST: readonly (readonly [Measure, Per])[] = [...Object.values(UNITS), ['count', { symbol: '', toSI: 1 }]];
 const COUNTS = new Set(['개', '個', '个', 'ea', 'pc', 'pcs', 'stk', 'stück', 'nr']);
 export function unitIn(text: string): readonly [Measure, Per] | undefined {
   const s = text.normalize('NFKC').toLowerCase().replace(/[\s.^]/g, '');

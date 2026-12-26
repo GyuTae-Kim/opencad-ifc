@@ -145,11 +145,14 @@ function endsOf(soups: readonly Float64Array[], { view: { n, u, v }, best, lo, h
   return { long: to - from, ends: [end(from), end(to)] };
 }
 
-/** 끝을 크게 비스듬히 자른 관: 자른 데의 절반이 끝에 걸려 고른 단면으로 치지 않는다. 가운데의 세 데가 같고, 그 단면 × 길이가 부피와(뚜껑 없이 면만 있으면 둘레 × 길이가 면의 넓이와) 같으면 된다 */
+/** 끝을 크게 비스듬히 자른 관: 자른 데의 절반이 끝에 걸려 고른 단면으로 치지 않는다. 가운데의 세 데가 같고, 그 단면 × 길이가 부피와(뚜껑 없이 면만 있으면 둘레 × 길이가 면의 넓이와) 같으면 된다.
+ * 단면의 자리가 온 길이에서 1 mm 넘게 밀릴 만큼 움직이면 관의 쪽이 아니다(100차 — 전에는 가운데의 4%만 보아, 배치의 축에서 1°쯤 비켜 놓인 가는 전선을 그 축으로 재어 비스듬한 끝만큼 길게 적었다) */
 function cutAway(soups: readonly Float64Array[], p: Probe, vol: number | undefined): Probe {
   if (p.best) return p;
   const [best, ...near] = [0.5, 0.48, 0.52].map((f) => crossAt(soups, p.view, p.lo + (p.hi - p.lo) * f));
   if (!best || !near.every((c) => c && Math.abs(c.area - best.area) <= 2e-3 * best.area && c.box.every((v, n) => Math.abs(v - best.box[n]!) <= SAME))) return p;
+  const [a, b] = near as [NonNullable<(typeof near)[number]>, NonNullable<(typeof near)[number]>];
+  if (a.box.some((v, n) => Math.abs(v - b.box[n]!) > 2 * SAME * 0.04)) return p;
   const got = { ...p, best, firm: true };
   const { long } = endsOf(soups, got);
   const [is, want] = vol === undefined ? [skinOf(soups), aroundOf(best.loops) * long] : [vol, best.area * long];

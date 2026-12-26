@@ -336,7 +336,7 @@ export function layCells(cells: readonly Cell[], head: { id: Sign['id']; layer: 
   }
   for (let i = 0; i < cells.length; ) {
     let [j, wide] = [i, 0];
-    while (j < cells.length && wide + cells[j]!.w <= room.w + 1e-9) wide += cells[j++]!.w;
+    while (j < cells.length && wide + cells[j]!.w <= room.w + 1e-9 && !(j > i && (cells[j]!.alone || cells[i]!.alone))) wide += cells[j++]!.w;
     if (j === i) return null;
     const row = cells.slice(i, j);
     const [drop, foot] = (['drop', 'foot'] as const).map((k) => row.reduce((m, c) => Math.max(m, c[k]), 0)) as [number, number];
@@ -369,6 +369,8 @@ export interface Cell {
   foot: number;
   drop: number;
   marked: boolean;
+  /** 옆에 다른 칸을 놓지 않는다(100차 — 줄이 많은 표 옆의 그림이 빈 데를 만들지 않게) */
+  alone?: true;
   /** 글의 칸은 low에서 floor까지(그 줄에서 가장 높은 것) */
   put(sheet: PlanCut, x: number, top: number, base: number, floor: number, low: number): void;
 }
