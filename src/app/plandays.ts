@@ -88,11 +88,11 @@ export interface Span {
 }
 /**
  * 앞선 일과의 차례가 거꾸로인지: 며칠이나 이른지(지키면 0). 같은 날에 끝나고 시작하는 것은 하루 안에서 이어질 수 있어 거꾸로가 아니다.
- * 지연은 적어도 그만큼 뒤라는 뜻으로만 본다. 앞당김(음수)은 일하는 날로 적었을 수 있어 달력으로 늘려 잡는다(닷새를 이레로)
+ * 지연은 적어도 그만큼 뒤라는 뜻으로만 본다. 앞당김(음수)은 일하는 날로 적었을 수 있어 달력으로 늘려 잡는다(닷새를 이레로). 쉬는 날을 알면(back — 103차) 일하는 날로 꼭 그만큼 앞이다
  */
-export function early(before: Span, after: Span, tie: Tie, lag = 0): number {
+export function early(before: Span, after: Span, tie: Tie, lag = 0, back?: (d: Day, n: number) => Day): number {
   const from = tie[0] === 'F' ? before.end : before.start;
   const to = tie[1] === 'S' ? after.start : after.end;
-  const least = from + (lag < 0 ? 0 - Math.ceil((0 - lag) * 1.4) - 2 : Math.floor(lag));
+  const least = lag < 0 && back ? back(from, 0 - lag) : from + (lag < 0 ? 0 - Math.ceil((0 - lag) * 1.4) - 2 : Math.floor(lag));
   return Math.max(0, least - to);
 }

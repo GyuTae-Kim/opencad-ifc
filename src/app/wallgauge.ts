@@ -5,7 +5,7 @@
  *   개구부를 뺀 넓이는 뚫은 형상을, 빼지 않은 넓이와 길이는 뚫기 전의 형상을 그 평면으로 잘라 잰다. 구멍의 꼴은 가리지 않는다
  * - 굽거나 꺾인 벽: 길이는 두께의 가운데를 따라 잰 것(wallband.ts), 넓이는 부피 ÷ 두께다. 두께가 고른 띠에서 그것이 곧 가운데에서 본 넓이다
  * - 결정(2026-12-25) 같은 자리는 한 번만 센다. 벽의 끝이 다른 벽에 두께를 다 넣어 묻혔으면 묻힌 만큼은 그 벽의 길이와 넓이가 아니다(다른 벽의 면까지). 서로 그렇게 묻혔으면(귀를 둘 다 끝까지 그린 파일, 서로 지나는 벽) 두꺼운 벽,
- *   두께가 같으면 먼저 적힌 벽에 남긴다. 두께의 일부만 겹친 귀(가운데 선끼리 만나는 것)는 길이와 넓이를 줄이지 않는다: 가운데 선까지가 그 벽의 길이다. 부피는 어느 쪽이든 겹친 데를 한 번만 센다
+ *   두께가 같으면 GlobalId가 앞선 벽에 남긴다(turns.ts — 103차. 전에는 먼저 적힌 벽이라 파일을 다시 내보내면 달라졌다). 두께의 일부만 겹친 귀(가운데 선끼리 만나는 것)는 길이와 넓이를 줄이지 않는다: 가운데 선까지가 그 벽의 길이다. 부피는 어느 쪽이든 겹친 데를 한 번만 센다
  * - 묻힌 데가 벽 높이의 절반에 못 미치면(낮은 벽이 지나는 자리) 넓이만 빼고 길이는 그대로다
  * - 바깥을 보는 켜: 켜의 자리를 아는 벽에서, 층마다 벽과 창 · 문 · 기둥 · 커튼월로 둘러싸인 데를 찾아 어느 켜 쪽이 바깥인지 본다. 양쪽이 모두 건물 속이면 안벽이고, 어느 쪽인지 가릴 수 없으면 모르는 것이다
  * - 일의 양: 벽마다 삼각형의 수, 겹친 벽의 짝마다 두 벽의 삼각형의 수. 바깥을 찾는 일은 켜의 자리를 아는 벽이 든 층마다 칸의 수(많아야 4백만)
@@ -15,6 +15,7 @@ import { soup, type Soup } from './clashgeom';
 import type { JoineryFloor } from './joinery';
 import { lapVolumes, type LapAsk, volumeOf } from './lapvolume';
 import type { Paced } from './plancut';
+import { byNumber, type Turn } from './turns';
 import { Ground, type Seg } from './walldims';
 
 type V3 = readonly [number, number, number];
@@ -266,7 +267,7 @@ function sunk(a: Body, b: Body): Span[] {
 const nested = (a: Float64Array, b: Float64Array): boolean => [0, 1, 2].every((k) => ((pad) => a[k]! >= b[k]! - pad && a[k + 3]! <= b[k + 3]! + pad)(GONE * (a[k + 3]! - a[k]!) + ALIKE));
 
 /** 모든 벽을 잰다. fences는 층의 바닥 높이마다, 벽이 아니면서 건물을 두르는 것(창 · 문 · 기둥 · 커튼월)을 바닥에서 1.2 m 위에서 자른 선들 */
-export function* gaugeWalls(walls: readonly WallIn[], fences: (floor: JoineryFloor) => readonly Seg[]): Paced<Map<ExpressId, WallGauge>> {
+export function* gaugeWalls(walls: readonly WallIn[], fences: (floor: JoineryFloor) => readonly Seg[], turn: Turn = byNumber): Paced<Map<ExpressId, WallGauge>> {
   const out = new Map<ExpressId, WallGauge>();
   const bodies: Body[] = [];
   for (const w of walls) {
@@ -292,8 +293,8 @@ export function* gaugeWalls(walls: readonly WallIn[], fences: (floor: JoineryFlo
   if (bodies.length > 1) yield* run(bodies.map((_, i) => i), { pair: ({ a, b, volume }) => void pairs.push({ a, b, volume }) });
   /** 벽마다, 겹친 데를 넘겨주는 상대들과 묻힌 자리 */
   const lost = bodies.map((): { to: number; volume: number; at: Span[] }[] => []);
-  /** 겹친 데가 남는 차례: 두꺼운 벽, 먼저 적힌 벽 */
-  const first = (a: Body, b: Body): boolean => ((d) => (Math.abs(d) > ALIKE ? d > 0 : a.id < b.id))((a.thick ?? 0) - (b.thick ?? 0));
+  /** 겹친 데가 남는 차례: 두꺼운 벽, 두께가 같으면 turn */
+  const first = (a: Body, b: Body): boolean => ((d) => (Math.abs(d) > ALIKE ? d > 0 : turn(a.id, b.id) < 0))((a.thick ?? 0) - (b.thick ?? 0));
   const twins = new Set<number>();
   for (const { a, b, volume } of pairs) {
     yield;

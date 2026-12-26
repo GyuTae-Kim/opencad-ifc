@@ -9,7 +9,7 @@
  */
 import type { ExpressId } from '../contracts';
 import type { AreaWhy, Patch } from './areagauge';
-import type { AreaFloor, AreasFound } from './areajobs';
+import type { AreaLost, AreaFloor, AreasFound } from './areajobs';
 import { DIM } from './chains';
 import { coordDecimals } from './dxf';
 import { isFoot, lengthNumber, sayer } from './footinch';
@@ -57,11 +57,12 @@ interface Line {
   voids: number | null;
   walls: number | null;
   rooms: number;
-  outside: number;
+  outside: number | null;
   /** 바로 위층을 재지 못했으면 모른다(null) */
   under: number | null;
   notes: string[];
 }
+const LOST: Readonly<Record<AreaLost, string>> = { voids: '뚫린 데', walls: '벽과 기둥', outside: '벽 밖의 바닥', under: '위층 밑의 벽 밖' };
 const total = (l: readonly Patch[]): number => l.reduce((s, p) => s + p.area, 0);
 
 /** 넓이의 표 한 벌. groups는 방마다의 묶음, files는 함께 센 겹친 파일들의 이름 */
@@ -88,7 +89,7 @@ export class AreaBoard {
     this.lines = found.floors.map((f) => this.line(f));
     for (const f of found.floors) {
       if (f.why) f.why === 'none' ? c.empty++ : c.failed++;
-      else if (!f.voids) c.blind++;
+      else if (!f.voids && !f.lost.includes('voids')) c.blind++;
       if (f.bent) c.bent++;
       if (f.astray) c.astray++;
     }
@@ -111,16 +112,17 @@ export class AreaBoard {
   private line(f: AreaFloor): Line {
     const n = fmtCount;
     const [sizes, voids] = [(f.sizes ?? []).map((s) => this.size(s.area)), f.voids && this.size(total(f.voids))];
-    const [outside, under, rooms] = [this.size(total(f.outside)), f.veiled === undefined ? this.size(total(f.under)) : null, this.sum(f.rooms.map((r) => this.roomSize(r.area)))];
+    const [outside, under, rooms] = [f.lost.includes('outside') ? null : this.size(total(f.outside)), f.veiled === undefined && !f.lost.includes('under') ? this.size(total(f.under)) : null, this.sum(f.rooms.map((r) => this.roomSize(r.area)))];
     const symbol = this.found.area.symbol;
     const notes = [
       ...(f.why ? [uiText(WHY[f.why])] : []),
       ...(f.voids?.length ? [uiText(`뚫린 데 ${n(f.voids.length)}곳 ${fmtNum(voids!)} ${symbol}`)] : []),
       ...(f.small ? [uiText(`0.1 m²가 안 되는 구멍 ${n(f.small)}개는 빼지 않음`)] : []),
       ...(f.slips.length ? [uiText(`바닥판이 기운 벽에 못 미친 틈 ${n(f.slips.length)}곳 ${fmtNum(this.size(total(f.slips)))} ${symbol}는 빼지 않음`)] : []),
-      ...(f.sizes && !f.voids ? [uiText(this.found.deckless ? '바닥판을 묻지 못해 뚫린 데를 찾지 못함' : '이 층의 바닥판이 없어 뚫린 데를 찾지 못함')] : []),
+      ...(f.sizes && !f.voids && !f.lost.includes('voids') ? [uiText(this.found.deckless ? '바닥판을 묻지 못해 뚫린 데를 찾지 못함' : '이 층의 바닥판이 없어 뚫린 데를 찾지 못함')] : []),
       ...(f.yards ? [uiText(`위가 트인 안마당 ${n(f.yards)}곳은 넣지 않음`)] : []),
-      ...(f.outside.length ? [uiText(`벽 밖의 바닥 ${fmtNum(outside)} ${symbol}(발코니 · 테라스 등): 넣지 않음`)] : []),
+      ...(f.lost.length ? [`${uiText('도형을 셈하지 못해 적지 않음:')} ${f.lost.map((k) => uiText(LOST[k])).join(' · ')}`] : []),
+      ...(outside !== null && f.outside.length ? [uiText(`벽 밖의 바닥 ${fmtNum(outside)} ${symbol}(발코니 · 테라스 등): 넣지 않음`)] : []),
       ...(under !== null && f.under.length ? [uiText(`위층 밑의 벽 밖 ${fmtNum(under)} ${symbol}(필로티 등): 넣지 않음`)] : []),
       ...(f.veiled === undefined ? [] : [`${uiText('바로 위층을 재지 못해 「위층 밑의 벽 밖」을 적지 않음:')} ${f.veiled}`]),
       ...(f.glassy ? [uiText(`문이나 창만 있는 변 ${n(f.glassy)}곳: 양옆 벽의 끝과 창틀로 잼`)] : []),
@@ -130,7 +132,7 @@ export class AreaBoard {
       ...(f.bare ? [uiText(`형상이 없어 더하지 않은 방 ${n(f.bare)}개`)] : []),
       ...this.told(f, rooms * this.found.area.toSI),
     ];
-    return { f, sizes, nets: sizes.map((v) => (voids === null ? null : Number((v - voids).toFixed(6)))), arounds: (f.sizes ?? []).map((s) => s.around), voids: f.sizes ? voids : null, walls: f.sizes ? this.size(f.walls) : null, rooms, outside, under, notes };
+    return { f, sizes, nets: sizes.map((v) => (voids === null ? null : Number((v - voids).toFixed(6)))), arounds: (f.sizes ?? []).map((s) => s.around), voids: f.sizes ? voids : null, walls: f.sizes && f.walls !== null ? this.size(f.walls) : null, rooms, outside, under, notes };
   }
   /** 파일에 적힌 층의 수량이 어느 기준과 같은지 */
   private told({ said, sizes, voids, rooms }: AreaFloor, inRooms: number): string[] {

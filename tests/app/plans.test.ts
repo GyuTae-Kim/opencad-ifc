@@ -7,7 +7,8 @@ import { lumpOf } from '../../src/app/moldgauge';
 import { frameTasks, planOf, withKept, type Plan, type Task } from '../../src/app/planbook';
 import { toEnd } from '../../src/app/plancut';
 import { dayText } from '../../src/app/plandays';
-import { linked, planMade } from '../../src/app/plandlg';
+import { linked, planBound, planMade } from '../../src/app/plandlg';
+import { tasksToWrite } from '../../src/app/plantasks';
 import { planSite, stateOn, type PlanFound, type PlanSite } from '../../src/app/planjobs';
 import type { PlanBoard } from '../../src/app/plansheet';
 import { held, hullOf, restsOf, standing, within } from '../../src/app/restgauge';
@@ -104,6 +105,17 @@ describe('골조 하나', () => {
     expect(['일정', '주마다의 물량', '앞선 일보다 먼저 하는 일', '어느 일에도 들지 않은 부재', '두 일 이상에 든 부재', '2026-12-28 ~ 2027-01-03'].filter((w) => !words.includes(w))).toEqual(['어느 일에도 들지 않은 부재']);
   });
 
+  it('쉬는 날을 넣으면 일하는 날에만 나눠 싣고, 쉬는 날에 걸친 일을 말한다. 파일에 적을 일은 그 날들로 센 기간이다', async () => {
+    // 3월 7 · 8일은 토 · 일, 9일은 넣은 쉬는 날. 보 0.69는 6일(금)과 10일(화) 이틀이 두 주에 반씩이다
+    const rest = { week: [5, 6], days: [[day('03-09'), day('03-09')] as [number, number]] };
+    const f = await link([task('보', '03-06', '03-10', [3]), task('바닥판', '03-07', '03-08', [4])], { spread: true, rest });
+    const b = board(f, o);
+    expect(b.weeks.map((w) => [said(w.day), w.concrete])).toEqual([['03-02', 2.505], ['03-09', 0.345]]);
+    expect([f.weekend.map((t) => t.id), f.resting.map((t) => t.id), b.csv()[0]!.at(-1), b.csv().filter((r) => r[0] === '일').map((r) => r.at(-1))]).toEqual([['바닥판'], ['바닥판'], '일하는 날의 수', [2, 0]]);
+    const { cmd, tasks, links } = tasksToWrite(f, day('03-01'), { name: '공정', rest: '쉬는 날' });
+    expect([tasks, links, cmd.tasks.map((t) => [t.long, t.worked, t.items.map(g)]), cmd.rest]).toEqual([2, 2, [[2, true, [3]], [2, undefined, [4]]], { name: '쉬는 날', ...rest }]);
+  });
+
   it('앞 판의 모형에 같은 일정을 이어, 주마다의 양이 얼마나 달라졌는지 적는다', async () => {
     counted.planning = { from: 'own', tasks: [task('기둥', '03-02', '03-03', [1, 2]), task('바닥판', '03-09', '03-10', [4])] };
     const past = HOUSE.filter((p) => p.g !== 5).map((p) => (p.g === 4 ? { ...p, size: [5400, 2000, 150] as [number, number, number] } : p));
@@ -131,9 +143,12 @@ it('파일의 일과 앞뒤와 이어진 요소를 읽는다: 요약 일 · 쓰�
     `#9012=IFCRELSEQUENCE('${G(9012)}',$,$,$,#9003,#9005,#9011,.FINISH_START.,$);`,
     `#9013=IFCWORKSCHEDULE('${G(9013)}',$,'본 공정',$,$,$,'2026-01-01T00:00:00',$,$,$,$,'2026-03-01T00:00:00',$,$);`,
   ]);
-  const { o, host, site } = await load(text);
+  const { o, host, site, counted } = await load(text);
   const g = await named(o, site);
   const plan = planOf(site.said);
+  // 도면 묶음에는 파일에 든 일이 그대로 들어간다(103차)
+  const bound = await planBound(host, counted, o.index.lengthUnit, () => false);
+  expect('why' in bound ? bound.why : bound.count).toBe('일 3개를 1주에 적습니다. 끝나는 부재는 3개입니다.');
   expect([site.said.schedules, plan.tasks.map((t) => [t.name, said(t.start), said(t.end), t.job, t.before.map((b) => [b.tie, b.lag])])]).toEqual([['본 공정'], [['위층', '03-05', '03-06', 'build', [['FS', 1.5]]], ['기둥', '03-02', '03-04', 'build', []], ['벽 헐기', undefined, undefined, 'remove', []]]]);
   const f = await linked(host, { site, plan: withKept(plan, { from: 'file', tasks: [{ ...plan.tasks[0]!, rules: [{ kind: 'slab' }], start: 1 }] }) });
   expect(plan.tasks.map((t) => (f.of.get(t.id) ?? []).map(g).sort())).toEqual([[4, 5], [1, 2], [6]]);

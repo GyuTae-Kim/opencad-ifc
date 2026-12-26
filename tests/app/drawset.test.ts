@@ -146,6 +146,8 @@ it('층을 빼도 같은 층은 같은 번호이고, 없는 층과 평면에 번
   // 콘크리트로 보이는 재료가 없으면 거푸집 넓이표만 빼고 그렇다고 말한다(101차 검토 — 전에는 묶음이 멈췄다)
   const dry = await bind([], ['joinery', 'molds']);
   expect([dry.names, dry.pack.gone]).toEqual([['A-001 도면 목록', 'A-601 창호표'], ['거푸집 넓이표에 적을 콘크리트 부재가 없습니다.']]);
+  // 공정표(103차): 일정이 없으면 빼고 그렇다고 말한다
+  expect((await bind([], ['joinery', 'plan'])).pack.gone).toEqual(['날짜가 있는 일이 없어 공정표를 넣지 못했습니다. 「공정표 저장」에서 먼저 일정을 넣으세요.']);
   const only = await bind([], ['joinery']);
   expect([only.names, only.pages[0]!.links.map((l) => l.to)]).toEqual([['A-001 도면 목록', 'A-601 창호표'], [1]]);
 });
@@ -175,5 +177,5 @@ it('줄이 많은 목록은 여러 쪽이고, 어느 쪽에도 넘치지 않는�
   // 테두리(10)와 표제란(17)과 여백(3) 안
   expect([sheet.pages.length > 1, links.map((l) => l.to), links.every(({ box: [x0, y0, x1, y1] }) => x0 >= 13 && y0 >= 30 - 1e-6 && x1 <= paper.w - 13 + 1e-6 && y1 <= paper.h - 13 + 1e-6)]).toEqual([true, rows.map((_, i) => i + 5), true]);
   expect([links[7]!.box[3] - links[7]!.box[1] > 2 * (links[6]!.box[3] - links[6]!.box[1]), made.at(-1)!.text.includes('(65 ~ 67) Tj')]).toEqual([true, true]);
-  expect(TABLES.map((t) => t.no)).toEqual(['A-401', 'A-402', 'A-501', 'A-601', 'A-602', 'A-603', 'A-604', 'A-605', 'A-606', 'A-607', 'A-608', 'A-609', 'A-610', 'A-611']);
+  expect(TABLES.map((t) => t.no)).toEqual(['A-401', 'A-402', 'A-501', 'A-601', 'A-602', 'A-603', 'A-604', 'A-605', 'A-606', 'A-607', 'A-608', 'A-609', 'A-610', 'A-611', 'A-612']);
 });

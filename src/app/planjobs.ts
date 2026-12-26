@@ -5,7 +5,7 @@
  * - 한 부재에 세우는 일이 여럿이면(거푸집 · 철근 · 타설) 처음 시작하는 날부터 마지막에 끝나는 날까지 하는 것이고, 물량은 마지막에 끝나는 일에 한 번만 싣는다
  * - 서 있는 것: 세우는 일이 끝난 뒤부터 철거를 시작하기 전까지. 철거만 있는 부재는 처음부터 서 있던 것이고, 어느 일에도 없거나 날을 모르는 부재는 언제 서는지 모르는 것이라 떠 있는지 볼 때 받칠 수 있는 것으로 본다
  * - 떠 있다고 하는 것은 분명한 것만이다: 그 부재의 일이 끝난 날에, 받치는 부재의 일이 아직 시작하지 않았거나 철거가 이미 끝났다. 한 일 안의 차례는 모르므로 말하지 않는다
- * - 물량을 싣는 주: 일이 끝나는 주, 또는 (고르면) 일하는 날에 고르게. 부재의 수는 언제나 끝나는 주에 센다. 주는 월요일부터다
+ * - 물량을 싣는 주: 일이 끝나는 주, 또는 (고르면) 일하는 날에 고르게. 쉬는 날을 넣었으면(103차 plancal.ts) 쉬는 날에는 싣지 않고, 쉬는 날에만 하는 일은 그 날들에 고르게 싣고 말한다. 부재의 수는 언제나 끝나는 주에 센다. 주는 월요일부터다
  * - 일의 양: 일의 수 × 규칙의 수 × 부재의 수, 얹힌 것은 restgauge.ts
  */
 import type { ElementInfo, ExpressId, Filter, GroupMembers, TaskPlan } from '../contracts';
@@ -16,6 +16,7 @@ import type { JoineryFloor } from './joinery';
 import type { MoldsFound } from './moldjobs';
 import { useOf } from './moldbook';
 import { blank, flawOf, type Flaw, type PartKind, type Plan, type Rule, type Task } from './planbook';
+import { calendarOf } from './plancal';
 import { early, isWeekend, weekOf, type Day, type Tie } from './plandays';
 import { fileOf, ownId } from './plancut';
 import { pacer } from './dxf';
@@ -192,8 +193,10 @@ export interface PlanFound {
   undone: ExpressId[];
   /** 부재가 없는 일 */
   empty: Task[];
-  /** 토요일이나 일요일에 시작하거나 끝나는 일 */
+  /** 토요일이나 일요일에 시작하거나 끝나는 일. 쉬는 날을 넣었으면 쉬는 날에 그러는 일이다(103차) */
   weekend: Task[];
+  /** 온 기간이 쉬는 날인 일(103차) */
+  resting: Task[];
   /** 파일에 없는, 고른 부재의 수 */
   missing: number;
 }
@@ -238,6 +241,7 @@ export function linkPlan(site: PlanSite, plan: Plan, asked: Asked, guids: Readon
   }
 
   const dated = plan.tasks.filter((t) => !bad.has(t));
+  const cal = calendarOf(plan.rest);
   const range = dated.length ? { from: dated.reduce((m, t) => Math.min(m, t.start!), Infinity), to: dated.reduce((m, t) => Math.max(m, t.end!), -Infinity) } : undefined;
   const lines = new Map<ExpressId, BillPart[]>();
   for (const p of site.priced) (lines.get(p.id) ?? lines.set(p.id, []).get(p.id)!).push(p);
@@ -256,10 +260,12 @@ export function linkPlan(site: PlanSite, plan: Plan, asked: Asked, guids: Readon
       for (const id of ids) load(week(t.end!), id, 1);
       continue;
     }
-    const long = t.end! - t.start! + 1;
+    // 쉬는 날에만 하는 일은 그 날들에 고르게 싣는다
+    const works = cal?.works(t.start!, t.end!) ? cal.works : (a: Day, z: Day): number => z - a + 1;
+    const long = works(t.start!, t.end!);
     for (let d = weekOf(t.start!); d <= t.end!; d += 7) {
-      const days = Math.min(d + 6, t.end!) - Math.max(d, t.start!) + 1;
-      for (const id of ids) load(week(d), id, days / long);
+      const days = works(Math.max(d, t.start!), Math.min(d + 6, t.end!));
+      if (days) for (const id of ids) load(week(d), id, days / long);
     }
   }
   for (const [id, { down }] of lives) if (down) week(down.to).removed.push(id);
@@ -273,7 +279,7 @@ export function linkPlan(site: PlanSite, plan: Plan, asked: Asked, guids: Readon
       const before = byId.get(id);
       if (!before) return [];
       if (bad.has(task) || bad.has(before) || lag === null) return unsure++, [];
-      const days = early({ start: before.start!, end: before.end! }, { start: task.start!, end: task.end! }, tie, lag ?? 0);
+      const days = early({ start: before.start!, end: before.end! }, { start: task.start!, end: task.end! }, tie, lag ?? 0, cal?.back);
       return days ? [{ task, before, tie, ...(lag ? { lag } : {}), days }] : [];
     }),
   );
@@ -284,7 +290,8 @@ export function linkPlan(site: PlanSite, plan: Plan, asked: Asked, guids: Readon
     shared,
     undone,
     empty: plan.tasks.filter((t) => t.job !== 'none' && !of.get(t.id)!.length),
-    weekend: dated.filter((t) => isWeekend(t.start!) || isWeekend(t.end!)),
+    weekend: dated.filter((t) => ((rests) => rests(t.start!) || rests(t.end!))(cal?.rests ?? isWeekend)),
+    resting: cal ? dated.filter((t) => !t.point && !cal.works(t.start!, t.end!)) : [],
     missing,
   };
 }

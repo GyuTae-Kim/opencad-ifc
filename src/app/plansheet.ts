@@ -13,6 +13,7 @@ import { layCells, widthFor, wrapped, type Cell, type Room } from './joineryshee
 import { kindCell } from './kindcell';
 import { money, sumOf, type Cash } from './money';
 import { FLAWS, KIND_WORDS, KINDS, type Job, type Task } from './planbook';
+import { calendarOf, restText, type Calendar } from './plancal';
 import { dayText, weekOf, type Day, type Tie } from './plandays';
 import type { Floating, PlanElement, PlanFound } from './planjobs';
 import type { Paced, PlanCut, PlanLine } from './plancut';
@@ -59,9 +60,11 @@ export class PlanBoard {
   readonly priced: boolean;
   private readonly cash: Cash;
   private readonly k: number;
+  private readonly cal: Calendar | undefined;
   constructor(readonly found: PlanFound, private readonly unit: { name: string; toMetre: number }, private readonly ledger: Ledger = {}, private readonly files: readonly string[] = []) {
     const k = (this.k = this.unit.toMetre > 0 && Number.isFinite(this.unit.toMetre) ? this.unit.toMetre : 1);
     this.units = unitsOf(found.site.bill, k);
+    this.cal = calendarOf(found.plan.rest);
     this.cash = ledger.cash ?? {};
     const costs = found.weeks.map((w) => this.costIn(w.parts));
     this.priced = costs.some((c) => c !== undefined);
@@ -137,13 +140,15 @@ export class PlanBoard {
     return [
       u(plan.from === 'file' ? '일정: 파일에 든 일(IfcTask)' : plan.from === 'csv' ? '일정: CSV에서 읽은 일' : '일정: 이 앱에서 넣은 일') + (plan.name ? ` (${plan.name})` : ''),
       ...(found.range ? [u(`${dayText(found.range.from)}부터 ${dayText(found.range.to)}까지, 일 ${n(plan.tasks.length)}개입니다. 끝나는 날도 일하는 날이고, 주는 월요일부터입니다. 하는 일이 없는 주는 적지 않았습니다.`)] : []),
-      u(plan.spread ? '물량과 금액은 일하는 날(쉬는 날까지 달력의 날)에 고르게 나눠 실었습니다. 부재의 수는 일이 끝나는 주에 셌습니다.' : '부재와 물량과 금액은 그 부재의 일이 끝나는 주에 실었습니다. 한 부재에 세우는 일이 여럿이면 마지막에 끝나는 일입니다.'),
+      ...(plan.rest ? [`${u('쉬는 날:')} ${restText(plan.rest)}`] : []),
+      u(plan.spread ? (plan.rest ? '물량과 금액은 쉬는 날을 뺀 일하는 날에 고르게 나눠 실었습니다. 부재의 수는 일이 끝나는 주에 셌습니다.' : '물량과 금액은 일하는 날(쉬는 날까지 달력의 날)에 고르게 나눠 실었습니다. 부재의 수는 일이 끝나는 주에 셌습니다.') : '부재와 물량과 금액은 그 부재의 일이 끝나는 주에 실었습니다. 한 부재에 세우는 일이 여럿이면 마지막에 끝나는 일입니다.'),
       u('콘크리트와 거푸집은 거푸집 넓이표에서 거푸집을 대는 재료의 것이고, 금액은 물량 내역서에 넣은 단가로 셈했습니다. 철거하는 부재의 물량은 넣지 않았습니다.'),
       ...(this.left.count ? [u(`어느 일에도 들지 않았거나 날을 모르는 부재 ${n(this.left.count)}개는 싣지 못했습니다: 콘크리트 ${fmtNum(this.left.concrete)} ${units.volume.symbol}, 거푸집 ${fmtNum(this.left.mold)} ${units.area.symbol}`)] : []),
       ...(found.floating.length || found.unheld ? [u('받치는 것은 형상에서 밑면이나 옆면이 닿은 부재입니다(틈 10 mm까지). 부재의 일이 끝난 날에 받치는 부재의 일이 아직 시작하지 않은 것만 적었고, 동바리와 가설재는 모릅니다. 구조를 셈한 것이 아닙니다.')] : []),
       ...(found.unheld ? [u(`밑에 닿은 것을 찾지 못한 부재 ${n(found.unheld)}개는 보지 못했습니다. 기초처럼 땅에 놓인 것이 여기 듭니다.`)] : []),
       ...(found.unsure ? [u(`날짜나 지연을 알 수 없어 앞뒤를 견주지 못한 것이 ${n(found.unsure)}개 있습니다.`)] : []),
-      ...(found.weekend.length ? [`${u('토요일이나 일요일에 시작하거나 끝나는 일:')} ${found.weekend.map((t) => t.name).join(' · ')}`] : []),
+      ...(found.weekend.length ? [`${u(plan.rest ? '쉬는 날에 시작하거나 끝나는 일:' : '토요일이나 일요일에 시작하거나 끝나는 일:')} ${found.weekend.map((t) => t.name).join(' · ')}`] : []),
+      ...(found.resting.length ? [`${u('쉬는 날에만 하는 일:')} ${found.resting.map((t) => t.name).join(' · ')}`] : []),
       ...(found.missing ? [u(`골라서 이은 부재 가운데 ${n(found.missing)}개는 이 파일에 없습니다.`)] : []),
       ...(this.files.length ? [`${u('함께 센 겹친 파일:')} ${this.files.join(' · ')}`] : []),
     ];
@@ -190,7 +195,7 @@ export class PlanBoard {
     const pad = 0.6 * t;
     const len = (s: string): number => pen.wide(s) * t;
     const flawed = new Set(this.found.flaws.map((f) => f.task));
-    const tasks = plan.tasks.filter((x) => !flawed.has(x)).map((x) => ({ x, name: wrapped(x.name, NAME, pen.wide), when: x.start === x.end ? dayText(x.start!) : `${dayText(x.start!)} ~ ${dayText(x.end!)}` }));
+    const tasks = plan.tasks.filter((x) => !flawed.has(x)).map((x) => ({ x, name: wrapped(x.name, NAME, pen.wide), when: (x.start === x.end ? dayText(x.start!) : `${dayText(x.start!)} ~ ${dayText(x.end!)}`) + (this.cal && !x.point ? ` (${uiText(`${fmtCount(this.cal.works(x.start!, x.end!))}일`)})` : '') }));
     const left = tasks.reduce((m, r) => r.name.reduce((k, s) => Math.max(k, len(s)), m), 6 * t) + 1.2 * t;
     const mid = tasks.reduce((m, r) => Math.max(m, len(r.when)), 0) + 1.2 * t;
     const [from, to] = [weekOf(range.from), weekOf(range.to) + 7];
@@ -280,15 +285,16 @@ export class PlanBoard {
     const { volume, area } = this.units;
     const { found } = this;
     const names = new Map(found.plan.tasks.map((t) => [t.id, t.name]));
+    const flawed = new Set(found.flaws.map((f) => f.task));
     const day = (d: Day | undefined): string => (d === undefined ? '' : dayText(d));
     return [
-      [u('구분'), u('이름'), u('층'), u('시작'), u('끝'), u('하는 일'), u('개수'), `${u('콘크리트')} (${volume.symbol})`, `${u('거푸집')} (${area.symbol})`, u('철거하는 부재'), u('금액'), u('금액의 누계'), u('비고')],
+      [u('구분'), u('이름'), u('층'), u('시작'), u('끝'), u('하는 일'), u('개수'), `${u('콘크리트')} (${volume.symbol})`, `${u('거푸집')} (${area.symbol})`, u('철거하는 부재'), u('금액'), u('금액의 누계'), u('비고'), ...(this.cal ? [u('일하는 날의 수')] : [])],
       ...this.weeks.map((w) => [u('주'), this.weekName(w.day), '', dayText(w.day), dayText(w.day + 6), '', w.built, w.concrete, w.mold, w.removed || null, w.cost ?? null, w.sum ?? null, w.tasks]),
       ...(this.weeks.length ? [[u('합계'), '', '', '', '', '', this.total.built, this.total.concrete, this.total.mold, this.total.removed || null, this.total.cost ?? null, null, '']] : []),
       ...found.plan.tasks.map((t) => {
         const ids = found.of.get(t.id) ?? [];
         const sum = (key: 'concrete' | 'mold'): number => ids.reduce((s, id) => s + (found.site.at.get(id)?.[key] ?? 0), 0);
-        return [u('일'), t.name, '', day(t.start), day(t.end), u(JOB_WORDS[t.job]), ids.length, t.job === 'build' ? this.volume(sum('concrete')) : null, t.job === 'build' ? this.area(sum('mold')) : null, null, null, null, t.before.map((b) => `${names.get(b.id) ?? b.id} ${PlanBoard.tie(b.tie, b.lag)}`).join(' · ')];
+        return [u('일'), t.name, '', day(t.start), day(t.end), u(JOB_WORDS[t.job]), ids.length, t.job === 'build' ? this.volume(sum('concrete')) : null, t.job === 'build' ? this.area(sum('mold')) : null, null, null, null, t.before.map((b) => `${names.get(b.id) ?? b.id} ${PlanBoard.tie(b.tie, b.lag)}`).join(' · '), ...(this.cal ? [flawed.has(t) || t.point ? null : this.cal.works(t.start!, t.end!)] : [])];
       }),
       ...this.troubles.flatMap((x) => x.rows.map((r) => [x.title, r.task?.name ?? r.cells[0]!, r.floor ?? '', day(r.start), day(r.end), '', r.count ?? null, null, null, null, null, null, r.cells.slice(1).join(' · ')])),
     ];

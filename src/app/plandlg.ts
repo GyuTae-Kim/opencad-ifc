@@ -13,10 +13,12 @@ import { fmtCount, fmtNum, readErrorText } from './format';
 import { cellsOf, textOf } from './pricelist';
 import { blank, frameTasks, JOBS, keepPlan, KIND_WORDS, KINDS, planOf, readPlan, withKept, type Job, type PartKind, type Plan, type Rule, type Task } from './planbook';
 import { COLUMN_WORDS, COLUMNS, guessColumns, tasksIn, type Column, type Columns, type CsvPlan } from './plancsv';
+import { dayName, restDays, restIn, restOf, spanText, type Rest } from './plancal';
 import { dayOf, dayText, type Day, type DayOrder } from './plandays';
 import { askRules, linkPlan, pickedIn, planSite, type Asked, type PlanFound, type PlanSite } from './planjobs';
 import { JOB_WORDS, PlanBoard } from './plansheet';
 import { fileOf, ownId } from './plancut';
+import { tasksToWrite } from './plantasks';
 import { placeRooms } from './roomdlg';
 import { screenLanguage, uiText } from './screen';
 import { projectOf } from './seats';
@@ -42,6 +44,29 @@ export async function plannedIn(host: CutHost, counted: Counted, stopped: () => 
   return site && linked(host, { site, plan: plan.from === 'file' ? withKept(planOf(site.said), plan) : plan });
 }
 
+const guidsIn = (host: Pick<CutHost, 'client'>) => (ids: Uint32Array): Promise<string[]> => host.client.query<string[]>({ q: 'guids', ids });
+/** 처음 보일 공정: 이 브라우저에 기억해 둔 것, 없으면 파일에 든 일 */
+async function firstPlan(host: CutHost, { said }: PlanSite): Promise<{ project: string; first: Plan }> {
+  const project = await projectOf(host.index, guidsIn(host));
+  const kept = readPlan(project);
+  return { project, first: said.tasks.length && (!kept || kept.from === 'file') ? withKept(planOf(said), kept) : (kept ?? { from: 'own', tasks: [] }) };
+}
+/** 창을 열었을 때와 같은 일정을 모형에 이은 것(103차 현장 점검). 그만두었거나 해석이 멈췄으면 null */
+export async function planNow(host: CutHost, counted: Counted, stopped: () => boolean): Promise<PlanFound | null> {
+  const site = await planSite(host, stopped, counted);
+  return site && linked(host, { site, plan: (await firstPlan(host, site)).first });
+}
+/** 도면 묶음에 넣을 공정표(103차): 창을 열었을 때와 같은 일정이다. 일정은 프로젝트의 것이라 틀에는 담지 않는다 */
+export async function planBound(host: CutHost, counted: Counted, unit: ModelIndexData['lengthUnit'], stopped: () => boolean, book?: PriceBook): Promise<Planned | { why: string }> {
+  const site = await planSite(host, stopped, counted);
+  if (!site) return { why: MUTE };
+  if (!site.elements.length) return { why: EMPTY };
+  const { first } = await firstPlan(host, site);
+  counted.planning = first;
+  const made = planMade(await linked(host, { site, plan: first }), unit, host.over, book);
+  return made.empty ? { why: '날짜가 있는 일이 없어 공정표를 넣지 못했습니다. 「공정표 저장」에서 먼저 일정을 넣으세요.' } : made;
+}
+
 /** 잇고 나서 할 말들 */
 export function planText(board: PlanBoard): string[] {
   const { found, units, left } = board;
@@ -54,7 +79,8 @@ export function planText(board: PlanBoard): string[] {
     ...(found.shared.length ? [`두 일 이상에 든 부재가 ${n(found.shared.length)}개 있습니다. 물량은 마지막에 끝나는 일에 한 번만 실었습니다.`] : []),
     ...(found.undone.length ? [`세우기를 마치기 전에 철거하는 부재가 ${n(found.undone.length)}개 있습니다.`] : []),
     ...(found.empty.length ? [`부재가 없는 일이 ${n(found.empty.length)}개 있습니다.`] : []),
-    ...(found.weekend.length ? [`토요일이나 일요일에 시작하거나 끝나는 일이 ${n(found.weekend.length)}개 있습니다.`] : []),
+    ...(found.weekend.length ? [found.plan.rest ? `쉬는 날에 시작하거나 끝나는 일이 ${n(found.weekend.length)}개 있습니다.` : `토요일이나 일요일에 시작하거나 끝나는 일이 ${n(found.weekend.length)}개 있습니다.`] : []),
+    ...(found.resting.length ? [`쉬는 날에만 하는 일이 ${n(found.resting.length)}개 있습니다. 나눈 물량은 그 쉬는 날들에 넣었습니다.`] : []),
     ...(found.missing ? [`골라서 이은 부재 가운데 ${n(found.missing)}개는 이 파일에 없습니다.`] : []),
     ...(found.plan.tasks.length && left.concrete ? [`주에 싣지 못한 콘크리트는 ${fmtNum(left.concrete)} ${units.volume.symbol}입니다.`] : []),
   ];
@@ -82,6 +108,7 @@ class PlanDesk {
   private readonly list = h('div', { class: 'plan-list' });
   private readonly sheet = h('div', {});
   private readonly looks = h('div', { class: 'plan-looks' });
+  private readonly rest = h('details', { class: 'groups' });
   private readonly count = h('span', {});
   /** 일마다 이어진 부재의 수를 적는 칸 */
   private readonly counts = new Map<string, HTMLElement>();
@@ -96,6 +123,8 @@ class PlanDesk {
       guids(ids: readonly ExpressId[]): Promise<string[]>;
       show?: (ids: readonly ExpressId[]) => void;
       film?: () => void;
+      /** 일들을 파일의 일로 적는다(103차). 한 일을 말로 준다 */
+      write?: () => Promise<string[]>;
       board(): PlanBoard;
     },
   ) {
@@ -117,6 +146,7 @@ class PlanDesk {
       const { spread: _, ...own } = this.plan;
       this.set(spread.value ? { ...own, spread: true } : own);
     });
+    this.calendar();
     this.el.append(
       h('details', { class: 'groups', open: '' },
         h('summary', {}, '일정 넣기'),
@@ -125,9 +155,9 @@ class PlanDesk {
           act('공정표 CSV 읽기', () => csv.click()), csv,
           act('층과 갈래로 틀 만들기', () => this.frame())),
         h('p', { class: 'hint' }, file ? '파일에 일(IfcTask)이 들어 있습니다. 다른 프로그램의 표를 읽거나, 층과 갈래마다 일을 만들어 날짜를 넣을 수도 있습니다.' : '이 파일에는 일(IfcTask)이 없습니다. 다른 프로그램의 표를 읽거나, 층과 갈래마다 일을 만들어 날짜를 넣으세요.'),
-        h('p', { class: 'hint' }, '앱은 날짜를 짐작해 넣지 않습니다. 일정은 이 브라우저에만 저장하고 파일에는 적지 않습니다.'),
+        h('p', { class: 'hint' }, '앱은 날짜를 짐작해 넣지 않습니다. 일정은 이 브라우저에만 저장합니다. 파일에 넣으려면 「일정을 파일에 적기」를 누르세요.'),
         this.sheet,
-        h('label', { class: 'field' }, h('span', {}, '물량을 싣는 주'), spread), this.told),
+        h('label', { class: 'field' }, h('span', {}, '물량을 싣는 주'), spread), this.told, this.rest),
       h('details', { class: 'groups' }, h('summary', {}, '일마다 부재 잇기', ' ', this.count), h('p', { class: 'hint' }, '규칙에 넣은 것을 모두 만족하는 부재를 잇습니다. 모형에서 부재를 고른 뒤 이 창을 열면 고른 것도 이을 수 있습니다.'), this.list),
       this.looks,
     );
@@ -145,23 +175,65 @@ class PlanDesk {
   }
   private replace(plan: Plan): void {
     this.say('');
-    this.set({ ...plan, ...(this.plan.spread ? { spread: true } : {}) });
+    this.set({ ...plan, ...(this.plan.spread ? { spread: true } : {}), ...(this.plan.rest ? { rest: this.plan.rest } : {}) });
     this.fill();
   }
   private edit(id: string, change: (t: Task) => Task): void {
     this.set({ ...this.plan, tasks: this.plan.tasks.map((t) => (t.id === id ? change(t) : t)) });
+  }
+  /** 쉬는 날을 넣는 칸(103차) */
+  private calendar(): void {
+    const put = (rest: Rest | undefined): void => {
+      const { rest: _, ...own } = this.plan;
+      this.set(rest ? { ...own, rest } : own);
+    };
+    const now = this.plan.rest ?? { week: [], days: [] };
+    const bad = h('p', { class: 'note', role: 'status' });
+    const boxes = [0, 1, 2, 3, 4, 5, 6].map((i) => h('input', { type: 'checkbox', value: String(i), ...(now.week.includes(i) ? { checked: '' } : {}) }));
+    const area = h('textarea', { rows: '3', placeholder: '2026-05-05\n2026-09-24 ~ 2026-09-26', translate: 'no', autocomplete: 'off', spellcheck: 'false', 'aria-label': '쉬는 날들' });
+    area.value = now.days.map(spanText).join('\n');
+    const read = (): void => {
+      const got = restDays(area.value);
+      const week = boxes.flatMap((b, i) => (b.checked ? [i] : []));
+      bad.replaceChildren(
+        ...(week.length === 7 ? [h('span', {}, '일하는 요일이 하나는 있어야 합니다. 쉬는 요일은 쓰지 않았습니다.'), ' '] : []),
+        ...(got.bad.length ? [h('span', {}, `읽지 못한 줄 ${fmtCount(got.bad.length)}개: ${got.bad.slice(0, 5).map((b) => uiText(`${fmtCount(b.line)}번째 줄 「${b.text}」`)).join(', ')}${got.bad.length > 5 ? ' …' : ''}`), ' ', h('span', {}, '2026-05-05처럼 해부터 적어 주세요.')] : []),
+      );
+      put(restIn({ week, days: got.days }));
+    };
+    for (const b of boxes) b.addEventListener('change', read);
+    area.addEventListener('change', read);
+    const files = (this.site.said.calendars ?? []).flatMap((c) => ((rest) => (rest ? [{ c, rest }] : []))(restOf(c)));
+    this.rest.replaceChildren(
+      h('summary', {}, '쉬는 날'),
+      h('div', { class: 'plan-week' }, ...boxes.map((b, i) => h('label', { class: 'inline' }, b, data(dayName(i))))),
+      h('label', { class: 'field' }, h('span', {}, '쉬는 날들(한 줄에 하루나 기간 하나)'), area),
+      ...files.map(({ c, rest }) => {
+        const b = h('button', { type: 'button', class: 'mini' }, h('span', {}, '파일의 달력 쓰기'), ...(c.name ? [' ', data(c.name)] : []));
+        b.addEventListener('click', () => (put(rest), this.calendar(), c.odd && this.say('이 달력의 되풀이 가운데 읽지 못한 것이 있습니다. 쉬는 날을 확인하세요.')));
+        return b;
+      }),
+      bad,
+      h('p', { class: 'hint' }, '쉬는 날을 넣으면 일하는 날에만 물량을 나눠 싣고, 쉬는 날에 시작하거나 끝나는 일을 말합니다. 앱은 공휴일을 짐작해 넣지 않습니다.'),
+    );
   }
   /** 이은 뒤: 일마다의 수와, 살펴볼 것을 모형에서 보는 단추 */
   private after(): void {
     const { found, troubles } = this.ways.board();
     for (const [id, el] of this.counts) el.textContent = `부재 ${fmtCount(found.of.get(id)?.length ?? 0)}개`;
     this.count.textContent = `(${fmtCount(this.plan.tasks.length)})`;
-    const { show, film } = this.ways;
+    const { show, film, write } = this.ways;
     const see = troubles.filter((t) => t.rows.some((r) => r.ids.length) && t.key !== 'flaw');
     const play = h('button', { type: 'button' }, '모형에서 날짜별로 보기');
     play.addEventListener('click', () => film?.());
+    const put = h('button', { type: 'button' }, '일정을 파일에 적기');
+    put.addEventListener('click', () => {
+      put.disabled = true;
+      void write!().then((l) => this.say(...l), () => undefined).finally(() => (put.disabled = false));
+    });
     this.looks.replaceChildren(
       ...(film && found.range ? [play] : []),
+      ...(write && found.range ? [put] : []),
       ...(show ? see.map((t) => {
         const b = h('button', { type: 'button', class: 'mini' }, data(t.title), ' ', h('span', {}, '모형에서 보기'));
         b.addEventListener('click', () => show([...new Set(t.rows.flatMap((r) => r.ids))]));
@@ -224,7 +296,7 @@ class PlanDesk {
     const n = fmtCount;
     this.say(
       `표에서 일 ${n(tasks.length)}개를 읽었습니다.`,
-      ...(bad.length ? [`날짜로 읽지 못한 칸 ${n(bad.length)}개: ${bad.slice(0, 5).map((b) => `${n(b.line)}번째 줄 「${b.text}」`).join(', ')}${bad.length > 5 ? ' …' : ''}`] : []),
+      ...(bad.length ? [`날짜로 읽지 못한 칸 ${n(bad.length)}개: ${bad.slice(0, 5).map((b) => uiText(`${n(b.line)}번째 줄 「${b.text}」`)).join(', ')}${bad.length > 5 ? ' …' : ''}`] : []),
       ...(lost.length ? [`찾지 못한 앞선 일 ${n(lost.length)}개: ${lost.slice(0, 5).map((l) => `${l.task} ← ${l.text}`).join(', ')}${lost.length > 5 ? ' …' : ''}`] : []),
     );
     if (orders.length < 2) return ask.replaceChildren();
@@ -330,10 +402,8 @@ export function savePlan(app: BoardApp): void {
       if (!site) return { why: MUTE };
       if (!site.elements.length) return { why: EMPTY };
       const book = (counted.prices = readPrices());
-      const guids = (ids: Uint32Array): Promise<string[]> => host.client.query<string[]>({ q: 'guids', ids });
-      const project = await projectOf(host.index, guids);
-      const kept = readPlan(project);
-      const first: Plan = site.said.tasks.length && (!kept || kept.from === 'file') ? withKept(planOf(site.said), kept) : (kept ?? { from: 'own', tasks: [] });
+      const guids = guidsIn(host);
+      const { project, first } = await firstPlan(host, site);
       const known = { asked: new Map() as Asked, guids: new Map<string, ExpressId>() };
       counted.planning = first;
       let made = planMade(await linked(host, { site, plan: first }, known), unit, host.over, book);
@@ -354,6 +424,21 @@ export function savePlan(app: BoardApp): void {
             keep: (plan) => keepPlan(project, plan),
             guids: (ids) => guids(Uint32Array.from(ids, ownId)).catch(() => []),
             board: () => made.board,
+            ...(app.edit ? {
+              write: async () => {
+                const { found } = made.board;
+                const d = new Date();
+                const words = { name: found.plan.name ?? uiText('공정표'), rest: uiText('쉬는 날') };
+                const { cmd, tasks, links, far } = tasksToWrite(found, dayOf(d.getFullYear(), d.getMonth() + 1, d.getDate())!, words, found.plan.from === 'file' ? await linked(host, { site, plan: planOf(site.said) }) : undefined);
+                if (!tasks) return ['파일의 일에 더 이을 부재가 없습니다.'];
+                await app.edit!(cmd);
+                return [
+                  `일 ${fmtCount(tasks)}개와 부재 ${fmtCount(links)}개의 이음을 파일의 일(IfcTask)로 적었습니다. IFC로 저장하면 파일에 들어가고, 「되돌리기」로 무를 수 있습니다.`,
+                  ...(cmd.rest && host.index.schema === 'IFC2X3' ? ['IFC2X3에는 달력이 없어 쉬는 날은 적지 못했습니다.'] : []),
+                  ...(far ? [`겹친 파일의 부재 ${fmtCount(far)}개는 이 파일에 없어 적지 못했습니다.`] : []),
+                ];
+              },
+            } : {}),
             ...(app.show ? { show: (ids: readonly ExpressId[]) => (close(), app.show!(ids)) } : {}),
             ...(app.stage ? {
               film: () => void import('./planbar').then(({ planBar }) => {

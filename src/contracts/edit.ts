@@ -21,7 +21,26 @@ export type EditCommand =
   | { c: 'deleteProp'; targets: ExpressId[]; pset: string; prop: string }
   | { c: 'setAttr'; targets: ExpressId[]; attr: 'Name' | 'Description' | 'ObjectType' | 'Tag' | 'LongName'; value: string | null }
   | { c: 'classify'; targets: ExpressId[]; system: { name: string; edition?: string; source?: string }; ref: { identification: string; name?: string; location?: string } }
-  | { c: 'unclassify'; targets: ExpressId[]; ref: ExpressId };
+  | { c: 'unclassify'; targets: ExpressId[]; ref: ExpressId }
+  /** 공정표의 일들을 파일의 일로(103차 — src/ifc/write/taskwrite.ts). 이 앱이 앞에 적은 것이 있으면 그것을 고친다. 날은 1970-01-01부터 센 수, made는 적는 날, rest.week의 0은 월요일 */
+  | { c: 'schedule'; targets: ExpressId[]; name: string; made: number; tasks: TaskWrite[]; rest?: { name: string; week: readonly number[]; days: readonly (readonly [from: number, to: number])[] } };
+/** 파일에 적을 일 하나 */
+export interface TaskWrite {
+  /** 이 공정에서의 이름표. 일의 식별자로 적는다 */
+  key: string;
+  /** 파일에 이미 있는 일: 부재만 더 잇는다 */
+  at?: ExpressId;
+  name: string;
+  start?: number;
+  end?: number;
+  /** 며칠 걸리는지. worked면 일하는 날로 센 것 */
+  long?: number;
+  worked?: true;
+  point?: true;
+  job: 'build' | 'remove' | 'none';
+  before: { key: string; tie: 'FS' | 'SS' | 'FF' | 'SF'; lag?: number }[];
+  items: ExpressId[];
+}
 export interface ChangeSummary {
   model: ModelId;
   label: string;

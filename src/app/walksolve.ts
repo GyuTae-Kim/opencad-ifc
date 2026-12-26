@@ -485,6 +485,7 @@ export function* solveAt(floors: readonly Floor[], { goals, usable, links, climb
       const box = boxOf(segs);
       const cover = new Cover(segs);
       const parts: { area: number; patch: Patch }[] = [];
+      let unsure = false;
       for (const area of areasAt(i, box)) {
         const s = areas[area]!;
         // 덩어리가 모두 이 방의 것이면 그대로, 여러 방이 트였으면 이 방의 몫만
@@ -494,12 +495,18 @@ export function* solveAt(floors: readonly Floor[], { goals, usable, links, climb
           continue;
         }
         const own = yield* outlineOf([massOf(area), segs], (has) => has(0) && has(1));
+        // 이 방의 몫을 셈하지 못한 것을 바닥이 없는 것으로 보지 않는다(103차)
+        unsure ||= !own;
         for (const patch of own ? patchesOf(loopsIn(own)) : []) if (patch.area > 1e-4) parts.push({ area, patch });
+      }
+      if (unsure) {
+        out.set(room.id, { why: 'math' });
+        continue;
       }
       if (!parts.length) {
         // 바닥이 없는 까닭: 뚫렸거나, 붙은 것이 다 차지했거나
         const free = yield* outlineOf([segs, solid], (has) => has(0) && !has(1));
-        out.set(room.id, { why: free && areaOf(free) > 0.25 && deck.laid && !off ? 'void' : 'full' });
+        out.set(room.id, { why: !free ? 'math' : areaOf(free) > 0.25 && deck.laid && !off ? 'void' : 'full' });
         continue;
       }
       // 띄운 바닥이 방의 좁은 데를 빠뜨렸는지: 그러면 띄우는 거리를 줄여야 한다

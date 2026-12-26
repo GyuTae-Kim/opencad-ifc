@@ -10,10 +10,10 @@ import type { ExpressId, Rgba } from '../contracts';
 import { data, h } from './dom';
 import { fmtCount } from './format';
 import type { CutHost } from './cutjobs';
-import { dayText, type Day } from './plandays';
+import { calendarOf, dayName } from './plancal';
+import { dayText, weekOf, type Day } from './plandays';
 import { drawnOf, stateOn, type PlanFound, type State } from './planjobs';
 import { fileOf } from './plancut';
-import { screenLanguage } from './screen';
 import './planbar.css';
 
 /** 앱이 주는 것: 막대를 달 데와, 바꾼 보이기 상태를 화면에 거는 것 */
@@ -23,6 +23,13 @@ export interface PlanStage {
   /** 켜 둔 색칠과 층 평면을 걷는다 */
   clear(): void;
   fit(ids: Iterable<ExpressId>): void;
+  /** 고른 요소가 바뀔 때마다 부른다(103차 현장 점검). 그만 듣는 것을 준다 */
+  hear?(picked: (id: ExpressId | null) => void): () => void;
+  pick?(id: ExpressId): void;
+  /** 3D 보기가 좁으면(눕힌 휴대폰) 양쪽 패널을 접는다 */
+  roomy?(): unknown;
+  /** 층 하나만(plan이면 평면으로). null이면 모두 */
+  floor?(id: ExpressId | null, plan: boolean): void;
 }
 const DOING: Rgba = [0.96, 0.55, 0.08, 1];
 const DOWN: Rgba = [0.82, 0.16, 0.16, 1];
@@ -30,8 +37,6 @@ const FLOAT: Rgba = [0.78, 0.1, 0.72, 1];
 /** 재생: 한 걸음의 사이(ms)와 온 기간의 걸음 수 */
 const TICK = 250;
 const STEPS = 120;
-/** 화면 언어의 요일 */
-const weekday = (d: Day): string => new Intl.DateTimeFormat(screenLanguage(), { weekday: 'short', timeZone: 'UTC' }).format(d * 86_400_000);
 
 /** 그날의 요소들: 상태마다. floating은 그 가운데 떠 있는 것 */
 export function sceneOn(found: PlanFound, day: Day): { by: Record<State, ExpressId[]>; floating: ExpressId[] } {
@@ -45,6 +50,7 @@ export function sceneOn(found: PlanFound, day: Day): { by: Record<State, Express
 /** 막대를 달고 처음 날을 보인다. 걷는 것을 준다 */
 export function planBar(found: PlanFound, { tree, vis }: Pick<CutHost, 'tree' | 'vis'>, stage: PlanStage, alive: () => boolean): () => void {
   const { from, to } = found.range!;
+  const cal = calendarOf(found.plan.rest);
   const was = { isolated: vis.isolated, label: vis.isolateLabel, ui: vis.isolateUi, xray: vis.xray, hidden: [...vis.hidden] };
   stage.box.querySelector<HTMLElement>('.plan-bar')?.dispatchEvent(new Event('drop'));
   stage.clear();
@@ -89,7 +95,7 @@ export function planBar(found: PlanFound, { tree, vis }: Pick<CutHost, 'tree' | 
     vis.xray = ghost.checked;
     vis.setColors([{ ids: shapes(by.doing), color: DOING }, { ids: shapes(by.removing), color: DOWN }, { ids: shapes(floating), color: FLOAT }]);
     stage.redraw();
-    const text = `${dayText(d)} (${weekday(d)})`;
+    const text = `${dayText(d)} (${dayName(d - weekOf(d))})`;
     slide.setAttribute('aria-valuetext', text);
     pick.value = dayText(d);
     const n = fmtCount;
@@ -97,7 +103,7 @@ export function planBar(found: PlanFound, { tree, vis }: Pick<CutHost, 'tree' | 
     when.replaceChildren(data(text));
     told.replaceChildren(h('span', {}, `선 부재 ${n(by.up.length)}개 / 모두 ${n(whole)}개`), ...(by.doing.length ? [' ', h('span', { class: 'doing' }, `세우는 것 ${n(by.doing.length)}개`)] : []), ...(by.removing.length ? [' ', h('span', { class: 'down' }, `철거하는 것 ${n(by.removing.length)}개`)] : []), ...(floating.length ? [' ', h('span', { class: 'float' }, `떠 있는 것 ${n(floating.length)}개`)] : []), ...(loose.length ? [' ', h('span', { class: 'dim' }, `언제 서는지 모르는 것 ${n(loose.length)}개`)] : []));
     const now = found.plan.tasks.filter((t) => t.start !== undefined && t.end !== undefined && t.start <= d && d <= t.end);
-    jobs.replaceChildren(now.length ? h('span', {}, '하는 일:') : h('span', { class: 'dim' }, d < from ? '시작하기 전입니다.' : d > to ? '모든 일이 끝났습니다.' : '하는 일이 없습니다.'), ...(now.length ? [' ', data(now.map((t) => t.name).join(' · '))] : []));
+    jobs.replaceChildren(now.length ? h('span', {}, '하는 일:') : h('span', { class: 'dim' }, d < from ? '시작하기 전입니다.' : d > to ? '모든 일이 끝났습니다.' : '하는 일이 없습니다.'), ...(now.length ? [' ', data(now.map((t) => t.name).join(' · '))] : []), ...(cal?.rests(d) ? [' ', h('span', { class: 'dim' }, '쉬는 날입니다.')] : []));
   };
   const soon = (): void => void (frame ||= requestAnimationFrame(show));
   const go = (d: Day): void => {

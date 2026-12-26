@@ -44,6 +44,7 @@ import { framesMade } from './framedlg';
 import { holesBound } from './holedlg';
 import type { MoldSet } from './moldbook';
 import { moldsMade } from './molddlg';
+import { planBound } from './plandlg';
 import { moldName } from './moldname';
 import { interiorsMade } from './interiordlg';
 import { entryKey } from './bill';
@@ -68,6 +69,7 @@ export const TABLES: readonly { which: Which; no: string; name: string; scaled: 
   { which: 'walks', no: 'A-609', name: '나가는 길', scaled: true, off: true },
   { which: 'checks', no: 'A-610', name: '설계 점검표', scaled: false, off: true },
   { which: 'molds', no: 'A-611', name: '거푸집 넓이표', scaled: false, off: true },
+  { which: 'plan', no: 'A-612', name: '공정표', scaled: false, off: true },
 ];
 const INDEX = 'A-001';
 /** 바뀐 곳의 목록(90차) */
@@ -226,7 +228,7 @@ export class DrawSet {
     this.counted.moldSet = values.molds;
     this.counted.prices = values.prices;
     this.compared.clear();
-    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks', 'holes', 'molds'] as const) {
+    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks', 'holes', 'molds', 'plan'] as const) {
       this.made.delete(which);
       for (const key of [...this.laid.keys()]) if (key.startsWith(`${which} `)) this.laid.delete(key);
     }
@@ -265,7 +267,7 @@ export class DrawSet {
     const known = this.made.get(which);
     if (known) return known;
     const made =
-      which === 'holes' ? await holesBound(counted, unit, host.over, stopped) : which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.billed(stopped), unit, host.over, values.prices) : which === 'molds' ? moldsMade(await counted.molds(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host.over, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
+      which === 'holes' ? await holesBound(counted, unit, host.over, stopped) : which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.billed(stopped), unit, host.over, values.prices) : which === 'plan' ? await planBound(host, counted, unit, stopped, values.prices) : which === 'molds' ? moldsMade(await counted.molds(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host.over, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
     // 그만둔 것은 기억하지 않는다
     if (stopped()) return null;
     if (made && !('why' in made) && made.empty) return { why: made.empty };
@@ -430,6 +432,9 @@ export class DrawSet {
     const bill = tables.find((t) => t.name === '물량 내역서');
     const under = [doors, rooms, types, members, floors].flatMap((t) => t ?? []);
     if (bill && under.length) all.push(`${uiText(`물량 내역서(${bill.no})의 번호는 이 표들의 번호입니다:`)} ${under.map((t) => `${uiText(t.name)}(${t.no})`).join(' · ')}`);
+    const schedule = tables.find((t) => t.which === 'plan');
+    const marked = under.filter((t) => t !== rooms);
+    if (schedule && marked.length) all.push(`${uiText(`공정표(${schedule.no})의 번호는 이 표들의 번호입니다:`)} ${marked.map((t) => `${uiText(t.name)}(${t.no})`).join(' · ')}`);
     if (rooms && doors) all.push(uiText(`방 마감표의 문과 창 번호는 창호표(${doors.no})와 같습니다.`));
     const bare = plans ? [...(doors && !marks ? [doors] : []), ...(types && !walls ? [types] : []), ...(members && !frames ? [members] : []), ...(floors && !decks ? [floors] : [])] : [];
     if (bare.length) warn.push(`${uiText('번호를 평면에 적지 않은 표:')} ${bare.map((t) => `${uiText(t.name)}(${t.no})`).join(' · ')}`);

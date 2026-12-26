@@ -4,7 +4,7 @@
  * - 부피와 넓이는 표의 것이다. 켜가 있으면 부피는 켜의 두께의 비로 나누고(두께가 고르고 네모나게 끝나는 판에서는 켜의 두께 × 개구부를 뺀 넓이와 같다), 넓이는 켜마다 개구부를 뺀 넓이다. 두께가 0인 막은 넓이만 있다. 공기층은 재료가 아니라 넣지 않고 그 부피를 말한다
  * - 벽이나 바닥에 재질이 적혀 있지 않고 켜마다 부품(IfcBuildingElementPart)으로 나뉘어 있으면 부품의 재질로 나눈다. 넓이는 부품의 넓은 면이다
  * - 재료가 여럿인데 몫이 적혀 있지 않으면 나누지 않고 이름을 함께 적는다. 재료가 없으면 「재료 모름」이다
- * - 결정(2026-12-26) 서로 파고든 자리는 한 번만 센다. 한 점에 여럿이 들면 차례가 앞선 것이 갖는다: 형강과 형재 · 판재 · 난간, 기초, 바닥판과 지붕판, 기둥, 보, 벽, 계단, 그 밖, 마감. 같은 차례끼리는 먼저 적힌 것이다.
+ * - 결정(2026-12-26) 서로 파고든 자리는 한 번만 센다. 한 점에 여럿이 들면 차례가 앞선 것이 갖는다: 형강과 형재 · 판재 · 난간, 기초, 바닥판과 지붕판, 기둥, 보, 벽, 계단, 그 밖, 마감. 같은 차례끼리는 GlobalId가 앞선 것이다(turns.ts — 103차).
  *   바닥판은 두께 × 온 넓이로 세고 기둥의 높이와 보의 춤에서 바닥판의 두께를 뺀다는 골조 물량의 관례를 따랐다(검색 요지 — 발주처마다 다르다고 한다). 속이 찬 단면이 아닌 기둥과 보는 콘크리트에 묻혀도 무게가 줄지 않으므로 맨 앞이다.
  *   모형에 그린 철근과 볼트는 겹친 자리를 보지 않는다: 콘크리트의 양에서 철근의 부피를 빼지 않는 것이 관례다(스스로 정함)
  *   벽끼리는 벽 종류표가 이미 나눴으므로(wallgauge.ts) 그것을 그대로 쓴다
@@ -26,6 +26,7 @@ import { type Body, type Cuts, lapVolumes, volumeOf } from './lapvolume';
 import { fileOf, ownId, type Paced } from './plancut';
 import { roomsIn, type RoomsFound } from './roomjobs';
 import type { StairsFound } from './stairjobs';
+import { byNumber, type Turn, turnOf } from './turns';
 import { laps } from './twins';
 import type { WallsFound } from './walljobs';
 
@@ -73,12 +74,12 @@ export interface BillFound {
 }
 
 /** 재료를 세는 것과, 도면에 없는 것 */
-const BUILD = /^Ifc(Wall|Slab|Roof|Covering|Column|Beam|Member|Plate|CurtainWall|Footing|Pile|Railing|Stair|Ramp|Chimney|ShadingDevice|BuildingElement|Reinforc|Tendon|Fastener|MechanicalFastener|DiscreteAccessory|ElementAssembly|Bearing|Course|Kerb|Pavement|Rail|TrackElement|EarthworksFill|DeepFoundation|CaissonFoundation|VibrationDamper)/;
-const NONE = /^Ifc(Project|Site|Building$|BuildingStorey|Facility|Space|SpatialZone|External|Opening|Voiding|Virtual|Annotation|Grid|Zone|Group|System|DistributionSystem|Alignment|Referent|LinearElement|PositioningElement|SurfaceFeature|Projection|StructuralPoint|StructuralCurve|StructuralSurface|Port|DistributionPort|Door|Window|Geographic)/;
+export const BUILD = /^Ifc(Wall|Slab|Roof|Covering|Column|Beam|Member|Plate|CurtainWall|Footing|Pile|Railing|Stair|Ramp|Chimney|ShadingDevice|BuildingElement|Reinforc|Tendon|Fastener|MechanicalFastener|DiscreteAccessory|ElementAssembly|Bearing|Course|Kerb|Pavement|Rail|TrackElement|EarthworksFill|DeepFoundation|CaissonFoundation|VibrationDamper)/;
+export const NONE = /^Ifc(Project|Site|Building$|BuildingStorey|Facility|Space|SpatialZone|External|Opening|Voiding|Virtual|Annotation|Grid|Zone|Group|System|DistributionSystem|Alignment|Referent|LinearElement|PositioningElement|SurfaceFeature|Projection|StructuralPoint|StructuralCurve|StructuralSurface|Port|DistributionPort|Door|Window|Geographic)/;
 /** 콘크리트나 벽 속에 있어도 제 부피를 잃지 않는 것 */
 const LEAN = /^Ifc(Member|Plate|CurtainWall|Railing)/;
 /** 묻혀 있어도 그 자리를 콘크리트에서 빼지 않는 것(철근 · 볼트 — 콘크리트의 양에서 철근의 부피를 빼지 않는 관례) */
-const SMALL = /^Ifc(Reinforc|Tendon|Fastener|MechanicalFastener|DiscreteAccessory)/;
+export const SMALL = /^Ifc(Reinforc|Tendon|Fastener|MechanicalFastener|DiscreteAccessory)/;
 /** 넓이로 세는 것과 길이로 세는 것 */
 const BROAD = /^Ifc(Plate|Covering|CurtainWall)/;
 const LONG = /^Ifc(Member|Pile|Reinforc|Tendon|Beam|Column)/;
@@ -181,18 +182,18 @@ function* touching(list: readonly Solid[], layered: ReadonlySet<ExpressId>): Pac
   return out;
 }
 /** 겹친 자리마다 차례가 앞선 것에게만 준다 */
-export function* handOver(list: readonly Solid[]): Paced<Lost> {
+export function* handOver(list: readonly Solid[], turn: Turn = byNumber): Paced<Lost> {
   const lost: Lost = new Map();
   if (list.length < 2) return lost;
   const at = new Map(list.map((s, i) => [s.id, i]));
   const ways = list.map((s) => s.to && new Set([...s.to.keys()].flatMap((id) => at.get(id) ?? [])));
-  const before = (a: number, b: number): boolean => list[a]!.rank - list[b]!.rank < 0 || (list[a]!.rank === list[b]!.rank && list[a]!.id < list[b]!.id);
+  const before = (a: number, b: number): boolean => list[a]!.rank - list[b]!.rank < 0 || (list[a]!.rank === list[b]!.rank && turn(list[a]!.id, list[b]!.id) < 0);
   const owner = (m: number, others: readonly number[]): number => {
     const wall = list[m]!.rank === RANK.wall;
     let [mate, best] = [-1, -1];
     for (const h of others) if ((wall ? list[h]!.rank < RANK.wall : before(h, m)) && (best < 0 || before(h, best))) best = h;
     // 벽끼리의 것이 먼저다: 벽 종류표가 이미 뺀 자리를 다른 것에게 다시 넘기지 않는다
-    if (wall) for (const h of others) if (ways[m]?.has(h) && (mate < 0 || h < mate)) mate = h;
+    if (wall) for (const h of others) if (ways[m]?.has(h) && (mate < 0 || turn(list[h]!.id, list[mate]!.id) < 0)) mate = h;
     return mate < 0 ? best : mate + list.length * (best + 1);
   };
   const g = lapVolumes(list.length, boxesOf(list), function* (i): Generator<void, Body> {
@@ -304,7 +305,8 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
   }
   // 전체와 부품이 모두 형상을 가졌으면 부품이 값을 낸 것이 전체다: 부품은 세지 않는다
   const known = more.filter((m) => !m.amounts.within?.includes('volume'));
-  const met = await run(laps(known.filter((m) => !m.solid.why).map(({ id, solid }) => ({ id, shape: solid }))));
+  const turn = await turnOf(host, [...known.map((m) => m.id), ...[...walls.survey.kinds, ...decks.survey.kinds, ...frames.survey.kinds].flatMap((k) => k.items.map((x) => x.id))]);
+  const met = await run(laps(known.filter((m) => !m.solid.why).map(({ id, solid }) => ({ id, shape: solid })), turn));
   if (!met) return null;
   const extra = known.filter((m) => !met.gone.has(m.id));
 
@@ -339,7 +341,7 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
       });
     }
   }
-  const lost = await run(handOver(list));
+  const lost = await run(handOver(list, turn));
   if (!lost) return null;
 
   const parts: BillPart[] = [];
@@ -436,7 +438,8 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
   const floors = new Map(parts.flatMap((p) => (p.floor ? [[p.floor.key, p.floor] as const] : [])));
   return stopped() ? null : {
     parts,
-    solids: list.map(({ id, rank, solids }) => ({ id, kind: kinds.get(id)!, lean: rank === RANK.lean, solids })),
+    // 거푸집 넓이표(moldgauge.ts)는 차례가 같은 부재끼리 이 목록의 앞선 것이 겹친 면을 갖는다: 다시 내보내도 같게 놓는다(103차)
+    solids: list.map(({ id, rank, solids }) => ({ id, kind: kinds.get(id)!, lean: rank === RANK.lean, solids })).sort((a, b) => turn(a.id, b.id)),
     given: [...given.values()],
     floors: [...floors.values()].sort((a, b) => (a.house ?? '').localeCompare(b.house ?? '') || a.z - b.z),
     density,

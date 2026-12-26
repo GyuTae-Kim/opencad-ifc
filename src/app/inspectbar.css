@@ -1,0 +1,73 @@
+/* 현장에서 점검하는 막대(103차 — inspectbar.ts): 장갑을 끼고도 누를 수 있게 큰 단추 */
+.plan-bar.inspect-bar {
+  max-height: 62%;
+}
+.inspect-bigs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin: 6px 0;
+}
+.inspect-big {
+  min-height: 48px;
+  font-weight: 600;
+}
+p.inspect-again {
+  font-weight: 600;
+}
+.inspect-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+}
+.inspect-bar .groups > .plan-row {
+  margin: 6px 0;
+}
+.inspect-pair {
+  display: flex;
+  gap: 6px;
+}
+.inspect-pair button {
+  min-height: 36px;
+}
+.inspect-pair input {
+  width: 7em;
+}
+.inspect-shots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inspect-shots figure {
+  margin: 0;
+}
+.inspect-shots img {
+  display: block;
+  height: 72px;
+  max-width: 128px;
+  object-fit: contain;
+  border: 1px solid var(--border);
+}
+.inspect-find {
+  display: flex;
+  flex: 1 1 160px;
+  gap: 6px;
+}
+.inspect-find input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* 눕힌 휴대폰: 밑에 두면 모형이 보이지 않아 오른쪽에 세운다 */
+@media (max-height: 480px) {
+  .plan-bar.inspect-bar {
+    top: 8px;
+    bottom: auto;
+    left: auto;
+    width: min(320px, 100% - 16px);
+    max-height: calc(100% - 16px);
+  }
+}

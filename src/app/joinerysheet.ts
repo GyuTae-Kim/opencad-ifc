@@ -396,6 +396,8 @@ export function inUnits(p: PlanCut, k: number): PlanCut {
   });
   const signed = (list: readonly Sign[]): Sign[] => list.map((e) => ({ ...e, lines: lines(e.lines), texts: texts(e.texts) }));
   const out: PlanCut = { ...p, elements: p.elements.map((e) => ({ ...e, lines: lines(e.lines) })), ...(p.beyond ? { beyond: p.beyond.map((e) => ({ ...e, lines: lines(e.lines) })) } : {}), ...(p.swings ? { swings: p.swings.map((e) => ({ ...e, marks: e.marks!.map(lines) })) } : {}), ...(p.tags ? { tags: signed(p.tags) } : {}), signs: signed(p.signs!) };
+  // 사진의 네모(103차): 칸의 선이 두르므로 범위는 그대로다
+  if (p.photos) out.photos = p.photos.map((x) => ({ ...x, box: x.box.map((v) => v / k) as typeof x.box }));
   // 넓이의 표(91차): 칠한 넓이와 파선
   if (p.fills) out.fills = p.fills.map((e) => ({ ...e, regions: e.regions.map((r) => r.map((l) => l.map((v) => v / k))) }));
   if (p.overhead) out.overhead = p.overhead.map((e) => ({ ...e, lines: lines(e.lines) }));

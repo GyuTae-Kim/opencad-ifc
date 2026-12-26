@@ -78,6 +78,15 @@ it('틀을 만들어 날을 넣으면 저장할 수 있고, 다시 열어도 남
 
   await open();
   await until(() => told().includes('일 2개를 1주에'));
+  // 쉬는 날(103차): 수요일을 쉬게 하고 하루를 더한다. 읽지 못한 줄을 말하고, 다음에 열어도 남는다
+  const [area, wednesday] = [document.querySelector<HTMLTextAreaElement>('textarea[aria-label="쉬는 날들"]')!, document.querySelectorAll<HTMLInputElement>('.plan-week input')[2]!];
+  wednesday.checked = true;
+  area.value = '2026-03-02 창립일\n3/5';
+  area.dispatchEvent(new Event('change'));
+  await until(() => told().includes('쉬는 날에 시작하거나 끝나는 일이 2개 있습니다.'));
+  expect([area.closest('.groups')!.querySelector('.note')!.textContent, JSON.parse(localStorage.getItem('opencad-ifc.plans')!)[0][1].rest.week]).toEqual(['읽지 못한 줄 1개: 2번째 줄 「3/5」 2026-05-05처럼 해부터 적어 주세요.', [2]]);
+  press('일정을 파일에 적기');
+  await until(() => document.querySelector('.sheet-dlg .groups .note')!.textContent!.startsWith('일 2개와 부재 2개의 이음을 파일의 일(IfcTask)로 적었습니다.'));
   press('모형에서 날짜별로 보기');
   await until(() => !!document.querySelector('.plan-bar'));
   const bar = document.querySelector<HTMLElement>('.plan-bar')!;
@@ -88,6 +97,10 @@ it('틀을 만들어 날을 넣으면 저장할 수 있고, 다시 열어도 남
   press('하루 뒤', '.plan-bar');
   await until(() => slide.getAttribute('aria-valuetext') === '2026-03-03 (화)');
   expect([seen(), bar.querySelector('.plan-jobs')!.textContent]).toEqual([[slab], '하는 일이 없습니다.']);
+  press('하루 뒤', '.plan-bar');
+  await until(() => bar.querySelector('.plan-jobs')!.textContent!.endsWith('쉬는 날입니다.'));
+  press('하루 앞', '.plan-bar');
+  await until(() => bar.querySelector('.plan-jobs')!.textContent === '하는 일이 없습니다.');
   change(bar.querySelector<HTMLInputElement>('input[type=date]')!, '2026-03-06');
   slide.value = String(Number(slide.max));
   slide.dispatchEvent(new Event('input'));

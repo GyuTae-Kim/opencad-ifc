@@ -6,6 +6,7 @@
  * - 값은 프로젝트(IfcProject의 GlobalId)마다 이 브라우저에만 두고, 파일에는 적지 않는다. 고른 부재는 GlobalId로 둔다: 다시 내보낸 파일에서도 같은 부재다
  */
 import type { TaskPlan } from '../contracts';
+import { restIn, type Rest } from './plancal';
 import { rangeOf, TIES, type Day, type Tie } from './plandays';
 import { uiText } from './screen';
 import { safeLocalStorage } from './theme';
@@ -62,6 +63,8 @@ export interface Plan {
   tasks: Task[];
   /** 물량을 일하는 날에 고르게 나눠 싣는다. 없으면 일이 끝나는 주에 */
   spread?: true;
+  /** 쉬는 날(103차 — 사용자가 넣은 것). 없으면 모르는 것이다 */
+  rest?: Rest;
 }
 
 const DOWN = /^(DEMOLITION|DISMANTLE|REMOVAL)$/;
@@ -101,7 +104,7 @@ export function planOf({ tasks, links }: TaskPlan): Plan {
 export function withKept(plan: Plan, kept: Plan | undefined): Plan {
   if (kept?.from !== 'file') return plan;
   const own = new Map(kept.tasks.map((t) => [t.id, t]));
-  return { ...plan, ...(kept.spread ? { spread: true } : {}), tasks: plan.tasks.map((t) => ((k) => (k ? { ...t, job: k.job, rules: k.rules, picks: k.picks } : t))(own.get(t.id))) };
+  return { ...plan, ...(kept.spread ? { spread: true } : {}), ...(kept.rest ? { rest: kept.rest } : {}), tasks: plan.tasks.map((t) => ((k) => (k ? { ...t, job: k.job, rules: k.rules, picks: k.picks } : t))(own.get(t.id))) };
 }
 
 /** 날을 쓸 수 없는 까닭: 시작이 없음 · 끝이 없음 · 둘 다 없음 · 끝이 시작보다 앞섬 */
@@ -136,7 +139,7 @@ export function planIn(x: unknown): Plan | undefined {
     const before = (Array.isArray(t.before) ? t.before : []).flatMap((b: Record<string, unknown> | null): Before[] => (b && text(b.id) && TIES.includes(b.tie as Tie) ? [{ id: b.id, tie: b.tie as Tie, ...(b.lag === null || (typeof b.lag === 'number' && Number.isFinite(b.lag)) ? { lag: b.lag } : {}) }] : []));
     return [{ id: t.id, name: t.name, ...(whole(t.start) ? { start: t.start } : {}), ...(whole(t.end) ? { end: t.end } : {}), job: JOBS.includes(t.job as Job) ? (t.job as Job) : 'build', ...(t.point === true ? { point: true as const } : {}), before, rules: (Array.isArray(t.rules) ? t.rules : []).map(ruleOf), picks: (Array.isArray(t.picks) ? t.picks : []).filter(text) }];
   });
-  return { from: f.from as Source, ...(text(f.name) ? { name: f.name } : {}), tasks, ...(f.spread === true ? { spread: true as const } : {}) };
+  return { from: f.from as Source, ...(text(f.name) ? { name: f.name } : {}), tasks, ...(f.spread === true ? { spread: true as const } : {}), ...((r) => (r ? { rest: r } : {}))(restIn(f.rest)) };
 }
 
 type Store = [project: string, plan: unknown][];

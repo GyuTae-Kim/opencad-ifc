@@ -398,4 +398,13 @@ export interface TaskPlan {
   schedules: string[];
   tasks: TaskFact[];
   links: TaskLink[];
+  /** 달력(IfcWorkCalendar)들(103차) */
+  calendars?: TaskCalendar[];
+}
+/** 파일에 든 달력 하나(103차). week는 쉬는 요일(0이 월요일), days는 쉬는 날들(적힌 글 그대로의 시작과 끝). odd면 이 앱이 읽지 못하는 되풀이가 섞여 있다 */
+export interface TaskCalendar {
+  name: string;
+  week: number[];
+  days: [from: string, to: string][];
+  odd?: true;
 }

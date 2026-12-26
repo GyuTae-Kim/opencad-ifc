@@ -5,6 +5,7 @@ import type { ExpressId, WallList } from '../contracts';
 import { floorsBy, type CutHost } from './cutjobs';
 import { pacer } from './dxf';
 import { cutMesh, drawnId, fileOf, planElements } from './plancut';
+import { turnOf } from './turns';
 import type { Seg } from './walldims';
 import { gaugeWalls, type WallIn } from './wallgauge';
 import { surveyWalls, type WallSurvey } from './walltypes';
@@ -33,11 +34,12 @@ export async function wallsIn(host: CutHost, stopped: () => boolean): Promise<Wa
   const scene = over ? over.scene(builder) : builder;
   const className = (id: ExpressId): string => (fileOf(id) ? over!.className(id) : ((n) => (n >= 0 ? tree.className(n) : ''))(tree.nodeOf(id)));
   let round: ReturnType<typeof planElements> | undefined;
+  const turn = await turnOf({ client, ...(over ? { over } : {}) }, walls.map((w) => w.id));
   const gauges = await pacer(() => !stopped())(gaugeWalls(walls, ({ z }): Seg[] => {
     const out: number[] = [];
     for (const e of (round ??= planElements(scene.products, scene.meshes, (id) => FENCE.test(className(id)), className))) if (e.bbox![2]! < z + 1.2 && e.bbox![5]! > z + 1.2) for (const m of e.meshes) cutMesh(m, z + 1.2, out);
     return Array.from({ length: out.length / 4 }, (_, i): Seg => [[out[i * 4]!, out[i * 4 + 1]!], [out[i * 4 + 2]!, out[i * 4 + 3]!]]);
-  }));
+  }, turn));
   return gauges && {
     survey: surveyWalls(walls, gauges),
     area: own.areaUnit,

@@ -75,6 +75,14 @@ const SORTS: [IssueSort, string][] = [
   ['priority', '급한 것 먼저'],
 ];
 
+/** 밖에서 만든 이슈 하나(103차): 상자는 모형 좌표(m), 그림은 PNG */
+export interface NewIssue {
+  title: string;
+  description: string;
+  guid: string;
+  box: readonly number[];
+  image: Uint8Array | null;
+}
 const isGuid = (g: string): boolean => /^[0-3][\w$]{21}$/.test(g);
 
 /** 날짜 글 → 화면 글 */
@@ -551,6 +559,35 @@ export class BcfPanel {
     foot.append(no, ok);
     openDialog(dlg);
     title.focus();
+  }
+
+  /**
+   * 다른 창이 만든 이슈들을 한꺼번에 더한다(103차 — 현장 점검의 고칠 것). 제목과 설명이 같은 이슈가 이미 있으면 더하지 않는다. 새로 더한 수를 준다.
+   * 시점은 부재의 상자를 앞 왼쪽 위에서 내려다본 것이다: 화면을 하나씩 옮기며 찍지 않는다
+   */
+  async addMany(list: readonly NewIssue[], author: string): Promise<number> {
+    if (this.file && !this.file.writable) return this.host.notify('warn', '연 BCF 파일의 판은 2.1·3.0이 아니어서 이슈를 더할 수 없습니다.'), 0;
+    const token = this.token;
+    const project = await this.project();
+    if (token !== this.token) return 0;
+    this.file ??= BcfFile.create('2.1');
+    const has = new Set(this.file.topics.map((t) => `${t.title}\n${t.description}`));
+    let made: BcfTopic | null = null;
+    let n = 0;
+    for (const { title, description, guid, box, image } of list) {
+      if (has.has(`${title}\n${description}`)) continue;
+      const [a, b] = [box.slice(0, 3), box.slice(3)];
+      const mid = a.map((v, k) => (v + b[k]!) / 2) as V3;
+      const far = Math.max(2, Math.hypot(...(a.map((v, k) => b[k]! - v) as V3)) * 1.6);
+      const dir: V3 = [0.48, 0.64, -0.6];
+      const eye = mid.map((v, k) => v - dir[k]! * far) as V3;
+      const shot: NewShot = { view: { camera: { ortho: false, eye, dir, up: [0.36, 0.48, 0.8], size: 60, aspect: 4 / 3 }, planes: [], selected: isGuid(guid) ? [guid] : [], visibility: { all: true, spaces: false, openings: false, except: [] }, colors: [], drawings: 0 }, image };
+      made = this.file.addTopic({ title, description, type: '', status: '', assignedTo: '', due: '', author }, shot, { name: this.host.docName(), project });
+      n++;
+    }
+    if (made) this.changed(made);
+    this.draw();
+    return n;
   }
 
   /** 이 모형의 IfcProject GlobalId */

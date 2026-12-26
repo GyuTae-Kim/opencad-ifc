@@ -349,6 +349,8 @@ export class Sheet {
         page.fill([[[-u, -v], [u, -v], [u, v], [-u, v]].flatMap(([p, q]) => [x + p! * c - q! * s, y + p! * s + q! * c])]);
       }
     };
+    // 사진(103차)은 맨 밑에: 칸의 선이 그 위에 놓인다
+    for (const { photo, box: [x, y, w, h] } of d.photos ?? []) page.picture(photo, [...go(x, y), w * mm, h * mm]);
     const said = (d.rooms ?? []).flatMap((e) => e.lines);
     const grids = d.grids ?? [];
     /** 처음 연 파일의 것과 겹친 파일의 것. 표에는 겹친 파일이 없다: 겹친 파일에서 센 종류의 그림도 다른 것과 같다(87차 — 그 그림이 빠졌다) */

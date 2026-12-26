@@ -293,6 +293,12 @@
   gap: 2px;
   margin: 0;
 }
+/* 쉬는 요일(103차) */
+.sheet-dlg .plan-week {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
 .sheet-dlg .plan-looks {
   display: flex;
   flex-wrap: wrap;

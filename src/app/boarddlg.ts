@@ -4,6 +4,7 @@
  */
 import { trackExport } from 'opencad-site-kit/analytics';
 import type { ExpressId } from '../contracts';
+import type { EditCommand } from '../contracts/edit';
 import { DIM } from './chains';
 import { saveErrorText } from './client';
 import { csvBlob, exportName, toCsv } from './csv';
@@ -13,6 +14,7 @@ import type { Drafts } from './drawfiles';
 import { planDxf } from './dxf';
 import { fmtCount } from './format';
 import { inker } from './glyphink';
+import type { NewIssue } from './bcfview';
 import { boardPdf, changedText, type Ask, type Made, type Placed } from './joinerydlg';
 import { BOARD_PEN, type Room } from './joinerysheet';
 import { Type } from './pdftext';
@@ -47,10 +49,19 @@ export interface BoardApp extends Omit<CutHost, 'over'> {
   notify: (kind: ToastKind, text: string) => void;
   memo: BoardMemo;
   past?: PastReader<CutHost>;
+  /** 만드는 동안 다시 누르지 못하게 한다(창호표 DXF) */
+  making?: <T>(text: string, run: Promise<T>) => Promise<T>;
+  /** 입면도(85차): 「돌리기」에서 고른 각과, 고른 것이나 찾은 것만 보는 중인지 */
+  turn?: number;
+  narrow?: boolean;
   /** 길 하나를 그 층의 평면에 보인다(96차 — 나가는 길) */
   route?: (r: Route) => void;
   /** 요소들만 화면에 보이고 거기로 간다(93차 — 물량 내역서) */
   show?: (ids: readonly ExpressId[]) => void;
+  /** 고친 것을 편집 기록에 넣는다(103차 — 공정표를 파일에 적기). 하지 못하면 알리고 던진다 */
+  edit?: (cmd: EditCommand) => Promise<void>;
+  /** 이슈(BCF)로 적는다(103차 — 현장 점검). 새로 적은 수를 준다 */
+  issues?: (list: readonly NewIssue[], author: string) => Promise<number>;
   /** 날짜 막대를 달 데(102차 — 공정표) */
   stage?: PlanStage;
 }
@@ -85,7 +96,7 @@ export interface BoardPlan {
 }
 
 /** 창을 연다 */
-export function boardDialog({ name, drafts, alive, notify, memo, show: _, route: __, stage: ___, past, ...cut }: BoardApp, plan: BoardPlan): void {
+export function boardDialog({ name, drafts, alive, notify, memo, show: _, route: __, stage: ___, edit: ____, issues: _____, past, ...cut }: BoardApp, plan: BoardPlan): void {
   if (cut.client.openReq) return notify('warn', plan.early);
   const over = filesOf(cut.index, drafts);
   const unit = cut.index.lengthUnit;

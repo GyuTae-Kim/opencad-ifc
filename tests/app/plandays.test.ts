@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest';
 import { flawOf, planIn, planOf, withKept } from '../../src/app/planbook';
 import { guessColumns, tasksIn, tieIn } from '../../src/app/plancsv';
+import { calendarOf, restDays, restIn } from '../../src/app/plancal';
 import { dayOf, dayText, daysIn, early, isWeekend, ordersOf, rangeOf, weekOf } from '../../src/app/plandays';
 import { cellsOf } from '../../src/app/pricelist';
 
@@ -85,4 +86,16 @@ it('파일의 일에서 요약 일을 빼고, 기억한 규칙은 얹고, 꼴이
   const kept = planIn(JSON.parse(JSON.stringify({ ...plan, spread: true, tasks: [{ ...plan.tasks[0], start: 1, job: 'remove', rules: [{ kind: 'wall', floor: ' ', x: 1 }] }, { id: '' }, 3] })))!;
   expect(withKept(plan, kept).tasks[0]).toEqual({ ...plan.tasks[0], job: 'remove', rules: [{ kind: 'wall' }] });
   expect([kept.tasks.length, planIn({ from: 'x', tasks: [] }), planIn(null)]).toEqual([1, undefined, undefined]);
+});
+
+it('쉬는 날(103차): 해부터 적은 줄만 읽고, 겹친 기간은 잇고, 일하는 날로 세고 되짚는다. 요일을 모두 쉬게 하지는 않는다', () => {
+  const got = restDays('2026-05-05 어린이날\r\n2026. 9. 24 ~ 2026년 9월 26일 추석\n\n2026/9/26\n5/5\n2026-02-30\n2026-05-05 ~ 2026-05-01');
+  expect([got.days.map((d) => d.map(dayText)), got.bad.map((b) => b.line)]).toEqual([[['2026-05-05', '2026-05-05'], ['2026-09-24', '2026-09-26']], [5, 6, 7]]);
+  const cal = calendarOf({ week: [5, 6], days: [[day('2026-03-04'), day('2026-03-05')]] })!;
+  // 3월 2일은 월요일이다
+  expect([cal.works(day('2026-03-02'), day('2026-03-08')), cal.works(day('2026-03-07'), day('2026-03-08')), dayText(cal.back(day('2026-03-09'), 2)), cal.rests(day('2026-03-06'))]).toEqual([3, 0, '2026-03-03', false]);
+  expect([restIn({ week: [0, 1, 2, 3, 4, 5, 6], days: [] }), restIn({ week: [6, 6, 9], days: [[5, 3]] }), calendarOf(undefined)]).toEqual([undefined, { week: [6], days: [] }, undefined]);
+  // 앞당김 이틀: 달력을 모르면 닷새까지 늘려 잡고, 알면 일하는 날로 이틀이다
+  const [a, b] = [{ start: day('2026-03-02'), end: day('2026-03-09') }, { start: day('2026-03-02'), end: day('2026-03-20') }];
+  expect([early(a, b, 'FS', -2), early(a, b, 'FS', -2, cal.back)]).toEqual([2, 1]);
 });
