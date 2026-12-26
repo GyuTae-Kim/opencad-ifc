@@ -24,6 +24,7 @@ import { sayer, type Say } from './footinch';
 import { toEnd, type CutOptions, type Paced, type PlanCut, type PlanLine } from './plancut';
 import { PLAIN, type Lettering, type TextLine } from './roomtext';
 import { blocked, type Bodies, cross, dot, facing, legsOf, middle, PARALLEL, SAME, SLIT } from './walllegs';
+import { Seats, type Box } from './shelf';
 import { widen, type WallHole, type Wide } from './widest';
 
 /** 바깥벽 치수: 선과 값, 치수를 둔 쪽의 수 · 바깥벽인데 두지 못한 면의 수(형상이 닫히지 않은 벽까지) · 건물을 두르지 않는 벽의 수 */
@@ -373,12 +374,16 @@ export function gapsOf(edges: readonly Edge[], solid: (p: P2) => boolean): Gap[]
   const own = new Map<ExpressId, Edge[]>();
   for (const e of edges) if (e.cap && e.wall) own.get(e.id)?.push(e) ?? own.set(e.id, [e]);
   const met = new Map<Edge, { f: Edge; d: number }>();
-  for (const list of own.values())
+  for (const list of own.values()) {
+    // 긴 벽 하나에 개구부가 수백 개일 수 있다: 6 m 안의 끝만 본다(98차)
+    const near = new Seats(list.map((e): Box => [Math.min(e.p[0], e.q[0]), Math.min(e.p[1], e.q[1]), Math.max(e.p[0], e.q[0]), Math.max(e.p[1], e.q[1])]));
     for (const e of list)
-      for (const f of list) {
+      for (const i of near.at([Math.min(e.p[0], e.q[0]) - 6.5, Math.min(e.p[1], e.q[1]) - 6.5, Math.max(e.p[0], e.q[0]) + 6.5, Math.max(e.p[1], e.q[1]) + 6.5])) {
+        const f = list[i]!;
         const d = facing(e, f);
         if (d <= 6 && d < (met.get(e)?.d ?? Infinity) && !blocked(middle(e), middle(f), solid)) met.set(e, { f, d });
       }
+  }
   const out: Gap[] = [];
   const seen = new Set<Edge>();
   for (const [e, { f, d }] of met) {

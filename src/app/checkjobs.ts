@@ -25,19 +25,19 @@ import type { Counted } from './cutjobs';
 import { soup } from './ductgauge';
 import { pacer } from './dxf';
 import type { Gauged, JoineryFloor } from './joinery';
-import { areaOf as sizeOf, Cover, outlineOf, segsOf, type Segs } from './planarea';
+import { areaOf as sizeOf, Cover, Mass, outlineOf, segsOf, type Segs } from './planarea';
 import type { CutElement, Paced } from './plancut';
 import { areaOf, clip, OFF, type Face, type RoomGauge, type RoomIn, type Shell } from './roomgauge';
 import { boxOf, Shelf, type Box } from './shelf';
 import type { StairIn } from './stairjobs';
 import { valuesOf } from './stairlimits';
 import { normalOf, sideOf } from './stairtops';
-import { walkOut, type WalkRoom, type WalkSite } from './walkjobs';
-import type { P2 } from './walkmath';
+import { LANE, walkOut, type WalkRoom, type WalkSite, type WalksFound } from './walkjobs';
+import { partedAt, type P2 } from './walkmath';
 
 export type V3 = [number, number, number];
 /** 값이 구간이거나 없는 까닭 */
-export type CheckWhy = 'bare' | 'side' | 'pane' | 'sash' | 'wall' | 'leaf' | 'top' | 'math' | 'broad' | 'doorless' | 'doors' | 'unwalked' | 'steps';
+export type CheckWhy = 'bare' | 'side' | 'pane' | 'sash' | 'wall' | 'leaf' | 'top' | 'math' | 'broad' | 'doorless' | 'doors' | 'unwalked' | 'steps' | 'sole' | 'stuck';
 export interface Measure {
   v?: Range;
   why: CheckWhy[];
@@ -48,7 +48,7 @@ export interface Measure {
 }
 export interface CheckRow {
   id: ExpressId;
-  /** 방이나 계단 */
+  /** 방이나 계단. 둘 다 없으면 층이다(98차) */
   room?: RoomIn;
   stair?: StairIn;
   floor: JoineryFloor | null;
@@ -64,6 +64,10 @@ export interface CheckRow {
 export interface ChecksFound {
   rooms: CheckRow[];
   stairs: CheckRow[];
+  /** 나가는 데가 있는 층들(98차) */
+  floors: CheckRow[];
+  /** 한 길로 본 폭(m — 98차) */
+  lane: number;
   /** 밖의 공간이라고 적혀 뺀 방, 어느 방의 것인지 알 수 없는 창, 재지 못한 계단의 수 */
   outside: number;
   loose: number;
@@ -199,18 +203,18 @@ type Side = 'out' | 'room' | 'blind' | 'inside';
 function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<ExpressId, RoomGauge>; shells: ReadonlyMap<ExpressId, Shell> }, of: ReadonlyMap<ExpressId, { kind: { door: boolean; mark: string }; one: Gauged }>, over: Shelf<Tri>, site: WalkSite, walks: ReadonlyMap<ExpressId, WalkRoom>, through: string): Paced<{ rows: CheckRow[]; seen: Set<ExpressId> }> {
   // 벽과 기둥이 차지한 자리(나가는 길이 바닥의 높이마다 재어 둔 것)
   const hard = new Set(site.solids.flatMap(({ el, soft }) => (soft ? [] : [el.id])));
-  const decks = new Map<number, Shelf<Segs>>();
+  const decks = new Map<number, Shelf<Mass>>();
   for (const [key, segs] of site.prints) {
     const [id, from] = key.split(' ').map(Number) as [number, number];
     if (!hard.has(id) || !segs.length) continue;
     const own = decks.get(from) ?? decks.set(from, new Shelf()).get(from)!;
-    own.add(boxOf(segs), segs);
+    own.add(boxOf(segs), new Mass(segs));
   }
-  const deckAt = (z: number) => [...decks].reduce<{ d: number; own: Shelf<Segs> | null }>((m, [from, own]) => ((d) => (d < m.d ? { d, own } : m))(Math.abs(from - LOW - z)), { d: 0.3, own: null }).own;
+  const deckAt = (z: number) => [...decks].reduce<{ d: number; own: Shelf<Mass> | null }>((m, [from, own]) => ((d) => (d < m.d ? { d, own } : m))(Math.abs(from - LOW - z)), { d: 0.3, own: null }).own;
   /** 상자에 걸친 막는 것들(원점을 옮겨서) */
   const solidIn = (z: number, box: Box, o: P2 = [0, 0]): Segs => {
     const out: Segs = [];
-    const seen = new Set<Segs>();
+    const seen = new Set<Mass>();
     deckAt(z)?.some(box, (segs) => {
       if (!seen.has(segs)) seen.add(segs), nearby(segs, box, out, o);
       return false;
@@ -218,13 +222,13 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
     return out;
   };
   /** 위에서 본 벽과 기둥: 문과 창의 위아래까지 온전하다 */
-  const walls = new Shelf<{ el: CutElement; segs?: Segs }>();
+  const walls = new Shelf<{ el: CutElement; segs?: Mass }>();
   for (const { el } of site.solids) if (WALL.test(el.layer)) ((b) => walls.add([b[0]!, b[1]!, b[3]!, b[4]!], { el }))(el.bbox!);
   const wallsIn = (z: number, box: Box, o: P2): Segs => {
     const out: Segs = [];
-    const own = new Set<{ el: CutElement; segs?: Segs }>();
+    const own = new Set<{ el: CutElement; segs?: Mass }>();
     walls.some(box, (w) => (w.el.bbox![2]! < z + 1 && w.el.bbox![5]! > z + LAID && own.add(w), false));
-    for (const w of own) nearby((w.segs ??= shadowOf(w.el)), box, out, o);
+    for (const w of own) nearby((w.segs ??= new Mass(shadowOf(w.el))), box, out, o);
     return out;
   };
   const doors = new Shelf<Segs>();
@@ -360,7 +364,7 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
     const { values } = row;
     const none = (why: CheckWhy): Measure => ({ why: [why], spots: [] });
     if (!gauge || !r.shape?.bbox) {
-      for (const key of ['light', 'glass', 'air', 'low', 'mean', 'door', 'wide', 'long', 'way'] as const) values[key] = none('bare');
+      for (const key of ['light', 'glass', 'air', 'low', 'mean', 'door', 'wide', 'long', 'way', 'ways', 'alone', 'pass', 'out'] as const) values[key] = none('bare');
       continue;
     }
     row.area = gauge.floor;
@@ -404,11 +408,33 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
     const way = walk?.first;
     const thin = way?.doors.reduce<(typeof way.doors)[number] | null>((m, d) => (!m || d.w < m.w ? d : m), null);
     values.long = way ? { v: [way.long, way.long], why: [], mark: way.gate.mark, spots: [way.points.map((p, i): V3 => [...p, way.heights[i]! + 0.08])] } : none('unwalked');
+    // 두 길과 막다른 데와 밖까지(98차 — walkforks.ts)
+    const lines = (points: readonly P2[], h: number): V3[][] => [points.map((p): V3 => [...p, h + 0.08])];
+    const exact = (v: number, spots: V3[][], why: CheckWhy[] = [], mark?: string): Measure => ({ v: [v, v], why, spots, ...(mark ? { mark } : {}) });
+    if (way && walk) {
+      const sole: CheckWhy[] = walk.ways === 1 ? ['sole'] : [];
+      const { alone = 0, dead, through = [], out } = walk;
+      // 계단실은 이미 나가는 데라 두 길을 점검하지 않는다
+      if (walk.ways) {
+        values.ways = exact(walk.ways, values.long.spots, sole);
+        values.alone = exact(alone, lines(partedAt(way.points, alone)[0], way.heights[0]!), sole);
+      }
+      values.pass = exact(through.length, values.long.spots);
+      if (dead) values.dead = exact(dead.long, lines(dead.points, dead.z));
+      // 드나드는 층의 방은 나가는 데가 밖이다
+      values.out = out ? exact(out.long, values.long.spots, [], out.marks.join(' · ')) : way.gate.door ? exact(way.long, values.long.spots) : none('stuck');
+    } else for (const key of ['ways', 'alone', 'pass', 'out'] as const) values[key] = none('unwalked');
     values.way = way ? (thin ? { v: [thin.w, thin.w], why: [], mark: thin.mark, spots: line(thin.id) } : none('doorless')) : none('unwalked');
   }
   return { rows, seen: new Set(wins.filter((w) => !w.door).map((w) => w.id)) };
 }
 
+/** 층의 두 나가는 데의 사이(98차). 나가는 데가 없는 층은 적지 않는다 */
+function floorRow({ floor, rooms, apart }: WalksFound['floors'][number]): CheckRow[] {
+  if (!apart) return [];
+  const { a, b, long, span, points } = apart;
+  return [{ id: rooms[0]!.room.id, floor, title: floor.name, values: { apart: b && span > 0 ? { v: [long / span, long / span], why: [], mark: `${a.mark} · ${b.mark}`, spots: [points.map((p): V3 => [...p, floor.z + 0.1])] } : { why: ['sole'], mark: a.mark, spots: [] } } }];
+}
 const titleOf = ({ fact: { number, name } }: RoomIn): string => [number, name === number ? '' : name].filter(Boolean).join(' ');
 
 /** 계단의 값들: 오르는 길 가운데 가장 나쁜 데 */
@@ -457,6 +483,8 @@ export async function checksIn(stopped: () => boolean, counted: Counted, through
   return {
     rooms: made.rows.sort(rank),
     stairs: (stairs?.stairs ?? []).map(stairRow),
+    floors: (walks?.floors ?? []).flatMap(floorRow),
+    lane: walks?.lane ?? LANE,
     outside: found.rooms.length - made.rows.length,
     loose: windows.filter(([id]) => !made.seen.has(id)).length,
     blind: (stairs?.stairs ?? []).filter((s) => !s.gauge.runs.length).length,

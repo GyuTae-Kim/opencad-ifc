@@ -72,7 +72,7 @@ export async function checksBound(counted: Counted, unit: ModelIndexData['length
 /** 한계를 넣고 결과를 누르는 칸 */
 function checkPanel(first: CheckBoard, unit: ModelIndexData['lengthUnit'], solve: (set: CheckSet) => Promise<CheckBoard | null>, show: ((l: CheckLine) => void) | undefined): HTMLElement {
   const inches = Sheet.feet(unit.toMetre);
-  const units: Readonly<Record<'ratio' | 'size' | 'far', readonly [name: string, by: number]>> = { ratio: ['%', 0.01], size: inches ? ['in', 0.0254] : ['mm', 1e-3], far: inches ? ['ft', 0.3048] : ['m', 1] };
+  const units: Readonly<Record<'ratio' | 'size' | 'far' | 'count', readonly [name: string, by: number]>> = { count: ['', 1], ratio: ['%', 0.01], size: inches ? ['in', 0.0254] : ['mm', 1e-3], far: inches ? ['ft', 0.3048] : ['m', 1] };
   const unitOf = (kind: CheckKind): readonly [string, number] => units[CHECKS[kind].form];
   const set = readChecks();
   /** 아직 값을 넣지 않은 줄까지 */
@@ -170,7 +170,7 @@ function checkPanel(first: CheckBoard, unit: ModelIndexData['lengthUnit'], solve
   const lineRow = (l: CheckLine): HTMLElement => {
     const spots = l.m.spots.length > 0;
     const say = [l.m.v ? now.range(l.kind, l.m.v) : '-', now.limit(l.kind, l.limit), ...(l.m.v ? [`${uiText('여유')} ${now.margin(l)}`] : []), l.row.stair ? '' : (l.m.mark ?? ''), ...now.why(l.row, l.kind)].filter(Boolean).join(' · ');
-    const el = h('button', { type: 'button', class: `walk-row${l.verdict === 'over' ? ' over' : ''}`, ...(spots && show ? {} : { disabled: true }) }, data([l.row.floor?.name ?? '', l.row.title].filter(Boolean).join(' · ')), h('span', {}, CHECKS[l.kind].name), h('span', { class: 'sub', translate: 'no' }, say), ...(l.verdict === 'fine' ? [] : [h('span', { class: l.verdict === 'over' ? 'over-mark' : 'sub' }, l.verdict === 'over' ? '한계를 넘음' : '견줄 수 없음')]));
+    const el = h('button', { type: 'button', class: `walk-row${l.verdict === 'over' ? ' over' : ''}`, ...(spots && show ? {} : { disabled: true }) }, data([l.row.floor?.name ?? '', l.row.title].filter((s, i, a) => s && a.indexOf(s) === i).join(' · ')), h('span', {}, CHECKS[l.kind].name), h('span', { class: 'sub', translate: 'no' }, say), ...(l.verdict === 'fine' ? [] : [h('span', { class: l.verdict === 'over' ? 'over-mark' : 'sub' }, l.verdict === 'over' ? '한계를 넘음' : '견줄 수 없음')]));
     el.addEventListener('click', () => show?.(l));
     return el;
   };
@@ -228,7 +228,7 @@ export function saveChecks(app: BoardApp): void {
             return again.board;
           }, app.route && ((l) => {
             close();
-            app.route!({ label: [l.row.floor?.name ?? '', l.row.title, uiText(CHECKS[l.kind].name), l.m.v ? made.board.range(l.kind, l.m.v) : ''].filter(Boolean).join(' · '), ...storeyOf(l.row, storeys), line: lineAt(l.m.spots, l.row.room?.shape?.bbox?.[2] ?? l.m.spots[0]![0]![2]), spot: true });
+            app.route!({ label: [l.row.floor?.name ?? '', l.row.title === l.row.floor?.name ? '' : l.row.title, uiText(CHECKS[l.kind].name), l.m.v ? made.board.range(l.kind, l.m.v) : ''].filter(Boolean).join(' · '), ...storeyOf(l.row, storeys), line: lineAt(l.m.spots, l.row.room?.shape?.bbox?.[2] ?? l.m.spots[0]![0]![2]), spot: true });
           })),
       };
     },

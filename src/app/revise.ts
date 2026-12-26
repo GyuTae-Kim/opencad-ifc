@@ -11,7 +11,7 @@ import { blobsOf, cleared, cloudOn, cloudsOver, confined, insideBox, leftIn, spo
 import type { Counted, CutHost } from './cutjobs';
 import { CHECKS, KINDS, readChecks, type CheckKind, type CheckSet } from './checkbook';
 import type { CheckRow, ChecksFound } from './checkjobs';
-import { CheckBoard } from './checksheet';
+import { CheckBoard, rowOn } from './checksheet';
 import { areasMade } from './areadlg';
 import type { AreaBoard } from './areasheet';
 import { billMade } from './billdlg';
@@ -139,6 +139,8 @@ function checkDiff(got: [ChecksFound, ChecksFound] | null, set: CheckSet, unit: 
   if (!got) return null;
   const [now, was] = got.map((f) => new CheckBoard(f, unit, set)) as [CheckBoard, CheckBoard];
   const old = new Map([...got[1].rooms, ...got[1].stairs].map((r) => [r.id, r]));
+  // 층의 줄은 짝인 방이 든 층의 것과 견준다
+  const levels = new Map(got[1].floors.map((r) => [r.floor!.key, r]));
   const over = (b: CheckBoard): Map<CheckRow, Set<CheckKind>> => {
     const by = new Map<CheckRow, Set<CheckKind>>();
     for (const l of b.lines) if (l.verdict === 'over') (by.get(l.row) ?? by.set(l.row, new Set()).get(l.row)!).add(l.kind);
@@ -147,9 +149,10 @@ function checkDiff(got: [ChecksFound, ChecksFound] | null, set: CheckSet, unit: 
   const [bad, past] = [over(now), over(was)];
   const said = (b: CheckBoard, r: CheckRow | undefined, k: CheckKind): string => (r?.values[k]?.v ? b.range(k, r.values[k].v) : '-');
   const floors = new Map<string, [rank: number, text: string][]>();
-  for (const r of [...got[0].rooms, ...got[0].stairs]) {
-    const o = old.get(pairs.get(r.id) ?? -1);
-    const shown = new Set([...now.kindsOf(!!r.stair), ...was.kindsOf(!!r.stair)]);
+  for (const r of [...got[0].rooms, ...got[0].floors, ...got[0].stairs]) {
+    const own = old.get(pairs.get(r.id) ?? -1);
+    const o = rowOn(r) === 'floor' ? levels.get(own?.floor?.key ?? '') : own;
+    const shown = new Set([...now.kindsOf(rowOn(r)), ...was.kindsOf(rowOn(r))]);
     const list = KINDS.filter((k) => shown.has(k)).flatMap((k): [rank: number, text: string][] => {
       const [a, b] = [said(was, o, k), said(now, r, k)];
       const [x, y] = [!!o && !!past.get(o)?.has(k), !!bad.get(r)?.has(k)];

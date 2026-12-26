@@ -103,6 +103,8 @@ export const hallsIn = (tree: TreeModel) => (id: ExpressId): number => {
 /** 요소가 어느 층에 들었는지(겹친 파일의 것까지) */
 export const floorsIn = ({ index, tree, over }: CutHost): Floors => (over ? over.floorsWith(floorsOf(index.storeys, tree)) : floorsOf(index.storeys, tree));
 
+/** 층의 이름. 비었거나 빈칸뿐이면(98차) 번호다: 이름 없는 층을 다른 파일의 이름 없는 층과 같은 층으로 보지 않는다 */
+const nameOf = (s: { id: ExpressId; name: string }): string => (s.name.trim() ? s.name : `#${s.id}`);
 /** 요소가 든 층: 건물이 여럿이면 이름 앞에 건물의 이름을 붙인다. 겹친 파일의 것은 높이가 같은 처음 연 파일의 층, 없으면 그 파일의 층 */
 export function floorsBy(host: CutHost, over: DrawFiles | undefined): (id: ExpressId) => JoineryFloor | null {
   const { index, tree } = host;
@@ -111,13 +113,13 @@ export function floorsBy(host: CutHost, over: DrawFiles | undefined): (id: Expre
   const many = new Set(index.storeys.map((s) => houseOf(s.id))).size > 1;
   const known = new Map<ExpressId, JoineryFloor>(index.storeys.map((s) => {
     const house = many && houseOf(s.id) >= 0 ? tree.label(houseOf(s.id)) : '';
-    return [s.id, { key: String(s.id), name: `${house && `${house} · `}${s.name || `#${s.id}`}`, z: s.elevation - (index.shift[2] ?? 0), ...(house ? { house } : {}) }];
+    return [s.id, { key: String(s.id), name: `${house && `${house} · `}${nameOf(s)}`, z: s.elevation - (index.shift[2] ?? 0), ...(house ? { house } : {}) }];
   }));
   return (id) => {
     const at = floors.of(id)[0];
     if (at !== undefined) return known.get(at) ?? null;
     const s = fileOf(id) ? over!.storeyOf(id) : undefined;
-    return s ? { key: `${fileOf(id)}:${s.id}`, name: s.name || `#${s.id}`, z: s.elevation - (index.shift[2] ?? 0) } : null;
+    return s ? { key: `${fileOf(id)}:${s.id}`, name: nameOf(s), z: s.elevation - (index.shift[2] ?? 0) } : null;
   };
 }
 

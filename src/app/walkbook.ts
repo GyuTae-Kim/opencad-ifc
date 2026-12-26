@@ -1,5 +1,5 @@
 /**
- * 나가는 길(96차)에 사용자가 넣은 것을 기억한다(순수 — DOM 없음): 벽에서 띄우는 거리, 가구를 피할지, 한계 값 셋, 그리고 어느 문과 계단으로 나가는지. 셈은 walkjobs.ts.
+ * 나가는 길(96차)에 사용자가 넣은 것을 기억한다(순수 — DOM 없음): 벽에서 띄우는 거리, 한 길로 보는 폭(98차), 가구를 피할지, 한계 값 셋, 그리고 어느 문과 계단으로 나가는지. 셈은 walkjobs.ts.
  *
  * - 거리와 한계는 이 브라우저에 하나다(계단의 한계와 같다 — stairlimits.ts). 결정(2026-12-26): 법의 이름도 값도 앱이 적지 않는다. 처음에는 모두 비어 있고, 빈칸은 견주지 않는다. 띄우는 거리가 비었으면 벽을 스치는 길이다
  * - 켜고 끈 문과 계단은 파일마다다(방의 묶음과 같다 — areagroups.ts): IfcProject의 GlobalId로 파일을, 요소의 GlobalId로 문을 안다. 어느 하나라도 없거나 겹친 파일의 것이면 창을 닫을 때까지만 남는다
@@ -18,13 +18,13 @@ const EXITS = 'opencad-ifc.exits';
 const MOST = 200;
 export const WALK_LIMITS = ['long', 'door', 'neck'] as const;
 export type WalkLimit = (typeof WALK_LIMITS)[number];
-/** 띄우는 거리(off)와 한계들(m), 가구를 피할지 */
-export type WalkSet = Partial<Record<WalkLimit | 'off', number>> & { furniture?: true };
+/** 띄우는 거리(off)와 한 길로 보는 폭(lane — 98차, walkforks.ts)과 한계들(m), 가구를 피할지 */
+export type WalkSet = Partial<Record<WalkLimit | 'off' | 'lane', number>> & { furniture?: true };
 
 /** 읽은 것에서. 0보다 큰 수만 */
 export function walkSetOf(x: unknown): WalkSet {
   const f = (x ?? {}) as Record<string, unknown>;
-  return { ...Object.fromEntries(['off', ...WALK_LIMITS].flatMap((k) => (typeof f[k] === 'number' && Number.isFinite(f[k]) && f[k] > 0 ? [[k, f[k]]] : []))), ...(f.furniture === true ? { furniture: true as const } : {}) };
+  return { ...Object.fromEntries(['off', 'lane', ...WALK_LIMITS].flatMap((k) => (typeof f[k] === 'number' && Number.isFinite(f[k]) && f[k] > 0 ? [[k, f[k]]] : []))), ...(f.furniture === true ? { furniture: true as const } : {}) };
 }
 const parsed = (key: string): unknown => {
   try {
@@ -81,7 +81,7 @@ export class ExitBook {
     return keep(EXITS, [...all.filter(([p]) => p !== this.project), ...(mine.length || old.length ? [[this.project, [...old, ...mine]]] : [])].slice(-MOST));
   }
 }
-export const askOf = (set: WalkSet, book: Pick<ExitBook, 'picked'>): WalkAsk => ({ off: set.off ?? 0, furniture: !!set.furniture, picked: new Map(book.picked) });
+export const askOf = (set: WalkSet, book: Pick<ExitBook, 'picked'>): WalkAsk => ({ off: set.off ?? 0, ...(set.lane === undefined ? {} : { lane: set.lane }), furniture: !!set.furniture, picked: new Map(book.picked) });
 
 /** 형상의 반올림(m) */
 const SLACK = 5e-4;

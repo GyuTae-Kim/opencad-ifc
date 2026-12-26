@@ -5,10 +5,10 @@
  * - 토막들을 서로 만나는 자리에서 모두 나누고, 나눈 토막마다 양옆의 점이 속인지 물어 한쪽만 속인 것을 남긴다. 그래서 답은 넣은 좌표 그대로이고, 칸이나 표본으로 어림하지 않는다
  * - 0.03 mm 안의 점은 하나로 본다(그물이 float32다. 원점에서 먼 층은 그 반올림만큼). 그만큼 작은 도형이 생기면 토막의 양옆을 잘못 물어 둘레가 끊길 수 있다: 가까운 끝끼리 잇고, 1 cm 안에 짝이 없으면
  *   하나로 보는 거리를 바꿔 다시 한다(많아야 네 번). 그래도 끊기면 답하지 않는다(null)
- * - 일의 양: 토막마다 그 곁의 토막의 수, 나눈 토막마다 같은 높이에 걸친 토막의 수
+ * - 일의 양: 토막마다 그 곁의 토막의 수, 나눈 토막마다 도형의 토막의 수의 로그(98차 — 앞에서는 같은 높이에 걸친 토막의 수라, 방이 많은 긴 층에서 방의 수의 제곱이었다)
  */
 import { mergeNodes, type Paced } from './plancut';
-import { Near } from './shelf';
+import type { Box } from './shelf';
 
 type P2 = [number, number];
 /** 방향이 있는 토막들(속이 왼쪽) */
@@ -40,71 +40,270 @@ export function lengthOf(segs: readonly number[]): number {
   return s;
 }
 
-/** 점이 도형의 속인지(감은 수가 0보다 크다). 토막을 높이마다 나눠 담는다 */
-export class Cover {
-  private readonly rows: number[][] = [];
-  private readonly low: number;
-  private readonly step: number;
-  constructor(private readonly segs: readonly number[]) {
-    let [a, b] = [Infinity, -Infinity];
-    for (let i = 1; i < segs.length; i += 2) (a = Math.min(a, segs[i]!)), (b = Math.max(b, segs[i]!));
-    const n = Math.max(1, Math.min(1024, segs.length >> 3));
-    this.low = a;
-    this.step = (b - a) / n || 1;
-    for (let i = 0; i + 3 < segs.length; i += 4) {
-      const [p, q] = [this.row(Math.min(segs[i + 1]!, segs[i + 3]!)), this.row(Math.max(segs[i + 1]!, segs[i + 3]!))];
-      for (let r = p; r <= q; r++) (this.rows[r] ??= []).push(i);
-    }
+/** 이보다 적은 토막은 나눠 담지 않고 모두 본다, 나무의 잎 하나에 드는 토막의 수 */
+const FEW = 24;
+const LEAF = 4;
+/** 이어진 차례로 놓은 토막들을 둘씩 묶어 올린 나무(98차). 마디마다 여덟: 상자 넷과, 마디의 왼쪽에서 본 감은 수 — [y ≥ 첫째] + [y ≥ 둘째] - [y ≥ 셋째] - [y ≥ 넷째] */
+interface Tree {
+  order: Int32Array;
+  /** 잎의 첫 자리(2의 거듭제곱) */
+  size: number;
+  nodes: Float64Array;
+  /** 그 넷으로 적지 못하는 마디(닫히지 않은 토막이 섞였다) */
+  mixed: Uint8Array;
+}
+/** 비트를 하나씩 띄운다(0 ~ 65535): 두 수를 엇갈려 놓으면 가까운 자리끼리 이웃한 차례가 된다 */
+export const spaced = (v: number): number => {
+  let x = v & 0xffff;
+  x = (x | (x << 8)) & 0x00ff00ff;
+  x = (x | (x << 4)) & 0x0f0f0f0f;
+  x = (x | (x << 2)) & 0x33333333;
+  return (x | (x << 1)) & 0x55555555;
+};
+/** 토막들을 끝과 처음이 같은 것끼리 이어 놓은 차례. 가까운 고리끼리 곁에 둔다 */
+function chained(segs: readonly number[]): Int32Array {
+  const n = segs.length >> 2;
+  /** 처음이 같은 자리인 토막들(열쇠가 겹쳐도 좌표를 견준다) */
+  const from = new Map<number, number[]>();
+  const key = (x: number, y: number): number => x + y * 1.618033988749895;
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < n; i++) {
+    const [x, y] = [segs[i * 4]!, segs[i * 4 + 1]!];
+    [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+    const list = from.get(key(x, y));
+    if (list) list.push(i);
+    else from.set(key(x, y), [i]);
   }
-  private row(y: number): number {
-    return Math.floor((y - this.low) / this.step);
+  const used = new Uint8Array(n);
+  const runs: { at: number; code: number; list: number[] }[] = [];
+  const [w, h] = [65535 / (x1 - x0 || 1), 65535 / (y1 - y0 || 1)];
+  for (let s = 0; s < n; s++) {
+    if (used[s]) continue;
+    const list: number[] = [];
+    for (let i = s; i >= 0; ) {
+      used[i] = 1;
+      list.push(i);
+      const [x, y] = [segs[i * 4 + 2]!, segs[i * 4 + 3]!];
+      i = (from.get(key(x, y)) ?? []).find((j) => !used[j] && segs[j * 4] === x && segs[j * 4 + 1] === y) ?? -1;
+    }
+    runs.push({ at: s, code: spaced((segs[s * 4]! - x0) * w) + spaced((segs[s * 4 + 1]! - y0) * h) * 2, list });
+  }
+  runs.sort((a, b) => a.code - b.code || a.at - b.at);
+  const order = new Int32Array(n);
+  let k = 0;
+  for (const { list } of runs) for (const i of list) order[k++] = i * 4;
+  return order;
+}
+function treeOf(segs: readonly number[]): Tree {
+  const order = chained(segs);
+  const leaves = Math.ceil(order.length / LEAF);
+  let size = 1;
+  while (size < leaves) size *= 2;
+  const nodes = new Float64Array(size * 16).fill(NaN);
+  const mixed = new Uint8Array(size * 2);
+  /** 처음의 높이들에서 끝의 높이들을 지우고 남은 것을 적는다 */
+  const net = (k: number, ups: number[], downs: number[]): void => {
+    for (let i = ups.length - 1; i >= 0; i--) {
+      const j = downs.indexOf(ups[i]!);
+      if (j >= 0) (ups.splice(i, 1), downs.splice(j, 1));
+    }
+    if (ups.length > 2) mixed[k] = 1;
+    else ups.forEach((v, i) => ((nodes[k * 8 + 4 + i] = v), (nodes[k * 8 + 6 + i] = downs[i]!)));
+  };
+  const box = (k: number, x0: number, y0: number, x1: number, y1: number): void => void ((nodes[k * 8] = x0), (nodes[k * 8 + 1] = y0), (nodes[k * 8 + 2] = x1), (nodes[k * 8 + 3] = y1));
+  for (let l = 0; l < leaves; l++) {
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    const [ups, downs]: number[][] = [[], []];
+    for (let j = l * LEAF; j < Math.min(order.length, (l + 1) * LEAF); j++) {
+      const i = order[j]!;
+      const [ax, ay, bx, by] = [segs[i]!, segs[i + 1]!, segs[i + 2]!, segs[i + 3]!];
+      [x0, y0, x1, y1] = [Math.min(x0, ax, bx), Math.min(y0, ay, by), Math.max(x1, ax, bx), Math.max(y1, ay, by)];
+      ups!.push(ay);
+      downs!.push(by);
+    }
+    box(size + l, x0, y0, x1, y1);
+    net(size + l, ups!, downs!);
+  }
+  const at = (k: number, i: number): number => nodes[k * 8 + i]!;
+  for (let k = size - 1; k > 0; k--) {
+    const [a, b] = [k * 2, k * 2 + 1];
+    // 빈 마디는 모두 NaN이다
+    if (Number.isNaN(at(b, 0))) {
+      nodes.copyWithin(k * 8, a * 8, a * 8 + 8);
+      mixed[k] = mixed[a]!;
+      continue;
+    }
+    box(k, Math.min(at(a, 0), at(b, 0)), Math.min(at(a, 1), at(b, 1)), Math.max(at(a, 2), at(b, 2)), Math.max(at(a, 3), at(b, 3)));
+    if (mixed[a] || mixed[b]) mixed[k] = 1;
+    else net(k, [at(a, 4), at(a, 5), at(b, 4), at(b, 5)].filter((v) => !Number.isNaN(v)), [at(a, 6), at(a, 7), at(b, 6), at(b, 7)].filter((v) => !Number.isNaN(v)));
+  }
+  return { order, size, nodes, mixed };
+}
+const stack = new Int32Array(256);
+
+/**
+ * 점이 도형의 속인지(감은 수가 0보다 크다): 점에서 오른쪽으로 그은 선이 만나는 토막을 센다.
+ *
+ * 토막이 많으면 이어진 차례로 묶은 나무로 본다(98차). 처음부터 끝까지 점의 오른쪽에 있는 이어진 토막들이 더하는 수는 두 끝의 높이만으로 안다: 방이 천 개인 긴 층도 같은 높이의 벽을 모두 세지 않는다. 답은 하나씩 센 것과 같다
+ */
+export class Cover {
+  private tree: Tree | null = null;
+  constructor(readonly segs: readonly number[]) {}
+  /** 감은 수 */
+  wind(x: number, y: number): number {
+    const s = this.segs;
+    let n = 0;
+    const count = (i: number): void => {
+      const [y0, y1] = [s[i + 1]!, s[i + 3]!];
+      if (y0 <= y === y1 <= y) return;
+      if (s[i]! + ((s[i + 2]! - s[i]!) * (y - y0)) / (y1 - y0) > x) n += y1 > y0 ? 1 : -1;
+    };
+    if (s.length <= FEW * 4) {
+      for (let i = 0; i + 3 < s.length; i += 4) count(i);
+      return n;
+    }
+    const { order, size, nodes, mixed } = (this.tree ??= treeOf(s));
+    // 만나는 자리의 반올림보다 넉넉한 틈
+    const slack = 1e-9 * (1 + Math.abs(x));
+    let top = 0;
+    stack[top++] = 1;
+    while (top) {
+      const k = stack[--top]!;
+      const o = k * 8;
+      if (!(y >= nodes[o + 1]! && y < nodes[o + 3]!) || nodes[o + 2]! < x - slack) continue;
+      if (nodes[o]! > x + slack && !mixed[k]) n += +(nodes[o + 4]! <= y) + +(nodes[o + 5]! <= y) - +(nodes[o + 6]! <= y) - +(nodes[o + 7]! <= y);
+      else if (k < size) ((stack[top++] = k * 2 + 1), (stack[top++] = k * 2));
+      else for (let j = (k - size) * LEAF; j < Math.min(order.length, (k - size + 1) * LEAF); j++) count(order[j]!);
+    }
+    return n;
   }
   has(x: number, y: number): boolean {
-    let n = 0;
-    const s = this.segs;
-    for (const i of this.rows[this.row(y)] ?? []) {
-      const [y0, y1] = [s[i + 1]!, s[i + 3]!];
-      if (y0 <= y === y1 <= y) continue;
-      if (s[i]! + ((s[i + 2]! - s[i]!) * (y - y0)) / (y1 - y0) > x) n += y1 > y0 ? 1 : -1;
-    }
-    return n > 0;
+    return this.wind(x, y) > 0;
   }
 }
 
-type Inside = (has: (g: number) => boolean) => boolean;
-/** 도형들(groups)에 견줘 inside가 참인 데의 둘레. inside는 어느 도형들에 들었는지를 받는다. 고리가 이어지지 않으면 null */
-export function* outlineOf(groups: readonly Segs[], inside: Inside): Paced<Segs | null> {
+/** 토막들을 지나는 칸마다 나눠 담은 것(98차). 칸은 토막의 평균 길이라, 드는 일은 토막의 수에 비례한다 */
+class Lattice {
+  private readonly bins = new Map<number, number[]>();
+  private readonly size: number;
+  private readonly stamp: Uint32Array;
+  private turn = 0;
+  constructor(private readonly segs: readonly number[], private readonly pad: number) {
+    this.size = Math.max(0.25, (lengthOf(segs) * 4) / (segs.length || 1));
+    this.stamp = new Uint32Array(segs.length >> 2);
+    for (let i = 0; i + 3 < segs.length; i += 4)
+      this.along(segs[i]!, segs[i + 1]!, segs[i + 2]!, segs[i + 3]!, (key) => {
+        const list = this.bins.get(key);
+        if (list) list.push(i);
+        else this.bins.set(key, [i]);
+      });
+  }
+  private key(x: number, y: number): number {
+    return (x + 2 ** 25) * 2 ** 26 + y + 2 ** 25;
+  }
+  /** 토막이 지나는 칸들. 칸의 줄마다 그 줄에서 지나는 높이만 */
+  private along(ax: number, ay: number, bx: number, by: number, visit: (key: number) => void): void {
+    const { size, pad } = this;
+    const cell = (v: number): number => Math.floor(v / size);
+    const [lo, hi] = [Math.min(ax, bx), Math.max(ax, bx)];
+    const [x0, x1] = [cell(lo - pad), cell(hi + pad)];
+    for (let x = x0; x <= x1; x++) {
+      let [p, q] = [ay, by];
+      if (x1 > x0 && hi - lo > 1e-9) {
+        const at = (v: number): number => ay + ((by - ay) * (Math.min(hi, Math.max(lo, v)) - ax)) / (bx - ax);
+        [p, q] = [at(x * size - pad), at((x + 1) * size + pad)];
+      }
+      for (let y = cell(Math.min(p, q) - pad); y <= cell(Math.max(p, q) + pad); y++) visit(this.key(x, y));
+    }
+  }
+  private gather(walk: (visit: (key: number) => void) => void): number[] {
+    const out: number[] = [];
+    const turn = ++this.turn;
+    walk((key) => {
+      const list = this.bins.get(key);
+      if (list) for (const i of list) if (this.stamp[i >> 2] !== turn) ((this.stamp[i >> 2] = turn), out.push(i));
+    });
+    return out.sort((a, b) => a - b);
+  }
+  /** 토막의 곁을 지나는 토막들(넣은 차례) */
+  beside(ax: number, ay: number, bx: number, by: number): number[] {
+    return this.gather((visit) => this.along(ax, ay, bx, by, visit));
+  }
+  /** 상자에 걸친 토막들(넣은 차례) */
+  touching([x0, y0, x1, y1]: Box): number[] {
+    const { size, segs } = this;
+    const cell = (v: number): number => Math.floor(v / size);
+    return this.gather((visit) => {
+      for (let x = cell(x0); x <= cell(x1); x++) for (let y = cell(y0); y <= cell(y1); y++) visit(this.key(x, y));
+    }).filter((i) => Math.min(segs[i]!, segs[i + 2]!) <= x1 && Math.max(segs[i]!, segs[i + 2]!) >= x0 && Math.min(segs[i + 1]!, segs[i + 3]!) <= y1 && Math.max(segs[i + 1]!, segs[i + 3]!) >= y0);
+  }
+}
+/** 여러 번 견줄 큰 도형(98차): 한 번만 나눠 담아 두고, 부를 때마다 상자의 곁만 꺼낸다. 층의 모든 벽을 방마다 견주면 방의 수의 제곱이 된다 */
+export class Mass extends Cover {
+  readonly far: number;
+  private lattice: Lattice | null = null;
+  constructor(segs: readonly number[]) {
+    super(segs);
+    this.far = farOf(segs);
+  }
+  /** 상자에 걸친 토막들 */
+  in(box: Box): Segs {
+    if (this.segs.length <= FEW * 4) return [...this.segs];
+    const out: Segs = [];
+    for (const i of (this.lattice ??= new Lattice(this.segs, 1e-6)).touching(box)) out.push(this.segs[i]!, this.segs[i + 1]!, this.segs[i + 2]!, this.segs[i + 3]!);
+    return out;
+  }
+}
+const farOf = (segs: readonly number[]): number => {
   let far = 0;
-  for (const g of groups) for (const v of g) far = Math.max(far, Math.abs(v));
-  const covers = groups.map((g) => new Cover(g));
+  for (const v of segs) far = Math.max(far, Math.abs(v));
+  return far;
+};
+
+type Inside = (has: (g: number) => boolean) => boolean;
+/**
+ * 도형들(groups)에 견줘 inside가 참인 데의 둘레. inside는 어느 도형들에 들었는지를 받는다. 고리가 이어지지 않으면 null.
+ *
+ * 나눠 담아 둔 도형(Mass)은 다른 도형들의 상자에 걸친 토막만 본다: inside가 참인 데가 늘 그 다른 도형들의 속일 때만 넣는다
+ */
+export function* outlineOf(all: readonly (Segs | Mass)[], inside: Inside): Paced<Segs | null> {
+  const far = all.reduce((m, g) => Math.max(m, g instanceof Mass ? g.far : farOf(g)), 0);
+  const covers = all.map((g) => (g instanceof Mass ? g : new Cover(g)));
+  let groups = all as readonly Segs[];
+  if (all.some((g) => g instanceof Mass)) {
+    const box: Box = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const g of all) if (!(g instanceof Mass)) for (let i = 0; i < g.length; i++) ((box[i % 2] = Math.min(box[i % 2]!, g[i]!)), (box[2 + (i % 2)] = Math.max(box[2 + (i % 2)]!, g[i]!)));
+    groups = all.map((g) => (g instanceof Mass ? g.in([box[0] - MEND, box[1] - MEND, box[2] + MEND, box[3] + MEND]) : g));
+  }
   for (const by of [1, 2.7, 0.6, 5]) {
     const got = yield* outlined(groups, covers, inside, Math.max(TOL, far * 2 ** -20) * by);
     if (got) return got;
   }
   return null;
 }
+/** 두 마디의 짝(차례를 가리지 않는다) */
+const pairOf = (p: number, q: number): number => (p < q ? p * 2 ** 26 + q : q * 2 ** 26 + p);
 function* outlined(groups: readonly Segs[], covers: readonly Cover[], inside: Inside, tol: number): Paced<Segs | null> {
   const { xs, ys, node } = mergeNodes(tol);
   const ends: [number, number][] = [];
-  const seen = new Set<string>();
+  const seen = new Set<number>();
   for (const g of groups)
     for (let i = 0; i + 3 < g.length; i += 4) {
       const [p, q] = [node(g[i]!, g[i + 1]!), node(g[i + 2]!, g[i + 3]!)];
-      const key = p < q ? `${p},${q}` : `${q},${p}`;
+      const key = pairOf(p, q);
       if (p !== q && !seen.has(key)) (seen.add(key), ends.push([p, q]));
     }
-  const flat = ends.flatMap(([p, q]) => [xs[p]!, ys[p]!, xs[q]!, ys[q]!]);
-  const near = new Near(flat);
+  const near = new Lattice(ends.flatMap(([p, q]) => [xs[p]!, ys[p]!, xs[q]!, ys[q]!]), 4 * tol);
   yield;
   /** 만나는 자리에서 나눈 토막들 */
-  const bits = new Map<string, [number, number]>();
+  const bits = new Map<number, [number, number]>();
   for (const [i, [p, q]] of ends.entries()) {
     if (i % 64 === 63) yield;
     const [ax, ay, bx, by] = [xs[p]!, ys[p]!, xs[q]!, ys[q]!];
     const l = Math.hypot(bx - ax, by - ay);
     const [ux, uy] = [(bx - ax) / l, (by - ay) / l];
     const at: [number, number][] = [[0, p], [l, q]];
-    for (const j of near.at([Math.min(ax, bx) - tol, Math.min(ay, by) - tol, Math.max(ax, bx) + tol, Math.max(ay, by) + tol])) {
+    for (const j of near.beside(ax, ay, bx, by)) {
       if (j === i * 4) continue;
       const pair = ends[j / 4]!;
       const [s0, t0, s1, t1] = pair.flatMap((n) => ((x, y) => [x * ux + y * uy, y * ux - x * uy])(xs[n]! - ax, ys[n]! - ay)) as [number, number, number, number];
@@ -119,7 +318,7 @@ function* outlined(groups: readonly Segs[], covers: readonly Cover[], inside: In
     at.sort((a, b) => a[0] - b[0]);
     for (let n = 1; n < at.length; n++) {
       const [a, b] = [at[n - 1]![1], at[n]![1]];
-      if (a !== b) bits.set(a < b ? `${a},${b}` : `${b},${a}`, [a, b]);
+      if (a !== b) bits.set(pairOf(a, b), [a, b]);
     }
   }
   yield* settle(bits, xs, ys, tol);
@@ -160,11 +359,12 @@ function* outlined(groups: readonly Segs[], covers: readonly Cover[], inside: In
 }
 
 /** 토막에 바짝 붙은 귀에서 그 토막도 나눈다: 거의 겹친 두 길이 같은 귀들을 지나 하나가 되게 */
-function* settle(bits: Map<string, [number, number]>, xs: readonly number[], ys: readonly number[], tol: number): Paced<void> {
-  const grid = new Map<string, number[]>();
+function* settle(bits: Map<number, [number, number]>, xs: readonly number[], ys: readonly number[], tol: number): Paced<void> {
+  const grid = new Map<number, number[]>();
   const size = 0.5;
   const cell = (v: number): number => Math.floor(v / size);
-  xs.forEach((x, i) => ((k) => grid.get(k)?.push(i) ?? grid.set(k, [i]))(`${cell(x)},${cell(ys[i]!)}`));
+  const keyOf = (x: number, y: number): number => (x + 2 ** 25) * 2 ** 26 + y + 2 ** 25;
+  xs.forEach((x, i) => ((k) => grid.get(k)?.push(i) ?? grid.set(k, [i]))(keyOf(cell(x), cell(ys[i]!))));
   let n = 0;
   for (const [key, [a, b]] of [...bits]) {
     if (++n % 512 === 0) yield;
@@ -172,23 +372,25 @@ function* settle(bits: Map<string, [number, number]>, xs: readonly number[], ys:
     const l = Math.hypot(dx, dy);
     const on: [number, number][] = [];
     const reach = 2 * tol;
-    // 토막이 지나는 칸의 줄마다
-    for (let cx = cell(Math.min(ax, ax + dx) - reach); cx <= cell(Math.max(ax, ax + dx) + reach); cx++) {
+    const look = (i: number): void => {
+      if (i === a || i === b) return;
+      const [px, py] = [xs[i]! - ax, ys[i]! - ay];
+      const s = (px * dx + py * dy) / l;
+      if (s > 0 && s < l && Math.abs(dx * py - dy * px) / l <= reach) on.push([s, i]);
+    };
+    // 토막이 지나는 칸의 줄마다. 칸이 귀보다 많은 긴 토막이면(작은 방의 곁을 지나는 긴 벽 — 98차) 귀를 모두 본다
+    if (l > size * xs.length) xs.forEach((_, i) => look(i));
+    else for (let cx = cell(Math.min(ax, ax + dx) - reach); cx <= cell(Math.max(ax, ax + dx) + reach); cx++) {
       const [lo, hi] = Math.abs(dx) < 1e-9 ? [0, 1] : [cx * size - reach, (cx + 1) * size + reach].map((x) => Math.min(1, Math.max(0, (x - ax) / dx))).sort((p, q) => p - q);
       for (let cy = cell(Math.min(ay + dy * lo!, ay + dy * hi!) - reach); cy <= cell(Math.max(ay + dy * lo!, ay + dy * hi!) + reach); cy++)
-        for (const i of grid.get(`${cx},${cy}`) ?? []) {
-          if (i === a || i === b) continue;
-          const [px, py] = [xs[i]! - ax, ys[i]! - ay];
-          const s = (px * dx + py * dy) / l;
-          if (s > 0 && s < l && Math.abs(dx * py - dy * px) / l <= reach) on.push([s, i]);
-        }
+        for (const i of grid.get(keyOf(cx, cy)) ?? []) look(i);
     }
     if (!on.length) continue;
     bits.delete(key);
     const path = [a, ...on.sort((p, q) => p[0] - q[0]).map((p) => p[1]), b];
     path.forEach((q, i) => {
       const p = path[i - 1];
-      if (i && p !== q) bits.set(p! < q ? `${p},${q}` : `${q},${p}`, [p!, q]);
+      if (i && p !== q) bits.set(pairOf(p!, q), [p!, q]);
     });
   }
 }

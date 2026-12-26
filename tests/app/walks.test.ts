@@ -15,7 +15,7 @@ import { Visibility } from '../../src/app/visibility';
 import { overOf, walkSetOf } from '../../src/app/walkbook';
 import { walksMade } from '../../src/app/walkdlg';
 import { walkOut, type WalkAsk, type WalkRoom, type WalksFound, type WalkSite, type Way } from '../../src/app/walkjobs';
-import { farthest, Field, necksIn, shrunk, Sight, spread, type Spot } from '../../src/app/walkmath';
+import { farthest, Field, necksIn, shrunk, Sight, spread, Web, type Spot } from '../../src/app/walkmath';
 import { WALK_PEN, wayArt, type WayRoom } from '../../src/app/walksheet';
 import { opened, type Opened } from './modelcheck';
 import { box, wall, walkIfc, type Hole, type Level, type P2, type Thing } from './walkhouse';
@@ -31,11 +31,11 @@ it('벽에서 띄운 바닥은 튀어나온 귀에서 두 벽을 모두 띄우�
   const room = [[0, 0, 10, 0, 10, 4, 0, 4]];
   const sight = new Sight(room);
   const spots: Spot[] = [2, 6].map((x, goal) => ({ at: [x, 0], area: 0, to: [], goal }));
-  const field = new Field(sight, 0, spots, toEnd(spread([sight], spots)));
+  const field = new Field(sight, 0, spots, toEnd(spread(new Web([sight], spots))));
   // 오른쪽 위 귀까지 √(4² + 4²)보다 먼 데가 없다. 목적지를 9에 두면 두 목적지의 가운데 5.5의 벽면이 가장 멀다
   expect(toEnd(farthest(field, room))!.long).toBeCloseTo(H(4, 4), 6);
   const wide: Spot[] = [2, 9].map((x, goal) => ({ at: [x, 0], area: 0, to: [], goal }));
-  const far = toEnd(farthest(new Field(sight, 0, wide, toEnd(spread([sight], wide))), room))!;
+  const far = toEnd(farthest(new Field(sight, 0, wide, toEnd(spread(new Web([sight], wide)))), room))!;
   expect(Math.abs(far.long - H(3.5, 4))).toBeLessThan(3e-4);
   expect([far.at[1], Math.abs(far.at[0] - 5.5) < 0.05]).toEqual([4, true]);
   // 기둥과 벽 사이: 기둥의 귀에서 벽까지가 아니라 마주 보는 면 사이는 두 귀가 다 가장 가깝다
@@ -168,7 +168,7 @@ describe('파일에서', () => {
     const made = walksMade(found, o.index.lengthUnit, set);
     if ('why' in made) throw new Error(made.why);
     const csv = made.board.csv();
-    expect([csv.length, csv[1]![13], csv.find((r) => r[2] === '301')!.slice(4, 6), csv.find((r) => r[2] === '002')!.slice(4, 7)]).toEqual([found.rooms.length + 1, '한계를 넘음: 거리, 문의 폭', [null, ''], [7089.3, 'D1 1층', '바깥 문으로 적힘(IsExternal)']]);
+    expect([csv.length, csv[1]!.at(-1), csv.find((r) => r[2] === '301')!.slice(4, 6), csv.find((r) => r[2] === '002')!.slice(4, 7)]).toEqual([found.rooms.length + 1, '한계를 넘음: 거리, 문의 폭 · 나가는 데가 하나뿐', [null, ''], [7089.3, 'D1 1층', '바깥 문으로 적힘(IsExternal)']]);
     const pages = (await drive(made.board.lay(WALK_PEN, { w: made.board.width(WALK_PEN), h: Infinity }), () => false))!;
     expect([...new Set(pages[0]!.cells!.map((c) => c.key.replace(' (이어서)', '')))]).toEqual(['한계를 넘은 방', '1층', '2층']);
     counted.walkSet = set;
