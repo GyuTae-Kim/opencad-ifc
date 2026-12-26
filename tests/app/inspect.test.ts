@@ -1,9 +1,9 @@
 /** 현장 점검(103차 — inspectbook.ts · inspectjobs.ts · inspectwork.ts · inspectfile.ts · inspectsheet.ts): 표시와 되돌리기, 두 기기의 표시 합치기, 고친 판에서 이어지는 것, 점검표. 집은 표(mm)에서 짓고 형상은 진짜 모델 워커가 만든다. 무작위로 견준 것은 README에 있다 */
-import { beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
-import { asksIn, isBare, Marks, merge, packForms, readForms, settle, stampNow, unpackForms, verdictOf, type Face, type Mark } from '../../src/app/inspectbook';
+import { asksIn, isBare, logOf, Marks, merge, packForms, readForms, settle, stampNow, unpackForms, verdictOf, type Face, type Mark } from '../../src/app/inspectbook';
 import { findIn } from '../../src/app/inspectbar';
-import { inspectMade, issuesOf } from '../../src/app/inspectdlg';
+import { inspectBound, inspectMade, issuesOf } from '../../src/app/inspectdlg';
 import { jpegOf, packMarks, unpackMarks } from '../../src/app/inspectfile';
 import { changesIn, faceOf, inspectSite, overdue, wholeMove, type InspectElement, type InspectSite } from '../../src/app/inspectjobs';
 import { BriefShelf } from '../../src/app/inspectstore';
@@ -60,6 +60,56 @@ it('이어 쓴 표시는 묻지 않고, 따로 쓴 것만 묻는다. 두 번 합
   expect([a.undo('x').length, a.of.get('이음')!.verdict, a.of.get('다름')!.memo]).toEqual([3, 'ok', '균열']);
 });
 
+it('결과가 바뀐 때를 남긴다(104차): 고칠 것이던 까닭도 함께. 되돌린 것과 같은 분 안에 고쳐 누른 것은 남기지 않고, 두 기기의 것은 때의 차례로 합친다', () => {
+  const said = (m: Marks, key = 'a'): string[] => logOf(m.of.get(key)).map((t) => [t.at.slice(8), t.verdict ?? '-', t.by ?? '', t.note ?? ''].join(' ').trim());
+  const at = (d: number, by?: string) => ({ ...how(`2026-03-0${d}T09:00`), ...(by ? { by } : {}) });
+  const a = new Marks();
+  a.write('a', { verdict: 'fix' }, at(2, '가'));
+  a.write('a', { memo: '균열\n0.2 mm' }, at(3, '가'));
+  a.write('a', { answers: [{ ask: '피복', verdict: 'fix', got: '18 mm' }] }, at(3, '가'));
+  expect(said(a)).toEqual(['02T09:00 fix 가 피복 18 mm · 균열 / 0.2 mm']);
+  const b = new Marks([...a.of.values()]);
+  a.write('a', { verdict: 'ok', answers: [] }, at(4, '가'));
+  a.write('a', { verdict: 'fix' }, at(5, '가'));
+  a.write('a', { verdict: 'ok' }, at(5, '가'));
+  expect(said(a).slice(1)).toEqual(['04T09:00 ok 가']);
+  a.write('a', { verdict: 'fix' }, at(6, '가'));
+  a.undo('2026-03-06T10:00');
+  expect(said(a).length).toBe(2);
+  a.confirm('a', at(7, '가'));
+  expect(said(a).slice(1)).toEqual(['04T09:00 ok 가', '07T09:00 ok 가']);
+  // 다른 기기에서는 5일에 지웠다가 6일에 다시 고칠 것이라고 했다
+  b.write('a', { verdict: undefined, answers: [] }, at(5, '나'));
+  b.write('a', { verdict: 'fix' }, at(6, '나'));
+  const clash = merge(a.of, [...b.of.values()]).clashes[0]!;
+  const both = settle(clash, 'mine', '2026-03-08T09:00');
+  const joined = new Marks([both]);
+  expect(said(joined).map((x) => x.slice(0, 14).trim())).toEqual(['02T09:00 fix 가', '04T09:00 ok 가', '05T09:00 - 나', '06T09:00 fix 나', '07T09:00 ok 가'].map((x) => x.slice(0, 14).trim()));
+  // 받은 것을 고르면 그때를 더한다. 이력이 없던 103차의 표시는 하나로 본다
+  expect([logOf(settle(clash, 'theirs', '2026-03-08T09:00')).at(-1), logOf({ ...both, log: undefined } as unknown as Mark).length]).toEqual([expect.objectContaining({ at: '2026-03-08T09:00', verdict: 'fix' }), 1]);
+});
+
+it('구획(104차): 이름이 같으면 두 기기에서 같은 구획이고, 이름을 고쳐도 이어지며, 뺀 것은 되돌리면 되살아난다', () => {
+  const [a, b] = [new Marks(), new Marks()];
+  const add = (m: Marks, name: string): string => ((key) => (m.write(key, { part: { on: 'a', name } }, how('2026-03-02T10:00')), key))(m.partKey('a', name)!);
+  const names = (m: Marks): string[] => m.parts('a').map((p) => p.part!.name);
+  for (const n of ['10구획', '2구획']) add(a, n);
+  const key = add(b, ' 2구획 ');
+  b.write(key, { verdict: 'ok' }, how('2026-03-02T11:00'));
+  const got = merge(a.of, [...b.of.values()]);
+  expect([names(a), a.partKey('a', '２구획'), got.clashes.length, got.take.map((m) => [m.key === key, m.verdict])]).toEqual([['2구획', '10구획'], null, 0, [[true, 'ok']]]);
+  // 빈 구획도 받으면 생긴다
+  const c = new Marks();
+  c.take(merge(c.of, [...a.of.values()]).take);
+  expect(names(c)).toEqual(['2구획', '10구획']);
+  a.write(key, { part: { on: 'a', name: '동쪽' } }, how('2026-03-02T12:00'));
+  expect([names(a), a.partKey('a', '2구획') === key]).toEqual([['10구획', '동쪽'], false]);
+  a.write(key, { part: undefined, photos: [] }, how('2026-03-02T13:00'));
+  expect([names(a), isBare(a.of.get(key)!)]).toEqual([['10구획'], true]);
+  a.undo('x');
+  expect(names(a)).toEqual(['10구획', '동쪽']);
+});
+
 it('바뀐 것은 크기 · 자리 · 구멍 · 재료를 가려 말하고, 모형 전체를 옮긴 것은 바뀐 것이 아니다', () => {
   const was = { box: [0, 0, 0, 1, 0.2, 3], area: 7.6, volume: 0.6, type: 'W', stuff: 'C24' };
   const by = (x: number) => ({ ...was, box: was.box.map((v, k) => (k % 3 ? v : v + x)) });
@@ -84,7 +134,9 @@ const shelf = new BriefShelf();
 let one: Opened;
 let own: Inspection;
 const at = (k: Inspection, g: number): InspectElement => k.site.byKey.get(G(g))!;
+afterAll(() => void vi.useRealTimers());
 beforeAll(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
   one = await opened(file(WALLS));
   own = await Inspection.open(one, await siteOf(one), G(900), '집.ifc', shelf);
   for (const g of [10, 11, 12]) await own.say(at(own, g), { verdict: 'ok' });
@@ -119,6 +171,34 @@ it('고친 판을 열면 번호가 바뀌어도 표시가 이어지고, 합격�
   const pdf = new TextDecoder('latin1').decode(await (await drive(boardPdf(placed, new Type(null), { name: '집.ifc', unit: o.index.lengthUnit }, '2026-03-02', '현장 점검표', true), () => false))!.arrayBuffer());
   expect([/\/XObject << \/P1 \d+ 0 R >>/.test(pdf), pdf.includes('/Width 80 /Height 60 /ColorSpace /DeviceRGB'), pdf.includes('/P1 Do')]).toEqual([true, true, true]);
   o.c.dispose();
+});
+
+it('나눈 부재는 구획이 모두 합격이어야 합격이고, 표에는 구획마다 한 줄과 결과가 바뀐 이력이 있다. 도면 묶음에는 적은 것이 있을 때만 들어간다', async () => {
+  const host = { ...hostOf(one), tree: Object.create(one.tree) as Opened['tree'] };
+  expect(await inspectBound(host, new Counted(host), '집.ifc', () => false)).toEqual({ why: '적은 점검이 없어 현장 점검표를 넣지 못했습니다. 「현장 점검」에서 먼저 적으세요.' });
+  const k = await Inspection.open(host, own.site, G(900), '집.ifc');
+  const e = at(k, 10);
+  const states = (): unknown[] => ((s) => [s.state, s.own.state, s.pieces.map((p) => p.state)])(k.stand.of(e));
+  await k.say(e, { verdict: 'fix', memo: '이음' });
+  const [p, q] = [k.split(e, '1구획')!, k.split(e, '2구획')!];
+  await k.say(e, { verdict: 'ok' }, undefined, p);
+  await k.say(e, { verdict: 'ok' }, undefined, q);
+  // 온 부재에 고칠 것이라고 적은 것은 구획이 모두 합격이어도 남는다
+  expect([states(), k.split(e, '1구획')]).toEqual([['fix', 'fix', ['ok', 'ok']], null]);
+  vi.setSystemTime(new Date(Date.now() + 86_400_000));
+  await k.say(e, { verdict: 'ok' });
+  expect(states()).toEqual(['ok', 'ok', ['ok', 'ok']]);
+  await k.say(e, { verdict: 'fix' }, undefined, q);
+  expect([states(), k.stand.count(), (await issuesOf(k)).map((x) => x.title)]).toEqual([['fix', 'ok', ['ok', 'fix']], { none: 3, again: 0, fix: 1, ok: 0 }, ['WT1 W · 2구획 · 1층']]);
+  const made = await inspectBound(host, new Counted(host), '집.ifc', () => false);
+  if ('why' in made) throw new Error(made.why);
+  const [head, ...rows] = made.board.csv();
+  expect([made.count, head!.slice(3, 7), rows.map((r) => [r[4], r[6], r.at(-1)]), rows.map((r) => String(r.at(-2)).replace(/\d{4}-\d\d-\d\d \d\d:\d\d/g, '때'))]).toEqual(['부재 1개를 적습니다. 남은 것은 3개입니다.', ['이름', '구획', '자리', '결과'], [['', '합격', G(10)], ['1구획', '합격', G(10)], ['2구획', '고칠 것', G(10)]], ['때 고칠 것 (이음) → 때 합격', '', '때 합격 → 때 고칠 것']]);
+  const placed = (await drive(made.place(new Type(null), { paper: 'A3', way: '', scale: 0 }), () => false))!;
+  const texts = placed.pages.flatMap((x) => x.signs!.flatMap((s) => s.texts.map((t) => t.text)));
+  expect(texts).toEqual(expect.arrayContaining(['결과가 바뀐 이력', '이음', 'WT1 W · 2구획']));
+  await k.say(e, { verdict: undefined, answers: [] }, undefined, q);
+  expect(states()).toEqual(['none', 'ok', ['ok', 'none']]);
 });
 
 it('표시와 사진이 파일 하나로 오가고, 저장하지 못한 것은 다음에 적을 때 함께 저장한다. 고칠 것은 이슈가 된다', async () => {

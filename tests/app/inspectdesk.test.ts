@@ -68,7 +68,10 @@ it('틀을 만들고 모형에서 부재를 눌러 적는다. 고칠 항목이 �
   // 글을 적고 칸을 떠날 때 누르던 단추가 새것으로 갈리지 않아야 그 누름이 산다
   const fix = row().querySelector<HTMLButtonElement>('.inspect-fix')!;
   change(bar().querySelector('textarea')!, '북쪽 면');
-  expect([fix.isConnected, bar().querySelector('details .sub')!.textContent]).toEqual([true, '2']);
+  // 같은 칸을 거듭 고치면 제가 적은 앞의 글에 잇지 않는다(104차)
+  change(bar().querySelector('textarea')!, '북쪽 면 아래');
+  change(bar().querySelector('textarea')!, '북쪽 면');
+  expect([fix.isConnected, bar().querySelector('details .sub')!.textContent, bar().querySelector('textarea')!.value]).toEqual([true, '2', '북쪽 면']);
   fix.click();
   expect([count(), bar().querySelector<HTMLButtonElement>('.inspect-big.inspect-ok')!.disabled]).toEqual(['남은 것 2개 / 모두 3개 합격 0개 고칠 것 1개', true]);
   press('되돌리기', '.inspect-bar');
@@ -85,6 +88,48 @@ it('틀을 만들고 모형에서 부재를 눌러 적는다. 고칠 항목이 �
   expect([!!bar(), colored()]).toEqual([false, [false, false, false]]);
   await open();
   await until(() => told().includes('부재 2개를 적습니다. 남은 것은 1개입니다.'));
+});
+
+it('부재를 구획으로 나눠 적는다(104차): 남은 구획부터 차례로 가고, 모두 합격이어야 부재의 색이 바뀐다. 다른 탭이 고친 점검의 틀도 바로 보인다', async () => {
+  if (!document.querySelector('.sheet-dlg')) await open();
+  // 다른 탭이 틀을 고치면 브라우저가 알린다
+  const forms = JSON.parse(localStorage.getItem('opencad-ifc.inspections')!) as { list: { name: string; asks: object }[]; use: string };
+  localStorage.setItem('opencad-ifc.inspections', JSON.stringify({ ...forms, list: [{ ...forms.list[0]!, asks: { wall: ['줄눈'] } }] }));
+  dispatchEvent(new StorageEvent('storage', { key: 'opencad-ifc.inspections' }));
+  expect([...document.querySelectorAll('.sheet-dlg textarea')].map((x) => (x as HTMLTextAreaElement).value)).toContain('줄눈');
+  press('모형에서 점검하기');
+  await until(() => !!bar());
+  const wall = ids()[2]!;
+  app.select([wall]);
+  const divide = (): HTMLDetailsElement => [...bar().querySelectorAll<HTMLDetailsElement>('details')].find((d) => d.querySelector('summary')!.textContent === '구획으로 나누기')!;
+  const pieces = (): string[] => [...bar().querySelectorAll('.inspect-pieces button')].map((b) => `${b.getAttribute('aria-pressed') === 'true' ? '*' : ''}${b.textContent}`);
+  expect([[...bar().querySelectorAll('.inspect-ask > [translate=no]')].map((x) => x.textContent), divide().querySelector('input')!.value]).toEqual([['줄눈'], '1구획']);
+  press('구획 더하기', '.inspect-bar');
+  press('구획 더하기', '.inspect-bar');
+  divide().querySelector('input')!.value = '2구획';
+  press('구획 더하기', '.inspect-bar');
+  expect([pieces(), bar().querySelector('.note')!.textContent!.startsWith('이름이 비었거나 그 이름의 구획이 이미 있습니다.')]).toEqual([['부재 전체 아직', '1구획 아직', '*2구획 아직'], true]);
+  press('합격', '.inspect-bigs');
+  expect([pieces(), colored()[2], bar().querySelector('.plan-when .sub')!.textContent]).toEqual([['부재 전체 아직', '1구획 아직', '*2구획 합격'], false, '벽 · 2층 · 구획 2개 가운데 합격 1개']);
+  press('다음', '.inspect-bar');
+  expect(pieces()[1]).toBe('*1구획 아직');
+  press('합격', '.inspect-bigs');
+  expect(colored()[2]).toBe(true);
+  // 이름을 고치고, 뺐다가 되돌린다
+  const rename = divide().querySelectorAll('input')[1]!;
+  rename.value = '동쪽';
+  press('이름 고치기', '.inspect-bar');
+  press('이 구획 빼기', '.inspect-bar');
+  expect(pieces()).toEqual(['*부재 전체 아직', '2구획 합격']);
+  press('되돌리기', '.inspect-bar');
+  expect(pieces().slice(1)).toEqual(['2구획 합격', '동쪽 합격']);
+  // 처음으로: 구획을 모두 뺀다
+  for (const name of ['2구획', '동쪽']) {
+    [...bar().querySelectorAll<HTMLButtonElement>('.inspect-pieces button')].find((b) => b.textContent!.startsWith(name))!.click();
+    press('이 구획 빼기', '.inspect-bar');
+  }
+  expect([pieces(), colored()[2]]).toEqual([[], false]);
+  press('점검 닫기', '.inspect-bar');
 });
 
 it('받은 표시가 내 것과 다르면 부재마다 고른 뒤에 합치고, 고칠 것을 이슈로 보낸다. 다른 파일은 받지 않는다', async () => {

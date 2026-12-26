@@ -1,5 +1,5 @@
 /**
- * 도면 묶음(84차, 순수 — DOM 없음): 층 평면들 · 단면 · 창호표 · 방 마감표 · 벽 종류표 · 기둥 · 보 일람표(86차) · 바닥 · 지붕 · 천장 종류표(88차) · 방의 전개도(89차) · 넓이의 표(91차) · 물량 내역서(93차) · 설비 물량표(94차) · 나가는 길(96차) · 설계 점검표(97차)를 PDF 한 파일이나 배치가 든 DXF 하나로(87차 — dxfset.ts). 창은 sheetdlg.ts(누를 때 나눠 받는다), 층 평면과 단면을 놓는 것은 sheetset.ts, 표는 저마다의 창이 쓰는 것(joinerydlg.ts · roomdlg.ts · walldlg.ts · framedlg.ts · deckdlg.ts · areadlg.ts · billdlg.ts)과 같다.
+ * 도면 묶음(84차, 순수 — DOM 없음): 층 평면들 · 단면 · 창호표 · 방 마감표 · 벽 종류표 · 기둥 · 보 일람표(86차) · 바닥 · 지붕 · 천장 종류표(88차) · 방의 전개도(89차) · 넓이의 표(91차) · 물량 내역서(93차) · 설비 물량표(94차) · 나가는 길(96차) · 설계 점검표(97차) · 공정표(103차) · 현장 점검표와 열관류율 표(104차)를 PDF 한 파일이나 배치가 든 DXF 하나로(87차 — dxfset.ts). 창은 sheetdlg.ts(누를 때 나눠 받는다), 층 평면과 단면을 놓는 것은 sheetset.ts, 표는 저마다의 창이 쓰는 것(joinerydlg.ts · roomdlg.ts · walldlg.ts · framedlg.ts · deckdlg.ts · areadlg.ts · billdlg.ts)과 같다.
  *
  * - 번호가 맞는다: 문과 창과 벽과 기둥과 보와 바닥 · 지붕 · 천장을 한 번 세어(cutjobs.ts Counted) 평면과 표들이 나눠 쓴다. 겹친 파일도 창을 연 때의 것 하나다. 따로 저장하면 그 사이 켜고 끈 겹친 파일 때문에 번호가 달라질 수 있다
  * - 도면 번호. 결정(2026-12-25): 건축을 뜻하는 A와, 도면의 갈래 한 자리(0 목록 · 1 평면 · 2 입면 — 85차 · 3 단면 · 4 크게 그린 평면과 입면, 곧 방의 전개도 — 89차 · 6 표)와, 갈래 안의 차례 두 자리다. 갈래의 숫자는 미국 국가 CAD 표준의 시트 번호를 설명한 글(Archtoolbox — 읽음)에서 따랐다.
@@ -45,6 +45,9 @@ import { holesBound } from './holedlg';
 import type { MoldSet } from './moldbook';
 import { moldsMade } from './molddlg';
 import { planBound } from './plandlg';
+import { inspectBound } from './inspectdlg';
+import { thermBound } from './thermdlg';
+import type { ThermSet } from './thermbook';
 import { moldName } from './moldname';
 import { interiorsMade } from './interiordlg';
 import { entryKey } from './bill';
@@ -70,6 +73,8 @@ export const TABLES: readonly { which: Which; no: string; name: string; scaled: 
   { which: 'checks', no: 'A-610', name: '설계 점검표', scaled: false, off: true },
   { which: 'molds', no: 'A-611', name: '거푸집 넓이표', scaled: false, off: true },
   { which: 'plan', no: 'A-612', name: '공정표', scaled: false, off: true },
+  { which: 'inspect', no: 'A-613', name: '현장 점검표', scaled: false, off: true },
+  { which: 'therm', no: 'A-614', name: '열관류율 표', scaled: false, off: true },
 ];
 const INDEX = 'A-001';
 /** 바뀐 곳의 목록(90차) */
@@ -130,6 +135,8 @@ export interface SetValues {
   /** 구멍 도면의 여유와 묶는 거리와 한계(100차) */
   holes?: HoleSet;
   molds?: MoldSet;
+  /** 열관류율 표에 넣은 값(104차) */
+  therm?: ThermSet;
   /** 방의 [층 · 번호 · 이름]과 묶음 */
   groups?: readonly (readonly [spot: string, group: string])[];
 }
@@ -226,9 +233,10 @@ export class DrawSet {
     this.counted.checkSet = values.checks;
     this.counted.holeSet = values.holes;
     this.counted.moldSet = values.molds;
+    this.counted.thermSet = values.therm;
     this.counted.prices = values.prices;
     this.compared.clear();
-    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks', 'holes', 'molds', 'plan'] as const) {
+    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks', 'holes', 'molds', 'plan', 'therm'] as const) {
       this.made.delete(which);
       for (const key of [...this.laid.keys()]) if (key.startsWith(`${which} `)) this.laid.delete(key);
     }
@@ -267,7 +275,7 @@ export class DrawSet {
     const known = this.made.get(which);
     if (known) return known;
     const made =
-      which === 'holes' ? await holesBound(counted, unit, host.over, stopped) : which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.billed(stopped), unit, host.over, values.prices) : which === 'plan' ? await planBound(host, counted, unit, stopped, values.prices) : which === 'molds' ? moldsMade(await counted.molds(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host.over, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
+      which === 'holes' ? await holesBound(counted, unit, host.over, stopped) : which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.billed(stopped), unit, host.over, values.prices) : which === 'plan' ? await planBound(host, counted, unit, stopped, values.prices) : which === 'therm' ? await thermBound(counted, unit, stopped) : which === 'inspect' ? await inspectBound(host, counted, this.file, stopped) : which === 'molds' ? moldsMade(await counted.molds(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host.over, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
     // 그만둔 것은 기억하지 않는다
     if (stopped()) return null;
     if (made && !('why' in made) && made.empty) return { why: made.empty };
@@ -435,6 +443,11 @@ export class DrawSet {
     const schedule = tables.find((t) => t.which === 'plan');
     const marked = under.filter((t) => t !== rooms);
     if (schedule && marked.length) all.push(`${uiText(`공정표(${schedule.no})의 번호는 이 표들의 번호입니다:`)} ${marked.map((t) => `${uiText(t.name)}(${t.no})`).join(' · ')}`);
+    const seen = tables.find((t) => t.which === 'inspect');
+    if (seen && marked.length) all.push(`${uiText(`현장 점검표(${seen.no})의 번호는 이 표들의 번호입니다:`)} ${marked.map((t) => `${uiText(t.name)}(${t.no})`).join(' · ')}`);
+    const warm = tables.find((t) => t.which === 'therm');
+    const lined = marked.filter((t) => t !== members);
+    if (warm && lined.length) all.push(`${uiText(`열관류율 표(${warm.no})의 번호는 이 표들의 번호입니다:`)} ${lined.map((t) => `${uiText(t.name)}(${t.no})`).join(' · ')}`);
     if (rooms && doors) all.push(uiText(`방 마감표의 문과 창 번호는 창호표(${doors.no})와 같습니다.`));
     const bare = plans ? [...(doors && !marks ? [doors] : []), ...(types && !walls ? [types] : []), ...(members && !frames ? [members] : []), ...(floors && !decks ? [floors] : [])] : [];
     if (bare.length) warn.push(`${uiText('번호를 평면에 적지 않은 표:')} ${bare.map((t) => `${uiText(t.name)}(${t.no})`).join(' · ')}`);

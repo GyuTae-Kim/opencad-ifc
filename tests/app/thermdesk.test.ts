@@ -1,0 +1,76 @@
+// @vitest-environment jsdom
+/** 열관류율 표의 창(104차 — thermdlg.ts): 진짜 모델 워커로 손으로 적은 집을 열고, 없는 열전도율을 넣고, 표면 열저항을 채우고, 한계와 견주고, 면을 모형에 칠하고 저장한다. 셈은 therm.test.ts */
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { IfcApp, readBytes, THERM_HINT } from '../../src/app/app';
+import { closeMenu } from '../../src/app/menu';
+import { until } from './fakes';
+import { asViewer, client, Seen3d } from './house';
+import { box, thermIfc, type ThermItem } from './thermhouse';
+
+let app: IfcApp;
+let view: Seen3d;
+const saves: Blob[] = [];
+beforeAll(async () => {
+  localStorage.clear();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  vi.stubGlobal('showSaveFilePicker', async (o: { suggestedName: string }) => ({ name: o.suggestedName, createWritable: async () => ({ write: async (blob: Blob) => void saves.push(blob), close: async () => undefined }) }));
+  document.body.innerHTML = '<div id="app"></div>';
+  view = new Seen3d();
+  app = new IfcApp(document.querySelector<HTMLElement>('#app')!, { client: client(), otherClient: client, viewer: () => asViewer(view) });
+  app.mount();
+  const walls = [box(0, 0, 5000, 300), box(0, 3700, 5000, 300), box(0, 300, 300, 3400), box(4700, 300, 300, 3400)].map((ring): ThermItem => ({ cls: 'WALL', storey: 0, ring, h: 3000, layers: [['콘크리트', 200], ['단열재', 100]], type: '외벽' }));
+  const text = thermIfc({ storeys: [{ name: '1층', z: 0 }], stuffs: [{ name: '콘크리트', lambda: 2.3 }], items: [...walls, { cls: 'SLAB', storey: 0, ring: box(0, 0, 5000, 4000), z: -200, h: 200, material: '콘크리트' }] });
+  expect(await app.openFile(new File([text], '집.ifc'), '집.ifc')).toBe(true);
+  await until(() => view.ready);
+});
+afterAll(() => {
+  app.closeToStart();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.innerHTML = '';
+});
+const told = (): string => document.querySelector('.sheet-dlg .told')?.textContent ?? '';
+const primary = (): HTMLButtonElement => document.querySelector('.sheet-dlg button.primary')!;
+const press = (label: string): void => [...document.querySelectorAll<HTMLButtonElement>('.sheet-dlg button')].find((b) => b.textContent === label)!.click();
+const row = (group: string, label: string): HTMLInputElement => [...[...document.querySelectorAll('.sheet-dlg details')].find((d) => d.querySelector('summary')!.textContent!.startsWith(group))!.querySelectorAll<HTMLElement>('label.field')].find((l) => l.querySelector('span')!.textContent!.startsWith(label))!.querySelector('input')!;
+const enter = (el: HTMLInputElement, v: string): void => {
+  el.value = v;
+  el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+};
+
+it('없는 열전도율을 넣으면 평균이 나오고, 한계를 넘은 부위를 말한다. 수가 아닌 것은 받지 않는다. 면을 칠하고, 다시 열어도 값이 남으며, CSV로 저장한다', async () => {
+  closeMenu();
+  document.querySelector<HTMLButtonElement>('button[aria-label="문서 메뉴"]')!.click();
+  const item = [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === '열관류율 표 저장(PDF·DXF·CSV)')!;
+  expect(item.title).toBe(THERM_HINT);
+  item.click();
+  await until(() => told().includes('열전도율을 몰라 열관류율을 내지 못한 재료 1가지: 단열재') && !primary().disabled);
+  expect([row('재료의', '콘크리트').placeholder, row('재료의', '단열재').value]).toEqual(['2.3', '']);
+  enter(row('재료의', '단열재'), '영');
+  expect([row('재료의', '단열재').getAttribute('aria-invalid'), localStorage.getItem('opencad-ifc.thermal')]).toEqual(['true', null]);
+  enter(row('재료의', '단열재'), '0.034');
+  await until(() => !told().includes('단열재'));
+  press('EN ISO 6946의 값 쓰기');
+  await until(() => row('표면과', '안쪽 — 벽').value === '0.13');
+  enter(row('견줄', '벽'), '0.3');
+  // 0.17 + 0.2/2.3 + 0.1/0.034 = 3.198: U 0.313
+  await until(() => told().includes('넣은 한계를 넘은 부위가 1가지 있습니다: WT1') && !primary().disabled);
+  expect(JSON.parse(localStorage.getItem('opencad-ifc.thermal')!)).toEqual({ lambda: { 단열재: 0.034 }, film: { wall: 0.13, roof: 0.1, floor: 0.17, air: 0.04 }, limit: { wall: 0.3 } });
+  const form = document.querySelector<HTMLSelectElement>('.sheet-dlg select[aria-label="파일 형식"]')!;
+  form.value = 'csv';
+  form.dispatchEvent(new Event('change'));
+  await until(() => !primary().disabled);
+  primary().click();
+  await until(() => !document.querySelector('.sheet-dlg'));
+  const lines = new TextDecoder().decode(await readBytes(saves[0]!)).split('\r\n');
+  // 바닥은 안쪽 0.17 + 0.2/2.3 = 0.257: U 3.891. 지붕을 그리지 않아 없다
+  expect([lines.filter((l) => l.startsWith('면,1층,벽,')).length, lines.find((l) => l.startsWith('면,1층,벽,'))!.includes(',15,,0.31268'), lines.find((l) => l.startsWith('면,1층,바닥,'))!.includes(',20,,3.8917')]).toEqual([4, true, true]);
+
+  closeMenu();
+  document.querySelector<HTMLButtonElement>('button[aria-label="문서 메뉴"]')!.click();
+  [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === '열관류율 표 저장(PDF·DXF·CSV)')!.click();
+  await until(() => !!document.querySelector('.sheet-dlg .mold-list') && !primary().disabled);
+  expect(row('재료의', '단열재').value).toBe('0.034');
+  press('밖에 닿는 면을 모형에 칠해 보기');
+  await until(() => !document.querySelector('.sheet-dlg') && document.body.textContent!.includes('칠 지우기'));
+});

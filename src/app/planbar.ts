@@ -10,7 +10,7 @@ import type { ExpressId, Rgba } from '../contracts';
 import { data, h } from './dom';
 import { fmtCount } from './format';
 import type { CutHost } from './cutjobs';
-import { calendarOf, dayName } from './plancal';
+import { calendarsOf, dayName } from './plancal';
 import { dayText, weekOf, type Day } from './plandays';
 import { drawnOf, stateOn, type PlanFound, type State } from './planjobs';
 import { fileOf } from './plancut';
@@ -50,7 +50,7 @@ export function sceneOn(found: PlanFound, day: Day): { by: Record<State, Express
 /** 막대를 달고 처음 날을 보인다. 걷는 것을 준다 */
 export function planBar(found: PlanFound, { tree, vis }: Pick<CutHost, 'tree' | 'vis'>, stage: PlanStage, alive: () => boolean): () => void {
   const { from, to } = found.range!;
-  const cal = calendarOf(found.plan.rest);
+  const calOf = calendarsOf(found.plan);
   const was = { isolated: vis.isolated, label: vis.isolateLabel, ui: vis.isolateUi, xray: vis.xray, hidden: [...vis.hidden] };
   stage.box.querySelector<HTMLElement>('.plan-bar')?.dispatchEvent(new Event('drop'));
   stage.clear();
@@ -103,7 +103,10 @@ export function planBar(found: PlanFound, { tree, vis }: Pick<CutHost, 'tree' | 
     when.replaceChildren(data(text));
     told.replaceChildren(h('span', {}, `선 부재 ${n(by.up.length)}개 / 모두 ${n(whole)}개`), ...(by.doing.length ? [' ', h('span', { class: 'doing' }, `세우는 것 ${n(by.doing.length)}개`)] : []), ...(by.removing.length ? [' ', h('span', { class: 'down' }, `철거하는 것 ${n(by.removing.length)}개`)] : []), ...(floating.length ? [' ', h('span', { class: 'float' }, `떠 있는 것 ${n(floating.length)}개`)] : []), ...(loose.length ? [' ', h('span', { class: 'dim' }, `언제 서는지 모르는 것 ${n(loose.length)}개`)] : []));
     const now = found.plan.tasks.filter((t) => t.start !== undefined && t.end !== undefined && t.start <= d && d <= t.end);
-    jobs.replaceChildren(now.length ? h('span', {}, '하는 일:') : h('span', { class: 'dim' }, d < from ? '시작하기 전입니다.' : d > to ? '모든 일이 끝났습니다.' : '하는 일이 없습니다.'), ...(now.length ? [' ', data(now.map((t) => t.name).join(' · '))] : []), ...(cal?.rests(d) ? [' ', h('span', { class: 'dim' }, '쉬는 날입니다.')] : []));
+    // 달력이 일마다 다르면(104차) 그날 쉬는 일을 따로 말한다. 모두 쉬면 쉬는 날이다
+    const off = now.filter((t) => calOf(t)?.rests(d));
+    const on = off.length && off.length < now.length ? now.filter((t) => !off.includes(t)) : now;
+    jobs.replaceChildren(now.length ? h('span', {}, '하는 일:') : h('span', { class: 'dim' }, d < from ? '시작하기 전입니다.' : d > to ? '모든 일이 끝났습니다.' : '하는 일이 없습니다.'), ...(now.length ? [' ', data(on.map((t) => t.name).join(' · '))] : []), ...(on !== now ? [' ', h('span', { class: 'dim' }, '쉬는 일:'), ' ', data(off.map((t) => t.name).join(' · '))] : (now.length ? off.length : calOf({})?.rests(d)) ? [' ', h('span', { class: 'dim' }, '쉬는 날입니다.')] : []));
   };
   const soon = (): void => void (frame ||= requestAnimationFrame(show));
   const go = (d: Day): void => {

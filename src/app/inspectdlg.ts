@@ -2,14 +2,16 @@
  * 「현장 점검(PDF·DXF·CSV)」의 창(103차). 누를 때 나눠 받는다. 표의 창은 boarddlg.ts, 부재를 모으고 잇는 것은 inspectjobs.ts, 적고 저장하는 것은 inspectwork.ts, 표는 inspectsheet.ts, 모형에서 적는 막대는 inspectbar.ts.
  *
  * - 표시와 사진은 이 기기에만 있다. 다른 사람과 합치는 길은 사용자가 저장하고 여는 파일뿐이다
+ * - 창을 연 동안 다른 탭이 적거나 점검의 틀을 고치면 바로 따라간다(104차)
  * - 받은 표시가 내 것과 다르면 부재마다 묻는다. 다른 프로젝트의 파일이거나 이 모형의 부재가 하나도 없는 파일이면 먼저 묻는다
  */
 import type { NewIssue } from './bcfview';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
+import type { Counted, CutHost } from './cutjobs';
 import { data, h } from './dom';
 import { exportName } from './csv';
 import { fmtCount, readErrorText } from './format';
-import { asksIn, type Clash, type Form, packForms, settle, unpackForms, verdictOf, type Way, WAYS, type Mark } from './inspectbook';
+import { asksIn, type Clash, type Form, FORMS_KEY, homeOf, packForms, settle, unpackForms, verdictOf, type Way, WAYS, type Mark } from './inspectbook';
 import { packMarks, type Parcel, redrawn, unpackMarks } from './inspectfile';
 import { faceOf, inspectSite, type InspectElement, isLeft, overdue } from './inspectjobs';
 import { InspectBoard, type InspectAsk, remarkOf, type Show, SHOWS, STATE_WORDS, titleOf } from './inspectsheet';
@@ -39,6 +41,7 @@ export function inspectMade(own: Inspection, ask: InspectAsk): BoardMade & { boa
     count: `부재 ${n(board.size)}개를 적습니다. 남은 것은 ${n(c.none + c.again)}개입니다.`,
     notes: [
       ...(c.again ? [`합격이라고 적은 뒤에 바뀐 부재가 ${n(c.again)}개 있습니다.`] : []),
+      ...(own.joined ? [`다른 탭에서 적은 표시 ${n(own.joined)}개와 합쳤습니다.`] : []),
       ...(board.gone.length ? [`적은 표시 가운데 ${n(board.gone.length)}개는 이 판에 없는 부재의 것입니다.`] : []),
       ...(ask.late ? [`${dayText(ask.late.day)}까지 끝나는 일의 부재 가운데 ${n(ask.late.list.length)}개를 아직 보지 않았습니다.`] : []),
       ...(own.unsaved ? [`표시 ${n(own.unsaved)}개를 이 기기에 저장하지 못했습니다. 표시를 파일로 저장하세요.`] : []),
@@ -50,20 +53,31 @@ export function inspectMade(own: Inspection, ask: InspectAsk): BoardMade & { boa
     },
   };
 }
-/** 고칠 것들을 이슈로: 제목은 부재와 층, 설명은 항목과 메모 */
+/** 도면 묶음에 넣을 점검표(104차): 이 기기에 적어 둔 것이다. 표시는 프로젝트의 것이라 틀에는 담지 않는다 */
+export async function inspectBound(host: CutHost, counted: Counted, name: string, stopped: () => boolean): Promise<BoardMade | { why: string }> {
+  const site = await inspectSite(host, stopped, counted);
+  if (!site) return { why: MUTE };
+  if (!site.elements.length) return { why: EMPTY };
+  const own = await Inspection.open(host, site, await projectOf(host.index, (ids) => host.client.query<string[]>({ q: 'guids', ids })), name);
+  const made = inspectMade(own, { show: 'said' });
+  return made.empty ? { why: '적은 점검이 없어 현장 점검표를 넣지 못했습니다. 「현장 점검」에서 먼저 적으세요.' } : made;
+}
+/** 고칠 것들을 이슈로: 제목은 부재와 구획과 층, 설명은 항목과 메모 */
 export async function issuesOf(own: Inspection, png: (b: Blob) => Promise<Blob> = (b) => redrawn(b, 1024, 'image/png')): Promise<NewIssue[]> {
   const out: NewIssue[] = [];
   for (const e of own.site.elements) {
-    const { state, mark } = own.stand.of(e);
+    const { own: whole, pieces } = own.stand.of(e);
     const sig = own.site.sig(e);
-    if (state !== 'fix' || !mark || !sig) continue;
-    const shot = mark.photos[0] ? await own.photo(mark.photos[0]) : null;
-    const image = shot && (await png(shot).then(async (b) => new Uint8Array(await b.arrayBuffer()), () => null));
-    out.push({
-      title: [titleOf(faceOf(e)) || e.cls, e.floor?.name ?? ''].filter(Boolean).join(' · '),
-      description: [remarkOf(mark), [uiText('현장 점검'), mark.at.replace('T', ' '), mark.by ?? ''].filter(Boolean).join(' · '), `GlobalId ${e.key.split('@')[0]}`].filter(Boolean).join('\n'),
-      guid: e.key.split('@')[0]!, box: sig.box, image,
-    });
+    for (const { state, mark } of [whole, ...pieces]) {
+      if (state !== 'fix' || !mark || !sig) continue;
+      const shot = mark.photos[0] ? await own.photo(mark.photos[0]) : null;
+      const image = shot && (await png(shot).then(async (b) => new Uint8Array(await b.arrayBuffer()), () => null));
+      out.push({
+        title: [titleOf(faceOf(e)) || e.cls, mark.part?.name ?? '', e.floor?.name ?? ''].filter(Boolean).join(' · '),
+        description: [remarkOf(mark), [uiText('현장 점검'), mark.at.replace('T', ' '), mark.by ?? ''].filter(Boolean).join(' · '), `GlobalId ${e.key.split('@')[0]}`].filter(Boolean).join('\n'),
+        guid: e.key.split('@')[0]!, box: sig.box, image,
+      });
+    }
   }
   return out;
 }
@@ -125,6 +139,16 @@ class InspectDesk {
     this.formed();
     this.dated();
     this.counts();
+    // 다른 탭: 표시는 선반이, 점검의 틀은 브라우저가 알린다. 창을 닫은 뒤에 온 것에서 그만 듣는다
+    const heard = (keys?: ReadonlySet<string>): void => void (ways.live() ? keys && this.redo({}) : own.heard.delete(heard));
+    own.heard.add(heard);
+    const stored = (e: StorageEvent): void => {
+      if (!ways.live()) return removeEventListener('storage', stored);
+      if (e.key !== null && e.key !== FORMS_KEY) return;
+      this.formed();
+      ways.redo(ask);
+    };
+    addEventListener('storage', stored);
   }
   private say(...text: string[]): void {
     this.told.replaceChildren(...text.flatMap((t, i) => [...(i ? [' '] : []), h('span', {}, t)]));
@@ -165,7 +189,7 @@ class InspectDesk {
       this.ways.redo(this.ask);
     };
     pick.addEventListener('change', () => keep(list, pick.value));
-    const now = own.form;
+    const now = list.find((f) => f.name === use);
     const change = (f: Form): void => keep(list.map((x) => (x === now ? f : x)), f.name);
     /** 이미 있는 이름이면 뒤에 수를 붙인다 */
     const free = (name: string, but?: Form): string => {
@@ -229,7 +253,7 @@ class InspectDesk {
     if (!this.ways.live()) return;
     if (!got) return this.say(why || '이 앱에서 저장한 표시 파일이 아닙니다.');
     const { own } = this;
-    const here = got.marks.filter((m) => own.site.byKey.has(m.key)).length;
+    const here = got.marks.filter((m) => own.site.byKey.has(homeOf(m))).length;
     const other = !!got.project && !!own.project && got.project !== own.project;
     if (!other && (here || !got.marks.length)) return this.match(got);
     this.say(other ? '다른 프로젝트의 표시 파일입니다.' : '이 파일의 표시에는 이 모형의 부재가 하나도 없습니다.');
@@ -250,7 +274,7 @@ class InspectDesk {
     };
     if (!clashes.length) return put([]);
     this.say(`${fmtCount(clashes.length)}개 부재에 서로 다르게 적었습니다. 어느 것을 쓸지 고르세요.`);
-    const picks = clashes.map((c): [Clash, HTMLSelectElement] => [c, h('select', { 'aria-label': titleOf(c.mine.face) }, h('option', { value: '' }, '고르세요'), ...WAYS.map((w) => h('option', { value: w }, WAY_WORDS[w])))]);
+    const picks = clashes.map((c): [Clash, HTMLSelectElement] => [c, h('select', { 'aria-label': [titleOf(c.mine.face), (c.theirs.part ?? c.mine.part)?.name].filter(Boolean).join(' · ') }, h('option', { value: '' }, '고르세요'), ...WAYS.map((w) => h('option', { value: w }, WAY_WORDS[w])))]);
     const go = act('합치기', () => put(picks.map(([c, s]) => settle(c, s.value as Way))), 'primary');
     const ready = (): void => void (go.disabled = picks.some(([, s]) => !s.value));
     ready();
@@ -258,7 +282,7 @@ class InspectDesk {
     const line = (label: string, m: Mark): HTMLElement => h('p', {}, h('span', { class: 'sub' }, label), ' ', h('span', {}, STATE_WORDS[verdictOf(m) ?? 'none']), ' ', data([remarkOf(m), m.at.replace('T', ' '), m.by ?? ''].filter(Boolean).join(' · ')), ...(m.photos.length ? [' ', h('span', {}, `사진 ${fmtCount(m.photos.length)}장`)] : []));
     this.asked.replaceChildren(
       h('div', { class: 'acts' }, ...WAYS.map((w) => act(WAY_ALL[w], () => (picks.forEach(([, s]) => (s.value = w)), ready()))), act('그만두기', () => (this.asked.replaceChildren(), this.say('')))),
-      ...picks.map(([c, s]) => h('fieldset', { class: 'plan-rule' }, h('legend', {}, data([titleOf(c.mine.face), c.mine.face.floor].filter(Boolean).join(' · '))), line('내 것', c.mine), line('받은 것', c.theirs), s)),
+      ...picks.map(([c, s]) => h('fieldset', { class: 'plan-rule' }, h('legend', {}, data([titleOf(c.mine.face), (c.theirs.part ?? c.mine.part)?.name, c.mine.face.floor].filter(Boolean).join(' · '))), line('내 것', c.mine), line('받은 것', c.theirs), s)),
       go,
     );
   }
@@ -296,7 +320,7 @@ export function saveInspect({ past: _, drafts: __, ...app }: BoardApp): void {
   boardDialog(app, {
     title: '현장 점검',
     table: '현장 점검표',
-    which: 'plan',
+    which: 'inspect',
     tail: 'inspection',
     hint: uiText('부재마다 합격인지 고칠 것인지, 잰 값과 메모와 사진을 적고 점검표로 저장합니다. 고친 판을 열면 표시가 이어지고, 합격한 뒤에 바뀐 부재는 다시 보라고 말합니다. 사진은 PDF에 들어갑니다.'),
     early: '형상을 다 만든 뒤에 현장 점검을 할 수 있습니다.',

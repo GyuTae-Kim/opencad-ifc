@@ -15,6 +15,21 @@
 p.inspect-again {
   font-weight: 600;
 }
+.inspect-pieces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.inspect-pieces button {
+  min-height: 36px;
+}
+.inspect-pieces [aria-pressed='true'] {
+  font-weight: 600;
+}
+.inspect-log {
+  margin: 6px 0;
+  padding-left: 1.2em;
+}
 .inspect-ask {
   display: flex;
   flex-wrap: wrap;

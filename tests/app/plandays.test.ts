@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest';
 import { flawOf, planIn, planOf, withKept } from '../../src/app/planbook';
 import { guessColumns, tasksIn, tieIn } from '../../src/app/plancsv';
-import { calendarOf, restDays, restIn } from '../../src/app/plancal';
+import { calendarOf, calendarsOf, restDays, restIn, restLeft, restText } from '../../src/app/plancal';
 import { dayOf, dayText, daysIn, early, isWeekend, ordersOf, rangeOf, weekOf } from '../../src/app/plandays';
 import { cellsOf } from '../../src/app/pricelist';
 
@@ -98,4 +98,18 @@ it('쉬는 날(103차): 해부터 적은 줄만 읽고, 겹친 기간은 잇고,
   // 앞당김 이틀: 달력을 모르면 닷새까지 늘려 잡고, 알면 일하는 날로 이틀이다
   const [a, b] = [{ start: day('2026-03-02'), end: day('2026-03-09') }, { start: day('2026-03-02'), end: day('2026-03-20') }];
   expect([early(a, b, 'FS', -2), early(a, b, 'FS', -2, cal.back)]).toEqual([2, 1]);
+});
+
+it('대체 근무일은 쉬는 요일과 쉬는 날을 이기고, 일마다 고른 달력은 일정의 쉬는 날을 이어받지 않는다(104차)', () => {
+  const [mon, sat] = [day('2026-03-02'), day('2026-03-07')];
+  const rest = { week: [5, 6], days: [[mon, mon + 2] as [number, number]], work: [[mon + 1, mon + 1], [sat, sat]] as [number, number][] };
+  const cal = calendarOf(rest)!;
+  expect([[0, 1, 2, 3, 4, 5, 6].map((i) => cal.rests(mon + i)), cal.works(mon, sat + 1), restLeft(rest), restText(rest).endsWith('(일하는 날: 2026-03-03, 2026-03-07)')]).toEqual([[true, false, true, false, false, false, true], 4, [[mon, mon], [mon + 2, mon + 2]], true]);
+  const task = { id: 't', name: '양생', job: 'none', before: [], rules: [], picks: [], cal: '양생' };
+  // 없는 달력을 고른 일과 이름이 겹친 달력은 받지 않는다
+  const plan = planIn({ from: 'own', tasks: [task, { ...task, id: 'u', cal: '없음' }, { ...task, id: 'v', cal: undefined }], rest, calendars: [{ name: '양생', week: [], days: [] }, { name: '양생', week: [6] }, { name: ' ' }] })!;
+  const of = calendarsOf(plan);
+  expect([plan.calendars, plan.tasks.map((t) => [t.cal, of(t)!.works(mon, sat + 1)])]).toEqual([[{ name: '양생', week: [], days: [] }], [['양생', 7], [undefined, 4], [undefined, 4]]]);
+  // 일정에 쉬는 날이 없으면 고르지 않은 일의 쉬는 날은 모른다
+  expect([calendarsOf({ calendars: plan.calendars! })({}), planIn(JSON.parse(JSON.stringify(plan)))]).toEqual([undefined, plan]);
 });

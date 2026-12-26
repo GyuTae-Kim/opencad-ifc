@@ -29,6 +29,8 @@ import type { HolesFound } from './holejobs';
 import type { HoleSet } from './holebook';
 import type { MoldSet } from './moldbook';
 import type { MoldsFound } from './moldjobs';
+import type { ThermSet } from './thermbook';
+import type { ThermsFound } from './thermjobs';
 import type { Plan } from './planbook';
 import { cutDxf, drawCut, floorsOf, pacer, planJob, storeyAbove, type Drawing, type DrawingCounts, type DxfJob, type Floors } from './dxf';
 import { surveyJoinery, type Fitting, type JoineryFloor, type JoinerySurvey } from './joinery';
@@ -211,6 +213,9 @@ export class Counted {
   walkSet?: WalkSet;
   /** 틀에 든 점검의 한계들(97차). 없으면 이 브라우저에 기억해 둔 것이다 */
   checkSet?: CheckSet | undefined;
+  private warming: ThermsFound | null = null;
+  /** 틀에 든 열관류율 표의 값들(104차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  thermSet?: ThermSet | undefined;
   constructor(private readonly host: CutHost) {}
   async joinery(stopped: () => boolean): Promise<JoineryFound | null> {
     return (this.found ??= await joineryIn(this.host, stopped));
@@ -271,6 +276,14 @@ export class Counted {
     const { found, set } = got;
     const board = new WalkBoard(found, this.host.index.lengthUnit, set);
     return { rooms: found.rooms, text: (r) => board.far(r.first!.long) + (overOf(r, set).length ? ' !' : ''), gates: found.floors.flatMap(({ rooms, gates }) => gates.map(({ gate, at }) => ({ rooms, id: gate.id, at, name: exitName(gate), from: outward(at, rooms) }))) };
+  }
+  /** 밖에 닿는 면과 부위마다의 열관류율(104차). 넣은 값만 바뀌면 다시 모으지 않는다 */
+  async therms(stopped: () => boolean): Promise<ThermsFound | null> {
+    const [{ thermParts, thermsOf }, { readTherm }] = await Promise.all([import('./thermjobs'), import('./thermbook')]);
+    const set = this.thermSet ?? readTherm();
+    const parts = this.warming?.parts ?? (await thermParts(this.host, stopped, this));
+    const found = parts && (await thermsOf(parts, set, stopped, this.warming ?? undefined));
+    return found && (this.warming = found);
   }
   /** 설계 점검(97차): 방과 계단마다 잰 값. through는 밖으로 볼 방의 이름, bare면 넣은 띄우는 거리와 켜고 끈 문을 쓰지 않는다(앞 판과 견줄 때) */
   async checks(stopped: () => boolean, through = '', bare = false): Promise<ChecksFound | null> {

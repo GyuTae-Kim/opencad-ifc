@@ -43,6 +43,8 @@ export type Query =
   | { q: 'weights' }
   /** 공정표(102차): 파일에 든 일과 차례(TaskPlan) */
   | { q: 'tasks' }
+  /** 열관류율 표(104차): 재질마다의 열전도율과 요소마다의 열관류율(ThermalFacts) */
+  | { q: 'thermal' }
   /** 요소들의 형상에서 셈한 수량(ShapeQuantity[] — 53차). 다 셈하기 전이면 Measuring을 주고, 같은 질의를 다시 받으면 잇는다. schedule·colorBy도 형상 경로가 있으면 그렇다 */
   /** split: 재질마다 나눈 몫까지(56차) */
   | { q: 'measure'; ids: Uint32Array; split?: boolean }

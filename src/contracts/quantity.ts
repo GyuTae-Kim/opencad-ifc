@@ -362,6 +362,12 @@ export interface Measuring {
   of: number;
 }
 
+/** 파일에 적힌 열의 값(104차 — src/ifc/model/thermal.ts): 재질마다의 열전도율(W/(m·K))과, 요소마다의 열관류율(W/(m²·K)) · 밖에 쓰는 것인지(IsExternal) */
+export interface ThermalFacts {
+  conductivity: { name: string; value: number }[];
+  said: { id: ExpressId; u?: number; outer?: boolean }[];
+}
+
 /** 파일에 든 일 하나(102차 공정표 — src/ifc/model/tasks.ts). 날과 기간은 적힌 글 그대로다 */
 export interface TaskFact {
   id: ExpressId;
@@ -406,5 +412,9 @@ export interface TaskCalendar {
   name: string;
   week: number[];
   days: [from: string, to: string][];
+  /** 되풀이 없이 날로 적은 일하는 때(104차 — 대체 근무) */
+  work?: [from: string, to: string][];
+  /** 이 달력을 따르는 일들: 바로 건 일과, 그 아래에서 제 달력이 없는 일(104차) */
+  tasks?: ExpressId[];
   odd?: true;
 }
