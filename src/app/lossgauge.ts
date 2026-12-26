@@ -119,7 +119,7 @@ function planesOf(P: ArrayLike<number>, T: readonly number[]): Plane[] {
 }
 
 /** 방의 점들을 벽면까지 옮긴다. 평면의 둘레를 변마다 제 거리만큼 밀고, 꼭짓점은 민 두 변이 만나는 데다 */
-function settled({ P, T, offs }: LossRoom): Float64Array {
+export function settled({ P, T, offs }: LossRoom): Float64Array {
   if (offs.every((o) => Math.abs(o.off) < 1e-4)) return P;
   const loops = loopsIn(shadowIn(P, T));
   const moved: { from: P2; to: P2 }[] = [];

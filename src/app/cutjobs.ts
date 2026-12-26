@@ -31,6 +31,8 @@ import type { MoldSet } from './moldbook';
 import type { MoldsFound } from './moldjobs';
 import type { ThermSet } from './thermbook';
 import type { ThermsFound } from './thermjobs';
+import type { CeilingSet } from './ceilingbook';
+import type { CeilingFound, CeilingSite } from './ceilingjobs';
 import type { LossSet } from './lossbook';
 import type { LossFound, LossParts } from './lossjobs';
 import type { FireSet } from './firebook';
@@ -226,6 +228,9 @@ export class Counted {
   /** 틀에 든 열손실의 값들과 방마다의 온도와 환기 횟수(107차). 없으면 이 브라우저에 기억해 둔 것이다 */
   lossSet?: LossSet | undefined;
   lossRooms?: { temps: readonly (readonly [spot: string, group: string])[]; changes: readonly (readonly [spot: string, group: string])[] } | undefined;
+  private lifting: CeilingSite | null = null;
+  /** 틀에 든 천장판의 크기와 놓는 법(108차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  ceilingSet?: CeilingSet | undefined;
   private burning: FireSite | null = null;
   /** 틀에 든 방화구획도의 값들(106차). 없으면 이 브라우저에 기억해 둔 것이다 */
   fireSet?: FireSet | undefined;
@@ -318,6 +323,12 @@ export class Counted {
     const { temps, changes } = await roomValues(this.host, this.losing);
     const kept = this.lossRooms;
     return lossOf(this.losing, this.lossSet ?? readLoss(), therm, names ?? (kept ? { temps: keptIn(temps.rooms, kept.temps).of, changes: keptIn(changes.rooms, kept.changes).of } : { temps: temps.of, changes: changes.of }));
+  }
+  /** 천장도(108차). 판의 크기만 바뀌면 다시 재지 않는다 */
+  async ceilings(stopped: () => boolean): Promise<CeilingFound | null> {
+    const [{ ceilingOf, ceilingSite }, { readCeiling }] = await Promise.all([import('./ceilingjobs'), import('./ceilingbook')]);
+    const site = (this.lifting ??= await ceilingSite(this.host, stopped, this));
+    return site && ceilingOf(site, this.ceilingSet ?? readCeiling(), stopped);
   }
   /** 방화구획도의 방들과 거기 붙인 구획의 이름(107차) */
   async fireRooms(stopped: () => boolean): Promise<RoomGroups | null> {

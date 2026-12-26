@@ -68,6 +68,8 @@ export const SET_HINT = '층 평면들과 입면도 네 방향, 켜 둔 단면, 
 export const SHARE_HINT = '받는 사람이 설치 없이 브라우저에서 바로 보는 HTML 파일 하나로 저장합니다. 보기 화면은 인터넷에서 OpenCAD 앱을 불러옵니다. 파일이 그대로 들어가므로 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 /** 「속성 표 내고 넣기(XLSX·CSV)」의 것(105차) */
 export const CELLS_HINT = '요소마다 한 줄인 속성 표를 엑셀이나 CSV로 저장하고, 고친 표를 되돌려 넣습니다. 달라진 칸만 넣기 전에 보여 주고, 한 번에 되돌릴 수 있습니다.';
+/** 「천장도 저장(PDF·DXF·CSV·XLSX)」의 것(108차) */
+export const CEILINGS_HINT = '층마다 천장을 올려다본 그림에 방마다의 천장 높이와 재료, 등과 디퓨저와 점검구의 자리를 적어 저장합니다. 판의 크기를 넣으면 나눔선과 온 판과 자른 판의 수도 넣습니다.';
 /** 표와 도면마다의 창의 안내(107차 — app.ts가 이름을 하나씩 적지 않게) */
 export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   sides: SIDES_HINT,
@@ -87,6 +89,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   therm: THERM_HINT,
   losses: LOSSES_HINT,
   fires: FIRES_HINT,
+  ceilings: CEILINGS_HINT,
   plan: PLAN_HINT,
   inspect: INSPECT_HINT,
   walks: WALKS_HINT,

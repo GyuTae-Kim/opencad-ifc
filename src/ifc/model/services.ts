@@ -29,7 +29,7 @@ const KINDS: readonly (readonly [RegExp, ServiceKind])[] = [
   [/Segment$/, 'flow'],
 ];
 /** 갈래를 말하지 않는 클래스 */
-const PLAIN = /^Ifc(Distribution(Element|FlowElement|ControlElement)|Flow(Segment|Fitting|Controller|Terminal|MovingDevice|StorageDevice|TreatmentDevice)|EnergyConversionDevice)$/;
+export const PLAIN = /^Ifc(Distribution(Element|FlowElement|ControlElement)|Flow(Segment|Fitting|Controller|Terminal|MovingDevice|StorageDevice|TreatmentDevice)|EnergyConversionDevice)$/;
 /** 형상이 없으면 묶음으로만 보는 클래스 */
 const BUNDLE = /^IfcDistribution(Element|FlowElement)$/;
 /** 설비의 계통이 아닌 IfcSystem */

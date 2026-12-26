@@ -57,7 +57,7 @@ export interface MaterialShare {
 }
 /**
  * 형상을 재질마다 나눈 것(56차). 몫을 더하면 요소의 부피다. 나누지 못했으면 shares가 없고 reason이 까닭(사전 열쇠).
- * 둘 다 있으면 재질이 하나뿐이라 부피는 그 재질의 것이지만, 켜가 여럿인데 자르지 못해 켜마다 더한 넓이(area)를 비운 것이다
+ * 둘 다 있으면 재질이 하나뿐이라 부피는 그 재질의 것이지만 켜가 여럿인데 자르지 못해 켜마다 더한 넓이(area)를 비웠거나, 두께가 0인 막이 어느 쪽에 붙었는지 몰라 그 넓이를 비운 것이다(108차)
  */
 export interface MaterialSplit {
   shares?: MaterialShare[];
@@ -368,8 +368,18 @@ export interface FireFacts {
   said: { id: ExpressId; rating?: string; line?: boolean; damper?: true; stop?: true }[];
   /** 벽에 뚫고 아무것도 끼우지 않은 개구부(host는 그 벽)와, 등급이나 보호한 것이라고 적힌 그 밖의 개구부(host가 0). points는 장면 좌표 m */
   holes: { id: ExpressId; host: ExpressId; rating?: string; guard?: boolean; points: number[] }[];
-  /** 방화구획이라고 적힌 존(IfcZone — 107차)의 이름과 거기 든 방들. 방 하나는 한 번만 나온다 */
+  /** 방화구획이라고 적힌 존(IfcZone — 107차)과 공간 구역(IfcSpatialZone — 108차)의 이름과 거기 든 방들. 방 하나는 한 번만 나온다 */
   zones: { name: string; rooms: ExpressId[] }[];
+  /** 방을 가리키지 않아 어느 방의 것인지 모르는 방화구획의 공간 구역의 수 */
+  blind?: number;
+}
+/** 천장에 달 수 있는 것들의 갈래(108차 천장도): 등 · 디퓨저와 그릴 · 스프링클러 · 감지기 · 점검구 · 그 밖의 기구 */
+export type FixtureKind = 'light' | 'air' | 'sprinkler' | 'detector' | 'hatch' | 'etc';
+/** 천장에 달 수 있는 요소들(src/ifc/model/ceiling.ts). 정말 천장에 있는지는 형상으로 안다. name은 형식의 이름, 없으면 종류나 요소의 이름 */
+export interface FixtureFact {
+  id: ExpressId;
+  kind: FixtureKind;
+  name: string;
 }
 /** 파일에 적힌 열의 값(104차 — src/ifc/model/thermal.ts): 재질마다의 열전도율(W/(m·K))과, 요소마다의 열관류율(W/(m²·K)) · 밖에 쓰는 것인지(IsExternal) */
 export interface ThermalFacts {

@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { AIR_HEAT, lossSetOf, roomValue, type LossSet } from '../../src/app/lossbook';
 import { lossMade } from '../../src/app/lossdlg';
-import { lossOf, type LossFound } from '../../src/app/lossjobs';
+import { bare, lossOf, type LossFound } from '../../src/app/lossjobs';
+import type { Face } from '../../src/app/roomgauge';
 import { LOSS_PEN, LossBoard } from '../../src/app/losssheet';
 import { toEnd } from '../../src/app/plancut';
 import { compareTable } from '../../src/app/revise';
@@ -111,6 +112,11 @@ describe('파일에서 방마다의 열손실을', () => {
     expect([rows.every((r) => r.length === rows[0]!.length), ['방', '면', '층의 합계', '모든 층'].map((k) => kinds.filter((x) => x === k).length), row(board.found, '201').change]).toEqual([true, [3, 16, 2, 1], 1.5]);
     expect([['20', '-5', '−5', '1,5', 'x', ''].map(roomValue), lossSetOf({ inside: 20, outside: 'x', change: -1, spare: 10 })]).toEqual([[20, -5, -5, 1.5, undefined, undefined], { inside: 20, spare: 10 }]);
     expect(formOf({ name: '틀', plans: [], sides: [], cuts: [], tables: ['losses'], ticks: [], loss: { outside: -5 }, temps: [['["1층","101",""]', '24']] })).toMatchObject({ tables: ['losses'], loss: { outside: -5 }, temps: [['["1층","101",""]', '24']] });
+  });
+  it('벽의 위로 트인 자리는 방의 면에 든 만큼만 센다: 천장까지만 세운 벽은 트인 벽이 아니다(108차)', () => {
+    // 폭 4, 높이 3인 면에서 2.4부터 위가 트였다. 적힌 자리는 9까지 올라간다
+    const face = (from: number): Face => ({ area: 12, z: [0, 3], holes: [{ open: true, pass: false, ring: [[0, from], [4, from], [4, 9], [0, 9]] }] }) as unknown as Face;
+    expect([bare(face(2.4)), bare(face(1.4))]).toEqual([false, true]);
   });
   it('앞 판과 견주면 달라진 방의 합만 적는다', async () => {
     const was = await siteOf({ ...HOUSE, items: HOUSE.items.map((x) => (x.name === '201' ? { ...x, name: '202' } : x.holes?.[0]?.cls === 'WINDOW' ? { ...x, holes: [] } : x)) }, {}, {});

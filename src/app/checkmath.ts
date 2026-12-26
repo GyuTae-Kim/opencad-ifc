@@ -34,6 +34,9 @@ export interface Piece {
   bulk: number;
   high: number;
   low?: { h: number; at: P2 };
+  /** keep이면 그 데의 둘레와 면의 평면(108차 — 천장도) */
+  segs?: Segs;
+  plane?: Plane;
 }
 
 const LEVEL = 1e-4;
@@ -106,8 +109,8 @@ function pieceOf(tag: string, plane: Plane, segs: Segs): Piece {
   return { tag, area, bulk: plane[0] * mx + plane[1] * my + plane[2] * area, high, ...(thin || !(area > 0) ? {} : { low: { h, at: flat ? [mx / area, my / area] : low } }) };
 }
 
-/** 바닥(floor의 둘레, 평면 base) 위에서 보이는 면들. rest는 위에 아무 면도 없는 데의 둘레. 셈하지 못하면 null */
-export function* lowest(floor: Segs, base: Plane, sheets: readonly Sheet[]): Paced<{ pieces: Piece[]; rest: Segs } | null> {
+/** 바닥(floor의 둘레, 평면 base) 위에서 보이는 면들. keep이면 데마다의 둘레까지. rest는 위에 아무 면도 없는 데의 둘레. 셈하지 못하면 null */
+export function* lowest(floor: Segs, base: Plane, sheets: readonly Sheet[], keep = false): Paced<{ pieces: Piece[]; rest: Segs } | null> {
   const box = boxOf(floor);
   const whole = areaOf(floor);
   const list = sheets.flatMap((s) => {
@@ -139,7 +142,7 @@ export function* lowest(floor: Segs, base: Plane, sheets: readonly Sheet[]): Pac
     if (!got) return null;
     const area = got.length ? areaOf(got) : 0;
     if (area > 1e-6) {
-      pieces.push(pieceOf(one.s.tag, one.plane, got));
+      pieces.push({ ...pieceOf(one.s.tag, one.plane, got), ...(keep ? { segs: got, plane: one.s.plane } : {}) });
       left -= area;
       top = Math.max(top, one.hi);
     }

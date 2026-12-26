@@ -223,7 +223,7 @@ interface More {
 }
 const siOf = ({ values }: ShapeQuantity, key: 'volume' | 'face' | 'length'): number | undefined => values.find((v) => v.key === key)?.si;
 /** 잰 요소 하나를 이룬 재료마다의 몫(더하면 1)과 넓이(m²). 공기층은 stuff가 빈 글이다 */
-type Piece = Pick<Share, 'stuff' | 'word' | 'part'> & { area?: number };
+type Piece = Pick<Share, 'stuff' | 'word' | 'part'> & { area?: number; /** 넓이를 비웠다 */ vague?: true };
 function piecesIn(amounts: ShapeQuantity): Piece[] {
   const list = amounts.split?.shares;
   const sum = list?.reduce((s, x) => s + x.volume, 0) ?? 0;
@@ -232,7 +232,8 @@ function piecesIn(amounts: ShapeQuantity): Piece[] {
   if (!list?.length || !(sum > 0)) return [{ ...unknown, part: 1, ...whole }];
   // 몫의 넓이는 모형 단위로 온다
   const unit = face?.value ? face.si! / face.value : 0;
-  return list.map((x): Piece => ({ ...(!x.word ? named(x.name) : x.name === AIR_LAYER ? { stuff: '' } : unknown), part: x.volume / sum, ...(x.area !== undefined && unit ? { area: x.area * unit } : whole) }));
+  // 재질이 여럿인데 넓이가 빈 것은 어느 쪽에 붙었는지 모르는 막이다: 요소의 넓은 면으로 채우지 않는다(108차)
+  return list.map((x): Piece => ({ ...(!x.word ? named(x.name) : x.name === AIR_LAYER ? { stuff: '' } : unknown), part: x.volume / sum, ...(x.area !== undefined && unit ? { area: x.area * unit } : list.length > 1 && amounts.split?.reason ? { vague: true } : whole) }));
 }
 
 /** 모든 것을 모아 재료마다 나눈다. 숨기기 · 격리와 상관없다. 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
@@ -415,7 +416,7 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
       const v = volume === undefined ? undefined : x.part * Math.max(0, volume - gone);
       if (!x.stuff) return void (air += v ?? 0);
       // 길이는 재료마다 나눌 수 없어 첫 재료에만 적는다
-      parts.push({ id, mark, floor, group: 'stuff', stuff: x.stuff, ...(x.word ? { word: x.word } : {}), amounts: { ...(v === undefined ? {} : { volume: v }), ...(x.area === undefined || !BROAD.test(cls) ? {} : { area: x.area }), ...(long === undefined || i ? {} : { length: long }) }, miss: [...(v === undefined ? (['volume'] as const) : []), ...((/^IfcRailing/.test(cls) || LONG.test(cls)) && long === undefined && !i ? (['length'] as const) : [])] });
+      parts.push({ id, mark, floor, group: 'stuff', stuff: x.stuff, ...(x.word ? { word: x.word } : {}), amounts: { ...(v === undefined ? {} : { volume: v }), ...(x.area === undefined || !BROAD.test(cls) ? {} : { area: x.area }), ...(long === undefined || i ? {} : { length: long }) }, miss: [...(v === undefined ? (['volume'] as const) : []), ...((/^IfcRailing/.test(cls) || LONG.test(cls)) && long === undefined && !i ? (['length'] as const) : []), ...(x.vague && BROAD.test(cls) ? (['area'] as const) : [])] });
     });
   }
   // 형상이 없는 것의 재료는 켜의 질의가 이름만 준다

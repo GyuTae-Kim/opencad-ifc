@@ -55,3 +55,24 @@ it('이웃 면이 쓰지 않는 곧은 변 가운데의 점은 다시 나눌 때
   // 삼각화가 그 점을 쓰면 이웃과 벌어진다. 점이 있어도 없어도 같은 부피다
   expect([wrong(slab(L, HOLE, null, false, true), AREA * 0.4).filter((w) => w.startsWith('부피')), wrong(slab(box(0, 0, 4, 4), box(1, 1, 1, 1), null, false), 15 * 0.4)]).toEqual([[], []]);
 });
+
+it('곧은 줄 위에 꼭짓점이 늘어선 판에서 개구부 둘을 차례로 빼도 닫혀 있다(108차)', () => {
+  // ㄷ자의 두 귀를 잇는 대각선이 안쪽 귀를 지난다. 판의 옆면에 닿기만 한 상자가 판을 먼저 나누고, 세모가 그 조각을 다시 나눈다
+  const lines: string[] = [];
+  let id = 1000;
+  const add = (t: string): string => (lines.push(`#${id}=${t};`), `#${id++}`);
+  const R = (v: number): string => (Number.isInteger(v) ? `${v}.` : String(v));
+  const ring: P2[] = [[2727, 21403], [8545, 21403], [8545, 27221], [7091, 27221], [7091, 25767], [4181, 25767], [4181, 27221], [2727, 27221]];
+  const z = ([, y]: P2): number => -0.05 * (y - 21403);
+  const h = 120 * Math.hypot(1, 0.05);
+  const spots = new Map<string, string>();
+  const pt = (p: P2, v: number): string => ((k) => spots.get(k) ?? spots.set(k, add(`IFCCARTESIANPOINT((${k}))`)).get(k)!)([...p, v].map(R).join());
+  const face = (l: [P2, number][]): string => add(`IFCFACE((${add(`IFCFACEOUTERBOUND(${add(`IFCPOLYLOOP((${l.map(([p, v]) => pt(p, v))}))`)},.T.)`)}))`);
+  const faces = [face(ring.map((p) => [p, z(p)])), face([...ring].reverse().map((p) => [p, z(p) - h])), ...ring.map((p, i) => ((q) => face([[p, z(p) - h], [q, z(q) - h], [q, z(q)], [p, z(p)]]))(ring[(i + 1) % ring.length]!))];
+  const main = add(`IFCFACETEDBREP(${add(`IFCCLOSEDSHELL((${faces}))`)})`);
+  const cut = (r: P2[], n: number): string => product('', add(`IFCEXTRUDEDAREASOLID(${add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${add(`IFCPOLYLINE((${[...r, r[0]!].map((p) => add(`IFCCARTESIANPOINT((${p.map(R)}))`))}))`)})`)},${add(`IFCAXIS2PLACEMENT3D(${add('IFCCARTESIANPOINT((0.,0.,-1000.))')},$,$)`)},#2,2000.)`), { cls: 'IFCOPENINGELEMENT', id: n }) + `\n#${n + 5}=IFCRELVOIDSELEMENT('v${n}',$,$,$,#100,#${n});`;
+  const opens = [cut([[2788, 22979], [2928, 22979], [2788, 23573]], 500), cut(box(8545, 21511, 1125, 4356), 520)];
+  const { batch } = run(product(`${lines.join('\n')}\n${opens.join('\n')}`, main, { cls: 'IFCSLAB', repType: 'Brep' }), 'IFC4', { lengthToMetre: 1e-3 });
+  const area = 5818 * 5818 - 2910 * 1454 - (140 * 594) / 2;
+  expect([closedOf(batch), batch.warnings, Math.abs(volumeOf(batch) - area * h * 1e-9) < 1e-5]).toEqual([[true], [], true]);
+});

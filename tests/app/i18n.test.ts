@@ -108,6 +108,12 @@ describe('catalogs', () => {
     expect(others.flatMap((l) => names.filter((t) => HANGUL.test(translate(t, l))).map((t) => `${l}: ${t}`))).toEqual([]);
   });
 
+  it('read every literal of a source: a TypeScript ! before a division and a comment inside ${…} do not hide the rest (108차)', () => {
+    // 나눗셈 둘 사이를 정규식으로 보면 그 뒤가 틀 글자로 읽혀 글이 섞인다
+    const src = "const k = `${p[i]! / q},${p[j]! / q}`;\nconst a = '가';\nconst b = `${/* it's */ x} 나 ${y // '다\n}`;\nconst c = h('input', { accept: 'image/*' }, '라');";
+    expect(koreanLiterals(src)).toEqual(['가', '{0} 나 {1}', '라']);
+  });
+
   it('keep one word per BIM term in each language (21차)', () => {
     /**
      * 낱말 → 언어마다 쓰는 말. 같은 낱말이 자리마다 다르게 옮겨지면(중국어 스키마 = 架构·模式, 일본어 작성 프로그램 = 作成アプリケーション·作成ソフト·作成プログラム) 여기서 걸린다.

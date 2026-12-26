@@ -23,7 +23,7 @@ import { clipSegments, type Paced, type PlanCut, type PlanLine } from './plancut
 import { widthOf, type Lettering, type TextLine } from './roomtext';
 import { uiText } from './screen';
 import { boxOf, meets, readable, type Box } from './shelf';
-import { Taken } from './sidetags';
+import { crosses, Taken } from './sidetags';
 import type { Quad } from './walldims';
 
 /** DXF에 적는 글자: 1:50에서 2.5 mm */
@@ -111,6 +111,8 @@ function quadOf({ x, y, width, height, turn = 0 }: TextLine, pad = 0): Quad {
   const [c, s, w, h] = [Math.cos(a), Math.sin(a), width / 2 + pad, height / 2 + pad];
   return [[-w, -h], [w, -h], [w, h], [-w, h]].map(([p, q]): P2 => [x + p! * c - q! * s, y + p! * s + q! * c]) as Quad;
 }
+/** 글의 네모(돌지 않은 것)와 상자 사이의 거리와, 두 가운데의 거리 */
+const lagOf = (q: Quad, b: Box): [number, number] => ((a) => [Math.hypot(Math.max(0, a[0] - b[2], b[0] - a[2]), Math.max(0, a[1] - b[3], b[1] - a[3])), Math.hypot(a[0] + a[2] - b[0] - b[2], a[1] + a[3] - b[1] - b[3]) / 2])(boxOf(q.flat()));
 const squareOf = ([x0, y0, x1, y1]: Box): Quad => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] as Quad;
 const dot = (a: Readonly<P2>, b: Readonly<P2>): number => a[0] * b[0] + a[1] * b[1];
 const low = (l: readonly number[]): number => l.reduce((m, v) => Math.min(m, v), Infinity);
@@ -345,7 +347,8 @@ export class HoleBoard {
   }
   /**
    * 번호와 크기를 구멍 곁의 빈 데에. 멀면 지시선을 긋는다. 글은 다른 글 · 구멍 · 윤곽 · 치수 · 지시선을 덮지 않고, 지시선은 다른 글과 다른 구멍을 지나지 않는 데를 먼저 고른다(101차).
-   * 다 놓은 뒤에도 무엇을 덮거나 지나는 것은 걷고 다시 놓아 본다. 놓지 못하면 가장 덜 겹치는 데. 일의 양: 구멍의 수 × 자리 백여 개 × 네 번까지
+   * 다 놓은 뒤에도 무엇을 덮거나 지나는 것은 걷고 다시 놓아 본다. 그래도 남으면 지시선이 구멍의 변 어디에서든 나와 비스듬히 가는 자리까지 넓혀 본다(108차 — 한 줄로 늘어선 구멍 열다섯에서 가운데 것들이 빈 데를 두고도 치수선을 덮었다).
+   * 놓지 못하면 가장 덜 겹치는 데. 일의 양: 구멍의 수 × 자리 백여 개 × 네 번까지, 남은 것마다 자리 수천 개 × 두 번까지
    */
   private labels(pic: Pic, sign: Sign, list: readonly { words: string; box: Box }[], home?: Box): void {
     const { t, pen } = pic;
@@ -354,13 +357,24 @@ export class HoleBoard {
       text: TextLine;
       line: [P2, P2] | null;
     }
-    /** 자리 하나의 값. least보다 작지 않으면 셈을 그친다 */
-    const price = (box: Box, base: number, text: TextLine, line: Put['line'], least: number): number => {
+    /** 글이 덮은 것까지의 값 */
+    const covers = (base: number, text: TextLine, least: number): number => {
       const q = quadOf(text, 0.2 * t);
-      let cost = base;
-      if (cost < least && pic.full(q)) cost += 100;
-      if (cost < least) cost += pic.hard.drawn(q, (l) => crosses(l, q)) ? 45 : pic.taken.drawn(q, (l) => crosses(l, q)) ? 4 : 0;
-      if (!line || cost >= least) return cost;
+      const cost = base < least && pic.full(q) ? base + 100 : base;
+      return cost < least ? cost + (pic.hard.drawn(q, (l) => crosses(l, q)) ? 45 : pic.taken.drawn(q, (l) => crosses(l, q)) ? 4 : 0) : cost;
+    };
+    /** 자리 하나의 값. least보다 작지 않으면 셈을 그친다 */
+    const price = (box: Box, base: number, text: TextLine, line: Put['line'], least: number, over = covers(base, text, least)): number => {
+      let cost = over;
+      if (cost >= least) return cost;
+      if (!line) {
+        // 지시선이 없으면 가장 가까운 구멍의 것으로 읽힌다(108차)
+        const own = lagOf(quadOf(text), box);
+        const near = quadOf(text, own[0] + 0.4 * t);
+        let astray = false;
+        pic.holes.said(near, (o) => void (astray ||= ((l) => l[0] < own[0] - 0.1 * t || (l[0] < own[0] + 0.1 * t && l[1] < own[1] - 1e-6))(lagOf(quadOf(text), boxOf(o.flat())))));
+        return astray ? cost + 12 : cost;
+      }
       const [p, e] = line;
       const thin = [p, e, e, p] as unknown as Quad;
       if (pic.taken.said(thin)) cost += 90;
@@ -386,22 +400,57 @@ export class HoleBoard {
       }
       return out!;
     };
+    /** 지시선이 구멍의 네 변의 여러 데에서 나와 그 바깥의 자리들로 비스듬히 가는 것까지. 가까운 것부터 보고, 값이 거리보다 작아지면 그친다 */
+    const reach = ({ words, box }: (typeof list)[number], from: Put & { base: number }): Put & { base: number } => {
+      const [c, half, w]: [P2, P2, number] = [[(box[0] + box[2]) / 2, (box[1] + box[3]) / 2], [(box[2] - box[0]) / 2, (box[3] - box[1]) / 2], (pen.wide(words) * t) / 2];
+      const size: P2 = [w, t / 2];
+      let out = from;
+      for (const far of SPOTS.slice(1)) {
+        if (out.cost <= far) break;
+        // k = 1은 위아래, 0은 좌우의 변에서
+        for (const k of [1, 0] as const)
+          for (const s of [-1, 1])
+            for (let n = 0; n <= 16; n++) {
+              const by = (n % 2 ? 1 : -1) * Math.ceil(n / 2) * 2 * t;
+              const base = far + Math.abs(by / t) * 0.5;
+              if (base >= out.cost) break;
+              const at: P2 = k ? [c[0] + by, c[1] + s * (half[1] + size[1] + far * t)] : [c[0] + s * (half[0] + size[0] + far * t), c[1] + by];
+              const text = pic.text(words, ...at);
+              const past = home && (at[1] - t < home[1] || at[1] + t > home[3] || at[0] - w < home[0] || at[0] + w > home[2]) ? 3 : 0;
+              const over = covers(base + past, text, out.cost);
+              if (over >= out.cost) continue;
+              for (const q of [0, -1, 1]) {
+                const p: P2 = k ? [c[0] + q * half[0], c[1] + s * half[1]] : [c[0] + s * half[0], c[1] + q * half[1]];
+                const e: P2 = k ? [Math.min(at[0] + w, Math.max(at[0] - w, p[0])), at[1] - s * 0.7 * t] : [at[0] - s * (w + 0.1 * t), at[1]];
+                const cost = price(box, base + past, text, [p, e], out.cost, over);
+                if (cost < out.cost) out = { cost, text, line: [p, e], base: base + past };
+              }
+            }
+      }
+      return out;
+    };
     const put = ({ text, line }: Put): { off: boolean }[] => [pic.taken.text(quadOf(text, 0.1 * t)), ...(line ? [pic.taken.line(...line), pic.hard.line(...line)] : [])];
-    const done = list.map((x) => ((p) => ({ p, marks: put(p) }))(best(x)));
+    /** seen은 이것을 본 뒤에 다른 것이 움직였는지 가리는 때 */
+    const done = list.map((x) => ((p) => ({ p, marks: put(p), seen: -1 }))(best(x)));
     // 셋에 하나가 넘게 겹치면 이 크기의 그림에는 자리가 없는 것이다: 옮겨도 다른 데서 겹친다
-    const hopeless = done.filter(({ p }) => p.cost >= CLASH).length > Math.max(12, done.length / 3);
-    for (let turn = 0, moved = !hopeless; turn < 3 && moved; turn++) {
-      moved = false;
-      done.forEach((d, i) => {
-        const [x, { base, text, line }] = [list[i]!, d.p];
-        for (const m of d.marks) m.off = true;
-        // 뒤에 놓은 것이 이것을 덮었는지까지 다시 본다. 비어 있으면 그대로 둔다
-        const now = price(x.box, base, text, line, Infinity);
-        const next = now < CLASH ? d.p : best(x);
-        if (next.cost < now - 1e-9) (d.p = next), (moved = true);
-        d.marks = put(d.p);
-      });
-    }
+    const hopeless = done.filter(({ p }) => p.cost >= 45).length > Math.max(12, done.length / 3);
+    let clock = 0;
+    for (const wide of [false, true])
+      for (let turn = 0, moved = !hopeless; turn < (wide ? 1 : 3) && moved; turn++) {
+        moved = false;
+        done.forEach((d, i) => {
+          if (!wide && d.seen === clock) return;
+          const [x, { base, text, line }] = [list[i]!, d.p];
+          for (const m of d.marks) m.off = true;
+          // 뒤에 놓은 것이 이것을 덮었는지까지 다시 본다. 비어 있으면 그대로 둔다
+          const now = price(x.box, base, text, line, Infinity);
+          let next = now < CLASH ? d.p : best(x);
+          if (wide && Math.min(now - base, next.cost - next.base) >= CLASH) next = reach(x, next);
+          if (next.cost < now - 1e-9) (d.p = next), (moved = true), clock++;
+          d.marks = put(d.p);
+          d.seen = clock;
+        });
+      }
     for (const { p } of done) sign.texts.push(p.text), p.line && sign.lines.push({ points: p.line.flat(), closed: false });
   }
   /** 줄 하나를 비는 자리에. 어디에도 비지 않으면 false */
@@ -753,11 +802,6 @@ export class HoleBoard {
     ];
   }
 }
-/** 선(x0, y0, x1, y1)이 네모를 지나는지 */
-const crosses = (l: readonly number[], q: Quad): boolean => {
-  const [x0, y0, x1, y1] = boxOf(q.flat());
-  return clipSegments(l, [x0, y0, x1, y1]).length > 0;
-};
 const leftText = (pic: Pic, text: string, x: number, y: number): TextLine => ((l) => ({ ...l, x: x + l.width / 2 }))(pic.text(text, x, y));
 /** 넷씩 */
 const pairs = (seg: readonly number[]): number[][] => seg.flatMap((_, i) => (i % 4 ? [] : [seg.slice(i, i + 4)]));

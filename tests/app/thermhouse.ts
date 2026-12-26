@@ -6,7 +6,7 @@ export interface Stuff {
   lambda?: number;
 }
 export interface ThermItem {
-  cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL';
+  cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL' | /** 천장에 다는 것들(108차 천장도) */ 'LIGHTFIXTURE' | 'AIRTERMINAL' | 'FIRESUPPRESSIONTERMINAL' | 'SENSOR' | 'BUILDINGELEMENTPROXY';
   storey: number;
   /** 위에서 본 고리를 층의 바닥에서 z만큼 위에 h만큼 세운 것 */
   ring: readonly P2[];

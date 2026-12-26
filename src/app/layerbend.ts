@@ -11,7 +11,7 @@
  */
 import type { LayerFold } from '../contracts';
 import { BoxTree } from './clashgeom';
-import type { CutWhy, Share } from './layersplit';
+import { agreed, type CutWhy, mirrored, type Share } from './layersplit';
 
 type V3 = readonly [number, number, number];
 export type P2 = [number, number];
@@ -34,7 +34,6 @@ export type Bent = { shares: Share[]; fold: LayerFold | null } | { why: CutWhy; 
 /** 켜의 합과 형상의 두께를 같다고 보는 어긋남, 적힌 자리를 믿는 어긋남(m — layersplit.ts와 같다) */
 export const FIT = 1e-4;
 export const PLACE = 1.5e-3;
-export const SAME = 5e-5;
 /** 띠의 두 바깥 경계를 형상의 반올림(float32)보다 넉넉히 내미는 거리(m) */
 const PAD = 5e-5;
 /** 켜의 넓이를 재려고 켜의 면에서 안으로 비키는 거리(m) */
@@ -915,10 +914,8 @@ export function* splitBend(soups: readonly Float64Array[], vol: number, l: Bend)
     }
     const [one, two] = good as [(typeof good)[0], (typeof good)[0]?];
     if (!two) return one;
-    if (one.shares.some((s, k) => abs(s.volume - two.shares[k]!.volume) > SAME * vol || abs(s.area - two.shares[k]!.area) > SAME * max(s.area, two.shares[k]!.area))) return { why: 'side' };
-    // 앞뒤가 같은 켜면 어느 쪽에서 쌓아도 같은 재질이 같은 곳에 놓인다
-    const even = thick.every((t, i) => abs(t - thick.at(-1 - i)!) <= FIT) && of.every((m, i) => m === of.at(-1 - i));
-    return { shares: one.shares, fold: even ? one.fold : null };
+    const both = agreed(one.shares, two.shares, vol, l);
+    return both ? { shares: both, fold: mirrored(l) ? one.fold : null } : { why: 'side' };
   }
   return thickness === null ? { why: 'path' } : { why: 'thick', layers: total, shape: thickness };
 }

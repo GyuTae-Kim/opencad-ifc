@@ -19,7 +19,7 @@ import { type MaterialForm, materialForm, type MaterialName } from '../ifc/model
 import { attr, isA, ref, refs, str } from '../ifc/model/util';
 import { cross, dot, type M4, mul, normalize, type V3 } from '../kernel/math';
 
-/** 나눈 답(m · m² · m³). shares가 없으면 why. 둘 다 있으면 재질은 하나인데 켜마다의 넓이를 셈하지 못한 까닭(contracts MaterialSplit) */
+/** 나눈 답(m · m² · m³). shares가 없으면 why. 둘 다 있으면 부피는 정해졌는데 넓이를 셈하지 못한 재질이 있는 까닭(contracts MaterialSplit) */
 export interface Cut {
   shares?: (MaterialName & Share & { thick?: number })[];
   why?: CutWhy;
@@ -91,6 +91,8 @@ export function* cutMaterials(store: EntityStore, form: MaterialForm, job: Produ
   if (g.bent && form.layers.length === 1) r.shares[0]!.area = g.is.face!;
   return {
     shares: r.shares.map((x, k) => ({ ...word(form.layers[of.indexOf(k)]!), ...x, thick: sums[k]! })),
+    // 막이 어느 쪽에 붙었는지에 따라 넓이가 달라 그것만 비웠다(108차)
+    ...(r.shares.some((x) => Number.isNaN(x.area)) ? { why: 'side' as const } : {}),
     ...(r.stack ? { laid: { of: form.layers.map((l, i) => ({ ...word(l), thick: thick[i]! })), stack: r.stack } } : { loose: 'side' }),
   };
 }

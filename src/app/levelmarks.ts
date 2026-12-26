@@ -440,8 +440,11 @@ export function levelSurvey(
     c.rows.sort((a, b) => a.p - b.p);
     const left = c.roofs.filter((y, i, l) => !l.slice(0, i).some((o) => Math.abs(o - y) <= SAME) && !c.rows.some((r) => Math.abs(r.p - y) <= SAME));
     if (!left.length) continue;
-    if (left.length === 1 && left[0]! > top.p && inBox(left[0]!)) c.rows.push({ p: left[0]!, value: top.value + left[0]! - top.p, levels: new Set() });
-    else if (left.some((y) => Number.isNaN(y) || inBox(y))) odd++;
+    if (left.length === 1 && left[0]! > top.p && inBox(left[0]!)) {
+      // 낮은 동의 평평한 지붕이 높은 동의 처마와 용마루 사이에 올 수 있다: 차례를 다시 맞춘다(108차 — 맨 끝에 두어 치수가 「-420」이 되었다)
+      c.rows.push({ p: left[0]!, value: top.value + left[0]! - top.p, levels: new Set() });
+      c.rows.sort((a, b) => a.p - b.p);
+    } else if (left.some((y) => Number.isNaN(y) || inBox(y))) odd++;
   }
   const halls = new Set(list.flatMap((c) => c.rows.flatMap((r) => Array.from(r.levels, (l) => l.house))));
 

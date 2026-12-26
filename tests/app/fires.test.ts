@@ -194,3 +194,27 @@ it('한 토막만 등급이 없는 벽은 구획을 잇고, 어디로 이어지�
   const own = await siteOf([{ name: '1층', z: 0 }], [...outer, ...rooms, wall('P1', 4000, 0, 200, 1200, 'EI 60'), wall('X', 4000, 1200, 200, 1800), wall('P2', 8200, 0, 200, 1200, 'EI 60'), { cls: 'COLUMN', storey: 0, name: 'C', ring: box(8100, 1200, 400, 400) }, wall('P3', 8200, 1600, 200, 1400, 'EI 60')]);
   expect(told(await solve(own))).toEqual(['구획 101+102 24.0', '구획 103 12.0', '열림 P1 101>102 bare']);
 });
+
+it('공간 구역(IfcSpatialZone)으로 적은 방화구획도 읽고, 이름을 바꾸거나 떼면 거기서도 뺀다. 방을 가리키지 않은 구역은 수만 말한다(108차)', async () => {
+  const rooms = [0, 1, 2].map((i): FireThing => ({ cls: 'SPACE', storey: 0, name: `10${i + 1}`, ring: box(i * 4200, 0, 4000, 3000), h: 2700 }));
+  const text = fireIfc([{ name: '1층', z: 0 }], [...rooms, { cls: 'WALL', storey: 0, name: 'W', ring: box(0, -200, 12400, 200) }]);
+  const id = (no: string): string => new RegExp(`(#\\d+)=IFCSPACE\\('[^']*',\\$,'${no}'`).exec(text)![1]!;
+  const more = [
+    `#9001=IFCSPATIALZONE('${'z'.repeat(21)}1',$,'East',$,$,$,$,$,.FIRESAFETY.)`, `#9002=IFCRELREFERENCEDINSPATIALSTRUCTURE('${'z'.repeat(21)}2',$,$,$,(${id('101')},${id('102')}),#9001)`,
+    // 갈래가 다른 구역과, 방을 가리키지 않은 구역
+    `#9003=IFCSPATIALZONE('${'z'.repeat(21)}3',$,'Light',$,$,$,$,$,.LIGHTING.)`, `#9004=IFCRELREFERENCEDINSPATIALSTRUCTURE('${'z'.repeat(21)}4',$,$,$,(${id('103')}),#9003)`, `#9005=IFCSPATIALZONE('${'z'.repeat(21)}5',$,'Bare',$,'Fire Compartment',$,$,$,.USERDEFINED.)`,
+  ];
+  const o = await opened(text.replace('ENDSEC;\nEND-ISO', `${more.map((l) => `${l};`).join('\n')}\nENDSEC;\nEND-ISO`));
+  all.push(o);
+  const host: CutHost = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
+  const read = async () => (await fireSite(host, no, new Counted(host)))!;
+  const names = (s: FireSite): string[] => s.rooms.flatMap(({ room }) => (s.zoned.has(room.id) ? [`${room.fact.number} ${s.zoned.get(room.id)}`] : []));
+  const first = await read();
+  const at = (no_: string): number => first.rooms.find((r) => r.room.fact.number === no_)!.room.id;
+  // 101은 떼고, 103은 있는 구역의 이름으로, 102는 그대로
+  const list = [{ id: at('101') }, { id: at('103'), name: 'East' }];
+  await o.c.edit({ c: 'zones', targets: list.map((r) => r.id), rooms: list });
+  const next = names(await read());
+  await o.c.undo();
+  expect([names(first), first.blind, next, names(await read())]).toEqual([['101 East', '102 East'], 1, ['102 East', '103 East'], ['101 East', '102 East']]);
+});

@@ -51,6 +51,8 @@ export type Query =
   | { q: 'thermal' }
   /** 방화구획도(106차): 요소마다 적힌 등급과 채움과 빈 개구부(FireFacts) */
   | { q: 'fire' }
+  /** 천장도(108차): 천장에 달 수 있는 등과 기구와 점검구(FixtureFact[]) */
+  | { q: 'fixtures' }
   /** 요소들의 형상에서 셈한 수량(ShapeQuantity[] — 53차). 다 셈하기 전이면 Measuring을 주고, 같은 질의를 다시 받으면 잇는다. schedule·colorBy도 형상 경로가 있으면 그렇다 */
   /** split: 재질마다 나눈 몫까지(56차) */
   | { q: 'measure'; ids: Uint32Array; split?: boolean }

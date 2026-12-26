@@ -24,6 +24,8 @@ export const BOARDS = {
   therm: async () => (await import('./thermdlg')).saveTherm,
   /** 방마다의 열손실(107차) */
   losses: async () => (await import('./lossdlg')).saveLosses,
+  /** 천장도(108차) */
+  ceilings: async () => (await import('./ceilingdlg')).saveCeilings,
   /** 방화구획도(106차) */
   fires: async () => (await import('./firedlg')).saveFires,
   plan: async () => (await import('./plandlg')).savePlan,
@@ -35,6 +37,8 @@ export const BOARDS = {
   /** 속성 표(105차) */
   cells: async () => (await import('./celldlg')).openCells,
 } satisfies Record<string, () => Promise<(app: BoardApp) => void | Promise<void>>>;
+/** 도면 묶음의 것(108차에 app.ts에서 옮김): 첫 화면에서 바로 부르면 표마다의 조각 이름 여든 개 남짓이 첫 화면의 목록에 실리고, 표가 늘 때마다 커진다 */
+export const binding = () => Promise.all([import('./drawset'), import('./setdesk')]);
 export type BoardName = keyof typeof BOARDS;
 /** 「모형에서 보기」로 남긴 것의 이름(사전 열쇠) */
 export const SHOWN: Partial<Record<BoardName, string>> = { services: '설비 물량표', molds: '거푸집 넓이표', therm: '열관류율 표', plan: '공정표', inspect: '현장 점검' };
