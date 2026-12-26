@@ -126,6 +126,7 @@ import { joineryMarks, type MarkCounts, type MarkSource } from './joinerymarks';
 import { drawLayers } from './layerdraw';
 import { levelSurvey, type Floors, type LevelCounts } from './levelmarks';
 import { facadeMarks, GROUND, groundLine, sightsOf, tightened } from './facade';
+import { facadeFaces, facadeFills } from './facadehatch';
 import { roomDims, type RoomCounts } from './roomdims';
 import { PLAIN, roomSurvey, type Around, type Lettering, type RoomSaid, type TextLine } from './roomtext';
 import { BOX_IDS, PLAN_CUT_HEIGHT, planCutZ, sectionKind } from './section';
@@ -164,6 +165,8 @@ export interface DrawingCounts {
   whole?: number;
   /** 바깥벽 치수(72차 — 층 평면에 치수를 넣을 때만): 치수를 둔 쪽의 수 · 값의 수 · 두지 못한 바깥벽의 면의 수 · 건물을 두르지 않는 벽의 수 */
   walls?: { sides: number; values: number; bare: number; loose: number; /** 바깥벽에 닿는 자리를 적지 못한 굽은 안벽(83차 — 있을 때만) */ legs?: number };
+  /** 입면도의 재료의 해치(110차 — 켰을 때만): 재료들의 이름, 재료를 알 수 없어 비운 부재, 셈하지 못한 면의 수 */
+  hatched?: { mats: readonly string[]; bare: number; lost: number };
   /** 층 높이(73차 — 단면에 치수를 넣을 때만). 세로로 자른 단면이 아니면 null */
   levels?: LevelCounts | null;
   /** 입면도(85차): 층 높이와 문과 창의 번호(넣을 때만 — 뜻은 levels · marks와 같다. marks의 unseen은 비스듬히 보이거나 반 넘게 가려진 것), 땅 선을 그었는지, 건물에 들지 않아 그리지 않은 요소의 수 */
@@ -222,6 +225,12 @@ export const layersText = ({ split = 0, whole = 0 }: DrawingCounts): string =>
     : split
       ? `요소 ${fmtCount(split)}개의 켜를 나눠 그렸습니다.`
       : '자른 요소에 나눠 그릴 켜가 적혀 있지 않습니다.';
+/** 입면도에 재료의 해치를 넣었을 때(110차) */
+export const hatchedText = ({ mats, bare, lost }: NonNullable<DrawingCounts['hatched']>): string[] => [
+  mats.length ? `재료 ${fmtCount(mats.length)}가지의 해치를 넣었습니다.` : '보이는 벽과 지붕에 재료가 적혀 있지 않아 해치를 넣지 않았습니다.',
+  ...(mats.length && bare ? [`재료나 켜의 자리를 알 수 없거나 켜의 옆면만 보이는 부재 ${fmtCount(bare)}개에는 해치를 넣지 않았습니다.`] : []),
+  ...(lost ? [`도형을 셈하지 못한 면 ${fmtCount(lost)}개에는 해치를 넣지 않았습니다.`] : []),
+];
 /** 벽 치수 넣기를 켜고 저장했을 때의 알림들(72차). 치수를 두지 못한 것은 까닭과 수를 말한다 */
 export const wallsText = ({ sides, values, bare, loose, legs }: NonNullable<DrawingCounts['walls']>): ['info' | 'warn', string][] => [
   ...(sides ? [['info', `건물의 바깥 ${fmtCount(sides)}쪽에 벽 치수 ${fmtCount(values)}개를 넣었습니다.`] as ['info', string]] : bare || loose ? [] : [['warn', '이 층의 절단 높이에서 잘린 벽이 없어 벽 치수를 넣지 않았습니다.'] as ['warn', string]]),
@@ -1452,13 +1461,29 @@ export async function drawCut(
   const { fills } = seen;
   const soil = cut.facade && groundLine(plan, whole.filter((e) => GROUND.test(e.layer)), cut);
   if (soil) plan.facade = true;
+  let faced_: DrawingCounts['hatched'];
+  // 보이는 면마다의 재료(110차): 보이는 것을 먼저 찾고 그것의 재료만 묻는다
+  if (layered && soil) {
+    const got = await run(facadeFaces(elements, cut, plan.elements.flatMap((e) => e.lines)));
+    if (!got) return null;
+    const stuffs = new Map<ExpressId, DrawnLayers | null>();
+    for (const [f, ids] of byFile(got.faces.map((x) => x.id))) {
+      const own = [...new Set(ids)];
+      const list = await layered(Uint32Array.from(own), f);
+      if (!list || !live()) return null;
+      own.forEach((id, i) => stuffs.set(drawnId(f, id), list[i] ?? null));
+    }
+    const { fills: seenFills, bare } = facadeFills(got.faces, stuffs, cut.toMetre, F);
+    plan.fills = seenFills;
+    faced_ = { mats: [...new Set(seenFills.map((e) => e.mat!))], bare, lost: got.lost };
+  }
   const mute = new Set<number>();
   if (scene.files?.length) {
     plan.files = scene.files;
     markTwins(fills, cut.toMetre);
   }
   let parted: { split: number; whole: number } | null = null;
-  if (layered) {
+  if (layered && !soil) {
     const by = [...byFile(fills.map((e) => e.id))];
     const got = await Promise.all(by.map(([f, own]) => layered(Uint32Array.from(own), f)));
     if (got.some((l) => !l) || !live()) return null;
@@ -1602,6 +1627,7 @@ export async function drawCut(
       return {
         plan: out,
         counts: {
+          ...(faced_ ? { hatched: faced_ } : {}),
           ...planCounts(out),
           ...(brief ? { brief } : {}),
           ...parted,

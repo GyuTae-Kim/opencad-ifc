@@ -74,6 +74,16 @@ export function sheetsOf(list: Iterable<{ tag: string; p: readonly number[] }>):
   return [...by.values()];
 }
 export const rimOf = (s: Sheet): Segs => (s.rim ??= shadowIn(s.P, s.T));
+/** one의 자리(room)에서 o가 더 가까운(z가 작은) 데를 out에 더한다. 같은 높이면 first일 때만 가린다(110차에 lowest에서 떼어 냄 — 입면도의 해치도 쓴다) */
+export function hides(o: Sheet, one: Sheet, room: Box, first: boolean, out: Segs): void {
+  const both = meet(o.box, room);
+  if (!both) return;
+  const d = less(o.plane, one.plane);
+  const h = corners(both).map((p) => at(d, ...p));
+  const [lo, hi] = [Math.min(h[0]!, h[1]!, h[2]!, h[3]!), Math.max(h[0]!, h[1]!, h[2]!, h[3]!)];
+  if (hi <= SAME && (lo < -SAME || first)) for (const v of rimOf(o)) out.push(v);
+  else if (lo < -SAME) under(o, d, out);
+}
 /** 두 평면의 차이가 0보다 작은 쪽만 */
 function under({ P, T }: Sheet, d: Plane, out: Segs): void {
   for (let t = 0; t + 2 < T.length; t += 3) {
@@ -128,14 +138,7 @@ export function* lowest(floor: Segs, base: Plane, sheets: readonly Sheet[], keep
     const own = rimOf(one.s);
     const block: Segs = [];
     list.forEach((o, j) => {
-      if (j === i || o.lo >= one.hi + SAME) return;
-      const both = meet(o.room, one.room);
-      if (!both) return;
-      const d = less(o.plane, one.plane);
-      const h = corners(both).map((p) => at(d, ...p));
-      const [lo, hi] = [Math.min(h[0]!, h[1]!, h[2]!, h[3]!), Math.max(h[0]!, h[1]!, h[2]!, h[3]!)];
-      if (hi <= SAME && (lo < -SAME || j < i)) for (const v of rimOf(o.s)) block.push(v);
-      else if (lo < -SAME) under(o.s, d, block);
+      if (j !== i && o.lo < one.hi + SAME) hides(o.s, one.s, one.room, j < i, block);
     });
     yield;
     const got = yield* outlineOf([floor, own, block], (has) => has(0) && has(1) && !has(2));

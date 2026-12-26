@@ -620,7 +620,7 @@ it('층과 표를 골라 한 PDF로 묶는다. 번호는 처음부터 켜져 있
   };
   expect(item('도면 묶음 저장(PDF·DXF)').title).toBe(SET_HINT);
   await show('도면 묶음 저장(PDF·DXF)');
-  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['전개도', '구멍 도면', '계단 상세도', '*창호표', '*방 마감표', '*벽 종류표', '*기둥·보 일람표', '*바닥·지붕·천장 종류표', '넓이 표', '물량 내역서', '설비 물량표', '나가는 길', '설계 점검표', '거푸집 넓이표', '공정표', '현장 점검표', '열관류율 표', '방화구획도', '열손실 표', '천장도', '벽 나눔도'], ['달라진 곳에 구름과 번호 두르기', '달라진 도면과 표만 넣기']], true, true]);
+  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['전개도', '구멍 도면', '계단 상세도', '*창호표', '*방 마감표', '*벽 종류표', '*기둥·보 일람표', '*바닥·지붕·천장 종류표', '넓이 표', '물량 내역서', '설비 물량표', '나가는 길', '설계 점검표', '거푸집 넓이표', '공정표', '현장 점검표', '열관류율 표', '방화구획도', '열손실 표', '천장도', '벽 나눔도', '기성 내역서'], ['달라진 곳에 구름과 번호 두르기', '달라진 도면과 표만 넣기']], true, true]);
   // 2층에는 그릴 것이 없고, 문과 창이 없다
   expect(told()).toMatch(/^A3 가로 · 1:30 모두 8장입니다: 도면 목록 1장, 도면 5장, 표 2장\.문과 창이 없어 창호표를 만들지 않았습니다\.기둥\(IfcColumn\)과 보\(IfcBeam\)가 없어 기둥·보 일람표를 만들 수 없습니다\.바닥판\(IfcSlab\)과 지붕\(IfcRoof\)과 천장\(IfcCovering\)이 없어 바닥·지붕·천장 종류표를 만들 수 없습니다\.표는 파일의 모든 층을 셉니다\. 이 묶음에 평면이 없는 층: 2층그릴 것이 없어 뺀 도면: 2층/);
   expect(told()).toContain('파일에 북쪽이 적혀 있지 않아 앞 · 오른쪽 · 뒤 · 왼쪽으로 이름을 지었습니다.');
@@ -724,12 +724,12 @@ it('입면도의 창에서 방향을 골라 한 DXF나 여러 장의 PDF로 저�
     return text();
   };
   await show();
-  expect(labels()).toEqual(['*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도', '달라진 곳에 구름과 번호 두르기', '달라진 도면만 넣기', '파일 형식', '용지', '방향', '축척', '*치수 넣기', '*창호 번호 넣기']);
+  expect(labels()).toEqual(['*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도', '달라진 곳에 구름과 번호 두르기', '달라진 도면만 넣기', '파일 형식', '용지', '방향', '축척', '*치수 넣기', '*창호 번호 넣기', '재료의 해치 넣기']);
   expect(told()).toMatch(/^A3 가로 · 1:30 모두 4장입니다\. 축척은 모든 장이 같습니다\.파일에 북쪽이 적혀 있지 않아/);
   form().value = 'dxf';
   form().dispatchEvent(new Event('change'));
   await until(() => told().startsWith('입면도 4장을 한 DXF에'));
-  expect([labels().slice(6), document.querySelector('.sheet-dlg legend')!.textContent, document.querySelector<HTMLElement>('.sheet-dlg p.hint')!.hidden]).toEqual([['파일 형식', '*치수 넣기', '*창호 번호 넣기'], '저장할 방향', true]);
+  expect([labels().slice(6), document.querySelector('.sheet-dlg legend')!.textContent, document.querySelector<HTMLElement>('.sheet-dlg p.hint')!.hidden]).toEqual([['파일 형식', '*치수 넣기', '*창호 번호 넣기', '재료의 해치 넣기'], '저장할 방향', true]);
   const dxf = await write();
   expect([saves.at(-1)!.name, dxf.match(/\\U\+C785\\U\+BA74\\U\+B3C4\r\n/g)?.length, toasts().at(-1)]).toEqual(['집-elevations.dxf', 4, '입면도 4장을 DXF로 저장했습니다.']);
 

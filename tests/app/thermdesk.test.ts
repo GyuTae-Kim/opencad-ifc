@@ -2,11 +2,12 @@
 /** 열관류율 표의 창(104차 — thermdlg.ts): 진짜 모델 워커로 손으로 적은 집을 열고, 없는 열전도율을 넣고, 표면 열저항을 채우고, 한계와 견주고, 면을 모형에 칠하고 저장한다. 셈은 therm.test.ts */
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { IfcApp, readBytes } from '../../src/app/app';
-import { CEILINGS_HINT, COURSES_HINT, LOSSES_HINT, THERM_HINT } from '../../src/app/hints';
+import { CEILINGS_HINT, COURSES_HINT, LOSSES_HINT, PROGRESS_HINT, THERM_HINT } from '../../src/app/hints';
 import { readXlsx } from '../../src/app/xlsx';
 import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
 import { asViewer, client, Seen3d } from './house';
+import type { ExpressId } from '../../src/contracts';
 import { box, thermIfc, type ThermItem } from './thermhouse';
 
 let app: IfcApp;
@@ -185,3 +186,76 @@ it('벽 나눔도(109차): 벽 종류마다 나누는 법을 고르고 크기를
   expect(row('블록', '블록의 길이').value).toBe('390');
   document.querySelector<HTMLButtonElement>('.sheet-dlg footer button, .sheet-dlg button:not(.primary)')!.click();
 });
+
+it('진도와 기성(110차): 층과 갈래로 고른 부재에 적고 마감하면 다시 열어도 남고, 모형에서는 고른 것과 네모에 든 것에 적으며, 막대를 닫으면 색이 걷힌다', async () => {
+  const open = async (): Promise<void> => {
+    closeMenu();
+    document.querySelector<HTMLButtonElement>('button[aria-label="문서 메뉴"]')!.click();
+    const item = [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === '진도와 기성(PDF·DXF·CSV·XLSX)')!;
+    expect(item.title).toBe(PROGRESS_HINT);
+    item.click();
+    await until(() => /부재 \d+개 가운데/.test(told()) && !primary().disabled);
+  };
+  await open();
+  const all = 6;
+  const pick = (group: string, label: string): HTMLSelectElement => [...[...document.querySelectorAll('.sheet-dlg details')].find((d) => d.querySelector('summary')!.textContent!.startsWith(group))!.querySelectorAll<HTMLElement>('label.field')].find((l) => l.textContent!.startsWith(label))!.querySelector('select')!;
+  expect(told()).toContain(`부재 ${all}개 가운데 0개를 마쳤고 0개는 일부만 했습니다.`);
+  const kind = pick('한 것', '부재의 갈래');
+  const [slab] = [...kind.options].filter((o) => o.textContent === '바닥판');
+  kind.value = slab!.value;
+  kind.dispatchEvent(new Event('change'));
+  const said = (): string => document.querySelector('.sheet-dlg .prog-pad .note')!.textContent!;
+  row('한 것', '그날까지의 누계').value = '120';
+  press('부재 1개에 적기');
+  expect([said(), localStorage.getItem('opencad-ifc.progress.' + key())]).toEqual(['0보다 크고 100 이하로 넣어 주세요', null]);
+  row('한 것', '그날까지의 누계').value = '50';
+  press('부재 1개에 적기');
+  await until(() => told().includes('0개를 마쳤고 1개는 일부만 했습니다.'));
+  press('이번 기성 마감');
+  row('한 것', '그날까지의 누계').value = '30';
+  press('부재 1개에 적기');
+  expect(said()).toBe('부재 1개에 적었습니다. 그 가운데 1개는 이미 그만큼 하거나 더 한 것이라 그대로입니다.');
+  const since = pick('이번', '지난번까지');
+  expect([...since.options].map((o) => o.textContent!.replace(/\d{4}-\d\d-\d\d/, '날'))).toEqual(['없음(처음부터)', '1회 (날)', '날짜로 고르기']);
+  await until(() => !primary().disabled);
+
+  // 가짜 보기에는 캔버스가 없다. 점은 (x × 10, y × 10) 화소에 놓는다
+  const canvas = document.createElement('canvas');
+  (app as unknown as { viewHost: HTMLElement }).viewHost.append(canvas);
+  // 첫 시험이 밖에 닿는 면만 보이게 두었다: 숨긴 것은 둘러도 고르지 않는다
+  (app as unknown as { vis: { showAll(): void } }).vis.showAll();
+  Object.assign(view, { project: (p: readonly number[]) => ({ x: p[0]! * 10, y: p[1]! * 10, behind: false }) });
+  press('모형에서 표시하기');
+  await until(() => !!document.querySelector('.prog-bar'));
+  const bar = document.querySelector<HTMLElement>('.prog-bar')!;
+  const put = (): HTMLButtonElement => [...bar.querySelectorAll('button')].find((b) => b.textContent!.endsWith('에 적기'))!;
+  expect([put().disabled, bar.querySelector('.plan-day')!.textContent]).toEqual([true, `지난번까지 마친 것 0 이번에 마친 것 0 일부만 한 것 1 남은 부재 ${all - 1}`]);
+  const ids = (cls: string): ExpressId[] => { const own = app as unknown as { tree: { t: { ids: ArrayLike<number> }; className(n: number): string } }; return Array.from(own.tree.t.ids).filter((_, n) => own.tree.className(n) === cls); };
+  app.select(ids('IfcWall').slice(0, 2));
+  expect(put().textContent).toBe('부재 2개에 적기');
+  // 네모로 두르기: 다 두르면 여섯, 아무것도 없는 데를 두르면 없음. 3 화소가 안 되는 것은 누른 것이라 그대로다
+  const around = [...bar.querySelectorAll('button')].find((b) => b.textContent === '네모로 둘러 고르기')!;
+  around.click();
+  const veil = document.querySelector<HTMLElement>('.prog-veil')!;
+  const drag = (x0: number, y0: number, x1: number, y1: number): string | null => {
+    for (const [type, x, y] of [['pointerdown', x0, y0], ['pointermove', x1, y1], ['pointerup', x1, y1]] as const) veil.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, bubbles: true }));
+    return put().textContent;
+  };
+  expect([around.getAttribute('aria-pressed'), drag(-1000, -1000, 1000, 1000), drag(5, 5, 6, 6), drag(2000, 2000, 2100, 2100), document.querySelector('.prog-lasso')]).toEqual(['true', `부재 ${all}개에 적기`, `부재 ${all}개에 적기`, '부재 0개에 적기', null]);
+  around.click();
+  expect(document.querySelector('.prog-veil')).toBe(null);
+  app.select(ids('IfcWall').slice(0, 2));
+  const looks = (): number => [...view.looks.values()].filter((l) => l?.color).length;
+  put().click();
+  const colored = looks();
+  // 적고 나면 고른 것을 푼다: 고른 색이 새 색을 가린다
+  expect([bar.querySelector('.plan-day')!.textContent, colored > 0, put().textContent]).toEqual([`지난번까지 마친 것 0 이번에 마친 것 2 일부만 한 것 1 남은 부재 ${all - 3}`, true, '부재 0개에 적기']);
+  [...bar.querySelectorAll('button')].find((b) => b.textContent === '표시 닫기')!.click();
+  expect([document.querySelector('.prog-bar'), looks()]).toEqual([null, 0]);
+  await open();
+  expect(told()).toContain(`부재 ${all}개 가운데 2개를 마쳤고 1개는 일부만 했습니다.`);
+  canvas.remove();
+  document.querySelector<HTMLButtonElement>('.sheet-dlg footer button, .sheet-dlg button:not(.primary)')!.click();
+});
+/** 이 파일의 프로젝트의 GlobalId로 끝나는 저장 자리 */
+const key = (): string => Object.keys(localStorage).find((k) => k.startsWith('opencad-ifc.progress.'))?.slice('opencad-ifc.progress.'.length) ?? '';

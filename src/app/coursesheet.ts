@@ -56,7 +56,7 @@ interface Size {
 }
 
 export class CourseBoard {
-  readonly counts: { parts: number; blocks: number; boards: number; cut: number; slim: number; loose: number; laid: Record<'block' | 'board', { whole: number; cut: number }> };
+  readonly counts: { parts: number; blocks: number; boards: number; cut: number; slim: number; loose: number; /** 시작하는 자리를 옮긴 벽, 천장을 찾지 못한 보드의 면(110차) */ moved: number; topless: number; laid: Record<'block' | 'board', { whole: number; cut: number }> };
   private readonly k: number;
   private readonly say: Say;
   constructor(readonly found: CoursesFound, private readonly unit: ModelIndexData['lengthUnit']) {
@@ -66,7 +66,7 @@ export class CourseBoard {
     const all = found.parts.map((p) => ({ use: p.use, t: this.tally(p) }));
     const sum = (of: (t: Tally) => number, use?: CourseUse): number => all.reduce((s, x) => s + (use && x.use !== use ? 0 : of(x.t)), 0);
     const laid = (use: CourseUse): { whole: number; cut: number } => ({ whole: sum((t) => t.whole, use), cut: sum((t) => t.cut, use) });
-    this.counts = { parts: found.parts.length, blocks: found.parts.filter((p) => p.blocks).length, boards: found.parts.filter((p) => p.boards).length, cut: sum((t) => t.cut), laid: { block: laid('block'), board: laid('board') }, slim: sum((t) => t.slim), loose: found.parts.reduce((s, p) => s + this.loose(p), 0) };
+    this.counts = { parts: found.parts.length, blocks: found.parts.filter((p) => p.blocks).length, boards: found.parts.filter((p) => p.boards).length, cut: sum((t) => t.cut), laid: { block: laid('block'), board: laid('board') }, slim: sum((t) => t.slim), loose: found.parts.reduce((s, p) => s + this.loose(p), 0), moved: found.parts.filter((p) => p.start).length, topless: found.parts.reduce((s, p) => s + (p.caps ?? []).filter((c) => !c).length, 0) };
   }
   one(v: number): string {
     return this.say([v])[0]!;
@@ -116,6 +116,7 @@ export class CourseBoard {
     const { found: { site, set, uses, blank, failed, parts }, counts } = this;
     const [b, s] = [blockOf(set), boardOf(set)];
     const zones = parts.some((p) => p.use === 'block' && parts.some((o) => o !== p && o.use === 'block'));
+    const bodies = [...new Set(parts.filter((p) => p.use === 'block').map((p) => p.body))];
     const guessed = [...uses].filter(([k, x]) => !x.said && x.use !== 'none' && parts.some((p) => p.body.kind === k)).map(([k]) => k.mark);
     return [
       u('벽을 앞에서 본 그림입니다. 가로에 가까운 벽은 도면의 아래에서, 세로에 가까운 벽은 오른쪽에서 보았고, 평면에서 번호의 뾰족한 쪽이 보는 방향입니다.'),
@@ -123,7 +124,11 @@ export class CourseBoard {
       ...(s && counts.boards ? [[`${u('스터드의 간격')} ${this.one(s.gap)}`, `${u('폭')} ${this.one(s.stud)}`, `${u('보드')} ${this.size([s.w, s.h])}`, u(s.lie ? '눕혀 붙임' : '세워 붙임'), u(s.sides === 1 ? '한 면' : '두 면'), u(`${n(s.plies)}겹`), u(set.right ? '오른쪽 끝에서 시작' : '왼쪽 끝에서 시작')].join(' · ')] : []),
       u('크기와 간격은 사용자가 넣은 값입니다. 앱은 제품의 치수를 정하지 않고, 어느 규격에 맞는지도 말하지 않습니다.'),
       ...(counts.cut ? [u('자른 장에 드는 온 장은 자른 나머지까지 앞에서부터 채워 쓴 어림입니다. 가장 적은 수가 아닐 수 있고, 톱날의 폭과 깨지는 것은 넣지 않았습니다. *는 네모가 아니게 딴 조각입니다.')] : []),
-      ...(zones ? [u('블록 벽끼리 만나는 자리는 켜마다 번갈아 쌓은 것으로 세었습니다. 벽의 두께는 미장까지 넣은 전체입니다.')] : []),
+      ...(zones ? [u('블록 벽끼리 만나는 자리는 켜마다 번갈아 쌓은 것으로 세었습니다. 켜가 적힌 벽은 블록 켜의 자리와 두께로 재고 미장의 자리에는 쌓지 않았습니다. 켜가 적히지 않은 벽은 벽 전체의 두께입니다.')] : []),
+      ...((v) => (zones && v ? [u(`켜의 자리를 알 수 없어 벽 전체의 두께로 잰 블록 벽 ${n(v)}개`)] : []))(bodies.filter((x) => x.vague).length),
+      ...((v) => (v ? [u(`블록 켜가 둘 이상이라 두꺼운 켜 하나만 놓은 벽 ${n(v)}개`)] : []))(bodies.filter((x) => x.twin).length),
+      ...(counts.moved ? [u(`좁은 조각이 줄게 시작하는 자리를 옮긴 벽 ${n(counts.moved)}개: 어디서 시작하는지는 비고에 있습니다.`)] : []),
+      ...(set.ceil && counts.boards ? [u('보드는 그 면의 천장까지만 붙였습니다. 천장이 없는 데는 벽의 위까지입니다. 스터드는 벽의 위까지 섭니다.')] : []),
       ...(counts.boards ? [u('세로 이음이 스터드에 걸리는지만 보았습니다. 가로 이음의 뒤는 보지 않았습니다. 뒷면도 앞에서 꿰뚫어 본 그림입니다.')] : []),
       ...(parts.some((p) => p.breaks.length) ? [u('기둥이나 보, 바닥판이나 다른 벽이 벽을 끊은 자리에는 그 이름을 적고 치수를 넣었습니다. 글이 들어가지 않는 좁은 자리는 표의 비고에만 있습니다.')] : []),
       ...([...this.found.plans.values()].some((l) => l.some((w) => w.post)) ? [u('평면에서 ×를 그은 것은 벽을 끊거나 벽의 끝에 선 기둥입니다.')] : []),
@@ -145,7 +150,8 @@ export class CourseBoard {
     return [...by.values()];
   }
   private remark(p: CoursePart, t: Tally): string {
-    const { least } = this.found.set;
+    const { set } = this.found;
+    const { least } = set;
     const loose = this.loose(p);
     const cut = new Map<string, number>();
     for (const { kind, box } of p.breaks) ((k) => cut.set(k, (cut.get(k) ?? 0) + 1))(`${uiText(BREAK_WORDS[kind])} ${this.size([box[2] - box[0], box[3] - box[1]])}`);
@@ -153,6 +159,8 @@ export class CourseBoard {
       ...(cut.size ? [`${uiText('벽을 끊은 것:')} ${[...cut].map(([k, v]) => (v > 1 ? `${k} (${fmtCount(v)})` : k)).join(', ')}`] : []),
       ...(t.slim ? [uiText(`${this.one(least!)}보다 좁은 조각 ${fmtCount(t.slim)}개`)] : []),
       ...(loose ? [uiText(`스터드에 걸리지 않는 이음 ${fmtCount(loose)}곳`)] : []),
+      ...(p.start ? [!p.start.off ? uiText(p.start.right ? '오른쪽 끝에서 시작' : '왼쪽 끝에서 시작') : uiText(p.start.right ? `오른쪽 끝에서 ${this.one(p.start.off)}에 첫 온 장` : `왼쪽 끝에서 ${this.one(p.start.off)}에 첫 온 장`)] : []),
+      ...(p.caps ?? []).map((c, i) => `${uiText(i ? '뒷면' : '앞면')}: ${c ? `${uiText('천장까지')} ${this.one(c.lo)}${c.hi - c.lo > 5e-4 ? ` ~ ${this.one(c.hi)}` : ''}${c.bare ? ` (${uiText('천장이 없는 데 있음')})` : ''}` : uiText('천장이 없음')}`),
       ...(p.body.bent ? [uiText('굽은 벽')] : []),
     ].join(' · ');
   }
@@ -244,7 +252,7 @@ export class CourseBoard {
         }
         const said: Sign = { id: this.id, layer: LAYER, lines: [], texts: [] };
         for (const p of list) {
-          const { legs, thick } = p.body;
+          const { legs, band } = p.body;
           const wide = pen.wide(p.no) * t;
           const r = Math.max(wide / 2 + t * 0.35, t * 0.85);
           let best: { at: P2; way: P2; cost: number } | null = null;
@@ -254,7 +262,7 @@ export class CourseBoard {
             const s = all * part - leg.from;
             const n: P2 = [leg.u[1], 0 - leg.u[0]];
             for (const [j, far] of [0.2, 1.2, 2.4].entries()) {
-              const d = thick / 2 / f + far * t + r * Math.SQRT2;
+              const d = band[1] / f + far * t + r * Math.SQRT2;
               const at: P2 = [(leg.p[0] + leg.u[0] * s) / f + n[0] * d, (leg.p[1] + leg.u[1] * s) / f + n[1] * d];
               const q = [[at[0] - r, at[1] - r], [at[0] + r, at[1] - r], [at[0] + r, at[1] + r], [at[0] - r, at[1] + r]] as P2[];
               const cost = i + j + (taken.said(q) ? 100 : 0) + (taken.drawn(q, (l) => Math.max(l[0]!, l[2]!) > q[0]![0] && Math.min(l[0]!, l[2]!) < q[1]![0] && Math.max(l[1]!, l[3]!) > q[0]![1] && Math.min(l[1]!, l[3]!) < q[2]![1]) ? 20 : 0);
@@ -280,13 +288,13 @@ export class CourseBoard {
     const head = [this.floorName(p.floor), [kind.mark, kind.type].filter(Boolean).join(' ')].join(' · ');
     const t = DIM * pen.size;
     /** 그림들(나눈 벽이면 여럿)과 그 밑의 표. 표는 첫 칸에 두고, 용지보다 높으면 다음 칸에 잇는다 */
-    const cell = (what: string, count: string, sizes: readonly Size[], rest: Pick<KindCell, 'heads' | 'lines'> | null, across: readonly number[], inner: (put: Put) => void): Cell[] => {
+    const cell = (what: string, count: string, sizes: readonly Size[], rest: Pick<KindCell, 'heads' | 'lines'> | null, across: readonly number[], inner: (put: Put) => void, ups: readonly number[] = []): Cell[] => {
       const heads = rest?.heads ?? (sizes.length ? [u('표시'), `${u('자른 크기')} (${this.long})`, u('개수')] : []);
       const lines = rest?.lines ?? sizes.map((s, i) => ({ words: [letterOf(i), s.key, n(s.pieces.length)] }));
       const mark = `${u('벽')} ${p.no}${what ? ` · ${what}` : ''}`;
       const more = `${mark} ${u('(이어서)')}`;
       const one = (over: Partial<KindCell>): Cell => kindCell({ id: p.body.id, layer: LAYER, plate: (...at) => plaque(...at), mark, count, rows: [head], heads: [], lines: [], art: null, ...over }, pen);
-      const arts = this.faces(p, pen, across, inner, room);
+      const arts = this.faces(p, pen, across, inner, room, ups);
       const high = ({ head: a, tall, foot }: Cell): number => a + tall + foot;
       const bare = high(one({ heads, art: arts[0]!.art, rows: [head, ...arts[0]!.rows] }));
       const first = Math.max(0, Math.min(lines.length, Math.floor((room.h - bare) / (1.75 * t))));
@@ -306,14 +314,14 @@ export class CourseBoard {
     const lengths = new Map<string, number>();
     for (const s of [...studs].sort((a, b) => b.hi - b.lo - a.hi + a.lo)) ((k) => lengths.set(k, (lengths.get(k) ?? 0) + 1))(this.one(s.hi - s.lo));
     // 놓은 자리가 같은 겹끼리
-    const same = new Map<number, NonNullable<CoursePart['boards']>>();
-    for (const b of p.boards!) ((k) => (same.get(k) ?? same.set(k, []).get(k)!).push(b))((b.side + b.ply) % 2);
+    const same = new Map<string, NonNullable<CoursePart['boards']>>();
+    for (const b of p.boards!) ((k) => (same.get(k) ?? same.set(k, []).get(k)!).push(b))(`${(b.side + b.ply) % 2} ${b.cap}`);
     const centers = [...new Set(studs.map((s) => Math.round(((s.a + s.b) / 2) * 1e4) / 1e4))].sort((a, b) => a - b);
     return [
       ...cell(u('스터드'), u(`모두 ${n(studs.length)}개`), [], { heads: [`${u('길이')} (${this.long})`, u('개수')], lines: [...lengths].map(([k, v]) => ({ words: [k, n(v)] })) }, [0, ...centers, p.box[2]], (put) => (this.torn(p, put, pen), studs.forEach((s) => put.thin([s.a, s.lo, s.b, s.lo, s.b, s.hi, s.a, s.hi], true)))),
       ...[...same.values()].flatMap((l) => {
         const sizes = this.sizes([l[0]!.laid]);
-        return cell(l.map((b) => `${u(b.side ? '뒷면' : '앞면')} ${u(`${n(b.ply + 1)}겹째`)}`).join(' · '), count(tallyOf([l[0]!.laid])), sizes, null, this.edges(p), (put) => (this.torn(p, put, pen), this.pieces(l[0]!.laid.pieces, sizes, put, pen, []), l[0]!.laid.loose.forEach(([s, lo, hi]) => put.bold([s, lo, s, hi]))));
+        return cell(l.map((b) => `${u(b.side ? '뒷면' : '앞면')} ${u(`${n(b.ply + 1)}겹째`)}`).join(' · '), count(tallyOf([l[0]!.laid])), sizes, null, this.edges(p), (put) => (this.torn(p, put, pen), this.pieces(l[0]!.laid.pieces, sizes, put, pen, []), l[0]!.laid.loose.forEach(([s, lo, hi]) => put.bold([s, lo, s, hi]))), ((c) => (c ? [c.lo, c.hi].filter((v) => v < p.box[3] - 1e-3) : []))(p.caps?.[l[0]!.side]));
       }),
     ];
   }
@@ -356,18 +364,18 @@ export class CourseBoard {
     }
   }
   /** 앞에서 본 그림들: 용지보다 긴 벽이면 고르게 나눈다. rows는 그 토막이 어디에서 어디까지인지 */
-  private faces(p: CoursePart, pen: Lettering, across: readonly number[], inner: (put: Put) => void, room: Room): { art: KindCell['art']; rows: string[] }[] {
+  private faces(p: CoursePart, pen: Lettering, across: readonly number[], inner: (put: Put) => void, room: Room, ups: readonly number[]): { art: KindCell['art']; rows: string[] }[] {
     const [, , w] = p.box;
     const t = DIM * pen.size;
-    const whole = this.face(p, pen, across, inner, [0, w]);
+    const whole = this.face(p, pen, across, inner, [0, w], ups);
     // 칸의 둘레와 떼어 적은 치수의 자리를 남긴다
     const most = room.w - (whole.wide - w) - 1.3 * t;
     if (whole.wide + 1.2 * t <= room.w || most < SPLIT) return [{ art: whole, rows: [] }];
     const n = Math.ceil(w / most);
-    return Array.from({ length: n }, (_, i) => ((a, b) => ({ art: this.face(p, pen, [a, ...across.filter((s) => s > a + 1e-3 && s < b - 1e-3), b], inner, [a, b]), rows: [uiText(`왼쪽 끝에서 ${this.one(a)} ~ ${this.one(b)}`)] }))((w * i) / n, (w * (i + 1)) / n));
+    return Array.from({ length: n }, (_, i) => ((a, b) => ({ art: this.face(p, pen, [a, ...across.filter((s) => s > a + 1e-3 && s < b - 1e-3), b], inner, [a, b], ups), rows: [uiText(`왼쪽 끝에서 ${this.one(a)} ~ ${this.one(b)}`)] }))((w * i) / n, (w * (i + 1)) / n));
   }
   /** 그림 하나의 틀(s의 from에서 to까지): 벽의 둘레와 치수 줄. inner가 속을 그린다 */
-  private face(p: CoursePart, pen: Lettering, across: readonly number[], inner: (put: Put) => void, [from, to]: readonly [number, number]): NonNullable<KindCell['art']> {
+  private face(p: CoursePart, pen: Lettering, across: readonly number[], inner: (put: Put) => void, [from, to]: readonly [number, number], ups: readonly number[]): NonNullable<KindCell['art']> {
     const { id } = p.body;
     const [, , whole, h] = p.box;
     const w = to - from;
@@ -384,7 +392,7 @@ export class CourseBoard {
     };
     const marks = (l: readonly number[]): { t: number; w: number }[] => [...l].sort((a, b) => a - b).filter((v, i, all) => !i || v - all[i - 1]! > 1e-3).map((t) => ({ t, w: 0 }));
     const chain = (n: P2, l: readonly number[]): Chains => chainsOf({ n, u: n[0] ? [0, 1] : [1, 0] }, marks(l), this.say, pen);
-    const [low, side] = [chain([0, -1], across.map((s) => s - from)), chain([-1, 0], [0, ...[...p.holes, ...p.breaks.map((b) => b.box)].flatMap((o) => [o[1], o[3]]), h])];
+    const [low, side] = [chain([0, -1], across.map((s) => s - from)), chain([-1, 0], [0, ...[...p.holes, ...p.breaks.map((b) => b.box)].flatMap((o) => [o[1], o[3]]), ...ups, h])];
     const [left, right] = [Math.min(low.lo, 0 - side.depth), Math.max(w, low.hi)];
     const [under, over] = [0 - Math.min(side.lo, 0 - low.depth), Math.max(0, side.hi - h)];
     return {

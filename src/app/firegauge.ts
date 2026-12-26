@@ -141,6 +141,8 @@ export interface FireSolved {
   pieces: Piece[];
   breaches: Breach[];
   loose: Loose[];
+  /** 양쪽의 구획이 다른 문들(110차 — 나가는 길이 몇을 지나는지 센다). why는 등급이 없거나 낮은 까닭 */
+  doors: { id: ExpressId; a: number; b: number; why?: BreachWhy }[];
   /** 벽의 위를 견줄 것이 없던 구획선의 벽, 등급이 없는데 층을 나눈 것으로 본 바닥판 */
   blind: ExpressId[];
   plates: ExpressId[];
@@ -457,6 +459,7 @@ export function* gaugeFire({ rooms, solids, holes }: FireWorld, rule: FireRule =
     const above = l.filter((j) => rooms[j]!.lo > z - 0.6 && rooms[j]!.lo < z + 1.5).sort((i, j) => rooms[i]!.lo - rooms[j]!.lo)[0];
     return [below ?? -1, above ?? -1];
   };
+  const doors: FireSolved['doors'] = [];
   for (const h of holes) {
     yield;
     const o: P2 = [h.at[0], h.at[1]];
@@ -475,6 +478,7 @@ export function* gaugeFire({ rooms, solids, holes }: FireWorld, rule: FireRule =
     const own = stands.at(box).map((k) => uprights[k]!).filter((w) => w.on && w.min! > 0 && overlap(w, { lo: h.z[0] - 0.1, hi: h.z[1] + 0.1 }) > 0.1 && [-1.02, -0.5, 0, 0.5, 1.02].some((s) => w.print.along([o[0] + u[0] * (h.half * s + Math.sign(s) * 0.02), o[1] + u[1] * (h.half * s + Math.sign(s) * 0.02)], h.n).some(([x, y]) => x < 0.3 && y > -0.3)));
     const need = rule.leaf ?? (own.length ? most(own.map((w) => w.min!)) : undefined);
     const why = lacks(h, need);
+    if (h.kind === 'door') doors.push({ id: h.id, a, b, ...(why ? { why } : {}) });
     if (why) put({ why, rated: h, ...(need === undefined ? {} : { need }) });
   }
   breaches.push(...wells.filter((w) => parted(w.a, w.b)));
@@ -508,7 +512,7 @@ export function* gaugeFire({ rooms, solids, holes }: FireWorld, rule: FireRule =
     own.push(x);
     once.push(x);
   }
-  return { parts, of, pieces, breaches: once.sort(order), loose: kept.sort(order), blind: [...blind], plates: [...bored].map((s) => s.id), unseen, prints: uprights.flatMap((b) => (b.kind === 'leaf' ? [] : [{ id: b.id, segs: b.print.segs, lo: b.lo, hi: b.hi }])) };
+  return { parts, of, pieces, breaches: once.sort(order), loose: kept.sort(order), doors, blind: [...blind], plates: [...bored].map((s) => s.id), unseen, prints: uprights.flatMap((b) => (b.kind === 'leaf' ? [] : [{ id: b.id, segs: b.print.segs, lo: b.lo, hi: b.hi }])) };
 }
 
 const growBox = ([x0, y0, x1, y1]: Box, by: number): Box => [x0 - by, y0 - by, x1 + by, y1 + by];

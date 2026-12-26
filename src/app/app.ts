@@ -2023,6 +2023,7 @@ export class IfcApp {
           board('천장도 저장(PDF·DXF·CSV·XLSX)', 'ceilings'),
           board('벽 나눔도 저장(PDF·DXF·CSV·XLSX)', 'courses'),
           board('공정표 저장(PDF·DXF·CSV)', 'plan'),
+          board('진도와 기성(PDF·DXF·CSV·XLSX)', 'progress'),
           board('현장 점검(PDF·DXF·CSV)', 'inspect'),
           board('나가는 길 점검(PDF·DXF·CSV)', 'walks'),
           board('설계 점검표 저장(PDF·DXF·CSV)', 'checks'),
@@ -2487,9 +2488,8 @@ export class IfcApp {
     const alive = (): boolean => builder === this.builder;
     const { vis, client } = this;
     try {
-      const { BOARDS, SHOWN } = await import('./boards');
-      const open = await BOARDS[which]();
-      if (alive()) await open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: (this.boards[which] ??= {}), past: this.pastReader(), making: (text, run) => this.making(text, run), turn: this.cutter?.turned ?? 0, narrow: !!vis.isolated && this.storeyOnly === null, route: (r) => this.showRoute(r), show: (ids) => this.isolate(ids, SHOWN[which] ?? '물량 내역서', ids), edit: (cmd) => this.edit(cmd), chosen: () => ({ picked: [...this.selected], found: this.search?.ids ?? [], odd: this.idsPanel?.odd ?? [] }), stage: { box: this.viewHost.parentElement!, redraw: () => this.visChanged(), clear: () => (this.clearColors(), this.leavePlan([])), fit: (ids) => this.fitTo(ids), hear: (f) => ((this.heard = f), () => (this.heard = null)), pick: (id) => this.select([id]), roomy: () => this.viewHost.clientWidth < 520 && (this.showPanel('left', false), this.showPanel('right', false)), floor: (id, plan) => (plan ? this.planStorey(id) : (this.planned !== null && this.planStorey(null), this.onlyStorey(id))) }, issues: async (l, by) => ((p) => (p ? (this.openIssueTab(), p.addMany(l, by)) : 0))(await this.issues()) });
+      const [open, shown] = await (await import('./boards')).boardOf(which);
+      if (alive()) await open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: (this.boards[which] ??= {}), past: this.pastReader(), making: (text, run) => this.making(text, run), turn: this.cutter?.turned ?? 0, narrow: !!vis.isolated && this.storeyOnly === null, route: (r) => this.showRoute(r), show: (ids) => this.isolate(ids, shown, ids), edit: (cmd) => this.edit(cmd), chosen: () => ({ picked: [...this.selected], found: this.search?.ids, odd: this.idsPanel?.odd }), stage: { box: this.viewHost.parentElement!, redraw: () => this.visChanged(), clear: () => (this.clearColors(), this.leavePlan([])), fit: (ids) => this.fitTo(ids), hear: (f) => ((this.heard = f), () => (this.heard = null)), pick: (...ids) => this.select(ids), project: (p) => this.viewer?.project(p), fold: () => (this.showPanel('left', false), this.showPanel('right', false)), floor: (id, plan) => (plan ? this.planStorey(id) : (this.planned !== null && this.planStorey(null), this.onlyStorey(id))) }, issues: async (l, by) => ((p) => (p ? (this.openIssueTab(), p.addMany(l, by)) : 0))(await this.issues()) });
     } catch (e) {
       if (alive()) this.notify('error', () => saveErrorText(e));
     }

@@ -282,6 +282,7 @@ export function sideBySide(list: readonly Named[], toMetre: number, wide: (s: st
   const [gap, high, foot] = [4 / k, 0.4 / k, 0.8 / k];
   const low = list.reduce((m, { plan }) => Math.min(m, plan.bounds![1]), Infinity);
   const out: PlanCut = { z: 0, axis: 1, at: 0, elements: [], beyond: [], signs: [], bounds: null, facade: true };
+  const fills: NonNullable<PlanCut['fills']> = [];
   const all: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
   let from: number | null = null;
   const dims = { layer: 'IfcBuildingStorey', lines: [] as PlanLine[], texts: [] as NonNullable<PlanCut['dims']>['texts'] };
@@ -298,6 +299,8 @@ export function sideBySide(list: readonly Named[], toMetre: number, wide: (s: st
     out.files ??= plan.files;
     out.elements.push(...each(plan.elements));
     out.beyond!.push(...each(plan.beyond));
+    // 재료의 해치(110차)
+    fills.push(...(plan.fills ?? []).map((f) => ({ ...f, regions: f.regions.map((r) => r.map((l) => l.map((v, i) => (i % 2 ? v : v + by)))) })));
     out.signs!.push(...each(plan.signs).map((e) => ({ ...e, texts: say(e.texts) })));
     for (const [to, have] of [[dims, plan.dims], [tags, plan.levels]] as const) if (have) (to.lines.push(...go(have.lines)), to.texts.push(...say(have.texts)));
     // 앞 판과 달라진 곳(96차)
@@ -309,5 +312,5 @@ export function sideBySide(list: readonly Named[], toMetre: number, wide: (s: st
     growBounds(all, [x0, y - high, x1, b[3]]);
     from = x1 + gap;
   }
-  return { ...out, ...(dims.texts.length ? { dims } : {}), ...(tags.texts.length ? { levels: tags } : {}), ...(clouds.length ? { clouds } : {}), ...(lost.length ? { lost } : {}), bounds: all };
+  return { ...out, ...(fills.length ? { fills } : {}), ...(dims.texts.length ? { dims } : {}), ...(tags.texts.length ? { levels: tags } : {}), ...(clouds.length ? { clouds } : {}), ...(lost.length ? { lost } : {}), bounds: all };
 }

@@ -17,6 +17,8 @@ export const SIZES = {
   bw: 0.05, bh: 0.02, joint: 0, lintel: 0, bear: 0,
   /** 스터드의 간격 · 폭 · 위아래 러너의 두께, 보드의 짧은 쪽 · 긴 쪽 */
   gap: 0.1, stud: 0.01, plate: 0, pw: 0.1, ph: 0.1,
+  /** 보드를 천장보다 더 올려 붙이는 높이(110차) */
+  rise: 0,
   /** 이보다 좁은 조각을 세어 말한다 */
   least: 0,
 } as const;
@@ -30,6 +32,10 @@ export type CourseSet = Partial<Record<SizeKey, number>> & {
   lie?: true;
   single?: true;
   plies?: 2 | 3;
+  /** 보드를 천장 높이까지만 붙임(110차) */
+  ceil?: true;
+  /** 좁은 조각(least)이 남는 벽은 덜 남는 자리에서 시작(110차 — courseseek.ts) */
+  seek?: true;
   /** 더 살 몫(%) */
   more?: number;
   /** 벽 종류(이름과 켜)마다 고른 것 */
@@ -62,6 +68,8 @@ const GUESS: readonly (readonly [RegExp, CourseUse])[] = [
   [/스터드|석고|경량\s*철골|건식|\bstuds?\b|gypsum|plasterboard|dry\s*wall|gipskarton|gipsplatte|trockenbau|石膏|軽鉄|轻钢|輕鋼/i, 'board'],
   [/블록|벽돌|조적|\bbricks?\b|\bblocks?\b|blockwork|masonry|\bcmu\b|\balc\b|\baac\b|mauerwerk|ziegel|kalksandstein|porenbeton|ブロック|れんが|レンガ|煉瓦|砌块|砌塊|砖|磚/i, 'block'],
 ];
+/** 재료의 이름이 블록이나 벽돌인지(110차 — 켜 가운데 블록 켜를 찾는다) */
+export const isBlock = (word: string): boolean => GUESS[1]![0].test(word.normalize('NFKC'));
 /** 재료와 타입의 이름에서 짐작한 것 */
 export const guessed = (words: readonly string[]): CourseUse => GUESS.find(([r]) => words.some((w) => r.test(w.normalize('NFKC'))))?.[1] ?? 'none';
 
@@ -79,6 +87,8 @@ export function courseSetOf(x: unknown): CourseSet {
     ...(f.lie === true ? { lie: true as const } : {}),
     ...(f.single === true ? { single: true as const } : {}),
     ...(f.plies === 2 || f.plies === 3 ? { plies: f.plies } : {}),
+    ...(f.ceil === true ? { ceil: true as const } : {}),
+    ...(f.seek === true ? { seek: true as const } : {}),
     ...(real(f.more) && f.more > 0 && f.more <= 100 ? { more: f.more } : {}),
     ...(Object.keys(kinds).length ? { kinds } : {}),
   };

@@ -232,7 +232,7 @@ function grouped(loops: readonly number[][]): number[][][] {
 const tidy = (p: readonly number[]): number[] => simplify(Array.from({ length: p.length / 2 }, (_, i): P2 => [p[i * 2]!, p[i * 2 + 1]!]), true, 1e-6)?.points ?? [...p];
 
 /** 비스듬한 단면과 돌린 층 평면이면 켜의 경계도 그 틀로 */
-const turned = (cuts: LayerPlanes | LayerFold, F: Frame): LayerPlanes | LayerFold => {
+export const turned = (cuts: LayerPlanes | LayerFold, F: Frame): LayerPlanes | LayerFold => {
   const by = (v: readonly number[]): [number, number, number] => intoFrame(F, v) as [number, number, number];
   return 'rows' in cuts ? { ...cuts, x: by(cuts.x), y: by(cuts.y) } : { ...cuts, n: by(cuts.n) };
 };

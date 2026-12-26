@@ -8,6 +8,7 @@ import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import type { Counted, CutHost } from './cutjobs';
 import { data, h } from './dom';
 import { pacer } from './dxf';
+import { type FireDoors, fireDoorsIn } from './firedoors';
 import { fmtCount, readNumber } from './format';
 import { placeBoard } from './joinerydlg';
 import { fileOf } from './plancut';
@@ -98,12 +99,12 @@ export function walksText({ counts: c }: WalkBoard, found: WalksFound, far: read
 }
 
 /** 셈한 길에서 표를. 만들 것이 없으면 그 까닭 */
-export function walksMade(found: WalksFound | null, unit: ModelIndexData['lengthUnit'], set: WalkSet, over?: CutHost['over']): (BoardMade & { board: WalkBoard }) | { why: string } {
+export function walksMade(found: WalksFound | null, unit: ModelIndexData['lengthUnit'], set: WalkSet, over?: CutHost['over'], fires?: FireDoors | null): (BoardMade & { board: WalkBoard }) | { why: string } {
   if (!found) return { why: MUTE };
   if (!found.rooms.length) return { why: EMPTY };
   const feet = Sheet.feet(unit.toMetre);
   const seen = new Set([...found.rooms.map((r) => fileOf(r.room.id)), ...found.gates.map((g) => fileOf(g.id))]);
-  const board = new WalkBoard(found, unit, set, (over?.names ?? []).filter((_, i) => seen.has(i + 1)));
+  const board = new WalkBoard(found, unit, set, (over?.names ?? []).filter((_, i) => seen.has(i + 1)), fires);
   const { counts: c } = board;
   return {
     board,
@@ -114,9 +115,9 @@ export function walksMade(found: WalksFound | null, unit: ModelIndexData['length
   };
 }
 /** 도면 묶음에 넣을 표: 기억해 둔 값(틀이 있으면 틀의 값)과 켜고 끈 문으로 */
-export async function walksBound(counted: Counted, unit: ModelIndexData['lengthUnit'], over: CutHost['over'], stopped: () => boolean): Promise<ReturnType<typeof walksMade>> {
+export async function walksBound(counted: Counted, unit: ModelIndexData['lengthUnit'], host: Pick<CutHost, 'client' | 'over'>, stopped: () => boolean): Promise<ReturnType<typeof walksMade>> {
   const got = await counted.routes(stopped);
-  return walksMade(got && got.found, unit, got?.set ?? {}, over);
+  return walksMade(got && got.found, unit, got?.set ?? {}, host.over, got ? await fireDoorsIn(host, counted, stopped) : undefined);
 }
 
 const FIELDS: Readonly<Record<WalkLimit | 'off' | 'lane', string>> = { off: '벽에서 띄우는 거리', lane: '한 길로 보는 폭', long: '거리 최대', door: '문의 폭 최소', neck: '좁은 데 최소' };
@@ -193,7 +194,7 @@ function walkPanel(book: ExitBook, first: { found: WalksFound; board: WalkBoard 
     const { board } = now;
     const door = r.first && thinnest(r.first);
     const over = overOf(r, set).length > 0;
-    const size = r.first ? [board.far(r.first.long), board.gate(r.first.gate), r.ways === 1 ? uiText('나가는 데가 하나뿐') : r.alone === undefined ? '' : `${uiText('함께')} ${board.far(r.alone)}`, r.out?.stairs ? `${uiText('밖까지')} ${board.far(r.out.long)}` : '', door ? `${uiText('문의 폭')} ${board.wide(door.w)}` : '', r.first.neck ? `${uiText('좁은 데')} ${board.wide(r.first.neck.w)}` : ''].filter(Boolean).join(' · ') : uiText(WALK_WHY[r.why!]);
+    const size = r.first ? [board.far(r.first.long), board.gate(r.first.gate), r.ways === 1 ? uiText('나가는 데가 하나뿐') : r.alone === undefined ? '' : `${uiText('함께')} ${board.far(r.alone)}`, r.out?.stairs ? `${uiText('밖까지')} ${board.far(r.out.long)}` : '', door ? `${uiText('문의 폭')} ${board.wide(door.w)}` : '', r.first.neck ? `${uiText('좁은 데')} ${board.wide(r.first.neck.w)}` : '', ((n) => (n ? `${uiText('방화구획의 문')} ${fmtCount(n)}` : ''))(board.crossed(r)?.length)].filter(Boolean).join(' · ') : uiText(WALK_WHY[r.why!]);
     const el = h('button', { type: 'button', class: `walk-row${over ? ' over' : ''}`, ...(r.first && show ? {} : { disabled: true }) }, data([r.floor?.name ?? '', roomName(r)].filter(Boolean).join(' · ')), h('span', { class: 'sub', translate: 'no' }, size), ...(over ? [h('span', { class: 'over-mark' }, '한계를 넘음')] : []));
     el.addEventListener('click', () => show?.(r, now.board));
     return el;
@@ -237,9 +238,11 @@ export function saveWalks(app: BoardApp): void {
       const site = await counted.walks(stopped);
       if (!site) return { why: MUTE };
       const book = await ExitBook.open(host, [...site.doors, ...site.stairs].map((x) => x.id));
+      // 구획은 고르기를 바꿔도 그대로다: 한 번만 짓는다
+      const fires = await fireDoorsIn(host, counted, stopped);
       const solve = async (set: WalkSet) => {
         const found = await pacer(() => !stopped())(walkOut(site, askOf(set, book)));
-        return found && !stopped() ? { found, made: walksMade(found, unit, set, host.over) } : null;
+        return found && !stopped() ? { found, made: walksMade(found, unit, set, host.over, fires) } : null;
       };
       const got = await solve(readWalk());
       if (!got) return { why: MUTE };

@@ -1,0 +1,43 @@
+/* 진도를 적는 막대(110차 — progbar.ts). 막대의 꼴은 planbar.css의 것이다 */
+.plan-bar.prog-bar {
+  max-height: 56%;
+}
+/* 색과 이름과 수는 한 덩이로 꺾는다 */
+.prog-bar .plan-day > span {
+  margin-right: 6px;
+  white-space: nowrap;
+}
+.prog-bar .plan-day .prog-key::before {
+  content: '';
+  display: inline-block;
+  width: 0.8em;
+  height: 0.8em;
+  margin-right: 4px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  background: var(--key);
+  vertical-align: -1px;
+}
+.prog-pad {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 6px 10px;
+}
+.prog-pad .note {
+  flex-basis: 100%;
+  margin: 0;
+}
+/* 네모로 둘러 고르는 동안 3D 보기를 덮는다 */
+.prog-veil {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+.prog-lasso {
+  position: absolute;
+  border: 1px dashed var(--text);
+  background: rgb(128 128 128 / 0.2);
+  pointer-events: none;
+}
