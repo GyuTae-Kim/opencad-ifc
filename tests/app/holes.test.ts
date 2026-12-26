@@ -2,7 +2,7 @@
  * 구멍 도면(100차 — holejobs.ts · holegauge.ts · holesheet.ts · holedlg.ts · holebook.ts). 집은 표(mm)에서 짓고 형상은 진짜 모델 워커가 읽는다. 답은 그 표에서 손으로 셈한 것이다:
  * 여유 25, 축 A는 x = 0 · B는 6000 · C는 12000, 1은 y = 0 · 2는 5000. 창에서 저장하는 길은 planmore.test.ts
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { DrawFiles, type Draft } from '../../src/app/drawfiles';
 import { planDxf } from '../../src/app/dxf';
@@ -13,6 +13,7 @@ import { fileOf, toEnd, type PlanCut } from '../../src/app/plancut';
 import { compareTable } from '../../src/app/revise';
 import { openRevision } from '../../src/app/revision';
 import { formOf } from '../../src/app/setform';
+import { Taken } from '../../src/app/sidetags';
 import { Visibility } from '../../src/app/visibility';
 import { client, file, utf8, type Opts, type Part } from './house';
 import { opened, type Opened } from './modelcheck';
@@ -243,4 +244,31 @@ it('벽을 따라 구멍 열다섯이 겹쳐 보이는 평면에서도 이름표
     return [...(dims.some((l) => hits(l, b)) ? [`${t.text} 치수선`] : []), ...(leads.some((l) => hits(l, b)) ? [`${t.text} 지시선`] : []), ...(twice ? [`${t.text} 헷갈림`] : [])];
   });
   expect([names.length, rings.length, bad]).toEqual([15, 15, []]);
+});
+
+it('용지에 들지 않는 것이 치수만으로도 분명한 그림에는 이름표를 놓아 보지 않는다. 용지가 넓어지면 다시 놓는다(109차)', async () => {
+  const deck: Part = { g: 6, name: '바닥', cls: 'IFCSLAB', at: [-100, -100, -200], size: [24200, 5200, 200] };
+  const board = await boardOf(hostOf(await load([deck, ...Array.from({ length: 12 }, (_, i) => pipe(20 + i, 40, [900 + i * 1900, 2000, -500], [900 + i * 1900, 2000, 400]))])));
+  const said = vi.spyOn(Taken.prototype, 'said');
+  const asked = (w: number, h: number): [asks: number, scale: string] => {
+    said.mockClear();
+    const page = toEnd(board.lay(HOLE_PEN, { w, h }))!.find((p) => p.cells!.some((c) => c.key.startsWith('plan')))!;
+    return [said.mock.calls.length, /1:\d+/.exec(page.signs!.flatMap((e) => e.texts).find((t) => t.text.includes('구멍 평면'))!.text)?.[0] ?? '1:1'];
+  };
+  try {
+    // 폭 24 m의 평면을 14 m에: 온 크기와 반은 이름표 없이 거른다. 넓은 데서는 온 크기로 새로 놓는다
+    const [[small, f], [wide, one], [again]] = [asked(14, 30), asked(60, 60), asked(60, 60)] as const;
+    expect([f, one, small < wide * 2, again]).toEqual(['1:100', '1:1', true, 0]);
+  } finally {
+    said.mockRestore();
+  }
+});
+
+it('구멍 요청이 보의 위로 벗어나도 요청의 크기와 모자란 만큼을 적는다(109차)', async () => {
+  // 보는 2300 ~ 2800이고 요청은 2470 ~ 2870이다. 관 Ø100에 여유 25면 2475 ~ 2625, 왼쪽으로 15 모자란다(1940 ~ 2240)
+  const ask: Part = { g: 60, name: '요청', cls: 'IFCBUILDINGELEMENTPROXY', tail: '$,.PROVISIONFORVOID.', at: [1940, 2300, 2470], size: [300, 400, 400] };
+  const board = await boardOf(hostOf(await load([FRAME.at(-1)!, pipe(26, 50, [2000, 2000, 2550], [2000, 3000, 2550]), ask])));
+  const [head, row] = board.csv();
+  const of = (name: string): unknown => row![head!.indexOf(name)];
+  expect([of('구멍 요청'), of('요청의 폭 (mm)'), of('요청의 높이 (mm)'), of('요청 밖으로: 왼쪽 (mm)'), of('요청 밖으로: 위쪽 (mm)')]).toEqual(['요청에 담김', 300, 400, 15, null]);
 });

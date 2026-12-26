@@ -4,13 +4,14 @@
  * - 방향은 바닥 평면과 같다. 왼쪽의 벽은 천장도에서도 왼쪽이다
  * - 선: 자른 벽과 기둥은 굵게, 높이나 재료가 다른 천장의 가와 판의 나눔은 가늘게, 보의 가는 파선이다. 기구는 위에서 본 둘레 그대로이고 디퓨저에는 대각선 둘을, 점검구에는 하나를 긋는다
  * - 글: 가장 넓은 천장에 방의 이름과 높이와 재료를, 높이나 재료가 다른 천장마다 그 자리에 저마다의 높이와 재료를 적는다. 자리가 없으면 표에만 적는다. 기운 천장은 낮은 쪽에서 높은 쪽으로 화살표를 긋고 두 높이를 적는다
+ * - 드러난 덕트와 배관(109차)은 위에서 본 둘레를 가늘게 긋고 갈래와 밑의 높이를 곁에 적는다
  * - 기구의 번호는 갈래의 글자(FIXTURE_MARKS)와 이름마다의 차례다. 기구에 들어가면 그 안에, 아니면 곁의 빈 데에 적는다
  * - 높이는 방의 바닥에서 잰 것이고 무엇에서 쟀는지 표에 적는다. 파일의 길이 단위로 적는다
  */
 import type { ExpressId, FixtureKind, ModelIndexData } from '../contracts';
 import { patchesOf } from './areagauge';
-import { FIXTURE_MARKS, FIXTURE_WORDS, FIXTURES } from './ceilingbook';
-import { type CeilingFloor, type CeilingFound, type CeilingRoom, type Datum, type Fixture, type Height, heightsOf, type Over, type TiledCeiling } from './ceilingjobs';
+import { FIXTURE_MARKS, FIXTURE_WORDS, FIXTURES, RUN_WORDS } from './ceilingbook';
+import { type CeilingFloor, type CeilingFound, type CeilingRoom, type Datum, type Exposed, type Fixture, type Height, heightsOf, type Over, RUN_KINDS, type TiledCeiling } from './ceilingjobs';
 import { DIM } from './chains';
 import { plaque } from './climbmarks';
 import { isFoot, sayer, type Say } from './footinch';
@@ -19,7 +20,7 @@ import { fmtCount, fmtNum } from './format';
 import type { JoineryFloor } from './joinery';
 import { layCells, widthFor, type Cell, type Room } from './joinerysheet';
 import { kindCell, type KindCell } from './kindcell';
-import { Cover, loopsIn } from './planarea';
+import { areaOf, Cover, loopsIn, type Segs } from './planarea';
 import type { Paced, PlanCut, PlanLine } from './plancut';
 import { seat, widthOf, type Lettering } from './roomtext';
 import { uiText } from './screen';
@@ -46,7 +47,7 @@ interface Sort {
 }
 
 export class CeilingBoard {
-  readonly counts: { rooms: number; ceilings: number; fixtures: number; bared: number; tiled: number; whole: number; cut: number; stray: number };
+  readonly counts: { rooms: number; ceilings: number; fixtures: number; bared: number; tiled: number; whole: number; cut: number; stray: number; exposed: number };
   readonly sorts: Sort[];
   private readonly say: Say;
   private readonly rooms: readonly number[];
@@ -73,7 +74,19 @@ export class CeilingBoard {
       whole: tiles.reduce((s, t) => s + t.tiled.whole, 0),
       cut: tiles.reduce((s, t) => s + t.tiled.cut, 0),
       stray: tiles.reduce((s, t) => s + t.stray.length, 0),
+      exposed: new Set(site.exposed.flatMap((e) => e.parts.flatMap((p) => (p.of ? [] : [p.id])))).size,
     };
+  }
+  /** 드러나 지나가는 것들을 방의 차례로(109차) */
+  private bare(): Exposed[] {
+    const at = new Map(this.rooms.map((r, i) => [r, i]));
+    return [...this.found.site.exposed].sort((a, b) => at.get(a.room)! - at.get(b.room)! || RUN_KINDS.indexOf(a.kind) - RUN_KINDS.indexOf(b.kind) || natural.compare(a.name, b.name));
+  }
+  private pieces({ parts }: Exposed): number {
+    return new Set(parts.flatMap((p) => (p.of ? [] : [p.id]))).size;
+  }
+  private size({ w, h }: { w: number; h: number }): string {
+    return `${this.one(w)} × ${this.one(h)}`;
   }
   private name(i: number): string {
     const { title, room } = this.found.site.rooms[i]!;
@@ -95,11 +108,11 @@ export class CeilingBoard {
     return over === 'ceiling' ? stuff || uiText('재료 모름') : [uiText(OVER_WORDS[over]), stuff].filter(Boolean).join(' · ');
   }
   /** 두 판을 견줄 때: 방마다의 높이와 재료, 달린 것의 수 */
-  totals(): { key: string; name: string; ceilings: string[]; fixtures: string[] }[] {
+  totals(): { key: string; name: string; ceilings: string[]; fixtures: string[]; exposed: string[] }[] {
     return this.rooms.map((i) => {
       const f = this.floor(i);
       const own = this.sorts.flatMap((s) => ((n) => (n ? [`${[uiText(FIXTURE_WORDS[s.kind]), s.name].filter(Boolean).join(' ')} ${fmtCount(n)}`] : []))(s.at.filter((k) => this.found.site.fixtures[k]!.room === i).length));
-      return { key: JSON.stringify([f?.name ?? '', this.name(i)]), name: [f?.name, this.name(i)].filter(Boolean).join(' · '), ceilings: this.heights.get(i)!.map((h) => `${this.stuff(h)} ${this.tall(h)}`), fixtures: own };
+      return { key: JSON.stringify([f?.name ?? '', this.name(i)]), name: [f?.name, this.name(i)].filter(Boolean).join(' · '), ceilings: this.heights.get(i)!.map((h) => `${this.stuff(h)} ${this.tall(h)}`), fixtures: own, exposed: this.bare().flatMap((e) => (e.room === i ? [`${[uiText(RUN_WORDS[e.kind]), e.name].filter(Boolean).join(' ')} ${fmtCount(this.pieces(e))} (${uiText('밑')} ${this.one(e.low)})`] : [])) };
     });
   }
   private low(i: number): number | undefined {
@@ -109,13 +122,17 @@ export class CeilingBoard {
   notes(): string[] {
     const u = uiText;
     const n = fmtCount;
-    const { found: { site, set, untiled }, sorts } = this;
+    const { found: { site, set, untiled, tiles }, sorts } = this;
+    // 방마다 따로 정한 크기(109차): 모든 방의 것과 다른 것만
+    const apart = this.rooms.flatMap((i) => ((t) => (t && !(set.w && set.h && ((a, b) => a[0] === b[0] && a[1] === b[1])([t.ask.w, t.ask.h].sort(), [set.w, set.h].sort())) ? [`${this.name(i)} ${this.size(t.ask)}`] : []))(tiles.find((x) => x.room === i)));
     return [
       u('천장 바로 아래에서 자르고 위를 올려다본 그림입니다. 방향은 바닥 평면과 같습니다(거울처럼 뒤집지 않았습니다).'),
       u('천장의 높이는 방의 바닥에서 잰 것입니다. 바닥 마감이 있으면 그 윗면, 없으면 바닥판의 윗면, 둘 다 없으면 방 요소의 밑입니다. 무엇에서 쟀는지는 표에 있습니다.'),
       u('재료는 밑에서 보이는 켜의 것이고, 천장의 넓이는 면을 따라 잰 것입니다. 파일에서 천장을 뚫어 그린 기구의 자리만 빠져 있습니다.'),
       ...(sorts.some((s) => s.kind === 'hatch') ? [u('점검구는 정해진 클래스가 없어 이름으로 알아보았습니다.')] : []),
-      ...(set.w && set.h ? [`${u('판')} ${this.one(set.w)} × ${this.one(set.h)} · ${u(set.start === 'corner' ? '방의 귀에서 시작' : '가운데 맞춤')}. ${u('자른 판은 조각마다 하나로 셌고, 묻힌 기구의 자리는 뺐습니다.')}`] : []),
+      ...(tiles.length ? [`${set.w && set.h ? `${u('판')} ${this.size({ w: set.w, h: set.h })} · ` : ''}${u(set.start === 'corner' ? '방의 귀에서 시작' : '가운데 맞춤')}. ${u('자른 판은 조각마다 하나로 셌고, 묻힌 기구의 자리는 뺐습니다.')} ${u('속에 난 구멍만 있는 판은 온 판으로 셌습니다.')}`] : []),
+      ...(apart.length ? [`${u('판의 크기를 따로 정한 방:')} ${apart.join(' · ')}`] : []),
+      ...(site.exposed.length ? [u('천장이 없는 데와 천장 밑을 지나는 덕트와 배관은 그 둘레와 밑의 높이를 적었습니다. 보온이 있으면 보온의 밑입니다. 바닥까지 내려오는 관은 넣지 않았습니다.')] : []),
       ...(untiled ? [u(`판을 놓지 못한 천장 ${n(untiled)}개`)] : []),
       ...(site.hidden ? [u(`천장 위에 숨어 밑에서 보이지 않는 기구 ${n(site.hidden)}개는 넣지 않았습니다.`)] : []),
       ...(site.walled ? [u(`벽에 단 기구 ${n(site.walled)}개는 넣지 않았습니다.`)] : []),
@@ -185,12 +202,13 @@ export class CeilingBoard {
       { mark: u('방마다의 천장'), count: all(this.rooms.length), heads: [u('방'), u('층'), `${u('천장 높이')} (${this.long})`, u('재료'), `${u('넓이')} (m²)`, `${u('보의 밑')} (${this.long})`, u('잰 데'), u('비고')], rows: rooms },
       { mark: u('천장 재료마다의 넓이'), count: '', heads: [u('재료'), `${u('넓이')} (m²)`, u('방의 수')], rows: this.stuffs().map((s) => [s.name, two(s.area), fmtCount(s.rooms.size)]) },
       ...(this.sorts.length ? [{ mark: u('천장에 달린 것'), count: all(site.fixtures.length), heads: [u('번호'), u('종류'), u('이름'), u('개수'), u('다는 법'), u('방')], rows: this.sorts.map((s) => [s.mark, u(FIXTURE_WORDS[s.kind]), s.name, fmtCount(s.at.length), this.fixedOf(s), this.where(s)]) }] : []),
+      ...(site.exposed.length ? [{ mark: u('드러난 덕트와 배관'), count: all(this.counts.exposed), heads: [u('방'), u('종류'), u('이름'), u('개수'), `${u('가장 낮은 밑')} (${this.long})`], rows: this.bare().map((e) => [this.name(e.room), u(RUN_WORDS[e.kind]), e.name, fmtCount(this.pieces(e)), this.one(e.low)]) }] : []),
       ...(tiles.length
         ? [
             {
               mark: u('판의 나눔'), count: '',
-              heads: [u('방'), `${u('천장 높이')} (${this.long})`, u('재료'), u('온 판'), u('자른 판'), `${u('가장 좁은 조각')} (${this.long})`, u('판의 가운데에서 비킨 것')],
-              rows: this.tiled().map((t) => [this.name(t.room), this.one(t.h), t.stuff || u('재료 모름'), fmtCount(t.tiled.whole), fmtCount(t.tiled.cut), t.tiled.least === undefined ? '-' : this.one(t.tiled.least), this.strays(t)]),
+              heads: [u('방'), `${u('천장 높이')} (${this.long})`, u('재료'), `${u('판')} (${this.long})`, u('온 판'), u('자른 판'), `${u('가장 좁은 조각')} (${this.long})`, u('판의 가운데에서 비킨 것')],
+              rows: this.tiled().map((t) => [this.name(t.room), this.one(t.h), t.stuff || u('재료 모름'), this.size(t.ask), fmtCount(t.tiled.whole), fmtCount(t.tiled.cut), t.tiled.least === undefined ? '-' : this.one(t.tiled.least), this.strays(t)]),
             },
           ]
         : []),
@@ -260,7 +278,10 @@ export class CeilingBoard {
             if (s.kind === 'air') lines.push(line(p[2]!, p[3]!, p[6]!, p[7]!));
             sheet.signs!.push({ id: s.id, layer: 'IfcDistributionElement', lines, texts: [], bold: true });
           }
-          this.letter(i, r, list, mine.get(i) ?? [], pen, put, (l) => said.lines.push(line(...l)), taken, quad);
+          // 드러나 지나가는 것들(109차): 밑이 낮은 것이 앞이다
+          const bare = site.exposed.filter((e) => e.room === i);
+          for (const p of bare.flatMap((e) => e.parts)) (sheet.beyond ??= []).push({ id: p.id, layer: p.layer, lines: loopsIn(p.segs).map(ring) });
+          this.letter(i, r, list, bare, mine.get(i) ?? [], pen, put, (l) => said.lines.push(line(...l)), taken, quad);
         }
         for (const i of own)
           for (const s of mine.get(i) ?? []) {
@@ -284,7 +305,7 @@ export class CeilingBoard {
     };
   }
   /** 방의 이름과 천장마다의 높이와 재료 */
-  private letter(i: number, r: CeilingRoom, list: readonly Height[], hung: readonly Fixture[], pen: Lettering, put: (text: string, x: number, y: number) => void, arrow: (l: number[]) => void, taken: Taken, quad: (b: Box) => Parameters<Taken['text']>[0]): void {
+  private letter(i: number, r: CeilingRoom, list: readonly Height[], bare: readonly Exposed[], hung: readonly Fixture[], pen: Lettering, put: (text: string, x: number, y: number) => void, arrow: (l: number[]) => void, taken: Taken, quad: (b: Box) => Parameters<Taken['text']>[0]): void {
     const t = DIM * pen.size;
     const solid = hung.flatMap((s) => loopsIn(s.rim));
     const over = list.filter((h) => h.over !== 'beam');
@@ -329,12 +350,18 @@ export class CeilingBoard {
       }
       seatIn(loopsIn(big.segs), rows(h, !k));
     });
-    // 보의 밑: 보의 곁에
-    for (const h of list) {
-      if (h.over !== 'beam') continue;
-      const text = this.tallText(h);
+    // 보의 밑과 드러난 덕트와 배관의 밑: 그 곁에. 갈래와 높이가 같은 것은 가장 넓은 것에 한 번만
+    const low = new Map<string, { text: string; at: Segs; all: Segs[] }>();
+    for (const e of bare)
+      for (const p of e.parts) {
+        const text = `${uiText(RUN_WORDS[e.kind])} ${uiText('밑')} ${this.one(p.low)}`;
+        const own = low.get(text);
+        if (own) own.all.push(p.segs), areaOf(p.segs) > areaOf(own.at) && (own.at = p.segs);
+        else low.set(text, { text, at: p.segs, all: [p.segs] });
+      }
+    for (const { text, at: main, all: segs } of [...list.flatMap((h) => (h.over === 'beam' ? [{ text: this.tallText(h), at: h.patches.reduce((m, p) => (p.plan > m.plan ? p : m)).segs, all: h.patches.map((p) => p.segs) }] : [])), ...low.values()]) {
       const w = pen.wide(text) * t;
-      const b = boxOf(h.patches.reduce((m, p) => (p.plan > m.plan ? p : m)).segs);
+      const b = boxOf(main);
       const [cx, cy, g] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, 0.6 * t];
       const room = boxOf(r.segs);
       const inside = new Cover(r.segs);
@@ -347,7 +374,7 @@ export class CeilingBoard {
         const n = Math.min(40, Math.ceil(Math.max(room[2] - room[0], room[3] - room[1]) / (1.5 * t)));
         return Array.from({ length: (2 * n + 1) ** 2 }, (_, k) => [(k % (2 * n + 1)) - n, Math.floor(k / (2 * n + 1)) - n] as const).sort(([a, c], [d, e]) => Math.hypot(a, c) - Math.hypot(d, e)).map(([a, c]) => at(cx + a * 1.5 * t, cy + c * 1.5 * t));
       };
-      const beam = new Cover(h.patches.flatMap((p) => p.segs));
+      const beam = new Cover(segs.flat());
       const spot = near.find(clean) ?? all().find((o) => clean(o) && !beam.has((o[0] + o[2]) / 2, (o[1] + o[3]) / 2)) ?? near.find(free);
       if (!spot) continue;
       put(text, (spot[0] + spot[2]) / 2, (spot[1] + spot[3]) / 2);
@@ -382,7 +409,8 @@ export class CeilingBoard {
       ...this.rooms.flatMap((i) => ((list) => (list.length ? list : [undefined]).map((h, n) => row('방의 천장', i, [h?.marks.join(' ') ?? '', h ? u(OVER_WORDS[h.over]) : u('천장 없음'), h?.stuff ?? '', '', len(h?.low), h && h.high - h.low > 5e-4 ? len(h.high) : null, null, real(h?.area), null, n ? '' : u(DATUM_WORDS[site.rooms[i]!.datum]), '', null, null, null, null, null, n ? '' : this.remark(i)])))(this.heights.get(i)!)),
       ...this.stuffs().map((s) => row('재료의 합계', null, ['', u(OVER_WORDS[s.over]), s.name, '', null, null, null, real(s.area), null, '', '', null, null, null, null, null, ''])),
       ...this.sorts.flatMap((s) => s.at.map((n) => ((f) => row('천장에 달린 것', f.room, [s.mark, u(FIXTURE_WORDS[s.kind]), '', s.name, null, null, len(f.h), null, 1, '', u(FIXED_WORDS[f.fixed]), null, null, null, len(f.at[0] + this.shift[0]), len(f.at[1] + this.shift[1]), '']))(site.fixtures[n]!))),
-      ...this.tiled().map((q) => row('판의 나눔', q.room, ['', '', q.stuff, '', len(q.h), null, null, real(q.area), null, '', '', q.tiled.whole, q.tiled.cut, len(q.tiled.least), null, null, this.strays(q)])),
+      ...this.bare().map((e) => row('드러난 덕트와 배관', e.room, ['', u(RUN_WORDS[e.kind]), '', e.name, null, null, len(e.low), null, this.pieces(e), '', '', null, null, null, null, null, ''])),
+      ...this.tiled().map((q) => row('판의 나눔', q.room, ['', '', q.stuff, this.size(q.ask), len(q.h), null, null, real(q.area), null, '', '', q.tiled.whole, q.tiled.cut, len(q.tiled.least), null, null, this.strays(q)])),
     ];
   }
   /** 장면 좌표에 더하면 파일의 좌표(m)가 되는 것 */

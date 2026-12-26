@@ -375,11 +375,14 @@ export interface FireFacts {
 }
 /** 천장에 달 수 있는 것들의 갈래(108차 천장도): 등 · 디퓨저와 그릴 · 스프링클러 · 감지기 · 점검구 · 그 밖의 기구 */
 export type FixtureKind = 'light' | 'air' | 'sprinkler' | 'detector' | 'hatch' | 'etc';
-/** 천장에 달 수 있는 요소들(src/ifc/model/ceiling.ts). 정말 천장에 있는지는 형상으로 안다. name은 형식의 이름, 없으면 종류나 요소의 이름 */
+/** 천장 밑이나 속을 지나가는 것들의 갈래(109차): 덕트 · 배관 · 케이블과 그 받침 · 갈래가 적히지 않은 것 */
+export type RunKind = 'duct' | 'pipe' | 'cable' | 'run';
+/** 천장에 달 수 있는 요소들(src/ifc/model/ceiling.ts)과 지나가는 것들. 정말 천장에 있는지는 형상으로 안다. name은 형식의 이름, 없으면 종류나 요소의 이름. of는 이것이 덮은 요소(보온) */
 export interface FixtureFact {
   id: ExpressId;
-  kind: FixtureKind;
+  kind: FixtureKind | RunKind;
   name: string;
+  of?: ExpressId;
 }
 /** 파일에 적힌 열의 값(104차 — src/ifc/model/thermal.ts): 재질마다의 열전도율(W/(m·K))과, 요소마다의 열관류율(W/(m²·K)) · 밖에 쓰는 것인지(IsExternal) */
 export interface ThermalFacts {

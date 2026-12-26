@@ -9,7 +9,6 @@
  */
 import { DIM, GAP, TICK } from './chains';
 import type { Say } from './footinch';
-import { clipSegments } from './plancut';
 import type { Lettering, TextLine } from './roomtext';
 import type { Hole, Side } from './roomsides';
 import { boxOf, readable, Shelf, touching, turned, within, type Box } from './shelf';
@@ -87,20 +86,27 @@ export class Taken {
     this.lines.add(boxOf(m.at), m);
     return m;
   }
-  /** 네모 q에 닿는 글이나, test를 지나는 선이 있는지. each가 있으면 닿는 글마다 부른다 */
-  said(q: Quad, each?: (t: Quad) => void): boolean {
-    return this.texts.some(boxOf(q.flat()), (t) => !t.off && !apart(q, t.at) && (each ? (each(t.at), false) : true));
+  /** 네모 q에 닿는 글이나, test를 지나는 선이 있는지. each가 있으면 닿는 글마다 부른다. b는 q의 상자(이미 셈했으면) */
+  said(q: Quad, each?: (t: Quad) => void, b = boxOf(q.flat())): boolean {
+    return this.texts.some(b, (t) => !t.off && !apart(q, t.at) && (each ? (each(t.at), false) : true));
   }
-  drawn(q: Quad, test: (l: number[]) => boolean): boolean {
-    return this.lines.some(boxOf(q.flat()), (l) => !l.off && test(l.at));
+  drawn(q: Quad, test: (l: number[]) => boolean, b = boxOf(q.flat())): boolean {
+    return this.lines.some(b, (l) => !l.off && test(l.at));
   }
 }
 
+/** 선(x0, y0, x1, y1)이 상자에 닿는지: plancut.ts clipSegments와 같은 셈이되 자른 토막을 만들지 않는다(109차) */
+export function crossesBox(l: readonly number[], x0: number, y0: number, x1: number, y1: number): boolean {
+  const [ax, ay, bx, by] = [l[0]!, l[1]!, l[2]!, l[3]!];
+  const [dx, dy] = [bx - ax, by - ay];
+  if ((dx === 0 && (ax < x0 || ax > x1)) || (dy === 0 && (ay < y0 || ay > y1))) return false;
+  let [t0, t1] = [0, 1];
+  if (dx !== 0) (t0 = Math.max(t0, ((dx > 0 ? x0 : x1) - ax) / dx)), (t1 = Math.min(t1, ((dx > 0 ? x1 : x0) - ax) / dx));
+  if (dy !== 0) (t0 = Math.max(t0, ((dy > 0 ? y0 : y1) - ay) / dy)), (t1 = Math.min(t1, ((dy > 0 ? y1 : y0) - ay) / dy));
+  return t0 <= t1;
+}
 /** 선(x0, y0, x1, y1)이 네모를 지나는지 */
-export const crosses = (l: readonly number[], q: Quad): boolean => {
-  const [x0, y0, x1, y1] = boxOf(q.flat());
-  return clipSegments(l, [x0, y0, x1, y1]).length > 0;
-};
+export const crosses = (l: readonly number[], q: Quad): boolean => ((b) => crossesBox(l, b[0], b[1], b[2], b[3]))(boxOf(q.flat()));
 
 /** 벽면 위의 자리들에서 줄 하나를 */
 function runOf(zone: Zone, { n, t, w, lean }: Side, at: readonly number[], first: number, cost?: number): Run {

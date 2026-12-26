@@ -101,6 +101,82 @@ function crosses(s: Segs, i: number, [x0, y0, x1, y1]: Box): boolean {
   return hi > lo;
 }
 
+/** 판 하나의 자리에서 남은 조각: 둘레(바깥 고리와 속의 구멍 — 도형의 좌표), 상자, 넓이, 온 판인지 */
+export interface Bit {
+  loops: number[][];
+  box: Box;
+  area: number;
+  whole: boolean;
+}
+/** 토막이 자리 c에 걸치는지(0.5 mm까지 걸친 것은 아니다) */
+export const cutsAt = (segs: Segs, k: number, [a, b, c, d]: Box): boolean => crosses(segs, k, [a + SNAP, b + SNAP, c - SNAP, d - SNAP]);
+/**
+ * 도형(segs — 속이 왼쪽)에서 판 하나의 자리 c에 든 조각들. 자리에 걸친 토막이 모두 판과 나란하면(대개의 벽과 천장) 만나는 줄로 나눈 칸마다 속인지 물어 잇고(109차 — 블록은 벽마다 수백 장이다), 비스듬한 것이 있으면 도형 셈이다.
+ * 속에 난 구멍만 있으면 온 판이고 폭이 1 mm가 안 되는 조각은 뺀다. 셈하지 못하면 null
+ */
+export function* trimmed(segs: Segs, c: Box): Paced<Bit[] | null> {
+  const [w, h] = [c[2] - c[0], c[3] - c[1]];
+  const near: Segs = [];
+  nearby(segs, [c[0] - SLIP, c[1] - SLIP, c[2] + SLIP, c[3] + SLIP], near, [c[0], c[1]]);
+  let square = true;
+  const [xs, ys]: [number[], number[]] = [[], []];
+  for (let i = 0; i + 3 < near.length; i += 4) {
+    if (!crosses(near, i, [0, 0, w, h])) continue;
+    const [p, q, r, s] = [near[i]!, near[i + 1]!, near[i + 2]!, near[i + 3]!];
+    if (Math.abs(p - r) < 1e-6) xs.push(p);
+    else if (Math.abs(q - s) < 1e-6) ys.push(q);
+    else square = false;
+  }
+  const out: Bit[] = [];
+  /** 조각 하나를 넣는다. rim은 바깥 고리, holes는 그 속의 구멍들(자리의 왼쪽 아래에서) */
+  const put = (rim: number[], holes: number[][], area: number): void => {
+    const box = boxOf(rim);
+    if (Math.min(box[2] - box[0], box[3] - box[1]) < SLIP || area < 1e-6) return;
+    // 온 판: 상자가 판과 1 mm 안에서 같고 네 귀가 다 있고 둘레가 판의 가를 1 mm 넘게 벗어나지 않는다(가에서 1 mm 안까지 온 구멍은 따낸 것이다)
+    const p = Array.from({ length: rim.length / 2 }, (_, k): P2 => [rim[k * 2]!, rim[k * 2 + 1]!]);
+    const full = Math.max(box[0], box[1], w - box[2], h - box[3]) < SLIP && [[0, 0], [w, 0], [w, h], [0, h]].every(([x, y]) => p.some((q) => Math.hypot(q[0] - x!, q[1] - y!) < 2 * SLIP)) && p.every(([x, y]) => Math.min(x, w - x, y, h - y) < SLIP);
+    const whole = full && !holes.some((o) => ((b) => Math.min(b[0], b[1], w - b[2], h - b[3]) < SLIP)(boxOf(o)));
+    const go = (l: readonly number[]): number[] => l.map((v, i) => v + c[i % 2]!);
+    out.push({ loops: [rim, ...holes].map(go), box: go(box) as Box, area, whole });
+  };
+  const sorted = (loops: readonly number[][]): void => {
+    const all = loops.map((l) => ({ l, a: areaOf(segsOf(l)) }));
+    for (const { l, a } of all) {
+      if (a <= 0) continue;
+      const own = new Cover(segsOf(l));
+      const holes = all.filter((o) => o.a < 0 && own.has((o.l[0]! + o.l[2]!) / 2 + 1e-7, (o.l[1]! + o.l[3]!) / 2 + 1e-7));
+      put(l, holes.map((o) => o.l), a + holes.reduce((s, o) => s + o.a, 0));
+    }
+  };
+  if (!square) {
+    const got = yield* outlineOf([segsOf([0, 0, w, 0, w, h, 0, h]), near], (has) => has(0) && has(1));
+    if (!got) return null;
+    sorted(loopsIn(got));
+    return out;
+  }
+  // 가에서 1 mm 안의 줄은 가다
+  const lined = (l: number[], most: number): number[] => [0, ...l.filter((v) => v > SLIP && v < most - SLIP).sort((a, b) => a - b).filter((v, i, all) => !i || v - all[i - 1]! > 1e-7), most];
+  const [X, Y] = [lined(xs, w), lined(ys, h)];
+  const inside = new Cover(near);
+  const [nx, ny] = [X.length - 1, Y.length - 1];
+  const on = Array.from({ length: nx * ny }, (_, k) => inside.has((X[k % nx]! + X[(k % nx) + 1]!) / 2, (Y[Math.floor(k / nx)]! + Y[Math.floor(k / nx) + 1]!) / 2));
+  if (on.every(Boolean)) return put([0, 0, w, 0, w, h, 0, h], [], w * h), out;
+  // 남은 칸들의 둘레: 이웃이 빈 변만
+  const rims: Segs = [];
+  const has = (i: number, j: number): boolean => i >= 0 && j >= 0 && i < nx && j < ny && on[j * nx + i]!;
+  for (let j = 0; j < ny; j++)
+    for (let i = 0; i < nx; i++) {
+      if (!has(i, j)) continue;
+      const [a, b, p, q] = [X[i]!, Y[j]!, X[i + 1]!, Y[j + 1]!];
+      if (!has(i, j - 1)) rims.push(a, b, p, b);
+      if (!has(i + 1, j)) rims.push(p, b, p, q);
+      if (!has(i, j + 1)) rims.push(p, q, a, q);
+      if (!has(i - 1, j)) rims.push(a, q, a, b);
+    }
+  sorted(loopsIn(rims));
+  return out;
+}
+
 /** 나눔선과 판의 수. 셈하지 못하면 null */
 export function* tilesOn(ground: Segs, grid: Grid): Paced<Tiled | null> {
   const { u, w, h, at } = grid;
@@ -127,22 +203,9 @@ export function* tilesOn(ground: Segs, grid: Grid): Paced<Tiled | null> {
         if (inside.has((c[0] + c[2]) / 2, (c[1] + c[3]) / 2)) whole++;
         continue;
       }
-      const near: Segs = [];
-      nearby(own, [c[0] - SLIP, c[1] - SLIP, c[2] + SLIP, c[3] + SLIP], near, [c[0], c[1]]);
-      const got = yield* outlineOf([segsOf([0, 0, w, 0, w, h, 0, h]), near], (has) => has(0) && has(1));
-      if (!got) return null;
-      const loops = loopsIn(got);
-      for (const l of loops) {
-        const area = areaOf(segsOf(l));
-        const [a, b, d, e] = boxOf(l);
-        const thin = Math.min(d - a, e - b);
-        if (area <= 0 || thin < SLIP || area < 1e-6) continue;
-        // 온 판: 네 귀가 다 있고 둘레가 판의 가를 1 mm 넘게 벗어나지 않는다(가에서 1 mm 안까지 온 구멍은 따낸 것이다)
-        const p = Array.from({ length: l.length / 2 }, (_, k): P2 => [l[k * 2]!, l[k * 2 + 1]!]);
-        const full = [[0, 0], [w, 0], [w, h], [0, h]].every(([x, y]) => p.some((q) => Math.hypot(q[0] - x!, q[1] - y!) < 2 * SLIP)) && p.every(([x, y]) => Math.min(x, w - x, y, h - y) < SLIP);
-        if (full && !loops.some((o) => o !== l && ((c) => Math.min(c[0], c[1], w - c[2], h - c[3]) < SLIP)(boxOf(o)))) whole++;
-        else (cut++, (least = Math.min(least, thin)));
-      }
+      const bits = yield* trimmed(own, c);
+      if (!bits) return null;
+      for (const { whole: full, box: [a, b, d, e] } of bits) full ? whole++ : (cut++, (least = Math.min(least, d - a, e - b)));
     }
   }
   // 나눔선: 줄마다 둘레와 만나는 자리의 사이에서 속인 것만

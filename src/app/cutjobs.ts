@@ -33,6 +33,8 @@ import type { ThermSet } from './thermbook';
 import type { ThermsFound } from './thermjobs';
 import type { CeilingSet } from './ceilingbook';
 import type { CeilingFound, CeilingSite } from './ceilingjobs';
+import type { CourseSet } from './coursebook';
+import type { CoursesFound, CourseSite } from './coursejobs';
 import type { LossSet } from './lossbook';
 import type { LossFound, LossParts } from './lossjobs';
 import type { FireSet } from './firebook';
@@ -231,6 +233,11 @@ export class Counted {
   private lifting: CeilingSite | null = null;
   /** 틀에 든 천장판의 크기와 놓는 법(108차). 없으면 이 브라우저에 기억해 둔 것이다 */
   ceilingSet?: CeilingSet | undefined;
+  /** 틀에 든 방마다의 판의 크기(109차) */
+  ceilingRooms?: readonly (readonly [spot: string, group: string])[] | undefined;
+  private laying: CourseSite | null = null;
+  /** 틀에 든 벽 나눔도의 값들(109차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  courseSet?: CourseSet | undefined;
   private burning: FireSite | null = null;
   /** 틀에 든 방화구획도의 값들(106차). 없으면 이 브라우저에 기억해 둔 것이다 */
   fireSet?: FireSet | undefined;
@@ -324,11 +331,17 @@ export class Counted {
     const kept = this.lossRooms;
     return lossOf(this.losing, this.lossSet ?? readLoss(), therm, names ?? (kept ? { temps: keptIn(temps.rooms, kept.temps).of, changes: keptIn(changes.rooms, kept.changes).of } : { temps: temps.of, changes: changes.of }));
   }
-  /** 천장도(108차). 판의 크기만 바뀌면 다시 재지 않는다 */
-  async ceilings(stopped: () => boolean): Promise<CeilingFound | null> {
-    const [{ ceilingOf, ceilingSite }, { readCeiling }] = await Promise.all([import('./ceilingjobs'), import('./ceilingbook')]);
+  /** 천장도(108차). 판의 크기만 바뀌면 다시 재지 않는다. rooms는 방마다의 판의 크기(글) */
+  async ceilings(stopped: () => boolean, rooms?: ReadonlyMap<ExpressId, string>): Promise<CeilingFound | null> {
+    const [{ ceilingOf, ceilingSite, tileRooms, tilesFrom }, { readCeiling }] = await Promise.all([import('./ceilingjobs'), import('./ceilingbook')]);
     const site = (this.lifting ??= await ceilingSite(this.host, stopped, this));
-    return site && ceilingOf(site, this.ceilingSet ?? readCeiling(), stopped);
+    return site && ceilingOf(site, this.ceilingSet ?? readCeiling(), stopped, tilesFrom(rooms ?? (await tileRooms(this.host, site, this.ceilingRooms)).of, this.host.index.lengthUnit));
+  }
+  /** 벽 나눔도(109차). 크기와 놓는 법만 바뀌면 벽을 다시 모으지 않는다 */
+  async courses(stopped: () => boolean): Promise<CoursesFound | null> {
+    const [{ courseSite, coursesOf }, { readCourses }] = await Promise.all([import('./coursejobs'), import('./coursebook')]);
+    const site = (this.laying ??= await courseSite(this.host, stopped, this));
+    return site && coursesOf(site, this.courseSet ?? readCourses(), stopped);
   }
   /** 방화구획도의 방들과 거기 붙인 구획의 이름(107차) */
   async fireRooms(stopped: () => boolean): Promise<RoomGroups | null> {

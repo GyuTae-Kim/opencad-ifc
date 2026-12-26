@@ -17,6 +17,8 @@ export interface WallsFound {
   volume: WallList['volumeUnit'];
   curtains: number;
   mute: readonly string[];
+  /** 모은 벽과 형상(109차 벽 나눔도) */
+  walls: readonly WallIn[];
 }
 /** 벽이 아니면서 건물을 두르는 것 */
 const FENCE = /^Ifc(Column|CurtainWall|Window|Door|Plate|Member)/;
@@ -41,6 +43,7 @@ export async function wallsIn(host: CutHost, stopped: () => boolean): Promise<Wa
     return Array.from({ length: out.length / 4 }, (_, i): Seg => [[out[i * 4]!, out[i * 4 + 1]!], [out[i * 4 + 2]!, out[i * 4 + 3]!]]);
   }, turn));
   return gauges && {
+    walls,
     survey: surveyWalls(walls, gauges),
     area: own.areaUnit,
     volume: own.volumeUnit,

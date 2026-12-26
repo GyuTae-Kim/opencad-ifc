@@ -96,6 +96,9 @@ export function wrapped(text: string, most: number, wide: (s: string) => number)
   return [...out, trim(line)].filter(Boolean);
 }
 
+/** 여는 방식의 글(적혀 있지 않으면 빈 글) */
+export const opensIn = ({ door, operation, panels }: JoineryKind): string => (door ? [DOORS[operation]] : [...new Set(panels.map((p) => PANELS[p]))]).flatMap((w) => (w ? [uiText(w)] : [])).join(' · ');
+
 /** DXF에 적는 글자: 1:50에서 2 mm */
 export const BOARD_PEN: Lettering = { size: 0.5, wide: widthOf };
 
@@ -170,8 +173,7 @@ export class JoineryBoard {
   private rows(k: JoineryKind): string[] {
     const n = fmtCount;
     const size = this.size(k.w, k.h);
-    const word = k.door ? [DOORS[k.operation]] : [...new Set(k.panels.map((p) => PANELS[p]))];
-    const ways = word.flatMap((w) => (w ? [uiText(w)] : [])).join(' · ');
+    const ways = opensIn(k);
     const hands = [...(k.left ? [uiText(`왼쪽 ${n(k.left)}개`)] : []), ...(k.right ? [uiText(`오른쪽 ${n(k.right)}개`)] : [])].join(' · ');
     const sills = this.sills(k);
     const floors = this.byFloor([k]);

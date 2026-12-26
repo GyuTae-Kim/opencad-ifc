@@ -2003,9 +2003,9 @@ export class IfcApp {
           // 축 단면·섹션 박스가 켜졌을 때만(18차)
           { label: '단면 DXF로 저장', title: t?.SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: noCut },
           { label: '단면 PDF로 저장', title: t?.SHEET_HINT, run: () => void this.saveSectionDxf(undefined, true), disabled: noCut },
-          board('입면도 저장(PDF·DXF)', 'sides'),
+          board('입면도 저장(PDF·DXF·XLSX)', 'sides'),
           board('창호표 DXF로 저장', 'joineryDxf'),
-          board('창호표 PDF로 저장', 'joinery'),
+          board('창호표 저장(PDF·CSV·XLSX)', 'joinery'),
           board('전개도 저장(PDF·DXF·CSV)', 'interiors'),
           board('구멍 도면 저장(PDF·DXF·CSV)', 'holes'),
           board('계단 상세도 저장(PDF·DXF·CSV)', 'stairs'),
@@ -2021,6 +2021,7 @@ export class IfcApp {
           board('방마다의 열손실 저장(PDF·DXF·CSV)', 'losses'),
           board('방화구획도 저장(PDF·DXF·CSV)', 'fires'),
           board('천장도 저장(PDF·DXF·CSV·XLSX)', 'ceilings'),
+          board('벽 나눔도 저장(PDF·DXF·CSV·XLSX)', 'courses'),
           board('공정표 저장(PDF·DXF·CSV)', 'plan'),
           board('현장 점검(PDF·DXF·CSV)', 'inspect'),
           board('나가는 길 점검(PDF·DXF·CSV)', 'walks'),
@@ -2429,8 +2430,8 @@ export class IfcApp {
             if ((await saveBlob(blob, exportName(name, tail, form))).via === 'cancelled') return false;
             if (binder) this.setChoice = choice;
             else this.sheetChoice = choice;
-            trackExport(form);
-            this.notify('info', form === 'csv' ? '바뀐 곳의 목록을 CSV로 저장했습니다.' : form === 'dxf' ? `배치 ${fmtCount(n)}개가 든 DXF를 저장했습니다(${at}).` : n > 1 ? `${fmtCount(n)}장짜리 PDF를 저장했습니다(${at}).` : `PDF를 저장했습니다(${at}).`);
+            trackExport(form as 'pdf');
+            this.notify('info', part.savedText(form, n, at));
             return true;
           },
           why: saveErrorText,

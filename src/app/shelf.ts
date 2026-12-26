@@ -80,7 +80,17 @@ export class Near {
   }
 }
 
-export const boxOf = (p: readonly number[]): Box => p.reduce<Box>((b, v, i) => ((b[i % 2] = Math.min(b[i % 2]!, v)), (b[2 + (i % 2)] = Math.max(b[2 + (i % 2)]!, v)), b), [Infinity, Infinity, -Infinity, -Infinity]);
+export function boxOf(p: readonly number[]): Box {
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < p.length; i += 2) {
+    x0 = Math.min(x0, p[i]!);
+    x1 = Math.max(x1, p[i]!);
+    if (i + 1 >= p.length) break;
+    y0 = Math.min(y0, p[i + 1]!);
+    y1 = Math.max(y1, p[i + 1]!);
+  }
+  return [x0, y0, x1, y1];
+}
 
 /** 두 토막이 만나는지 */
 export function meets([ax, ay, bx, by]: Box, [cx, cy, dx, dy]: Box): boolean {
