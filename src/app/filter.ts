@@ -17,7 +17,7 @@ export type Cond =
   | { k: 'attr'; name: AttrName; op: '=' | '~'; value: string }
   | { k: 'storey'; id: ExpressId };
 
-const NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
+const NUMBER = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 
 /** 크기 비교(보다 작음·보다 큼)인가 */
 const isOrder = (op: PropOp): boolean => op === '<' || op === '>';
@@ -25,7 +25,8 @@ const isOrder = (op: PropOp): boolean => op === '<' || op === '>';
 /** 「1,200 mm」 → 수 글 「1,200」, 그 뒤 단위 글 「mm」, 다듬은 글(전각 글자·빼기 기호 U+2212는 보통 글자로). 수로 시작하지 않으면 수 글이 글 전체다 */
 function splitUnit(text: string): [string, string, string] {
   const s = text.normalize('NFKC').replace(/\u2212/g, '-').trim();
-  const m = /^([-+]?[\d.,]*\d[\d.,]*(?:e[-+]?\d+)?)\s*([^\s\d].*)?$/is.exec(s);
+  // 숫자가 끝난 데에서만 다음으로 넘어간다(105차 — format.ts PLAIN_NUMBER와 같은 까닭)
+  const m = /^([-+]?[.,]*\d[\d.,]*(?![\d.,])(?:e[-+]?\d+)?)\s*([^\s\d].*)?$/is.exec(s);
   return m ? [m[1]!, m[2] ?? '', s] : [s, '', s];
 }
 
@@ -106,7 +107,8 @@ export class SearchPanel {
   private readonly results: HTMLElement;
   private readonly scroll: HTMLElement;
   private readonly vlist: VList;
-  private ids: Uint32Array = new Uint32Array(0);
+  /** 찾은 것들 */
+  ids: Uint32Array = new Uint32Array(0);
   private readonly readers: (() => Cond | null)[] = [];
 
   constructor(

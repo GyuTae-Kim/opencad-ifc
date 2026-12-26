@@ -6,6 +6,7 @@ import { IfcApp, readBytes } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { scheduleCsv } from '../../src/app/csv';
 import { editCommand, fixedWhy, inputType, parseBounds, parseInput, propsView, replaceProps, withSameType, type PropsHost } from '../../src/app/propsview';
+import { condValue } from '../../src/app/filter';
 import { fmtCount, fmtValue, readNumber } from '../../src/app/format';
 import { relationsView } from '../../src/app/relationsview';
 import { setScreenLanguage, uiText } from '../../src/app/screen';
@@ -647,6 +648,18 @@ describe('numbers typed in (26차)', () => {
       // 다른 단위는 넘겨짚지 않는다
       expect(readNumber('3 cm', 'm')).toEqual({ note: '수를 넣어 주세요' });
     }
+  });
+
+  it('answers at once for tens of thousands of digits pasted by mistake (105차)', () => {
+    const long = '1'.repeat(40_000);
+    const from = performance.now();
+    for (const code of ['ko', 'de']) {
+      setScreenLanguage(code);
+      for (const text of [`${long}x`, `${long} 5`, `${long}.${long}.x`, `1,${long},x`, `-${long}e`]) expect(readNumber(text).v, text.slice(-4)).toBeUndefined();
+      for (const text of [`${long} 5`, `${long},x5 5`, `${long}e${long} 5`]) expect(condValue('<', text)).toBe(text);
+    }
+    // 전에는 한 글마다 몇 초씩이었다(길이의 제곱). 넉넉히 잡은 한도다
+    expect(performance.now() - from).toBeLessThan(1500);
   });
 });
 

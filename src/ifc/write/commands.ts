@@ -16,15 +16,16 @@ import { formatValue, optStrRaw, refListRaw, refRaw, strRaw, valueBaseType } fro
 import { EditError, fileValue } from './errors';
 import type { OwnerHistories } from './ownerhistory';
 import { parseRaw, refOf, refsIn, refsOf, textOf } from './raw';
+import { writeCells } from './cellwrite';
 import { writeTasks } from './taskwrite';
 import { buildArgs, type ModelView, type TxBuilder } from './view';
 
-const REL_PROPS = 'IFCRELDEFINESBYPROPERTIES';
+export const REL_PROPS = 'IFCRELDEFINESBYPROPERTIES';
 const REL_TYPE = 'IFCRELDEFINESBYTYPE';
-const REL_CLASS = 'IFCRELASSOCIATESCLASSIFICATION';
+export const REL_CLASS = 'IFCRELASSOCIATESCLASSIFICATION';
 const PSET = 'IFCPROPERTYSET';
 /** 값의 꼴 → 속성 클래스와 값이 든 속성들(36차 — 열거·목록 값, 37차 — 범위 값의 하한·상한·설정값, 38차 — 표 값의 두 열) */
-const SHAPE = {
+export const SHAPE = {
   one: ['IFCPROPERTYSINGLEVALUE', 'NominalValue'],
   enum: ['IFCPROPERTYENUMERATEDVALUE', 'EnumerationValues'],
   list: ['IFCPROPERTYLISTVALUE', 'ListValues'],
@@ -32,10 +33,10 @@ const SHAPE = {
   table: ['IFCPROPERTYTABLEVALUE', 'DefiningValues', 'DefinedValues'],
 } as const;
 /** 단위가 든 속성들. 표 값은 열마다 따로다 */
-const unitsAt = (shape: keyof typeof SHAPE): readonly string[] => (shape === 'table' ? ['DefiningUnit', 'DefinedUnit'] : shape === 'enum' ? [] : ['Unit']);
+export const unitsAt = (shape: keyof typeof SHAPE): readonly string[] => (shape === 'table' ? ['DefiningUnit', 'DefinedUnit'] : shape === 'enum' ? [] : ['Unit']);
 
 /** 속성 세트를 다는 자리: 요소(관계로) 또는 타입(HasPropertySets로) */
-interface Holder {
+export interface Holder {
   kind: 'occ' | 'type';
   id: ExpressId;
 }
@@ -47,7 +48,7 @@ interface Users {
   types: Set<ExpressId>;
 }
 /** 속성 하나에 적을 것. nominal: 값이 든 속성마다 하나(범위 값은 둘이나 셋, 표 값은 둘). units: 넣은 수의 단위(unitsAt 차례) — 없으면 속성마다 제 단위를 지킨다. from: 새로 만드는 열거 속성이 따를 고를 값 목록(EnumerationReference) */
-interface Put {
+export interface Put {
   shape: keyof typeof SHAPE;
   prop: string;
   nominal: RawArg[];
@@ -64,7 +65,7 @@ interface Typed {
   nominal: RawArg[];
 }
 
-class Ctx {
+export class Ctx {
   // 명령 하나 동안 쓰는 역참조 색인. 명령 안에서 낡아도 「함께 씀」을 더 많이 보는 쪽이라(지운 연결이 남음) 안전하다
   private typeIdx: Map<ExpressId, ExpressId[]> | null = null;
   private propIdx: Map<ExpressId, ExpressId[]> | null = null;
@@ -178,10 +179,10 @@ function propHolders(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): Hol
 }
 
 /** 관계가 다는 세트들. IFC4는 세트 묶음(IFCPROPERTYSETDEFINITIONSET((#1,#2)) — 형식 있는 목록)일 수 있다 */
-const defsOf = (v: ModelView, rel: ExpressId): ExpressId[] => refsIn(v.attr(rel, 'RelatingPropertyDefinition'));
+export const defsOf = (v: ModelView, rel: ExpressId): ExpressId[] => refsIn(v.attr(rel, 'RelatingPropertyDefinition'));
 
 /** 속성 칸이 보이는 것과 같은 세트들(model/psets defs·typeSetIds): 타입은 HasPropertySets와 타입에 직접 건 관계 둘 다 */
-function psetsOf(v: ModelView, h: Holder): ExpressId[] {
+export function psetsOf(v: ModelView, h: Holder): ExpressId[] {
   const out: ExpressId[] = h.kind === 'type' ? refsOf(v.attr(h.id, 'HasPropertySets')) : [];
   for (const r of v.relationsOf(h.id, REL_PROPS)) {
     if (!refsOf(v.attr(r, 'RelatedObjects')).includes(h.id)) continue;
@@ -195,7 +196,7 @@ function psetsOf(v: ModelView, h: Holder): ExpressId[] {
  * 이름이 같은 세트가 둘인 파일이 있다 — 28차 전에는 늘 첫 세트를 골라, 둘째 세트의 값을 고치면 보이던 값은 그대로이고 첫 세트에 없던 속성이 생겼다
  * 이름이 똑같은 것이 없으면 대소문자만 다른 것을 고친다(35차 — 속성 칸·검색이 같은 이름으로 읽는 것과 같게. 전에는 뜻이 같은 세트·속성이 하나 더 생겼다)
  */
-function findPset(v: ModelView, h: Holder, name: string, prop: string, set = 0): ExpressId {
+export function findPset(v: ModelView, h: Holder, name: string, prop: string, set = 0): ExpressId {
   const all = psetsOf(v, h).filter((p) => v.isA(p, PSET));
   if (set && all.includes(set)) return set;
   const named = sameNamed(v, all, name);
@@ -209,11 +210,11 @@ function sameNamed(v: ModelView, ids: readonly ExpressId[], name: string): Expre
   return exact.length ? exact : ids.filter((_, i) => names[i]?.toLowerCase() === name.toLowerCase());
 }
 
-function propNamed(v: ModelView, p: ExpressId, name: string): ExpressId {
+export function propNamed(v: ModelView, p: ExpressId, name: string): ExpressId {
   return sameNamed(v, refsOf(v.attr(p, 'HasProperties')), name)[0] ?? 0;
 }
 
-function psetUsers(ctx: Ctx, p: ExpressId): Users {
+export function psetUsers(ctx: Ctx, p: ExpressId): Users {
   const v = ctx.v;
   const rels = v.relationsOf(p, REL_PROPS).filter((r) => defsOf(v, r).includes(p));
   const occ = new Set<ExpressId>();
@@ -230,17 +231,17 @@ function coveredBy(users: Users, hs: readonly Holder[]): boolean {
 // ── 만들기 ──
 
 /** 값의 속성 이름과 적을 글의 짝(설정값을 적을 수 없는 IFC2X3은 하한·상한뿐) */
-function cells(put: Put): [string, RawArg][] {
+export function shapeCells(put: Put): [string, RawArg][] {
   return put.nominal.map((raw, i) => [SHAPE[put.shape][i + 1]!, raw]);
 }
 
-function newProp(ctx: Ctx, put: Put): ExpressId {
+export function newProp(ctx: Ctx, put: Put): ExpressId {
   const cls = SHAPE[put.shape][0];
   const rest: Record<string, RawArg> = put.shape === 'enum' ? { EnumerationReference: put.from ?? '$' } : Object.fromEntries(unitsAt(put.shape).map((at, i) => [at, put.units?.[i] ?? '$']));
-  return ctx.b.create(cls, buildArgs(ctx.b.schema, cls, { Name: strRaw(put.prop), ...Object.fromEntries(cells(put)), ...rest }));
+  return ctx.b.create(cls, buildArgs(ctx.b.schema, cls, { Name: strRaw(put.prop), ...Object.fromEntries(shapeCells(put)), ...rest }));
 }
 
-function newPset(ctx: Ctx, nameRaw: RawArg, descRaw: RawArg, props: readonly ExpressId[]): ExpressId {
+export function newPset(ctx: Ctx, nameRaw: RawArg, descRaw: RawArg, props: readonly ExpressId[]): ExpressId {
   const b = ctx.b;
   return b.create(
     PSET,
@@ -254,7 +255,7 @@ function newPset(ctx: Ctx, nameRaw: RawArg, descRaw: RawArg, props: readonly Exp
   );
 }
 
-function newRelProps(ctx: Ctx, objects: readonly ExpressId[], p: ExpressId): void {
+export function newRelProps(ctx: Ctx, objects: readonly ExpressId[], p: ExpressId): void {
   const b = ctx.b;
   // 스키마 표가 RelatedObjects를 SET [1:1]로 적었으면(IFC4 첫 판) 대상마다 관계 하나
   const s = b.schema;
@@ -293,7 +294,7 @@ function typesOf(v: ModelView, x: ExpressId, shape: Put['shape']): string[] {
 function copyPropWith(ctx: Ctx, x: ExpressId, put: Put): ExpressId {
   const v = ctx.v;
   const args = v.raw(x)!.slice();
-  for (const [at, raw] of cells(put)) args[v.attrIndex(x, at)] = raw;
+  for (const [at, raw] of shapeCells(put)) args[v.attrIndex(x, at)] = raw;
   const units = put.units ?? unitsFor(v, x, put, put.shape);
   unitsAt(put.shape).forEach((at, i) => (args[v.attrIndex(x, at)] = units[i]!));
   return ctx.b.create(v.typeName(x), args);
@@ -355,7 +356,7 @@ function attach(ctx: Ctx, hs: readonly Holder[], p: ExpressId): void {
 }
 
 /** 세션에서 만든 속성이 어느 세트에도 남지 않으면 지운다 */
-function dropOrphanProp(ctx: Ctx, x: ExpressId): void {
+export function dropOrphanProp(ctx: Ctx, x: ExpressId): void {
   const { b, v } = ctx;
   if (!b.isCreated(x)) return;
   // 세션에서 만든 속성은 세션에서 만든 세트만 가리킨다(원본은 새 번호를 모른다)
@@ -381,7 +382,7 @@ function removePset(ctx: Ctx, p: ExpressId, users: Users): void {
 }
 
 /** 지금 값이 넣은 값과 같은지(글자 꼴 — `1.50`과 `1.5`, 날 UTF-8과 \X2\ — 만 다르면 같다) */
-function sameValue(cur: StepValue | undefined, nominal: RawArg): boolean {
+export function sameValue(cur: StepValue | undefined, nominal: RawArg): boolean {
   return equal(cur, parseRaw(nominal));
 }
 
@@ -402,7 +403,7 @@ function kindOf(type: string): string {
 }
 
 /** 넣은 값 → 값이 든 속성마다의 글 */
-function rawValues(v: ModelView, { type, value, of, defined }: PropInput): RawArg[] {
+export function rawValues(v: ModelView, { type, value, of, defined }: PropInput): RawArg[] {
   if (of === 'table') return [type, defined!].map((t, at) => formatValue({ type: t, value: (value as (string | number)[]).filter((_, i) => i % 2 === at) }, v.schema));
   return (of === 'range' ? (value as (number | null)[]) : [value]).map((x) => formatValue({ type, value: x }, v.schema));
 }
@@ -429,7 +430,7 @@ function typedFor(v: ModelView, x: ExpressId, value: PropInput, next: Typed, sha
  * 이미 있는 속성 x에 적을 것. 넣을 수 없으면 EditError(값의 꼴이 다르거나, 열거 정의에 그 값이 없거나 단위가 다름).
  * 속성 칸에 보인 속성(own)은 사용자가 고른 형으로, 함께 고른 것은 제 형을 지킨다
  */
-function putFor(v: ModelView, x: ExpressId, own: boolean, value: PropInput, fresh: Put): Put {
+export function putFor(v: ModelView, x: ExpressId, own: boolean, value: PropInput, fresh: Put): Put {
   if (!v.isA(x, SHAPE[fresh.shape][0])) {
     if (fresh.shape === 'one') throw new EditError('prop.kind', `#${x} ${v.typeName(x)}는 값 하나짜리 속성이 아니라 고칠 수 없습니다`, x);
     throw new EditError('prop.kind', `#${x} ${v.typeName(x)}는 값의 종류가 달라 고칠 수 없습니다`, x);
@@ -527,7 +528,7 @@ function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
     const hs = groups.get(p)!;
     const had = propNamed(v, p, cmd.prop);
     // 고치지 않고 「적용」만 누른 값은 그대로 둔다 — 함께 쓰는 세트를 까닭 없이 베끼거나 원본 글자를 바꾸지 않게
-    if (had && (cells(put).every(([a, raw]) => sameValue(v.attr(had, a), raw)) || (many === 'enum' && sameChoice(v.attr(had, at), put.nominal[0]!))) && (!units || unitsAt(shape).every((a, i) => units[i] === (v.attrRaw(had, a) ?? '$')))) continue;
+    if (had && (shapeCells(put).every(([a, raw]) => sameValue(v.attr(had, a), raw)) || (many === 'enum' && sameChoice(v.attr(had, at), put.nominal[0]!))) && (!units || unitsAt(shape).every((a, i) => units[i] === (v.attrRaw(had, a) ?? '$')))) continue;
     const users = psetUsers(ctx, p);
     if (!coveredBy(users, hs)) {
       detach(ctx, hs, p, users, clonePset(ctx, p, { kind: 'set', ...put }));
@@ -545,7 +546,7 @@ function setProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setProp' }>): void {
       ctx.b.setAttr(p, 'HasProperties', refListRaw(props.map((q) => (q === x ? x2 : q))));
     } else {
       const own = units ?? unitsFor(v, x, put, shape);
-      for (const [a, raw] of cells(put)) ctx.b.setAttr(x, a, raw);
+      for (const [a, raw] of shapeCells(put)) ctx.b.setAttr(x, a, raw);
       unitsAt(shape).forEach((a, i) => ctx.b.setAttr(x, a, own[i]!));
     }
   }
@@ -582,12 +583,12 @@ function deleteProp(ctx: Ctx, cmd: Extract<EditCommand, { c: 'deleteProp' }>): v
   }
 }
 
-const STRING_ATTRS = new Set(['Name', 'Description', 'ObjectType', 'Tag', 'LongName']);
+export const STRING_ATTRS = new Set(['Name', 'Description', 'ObjectType', 'Tag', 'LongName']);
 /** 스키마에서 Name은 선택 속성이지만 WHERE 규칙이 꼭 있어야 한다고 적은 것(IfcProject HasName · IfcTypeObject NameRequired · IfcBuildingElementProxy HasObjectName) */
 const NAMED = ['IFCPROJECT', 'IFCTYPEOBJECT', 'IFCBUILDINGELEMENTPROXY'];
 
 /** 비우면 WHERE 규칙에 어긋나는 글자 속성인지: 위의 이름, PredefinedType이 USERDEFINED인 요소의 ObjectType(그 종류를 적는 자리) */
-function needed(v: ModelView, id: ExpressId, attr: string): boolean {
+export function needed(v: ModelView, id: ExpressId, attr: string): boolean {
   if (attr === 'Name') return NAMED.some((t) => v.isA(id, t));
   const kind = attr === 'ObjectType' ? v.attr(id, 'PredefinedType') : undefined;
   return kind instanceof StepEnum && kind.value === 'USERDEFINED';
@@ -620,14 +621,14 @@ function setAttr(ctx: Ctx, cmd: Extract<EditCommand, { c: 'setAttr' }>): void {
   if (ctx.refused.length === targets.length) throw ctx.refused[0]!.e;
 }
 
-function idAttrName(ctx: Ctx): string {
+export function idAttrName(ctx: Ctx): string {
   // IFC2X3 IfcExternalReference.ItemReference → IFC4부터 Identification
   const s = ctx.b.schema;
   const c = s.code('IFCCLASSIFICATIONREFERENCE');
   return c >= 0 && s.attrIndex(c, 'Identification') >= 0 ? 'Identification' : 'ItemReference';
 }
 
-function findClassification(v: ModelView, system: { name: string; edition?: string }): ExpressId {
+export function findClassification(v: ModelView, system: { name: string; edition?: string }): ExpressId {
   for (const c of v.idsOf('IFCCLASSIFICATION')) {
     if (textOf(v.attr(c, 'Name')) !== system.name) continue;
     if (system.edition != null && textOf(v.attr(c, 'Edition')) !== system.edition) continue;
@@ -652,6 +653,36 @@ function optOrEmpty(ctx: Ctx, type: string, attr: string, s: string | undefined)
   return i >= 0 && !sc.table.attrs[c]![i]!.optional ? "''" : '$';
 }
 
+/** 분류 체계를 찾거나 새로 만든다 */
+function classificationFor(ctx: Ctx, sys: { name: string; edition?: string; source?: string }): ExpressId {
+  const { b, v } = ctx;
+  return (
+    findClassification(v, sys) ||
+    b.create(
+      'IFCCLASSIFICATION',
+      buildArgs(b.schema, 'IFCCLASSIFICATION', {
+        Source: optOrEmpty(ctx, 'IFCCLASSIFICATION', 'Source', sys.source),
+        Edition: optOrEmpty(ctx, 'IFCCLASSIFICATION', 'Edition', sys.edition),
+        Name: strRaw(sys.name),
+      }),
+    )
+  );
+}
+/** 체계에 코드의 참조를 새로 만든다 */
+export function buildClassReference(ctx: Ctx, sys: { name: string; edition?: string; source?: string }, ref: { identification: string; name?: string; location?: string }): ExpressId {
+  const { b } = ctx;
+  const cls = classificationFor(ctx, sys);
+  return b.create(
+    'IFCCLASSIFICATIONREFERENCE',
+    buildArgs(b.schema, 'IFCCLASSIFICATIONREFERENCE', {
+      Location: optStrRaw(ref.location),
+      [idAttrName(ctx)]: strRaw(ref.identification),
+      Name: optStrRaw(ref.name),
+      ReferencedSource: refRaw(cls),
+    }),
+  );
+}
+
 function classify(ctx: Ctx, cmd: Extract<EditCommand, { c: 'classify' }>): void {
   const { b, v } = ctx;
   const sys = cmd.system;
@@ -663,30 +694,9 @@ function classify(ctx: Ctx, cmd: Extract<EditCommand, { c: 'classify' }>): void 
     if (!v.has(t)) throw new EditError('target.missing', `#${t} 개체가 없습니다`, t);
     if (!v.isA(t, 'IFCROOT')) throw new EditError('target.kind', `#${t} ${v.typeName(t)}는 분류할 수 없습니다`, t);
   }
-  let cls = findClassification(v, sys);
-  if (!cls) {
-    cls = b.create(
-      'IFCCLASSIFICATION',
-      buildArgs(b.schema, 'IFCCLASSIFICATION', {
-        Source: optOrEmpty(ctx, 'IFCCLASSIFICATION', 'Source', sys.source),
-        Edition: optOrEmpty(ctx, 'IFCCLASSIFICATION', 'Edition', sys.edition),
-        Name: strRaw(sys.name),
-      }),
-    );
-  }
+  const cls = classificationFor(ctx, sys);
   const same = findReferences(ctx, cls, cmd.ref.identification);
-  let ref = same[0] ?? 0;
-  if (!ref) {
-    ref = b.create(
-      'IFCCLASSIFICATIONREFERENCE',
-      buildArgs(b.schema, 'IFCCLASSIFICATIONREFERENCE', {
-        Location: optStrRaw(cmd.ref.location),
-        [idAttrName(ctx)]: strRaw(cmd.ref.identification),
-        Name: optStrRaw(cmd.ref.name),
-        ReferencedSource: refRaw(cls),
-      }),
-    );
-  }
+  const ref = same[0] ?? buildClassReference(ctx, sys, cmd.ref);
   const relsOf = (x: ExpressId): ExpressId[] => v.relationsOf(x, REL_CLASS).filter((r) => refOf(v.attr(r, 'RelatingClassification')) === x);
   const rels = relsOf(ref);
   // 코드가 같은 다른 참조로 이미 붙은 요소도 다시 붙이지 않는다(35차 — 전에는 첫 참조만 봐서 같은 분류가 두 번 붙었다)
@@ -750,6 +760,8 @@ function labelOf(cmd: EditCommand): string {
       return '분류 해제';
     case 'schedule':
       return '공정표 적기';
+    case 'cells':
+      return '속성 표 넣기';
   }
 }
 
@@ -774,6 +786,9 @@ export function buildTransaction(b: TxBuilder, oh: OwnerHistories, cmd: EditComm
       break;
     case 'schedule':
       writeTasks(b, oh, cmd);
+      break;
+    case 'cells':
+      writeCells(ctx, cmd.changes);
       break;
     default:
       throw new EditError('command.unknown', `알 수 없는 편집 명령입니다: ${(cmd as { c?: string }).c}`);

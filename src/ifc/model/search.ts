@@ -46,8 +46,10 @@ function typed(v: string | number | boolean | undefined): Typed | undefined {
   if (typeof v === 'number') return { n: v, unit: '' };
   if (typeof v !== 'string') return undefined;
   // 쉼표가 든 수(「1,200」)는 앞의 1만 읽지 않는다(26차 — 화면이 읽어 수로 넘긴다)
-  const m = /^([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)(?![\d.]*,\d)(.*)$/s.exec(v.trim());
-  return m ? { n: Number(m[1]), unit: m[2]!.trim() } : undefined;
+  const s = v.trim();
+  const m = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?/.exec(s);
+  const rest = m && s.slice(m[0].length);
+  return m && !/^[\d.]*,\d/.test(rest!) ? { n: Number(m[0]), unit: rest!.trim() } : undefined;
 }
 
 function approxEq(a: number, b: number): boolean {

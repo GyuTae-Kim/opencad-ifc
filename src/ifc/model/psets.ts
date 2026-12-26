@@ -675,7 +675,7 @@ function readMaterial(store: EntityStore, id: ExpressId, units: ModelUnits): Mat
 // ── 분류 ──
 
 /** 분류 체계 이름: ReferencedSource를 거슬러 IfcClassification.Name까지(IFC4는 참조가 층층이 걸릴 수 있다) */
-function classificationSystem(store: EntityStore, id: ExpressId): string {
+export function classificationSystem(store: EntityStore, id: ExpressId): string {
   let cur = id;
   for (let guard = 0; guard < 16 && cur; guard++) {
     if (isA(store, cur, 'IfcClassification')) return str(attr(store, cur, 'Name'));
@@ -830,6 +830,8 @@ const STANDARD_TYPES: Record<string, string> = {
 function standardType(set: string, prop: string): string | undefined {
   return STANDARD_SETS.test(set) ? Object.keys(STANDARD_TYPES).find((t) => STANDARD_TYPES[t]!.split(' ').includes(prop.toLowerCase())) : undefined;
 }
+/** 값이 하나도 적히지 않은 속성에 어울리는 형: 파일의 같은 이름의 속성이 쓴 것, 없으면 표준 세트의 것. 모르면 undefined */
+export const guessType = (store: EntityStore, set: string, prop: string): string | undefined => likelyType(store, set, prop) ?? standardType(set, prop);
 
 /** 요소에 붙은 세트와, 형식에서 물려받은 세트(hide — 같은 이름의 요소 세트가 덮은 속성, 소문자) */
 export function effectiveSets(store: EntityStore, id: ExpressId, type: ExpressId): { set: ParsedSet; source: 'occurrence' | 'type'; hide?: Set<string> }[] {
@@ -879,7 +881,7 @@ export function elementInfo(store: EntityStore, id: ExpressId, units: ModelUnits
   // 값이 빈 속성은 형도 적혀 있지 않다. 고칠 때 쓸 형을 같은 파일에서 찾고, 없거나 갈리면 표준 세트의 형으로 둔다
   for (const v of views)
     v.props = v.props.map((p) => {
-      const likely = p.editable && p.value.k === 'none' && !p.valueType ? (likelyType(store, v.name, p.name) ?? standardType(v.name, p.name)) : undefined;
+      const likely = p.editable && p.value.k === 'none' && !p.valueType ? guessType(store, v.name, p.name) : undefined;
       if (!likely) return p;
       const likelyUnit = unitForMeasure(units, likely)?.symbol;
       return likelyUnit ? { ...p, likely, likelyUnit } : { ...p, likely };

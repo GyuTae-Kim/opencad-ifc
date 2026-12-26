@@ -15,6 +15,8 @@
  * - 빠르기: 삼각형·모서리를 크기에 맞는 눈금의 격자(Levels)에 가까운 차례로 넣고, 모서리마다 지나는 칸들의 목록을 앞에 있는 것부터 한데 훑어 다 가려지면 바로 그친다
  *   (건물 안쪽 모서리는 앞 벽 몇 장에서 끝난다). 이웃한 모서리는 대개 같은 면이 가리므로 직전에 가린 삼각형부터 본다. 크기로 자르지 않고(수 한도 없음),
  *   큰 모형에서 화면이 멈추지 않게 beyondSteps를 조금씩 돌릴 수 있다(dxf.ts cutDxf).
+ * - 입면도(opts.facade)에서는 보이는 선을 윤곽과 그 밖으로 가른다(105차 — PlanLine.rim): 선에서 0.5 mm 옆으로 나란히 옮긴 선을 어느 삼각형도(깊이와 상관없이) 덮지 않는 구간이 윤곽이다. 건물 뒤가 트인 데는 안쪽의 구멍도 윤곽이다.
+ *   일의 양: 보이는 선마다 그 칸의 삼각형의 수 × 2. 건물 속의 선은 대개 삼각형 하나가 다 덮어 바로 그친다
  * - 허용 오차 EPS 0.1 mm: 그보다 덜 뒤에 있는 선은 가려진 것으로 보지 않고(같은 면 위의 선), 그 안에 나란히 겹친 선은 한 선으로 본다.
  *   경계는 허용 오차만큼 넓혀 판단하되 끊는 자리는 넓히지 않은 교점이라 도면 좌표가 0.1 mm씩 어긋나지 않는다.
  */
@@ -40,9 +42,12 @@ import {
   type CutOptions,
   type Paced,
   type PlanCut,
+  type PlanLine,
 } from './plancut';
 
 const EPS = 1e-4;
+/** 윤곽인지 보려고 선에서 옆으로 비키는 거리(m) */
+const ASIDE = 5e-4;
 /** 특징 모서리가 되는 꺾임(40°)의 cos */
 const CREASE = Math.cos((40 * Math.PI) / 180);
 
@@ -554,12 +559,65 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
   /** 앞 모서리들을 가린 삼각형(앞에서 센 자리, 최근 것부터) */
   const recent: number[] = [];
   let raw: number[] = [];
+  let rims: number[] = [];
   const flush = (el: number): void => {
-    if (!raw.length) return;
-    const tol = joinTol(raw) / k;
-    const list = joinSegments(drawn(raw), tol);
+    if (!raw.length && !rims.length) return;
+    const tol = joinTol([...raw, ...rims]) / k;
+    const list = [...joinSegments(drawn(raw), tol), ...joinSegments(drawn(rims), tol).map((l): PlanLine => ({ ...l, rim: true }))];
     if (list.length) beyond.push({ id: elements[el]!.id, layer: elements[el]!.layer, lines: list });
     raw = [];
+    rims = [];
+  };
+  /** 바로 앞에서 토막을 통째로 덮은 삼각형 */
+  let whole = -1;
+  /** 토막에서 어느 삼각형도 덮지 않는 구간들(비) */
+  const bareOn = (u0: number, v0: number, u1: number, v1: number): [number, number][] => {
+    const spans: [number, number][] = [];
+    const over = (r: number): boolean => {
+      const w = front[r]! * TRI;
+      a = 0;
+      b = 1;
+      for (let e = 0; e < 3; e++) {
+        const p = w + e * 2, q = w + ((e + 1) % 3) * 2;
+        const eu = tris[q]! - tris[p]!, ev = tris[q + 1]! - tris[p + 1]!;
+        const l = Math.hypot(eu, ev);
+        if (!narrow((eu * (v0 - tris[p + 1]!) - ev * (u0 - tris[p]!)) / l, (eu * (v1 - tris[p + 1]!) - ev * (u1 - tris[p]!)) / l, -EPS)) return false;
+      }
+      if (a > 0 || b < 1) return spans.push([a, b]), false;
+      whole = r;
+      return true;
+    };
+    if (whole >= 0 && over(whole)) return [];
+    spans.length = 0;
+    lists.length = 0;
+    // 격자는 선들의 상자까지다. 그 밖으로 0.5 mm 나간 토막은 가의 칸을 본다
+    const [x, y] = [(v: number): number => Math.max(box[0], Math.min(box[2], v)), (v: number): number => Math.max(box[1], Math.min(box[3], v))];
+    walls.along(x(u0), y(v0), x(u1), y(v1), lists);
+    let all = false;
+    ascending(lists, (r) => (all = over(r)));
+    if (all) return [];
+    const least = (4 * ASIDE) / Math.hypot(u1 - u0, v1 - v0);
+    const out: [number, number][] = [];
+    let at = 0;
+    for (const [s, t] of [...spans.sort((p, q) => p[0] - q[0]), [1, 1] as [number, number]]) {
+      if (s - at > least) out.push([at < least ? 0 : at, s > 1 - least ? 1 : s]);
+      at = Math.max(at, t);
+    }
+    return out;
+  };
+  /** 보이는 토막 하나를 윤곽과 그 밖으로 갈라 담는다 */
+  const sort = (u0: number, v0: number, u1: number, v1: number): void => {
+    if (!opts.facade) return void raw.push(u0, v0, u1, v1);
+    const [du, dv] = [u1 - u0, v1 - v0];
+    const l = Math.hypot(du, dv);
+    const [nu, nv] = [(-dv / l) * ASIDE, (du / l) * ASIDE];
+    const cut = (s: number, t: number, to: number[]): void => void to.push(s ? u0 + du * s : u0, s ? v0 + dv * s : v0, t < 1 ? u0 + du * t : u1, t < 1 ? v0 + dv * t : v1);
+    let at = 0;
+    for (const [s, t] of [...[1, -1].flatMap((n) => bareOn(u0 + nu * n, v0 + nv * n, u1 + nu * n, v1 + nv * n)).sort((p, q) => p[0] - q[0]), [1, 1] as const]) {
+      if (s > at) cut(at, s, raw);
+      if (t > Math.max(at, s)) cut(Math.max(at, s), t, rims);
+      at = Math.max(at, t);
+    }
   };
   let current = -1;
   for (let i = 0; i < segs.length; i += SEG) {
@@ -660,7 +718,7 @@ export function* beyondSteps(elements: readonly CutElement[], opts: CutOptions, 
     });
     for (let j = 0; j < see.length; j += 2) {
       const a = see[j]!, b = see[j + 1]!;
-      raw.push(a === 0 ? u0 : u0 + du * a, a === 0 ? v0 : v0 + dv * a, b === 1 ? u1 : u0 + du * b, b === 1 ? v1 : v0 + dv * b);
+      sort(a === 0 ? u0 : u0 + du * a, a === 0 ? v0 : v0 + dv * a, b === 1 ? u1 : u0 + du * b, b === 1 ? v1 : v0 + dv * b);
     }
   }
   if (current >= 0) flush(current);

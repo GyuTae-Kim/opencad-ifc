@@ -4,7 +4,8 @@
  * 재는 셈은 roomdims.test.ts와 ducttags.test.ts, 겉선은 ceiling.test.ts, 종류를 묶는 것은 joinery.test.ts
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { AREAS_HINT, BILL_HINT, CEILING_HINT, CHECKS_HINT, DECK_MARKS_HINT, DECKS_HINT, FRAME_MARKS_HINT, FRAMES_HINT, HOLES_HINT, IfcApp, INSIDE_HINT, INTERIOR_MARKS_HINT, INTERIORS_HINT, JOINERY_HINT, MARKS_HINT, MOLDS_HINT, readBytes, ROOMS_HINT, SERVICES_HINT, SET_HINT, SIDES_HINT, STAIRS_HINT, TAGS_HINT, WALKS_HINT, WALL_MARKS_HINT, WALLS_HINT } from '../../src/app/app';
+import { IfcApp, readBytes } from '../../src/app/app';
+import { AREAS_HINT, BILL_HINT, CEILING_HINT, CHECKS_HINT, DECK_MARKS_HINT, DECKS_HINT, FRAME_MARKS_HINT, FRAMES_HINT, HOLES_HINT, INSIDE_HINT, INTERIOR_MARKS_HINT, INTERIORS_HINT, JOINERY_HINT, MARKS_HINT, MOLDS_HINT, ROOMS_HINT, SERVICES_HINT, SET_HINT, SIDES_HINT, STAIRS_HINT, TAGS_HINT, WALKS_HINT, WALL_MARKS_HINT, WALLS_HINT } from '../../src/app/hints';
 import { CEILING_TIP, CHANGE_LAYERS, PLAN_DXF_EMPTY } from '../../src/app/dxf';
 import { ModelClient } from '../../src/app/client';
 import { closeMenu } from '../../src/app/menu';

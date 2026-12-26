@@ -66,6 +66,8 @@ const BY = 0.3;
 const PROUD = 2e-3;
 /** 같은 자리로 보는 차이, 가려진 선을 셈할 때 문과 창을 보는 깊이(m) */
 const SAME = 3e-3;
+/** 옮기면 없어질 수 있는 좁은 면(m): 벽면이 어긋난 만큼의 턱 */
+const OFFSET = 0.1;
 const DEEP = 0.9;
 /** 방을 두르거나 그리지 않는 것. 벽과 바닥은 윤곽이 말한다 */
 const SHELL = /^Ifc(Wall|Slab|Roof|CurtainWall|Plate|Door|Window|Space|SpatialZone|External|Opening|Voiding|Virtual|Annotation|Grid|Site|Geographic|Footing|Pile|Reinforc|Tendon)/;
@@ -133,7 +135,7 @@ function cornersAt(p: P2, { n, low, high }: Pick<Piece, 'n' | 'low' | 'high'>, a
 }
 const endOf = ({ r, n, raw, from, to }: Piece, right: boolean): P2 => ((x) => [r[0] * x + n[0] * raw, r[1] * x + n[1] * raw])(right ? to : from);
 
-/** 면을 벽면으로 옮긴 만큼 귀도 옮긴다: 옮긴 두 직선이 만나는 점 */
+/** 면을 벽면으로 옮긴 만큼 귀도 옮긴다: 옮긴 두 직선이 만나는 점. 옮긴 뒤에 왼쪽과 오른쪽이 뒤바뀐 면이 있으면 벽면을 잘못 찾은 것이라, 그 방은 파일의 윤곽 그대로 둔다(105차) */
 function settle(all: readonly Piece[]): void {
   for (const p of all)
     for (const right of [false, true]) {
@@ -146,6 +148,7 @@ function settle(all: readonly Piece[]): void {
       // 거의 나란한 두 면의 귀는 멀리 달아난다
       if (Math.abs(x - (right ? p.to : p.from)) < 0.7) right ? (p.b = x) : (p.a = x);
     }
+  if (all.some((p) => p.to - p.from > OFFSET && !(p.b > p.a))) for (const p of all) [p.a, p.b, p.at] = [p.from, p.to, p.raw];
 }
 
 /** 방 안에서 이어진 토막들을 왼쪽부터. 같은 쪽을 보는 것과, 조금씩 꺾이며 넷 넘게 이어진 것(둥근 벽) */

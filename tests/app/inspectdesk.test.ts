@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /** 현장 점검의 창과 막대(103차 — inspectdlg.ts · inspectbar.ts): 진짜 모델 워커로 손으로 적은 집을 열고, 틀을 만들고, 모형에서 눌러 적고, 되돌리고, 표시를 합치고, 이슈로 보낸다. 셈은 inspect.test.ts */
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { IfcApp, INSPECT_HINT, readBytes } from '../../src/app/app';
+import { IfcApp, readBytes } from '../../src/app/app';
+import { INSPECT_HINT } from '../../src/app/hints';
 import type { Mark } from '../../src/app/inspectbook';
 import { packMarks } from '../../src/app/inspectfile';
 import { closeMenu } from '../../src/app/menu';

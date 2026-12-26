@@ -153,7 +153,7 @@ function toNumber(v: string | number | boolean, type: string): number {
     if (Number.isFinite(v)) return v;
   } else if (typeof v === 'string') {
     const s = v.trim();
-    if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s)) return Number(s);
+    if (/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(s)) return Number(s);
   }
   throw new EditError('value.number', `${type}에 넣을 수 없는 수입니다: ${fileValue(String(v))}`);
 }

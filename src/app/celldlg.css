@@ -1,0 +1,71 @@
+/* 속성 표를 내고 넣는 창(105차 — celldlg.ts) */
+.cell-dlg .tab-panel {
+  position: static;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding-top: 8px;
+}
+.cell-dlg .tab-panel[hidden] {
+  display: none;
+}
+.cell-dlg .acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.cell-dlg .acts input[type='text'] {
+  flex: 1 1 10em;
+  min-width: 0;
+}
+.cell-dlg .cell-sets {
+  display: grid;
+  gap: 4px;
+  max-height: 34vh;
+  overflow: auto;
+}
+.cell-dlg .cell-sets summary {
+  overflow-wrap: anywhere;
+}
+.sheet-dlg.cell-dlg .told {
+  min-height: 0;
+}
+.cell-dlg .told p,
+.cell-dlg .checks .hint {
+  overflow-wrap: anywhere;
+}
+.cell-dlg .checks {
+  display: grid;
+  gap: 2px 0;
+}
+.cell-dlg .cell-views [aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.cell-dlg .cell-list {
+  height: 38vh;
+  min-height: 140px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+/* 줄의 높이는 celldlg.ts ROW와 같다 */
+.cell-dlg .cell-row {
+  height: 46px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.cell-dlg .cell-row > div {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cell-dlg .cell-of {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.cell-dlg .cell-why,
+.cell-dlg .warn-text {
+  color: var(--warn);
+}

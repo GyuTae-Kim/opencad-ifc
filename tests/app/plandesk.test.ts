@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /** 공정표의 창과 날짜 막대(102차 — plandlg.ts · planbar.ts): 진짜 모델 워커로 손으로 적은 집을 열고, 틀을 만들어 날을 넣고, CSV를 읽고, 날마다 모형에 보이는 것을 본다. 셈은 plans.test.ts, 날과 표 읽기는 plandays.test.ts */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { IfcApp, PLAN_HINT, readBytes } from '../../src/app/app';
+import { IfcApp, readBytes } from '../../src/app/app';
+import { PLAN_HINT } from '../../src/app/hints';
 import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
 import { asViewer, client, file, Seen3d, utf8, type Part } from './house';

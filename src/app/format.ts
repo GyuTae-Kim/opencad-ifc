@@ -35,7 +35,8 @@ export interface NumberText {
   note?: string;
 }
 
-const PLAIN_NUMBER = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i;
+// 숫자가 이어진 데를 두 조각이 나눠 가질 수 있게 쓰지 않는다(105차): 그런 식은 잘못 붙여 넣은 긴 글에서 길이의 제곱으로 되돌아가 화면이 멈춘다
+const PLAIN_NUMBER = /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[-+]?\d+)?$/i;
 
 /**
  * 사람이 넣은 수 글 읽기(속성 고치기·섹션 박스 범위·검색의 크기 비교가 함께 쓴다). 화면이 스스로 보이는 꼴(fmtNum·String — 다섯 언어 모두 소수점은 마침표,
@@ -68,7 +69,7 @@ export function readNumber(text: string, unit = ''): NumberText {
     const v = Number(s.replace(/,/g, ''));
     return { v, note: `쉼표를 천 단위로 읽음: ${v}` };
   }
-  if (!/^[-+]?[\d.,]*\d[\d.,]*$/.test(s)) return { note: '수를 넣어 주세요' };
+  if (!/^[-+]?[.,]*\d[\d.,]*$/.test(s)) return { note: '수를 넣어 주세요' };
   return { note: decimalComma ? '소수점은 쉼표나 마침표 하나로 넣어 주세요(예: 1200,5)' : '쉼표는 천 단위에만 쓰고 소수점은 마침표로 넣어 주세요(예: 1,200.5)' };
 }
 

@@ -115,7 +115,7 @@ export function above(ground: readonly (readonly number[])[], lines: readonly Pl
       }
       if (hid.length) whole = false;
     }
-    return whole ? [l] : parts.map((points) => ({ points, closed: false }));
+    return whole ? [l] : parts.map((points) => ({ points, closed: false, ...(l.rim ? { rim: l.rim } : {}) }));
   });
 }
 

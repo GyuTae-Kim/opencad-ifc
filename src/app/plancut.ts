@@ -98,6 +98,8 @@ export function drawingSign(o: CutOptions): 1 | -1 {
 export interface PlanLine {
   points: number[];
   closed: boolean;
+  /** 입면도의 윤곽(105차): 한쪽 옆에 아무것도 없는 데를 지나는 선 */
+  rim?: true;
 }
 
 export interface PlanCut {

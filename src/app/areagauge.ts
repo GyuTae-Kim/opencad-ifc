@@ -133,6 +133,9 @@ const corners = ({ u, box: [a, b, c, d] }: { u: P2; box: readonly [number, numbe
 interface Piece {
   a: [P2, P2];
   b: [P2, P2];
+  /** 바깥 면이 정말 시작하고 끝나는 데: 뺀 약한 것까지(105차 — 창과 귀 사이의 좁은 벽이 빠지면 귀가 창 너머로 멀어 보였다) */
+  from: P2;
+  till: P2;
   weak: boolean;
   bent: boolean;
   /** 앞의 벽면과의 사이에 있던 것들 */
@@ -236,7 +239,8 @@ function piecesOn(loop: readonly number[], walls: Probe, fills: Probe, inside: (
       };
       const { from, to, t } = best;
       const sunk = !hall(along(o, m, t + SWELL + 2e-3));
-      out.push({ a: [on(from, s0), on(from, s1)], b: [on(to, s0), on(to, s1)], weak: sunk || Math.abs(cross(from.n, to.n)) > LEVEL, bent: from.bent || to.bent, before });
+      const a_: [P2, P2] = [on(from, s0), on(from, s1)];
+      out.push({ a: a_, b: [on(to, s0), on(to, s1)], from: a_[0], till: a_[1], weak: sunk || Math.abs(cross(from.n, to.n)) > LEVEL, bent: from.bent || to.bent, before });
       before = [];
     }
   });
@@ -250,7 +254,7 @@ function joined(list: readonly Piece[]): Piece[] {
   const size = ({ a: [p, q] }: Piece): number => Math.hypot(q[0] - p[0], q[1] - p[1]);
   const flush = (x: Piece, y: Piece): boolean => ([[x.a, y.a], [x.b, y.b]] as const).every(([p, q]) => dot(sub(p[1], p[0]), sub(q[1], q[0])) > 0 && (size(x) > size(y) ? q.every((v) => Math.abs(offLine(p, v)) < SAME) : p.every((v) => Math.abs(offLine(q, v)) < SAME)));
   const outer = (x: Piece, y: Piece): boolean => dot(sub(x.a[1], x.a[0]), sub(y.a[1], y.a[0])) > 0 && (size(x) > size(y) ? y.a.every((v) => Math.abs(offLine(x.a, v)) < SAME) : x.a.every((v) => Math.abs(offLine(y.a, v)) < SAME));
-  const add = (x: Piece, y: Piece): Piece => ({ ...x, a: [x.a[0], y.a[1]], b: [x.b[0], y.b[1]], weak: x.weak && y.weak });
+  const add = (x: Piece, y: Piece): Piece => ({ ...x, a: [x.a[0], y.a[1]], b: [x.b[0], y.b[1]], till: y.till, weak: x.weak && y.weak });
   const merged = (all: readonly Piece[]): Piece[] => {
     const out: Piece[] = [];
     for (const x of all) {
@@ -268,16 +272,26 @@ function joined(list: readonly Piece[]): Piece[] {
   const plain: Piece[] = [];
   let left: Blank[] = [];
   // 같은 벽면에 바로 본 것이 있으면 약한 것은 뺀다
-  const firm = (i: number, step: 1 | -1): boolean => {
+  const firm = (i: number, step: 1 | -1): Piece | null => {
     for (let k = 1; k < all.length; k++) {
       const y = all.at((i + step * k) % all.length)!;
-      if (!outer(all[i]!, y)) return false;
-      if (!y.weak) return true;
+      if (!outer(all[i]!, y)) return null;
+      if (!y.weak) return y;
     }
-    return false;
+    return null;
   };
+  const gone = new Set<number>();
+  for (const step of [-1, 1] as const)
+    for (let n = 0; n < all.length; n++) {
+      const i = step < 0 ? n : all.length - 1 - n;
+      const y = all[i]!.weak ? firm(i, step) : null;
+      if (!y) continue;
+      gone.add(i);
+      if (step < 0) y.till = all[i]!.till;
+      else y.from = all[i]!.from;
+    }
   all.forEach((x, i) => {
-    if (x.weak && (firm(i, 1) || firm(i, -1))) return void left.push(...x.before);
+    if (gone.has(i)) return void left.push(...x.before);
     plain.push({ ...x, before: [...left, ...x.before] });
     left = [];
   });
@@ -298,7 +312,7 @@ function doorSide(x: Piece, y: Piece): Piece | null {
   const m: P2 = [0 - w[1], w[0]];
   const near = side.filter((b) => dot(unit(sub(b.q, b.p)), w) > 0.99);
   const deep = near.reduce((n, b) => (b.deep === undefined ? n : Math.max(n, b.deep + dot(sub(b.p, cap.p), m))), 0) || Math.hypot(x.b[1][0] - x.a[1][0], x.b[1][1] - x.a[1][1]);
-  return { a: [cap.p, cap.q], b: [along(cap.p, m, deep), along(cap.q, m, deep)], weak: false, bent: false, before: y.before };
+  return { a: [cap.p, cap.q], b: [along(cap.p, m, deep), along(cap.q, m, deep)], from: cap.p, till: cap.q, weak: false, bent: false, before: y.before };
 }
 
 /** 벽면들을 이어 재는 선 셋을. 이을 수 없으면 null */
@@ -312,7 +326,7 @@ function ringsOf(list: readonly Piece[]): [number[], number[], number[]] | null 
       const [u, v] = [unit(sub(p[1], p[0])), unit(sub(q[1], q[0]))];
       const X = meetOf(p[1], u, q[0], v);
       if (X) {
-        if (!level(u, v) && tooFar(X, p[1], q[0], y)) return null;
+        if (!level(u, v) && tooFar(X, f ? p[1] : x.till, f ? q[0] : y.from, y) && tooFar(X, x.till, y.from, y)) return null;
         out.push(...X);
         continue;
       }
@@ -346,18 +360,21 @@ export function patchesOf(loops: Loops): Patch[] {
 }
 
 type Roofed = (room: Segs, area: number) => Paced<boolean>;
-/** 이은 덩어리들에서 건물마다의 바깥 고리와 안마당들. 방 속에 따로 선 덩어리(안마당을 두른 벽, 가운데의 계단실)는 그 건물의 것이고, 안마당 속에 선 것은 다른 건물이다 */
-function* housesOf(all: readonly Patch[], roofed: Roofed): Paced<{ outer: number[]; yards: number[][] }[]> {
-  interface Hall {
-    loop: number[];
-    kids: Mass[];
-    open: boolean;
-    room: boolean;
-  }
-  interface Mass {
-    outer: number[];
-    halls: Hall[];
-  }
+/** 덩어리의 구멍 하나와, 그 속에 바로 선 덩어리들 */
+interface Hall {
+  loop: number[];
+  kids: Mass[];
+  open: boolean;
+  room: boolean;
+}
+interface Mass {
+  outer: number[];
+  halls: Hall[];
+}
+/** 구멍의 넓이에서 그 속에 선 덩어리들을 뺀 것 */
+const sized = (h: Hall): number => 0 - loopArea(h.loop) - h.kids.reduce((s, k) => s + loopArea(k.outer), 0);
+/** 덩어리와 구멍을 품은 차례로. top은 어느 구멍에도 들지 않은 덩어리들 */
+function nested(all: readonly Patch[]): { top: Mass[]; halls: Hall[] } {
   const masses = all.map(({ loops: [outer, ...holes] }): Mass => ({ outer: outer!, halls: holes.map((loop) => ({ loop, kids: [], open: false, room: false })) }));
   const halls = masses.flatMap((m) => m.halls).sort((a, b) => loopArea(b.loop) - loopArea(a.loop));
   const seats = new Seats(halls.map((h) => boxOf(h.loop)));
@@ -369,9 +386,12 @@ function* housesOf(all: readonly Patch[], roofed: Roofed): Paced<{ outer: number
     own?.kids.push(m);
     return !own;
   });
-  const sized = (h: Hall): number => 0 - loopArea(h.loop) - h.kids.reduce((s, k) => s + loopArea(k.outer), 0);
+  return { top, halls };
+}
+/** 이은 덩어리들에서 건물마다의 바깥 고리와 안마당들. 방 속에 따로 선 덩어리(안마당을 두른 벽, 가운데의 계단실)는 그 건물의 것이고, 안마당 속에 선 것은 다른 건물이다 */
+function* housesOf(top: readonly Mass[], roofed: Roofed): Paced<{ outer: number[]; yards: number[][] }[]> {
   const out: { outer: number[]; yards: number[][] }[] = [];
-  const todo = top;
+  const todo = [...top];
   for (let m = todo.shift(); m; m = todo.shift()) {
     const own: Hall[] = [];
     const walk = (x: Mass): void => x.halls.forEach((h) => (own.push(h), h.kids.forEach(walk)));
@@ -432,10 +452,14 @@ export function* outlineFloor(all: readonly Body[], roofed: Roofed): Paced<Floor
   let [houses, yards, glassy, bent] = [0, 0, 0, false];
   let why: AreaWhy | undefined;
   const whole = loopsIn(rim);
-  // 켜 사이의 좁은 틈은 방이 아니다
-  const halls = new Cover(whole.flatMap((l) => ((s) => (loopArea(l) < 0 && (-2 * loopArea(l)) / lengthOf(s) > CAVITY ? s.map((_, i) => s[i - (i % 4) + ((i + 2) % 4)]!) : []))(segsOf(l))));
+  const nest = nested(patchesOf(whole));
+  // 켜 사이의 좁은 틈은 방이 아니다. 따로 선 두 겹의 사이는 바깥 겹의 구멍에서 안쪽 겹을 뺀 고리꼴이다(105차 — 전에는 그 구멍을 통째로 방으로 보아, 건물을 다 두른 틈에서 안쪽 면이 저를 지났다)
+  const halls = new Cover(nest.halls.flatMap((h) => {
+    const [own, kids] = [segsOf(h.loop), h.kids.flatMap((k) => segsOf(k.outer))];
+    return (2 * sized(h)) / (lengthOf(own) + lengthOf(kids)) > CAVITY ? [...own, ...kids].map((_, i, s) => s[i - (i % 4) + ((i + 2) % 4)]!) : [];
+  }));
   const hall = ([x, y]: P2): boolean => halls.has(x, y);
-  for (const { outer, yards: yard } of yield* housesOf(patchesOf(whole), roofed)) {
+  for (const { outer, yards: yard } of yield* housesOf(nest.top, roofed)) {
     yield;
     kept.push(outer);
     houses++;
@@ -486,7 +510,7 @@ const tooFar = (X: P2, p: P2, q: P2, { before }: Piece): boolean => (Math.hypot(
 function apart(x: Piece, y: Piece): boolean {
   const [u, v] = [x, y].map(({ a }) => unit(sub(a[1], a[0]))) as [P2, P2];
   const X = meetOf(x.a[1], u, y.a[0], v);
-  return X ? !level(u, v) && tooFar(X, x.a[1], y.a[0], y) : dot(u, v) < 0;
+  return X ? !level(u, v) && tooFar(X, x.till, y.from, y) : dot(u, v) < 0;
 }
 
 /** 벽에 못 미친 틈으로 보는 가장 깊은 데(m), 벽면이 바닥판의 변과 어긋난 각의 sin의 처음과 끝(0.1° · 5°), 그 각을 재는 벽면의 가장 짧은 길이(m) */
