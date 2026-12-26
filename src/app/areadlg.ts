@@ -53,10 +53,13 @@ export function areasMade(found: AreasFound | null, unit: ModelIndexData['length
 
 /** 방의 묶음을 이르는 말들(사전 열쇠) */
 const AREA_WORDS = { title: '방을 묶음으로 나누기', hint: '묶음마다 방 넓이의 합을 냅니다. 이름은 마음대로 정합니다. 묶음은 이 기기의 이 브라우저에만 저장하고, 같은 파일을 다시 열면 되살립니다.', name: '묶음의 이름', eg: '예: 전용, 공용' };
-/** 방을 묶음으로 나누는 칸: 방을 고르고 이름을 붙인다. 106차부터 방화구획도도 쓴다 */
-export function groupPanel(groups: RoomGroups, unit: { symbol: string; toSI: number }, redo: () => void, words: typeof AREA_WORDS = AREA_WORDS): HTMLElement {
-  const name = h('input', { type: 'text', 'aria-label': words.name, placeholder: words.eg, list: 'room-groups', autocomplete: 'off' });
-  const names = h('datalist', { id: 'room-groups' });
+/** list는 한 창에 이 칸이 둘일 때 갈라 부르는 이름, bad는 붙일 글이 틀렸으면 그 까닭(107차 — 방마다의 온도) */
+type GroupWords = Record<'title' | 'hint' | 'name' | 'eg', string> & { list?: string; bad?: (text: string) => string };
+/** 방을 묶음으로 나누는 칸: 방을 고르고 이름을 붙인다. 106차부터 방화구획도도, 107차부터 방마다의 온도와 환기 횟수도 쓴다 */
+export function groupPanel(groups: RoomGroups, unit: { symbol: string; toSI: number }, redo: () => void, words: GroupWords = AREA_WORDS): HTMLElement {
+  const id = words.list ?? 'room-groups';
+  const name = h('input', { type: 'text', 'aria-label': words.name, placeholder: words.eg, list: id, autocomplete: 'off' });
+  const names = h('datalist', { id });
   const seek = h('input', { type: 'text', 'aria-label': '방 찾기', placeholder: '방 찾기(층 · 번호 · 이름)', autocomplete: 'off' });
   const every = h('input', { type: 'checkbox' });
   const put = h('button', { type: 'button' }, '고른 방에 붙이기');
@@ -82,6 +85,9 @@ export function groupPanel(groups: RoomGroups, unit: { symbol: string; toSI: num
     drop.disabled = !rows.some((x) => x.box.checked && groups.of.has(x.r.id));
   };
   const give = (group: string): void => {
+    const bad = group ? (words.bad?.(group.trim()) ?? '') : '';
+    bad ? name.setAttribute('aria-invalid', 'true') : name.removeAttribute('aria-invalid');
+    if (bad) return void (told.textContent = bad);
     const ids = rows.filter((x) => x.box.checked).map((x) => x.r.id);
     const kept = groups.set(ids, group);
     for (const x of rows) x.box.checked = false;

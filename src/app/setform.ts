@@ -17,13 +17,14 @@ import { LIMITS, type Limits } from './stairlimits';
 import { safeLocalStorage } from './theme';
 import { checkSetOf, type CheckSet } from './checkbook';
 import { holeSetOf, type HoleSet } from './holebook';
+import { lossSetOf, type LossSet } from './lossbook';
 import { moldSetOf, type MoldSet } from './moldbook';
 import { walkSetOf, type WalkSet } from './walkbook';
 
 const KEY = 'opencad-ifc.sets';
 const VERSION = 1;
 const KIND = 'drawing-sets';
-export const WHICH: readonly Which[] = ['interiors', 'holes', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services', 'walks', 'checks', 'molds', 'plan', 'inspect', 'therm', 'fires'];
+export const WHICH: readonly Which[] = ['interiors', 'holes', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services', 'walks', 'checks', 'molds', 'plan', 'inspect', 'therm', 'fires', 'losses'];
 /** 켜고 끄는 것들과 화면의 이름 */
 export const TICKS = { sized: '치수', inside: '방 안 치수', layered: '켜 나눠 그리기', ceiling: '천장 설비', tags: '덕트·배관 크기와 높이', marks: '창호 번호', walls: '벽의 번호', frames: '기둥·보 번호', decks: '바닥·지붕·천장 번호', interiors: '전개도 표시', stairs: '계단 번호', ways: '나가는 길' } as const;
 export type Tick = keyof typeof TICKS;
@@ -77,6 +78,12 @@ export interface SetForm {
   /** 방화구획도에 넣은 값(106차) */
   fire?: FireSet;
   groups?: [spot: string, group: string][];
+  /** 열손실 표에 넣은 값과, 방에 붙인 온도와 환기 횟수(107차) */
+  loss?: LossSet;
+  temps?: [spot: string, group: string][];
+  airs?: [spot: string, group: string][];
+  /** 방화구획도의 방에 붙인 구획의 이름(107차) */
+  compartments?: [spot: string, group: string][];
 }
 
 const ALL: Pick<SetForm, 'plans' | 'sides' | 'cuts'> = { plans: 'all', sides: [0, 1, 2, 3], cuts: 'now' };
@@ -123,7 +130,9 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
   const own = Object.fromEntries(LIMITS.flatMap((k) => (real(limits?.[k]) && (limits[k] as number) > 0 ? [[k, limits[k]]] : []))) as Limits;
   const walk = walkSetOf(f.walk);
   const checks = checkSetOf(f.checks);
-  const groups = items(f.groups, (g): g is [string, string] => Array.isArray(g) && spot(g[0]) && text(g[1]) && !!g[1].trim());
+  const named = (l: unknown): [string, string][] => items(l, (g): g is [string, string] => Array.isArray(g) && spot(g[0]) && text(g[1]) && !!g[1].trim());
+  const [groups, compartments, temps, airs] = [named(f.groups), named(f.compartments), named(f.temps), named(f.airs)];
+  const loss = lossSetOf(f.loss);
   const drop = items(f.drop, (d): d is [Which, string[]] => Array.isArray(d) && WHICH.includes(d[0] as Which) && Array.isArray(d[1]) && d[1].every(text));
   const seq = items(f.seq, text);
   return {
@@ -146,6 +155,10 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
     ...(f.therm && typeof f.therm === 'object' ? { therm: thermSetOf(f.therm) } : {}),
     ...(f.fire && typeof f.fire === 'object' ? { fire: fireSetOf(f.fire) } : {}),
     ...(groups.length ? { groups } : {}),
+    ...(compartments.length ? { compartments } : {}),
+    ...(Object.keys(loss).length ? { loss } : {}),
+    ...(temps.length ? { temps } : {}),
+    ...(airs.length ? { airs } : {}),
   };
 }
 

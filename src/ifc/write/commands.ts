@@ -19,6 +19,7 @@ import type { OwnerHistories } from './ownerhistory';
 import { parseRaw, refOf, refsIn, refsOf, textOf } from './raw';
 import { writeCells } from './cellwrite';
 import { writeTasks } from './taskwrite';
+import { writeZones } from './zonewrite';
 import { buildArgs, type ModelView, type TxBuilder } from './view';
 
 export const REL_PROPS = 'IFCRELDEFINESBYPROPERTIES';
@@ -840,6 +841,8 @@ function labelOf(cmd: EditCommand): string {
       return '공정표 적기';
     case 'cells':
       return '속성 표 넣기';
+    case 'zones':
+      return '방화구획 적기';
   }
 }
 
@@ -867,6 +870,9 @@ export function buildTransaction(b: TxBuilder, oh: OwnerHistories, cmd: EditComm
       break;
     case 'cells':
       writeCells(ctx, cmd.changes);
+      break;
+    case 'zones':
+      writeZones(b, oh, cmd);
       break;
     default:
       throw new EditError('command.unknown', `알 수 없는 편집 명령입니다: ${(cmd as { c?: string }).c}`);

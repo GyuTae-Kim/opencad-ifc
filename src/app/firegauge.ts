@@ -9,6 +9,7 @@
  * - 뚫린 데는 구획이 다른 두 방의 사이에서만 찾는다. 밖으로 난 문과 창, 방으로 적히지 않은 데의 벽은 보지 않는다(그 길이를 준다)
  * - 양쪽이 같은 구획인 구획선은 닫히지 않은 것이다: 어디로 이어지는지 가장 적은 방을 지나는 길을 준다
  * - 벽의 위: 구획선의 벽마다 1 m까지의 사이로 그 위의 바닥판 · 지붕 · 보의 아랫면까지 잰다. 20 mm 넘게 못 미치면 닿지 않은 것이다. 위에 아무것도 없으면 모르는 것이다
+ * - 엇갈려 겹친 두 벽의 사이로 돌아 나가는 데(107차): 곧게 보면 어디서나 벽을 지나므로, 구획선을 따라 벽들을 뺀 띠를 두고 양쪽의 방이 그 띠에서 이어지는지 본다. 폭은 서로 떨어진 두 벽의 가장 가까운 사이다. 0.5 m 넘게 트였으면(문 없이 꺾어 드는 데) 두 방은 한 구획이다
  * - 결정(2026-12-26): 0.5 m · 0.5 m² · 0.1 m · 20 mm · 방과 방의 사이 1.2 m는 스스로 정했다
  * - 일의 양: 방의 변마다 그 곁의 것들의 귀의 수 × 그 곁의 것들의 변의 수. 위아래는 자리가 겹친 방의 짝마다 도형 한 번
  */
@@ -81,6 +82,8 @@ export interface Piece {
   to: P2;
   n: P2;
   long: number;
+  /** 두 방의 사이(m) */
+  deep: number;
   /** line은 구획선, plain은 등급이 없는 벽, post는 기둥뿐, leaf는 문이나 창뿐, open은 아무것도 없음 */
   is: 'line' | 'plain' | 'post' | 'leaf' | 'open';
   walls: ExpressId[];
@@ -327,13 +330,14 @@ export function* gaugeFire({ rooms, solids, holes }: FireWorld, rule: FireRule =
         if (last && last.b === b && last.is === is && last.walls.join() === ids.join() && Math.hypot(last.to[0] - go(s)[0], last.to[1] - go(s)[1]) < 2e-3) {
           last.to = go(t);
           last.long += t - s;
-        } else pieces.push((last = { a, b, from: go(s), to: go(t), n, long: t - s, is, walls: ids }));
+        } else pieces.push((last = { a, b, from: go(s), to: go(t), n, long: t - s, deep: Math.abs(far), is, walls: ids }));
       }
       if (blank > ALONG) unseen += blank;
     }
   }
 
   const links: Link[] = [];
+  const rounds: Round[] = [];
   const pairs = new Map<string, Piece[]>();
   for (const x of pieces) ((k) => pairs.get(k)?.push(x) ?? pairs.set(k, [x]))(`${x.a} ${x.b}`);
   for (const list of pairs.values()) {
@@ -341,6 +345,12 @@ export function* gaugeFire({ rooms, solids, holes }: FireWorld, rule: FireRule =
     const bare = list.filter((x) => x.is === 'plain');
     if (bare.reduce((s, x) => s + x.long, 0) > LEAST) links.push({ a, b, by: { is: 'bare', ids: [...new Set(bare.flatMap((x) => x.walls))] } });
     if (list.some((x) => x.is === 'open' && x.long >= GAP)) links.push({ a, b, by: { is: 'open', ids: [] } });
+    if (!list.some((x) => x.is === 'line')) continue;
+    yield;
+    const found = yield* roundsOf(list, stands.at(growBox(boxOf(list.flatMap((x) => [...x.from, ...x.to])), REACH)).map((k) => uprights[k]!).filter((w) => overlap(w, rooms[a]!) > 0.3 && overlap(w, rooms[b]!) > 0.3), (box) => seats.at(box).filter((j) => j !== a && j !== b && level(a, j)).flatMap((j) => plans[j]!.segs));
+    if (!found) return null;
+    rounds.push(...found);
+    if (found.some((x) => x.gap >= GAP)) links.push({ a, b, by: { is: 'open', ids: [] } });
   }
   /** 위아래: 겹친 데와 그 가운데 뚫린 데 */
   const wells: Breach[] = [];
@@ -403,10 +413,11 @@ export function* gaugeFire({ rooms, solids, holes }: FireWorld, rule: FireRule =
   const at = (x: Piece): P3 => [...mid(x), Math.max(rooms[x.a]!.lo, rooms[x.b]!.lo) + 1.2];
   const bodyOf = new Map(uprights.map((b) => [b.id, b]));
   const blind = new Set<ExpressId>();
+  const told = new Set(rounds.flatMap((x) => x.open));
   for (const list of pairs.values()) {
     const { a, b } = list[0]!;
     if (!parted(a, b)) continue;
-    for (const x of list) if (x.is === 'open' && x.long > 1e-3) breaches.push({ kind: x.long < GAP ? 'gap' : 'open', a, b, at: at(x), line: [x.from, x.to], ids: [], gap: x.long });
+    for (const x of list) if (x.is === 'open' && x.long > 1e-3 && !told.has(x)) breaches.push({ kind: x.long < GAP ? 'gap' : 'open', a, b, at: at(x), line: [x.from, x.to], ids: [], gap: x.long });
     const once = (is: Piece['is'], put: (x: Piece, wall: Body) => void): void => {
       const seen = new Map<ExpressId, Piece>();
       for (const x of list) if (x.is === is && (is === 'line' || x.long > 0.05)) for (const id of x.walls) if (!seen.has(id) || seen.get(id)!.long < x.long) seen.set(id, x);
@@ -426,6 +437,7 @@ export function* gaugeFire({ rooms, solids, holes }: FireWorld, rule: FireRule =
       for (const s of short) breaches.push({ kind: 'short', a, b, at: [...mid({ from: s.line[0], to: s.line[1] }), s.top], line: s.line, ids: s.ids, gap: s.gap });
     }
   }
+  for (const { a, b, gap, spot, line } of rounds) if (parted(a, b)) breaches.push({ kind: gap < GAP ? 'gap' : 'open', a, b, at: [...spot, Math.max(rooms[a]!.lo, rooms[b]!.lo) + 1.2], line, ids: [], gap });
   /** 자리의 양옆에서 가장 가까운 방 */
   const sides = (o: P2, n: P2, z: Span): [number, number] => {
     const [near, far] = [[-1, Infinity], [-1, Infinity]] as [P2, P2];
@@ -497,6 +509,97 @@ export function* gaugeFire({ rooms, solids, holes }: FireWorld, rule: FireRule =
     once.push(x);
   }
   return { parts, of, pieces, breaches: once.sort(order), loose: kept.sort(order), blind: [...blind], plates: [...bored].map((s) => s.id), unseen, prints: uprights.flatMap((b) => (b.kind === 'leaf' ? [] : [{ id: b.id, segs: b.print.segs, lo: b.lo, hi: b.hi }])) };
+}
+
+const growBox = ([x0, y0, x1, y1]: Box, by: number): Box => [x0 - by, y0 - by, x1 + by, y1 + by];
+/** 돌아 나가는 데 하나: 폭, 그 자리, 두 벽의 가장 가까운 두 점 */
+interface Round {
+  a: number;
+  b: number;
+  gap: number;
+  spot: P2;
+  line: [P2, P2];
+  /** 같은 데를 곧게 본 토막들: 방을 벽면에서 들여 그렸으면 그만큼 짧다 */
+  open: Piece[];
+}
+/** 두 도형의 가장 가까운 사이. 나란히 마주한 데면 그 가운데 */
+function between(p: Segs, q: Segs): { d: number; from: P2; to: P2 } {
+  let d = Infinity;
+  let met: [P2, P2][] = [];
+  const look = (points: Segs, lines: Segs, flip: boolean): void => {
+    for (let i = 0; i + 3 < points.length; i += 4)
+      for (let j = 0; j + 3 < lines.length; j += 4) {
+        const [x, y, ax, ay] = [points[i]!, points[i + 1]!, lines[j]!, lines[j + 1]!];
+        const [dx, dy] = [lines[j + 2]! - ax, lines[j + 3]! - ay];
+        const t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+        const on: P2 = [ax + dx * t, ay + dy * t];
+        const far = Math.hypot(x - on[0], y - on[1]);
+        if (far > d + SAME) continue;
+        if (far < d - SAME) met = [];
+        d = Math.min(d, far);
+        met.push(flip ? [on, [x, y]] : [[x, y], on]);
+      }
+  };
+  look(p, q, false);
+  look(q, p, true);
+  const mean = (k: 0 | 1): P2 => [0, 1].map((c) => met.reduce((s, m) => s + m[k][c]!, 0) / met.length) as P2;
+  return { d, from: mean(0), to: mean(1) };
+}
+/** 두 방 사이의 구획선에서 벽들의 사이로 돌아 나가는 데들. 서로 떨어진 두 벽이 없으면 도형을 셈하지 않는다. 셈하지 못했으면 null */
+function* roundsOf(list: readonly Piece[], near: readonly Body[], others: (box: Box) => Segs): Paced<Round[] | null> {
+  const slits: Round[] = [];
+  const { a, b } = list[0]!;
+  near.forEach((p, i) => {
+    for (const q of near.slice(i + 1)) {
+      const [m, n] = [growBox(p.print.box, REACH), q.print.box];
+      if (m[0] > n[2] || m[2] < n[0] || m[1] > n[3] || m[3] < n[1]) continue;
+      const { d, from, to } = between(p.print.segs, q.print.segs);
+      const spot: P2 = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+      if (d > 1e-3 && d < REACH && !near.some((w) => w.print.cover.has(...spot))) slits.push({ a, b, gap: d, spot, line: [from, to], open: [] });
+    }
+  });
+  if (!slits.length) return [];
+  const band: Segs = [];
+  const ends: [P2[], P2[]] = [[], []];
+  for (const x of list) {
+    const o: P2 = [(x.from[0] + x.to[0]) / 2, (x.from[1] + x.to[1]) / 2];
+    // 벽을 따라 지나는 자리의 그 벽은 넣지 않는다
+    const spans = near.flatMap((w) => w.print.along(o, x.n)).filter(([s, t]) => t > -x.deep / 2 - 0.25 && s < x.deep / 2 + 0.25 && s > -x.deep / 2 - ALONG && t < x.deep / 2 + ALONG);
+    const [lo, hi] = [Math.min(-x.deep / 2, least(spans.map((s) => s[0]))) - 0.02, Math.max(x.deep / 2, most(spans.map((s) => s[1]))) + 0.02];
+    const go = (s: number): P2 => [o[0] + x.n[0] * s, o[1] + x.n[1] * s];
+    // 트인 자리에서는 방이 틈 속까지 그려졌을 수 있어 어디부터가 방인지 모른다
+    if (spans.length) [lo, hi].forEach((s, k) => ((p) => !near.some((w) => w.print.cover.has(...p)) && ends[k as 0 | 1].push(p))(go(s)));
+    const u: P2 = [0 - x.n[1], x.n[0]];
+    const half = Math.hypot(x.to[0] - x.from[0], x.to[1] - x.from[1]) / 2 + 0.3;
+    segsOf(([[-half, lo - 0.1], [-half, hi + 0.1], [half, hi + 0.1], [half, lo - 0.1]] as const).flatMap(([s, t]) => [o[0] + u[0] * s + x.n[0] * t, o[1] + u[1] * s + x.n[1] * t]), band);
+  }
+  const [walls, rest] = [near.flatMap((w) => w.print.segs), others(boxOf(band))];
+  /** 벽들과 막은 데(plugs)를 뺀 띠의 덩어리들 가운데 두 쪽의 점이 함께 든 것들 */
+  const joined = function* (plugs: Segs, [low, high]: readonly [P2[], P2[]]): Paced<((p: P2) => boolean)[] | null> {
+    const free = yield* outlineOf([band, [...walls, ...plugs], rest], (has) => has(0) && !has(1) && !has(2));
+    return free && patchesOf(loopsIn(free)).map(({ loops }) => ((cover) => (p: P2): boolean => cover.has(...p))(new Cover(loops.flatMap((l) => segsOf(l))))).filter((holds) => low.some(holds) && high.some(holds));
+  };
+  const out: Round[] = [];
+  const all = yield* joined([], ends);
+  if (!all) return null;
+  for (const holds of all) {
+    const own = slits.filter((s) => holds(s.spot)).sort((p, q) => p.gap - q.gap);
+    const open = list.filter((x) => x.is === 'open' && holds([(x.from[0] + x.to[0]) / 2, (x.from[1] + x.to[1]) / 2]));
+    const mine = [ends[0].filter(holds), ends[1].filter(holds)] as const;
+    // 좁은 데부터 막아 본다: 두 쪽이 끊기는 데가 지나는 길의 가장 좁은 데다. 벽 곁의 기둥처럼 길이 아닌 틈은 막아도 이어진다
+    const plugs: Segs = [];
+    for (const s of own) {
+      const [dx, dy] = [((s.line[1][0] - s.line[0][0]) / s.gap) * 0.01, ((s.line[1][1] - s.line[0][1]) / s.gap) * 0.01];
+      const [[x0, y0], [x1, y1]] = s.line;
+      segsOf([x0 - dx + dy, y0 - dy - dx, x1 + dx + dy, y1 + dy - dx, x1 + dx - dy, y1 + dy + dx, x0 - dx - dy, y0 - dy + dx], plugs);
+      const left = yield* joined(plugs, mine);
+      if (!left) return null;
+      if (left.length) continue;
+      out.push({ ...s, open });
+      break;
+    }
+  }
+  return out;
 }
 
 /** 구획선의 토막에서 벽이 그 위의 바닥판 · 지붕 · 보에 닿지 않는 데들 */

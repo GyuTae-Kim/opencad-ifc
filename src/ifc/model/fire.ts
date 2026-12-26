@@ -4,6 +4,7 @@
  * 근거(buildingSMART IFC4.3에서 읽음): 「Pset_WallCommon」 — FireRating은 나라의 분류로 적은 글(IfcLabel), Compartmentation은 방화구획으로 쓰는 것인지(TRUE · FALSE). 「Pset_OpeningElementCommon」 — FireRating은 개구부를 채우는 것에 요구하는 등급. ProtectedOpening은 이름만 있고 뜻은 적혀 있지 않아, 채운 개구부라는 뜻으로 읽었다.
  * - 등급은 어느 속성 세트에 적혔든 이름이 FireRating이나 「Fire Rating」이면 읽는다(「Pset_DoorCommon」 · 「Pset_SlabCommon」 …과 프로그램마다의 세트). 형식에 적힌 것도 읽는다(psets.ts propEntry)
  * - 방화 댐퍼는 IfcDamper의 종류(PredefinedType)가 FIREDAMPER나 FIRESMOKEDAMPER인 것이다. IFC2X3에는 IfcDamper가 없어 형식(IfcDamperType)으로 안다
+ * - 방화구획의 존(107차 — 「IfcZone」, IFC4.3.2에서 읽음): 방화구획이면 ObjectType에 FireCompartment를 권하고, 존에는 다른 존도 들 수 있다. 바로 든 방이 먼저고 속의 존에 든 방이 다음이며, 한 방이 둘에 들었으면 파일에서 앞선 것이다
  * - 채움은 따로 정한 클래스가 없어 이름이나 형식의 이름으로 안다(STOP). 짐작이므로 화면에서 그렇다고 말한다
  */
 import type { EntityStore, ExpressId, FireFacts } from '../../contracts';
@@ -11,8 +12,9 @@ import type { GeomOptions } from '../geom';
 import { finePoints } from './joinery';
 import { enumOf, kindOf } from './plansymbols';
 import { propEntry } from './psets';
+import { groupMembers } from './relations';
 import { typeObjectOf } from './types';
-import { attr, idsOf, isA, nameOf, ref, textAttr } from './util';
+import { attr, idsOf, isA, isFireZone, nameOf, ref, refs, textAttr } from './util';
 
 const NAMES = ['FireRating', 'Fire Rating'] as const;
 const WANTED = /^(Fire ?Rating|Compartmentation|ProtectedOpening)$/i;
@@ -47,5 +49,15 @@ export function fireFacts(store: EntityStore, geom: GeomOptions): FireFacts {
   const more = [...guard.keys()].filter((id) => !rels.some((r) => r.id === id));
   const all = [...rels, ...more.map((id) => ({ id, host: 0 }))];
   const made = all.length ? finePoints(store, geom, all.map((x) => x.id)) : [];
-  return { said, holes: all.flatMap(({ id, host }, i) => (made[i] ? [{ id, host, ...guard.get(id), points: made[i] }] : [])) };
+  return { said, holes: all.flatMap(({ id, host }, i) => (made[i] ? [{ id, host, ...guard.get(id), points: made[i] }] : [])), zones: fireZones(store) };
+}
+function fireZones(store: EntityStore): FireFacts['zones'] {
+  const zones = [...idsOf(store, 'IfcZone')].filter((z) => isFireZone(textAttr(store, z, 'ObjectType'))).map((id) => ({ id, name: (nameOf(store, id) || textAttr(store, id, 'LongName')).trim(), rooms: [] as ExpressId[] })).filter((z) => z.name);
+  const seen = new Set<ExpressId>();
+  const put = (z: (typeof zones)[number], list: readonly ExpressId[]): void => {
+    for (const x of list) if (isA(store, x, 'IfcSpace') && !seen.has(x)) (seen.add(x), z.rooms.push(x));
+  };
+  for (const z of zones) for (const r of store.relationsOf(z.id, 'IfcRelAssignsToGroup')) if (ref(attr(store, r, 'RelatingGroup')) === z.id) put(z, refs(attr(store, r, 'RelatedObjects')));
+  for (const z of zones) put(z, groupMembers(store, z.id));
+  return zones.flatMap(({ name, rooms }) => (rooms.length ? [{ name, rooms }] : []));
 }

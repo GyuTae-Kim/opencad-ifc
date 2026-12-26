@@ -368,6 +368,8 @@ export interface FireFacts {
   said: { id: ExpressId; rating?: string; line?: boolean; damper?: true; stop?: true }[];
   /** 벽에 뚫고 아무것도 끼우지 않은 개구부(host는 그 벽)와, 등급이나 보호한 것이라고 적힌 그 밖의 개구부(host가 0). points는 장면 좌표 m */
   holes: { id: ExpressId; host: ExpressId; rating?: string; guard?: boolean; points: number[] }[];
+  /** 방화구획이라고 적힌 존(IfcZone — 107차)의 이름과 거기 든 방들. 방 하나는 한 번만 나온다 */
+  zones: { name: string; rooms: ExpressId[] }[];
 }
 /** 파일에 적힌 열의 값(104차 — src/ifc/model/thermal.ts): 재질마다의 열전도율(W/(m·K))과, 요소마다의 열관류율(W/(m²·K)) · 밖에 쓰는 것인지(IsExternal) */
 export interface ThermalFacts {

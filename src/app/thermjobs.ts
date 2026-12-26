@@ -144,7 +144,7 @@ export async function thermParts(host: CutHost, stopped: () => boolean, counted:
     const deep = one.box ? (one.box[4] + one.box[5]) / 2 : undefined;
     if (deep === undefined || !one.by || glassOf(id)) return [];
     const [x, z] = [(one.sized[0] + one.sized[2]) / 2, (one.sized[1] + one.sized[3]) / 2];
-    return [{ id, mark: kind.mark, door: kind.door, rough: !!one.sides, at: [0, 1, 2].map((k) => X[k]! * x + Y[k]! * deep + Z[k]! * z) as [number, number, number], dir: Y as [number, number, number], w: one.w, h: one.h }];
+    return [{ id, mark: kind.mark, door: kind.door, rough: !!one.sides, at: [0, 1, 2].map((k) => X[k]! * x + Y[k]! * deep + Z[k]! * z) as [number, number, number], dir: Y as [number, number, number], w: one.w, h: one.h, sides: [X, Z] as unknown as NonNullable<ThermHole['sides']> }];
   });
   const north = northOf(index, { z: 0, shift: index.shift, toMetre: 1 });
   const shapes = rooms.rooms.flatMap((r) => {
@@ -209,6 +209,8 @@ export async function thermsOf(parts: ThermParts, set: ThermSet, stopped: () => 
     const at = `${part} ${f.cold} ${key}`;
     let kind = kinds.get(at);
     if (!kind) kinds.set(at, (kind = { key, name, part, cold: f.cold, layers, solved: { lacks: [] }, area: 0, told: [], ids: [] }));
+    // 첫 조각이 뒤를 알 수 없던 자리(밖에 드러난 안벽의 끝)여도 부위의 켜는 아는 조각에서(107차 — 전에는 온 부위의 켜를 모른다고 했다)
+    kind.layers ??= layers;
     kind.area += f.area;
     const u = said.get(ids[0]!)?.u;
     if (u !== undefined && !kind.told.some((t) => near(t, u))) kind.told.push(u);

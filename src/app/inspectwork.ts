@@ -164,6 +164,13 @@ export class Inspection {
     if (key) void this.say(e, { part: { on: e.key, name } }, undefined, key);
     return key;
   }
+  /** 여러 부재에 구획을 한 걸음으로 더한다(107차 — firesend.ts). 되돌리기도 한 번이다 */
+  divide(list: readonly { e: InspectElement; key: string; name: string; memo: string }[]): Promise<boolean> {
+    const made = list.flatMap(({ e, key, name, memo }) => this.marks.make(key, { part: { on: e.key, name }, memo }, this.how(e)) ?? []);
+    if (!made.length) return Promise.resolve(true);
+    this.marks.take(made);
+    return this.keep(made);
+  }
   /** 구획의 이름을 고친다. 비었거나 다른 구획의 이름이면 거짓 */
   rename(e: InspectElement, key: string, name: string): boolean {
     if (this.marks.partKey(e.key, name, key) === null) return false;

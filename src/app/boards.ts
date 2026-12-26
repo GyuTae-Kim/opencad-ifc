@@ -22,6 +22,8 @@ export const BOARDS = {
   services: async () => (await import('./servicedlg')).saveServices,
   molds: async () => (await import('./molddlg')).saveMolds,
   therm: async () => (await import('./thermdlg')).saveTherm,
+  /** 방마다의 열손실(107차) */
+  losses: async () => (await import('./lossdlg')).saveLosses,
   /** 방화구획도(106차) */
   fires: async () => (await import('./firedlg')).saveFires,
   plan: async () => (await import('./plandlg')).savePlan,

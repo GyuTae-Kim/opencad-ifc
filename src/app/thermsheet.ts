@@ -32,11 +32,35 @@ const apart = (a: number, b: number): boolean => Math.abs(a - b) > Math.max(5e-3
 /** 벽면에 서는 것들 */
 const UPRIGHT: readonly Part[] = ['wall', 'window', 'door', 'glass', 'edge'];
 
-interface Table {
+/** 긴 글이 첫 칸과 끝 칸에 있는 표 하나(107차부터 방마다의 열손실 표도 쓴다) */
+export interface Table {
   mark: string;
   count: string;
   heads: string[];
   rows: string[][];
+}
+
+/** 표들을 칸으로: 용지가 좁으면 첫 칸과 칸 이름을 꺾고, 높으면 나눈다 */
+export function tableCells(tables: readonly Table[], { id, layer }: { id: ExpressId; layer: string }, pen: Lettering, { w: broad, h: high }: Room): Cell[] {
+  const t = DIM * pen.size;
+  const most = Math.max(4, Math.floor(Math.min(high, 400 * t) / t / 1.75 - 8));
+  const out: Cell[] = [];
+  for (const { mark, count, heads: all, rows: whole } of tables) {
+    // 넣거나 적힌 것이 하나도 없는 칸은 두지 않는다
+    const live = all.map((_, k) => !k || whole.some((w) => w[k]));
+    const [heads, list] = [all.filter((_, k) => live[k]), whole.map((w) => w.filter((_, k) => live[k]))];
+    /** 끝 칸을 뺀 칸들의 너비(kindcell.ts가 칸마다 1.2를 더한다)와, 끝 칸에 남는 너비 */
+    const rest = (name: number, fold: number): number => heads.slice(0, -1).reduce((s, head, k) => s + 1.2 + [...wrapped(head, fold, pen.wide), ...list.flatMap((w) => (k ? [w[k]!] : wrapped(w[0]!, name, pen.wide)))].reduce((m, x) => Math.max(m, pen.wide(x)), 0), 0);
+    const room = (name: number, fold: number): number => broad / t - rest(name, fold) - 2.6;
+    const [name, fold] = FOLDS.find((f) => room(f[0], f[1]) >= LEAST) ?? FOLDS.at(-1)!;
+    const tail = Math.min(MOST, Math.max(LEAST, room(name, fold)));
+    const rows = list.flatMap((words) => {
+      const [first, last] = [wrapped(words[0]!, name, pen.wide), words.at(-1) ? wrapped(words.at(-1)!, tail, pen.wide) : ['']];
+      return Array.from({ length: Math.max(first.length, last.length) }, (_, i) => [first[i] ?? '', ...words.slice(1, -1).map((w) => (i ? '' : w)), last[i] ?? '']);
+    });
+    for (let i = 0; i < rows.length; i += most) out.push(kindCell({ id, layer, plate: (...at) => plaque(...at), art: null, rows: [], mark: i ? `${mark} ${uiText('(이어서)')}` : mark, count: i ? '' : count, heads, fold, lines: rows.slice(i, i + most).map((words) => ({ words })) }, pen));
+  }
+  return out;
 }
 
 export class ThermBoard {
@@ -176,27 +200,8 @@ export class ThermBoard {
   private get id(): ExpressId {
     return this.found.kinds[0]?.ids[0] ?? 0;
   }
-  private cells(pen: Lettering, { w: broad, h: high }: Room): Cell[] {
-    const { id } = this;
-    const t = DIM * pen.size;
-    const most = Math.max(4, Math.floor(Math.min(high, 400 * t) / t / 1.75 - 8));
-    const out: Cell[] = [];
-    for (const { mark, count, heads: all, rows: whole } of this.tables()) {
-      // 넣거나 적힌 것이 하나도 없는 칸은 두지 않는다
-      const live = all.map((_, k) => !k || whole.some((w) => w[k]));
-      const [heads, list] = [all.filter((_, k) => live[k]), whole.map((w) => w.filter((_, k) => live[k]))];
-      /** 끝 칸을 뺀 칸들의 너비(kindcell.ts가 칸마다 1.2를 더한다)와, 끝 칸에 남는 너비 */
-      const rest = (name: number, fold: number): number => heads.slice(0, -1).reduce((s, head, k) => s + 1.2 + [...wrapped(head, fold, pen.wide), ...list.flatMap((w) => (k ? [w[k]!] : wrapped(w[0]!, name, pen.wide)))].reduce((m, x) => Math.max(m, pen.wide(x)), 0), 0);
-      const room = (name: number, fold: number): number => broad / t - rest(name, fold) - 2.6;
-      const [name, fold] = FOLDS.find((f) => room(f[0], f[1]) >= LEAST) ?? FOLDS.at(-1)!;
-      const tail = Math.min(MOST, Math.max(LEAST, room(name, fold)));
-      const rows = list.flatMap((words) => {
-        const [first, last] = [wrapped(words[0]!, name, pen.wide), words.at(-1) ? wrapped(words.at(-1)!, tail, pen.wide) : ['']];
-        return Array.from({ length: Math.max(first.length, last.length) }, (_, i) => [first[i] ?? '', ...words.slice(1, -1).map((w) => (i ? '' : w)), last[i] ?? '']);
-      });
-      for (let i = 0; i < rows.length; i += most) out.push(kindCell({ id, layer: LAYER, plate: (...at) => plaque(...at), art: null, rows: [], mark: i ? `${mark} ${uiText('(이어서)')}` : mark, count: i ? '' : count, heads, fold, lines: rows.slice(i, i + most).map((words) => ({ words })) }, pen));
-    }
-    return out;
+  private cells(pen: Lettering, room: Room): Cell[] {
+    return tableCells(this.tables(), { id: this.id, layer: LAYER }, pen, room);
   }
   width(pen: Lettering): number {
     return widthFor(this.cells(pen, { w: Infinity, h: Infinity }), pen);

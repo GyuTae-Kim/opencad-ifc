@@ -149,3 +149,13 @@ it('밖에 붙인 단열재를 따로 그린 것과 박공지붕과 지하층: �
   expect([sum(/^1 wall ground 4 IfcCovering \+ WT1$/), sum(/^1 wall ground 0 WT1$/), sum(/^1 wall air 4 /), sum(/^2 wall air 4 WT1$/), sum(/^2 roof air /), sum(/^1 floor ground /), found.found.lost.length]).toEqual([12, 12, 12, 36, 60, 48, 0]);
   o.c.dispose();
 });
+
+it('끝만 밖에 드러난 안벽이 있어도, 같은 종류의 바깥벽의 켜를 안다(107차 — 벽의 끝을 먼저 보아 온 부위의 켜를 모른다고 했다)', async () => {
+  const wall = (ring: ThermItem['ring'], more: Partial<ThermItem> = {}): ThermItem => ({ cls: 'WALL', storey: 0, ring, h: 2800, layers: [['콘크리트', 200]], type: '외벽', ...more });
+  // 앞줄은 길이 7000, 뒷줄은 4000: 사이의 벽(단열재 100)은 오른쪽 3000이 바깥벽이다. 같은 종류의 칸막이는 남쪽 벽을 뚫고 나와 끝만 드러난다
+  const items = [wall(box(2000, -200, 100, 3200), { layers: [['단열재', 100]], type: '사이벽' }), wall(box(-200, -200, 2200, 200)), wall(box(2100, -200, 5100, 200)), wall(box(-200, 0, 200, 6300)), wall(box(7000, 0, 200, 3000)), wall(box(0, 3000, 7200, 100), { layers: [['단열재', 100]], type: '사이벽' }), wall(box(4000, 3100, 200, 3200)), wall(box(-200, 6300, 4400, 200)), deck('SLAB', 0, box(-200, -200, 7400, 3300), -200)];
+  const { found } = await measured({ storeys: [{ name: '1층', z: 0 }], stuffs: STUFFS, items });
+  const own = found.kinds.find((k) => k.part === 'wall' && k.area < 10)!;
+  // 바깥 면 3000과 두 벽의 끝 100씩
+  expect([own.area.toFixed(2), own.solved.u?.toFixed(2)]).toEqual([(3.2 * 2.8).toFixed(2), '0.34']);
+});
