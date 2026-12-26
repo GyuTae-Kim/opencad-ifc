@@ -5,7 +5,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
-import { IfcApp, readBytes, SHEET_HINT } from '../../src/app/app';
+import { IfcApp, readBytes } from '../../src/app/app';
+import { SHEET_HINT } from '../../src/app/hints';
 import { installLocalization } from '../../src/app/i18n';
 import { closeMenu } from '../../src/app/menu';
 import { northOf, titleOf } from '../../src/app/sheetdlg';

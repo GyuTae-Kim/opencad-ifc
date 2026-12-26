@@ -12,6 +12,7 @@ import { roomsIn } from '../../src/app/roomjobs';
 import { Visibility } from '../../src/app/visibility';
 import { file, type Part } from './house';
 import { opened, type Opened } from './modelcheck';
+import { box, thermIfc, type ThermItem } from './thermhouse';
 
 vi.mock('../../src/ifc/geom/jobs', async (load) => (await import('./roomy')).roomy(await load()));
 
@@ -146,5 +147,28 @@ describe('종이와 평면', () => {
     // 101의 북 · 동 · 남 · 서
     expect(marks.map((m) => [m.text, Math.sign(Math.round(m.tip[0]! - m.x)), Math.sign(Math.round(m.tip[1]! - m.y))])).toEqual([['A', 0, 1], ['B', 1, 0], ['C', 0, -1], ['D', -1, 0]]);
     expect(marks.every((m) => m.x > 0 && m.x < 4000 && m.y > 0 && m.y < 3000)).toBe(true);
+  });
+});
+
+describe('ㄷ자 방의 날개를 가르는 벽이 거의 다 문일 때(105차)', () => {
+  // 안쪽 2750 × 2600에서 위 가운데(1000 ~ 1750, 1850 위)가 빠진 방. 날개 사이의 두 벽(200)은 350 떨어져 있다
+  const walls = [[-200, -200, 3150, 200], [2750, 0, 200, 2800], [1550, 2600, 1200, 200], [1000, 1850, 750, 200], [1000, 2050, 200, 750], [-200, 2600, 1200, 200], [-200, 0, 200, 2600]] as const;
+  /** 방 요소가 벽면에서 d만큼 들어온 것 */
+  const inner = (d: number): [number, number][] => [[d, d], [2750 - d, d], [2750 - d, 2600 - d], [1750 + d, 2600 - d], [1750 + d, 1850 - d], [1000 - d, 1850 - d], [1000 - d, 2600 - d], [d, 2600 - d]];
+  /** right는 문이 난 벽. flip이면 가로와 세로를 바꾼 집이고 방 요소가 벽면에 꼭 맞는다 */
+  const views = async (right: ThermItem, flip = false): Promise<string[]> => {
+    const items = walls.map(([x, y, w, d]): ThermItem => ({ cls: 'WALL', storey: 0, ring: flip ? box(y, x, d, w) : box(x, y, w, d), h: 2900 }));
+    const ring = flip ? inner(0).map(([x, y]): [number, number] => [y, x]).reverse() : inner(15);
+    const o = await opened(thermIfc({ storeys: [{ name: '1층', z: 0 }], items: [...items, right, { cls: 'SPACE', storey: 0, ring, h: 2700, name: '101' }] }));
+    all.push(o);
+    return (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).interiors(() => false))!.rooms[0]!.views.map(told);
+  };
+  it('문 너머로 보이는 다른 날개의 벽을 제 벽으로 보지 않는다', async () => {
+    const ring = (y: number, d: number): [number, number][] => box(1550, y, 200, d);
+    expect(await views({ cls: 'WALL', storey: 0, ring: ring(2050, 750), h: 2900, holes: [{ cls: 'DOOR', ring: ring(2060, 540), z: 0, h: 2100, name: 'd' }] })).toEqual(['A 2750×2700 | 1000 | 1750', 'B 2600×2700', 'C 750×2700', 'D 2750×2700', 'E 2600×2700', 'F 750×2700 D1 210,0,750,2100']);
+  });
+  it('개구부 요소 없이 벽의 형상에만 파인 문도 그렇다', async () => {
+    const side = [[2050, 0], [2070, 0], [2070, 2100], [2600, 2100], [2600, 0], [2800, 0], [2800, 2900], [2050, 2900]] as const;
+    expect(await views({ cls: 'WALL', storey: 0, ring: [], side: { ring: side.map(([x, z]): [number, number] => [x, z]), from: 1550, to: 1750 } }, true)).toEqual(['A 2600×2700', 'B 750×2700', 'C 2750×2700 | 1000 | 1750', 'D 2600×2700', 'E 750×2700 통로 0,0,530,2100', 'F 2750×2700']);
   });
 });

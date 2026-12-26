@@ -60,10 +60,13 @@ export function packList(prices: ReadonlyMap<string, Price>, units: Units): (str
   ];
 }
 
+/** 칸을 나누는 글자: 그 줄에 가장 많은 것 */
+export function commaIn(line: string): string {
+  const first = line.replace(/"[^"]*"/g, '');
+  return [',', ';', '\t'].reduce((m, c) => (first.split(c).length > first.split(m).length ? c : m));
+}
 /** CSV의 글을 칸들로. 따옴표 속의 줄바꿈과 겹따옴표까지 */
-export function cellsOf(text: string): string[][] {
-  const first = /^[^\r\n]*/.exec(text)![0].replace(/"[^"]*"/g, '');
-  const comma = [',', ';', '\t'].reduce((m, c) => (first.split(c).length > first.split(m).length ? c : m));
+export function cellsOf(text: string, comma = commaIn(/^[^\r\n]*/.exec(text)![0])): string[][] {
   const out: string[][] = [[]];
   let cell = '';
   let quoted = false;

@@ -28,6 +28,8 @@ export const BOARDS = {
   checks: async () => (await import('./checkdlg')).saveChecks,
   holes: async () => (await import('./holedlg')).saveHoles,
   interiors: async () => (await import('./interiordlg')).saveInteriors,
+  /** 속성 표(105차) */
+  cells: async () => (await import('./celldlg')).openCells,
 } satisfies Record<string, () => Promise<(app: BoardApp) => void | Promise<void>>>;
 export type BoardName = keyof typeof BOARDS;
 /** 「모형에서 보기」로 남긴 것의 이름(사전 열쇠) */

@@ -41,6 +41,11 @@ export class IdsPanel {
     this.draw();
   }
 
+  /** 어긋난 요소들(105차 — 속성 표) */
+  get odd(): ExpressId[] {
+    return this.results ? this.go(this.results.flatMap((r) => r.rows.map((x) => x.id))) : [];
+  }
+
   /** 모형을 닫을 때 */
   close(): void {
     this.stop();

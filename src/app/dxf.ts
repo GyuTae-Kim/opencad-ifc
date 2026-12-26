@@ -514,6 +514,8 @@ const TAILS: readonly (readonly [string, number, number, string])[] = [
   [CEILING_LAYER, 5, 18, 'Continuous'],
   [UNDER_LAYER, 8, 13, 'DASHED'],
 ];
+/** 입면도의 선가중치(1/100 mm — 105차): 땅을 자른 선, 윤곽, 보이는 선. 종이(sheet.ts)와 같다. 도면층을 더하지 않고 도형마다 적는다: 받은 사람이 클래스마다 켜고 끄는 것은 그대로다 */
+const FACADE_WEIGHTS = { cut: 50, rim: 35, seen: 18 } as const;
 /** 겹친 파일에서 온 것도 색을 바꾸지 않는 꼬리: 방 · 격자 · 치수의 글과 선 */
 const NOTES = [ROOM_LAYER, GRID_LAYER, DIM_LAYER];
 /** 파선의 그음 한 토막이 실제로 차지할 길이(m) */
@@ -984,7 +986,7 @@ export function dxfDoc(toMetre: number, mats: HatchLayers, set = false) {
     const nameOf = namer(cut);
     const grids = cut.grids ?? [];
     for (const e of cut.fills ?? []) for (const region of e.regions) hatch(region, nameOf(e, e.mat === undefined ? HATCH_LAYER : mats.get(e.mat)!.tail));
-    for (const e of cut.beyond ?? []) for (const l of e.lines) draw(l, nameOf(e, BEYOND_LAYER));
+    for (const e of cut.beyond ?? []) for (const l of e.lines) draw(l, nameOf(e, BEYOND_LAYER), 0, cut.facade && { weight: FACADE_WEIGHTS[l.rim ? 'rim' : 'seen'] });
     for (const e of cut.overhead ?? []) for (const l of e.lines) draw(l, nameOf(e, OVERHEAD_LAYER));
     for (const e of cut.swings ?? []) {
       for (const l of (e.marks ?? []).flat()) draw(l, nameOf(e, SWING_LAYER));
@@ -1003,7 +1005,7 @@ export function dxfDoc(toMetre: number, mats: HatchLayers, set = false) {
     }
     for (const e of cut.climbs ?? []) for (const l of e.lines) draw(l, nameOf(e, CLIMB_LAYER));
     for (const e of cut.seams ?? []) for (const l of e.lines) draw(l, nameOf(e, LAYER_LAYER));
-    for (const e of cut.elements) for (const l of e.lines) draw(l, nameOf(e));
+    for (const e of cut.elements) for (const l of e.lines) draw(l, nameOf(e), 0, cut.facade && { weight: FACADE_WEIGHTS.cut });
     for (const e of cut.ceiling ?? []) for (const l of e.under) draw(l, nameOf(e, UNDER_LAYER));
     for (const e of cut.ceiling ?? []) for (const l of e.lines) draw(l, nameOf(e, CEILING_LAYER));
     for (const e of grids) for (const l of e.lines) draw(l, nameOf(e, GRID_LAYER), 128);

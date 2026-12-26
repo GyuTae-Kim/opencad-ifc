@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /** 열관류율 표의 창(104차 — thermdlg.ts): 진짜 모델 워커로 손으로 적은 집을 열고, 없는 열전도율을 넣고, 표면 열저항을 채우고, 한계와 견주고, 면을 모형에 칠하고 저장한다. 셈은 therm.test.ts */
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { IfcApp, readBytes, THERM_HINT } from '../../src/app/app';
+import { IfcApp, readBytes } from '../../src/app/app';
+import { THERM_HINT } from '../../src/app/hints';
 import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
 import { asViewer, client, Seen3d } from './house';

@@ -3,7 +3,7 @@
  *
  * - 그리는 것은 DXF와 같은 도면(dxf.ts drawCut)이다. 선과 해치를 다시 셈하지 않고, 글자와 치수만 고른 축척에 맞는 크기로 다시 놓는다(Drawing.dress)
  * - 길이: 종이의 mm = 모형의 m × 1000 ÷ 축척의 분모. 파일의 단위와 상관없다. 큰 측량 좌표에서도 도면의 가운데를 뺀 뒤에 곱한다
- * - 글자와 굵기는 축척과 상관없이 종이의 mm다: 글자 2.5, 축 이름 3.75, 자리가 좁으면 1.6까지만 줄인다. 자른 벽 · 바닥 · 기둥은 0.35, 창과 문은 0.18, 너머와 치수는 0.13
+ * - 글자와 굵기는 축척과 상관없이 종이의 mm다: 글자 2.5, 축 이름 3.75, 자리가 좁으면 1.6까지만 줄인다. 자른 벽 · 바닥 · 기둥은 0.35, 창과 문은 0.18, 너머와 치수는 0.13. 입면도는 땅 선 0.5, 윤곽 0.35, 보이는 선 0.18(105차)
  * - 색을 쓰지 않는다: 자른 것은 굵은 선과 옅은 회색 채움, 너머는 가는 회색 선, 절단 높이 위는 파선, 격자는 일점쇄선이라 흑백 프린터에서도 갈린다. 켜를 나눠 그리면 재질마다 회색의 짙기(다섯)와
  *   빗금으로 가르고 도면 아래에 재질의 이름을 적는다
  * - 겹친 파일(77차): 처음 연 파일은 그대로 그리고, 겹친 파일의 것은 회색의 가는 선과, 옅은 채움 대신 파일마다 다른 빗금으로 그 밑에 그린다(OVER). 두 파일이 꼭 같은 자리에 적은 것은 처음 연 파일의 것으로 보인다.
@@ -113,6 +113,8 @@ const ROW = 5;
 const CHIP = [7, 3] as const;
 /** 굵기(mm): 자른 것 · 자른 창과 문 · 그 밖 */
 const [HEAVY, FINE, THIN] = [0.35, 0.18, 0.13];
+/** 입면도의 땅을 자른 선(105차). DXF도 같다(dxf.ts FACADE_WEIGHTS) */
+const EARTH = 0.5;
 const SOLID = /^Ifc(Wall|Column|Slab|Beam|Footing|Pile|Roof|Stair|Ramp|Site|Geo)/;
 /** 채움의 짙기: 한 덩어리로 그린 것, 재질마다의 것 */
 const BODY = 0.85;
@@ -361,12 +363,19 @@ export class Sheet {
     const [cuts, overCuts] = parted(d.elements);
     const notes = [...grids.flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(d.dims?.texts ?? []), ...(d.inner?.texts ?? []), ...(d.tags ?? []).flatMap((e) => e.texts), ...(d.signs ?? []).flatMap((e) => e.texts), ...(d.levels?.texts ?? [])];
 
+    const rims = (list: typeof beyond, on: boolean): PlanLine[] => list.flatMap((e) => e.lines.filter((l) => !!l.rim === on));
     if (overBeyond.length) page.pen(THIN, [], OVER.faint);
-    for (const e of overBeyond) lines(e.lines);
-    // 입면도에서는 보이는 모서리가 도면의 선이다(85차)
+    lines(rims(overBeyond, false));
+    // 입면도에서는 보이는 모서리가 도면의 선이다(85차). 윤곽은 굵게(105차)
     if (d.facade) page.pen(FINE);
     else page.pen(THIN, [], 0.35);
-    for (const e of beyond) lines(e.lines);
+    lines(rims(beyond, false));
+    if (d.facade) {
+      if (overBeyond.length) page.pen(OVER.heavy, [], OVER.tint);
+      lines(rims(overBeyond, true));
+      page.pen(HEAVY);
+      lines(rims(beyond, true));
+    }
     if (said.length) blank(said);
     for (const e of [...fills, ...overFills.filter((x) => !x.twin)]) for (const r of e.regions) this.region(page, r.map(on), e.mat === undefined ? fileFill(d.files ? fileOf(e.id) : 0) : fillOf(tones.indexOf(e.mat)));
     if (overAbove.length) page.pen(THIN, DASHED, OVER.faint);
@@ -388,7 +397,7 @@ export class Sheet {
         for (const e of overCuts) if (SOLID.test(e.layer) === heavy) lines(e.lines);
       }
     for (const heavy of [false, true]) {
-      page.pen(heavy ? HEAVY : FINE);
+      page.pen(heavy ? (d.facade ? EARTH : HEAVY) : FINE);
       for (const e of cuts) if (SOLID.test(e.layer) === heavy) lines(e.lines);
     }
     if (d.ceiling?.length) {

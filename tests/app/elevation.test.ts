@@ -75,6 +75,21 @@ describe('네 방향', () => {
     expect(facadeText(counts.facade!, o.index.lengthUnit).map(([, t]) => t)).toEqual(['입면도의 바깥에 층 높이와 층 사이의 치수를 넣었습니다.', '지붕의 높이는 지붕의 윗면에서 잰 값입니다.', '입면도의 문과 창 3곳에 창호표와 같은 번호를 붙였습니다.', '건물에 들지 않은 요소 1개(대지의 나무와 담 등)는 그리지 않았습니다.']);
   });
 
+  it('뒤에 아무것도 없는 데를 지나는 선이 윤곽이다. 종이와 DXF에서 땅 선 · 윤곽 · 보이는 선의 굵기가 다르다(105차)', async () => {
+    const long = (l: readonly PlanLine[]): number => Math.round(segs({ beyond: [{ id: 0, layer: '', lines: [...l] }] }).reduce((n, [a, b, c, d]) => n + Math.hypot(c! - a!, d! - b!), 0));
+    const front = (await view(hostOf(o), 0)).dress(false).plan;
+    const split = (p: PlanCut): PlanLine[][] => [true, false].map((x) => p.beyond!.flatMap((e) => e.lines).filter((l) => !!l.rim === x));
+    const [rims, seen] = split(front) as [PlanLine[], PlanLine[]];
+    // 앞에서 보면 8000 × 7620의 네모 하나가 윤곽이다. 앞집의 위 끝(3000)과 창은 뒷집이 뒤에 있다
+    expect([long(rims), on(segs({ beyond: [{ id: 0, layer: '', lines: rims }] }), 4000, 3000), on(segs({ beyond: [{ id: 0, layer: '', lines: seen }] }), 4000, 3000)]).toEqual([2 * (8000 + 7620), false, true]);
+    // 옆에서 보면 앞집은 뒷집과 떨어져 네 변이 다 윤곽이다
+    const right = split((await view(hostOf(o), 1)).dress(false).plan)[0]!;
+    expect(rim(segs({ beyond: [{ id: 0, layer: '', lines: right }] }), [0, 0, 4000, 3000])).toEqual([true, true, true, true]);
+    const text = planDxf(front, 1e-3);
+    const weights = [...text.slice(text.indexOf('ENTITIES')).matchAll(/\r\n *370\r\n *(-?\d+)/g)].map((m) => m[1]!);
+    expect([weights.filter((w) => w === '35').length, weights.filter((w) => w === '18').length, weights.length]).toEqual([rims.length, seen.length, rims.length + seen.length]);
+  });
+
   it('오른쪽 · 뒤 · 왼쪽은 그쪽에 선 사람이 보는 대로 좌우가 놓인다. 옆에서는 박공이, 뒤에서는 뒷집만 보인다', async () => {
     const [right, back, left] = await Promise.all([1, 2, 3].map(async (i) => segs((await view(hostOf(o), i)).dress(false).plan)));
     const wide = (l: readonly number[][]): number[] => [Math.min(...l.flatMap((s) => [s[0]!, s[2]!])), Math.max(...l.flatMap((s) => [s[0]!, s[2]!]))].map((v) => Math.round(v) + 0);

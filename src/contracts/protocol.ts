@@ -1,3 +1,4 @@
+import type { CellColumn, CellSaid } from './cells';
 import type { ChangeSummary, EditCommand, SaveReport } from './edit';
 import type { GeometryBatch } from './geometry';
 import type { ExpressId, ModelId } from './ids';
@@ -43,6 +44,9 @@ export type Query =
   | { q: 'weights' }
   /** 공정표(102차): 파일에 든 일과 차례(TaskPlan) */
   | { q: 'tasks' }
+  /** 속성 표(105차): 요소들에 있는 열(CellColumn[])과, 그 열의 칸(CellRow[]). said는 받은 표의 머리글(파일에 없는 속성까지) */
+  | { q: 'cellColumns'; ids: Uint32Array; said?: CellSaid[] }
+  | { q: 'cells'; ids: Uint32Array; columns: CellColumn[] }
   /** 열관류율 표(104차): 재질마다의 열전도율과 요소마다의 열관류율(ThermalFacts) */
   | { q: 'thermal' }
   /** 요소들의 형상에서 셈한 수량(ShapeQuantity[] — 53차). 다 셈하기 전이면 Measuring을 주고, 같은 질의를 다시 받으면 잇는다. schedule·colorBy도 형상 경로가 있으면 그렇다 */
