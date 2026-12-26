@@ -476,6 +476,7 @@ function* deckFloor(site: WalkSite, d: Pick<Deck, 'z' | 'house' | 'rooms' | 'box
   };
   const jamb = (o: P2, n: P2): Span | null => spanOn(solid, rays.at(boxOf([o[0] - n[0] * REACH, o[1] - n[1] * REACH, o[0] + n[0] * REACH, o[1] + n[1] * REACH])), within, o, n);
   const inRoom = new Cover(union);
+  const onPlate = laid ? new Cover(plates) : null;
   const doors = site.doors.flatMap((door): { door: Door; mouths: [Mouth, Mouth] }[] => {
     if (door.z < d.z - 0.3 || door.z > d.z + 0.5 || (d.house && door.floor?.house && door.floor.house !== d.house) || !touching([door.c[0], door.c[1], door.c[0], door.c[1]], d.box, THICK)) return [];
     // 양옆 벽의 두께: 한쪽이 직각인 벽에 붙었으면 다른 쪽의 것이 된다
@@ -483,16 +484,18 @@ function* deckFloor(site: WalkSite, d: Pick<Deck, 'z' | 'house' | 'rooms' | 'box
     let [lo, hi] = [sides.reduce((m, j) => Math.max(m, j[0]), -Infinity), sides.reduce((m, j) => Math.min(m, j[1]), Infinity)];
     if (lo >= hi) [lo, hi] = sides.reduce((m, j) => (j[1] - j[0] < m[1] - m[0] ? j : m));
     /** 문의 가운데 줄에서 t만큼 간 데가 방 안인지 */
-    const roomy = (t: number): boolean => inRoom.wind(door.c[0] + door.n[0] * t, door.c[1] + door.n[1] * t) > 0;
-    if (!(hi - lo < STOUT) || roomy(hi - 0.01) || roomy(lo + 0.01)) {
+    const roomy = (t: number, on = inRoom): boolean => on.wind(door.c[0] + door.n[0] * t, door.c[1] + door.n[1] * t) > 0;
+    /** t가 걷는 바닥인지(110차 검토): 방을 그리지 않은 복도면 옆벽이 끊긴 데를 지난 자리(end)도 방이 아닌 바닥판이다. 거기가 방이면 벽을 얇게 판 데라 문틀이고, 바닥판이 없으면 집 밖이다 */
+    const walked = (t: number, end: number): boolean => roomy(t) || (!!onPlate && roomy(t, onPlate) && roomy(end, onPlate) && !roomy(end));
+    if (!(hi - lo < STOUT) || walked(hi - 0.01, hi + 0.3) || walked(lo + 0.01, lo - 0.3)) {
       // 폭이 문과 같은 복도의 끝에 있는 문은 양옆이 다 직각인 벽이다(그 벽도 옆방의 문에서 끊긴다). 문 위에 걸친 벽의 두께를 본다
       const lintel: Segs = [];
       for (const i of (seats ??= new Seats(hard.map((el) => flatBox(el.bbox!)))).at([door.c[0] - 0.6, door.c[1] - 0.6, door.c[0] + 0.6, door.c[1] + 0.6])) if (hard[i]!.bbox![2]! < door.top && hard[i]!.bbox![5]! > door.top + 0.07) pour(lintel, sliceOf(hard[i]!, door.top + 0.05));
       const over = spanOn(lintel, lintel.flatMap((_, i) => (i % 4 ? [] : [i])), new Cover(lintel), door.c, door.n);
       // 옆방의 문이 가까워 짧게 끊긴 벽은 두꺼운 벽과 가릴 수 없다: 문 위의 벽보다 나온 데가 방 안이면 그만큼은 문이 아니라 복도다(101차 검토)
       if (hi - lo < STOUT) {
-        if (over && over[1] < hi - 0.01 && roomy(over[1] + 0.005)) hi = over[1];
-        if (over && over[0] > lo + 0.01 && roomy(over[0] - 0.005)) lo = over[0];
+        if (over && over[1] < hi - 0.01 && walked(over[1] + 0.005, hi + 0.3)) hi = over[1];
+        if (over && over[0] > lo + 0.01 && walked(over[0] - 0.005, lo - 0.3)) lo = over[0];
       } else if (over && over[1] - over[0] < THICK) [lo, hi] = over;
       else if (!(hi - lo < THICK)) [lo, hi] = [-door.deep, door.deep];
     }

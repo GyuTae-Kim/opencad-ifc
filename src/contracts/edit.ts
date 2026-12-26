@@ -54,6 +54,8 @@ export interface TaskWrite {
   items: ExpressId[];
   /** 이 일에 걸 달력의 이름(104차) */
   cal?: string;
+  /** 실제로 시작한 날과 끝낸 날, 마친 몫(0 ~ 1), 그것을 본 날(110차 — 진도). 파일에 있는 일(at)에만 적는다 */
+  real?: { from?: number; to?: number; share: number; seen: number };
 }
 export interface ChangeSummary {
   model: ModelId;

@@ -6,6 +6,7 @@ import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { minutesOf, type FireSet } from '../../src/app/firebook';
 import { bareWalls, firesMade, issuesOf } from '../../src/app/firedlg';
 import { fireOf, fireSite, type FireFound, type FireSite } from '../../src/app/firejobs';
+import { fireDoorsIn } from '../../src/app/firedoors';
 import { sendFires } from '../../src/app/firesend';
 import { FIRE_PEN, type FireBoard } from '../../src/app/firesheet';
 import { inspectSite } from '../../src/app/inspectjobs';
@@ -15,6 +16,7 @@ import { compareTable } from '../../src/app/revise';
 import type { Revision } from '../../src/app/revision';
 import { formOf } from '../../src/app/setform';
 import { Visibility } from '../../src/app/visibility';
+import { walksBound } from '../../src/app/walkdlg';
 import { type P2 } from './areaifc';
 import { box, fireIfc, type FireOpts, type FireThing } from './firehouse';
 import { opened, type Opened } from './modelcheck';
@@ -195,6 +197,31 @@ it('한 토막만 등급이 없는 벽은 구획을 잇고, 어디로 이어지�
   expect(told(await solve(own))).toEqual(['구획 101+102 24.0', '구획 103 12.0', '열림 P1 101>102 bare']);
 });
 
+it('나가는 길의 표에 그 길이 지나는 방화구획의 문의 수와, 등급이 모자란 것이 있다. 등급이 하나도 없는 파일에는 그 칸이 없다(110차)', async () => {
+  // 방 넷이 나란하고 바깥 문은 동쪽 끝 하나다. P1은 60분(문 D1은 등급이 없다), P2는 등급이 없고, P3은 60분(문 D3은 90분): 구획은 101 | 102 + 103 | 104
+  const row = (rates: readonly (string | undefined)[], leaf: string | undefined): FireThing[] => {
+    const wall = (x: number, name: string, rate?: string, own?: string): FireThing => ({ cls: 'WALL', storey: 0, name: `P${name}`, ring: box(x, 0, 200, 3000), ...(rate ? { rate } : {}), holes: [{ cls: 'DOOR', ring: box(x, 1000, 200, 900), z: 0, h: 2100, name, ...(own ? { rate: own } : {}) }] });
+    return [
+      ...[0, 1, 2, 3].map((i): FireThing => ({ cls: 'SPACE', storey: 0, name: `10${i + 1}`, ring: box(i * 4200, 0, 4000, 3000), h: 2700 })),
+      ...[-200, 3000].map((y): FireThing => ({ cls: 'WALL', storey: 0, ring: box(-200, y, 17000, 200) })), { cls: 'WALL', storey: 0, ring: box(-200, 0, 200, 3000) },
+      wall(4000, 'D1', rates[0]), wall(8200, 'D2', rates[1]), wall(12400, 'D3', rates[2], leaf), wall(16600, 'D4'),
+    ];
+  };
+  const read = async (things: FireThing[]) => {
+    const { host } = await siteOf([{ name: '1층', z: 0 }], things);
+    const counted = new Counted(host);
+    const made = await walksBound(counted, host.index.lengthUnit, host, no);
+    if ('why' in made) throw new Error(made.why);
+    const [heads, ...rows] = made.board.csv() as [string[], ...(string | number | null)[][]];
+    const [no_, n, which, last] = ['번호', '지나는 방화구획의 문의 수', '지나는 방화구획의 문', '비고'].map((h) => heads.indexOf(h)) as [number, number, number, number];
+    return { doors: await fireDoorsIn(host, counted, no), rows: rows.map((r) => [r[no_], r[n], r[which] ? String(r[which]).split(' → ').length : 0, /방화구획의 문인데 등급이 없거나 낮음/.test(String(r[last]))]).sort() };
+  };
+  const rated = await read(row(['EI 60', undefined, 'EI 60'], 'EI 90'));
+  expect([[...rated.doors!.values()], rated.rows]).toEqual([['none', undefined], [['101', 2, 2, true], ['102', 1, 1, false], ['103', 1, 1, false], ['104', 0, 0, false]]]);
+  const plain = await read(row([undefined, undefined, undefined], undefined));
+  expect([plain.doors, plain.rows.map((r) => r[1])]).toEqual([undefined, [null, null, null, null]]);
+});
+
 it('공간 구역(IfcSpatialZone)으로 적은 방화구획도 읽고, 이름을 바꾸거나 떼면 거기서도 뺀다. 방을 가리키지 않은 구역은 수만 말한다(108차)', async () => {
   const rooms = [0, 1, 2].map((i): FireThing => ({ cls: 'SPACE', storey: 0, name: `10${i + 1}`, ring: box(i * 4200, 0, 4000, 3000), h: 2700 }));
   const text = fireIfc([{ name: '1층', z: 0 }], [...rooms, { cls: 'WALL', storey: 0, name: 'W', ring: box(0, -200, 12400, 200) }]);
@@ -217,4 +244,20 @@ it('공간 구역(IfcSpatialZone)으로 적은 방화구획도 읽고, 이름을
   const next = names(await read());
   await o.c.undo();
   expect([names(first), first.blind, next, names(await read())]).toEqual([['101 East', '102 East'], 1, ['102 East', '103 East'], ['101 East', '102 East']]);
+});
+
+it('구획벽의 끝에 만나는 벽이 없으면 두 방이 벽 없이 맞닿은 만큼만 틈이고, 네 방이 만나는 데서는 두 벽의 사이를 마주 보는 방의 짝마다 한 번 적는다(110차 검토)', async () => {
+  // 방은 벽의 가운데 선(x 4100, y 3100)까지 그렸다. 가로 벽은 없고 세로 벽 둘이 s에서 끝나고 n에서 시작한다
+  const W = (name: string, x: number, y: number, w: number, d: number, more: Partial<FireThing> = {}): FireThing => ({ cls: 'WALL', storey: 0, name, ring: box(x, y, w, d), ...more });
+  const R = (name: string, x: number, y: number, w = 4100): FireThing => ({ cls: 'SPACE', storey: 0, name, ring: box(x, y, w, 3100), h: 2700 });
+  const plan = (rooms: FireThing[], s: number, n: number): FireThing[] => [
+    W('O', -200, -200, 8600, 200), W('O', -200, 6200, 8600, 200), W('O', -200, 0, 200, 6200), W('O', 8200, 0, 200, 6200), ...(s ? [W('S', 4000, 0, 200, s, { rate: 'EI 60' })] : []), W('N', 4000, n, 200, 6200 - n, { rate: 'EI 60' }),
+    ...rooms, { cls: 'SLAB', storey: 0, name: '판', ring: box(-200, -200, 8600, 6600), z: 2800, h: 200 },
+  ];
+  const upper = [R('21', 0, 3100), R('22', 4100, 3100)];
+  const gaps = async (rooms: FireThing[], s: number, n: number, names?: Record<string, string>): Promise<string[]> => told(await solve(await siteOf([{ name: '1층', z: 0 }], plan(rooms, s, n), { turn: 17, unit: 'ft' }), {}, names)).filter((x) => x.startsWith('gap'));
+  const hall = { 10: 'A', 21: 'B', 22: 'C' };
+  expect([await gaps([R('10', 0, 0, 8200), ...upper], 0, 3200, hall), await gaps([R('10', 0, 0, 8200), ...upper], 0, 3100, hall)]).toEqual([['gap 21|22 100'], []]);
+  // 전에는 11|22와 12|21의 틈도 적고, 11|12의 폭을 100이라고 했다
+  expect(await gaps([R('11', 0, 0), R('12', 4100, 0), ...upper], 3000, 3200)).toEqual(['gap 11|12 200', 'gap 21|22 200']);
 });

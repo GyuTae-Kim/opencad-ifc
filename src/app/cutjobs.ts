@@ -145,16 +145,16 @@ export function floorsBy(host: CutHost, over: DrawFiles | undefined): ((id: Expr
 export function drawWhole(host: CutHost, narrow: boolean) {
   const all: CutHost = { ...host, over: host.over?.whole() };
   const own: Own = { ids: { has: () => true }, narrow };
-  const ways = (cut: CutOptions, stopped: () => boolean) => waysOf(all, { cut, tail: '', empty: '', saved: () => '', title: { what: '' } }, false, stopped, own);
+  const ways = (cut: CutOptions, stopped: () => boolean, layered = false) => waysOf(all, { cut, tail: '', empty: '', saved: () => '', title: { what: '' } }, layered, stopped, own);
   const [scene, include, layer] = ways({ z: 0, shift: [], toMetre: 1 }, () => false);
   const floors = floorsIn(all);
   return {
     scene,
     include,
     layer,
-    draw: (cut: CutOptions, include: (id: ExpressId) => boolean, stopped: () => boolean, marks: JoineryFound | null | undefined): Promise<Drawing | null> => {
-      const [, , , , live, , , , named] = ways(cut, stopped);
-      return drawCut(scene, include, layer, cut, live, undefined, undefined, undefined, named, undefined, floors, false, marksOf(marks));
+    draw: (cut: CutOptions, include: (id: ExpressId) => boolean, stopped: () => boolean, marks: JoineryFound | null | undefined, layered = false): Promise<Drawing | null> => {
+      const [, , , , live, , , , named, stuffs] = ways(cut, stopped, layered);
+      return drawCut(scene, include, layer, cut, live, undefined, undefined, undefined, named, stuffs, floors, false, marksOf(marks));
     },
   };
 }
@@ -339,9 +339,17 @@ export class Counted {
   }
   /** 벽 나눔도(109차). 크기와 놓는 법만 바뀌면 벽을 다시 모으지 않는다 */
   async courses(stopped: () => boolean): Promise<CoursesFound | null> {
-    const [{ courseSite, coursesOf }, { readCourses }] = await Promise.all([import('./coursejobs'), import('./coursebook')]);
+    const [{ ceilingShelf, courseSite, coursesOf }, { readCourses }] = await Promise.all([import('./coursejobs'), import('./coursebook')]);
     const site = (this.laying ??= await courseSite(this.host, stopped, this));
-    return site && coursesOf(site, this.courseSet ?? readCourses(), stopped);
+    if (!site) return null;
+    const set = this.courseSet ?? readCourses();
+    // 천장은 보드를 거기까지만 붙일 때만 모은다(110차)
+    if (set.ceil && !site.tops) {
+      const tops = await ceilingShelf(this.host, stopped, this);
+      if (!tops) return null;
+      site.tops = tops;
+    }
+    return coursesOf(site, set, stopped);
   }
   /** 방화구획도의 방들과 거기 붙인 구획의 이름(107차) */
   async fireRooms(stopped: () => boolean): Promise<RoomGroups | null> {

@@ -401,7 +401,7 @@ export function inUnits(p: PlanCut, k: number): PlanCut {
   // 사진의 네모(103차): 칸의 선이 두르므로 범위는 그대로다
   if (p.photos) out.photos = p.photos.map((x) => ({ ...x, box: x.box.map((v) => v / k) as typeof x.box }));
   // 넓이의 표(91차): 칠한 넓이와 파선
-  if (p.fills) out.fills = p.fills.map((e) => ({ ...e, regions: e.regions.map((r) => r.map((l) => l.map((v) => v / k))) }));
+  if (p.fills) out.fills = p.fills.map((e) => ({ ...e, regions: e.regions.map((r) => r.map((l) => l.map((v) => v / k))), ...(e.look ? { look: { ...e.look, strokes: e.look.strokes.map((l) => l.map((v) => v / k)) } } : {}) }));
   if (p.overhead) out.overhead = p.overhead.map((e) => ({ ...e, lines: lines(e.lines) }));
   if (p.cells) out.cells = p.cells.map((c) => ({ ...c, box: c.box.map((v) => v / k) as [number, number, number, number], ...(c.at ? { at: c.at.map((v) => v / k) as [number, number] } : {}) }));
   out.bounds = b;

@@ -19,7 +19,7 @@ import { redrawn } from './inspectfile';
 import { type InspectElement, isLeft, type Standing, type State } from './inspectjobs';
 import { changeText, STATE_WORDS, titleOf } from './inspectsheet';
 import type { Inspection } from './inspectwork';
-import type { PlanStage } from './planbar';
+import { type PlanStage, widen } from './planbar';
 import { uiText } from './screen';
 import { KIND_WORDS, KINDS, type PartKind } from './planbook';
 import { faceOf } from './inspectjobs';
@@ -57,7 +57,7 @@ export function inspectBar(own: Inspection, { vis }: Pick<CutHost, 'vis'>, stage
   const was = { isolated: vis.isolated, label: vis.isolateLabel, ui: vis.isolateUi, hidden: [...vis.hidden] };
   stage.box.querySelector<HTMLElement>('.plan-bar')?.dispatchEvent(new Event('drop'));
   stage.clear();
-  stage.roomy?.();
+  widen(stage);
   let now: InspectElement | null = null;
   /** 고른 구획의 열쇠. 없으면 온 부재다 */
   let part: string | undefined;

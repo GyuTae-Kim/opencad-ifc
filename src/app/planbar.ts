@@ -25,12 +25,16 @@ export interface PlanStage {
   fit(ids: Iterable<ExpressId>): void;
   /** 고른 요소가 바뀔 때마다 부른다(103차 현장 점검). 그만 듣는 것을 준다 */
   hear?(picked: (id: ExpressId | null) => void): () => void;
-  pick?(id: ExpressId): void;
-  /** 3D 보기가 좁으면(눕힌 휴대폰) 양쪽 패널을 접는다 */
-  roomy?(): unknown;
+  pick?(...ids: ExpressId[]): void;
+  /** 장면의 점이 3D 보기의 어디에 보이는지(캔버스의 화소 — 110차 네모로 둘러 고르기) */
+  project?(p: readonly number[]): { x: number; y: number; behind: boolean } | null | undefined;
+  /** 양쪽 패널을 접는다. widen이 부른다 */
+  fold?(): unknown;
   /** 층 하나만(plan이면 평면으로). null이면 모두 */
   floor?(id: ExpressId | null, plan: boolean): void;
 }
+/** 3D 보기가 좁으면(눕힌 휴대폰) 양쪽 패널을 접는다: 막대가 보기를 다 가리지 않게 */
+export const widen = (stage: PlanStage): void => void (stage.box.clientWidth < 520 && stage.fold?.());
 const DOING: Rgba = [0.96, 0.55, 0.08, 1];
 const DOWN: Rgba = [0.82, 0.16, 0.16, 1];
 const FLOAT: Rgba = [0.78, 0.1, 0.72, 1];

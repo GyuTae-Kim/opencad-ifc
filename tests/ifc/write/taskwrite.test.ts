@@ -105,3 +105,33 @@ it('IFC2X3은 날을 IfcScheduleTimeControl에, 지연을 초로 적는다. 파�
 it('기간의 글: 하루가 안 되는 지연과 앞당김', () => {
   expect([0, 2, 0.5, 1.25, -2, 1 / 1440].map(durationText)).toEqual(['P0D', 'P2D', 'PT12H', 'P1DT6H', '-P2D', 'PT1M']);
 });
+
+it('IFC2X3에서는 실제로 한 날(110차)을 일을 건 관계의 IfcScheduleTimeControl에 적고 다시 읽는다', async () => {
+  const { c, save, ids, read } = await open(house({ schema: 'IFC2X3' }));
+  await c.edit(order(base(ids)));
+  const before = await save();
+  const { id: at } = (await read()).tasks.find((t) => t.name === '1층 벽')!;
+  await c.edit(order([{ key: 'x', at, name: '', job: 'build', before: [], items: [], real: { from: day(3, 4), to: day(3, 9), share: 1, seen: day(3, 31) } }]));
+  const task = (await read()).tasks.find((t) => t.id === at)!;
+  expect([task.start?.slice(0, 10), task.realStart?.slice(0, 10), task.realEnd?.slice(0, 10), lines(await save(), 'IFCSCHEDULETIMECONTROL').filter((l) => l.endsWith(',1.')).length]).toEqual(['2026-03-02', '2026-03-04', '2026-03-09', 1]);
+  await c.undo();
+  expect(await save()).toBe(before);
+  c.dispose();
+});
+
+it('파일의 일에 실제로 한 날과 마친 몫을 적는다(110차): 계획의 날은 그대로이고, 다른 일과 함께 쓰던 날은 떼어 적으며, 되돌리면 연 파일 그대로다', async () => {
+  const text = house({ schema: 'IFC4' }).replace('ENDSEC;\nEND-ISO', `#9001=IFCTASKTIME('함께',$,$,.WORKTIME.,'P5D','2026-03-02T08:00:00','2026-03-06T17:00:00',$,$,$,$,$,$,$,$,$,$,$,$,$);\n#9002=IFCTASK('${'t'.padStart(22, '0')}',$,'벽',$,$,$,$,$,$,.F.,$,#9001,.CONSTRUCTION.);\n#9003=IFCTASK('${'u'.padStart(22, '0')}',$,'보',$,$,$,$,$,$,.F.,$,#9001,.CONSTRUCTION.);\nENDSEC;\nEND-ISO`);
+  const { c, save, read } = await open(text);
+  const first = await save();
+  const real = (at: number, from: number, to: number | undefined, share: number): TaskWrite => ({ key: String(at), at, name: '', job: 'build', before: [], items: [], real: { from, ...(to === undefined ? {} : { to }), share, seen: day(3, 31) } });
+  await c.edit(order([real(9002, day(3, 3), undefined, 1 / 3)]));
+  const once = await save();
+  // 함께 쓰던 날은 그대로 남고, 새로 적은 것에 계획의 날과 이름이 옮겨져 있다
+  expect(lines(once, 'IFCTASKTIME')).toEqual(["'함께',$,$,.WORKTIME.,'P5D','2026-03-02T08:00:00','2026-03-06T17:00:00',$,$,$,$,$,$,$,$,$,$,$,$,$", "'함께',$,$,.WORKTIME.,'P5D','2026-03-02T08:00:00','2026-03-06T17:00:00',$,$,$,$,$,$,$,'2026-03-31T23:59:59',$,'2026-03-03T00:00:00',$,$,0.3333"]);
+  await c.edit(order([real(9002, day(3, 3), day(3, 9), 1)]));
+  expect([lines(await save(), 'IFCTASKTIME').length, (await read()).tasks.map((t) => [t.name, t.realStart, t.realEnd])]).toEqual([2, [['벽', '2026-03-03T00:00:00', '2026-03-09T23:59:59'], ['보', undefined, undefined]]]);
+  await c.undo();
+  await c.undo();
+  expect(await save()).toBe(first);
+  c.dispose();
+});

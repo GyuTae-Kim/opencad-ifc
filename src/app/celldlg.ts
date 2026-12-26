@@ -51,15 +51,15 @@ export function openCells(app: BoardApp): void {
   const alive = (): boolean => open && app.alive();
 
   // ───────── 표로 내기 ─────────
-  const chosen = app.chosen?.() ?? { picked: [], found: [], odd: [] };
+  const chosen = app.chosen?.() ?? { picked: [] };
   // 번호 0은 층에 들지 않은 요소를 모은 마디다(파일의 개체가 아니다)
   const all: ExpressId[] = [...new Set(tree.t.ids)].filter((id) => id > 0);
   const places = new Map<string, readonly ExpressId[]>([
     ['all', all],
     ['seen', all.filter((id) => vis.visible(id))],
     ['picked', chosen.picked.filter((id) => tree.nodeOf(id) >= 0)],
-    ['found', Array.from(chosen.found).filter((id) => tree.nodeOf(id) >= 0)],
-    ['odd', chosen.odd.filter((id) => tree.nodeOf(id) >= 0)],
+    ['found', Array.from(chosen.found ?? []).filter((id) => tree.nodeOf(id) >= 0)],
+    ['odd', (chosen.odd ?? []).filter((id) => tree.nodeOf(id) >= 0)],
   ]);
   const WHERE = { all: '모든 요소', seen: '화면에 보이는 요소', picked: '고른 요소', found: '검색에서 찾은 요소', odd: 'IDS에서 어긋난 요소' } as const;
   const where = h('select', {}, ...Object.entries(WHERE).flatMap(([k, w]) => (places.get(k)!.length ? [option(k, w)] : [])));

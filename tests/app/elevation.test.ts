@@ -7,12 +7,16 @@ import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { facadeText, planDxf, type Drawing } from '../../src/app/dxf';
 import { elevationsOf, sidesOf } from '../../src/app/elevation';
 import { above, sideBySide, skyline } from '../../src/app/facade';
-import { toEnd, type PlanCut, type PlanLine } from '../../src/app/plancut';
+import { facadeFaces } from '../../src/app/facadehatch';
+import { loopArea } from '../../src/app/beyond';
+import { planElements, toEnd, type PlanCut, type PlanLine } from '../../src/app/plancut';
+import { Sheet } from '../../src/app/sheet';
 import { elevationRows } from '../../src/app/joinerybook';
 import { PLAIN } from '../../src/app/roomtext';
 import { Visibility } from '../../src/app/visibility';
 import { file, type Opts, type Part } from './house';
 import { opened, type Opened } from './modelcheck';
+import { box, thermIfc, type ThermItem } from './thermhouse';
 
 const [DOOR, WIN] = ['$,2100.,900.,$,$,$', '$,1200.,1500.,$,$,$'];
 /** 앞집의 남쪽 벽에 문(x 1000 ~ 1900)과 창(3000 ~ 4500), 뒷집의 남쪽 벽에 층마다 창(5000 ~ 6500). 창틀은 개구부에 꼭 맞는 상자 하나다 */
@@ -176,6 +180,37 @@ it('한 줄로 합친 두 동에서 평평한 지붕이 다른 동의 처마와 
   const s = await load([...front, ...back, ...lids], { blocks: [{ g: 901, name: '가', has: [...back, ...lids].map((p) => p.g) }, { g: 902, name: '나', has: front.map((p) => p.g) }] });
   const { plan } = (await view(hostOf(s), 1)).dress(true);
   expect([levels(plan), plan.dims!.texts.map((t) => t.text)]).toEqual([['가 1층 · 나 1층 ±0', '처마 +3120', '지붕 바닥판 윗면 +3800', '용마루 +4620'], ['3120', '680', '820', '4620']]);
+});
+
+describe('재료의 해치(110차)', () => {
+  /** 벽돌 벽(4000 × 3000, 창 1000 × 1200)의 앞에 콘크리트 담(1500 × 1000), 위에 징크 판. 옆으로 선 세 켜의 벽과 재료가 없는 기둥 */
+  const items: ThermItem[] = [
+    { cls: 'WALL', storey: 0, ring: box(0, 0, 4000, 200), h: 3000, layers: [['벽돌', 90], ['단열재', 20], ['벽돌', 90]], holes: [{ cls: 'WINDOW', ring: box(1000, 0, 1000, 200), z: 900, h: 1200 }] },
+    { cls: 'WALL', storey: 0, ring: box(0, -2000, 1500, 150), h: 1000, material: '콘크리트' }, { cls: 'SLAB', storey: 0, ring: box(-300, -300, 4600, 4000), z: 3000, h: 200, material: '징크' },
+    { cls: 'WALL', storey: 0, ring: box(4500, 0, 200, 3000), h: 3000, layers: [['벽돌', 90], ['단열재', 20], ['벽돌', 90]] }, { cls: 'COLUMN', storey: 0, ring: box(5000, 0, 300, 300), h: 3000 },
+  ];
+  it('보이는 면마다 제 재료의 해치이고, 앞의 것이 가린 데와 창과 켜가 드러난 옆면과 재료가 없는 것은 빈다', async () => {
+    const own = await opened(thermIfc({ storeys: [{ name: '1층', z: 0 }], items }, { unit: 'm', at: [50_000, -3000, 0] }));
+    all.push(own);
+    const host = hostOf(own);
+    const { picks } = sides(host);
+    const [plain, hatched] = [await picks[0]!.draw(false, live), await picks[0]!.draw(true, live)].map((d) => d!.dress(false)) as [ReturnType<Drawing['dress']>, ReturnType<Drawing['dress']>];
+    const area = (list: PlanCut['fills'] = []): Record<string, number> => list.reduce<Record<string, number>>((m, f) => ({ ...m, [f.mat!]: Number(((m[f.mat!] ?? 0) + f.regions.flat().reduce((s, l) => s + loopArea(l), 0)).toFixed(4)) }), {});
+    // 벽돌 12 - 창 1.2 - 담 1.5 + 담이 가린 창의 구석 0.05. 옆으로 선 벽의 마구리(200 × 3000)와 기둥은 빈다
+    expect([plain.plan.fills, area(hatched.plan.fills), hatched.counts.hatched]).toEqual([[], { 벽돌: 9.35, 콘크리트: 1.5, 징크: 0.92 }, { mats: ['벽돌', '콘크리트', '징크'], bare: 2, lost: 0 }]);
+    // 해치를 넣어도 선은 그대로이고, 종이의 범례와 DXF의 도면층에 재료의 이름이 있다. 나란히 놓으면 함께 옮긴다
+    expect([hatched.plan.beyond, hatched.plan.bounds]).toEqual([plain.plan.beyond, plain.plan.bounds]);
+    const drawn = (await picks[0]!.draw(true, live))!;
+    expect(new Sheet(drawn, { file: '', title: '', date: '', unit: host.index.lengthUnit }, null).mats).toEqual(['벽돌', '징크', '콘크리트']);
+    const both = sideBySide([{ title: '가', plan: hatched.plan }, { title: '나', plan: hatched.plan }], 1, PLAIN.wide);
+    expect([area(both.fills), both.fills![0]!.regions[0]![0]![0]! < both.fills!.at(-1)!.regions[0]![0]![0]!]).toEqual([{ 벽돌: 18.7, 콘크리트: 3, 징크: 1.84 }, true]);
+    expect(new Set(planDxf(both, 1).match(/IfcWall-PATT-\S+/g))).toHaveProperty('size', 2);
+    // 땅 선의 밑은 뺀다: 땅이 0.5까지면 벽돌에서 (4 - 1.5) × 0.5
+    const elements = planElements(own.b.products, own.b.meshes, () => true, () => 'IfcWall');
+    const cut = (y: number): number => ((g) => toEnd(facadeFaces(elements, drawn.cut, g)).faces.reduce((s, f) => s + f.segs.reduce((n, _, i) => (i % 4 ? n : n + (f.segs[i]! * f.segs[i + 3]! - f.segs[i + 2]! * f.segs[i + 1]!) / 2), 0), 0))([{ points: [plain.plan.bounds![0] - 1, y, plain.plan.bounds![2] + 1, y], closed: false }]);
+    // 담 0.75, 벽돌 1.25, 옆으로 선 벽 0.1, 기둥 0.15
+    expect(cut(0) - cut(0.5)).toBeCloseTo(0.75 + 1.25 + 0.1 + 0.15, 4);
+  });
 });
 
 describe('땅 선과 나란히 놓기', () => {

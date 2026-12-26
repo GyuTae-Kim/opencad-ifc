@@ -59,7 +59,7 @@ export interface BoardApp extends Omit<CutHost, 'over'> {
   /** 요소들만 화면에 보이고 거기로 간다(93차 — 물량 내역서) */
   show?: (ids: readonly ExpressId[]) => void;
   /** 화면에서 고른 요소 · 검색에서 찾은 요소 · IDS에서 어긋난 요소(105차 — 속성 표) */
-  chosen?: () => { picked: readonly ExpressId[]; found: ArrayLike<ExpressId>; odd: readonly ExpressId[] };
+  chosen?: () => { picked: readonly ExpressId[]; found?: ArrayLike<ExpressId> | undefined; odd?: readonly ExpressId[] | undefined };
   /** 고친 것을 편집 기록에 넣는다(103차 — 공정표를 파일에 적기). 하지 못하면 알리고 던진다 */
   edit?: (cmd: EditCommand) => Promise<void>;
   /** 이슈(BCF)로 적는다(103차 — 현장 점검). 새로 적은 수를 준다 */

@@ -31,6 +31,8 @@ export const BOARDS = {
   /** 방화구획도(106차) */
   fires: async () => (await import('./firedlg')).saveFires,
   plan: async () => (await import('./plandlg')).savePlan,
+  /** 진도와 기성(110차) */
+  progress: async () => (await import('./progdlg')).saveProgress,
   inspect: async () => (await import('./inspectdlg')).saveInspect,
   walks: async () => (await import('./walkdlg')).saveWalks,
   checks: async () => (await import('./checkdlg')).saveChecks,
@@ -43,4 +45,6 @@ export const BOARDS = {
 export const binding = () => Promise.all([import('./drawset'), import('./setdesk')]);
 export type BoardName = keyof typeof BOARDS;
 /** 「모형에서 보기」로 남긴 것의 이름(사전 열쇠) */
-export const SHOWN: Partial<Record<BoardName, string>> = { services: '설비 물량표', molds: '거푸집 넓이표', therm: '열관류율 표', plan: '공정표', inspect: '현장 점검' };
+const SHOWN: Partial<Record<BoardName, string>> = { services: '설비 물량표', molds: '거푸집 넓이표', therm: '열관류율 표', plan: '공정표', progress: '진도와 기성', inspect: '현장 점검' };
+/** 창을 여는 것과 그 이름 */
+export const boardOf = async (which: BoardName) => [await BOARDS[which](), SHOWN[which] ?? '물량 내역서'] as const;

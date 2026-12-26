@@ -14,7 +14,7 @@
 import type { ModelIndexData } from '../contracts';
 import type { SheetPick } from './cutjobs';
 import { data, dialogFrame, h, openDialog } from './dom';
-import { ceilingText, layersText, overText, sizesText, tightText, type Drawing, type DrawingCounts, type DxfJob } from './dxf';
+import { ceilingText, hatchedText, layersText, overText, sizesText, tightText, type Drawing, type DrawingCounts, type DxfJob } from './dxf';
 import { fmtCount, fmtLength } from './format';
 import type { LevelCounts } from './levelmarks';
 import { inker } from './glyphink';
@@ -130,6 +130,7 @@ function summed(list: readonly DrawingCounts[], files: readonly string[] = []): 
     if (c.walls) out.walls = out.walls ? { sides: out.walls.sides + c.walls.sides, values: out.walls.values + c.walls.values, bare: out.walls.bare + c.walls.bare, loose: out.walls.loose + c.walls.loose, legs: (out.walls.legs ?? 0) + (c.walls.legs ?? 0) } : c.walls;
     if (c.wide) out.wide = { said: (out.wide?.said ?? 0) + c.wide.said, kept: (out.wide?.kept ?? 0) + c.wide.kept };
     out.levels ??= c.levels;
+    if (c.hatched) out.hatched = out.hatched ? { mats: [...new Set([...out.hatched.mats, ...c.hatched.mats])], bare: out.hatched.bare + c.hatched.bare, lost: out.hatched.lost + c.hatched.lost } : c.hatched;
     if (c.facade) {
       const [a, b] = [out.facade, c.facade];
       const more = (p: LevelCounts | null | undefined, q: typeof p): typeof p => (p && q ? { ...p, marks: Math.max(p.marks, q.marks), crests: Math.max(p.crests ?? 0, q.crests ?? 0), roofs: Math.max(p.roofs ?? 0, q.roofs ?? 0), odd: Math.max(p.odd ?? 0, q.odd ?? 0), moved: Math.max(p.moved, q.moved), unknown: Math.max(p.unknown, q.unknown), crammed: Math.max(p.crammed, q.crammed) } : p === undefined ? q : p);
@@ -178,7 +179,7 @@ export function sheetDialog(host: SheetHost): void {
   const scale = pick('축척', [['0', '용지에 맞춤'], ...list.map((n) => [String(n), scaleText(n, feet)] as const)], String(list.includes(was.scale) ? was.scale : 0));
   const [sized, sizedRow] = tick(was.sized, h('span', {}, '치수 넣기'));
   const [inside, insideRow] = tick(!!was.inside, h('span', {}, '방 안 치수 넣기'));
-  const [layered, layeredRow] = tick(was.layered, h('span', {}, '켜 나눠 그리기'));
+  const [layered, layeredRow] = tick(was.layered, h('span', {}, host.dxf ? '재료의 해치 넣기' : host.bound ? '켜 나눠 그리기 · 입면도에 재료의 해치 넣기' : '켜 나눠 그리기'));
   const [ceiling, ceilingRow] = tick(!!was.ceiling, h('span', {}, '천장 설비 그리기'));
   const [tags, tagsRow] = tick(!!was.tags, h('span', {}, '덕트·배관 크기와 높이 넣기'));
   const [marks, marksRow] = tick(!!was.marks, h('span', {}, '창호 번호 넣기'));
@@ -310,7 +311,7 @@ export function sheetDialog(host: SheetHost): void {
   body.append(
     ...paged,
     ...(before && !host.dxf && !bound ? [formRow] : []),
-    h('div', { class: 'checks' }, sizedRow, ...(picks.some((p) => p.job.symbols) ? [insideRow, layeredRow, ceilingRow, tagsRow, marksRow, wallsRow, framesRow, decksRow, stairsRow, interiorsRow, waysRow] : [host.dxf ? marksRow : layeredRow])),
+    h('div', { class: 'checks' }, sizedRow, ...(picks.some((p) => p.job.symbols) ? [insideRow, layeredRow, ceilingRow, tagsRow, marksRow, wallsRow, framesRow, decksRow, stairsRow, interiorsRow, waysRow] : host.dxf ? [marksRow, layeredRow] : [layeredRow])),
     ...(desk ? [desk.title] : []),
     told,
     ...(desk ? [desk.low] : []),
@@ -458,7 +459,7 @@ export function sheetDialog(host: SheetHost): void {
         }
         save.disabled = false;
         if (tabled) return say(['chosen', '층의 높이와, 입면도마다 보이는 문과 창의 번호와 크기와 개수를 적습니다.'], ...notes, ...(counts.facade?.marks?.unseen ? [['note', `문과 창 ${fmtCount(counts.facade.marks.unseen)}곳은 비스듬히 보이거나 반 넘게 가려져 세지 않았습니다.`] as [string, string]] : []), ...(counts.facade?.marks?.tight ? [['note', `문과 창 ${fmtCount(counts.facade.marks.tight)}곳은 입면도에 번호를 붙일 자리가 없어 세지 않았습니다.`] as [string, string]] : []));
-        return say(['chosen', drawn.length > 1 ? `입면도 ${fmtCount(drawn.length)}장을 한 DXF에 나란히 놓습니다. 높이는 모형의 것 그대로이고, 가로는 맨 왼쪽 것만 제자리입니다.` : '입면도를 모형의 좌표 그대로 저장합니다.'], ...cloudy(), ...notes, ...overText(counts, host.over?.far ?? [], false).map(([, t]): [string, string] => ['note', t]), ...sizesText(counts, lengthUnit).map(([, t]): [string, string] => ['note', t]));
+        return say(['chosen', drawn.length > 1 ? `입면도 ${fmtCount(drawn.length)}장을 한 DXF에 나란히 놓습니다. 높이는 모형의 것 그대로이고, 가로는 맨 왼쪽 것만 제자리입니다.` : '입면도를 모형의 좌표 그대로 저장합니다.'], ...cloudy(), ...notes, ...(counts.hatched ? hatchedText(counts.hatched) : []).map((t): [string, string] => ['note', t]), ...overText(counts, host.over?.far ?? [], false).map(([, t]): [string, string] => ['note', t]), ...sizesText(counts, lengthUnit).map(([, t]): [string, string] => ['note', t]));
       }
       if (!got) {
         if (!ask.scale) return say(['form-error', '이 용지에는 어느 축척으로도 들어가지 않습니다.'], ['note', ask.sized ? '더 큰 용지를 고르거나 치수를 빼세요.' : '더 큰 용지를 고르세요.'], ...notes);
@@ -511,6 +512,7 @@ export function sheetDialog(host: SheetHost): void {
         ...(counts.brief ? [`방 ${fmtCount(counts.brief)}개는 자리가 좁아 번호나 이름만 적었습니다.`] : []),
         ...(counts.tight ? [tightText(counts.tight)] : []),
         ...(counts.split === undefined ? [] : [layersText(counts)]),
+        ...(counts.hatched ? hatchedText(counts.hatched) : []),
         ...(counts.ceiling === undefined ? [] : ceilingText(counts.ceiling).map(([, text]) => text)),
         ...sizesText(counts, lengthUnit).map(([, text]) => text),
       ];

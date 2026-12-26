@@ -363,6 +363,16 @@ export class Sheet {
     const [cuts, overCuts] = parted(d.elements);
     const notes = [...grids.flatMap((e) => [...e.tags, ...(e.dims?.texts ?? [])]), ...(d.dims?.texts ?? []), ...(d.inner?.texts ?? []), ...(d.tags ?? []).flatMap((e) => e.texts), ...(d.signs ?? []).flatMap((e) => e.texts), ...(d.levels?.texts ?? [])];
 
+    /** 해치. 입면도에서는 보이는 모서리의 밑에 놓는다(110차) */
+    const hatch = (): void => {
+      for (const e of [...fills, ...overFills.filter((x) => !x.twin)]) {
+        const fill = e.look ? { tone: e.look.tone, slopes: [], gap: 1 } : e.mat === undefined ? fileFill(d.files ? fileOf(e.id) : 0) : fillOf(tones.indexOf(e.mat));
+        for (const r of e.regions) this.region(page, r.map(on), fill);
+        if (e.look?.strokes.length) page.pen(THIN);
+        for (const l of e.look?.strokes ?? []) page.poly(on(l));
+      }
+    };
+    if (d.facade) hatch();
     const rims = (list: typeof beyond, on: boolean): PlanLine[] => list.flatMap((e) => e.lines.filter((l) => !!l.rim === on));
     if (overBeyond.length) page.pen(THIN, [], OVER.faint);
     lines(rims(overBeyond, false));
@@ -377,7 +387,7 @@ export class Sheet {
       lines(rims(beyond, true));
     }
     if (said.length) blank(said);
-    for (const e of [...fills, ...overFills.filter((x) => !x.twin)]) for (const r of e.regions) this.region(page, r.map(on), e.mat === undefined ? fileFill(d.files ? fileOf(e.id) : 0) : fillOf(tones.indexOf(e.mat)));
+    if (!d.facade) hatch();
     if (overAbove.length) page.pen(THIN, DASHED, OVER.faint);
     for (const e of overAbove) lines(e.lines);
     page.pen(THIN, DASHED, 0.35);

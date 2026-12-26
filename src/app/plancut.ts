@@ -117,7 +117,7 @@ export interface PlanCut {
   /** 모든 점의 상자 [minX, minY, maxX, maxY](도면 좌표, 점이 없으면 null) */
   bounds: [number, number, number, number] | null;
   /** 잘린 면의 해치 영역(19차 beyond.ts — 영역마다 바깥 고리, 구멍 고리…: 도면 좌표 x, y 차례) */
-  fills?: { id: ExpressId; layer: string; regions: number[][][]; /** 재질 이름(71차 — 켜를 나눠 그릴 때 재질마다의 해치 도면층) */ mat?: string; /** 앞 파일에 꼭 같은 자리의 것이 있다(77차 — 건축과 구조가 저마다 적은 기둥) */ twin?: true }[];
+  fills?: { id: ExpressId; layer: string; regions: number[][][]; /** 재질 이름(71차 — 켜를 나눠 그릴 때 재질마다의 해치 도면층) */ mat?: string; /** 재질이 아니라 뜻이 정해진 무늬(110차 검토 — 기성의 상태): 종이에서의 짙기(0이 검정)와 DXF의 색과 빗금의 토막들 [x0, y0, x1, y1]. 빗금이 있으면 DXF에는 채움 대신 빗금만 그린다: 단색은 흑백으로 뽑으면 모두 검다 */ look?: { tone: number; color: number; strokes: number[][] }; /** 앞 파일에 꼭 같은 자리의 것이 있다(77차 — 건축과 구조가 저마다 적은 기둥) */ twin?: true }[];
   /** 켜와 켜 사이의 선(71차 layerdraw.ts) */
   seams?: { id: ExpressId; layer: string; lines: PlanLine[] }[];
   /** 절단 평면 너머로 보이는 모서리(19차 beyond.ts — 가려진 선은 뺐다) */

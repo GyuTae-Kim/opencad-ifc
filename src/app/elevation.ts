@@ -7,6 +7,7 @@
  *   차례와 도면 번호는 늘 앞 · 오른쪽 · 뒤 · 왼쪽이라, 북쪽을 고쳐 적어도 같은 면은 같은 번호다
  * - 그리는 것: 건물에 든(IfcBuilding 아래의) 요소에서 밖에서 보이는 모서리. 화면에서 숨긴 것과 숨긴 클래스는 빼고, 층 하나만 보는 중이어도 모든 층을 그린다. 고른 것이나 찾은 것만 보는 중(narrow)이면 그 안의 것만이다
  *   (켜지 않은 층의 평면과 같은 규칙 — cutjobs.ts). 대지에 바로 든 나무와 담은 그리지 않고 센다. 건물에 든 것이 하나도 없는 파일이면 모두 그린다
+ * - 재료의 해치(110차): 고르면 보이는 면마다 그 재료의 해치를 넣는다(facadehatch.ts)
  * - 일의 양: 방향마다 가려진 선을 지우는 일(beyond.ts) 한 번. 만든 것은 기억해, 묶음에서 고르기를 바꿔도 다시 셈하지 않는다
  */
 import type { ExpressId, ModelIndexData } from '../contracts';
@@ -73,21 +74,23 @@ export function elevationsOf(host: CutHost, { turn: chosen, exact, narrow, index
   const picks = SIDES.map(({ axis, side }, i): SheetPick => {
     const { name, tail } = names[i]!;
     const cut: CutOptions = { z: 0, axis, side, shift: index.shift, toMetre: index.lengthUnit.toMetre, facade: { out: inside ? outside : 0 }, ...(turn ? { frame: levelFrame(turn) } : {}) };
-    const made = new Map<boolean, Drawing | null>();
+    const made = new Map<string, Drawing | null>();
     return {
       job: { cut, tail: `elevation-${tail}`, empty: SECTION_DXF_EMPTY, saved: sectionSavedText, title: { what: name, ...(turn ? { turn: degText(turn) } : {}) }, face: true },
       on: true,
       other: true,
       turn,
       hidden,
-      draw: async (_layered, stopped, _ceiling, marked = false) => {
-        if (made.has(marked)) return made.get(marked)!;
+      // 켜를 나누는 것은 입면도에서 재료의 해치다(110차)
+      draw: async (layered, stopped, _ceiling, marked = false) => {
+        const key = `${marked} ${layered}`;
+        if (made.has(key)) return made.get(key)!;
         const marks = marked ? await counted.joinery(stopped) : undefined;
         if (stopped()) return null;
         box ??= boundsIn(body().flatMap((e) => e.meshes), turn);
         if (!box) return null;
-        const d = await whole.draw({ ...cut, z: side > 0 ? box[axis + 3]! + OFF : box[axis]! - OFF }, include, stopped, marks);
-        if (!stopped()) made.set(marked, d);
+        const d = await whole.draw({ ...cut, z: side > 0 ? box[axis + 3]! + OFF : box[axis]! - OFF }, include, stopped, marks, layered);
+        if (!stopped()) made.set(key, d);
         return d;
       },
     };

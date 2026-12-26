@@ -8,11 +8,13 @@
  *   104차에 읽음: 「IfcWorkTime」 — 되풀이가 없으면 시작하는 날 0시부터 끝나는 날 24시까지의 한 기간이다. 「IfcWorkCalendar」 — 예외가 일하는 때를 이기고, 일에 IfcRelAssignsToControl로 건다. 그래서 대체 근무일은 WorkingTimes에 날로 적고 예외에서 도려낸다
  * - 다시 적으면 앞에 적은 것을 고친다: 작업 일정과 일은 식별자(Identification · TaskId)로 알아보고 GlobalId를 지킨다. 다른 프로그램이 만든 일정은 건드리지 않는다. 이름만 같은 것을 제 것으로 보지 않게 식별자를 이 앱의 것으로 둔다
  * - 파일에 이미 있던 일(at)은 날과 이름을 고치지 않고 부재만 더 잇는다
+ * - 실제로 한 날(110차 — 진도): 파일에 있던 일에 ActualStart · ActualFinish · Completion · StatusTime을 적는다. IFC2X3은 그 일을 건 IfcRelAssignsTasks의 IfcScheduleTimeControl이다. 두 일이 함께 쓰는 날이면 이 일의 것으로 떼어 적는다.
+ *   읽음: buildingSMART 문서의 「IfcTaskTime」 — Completion은 마친 몫을 비나 백분율로 적는다고만 한다. 비(0 ~ 1)로 적는다. 하나도 하지 않은 일의 몫은 적을 수 없어(IfcPositiveRatioMeasure) 비운다
  * - 일의 양: 일 · 차례 · 이은 부재의 수
  */
 import type { CalendarWrite, EditCommand, RawArg, TaskWrite } from '../../contracts/edit';
 import type { ExpressId } from '../../contracts/ids';
-import { enumRaw, optStrRaw, refListRaw, refRaw, strRaw } from './encode';
+import { enumRaw, formatReal, optStrRaw, refListRaw, refRaw, strRaw } from './encode';
 import { EditError } from './errors';
 import type { OwnerHistories } from './ownerhistory';
 import { refOf, refsOf, textOf } from './raw';
@@ -120,6 +122,29 @@ export function writeTasks(b: TxBuilder, oh: OwnerHistories, cmd: Command): void
     if (!old) calendars(root, hung);
   }
   products();
+  actuals();
+
+  /** 파일의 일에 실제로 한 날(110차) */
+  function actuals(): void {
+    const type = old ? 'IFCSCHEDULETIMECONTROL' : 'IFCTASKTIME';
+    const slot = old ? 'TimeForTask' : 'TaskTime';
+    const holders = old ? 'IFCRELASSIGNSTASKS' : 'IFCTASK';
+    const uses = new Map<ExpressId, number>();
+    if (cmd.tasks.some((t) => t.real)) for (const x of v.idsOf(holders)) ((had) => had && uses.set(had, (uses.get(had) ?? 0) + 1))(refOf(v.attr(x, slot)));
+    for (const t of cmd.tasks) {
+      if (!t.real || !t.at) continue;
+      const { from, to, share, seen } = t.real;
+      // IFC2X3은 날을 건 관계가 없으면 적을 데가 없다. 떼어 적을 때 이름표(GlobalId)는 새 것이다
+      const holder = old ? (rels(t.at, holders, 'RelatedObjects').find((r) => refOf(v.attr(r, slot))) ?? 0) : t.at;
+      if (!holder) continue;
+      const had = refOf(v.attr(holder, slot));
+      const lone = had && uses.get(had) === 1 ? had : 0;
+      const kept: Values = had && !lone ? Object.fromEntries((b.schema.table.attrs[b.schema.code(type)] ?? []).flatMap(({ name }) => (name === 'GlobalId' || name === 'OwnerHistory' ? [] : [[name, v.attrRaw(had, name) ?? '$']]))) : {};
+      const values = { ...dates(lone, [['ActualStart', from, false], ['ActualFinish', to, true], ['StatusTime', seen, true]]), Completion: share > 0 ? formatReal(Number(share.toFixed(4))) : '$' };
+      const next = put(type, lone, values, () => kept);
+      if (next !== had) b.setAttr(holder, slot, refRaw(next));
+    }
+  }
 
   /** 앞뒤의 차례: 이 앱이 적은 일끼리의 것만 지금의 것으로 맞춘다 */
   function sequences(list: readonly TaskWrite[]): void {

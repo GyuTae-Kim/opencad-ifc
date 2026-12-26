@@ -7,6 +7,7 @@ import { type BlockAsk, blockOf, boardOf, courseSetOf, type CourseSet, guessed }
 import { coursesMade } from '../../src/app/coursedlg';
 import { blocksOn, boardsOn, type Face, framesOn, packed, shiftOf, type Zone } from '../../src/app/coursegauge';
 import { type CoursesFound, tallyOf } from '../../src/app/coursejobs';
+import { startFor } from '../../src/app/courseseek';
 import { COURSE_PEN, type CourseBoard } from '../../src/app/coursesheet';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { segsOf } from '../../src/app/planarea';
@@ -19,6 +20,7 @@ import { trimmed } from '../../src/app/tilegauge';
 import { Visibility } from '../../src/app/visibility';
 import { opened, type Opened } from './modelcheck';
 import { box, thermIfc, type ThermItem, type ThermOpts } from './thermhouse';
+import { type TypeRow, wallIfc } from './wallhouse';
 
 const no = (): boolean => false;
 const mm = (v: number): number => Math.round(v * 1e3);
@@ -115,8 +117,9 @@ interface Site {
   found: CoursesFound;
 }
 const wall = (ring: ThermItem['ring'], type: string, stuff: string, more: Partial<ThermItem> = {}): ThermItem => ({ cls: 'WALL', storey: 0, ring, h: 2790, type, name: type, layers: [[stuff, 190]], ...more });
-async function siteOf(items: ThermItem[], set: CourseSet, opts: ThermOpts = {}): Promise<Site> {
-  const o = await opened(thermIfc({ storeys: [{ name: '1층', z: 0 }, { name: '2층', z: 3000 }], items }, opts));
+const siteOf = (items: ThermItem[], set: CourseSet, opts: ThermOpts = {}): Promise<Site> => siteIn(thermIfc({ storeys: [{ name: '1층', z: 0 }, { name: '2층', z: 3000 }], items }, opts), set);
+async function siteIn(text: string, set: CourseSet): Promise<Site> {
+  const o = await opened(text);
   all.push(o);
   const host: CutHost = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
   const counted = new Counted(host);
@@ -132,6 +135,18 @@ const HOUSE: ThermItem[] = [
   wall(box(2000, 190, 100, 3610), '건식 100', '석고보드', { h: 2700 }), wall(box(0, 3990, 3990, 190), '옹벽', '콘크리트'),
   { cls: 'COLUMN', storey: 0, ring: box(2600, -100, 400, 400), h: 2800 }, { cls: 'SLAB', storey: 0, ring: box(-500, -500, 6000, 6000), z: 2800, h: 200 }, { cls: 'SPACE', storey: 1, name: '201', ring: box(200, 200, 1000, 1000), h: 2500 }, wall(box(6000, 0, 1000, 190), '옹벽', '콘크리트', { storey: 1, h: 1000 }),
 ];
+
+it('시작 자리(110차): 두 끝에서 1 mm씩 밀어 본 것 가운데 좁은 조각이 가장 적고, 그 가운데 자른 장이 적고 덜 민 자리다. 끝에 줄눈만 남는 자리는 쓰지 않는다', () => {
+  // 길이 2020, 걸음 400: 왼쪽에서 시작하면 끝에 20이 남는다. 첫 장을 w로 자르면(민 거리 w + 10) 끝은 20 + 390 - w이고 둘 다 50 이상인 가장 작은 w는 50
+  const at = (long: number, least: number, joint = 0.01, y = 0.19): string => ((g) => `${g.end} ${mm(g.off)}`)(toEnd(startFor([false, true].map((right) => ({ beds: [{ segs: rect(0, 0, long, y), y: 0, shift: 0 }], grid: { w: 0.39, h: 0.19, pitch: 0.39 + joint, from: right ? long : 0, right } })), least, 1e-3)));
+  // 390 두 장과 줄눈으로 떨어지는 벽은 옮기지 않고, 맨 위가 낮아 좁은 것은 옮겨도 줄지 않는다
+  expect([at(2.02, 0.05), at(1.99, 0.05), at(2.02, 0.01), at(1.99, 0.05, 0.01, 0.03)]).toEqual(['0 60', '0 0', '0 0', '0 0']);
+  // 창(1210 ~ 2010)이 있는 3990: 왼쪽에서 시작하면 창의 왼쪽에 10이 남는다. 오른쪽에서 380으로 시작하면 [2010, 2400]과 [810, 1200]이 창에 맞아 자를 것이 그 한 장뿐이다
+  const f = face(3.99, 0.19, [[1.21, 0, 2.01, 0.19]]);
+  const seen = toEnd(startFor([false, true].map((right) => ({ beds: [{ segs: f.segs, y: 0, shift: 0 }], grid: { w: 0.39, h: 0.19, pitch: 0.4, from: right ? 3.99 : 0, right } })), 0.05, 1e-3));
+  const laid = (off: number, right: boolean): string => cuts(toEnd(blocksOn(f, { w: 0.39, h: 0.19, joint: 0.01, bond: 'stack', lintel: 0, bear: 0 }, right, off))!.pieces);
+  expect([laid(0, false), `${seen.end} ${mm(seen.off)}`, laid(seen.off, seen.end === 1)]).toEqual(['온 7 · 10×190 1 · 380×190 1', '1 390', '온 7 · 380×190 1']);
+});
 
 describe('파일에서', () => {
   let own: Site;
@@ -176,6 +191,36 @@ describe('파일에서', () => {
     expect(sheet.tables()[0]!.rows[0]!.at(-1)).toMatch(/벽을 끊은 것: 기둥 30 × 2790, 보 100 × 490 \(2\), 기둥 400 × 2790$/);
     const words = toEnd(sheet.lay(COURSE_PEN, { w: sheet.width(COURSE_PEN), h: Infinity }))![0]!.signs!.flatMap((s) => s.texts).filter((t) => /^(기둥|보)$/.test(t.text));
     expect(words.map((t) => `${t.text}${t.turn ? ' 세움' : ''}`)).toEqual(['기둥']);
+  });
+
+  it('켜가 적힌 블록 벽의 귀는 미장이 아니라 블록의 면까지다. 켜의 자리를 모르면 벽 전체의 두께이고 그렇다고 말한다(110차)', async () => {
+    // 미장 20 · 블록 190 · 미장 20. 남쪽 벽은 서쪽 끝까지, 서쪽 벽은 남쪽 벽의 안쪽 면(230)부터 그렸다
+    const house = (layers: ThermItem['layers']): ThermItem[] => [wall(box(0, 0, 4000, 230), '남', '', { layers: layers! }), wall(box(0, 230, 230, 3000), '서', '', { layers: layers! })];
+    const plaster = [['미장', 20], ['콘크리트 블록', 190], ['미장', 20]] as const;
+    /** 켜의 짝마다 첫 블록이 시작하는 자리(그린 벽의 끝에서 mm) */
+    const starts = (f: CoursesFound): number[][] => ['남', '서'].map((name) => ((p) => [0, 1].map((k) => mm(p.blocks!.pieces.filter((x) => x.row === k)[0]!.box[0] + p.at[0])).sort((a, b) => a - b))(f.parts.find((p) => p.body.name === name)!));
+    const [known, vague] = [await siteOf(house(plaster), SET), await siteOf(house([['미장', 20], ['콘크리트 블록', 190], ['단열재', 20]]), SET)];
+    // 제 켜는 상대의 블록의 먼 면(20)부터, 넘겨준 켜는 가까운 면 + 줄눈(220)부터. 서쪽 벽은 그린 끝(230)에서 -210과 -10
+    expect([starts(known.found), starts(vague.found)]).toEqual([[[20, 220], [-210, -10]], [[0, 240], [-230, 10]]]);
+    expect([known, vague].map((x) => boardOn(x).notes().filter((t) => t.startsWith('켜의 자리를 알 수')))).toEqual([[], ['켜의 자리를 알 수 없어 벽 전체의 두께로 잰 블록 벽 2개']]);
+    // 안쪽에 두꺼운 단열이 붙어 블록(12 ~ 152)에서 그린 면(376)까지가 두께의 반보다 먼 벽에 맞댄 벽: 단열을 지나 블록에서 만난다
+    const types = [{ name: '남', layers: [['미장', 12], ['콘크리트 블록', 90], ['미장', 24]] }, { name: '서', layers: [['미장', 12], ['콘크리트 블록', 140], ['미장', 24], ['단열재', 200]] }] satisfies TypeRow[];
+    const row = { storey: 0, high: 3000 };
+    const lined = await siteIn(wallIfc({ storeys: [{ name: '1층', z: 0 }], types, walls: [{ ...row, p: [376, 0], long: 4000, thick: 126, type: 0, sense: 1 }, { ...row, p: [376, 0], turn: 90, long: 3000, thick: 376, type: 1, sense: -1 }] }), SET);
+    expect(starts(lined.found)[0]).toEqual([12 - 376, 162 - 376]);
+  });
+
+  it('보드를 천장까지만 붙이면 면마다 그 면의 천장까지이고, 천장이 없는 면은 벽의 위까지다(110차)', async () => {
+    const top = (x: number, y: number, z: number): ThermItem => ({ cls: 'COVERING', pt: 'CEILING', storey: 0, ring: box(x, y, 1800, 1500), z, h: 12, material: '석고' });
+    const partition = wall(box(0, 0, 3600, 100), '건식 100', '석고보드', { h: 2700, layers: [['석고보드', 100]] });
+    const set: CourseSet = { gap: 0.45, stud: 0.05, pw: 0.9, ph: 2.7, ceil: true, rise: 0.1 };
+    // 앞(남)에는 2400과 2550, 뒤에는 2300이 반만: 나머지 1800은 0.6 m보다 넓게 비어 벽의 위까지
+    const { found, o } = await siteOf([partition, top(0, -1500, 2400), top(1800, -1500, 2550), top(0, 100, 2300)], set);
+    const [p] = found.parts;
+    const tops = (side: number): number[] => p!.boards!.find((b) => b.side === side)!.laid.pieces.map((x) => mm(x.box[3]));
+    // 뒷면은 이음을 반 장 옮긴다: 다섯 장 가운데 1800에 걸친 것은 ㄴ자
+    expect([tops(0), tops(1), boardOn({ found, o }).tables()[0]!.rows[0]!.at(-1)]).toEqual([[2500, 2500, 2650, 2650], [2400, 2400, 2700, 2700, 2700], '앞면: 천장까지 2500 ~ 2650 · 뒷면: 천장까지 2400 (천장이 없는 데 있음)']);
+    expect([courseSetOf({ ...set, seek: true, least: 0.05 }), courseSetOf({ ceil: 1, seek: 'x', rise: -1 })]).toEqual([{ ...set, seek: true, least: 0.05 }, {}]);
   });
 
   it('위층에 적혔지만 아래층부터 선 벽은 아래 토막을 아래층의 것으로 센다', async () => {
