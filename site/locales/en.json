@@ -3245,6 +3245,7 @@
   "요청 밖으로: 반지름": "Beyond request: radius",
   "거푸집을 세는 규칙": "Formwork rules",
   "벽, 바닥, 기둥, 보, 기초, 계단이 없어 거푸집 넓이표를 만들 수 없습니다.": "There are no walls, slabs, columns, beams, footings or stairs, so a formwork schedule cannot be made.",
+  "거푸집 넓이표에 적을 콘크리트 부재가 없습니다.": "There are no concrete elements to list in the formwork schedule.",
   "해석 기능이 멈춰 재료를 묻지 못했습니다. 거푸집 넓이표를 만들 수 없습니다.": "The analysis has stopped, so materials could not be read. The formwork schedule cannot be made.",
   "넓이마다 단가를 넣으면 금액을 셈합니다. 할증은 양에 더하는 몫(%)입니다. 값은 갈래마다 이 브라우저에만 저장하고, 다른 파일에서도 씁니다.": "Enter a unit price for each area to calculate amounts. Waste is the share (%) added to the quantity. The values are stored per kind in this browser only and are used in other files as well.",
   "거푸집을 댐": "Needs formwork",

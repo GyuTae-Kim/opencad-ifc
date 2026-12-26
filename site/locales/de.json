@@ -3245,6 +3245,7 @@
   "요청 밖으로: 반지름": "Über Vorschlag hinaus: Radius",
   "거푸집을 세는 규칙": "Regeln für die Schalung",
   "벽, 바닥, 기둥, 보, 기초, 계단이 없어 거푸집 넓이표를 만들 수 없습니다.": "Es gibt keine Wände, Decken, Stützen, Träger, Fundamente oder Treppen, daher kann keine Schalungsliste erstellt werden.",
+  "거푸집 넓이표에 적을 콘크리트 부재가 없습니다.": "Es gibt keine Betonbauteile für die Schalungsliste.",
   "해석 기능이 멈춰 재료를 묻지 못했습니다. 거푸집 넓이표를 만들 수 없습니다.": "Die Auswertung wurde angehalten, daher konnten die Materialien nicht gelesen werden. Die Schalungsliste kann nicht erstellt werden.",
   "넓이마다 단가를 넣으면 금액을 셈합니다. 할증은 양에 더하는 몫(%)입니다. 값은 갈래마다 이 브라우저에만 저장하고, 다른 파일에서도 씁니다.": "Geben Sie je Fläche einen Einheitspreis ein, um Beträge zu berechnen. Der Zuschlag ist der Anteil (%), der zur Menge hinzukommt. Die Werte werden je Art nur in diesem Browser gespeichert und auch in anderen Dateien verwendet.",
   "거푸집을 댐": "Wird geschalt",

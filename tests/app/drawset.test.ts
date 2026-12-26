@@ -143,6 +143,9 @@ it('층을 빼도 같은 층은 같은 번호이고, 없는 층과 평면에 번
   // 물량 내역서(93차)는 어느 표의 번호인지 말하고, 줄로 적은 표라 축척이 없다
   const bill = await bind([], ['walls', 'bill']);
   expect([bill.names, (await bill.dxf()).layouts.flatMap((l, i) => unlike(bill.pages[i]!, l, (t) => bill.set.type.wide(t)).bad), words(bill.pages[0]!).includes('물량 내역서(A-607)의 번호는 이 표들의 번호입니다: 벽 종류표(A-603)'), cell(bill.pages[2]!, '축척')]).toEqual([['A-001 도면 목록', 'A-603 벽 종류표', 'A-607 물량 내역서'], [], true, '-']);
+  // 콘크리트로 보이는 재료가 없으면 거푸집 넓이표만 빼고 그렇다고 말한다(101차 검토 — 전에는 묶음이 멈췄다)
+  const dry = await bind([], ['joinery', 'molds']);
+  expect([dry.names, dry.pack.gone]).toEqual([['A-001 도면 목록', 'A-601 창호표'], ['거푸집 넓이표에 적을 콘크리트 부재가 없습니다.']]);
   const only = await bind([], ['joinery']);
   expect([only.names, only.pages[0]!.links.map((l) => l.to)]).toEqual([['A-001 도면 목록', 'A-601 창호표'], [1]]);
 });

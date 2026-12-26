@@ -160,6 +160,12 @@ it('바닥판과 그것을 뚫고 선 기둥이 한 입체여도 기둥의 옆�
   }
 });
 
+it('콘크리트로 보이는 재료가 없으면 표를 놓지 않고 그렇다고 말한다. 재료를 고르면 놓는다', async () => {
+  const { o, counted } = await load([box(1, 'IFCWALL', [0, 0, 0], [3000, 200, 2500], { material: '석고보드' })]);
+  const made = async (set: MoldSet): Promise<string | undefined> => ((m) => ('why' in m ? m.why : m.empty))(moldsMade(await by(counted, set), o.index.lengthUnit));
+  expect([await made({}), await made({ uses: { 석고보드: 'form' } })]).toEqual(['거푸집 넓이표에 적을 콘크리트 부재가 없습니다.', undefined]);
+});
+
 it('콘크리트인지는 이름으로 알아보고, 넣은 값은 꼴이 맞는 것만 읽는다', () => {
   expect(['콘크리트 C24', 'Stahlbeton C25/30', 'RC 벽', 'C30/37', '混凝土', 'Concrete block', '경량기포콘크리트', '프리캐스트 콘크리트', 'PC 거더', 'SS275', '석고보드', 'Arc steel', ''].map(useBy)).toEqual(['form', 'form', 'form', 'form', 'form', 'none', 'none', 'touch', 'touch', 'none', 'none', 'none', 'none']);
   expect([moldSetOf({ uses: { a: 'form', b: '?' }, steep: 95, high: 0, hole: 0.5, soil: 'x', ground: -1.5, bill: 1 }), moldSetOf(null)]).toEqual([{ uses: { a: 'form' }, hole: 0.5, ground: -1.5 }, {}]);

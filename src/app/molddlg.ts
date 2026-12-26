@@ -58,7 +58,7 @@ export function moldsMade(found: MoldsFound | null, unit: ModelIndexData['length
   if (!found) return { why: MUTE };
   if (!found.stuffs.length) return { why: EMPTY };
   const board = new MoldBoard(found, unit, book, (over?.names ?? []).filter((_, i) => found.site.ids.some((id) => fileOf(id) === i + 1)));
-  return { board, count: `콘크리트 부재 ${fmtCount(new Set(found.parts.map((p) => p.id)).size)}개에서 거푸집 ${board.areaText(found.sums.faces)}를 갈래 ${fmtCount(board.rows.length)}가지로 적습니다.`, notes: moldText(board, found, over?.far, book.cash), place: (type, ask) => placeRooms(board, type, ask) };
+  return { board, ...(found.parts.length ? {} : { empty: '거푸집 넓이표에 적을 콘크리트 부재가 없습니다.' }), count: `콘크리트 부재 ${fmtCount(new Set(found.parts.map((p) => p.id)).size)}개에서 거푸집 ${board.areaText(found.sums.faces)}를 갈래 ${fmtCount(board.rows.length)}가지로 적습니다.`, notes: moldText(board, found, over?.far, book.cash), place: (type, ask) => placeRooms(board, type, ask) };
 }
 
 /** 어느 재료를 콘크리트로 볼지와 규칙의 칸들. 고칠 때마다 새로 잰다 */
