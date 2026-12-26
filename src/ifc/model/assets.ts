@@ -21,6 +21,7 @@ import { wholeOf } from './spatial';
 import { dayText } from './tasks';
 import { typeObjectOf } from './types';
 import { modelUnits, readUnit } from './units';
+import { assetDeeds, type Seated, upkeepJobs } from './upkeep';
 import { attr, attrAny, classOf, idsOf, isA, nameOf, numOf, ref, refs, str, textAttr } from './util';
 
 const FIRE_KINDS = /^(FIRE|FIRESMOKE|SMOKE)DAMPER$|^(SMOKE|HEAT|FIRE|CO|CO2|FLAME)SENSOR$/;
@@ -172,5 +173,13 @@ export function assetFacts(store: EntityStore): AssetList {
       });
     }
   const zones = Array.from(idsOf(store, 'IfcZone'), (z) => ({ name: (nameOf(store, z) || textAttr(store, z, 'LongName')).trim(), rooms: groupMembers(store, z).filter((r) => isA(store, r, 'IfcSpace')) })).filter((z) => z.name && z.rooms.length);
-  return { assets, zones };
+  // 유지 보수의 일과 자산에 든 요소를 장부의 기기로: 부품이면 그것이 이룬 기기다
+  const mine = new Set(assets.map((a) => a.id));
+  const seated: Seated = (ids) => {
+    const items = new Set<ExpressId>();
+    let more = 0;
+    for (const id of ids) ((x) => (x === undefined ? more++ : items.add(x)))([id, ...whole(id)].find((x) => mine.has(x)));
+    return { items: [...items], more };
+  };
+  return { assets, zones, jobs: upkeepJobs(store, seated), ...assetDeeds(store, seated) };
 }

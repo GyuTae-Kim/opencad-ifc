@@ -315,3 +315,14 @@
 .sheet-dlg .plan-rule button {
   align-self: end;
 }
+/* 해와 그늘의 옆 건물(112차 — sundlg.ts) */
+.sheet-dlg .sun-box {
+  min-width: 0;
+  margin: 0 0 8px;
+  padding: 4px 10px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.sheet-dlg .sun-acts {
+  margin: 8px 0;
+}

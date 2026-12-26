@@ -67,7 +67,13 @@ export function withTax(supply: number, cash: Cash = {}): { extra: number; vat: 
 
 /** 화폐 기호는 앞에, 글로 적은 것(「원」 · 「CHF」)은 뒤에 */
 const signed = (text: string, sign = ''): string => (!sign ? text : /^\p{Sc}$/u.test(sign) ? `${sign}${text}` : /^[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(sign) ? `${text}${sign}` : `${text} ${sign}`);
-const spell = (v: number, least: number, most: number, sign?: string): string => `${v < 0 ? '-' : ''}${signed(Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: least, maximumFractionDigits: most }), sign)}`;
+/** 자릿수의 짝마다 하나(112차): 수마다 새로 만들면 큰 내역서에서 글을 적는 일의 대부분이 이것이었다 */
+const forms = new Map<string, Intl.NumberFormat>();
+function formOf(least: number, most: number): Intl.NumberFormat {
+  const key = `${least} ${most}`;
+  return forms.get(key) ?? forms.set(key, new Intl.NumberFormat('en-US', { minimumFractionDigits: least, maximumFractionDigits: most })).get(key)!;
+}
+const spell = (v: number, least: number, most: number, sign?: string): string => `${v < 0 ? '-' : ''}${signed(formOf(least, most).format(Math.abs(v)), sign)}`;
 /** 돈으로 읽는 수: 천 단위를 나누고, 고른 자릿수까지(고르지 않으면 0.01까지) */
 export const money = (v: number, cash: Cash = {}): string => spell(v, cash.digits ?? 0, digitsOf(cash), cash.sign);
 /** 단가: 넣은 자리까지 모두 적는다. 잘라 적으면 다시 곱한 것이 어긋난다 */

@@ -1,5 +1,6 @@
 /** 준공 인수인계 장부(111차)의 시험과 견줌이 쓰는 작은 IFC: 표(mm)에서 방과 벽과 문과 기기와 형식과 속성을 적는다. 답은 부르는 쪽이 그 표에서 따로 셈한다 */
 import { CutTool, type P2 } from './areaifc';
+import { type DeedRow, type JobRow, writeUpkeep } from './upkeepifc';
 
 /** 속성의 값: STEP의 글(IFCLABEL('A')), 달력의 날(IFC2X3), 범위(설정값 · 하한 · 상한), 문서를 가리키는 값 */
 export type Said = string | { cal: readonly [number, number, number] } | { set?: string; low?: string; up?: string } | { doc: string };
@@ -24,6 +25,8 @@ export interface AssetItem {
   /** 저를 품은 것의 이름 */
   within?: string;
   docs?: readonly (readonly [name: string, url: string])[];
+  /** 눕힌 창(천창 — 112차): 상자의 가운데 40 mm */
+  lie?: true;
 }
 export interface AssetRoomRow {
   key: string;
@@ -42,27 +45,41 @@ export interface AssetHouse {
   walls?: readonly { storey: number; box: Block; cls?: string; fits?: readonly string[] }[];
   types?: Readonly<Record<string, { cls: string; name: string; guid?: string; pre?: string; sets?: Sets; docs?: AssetItem['docs'] }>>;
   zones?: readonly { name: string; rooms: readonly string[] }[];
+  /** 유지 보수의 일과 자산(112차) */
+  jobs?: readonly JobRow[];
+  deeds?: readonly DeedRow[];
 }
 export interface AssetOpts {
   unit?: 'mm' | 'm' | 'ft';
   turn?: number;
   at?: readonly [number, number, number];
   old?: boolean;
+  /** 요소의 GlobalId를 모두 이만큼 민다(다른 프로그램이 다시 내보낸 판). 프로젝트의 것은 그대로다 */
+  fresh?: number;
+  /** 대지에 적을 위도와 경도(도 · 분 · 초 · 백만분의 초)와, 진북의 방향(112차) */
+  spot?: { lat?: readonly number[]; lon?: readonly number[] };
+  north?: readonly [number, number];
 }
 const ring = ([x, y, w, d]: Block): P2[] => [[x, y], [x + w, y], [x + w, y + d], [x, y + d]];
 
-export function assetIfc({ storeys, rooms, items, walls = [], types = {}, zones = [] }: AssetHouse, { unit = 'mm', turn = 0, at = [0, 0, 0], old = false }: AssetOpts = {}): string {
+export function assetIfc({ storeys, rooms, items, walls = [], types = {}, zones = [], jobs = [], deeds = [] }: AssetHouse, { unit = 'mm', turn = 0, at = [0, 0, 0], old = false, fresh = 0, spot, north }: AssetOpts = {}): string {
   const t = new CutTool({ mm: 1, m: 1e-3, ft: 1 / 304.8 }[unit]);
   const { add, id, text, local, place, L } = t;
   const none = (n: number): string => ',$'.repeat(n);
   const metre = add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)');
   const length = unit === 'm' ? metre : unit === 'mm' ? add('IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)') : add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)')},.LENGTHUNIT.,'ft',${add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),${metre})`)})`);
-  t.ctx = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,${place([0, 0, 0])},$)`);
-  const project = add(`IFCPROJECT(${id()},$,'P',$,$,$,$,(${t.ctx}),${add(`IFCUNITASSIGNMENT((${length},${add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)')},${add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')},${add('IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.)')}))`)})`);
+  t.ctx = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,${place([0, 0, 0])},${north ? add(`IFCDIRECTION((${north.map((v) => v.toFixed(9)).join()}))`) : '$'})`);
+  const project = add(`IFCPROJECT(${id()},$,'P',$,$,$,$,(${t.ctx}),${add(`IFCUNITASSIGNMENT((${length},${add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)')},${add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')},${add('IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.)')}${deeds.length ? `,${add(old ? 'IFCMONETARYUNIT(.EUR.)' : "IFCMONETARYUNIT('KRW')")}` : ''}))`)})`);
+  for (let k = 0; k < fresh; k++) id();
   const a = (turn * Math.PI) / 180;
   const home = local('$', place(at, [Math.cos(a), Math.sin(a), 0]));
   const hall = add(`IFCBUILDING(${id()},$,'A',$,$,${home},$,$,.ELEMENT.,$,$,$)`);
-  add(`IFCRELAGGREGATES(${id()},$,$,$,${project},(${hall}))`);
+  if (spot) {
+    const angle = (l: readonly number[] | undefined): string => (l ? `(${l.join()})` : '$');
+    const land = add(`IFCSITE(${id()},$,'S',$,$,$,$,$,.ELEMENT.,${angle(spot.lat)},${angle(spot.lon)},$,$,$)`);
+    add(`IFCRELAGGREGATES(${id()},$,$,$,${project},(${land}))`);
+    add(`IFCRELAGGREGATES(${id()},$,$,$,${land},(${hall}))`);
+  } else add(`IFCRELAGGREGATES(${id()},$,$,$,${project},(${hall}))`);
   const floors = storeys.map((s) => ((p) => ({ p, own: add(`IFCBUILDINGSTOREY(${id()},$,${text(s.name)},$,$,${p},$,$,.ELEMENT.,${L(s.z)})`), kids: [] as string[], rooms: [] as string[] }))(local(home, place([0, 0, s.z]))));
   add(`IFCRELAGGREGATES(${id()},$,$,$,${hall},(${floors.map((f) => f.own)}))`);
 
@@ -98,7 +115,7 @@ export function assetIfc({ storeys, rooms, items, walls = [], types = {}, zones 
     const leaf = it.cls === 'DOOR' || it.cls === 'WINDOW';
     const pre = it.pre ? `.${it.pre}.` : '$';
     // 문짝은 벽의 가운데 40 mm
-    const flat = it.box && leaf ? (w >= d ? ([it.box[0], it.box[1] + d / 2 - 20, w, 40, it.box[4], h] as Block) : ([it.box[0] + w / 2 - 20, it.box[1], 40, d, it.box[4], h] as Block)) : it.box;
+    const flat = it.box && it.lie ? ([...it.box.slice(0, 4), it.box[4] + h / 2 - 20, 40] as unknown as Block) : it.box && leaf ? (w >= d ? ([it.box[0], it.box[1] + d / 2 - 20, w, 40, it.box[4], h] as Block) : ([it.box[0] + w / 2 - 20, it.box[1], 40, d, it.box[4], h] as Block)) : it.box;
     const own = add(`IFC${it.cls}(${id()},$,${text(it.name)},$,${it.objectType ? text(it.objectType) : '$'},${local(holder ?? f.p, place([0, 0, 0]))},${flat ? t.shape(t.prism([ring(flat)], flat[4], flat[5])) : '$'},${it.tag ? text(it.tag) : '$'}${leaf ? `,${L(h)},${L(Math.max(w, d))}${old ? '' : ',$,$,$'}` : old ? '' : `,${pre}`})`);
     made.set(it.name, own);
     if (it.within) (parts.get(it.within) ?? parts.set(it.within, []).get(it.within)!).push(own);
@@ -127,6 +144,7 @@ export function assetIfc({ storeys, rooms, items, walls = [], types = {}, zones 
   for (const [whole, kids] of parts) add(`IFCRELAGGREGATES(${id()},$,$,$,${made.get(whole)},(${kids}))`);
   for (const { own, kids } of known.values()) if (kids.length) add(`IFCRELDEFINESBYTYPE(${id()},$,$,$,(${kids}),${own})`);
   for (const [name, kids] of groups) add(`IFCRELASSIGNSTOGROUP(${id()},$,$,$,(${kids}),$,${add(`IFCSYSTEM(${id()},$,${text(name)},$,$)`)})`);
+  writeUpkeep(t, jobs, deeds, (n) => made.get(n) ?? known.get(n)?.own, old);
   for (const z of zones) add(`IFCRELASSIGNSTOGROUP(${id()},$,$,$,(${z.rooms.map((r) => spaces.get(r)!.own)}),$,${add(`IFCZONE(${id()},$,${text(z.name)},$,$${old ? '' : ',$'})`)})`);
   for (const { own, kids } of spaces.values()) if (kids.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${id()},$,$,$,(${kids}),${own})`);
   for (const f of floors) {

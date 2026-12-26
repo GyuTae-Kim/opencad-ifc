@@ -36,6 +36,8 @@ export const BOARDS = {
   inspect: async () => (await import('./inspectdlg')).saveInspect,
   /** 준공 인수인계 장부(111차) */
   assets: async () => (await import('./assetdlg')).saveAssets,
+  /** 해와 그늘(112차) */
+  sun: async () => (await import('./sundlg')).saveSun,
   walks: async () => (await import('./walkdlg')).saveWalks,
   checks: async () => (await import('./checkdlg')).saveChecks,
   holes: async () => (await import('./holedlg')).saveHoles,

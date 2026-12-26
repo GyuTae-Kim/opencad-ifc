@@ -6,6 +6,7 @@
  * - 보이기 · 색 · X-ray는 막대를 걷으면 앞의 것으로 돌아간다. 문서를 닫으면 막대도 없어진다
  * - 결정(2026-12-26) 재생: 온 기간이 30초쯤에 지나가게 한 번에 하루나 며칠씩 간다. 하루씩은 단추나 화살표로 본다
  */
+import type { Mesh3d } from 'opencad-viewer3d';
 import type { ExpressId, Rgba } from '../contracts';
 import { data, h } from './dom';
 import { fmtCount } from './format';
@@ -30,6 +31,8 @@ export interface PlanStage {
   project?(p: readonly number[]): { x: number; y: number; behind: boolean } | null | undefined;
   /** 양쪽 패널을 접는다. widen이 부른다 */
   fold?(): unknown;
+  /** 장면에 더 얹을 면들(112차 — 땅의 그늘과 옆 건물). 빈 목록이면 걷는다 */
+  extra?(faces: readonly Mesh3d[]): void;
   /** 층 하나만(plan이면 평면으로). null이면 모두 */
   floor?(id: ExpressId | null, plan: boolean): void;
 }

@@ -409,6 +409,14 @@ export const overText = ({ over }: DrawingCounts, far: readonly string[], paper 
     ...(far.length ? [['warn', `아주 멀리 떨어져 있어 넣지 않은 겹친 파일: ${list(far)}`] as ['warn', string]] : []),
   ];
 };
+/** 도면 하나를 DXF로 저장한 뒤의 알림들(112차에 app.ts에서 옮김): 글자가 들지 않은 방, 나눠 그린 켜, 천장 설비, 치수, 겹친 파일 */
+export const savedNotes = (c: DrawingCounts, unit: ModelIndexData['lengthUnit'], far: readonly string[] = []): ['info' | 'warn', string][] => [
+  ...(c.tight ? [['warn', tightText(c.tight)] as ['warn', string]] : []),
+  ...(c.split === undefined ? [] : [[c.whole ? 'warn' : 'info', layersText(c)] as ['info' | 'warn', string]]),
+  ...(c.ceiling === undefined ? [] : ceilingText(c.ceiling)),
+  ...sizesText(c, unit),
+  ...overText(c, far),
+];
 /** 섹션 박스에서 자를 면을 고르는 메뉴 이름(18차) */
 export const BOX_FACE_MENU = '자를 섹션 박스 면';
 /**
