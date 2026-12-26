@@ -7,7 +7,7 @@
  * - 철거인지는 PredefinedType(DEMOLITION · DISMANTLE · REMOVAL)이 말한다. 둘 가운데 어느 관계로 이었든 그 일의 부재로 본다: 내보내는 프로그램마다 쓰는 쪽이 다르다
  * - IFC2X3은 날을 일이 아니라 IfcRelAssignsTasks의 IfcScheduleTimeControl에 적고, 날의 꼴도 글이 아니라 IfcCalendarDate다
  */
-import type { EntityStore, ExpressId, TaskFact, TaskLink, TaskPlan } from '../../contracts';
+import type { EntityStore, ExpressId, TaskCalendar, TaskFact, TaskLink, TaskPlan } from '../../contracts';
 import { enumOf } from './plansymbols';
 import { groupMembers } from './relations';
 import { attr, attrAny, idsOf, isA, nameOf, numOf, ref, refs, str, textAttr } from './util';
@@ -41,6 +41,34 @@ function lagOf(store: EntityStore, rel: ExpressId): number | null | undefined {
   const days = (m[1] === '-' ? -1 : 1) * (w * 7 + d + (h + min / 60 + s / 3600) / 24);
   return days || undefined;
 }
+
+/**
+ * 달력들(103차). 일하는 요일은 WorkingTimes의 매주 되풀이에 적힌 요일(1이 월요일 — 「IfcDayInWeekNumber」를 읽음), 쉬는 날은 ExceptionTimes의 시작과 끝이다.
+ * 격주 · 횟수 · 달마다 되풀이처럼 요일과 날의 목록으로 옮길 수 없는 것은 읽지 않고 odd로 말한다. 일하는 요일이 적혀 있지 않으면 쉬는 요일을 짐작하지 않는다
+ */
+function calendarsIn(store: EntityStore): TaskCalendar[] {
+  return [...idsOf(store, 'IfcWorkCalendar')].map((id): TaskCalendar => {
+    let odd = false;
+    const work = new Set<number>();
+    for (const t of refs(attr(store, id, 'WorkingTimes'))) {
+      const p = ref(attr(store, t, 'RecurrencePattern'));
+      const list = p ? attr(store, p, 'WeekdayComponent') : null;
+      const days = Array.isArray(list) ? list.map(numOf) : [];
+      const once = p ? [numOf(attr(store, p, 'Interval')), numOf(attr(store, p, 'Occurrences'))] : [];
+      if (!p || !/^(WEEKLY|DAILY)$/.test(enumOf(store, p, 'RecurrenceType')) || (once[0]! > 1) || once[1]! >= 0 || dateIn(store, t, 'Start') || dateIn(store, t, 'Finish')) odd = true;
+      else for (const d of days.length ? days : [1, 2, 3, 4, 5, 6, 7]) work.add(d);
+    }
+    const days = refs(attr(store, id, 'ExceptionTimes')).flatMap((t): [string, string][] => {
+      const [from, to] = [dateIn(store, t, 'Start'), dateIn(store, t, 'Finish')];
+      const p = ref(attr(store, t, 'RecurrencePattern'));
+      if (!(from || to) || (p && enumOf(store, p, 'RecurrenceType') !== 'DAILY')) return (odd = true), [];
+      return [[from || to, to || from]];
+    });
+    return { name: nameOf(store, id).trim(), week: work.size ? [0, 1, 2, 3, 4, 5, 6].filter((d) => !work.has(d + 1)) : [], days, ...(odd ? { odd: true as const } : {}) };
+  });
+}
+/** IFC4는 Start · Finish, IFC4X3은 StartDate · FinishDate */
+const dateIn = (store: EntityStore, id: ExpressId, name: 'Start' | 'Finish'): string => str(attrAny(store, id, [`${name}Date`, name])).trim();
 
 export function taskPlan(store: EntityStore): TaskPlan {
   const ids = [...idsOf(store, 'IfcTask')];
@@ -107,5 +135,5 @@ export function taskPlan(store: EntityStore): TaskPlan {
     const lag = lagOf(store, rel);
     return known.has(from) && known.has(to) ? [{ from, to, type: enumOf(store, rel, 'SequenceType'), ...(lag === undefined ? {} : { lag }) }] : [];
   });
-  return { schedules: [...idsOf(store, 'IfcWorkSchedule')].map((id) => nameOf(store, id).trim()).filter(Boolean), tasks: facts.map((x) => x.fact), links };
+  return { schedules: [...idsOf(store, 'IfcWorkSchedule')].map((id) => nameOf(store, id).trim()).filter(Boolean), tasks: facts.map((x) => x.fact), links, ...((c) => (c.length ? { calendars: c } : {}))(calendarsIn(store)) };
 }

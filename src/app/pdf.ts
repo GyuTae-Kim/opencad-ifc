@@ -16,9 +16,19 @@ export const hex16 = (s: string): string => Array.from({ length: s.length }, (_,
 
 type P2 = readonly [number, number];
 
+/** 쪽에 넣을 사진(103차): JPEG 그대로 넣는다. 점의 수와 색의 가짓수는 inspectfile.ts jpegOf가 읽는다 */
+export interface Photo {
+  jpeg: Uint8Array;
+  w: number;
+  h: number;
+  /** 회색이면 1 */
+  tones: 1 | 3;
+}
 /** 쪽에 그린다 */
 export class Page {
   private readonly out: string[] = [];
+  /** 이 쪽의 사진들. 이름은 차례다 */
+  readonly photos: Photo[] = [];
   /** w · h는 종이의 mm */
   constructor(
     readonly w: number,
@@ -42,6 +52,10 @@ export class Page {
   /** 닫힌 꺾은선들을 채운다(겹친 데는 빈다 — 구멍과 글자의 속). whole은 고리들이 한 그림인지(95차 로고 — DXF의 배치에서만 가린다) */
   fill(rings: readonly (readonly number[])[], _whole?: boolean): void {
     if (rings.length) this.put(`${rings.map(ring).join('\n')}\nf*`);
+  }
+  /** 사진을 종이의 네모(왼쪽 · 아래 · 너비 · 높이)에 */
+  picture(photo: Photo, [x, y, w, h]: readonly [number, number, number, number]): void {
+    this.put(`q ${num(w)} 0 0 ${num(h)} ${num(x)} ${num(y)} cm /P${this.photos.push(photo)} Do Q`);
   }
   /** 닫힌 꺾은선들의 속에 빗금을 긋는다(그 속만 보이게 가린다). slope 1은 오른쪽 위로, -1은 오른쪽 아래로, gap은 가로로 잰 사이. 자리는 쪽에서 정해져 이웃한 채움의 빗금이 이어진다 */
   shade(rings: readonly (readonly number[])[], slope: 1 | -1, gap: number, width: number): void {
@@ -102,6 +116,7 @@ interface Leaf {
   name: string;
   /** 이 쪽에서 누르면 다른 쪽으로 가는 자리들(84차) */
   links: readonly PageLink[];
+  photos: readonly Photo[];
 }
 /** 종이의 네모(mm — 왼쪽 · 아래 · 오른쪽 · 위)와, 누르면 갈 쪽의 차례(0부터) */
 export interface PageLink {
@@ -119,6 +134,7 @@ function assemble(leaves: readonly Leaf[], title: string, more: MoreFonts): Piec
   /** 링크들의 개체 번호: 책갈피 다음 */
   let next = root + (many ? 1 + marked.length : 0);
   const linked = leaves.map(({ links }) => links.map(() => next++));
+  const pictured = leaves.map(({ photos }) => photos.map(() => next++));
   const objects: Piece[] = [
     // 인쇄 창의 처음 배율을 100%로(PrintScaling — 따르지 않는 뷰어도 있다)
     `<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintScaling /None >>${many ? ` /Outlines ${root} 0 R /PageMode /UseOutlines` : ''} >>`,
@@ -126,7 +142,7 @@ function assemble(leaves: readonly Leaf[], title: string, more: MoreFonts): Piec
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
     `<< /Title <feff${hex16(title)}> /Producer (OpenCAD IFC) >>`,
     ...leaves.flatMap(({ w, h, body }, i) => [
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(w * PT)} ${num(h * PT)}] /Resources << /Font << /F1 3 0 R${own.names ? ` ${own.names}` : ''} >> >> /Contents ${6 + 2 * i} 0 R${linked[i]!.length ? ` /Annots [${linked[i]!.map((n) => `${n} 0 R`).join(' ')}]` : ''} >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${num(w * PT)} ${num(h * PT)}] /Resources << /Font << /F1 3 0 R${own.names ? ` ${own.names}` : ''} >>${pictured[i]!.length ? ` /XObject << ${pictured[i]!.map((n, k) => `/P${k + 1} ${n} 0 R`).join(' ')} >>` : ''} >> /Contents ${6 + 2 * i} 0 R${linked[i]!.length ? ` /Annots [${linked[i]!.map((n) => `${n} 0 R`).join(' ')}]` : ''} >>`,
       body,
     ]),
     ...own.objects,
@@ -140,6 +156,7 @@ function assemble(leaves: readonly Leaf[], title: string, more: MoreFonts): Piec
   }
   // 테두리를 그리지 않는 링크: 인쇄에 남지 않는다
   for (const { links } of leaves) for (const { box, to } of links) objects.push(`<< /Type /Annot /Subtype /Link /Rect [${box.map((v) => num(v * PT)).join(' ')}] /Border [0 0 0] /Dest [${5 + 2 * to} 0 R /Fit] >>`);
+  for (const { photos } of leaves) for (const { jpeg, w, h, tones } of photos) objects.push(new Blob([`<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /Device${tones === 1 ? 'Gray' : 'RGB'} /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpeg.length} >>\nstream\n`, jpeg as BlobPart, '\nendstream']));
   let at = 0;
   const parts: Piece[] = [];
   const put = (p: Piece): void => {
@@ -161,13 +178,13 @@ function assemble(leaves: readonly Leaf[], title: string, more: MoreFonts): Piec
 }
 
 /** 쪽 하나 → PDF 글. title은 뷰어의 제목에 보일 글 — 어느 글자든 된다 */
-export const pdfFile = (page: Page, title: string, more: MoreFonts): string => assemble([{ w: page.w, h: page.h, body: stream(page.body()), name: '', links: [] }], title, more).join('');
+export const pdfFile = (page: Page, title: string, more: MoreFonts): string => assemble([{ w: page.w, h: page.h, body: stream(page.body()), name: '', links: [], photos: [] }], title, more).join('');
 
 /** 여러 쪽을 한 파일에(76차). 쪽의 내용은 받는 대로 Blob에 옮겨, 다 적을 때까지 쪽마다의 도면을 들고 있지 않는다 */
 export class PdfBook {
   private readonly leaves: Leaf[] = [];
   add(page: Page, name: string, links: readonly PageLink[] = []): void {
-    this.leaves.push({ w: page.w, h: page.h, body: new Blob([stream(page.body())]), name, links });
+    this.leaves.push({ w: page.w, h: page.h, body: new Blob([stream(page.body())]), name, links, photos: page.photos });
   }
   /** 다 더한 뒤에(글꼴은 모든 쪽을 그린 뒤에야 정해진다) */
   file(title: string, more: MoreFonts): Blob {

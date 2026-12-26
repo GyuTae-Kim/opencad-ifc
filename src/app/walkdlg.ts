@@ -81,6 +81,7 @@ export function walksText({ counts: c }: WalkBoard, found: WalksFound, far: read
     ...(c.over ? [`방 ${n(c.over)}개가 넣은 한계를 넘었습니다. 표의 맨 앞에 모았습니다.`] : []),
     ...(c.whys.shut ? [`방 ${n(c.whys.shut)}개는 나가는 문이나 트인 데가 없습니다.`] : []),
     ...(c.whys.cut ? [`방 ${n(c.whys.cut)}개는 나가는 데까지 이어지지 않습니다. 나가는 문과 계단을 확인해 주세요.`] : []),
+    ...(c.whys.math ? [`방 ${n(c.whys.math)}개는 바닥의 도형을 셈하지 못해 길을 알 수 없습니다.`] : []),
     ...((k) => (k ? [`방 ${n(k)}개는 형상이 없거나 설 자리가 없어 셈하지 않았습니다.`] : []))((c.whys.bare ?? 0) + (c.whys.void ?? 0) + (c.whys.full ?? 0)),
     ...(c.sole ? [`방 ${n(c.sole)}개는 나가는 데가 하나뿐입니다.`] : []),
     ...(c.met ? [`방 ${n(c.met)}개는 길이 둘로 갈라지지만, 밖까지는 다른 층에서 모두 한 데를 지납니다. 어디인지는 비고에 적었습니다.`] : []),

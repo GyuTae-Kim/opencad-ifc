@@ -257,6 +257,10 @@ export class DrawFiles {
   measure(ids: Uint32Array, file: number, watch: Watch): Promise<ShapeQuantity[]> {
     return this.now.files[file - 1]!.client.measure(ids, watch);
   }
+  /** 그 파일의 요소들의 GlobalId(103차) */
+  guids(ids: Uint32Array, file: number): Promise<string[]> {
+    return this.now.files[file - 1]!.client.query<string[]>({ q: 'guids', ids });
+  }
   async solids(ids: Uint32Array, file: number, watch: Watch): Promise<LapSolid[]> {
     const { client, at } = this.now.files[file - 1]!;
     return (await client.solids(ids, watch)).map((s) => seatSolids(s, at));

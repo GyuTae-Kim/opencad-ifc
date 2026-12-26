@@ -10,6 +10,7 @@ import { floorsBy, type CutHost } from './cutjobs';
 import { pacer } from './dxf';
 import { surveyFrames, type FrameIn, type FrameSurvey } from './frametypes';
 import { drawnId, fileOf } from './plancut';
+import { turnOf } from './turns';
 import { laps } from './twins';
 
 /** 모든 기둥과 보. owner는 부품에서 그 기둥이나 보로(제 것도), twins는 같은 자리에 적혀 세지 않은 것의 수, lap은 부재끼리 겹쳐 두 번 더해진 부피(m³), members는 넣지 않은 다른 부재(IfcMember)의 수, mute는 해석이 멈춘 겹친 파일의 이름들 */
@@ -33,7 +34,7 @@ export async function framesIn(host: CutHost, stopped: () => boolean): Promise<F
   const lists: (FrameList | null)[] = [own, ...more];
   const floorOf = floorsBy(host, over);
   const all = lists.flatMap((l, f) => (l?.frames ?? []).map(({ shape, ...fact }): FrameIn => ((id) => ({ id, fact, shape, floor: floorOf(id) }))(drawnId(f, fact.id))));
-  const met = await pacer(() => !stopped())(laps(all.map(({ id, shape }) => ({ id, shape, full: shape.gross }))));
+  const met = await pacer(() => !stopped())(laps(all.map(({ id, shape }) => ({ id, shape, full: shape.gross })), await turnOf(host, all.map((f) => f.id))));
   if (!met) return null;
   const owner = new Map<ExpressId, ExpressId>();
   for (const { id } of all) {

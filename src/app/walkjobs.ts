@@ -72,8 +72,8 @@ export interface Way {
   /** 문을 뺀 길에서 가장 좁은 데 */
   neck: Neck | null;
 }
-/** 길이 없는 까닭: 형상이 없음, 바닥이 뚫림, 붙은 것이 다 차지함, 나가는 데가 닫힘, 이 바닥에서 이어진 목적지가 없음 */
-export type WalkWhy = 'bare' | 'void' | 'full' | 'shut' | 'cut';
+/** 길이 없는 까닭: 형상이 없음, 바닥이 뚫림, 붙은 것이 다 차지함, 나가는 데가 닫힘, 이 바닥에서 이어진 목적지가 없음, 도형을 셈하지 못함(103차 — 이어지지 않는다고 하지 않는다) */
+export type WalkWhy = 'bare' | 'void' | 'full' | 'shut' | 'cut' | 'math';
 export interface WalkRoom {
   room: RoomIn;
   floor: JoineryFloor | null;
@@ -373,7 +373,7 @@ function spanOn(segs: Segs, at: readonly number[], within: Cover, o: P2, n: P2):
 }
 const mid = (s: Segs): P2 => [(s[0]! + s[4]!) / 2, (s[1]! + s[5]!) / 2];
 /** 두 방의 벽 없이 뚫린 사이들. solids는 막는 것 */
-function* jointsOf(rooms: WalkSite['rooms'], solids: Mass): Paced<Segs> {
+function* jointsOf(rooms: WalkSite['rooms'], solids: Mass): Paced<Segs | null> {
   const edges: number[] = [];
   const own: number[] = [];
   rooms.forEach((r, i) => {
@@ -403,7 +403,9 @@ function* jointsOf(rooms: WalkSite['rooms'], solids: Mass): Paced<Segs> {
       const wall = (s: number): number => g1 + ((g0 - g1) * (s - (ux * dx + uy * dy))) / (ux * (cx - dx) + uy * (cy - dy));
       const patch = segsOf([...at(lo, 0), ...at(lo, wall(lo)), ...at(hi, wall(hi)), ...at(hi, 0)]);
       const open = solids.in(boxOf(patch)).length || solids.has(...mid(patch)) ? yield* outlineOf([patch, solids], (has) => has(0) && !has(1)) : patch;
-      for (const p of open ? patchesOf(loopsIn(open)) : []) {
+      // 셈하지 못한 것을 두 방 사이가 막힌 것으로 보지 않는다(103차)
+      if (!open) return null;
+      for (const p of patchesOf(loopsIn(open))) {
         // 두 방에 다 닿은 것만: 벽과 방의 테두리 사이의 틈은 지나는 데가 아니다
         const depth = p.loops[0]!.reduce<[number, number]>((d, v, k, a) => (k % 2 ? d : ((t) => [Math.min(d[0], t), Math.max(d[1], t)])((v - ax) * uy - (a[k + 1]! - ay) * ux)), [Infinity, -Infinity]);
         if (depth[0] < 2e-3 && depth[1] > Math.min(g0, g1) - 2e-3) pour(out, all(p.loops));
@@ -437,7 +439,7 @@ function* deckFloor(site: WalkSite, d: Pick<Deck, 'z' | 'house' | 'rooms' | 'box
   yield;
   const met = plates.length ? yield* outlineOf([rooms, plates], (has) => has(0) && has(1)) : null;
   const union = yield* outlineOf([rooms], (has) => has(0));
-  if (!union) return null;
+  if (!union || (plates.length && !met)) return null;
   const laid = !!met && areaOf(met) >= LAID * areaOf(union);
   if (laid) d = { ...d, box };
   const solids: Segs = [];
@@ -512,6 +514,7 @@ function* deckFloor(site: WalkSite, d: Pick<Deck, 'z' | 'house' | 'rooms' | 'box
   // 고르지 못한 것을 더할 바닥이 없는 것으로 보면, 방을 그리지 않은 복도가 사라져 길이 없다고 한다
   if (!voids || !extra) return null;
   const joints = yield* jointsOf(d.rooms, new Mass([...solids, ...blocks]));
+  if (!joints) return null;
   const first = yield* outlineOf([rooms, extra, joints, solids, blocks, voids], (has) => (has(0) || has(1) || has(2)) && !has(3) && !has(4) && !has(5));
   if (!first) return null;
   // 사람이 지나지 못하는 틈을 막는다
@@ -596,7 +599,7 @@ export function* walkOut(site: WalkSite, ask: WalkAsk): Paced<WalksFound> {
     }
   }
   const rooms: WalkRoom[] = [
-    ...site.rooms.map(({ room }): WalkRoom => ({ room, floor: room.floor, ...((got) => (got ? ((({ via, ...rest }) => ({ ...rest, ...(via && gateOf.has(via.id) ? { via: funnel(via) } : {}) }))(got)) : { why: 'cut' as const }))(best.get(room.id)) })),
+    ...site.rooms.map(({ room }): WalkRoom => ({ room, floor: room.floor, ...((got) => (got ? ((({ via, ...rest }) => ({ ...rest, ...(via && gateOf.has(via.id) ? { via: funnel(via) } : {}) }))(got)) : { why: 'cut' as const }))(best.get(room.id)) })).map((r) => (r.why === 'cut' && failed.length ? { ...r, why: 'math' as const } : r)),
     ...site.bare.map((room): WalkRoom => ({ room, floor: room.floor, why: 'bare' })),
   ];
   const order = new Intl.Collator('en', { numeric: true });
@@ -615,6 +618,8 @@ export function* walkOut(site: WalkSite, ask: WalkAsk): Paced<WalksFound> {
     const own = decks.map((d, i) => ({ d, i, size: d.rooms.reduce((s, r) => s + (r.room.floor?.key === f.floor.key ? Math.abs(areaOf(r.segs)) : 0), 0) })).filter((x) => x.size > 0);
     f.solid = own.flatMap(({ d }) => loopsIn(d.solid));
     f.gates = ways.usable.flatMap(({ deck, goal, door, mouth }) => (own.some((x) => x.i === deck) ? [{ gate: ways.goals[goal]!.gate, at: door?.c ?? mouth!.at }] : []));
+    // 이 층의 바닥을 하나도 셈하지 못했다(103차 — 전에는 여기서 멈춰 다른 층의 길도 나오지 않았다)
+    if (!own.length) continue;
     // 높이가 갈린 층이면 가장 넓은 바닥의 것
     const { d, i } = own.reduce((m, x) => (x.size > m.size ? x : m));
     const pair = pairs[i];

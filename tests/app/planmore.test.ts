@@ -140,7 +140,7 @@ it('창호표를 DXF와 PDF로 저장하고, 같은 번호를 평면에 붙인�
   await open(parts, '문집.ifc', { rels: [['IFCRELFILLSELEMENT', '@501,@11'], ['IFCRELFILLSELEMENT', '@502,@12']] });
   const words = (dxf: string): string[] => [...dxf.matchAll(/\r\n +1\r\n([^\r]*)\r\n/g)].map((m) => m[1]!.replace(/\\U\+([0-9A-F]{4})/g, (_, h: string) => String.fromCharCode(parseInt(h, 16))));
   expect([item('창호표 DXF로 저장').title, item('창호표 PDF로 저장').disabled]).toEqual([JOINERY_HINT, false]);
-  await app.saveJoinery(false);
+  await app.saveBoard('joineryDxf');
   expect([saves.at(-1)!.name, toasts().slice(-3)]).toEqual(['문집-door-window-schedule.dxf', ['창호표 DXF를 저장했습니다.', '문 2종류 2개와 창 1종류 1개를 적었습니다.', '1종류는 파일에 적힌 크기가 형상과 다릅니다. 형상에서 잰 크기를 적고, 적힌 크기를 그 밑에 덧붙였습니다.']]);
   expect(words(await text())).toEqual(expect.arrayContaining(['D1', 'D2', 'W1', '개구부 900×2100', '문틀 바깥 900×2100', '개구부 1500×1200', '파일에 적힌 크기는 1400×1200', '창턱 900', '2층 1']));
 
@@ -177,7 +177,7 @@ it('창호표를 DXF와 PDF로 저장하고, 같은 번호를 평면에 붙인�
 
   // 문도 창도 없는 파일
   await open([DUCT], '설비.ifc');
-  await app.saveJoinery(false);
+  await app.saveBoard('joineryDxf');
   expect(toasts().at(-1)).toBe('문과 창이 없어 창호표를 만들지 않았습니다.');
 });
 
@@ -608,7 +608,7 @@ it('층과 표를 골라 한 PDF로 묶는다. 번호는 처음부터 켜져 있
   };
   expect(item('도면 묶음 저장(PDF·DXF)').title).toBe(SET_HINT);
   await show('도면 묶음 저장(PDF·DXF)');
-  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['전개도', '구멍 도면', '계단 상세도', '*창호표', '*방 마감표', '*벽 종류표', '*기둥·보 일람표', '*바닥·지붕·천장 종류표', '넓이 표', '물량 내역서', '설비 물량표', '나가는 길', '설계 점검표', '거푸집 넓이표'], ['달라진 곳에 구름과 번호 두르기', '달라진 도면과 표만 넣기']], true, true]);
+  expect([lists(), tick('창호 번호 넣기').checked, tick('벽 번호 넣기').checked]).toEqual([[['*1층', '*2층', '*앞쪽 입면도', '*오른쪽 입면도', '*뒤쪽 입면도', '*왼쪽 입면도'], ['전개도', '구멍 도면', '계단 상세도', '*창호표', '*방 마감표', '*벽 종류표', '*기둥·보 일람표', '*바닥·지붕·천장 종류표', '넓이 표', '물량 내역서', '설비 물량표', '나가는 길', '설계 점검표', '거푸집 넓이표', '공정표'], ['달라진 곳에 구름과 번호 두르기', '달라진 도면과 표만 넣기']], true, true]);
   // 2층에는 그릴 것이 없고, 문과 창이 없다
   expect(told()).toMatch(/^A3 가로 · 1:30 모두 8장입니다: 도면 목록 1장, 도면 5장, 표 2장\.문과 창이 없어 창호표를 만들지 않았습니다\.기둥\(IfcColumn\)과 보\(IfcBeam\)가 없어 기둥·보 일람표를 만들 수 없습니다\.바닥판\(IfcSlab\)과 지붕\(IfcRoof\)과 천장\(IfcCovering\)이 없어 바닥·지붕·천장 종류표를 만들 수 없습니다\.표는 파일의 모든 층을 셉니다\. 이 묶음에 평면이 없는 층: 2층그릴 것이 없어 뺀 도면: 2층/);
   expect(told()).toContain('파일에 북쪽이 적혀 있지 않아 앞 · 오른쪽 · 뒤 · 왼쪽으로 이름을 지었습니다.');

@@ -18,15 +18,9 @@ import { sheetDialog, type SheetChoice } from './sheetdlg';
 export interface SideMemo {
   choice?: SheetChoice;
 }
-/** 앱이 주는 것: 표의 창과 같은 것과, 「돌리기」에서 고른 각과 고른 것이나 찾은 것만 보는 중인지 */
-export interface SideApp extends Omit<BoardApp, 'memo'> {
-  turn: number;
-  narrow: boolean;
-  memo: SideMemo;
-}
-
 /** 창을 연다 */
-export function saveSides({ name, drafts, alive, notify, memo, past, turn, narrow, ...cut }: SideApp): void {
+export function saveSides({ name, drafts, alive, notify, memo: kept, past, turn = 0, narrow = false, ...cut }: BoardApp): void {
+  const memo = kept as SideMemo;
   const { index } = cut;
   if (cut.client.openReq) return notify('warn', '형상을 다 만든 뒤에 입면도를 저장할 수 있습니다.');
   const over = filesOf(index, drafts);

@@ -36,6 +36,7 @@ export const WALK_WHY: Readonly<Record<WalkWhy, string>> = {
   full: '설 자리가 없음',
   shut: '나가는 문이나 트인 데가 없음',
   cut: '목적지까지 이어지지 않음',
+  math: '바닥의 도형을 셈하지 못함',
 };
 export const GATE_YES: Readonly<Record<GateYes, string>> = { exit: '비상구로 적힘(FireExit)', outer: '바깥 문으로 적힘(IsExternal)', shape: '형상으로 안 바깥 문', stair: '계단', picked: '직접 켬' };
 export const GATE_NO: Readonly<Record<GateNo, string>> = {

@@ -120,6 +120,8 @@ export const INTERIORS_HINT = '방 안에서 벽을 하나씩 마주 보고 그�
 /** 「구멍 도면 저장(PDF·DXF·CSV)」의 것(100차) */
 export const HOLES_HINT = '배관과 덕트가 바닥, 벽, 보를 지나는 자리마다 구멍의 크기와 축에서의 거리와 층 바닥에서의 높이를 평면과 벽의 그림과 표로 저장합니다. 이미 난 개구부가 모자라면 얼마나 모자라는지도 적습니다.';
 export const MOLDS_HINT = '콘크리트 부재마다 거푸집을 대는 면의 넓이를 다른 콘크리트에 닿은 데를 빼고 한 표로 저장합니다. 단가를 넣으면 금액까지 적습니다.';
+/** 「현장 점검(PDF·DXF·CSV)」의 것(103차) */
+export const INSPECT_HINT = '모형에서 부재를 눌러 합격과 고칠 것, 잰 값, 메모, 사진을 적고 점검표로 저장합니다.';
 /** 「공정표 저장(PDF·DXF·CSV)」의 것(102차) */
 export const PLAN_HINT = '일정의 일마다 부재를 이어 날짜마다 무엇이 서는지 모형에서 보고, 주마다의 콘크리트와 거푸집과 금액을 막대 그림과 함께 저장합니다.';
 export const WALKS_HINT = '방마다 걸어서 가장 먼 자리에서 밖으로 나가는 문이나 계단까지의 가장 짧은 길과 거리, 지나는 문의 가장 좁은 폭을 셈해 표와 그림으로 저장합니다. 방을 누르면 길을 평면에서 봅니다.';
@@ -264,6 +266,8 @@ export class IfcApp {
   private sourceStale = false;
   private readonly selected = new Set<ExpressId>();
   private primary: ExpressId | null = null;
+  /** 고른 것을 듣는 막대(103차 현장 점검) */
+  private heard: ((id: ExpressId | null) => void) | null = null;
   private propsToken = 0;
   /** 3D 뷰어 조각을 받았는지(속성 칸이 형상 수량까지 한 번에 그린다) */
   private kitted = false;
@@ -318,10 +322,6 @@ export class IfcApp {
   private dxfTags = false;
   /** 층 평면 DXF의 문과 창에 창호표의 번호를 붙인다(80차 — dxfLayers와 같다) */
   private dxfMarks = false;
-  /** 입면도의 창에서 지난번에 고른 것(85차) */
-  private readonly sides: import('./elevationdlg').SideMemo = {};
-  /** 창호표 PDF 창에서 지난번에 고른 것 */
-  private readonly joinery: import('./joinerydlg').JoineryMemo = {};
   /** 방 마감표 창에서 지난번에 고른 것(82차) */
   /** 층 평면 DXF의 벽에 벽 종류표의 번호를 붙인다(83차 — dxfLayers와 같다)와, 벽 종류표 창에서 지난번에 고른 것 */
   private dxfWalls = false;
@@ -1065,6 +1065,7 @@ export class IfcApp {
     this.wayLine = null;
     this.wayFaces = [];
     this.viewHost.parentElement?.querySelector('.plan-bar')?.remove();
+    this.heard = null;
     this.overlay?.clear();
     this.issuePanel?.close();
     this.comparePanel?.close();
@@ -1427,6 +1428,7 @@ export class IfcApp {
     else this.treeView?.redrawAll();
     this.status.sel.textContent = this.selected.size ? `고른 것 ${fmtCount(this.selected.size)}개` : this.overlay?.picked ? '겹친 파일의 요소 1개' : '';
     this.renderProps();
+    this.heard?.(this.primary);
   }
 
   /** 존·시스템·그룹에 든 요소를 함께 고른다(37차). 보던 요소(id)는 맨 뒤에 두어 속성 칸이 그대로 그 요소를 보인다 */
@@ -2052,9 +2054,9 @@ export class IfcApp {
           // 축 단면·섹션 박스가 켜졌을 때만(18차)
           { label: '단면 DXF로 저장', title: SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: noCut },
           { label: '단면 PDF로 저장', title: SHEET_HINT, run: () => void this.saveSectionDxf(undefined, true), disabled: noCut },
-          { label: '입면도 저장(PDF·DXF)', title: SIDES_HINT, run: () => void this.saveSides(), disabled: !this.index },
-          { label: '창호표 DXF로 저장', title: JOINERY_HINT, run: () => void this.saveJoinery(false), disabled: !this.index },
-          { label: '창호표 PDF로 저장', title: JOINERY_HINT, run: () => void this.saveJoinery(true), disabled: !this.index },
+          { label: '입면도 저장(PDF·DXF)', title: SIDES_HINT, run: () => void this.saveBoard('sides'), disabled: !this.index },
+          { label: '창호표 DXF로 저장', title: JOINERY_HINT, run: () => void this.saveBoard('joineryDxf'), disabled: !this.index },
+          { label: '창호표 PDF로 저장', title: JOINERY_HINT, run: () => void this.saveBoard('joinery'), disabled: !this.index },
           { label: '전개도 저장(PDF·DXF·CSV)', title: INTERIORS_HINT, run: () => void this.saveBoard('interiors'), disabled: !this.index },
           { label: '구멍 도면 저장(PDF·DXF·CSV)', title: HOLES_HINT, run: () => void this.saveBoard('holes'), disabled: !this.index },
           { label: '계단 상세도 저장(PDF·DXF·CSV)', title: STAIRS_HINT, run: () => void this.saveBoard('stairs'), disabled: !this.index },
@@ -2067,6 +2069,7 @@ export class IfcApp {
           { label: '설비 물량표 저장(PDF·DXF·CSV)', title: SERVICES_HINT, run: () => void this.saveBoard('services'), disabled: !this.index },
           { label: '거푸집 넓이표 저장(PDF·DXF·CSV)', title: MOLDS_HINT, run: () => void this.saveBoard('molds'), disabled: !this.index },
           { label: '공정표 저장(PDF·DXF·CSV)', title: PLAN_HINT, run: () => void this.saveBoard('plan'), disabled: !this.index },
+          { label: '현장 점검(PDF·DXF·CSV)', title: INSPECT_HINT, run: () => void this.saveBoard('inspect'), disabled: !this.index },
           { label: '나가는 길 점검(PDF·DXF·CSV)', title: WALKS_HINT, run: () => void this.saveBoard('walks'), disabled: !this.index },
           { label: '설계 점검표 저장(PDF·DXF·CSV)', title: CHECKS_HINT, run: () => void this.saveBoard('checks'), disabled: !this.index },
           { label: '도면 묶음 저장(PDF·DXF)', title: SET_HINT, run: () => void this.savePlanDxf('set'), disabled: !this.index },
@@ -2522,44 +2525,16 @@ export class IfcApp {
     });
   }
 
-  /** 창호표(80차): 파일의 모든 문과 창을 종류마다. DXF는 바로 저장하고, PDF는 용지와 축척을 고르는 창을 연다(나눠 받는 joinerydlg.ts) */
-  async saveJoinery(pdf: boolean): Promise<void> {
-    const [index, tree, builder] = [this.index, this.tree, this.builder];
-    if (!index || !tree || !builder || this.dxfBusy) return;
-    const alive = (): boolean => builder === this.builder;
-    const { vis, client } = this;
-    try {
-      const part = await import('./joinerydlg');
-      if (alive()) await part.saveJoinery({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), making: (text, run) => this.making(text, run), memo: this.joinery, past: this.pastReader() }, pdf);
-    } catch (e) {
-      if (alive()) this.notify('error', () => saveErrorText(e));
-    }
-  }
-
-  /** 입면도(85차): 방향과 형식과 용지를 고르는 창을 연다(나눠 받는 elevationdlg.ts) */
-  async saveSides(): Promise<void> {
-    const [index, tree, builder] = [this.index, this.tree, this.builder];
-    if (!index || !tree || !builder) return;
-    const alive = (): boolean => builder === this.builder;
-    const { vis, client } = this;
-    try {
-      const { saveSides } = await import('./elevationdlg');
-      if (alive()) saveSides({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: this.sides, past: this.pastReader(), turn: this.cutter?.turned ?? 0, narrow: !!vis.isolated && this.storeyOnly === null });
-    } catch (e) {
-      if (alive()) this.notify('error', () => saveErrorText(e));
-    }
-  }
-
-  /** 방 마감표(82차)와 벽 종류표(83차)와 기둥 · 보 일람표(86차)와 바닥 · 지붕 · 천장 종류표(88차)와 전개도(89차)와 넓이의 표(91차)와 계단 상세도(92차)와 물량 내역서(93차)와 설비 물량표(94차)와 나가는 길(96차)과 설계 점검표(97차)와 구멍 도면(100차)과 거푸집 넓이표(101차): 형식과 용지를 고르는 창을 연다(나눠 받는 boards.ts) */
+  /** 창호표(80차)와 입면도(85차)와 방 마감표(82차)와 벽 종류표(83차)와 기둥 · 보 일람표(86차)와 바닥 · 지붕 · 천장 종류표(88차)와 전개도(89차)와 넓이의 표(91차)와 계단 상세도(92차)와 물량 내역서(93차)와 설비 물량표(94차)와 나가는 길(96차)과 설계 점검표(97차)와 구멍 도면(100차)과 거푸집 넓이표(101차): 형식과 용지를 고르는 창을 연다(나눠 받는 boards.ts) */
   async saveBoard(which: import('./boards').BoardName): Promise<void> {
     const [index, tree, builder] = [this.index, this.tree, this.builder];
-    if (!index || !tree || !builder) return;
+    if (!index || !tree || !builder || (this.dxfBusy && which.startsWith('joinery'))) return;
     const alive = (): boolean => builder === this.builder;
     const { vis, client } = this;
     try {
       const { BOARDS, SHOWN } = await import('./boards');
       const open = await BOARDS[which]();
-      if (alive()) open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: (this.boards[which] ??= {}), past: this.pastReader(), route: (r) => this.showRoute(r), show: (ids) => this.isolate(ids, SHOWN[which] ?? '물량 내역서', ids), stage: { box: this.viewHost.parentElement!, redraw: () => this.visChanged(), clear: () => (this.clearColors(), this.leavePlan([])), fit: (ids) => this.fitTo(ids) } });
+      if (alive()) await open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: (this.boards[which] ??= {}), past: this.pastReader(), making: (text, run) => this.making(text, run), turn: this.cutter?.turned ?? 0, narrow: !!vis.isolated && this.storeyOnly === null, route: (r) => this.showRoute(r), show: (ids) => this.isolate(ids, SHOWN[which] ?? '물량 내역서', ids), edit: (cmd) => this.edit(cmd), stage: { box: this.viewHost.parentElement!, redraw: () => this.visChanged(), clear: () => (this.clearColors(), this.leavePlan([])), fit: (ids) => this.fitTo(ids), hear: (f) => ((this.heard = f), () => (this.heard = null)), pick: (id) => this.select([id]), roomy: () => this.viewHost.clientWidth < 520 && (this.showPanel('left', false), this.showPanel('right', false)), floor: (id, plan) => (plan ? this.planStorey(id) : (this.planned !== null && this.planStorey(null), this.onlyStorey(id))) }, issues: async (l, by) => ((p) => (p ? (this.openIssueTab(), p.addMany(l, by)) : 0))(await this.issues()) });
     } catch (e) {
       if (alive()) this.notify('error', () => saveErrorText(e));
     }

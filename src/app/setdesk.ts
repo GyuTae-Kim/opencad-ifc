@@ -263,7 +263,7 @@ export class SetDesk implements SetDeskLike {
     const holes = values.holes ?? readHoles();
     const molds = values.molds ?? readMolds();
     const groups = has('areas') ? [...new Map([...(await keptGroups(own.host)), ...(values.groups ?? [])])] : [];
-    return { form: { ...form, ...(has('bill', 'services', 'molds') && hasPrices(prices) ? { prices } : {}), ...(has('stairs') && Object.keys(limits).length ? { limits } : {}), ...((has('walks') || form.ticks.includes('ways')) && Object.keys(walk).length ? { walk } : {}), ...(has('checks') && (checks.rules.length || checks.through) ? { checks } : {}), ...(has('holes') ? { holes } : {}), ...(has('molds') || (has('bill') && molds.bill) ? { molds } : {}), ...(groups.length ? { groups } : {}) }, left };
+    return { form: { ...form, ...(has('bill', 'services', 'molds', 'plan') && hasPrices(prices) ? { prices } : {}), ...(has('stairs') && Object.keys(limits).length ? { limits } : {}), ...((has('walks') || form.ticks.includes('ways')) && Object.keys(walk).length ? { walk } : {}), ...(has('checks') && (checks.rules.length || checks.through) ? { checks } : {}), ...(has('holes') ? { holes } : {}), ...(has('molds') || (has('bill') && molds.bill) ? { molds } : {}), ...(groups.length ? { groups } : {}) }, left };
   }
 
   /** 도면들의 열쇠(차례대로) */

@@ -16,6 +16,7 @@ import { formatValue, optStrRaw, refListRaw, refRaw, strRaw, valueBaseType } fro
 import { EditError, fileValue } from './errors';
 import type { OwnerHistories } from './ownerhistory';
 import { parseRaw, refOf, refsIn, refsOf, textOf } from './raw';
+import { writeTasks } from './taskwrite';
 import { buildArgs, type ModelView, type TxBuilder } from './view';
 
 const REL_PROPS = 'IFCRELDEFINESBYPROPERTIES';
@@ -747,6 +748,8 @@ function labelOf(cmd: EditCommand): string {
       return `분류 지정: ${fileValue(cmd.ref.identification)}`;
     case 'unclassify':
       return '분류 해제';
+    case 'schedule':
+      return '공정표 적기';
   }
 }
 
@@ -768,6 +771,9 @@ export function buildTransaction(b: TxBuilder, oh: OwnerHistories, cmd: EditComm
       break;
     case 'unclassify':
       unclassify(ctx, cmd);
+      break;
+    case 'schedule':
+      writeTasks(b, oh, cmd);
       break;
     default:
       throw new EditError('command.unknown', `알 수 없는 편집 명령입니다: ${(cmd as { c?: string }).c}`);

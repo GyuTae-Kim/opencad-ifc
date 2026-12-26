@@ -23,13 +23,15 @@ import type { RoomIn } from './roomgauge';
 import { PLAN_CUT_HEIGHT } from './section';
 
 /** 한 층을 잰 것(m² · m, 장면 좌표) */
+/** 셈하지 못한 것: 뚫린 데 · 벽이 차지한 넓이 · 벽 밖의 바닥 · 위층 밑 */
+export type AreaLost = 'voids' | 'walls' | 'outside' | 'under';
 export interface AreaFloor extends Omit<FloorOutline, 'lines'> {
   floor: JoineryFloor;
   /** 바깥 면 · 중심선 · 안쪽 면의 고리들과 넓이와 둘레. 재지 못했으면 빈 줄과 null */
   lines: readonly [Loops, Loops, Loops];
   sizes: readonly { area: number; around: number }[] | null;
-  /** 벽과 기둥이 바깥 면 안에서 차지한 넓이(문과 창의 자리까지) */
-  walls: number;
+  /** 벽과 기둥이 바깥 면 안에서 차지한 넓이(문과 창의 자리까지). 셈하지 못했으면 null */
+  walls: number | null;
   /** 뚫린 데들과, 작아서 빼지 않은 구멍의 수. 바닥판을 그리지 않은 층이면 null */
   voids: readonly Patch[] | null;
   small: number;
@@ -38,6 +40,8 @@ export interface AreaFloor extends Omit<FloorOutline, 'lines'> {
   /** 벽 밖의 바닥판, 위층 밑의 벽 밖 */
   outside: readonly Patch[];
   under: readonly Patch[];
+  /** 도형을 더하고 빼는 셈이 끝나지 않아 모르는 것들(103차). 없는 것이 아니다 */
+  lost: AreaLost[];
   /** 바로 위층을 재지 못해 그 밑을 모르면 위층의 이름(92차) */
   veiled?: string;
   /** 든 방들과, 외곽선 밖에 있는 방의 수 */
@@ -103,21 +107,27 @@ function* gaugeFloors(floors: readonly { floor: JoineryFloor; solids: CutElement
     const fine = !o.why;
     const [outer, , inner] = o.lines.map(segsAll) as [Segs, Segs, Segs];
     const slabs = (decks ?? []).filter((d) => d.role === 'floor' && near(d.floor?.house, house) && d.el.bbox![5]! > z - 0.9 && d.el.bbox![5]! < z + 0.6).flatMap((d) => shade(d.el));
-    const patches = function* (groups: Segs[], inside: (has: (g: number) => boolean) => boolean): Paced<{ list: Patch[]; small: number }> {
+    const patches = function* (groups: Segs[], inside: (has: (g: number) => boolean) => boolean): Paced<{ list: Patch[]; small: number } | null> {
       const got = yield* outlineOf(groups, inside);
-      const all = got ? patchesOf(loopsIn(got)) : [];
+      if (!got) return null;
+      const all = patchesOf(loopsIn(got));
       const wide = all.filter((p) => (2 * p.area) / lengthOf(segsAll(p.loops)) >= SLIM);
       const list = wide.filter((p) => p.area >= LEAST);
       return { list, small: wide.length - list.length };
     };
+    const lost: AreaLost[] = [];
     let voids: { list: Patch[]; small: number } | null = null;
     if (fine && slabs.length) {
       const laid = yield* outlineOf([inner, slabs], (has) => has(0) && has(1));
       if (laid && areaOf(laid) >= 0.1 * areaOf(inner)) voids = yield* patches([inner, slabs, walls], (has) => has(0) && !has(1) && !has(2));
+      if (!laid || (areaOf(laid) >= 0.1 * areaOf(inner) && !voids)) lost.push('voids');
     }
     // 벽만 조금 꺾이고 바닥판은 곧은 데의 틈은 뚫은 것이 아니다
     const slips = voids?.list.length ? ((a, b) => voids.list.filter((v) => fellShort(v, a, b)))(new Cover(slabs), new Cover(walls)) : [];
     const filled = fine ? yield* outlineOf([outer, walls], (has) => has(0) && has(1)) : null;
+    if (fine && !filled) lost.push('walls');
+    const beside = fine || o.why === 'none' ? yield* patches([outer, slabs], (has) => !has(0) && has(1)) : { list: [] };
+    if (!beside) lost.push('outside');
     const within = new Cover(outer);
     const astray = fine
       ? rooms.filter(({ shape }) => {
@@ -137,12 +147,13 @@ function* gaugeFloors(floors: readonly { floor: JoineryFloor; solids: CutElement
       floor,
       lines: fine ? o.lines : NONE,
       sizes: fine ? o.lines.map(measureOf) : null,
-      walls: filled ? areaOf(filled) : 0,
+      walls: filled ? areaOf(filled) : fine ? null : 0,
       voids: voids && voids.list.filter((v) => !slips.includes(v)),
       small: voids?.small ?? 0,
       slips,
-      outside: fine || o.why === 'none' ? (yield* patches([outer, slabs], (has) => !has(0) && has(1))).list : [],
+      outside: beside?.list ?? [],
       under: [],
+      lost,
       rooms: rooms.map(({ room, area }) => ({ room, area })),
       bare,
       astray,
@@ -159,6 +170,7 @@ function* gaugeFloors(floors: readonly { floor: JoineryFloor; solids: CutElement
     if (next?.why && next.why !== 'none') f.veiled = next.floor.name;
     if (!next?.sizes) continue;
     const got = yield* outlineOf([f.segs, next.segs], (has) => !has(0) && has(1));
+    if (!got) f.lost.push('under');
     const all = got ? patchesOf(loopsIn(got)) : [];
     f.under = all.filter((p) => p.area >= LEAST && (2 * p.area) / lengthOf(segsAll(p.loops)) >= SLIM);
   }

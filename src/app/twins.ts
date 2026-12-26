@@ -8,6 +8,7 @@ import type { ExpressId } from '../contracts';
 import { soup } from './clashgeom';
 import { lapVolumes, volumeOf } from './lapvolume';
 import type { Paced } from './plancut';
+import { byNumber, type Turn } from './turns';
 
 /** 같은 것으로 보는, 겹친 부피의 몫 */
 const TWIN = 0.99;
@@ -46,8 +47,8 @@ function leaf(solids: readonly Float64Array[]): { area: number; mid: number[]; w
   return { area, mid: mid.map((v) => v / (area || 1)), way: way.map((v) => v / (area || 1)) };
 }
 
-/** 겹친 부피. 같은 자리의 것을 먼저 찾아 빼고 남은 것끼리 다시 셈한다 */
-export function* laps(all: readonly Lapping[]): Paced<{ gone: Set<ExpressId>; lap: number }> {
+/** 겹친 부피. 같은 자리의 것을 먼저 찾아 turn이 뒤인 것을 빼고 남은 것끼리 다시 셈한다 */
+export function* laps(all: readonly Lapping[], turn: Turn = byNumber): Paced<{ gone: Set<ExpressId>; lap: number }> {
   const bodies: { id: ExpressId; volume: number; full?: number | undefined; solids: ReturnType<typeof soup>[]; box: Box }[] = [];
   const leaves: ({ id: ExpressId; box: Box } & ReturnType<typeof leaf>)[] = [];
   for (const { id, shape: { solids, at }, full, open } of all) {
@@ -59,6 +60,7 @@ export function* laps(all: readonly Lapping[]): Paced<{ gone: Set<ExpressId>; la
     else bodies.push({ id, volume: list.reduce((v, x) => v + volumeOf(x.P), 0), full, solids: list, box });
   }
   const gone = new Set<ExpressId>();
+  const later = (a: ExpressId, b: ExpressId): ExpressId => (turn(a, b) < 0 ? b : a);
   const twin = (a: (typeof bodies)[number], b: (typeof bodies)[number], volume: number): boolean =>
     volume >= TWIN * Math.max(a.volume, b.volume) ||
     (!!a.full && !!b.full && Math.abs(a.full - b.full) <= (1 - TWIN) * a.full && alike(a.box, b.box, NEAR) && a.volume + b.volume - volume <= (2 - TWIN) * Math.max(a.full, b.full));
@@ -66,7 +68,7 @@ export function* laps(all: readonly Lapping[]): Paced<{ gone: Set<ExpressId>; la
     if (list.length < 2) return 0;
     const g = lapVolumes(list.length, new Float64Array(list.flatMap((b) => [...b.box])), function* (i) {
       return { shape: list[i]!, at: [0, 0, 0] as const };
-    }, { kin: () => 0, ...(twins ? { pair: ({ a, b, volume }) => void (twin(list[a]!, list[b]!, volume) && gone.add(Math.max(list[a]!.id, list[b]!.id))) } : {}) });
+    }, { kin: () => 0, ...(twins ? { pair: ({ a, b, volume }) => void (twin(list[a]!, list[b]!, volume) && gone.add(later(list[a]!.id, list[b]!.id))) } : {}) });
     for (;;) {
       const r = g.next();
       if (r.done) return r.value.volume.reduce((s, v) => s + v, 0);
@@ -79,7 +81,7 @@ export function* laps(all: readonly Lapping[]): Paced<{ gone: Set<ExpressId>; la
     for (let j = i + 1; j < leaves.length && leaves[j]!.box[0]! - a.box[0]! <= NEAR; j++) {
       yield;
       const b = leaves[j]!;
-      if (alike(a.box, b.box, NEAR) && Math.abs(a.area - b.area) <= NEAR * a.area && alike(a.mid, b.mid, NEAR) && alike(a.way, b.way, NEAR)) gone.add(Math.max(a.id, b.id));
+      if (alike(a.box, b.box, NEAR) && Math.abs(a.area - b.area) <= NEAR * a.area && alike(a.mid, b.mid, NEAR) && alike(a.way, b.way, NEAR)) gone.add(later(a.id, b.id));
     }
   const lap = yield* run(bodies, true);
   const left = bodies.filter((b) => !gone.has(b.id));

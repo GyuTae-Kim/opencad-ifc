@@ -20,6 +20,7 @@
  *   (벽 면을 나눈 삼각형마다 생긴 짧은 선분이 한 변이 된다).
  * 크기로 자르지 않는다(삼각형·선분 수 한도 없음) — 요소 상자가 절단 평면을 걸치지 않으면(섹션 박스는 상자와 겹치지 않아도) 건너뛰기만 한다.
  */
+import type { Photo } from './pdf';
 import type { ExpressId, GridLines } from '../contracts';
 import type { SwingLeaf } from './doorswing';
 import type { GridText } from './griddraw';
@@ -144,6 +145,8 @@ export interface PlanCut {
   /** 앞 판과 달라진 곳의 구름과 번호, 앞 판의 자리에 그린 빠진 것(90차 clouds.ts — 켰을 때만) */
   clouds?: Cloud[];
   lost?: PlanLine[];
+  /** 표에 넣은 사진(103차 현장 점검표 — PDF에만): 도면 좌표의 네모 [왼쪽, 아래, 너비, 높이] */
+  photos?: { photo: Photo; box: [number, number, number, number] }[];
   /** 표의 칸들(90차 — 그리지 않는다): 무엇의 칸인지와 그 네모, 전개도면 그림의 왼쪽 아래 */
   cells?: { key: string; box: [number, number, number, number]; at?: [number, number] }[];
 }

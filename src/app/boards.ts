@@ -3,7 +3,15 @@
  */
 import type { BoardApp } from './boarddlg';
 
+const joinery = async (pdf: boolean) => {
+  const { saveJoinery } = await import('./joinerydlg');
+  return (app: BoardApp): Promise<void> => saveJoinery({ ...app, making: app.making! }, pdf);
+};
 export const BOARDS = {
+  /** 창호표(80차): DXF는 바로 저장하고, PDF는 용지와 축척을 고르는 창을 연다 */
+  joinery: () => joinery(true),
+  joineryDxf: () => joinery(false),
+  sides: async () => (await import('./elevationdlg')).saveSides,
   rooms: async () => (await import('./roomdlg')).saveRooms,
   walls: async () => (await import('./walldlg')).saveWalls,
   frames: async () => (await import('./framedlg')).saveFrames,
@@ -14,11 +22,12 @@ export const BOARDS = {
   services: async () => (await import('./servicedlg')).saveServices,
   molds: async () => (await import('./molddlg')).saveMolds,
   plan: async () => (await import('./plandlg')).savePlan,
+  inspect: async () => (await import('./inspectdlg')).saveInspect,
   walks: async () => (await import('./walkdlg')).saveWalks,
   checks: async () => (await import('./checkdlg')).saveChecks,
   holes: async () => (await import('./holedlg')).saveHoles,
   interiors: async () => (await import('./interiordlg')).saveInteriors,
-} satisfies Record<string, () => Promise<(app: BoardApp) => void>>;
+} satisfies Record<string, () => Promise<(app: BoardApp) => void | Promise<void>>>;
 export type BoardName = keyof typeof BOARDS;
 /** 「모형에서 보기」로 남긴 것의 이름(사전 열쇠) */
-export const SHOWN: Partial<Record<BoardName, string>> = { services: '설비 물량표', molds: '거푸집 넓이표', plan: '공정표' };
+export const SHOWN: Partial<Record<BoardName, string>> = { services: '설비 물량표', molds: '거푸집 넓이표', plan: '공정표', inspect: '현장 점검' };

@@ -112,6 +112,30 @@ it('두 판의 양이 얼마나 늘고 줄었는지 재료마다 말한다. 번�
   expect(billDiff([row('가', ['부피 (m³)', 12], ['넓이 (m²)', 40.001]), row('나', ['넓이 (m²)', 5]), row('라', ['길이 (m)', 3])], [row('가', ['부피 (m³)', 10.5], ['넓이 (m²)', 40]), row('나', ['넓이 (m²)', 5]), row('다', ['개수', 2])])).toEqual({ changes: [{ key: '가', what: '가', how: '부피 (m³): 10.5 → 12 (+1.5)' }, { key: '라', what: '라', how: '더해진 것' }, { what: '다', how: '빠진 것' }], renamed: [] });
 });
 
+it('두께가 같은 두 벽의 귀와 겹친 두 판의 양은, 파일을 다시 내보내 줄의 번호가 거꾸로 되어도 그대로다(103차)', async () => {
+  const house: BillHouse = {
+    storeys: [{ name: '1층', z: 0 }],
+    items: [
+      { cls: 'WALL', storey: 0, type: '가', boxes: [[0, 0, 0, 3000, 200, 2500]], axis: 1, material: '벽돌' },
+      { cls: 'WALL', storey: 0, type: '나', boxes: [[0, 0, 0, 200, 3000, 2500]], axis: 0, material: '몰탈' },
+      { cls: 'SLAB', storey: 0, type: '판', boxes: [[0, 0, -200, 3000, 3000, 200]], axis: 2, material: '콘크리트' },
+      { cls: 'SLAB', storey: 0, type: '덧판', boxes: [[0, 0, -150, 1000, 1000, 150]], axis: 2, material: '버림' },
+    ],
+  };
+  const text = billIfc(house);
+  const n = [...text.matchAll(/^#\d+=/gm)].length;
+  const turned = text.replace(/#(\d+)/g, (_, i: string) => `#${n + 1 - Number(i)}`);
+  const volumes: Record<string, number>[] = [];
+  const of = async (t: string): Promise<BillFound> => {
+    const x = await opened(t);
+    all.push(x);
+    return (await new Counted({ index: x.index, tree: x.tree, builder: x.b, vis: new Visibility(x.tree), client: x.c }).bill(() => false))!;
+  };
+  for (const t of [text, turned]) volumes.push(Object.fromEntries((await of(t)).parts.reduce((m, p) => m.set(p.stuff, Number(((m.get(p.stuff) ?? 0) + p.amounts.volume!).toFixed(6))), new Map<string, number>())));
+  // 귀의 0.2 × 0.2 × 2.5와 겹친 판의 1 × 1 × 0.15는 GlobalId가 앞선 것에만
+  expect(volumes).toEqual([{ 벽돌: 1.5, 몰탈: 1.4, 콘크리트: 1.8, 버림: 0 }, { 벽돌: 1.5, 몰탈: 1.4, 콘크리트: 1.8, 버림: 0 }]);
+});
+
 it('재질을 적지 않고 켜마다 부품으로 나눈 벽은 부품의 재질로 나눈다. 지나는 기둥은 부품마다 뺀다', async () => {
   const { found: got } = await find({ storeys: [{ name: '1층', z: 0 }], items: [{ cls: 'WALL', storey: 0, boxes: [[0, 0, 0, 4000, 120, 2400], [0, 120, 0, 4000, 80, 2400]], parts: ['벽돌', '단열재'], axis: 1 }, { cls: 'COLUMN', storey: 0, boxes: [[1000, -50, 0, 300, 300, 2400]], material: '콘크리트' }] });
   // (4 − 0.3) × 2.4 = 8.88

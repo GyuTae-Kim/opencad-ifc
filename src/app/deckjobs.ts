@@ -9,6 +9,7 @@ import { floorsBy, type CutHost } from './cutjobs';
 import { surveyDecks, type DeckIn, type DeckSurvey } from './decktypes';
 import { pacer } from './dxf';
 import { drawnId, fileOf } from './plancut';
+import { turnOf } from './turns';
 import { laps } from './twins';
 
 /** 모든 바닥과 지붕과 천장. owner는 부품에서 그 판으로(제 것도), twins는 같은 자리에 적혀 세지 않은 것의 수, lap은 서로 겹쳐 두 번 더해진 부피(m³), roofs는 적힌 넓이가 지붕판들의 합과 다른 지붕의 수, stairs와 others는 넣지 않은 것의 수, mute는 해석이 멈춘 겹친 파일의 이름들 */
@@ -50,7 +51,7 @@ export async function decksIn(host: CutHost, stopped: () => boolean): Promise<De
   const lists: (DeckList | null)[] = [own, ...more];
   const floorOf = floorsBy(host, over);
   const all = lists.flatMap((l, f) => (l?.decks ?? []).map(({ shape, ...fact }): DeckIn => ((id) => ({ id, fact, shape, floor: floorOf(id) }))(drawnId(f, fact.id))));
-  const met = await pacer(() => !stopped())(laps(all.map(({ id, shape }) => ({ id, shape, ...(shape.volume === undefined ? { open: true } : shape.thick && shape.gross && !shape.hollow ? { full: shape.thick * shape.gross } : {}) }))));
+  const met = await pacer(() => !stopped())(laps(all.map(({ id, shape }) => ({ id, shape, ...(shape.volume === undefined ? { open: true } : shape.thick && shape.gross && !shape.hollow ? { full: shape.thick * shape.gross } : {}) })), await turnOf(host, all.map((d) => d.id))));
   if (!met) return null;
   const owner = new Map<ExpressId, ExpressId>();
   for (const { id } of all) {
