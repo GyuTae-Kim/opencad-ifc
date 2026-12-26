@@ -67,6 +67,8 @@ export interface RoomGauge {
   /** 천장에 닿지 않는 벽의 길이(82차 검토) */
   short: number;
   off: number;
+  /** 윤곽이 벽 속으로 가장 깊이 들어간 거리: 다른 변이 벽면에 그만큼 못 미치면 off만으로는 알 수 없다(99차 검토) */
+  into: number;
   walled: boolean;
   /** 굽은 벽이 있어 둥근 데를 토막으로 나눈 만큼 작게 잰 것 */
   bent: boolean;
@@ -231,7 +233,7 @@ function facesOf({ shape, floor }: RoomIn): Work | null {
   }).filter((t) => Math.hypot(...t.m) > 1e-10);
   if (!all.length) return null;
   if (volume < 0) for (const t of all) (t.m = t.m.map((v) => -v) as V3), t.p.reverse();
-  const gauge: RoomGauge = { floor: 0, around: 0, skirt: 0, low: 0, high: 0, gross: 0, net: 0, ceiling: 0, marks: new Map(), passes: 0, glass: 0, open: 0, short: 0, off: 0, walled: false, bent: false };
+  const gauge: RoomGauge = { floor: 0, around: 0, skirt: 0, low: 0, high: 0, gross: 0, net: 0, ceiling: 0, marks: new Map(), passes: 0, glass: 0, open: 0, short: 0, off: 0, into: 0, walled: false, bent: false };
   const ground: P2[][] = [];
   const work: Work = { gauge, faces: [], ground, base: Infinity, top: -Infinity };
   const levels: { z: number; area: number }[] = [];
@@ -534,7 +536,7 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
       ] });
     }
     gauge.walled = looked.some((l) => l.views.some((v) => v.cover.length > 0));
-    let most = 0;
+    let [most, into] = [0, 0];
     for (const { f, views } of looked) {
       if (!gauge.walled) break;
       const whole = lengthOf(views.flatMap((v) => v.spans));
@@ -545,7 +547,10 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
           if (c.glass || Number.isNaN(c.d)) continue;
           const next = minus(rest, [c.span]);
           const long = lengthOf(rest) - lengthOf(next);
-          if ((long >= 0.3 || long > whole / 2) && Math.abs(c.d) > Math.abs(most)) most = -c.d;
+          if (long >= 0.3 || long > whole / 2) {
+            if (Math.abs(c.d) > Math.abs(most)) most = -c.d;
+            into = Math.max(into, -c.d);
+          }
           rest = next;
           if (long && !/Proxy/.test(c.from.layer) && !f.walls.includes(c.from.id)) f.walls.push(c.from.id);
         }
@@ -620,6 +625,7 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
       }
     }
     gauge.off = Math.abs(most) > OFF ? most : 0;
+    gauge.into = into > OFF ? into : 0;
     gauge.skirt = gauge.around;
     for (const f of work.faces) {
       if (!f.wall) continue;

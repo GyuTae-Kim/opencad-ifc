@@ -4,6 +4,7 @@
  * - 넣은 한계를 넘은 방과 길이 없는 방을 먼저 적는다. 한계를 넣었으면 넘은 방만 모은 칸을 맨 앞에 둔다
  * - 거리는 0.01 m까지 올려 적는다: 적은 값이 잰 값보다 짧지 않다. 폭은 0.5 mm 안에서 반올림한 값이다(다른 도면의 치수와 같다)
  * - 그림의 모든 층은 같은 축척이다. 길이 하나뿐인 데(98차 — walkforks.ts)는 굵은 선, 갈라진 뒤의 첫째 길은 가는 선, 다른 나가는 데로 가는 둘째 길은 가는 파선이다. 가장 먼 자리는 작은 동그라미와 거리, 나가는 데는 화살촉이다
+ * - 나가는 데마다 이름을 붙인다(99차): 「나감 1 (D1 1층)」. 창호의 번호는 종류라 두 문이 다 D1일 수 있다. 그림에서는 그 자리의 곁에 테두리를 두른 「나감 1」이고, 층 평면 · 화면 · CSV · 설계 점검표에도 같은 이름이다
  * - 좋고 나쁨은 앱이 정하지 않는다: 어느 길이와 폭이 맞는지는 사용자가 넣은 값과만 견준다
  */
 import type { ExpressId } from '../contracts';
@@ -13,16 +14,18 @@ import { cleared } from './clouds';
 import { coordDecimals } from './dxf';
 import { isFoot, lengthNumber, sayer } from './footinch';
 import { fmtCount, fmtNum } from './format';
-import { layCells, widthFor, type Cell, type Room } from './joinerysheet';
+import { layCells, widthFor, wrapped, type Cell, type Room } from './joinerysheet';
 import { kindCell, type KindCell } from './kindcell';
 import type { Paced, PlanCut, PlanLine } from './plancut';
 import { widthOf, type Lettering } from './roomtext';
 import { uiText } from './screen';
 import { boxOf, Shelf, type Box } from './shelf';
 import { overOf, type WalkLimit, type WalkSet } from './walkbook';
-import type { Apart, Gate, GateNo, GateYes, WalkRoom, WalksFound, WalkWhy, Way } from './walkjobs';
+import type { Apart, Funnel, Gate, GateNo, GateYes, WalkRoom, WalksFound, WalkWhy, Way } from './walkjobs';
 import { gap, partedAt, type P2 } from './walkmath';
 
+/** 비고를 꺾는 너비(글자 높이의 배) */
+const REMARK = 34;
 /** 가장 먼 자리의 동그라미의 반지름(글의 높이에 견줘) */
 const RING = 0.35;
 /** DXF에 적는 글자: 1:200에서 2 mm */
@@ -46,6 +49,17 @@ export const GATE_NO: Readonly<Record<GateNo, string>> = {
 };
 export const LIMIT_WORDS: Readonly<Record<WalkLimit, string>> = { long: '거리', door: '문의 폭', neck: '좁은 데' };
 
+/** 나가는 데의 짧은 이름(그림에서). 나가는 데가 아닌 문이면 빈 글 */
+export const exitName = ({ nth }: Gate): string => (nth ? uiText(`나감 ${nth}`) : '');
+/** 나가는 데의 이름: 번호와, 창호나 계단의 번호와 층 */
+export function gateText(g: Gate): string {
+  const own = [g.mark, g.floor].filter(Boolean).join(' ');
+  return g.nth ? [exitName(g), own && `(${own})`].filter(Boolean).join(' ') : own;
+}
+/** 갈라진 길이 다른 층에서 모이는 데 */
+export const placeText = ({ gate, between }: Funnel): string => [gateText(gate), between?.join(' - ')].filter(Boolean).join(' · ');
+export const funnelText = (f: Funnel): string => `${uiText(f.sole ? '밖까지 이어지는 계단은 하나뿐:' : '밖까지는 모두 한 데를 지남:')} ${placeText(f)}`;
+
 /** 표에서 센 것 */
 export interface WalkCounts {
   rooms: number;
@@ -59,6 +73,8 @@ export interface WalkCounts {
   /** 나가는 데가 하나뿐인 방, 계단이 밖까지 이어지지 않는 방(98차) */
   sole: number;
   stuck: number;
+  /** 길이 둘로 갈라지지만 밖까지는 한 데를 지나는 방(99차) */
+  met: number;
   /** 목적지마다의 까닭의 수, 쓰지 않은 바깥 문의 수 */
   gates: Partial<Record<GateYes, number>>;
   unused: number;
@@ -93,7 +109,7 @@ export class WalkBoard {
     for (const { r } of this.lines) if (r.why) whys[r.why] = (whys[r.why] ?? 0) + 1;
     const gates: WalkCounts['gates'] = {};
     for (const g of found.gates) if (g.yes) gates[g.yes] = (gates[g.yes] ?? 0) + 1;
-    this.counts = { rooms: found.rooms.length, found: count((l) => l.r.first), whys, over: count((l) => l.over.length), tight: count((l) => l.r.tight !== undefined), lost: count((l) => l.r.lost), loose: count((l) => l.r.loose), sole: count((l) => l.r.ways === 1), stuck: count((l) => isStuck(l.r)), gates, unused: found.gates.filter((g) => g.no === 'upper' || g.no === 'yard' || g.no === 'blind' || g.no === 'denied').length };
+    this.counts = { rooms: found.rooms.length, found: count((l) => l.r.first), whys, over: count((l) => l.over.length), tight: count((l) => l.r.tight !== undefined), lost: count((l) => l.r.lost), loose: count((l) => l.r.loose), sole: count((l) => l.r.ways === 1), stuck: count((l) => isStuck(l.r)), met: count((l) => l.r.via), gates, unused: found.gates.filter((g) => g.no === 'upper' || g.no === 'yard' || g.no === 'blind' || g.no === 'denied').length };
   }
   /** 거리: 0.01 m까지 올린 것(피트 파일은 피트-인치) */
   far(m: number): string {
@@ -103,7 +119,7 @@ export class WalkBoard {
     return m === undefined ? '-' : this.say(m);
   }
   gate(g: Gate): string {
-    return [g.mark, g.floor].filter(Boolean).join(' ');
+    return gateText(g);
   }
   private notesOf({ r, over }: Line): string {
     return [
@@ -115,6 +131,7 @@ export class WalkBoard {
       ...(r.other ? [`${uiText('둘째 길이 첫째 길과 겹쳐, 겹치지 않는 길은')} ${this.far(r.other.long)}`] : []),
       ...(r.again ? [uiText('둘째 길이 첫째 길과 겹침')] : []),
       ...(isStuck(r) ? [uiText('계단이 밖까지 이어지지 않음')] : []),
+      ...(r.via ? [funnelText(r.via)] : []),
       ...(r.loose ? [uiText('방으로 적히지 않은 바닥을 지남')] : []),
       ...(r.lost ? [uiText(`닿지 못한 데 ${fmtNum(Number(r.lost.toFixed(1)))} m²`)] : []),
     ].join(' · ');
@@ -125,9 +142,9 @@ export class WalkBoard {
     return [...list].sort((a, b) => rank(a) - rank(b) || (b.r.first?.long ?? 0) - (a.r.first?.long ?? 0));
   }
   /** 층의 서로 다른 두 나가는 데의 사이(98차) */
-  private apart({ a, b, long, span }: Apart): string {
+  private apart({ a, b, long, span, via }: Apart): string {
     // 비는 버려 적는다: 적은 값이 잰 값보다 좋지 않다
-    return b ? `${uiText('가장 떨어진 두 나가는 데:')} ${this.gate(a)} · ${this.gate(b)} - ${this.say(long)} (${uiText(`층의 가장 긴 대각선 ${this.say(span)}의 ${fmtNum(Math.floor((long / (span || 1)) * 1000 + 1e-3) / 10)}%`)})` : `${uiText('나가는 데가 하나뿐:')} ${this.gate(a)}`;
+    return b ? `${uiText('가장 떨어진 두 나가는 데:')} ${this.gate(a)} · ${this.gate(b)} - ${this.say(long)} (${uiText(`층의 가장 긴 대각선 ${this.say(span)}의 ${fmtNum(Math.floor((long / (span || 1)) * 1000 + 1e-3) / 10)}%`)})${via ? ` · ${funnelText(via)}` : ''}` : `${uiText('나가는 데가 하나뿐:')} ${this.gate(a)}`;
   }
   /** 밖까지의 거리를 적을지: 계단으로 나가는 방이 있을 때만 */
   private get climbs(): boolean {
@@ -146,6 +163,7 @@ export class WalkBoard {
       ...(c.found ? [uiText(`함께 가는 거리는 처음부터 길이 하나뿐인 거리입니다. 문이나, 마주 보는 두 벽의 사이가 ${this.say(found.lane)}보다 좁은 데 하나가 막히면 나갈 수 없는 데까지이고, 거기서부터는 서로 다른 두 나가는 데로 겹치지 않고 갈 수 있습니다. 그림에서 굵은 선입니다. 갈라진 뒤의 첫째 길은 가는 선, 둘째 길은 파선입니다.`)] : []),
       uiText(isFoot(this.k) ? '비는 0.1%까지 버려 적었습니다.' : '비는 0.1%까지 버리고, 거리는 0.01 m까지 올려 적었습니다.'),
       ...(this.climbs ? [uiText('밖까지의 거리는 계단을 단의 앞 끝에서 앞 끝까지 곧게 이은 길로 보고, 드나드는 층의 바깥 문까지 더한 것입니다. 나가는 데까지의 길과 다른 계단으로 갈 수 있습니다.')] : []),
+      ...(used.length ? [uiText('나가는 데의 번호는 낮은 층부터 자리의 차례로 매긴 것이고, 그림에서는 테두리를 두른 글입니다. 층마다 그림 밑의 괄호는 창호표나 계단의 번호와 층입니다.')] : []),
       ...(used.length ? [`${uiText('나가는 데:')} ${by(['exit', 'outer', 'shape', 'stair', 'picked'])}`] : [uiText('나가는 데를 찾지 못했습니다.')]),
       ...(c.unused ? [uiText(`나가는 데로 쓰지 않은 문과 계단 ${n(c.unused)}개: 밖으로 나갈 수 있는지 파일과 형상으로 알 수 없거나, 비상구가 아니라고 적혀 있습니다.`)] : []),
       ...(set.long || set.door || set.neck ? [`${uiText('넣은 한계:')} ${[...(set.long ? [`${uiText('거리 최대')} ${this.far(set.long)}`] : []), ...(set.door ? [`${uiText('문의 폭 최소')} ${this.say(set.door)}`] : []), ...(set.neck ? [`${uiText('좁은 데 최소')} ${this.say(set.neck)}`] : [])].join(' · ')}`] : []),
@@ -158,7 +176,7 @@ export class WalkBoard {
   private words(l: Line, floor: boolean): string[] {
     const { r } = l;
     const door = r.first && thinnest(r.first);
-    return [...(floor ? [r.floor?.name ?? ''] : []), roomName(r), r.first ? this.far(r.first.long) : '-', r.first ? this.gate(r.first.gate) : '-', r.second ? this.far(r.second.long) : '-', r.second ? this.gate(r.second.gate) : '-', r.alone === undefined ? '-' : this.far(r.alone), ...(this.climbs ? [r.out ? this.far(r.out.long) : '-'] : []), door ? this.say(door.w) : '-', r.first?.neck ? this.say(r.first.neck.w) : '-', this.notesOf(l)];
+    return [...(floor ? [r.floor?.name ?? ''] : []), roomName(r), r.first ? this.far(r.first.long) : '-', r.first ? exitName(r.first.gate) : '-', r.second ? this.far(r.second.long) : '-', r.second ? exitName(r.second.gate) : '-', r.alone === undefined ? '-' : this.far(r.alone), ...(this.climbs ? [r.out ? this.far(r.out.long) : '-'] : []), door ? this.say(door.w) : '-', r.first?.neck ? this.say(r.first.neck.w) : '-', this.notesOf(l)];
   }
   private cells(pen: Lettering, { h: high }: Room): Cell[] {
     const id = this.found.rooms[0]!.room.id;
@@ -167,11 +185,13 @@ export class WalkBoard {
     /** 한 칸에 드는 줄의 수 */
     const most = (used: number): number => Math.max(4, Math.floor((Math.min(high, 400 * t) - used) / t / 1.75 - 8));
     const out: Cell[] = [];
-    const table = (mark: string, list: readonly Line[], floor: boolean, art: KindCell['art'] = null, rows: readonly string[] = []): void => {
+    const table = (mark: string, own: readonly Line[], floor: boolean, art: KindCell['art'] = null, rows: readonly string[] = []): void => {
+      // 긴 비고는 꺾어 밑의 줄에 잇는다(99차 — 설계 점검표와 같다): 비고 하나가 표를 용지보다 넓게 하지 않는다
+      const list = own.flatMap((l) => ((words) => (words.at(-1) ? wrapped(words.at(-1)!, REMARK, pen.wide) : ['']).map((note, i) => [...words.slice(0, -1).map((w) => (i ? '' : w)), note]))(this.words(l, floor)));
       for (let i = 0; i === 0 || i < list.length; ) {
         const n = most(i ? 0 : (art ? art.high + art.below + art.over : 0) + rows.length * 1.6 * t);
         const part = list.slice(i, i + n);
-        out.push(put({ mark: mark + (i ? ` ${uiText('(이어서)')}` : ''), count: i ? '' : uiText(`방 ${fmtCount(list.length)}개`), heads: this.heads(floor), lines: part.map((l) => ({ words: this.words(l, floor) })), rows: i ? [] : rows, art: i ? null : art }));
+        out.push(put({ mark: mark + (i ? ` ${uiText('(이어서)')}` : ''), count: i ? '' : uiText(`방 ${fmtCount(own.length)}개`), heads: this.heads(floor), lines: part.map((words) => ({ words })), rows: i ? [] : rows, art: i ? null : art }));
         i += n;
       }
     };
@@ -180,19 +200,19 @@ export class WalkBoard {
     for (const f of this.found.floors) {
       const own = new Set(f.rooms);
       const list = this.order(this.lines.filter((l) => own.has(l.r)));
-      table(f.floor.name, list, false, this.art(f, pen, id), f.apart ? [this.apart(f.apart)] : []);
+      table(f.floor.name, list, false, this.art(f, pen, id), [...(f.gates.length ? [`${uiText('나가는 데:')} ${[...new Set(f.gates.map((g) => g.gate))].sort((a, b) => a.nth! - b.nth!).map(gateText).join(' · ')}`] : []), ...(f.apart ? [this.apart(f.apart)] : [])]);
     }
     const rest = this.lines.filter((l) => !l.r.floor);
     if (rest.length) table(uiText('층 없음'), this.order(rest), false);
     return out;
   }
   /** 층 하나의 평면과 길들 */
-  private art({ solid, rooms }: WalksFound['floors'][number], pen: Lettering, id: ExpressId): KindCell['art'] {
+  private art({ solid, rooms, gates }: WalksFound['floors'][number], pen: Lettering, id: ExpressId): KindCell['art'] {
     const t = DIM * pen.size;
     const ways = rooms.flatMap((r) => (r.first ? [r] : []));
     /** 갈라진 뒤의 둘째 길 */
     const others = new Map(ways.flatMap((r) => ((w) => (w ? [[r, partedAt(w.points, r.alone ?? 0)[1]] as const] : []))(r.other ?? r.second)));
-    const all = [...solid.flat(), ...ways.flatMap((r) => [...r.first!.points.flat(), ...(others.get(r) ?? []).flat()])];
+    const all = [...solid.flat(), ...ways.flatMap((r) => [...r.first!.points.flat(), ...(others.get(r) ?? []).flat()]), ...gates.flatMap((g) => g.at)];
     if (!all.length) return null;
     const [x0, y0, x1, y1] = boxOf(all);
     return {
@@ -219,9 +239,11 @@ export class WalkBoard {
         let best: { art: WayArt[]; bad: number } | null = null;
         for (let turn = 0, order = ways; turn < 4 && best?.bad !== 0; turn++) {
           const set: WayRoom = { said, rings, words: new Shelf<Box>(), leads: new Shelf<Box>(), hard, area };
+          // 나가는 데의 이름을 먼저: 화살촉의 곁이어야 어느 문인지 안다
+          const tags = gates.map((g) => gateArt([g.at[0] + dx, g.at[1] + dy], exitName(g.gate), t, pen, set, g.gate.id, outward(g.at, ways)));
           const art = order.map((r) => wayArt(r.first!, (p) => [p[0] + dx, p[1] + dy], `${r.room.fact.number || r.room.fact.name} ${this.far(r.first!.long)}`.trim(), t, pen, set, r.room.id, r.alone === undefined ? undefined : { alone: r.alone, other: others.get(r) }));
           const off = new Set(order.filter((_, i) => !art[i]!.fits));
-          if (!best || off.size < best.bad) best = { art, bad: off.size };
+          if (!best || off.size < best.bad) best = { art: [...tags, ...art], bad: off.size };
           order = [...order.filter((r) => off.has(r)), ...order.filter((r) => !off.has(r))];
         }
         for (const { signs } of best?.art ?? []) sheet.signs!.push(...signs);
@@ -243,7 +265,7 @@ export class WalkBoard {
     const u = uiText;
     const unit = isFoot(this.k) ? 'ft' : this.unit.name;
     const len = (v: number | undefined): number | null => (v === undefined ? null : lengthNumber(v / this.k, this.k, Math.max(0, coordDecimals(this.k) - 1)));
-    const head = [u('건물'), u('층'), u('번호'), u('방 이름'), `${u('거리')} (${unit})`, u('나가는 데'), u('나가는 데를 안 법'), `${u('둘째 거리')} (${unit})`, u('둘째 나가는 데'), `${u('함께 가는 거리')} (${unit})`, u('갈라져 나가는 길의 수'), `${u('겹치지 않는 둘째 길')} (${unit})`, `${u('막다른 거리')} (${unit})`, `${u('밖까지')} (${unit})`, `${u('그 가운데 계단')} (${unit})`, u('지나는 계단'), u('지나는 방'), `${u('가장 좁은 문')} (${unit})`, u('가장 좁은 문의 번호'), `${u('가장 좁은 데')} (${unit})`, u('지나는 문'), u('비고')];
+    const head = [u('건물'), u('층'), u('번호'), u('방 이름'), `${u('거리')} (${unit})`, u('나가는 데'), u('나가는 데를 안 법'), `${u('둘째 거리')} (${unit})`, u('둘째 나가는 데'), `${u('함께 가는 거리')} (${unit})`, u('갈라져 나가는 길의 수'), `${u('겹치지 않는 둘째 길')} (${unit})`, `${u('막다른 거리')} (${unit})`, `${u('밖까지')} (${unit})`, `${u('그 가운데 계단')} (${unit})`, u('지나는 계단'), u('밖까지 늘 지나는 데'), u('지나는 방'), `${u('가장 좁은 문')} (${unit})`, u('가장 좁은 문의 번호'), `${u('가장 좁은 데')} (${unit})`, u('지나는 문'), u('비고')];
     const names = new Map(this.found.rooms.map((r) => [r.room.id, roomName(r)]));
     return [
       head,
@@ -252,7 +274,7 @@ export class WalkBoard {
         const { floor, room: { fact } } = r;
         const door = r.first && thinnest(r.first);
         const plain = floor ? (floor.house && floor.name.startsWith(`${floor.house} · `) ? floor.name.slice(floor.house.length + 3) : floor.name) : '';
-        return [floor?.house ?? '', plain, fact.number, fact.name, len(r.first?.long), r.first ? this.gate(r.first.gate) : '', r.first ? u(GATE_YES[r.first.gate.yes!]) : '', len(r.second?.long), r.second ? this.gate(r.second.gate) : '', len(r.alone), r.ways ?? null, len((r.other ?? (r.again ? undefined : r.second))?.long), len(r.dead?.long), len(r.out?.long), len(r.out?.stairs), r.out?.marks.join(' → ') ?? '', (r.through ?? []).map((x) => names.get(x) ?? '').join(' → '), len(door?.w), door?.mark ?? '', len(r.first?.neck?.w), r.first?.doors.map((d) => d.mark).join(' → ') ?? '', this.notesOf(l)];
+        return [floor?.house ?? '', plain, fact.number, fact.name, len(r.first?.long), r.first ? this.gate(r.first.gate) : '', r.first ? u(GATE_YES[r.first.gate.yes!]) : '', len(r.second?.long), r.second ? this.gate(r.second.gate) : '', len(r.alone), r.ways ?? null, len((r.other ?? (r.again ? undefined : r.second))?.long), len(r.dead?.long), len(r.out?.long), len(r.out?.stairs), r.out?.marks.join(' → ') ?? '', r.via ? placeText(r.via) : '', (r.through ?? []).map((x) => names.get(x) ?? '').join(' → '), len(door?.w), door?.mark ?? '', len(r.first?.neck?.w), r.first?.doors.map((d) => d.mark).join(' → ') ?? '', this.notesOf(l)];
       }),
     ];
   }
@@ -304,7 +326,7 @@ function tipOf(points: readonly P2[], s: number): PlanLine {
   return { closed: true, points: [b[0], b[1], b[0] - ux * s - uy * s * 0.35, b[1] - uy * s + ux * s * 0.35, b[0] - ux * s + uy * s * 0.35, b[1] - uy * s - ux * s * 0.35] };
 }
 /** 길 하나의 그림: 꺾은선과 화살촉, 가장 먼 자리의 동그라미와 글. 글이 멀면 동그라미에서 가는 지시선을 잇는다(97차). at은 자리를 그림으로, t는 글의 높이(m). split이면 길이 하나뿐인 데(alone — m)까지만 굵게 긋고, 나머지는 가늘게, 갈라진 뒤의 둘째 길(other)은 가는 파선으로 긋는다(98차) */
-export function wayArt(way: Way, at: (p: P2) => P2, text: string, t: number, pen: Lettering, { said, rings, words, leads, hard, area }: WayRoom, id: ExpressId, split?: { alone: number; other?: readonly P2[] | undefined }): WayArt {
+export function wayArt(way: Way, at: (p: P2) => P2, text: string, t: number, pen: Lettering, set: WayRoom, id: ExpressId, split?: { alone: number; other?: readonly P2[] | undefined }): WayArt {
   const points = way.points.map(at);
   const [x, y] = points[0]!;
   const r = RING * t;
@@ -312,10 +334,28 @@ export function wayArt(way: Way, at: (p: P2) => P2, text: string, t: number, pen
   const tip = tipOf(points, 0.9 * t);
   const [head, rest] = split ? partedAt(points, split.alone) : [points, []];
   const other = split?.other?.map(at) ?? [];
-  const [wide, high] = [pen.wide(text) * t, 1.2 * t];
+  const wide = pen.wide(text) * t;
   // 길이 나가는 쪽의 반대쪽부터, 비어 있는 데에. 곁이 다 막혔으면 건물 밖까지 물러난다: 글에 방의 번호가 있고 지시선이 자리를 잇는다
   const next = points[1] ?? points[0]!;
-  const from = Math.atan2(y - next[1], x - next[0]);
+  const { box, line, fits } = seatFor([x, y], Math.atan2(y - next[1], x - next[0]), wide, 1.2 * t, t, r, set);
+  const signs: WayArt['signs'] = [
+    { id, layer: 'A-EGRS', bold: true, lines: [...(head.length > 1 ? [{ points: head.flat(), closed: false }] : []), ring, tip], texts: [{ text, x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2, height: t, width: wide }] },
+    ...(line ? [{ id, layer: 'A-EGRS', lines: [{ points: [...line], closed: false }], texts: [] }] : []),
+    ...(rest.length > 1 || other.length > 1 ? [{ id, layer: 'A-EGRS', lines: [...(rest.length > 1 ? [{ points: rest.flat(), closed: false }] : []), ...(other.length > 1 ? [...dashes(other, ON * t, OFF * t), tipOf(other, 0.7 * t)] : [])], texts: [] }] : []),
+  ];
+  return { signs, fits };
+}
+/** 나가는 데로 드는 길이 가던 쪽(라디안). 거기 닿는 길이 없으면 위 */
+export const outward = (at: P2, rooms: readonly WalkRoom[]): number => rooms.flatMap(({ first, second }) => [first, second]).flatMap((w) => ((p, q) => (w && p && q && gap(p, at) < 0.3 ? [Math.atan2(p[1] - q[1], p[0] - q[0])] : []))(w?.points.at(-1), w?.points.at(-2)))[0] ?? Math.PI / 2;
+/** 나가는 데의 이름(99차): 테두리를 두른 글을 그 자리의 곁에. 멀면 지시선을 잇는다 */
+export function gateArt(at: P2, text: string, t: number, pen: Lettering, set: WayRoom, id: ExpressId, from = Math.PI / 2): WayArt {
+  const wide = pen.wide(text) * t;
+  const { box, line, fits } = seatFor(at, from, wide + 0.8 * t, 1.7 * t, t, 0, set);
+  const [x0, y0, x1, y1] = box;
+  return { signs: [{ id, layer: 'A-EGRS', lines: [{ points: [x0, y0, x1, y0, x1, y1, x0, y1], closed: true }, ...(line ? [{ points: [...line], closed: false }] : [])], texts: [{ text, x: (x0 + x1) / 2, y: (y0 + y1) / 2, height: t, width: wide }] }], fits };
+}
+/** 자리 (x, y)의 글을 놓을 네모(wide × high)와 지시선: from(라디안) 쪽부터, 아무것에도 걸치지 않는 가까운 데. r은 자리를 두른 동그라미의 반지름 */
+function seatFor([x, y]: P2, from: number, wide: number, high: number, t: number, r: number, { said, rings, words, leads, hard, area }: WayRoom): { box: Box; line: Box | null; fits: boolean } {
   const seats = [0.6, 1.4, 2.4, 3.6, 5, 6.5, 8, 10].flatMap((far) => [0, 1, -1, 2, -2, 3, -3, 4, ...(far > LEAD ? [0.5, -0.5, 1.5, -1.5, 2.5, -2.5, 3.5, -3.5] : [])].map((n): Box => {
     const [c, d] = [Math.cos(from + (n * Math.PI) / 4), Math.sin(from + (n * Math.PI) / 4)];
     const [cx, cy] = [x + c * (wide / 2 + far * t) , y + d * (high / 2 + far * t)];
@@ -346,10 +386,5 @@ export function wayArt(way: Way, at: (p: P2) => P2, text: string, t: number, pen
   words.add(box, box);
   const line = lead(box);
   if (line) leads.add(boxOf(line), line);
-  const signs: WayArt['signs'] = [
-    { id, layer: 'A-EGRS', bold: true, lines: [...(head.length > 1 ? [{ points: head.flat(), closed: false }] : []), ring, tip], texts: [{ text, x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2, height: t, width: wide }] },
-    ...(line ? [{ id, layer: 'A-EGRS', lines: [{ points: [...line], closed: false }], texts: [] }] : []),
-    ...(rest.length > 1 || other.length > 1 ? [{ id, layer: 'A-EGRS', lines: [...(rest.length > 1 ? [{ points: rest.flat(), closed: false }] : []), ...(other.length > 1 ? [...dashes(other, ON * t, OFF * t), tipOf(other, 0.7 * t)] : [])], texts: [] }] : []),
-  ];
-  return { signs, fits: !!best };
+  return { box, line, fits: !!best };
 }

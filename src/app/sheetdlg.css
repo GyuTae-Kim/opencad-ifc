@@ -92,11 +92,15 @@
 .sheet-dlg .priced {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 7em 5em 8.5em;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
   gap: 4px 6px;
   align-items: center;
 }
-.sheet-dlg .priced > .ftext {
+.sheet-dlg .priced > .ftext,
+.sheet-dlg .priced > .linked {
   grid-column: 1 / -1;
+  margin: 0;
   overflow-wrap: anywhere;
 }
 .sheet-dlg .priced input,
@@ -106,6 +110,26 @@
 }
 .sheet-dlg .priced button {
   justify-content: center;
+}
+/* 둘째 줄(99차): 밀도와 공종. 칸의 이름도 같은 자리다 */
+.sheet-dlg .priced > input:nth-last-child(1),
+.sheet-dlg .priced.heads > :last-child {
+  grid-column: 2 / -1;
+}
+.sheet-dlg .priced > input:nth-last-child(2),
+.sheet-dlg .priced.heads > :nth-last-child(2) {
+  grid-column: 1;
+}
+/* 이름이 비슷한 재료를 묻는 줄 */
+.sheet-dlg .asked .ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-bottom: 6px;
+}
+.sheet-dlg .asked .ftext {
+  overflow-wrap: anywhere;
 }
 /* 값을 넣은 뒤에도 무엇의 칸인지 보이게 칸의 이름이 위에 붙어 있다 */
 .sheet-dlg .priced.heads {

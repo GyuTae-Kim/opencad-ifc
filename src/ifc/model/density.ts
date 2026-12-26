@@ -3,11 +3,14 @@
  *
  * - IFC4부터는 재질에 거는 속성 세트(IfcMaterialProperties, 이름은 Pset_MaterialCommon)의 MassDensity, IFC2X3은 IfcGeneralMaterialProperties의 속성 MassDensity다. 명세는 보통 kg/m³로 잰다고 적는다(검색 요지)
  * - 단위는 속성에 적힌 것, 프로젝트의 밀도 단위(MASSDENSITYUNIT), 둘 다 없으면 kg/m³다
+ * - 요소에 적힌 무게(99차): 「Qto_…BaseQuantities」의 NetWeight(가공한 데를 뺀 것)와 GrossWeight(빼지 않은 것), kg로. IFC2X3의 BaseQuantities에서도 읽는다. 타입에 적힌 것도 읽는다(psets.ts propEntry와 같다)
+ * - 화폐(99차): 프로젝트의 단위에 든 IfcMonetaryUnit의 Currency. IFC2X3은 열거(IfcCurrencyEnum), IFC4부터는 글이고 ISO 4217의 세 글자를 쓰라고 한다
  * - 이름이 같은 재질에 서로 다른 밀도가 적혀 있으면 어느 것인지 알 수 없어 비운다
  */
-import type { EntityStore } from '../../contracts';
+import type { EntityStore, Weights } from '../../contracts';
+import { propEntry } from './psets';
 import { modelUnits, readUnit } from './units';
-import { attr, attrAny, idsOf, nameOf, numOf, ref, refs } from './util';
+import { attr, attrAny, idsOf, isA, nameOf, numOf, ref, refs } from './util';
 
 export function densities(store: EntityStore): { name: string; density: number }[] {
   const unit = modelUnits(store).byType.get('MASSDENSITYUNIT')?.toSI ?? 1;
@@ -28,4 +31,22 @@ export function densities(store: EntityStore): { name: string; density: number }
     }
   }
   return [...by].flatMap(([name, density]) => (Number.isNaN(density) ? [] : [{ name, density }]));
+}
+
+/** 요소마다 적힌 무게(kg)와 파일의 화폐. 무게의 수량이 하나도 없으면 요소를 훑지 않는다. 일의 양: 요소의 수 */
+export function weightsOf(store: EntityStore): Weights {
+  const { mass, byType } = modelUnits(store);
+  const currency = byType.get('MONETARYUNIT')?.symbol ?? '';
+  const list: Weights['list'] = [];
+  if (idsOf(store, 'IfcQuantityWeight').length)
+    for (const id of idsOf(store, 'IfcElement')) {
+      if (isA(store, id, 'IfcFeatureElement')) continue;
+      for (const [name, net] of [['NetWeight', true], ['GrossWeight', false]] as const) {
+        const e = propEntry(store, id, '*', name);
+        if (!e || e.unitType !== 'MASSUNIT' || !(e.norm! > 0)) continue;
+        list.push({ id, kg: e.norm! * (e.scale?.toSI ?? mass.toSI), net });
+        break;
+      }
+    }
+  return { currency, list };
 }

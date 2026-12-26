@@ -49,6 +49,8 @@ const PLOTS: Record<string, (y: number) => Plot> = {
   벽감: (y) => ({ rooms: [{ ring: [[0, y], [8000, y], [8000, y + 1500], [4900, y + 1500], [4900, y + 2100], [4000, y + 2100], [4000, y + 1500], [0, y + 1500]], name: '중복도', want: { wide: 1200 } }], things: [...shell(y, 8000, 2100, [out(y)]), { ring: box(0, y + 1500, 4000, 600) }, { ring: box(4900, y + 1500, 3100, 600) }, { cls: 'COLUMN', ring: box(6000, y + 1200, 300, 300) }] }),
   // 벽의 가운데 선까지 그린 방: 넓이는 그 윤곽의 것이고 높이와 폭은 벽 안쪽이다
   중심선: (y) => ({ rooms: [{ ring: box(-100, y - 100, 4200, 3200), h: 2800, name: '서재', want: { light: (1.8 / 13.44) * 100, low: 2400, mean: 2400, wide: 3000 } }], things: [...shell(y, 4000, 3000, [out(y)], [win(2000, y + 3100)]), ceiling(0, y, 4000, 3000, 2400)] }),
+  // 세 변은 벽의 가운데 선까지, 한 변은 벽면에 150 못 미치게 그린 방: 벽 속의 띠는 높이에 넣지 않는다(99차 검토 — 평균이 2430이었다)
+  한변짧음: (y) => ({ rooms: [{ ring: box(-100, y - 100, 3950, 3200), h: 2800, name: '서재', want: { low: 2400, mean: 2400 } }], things: [...shell(y, 4000, 3000, [out(y)]), ceiling(0, y, 4000, 3000, 2400)] }),
 };
 const plots = Object.entries(PLOTS).map(([name, of], i) => ({ name, ...of(i * 20_000) }));
 const noOf = (name: string, i = 0): string => `${name}${i}`;

@@ -14,7 +14,9 @@ import type { CheckRow, ChecksFound } from './checkjobs';
 import { CheckBoard, rowOn } from './checksheet';
 import { areasMade } from './areadlg';
 import type { AreaBoard } from './areasheet';
+import { costIn } from './bill';
 import { billMade } from './billdlg';
+import { readPrices } from './billprices';
 import { decksMade } from './deckdlg';
 import { servicesMade } from './servicedlg';
 import { pacer, type DrawingCounts } from './dxf';
@@ -35,8 +37,8 @@ import { stairsMade } from './stairdlg';
 import { billDiff, floorDiff, joineryCsv, kindDiff, marksOver, roomDiff, type Csv, type Kinds, type TableDiff } from './tablediff';
 import { viewTraces } from './viewdiff';
 import { wallsMade } from './walldlg';
-import { walkOut, type WalkRoom } from './walkjobs';
-import { roomName, WALK_WHY, WalkBoard } from './walksheet';
+import { walkOut, type Gate, type WalkRoom } from './walkjobs';
+import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
 export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
@@ -95,23 +97,29 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     return floorDiff(a!, b!, (floor) => (floor.includes(':') ? floor : ((old) => (old ? String(old) : undefined))(rev.pairs.get(Number(floor)))));
   }
   if (which === 'bill' || which === 'services') {
+    // 두 판에 같은 장부를 쓴다: 금액의 차가 단가 때문이 아니라 양 때문이게
+    const book = counted.prices ?? readPrices();
     const got = await both(async (c, h) => {
-      const made = which === 'bill' ? ((f) => f && billMade(f, unit, h.over))(await c.bill(stopped)) : ((f) => f && servicesMade(f, unit, h.over))(await c.services(stopped));
+      const made = which === 'bill' ? ((f) => f && billMade(f, unit, h.over, book))(await c.bill(stopped)) : ((f) => f && servicesMade(f, unit, h.over, book))(await c.services(stopped));
       return made && { board: 'why' in made ? null : made.board };
     });
     if (!got) return null;
-    const [a, b] = got.map(({ board: x }) => (x ? x.rows.map((r) => ({ key: r.key, name: x.nameOf(r), amounts: r.lines.map((l): [string, number] => [x.kindOf(l.measure), l.total]) })) : []));
-    return { ...billDiff(a!, b!), aside: true };
+    const [a, b] = got.map(({ board: x }) => (x ? x.rows.map((r) => ({ key: r.key, name: x.nameOf(r), amounts: r.lines.map((l): [string, number] => [x.kindOf(l.measure), l.total]), cost: costIn(r)?.amount })) : []));
+    return { ...billDiff(a!, b!, book.cash), aside: true };
   }
   if (which === 'walks') {
     // 층마다 한 칸이다: 길이 달라진 방들을 그 층의 줄에 적는다. 앞 판은 켜고 끈 문을 모르므로 두 판 모두 파일에서 안 목적지로 본다
     const got = await both(async (c) => ((s) => s && pacer(() => !stopped())(walkOut(s, { off: 0, furniture: false, picked: new Map() })))(await c.walks(stopped)));
     if (!got) return null;
     const board = new WalkBoard(got[0], unit);
-    const said = (r: WalkRoom | undefined): string => (!r ? uiText('(없음)') : r.first ? `${board.far(r.first.long)} ${board.gate(r.first.gate)}`.trim() : uiText(WALK_WHY[r.why!]));
+    // 앞 판의 문과 계단은 지금 표의 이름으로 부른다: 하나를 더해 번호가 밀린 것은 달라진 것이 아니다. 지금 없는 것은 번호 없이
+    const names = new Map(got[0].gates.map((g) => [g.id, g]));
+    const back = new Map(got[0].gates.flatMap((g) => ((id) => (id === undefined ? [] : [[id, g] as const]))(pairs.get(g.id))));
+    const gone = ({ nth: _, ...g }: Gate): Gate => g;
+    const said = (r: WalkRoom | undefined, old = false): string => (!r ? uiText('(없음)') : r.first ? `${board.far(r.first.long)} ${gateText(old ? (back.get(r.first.gate.id) ?? gone(r.first.gate)) : names.get(r.first.gate.id)!)}`.trim() : uiText(WALK_WHY[r.why!]));
     const old = new Map(got[1].rooms.map((r) => [r.room.id, r]));
     const changes = got[0].floors.flatMap(({ floor, rooms }) => {
-      const list = rooms.flatMap((r) => ((was) => (said(r) === said(was) ? [] : [`${roomName(r)}: ${said(was)} → ${said(r)}`]))(old.get(pairs.get(r.room.id) ?? -1)));
+      const list = rooms.flatMap((r) => ((was) => (said(r) === said(was, true) ? [] : [`${roomName(r)}: ${said(was, true)} → ${said(r)}`]))(old.get(pairs.get(r.room.id) ?? -1)));
       return list.length ? [{ key: floor.name, what: floor.name, how: list.join(' · ') }] : [];
     });
     return { changes, renamed: [] };

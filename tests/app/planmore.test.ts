@@ -473,10 +473,10 @@ it('물량 내역서를 같은 창에서 저장하고, 단가를 넣으면 금�
   const brick = priced('Brick');
   const [price, waste] = [...brick.querySelectorAll('input')] as [HTMLInputElement, HTMLInputElement];
   const by = brick.querySelector('select')!;
-  expect([[...by.options].map((x) => x.textContent), priced('재료 모름').querySelectorAll('option').length]).toEqual([['부피 (m³): 9.6', '넓이 (m²): 48'], 2]);
+  expect([[...by.options].map((x) => x.textContent), priced('재료 모름').querySelectorAll('option').length]).toEqual([['부피 (m³): 9.6', '넓이 (m²): 48', '무게 (kg): -', '무게 (t): -'], 2]);
   const type = (el: HTMLInputElement, v: string): void => void ((el.value = v), el.dispatchEvent(new Event('input')), el.dispatchEvent(new Event('change')));
-  type(price, '-1');
-  expect([price.getAttribute('aria-invalid'), document.querySelector('.sheet-dlg .groups .note')!.textContent, localStorage.getItem('opencad-ifc.prices')]).toEqual(['true', '0 이상으로 넣어 주세요', null]);
+  type(waste, '-200');
+  expect([waste.getAttribute('aria-invalid'), document.querySelector('.sheet-dlg .price-list + .note')!.textContent, localStorage.getItem('opencad-ifc.prices')]).toEqual(['true', '-100 이상으로 넣어 주세요', null]);
   by.value = 'area';
   type(price, '1000');
   type(waste, '5');
@@ -488,12 +488,54 @@ it('물량 내역서를 같은 창에서 저장하고, 단가를 넣으면 금�
   await until(() => !button('저장').disabled);
   button('저장').click();
   await until(() => !document.querySelector('.sheet-dlg'));
-  expect([(await text()).split(/\r?\n/).filter((l) => /^(재료,Brick,넓이|금액)/.test(l)), saves.at(-1)!.name, toasts().at(-1)]).toEqual([['재료,Brick,넓이,m²,48,,,WT1 48,5,50.4,1000,50400,', '금액 합계,,,,,,,,,,,50400,값 없음 1가지는 넣지 않음'], '집-quantity-takeoff.csv', '물량 내역서 CSV를 저장했습니다.']);
+  expect([(await text()).split(/\r?\n/).filter((l) => /^(재료,Brick,넓이|금액)/.test(l)), saves.at(-1)!.name, toasts().at(-1)]).toEqual([['재료,Brick,넓이,m²,48,,,WT1 48,5,50.4,1000,50400,,m²,,,', '금액 합계,,,,,,,,,,,50400,값 없음 1가지는 넣지 않음'], '집-quantity-takeoff.csv', '물량 내역서 CSV를 저장했습니다.']);
   // 다시 열면 넣은 단가가 있고, 재료를 누르면 창을 닫고 그 벽 둘만 보인다
   await show();
-  expect([...priced('Brick').querySelectorAll('input')].map((x) => x.value)).toEqual(['1000', '5']);
+  expect([...priced('Brick').querySelectorAll('input')].map((x) => x.value)).toEqual(['1000', '5', '', '']);
+  // 밀도를 넣으면 무게에 매길 수 있다(99차): 9.6 m³ × 1900 = 18.24 t
+  const cells = (): HTMLInputElement[] => [...priced('Brick').querySelectorAll('input')];
+  const note = (): string => document.querySelector('.sheet-dlg .price-list + .note')!.textContent!;
+  type(cells()[2]!, '1.9');
+  expect(note()).toBe('kg/m³로 읽었습니다. g/cm³로 적은 것이면 1900을 넣어 주세요.');
+  type(cells()[2]!, '1900');
+  type(cells()[3]!, '조적');
+  const unit = priced('Brick').querySelector('select')!;
+  expect([...unit.options].map((x) => x.textContent)).toEqual(['부피 (m³): 9.6', '넓이 (m²): 48', '무게 (kg): 18240', '무게 (t): 18.24']);
+  unit.value = 'weight t';
+  unit.dispatchEvent(new Event('change'));
+  const pick = (label: string, v: string): void => ((el) => void ((el.value = v), el.dispatchEvent(new Event('change'))))(document.querySelector<HTMLSelectElement>(`.sheet-dlg select[aria-label="${label}"]`)!);
+  pick('화폐', '₩');
+  pick('소수 자릿수', '0');
+  const vat = [...document.querySelectorAll('.sheet-dlg label.field')].find((l) => l.textContent!.startsWith('부가세율'))!.querySelector('input')!;
+  type(vat, '10');
+  // 18.24 × 1.05 = 19.152 t
+  await until(() => told().includes('금액 합계는 ₩19,152이고, 경비와 부가세를 더하면 ₩21,067입니다.') && !button('저장').disabled);
+  expect(JSON.parse(localStorage.getItem('opencad-ifc.prices')!)).toEqual({ prices: [['["stuff","Brick"]', 'weight', 1000, 5, { per: ['t', 1000], density: 1900, trade: '조적' }]], floors: false, cash: { sign: '₩', digits: 0, vat: 10 } });
+  // 장부의 CSV를 가져온다: 값이 다르면 묻는다
+  const swap = (): string => document.querySelector('.sheet-dlg .groups > .acts + .note')!.textContent!;
+  const give = async (csv: string): Promise<void> => {
+    const input = document.querySelector<HTMLInputElement>('.sheet-dlg input[type="file"][accept^=".csv"]')!;
+    Object.defineProperty(input, 'files', { configurable: true, value: [{ name: '단가.csv', arrayBuffer: async () => new TextEncoder().encode(csv).buffer }] });
+    input.dispatchEvent(new Event('change'));
+  };
+  await give('재료,단가,단가의 단위\nBrick,7,m3\nSand,3,m3\n?,x,m3');
+  await until(() => !!button('없던 것만 넣기'));
+  button('없던 것만 넣기').click();
+  expect([swap(), cells()[0]!.value]).toEqual(['장부에 1가지를 넣었습니다. 값이 다른 1가지는 그대로 두었습니다. 읽지 못한 줄 1개는 넣지 않았습니다. 4째 줄: 수를 읽지 못함', '1000']);
+  await give('이름\n1');
+  await until(() => swap().startsWith('재료의 장부로 읽을 수 없는 파일입니다.'));
   button('모형에서 보기', priced('Brick')).click();
   expect([document.querySelector('.sheet-dlg'), document.body.textContent!.includes('격리: 물량 내역서')]).toEqual([null, true]);
+
+  // 이름이 비슷한 재료는 묻고, 같다고 하면 그 줄을 함께 쓴다
+  localStorage.setItem('opencad-ifc.prices', JSON.stringify({ prices: [['["stuff","bricks"]', 'area', 10, 0]], floors: false }));
+  await show();
+  expect([document.querySelector('.sheet-dlg .ask')!.textContent, cells()[0]!.value]).toEqual(['Brick장부에는bricks같은 재료다른 재료', '']);
+  button('같은 재료').click();
+  await until(() => told().includes('금액 합계는 480입니다.'));
+  expect([document.querySelector('.sheet-dlg .ask'), cells()[0]!.value, priced('Brick').querySelector('.linked')!.textContent]).toEqual([null, '10', '장부의 이 재료와 같은 줄을 씁니다: bricks 따로 넣기']);
+  button('따로 넣기').click();
+  expect([cells()[0]!.value, document.querySelector('.sheet-dlg .ask')]).toEqual(['', null]);
 });
 
 it('설비 물량표를 같은 창에서 저장하고, 품목을 누르면 그 요소만 보인다. 설비가 없으면 까닭을 말한다(94차)', async () => {
@@ -683,13 +725,13 @@ it('나가는 길을 창에서 셈하고, 한계와 나가는 문을 고르면 �
   await until(() => !!document.querySelector('.walk-row') && !primary().disabled);
   // 오른쪽 위 귀(7800, 5800)에서 문의 가운데(1450)로: √(6350² + 5600²) + 벽의 반
   const long = (Math.ceil((Math.hypot(6350, 5600) + 100) / 10 - 1e-6) / 100).toFixed(2);
-  expect([told().includes('방 1개 가운데 1개의 나가는 길을 그립니다.'), rows()]).toEqual([true, [`1층 · 101 거실${long} m · D1 1층 · 나가는 데가 하나뿐 · 문의 폭 900`]]);
+  expect([told().includes('방 1개 가운데 1개의 나가는 길을 그립니다.'), rows()]).toEqual([true, [`1층 · 101 거실${long} m · 나감 1 (D1 1층) · 나가는 데가 하나뿐 · 문의 폭 900`]]);
   // 한 길로 보는 폭은 비워 두면 3 m다(98차)
   expect([field('한 길로 보는 폭').value, field('한 길로 보는 폭').placeholder, told().includes('방 1개는 나가는 데가 하나뿐입니다.')]).toEqual(['', '3000', true]);
   await put('거리 최대', '8');
   await until(() => told().includes('방 1개가 넣은 한계를 넘었습니다.') && rows()[0]!.endsWith('한계를 넘음') && !primary().disabled);
   // 문을 끄면 나갈 데가 없다
-  const gate = (): HTMLInputElement => [...document.querySelectorAll('.sheet-dlg .leaf-list label.inline')].find((l) => l.textContent!.startsWith('D1'))!.querySelector('input')!;
+  const gate = (): HTMLInputElement => [...document.querySelectorAll('.sheet-dlg .leaf-list label.inline')].find((l) => l.textContent!.startsWith('나감 1 (D1 1층)'))!.querySelector('input')!;
   expect(gate().checked).toBe(true);
   gate().click();
   await until(() => rows()[0]!.includes('목적지까지 이어지지 않음') && told().includes('나가는 데까지 이어지지 않습니다') && !primary().disabled);
@@ -697,7 +739,7 @@ it('나가는 길을 창에서 셈하고, 한계와 나가는 문을 고르면 �
   gate().click();
   await until(() => rows()[0]!.includes(`${long} m`) && !primary().disabled);
   document.querySelector<HTMLButtonElement>('.walk-row')!.click();
-  await until(() => toasts().some((t) => t === `나가는 길: 1층 · 101 거실 · ${long} m`));
+  await until(() => toasts().some((t) => t === `나가는 길: 1층 · 101 거실 · 나감 1 (D1 1층) · ${long} m`));
   const drawn = (): boolean => !!(app as unknown as { wayLine: unknown }).wayLine;
   expect([!!document.querySelector('.sheet-dlg'), drawn()]).toEqual([false, true]);
   [...document.querySelectorAll<HTMLButtonElement>('.toast button')].find((b) => b.textContent === '길 지우기')!.click();

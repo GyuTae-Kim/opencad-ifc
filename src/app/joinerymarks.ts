@@ -25,6 +25,8 @@ export interface MarkCounts {
   unseen: number;
   /** 문이나 창 너머로 이어진 벽들에 하나만 붙인 번호의 수(84차 — 벽의 번호에만, 있을 때만) */
   once?: number;
+  /** 자리가 없어 이름을 적지 못한 나가는 데의 수(99차 — 나가는 길에만) */
+  unnamed?: number;
 }
 /** 위에서 보인다고 할 만한 깊이(m) */
 const THIN = 0.01;

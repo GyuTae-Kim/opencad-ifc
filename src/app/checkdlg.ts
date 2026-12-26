@@ -169,7 +169,7 @@ function checkPanel(first: CheckBoard, unit: ModelIndexData['lengthUnit'], solve
   });
   const lineRow = (l: CheckLine): HTMLElement => {
     const spots = l.m.spots.length > 0;
-    const say = [l.m.v ? now.range(l.kind, l.m.v) : '-', now.limit(l.kind, l.limit), ...(l.m.v ? [`${uiText('여유')} ${now.margin(l)}`] : []), l.row.stair ? '' : (l.m.mark ?? ''), ...now.why(l.row, l.kind)].filter(Boolean).join(' · ');
+    const say = [l.m.v ? now.range(l.kind, l.m.v) : '-', now.limit(l.kind, l.limit), ...(l.m.v ? [`${uiText('여유')} ${now.margin(l)}`] : []), l.row.stair ? '' : now.markOf(l.m), ...now.why(l.row, l.kind)].filter(Boolean).join(' · ');
     const el = h('button', { type: 'button', class: `walk-row${l.verdict === 'over' ? ' over' : ''}`, ...(spots && show ? {} : { disabled: true }) }, data([l.row.floor?.name ?? '', l.row.title].filter((s, i, a) => s && a.indexOf(s) === i).join(' · ')), h('span', {}, CHECKS[l.kind].name), h('span', { class: 'sub', translate: 'no' }, say), ...(l.verdict === 'fine' ? [] : [h('span', { class: l.verdict === 'over' ? 'over-mark' : 'sub' }, l.verdict === 'over' ? '한계를 넘음' : '견줄 수 없음')]));
     el.addEventListener('click', () => show?.(l));
     return el;

@@ -94,7 +94,7 @@ export class ServiceBoard extends ListBoard<ServicesFound> {
       ...(rows.some((r) => (r.group === 'fitting' || r.group === 'device') && r.svc!.sizes.length) ? [uiText('이음쇠와 밸브의 크기는 거기 닿은 관의 크기입니다.')] : []),
       ...(found.faced ? [uiText(`이음쇠끼리 맞댄 입구 ${fmtCount(found.faced)}개의 크기는 이음쇠의 형상에서 쟀습니다.`)] : []),
       uiText('볼트, 행거, 용접처럼 형상에 없는 것은 세지 않았습니다. 양에는 할증이 들어 있지 않습니다.'),
-      ...(this.counts.priced ? [uiText('금액: 할증한 양에 단가를 곱한 것입니다. 단가와 할증률은 사용자가 넣은 것입니다.')] : []),
+      ...this.costNotes(),
       ...(this.files.length ? [`${uiText('함께 센 겹친 파일:')} ${this.files.join(' · ')}`] : []),
     ];
   }

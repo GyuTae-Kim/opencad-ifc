@@ -18,7 +18,7 @@ import { kindCell } from './kindcell';
 import type { Paced, PlanCut } from './plancut';
 import { widthOf, type Lettering } from './roomtext';
 import { uiText } from './screen';
-import { WALK_WHY } from './walksheet';
+import { funnelText, gateText, WALK_WHY } from './walksheet';
 
 /** DXF에 적는 글자(나가는 길의 표와 같다) */
 export const CHECK_PEN: Lettering = { size: 2, wide: widthOf };
@@ -119,7 +119,11 @@ export class CheckBoard {
   }
   why(row: CheckRow, kind: CheckKind): string[] {
     const m = row.values[kind];
-    return (m?.why ?? []).map((w) => uiText(w === 'unwalked' ? (row.walk?.why ? WALK_WHY[row.walk.why] : WALK_WHY.cut) : CHECK_WHY[w]));
+    return [...(m?.why ?? []).map((w) => uiText(w === 'unwalked' ? (row.walk?.why ? WALK_WHY[row.walk.why] : WALK_WHY.cut) : CHECK_WHY[w])), ...(m?.via ? [funnelText(m.via)] : [])];
+  }
+  /** 문이나 계단이나 나가는 데의 이름 */
+  markOf({ mark, gates }: Pick<Measure, 'mark' | 'gates'>): string {
+    return gates?.map(gateText).join(' · ') ?? mark ?? '';
   }
   margin({ kind, m, limit }: CheckLine): string {
     return m.v ? this.one(kind, marginOf(kind, m.v, limit), true) : '-';
@@ -193,7 +197,7 @@ export class CheckBoard {
       }
       table(mark, count, heads, list);
     };
-    const line = (l: CheckLine): string[] => [l.row.floor?.name ?? '', l.row.title, uiText(CHECKS[l.kind].name), l.m.v ? this.range(l.kind, l.m.v) : '-', this.limit(l.kind, l.limit), this.margin(l), [l.row.stair ? '' : (l.m.mark ?? ''), ...this.why(l.row, l.kind)].filter(Boolean).join(' · ')];
+    const line = (l: CheckLine): string[] => [l.row.floor?.name ?? '', l.row.title, uiText(CHECKS[l.kind].name), l.m.v ? this.range(l.kind, l.m.v) : '-', this.limit(l.kind, l.limit), this.margin(l), [l.row.stair ? '' : this.markOf(l.m), ...this.why(l.row, l.kind)].filter(Boolean).join(' · ')];
     const heads = [uiText('층'), uiText('방과 계단'), uiText('점검'), uiText('잰 값'), uiText('한계'), uiText('여유'), uiText('비고')];
     for (const [verdict, name] of [['over', '한계를 넘은 것'], ['unsure', '견줄 수 없는 것']] as const) {
       const list = this.lines.filter((l) => l.verdict === verdict);
@@ -204,7 +208,7 @@ export class CheckBoard {
     for (const r of this.found.rooms) ((key) => (floors.get(key) ?? floors.set(key, { name: r.floor?.name ?? uiText('층 없음'), rows: [] }).get(key)!).rows.push(r))(r.floor?.key ?? '');
     for (const { name, rows } of floors.values()) split(name, uiText(`방 ${fmtCount(rows.length)}개`), [uiText('방'), uiText('바닥 넓이')], kinds, rows, (r) => [r.title, r.area === undefined ? '-' : `${fmtNum(Number(r.area.toFixed(2)))} m²`], true);
     const gates = this.kindsOf('floor');
-    if (gates.length) split(uiText('층마다의 나가는 데'), uiText(`모두 ${fmtCount(this.found.floors.length)}개`), [uiText('층'), uiText('가장 떨어진 두 나가는 데')], gates, this.found.floors, (r) => [r.title, r.values.apart?.mark ?? ''], true);
+    if (gates.length) split(uiText('층마다의 나가는 데'), uiText(`모두 ${fmtCount(this.found.floors.length)}개`), [uiText('층'), uiText('가장 떨어진 두 나가는 데')], gates, this.found.floors, (r) => [r.title, r.values.apart ? this.markOf(r.values.apart) : ''], true);
     const steps = this.kindsOf('stair');
     if (steps.length) split(uiText('계단과 경사로'), uiText(`모두 ${fmtCount(this.found.stairs.length)}개`), [uiText('계단'), uiText('층')], steps, this.found.stairs, (r) => [r.title, r.floor?.name ?? ''], true);
     return out;
@@ -229,7 +233,7 @@ export class CheckBoard {
       ...all.map(({ row, kind, m, limit, verdict }): (string | number | null)[] => {
         const { floor, room, stair } = row;
         const plain = floor ? (floor.house && floor.name.startsWith(`${floor.house} · `) ? floor.name.slice(floor.house.length + 3) : floor.name) : '';
-        return [floor?.house ?? '', plain, room ? room.fact.number : (stair?.mark ?? ''), room ? room.fact.name : (stair?.name ?? ''), row.area === undefined ? null : Number(row.area.toFixed(3)), u(CHECKS[kind].name), m.v ? num(kind, m.v[0]) : null, m.v ? num(kind, m.v[1]) : null, units[CHECKS[kind].form], limit === undefined ? null : num(kind, limit), limit === undefined || !m.v ? null : num(kind, marginOf(kind, m.v, limit)), verdict ? u(VERDICTS[verdict]) : '', m.mark ?? '', this.why(row, kind).join(' · ')];
+        return [floor?.house ?? '', plain, room ? room.fact.number : (stair?.mark ?? ''), room ? room.fact.name : (stair?.name ?? ''), row.area === undefined ? null : Number(row.area.toFixed(3)), u(CHECKS[kind].name), m.v ? num(kind, m.v[0]) : null, m.v ? num(kind, m.v[1]) : null, units[CHECKS[kind].form], limit === undefined ? null : num(kind, limit), limit === undefined || !m.v ? null : num(kind, marginOf(kind, m.v, limit)), verdict ? u(VERDICTS[verdict]) : '', this.markOf(m), this.why(row, kind).join(' · ')];
       }),
     ];
   }

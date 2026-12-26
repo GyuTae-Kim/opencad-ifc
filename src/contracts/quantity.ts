@@ -202,6 +202,11 @@ export interface FrameFact {
   materials: string[];
   said: FrameSaid;
 }
+/** 파일의 화폐(IfcMonetaryUnit — 없으면 빈 글)와, 요소마다 적힌 무게(kg). net이면 가공한 데를 뺀 것(NetWeight), 아니면 GrossWeight(99차 — src/ifc/model/density.ts) */
+export interface Weights {
+  currency: string;
+  list: { id: ExpressId; kg: number; net: boolean }[];
+}
 /** 부재를 축에 똑바로 자른 단면(m). 점들은 단면을 두른 네모의 왼쪽 아래에서 잰다: 보는 위가 모형의 위이고, 기둥은 긴 쪽이 위다 */
 export interface FrameSection {
   /** 바깥 고리(반시계)와 구멍(시계). x, y의 차례 */

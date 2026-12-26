@@ -22,7 +22,7 @@ import type { Which } from './revise';
 import { saveBlob } from './save';
 import { projectOf } from './seats';
 import { cutName, fit, keysOf, remember, type Missing, type SetDoc, type SetState } from './setfit';
-import { bookOf, freshName, keepForms, listOf, packForms, parseForms, PRESETS, readForms, TICKS, type SetForm } from './setform';
+import { bookOf, freshName, hasPrices, keepForms, listOf, packForms, parseForms, PRESETS, readForms, TICKS, type SetForm } from './setform';
 import { scaleText, Sheet } from './sheet';
 import { LOST, today, type SetDeskLike, type SheetPanel } from './sheetdlg';
 import { drive, type SheetSet, type Watch } from './sheetset';
@@ -47,6 +47,7 @@ export function describe(form: SetForm, feet: boolean): [label: string, words: S
   const named = (label: string, l: readonly string[]): { label: string; data: string } => ({ label, data: l.join(', ') });
   const kept: Says = [
     ...(prices ? [`단가 ${n(prices.list.length)}가지`] : []),
+    ...(prices?.cash ? ['화폐와 끝수'] : []),
     ...(limits ? [`계단의 한계 값 ${n(Object.keys(limits).length)}개`] : []),
     ...(walk ? [`나가는 길의 값 ${n(Object.keys(walk).length)}개`] : []),
     ...(checks ? [`설계 점검의 한계 ${n(checks.rules.length)}개`] : []),
@@ -256,7 +257,7 @@ export class SetDesk implements SetDeskLike {
     const walk = values.walk ?? readWalk();
     const checks = values.checks ?? readChecks();
     const groups = has('areas') ? [...new Map([...(await keptGroups(own.host)), ...(values.groups ?? [])])] : [];
-    return { form: { ...form, ...(has('bill', 'services') && (prices.list.length || prices.floors) ? { prices } : {}), ...(has('stairs') && Object.keys(limits).length ? { limits } : {}), ...((has('walks') || form.ticks.includes('ways')) && Object.keys(walk).length ? { walk } : {}), ...(has('checks') && (checks.rules.length || checks.through) ? { checks } : {}), ...(groups.length ? { groups } : {}) }, left };
+    return { form: { ...form, ...(has('bill', 'services') && hasPrices(prices) ? { prices } : {}), ...(has('stairs') && Object.keys(limits).length ? { limits } : {}), ...((has('walks') || form.ticks.includes('ways')) && Object.keys(walk).length ? { walk } : {}), ...(has('checks') && (checks.rules.length || checks.through) ? { checks } : {}), ...(groups.length ? { groups } : {}) }, left };
   }
 
   /** 도면들의 열쇠(차례대로) */

@@ -86,16 +86,17 @@ it('겹친 자리는 한 번만 센다: 넘겨준 것과 공기층을 뺀 부피
 it('단가를 넣은 재료만 금액이 있고, 합은 적은 금액을 더한 것이다. 층마다 나눌 수 있고, 표와 CSV의 수가 같다', () => {
   const prices = new Map([['["stuff","콘크리트"]', { by: 'volume', price: 95_000, waste: 1 }], ['["stuff","석고보드"]', { by: 'area', price: 4200, waste: 5 }], ['["stuff","없는 재료"]', { by: 'area', price: 1, waste: 0 }]] as const);
   const { board } = billMade(found, o.index.lengthUnit, undefined, { prices: new Map(prices), floors: true }) as { board: BillBoard };
-  expect([costOf(board.rows), board.counts.priced]).toEqual([{ sum: 2_533_491.6, bare: 10, priced: 2 }, 2]);
+  // 층마다 16.024 × 1.01 = 16.184, 9.2 × 1.01 = 9.292: 적은 양에 단가를 곱한다
+  expect([costOf(board.rows), board.counts.priced]).toEqual([{ sum: 2_533_468.8, bare: 10, priced: 2 }, 2]);
   const rows = board.csv();
   const at = (row: unknown[], ...names: string[]): unknown[] => names.map((n) => row[rows[0]!.indexOf(n)]);
-  expect(rows.filter((r) => r[0] === '재료' && r[11] !== null).map((r) => at(r, '재료', '양', '할증 (%)', '할증한 양', '단가', '금액')).filter((r) => r[4] !== null)).toEqual([['석고보드', 25.68, 5, 26.964, 4200, 113_248.8], ['콘크리트', 25.224, 1, 25.47624, 95_000, 2_420_242.8]]);
+  expect(rows.filter((r) => r[0] === '재료' && r[11] !== null).map((r) => at(r, '재료', '양', '할증 (%)', '할증한 양', '단가', '금액')).filter((r) => r[4] !== null)).toEqual([['석고보드', 25.68, 5, 26.964, 4200, 113_248.8], ['콘크리트', 25.224, 1, 25.476, 95_000, 2_420_220]]);
   const concrete = rows.filter((r) => r[1] === '콘크리트' && r[2] === '부피');
   expect([concrete.filter((r) => r[0] === '층마다').map((r) => at(r, '층', '양')), concrete.filter((r) => r[0] === '번호마다').reduce((s, r) => s + Number(r[4]), 0)]).toEqual([[['1층', 16.024], ['2층', 9.2]], expect.closeTo(25.224, 9)]);
-  expect(at(rows.at(-1)!, '구분', '금액', '비고')).toEqual(['금액 합계', 2_533_491.6, '값 없음 10가지는 넣지 않음']);
+  expect(at(rows.at(-1)!, '구분', '금액', '비고')).toEqual(['금액 합계', 2_533_468.8, '값 없음 10가지는 넣지 않음']);
   const [page, ...more] = toEnd(board.lay(BOARD_PEN, { w: board.width(BOARD_PEN), h: Infinity }))!;
   const texts = page!.signs!.flatMap((s) => s.texts);
-  expect([more.length, texts.map((t) => t.text)]).toEqual([0, expect.arrayContaining(['B1 1.728 + C1 1.792 + F1 9.6 + F2 9.2 +', '2,420,242.8', '값 없음', '-0.96', 'F2에 있는 자리', '창: 고정창 2000 × 1000', '금액 합계', '2,533,491.6'])]);
+  expect([more.length, texts.map((t) => t.text)]).toEqual([0, expect.arrayContaining(['B1 1.728 + C1 1.792 + F1 9.6 + F2 9.2 +', '2,420,220', '1,537,480', '값 없음', '-0.96', 'F2에 있는 자리', '창: 고정창 2000 × 1000', '금액 합계', '2,533,468.8', '밀도 7850 kg/m³'])]);
   expect(texts.filter((t, i) => texts.some((u, j) => j > i && Math.abs(t.x - u.x) < (t.width + u.width) / 2 - 1 && Math.abs(t.y - u.y) < (t.height + u.height) / 2 - 1)).map((t) => t.text)).toEqual([]);
   // 낮은 종이에서는 쪽마다 칸의 이름과 묶음의 이름을 다시 적고, 재료의 가운데에서 갈리면 이름도 다시 적는다
   const pages = toEnd(board.lay(BOARD_PEN, { w: board.width(BOARD_PEN), h: (page!.bounds![3] - page!.bounds![1]) * 1e-3 * 0.4 }))!;
@@ -143,6 +144,13 @@ it('재질의 밀도를 두 판본의 적는 법과 적힌 단위에서 읽는�
   };
   const gram = ['#9001=IFCSIUNIT(*,.MASSUNIT.,$,.GRAM.);', '#9002=IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.);', '#9003=IFCDERIVEDUNIT((#9004,#9005),.MASSDENSITYUNIT.,$,$);', '#9004=IFCDERIVEDUNITELEMENT(#9001,1);', '#9005=IFCDERIVEDUNITELEMENT(#9002,-3);'];
   const own = (n: number, name: string, v: string, unit = '$'): string[] => [`#${n}=IFCMATERIAL('${name}',$,$);`, `#${n + 1}=IFCPROPERTYSINGLEVALUE('MassDensity',$,IFCMASSDENSITYMEASURE(${v}),${unit});`, `#${n + 2}=IFCMATERIALPROPERTIES('Pset_MaterialCommon',$,(#${n + 1}),#${n});`];
+  const c = client();
+  // H형강 하나에 톤으로 적은 무게와, 프로젝트의 화폐
+  const said = utf8(base.replace('.CUBIC_METRE.)', '.CUBIC_METRE.)').replace(/IFCUNITASSIGNMENT\(\(/, 'IFCUNITASSIGNMENT((#9101,#9102,').replace('ENDSEC;\nEND-ISO', "#9101=IFCSIUNIT(*,.MASSUNIT.,.MEGA.,.GRAM.);\n#9102=IFCMONETARYUNIT('KRW');\n#9103=IFCBEAM('0000000000000000009103',$,$,$,$,$,$,$,$);\n#9104=IFCQUANTITYWEIGHT('GrossWeight',$,$,0.33,$);\n#9105=IFCQUANTITYWEIGHT('NetWeight',$,$,0.32,$);\n#9106=IFCELEMENTQUANTITY('0000000000000000009106',$,'Qto_BeamBaseQuantities',$,$,(#9104,#9105));\n#9107=IFCRELDEFINESBYPROPERTIES('0000000000000000009107',$,$,$,(#9103),#9106);\nENDSEC;\nEND-ISO"));
+  await c.open(1, 'a.ifc', said, { geometry: false }).done;
+  const { currency, list } = await c.weights();
+  c.dispose();
+  expect([currency, list]).toEqual(['KRW', [{ id: 9103, kg: 320, net: true }]]);
   expect(await ask(more([...gram, ...own(9010, 'Wood', '0.5', '#9003'), ...own(9020, 'Odd', '1.'), ...own(9030, 'Odd', '2.'), ...own(9040, 'Zero', '0.')]))).toEqual({ 강재: 7850, Wood: 500 });
   const old = utf8(base.replace('IFC4', 'IFC2X3').replace(/#\d+=IFCMATERIALPROPERTIES[^\n]*\n/, '').replace(/IFCMATERIAL\((.*),\$,\$\)/, 'IFCMATERIAL($1)').replace('ENDSEC;\nEND-ISO', "#9001=IFCMATERIAL('Steel');\n#9002=IFCGENERALMATERIALPROPERTIES(#9001,$,$,7800.);\nENDSEC;\nEND-ISO"));
   expect(await ask(old)).toEqual({ Steel: 7800 });

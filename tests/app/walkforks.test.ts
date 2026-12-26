@@ -12,10 +12,10 @@ import { drive } from '../../src/app/sheetset';
 import { Shelf, type Box } from '../../src/app/shelf';
 import { Visibility } from '../../src/app/visibility';
 import { lineOf, walksMade } from '../../src/app/walkdlg';
-import { gatesTo } from '../../src/app/walkforks';
+import { cutsTo, gatesTo } from '../../src/app/walkforks';
 import { walkOut, type WalkRoom, type WalksFound, type WalkSite, type Way } from '../../src/app/walkjobs';
 import { farthest, Field, partedAt, Sight, spread, Web, type Spot } from '../../src/app/walkmath';
-import { WALK_PEN, wayArt, type WayRoom } from '../../src/app/walksheet';
+import { funnelText, gateText, WALK_PEN, wayArt, type WayRoom } from '../../src/app/walksheet';
 import { opened, type Opened } from './modelcheck';
 import { box, wall, walkIfc, type Hole, type Level, type P2, type Thing } from './walkhouse';
 
@@ -97,6 +97,8 @@ it('밖까지의 모든 길이 지나는 점 가운데 밖에 가장 가까운 �
   // 0(밖) - 1 - 2 - (3, 4로 갈라졌다가) - 5 - 6 - 7, 8은 이어지지 않음
   const to = [[1], [0, 2], [1, 3, 4], [2, 5], [2, 5], [3, 4, 6], [5, 7], [6], []];
   expect([[...gatesTo(to, () => true)], [...gatesTo(to, (n) => n > 4)]]).toEqual([[-1, -1, 1, 1, 1, 1, 1, 1, -2], [-1, -1, -1, -1, -1, -1, 5, 5, -2]]);
+  // 저에게 가장 가까운 것부터 차례로
+  expect([...cutsTo(to)]).toEqual([-1, -1, 1, 2, 2, 2, 5, 6, -2]);
 });
 
 const W = (a: P2, b: P2, holes: Hole[] = []): Thing => ({ ring: wall(a, b), holes });
@@ -120,6 +122,12 @@ const shaft = (floor: 0 | 1): Part => ({
   things: [W([0, -1100], [0, 3100], floor ? [D(0, -300, 90, { exit: true }), D(0, 2300, 90, { exit: true })] : [D(0, 1000, 90)]), W([-6000, -1100], [-6000, 3100]), W([-6100, -1000], [10100, -1000]), W([-6100, 3000], [10100, 3000]), W([10000, -1100], [10000, 3100], floor ? [] : [OUT(10000, 1000, 90)]), ...(floor ? [] : [W([-100, 0], [10100, 0]), W([-100, 2000], [10100, 2000])])],
   ...(floor ? {} : { stairs: [{ at: [-1000, 1500] as P2, dir: 180, n: 11, rise: 3000 / 11, going: 280, wide: 1200 }] }),
 });
+/** 위층의 방 V1에서 두 비상구 문이 저마다 다른 계단실로 난다. 아래층에서는 두 계단실이 다 로비로 나고, 로비의 바깥 문은 하나다 */
+const twin = (floor: 0 | 1): Part => ({
+  rooms: [room(floor ? 'V1' : '로비', 0, 0, 8000, 3000), room(`서${floor}`, -6000, 0, 6000, 3000), room(`동${floor}`, 8000, 0, 6000, 3000)],
+  things: [W([0, -100], [0, 3100], [D(0, 700, 90, floor ? { exit: true } : {})]), W([8000, -100], [8000, 3100], [D(8000, 700, 90, floor ? { exit: true } : {})]), W([-6000, -100], [-6000, 3100]), W([14000, -100], [14000, 3100]), W([-6100, 0], [14100, 0], floor ? [] : [OUT(4000, 0)]), W([-6100, 3000], [14100, 3000])],
+  ...(floor ? {} : { stairs: [{ at: [-1000, 1600] as P2, dir: 180, n: 11, rise: 3000 / 11, going: 280, wide: 1200 }, { at: [9000, 2800] as P2, dir: 0, n: 11, rise: 3000 / 11, going: 280, wide: 1200 }] }),
+});
 const moved = ({ rooms = [], things = [], stairs = [] }: Part, dy: number): Part => {
   const up = (p: P2): P2 => [p[0], p[1] + dy];
   return { rooms: rooms.map((r) => ({ ...r, ring: r.ring!.map(up), ...(r.voids ? { voids: r.voids.map((v) => v.map(up)) } : {}) })), things: things.map((t) => ({ ...t, ring: t.ring!.map(up), holes: (t.holes ?? []).map((h) => ({ ...h, at: up(h.at) })) })), stairs: stairs.map((s) => ({ ...s, at: up(s.at) })) };
@@ -133,7 +141,7 @@ describe('파일에서', () => {
   const ask = { off: 0, furniture: false, picked: new Map() };
   beforeAll(async () => {
     const level = (name: string, z: number, parts: Part[]): Level => ({ name, z, rooms: parts.flatMap((p) => p.rooms!), things: parts.flatMap((p) => p.things!), stairs: parts.flatMap((p) => p.stairs ?? []) });
-    o = await opened(walkIfc([level('1층', 0, [tee, moved(ring, 30_000), moved(shaft(0), 60_000)]), level('2층', 3000, [moved(shaft(1), 60_000)])], { turn: 25, at: [40_000, -70_000, 0] }));
+    o = await opened(walkIfc([level('1층', 0, [tee, moved(ring, 30_000), moved(shaft(0), 60_000), moved(twin(0), 90_000)]), level('2층', 3000, [moved(shaft(1), 60_000), moved(twin(1), 90_000)])], { turn: 25, at: [40_000, -70_000, 0] }));
     const host: CutHost = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
     counted = new Counted(host);
     site = (await counted.walks(no))!;
@@ -163,10 +171,20 @@ describe('파일에서', () => {
     const s1 = of('S1');
     const stair = 10 * H(280, 3000 / 11);
     const total = H(9800, 1300) + 200 + H(1740, 800) + 1960 + 600 + stair + H(900, 1100) + 200 + 9800 + 100;
-    expect([s1.ways, s1.second, near(s1.alone, H(9800, 1300) + 100), near(s1.out?.long, total), near(s1.out?.stairs, stair), s1.out?.marks]).toEqual([1, undefined, true, true, true, ['ST1']]);
+    expect([s1.ways, s1.second, near(s1.alone, H(9800, 1300) + 100), near(s1.out?.long, total), near(s1.out?.stairs, stair), s1.out?.marks]).toEqual([1, undefined, true, true, true, ['ST3']]);
     const [low, high] = found.floors;
     // 2층의 나가는 데는 하나, 1층에서 가장 넓게 이어진 데는 고리 복도다
     expect([high!.apart?.b, near(low!.apart?.long, 4000)]).toEqual([undefined, true]);
+  });
+
+  it('갈라진 두 계단이 아래층에서 한 문으로 나가면 그 문의 이름을 말한다. 길의 수는 그대로다', () => {
+    const v1 = of('V1');
+    // 로비의 바깥 문은 다른 문들과 같은 종류라 창호의 번호로는 가를 수 없다
+    const door = v1.out!.gate;
+    const twins = found.gates.filter((g) => g.nth && g.mark === door.mark && g.floor === door.floor);
+    expect([v1.ways, funnelText(v1.via!), twins.length > 1, twins.filter((g) => gateText(g) === gateText(door)).length]).toEqual([2, `밖까지는 모두 한 데를 지남: 나감 ${door.nth} (${door.mark} 1층)`, true, 1]);
+    // 나가는 데가 하나뿐인 방과, 드나드는 층의 방에는 적지 않는다
+    expect(found.rooms.filter((r) => r.via).map((r) => r.room.fact.number)).toEqual(['V1']);
   });
 
   it('이름이 빈칸뿐인 층은 이름 없는 층이다: 표에서 번호로 부른다', () => {
@@ -180,7 +198,7 @@ describe('파일에서', () => {
     if ('why' in made) throw new Error(made.why);
     const csv = made.board.csv();
     const at = (id: string, head: string): unknown => csv.find((r) => r[2] === id)![csv[0]!.findIndex((h) => String(h).startsWith(head))];
-    expect([at('T1', '갈라져 나가는 길의 수'), at('O1', '겹치지 않는 둘째 길'), at('T복도', '막다른 거리'), at('S1', '지나는 계단'), at('T2', '지나는 방')]).toEqual([2, Math.round(of('O1').other!.long * 1e4) / 10, 10_000, 'ST1', 'T복도']);
+    expect([at('T1', '갈라져 나가는 길의 수'), at('O1', '겹치지 않는 둘째 길'), at('T복도', '막다른 거리'), at('S1', '지나는 계단'), at('T2', '지나는 방')]).toEqual([2, Math.round(of('O1').other!.long * 1e4) / 10, 10_000, 'ST3', 'T복도']);
     expect(made.notes.some((t) => t.includes('나가는 데가 하나뿐'))).toBe(true);
     const pages = (await drive(made.board.lay(WALK_PEN, { w: made.board.width(WALK_PEN), h: Infinity }), no))!;
     const signs = pages.flatMap((p) => p.signs!);
@@ -201,6 +219,9 @@ describe('파일에서', () => {
     // 한계를 넣은 갈래만 층의 표에 들고, 하나뿐인 층의 사이는 견줄 수 없다
     const checked = checksMade(checks, o.index.lengthUnit, { rules: [{ kind: 'ways', names: '', limit: 2 }, { kind: 'dead', names: 'T복도', limit: 6 }, { kind: 'apart', names: '', limit: 0.5 }] });
     if ('why' in checked) throw new Error(checked.why);
-    expect([checked.board.lines.filter((l) => l.verdict === 'over').map((l) => `${l.row.title} ${l.kind}`).sort(), checked.board.lines.filter((l) => l.verdict === 'unsure').map((l) => l.row.title), checked.board.kindsOf('floor'), checked.board.kindsOf('room').includes('alone')]).toEqual([['1층 apart', 'S1 ways', 'S복도 ways', 'T복도 dead', '계단실0 ways'], ['2층'], ['apart'], false]);
+    // 점검표에도 나가는 길의 표와 같은 이름을
+    const v1 = checked.board.csv().filter((r) => r[2] === 'V1');
+    expect([v1.find((r) => r[5] === '갈라져 나가는 길의 수')![13], v1.find((r) => r[5] === '나가는 거리')![12]]).toEqual([funnelText(of('V1').via!), gateText(of('V1').first!.gate)]);
+    expect([checked.board.lines.filter((l) => l.verdict === 'over').map((l) => `${l.row.title} ${l.kind}`).sort(), checked.board.lines.filter((l) => l.verdict === 'unsure').map((l) => l.row.title), checked.board.kindsOf('floor'), checked.board.kindsOf('room').includes('alone')]).toEqual([['1층 apart', 'S1 ways', 'S복도 ways', 'T복도 dead', '계단실0 ways', '동0 ways', '로비 ways', '서0 ways'], ['2층'], ['apart'], false]);
   });
 });

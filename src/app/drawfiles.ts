@@ -13,7 +13,7 @@
  * - 일의 양: 요소의 수, 겹친 격자의 축 × 앞 파일들의 축
  */
 import type { Mesh3d } from 'opencad-viewer3d';
-import { TREE_SPACE, type DeckList, type DrawnLayers, type ExpressId, type FrameList, type GridLines, type Joinery, type JoineryList, type LapSolid, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList, type ServiceList, type ShapeQuantity, type StairFact, type WallList, type WallShape } from '../contracts';
+import { TREE_SPACE, type DeckList, type DrawnLayers, type ExpressId, type FrameList, type GridLines, type Joinery, type JoineryList, type LapSolid, type LayerFold, type LayerPlanes, type ModelIndexData, type PlanSymbols, type RoomList, type ServiceList, type ShapeQuantity, type StairFact, type WallList, type WallShape, type Weights } from '../contracts';
 import { into, sameLevel, seated, seatedBox, type Box, type Frame } from './align';
 import type { ModelClient, Watch } from './client';
 import { gridsOn } from './gridlayer';
@@ -27,7 +27,7 @@ type Storey = ModelIndexData['storeys'][number];
 export interface Draft {
   name: string;
   tree: TreeModel;
-  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'services' | 'densities' | 'measure' | 'solids'>;
+  client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'services' | 'densities' | 'weights' | 'measure' | 'solids'>;
   index: Pick<ModelIndexData, 'storeys' | 'grids'>;
   /** 파일에 적힌 자리의 그물과 상자(실까지)와, 거기서 지금 자리로 */
   raw: { meshes: readonly Mesh3d[]; boxes: ReadonlyMap<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }> };
@@ -234,6 +234,10 @@ export class DrawFiles {
   }
   densities(): Promise<({ name: string; density: number }[] | null)[]> {
     return Promise.all(this.now.files.map(({ client }) => client.densities().catch(() => null)));
+  }
+  /** 겹친 파일마다 적힌 무게(99차). 요소의 번호는 겹친 파일의 것이다 */
+  weights(): Promise<(Weights | null)[]> {
+    return Promise.all(this.now.files.map(({ client }, i) => client.weights().then((w) => ({ ...w, list: w.list.map((x) => ({ ...x, id: drawnId(i + 1, x.id) })) }), () => null)));
   }
   /** 그 파일의 요소들의 수량과 형상(93차 — 맞춘 자리로). 멈췄으면 버린다 */
   measure(ids: Uint32Array, file: number, watch: Watch): Promise<ShapeQuantity[]> {

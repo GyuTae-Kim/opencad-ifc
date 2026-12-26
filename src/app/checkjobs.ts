@@ -27,12 +27,12 @@ import { pacer } from './dxf';
 import type { Gauged, JoineryFloor } from './joinery';
 import { areaOf as sizeOf, Cover, Mass, outlineOf, segsOf, type Segs } from './planarea';
 import type { CutElement, Paced } from './plancut';
-import { areaOf, clip, OFF, type Face, type RoomGauge, type RoomIn, type Shell } from './roomgauge';
+import { areaOf, clip, type Face, type RoomGauge, type RoomIn, type Shell } from './roomgauge';
 import { boxOf, Shelf, type Box } from './shelf';
 import type { StairIn } from './stairjobs';
 import { valuesOf } from './stairlimits';
 import { normalOf, sideOf } from './stairtops';
-import { LANE, walkOut, type WalkRoom, type WalkSite, type WalksFound } from './walkjobs';
+import { LANE, walkOut, type Funnel, type Gate, type WalkRoom, type WalkSite, type WalksFound } from './walkjobs';
 import { partedAt, type P2 } from './walkmath';
 
 export type V3 = [number, number, number];
@@ -43,6 +43,9 @@ export interface Measure {
   why: CheckWhy[];
   /** 문이나 계단의 번호 */
   mark?: string;
+  /** 나가는 데들과, 갈라진 길이 밖까지 모두 지나는 한 데(99차). 이름은 나가는 길의 표와 같다 */
+  gates?: readonly Gate[];
+  via?: Funnel;
   /** 그 자리: 이은 점들(장면 좌표) */
   spots: V3[][];
 }
@@ -277,7 +280,7 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
     if (!shape?.bbox || !gauge) continue;
     yield;
     const b = shape.bbox;
-    const tall = yield* tallOf(shape, over, gauge.off > OFF ? (o) => wallsIn(b[2]!, [b[0]!, b[1]!, b[3]!, b[4]!], o) : null);
+    const tall = yield* tallOf(shape, over, gauge.into ? (o) => wallsIn(b[2]!, [b[0]!, b[1]!, b[3]!, b[4]!], o) : null);
     if (tall) talls.set(row, tall);
   }
   /** 방의 형상이 윗바닥보다 낮아 창이 그 위까지 올라갔으면, 윗바닥까지 본 넓이 */
@@ -407,7 +410,7 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
     }
     const way = walk?.first;
     const thin = way?.doors.reduce<(typeof way.doors)[number] | null>((m, d) => (!m || d.w < m.w ? d : m), null);
-    values.long = way ? { v: [way.long, way.long], why: [], mark: way.gate.mark, spots: [way.points.map((p, i): V3 => [...p, way.heights[i]! + 0.08])] } : none('unwalked');
+    values.long = way ? { v: [way.long, way.long], why: [], gates: [way.gate], spots: [way.points.map((p, i): V3 => [...p, way.heights[i]! + 0.08])] } : none('unwalked');
     // 두 길과 막다른 데와 밖까지(98차 — walkforks.ts)
     const lines = (points: readonly P2[], h: number): V3[][] => [points.map((p): V3 => [...p, h + 0.08])];
     const exact = (v: number, spots: V3[][], why: CheckWhy[] = [], mark?: string): Measure => ({ v: [v, v], why, spots, ...(mark ? { mark } : {}) });
@@ -416,7 +419,7 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
       const { alone = 0, dead, through = [], out } = walk;
       // 계단실은 이미 나가는 데라 두 길을 점검하지 않는다
       if (walk.ways) {
-        values.ways = exact(walk.ways, values.long.spots, sole);
+        values.ways = { ...exact(walk.ways, values.long.spots, sole), ...(walk.via ? { via: walk.via } : {}) };
         values.alone = exact(alone, lines(partedAt(way.points, alone)[0], way.heights[0]!), sole);
       }
       values.pass = exact(through.length, values.long.spots);
@@ -433,7 +436,7 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
 function floorRow({ floor, rooms, apart }: WalksFound['floors'][number]): CheckRow[] {
   if (!apart) return [];
   const { a, b, long, span, points } = apart;
-  return [{ id: rooms[0]!.room.id, floor, title: floor.name, values: { apart: b && span > 0 ? { v: [long / span, long / span], why: [], mark: `${a.mark} · ${b.mark}`, spots: [points.map((p): V3 => [...p, floor.z + 0.1])] } : { why: ['sole'], mark: a.mark, spots: [] } } }];
+  return [{ id: rooms[0]!.room.id, floor, title: floor.name, values: { apart: b && span > 0 ? { v: [long / span, long / span], why: [], gates: [a, b], ...(apart.via ? { via: apart.via } : {}), spots: [points.map((p): V3 => [...p, floor.z + 0.1])] } : { why: ['sole'], gates: [a], spots: [] } } }];
 }
 const titleOf = ({ fact: { number, name } }: RoomIn): string => [number, name === number ? '' : name].filter(Boolean).join(' ');
 

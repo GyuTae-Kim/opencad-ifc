@@ -3,6 +3,7 @@
  *
  * - 나가는 문을 지나면 나간 것이다: 비상구로 적힌 문이 계단실로 나고 그 안의 계단이 하나뿐이면, 그 문들은 몇 개라도 나가는 데 하나다. 문 뒤의 계단을 둘째 나가는 데로 세지 않는다
  * - 밖까지의 거리는 따로 셈한다: 계단을 단의 앞 끝에서 앞 끝까지 곧게 이은 길로 보고 아래층의 바깥 문까지 잇는다. 나가는 데까지의 길과 다른 계단으로 갈 수 있다(그쪽이 밖까지는 더 짧으면)
+ * - 갈라진 두 계단이 다른 층에서 한 문이나 한 계단으로 모이면 그것을 말한다(99차). 이 층의 길의 수는 그대로 둘이다
  * - 막다른 거리: 방의 귀마다 길이 하나뿐인 데의 길이를 재어 가장 긴 것이다
  * - 일의 양: 바닥마다 귀의 수의 제곱(서로 보이는 짝 가운데 가장 짧은 길이 될 수 있는 것만), 방마다 귀의 수. 둘째 길을 다시 찾는 방은 그 바닥들의 귀의 수의 제곱
  */
@@ -12,12 +13,14 @@ import type { Paced } from './plancut';
 import { areaOf, Cover, lengthOf, loopsIn, Mass, outlineOf, segsOf, type Loops, type Segs } from './planarea';
 import { boxOf, Seats, type Box } from './shelf';
 import type { Climb, Deck, Door, Gate, Goal, Link, Mouth, Usable, WalkRoom, Way } from './walkjobs';
-import { Cells, eased, gatesTo, inward, type Seat } from './walkforks';
+import { Cells, cutsTo, eased, gatesTo, inward, type Seat } from './walkforks';
 import { around, farthest, Field, gap, headOf, shrunk, Sight, spread, Straits, Web, type Neck, type P2, type Seen, type Spot, type Step } from './walkmath';
 
 /** 지나갈 수 있는 가장 좁은 틈, 뚫린 데로 보는 가장 작은 넓이(m²), 두 길의 거리가 같다고 보는 차이(m) */
 export const SLIM = 0.4;
 export const HOLE = 0.5;
+/** 바닥과 바닥을 잇는 낮은 계단의 가장 큰 높이(m). 이만큼 떨어진 바닥은 다른 층이다 */
+export const SHORT = 1.2;
 const TIE = 1e-4;
 /** 막힌 데를 먼저 찾아보는 거리(m) */
 const AHEAD = 5;
@@ -34,7 +37,7 @@ export function slab([ax, ay]: Readonly<P2>, [bx, by_]: Readonly<P2>, by: number
   const [ux, uy] = [((bx - ax) / l) * by, ((by_ - ay) / l) * by];
   segsOf([ax - ux + uy, ay - uy - ux, bx + ux + uy, by_ + uy - ux, bx + ux - uy, by_ + uy + ux, ax - ux - uy, ay - uy + ux], out);
 }
-type Solved = Omit<WalkRoom, 'room' | 'floor'>;
+type Solved = Omit<WalkRoom, 'room' | 'floor' | 'via'> & { via?: { id: ExpressId; sole?: true } };
 interface Floor {
   deck: Deck;
   doors: readonly { door: Door; mouths: readonly [Mouth, Mouth] }[];
@@ -54,6 +57,8 @@ interface Wired {
   links: { ends: [number, number]; seats: number[] }[];
   gates: Map<number, Gate>;
   climbs: Map<number, { mark: string; long: number }>;
+  /** 계단의 끝인 점마다 그 계단 */
+  steps: Map<number, Gate>;
 }
 
 /** 벽에서 off만큼 띄워 모든 방(only가 있으면 그 방들)의 길을. lane보다 좁은 데는 한 길로 본다 */
@@ -95,7 +100,7 @@ export function* solveAt(floors: readonly Floor[], { goals, usable, links, climb
 
   /** 점들을 잇는다. out이면 계단으로 다른 층까지 이어 밖으로 난 문만 목적지로 둔다 */
   const wire = (out: boolean): Wired => {
-    const made: Wired = { spots: horns.map((h): Spot => ({ ...h, to: [] })), heights: horns.map((h) => zOf(decks[h.area]!)), seats: [], doors: [], links: [], gates: new Map(), climbs: new Map() };
+    const made: Wired = { spots: horns.map((h): Spot => ({ ...h, to: [] })), heights: horns.map((h) => zOf(decks[h.area]!)), seats: [], doors: [], links: [], gates: new Map(), climbs: new Map(), steps: new Map() };
     const { spots } = made;
     const put = (spot: Spot, z: number): number => (made.heights.push(z), spots.push(spot) - 1);
     const join = (a: number, b: number, long = gap(spots[a]!.at, spots[b]!.at)): void => {
@@ -149,6 +154,7 @@ export function* solveAt(floors: readonly Floor[], { goals, usable, links, climb
         let last: { end: number; at: number } | null = null;
         for (const { deck, mouth, at } of stops) {
           const end = put({ at: mouth.at, area: -1, to: [] }, zOf(deck));
+          made.steps.set(end, gate);
           enter(deck, mouth, end);
           if (last) {
             join(last.end, end, at - last.at);
@@ -361,6 +367,26 @@ export function* solveAt(floors: readonly Floor[], { goals, usable, links, climb
   const webOut = wired && new Web(areas, wired.spots);
   const reachOut = webOut && (yield* spread(webOut));
   const fieldsOut = webOut && areas.map((s, area) => new Field(s, area, wired!.spots, reachOut!, webOut.byArea[area]!));
+  // 밖까지의 모든 길이 지나는 문과 계단(99차). 바닥마다 점 하나로 보고 문과 계단의 끝을 그 사이에 놓는다: 넓은 데의 좁은 자리는 보지 않는다
+  const cuts = wired && ((own) => {
+    const at = (s: number): number => ((a) => (a < 0 ? 1 + areas.length + s : 1 + a))(own[s]!.area);
+    const to: number[][] = Array.from({ length: 1 + areas.length + own.length }, () => []);
+    own.forEach((x, s) => x.to.forEach(({ spot }) => at(s) !== at(spot) && to[at(s)]!.push(at(spot))));
+    for (const [end] of wired.gates) (to[0]!.push(at(end)), to[at(end)]!.push(0));
+    return cutsTo(to);
+  })(wired.spots);
+  /** 바닥 하나에서 밖까지 늘 지나는, 다른 층의 문이나 계단 가운데 첫째. 이 층의 계단 하나를 늘 지나면 다른 계단은 밖까지 이어지지 않은 것이다 */
+  const viaOf = (deck: number, area: number): Solved['via'] => {
+    for (let n = cuts?.[1 + area] ?? -1; n > 0; n = cuts![n]!) {
+      const s = n - 1 - areas.length;
+      if (s < 0) continue;
+      const [stair, door] = [wired!.steps.get(s), wired!.spots[s]!.door];
+      const far = Math.abs(wired!.heights[s]! - zOf(deck)) >= SHORT;
+      if (stair) return { id: stair.id, ...(far ? {} : { sole: true as const }) };
+      if (door !== undefined && far) return { id: wired!.doors[door]!.door.id };
+    }
+    return undefined;
+  };
   const outOf = (area: number, p: P2): WalkRoom['out'] => {
     const one = fieldsOut?.[area]?.from(p);
     if (!one) return undefined;
@@ -545,6 +571,8 @@ export function* solveAt(floors: readonly Floor[], { goals, usable, links, climb
             }
       const outer = outOf(area, at);
       if (outer) solved.out = outer;
+      const via = solved.ways === 2 ? viaOf(i, area) : undefined;
+      if (via) solved.via = via;
       out.set(room.id, solved);
     }
   }
