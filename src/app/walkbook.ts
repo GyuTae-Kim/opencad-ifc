@@ -47,7 +47,7 @@ export const readWalk = (): WalkSet => walkSetOf(parsed(KEY));
 export const keepWalk = (of: WalkSet): boolean => keep(KEY, of);
 
 type Store = [project: string, exits: [guid: string, on: boolean][]][];
-const stored = (): Store => ((x) => (Array.isArray(x) ? x.filter((e): e is Store[number] => Array.isArray(e) && typeof e[0] === 'string' && Array.isArray(e[1]) && e[1].every((k: unknown) => Array.isArray(k) && typeof k[0] === 'string' && typeof k[1] === 'boolean')) : []))(parsed(EXITS));
+const stored = (at: string): Store => ((x) => (Array.isArray(x) ? x.filter((e): e is Store[number] => Array.isArray(e) && typeof e[0] === 'string' && Array.isArray(e[1]) && e[1].every((k: unknown) => Array.isArray(k) && typeof k[0] === 'string' && typeof k[1] === 'boolean')) : []))(parsed(at));
 
 /** 이 파일에서 켜고 끈 문과 계단 */
 export class ExitBook {
@@ -55,18 +55,19 @@ export class ExitBook {
   private constructor(
     private readonly project: string,
     private readonly guids: ReadonlyMap<ExpressId, string>,
+    private readonly at: string,
   ) {
-    const kept = new Map(stored().find(([p]) => p === project && p)?.[1] ?? []);
+    const kept = new Map(stored(at).find(([p]) => p === project && p)?.[1] ?? []);
     for (const [id, g] of guids) if (g && kept.has(g)) this.picked.set(id, kept.get(g)!);
   }
-  /** ids는 켜고 끌 수 있는 문과 계단들 */
-  static async open({ client, index }: Pick<CutHost, 'client' | 'index'>, ids: readonly ExpressId[]): Promise<ExitBook> {
+  /** ids는 켜고 끌 수 있는 문과 계단들. at은 적어 두는 데(116차 — 바퀴로 들어가는 문과 엘리베이터는 따로다) */
+  static async open({ client, index }: Pick<CutHost, 'client' | 'index'>, ids: readonly ExpressId[], at = EXITS): Promise<ExitBook> {
     const { guids } = client as Partial<Pick<ModelClient, 'guids'>>;
     const own = ids.filter((id) => !fileOf(id));
-    if (!guids) return new ExitBook('', new Map());
+    if (!guids) return new ExitBook('', new Map(), at);
     const ask = (list: Uint32Array): Promise<string[]> => guids.call(client, list);
     const [project, got] = await Promise.all([projectOf(index, ask), ask(Uint32Array.from(own, ownId)).catch(() => [])]);
-    return new ExitBook(project, new Map(own.map((id, i) => [id, got[i] ?? ''])));
+    return new ExitBook(project, new Map(own.map((id, i) => [id, got[i] ?? ''])), at);
   }
   /** 켜거나 끄고, undefined면 파일에서 안 대로 되돌린다. 간직하지 못했으면 false */
   set(id: ExpressId, on: boolean | undefined): boolean {
@@ -75,10 +76,10 @@ export class ExitBook {
     if (!this.project || !guid) return false;
     const mine = [...this.guids].flatMap(([k, g]): [string, boolean][] => ((v) => (g && v !== undefined ? [[g, v]] : []))(this.picked.get(k)));
     const known = new Set(this.guids.values());
-    const all = stored();
+    const all = stored(this.at);
     // 지금 파일에 없는 문(다른 판의 것)에 적어 둔 것은 그대로 둔다
     const old = (all.find(([p]) => p === this.project)?.[1] ?? []).filter(([g]) => !known.has(g));
-    return keep(EXITS, [...all.filter(([p]) => p !== this.project), ...(mine.length || old.length ? [[this.project, [...old, ...mine]]] : [])].slice(-MOST));
+    return keep(this.at, [...all.filter(([p]) => p !== this.project), ...(mine.length || old.length ? [[this.project, [...old, ...mine]]] : [])].slice(-MOST));
   }
 }
 export const askOf = (set: WalkSet, book: Pick<ExitBook, 'picked'>): WalkAsk => ({ off: set.off ?? 0, ...(set.lane === undefined ? {} : { lane: set.lane }), furniture: !!set.furniture, picked: new Map(book.picked) });

@@ -287,3 +287,17 @@ it('두 겹 벽의 속으로 도는 길: 겹이 나란히 끝나도, 옆의 구�
   const two = await siteOf([{ name: '1층', z: 0 }, { name: '2층', z: 3000 }], [...outer, deck, R('11', 0, 0, 12600, 6200), R('21', 0, 0, 12600, 6200, 1)]);
   expect([told(await solve(two, {}, { 11: 'A', 21: 'B' })).filter((l) => l.startsWith('well')), told(await solve(two)).filter((l) => l.startsWith('구획'))]).toEqual([['well 11|21 1.50'], ['구획 11+21 156.2']]);
 });
+
+it('두 겹 벽의 속이 양쪽이 아닌 셋째와 넷째 구획을 이으면 그 틈과 폭을 적는다(116차)', async () => {
+  const W = (x: number, y: number, w: number, d: number, rate = 'EI 60'): FireThing => ({ cls: 'WALL', storey: 0, name: 'W', ring: box(x, y, w, d), ...(rate ? { rate } : {}) });
+  const R = (name: string, x: number, y: number, w: number, d: number): FireThing => ({ cls: 'SPACE', storey: 0, name, ring: box(x, y, w, d), h: 2700 });
+  // 두 겹(90 + 20 + 90)인 가운데 벽의 두 끝이 왼쪽 방 103과 오른쪽 방 104로 트였다. 101과 102는 그 벽의 위아래다. right가 아니면 오른쪽 끝은 막혔다
+  const plan = (right: boolean, leaves: FireThing[]): FireThing[] => [
+    W(-3200, -200, 12400, 200, ''), W(-3200, 6200, 12400, 200, ''), W(-3200, 0, 200, 6200, ''), W(9000, 0, 200, 6200, ''), W(-200, 0, 200, 3000), W(-200, 3200, 200, 3000), W(6000, 0, 200, right ? 3000 : 3200), W(6000, 3200, 200, 3000), ...leaves, W(0, 3110, 6000, 90, ''),
+    R('102', 0, 0, 6000, 3000), R('101', 0, 3200, 6000, 3000), R('103', -3000, 0, 2800, 6200), R('104', 6200, 0, 2800, 6200),
+  ];
+  const gaps = async (things: FireThing[]): Promise<string[]> => ((f) => [...told(f).filter((l) => /^(gap|open)/.test(l)), ...new Set(f.solved.breaches.flatMap((b) => (b.hollow ? [((m) => m.board.why(b))(firesMade(f, { name: 'mm', toMetre: 1e-3 }) as { board: FireBoard })] : [])))])(await solve(await siteOf([{ name: '1층', z: 0 }], things, { turn: 17 })));
+  expect(await gaps(plan(true, [W(0, 3000, 6000, 90)]))).toEqual(['gap 103|104 20', '폭 20 · 두 겹 벽의 속을 지나 이어짐']);
+  // 아래 겹에 60이 비었고 왼쪽 끝만 트였다: 102에서 속을 지나 103으로
+  expect(await gaps(plan(false, [W(0, 3000, 4000, 90), W(4060, 3000, 1940, 90)]))).toEqual(['gap 102|103 20', '폭 20 · 두 겹 벽의 속을 지나 이어짐']);
+});

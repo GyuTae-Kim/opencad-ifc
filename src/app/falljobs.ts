@@ -3,6 +3,7 @@
  *
  * - 설 수 있는 윗면: 바닥판과 지붕과 눕힌 마감(rainjobs.ts와 같은 것)의 35%까지 기운 윗면 가운데 위에 덮이지 않은 데이고 폭이 0.25 m가 넘는 것. 계단과 경사로는 그 부품들의 윗면이다(난간은 빼고). 기초의 윗면은 떨어져 닿는 데로만 본다
  * - 막는 것: 벽 · 난간 · 유리벽 · 판 · 형재 · 기둥 · 보 · 바닥판(턱) · 계단. 가구와 설비와 덮개는 막는 것이 아니다. 갈래를 정하지 않은 것(IfcBuildingElementProxy)과 가구로 적은 것은 이름이 난간이나 울타리일 때만이고 그 수를 말한다
+ * - 창이 열리는지는 창호표(joinery.ts)의 여는 몫으로 안다(116차): 여는 짝이 없으면 고정창이고, 여는 방식이 적히지 않았으면 모른다. 고정창을 막은 것으로 보기로 했으면 그 창은 막는 것이다
  * - 형상이 없는 난간은 어디에 있는지 모른다: 그 층의 가장자리가 막혔다고 하지 않고, 층마다의 수를 말한다
  * - 숨기거나 격리한 것과 상관없고, 보이는 겹친 파일의 것도 함께 본다
  * - 결정(2026-12-27): 35% · 0.25 m는 스스로 정했다
@@ -33,6 +34,11 @@ export interface FallSite {
   /** 이름으로 알아본 난간의 수, 형상이 없는 난간이 든 층마다의 수 */
   guessed: number;
   blind: readonly { floor: JoineryFloor | null; count: number }[];
+  /** 창이 열리는지. 모르면 없다 */
+  opens: ReadonlyMap<ExpressId, boolean>;
+  /** 바닥으로 깐 것들과, 계단과 경사로마다의 부품들(116차 — 바퀴로 갈 수 있는 길이 윗면을 더 잘게 가른다) */
+  laid: readonly CutElement[];
+  steps: ReadonlyMap<ExpressId, readonly CutElement[]>;
   /** 층의 높이의 기준에서 장면으로 */
   zero: number;
   mute: readonly string[];
@@ -69,6 +75,7 @@ export async function fallSite(host: CutHost, stopped: () => boolean, counted: C
   const decks = await counted.decks(stopped);
   const stairs = decks && (await counted.stairs(stopped));
   const rooms = stairs && (await counted.rooms(stopped));
+  const joinery = rooms && (await counted.joinery(stopped));
   if (!rooms || stopped()) return null;
   const trees: TreeModel[] = [tree, ...(over?.piercing(index.shift) ?? []).map((f) => f.tree as TreeModel)];
   const nodeOf = (id: ExpressId): [TreeModel, number] => ((t) => [t, t.nodeOf(ownId(id))])(trees[fileOf(id)]!);
@@ -179,6 +186,9 @@ export async function fallSite(host: CutHost, stopped: () => boolean, counted: C
     whom: (id) => ({ name: label(id), cls: className(id) }),
     guessed,
     blind: [...bare.values()],
+    laid,
+    steps,
+    opens: new Map([...(joinery?.survey.of ?? [])].flatMap(([id, { kind, one }]) => ((share) => (kind.door || !share || (share[0] <= 0 && share[1] > 0) ? [] : [[id, share[1] > 0] as const]))(one.said.opens))),
     zero: 0 - (index.shift[2] ?? 0),
     mute: [...new Set([...decks.mute, ...stairs.mute, ...rooms.mute])],
   };
@@ -188,7 +198,9 @@ export async function fallSite(host: CutHost, stopped: () => boolean, counted: C
 export async function fallsOf(site: FallSite, set: FallSet, stopped: () => boolean): Promise<FallsFound | null> {
   const { drop, high } = set;
   if (drop === undefined || high === undefined) return { set, site, solved: null };
-  const { world, zero } = site;
+  const { zero } = site;
+  // 고정창의 유리를 막은 것으로
+  const world: FallWorld = set.fixed ? { ...site.world, bodies: site.world.bodies.map((b) => (b.kind === 'window' && site.opens.get(b.id) === false ? { ...b, kind: 'guard' } : b)) } : site.world;
   const flat = set.ground === undefined ? undefined : set.ground + zero;
   const solved = await pacer(() => !stopped())(gaugeFalls(flat === undefined ? world : { ...world, ground: (x, y) => [...world.ground(x, y), flat] }, { drop, high, stair: set.stair ?? high, ball: set.ball, reach: set.reach ?? REACH, all: set.all }));
   return solved && { set, site, solved };

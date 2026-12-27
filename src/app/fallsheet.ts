@@ -65,8 +65,11 @@ export class FallBoard {
   private get measure(): string {
     return isFoot(this.unit.toMetre) ? 'ft-in' : this.unit.name;
   }
-  kind({ kind }: FallRun): string {
-    return uiText(FALL_WORDS[kind]);
+  kind({ kind, panes }: FallRun): string {
+    if (kind !== 'window') return uiText(FALL_WORDS[kind]);
+    // 걸친 창 가운데 하나라도 열리면 여는 창이다(116차)
+    const all = (panes ?? []).map((id) => this.found.site.opens.get(id));
+    return `${uiText(FALL_WORDS.window)} (${uiText(all.includes(true) ? '여는 창' : all.length && all.every((v) => v === false) ? '고정창' : '여는지 모름')})`;
   }
   /** 가장 작은 것과 큰 것. 1 mm 안에서 같으면 하나로 */
   private span([lo, hi]: readonly [number, number]): string {
@@ -109,6 +112,7 @@ export class FallBoard {
       set.ball === undefined ? `${u('막은 것의 구멍은 지름이 이보다 큰 것만 적었습니다. 공의 지름을 넣으면 살 사이와 밑의 틈도 봅니다:')} ${this.long(BODY)}` : `${u('지나가면 안 되는 공의 지름:')} ${this.long(set.ball)}`,
       ...(c.blind ? [u('「?」는 아래에 그려진 것이 없어 떨어지는 높이를 모르는 데입니다. 땅의 높이를 넣으면 거기까지로 셈합니다.')] : []),
       ...(site.blind.length ? [`${u('형상이 없어 어디에 있는지 모르는 난간이 있는 층:')} ${site.blind.map((b) => `${b.floor?.name ?? '-'} (${fmtCount(b.count)})`).join(' · ')}`] : []),
+      ...(set.fixed ? [u('열리지 않는 창(고정창)은 막은 것으로 보았습니다. 여는 방식이 적히지 않은 창은 그대로 적었습니다.')] : []),
       ...(site.guessed ? [u(`이름으로 알아본 난간 ${fmtCount(site.guessed)}개`)] : []),
       ...(solved && solved.outside > 0.01 ? [`${u(set.all ? '난간의 바깥에 남은 턱이라 넣지 않은 가장자리의 길이:' : '들어가는 문이나 계단이나 방을 찾지 못한 데와 난간의 바깥에 남은 턱이라 넣지 않은 가장자리의 길이:')} ${this.long(solved.outside)}`] : []),
       ...(solved?.lifts ? [u(`승강로로 난 문 ${fmtCount(solved.lifts)}개는 넣지 않았습니다.`)] : []),

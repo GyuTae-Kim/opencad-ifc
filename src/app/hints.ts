@@ -82,6 +82,8 @@ export const DEWS_HINT = '바깥벽과 지붕과 바닥의 켜마다 온도와 �
 export const RAINS_HINT = '지붕과 발코니와 테라스에서 물이 흐르는 쪽과 물매를 재고, 드레인마다 모이는 넓이와 고이는 자리의 깊이와 부피를 평면과 표로 냅니다. 틈의 폭과 비의 세기를 넣을 수 있습니다.';
 /** 「떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)」의 것(115차) */
 export const FALLS_HINT = '바닥과 지붕과 발코니와 개구부와 계단의 옆에서 넣은 높이보다 많이 떨어지는데 벽이나 난간이 없거나 낮거나 구멍이 큰 가장자리를 층마다의 평면과 표로 냅니다. 모형에서 보고 이슈(BCF)로 보낼 수 있습니다';
+/** 「바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)」의 것(116차) */
+export const WHEELS_HINT = '휠체어나 유모차나 카트로 어느 방까지 갈 수 있는지를 문의 폭과 턱과 좁은 데와 경사로와 돌 자리에서 셈해, 막는 것과 모자란 값을 층마다의 평면과 표로 냅니다. 들어가는 문과 엘리베이터를 고릅니다.';
 export const ASSETS_HINT = '문과 창, 위생기구, 기계, 전기, 소방 기기를 방과 형식마다 묶어 제조사와 일련번호와 보증을 적고 빠진 칸을 셉니다. 앞으로 열두 달에 점검할 날과 보증이 끝나는 날을 달력으로 냅니다.';
 /** 표와 도면마다의 창의 안내(107차 — app.ts가 이름을 하나씩 적지 않게) */
 export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
@@ -103,6 +105,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   dews: DEWS_HINT,
   rains: RAINS_HINT,
   falls: FALLS_HINT,
+  wheels: WHEELS_HINT,
   losses: LOSSES_HINT,
   fires: FIRES_HINT,
   ceilings: CEILINGS_HINT,

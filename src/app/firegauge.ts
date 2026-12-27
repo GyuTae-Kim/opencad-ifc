@@ -10,6 +10,7 @@
  * - 양쪽이 같은 구획인 구획선은 닫히지 않은 것이다: 어디로 이어지는지 가장 적은 방을 지나는 길을 준다
  * - 벽의 위: 구획선의 벽마다 1 m까지의 사이로 그 위의 바닥판 · 지붕 · 보의 아랫면까지 잰다. 20 mm 넘게 못 미치면 닿지 않은 것이다. 위에 아무것도 없으면 모르는 것이다
  * - 엇갈려 겹친 두 벽의 사이로 돌아 나가는 데(107차): 곧게 보면 어디서나 벽을 지나므로, 구획선을 따라 벽들을 뺀 띠를 두고 양쪽의 방이 그 띠에서 이어지는지 본다. 폭은 서로 떨어진 두 벽의 가장 가까운 사이다. 0.5 m 넘게 트였으면(문 없이 꺾어 드는 데) 두 방은 한 구획이다
+ * - 두 겹 벽의 속(116차): 나란한 두 벽의 좁은(0.3 m 안) 사이는 벽의 끝이나 겹의 틈에서 여러 방으로 트일 수 있다. 그 벽의 양쪽이 아닌 셋째와 넷째 구획도 속을 지나 이어지므로, 속마다 어느 방들로 트였는지 따로 본다(hollowsOf)
  * - 결정(2026-12-26): 0.5 m · 0.5 m² · 0.1 m · 20 mm · 방과 방의 사이 1.2 m는 스스로 정했다
  * - 일의 양: 방의 변마다 그 곁의 것들의 귀의 수 × 그 곁의 것들의 변의 수. 위아래는 자리가 겹친 방의 짝마다 도형 한 번
  */
@@ -110,6 +111,8 @@ export interface Breach {
   gap?: number;
   size?: readonly [number, number];
   area?: number;
+  /** 두 겹 벽의 속을 지나 이어진 틈: 두 방이 이웃하지 않을 수 있다 */
+  hollow?: true;
 }
 /** 양쪽이 같은 구획인 구획선. through는 돌아서 이어지는 방들(양 끝까지)과, 그 이음마다의 까닭 */
 export interface Loose {
@@ -467,6 +470,21 @@ export function* gaugeFire({ rooms, solids, holes }: FireWorld, rule: FireRule =
     }
   }
   for (const { a, b, gap, spot, line } of rounds) if (parted(a, b)) breaches.push({ kind: gap < GAP ? 'gap' : 'open', a, b, at: [...spot, Math.max(rooms[a]!.lo, rooms[b]!.lo) + 1.2], line, ids: [], gap });
+  // 두 겹 벽의 속으로 이어진 구획들. 두 구획의 사이로 이미 말한 데를 막고도 이어진 것만
+  const said = breaches.flatMap((x) => (x.kind === 'gap' || x.kind === 'open' ? [x] : []));
+  const levels: number[][] = [];
+  for (const i of rooms.map((_, k) => k).sort((x, y) => rooms[x]!.lo - rooms[y]!.lo)) {
+    const own = levels.at(-1);
+    if (own && rooms[i]!.lo - rooms[own[0]!]!.lo < 0.3) own.push(i);
+    else levels.push([i]);
+  }
+  for (const own of levels) {
+    if (new Set(own.map((i) => of[i])).size < 2) continue;
+    const span = { lo: rooms[own[0]!]!.lo, hi: most(own.map((i) => rooms[i]!.hi)) };
+    const got = yield* hollowsOf(uprights.filter((w) => overlap(w, span) > 0.3), own.map((i) => ({ i, part: of[i]!, print: plans[i]! })), (p, q) => said.filter((x) => ((m, n) => (m === p && n === q) || (m === q && n === p))(of[x.a], of[x.b]) && Math.abs(x.at[2] - 1.2 - span.lo) < 0.5));
+    if (!got) return null;
+    for (const { a, b, gap, spot, line } of got) breaches.push({ kind: 'gap', a, b, at: [...spot, Math.max(rooms[a]!.lo, rooms[b]!.lo) + 1.2], line, ids: [], gap, hollow: true });
+  }
   /** 자리의 양옆에서 가장 가까운 방 */
   const sides = (o: P2, n: P2, z: Span): [number, number] => {
     const [near, far] = [[-1, Infinity], [-1, Infinity]] as [P2, P2];
@@ -588,6 +606,47 @@ function between(p: Segs, q: Segs): { d: number; from: P2; to: P2 } {
   const mean = (k: 0 | 1): P2 => [0, 1].map((c) => met.reduce((s, m) => s + m[k][c]!, 0) / met.length) as P2;
   return { d, from: mean(0), to: mean(1) };
 }
+/** 떨어진 두 벽마다의 가장 좁은 사이 */
+function slitsOf(near: readonly Body[], { a, b }: Pick<Round, 'a' | 'b'>, reach = REACH): Slit[] {
+  const out: Slit[] = [];
+  near.forEach((p, i) => {
+    for (const q of near.slice(i + 1)) {
+      const [m, n] = [growBox(p.print.box, reach), q.print.box];
+      if (m[0] > n[2] || m[2] < n[0] || m[1] > n[3] || m[3] < n[1]) continue;
+      const { d, from, to } = between(p.print.segs, q.print.segs);
+      const spot: P2 = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
+      if (d > 1e-3 && d < reach && !near.some((w) => w.print.cover.has(...spot))) out.push({ a, b, gap: d, spot, line: [from, to], open: [], by: [p, q] });
+    }
+  });
+  return out;
+}
+/** 두 점의 사이를 막는 폭 20 mm의 띠. 양 끝을 10 mm씩 넘긴다 */
+function plugOf([[x0, y0], [x1, y1]]: readonly [P2, P2]): Segs {
+  const l = Math.hypot(x1 - x0, y1 - y0) || 1;
+  const [dx, dy] = [((x1 - x0) / l) * 0.01, ((y1 - y0) / l) * 0.01];
+  return segsOf([x0 - dx + dy, y0 - dy - dx, x1 + dx + dy, y1 + dy - dx, x1 + dx - dy, y1 + dy + dx, x0 - dx - dy, y0 - dy + dx]);
+}
+/**
+ * 좁은 데부터 막아 본다: 두 쪽이 끊기면, 막지 않아도 끊긴 것은 길이 아니거나 같은 길의 더 넓은 데다. 넓은 것부터 빼 보고 남은 것이 저마다의 틈이다. 벽의 양 끝이 다 트였으면 둘이다(111차).
+ * linked는 막은 데(plugs)를 빼고도 두 쪽이 이어지는지. 다 막아도 이어지면 빈 줄, 셈하지 못했으면 null
+ */
+function* cutting(own: readonly Slit[], linked: (plugs: Segs) => Paced<boolean | null>): Paced<Slit[] | null> {
+  let cut: { s: Slit; plug: Segs }[] = [];
+  const without = (skip?: (typeof cut)[number]): Segs => cut.flatMap((c) => (c === skip ? [] : c.plug));
+  for (const s of own) {
+    cut.push({ s, plug: plugOf(s.line) });
+    const left = yield* linked(without());
+    if (left === null) return null;
+    if (left) continue;
+    for (const c of cut.slice(0, -1).reverse()) {
+      const still = yield* linked(without(c));
+      if (still === null) return null;
+      if (!still) cut = cut.filter((x) => x !== c);
+    }
+    return cut.map((c) => c.s);
+  }
+  return [];
+}
 /** 띠에 든 옆방들과, 그 방이 두 방의 하나와 한 구획이면 그 쪽(0 · 1), 아니면 -1 */
 interface Around {
   rest: Segs[];
@@ -603,17 +662,7 @@ interface Shore {
  * 두 겹의 속은 벽의 끝에서 한 구획인 옆방으로 트였을 수도 있다: 그때는 옆방까지 넣어 한 번 더 보고, 이 벽의 두 겹 사이인 것만 더한다(옆방의 벽에 난 틈은 그 방의 것이다)
  */
 function* roundsOf(list: readonly Piece[], near: readonly Body[], others: (box: Box) => Around): Paced<Round[] | null> {
-  const slits: Slit[] = [];
-  const { a, b } = list[0]!;
-  near.forEach((p, i) => {
-    for (const q of near.slice(i + 1)) {
-      const [m, n] = [growBox(p.print.box, REACH), q.print.box];
-      if (m[0] > n[2] || m[2] < n[0] || m[1] > n[3] || m[3] < n[1]) continue;
-      const { d, from, to } = between(p.print.segs, q.print.segs);
-      const spot: P2 = [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2];
-      if (d > 1e-3 && d < REACH && !near.some((w) => w.print.cover.has(...spot))) slits.push({ a, b, gap: d, spot, line: [from, to], open: [], by: [p, q] });
-    }
-  });
+  const slits = slitsOf(near, list[0]!);
   if (!slits.length) return [];
   const band: Segs = [];
   const ends: [P2[], P2[]] = [[], []];
@@ -678,23 +727,141 @@ function* passages(list: readonly Piece[], near: readonly Body[], slits: readonl
     // 방을 벽의 가운데 선까지 그렸으면 틈의 가운데가 꼭 방들의 귀일 수 있다: 바로 곁이 이 덩어리면 여기의 틈이다(110차 검토)
     const own = byWidth(slits.filter(({ spot: [x, y], gap }) => holds([x, y]) || AROUND.some(([i, j]) => ((k) => holds([x + i * k, y + j * k]))(Math.min(1e-3, gap / 4)))));
     const open = list.filter((x) => x.is === 'open' && holds([(x.from[0] + x.to[0]) / 2, (x.from[1] + x.to[1]) / 2]));
-    // 좁은 데부터 막아 본다: 두 쪽이 끊기면, 막지 않아도 끊긴 것은 길이 아니거나 같은 길의 더 넓은 데다. 넓은 것부터 빼 보고 남은 것이 저마다의 틈이다. 벽의 양 끝이 다 트였으면 둘이다(111차)
-    let cut: { s: Slit; plug: Segs }[] = [];
-    const without = (skip?: (typeof cut)[number]): Segs => cut.flatMap((c) => (c === skip ? [] : c.plug));
-    for (const s of own) {
-      const [dx, dy] = [((s.line[1][0] - s.line[0][0]) / s.gap) * 0.01, ((s.line[1][1] - s.line[0][1]) / s.gap) * 0.01];
-      const [[x0, y0], [x1, y1]] = s.line;
-      cut.push({ s, plug: segsOf([x0 - dx + dy, y0 - dy - dx, x1 + dx + dy, y1 + dy - dx, x1 + dx - dy, y1 + dy + dx, x0 - dx - dy, y0 - dy + dx]) });
-      const left = yield* joined(without(), mine);
-      if (!left) return null;
-      if (left.length) continue;
-      for (const c of cut.slice(0, -1).reverse()) {
-        const still = yield* joined(without(c), mine);
-        if (!still) return null;
-        if (!still.length) cut = cut.filter((x) => x !== c);
+    const cut = yield* cutting(own, function* (plugs) {
+      const left = yield* joined(plugs, mine);
+      return left && left.length > 0;
+    });
+    if (!cut) return null;
+    out.push(...cut.map((c) => ({ ...c, open })));
+  }
+  return out;
+}
+
+/** 두 벽의 마주 선 옆면 사이의 띠. more는 양 끝에서, by는 옆으로 넓히는 폭 */
+interface Strip {
+  o: P2;
+  u: P2;
+  long: number;
+  d: number;
+}
+const stripOf = ({ o, u, long, d }: Strip, more = 0, by = 0): Segs => segsOf(([[-more, -by], [-more, d + by], [long + more, d + by], [long + more, -by]] as const).flatMap(([s, t]) => [o[0] + u[0] * s + u[1] * t, o[1] + u[1] * s - u[0] * t]));
+/** 도형의 바로 안쪽 점 하나 */
+function pointIn(cover: Cover, loops: readonly (readonly number[])[]): P2 | null {
+  for (const by of [1e-3, 2e-4]) for (const l of loops) for (let i = 0; i < l.length; i += 2) for (const [x, y] of AROUND) if (cover.has(l[i]! + x * by, l[i + 1]! + y * by)) return [l[i]! + x * by, l[i + 1]! + y * by];
+  return null;
+}
+/**
+ * 두 겹 벽의 속마다 거기로 트인 방들을 보아, 구획이 다른 두 방이 속을 지나 이어진 데(116차). told는 두 구획의 사이로 이미 말한 틈들이다: 막아 놓고 본다. 셈하지 못했으면 null.
+ * 속은 나란히 마주 선 두 옆면의 0.3 m가 안 되는 사이다. 속과 그 곁 0.45 m에서 벽들을 빼고 남은 덩어리마다, 속을 뺀 조각이 속의 어귀다. 가로와 세로가 다 0.3 m가 안 되는 조각은 어귀가 아니라 네 벽이 만나는 데에서 속과 속을 잇는 자리다.
+ * 어귀가 둘 넘고 그 방들의 구획이 다르면 이어진 것이다. 폭은 두 어귀를 끊는 가장 좁은 사이다. 셋째 구획의 어귀는 지나지 않는다
+ */
+function* hollowsOf(near: readonly Body[], rooms: readonly { i: number; part: number; print: Print }[], told: (p: number, q: number) => readonly Pick<Breach, 'at' | 'line'>[]): Paced<Round[] | null> {
+  const walls = near.filter((w) => w.kind === 'wall');
+  const seats = new Seats(walls.map((w) => w.print.box));
+  const strips: Strip[] = [];
+  for (const [i, w] of walls.entries()) {
+    const e = w.print.segs;
+    for (const j of seats.at(growBox(w.print.box, HOLLOW))) {
+      if (j <= i) continue;
+      yield;
+      const f = walls[j]!.print.segs;
+      for (let k = 0; k + 3 < e.length; k += 4) {
+        const o: P2 = [e[k]!, e[k + 1]!];
+        const long = Math.hypot(e[k + 2]! - o[0], e[k + 3]! - o[1]);
+        if (long < TOUCH) continue;
+        const u: P2 = [(e[k + 2]! - o[0]) / long, (e[k + 3]! - o[1]) / long];
+        for (let m = 0; m + 3 < f.length; m += 4) {
+          const [p, q]: [P2, P2] = [[f[m]! - o[0], f[m + 1]! - o[1]], [f[m + 2]! - o[0], f[m + 3]! - o[1]]];
+          const [s0, s1] = [Math.max(0, dot(q, u)), Math.min(long, dot(p, u))];
+          const [d0, d1] = [dot(p, [u[1], 0 - u[0]]), dot(q, [u[1], 0 - u[0]])];
+          if (s1 - s0 > Math.max(d0, d1, TOUCH) && Math.min(d0, d1) > 1e-3 && Math.max(d0, d1) < HOLLOW && Math.abs(d1 - d0) < 0.02 * Math.hypot(q[0] - p[0], q[1] - p[1])) strips.push({ o: [o[0] + u[0] * s0, o[1] + u[1] * s0], u, long: s1 - s0, d: Math.max(d0, d1) });
+        }
       }
-      out.push(...cut.map((c) => ({ ...c.s, open })));
-      break;
+    }
+  }
+  if (!strips.length) return [];
+  // 곁의 띠끼리 묶는다
+  const zones = strips.map((x) => stripOf(x, HOLLOW + SUNK, SUNK + 0.1));
+  const boxes = zones.map((z) => boxOf(z));
+  const beside = new Seats(boxes);
+  const root = strips.map((_, i) => i);
+  const find = (i: number): number => (root[i] === i ? i : (root[i] = find(root[i]!)));
+  boxes.forEach((b, i) => beside.at(b).forEach((j) => (root[find(j)] = find(i))));
+  const groups = new Map<number, number[]>();
+  strips.forEach((_, i) => ((r) => groups.get(r)?.push(i) ?? groups.set(r, [i]))(find(i)));
+  const seatsOf = new Seats(rooms.map((r) => r.print.box));
+  const out: Round[] = [];
+  for (const own of groups.values()) {
+    yield;
+    const zone = own.flatMap((i) => zones[i]!);
+    const thin = least(own.map((i) => strips[i]!.d));
+    const core = own.flatMap((i) => stripOf(strips[i]!));
+    const box = boxOf(zone);
+    const by = near.filter((w) => w.print.box[0] < box[2] && w.print.box[2] > box[0] && w.print.box[1] < box[3] && w.print.box[3] > box[1]);
+    const solid = by.flatMap((w) => w.print.segs);
+    const free = yield* outlineOf([zone, solid], (has) => has(0) && !has(1));
+    const rim = yield* outlineOf([zone, solid, core], (has) => has(0) && !has(1) && !has(2));
+    if (!free || !rim) return null;
+    const lumps = patchesOf(loopsIn(free)).map(({ loops }) => ({ cover: new Cover(loops.flatMap((l) => segsOf(l))), mouths: [] as { segs: Segs; rooms: { i: number; part: number; size: number }[] }[] }));
+    for (const { loops } of patchesOf(loopsIn(rim))) {
+      const [x0, y0, x1, y1] = boxOf(loops[0]!);
+      if (Math.max(x1 - x0, y1 - y0) < HOLLOW) continue;
+      const segs = loops.flatMap((l) => segsOf(l));
+      const p = pointIn(new Cover(segs), loops);
+      const lump = p && lumps.find((l) => l.cover.has(...p));
+      if (!lump) continue;
+      const met: { i: number; part: number; size: number }[] = [];
+      for (const k of seatsOf.at(boxOf(segs))) {
+        const both = yield* outlineOf([segs, rooms[k]!.print.segs], (has) => has(0) && has(1));
+        if (!both) return null;
+        const size = Math.abs(areaOf(both));
+        if (size > 1e-4) met.push({ i: rooms[k]!.i, part: rooms[k]!.part, size });
+      }
+      // 벽의 가운데 선까지 그린 옆방은 겹의 틈 속을 조금 덮는다: 어귀의 방이 아니다
+      const wide = most(met.map((m) => m.size));
+      const kept = met.filter((m) => m.size > 0.2 * wide).sort((a, b) => b.size - a.size);
+      if (kept.length) lump.mouths.push({ segs, rooms: kept });
+    }
+    for (const { cover, mouths } of lumps) {
+      const parts = new Map<number, { i: number; size: number }>();
+      for (const m of mouths) for (const { i, part, size } of m.rooms) if (!parts.has(part) || parts.get(part)!.size < size) parts.set(part, { i, size });
+      if (mouths.length < 2 || parts.size < 2) continue;
+      const holds = ([x, y]: P2): boolean => cover.has(x, y) || AROUND.some(([i, j]) => cover.has(x + i * 1e-3, y + j * 1e-3));
+      const list = [...parts].sort((a, b) => a[1].i - b[1].i);
+      let slits: Slit[] | undefined;
+      for (const [k, [p, a]] of list.entries())
+        for (const [q, b] of list.slice(k + 1)) {
+          const side = (part: number): Segs[] => mouths.flatMap((m) => (m.rooms.some((r) => r.part === part) ? [m.segs] : []));
+          const [from, to] = [side(p), side(q)];
+          // 한 어귀에서 이미 트인 두 구획은 거기서 말한다
+          if (from.some((s) => to.includes(s))) continue;
+          const rest = mouths.flatMap((m) => (from.includes(m.segs) || to.includes(m.segs) ? [] : m.segs));
+          const linked = function* (plugs: Segs): Paced<boolean | null> {
+            const left = yield* outlineOf([zone, [...solid, ...plugs], rest], (has) => has(0) && !has(1) && !has(2));
+            if (!left) return null;
+            const ends = [from, to].map((l) => l.flatMap((s) => patchesOf(loopsIn(s)).flatMap(({ loops }) => ((o) => (o ? [o] : []))(pointIn(new Cover(loops.flatMap((x) => segsOf(x))), loops)))));
+            return patchesOf(loopsIn(left)).some(({ loops }) => ((c) => ends.every((l) => l.some((o) => c.has(...o))))(new Cover(loops.flatMap((l) => segsOf(l)))));
+          };
+          slits ??= byWidth(slitsOf(by, { a: a.i, b: b.i }, HOLLOW).filter((s) => holds(s.spot)));
+          // 말한 틈마다: 그 선, 방을 들여 그려 짧게 적혔으면 그 자리의 나란한 벽과 벽의 사이, 속보다 넓지 않은 틈이면 다른 겹의 같은 틈까지(속으로 도는 길에서도 그 틈이 가장 좁은 목이다)
+          const known = told(p, q).flatMap(({ at, line: [m, n] }) => {
+            const long = Math.hypot(n[0] - m[0], n[1] - m[1]);
+            const same = slits!.filter((s) => {
+              const away = Math.hypot(s.spot[0] - at[0], s.spot[1] - at[1]);
+              const level = Math.abs((s.line[1][0] - s.line[0][0]) * (n[1] - m[1]) - (s.line[1][1] - s.line[0][1]) * (n[0] - m[0])) < 0.1 * s.gap * long;
+              return level && (away < s.gap / 2 + 0.02 || (away < HOLLOW && Math.abs(s.gap - long) < TOUCH / 20 && s.gap < thin + TOUCH / 20));
+            });
+            return [plugOf([m, n]), ...same.map((s) => plugOf(s.line))].flat();
+          });
+          const open = yield* linked(known);
+          if (open === null) return null;
+          if (!open) continue;
+          const cut = yield* cutting(slits, (plugs) => linked([...known, ...plugs]));
+          if (!cut) return null;
+          // 끊지 못했으면(한 벽의 홈으로 도는 데) 가장 좁은 속을 그 자리로
+          const whole = cut.length ? cut : slits.slice(0, 1);
+          out.push(...whole.map((s) => ({ ...s, a: Math.min(a.i, b.i), b: Math.max(a.i, b.i) })));
+        }
     }
   }
   return out;

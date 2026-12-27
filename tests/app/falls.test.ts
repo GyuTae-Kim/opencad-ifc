@@ -5,9 +5,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { fallSetOf, type FallSet } from '../../src/app/fallbook';
 import { fallFaces, fallIssues, fallsMade } from '../../src/app/falldlg';
+import { sendFalls } from '../../src/app/fallsend';
 import { widest } from '../../src/app/fallgauge';
 import { fallSite, fallsOf, type FallsFound, type FallSite } from '../../src/app/falljobs';
 import type { FallBoard } from '../../src/app/fallsheet';
+import { inspectSite } from '../../src/app/inspectjobs';
+import { Inspection } from '../../src/app/inspectwork';
 import { LOSS_PEN } from '../../src/app/losssheet';
 import { toEnd } from '../../src/app/plancut';
 import { compareTable } from '../../src/app/revise';
@@ -144,6 +147,26 @@ it('계단의 옆: 앞 끝을 이은 선에서 난간의 높이를 재고, 단�
   // 위 바닥의 세 변: 아래 바닥 위의 1 m씩은 1980, 나머지 3 + 1.2 + 3
   expect(told((await fallsOf(own.site, set, no))!)).toEqual([...stairs, '위 open 1000 1980', '위 open 1000 1980', '위 open 7200 ?'].sort());
   expect(told((await fallsOf(own.site, { ...set, ground: -1 }, no))!)).toEqual([...stairs, '위 open 1000 1980', '위 open 1000 1980', '위 open 7200 2980'].sort());
+});
+
+it('여는 창과 고정창을 가려 적고, 고정창을 막은 것으로 볼 수 있다. 가장자리마다 현장 점검의 구획이 되고, 하나를 막은 뒤에 다시 보내도 나머지가 그대로다', async () => {
+  const hole = (x: number, name: string, pane?: string): NonNullable<ThermItem['holes']>[number] => ({ cls: 'WINDOW', ring: box(x, 0, 900, 200), z: 800, h: 1200, name, ...(pane ? { pane } : {}) });
+  const house = (rails: ThermItem[]): string => thermIfc({ storeys: [{ name: '2층', z: 3000 }], items: [
+    { cls: 'SLAB', storey: 0, ring: box(-9000, -9000, 24_000, 22_000), z: -3200, h: 200, name: '땅' }, { cls: 'SLAB', storey: 0, ring: box(0, 0, 6000, 4000), z: -200, h: 200, name: '판' }, { cls: 'SPACE', storey: 0, ring: box(0, 200, 6000, 3800), h: 2500, name: '201' },
+    { cls: 'WALL', storey: 0, ring: box(0, 0, 6000, 200), h: 2700, name: '벽', holes: [hole(500, '고정', 'FIXEDCASEMENT'), hole(2500, '여닫이', 'SIDEHUNGLEFTHAND'), hole(4500, '모름')] }, ...rails,
+  ] });
+  const rail = (r: ThermItem['ring']): ThermItem => ({ cls: 'RAILING', storey: 0, ring: r, z: 0, h: 1100, name: '난간' });
+  const own = await siteOf(house([rail(box(50, 200, 50, 3800))]));
+  const boardOf = async ({ site, o }: Site, set: FallSet): Promise<FallBoard> => ((m) => { if ('why' in m) throw new Error(m.why); return m.board; })(fallsMade((await fallsOf(site, set, no))!, o.index)) as FallBoard;
+  const board = await boardOf(own, SET);
+  const kinds = (b: FallBoard): string[] => b.lines.map(({ run }) => `${b.kind(run)} ${b.by(run)}`.trim()).sort();
+  expect([kinds(board), kinds(await boardOf(own, { ...SET, fixed: true })).filter((k) => k.startsWith('창'))]).toEqual([['막은 것이 없음', '창의 밑벽이 낮음 (고정창) 고정', '창의 밑벽이 낮음 (여는 창) 여닫이', '창의 밑벽이 낮음 (여는지 모름) 모름'], ['창의 밑벽이 낮음 (여는 창) 여닫이', '창의 밑벽이 낮음 (여는지 모름) 모름']]);
+  const desk = await Inspection.open(own.host, (await inspectSite(own.host, no, own.counted))!, 'falls', '집.ifc');
+  const first = await sendFalls(board, desk);
+  const parts = desk.site.elements.flatMap((e) => desk.stand.of(e).pieces.map((p) => `${e.name}: ${p.mark.part!.name} | ${p.mark.memo!.split('\n')[0]}`)).sort();
+  expect([first, await sendFalls(board, desk), parts]).toEqual([{ put: 4, same: 0, lost: 0, past: 0, saved: true }, { put: 0, same: 4, lost: 0, past: 0, saved: true }, ['고정: 창의 밑벽이 낮음 (고정창) | 길이 900 mm · 떨어지는 높이 3000 mm · 막은 높이 800 mm', '모름: 창의 밑벽이 낮음 (여는지 모름) | 길이 900 mm · 떨어지는 높이 3000 mm · 막은 높이 800 mm', '여닫이: 창의 밑벽이 낮음 (여는 창) | 길이 900 mm · 떨어지는 높이 3000 mm · 막은 높이 800 mm', '판: 막은 것이 없음 | 길이 9700 mm · 떨어지는 높이 3000 mm']]);
+  // 고정창을 막은 것으로 보면 앞에 보낸 그 자리는 이제 아니다. 나머지는 그대로 알아본다
+  expect(await sendFalls(await boardOf(own, { ...SET, fixed: true }), desk)).toEqual({ put: 0, same: 3, lost: 0, past: 1, saved: true });
 });
 
 it('도형에 드는 가장 큰 원: 네모는 짧은 변, 세모는 내접원, 가로대 밑의 넓은 데', () => {

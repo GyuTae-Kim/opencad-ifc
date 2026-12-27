@@ -164,8 +164,8 @@ function close(a: Segs, b: Segs): boolean {
 /** 두 윗면이 GAP 안에서 이웃한지 */
 export const nearby = (a: Top, b: Top): boolean => apart(a.box, b.box) <= GAP && close(a.rim, b.rim);
 
-/** 요소들의 밟는 윗면들을 낮은 것부터. ramp면 기운 면도. window가 있으면 거기 걸친 삼각형만 본다 */
-export function* topsIn(parts: readonly CutElement[], ramp: boolean, window?: Window): Paced<Top[]> {
+/** 요소들의 밟는 윗면들을 낮은 것부터. ramp면 기운 면도. window가 있으면 거기 걸친 삼각형만 본다. same은 한 면으로 묶는 높이 차 */
+export function* topsIn(parts: readonly CutElement[], ramp: boolean, window?: Window, same = SAME): Paced<Top[]> {
   const raw: Raw[] = [];
   for (const el of parts) {
     yield;
@@ -180,10 +180,10 @@ export function* topsIn(parts: readonly CutElement[], ramp: boolean, window?: Wi
     const steep = Math.hypot(a.n[0], a.n[1]) / a.n[2] > FLAT;
     /** 기운 면은 기운 쪽도 같아야 한다: 굽은 경사로의 이웃한 조각은 가운데의 높이가 서로 맞는다 */
     const skew = (b: Raw): number => Math.hypot(a.n[0] / a.n[2] - b.n[0] / b.n[2], a.n[1] / a.n[2] - b.n[1] / b.n[2]);
-    for (let j = i + 1; j < raw.length && (steep || raw[j]!.c[2] - a.c[2] <= SAME); j++) {
+    for (let j = i + 1; j < raw.length && (steep || raw[j]!.c[2] - a.c[2] <= same); j++) {
       const b = raw[j]!;
       if (find(i) === find(j) || apart(a.box, b.box) > GAP || (steep && skew(b) > 5e-3)) continue;
-      if (Math.abs(planeOf(a)([b.c[0], b.c[1]]) - b.c[2]) > SAME || Math.abs(planeOf(b)([a.c[0], a.c[1]]) - a.c[2]) > SAME || !close(a.rim, b.rim)) continue;
+      if (Math.abs(planeOf(a)([b.c[0], b.c[1]]) - b.c[2]) > same || Math.abs(planeOf(b)([a.c[0], a.c[1]]) - a.c[2]) > same || !close(a.rim, b.rim)) continue;
       root[find(j)] = find(i);
     }
   }

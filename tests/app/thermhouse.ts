@@ -9,7 +9,7 @@ export interface Stuff {
   wet?: number;
 }
 export interface ThermItem {
-  cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL' | /** 천장에 다는 것들(108차 천장도) */ 'LIGHTFIXTURE' | 'AIRTERMINAL' | 'FIRESUPPRESSIONTERMINAL' | 'SENSOR' | 'BUILDINGELEMENTPROXY' | /** 바닥의 배수구(114차) */ 'WASTETERMINAL' | /** 지나가는 것들(109차) */ 'DUCTSEGMENT' | 'PIPESEGMENT' | 'CABLECARRIERSEGMENT' | /** 막는 것들과 가구와 승강기(115차 떨어질 수 있는 가장자리) */ 'RAILING' | 'PLATE' | 'MEMBER' | 'FURNITURE' | 'TRANSPORTELEMENT';
+  cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL' | /** 천장에 다는 것들(108차 천장도) */ 'LIGHTFIXTURE' | 'AIRTERMINAL' | 'FIRESUPPRESSIONTERMINAL' | 'SENSOR' | 'BUILDINGELEMENTPROXY' | /** 바닥의 배수구(114차) */ 'WASTETERMINAL' | /** 지나가는 것들(109차) */ 'DUCTSEGMENT' | 'PIPESEGMENT' | 'CABLECARRIERSEGMENT' | /** 막는 것들과 가구와 승강기(115차 떨어질 수 있는 가장자리) */ 'RAILING' | 'PLATE' | 'MEMBER' | 'FURNITURE' | 'TRANSPORTELEMENT' | /** 바퀴로 갈 수 있는 길(116차) */ 'RAMP' | 'STAIR' | 'SANITARYTERMINAL';
   storey: number;
   /** 위에서 본 고리를 층의 바닥에서 z만큼 위에 h만큼 세운 것 */
   ring: readonly P2[];
@@ -26,7 +26,7 @@ export interface ThermItem {
   way?: readonly [axis: 'x' | 'y' | 'z', sign: 1 | -1];
   material?: string;
   /** 창과 문: 뚫는 자리와 끼우는 것 */
-  holes?: readonly { /** NONE이면 뚫기만 한다 */ cls: 'WINDOW' | 'DOOR' | 'NONE'; ring: readonly P2[]; z: number; h: number; name?: string; u?: number; outer?: boolean }[];
+  holes?: readonly { /** NONE이면 뚫기만 한다 */ cls: 'WINDOW' | 'DOOR' | 'NONE'; ring: readonly P2[]; z: number; h: number; name?: string; u?: number; outer?: boolean; /** 창짝의 여는 방식(116차) */ pane?: string; /** 문의 여는 방식과, 문틀의 밑틀의 높이 */ op?: string; sill?: number }[];
   u?: number;
   outer?: boolean;
   /** 적힌 물매(도, 115차 — PitchAngle). typed면 형식에 적는다 */
@@ -116,10 +116,11 @@ export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = '
       const across = x1 - x0 >= y1 - y0;
       const mid = across ? (y0 + y1) / 2 : (x0 + x1) / 2;
       const box: P2[] = across ? [[x0, mid - 30], [x1, mid - 30], [x1, mid + 30], [x0, mid + 30]] : [[mid - 30, y0], [mid + 30, y0], [mid + 30, y1], [mid - 30, y1]];
-      const fit = add(`IFC${w.cls}(${id()},$,${text(w.name ?? '')},$,$,${local(at0, place([0, 0, 0]))},${t.shape(b.cls === 'SLAB' || b.cls === 'ROOF' ? t.prism([w.ring], w.z + w.h / 2, 60) : t.prism([box], w.z, w.h))},$,${L(b.cls === 'SLAB' || b.cls === 'ROOF' ? y1 - y0 : w.h)},${L(across ? x1 - x0 : y1 - y0)},$,$,$)`);
+      const fit = add(`IFC${w.cls}(${id()},$,${text(w.name ?? '')},$,$,${local(at0, place([0, 0, 0]))},${t.shape(b.cls === 'SLAB' || b.cls === 'ROOF' ? t.prism([w.ring], w.z + w.h / 2, 60) : w.sill ? `${t.prism([box], w.z + w.sill + 5, w.h - w.sill - 5)},${t.prism([w.ring], w.z, w.sill)}` : t.prism([box], w.z, w.h))},$,${L(b.cls === 'SLAB' || b.cls === 'ROOF' ? y1 - y0 : w.h)},${L(across ? x1 - x0 : y1 - y0)},$,${w.op ? `.${w.op}.` : '$'},$)`);
       add(`IFCRELFILLSELEMENT(${id()},$,$,$,${hole},${fit})`);
       f.kids.push(fit);
       said(fit, w.cls, w);
+      if (w.pane) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${fit}),${add(`IFCPROPERTYSET(${id()},$,'Pset_WindowPanelProperties',$,(${add(`IFCPROPERTYENUMERATEDVALUE('OperationType',$,(IFCLABEL('${w.pane}')),$)`)}))`)})`);
     }
   }
   for (const f of floors) {
