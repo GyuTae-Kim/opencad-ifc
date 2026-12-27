@@ -33,6 +33,8 @@ import type { ThermSet } from './thermbook';
 import type { ThermsFound } from './thermjobs';
 import type { FallSet } from './fallbook';
 import type { FallsFound, FallSite } from './falljobs';
+import type { RoomDewSet } from './roomdewbook';
+import type { RoomDewFound } from './roomdewjobs';
 import type { WheelSet } from './wheelbook';
 import type { WheelsFound, WheelSite } from './wheeljobs';
 import type { RainSet } from './rainbook';
@@ -235,6 +237,10 @@ export class Counted {
   thermSet?: ThermSet | undefined;
   private chilling: ThermsFound | null = null;
   private losing: LossParts | null = null;
+  /** 방의 면마다 켜와 자리까지 잰 것(117차 — 방마다의 결로) */
+  private tracing: LossParts | null = null;
+  /** 틀에 든 방마다의 결로의 값(117차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  roomDewSet?: RoomDewSet | undefined;
   /** 틀에 든 열손실의 값들과 방마다의 온도와 환기 횟수(107차). 없으면 이 브라우저에 기억해 둔 것이다 */
   /** 틀에 든 결로의 값(113차) */
   dewSet?: DewSet | undefined;
@@ -339,6 +345,13 @@ export class Counted {
     const [{ dewsOf }, { readDew }] = await Promise.all([import('./dewjobs'), import('./dewbook')]);
     const therms = await this.therms(stopped);
     return therms && dewsOf(this.host, therms, this.dewSet ?? readDew());
+  }
+  /** 방마다의 결로(117차). 값만 바뀌면 다시 재지 않는다. 땅의 높이가 바뀌면 다시 잰다 */
+  async roomDews(stopped: () => boolean): Promise<RoomDewFound | null> {
+    const [{ roomDewsOf }, { lossParts }, { readRoomDew }, { readDew }, { readTherm }] = await Promise.all([import('./roomdewjobs'), import('./lossjobs'), import('./roomdewbook'), import('./dewbook'), import('./thermbook')]);
+    const therm = this.thermSet ?? readTherm();
+    if (!this.tracing || this.tracing.therm.set.ground !== therm.ground) this.tracing = await lossParts(stopped, this, true);
+    return !this.tracing || stopped() ? null : roomDewsOf(this.host, this.tracing, this.roomDewSet ?? readRoomDew(), this.dewSet ?? readDew(), therm);
   }
   /** 지붕과 바깥 바닥의 물매와 고이는 자리(114차). 틈과 함께 볼 방이 바뀔 때만 다시 잰다 */
   async rains(stopped: () => boolean): Promise<RainsFound | null> {

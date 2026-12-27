@@ -8,6 +8,7 @@
  * - 아무것도 마주하지 않은 자리: 폭이 0.65 m가 안 되면 직각으로 닿은 벽의 끝이나 위층 벽의 밑이다. 세지 않고 넓이만 준다. 더 넓으면 방으로 적히지 않은 데라 무엇에 닿는지 모른다
  * - 방 사이의 켜는 그 사이를 곧게 지나며 만난 부재들이다. 곁의 부재의 꼭짓점에서 나눠 자리마다 본다. 부재가 하나도 없으면 트인 데다
  * - 결정(2026-12-27): 마주한 벽면 1.2 m · 위아래의 방 1.5 m · 바깥쪽 면 1.5 m 안 · 10°까지 어긋난 면 · 0.65 m는 스스로 정했다
+ * - trace를 켜면(117차 — 방마다의 결로) 바깥쪽 면에도 방에서 밖으로 지나는 부재들을 재고, 방과 바깥의 면마다 켜의 갈래마다 어디를 보는지와 자리를 함께 준다. 답의 넓이는 같다
  * - 일의 양: 방의 면의 수 × 그 곁의 면의 수. 마주한 짝마다 도형 한 번과, 나눈 조각마다 곁의 부재의 삼각형의 수. 바깥쪽 면은 온 외벽이 한 갈래라, 방의 면마다 거기 걸친 삼각형만 추린다
  */
 import { triangulateRegion } from '../ifc/geom/mesh';
@@ -43,9 +44,15 @@ export interface LossHole {
   h: number;
   outer: boolean;
 }
+/** 면의 자리(trace일 때): 방에서 밖을 보는 방향과, 위에서 본 벽면의 토막들이나 바닥 · 천장의 둘레 */
+export interface LossPlace {
+  n: V3;
+  runs: [P2, P2][];
+  flat: Segs;
+}
 /** 면 하나: 어디를 보는지, 무엇에 닿는지, 넓이 */
-export type LossFace = { way: 'wall' | 'up' | 'down'; area: number } & (
-  | { to: 'skin'; skin: number }
+export type LossFace = { way: 'wall' | 'up' | 'down'; area: number; place?: LossPlace } & (
+  | { to: 'skin'; skin: number; /** trace일 때: 방에서 밖으로 지나는 부재들과 공기층(음수) */ stack?: number[] }
   /** 창과 문. room이 없으면 바깥에 닿은 것, share는 그 창에서 이 방의 몫 */
   | { to: 'hole'; hole: number; room?: number; share: number }
   /** 옆방. stack은 이 방 쪽부터 지나는 부재들과 공기층(음수). 비었으면 트인 것 */
@@ -68,6 +75,7 @@ export interface LossSite {
   holes: readonly LossHole[];
   bodies: readonly ThermBody[];
   seams?: readonly SeamIn[];
+  trace?: true;
 }
 
 /** 벽으로 보는 면의 법선의 z(roomgauge.ts와 같다) */
@@ -221,7 +229,7 @@ function trianglesIn(loops: Loops): P2[][] {
   return Array.from({ length: Math.floor(t.length / 3) }, (_, i) => [pts[t[i * 3]!]!, pts[t[i * 3 + 1]!]!, pts[t[i * 3 + 2]!]!]);
 }
 
-export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [] }: LossSite): Paced<LossShape[] | null> {
+export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [], trace }: LossSite): Paced<LossShape[] | null> {
   const rays = new Rays(bodies);
   const out: LossShape[] = [];
   const sides: Side[] = [];
@@ -282,8 +290,8 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [] }: LossSite
     return areaOf(segs) < 0 ? segsOf([0, 3, 2, 1].flatMap((i) => [ring[i * 2]!, ring[i * 2 + 1]!])) : segs;
   };
   /** 두 면 사이를 지나는 부재가 자리마다 같게 나눠, 켜마다의 넓이를 */
-  const layered = function* (s: Side, region: Segs, deep: number): Paced<Map<string, { stack: number[]; area: number }>> {
-    const found = new Map<string, { stack: number[]; area: number }>();
+  const layered = function* (s: Side, region: Segs, deep: number): Paced<Map<string, { stack: number[]; area: number; parts: P2[][] }>> {
+    const found = new Map<string, { stack: number[]; area: number; parts: P2[][] }>();
     const [x0, y0, x1, y1] = boxOf(region);
     const reach = deep + 2 * SUNK;
     const ends = [x0, x1].flatMap((a) => [y0, y1].flatMap((b) => [0 - SUNK, reach].map((d) => spotOn(s, a, b, d))));
@@ -313,12 +321,27 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [] }: LossSite
           end = to;
         }
         const key = stack.map((v) => (v < 0 ? v.toFixed(3) : v)).join();
-        const own = found.get(key) ?? { stack, area: 0 };
+        const own = found.get(key) ?? { stack, area: 0, parts: [] };
         found.set(key, own);
         own.area += sizeOf(r);
+        if (trace) own.parts.push(r);
       }
     }
     return found;
+  };
+
+  /** 면 s의 조각들의 자리. other면 마주한 면에서 본 것 */
+  const placed = (s: Side, parts: readonly P2[][], other?: Side): { place?: LossPlace } => {
+    if (!trace) return {};
+    const own = other ?? s;
+    if (s.way !== 'wall') return { place: { n: own.n, runs: [], flat: parts.flatMap((r) => segsOf(sizeOf(r) && r.reduce((v, [x, y], i) => ((q) => v + x * q[1] - q[0] * y)(r[(i + 1) % r.length]!), 0) < 0 ? [...r].reverse().flat() : r.flat())) } };
+    const spans = parts.map((r): P2 => [least(r.map((p) => p[0])), most(r.map((p) => p[0]))]).sort((a, b) => a[0] - b[0]).reduce<P2[]>((l, [a, b]) => ((last) => (last && a <= last[1] + 1e-3 ? ((last[1] = Math.max(last[1], b)), l) : [...l, [a, b]]))(l.at(-1)), []);
+    const z = (own.box[1] + own.box[3]) / 2;
+    const on = (a: number): P2 => {
+      const p = spotOn(s, a, (s.box[1] + s.box[3]) / 2, 0);
+      return other ? ((q): P2 => [q[0], q[1]])(spotOn(other, p[0] * other.u[0] + p[1] * other.u[1], z, 0)) : [p[0], p[1]];
+    };
+    return { place: { n: own.n, runs: spans.map(([a, b]): [P2, P2] => [on(a), on(b)]), flat: [] } };
   };
 
   // ───────── 방과 방 ─────────
@@ -369,9 +392,9 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [] }: LossSite
             wall = off;
           }
           if (Math.abs(areaOf(wall)) < LEAST) return true;
-          for (const { stack, area } of (yield* layered(s, wall, Math.max(0, d))).values()) {
-            out[s.room]!.faces.push({ way: s.way, area, to: 'room', room: t.room, stack });
-            out[t.room]!.faces.push({ way: t.way, area, to: 'room', room: s.room, stack: [...stack].reverse() });
+          for (const { stack, area, parts } of (yield* layered(s, wall, Math.max(0, d))).values()) {
+            out[s.room]!.faces.push({ way: s.way, area, to: 'room', room: t.room, stack, ...placed(s, parts) });
+            out[t.room]!.faces.push({ way: t.way, area, to: 'room', room: s.room, stack: [...stack].reverse(), ...placed(s, parts, t) });
           }
           return true;
         },
@@ -379,7 +402,7 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [] }: LossSite
     }
 
   // ───────── 바깥 ─────────
-  const claim = (s: Side, d: number, shape: Segs, tell: (area: number) => LossFace): void => void jobs.push({
+  const claim = (s: Side, d: number, shape: Segs, tell: (area: number) => LossFace, deep = 0): void => void jobs.push({
     d,
     run: function* () {
       const region = yield* outlineOf([s.segs, shape, s.taken], (has) => has(0) && has(1) && !has(2));
@@ -387,7 +410,8 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [] }: LossSite
       const area = Math.abs(areaOf(region)) * s.by;
       if (area < LEAST) return true;
       put(s.taken, region);
-      out[s.room]!.faces.push(tell(area));
+      if (trace && deep > 0) for (const x of (yield* layered(s, region, deep)).values()) out[s.room]!.faces.push({ ...(tell(x.area * s.by) as LossFace & { to: 'skin' }), stack: x.stack, ...placed(s, x.parts) });
+      else out[s.room]!.faces.push(tell(area));
       return true;
     },
   });
@@ -406,7 +430,7 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [] }: LossSite
         const z = heightAt(s, zOf(s));
         // 지붕은 그 방의 꼭대기를 담은 층의 것만: 위층에 방이 적히지 않았으면 위층의 지붕을 이 방의 것으로 보지 않는다
         if (part === 'roof' ? high < z - 0.3 || level > z - LOW : low > z + SUNK || high < z - SKIN) continue;
-        claim(s, part === 'roof' ? Math.max(0, low - z) : z - high, shadowIn(P, own), (area) => ({ way: s.way, area, to: 'skin', skin }));
+        claim(s, part === 'roof' ? Math.max(0, low - z) : z - high, shadowIn(P, own), (area) => ({ way: s.way, area, to: 'skin', skin }), Math.max(1e-3, part === 'roof' ? high - z : z - low));
       }
       continue;
     }
@@ -425,7 +449,7 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [] }: LossSite
         const d = part === 'glass' ? least(far) : (least(far) + most(far)) / 2;
         if (part === 'glass' ? d < 0 - SUNK || most(far) > SKIN : d < 0 - SUNK || d > SKIN) continue;
         const shape = flatOf(P, own, s.u);
-        if (shape.length) claim(s, d, shape, (area) => ({ way: s.way, area, to: 'skin', skin }));
+        if (shape.length) claim(s, d, shape, (area) => ({ way: s.way, area, to: 'skin', skin }), part === 'glass' ? 0 : Math.max(1e-3, most(far)));
       }
     }
   }

@@ -185,6 +185,50 @@
   color: var(--danger);
   font-weight: 600;
 }
+/* 방마다의 결로(117차 — roomdewdlg.ts): 방의 조건을 넣는 표와, 줄 밑에 열리는 켜의 그림 */
+.sheet-dlg .dew-rooms {
+  width: 100%;
+  min-height: 7em;
+  tab-size: 12;
+  resize: vertical;
+}
+.sheet-dlg .groups .field.tall {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.sheet-dlg .dew-figure {
+  margin: 4px 0;
+}
+.sheet-dlg .dew-picture {
+  display: block;
+  width: 100%;
+  max-width: 460px;
+  height: auto;
+  color: var(--text);
+}
+.sheet-dlg .dew-picture text {
+  font-size: 11px;
+  fill: currentColor;
+}
+.sheet-dlg .dew-picture .edge {
+  stroke: currentColor;
+  stroke-opacity: 0.45;
+}
+.sheet-dlg .dew-picture path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+}
+.sheet-dlg .dew-picture .warm {
+  stroke-width: 2.6;
+}
+.sheet-dlg .dew-picture .dew {
+  stroke-dasharray: 5 3;
+}
+.sheet-dlg .dew-picture .wet {
+  fill: var(--danger);
+}
 /* 설계 점검의 한계(97차 — checkdlg.ts): 점검 · 방의 이름 · 값 · 빼기가 한 줄, 좁은 화면에서는 두 줄 */
 .sheet-dlg .check-rules {
   display: grid;

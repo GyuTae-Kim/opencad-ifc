@@ -4,6 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { LOSS_PEN } from '../../src/app/losssheet';
+import { Cover } from '../../src/app/planarea';
 import { toEnd } from '../../src/app/plancut';
 import { compareTable } from '../../src/app/revise';
 import type { Revision } from '../../src/app/revision';
@@ -146,6 +147,65 @@ it('형상이 없는 벽이 있는 층은 갈 수 있다고 하지 않는다. �
     return board.rooms.map(({ room, seen }) => [room.number, board.tables()[0]!.rows[0]![2], board.why(seen)].filter(Boolean).join(' '));
   };
   expect([await read([], SET), await read([{ cls: 'WALL', storey: 0, name: '빈 벽' }], SET), await read([], { ...SET, swing: true, turn: 1.6 }), await read([], { ...SET, swing: true, turn: 0.7 })]).toEqual([['101 갈 수 있음'], ['101 모름 이 층에 형상이 없는 벽이나 기둥이 있음'], ['101 모름 문이 어느 쪽으로 열리는지 적히지 않음'], ['101 갈 수 있음']]);
+});
+
+describe('긴 몸과 문의 옆과 연 문짝(117차)', () => {
+  /** 폭 1000의 두 복도가 직각으로 꺾여 방 B로 가는 집. 지날 수 있는 가장 긴 폭 700의 몸은 모든 각에서 c·cos + d·sin − L·sin·cos ≥ W인 1428이다 */
+  const bent = (): ThermItem[] => [
+    T('SLAB', box(-5000, -5000, 20000, 18000), -200, 200), T('WALL', box(-200, -200, 3400, 200), 0, 2700), T('WALL', box(-200, 0, 200, 1200), 0, 2700, { holes: [door('E', box(-200, 50, 200, 900), { op: 'SLIDING_TO_LEFT' })] }),
+    T('WALL', box(0, 1000, 2000, 200), 0, 2700), T('WALL', box(3000, 0, 200, 4000), 0, 2700), T('WALL', box(1800, 1200, 200, 2800), 0, 2700),
+    T('WALL', box(0, 3800, 1800, 200), 0, 2700), T('WALL', box(3200, 3800, 1800, 200), 0, 2700), T('WALL', box(-200, 3800, 200, 3200), 0, 2700), T('WALL', box(5000, 3800, 200, 3200), 0, 2700), T('WALL', box(-200, 7000, 5400, 200), 0, 2700),
+    T('SPACE', box(0, 4000, 5000, 3000), 0, 2700, { name: 'B' }),
+  ];
+  it('몸의 길이를 넣으면 원으로는 가는 모퉁이도 돌지 못하는 것으로 보고, 지나는 길이를 말한다. 짧으면 지난다', async () => {
+    const own = await siteOf(bent());
+    const set = { ...SET, turn: 1, less: 0 };
+    const [none, short, long] = [await solve(own, set), await solve(own, { ...set, long: 1.1 }), await solve(own, { ...set, long: 1.8 })];
+    expect([none, short, long].map((f) => f.solved!.rooms[0]!.state)).toEqual(['yes', 'yes', 'no']);
+    const [bar] = long.solved!.bars;
+    expect([bar!.kind, bar!.need, bar!.has > 1.375 && bar!.has <= 1.428]).toEqual(['corner', 1.8, true]);
+    const board = boardOf(own, long);
+    // 길이로 막힌 방의 바닥은 닿는 바닥으로 칠하지 않는다(원으로는 닿는다)
+    const [x, y] = own.site.world.rooms[0]!.segs.reduce(([p, q], v, i) => (i % 2 ? [p, q + (v * 2) / own.site.world.rooms[0]!.segs.length] : [p + (v * 2) / own.site.world.rooms[0]!.segs.length, q]), [0, 0]);
+    expect([short, long].map((f) => f.solved!.floors.some((l) => new Cover(l.reach).has(x!, y!)))).toEqual([true, false]);
+    expect([board.told(bar!), board.why(board.rooms[0]!.seen), board.notes().some((l) => l.startsWith('몸의 길이 1800 mm'))]).toEqual([`여기를 지나는 몸의 길이는 적어도 ${Math.round(bar!.has * 1e3)} mm · 넣은 값 1800 mm`, '이것만 고치면 됨', true]);
+  });
+  it('돌린 피트 파일에서도 긴 몸이 폭이 꼭 맞는 경사로 둘과 그 사이의 짧은 참을 건넌다', async () => {
+    const ramp = (x: number, z: number): ThermItem => ({ cls: 'RAMP', storey: 0, ring: [], side: { ring: [[x, z], [x + 3000, z + 300], [x + 3000, z + 100], [x, z - 200]], from: 0, to: 700 }, name: '경사로' });
+    const own = await siteOf([
+      T('SLAB', box(-200, -200, 4200, 4400), -200, 200), ramp(4000, 0), T('SLAB', box(7000, 0, 700, 700), 100, 200), ramp(7700, 300), T('SLAB', box(10700, -200, 4200, 4400), 400, 200),
+      T('WALL', box(4000, -200, 6700, 200), 0, 3300), T('WALL', box(4000, 700, 6700, 200), 0, 3300), T('WALL', box(-200, -200, 4200, 200), 0, 2700, { holes: [door('E', box(1500, -200, 1000, 200), { op: 'SLIDING_TO_LEFT' })] }),
+      T('SPACE', box(0, 0, 4000, 4000), 0, 2700, { name: 'A' }), T('SPACE', box(10700, 0, 4000, 4000), 600, 2700, { name: 'B' }),
+    ], { turn: 17, unit: 'ft', at: [350_000, 120_000, 30_000] });
+    const found = await solve(own, { ...SET, less: 0, slope: 0.11, long: 1.8 });
+    expect(found.solved!.rooms.map((r) => r.state)).toEqual(['yes', 'yes']);
+  });
+  /** 집을 두른 마당 위에, 방으로 적히지 않은 복도(폭 1500)의 북쪽에 방 R. 문 D는 방 쪽으로 열린다. more는 방 안의 물건 */
+  const hall = (e: number, op: string | undefined, more: ThermItem[] = [], opens: 'in' | 'out' = 'in'): ThermItem[] => [
+    T('SLAB', box(-5000, -8000, 18000, 20000), -200, 200), T('WALL', box(-200, 0, 200, 1500), 0, 2700, { holes: [door('E', box(-200, 200, 200, e), { op: 'SLIDING_TO_LEFT' })] }), T('WALL', box(-200, -200, 8400, 200), 0, 2700, opens === 'out' ? { holes: [door('D', box(3000, -200, 900, 200), op ? { op } : {})] } : {}), T('WALL', box(8000, 0, 200, 1500), 0, 2700),
+    T('WALL', box(-200, 1500, 8400, 200), 0, 2700, opens === 'in' ? { holes: [door('D', box(3000, 1500, 900, 200), op ? { op } : {}), door('F', box(6500, 1500, 900, 200), { op: 'SLIDING_TO_LEFT' })] } : { holes: [door('F', box(6500, 1500, 900, 200), { op: 'SLIDING_TO_LEFT' })] }),
+    T('WALL', box(-200, 1700, 200, 3000), 0, 2700), T('WALL', box(8000, 1700, 200, 3000), 0, 2700), T('WALL', box(5500, 1700, 200, 3000), 0, 2700), T('WALL', box(-200, 4700, 8400, 200), 0, 2700), T('SPACE', box(0, 1700, 5500, 3000), 0, 2700, { name: 'R' }), T('SPACE', box(5700, 1700, 2300, 3000), 0, 2700, { name: 'S' }),
+    ...(opens === 'out' ? [T('WALL', box(1000, -3400, 200, 3200), 0, 2700), T('WALL', box(6000, -3400, 200, 3200), 0, 2700), T('WALL', box(1000, -3600, 5200, 200), 0, 2700), T('SPACE', box(1200, -3400, 4800, 3200), 0, 2700, { name: 'Q' })] : []), ...more,
+  ];
+  it('당기는 쪽의 손잡이 옆이 넣은 폭만큼 비지 않으면 그 문은 막는 것이다. 여는 쪽을 모르면 모른다고 하고, 양쪽으로 열리면 보지 않는다', async () => {
+    const pillar = [T('COLUMN', box(4300, 1800, 300, 300), 0, 2700)];
+    const set = { ...SET, turn: 1, side: 0.6, front: 1.2 };
+    const lines = async (op: string | undefined): Promise<string[]> => {
+      const own = await siteOf(hall(1000, op, pillar));
+      return told(boardOf(own, await solve(own, set)));
+    };
+    expect([await lines('SINGLE_SWING_LEFT'), await lines('SINGLE_SWING_RIGHT'), await lines('DOUBLE_SWING_LEFT'), await lines(undefined)]).toEqual([['R 갈 수 없음 문 옆의 자리 400', 'S 갈 수 있음'], ['R 갈 수 있음', 'S 갈 수 있음'], ['R 갈 수 있음', 'S 갈 수 있음'], ['R 모름', 'S 갈 수 있음']]);
+  });
+  it('복도로 열어 둔 문짝이 남기는 폭과 그동안 갈 수 없는 방을 말한다. 그 문으로만 가는 방은 세지 않는다', async () => {
+    const own = await siteOf(hall(1000, 'SINGLE_SWING_LEFT', [], 'out'));
+    const board = boardOf(own, await solve(own));
+    expect([told(board), board.leaves.map((l) => [board.door(l.id), Math.round(l.gap! * 1e3), l.rooms.map((r) => r.number)])]).toEqual([['Q 갈 수 있음', 'R 갈 수 없음', 'S 갈 수 있음'], [['D2 D', 600, ['S']]]]);
+    expect([board.tables().at(-1)!.rows, board.csv().at(-1)![0]]).toEqual([[['D2 D', '1층', '600 mm', 'S']], '열어 두면 길을 막는 문']);
+  });
+  it('마당이 집을 두르고 들어가는 문이 방이 아닌 데로 열려도, 좁은 문의 안쪽에서 시작하지 않는다', async () => {
+    const own = await siteOf(hall(700, 'SLIDING_TO_LEFT'));
+    expect(told(boardOf(own, await solve(own)))).toEqual(['R 갈 수 없음 문의 폭 650', 'S 갈 수 없음 문의 폭 650']);
+  });
 });
 
 it('문을 연 폭은 넓은 한 짝에서 뺄 값을 뺀 것이고, 붙박이 짝은 열리지 않는다. 물매는 1/12로도 읽는다', () => {

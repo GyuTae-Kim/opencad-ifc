@@ -57,18 +57,18 @@ export function dewsMade(found: DewsFound | null, unit: ModelIndexData['lengthUn
 /** 도면 묶음에 넣을 표 */
 export const dewBound = async (counted: Counted, unit: ModelIndexData['lengthUnit'], stopped: () => boolean): Promise<Dews | { why: string }> => dewsMade(await counted.dews(stopped), unit);
 
-/** 값을 넣는 칸들. 고칠 때마다 다시 셈한다 */
-class DewDesk {
+/** 값을 넣는 칸들. 고칠 때마다 다시 셈한다. outer면 밖의 온도와 습도만 묻는다(방의 것은 따로 넣는다 — roomdewdlg.ts) */
+export class DewDesk {
   readonly el = h('div', {});
   private readonly told = h('p', { class: 'note', role: 'status' });
   private readonly stuffs = h('div', { class: 'mold-list' });
   private readonly films = h('div', { class: 'mold-list' });
-  constructor(private readonly parts: readonly DewPart[], private readonly file: DewsFound['therms']['parts'], private readonly set: DewSet, private readonly therm: ThermSet, private readonly solve: () => void, paint?: () => void) {
+  constructor(private readonly parts: readonly Pick<DewPart, 'layers'>[], private readonly file: Pick<DewsFound['therms']['parts'], 'damp' | 'known'>, private readonly set: DewSet, private readonly therm: ThermSet, private readonly solve: () => void, paint?: () => void, outer = false) {
     const iso = h('button', { type: 'button', class: 'mini' }, 'EN ISO 6946의 값 쓰기');
     iso.addEventListener('click', () => ((therm.film = { ...therm.film, ...ISO_FILMS }), this.drawFilms(), this.keep()));
     const show = h('button', { type: 'button', class: 'mini' }, '맺히는 데를 모형에 칠해 보기');
     show.addEventListener('click', () => paint?.());
-    const airs = AIRS.map((k) => this.text(h('span', {}, AIR_WORDS[k]), airText(set[k]), AIR_UNITS[k], (v) => {
+    const airs = AIRS.filter((k) => !outer || k.startsWith('out')).map((k) => this.text(h('span', {}, AIR_WORDS[k]), airText(set[k]), AIR_UNITS[k], (v) => {
       if (!v) return void delete set[k];
       const got = airsIn(k, v);
       if (!Array.isArray(got)) return got.why === 'number' ? '수로 넣어 주세요' : got.why === 'range' ? (k.endsWith('H') ? '습도는 0에서 100까지입니다' : '온도는 −60에서 60까지입니다') : `수 하나나 열두 수를 넣어 주세요(지금 ${fmtCount(got.count)}개)`;
@@ -76,7 +76,7 @@ class DewDesk {
       return undefined;
     }));
     this.el.append(
-      h('details', { class: 'groups', open: '' }, h('summary', {}, '안과 밖의 온도와 습도'), h('p', { class: 'hint' }, '수 하나를 넣으면 그 한 때를, 1월부터의 열두 수를 빈칸으로 나눠 넣으면 달마다 셈합니다. 표 계산에서 한 줄을 붙여 넣어도 됩니다. 앱은 지역의 기후를 적지 않습니다.'), ...airs),
+      h('details', { class: 'groups', open: '' }, h('summary', {}, outer ? '밖의 온도와 습도' : '안과 밖의 온도와 습도'), h('p', { class: 'hint' }, '수 하나를 넣으면 그 한 때를, 1월부터의 열두 수를 빈칸으로 나눠 넣으면 달마다 셈합니다. 표 계산에서 한 줄을 붙여 넣어도 됩니다. 앱은 지역의 기후를 적지 않습니다.'), ...airs),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '재료의 값'), h('p', { class: 'hint' }, 'μ는 공기의 몇 배로 습기를 막는지이고, 방습지처럼 얇은 것은 켜 하나의 sd(m)를 넣습니다. 둘 다 넣으면 sd가 앞섭니다. 파일에 적힌 값은 흐리게 보입니다. 앱은 재료의 이름으로 값을 짐작하지 않습니다.'), this.stuffs),
       h('details', { class: 'groups', ...(therm.film ? {} : { open: '' }) }, h('summary', {}, '표면과 공기층'), h('p', { class: 'hint' }, iso, ' ', '열전도율과 열저항은 「열관류율 표 저장」의 것과 하나입니다. 공기층은 바람이 지나지 않을 때의 값입니다.'), this.films),
       this.told,

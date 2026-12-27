@@ -25,6 +25,8 @@ export interface Climate {
   hi: number;
   te: number;
   he: number;
+  /** 이 때의 바깥쪽과 안쪽의 표면 열저항(117차): 바닥판은 열이 가는 쪽이 달마다 바뀐다. 없으면 부위의 것 */
+  films?: readonly [number, number];
 }
 
 const real = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);

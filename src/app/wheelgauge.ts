@@ -1,7 +1,10 @@
 /**
  * 바퀴로 갈 수 있는 길을 찾는 셈(116차, 순수 — DOM 없음). 무엇을 모으는지는 wheeljobs.ts, 넣은 값은 wheelbook.ts, 표와 그림은 wheelsheet.ts. 좌표는 장면의 m.
  *
- * - 바퀴 달린 것을 위에서 본 원으로 본다: 지름이 넣은 폭이다. 원의 가운데가 갈 수 있는 자리는 바닥에서 막는 것과 바닥의 끝을 반지름만큼 뗀 데다. 그 자리의 덩어리들이 이어졌는지로 갈 수 있는지를 안다. 몸이 긴 것이 모퉁이를 도는 것은 돌 자리로만 본다
+ * - 바퀴 달린 것을 위에서 본 원으로 본다: 지름이 넣은 폭이다. 원의 가운데가 갈 수 있는 자리는 바닥에서 막는 것과 바닥의 끝을 반지름만큼 뗀 데다. 그 자리의 덩어리들이 이어졌는지로 갈 수 있는지를 안다
+ * - 몸의 길이를 넣으면(117차) 원이 가 본 자리에서 긴 네모가 모퉁이와 문을 도는지를 wheelturn.ts가 다시 본다. 원으로 막힌 방은 그것을 고친 뒤에 길이로 다시 봐야 한다고만 한다
+ * - 문을 여는 데 드는 옆자리(117차): 폭과 깊이를 넣으면, 여닫이를 당기는 쪽의 손잡이 옆이 그만큼 비었는지 본다. 모자라면 그 문은 열지 못하는 것이다. 들어가고 나와야 하니 어느 쪽에서 당기든 본다. 양쪽으로 열리는 문과 미닫이에는 들지 않는다. 어느 쪽으로 열리는지 모르는 문은 네 가지 가운데 하나라도 모자라면 모른다고 한다
+ * - 열어 둔 문짝(117차): 여닫이마다 직각으로 열어 두었을 때 원이 지나지 못하게 되는 방과, 문짝의 끝에서 맞은편까지 남는 폭. 그 문으로만 가는 방은 적지 않는다
  * - 바닥은 그려진 윗면이다(바닥판 · 마감 · 경사로). 두 면이 맞닿은 데의 높이 차가 넣은 턱까지면 넘어가고, 넘으면 거기는 벽과 같다. 면과 면 사이의 틈은 30 mm까지만 이어진 것으로 본다. 기운 면은 넣은 물매까지만 간다. 계단(IfcStair)의 단은 단의 높이와 상관없이 바퀴가 가는 바닥이 아니다
  * - 막는 것은 바닥에서 넣은 턱보다 높이 솟은 것과 1.8 m 아래에 있는 모든 것이다. 기운 면에서는 그 면에서 잰 높이다
  * - 문: 개구부의 폭에서 넣은 값(문틀과 문짝의 두께)을 뺀 폭이 비었다. 두 짝이면 넓은 한 짝만 연 것으로 보고, 고르면 두 짝을 다 연 것으로 본다. 개구부의 밑이나 문틀의 밑틀이 바닥보다 높으면 그것도 턱이다. 회전문은 지나지 않는다.
@@ -19,10 +22,11 @@ import { hullOf, soup } from './ductgauge';
 import { Print } from './firegauge';
 import { areaOf, Cover, loopsIn, Mass, outlineOf, segsOf, type Loops, type Segs } from './planarea';
 import type { CutElement, Paced } from './plancut';
-import { boxOf, Near, Seats, type Box } from './shelf';
+import { boxOf, Seats, type Box } from './shelf';
 import { printOf } from './walkjobs';
 import { necksIn, Sight } from './walkmath';
 import { slab } from './walksolve';
+import { gaugeTurns, go, inset, pointIn, type TurnDoor } from './wheelturn';
 
 export type P2 = [number, number];
 export type P3 = [number, number, number];
@@ -92,6 +96,12 @@ export interface WheelRule {
   pair?: true | undefined;
   swing?: true | undefined;
   base?: true | undefined;
+  /** 몸의 길이(117차). 없으면 원으로만 본다. flat이면 여닫이가 벽에 붙을 때까지 열린다 */
+  long?: number | undefined;
+  flat?: true | undefined;
+  /** 여닫이를 당길 때 손잡이 옆에 비어야 하는 폭과 벽에서의 깊이(117차). 둘 다 있을 때만 본다 */
+  side?: number | undefined;
+  front?: number | undefined;
   /** 들어가는 문과 타는 엘리베이터 */
   from: ReadonlySet<ExpressId>;
   lifts: ReadonlySet<ExpressId>;
@@ -99,9 +109,9 @@ export interface WheelRule {
 
 export type WheelState = 'yes' | 'door' | 'no' | 'unknown';
 /** 모르는 까닭: 바닥이 그려지지 않음 · 형상이 없는 벽이 있음 · 문이 어느 쪽으로 열리는지 모름 · 도형을 셈하지 못함 */
-export type WheelWhy = 'floor' | 'blind' | 'swing' | 'math' | /** 이어진 데가 없음: 다른 층이거나 문이 없음 */ 'apart';
-/** 막는 것: 문의 폭 · 문의 밑틀 · 회전문 · 바닥의 턱 · 좁은 데 · 경사로의 물매 · 경사로의 폭 */
-export type BarKind = 'door' | 'sill' | 'spin' | 'step' | 'neck' | 'slope' | 'ramp';
+export type WheelWhy = 'floor' | 'blind' | 'swing' | 'math' | /** 이어진 데가 없음: 다른 층이거나 문이 없음 */ 'apart' | /** 들어가는 문의 밖에 긴 몸을 놓을 자리가 없음 */ 'start' | /** 방에 긴 몸을 놓을 자리가 없음 */ 'fit';
+/** 막는 것: 문의 폭 · 문의 밑틀 · 회전문 · 바닥의 턱 · 좁은 데 · 경사로의 물매 · 경사로의 폭 · 문 옆의 자리 · 긴 몸이 돌지 못하는 모퉁이(has는 지날 수 있는 가장 긴 몸) */
+export type BarKind = 'door' | 'sill' | 'spin' | 'step' | 'neck' | 'slope' | 'ramp' | 'beside' | 'corner';
 export interface WheelBar {
   kind: BarKind;
   line: [P3, P3];
@@ -123,6 +133,15 @@ export interface WheelSeen {
   turn?: number;
   /** 갈 수 있는 방에서 닿지 못하는 바닥의 넓이(m² — 0.5 m²가 넘을 때만) */
   lost?: number;
+  /** 폭으로 막힌 방: 막는 것을 고친 뒤에 몸의 길이로 다시 봐야 한다 */
+  later?: true;
+}
+/** 직각으로 열어 두면 길을 막는 문짝: 경첩에서 끝까지의 선, 맞은편까지 남는 폭, 그동안 갈 수 없는 방들(rooms의 차례) */
+export interface WheelLeaf {
+  id: ExpressId;
+  line: [P3, P3];
+  gap?: number;
+  rooms: number[];
 }
 /** 그림에 그릴 한 바닥: 높이, 바퀴가 닿는 바닥, 막는 것 */
 export interface WheelFloor {
@@ -139,6 +158,8 @@ export interface WheelSolved {
   small: ExpressId[];
   /** 땅이나 바닥이 그려지지 않아 밖의 높이를 모르는 들어가는 문 */
   level: ExpressId[];
+  /** 열어 두면 길을 막는 문짝들 */
+  leaves: WheelLeaf[];
 }
 
 const HEAD = 1.8;
@@ -146,16 +167,15 @@ const HEAD = 1.8;
 const JOINT = 0.03;
 const TALL = 0.6;
 const HAIR = 5e-4;
+/** 맞닿은 판의 저쪽에서 가운데를 볼 거리들 */
+const FARS = [JOINT + 2e-3, 1.5e-3] as const;
 /** 넘지 못하는 턱을 막는 띠의 반폭 */
 const SLIT = 2e-3;
 /** 문의 옆에서 바닥을 찾아보는 거리들, 엘리베이터에서 층의 바닥까지 */
 const PROBE = [0.05, 0.15, 0.3, 0.5] as const;
 const DOCK = 0.6;
-/** 둥근 귀를 나누는 각 */
-const ARC = Math.PI / 32;
 
 const dot = (a: Readonly<P2>, b: Readonly<P2>): number => a[0] * b[0] + a[1] * b[1];
-const go = (o: Readonly<P2>, a: Readonly<P2>, s: number, b: Readonly<P2> = a, t = 0): P2 => [o[0] + a[0] * s + b[0] * t, o[1] + a[1] * s + b[1] * t];
 const grown = ([x0, y0, x1, y1]: Box, by: number): Box => [x0 - by, y0 - by, x1 + by, y1 + by];
 const all = (loops: Loops): Segs => loops.reduce<Segs>((l, p) => segsOf(p, l), []);
 const pour = (to: Segs, from: Segs): void => {
@@ -172,45 +192,6 @@ const wound = (p: readonly number[]): Segs => segsOf(areaOf(segsOf(p)) > 0 ? p :
 function minus(from: readonly P2[], off: readonly P2[]): P2[] {
   return off.reduce<P2[]>((l, [a, b]) => l.flatMap(([p, q]): P2[] => (b <= p || a >= q ? [[p, q]] : [...(a > p ? [[p, a] as P2] : []), ...(b < q ? [[b, q] as P2] : [])])), from.map(([p, q]): P2 => [p, q]));
 }
-/** 도형의 안쪽 점 하나 */
-function pointIn(cover: Cover, loops: Loops): P2 | null {
-  for (const by of [1e-3, 2e-4, 5e-5]) for (const l of loops) for (let i = 0; i < l.length; i += 2) for (let k = 0; k < 8; k++) {
-    const [x, y] = [l[i]! + Math.cos((k * Math.PI) / 4 + 0.2) * by, l[i + 1]! + Math.sin((k * Math.PI) / 4 + 0.2) * by];
-    if (cover.has(x, y)) return [x, y];
-  }
-  return null;
-}
-
-/** 도형에서 d만큼 뗀 것. 튀어나온 귀는 둥글게(원의 밖에 그린 여러모꼴이라 0.12%까지 더 뗀다) */
-export function* inset(floor: Segs, d: number): Paced<Segs | null> {
-  const loops = loopsIn(floor);
-  const band: Segs = [];
-  const near = new Near(floor);
-  for (const p of loops) {
-    const n = p.length / 2;
-    const at = (i: number): P2 => [p[((i + n) % n) * 2]!, p[((i + n) % n) * 2 + 1]!];
-    const side = (i: number): P2 => ((a, b) => ((l) => [(a[1] - b[1]) / l, (b[0] - a[0]) / l] as P2)(Math.hypot(b[0] - a[0], b[1] - a[1]) || 1))(at(i), at(i + 1));
-    for (let i = 0; i < n; i++) {
-      if (i % 64 === 63) yield;
-      const [a, b, m, o] = [at(i), at(i + 1), side(i), side(i + 1)];
-      segsOf([...a, ...b, ...go(b, m, d), ...go(a, m, d)], band);
-      const cross = m[0] * o[1] - m[1] * o[0];
-      const cos = dot(m, o);
-      if (cross >= 0 && cos > -0.999999) continue;
-      const turn = Math.acos(Math.max(-1, Math.min(1, cos)));
-      if (turn < 1e-6) continue;
-      // 원 하나가 닿는 데에 이 귀의 두 변만 있으면 거칠게 나눠도 이어지는 데가 바뀌지 않는다
-      const lone = near.at([b[0] - 2 * d - 0.02, b[1] - 2 * d - 0.02, b[0] + 2 * d + 0.02, b[1] + 2 * d + 0.02]).length <= 2;
-      const parts = Math.max(1, Math.ceil(turn / (lone ? Math.PI / 5 : ARC)));
-      const way = (k: number): P2 => ((t) => [m[0] * Math.cos(t) + m[1] * Math.sin(t), m[1] * Math.cos(t) - m[0] * Math.sin(t)])((turn * k) / parts);
-      const fan = [...b, ...go(b, o, d)];
-      for (let k = parts - 1; k >= 0; k--) ((v, w) => fan.push(...go(b, [v[0] + w[0], v[1] + w[1]], d / (1 + dot(v, w)))))(way(k), way(k + 1));
-      segsOf([...fan, ...go(b, m, d)], band);
-    }
-  }
-  return yield* outlineOf([floor, band], (has) => has(0) && !has(1));
-}
-
 /** 바닥 한 면 */
 interface Face {
   id: ExpressId;
@@ -246,6 +227,8 @@ interface Gate {
   clear: number;
   z: number;
   lip: number;
+  /** 당기는 쪽의 손잡이 옆이 모자람: 빈 폭과 그 줄 */
+  beside?: { has: number; line: [P2, P2] };
 }
 /** 서로 이어진 면들의 판 */
 interface Sheet {
@@ -308,17 +291,29 @@ export function* gaugeWheels(world: WheelWorld, rule: WheelRule, cache: WheelCac
   const o: P2 = [Math.round((all_[0]! + all_[2]!) / 2), Math.round((all_[1]! + all_[3]!) / 2)];
   const off = (segs: Segs, by: 1 | -1 = -1): Segs => segs.map((v, i) => v + by * o[(i % 2) as 0 | 1]);
   const back = (p: Readonly<P2>): P2 => [p[0] + o[0], p[1] + o[1]];
-  const got = yield* solved({
+  const local: Parameters<typeof solved>[0] = {
     ...world, off, ground: (x, y) => world.ground(x + o[0], y + o[1]),
     tops: world.tops.map((t) => ({ ...t, bare: off(t.bare), at: (p) => t.at(back(p)) })),
     doors: world.doors.map((d) => ({ ...d, c: [d.c[0] - o[0], d.c[1] - o[1]] as P2 })),
     rooms: world.rooms.map((r) => ({ ...r, segs: off(r.segs) })),
-  }, rule, cache);
-  return got && { ...got, bars: got.bars.map((b) => ({ ...b, line: b.line.map(([x, y, z]) => [x + o[0], y + o[1], z]) as [P3, P3] })), floors: got.floors.map((f) => ({ ...f, reach: off(f.reach, 1), solid: off(f.solid, 1) })) };
+  };
+  let got: (WheelSolved & { doubt: boolean }) | null = yield* solved(local, rule, cache, false);
+  // 어느 쪽으로 열리는지 모르는 문이 답을 가르면: 막힌 것으로 본 답과 견줘, 갈리는 방은 모르는 것이다
+  if (got?.doubt) {
+    const hard = yield* solved(local, rule, cache, true);
+    if (!hard) return null;
+    got = { ...got, rooms: got.rooms.map((r, i) => ((h) => (h.state === r.state || r.state === 'no' || r.state === 'unknown' ? r : { room: r.room, state: 'unknown' as const, why: 'swing' as const, bars: [], other: 0 }))(hard.rooms[i]!)) };
+  }
+  return got && { ...got, bars: got.bars.map((b) => ({ ...b, line: b.line.map(([x, y, z]) => [x + o[0], y + o[1], z]) as [P3, P3] })), floors: got.floors.map((f) => ({ ...f, reach: off(f.reach, 1), solid: off(f.solid, 1) })), leaves: got.leaves.map((l) => ({ ...l, line: l.line.map(([x, y, z]) => [x + o[0], y + o[1], z]) as [P3, P3] })) };
 }
 
-function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리로 */ off(segs: Segs): Segs }, rule: WheelRule, cache: WheelCache): Paced<WheelSolved | null> {
+function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리로 */ off(segs: Segs): Segs }, rule: WheelRule, cache: WheelCache, hard: boolean): Paced<(WheelSolved & { doubt: boolean }) | null> {
   const { wide, step } = rule;
+  /** 몸의 길이와 대각선. 길이가 없으면 0 */
+  const long = rule.long === undefined ? 0 : Math.max(rule.long, wide);
+  const round = long && Math.hypot(long, wide);
+  const [aside, front] = rule.side && rule.front ? [rule.side, rule.front] : [0, 0];
+  let doubt = false;
   const { off } = world;
   const boxed = ({ el: { bbox: b } }: Pick<WheelBody, 'el'>): Box => off([b![0]!, b![1]!, b![3]!, b![4]!]) as Box;
   const faces: Face[] = [];
@@ -396,7 +391,7 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
   /** 문 자리에 높인 바닥이 덮은 낮은 면들 */
   const raised: { segs: Segs; z: number }[] = [];
   /** 문을 통째로 막는지, 지나지 못하는지 */
-  const sealed = ({ door: { spin }, lip, clear }: Gate): boolean => !!spin || lip > step + HAIR || clear < 0.05;
+  const sealed = ({ door: { spin }, lip, clear, beside }: Gate): boolean => !!spin || lip > step + HAIR || clear < 0.05 || !!beside;
   const barred = (g: Gate): boolean => sealed(g) || g.clear < wide - 2 * HAIR;
   const faceAt = (p: P2, from: number, to: number, near: number): number => {
     let best = -1;
@@ -432,8 +427,9 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
       const z = land.length ? land.reduce((m, v) => Math.max(m, v)) : inner;
       if (!land.length) level.push(id);
       yards.set(id, s > 0 ? 1 : 0);
-      const reach: P2 = s > 0 ? [face, face + 2 * wide + 0.6] : [face - 2 * wide - 0.6, face];
-      put(id, () => z, quad(c, u, n, [-half - wide, half + wide], reach));
+      const deep = Math.max(2 * wide + 0.6, round && 2 * round + 0.6, front + 0.1);
+      const span = half + Math.max(wide, round, aside + 0.1);
+      put(id, () => z, quad(c, u, n, [0 - span, span], s > 0 ? [face, face + deep] : [face - deep, face]));
       ends = [look(-1), look(1)];
     }
     const [a, b] = ends;
@@ -496,6 +492,45 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
     const own = walled.length || other.length ? yield* outlineOf([grow, walled, other, holes], (has) => has(0) && (has(2) || (has(1) && !has(3)))) : [];
     if (!own) return null;
     stands.push(own);
+  }
+
+  // 여닫이를 당기는 쪽의 손잡이 옆
+  for (const g of aside ? gates : []) {
+    const { door: { c, u, n, half, swing, slide, spin, split, only }, t } = g;
+    if (slide || spin || swing?.every((x) => x[2])) continue;
+    const mid = split === undefined ? half : -half + 2 * half * split;
+    /** 경첩이 hinge 쪽인 짝을 way 쪽으로 당길 때 */
+    const checked = function* (hinge: 0 | 1, way: 1 | -1): Paced<NonNullable<Gate['beside']> | null> {
+      const [latch, to] = hinge ? [split === undefined ? -half : mid, -1] : [mid, 1];
+      const face = way > 0 ? t[1] : t[0];
+      const at = go(c, u, latch + to * 0.02, n, face + way * 0.05);
+      const own = faceAt(at, g.z - 0.05, g.z + TALL, g.z);
+      const base = own < 0 ? g.z : faces[own]!.at(at);
+      const place = quad(c, u, n, [Math.min(latch, latch + to * aside), Math.max(latch, latch + to * aside)], [Math.min(face + way * 2e-3, face + way * front), Math.max(face + way * 2e-3, face + way * front)]);
+      const [floor, solid]: [Segs, Segs] = [[], []];
+      faces.forEach((f, i) => ((b) => b[0] < f.print.box[2] && b[2] > f.print.box[0] && b[1] < f.print.box[3] && b[3] > f.print.box[1] && !f.steep && Math.abs(f.at(at) - base) <= step + HAIR && (pour(floor, f.segs), pour(solid, stands[i]!)))(boxOf(place)));
+      const shut = yield* outlineOf([place, floor, solid], (has) => has(0) && (!has(1) || has(2)));
+      if (!shut) return null;
+      let has = aside;
+      for (let i = 0; i < shut.length; i += 2) has = Math.min(has, Math.abs(dot([shut[i]! - c[0], shut[i + 1]! - c[1]], u) - latch));
+      const deep = face + way * Math.min(front / 2, 0.3);
+      return { has: has >= aside - 2 * HAIR ? aside : has < 2e-3 ? 0 : has, line: [go(c, u, latch, n, deep), go(c, u, latch + to * aside, n, deep)] };
+    };
+    /** 쓰는 짝: 두 짝이면 넓은 쪽, 두 짝을 다 열면 어느 쪽이든 */
+    const hands = swing ? (split === undefined ? swing.map((x) => x[0]) : only !== undefined ? [only] : rule.pair ? ([0, 1] as const) : [mid >= 0 ? 0 : 1] as const) : ([0, 1] as const);
+    const found: NonNullable<Gate['beside']>[] = [];
+    for (const hinge of hands) for (const way of swing ? ([1] as const) : ([1, -1] as const)) {
+      yield;
+      const one = yield* checked(hinge, way);
+      if (!one) return null;
+      found.push(one);
+    }
+    const best = found.reduce((m, x) => (x.has > m.has ? x : m));
+    if (best.has < aside) g.beside = best;
+    else if (!swing && found.some((x) => x.has < aside)) {
+      doubt = true;
+      if (hard) g.beside = found.reduce((m, x) => (x.has < m.has ? x : m));
+    }
   }
 
   // 면과 면의 이음
@@ -581,21 +616,25 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
   const frees = sheets.map((s) => new Cover(s.free));
   /** 판마다 이어진 이웃 판들 */
   const beyond = sheets.map((_, k) => [...new Set(joints.flatMap((x) => (sheetOf[x.i] === k ? [sheetOf[x.j]!] : [])))]);
-  for (const [k, s] of sheets.entries()) {
-    const own = joints.filter((x) => sheetOf[x.i] === k);
-    if (!own.length) continue;
-    yield;
-    const r = s.wide / 2 + 0.05;
-    const aprons: Segs = [];
-    for (const x of own) {
-      const part = yield* outlineOf([sheets[sheetOf[x.j]!]!.free, quad(x.a, x.u, x.n, [-r, x.long + r], [-1e-3, r])], (has) => has(0) && has(1));
-      if (!part) return null;
-      pour(aprons, part);
-      pour(aprons, quad(x.a, x.u, x.n, [0, x.long], [-1e-3, JOINT + 2e-3]));
+  // 긴 몸은 이웃한 판의 이웃까지 걸친다(짧은 참의 양쪽의 경사로)
+  for (const pass of round ? [0, 1] : [0]) {
+    const was = sheets.map((s) => (pass ? s.whole : s.free));
+    for (const [k, s] of sheets.entries()) {
+      const own = joints.filter((x) => sheetOf[x.i] === k);
+      if (!own.length) continue;
+      yield;
+      const r = Math.max(s.wide, round) / 2 + 0.05;
+      const aprons: Segs = [];
+      for (const x of own) {
+        const part = yield* outlineOf([was[sheetOf[x.j]!]!, quad(x.a, x.u, x.n, [-r, x.long + r], [-1e-3, r])], (has) => has(0) && has(1));
+        if (!part) return null;
+        pour(aprons, part);
+        pour(aprons, quad(x.a, x.u, x.n, [0, x.long], [-1e-3, JOINT + 2e-3]));
+      }
+      const whole = yield* outlineOf([[...s.free, ...aprons], [...s.solid, ...own.flatMap((x) => stands[x.j]!)]], (has) => has(0) && !has(1));
+      if (!whole) return null;
+      s.whole = whole;
     }
-    const whole = yield* outlineOf([[...s.free, ...aprons], [...s.solid, ...own.flatMap((x) => stands[x.j]!)]], (has) => has(0) && !has(1));
-    if (!whole) return null;
-    s.whole = whole;
   }
 
   // 원의 가운데가 갈 수 있는 자리들
@@ -614,8 +653,15 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
   }
   const zAt = (sheet: number, p: P2): number => sheets[sheet]!.faces.reduce((m, i) => (faces[i]!.print.cover.has(...p) ? Math.max(m, faces[i]!.at(p)) : m), -Infinity);
   const spotSeats = new Seats(spots.map((s) => s.print.box));
-  const next: number[][] = spots.map(() => []);
-  const link = (a: number, b: number): void => void (next[a]!.push(b), next[b]!.push(a));
+  /** 자리에서 이웃한 자리로: 제 쪽의 줄(처음과 방향)에서 이 구간에 닿아야 간다 */
+  interface Way {
+    to: number;
+    o: P2;
+    u: P2;
+    span: P2;
+  }
+  const next: Way[][] = spots.map(() => []);
+  const link = (a: number, b: number, here: Omit<Way, 'to'>, there: Omit<Way, 'to'>): void => void (next[a]!.push({ to: b, ...here }), next[b]!.push({ to: a, ...there }));
   /** 변을 따라 by만큼 안으로 들어간 줄에서 그 판의 자리마다의 구간 */
   const ranges = (sheet: number, s: Seam, by: number): { k: number; span: P2 }[] => {
     const o = go(s.a, s.n, by);
@@ -623,13 +669,13 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
   };
   for (const s of joints) {
     if (sheetOf[s.i]! > sheetOf[s.j]!) continue;
-    const [here, there] = [ranges(sheetOf[s.i]!, s, -1.5e-3), ranges(sheetOf[s.j]!, s, JOINT + 2e-3).concat(ranges(sheetOf[s.j]!, s, 1.5e-3))];
-    for (const a of here) for (const b of there) if (Math.min(a.span[1], b.span[1]) - Math.max(a.span[0], b.span[0]) > 1e-4) link(a.k, b.k);
+    const here = ranges(sheetOf[s.i]!, s, -1.5e-3);
+    for (const by of FARS) for (const b of ranges(sheetOf[s.j]!, s, by)) for (const a of here) if (Math.min(a.span[1], b.span[1]) - Math.max(a.span[0], b.span[0]) > 1e-4) link(a.k, b.k, { o: go(s.a, s.n, -1.5e-3), u: s.u, span: b.span }, { o: go(s.a, s.n, by), u: s.u, span: a.span });
   }
   // 엘리베이터: 칸 안에 원이 다 드는 자리
   const small: ExpressId[] = [];
   const fits = new Set<ExpressId>();
-  const decks = cabins.map((): number[] => []);
+  const decks = cabins.map((): { s: number; q: P2 }[] => []);
   for (const [k, { id }] of world.lifts.entries()) {
     if (!riding.has(id)) continue;
     const own = cabins.flatMap((c, i) => (c.lift === k ? [i] : []));
@@ -640,13 +686,90 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
         const met = Math.abs(zAt(spots[s]!.sheet, spots[s]!.at) - cabins[i]!.z) < 2 ? yield* outlineOf([core, spots[s]!.segs], (has) => has(0) && has(1)) : [];
         if (!met) return null;
         const q = met.length ? pointIn(new Cover(met), loopsIn(met)) : null;
-        if (q && Math.abs(zAt(spots[s]!.sheet, q) - cabins[i]!.z) < 0.02) decks[i]!.push(s);
+        if (q && Math.abs(zAt(spots[s]!.sheet, q) - cabins[i]!.z) < 0.02) decks[i]!.push({ s, q });
       }
     const stops = own.map((i) => decks[i]!);
     if (core.length) fits.add(id);
     if (stops.filter((l) => l.length).length < 2) small.push(id);
-    stops.flat().forEach((s, i, l) => i && link(l[0]!, s));
+    stops.flat().forEach((x, i, l) => i && link(l[0]!.s, x.s, ...([l[0]!, x].map(({ q }) => ({ o: q, u: [1, 0] as P2, span: [-0.01, 0.01] as P2 })) as [Omit<Way, 'to'>, Omit<Way, 'to'>])));
   }
+
+  /** 도형이 방과 겹친 데의 넓이와 안쪽 점. 높이가 그 방의 바닥이 아니면 없다 */
+  const meeting = function* (segs: Segs | Mass, sheet: number, room: WheelRoom): Paced<{ area: number; at: P2; segs: Segs } | null | undefined> {
+    const got = yield* outlineOf([segs, room.segs], (has) => has(0) && has(1));
+    if (!got) return undefined;
+    const at = got.length ? pointIn(new Cover(got), loopsIn(got)) : null;
+    const z = at ? zAt(sheet, at) : NaN;
+    return at && z > room.lo - 0.35 && z < Math.min(room.hi, room.lo + 1.2) ? { area: areaOf(got), at, segs: got } : null;
+  };
+  // ───────── 문에서 나눈 칸들(117차) ─────────
+  // 원의 자리를 문마다 나눈다: 들어가는 문의 밖을 가리고, 문짝 하나를 세울 때 온 층이 아니라 그 칸만 다시 셈하게
+  interface Hop {
+    to: number;
+    o: P2;
+    u: P2;
+    span: P2;
+    /** 저쪽에서 볼 줄의 처음 */
+    back: P2;
+    gate?: number;
+  }
+  const cells: { k: number; mass: Mass; print: Print }[] = [];
+  const cellsOf: number[][] = spots.map(() => []);
+  const hops: Hop[][] = [];
+  const spansAt = (print: Print, o: P2, u: P2, [from, to]: Readonly<P2>): P2[] => print.along(o, u).flatMap(([p, q]): P2[] => ((x, y) => (y - x > 1e-4 ? [[x, y]] : []))(Math.max(p, from), Math.min(q, to)));
+  const plugs = sheets.map((_, k) => gates.flatMap(({ door: { c, u, n, half }, t }, m) => (home[m] === k ? quad(c, u, n, [-half - 0.02, half + 0.02], [(t[0] + t[1]) / 2 - 5e-3, (t[0] + t[1]) / 2 + 5e-3]) : [])));
+  for (const [k, s] of spots.entries()) {
+    const parts = plugs[s.sheet]!.length ? yield* outlineOf([[...s.segs.segs], plugs[s.sheet]!], (has) => has(0) && !has(1)) : s.segs.segs;
+    if (!parts) return null;
+    for (const { loops } of patchesOf(loopsIn(parts))) {
+      const segs = all(loops);
+      cellsOf[k]!.push(cells.push({ k, mass: new Mass(segs), print: new Print(segs) }) - 1);
+      hops.push([]);
+    }
+  }
+  const cellSeats = new Seats(cells.map((c) => c.print.box));
+  const hop = (a: number, b: number, o: P2, back: P2, u: P2, span: P2, gate?: number): void => {
+    const more = gate === undefined ? {} : { gate };
+    hops[a]!.push({ to: b, o, back, u, span, ...more });
+    hops[b]!.push({ to: a, o: back, back: o, u, span, ...more });
+  };
+  gates.forEach(({ door: { c, u, n, half }, t }, m) => {
+    const [o, back] = [-9e-3, 9e-3].map((d) => go(c, n, (t[0] + t[1]) / 2 + d)) as [P2, P2];
+    const near = cellSeats.at(grown(boxOf([...go(c, u, -half), ...go(c, u, half)]), 0.05)).filter((i) => spots[cells[i]!.k]!.sheet === home[m]);
+    for (const a of near) for (const p of spansAt(cells[a]!.print, o, u, [-half, half])) for (const b of near) if (cells[a]!.k === cells[b]!.k) for (const q of spansAt(cells[b]!.print, back, u, p)) hop(a, b, o, back, u, q, m);
+  });
+  next.forEach((l, k) => l.forEach(({ to, o, u, span }) => {
+    if (to < k || sheets[spots[k]!.sheet]!.steep || sheets[spots[to]!.sheet]!.steep) return;
+    const back = (next[to]!.find((x) => x.to === k && Math.hypot(x.o[0] - o[0], x.o[1] - o[1]) < 0.1) ?? next[to]!.find((x) => x.to === k)!).o;
+    for (const a of cellsOf[k]!) for (const p of spansAt(cells[a]!.print, o, u, span)) for (const b of cellsOf[to]!) for (const q of spansAt(cells[b]!.print, back, u, p)) hop(a, b, o, back, u, q);
+  }));
+  /** 방마다 든 칸들 */
+  const nests: number[][] = [];
+  for (const [i, room] of world.rooms.entries()) {
+    const own: number[] = (nests[i] = []);
+    for (const a of cellSeats.at(boxOf(room.segs))) if (yield* meeting(cells[a]!.mass, spots[cells[a]!.k]!.sheet, room)) own.push(a);
+  }
+  /** 처음 선 자리들 */
+  const firsts: { k: number; o: P2; u: P2; span: P2; gate: Gate; side: 1 | -1 }[] = [];
+  /** 칸 몇을 나눈 조각들로 바꾸거나 문 하나를 닫고 다시 갔을 때 닿는 방들 */
+  const walk = function* (cut: ReadonlyMap<number, readonly { print: Print }[]>, shutGate = -1, sources: readonly Omit<(typeof firsts)[number], 'gate' | 'side'>[] = firsts): Paced<Set<number>> {
+    const met = new Set<string>();
+    const todo: { cell: number; part: number }[] = [];
+    const onto = (cell: number, o: P2, u: P2, span: P2): void => (cut.get(cell) ?? [{ print: null }]).forEach(({ print }, part) => !met.has(`${cell} ${part}`) && (!print || spansAt(print, o, u, span).length) && (met.add(`${cell} ${part}`), todo.push({ cell, part })));
+    for (const f of sources) for (const cell of cellsOf[f.k]!) if (spansAt(cells[cell]!.print, f.o, f.u, f.span).length) onto(cell, f.o, f.u, f.span);
+    while (todo.length) {
+      const { cell, part } = todo.pop()!;
+      const print = cut.get(cell)?.[part]!.print;
+      for (const h of hops[cell]!) if (h.gate !== shutGate || shutGate < 0) for (const span of print ? spansAt(print, h.o, h.u, h.span) : [h.span]) onto(h.to, h.back, h.u, span);
+    }
+    const found = new Set<number>();
+    for (const [i, own] of nests.entries()) {
+      let ok = own.some((c) => !cut.has(c) && met.has(`${c} 0`));
+      for (const c of ok ? [] : own) for (const [part, { print }] of (cut.get(c) ?? []).entries()) if (!ok && met.has(`${c} ${part}`)) ok = !!(yield* meeting(print.segs, spots[cells[c]!.k]!.sheet, world.rooms[i]!));
+      if (ok) found.add(i);
+    }
+    return found;
+  };
 
   // 돌 자리: 평평한 판에서. 문짝이 도는 자리를 빼고, 어느 쪽으로 열리는지 모르는 문은 양쪽을 다 뺀 것과 견준다
   const [sure, maybe]: [Segs[], Segs[]] = [sheets.map(() => []), sheets.map(() => [])];
@@ -666,7 +789,7 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
     });
   // 문은 닫고 돈다: 문 자리는 돌 자리가 아니다
   gates.forEach(({ door: { c, u, n, half }, t }, m) => home[m]! >= 0 && pour(sure[home[m]!]!, quad(c, u, n, [-half - 0.05, half + 0.05], t)));
-  const turn = Math.max(rule.turn, wide);
+  const turn = Math.max(rule.turn, wide, round);
   /** 판마다 돌 자리의 가운데들. hard면 모르는 문까지 뺀 것 */
   const offs = [sheets.map((_, k) => new Mass(sure[k]!)), sheets.map((_, k) => new Mass([...sure[k]!, ...maybe[k]!]))] as const;
   const halls = sheets.map((s) => new Mass(s.free));
@@ -770,7 +893,7 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
     const across = [-half, half].map((x): P3 => [...go(c, u, x, n, (t[0] + t[1]) / 2), z]) as [P3, P3];
     // 두 바닥이 꼭 문의 가운데에서 만나면 그 턱도 여기에 묻힌다
     const [zp, zq] = [p, q].map(({ f }) => faces[f]!.at(c)) as [number, number];
-    join(p.p, q.p, [...(spin ? [bar({ kind: 'spin', line: across, has: 0, need: 0, id })] : []), ...(lip > step + HAIR ? [bar({ kind: 'sill', line: across, has: lip, need: step, id })] : []), ...(clear < wide - 2 * HAIR ? [bar(doorBar(g))] : []), ...(Math.abs(zp - zq) > step + HAIR ? [bar({ kind: 'step', line: across, has: Math.abs(zp - zq), need: step, id: faces[zp > zq ? p.f : q.f]!.id })] : [])]);
+    join(p.p, q.p, [...(spin ? [bar({ kind: 'spin', line: across, has: 0, need: 0, id })] : []), ...(lip > step + HAIR ? [bar({ kind: 'sill', line: across, has: lip, need: step, id })] : []), ...(clear < wide - 2 * HAIR ? [bar(doorBar(g))] : []), ...(g.beside ? [bar({ kind: 'beside', line: g.beside.line.map(([x, y]): P3 => [x, y, z]) as [P3, P3], has: g.beside.has, need: aside, id })] : []), ...(Math.abs(zp - zq) > step + HAIR ? [bar({ kind: 'step', line: across, has: Math.abs(zp - zq), need: step, id: faces[zp > zq ? p.f : q.f]!.id })] : [])]);
   });
   // 판 사이의 이음: 같은 자리를 두 판에서 본 조각끼리. 덜 비워도 되는 판의 쪽에서 이어야 어귀의 좁은 데를 지나친다
   for (const s of joints) {
@@ -859,31 +982,48 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
   for (const g of gates) {
     const { door: { id, c, u, n }, t, open, z } = g;
     if (!rule.from.has(id)) continue;
-    const starts = ([-1, 1] as const).map((s): number[] => {
+    const starts = ([-1, 1] as const).map((s): { k: number; o: P2 }[] => {
       for (const more of [HAIR, 0.1, 0.2, 0.35, 0.5]) {
         const o = go(c, n, s > 0 ? t[1] + wide / 2 + more : t[0] - wide / 2 - more);
         const own = spotSeats.at(boxOf([...go(o, u, open[0]), ...go(o, u, open[1])])).filter((k) => spots[k]!.print.along(o, u).some(([p, q]) => Math.min(q, open[1]) - Math.max(p, open[0]) > 1e-4) && Math.abs(zAt(spots[k]!.sheet, go(o, u, 0)) - z) < TALL + 0.9);
-        if (own.length) return own;
+        if (own.length) return own.map((k) => ({ k, o }));
       }
       return [];
-    }) as [number[], number[]];
+    }) as [{ k: number; o: P2 }[], { k: number; o: P2 }[]];
     // 밖: 방이 아닌 쪽, 밖의 자리를 따로 둔 쪽, 이 문을 지나지 않고 이어진 방이 적은 쪽. 가리지 못하면 둘 다
     const rooms = [t[0] - 0.25, t[1] + 0.25].map((s) => inRoom(go(c, n, s), z)) as [boolean, boolean];
     const yard = yards.get(id);
-    const count = (list: readonly number[]): number => {
-      const met = new Set(list.map((k) => pieceAt(spots[k]!.sheet, spots[k]!.at)));
-      const walk = [...met];
-      // 이 문의 폭과 밑틀, 이 문 자리의 턱은 건너지 않는다
-      const here = (b: WheelBar): boolean => b.id === id || gateAt([(b.line[0][0] + b.line[1][0]) / 2, (b.line[0][1] + b.line[1][1]) / 2], b.line[0][2], 0.05) === g;
-      while (walk.length) for (const { to, bars: own } of ways[walk.pop()!] ?? []) if (!met.has(to) && !own.some((x) => here(bars[x]!))) (met.add(to), walk.push(to));
-      return world.rooms.filter((r) => ((box) => [...met].some((p) => p >= 0 && ((o) => o[0] < box[2] && o[2] > box[0] && o[1] < box[3] && o[3] > box[1])(pieces[p]!.print.box) && Math.abs(faces[sheets[pieces[p]!.sheet]!.faces[0]!]!.at([box[0], box[1]]) - r.lo) < TALL))(boxOf(r.segs))).length;
+    // 이 문을 닫고 두 쪽에서 가 보아, 닿는 방이 적은 쪽이 밖이다. 막는 것이 없는 문은 두 쪽이 한 덩어리라, 닫아 보아야 가려진다(117차)
+    const count = function* (list: readonly { k: number; o: P2 }[]): Paced<number> {
+      return (yield* walk(new Map(), gates.indexOf(g), list.map((x) => ({ ...x, u, span: open })))).size;
     };
-    const side = rooms[0] !== rooms[1] ? (rooms[0] ? 1 : 0) : yard !== undefined ? yard : ((p, q) => (p === q ? -1 : p < q ? 0 : 1))(count(starts[0]), count(starts[1]));
+    /** 두 쪽 다 같은 수에 닿으면: 막는 것을 고치면 갈 수 있는 방까지. 이 문의 폭과 밑틀, 이 문 자리의 턱은 건너지 않는다 */
+    const fixed = function* (list: readonly { k: number }[]): Paced<number> {
+      const met = new Set(list.map(({ k }) => pieceAt(spots[k]!.sheet, spots[k]!.at)));
+      const line = [...met];
+      const here = (b: WheelBar): boolean => b.id === id || gateAt([(b.line[0][0] + b.line[1][0]) / 2, (b.line[0][1] + b.line[1][1]) / 2], b.line[0][2], 0.05) === g;
+      while (line.length) for (const { to, bars: own } of ways[line.pop()!] ?? []) if (!met.has(to) && !own.some((x) => here(bars[x]!))) (met.add(to), line.push(to));
+      let n = 0;
+      for (const r of world.rooms) {
+        const box = boxOf(r.segs);
+        let ok = false;
+        for (const p of met) {
+          if (ok || p < 0) continue;
+          const { print: { box: o }, sheet, segs } = pieces[p]!;
+          if (o[0] < box[2] && o[2] > box[0] && o[1] < box[3] && o[3] > box[1]) ok = !!(yield* meeting(segs, sheet, r));
+        }
+        if (ok) n++;
+      }
+      return n;
+    };
+    const less = (p: number, q: number): -1 | 0 | 1 => (p === q ? -1 : p < q ? 0 : 1);
+    let side = rooms[0] !== rooms[1] ? (rooms[0] ? 1 : 0) : yard !== undefined ? yard : less(yield* count(starts[0]), yield* count(starts[1]));
+    if (side < 0) side = less(yield* fixed(starts[0]), yield* fixed(starts[1]));
     const own = side < 0 ? starts.flat() : starts[side as 0 | 1];
     if (!own.length) shut.push(id);
-    own.forEach(reach);
+    for (const { k, o } of own) (reach(k), firsts.push({ k, o, u, span: open, gate: g, side: starts[1].some((x) => x.k === k && x.o === o) ? 1 : -1 }));
   }
-  while (line.length) for (const s of next[line.pop()!]!) reach(s);
+  while (line.length) for (const s of next[line.pop()!]!) reach(s.to);
 
   const hit = pieces.map((_) => false);
   spots.forEach((s, i) => known[i] && ((p) => p >= 0 && (hit[p] = true))(pieceAt(s.sheet, s.at)));
@@ -904,14 +1044,6 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
       }
     }
 
-  /** 도형이 방과 겹친 데의 넓이와 안쪽 점. 높이가 그 방의 바닥이 아니면 없다 */
-  const meeting = function* (segs: Segs | Mass, sheet: number, room: WheelRoom): Paced<{ area: number; at: P2; segs: Segs } | null | undefined> {
-    const got = yield* outlineOf([segs, room.segs], (has) => has(0) && has(1));
-    if (!got) return undefined;
-    const at = got.length ? pointIn(new Cover(got), loopsIn(got)) : null;
-    const z = at ? zAt(sheet, at) : NaN;
-    return at && z > room.lo - 0.35 && z < Math.min(room.hi, room.lo + 1.2) ? { area: areaOf(got), at, segs: got } : null;
-  };
   /** 이 조각들까지 가려면 고칠 것들. 이어진 데가 없으면 거짓 */
   const blame = (own: WheelSeen, goals: readonly { p: number; area: number }[]): boolean => {
     const large = goals.reduce((m, g) => Math.max(m, g.area), 0);
@@ -944,11 +1076,14 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
   const [turnMass, strictMass] = [turns, strict].map((l) => l.map((t) => (t?.length ? new Mass(t) : t))) as [(Mass | Segs | null)[], (Mass | Segs | null)[]];
   const some = (t: Mass | Segs | null | undefined): t is Mass | Segs => !!t && (t instanceof Mass || t.length > 0);
   const seen: WheelSeen[] = [];
+  /** 방마다 그 방에 든 가 본 자리들 */
+  const homes: number[][] = [];
   for (const [i, room] of world.rooms.entries()) {
     yield;
     const box = boxOf(room.segs);
     const own: WheelSeen = { room: i, state: 'no', bars: [], other: 0 };
     seen.push(own);
+    homes[i] = [];
     if (bald.has(i)) {
       Object.assign(own, { state: 'unknown', why: 'floor' });
       continue;
@@ -960,7 +1095,7 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
       const met = yield* meeting(spots[k]!.segs, spots[k]!.sheet, room);
       if (met === undefined) odd = true;
       if (!met) continue;
-      if (known[k]) mine.push({ k, area: met.area });
+      if (known[k]) (mine.push({ k, area: met.area }), homes[i]!.push(k));
       else lost += met.area;
     }
     /** 돌 자리의 가운데가 이 방의 가 본 자리에 드는지. 셈하지 못했으면 null */
@@ -1031,7 +1166,135 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
       }
       if (!blame(own, goals)) own.why = 'apart';
     }
-    if (room.blind && (own.state === 'yes' || own.state === 'door')) Object.assign(own, { state: 'unknown', why: 'blind' });
+  }
+
+  // ───────── 긴 몸(117차) ─────────
+  const leafOf = ({ door: { c, u, n, half, split }, t }: Gate, hinge: 0 | 1, way: 1 | -1): { line: [P2, P2]; segs: Segs } => {
+    const [edge, to] = hinge ? [half, -1] : [-half, 1];
+    const wideOf = split === undefined ? 2 * half : 2 * half * (hinge ? 1 - split : split);
+    const face = way > 0 ? t[1] : t[0];
+    const [s0, s1] = [edge - to * 0.02, edge + (to * rule.less) / 2];
+    return { line: [go(c, u, edge, n, face), go(c, u, edge, n, face + way * wideOf)], segs: quad(c, u, n, [Math.min(s0, s1), Math.max(s0, s1)], [Math.min(face, face + way * wideOf), Math.max(face, face + way * wideOf)]) };
+  };
+  /** 원은 가지만 긴 몸은 들어가지 못하는 방들: 닿는 바닥으로 칠하지 않는다 */
+  const barredRooms: WheelRoom[] = [];
+  if (round) {
+    const doors = sheets.map((): TurnDoor[] => []);
+    gates.forEach((g, m) => {
+      const { door: { c, u, n, half, swing, slide, spin, split, only }, t } = g;
+      if (home[m]! < 0 || slide || spin || rule.flat) return;
+      const hole = quad(c, u, n, [-half, half], t);
+      const put = (leaves: Segs[]): void => void doors[home[m]!]!.push({ hole, leaves });
+      if (!swing) {
+        doubt = true;
+        if (hard) for (const hinge of [0, 1] as const) for (const way of [1, -1] as const) put([leafOf(g, hinge, way).segs]);
+        return;
+      }
+      const used = split === undefined || (rule.pair && only === undefined) ? swing : swing.filter(([hinge]) => (only ?? (split >= 0.5 ? 0 : 1)) === hinge);
+      for (const [hinge, , both] of used) put(both ? [leafOf(g, hinge, 1).segs, leafOf(g, hinge, -1).segs] : [leafOf(g, hinge, 1).segs]);
+    });
+    const places: number[] = [];
+    const goals: Parameters<typeof gaugeTurns>[0]['goals'][number][] = [];
+    for (const [i, own] of seen.entries()) {
+      if (own.state === 'no' || own.why === 'floor' || own.why === 'math') {
+        if (own.bars.length) own.later = true;
+        continue;
+      }
+      yield;
+      if (own.state === 'door' && own.bars.length) own.later = true;
+      const [inside, wheels]: [{ sheet: number; segs: Segs }[], { sheet: number; segs: Segs }[]] = [[], []];
+      for (const k of homes[i]!) ((met) => met && inside.push({ sheet: spots[k]!.sheet, segs: met.segs }))(yield* meeting(spots[k]!.segs, spots[k]!.sheet, world.rooms[i]!));
+      for (const sheet of new Set(inside.map((x) => x.sheet))) ((t) => t && wheels.push({ sheet, segs: t.segs }))(some(turnMass[sheet]) ? yield* meeting(turnMass[sheet] as Mass, sheet, world.rooms[i]!) : null);
+      places.push(i);
+      goals.push({ rooms: inside, turns: wheels });
+    }
+    const pits: { sheet: number; zone: Segs; hole: Segs; id: ExpressId }[] = [];
+    for (const { k, gate: { door: { id, c, u, n, half }, t }, side } of firsts) {
+      const { sheet } = spots[k]!;
+      const face = side > 0 ? t[1] : t[0];
+      const near = yield* outlineOf([sheets[sheet]!.whole, quad(c, u, n, [-half - round, half + round], side > 0 ? [face, face + 2.5 * round] : [face - 2.5 * round, face]), gates.flatMap((x, m) => (home[m] === sheet ? quad(x.door.c, x.door.u, x.door.n, [-x.door.half, x.door.half], x.t) : []))], (has) => has(0) && has(1) && !has(2));
+      if (!near) return null;
+      // 문 앞에서 다른 문을 지나지 않고 이어진 데만: 건너편의 다른 채가 아니다
+      const own = patchesOf(loopsIn(near)).find(({ loops }) => new Cover(all(loops)).has(...go(c, n, face + side * 0.05)));
+      if (own) pits.push({ sheet, zone: all(own.loops), hole: quad(c, u, n, [-half, half], t), id });
+    }
+    const stops = cabins.flatMap(({ lift, z, segs }) => {
+      const [x0, y0, x1, y1] = boxOf(segs);
+      const sheet = sheets.findIndex((s, i) => s.faces.length && Math.abs(zAt(i, [(x0 + x1) / 2, (y0 + y1) / 2]) - z) < 0.02);
+      return sheet < 0 ? [] : [{ lift, sheet, ring: Array.from({ length: segs.length / 4 }, (_, i): P2 => [segs[i * 4]!, segs[i * 4 + 1]!]) }];
+    });
+    const got = goals.length ? yield* gaugeTurns({
+      sheets: sheets.map((s, k) => ({ whole: s.whole, doors: doors[k]!, core: spots.reduce<Segs>((l, x, i) => (known[i] && x.sheet === k ? (pour(l, [...x.segs.segs]), l) : l), []) })),
+      joints: joints.flatMap((s) => (sheetOf[s.i]! < sheetOf[s.j]! ? [{ a: sheetOf[s.i]!, b: sheetOf[s.j]!, at: s.a, u: s.u, n: s.n, long: s.long, far: FARS }] : [])),
+      cabins: stops, starts: pits, goals,
+    }, wide, long) : { goals: [], corners: [], shut: [], small: [] };
+    for (const k of got?.small ?? []) if (!small.includes(world.lifts[k]!.id)) small.push(world.lifts[k]!.id);
+    for (const k of got?.shut ?? []) if (!shut.includes(pits[k]!.id)) shut.push(pits[k]!.id);
+    const stuck = !!got && got.shut.length === pits.length;
+    const turned = (got?.corners ?? []).map(({ sheet, line, has }) => bar({ kind: 'corner', line: line.map((p) => [p[0], p[1], ((z) => z[2])(lift(sheet, [(line[0][0] + line[1][0]) / 2, (line[0][1] + line[1][1]) / 2]))]) as [P3, P3], has, need: long }));
+    places.forEach((i, k) => {
+      const own = seen[i]!;
+      const goal = got?.goals[k];
+      if (!goal) Object.assign(own, { state: 'unknown', why: 'math' });
+      else if (!goal.enter || (!goal.turn && own.state !== 'door')) {
+        const bars_ = goal.via.map((c) => turned[c]!);
+        if (!goal.enter) barredRooms.push(world.rooms[i]!);
+        seen[i] = { room: i, state: goal.enter ? 'door' : 'no', bars: [...new Set(bars_)], other: 0, ...(goal.enter || bars_.length ? {} : { why: stuck ? ('start' as const) : goal.none ? ('fit' as const) : ('apart' as const) }) };
+      }
+    });
+  }
+  for (const [i, own] of seen.entries()) if (world.rooms[i]!.blind && (own.state === 'yes' || own.state === 'door')) seen[i] = { ...own, state: 'unknown', why: 'blind' };
+
+  // ───────── 열어 둔 문짝(117차) ─────────
+  const leaves: WheelLeaf[] = [];
+  const reached = yield* walk(new Map());
+  for (const [m, g] of gates.entries()) {
+    const { door: { id, u, n, swing }, z } = g;
+    if (home[m]! < 0 || !swing) continue;
+    let worst: WheelLeaf | null = null;
+    for (const [hinge, , both] of swing) for (const way of both ? ([1, -1] as const) : ([1] as const)) {
+      yield;
+      const { line: [from_, tip] } = leafOf(g, hinge, way);
+      const r = wide / 2 - HAIR;
+      const v: P2 = [n[0] * way, n[1] * way];
+      // 선 문짝에서 반지름만큼: 끝은 둥글다
+      const round_ = (p: P2, from: number): number[] => Array.from({ length: 33 }, (_, i) => ((a) => go(p, u, Math.cos(a) * r, v, Math.sin(a) * r))(from + (i * Math.PI) / 32)).flat();
+      const stadium = wound([...round_(tip, 0), ...round_(from_, Math.PI)]);
+      const box = boxOf(stadium);
+      const cut = new Map<number, { print: Print }[]>();
+      const [x0, y0, x1, y1] = grown(box, 0.05);
+      const window = segsOf([x0, y0, x1, y0, x1, y1, x0, y1]);
+      for (const a of cellSeats.at(box)) {
+        const { sheet } = spots[cells[a]!.k]!;
+        if (![from_, tip].some((p) => Math.abs(zAt(sheet, p) - z) < TALL)) continue;
+        // 그 둘레에서 갈리지 않으면 온 칸에서도 갈리지 않는다
+        const local = yield* outlineOf([cells[a]!.mass, window, stadium], (has) => has(0) && has(1) && !has(2));
+        if (!local || patchesOf(loopsIn(local)).length < 2) continue;
+        const rest = yield* outlineOf([cells[a]!.print.segs, stadium], (has) => has(0) && !has(1));
+        const parts = rest ? patchesOf(loopsIn(rest)) : [];
+        if (parts.length > 1) cut.set(a, parts.map(({ loops }) => ({ print: new Print(all(loops)) })));
+      }
+      if (!cut.size) continue;
+      const still = yield* walk(cut);
+      const lost = [...reached].filter((i) => !still.has(i));
+      if (!lost.length) continue;
+      // 이 문을 닫아도 갈 수 없는 방은 이 문으로만 가는 방이다
+      const own = yield* walk(new Map(), m);
+      const rooms = lost.filter((i) => own.has(i));
+      if (!rooms.length || (worst && worst.rooms.length >= rooms.length)) continue;
+      // 문짝의 끝에서 앞쪽의 가장 가까운 벽까지
+      const e = sheets[home[m]!]!.whole;
+      let gap = Infinity;
+      for (let i = 0; i + 3 < e.length; i += 4) {
+        const [dx, dy] = [e[i + 2]! - e[i]!, e[i + 3]! - e[i + 1]!];
+        const s = Math.max(0, Math.min(1, ((tip[0] - e[i]!) * dx + (tip[1] - e[i + 1]!) * dy) / (dx * dx + dy * dy || 1)));
+        const to: P2 = [e[i]! + dx * s - tip[0], e[i + 1]! + dy * s - tip[1]];
+        const far = Math.hypot(...to);
+        if (dot(to, v) > far / 2) gap = Math.min(gap, far);
+      }
+      worst = { id, line: [[...from_, z], [...tip, z]], rooms, ...(gap < wide ? { gap } : {}) };
+    }
+    if (worst) leaves.push(worst);
   }
   // 쓰인 것만 남기고 낮은 바닥부터, 위에서 왼쪽부터 번호를 매긴다
   const used = [...new Set(seen.flatMap((s) => s.bars))];
@@ -1039,11 +1302,21 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
   used.sort((a, b) => ((p, q) => Math.round(p[2] * 2) - Math.round(q[2] * 2) || q[1] - p[1] || p[0] - q[0])(place(bars[a]!), place(bars[b]!)));
   const no = new Map(used.map((b, i) => [b, i]));
   for (const s of seen) s.bars = s.bars.map((b) => no.get(b)!);
-  const floors = sheets.flatMap((s, k): WheelFloor[] => {
-    const reach = pieces.flatMap((p, i) => (p.sheet === k && hit[i] ? [...p.segs.segs] : []));
-    return reach.length || s.faces.some((i) => i < real) ? [{ z: faces[s.faces[0]!]!.at([boxOf(s.free.length ? s.free : faces[s.faces[0]!]!.segs)[0], boxOf(s.free.length ? s.free : faces[s.faces[0]!]!.segs)[1]]), reach, solid: s.solid }] : [];
-  });
-  return { rooms: seen, bars: used.map((b) => bars[b]!), floors, shut, small, level };
+  const floors: WheelFloor[] = [];
+  for (const [k, s] of sheets.entries()) {
+    let reach = pieces.flatMap((p, i) => (p.sheet === k && hit[i] ? [...p.segs.segs] : []));
+    if (!reach.length && !s.faces.some((i) => i < real)) continue;
+    const box = boxOf(s.free.length ? s.free : faces[s.faces[0]!]!.segs);
+    const z = faces[s.faces[0]!]!.at([box[0], box[1]]);
+    const off_ = reach.length ? barredRooms.flatMap((r) => (z > r.lo - 0.35 && z < r.lo + 1.2 ? r.segs : [])) : [];
+    if (off_.length) {
+      const left = yield* outlineOf([reach, off_], (has) => has(0) && !has(1));
+      if (!left) return null;
+      reach = left;
+    }
+    floors.push({ z, reach, solid: s.solid });
+  }
+  return { rooms: seen, bars: used.map((b) => bars[b]!), floors, shut, small, level, leaves, doubt };
 }
 /** 모자란 만큼을 넣은 값에 견준 몫 */
 const short = ({ has, need, kind }: WheelBar): number => (kind === 'spin' ? 10 : Math.abs(need - has) / Math.max(need, 0.05));
