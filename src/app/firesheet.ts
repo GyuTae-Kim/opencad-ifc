@@ -100,13 +100,14 @@ export class FireBoard {
     return min > 0 ? uiText(`${fmtCount(min)}분`) : uiText('등급 없음');
   }
   /** 왜 뚫린 데인지 */
-  why({ kind, why, need, gap, size, area }: Breach): string {
+  why({ kind, why, need, gap, size, area, hollow }: Breach): string {
     const box = size && `${this.say(size[0])} × ${this.say(size[1])}`;
     return [
       ...(why === 'none' ? [uiText('등급이 적히지 않음')] : why === 'unread' ? [uiText('등급의 글을 읽지 못함')] : []),
       ...(why && need !== undefined ? [uiText(`필요한 등급 ${fmtCount(need)}분`)] : []),
       ...(kind === 'pass' ? [uiText('채움이 적혀 있지 않음')] : []),
       ...(kind === 'gap' || kind === 'open' ? [`${uiText('폭')} ${this.say(gap!)}`] : []),
+      ...(hollow ? [uiText('두 겹 벽의 속을 지나 이어짐')] : []),
       ...(kind === 'short' ? [`${uiText('못 미친 높이')} ${this.say(gap!)}`] : []),
       ...(box ? [box] : []),
       ...(kind === 'bare' ? [uiText('구획선에 있는데 등급이 적히지 않음')] : []),

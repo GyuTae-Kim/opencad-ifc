@@ -1103,7 +1103,7 @@ export class IfcApp {
         this.viewer = v;
         this.cubeLabels = core.CUBE_FACES.map((f) => f.label);
         void this.relabelCube();
-        this.wireViewer(v);
+        this.wireViewer(v, core.CONTEXT_LOST);
         this.mtool = new core.MeasureTool(v, {
           status: (text) => this.measureStatus(text),
           units: () => ({ length: this.index?.lengthUnit ?? { name: 'm', toMetre: 1 }, area: this.index?.areaUnit }),
@@ -1196,7 +1196,7 @@ export class IfcApp {
     this.sayWith(el, () => uiText(ko));
   }
 
-  private wireViewer(v: Viewer3d): void {
+  private wireViewer(v: Viewer3d, lost: string): void {
     v.onPick((p: Pick3d | null, e: PickEvent) => this.onPick(p, e));
     v.onMeasure((m: MeasureResult | null) => this.onMeasure(m));
     v.onSectionChange((s: SectionState | null, all: SectionState[]) => this.onSection(s, all));
@@ -1205,7 +1205,7 @@ export class IfcApp {
       this.cutter?.box.place();
       this.gridLayer?.place();
     });
-    v.onContextLost(() => this.notify('warn', '그래픽 문맥을 잃었습니다. 브라우저가 되찾으면 다시 그립니다.'));
+    v.onContextLost(() => this.notify('warn', lost));
     // 측정 길이 글은 측정 도구가 만든다(8차 — 유효 숫자로 줄여 float32 그물의 끝자리 잡음을 걷는다). 도구는 이 알림 전에 만든다
     v.setMeasureFormat((m, core) => {
       const lines = this.mtool?.distanceLines(m);
@@ -2038,6 +2038,7 @@ export class IfcApp {
           board('결로 보기(PDF·DXF·CSV·XLSX)', 'dews'),
           board('물매와 고이는 자리(PDF·DXF·CSV·XLSX)', 'rains'),
           board('떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)', 'falls'),
+          board('바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)', 'wheels'),
           board('방마다의 열손실 저장(PDF·DXF·CSV)', 'losses'),
           board('방화구획도 저장(PDF·DXF·CSV)', 'fires'),
           board('천장도 저장(PDF·DXF·CSV·XLSX)', 'ceilings'),
@@ -2409,7 +2410,7 @@ export class IfcApp {
     try {
       const [dxf, cuts, part] = await Promise.all([import('./dxf'), import('./cutjobs'), pdf ? import('./sheetdlg') : null]);
       if (model !== this.model) return;
-      if (this.client.openReq) return void this.notify('warn', pdf ? '형상을 다 만든 뒤에 PDF로 저장할 수 있습니다.' : dxf.PLAN_DXF_LOADING);
+      if (this.client.openReq) return void this.notify('warn', part?.PLAN_PDF_LOADING ?? dxf.PLAN_DXF_LOADING);
       const j = job(dxf, d);
       if (this.dxfBusy || (sure && !j)) return;
       if (b.late.size) this.notify('info', (await import('./mend')).lateText(b));

@@ -118,6 +118,8 @@ export const today = (): string => {
   return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((v) => String(v).padStart(2, '0')).join('-');
 };
 /** 뺀 쪽을 찾지 못한 표들의 앞에(95차 — 틀의 칸에서도 말한다) */
+/** 형상을 다 만들기 전에 눌렀을 때의 말(116차에 app.ts에서 옮김 — 첫 화면에 두지 않는다) */
+export const PLAN_PDF_LOADING = '형상을 다 만든 뒤에 PDF로 저장할 수 있습니다.';
 export const LOST = '용지나 내용이 달라져, 빼 둔 쪽을 찾지 못하고 다시 넣은 표:';
 const nameOf = ({ paper }: { paper: Paper }): string => `${paper.name} ${uiText(paper.w > paper.h ? '가로' : '세로')}`;
 /** 저장한 뒤에 할 말(109차에 app.ts에서 옮김 — 첫 화면에 싣지 않게) */

@@ -84,6 +84,8 @@ export interface FallRun {
   hole?: number;
   /** 막은 것이나 문이나 창 */
   by?: ExpressId;
+  /** 창의 밑벽이면 거기 걸친 창들 */
+  panes?: ExpressId[];
   /** 바깥으로 */
   n: P2;
   top: number;
@@ -605,7 +607,7 @@ export function* gaugeFalls(world: FallWorld, rule: FallRule): Paced<FallSolved 
         const spot: P2 = [o[0] - n[0] * FOOT, o[1] - n[1] * FOOT];
         const z = top.at(spot);
         const room = world.rooms.find((r) => z > r.lo - 0.6 && z < r.hi - 0.5 && r.print.cover.has(...spot));
-        out.push({ kind: p.kind as FallKind, lines: [points], long: l.reduce((s, x) => s + x.to - x.from, 0), drop: drops.length ? [least(drops), most(drops)] : null, guard: p.guard, need: high, ...(p.hole === undefined ? {} : { hole: p.hole }), ...(by === undefined ? {} : { by }), n, top: list[0]!.top, base: ownerAt(tops[list[0]!.top]!, [o[0] - n[0] * 0.02, o[1] - n[1] * 0.02]), ...(room ? { room: room.id } : {}) });
+        out.push({ kind: p.kind as FallKind, lines: [points], long: l.reduce((s, x) => s + x.to - x.from, 0), drop: drops.length ? [least(drops), most(drops)] : null, guard: p.guard, need: high, ...(p.hole === undefined ? {} : { hole: p.hole }), ...(by === undefined ? {} : { by }), ...(p.kind === 'window' ? { panes: [...new Set(marks.flatMap((m) => (m.kind === 'window' && Math.min(m.s1, p.to) - Math.max(m.s0, p.from) > SAME ? [m.id] : [])))] } : {}), n, top: list[0]!.top, base: ownerAt(tops[list[0]!.top]!, [o[0] - n[0] * 0.02, o[1] - n[1] * 0.02]), ...(room ? { room: room.id } : {}) });
       }
     }
     const [head, tail] = [out[0], out.at(-1)];

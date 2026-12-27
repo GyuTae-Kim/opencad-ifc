@@ -32,7 +32,9 @@ import type { MoldsFound } from './moldjobs';
 import type { ThermSet } from './thermbook';
 import type { ThermsFound } from './thermjobs';
 import type { FallSet } from './fallbook';
-import type { FallsFound } from './falljobs';
+import type { FallsFound, FallSite } from './falljobs';
+import type { WheelSet } from './wheelbook';
+import type { WheelsFound, WheelSite } from './wheeljobs';
 import type { RainSet } from './rainbook';
 import type { RainsFound } from './rainjobs';
 import type { CeilingSet } from './ceilingbook';
@@ -242,6 +244,12 @@ export class Counted {
   /** 틀에 든 물매와 고이는 자리의 값(114차). 없으면 이 브라우저에 기억해 둔 것이다 */
   rainSet?: RainSet | undefined;
   private falling: { key: string; found: FallsFound } | null = null;
+  private edging: FallSite | null = null;
+  private wheeling: { key: string; found: WheelsFound } | null = null;
+  private wheelin: WheelSite | null = null;
+  /** 틀에 든 바퀴로 갈 수 있는 길의 값(116차)과, 창에서 고른 문과 엘리베이터. 없으면 이 브라우저에 기억해 둔 것이다 */
+  wheelSet?: WheelSet | undefined;
+  wheelPicks?: ReadonlyMap<ExpressId, boolean> | undefined;
   /** 틀에 든 떨어질 수 있는 가장자리의 값(115차). 없으면 이 브라우저에 기억해 둔 것이다 */
   fallSet?: FallSet | undefined;
   private lifting: CeilingSite | null = null;
@@ -343,13 +351,32 @@ export class Counted {
   }
   /** 떨어질 수 있는 가장자리(115차). 값만 바뀌면 다시 모으지 않는다 */
   async falls(stopped: () => boolean): Promise<FallsFound | null> {
-    const [{ fallSite, fallsOf }, { readFalls }] = await Promise.all([import('./falljobs'), import('./fallbook')]);
+    const [{ fallsOf }, { readFalls }] = await Promise.all([import('./falljobs'), import('./fallbook')]);
     const set = this.fallSet ?? readFalls();
     const key = JSON.stringify(set);
     if (this.falling?.key === key) return this.falling.found;
-    const site = this.falling?.found.site ?? (await fallSite(this.host, stopped, this));
+    const site = await this.ledges(stopped);
     const found = site && (await fallsOf(site, set, stopped));
     return found && (this.falling = { key, found }).found;
+  }
+  /** 디디는 윗면과 선 것들(115차 — 116차의 바퀴로 갈 수 있는 길과 나눠 쓴다) */
+  async ledges(stopped: () => boolean): Promise<FallSite | null> {
+    return (this.edging ??= await (await import('./falljobs')).fallSite(this.host, stopped, this));
+  }
+  /** 바퀴로 갈 수 있는 길에 쓸 것(116차). 값과 고른 문이 바뀌어도 다시 모으지 않는다 */
+  async wheelbase(stopped: () => boolean): Promise<WheelSite | null> {
+    return (this.wheelin ??= await (await import('./wheeljobs')).wheelSite(this.host, stopped, this));
+  }
+  async wheels(stopped: () => boolean): Promise<WheelsFound | null> {
+    const site = await this.wheelbase(stopped);
+    if (!site) return null;
+    const [{ wheelsOf }, { readWheels, WHEEL_DOORS }, { ExitBook }] = await Promise.all([import('./wheeljobs'), import('./wheelbook'), import('./walkbook')]);
+    const set = this.wheelSet ?? readWheels();
+    const picked = this.wheelPicks ?? (await ExitBook.open(this.host, [...site.doors, ...site.lifts].map((x) => x.id), WHEEL_DOORS)).picked;
+    const key = JSON.stringify([set, [...picked]]);
+    if (this.wheeling?.key === key) return this.wheeling.found;
+    const found = await wheelsOf(site, set, picked, stopped);
+    return found && !stopped() ? (this.wheeling = { key, found }).found : null;
   }
   /** 난방하지 않는 방을 가르지 않은 바깥쪽 면들(107차 — 열손실). 고른 방이 없으면 열관류율 표의 것이다 */
   async envelope(stopped: () => boolean): Promise<ThermsFound | null> {

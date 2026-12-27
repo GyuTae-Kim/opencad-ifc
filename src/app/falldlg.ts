@@ -1,6 +1,6 @@
 /**
  * 「떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)」의 창(115차). 누를 때 나눠 받는다. 창은 boarddlg.ts, 모으는 것은 falljobs.ts, 셈은 fallgauge.ts, 표와 그림은 fallsheet.ts, 넣은 값은 fallbook.ts.
- * 떨어지는 높이와 막는 높이를 넣어야 셈한다. 가장자리를 누르면 그 층의 평면에서 자리를 보고, 모두 모형에 칠해 보거나 이슈(BCF)로 보낼 수 있다
+ * 떨어지는 높이와 막는 높이를 넣어야 셈한다. 가장자리를 누르면 그 층의 평면에서 자리를 보고, 모두 모형에 칠해 보거나 이슈(BCF)나 현장 점검(116차 — fallsend.ts)으로 보낼 수 있다
  */
 import type { ExpressId, ModelIndexData, Rgba } from '../contracts';
 import type { NewIssue } from './bcfview';
@@ -17,6 +17,7 @@ import { placeBoard } from './joinerydlg';
 import { LOSS_PEN } from './losssheet';
 import { fileOf } from './plancut';
 import { uiText } from './screen';
+import { projectOf } from './seats';
 import { Sheet } from './sheet';
 import { paintFaces } from './thermdlg';
 
@@ -102,6 +103,8 @@ interface Tools {
   paint?: (() => void) | undefined;
   show?: ((l: FallLine) => void) | undefined;
   issue?: (() => Promise<string>) | undefined;
+  /** 현장 점검에 적는다(116차) */
+  inspect?: (() => Promise<string[]>) | undefined;
 }
 /** 값을 넣는 칸들과 가장자리의 목록. 고칠 때마다 다시 셈한다 */
 class FallDesk {
@@ -117,6 +120,21 @@ class FallDesk {
       else delete set.all;
       this.keep();
     });
+    const fixed = h('input', { type: 'checkbox' });
+    fixed.checked = !!set.fixed;
+    fixed.addEventListener('change', () => {
+      if (fixed.checked) set.fixed = true;
+      else delete set.fixed;
+      this.keep();
+    });
+    const visit = h('button', { type: 'button', class: 'mini' }, '현장 점검으로 보내기');
+    visit.addEventListener('click', () => {
+      visit.disabled = true;
+      void to.inspect!().catch(() => ['현장 점검으로 보내지 못했습니다.']).then((l) => {
+        this.told.replaceChildren(...l.flatMap((s, i) => [...(i ? [' '] : []), h('span', {}, s)]));
+        visit.disabled = false;
+      });
+    });
     const paint = h('button', { type: 'button', class: 'mini' }, '모형에 칠해 보기');
     paint.addEventListener('click', () => to.paint?.());
     const send = h('button', { type: 'button', class: 'mini' }, '이슈로 보내기');
@@ -128,7 +146,7 @@ class FallDesk {
       });
     });
     const k = unit.toMetre > 0 && Number.isFinite(unit.toMetre) ? unit.toMetre : 1;
-    this.list = h('details', { class: 'groups', open: '' }, h('summary', {}, '막히지 않은 가장자리'), ...(to.show ? [h('p', { class: 'hint' }, '줄을 누르면 이 창을 닫고 그 층의 평면에서 자리를 보입니다.')] : []), this.lines, h('div', { class: 'acts' }, ...(to.paint ? [paint] : []), ...(to.issue ? [send] : [])),
+    this.list = h('details', { class: 'groups', open: '' }, h('summary', {}, '막히지 않은 가장자리'), ...(to.show ? [h('p', { class: 'hint' }, '줄을 누르면 이 창을 닫고 그 층의 평면에서 자리를 보입니다.')] : []), this.lines, h('div', { class: 'acts' }, ...(to.paint ? [paint] : []), ...(to.issue ? [send] : []), ...(to.inspect ? [visit] : [])),
       ...(to.paint ? [h('p', { class: 'hint' }, '빨강은 막은 것이 없는 데, 보라는 문 밖, 주황은 낮은 것, 노랑은 구멍이 큰 것, 파랑은 창입니다.')] : []));
     this.el.append(
       h('details', { class: 'groups', open: '' }, h('summary', {}, '견줄 높이'), h('p', { class: 'hint' }, '규정의 높이는 나라와 쓰임마다 달라 앱이 적지 않습니다. 값은 이 브라우저에만 저장하고, 다른 파일에서도 씁니다.'), h('div', { class: 'mold-list' },
@@ -138,7 +156,8 @@ class FallDesk {
         this.field('ball', '지나가면 안 되는 공의 지름', k),
         this.field('reach', '이어진 것으로 볼 거리', k, fmtNum(Number((REACH / k).toFixed(3)))),
         this.field('ground', '땅의 높이(층의 높이와 같은 기준)', k)),
-      h('label', { class: 'inline' }, all, h('span', {}, '들어가는 데를 찾지 못한 바닥과 지붕까지 보기'))),
+      h('div', {}, h('label', { class: 'inline' }, all, h('span', {}, '들어가는 데를 찾지 못한 바닥과 지붕까지 보기'))),
+      h('div', {}, h('label', { class: 'inline' }, fixed, h('span', {}, '열리지 않는 창(고정창)은 막은 것으로 보기')))),
       this.told,
       this.list,
     );
@@ -159,7 +178,7 @@ class FallDesk {
     this.to.solve({ ...this.set });
   }
   /** 길이 칸. 비우면 넣지 않은 것이다. 땅의 높이는 0보다 작을 수 있다 */
-  private field(key: Exclude<keyof FallSet, 'all'>, label: string, k: number, blank = ''): HTMLElement {
+  private field(key: Exclude<keyof FallSet, 'all' | 'fixed'>, label: string, k: number, blank = ''): HTMLElement {
     const { set, unit } = this;
     const el = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: blank, value: set[key] === undefined ? '' : String(Number((set[key]! / k).toFixed(4))) });
     el.addEventListener('change', () => {
@@ -244,6 +263,21 @@ export function saveFalls(app: BoardApp): void {
             const n = await app.issues!(fallIssues(board, new Map(ids.map((id, i) => [id, got[i] ?? ''])), index.shift), '');
             return n ? `가장자리 ${fmtCount(n)}곳을 새 이슈로 적었습니다. 「이슈」 탭에서 BCF 파일로 저장하세요.` : '모두 이미 이슈로 적혀 있습니다.';
           }),
+          inspect: async () => {
+            if (!board) return [];
+            const [{ sendFalls }, { inspectSite }, { Inspection }] = await Promise.all([import('./fallsend'), import('./inspectjobs'), import('./inspectwork')]);
+            const site = await inspectSite(host, stopped, counted);
+            if (!site) throw new Error('inspect');
+            const own = await Inspection.open(host, site, await projectOf(host.index, (ids) => host.client.query<string[]>({ q: 'guids', ids })), app.name);
+            const { put, same, lost, past, saved } = await sendFalls(board, own);
+            return [
+              put ? `가장자리 ${fmtCount(put)}곳을 현장 점검에 적었습니다. 「현장 점검」에서 부재의 구획으로 보입니다.` : same ? '모두 이미 현장 점검에 적혀 있습니다.' : '현장 점검에 적을 자리가 없습니다.',
+              ...(put && same ? [`${fmtCount(same)}곳은 이미 적혀 있습니다.`] : []),
+              ...(lost ? [`${fmtCount(lost)}곳은 겹친 파일의 것이거나 붙일 부재가 없어 적지 못했습니다.`] : []),
+              ...(past ? [`앞에 보낸 ${fmtCount(past)}곳은 이제 막히지 않은 가장자리가 아닙니다. 적은 것은 그대로 두었습니다.`] : []),
+              ...(saved ? [] : ['이 기기에 저장하지 못했습니다. 「현장 점검」에서 표시를 파일로 저장하세요.']),
+            ];
+          },
         });
         desk.show(board);
         return desk.el;

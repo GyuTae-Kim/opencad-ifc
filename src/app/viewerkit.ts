@@ -10,3 +10,5 @@ export { relationsView } from './relationsview';
 export { shapeView } from './shapeview';
 export { PlanViewer, SectionTool } from './sectiontool';
 export { toastRoom } from './toastroom';
+/** 116차에 app.ts에서 옮김 — 첫 화면에 두지 않는다 */
+export const CONTEXT_LOST = '그래픽 문맥을 잃었습니다. 브라우저가 되찾으면 다시 그립니다.';
