@@ -708,6 +708,7 @@ describe('measuring in the app', () => {
     const { root } = await opened();
     root.querySelector<HTMLButtonElement>('[aria-label="문서 메뉴"]')!.click();
     [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.textContent === '단축키')!.click();
+    await vi.waitFor(() => expect(document.querySelector('dialog .keys-list')).not.toBeNull());
     const rows = [...document.querySelectorAll('dialog .keys-list dt')].map((dt) => `${dt.textContent} ${dt.nextElementSibling!.textContent}`);
     expect(rows).toContain('Shift 면적 측정에서 Shift를 누른 채 누르면 면을 더함(터치는 누를 때마다 더함)');
     expect(rows.indexOf('R 면적 측정') + 1).toBe(rows.findIndex((r) => r.startsWith('Shift ')));

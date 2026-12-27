@@ -39,8 +39,9 @@ export function fixtureFacts(store: EntityStore): FixtureFact[] {
   const seen = new Set<ExpressId>();
   const put = (id: ExpressId, kind: FixtureFact['kind'], type: ExpressId, pre = ''): void => {
     seen.add(id);
-    const words = [nameOf(store, type), textAttr(store, id, 'ObjectType'), pre && !/^(NOT|USER)DEFINED$/.test(pre) ? pre : '', nameOf(store, id)].map((s) => s.trim());
-    out.push({ id, kind, name: words.find(Boolean) ?? '' });
+    const own = /^(NOT|USER)DEFINED$/.test(pre) ? '' : pre;
+    const words = [nameOf(store, type), textAttr(store, id, 'ObjectType'), own, nameOf(store, id)].map((s) => s.trim());
+    out.push({ id, kind, name: words.find(Boolean) ?? '', ...(own ? { pre: own } : {}) });
   };
   for (const cls of LIDS)
     for (const id of idsOf(store, cls)) {

@@ -14,6 +14,7 @@ import { triangulateRegion } from '../ifc/geom/mesh';
 import { loopArea } from './beyond';
 import { patchesOf } from './areagauge';
 import { areaOf, loopsIn, outlineOf, segsOf, shadowIn, type Loops, type Segs } from './planarea';
+import { type SeamIn, type SeamSide, seamShares } from './lossseams';
 import type { Paced } from './plancut';
 import { boxOf, Seats, type Box } from './shelf';
 import { Rays, type ThermBody } from './thermgauge';
@@ -58,12 +59,15 @@ export interface LossShape {
   floor: number;
   volume: number;
   faces: LossFace[];
+  /** 이 방에 닿은 이음(site.seams의 차례)과 그 몫의 길이(114차 — lossseams.ts) */
+  seams: { seam: number; long: number }[];
 }
 export interface LossSite {
   rooms: readonly LossRoom[];
   skins: readonly LossSkin[];
   holes: readonly LossHole[];
   bodies: readonly ThermBody[];
+  seams?: readonly SeamIn[];
 }
 
 /** 벽으로 보는 면의 법선의 z(roomgauge.ts와 같다) */
@@ -190,6 +194,14 @@ const heightAt = ({ n, at }: Pick<Side, 'n' | 'at'>, [x, y]: P2): number => (at 
 /** 넓이와 둘레가 같은 네모의 좁은 쪽: 띠의 폭. 꺾인 띠에서도, 돌린 건물에서도 같다 */
 const wideOf = (loops: Loops, area: number): number => ((half) => (half - Math.sqrt(Math.max(0, half * half - 4 * area))) / 2)(loops.reduce((l, p) => l + rim(p), 0) / 2);
 
+/** 도형이 가로로 덮은 구간들: 한 평면에 놓인 두 날개(ㄷ자 방) 사이는 덮지 않은 데다 */
+function spansOf(segs: Segs): P2[] {
+  const out: P2[] = [];
+  const all = Array.from({ length: segs.length / 4 }, (_, i): P2 => [Math.min(segs[i * 4]!, segs[i * 4 + 2]!), Math.max(segs[i * 4]!, segs[i * 4 + 2]!)]).filter(([a, b]) => b - a > 1e-6);
+  for (const [a, b] of all.sort((p, q) => p[0] - q[0])) ((last) => (last && a <= last[1] + 1e-4 ? (last[1] = Math.max(last[1], b)) : out.push([a, b])))(out.at(-1));
+  return out;
+}
+
 /** 볼록한 조각을 a·p = c에서 둘로 */
 function halves(ring: readonly P2[], k: 0 | 1, c: number): [P2[], P2[]] {
   const cut = (sign: 1 | -1): P2[] => ring.flatMap((p, i): P2[] => {
@@ -209,7 +221,7 @@ function trianglesIn(loops: Loops): P2[][] {
   return Array.from({ length: Math.floor(t.length / 3) }, (_, i) => [pts[t[i * 3]!]!, pts[t[i * 3 + 1]!]!, pts[t[i * 3 + 2]!]!]);
 }
 
-export function* gaugeLoss({ rooms, skins, holes, bodies }: LossSite): Paced<LossShape[] | null> {
+export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [] }: LossSite): Paced<LossShape[] | null> {
   const rays = new Rays(bodies);
   const out: LossShape[] = [];
   const sides: Side[] = [];
@@ -235,8 +247,15 @@ export function* gaugeLoss({ rooms, skins, holes, bodies }: LossSite): Paced<Los
       if (way === 'down') floor += Math.abs(areaOf(segs));
       sides.push({ room: i, way, n, at: at * flip, u, segs, box: boxOf(segs), taken: [], by });
     }
-    out.push({ floor, volume: Math.abs(volume), faces: [] });
+    out.push({ floor, volume: Math.abs(volume), faces: [], seams: [] });
   }
+
+  seamShares(seams, sides.flatMap((s): SeamSide[] => {
+    if (s.way !== 'wall') return [];
+    const l = Math.hypot(s.n[0], s.n[1]);
+    // 기운 벽면은 가운데 높이의 자리로 본다
+    return [{ room: s.room, n: [s.n[0] / l, s.n[1] / l], at: (s.at - (s.n[2] * (s.box[1] + s.box[3])) / 2) / l, z: [s.box[1], s.box[3]], runs: spansOf(s.segs).map(([a, b]) => [a, b].map((v) => ((p): P2 => [p[0], p[1]])(spotOn(s, v, (s.box[1] + s.box[3]) / 2, 0))) as [P2, P2]) }];
+  })).forEach((of, seam) => of.forEach((long, room) => out[room]!.seams.push({ seam, long })));
 
   /** 한 면에서 할 일: 가까운 것부터 */
   const jobs: { d: number; run: () => Paced<boolean> }[] = [];

@@ -59,6 +59,7 @@ export interface Fixture {
   id: ExpressId;
   kind: FixtureKind;
   name: string;
+  pre?: string;
   /** rooms의 차례 */
   room: number;
   fixed: Fixed;
@@ -280,7 +281,7 @@ function placed(fact: FixtureFact, el: CutElement, at: readonly [CeilingRoom, nu
   const fixed: Fixed = z1 > top + TOUCH ? 'in' : z1 >= top - TOUCH ? 'on' : 'hung';
   if (fixed === 'hung' && z0 < room.base + STAND) return 'low';
   if (!over) return 'low';
-  return { id: fact.id, kind: fact.kind as FixtureKind, name: fact.name, room: i, fixed, at: [x, y], h: z0 - room.base, top, rim: shadowOf(el), box: [x0, y0, x1, y1] };
+  return { id: fact.id, kind: fact.kind as FixtureKind, name: fact.name, ...(fact.pre ? { pre: fact.pre } : {}), room: i, fixed, at: [x, y], h: z0 - room.base, top, rim: shadowOf(el), box: [x0, y0, x1, y1] };
 }
 
 /** 요소의 밑이 위에서 본 자리 segs 안에서 가장 낮은 데. 세모마다 안에 든 귀, 둘레의 귀가 놓인 데, 둘레와 만나는 데를 본다 */

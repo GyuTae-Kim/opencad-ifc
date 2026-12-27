@@ -407,8 +407,10 @@ describe('after an edit or a choice (24차, sample house with the real model wor
       leave(document.querySelector<HTMLElement>('.menu')!);
       expect(document.querySelector('.menu')).toBeNull();
       expect(document.activeElement).toBe(more);
-      document.querySelector('dialog')?.remove();
     }
+    // 단축키의 창은 받은 뒤에 열린다
+    await vi.waitFor(() => expect(document.querySelector('dialog .keys-list')).not.toBeNull());
+    document.querySelector('dialog')!.remove();
   });
 
   it('keeps the property table in place, its folded sets folded and the focus on the same property after an edit, an undo or a cancelled edit', async () => {

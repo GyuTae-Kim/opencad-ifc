@@ -1,5 +1,5 @@
 /**
- * 천장도(108차)에 사용자가 넣은 값(순수 — DOM 없음): 천장판의 크기와 시작하는 자리. 나누는 셈은 tilegauge.ts, 넣는 칸은 ceilingdlg.ts.
+ * 천장도(108차)에 사용자가 넣은 값(순수 — DOM 없음): 천장판의 크기와 시작하는 자리, 기구를 기호로 그릴지 둘레로 그릴지(114차). 나누는 셈은 tilegauge.ts, 넣는 칸은 ceilingdlg.ts.
  *
  * - 크기를 넣지 않으면 나누지 않는다. 앱은 판의 크기를 지어내지 않는다: 이 파일의 천장이 몇 mm짜리 판인지는 파일이 말하지 않는다
  * - 방마다 다른 크기(109차)는 방에 붙인 글로 기억한다: 「300 × 600」, 나누지 않을 방이면 「-」. 단위를 적지 않으면 파일의 단위이고 m를 붙이면 m다. 틀에 담을 때는 m로 바꿔 담는다(다른 단위의 파일에서도 같은 크기이게)
@@ -17,7 +17,7 @@ export const TILES_KEY = 'opencad-ifc.roomtiles';
 export const TILE_LEAST = 0.05;
 export const TILE_MOST = 100;
 
-export type CeilingSet = Partial<Omit<TileAsk, 'start'>> & { start?: 'corner' };
+export type CeilingSet = Partial<Omit<TileAsk, 'start'>> & { start?: 'corner'; /** 기구를 기호 대신 위에서 본 둘레로(114차) */ rims?: true };
 export const FIXTURE_WORDS: Readonly<Record<FixtureKind, string>> = { light: '등', air: '디퓨저와 그릴', sprinkler: '스프링클러', detector: '감지기', hatch: '점검구', etc: '그 밖의 기구' };
 export const FIXTURE_MARKS: Readonly<Record<FixtureKind, string>> = { light: 'L', air: 'D', sprinkler: 'SP', detector: 'S', hatch: 'AP', etc: 'E' };
 export const RUN_WORDS: Readonly<Record<RunKind, string>> = { duct: '덕트', pipe: '배관', cable: '케이블과 받침', run: '그 밖의 설비' };
@@ -50,6 +50,7 @@ export function ceilingSetOf(x: unknown): CeilingSet {
     ...Object.fromEntries((['w', 'h'] as const).flatMap((k) => ((v) => (typeof v === 'number' && sizeFits(v) ? [[k, v]] : []))(f[k]))),
     ...(f.start === 'corner' ? { start: 'corner' as const } : {}),
     ...(f.across === true ? { across: true } : {}),
+    ...(f.rims === true ? { rims: true as const } : {}),
   };
 }
 export function readCeiling(): CeilingSet {
