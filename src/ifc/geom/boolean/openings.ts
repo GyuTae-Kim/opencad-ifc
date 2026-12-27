@@ -43,11 +43,13 @@ export function applyOpenings(g: Geo, hosts: ItemMesh[], openings: OpeningInput[
   const first = carve(g, hosts, openings, eps);
   if (spoiled(first)) {
     const [kept, warnings] = [save(), g.warnings];
-    for (const k of WIDER) {
+    // 넓혀도 안 되면 거꾸로 된 차례로 빼 본다: 중간의 그물이 달라 끝자리가 얽힌 데를 피한다(113차 검토 — 측량 좌표의 기운 판에서 개구부 셋)
+    const turned = openings.length > 1 ? openings.slice().reverse() : null;
+    for (const [list, k] of [...WIDER.map((k) => [openings, k] as const), ...(turned ? [1, ...WIDER].map((k) => [turned, k] as const) : [])]) {
       if (g.overBudget()) break;
       load(before);
       g.warnings = said.slice();
-      const again = carve(g, hosts, openings, eps * k);
+      const again = carve(g, hosts, list, eps * k);
       if (!spoiled(again) && again.skipped <= first.skipped) return !again.skipped && !again.torn.size;
     }
     // 넓혀도 닫히지 않으면 처음 자른 것을 두고 알린다

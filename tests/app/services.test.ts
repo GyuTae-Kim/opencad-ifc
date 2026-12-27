@@ -185,6 +185,14 @@ it('단위와 돌린 자리와 옛 판본이 달라도, 두 파일로 나눠 겹
   expect([two.twins, say(boardOf(two, first)).map((s) => s.replace(/ \|.*/, ''))]).toEqual([1, ['강관 · Ø114.3, 호칭 100 길이 3 겉넓이 1.0773', '배관 · 엘보 · Ø114.3 개수 1']]);
 });
 
+it('두 번 적어 세지 않는 관을 감싼 보온과, 그 관에 포트로 이어진 이음쇠도 센 관의 크기를 따른다(113차)', async () => {
+  const pipe: Item = { ...at(0, 0, 3000), sec: { d: 114.3 }, stuff: '강관' };
+  // 보온과 이음쇠는 나중에 적힌 관(세지 않는 것)을 가리킨다. 이음쇠는 관에서 100 mm 떨어져 있어 포트로만 안다
+  const twice = await open([pipe, { ...pipe, ...at(0, 3000, 0), ports: ['', 'a'] }, { cls: 'COVERING', pre: 'INSULATION', covers: 1, ...at(0, 0, 3000), sec: { d: 164.3 }, stuff: '유리솜' }, { cls: FIT, pre: 'BEND', ports: ['a', ''], pieces: [[[3100, 0, 2500], [3200, 0, 2500], { d: 114.3 }]] }]);
+  const got = (await new Counted(hostOf(twice)).services(() => false))!;
+  expect([got.twins, say(boardOf(got, twice)).map((s) => s.replace(/ (겉넓이|\|).*/, ''))]).toEqual([1, ['강관 · Ø114.3 길이 3', '유리솜 · 두께 25 · Ø114.3 길이 3', '배관 · 엘보 · Ø114.3 개수 1']]);
+});
+
 it('배치의 축에서 조금 비켜 놓인 가는 전선도 끝을 비스듬히 자른 만큼 길게 적지 않는다(100차)', async () => {
   // 1350 mm에 20 mm 비켜 놓인 Ø10. 두 끝을 기울기 0.5와 0.7로 잘라 가장 먼 데까지는 1356이다
   const one = await open([{ cls: 'CABLESEGMENT', path: [[0, 0, 2500], [1350, 20, 2500]], sec: { d: 10 }, by: 'sheet', sides: 12, skew: [0.5, 0.7], stuff: '동' }]);

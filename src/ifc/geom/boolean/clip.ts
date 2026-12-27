@@ -93,7 +93,8 @@ export interface ClipResult {
  * 색을 정한 글이 명세에 없어 A에서 가장 넓게 쓴 색(번호가 없는 면은 항목 색으로 친다)을 준다.
  *
  * near(113차)는 R의 상자다. 주면 거기 닿지 않는 면은 나누지 않고 그대로 낸다: 앞서 판 홈들의 옆면과 바닥을 홈 하나를 팔 때마다 다시 나누지 않는다.
- * 그런 면과 맞댄 변에 이웃 면을 나누며 생긴 점은 곧은 변의 가운데라 끝에서 빠진다. 빠지지 않을 수 있으면(고리를 잇지 못한 면 · 넓이가 0인 조각) 모든 면을 나눠 다시 자른다
+ * 그런 면과 맞댄 변에 이웃 면을 나누며 생긴 점은 곧은 변의 가운데라 끝에서 빠진다. 빠지지 않을 수 있으면(고리를 잇지 못한 면 · 넓이가 0인 조각) 모든 면을 나눠 다시 자른다.
+ * 그렇게 낸 것이 닫히지 않거나 빼기 전보다 커졌어도 모든 면을 나눠 다시 자른다: 빠른 길이 틀려도 틀린 형상은 나가지 않는다
  */
 export function subtractRegion(m: TriMesh, region: CutRegion, eps0: number, surface: Facet[] = [], over?: () => boolean, near?: readonly [V3, V3]): ClipResult | null {
   const { planes, shell, keep } = region;
@@ -150,13 +151,14 @@ export function subtractRegion(m: TriMesh, region: CutRegion, eps0: number, surf
   const polys: number[][] = [];
   const polyFace: number[] = [];
   const touched = new Uint8Array(face.count);
-  const away = near && farFaces(pos, tris0, face, near, 16 * eps);
+  // 처음부터 열린 그물은 낸 것이 맞는지 볼 수 없어 모든 면을 나눈다
+  const away = near && paired(tris0) && farFaces(pos, tris0, face, near, 16 * eps);
   /** 버린 조각이 있는지(나누기만 하고 모두 남았으면 A의 겉은 그대로다) */
   let changed = false;
   for (let t = 0; t < tris0.length; t += 3) {
     if (over?.()) throw OUT_OF_TIME;
     const f = face.of[t / 3]!;
-    if (away?.[f]) continue;
+    if (away && away[f]) continue;
     const tri = [tris0[t]!, tris0[t + 1]!, tris0[t + 2]!];
     let poly = tri;
     let kept = false;
@@ -410,7 +412,7 @@ export function subtractRegion(m: TriMesh, region: CutRegion, eps0: number, surf
     else capsOk = false;
   }
   const all = (): ClipResult | null => subtractRegion(m, region, eps0, surface, over);
-  if (away?.includes(1) && patches.some((p) => !p.n && p.pieces?.some((x) => x.length > 3 || x.some((v) => v >= nv0)))) return all();
+  if (away && away.includes(1) && patches.some((p) => !p.n && p.pieces?.some((x) => x.length > 3 || x.some((v) => v >= nv0)))) return all();
   // 넓이가 0인 조각의 두 쪽이 한 면이면, 그 면의 고리에서 넓이가 없어 버리는 자리를 그 조각이 메우고 있었다: 함께 버린다(108차)
   const thin = patches.filter((p) => p.thin);
   if (thin.length || still.length) {
@@ -447,18 +449,48 @@ export function subtractRegion(m: TriMesh, region: CutRegion, eps0: number, surf
     return true;
   };
   if (!emit(true)) {
-    if (away?.includes(1)) return all();
+    if (away && away.includes(1)) return all();
     outTris.length = whole;
     if (outTint) outTint.length = whole / 3;
     emit(false);
   }
   const fin = compact(pos, outTris, outTint);
+  if (away && away.includes(1) && (!paired(fin.tris) || (!surface.length && volumeAt(fin) > volumeAt(w) + eps * span(fin.pos) ** 2))) return all();
   const mesh = withCreaseNormals(fin.pos, fin.tris);
   if (fin.tint) mesh.tint = fin.tint;
   return { mesh, capsOk };
 }
 
-/** 면마다 상자 near에서 margin보다 멀리 떨어졌으면 1. 넓이가 0인 삼각형(법선이 없는 면)은 늘 0 */
+/** 삼각형마다의 변이 모두 거꾸로인 짝을 가졌는지(닫힘) */
+function paired(tris: readonly number[]): boolean {
+  const cnt = new Map<number, number>();
+  for (let k = 0; k < tris.length; k++) {
+    const [a, b] = [tris[k]!, tris[k % 3 === 2 ? k - 2 : k + 1]!];
+    const back = cnt.get(b * K + a);
+    if (back === undefined) cnt.set(a * K + b, (cnt.get(a * K + b) ?? 0) + 1);
+    else if (back > 1) cnt.set(b * K + a, back - 1);
+    else cnt.delete(b * K + a);
+  }
+  return !cnt.size;
+}
+/** 두른 부피(첫 점에서 잰다 — 먼 좌표의 반올림) */
+function volumeAt({ pos, tris }: { pos: readonly number[]; tris: readonly number[] }): number {
+  const [x, y, z] = [pos[0] ?? 0, pos[1] ?? 0, pos[2] ?? 0];
+  let v = 0;
+  for (let t = 0; t + 2 < tris.length; t += 3) {
+    const [a, b, c] = [tris[t]! * 3, tris[t + 1]! * 3, tris[t + 2]! * 3];
+    const [bx, by, bz, cx, cy, cz] = [pos[b]! - x, pos[b + 1]! - y, pos[b + 2]! - z, pos[c]! - x, pos[c + 1]! - y, pos[c + 2]! - z];
+    v += (pos[a]! - x) * (by * cz - bz * cy) + (pos[a + 1]! - y) * (bz * cx - bx * cz) + (pos[a + 2]! - z) * (bx * cy - by * cx);
+  }
+  return v / 6;
+}
+/** 첫 점에서 가장 먼 좌표까지 */
+const span = (pos: readonly number[]): number => pos.reduce((m, v, k) => Math.max(m, Math.abs(v - pos[k % 3]!)), 0);
+
+/**
+ * 면마다 상자 near에서 margin보다 멀리 떨어졌으면 1. 넓이가 0인 삼각형(법선이 없는 면)과, 그것과 변을 나누는 면은 늘 0이다: 한 줄에 놓인 세 점을 이은 삼각형이 갈리면
+ * 긴 변의 교점이 가운데 점과 하나가 되어 삼각형은 사라지고, 긴 변을 쓰는 이웃은 그 점을 지나야 한다(113차 검토 — 이웃을 그대로 두어 겉이 열렸다)
+ */
 function farFaces(pos: number[], tris: number[], face: { of: Int32Array; count: number; normal: (V3 | null)[] }, near: readonly [V3, V3], margin: number): Uint8Array {
   const box = new Float64Array(face.count * 6).fill(Infinity);
   for (let k = 0; k < tris.length; k++) {
@@ -469,7 +501,11 @@ function farFaces(pos: number[], tris: number[], face: { of: Int32Array; count: 
       if (-x < box[f + 3 + a]!) box[f + 3 + a] = -x;
     }
   }
-  return Uint8Array.from(face.normal, (n, f) => (n && [0, 1, 2].some((a) => box[f * 6 + a]! > near[1][a]! + margin || -box[f * 6 + 3 + a]! < near[0][a]! - margin) ? 1 : 0));
+  const thin = new Set<number>();
+  tris.forEach((a, k) => face.normal[face.of[(k / 3) | 0]!] ?? thin.add(tris[k % 3 === 2 ? k - 2 : k + 1]! * K + a));
+  const beside = new Set<number>();
+  if (thin.size) tris.forEach((a, k) => thin.has(a * K + tris[k % 3 === 2 ? k - 2 : k + 1]!) && beside.add(face.of[(k / 3) | 0]!));
+  return Uint8Array.from(face.normal, (n, f) => (n && !beside.has(f) && [0, 1, 2].some((a) => box[f * 6 + a]! > near[1][a]! + margin || -box[f * 6 + 3 + a]! < near[0][a]! - margin) ? 1 : 0));
 }
 
 /**

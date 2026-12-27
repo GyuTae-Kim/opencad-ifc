@@ -111,9 +111,9 @@ function* settled(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElemen
   }
 }
 
-/** 같은 자리에 두 번 적은 것 */
-function twinsIn(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement>): Set<ExpressId> {
-  const gone = new Set<ExpressId>();
+/** 같은 자리에 두 번 적어 세지 않는 것 → 대신 세는 것. 빠진 것을 가리키는 보온과 포트는 대신 세는 것을 본다 */
+function twinsIn(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement>): Map<ExpressId, ExpressId> {
+  const gone = new Map<ExpressId, ExpressId>();
   const spots = new Spots(NEAR);
   const kept: { one: One; box: ArrayLike<number> | undefined }[] = [];
   for (const one of list) {
@@ -121,7 +121,7 @@ function twinsIn(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement
     const box = shapes.get(one.id)?.bbox ?? undefined;
     // 상자의 가운데와 두 끝의 가운데 어느 쪽으로든 찾는다: 같은 관을 끝만 다르게 자른 것도, 어느 쪽이 길이인지 모르는 것도 만난다
     const at = [...(box ? [[0, 1, 2].map((k) => (box[k]! + box[k + 3]!) / 2) as V3] : []), ...(shape?.ends ? [middle(shape.ends)] : [])];
-    const same = at.flatMap((p) => spots.at(p)).some((n) => {
+    const same = at.flatMap((p) => spots.at(p)).find((n) => {
       const { one: o, box: was } = kept[n]!;
       if (o.fact.kind !== fact.kind || o.fact.cls !== fact.cls) return false;
       const [a, b] = [o.shape, shape];
@@ -130,7 +130,7 @@ function twinsIn(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement
       if (a?.ends && b?.ends) return [[0, 1], [1, 0]].some(([i, j]) => apart(a.ends![0], b.ends![i!]!) <= 2 * NEAR && apart(a.ends![1], b.ends![j!]!) <= 2 * NEAR);
       return !!was && !!box && [0, 1, 2, 3, 4, 5].every((k) => Math.abs(was[k]! - box[k]!) <= NEAR);
     });
-    if (same) gone.add(one.id);
+    if (same !== undefined) gone.set(one.id, kept[same]!.one.id);
     else for (const p of at) spots.add(p), kept.push({ one, box });
   }
   return gone;
@@ -163,7 +163,7 @@ const reaches = ({ P }: ReturnType<typeof soup>, { at, way }: { at: V3; way: V3 
 };
 /** 이음쇠와 밸브마다 닿은 관들. 포트로 이어진 것과, 관의 끝이 이음쇠의 면에서 관의 반지름의 한 배 반 안에 있고 이음쇠가 그 끝의 바깥쪽에 있는 것(소켓에 들어간 관까지).
  * 이음쇠는 관의 끝이 놓인 평면이나 그보다 앞에서 시작해야 한다: 비스듬히 놓은 넓은 덕트에서는 짧은 이음쇠 너머의 이음쇠도 놓인 상자가 그 끝을 덮는다(97차) */
-function* touching(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement>): Paced<Map<ExpressId, Set<ExpressId>>> {
+function* touching(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement>, gone: ReadonlyMap<ExpressId, ExpressId>): Paced<Map<ExpressId, Set<ExpressId>>> {
   const out = new Map<ExpressId, Set<ExpressId>>();
   const cell = 0.5;
   const bins = new Map<string, { id: ExpressId; at: V3; way: V3; reach: number }[]>();
@@ -183,7 +183,7 @@ function* touching(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutEleme
   for (const { id, file, fact } of list) {
     if (fact.kind !== 'fitting' && !SIZED.test(fact.cls)) continue;
     yield;
-    const met = new Set((fact.mates ?? []).map((m) => drawnId(file, m)).filter((m) => runs.has(m)));
+    const met = new Set((fact.mates ?? []).map((m) => drawnId(file, m)).map((m) => gone.get(m) ?? m).filter((m) => runs.has(m)));
     out.set(id, met);
     const el = shapes.get(id);
     const box = el?.bbox;
@@ -258,12 +258,12 @@ function joined(parts: readonly BillPart[], bare: ReadonlyMap<ExpressId, { tag: 
 }
 
 /** 품목마다의 몫으로 */
-function partsOf(list: readonly One[], met: ReadonlyMap<ExpressId, ReadonlySet<ExpressId>>, faced: ReadonlyMap<ExpressId, readonly RunSize[]>, floorOf: (id: ExpressId) => JoineryFloor | null): BillPart[] {
+function partsOf(list: readonly One[], met: ReadonlyMap<ExpressId, ReadonlySet<ExpressId>>, faced: ReadonlyMap<ExpressId, readonly RunSize[]>, gone: ReadonlyMap<ExpressId, ExpressId>, floorOf: (id: ExpressId) => JoineryFloor | null): BillPart[] {
   const by = new Map(list.map((o) => [o.id, o]));
   const bare = new Map<ExpressId, { tag: string; told: boolean }>();
   const parts = list.map(({ id, file, fact, shape }): BillPart => {
     const { kind, cls, pre, type, said } = fact;
-    const hosts = (fact.hosts ?? []).map((h) => drawnId(file, h));
+    const hosts = (fact.hosts ?? []).map((h) => drawnId(file, h)).map((h) => gone.get(h) ?? h);
     const size = sizeOf(shape);
     const floor = floorOf(id) ?? hosts.reduce<JoineryFloor | null>((f, h) => f ?? floorOf(h), null);
     const mark = fact.systems.map((s) => plain(s) || ' ').join(' + ');
@@ -330,10 +330,10 @@ export async function servicesFound(host: CutHost, stopped: () => boolean): Prom
   if (!sure) return null;
   const gone = twinsIn(sure, shapes);
   const list = snapped(sure.filter((o) => !gone.has(o.id)));
-  const met = await run(touching(list, shapes));
+  const met = await run(touching(list, shapes, gone));
   const faced = met && (await run(mouthed(list, shapes, met)));
   if (!met || !faced || stopped()) return null;
-  const parts = partsOf(list, met, faced, floorsBy(host, over));
+  const parts = partsOf(list, met, faced, gone, floorsBy(host, over));
   const floors = new Map(parts.flatMap((p) => (p.floor ? [[p.floor.key, p.floor] as const] : [])));
   const ported = list.filter((o) => o.fact.ports);
   return {
