@@ -25,6 +25,7 @@ import type { Draft, Drafts } from './drawfiles';
 import { fmtCount } from './format';
 import { GridLayer } from './gridlayer';
 import { fmtMeasureLength } from './measure';
+import { mend } from './mend';
 import type { MergeMemo } from './mergememo';
 import type { MergePicks } from './mergepick';
 import type { MergeFile } from './mergesave';
@@ -351,6 +352,15 @@ export class Overlays {
       if (r.failed) l.notes.push(`형상을 만들지 못한 요소 ${fmtCount(r.failed)}개`);
       l.ready = true;
       this.host.stage();
+      // 시간 한도에 걸려 구멍이 덜 뚫린 요소는 마저 만든 뒤 한 번에 바꾼다(113차)
+      if (b.late.size)
+        void mend(l.client, b, { stopped: () => !this.has(l) }).then((n) => {
+          const now = this.host.first();
+          if (!n || !now || !this.has(l)) return;
+          this.load(l, b, r.index!);
+          this.settle(l, now);
+          this.host.stage();
+        });
       // 첫 모형에 그릴 것이 없으면 보고 있는 자리가 정해지지 않았다
       if (!first.box && !this.layers.some((x) => x !== l && x.box)) this.go(l);
       const unit = first.index.lengthUnit;
@@ -384,7 +394,7 @@ export class Overlays {
 
   /** 받은 형상을 쥔다. 개구부는 첫 모형처럼 그리지 않으므로 버리고, 실은 켤 때 쓴다 */
   private load(l: Layer, b: SceneBuilder, index: ModelIndexData): void {
-    const tree = (l.tree = new TreeModel(index.tree, index.classes));
+    const tree = (l.tree ??= new TreeModel(index.tree, index.classes));
     const hidden = defaultHiddenClasses(tree);
     const rooms = new Set<ExpressId>();
     const boxes: Raw['boxes'] = new Map();

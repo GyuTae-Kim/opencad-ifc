@@ -9,7 +9,7 @@
 import type { DigestValue, ElementDigest, EntityStore, ExpressId, GeometryBatch, MeshBuffer, PropValue, ShapeSample, ShapeSamples } from '../contracts';
 import { transformPoint } from '../kernel/math';
 import { StepBinary, StepEnum, StepRef, StepTyped, type StepValue } from '../kernel/part21';
-import { buildProducts, planProductJob, productAnchor, productMatrix, resetGeometrySession, type GeomOptions } from './geom';
+import { buildProducts, planProductJob, productAnchor, productMatrix, resendShared, resetGeometrySession, type GeomOptions } from './geom';
 import { attributeSet, classificationsOf, effectiveSets, forgetSets, materialOf, modelUnits, storeyOf, typeObjectOf, valueLabel, type ModelUnits, type PropEntry } from './model';
 import { classOf, nameOf } from './model/util';
 
@@ -195,6 +195,13 @@ export function drawnShapes(store: EntityStore, ids: ArrayLike<ExpressId>, geom:
     }
   });
   return buildProducts(store, jobs, opts);
+}
+
+/** 여는 동안 시간 한도에 걸린 요소를 수량을 셀 때와 같은 시간으로 다시 만든다(113차). 쓰는 사상의 그물도 모두 싣는다 */
+export function mended(store: EntityStore, id: ExpressId, geom: GeomOptions): GeometryBatch {
+  resendShared(store);
+  const job = planProductJob(store, id, geom);
+  return buildProducts(store, job ? [job] : [], { ...geom, budgetMs: BUDGET_MS });
 }
 
 /** 요소마다 형상을 만들어 꼭짓점·상자·넓이·부피를 낸다. 화면에 보낸 그물의 기록과 섞이지 않게 앞뒤로 형상 기록을 비운다(다 그린 뒤에만 부른다) */

@@ -52,6 +52,8 @@ export interface Layer {
   name: string;
   thick: number;
   air?: true;
+  /** 바람이 지나는 공기층이라고 적혔다(IsVentilated — 113차) */
+  flow?: true;
   /** 재료의 이름이 적히지 않았다 */
   bare?: true;
 }

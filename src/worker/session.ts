@@ -12,7 +12,7 @@ import { buildModelIndex, colorBy, colorTargets, elementInfo, groupLists, groupM
 import { isA } from '../ifc/model/util';
 import { contextWcs, gridLines, modelContext, productAnchor, productMatrix, resetGeometrySession, sharedMap, worldMatrix, type GeomOptions } from '../ifc/geom';
 import { identity, transformPoint } from '../kernel/math';
-import { digest, drawnShapes, shapeSamples, type Prints } from '../ifc/compare';
+import { digest, drawnShapes, mended, shapeSamples, type Prints } from '../ifc/compare';
 import { Writer } from '../ifc/write';
 import { batchTransfers, buildSlice, Crew, crewSize, mapsOf, unitsOf } from './crew';
 import type { QuantityBook } from './quantity';
@@ -91,7 +91,7 @@ export class ModelSession {
         case 'query': {
           const { q } = msg;
           const value = q.q === 'idsFind' || q.q === 'idsCheck' ? await this.ids(q) : q.q === 'measure' || q.q === 'overlap' || q.q === 'solids' || q.q === 'layers' || q.q === 'walls' || q.q === 'frames' || q.q === 'decks' || q.q === 'services' ? await this.measure(q) : q.q === 'merge' ? await this.merge(q) : q.q === 'extras' ? await this.extras(q) : q.q === 'joinery' ? await this.joinery() : q.q === 'rooms' ? await this.rooms() : q.q === 'stairs' ? await this.stairs() : q.q === 'densities' ? await this.densities() : q.q === 'weights' ? await this.weights() : q.q === 'tasks' ? await this.tasks() : q.q === 'thermal' ? await this.thermal() : q.q === 'fire' ? await this.fire() : q.q === 'fixtures' ? await this.fixtures() : q.q === 'assets' ? await this.assets() : q.q === 'places' ? await this.places() : q.q === 'cellColumns' || q.q === 'cells' ? await this.cells(q) : q.q === 'planSymbols' ? await this.symbols(q.ids) : ((await this.gauged(q)) ?? this.query(q));
-          return this.post({ t: 'result', req, value }, q.q === 'meshes' ? batchTransfers(value as GeometryBatch) : transfersOf(this.lastTransfer));
+          return this.post({ t: 'result', req, value }, q.q === 'meshes' || q.q === 'mend' ? batchTransfers(value as GeometryBatch) : transfersOf(this.lastTransfer));
         }
         case 'edit':
           return this.edit(req, (w) => w.apply(msg.cmd as EditCommand));
@@ -475,6 +475,8 @@ export class ModelSession {
         return ties(doc.store, q.ids);
       case 'meshes':
         return drawnShapes(doc.store, q.ids, doc.geom, q.shift);
+      case 'mend':
+        return mended(doc.store, q.id, doc.geom);
     }
   }
 

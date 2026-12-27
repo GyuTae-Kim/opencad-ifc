@@ -3,6 +3,7 @@
  *
  * - 막는 것: 모든 파일의 모든 형상. 방 · 개구부처럼 재질이 없는 것과, 창과 유리벽의 유리는 해가 지난다. 숨기거나 격리한 것과 상관없다. 유리 난간처럼 재료가 유리인 다른 것은 막는 것으로 본다: 드는 시간을 길게 말하지 않는다
  * - 밖을 보는 쪽: 한쪽에만 방이 있으면 다른 쪽이다. 두 쪽에 방이 있으면(방으로 그린 발코니 너머) 고를 때만 세고, 하늘이 더 보이는 쪽이 밖이다. 어느 쪽에서도 하늘이 보이지 않으면 밖으로 난 창이 아니다. 위로 기운 창은 위쪽이 밖이다
+ * - 유리벽은 유리 판에 고르게 둔 점을 방마다 모아 창 하나로 센다(113차 — sunglass.ts)
  * - 벽에 구멍을 뚫지 않고 창을 묻어 그린 파일에서는 제 벽이 늘 해를 막는다. 유리가 입체의 속이면 0시간이라고 하지 않고 모른다고 한다
  * - 방에 드는 때는 그 방의 창마다의 때를 합친 것이다. 두 창에 함께 드는 때는 한 번이다. 모르는 창이 있으면 방의 시간은 「적어도」다
  * - 땅의 높이: 넣은 것, 없으면 높이가 0에서 1.5 m 안인 층 가운데 0에 가장 가까운 것, 그런 층이 없으면(해발로 그린 파일) 밖으로 난 창이 있는 가장 낮은 층의 바닥. 무엇으로 보았는지 종이에 적는다
@@ -12,18 +13,19 @@
 import type { ExpressId, SitePlace } from '../contracts';
 import { shadowOf } from './areajobs';
 import { RoomFinder } from './assetjobs';
-import type { Counted, CutHost } from './cutjobs';
+import { floorsBy, type Counted, type CutHost } from './cutjobs';
 import { soup } from './ductgauge';
 import { pacer } from './dxf';
 import { Print } from './firegauge';
 import type { JoineryFloor } from './joinery';
 import { outlineOf, type Segs } from './planarea';
 import type { Day } from './plandays';
-import { fileOf, planElements, type Paced } from './plancut';
+import { fileOf, ownId, planElements, type CutElement, type CutMesh, type Paced } from './plancut';
 import type { Box } from './shelf';
 import { northOf } from './sheetdlg';
 import { dayOfSet, type Neighbor, short, type SunSet } from './sunbook';
 import { groundShade, hoursOf, lit, type Pane, pointsOn, Shade, type Spans, spansOf, timesIn, unionOf, type V3 } from './sungauge';
+import { glazed, spotsOn } from './sunglass';
 import { anglesOf, daylight, type Spot, sunWay } from './sunpath';
 import type { TreeModel } from './tree';
 import { baseOf } from './walkjobs';
@@ -41,6 +43,9 @@ export interface SunWindow {
   mark: string;
   name: string;
   door: boolean;
+  /** 유리벽의 유리(방마다 하나 — 113차) */
+  glass?: true;
+  plates?: ExpressId[];
   floor: JoineryFloor | null;
   room: number;
   /** 두 쪽이 모두 방인지 */
@@ -62,10 +67,13 @@ export interface SunSite {
   whole: Box;
   top: number;
   box: Box;
-  /** 하늘이 보이지 않는 창, 형상이 없는 창, 유리벽의 수 */
+  /** 하늘이 보이지 않는 창, 형상이 없는 창의 수 */
   dark: number;
   bare: number;
+  /** 창으로 센 유리벽과, 유리 판을 찾지 못해 세지 못한 유리벽과, 비치는 판이 없어 모든 판을 유리로 본 유리벽의 수 */
+  glazed: number;
   curtains: number;
+  guessed: number;
   places: SitePlace[];
   /** 북쪽(도면의 방향)과 어디서 알았는지 */
   north: { way: P2; by: 'map' | 'file' } | null;
@@ -74,8 +82,6 @@ export interface SunSite {
   houses: string[];
   mute: readonly string[];
 }
-/** 재질이 있는데 해가 지나는 것 */
-const GLASS = /^Ifc(Window|CurtainWall)/;
 /** 방 안에 있어도 그늘에 넣는 것 */
 const HULL = /^Ifc(Wall|Slab|Roof|Column|Beam|Stair|Ramp|Railing|CurtainWall|Member|Plate|Footing|Pile|Door|Window|Covering|BuildingElement|Building|Shading|Chimney)/;
 /** 하늘을 보는 선들: 보는 쪽에서 좌우 75°까지, 높이 5° ~ 85° */
@@ -83,6 +89,9 @@ const looks = (sides: readonly number[], highs: readonly number[]): (readonly [n
 const LOOKS = looks([-75, -45, -15, 15, 45, 75], [5, 15, 30, 50, 85]);
 /** 거기서 하늘이 보이지 않으면 더 촘촘히: 바로 앞에 높은 옆 건물이 선 창도 밖으로 난 창이다 */
 const CLOSE = looks(Array.from({ length: 18 }, (_, i) => i * 10 - 85), [2, 5, 10, 20, 35, 50, 65, 80, 88]);
+
+/** 삼각형들(아홉 수씩, 장면 m) */
+const trianglesIn = (e: CutElement): Float64Array => (({ P, T }) => Float64Array.from({ length: T.length * 3 }, (_, i) => P[T[Math.floor(i / 3)]! + (i % 3)]!))(soup(e));
 
 /** 모은다. 그만두었거나 해석이 멈췄으면 null */
 export async function sunSite(host: CutHost, stopped: () => boolean, counted: Counted): Promise<SunSite | null> {
@@ -94,10 +103,12 @@ export async function sunSite(host: CutHost, stopped: () => boolean, counted: Co
   if (!found || stopped()) return null;
   const classIn = (t: TreeModel, id: ExpressId): string => ((n) => (n >= 0 ? t.className(n) : ''))(t.nodeOf(id));
   const classOf = (id: ExpressId): string => (fileOf(id) ? over!.className(id) : classIn(tree, id));
-  const clad = (id: ExpressId): boolean => {
-    if (fileOf(id)) return false;
-    for (let n = tree.nodeOf(id); n >= 0; n = tree.t.parent[n]!) if (tree.className(n) === 'IfcCurtainWall') return true;
-    return false;
+  const trees = [tree, ...(over?.piercing(index.shift) ?? []).map((f) => f.tree as TreeModel)];
+  /** 판이 든 유리벽(없으면 null). 유리벽은 저 자신 */
+  const clad = (id: ExpressId): ExpressId | null => {
+    const t = trees[fileOf(id)];
+    for (let n = t?.nodeOf(ownId(id)) ?? -1; n >= 0; n = t!.t.parent[n]!) if (t!.className(n) === 'IfcCurtainWall') return id - ownId(id) + t!.t.ids[n]!;
+    return null;
   };
   const rooms = found.rooms.map((r) => ({ r, segs: r.shape?.bbox ? baseOf(r.shape) : [] }));
   const prints = rooms.map(({ r, segs }) => ({ print: segs.length ? new Print(segs) : null, lo: r.shape?.bbox?.[2] ?? NaN, hi: r.shape?.bbox?.[5] ?? NaN }));
@@ -109,19 +120,32 @@ export async function sunSite(host: CutHost, stopped: () => boolean, counted: Co
   const number = new Map<ExpressId, number>();
   const nth = (id: ExpressId): number => ((own) => number.get(own) ?? number.set(own, number.size).get(own)!)(joinery!.owner.get(id) ?? id);
   const windows = new Set([...joinery!.survey.of].flatMap(([id, { kind }]) => (kind.door ? [] : [id])));
-  const curtains = new Set<ExpressId>();
+  // 유리벽마다의 판의 그물들. 비치는 그물이 있으면 비치지 않는 그물은 막힌 판이나 틀이다
+  const curtains = new Map<ExpressId, CutElement[]>();
+  for (const e of all) {
+    const wall = e.layer === 'IfcCurtainWall' ? e.id : e.layer === 'IfcPlate' ? clad(e.id) : null;
+    if (wall !== null) (curtains.get(wall) ?? curtains.set(wall, []).get(wall)!).push(e);
+  }
+  const clear = (m: CutMesh): boolean => ((m as { color?: readonly number[] }).color?.[3] ?? 1) < 0.95;
+  const panes = new Map<ExpressId, CutElement[]>();
+  const solid = new Map<ExpressId, CutElement>();
+  let guessed = 0;
+  for (const [wall, list] of curtains) {
+    const some = list.some((e) => e.meshes.some(clear));
+    if (!some) guessed++;
+    panes.set(wall, list.flatMap((e) => ((meshes) => (meshes.length ? [{ ...e, meshes }] : []))(some ? e.meshes.filter(clear) : e.meshes)));
+    for (const e of list) solid.set(e.id, { ...e, meshes: some ? e.meshes.filter((m) => !clear(m)) : [] });
+  }
   const [tris, owns]: [number[][], [from: number, own: number][]] = [[], []];
   const bodies: Float64Array[] = [];
   const flat: Segs = [];
   const [box, whole] = [0, 1].map((): [number, number, number, number] => [Infinity, Infinity, -Infinity, -Infinity]) as [[number, number, number, number], [number, number, number, number]];
   let [top, count] = [-Infinity, 0];
   for (const e of all) {
-    const glass = GLASS.test(e.layer) || windows.has(joinery!.owner.get(e.id) ?? e.id) || (e.layer === 'IfcPlate' && clad(e.id));
-    if (e.layer === 'IfcCurtainWall') curtains.add(e.id);
-    else if (e.layer === 'IfcPlate' && clad(e.id)) for (let n = tree.nodeOf(e.id); n >= 0; n = tree.t.parent[n]!) if (tree.className(n) === 'IfcCurtainWall') curtains.add(tree.t.ids[n]!);
-    const { P, T } = soup(e);
-    const own = Float64Array.from({ length: T.length * 3 }, (_, i) => P[T[Math.floor(i / 3)]! + (i % 3)]!);
-    if (!glass) (owns.push([count, nth(e.id)]), tris.push(own as unknown as number[]), (count += own.length / 9));
+    const glass = e.layer.startsWith('IfcWindow') || windows.has(joinery!.owner.get(e.id) ?? e.id);
+    const own = trianglesIn(e);
+    const block = glass ? null : solid.has(e.id) ? trianglesIn(solid.get(e.id)!) : own;
+    if (block?.length) (owns.push([count, nth(e.id)]), tris.push(block as unknown as number[]), (count += block.length / 9));
     // 대지의 땅은 그늘이 지는 데이지 지우는 것이 아니다
     if (e.layer === 'IfcSite' || (!HULL.test(e.layer) && ['in', 'above'].includes(finder.of(e.bbox!).by))) continue;
     bodies.push(own);
@@ -132,6 +156,7 @@ export async function sunSite(host: CutHost, stopped: () => boolean, counted: Co
   const P = new Float64Array(count * 9);
   const own = new Uint32Array(count);
   owns.forEach(([from, id], i) => (P.set(tris[i]!, from * 9), own.fill(id, from, from + tris[i]!.length / 9)));
+  const flanksAt = (at: V3, n: readonly number[], high: number): [back: number, front: number] => ((l) => finder.flanks([at[0], at[1]], [n[0]! / l, n[1]! / l], [at[2] - high / 2, at[2] + high / 2]))(Math.hypot(n[0]!, n[1]!));
   const live = pacer(() => !stopped());
   const shade = await live(Shade.grow(P, own));
   const foot = shade && (await live(outlineOf([flat], (has) => has(0))));
@@ -139,6 +164,30 @@ export async function sunSite(host: CutHost, stopped: () => boolean, counted: Co
 
   let [dark, bare] = [0, 0];
   const list: SunWindow[] = [];
+  /** 밖을 보는 쪽과 안쪽의 방. 하늘이 보이지 않으면 null. Y는 유리에 수직인 방향, pair는 그 뒤와 앞의 방 */
+  const outward = (mid: V3, Y: readonly number[], self: number, buried: boolean, pair: () => readonly [back: number, front: number]): { room: number; out: V3; inner: boolean; open: readonly [number, number] } | null => {
+    const flip = (k: 0 | 1): V3 => Y.map((v) => (k ? v : -v)) as unknown as V3;
+    const long = Math.hypot(Y[0]!, Y[1]!);
+    const sky = (out: V3, list = LOOKS): number => list.filter(([a, up]) => {
+      const [c, e] = [Math.cos(a), Math.sin(a)];
+      const [x, y] = [(out[0] * c - out[1] * e) / long, (out[0] * e + out[1] * c) / long];
+      return !shade.hit(mid, [x * Math.cos(up), y * Math.cos(up), Math.sin(up)], self);
+    }).length;
+    if (Math.abs(Y[2]!) > 0.3) {
+      // 기운 창과 천창: 위쪽이 밖이고, 방은 그 밑이다
+      const out = flip(Y[2]! > 0 ? 1 : 0);
+      const at = [0, 1, 2].map((k) => mid[k]! - out[k]! * 0.4) as [number, number, number];
+      const room = finder.of([...at, ...at]).rooms[0] ?? -1;
+      return !buried && shade.hit(mid, [out[0] * 0.05, out[1] * 0.05, 1], self) && (long < 1e-6 || !sky(out)) ? null : { room, out, inner: false, open: [0, 0] };
+    }
+    const [back, front] = pair();
+    let open = [sky(flip(0)), sky(flip(1))] as const;
+    // 방을 그리지 않은 파일에서도 바로 앞에 옆 건물이 선 창을 잃지 않게
+    if (back < 0 && front < 0 && !open[0] && !open[1]) open = [sky(flip(0), CLOSE), sky(flip(1), CLOSE)];
+    const k = back >= 0 === front >= 0 ? (open[1] >= open[0] ? 1 : 0) : back >= 0 ? 1 : 0;
+    if (!buried && !open[k] && !(back >= 0 !== front >= 0 && sky(flip(k), CLOSE))) return null;
+    return { room: k ? back : front, out: flip(k), inner: back >= 0 && front >= 0 && back !== front, open };
+  };
   for (const [id, { kind, one }] of joinery!.survey.of) {
     const [X, Y, Z] = one.frame as [number[], number[], number[]];
     const { sized, box: b } = one;
@@ -150,51 +199,42 @@ export async function sunSite(host: CutHost, stopped: () => boolean, counted: Co
     const [s, t, d] = [(sized[0] + sized[2]) / 2, (sized[1] + sized[3]) / 2, (b[4] + b[5]) / 2];
     const mid = [0, 1, 2].map((k) => X[k]! * s + Y[k]! * d + Z[k]! * t) as unknown as V3;
     const self = number.get(id) ?? -1;
-    const flip = (k: 0 | 1): V3 => Y.map((v) => (k ? v : -v)) as unknown as V3;
-    const long = Math.hypot(Y[0]!, Y[1]!);
-    const sky = (out: V3, list = LOOKS): number => list.filter(([a, up]) => {
-      const [c, e] = [Math.cos(a), Math.sin(a)];
-      const [x, y] = [(out[0] * c - out[1] * e) / long, (out[0] * e + out[1] * c) / long];
-      return !shade.hit(mid, [x * Math.cos(up), y * Math.cos(up), Math.sin(up)], self);
-    }).length;
-    let [room, out, inner]: [number, V3, boolean] = [-1, flip(1), false];
     // 유리가 입체의 속이면 두 쪽 모두 같은 입체에서 나가는 면을 먼저 만난다
-    const [fore, aft] = [flip(1), flip(0)].map((d) => shade.first(mid, d, self));
+    const [fore, aft] = [1, -1].map((k) => shade.first(mid, Y.map((v) => v * k) as unknown as V3, self));
     const buried = !!(fore?.out && aft?.out && fore.own === aft.own);
-    if (Math.abs(Y[2]!) > 0.3) {
-      // 기운 창과 천창: 위쪽이 밖이고, 방은 그 밑이다
-      out = flip(Y[2]! > 0 ? 1 : 0);
-      const at = [0, 1, 2].map((k) => mid[k]! - out[k]! * 0.4) as [number, number, number];
-      room = finder.of([...at, ...at]).rooms[0] ?? -1;
-      if (!buried && shade.hit(mid, [out[0] * 0.05, out[1] * 0.05, 1], self) && (long < 1e-6 || !sky(out))) {
-        dark++;
-        continue;
-      }
-    } else {
-      const n: P2 = [Y[0]! / long, Y[1]! / long];
-      const ends = [mid[2] - h / 2, mid[2] + h / 2] as const;
-      const [back, front] = finder.flanks([mid[0], mid[1]], n, ends);
-      inner = back >= 0 && front >= 0 && back !== front;
-      let open = [sky(flip(0)), sky(flip(1))] as const;
-      // 방을 그리지 않은 파일에서도 바로 앞에 옆 건물이 선 창을 잃지 않게
-      if (back < 0 && front < 0 && !open[0] && !open[1]) open = [sky(flip(0), CLOSE), sky(flip(1), CLOSE)];
-      const k = back >= 0 === front >= 0 ? (open[1] >= open[0] ? 1 : 0) : back >= 0 ? 1 : 0;
-      if (!buried && !open[k] && !(back >= 0 !== front >= 0 && sky(flip(k), CLOSE))) {
-        dark++;
-        continue;
-      }
-      [out, room] = [flip(k), k ? back : front];
-      // 방을 그리지 않은 파일의 안쪽 문은 어느 쪽이 밖인지 모른다
-      if (kind.door && (inner || (room < 0 && open[0] && open[1]))) continue;
+    const faced = outward(mid, Y, self, buried, () => flanksAt(mid, Y, h));
+    if (!faced) {
+      dark++;
+      continue;
     }
+    const { room, out, inner, open } = faced;
+    // 방을 그리지 않은 파일의 안쪽 문은 어느 쪽이 밖인지 모른다
+    if (kind.door && (inner || (room < 0 && open[0] && open[1]))) continue;
     const pane: Pane = { out, points: pointsOn(mid, X as unknown as V3, Z as unknown as V3, w, h), self };
     const said = one.said;
     list.push({ id, mark: kind.mark, name: tree && !fileOf(id) ? tree.label(tree.nodeOf(id)) : said.type, door: kind.door, floor: one.floor, room, inner, w, h, pane, buried });
   }
+  let [glazing, unglazed] = [0, 0];
+  const floorOf = floorsBy(host, over);
+  for (const [wall, plates] of panes) {
+    const parts = glazed(plates.flatMap((e) => spotsOn(soup(e), e.id)), (at, n) => (Math.abs(n[2]) > 0.3 ? [finder.of([at[0], at[1], at[2] - 0.4, at[0], at[1], at[2] - 0.4]).rooms[0] ?? -1, -1] : flanksAt(at, n, 0.04)));
+    parts.length ? glazing++ : unglazed++;
+    for (const g of parts) {
+      const mid = g.points[0]!;
+      const faced = outward(mid, g.axes[1], -1, false, () => [g.back, g.front]);
+      if (!faced) {
+        dark++;
+        continue;
+      }
+      const t = trees[fileOf(wall)];
+      list.push({ id: wall, mark: '', name: t ? t.label(t.nodeOf(ownId(wall))) : '', door: false, glass: true, plates: g.plates, floor: found.rooms[faced.room]?.floor ?? floorOf(wall), room: faced.room, inner: faced.inner, w: g.w, h: g.h, pane: { out: faced.out, points: g.points, self: -1 }, buried: false });
+    }
+    if (stopped()) return null;
+  }
   const way = northOf(index, { z: 0, shift: index.shift, toMetre: 1 });
   const floors = [...new Map([...list.map((x) => x.floor), ...found.rooms.map((r) => r.floor)].flatMap((f) => (f ? [[f.key, f] as const] : []))).values()].sort((a, b) => a.z - b.z);
   return {
-    windows: list, rooms: found.rooms.map((r) => ({ id: r.id, number: r.fact.number, name: r.fact.name, floor: r.floor })), shade, bodies, foot: foot ?? [], whole, box, top, dark, bare, curtains: curtains.size, places: places!,
+    windows: list, rooms: found.rooms.map((r) => ({ id: r.id, number: r.fact.number, name: r.fact.name, floor: r.floor })), shade, bodies, foot: foot ?? [], whole, box, top, dark, bare, glazed: glazing, curtains: unglazed, guessed, places: places!,
     north: way ? { way: [way[0], way[1]], by: index.map ? 'map' : 'file' } : null, floors, shift: index.shift[2] ?? 0, houses: [...new Set(list.flatMap((x) => x.floor?.house ?? []))], mute: [...new Set([...joinery!.mute, ...found.mute])],
   };
 }

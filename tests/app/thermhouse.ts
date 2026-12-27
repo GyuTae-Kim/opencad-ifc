@@ -4,6 +4,9 @@ import { CutTool, type P2 } from './areaifc';
 export interface Stuff {
   name: string;
   lambda?: number;
+  /** 습기 저항(113차 결로 보기): 마를 때와 습할 때 */
+  dry?: number;
+  wet?: number;
 }
 export interface ThermItem {
   cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL' | /** 천장에 다는 것들(108차 천장도) */ 'LIGHTFIXTURE' | 'AIRTERMINAL' | 'FIRESUPPRESSIONTERMINAL' | 'SENSOR' | 'BUILDINGELEMENTPROXY' | /** 지나가는 것들(109차) */ 'DUCTSEGMENT' | 'PIPESEGMENT' | 'CABLECARRIERSEGMENT';
@@ -18,7 +21,9 @@ export interface ThermItem {
   name?: string;
   type?: string;
   /** 켜: 재료와 두께(mm) */
-  layers?: readonly (readonly [stuff: string, thick: number])[];
+  layers?: readonly (readonly [stuff: string, thick: number, /** 바람이 지나는 공기층(113차) */ flow?: boolean])[];
+  /** 켜를 쌓는 쪽(113차 — IfcMaterialLayerSetUsage): 요소의 축과 부호. 첫 켜가 그 반대쪽 면에서 시작한다. 없으면 적지 않는다 */
+  way?: readonly [axis: 'x' | 'y' | 'z', sign: 1 | -1];
   material?: string;
   /** 창과 문: 뚫는 자리와 끼우는 것 */
   holes?: readonly { /** NONE이면 뚫기만 한다 */ cls: 'WINDOW' | 'DOOR' | 'NONE'; ring: readonly P2[]; z: number; h: number; name?: string; u?: number; outer?: boolean }[];
@@ -40,6 +45,11 @@ export interface ThermOpts {
   /** 진북의 방향(모형 좌표) */
   north?: P2;
 }
+/** 켜를 쌓기 시작하는 면(요소의 축에서 mm) */
+function startOf({ ring, z = 0, h = 2800 }: ThermItem, [axis, sign]: NonNullable<ThermItem['way']>): number {
+  const all = axis === 'z' ? [z, z + h] : ring.map((p) => p[axis === 'x' ? 0 : 1]);
+  return sign > 0 ? Math.min(...all) : Math.max(...all);
+}
 const SETS: Readonly<Record<string, string>> = { WALL: 'Pset_WallCommon', SLAB: 'Pset_SlabCommon', ROOF: 'Pset_RoofCommon', WINDOW: 'Pset_WindowCommon', DOOR: 'Pset_DoorCommon', CURTAINWALL: 'Pset_CurtainWallCommon' };
 
 export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = 'mm', turn = 0, at = [0, 0, 0], north }: ThermOpts = {}): string {
@@ -60,6 +70,7 @@ export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = '
     if (!stuff.has(name)) stuff.set(name, add(`IFCMATERIAL(${text(name)},$,$)`));
     return stuff.get(name)!;
   };
+  for (const s of stuffs) if (s.dry ?? s.wet) add(`IFCMATERIALPROPERTIES('Pset_MaterialHygroscopic',$,(${[['Lower', s.dry], ['Upper', s.wet]].flatMap(([n, v]) => (v ? [add(`IFCPROPERTYSINGLEVALUE('${n}VaporResistanceFactor',$,IFCPOSITIVERATIOMEASURE(${R(v as number)}),$)`)] : []))}),${material(s.name)})`);
   for (const s of stuffs) if (s.lambda !== undefined) add(`IFCMATERIALPROPERTIES('Pset_MaterialThermal',$,(${add(`IFCPROPERTYSINGLEVALUE('ThermalConductivity',$,IFCTHERMALCONDUCTIVITYMEASURE(${R(s.lambda)}),$)`)}),${material(s.name)})`);
   const said = (own: string, cls: string, { u, outer }: { u?: number | undefined; outer?: boolean | undefined }): void => {
     const list = [...(u === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(${R(u)}),$)`)]), ...(outer === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(${outer ? '.T.' : '.F.'}),$)`)])];
@@ -83,8 +94,9 @@ export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = '
     if (b.of) add(`IFCRELCOVERSBLDGELEMENTS(${id()},$,$,$,${named.get(b.of)},(${own}))`);
     if (b.layers) {
       const key = JSON.stringify([b.layers, b.type]);
-      if (!sets.has(key)) sets.set(key, add(`IFCMATERIALLAYERSET((${b.layers.map(([s, w]) => add(`IFCMATERIALLAYER(${material(s)},${L(w)},$,$,$,$,$)`))}),${b.type ? text(b.type) : '$'},$)`));
-      add(`IFCRELASSOCIATESMATERIAL(${id()},$,$,$,(${own}),${sets.get(key)})`);
+      if (!sets.has(key)) sets.set(key, add(`IFCMATERIALLAYERSET((${b.layers.map(([s, w, flow]) => add(`IFCMATERIALLAYER(${material(s)},${L(w)},${flow ? '.T.' : '$'},$,$,$,$)`))}),${b.type ? text(b.type) : '$'},$)`));
+      const use = b.way && add(`IFCMATERIALLAYERSETUSAGE(${sets.get(key)},.AXIS${{ x: 1, y: 2, z: 3 }[b.way[0]]}.,.${b.way[1] > 0 ? 'POSITIVE' : 'NEGATIVE'}.,${L(startOf(b, b.way))},$)`);
+      add(`IFCRELASSOCIATESMATERIAL(${id()},$,$,$,(${own}),${use ?? sets.get(key)})`);
     } else if (b.material) add(`IFCRELASSOCIATESMATERIAL(${id()},$,$,$,(${own}),${material(b.material)})`);
     for (const w of b.holes ?? []) {
       const at0 = local(p, place([0, 0, 0]));

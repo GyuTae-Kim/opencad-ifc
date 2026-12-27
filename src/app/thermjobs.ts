@@ -31,6 +31,10 @@ interface Piece {
   mark: string;
   /** 켜들(적힌 차례). 알 수 없으면 null */
   layers: Layer[] | null;
+  /** 첫 켜에서 끝 켜로 가는 방향(113차 — 결로 보기). 적혀 있지 않으면 없다 */
+  way?: readonly [number, number, number];
+  /** 굽거나 꺾인 벽에서 way를 본 자리(장면 m): 다른 데서는 방향이 다르다 */
+  spot?: readonly [number, number, number];
 }
 /** 모은 것: 넣은 값이 바뀌어도 다시 모으지 않는다 */
 export interface ThermParts {
@@ -41,6 +45,8 @@ export interface ThermParts {
   floors: AreasFound['floors'];
   rooms: { level: number; title: string; segs: Segs }[];
   known: ReadonlyMap<string, number>;
+  /** 파일에 적힌 습기 저항(113차) */
+  damp: ReadonlyMap<string, Omit<ThermalFacts['vapour'][number], 'name'>>;
   said: ReadonlyMap<ExpressId, ThermalFacts['said'][number]>;
   shift: number;
   north: readonly [number, number];
@@ -92,7 +98,7 @@ export function layersOf(fact: { layers?: readonly { name: string; word?: true; 
   const own = fact.layers ?? [];
   if (own.length) {
     if (own.some((l) => !Number.isFinite(l.thick))) return null;
-    return own.map((l) => (l.word && l.name === UNNAMED_LAYER ? { name: '', thick: l.thick, bare: true as const } : (l.word && l.name === AIR_LAYER) || AIR.test(l.name.trim()) ? { name: l.name, thick: l.thick, air: true as const } : { name: l.name, thick: l.thick }));
+    return own.map((l) => (l.word && l.name === UNNAMED_LAYER ? { name: '', thick: l.thick, bare: true as const } : (l.word && l.name === AIR_LAYER) || AIR.test(l.name.trim()) ? { name: l.name, thick: l.thick, air: true as const, ...(l.word ? { flow: true as const } : {}) } : { name: l.name, thick: l.thick }));
   }
   return fact.materials.length === 1 && thick !== undefined ? [{ name: fact.materials[0]!, thick }] : null;
 }
@@ -126,19 +132,19 @@ export async function thermParts(host: CutHost, stopped: () => boolean, counted:
     if (own) for (const m of p.meshes) ((mesh) => mesh && (glass.get(own) ?? glass.set(own, []).get(own)!).push([...finish(trianglesOf({ ...mesh, color: [0, 0, 0, 1] } as Mesh3d))]))(meshes.get(m));
   }
   const marks = new Map(bill.parts.map((p) => [p.id, p.mark]));
-  const about = new Map<ExpressId, { mark: string; layers: Layer[] | null; thick?: number; ceiling?: true; flat?: true }>();
+  const about = new Map<ExpressId, { mark: string; layers: Layer[] | null; way?: readonly [number, number, number]; spot?: readonly [number, number, number]; thick?: number; ceiling?: true; flat?: true }>();
   for (const k of walls.survey.kinds) for (const w of k.items) {
     const thick = w.gauge?.thick ?? k.thick;
-    about.set(w.id, { mark: k.mark, layers: layersOf(w.fact, thick), ...(thick === undefined ? {} : { thick }) });
+    about.set(w.id, { mark: k.mark, layers: layersOf(w.fact, thick), ...(w.shape.way ? { way: w.shape.way.d, ...(w.shape.bent ? { spot: w.shape.way.p } : {}) } : {}), ...(thick === undefined ? {} : { thick }) });
   }
-  for (const k of decks.survey.kinds) for (const d of k.items) about.set(d.id, { mark: k.mark, layers: layersOf(d.fact, d.shape.thick), ...(d.shape.thick === undefined ? {} : { thick: d.shape.thick }), ...(k.role === 'ceiling' ? { ceiling: true as const } : {}), ...(k.skin ? { flat: true as const } : {}) });
+  for (const k of decks.survey.kinds) for (const d of k.items) about.set(d.id, { mark: k.mark, layers: layersOf(d.fact, d.shape.thick), ...(d.shape.top ? { way: [0, 0, d.shape.top === 'first' ? -1 : 1] as const } : {}), ...(d.shape.thick === undefined ? {} : { thick: d.shape.thick }), ...(k.role === 'ceiling' ? { ceiling: true as const } : {}), ...(k.skin ? { flat: true as const } : {}) });
   for (const k of frames.survey.kinds) for (const f of k.items) about.set(f.id, { mark: k.mark, layers: f.fact.materials.length === 1 ? [{ name: f.fact.materials[0]!, thick: NaN }] : null });
   const solids = bill.solids.filter((s) => !glassOf(s.id) && !s.lean);
   const bodies = solids.map((s): ThermBody => ((a) => ({
     kind: s.kind === 'footing' || s.kind === 'pile' || s.kind === 'stair' ? 'none' : s.kind, solids: s.solids, rank: RANKS[s.kind],
     ...(a?.thick === undefined ? {} : { thick: a.thick }), ...(a?.ceiling ? { ceiling: true as const } : {}), ...(a?.flat ? { flat: true as const } : {}),
   }))(about.get(s.id)));
-  const pieces = solids.map((s): Piece => ((a) => ({ id: s.id, mark: a?.mark ?? marks.get(s.id) ?? '', layers: a?.layers ?? null }))(about.get(s.id)));
+  const pieces = solids.map((s): Piece => ((a) => ({ id: s.id, mark: a?.mark ?? marks.get(s.id) ?? '', layers: a?.layers ?? null, ...(a?.way ? { way: a.way } : {}), ...(a?.spot ? { spot: a.spot } : {}) }))(about.get(s.id)));
   const holes = [...joinery.survey.of].flatMap(([id, { kind, one }]): ThermParts['holes'] => {
     const [X, Y, Z] = one.frame as [number[], number[], number[]];
     const deep = one.box ? (one.box[4] + one.box[5]) / 2 : undefined;
@@ -155,7 +161,7 @@ export async function thermParts(host: CutHost, stopped: () => boolean, counted:
   return {
     bodies, pieces, holes, floors, rooms: shapes,
     glasses: [...glass].map(([id, l]) => ({ id, P: Float64Array.from(l.flat()), level: -1 })),
-    known: new Map(facts.conductivity.map((c) => [plainStuff(c.name), c.value])), said: new Map(facts.said.map((s) => [s.id, s])),
+    known: new Map(facts.conductivity.map((c) => [plainStuff(c.name), c.value])), damp: new Map(facts.vapour.map(({ name, ...v }) => [plainStuff(name), v])), said: new Map(facts.said.map((s) => [s.id, s])),
     shift: index.shift[2] ?? 0, north: north ?? [0, 1], sure: !!north, area: areas.area, mute: [...new Set([...areas.mute, ...bill.mute])],
   };
 }

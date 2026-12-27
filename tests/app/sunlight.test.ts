@@ -17,6 +17,7 @@ import { SunBoard } from '../../src/app/sunsheet';
 import { Visibility } from '../../src/app/visibility';
 import { degreesOf } from '../../src/ifc/model/place';
 import { type AssetHouse, assetIfc, type AssetItem, type AssetOpts, type Block } from './assethouse';
+import { painted } from './glasshouse';
 import { opened, type Opened } from './modelcheck';
 
 const all: Opened[] = [];
@@ -128,6 +129,30 @@ describe('창과 방에 드는 해', () => {
     const both = (await sunSite(host, () => false, new Counted(host)))!;
     expect([hours(await answer(both, {})), both.box.map((v) => Math.round(v * 10) / 10), both.whole[1]]).toEqual([hours(a), site.box.map((v) => Math.round(v * 10) / 10), near.whole[1]]);
     expect([a.sun.rows.find((r) => r.of.name === '남1')!.spans.some(([s, t]) => s < 12 && t > 12), a.sun.rows.find((r) => r.of.name === '남2')!.spans.some(([s, t]) => s < 12 && t > 12)]).toEqual([false, true]);
+  });
+  it('유리벽은 방마다 창 하나로 센다: 색을 준 막힌 판은 해를 막고, 두 방 사이의 유리 칸막이는 창이 아니다(113차)', async () => {
+    const plate = (name: string, x: number, z: number, h: number, within = 'CW'): AssetItem => ({ cls: 'PLATE', storey: 0, box: box(x + 20, -120, 960, 30, z, h), name, within });
+    const glass: AssetHouse = {
+      storeys: [{ name: '1층', z: 0 }],
+      rooms: [0, 1].map((i) => ({ key: String(i), storey: 0, no: `10${i + 1}`, name: '', ring: [[i * 4100, 0], [i * 4100 + 3900, 0], [i * 4100 + 3900, 5000], [i * 4100, 5000]], h: 2600 })),
+      walls: [{ storey: 0, box: box(-200, 5000, 8400, 200, 0, 2800) }, { storey: 0, cls: 'SLAB', box: box(-200, -60, 8400, 5260, 2800, 200) }],
+      items: [{ cls: 'CURTAINWALL', storey: 0, name: 'CW' }, { cls: 'CURTAINWALL', storey: 0, name: 'IN' }, ...Array.from({ length: 8 }, (_, i) => [plate(`g${i}`, i * 1000, 800, 1900), plate(`p${i}`, i * 1000, 0, 800)]).flat(), { cls: 'PLATE', storey: 0, box: box(3990, 200, 20, 4500, 0, 2600), name: 'in', within: 'IN' }],
+    };
+    const text = assetIfc(glass, { spot: SPOT, north: [0, 1] });
+    const [told, plain] = await Promise.all([painted(text, /^p/), text].map(async (t) => {
+      const o = await opened(t);
+      all.push(o);
+      const host: CutHost = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
+      return (await sunSite(host, () => false, new Counted(host)))!;
+    }));
+    const f = await answer(told!, {});
+    const rows = f.sun.rows.map((r) => [told!.rooms[r.of.room]!.number, r.of.name, r.of.glass, Math.min(...r.of.pane.points.map((p) => p[2])) > 0.8, r.all > 8.5]);
+    expect(rows).toEqual([['101', 'CW', true, true, true], ['102', 'CW', true, true, true]]);
+    expect([told!.glazed, told!.curtains, told!.guessed, f.sun.rooms.length]).toEqual([2, 0, 0, 2]);
+    // 막힌 판 뒤로는 해가 들지 않고, 색이 없으면 모두 유리라 바닥까지 점이 있다
+    const low = (s: SunSite): boolean => (s.shade.first([1.5, -0.5, 0.4], [0, 1, 0], -1)?.far ?? 9) < 0.5;
+    expect([low(told!), low(plain!), Math.min(...plain!.windows[0]!.pane.points.map((p) => p[2])) < 0.4]).toEqual([true, false, true]);
+    expect(new SunBoard(f, { name: 'mm', toMetre: 0.001 } as never).csv().flat().join()).toContain('유리벽 · CW');
   });
   it('정오의 그늘은 북쪽으로 높이 ÷ tan(해의 높이)만큼 지고, 해발로 그린 파일에서도 땅은 맨 아래 층의 바닥이다', async () => {
     const f = await answer(site, {});

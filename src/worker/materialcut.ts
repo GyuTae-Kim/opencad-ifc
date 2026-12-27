@@ -135,6 +135,16 @@ export function topLayer(store: EntityStore, job: ProductJob, opts: GeomOptions)
   return ups.every((z) => z > 0.05) ? 'last' : ups.every((z) => z < -0.05) ? 'first' : undefined;
 }
 
+/** 켜를 쌓는 쪽이 적힌 곧은 벽에서 첫 켜에서 끝 켜로 가는 방향(113차 — 두께가 있는 켜가 하나뿐이고 방습지 같은 막이 붙은 벽: 켜의 경계가 없어 경계에서 읽지 못한다). 적혀 있지 않으면 없다 */
+export function layerWay(store: EntityStore, job: ProductJob, opts: GeomOptions): V3 | undefined {
+  const form = materialForm(store, job.id);
+  if (form?.k !== 'layers' || !form.use) return undefined;
+  const { axis, sense } = form.use;
+  const ways = layerAxes(store, job, opts, axis, 0).map((a) => a.d.map((v) => v * sense) as V3);
+  const [w] = ways;
+  return w && ways.every((v) => v[0] * w[0] + v[1] * w[1] + v[2] * w[2] > 0.999) ? w : undefined;
+}
+
 /** 켜를 쌓는 축들(장면 좌표). 축 번호는 배치의 x · y · z이고, z면 돌출 입체마다 그 Position의 z축이다 */
 function layerAxes(store: EntityStore, job: ProductJob, opts: GeomOptions, axis: 0 | 1 | 2, offset: number): Axis[] {
   const world = job.world as unknown as M4;

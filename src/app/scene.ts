@@ -9,6 +9,9 @@
 import type { Mesh3d } from 'opencad-viewer3d';
 import type { ExpressId, GeometryBatch, GeometryPiece, MeshBuffer, ModelId, ProductGeometry } from '../contracts';
 
+/** 시간이 모자라 덜 만든 사상 그물의 열쇠(ifc/geom/jobs.ts) */
+const CUT = /^rm\d+!/;
+
 export function meshId(model: ModelId, id: ExpressId, piece = 0): string {
   return piece ? `${model}:${id}/${piece}` : `${model}:${id}`;
 }
@@ -35,6 +38,8 @@ export class SceneBuilder {
   readonly warnings: { id: ExpressId; code: string; detail?: string }[] = [];
   /** 형상을 만들지 못한 제품 */
   readonly failed: ExpressId[] = [];
+  /** 시간 한도에 걸려 덜 만든 제품. 다 연 뒤에 mend.ts가 하나씩 마저 만든다(113차) */
+  readonly late = new Set<ExpressId>();
   /** 모든 그물(뷰어 장면에 넣은 차례) */
   readonly meshes: Mesh3d[] = [];
 
@@ -60,6 +65,7 @@ export class SceneBuilder {
       p.pieces.forEach((piece, k) => {
         const id = meshId(this.model, p.id, k);
         info.meshes.push(id);
+        if (CUT.test(piece.mesh)) this.late.add(p.id);
         const buf = this.buffers.get(piece.mesh);
         if (buf) out.push(this.make(p.id, k, piece, buf));
         else {
@@ -69,9 +75,30 @@ export class SceneBuilder {
         }
       });
     }
+    for (const w of batch.warnings) if (w.code === 'time-budget') this.late.add(w.id);
     this.warnings.push(...batch.warnings);
     this.meshes.push(...out);
     return out;
+  }
+
+  /** 제품 하나를 다시 만든 것으로 제자리에서 바꾼다. 뷰어에 넣을 그물과, 없어진 그물의 id. 형상이 없이 온 것은 앞의 것을 그대로 둔다 */
+  swap(batch: GeometryBatch): { fresh: Mesh3d[]; gone: string[] } {
+    const p = batch.products[0];
+    const was = p && this.products.get(p.id);
+    if (!was || !p.pieces.length) return { fresh: [], gone: [] };
+    for (const b of batch.meshes) this.buffers.set(b.key, b);
+    const old = new Set(was.meshes);
+    const fresh = p.pieces.flatMap((piece, k) => ((buf) => (buf ? [this.make(p.id, k, piece, buf)] : []))(this.buffers.get(piece.mesh)));
+    const at = Math.max(0, this.meshes.findIndex((m) => old.has(m.id)));
+    const rest = this.meshes.filter((m) => !old.has(m.id));
+    const ids = fresh.map((m) => m.id);
+    this.meshes.length = 0;
+    for (const m of [...rest.slice(0, at), ...fresh, ...rest.slice(at)]) this.meshes.push(m);
+    Object.assign(was, { meshes: ids, bbox: p.bbox, status: p.status });
+    const kept = this.warnings.filter((w) => w.id !== p.id);
+    this.warnings.length = 0;
+    for (const w of [...kept, ...batch.warnings]) this.warnings.push(w);
+    return { fresh, gone: [...old].filter((id) => !ids.includes(id)) };
   }
 
   /** 아직 MeshBuffer를 기다리는 조각 수(끝났는데 남으면 워커가 빠뜨린 것) */

@@ -91,8 +91,12 @@ export interface ClipResult {
  *
  * 면마다 색이 다른 A(TriMesh.tint)는 색이 다른 면을 한 면으로 묶지 않고, 낸 삼각형마다 제 면의 색을 준다(32차). 새로 생긴 면에는
  * 색을 정한 글이 명세에 없어 A에서 가장 넓게 쓴 색(번호가 없는 면은 항목 색으로 친다)을 준다.
+ *
+ * near(113차)는 R의 상자다. 주면 거기 닿지 않는 면은 나누지 않고 그대로 낸다: 앞서 판 홈들의 옆면과 바닥을 홈 하나를 팔 때마다 다시 나누지 않는다.
+ * 그런 면과 맞댄 변에 이웃 면을 나누며 생긴 점은 곧은 변의 가운데라 끝에서 빠진다. 빠지지 않을 수 있으면(고리를 잇지 못한 면 · 넓이가 0인 조각) 모든 면을 나눠 다시 자른다
  */
-export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, eps0: number, surface: Facet[] = [], over?: () => boolean): ClipResult | null {
+export function subtractRegion(m: TriMesh, region: CutRegion, eps0: number, surface: Facet[] = [], over?: () => boolean, near?: readonly [V3, V3]): ClipResult | null {
+  const { planes, shell, keep } = region;
   const dropped = m.tint ? new Set<number>() : undefined;
   const w = weldMesh(m, dropped);
   const tint = m.tint?.filter((_, t) => !dropped!.has(t));
@@ -102,9 +106,17 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
   if (!planes.length || !tris0.length) return null;
   // 원점에서 먼 좌표(형상을 세계 좌표로 쓴 파일)는 반올림 잡음이 커서 허용 거리를 좌표 크기에 맞춰 키운다
   const eps = farEps(eps0, pos);
+  const far = (p: Plane, v: number) => p.n[0] * pos[v * 3]! + p.n[1] * pos[v * 3 + 1]! + p.n[2] * pos[v * 3 + 2]! - p.c;
+  /** 평면마다 A의 정점까지의 거리. 쪼개기와 뚜껑이 같은 짝을 여러 번 묻는다(113차) */
+  const known: (Float64Array | undefined)[] = new Array(planes.length);
   const dist = (pi: number, v: number) => {
-    const p = planes[pi]!;
-    return p.n[0] * pos[v * 3]! + p.n[1] * pos[v * 3 + 1]! + p.n[2] * pos[v * 3 + 2]! - p.c;
+    if (v >= nv0) return far(planes[pi]!, v);
+    let d = known[pi];
+    if (!d) {
+      d = known[pi] = new Float64Array(nv0);
+      for (let k = 0; k < nv0; k++) d[k] = far(planes[pi]!, k);
+    }
+    return d[v]!;
   };
   /** 부호 있는 번호(i 또는 ~i)의 거리 — 안쪽이 음수 */
   const side = (ref: number, v: number) => (ref >= 0 ? dist(ref, v) : -dist(~ref, v));
@@ -138,11 +150,13 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
   const polys: number[][] = [];
   const polyFace: number[] = [];
   const touched = new Uint8Array(face.count);
+  const away = near && farFaces(pos, tris0, face, near, 16 * eps);
   /** 버린 조각이 있는지(나누기만 하고 모두 남았으면 A의 겉은 그대로다) */
   let changed = false;
   for (let t = 0; t < tris0.length; t += 3) {
     if (over?.()) throw OUT_OF_TIME;
     const f = face.of[t / 3]!;
+    if (away?.[f]) continue;
     const tri = [tris0[t]!, tris0[t + 1]!, tris0[t + 2]!];
     let poly = tri;
     let kept = false;
@@ -277,9 +291,20 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
   };
   for (let i = 0; i < polys.length; i++) polys[i] = canon(polys[i]!);
   for (const c of caps) for (const o of [c, ...c.kept]) o.rings = o.rings.map(canon).filter((r) => r.length >= 3);
-  // T자 메우기: 평면마다 놓인 대표 정점
+  // T자 메우기: 평면마다 놓인 대표 정점(along의 차례 — 변마다 두 끝 사이에 든 것만 본다. 113차: 전에는 변마다 그 평면의 정점을 모두 봐, 바닥이 한 평면에
+  // 놓인 홈이 여럿이면 홈 하나를 팔 때마다 정점 수의 제곱만큼 걸렸다)
   const onPlane: number[][] = planes.map(() => []);
-  for (let v = 0; v < nv; v++) if (rep[v] === v) for (const pi of onList[v] ?? []) onPlane[pi]!.push(v);
+  for (const v of cand) if (rep[v] === v) for (const pi of onList[v] ?? []) onPlane[pi]!.push(v);
+  /** list(along의 차례)에서 along이 x보다 작지 않은 첫 자리 */
+  const from = (list: number[], x: number): number => {
+    let [lo, hi] = [0, list.length];
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (along[list[mid]!]! < x) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
   const fill = (poly: number[]): number[] => {
     let grew = false;
     const out: number[] = [];
@@ -293,9 +318,13 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
       const x0 = Math.min(pos[a * 3]!, pos[b * 3]!) - e4, x1 = Math.max(pos[a * 3]!, pos[b * 3]!) + e4;
       const y0 = Math.min(pos[a * 3 + 1]!, pos[b * 3 + 1]!) - e4, y1 = Math.max(pos[a * 3 + 1]!, pos[b * 3 + 1]!) + e4;
       const z0 = Math.min(pos[a * 3 + 2]!, pos[b * 3 + 2]!) - e4, z1 = Math.max(pos[a * 3 + 2]!, pos[b * 3 + 2]!) + e4;
+      const s0 = Math.min(along[a]!, along[b]!) - e4, s1 = Math.max(along[a]!, along[b]!) + e4;
       for (const pi of la) {
         if (!lb.includes(pi)) continue;
-        for (const v of onPlane[pi]!) {
+        const list = onPlane[pi]!;
+        for (let i = from(list, s0); i < list.length; i++) {
+          const v = list[i]!;
+          if (along[v]! > s1) break;
           if (v === a || v === b) continue;
           const vx = pos[v * 3]!, vy = pos[v * 3 + 1]!, vz = pos[v * 3 + 2]!;
           if (vx < x0 || vx > x1 || vy < y0 || vy > y1 || vz < z0 || vz > z1) continue;
@@ -304,7 +333,7 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
         }
       }
       if (ins) {
-        for (const [, v] of ins.sort((x, y) => x[0] - y[0])) out.push(v);
+        for (const [, v] of ins.sort((x, y) => x[0] - y[0] || x[1] - y[1])) out.push(v);
         grew = true;
       }
     }
@@ -380,6 +409,8 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     if (r.ok) patches.push({ n: N, rings: r.rings, signed: true, pieces: null, tint: fresh });
     else capsOk = false;
   }
+  const all = (): ClipResult | null => subtractRegion(m, region, eps0, surface, over);
+  if (away?.includes(1) && patches.some((p) => !p.n && p.pieces?.some((x) => x.length > 3 || x.some((v) => v >= nv0)))) return all();
   // 넓이가 0인 조각의 두 쪽이 한 면이면, 그 면의 고리에서 넓이가 없어 버리는 자리를 그 조각이 메우고 있었다: 함께 버린다(108차)
   const thin = patches.filter((p) => p.thin);
   if (thin.length || still.length) {
@@ -416,6 +447,7 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
     return true;
   };
   if (!emit(true)) {
+    if (away?.includes(1)) return all();
     outTris.length = whole;
     if (outTint) outTint.length = whole / 3;
     emit(false);
@@ -424,6 +456,20 @@ export function subtractRegion(m: TriMesh, { planes, shell, keep }: CutRegion, e
   const mesh = withCreaseNormals(fin.pos, fin.tris);
   if (fin.tint) mesh.tint = fin.tint;
   return { mesh, capsOk };
+}
+
+/** 면마다 상자 near에서 margin보다 멀리 떨어졌으면 1. 넓이가 0인 삼각형(법선이 없는 면)은 늘 0 */
+function farFaces(pos: number[], tris: number[], face: { of: Int32Array; count: number; normal: (V3 | null)[] }, near: readonly [V3, V3], margin: number): Uint8Array {
+  const box = new Float64Array(face.count * 6).fill(Infinity);
+  for (let k = 0; k < tris.length; k++) {
+    const [f, v] = [face.of[(k / 3) | 0]! * 6, tris[k]! * 3];
+    for (let a = 0; a < 3; a++) {
+      const x = pos[v + a]!;
+      if (x < box[f + a]!) box[f + a] = x;
+      if (-x < box[f + 3 + a]!) box[f + 3 + a] = -x;
+    }
+  }
+  return Uint8Array.from(face.normal, (n, f) => (n && [0, 1, 2].some((a) => box[f * 6 + a]! > near[1][a]! + margin || -box[f * 6 + 3 + a]! < near[0][a]! - margin) ? 1 : 0));
 }
 
 /**
@@ -773,11 +819,12 @@ function capRings(
 ): { rings: number[][]; ok: boolean } {
   const pi = ref < 0 ? ~ref : ref;
   // 원래 A의 단면 선분: 위 점은 버리는 쪽(−)으로 — 쪼개기와 같은 규칙
-  const sgn = (v: number) => (d(v) > eps ? 1 : -1);
+  const signs = new Int8Array(nv0);
+  for (let v = 0; v < nv0; v++) signs[v] = d(v) > eps ? 1 : -1;
   const on = (v: number) => Math.abs(d(v)) <= eps;
   const pointOf = (a: number, b: number): number => {
     // 바뀌는 변: 안쪽 끝이 「위」 점이면 그 점, 아니면 교점
-    const inner = sgn(a) < 0 ? a : b;
+    const inner = signs[a]! < 0 ? a : b;
     if (on(inner)) return inner;
     return crossing(pi, a, b);
   };
@@ -790,10 +837,10 @@ function capRings(
     l.push(y);
   };
   for (let t = 0; t < tris.length; t += 3) {
-    const v = [tris[t]!, tris[t + 1]!, tris[t + 2]!];
-    if (v.some((x) => x >= nv0)) continue;
-    const s = v.map(sgn);
-    if (s[0] === s[1] && s[1] === s[2]) continue;
+    const [i, j, k] = [tris[t]!, tris[t + 1]!, tris[t + 2]!];
+    if (signs[i] === signs[j] && signs[j] === signs[k]) continue;
+    const v = [i, j, k];
+    const s = [signs[i]!, signs[j]!, signs[k]!];
     const pts: number[] = [];
     for (let k = 0; k < 3; k++) {
       const a = v[k]!, b = v[(k + 1) % 3]!;

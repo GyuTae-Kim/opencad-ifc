@@ -35,6 +35,8 @@ import type { CeilingSet } from './ceilingbook';
 import type { CeilingFound, CeilingSite } from './ceilingjobs';
 import type { CourseSet } from './coursebook';
 import type { CoursesFound, CourseSite } from './coursejobs';
+import type { DewSet } from './dewbook';
+import type { DewsFound } from './dewjobs';
 import type { LossSet } from './lossbook';
 import type { LossFound, LossParts } from './lossjobs';
 import type { FireSet } from './firebook';
@@ -228,6 +230,8 @@ export class Counted {
   private chilling: ThermsFound | null = null;
   private losing: LossParts | null = null;
   /** 틀에 든 열손실의 값들과 방마다의 온도와 환기 횟수(107차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  /** 틀에 든 결로의 값(113차) */
+  dewSet?: DewSet | undefined;
   lossSet?: LossSet | undefined;
   lossRooms?: { temps: readonly (readonly [spot: string, group: string])[]; changes: readonly (readonly [spot: string, group: string])[] } | undefined;
   private lifting: CeilingSite | null = null;
@@ -311,6 +315,12 @@ export class Counted {
     const parts = this.warming?.parts ?? this.chilling?.parts ?? (await thermParts(this.host, stopped, this));
     const found = parts && (await thermsOf(parts, set, stopped, this.warming ?? undefined));
     return found && (this.warming = found);
+  }
+  /** 부위마다의 결로(113차). 넣은 값만 바뀌면 다시 재지 않는다 */
+  async dews(stopped: () => boolean): Promise<DewsFound | null> {
+    const [{ dewsOf }, { readDew }] = await Promise.all([import('./dewjobs'), import('./dewbook')]);
+    const therms = await this.therms(stopped);
+    return therms && dewsOf(this.host, therms, this.dewSet ?? readDew());
   }
   /** 난방하지 않는 방을 가르지 않은 바깥쪽 면들(107차 — 열손실). 고른 방이 없으면 열관류율 표의 것이다 */
   async envelope(stopped: () => boolean): Promise<ThermsFound | null> {

@@ -183,7 +183,7 @@ function carve(g: Geo, hosts: ItemMesh[], openings: OpeningInput[], eps: number)
         late();
         return;
       }
-      const r = subtractRegion(h.mesh, region, eps);
+      const r = subtractRegion(h.mesh, region, eps, undefined, undefined, x.box);
       if (!r) continue;
       h.mesh = r.mesh;
       if (r.capsOk) continue;
