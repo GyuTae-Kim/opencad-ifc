@@ -3,7 +3,7 @@
  * 열전도율과 표면 열저항과 ψ와 한계를 이 창에서 넣는다. 값만 바뀌면 다시 재지 않는다. 밖에 닿는 면은 열관류율의 색으로 모형에 칠해 볼 수 있다
  */
 import type { Mesh3d } from 'opencad-viewer3d';
-import type { ModelIndexData, Rgba } from '../contracts';
+import type { ExpressId, ModelIndexData, Rgba } from '../contracts';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import type { Counted, CutHost } from './cutjobs';
 import { data, h } from './dom';
@@ -12,7 +12,7 @@ import { fileOf } from './plancut';
 import { placeRooms } from './roomdlg';
 import { uiText } from './screen';
 import { Sheet } from './sheet';
-import { FILM_WORDS, FILMS, ISO_FILMS, keepTherm, PART_WORDS, PARTS, plainStuff, readTherm, SEAM_WORDS, SEAMS, type ThermSet } from './thermbook';
+import { FILM_WORDS, FILMS, ISO_FILMS, keepTherm, PART_WORDS, PARTS, type Part, plainStuff, readTherm, SEAM_WORDS, SEAMS, type ThermSet } from './thermbook';
 import type { ThermsFound } from './thermjobs';
 import { ThermBoard } from './thermsheet';
 import type { Route } from './walkdlg';
@@ -138,28 +138,31 @@ class ThermDesk {
 
 /** 밖에 닿는 면들을 장면에 얹을 그물로 */
 export function painted(found: ThermsFound, host: CutHost): Route | null {
+  return paintFaces(found.rows.map(({ kind, P }) => ({ P, part: kind.part, id: kind.ids[0]!, color: ((u) => (u === undefined ? BLIND : BANDS.find(([most]) => u <= most)![1]))(kind.solved.u) })), host, uiText(`부위 ${fmtCount(found.kinds.length)}가지`), '열관류율의 색:');
+}
+/** 면들을 저마다의 색으로(113차부터 결로 보기도 쓴다). say는 알림의 앞말 */
+export function paintFaces(rows: readonly { P: readonly number[]; part: Part; id: ExpressId; color: Rgba }[], host: CutHost, label: string, say: string): Route | null {
   const faces: Mesh3d[] = [];
   const seg: number[] = [];
-  const first = found.rows.find((r) => r.P.length);
+  const first = rows.find((r) => r.P.length);
   if (!first) return null;
   const origin = [0, 1, 2].map((k) => Math.round(first.P[k]!)) as [number, number, number];
-  for (const { kind, P } of found.rows) {
+  for (const { P, part, id, color } of rows) {
     if (!P.length) continue;
     const positions = new Float32Array(P.length);
     for (let o = 0; o < P.length; o += 9) {
       const [ux, uy, uz, vx, vy, vz] = [P[o + 3]! - P[o]!, P[o + 4]! - P[o + 1]!, P[o + 5]! - P[o + 2]!, P[o + 6]! - P[o]!, P[o + 7]! - P[o + 1]!, P[o + 8]! - P[o + 2]!];
       // 지붕은 위로, 바닥은 아래로, 벽면은 바깥으로 띄운다
       const N = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
-      const s = kind.part === 'roof' ? Math.sign(N[2]!) || 1 : kind.part === 'floor' ? 0 - (Math.sign(N[2]!) || 1) : 1;
+      const s = part === 'roof' ? Math.sign(N[2]!) || 1 : part === 'floor' ? 0 - (Math.sign(N[2]!) || 1) : 1;
       const l = (Math.hypot(...N) || 1) * s;
       for (let i = 0; i < 9; i++) positions[o + i] = P[o + i]! + (N[i % 3]! / l) * LIFT - origin[i % 3]!;
     }
     seg.push(...positions.subarray(0, 6));
-    const name = host.builder.products.get(kind.ids[0]!)?.meshes[0];
-    const u = kind.solved.u;
-    faces.push({ id: name && !fileOf(kind.ids[0]!) ? `${name.split('/')[0]!}/${900_001 + faces.length}` : `thermal ${faces.length}`, color: u === undefined ? BLIND : BANDS.find(([most]) => u <= most)![1], origin, positions, triangleEdges: false });
+    const name = host.builder.products.get(id)?.meshes[0];
+    faces.push({ id: name && !fileOf(id) ? `${name.split('/')[0]!}/${900_001 + faces.length}` : `thermal ${faces.length}`, color, origin, positions, triangleEdges: false });
   }
-  return { label: uiText(`부위 ${fmtCount(found.kinds.length)}가지`), words: ['열관류율의 색:', '칠 지우기'], line: { id: 'way', positions: Float32Array.from(seg), origin, color: [0, 0, 0, 0], fit: false }, faces };
+  return { label, words: [say, '칠 지우기'], line: { id: 'way', positions: Float32Array.from(seg), origin, color: [0, 0, 0, 0], fit: false }, faces };
 }
 
 /** 도면 묶음에 넣을 표 */

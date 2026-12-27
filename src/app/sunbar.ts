@@ -84,15 +84,22 @@ export async function sunBar(site: SunSite, set: SunSet, sun: SunAnswer, { vis, 
     slide.setAttribute('aria-valuetext', text);
     const on: ExpressId[] = [];
     const off: ExpressId[] = [];
-    let blind = 0;
-    for (const { of } of sun.rows) of.buried ? blind++ : (lit(of.pane, d, shades, set.part) ? on : off).push(of.id);
+    let [bright, dim, blind] = [0, 0, 0];
+    for (const { of } of sun.rows) {
+      if (of.buried) blind++;
+      else {
+        const good = lit(of.pane, d, shades, set.part);
+        good ? bright++ : dim++;
+        for (const id of of.plates ?? [of.id]) (good ? on : off).push(id);
+      }
+    }
     vis.setColors([{ ids: on, color: LIT }, { ids: off, color: DIM }]);
     const segs = high < LOW ? [] : await pacer(() => alive() && mine === turn)(groundShade(bodies, d, ground, frame));
     if (mine !== turn || !alive() || !bar.isConnected) return;
     const face = shadowFace(segs ?? [], ground + LIFT);
     stage.extra!([...(face.length ? [mesh('sun shadow', SHADOW, face)] : []), ...blocks.map((b, i) => mesh(`sun beside ${i}`, BESIDE, b))]);
     stage.redraw();
-    told.replaceChildren(h('span', {}, uiText(`해가 드는 창 ${fmtCount(on.length)}개`)), ' ', h('span', {}, uiText(`들지 않는 창 ${fmtCount(off.length)}개`)), ...(blind ? [' ', h('span', {}, uiText(`모르는 창 ${fmtCount(blind)}개`))] : []), ' ', h('span', {}, `${uiText('해의 높이')} ${Math.round(high)}°`), ' ', h('span', {}, `${uiText('해의 방위')} ${wayText(side)}`), ...(high < LOW ? [' ', h('span', { class: 'dim' }, '해가 낮아 그늘이 너무 길어 그리지 않았습니다.')] : segs === null ? [' ', h('span', { class: 'dim' }, '그늘의 둘레를 잇지 못해 그리지 않았습니다.')] : []));
+    told.replaceChildren(h('span', {}, uiText(`해가 드는 창 ${fmtCount(bright)}개`)), ' ', h('span', {}, uiText(`들지 않는 창 ${fmtCount(dim)}개`)), ...(blind ? [' ', h('span', {}, uiText(`모르는 창 ${fmtCount(blind)}개`))] : []), ' ', h('span', {}, `${uiText('해의 높이')} ${Math.round(high)}°`), ' ', h('span', {}, `${uiText('해의 방위')} ${wayText(side)}`), ...(high < LOW ? [' ', h('span', { class: 'dim' }, '해가 낮아 그늘이 너무 길어 그리지 않았습니다.')] : segs === null ? [' ', h('span', { class: 'dim' }, '그늘의 둘레를 잇지 못해 그리지 않았습니다.')] : []));
   };
   const go = (by: number): void => {
     slide.value = String(Number(slide.value) + by);

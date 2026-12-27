@@ -56,23 +56,66 @@ it('이웃 면이 쓰지 않는 곧은 변 가운데의 점은 다시 나눌 때
   expect([wrong(slab(L, HOLE, null, false, true), AREA * 0.4).filter((w) => w.startsWith('부피')), wrong(slab(box(0, 0, 4, 4), box(1, 1, 1, 1), null, false), 15 * 0.4)]).toEqual([[], []]);
 });
 
-it('곧은 줄 위에 꼭짓점이 늘어선 판에서 개구부 둘을 차례로 빼도 닫혀 있다(108차)', () => {
-  // ㄷ자의 두 귀를 잇는 대각선이 안쪽 귀를 지난다. 판의 옆면에 닿기만 한 상자가 판을 먼저 나누고, 세모가 그 조각을 다시 나눈다
+/** 면으로 두른 기운 판(mm — 윗면의 높이가 dip, 세로 두께 h)에서 높이 low ~ high의 개구부들을 차례로 뺀 결과. at만큼 옮기고 turn만큼 돌려 적고, 읽을 때 at을 되돌린다 */
+function tilted(ring: P2[], voids: P2[][], dip: (p: P2) => number, h: number, cuts: P2[][], [low, high]: P2, turn = 0, at = [0, 0, 0]): [boolean[], string[], number] {
   const lines: string[] = [];
   let id = 1000;
   const add = (t: string): string => (lines.push(`#${id}=${t};`), `#${id++}`);
-  const R = (v: number): string => (Number.isInteger(v) ? `${v}.` : String(v));
-  const ring: P2[] = [[2727, 21403], [8545, 21403], [8545, 27221], [7091, 27221], [7091, 25767], [4181, 25767], [4181, 27221], [2727, 27221]];
-  const z = ([, y]: P2): number => -0.05 * (y - 21403);
-  const h = 120 * Math.hypot(1, 0.05);
+  // 15자리로 적는다: 끝자리가 얽히는 꼴은 개구부 높이의 마지막 자리에도 갈린다
+  const R = (n: number): string => ((v) => (Number.isInteger(v) ? `${v}.` : String(v)))(Number(n.toPrecision(15)));
+  const [c, s] = [Math.cos(turn), Math.sin(turn)];
+  const on = ([x, y]: P2): number[] => [x * c - y * s + at[0]!, x * s + y * c + at[1]!];
   const spots = new Map<string, string>();
-  const pt = (p: P2, v: number): string => ((k) => spots.get(k) ?? spots.set(k, add(`IFCCARTESIANPOINT((${k}))`)).get(k)!)([...p, v].map(R).join());
-  const face = (l: [P2, number][]): string => add(`IFCFACE((${add(`IFCFACEOUTERBOUND(${add(`IFCPOLYLOOP((${l.map(([p, v]) => pt(p, v))}))`)},.T.)`)}))`);
-  const faces = [face(ring.map((p) => [p, z(p)])), face([...ring].reverse().map((p) => [p, z(p) - h])), ...ring.map((p, i) => ((q) => face([[p, z(p) - h], [q, z(q) - h], [q, z(q)], [p, z(p)]]))(ring[(i + 1) % ring.length]!))];
+  const pt = (p: P2, v: number): string => ((k) => spots.get(k) ?? spots.set(k, add(`IFCCARTESIANPOINT((${k}))`)).get(k)!)([...on(p), v + at[2]!].map(R).join());
+  const face = (rings: [P2, number][][]): string => add(`IFCFACE((${rings.map((l, i) => add(`IFCFACE${i ? '' : 'OUTER'}BOUND(${add(`IFCPOLYLOOP((${l.map(([p, v]) => pt(p, v))}))`)},.T.)`))}))`);
+  const rings = [ring, ...voids.map((v) => [...v].reverse())];
+  const faces = [
+    face(rings.map((r) => r.map((p) => [p, dip(p)]))),
+    face(rings.map((r) => [...r].reverse().map((p) => [p, dip(p) - h]))),
+    ...rings.flatMap((r) => r.map((p, i) => ((q) => face([[[p, dip(p) - h], [q, dip(q) - h], [q, dip(q)], [p, dip(p)]]]))(r[(i + 1) % r.length]!))),
+  ];
   const main = add(`IFCFACETEDBREP(${add(`IFCCLOSEDSHELL((${faces}))`)})`);
-  const cut = (r: P2[], n: number): string => product('', add(`IFCEXTRUDEDAREASOLID(${add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${add(`IFCPOLYLINE((${[...r, r[0]!].map((p) => add(`IFCCARTESIANPOINT((${p.map(R)}))`))}))`)})`)},${add(`IFCAXIS2PLACEMENT3D(${add('IFCCARTESIANPOINT((0.,0.,-1000.))')},$,$)`)},#2,2000.)`), { cls: 'IFCOPENINGELEMENT', id: n }) + `\n#${n + 5}=IFCRELVOIDSELEMENT('v${n}',$,$,$,#100,#${n});`;
-  const opens = [cut([[2788, 22979], [2928, 22979], [2788, 23573]], 500), cut(box(8545, 21511, 1125, 4356), 520)];
-  const { batch } = run(product(`${lines.join('\n')}\n${opens.join('\n')}`, main, { cls: 'IFCSLAB', repType: 'Brep' }), 'IFC4', { lengthToMetre: 1e-3 });
+  const opens = cuts.map((r, i) => {
+    const n = 500 + 20 * i;
+    const profile = add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${add(`IFCPOLYLINE((${[...r, r[0]!].map((p) => add(`IFCCARTESIANPOINT((${on(p).map(R)}))`))}))`)})`);
+    const solid = add(`IFCEXTRUDEDAREASOLID(${profile},${add(`IFCAXIS2PLACEMENT3D(${add(`IFCCARTESIANPOINT((0.,0.,${R(at[2]! + low)}))`)},$,$)`)},#2,${R(high - low)})`);
+    return `${product('', solid, { cls: 'IFCOPENINGELEMENT', id: n })}\n#${n + 5}=IFCRELVOIDSELEMENT('v${n}',$,$,$,#100,#${n});`;
+  });
+  const { batch } = run(product(`${lines.join('\n')}\n${opens.join('\n')}`, main, { cls: 'IFCSLAB', repType: 'Brep' }), 'IFC4', { lengthToMetre: 1e-3, shift: at.map((v) => v * 1e-3) as [number, number, number] });
+  return [closedOf(batch), batch.warnings.map((w) => w.code), volumeOf(batch)];
+}
+/** ㄷ자: 가운데 (x, y), 한 변 2r, 위에 2q × (r − q)가 트였다 */
+const U = (x: number, y: number, r: number, q: number): P2[] => [[x - r, y - r], [x + r, y - r], [x + r, y + r], [x + q, y + r], [x + q, y + q], [x - q, y + q], [x - q, y + r], [x - r, y + r]];
+
+it('곧은 줄 위에 꼭짓점이 늘어선 판에서 개구부 둘을 차례로 빼도 닫혀 있다(108차)', () => {
+  // ㄷ자의 두 귀를 잇는 대각선이 안쪽 귀를 지난다. 판의 옆면에 닿기만 한 상자가 판을 먼저 나누고, 세모가 그 조각을 다시 나눈다
+  const ring: P2[] = [[2727, 21403], [8545, 21403], [8545, 27221], [7091, 27221], [7091, 25767], [4181, 25767], [4181, 27221], [2727, 27221]];
+  const h = 120 * Math.hypot(1, 0.05);
+  const [shut, said, volume] = tilted(ring, [], ([, y]) => -0.05 * (y - 21403), h, [[[2788, 22979], [2928, 22979], [2788, 23573]], box(8545, 21511, 1125, 4356)], [-1000, 1000]);
   const area = 5818 * 5818 - 2910 * 1454 - (140 * 594) / 2;
-  expect([closedOf(batch), batch.warnings, Math.abs(volumeOf(batch) - area * h * 1e-9) < 1e-5]).toEqual([[true], [], true]);
+  expect([shut, said, Math.abs(volume - area * h * 1e-9) < 1e-5]).toEqual([[true], [], true]);
+});
+
+it('한 줄에 놓인 세 점을 이은 삼각형이 갈리면, 개구부에서 떨어진 이웃 면도 그 점을 지나게 다시 나눈다(113차)', () => {
+  // ㄷ자의 두 귀를 잇는 대각선 위에 안쪽 귀가 놓여 넓이가 0인 삼각형이 있다. 첫 개구부가 그것을 지나고, 대각선의 다른 쪽(밑면)은 개구부의 상자 밖이다
+  const dip = ([x, y]: P2): number => 0.3 * ((x - 27905) * Math.cos((156 * Math.PI) / 180) + (y - 32037) * Math.sin((156 * Math.PI) / 180));
+  const h = 400 * Math.hypot(1, 0.3);
+  const cuts = [box(28628, 34206, 733, 45), box(27905, 32262, 723, 862)];
+  const area = 2892 * 2892 - 1446 * 723;
+  // 첫 개구부는 ㄷ자의 트인 데에 있어 판과 닿기만 한다
+  const bad = [cuts.slice(0, 1), cuts].flatMap((list, i) => {
+    const [shut, said, volume] = tilted(U(29351, 33483, 1446, 723), [], dip, h, list, [-2000, 2000], 0.9035777770914137);
+    const want = (area - i * 723 * 862) * h * 1e-9;
+    return shut[0] && !said.length && Math.abs(volume - want) < 1e-5 ? [] : [`개구부 ${i + 1}: ${shut} ${said} 부피 ${volume} ≠ ${want}`];
+  });
+  expect(bad).toEqual([]);
+});
+
+it('측량 좌표의 기운 판에서 빼는 차례에 따라 끝자리가 얽히면 거꾸로 된 차례로 다시 뺀다(113차)', () => {
+  const h = 80 * Math.hypot(1, 0.2);
+  const cuts = [box(6662, 2790, 678, 823), [[4125, 4697], [5525, 4697], [4125, 5819]] as P2[], box(6662, 3404, 1017, 3456)];
+  const [shut, said, volume] = tilted(U(5644, 4825, 2035, 1018), [box(5034, 4215, 305, 305)], ([, y]) => 0.2 * (y - 2790), h, cuts, [-500 - h, 1314], 0, [2e8, 5e8, 40000]);
+  // 판 − 트인 데 − 구멍 − 세모 − 두 상자 + 두 상자가 겹친 데
+  const area = 4070 * 4070 - 2036 * 1017 - 305 * 305 - (1400 * 1122) / 2 - 678 * 823 - 1017 * 3456 + 678 * 209;
+  expect([shut, said, Math.abs(volume - area * h * 1e-9) < 1e-5]).toEqual([[true], [], true]);
 });

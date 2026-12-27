@@ -26,7 +26,7 @@ import { frameFacts } from '../ifc/model/frames';
 import { portsBy, serviceFacts } from '../ifc/model/services';
 import { attr, idsOf, isA, ref, refs, textAttr, withUnit } from '../ifc/model/util';
 import { piecesOf, wallFacts } from '../ifc/model/walls';
-import { aspectPieces, type Cut, cutKey, cutMaterials, cutPlain, faced, type Laid, type Piece, topLayer, upOf } from './materialcut';
+import { aspectPieces, type Cut, cutKey, cutMaterials, cutPlain, faced, type Laid, type Piece, layerWay, topLayer, upOf } from './materialcut';
 
 /** 원 한 바퀴의 토막(넓이가 (2π/128)²/6 = 0.04% 작다) */
 const ROUND = 128;
@@ -618,7 +618,9 @@ export class QuantityBook {
     const box = g.bent || (seen && !layers.length) ? undefined : this.slim(whole ?? net, made.job, layers, seen);
     const n = box ? undefined : seen;
     const cuts = own[0] === id ? this.seats(id)?.cuts : undefined;
-    const way = cuts && this.wayOf(moveCuts(cuts, plus(this.spot(id), this.geom.shift, -1)), plus(at, [0, 1, 2].map((k) => (net.box[k]! + net.box[k + 3]!) / 2) as V3));
+    const mid = plus(at, [0, 1, 2].map((k) => (net.box[k]! + net.box[k + 3]!) / 2) as V3);
+    const lone = !cuts && own[0] === id && !g.bent && layers.length > 1 && layers.filter((l) => l.thick > 0).length === 1 ? layerWay(this.store, made.job, this.geom) : undefined;
+    const way = cuts ? this.wayOf(moveCuts(cuts, plus(this.spot(id), this.geom.shift, -1)), mid) : lone && { p: mid, d: lone };
     return {
       solids: net.solids.map((x) => x.P),
       ...(whole ? { whole: whole.solids.map((x) => x.P) } : {}),

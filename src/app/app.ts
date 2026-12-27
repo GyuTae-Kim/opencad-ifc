@@ -924,12 +924,31 @@ export class IfcApp {
     const s = this.status;
     s.progress.hidden = true;
     s.cancel.hidden = true;
-    s.geom.textContent = r.failed ? `형상 ${fmtCount(r.products)}개 · 실패 ${fmtCount(r.failed)}개` : `형상 ${fmtCount(r.products)}개`;
+    s.geom.textContent = geomText(r);
+    if (this.builder?.late.size) void this.finishLate(this.builder, r).catch(() => undefined);
     this.renderDiagnostics();
     this.drawGrids();
     this.made = true;
     this.clashPanel?.changed();
     if (!this.touchedView && this.viewer && this.sceneSet) void this.viewer.fit();
+  }
+
+  /** 시간 한도에 걸려 구멍이 덜 뚫린 요소를 한가할 때 마저 만들어 바꾼다(113차 — mend.ts) */
+  private async finishLate(b: SceneBuilder, r: OpenResult): Promise<void> {
+    const { mend } = await import('./mend');
+    await mend(this.client, b, {
+      stopped: () => b !== this.builder,
+      show: (fresh, gone, n, of) => {
+        this.queue.push(...fresh);
+        for (const id of gone) this.viewer?.removeMesh(id);
+        this.scheduleFlush();
+        // 저장하는 동안에는 그 진행을 둔다
+        if (this.status.progress.hidden) this.status.geom.textContent = n < of ? `${uiText(geomText(r))} · 마저 만드는 중 ${fmtCount(n)}/${fmtCount(of)}` : geomText(r);
+      },
+    });
+    if (b !== this.builder) return;
+    this.renderDiagnostics();
+    this.clashPanel?.changed();
   }
 
   /**
@@ -1901,7 +1920,7 @@ export class IfcApp {
   private saveDone(): void {
     this.status.progress.hidden = true;
     this.status.cancel.hidden = true;
-    if (this.result) this.status.geom.textContent = this.result.failed ? `형상 ${fmtCount(this.result.products)}개 · 실패 ${fmtCount(this.result.failed)}개` : `형상 ${fmtCount(this.result.products)}개`;
+    if (this.result) this.status.geom.textContent = geomText(this.result);
   }
 
   /**
@@ -2016,6 +2035,7 @@ export class IfcApp {
           board('설비 물량표 저장(PDF·DXF·CSV)', 'services'),
           board('거푸집 넓이표 저장(PDF·DXF·CSV)', 'molds'),
           board('열관류율 표 저장(PDF·DXF·CSV)', 'therm'),
+          board('결로 보기(PDF·DXF·CSV·XLSX)', 'dews'),
           board('방마다의 열손실 저장(PDF·DXF·CSV)', 'losses'),
           board('방화구획도 저장(PDF·DXF·CSV)', 'fires'),
           board('천장도 저장(PDF·DXF·CSV·XLSX)', 'ceilings'),
@@ -2390,6 +2410,7 @@ export class IfcApp {
       if (this.client.openReq) return void this.notify('warn', pdf ? '형상을 다 만든 뒤에 PDF로 저장할 수 있습니다.' : dxf.PLAN_DXF_LOADING);
       const j = job(dxf, d);
       if (this.dxfBusy || (sure && !j)) return;
+      if (b.late.size) this.notify('info', (await import('./mend')).lateText(b));
       const over = cuts.filesOf(d, this.overlay?.drafts());
       const host = { index: d, tree: t, builder: b, vis: this.vis, client: this.client, over };
       if (part) {
@@ -2902,6 +2923,9 @@ export class IfcApp {
 }
 
 /** 떠나기 전에 브라우저가 묻게 한다(글은 브라우저가 정한다). returnValue는 preventDefault를 모르는 옛 브라우저(Chrome·Edge 119 전)용 — MDN 「beforeunload」 */
+/** 상태 막대의 형상 수 */
+const geomText = (r: Pick<OpenResult, 'products' | 'failed'>): string => (r.failed ? `형상 ${fmtCount(r.products)}개 · 실패 ${fmtCount(r.failed)}개` : `형상 ${fmtCount(r.products)}개`);
+
 function askBeforeLeaving(e: BeforeUnloadEvent): void {
   e.preventDefault();
   e.returnValue = true;

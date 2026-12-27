@@ -69,7 +69,7 @@ export class SunBoard {
     return r ? [r.number, r.name === r.number ? '' : r.name].filter(Boolean).join(' ') || uiText('이름 없는 방') : uiText('방 없음');
   }
   private label({ of }: SunRow): string {
-    return [of.mark, of.name].filter(Boolean).join(' · ') || `#${of.id}`;
+    return [of.glass ? uiText('유리벽') : of.mark, of.name].filter(Boolean).join(' · ') || `#${of.id}`;
   }
   /** 창이 향하는 쪽: 북에서 시계 방향의 각 */
   way({ of: { pane: { out } } }: SunRow): number | undefined {
@@ -163,6 +163,8 @@ export class SunBoard {
       ...(inner && !set.inner ? [u(`두 방 사이의 창이라 넣지 않은 것 ${n(inner)}개`)] : []),
       ...(doors && !set.doors ? [u(`밖으로 난 문이라 넣지 않은 것 ${n(doors)}개`)] : []),
       ...(site.bare ? [u(`형상이 없어 넣지 못한 창 ${n(site.bare)}개`)] : []),
+      ...(site.glazed && this.rows.some((r) => r.of.glass) ? [u('유리벽의 유리는 방마다 창 하나로 세었습니다. 판과 판 사이의 틀은 파일에 형상으로 있는 것만 막습니다.')] : []),
+      ...(site.guessed ? [u(`유리벽 ${n(site.guessed)}개는 비치는 판이 없어 유리와 막힌 판을 가를 수 없습니다. 모든 판을 유리로 보았으니 드는 시간이 표보다 짧을 수 있습니다.`)] : []),
       ...(site.curtains ? [u(`유리벽 ${n(site.curtains)}개는 창으로 세지 않았습니다. 그 방에 드는 해는 표보다 많을 수 있습니다.`)] : []),
       ...(set.house ? [`${u('이 건물의 창만 셈함:')} ${set.house}`] : []),
       ...(site.mute.length ? [`${u('해석 기능이 멈춰 넣지 못한 겹친 파일:')} ${site.mute.join(' · ')}`] : []),

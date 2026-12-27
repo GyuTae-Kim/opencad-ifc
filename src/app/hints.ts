@@ -76,6 +76,8 @@ export const COURSES_HINT = '벽마다 앞에서 본 그림에 블록이나 스�
 export const PROGRESS_HINT = '끝낸 부재를 날짜와 함께 표시하면 층과 재료마다 지난번까지, 이번, 누계의 양과 금액을 셈해 저장합니다. 한 것과 남은 것을 모형에서 색으로 보고, 일정에 견줘 늦은 일을 봅니다.';
 /** 「준공 인수인계 장부(PDF·DXF·CSV·XLSX)」의 것(111차) */
 export const SUN_HINT = '고른 날에 창과 방마다 해가 몇 시간 드는지, 건물과 옆 건물의 그늘이 땅의 어디에 지는지 셈합니다. 동지와 춘분과 하지, 보는 시각, 넣은 시간보다 모자란 창을 볼 수 있습니다.';
+/** 「결로 보기(PDF·DXF·CSV·XLSX)」의 것(113차) */
+export const DEWS_HINT = '바깥벽과 지붕과 바닥의 켜마다 온도와 이슬점을 셈해, 안쪽 표면과 켜 사이의 어디에 언제 얼마나 이슬이 맺히는지 그림과 표로 냅니다. 온도와 습도와 재료의 값을 넣으면 셈합니다.';
 export const ASSETS_HINT = '문과 창, 위생기구, 기계, 전기, 소방 기기를 방과 형식마다 묶어 제조사와 일련번호와 보증을 적고 빠진 칸을 셉니다. 앞으로 열두 달에 점검할 날과 보증이 끝나는 날을 달력으로 냅니다.';
 /** 표와 도면마다의 창의 안내(107차 — app.ts가 이름을 하나씩 적지 않게) */
 export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
@@ -94,6 +96,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   services: SERVICES_HINT,
   molds: MOLDS_HINT,
   therm: THERM_HINT,
+  dews: DEWS_HINT,
   losses: LOSSES_HINT,
   fires: FIRES_HINT,
   ceilings: CEILINGS_HINT,

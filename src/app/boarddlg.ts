@@ -19,6 +19,7 @@ import { boardPdf, changedText, type Ask, type Made, type Placed } from './joine
 import { BOARD_PEN, type Room } from './joinerysheet';
 import { Type } from './pdftext';
 import type { Paced, PlanCut } from './plancut';
+import { lateText } from './mend';
 import { marked, PastPick, type Marked, type PastReader } from './pastpick';
 import type { Which } from './revise';
 import type { Lettering } from './roomtext';
@@ -106,6 +107,7 @@ export interface BoardPlan {
 /** 창을 연다 */
 export function boardDialog({ name, drafts, alive, notify, memo, show: _, route: __, stage: ___, edit: ____, issues: _____, past, ...cut }: BoardApp, plan: BoardPlan): void {
   if (cut.client.openReq) return notify('warn', plan.early);
+  if (cut.builder.late.size) notify('info', lateText(cut.builder));
   const over = filesOf(cut.index, drafts);
   const unit = cut.index.lengthUnit;
   const live = (): boolean => alive() && !over?.gone;

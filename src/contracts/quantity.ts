@@ -472,6 +472,8 @@ export interface SitePlace {
 export interface ThermalFacts {
   conductivity: { name: string; value: number }[];
   said: { id: ExpressId; u?: number; outer?: boolean }[];
+  /** 재질마다의 습기 저항(공기의 몇 배인지 — 113차 결로 보기): 마를 때(0/50 %)와 습할 때(95/50 %)의 것 */
+  vapour: { name: string; dry?: number; wet?: number }[];
 }
 
 /** 파일에 든 일 하나(102차 공정표 — src/ifc/model/tasks.ts). 날과 기간은 적힌 글 그대로다 */

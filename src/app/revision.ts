@@ -19,6 +19,7 @@ import { pacer, type Drawing, type DxfJob } from './dxf';
 import { elevationsOf } from './elevation';
 import { fmtLength } from './format';
 import { gridsOn } from './gridlayer';
+import { mend, settled } from './mend';
 import { SceneBuilder } from './scene';
 import { uiText } from './screen';
 import { TreeModel } from './tree';
@@ -109,6 +110,9 @@ export async function openRevision(now: CutHost & { client: ModelClient }, past:
     if (stopped()) return drop();
     const { index: d } = await client.open(1, past.name, bytes, { geometry: true }, { onBatch: (x) => void b.add(x), onProgress: (_, f) => tell(f * 0.6) }).done;
     if (stopped() || !d) return drop();
+    // 시간 한도에 걸린 벽이 한쪽만 다 뚫리면 바뀌지 않은 벽에 구름을 두른다(113차)
+    await Promise.all([settled(now.builder), mend(client, b, { stopped })]);
+    if (stopped()) return drop();
     const length = (m: number): string => fmtLength(m, now.index.lengthUnit);
     const [mine, own] = [await sideOf(now.client, now.index), await sideOf(client, d)];
     const { side, met } = await rekeyed(mine, own, stopped);

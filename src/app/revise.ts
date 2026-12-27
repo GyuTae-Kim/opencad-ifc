@@ -26,6 +26,9 @@ import { readCeiling } from './ceilingbook';
 import { readCourses } from './coursebook';
 import { CourseBoard } from './coursesheet';
 import { CeilingBoard } from './ceilingsheet';
+import { readDew } from './dewbook';
+import type { DewPart } from './dewjobs';
+import { dampIn, DAMP_WORDS, DewBoard } from './dewsheet';
 import { readLoss } from './lossbook';
 import { roomValues } from './lossjobs';
 import { LossBoard, wattText } from './losssheet';
@@ -63,7 +66,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -160,6 +163,12 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const set = counted.thermSet ?? readTherm();
     const got = await both((c) => ((c.thermSet = set), c.therms(stopped)));
     return got && thermDiff(...got);
+  }
+  if (which === 'dews') {
+    // 두 판에 같은 온도와 습도와 재료의 값을 쓴다
+    const [set, therm] = [counted.dewSet ?? readDew(), counted.thermSet ?? readTherm()];
+    const got = await both((c) => ((c.dewSet = set), (c.thermSet = therm), c.dews(stopped)));
+    return got && dewDiff(...(got.map((f) => new DewBoard(f, unit)) as [DewBoard, DewBoard]));
   }
   if (which === 'losses') {
     // 두 판에 같은 온도와 환기와 열전도율을 쓴다. 방에 붙인 것은 층과 번호와 이름이 같은 방에
@@ -319,6 +328,26 @@ function thermDiff(now: ThermsFound, was: ThermsFound): Compared {
   });
   for (const o of old.values()) list.push(`${uiText('빠진 것')}: ${nameOf(o)} ${m2(o.area)}`);
   const what = uiText('부위마다의 열관류율');
+  return { changes: list.length ? [{ key: what, what, how: list.join(' · ') }] : [], renamed: [] };
+}
+
+/** 결로 보기(113차): 번호와 부위와 켜가 같은 것끼리. 맺히는 데나 안쪽 표면의 온도나 가장 많이 쌓인 양이 달라진 것과, 더해지고 빠진 부위 */
+function dewDiff(now: DewBoard, was: DewBoard): Compared {
+  const old = new Map(was.parts.map((p) => [p.key, p]));
+  const say = (b: DewBoard, p: DewPart): string => {
+    const s = p.solved;
+    const sum = b.places(p).reduce((v, x) => v + x.value, 0) * 1000;
+    return [uiText(DAMP_WORDS[dampIn(p)]), ...(s ? [`${fmtNum(Number(s.moments[s.worst]!.t.at(-1)!.toFixed(1)))} °C`] : []), ...(sum > 0.005 ? [`${fmtNum(Number(sum.toFixed(2)))} ${s?.year ? 'g/m²' : 'g/(m²·d)'}`] : [])].join(', ');
+  };
+  const nameOf = (p: DewPart): string => `${uiText(PART_WORDS[p.part])} ${p.name}`;
+  const list = now.parts.flatMap((p) => {
+    const o = old.get(p.key);
+    old.delete(p.key);
+    const [a, b] = [o && say(was, o), say(now, p)];
+    return a === undefined ? [`${uiText('더해진 것')}: ${nameOf(p)} (${b})`] : a === b ? [] : [`${nameOf(p)}: ${a} → ${b}`];
+  });
+  for (const o of old.values()) list.push(`${uiText('빠진 것')}: ${nameOf(o)} (${say(was, o)})`);
+  const what = uiText('부위마다의 결로');
   return { changes: list.length ? [{ key: what, what, how: list.join(' · ') }] : [], renamed: [] };
 }
 

@@ -82,6 +82,8 @@ export type Query =
   | { q: 'groups' }
   /** 두 판 견주기: 앞 판에만 있는 요소의 그릴 형상(GeometryBatch — 41차). shift는 형상의 원점(모형 좌표 m). 형상 없이 연 모형에만 쓴다 */
   | { q: 'meshes'; ids: Uint32Array; shift: [number, number, number] }
+  /** 시간 한도에 걸려 덜 만든 요소 하나를 더 긴 시간으로 다시 만든다(GeometryBatch — 113차) */
+  | { q: 'mend'; id: ExpressId }
   /** 간섭 찾기(43차): 요소 ids의 갈래와 모형에 적힌 관계(TieData) */
   | { q: 'ties'; ids: Uint32Array }
   /** 겹친 파일과 합쳐 저장하기(58차): 처음 연 파일의 사실(MergeBase) · 더할 파일의 조각(MergePart) · 합친 파일(MergedFile) */

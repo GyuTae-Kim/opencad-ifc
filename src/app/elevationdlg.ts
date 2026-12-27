@@ -10,6 +10,7 @@ import { planDxf } from './dxf';
 import { elevationsOf } from './elevation';
 import { sideBySide } from './facade';
 import { fmtCount } from './format';
+import { lateText } from './mend';
 import { PLAIN } from './roomtext';
 import { saveBlob } from './save';
 import { uiText } from './screen';
@@ -24,6 +25,7 @@ export function saveSides({ name, drafts, alive, notify, memo: kept, past, turn 
   const memo = kept as SideMemo;
   const { index } = cut;
   if (cut.client.openReq) return notify('warn', '형상을 다 만든 뒤에 입면도를 저장할 수 있습니다.');
+  if (cut.builder.late.size) notify('info', lateText(cut.builder));
   const over = filesOf(index, drafts);
   const host: CutHost = { ...cut, over };
   const counted = new Counted(host);
