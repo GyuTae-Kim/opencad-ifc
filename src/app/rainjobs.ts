@@ -26,7 +26,7 @@ import { drawnId, fileOf, planElements, type CutElement, type Paced } from './pl
 import { type P2, gaugeRain, type RainFace, type RainFound, type Sink, steep } from './raingauge';
 import type { RainSet } from './rainbook';
 import { northOf } from './sheetdlg';
-import { normalOf, sideOf } from './stairtops';
+import { bulkOf, normalOf, sideOf } from './stairtops';
 import { baseOf } from './walkjobs';
 
 export interface RainDrain extends DrainFact {
@@ -104,6 +104,8 @@ function* topsOf({ el }: Body, tag: string, [ox, oy]: P2): Generator<{ tag: stri
     yield { tag, p: [0, 1, 2].flatMap((k) => [P[T[t + k]!]! - ox, P[T[t + k]! + 1]! - oy, 0 - P[T[t + k]! + 2]!]) };
   }
 }
+/** 기울어서 높이가 큰 켜인지(114차 검토): 두께(부피를 위에서 본 넓이로 나눈 것)가 폭(넓이의 두 배를 둘레로 나눈 것)보다 훨씬 작다. 벽의 단열재와 관의 보온은 위에서 본 폭이 좁아 들지 않는다 */
+const sheet = ({ el, shade }: Body): boolean => el.meshes.every((m) => m.closed) && ((s) => s.T.length > 0 && Math.abs(bulkOf(s.P, s.T)) / areaOf(shade) < (0.3 * 2 * areaOf(shade)) / lengthOf(shade))(soup(el));
 const moved = (segs: Segs, x: number, y: number): Segs => segs.map((v, i) => v + (i % 2 ? y : x));
 
 interface Work {
@@ -229,6 +231,8 @@ function* catchesOf({ pieces, faces }: RainFound, lid: Segs): Paced<RainCatch[] 
     const under = rim && lid.length ? yield* outlineOf([rim, lid], (has) => has(0) && has(1)) : [];
     if (!rim || !under) return null;
     const area = of.reduce((s, p) => s + p.area, 0);
+    // 끝자리의 반올림으로 생긴 조각만 가는 데는 줄로 적지 않는다(드레인은 물이 오지 않아도 적는다)
+    if (typeof to !== 'number' && area < 1e-3) continue;
     const each = new Map<number, number>();
     for (const p of of) each.set(p.face, (each.get(p.face) ?? 0) + p.area);
     const gentle = [...each].filter(([, a]) => a > Math.min(0.1, 0.01 * area)).reduce((m, [f]) => Math.min(m, steep(faces[f]!.plane)), Infinity);
@@ -273,7 +277,7 @@ export async function rainsIn(host: CutHost, stopped: () => boolean, counted: Co
       const body: Body = { el, box: el.bbox, shade };
       const [w, d, h] = [0, 1, 2].map((k) => el.bbox![k + 3]! - el.bbox![k]!) as [number, number, number];
       // 덮개로 적은 것은 넓고 눕힌 것만 판이다: 벽의 단열재나 관의 보온이 아니다
-      const laid = LAID.test(el.layer) || !!kind || (MAYBE.test(el.layer) && area > (el.layer === 'IfcCovering' ? LEAST : 2) && h < 0.3 * Math.min(w, d));
+      const laid = LAID.test(el.layer) || !!kind || (MAYBE.test(el.layer) && area > (el.layer === 'IfcCovering' ? LEAST : 2) && (h < 0.3 * Math.min(w, d) || (el.layer === 'IfcCovering' && sheet(body))));
       if (laid) work.decks.push(body);
       else if (area > 0.02 && STAND.test(el.layer)) work.stands.push(body);
     }

@@ -492,9 +492,7 @@ export async function ceilingOf(site: CeilingSite, set: CeilingSet, stopped: () 
       const ask = asks[i];
       if (!ask) continue;
       const mine = site.fixtures.flatMap((f, k) => (f.room === i ? [{ f, k }] : []));
-      const groups = new Map<string, Patch[]>();
-      for (const p of r.patches) if (p.over === 'ceiling' && !p.ends) ((k) => (groups.get(k) ?? groups.set(k, []).get(k)!).push(p))(`${Math.round(p.low * 1e3)} ${p.stuff}`);
-      for (const list of groups.values()) {
+      for (const list of alike(r.patches.filter((p) => p.over === 'ceiling' && !p.ends))) {
         yield;
         const [first] = list as [Patch];
         const all = list.flatMap((p) => p.segs);
@@ -529,12 +527,17 @@ export interface Height {
   area: number;
   patches: Patch[];
 }
-export function heightsOf({ patches }: CeilingRoom): Height[] {
-  const by = new Map<string, Height>();
+/** 한 천장의 조각들끼리: 평평한 것은 재료와 높이가, 기운 것은 요소와 면이 같다(1 mm 안). 수를 반올림한 글로 견주면 끝자리의 반올림으로 한 천장이 둘로 갈리는 자리가 생긴다(114차 검토) */
+function alike(patches: readonly Patch[]): Patch[][] {
+  const out: Patch[][] = [];
   for (const p of patches) {
-    const key = p.ends ? `${p.over} ${p.id} ${p.plane.map((v) => v.toFixed(3)).join()}` : `${p.over} ${p.stuff} ${Math.round(p.low * 1e3)}`;
-    const own = by.get(key) ?? { over: p.over, stuff: p.stuff, marks: [], low: p.low, high: p.high, area: 0, patches: [] };
-    by.set(key, { ...own, marks: p.mark && !own.marks.includes(p.mark) ? [...own.marks, p.mark] : own.marks, low: Math.min(own.low, p.low), high: Math.max(own.high, p.high), area: own.area + p.area, patches: [...own.patches, p] });
+    const own = out.find(([o]) => o!.over === p.over && !o!.ends === !p.ends && (p.ends ? o!.id === p.id : o!.stuff === p.stuff) && p.segs.every((x, i) => i % 2 > 0 || Math.abs(heightOf(o!.plane, x, p.segs[i + 1]!) - heightOf(p.plane, x, p.segs[i + 1]!)) < 1e-3));
+    if (own) own.push(p);
+    else out.push([p]);
   }
-  return [...by.values()].sort((a, b) => Number(a.over === 'beam') - Number(b.over === 'beam') || b.area - a.area);
+  return out;
+}
+export function heightsOf({ patches }: CeilingRoom): Height[] {
+  const heights = alike(patches).map((own): Height => ({ over: own[0]!.over, stuff: own[0]!.stuff, marks: [...new Set(own.map((p) => p.mark).filter(Boolean))], low: own.reduce((m, p) => Math.min(m, p.low), Infinity), high: own.reduce((m, p) => Math.max(m, p.high), -Infinity), area: own.reduce((s, p) => s + p.area, 0), patches: own }));
+  return heights.sort((a, b) => Number(a.over === 'beam') - Number(b.over === 'beam') || b.area - a.area);
 }

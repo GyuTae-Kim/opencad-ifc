@@ -71,7 +71,7 @@ const STEP = 1e-3;
 const DEEP = 1e-3;
 const NEAR = 0.1;
 const TINY = 1e-9;
-/** 변이 수평인지: 끝자리의 반올림보다 넉넉한 차이 */
+/** 높이의 차이가 없는 것인지: 끝자리의 반올림보다 넉넉한 차이 */
 const even = (dz: number, long: number): boolean => Math.abs(dz) < 2e-5 + 2e-5 * long;
 
 /** 물이 가는 데의 번호: 드레인은 0부터, 음수는 정해진 것, 웅덩이의 바닥은 PIT에서 묶음의 차례를 뺀 것 */
@@ -314,9 +314,11 @@ export function* gaugeRain({ faces: given, drains, indoors, gap }: RainSite): Pa
   const long = from.map((v, e) => Math.hypot(xs[to[e]!]! - xs[v]!, ys[to[e]!]! - ys[v]!));
   const flat = faces.map(({ plane }) => !plane[0] && !plane[1]);
   const way = faces.map(({ plane: [p, q] }): P2 => ((l) => (l ? [0 - p / l, 0 - q / l] : [0, 0]))(Math.hypot(p, q)));
+  /** 수평인 변: 그 면의 평면에서 본다. 귀의 높이는 1 mm 안에서 다른 두 면의 가운데 값이라, 그것으로 보면 수평인 골이 판의 경계에서 끊긴다. 메운 틈을 건너는 변은 1 mm 안이면 이어진 것이다(114차 검토) */
+  const still = from.map((v, e) => ((f) => flat[f]! || ((dz) => even(dz, long[e]!) || (!!faces[f]!.joint && Math.abs(dz) <= STEP))(zOf(f, v) - zOf(f, to[e]!)))(face[e]!));
   /** 높이가 같은 채로 이어진 귀들 */
   const levels = new Union();
-  for (let e = 0; e < count; e++) if (flat[face[e]!] || even(z(a[e]!) - z(b[e]!), long[e]!)) levels.join(a[e]!, b[e]!);
+  for (let e = 0; e < count; e++) if (still[e]) levels.join(a[e]!, b[e]!);
   of.forEach((own, f) => flat[f] && own.forEach((e) => levels.join(a[own[0]!]!, a[e]!)));
   const edgesAt = new Map<number, number[]>();
   for (let e = 0; e < count; e++) for (const n of new Set([a[e]!, b[e]!])) edgesAt.get(n)?.push(e) ?? edgesAt.set(n, [e]);
@@ -350,6 +352,9 @@ export function* gaugeRain({ faces: given, drains, indoors, gap }: RainSite): Pa
         entering.get(p)?.push(strip) ?? entering.set(p, [strip]);
         for (const v of [from[p]!, to[p]!]) {
           const last = Math.abs(s(v) - s1) < 1e-6;
+          // 귀에서 길이가 없는 띠는 거기서 흘러가는 것이 아니다: 수평인 골의 귀에서 그 골로 되돌아올 뿐이다(114차 검토 — 그 귀를 나가는 데로 세어, 메운 틈에서 드레인까지의 거리를 0부터 다시 쟀다)
+          const run = last ? strip.t[3] - strip.t[1] : strip.t[2] - strip.t[0];
+          if (even(run * steep(faces[f]!.plane), run)) continue;
           if (last || Math.abs(s(v) - s0) < 1e-6) ((n) => starts.get(n)?.push({ strip, last }) ?? starts.set(n, [{ strip, last }]))(nodeOf[corner(f, v)]!);
         }
       }
@@ -491,7 +496,7 @@ export function* gaugeRain({ faces: given, drains, indoors, gap }: RainSite): Pa
       const [d, m, to] = heap.take();
       if (out.has(m)) continue;
       out.set(m, { d, to });
-      for (const e of edgesAt.get(m)!) ((far) => far !== m && levels.find(far) === levels.find(m) && even(z(far) - z(m), long[e]!) && heap.put([d + long[e]!, far, to, 0]))(a[e] === m ? b[e]! : a[e]!);
+      for (const e of edgesAt.get(m)!) ((far) => far !== m && still[e] && heap.put([d + long[e]!, far, to, 0]))(a[e] === m ? b[e]! : a[e]!);
     }
     return out;
   };

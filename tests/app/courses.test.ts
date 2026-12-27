@@ -220,6 +220,14 @@ describe('파일에서', () => {
     const tops = (side: number): number[] => p!.boards!.find((b) => b.side === side)!.laid.pieces.map((x) => mm(x.box[3]));
     // 뒷면은 이음을 반 장 옮긴다: 다섯 장 가운데 1800에 걸친 것은 ㄴ자
     expect([tops(0), tops(1), boardOn({ found, o }).tables()[0]!.rows[0]!.at(-1)]).toEqual([[2500, 2500, 2650, 2650], [2400, 2400, 2700, 2700, 2700], '앞면: 천장까지 2500 ~ 2650 · 뒷면: 천장까지 2400 (천장이 없는 데 있음)']);
+    // 꼭 0.6 m 빈 데는 좁은 것이 아니다: 자리마다 끝자리의 반올림으로 0.59999…가 되어 이어지던 것이 있었다(114차 검토)
+    const over = (x: number, long: number): ThermItem => ({ ...top(0, 0, 2400), ring: box(x, -1500, long, 1500) });
+    const bare = async (gap: number): Promise<number> => {
+      let n = 0;
+      for (const a of [1036, 1236, 1536, 2236]) n += +String(boardOn(await siteOf([partition, over(-300, a + 300), over(a + gap, 3900 - a - gap)], set)).tables()[0]!.rows[0]!.at(-1)).split(' · ')[0]!.includes('천장이 없는 데');
+      return n;
+    };
+    expect([await bare(599), await bare(600), await bare(601)]).toEqual([0, 4, 4]);
     expect([courseSetOf({ ...set, seek: true, least: 0.05 }), courseSetOf({ ceil: 1, seek: 'x', rise: -1 })]).toEqual([{ ...set, seek: true, least: 0.05 }, {}]);
   });
 

@@ -388,7 +388,8 @@ function overCeiling(tops: NonNullable<CourseSite['tops']>, body: CourseBody, si
   const full: typeof under = [];
   const fill = (a: number, b: number, left: number | undefined, right: number | undefined): void => {
     if (b - a < 1e-6) return;
-    if (b - a >= BRIDGE) return void (bare = true);
+    // 꼭 0.6 m인 것은 좁은 것이 아니다: 끝자리의 반올림(0.1 mm까지)으로 갈리지 않게
+    if (b - a > BRIDGE - 1e-4) return void (bare = true);
     const m = left === undefined ? a : right === undefined ? b : (a + b) / 2;
     if (left !== undefined) full.push([a, left, m, left]);
     if (right !== undefined) full.push([m, right, b, right]);

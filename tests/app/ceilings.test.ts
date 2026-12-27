@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bookSheets, boardXlsx } from '../../src/app/boardbook';
 import { ceilingSetOf, tileInMetres, tileOf, tileText, type CeilingSet } from '../../src/app/ceilingbook';
 import { ceilingsMade } from '../../src/app/ceilingdlg';
-import { ceilingOf, heightsOf, tileRooms, type CeilingFound } from '../../src/app/ceilingjobs';
+import { ceilingOf, heightsOf, tileRooms, type CeilingFound, type CeilingRoom, type CeilingSite, type Patch } from '../../src/app/ceilingjobs';
 import { CEILING_PEN, type CeilingBoard } from '../../src/app/ceilingsheet';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { frameOf, lookOf, symbolOf } from '../../src/app/fixturemarks';
@@ -54,6 +54,20 @@ describe('판의 나눔(손셈)', () => {
     const by = (x: number, y: number, w: number, d: number): number[] => strayOf(grid, hole(x - w / 2, y - d / 2, w, d)).map((v) => Number(v.toFixed(4)));
     expect([by(0.9, 0.3, 0.1, 0.1), by(1, 0.35, 0.1, 0.1), by(1.2, 0.3, 1.2, 0.6), by(1.3, 0.3, 1.2, 0.6)]).toEqual([[0, 0], [0.1, 0.05], [0, 0], [0.1, 0]]);
   });
+});
+
+it('한 천장의 조각들은 끝자리의 반올림이 달라도 한 줄이고 한 판이다(114차 검토)', async () => {
+  const patch = (segs: Segs, plane: Patch['plane'], more: Partial<Patch> = {}): Patch => ({ over: 'ceiling', id: 7, stuff: '텍스', mark: '', plane, segs, plan: 9, area: 9, low: plane[2], high: plane[2], ...more });
+  const [left, right] = [segsOf([0, 0, 3, 0, 3, 3, 0, 3]), segsOf([3, 0, 6, 0, 6, 3, 3, 3])];
+  // 기운 천장의 두 세모: 기울기가 0.0655의 양쪽. 평평한 두 장: 높이가 2349.5(92.5인치)의 양쪽. 1 cm 낮은 것은 다른 천장이다
+  const slope = [patch(left, [0.0654999, 0, 2.3], { ends: [[0, 0], [3, 0]], high: 2.4965 }), patch(right, [0.0655001, 0, 2.3], { ends: [[3, 0], [6, 0]], low: 2.4965, high: 2.693 })];
+  const level = [patch(left, [0, 0, 2.34949]), patch(right, [0, 0, 2.34951])];
+  const lower = patch(right, [0, 0, 2.3395]);
+  const room = (patches: Patch[]): CeilingRoom => ({ room: { id: 1 }, title: '101', segs: [], base: 0, datum: 'slab', patches, open: 0 }) as unknown as CeilingRoom;
+  expect([slope, level, [level[0]!, lower]].map((l) => heightsOf(room(l)).map((h) => [+h.low.toFixed(3), +h.high.toFixed(3), h.area]))).toEqual([[[2.3, 2.693, 18]], [[2.349, 2.35, 18]], [[2.349, 2.349, 9], [2.34, 2.34, 9]]]);
+  // 6 × 3 m 하나로 놓으면 0.6 m 판이 온 것으로 쉰 장이다
+  const { tiles } = (await ceilingOf({ rooms: [room(level)], fixtures: [] } as unknown as CeilingSite, { w: 0.6, h: 0.6, start: 'corner' }, no))!;
+  expect(tiles.map((t) => [t.area, t.tiled.whole, t.tiled.cut].map(Math.round))).toEqual([[18, 50, 0]]);
 });
 
 /**
