@@ -1935,7 +1935,7 @@ export class IfcApp {
     const model = this.model;
     const edited = this.dirty;
     try {
-      const share = await import('opencad-site-kit/share-html');
+      const [share, { SHARED }] = await Promise.all([import('opencad-site-kit/share-html'), import('./hints')]);
       let file: Blob;
       if (edited) {
         this.status.progress.hidden = false;
@@ -1954,7 +1954,7 @@ export class IfcApp {
       const out = await saveBlob(html, share.shareHtmlName(name));
       if (out.via === 'cancelled') return;
       trackExport('html');
-      this.notify('info', '공유용 HTML로 저장했습니다. 받는 사람이 원본 파일도 꺼낼 수 있습니다.');
+      this.notify('info', SHARED);
     } catch (e) {
       if (model !== this.model) return;
       const code = (e as { name?: string; code?: string } | null)?.name === 'ShareHtmlError' ? (e as { code: string }).code : '';
@@ -2036,6 +2036,7 @@ export class IfcApp {
           board('거푸집 넓이표 저장(PDF·DXF·CSV)', 'molds'),
           board('열관류율 표 저장(PDF·DXF·CSV)', 'therm'),
           board('결로 보기(PDF·DXF·CSV·XLSX)', 'dews'),
+          board('방마다의 결로 보기(PDF·DXF·CSV·XLSX)', 'roomdews'),
           board('물매와 고이는 자리(PDF·DXF·CSV·XLSX)', 'rains'),
           board('떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)', 'falls'),
           board('바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)', 'wheels'),

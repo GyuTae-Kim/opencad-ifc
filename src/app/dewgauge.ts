@@ -72,9 +72,10 @@ export interface Moment {
   wet: boolean;
 }
 /** 그 안팎에서의 온도와 수증기압. held는 물이 있어 포화인 점 */
-export function momentOf(skin: Skin, spots: readonly Spot[], { ti, hi, te, he }: Climate, held: (i: number) => boolean = () => false): Moment {
-  const all = skin.rse + spots.at(-1)!.r + skin.rsi;
-  const t = spots.map((x) => te + ((ti - te) * (skin.rse + x.r)) / all);
+export function momentOf(skin: Skin, spots: readonly Spot[], { ti, hi, te, he, films }: Climate, held: (i: number) => boolean = () => false): Moment {
+  const [rse, rsi] = films ?? [skin.rse, skin.rsi];
+  const all = rse + spots.at(-1)!.r + rsi;
+  const t = spots.map((x) => te + ((ti - te) * (rse + x.r)) / all);
   const sat = t.map(satOf);
   const last = spots.length - 1;
   const [pi, pe] = [hi * satOf(ti), he * satOf(te)];

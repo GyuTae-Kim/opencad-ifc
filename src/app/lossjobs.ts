@@ -97,7 +97,7 @@ export interface LossFound {
 /** 반 넘게 벽 없이 트인 면: 옮길 벽면이 없다. 거기서 잰 거리는 곁의 창턱이나 문설주의 것이다. 트인 자리는 벽의 위로 면보다 높이 적히기도 해 면에 든 만큼만 센다(108차 — 천장까지만 세운 벽의 면이 트인 것이 되어, 벽면에서 들여 그린 방이 그대로 남았다) */
 export const bare = (f: Face): boolean => f.holes.reduce((s, h) => s + (h.open ? Math.abs(areaOf(clip(h.ring, [[-1e6, f.z[0]], [1e6, f.z[0]], [1e6, f.z[1]], [-1e6, f.z[1]]]))) : 0), 0) > f.area / 2;
 /** 모아 잰다. 그만두었거나 해석이 멈췄으면 null */
-export async function lossParts(stopped: () => boolean, counted: Counted): Promise<LossParts | null> {
+export async function lossParts(stopped: () => boolean, counted: Counted, trace?: true): Promise<LossParts | null> {
   const got = await counted.shelled(stopped);
   const therm = got && (await counted.envelope(stopped));
   if (!therm || stopped()) return null;
@@ -117,6 +117,7 @@ export async function lossParts(stopped: () => boolean, counted: Counted): Promi
     holes: parts.holes.map((h, i) => ({ at: h.at, dir: h.dir, sides: h.sides!, w: h.w, h: h.h, outer: colds[i] !== undefined })),
     bodies: parts.bodies,
     seams: therm.found.seams,
+    ...(trace ? { trace } : {}),
   }));
   return shapes && !stopped() ? { parts, therm, rooms: own.map((r, i) => ({ ...r, shape: shapes[i]! })), rows, colds, bare: inside.length - own.length, outside: found.rooms.length - inside.length, prints: (low, high) => printsIn(parts, low, high) } : null;
 }

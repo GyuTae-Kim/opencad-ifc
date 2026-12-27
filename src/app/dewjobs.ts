@@ -59,7 +59,8 @@ export interface DewsFound {
   left: { other: number; open: number; edge: number };
 }
 
-const even = (l: readonly Layer[]): boolean => l.every((x, i) => ((o) => plainStuff(x.name) === plainStuff(o.name) && Math.abs(x.thick - o.thick) < 1e-6)(l[l.length - 1 - i]!));
+/** 앞뒤로 같은 켜인지: 켜를 쌓는 쪽을 몰라도 된다 */
+export const even = (l: readonly Layer[]): boolean => l.every((x, i) => ((o) => plainStuff(x.name) === plainStuff(o.name) && Math.abs(x.thick - o.thick) < 1e-6)(l[l.length - 1 - i]!));
 /** 면의 안쪽 방향: 벽의 삼각형은 밖을 보고, 지붕은 위가 · 바닥은 아래가 밖이다 */
 function inwardOf(part: Part, P: readonly number[]): V3 | null {
   if (part === 'roof') return [0, 0, -1];
@@ -73,13 +74,11 @@ function inwardOf(part: Part, P: readonly number[]): V3 | null {
   return l > 0 ? [n[0] / l, n[1] / l, n[2] / l] : null;
 }
 
-/** 부위들을 모은다. 넣은 값은 보지 않는다 */
-export function dewParts(host: Pick<CutHost, 'tree' | 'over' | 'index'>, therms: ThermsFound): Pick<DewsFound, 'parts' | 'left'> {
-  const { pieces } = therms.parts;
+/** 요소에 부품으로 샛기둥이 들었는지 묻는 것 */
+export function studsIn(host: Pick<CutHost, 'tree' | 'over' | 'index'>): (id: ExpressId) => boolean {
   const trees = [host.tree, ...(host.over?.names.length ? host.over.piercing(host.index.shift).map((f) => f.tree as TreeModel) : [])];
   const studs = new Map<ExpressId, boolean>();
-  /** 부품으로 샛기둥이 들었는지 */
-  const framed = (id: ExpressId): boolean => {
+  return (id) => {
     const known = studs.get(id);
     if (known !== undefined) return known;
     const t = trees[fileOf(id)];
@@ -88,6 +87,12 @@ export function dewParts(host: Pick<CutHost, 'tree' | 'over' | 'index'>, therms:
     studs.set(id, made);
     return made;
   };
+}
+
+/** 부위들을 모은다. 넣은 값은 보지 않는다 */
+export function dewParts(host: Pick<CutHost, 'tree' | 'over' | 'index'>, therms: ThermsFound): Pick<DewsFound, 'parts' | 'left'> {
+  const { pieces } = therms.parts;
+  const framed = studsIn(host);
   /** 굽은 벽은 방향을 본 자리에서 가장 가까운 바깥 면과 견준 것이 온 벽의 답이다: 1이면 첫 켜가 밖, −1이면 안. 정하지 못하면 0 */
   const bends = new Map<number, number>();
   const bentWay = (x: number): number => {

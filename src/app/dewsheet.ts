@@ -59,6 +59,59 @@ export const layersText = (l: readonly Layer[]): string => l.map((x) => `${layer
 /** 까닭들의 글 */
 export const lackText = (p: DewPart): string => p.lacks.map(({ why, names }) => `${uiText(LACK_WORDS[why])}${why !== 'film' && names.some(Boolean) ? `: ${names.map((n) => n || uiText('재료 모름')).join(', ')}` : ''}`).join(' · ');
 
+/** 켜의 단면 하나: 밖(맞은쪽)은 왼쪽, 안(보는 방)은 오른쪽. at은 보일 때, wet은 켜 사이에 물이 있는지, ends는 두 쪽의 이름 */
+export function sectionArt({ layers, solved: s }: { layers: readonly Layer[]; solved: DewSolved }, { id, at, wet, ends = [uiText('밖'), uiText('안')] }: { id: ExpressId; at: number; wet: boolean; ends?: readonly [string, string] }, pen: Lettering): NonNullable<KindCell['art']> {
+  const t = DIM * pen.size;
+  const m = s.moments[at]!;
+  const { ti, te } = s.airs[at]!;
+  const own = layers.filter((l) => !l.air || l.thick > 0);
+  const all = own.reduce((v, l) => v + Math.max(0, l.thick), 0) || 1;
+  const wides = own.map((l) => Math.max(1.8 * t, (Math.max(0, l.thick) / all) * 26 * t));
+  const starts = wides.reduce((l, w) => [...l, l.at(-1)! + w], [0]);
+  const [side, high, lead] = [3.5 * t, 15 * t, 4 * t];
+  const dews = m.p.map((v) => Math.max(-40, dewPoint(v)));
+  const temps = [...m.t, ...dews, ti, te, m.dew];
+  const [low, top] = [Math.floor(temps.reduce((a, b) => Math.min(a, b)) / 5 - 0.1) * 5, Math.ceil(temps.reduce((a, b) => Math.max(a, b)) / 5 + 0.1) * 5];
+  const step = [5, 10, 20].find((d) => (top - low) / d <= 8) ?? 20;
+  const wide = lead + 2 * side + starts.at(-1)!;
+  return {
+    wide, high: high + 1.6 * t, below: 2 * t, over: 0,
+    draw: (sheet, x, base, room): void => {
+      const x0 = x + (room - wide) / 2 + lead;
+      const on = (sheetAt: number, share: number): number => x0 + side + (starts[sheetAt] ?? starts.at(-1)!) + share * (wides[sheetAt] ?? 0);
+      const y = (v: number): number => base + ((v - low) / (top - low)) * high;
+      const sign: NonNullable<PlanCut['signs']>[number] = { id, layer: LAYER, lines: [], texts: [] };
+      const bold: typeof sign = { id, layer: LAYER, lines: [], texts: [], bold: true };
+      const wall: typeof sign = { id, layer: 'IfcWall', lines: [], texts: [] };
+      const text = (s1: string, cx: number, cy: number): void => void sign.texts.push({ text: s1, x: cx, y: cy, height: t, width: pen.wide(s1) * t });
+      for (let v = Math.ceil(low / step) * step; v <= top; v += step) {
+        sign.lines.push({ points: [x0 - 0.4 * t, y(v), x0, y(v)], closed: false });
+        text(fmtNum(v), x0 - 0.8 * t - (pen.wide(fmtNum(v)) * t) / 2, y(v));
+      }
+      sign.lines.push({ points: [x0, y(low), x0, y(top)], closed: false });
+      for (const v of starts) wall.lines.push({ points: [x0 + side + v, base, x0 + side + v, base + high], closed: false });
+      wall.lines.push({ points: [x0 + side, base, x0 + side + starts.at(-1)!, base], closed: false }, { points: [x0 + side, base + high, x0 + side + starts.at(-1)!, base + high], closed: false });
+      own.forEach((_, i) => text(String(i + 1), (on(i, 0) + on(i, 1)) / 2, base - 0.9 * t));
+      // 방의 이름이 길면 칸 밖으로 나가지 않게 안쪽으로
+      const [left, right] = ends.map((v) => Math.max(side, pen.wide(v) * t) / 2) as [number, number];
+      text(ends[0], x0 + left, base + high + 0.9 * t);
+      text(ends[1], on(own.length, 0) + side - right, base + high + 0.9 * t);
+      const go = (l: readonly number[]): number[] => s.spots.flatMap((q, i) => [on(q.sheet, q.share), y(l[i]!)]);
+      const end = on(own.length, 0);
+      bold.lines.push({ points: [x0, y(te), x0 + side * 0.4, y(te), ...go(m.t), end + side * 0.6, y(ti), end + side, y(ti)], closed: false });
+      // 이슬점은 끊은 선
+      sign.lines.push(...dashed([x0, y(dews[0]!), ...go(dews), end + side, y(m.dew < -40 ? -40 : m.dew)], 0.9 * t, 0.5 * t));
+      const marks = [...(wet ? s.spots.flatMap((q, i) => (i && i < s.spots.length - 1 && (m.rate[i]! > 0 || (s.year?.months[at]!.held[i] ?? 0) > 1e-6) ? [[on(q.sheet, q.share), y(m.t[i]!)]] : [])) : []), ...(m.wet ? [[end, y(m.t.at(-1)!)]] : [])];
+      for (const [a, b] of marks) {
+        const ring = Array.from({ length: 12 }, (_, k) => [a! + 0.55 * t * Math.cos((k * Math.PI) / 6), b! + 0.55 * t * Math.sin((k * Math.PI) / 6)]).flat();
+        sign.lines.push({ points: ring, closed: true });
+        (sheet.fills ??= []).push({ id, layer: LAYER, regions: [[ring]], mat: uiText('맺히는 자리'), look: { tone: 0.15, color: 10, strokes: [] } });
+      }
+      sheet.signs!.push(wall, bold, sign);
+    },
+  };
+}
+
 export class DewBoard {
   readonly parts: DewPart[];
   readonly counts: Readonly<Record<Damp, number>>;
@@ -196,59 +249,6 @@ export class DewBoard {
     return out;
   }
 
-  /** 단면 하나: 밖은 왼쪽, 안은 오른쪽 */
-  private section(p: DewPart, pen: Lettering): KindCell['art'] {
-    const s = p.solved!;
-    const t = DIM * pen.size;
-    const m = s.moments[this.shown(s)]!;
-    const { ti, te } = s.airs[this.shown(s)]!;
-    const own = p.layers!.filter((l) => !l.air || l.thick > 0);
-    const all = own.reduce((v, l) => v + Math.max(0, l.thick), 0) || 1;
-    const wides = own.map((l) => Math.max(1.8 * t, (Math.max(0, l.thick) / all) * 26 * t));
-    const starts = wides.reduce((l, w) => [...l, l.at(-1)! + w], [0]);
-    const [side, high, lead] = [3.5 * t, 15 * t, 4 * t];
-    const dews = m.p.map((v) => Math.max(-40, dewPoint(v)));
-    const temps = [...m.t, ...dews, ti, te, m.dew];
-    const [low, top] = [Math.floor(temps.reduce((a, b) => Math.min(a, b)) / 5 - 0.1) * 5, Math.ceil(temps.reduce((a, b) => Math.max(a, b)) / 5 + 0.1) * 5];
-    const step = [5, 10, 20].find((d) => (top - low) / d <= 8) ?? 20;
-    const wide = lead + 2 * side + starts.at(-1)!;
-    return {
-      wide, high: high + 1.6 * t, below: 2 * t, over: 0,
-      draw: (sheet, x, base, room): void => {
-        const x0 = x + (room - wide) / 2 + lead;
-        const on = (sheetAt: number, share: number): number => x0 + side + (starts[sheetAt] ?? starts.at(-1)!) + share * (wides[sheetAt] ?? 0);
-        const y = (v: number): number => base + ((v - low) / (top - low)) * high;
-        const sign: NonNullable<PlanCut['signs']>[number] = { id: this.id, layer: LAYER, lines: [], texts: [] };
-        const bold: typeof sign = { id: this.id, layer: LAYER, lines: [], texts: [], bold: true };
-        const wall: typeof sign = { id: this.id, layer: 'IfcWall', lines: [], texts: [] };
-        const text = (s1: string, cx: number, cy: number): void => void sign.texts.push({ text: s1, x: cx, y: cy, height: t, width: pen.wide(s1) * t });
-        for (let v = Math.ceil(low / step) * step; v <= top; v += step) {
-          sign.lines.push({ points: [x0 - 0.4 * t, y(v), x0, y(v)], closed: false });
-          text(fmtNum(v), x0 - 0.8 * t - (pen.wide(fmtNum(v)) * t) / 2, y(v));
-        }
-        sign.lines.push({ points: [x0, y(low), x0, y(top)], closed: false });
-        for (const v of starts) wall.lines.push({ points: [x0 + side + v, base, x0 + side + v, base + high], closed: false });
-        wall.lines.push({ points: [x0 + side, base, x0 + side + starts.at(-1)!, base], closed: false }, { points: [x0 + side, base + high, x0 + side + starts.at(-1)!, base + high], closed: false });
-        own.forEach((_, i) => text(String(i + 1), (on(i, 0) + on(i, 1)) / 2, base - 0.9 * t));
-        text(uiText('밖'), x0 + side / 2, base + high + 0.9 * t);
-        text(uiText('안'), on(own.length, 0) + side / 2, base + high + 0.9 * t);
-        const go = (l: readonly number[]): number[] => s.spots.flatMap((q, i) => [on(q.sheet, q.share), y(l[i]!)]);
-        const end = on(own.length, 0);
-        bold.lines.push({ points: [x0, y(te), x0 + side * 0.4, y(te), ...go(m.t), end + side * 0.6, y(ti), end + side, y(ti)], closed: false });
-        // 이슬점은 끊은 선
-        sign.lines.push(...dashed([x0, y(dews[0]!), ...go(dews), end + side, y(m.dew < -40 ? -40 : m.dew)], 0.9 * t, 0.5 * t));
-        const wet = this.places(p).length ? (s.year ? s.year.months[this.shown(s)]!.gain > 1e-6 || s.year.months[this.shown(s)]!.held.some((v) => v > 1e-6) : true) : false;
-        const marks = [...(wet ? s.spots.flatMap((q, i) => (i && i < s.spots.length - 1 && (m.rate[i]! > 0 || (s.year?.months[this.shown(s)]!.held[i] ?? 0) > 1e-6) ? [[on(q.sheet, q.share), y(m.t[i]!)]] : [])) : []), ...(m.wet ? [[end, y(m.t.at(-1)!)]] : [])];
-        for (const [a, b] of marks) {
-          const ring = Array.from({ length: 12 }, (_, k) => [a! + 0.55 * t * Math.cos((k * Math.PI) / 6), b! + 0.55 * t * Math.sin((k * Math.PI) / 6)]).flat();
-          sign.lines.push({ points: ring, closed: true });
-          (sheet.fills ??= []).push({ id: this.id, layer: LAYER, regions: [[ring]], mat: uiText('맺히는 자리'), look: { tone: 0.15, color: 10, strokes: [] } });
-        }
-        sheet.signs!.push(wall, bold, sign);
-      },
-    };
-  }
-
   /** 층 하나의 평면: 외곽선과, 맺히는 데마다 무늬가 다른 바깥벽 */
   private plan(level: number, pen: Lettering): Cell | null {
     const { floors } = this.found.therms.parts;
@@ -308,7 +308,7 @@ export class DewBoard {
     const sections = this.parts.filter((p) => p.solved).map((p) => kindCell({
       id: this.id, layer: LAYER, plate: (...at) => plaque(...at), heads: [], lines: [], mark: p.name, count: [uiText(PART_WORDS[p.part]), this.when(this.shown(p.solved!))].filter(Boolean).join(' · '),
       rows: [p.layers!.filter((l) => !l.air || l.thick > 0).map((l, i) => `${i + 1} ${layerName(l)} ${mm(l.thick)}`).join(' · '), `${uiText('굵은 선은 온도, 끊은 선은 이슬점(°C)이고, 까만 점에서 맺힙니다. 켜의 너비는 두께의 비와 다를 수 있습니다.')}`, uiText(DAMP_WORDS[dampIn(p)])],
-      art: this.section(p, pen),
+      art: ((s, at) => sectionArt({ layers: p.layers!, solved: s }, { id: this.id, at, wet: this.places(p).length > 0 && (!s.year || s.year.months[at]!.gain > 1e-6 || s.year.months[at]!.held.some((v) => v > 1e-6)) }, pen))(p.solved!, this.shown(p.solved!)),
     }, pen));
     const plans = this.found.therms.parts.floors.flatMap((_, i) => this.plan(i, pen) ?? []);
     return [...(first ?? []), ...sections, ...plans, ...rest.flat()];

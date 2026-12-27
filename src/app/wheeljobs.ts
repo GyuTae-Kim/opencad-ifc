@@ -215,9 +215,9 @@ export async function wheelSite(host: CutHost, stopped: () => boolean, counted: 
 export async function wheelsOf(site: WheelSite, set: WheelSet, picked: ReadonlyMap<ExpressId, boolean>, stopped: () => boolean): Promise<WheelsFound | null> {
   const on = (l: readonly { id: ExpressId }[]): ReadonlySet<ExpressId> => new Set(l.flatMap(({ id }) => (picked.get(id) ? [id] : [])));
   const picks: WheelPicks = { doors: on(site.doors), lifts: on(site.lifts) };
-  const { wide, turn, step, slope, less, ramp, pair, swing, base } = set;
+  const { wide, turn, step, slope, less, ramp, pair, swing, base, long, side, front, flat } = set;
   if (WHEEL_NEEDS.some((k) => set[k] === undefined) || !picks.doors.size) return { set, site, picks, solved: null };
   const world: WheelWorld = set.furniture ? site.world : { ...site.world, bodies: site.bare };
-  const solved = await pacer(() => !stopped())(gaugeWheels(world, { wide: wide!, turn: turn!, step: step!, slope: slope!, less: less!, ramp, pair, swing, base, from: picks.doors, lifts: picks.lifts }, site.cache));
+  const solved = await pacer(() => !stopped())(gaugeWheels(world, { wide: wide!, turn: turn!, step: step!, slope: slope!, less: less!, ramp, pair, swing, base, long, side, front, flat, from: picks.doors, lifts: picks.lifts }, site.cache));
   return stopped() ? null : { set, site, picks, solved, ...(solved ? {} : { odd: true as const }) };
 }

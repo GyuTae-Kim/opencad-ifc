@@ -30,6 +30,8 @@ import { readDew } from './dewbook';
 import type { DewPart } from './dewjobs';
 import { readFalls } from './fallbook';
 import { FallBoard } from './fallsheet';
+import { readRoomDew } from './roomdewbook';
+import { RoomDewBoard } from './roomdewsheet';
 import { readWheels } from './wheelbook';
 import { WheelBoard } from './wheelsheet';
 import { readRain } from './rainbook';
@@ -72,7 +74,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'rains' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'rains' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -185,6 +187,12 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const set = counted.wheelSet ?? readWheels();
     const got = await both((c) => ((c.wheelSet = set), c.wheels(stopped)));
     return got && totalsDiff('바퀴로 갈 수 있는 길', ...(got.map((f) => new WheelBoard(f, unit)) as [WheelBoard, WheelBoard]));
+  }
+  if (which === 'roomdews') {
+    // 두 판에 같은 조건과 재료의 값을 쓴다
+    const [set, dew, therm] = [counted.roomDewSet ?? readRoomDew(), counted.dewSet ?? readDew(), counted.thermSet ?? readTherm()];
+    const got = await both((c) => (([c.roomDewSet, c.dewSet, c.thermSet] = [set, dew, therm]), c.roomDews(stopped)));
+    return got && totalsDiff('방마다의 결로', ...(got.map((f) => new RoomDewBoard(f, unit)) as [RoomDewBoard, RoomDewBoard]));
   }
   if (which === 'dews') {
     // 두 판에 같은 온도와 습도와 재료의 값을 쓴다
