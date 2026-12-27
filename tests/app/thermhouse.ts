@@ -9,7 +9,7 @@ export interface Stuff {
   wet?: number;
 }
 export interface ThermItem {
-  cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL' | /** 천장에 다는 것들(108차 천장도) */ 'LIGHTFIXTURE' | 'AIRTERMINAL' | 'FIRESUPPRESSIONTERMINAL' | 'SENSOR' | 'BUILDINGELEMENTPROXY' | /** 바닥의 배수구(114차) */ 'WASTETERMINAL' | /** 지나가는 것들(109차) */ 'DUCTSEGMENT' | 'PIPESEGMENT' | 'CABLECARRIERSEGMENT';
+  cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL' | /** 천장에 다는 것들(108차 천장도) */ 'LIGHTFIXTURE' | 'AIRTERMINAL' | 'FIRESUPPRESSIONTERMINAL' | 'SENSOR' | 'BUILDINGELEMENTPROXY' | /** 바닥의 배수구(114차) */ 'WASTETERMINAL' | /** 지나가는 것들(109차) */ 'DUCTSEGMENT' | 'PIPESEGMENT' | 'CABLECARRIERSEGMENT' | /** 막는 것들과 가구와 승강기(115차 떨어질 수 있는 가장자리) */ 'RAILING' | 'PLATE' | 'MEMBER' | 'FURNITURE' | 'TRANSPORTELEMENT';
   storey: number;
   /** 위에서 본 고리를 층의 바닥에서 z만큼 위에 h만큼 세운 것 */
   ring: readonly P2[];
@@ -29,6 +29,9 @@ export interface ThermItem {
   holes?: readonly { /** NONE이면 뚫기만 한다 */ cls: 'WINDOW' | 'DOOR' | 'NONE'; ring: readonly P2[]; z: number; h: number; name?: string; u?: number; outer?: boolean }[];
   u?: number;
   outer?: boolean;
+  /** 적힌 물매(도, 115차 — PitchAngle). typed면 형식에 적는다 */
+  pitch?: number;
+  typed?: true;
   pt?: string;
   /** 이것이 덮은 것(보온)의 이름(109차) */
   of?: string;
@@ -44,6 +47,8 @@ export interface ThermOpts {
   at?: readonly [number, number, number];
   /** 진북의 방향(모형 좌표) */
   north?: P2;
+  /** 각의 단위가 도인 파일 */
+  deg?: true;
 }
 /** 켜를 쌓기 시작하는 면(요소의 축에서 mm) */
 function startOf({ ring, z = 0, h = 2800 }: ThermItem, [axis, sign]: NonNullable<ThermItem['way']>): number {
@@ -52,13 +57,13 @@ function startOf({ ring, z = 0, h = 2800 }: ThermItem, [axis, sign]: NonNullable
 }
 const SETS: Readonly<Record<string, string>> = { WALL: 'Pset_WallCommon', SLAB: 'Pset_SlabCommon', ROOF: 'Pset_RoofCommon', WINDOW: 'Pset_WindowCommon', DOOR: 'Pset_DoorCommon', CURTAINWALL: 'Pset_CurtainWallCommon' };
 
-export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = 'mm', turn = 0, at = [0, 0, 0], north }: ThermOpts = {}): string {
+export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = 'mm', turn = 0, at = [0, 0, 0], north, deg }: ThermOpts = {}): string {
   const t = new CutTool({ mm: 1, m: 1e-3, ft: 1 / 304.8 }[unit]);
   const { add, id, text, local, place, L, R, way, point } = t;
   const metre = add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)');
   const length = unit === 'm' ? metre : unit === 'mm' ? add('IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)') : add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)')},.LENGTHUNIT.,'ft',${add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),${metre})`)})`);
   t.ctx = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,${place([0, 0, 0])},${north ? way(north) : '$'})`);
-  const project = add(`IFCPROJECT(${id()},$,'P',$,$,$,$,(${t.ctx}),${add(`IFCUNITASSIGNMENT((${length},${add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)')},${add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')}))`)})`);
+  const project = add(`IFCPROJECT(${id()},$,'P',$,$,$,$,(${t.ctx}),${add(`IFCUNITASSIGNMENT((${length},${add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)')},${deg ? add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0)')},.PLANEANGLEUNIT.,'DEGREE',${add(`IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(${Math.PI / 180}),${add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')})`)})`) : add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')}))`)})`);
   const a = (turn * Math.PI) / 180;
   const home = local('$', place(at, [Math.cos(a), Math.sin(a), 0]));
   const hall = add(`IFCBUILDING(${id()},$,'A',$,$,${home},$,$,.ELEMENT.,$,$,$)`);
@@ -72,8 +77,10 @@ export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = '
   };
   for (const s of stuffs) if (s.dry ?? s.wet) add(`IFCMATERIALPROPERTIES('Pset_MaterialHygroscopic',$,(${[['Lower', s.dry], ['Upper', s.wet]].flatMap(([n, v]) => (v ? [add(`IFCPROPERTYSINGLEVALUE('${n}VaporResistanceFactor',$,IFCPOSITIVERATIOMEASURE(${R(v as number)}),$)`)] : []))}),${material(s.name)})`);
   for (const s of stuffs) if (s.lambda !== undefined) add(`IFCMATERIALPROPERTIES('Pset_MaterialThermal',$,(${add(`IFCPROPERTYSINGLEVALUE('ThermalConductivity',$,IFCTHERMALCONDUCTIVITYMEASURE(${R(s.lambda)}),$)`)}),${material(s.name)})`);
-  const said = (own: string, cls: string, { u, outer }: { u?: number | undefined; outer?: boolean | undefined }): void => {
-    const list = [...(u === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(${R(u)}),$)`)]), ...(outer === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(${outer ? '.T.' : '.F.'}),$)`)])];
+  const said = (own: string, cls: string, { u, outer, pitch, typed }: { u?: number | undefined; outer?: boolean | undefined; pitch?: number | undefined; typed?: true | undefined }): void => {
+    const angle = pitch === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('PitchAngle',$,IFCPLANEANGLEMEASURE(${R(deg ? pitch : (pitch * Math.PI) / 180)}),$)`)];
+    if (typed) add(`IFCRELDEFINESBYTYPE(${id()},$,$,$,(${own}),${add(`IFC${cls}TYPE(${id()},$,'T',$,$,(${add(`IFCPROPERTYSET(${id()},$,'${SETS[cls]}',$,(${angle}))`)}),$,$,$,.NOTDEFINED.)`)})`);
+    const list = [...(typed ? [] : angle), ...(u === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(${R(u)}),$)`)]), ...(outer === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(${outer ? '.T.' : '.F.'}),$)`)])];
     if (list.length) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'${SETS[cls] ?? 'Pset_ElementCommon'}',$,(${list}))`)})`);
   };
   const sets = new Map<string, string>();

@@ -1,0 +1,216 @@
+/**
+ * 떨어질 수 있는 가장자리(115차)에 쓸 것을 모은다(순수 — DOM 없음): 설 수 있는 윗면, 막는 것, 문과 창, 땅, 방, 승강기. 셈은 fallgauge.ts, 표와 그림은 fallsheet.ts, 넣은 값은 fallbook.ts.
+ *
+ * - 설 수 있는 윗면: 바닥판과 지붕과 눕힌 마감(rainjobs.ts와 같은 것)의 35%까지 기운 윗면 가운데 위에 덮이지 않은 데이고 폭이 0.25 m가 넘는 것. 계단과 경사로는 그 부품들의 윗면이다(난간은 빼고). 기초의 윗면은 떨어져 닿는 데로만 본다
+ * - 막는 것: 벽 · 난간 · 유리벽 · 판 · 형재 · 기둥 · 보 · 바닥판(턱) · 계단. 가구와 설비와 덮개는 막는 것이 아니다. 갈래를 정하지 않은 것(IfcBuildingElementProxy)과 가구로 적은 것은 이름이 난간이나 울타리일 때만이고 그 수를 말한다
+ * - 형상이 없는 난간은 어디에 있는지 모른다: 그 층의 가장자리가 막혔다고 하지 않고, 층마다의 수를 말한다
+ * - 숨기거나 격리한 것과 상관없고, 보이는 겹친 파일의 것도 함께 본다
+ * - 결정(2026-12-27): 35% · 0.25 m는 스스로 정했다
+ * - 일의 양: 요소마다 한 번, 윗면을 찾는 셈(stairtops.ts), fallgauge.ts
+ */
+import type { ExpressId } from '../contracts';
+import { shadowOf } from './areajobs';
+import { floorsBy, type Counted, type CutHost } from './cutjobs';
+import { soup } from './ductgauge';
+import { pacer } from './dxf';
+import { type FallSet, REACH } from './fallbook';
+import { breadth, gaugeFalls, type FallBody, type FallSolved, type FallTop, type FallWorld } from './fallgauge';
+import { Print } from './firegauge';
+import type { JoineryFloor } from './joinery';
+import { areaOf, type Segs } from './planarea';
+import { drawnId, fileOf, ownId, planElements, type CutElement, type Paced } from './plancut';
+import { Shelf, type Box } from './shelf';
+import { topsIn } from './stairtops';
+import type { TreeModel } from './tree';
+import { baseOf } from './walkjobs';
+
+export interface FallSite {
+  world: FallWorld;
+  floorOf(id: ExpressId): JoineryFloor | null;
+  floors: readonly JoineryFloor[];
+  roomOf: ReadonlyMap<ExpressId, { number: string; name: string }>;
+  whom(id: ExpressId): { name: string; cls: string };
+  /** 이름으로 알아본 난간의 수, 형상이 없는 난간이 든 층마다의 수 */
+  guessed: number;
+  blind: readonly { floor: JoineryFloor | null; count: number }[];
+  /** 층의 높이의 기준에서 장면으로 */
+  zero: number;
+  mute: readonly string[];
+}
+export interface FallsFound {
+  set: FallSet;
+  site: FallSite;
+  /** 떨어지는 높이나 막는 높이를 넣지 않았으면 null */
+  solved: FallSolved | null;
+}
+/** 층마다의 평면에 그릴 것: 바닥의 둘레와, 거기 선 벽과 난간과 기둥 */
+export interface FallPlan {
+  floor: JoineryFloor | null;
+  /** 이 층의 가장자리(runs의 차례) */
+  runs: number[];
+  rims: Segs[];
+  stands: { segs: Segs; rail: boolean }[];
+}
+
+const LAID = /^Ifc(Slab|Roof|Pavement|Course)/;
+const MAYBE = /^Ifc(Covering|Plate|BuildingElement)/;
+const GUARD = /^Ifc(Wall|CurtainWall|Railing|Plate|Member|Column|Beam|Slab|Roof|Stair|Ramp|Footing|Chimney|BuildingElementPart|Kerb)/;
+const VAGUE = /^Ifc(BuildingElementProxy|Furni|SystemFurniture)/;
+const NAMED = /난간|핸드레일|손스침|울타리|펜스|파라펫|railing|handrail|guard\s*rail|balustrade|parapet|fence|geländer|brüstung|attika|手すり|手摺|柵|パラペット|栏杆|护栏|女儿墙/i;
+/** 디디고 설 수 있는 폭(넓이의 두 배 ÷ 둘레 — 긴 띠면 그 폭이다)과, 디딤판의 것 */
+const WIDE = 0.25;
+const TREAD = 0.1;
+const LAND = /^Ifc(Site|Geographic|Earthworks|Footing)/;
+
+/** 모은다. 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
+export async function fallSite(host: CutHost, stopped: () => boolean, counted: Counted): Promise<FallSite | null> {
+  const { index, tree, builder } = host;
+  const over = host.over?.names.length ? host.over : undefined;
+  const decks = await counted.decks(stopped);
+  const stairs = decks && (await counted.stairs(stopped));
+  const rooms = stairs && (await counted.rooms(stopped));
+  if (!rooms || stopped()) return null;
+  const trees: TreeModel[] = [tree, ...(over?.piercing(index.shift) ?? []).map((f) => f.tree as TreeModel)];
+  const nodeOf = (id: ExpressId): [TreeModel, number] => ((t) => [t, t.nodeOf(ownId(id))])(trees[fileOf(id)]!);
+  const className = (id: ExpressId): string => ((t, n) => (n >= 0 ? t.className(n) : ''))(...nodeOf(id));
+  const label = (id: ExpressId): string => ((t, n) => (n >= 0 ? t.label(n) : ''))(...nodeOf(id));
+  /** 부품에서 그것을 품은 것으로: 문 · 창 · 난간 · 유리벽 */
+  const wholeOf = (id: ExpressId, of: RegExp): ExpressId | undefined => {
+    const [t, own] = nodeOf(id);
+    for (let n = own; n >= 0; n = t.t.parent[n]!) if (of.test(t.className(n))) return drawnId(fileOf(id), t.t.ids[n]!);
+    return undefined;
+  };
+  const scene = over ? over.scene(builder) : builder;
+  const roleOf = (id: ExpressId) => ((d) => (d === undefined ? undefined : decks.survey.of.get(d)))(decks.owner.get(id))?.role;
+  const spaces = new Set(rooms.rooms.map((r) => r.id));
+  const floorOf = floorsBy(host, over);
+
+  const laid: CutElement[] = [];
+  const land: CutElement[] = [];
+  const steps = new Map<ExpressId, CutElement[]>();
+  const bodies: FallBody[] = [];
+  const lifts: Box[] = [];
+  const shelf = new Shelf<number[]>();
+  let guessed = 0;
+  const gather = function* (): Paced<true> {
+    for (const el of planElements(scene.products, scene.meshes, (id) => !spaces.has(id), className)) {
+      if (el.empty || !el.bbox) continue;
+      yield;
+      const { id, layer, bbox: b } = el;
+      if (/^IfcTransportElement/.test(layer)) lifts.push([b[0]!, b[1]!, b[3]!, b[4]!]);
+      if (/^Ifc(Site|Geographic|Earthworks)/.test(layer)) {
+        const { P, T } = soup(el);
+        for (let t = 0; t + 2 < T.length; t += 3) {
+          const p = [0, 1, 2].flatMap((k) => [P[T[t + k]!]!, P[T[t + k]! + 1]!, P[T[t + k]! + 2]!]);
+          shelf.add([Math.min(p[0]!, p[3]!, p[6]!), Math.min(p[1]!, p[4]!, p[7]!), Math.max(p[0]!, p[3]!, p[6]!), Math.max(p[1]!, p[4]!, p[7]!)], p);
+        }
+        continue;
+      }
+      const door = wholeOf(id, /^IfcDoor/);
+      const fill = door ?? wholeOf(id, /^IfcWindow/);
+      if (fill !== undefined) {
+        bodies.push({ id: fill, el, kind: door === undefined ? 'window' : 'door' });
+        continue;
+      }
+      const vague = VAGUE.test(layer) && NAMED.test(label(id));
+      if (vague) guessed++;
+      if (GUARD.test(layer) || vague) bodies.push({ id: wholeOf(id, /^Ifc(Railing|CurtainWall)/) ?? id, el, kind: 'guard' });
+      if (vague || /^IfcRailing/.test(layer)) continue;
+      const stair = stairs.owner.get(id);
+      if (stair !== undefined) {
+        if (wholeOf(id, /^IfcRailing/) === undefined) steps.get(stair)?.push(el) ?? steps.set(stair, [el]);
+        continue;
+      }
+      if (LAND.test(layer)) land.push(el);
+      const role = roleOf(id);
+      if (role === 'ceiling') continue;
+      const [w, d, h] = [0, 1, 2].map((k) => b[k + 3]! - b[k]!) as [number, number, number];
+      if (LAID.test(layer) || role || (MAYBE.test(layer) && h < 0.3 * Math.min(w, d) && Math.abs(areaOf(shadowOf(el))) > (layer === 'IfcCovering' ? 0.5 : 2))) {
+        laid.push(el);
+        // 깐 마감도 그 옆의 낮은 바닥에서 보면 막는 턱이다
+        if (!GUARD.test(layer)) bodies.push({ id, el, kind: 'guard' });
+      }
+    }
+    return true;
+  };
+  const run = pacer(() => !stopped());
+  if (!(await run(gather()))) return null;
+  const tops: FallTop[] = [];
+  const all = function* (): Paced<true> {
+    const boxes = new Map([...laid, ...land, ...[...steps.values()].flat()].map((el) => [el.id, el.bbox!]));
+    const put = function* (of: readonly CutElement[], more: Partial<FallTop>, wide: number): Paced<void> {
+      for (const top of yield* topsIn(of, true)) {
+        if (breadth(top.bare) < wide) continue;
+        const ids = [...top.ids];
+        tops.push({ top, id: ids[0]!, under: ids.reduce((m, id) => Math.min(m, boxes.get(id)?.[2] ?? Infinity), Infinity), owners: ids.flatMap((id) => ((b) => (b ? [{ id, box: [b[0]!, b[1]!, b[3]!, b[4]!] as Box }] : []))(boxes.get(id))), ...more });
+      }
+    };
+    yield* put(laid, { walk: true }, WIDE);
+    yield* put(land, {}, WIDE);
+    for (const [stair, list] of steps) yield* put(list, { walk: true, stair }, TREAD);
+    return true;
+  };
+  if (!(await run(all()))) return null;
+  // 형상이 없는 난간: 제 것도 부품의 것도 없다
+  const bare = new Map<string, { floor: JoineryFloor | null; count: number }>();
+  trees.forEach((t, f) => {
+    for (let n = 0; n < t.t.ids.length; n++) {
+      if (t.className(n) !== 'IfcRailing' || t.subtreeIds(n).some((id) => (scene.products.get(drawnId(f, id))?.meshes.length ?? 0) > 0)) continue;
+      const floor = floorOf(drawnId(f, t.t.ids[n]!));
+      const own = bare.get(floor?.key ?? '') ?? bare.set(floor?.key ?? '', { floor, count: 0 }).get(floor?.key ?? '')!;
+      own.count++;
+    }
+  });
+  const ground = (x: number, y: number): number[] => {
+    const out: number[] = [];
+    shelf.some([x, y, x, y], (p) => {
+      const [u, v, w] = [[3, 6], [6, 0], [0, 3]].map(([i, j]) => (p[i!]! - x) * (p[j! + 1]! - y) - (p[j!]! - x) * (p[i! + 1]! - y)) as [number, number, number];
+      const s = u + v + w;
+      if (Math.abs(s) > 1e-9 && ((u >= 0 && v >= 0 && w >= 0) || (u <= 0 && v <= 0 && w <= 0))) out.push((p[2]! * u + p[5]! * v + p[8]! * w) / s);
+      return false;
+    });
+    return out;
+  };
+  return {
+    world: { tops, bodies, ground, lifts, rooms: rooms.rooms.flatMap((r) => ((segs) => (segs.length ? [{ id: r.id, print: new Print(segs), lo: r.shape!.bbox![2]!, hi: r.shape!.bbox![5]! }] : []))(r.shape?.bbox ? baseOf(r.shape) : [])) },
+    floorOf,
+    floors: floorOf.all,
+    roomOf: new Map(rooms.rooms.map((r) => [r.id, { number: r.fact.number, name: r.fact.name }])),
+    whom: (id) => ({ name: label(id), cls: className(id) }),
+    guessed,
+    blind: [...bare.values()],
+    zero: 0 - (index.shift[2] ?? 0),
+    mute: [...new Set([...decks.mute, ...stairs.mute, ...rooms.mute])],
+  };
+}
+
+/** 넣은 값으로 셈한다. 도형을 셈하지 못했거나 그만두었으면 null */
+export async function fallsOf(site: FallSite, set: FallSet, stopped: () => boolean): Promise<FallsFound | null> {
+  const { drop, high } = set;
+  if (drop === undefined || high === undefined) return { set, site, solved: null };
+  const { world, zero } = site;
+  const flat = set.ground === undefined ? undefined : set.ground + zero;
+  const solved = await pacer(() => !stopped())(gaugeFalls(flat === undefined ? world : { ...world, ground: (x, y) => [...world.ground(x, y), flat] }, { drop, high, stair: set.stair ?? high, ball: set.ball, reach: set.reach ?? REACH, all: set.all }));
+  return solved && { set, site, solved };
+}
+
+/** 가장자리가 있는 층마다. 계단의 것은 그 계단이 든 층이다 */
+export function fallPlans({ site, solved }: FallsFound): FallPlan[] {
+  const { world, floorOf } = site;
+  const by = new Map<string, FallPlan>();
+  const own = world.tops.map((t) => floorOf(t.stair ?? t.id));
+  solved?.runs.forEach((r, i) => ((f) => (by.get(f?.key ?? '') ?? by.set(f?.key ?? '', { floor: f, runs: [], rims: [], stands: [] }).get(f?.key ?? '')!).runs.push(i))(own[r.top]!));
+  const plans = [...by.values()].sort((a, b) => (a.floor?.z ?? Infinity) - (b.floor?.z ?? Infinity) || (a.floor?.name ?? '').localeCompare(b.floor?.name ?? ''));
+  for (const p of plans) {
+    const tops = world.tops.filter((t, i) => t.walk && (own[i]?.key ?? '') === (p.floor?.key ?? ''));
+    p.rims = tops.map((t) => t.top.bare);
+    const levels = tops.filter((t) => t.stair === undefined).map((t) => t.top.z);
+    const box = tops.reduce<Box>((m, t) => [Math.min(m[0], t.top.box[0]), Math.min(m[1], t.top.box[1]), Math.max(m[2], t.top.box[2]), Math.max(m[3], t.top.box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+    for (const { el, kind } of world.bodies) {
+      const b = el.bbox!;
+      if (kind !== 'guard' || !/^Ifc(Wall|Railing|Column|CurtainWall|Plate|Member)/.test(el.layer) || b[0]! > box[2] || b[3]! < box[0] || b[1]! > box[3] || b[4]! < box[1] || !levels.some((z) => b[2]! < z + 0.5 && b[5]! > z + 0.3)) continue;
+      p.stands.push({ segs: shadowOf(el), rail: !/^Ifc(Wall|Column)/.test(el.layer) });
+    }
+  }
+  return plans;
+}

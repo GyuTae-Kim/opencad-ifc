@@ -272,3 +272,18 @@ it('구획벽의 끝에 만나는 벽이 없으면 두 방이 벽 없이 맞닿�
   // 전에는 11|22와 12|21의 틈도 적고, 11|12의 폭을 100이라고 했다
   expect(await gaps([R('11', 0, 0), R('12', 4100, 0), ...upper], 3000, 3200)).toEqual(['gap 11|12 200', 'gap 21|22 200']);
 });
+
+it('두 겹 벽의 속으로 도는 길: 겹이 나란히 끝나도, 옆의 구획으로 트여도 찾는다. 이름이 다른 두 층 사이의 큰 구멍도 뚫린 데다(115차)', async () => {
+  const W = (x: number, y: number, w: number, d: number, rate?: string): FireThing => ({ cls: 'WALL', storey: 0, name: 'W', ring: box(x, y, w, d), ...(rate ? { rate } : {}) });
+  // 방은 벽의 가운데 선까지 그렸다
+  const R = (name: string, x: number, y: number, w: number, d: number, storey = 0): FireThing => ({ cls: 'SPACE', storey, name, ring: box(x, y, w, d), h: 2700 });
+  const outer = [W(-200, -200, 13000, 200), W(-200, 6200, 13000, 200), W(-200, 0, 200, 6200), W(12600, 0, 200, 6200)];
+  const gaps = async (things: FireThing[]): Promise<string[]> => told(await solve(await siteOf([{ name: '1층', z: 0 }], [...outer, ...things], { turn: 17 }))).filter((l) => /^(gap|open)/.test(l));
+  // 세로 벽(90 + 20 + 90)의 두 겹이 남쪽에서 300씩 모자라고, 북쪽 끝에서는 왼쪽의 가로 벽이 없어 겹 사이가 왼쪽으로 10 트였다. 전에는 두 겹의 폭이 같아 어느 겹을 먼저 보는지에 따라 10을 놓쳤다
+  expect(await gaps([W(4000, 300, 90, 2700, 'EI 60'), W(4110, 300, 90, 2700), W(4100, 3000, 8500, 200, 'EI 60'), W(4000, 3200, 200, 3000, 'EI 60'), R('11', -100, -100, 4200, 3200), R('12', 4100, -100, 8600, 3200), R('21', -100, 3100, 4200, 3200), R('22', 4100, 3100, 8600, 3200)])).toEqual(['gap 11|12 10', 'gap 11|12 300']);
+  // 누운 두 겹 벽(12와 22의 사이)의 왼쪽 끝은 22와 한 구획인 21로, 오른쪽 끝은 12로 트였다: 속의 폭 20으로 이어진다
+  expect(await gaps([W(4100, 3000, 4200, 90, 'EI 60'), W(4100, 3110, 4200, 90), W(4000, 0, 200, 3000, 'EI 60'), W(8200, 3200, 200, 3000, 'EI 60'), R('11', -100, -100, 4200, 3200), R('12', 4100, -100, 8600, 3200), R('21', -100, 3100, 4200, 3200), R('22', 4100, 3100, 4200, 3200), R('23', 8300, 3100, 4400, 3200)])).toContain('gap 12|22 20');
+  const deck: FireThing = { cls: 'SLAB', storey: 0, name: '판', ring: box(-200, -200, 13000, 6600), z: 2800, h: 200, voids: [box(1000, 1000, 1500, 1000)] };
+  const two = await siteOf([{ name: '1층', z: 0 }, { name: '2층', z: 3000 }], [...outer, deck, R('11', 0, 0, 12600, 6200), R('21', 0, 0, 12600, 6200, 1)]);
+  expect([told(await solve(two, {}, { 11: 'A', 21: 'B' })).filter((l) => l.startsWith('well')), told(await solve(two)).filter((l) => l.startsWith('구획'))]).toEqual([['well 11|21 1.50'], ['구획 11+21 156.2']]);
+});

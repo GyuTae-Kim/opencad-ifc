@@ -16,6 +16,8 @@ import { laps } from './twins';
 export interface DecksFound {
   survey: DeckSurvey;
   owner: ReadonlyMap<ExpressId, ExpressId>;
+  /** 판마다 적힌 물매(라디안, 115차) */
+  pitched: ReadonlyMap<ExpressId, number>;
   twins: number;
   lap: number;
   roofs: number;
@@ -62,6 +64,7 @@ export async function decksIn(host: CutHost, stopped: () => boolean): Promise<De
   return {
     survey: surveyDecks(all.filter((d) => !met.gone.has(d.id))),
     owner,
+    pitched: new Map(all.flatMap(({ id, fact }) => (fact.pitch === undefined || met.gone.has(id) ? [] : [[id, fact.pitch] as const]))),
     twins: met.gone.size,
     lap: met.lap,
     roofs: count(strayRoofs),

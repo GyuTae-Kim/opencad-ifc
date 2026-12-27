@@ -21,7 +21,7 @@
   },
   "dependencies": {
     "earcut": "^3.2.4",
-    "opencad-viewer3d": "github:GyuTae-Kim/opencad-viewer3d#20ffaa83a31a468d4f9604d8badcb16e067a4371"
+    "opencad-viewer3d": "github:GyuTae-Kim/opencad-viewer3d#d19f7327fba1dfacc000eb9e25ac5f51d4b5e5b1"
   },
   "devDependencies": {
     "@types/node": "^26.6.5",

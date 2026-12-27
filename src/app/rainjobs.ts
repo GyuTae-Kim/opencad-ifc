@@ -7,8 +7,9 @@
  * - 안과 밖: 층의 외곽선(areajobs.ts) 안이고 위를 다른 판이 덮은 데는 건물의 안이라 빼고, 그 둘레는 벽이다. 파라펫으로 둘러싸였어도 위가 트였으면 지붕이다. 외곽선을 찾지 못한 층은 위가 덮인 데를 모두 안으로 본다. 벽이 없는 층(주차장)은 위가 덮였어도 본다. 이름으로 고른 방도 본다
  * - 위가 덮인 데(발코니 밑의 발코니, 처마 밑)는 물이 지나는 데로는 보고, 넓이는 따로 적는다
  * - 드레인: 지붕의 자리에 있고(0.5 m 곁까지) 높이가 그 면에서 0.5 m 안인 것이다. 드레인을 놓으려고 판에 낸 구멍(1 m²까지)에 들었으면 그 구멍의 둘레가 드레인의 둘레다. 둘레는 위에서 본 것이고 한 쪽이 0.1 m보다 작으면 그만큼으로 본다
+ * - 적힌 물매(115차 — Pset_SlabCommon의 PitchAngle)는 그 판의 윗면과 견준다. 위에 덮은 켜가 아니라 판 자신의 것이고, 0.05° 넘게 다른 데가 판의 1 %(와 0.1 m²)를 넘으면 다른 것이다
  * - 폭이 0.1 m가 안 되는 자투리(벽 밖으로 조금 나온 바닥판)와 0.5 m²가 안 되는 지붕은 넣지 않는다
- * - 결정(2026-12-27): 2 cm · 0.02 m² · 0.5 m · 0.1 m · 0.5 m² · 층의 높이에서 위아래로 보는 거리는 스스로 정했다
+ * - 결정(2026-12-27): 0.05°(물매 0.09 %. 도를 소수 첫째 자리까지 적은 글이 그 안에 든다) · 1 % · 2 cm · 0.02 m² · 0.5 m · 0.1 m · 0.5 m² · 층의 높이에서 위아래로 보는 거리는 스스로 정했다
  * - 일의 양: 판의 쌍의 수, 지붕마다 (면의 수)²에 겹친 변의 수, raingauge.ts
  */
 import type { DrainFact, ExpressId } from '../contracts';
@@ -22,7 +23,7 @@ import { hullOf, soup } from './ductgauge';
 import { pacer } from './dxf';
 import type { JoineryFloor } from './joinery';
 import { areaOf, Cover, lengthOf, loopsIn, outlineOf, segsOf, type Segs } from './planarea';
-import { drawnId, fileOf, planElements, type CutElement, type Paced } from './plancut';
+import { drawnId, fileOf, ownId, planElements, type CutElement, type Paced } from './plancut';
 import { type P2, gaugeRain, type RainFace, type RainFound, type Sink, steep } from './raingauge';
 import type { RainSet } from './rainbook';
 import { northOf } from './sheetdlg';
@@ -67,9 +68,28 @@ export interface RainRoof {
   /** 면의 표(faces의 tag)마다 요소 */
   parts: ReadonlyMap<string, { id: ExpressId; mark: string }>;
 }
+/** 적힌 물매와 그린 윗면이 다른 판(115차). 각은 라디안, 넓이는 위에서 본 것 */
+export interface RainTilt {
+  id: ExpressId;
+  mark: string;
+  name: string;
+  floor: JoineryFloor | null;
+  /** 놓인 지붕(roofs의 차례). 어느 지붕에도 들지 않았으면 -1 */
+  roof: number;
+  said: number;
+  /** 윗면의 가장 완만한 각과 가파른 각(넓이의 1 %씩은 뺀 것) */
+  low: number;
+  high: number;
+  area: number;
+  /** 적힌 것과 다른 넓이 */
+  off: number;
+}
 export interface RainsFound {
   set: RainSet;
   roofs: RainRoof[];
+  /** 물매가 적힌 판의 수와, 그 가운데 그린 것이 다른 판들 */
+  told: number;
+  tilts: RainTilt[];
   /** 어느 지붕에도 놓이지 않은 드레인, 셈하지 못한 지붕, 외곽선을 찾지 못한 층의 이름들 */
   stray: number;
   odd: number;
@@ -85,6 +105,7 @@ const REACH = 0.5;
 const THIN = 0.1;
 const LEAST = 0.5;
 const STAND = /^Ifc(Wall|Column|Beam|Member|Plate|CurtainWall|Footing|Pile|Stair|Ramp|Chimney|BuildingElement|ElementAssembly|Course|Kerb|Pavement|Slab|Roof)/;
+const TILT = (0.05 * Math.PI) / 180;
 const LAID = /^Ifc(Slab|Roof|Pavement|Course)/;
 const MAYBE = /^Ifc(Covering|Plate|BuildingElement)/;
 
@@ -106,6 +127,23 @@ function* topsOf({ el }: Body, tag: string, [ox, oy]: P2): Generator<{ tag: stri
 }
 /** 기울어서 높이가 큰 켜인지(114차 검토): 두께(부피를 위에서 본 넓이로 나눈 것)가 폭(넓이의 두 배를 둘레로 나눈 것)보다 훨씬 작다. 벽의 단열재와 관의 보온은 위에서 본 폭이 좁아 들지 않는다 */
 const sheet = ({ el, shade }: Body): boolean => el.meshes.every((m) => m.closed) && ((s) => s.T.length > 0 && Math.abs(bulkOf(s.P, s.T)) / areaOf(shade) < (0.3 * 2 * areaOf(shade)) / lengthOf(shade))(soup(el));
+/** 판의 윗면이 적힌 물매와 다른 데. 다르지 않으면 null */
+function tiltOf(body: Body, said: number): Pick<RainTilt, 'said' | 'low' | 'high' | 'area' | 'off'> | null {
+  const faces: { angle: number; area: number }[] = [];
+  for (const { p } of topsOf(body, '', [0, 0])) {
+    const n = normalOf(p, 0, 3, 6);
+    faces.push({ angle: Math.atan2(Math.hypot(n[0], n[1]), Math.abs(n[2])), area: Math.abs(n[2]) / 2 });
+  }
+  faces.sort((a, b) => a.angle - b.angle);
+  const area = faces.reduce((s, f) => s + f.area, 0);
+  const off = faces.reduce((s, f) => s + (Math.abs(f.angle - said) > TILT ? f.area : 0), 0);
+  if (off <= Math.max(0.1, 0.01 * area)) return null;
+  const at = (share: number): number => {
+    let sum = 0;
+    return (faces.find((f) => (sum += f.area) >= share * area) ?? faces.at(-1)!).angle;
+  };
+  return { said, low: at(0.01), high: at(0.99), area, off };
+}
 const moved = (segs: Segs, x: number, y: number): Segs => segs.map((v, i) => v + (i % 2 ? y : x));
 
 interface Work {
@@ -255,6 +293,8 @@ export async function rainsIn(host: CutHost, stopped: () => boolean, counted: Co
   const drains = new Map(facts.flatMap((l, f) => (l ?? []).map((x) => ((id) => [id, { ...x, id }] as const)(drawnId(f, x.id)))));
   const scene = over ? over.scene(builder) : builder;
   const className = (id: ExpressId): string => (fileOf(id) ? over!.className(id) : ((n) => (n >= 0 ? tree.className(n) : ''))(tree.nodeOf(id)));
+  const trees = [tree, ...(over?.piercing(index.shift) ?? []).map((f) => f.tree)];
+  const nameIn = (id: ExpressId): string => ((t) => ((n) => (n >= 0 ? t.label(n) : ''))(t.nodeOf(ownId(id))))(trees[fileOf(id)]!);
   const kindIn = (id: ExpressId) => ((d) => (d === undefined ? undefined : decks.survey.of.get(d)))(decks.owner.get(id));
   const work: Work = { decks: [], stands: [], drains: [], floors: [], open: [], floorOf: floorsBy(host, over), markOf: (id) => kindIn(id)?.mark ?? '', gap: set.gap ?? 0 };
   const gather = function* (): Paced<true> {
@@ -297,10 +337,21 @@ export async function rainsIn(host: CutHost, stopped: () => boolean, counted: Co
     else if (got.roof === null) odd++;
   }
   const north = northOf(index, { z: 0, shift: index.shift, toMetre: 1 });
+  let told = 0;
+  const tilts: RainTilt[] = [];
+  for (const b of work.decks) {
+    const said = decks.pitched.get(b.el.id);
+    if (said === undefined) continue;
+    told++;
+    const got = tiltOf(b, said);
+    if (got) tilts.push({ ...got, id: b.el.id, mark: work.markOf(b.el.id), name: nameIn(b.el.id), floor: work.floorOf(b.el.id), roof: -1 });
+  }
   const height = (r: RainRoof): number => r.floor?.z ?? Infinity;
   const size = (r: RainRoof): number => r.found.pieces.reduce((s, p) => s + p.area, 0);
   roofs.sort((a, b) => height(a) - height(b) || (Math.abs(a.top - b.top) > THIN ? a.top - b.top : size(b) - size(a)));
-  return { set, roofs, stray: work.drains.length - used.size, odd, blind: [...blind], north: north ?? [0, 1], sure: !!north, mute: [...new Set([...decks.mute, ...areas.mute, ...(over ? over.names.filter((_, i) => !facts[i + 1]) : [])])] };
+  for (const t of tilts) t.roof = roofs.findIndex((r) => [...r.parts.values()].some((p) => p.id === t.id));
+  tilts.sort((a, b) => (a.roof < 0 ? 1 : 0) - (b.roof < 0 ? 1 : 0) || a.roof - b.roof || b.off - a.off);
+  return { set, roofs, told, tilts, stray: work.drains.length - used.size, odd, blind: [...blind], north: north ?? [0, 1], sure: !!north, mute: [...new Set([...decks.mute, ...areas.mute, ...(over ? over.names.filter((_, i) => !facts[i + 1]) : [])])] };
 }
 /** pacer는 그만둔 것을 null로 준다: 셈하지 못한 null과 가른다 */
 function* kept(run: Paced<RainRoof | null | undefined>): Paced<{ roof: RainRoof | null | undefined }> {
