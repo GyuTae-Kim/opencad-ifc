@@ -64,6 +64,7 @@ class TileDesk {
       return h('label', { class: 'field' }, h('span', {}, label), el);
     };
     this.el.append(
+      pick('기구를 그리는 법', [['', '도면 기호와 범례'], ['rims', '위에서 본 둘레']], set.rims ? 'rims' : '', (v) => (v ? (set.rims = true) : delete set.rims)),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '천장판 나누기'), h('p', { class: 'hint' }, '판의 크기를 넣으면 방마다 나눔선을 긋고 온 판과 자른 판을 셉니다. 비워 두면 나누지 않습니다. 값은 이 브라우저에만 저장하고, 다른 파일에서도 씁니다.'), h('div', { class: 'mold-list' },
         this.field('w', '판의 긴 쪽'),
         this.field('h', '판의 짧은 쪽'),

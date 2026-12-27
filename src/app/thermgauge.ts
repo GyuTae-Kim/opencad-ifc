@@ -9,6 +9,7 @@
  * - 땅: 넣은 높이보다 낮은 벽면, 그 높이에서 0.6 m 위까지에 밑면이 있고 아래층이 없는 바닥(결정 2026-12-26: 흙을 돋운 1층 바닥을 띄운 바닥으로 보지 않는다)
  * - 난방하지 않는 방: 이름으로 고른 방. 난방하는 쪽과 가르는 벽과 바닥은 그 방 쪽의 면에서 재고, 그 방의 바깥벽과 지붕과 바닥은 뺀다. 지붕과 바닥에서 그 방을 두른 벽의 머리와 밑(60 cm까지)은 그 방의 것이고, 난방하는 방과 가르는 벽은 난방하는 쪽의 것이다
  * - 이음의 길이: 벽면에 드러난 바닥판의 옆면과 보는 가로로, 기둥은 세로로 잰 길이(같은 데를 두 번 세지 않는다). 밖으로 이어진 바닥판은 외곽선 가운데 5 cm 밖도 그 층의 바닥판인 만큼이다
+ * - 이음의 자리(114차): 벽면의 어디인지와 위와 아래에 건물이 이어지는지를 함께 준다. 방마다의 열손실(lossseams.ts)이 닿은 방에 나눈다. 바닥판 밑에 놓인 보의 위와, 바닥판 위로 솟은 보의 아래는 바닥판이 막은 것이다. 바닥판이 보의 옆에 닿았으면 두 층에 다 닿는다
  * - 일의 양: 부재의 겉면을 재는 일(moldgauge.ts), 남은 면의 조각마다 곁의 부재의 삼각형의 수, 층마다 그 층의 판의 수
  */
 import { triangulateRegion as triangulate } from '../ifc/geom/mesh';
@@ -73,9 +74,19 @@ export interface ThermFace {
   /** 화면에 칠할 삼각형들 */
   P: number[];
 }
+/** 이음의 한 조각이 놓인 벽면(114차): n은 밖을 보는 쪽(위에서 본), at은 그 쪽으로 잰 자리, u는 [-n의 y, n의 x]를 따라, z는 높이. up과 down은 그 위와 아래로 건물이 이어지는지 */
+export interface SeamSpot {
+  n: readonly [number, number];
+  at: number;
+  u: readonly [number, number];
+  z: readonly [number, number];
+  up: boolean;
+  down: boolean;
+}
 export interface ThermFound {
   faces: ThermFace[];
-  seams: { seam: Seam; level: number; long: number; body: number }[];
+  /** 창과 문의 둘레에는 자리가 없다 */
+  seams: { seam: Seam; level: number; long: number; body: number; spots?: SeamSpot[] }[];
   /** 판이 덮지 않은 지붕 자리와 바닥 자리의 넓이: 층마다 */
   open: { roof: number; floor: number }[];
   /** 외곽선이나 도형을 셈하지 못해 재지 못한 층들의 차례와, 바로 위나 아래의 층을 재지 못해 지붕이나 바닥을 모르는 층들 */
@@ -374,7 +385,29 @@ export function* gaugeTherm({ bodies, levels, holes, glasses, ground, north }: T
   };
   const vague: Placed[] = [];
   const sures: Placed[] = [];
-  const spans = new Map<string, { seam: Seam; level: number; body: number; list: { f: ThermFace; span: [number, number] }[] }>();
+  const spans = new Map<string, { seam: Seam; level: number; body: number; list: { f: ThermFace; span: [number, number]; spot: Bare }[] }>();
+  /** 보의 위(way 1)나 아래(-1)가 바닥판에 막혔는지: 바로 그쪽에 바닥판이 놓였고, 그 끝에서 옆에 닿은 바닥판은 없다 */
+  const capped = (at: V3, inward: V3, way: 1 | -1): boolean => {
+    const plate = (body: number): boolean => ((k) => k === 'slab' || k === 'roof')(bodies[body]!.kind);
+    const [own, next] = rays.through(at, [0, 0, way], 5);
+    if (!own || own.from > 1e-3 || !next || next.from > own.to + 0.02 || !plate(next.body)) return false;
+    const [, beside] = rays.through([at[0], at[1], at[2] + way * (own.to - 0.03)], inward, 3).filter((x, i, l) => !i || x.from >= l[0]!.to - 0.02);
+    return !beside || !plate(beside.body);
+  };
+  /** 그 높이 위로 건물이 이어지는지. 맨 위층은 위의 끝이 없으므로, 그 위에 덮은 것이 있어야 이어진 것이다(지붕판의 위는 밖이다) */
+  const topped = (q: Readonly<V3>, inward: V3, high: number): boolean => {
+    const level = zones.at(q[0], q[1], high + 0.5);
+    if (level < 0) return false;
+    if (levels[level]!.top < Infinity) return true;
+    return rays.through([q[0] + inward[0] * 0.5, q[1] + inward[1] * 0.5, high + 0.5], [0, 0, 1], 30).some((x) => !['wall', 'column'].includes(bodies[x.body]!.kind));
+  };
+  /** 그 자리의 위와 아래로 건물이 이어지는지 */
+  const ends = ({ n, at, u, z: [low, high] }: Bare, beam: boolean): Pick<SeamSpot, 'up' | 'down'> => {
+    const mid = (u[0] + u[1]) / 2;
+    const inward: V3 = [0 - n[0], 0 - n[1], 0];
+    const q: V3 = [n[0] * (at - OFF) - n[1] * mid, n[1] * (at - OFF) + n[0] * mid, (low + high) / 2];
+    return { up: topped(q, inward, high) && !(beam && capped(q, inward, 1)), down: zones.at(q[0], q[1], low - 0.5) >= 0 && !(beam && capped(q, inward, -1)) };
+  };
   let work = 0;
   for (const { body, n, ring } of pieces) {
     if (!(++work & 0x1f)) yield;
@@ -430,13 +463,19 @@ export function* gaugeTherm({ bodies, levels, holes, glasses, ground, north }: T
       const seam: Seam = kind === 'column' ? 'column' : kind === 'beam' ? 'beam' : 'slab';
       const u = seam === 'column' ? null : ([0 - flat[1], flat[0], 0] as V3);
       const ks = own.map((p) => (u ? dot(p, u) : p[2]));
-      const key = `${seam} ${body} ${level} ${u ? `${Math.round(Math.atan2(flat[1], flat[0]) * 100)} ${Math.round(dot(c, flat) * 50)}` : ''}`;
-      (spans.get(key) ?? spans.set(key, { seam, level, body, list: [] }).get(key)!).list.push({ f: face, span: [Math.min(...ks), Math.max(...ks)] });
+      const [us, zs] = [own.map((p) => p[1] * flat[0] - p[0] * flat[1]), own.map((p) => p[2])];
+      const z: [number, number] = [Math.min(...zs), Math.max(...zs)];
+      const spot: Bare = { n: [flat[0], flat[1]], at: dot(c, flat), u: [Math.min(...us), Math.max(...us)], z };
+      // 보의 옆에 바닥판이 닿으면 보의 면이 두 층에 걸친다: 층마다 따로 세지 않고 아래층의 것으로 한 번만(114차 — 전에는 그 길이를 두 번 셌다)
+      const key = `${seam} ${body} ${seam === 'beam' ? '' : level} ${u ? `${Math.round(Math.atan2(flat[1], flat[0]) * 100)} ${Math.round(dot(c, flat) * 50)}` : ''}`;
+      const run = spans.get(key) ?? spans.set(key, { seam, level, body, list: [] }).get(key)!;
+      if (levels[level]!.z < levels[run.level]!.z) run.level = level;
+      run.list.push({ f: face, span: [Math.min(...ks), Math.max(...ks)], spot });
     }
   }
   settle(sures, vague);
   // 난방하지 않는 방의 바깥면에 드러난 것은 이음으로 세지 않는다
-  for (const { list, ...s } of spans.values()) ((long) => long > 1e-3 && found.seams.push({ ...s, long }))(joined(list.flatMap(({ f, span }) => (f.stack && !f.stack.length ? [] : [span]))));
+  for (const { list, ...s } of spans.values()) ((own) => ((long) => long > 1e-3 && found.seams.push({ ...s, long, spots: evened(own.map((x) => x.spot), s.seam === 'column').map((x) => ({ ...x, ...(s.seam === 'column' ? { up: true, down: true } : ends(x, s.seam === 'beam')) })) }))(joined(own.map((x) => [...x.span]))))(list.filter(({ f }) => !f.stack || f.stack.length));
 
   /** 이 면의 바로 뒤(1 m)에 놓인 다른 판들의 그림자 */
   const shades = new Map<number, Segs>();
@@ -517,8 +556,22 @@ export function* gaugeTherm({ bodies, levels, holes, glasses, ground, north }: T
         // 아래층의 지붕 위로 이어진 것은 밖으로 내민 것이 아니다
         const below = l.down < 0 ? [] : zones.outline(l.down);
         let long = 0;
-        for (let k = 0; k + 3 < own.length; k += 4) long += runOut(own.slice(k, k + 4), [...s.segs, ...below], (x, y) => cover.has(x, y) && !zones.over(l.down, x, y));
-        if (long > 0.05) found.seams.push({ seam: 'balcony', level: i, long, body: s.body });
+        const spots: SeamSpot[] = [];
+        for (let k = 0; k + 3 < own.length; k += 4) {
+          const [x0, y0, x1, y1] = own.slice(k, k + 4) as [number, number, number, number];
+          const size = Math.hypot(x1 - x0, y1 - y0);
+          for (const [a, b] of runOut([x0, y0, x1, y1], [...s.segs, ...below], (x, y) => cover.has(x, y) && !zones.over(l.down, x, y))) {
+            long += b - a;
+            // 속이 왼쪽이라 밖은 오른쪽이고, u는 밖에서 보아 오른쪽 곧 토막의 방향이다
+            const n = [(y1 - y0) / size, (x0 - x1) / size] as const;
+            const from = y0 * n[0] - x0 * n[1];
+            const mid = (a + b) / 2 / size;
+            const z = [s.mid - bodies[s.body]!.solids.reduce((m, o) => Math.max(m, o.box[2]! < s.mid ? Math.min(0.5, s.mid - o.box[2]!) : 0), 0), s.mid] as const;
+            const q: V3 = [x0 + (x1 - x0) * mid - n[0] * 0.3, y0 + (y1 - y0) * mid - n[1] * 0.3, 0];
+            spots.push({ n, at: n[0] * x0 + n[1] * y0, u: [from + a, from + b], z, up: true, down: zones.over(l.down, q[0], q[1]) });
+          }
+        }
+        if (long > 0.05) found.seams.push({ seam: 'balcony', level: i, long, body: s.body, spots });
       }
     }
   }
@@ -617,11 +670,28 @@ function grown(segs: Segs, ends: number): Segs {
   return out;
 }
 
-/** 외곽선의 한 토막에서, 5 cm 밖이 has인 길이. 토막들(segs)을 만나는 데에서 달라진다 */
-function runOut([x0, y0, x1, y1]: readonly number[], segs: Segs, has: (x: number, y: number) => boolean): number {
+type Bare = Omit<SeamSpot, 'up' | 'down'>;
+/** 한 이음의 조각들(삼각형마다 갈려 있다)을 면마다 고른 네모들로: 누운 것은 벽을 따라, 선 것(upright)은 높이를 따라 토막마다 그 자리에 걸친 조각들의 온 폭이다. 조각은 층의 외곽선이 꺾이는 데에서 이미 나뉘어 있어, 토막 하나의 위아래는 어디서나 같다 */
+function evened(all: readonly Bare[], upright: boolean): Bare[] {
+  const faces: Bare[][] = [];
+  for (const s of all) ((own) => (own ? own.push(s) : faces.push([s])))(faces.find(([f]) => f!.n[0] * s.n[0] + f!.n[1] * s.n[1] > 0.9999 && Math.abs(f!.at - s.at) < 5e-3));
+  return faces.flatMap((list) => {
+    const [along, over] = upright ? (['z', 'u'] as const) : (['u', 'z'] as const);
+    const cuts = [...new Set(list.flatMap((s) => s[along].map((v) => Math.round(v * 1e5) / 1e5)))].sort((a, b) => a - b);
+    return cuts.slice(1).flatMap((b, i): Bare[] => {
+      const a = cuts[i]!;
+      const here = list.filter((s) => s[along][0] < (a + b) / 2 && s[along][1] > (a + b) / 2);
+      const wide = here.reduce<[number, number]>((m, s) => [Math.min(m[0], s[over][0]), Math.max(m[1], s[over][1])], [Infinity, -Infinity]);
+      return here.length ? [{ n: list[0]!.n, at: list[0]!.at, [along]: [a, b], [over]: wide } as unknown as Bare] : [];
+    });
+  });
+}
+
+/** 외곽선의 한 토막에서, 5 cm 밖이 has인 구간들(첫 끝에서 잰 길이). 토막들(segs)을 만나는 데에서 달라진다 */
+function runOut([x0, y0, x1, y1]: readonly number[], segs: Segs, has: (x: number, y: number) => boolean): [number, number][] {
   const [dx, dy] = [x1! - x0!, y1! - y0!];
   const long = Math.hypot(dx, dy);
-  if (long < 1e-6) return 0;
+  if (long < 1e-6) return [];
   // 속이 왼쪽이라 밖은 오른쪽이다
   const [ax, ay] = [x0! + (dy / long) * OFF, y0! - (dx / long) * OFF];
   const ts = [0, 1];
@@ -634,9 +704,9 @@ function runOut([x0, y0, x1, y1]: readonly number[], segs: Segs, has: (x: number
     if (t > 0 && t < 1 && s >= 0 && s <= 1) ts.push(t);
   }
   ts.sort((a, b) => a - b);
-  let sum = 0;
-  for (let i = 1; i < ts.length; i++) if (ts[i]! - ts[i - 1]! > 1e-9 && has(ax + (dx * (ts[i]! + ts[i - 1]!)) / 2, ay + (dy * (ts[i]! + ts[i - 1]!)) / 2)) sum += (ts[i]! - ts[i - 1]!) * long;
-  return sum;
+  const out: [number, number][] = [];
+  for (let i = 1; i < ts.length; i++) if (ts[i]! - ts[i - 1]! > 1e-9 && has(ax + (dx * (ts[i]! + ts[i - 1]!)) / 2, ay + (dy * (ts[i]! + ts[i - 1]!)) / 2)) out.push([ts[i - 1]! * long, ts[i]! * long]);
+  return out;
 }
 
 interface Placed {

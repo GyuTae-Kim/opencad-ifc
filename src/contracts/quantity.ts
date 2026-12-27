@@ -382,7 +382,15 @@ export interface FixtureFact {
   id: ExpressId;
   kind: FixtureKind | RunKind;
   name: string;
+  /** 적힌 종류(PredefinedType — 114차: 기호를 고른다). 정하지 않은 것이면 없다 */
+  pre?: string;
   of?: ExpressId;
+}
+/** 바닥과 지붕의 물을 받는 것(114차 — src/ifc/model/drains.ts). name은 형식의 이름, 없으면 요소의 이름. guess면 클래스가 아니라 이름으로 알아본 것이다 */
+export interface DrainFact {
+  id: ExpressId;
+  name: string;
+  guess?: true;
 }
 /** 준공 인수인계 장부(111차 — src/ifc/model/assets.ts)가 관리할 것의 갈래. etc는 무슨 설비인지 적히지 않은 것 */
 export type AssetGroup = 'door' | 'window' | 'sanitary' | 'mech' | 'elec' | 'fire' | 'lift' | 'etc' | 'furniture';

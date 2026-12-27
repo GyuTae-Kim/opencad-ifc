@@ -2,7 +2,7 @@
  * 천장도(108차, 순수 — DOM 없음): 층마다 천장 바로 아래에서 자르고 위를 올려다본 평면과, 방마다의 천장 · 재료마다의 넓이 · 천장에 달린 것 · 판의 나눔의 표. 모으는 것은 ceilingjobs.ts, 칸은 kindcell.ts와 thermsheet.ts tableCells.
  *
  * - 방향은 바닥 평면과 같다. 왼쪽의 벽은 천장도에서도 왼쪽이다
- * - 선: 자른 벽과 기둥은 굵게, 높이나 재료가 다른 천장의 가와 판의 나눔은 가늘게, 보의 가는 파선이다. 기구는 위에서 본 둘레 그대로이고 디퓨저에는 대각선 둘을, 점검구에는 하나를 긋는다
+ * - 선: 자른 벽과 기둥은 굵게, 높이나 재료가 다른 천장의 가와 판의 나눔은 가늘게, 보의 가는 파선이다. 기구는 기호로 그리고 쓴 기호의 뜻을 그 평면의 밑에 적는다(114차 — fixturemarks.ts). 고르면 위에서 본 둘레 그대로 그리고, 그때는 디퓨저에 대각선 둘을, 점검구에 하나를 긋는다
  * - 글: 가장 넓은 천장에 방의 이름과 높이와 재료를, 높이나 재료가 다른 천장마다 그 자리에 저마다의 높이와 재료를 적는다. 자리가 없으면 표에만 적는다. 기운 천장은 낮은 쪽에서 높은 쪽으로 화살표를 긋고 두 높이를 적는다
  * - 드러난 덕트와 배관(109차)은 위에서 본 둘레를 가늘게 긋고 갈래와 밑의 높이를 곁에 적는다
  * - 기구의 번호는 갈래의 글자(FIXTURE_MARKS)와 이름마다의 차례다. 기구에 들어가면 그 안에, 아니면 곁의 빈 데에 적는다
@@ -14,6 +14,7 @@ import { FIXTURE_MARKS, FIXTURE_WORDS, FIXTURES, RUN_WORDS } from './ceilingbook
 import { type CeilingFloor, type CeilingFound, type CeilingRoom, type Datum, type Exposed, type Fixture, type Height, heightsOf, type Over, RUN_KINDS, type TiledCeiling } from './ceilingjobs';
 import { DIM } from './chains';
 import { plaque } from './climbmarks';
+import { type Look, lookOf, sampleRim, type Glyph, symbolOf, SYMBOLS, SYMBOL_WORDS } from './fixturemarks';
 import { isFoot, sayer, type Say } from './footinch';
 import { coordDecimals } from './dxf';
 import { fmtCount, fmtNum } from './format';
@@ -37,6 +38,12 @@ type Sign = NonNullable<PlanCut['signs']>[number];
 const two = (v: number): string => fmtNum(Number(v.toFixed(2)));
 const natural = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
+/** 그림에 놓은 기구 하나(114차): 기호, 번호. 자리(box)와 둘레(rim)는 그린 것의 것이다 */
+interface Shown extends Fixture {
+  symbol: Glyph;
+  look: Look;
+  mark: string;
+}
 /** 같은 갈래와 이름의 기구들 */
 interface Sort {
   mark: string;
@@ -44,6 +51,14 @@ interface Sort {
   name: string;
   /** 놓인 차례(site.fixtures) */
   at: number[];
+}
+
+/** 디퓨저의 대각선: 네모면 제 귀끼리(돌린 집에서도 밖으로 나가지 않는다), 둥글거나 다른 꼴이면 안에 드는 네모의 것 */
+function crossed({ rim, box: [a, b, c, d], at: [x, y] }: Fixture): PlanLine[] {
+  const loops = loopsIn(rim);
+  const r = Math.min(c - a, d - b) / 2 / Math.SQRT2;
+  const p = loops.length === 1 && loops[0]!.length === 8 ? loops[0]! : [x - r, y - r, x + r, y - r, x + r, y + r, x - r, y + r];
+  return [[0, 4], [2, 6]].map(([i, j]) => ({ points: [p[i!]!, p[i! + 1]!, p[j!]!, p[j! + 1]!], closed: false }));
 }
 
 export class CeilingBoard {
@@ -129,6 +144,7 @@ export class CeilingBoard {
       u('천장 바로 아래에서 자르고 위를 올려다본 그림입니다. 방향은 바닥 평면과 같습니다(거울처럼 뒤집지 않았습니다).'),
       u('천장의 높이는 방의 바닥에서 잰 것입니다. 바닥 마감이 있으면 그 윗면, 없으면 바닥판의 윗면, 둘 다 없으면 방 요소의 밑입니다. 무엇에서 쟀는지는 표에 있습니다.'),
       u('재료는 밑에서 보이는 켜의 것이고, 천장의 넓이는 면을 따라 잰 것입니다. 파일에서 천장을 뚫어 그린 기구의 자리만 빠져 있습니다.'),
+      ...(site.fixtures.length && !set.rims ? [[u('기구의 기호는 앱이 정한 것이고 뜻은 평면마다의 밑에 있습니다. 등과 디퓨저와 그릴은 실제 크기와 방향이고, 작은 것은 종이에서 보이게 키웠습니다.'), ...((v) => (v ? [u(`종류가 적히지 않은 공기 구멍 ${n(v)}개는 디퓨저로 그렸습니다.`)] : []))(site.fixtures.filter((f) => f.kind === 'air' && !f.pre).length), ...((v) => (v ? [u(`무엇인지 알 수 없는 기구 ${n(v)}개는 위에서 본 둘레 그대로 그렸습니다.`)] : []))(site.fixtures.filter((f) => f.kind === 'etc').length)].join(' ')] : []),
       ...(sorts.some((s) => s.kind === 'hatch') ? [u('점검구는 정해진 클래스가 없어 이름으로 알아보았습니다.')] : []),
       ...(tiles.length ? [`${set.w && set.h ? `${u('판')} ${this.size({ w: set.w, h: set.h })} · ` : ''}${u(set.start === 'corner' ? '방의 귀에서 시작' : '가운데 맞춤')}. ${u('자른 판은 조각마다 하나로 셌고, 묻힌 기구의 자리는 뺐습니다.')} ${u('속에 난 구멍만 있는 판은 온 판으로 셌습니다.')}`] : []),
       ...(apart.length ? [`${u('판의 크기를 따로 정한 방:')} ${apart.join(' · ')}`] : []),
@@ -239,10 +255,11 @@ export class CeilingBoard {
     const own = [...f.rooms];
     const [x0, y0, x1, y1] = [...own.map((i) => boxOf(site.rooms[i]!.segs)), ...f.walls.map((w) => boxOf(w.segs))].reduce<Box>((m, b) => [Math.min(m[0], b[0]), Math.min(m[1], b[1]), Math.max(m[2], b[2]), Math.max(m[3], b[3])], [Infinity, Infinity, -Infinity, -Infinity]);
     const pad = 1.5 * t;
+    const legend = this.legend(own, pen, x1 - x0 + 2 * pad);
     return {
-      wide: x1 - x0 + 2 * pad,
+      wide: Math.max(x1 - x0 + 2 * pad, legend.wide),
       high: y1 - y0 + 2 * pad,
-      below: 0,
+      below: legend.high,
       over: 0,
       draw: (sheet, x, base, room): void => {
         const [dx, dy] = [x + (room - (x1 - x0)) / 2 - x0, base + pad - y0];
@@ -255,8 +272,12 @@ export class CeilingBoard {
         // 글이 덮지 않을 선: 벽과 보의 둘레. 빈 데가 없으면 덮는다(글자 둘레를 희게 비우므로 읽히기는 한다)
         for (const segs of [...f.walls.map((w) => w.segs), ...own.flatMap((i) => this.heights.get(i)!.flatMap((h) => (h.over === 'beam' ? h.patches.map((p) => p.segs) : [])))]) for (let k = 0; k < segs.length; k += 4) taken.line([segs[k]!, segs[k + 1]!], [segs[k + 2]!, segs[k + 3]!]);
         const said: Sign = { id: this.id, layer: LAYER, lines: [], texts: [] };
-        const mine = new Map<number, Fixture[]>();
-        for (const s of site.fixtures) if (own.includes(s.room)) (mine.get(s.room) ?? mine.set(s.room, []).get(s.room)!).push(s);
+        const mine = new Map<number, Shown[]>();
+        for (const s of this.shown(own, t)) (mine.get(s.room) ?? mine.set(s.room, []).get(s.room)!).push(s);
+        const stamp = (id: ExpressId, { lines, fills, text }: Look, word: string, turn: (p: readonly number[]) => number[]): void => {
+          sheet.signs!.push({ id, layer: 'IfcDistributionElement', lines: lines.map((l) => ({ ...l, points: turn(l.points) })), texts: text ? [((p) => ({ text: text.text, x: p[0]!, y: p[1]!, height: t, width: pen.wide(text.text) * t }))(turn(text.at))] : [], bold: true });
+          if (fills.length) (sheet.fills ??= []).push({ id, layer: 'IfcDistributionElement', regions: fills.map((p) => [turn(p)]), mat: uiText(word), look: { tone: 0.15, color: 7, strokes: [] } });
+        };
         const put = (text: string, cx: number, cy: number): void => void said.texts.push({ text, x: cx + dx, y: cy + dy, height: t, width: pen.wide(text) * t });
         for (const i of own) {
           const r = site.rooms[i]!;
@@ -266,18 +287,7 @@ export class CeilingBoard {
             (h.over === 'beam' ? (sheet.overhead ??= []) : (sheet.beyond ??= [])).push({ id: h.patches[0]!.id, layer: h.over === 'beam' ? 'IfcBeam' : h.over === 'ceiling' ? LAYER : h.over === 'roof' ? 'IfcRoof' : 'IfcSlab', lines });
           }
           for (const q of tiles) if (q.room === i) (sheet.beyond ??= []).push({ id: r.room.id, layer: LAYER, lines: q.tiled.lines.flatMap((_, k, l) => (k % 4 ? [] : [line(l[k]!, l[k + 1]!, l[k + 2]!, l[k + 3]!)])) });
-          for (const s of mine.get(i) ?? []) {
-            const loops = loopsIn(s.rim);
-            const lines = loops.map(ring);
-            // 대각선: 네모면 제 귀끼리(돌린 집에서도 밖으로 나가지 않는다), 둥글거나 다른 꼴이면 안에 드는 네모의 것
-            const [a, b, c, d] = s.box;
-            const r = Math.min(c - a, d - b) / 2 / Math.SQRT2;
-            const [x, y] = s.at;
-            const p = loops.length === 1 && loops[0]!.length === 8 ? loops[0]! : [x - r, y - r, x + r, y - r, x + r, y + r, x - r, y + r];
-            if (s.kind === 'air' || s.kind === 'hatch') lines.push(line(p[0]!, p[1]!, p[4]!, p[5]!));
-            if (s.kind === 'air') lines.push(line(p[2]!, p[3]!, p[6]!, p[7]!));
-            sheet.signs!.push({ id: s.id, layer: 'IfcDistributionElement', lines, texts: [], bold: true });
-          }
+          for (const s of mine.get(i) ?? []) stamp(s.id, s.look, SYMBOL_WORDS[s.symbol], go);
           // 드러나 지나가는 것들(109차): 밑이 낮은 것이 앞이다
           const bare = site.exposed.filter((e) => e.room === i);
           for (const p of bare.flatMap((e) => e.parts)) (sheet.beyond ??= []).push({ id: p.id, layer: p.layer, lines: loopsIn(p.segs).map(ring) });
@@ -285,13 +295,13 @@ export class CeilingBoard {
         }
         for (const i of own)
           for (const s of mine.get(i) ?? []) {
-            const mark = this.sorts.find((o) => o.at.some((k) => site.fixtures[k] === s))!.mark;
+            const { mark } = s;
             const [w, h] = [pen.wide(mark) * t, t];
             const [a, b, c, d] = s.box;
             const g = 0.25 * t;
             // 대각선이 없고 네 귀가 다 둘레의 안이면 그 안에
             const rim = new Cover(s.rim);
-            const holds = s.kind !== 'air' && s.kind !== 'hatch' && [-1, 1].every((p) => [-1, 1].every((q) => rim.has(s.at[0] + p * (w / 2 + 0.1 * t), s.at[1] + q * (h / 2 + 0.1 * t))));
+            const holds = s.look.lines.length === 1 && !s.look.text && !s.look.fills.length && [-1, 1].every((p) => [-1, 1].every((q) => rim.has(s.at[0] + p * (w / 2 + 0.1 * t), s.at[1] + q * (h / 2 + 0.1 * t))));
             const spots: [number, number][] = [...(holds ? [[s.at[0], s.at[1]] as [number, number]] : []), [c + g + w / 2, s.at[1]], [a - g - w / 2, s.at[1]], [s.at[0], d + g + h / 2], [s.at[0], b - g - h / 2], [c + g + w / 2, d + h / 2], [a - g - w / 2, d + h / 2], [c + g + w / 2, b - h / 2], [a - g - w / 2, b - h / 2]];
             const others = (q: Box): boolean => (mine.get(i) ?? []).some((o) => o !== s && o.box[0] < q[2] && o.box[2] > q[0] && o.box[1] < q[3] && o.box[3] > q[1]);
             const free = spots.filter(([p, q]) => ((o: Box) => !taken.said(quad(o)) && !others(o))([p - w / 2, q - h / 2, p + w / 2, q + h / 2]));
@@ -300,8 +310,54 @@ export class CeilingBoard {
             put(mark, ...spot);
             taken.text(quad([spot[0] - w / 2, spot[1] - h / 2, spot[0] + w / 2, spot[1] + h / 2]));
           }
+        legend.put(x, base, (at, look, word, text) => {
+          stamp(this.id, look, word, (p) => [...p]);
+          if (text) said.texts.push({ text, x: at[0] + (pen.wide(text) * t) / 2, y: at[1], height: t, width: pen.wide(text) * t, left: true });
+        });
         sheet.signs!.push(said);
       },
+    };
+  }
+  /** 그 방들의 기구들을 그릴 꼴로 */
+  private shown(rooms: readonly number[], t: number): Shown[] {
+    const { site, set } = this.found;
+    const marks = new Map(this.sorts.flatMap((s) => s.at.map((k) => [k, s.mark] as const)));
+    const own = site.fixtures.flatMap((f, k) => (rooms.includes(f.room) ? [{ f, k }] : []));
+    const cell = 2.5 * t;
+    const spots = new Map<string, number[]>();
+    const key = (x: number, y: number): string => `${Math.floor(x / cell)} ${Math.floor(y / cell)}`;
+    for (const { f, k } of own) ((s) => (s ? s.push(k) : spots.set(key(...f.at), [k])))(spots.get(key(...f.at)));
+    return own.map(({ f, k }): Shown => {
+      const symbol = symbolOf(f.kind, f.pre);
+      let look: Look;
+      if (set.rims) {
+        // 둘레 그대로: 디퓨저에 대각선 둘, 점검구에 하나
+        const bare = lookOf('etc', f.rim, t);
+        look = f.kind === 'hatch' ? lookOf('hatch', f.rim, t) : f.kind === 'air' ? { ...bare, lines: [...bare.lines, ...crossed(f)] } : bare;
+      } else {
+        // 곁의 기구: 기호가 겹칠 만큼 가까운 칸만 본다
+        const near = [-1, 0, 1].flatMap((a) => [-1, 0, 1].flatMap((b) => spots.get(key(f.at[0] + a * cell, f.at[1] + b * cell)) ?? [])).reduce((m, o) => (o === k ? m : Math.min(m, ((g) => Math.hypot(g.at[0] - f.at[0], g.at[1] - f.at[1]))(site.fixtures[o]!))), Infinity);
+        look = lookOf(symbol, f.rim, t, near);
+      }
+      return { ...f, symbol, look, box: look.box, rim: look.rim, mark: marks.get(k)! };
+    });
+  }
+  /** 그 층에 쓴 기호와 뜻과 수(114차): 평면의 밑에, 너비에 드는 만큼 옆으로 늘어놓는다 */
+  private legend(rooms: readonly number[], pen: Lettering, room: number): { wide: number; high: number; put(x: number, base: number, draw: (at: [number, number], look: Look, word: string, text: string) => void): void } {
+    const t = DIM * pen.size;
+    const used = this.found.set.rims ? [] : this.shown(rooms, t);
+    const list = SYMBOLS.flatMap((symbol) => ((own) => (own.length ? [{ symbol, text: `${uiText(SYMBOL_WORDS[symbol])} ${fmtCount(own.length)}`, shapes: symbol === 'etc' || symbol === 'hatch' ? [false] : [...new Set(own.map((s) => s.look.round && !s.look.text && symbol !== 'sprinkler' && symbol !== 'sensor'))] }] : []))(used.filter((s) => s.symbol === symbol)));
+    const lead = 1.3 + 2.8 * list.reduce((m, l) => Math.max(m, l.shapes.length), 1);
+    const each = (lead + 1.2 + list.reduce((m, l) => Math.max(m, pen.wide(l.text)), 0)) * t;
+    const cols = Math.max(1, Math.min(list.length, Math.floor(room / each)));
+    const rows = Math.ceil(list.length / cols);
+    return {
+      wide: list.length ? each : 0,
+      high: list.length ? (2.4 * rows + 0.4) * t : 0,
+      put: (x, base, draw) => list.forEach(({ symbol, text, shapes }, k) => {
+        const [cx, cy] = [x + (k % cols) * each, base - (1.4 + 2.4 * Math.floor(k / cols)) * t];
+        shapes.forEach((round, i) => ((at: [number, number]) => draw([cx + lead * t, cy], lookOf(symbol, sampleRim(symbol, round, at, t), t), SYMBOL_WORDS[symbol], i ? '' : text))([cx + (1.3 + 2.8 * i) * t, cy]));
+      }),
     };
   }
   /** 방의 이름과 천장마다의 높이와 재료 */

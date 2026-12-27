@@ -31,6 +31,8 @@ import type { MoldSet } from './moldbook';
 import type { MoldsFound } from './moldjobs';
 import type { ThermSet } from './thermbook';
 import type { ThermsFound } from './thermjobs';
+import type { RainSet } from './rainbook';
+import type { RainsFound } from './rainjobs';
 import type { CeilingSet } from './ceilingbook';
 import type { CeilingFound, CeilingSite } from './ceilingjobs';
 import type { CourseSet } from './coursebook';
@@ -234,6 +236,9 @@ export class Counted {
   dewSet?: DewSet | undefined;
   lossSet?: LossSet | undefined;
   lossRooms?: { temps: readonly (readonly [spot: string, group: string])[]; changes: readonly (readonly [spot: string, group: string])[] } | undefined;
+  private raining: RainsFound | null = null;
+  /** 틀에 든 물매와 고이는 자리의 값(114차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  rainSet?: RainSet | undefined;
   private lifting: CeilingSite | null = null;
   /** 틀에 든 천장판의 크기와 놓는 법(108차). 없으면 이 브라우저에 기억해 둔 것이다 */
   ceilingSet?: CeilingSet | undefined;
@@ -321,6 +326,15 @@ export class Counted {
     const [{ dewsOf }, { readDew }] = await Promise.all([import('./dewjobs'), import('./dewbook')]);
     const therms = await this.therms(stopped);
     return therms && dewsOf(this.host, therms, this.dewSet ?? readDew());
+  }
+  /** 지붕과 바깥 바닥의 물매와 고이는 자리(114차). 틈과 함께 볼 방이 바뀔 때만 다시 잰다 */
+  async rains(stopped: () => boolean): Promise<RainsFound | null> {
+    const [{ rainsIn }, { readRain }] = await Promise.all([import('./rainjobs'), import('./rainbook')]);
+    const set = this.rainSet ?? readRain();
+    const was = this.raining;
+    if (was && was.set.gap === set.gap && was.set.rooms === set.rooms) return (this.raining = { ...was, set });
+    const found = await rainsIn(this.host, stopped, this, set);
+    return found && (this.raining = found);
   }
   /** 난방하지 않는 방을 가르지 않은 바깥쪽 면들(107차 — 열손실). 고른 방이 없으면 열관류율 표의 것이다 */
   async envelope(stopped: () => boolean): Promise<ThermsFound | null> {

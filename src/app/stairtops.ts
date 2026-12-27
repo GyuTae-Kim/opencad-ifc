@@ -63,17 +63,18 @@ export const sub = (a: Readonly<P2>, b: Readonly<P2>): P2 => [a[0] - b[0], a[1] 
 export const go = (a: Readonly<P2>, d: Readonly<P2>, t: number): P2 => [a[0] + d[0] * t, a[1] + d[1] * t];
 const apart = (a: Box, b: Box): number => Math.max(a[0] - b[2], b[0] - a[2], a[1] - b[3], b[1] - a[3]);
 
-/** 입체의 부피의 부호(닫혔을 때만. 바깥이 어느 쪽인지) */
-export function sideOf(P: ArrayLike<number>, T: readonly number[], closed: boolean | undefined): -1 | 0 | 1 {
-  if (!closed || !T.length) return 0;
+/** 닫힌 입체의 부피(안팎이 뒤집혔으면 음수) */
+export function bulkOf(P: ArrayLike<number>, T: readonly number[]): number {
   const o = T[0]!;
   let v = 0;
   for (let t = 0; t + 2 < T.length; t += 3) {
     const [a, b, c] = [T[t]!, T[t + 1]!, T[t + 2]!].map((i) => [P[i]! - P[o]!, P[i + 1]! - P[o + 1]!, P[i + 2]! - P[o + 2]!]) as [number[], number[], number[]];
     v += a[0]! * (b[1]! * c[2]! - b[2]! * c[1]!) - a[1]! * (b[0]! * c[2]! - b[2]! * c[0]!) + a[2]! * (b[0]! * c[1]! - b[1]! * c[0]!);
   }
-  return v > 0 ? 1 : v < 0 ? -1 : 0;
+  return v / 6;
 }
+/** 입체의 부피의 부호(닫혔을 때만. 바깥이 어느 쪽인지) */
+export const sideOf = (P: ArrayLike<number>, T: readonly number[], closed: boolean | undefined): -1 | 0 | 1 => ((v) => (v > 0 ? 1 : v < 0 ? -1 : 0))(closed && T.length ? bulkOf(P, T) : 0);
 /** 삼각형의 법선(길이가 넓이의 두 배) */
 export function normalOf(P: ArrayLike<number>, a: number, b: number, c: number): [number, number, number] {
   const [u, v] = [b, c].map((i) => [P[i]! - P[a]!, P[i + 1]! - P[a + 1]!, P[i + 2]! - P[a + 2]!]) as [number[], number[]];

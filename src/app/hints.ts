@@ -78,6 +78,8 @@ export const PROGRESS_HINT = '끝낸 부재를 날짜와 함께 표시하면 층
 export const SUN_HINT = '고른 날에 창과 방마다 해가 몇 시간 드는지, 건물과 옆 건물의 그늘이 땅의 어디에 지는지 셈합니다. 동지와 춘분과 하지, 보는 시각, 넣은 시간보다 모자란 창을 볼 수 있습니다.';
 /** 「결로 보기(PDF·DXF·CSV·XLSX)」의 것(113차) */
 export const DEWS_HINT = '바깥벽과 지붕과 바닥의 켜마다 온도와 이슬점을 셈해, 안쪽 표면과 켜 사이의 어디에 언제 얼마나 이슬이 맺히는지 그림과 표로 냅니다. 온도와 습도와 재료의 값을 넣으면 셈합니다.';
+/** 「물매와 고이는 자리(PDF·DXF·CSV·XLSX)」의 것(114차) */
+export const RAINS_HINT = '지붕과 발코니와 테라스에서 물이 흐르는 쪽과 물매를 재고, 드레인마다 모이는 넓이와 고이는 자리의 깊이와 부피를 평면과 표로 냅니다. 틈의 폭과 비의 세기를 넣을 수 있습니다.';
 export const ASSETS_HINT = '문과 창, 위생기구, 기계, 전기, 소방 기기를 방과 형식마다 묶어 제조사와 일련번호와 보증을 적고 빠진 칸을 셉니다. 앞으로 열두 달에 점검할 날과 보증이 끝나는 날을 달력으로 냅니다.';
 /** 표와 도면마다의 창의 안내(107차 — app.ts가 이름을 하나씩 적지 않게) */
 export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
@@ -97,6 +99,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   molds: MOLDS_HINT,
   therm: THERM_HINT,
   dews: DEWS_HINT,
+  rains: RAINS_HINT,
   losses: LOSSES_HINT,
   fires: FIRES_HINT,
   ceilings: CEILINGS_HINT,

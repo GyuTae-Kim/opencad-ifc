@@ -53,6 +53,8 @@ export type Query =
   | { q: 'fire' }
   /** 천장도(108차): 천장에 달 수 있는 등과 기구와 점검구(FixtureFact[]) */
   | { q: 'fixtures' }
+  /** 물매와 고이는 자리(114차): 바닥과 지붕의 물을 받는 것(DrainFact[]) */
+  | { q: 'drains' }
   /** 준공 인수인계 장부(111차): 관리할 기기와 문과 창에 적힌 것과 방의 관계(AssetList) */
   | { q: 'assets' }
   /** 해와 그늘(112차): 대지마다 적힌 위도와 경도(SitePlace[]) */

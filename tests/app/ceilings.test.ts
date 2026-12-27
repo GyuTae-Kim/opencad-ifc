@@ -5,9 +5,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bookSheets, boardXlsx } from '../../src/app/boardbook';
 import { ceilingSetOf, tileInMetres, tileOf, tileText, type CeilingSet } from '../../src/app/ceilingbook';
 import { ceilingsMade } from '../../src/app/ceilingdlg';
-import { ceilingOf, heightsOf, tileRooms, type CeilingFound } from '../../src/app/ceilingjobs';
+import { ceilingOf, heightsOf, tileRooms, type CeilingFound, type CeilingRoom, type CeilingSite, type Patch } from '../../src/app/ceilingjobs';
 import { CEILING_PEN, type CeilingBoard } from '../../src/app/ceilingsheet';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
+import { frameOf, lookOf, symbolOf } from '../../src/app/fixturemarks';
 import { segsOf, type Segs } from '../../src/app/planarea';
 import { clipSegments, toEnd, type PlanCut } from '../../src/app/plancut';
 import { compareTable } from '../../src/app/revise';
@@ -53,6 +54,20 @@ describe('판의 나눔(손셈)', () => {
     const by = (x: number, y: number, w: number, d: number): number[] => strayOf(grid, hole(x - w / 2, y - d / 2, w, d)).map((v) => Number(v.toFixed(4)));
     expect([by(0.9, 0.3, 0.1, 0.1), by(1, 0.35, 0.1, 0.1), by(1.2, 0.3, 1.2, 0.6), by(1.3, 0.3, 1.2, 0.6)]).toEqual([[0, 0], [0.1, 0.05], [0, 0], [0.1, 0]]);
   });
+});
+
+it('한 천장의 조각들은 끝자리의 반올림이 달라도 한 줄이고 한 판이다(114차 검토)', async () => {
+  const patch = (segs: Segs, plane: Patch['plane'], more: Partial<Patch> = {}): Patch => ({ over: 'ceiling', id: 7, stuff: '텍스', mark: '', plane, segs, plan: 9, area: 9, low: plane[2], high: plane[2], ...more });
+  const [left, right] = [segsOf([0, 0, 3, 0, 3, 3, 0, 3]), segsOf([3, 0, 6, 0, 6, 3, 3, 3])];
+  // 기운 천장의 두 세모: 기울기가 0.0655의 양쪽. 평평한 두 장: 높이가 2349.5(92.5인치)의 양쪽. 1 cm 낮은 것은 다른 천장이다
+  const slope = [patch(left, [0.0654999, 0, 2.3], { ends: [[0, 0], [3, 0]], high: 2.4965 }), patch(right, [0.0655001, 0, 2.3], { ends: [[3, 0], [6, 0]], low: 2.4965, high: 2.693 })];
+  const level = [patch(left, [0, 0, 2.34949]), patch(right, [0, 0, 2.34951])];
+  const lower = patch(right, [0, 0, 2.3395]);
+  const room = (patches: Patch[]): CeilingRoom => ({ room: { id: 1 }, title: '101', segs: [], base: 0, datum: 'slab', patches, open: 0 }) as unknown as CeilingRoom;
+  expect([slope, level, [level[0]!, lower]].map((l) => heightsOf(room(l)).map((h) => [+h.low.toFixed(3), +h.high.toFixed(3), h.area]))).toEqual([[[2.3, 2.693, 18]], [[2.349, 2.35, 18]], [[2.349, 2.349, 9], [2.34, 2.34, 9]]]);
+  // 6 × 3 m 하나로 놓으면 0.6 m 판이 온 것으로 쉰 장이다
+  const { tiles } = (await ceilingOf({ rooms: [room(level)], fixtures: [] } as unknown as CeilingSite, { w: 0.6, h: 0.6, start: 'corner' }, no))!;
+  expect(tiles.map((t) => [t.area, t.tiled.whole, t.tiled.cut].map(Math.round))).toEqual([[18, 50, 0]]);
 });
 
 /**
@@ -141,11 +156,14 @@ describe('파일에서', () => {
     const texts = page.signs!.flatMap((s) => s.texts);
     const spot = (t: string): [number, number] => ((x) => [x.x, x.y])(texts.find((o) => o.text === t)!);
     const turn = (20 * Math.PI) / 180;
-    // 벽의 둘레에서 두 등의 자리까지: 돌린 집이라 (1500, 3900) − (3900, 1500) = (−2400, 2400)을 20° 돌린 것
-    const lights = page.signs!.filter((s) => s.bold && s.lines.length === 1).map((s) => ((p) => [0, 1].map((k) => p.filter((_, i) => i % 2 === k).reduce((a, v) => a + v, 0) / (p.length / 2)))(s.lines[0]!.points)).slice(0, 2);
+    // 점검구 다음의 두 등. 벽의 둘레에서 두 등의 자리까지: 돌린 집이라 (1500, 3900) − (3900, 1500) = (−2400, 2400)을 20° 돌린 것
+    const lights = page.signs!.filter((s) => s.bold && s.lines.length === 2 && s.lines[0]!.points.length === 8).map((s) => ((p) => [0, 1].map((k) => p.filter((_, i) => i % 2 === k).reduce((a, v) => a + v, 0) / (p.length / 2)))(s.lines[0]!.points)).slice(1, 3);
     const d = [lights[1]![0]! - lights[0]![0]!, lights[1]![1]! - lights[0]![1]!];
     expect(d.map((v) => Math.round(v))).toEqual([-2400 * Math.cos(turn) - 2400 * Math.sin(turn), -2400 * Math.sin(turn) + 2400 * Math.cos(turn)].map(Math.round));
     expect(['101', '천장 2680', '석고보드', '천장 2380', '텍스', '102', '3000', '보의 밑 2600', '천장 2300 ~ 2800', 'L1', 'S1', 'AP1', 'D1', '자른 높이: 층의 바닥에서 2650'].filter((t) => !texts.some((o) => o.text === t))).toEqual([]);
+    // 쓴 기호의 뜻과 수가 평면마다의 밑에 있다(114차)
+    expect(texts.map((o) => o.text).filter((o) => /^(등|감지기|그 밖의 감지기|점검구|디퓨저) \d$/.test(o))).toEqual(['등 3', '그 밖의 감지기 1', '점검구 1', '디퓨저 1']);
+    expect(board.notes().find((n) => n.startsWith('기구의 기호'))).toContain('종류가 적히지 않은 공기 구멍 1개는 디퓨저로 그렸습니다.');
     // 낮은 천장(북쪽)의 글은 높은 천장의 글보다 북쪽이다
     const north = ([x, y]: [number, number]): number => y * Math.cos(turn) - x * Math.sin(turn);
     expect(north(spot('천장 2380')) > north(spot('천장 2680'))).toBe(true);
@@ -153,6 +171,12 @@ describe('파일에서', () => {
     const walls = page.elements.flatMap((e) => e.lines).flatMap(({ points: p }) => p.flatMap((_, k) => (k % 2 ? [] : [[p[k]!, p[k + 1]!, p[(k + 2) % p.length]!, p[(k + 3) % p.length]!]])));
     expect(texts.filter((t) => clipSegments(walls.flat(), [t.x - t.width / 2, t.y - t.height / 2, t.x + t.width / 2, t.y + t.height / 2]).length).map((t) => t.text)).toEqual([]);
     expect(page.signs!.flatMap((x) => x.lines).filter(({ points: p }) => p.every((v, k) => v === p[k % 2]))).toEqual([]);
+  });
+
+  it('둘레로 그리기를 고르면 기호와 범례가 없고, 디퓨저에 대각선 둘만 긋는다(114차)', async () => {
+    const board = boardOf({ o: own.o, found: (await ceilingOf(own.found.site, { rims: true }, no))! });
+    const [page] = toEnd(board.lay(CEILING_PEN, { w: board.width(CEILING_PEN), h: Infinity }))! as [PlanCut];
+    expect([page.signs!.filter((s) => s.bold).map((s) => s.lines.length).sort(), page.fills ?? [], page.signs!.some((s) => s.texts.some((t) => t.text === '등 3')), board.notes().some((n) => n.startsWith('기구의 기호')), ceilingSetOf({ rims: true })]).toEqual([[1, 1, 1, 1, 2, 3], [], false, false, { rims: true }]);
   });
 
   it('CSV의 자리는 파일의 좌표이고, 엑셀에는 갈래마다 시트 하나에 수를 수로 적는다', async () => {
@@ -198,4 +222,26 @@ it('천장이 없는 데와 천장 밑을 지나는 덕트와 배관을 방마�
   const texts = page.signs!.flatMap((s) => s.texts).map((t) => t.text);
   expect(['덕트 밑 2475', '덕트 밑 2750', '배관 밑 2600', '배관 밑 2550'].filter((t) => !texts.includes(t))).toEqual([]);
   expect(board.csv().filter((r) => r[0] === '드러난 덕트와 배관').length).toBe(4);
+});
+
+describe('기구의 기호(114차)', () => {
+  /** 가운데가 (x, y)이고 a × b인 네모를 a쪽이 deg가 되게 돌린 둘레 */
+  const rect = (x: number, y: number, a: number, b: number, deg: number): number[] => ((c, s) => segsOf([[-a, -b], [a, -b], [a, b], [-a, b]].flatMap(([p, q]) => [x + (p! * c - q! * s) / 2, y + (p! * s + q! * c) / 2])))(Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180));
+  const wide = (p: readonly number[]): number => Math.max(...p.filter((_, i) => !(i % 2))) - Math.min(...p.filter((_, i) => !(i % 2)));
+  it('종류에서 고르고, 적히지 않았으면 지어내지 않는다', () => {
+    expect([symbolOf('light'), symbolOf('light', 'SECURITYLIGHTING'), symbolOf('air', 'REGISTER'), symbolOf('air'), symbolOf('detector', 'SMOKESENSOR'), symbolOf('detector', 'COSENSOR'), symbolOf('detector', 'LIGHTSENSOR'), symbolOf('detector'), symbolOf('etc', 'SMOKESENSOR')]).toEqual(['light', 'exit', 'grille', 'air', 'smoke', 'gas', 'sensor', 'sensor', 'etc']);
+  });
+  it('등은 실제 크기와 방향이고 가늘면 폭만, 작으면 종이에서 보이게 키운다. 정사각형의 선은 가로에 가까운 쪽이다', () => {
+    const tube = lookOf('light', rect(3, 2, 1.2, 0.05, 90), 0.2);
+    expect([tube.box.map((v) => Number(v.toFixed(3))), tube.lines[1]!.points.map((v) => Number(v.toFixed(2)))]).toEqual([[2.94, 1.4, 3.06, 2.6], [3, 1.49, 3, 2.51].map((v) => Number(v.toFixed(2)))]);
+    const [flat, turned] = [0, 100].map((d) => frameOf(rect(1, 1, 0.6, 0.6, d)).u);
+    expect([Math.abs(flat![0]), Math.abs(turned![1])].map((v) => Number(v.toFixed(3)))).toEqual([1, 0.174]);
+    const spot = lookOf('light', rect(0, 0, 0.1, 0.1, 30), 0.2);
+    // 반지름 0.9 × 0.2. 곁의 등이 0.3 떨어져 있으면 0.135로 줄고, 아무리 가까워도 절반까지만
+    expect([spot.round, ...[Infinity, 0.3, 0.01].map((n) => wide(lookOf('light', rect(0, 0, 0.1, 0.1, 30), 0.2, n).lines[0]!.points).toFixed(3))]).toEqual([true, '0.360', '0.270', '0.180']);
+  });
+  it('감지기의 글자와 비상등의 칠, 점검구의 실제 크기', () => {
+    const [smoke, exit, hatch, etc] = [lookOf('smoke', rect(0, 0, 0.1, 0.1, 0), 0.2), lookOf('exit', rect(0, 0, 0.4, 0.2, 0), 0.2), lookOf('hatch', rect(0, 0, 0.45, 0.45, 0), 0.2), lookOf('etc', rect(0, 0, 0.05, 0.05, 0), 0.2)];
+    expect([smoke.text?.text, smoke.lines.length, exit.fills.length, exit.lines.length, hatch.lines.length, wide(hatch.lines[0]!.points).toFixed(2), etc.lines.length, wide(etc.lines[0]!.points).toFixed(2)]).toEqual(['S', 1, 1, 1, 2, '0.45', 1, '0.05']);
+  });
 });

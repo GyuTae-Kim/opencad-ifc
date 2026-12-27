@@ -64,7 +64,7 @@ class LossDesk {
     this.el.append(
       h('details', { class: 'groups', open: '' }, h('summary', {}, '온도와 환기'), h('p', { class: 'hint' }, '앱은 지역의 기온이나 규격의 값을 적지 않습니다. 쓰는 규격에서 찾아 넣으세요. 값은 이 브라우저에만 저장하고, 다른 파일에서도 씁니다.'), h('div', { class: 'mold-list' }, ...FIELDS.map((f) => this.field(...f)))),
       ...panels,
-      h('p', { class: 'hint' }, '재료의 열전도율, 표면 열저항, 창과 문의 열관류율, 창 둘레의 ψ, 난방하지 않는 방의 이름, 땅의 높이는 「열관류율 표 저장」에 넣은 것을 씁니다.'),
+      h('p', { class: 'hint' }, '재료의 열전도율, 표면 열저항, 창과 문의 열관류율, 이음의 ψ, 난방하지 않는 방의 이름, 땅의 높이는 「열관류율 표 저장」에 넣은 것을 씁니다.'),
       this.told,
     );
   }

@@ -22,7 +22,7 @@ import { Cancelled, editErrorText, ModelClient, ModelError, openErrorText, props
 import { colorByDialog, colorGroups, legendView, type ColorGroup } from './colorby';
 import { loadViewerCore } from './core';
 import { exportName } from './csv';
-import { data, dialogFrame, h, icon, iconButton, isTextTarget, keepFocus, openDialog, setPressed, toast, type ToastAction, type ToastKind } from './dom';
+import { data, h, icon, iconButton, isTextTarget, keepFocus, setPressed, toast, type ToastAction, type ToastKind } from './dom';
 import { fmtBytes, fmtCount, readErrorText, unitSymbol } from './format';
 import { closeMenu, openMenu, tabs, type MenuItem } from './menu';
 import { REDIRECT_TEXT, REFUSAL_TEXT, addressDialog, confirmCrossOrigin, crossOriginFailText } from './openurl';
@@ -2036,6 +2036,7 @@ export class IfcApp {
           board('거푸집 넓이표 저장(PDF·DXF·CSV)', 'molds'),
           board('열관류율 표 저장(PDF·DXF·CSV)', 'therm'),
           board('결로 보기(PDF·DXF·CSV·XLSX)', 'dews'),
+          board('물매와 고이는 자리(PDF·DXF·CSV·XLSX)', 'rains'),
           board('방마다의 열손실 저장(PDF·DXF·CSV)', 'losses'),
           board('방화구획도 저장(PDF·DXF·CSV)', 'fires'),
           board('천장도 저장(PDF·DXF·CSV·XLSX)', 'ceilings'),
@@ -2064,7 +2065,7 @@ export class IfcApp {
           // 주소로 연 문서만(끌어 놓기·파일 고르기로 연 문서는 주소가 없다)
           ...(this.sourceUrl ? [{ label: '링크 복사', run: () => this.copyLink() }] : []),
           'sep',
-          { label: '단축키', run: () => this.showKeys() },
+          { label: '단축키', run: () => void this.showKeys() },
           { label: '문서 닫기', run: () => this.closeToStart() },
           ...(isFramed() ? [] : ['sep' as const, { label: '방문 통계 설정', run: showAnalyticsSettings }]),
         ],
@@ -2794,30 +2795,13 @@ export class IfcApp {
     return !!panel && model === this.model && panel.load(file, name);
   }
 
-  private showKeys(): void {
-    const { dlg, body, foot, close } = dialogFrame('단축키');
-    const rows: [string, string][] = [
-      ['F', '전체 보기'],
-      ['1~7', '표준 뷰'],
-      ['H', '고른 것 숨기기'],
-      ['I', '고른 것만 보기'],
-      ['Shift+H', '모두 보이기'],
-      ['X', 'X-ray'],
-      ...MEASURES.map(([, label, key]): [string, string] => [key, label]),
-      ['Shift', '면적 측정에서 Shift를 누른 채 누르면 면을 더함(터치는 누를 때마다 더함)'],
-      ['Esc', '측정 끝내기·고르기 풀기'],
-      ['Ctrl+Z', '되돌리기'],
-      ['Ctrl+Shift+Z', '다시 하기'],
-      ['Ctrl+S', '저장'],
-      ['Ctrl+O', '파일 열기'],
-    ];
-    const dl = h('dl', { class: 'keys-list' });
-    for (const [k, v] of rows) dl.append(h('dt', { translate: 'no' }, k), h('dd', {}, v));
-    body.append(dl);
-    const ok = h('button', { type: 'button', class: 'primary' }, '닫기');
-    ok.addEventListener('click', close);
-    foot.append(ok);
-    openDialog(dlg);
+  /** 단축키의 창은 누를 때 받는다(114차 — 첫 화면에서는 쓰지 않는다) */
+  private async showKeys(): Promise<void> {
+    try {
+      (await import('./keysdlg')).showKeys(MEASURES.map(([, label, key]) => [key, label]));
+    } catch (e) {
+      this.notify('error', () => saveErrorText(e));
+    }
   }
 
   /** 패널 단추. 좁은 화면은 두 패널이 같은 자리에 겹치므로 하나를 열면 다른 하나를 접는다(23차 — 전에는 속성을 연 채 「왼쪽 패널」을 누르면 단추만 눌리고 패널은 속성 밑에 가려졌다) */
