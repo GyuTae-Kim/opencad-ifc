@@ -28,6 +28,8 @@ import { CourseBoard } from './coursesheet';
 import { CeilingBoard } from './ceilingsheet';
 import { readDew } from './dewbook';
 import type { DewPart } from './dewjobs';
+import { readFalls } from './fallbook';
+import { FallBoard } from './fallsheet';
 import { readRain } from './rainbook';
 import { RainBoard } from './rainsheet';
 import { dampIn, DAMP_WORDS, DewBoard } from './dewsheet';
@@ -68,7 +70,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'rains' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'rains' | 'falls' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -169,7 +171,12 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
   if (which === 'rains') {
     const set = counted.rainSet ?? readRain();
     const got = await both((c) => ((c.rainSet = set), c.rains(stopped)));
-    return got && rainDiff(...(got.map((f) => new RainBoard(f, unit)) as [RainBoard, RainBoard]));
+    return got && totalsDiff('물매와 고이는 자리', ...(got.map((f) => new RainBoard(f, unit)) as [RainBoard, RainBoard]));
+  }
+  if (which === 'falls') {
+    const set = counted.fallSet ?? readFalls();
+    const got = await both((c) => ((c.fallSet = set), c.falls(stopped)));
+    return got && totalsDiff('떨어질 수 있는 가장자리', ...(got.map((f) => new FallBoard(f, unit)) as [FallBoard, FallBoard]));
   }
   if (which === 'dews') {
     // 두 판에 같은 온도와 습도와 재료의 값을 쓴다
@@ -338,8 +345,8 @@ function thermDiff(now: ThermsFound, was: ThermsFound): Compared {
   return { changes: list.length ? [{ key: what, what, how: list.join(' · ') }] : [], renamed: [] };
 }
 
-/** 물매와 고이는 자리(114차): 층과 그 층에서의 차례가 같은 지붕끼리, 드레인은 이름과 차례가 같은 것끼리. 넓이와 고이는 깊이나 부피가 달라진 것 */
-function rainDiff(now: RainBoard, was: RainBoard): Compared {
+/** 물매와 고이는 자리(114차): 층과 그 층에서의 차례가 같은 지붕끼리, 드레인은 이름과 차례가 같은 것끼리. 넓이와 고이는 깊이나 부피가 달라진 것. 떨어질 수 있는 가장자리(115차)는 층과 갈래가 같은 것끼리 수와 길이와 높이 */
+function totalsDiff(title: string, now: Pick<RainBoard, 'totals'>, was: Pick<RainBoard, 'totals'>): Compared {
   const old = new Map(was.totals().map((r) => [r.key, r]));
   const list = now.totals().flatMap((r) => {
     const o = old.get(r.key);
@@ -347,7 +354,7 @@ function rainDiff(now: RainBoard, was: RainBoard): Compared {
     return !o ? [`${uiText('더해진 것')}: ${r.name} (${r.text})`] : o.text === r.text ? [] : [`${r.name}: ${o.text} → ${r.text}`];
   });
   for (const o of old.values()) list.push(`${uiText('빠진 것')}: ${o.name} (${o.text})`);
-  const what = uiText('물매와 고이는 자리');
+  const what = uiText(title);
   return { changes: list.length ? [{ key: what, what, how: list.join(' · ') }] : [], renamed: [] };
 }
 

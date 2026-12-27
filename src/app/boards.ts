@@ -42,6 +42,7 @@ export const BOARDS = {
   dews: async () => (await import('./dewdlg')).saveDews,
   /** 물매와 고이는 자리(114차) */
   rains: async () => (await import('./raindlg')).saveRains,
+  falls: async () => (await import('./falldlg')).saveFalls,
   walks: async () => (await import('./walkdlg')).saveWalks,
   checks: async () => (await import('./checkdlg')).saveChecks,
   holes: async () => (await import('./holedlg')).saveHoles,
@@ -53,6 +54,6 @@ export const BOARDS = {
 export const binding = () => Promise.all([import('./drawset'), import('./setdesk')]);
 export type BoardName = keyof typeof BOARDS;
 /** 「모형에서 보기」로 남긴 것의 이름(사전 열쇠) */
-const SHOWN: Partial<Record<BoardName, string>> = { services: '설비 물량표', molds: '거푸집 넓이표', therm: '열관류율 표', dews: '결로 보기', rains: '물매와 고이는 자리', plan: '공정표', progress: '진도와 기성', inspect: '현장 점검', assets: '준공 인수인계 장부' };
+const SHOWN: Partial<Record<BoardName, string>> = { services: '설비 물량표', molds: '거푸집 넓이표', therm: '열관류율 표', dews: '결로 보기', rains: '물매와 고이는 자리', falls: '떨어질 수 있는 가장자리', plan: '공정표', progress: '진도와 기성', inspect: '현장 점검', assets: '준공 인수인계 장부' };
 /** 창을 여는 것과 그 이름 */
 export const boardOf = async (which: BoardName) => [await BOARDS[which](), SHOWN[which] ?? '물량 내역서'] as const;

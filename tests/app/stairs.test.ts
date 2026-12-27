@@ -109,6 +109,20 @@ it('옆 줄의 난간은 오를수록 내려가므로, 짧은 줄의 앞 끝 반
   expect(await railsOf([own(1450)])).toEqual([[9, [1100, 1100], null], [5, null, [825, 1050]]]);
 });
 
+it('되돌아 오르는 계단의 참은 변이 옆 줄까지 이어져도, 오르는 길은 앞의 오름의 가운데로 들어간다. 디딤판의 틈을 메운 자리가 옆판에 걸치지 않는다(115차)', async () => {
+  // 앞의 오름(폭 1250, y −1250 ~ 0)이 참의 변(2350)의 반을 넘는다. 디딤판은 15씩 벌어졌고, 위층의 같은 계단의 옆판이 앞의 오름의 바로 옆(y 0 ~ 60)에 있다
+  const tread = (x: number, y: number, w: number, z: number): Piece => ({ cls: 'PLATE', solids: [{ ring: box(x, y, 215, w), z: z - 40, h: 40 }] });
+  const parts = (z: number): Piece[] => [...Array.from({ length: 6 }, (_, i) => tread(i * 230, -1250, 1250, z + (i + 1) * 160)), { cls: 'SLAB', pt: 'LANDING', solids: [{ ring: box(1380, -1250, 1300, 2350), z: z + 1120 - 140, h: 140 }] }, ...Array.from({ length: 9 }, (_, i) => tread(1380 - (i + 1) * 230 + 15, 200, 900, z + 1120 + (i + 1) * 160)),
+    { cls: 'MEMBER', name: '옆판', solids: [{ side: [[0, z], [230, z], [1380, z + 800], [1380, z + 1056], [0, z + 96]] as P2[], at: [0, 60] as P2, dir: 0, wide: 60 }] }];
+  const H = 17 * 160;
+  const o = await opened(stairIfc({ storeys: [{ name: '1', z: 0 }, { name: '2', z: H }], stairs: [{ cls: 'STAIR', parts: parts(0) }, { cls: 'STAIR', storey: 1, parts: parts(H) }], blocks: [slab(box(-2000, -3000, 7000, 6000), 0)] }));
+  const { stairs } = (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).stairs(() => false))!;
+  o.c.dispose();
+  const run = stairs[0]!.gauge.runs[0]!;
+  // 전에는 참의 앞 끝의 가운데가 −75(변 전체의 가운데)였고, 머리 위 높이는 옆판의 밑이었다. 가장 낮은 데는 마지막 디딤판의 끝이다: 위층 디딤판의 밑(2720 − 40)에서 단 하나(160)를 다 뺀 것
+  expect([run.noses[6]!.m.map((v) => Math.round(v * 1e3)), Math.round(run.head!.clear * 1e3)]).toEqual([[1380, -625], H - 40 - 160]);
+});
+
 describe('파일에서', () => {
   let o: Opened;
   let found: StairsFound;

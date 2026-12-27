@@ -176,3 +176,14 @@ describe('ㄷ자 방의 날개를 가르는 벽이 거의 다 문일 때(105차)
     expect([await at(2600), await at(2590)]).toEqual(['E 750×2700 통로 0,0,530,2100', 'E 750×2700 통로 10,0,530,2100']);
   });
 });
+
+it('좁은 틈(450)을 두고 마주 선 두 벽의 창은 저마다 제 벽의 그림에만 있다(115차)', async () => {
+  // ㄷ자 방의 두 팔이 바깥의 폭 950인 틈을 사이에 두었다. 전에는 창의 높이와 자리가 겹쳐, 건너편 벽도 뚫린 것으로 보고 두 그림에 창이 둘씩 있었다
+  const ring: [number, number][] = [[0, 0], [4000, 0], [4000, 3700], [2500, 3700], [2500, 1400], [1550, 1400], [1550, 3700], [0, 3700]];
+  const window = (x: number, y: number, d: number, z: number, h: number, name: string) => ({ cls: 'WINDOW' as const, ring: box(x, y, 250, d), z, h, name });
+  const walls: ThermItem[] = [box(-250, -250, 4500, 250), box(4000, 0, 250, 3700), box(-250, 0, 250, 3700), box(1800, 1400, 450, 250), box(2250, 3700, 2000, 250), box(-250, 3700, 2050, 250)].map((r) => ({ cls: 'WALL', storey: 0, ring: r, h: 3200 }));
+  const o = await opened(thermIfc({ storeys: [{ name: '1층', z: 0 }], items: [...walls, { cls: 'WALL', storey: 0, ring: box(1550, 1400, 250, 2300), h: 3200, holes: [window(1550, 1700, 1400, 600, 1100, '왼쪽 창')] }, { cls: 'WALL', storey: 0, ring: box(2250, 1400, 250, 2300), h: 3200, holes: [window(2250, 1945, 950, 400, 1300, '오른쪽 창')] }, { cls: 'SPACE', storey: 0, name: '101', ring, h: 3000 }] }));
+  const found = (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).interiors(() => false))!;
+  o.c.dispose();
+  expect(found.rooms[0]!.views.flatMap((v) => (v.holes.length ? [v.holes.map((h) => Math.round((h.box[2]! - h.box[0]!) * 1e3))] : []))).toEqual([[1400], [950]]);
+});

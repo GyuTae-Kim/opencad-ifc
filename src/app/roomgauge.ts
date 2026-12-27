@@ -529,11 +529,12 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
   };
   for (const { near, far, key: own, z, less } of doubts) {
     const at = yield* section(z + ASIDE);
-    /** 개구부의 자리를 벽이 다 막고 있는지 */
+    /** 개구부의 자리를 벽이 다 막고 있는지. 그 벽의 다른 문이나 창이 뚫은 데는 이 개구부가 뚫은 것이 아니다(115차 — 좁은 틈을 두고 마주 선 두 벽의 창) */
     const shut = (f: Face): boolean => {
       const all = spansAt(f.holes.filter((o) => o.key === own).map((o) => o.ring), heightIn(f, z));
       const spans = minus(all, minus(all, spansAt(f.tris, heightIn(f, z))));
-      return spans.length > 0 && lengthOf(minus(spans, coverOf(f, heightIn(f, z), at, spans).filter((c) => /^IfcWall/.test(c.from.layer) && Math.abs(c.d) < NEAR / 2).map((c) => c.span))) < 0.1 * lengthOf(spans);
+      const rest = minus(spans, spansAt(f.holes.filter((o) => o.key !== own && o.kind).map((o) => o.ring), heightIn(f, z)));
+      return spans.length > 0 && lengthOf(minus(rest, coverOf(f, heightIn(f, z), at, rest).filter((c) => /^IfcWall/.test(c.from.layer) && Math.abs(c.d) < NEAR / 2).map((c) => c.span))) < 0.1 * lengthOf(spans);
     };
     if (near.every(shut) || !far.every(shut)) continue;
     for (const f of far) f.holes = f.holes.filter((o) => o.key !== own);

@@ -31,6 +31,8 @@ import type { MoldSet } from './moldbook';
 import type { MoldsFound } from './moldjobs';
 import type { ThermSet } from './thermbook';
 import type { ThermsFound } from './thermjobs';
+import type { FallSet } from './fallbook';
+import type { FallsFound } from './falljobs';
 import type { RainSet } from './rainbook';
 import type { RainsFound } from './rainjobs';
 import type { CeilingSet } from './ceilingbook';
@@ -239,6 +241,9 @@ export class Counted {
   private raining: RainsFound | null = null;
   /** 틀에 든 물매와 고이는 자리의 값(114차). 없으면 이 브라우저에 기억해 둔 것이다 */
   rainSet?: RainSet | undefined;
+  private falling: { key: string; found: FallsFound } | null = null;
+  /** 틀에 든 떨어질 수 있는 가장자리의 값(115차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  fallSet?: FallSet | undefined;
   private lifting: CeilingSite | null = null;
   /** 틀에 든 천장판의 크기와 놓는 법(108차). 없으면 이 브라우저에 기억해 둔 것이다 */
   ceilingSet?: CeilingSet | undefined;
@@ -335,6 +340,16 @@ export class Counted {
     if (was && was.set.gap === set.gap && was.set.rooms === set.rooms) return (this.raining = { ...was, set });
     const found = await rainsIn(this.host, stopped, this, set);
     return found && (this.raining = found);
+  }
+  /** 떨어질 수 있는 가장자리(115차). 값만 바뀌면 다시 모으지 않는다 */
+  async falls(stopped: () => boolean): Promise<FallsFound | null> {
+    const [{ fallSite, fallsOf }, { readFalls }] = await Promise.all([import('./falljobs'), import('./fallbook')]);
+    const set = this.fallSet ?? readFalls();
+    const key = JSON.stringify(set);
+    if (this.falling?.key === key) return this.falling.found;
+    const site = this.falling?.found.site ?? (await fallSite(this.host, stopped, this));
+    const found = site && (await fallsOf(site, set, stopped));
+    return found && (this.falling = { key, found }).found;
   }
   /** 난방하지 않는 방을 가르지 않은 바깥쪽 면들(107차 — 열손실). 고른 방이 없으면 열관류율 표의 것이다 */
   async envelope(stopped: () => boolean): Promise<ThermsFound | null> {

@@ -1415,7 +1415,7 @@ export class IfcApp {
 
   private selectedOrWarn(): ExpressId[] | null {
     if (!this.selected.size) {
-      this.notify('info', this.overlay?.picked ? '겹친 파일의 요소는 따로 숨기거나 격리할 수 없습니다. 「겹친 파일」 목록에서 파일을 통째로 숨길 수 있습니다.' : '먼저 요소를 골라 주세요.');
+      this.notify('info', this.overlay?.sealed ?? '먼저 요소를 골라 주세요.');
       return null;
     }
     return this.expandSelection();
@@ -2037,6 +2037,7 @@ export class IfcApp {
           board('열관류율 표 저장(PDF·DXF·CSV)', 'therm'),
           board('결로 보기(PDF·DXF·CSV·XLSX)', 'dews'),
           board('물매와 고이는 자리(PDF·DXF·CSV·XLSX)', 'rains'),
+          board('떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)', 'falls'),
           board('방마다의 열손실 저장(PDF·DXF·CSV)', 'losses'),
           board('방화구획도 저장(PDF·DXF·CSV)', 'fires'),
           board('천장도 저장(PDF·DXF·CSV·XLSX)', 'ceilings'),

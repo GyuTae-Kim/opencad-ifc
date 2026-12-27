@@ -226,6 +226,10 @@ export class Overlays {
   private queue: Promise<unknown> = Promise.resolve();
   /** 겹친 것 가운데 고른 요소 하나 */
   picked: { layer: Layer; id: ExpressId } | null = null;
+  /** 겹친 파일의 것을 골랐으면 숨기거나 격리하지 못하는 까닭(115차에 app.ts에서 옮김 — 첫 화면에 두지 않는다) */
+  get sealed(): string | undefined {
+    return this.picked ? '겹친 파일의 요소는 따로 숨기거나 격리할 수 없습니다. 「겹친 파일」 목록에서 파일을 통째로 숨길 수 있습니다.' : undefined;
+  }
   /** 목록을 접었는지 */
   private folded = false;
   /** 점을 찍는 중(44차) */

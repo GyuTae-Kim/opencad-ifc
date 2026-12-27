@@ -33,6 +33,7 @@ export function rainText(board: RainBoard): string[] {
     ...(c.drains ? [] : ['지붕에 놓인 드레인을 찾지 못했습니다. 물은 가장자리로 흐르거나 고이는 것으로 셈했습니다.']),
     ...(c.low > 0.01 ? [`넣은 물매보다 덜 기운 면이 ${fmtNum(Number(c.low.toFixed(1)))} m²입니다.`] : []),
     ...(c.level > 0.01 ? [`평평하게 그려 물이 어디로 가는지 알 수 없는 데가 ${fmtNum(Number(c.level.toFixed(1)))} m²입니다.`] : []),
+    ...(c.tilts ? [`적힌 물매(PitchAngle)와 그린 윗면이 다른 판이 ${n(c.tilts)}장 있습니다. 표에 적었습니다.`] : []),
     ...(found.stray ? [`지붕에 놓이지 않은 드레인 ${n(found.stray)}개는 넣지 않았습니다.`] : []),
     ...(found.odd ? [`형상을 셈하지 못한 지붕이 ${n(found.odd)}개 있습니다.`] : []),
   ];

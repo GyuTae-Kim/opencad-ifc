@@ -8,11 +8,14 @@
  * 근거(buildingSMART IFC4 ADD2 TC1):
  * - 「Qto_RoofBaseQuantities」(88차에 읽음): GrossArea는 지붕 바깥 면의 넓이로 지붕판들의 것을 더한 것이고 천창 같은 개구부를 빼지 않는다. NetArea는 뺀 것, ProjectedArea는 개구부를 빼지 않은 것을 땅에 내려 본 것이다
  * - 「Qto_CoveringBaseQuantities」(88차에 읽음): Width는 두께가 고를 때만 적고, GrossArea · NetArea는 방을 보는 면의 넓이로 마감에 난 개구부를 빼지 않은 것 · 뺀 것이다
+ * - IFC4.3 「Pset_SlabCommon」의 PitchAngle(115차에 읽음): 지붕의 부품으로 쓴 판이 수평과 이루는 각(IfcPlaneAngleMeasure). 지붕의 부품이 아니면 0으로 적거나 적지 않는다. 그린 형상과 다르면 형상이 앞선다
  * - 「Qto_SlabBaseQuantities」(53차에 읽음): Width · GrossArea · NetArea · NetVolume. Reference는 벽의 것(Pset_WallCommon — 83차에 읽음)과 같은 이름의 속성이다
  */
 import type { DeckFact, DeckList, DeckSaid, EntityStore, ExpressId } from '../../contracts';
 import { kindOf } from './plansymbols';
+import { propEntry } from './psets';
 import { wholeOf } from './spatial';
+import { modelUnits } from './units';
 import { idsOf, isA } from './util';
 import { namesIn, saidIn, stuffIn } from './walls';
 
@@ -45,7 +48,10 @@ export function deckFacts(store: EntityStore): Pick<DeckList, 'roofs' | 'stairs'
     }
     const roof = over(id, 'IfcRoof');
     if (roof !== undefined) parts.get(roof)?.push(id) ?? parts.set(roof, [id]);
-    facts.push(fact(id, roof !== undefined || kindOf(store, id, 'PredefinedType') === 'ROOF' ? 'roof' : 'floor', 'IfcSlab', roof));
+    const role = roof !== undefined || kindOf(store, id, 'PredefinedType') === 'ROOF' ? 'roof' : 'floor';
+    const e = propEntry(store, id, 'Pset_SlabCommon', 'PitchAngle');
+    const pitch = e?.unitType === 'PLANEANGLEUNIT' && e.norm !== undefined ? Math.abs(e.norm) * (e.scale ?? modelUnits(store).angle).toSI : NaN;
+    facts.push({ ...fact(id, role, 'IfcSlab', roof), ...(pitch > 0 || (pitch === 0 && role === 'roof') ? { pitch } : {}) });
   }
   const roofs = [...idsOf(store, 'IfcRoof')];
   /** 바닥판이 아닌 것으로 된 지붕: 그 부품인 마감은 지붕의 형상에 든다 */

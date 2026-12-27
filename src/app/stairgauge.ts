@@ -296,16 +296,24 @@ function* runOf(route: Top[], near: readonly CutElement[], levels: readonly Leve
     const [a, b] = [noses[i]!, noses[i + 1]!];
     return Math.abs(turnOf(a, b)) <= 2 ? 0 - dot(sub(b.m, a.m), a.n) : Math.hypot(...sub(b.m, a.m));
   };
-  const deep = inner.map((_, i) => depth(i));
+  let deep = inner.map((_, i) => depth(i));
   const flat = deep.filter((_, i) => !inner[i]!.grade).sort((a, b) => a - b);
   // 참이 많아도 여느 단의 너비가 기준이 되게 아래쪽 가운데값
   const usual = flat[(flat.length - 1) >> 1] ?? 0.3;
   const ramp = inner.some((t) => t.grade);
+  const lands = inner.map((t, i) => ((bend) => !t.grade && (ramp || bend >= 60 || (inner.length > 1 && deep[i]! > (bend <= 2 ? Math.max(1.5 * usual, usual + 0.15) : 1.8 * usual))))(Math.abs(turnOf(noses[i]!, noses[i + 1]!))));
+  // 되돌아 오르는 계단의 참은 변이 옆 줄까지 이어진다: 앞 끝은 밑의 단에 닿은 데까지다. 그러지 않으면 오르는 길의 가운데가 두 줄의 사이로 비킨다(115차)
+  inner.forEach((t, i) => {
+    const below = lands[i] && !nodes[i]!.end && nodes[i]!.top;
+    const own = below && facing(sidesOn(t.edges, below, false)).find((g) => dot(g.n, noses[i]!.n) > 0.94);
+    if (own) noses[i] = noseOf(own);
+  });
+  deep = inner.map((_, i) => depth(i));
   const treads = inner.map((t, i): Tread => {
     const [a, b] = [noses[i]!, noses[i + 1]!];
     const turn = turnOf(a, b);
     const bend = Math.abs(turn);
-    const landing = !t.grade && (ramp || bend >= 60 || (inner.length > 1 && deep[i]! > (bend <= 2 ? Math.max(1.5 * usual, usual + 0.15) : 1.8 * usual)));
+    const landing = lands[i]!;
     const [across, along] = [rightOf(a.n), [0 - a.n[0], 0 - a.n[1]] as P2].map((d) => span(t.edges.flatMap((_, k) => (k % 2 ? [] : [dot(sub([t.edges[k]!, t.edges[k + 1]!], a.m), d)])))!) as [[number, number], [number, number]];
     const going = landing && bend > 2 ? along[1] : deep[i]!;
     return {

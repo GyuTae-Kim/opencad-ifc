@@ -215,3 +215,20 @@ it('물을 받는 것: 루프 드레인과 바닥 배수구는 클래스로, 다
   const { store } = await openIfc(new TextEncoder().encode(text), {});
   expect(drainFacts(store).map(({ name, guess }) => `${name}${guess ? ' ?' : ''}`)).toEqual(['RD', '종류 없음', 'Roof Drain 100 ?']);
 });
+
+it('적힌 물매(PitchAngle)가 판의 윗면과 다르면 말한다: 형식에 적었거나 도로 적은 파일도. 위의 켜와는 견주지 않는다(115차)', async () => {
+  const side = (from: number, top: [number, number][]): ThermItem['side'] => ({ ring: [[0, 2700], [6000, 2700], ...top], from, to: from + 4000 });
+  const items: ThermItem[] = [
+    // 2 %로 그리고 그 각을 도의 첫째 자리까지 적은 것, 평평하게 그리고 2 %로 적은 것(위의 켜만 기울었다), 두 쪽 가운데 하나만 맞는 것, 지붕이 아닌 판의 0
+    { cls: 'SLAB', storey: 0, ring: [], side: side(0, [[6000, 3120], [0, 3000]])!, name: '맞음', pt: 'ROOF', pitch: 1.1 },
+    { cls: 'SLAB', storey: 0, ring: box(0, 5000, 6000, 4000), z: 2800, h: 200, name: '평평함', pt: 'ROOF', pitch: 1.1458, typed: true }, { cls: 'COVERING', storey: 0, ring: [], side: { ring: [[0, 3000], [6000, 3000], [6000, 3120]], from: 5000, to: 9000 }, pt: 'ROOFING' },
+    { cls: 'SLAB', storey: 0, ring: [], side: side(10_000, [[6000, 3000], [4000, 3200], [0, 3000]])!, name: '두 쪽', pt: 'ROOF', pitch: (Math.atan(0.05) * 180) / Math.PI },
+    { cls: 'SLAB', storey: 0, ring: [], side: side(15_000, [[6000, 3120], [0, 3000]])!, name: '바닥', pitch: 0 },
+  ];
+  const own = await siteOf(items, {}, { deg: true, turn: 30 });
+  expect([own.found.told, own.found.tilts.map((t) => `${t.name} ${t.off.toFixed(1)}`).sort()]).toEqual([3, ['두 쪽 8.0', '평평함 24.0']]);
+  const board = boardOf(own);
+  const rows = board.tables().find((t) => t.mark === '적힌 물매와 그린 것이 다른 판')!.rows.map((r) => [r[1], ...r.slice(3)].join('|')).sort();
+  expect(rows).toEqual(['두 쪽|5|2.86|5 ~ 10|2.86 ~ 5.71|8', '평평함|2|1.15|0|0|24']);
+  expect([board.notes().filter((n) => n.startsWith('물매(PitchAngle)')).length, board.csv().filter((r) => r[0] === '적힌 물매와 그린 것이 다른 판').map((r) => [r[5], r[7], r.length === board.csv()[0]!.length]).sort()]).toEqual([1, [['두 쪽', 8, true], ['평평함', 24, true]]]);
+});

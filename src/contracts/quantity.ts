@@ -255,6 +255,8 @@ export interface DeckFact extends Pick<WallFact, 'id' | 'type' | 'reference' | '
   role: 'floor' | 'roof' | 'ceiling';
   cls: 'IfcSlab' | 'IfcRoof' | 'IfcCovering';
   said: DeckSaid;
+  /** 적힌 물매(라디안 — Pset_SlabCommon의 PitchAngle, 115차). 지붕이 아닌 판의 0은 물매가 없다는 말이라 넣지 않는다 */
+  pitch?: number;
 }
 /** 바닥이나 지붕이나 천장의 형상을 잰 것(src/app/deckgauge.ts). 좌표는 그 파일의 장면 좌표(m) */
 export interface DeckShape {

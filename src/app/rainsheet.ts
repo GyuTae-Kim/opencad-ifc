@@ -19,7 +19,7 @@ import { loopsIn, type Segs } from './planarea';
 import { clipSegments, type Paced, type PlanCut, type PlanLine } from './plancut';
 import { strokesIn } from './progsheet';
 import { type P2, type Sink, steep } from './raingauge';
-import type { RainCatch, RainRoof, RainsFound } from './rainjobs';
+import type { RainCatch, RainRoof, RainsFound, RainTilt } from './rainjobs';
 import { seat, type Lettering } from './roomtext';
 import { uiText } from './screen';
 import { boxOf } from './shelf';
@@ -32,6 +32,9 @@ const ORDER: readonly Sink[] = ['edge', 'gap', 'level', 'none'];
 const two = (v: number): string => fmtNum(Number(v.toFixed(2)));
 export const percent = (v: number): string => fmtNum(Number((v * 100).toFixed(2)));
 const ratio = (v: number): string => (v > 0 ? `1:${fmtNum(Number((1 / v).toPrecision(3)))}` : '-');
+const degrees = (a: number): string => fmtNum(Number(((a * 180) / Math.PI).toFixed(2)));
+/** 한 각으로 적는 차이(라디안): 0.005° */
+const TILTED = 1e-4;
 const litres = (v: number): string => fmtNum(Number(v.toFixed(2)));
 /** 지붕의 번호는 RF1부터: R은 지붕의 종류(88차)의 번호다. 평평하다고 적는 물매: 0.01 %보다 작은 것 */
 const LEVEL = 1e-4;
@@ -54,7 +57,7 @@ interface Slope {
 
 export class RainBoard {
   readonly roofs: NamedRoof[];
-  readonly counts: { roofs: number; drains: number; ponds: number; deepest: number; volume: number; low: number; level: number; guessed: number };
+  readonly counts: { roofs: number; drains: number; ponds: number; deepest: number; volume: number; low: number; level: number; guessed: number; tilts: number };
   readonly say: Say;
   private readonly unit: { name: string; toMetre: number };
   constructor(readonly found: RainsFound, unit: ModelIndexData['lengthUnit']) {
@@ -71,7 +74,7 @@ export class RainBoard {
     const ponds = this.roofs.flatMap((r) => r.found.ponds);
     this.counts = {
       roofs: this.roofs.length, drains: d, ponds: p, deepest: ponds.reduce((m, x) => Math.max(m, x.depth), 0), volume: ponds.reduce((s, x) => s + x.volume, 0),
-      low: this.roofs.reduce((s, r) => s + this.low(r), 0), level: this.roofs.reduce((s, r) => s + (r.catches.find((c) => c.to === 'level')?.area ?? 0), 0), guessed: this.roofs.reduce((s, r) => s + r.drains.filter((x) => x.guess).length, 0),
+      low: this.roofs.reduce((s, r) => s + this.low(r), 0), level: this.roofs.reduce((s, r) => s + (r.catches.find((c) => c.to === 'level')?.area ?? 0), 0), guessed: this.roofs.reduce((s, r) => s + r.drains.filter((x) => x.guess).length, 0), tilts: found.tilts.length,
     };
   }
   /** 넣은 물매보다 덜 기운 넓이 */
@@ -159,6 +162,7 @@ export class RainBoard {
       ...(set.least === undefined ? [] : [`${u('덜 기울었다고 알릴 물매:')} ${fmtNum(set.least)} % · ${u('사용자가 넣은 값이고, 앱은 어느 기준에 맞는지 말하지 않습니다.')}`]),
       ...(covered ? [u('위가 덮인 넓이는 위층의 발코니나 처마가 덮은 데입니다. 위의 지붕에서 떨어지는 물은 더하지 않았습니다.')] : []),
       ...(c.level > 0.01 ? [u('평평하게 그린 자리에서는 물이 어느 쪽으로 가는지 알 수 없습니다. 물매를 준 켜를 모형에 그렸는지 확인하세요.')] : []),
+      ...(this.found.told ? [`${u(`물매(PitchAngle)가 적힌 판 ${fmtCount(this.found.told)}장 가운데 그린 윗면과 다른 것 ${fmtCount(c.tilts)}장`)} · ${u('물이 가는 데는 모두 그린 면에서 셈했습니다.')}`] : []),
       ...(c.guessed ? [u(`이름으로 알아본 드레인 ${fmtCount(c.guessed)}개`)] : []),
       ...(stray ? [u(`지붕에 놓이지 않아 넣지 않은 드레인 ${fmtCount(stray)}개`)] : []),
       ...(odd ? [u(`형상을 셈하지 못해 넣지 못한 지붕 ${fmtCount(odd)}개`)] : []),
@@ -173,6 +177,7 @@ export class RainBoard {
     const all = (n: number): string => u(`모두 ${fmtCount(n)}개`);
     const { set } = this.found;
     const ponds = this.roofs.flatMap((r) => r.found.ponds.map((p, i) => ({ r, p, i })));
+    const { tilts } = this.found;
     return [
       {
         mark: u('물이 가는 데마다 모이는 넓이'), count: this.counts.drains ? u(`드레인 ${fmtCount(this.counts.drains)}개`) : '',
@@ -193,12 +198,21 @@ export class RainBoard {
           return [r.mark, this.floor(r), two(r.area), percent(list[0]?.slope ?? 0), percent(list.at(-1)?.slope ?? 0), ...(set.least === undefined ? [] : [two(this.low(r))]), two(list.reduce((s, x) => s + (x.slope ? 0 : x.area), 0)), two(r.pools.reduce((s, p) => s + p.feed, 0)), volume ? fmtNum(Number(volume.toFixed(3))) : '', fmtCount(r.drains.length)];
         }),
       },
+      ...(tilts.length ? [{
+        mark: u('적힌 물매와 그린 것이 다른 판'), count: all(tilts.length),
+        heads: [u('지붕'), u('이름'), u('판의 종류'), `${u('적힌 물매')} (%)`, `${u('적힌 물매')} (°)`, `${u('그린 물매')} (%)`, `${u('그린 물매')} (°)`, `${u('다른 넓이')} (m²)`],
+        rows: tilts.map((t) => [this.roofs[t.roof]?.mark ?? '-', t.name, t.mark || '-', percent(Math.tan(t.said)), degrees(t.said), this.span(t, (a) => percent(Math.tan(a))), this.span(t, degrees), two(t.off)]),
+      }] : []),
       {
         mark: u('면마다의 물매'), count: '',
         heads: [u('지붕'), `${u('물매')} (%)`, '1:n', u('흐르는 쪽'), `${u('넓이')} (m²)`, u('판의 종류')],
         rows: this.roofs.flatMap((r) => this.slopes(r).filter((s) => s.area > 5e-3).map((s) => [r.mark, percent(s.slope), ratio(s.slope), s.way < 0 ? u('평평함') : this.turned(s.way), two(s.area), s.mark || '-'])),
       },
     ];
+  }
+  /** 완만한 것과 가파른 것. 같으면 하나로 */
+  private span({ low, high }: RainTilt, say: (angle: number) => string): string {
+    return high - low < TILTED ? say(high) : `${say(low)} ~ ${say(high)}`;
   }
   private turned(way: number): string {
     return ((a) => this.way(Math.sin(a), Math.cos(a)))((way * Math.PI) / 180);
@@ -338,6 +352,7 @@ export class RainBoard {
       ...this.roofs.flatMap((r) => r.found.ponds.map((p, i) => row('고이는 자리', r, [r.pondMarks[i]!, '', this.sink(r, p.to), p.level === undefined ? null : real(p.area), null, null, null, null, '', null, p.level === undefined ? null : len(p.depth), p.level === undefined ? null : real(p.volume, 4), real(r.pools[i]!.feed), ...spot(r, p.at), '']))),
       ...this.roofs.map((r) => ((l) => row('지붕의 합계', r, ['', '', '', real(r.area), null, null, real((l[0]?.slope ?? 0) * 100), real((l.at(-1)?.slope ?? 0) * 100), '', null, null, real(r.found.ponds.reduce((s, p) => s + p.volume, 0), 4), real(r.pools.reduce((s, p) => s + p.feed, 0)), null, null, this.found.set.least === undefined ? '' : `${u('덜 기운 넓이')} ${two(this.low(r))} m²`]))(this.slopes(r).filter((s) => s.area > 0.01))),
       ...this.roofs.flatMap((r) => this.slopes(r).filter((s) => s.area > 5e-3).map((s) => row('면', r, [s.mark, '', '', real(s.area), null, null, real(s.slope * 100), null, s.way < 0 ? u('평평함') : this.turned(s.way), null, null, null, null, null, null, this.gentle(s.slope) ? u('넣은 물매보다 덜 기운 면') : '']))),
+      ...this.found.tilts.map((t): (string | number | null)[] => [u('적힌 물매와 그린 것이 다른 판'), ...house(t.floor), this.roofs[t.roof]?.mark ?? '', t.mark, t.name, '', real(t.off), null, null, real(Math.tan(t.low) * 100), real(Math.tan(t.high) * 100), '', null, null, null, null, null, null, `${u('적힌 물매')} ${percent(Math.tan(t.said))} % (${degrees(t.said)}°)`]),
     ];
   }
   /** 장면 좌표에 더하면 파일의 좌표(m)가 되는 것 */
