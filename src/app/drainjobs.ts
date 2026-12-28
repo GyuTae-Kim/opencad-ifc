@@ -38,8 +38,8 @@ export interface DrainTube {
   round: boolean;
   wide: number;
   words: string;
-  /** 파일에 적힌 것(121차): 물이 가는 끝(odd면 포트들이 서로 다른 쪽을 말함, lost면 어느 끝의 포트인지 모름)과 물매 */
-  said?: { to?: 0 | 1 | 'odd' | 'lost'; slope?: number };
+  /** 파일에 적힌 것(121차): 물이 가는 끝(odd면 포트들이 서로 다른 쪽을 말함, lost면 어느 끝의 포트인지 모름)과 물매. invert는 적힌 관저의 높이(m, 122차 — 어디에서 잰 어느 끝의 것인지 몰라 견주지 않는다) */
+  said?: { to?: 0 | 1 | 'odd' | 'lost'; slope?: number; invert?: number };
 }
 /** 고를 계통 하나 */
 export interface DrainSystem {
@@ -205,8 +205,8 @@ function* fitted({ list, shapes, gone, mute: files }: ServicesRead, host: CutHos
   for (const { ends: [a, b] } of direct) endOf.set(`${a!.id} ${b!.id}`, a!.end), endOf.set(`${b!.id} ${a!.id}`, b!.end);
   for (const o of list) {
     const t = by.get(o.id);
-    const { flows = [], said: { slope } } = o.fact;
-    if (!t || (!flows.length && slope === undefined)) continue;
+    const { flows = [], said: { slope, invert } } = o.fact;
+    if (!t || (!flows.length && slope === undefined && invert === undefined)) continue;
     const [p, q] = t.pipe.ends;
     const long = apart(p, q);
     const ways = flows.map(({ way, at, to }) => {
@@ -219,7 +219,7 @@ function* fitted({ list, shapes, gone, mute: files }: ServicesRead, host: CutHos
       return end === undefined ? undefined : way === 'out' ? end : ((1 - end) as 0 | 1);
     });
     const known = [...new Set(ways.filter((w) => w !== undefined))];
-    t.said = { ...(flows.length ? { to: known.length > 1 ? 'odd' : (known[0] ?? 'lost') } : {}), ...(slope === undefined ? {} : { slope }) };
+    t.said = { ...(flows.length ? { to: known.length > 1 ? 'odd' : (known[0] ?? 'lost') } : {}), ...(slope === undefined ? {} : { slope }), ...(invert === undefined ? {} : { invert }) };
   }
   const systems = new Map<string, DrainSystem & { uses: Set<string> }>();
   for (const t of tubes) {

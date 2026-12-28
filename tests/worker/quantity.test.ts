@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Filter, ShapeKey, ShapePath, ShapeQuantity } from '../../src/contracts';
 import { NO_MATERIAL, NO_SHAPE, SHAPE_NAMES } from '../../src/contracts';
 import { Cancelled } from '../../src/app/client';
-import { scheduleCsv } from '../../src/app/csv';
+import { scheduleCsv } from '../../src/app/schedulecsv';
 import { WHY } from '../../src/app/solidgauge';
 import { QuantityBook } from '../../src/worker/quantity';
 import { guid, measured, opened, solidIfc, type El, type Item } from './solidifc';

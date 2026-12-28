@@ -136,7 +136,7 @@ describe('파일에서', () => {
     // 물은 이름의 차례로 흐른다. 둘째의 포트는 거꾸로 적혔고 물매는 %의 수(1)이며, 셋째는 두 끝이 다 들어오는 쪽이고 물매가 다르다. 넷째는 자리도 이어짐도 없는 포트다
     const thin = (name: string, a: P3, b: P3, more: Partial<Item> = {}): Item => ({ name, path: [a, b], sec: { d: 32, t: 2 }, systems: ['응축수'], ...more });
     const low = await load([
-      thin('첫째', [1000, 1000, 76], [4000, 1000, 46], { ports: ['', 'k'], flows: ['SINK', 'SOURCE'], slope: 0.01 }), thin('둘째', [4000, 1000, 46], [4000, 3000, 26], { ports: ['k', ''], flows: ['SOURCE', 'SINK'], loosePorts: true, slope: 1 }),
+      thin('첫째', [1000, 1000, 76], [4000, 1000, 46], { ports: ['', 'k'], flows: ['SINK', 'SOURCE'], slope: 0.01, invert: -1200 }), thin('둘째', [4000, 1000, 46], [4000, 3000, 26], { ports: ['k', ''], flows: ['SOURCE', 'SINK'], loosePorts: true, slope: 1 }),
       thin('셋째', [4000, 3000, 26], [6000, 3000, 6], { ports: ['', ''], flows: ['SINK', 'SINK'], slope: 0.02 }), thin('넷째', [7000, 5000, 1000], [5000, 5000, 1020], { ports: ['', ''], flows: ['SINK', ''], onePort: true }),
       thin('급수', [182, 500, 100], [182, 4000, 100], { systems: ['급수'] }), thin('매설', [500, 4500, -100], [5000, 4500, -100], { systems: ['급수'] }),
       { cls: 'SLAB', name: '바닥판', box: [[0, 0, -200], [8000, 6000, 200]] }, { cls: 'WALL', name: '벽', box: [[0, 0, 0], [150, 6000, 2800]] },
@@ -153,6 +153,8 @@ describe('파일에서', () => {
     const text = [...made.notes, ...b.notes(), ...b.tables().flatMap((t) => [t.mark, ...t.rows.flat()])].join('\n');
     expect(['흐르는 쪽이 형상과 다른 관이 2개', '적힌 물매가 잰 것과 다른 관이 1개', '열린 바닥을 지나는 가는 관이 4토막', '반대(적힌 쪽으로는 올라감)', '포트마다 다른 쪽을 말함', '%의 수로 적은 것으로 보고 읽은 관 1개', '알 수 없는 관 1개는 견주지', '기구나 가구의 밑'].filter((t) => !text.includes(t))).toEqual([]);
     expect([b.csv().every((r) => r.length === b.csv()[0]!.length), drainIssues(b, new Map(), low.index.shift).filter((i) => /적힌 것과 다름|드러남/.test(i.title)).length]).toEqual([true, 6]);
+    // 적힌 관저의 높이는 기준을 몰라 견주지 않고 값만 준다(122차)
+    expect([b.csv().filter((r) => r.at(-1) !== null).map((r) => [r[5], r.at(-1)]), b.notes().filter((s) => s.startsWith('관저의 높이가 적힌 관 1개')).length]).toEqual([[['이름', '적힌 관저의 높이 (mm)'], ['첫째', -1200]], 1]);
     // 적힌 것이 없으면 견주지 않았다고만 한다
     expect((await board()).notes()).toContain('파일에 흐르는 쪽도 물매도 적혀 있지 않아 적힌 것과는 견주지 않았습니다.');
     expect([gradient({ run: 2, fall: 0.0405 }, 0.02), gradient({ run: 2, fall: 0.044 }, 0.02), gradient({ run: 2, fall: -0.01 }, 0.5)]).toEqual([{ slope: 0.02, off: false, share: false }, { slope: 0.02, off: true, share: false }, { slope: 0.005, off: false, share: true }]);

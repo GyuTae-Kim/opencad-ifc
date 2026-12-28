@@ -5,7 +5,7 @@
 import type { EntityStore, ExpressId, ProductJob } from '../../contracts';
 import { invert, len, mul, scale, transformDir, transformPoint, type M4, type V3 } from '../../kernel/math';
 import type { StepValue } from '../../kernel/part21';
-import { contextWcs, productBody } from './context';
+import { type BodyChoice, contextWcs, productBody } from './context';
 import { type PlacementSink, worldMatrix } from './objectplacement';
 import { placementMatrix, toScene, transformOperator } from './placement';
 import { resolveItemColors } from './styles';
@@ -97,9 +97,9 @@ export function extrusionOf(store: EntityStore, productId: ExpressId): { way: V3
   return got && { way: scale(got.way, 1 / len(got.way)), profile: got.profile };
 }
 
-/** 표현이 없거나 Body를 고를 수 없으면 null */
-export function planProductJob(store: EntityStore, productId: ExpressId, ctx: GeomOptions): ProductJob | null {
-  const body = productBody(store, productId);
+/** 표현이 없거나 Body를 고를 수 없으면 null. other를 주면 Body 대신 그 표현이고 개구부를 빼지 않는다(122차 — 파일에 적힌 빈 자리) */
+export function planProductJob(store: EntityStore, productId: ExpressId, ctx: GeomOptions, other?: BodyChoice): ProductJob | null {
+  const body = other ?? productBody(store, productId);
   if (!body || !body.items.length) return null;
   const warnings: Warning[] = [];
   const W = fileWorld(store, productId, body.context, ctx, { warn: (code, detail) => warnings.push(detail ? { code, detail } : { code }) });
@@ -108,7 +108,7 @@ export function planProductJob(store: EntityStore, productId: ExpressId, ctx: Ge
   const openings: ProductJob['openings'] = [];
   let rels: readonly ExpressId[] = [];
   try {
-    rels = store.relationsOf(productId, 'IFCRELVOIDSELEMENT');
+    if (!other) rels = store.relationsOf(productId, 'IFCRELVOIDSELEMENT');
   } catch {
     rels = [];
   }

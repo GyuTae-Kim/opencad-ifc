@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import '../../site/i18n.mjs';
 import { IfcApp, readBytes } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
-import { scheduleCsv } from '../../src/app/csv';
+import { scheduleCsv } from '../../src/app/schedulecsv';
 import { editCommand, fixedWhy, inputType, parseBounds, parseInput, propsView, replaceProps, withSameType, type PropsHost } from '../../src/app/propsview';
 import { condValue } from '../../src/app/filter';
 import { fmtCount, fmtValue, readNumber } from '../../src/app/format';

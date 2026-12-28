@@ -376,7 +376,7 @@ export interface Mouth {
 }
 
 /** 방들을 높이가 이어지는 것끼리 */
-function decksOf(site: WalkSite): Pick<Deck, 'z' | 'house' | 'rooms' | 'box'>[] {
+export function decksOf(site: WalkSite): Pick<Deck, 'z' | 'house' | 'rooms' | 'box'>[] {
   const out: Pick<Deck, 'z' | 'house' | 'rooms' | 'box'>[] = [];
   let last = -Infinity;
   for (const r of [...site.rooms].sort((a, b) => a.house.localeCompare(b.house) || a.z - b.z)) {
@@ -461,14 +461,14 @@ function* jointsOf(rooms: WalkSite['rooms'], solids: Mass): Paced<Segs | null> {
   return out;
 }
 
-interface DeckDoors {
+export interface DeckDoors {
   deck: Deck;
   doors: { door: Door; mouths: [Mouth, Mouth] }[];
   /** 걸어서 지나지 않는 문들: 벽과 같다 */
   low: { door: Door; mouths: [Mouth, Mouth] }[];
 }
 /** 바닥 하나를 짓는다. blocks는 문의 자리들 */
-function* deckFloor(site: WalkSite, d: Pick<Deck, 'z' | 'house' | 'rooms' | 'box'>, ask: Pick<WalkAsk, 'furniture' | 'picked'>): Paced<DeckDoors | null> {
+export function* deckFloor(site: WalkSite, d: Pick<Deck, 'z' | 'house' | 'rooms' | 'box'>, ask: Pick<WalkAsk, 'furniture' | 'picked'>): Paced<DeckDoors | null> {
   const [lo, hi] = [d.z + LOW, d.z + HIGH];
   const print = (el: CutElement, from: number, to: number): Segs => {
     const key = `${el.id} ${from} ${to}`;

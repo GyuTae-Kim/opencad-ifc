@@ -56,6 +56,8 @@ export interface Item {
   /** 두 포트를 한 자리(첫 끝)에 적은 것 */
   onePort?: true;
   slope?: number;
+  /** 적힌 관저의 높이(122차 — InvertElevation, mm) */
+  invert?: number;
   props?: Readonly<Record<string, number>>;
   quantities?: Readonly<Record<string, number>>;
 }
@@ -181,6 +183,7 @@ export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, 
       add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(kind === 'Q' ? `IFCELEMENTQUANTITY(${id()},$,'Qto_${title}BaseQuantities',$,$,(${nominal}))` : `IFCPROPERTYSET(${id()},$,'Pset_${title}TypeCommon',$,(${nominal}))`)})`);
     };
     set('P', item.props);
+    if (item.invert !== undefined) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'Pset_PipeSegmentOccurrence',$,(${add(`IFCPROPERTYSINGLEVALUE('InvertElevation',$,IFCLENGTHMEASURE(${L(item.invert)}),$)`)}))`)})`);
     if (item.slope !== undefined) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'Pset_PipeSegmentOccurrence',$,(${add(`IFCPROPERTYSINGLEVALUE('Gradient',$,IFCPOSITIVERATIOMEASURE(${R(item.slope)}),$)`)}))`)})`);
     set('Q', item.quantities);
   }

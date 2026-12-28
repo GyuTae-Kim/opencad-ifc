@@ -477,6 +477,15 @@ function* hollow(a: Shape, b: Shape, least: number, ma: boolean, mb: boolean): G
   }
   return null;
 }
+/** 두 형상이 겹쳤는지와 그 깊이(122차 — 파일에 적힌 빈 자리와 그 속에 든 것): 떨어진 거리를 묻지 않은 간섭 찾기와 같은 답이다. ma와 mb는 설비인지 */
+export function* overlapOf(a: Shape, b: Shape, ma: boolean, mb: boolean, least = LEAST): Generator<void, Clash | null> {
+  const c = yield* clashOf(a, b, least);
+  const got = c ? null : yield* hollow(a, b, least, ma, mb);
+  const hit = c ?? got?.hit;
+  if (!hit) return null;
+  const full = ma || mb ? yield* solidly(a, b, ma, mb, least, hit, !got) : null;
+  return full ? { ...hit, ...full } : hit;
+}
 
 /** 관계를 묻고, 화면을 쉬게 하며 끝까지 셈한다. 멈추면 null */
 export async function runClashes(files: readonly ClashFile[], ask: ClashAsk, progress: (f: number) => void, stopped: () => boolean): Promise<ClashResult | null> {

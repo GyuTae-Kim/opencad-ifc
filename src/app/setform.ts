@@ -22,6 +22,7 @@ import { courseSetOf, type CourseSet } from './coursebook';
 import { dewSetOf, type DewSet } from './dewbook';
 import { drainSetOf, type DrainSet } from './drainbook';
 import { spaceSetOf, type SpaceSet } from './spacebook';
+import { reachSetOf, type ReachSet } from './reachbook';
 import { fallSetOf, type FallSet } from './fallbook';
 import { roomDewSetOf, type RoomDewSet } from './roomdewbook';
 import { soundSetOf, type SoundSet } from './soundbook';
@@ -34,7 +35,7 @@ import { walkSetOf, type WalkSet } from './walkbook';
 const KEY = 'opencad-ifc.sets';
 const VERSION = 1;
 const KIND = 'drawing-sets';
-export const WHICH: readonly Which[] = ['interiors', 'holes', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services', 'walks', 'checks', 'molds', 'plan', 'inspect', 'therm', 'fires', 'losses', 'ceilings', 'courses', 'progress', 'assets', 'sun', 'dews', 'rains', 'falls', 'wheels', 'roomdews', 'sounds', 'drains', 'spaces'];
+export const WHICH: readonly Which[] = ['interiors', 'holes', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services', 'walks', 'checks', 'molds', 'plan', 'inspect', 'therm', 'fires', 'losses', 'ceilings', 'courses', 'progress', 'assets', 'sun', 'dews', 'rains', 'falls', 'wheels', 'roomdews', 'sounds', 'drains', 'spaces', 'reaches'];
 /** 켜고 끄는 것들과 화면의 이름 */
 export const TICKS = { sized: '치수', inside: '방 안 치수', layered: '켜 나눠 그리기', ceiling: '천장 설비', tags: '덕트·배관 크기와 높이', marks: '창호 번호', walls: '벽의 번호', frames: '기둥·보 번호', decks: '바닥·지붕·천장 번호', interiors: '전개도 표시', stairs: '계단 번호', ways: '나가는 길' } as const;
 export type Tick = keyof typeof TICKS;
@@ -98,6 +99,8 @@ export interface SetForm {
   drain?: DrainSet;
   /** 비워 둘 자리의 규칙(121차) */
   space?: SpaceSet;
+  /** 닿는 범위의 규칙(122차) */
+  reach?: ReachSet;
   /** 방화구획도에 넣은 값(106차) */
   fire?: FireSet;
   groups?: [spot: string, group: string][];
@@ -170,6 +173,7 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
   const sound = soundSetOf(f.sound);
   const drain = drainSetOf(f.drain);
   const space = spaceSetOf(f.space);
+  const reach = reachSetOf(f.reach);
   const ceiling = ceilingSetOf(f.ceiling);
   const courses = courseSetOf(f.courses);
   const drop = items(f.drop, (d): d is [Which, string[]] => Array.isArray(d) && WHICH.includes(d[0] as Which) && Array.isArray(d[1]) && d[1].every(text));
@@ -204,6 +208,7 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
     ...(Object.keys(sound).length ? { sound } : {}),
     ...(Object.keys(drain).length ? { drain } : {}),
     ...(Object.keys(space).length ? { space } : {}),
+    ...(Object.keys(reach).length ? { reach } : {}),
     ...(Object.keys(ceiling).length ? { ceiling } : {}),
     ...(tiles.length ? { tiles } : {}),
     ...(Object.keys(courses).length ? { courses } : {}),

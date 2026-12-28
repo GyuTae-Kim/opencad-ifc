@@ -52,6 +52,8 @@ import type { LowsFound } from './drainlow';
 import type { SpaceSet } from './spacebook';
 import type { SpaceSite, SpacesFound } from './spacejobs';
 import type { FrontBook } from './spacepicks';
+import type { ReachSet } from './reachbook';
+import type { ReachesFound, ReachSite } from './reachjobs';
 import type { Surround } from './surround';
 import type { DewsFound } from './dewjobs';
 import type { LossSet } from './lossbook';
@@ -270,6 +272,9 @@ export class Counted {
   spaceItems?: ReadonlySet<ExpressId> | undefined;
   spaceFronts?: FrontBook | undefined;
   private fronted: ReadonlySet<ExpressId> = new Set();
+  private reaching: ReachSite | null = null;
+  /** 틀에 든 닿는 범위의 규칙(122차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  reachSet?: ReachSet | undefined;
   /** 틀에 든 배수관의 물매의 값(120차)과, 창에서 고른 나가는 관. 없으면 이 브라우저에 기억해 둔 것이다 */
   drainSet?: DrainSet | undefined;
   drainPicks?: ReadonlyMap<ExpressId, boolean> | undefined;
@@ -432,6 +437,16 @@ export class Counted {
     this.fronted = new Set(ids);
     return this.spaceFronts.sides.size ? spacesOf(site, set, { items, fronts: this.spaceFronts.sides }, stopped) : stopped() ? null : first;
   }
+  /** 감지기와 스프링클러가 닿는 범위(122차)에 쓸 방과 둘레. 규칙이 바뀌어도 다시 읽지 않는다 */
+  async reachable(stopped: () => boolean): Promise<ReachSite | null> {
+    return (this.reaching ??= await (await import('./reachjobs')).reachSite(stopped, this));
+  }
+  async reaches(stopped: () => boolean): Promise<ReachesFound | null> {
+    const site = await this.reachable(stopped);
+    if (!site || stopped()) return null;
+    const [{ reachesOf }, { readReaches }] = await Promise.all([import('./reachjobs'), import('./reachbook')]);
+    return stopped() ? null : reachesOf(site, this.reachSet ?? readReaches(), stopped);
+  }
   /** 어떤 자리의 둘레에 무엇이 있는지(121차 — 가는 관과 비워 둘 자리가 함께 쓴다) */
   async around(stopped: () => boolean): Promise<Surround | null> {
     return (this.surround ??= await (await import('./surround')).surroundings(this.host, stopped, this));
@@ -484,10 +499,14 @@ export class Counted {
     const kept = this.lossRooms;
     return lossOf(this.losing, this.lossSet ?? readLoss(), therm, names ?? (kept ? { temps: keptIn(temps.rooms, kept.temps).of, changes: keptIn(changes.rooms, kept.changes).of } : { temps: temps.of, changes: changes.of }));
   }
+  /** 방마다의 테두리와 올려다본 천장(108차 — 122차부터 닿는 범위도 쓴다) */
+  async lifted(stopped: () => boolean): Promise<CeilingSite | null> {
+    return (this.lifting ??= await (await import('./ceilingjobs')).ceilingSite(this.host, stopped, this));
+  }
   /** 천장도(108차). 판의 크기만 바뀌면 다시 재지 않는다. rooms는 방마다의 판의 크기(글) */
   async ceilings(stopped: () => boolean, rooms?: ReadonlyMap<ExpressId, string>): Promise<CeilingFound | null> {
-    const [{ ceilingOf, ceilingSite, tileRooms, tilesFrom }, { readCeiling }] = await Promise.all([import('./ceilingjobs'), import('./ceilingbook')]);
-    const site = (this.lifting ??= await ceilingSite(this.host, stopped, this));
+    const [{ ceilingOf, tileRooms, tilesFrom }, { readCeiling }] = await Promise.all([import('./ceilingjobs'), import('./ceilingbook')]);
+    const site = await this.lifted(stopped);
     return site && ceilingOf(site, this.ceilingSet ?? readCeiling(), stopped, tilesFrom(rooms ?? (await tileRooms(this.host, site, this.ceilingRooms)).of, this.host.index.lengthUnit));
   }
   /** 벽 나눔도(109차). 크기와 놓는 법만 바뀌면 벽을 다시 모으지 않는다 */

@@ -5,7 +5,7 @@
  * 형상은 묶음마다 잠깐씩 쉬어 취소 메시지를 받을 틈을 둔다. 큰 파일이면 도우미 워커들과 나눠 만든다(74차 — crew.ts). 형상을 묻는 다른 것
  * (수량·간섭·견주기 등)은 이 워커 혼자 답한다.
  */
-import type { AssetList, CellColumn, CellRow, DrainFact, EditCommand, ExpressId, ExtrasPart, FireFacts, FixtureFact, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, JoineryList, ModelId, ModelIndexData, PlanSymbols, PropPath, Query, RoomList, SitePlace, StairFact, StandAxes, StandFact, TaskPlan, ThermalFacts, ToModel, Weights } from '../contracts';
+import type { AssetList, CellColumn, CellRow, ClearShape, DrainFact, EditCommand, ExpressId, ExtrasPart, FireFacts, FixtureFact, FromGeom, FromModel, GeometryBatch, IdsCandidates, IdsChecked, JoineryList, ModelId, ModelIndexData, PlanSymbols, PropPath, Query, RoomList, SitePlace, StairFact, StandAxes, StandFact, TaskPlan, ThermalFacts, ToModel, Weights } from '../contracts';
 import type { WorkerLike } from '../app/client';
 import { createStore, IfcOpenError, openIfc, unpackIfc, type IfcStore } from '../ifc/parse';
 import { buildModelIndex, colorBy, colorTargets, elementInfo, groupLists, groupMembers, invalidateModel, mapConversion, mapSet, modelUnits, planSymbols, sceneMap, schedule, search, ties, trueNorth } from '../ifc/model';
@@ -365,12 +365,12 @@ export class ModelSession {
     this.lastTransfer = undefined;
     return drainFacts(this.need().store);
   }
-  /** 비워 둘 자리에 쓸 형식과 틀의 축(121차): 처음 쓸 때 나눠 받는다 */
-  private async stands({ ids }: Extract<ExtrasQuery, { q: 'stands' }>): Promise<StandFact[] | (StandAxes | null)[]> {
-    const { standAxes, standFacts } = await import('../ifc/model/stands');
+  /** 비워 둘 자리에 쓸 형식과 틀의 축(121차)과 적힌 빈 자리(122차): 처음 쓸 때 나눠 받는다 */
+  private async stands({ ids, clear }: Extract<ExtrasQuery, { q: 'stands' }>): Promise<StandFact[] | (StandAxes | null)[] | ClearShape[]> {
+    const { clearShapes, standAxes, standFacts } = await import('../ifc/model/stands');
     this.lastTransfer = undefined;
     const { store, geom } = this.need();
-    return ids ? standAxes(store, geom, ids) : standFacts(store);
+    return !ids ? standFacts(store) : clear ? clearShapes(store, geom, ids) : standAxes(store, geom, ids);
   }
   /** 준공 인수인계 장부에 쓸 기기와 문과 창(111차): 처음 쓸 때 나눠 받는다 */
   private async assets(): Promise<AssetList> {
