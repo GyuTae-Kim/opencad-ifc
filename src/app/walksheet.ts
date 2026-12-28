@@ -42,6 +42,7 @@ export const WALK_WHY: Readonly<Record<WalkWhy, string>> = {
 };
 export const GATE_YES: Readonly<Record<GateYes, string>> = { exit: '비상구로 적힘(FireExit)', outer: '바깥 문으로 적힘(IsExternal)', shape: '형상으로 안 바깥 문', stair: '계단', picked: '직접 켬' };
 export const GATE_NO: Readonly<Record<GateNo, string>> = {
+  pane: '비상구로 적힌 창(FireExit). 켜야 나가는 데로 씁니다',
   denied: '비상구가 아니라고 적힘(FireExit)',
   yard: '안마당으로 난 문',
   upper: '드나드는 층이 아닌 층의 바깥 문',
@@ -89,6 +90,8 @@ export interface WalkCounts {
   /** 목적지마다의 까닭의 수, 쓰지 않은 바깥 문의 수 */
   gates: Partial<Record<GateYes, number>>;
   unused: number;
+  /** 비상구로 적혔지만 켜지 않은 창(120차) */
+  panes: number;
 }
 interface Line {
   r: WalkRoom;
@@ -112,7 +115,7 @@ export const roomName = ({ room: { fact } }: WalkRoom): string => [fact.number, 
 export class WalkBoard {
   readonly counts: WalkCounts;
   private readonly k: number;
-  private readonly say: (m: number) => string;
+  readonly say: (m: number) => string;
   private readonly lines: Line[];
   readonly loads: WalkLoad[];
   constructor(
@@ -132,7 +135,7 @@ export class WalkBoard {
     for (const { r } of this.lines) if (r.why) whys[r.why] = (whys[r.why] ?? 0) + 1;
     const gates: WalkCounts['gates'] = {};
     for (const g of found.gates) if (g.yes) gates[g.yes] = (gates[g.yes] ?? 0) + 1;
-    this.counts = { rooms: found.rooms.length, found: count((l) => l.r.first), whys, over: count((l) => l.over.length), tight: count((l) => l.r.tight !== undefined), lost: count((l) => l.r.lost), loose: count((l) => l.r.loose), sole: count((l) => l.r.ways === 1), stuck: count((l) => isStuck(l.r)), met: count((l) => l.r.via), gates, unused: found.gates.filter((g) => g.no && /^(upper|yard|blind|denied|roll|low)$/.test(g.no)).length,
+    this.counts = { rooms: found.rooms.length, found: count((l) => l.r.first), whys, over: count((l) => l.over.length), tight: count((l) => l.r.tight !== undefined), lost: count((l) => l.r.lost), loose: count((l) => l.r.loose), sole: count((l) => l.r.ways === 1), stuck: count((l) => isStuck(l.r)), met: count((l) => l.r.via), gates, unused: found.gates.filter((g) => g.no && /^(upper|yard|blind|denied|roll|low)$/.test(g.no)).length, panes: found.gates.filter((g) => g.no === 'pane').length,
       maybe: count((l) => l.r.maybe), thin: count((l) => this.thin(l.r).length), rolls: count((l) => l.r.first?.doors.some((d) => d.roll)), uncounted: set.people ? count((l) => this.people(l.r) === undefined) : 0, crowded: 0 };
     this.loads = set.people ? this.loaded() : [];
     this.counts.crowded = this.loads.filter((l) => l.short > 0).length;
@@ -228,6 +231,8 @@ export class WalkBoard {
       ...(this.climbs ? [uiText('밖까지의 거리는 계단을 단의 앞 끝에서 앞 끝까지 곧게 이은 길로 보고, 드나드는 층의 바깥 문까지 더한 것입니다. 나가는 데까지의 길과 다른 계단으로 갈 수 있습니다.')] : []),
       ...(used.length ? [uiText('나가는 데의 번호는 낮은 층부터 자리의 차례로 매긴 것이고, 그림에서는 테두리를 두른 글입니다. 층마다 그림 밑의 괄호는 창호표나 계단의 번호와 층입니다.')] : []),
       ...(used.length ? [`${uiText('나가는 데:')} ${by(['exit', 'outer', 'shape', 'stair', 'picked'])}`] : [uiText('나가는 데를 찾지 못했습니다.')]),
+      ...((l) => (l.length ? [`${uiText('나가는 데로 켠 비상구 창:')} ${l.map((g) => `${gateText(g)} (${uiText('창턱')} ${this.say(g.sill!)})`).join(', ')}`, uiText('창턱을 넘을 수 있는지와 사람이 나갈 만큼 열리는지는 보지 않았습니다.')] : []))(used.filter((g) => g.sill !== undefined)),
+      ...(c.panes ? [uiText(`비상구로 적힌 창 ${n(c.panes)}개는 나가는 데로 세지 않았습니다.`)] : []),
       ...(c.unused ? [uiText(`나가는 데로 쓰지 않은 문과 계단 ${n(c.unused)}개: 밖으로 나갈 수 있는지 파일과 형상으로 알 수 없거나, 비상구가 아니라고 적혀 있습니다.`)] : []),
       uiText('문이 잠기는지와 문 밖에 디딜 바닥이 있는지는 보지 않았습니다. 잠기는 문은 「나가는 문과 계단」에서 끄고, 문 밖의 바닥은 「떨어질 수 있는 가장자리」에서 봅니다.'),
       ...(found.low.length ? [`${uiText('머리가 1.5 m보다 낮거나 바닥에서 0.25 m 넘게 떠 있어 지나지 않은 안의 문:')} ${found.low.map((l) => [l.mark, l.floor && `(${l.floor})`].filter(Boolean).join(' ')).join(', ')}`] : []),

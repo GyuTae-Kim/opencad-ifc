@@ -16,6 +16,9 @@ export const AIR_UNITS: Readonly<Record<Air, string>> = { inT: '°C', inH: '%', 
 export interface DewSet extends Partial<Record<Air, number[]>> {
   mu?: Record<string, number>;
   sd?: Record<string, number>;
+  /** 창과 문과 유리벽의 번호마다 유리(문이면 문짝)와 틀의 열관류율(120차 — W/(m²·K)). 온 창의 값은 열관류율 표의 것이다 */
+  pane?: Record<string, number>;
+  rim?: Record<string, number>;
   /** 바람이 지나지 않는 공기층의 sd(m) */
   gap?: number;
 }
@@ -55,9 +58,9 @@ const table = (x: unknown): Record<string, number> | undefined => ((l) => (l.len
 /** 읽은 것에서. 꼴이 아닌 것은 버린다 */
 export function dewSetOf(x: unknown): DewSet {
   const f = (x ?? {}) as Record<string, unknown>;
-  const [mu, sd] = [table(f.mu), table(f.sd)];
+  const [mu, sd, pane, rim] = [table(f.mu), table(f.sd), table(f.pane), table(f.rim)];
   const airs = AIRS.flatMap((k) => ((l) => (Array.isArray(l) && (l.length === 1 || l.length === 12) && l.every((v) => real(v) && fits(k, v)) ? [[k, l as number[]] as const] : []))(f[k]));
-  return { ...Object.fromEntries(airs), ...(mu ? { mu } : {}), ...(sd ? { sd } : {}), ...(real(f.gap) && f.gap > 0 ? { gap: f.gap } : {}) };
+  return { ...Object.fromEntries(airs), ...(mu ? { mu } : {}), ...(sd ? { sd } : {}), ...(pane ? { pane } : {}), ...(rim ? { rim } : {}), ...(real(f.gap) && f.gap > 0 ? { gap: f.gap } : {}) };
 }
 export function readDew(): DewSet {
   try {

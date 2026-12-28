@@ -97,6 +97,7 @@ export function walksText({ counts: c }: WalkBoard, found: WalksFound, far: read
     ...(c.rolls ? [`방 ${n(c.rolls)}개의 길은 말아 올리는 문(셔터)을 지납니다. 닫히는 셔터면 길이 아닙니다.`] : []),
     ...(found.low.length ? [`안의 문 ${n(found.low.length)}개는 머리가 1.5 m보다 낮거나 바닥에서 떠 있어 지나지 않았습니다.`] : []),
     ...(c.loose ? [`방 ${n(c.loose)}개의 길은 방으로 적히지 않은 바닥을 지납니다.`] : []),
+    ...(c.panes ? [`비상구로 적힌 창 ${n(c.panes)}개는 나가는 데로 세지 않았습니다. 「나가는 문과 계단」에서 켤 수 있습니다.`] : []),
     ...(c.unused ? [`문과 계단 ${n(c.unused)}개는 나가는 데인지 알 수 없거나 아니라고 적혀 있어 쓰지 않았습니다. 「나가는 문과 계단」에서 켤 수 있습니다.`] : []),
     ...(found.blind ? [`계단 ${n(found.blind)}개는 형상에서 단을 읽지 못해 나가는 데로 쓰지 못했습니다.`] : []),
     ...(found.failed.length ? [`바닥의 도형을 셈하지 못한 층: ${found.failed.join(' · ')}`] : []),
@@ -234,7 +235,7 @@ function walkPanel(book: ExitBook, first: { found: WalksFound; board: WalkBoard 
       told.textContent = kept ? '' : '켜고 끈 것을 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.';
       void again();
     });
-    return h('label', { class: 'inline' }, box, data([gateText(g), g.name].filter(Boolean).join(' · ')), ' ', h('span', { class: 'sub' }, g.yes ? GATE_YES[g.yes] : GATE_NO[g.no!]));
+    return h('label', { class: 'inline' }, box, data([gateText(g), g.name].filter(Boolean).join(' · ')), ' ', h('span', { class: 'sub' }, g.yes ? GATE_YES[g.yes] : GATE_NO[g.no!]), ...(g.sill === undefined ? [] : [h('span', { class: 'sub' }, ' · ', '창턱', ' ', data(now.board.say(g.sill)))]));
   };
   const rank = (r: WalkRoom): number => (overOf(r, set).length ? 0 : r.why ? 1 : 2);
   const roomRow = (r: WalkRoom): HTMLElement => {
@@ -287,7 +288,7 @@ export function saveWalks(app: BoardApp): void {
     find: async (host, stopped, counted) => {
       const site = await counted.walks(stopped);
       if (!site) return { why: MUTE };
-      const book = await ExitBook.open(host, [...site.doors, ...site.stairs].map((x) => x.id));
+      const book = await ExitBook.open(host, [...site.doors, ...site.panes, ...site.stairs].map((x) => x.id));
       // 구획은 고르기를 바꿔도 그대로다: 한 번만 짓는다
       const fires = await fireDoorsIn(host, counted, stopped);
       const solve = async (set: WalkSet) => {

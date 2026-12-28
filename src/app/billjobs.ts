@@ -192,8 +192,9 @@ export function* handOver(list: readonly Solid[], turn: Turn = byNumber): Paced<
     const wall = list[m]!.rank === RANK.wall;
     let [mate, best] = [-1, -1];
     for (const h of others) if ((wall ? list[h]!.rank < RANK.wall : before(h, m)) && (best < 0 || before(h, best))) best = h;
-    // 벽끼리의 것이 먼저다: 벽 종류표가 이미 뺀 자리를 다른 것에게 다시 넘기지 않는다
-    if (wall) for (const h of others) if (ways[m]?.has(h) && (mate < 0 || turn(list[h]!.id, list[mate]!.id) < 0)) mate = h;
+    // 벽끼리의 것이 먼저다: 벽 종류표가 이미 뺀 자리를 다른 것에게 다시 넘기지 않는다. 벽 둘이 함께 든 자리면 넓이까지 뺀 벽이 앞선다(120차 — 두께의 일부만 겹친 벽의 것으로 적으면 구조 속에서 같은 넓이를 두 번 뺐다)
+    const deep = (h: number): number => Number(list[m]!.to?.get(list[h]!.id) === true);
+    if (wall) for (const h of others) if (ways[m]?.has(h) && (mate < 0 || deep(h) > deep(mate) || (deep(h) === deep(mate) && turn(list[h]!.id, list[mate]!.id) < 0))) mate = h;
     return mate < 0 ? best : mate + list.length * (best + 1);
   };
   const g = lapVolumes(list.length, boxesOf(list), function* (i): Generator<void, Body> {

@@ -245,6 +245,33 @@ it('마당의 바닥판이 1층 바닥과 이어져 있어도, 외곽선의 밖�
   }
 });
 
+it('비상구로 적힌 창은 목록에 두되 나가는 데로 저절로 세지 않고, 켜면 거기까지의 거리를 낸다. 드나드는 층을 창으로 정하지 않는다(120차)', async () => {
+  // 1층의 바깥 문은 없고 창 셋: 비상구로 적힌 것, 아니라고 적힌 것, 적히지 않은 것. 2층에는 비상구로 적힌 창 하나
+  const WIN = (more: Partial<Hole>): Hole => OUT({ win: {}, outer: true, z: 900, h: 1200, ...more });
+  const [low, high] = [plot(0, { holes: [WIN({ exit: true }), WIN({ at: [7000, 0], exit: false }), WIN({ at: [2000, 0] })] }), plot(0, { holes: [WIN({ exit: true, z: 600 })] })];
+  const o = await opened(walkIfc([{ name: '1층', z: 0, ...low }, { name: '2층', z: 3000, rooms: high.rooms!.map((r) => ({ ...r, no: `2${r.no}` })), things: high.things! }], { unit: 'ft' }));
+  try {
+    const host: CutHost = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
+    const site = (await new Counted(host).walks(() => false))!;
+    const told = (f: WalksFound): string[] => f.rooms.map((r) => `${r.room.fact.number} ${r.first ? Math.round(r.first.long * 1e3) : r.why}`);
+    const found = toEnd(walkOut(site, none));
+    const panes = found.gates.filter((g) => g.no === 'pane');
+    expect([site.doors.length, panes.map((g) => [g.floor, Math.round(g.sill! * 1e3), Math.round(g.wide! * 1e3)]), told(found), found.low]).toEqual([2, [['1층', 900, 1000], ['2층', 600, 1000]], ['001 cut', '002 cut', '2001 cut', '2002 cut'], []]);
+    // 켠 층만 이어진다. 먼 거리는 같은 자리의 문과 같다: 오른쪽 방 √(3900² + 5800²) + 100
+    const up = toEnd(walkOut(site, { ...none, picked: new Map([[panes[1]!.id, true]]) }));
+    const right = Math.round(H(3900, 5800) + 100);
+    expect([told(up).map((t, i) => (i === 3 ? t : t.split(' ')[1] === 'cut')), up.gates.find((g) => g.id === panes[1]!.id)]).toEqual([[true, true, false, `2002 ${right}`], expect.objectContaining({ yes: 'picked', nth: 1 })]);
+    const made = walksMade(up, o.index.lengthUnit, {});
+    if ('why' in made) throw new Error(made.why);
+    expect([made.board.counts.panes, made.board.counts.unused, made.notes.some((n) => n.startsWith('비상구로 적힌 창 1개'))]).toEqual([1, 0, true]);
+    // 창의 높이 1200을 낮은 문으로 말하지 않는다. 창턱을 넘는 것은 표에 적는다
+    const pages = (await drive(made.board.lay(WALK_PEN, { w: made.board.width(WALK_PEN), h: Infinity }), () => false))!;
+    expect([up.rooms[3]!.first!.doors.map((d) => [d.id === panes[1]!.id, d.low]), made.board.csv().some((r) => /1\.8 m보다 낮은 문/.test(r.join('|'))), pages.flatMap((p) => p.signs!.flatMap((g) => g.texts.map((t) => t.text))).filter((t) => /창턱/.test(t)).length]).toEqual([[[true, undefined]], false, 2]);
+  } finally {
+    o.c.dispose();
+  }
+});
+
 describe('지나갈 수 없는 문과 형상이 없는 벽, 방의 사람 수(119차)', () => {
   let o: Opened;
   let host: CutHost;

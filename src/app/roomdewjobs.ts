@@ -6,14 +6,15 @@
  * - 표면 열저항: 방 쪽은 두 쪽 다 안쪽의 값이다. 바닥판은 그때 열이 가는 쪽(위로 0.10 · 아래로 0.17 따위 — 넣은 값)을 달마다 고른다. 땅에 닿은 쪽은 넣은 값이 없으면 0이다
  * - 부위에 넣은 열관류율이 있으면 겉은 그것으로 본다. 켜를 모르는 벽은 파일에 적힌 열관류율이 있으면 그것으로 겉만 본다
  * - 온도를 셈할 방(「=」): 둘레의 면과 창과 문, ψ를 넣은 이음, 넣은 환기로 드나드는 열이 0이 되는 온도다. 그런 방끼리 닿아 있으면 함께 푼다. 둘레에 열관류율을 모르는 면이나 벽 없이 트인 면이나 방으로 적히지 않은 데에 닿은 면이 하나라도 있으면 모르는 것이다
- * - 땅의 습도를 넣지 않으면 땅에 닿은 면은 겉만 본다. 이음은 온도 계수 f를 넣은 것만, 겉만 본다. 창과 문과 유리벽은 넓이만 말한다
+ * - 땅의 습도를 넣지 않으면 땅에 닿은 면은 겉만 본다. 이음은 온도 계수 f를 넣은 것만, 겉만 본다
+ * - 창과 문과 유리벽은 열관류율을 아는 것만, 겉만 본다(120차 — dewpanes.ts). 값이 없는 것은 넓이만 말한다
  * - 굽은 벽은 켜를 쌓는 쪽을 한 자리에서만 알아, 앞뒤로 같은 켜가 아니면 속을 모른다고 한다
  * - 일의 양: 방의 면의 수 × 달. 온도를 셈할 방의 수의 세제곱
  */
 import type { ExpressId } from '../contracts';
 import type { CutHost } from './cutjobs';
 import type { Climate, DewSet } from './dewbook';
-import { dewPoint, satOf } from './dewgauge';
+import { type Face, faceOf, type PaneKind, paneKinds, type PanePart, panesOf, type PaneWhat } from './dewpanes';
 import { type DewSolved, even, type Lack, skinOf, solveDew, studsIn } from './dewjobs';
 import { AIR_HEAT } from './lossbook';
 import type { LossPlace } from './lossgauge';
@@ -22,18 +23,22 @@ import { airFor, type RoomAir, type RoomDewSet } from './roomdewbook';
 import { type Film, plainStuff, type Layer, type Seam, SEAMS, solve, type ThermSet } from './thermbook';
 import { uiText } from './screen';
 
-/** 모르는 까닭: 결로 보기의 것에, 방의 조건 · 밖의 조건 · 땅의 온도 · 땅의 습도 · 셈하지 못한 방의 온도를 더한 것 */
-export type RoomLack = Lack | 'room' | 'out' | 'earth' | 'soil' | 'calc';
+/** 모르는 까닭: 결로 보기의 것에, 방의 조건 · 밖의 조건 · 땅의 온도 · 땅의 습도 · 셈하지 못한 방의 온도 · 창과 문의 열관류율을 더한 것 */
+export type RoomLack = Lack | 'room' | 'out' | 'earth' | 'soil' | 'calc' | 'value';
 export interface RoomWhy {
   why: RoomLack;
   names: string[];
 }
-export type RoomPart = 'wall' | 'ceil' | 'floor' | Seam;
+export type RoomPart = 'wall' | 'ceil' | 'floor' | Seam | PanePart;
 /** 방 하나의 면 한 갈래 */
 export interface RoomSide {
   /** parts.rooms의 차례 */
   room: number;
   part: RoomPart;
+  /** 창과 문과 유리벽이면 온 것인지 유리인지 틀인지 */
+  what?: PaneWhat;
+  /** 그 열관류율(W/(m²·K)) */
+  u?: number;
   to: 'air' | 'ground' | 'room';
   other?: number;
   /** 맞은쪽에서 이 방으로 놓은 부재들의 번호와 켜들. 켜를 모르면 null */
@@ -47,7 +52,7 @@ export interface RoomSide {
   lacks: RoomWhy[];
   deep: RoomWhy[];
   /** 때마다의 겉의 온도와 방의 이슬점, 맺히는 때들, 가장 가까운(또는 가장 많이 넘은) 때 */
-  face?: { t: number[]; dew: number[]; wet: number[]; worst: number };
+  face?: Face;
   solved?: DewSolved;
 }
 /** 온도를 셈한 방 */
@@ -66,7 +71,9 @@ export interface RoomDewFound {
   airs: { row?: RoomAir; t?: number[]; h?: number[] }[];
   floats: RoomFloat[];
   sides: RoomSide[];
-  /** 보지 않은 면의 넓이: 창과 문과 유리벽 · 벽 없이 트인 데 · 방으로 적히지 않은 데 */
+  /** 방에 닿은 창과 문과 유리벽의 번호들(값을 넣지 않은 것까지) */
+  lights: PaneKind[];
+  /** 보지 않은 면의 넓이: 값을 넣지 않은 창과 문과 유리벽 · 벽 없이 트인 데 · 방으로 적히지 않은 데 */
   left: { room: number; hole: number; open: number; blank: number }[];
   /** 값을 넣지 않아 보지 않은 이음의 길이 */
   unset: { seam: Seam; long: number }[];
@@ -101,13 +108,22 @@ interface Raw extends Omit<RoomSide, 'lacks' | 'deep'> {
   odd: Set<Lack>;
   told?: number;
 }
-export function roomSides(host: Pick<CutHost, 'tree' | 'over' | 'index'>, parts: LossParts): { sides: Raw[]; left: RoomDewFound['left'] } {
-  const { rooms, rows: skins, therm: base, parts: { pieces, said } } = parts;
+/** 방 하나의 창이나 문의 한 번호. told는 파일에 적힌 열관류율, flat이면 천장에 난 것 */
+interface Light extends Pick<RoomSide, 'room' | 'to' | 'other' | 'area' | 'ids' | 'places'> {
+  part: PanePart;
+  mark: string;
+  told?: number;
+  flat: boolean;
+}
+export function roomSides(host: Pick<CutHost, 'tree' | 'over' | 'index'>, parts: LossParts): { sides: Raw[]; panes: Light[]; left: RoomDewFound['left'] } {
+  const { rooms, colds, rows: skins, therm: base, parts: { pieces, holes, said } } = parts;
+  const panes: Light[] = [];
   const framed = studsIn(host);
   const sides: Raw[] = [];
   const left: RoomDewFound['left'] = [];
   rooms.forEach(({ shape }, room) => {
     const by = new Map<string, Raw>();
+    const lights = new Map<string, Light>();
     const gone = { room, hole: 0, open: 0, blank: 0 };
     left.push(gone);
     for (const f of shape.faces) {
@@ -117,7 +133,22 @@ export function roomSides(host: Pick<CutHost, 'tree' | 'over' | 'index'>, parts:
         continue;
       }
       const kind = f.to === 'skin' ? base.rows[skins[f.skin]!]!.kind : undefined;
-      if (f.to === 'hole' || kind?.part === 'glass' || !('stack' in f) || !f.stack || !f.place) {
+      if (f.to === 'hole' || kind?.part === 'glass') {
+        const h = f.to === 'hole' ? holes[f.hole]! : undefined;
+        const cold = f.to === 'hole' ? (f.room === undefined ? colds[f.hole]! : 'cool') : kind!.cold;
+        const [mark, part] = h ? [h.mark, h.door ? ('door' as const) : ('window' as const)] : [kind!.key, 'glass' as const];
+        const told = h ? said.get(h.id)?.u : kind!.told.length === 1 ? kind!.told[0] : undefined;
+        const to = f.to === 'hole' && f.room !== undefined ? 'room' : cold === 'ground' ? 'ground' : 'air';
+        const other = f.to === 'hole' ? f.room : undefined;
+        const key = [part, to, other ?? '', mark, told ?? '', f.way].join(' ');
+        const own = lights.get(key) ?? { room, part, to, ...(other === undefined ? {} : { other }), mark, ...(told === undefined ? {} : { told }), flat: f.way !== 'wall', area: 0, ids: [], places: [] };
+        lights.set(key, own);
+        own.area += f.area;
+        if (f.place) own.places.push(f.place);
+        for (const id of h ? [h.id] : kind!.ids) if (!own.ids.includes(id)) own.ids.push(id);
+        continue;
+      }
+      if (!('stack' in f) || !f.stack || !f.place) {
         gone.hole += f.area;
         continue;
       }
@@ -158,14 +189,15 @@ export function roomSides(host: Pick<CutHost, 'tree' | 'over' | 'index'>, parts:
       for (const x of bodies) if (!own.ids.includes(pieces[x]!.id)) own.ids.push(pieces[x]!.id);
     }
     sides.push(...by.values());
+    panes.push(...lights.values());
   });
-  return { sides, left };
+  return { sides, panes, left };
 }
 
 /** 넣은 값으로 셈한다 */
 export function roomDewsOf(host: Pick<CutHost, 'tree' | 'over' | 'index'>, parts: LossParts, set: RoomDewSet, dew: DewSet, therm: ThermSet): RoomDewFound {
   const { rooms, colds, rows: skins, therm: base, parts: { holes, known, damp, said } } = parts;
-  const { sides: raw, left } = roomSides(host, parts);
+  const { sides: raw, panes, left } = roomSides(host, parts);
   const titles = rooms.map((r) => r.title || `#${r.room.id}`);
   const airs: RoomDewFound['airs'] = rooms.map(({ room }) => ((row) => (row ? { row } : {}))(airFor(set.rooms, { number: room.fact.number, name: room.fact.name })));
   const { outT, outH } = dew;
@@ -288,24 +320,29 @@ export function roomDewsOf(host: Pick<CutHost, 'tree' | 'over' | 'index'>, parts
   }
 
   // ───────── 면마다 ─────────
-  const sides = raw.map(({ odd: _, told: __, ...s }, k): RoomSide => {
-    const { r, u, lacks, deep, sheets } = bare[k]!;
-    const own = airs[s.room]!;
-    const far = s.to === 'room' ? airs[s.other!]! : undefined;
+  /** 두 쪽의 온도를 모르는 까닭들 */
+  const airLacks = (s: Pick<RoomSide, 'room' | 'to' | 'other'>): RoomWhy[] => {
     const none: RoomWhy[] = [];
     const lack = (why: RoomLack, name = ''): void => {
       const was = none.find((x) => x.why === why);
       if (was) was.names.includes(name) || was.names.push(name);
       else none.push({ why, names: name ? [name] : [] });
     };
-    for (const [a, i] of [[own, s.room], ...(far ? [[far, s.other!]] : [])] as [typeof own, number][]) if (!a.row) lack('room', titles[i]);
-    else if (!a.t) lack('calc', titles[i]);
+    for (const i of [s.room, ...(s.to === 'room' ? [s.other!] : [])]) if (!airs[i]!.row) lack('room', titles[i]);
+    else if (!airs[i]!.t) lack('calc', titles[i]);
     if (s.to === 'air' && !outT) lack('out');
     if (s.to === 'ground' && !set.earthT) lack('earth');
+    return none;
+  };
+  const farAt = (s: Pick<RoomSide, 'to' | 'other'>, m: number): number => (s.to === 'air' ? at(outT!, m) : s.to === 'ground' ? at(set.earthT!, m) : airs[s.other!]!.t![m]!);
+  const sides = raw.map(({ odd: _, told: __, ...s }, k): RoomSide => {
+    const { r, u, lacks, deep, sheets } = bare[k]!;
+    const own = airs[s.room]!;
+    const none = airLacks(s);
     const soil: RoomWhy[] = s.to === 'ground' && !set.earthH ? [{ why: 'soil', names: [] }] : s.to === 'air' && !outH && outT ? [{ why: 'out', names: [] }] : [];
     const side: RoomSide = { ...s, lacks: [...lacks, ...none], deep: [...deep, ...none, ...soil] };
     if (none.length) return side;
-    const te = times.map((m) => (s.to === 'air' ? at(outT!, m) : s.to === 'ground' ? at(set.earthT!, m) : far!.t![m]!));
+    const te = times.map((m) => farAt(s, m));
     const films = times.map((m) => skinsAt(s, own.t![m]!, te[m]!));
     const missing = films.find((f): f is Film => typeof f === 'string');
     if (missing !== undefined) return ((why) => ({ ...side, lacks: [...side.lacks, why], deep: [...side.deep, why] }))({ why: 'film' as const, names: [missing] });
@@ -314,12 +351,30 @@ export function roomDewsOf(host: Pick<CutHost, 'tree' | 'over' | 'index'>, parts
       side.face = faceOf(t, own.t!, own.h!);
     }
     if (!side.deep.length) {
-      const he = (m: number): number => (s.to === 'air' ? at(outH!, m) / 100 : s.to === 'ground' ? at(set.earthH!, m) / 100 : far!.h![m]!);
+      const he = (m: number): number => (s.to === 'air' ? at(outH!, m) / 100 : s.to === 'ground' ? at(set.earthH!, m) / 100 : airs[s.other!]!.h![m]!);
       const list = times.map((m): Climate => ({ ti: own.t![m]!, hi: own.h![m]!, te: te[m]!, he: he(m), films: films[m] as [number, number] }));
       side.solved = solveDew({ sheets, rse: 0, rsi: 0 }, { list, monthly });
     }
     return side;
   });
+  // 창과 문과 유리벽: 열관류율을 아는 것만, 겉만
+  for (const { mark, told, flat, ...p } of panes) {
+    const { u: whole } = solve(null, { key: mark, part: p.part, cold: p.to === 'room' ? 'cool' : p.to }, therm, known, told);
+    const list = panesOf(dew, { part: p.part, mark }, whole);
+    if (!list.length) left[p.room]!.hole += p.area;
+    const none = list.length ? airLacks(p) : [];
+    for (const { what, u } of list) {
+      const own = airs[p.room]!;
+      const side: RoomSide = { ...p, what, ...(u === undefined ? {} : { u }), name: mark, layers: null, lacks: [...(u === undefined ? [{ why: 'value' as const, names: [] }] : []), ...none], deep: [] };
+      sides.push(side);
+      if (side.lacks.length) continue;
+      const te = times.map((m) => farAt(p, m));
+      const films = times.map((m) => skinsAt({ part: flat ? 'ceil' : 'wall', to: p.to }, own.t![m]!, te[m]!));
+      const missing = films.find((f): f is Film => typeof f === 'string');
+      if (missing !== undefined) side.lacks.push({ why: 'film', names: [missing] });
+      else side.face = faceOf(times.map((m) => own.t![m]! - (own.t![m]! - te[m]!) * (films[m] as [number, number])[1] * u!), own.t!, own.h!);
+    }
+  }
   // 이음: 온도 계수를 넣은 것만
   const unset = new Map<Seam, number>();
   rooms.forEach(({ shape }, room) => {
@@ -338,13 +393,5 @@ export function roomDewsOf(host: Pick<CutHost, 'tree' | 'over' | 'index'>, parts
       sides.push({ room, part: seam, to: 'air', name: '', layers: null, area: long, ids: [], places: [], lacks, deep: [], ...(lacks.length ? {} : { face: faceOf(times.map((m) => ((te) => te + f * (own.t![m]! - te))(at(outT!, m))), own.t!, own.h!) }) });
     }
   });
-  return { parts, set, dew, therm, monthly, airs, floats, sides, left, unset: SEAMS.flatMap((seam) => ((long) => (long ? [{ seam, long }] : []))(unset.get(seam))) };
-}
-
-/** 겉의 온도와 방의 온도 · 습도에서 */
-function faceOf(t: number[], ti: readonly number[], hi: readonly number[]): NonNullable<RoomSide['face']> {
-  const dew = t.map((_, m) => dewPoint(hi[m]! * satOf(ti[m]!)));
-  // 끝자리만 넘은 것은 맺힌 것이 아니다(결로 보기와 같은 허용)
-  const wet = t.flatMap((v, m) => (hi[m]! * satOf(ti[m]!) > satOf(v) * (1 + 1e-9) ? [m] : []));
-  return { t, dew, wet, worst: t.reduce((w, v, m) => (dew[m]! - v > dew[w]! - t[w]! ? m : w), 0) };
+  return { parts, set, dew, therm, monthly, airs, floats, sides, lights: paneKinds(panes), left, unset: SEAMS.flatMap((seam) => ((long) => (long ? [{ seam, long }] : []))(unset.get(seam))) };
 }

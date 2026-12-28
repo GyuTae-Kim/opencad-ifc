@@ -1994,17 +1994,18 @@ export class IfcApp {
     b.right.addEventListener('click', () => this.togglePanel('right'));
     b.theme.addEventListener('click', () => this.toggleTheme());
     b.more.addEventListener('click', () => {
+      const none = !this.index;
       const noCut = [null, 'plan'].includes(sectionKind(this.viewer?.sections ?? []));
       const t = this.hints;
-      const board = (label: string, which: import('./boards').BoardName) => ({ label, title: t?.BOARD_HINTS[which], run: () => void this.saveBoard(which), disabled: !this.index });
+      const board = (label: string, which: import('./boards').BoardName) => ({ label, title: t?.BOARD_HINTS[which], run: () => void this.saveBoard(which), disabled: none });
       const flip = (label: string, key: 'dxfLayers' | 'dxfDims' | 'dxfInside' | 'dxfMarks' | 'dxfWalls' | 'dxfFrames' | 'dxfDecks' | 'dxfStairs' | 'dxfInteriors' | 'dxfWays') => ({ label, title: t?.FLIP_HINTS[key], toggle: () => this[key], run: () => void (this[key] = !this[key]) });
       openMenu(
         b.more,
         [
           { label: '파일 열기', key: 'Ctrl+O', run: () => this.chooseFile() },
           // 형상을 다 만든 뒤에(단면의 범위와 자리를 첫 모형과 견준다)
-          { label: '다른 IFC 겹쳐 보기', title: t?.OVERLAY_HINT, run: () => this.chooseOver(), disabled: !this.index || !!this.client.openReq },
-          { label: '저장', key: 'Ctrl+S', run: () => void this.save(), disabled: !this.index },
+          { label: '다른 IFC 겹쳐 보기', title: t?.OVERLAY_HINT, run: () => this.chooseOver(), disabled: none || !!this.client.openReq },
+          { label: '저장', key: 'Ctrl+S', run: () => void this.save(), disabled: none },
           ...(this.overlay?.merging().length ? [{ label: '겹친 파일과 합쳐 IFC로 저장', run: () => void this.saveMerged() }] : []),
           { label: '화면 그림 저장(PNG)', run: () => void this.saveImage(), disabled: !this.viewer },
           ...(this.docName ? [{ label: '공유용 HTML로 저장', title: t?.SHARE_HINT, run: () => void this.saveShareHtml() }] : []),
@@ -2034,6 +2035,7 @@ export class IfcApp {
           board('방마다의 결로 보기(PDF·DXF·CSV·XLSX)', 'roomdews'),
           board('방과 방 사이의 소리(PDF·DXF·CSV·XLSX)', 'sounds'),
           board('물매와 고이는 자리(PDF·DXF·CSV·XLSX)', 'rains'),
+          board('배수관의 물매와 고이는 자리(PDF·DXF·CSV·XLSX)', 'drains'),
           board('떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)', 'falls'),
           board('바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)', 'wheels'),
           board('방마다의 열손실 저장(PDF·DXF·CSV)', 'losses'),
@@ -2048,7 +2050,7 @@ export class IfcApp {
           board('나가는 길 점검(PDF·DXF·CSV)', 'walks'),
           board('설계 점검표 저장(PDF·DXF·CSV)', 'checks'),
           board('속성 표 내고 넣기(XLSX·CSV)', 'cells'),
-          { label: '도면 묶음 저장(PDF·DXF)', title: t?.SET_HINT, run: () => void this.savePlanDxf('set'), disabled: !this.index },
+          { label: '도면 묶음 저장(PDF·DXF)', title: t?.SET_HINT, run: () => void this.savePlanDxf('set'), disabled: none },
           flip('DXF에 켜 나눠 그리기', 'dxfLayers'),
           flip('DXF에 치수 넣기', 'dxfDims'),
           flip('DXF에 방 안 치수 넣기', 'dxfInside'),
@@ -2084,7 +2086,7 @@ export class IfcApp {
       { label: '단면 X', checked: kind === 'x', run: () => this.sectionAxis('x') },
       { label: '단면 Y', checked: kind === 'y', run: () => this.sectionAxis('y') },
       { label: '단면 Z(수평)', checked: kind === 'z', run: () => this.sectionAxis('z') },
-      { label: '고른 면에 나란한 단면', title: '3D 보기에서 누른 면과 나란하게 자릅니다. 기운 지붕면도 됩니다', checked: kind === 'face', run: () => this.cutWith((c) => c.face()), disabled: !this.pressed },
+      { label: '고른 면에 나란한 단면', title: this.hints?.FACE_HINT, checked: kind === 'face', run: () => this.cutWith((c) => c.face()), disabled: !this.pressed },
       { label: '섹션 박스(고른 것 둘레)', checked: kind === 'box', run: () => this.sectionBox() },
       'sep',
       { label: '단면 끄기', run: () => this.clearSection(), disabled: !all.length },

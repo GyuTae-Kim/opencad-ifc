@@ -455,7 +455,7 @@ export function* solveAt(floors: readonly Floor[], { goals, usable, links, climb
     for (const { spot: s } of steps) {
       const own = spots[s]!;
       // 문과 낮은 계단의 속이 아닌 토막에서. 문 앞에서 띄운 자리까지도 바닥이다
-      if (own.door !== undefined) ((d) => doors.push({ id: d.id, mark: d.mark, w: d.w, ...((h) => (h > 0.05 && h < 1.8 - 1e-3 ? { low: h } : {}))(headOver(d, d.z)), ...(d.roll ? { roll: true as const } : {}) }))(net.doors[own.door]!.door);
+      if (own.door !== undefined) ((d) => doors.push({ id: d.id, mark: d.mark, w: d.w, ...((h) => (!d.pane && h > 0.05 && h < 1.8 - 1e-3 ? { low: h } : {}))(headOver(d, d.z)), ...(d.roll ? { roll: true as const } : {}) }))(net.doors[own.door]!.door);
       else if (from.door === undefined && (own.area >= 0 || from.area >= 0) && gap(from.at, own.at) > 1e-6) {
         const key = last * spots.length + s;
         const leg = (last < 0 ? undefined : legs.get(key)) ?? (yield* legOf(decks[own.area >= 0 ? own.area : from.area]!, from.at, own.at));

@@ -46,6 +46,8 @@ import type { CeilingFound, CeilingSite } from './ceilingjobs';
 import type { CourseSet } from './coursebook';
 import type { CoursesFound, CourseSite } from './coursejobs';
 import type { DewSet } from './dewbook';
+import type { DrainSet } from './drainbook';
+import type { DrainFit, DrainsFound } from './drainjobs';
 import type { DewsFound } from './dewjobs';
 import type { LossSet } from './lossbook';
 import type { LossFound, LossParts } from './lossjobs';
@@ -254,6 +256,10 @@ export class Counted {
   private raining: RainsFound | null = null;
   /** 틀에 든 물매와 고이는 자리의 값(114차). 없으면 이 브라우저에 기억해 둔 것이다 */
   rainSet?: RainSet | undefined;
+  private draining: DrainFit | null = null;
+  /** 틀에 든 배수관의 물매의 값(120차)과, 창에서 고른 나가는 관. 없으면 이 브라우저에 기억해 둔 것이다 */
+  drainSet?: DrainSet | undefined;
+  drainPicks?: ReadonlyMap<ExpressId, boolean> | undefined;
   private falling: { key: string; found: FallsFound } | null = null;
   private edging: FallSite | null = null;
   private wheeling: { key: string; found: WheelsFound } | null = null;
@@ -321,7 +327,7 @@ export class Counted {
     if (!site) return null;
     const [{ walkOut }, { askOf, ExitBook, readWalk }] = await Promise.all([import('./walkjobs'), import('./walkbook')]);
     const set = this.walkSet ?? readWalk();
-    const book = await ExitBook.open(this.host, [...site.doors, ...site.stairs].map((x) => x.id));
+    const book = await ExitBook.open(this.host, [...site.doors, ...site.panes, ...site.stairs].map((x) => x.id));
     const ask = askOf(set, book);
     const key = JSON.stringify([set, [...ask.picked]]);
     if (this.walked?.key === key) return this.walked;
@@ -366,6 +372,17 @@ export class Counted {
     if (was && was.set.gap === set.gap && was.set.rooms === set.rooms) return (this.raining = { ...was, set });
     const found = await rainsIn(this.host, stopped, this, set);
     return found && (this.raining = found);
+  }
+  /** 배수관의 물매에 쓸 관과 이음(120차). 계통과 값과 나가는 관이 바뀌어도 다시 읽지 않는다 */
+  async drainage(stopped: () => boolean): Promise<DrainFit | null> {
+    return (this.draining ??= await (await import('./drainjobs')).drainSite(this.host, stopped));
+  }
+  async drains(stopped: () => boolean): Promise<DrainsFound | null> {
+    const site = await this.drainage(stopped);
+    if (!site || stopped()) return null;
+    const [{ drainsOf }, { OUTFALLS, readDrains }, { ExitBook }] = await Promise.all([import('./drainjobs'), import('./drainbook'), import('./walkbook')]);
+    const picked = this.drainPicks ?? (await ExitBook.open(this.host, site.tubes.map((t) => t.id), OUTFALLS)).picked;
+    return stopped() ? null : drainsOf(site, this.drainSet ?? readDrains(), picked);
   }
   /** 떨어질 수 있는 가장자리(115차). 값만 바뀌면 다시 모으지 않는다 */
   async falls(stopped: () => boolean): Promise<FallsFound | null> {

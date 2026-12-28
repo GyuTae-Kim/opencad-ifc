@@ -9,6 +9,8 @@ export const OVERLAY_HINT = '연 모형 위에 다른 IFC 파일을 보기만으
 export const PLAN_DXF_HINT = '층 평면 보기의 절단 높이(층 바닥 + 1.2 m)에서 보이는 요소를 자른 단면선과 해치, 그 아래로 보이는 모서리, 문 열림, 계단 오름 화살표, 위쪽의 보·지붕(파선), 방의 번호·이름·면적을 IFC 클래스별 도면층의 DXF로 저장합니다. 층 목록에서 「평면」을 켜면 쓸 수 있습니다.';
 /** 「단면 DXF로 저장」 곁 안내(툴팁, 18차). 쓸 수 있는 때(축 단면·섹션 박스)와 섹션 박스는 고른 면 하나에서 상자 안만 그린다는 것까지 */
 export const SECTION_DXF_HINT = '단면 메뉴의 단면이나 섹션 박스가 켜졌을 때 보이는 요소를 그 단면에서 자른 단면선과 해치, 그 너머로 보이는 모서리, 방의 번호·이름을 IFC 클래스별 도면층의 DXF로 저장합니다. 섹션 박스는 고른 면 하나에서 상자 안만 그립니다.';
+/** 단면 메뉴의 「고른 면에 나란한 단면」 곁 안내. 120차에 첫 화면에서 옮겼다 */
+export const FACE_HINT = '3D 보기에서 누른 면과 나란하게 자릅니다. 기운 지붕면도 됩니다';
 /** 「층 평면 PDF로 저장」·「단면 PDF로 저장」 곁 안내(툴팁, 75차) */
 export const SHEET_HINT = 'DXF와 같은 도면을 용지와 축척을 골라 벡터 PDF로 저장합니다. 층을 여럿 고르면 같은 축척으로 한 장에 하나씩 한 파일에 넣습니다. CAD가 없어도 열고 축척대로 인쇄할 수 있습니다.';
 /** 「DXF에 켜 나눠 그리기」 곁 안내(툴팁, 71차) */
@@ -84,6 +86,8 @@ export const SOUNDS_HINT = '맞닿은 두 방 사이의 벽과 바닥과 문과 
 export const ROOMDEWS_HINT = '방마다 다른 온도와 습도를 넣어, 방과 방 사이의 벽과 바닥과 천장, 밖과 땅에 닿는 면의 겉과 속에 언제 이슬이 맺히는지 층마다의 평면과 표로 냅니다. 난방하지 않는 방의 온도를 둘레에서 셈할 수 있습니다.';
 /** 「물매와 고이는 자리(PDF·DXF·CSV·XLSX)」의 것(114차) */
 export const RAINS_HINT = '지붕과 발코니와 테라스에서 물이 흐르는 쪽과 물매를 재고, 드레인마다 모이는 넓이와 고이는 자리의 깊이와 부피를 평면과 표로 냅니다. 틈의 폭과 비의 세기를 넣을 수 있습니다.';
+/** 「배수관의 물매와 고이는 자리(PDF·DXF·CSV·XLSX)」의 것(120차) */
+export const DRAINS_HINT = '오수와 우수와 응축수 관을 나가는 끝까지 따라가 거꾸로 기울었거나 평평한 관, 이음에서 바닥이 올라간 턱, 물이 고이는 자리를 층마다의 평면과 종단면과 표로 냅니다. 관 지름마다 있어야 하는 물매를 넣으면 견줍니다.';
 /** 「떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)」의 것(115차) */
 export const FALLS_HINT = '바닥과 지붕과 발코니와 개구부와 계단의 옆에서 넣은 높이보다 많이 떨어지는데 벽이나 난간이 없거나 낮거나 구멍이 큰 가장자리를 층마다의 평면과 표로 냅니다. 모형에서 보고 이슈(BCF)로 보낼 수 있습니다';
 /** 「바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)」의 것(116차) */
@@ -120,6 +124,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   roomdews: ROOMDEWS_HINT,
   sounds: SOUNDS_HINT,
   rains: RAINS_HINT,
+  drains: DRAINS_HINT,
   falls: FALLS_HINT,
   wheels: WHEELS_HINT,
   losses: LOSSES_HINT,

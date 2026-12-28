@@ -142,17 +142,17 @@ describe('파일에서 방마다의 열손실을', () => {
 });
 
 it('벽 없이 트인 방과 방으로 적지 않은 데를 가른다(거기 이어진 벽의 끝까지). 돌린 피트 파일이어도 같다', async () => {
-  // A(4000)와 B(4000)는 벽 없이 이어지고, 북쪽은 C(3000)와 방 없는 칸이다
+  // A(4000)와 B(4000)는 벽 없이 이어지고, 북쪽은 C(3000)와 방 없는 칸이다. C는 높이가 2600이라 A에서 보면 방 없는 칸(1000)이 C의 위(200)의 가는 띠로 이어진다: 띠까지 고르면 폭이 0.54 m다(120차 — 전에는 온 덩어리를 벽 끝의 띠로 보고 모르는 것이 없다고 했다)
   const items: ThermItem[] = [
     wall(0, box(-200, -200, 8400, 200)), wall(0, box(-200, 6200, 8400, 200)), wall(0, box(-200, 0, 200, 6200)), wall(0, box(8000, 0, 200, 6200)), wall(0, box(0, 3000, 8000, 200), { layers: [['블록', 200]] }), wall(0, box(3000, 3200, 200, 3000), { layers: [['블록', 200]] }),
     slab(0, box(-200, -200, 8400, 6600), -200), slab(0, box(-200, -200, 8400, 6600), 2800),
-    ...([['A', 0, 0, 4000], ['B', 4000, 0, 4000], ['C', 0, 3200, 3000]] as const).map(([no, x, y, w]): ThermItem => ({ cls: 'SPACE', storey: 0, name: no, ring: box(x, y, w, 3000), h: 2800 })),
+    ...([['A', 0, 0, 4000], ['B', 4000, 0, 4000], ['C', 0, 3200, 3000]] as const).map(([no, x, y, w]): ThermItem => ({ cls: 'SPACE', storey: 0, name: no, ring: box(x, y, w, 3000), h: no === 'C' ? 2600 : 2800 })),
   ];
   const site = await siteOf({ ...HOUSE, storeys: [{ name: '1층', z: 0 }], items }, SET, {}, { turn: 30, at: [250_000, 480_000, 0], unit: 'ft' });
   const f = again(site, { B: '15' });
   expect([told(f, 'A'), row(f, 'A').skipped.toFixed(2), row(f, 'A').least, row(f, 'B').vague, told(f, 'C').filter((l) => l.startsWith('wall'))]).toEqual([
-    ['floor>ground 12.00 1800.0W', 'none>openB 8.40', 'roof>air 12.00 3600.0W', 'wall>air 19.60 2352.0W', 'wall>blank 2.80', 'wall>roomC 8.40 0.0W'], '0.00', true, true,
-    ['wall>air 16.80 2016.0W', 'wall>blank 8.40', 'wall>roomA 8.40 0.0W'],
+    ['floor>ground 12.00 1800.0W', 'none>openB 8.40', 'roof>air 12.00 3600.0W', 'wall>air 19.60 2352.0W', 'wall>blank 3.40', 'wall>roomC 7.80 0.0W'], '0.00', true, true,
+    ['wall>air 15.60 1872.0W', 'wall>blank 7.80', 'wall>roomA 7.80 0.0W'],
   ]);
 });
 

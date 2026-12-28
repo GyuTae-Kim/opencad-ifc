@@ -197,7 +197,7 @@ export function truthOf({ storeys, items }: BillHouse, told: readonly Told[]): {
         for (const m of on) {
           const cell = out[m]![layerAt(m, p)]!;
           cell.own += v;
-          const wall = on.find((h) => told[m]!.yields?.includes(h));
+          const wall = told[m]!.yields?.find((h) => on.includes(h));
           const best = on.filter((h) => h !== m && (told[h]!.rank < told[m]!.rank || (told[h]!.rank === told[m]!.rank && !told[m]!.yields && h < m))).sort((a, b) => told[a]!.rank - told[b]!.rank || a - b)[0];
           if ((wall ?? best) === undefined) cell.left += v;
           else cell.lost.push({ by: (wall ?? best)!, volume: v, ...(wall !== undefined && best !== undefined ? { also: best } : {}) });

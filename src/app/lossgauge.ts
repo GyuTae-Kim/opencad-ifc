@@ -6,6 +6,7 @@
  * - 면마다 가까운 것부터 자리를 갖는다: 창과 문 · 마주한 방의 면 · 바깥쪽 면. 그래서 한 벽이 두 방에 걸치거나, 한 방의 벽 뒤가 반은 옆방이고 반은 밖이거나, 창이 두 방에 걸쳐도 저마다의 넓이를 준다
  * - 두 방 사이의 면은 짝마다 한 번만 재어 두 방에 같은 넓이로 준다. 한쪽에서 나간 열이 다른 쪽에 들어온 열과 같다. 위아래의 방은 평면에서 겹친 넓이다
  * - 아무것도 마주하지 않은 자리: 폭이 0.65 m가 안 되면 직각으로 닿은 벽의 끝이나 위층 벽의 밑이다. 세지 않고 넓이만 준다. 더 넓으면 방으로 적히지 않은 데라 무엇에 닿는지 모른다
+ *   가는 띠에 이어진 넓은 자리도 넓은 것이다(120차): 한 변 0.65 m인 네모가 들어가는 덩어리는 띠가 아니다
  * - 방 사이의 켜는 그 사이를 곧게 지나며 만난 부재들이다. 곁의 부재의 꼭짓점에서 나눠 자리마다 본다. 부재가 하나도 없으면 트인 데다
  * - 결정(2026-12-27): 마주한 벽면 1.2 m · 위아래의 방 1.5 m · 바깥쪽 면 1.5 m 안 · 10°까지 어긋난 면 · 0.65 m는 스스로 정했다
  * - trace를 켜면(117차 — 방마다의 결로) 바깥쪽 면에도 방에서 밖으로 지나는 부재들을 재고, 방과 바깥의 면마다 켜의 갈래마다 어디를 보는지와 자리를 함께 준다. 답의 넓이는 같다
@@ -14,6 +15,7 @@
 import { triangulateRegion } from '../ifc/geom/mesh';
 import { loopArea } from './beyond';
 import { patchesOf } from './areagauge';
+import { hullOf } from './ductgauge';
 import { areaOf, loopsIn, outlineOf, segsOf, shadowIn, type Loops, type Segs } from './planarea';
 import { type SeamIn, type SeamSide, seamShares } from './lossseams';
 import type { Paced } from './plancut';
@@ -216,6 +218,36 @@ const heightAt = ({ n, at }: Pick<Side, 'n' | 'at'>, [x, y]: P2): number => (at 
 /** 넓이와 둘레가 같은 네모의 좁은 쪽: 띠의 폭. 꺾인 띠에서도, 돌린 건물에서도 같다 */
 const wideOf = (loops: Loops, area: number): number => ((half) => (half - Math.sqrt(Math.max(0, half * half - 4 * area))) / 2)(loops.reduce((l, p) => l + rim(p), 0) / 2);
 
+/**
+ * 한 변이 NARROW인 네모가 도형의 변 어느 하나와 나란히 들어가는지(120차). 띠의 폭을 온 덩어리의 넓이와 둘레로만 보면, 넓은 자리에 벽 끝의 가는 띠가 이어진 덩어리가 띠로 보인다.
+ * 띠끼리 엇갈린 자리에는 들어가지 않는다. 네모의 왼쪽 아래 귀가 설 수 있는 데 = 도형에서, 변마다 네모만큼 쓸고 간 데를 뺀 것
+ */
+function* roomy(loops: Loops): Paced<boolean> {
+  const ways: P2[] = [];
+  for (const l of loops)
+    for (let i = 0, j = l.length - 2; i < l.length; j = i, i += 2) {
+      const [x, y] = [l[i]! - l[j]!, l[i + 1]! - l[j + 1]!];
+      const long = Math.hypot(x, y);
+      // 0 ~ 90°로 접은 방향
+      const [c, s] = [Math.abs(x) / long, Math.abs(y) / long];
+      const way: P2 = s < 1e-3 || c < 1e-3 ? [1, 0] : x * y > 0 ? [c, s] : [s, c];
+      if (long > 0.05 && !ways.some((w) => w[0] * way[0] + w[1] * way[1] > 0.9999)) ways.push(way);
+    }
+  for (const [c, s] of ways) {
+    const own = loops.map((l) => l.map((v, i) => (i % 2 ? v * c - l[i - 1]! * s : v * c + l[i + 1]! * s)));
+    const [x0, y0, x1, y1] = boxOf(own.flat());
+    if (x1 - x0 < NARROW || y1 - y0 < NARROW) continue;
+    const swept = own.flatMap((l) => Array.from({ length: l.length / 2 }, (_, i) => {
+      const [a, b] = [i * 2, ((i + 1) * 2) % l.length];
+      return segsOf(hullOf([a, b].flatMap((k) => [0, NARROW].flatMap((p) => [0, NARROW].map((q): P2 => [l[k]! - p, l[k + 1]! - q]))), 0).flat());
+    })).flat();
+    const free = yield* outlineOf([own.flatMap((l) => segsOf(l)), swept], (has) => has(0) && !has(1));
+    // 잇지 못했으면 모르는 쪽으로 둔다
+    if (!free || Math.abs(areaOf(free)) > LEAST) return true;
+  }
+  return false;
+}
+
 /** 도형이 가로로 덮은 구간들: 한 평면에 놓인 두 날개(ㄷ자 방) 사이는 덮지 않은 데다 */
 function spansOf(segs: Segs): P2[] {
   const out: P2[] = [];
@@ -392,6 +424,9 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [], trace }: L
     return { place: { ...more, n: own.n, runs: spans.map(([a, b]): [P2, P2] => [on(a), on(b)]), flat: [] } };
   };
 
+  /** 자리를 적을 고리들(trace일 때) */
+  const ringsOf = (segs: Segs): P2[][] => (trace ? loopsIn(segs).map((l) => Array.from({ length: l.length / 2 }, (_, k): P2 => [l[k * 2]!, l[k * 2 + 1]!])) : []);
+
   // ───────── 방과 방 ─────────
   const inner = holes.flatMap((h, i) => (h.outer ? [] : [{ h, i }]));
   for (const [i, s] of sides.entries())
@@ -435,9 +470,9 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [], trace }: L
             const area = Math.abs(areaOf(on));
             if (area < LEAST) continue;
             const share = area / (h.w * h.h);
-            const ring = trace ? loopsIn(on).map((l) => Array.from({ length: l.length / 2 }, (_, k): P2 => [l[k * 2]!, l[k * 2 + 1]!])) : [];
+            const ring = ringsOf(on);
             out[s.room]!.faces.push({ way: s.way, area, to: 'hole', hole, room: t.room, share, ...placed(s, ring, Math.max(0, d), false) });
-            out[t.room]!.faces.push({ way: t.way, area, to: 'hole', hole, room: s.room, share });
+            out[t.room]!.faces.push({ way: t.way, area, to: 'hole', hole, room: s.room, share, ...placed(s, ring, Math.max(0, d), false, t) });
             wall = off;
           }
           if (Math.abs(areaOf(wall)) < LEAST) return true;
@@ -460,7 +495,7 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [], trace }: L
       if (area < LEAST) return true;
       put(s.taken, region);
       if (trace && deep > 0) for (const x of (yield* layered(s, region, deep)).values()) out[s.room]!.faces.push({ ...(tell(x.area * s.by) as LossFace & { to: 'skin' }), stack: x.stack, ...placed(s, x.parts, deep, false) });
-      else out[s.room]!.faces.push(tell(area));
+      else out[s.room]!.faces.push({ ...tell(area), ...placed(s, ringsOf(region), 0, false) });
       return true;
     },
   });
@@ -530,7 +565,7 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [], trace }: L
     let [seam, blank] = [0, 0];
     for (const { loops, area } of patchesOf(loopsIn(rest))) {
       if (area < LEAST) continue;
-      if (wideOf(loops, area) < NARROW) seam += area * s.by;
+      if (wideOf(loops, area) < NARROW && !(area > NARROW * NARROW && (yield* roomy(loops)))) seam += area * s.by;
       else blank += area * s.by;
     }
     if (seam > 0) out[s.room]!.faces.push({ way: s.way, area: seam, to: 'seam' });

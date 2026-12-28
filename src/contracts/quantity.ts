@@ -320,6 +320,8 @@ export interface ServiceFact {
   materials: string[];
   /** 든 계통의 이름들(이름이 없는 계통은 빈 글). 아무 데도 적히지 않았으면 빈 줄이다 */
   systems: string[];
+  /** 그 계통들이나 포트에 적힌 갈래(120차 — IfcDistributionSystemEnum의 이름. 적히지 않았으면 없다) */
+  uses?: string[];
   /** 길이 · 바깥 겉넓이 · 바깥 지름 · 호칭 크기(지름, 또는 폭과 높이) */
   said: { long?: number; area?: number; outer?: number; nominal?: number[] };
   /** 포트의 수와, 그 가운데 다른 포트와 이어진 수. 포트가 적혀 있지 않으면 없다 */

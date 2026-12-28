@@ -139,7 +139,9 @@ describe('catalogs', () => {
       [/공간 트리/, /spatial tree/i, /Raumstruktur/, /空間ツリー/, /空间结构/],
       [/공간 구조/, /spatial structure/i, /Raumstruktur/, /空間構造/, /空间结构/],
       // 부재의 단면(86차)은 모형을 자른 것과 다른 말이다
-      [/단면/, /section/i, /Schnitt|Querschnitt/, /断面/, /剖切|截面/],
+      [/(?<!종)단면/, /section/i, /Schnitt|Querschnitt/, /断面/, /剖切|截面/],
+      // 관을 따라 편 종단면(120차)은 모형을 자른 것이 아니다
+      [/종단면/, /longitudinal section/i, /Längsschnitt/, /縦断面/, /纵断面/],
       [/섹션 박스/, /section box/i, /Schnittbox/, /断面ボックス/, /剖切框/],
       [/도면층/, /layer/i, /Layer/, /画層/, /图层/],
       [/모서리/, /edge/i, /Kante/, /エッジ/, /边线/],

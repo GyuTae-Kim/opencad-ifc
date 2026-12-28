@@ -39,7 +39,8 @@ export interface ServicesFound {
   lone: number;
   mute: readonly string[];
 }
-interface One {
+/** 설비 하나: 적힌 것과 잰 것 */
+export interface One {
   id: ExpressId;
   file: number;
   fact: ServiceFact;
@@ -137,7 +138,7 @@ function twinsIn(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement
 }
 
 /** 점 p에서 far 안에 그물의 면이 있는지 */
-function within({ P, T }: ReturnType<typeof soup>, p: V3, far: number): boolean {
+export function within({ P, T }: ReturnType<typeof soup>, p: V3, far: number): boolean {
   const sub = (i: number, o: ArrayLike<number>, at = 0): V3 => [P[i]! - o[at]!, P[i + 1]! - o[at + 1]!, P[i + 2]! - o[at + 2]!];
   const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   /** 선분 a → a + d에서 원점까지 */
@@ -157,13 +158,13 @@ function within({ P, T }: ReturnType<typeof soup>, p: V3, far: number): boolean 
   return false;
 }
 /** 그물이 끝(at)의 평면이나 그보다 관 쪽(way의 반대)에서 시작하는지 */
-const reaches = ({ P }: ReturnType<typeof soup>, { at, way }: { at: V3; way: V3 }): boolean => {
-  for (let i = 0; i < P.length; i += 3) if ((P[i]! - at[0]) * way[0] + (P[i + 1]! - at[1]) * way[1] + (P[i + 2]! - at[2]) * way[2] <= TOUCH) return true;
+const reaches = ({ P }: ReturnType<typeof soup>, { at, way }: { at: V3; way: V3 }, slack: number): boolean => {
+  for (let i = 0; i < P.length; i += 3) if ((P[i]! - at[0]) * way[0] + (P[i + 1]! - at[1]) * way[1] + (P[i + 2]! - at[2]) * way[2] <= slack) return true;
   return false;
 };
 /** 이음쇠와 밸브마다 닿은 관들. 포트로 이어진 것과, 관의 끝이 이음쇠의 면에서 관의 반지름의 한 배 반 안에 있고 이음쇠가 그 끝의 바깥쪽에 있는 것(소켓에 들어간 관까지).
  * 이음쇠는 관의 끝이 놓인 평면이나 그보다 앞에서 시작해야 한다: 비스듬히 놓은 넓은 덕트에서는 짧은 이음쇠 너머의 이음쇠도 놓인 상자가 그 끝을 덮는다(97차) */
-function* touching(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement>, gone: ReadonlyMap<ExpressId, ExpressId>): Paced<Map<ExpressId, Set<ExpressId>>> {
+export function* touching(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement>, gone: ReadonlyMap<ExpressId, ExpressId>, { slack = TOUCH, joins = (o: One): boolean => o.fact.kind === 'fitting' || SIZED.test(o.fact.cls) }: { /** 끝이 이음쇠에서 이만큼 떨어져도 닿은 것이다(120차) */ slack?: number; /** 이음으로 볼 것 */ joins?: (o: One) => boolean } = {}): Paced<Map<ExpressId, Set<ExpressId>>> {
   const out = new Map<ExpressId, Set<ExpressId>>();
   const cell = 0.5;
   const bins = new Map<string, { id: ExpressId; at: V3; way: V3; reach: number }[]>();
@@ -180,8 +181,9 @@ function* touching(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutEleme
     });
   }
   const runs = new Set(list.filter((o) => o.fact.kind !== 'cover' && sizeOf(o.shape)).map((o) => o.id));
-  for (const { id, file, fact } of list) {
-    if (fact.kind !== 'fitting' && !SIZED.test(fact.cls)) continue;
+  for (const one of list) {
+    const { id, file, fact } = one;
+    if (!joins(one)) continue;
     yield;
     const met = new Set((fact.mates ?? []).map((m) => drawnId(file, m)).map((m) => gone.get(m) ?? m).filter((m) => runs.has(m)));
     out.set(id, met);
@@ -190,16 +192,16 @@ function* touching(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutEleme
     if (!el || !box) continue;
     const mid = [0, 1, 2].map((k) => (box[k]! + box[k + 3]!) / 2) as V3;
     let mesh: ReturnType<typeof soup> | undefined;
-    const [lo, hi] = [0, 3].map((o) => [0, 1, 2].map((k) => Math.floor((box[o + k]! + (o ? TOUCH : -TOUCH)) / cell))) as [number[], number[]];
+    const [lo, hi] = [0, 3].map((o) => [0, 1, 2].map((k) => Math.floor((box[o + k]! + (o ? slack : 0 - slack)) / cell))) as [number[], number[]];
     /** 상자에 걸친 칸들. 칸이 끝이 든 칸보다 많으면(자리를 잘못 적은 큰 상자) 그 칸들을 다 본다 */
     const all = [0, 1, 2].reduce((n, k) => n * (hi[k]! - lo[k]! + 1), 1) > bins.size;
     const cells = all ? [...bins.values()] : Array.from({ length: hi[0]! - lo[0]! + 1 }, (_, x) => Array.from({ length: hi[1]! - lo[1]! + 1 }, (_, y) => Array.from({ length: hi[2]! - lo[2]! + 1 }, (_, z) => bins.get(`${lo[0]! + x},${lo[1]! + y},${lo[2]! + z}`) ?? []))).flat(2);
     for (const e of cells.flat()) {
-      if (met.has(e.id) || e.at.some((v, k) => v < box[k]! - TOUCH || v > box[k + 3]! + TOUCH)) continue;
+      if (met.has(e.id) || e.at.some((v, k) => v < box[k]! - slack || v > box[k + 3]! + slack)) continue;
       if (e.way.reduce((s, v, k) => s + v * (mid[k]! - e.at[k]!), 0) <= 0) continue;
       mesh ??= soup(el);
-      if (!reaches(mesh, e)) continue;
-      if (within(mesh, e.at, e.reach * 1.5 + TOUCH)) met.add(e.id);
+      if (!reaches(mesh, e, slack)) continue;
+      if (within(mesh, e.at, e.reach * 1.5 + slack)) met.add(e.id);
     }
   }
   return out;
@@ -303,8 +305,16 @@ function partsOf(list: readonly One[], met: ReadonlyMap<ExpressId, ReadonlySet<E
   return joined(parts, bare);
 }
 
-/** 모든 설비. 다른 종류표처럼 숨기기 · 격리와 상관없다. 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
-export async function servicesFound(host: CutHost, stopped: () => boolean): Promise<ServicesFound | null> {
+/** 설비마다 적힌 것과 잰 것(120차에 나눔 — 배수관의 물매가 함께 쓴다). list는 같은 자리에 두 번 적은 것을 뺀 것이고, gone은 뺀 것과 대신 세는 것이다 */
+export interface ServicesRead {
+  list: One[];
+  shapes: ReadonlyMap<ExpressId, CutElement>;
+  gone: ReadonlyMap<ExpressId, ExpressId>;
+  area: ServiceList['areaUnit'];
+  mute: readonly string[];
+}
+/** 모든 설비를 읽는다. 다른 종류표처럼 숨기기 · 격리와 상관없다. 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
+export async function servicesRead(host: CutHost, stopped: () => boolean): Promise<ServicesRead | null> {
   const { client, tree, builder } = host;
   const over = host.over?.names.length ? host.over : undefined;
   const watch = { stopped };
@@ -329,7 +339,16 @@ export async function servicesFound(host: CutHost, stopped: () => boolean): Prom
   const sure = await run(settled(all, shapes));
   if (!sure) return null;
   const gone = twinsIn(sure, shapes);
-  const list = snapped(sure.filter((o) => !gone.has(o.id)));
+  if (stopped()) return null;
+  return { list: snapped(sure.filter((o) => !gone.has(o.id))), shapes, gone, area: own.areaUnit, mute: over ? over.names.filter((_, i) => !more[i]) : [] };
+}
+/** 품목마다의 몫으로 */
+export async function servicesFound(host: CutHost, stopped: () => boolean): Promise<ServicesFound | null> {
+  const read = await servicesRead(host, stopped);
+  if (!read) return null;
+  const { list, shapes, gone, area, mute } = read;
+  const over = host.over?.names.length ? host.over : undefined;
+  const run = pacer(() => !stopped());
   const met = await run(touching(list, shapes, gone));
   const faced = met && (await run(mouthed(list, shapes, met)));
   if (!met || !faced || stopped()) return null;
@@ -341,7 +360,7 @@ export async function servicesFound(host: CutHost, stopped: () => boolean): Prom
     floors: [...floors.values()].sort((a, b) => (a.house ?? '').localeCompare(b.house ?? '') || a.z - b.z),
     density: new Map(),
     given: [],
-    area: own.areaUnit,
+    area,
     volume: { symbol: 'm³', toSI: 1 },
     twins: gone.size,
     short: list.filter((o) => o.shape?.short).length,
@@ -349,6 +368,6 @@ export async function servicesFound(host: CutHost, stopped: () => boolean): Prom
     faced: [...faced.values()].reduce((n, l) => n + l.length, 0),
     ported: ported.length,
     lone: ported.filter((o) => !o.fact.ports![1]).length,
-    mute: over ? over.names.filter((_, i) => !more[i]) : [],
+    mute,
   };
 }

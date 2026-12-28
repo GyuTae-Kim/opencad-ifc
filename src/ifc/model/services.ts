@@ -5,6 +5,7 @@
  * - 「Qto_PipeSegmentBaseQuantities」: Length는 단면의 가운데에서 잰, 들어오는 포트와 나가는 포트 사이의 거리이고 OuterSurfaceArea는 끝의 뚜껑을 빼고 둘레 × 길이다
  * - 「Pset_PipeSegmentTypeCommon」 「Pset_DuctSegmentTypeCommon」: NominalDiameter · NominalDiameterOrWidth · NominalHeight는 호칭이고 OuterDiameter는 실제 바깥 지름이다. 호칭이 형상과 다르면 형상이 앞선다
  * - 「IfcDistributionSystem」: 설비는 IfcRelAssignsToGroup으로 계통에 들고, 갈래가 다른 계통 여럿에 들 수 있다. 포트를 따로 계통에 넣을 수도 있다. Name은 짧은 이름이나 번호, LongName은 풀어 쓴 이름이다
+ * - 계통의 갈래(120차 — 「IfcDistributionSystem」의 PredefinedType과 「IfcDistributionPort」의 SystemType, IfcDistributionSystemEnum): SEWAGE · WASTEWATER · STORMWATER · RAINWATER · DRAINAGE 따위. 배수관의 물매(drainjobs.ts)가 어느 관을 볼지 고를 때 쓴다. IFC2X3에는 없다
  * - IFC2X3은 갈래를 요소가 아니라 타입(IfcPipeSegmentType …)에 적는다
  *
  * - 계통이 적히지 않은 것은 이어진 것을 따라가 짐작하지 않는다. 제 것이 없으면 제 포트에 적힌 것, 그것도 없으면 저를 부품으로 품은 묶음의 것까지만 본다
@@ -49,6 +50,8 @@ export function serviceFacts(store: EntityStore): ServiceFact[] {
   const add = <V>(to: Map<ExpressId, V[]>, k: ExpressId, v: V): void => void (to.get(k)?.push(v) ?? to.set(k, [v]));
 
   const systems = new Map<ExpressId, string[]>();
+  const uses = new Map<ExpressId, string[]>();
+  const useOf = (id: ExpressId, name: string): string => ((v) => (v === 'NOTDEFINED' || v === 'USERDEFINED' ? '' : v))(enumOf(store, id, name) ?? '');
   const named = new Map<ExpressId, string | null>();
   const nameIn = (id: ExpressId): string | null => {
     if (!named.has(id)) {
@@ -57,7 +60,7 @@ export function serviceFacts(store: EntityStore): ServiceFact[] {
     }
     return named.get(id)!;
   };
-  each('IfcRelAssignsToGroup', 'RelatingGroup', 'RelatedObjects', (group, part) => ((n) => n === null || add(systems, part, n))(nameIn(group)));
+  each('IfcRelAssignsToGroup', 'RelatingGroup', 'RelatedObjects', (group, part) => ((n) => n === null || (add(systems, part, n), ((u) => u && add(uses, part, u))(useOf(group, 'PredefinedType'))))(nameIn(group)));
 
   const [ports, owner] = [new Map<ExpressId, ExpressId[]>(), new Map<ExpressId, ExpressId>()];
   const hold = (element: ExpressId, port: ExpressId): void => {
@@ -94,6 +97,8 @@ export function serviceFacts(store: EntityStore): ServiceFact[] {
     const [long, wide, outer, nominal, tall] = [quantity('Length', 'LENGTHUNIT', length.toSI), quantity('OuterSurfaceArea', 'AREAUNIT', area.toSI), size(id, ['OuterDiameter']), size(id, NOMINAL), size(id, ['NominalHeight'])];
     const at = (x: ExpressId): string[] => systems.get(x) ?? [];
     const told = [at(id), mine.flatMap(at), ...whole(id).map(at), ...(skin ?? []).map(at)].find((l) => l.length) ?? [];
+    const using = (x: ExpressId): string[] => uses.get(x) ?? [];
+    const used = [using(id), mine.flatMap(using), ...whole(id).map(using), mine.map((p) => useOf(p, 'SystemType')).filter(Boolean)].find((l) => l.length) ?? [];
     const mates = [...new Set(mine.flatMap((p) => (joined.get(p) ?? []).flatMap((q) => owner.get(q) ?? [])))].filter((x) => x !== id);
     return {
       id,
@@ -103,6 +108,7 @@ export function serviceFacts(store: EntityStore): ServiceFact[] {
       type: (nameOf(store, type) || (pre ? '' : textAttr(store, id, 'ObjectType'))).trim(),
       materials: [...(materialSet(store, id) ?? [])],
       systems: [...new Set(told)],
+      ...(used.length ? { uses: [...new Set(used)] } : {}),
       said: { ...(long ? { long } : {}), ...(wide ? { area: wide } : {}), ...(outer ? { outer } : {}), ...(nominal ? { nominal: tall ? [nominal, tall] : [nominal] } : {}) },
       ...(mine.length ? { ports: [mine.length, mine.filter((p) => joined.has(p)).length] as [number, number] } : {}),
       ...(mates.length ? { mates } : {}),

@@ -48,6 +48,8 @@ export interface Item {
   ports?: readonly string[];
   /** 포트를 계통에 넣는다 */
   portSystem?: string;
+  /** 포트의 SystemType(120차) */
+  portUse?: string;
   props?: Readonly<Record<string, number>>;
   quantities?: Readonly<Record<string, number>>;
 }
@@ -57,6 +59,8 @@ export interface PlantOpts {
   at?: P3;
   storeys?: readonly { name: string; z: number }[];
   old?: boolean;
+  /** 계통의 갈래(120차): 계통의 이름마다 PredefinedType */
+  uses?: Readonly<Record<string, string>>;
 }
 const sub = (a: P3, b: P3): P3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a: P3, b: P3): P3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -77,7 +81,7 @@ export const outline = ({ d, w = d!, h = d!, oval, tray, t = 2 }: Section, sides
   });
 };
 
-export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, at = [0, 0, 0], storeys = [{ name: '1층', z: 0 }], old }: PlantOpts = {}): string {
+export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, at = [0, 0, 0], storeys = [{ name: '1층', z: 0 }], old, uses = {} }: PlantOpts = {}): string {
   const k = { mm: 1, m: 1e-3, ft: 1 / 304.8 }[name];
   const t = new CutTool(k);
   const { add, id, text, local, place, point, way, L, R } = t;
@@ -159,7 +163,7 @@ export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, 
     if (item.covers !== undefined) add(`IFCRELCOVERSBLDGELEMENTS(${id()},$,$,$,${made[item.covers]},(${own}))`);
     for (const [i, key] of (item.ports ?? []).entries()) {
       const [p, q] = path?.length ? [path[0]!, path[path.length - 1]!] : ((o) => [o, o])(box?.[0] ?? item.pieces?.[0]![0] ?? ([0, 0, 0] as P3));
-      const port = add(`IFCDISTRIBUTIONPORT(${id()},$,$,$,$,${local(f.p, place(low(i ? q : p)))},$,.NOTDEFINED.${tail(2)})`);
+      const port = add(`IFCDISTRIBUTIONPORT(${id()},$,$,$,$,${local(f.p, place(low(i ? q : p)))},$,.NOTDEFINED.${old ? '' : `,$,${item.portUse ? `.${item.portUse}.` : '$'}`})`);
       add(`IFCRELCONNECTSPORTTOELEMENT(${id()},$,$,$,${port},${own})`);
       if (key) joints.get(key)?.push(port) ?? joints.set(key, [port]);
       if (item.portSystem) assign(item.portSystem, port);
@@ -176,7 +180,7 @@ export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, 
   for (const f of floors) if (f.kids.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${id()},$,$,$,(${f.kids}),${f.own})`);
   for (const [i, l] of parts) add(`IFCRELAGGREGATES(${id()},$,$,$,${made[i]},(${l}))`);
   for (const { own, of } of types.values()) add(`IFCRELDEFINESBYTYPE(${id()},$,$,$,(${of}),${own})`);
-  for (const [s, l] of groups) add(`IFCRELASSIGNSTOGROUP(${id()},$,$,$,(${[...new Set(l)]}),$,${add(old ? `IFCSYSTEM(${id()},$,${text(s)},$,$)` : `IFCDISTRIBUTIONSYSTEM(${id()},$,${text(s)},$,$,$,.NOTDEFINED.)`)})`);
+  for (const [s, l] of groups) add(`IFCRELASSIGNSTOGROUP(${id()},$,$,$,(${[...new Set(l)]}),$,${add(old ? `IFCSYSTEM(${id()},$,${text(s)},$,$)` : `IFCDISTRIBUTIONSYSTEM(${id()},$,${text(s)},$,$,$,.${uses[s] ?? 'NOTDEFINED'}.)`)})`);
   for (const l of joints.values()) if (l.length > 1) add(`IFCRELCONNECTSPORTS(${id()},$,$,$,${l[0]},${l[1]},$)`);
   return old ? t.file().replace("FILE_SCHEMA(('IFC4'))", "FILE_SCHEMA(('IFC2X3'))") : t.file();
 }

@@ -106,7 +106,7 @@ export function walkIfc(levels: readonly Level[], { unit = 'mm', turn = 0, at = 
         if (o.win) {
           const win = add(`IFCWINDOW(${id()},$,${text(o.name ?? '')},$,${text(o.name ?? '')},${local(axis, place([0, 0, 0]))},${t.shape(t.prism([box(-o.w / 2, (o.off ?? 0) - leaf / 2, o.w, leaf)], 0, o.h ?? 2100))},$,${L(o.h ?? 2100)},${L(o.w)},$,$,$)`);
           add(`IFCRELFILLSELEMENT(${id()},$,$,$,${hole},${win})`);
-          props(win, 'Pset_WindowCommon', { IsExternal: o.outer });
+          props(win, 'Pset_WindowCommon', { FireExit: o.exit, IsExternal: o.outer });
           ratio(win, 'Pset_WindowCommon', o.win.glazed);
           if (o.win.panels && o.win.as) {
             // IFC4.3의 꼴: 창짝마다 속성 세트 하나. 창에, 형식에, 또는 창을 이루는 판마다

@@ -32,13 +32,15 @@ import { readFalls } from './fallbook';
 import { FallBoard } from './fallsheet';
 import { readRoomDew } from './roomdewbook';
 import { RoomDewBoard } from './roomdewsheet';
+import { readDrains } from './drainbook';
+import { DrainBoard } from './drainsheet';
 import { readSound } from './soundbook';
 import { SoundBoard } from './soundsheet';
 import { readWheels } from './wheelbook';
 import { WheelBoard } from './wheelsheet';
 import { readRain } from './rainbook';
 import { RainBoard } from './rainsheet';
-import { dampIn, DAMP_WORDS, DewBoard } from './dewsheet';
+import { dampIn, DAMP_WORDS, DewBoard, paneName, paneText } from './dewsheet';
 import { readLoss } from './lossbook';
 import { roomValues } from './lossjobs';
 import { LossBoard, wattText } from './losssheet';
@@ -76,7 +78,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -195,6 +197,12 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const set = counted.soundSet ?? readSound();
     const got = await both((c) => ((c.soundSet = set), c.sounds(stopped)));
     return got && totalsDiff('방과 방 사이의 소리', ...(got.map((f) => new SoundBoard(f, unit)) as [SoundBoard, SoundBoard]));
+  }
+  if (which === 'drains') {
+    // 두 판에 같은 물매와 계통을 쓴다. 나가는 관은 파일의 것이라 판마다 제 것이다
+    const set = counted.drainSet ?? readDrains();
+    const got = await both((c) => ((c.drainSet = set), c.drains(stopped)));
+    return got && got.every((f) => f.solved) ? totalsDiff('배수관의 물매', ...(got.map((f) => new DrainBoard(f, unit)) as [DrainBoard, DrainBoard])) : null;
   }
   if (which === 'roomdews') {
     // 두 판에 같은 조건과 재료의 값을 쓴다
@@ -398,6 +406,21 @@ function dewDiff(now: DewBoard, was: DewBoard): Compared {
     return a === undefined ? [`${uiText('더해진 것')}: ${nameOf(p)} (${b})`] : a === b ? [] : [`${nameOf(p)}: ${a} → ${b}`];
   });
   for (const o of old.values()) list.push(`${uiText('빠진 것')}: ${nameOf(o)} (${say(was, o)})`);
+  // 창과 문과 유리벽의 겉(120차). 번호와 조각이 같고 열관류율이 다른 것은 차례로 견준다
+  const panes = (b: DewBoard): Map<string, string> => {
+    const out = new Map<string, string>();
+    for (const p of b.panes) {
+      const name = `${paneName(p)} ${p.mark}`;
+      const text = [paneText(p, b.found.monthly), ...(p.face ? [`${fmtNum(Number(p.face.t[p.face.worst]!.toFixed(1)))} °C`] : [])].join(', ');
+      out.set(name, out.has(name) ? `${out.get(name)!} / ${text}` : text);
+    }
+    return out;
+  };
+  const [mine, theirs] = [panes(now), panes(was)];
+  for (const name of new Set([...mine.keys(), ...theirs.keys()])) {
+    const [a, b] = [theirs.get(name), mine.get(name)];
+    if (a !== b) list.push(a === undefined ? `${uiText('더해진 것')}: ${name} (${b})` : b === undefined ? `${uiText('빠진 것')}: ${name} (${a})` : `${name}: ${a} → ${b}`);
+  }
   const what = uiText('부위마다의 결로');
   return { changes: list.length ? [{ key: what, what, how: list.join(' · ') }] : [], renamed: [] };
 }
