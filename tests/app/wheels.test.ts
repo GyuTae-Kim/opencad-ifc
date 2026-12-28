@@ -131,6 +131,9 @@ it('엘리베이터는 고른 것만 타고, 층마다의 문과 칸의 크기�
   const small = await siteOf(tower(600));
   const found = await solve(small, high, ['E', '승강기']);
   expect([told(boardOf(small, found))[1], found.solved!.small.length, found.solved!.level.length]).toEqual(['201 갈 수 없음', 1, 1]);
+  // 118차: 칸이 작아 못 타는 것과 이어진 데가 없는 것은 까닭이 다르다. 원은 드는데 긴 몸이 들지 않는 칸도 같다
+  const why = async (at: Site, set: WheelSet, names: string[]): Promise<string | undefined> => (await solve(at, set, names)).solved!.rooms[1]!.why;
+  expect([await why(small, high, ['E', '승강기']), await why(small, high, ['E']), await why(own, { ...high, long: 1.8 }, ['E', '승강기'])]).toEqual(['cabin', 'apart', 'cabin']);
 });
 
 it('형상이 없는 벽이 있는 층은 갈 수 있다고 하지 않는다. 여는 쪽이 적히지 않은 문은 그 자리를 빼면 돌지 못할 때만 모른다고 한다', async () => {

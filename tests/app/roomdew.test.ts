@@ -127,6 +127,15 @@ describe('파일에서', () => {
     const cold = await board(own, own.counted.roomDewSet);
     const [plan] = toEnd(cold.lay(LOSS_PEN, { w: cold.width(LOSS_PEN), h: Infinity }))!;
     expect([plan!.fills!.some((f) => f.mat === '방 쪽 겉에 맺힘' && f.look?.color === 10), cold.pictured().map((s) => cold.sideName(s)).includes('욕실 · 벽 · 침실')]).toEqual([true, true]);
+    // 118차: 방에 들지 않는 글은 꺾거나 번호로 적어, 옆 방의 글과 겹치지 않는다. 글자가 크거나(작은 축척) 언어가 길 때다
+    for (const size of [1, 3, 6]) {
+      const pen = { ...LOSS_PEN, size: LOSS_PEN.size * size };
+      const [sheet] = toEnd(cold.lay(pen, { w: cold.width(pen), h: Infinity }))!;
+      const texts = sheet!.signs!.flatMap((x) => x.texts);
+      const over = texts.flatMap((a, i) => texts.slice(i + 1).filter((b) => Math.abs(a.x - b.x) < (a.width + b.width) / 2 - 1e-6 && Math.abs(a.y - b.y) < (a.height + b.height) / 2 - 1e-6).map((b) => `${a.text} × ${b.text}`));
+      expect([size, over]).toEqual([size, []]);
+      if (size === 6) expect(texts.map((x) => x.text).join(' ')).toContain('1 — 욕실 · 천장');
+    }
     const diff = (await compareTable('roomdews', own.host, own.counted, { counted: past.counted, host: past.host, pairs: new Map(), changed: { any: { now: new Set() } } } as unknown as Revision, own.o.index.lengthUnit, no))!;
     expect(diff.changes.some((c) => c.how.includes('욕실 · 벽 · 침실'))).toBe(true);
   });

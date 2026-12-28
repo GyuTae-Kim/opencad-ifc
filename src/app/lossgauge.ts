@@ -49,6 +49,20 @@ export interface LossPlace {
   n: V3;
   runs: [P2, P2][];
   flat: Segs;
+  /** 맞은쪽 면까지의 거리 */
+  deep: number;
+  /** 부재가 하나도 없는 자리면 그 하나하나(118차 — 방과 방 사이의 소리) */
+  voids?: LossVoid[];
+}
+/** 두 방 사이에서 아무것도 막지 않는 자리 하나: 가운데, 두른 네모의 폭과 높이(바닥이면 x와 y), 넓이, 위에서 본 선 */
+export interface LossVoid {
+  at: V3;
+  w: number;
+  h: number;
+  area: number;
+  line: [P2, P2];
+  /** 바닥에 난 것이면 폭을 잰 방향 */
+  u?: P2;
 }
 /** 면 하나: 어디를 보는지, 무엇에 닿는지, 넓이 */
 export type LossFace = { way: 'wall' | 'up' | 'down'; area: number; place?: LossPlace } & (
@@ -210,6 +224,15 @@ function spansOf(segs: Segs): P2[] {
   return out;
 }
 
+/** 도형에서 가장 긴 변의 방향(0 ~ 90°). 축에 나란하면 null */
+function leanOf(segs: Segs): P2 | null {
+  let best: P2 = [0, 0];
+  for (let i = 0; i + 3 < segs.length; i += 4) ((d: P2) => Math.hypot(...d) > Math.hypot(...best) + 1e-6 && (best = d))([segs[i + 2]! - segs[i]!, segs[i + 3]! - segs[i + 1]!]);
+  const l = Math.hypot(...best);
+  const [c, s] = [Math.abs(best[0]) / l, Math.abs(best[1]) / l];
+  if (!(l > 0) || Math.min(c, s) < 1e-4) return null;
+  return best[0] * best[1] > 0 ? [c, s] : [s, c];
+}
 /** 볼록한 조각을 a·p = c에서 둘로 */
 function halves(ring: readonly P2[], k: 0 | 1, c: number): [P2[], P2[]] {
   const cut = (sign: 1 | -1): P2[] => ring.flatMap((p, i): P2[] => {
@@ -297,15 +320,21 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [], trace }: L
     const ends = [x0, x1].flatMap((a) => [y0, y1].flatMap((b) => [0 - SUNK, reach].map((d) => spotOn(s, a, b, d))));
     const [lo, hi] = [[0, 1, 2].map((k) => least(ends.map((p) => p[k]!))), [0, 1, 2].map((k) => most(ends.map((p) => p[k]!)))];
     const cuts: [Set<number>, Set<number>] = [new Set(), new Set()];
+    // 돌린 건물의 바닥판은 그 방향으로 나눈다(118차 — 축으로 나누면 비스듬한 구멍의 귀가 뭉개져 넓이가 틀렸다)
+    const lean = s.way === 'wall' ? null : leanOf(region);
+    const turn = (p: P2, way: 1 | -1): P2 => (lean ? [p[0] * lean[0] + way * p[1] * lean[1], p[1] * lean[0] - way * p[0] * lean[1]] : p);
+    const [u0, v0, u1, v1] = lean ? boxOf(Array.from({ length: region.length / 2 }, (_, i) => turn([region[i * 2]!, region[i * 2 + 1]!], 1)).flat()) : [x0, y0, x1, y1];
     for (const b of rays.beside(lo, hi))
       for (let o = 0; o < b.P.length; o += 3) {
-        const [a, c] = s.way === 'wall' ? [b.P[o]! * s.u[0] + b.P[o + 1]! * s.u[1], b.P[o + 2]!] : [b.P[o]!, b.P[o + 1]!];
-        if (a > x0 + 0.01 && a < x1 - 0.01) cuts[0].add(Math.round(a * 1e4) / 1e4);
-        if (c > y0 + 0.01 && c < y1 - 0.01) cuts[1].add(Math.round(c * 1e4) / 1e4);
+        const [a, c] = s.way === 'wall' ? [b.P[o]! * s.u[0] + b.P[o + 1]! * s.u[1], b.P[o + 2]!] : turn([b.P[o]!, b.P[o + 1]!], 1);
+        if (a > u0 + 0.01 && a < u1 - 0.01) cuts[0].add(Math.round(a * 1e4) / 1e4);
+        if (c > v0 + 0.01 && c < v1 - 0.01) cuts[1].add(Math.round(c * 1e4) / 1e4);
       }
     for (const { loops } of patchesOf(loopsIn(region))) {
       let parts = trianglesIn(loops);
+      if (lean) parts = parts.map((r) => r.map((p) => turn(p, 1)));
       for (const k of [0, 1] as const) for (const c of cuts[k]) parts = parts.flatMap((r) => halves(r, k, c).filter((x) => x.length > 2 && sizeOf(x) > 1e-7));
+      if (lean) parts = parts.map((r) => r.map((p) => turn(p, -1)));
       const dir = s.way === 'wall' ? ((l): V3 => [s.n[0] / l, s.n[1] / l, 0])(Math.hypot(s.n[0], s.n[1])) : ([0, 0, s.way === 'up' ? 1 : -1] as V3);
       for (const r of parts) {
         yield;
@@ -330,18 +359,37 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [], trace }: L
     return found;
   };
 
+  /** 부재가 하나도 없는 조각들을 이어진 것끼리 */
+  const voidsOf = (s: Side, parts: readonly P2[][], deep: number): LossVoid[] => {
+    const lean = s.way === 'wall' ? null : (leanOf(s.segs) ?? ([1, 0] as P2));
+    const seen = (p: P2): P2 => (lean ? [p[0] * lean[0] + p[1] * lean[1], p[1] * lean[0] - p[0] * lean[1]] : p);
+    const back = ([a, b]: P2): P2 => (lean ? [a * lean[0] - b * lean[1], b * lean[0] + a * lean[1]] : [a, b]);
+    const boxes = parts.map((r) => boxOf(r.flatMap(seen)));
+    const left = new Set(parts.keys());
+    const res: LossVoid[] = [];
+    for (const first of left) {
+      left.delete(first);
+      const lump = [first];
+      for (let k = 0; k < lump.length; k++) for (const j of left) if (over(grow(boxes[lump[k]!]!, 1e-3), boxes[j]!)) (left.delete(j), lump.push(j));
+      const [x0, y0, x1, y1] = lump.reduce<Box>((m, k) => ((b): Box => [Math.min(m[0], b[0]), Math.min(m[1], b[1]), Math.max(m[2], b[2]), Math.max(m[3], b[3])])(boxes[k]!), [Infinity, Infinity, -Infinity, -Infinity]);
+      const [a, b] = [x0, x1].map((x, i): P2 => ((p) => [p[0], p[1]])(spotOn(s, ...back([x, lean ? [y0, y1][i]! : (y0 + y1) / 2]), deep / 2))) as [P2, P2];
+      res.push({ at: spotOn(s, ...back([(x0 + x1) / 2, (y0 + y1) / 2]), deep / 2), w: x1 - x0, h: y1 - y0, area: lump.reduce((m, k) => m + sizeOf(parts[k]!), 0) * s.by, line: [a, b], ...(lean ? { u: lean } : {}) });
+    }
+    return res;
+  };
   /** 면 s의 조각들의 자리. other면 마주한 면에서 본 것 */
-  const placed = (s: Side, parts: readonly P2[][], other?: Side): { place?: LossPlace } => {
+  const placed = (s: Side, parts: readonly P2[][], deep: number, bare: boolean, other?: Side): { place?: LossPlace } => {
     if (!trace) return {};
     const own = other ?? s;
-    if (s.way !== 'wall') return { place: { n: own.n, runs: [], flat: parts.flatMap((r) => segsOf(sizeOf(r) && r.reduce((v, [x, y], i) => ((q) => v + x * q[1] - q[0] * y)(r[(i + 1) % r.length]!), 0) < 0 ? [...r].reverse().flat() : r.flat())) } };
+    const more = { deep, ...(bare ? { voids: voidsOf(s, parts, deep) } : {}) };
+    if (s.way !== 'wall') return { place: { ...more, n: own.n, runs: [], flat: parts.flatMap((r) => segsOf(sizeOf(r) && r.reduce((v, [x, y], i) => ((q) => v + x * q[1] - q[0] * y)(r[(i + 1) % r.length]!), 0) < 0 ? [...r].reverse().flat() : r.flat())) } };
     const spans = parts.map((r): P2 => [least(r.map((p) => p[0])), most(r.map((p) => p[0]))]).sort((a, b) => a[0] - b[0]).reduce<P2[]>((l, [a, b]) => ((last) => (last && a <= last[1] + 1e-3 ? ((last[1] = Math.max(last[1], b)), l) : [...l, [a, b]]))(l.at(-1)), []);
     const z = (own.box[1] + own.box[3]) / 2;
     const on = (a: number): P2 => {
       const p = spotOn(s, a, (s.box[1] + s.box[3]) / 2, 0);
       return other ? ((q): P2 => [q[0], q[1]])(spotOn(other, p[0] * other.u[0] + p[1] * other.u[1], z, 0)) : [p[0], p[1]];
     };
-    return { place: { n: own.n, runs: spans.map(([a, b]): [P2, P2] => [on(a), on(b)]), flat: [] } };
+    return { place: { ...more, n: own.n, runs: spans.map(([a, b]): [P2, P2] => [on(a), on(b)]), flat: [] } };
   };
 
   // ───────── 방과 방 ─────────
@@ -387,14 +435,15 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [], trace }: L
             const area = Math.abs(areaOf(on));
             if (area < LEAST) continue;
             const share = area / (h.w * h.h);
-            out[s.room]!.faces.push({ way: s.way, area, to: 'hole', hole, room: t.room, share });
+            const ring = trace ? loopsIn(on).map((l) => Array.from({ length: l.length / 2 }, (_, k): P2 => [l[k * 2]!, l[k * 2 + 1]!])) : [];
+            out[s.room]!.faces.push({ way: s.way, area, to: 'hole', hole, room: t.room, share, ...placed(s, ring, Math.max(0, d), false) });
             out[t.room]!.faces.push({ way: t.way, area, to: 'hole', hole, room: s.room, share });
             wall = off;
           }
           if (Math.abs(areaOf(wall)) < LEAST) return true;
           for (const { stack, area, parts } of (yield* layered(s, wall, Math.max(0, d))).values()) {
-            out[s.room]!.faces.push({ way: s.way, area, to: 'room', room: t.room, stack, ...placed(s, parts) });
-            out[t.room]!.faces.push({ way: t.way, area, to: 'room', room: s.room, stack: [...stack].reverse(), ...placed(s, parts, t) });
+            out[s.room]!.faces.push({ way: s.way, area, to: 'room', room: t.room, stack, ...placed(s, parts, Math.max(0, d), !stack.length) });
+            out[t.room]!.faces.push({ way: t.way, area, to: 'room', room: s.room, stack: [...stack].reverse(), ...placed(s, parts, Math.max(0, d), !stack.length, t) });
           }
           return true;
         },
@@ -410,7 +459,7 @@ export function* gaugeLoss({ rooms, skins, holes, bodies, seams = [], trace }: L
       const area = Math.abs(areaOf(region)) * s.by;
       if (area < LEAST) return true;
       put(s.taken, region);
-      if (trace && deep > 0) for (const x of (yield* layered(s, region, deep)).values()) out[s.room]!.faces.push({ ...(tell(x.area * s.by) as LossFace & { to: 'skin' }), stack: x.stack, ...placed(s, x.parts) });
+      if (trace && deep > 0) for (const x of (yield* layered(s, region, deep)).values()) out[s.room]!.faces.push({ ...(tell(x.area * s.by) as LossFace & { to: 'skin' }), stack: x.stack, ...placed(s, x.parts, deep, false) });
       else out[s.room]!.faces.push(tell(area));
       return true;
     },

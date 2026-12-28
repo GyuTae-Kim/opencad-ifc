@@ -26,9 +26,11 @@ export interface ThermItem {
   way?: readonly [axis: 'x' | 'y' | 'z', sign: 1 | -1];
   material?: string;
   /** 창과 문: 뚫는 자리와 끼우는 것 */
-  holes?: readonly { /** NONE이면 뚫기만 한다 */ cls: 'WINDOW' | 'DOOR' | 'NONE'; ring: readonly P2[]; z: number; h: number; name?: string; u?: number; outer?: boolean; /** 창짝의 여는 방식(116차) */ pane?: string; /** 문의 여는 방식과, 문틀의 밑틀의 높이 */ op?: string; sill?: number }[];
+  holes?: readonly { /** NONE이면 뚫기만 한다 */ cls: 'WINDOW' | 'DOOR' | 'NONE'; ring: readonly P2[]; z: number; h: number; name?: string; u?: number; outer?: boolean; sound?: string; /** 창짝의 여는 방식(116차) */ pane?: string; /** 문의 여는 방식과, 문틀의 밑틀의 높이 */ op?: string; sill?: number }[];
   u?: number;
   outer?: boolean;
+  /** 적힌 소리를 막는 값의 글(118차 — AcousticRating) */
+  sound?: string;
   /** 적힌 물매(도, 115차 — PitchAngle). typed면 형식에 적는다 */
   pitch?: number;
   typed?: true;
@@ -77,10 +79,10 @@ export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = '
   };
   for (const s of stuffs) if (s.dry ?? s.wet) add(`IFCMATERIALPROPERTIES('Pset_MaterialHygroscopic',$,(${[['Lower', s.dry], ['Upper', s.wet]].flatMap(([n, v]) => (v ? [add(`IFCPROPERTYSINGLEVALUE('${n}VaporResistanceFactor',$,IFCPOSITIVERATIOMEASURE(${R(v as number)}),$)`)] : []))}),${material(s.name)})`);
   for (const s of stuffs) if (s.lambda !== undefined) add(`IFCMATERIALPROPERTIES('Pset_MaterialThermal',$,(${add(`IFCPROPERTYSINGLEVALUE('ThermalConductivity',$,IFCTHERMALCONDUCTIVITYMEASURE(${R(s.lambda)}),$)`)}),${material(s.name)})`);
-  const said = (own: string, cls: string, { u, outer, pitch, typed }: { u?: number | undefined; outer?: boolean | undefined; pitch?: number | undefined; typed?: true | undefined }): void => {
+  const said = (own: string, cls: string, { u, outer, sound, pitch, typed }: { u?: number | undefined; outer?: boolean | undefined; sound?: string | undefined; pitch?: number | undefined; typed?: true | undefined }): void => {
     const angle = pitch === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('PitchAngle',$,IFCPLANEANGLEMEASURE(${R(deg ? pitch : (pitch * Math.PI) / 180)}),$)`)];
     if (typed) add(`IFCRELDEFINESBYTYPE(${id()},$,$,$,(${own}),${add(`IFC${cls}TYPE(${id()},$,'T',$,$,(${add(`IFCPROPERTYSET(${id()},$,'${SETS[cls]}',$,(${angle}))`)}),$,$,$,.NOTDEFINED.)`)})`);
-    const list = [...(typed ? [] : angle), ...(u === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(${R(u)}),$)`)]), ...(outer === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(${outer ? '.T.' : '.F.'}),$)`)])];
+    const list = [...(typed ? [] : angle), ...(u === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(${R(u)}),$)`)]), ...(outer === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('IsExternal',$,IFCBOOLEAN(${outer ? '.T.' : '.F.'}),$)`)]), ...(sound === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('AcousticRating',$,IFCLABEL(${text(sound)}),$)`)])];
     if (list.length) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'${SETS[cls] ?? 'Pset_ElementCommon'}',$,(${list}))`)})`);
   };
   const sets = new Map<string, string>();
@@ -115,8 +117,14 @@ export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = '
       const [x1, y1] = [Math.max(...w.ring.map((q) => q[0])), Math.max(...w.ring.map((q) => q[1]))];
       const across = x1 - x0 >= y1 - y0;
       const mid = across ? (y0 + y1) / 2 : (x0 + x1) / 2;
-      const box: P2[] = across ? [[x0, mid - 30], [x1, mid - 30], [x1, mid + 30], [x0, mid + 30]] : [[mid - 30, y0], [mid + 30, y0], [mid + 30, y1], [mid - 30, y1]];
-      const fit = add(`IFC${w.cls}(${id()},$,${text(w.name ?? '')},$,$,${local(at0, place([0, 0, 0]))},${t.shape(b.cls === 'SLAB' || b.cls === 'ROOF' ? t.prism([w.ring], w.z + w.h / 2, 60) : w.sill ? `${t.prism([box], w.z + w.sill + 5, w.h - w.sill - 5)},${t.prism([w.ring], w.z, w.sill)}` : t.prism([box], w.z, w.h))},$,${L(b.cls === 'SLAB' || b.cls === 'ROOF' ? y1 - y0 : w.h)},${L(across ? x1 - x0 : y1 - y0)},$,${w.op ? `.${w.op}.` : '$'},$)`);
+      // 비스듬한 벽(118차): 고리의 첫 변이 벽을 따른다
+      const [p0, p1, p2, p3] = w.ring as [P2, P2, P2, P2];
+      const lean = w.ring.length === 4 && Math.min(Math.abs(p1[0] - p0[0]), Math.abs(p1[1] - p0[1])) > 1;
+      const deep = Math.hypot(p3[0] - p0[0], p3[1] - p0[1]);
+      const mids = ([[p0, p3, -1], [p1, p2, -1], [p1, p2, 1], [p0, p3, 1]] as const).map(([a, b, k]): P2 => [(a[0] + b[0]) / 2 + ((p3[0] - p0[0]) / deep) * 30 * k, (a[1] + b[1]) / 2 + ((p3[1] - p0[1]) / deep) * 30 * k]);
+      const long = lean ? Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) : across ? x1 - x0 : y1 - y0;
+      const box: P2[] = lean ? mids : across ? [[x0, mid - 30], [x1, mid - 30], [x1, mid + 30], [x0, mid + 30]] : [[mid - 30, y0], [mid + 30, y0], [mid + 30, y1], [mid - 30, y1]];
+      const fit = add(`IFC${w.cls}(${id()},$,${text(w.name ?? '')},$,$,${local(at0, place([0, 0, 0]))},${t.shape(b.cls === 'SLAB' || b.cls === 'ROOF' ? t.prism([w.ring], w.z + w.h / 2, 60) : w.sill ? `${t.prism([box], w.z + w.sill + 5, w.h - w.sill - 5)},${t.prism([w.ring], w.z, w.sill)}` : t.prism([box], w.z, w.h))},$,${L(b.cls === 'SLAB' || b.cls === 'ROOF' ? y1 - y0 : w.h)},${L(long)},$,${w.op ? `.${w.op}.` : '$'},$)`);
       add(`IFCRELFILLSELEMENT(${id()},$,$,$,${hole},${fit})`);
       f.kids.push(fit);
       said(fit, w.cls, w);

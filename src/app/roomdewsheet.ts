@@ -2,6 +2,7 @@
  * 방마다의 결로의 표와 그림(117차, 순수 — DOM 없음): 방마다 한 줄, 면마다 겉의 온도와 이슬점과 맺히는 달, 층마다의 평면, 맺히는 벽의 켜의 그림. 셈은 roomdewjobs.ts, 넣은 값은 roomdewbook.ts, 칸은 kindcell.ts와 thermsheet.ts tableCells, 켜의 그림은 dewsheet.ts sectionArt.
  *
  * - 평면: 겉에 맺히는 벽면은 방 쪽에 짙은 띠로, 속에 맺히는 벽은 벽의 두께만큼 빗금으로, 모르는 벽은 성긴 빗금으로. 겉과 속에 다 맺히면 둘 다다. 천장과 바닥은 그 방의 이름 밑에 글로 적는다
+ *   글은 방 안에 드는 것만 방에 적는다. 방보다 넓으면 꺾고, 그래도 들지 않으면 번호만 적고 그림 밑에 늘어놓는다(118차 — 전에는 옆 방의 글과 겹쳤다)
  * - 두 방 사이의 벽의 속은 두 방에 같은 것이라, 켜의 그림은 하나만 낸다: 겉에 맺히는 쪽, 없으면 더운 방에서 본 것
  * - 모르는 면은 마른 것이라고 하지 않고 까닭을 적는다. 곰팡이가 피는지와 어느 기준에 맞는지는 말하지 않는다
  * - 단위는 파일의 단위와 상관없이 m² · °C · g/m²다(결로 보기와 같다)
@@ -22,6 +23,7 @@ import { loopsIn } from './planarea';
 import type { Paced, PlanCut, PlanLine } from './plancut';
 import { strokesIn } from './progsheet';
 import type { RoomDewFound, RoomLack, RoomPart, RoomSide, RoomWhy } from './roomdewjobs';
+import { roomLabels } from './roomlabels';
 import type { Lettering } from './roomtext';
 import { uiText } from './screen';
 import { boxOf, type Box } from './shelf';
@@ -235,8 +237,9 @@ export class RoomDewBoard {
     const words = (Object.keys(WORDS) as (keyof typeof WORDS)[]).filter((k) => sides.some((s) => s.part === 'wall' && (k === 'face' ? faceOfSide(s) === 'wet' : k === 'core' ? coreOf(s) === 'wet' : faceOfSide(s) === 'blind' || coreOf(s) === 'blind')));
     const wide = words.reduce((m, k) => Math.max(m, (2.8 + pen.wide(uiText(WORDS[k]))) * t), x1 - x0 + 2 * pad);
     const at = floor?.z ?? 0;
+    const { said, apart } = roomLabels(own.map((i) => ({ segs: rooms[i]!.segs, lines: this.lines(i, sides) })), pen);
     return kindCell({
-      id, layer: LAYER, plate: (...p) => plaque(...p), heads: [], lines: [], rows: [], count: uiText(`맺히는 방 ${fmtCount(new Set(sides.filter((s) => faceOfSide(s) === 'wet' || coreOf(s) === 'wet').map((s) => s.room)).size)}개`), mark: `${floor?.name ?? uiText('층 없음')} ${uiText('결로 평면')}`,
+      id, layer: LAYER, plate: (...p) => plaque(...p), heads: [], lines: [], rows: apart, count: uiText(`맺히는 방 ${fmtCount(new Set(sides.filter((s) => faceOfSide(s) === 'wet' || coreOf(s) === 'wet').map((s) => s.room)).size)}개`), mark: `${floor?.name ?? uiText('층 없음')} ${uiText('결로 평면')}`,
       art: {
         wide, high: y1 - y0 + 2 * pad, below: (1.7 * words.length + 0.3) * t, over: 0,
         draw: (sheet, x, base, room): void => {
@@ -265,11 +268,9 @@ export class RoomDewBoard {
               if (face === 'wet') paint('face', band(p, r, 0 - Math.max(0.08, 0.35 * t), 0));
             }
           }
-          for (const i of own) {
-            const [a, b, c, d] = boxOf(rooms[i]!.segs);
-            const flat = sides.filter((s) => s.room === i && s.part !== 'wall').flatMap((s) => [...(faceOfSide(s) === 'wet' ? [`${this.part(s)} ${uiText('겉')}`] : []), ...(coreOf(s) === 'wet' ? [`${this.part(s)} ${uiText('켜 속')}`] : [])]);
-            const lines = [this.room(i), ...[...new Set(flat)].map((v) => `${v}: ${uiText('맺힘')}`)];
-            lines.forEach((text, k) => sign.texts.push({ text, x: (a + c) / 2 + dx, y: (b + d) / 2 + dy + (lines.length / 2 - k - 0.5) * 1.6 * t, height: t, width: pen.wide(text) * t }));
+          for (const { lines, x: tx, y: ty, no } of said) {
+            if (no) sign.lines.push(plaque(tx + dx, ty + dy, pen.wide(lines[0]!) * t, t));
+            lines.forEach((text, k) => sign.texts.push({ text, x: tx + dx, y: ty + dy + (lines.length / 2 - k - 0.5) * 1.6 * t, height: t, width: pen.wide(text) * t }));
           }
           words.forEach((k, n) => {
             const y = base - (0.8 + 1.7 * n) * t;
@@ -282,6 +283,11 @@ export class RoomDewBoard {
         },
       },
     }, pen);
+  }
+  /** 평면의 방마다 적을 글: 이름과, 천장 · 바닥 · 이음에 맺히는 것 */
+  private lines(i: number, sides: readonly RoomSide[]): string[] {
+    const flat = sides.filter((s) => s.room === i && s.part !== 'wall').flatMap((s) => [...(faceOfSide(s) === 'wet' ? [`${this.part(s)} ${uiText('겉')}`] : []), ...(coreOf(s) === 'wet' ? [`${this.part(s)} ${uiText('켜 속')}`] : [])]);
+    return [this.room(i), ...[...new Set(flat)].map((v) => `${v}: ${uiText('맺힘')}`)];
   }
   width(pen: Lettering): number {
     return widthFor(this.cells(pen, { w: Infinity, h: Infinity }), pen);

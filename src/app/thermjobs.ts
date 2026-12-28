@@ -41,7 +41,8 @@ export interface ThermParts {
   bodies: ThermBody[];
   pieces: Piece[];
   holes: (ThermHole & { id: ExpressId; mark: string; door: boolean; rough: boolean })[];
-  glasses: { id: ExpressId; P: Float64Array; level: number }[];
+  /** lumps는 부품마다의 삼각형들 */
+  glasses: { id: ExpressId; P: Float64Array; level: number; lumps: readonly (readonly number[])[] }[];
   floors: AreasFound['floors'];
   rooms: { level: number; title: string; segs: Segs }[];
   known: ReadonlyMap<string, number>;
@@ -160,7 +161,7 @@ export async function thermParts(host: CutHost, stopped: () => boolean, counted:
   });
   return {
     bodies, pieces, holes, floors, rooms: shapes,
-    glasses: [...glass].map(([id, l]) => ({ id, P: Float64Array.from(l.flat()), level: -1 })),
+    glasses: [...glass].map(([id, l]) => ({ id, P: Float64Array.from(l.flat()), level: -1, lumps: l })),
     known: new Map(facts.conductivity.map((c) => [plainStuff(c.name), c.value])), damp: new Map(facts.vapour.map(({ name, ...v }) => [plainStuff(name), v])), said: new Map(facts.said.map((s) => [s.id, s])),
     shift: index.shift[2] ?? 0, north: north ?? [0, 1], sure: !!north, area: areas.area, mute: [...new Set([...areas.mute, ...bill.mute])],
   };

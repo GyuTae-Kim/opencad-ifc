@@ -32,6 +32,8 @@ import { readFalls } from './fallbook';
 import { FallBoard } from './fallsheet';
 import { readRoomDew } from './roomdewbook';
 import { RoomDewBoard } from './roomdewsheet';
+import { readSound } from './soundbook';
+import { SoundBoard } from './soundsheet';
 import { readWheels } from './wheelbook';
 import { WheelBoard } from './wheelsheet';
 import { readRain } from './rainbook';
@@ -74,7 +76,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'rains' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -187,6 +189,12 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const set = counted.wheelSet ?? readWheels();
     const got = await both((c) => ((c.wheelSet = set), c.wheels(stopped)));
     return got && totalsDiff('바퀴로 갈 수 있는 길', ...(got.map((f) => new WheelBoard(f, unit)) as [WheelBoard, WheelBoard]));
+  }
+  if (which === 'sounds') {
+    // 넣은 값은 이번 것을 두 판에 쓴다
+    const set = counted.soundSet ?? readSound();
+    const got = await both((c) => ((c.soundSet = set), c.sounds(stopped)));
+    return got && totalsDiff('방과 방 사이의 소리', ...(got.map((f) => new SoundBoard(f, unit)) as [SoundBoard, SoundBoard]));
   }
   if (which === 'roomdews') {
     // 두 판에 같은 조건과 재료의 값을 쓴다

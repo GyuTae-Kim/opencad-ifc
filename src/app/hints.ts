@@ -78,6 +78,8 @@ export const PROGRESS_HINT = '끝낸 부재를 날짜와 함께 표시하면 층
 export const SUN_HINT = '고른 날에 창과 방마다 해가 몇 시간 드는지, 건물과 옆 건물의 그늘이 땅의 어디에 지는지 셈합니다. 동지와 춘분과 하지, 보는 시각, 넣은 시간보다 모자란 창을 볼 수 있습니다.';
 /** 「결로 보기(PDF·DXF·CSV·XLSX)」의 것(113차) */
 export const DEWS_HINT = '바깥벽과 지붕과 바닥의 켜마다 온도와 이슬점을 셈해, 안쪽 표면과 켜 사이의 어디에 언제 얼마나 이슬이 맺히는지 그림과 표로 냅니다. 온도와 습도와 재료의 값을 넣으면 셈합니다.';
+/** 「방과 방 사이의 소리(PDF·DXF·CSV·XLSX)」의 것(118차) */
+export const SOUNDS_HINT = '맞닿은 두 방 사이의 벽과 바닥과 문과 창이 막는 값을 넓이로 합쳐 바라는 값과 견주고, 가장 약한 것과 천장 속이나 틈으로 이어진 데를 층마다의 평면과 표로 냅니다. 막는 값과 바라는 값은 직접 넣습니다.';
 /** 「방마다의 결로 보기(PDF·DXF·CSV·XLSX)」의 것(117차) */
 export const ROOMDEWS_HINT = '방마다 다른 온도와 습도를 넣어, 방과 방 사이의 벽과 바닥과 천장, 밖과 땅에 닿는 면의 겉과 속에 언제 이슬이 맺히는지 층마다의 평면과 표로 냅니다. 난방하지 않는 방의 온도를 둘레에서 셈할 수 있습니다.';
 /** 「물매와 고이는 자리(PDF·DXF·CSV·XLSX)」의 것(114차) */
@@ -86,6 +88,14 @@ export const RAINS_HINT = '지붕과 발코니와 테라스에서 물이 흐르�
 export const FALLS_HINT = '바닥과 지붕과 발코니와 개구부와 계단의 옆에서 넣은 높이보다 많이 떨어지는데 벽이나 난간이 없거나 낮거나 구멍이 큰 가장자리를 층마다의 평면과 표로 냅니다. 모형에서 보고 이슈(BCF)로 보낼 수 있습니다';
 /** 「바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)」의 것(116차) */
 export const WHEELS_HINT = '휠체어나 유모차나 카트로 어느 방까지 갈 수 있는지를 문의 폭과 턱과 좁은 데와 경사로와 돌 자리에서 셈해, 막는 것과 모자란 값을 층마다의 평면과 표로 냅니다. 들어가는 문과 엘리베이터를 고릅니다. 몸의 길이를 넣으면 긴 것이 모퉁이를 도는지도 봅니다.';
+/**
+ * 공유용 HTML 한도를 넘었을 때의 알림: 한도의 까닭(site-kit SHARE_HTML_MAX_BYTES 주석 — 받는 쪽 브라우저가 한 번에 풀어야 하고 메일·메신저로 보내기 어려운 크기)과
+ * 할 일까지. 6차: 전에는 「만들 수 없습니다」만이라 왜 안 되는지·어떻게 보낼지를 알 수 없었다
+ */
+export const SHARE_TOO_LARGE =
+  '200 MB보다 큰 파일은 공유용 HTML로 만들 수 없습니다(받는 사람의 브라우저가 파일 전체를 한 번에 풀어야 하고 메일·메신저로 보내기도 어렵습니다). 원본 파일을 그대로 보내 주세요.';
+/** 빈 파일일 때의 말. 위의 것과 함께 118차에 app.ts에서 옮김 */
+export const SHARE_EMPTY = '빈 파일은 공유용 HTML로 만들 수 없습니다.';
 /** 공유용 HTML을 저장한 뒤의 말(117차에 app.ts에서 옮김 — 첫 화면에 두지 않는다) */
 export const SHARED = '공유용 HTML로 저장했습니다. 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 export const ASSETS_HINT = '문과 창, 위생기구, 기계, 전기, 소방 기기를 방과 형식마다 묶어 제조사와 일련번호와 보증을 적고 빠진 칸을 셉니다. 앞으로 열두 달에 점검할 날과 보증이 끝나는 날을 달력으로 냅니다.';
@@ -108,6 +118,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   therm: THERM_HINT,
   dews: DEWS_HINT,
   roomdews: ROOMDEWS_HINT,
+  sounds: SOUNDS_HINT,
   rains: RAINS_HINT,
   falls: FALLS_HINT,
   wheels: WHEELS_HINT,

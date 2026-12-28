@@ -26,7 +26,7 @@
   "devDependencies": {
     "@types/node": "^26.6.5",
     "jsdom": "22.1.0",
-    "opencad-site-kit": "github:GyuTae-Kim/opencad-site-kit#8e7c2b075ef48c6d36bed49c8519c1564b361939",
+    "opencad-site-kit": "github:GyuTae-Kim/opencad-site-kit#d30f37944fe32a8d50e0eba0f1bf8a7ef9b42baf",
     "typescript": "^7.0.2",
     "vite": "^7.3.7",
     "vite-node": "^5.3.0",

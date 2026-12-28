@@ -95,6 +95,8 @@ function* cutFiles(list: readonly ModelFile[], planes: readonly CutPlane[], tick
 
 const elementOf = (m: Mesh3d): ExpressId => Number(m.group!.split(':')[1]);
 
+/** 형상을 만드는 동안 눌렀을 때의 말(118차에 app.ts에서 옮김 — 첫 화면에 두지 않는다) */
+export const EARLY = '형상을 다 만든 뒤에 3D 모델로 저장할 수 있습니다.';
 export function modelDialog(host: ModelSaveHost): void {
   // 요소마다의 그물
   const sources = host.sources.map((s) => {
