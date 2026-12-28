@@ -9,6 +9,7 @@
  * - IFC2X3은 갈래를 요소가 아니라 타입(IfcPipeSegmentType …)에 적는다
  * - 흐르는 쪽(121차에 읽음 — 「IfcFlowDirectionEnum」): SINK는 흐르는 것이 이음으로 들어오는 데, SOURCE는 이음에서 나가는 데다. 관의 포트가 SINK면 물이 그 끝으로 관에 든다. SOURCEANDSINK와 NOTDEFINED는 쪽을 말하지 않는다
  * - 적힌 물매(121차에 읽음 — 「Pset_PipeSegmentOccurrence」): Gradient는 관의 물매를 비(IfcPositiveRatioMeasure)로 적은 것이다
+ * - 적힌 관저의 높이(122차에 읽음 — 같은 쪽): InvertElevation은 「the datum established for the project」에서 잰 길이다. 그 기준이 파일의 어느 높이인지와 관의 어느 끝인지는 적혀 있지 않아 형상과 견주지 않고 값만 준다
  *
  * - 계통이 적히지 않은 것은 이어진 것을 따라가 짐작하지 않는다. 제 것이 없으면 제 포트에 적힌 것, 그것도 없으면 저를 부품으로 품은 묶음의 것까지만 본다
  * - 다른 설비를 이루는 부품은 따로 세지 않는다(공조기 속의 팬). 형상도 갈래도 없는 묶음(IfcDistributionElement로 묶은 것)은 부품을 센다
@@ -83,6 +84,7 @@ export function serviceFacts(store: EntityStore): ServiceFact[] {
     const v = e?.norm === undefined ? NaN : !e.unitType ? e.norm : e.unitType === 'PLANEANGLEUNIT' && e.scale ? Math.tan(e.norm * e.scale.toSI) : NaN;
     return Number.isFinite(v) ? Math.abs(v) : undefined;
   };
+  const invertIn = (id: ExpressId): number | undefined => ((e) => (e?.unitType === 'LENGTHUNIT' && Number.isFinite(e.norm) ? e.norm! * (e.scale?.toSI ?? length.toSI) : undefined))(propEntry(store, id, '', 'InvertElevation'));
   const bundled = (id: ExpressId): boolean => BUNDLE.test(classOf(store, id)) && !ref(attr(store, id, 'Representation'));
   const size = (id: ExpressId, names: readonly string[], set = ''): number | undefined => {
     for (const n of names) {
@@ -110,7 +112,7 @@ export function serviceFacts(store: EntityStore): ServiceFact[] {
     const kind = skin ? 'cover' : (KINDS.find(([r]) => r.test(cls))?.[1] ?? 'device');
     const piped = kind === 'pipe' || kind === 'flow';
     const flows = !piped ? [] : mine.flatMap((port): NonNullable<ServiceFact['flows']> => ((d) => (d === 'SINK' || d === 'SOURCE' ? [{ way: d === 'SINK' ? 'in' : 'out', port, to: (joined.get(port) ?? []).flatMap((q) => owner.get(q) ?? []).filter((x) => x !== id) }] : []))(enumOf(store, port, 'FlowDirection')));
-    const slope = piped ? slopeIn(id) : undefined;
+    const [slope, invert] = piped ? [slopeIn(id), invertIn(id)] : [];
     const mates = [...new Set(mine.flatMap((p) => (joined.get(p) ?? []).flatMap((q) => owner.get(q) ?? [])))].filter((x) => x !== id);
     return {
       id,
@@ -121,7 +123,7 @@ export function serviceFacts(store: EntityStore): ServiceFact[] {
       materials: [...(materialSet(store, id) ?? [])],
       systems: [...new Set(told)],
       ...(used.length ? { uses: [...new Set(used)] } : {}),
-      said: { ...(long ? { long } : {}), ...(wide ? { area: wide } : {}), ...(outer ? { outer } : {}), ...(nominal ? { nominal: tall ? [nominal, tall] : [nominal] } : {}), ...(slope === undefined ? {} : { slope }) },
+      said: { ...(long ? { long } : {}), ...(wide ? { area: wide } : {}), ...(outer ? { outer } : {}), ...(nominal ? { nominal: tall ? [nominal, tall] : [nominal] } : {}), ...(slope === undefined ? {} : { slope }), ...(invert === undefined ? {} : { invert }) },
       ...(flows.length ? { flows } : {}),
       ...(mine.length ? { ports: [mine.length, mine.filter((p) => joined.has(p)).length] as [number, number] } : {}),
       ...(mates.length ? { mates } : {}),

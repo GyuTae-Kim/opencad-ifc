@@ -5,7 +5,8 @@
 import type { Filter, ModelIndexData, ScheduleResult, ScheduleSpec, ShapeOverlap } from '../contracts';
 import { SHAPE_NAMES } from '../contracts';
 import type { Watch } from './client';
-import { cellWords, csvBlob, headerWord, lapAside, lapColumn, lapColumns, lapTotals, scheduleCsv } from './csv';
+import { csvBlob } from './csv';
+import { cellWords, headerWord, lapAside, lapColumn, lapColumns, lapTotals, scheduleCsv } from './schedulecsv';
 import { data, dialogFrame, h, logicalText, openDialog } from './dom';
 import { fmtCount, fmtNum, logicalWords } from './format';
 import { lapButton, lapNotes } from './lapview';

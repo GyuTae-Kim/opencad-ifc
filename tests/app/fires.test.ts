@@ -155,6 +155,8 @@ describe('벽들의 사이와 구획의 이름과 현장 점검', () => {
   /** 저마다 12 m 떨어진 집들: 남쪽 방 S와 북쪽 방 N은 네모이고, 그 사이에 나란한 벽이 둘. deep은 두 방의 사이 */
   const plots: [name: string, walls: P2[][], deep?: number][] = [
     ['엇갈림', [box(0, 3000, 2100, 200), box(1900, 3300, 2100, 200)]],
+    // 가장 좁은 데가 꼭 0.5 m다(122차 — 돌린 집의 이 자리에서는 반올림으로 0.5보다 조금 작다)
+    ['꼭', [box(0, 3000, 3500, 200), box(1910, 3800, 2090, 200)], 1000],
     ['마개', [box(0, 3000, 2100, 200), box(1900, 3300, 2100, 200), box(1950, 3200, 100, 100)]],
     ['두겹', [box(0, 3000, 4000, 200), box(0, 3300, 4000, 200)]],
     ['한쪽', [box(0, 3000, 4000, 200), box(1900, 3300, 2100, 200)]],
@@ -172,7 +174,7 @@ describe('벽들의 사이와 구획의 이름과 현장 점검', () => {
   });
   it('엇갈려 겹친 두 벽의 사이로 돌아 나가는 데를 찾는다. 막히거나 한쪽으로만 열린 것은 아니고, 0.5 m 넘게 트였으면 한 구획이다', async () => {
     const lines = told(await solve(own));
-    expect([lines.filter((l) => !l.startsWith('구획')), lines.filter((l) => l.includes('+'))]).toEqual([['gap 엇갈림N|엇갈림S 100', '열림 꺾임벽 꺾임S>꺾임N open', '열림 꺾임벽 꺾임S>꺾임N open'], ['구획 꺾임N+꺾임S 24.0']]);
+    expect([lines.filter((l) => !l.startsWith('구획')), lines.filter((l) => l.includes('+'))]).toEqual([['gap 엇갈림N|엇갈림S 100', '열림 꺾임벽 꺾임S>꺾임N open', '열림 꺾임벽 꺾임S>꺾임N open', '열림 꼭벽 꼭S>꼭N open', '열림 꼭벽 꼭S>꼭N open'], ['구획 꺾임N+꺾임S 24.0', '구획 꼭N+꼭S 24.0']]);
   });
   it('구획의 이름을 존으로 적으면 다시 읽히고, 뗀 방은 빠지고, 빈 존은 지운다', async () => {
     const id = (no: string): number => own.site.rooms.find((r) => r.room.fact.number === no)!.room.id;

@@ -323,7 +323,7 @@ export interface ServiceFact {
   /** 그 계통들이나 포트에 적힌 갈래(120차 — IfcDistributionSystemEnum의 이름. 적히지 않았으면 없다) */
   uses?: string[];
   /** 길이 · 바깥 겉넓이 · 바깥 지름 · 호칭 크기(지름, 또는 폭과 높이) */
-  said: { long?: number; area?: number; outer?: number; nominal?: number[]; /** 물매(121차 — Gradient, 비) */ slope?: number };
+  said: { long?: number; area?: number; outer?: number; nominal?: number[]; /** 물매(121차 — Gradient, 비) */ slope?: number; /** 적힌 관저의 높이(122차 — InvertElevation, m) */ invert?: number };
   /** 관의 포트에 적힌 흐르는 쪽(121차): in은 그 포트로 관에 들어온다(SINK), out은 나간다(SOURCE). 둘 다거나 적히지 않은 포트는 없다. at은 포트가 놓인 자리(장면 m — 배치가 없거나 다른 포트와 한 자리면 없다), to는 그 포트와 이어진 요소들 */
   flows?: { way: 'in' | 'out'; port: ExpressId; at?: [number, number, number]; to: ExpressId[] }[];
   /** 포트의 수와, 그 가운데 다른 포트와 이어진 수. 포트가 적혀 있지 않으면 없다 */
@@ -545,6 +545,14 @@ export interface StandFact {
   id: ExpressId;
   words: string[];
   hosts?: ExpressId[];
+  /** 설비(IfcDistributionElement)면 참. 비워 둘 입체를 적었으면 own, 형식에만 적었으면 type(122차) */
+  mep?: true;
+  clear?: 'own' | 'type';
+}
+/** 요소에 적힌 비워 둘 입체(122차 — 표현 이름이 Clearance): 삼각형마다 아홉 수. origin을 더하면 장면의 m. 만들지 못했으면 parts가 비었다 */
+export interface ClearShape {
+  id: ExpressId;
+  parts: { origin: [number, number, number]; positions: Float32Array; closed: boolean }[];
 }
 /** 요소의 틀의 세 축(장면의 방향 — 거울이면 왼손)과 형식의 열쇠(되풀이한 형상이나 타입 객체의 번호) */
 export interface StandAxes {

@@ -10,7 +10,7 @@ import { IfcApp, readBytes } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
 import { installLocalization } from '../../src/app/i18n';
 import type { ModelIndexData, ScheduleSpec } from '../../src/contracts';
-import { scheduleCsv } from '../../src/app/csv';
+import { scheduleCsv } from '../../src/app/schedulecsv';
 import { zipStored } from '../../src/ifc/write/zip';
 import { append, split } from '../ifc/write/lengthroster';
 import { make, type Floor, type House, type Spec } from '../ifc/write/storeymake';

@@ -36,6 +36,8 @@ import { readDrains } from './drainbook';
 import { DrainBoard } from './drainsheet';
 import { readSpaces } from './spacebook';
 import { SpaceBoard } from './spacesheet';
+import { readReaches } from './reachbook';
+import { ReachBoard } from './reachsheet';
 import { readSound } from './soundbook';
 import { SoundBoard } from './soundsheet';
 import { readWheels } from './wheelbook';
@@ -80,7 +82,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'spaces' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'spaces' | 'reaches' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -200,11 +202,17 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const got = await both((c) => ((c.soundSet = set), c.sounds(stopped)));
     return got && totalsDiff('방과 방 사이의 소리', ...(got.map((f) => new SoundBoard(f, unit)) as [SoundBoard, SoundBoard]));
   }
+  if (which === 'reaches') {
+    // 두 판에 같은 규칙을 쓴다
+    const set = counted.reachSet ?? readReaches();
+    const got = await both((c) => ((c.reachSet = set), c.reaches(stopped)));
+    return got && set.rules?.length ? totalsDiff('닿는 범위', ...(got.map((f) => new ReachBoard(f, unit)) as [ReachBoard, ReachBoard])) : null;
+  }
   if (which === 'spaces') {
     // 두 판에 같은 규칙을 쓴다. 고른 것과 고른 앞은 파일의 것이라 판마다 제 것이다
     const set = counted.spaceSet ?? readSpaces();
     const got = await both((c) => ((c.spaceSet = set), c.spaces(stopped)));
-    return got && set.rules?.length ? totalsDiff('비워 둘 자리', ...(got.map((f) => new SpaceBoard(f, unit)) as [SpaceBoard, SpaceBoard])) : null;
+    return got && (set.rules?.length || got.some((f) => f.told)) ? totalsDiff('비워 둘 자리', ...(got.map((f) => new SpaceBoard(f, unit)) as [SpaceBoard, SpaceBoard])) : null;
   }
   if (which === 'drains') {
     // 두 판에 같은 물매와 계통을 쓴다. 나가는 관은 파일의 것이라 판마다 제 것이다

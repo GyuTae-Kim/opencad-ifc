@@ -11,6 +11,7 @@ import { data, h } from './dom';
 import { fmtCount } from './format';
 import { placeBoard } from './joinerydlg';
 import { LOSS_PEN } from './losssheet';
+import { widen } from './planbar';
 import { cellsOf as csvCells, textOf } from './pricelist';
 import { saveBlob } from './save';
 import { screenLanguage, uiText } from './screen';
@@ -18,10 +19,11 @@ import { Sheet } from './sheet';
 import { AXES, cellsOf, keepSpaces, readSpaces, type RuleLack, rulesIn, rulesText, type SpaceAxis, type SpaceRule, type SpaceSet, spaceRules } from './spacebook';
 import type { SpaceItem, SpacesFound } from './spacejobs';
 import { openPicks } from './spacepicks';
-import { BY_WORDS, SpaceBoard, type SpaceLine } from './spacesheet';
+import { BY_WORDS, FRONTLESS, SpaceBoard, type SpaceLine } from './spacesheet';
 
 const MUTE = '해석 기능이 멈춰 설비와 기구를 묻지 못했습니다. 비워 둘 자리를 볼 수 없습니다.';
 const BLANK = '규칙이 없어 아무것도 보지 않았습니다. 무엇의 어느 쪽에 얼마를 비워 둘지 넣어 주세요.';
+const LAME = '파일에 적힌 빈 자리의 형상을 만들지 못했고 넣은 규칙도 없어 아무것도 보지 않았습니다.';
 const NOBODY = '규칙의 말에 맞는 설비나 기구가 없어 아무것도 보지 않았습니다. 이름 · 형식 · 종류 · 클래스에 든 말로 넣어 주세요.';
 const LACKS: Readonly<Record<RuleLack, string>> = { cells: '무엇에 | 쪽 | 깊이 | 폭 | 높이 꼴로 넣어 주세요', what: '무엇에 쓸 규칙인지 넣어 주세요', side: '쪽은 앞 · 양옆 · 뒤 · 위 · 아래 가운데 하나로 넣어 주세요', deep: '깊이는 0보다 크고 20 m보다 작은 수로 넣어 주세요', wide: '폭은 0보다 큰 수로 넣거나 비워 주세요', high: '높이는 0-2000 꼴로 넣거나 비워 주세요. 위와 아래에는 넣지 않습니다', twice: '같은 규칙이 앞에 있습니다' };
 
@@ -38,6 +40,8 @@ export function spaceText(board: SpaceBoard): string[] {
     ...(odd ? [`배치 축과 벽이 다른 쪽을 말하는 기구가 ${n(odd)}개 있습니다. 앞이 맞는지 확인해 주세요.`] : []),
     ...(k.blind ? [`형상이 없는 벽이 있어 비었다고 할 수 없는 자리가 ${n(k.blind)}곳 있습니다.`] : []),
     ...(none.length ? [`걸린 기구가 없는 규칙이 ${n(none.length)}줄 있습니다: ${none.map((r) => r.what || uiText('고른 것')).join(' / ')}`] : []),
+    ...(found.told ? [`파일에 적힌 빈 자리 ${n(found.told)}곳도 함께 보았습니다.`] : []),
+    ...(found.lame.length ? [`적힌 빈 자리의 형상을 만들지 못한 것이 ${n(found.lame.length)}개 있습니다.`] : []),
     ...(found.bare.length ? [`형상이 없어 보지 못한 것이 ${n(found.bare.length)}개 있습니다.`] : []),
     ...(found.site.mute.length ? [`해석 기능이 멈춰 묻지 못한 겹친 파일: ${found.site.mute.join(' · ')}`] : []),
   ];
@@ -46,7 +50,7 @@ type Spaces = BoardMade & { board: SpaceBoard };
 /** 본 것에서 표를. 만들 것이 없으면 그 까닭 */
 export function spacesMade(found: SpacesFound | null, index: Pick<ModelIndexData, 'lengthUnit' | 'shift'>): Spaces | { why: string } {
   if (!found) return { why: MUTE };
-  if (!found.set.rules?.length) return { why: BLANK };
+  if (!found.set.rules?.length && !found.told) return { why: found.lame.length ? LAME : BLANK };
   if (!found.items.length) return { why: NOBODY };
   const unit = index.lengthUnit;
   const board = new SpaceBoard(found, unit);
@@ -62,13 +66,13 @@ export function spacesMade(found: SpacesFound | null, index: Pick<ModelIndexData
 export const spaceBound = async (counted: Counted, index: Pick<ModelIndexData, 'lengthUnit' | 'shift'>, stopped: () => boolean): Promise<Spaces | { why: string }> => spacesMade(await counted.spaces(stopped), index);
 
 /** 살펴볼 줄: 걸렸거나, 앞을 모르거나 엇갈리거나, 비었다고 할 수 없는 것 */
-export const doubtful = (l: SpaceLine): boolean => l.bad || l.state !== 'free' || (!!l.of.front.odd && l.way !== 'top' && l.way !== 'bottom');
+export const doubtful = (l: SpaceLine): boolean => l.bad || l.state !== 'free' || (!!l.of.front.odd && !FRONTLESS.includes(l.way));
 const titleOf = (l: SpaceLine): string => [l.no, l.of.floor?.name ?? '', l.of.name].filter(Boolean).join(' · ');
 /** 줄마다의 이슈. 붙일 부재는 처음 연 파일의 것이다 */
 export function spaceIssues(board: SpaceBoard, guids: ReadonlyMap<ExpressId, string>, shift: readonly number[]): NewIssue[] {
   return board.lines.filter(doubtful).map((l) => {
     const guid = guids.get(board.owner(l)) ?? '';
-    const spots = l.zone ? board.edges([l])! : null;
+    const spots = l.zone || l.clear ? board.edges([l])! : null;
     const { faces, lo, hi } = l.of.body;
     const at = spots ? Array.from({ length: spots.positions.length / 3 }, (_, i) => [0, 1, 2].map((k) => spots.positions[i * 3 + k]! + spots.origin[k]!)) : faces.flatMap((f) => [lo, hi].map((z) => [f.d[0] * f.at + (f.u[0] * (f.from + f.to)) / 2, f.d[1] * f.at + (f.u[1] * (f.from + f.to)) / 2, z]));
     return {
@@ -225,7 +229,7 @@ class SpaceDesk {
       el.addEventListener('click', () => this.to.show?.([l]));
       return el;
     }) : [h('p', { class: 'hint' }, '살펴볼 자리가 없습니다.')]));
-    const need = board?.found.items.filter((i) => i.front.side < 0 || i.front.odd || i.front.by === 'picked') ?? [];
+    const need = board?.found.items.filter((i) => i.rules.length && (i.front.side < 0 || i.front.odd || i.front.by === 'picked')) ?? [];
     for (const i of need) if (!this.order.has(i.id)) this.order.set(i.id, this.order.size);
     // 한 번 보인 것은 앞을 고른 뒤에도 남긴다
     const list = (board?.found.items ?? []).filter((i) => this.order.has(i.id)).sort((a, b) => this.order.get(a.id)! - this.order.get(b.id)!);
@@ -258,7 +262,7 @@ export function saveSpaces(app: BoardApp): void {
     table: '비워 둘 자리',
     which: 'spaces',
     tail: 'clear-spaces',
-    hint: '분전반이나 보일러나 세면기의 앞처럼 문을 열고 사람이 서서 일할 자리에 다른 것이 들어와 있는지 봅니다. 비워 둘 깊이와 폭과 높이는 넣은 규칙의 것이고, 숨기거나 격리한 것도 막는 것으로 봅니다. 앞을 모르는 것은 모른다고 하고 보지 않습니다. 어느 규정에 맞는지는 말하지 않습니다.',
+    hint: '분전반이나 보일러나 세면기의 앞처럼 문을 열고 사람이 서서 일할 자리에 다른 것이 들어와 있는지 봅니다. 비워 둘 깊이와 폭과 높이는 넣은 규칙의 것이고, 숨기거나 격리한 것도 막는 것으로 봅니다. 앞을 모르는 것은 모른다고 하고 보지 않습니다. 파일에 빈 자리(Clearance)가 적혀 있으면 규칙이 없어도 봅니다. 어느 규정에 맞는지는 말하지 않습니다.',
     early: '형상을 다 만든 뒤에 비워 둘 자리를 볼 수 있습니다.',
     busy: '설비와 기구와 그 둘레를 보는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '비워 둘 자리 CSV를 저장했습니다.', dxf: '비워 둘 자리 DXF를 저장했습니다.', pdf: '비워 둘 자리 PDF를 저장했습니다.' },
@@ -313,6 +317,8 @@ export function saveSpaces(app: BoardApp): void {
             const [l] = lines;
             const label = lines.length === 1 ? [titleOf(l!), board!.way(l!), board!.told(l!)].join(' · ') : uiText(`자리 ${fmtCount(lines.length)}곳`);
             close();
+            // 휴대폰에서 이슈로 보낸 뒤에는 이슈 탭이 모형을 덮고 있다(122차)
+            if (app.stage) widen(app.stage);
             app.show!([...new Set(lines.flatMap((x) => board!.near(x)))]);
             if (edges) app.route!({ label, words: ['비워 둘 자리:', '자리 지우기'], line: { id: 'way', positions: edges.positions, origin: edges.origin, color: [0.25, 0.25, 0.28, 1], fit: false }, faces: board!.boxes(lines) });
           }),

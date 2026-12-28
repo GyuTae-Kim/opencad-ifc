@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Filter, MaterialSplit, ShapeQuantity } from '../../src/contracts';
 import { AIR_LAYER, SHAPE_NAMES, UNNAMED_LAYER } from '../../src/contracts';
-import { scheduleCsv } from '../../src/app/csv';
+import { scheduleCsv } from '../../src/app/schedulecsv';
 import { CUT_WHY } from '../../src/app/layersplit';
 import { layerCase, random } from './layercases';
 import { guid, measured, opened, solidIfc, type El } from './solidifc';

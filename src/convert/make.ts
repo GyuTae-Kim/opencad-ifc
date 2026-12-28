@@ -1,13 +1,14 @@
 /**
  * IFC CSV 변환 쪽의 변환기(첫 파일을 넣을 때 받는 몫 — page.ts lazyWork): 앱 열기와 같은 모델 워커(app/client.ts ModelClient·worker/session.ts)에
  * 파일을 형상 없이 열어(geometry: false — 색인만, 3D 화면·형상 워커를 만들지 않는다) 앱 「일람표」와 같은 질의(schedule)를 보내고,
- * 받은 표를 앱 「CSV 저장」과 같은 함수(app/csv.ts scheduleCsv·csvBlob, 이름은 exportName)로 CSV로 쓴다 — 같은 고르기면 앱과 같은 바이트.
+ * 받은 표를 앱 「CSV 저장」과 같은 함수(app/schedulecsv.ts scheduleCsv · app/csv.ts csvBlob, 이름은 exportName)로 CSV로 쓴다 — 같은 고르기면 앱과 같은 바이트.
  * 읽을 때 난 열기 경고(ZIP 안 IFC 여러 개·스키마 별칭·건너뛴 문장·잘린 파일)는 결과(warnings)로 넘겨 결과 줄에 모두 보인다.
  * 표를 받으면 워커의 문서를 닫고(close), 기다리는 파일을 다 돌면(release) 워커를 놓는다 — 큰 모형 여럿을 차례로 넣어도 모형은 한 벌만.
  */
 import type { ModelIndexData, ScheduleResult } from '../contracts';
 import { Cancelled, ModelClient, ModelError, openErrorSource, type Stage } from '../app/client';
-import { csvBlob, exportName, lapColumn, scheduleCsv } from '../app/csv';
+import { csvBlob, exportName } from '../app/csv';
+import { lapColumn, scheduleCsv } from '../app/schedulecsv';
 import { DIAGNOSTIC_TEXT } from '../app/panels';
 import { ALL_ELEMENTS, scheduleSpec } from '../app/schedulespec';
 import { uiText } from '../app/screen';

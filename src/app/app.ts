@@ -2031,6 +2031,7 @@ export class IfcApp {
           board('물매와 고이는 자리(PDF·DXF·CSV·XLSX)', 'rains'),
           board('배수관의 물매와 고이는 자리(PDF·DXF·CSV·XLSX)', 'drains'),
           board('설비와 기구 앞에 비워 둘 자리(PDF·DXF·CSV·XLSX)', 'spaces'),
+          board('감지기와 스프링클러가 닿는 범위(PDF·DXF·CSV·XLSX)', 'reaches'),
           board('떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)', 'falls'),
           board('바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)', 'wheels'),
           board('방마다의 열손실 저장(PDF·DXF·CSV)', 'losses'),

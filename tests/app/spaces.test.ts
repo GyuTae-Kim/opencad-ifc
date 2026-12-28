@@ -140,6 +140,26 @@ describe('파일에서', () => {
     const bare = await load([...things, { cls: 'WALL', name: '형상 없음', at: [0, 0, 0], boxes: [], bare: true }]);
     expect(lines(await look({ rules }, NONE, (await spaceSite(bare, no, new Counted(bare)))!))[0]).toBe('소화전 묻힌 blind 1000');
   });
+  it('파일에 적힌 빈 자리(Clearance)는 규칙이 없어도 보고, 들어온 깊이를 간섭 찾기의 셈으로 낸다. 넣은 규칙의 줄과 따로 적고, 형식에만 적힌 것은 보지 않았다고 한다(122차)', async () => {
+    const clear: LocalBox[] = [[-400, 120, -1030, 400, 1120, 1000]];
+    const own = await load([
+      ROOM[0]!, wall('남벽', [-150, -150, 0, 6000, 0, 2800], { door: { x: 4600, w: 900, h: 2100, op: 'SINGLE_SWING_LEFT', name: '방문' } }),
+      board('분전반 책상', 1000, { at: [1000, 0, 1030], clear }), { cls: 'FURNITURE', name: '책상', at: [1000, 800, 0], boxes: [[-600, 0, 0, 600, 600, 720]] },
+      // 빈 자리끼리 겹치는 것은 말하지 않는다. 문이 열리며 쓰는 데와는 겹친다
+      board('분전반 빈', 2600, { clear }), board('분전반 곁', 3300, { clear }), board('분전반 문곁', 4350, { clear }),
+      basin('세면기 서', [0, 1900, 30], -90, { clear: [[-300, 450, 0, 300, 1050, 2000]], how: 'type' }),
+    ]);
+    const at = (await spaceSite(own, no, new Counted(own)))!;
+    const f = await look({}, NONE, at);
+    const told = (x: SpacesFound): string[] => x.rows.map((r) => `${x.items[r.item]!.name} ${r.clear ? '적힘' : '규칙'} ${r.state} ${r.hits.map((h) => `${h.name}:${h.kind}:${Math.round(h.into * 1000)}`).join(',')}`.trim());
+    expect(told(f)).toEqual(['분전반 책상 적힘 blocked 책상:body:320', '분전반 빈 적힘 free', '분전반 곁 적힘 free', '분전반 문곁 적힘 swing 방문:swing:150']);
+    expect([f.told, f.typed, f.lame]).toEqual([4, 1, []]);
+    const b = made(f);
+    expect([b.tables().map((t) => t.mark), b.lines.map((l) => b.way(l)), b.counts.unknown, b.csv().every((r) => r.length === b.csv()[0]!.length), b.boxes(b.lines).length, b.edges([b.lines[0]!])!.positions.length]).toEqual([['비워 둘 자리', '들어온 것'], Array(4).fill('파일에 적힌 자리'), 0, true, 4, 24 * 3]);
+    expect(b.notes().slice(0, 3).map((s) => s.slice(0, 24))).toEqual(['파일에 적힌 빈 자리 4곳을 보았습니다. 다', '형식에만 빈 자리가 적힌 요소 1개는 그 자', '넣은 규칙은 없습니다.']);
+    // 같은 기구에 넣은 규칙이 있으면 두 줄이다
+    expect(told(await look({ rules: [{ what: '분전반 책상', side: 'front', deep: 0.6 }], skip: '책상' }, NONE, at)).slice(0, 2)).toEqual(['분전반 책상 규칙 free', '분전반 책상 적힘 free']);
+  });
   it('표와 평면과 CSV와 이슈와 모형의 상자가 같은 것을 든다. 걸린 기구가 없는 규칙과 보지 않은 것을 말한다', async () => {
     const b = made(await look({ rules: RULES }));
     expect([b.counts.kinds, b.counts.unknown, b.lines.filter((l) => l.bad).map((l) => l.of.name)]).toEqual([{ blocked: 3, swing: 1, free: 4, front: 1 }, 1, ['세면기 서', '보일러', '분전반 책상', '분전반 문곁']].map((x, i) => (i === 2 ? expect.arrayContaining(x as string[]) : x)));

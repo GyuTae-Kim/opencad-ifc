@@ -29,7 +29,7 @@ import { settled } from './lossgauge';
 import { bare } from './lossjobs';
 import { areaOf, Cover, lengthOf, outlineOf, shadowIn, type Segs } from './planarea';
 import { drawnId, type CutElement, type Paced } from './plancut';
-import type { RoomIn } from './roomgauge';
+import { areaOf as ringArea, type Face, type RoomIn } from './roomgauge';
 import { boxOf, Seats, Shelf, type Box } from './shelf';
 import { normalOf, sideOf } from './stairtops';
 import { gridOn, strayOf, type TileAsk, tilesOn, type P2, type Tiled } from './tilegauge';
@@ -83,6 +83,8 @@ export interface CeilingRoom {
   room: RoomIn;
   title: string;
   segs: Segs;
+  /** 문 없이 트인 데가 있는 면(보나 벽이 위에만 걸친 데)은 그려진 대로 둔 테두리(122차 닿는 범위 — 옆방과 맞닿았는지 볼 때). segs와 같으면 없다 */
+  drawn?: Segs;
   /** 높이를 잰 데(장면의 z)와 그것이 무엇인지. mixed면 방의 바닥 높이가 여럿이다 */
   base: number;
   datum: Datum;
@@ -183,8 +185,9 @@ interface Work {
   slice(el: CutElement, z: number): Segs;
 }
 
-/** 방 하나. 형상이 없거나 셈하지 못하면 null */
-function* roomOf(room: RoomIn, title: string, offs: Parameters<typeof settled>[0]['offs'], work: Work): Paced<CeilingRoom | null> {
+type Offs = Parameters<typeof settled>[0]['offs'];
+/** 방 하나. solid는 문 없이 트이지 않은 면의 것만. 형상이 없거나 셈하지 못하면 null */
+function* roomOf(room: RoomIn, title: string, offs: Offs, solid: Offs, work: Work): Paced<CeilingRoom | null> {
   const shape = room.shape!;
   const { P: raw, T } = soup(shape);
   const P = settled({ P: raw, T, offs });
@@ -204,6 +207,7 @@ function* roomOf(room: RoomIn, title: string, offs: Parameters<typeof settled>[0
   for (const [k, a] of levels) if (a > most + 1e-9) [base, most] = [k / 1e3, a];
   const all = shadowIn(P, bottom.length ? bottom : T);
   if (!all.length || !(areaOf(all) > 1e-3)) return null;
+  const drawn = solid.length < offs.length ? shadowIn(settled({ P: raw, T, offs: solid }), bottom.length ? bottom : T) : null;
   const box = boxOf(all);
   const [ox, oy] = [box[0], box[1]];
   const ground = moved(all, -ox, -oy);
@@ -225,8 +229,8 @@ function* roomOf(room: RoomIn, title: string, offs: Parameters<typeof settled>[0
   }
   const [main, ...others] = [...tops.values()].sort((a, b) => b.area - a.area);
   let datum: Datum = 'room';
-  const solid = main && [...tops.values()].reduce((s, o) => s + o.area, 0) > COVERED * size;
-  if (solid) [base, datum] = [main.sum / main.area, main.finish > main.area / 2 ? 'finish' : 'slab'];
+  const firm = main && [...tops.values()].reduce((s, o) => s + o.area, 0) > COVERED * size;
+  if (firm) [base, datum] = [main.sum / main.area, main.finish > main.area / 2 ? 'finish' : 'slab'];
   // 2. 올려다본 면들
   const cap = shape.bbox![5]! + PAST;
   const seen = yield* lowest(ground, [0, 0, 0], pick(work.over, (t) => t.top > base + HEAD && t.low < cap, 1), true);
@@ -254,7 +258,7 @@ function* roomOf(room: RoomIn, title: string, offs: Parameters<typeof settled>[0
     const flat = !plane[0] && !plane[1];
     patches.push({ ...work.info.get(p.tag)!, plane: [plane[0], plane[1], plane[2] - plane[0] * ox - plane[1] * oy], segs: moved(left, ox, oy), plan, area: plan * Math.hypot(1, plane[0], plane[1]), low: low - base, high: high - base, ...(flat ? {} : { ends }) });
   }
-  return { room, title, segs: all, base, datum, ...(solid && others.some((o) => o.area > PART * size) ? { mixed: true as const } : {}), patches, open: seen.rest.length && !thin(seen.rest) ? areaOf(seen.rest) : 0 };
+  return { room, title, segs: all, ...(drawn?.length ? { drawn } : {}), base, datum, ...(firm && others.some((o) => o.area > PART * size) ? { mixed: true as const } : {}), patches, open: seen.rest.length && !thin(seen.rest) ? areaOf(seen.rest) : 0 };
 }
 
 const coversOf = new WeakMap<CeilingRoom, { p: Patch; cover: Cover }[]>();
@@ -349,12 +353,12 @@ function* exposedIn(rooms: readonly CeilingRoom[], seats: Seats, runs: readonly 
   return [...by.values()].filter((e) => e.parts.some((p) => !p.of));
 }
 
-function* gauged(own: readonly { room: RoomIn; title: string; offs: Parameters<typeof settled>[0]['offs'] }[], facts: readonly FixtureFact[], shapes: ReadonlyMap<ExpressId, CutElement>, work: Work): Paced<Pick<CeilingSite, 'rooms' | 'fixtures' | 'exposed' | 'floors' | 'hidden' | 'walled' | 'loose' | 'odd'>> {
+function* gauged(own: readonly { room: RoomIn; title: string; offs: Offs; solid: Offs }[], facts: readonly FixtureFact[], shapes: ReadonlyMap<ExpressId, CutElement>, work: Work): Paced<Pick<CeilingSite, 'rooms' | 'fixtures' | 'exposed' | 'floors' | 'hidden' | 'walled' | 'loose' | 'odd'>> {
   const rooms: CeilingRoom[] = [];
   let odd = 0;
-  for (const { room, title, offs } of own) {
+  for (const { room, title, offs, solid } of own) {
     yield;
-    const got = yield* roomOf(room, title, offs, work);
+    const got = yield* roomOf(room, title, offs, solid, work);
     got ? rooms.push(got) : odd++;
   }
   const seats = new Seats(rooms.map((r) => boxOf(r.segs)));
@@ -423,6 +427,9 @@ function* gauged(own: readonly { room: RoomIn; title: string; offs: Parameters<t
 }
 
 const WALL = /^Ifc(Wall|Column|CurtainWall|Pile)/;
+const offOf = ({ n, at, off }: Face): Offs[number] => ({ n, at, off });
+/** 문이나 창 없이 열에 하나 넘게 트인 면인지: 보나 벽이 위에만 걸친 데. 거기서 잰 거리는 걸친 보의 것일 수 있어 온 면을 옮기지 않는다 */
+const passed = (f: Face): boolean => f.holes.reduce((s, h) => s + (h.id === undefined && !h.glass ? Math.abs(ringArea(h.ring)) : 0), 0) > f.area / 10;
 /** 모아 잰다. 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
 export async function ceilingSite(host: CutHost, stopped: () => boolean, counted: Counted): Promise<CeilingSite | null> {
   const got = await counted.shelled(stopped);
@@ -467,7 +474,7 @@ export async function ceilingSite(host: CutHost, stopped: () => boolean, counted
     return own.get(k)!;
   };
   const inside = found.rooms.filter((r) => !r.fact.outside);
-  const own = inside.filter((r) => r.shape?.bbox).map((room) => ({ room, title: [room.fact.number, room.fact.name === room.fact.number ? '' : room.fact.name].filter(Boolean).join(' '), offs: (around.shells.get(room.id)?.faces ?? []).flatMap((f) => (f.wall && !bare(f) ? [{ n: f.n, at: f.at, off: f.off }] : [])) }));
+  const own = inside.filter((r) => r.shape?.bbox).map((room) => ({ room, title: [room.fact.number, room.fact.name === room.fact.number ? '' : room.fact.name].filter(Boolean).join(' '), ...((faces) => ({ offs: faces.map(offOf), solid: faces.filter((f) => !passed(f)).map(offOf) }))((around.shells.get(room.id)?.faces ?? []).filter((f) => f.wall && !bare(f))) }));
   const made = await pacer(() => !stopped())(gauged(own, list, shapes, { over: above, under, info, walls, slice }));
   return made && { ...made, bare: inside.length - own.length, outside: found.rooms.length - inside.length, mute: [...new Set([...found.mute, ...decks.mute, ...(over ? over.names.filter((_, i) => !facts[i + 1]) : [])])] };
 }
