@@ -148,6 +148,13 @@ it('시작 자리(110차): 두 끝에서 1 mm씩 밀어 본 것 가운데 좁은
   expect([laid(0, false), `${seen.end} ${mm(seen.off)}`, laid(seen.off, seen.end === 1)]).toEqual(['온 7 · 10×190 1 · 380×190 1', '1 390', '온 7 · 380×190 1']);
 });
 
+it('시작 자리(119차): 귀를 넘겨준 켜는 상대의 면에서 줄눈만큼 떨어진 데가 끝이다. 거기에 줄눈만 남는 자리도 쓰지 않는다', () => {
+  // 길이 1153.3, 두께 140.3의 상대에 넘겨준 홀수 켜는 150.3에서 시작한다. 353을 밀면 자르는 것이 둘뿐이지만 홀수 켜의 첫 장이 153에서 시작해 상대와의 사이가 12.7로 벌어진다. 그다음으로 적게 자르는 것은 153(셋)이다
+  const bed = (from: number, shift: number, lead?: number) => ({ segs: rect(from, 0, 1.1533, 0.19), y: 0, shift, ...(lead ? { lead } : {}) });
+  const at = (lead?: number): string => ((g) => `${g.end} ${mm(g.off)}`)(toEnd(startFor([{ beds: [bed(0, 0), bed(0.1503, 0.2, lead)], grid: { w: 0.39, h: 0.19, pitch: 0.4, from: 0, right: false } }], 0.05, 1e-3)));
+  expect([at(), at(0.1503)]).toEqual(['0 353', '0 153']);
+});
+
 describe('파일에서', () => {
   let own: Site;
   beforeAll(async () => {

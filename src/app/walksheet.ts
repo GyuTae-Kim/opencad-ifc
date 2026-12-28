@@ -16,12 +16,13 @@ import { coordDecimals } from './dxf';
 import { isFoot, lengthNumber, sayer } from './footinch';
 import { fmtCount, fmtNum } from './format';
 import { layCells, widthFor, wrapped, type Cell, type Room } from './joinerysheet';
+import type { JoineryFloor } from './joinery';
 import { kindCell, type KindCell } from './kindcell';
 import type { Paced, PlanCut, PlanLine } from './plancut';
 import { widthOf, type Lettering } from './roomtext';
 import { uiText } from './screen';
 import { boxOf, Shelf, type Box } from './shelf';
-import { overOf, type WalkLimit, type WalkSet } from './walkbook';
+import { overOf, peopleIn, type WalkLimit, type WalkSet } from './walkbook';
 import type { Apart, Funnel, Gate, GateNo, GateYes, WalkRoom, WalksFound, WalkWhy, Way } from './walkjobs';
 import { gap, partedAt, type P2 } from './walkmath';
 
@@ -48,8 +49,10 @@ export const GATE_NO: Readonly<Record<GateNo, string>> = {
   away: '드나드는 층에서 멀어지는 계단',
   dropped: '직접 끔',
   inner: '안의 문',
+  roll: '말아 올리는 문(셔터)',
+  low: '머리가 1.5 m보다 낮거나 바닥에서 뜬 문',
 };
-export const LIMIT_WORDS: Readonly<Record<WalkLimit, string>> = { long: '거리', door: '문의 폭', neck: '좁은 데' };
+export const LIMIT_WORDS: Readonly<Record<WalkLimit, string>> = { long: '거리', alone: '함께 가는 거리', dead: '막다른 거리', door: '문의 폭', neck: '좁은 데' };
 
 /** 나가는 데의 짧은 이름(그림에서). 나가는 데가 아닌 문이면 빈 글 */
 export const exitName = ({ nth }: Gate): string => (nth ? uiText(`나감 ${nth}`) : '');
@@ -77,6 +80,12 @@ export interface WalkCounts {
   stuck: number;
   /** 길이 둘로 갈라지지만 밖까지는 한 데를 지나는 방(99차) */
   met: number;
+  /** 형상이 없는 벽이 막을지 모르는 길, 띄운 거리의 두 배보다 좁은 문이나 셔터를 지나는 방, 사람 수를 넣지 않은 방, 폭이 모자란 나가는 데(119차) */
+  maybe: number;
+  thin: number;
+  rolls: number;
+  uncounted: number;
+  crowded: number;
   /** 목적지마다의 까닭의 수, 쓰지 않은 바깥 문의 수 */
   gates: Partial<Record<GateYes, number>>;
   unused: number;
@@ -84,6 +93,15 @@ export interface WalkCounts {
 interface Line {
   r: WalkRoom;
   over: WalkLimit[];
+}
+/** 나가는 데 하나로 나가는 사람(119차): 거기가 가장 가까운 방들과 그 사람 수, 폭과 있어야 하는 폭(m) */
+export interface WalkLoad {
+  gate: Gate;
+  floor: JoineryFloor;
+  rooms: number;
+  people: number;
+  need?: number;
+  short: number;
 }
 /** 문의 가장 좁은 것 */
 export const thinnest = ({ doors }: Way): Way['doors'][number] | null => doors.reduce<Way['doors'][number] | null>((m, d) => (!m || d.w < m.w ? d : m), null);
@@ -96,6 +114,7 @@ export class WalkBoard {
   private readonly k: number;
   private readonly say: (m: number) => string;
   private readonly lines: Line[];
+  readonly loads: WalkLoad[];
   constructor(
     private readonly found: WalksFound,
     private readonly unit: { name: string; toMetre: number },
@@ -113,7 +132,28 @@ export class WalkBoard {
     for (const { r } of this.lines) if (r.why) whys[r.why] = (whys[r.why] ?? 0) + 1;
     const gates: WalkCounts['gates'] = {};
     for (const g of found.gates) if (g.yes) gates[g.yes] = (gates[g.yes] ?? 0) + 1;
-    this.counts = { rooms: found.rooms.length, found: count((l) => l.r.first), whys, over: count((l) => l.over.length), tight: count((l) => l.r.tight !== undefined), lost: count((l) => l.r.lost), loose: count((l) => l.r.loose), sole: count((l) => l.r.ways === 1), stuck: count((l) => isStuck(l.r)), met: count((l) => l.r.via), gates, unused: found.gates.filter((g) => g.no === 'upper' || g.no === 'yard' || g.no === 'blind' || g.no === 'denied').length };
+    this.counts = { rooms: found.rooms.length, found: count((l) => l.r.first), whys, over: count((l) => l.over.length), tight: count((l) => l.r.tight !== undefined), lost: count((l) => l.r.lost), loose: count((l) => l.r.loose), sole: count((l) => l.r.ways === 1), stuck: count((l) => isStuck(l.r)), met: count((l) => l.r.via), gates, unused: found.gates.filter((g) => g.no && /^(upper|yard|blind|denied|roll|low)$/.test(g.no)).length,
+      maybe: count((l) => l.r.maybe), thin: count((l) => this.thin(l.r).length), rolls: count((l) => l.r.first?.doors.some((d) => d.roll)), uncounted: set.people ? count((l) => this.people(l.r) === undefined) : 0, crowded: 0 };
+    this.loads = set.people ? this.loaded() : [];
+    this.counts.crowded = this.loads.filter((l) => l.short > 0).length;
+  }
+  /** 방의 사람 수. 넣지 않은 방이면 undefined */
+  people({ room: { fact }, area }: WalkRoom): number | undefined {
+    return peopleIn(this.set.people, fact, area ?? 0);
+  }
+  /** 띄운 거리의 두 배보다 좁은 문들 */
+  private thin({ first }: WalkRoom): Way['doors'] {
+    const { off } = this.set;
+    return off ? (first?.doors ?? []).filter((d) => d.w < 2 * off - 5e-4) : [];
+  }
+  /** 층마다 나가는 데로 가장 가까운 방들의 사람을 모은다 */
+  private loaded(): WalkLoad[] {
+    return this.found.floors.flatMap((f) => [...new Set(f.gates.map((g) => g.gate))].sort((a, b) => a.nth! - b.nth!).map((gate): WalkLoad => {
+      const own = f.rooms.filter((r) => r.first?.gate.id === gate.id);
+      const people = own.reduce((s, r) => s + (this.people(r) ?? 0), 0);
+      const need = this.set.each === undefined ? undefined : people * this.set.each;
+      return { gate, floor: f.floor, rooms: own.length, people, ...(need === undefined ? {} : { need }), short: need === undefined || gate.wide === undefined ? 0 : ((d) => (d > 5e-4 ? d : 0))(need - gate.wide) };
+    }));
   }
   /** 거리: 0.01 m까지 올린 것(피트 파일은 피트-인치) */
   far(m: number): string {
@@ -142,9 +182,22 @@ export class WalkBoard {
       ...(isStuck(r) ? [uiText('계단이 밖까지 이어지지 않음')] : []),
       ...(r.via ? [funnelText(r.via)] : []),
       ...(bare.length ? [`${uiText('방화구획의 문인데 등급이 없거나 낮음:')} ${bare.map((d) => d.mark).join(', ')}`] : []),
+      ...(r.maybe ? [uiText('문이 아닌 데로 방을 나감. 이 층에 형상이 없는 벽이 있어 막혔을 수 있음')] : []),
+      ...((l) => (l.length ? [`${uiText('띄운 거리의 두 배보다 좁은 문:')} ${l.map((d) => d.mark).join(', ')}`] : []))(this.thin(r)),
+      ...((l) => (l.length ? [`${uiText('1.8 m보다 낮은 문:')} ${l.map((d) => `${d.mark} (${this.say(d.low!)})`).join(', ')}`] : []))((r.first?.doors ?? []).filter((d) => d.low !== undefined)),
+      ...((l) => (l.length ? [`${uiText('말아 올리는 문(셔터)을 지남:')} ${l.map((d) => d.mark).join(', ')}`] : []))((r.first?.doors ?? []).filter((d) => d.roll)),
       ...(r.loose ? [uiText('방으로 적히지 않은 바닥을 지남')] : []),
       ...(r.lost ? [uiText(`닿지 못한 데 ${fmtNum(Number(r.lost.toFixed(1)))} m²`)] : []),
     ].join(' · ');
+  }
+  /** 방 하나를 한 줄로(이슈) */
+  told(r: WalkRoom): string {
+    const { first: w } = r;
+    return [...(w ? [`${uiText('거리')} ${this.far(w.long)}`, `${uiText('나가는 데:')} ${gateText(w.gate)}`] : []), ...(r.alone === undefined ? [] : [`${uiText('함께 가는 거리')} ${this.far(r.alone)}`]), this.notesOf({ r, over: [] })].filter(Boolean).join(' · ');
+  }
+  /** 나가는 데 하나를 한 줄로(이슈) */
+  load({ gate, people, need, short }: WalkLoad): string {
+    return [`${uiText('사람 수')} ${fmtCount(people)}`, `${uiText('폭')} ${this.wide(gate.wide)}`, ...(need === undefined ? [] : [`${uiText('있어야 하는 폭')} ${this.say(need)}`, `${uiText('모자라는 폭')} ${this.say(short)}`])].join(' · ');
   }
   /** 넘은 것, 길이 없는 것, 나머지 먼 것부터 */
   private order(list: readonly Line[]): Line[] {
@@ -176,7 +229,12 @@ export class WalkBoard {
       ...(used.length ? [uiText('나가는 데의 번호는 낮은 층부터 자리의 차례로 매긴 것이고, 그림에서는 테두리를 두른 글입니다. 층마다 그림 밑의 괄호는 창호표나 계단의 번호와 층입니다.')] : []),
       ...(used.length ? [`${uiText('나가는 데:')} ${by(['exit', 'outer', 'shape', 'stair', 'picked'])}`] : [uiText('나가는 데를 찾지 못했습니다.')]),
       ...(c.unused ? [uiText(`나가는 데로 쓰지 않은 문과 계단 ${n(c.unused)}개: 밖으로 나갈 수 있는지 파일과 형상으로 알 수 없거나, 비상구가 아니라고 적혀 있습니다.`)] : []),
-      ...(set.long || set.door || set.neck ? [`${uiText('넣은 한계:')} ${[...(set.long ? [`${uiText('거리 최대')} ${this.far(set.long)}`] : []), ...(set.door ? [`${uiText('문의 폭 최소')} ${this.say(set.door)}`] : []), ...(set.neck ? [`${uiText('좁은 데 최소')} ${this.say(set.neck)}`] : [])].join(' · ')}`] : []),
+      uiText('문이 잠기는지와 문 밖에 디딜 바닥이 있는지는 보지 않았습니다. 잠기는 문은 「나가는 문과 계단」에서 끄고, 문 밖의 바닥은 「떨어질 수 있는 가장자리」에서 봅니다.'),
+      ...(found.low.length ? [`${uiText('머리가 1.5 m보다 낮거나 바닥에서 0.25 m 넘게 떠 있어 지나지 않은 안의 문:')} ${found.low.map((l) => [l.mark, l.floor && `(${l.floor})`].filter(Boolean).join(' ')).join(', ')}`] : []),
+      ...(found.ghosts.length ? [`${uiText('형상이 없어 어디에 있는지 모르는 벽이나 기둥이 있는 층:')} ${found.ghosts.map((g) => `${g.floor} (${n(g.count)})`).join(' · ')}`] : []),
+      ...(set.people ? [`${uiText('사람은 저마다 가장 가까운 나가는 데로 나가는 것으로 보고 층마다 따로 셌습니다. 다른 층에서 온 사람은 더하지 않았습니다. 넓이로 셈한 수는 방마다 올렸습니다.')}${set.each ? ` ${uiText('한 사람에 드는 폭:')} ${this.say(set.each)}` : ''}`] : []),
+      ...(c.uncounted ? [uiText(`사람 수를 넣지 않은 방 ${n(c.uncounted)}개는 세지 않았습니다.`)] : []),
+      ...(set.long || set.alone || set.dead || set.door || set.neck ? [`${uiText('넣은 한계:')} ${[...(set.long ? [`${uiText('거리 최대')} ${this.far(set.long)}`] : []), ...(set.alone ? [`${uiText('함께 가는 거리 최대')} ${this.far(set.alone)}`] : []), ...(set.dead ? [`${uiText('막다른 거리 최대')} ${this.far(set.dead)}`] : []), ...(set.door ? [`${uiText('문의 폭 최소')} ${this.say(set.door)}`] : []), ...(set.neck ? [`${uiText('좁은 데 최소')} ${this.say(set.neck)}`] : [])].join(' · ')}`] : []),
       ...(this.fires ? [uiText('방화구획의 문은 나가는 데까지의 길에서 지나는 문 가운데 양쪽의 방이 서로 다른 방화구획인 것의 수입니다. 구획은 방화구획도의 것이고, 계단으로 다른 층에 간 뒤의 문은 세지 않습니다.')] : this.fires === null ? [uiText('방화구획을 짓지 못해 지나는 구획의 문은 세지 않았습니다.')] : []),
       ...(this.files.length ? [`${uiText('함께 센 겹친 파일:')} ${this.files.join(' · ')}`] : []),
     ];
@@ -213,9 +271,30 @@ export class WalkBoard {
       const list = this.order(this.lines.filter((l) => own.has(l.r)));
       table(f.floor.name, list, false, this.art(f, pen, id), [...(f.gates.length ? [`${uiText('나가는 데:')} ${[...new Set(f.gates.map((g) => g.gate))].sort((a, b) => a.nth! - b.nth!).map(gateText).join(' · ')}`] : []), ...(f.apart ? [this.apart(f.apart)] : [])]);
     }
+    if (this.loads.length) out.push(put({ mark: uiText('나가는 데와 사람 수'), count: uiText(`${fmtCount(this.loads.length)}곳`), ...this.crowds() }));
     const rest = this.lines.filter((l) => !l.r.floor);
     if (rest.length) table(uiText('층 없음'), this.order(rest), false);
     return out;
+  }
+  /** 나가는 데마다의 사람 수와 폭, 층마다의 합(119차) */
+  crowds(): { heads: string[]; lines: { words: string[] }[] } {
+    const { each } = this.set;
+    const wide = (m: number | undefined): string => (m === undefined ? '-' : this.say(m));
+    const more = (need: number | undefined, short: number): string[] => (each === undefined ? [] : [wide(need), short ? this.say(short) : '']);
+    const lines = this.found.floors.flatMap((f) => {
+      const own = this.loads.filter((l) => l.floor.key === f.floor.key);
+      if (!own.length) return [];
+      const stuck = f.rooms.reduce((s, r) => s + (r.first ? 0 : (this.people(r) ?? 0)), 0);
+      const all = own.reduce((s, l) => s + l.people, 0) + stuck;
+      const sum = own.every((l) => l.gate.wide !== undefined) ? own.reduce((s, l) => s + l.gate.wide!, 0) : undefined;
+      const need = each === undefined ? undefined : all * each;
+      return [
+        ...own.map((l) => [f.floor.name, gateText(l.gate), wide(l.gate.wide), fmtCount(l.rooms), fmtCount(l.people), ...more(l.need, l.short)]),
+        ...(stuck ? [[f.floor.name, uiText('나가는 길이 없는 방'), '-', fmtCount(f.rooms.filter((r) => !r.first && this.people(r)).length), fmtCount(stuck), ...(each === undefined ? [] : ['-', ''])]] : []),
+        ...(own.length > 1 || stuck ? [[f.floor.name, uiText('층의 합'), wide(sum), fmtCount(f.rooms.length), fmtCount(all), ...more(need, need === undefined || sum === undefined ? 0 : ((d) => (d > 5e-4 ? d : 0))(need - sum))]] : []),
+      ];
+    });
+    return { heads: [uiText('층'), uiText('나가는 데'), uiText('폭'), uiText('방의 수'), uiText('사람 수'), ...(each === undefined ? [] : [uiText('있어야 하는 폭'), uiText('모자라는 폭')])], lines: lines.map((words) => ({ words })) };
   }
   /** 층 하나의 평면과 길들 */
   private art({ solid, rooms, gates }: WalksFound['floors'][number], pen: Lettering, id: ExpressId): KindCell['art'] {
@@ -276,7 +355,7 @@ export class WalkBoard {
     const u = uiText;
     const unit = isFoot(this.k) ? 'ft' : this.unit.name;
     const len = (v: number | undefined): number | null => (v === undefined ? null : lengthNumber(v / this.k, this.k, Math.max(0, coordDecimals(this.k) - 1)));
-    const head = [u('건물'), u('층'), u('번호'), u('방 이름'), `${u('거리')} (${unit})`, u('나가는 데'), u('나가는 데를 안 법'), `${u('둘째 거리')} (${unit})`, u('둘째 나가는 데'), `${u('함께 가는 거리')} (${unit})`, u('갈라져 나가는 길의 수'), `${u('겹치지 않는 둘째 길')} (${unit})`, `${u('막다른 거리')} (${unit})`, `${u('밖까지')} (${unit})`, `${u('그 가운데 계단')} (${unit})`, u('지나는 계단'), u('밖까지 늘 지나는 데'), u('지나는 방'), `${u('가장 좁은 문')} (${unit})`, u('가장 좁은 문의 번호'), `${u('가장 좁은 데')} (${unit})`, u('지나는 문'), u('지나는 방화구획의 문의 수'), u('지나는 방화구획의 문'), u('비고')];
+    const head = [u('건물'), u('층'), u('번호'), u('방 이름'), `${u('거리')} (${unit})`, u('나가는 데'), u('나가는 데를 안 법'), `${u('둘째 거리')} (${unit})`, u('둘째 나가는 데'), `${u('함께 가는 거리')} (${unit})`, u('갈라져 나가는 길의 수'), `${u('겹치지 않는 둘째 길')} (${unit})`, `${u('막다른 거리')} (${unit})`, `${u('밖까지')} (${unit})`, `${u('그 가운데 계단')} (${unit})`, u('지나는 계단'), u('밖까지 늘 지나는 데'), u('지나는 방'), `${u('가장 좁은 문')} (${unit})`, u('가장 좁은 문의 번호'), `${u('가장 좁은 데')} (${unit})`, u('지나는 문'), u('지나는 방화구획의 문의 수'), u('지나는 방화구획의 문'), u('비고'), ...(this.set.people ? [u('사람 수')] : [])];
     const names = new Map(this.found.rooms.map((r) => [r.room.id, roomName(r)]));
     return [
       head,
@@ -285,7 +364,7 @@ export class WalkBoard {
         const { floor, room: { fact } } = r;
         const door = r.first && thinnest(r.first);
         const plain = floor ? (floor.house && floor.name.startsWith(`${floor.house} · `) ? floor.name.slice(floor.house.length + 3) : floor.name) : '';
-        return [floor?.house ?? '', plain, fact.number, fact.name, len(r.first?.long), r.first ? this.gate(r.first.gate) : '', r.first ? u(GATE_YES[r.first.gate.yes!]) : '', len(r.second?.long), r.second ? this.gate(r.second.gate) : '', len(r.alone), r.ways ?? null, len((r.other ?? (r.again ? undefined : r.second))?.long), len(r.dead?.long), len(r.out?.long), len(r.out?.stairs), r.out?.marks.join(' → ') ?? '', r.via ? placeText(r.via) : '', (r.through ?? []).map((x) => names.get(x) ?? '').join(' → '), len(door?.w), door?.mark ?? '', len(r.first?.neck?.w), r.first?.doors.map((d) => d.mark).join(' → ') ?? '', this.crossed(r)?.length ?? null, (this.crossed(r) ?? []).map((d) => d.mark).join(' → '), this.notesOf(l)];
+        return [floor?.house ?? '', plain, fact.number, fact.name, len(r.first?.long), r.first ? this.gate(r.first.gate) : '', r.first ? u(GATE_YES[r.first.gate.yes!]) : '', len(r.second?.long), r.second ? this.gate(r.second.gate) : '', len(r.alone), r.ways ?? null, len((r.other ?? (r.again ? undefined : r.second))?.long), len(r.dead?.long), len(r.out?.long), len(r.out?.stairs), r.out?.marks.join(' → ') ?? '', r.via ? placeText(r.via) : '', (r.through ?? []).map((x) => names.get(x) ?? '').join(' → '), len(door?.w), door?.mark ?? '', len(r.first?.neck?.w), r.first?.doors.map((d) => d.mark).join(' → ') ?? '', this.crossed(r)?.length ?? null, (this.crossed(r) ?? []).map((d) => d.mark).join(' → '), this.notesOf(l), ...(this.set.people ? [this.people(r) ?? null] : [])];
       }),
     ];
   }

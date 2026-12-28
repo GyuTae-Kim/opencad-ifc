@@ -4,12 +4,14 @@
  * - 설 수 있는 윗면: 바닥판과 지붕과 눕힌 마감(rainjobs.ts와 같은 것)의 35%까지 기운 윗면 가운데 위에 덮이지 않은 데이고 폭이 0.25 m가 넘는 것. 계단과 경사로는 그 부품들의 윗면이다(난간은 빼고). 기초의 윗면은 떨어져 닿는 데로만 본다
  * - 막는 것: 벽 · 난간 · 유리벽 · 판 · 형재 · 기둥 · 보 · 바닥판(턱) · 계단. 가구와 설비와 덮개는 막는 것이 아니다. 갈래를 정하지 않은 것(IfcBuildingElementProxy)과 가구로 적은 것은 이름이 난간이나 울타리일 때만이고 그 수를 말한다
  * - 창이 열리는지는 창호표(joinery.ts)의 여는 몫으로 안다(116차): 여는 짝이 없으면 고정창이고, 여는 방식이 적히지 않았으면 모른다. 고정창을 막은 것으로 보기로 했으면 그 창은 막는 것이다
+ * - 창짝마다의 자리(119차 — windowshare.ts sashesOf): 붙박이 창짝 위에 여는 창짝이 있는 창은, 고정창을 막은 것으로 보기로 했으면 붙박이의 위까지 막힌 것이다. 공의 지름을 넣었으면 다 열어도 그 공이 지나가지 않는 창짝도 그렇다.
+ *   왼쪽과 오른쪽이 다른 창은 어느 쪽이 앞인지 알 때만, 눕거나 기운 창은 보지 않는다
  * - 형상이 없는 난간은 어디에 있는지 모른다: 그 층의 가장자리가 막혔다고 하지 않고, 층마다의 수를 말한다
  * - 숨기거나 격리한 것과 상관없고, 보이는 겹친 파일의 것도 함께 본다
  * - 결정(2026-12-27): 35% · 0.25 m는 스스로 정했다
  * - 일의 양: 요소마다 한 번, 윗면을 찾는 셈(stairtops.ts), fallgauge.ts
  */
-import type { ExpressId } from '../contracts';
+import type { ExpressId, Sash } from '../contracts';
 import { shadowOf } from './areajobs';
 import { floorsBy, type Counted, type CutHost } from './cutjobs';
 import { soup } from './ductgauge';
@@ -17,14 +19,23 @@ import { pacer } from './dxf';
 import { type FallSet, REACH } from './fallbook';
 import { breadth, gaugeFalls, type FallBody, type FallSolved, type FallTop, type FallWorld } from './fallgauge';
 import { Print } from './firegauge';
-import type { JoineryFloor } from './joinery';
+import type { Gauged, JoineryFloor } from './joinery';
 import { areaOf, type Segs } from './planarea';
 import { drawnId, fileOf, ownId, planElements, type CutElement, type Paced } from './plancut';
 import { Shelf, type Box } from './shelf';
 import { topsIn } from './stairtops';
 import type { TreeModel } from './tree';
-import { baseOf } from './walkjobs';
+import { baseOf, countBare } from './walkjobs';
 
+/** 창짝 하나의 자리(119차): 밑과 위의 높이(장면 z), 다 열었을 때 비는 폭과 높이(m, 모르면 null), 막은 것으로 볼 때 세울 판 */
+export interface SashAt {
+  kind: Sash['kind'];
+  lo: number;
+  hi: number;
+  wide: number | null;
+  high: number | null;
+  pane?: CutElement;
+}
 export interface FallSite {
   world: FallWorld;
   floorOf(id: ExpressId): JoineryFloor | null;
@@ -36,6 +47,7 @@ export interface FallSite {
   blind: readonly { floor: JoineryFloor | null; count: number }[];
   /** 창이 열리는지. 모르면 없다 */
   opens: ReadonlyMap<ExpressId, boolean>;
+  sashes: ReadonlyMap<ExpressId, readonly SashAt[]>;
   /** 바닥으로 깐 것들과, 계단과 경사로마다의 부품들(116차 — 바퀴로 갈 수 있는 길이 윗면을 더 잘게 가른다) */
   laid: readonly CutElement[];
   steps: ReadonlyMap<ExpressId, readonly CutElement[]>;
@@ -67,6 +79,25 @@ const NAMED = /난간|핸드레일|손스침|울타리|펜스|파라펫|railing|
 const WIDE = 0.25;
 const TREAD = 0.1;
 const LAND = /^Ifc(Site|Geographic|Earthworks|Footing)/;
+
+/** 창짝들의 자리. 창이 서 있지 않으면 없다 */
+function sashesAt(id: ExpressId, { frame, sure, sized, box, said: { sashes } }: Gauged): SashAt[] {
+  if (!sashes || frame[2]![2]! < 0.999) return [];
+  const [l, b, r, t] = sized;
+  return sashes.map(({ at: [x0, y0, x1, y1], kind, clear: [w, h] }): SashAt => {
+    const [lo, hi] = [b + (t - b) * y0, b + (t - b) * y1];
+    const known = box && x0 !== null && x1 !== null && (sure || (x0 === 0 && x1 === 1));
+    return { kind, lo, hi, wide: w === null ? null : w * (r - l), high: h === null ? null : h * (t - b), ...(known ? { pane: board(id, frame, [l + (r - l) * x0, box[4], lo, l + (r - l) * x1, box[5], hi]) } : {}) };
+  });
+}
+/** 틀에서 본 상자를 장면의 판으로 */
+function board(id: ExpressId, frame: Gauged['frame'], [x0, y0, z0, x1, y1, z1]: readonly [number, number, number, number, number, number]): CutElement {
+  const at = Array.from({ length: 8 }, (_, i) => ((p) => [0, 1, 2].map((k) => p[0]! * frame[0]![k]! + p[1]! * frame[1]![k]! + p[2]! * frame[2]![k]!))([i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0]));
+  const origin = at[0]!;
+  const range = (k: number): [number, number] => at.reduce<[number, number]>((m, p) => [Math.min(m[0], p[k]!), Math.max(m[1], p[k]!)], [Infinity, -Infinity]);
+  const [x, y, z] = [range(0), range(1), range(2)];
+  return { id, layer: 'IfcWindow', bbox: [x[0], y[0], z[0], x[1], y[1], z[1]], meshes: [{ positions: Float32Array.from(at.flatMap((p) => p.map((v, k) => v - origin[k]!))), indices: Uint32Array.from([0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5]), origin, closed: true }] };
+}
 
 /** 모은다. 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
 export async function fallSite(host: CutHost, stopped: () => boolean, counted: Counted): Promise<FallSite | null> {
@@ -159,15 +190,7 @@ export async function fallSite(host: CutHost, stopped: () => boolean, counted: C
   };
   if (!(await run(all()))) return null;
   // 형상이 없는 난간: 제 것도 부품의 것도 없다
-  const bare = new Map<string, { floor: JoineryFloor | null; count: number }>();
-  trees.forEach((t, f) => {
-    for (let n = 0; n < t.t.ids.length; n++) {
-      if (t.className(n) !== 'IfcRailing' || t.subtreeIds(n).some((id) => (scene.products.get(drawnId(f, id))?.meshes.length ?? 0) > 0)) continue;
-      const floor = floorOf(drawnId(f, t.t.ids[n]!));
-      const own = bare.get(floor?.key ?? '') ?? bare.set(floor?.key ?? '', { floor, count: 0 }).get(floor?.key ?? '')!;
-      own.count++;
-    }
-  });
+  const bare = countBare(trees, scene.products, /^IfcRailing$/, floorOf);
   const ground = (x: number, y: number): number[] => {
     const out: number[] = [];
     shelf.some([x, y, x, y], (p) => {
@@ -189,9 +212,16 @@ export async function fallSite(host: CutHost, stopped: () => boolean, counted: C
     laid,
     steps,
     opens: new Map([...(joinery?.survey.of ?? [])].flatMap(([id, { kind, one }]) => ((share) => (kind.door || !share || (share[0] <= 0 && share[1] > 0) ? [] : [[id, share[1] > 0] as const]))(one.said.opens))),
+    sashes: new Map([...(joinery?.survey.of ?? [])].flatMap(([id, { kind, one }]) => ((l) => (kind.door || !l.length ? [] : [[id, l] as const]))(sashesAt(id, one)))),
     zero: 0 - (index.shift[2] ?? 0),
     mute: [...new Set([...decks.mute, ...stairs.mute, ...rooms.mute])],
   };
+}
+
+/** 여는 창에서 지나갈 수 없는 창짝들: 붙박이와, 다 열어도 넣은 공이 지나가지 않는 것 */
+export function closedPanes({ world, opens, sashes }: FallSite, { ball }: FallSet): FallBody[] {
+  const ids = new Set(world.bodies.flatMap((b) => (b.kind === 'window' && opens.get(b.id) !== false ? [b.id] : [])));
+  return [...ids].flatMap((id) => (sashes.get(id) ?? []).flatMap(({ kind, wide, high, pane }): FallBody[] => (pane && (kind === 'fixed' || (ball !== undefined && wide !== null && high !== null && Math.min(wide, high) <= ball + 1e-6)) ? [{ id, el: pane, kind: 'guard' }] : [])));
 }
 
 /** 넣은 값으로 셈한다. 도형을 셈하지 못했거나 그만두었으면 null */
@@ -199,8 +229,8 @@ export async function fallsOf(site: FallSite, set: FallSet, stopped: () => boole
   const { drop, high } = set;
   if (drop === undefined || high === undefined) return { set, site, solved: null };
   const { zero } = site;
-  // 고정창의 유리를 막은 것으로
-  const world: FallWorld = set.fixed ? { ...site.world, bodies: site.world.bodies.map((b) => (b.kind === 'window' && site.opens.get(b.id) === false ? { ...b, kind: 'guard' } : b)) } : site.world;
+  // 고정창의 유리와, 여는 창의 붙박이 창짝을 막은 것으로
+  const world: FallWorld = set.fixed ? { ...site.world, bodies: [...site.world.bodies.map((b) => (b.kind === 'window' && site.opens.get(b.id) === false ? { ...b, kind: 'guard' as const } : b)), ...closedPanes(site, set)] } : site.world;
   const flat = set.ground === undefined ? undefined : set.ground + zero;
   const solved = await pacer(() => !stopped())(gaugeFalls(flat === undefined ? world : { ...world, ground: (x, y) => [...world.ground(x, y), flat] }, { drop, high, stair: set.stair ?? high, ball: set.ball, reach: set.reach ?? REACH, all: set.all }));
   return solved && { set, site, solved };

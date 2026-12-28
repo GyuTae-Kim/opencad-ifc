@@ -219,6 +219,14 @@ export interface Joinery {
   /** 온 넓이에 견준 유리의 몫(97차 — GlazingAreaFraction)과, 창에서 열리는 넓이의 몫(가장 작을 때와 클 때 — 106차). 알 수 없으면 없다 */
   glazed?: number;
   opens?: [number, number];
+  /** 창짝마다의 자리와 다 열었을 때 비는 크기(119차). 알 수 없으면 없다 */
+  sashes?: Sash[];
+}
+/** 창짝 하나(119차): 앞에서 본 네모(왼쪽 · 밑 · 오른쪽 · 위 — 온 창에 견준 몫. 나누는 세로 틀의 자리를 모르면 왼쪽과 오른쪽이 null), 여는 갈래(none은 모름), 다 열었을 때 비는 폭과 높이의 몫(모르면 null) */
+export interface Sash {
+  at: [x0: number | null, y0: number, x1: number | null, y1: number];
+  kind: 'fixed' | 'turn' | 'slide' | 'none';
+  clear: [w: number | null, h: number | null];
 }
 export interface JoineryList {
   items: Joinery[];

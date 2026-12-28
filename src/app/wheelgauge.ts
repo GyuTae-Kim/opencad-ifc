@@ -7,7 +7,7 @@
  * - 열어 둔 문짝(117차): 여닫이마다 직각으로 열어 두었을 때 원이 지나지 못하게 되는 방과, 문짝의 끝에서 맞은편까지 남는 폭. 그 문으로만 가는 방은 적지 않는다
  * - 바닥은 그려진 윗면이다(바닥판 · 마감 · 경사로). 두 면이 맞닿은 데의 높이 차가 넣은 턱까지면 넘어가고, 넘으면 거기는 벽과 같다. 면과 면 사이의 틈은 30 mm까지만 이어진 것으로 본다. 기운 면은 넣은 물매까지만 간다. 계단(IfcStair)의 단은 단의 높이와 상관없이 바퀴가 가는 바닥이 아니다
  * - 막는 것은 바닥에서 넣은 턱보다 높이 솟은 것과 1.8 m 아래에 있는 모든 것이다. 기운 면에서는 그 면에서 잰 높이다
- * - 문: 개구부의 폭에서 넣은 값(문틀과 문짝의 두께)을 뺀 폭이 비었다. 두 짝이면 넓은 한 짝만 연 것으로 보고, 고르면 두 짝을 다 연 것으로 본다. 개구부의 밑이나 문틀의 밑틀이 바닥보다 높으면 그것도 턱이다. 회전문은 지나지 않는다.
+ * - 문: 개구부의 폭에서 넣은 값(문틀과 문짝의 두께)을 뺀 폭이 비었다. 두 짝이면 넓은 한 짝만 연 것으로 보고, 고르면 두 짝을 다 연 것으로 본다. 개구부의 밑이나 문틀의 밑틀이 바닥보다 높으면 그것도 턱이다. 회전문과, 높이가 1.5 m보다 낮은 문(점검구 — 119차)은 지나지 않는다.
  *   문 자리의 마감이 그려지지 않아 양쪽 바닥보다 낮으면 낮은 쪽의 높이로 채운다. 벽을 뚫지 않고 문만 그린 데도 문이 있는 만큼은 뚫린 것이다
  * - 들어가는 문은 사용자가 고른다. 그 문의 밖에 그려진 바닥이 없으면 땅(지형)의 높이, 그것도 없으면 안과 같은 높이로 본다. 층은 경사로와, 사용자가 고른 엘리베이터로만 건넌다. 엘리베이터의 칸은 그려진 것의 자리이고, 원이 그 안에 다 들어야 탄다
  * - 방마다: 들어가서 돌 자리(넣은 지름의 원)까지 갈 수 있으면 갈 수 있는 것, 들어서기만 하면 문까지만, 아니면 갈 수 없는 것이다. 방에 그려진 바닥이 없으면 모르는 것이다
@@ -23,10 +23,10 @@ import { Print } from './firegauge';
 import { areaOf, Cover, loopsIn, Mass, outlineOf, segsOf, type Loops, type Segs } from './planarea';
 import type { CutElement, Paced } from './plancut';
 import { boxOf, Seats, type Box } from './shelf';
-import { printOf } from './walkjobs';
+import { CRAWL, printOf } from './walkjobs';
 import { necksIn, Sight } from './walkmath';
 import { slab } from './walksolve';
-import { gaugeTurns, go, inset, pointIn, type TurnDoor, type TurnMemo } from './wheelturn';
+import { gaugeTurns, go, inset, pointIn, type TurnDoor, type TurnMemo, turnMemo } from './wheelturn';
 
 export type P2 = [number, number];
 export type P3 = [number, number, number];
@@ -59,6 +59,8 @@ export interface WheelDoor {
   swing?: readonly (readonly [0 | 1, boolean, boolean])[];
   slide?: true;
   spin?: true;
+  /** 1.5 m보다 낮은 문의 높이(119차): 지나지 않는다 */
+  tall?: number;
   /** 두 짝이면 왼쪽 짝의 몫, 한쪽이 붙박이면 여는 쪽 */
   split?: number;
   only?: 0 | 1;
@@ -110,8 +112,8 @@ export interface WheelRule {
 export type WheelState = 'yes' | 'door' | 'no' | 'unknown';
 /** 모르는 까닭: 바닥이 그려지지 않음 · 형상이 없는 벽이 있음 · 문이 어느 쪽으로 열리는지 모름 · 도형을 셈하지 못함 */
 export type WheelWhy = 'floor' | 'blind' | 'swing' | 'math' | /** 이어진 데가 없음: 다른 층이거나 문이 없음 */ 'apart' | /** 들어가는 문의 밖에 긴 몸을 놓을 자리가 없음 */ 'start' | /** 방에 긴 몸을 놓을 자리가 없음 */ 'fit' | /** 고른 엘리베이터의 칸에 몸이 다 들지 않음(118차) */ 'cabin';
-/** 막는 것: 문의 폭 · 문의 밑틀 · 회전문 · 바닥의 턱 · 좁은 데 · 경사로의 물매 · 경사로의 폭 · 문 옆의 자리 · 긴 몸이 돌지 못하는 모퉁이(has는 지날 수 있는 가장 긴 몸) */
-export type BarKind = 'door' | 'sill' | 'spin' | 'step' | 'neck' | 'slope' | 'ramp' | 'beside' | 'corner';
+/** 막는 것: 문의 폭 · 문의 높이 · 문의 밑틀 · 회전문 · 바닥의 턱 · 좁은 데 · 경사로의 물매 · 경사로의 폭 · 문 옆의 자리 · 긴 몸이 돌지 못하는 모퉁이(has는 지날 수 있는 가장 긴 몸) */
+export type BarKind = 'door' | 'low' | 'sill' | 'spin' | 'step' | 'neck' | 'slope' | 'ramp' | 'beside' | 'corner';
 export interface WheelBar {
   kind: BarKind;
   line: [P3, P3];
@@ -297,7 +299,7 @@ export function* gaugeWheels(world: WheelWorld, rule: WheelRule, cache: WheelCac
     doors: world.doors.map((d) => ({ ...d, c: [d.c[0] - o[0], d.c[1] - o[1]] as P2 })),
     rooms: world.rooms.map((r) => ({ ...r, segs: off(r.segs) })),
   };
-  const turns: TurnMemo = new Map();
+  const turns = turnMemo();
   let got: (WheelSolved & { doubt: boolean }) | null = yield* solved(local, rule, cache, false, turns);
   // 어느 쪽으로 열리는지 모르는 문이 답을 가르면: 막힌 것으로 본 답과 견줘, 갈리는 방은 모르는 것이다
   if (got?.doubt) {
@@ -392,7 +394,7 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
   /** 문 자리에 높인 바닥이 덮은 낮은 면들 */
   const raised: { segs: Segs; z: number }[] = [];
   /** 문을 통째로 막는지, 지나지 못하는지 */
-  const sealed = ({ door: { spin }, lip, clear, beside }: Gate): boolean => !!spin || lip > step + HAIR || clear < 0.05 || !!beside;
+  const sealed = ({ door: { spin, tall }, lip, clear, beside }: Gate): boolean => !!spin || tall !== undefined || lip > step + HAIR || clear < 0.05 || !!beside;
   const barred = (g: Gate): boolean => sealed(g) || g.clear < wide - 2 * HAIR;
   const faceAt = (p: P2, from: number, to: number, near: number): number => {
     let best = -1;
@@ -882,7 +884,7 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
   }
   // 지나지 못하는 문: 폭이 모자라거나 밑틀이 높거나 회전문이거나
   gates.forEach((g, m) => {
-    const { door: { id, c, u, n, half, spin }, t, open, clear, lip, z } = g;
+    const { door: { id, c, u, n, half, spin, tall }, t, open, clear, lip, z } = g;
     if (home[m]! < 0 || !barred(g)) return;
     const s = clear > 0 ? (open[0] + open[1]) / 2 : 0;
     /** 문 가운데의 바로 곁의 조각과 그 면. 두 쪽이 다른 판일 수 있다 */
@@ -896,7 +898,7 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
     const across = [-half, half].map((x): P3 => [...go(c, u, x, n, (t[0] + t[1]) / 2), z]) as [P3, P3];
     // 두 바닥이 꼭 문의 가운데에서 만나면 그 턱도 여기에 묻힌다
     const [zp, zq] = [p, q].map(({ f }) => faces[f]!.at(c)) as [number, number];
-    join(p.p, q.p, [...(spin ? [bar({ kind: 'spin', line: across, has: 0, need: 0, id })] : []), ...(lip > step + HAIR ? [bar({ kind: 'sill', line: across, has: lip, need: step, id })] : []), ...(clear < wide - 2 * HAIR ? [bar(doorBar(g))] : []), ...(g.beside ? [bar({ kind: 'beside', line: g.beside.line.map(([x, y]): P3 => [x, y, z]) as [P3, P3], has: g.beside.has, need: aside, id })] : []), ...(Math.abs(zp - zq) > step + HAIR ? [bar({ kind: 'step', line: across, has: Math.abs(zp - zq), need: step, id: faces[zp > zq ? p.f : q.f]!.id })] : [])]);
+    join(p.p, q.p, [...(spin ? [bar({ kind: 'spin', line: across, has: 0, need: 0, id })] : []), ...(tall === undefined ? [] : [bar({ kind: 'low', line: across, has: tall, need: CRAWL, id })]), ...(lip > step + HAIR ? [bar({ kind: 'sill', line: across, has: lip, need: step, id })] : []), ...(clear < wide - 2 * HAIR ? [bar(doorBar(g))] : []), ...(g.beside ? [bar({ kind: 'beside', line: g.beside.line.map(([x, y]): P3 => [x, y, z]) as [P3, P3], has: g.beside.has, need: aside, id })] : []), ...(Math.abs(zp - zq) > step + HAIR ? [bar({ kind: 'step', line: across, has: Math.abs(zp - zq), need: step, id: faces[zp > zq ? p.f : q.f]!.id })] : [])]);
   });
   // 판 사이의 이음: 같은 자리를 두 판에서 본 조각끼리. 덜 비워도 되는 판의 쪽에서 이어야 어귀의 좁은 데를 지나친다
   for (const s of joints) {

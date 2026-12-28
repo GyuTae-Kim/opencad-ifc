@@ -164,9 +164,37 @@ it('여는 창과 고정창을 가려 적고, 고정창을 막은 것으로 볼 
   const desk = await Inspection.open(own.host, (await inspectSite(own.host, no, own.counted))!, 'falls', '집.ifc');
   const first = await sendFalls(board, desk);
   const parts = desk.site.elements.flatMap((e) => desk.stand.of(e).pieces.map((p) => `${e.name}: ${p.mark.part!.name} | ${p.mark.memo!.split('\n')[0]}`)).sort();
-  expect([first, await sendFalls(board, desk), parts]).toEqual([{ put: 4, same: 0, lost: 0, past: 0, saved: true }, { put: 0, same: 4, lost: 0, past: 0, saved: true }, ['고정: 창의 밑벽이 낮음 (고정창) | 길이 900 mm · 떨어지는 높이 3000 mm · 막은 높이 800 mm', '모름: 창의 밑벽이 낮음 (여는지 모름) | 길이 900 mm · 떨어지는 높이 3000 mm · 막은 높이 800 mm', '여닫이: 창의 밑벽이 낮음 (여는 창) | 길이 900 mm · 떨어지는 높이 3000 mm · 막은 높이 800 mm', '판: 막은 것이 없음 | 길이 9700 mm · 떨어지는 높이 3000 mm']]);
+  expect([first, await sendFalls(board, desk), parts]).toEqual([{ put: 4, same: 0, lost: 0, past: 0, saved: true }, { put: 0, same: 4, lost: 0, past: 0, saved: true }, ['고정: 창의 밑벽이 낮음 (고정창) | 길이 900 mm · 떨어지는 높이 3000 mm · 막은 높이 800 mm', '모름: 창의 밑벽이 낮음 (여는지 모름) | 길이 900 mm · 떨어지는 높이 3000 mm · 막은 높이 800 mm', '여닫이: 창의 밑벽이 낮음 (여는 창) | 길이 900 mm · 떨어지는 높이 3000 mm · 막은 높이 800 mm · 열리는 폭 × 높이 900×1200 mm · 열리는 데의 밑 800 mm', '판: 막은 것이 없음 | 길이 9700 mm · 떨어지는 높이 3000 mm']]);
   // 고정창을 막은 것으로 보면 앞에 보낸 그 자리는 이제 아니다. 나머지는 그대로 알아본다
   expect(await sendFalls(await boardOf(own, { ...SET, fixed: true }), desk)).toEqual({ put: 0, same: 3, lost: 0, past: 1, saved: true });
+});
+
+it('창짝의 자리(119차): 낮은 데에 여는 창짝이 있는지와 다 열었을 때 비는 크기를 적고, 붙박이 창짝의 위까지 막은 것으로 볼 수 있다', async () => {
+  type Hole = NonNullable<ThermItem['holes']>[number];
+  const [TURN, SLIDE, FIX] = ['SIDEHUNGLEFTHAND', 'SLIDINGHORIZONTAL', 'FIXEDCASEMENT'];
+  // 바닥에서 600 ~ 1800, 폭 1200인 창들
+  const list: [name: string, op: string | undefined, panes: Hole['panes'], splits?: Hole['splits']][] = [
+    ['외짝', 'SINGLE_PANEL', [[TURN, 'NOTDEFINED']]],
+    ['아래 붙박이 600', 'DOUBLE_PANEL_HORIZONTAL', [[FIX, 'BOTTOM'], ['TOPHUNG', 'TOP']], { FirstTransomOffset: 0.5 }],
+    ['아래 붙박이 300', 'DOUBLE_PANEL_HORIZONTAL', [['TILTANDTURNLEFTHAND', 'TOP'], [FIX, 'BOTTOM']], { FirstTransomOffset: 0.25 }],
+    ['미닫이 둘', 'DOUBLE_PANEL_VERTICAL', [[SLIDE, 'LEFT'], [SLIDE, 'RIGHT']], { FirstMullionOffset: 0.4 }],
+    ['왼쪽 붙박이', 'DOUBLE_PANEL_VERTICAL', [[FIX, 'LEFT'], [TURN, 'RIGHT']], { FirstMullionOffset: 0.25 }],
+    ['틀의 자리 모름', 'DOUBLE_PANEL_VERTICAL', [[SLIDE, 'LEFT'], [SLIDE, 'RIGHT']]],
+    ['미닫이 셋', 'TRIPLE_PANEL_VERTICAL', [[SLIDE, 'LEFT'], [SLIDE, 'MIDDLE'], [SLIDE, 'RIGHT']], { FirstMullionOffset: 0.25, SecondMullionOffset: 0.5 }],
+    ['좁은 짝', 'DOUBLE_PANEL_VERTICAL', [[FIX, 'LEFT'], [TURN, 'RIGHT']], { FirstMullionOffset: 0.9 }],
+    ['짝의 자리 모름', 'DOUBLE_PANEL_HORIZONTAL', [[FIX, 'NOTDEFINED'], [TURN, 'NOTDEFINED']], { FirstTransomOffset: 0.5 }],
+  ];
+  const holes = list.map(([name, op, panes, splits], i): Hole => ({ cls: 'WINDOW', ring: box(500 + i * 2000, 0, 1200, 200), z: 600, h: 1200, name, ...(op ? { op } : {}), panes: panes!, ...(splits ? { splits } : {}) }));
+  const rail = (r: ThermItem['ring']): ThermItem => ({ cls: 'RAILING', storey: 0, ring: r, z: 0, h: 1100, name: '난간' });
+  const own = await siteOf(thermIfc({ storeys: [{ name: '2층', z: 3000 }], items: [
+    { cls: 'SLAB', storey: 0, ring: box(-9000, -9000, 40_000, 22_000), z: -3200, h: 200, name: '땅' }, { cls: 'SLAB', storey: 0, ring: box(0, 0, 19_000, 4000), z: -200, h: 200, name: '판' }, { cls: 'SPACE', storey: 0, ring: box(0, 200, 19_000, 3800), h: 2500, name: '201' },
+    { cls: 'WALL', storey: 0, ring: box(0, 0, 19_000, 200), h: 2700, name: '벽', holes }, rail(box(0, 3900, 19_000, 50)), rail(box(50, 0, 50, 4000)), rail(box(18_900, 0, 50, 4000)),
+  ] }, { turn: 25, at: [40_000, -9000, 0] }));
+  const rows = async (set: FallSet): Promise<string[]> => ((m) => { if ('why' in m) throw new Error(m.why); return (m.board as FallBoard).tables()[0]!.rows.map((r) => [r[10], r[2]!.slice(11, -1), r[3], r[5], r[8], r[9]].join(' ')).sort(); })(fallsMade((await fallsOf(own.site, set, no))!, own.o.index));
+  expect(await rows(SET)).toEqual(['외짝 여는 창 1200 600 1200×1200 600', '아래 붙박이 600 고정창 1200 600  ', '아래 붙박이 300 여는 창 1200 600 1200×900 900', '미닫이 둘 여는 창 1200 600 480×1200 600', '왼쪽 붙박이 여는 창 1200 600 900×1200 600', '틀의 자리 모름 여는 창 1200 600 ?×1200 600', '미닫이 셋 여는 창 1200 600 600×1200 600', '좁은 짝 여는 창 1200 600 120×1200 600', '짝의 자리 모름 여는 창 1200 600  '].sort());
+  // 붙박이 창짝의 위까지 막힌 것이다. 공보다 좁게 열리는 짝도 막은 것이다
+  expect(await rows({ ...SET, fixed: true, ball: 0.13 })).toEqual(['외짝 여는 창 1200 600 1200×1200 600', '아래 붙박이 300 여는 창 1200 900 1200×900 900', '미닫이 둘 여는 창 1200 600 480×1200 600', '왼쪽 붙박이 여는 창 900 600 900×1200 600', '틀의 자리 모름 여는 창 1200 600 ?×1200 600', '미닫이 셋 여는 창 1200 600 600×1200 600', '짝의 자리 모름 여는 창 1200 600  '].sort());
+  expect((await rows({ ...SET, fixed: true, ball: 0.11 })).filter((r) => r.startsWith('좁은'))).toEqual(['좁은 짝 여는 창 120 600 120×1200 600']);
 });
 
 it('도형에 드는 가장 큰 원: 네모는 짧은 변, 세모는 내접원, 가로대 밑의 넓은 데', () => {

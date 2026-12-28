@@ -38,6 +38,7 @@ export const CHECK_WHY: Readonly<Record<Exclude<CheckWhy, 'unwalked'>, string>> 
   doors: '문이 여럿이고 나가는 길이 없음',
   steps: '계단에서 단을 읽지 못함',
   sole: '나가는 데가 하나뿐',
+  ghost: '문이 아닌 데로 방을 나감. 이 층에 형상이 없는 벽이 있어 막혔을 수 있음',
   stuck: '계단이 밖까지 이어지지 않음',
 };
 export const VERDICTS: Readonly<Record<Verdict, string>> = { over: '넘음', unsure: '견줄 수 없음', fine: '맞음' };

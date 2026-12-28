@@ -14,8 +14,8 @@ import { formOf } from '../../src/app/setform';
 import { drive } from '../../src/app/sheetset';
 import { Shelf, type Box } from '../../src/app/shelf';
 import { Visibility } from '../../src/app/visibility';
-import { overOf, walkSetOf } from '../../src/app/walkbook';
-import { walksMade } from '../../src/app/walkdlg';
+import { overOf, peopleIn, peopleRows, peopleText, walkSetOf } from '../../src/app/walkbook';
+import { walkIssues, walksMade } from '../../src/app/walkdlg';
 import { walkOut, type WalkAsk, type WalkRoom, type WalksFound, type WalkSite, type Way } from '../../src/app/walkjobs';
 import { farthest, Field, necksIn, shrunk, Sight, spread, Web, type Spot } from '../../src/app/walkmath';
 import { exitName, gateText, WALK_PEN, wayArt, type WayRoom } from '../../src/app/walksheet';
@@ -224,5 +224,76 @@ describe('파일에서', () => {
     expect(planDxf(plan, 1e-3)).toContain('A-EGRS-IDEN');
     // 틀에는 값만 담는다
     expect(formOf({ name: '가', plans: 'all', sides: [], cuts: [], tables: ['walks'], ticks: ['ways', 'stairs'], walk: { ...set, junk: 1 } })).toMatchObject({ tables: ['walks'], ticks: ['stairs', 'ways'], walk: set });
+  });
+});
+
+it('마당의 바닥판이 1층 바닥과 이어져 있어도, 외곽선의 밖으로 난 문은 나가는 문이다(119차)', async () => {
+  // 방 둘과 그 사이의 문, 남쪽에 적히지 않은 바깥 문과 적힌 바깥 문. 바닥판은 집의 둘레로 5 m씩 더 나간 마당까지 하나다
+  const { rooms = [], things = [] } = plot(0, { holes: [OUT({ outer: undefined }), OUT({ at: [4000, 0], name: '둘째' })], more: [{ cls: 'SLAB', ring: box(-5000, -5000, 20_000, 16_000), z: -200, h: 200 }] });
+  const o = await opened(walkIfc([{ name: '1층', z: 0, rooms, things }]));
+  try {
+    const site = (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).walks(() => false))!;
+    const [found, mm] = [toEnd(walkOut(site, none)), (all: WalksFound) => all.rooms.map((r) => Math.round((r.first?.long ?? 0) * 1e3))];
+    const near = Math.round(H(3900, 5800) + 100);
+    // 오른쪽 방은 윗벽에서 두 문까지가 같아지는 자리(x = 6064)가 가장 멀다: √(964² + 900²) + 200 + √(900² + 4900²) = √(2936² + 5800²)
+    expect([found.gates.map((g) => g.yes ?? g.no).sort(), mm(found)]).toEqual([['inner', 'outer', 'shape'], [near, Math.round(H(2936, 5800) + 100)]]);
+    // 잠긴 문을 끄면 그 문으로 나가 마당을 돌아 다른 문의 바깥쪽에 닿지 않는다: 안의 문으로 간다
+    const off = toEnd(walkOut(site, { ...none, picked: new Map([[found.gates.find((g) => g.yes === 'shape')!.id, false]]) }));
+    expect(mm(off)).toEqual([near, Math.round(H(4800, 4900) + 200 + H(900, 4900) + 100)]);
+  } finally {
+    o.c.dispose();
+  }
+});
+
+describe('지나갈 수 없는 문과 형상이 없는 벽, 방의 사람 수(119차)', () => {
+  let o: Opened;
+  let host: CutHost;
+  let site: WalkSite;
+  let found: WalksFound;
+  beforeAll(async () => {
+    const plots = [
+      // 셔터만 밖으로 난 집, 안의 문이 점검구(600 × 600)인 집, 바닥에서 450 뜬 문만 밖으로 난 집
+      plot(0, { holes: [OUT({ op: 'ROLLINGUP' })] }), plot(1, { mid: [D({ w: 600, h: 600 })] }), plot(2, { holes: [OUT({ z: 450, h: 1000 })] }),
+      // 안의 문이 1700 높이의 셔터인 집, 가운데 벽에 문도 형상도 없는 집
+      plot(3, { mid: [D({ op: 'ROLLINGUP', h: 1700 })] }), plot(4, { mid: [] }),
+      // 비상구로 적힌 낮은 문
+      plot(5, { holes: [OUT({ h: 1000, exit: true })] }),
+    ];
+    plots[4]!.things = plots[4]!.things!.map((t, i) => (i === 4 ? { ...t, ghost: true as const } : t));
+    o = await opened(walkIfc([{ name: '1층', z: 0, rooms: plots.flatMap((p) => p.rooms!), things: plots.flatMap((p) => p.things!) }], { turn: 25, at: [40_000, -70_000, 0] }));
+    host = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
+    site = (await new Counted(host).walks(() => false))!;
+    found = toEnd(walkOut(site, none));
+  });
+  afterAll(() => o.c.dispose());
+  const m = (v: number): number => Math.round(v * 1e3) / 1e3;
+  const told = (all: WalksFound): string[] => all.rooms.map((r) => [r.room.fact.number, r.first ? m(r.first.long) : r.why, ...(r.first?.doors ?? []).flatMap((d) => [...(d.roll ? ['셔터'] : []), ...(d.low ? [m(d.low)] : [])]), ...(r.maybe ? ['모름'] : [])].join(' '));
+
+  it('셔터와 점검구로 나가지 않고, 형상이 없는 벽이 막았을 수 있는 길은 그렇다고 한다. 사용자가 켜면 나가는 데다', () => {
+    const near = m(right());
+    expect(told(found)).toEqual(['001 cut', '002 cut', '101 shut', `102 ${near}`, '201 cut', '202 cut', `301 ${m(left())} 셔터 1.7`, `302 ${near}`, `401 ${m((H(8900, 5800) + 100) / 1e3)} 모름`, `402 ${near}`, `501 ${m(left())} 1`, `502 ${near} 1`]);
+    expect([found.gates.filter((g) => g.no !== 'inner').map((g) => g.yes ?? g.no).sort(), found.low.map((l) => l.floor), found.ghosts]).toEqual([['exit', 'low', 'outer', 'outer', 'outer', 'roll'], ['1층'], [{ floor: '1층', count: 1 }]]);
+    const picked = new Map(found.gates.filter((g) => g.no === 'low' || g.no === 'roll').map((g) => [g.id, true]));
+    expect(told(toEnd(walkOut(site, { ...none, picked }))).filter((t) => /^[02]0/.test(t))).toEqual([`001 ${m(left())} 셔터`, `002 ${near} 셔터`, `201 ${m(left())} 1`, `202 ${near} 1`]);
+  });
+
+  it('사람 수를 나가는 데마다 모아 폭과 견주고, 함께 가는 거리에도 한계를 두고, 모자란 것을 이슈로 낸다', () => {
+    // 방의 넓이는 4.8 × 5.8 = 27.84 m²
+    const people = peopleRows('* | 10\n30\t\t0\n102 | | 250');
+    if (!Array.isArray(people)) throw new Error(people.why);
+    expect([people, peopleRows(peopleText(people)), [['101', 27.84], ['302', 27.84], ['102', 27.84], ['x', 30]].map(([no, a]) => peopleIn(people, { number: no as string, name: '' }, a as number)), peopleIn(undefined, { number: '1', name: '' }, 9)]).toEqual([[{ name: '*', per: 10 }, { name: '30', count: 0 }, { name: '102', count: 250 }], people, [3, 0, 250, 3], undefined]);
+    expect(['가', '가 | 0', '가 | 1 | 2', '가 | | 1.5', '* | 2\n* | 3'].map((t) => peopleRows(t))).toEqual([{ line: 1, why: 'cells' }, { line: 1, why: 'number' }, { line: 1, why: 'both' }, { line: 1, why: 'number' }, { line: 2, why: 'twice' }]);
+    const set = walkSetOf({ off: 0.5, each: 0.005, alone: 13, people: [...people, { name: '' }, { name: '가', per: -1 }] });
+    const all = toEnd(walkOut(site, { ...none, off: 0.5 }));
+    const made = walksMade(all, o.index.lengthUnit, set);
+    if ('why' in made) throw new Error(made.why);
+    // 넓이로 셈한 방은 3명씩, 102는 250명이고 문은 1000이다. 길이 없는 방 다섯에 15명
+    const words = made.board.crowds().lines.map((l) => l.words.slice(2));
+    expect([...words.slice(0, 4).sort((p, q) => Number(p[1]) - Number(q[1]) || Number(p[2]) - Number(q[2])), ...words.slice(4)]).toEqual([['1000', '1', '250', '1250', '250'], ['1000', '2', '0', '0', ''], ['1000', '2', '6', '30', ''], ['1000', '2', '6', '30', ''], ['-', '5', '15', '-', ''], ['4000', '12', '277', '1385', '']]);
+    const by = (no: string): WalkRoom => all.rooms.find((r) => r.room.fact.number === no)!;
+    expect([overOf(by('301'), set), overOf(by('302'), set), made.board.csv().find((r) => r[2] === '301')!.slice(-2)]).toEqual([['alone'], [], ['한계를 넘음: 함께 가는 거리 · 나가는 데가 하나뿐 · 띄운 거리의 두 배보다 좁은 문: D5 · 1.8 m보다 낮은 문: D5 (1700) · 말아 올리는 문(셔터)을 지남: D5', 0]]);
+    const issues = walkIssues(made.board, all, set, new Map([[by('301').room.id, '0'.repeat(22)]]), [0, 0, 0]);
+    // 길이 없는 방 다섯, 함께 가는 거리가 넘은 방 둘, 폭이 모자란 문 하나
+    expect([issues.length, issues.filter((i) => i.guid).map((i) => i.title), issues.at(-1)!.title.startsWith('나가는 길 · 사람 수에 견줘 폭이 모자람 · 나감'), issues.at(-1)!.description, issues.every((i) => i.box.length === 6 && i.box.every(Number.isFinite) && i.box[5]! - i.box[2]! < 4)]).toEqual([8, ['나가는 길 · 한계를 넘음: 함께 가는 거리 · 301 · 1층'], true, '사람 수 250 · 폭 1000 · 있어야 하는 폭 1250 · 모자라는 폭 250', true]);
   });
 });

@@ -10,7 +10,7 @@ import { DIM } from './chains';
 import { plaque } from './climbmarks';
 import { coordDecimals } from './dxf';
 import { type FallKind, type FallRun, BODY } from './fallgauge';
-import { fallPlans, type FallPlan, type FallsFound } from './falljobs';
+import { closedPanes, fallPlans, type FallPlan, type FallsFound, type SashAt } from './falljobs';
 import { REACH } from './fallbook';
 import { isFoot, sayer, type Say } from './footinch';
 import { fmtCount } from './format';
@@ -65,10 +65,27 @@ export class FallBoard {
   private get measure(): string {
     return isFoot(this.unit.toMetre) ? 'ft-in' : this.unit.name;
   }
-  kind({ kind, panes }: FallRun): string {
+  /** 있어야 하는 높이보다 밑이 낮은 창짝들(119차) */
+  private sashes({ lines, need }: FallRun, id: ExpressId): SashAt[] {
+    const top = lines[0]![0]![2] + need - 1e-3;
+    return (this.found.site.sashes.get(id) ?? []).filter((s) => s.lo < top);
+  }
+  /** 열리는 데: 다 열었을 때 가장 크게 비는 것의 폭과 높이(모르면 null)와, 가장 낮은 밑의 높이. 여는 창짝을 모르는 창이면 없다 */
+  vent(run: FallRun): { wide: number | null; high: number | null; from: number } | null {
+    const all = run.kind === 'window' ? (run.panes ?? []).flatMap((id) => this.sashes(run, id)).filter((s) => s.kind === 'turn' || s.kind === 'slide') : [];
+    if (!all.length) return null;
+    const size = (s: SashAt): number => (s.wide === null || s.high === null ? Infinity : Math.min(s.wide, s.high));
+    const { wide, high } = all.reduce((m, s) => (size(s) > size(m) ? s : m));
+    return { wide, high, from: Math.max(0, all.reduce((m, s) => Math.min(m, s.lo), Infinity) - run.lines[0]![0]![2]) };
+  }
+  private ventSize(v: { wide: number | null; high: number | null }): string {
+    return [v.wide, v.high].map((x) => (x === null ? '?' : this.one(x))).join('×');
+  }
+  kind(run: FallRun): string {
+    const { kind, panes } = run;
     if (kind !== 'window') return uiText(FALL_WORDS[kind]);
-    // 걸친 창 가운데 하나라도 열리면 여는 창이다(116차)
-    const all = (panes ?? []).map((id) => this.found.site.opens.get(id));
+    // 걸친 창 가운데 하나라도 열리면 여는 창이다(116차). 창짝의 자리를 알면 낮은 데의 것만 본다(119차)
+    const all = (panes ?? []).map((id) => (this.found.site.sashes.has(id) ? ((l) => (l.some((s) => s.kind === 'turn' || s.kind === 'slide') ? true : l.some((s) => s.kind === 'none') ? undefined : false))(this.sashes(run, id)) : this.found.site.opens.get(id)));
     return `${uiText(FALL_WORDS.window)} (${uiText(all.includes(true) ? '여는 창' : all.length && all.every((v) => v === false) ? '고정창' : '여는지 모름')})`;
   }
   /** 가장 작은 것과 큰 것. 1 mm 안에서 같으면 하나로 */
@@ -98,7 +115,7 @@ export class FallBoard {
   told(r: FallRun): string {
     const [high] = this.guard(r);
     const unit = isFoot(this.unit.toMetre) ? '' : ` ${this.unit.name}`;
-    return [`${uiText('길이')} ${this.long(r.long)}`, `${uiText('떨어지는 높이')} ${this.drop(r)}${r.drop ? unit : ''}`, ...(high ? [`${uiText('막은 높이')} ${high}${unit}`] : []), ...(r.hole === undefined ? [] : [`${uiText('가장 큰 구멍')} ${this.long(r.hole)}`])].join(' · ');
+    return [`${uiText('길이')} ${this.long(r.long)}`, `${uiText('떨어지는 높이')} ${this.drop(r)}${r.drop ? unit : ''}`, ...(high ? [`${uiText('막은 높이')} ${high}${unit}`] : []), ...(r.hole === undefined ? [] : [`${uiText('가장 큰 구멍')} ${this.long(r.hole)}`]), ...((v) => (v ? [`${uiText('열리는 폭 × 높이')} ${this.ventSize(v)}${unit}`, `${uiText('열리는 데의 밑')} ${this.one(v.from)}${unit}`] : []))(this.vent(r))].join(' · ');
   }
 
   notes(): string[] {
@@ -113,6 +130,8 @@ export class FallBoard {
       ...(c.blind ? [u('「?」는 아래에 그려진 것이 없어 떨어지는 높이를 모르는 데입니다. 땅의 높이를 넣으면 거기까지로 셈합니다.')] : []),
       ...(site.blind.length ? [`${u('형상이 없어 어디에 있는지 모르는 난간이 있는 층:')} ${site.blind.map((b) => `${b.floor?.name ?? '-'} (${fmtCount(b.count)})`).join(' · ')}`] : []),
       ...(set.fixed ? [u('열리지 않는 창(고정창)은 막은 것으로 보았습니다. 여는 방식이 적히지 않은 창은 그대로 적었습니다.')] : []),
+      ...(set.fixed && closedPanes(site, set).length ? [u('여는 창에서도 붙박이 창짝과, 다 열어도 넣은 공이 지나가지 않는 창짝은 막은 것으로 보았습니다.')] : []),
+      ...(this.lines.some(({ run }) => this.vent(run)) ? [u('열리는 폭과 높이는 창짝을 다 열었을 때 비는 크기입니다. 덜 열리게 묶는 장치와 젖히는 각도는 파일에 없어 보지 않았고, 창틀과 창짝의 두께는 빼지 않았습니다.')] : []),
       ...(site.guessed ? [u(`이름으로 알아본 난간 ${fmtCount(site.guessed)}개`)] : []),
       ...(solved && solved.outside > 0.01 ? [`${u(set.all ? '난간의 바깥에 남은 턱이라 넣지 않은 가장자리의 길이:' : '들어가는 문이나 계단이나 방을 찾지 못한 데와 난간의 바깥에 남은 턱이라 넣지 않은 가장자리의 길이:')} ${this.long(solved.outside)}`] : []),
       ...(solved?.lifts ? [u(`승강로로 난 문 ${fmtCount(solved.lifts)}개는 넣지 않았습니다.`)] : []),
@@ -134,11 +153,14 @@ export class FallBoard {
   tables(): Table[] {
     const u = uiText;
     const m = ` (${this.measure})`;
+    const vents = this.lines.map(({ run }) => this.vent(run));
+    // 여는 창이 있을 때만 두 칸을 더 둔다
+    const more = vents.some((v) => v);
     return [
       {
         mark: u('막히지 않은 가장자리'), count: u(`모두 ${fmtCount(this.lines.length)}개`),
-        heads: [u('번호'), u('층'), u('무엇'), u('길이') + m, u('떨어지는 높이') + m, u('막은 높이') + m, u('모자라는 높이') + m, u('가장 큰 구멍') + m, u('막은 것'), u('방'), u('바닥이나 계단')],
-        rows: this.lines.map(({ no, run: r, floor }) => ((g) => [no, floor?.name ?? '', this.kind(r), this.one(r.long), this.drop(r), g[0], g[1], r.hole === undefined ? '' : this.one(r.hole), this.by(r), this.room(r), this.base(r)])(this.guard(r))),
+        heads: [u('번호'), u('층'), u('무엇'), u('길이') + m, u('떨어지는 높이') + m, u('막은 높이') + m, u('모자라는 높이') + m, u('가장 큰 구멍') + m, ...(more ? [u('열리는 폭 × 높이') + m, u('열리는 데의 밑') + m] : []), u('막은 것'), u('방'), u('바닥이나 계단')],
+        rows: this.lines.map(({ no, run: r, floor }, i) => ((g) => [no, floor?.name ?? '', this.kind(r), this.one(r.long), this.drop(r), g[0], g[1], r.hole === undefined ? '' : this.one(r.hole), ...(more ? ((v) => (v ? [this.ventSize(v), this.one(v.from)] : ['', '']))(vents[i]) : []), this.by(r), this.room(r), this.base(r)])(this.guard(r))),
       },
       {
         mark: u('층마다의 합'), count: '',
@@ -235,10 +257,11 @@ export class FallBoard {
     const len = (v: number | undefined): number | null => (v === undefined ? null : Number((v / k).toFixed(Math.max(0, coordDecimals(k)))));
     const house = (f: JoineryFloor | null): [string, string] => [f?.house ?? '', !f ? '' : f.house && f.name.startsWith(`${f.house} · `) ? f.name.slice(f.house.length + 3) : f.name];
     return [
-      [u('번호'), u('건물'), u('층'), u('방'), u('바닥이나 계단'), u('무엇'), u('길이') + unit, u('가장 적게 떨어지는 높이') + unit, u('가장 많이 떨어지는 높이') + unit, u('막은 것'), u('막은 높이') + unit, u('있어야 하는 높이') + unit, u('모자라는 높이') + unit, u('가장 큰 구멍') + unit, `X${unit}`, `Y${unit}`, `Z${unit}`],
+      [u('번호'), u('건물'), u('층'), u('방'), u('바닥이나 계단'), u('무엇'), u('길이') + unit, u('가장 적게 떨어지는 높이') + unit, u('가장 많이 떨어지는 높이') + unit, u('막은 것'), u('막은 높이') + unit, u('있어야 하는 높이') + unit, u('모자라는 높이') + unit, u('가장 큰 구멍') + unit, `X${unit}`, `Y${unit}`, `Z${unit}`, u('열리는 폭') + unit, u('열리는 높이') + unit, u('열리는 데의 밑') + unit],
       ...this.lines.map(({ no, run: r, floor }) => {
         const [x, y, z] = middleOf(r);
-        return [no, ...house(floor), this.room(r), this.base(r), this.kind(r), len(r.long), len(r.drop?.[0]), len(r.drop?.[1]), this.by(r), len(r.guard[0]), len(r.need), r.kind === 'gap' ? null : len(Math.max(0, r.need - r.guard[0])), len(r.hole), len(x + this.shift[0]), len(y + this.shift[1]), len(z + this.shift[2])];
+        const v = this.vent(r);
+        return [no, ...house(floor), this.room(r), this.base(r), this.kind(r), len(r.long), len(r.drop?.[0]), len(r.drop?.[1]), this.by(r), len(r.guard[0]), len(r.need), r.kind === 'gap' ? null : len(Math.max(0, r.need - r.guard[0])), len(r.hole), len(x + this.shift[0]), len(y + this.shift[1]), len(z + this.shift[2]), len(v?.wide ?? undefined), len(v?.high ?? undefined), len(v?.from)];
       }),
     ];
   }

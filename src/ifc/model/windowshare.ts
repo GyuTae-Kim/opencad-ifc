@@ -7,6 +7,9 @@
  * - 미닫이(결정 2026-12-26): 미는 쪽으로 나란한 짝에 겹쳐야 열린다. 둘이면 좁은 짝만큼, 셋이면 레일의 수를 몰라 가장 덜 열릴 때(한 짝이 곁의 짝에 겹침)에서 가장 많이 열릴 때(가장 넓은 짝만 남고 겹침)까지다. 곁에 나란한 짝이 없으면(벽 속으로 드는 것일 수 있다) 0에서 온 넓이까지다
  * - 나누는 선의 자리가 적히지 않았으면 모든 짝이 같은 쪽일 때(다 붙박이, 다 여닫이, 두 짝이 다 미닫이)만 안다. 붙박이와 미닫이 한 짝씩이면 절반을 넘지 않는다는 것까지만 안다. 짝의 자리가 적히지 않았으면 자리를 바꿔 놓은 것들의 가장 작은 것과 큰 것이다
  */
+import type { Sash } from '../../contracts';
+
+type Kind = Sash['kind'];
 /** 나누는 선의 속성들: 세로 틀 둘, 가로 틀 둘 */
 export const SPLITS = ['FirstMullionOffset', 'SecondMullionOffset', 'FirstTransomOffset', 'SecondTransomOffset'] as const;
 export interface Pane {
@@ -14,7 +17,6 @@ export interface Pane {
   at: string;
   way: string;
 }
-type Kind = 'fixed' | 'turn' | 'slide' | 'none';
 type Span = [number, number];
 /** 나란한 짝들: 자리마다 폭의 몫. slide는 거기서 미는 쪽, by는 이 줄이 온 창에서 차지하는 몫 */
 interface Row {
@@ -81,6 +83,57 @@ function rowOpens({ panes, slide }: Row, wayAt: ReadonlyMap<string, string>): Sp
   }
   close();
   return [lo, hi];
+}
+
+/** 짝마다의 네모: 왼쪽 · 밑 · 오른쪽 · 위(온 창에 견준 몫). 나누는 세로 틀의 자리를 모르면 왼쪽과 오른쪽이 없다 */
+type Rect = [x0: number | null, y0: number, x1: number | null, y1: number];
+function rectsOf(shape: string, [m1, m2, t1, t2]: readonly (number | undefined)[]): Map<string, Rect> | null {
+  const [m, t] = [between(m1), between(t1)];
+  const map = (l: Record<string, Rect>): Map<string, Rect> => new Map(Object.entries(l));
+  switch (shape) {
+    case 'DOUBLE_PANEL_VERTICAL':
+      return map(m ? { LEFT: [0, 0, m1!, 1], RIGHT: [m1!, 0, 1, 1] } : { LEFT: [null, 0, null, 1], RIGHT: [null, 0, null, 1] });
+    case 'TRIPLE_PANEL_VERTICAL':
+      return map(m && between(m2, m1) ? { LEFT: [0, 0, m1!, 1], MIDDLE: [m1!, 0, m2, 1], RIGHT: [m2, 0, 1, 1] } : { LEFT: [null, 0, null, 1], MIDDLE: [null, 0, null, 1], RIGHT: [null, 0, null, 1] });
+    case 'DOUBLE_PANEL_HORIZONTAL':
+      return t ? map({ BOTTOM: [0, 0, 1, t1!], TOP: [0, t1!, 1, 1] }) : null;
+    case 'TRIPLE_PANEL_HORIZONTAL':
+      return t && between(t2, t1) ? map({ BOTTOM: [0, 0, 1, t1!], MIDDLE: [0, t1!, 1, t2], TOP: [0, t2, 1, 1] }) : null;
+    case 'TRIPLE_PANEL_BOTTOM':
+      return t ? map({ BOTTOM: [0, 0, 1, t1!], LEFT: [m ? 0 : null, t1!, m ? m1! : null, 1], RIGHT: [m ? m1! : null, t1!, m ? 1 : null, 1] }) : null;
+    case 'TRIPLE_PANEL_TOP':
+      return t ? map({ TOP: [0, t1!, 1, 1], LEFT: [m ? 0 : null, 0, m ? m1! : null, t1!], RIGHT: [m ? m1! : null, 0, m ? 1 : null, t1!] }) : null;
+    case 'TRIPLE_PANEL_LEFT':
+      return t ? map({ LEFT: [m ? 0 : null, 0, m ? m1! : null, 1], BOTTOM: [m ? m1! : null, 0, m ? 1 : null, t1!], TOP: [m ? m1! : null, t1!, m ? 1 : null, 1] }) : null;
+    case 'TRIPLE_PANEL_RIGHT':
+      return t ? map({ RIGHT: [m ? m1! : null, 0, m ? 1 : null, 1], BOTTOM: [m ? 0 : null, 0, m ? m1! : null, t1!], TOP: [m ? 0 : null, t1!, m ? m1! : null, 1] }) : null;
+    default:
+      return null;
+  }
+}
+/**
+ * 창짝마다의 자리와, 다 열었을 때 비는 폭과 높이의 몫(119차 — 떨어질 수 있는 가장자리의 창). 짝의 자리(PanelPosition)나 가로 틀의 자리를 몰라 어느 높이에 있는지 알 수 없으면 undefined.
+ * 여닫이와 젖히는 창과 떼어 내는 창은 그 짝의 크기다: 얼마까지 열리게 묶었는지는 명세의 속성에 없다. 미닫이는 겹칠 수 있는 만큼(레일의 수를 모르므로 가장 많이 열릴 때)이고, 곁에 나란한 짝이 없으면 그 짝의 크기다. 모르는 폭이나 높이는 null
+ */
+export function sashesOf(partition: string, panes: readonly Pane[], splits: readonly (number | undefined)[] = []): Sash[] | undefined {
+  if (panes.length === 1 && !/^(DOUBLE|TRIPLE)/.test(partition)) return ((kind) => [{ at: [0, 0, 1, 1], kind, clear: kind === 'turn' || kind === 'slide' ? [1, 1] : [null, null] }] as Sash[])(kindOf(panes[0]!.way));
+  const rects = rectsOf(partition, splits);
+  if (!rects || panes.length !== rects.size || new Set(panes.map((p) => p.at)).size !== panes.length || !panes.every((p) => rects.has(p.at))) return undefined;
+  const list = panes.map(({ at, way }) => ({ rect: rects.get(at)!, way, kind: kindOf(way) }));
+  return list.map(({ rect, way, kind }): Sash => {
+    const size = ([x0, y0, x1, y1]: Rect): [number | null, number] => [x0 === null || x1 === null ? null : x1 - x0, y1 - y0];
+    const own = size(rect);
+    if (kind !== 'slide') return { at: rect, kind, clear: kind === 'turn' ? own : [null, null] };
+    // 미는 쪽으로 나란한 짝들. 다른 방식의 짝이 섞였으면 어디까지 겹치는지 모른다: 그 짝의 크기를 넘지는 않는다
+    const k = way === HORIZONTAL ? 0 : 1;
+    const row = list.filter((o) => Math.abs((o.rect[1 - k] ?? 0) - (rect[1 - k] ?? 0)) < 1e-9 && Math.abs((o.rect[3 - k] ?? 0) - (rect[3 - k] ?? 0)) < 1e-9);
+    if (row.length < 2 || row.some((o) => o.kind !== 'fixed' && o.way !== way)) return { at: rect, kind, clear: own };
+    const longs = row.map((o) => size(o.rect)[k]);
+    if (longs.some((l) => l === null)) return { at: rect, kind, clear: [null, own[1]] };
+    const all = (longs as number[]).reduce((s, l) => s + l, 0);
+    const most = Math.min((longs as number[]).reduce((s, l, i) => s + (row[i]!.kind === 'slide' ? l : 0), 0), all - (longs as number[]).reduce((m, l) => Math.max(m, l), 0));
+    return { at: rect, kind, clear: k ? [own[0], most] : [most, own[1]] };
+  });
 }
 
 const kindOf = (way: string): Kind => (way === 'FIXEDCASEMENT' ? 'fixed' : /^(SIDEHUNG|TILTANDTURN|TOPHUNG|BOTTOMHUNG|PIVOT|REMOVABLE)/.test(way) ? 'turn' : way.startsWith('SLIDING') ? 'slide' : 'none');
