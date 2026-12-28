@@ -408,9 +408,13 @@ export function* gaugeTherm({ bodies, levels, holes, glasses, ground, north }: T
     const q: V3 = [n[0] * (at - OFF) - n[1] * mid, n[1] * (at - OFF) + n[0] * mid, (low + high) / 2];
     return { up: topped(q, inward, high) && !(beam && capped(q, inward, 1)), down: zones.at(q[0], q[1], low - 0.5) >= 0 && !(beam && capped(q, inward, -1)) };
   };
+  /** 45°보다 선 지붕의 윗면(1 m 안에 나란한 밑면이 있는 것 — 판의 끝을 직각으로 자른 면은 아니다): 지붕으로 센다. 옆에서 보면 벽면 같아, 전에는 외곽선에 걸친 5 cm를 드러난 옆면으로 한 번 더 셌다(118차) */
+  const steep = tops.filter((t) => t.n[2] < 0.7 && unders.some((u) => u.body === t.body && dot(u.n, t.n) < -0.9999 && dot(t.n, sub(t.p, u.p)) < 1));
+  const pitched = (body: number, n: V3, p: V3): boolean => steep.some((t) => t.body === body && dot(t.n, n) > 0.9999 && Math.abs(dot(t.n, sub(p, t.p))) < SAME);
   let work = 0;
   for (const { body, n, ring } of pieces) {
     if (!(++work & 0x1f)) yield;
+    if (pitched(body, n, ring[0]!)) continue;
     const flat = ((l) => [n[0] / l, n[1] / l, 0] as V3)(Math.hypot(n[0], n[1]));
     const inward = flat.map((v) => 0 - v) as V3;
     // 밖에 닿은 데가 하나도 없는 안벽의 면은 나누지 않는다

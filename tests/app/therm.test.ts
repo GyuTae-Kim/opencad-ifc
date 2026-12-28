@@ -150,6 +150,22 @@ it('밖에 붙인 단열재를 따로 그린 것과 박공지붕과 지하층: �
   o.c.dispose();
 });
 
+it('45°보다 가파른 박공지붕: 처마가 벽 밖으로 나온 지붕의 윗면을 드러난 판의 옆면으로 또 세지 않는다(118차)', async () => {
+  // 폭 4 m에 3.5 m를 오른다(60°). 처마 0.5 m
+  const gable = (from: number): ThermItem => ({ cls: 'WALL', storey: 0, ring: [], side: { ring: [[0, 0], [4000, 0], [4000, 3000], [2000, 6500], [0, 3000]], from, to: from + T }, layers: LAYERS, type: '외벽' });
+  const pitch = (way: 1 | -1, eave: number): ThermItem => ({ cls: 'SLAB', pt: 'ROOF', storey: 0, ring: [], side: { ring: ((l) => (way > 0 ? l : l.map(([x, z]) => [4000 - x, z] as const).reverse()))([[-eave, 3000 - eave * 1.75], [2000, 6500], [2000, 6900], [-eave, 3400 - eave * 1.75]] as const).map(([x, z]) => [x, z]), from: -500, to: 5500 }, material: '콘크리트' });
+  const house = (eave: number): ThermHouse => ({ storeys: [{ name: '1층', z: 0 }], items: [gable(0), gable(5000 - T), ...four(0, 4000, 5000).slice(2), pitch(1, eave), pitch(-1, eave), deck('SLAB', 0, box(0, 0, 4000, 5000), -200)] });
+  const { o, found } = await measured(house(500), {}, { turn: 45 });
+  const roof = (t: ThermsFound): string => t.rows.reduce((s, r) => s + (r.kind.part === 'roof' ? r.area : 0), 0).toFixed(1);
+  const edges = (t: ThermsFound): string => t.rows.reduce((s, r) => s + (r.kind.part === 'edge' && r.kind.cold === 'air' ? r.area : 0), 0).toFixed(2);
+  expect([edges(found), found.seams, roof(found)]).toEqual(['0.00', [], (20 * Math.hypot(1, 1.75)).toFixed(1)]);
+  o.c.dispose();
+  // 처마가 없으면 곧게 자른 지붕의 끝(높이 0.4 m)은 정말 드러난 옆면이다
+  const flush = await measured(house(0), {}, { turn: 45 });
+  expect([edges(flush.found), flush.found.seams.map((s) => [s.seam, s.long.toFixed(1)]), roof(flush.found)]).toEqual([(2 * 5 * 0.4).toFixed(2), [['slab', '10.0']], (20 * Math.hypot(1, 1.75)).toFixed(1)]);
+  flush.o.c.dispose();
+});
+
 it('끝만 밖에 드러난 안벽이 있어도, 같은 종류의 바깥벽의 켜를 안다(107차 — 벽의 끝을 먼저 보아 온 부위의 켜를 모른다고 했다)', async () => {
   const wall = (ring: ThermItem['ring'], more: Partial<ThermItem> = {}): ThermItem => ({ cls: 'WALL', storey: 0, ring, h: 2800, layers: [['콘크리트', 200]], type: '외벽', ...more });
   // 앞줄은 길이 7000, 뒷줄은 4000: 사이의 벽(단열재 100)은 오른쪽 3000이 바깥벽이다. 같은 종류의 칸막이는 남쪽 벽을 뚫고 나와 끝만 드러난다
