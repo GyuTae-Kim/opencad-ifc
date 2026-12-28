@@ -136,7 +136,7 @@ export async function thermParts(host: CutHost, stopped: () => boolean, counted:
   const about = new Map<ExpressId, { mark: string; layers: Layer[] | null; way?: readonly [number, number, number]; spot?: readonly [number, number, number]; thick?: number; ceiling?: true; flat?: true }>();
   for (const k of walls.survey.kinds) for (const w of k.items) {
     const thick = w.gauge?.thick ?? k.thick;
-    about.set(w.id, { mark: k.mark, layers: layersOf(w.fact, thick), ...(w.shape.way ? { way: w.shape.way.d, ...(w.shape.bent ? { spot: w.shape.way.p } : {}) } : {}), ...(thick === undefined ? {} : { thick }) });
+    about.set(w.id, { mark: k.mark, layers: layersOf(w.fact, thick), ...(w.shape.way && !w.shape.way.either ? { way: w.shape.way.d, ...(w.shape.bent ? { spot: w.shape.way.p } : {}) } : {}), ...(thick === undefined ? {} : { thick }) });
   }
   for (const k of decks.survey.kinds) for (const d of k.items) about.set(d.id, { mark: k.mark, layers: layersOf(d.fact, d.shape.thick), ...(d.shape.top ? { way: [0, 0, d.shape.top === 'first' ? -1 : 1] as const } : {}), ...(d.shape.thick === undefined ? {} : { thick: d.shape.thick }), ...(k.role === 'ceiling' ? { ceiling: true as const } : {}), ...(k.skin ? { flat: true as const } : {}) });
   for (const k of frames.survey.kinds) for (const f of k.items) about.set(f.id, { mark: k.mark, layers: f.fact.materials.length === 1 ? [{ name: f.fact.materials[0]!, thick: NaN }] : null });

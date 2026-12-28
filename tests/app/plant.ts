@@ -50,6 +50,12 @@ export interface Item {
   portSystem?: string;
   /** 포트의 SystemType(120차) */
   portUse?: string;
+  /** 포트마다의 흐르는 쪽(121차 — ports의 차례)과, 배치를 적지 않은 포트. slope는 적힌 물매(Gradient) */
+  flows?: readonly ('SINK' | 'SOURCE' | 'SOURCEANDSINK' | '')[];
+  loosePorts?: true;
+  /** 두 포트를 한 자리(첫 끝)에 적은 것 */
+  onePort?: true;
+  slope?: number;
   props?: Readonly<Record<string, number>>;
   quantities?: Readonly<Record<string, number>>;
 }
@@ -163,7 +169,7 @@ export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, 
     if (item.covers !== undefined) add(`IFCRELCOVERSBLDGELEMENTS(${id()},$,$,$,${made[item.covers]},(${own}))`);
     for (const [i, key] of (item.ports ?? []).entries()) {
       const [p, q] = path?.length ? [path[0]!, path[path.length - 1]!] : ((o) => [o, o])(box?.[0] ?? item.pieces?.[0]![0] ?? ([0, 0, 0] as P3));
-      const port = add(`IFCDISTRIBUTIONPORT(${id()},$,$,$,$,${local(f.p, place(low(i ? q : p)))},$,.NOTDEFINED.${old ? '' : `,$,${item.portUse ? `.${item.portUse}.` : '$'}`})`);
+      const port = add(`IFCDISTRIBUTIONPORT(${id()},$,$,$,$,${item.loosePorts ? '$' : local(f.p, place(low(i && !item.onePort ? q : p)))},$,.${item.flows?.[i] || 'NOTDEFINED'}.${old ? '' : `,$,${item.portUse ? `.${item.portUse}.` : '$'}`})`);
       add(`IFCRELCONNECTSPORTTOELEMENT(${id()},$,$,$,${port},${own})`);
       if (key) joints.get(key)?.push(port) ?? joints.set(key, [port]);
       if (item.portSystem) assign(item.portSystem, port);
@@ -175,6 +181,7 @@ export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, 
       add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(kind === 'Q' ? `IFCELEMENTQUANTITY(${id()},$,'Qto_${title}BaseQuantities',$,$,(${nominal}))` : `IFCPROPERTYSET(${id()},$,'Pset_${title}TypeCommon',$,(${nominal}))`)})`);
     };
     set('P', item.props);
+    if (item.slope !== undefined) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'Pset_PipeSegmentOccurrence',$,(${add(`IFCPROPERTYSINGLEVALUE('Gradient',$,IFCPOSITIVERATIOMEASURE(${R(item.slope)}),$)`)}))`)})`);
     set('Q', item.quantities);
   }
   for (const f of floors) if (f.kids.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${id()},$,$,$,(${f.kids}),${f.own})`);

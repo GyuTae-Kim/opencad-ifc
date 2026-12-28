@@ -7,8 +7,9 @@ import type { ExpressId, ModelIndexData } from '../../src/contracts';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { drainSetOf, leastFor, leastRows, leastText, slopeOf, whyDrain } from '../../src/app/drainbook';
 import { drainIssues, drainsMade } from '../../src/app/draindlg';
-import { type DrainPipe, gaugeDrains, judge, type V3 } from '../../src/app/draingauge';
+import { type DrainPipe, gaugeDrains, gradient, judge, type V3 } from '../../src/app/draingauge';
 import { drainsOf, type DrainTube } from '../../src/app/drainjobs';
+import { type LowsFound } from '../../src/app/drainlow';
 import { DrainBoard } from '../../src/app/drainsheet';
 import { LOSS_PEN } from '../../src/app/losssheet';
 import { toEnd } from '../../src/app/plancut';
@@ -80,7 +81,7 @@ it('작은 축척의 평면에서도 걸린 관의 번호와 물매를 모두 �
   const tubes: DrainTube[] = [];
   const put = (a: V3, b: V3, r: number): void => void tubes.push({ id: tubes.length + 1, name: '관', system: '오수', uses: ['SEWAGE'], floor: { key: '1', name: '1층', z: 0 } as DrainTube['floor'], pipe: { ends: [a, b], outer: r, reach: r }, size: 2 * r, told: false, round: true, wide: 2 * r, words: '' });
   for (let k = 0; k < 20; k++) put([k * 1.2, 0, k * -0.02], [k * 1.2 + 1.2, 0, k * -0.02 - 0.02], 0.06), put([k * 1.2 + 0.6, k % 2 ? 3 : -3, 0.02 - k * 0.02], [k * 1.2 + 0.6, 0, -0.01 - k * 0.02], 0.04);
-  const board = new DrainBoard(drainsOf({ tubes, systems: [{ name: '오수', count: 40, long: 1, why: 'told' }], joints: [], fixed: [], mute: [], floors: [], walls: () => [], files: [] }, { least: [{ slope: 0.015 }] }, new Map()), { name: 'mm', toMetre: 1e-3 } as ModelIndexData['lengthUnit']);
+  const board = new DrainBoard(drainsOf({ tubes, systems: [{ name: '오수', count: 40, long: 1, why: 'told' }], joints: [], fixed: [], mute: [], floors: [], walls: () => [], files: [], tails: new Set() }, { least: [{ slope: 0.015 }] }, new Map()), { name: 'mm', toMetre: 1e-3 } as ModelIndexData['lengthUnit']);
   for (const size of [1, 2, 4]) {
     const pen = { ...LOSS_PEN, size: LOSS_PEN.size * size };
     const plan = toEnd(board.lay(pen, { w: board.width(pen), h: Infinity }))![0]!.signs!.filter((s) => s.layer === 'IfcPipeSegment');
@@ -130,6 +131,31 @@ describe('파일에서', () => {
     expect([issues.length, issues.filter((i) => i.guid).map((i) => i.title.split(' · ')[1]), issues.every((i) => i.box.length === 6 && i.box.every(Number.isFinite))]).toEqual([6, ['거꾸로 기욺'], true]);
     // 그 관과 이어진 두 관, 입상관과의 사이의 엘보
     expect(b.near([back.run.pipe]).map((id) => b.found.tubes.find((t) => t.id === id)?.name ?? '이음쇠').sort()).toEqual(['가로', '거꾸로', '이음쇠', '입상관']);
+  });
+  it('적힌 흐르는 쪽과 물매를 형상과 견주고, 바닥 위로 드러난 가는 관을 벽에 붙은 것 · 가구의 밑과 갈라 적는다(121차)', async () => {
+    // 물은 이름의 차례로 흐른다. 둘째의 포트는 거꾸로 적혔고 물매는 %의 수(1)이며, 셋째는 두 끝이 다 들어오는 쪽이고 물매가 다르다. 넷째는 자리도 이어짐도 없는 포트다
+    const thin = (name: string, a: P3, b: P3, more: Partial<Item> = {}): Item => ({ name, path: [a, b], sec: { d: 32, t: 2 }, systems: ['응축수'], ...more });
+    const low = await load([
+      thin('첫째', [1000, 1000, 76], [4000, 1000, 46], { ports: ['', 'k'], flows: ['SINK', 'SOURCE'], slope: 0.01 }), thin('둘째', [4000, 1000, 46], [4000, 3000, 26], { ports: ['k', ''], flows: ['SOURCE', 'SINK'], loosePorts: true, slope: 1 }),
+      thin('셋째', [4000, 3000, 26], [6000, 3000, 6], { ports: ['', ''], flows: ['SINK', 'SINK'], slope: 0.02 }), thin('넷째', [7000, 5000, 1000], [5000, 5000, 1020], { ports: ['', ''], flows: ['SINK', ''], onePort: true }),
+      thin('급수', [182, 500, 100], [182, 4000, 100], { systems: ['급수'] }), thin('매설', [500, 4500, -100], [5000, 4500, -100], { systems: ['급수'] }),
+      { cls: 'SLAB', name: '바닥판', box: [[0, 0, -200], [8000, 6000, 200]] }, { cls: 'WALL', name: '벽', box: [[0, 0, 0], [150, 6000, 2800]] },
+      { cls: 'FURNITURE', name: '장', box: [[2000, 500, 60], [1000, 1000, 800]] }, { cls: 'FURNITURE', name: '걸린 장', box: [[3400, 500, 1200], [400, 1000, 800]] },
+    ]);
+    const made = drainsMade(await new Counted(low).drains(no), low.index as Opened['index']);
+    if ('why' in made) throw new Error(made.why);
+    const { board: b } = made;
+    const said = (name: string): unknown => ((l) => [l.said?.way, l.said?.slope && [l.said.slope.off, l.said.slope.share]])(b.lines.find((l) => l.tube.name === name)!);
+    // 둘째의 포트는 자리가 없어 첫째와 이어진 끝으로 안다: 그 끝으로 나간다고 적었다
+    expect(['첫째', '둘째', '셋째', '넷째'].map(said)).toEqual([['same', [false, false]], ['against', [false, true]], ['odd', [true, false]], ['lost', undefined]]);
+    const lows = (b.found.lows as LowsFound).spans.map((s) => `${s.tube.name} ${s.kind} ${Math.round(s.long * 1e3)} ${Math.round(s.lo * 1e3)}~${Math.round(s.hi * 1e3)}`).sort();
+    expect([lows, b.found.lows!.seen]).toEqual([['급수 wall 3500 84~84', '둘째 open 2000 10~30', '셋째 open 2000 -10~10', '첫째 open 1000 30~40', '첫째 open 1000 50~60', '첫째 under 1000 40~50'], 6]);
+    const text = [...made.notes, ...b.notes(), ...b.tables().flatMap((t) => [t.mark, ...t.rows.flat()])].join('\n');
+    expect(['흐르는 쪽이 형상과 다른 관이 2개', '적힌 물매가 잰 것과 다른 관이 1개', '열린 바닥을 지나는 가는 관이 4토막', '반대(적힌 쪽으로는 올라감)', '포트마다 다른 쪽을 말함', '%의 수로 적은 것으로 보고 읽은 관 1개', '알 수 없는 관 1개는 견주지', '기구나 가구의 밑'].filter((t) => !text.includes(t))).toEqual([]);
+    expect([b.csv().every((r) => r.length === b.csv()[0]!.length), drainIssues(b, new Map(), low.index.shift).filter((i) => /적힌 것과 다름|드러남/.test(i.title)).length]).toEqual([true, 6]);
+    // 적힌 것이 없으면 견주지 않았다고만 한다
+    expect((await board()).notes()).toContain('파일에 흐르는 쪽도 물매도 적혀 있지 않아 적힌 것과는 견주지 않았습니다.');
+    expect([gradient({ run: 2, fall: 0.0405 }, 0.02), gradient({ run: 2, fall: 0.044 }, 0.02), gradient({ run: 2, fall: -0.01 }, 0.5)]).toEqual([{ slope: 0.02, off: false, share: false }, { slope: 0.02, off: true, share: false }, { slope: 0.005, off: false, share: true }]);
   });
   it('나가는 관을 고르면 흐르는 쪽이 바뀌고, 앞 판과 견주면 달라진 것을 말하고, 넣은 값은 틀에 남는다', async () => {
     const past = await load(HOUSE.map((i) => (i.name === '거꾸로' ? { ...i, path: [[3600, 3000, 3072], [4200, 3000, 3060]] as P3[] } : i)));

@@ -340,7 +340,8 @@ function* sides(walls: readonly WallIn[], bodies: readonly Body[], out: Map<Expr
     const reach = 1.6 * ground.size;
     for (const { id, shape } of list) {
       const [g, b] = [out.get(id), at.get(id)!];
-      if (!shape.way || !g || g.thick === undefined) continue;
+      // 막이 어느 쪽인지 모르는 벽은 어느 켜가 밖인지도 모른다(121차)
+      if (!shape.way || shape.way.either || !g || g.thick === undefined) continue;
       const { p, d } = shape.way;
       const l = Math.hypot(d[0], d[1]);
       if (l < 0.5) continue;

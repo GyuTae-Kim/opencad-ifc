@@ -8,7 +8,7 @@ import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import { lineAt } from './checkdlg';
 import type { Counted } from './cutjobs';
 import { data, h } from './dom';
-import { type DrainSet, keepDrains, type LeastLack, leastRows, leastText, OUTFALLS, percent, readDrains, slopeOf } from './drainbook';
+import { type DrainSet, LOW, keepDrains, type LeastLack, leastRows, leastText, OUTFALLS, percent, readDrains, slopeOf } from './drainbook';
 import { onSystem, type DrainFit, type DrainsFound } from './drainjobs';
 import type { V3 } from './draingauge';
 import { DrainBoard } from './drainsheet';
@@ -32,13 +32,18 @@ export function drainText(board: DrainBoard): string[] {
   const turned = c.kinds.back ?? 0;
   const judged = board.lines.filter((l) => l.verdict !== 'steep' && l.verdict !== 'trap').length;
   return [
+    ...(found.solved ? [] : [PICK]),
     ...(turned ? [`거꾸로 기운 관이 ${n(turned)}개 있습니다.`] : []),
     ...(c.kinds.rise ? [`물이 입상관을 거슬러 올라가야 하는 데가 ${n(c.kinds.rise)}곳 있습니다. 나가는 끝이 맞는지, 압력으로 미는 관인지 확인해 주세요.`] : []),
     ...(c.kinds.flat ? [`평평한 관이 ${n(c.kinds.flat)}개 있습니다.`] : []),
     ...(c.kinds.short ? [`넣은 물매보다 덜 기운 관이 ${n(c.kinds.short)}개 있습니다.`] : []),
     ...(c.kinds.over ? [`넣은 물매보다 더 기운 관이 ${n(c.kinds.over)}개 있습니다.`] : []),
     ...(c.steps ? [`이음에서 바닥이 올라간 턱이 ${n(c.steps)}곳 있습니다.`] : []),
-    ...(c.ponds ? [`물이 고이는 자리가 ${n(c.ponds)}곳이고, 가장 깊은 데는 ${board.long(c.deepest)}입니다.`] : ['물이 고이는 자리는 없습니다.']),
+    ...(c.ponds ? [`물이 고이는 자리가 ${n(c.ponds)}곳이고, 가장 깊은 데는 ${board.long(c.deepest)}입니다.`] : found.solved ? ['물이 고이는 자리는 없습니다.'] : []),
+    ...(c.against + c.odd ? [`포트에 적힌 흐르는 쪽이 형상과 다른 관이 ${n(c.against + c.odd)}개 있습니다.`] : []),
+    ...(c.ways > 2 && c.against * 2 > c.ways ? ['적힌 흐르는 쪽의 절반이 넘게 반대입니다. 나가는 관을 잘못 보았거나 파일이 거꾸로 적었을 수 있습니다.'] : []),
+    ...(c.off ? [`적힌 물매가 잰 것과 다른 관이 ${n(c.off)}개 있습니다.`] : []),
+    ...((open) => (open.length ? [`바닥 위로 드러나 열린 바닥을 지나는 가는 관이 ${n(open.length)}토막, ${board.long(open.reduce((s, l) => s + l.long, 0))} 있습니다.`] : []))(board.lows.filter((l) => l.kind === 'open')),
     ...(c.loose ? [`가까이 있지만 떨어진 끝이 ${n(c.loose)}곳 있습니다. 거기서 이어지지 않은 것으로 보았습니다.`] : []),
     ...(c.lost ? [`고른 나가는 끝까지 이어지지 않은 관들이 ${n(c.lost)}묶음 있습니다.`] : []),
     ...(judged > 2 && turned * 2 > judged ? ['절반이 넘는 관이 거꾸로입니다. 나가는 관을 잘못 보았을 수 있으니 「나가는 관」에서 골라 주세요.'] : c.vague ? ['가장 낮은 끝이 둘 이상이라 물이 나가는 쪽을 알 수 없는 관들이 있습니다. 「나가는 관」에서 골라 주세요.'] : []),
@@ -51,13 +56,13 @@ type Drains = BoardMade & { board: DrainBoard };
 export function drainsMade(found: DrainsFound | null, index: Pick<ModelIndexData, 'lengthUnit' | 'shift'>): Drains | { why: string } {
   if (!found) return { why: MUTE };
   if (!found.site.tubes.length) return { why: NONE };
-  if (!found.solved) return { why: PICK };
+  if (!found.solved && !found.lows?.spans.length) return { why: PICK };
   const unit = index.lengthUnit;
   const board = new DrainBoard(found, unit);
   board.shift = [index.shift[0]!, index.shift[1]!, index.shift[2] ?? 0];
   const feet = Sheet.feet(unit.toMetre);
   return {
-    board, pen: LOSS_PEN, count: `배수관 ${fmtCount(board.counts.tubes)}개 가운데 ${fmtCount(board.counts.bad)}개가 걸렸습니다.`,
+    board, pen: LOSS_PEN, count: !found.solved ? `바닥 위로 드러난 가는 관 ${fmtCount(board.lows.length)}토막을 찾았습니다.` : `배수관 ${fmtCount(board.counts.tubes)}개 가운데 ${fmtCount(board.counts.bad)}개가 걸렸습니다.`,
     notes: drainText(board), place: (type, ask) => placeBoard(board, type, ask, feet, feet ? [48, 192, 96] : [50, 200, 100]),
   };
 }
@@ -72,6 +77,8 @@ interface Row {
   /** 볼 관들(tubes의 차례)과 짚을 자리 */
   pipes: number[];
   spots: readonly V3[];
+  /** 관들의 번호를 바로(가는 관은 고르지 않은 계통의 것일 수 있다) */
+  id?: ExpressId;
 }
 function rowsOf(board: DrainBoard): Row[] {
   const { nodes = [], loose = [] } = board.found.solved ?? {};
@@ -81,13 +88,16 @@ function rowsOf(board: DrainBoard): Row[] {
     ...board.lines.filter((l) => l.bad).map((l): Row => ({ text: [l.no, floor(l.tube.floor), board.systemName(l.tube.system)].filter(Boolean).join(' · '), what: board.verdict(l), sub: board.told(l), pipes: [l.run.pipe], spots: [spot(l.run.from), spot(l.run.to)] })),
     ...board.steps.map((s): Row => ({ text: [s.no, floor(s.floor)].filter(Boolean).join(' · '), what: uiText('이음의 턱'), sub: board.toldStep(s.of), pipes: [nodes[s.of.from]!.pipe, nodes[s.of.to]!.pipe], spots: [spot(s.of.from), spot(s.of.to)] })),
     ...board.ponds.map((s): Row => ({ text: [s.no, floor(s.floor)].filter(Boolean).join(' · '), what: uiText('물이 고임'), sub: board.toldPond(s.of), pipes: s.of.pipes, spots: [spot(s.of.at), spot(s.of.sill)] })),
+    ...board.lines.filter((l) => l.said?.off).map((l): Row => ({ text: [l.no, floor(l.tube.floor), board.systemName(l.tube.system)].filter(Boolean).join(' · '), what: uiText('적힌 것과 다름'), sub: board.toldSaid(l), pipes: [l.run.pipe], spots: [spot(l.run.from), spot(l.run.to)] })),
+    ...board.lows.filter((l) => l.kind === 'open').map((l): Row => ({ text: [l.no, floor(l.tube.floor), board.systemName(l.tube.system)].filter(Boolean).join(' · '), what: uiText('바닥 위로 드러남'), sub: board.toldLow(l), pipes: [], id: l.tube.id, spots: l.ends })),
     ...loose.map((l): Row => ((t) => ({ text: [floor(t.floor), board.systemName(t.system)].filter(Boolean).join(' · '), what: uiText('떨어진 끝'), sub: `${uiText('떨어진 거리')} ${board.long(l.gap)}`, pipes: [nodes[l.node]!.pipe, l.other], spots: [spot(l.node), spot(l.node)] }))(board.found.tubes[nodes[l.node]!.pipe]!)),
   ];
 }
+const idsOf = (board: DrainBoard, r: Row): ExpressId[] => (r.id === undefined ? r.pipes.map((p) => board.found.tubes[p]!.id) : [r.id]);
 /** 줄마다의 이슈. 붙일 부재는 처음 연 파일의 관일 때만이다 */
 export function drainIssues(board: DrainBoard, guids: ReadonlyMap<ExpressId, string>, shift: readonly number[]): NewIssue[] {
   return rowsOf(board).map((r) => {
-    const id = r.pipes.map((p) => board.found.tubes[p]!.id).find((x) => !fileOf(x)) ?? 0;
+    const id = idsOf(board, r).find((x) => !fileOf(x)) ?? 0;
     const guid = guids.get(id) ?? '';
     return {
       title: [uiText('배수관의 물매'), r.what, r.text].join(' · '), description: [r.sub, guid ? `GlobalId ${guid}` : ''].filter(Boolean).join('\n'), guid,
@@ -149,6 +159,14 @@ class DrainDesk {
       return undefined;
     });
     const skip = this.text('빼는 관의 이름에 든 말', set.skip ?? '', '예: 압송, 펌프', (v) => void (v ? (set.skip = v) : delete set.skip));
+    const lows = ([['d', '가는 관의 지름'], ['h', '바닥에서 관의 밑까지'], ['wall', '벽에 붙었다고 볼 거리']] as const).map(([key, label]) => this.text(label, String(Number(((set.low ?? LOW)[key] / k).toFixed(2))), '', (v) => {
+      const got = v ? Number(v.replace(',', '.')) * k : LOW[key];
+      if (!(got >= 0 && got < 5)) return '0보다 크거나 같은 수로 넣어 주세요';
+      const now = { ...(set.low ?? LOW), [key]: got };
+      if ((['d', 'h', 'wall'] as const).every((x) => Math.abs(now[x] - LOW[x]) < 1e-6)) delete set.low;
+      else set.low = now;
+      return undefined;
+    }));
     const send = h('button', { type: 'button', class: 'mini' }, '이슈로 보내기');
     send.addEventListener('click', () => {
       send.disabled = true;
@@ -162,6 +180,7 @@ class DrainDesk {
       h('details', { class: 'groups', open: '' }, h('summary', {}, '볼 계통'), h('p', { class: 'hint' }, '저절로 흘러내리는 관만 고르세요. 갈래가 배수로 적혔거나 이름으로 배수라고 알 수 있는 계통을 켜 두었습니다. 압력으로 미는 관은 빼 주세요.'), h('div', { class: 'leaf-list walk-list' }, ...systems), skip),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '있어야 하는 물매'), h('p', { class: 'hint', id: 'drain-least' }, `한 줄에 관의 지름(${name})과 가장 작은 물매를 넣으세요(${inches ? '3 | 1/50' : '75 | 1/50'}). 그 지름까지의 관에 쓰고, 나머지 관은 *로 적습니다(* | 1%). 지름은 파일에 적힌 호칭이고, 없으면 잰 겉지름입니다. 앱은 규정의 물매를 적지 않습니다.`), h('label', { class: 'field tall' }, h('span', {}, '관 지름마다의 가장 작은 물매'), least), most),
       h('details', { class: 'groups' }, h('summary', {}, '나가는 관'), h('p', { class: 'hint' }, '고르지 않으면 이어진 관들마다 가장 낮은 끝으로 물이 나가는 것으로 봅니다. 다르면 물이 나가는 관을 고르세요. 고른 것은 이 기기의 이 브라우저에만 저장하고, 같은 파일을 다시 열면 되살립니다.'), this.outs),
+      h('details', { class: 'groups' }, h('summary', {}, '바닥 위로 드러난 가는 관'), h('p', { class: 'hint' }, `응축수나 급수의 가지처럼 가는 관이 바닥 위로 드러나 지나는 토막을 찾습니다. 계통은 가리지 않습니다. 벽에 붙은 것과 기구나 가구의 밑으로 지나는 것은 따로 적습니다. 길이는 ${name}로 넣으세요.`), ...lows),
       this.told,
       this.list,
     );
@@ -269,7 +288,7 @@ export function saveDrains(app: BoardApp): void {
           },
           show: app.show && app.route && ((r) => {
             const label = [r.text, r.what, r.sub].join(' · ');
-            const ids = board!.near(r.pipes);
+            const ids = r.id === undefined ? board!.near(r.pipes) : [r.id];
             const [a, b] = r.spots as [V3, V3];
             const side = 0.15;
             close();
@@ -278,7 +297,7 @@ export function saveDrains(app: BoardApp): void {
           }),
           issue: app.issues && (async () => {
             if (!board) return '';
-            const ids = [...new Set(rowsOf(board).flatMap((r) => r.pipes.map((p) => board!.found.tubes[p]!.id)))].filter((id) => !fileOf(id));
+            const ids = [...new Set(rowsOf(board).flatMap((r) => idsOf(board!, r)))].filter((id) => !fileOf(id));
             const got = ids.length ? await host.client.query<string[]>({ q: 'guids', ids: Uint32Array.from(ids) }) : [];
             const list = drainIssues(board, new Map(ids.map((id, i) => [id, got[i] ?? ''])), index.shift);
             if (!list.length) return '이슈로 보낼 것이 없습니다.';

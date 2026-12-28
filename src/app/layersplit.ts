@@ -53,8 +53,8 @@ export interface Stack {
   n: V3;
   at: readonly number[];
 }
-/** stack이 null이면 재질마다의 값은 정해졌지만 켜가 놓인 자리는 정해지지 않은 것이다 */
-export type Split = { shares: Share[]; stack: Stack | null } | { why: CutWhy; layers?: number; shape?: number };
+/** stack이 null이면 재질마다의 값은 정해졌지만 켜가 놓인 자리는 정해지지 않은 것이다. either면 두께가 있는 켜가 앞뒤로 같아 두 쪽 가운데 하나를 쓴 것이라, 두께가 없는 막이 어느 쪽인지는 모른다(121차) */
+export type Split = { shares: Share[]; stack: Stack | null; either?: true } | { why: CutWhy; layers?: number; shape?: number };
 
 /** 켜의 합과 형상의 두께를 같다고 보는 어긋남(m) */
 const FIT = 1e-4;
@@ -216,5 +216,6 @@ export function* splitLayers(soups: Soups, vol: number, l: Layers, plate: { n: V
     out = out ? agreed(out, got, vol, l) : got;
     if (!out) return { why: 'side' };
   }
-  return { shares: out!, stack: settled(list, l) };
+  const stack = settled(list, l);
+  return { shares: out!, stack, ...(stack && list.some((w) => dot(w.n, stack.n) < 0) ? { either: true as const } : {}) };
 }

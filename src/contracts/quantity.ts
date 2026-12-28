@@ -179,8 +179,8 @@ export interface WallShape {
   /** 곧은 벽의 두께 방향(단위 벡터). 굽거나 꺾인 벽이면 대신 두께와, 두께의 가운데를 따라 잰 길이 */
   n?: [number, number, number];
   bent?: { thick: number; long?: number };
-  /** 첫 켜에서 끝 켜로 가는 방향과, 그것을 본 자리(벽의 두께 속). 켜의 자리를 정하지 못했으면 없다 */
-  way?: { p: [number, number, number]; d: [number, number, number] };
+  /** 첫 켜에서 끝 켜로 가는 방향과, 그것을 본 자리(벽의 두께 속). 켜의 자리를 정하지 못했으면 없다. either면 두께가 있는 켜는 어느 쪽에서 쌓아도 같고 두께가 없는 막이 어느 쪽인지는 모른다(121차) */
+  way?: { p: [number, number, number]; d: [number, number, number]; either?: true };
 }
 export interface WallList {
   walls: (WallFact & { shape: WallShape })[];
@@ -323,7 +323,9 @@ export interface ServiceFact {
   /** 그 계통들이나 포트에 적힌 갈래(120차 — IfcDistributionSystemEnum의 이름. 적히지 않았으면 없다) */
   uses?: string[];
   /** 길이 · 바깥 겉넓이 · 바깥 지름 · 호칭 크기(지름, 또는 폭과 높이) */
-  said: { long?: number; area?: number; outer?: number; nominal?: number[] };
+  said: { long?: number; area?: number; outer?: number; nominal?: number[]; /** 물매(121차 — Gradient, 비) */ slope?: number };
+  /** 관의 포트에 적힌 흐르는 쪽(121차): in은 그 포트로 관에 들어온다(SINK), out은 나간다(SOURCE). 둘 다거나 적히지 않은 포트는 없다. at은 포트가 놓인 자리(장면 m — 배치가 없거나 다른 포트와 한 자리면 없다), to는 그 포트와 이어진 요소들 */
+  flows?: { way: 'in' | 'out'; port: ExpressId; at?: [number, number, number]; to: ExpressId[] }[];
   /** 포트의 수와, 그 가운데 다른 포트와 이어진 수. 포트가 적혀 있지 않으면 없다 */
   ports?: [all: number, joined: number];
   /** 포트로 이어진 요소들과, 이것이 덮은 것 */
@@ -537,4 +539,15 @@ export interface TaskCalendar {
   /** 이 달력을 따르는 일들: 바로 건 일과, 그 아래에서 제 달력이 없는 일(104차) */
   tasks?: ExpressId[];
   odd?: true;
+}
+/** 비워 둘 자리(121차)에 쓸 요소 하나: 형식 · 종류의 이름들과, 덮개면 덮은 것들 */
+export interface StandFact {
+  id: ExpressId;
+  words: string[];
+  hosts?: ExpressId[];
+}
+/** 요소의 틀의 세 축(장면의 방향 — 거울이면 왼손)과 형식의 열쇠(되풀이한 형상이나 타입 객체의 번호) */
+export interface StandAxes {
+  axes: [x: [number, number, number], y: [number, number, number], z: [number, number, number]];
+  kind?: ExpressId;
 }

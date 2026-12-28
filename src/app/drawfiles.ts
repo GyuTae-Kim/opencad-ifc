@@ -225,8 +225,13 @@ export class DrawFiles {
     return Promise.all(this.now.files.map(async ({ client, at }) => {
       const got = await client.services(watch).catch(() => null);
       const seat = (p: readonly number[]): [number, number, number] => into(at, p) as [number, number, number];
-      return got && { ...got, services: got.services.map((s) => (s.shape?.ends ? { ...s, shape: { ...s.shape, ends: [seat(s.shape.ends[0]), seat(s.shape.ends[1])] } } : s)) };
+      return got && { ...got, services: got.services.map((s) => ({ ...s, ...(s.flows ? { flows: s.flows.map((x) => (x.at ? { ...x, at: seat(x.at) } : x)) } : {}), ...(s.shape?.ends ? { shape: { ...s.shape, ends: [seat(s.shape.ends[0]), seat(s.shape.ends[1])] as [[number, number, number], [number, number, number]] } } : {}) })) };
     }));
+  }
+
+  /** 파일마다 맞춘 자리로 옮기는 틀(121차 — 틀의 축을 돌릴 때) */
+  get turns(): Frame[] {
+    return this.now.files.map((f) => f.at);
   }
 
   /** 관통 자리를 찾을 파일들(100차 구멍 도면): 맞춘 자리의 그물과, 맞춘 자리의 층과 격자. shift는 처음 연 파일의 것 */
@@ -337,7 +342,7 @@ const turned = (l: readonly Float64Array[], f: Frame): Float64Array[] => (f.s ||
 export function seatWall(w: WallShape, f: Frame): WallShape {
   const turn = (v: readonly number[]): [number, number, number] => [f.c * v[0]! - f.s * v[1]!, f.s * v[0]! + f.c * v[1]!, v[2]!];
   const move = (p: readonly number[]): [number, number, number] => [...into(f, p)] as [number, number, number];
-  return { ...w, solids: turned(w.solids, f), ...(w.whole ? { whole: turned(w.whole, f) } : {}), at: move(w.at), ...(w.n ? { n: turn(w.n) } : {}), ...(w.way ? { way: { p: move(w.way.p), d: turn(w.way.d) } } : {}) };
+  return { ...w, solids: turned(w.solids, f), ...(w.whole ? { whole: turned(w.whole, f) } : {}), at: move(w.at), ...(w.n ? { n: turn(w.n) } : {}), ...(w.way ? { way: { ...w.way, p: move(w.way.p), d: turn(w.way.d) } } : {}) };
 }
 
 /** 기둥이나 보(86차), 바닥이나 지붕이나 천장(88차)의 형상을 맞춘 자리로. 위아래로는 돌리지 않으므로 단면과 넓이는 그대로다 */

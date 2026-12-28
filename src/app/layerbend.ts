@@ -28,8 +28,8 @@ export interface Bend {
   /** 적힌 쓰임: 첫 켜가 시작하는 자리까지의 길이와 쌓는 쪽. up은 양의 쪽(평면) */
   use?: { offset: number; sense: 1 | -1; up: P2 };
 }
-/** fold가 null이면 재질마다의 값은 정해졌지만 켜가 놓인 자리는 정해지지 않은 것이다 */
-export type Bent = { shares: Share[]; fold: LayerFold | null } | { why: CutWhy; layers?: number; shape?: number };
+/** fold가 null이면 재질마다의 값은 정해졌지만 켜가 놓인 자리는 정해지지 않은 것이다. either는 layersplit.ts의 것 */
+export type Bent = { shares: Share[]; fold: LayerFold | null; either?: true } | { why: CutWhy; layers?: number; shape?: number };
 
 /** 켜의 합과 형상의 두께를 같다고 보는 어긋남, 적힌 자리를 믿는 어긋남(m — layersplit.ts와 같다) */
 export const FIT = 1e-4;
@@ -915,7 +915,7 @@ export function* splitBend(soups: readonly Float64Array[], vol: number, l: Bend)
     const [one, two] = good as [(typeof good)[0], (typeof good)[0]?];
     if (!two) return one;
     const both = agreed(one.shares, two.shares, vol, l);
-    return both ? { shares: both, fold: mirrored(l) ? one.fold : null } : { why: 'side' };
+    return both ? { shares: both, ...(mirrored(l) ? { fold: one.fold, either: true as const } : { fold: null }) } : { why: 'side' };
   }
   return thickness === null ? { why: 'path' } : { why: 'thick', layers: total, shape: thickness };
 }

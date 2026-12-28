@@ -55,6 +55,8 @@ export type Query =
   | { q: 'fixtures' }
   /** 물매와 고이는 자리(114차): 바닥과 지붕의 물을 받는 것(DrainFact[]) */
   | { q: 'drains' }
+  /** 비워 둘 자리(121차): 요소마다의 형식과 종류의 이름(StandFact[]). ids를 주면 그것들의 틀의 축((StandAxes | null)[]) */
+  | { q: 'stands'; ids?: Uint32Array }
   /** 준공 인수인계 장부(111차): 관리할 기기와 문과 창에 적힌 것과 방의 관계(AssetList) */
   | { q: 'assets' }
   /** 해와 그늘(112차): 대지마다 적힌 위도와 경도(SitePlace[]) */

@@ -5,6 +5,7 @@
  * - 이음: 이음쇠 · 밸브 · 맨홀과 집수정(IfcDistributionChamberElement)에 닿은 관의 끝들. 포트로 이어졌거나, 끝의 앞 20 mm 안에 이음쇠의 면이 있는 것이다. 서로 맞댄 이음쇠는 하나로 본다
  * - 볼 관은 계통으로 고른다. 이음쇠는 계통이 달라도 이음으로 본다: 계통을 관에만 적은 파일이 많다
  * - 기구(배수구 · 변기 · 장비)에 포트로 이어진 끝은 나가는 끝으로 보지 않는다
+ * - 적힌 흐르는 쪽(121차): 포트가 관의 어느 끝인지는 놓인 자리로 보고, 자리가 없거나 두 포트를 한 자리에 적었으면 그 포트로 이어진 요소가 닿은 끝으로 본다. 둘이 다르거나 관의 가운데에 붙은 포트는 쓰지 않는다. 포트들이 서로 다른 쪽을 말하면 쪽을 정하지 않고 그렇다고 한다
  * - 일의 양: 설비를 읽는 일과, 이음쇠마다 그 곁의 관의 끝의 수
  */
 import type { ExpressId } from '../contracts';
@@ -12,6 +13,7 @@ import { namedIn } from './checkbook';
 import { floorsBy, type CutHost } from './cutjobs';
 import { type DrainLeast, type DrainSet, type DrainWhy, leastFor, whyDrain } from './drainbook';
 import { type DrainEnd, type DrainJoint, type DrainPipe, type DrainsSolved, gaugeDrains, JOIN, type V3 } from './draingauge';
+import { type LowsFound } from './drainlow';
 import { soup } from './ductgauge';
 import { pacer } from './dxf';
 import type { JoineryFloor } from './joinery';
@@ -36,6 +38,8 @@ export interface DrainTube {
   round: boolean;
   wide: number;
   words: string;
+  /** 파일에 적힌 것(121차): 물이 가는 끝(odd면 포트들이 서로 다른 쪽을 말함, lost면 어느 끝의 포트인지 모름)과 물매 */
+  said?: { to?: 0 | 1 | 'odd' | 'lost'; slope?: number };
 }
 /** 고를 계통 하나 */
 export interface DrainSystem {
@@ -58,6 +62,8 @@ export interface DrainFit {
   walls(floor: JoineryFloor | null): Segs[];
   /** 해석이 멈춘 겹친 파일들 */
   files: readonly string[];
+  /** 보온과 이음쇠처럼 관에 딸린 것들: 관을 가리는 것으로 보지 않는다(121차) */
+  tails: ReadonlySet<ExpressId>;
 }
 export interface DrainsFound {
   site: DrainFit;
@@ -72,10 +78,13 @@ export interface DrainsFound {
   mute: number;
   bent: number;
   solved: DrainsSolved | null;
+  /** 바닥 위로 드러난 가는 관(121차 — drainlow.ts). 바닥과 벽을 읽지 못했으면 null이고, 찾지 않았으면 없다 */
+  lows?: LowsFound | null;
 }
 const JOINS = /^Ifc(FlowController|FlowTreatmentDevice|Valve|FlowMeter|Filter|Interceptor|DistributionChamberElement)$/;
 /** 끝에서 상자까지 */
 const boxFar = (b: ArrayLike<number>, p: Readonly<V3>): number => Math.hypot(...[0, 1, 2].map((k) => Math.max(0, b[k]! - p[k]!, p[k]! - b[k + 3]!)));
+const apart = (a: Readonly<V3>, b: Readonly<V3>): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const nearer = ({ ends }: Pick<DrainPipe, 'ends'>, far: (p: Readonly<V3>) => number): 0 | 1 => (far(ends[1]) < far(ends[0]) ? 1 : 0);
 
 /** 끝의 앞에서 이음쇠의 면이 시작하는 데까지. 관의 굵기 안에 든 점이 없으면 상자까지 */
@@ -190,6 +199,28 @@ function* fitted({ list, shapes, gone, mute: files }: ServicesRead, host: CutHos
       }
     }
   }
+  // 포트에 적힌 흐르는 쪽을 관의 끝으로
+  const endOf = new Map<string, 0 | 1>();
+  joints.forEach((o, i) => groups.get(root(i))?.forEach((e) => endOf.set(`${e.id} ${o.id}`, e.end)));
+  for (const { ends: [a, b] } of direct) endOf.set(`${a!.id} ${b!.id}`, a!.end), endOf.set(`${b!.id} ${a!.id}`, b!.end);
+  for (const o of list) {
+    const t = by.get(o.id);
+    const { flows = [], said: { slope } } = o.fact;
+    if (!t || (!flows.length && slope === undefined)) continue;
+    const [p, q] = t.pipe.ends;
+    const long = apart(p, q);
+    const ways = flows.map(({ way, at, to }) => {
+      const [a, b] = at ? [apart(at, p), apart(at, q)] : [Infinity, Infinity];
+      const met = to.map((m) => drawnId(o.file, m)).map((m) => endOf.get(`${o.id} ${gone.get(m) ?? m}`)).find((e) => e !== undefined);
+      const near = !at ? undefined : Math.min(a, b) <= Math.max(t.pipe.reach + JOIN, long / 4) && Math.abs(a - b) > long / 4 ? (a < b ? 0 : 1) : null;
+      // 가운데에 붙은 포트거나, 놓인 자리와 이어진 끝이 다르다
+      if (near === null || (near !== undefined && met !== undefined && near !== met)) return undefined;
+      const end = near ?? met;
+      return end === undefined ? undefined : way === 'out' ? end : ((1 - end) as 0 | 1);
+    });
+    const known = [...new Set(ways.filter((w) => w !== undefined))];
+    t.said = { ...(flows.length ? { to: known.length > 1 ? 'odd' : (known[0] ?? 'lost') } : {}), ...(slope === undefined ? {} : { slope }) };
+  }
   const systems = new Map<string, DrainSystem & { uses: Set<string> }>();
   for (const t of tubes) {
     const own = systems.get(t.system) ?? { name: t.system, count: 0, long: 0, uses: new Set<string>() };
@@ -220,6 +251,7 @@ function* fitted({ list, shapes, gone, mute: files }: ServicesRead, host: CutHos
     floors: [...floors.values()].sort((a, b) => (a.house ?? '').localeCompare(b.house ?? '') || a.z - b.z),
     walls,
     files,
+    tails: new Set(list.filter((o) => o.fact.kind !== 'device' || JOINS.test(o.fact.cls)).map((o) => o.id)),
   };
 }
 export const onSystem = (set: DrainSet, s: Pick<DrainSystem, 'name' | 'why'>): boolean => (set.systems && Object.hasOwn(set.systems, s.name) ? set.systems[s.name]! : !!s.why);
