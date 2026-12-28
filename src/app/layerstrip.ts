@@ -403,5 +403,5 @@ function* stacked(soups: readonly Float64Array[], vol: number, { thick, of, x, y
   const [one, two] = good as [(typeof good)[0], (typeof good)[0]?];
   const both = two ? agreed(one.shares, two.shares, vol, { thick, of }) : one.shares;
   if (!both) return { why: first === 'askew' ? 'path' : 'side' };
-  return { shares: both, fold: !two || mirrored({ thick, of }) ? { x: [...x], y: [...y], rows: one.rows.map((r) => r.flat()) } : null };
+  return { shares: both, fold: !two || mirrored({ thick, of }) ? { x: [...x], y: [...y], rows: one.rows.map((r) => r.flat()) } : null, ...(two && mirrored({ thick, of }) ? { either: true as const } : {}) };
 }

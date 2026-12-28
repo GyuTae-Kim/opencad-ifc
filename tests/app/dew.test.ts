@@ -102,6 +102,19 @@ it('굽은 벽은 방향을 본 자리의 바깥 면과 한 번 견준 것으로
   expect([made([0, 1, 0]), made([0, -1, 0])]).toEqual([['AB 36 0'], ['BA 36 0']]);
 });
 
+it('쌓는 쪽이 적히지 않은 벽에서 두께가 있는 켜가 앞뒤로 같아도, 막이 한쪽에만 붙었으면 안팎을 모른다고 한다(121차)', async () => {
+  const made = async (layers: ThermItem['layers'], way?: 1): Promise<string[]> => {
+    const wall = (ring: ThermItem['ring'], axis: 'x' | 'y', out: 1 | -1): ThermItem => ({ cls: 'WALL', storey: 0, ring, h: 3000, layers: layers!, ...(way ? { way: [axis, out] } : {}) });
+    const o = await opened(thermIfc({ storeys: [{ name: '1층', z: 0 }], items: [wall(box(0, 0, 5000, 80), 'y', -1), wall(box(0, 3920, 5000, 80), 'y', 1), wall(box(0, 80, 80, 3840), 'x', -1), wall(box(4920, 80, 80, 3840), 'x', 1)] }));
+    const host: CutHost = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
+    const { parts } = dewParts(host, (await new Counted(host).therms(no))!);
+    o.c.dispose();
+    return parts.filter((p) => p.part === 'wall').map((p) => `${p.layers!.map((l) => l.name).join()} ${p.lacks.map((l) => l.why).join()}`);
+  };
+  const [board, film] = [['석고보드', 40] as const, ['방습지', 0] as const];
+  expect(await Promise.all([made([film, board, board]), made([film, board, board, film]), made([film, board, board], 1)])).toEqual([['방습지,석고보드,석고보드 side'], ['방습지,석고보드,석고보드,방습지 '], ['석고보드,석고보드,방습지 ']]);
+});
+
 const [W, D, T] = [8000, 6000, 300];
 const OUT = [['외장', 90], ['단열재', 100], ['공기층', 10], ['콘크리트', 100]] as const;
 /** 앞뒤 벽은 밖부터, 양옆의 벽은 안부터 적었다. 오른쪽 벽은 거꾸로 그려 단열재가 안쪽이다. 지붕은 방습지가 위 */

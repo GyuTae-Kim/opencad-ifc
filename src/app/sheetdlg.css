@@ -53,6 +53,10 @@
   align-items: center;
   gap: 6px;
 }
+/* 글 칸의 초점 테두리를 단추가 덮지 않게(121차) */
+.sheet-dlg .groups .tall + .acts {
+  margin-top: 8px;
+}
 .sheet-dlg .groups .acts input[type='text'] {
   flex: 1 1 10em;
   min-width: 0;

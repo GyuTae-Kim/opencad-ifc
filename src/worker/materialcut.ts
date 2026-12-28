@@ -34,6 +34,8 @@ export interface Cut {
 export interface Laid {
   of: (MaterialName & { thick?: number })[];
   stack?: LayerPlanes | LayerFold;
+  /** 쌓는 쪽을 모르는데 두께가 있는 켜가 앞뒤로 같아 한쪽을 골라 놓은 것(121차): 두께가 없는 막이 어느 쪽인지는 모른다 */
+  either?: true;
 }
 /** 그물 하나와 그것이 온 항목들 */
 export type Piece = Mesh3d & { from: readonly ExpressId[] };
@@ -72,7 +74,7 @@ export function* cutMaterials(store: EntityStore, form: MaterialForm, job: Produ
   const soups = s.solids.map((x) => x.P);
   const path = bentAxis(store, job, opts, form);
   const bent = path && (yield* splitBend(soups, vol, { ...path, thick, of }));
-  let r = bent && 'shares' in bent ? { shares: bent.shares, stack: bent.fold } : yield* splitLayers(soups, vol, layers, g.plate ?? null);
+  let r = bent && 'shares' in bent ? { shares: bent.shares, stack: bent.fold, ...(bent.either ? { either: true as const } : {}) } : yield* splitLayers(soups, vol, layers, g.plate ?? null);
   if ('why' in r) {
     // 기준선이 굽은 벽을 나누지 못한 까닭은 평면으로 나누지 못한 까닭보다 가깝다
     let no = bent && 'why' in bent && (r.why === 'plate' || r.why === 'thick') ? bent : r;
@@ -81,7 +83,7 @@ export function* cutMaterials(store: EntityStore, form: MaterialForm, job: Produ
       const seen = path && Math.abs(dot(cross([...path.x], [...path.y]), [...g.bent])) > 1 - 1e-9 ? path : null;
       const [x, y] = planAxes(g.bent);
       const s = yield* splitStrip(soups, vol, { x, y, ...seen, thick, of });
-      if ('shares' in s) r = { shares: s.shares, stack: s.fold };
+      if ('shares' in s) r = { shares: s.shares, stack: s.fold, ...(s.either ? { either: true as const } : {}) };
       else if (s.why !== 'path') no = s;
       else if (bent) no = { why: 'path' };
     }
@@ -93,7 +95,7 @@ export function* cutMaterials(store: EntityStore, form: MaterialForm, job: Produ
     shares: r.shares.map((x, k) => ({ ...word(form.layers[of.indexOf(k)]!), ...x, thick: sums[k]! })),
     // 막이 어느 쪽에 붙었는지에 따라 넓이가 달라 그것만 비웠다(108차)
     ...(r.shares.some((x) => Number.isNaN(x.area)) ? { why: 'side' as const } : {}),
-    ...(r.stack ? { laid: { of: form.layers.map((l, i) => ({ ...word(l), thick: thick[i]! })), stack: r.stack } } : { loose: 'side' }),
+    ...(r.stack ? { laid: { of: form.layers.map((l, i) => ({ ...word(l), thick: thick[i]! })), stack: r.stack, ...(r.either ? { either: true as const } : {}) } } : { loose: 'side' }),
   };
 }
 

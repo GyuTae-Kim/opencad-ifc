@@ -78,6 +78,8 @@ interface Held {
 type RunSeat = ServiceShape & { at: V3 };
 type V3 = [number, number, number];
 const plus = (a: Readonly<V3>, b: Readonly<V3>, k = 1): V3 => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
+/** 두께가 없는 막까지 앞뒤로 같은 켜인지 */
+const same = (l: WallFact['layers']): boolean => l.every((x, i) => ((o) => o.name === x.name && Math.abs(o.thick - x.thick) < 1e-6)(l[l.length - 1 - i]!));
 
 export class QuantityBook {
   private readonly made = new Map<ExpressId, Made>();
@@ -523,7 +525,13 @@ export class QuantityBook {
     }
     this.piping = null;
     const { symbol, toSI } = this.unit('face');
-    return { services: facts.map((f, i) => ({ ...f, ...(out[i] ? { shape: out[i] } : {}) })), areaUnit: { symbol, toSI } };
+    /** 흐르는 쪽이 적힌 포트의 자리(장면 좌표). 배치가 없거나 그 관의 다른 포트와 한 자리에 적었으면 어느 끝인지 말하지 않으므로 없다(121차) */
+    const seated = ({ id, flows }: ServiceFact): ServiceFact['flows'] => {
+      const at = new Map((now.ports.get(id) ?? []).flatMap((p) => (ref(attr(store, p, 'ObjectPlacement')) ? [[p, this.spot(p)] as const] : [])));
+      const own = (port: ExpressId): V3 | undefined => ((s) => (s && ![...at].some(([p, o]) => p !== port && Math.hypot(...plus(o, s, -1)) < 1e-3) ? plus(s, this.geom.shift, -1) : undefined))(at.get(port));
+      return flows!.map((x) => ((s) => (s ? { ...x, at: s } : x))(own(x.port)));
+    };
+    return { services: facts.map((f, i) => ({ ...f, ...(f.flows ? { flows: seated(f) } : {}), ...(out[i] ? { shape: out[i] } : {}) })), areaUnit: { symbol, toSI } };
   }
   private runOnce({ id, said }: ServiceFact, ports: readonly ExpressId[], twins: Map<string, { made: RunSeat; spot: V3 }>): Generator<void, RunSeat> {
     // 포트 둘을 이은 벡터: 셋이 넘거나 자리가 적혀 있지 않으면 쓰지 않는다
@@ -627,7 +635,7 @@ export class QuantityBook {
       at,
       ...(n || box ? { n: [...(n ?? box!)] as V3 } : {}),
       ...(g.bent ? { bent: { thick: g.thick!, ...(g.is.length === undefined ? {} : { long: g.is.length }) } } : {}),
-      ...(way ? { way } : {}),
+      ...(way ? { way: cuts && this.cuts.get(id)?.laid?.either && !same(layers) ? { ...way, either: true as const } : way } : {}),
     };
   }
   /** 넓은 면으로 두께의 방향을 정하지 못한 짧은 벽과, 사이가 빈 두 장으로 된 벽: 배치의 가로 두 축으로 잰 네모를 거의 채우거나, 켜의 합과 두께가 맞거나, 입체마다 벽의 길이와 높이를 다 덮은 판이면 켜의 합과 맞는 쪽이나 얇은 쪽.

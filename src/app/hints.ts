@@ -87,7 +87,9 @@ export const ROOMDEWS_HINT = '방마다 다른 온도와 습도를 넣어, 방�
 /** 「물매와 고이는 자리(PDF·DXF·CSV·XLSX)」의 것(114차) */
 export const RAINS_HINT = '지붕과 발코니와 테라스에서 물이 흐르는 쪽과 물매를 재고, 드레인마다 모이는 넓이와 고이는 자리의 깊이와 부피를 평면과 표로 냅니다. 틈의 폭과 비의 세기를 넣을 수 있습니다.';
 /** 「배수관의 물매와 고이는 자리(PDF·DXF·CSV·XLSX)」의 것(120차) */
-export const DRAINS_HINT = '오수와 우수와 응축수 관을 나가는 끝까지 따라가 거꾸로 기울었거나 평평한 관, 이음에서 바닥이 올라간 턱, 물이 고이는 자리를 층마다의 평면과 종단면과 표로 냅니다. 관 지름마다 있어야 하는 물매를 넣으면 견줍니다.';
+export const DRAINS_HINT = '오수와 우수와 응축수 관을 나가는 끝까지 따라가 거꾸로 기울었거나 평평한 관, 이음에서 바닥이 올라간 턱, 물이 고이는 자리를 층마다의 평면과 종단면과 표로 냅니다. 관 지름마다 있어야 하는 물매를 넣으면 견줍니다. 파일에 적힌 흐르는 쪽과 물매가 형상과 다른 관과, 바닥 위로 드러나 지나는 가는 관도 적습니다.';
+/** 「설비와 기구 앞에 비워 둘 자리(PDF·DXF·CSV·XLSX)」의 것(121차) */
+export const SPACES_HINT = '분전반 · 보일러 · 세면기처럼 앞에 사람이 설 자리가 있어야 하는 것마다, 넣은 깊이와 폭과 높이 안에 무엇이 들어와 있고 얼마가 남는지를 층마다의 평면과 표로 냅니다. 앞을 모르는 것은 모른다고 하고, 모형에서 상자로 보고 이슈(BCF)로 보낼 수 있습니다';
 /** 「떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)」의 것(115차) */
 export const FALLS_HINT = '바닥과 지붕과 발코니와 개구부와 계단의 옆에서 넣은 높이보다 많이 떨어지는데 벽이나 난간이 없거나 낮거나 구멍이 큰 가장자리를 층마다의 평면과 표로 냅니다. 모형에서 보고 이슈(BCF)로 보낼 수 있습니다';
 /** 「바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)」의 것(116차) */
@@ -125,6 +127,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   sounds: SOUNDS_HINT,
   rains: RAINS_HINT,
   drains: DRAINS_HINT,
+  spaces: SPACES_HINT,
   falls: FALLS_HINT,
   wheels: WHEELS_HINT,
   losses: LOSSES_HINT,

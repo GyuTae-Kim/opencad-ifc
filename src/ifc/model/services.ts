@@ -7,6 +7,8 @@
  * - 「IfcDistributionSystem」: 설비는 IfcRelAssignsToGroup으로 계통에 들고, 갈래가 다른 계통 여럿에 들 수 있다. 포트를 따로 계통에 넣을 수도 있다. Name은 짧은 이름이나 번호, LongName은 풀어 쓴 이름이다
  * - 계통의 갈래(120차 — 「IfcDistributionSystem」의 PredefinedType과 「IfcDistributionPort」의 SystemType, IfcDistributionSystemEnum): SEWAGE · WASTEWATER · STORMWATER · RAINWATER · DRAINAGE 따위. 배수관의 물매(drainjobs.ts)가 어느 관을 볼지 고를 때 쓴다. IFC2X3에는 없다
  * - IFC2X3은 갈래를 요소가 아니라 타입(IfcPipeSegmentType …)에 적는다
+ * - 흐르는 쪽(121차에 읽음 — 「IfcFlowDirectionEnum」): SINK는 흐르는 것이 이음으로 들어오는 데, SOURCE는 이음에서 나가는 데다. 관의 포트가 SINK면 물이 그 끝으로 관에 든다. SOURCEANDSINK와 NOTDEFINED는 쪽을 말하지 않는다
+ * - 적힌 물매(121차에 읽음 — 「Pset_PipeSegmentOccurrence」): Gradient는 관의 물매를 비(IfcPositiveRatioMeasure)로 적은 것이다
  *
  * - 계통이 적히지 않은 것은 이어진 것을 따라가 짐작하지 않는다. 제 것이 없으면 제 포트에 적힌 것, 그것도 없으면 저를 부품으로 품은 묶음의 것까지만 본다
  * - 다른 설비를 이루는 부품은 따로 세지 않는다(공조기 속의 팬). 형상도 갈래도 없는 묶음(IfcDistributionElement로 묶은 것)은 부품을 센다
@@ -75,6 +77,12 @@ export function serviceFacts(store: EntityStore): ServiceFact[] {
   const hosts = new Map<ExpressId, ExpressId[]>();
   each('IfcRelCoversBldgElements', 'RelatingBuildingElement', 'RelatedCoverings', (host, skin) => void (isA(store, host, 'IfcDistributionElement') && add(hosts, skin, host)));
 
+  /** 물매로 적힌 비. 각으로 적었으면 그 탄젠트 */
+  const slopeIn = (id: ExpressId): number | undefined => {
+    const e = propEntry(store, id, '', 'Gradient');
+    const v = e?.norm === undefined ? NaN : !e.unitType ? e.norm : e.unitType === 'PLANEANGLEUNIT' && e.scale ? Math.tan(e.norm * e.scale.toSI) : NaN;
+    return Number.isFinite(v) ? Math.abs(v) : undefined;
+  };
   const bundled = (id: ExpressId): boolean => BUNDLE.test(classOf(store, id)) && !ref(attr(store, id, 'Representation'));
   const size = (id: ExpressId, names: readonly string[], set = ''): number | undefined => {
     for (const n of names) {
@@ -99,17 +107,22 @@ export function serviceFacts(store: EntityStore): ServiceFact[] {
     const told = [at(id), mine.flatMap(at), ...whole(id).map(at), ...(skin ?? []).map(at)].find((l) => l.length) ?? [];
     const using = (x: ExpressId): string[] => uses.get(x) ?? [];
     const used = [using(id), mine.flatMap(using), ...whole(id).map(using), mine.map((p) => useOf(p, 'SystemType')).filter(Boolean)].find((l) => l.length) ?? [];
+    const kind = skin ? 'cover' : (KINDS.find(([r]) => r.test(cls))?.[1] ?? 'device');
+    const piped = kind === 'pipe' || kind === 'flow';
+    const flows = !piped ? [] : mine.flatMap((port): NonNullable<ServiceFact['flows']> => ((d) => (d === 'SINK' || d === 'SOURCE' ? [{ way: d === 'SINK' ? 'in' : 'out', port, to: (joined.get(port) ?? []).flatMap((q) => owner.get(q) ?? []).filter((x) => x !== id) }] : []))(enumOf(store, port, 'FlowDirection')));
+    const slope = piped ? slopeIn(id) : undefined;
     const mates = [...new Set(mine.flatMap((p) => (joined.get(p) ?? []).flatMap((q) => owner.get(q) ?? [])))].filter((x) => x !== id);
     return {
       id,
-      kind: skin ? 'cover' : (KINDS.find(([r]) => r.test(cls))?.[1] ?? 'device'),
+      kind,
       cls,
       pre,
       type: (nameOf(store, type) || (pre ? '' : textAttr(store, id, 'ObjectType'))).trim(),
       materials: [...(materialSet(store, id) ?? [])],
       systems: [...new Set(told)],
       ...(used.length ? { uses: [...new Set(used)] } : {}),
-      said: { ...(long ? { long } : {}), ...(wide ? { area: wide } : {}), ...(outer ? { outer } : {}), ...(nominal ? { nominal: tall ? [nominal, tall] : [nominal] } : {}) },
+      said: { ...(long ? { long } : {}), ...(wide ? { area: wide } : {}), ...(outer ? { outer } : {}), ...(nominal ? { nominal: tall ? [nominal, tall] : [nominal] } : {}), ...(slope === undefined ? {} : { slope }) },
+      ...(flows.length ? { flows } : {}),
       ...(mine.length ? { ports: [mine.length, mine.filter((p) => joined.has(p)).length] as [number, number] } : {}),
       ...(mates.length ? { mates } : {}),
       ...(skin ? { hosts: [...new Set(skin)] } : {}),

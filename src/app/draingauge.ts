@@ -439,6 +439,13 @@ export function judge({ run, fall, state }: Pick<DrainRun, 'run' | 'fall' | 'sta
   if (least !== undefined && fall < least * run - by(least)) return 'short';
   return most !== undefined && fall > most * run + by(most) ? 'over' : undefined;
 }
+/** 적힌 물매와 잰 것(121차): 온 길이에서 1 mm와 2%를 넘게 다르면 off다. 비로 적을 것을 %의 수로 적은 것(2%를 2로)은 %로 읽고 share로 준다: 45°보다 덜 기운 관에 적힌 1부터의 수와, %로 읽어야만 맞는 수다 */
+export function gradient({ run, fall }: Pick<DrainRun, 'run' | 'fall'>, told: number): { slope: number; off: boolean; share: boolean } {
+  const near = (v: number): boolean => Math.abs(Math.abs(fall) - v * run) <= Math.max(LEAST, 0.02 * v * run);
+  const share = told >= 1 || (!near(told) && near(told / 100) && told / 100 >= FLAT);
+  const slope = share ? told / 100 : told;
+  return { slope, off: !near(slope), share };
+}
 /** 자리에서 나가는 끝까지 물이 가는 자리들 */
 export function pathFrom(nodes: readonly DrainNode[], from: number): number[] {
   const out = [from];

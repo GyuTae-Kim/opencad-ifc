@@ -48,6 +48,11 @@ import type { CoursesFound, CourseSite } from './coursejobs';
 import type { DewSet } from './dewbook';
 import type { DrainSet } from './drainbook';
 import type { DrainFit, DrainsFound } from './drainjobs';
+import type { LowsFound } from './drainlow';
+import type { SpaceSet } from './spacebook';
+import type { SpaceSite, SpacesFound } from './spacejobs';
+import type { FrontBook } from './spacepicks';
+import type { Surround } from './surround';
 import type { DewsFound } from './dewjobs';
 import type { LossSet } from './lossbook';
 import type { LossFound, LossParts } from './lossjobs';
@@ -257,6 +262,14 @@ export class Counted {
   /** 틀에 든 물매와 고이는 자리의 값(114차). 없으면 이 브라우저에 기억해 둔 것이다 */
   rainSet?: RainSet | undefined;
   private draining: DrainFit | null = null;
+  private lowing: { key: string; lows: LowsFound | null } | null = null;
+  private surround: Surround | null = null;
+  private clearing: SpaceSite | null = null;
+  /** 틀에 든 비워 둘 자리의 규칙(121차)과, 창에서 고른 것과 고른 앞. 없으면 이 브라우저에 기억해 둔 것이다 */
+  spaceSet?: SpaceSet | undefined;
+  spaceItems?: ReadonlySet<ExpressId> | undefined;
+  spaceFronts?: FrontBook | undefined;
+  private fronted: ReadonlySet<ExpressId> = new Set();
   /** 틀에 든 배수관의 물매의 값(120차)과, 창에서 고른 나가는 관. 없으면 이 브라우저에 기억해 둔 것이다 */
   drainSet?: DrainSet | undefined;
   drainPicks?: ReadonlyMap<ExpressId, boolean> | undefined;
@@ -380,9 +393,48 @@ export class Counted {
   async drains(stopped: () => boolean): Promise<DrainsFound | null> {
     const site = await this.drainage(stopped);
     if (!site || stopped()) return null;
-    const [{ drainsOf }, { OUTFALLS, readDrains }, { ExitBook }] = await Promise.all([import('./drainjobs'), import('./drainbook'), import('./walkbook')]);
+    const [{ drainsOf }, { LOW, OUTFALLS, readDrains }, { ExitBook }, { lowsOf }] = await Promise.all([import('./drainjobs'), import('./drainbook'), import('./walkbook'), import('./drainlow')]);
     const picked = this.drainPicks ?? (await ExitBook.open(this.host, site.tubes.map((t) => t.id), OUTFALLS)).picked;
-    return stopped() ? null : drainsOf(site, this.drainSet ?? readDrains(), picked);
+    if (stopped()) return null;
+    const set = this.drainSet ?? readDrains();
+    const found = drainsOf(site, set, picked);
+    // 가는 관은 계통을 가리지 않는다(121차)
+    const low = set.low ?? LOW;
+    const key = `${low.d} ${low.h} ${low.wall}`;
+    if (this.lowing?.key !== key) {
+      const around = await this.around(stopped);
+      const lows = around && (await pacer(() => !stopped())(lowsOf(site.tubes, around, low, site.tails)));
+      if (stopped()) return null;
+      this.lowing = { key, lows };
+    }
+    return { ...found, lows: this.lowing.lows };
+  }
+  /** 비워 둘 자리(121차)에 쓸 둘레와 문. 규칙과 앞이 바뀌어도 다시 읽지 않는다 */
+  async clearings(stopped: () => boolean): Promise<SpaceSite | null> {
+    return (this.clearing ??= await (await import('./spacejobs')).spaceSite(this.host, stopped, this));
+  }
+  async spaces(stopped: () => boolean): Promise<SpacesFound | null> {
+    const site = await this.clearings(stopped);
+    if (!site || stopped()) return null;
+    const [{ spacesOf }, { readSpaces }, { FrontBook, openPicks }] = await Promise.all([import('./spacejobs'), import('./spacebook'), import('./spacepicks')]);
+    const set = this.spaceSet ?? readSpaces();
+    if (set.rules?.some((r) => !r.what)) this.spaceItems ??= new Set([...(await openPicks(this.host, [...site.facts.keys()])).picked].flatMap(([id, on]) => (on ? [id] : [])));
+    const items = this.spaceItems ?? new Set<ExpressId>();
+    const first = await spacesOf(site, set, { items, fronts: this.spaceFronts?.sides ?? new Map() }, stopped);
+    if (!first || stopped()) return null;
+    // 새로 걸린 기구가 있으면 그 앞을 고른 것도 읽는다
+    if (first.items.every((i) => this.fronted.has(i.id))) return first;
+    const ids = first.items.map((i) => i.id);
+    const old = this.spaceFronts?.sides;
+    this.spaceFronts = await FrontBook.open(this.host, ids);
+    // 간직하지 못한 것(겹친 파일의 기구)도 이 창에서는 남긴다
+    for (const [id, side] of old ?? []) if (!this.spaceFronts.sides.has(id)) this.spaceFronts.sides.set(id, side);
+    this.fronted = new Set(ids);
+    return this.spaceFronts.sides.size ? spacesOf(site, set, { items, fronts: this.spaceFronts.sides }, stopped) : stopped() ? null : first;
+  }
+  /** 어떤 자리의 둘레에 무엇이 있는지(121차 — 가는 관과 비워 둘 자리가 함께 쓴다) */
+  async around(stopped: () => boolean): Promise<Surround | null> {
+    return (this.surround ??= await (await import('./surround')).surroundings(this.host, stopped, this));
   }
   /** 떨어질 수 있는 가장자리(115차). 값만 바뀌면 다시 모으지 않는다 */
   async falls(stopped: () => boolean): Promise<FallsFound | null> {

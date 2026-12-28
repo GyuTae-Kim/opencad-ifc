@@ -4,14 +4,17 @@
  * - 번호: 관은 P1(이어진 것마다, 나가는 끝에서 가까운 것부터), 턱은 S1, 고이는 자리는 W1
  * - 평면: 그 층의 벽과 관의 둘레, 물이 가는 쪽의 화살표, 번호와 물매. 걸린 관은 굵게 긋는다. 걸리지 않은 관의 글은 관의 길이 안에 들 때만 적는다(모두 표에 있다). 걸린 관의 글은 멀리라도 빈 데를 찾아 지시선으로 잇는다. 입상관은 동그라미다
  * - 종단면: 이어진 것마다 가장 먼 데에서 나가는 끝까지 한 줄, 거기 들지 않은 걸린 것이 있으면 그것을 지나는 줄을 더한다. 높이는 키워 그리고 그 배수를 적는다. 가로는 글이 들게 늘이거나 줄여 길이의 비와 다르다. 입상관은 끊어 그린다
+ * - 적힌 것과의 견줌(121차): 포트에 적힌 흐르는 쪽과 적힌 물매를 형상에서 낸 것 곁에 둔다. 적힌 것이 없으면 견주지 않았다고만 말한다. 다르다고 어느 쪽이 맞는지 말하지 않는다
+ * - 바닥 위로 드러난 가는 관(121차 — drainlow.ts)은 계통을 고르지 않아도 적는다. 번호는 L1(열린 바닥을 지나는 것부터)
  * - 길이와 높이는 파일의 길이 단위로 적고, 관저의 높이는 파일의 높이(0)와 그 층의 바닥에서 잰 것 둘이다. 넣은 물매와 견줄 뿐이고 규정에 맞는지는 말하지 않는다
  */
 import type { ExpressId, ModelIndexData } from '../contracts';
 import { DIM } from './chains';
 import { plaque } from './climbmarks';
 import { percent } from './drainbook';
-import { type DrainPond, type DrainRun, type DrainStep, judge, LEAST, pathFrom, type V3 } from './draingauge';
+import { type DrainPond, type DrainRun, type DrainStep, gradient, judge, LEAST, pathFrom, type V3 } from './draingauge';
 import type { DrainsFound, DrainTube } from './drainjobs';
+import type { LowKind, LowSpan } from './drainlow';
 import { coordDecimals } from './dxf';
 import { isFoot, sayer, type Say } from './footinch';
 import { fmtCount, fmtNum } from './format';
@@ -22,13 +25,22 @@ import { loopsIn } from './planarea';
 import type { Paced, PlanCut, PlanLine } from './plancut';
 import type { Lettering } from './roomtext';
 import { uiText } from './screen';
-import { type Box, boxOf, Shelf } from './shelf';
+import { clipped, PlanTags } from './plantags';
+import { type Box, boxOf } from './shelf';
 import { tableCells, type Table } from './thermsheet';
 
 const LAYER = 'IfcPipeSegment';
 export type DrainVerdict = 'back' | 'rise' | 'flat' | 'short' | 'over' | 'fine' | 'free' | 'steep' | 'trap';
 export const DRAIN_WORDS: Readonly<Record<DrainVerdict, string>> = { back: '거꾸로 기욺', rise: '입상관을 거슬러 올라감', flat: '평평함', short: '넣은 물매보다 덜 기욺', over: '넣은 물매보다 더 기욺', fine: '넣은 물매 안', free: '흘러내림', steep: '입상관', trap: '트랩' };
 const BAD: readonly DrainVerdict[] = ['back', 'rise', 'flat', 'short', 'over'];
+export const LOW_WORDS: Readonly<Record<LowKind, string>> = { open: '열린 바닥을 지남', under: '기구나 가구의 밑', wall: '벽에 붙음' };
+/** 파일에 적힌 것과의 견줌(121차). way는 흐르는 쪽, slope는 적힌 물매 */
+export interface DrainSaid {
+  way?: 'same' | 'against' | 'odd' | 'lost';
+  slope?: ReturnType<typeof gradient>;
+  /** 하나라도 형상과 다르다 */
+  off: boolean;
+}
 
 export interface DrainLine {
   no: string;
@@ -39,6 +51,7 @@ export interface DrainLine {
   /** 있어야 하는 물매(넣은 줄이 있을 때) */
   need?: number;
   net: number;
+  said?: DrainSaid;
 }
 interface Spot<T> {
   no: string;
@@ -50,7 +63,9 @@ export class DrainBoard {
   readonly lines: DrainLine[];
   readonly steps: Spot<DrainStep>[];
   readonly ponds: Spot<DrainPond>[];
-  readonly counts: { tubes: number; nets: number; bad: number; kinds: Partial<Record<DrainVerdict, number>>; steps: number; ponds: number; deepest: number; traps: number; loose: number; vague: number; lost: number };
+  /** 바닥 위로 드러난 가는 관들(121차) */
+  readonly lows: (LowSpan & { no: string })[];
+  readonly counts: { tubes: number; nets: number; bad: number; kinds: Partial<Record<DrainVerdict, number>>; steps: number; ponds: number; deepest: number; traps: number; loose: number; vague: number; lost: number; /** 흐르는 쪽과 물매가 적힌 관의 수와 그 가운데 다른 것 */ ways: number; against: number; odd: number; adrift: number; slopes: number; off: number; share: number };
   readonly say: Say;
   private readonly unit: { name: string; toMetre: number };
   /** 장면 좌표에 더하면 파일의 좌표(m)가 되는 것 */
@@ -69,14 +84,22 @@ export class DrainBoard {
       const need = run.trap || run.state === 'steep' || run.state === 'rise' ? undefined : least[run.pipe]?.slope;
       const odd = judge(run, need, set.most);
       const verdict: DrainVerdict = run.trap ? 'trap' : run.state !== 'fall' ? run.state : (odd ?? (need !== undefined || set.most !== undefined ? 'fine' : 'free'));
-      return { no: `P${i + 1}`, run, tube: tubes[run.pipe]!, verdict, bad: BAD.includes(verdict), ...(need === undefined ? {} : { need }), net: nodes[run.from]!.net };
+      const tube = tubes[run.pipe]!;
+      const { to, slope } = tube.said ?? {};
+      const way = to === undefined ? undefined : typeof to === 'string' ? to : to === (nodes[run.to]!.s > nodes[run.from]!.s ? 1 : 0) ? ('same' as const) : ('against' as const);
+      const told = slope === undefined || run.trap || run.state === 'steep' || run.state === 'rise' ? undefined : gradient(run, slope);
+      const said: DrainSaid | undefined = way || told ? { ...(way ? { way } : {}), ...(told ? { slope: told } : {}), off: way === 'against' || way === 'odd' || !!told?.off } : undefined;
+      return { no: `P${i + 1}`, run, tube, verdict, bad: BAD.includes(verdict), ...(need === undefined ? {} : { need }), net: nodes[run.from]!.net, ...(said ? { said } : {}) };
     });
+    this.lows = (found.lows?.spans ?? []).map((s, i) => ({ ...s, no: `L${i + 1}` }));
     const spots = <T>(l: readonly T[], sign: string, at: (x: T) => number, size: (x: T) => number): Spot<T>[] => l.map((of) => ({ of, floor: tubes[nodes[at(of)]!.pipe]!.floor })).sort((a, b) => (a.floor?.z ?? Infinity) - (b.floor?.z ?? Infinity) || size(b.of) - size(a.of)).map((s, i) => ({ no: `${sign}${i + 1}`, ...s }));
     this.steps = spots(steps, 'S', (s) => s.from, (s) => s.rise);
     this.ponds = spots(ponds.filter((p) => !p.trap), 'W', (p) => p.at, (p) => p.depth);
     const kinds: Partial<Record<DrainVerdict, number>> = {};
     for (const l of this.lines) kinds[l.verdict] = (kinds[l.verdict] ?? 0) + 1;
-    this.counts = { tubes: tubes.length, nets: nets.length, bad: this.lines.filter((l) => l.bad).length, kinds, steps: steps.length, ponds: this.ponds.length, deepest: this.ponds.reduce((m, p) => Math.max(m, p.of.depth), 0), traps: ponds.length - this.ponds.length, loose: loose.length, vague: nets.filter((n) => n.vague).length, lost: nets.filter((n) => n.lost).length };
+    this.counts = { tubes: tubes.length, nets: nets.length, bad: this.lines.filter((l) => l.bad).length, kinds, steps: steps.length, ponds: this.ponds.length, deepest: this.ponds.reduce((m, p) => Math.max(m, p.of.depth), 0), traps: ponds.length - this.ponds.length, loose: loose.length, vague: nets.filter((n) => n.vague).length, lost: nets.filter((n) => n.lost).length,
+      ...((of) => ({ ways: of('same') + of('against') + of('odd'), against: of('against'), odd: of('odd'), adrift: of('lost') }))((w: DrainSaid['way']) => this.lines.filter((l) => l.said?.way === w).length),
+      ...((l) => ({ slopes: l.length, off: l.filter((s) => s.off).length, share: l.filter((s) => s.share).length }))(this.lines.flatMap((l) => l.said?.slope ?? [])) };
   }
   one(v: number): string {
     return this.say([v])[0]!;
@@ -126,6 +149,23 @@ export class DrainBoard {
     const s = this.slope(l);
     return [`${uiText('길이')} ${this.long(this.length(l))}`, `${uiText('내려간 높이')} ${this.long(l.run.fall)}`, ...(s ? [`${uiText('물매')} ${s}`] : []), ...(l.verdict === 'over' ? [`${uiText('가장 큰 물매')} ${percent(this.found.set.most!)}%`] : l.need === undefined ? [] : [`${uiText('있어야 하는 물매')} ${percent(l.need)}%`])].join(' · ');
   }
+  /** 적힌 흐르는 쪽을 형상에서 낸 것과 견준 말 */
+  way({ said, run }: Pick<DrainLine, 'said' | 'run'>): string {
+    const w = said?.way;
+    return uiText(!w ? '-' : w === 'same' ? '형상과 같음' : w === 'odd' ? '포트마다 다른 쪽을 말함' : w === 'lost' ? '어느 끝의 포트인지 모름' : run.state === 'back' || run.state === 'rise' ? '반대(적힌 쪽으로는 내려감)' : run.state === 'flat' ? '반대' : '반대(적힌 쪽으로는 올라감)');
+  }
+  private gradient({ said }: Pick<DrainLine, 'said'>): string {
+    return said?.slope ? `${percent(said.slope.slope)}%` : '-';
+  }
+  toldSaid(l: DrainLine): string {
+    return [...(l.said!.way === 'against' || l.said!.way === 'odd' ? [`${uiText('적힌 흐르는 쪽')}: ${this.way(l)}`] : []), ...(l.said!.slope?.off ? [`${uiText('적힌 물매')} ${this.gradient(l)}`, `${uiText('잰 물매')} ${this.slope(l)}`] : [])].join(' · ');
+  }
+  toldLow({ long, lo, hi, tube }: LowSpan): string {
+    return `${uiText('지름')} ${this.size(tube)} · ${uiText('길이')} ${this.long(long)} · ${uiText('바닥에서 관의 밑까지')} ${this.range(lo, hi)}`;
+  }
+  private range(lo: number, hi: number): string {
+    return hi - lo > LEAST ? `${this.one(lo)} ~ ${this.long(hi)}` : this.long(lo);
+  }
   toldStep({ from, to, rise }: DrainStep): string {
     return `${this.at(from)} → ${this.at(to)} · ${uiText('올라간 높이')} ${this.long(rise)}`;
   }
@@ -148,6 +188,12 @@ export class DrainBoard {
     const known = solved?.known ?? { port: 0, fitting: 0, touch: 0 };
     const gaps = solved?.gaps ?? [];
     const rough = solved?.nets.filter((n) => !n.inner).length ?? 0;
+    const lows = found.lows;
+    const low = !lows ? [u('바닥과 벽을 읽지 못해 바닥 위로 드러난 가는 관은 찾지 않았습니다.')] : [
+      u(`지름 ${this.long(lows.set.d)}까지의 관 ${fmtCount(lows.seen)}개 가운데 밑이 바닥에서 ${this.long(lows.set.h)} 안을 지나는 토막을 적었습니다. 벽에서 ${this.long(lows.set.wall)} 안이면 벽에 붙은 것으로 보았습니다.`),
+      ...(lows.lost ? [u(`밑에서 바닥을 찾지 못한 가는 관 ${fmtCount(lows.lost)}개는 드러났는지 알 수 없습니다.`)] : []),
+    ];
+    if (!solved) return [u('볼 계통을 고르지 않아 물매는 재지 않았습니다.'), ...low, ...(site.files.length ? [`${u('해석 기능이 멈춰 넣지 못한 겹친 파일:')} ${site.files.join(' · ')}`] : [])];
     const why = (w: 'told' | 'name'): string => site.systems.filter((s) => s.why === w && found.systems.includes(s.name)).map((s) => this.systemName(s.name)).join(', ');
     return [
       u('관저는 관 안쪽 바닥의 높이입니다. 물이 가는 쪽은 그린 차례가 아니라 나가는 끝까지 이어진 길로 정했습니다. 어느 규정에 맞는지는 말하지 않습니다.'),
@@ -162,6 +208,13 @@ export class DrainBoard {
       ...(found.bent ? [u(`굽은 관 ${fmtCount(found.bent)}개는 이음으로만 보고 물매를 재지 않았습니다.`)] : []),
       ...(found.mute ? [u(`두 끝을 재지 못한 관 ${fmtCount(found.mute)}개는 넣지 못했습니다.`)] : []),
       ...(found.skipped ? [u(`빼는 말로 뺀 관 ${fmtCount(found.skipped)}개`)] : []),
+      ...(c.ways || c.slopes || c.adrift ? [
+        u(c.ways ? `포트에 흐르는 쪽이 적힌 관 ${fmtCount(c.ways)}개 가운데 형상과 다른 것 ${fmtCount(c.against + c.odd)}개` : '흐르는 쪽이 적힌 관이 없어 흐르는 쪽은 견주지 않았습니다.'),
+        u(c.slopes ? `물매가 적힌 관 ${fmtCount(c.slopes)}개 가운데 형상과 다른 것 ${fmtCount(c.off)}개` : '물매가 적힌 관이 없어 물매는 견주지 않았습니다.'),
+      ] : [u('파일에 흐르는 쪽도 물매도 적혀 있지 않아 적힌 것과는 견주지 않았습니다.')]),
+      ...(c.adrift ? [u(`흐르는 쪽이 적힌 포트가 어느 끝의 것인지 알 수 없는 관 ${fmtCount(c.adrift)}개는 견주지 않았습니다.`)] : []),
+      ...(c.share ? [u(`물매를 비가 아니라 %의 수로 적은 것으로 보고 읽은 관 ${fmtCount(c.share)}개`)] : []),
+      ...low,
       ...(site.files.length ? [`${u('해석 기능이 멈춰 넣지 못한 겹친 파일:')} ${site.files.join(' · ')}`] : []),
     ];
   }
@@ -177,6 +230,8 @@ export class DrainBoard {
         ...((own) => (own.length ? [{ key: `${f} step`, name: `${f} · ${uiText('이음의 턱')}`, text: `${count(own)}, ${this.long(own.reduce((m, s) => Math.max(m, s.of.rise), 0))}` }] : []))(this.steps.filter((s) => (s.floor?.name ?? '-') === f)),
         ...((own) => (own.length ? [{ key: `${f} pond`, name: `${f} · ${uiText('고이는 자리')}`, text: `${count(own)}, ${uiText('고인 깊이')} ${this.long(own.reduce((m, s) => Math.max(m, s.of.depth), 0))}` }] : []))(this.ponds.filter((s) => (s.floor?.name ?? '-') === f)),
       ]),
+      ...[...new Set(this.lows.map((l) => l.tube.floor?.name ?? '-'))].flatMap((f) => (Object.keys(LOW_WORDS) as LowKind[]).flatMap((k) => ((own) => (own.length ? [{ key: `${f} low ${k}`, name: `${f} · ${uiText('바닥 위로 드러난 가는 관')} · ${uiText(LOW_WORDS[k])}`, text: `${count(own)}, ${this.long(own.reduce((s, l) => s + l.long, 0))}` }] : []))(this.lows.filter((l) => l.kind === k && (l.tube.floor?.name ?? '-') === f)))),
+      ...((own) => (own.length ? [{ key: 'said', name: uiText('파일에 적힌 것과 다른 관'), text: count(own) }] : []))(this.lines.filter((l) => l.said?.off)),
     ];
   }
 
@@ -187,12 +242,23 @@ export class DrainBoard {
     const { solved, site } = found;
     const ranked = [...this.lines].sort((a, b) => Number(b.bad) - Number(a.bad));
     const netName = (i: number): string => `${i + 1}`;
+    const apart = ranked.filter((l) => l.said?.off);
     return [
-      {
+      ...(solved ? [{
         mark: u('배수관의 물매'), count: u(`모두 ${fmtCount(this.lines.length)}개`),
         heads: [u('번호'), u('층'), u('계통'), u('지름') + m, u('길이') + m, u('위의 관저') + m, u('아래의 관저') + m, u('층 바닥에서') + m, u('내려간 높이') + m, u('물매'), '1:n', u('있어야 하는 물매'), u('결과'), u('이름')],
         rows: ranked.map((l) => [l.no, l.tube.floor?.name ?? '', this.systemName(l.tube.system), this.size(l.tube), this.one(this.length(l)), this.bed(l.run.from)[0], ...((b) => [b[0], b[1]])(this.bed(l.run.to)), this.one(l.run.fall), this.slope(l) || '-', this.ratio(l), l.need === undefined ? '-' : `${percent(l.need)}%`, this.verdict(l), l.tube.name]),
-      },
+      }] : []),
+      ...(apart.length ? [{
+        mark: u('파일에 적힌 것과 다른 관'), count: u(`모두 ${fmtCount(apart.length)}개`),
+        heads: [u('번호'), u('층'), u('계통'), u('적힌 흐르는 쪽'), u('적힌 물매'), u('잰 물매'), u('결과'), u('이름')],
+        rows: apart.map((l) => [l.no, l.tube.floor?.name ?? '', this.systemName(l.tube.system), this.way(l), this.gradient(l), this.slope(l) || '-', this.verdict(l), l.tube.name]),
+      }] : []),
+      ...(this.lows.length ? [{
+        mark: u('바닥 위로 드러난 가는 관'), count: u(`모두 ${fmtCount(this.lows.length)}개`),
+        heads: [u('번호'), u('층'), u('계통'), u('지름') + m, u('어디를'), u('길이') + m, u('바닥에서 관의 밑까지') + m, u('이름')],
+        rows: this.lows.map((l) => [l.no, l.tube.floor?.name ?? '', this.systemName(l.tube.system), this.size(l.tube), u(LOW_WORDS[l.kind]), this.one(l.long), l.hi - l.lo > LEAST ? `${this.one(l.lo)} ~ ${this.one(l.hi)}` : this.one(l.lo), l.tube.name]),
+      }] : []),
       ...(this.steps.length ? [{
         mark: u('이음에서 바닥이 올라간 턱'), count: u(`모두 ${fmtCount(this.steps.length)}개`),
         heads: [u('번호'), u('층'), u('위의 관'), u('아래의 관'), u('올라간 높이') + m, u('지름') + m],
@@ -222,7 +288,7 @@ export class DrainBoard {
   }
 
   private get id(): ExpressId {
-    return this.found.tubes[0]!.id;
+    return (this.found.tubes[0] ?? this.found.site.tubes[0]!).id;
   }
   private cells(pen: Lettering, room: Room): Cell[] {
     const { id } = this;
@@ -252,45 +318,17 @@ export class DrainBoard {
       draw: (sheet, x, base, room): void => {
         const [dx, dy] = [x + (room - (x1 - x0)) / 2 - x0, base + pad - y0];
         type Sign = NonNullable<PlanCut['signs']>[number];
-        const inside = (px: number, py: number): boolean => px > x0 + dx - pad && px < x1 + dx + pad && py > y0 + dy - pad && py < y1 + dy + pad;
-        /** 그림 칸을 넘는 벽은 칸에서 자른다 */
-        const clip = (p: readonly number[]): PlanLine[] => p.flatMap((_, i): PlanLine[] => {
-          if (i % 2) return [];
-          const j = (i + 2) % p.length;
-          let [a, b] = [0, 1];
-          const [ax, ay, bx, by] = [p[i]! + dx, p[i + 1]! + dy, p[j]! + dx, p[j + 1]! + dy];
-          for (const [q, d, lo, hi] of [[ax, bx - ax, x0 + dx - pad, x1 + dx + pad], [ay, by - ay, y0 + dy - pad, y1 + dy + pad]] as const) {
-            if (Math.abs(d) < 1e-12) {
-              if (q < lo || q > hi) return [];
-              continue;
-            }
-            const [e, f] = [(lo - q) / d, (hi - q) / d];
-            [a, b] = [Math.max(a, Math.min(e, f)), Math.min(b, Math.max(e, f))];
-          }
-          return b - a > 1e-9 ? [{ points: [ax + (bx - ax) * a, ay + (by - ay) * a, ax + (bx - ax) * b, ay + (by - ay) * b], closed: false }] : [];
-        });
-        const wall: Sign = { id, layer: 'IfcWall', lines: walls.flatMap((s) => loopsIn(s).flatMap(clip)), texts: [] };
+        const frame: Box = [x0 + dx - pad, y0 + dy - pad, x1 + dx + pad, y1 + dy + pad];
+        const wall: Sign = { id, layer: 'IfcWall', lines: walls.flatMap((s) => loopsIn(s).flatMap((p) => clipped(p, dx, dy, frame))), texts: [] };
         const thin: Sign = { id, layer: LAYER, lines: [], texts: [] };
         const bold: Sign = { id, layer: LAYER, lines: [], texts: [], bold: true };
         // 글끼리도, 글과 관도 겹치지 않게: 관은 토막토막 자리를 갖는다. 관이 촘촘해 그런 데가 없으면 글끼리만 본다
-        const [taken, words] = [new Shelf<true>(4 * t), new Shelf<true>(4 * t)];
+        const tags = new PlanTags(thin, frame, pen, t);
         for (const l of own) {
           const [[ax, ay], [bx, by]] = [flat(l.run.from), flat(l.run.to)] as const;
           const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / t));
-          for (let i = 0; i <= n; i++) ((px, py) => taken.add([px - 0.2 * t, py - 0.2 * t, px + 0.2 * t, py + 0.2 * t], true))(ax + ((bx - ax) * i) / n + dx, ay + ((by - ay) * i) / n + dy);
+          for (let i = 0; i <= n; i++) ((px, py) => tags.block([px - 0.2 * t, py - 0.2 * t, px + 0.2 * t, py + 0.2 * t]))(ax + ((bx - ax) * i) / n + dx, ay + ((by - ay) * i) / n + dy);
         }
-        /** 빈 자리에 글을 놓는다. 가리키는 데(from)에서 멀면 지시선을 긋는다. 글끼리 겹치지 않는 데가 없으면 적지 않는다: 표에 있다 */
-        const put = (text: string, from: readonly [number, number], spots: readonly (readonly [number, number])[], must: boolean): void => {
-          const [w, h] = [pen.wide(text) * t, 1.2 * t];
-          const boxAt = ([cx, cy]: readonly [number, number]): Box => [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
-          const open = (on: Shelf<true>): readonly [number, number] | undefined => spots.find((s) => ((b) => inside(b[0], b[1]) && inside(b[2], b[3]) && !on.some(b, () => true))(boxAt(s)));
-          const spot = open(taken) ?? (must ? open(words) : undefined);
-          if (!spot) return;
-          for (const on of [taken, words]) on.add(boxAt(spot), true);
-          thin.texts.push({ text, x: spot[0], y: spot[1], height: t, width: w });
-          const [ex, ey] = [Math.min(spot[0] + w / 2, Math.max(spot[0] - w / 2, from[0])), Math.min(spot[1] + h / 2, Math.max(spot[1] - h / 2, from[1]))];
-          if (Math.hypot(ex - from[0], ey - from[1]) > 2.2 * t) thin.lines.push({ points: [from[0], from[1], ex, ey], closed: false });
-        };
         const arrow = (to: Sign, ax: number, ay: number, bx: number, by: number, at: number): void => {
           const l = Math.hypot(bx - ax, by - ay) || 1;
           const [ux, uy] = [(bx - ax) / l, (by - ay) / l];
@@ -305,7 +343,7 @@ export class DrainBoard {
           const long = Math.hypot(bx - ax, by - ay);
           if (l.verdict === 'steep' || l.verdict === 'rise' || long < 1e-6) {
             (l.bad ? bold : thin).lines.push({ points: Array.from({ length: 16 }, (_, k) => [bx + Math.max(r, 0.5 * t) * Math.cos((k * Math.PI) / 8), by + Math.max(r, 0.5 * t) * Math.sin((k * Math.PI) / 8)]).flat(), closed: true });
-            put(l.no, [bx, by], [0, 1, 2, 3].flatMap((k) => around(bx, by, pen.wide(l.no) * t, Math.cos((k * Math.PI) / 4 + 0.8), Math.sin((k * Math.PI) / 4 + 0.8), l.bad ? 5 : 2, Math.max(r, 0.5 * t))), l.bad);
+            tags.put(l.no, [bx, by], [0, 1, 2, 3].flatMap((k) => around(bx, by, pen.wide(l.no) * t, Math.cos((k * Math.PI) / 4 + 0.8), Math.sin((k * Math.PI) / 4 + 0.8), l.bad ? 5 : 2, Math.max(r, 0.5 * t))), l.bad);
             continue;
           }
           const [ux, uy] = [(bx - ax) / long, (by - ay) / long];
@@ -314,12 +352,12 @@ export class DrainBoard {
           arrow(l.bad ? bold : thin, ax, ay, bx, by, 0.5);
           const text = [l.no, this.slope(l)].filter(Boolean).join(' ');
           const w = pen.wide(text) * t;
-          if (l.bad || w <= Math.max(long, 3 * t)) put(text, [(ax + bx) / 2, (ay + by) / 2], [0.5, 0.3, 0.7, 0.1, 0.9].flatMap((s) => around(ax + (bx - ax) * s, ay + (by - ay) * s, w, 0 - uy, ux, l.bad ? 9 : 1, r)).sort((p, q) => (l.bad ? Math.hypot(p[0] - (ax + bx) / 2, p[1] - (ay + by) / 2) - Math.hypot(q[0] - (ax + bx) / 2, q[1] - (ay + by) / 2) : 0)), l.bad);
+          if (l.bad || w <= Math.max(long, 3 * t)) tags.put(text, [(ax + bx) / 2, (ay + by) / 2], [0.5, 0.3, 0.7, 0.1, 0.9].flatMap((s) => around(ax + (bx - ax) * s, ay + (by - ay) * s, w, 0 - uy, ux, l.bad ? 9 : 1, r)).sort((p, q) => (l.bad ? Math.hypot(p[0] - (ax + bx) / 2, p[1] - (ay + by) / 2) - Math.hypot(q[0] - (ax + bx) / 2, q[1] - (ay + by) / 2) : 0)), l.bad);
         }
         for (const { no, of } of [...steps.map((s) => ({ no: s.no, of: s.of.from })), ...ponds.map((s) => ({ no: s.no, of: s.of.at }))]) {
           const [cx, cy] = ((p) => [p[0] + dx, p[1] + dy])(flat(of)) as [number, number];
           bold.lines.push(...[1, -1].map((s): PlanLine => ({ points: [cx - 0.5 * t, cy - 0.5 * t * s, cx + 0.5 * t, cy + 0.5 * t * s], closed: false })));
-          put(no, [cx, cy], [0, 1, 2, 3].flatMap((k) => around(cx, cy, pen.wide(no) * t, Math.cos((k * Math.PI) / 4 - 0.8), Math.sin((k * Math.PI) / 4 - 0.8), 5)).sort((p, q) => Math.hypot(p[0] - cx, p[1] - cy) - Math.hypot(q[0] - cx, q[1] - cy)), true);
+          tags.put(no, [cx, cy], [0, 1, 2, 3].flatMap((k) => around(cx, cy, pen.wide(no) * t, Math.cos((k * Math.PI) / 4 - 0.8), Math.sin((k * Math.PI) / 4 - 0.8), 5)).sort((p, q) => Math.hypot(p[0] - cx, p[1] - cy) - Math.hypot(q[0] - cx, q[1] - cy)), true);
         }
         const say = (text: string, y: number): void => void thin.texts.push({ text, x: x + 3 * t + (pen.wide(text) * t) / 2, y, height: t, width: pen.wide(text) * t, left: true });
         legend.forEach((text, i) => {
@@ -478,11 +516,12 @@ export class DrainBoard {
     const at = (n: number): (number | null)[] => ((p) => [len(p[0] + this.shift[0]), len(p[1] + this.shift[1]), len(nodes[n]!.z + this.shift[2])])(nodes[n]!.at);
     const tube = (n: number): DrainTube => tubes[nodes[n]!.pipe]!;
     return [
-      [u('구분'), u('번호'), u('건물'), u('층'), u('계통'), u('이름'), u('겉지름') + unit, u('호칭') + unit, u('길이') + unit, u('위의 관저') + unit, u('아래의 관저') + unit, u('층 바닥에서') + unit, u('내려간 높이') + unit, `${u('물매')} (%)`, `${u('있어야 하는 물매')} (%)`, u('결과'), u('고인 깊이') + unit, u('비고'), `X${unit}`, `Y${unit}`, `Z${unit}`],
-      ...this.lines.map((l): (string | number | null)[] => [u('배수관'), l.no, ...house(l.tube.floor), this.systemName(l.tube.system), l.tube.name, len(2 * l.tube.pipe.outer), l.tube.told ? len(l.tube.size) : null, len(this.length(l)), len(nodes[l.run.from]!.z + this.shift[2]), len(nodes[l.run.to]!.z + this.shift[2]), l.tube.floor ? len(nodes[l.run.to]!.z - l.tube.floor.z) : null, len(l.run.fall), this.slope(l) ? share(l.run.fall / l.run.run) : null, share(l.need), this.verdict(l), null, uiText(`묶음 ${l.net + 1}`), ...at(l.run.to)]),
-      ...this.steps.map(({ no, of, floor }): (string | number | null)[] => [u('이음의 턱'), no, ...house(floor), this.systemName(tube(of.from).system), '', null, null, null, len(nodes[of.from]!.z + this.shift[2]), len(nodes[of.to]!.z + this.shift[2]), null, len(0 - of.rise), null, null, u('바닥이 올라감'), null, `${this.at(of.from)} → ${this.at(of.to)}`, ...at(of.from)]),
-      ...this.ponds.map(({ no, of, floor }): (string | number | null)[] => [u('고이는 자리'), no, ...house(floor), this.systemName(tube(of.at).system), '', null, null, len(of.long), null, null, null, null, null, null, u('물이 고임'), len(of.depth), [this.names(of.pipes), this.brim(of) ? u('관이 물로 가득 참') : ''].filter(Boolean).join(' · '), ...at(of.at)]),
-      ...(solved?.loose ?? []).map((l): (string | number | null)[] => [u('떨어진 끝'), this.at(l.node), ...house(tube(l.node).floor), this.systemName(tube(l.node).system), tube(l.node).name, null, null, len(l.gap), null, null, null, null, null, null, u('이어지지 않음'), null, `→ ${this.names([l.other])}`, ...at(l.node)]),
+      [u('구분'), u('번호'), u('건물'), u('층'), u('계통'), u('이름'), u('겉지름') + unit, u('호칭') + unit, u('길이') + unit, u('위의 관저') + unit, u('아래의 관저') + unit, u('층 바닥에서') + unit, u('내려간 높이') + unit, `${u('물매')} (%)`, `${u('있어야 하는 물매')} (%)`, u('결과'), u('고인 깊이') + unit, u('비고'), `X${unit}`, `Y${unit}`, `Z${unit}`, u('적힌 흐르는 쪽'), `${u('적힌 물매')} (%)`],
+      ...this.lines.map((l): (string | number | null)[] => [u('배수관'), l.no, ...house(l.tube.floor), this.systemName(l.tube.system), l.tube.name, len(2 * l.tube.pipe.outer), l.tube.told ? len(l.tube.size) : null, len(this.length(l)), len(nodes[l.run.from]!.z + this.shift[2]), len(nodes[l.run.to]!.z + this.shift[2]), l.tube.floor ? len(nodes[l.run.to]!.z - l.tube.floor.z) : null, len(l.run.fall), this.slope(l) ? share(l.run.fall / l.run.run) : null, share(l.need), this.verdict(l), null, uiText(`묶음 ${l.net + 1}`), ...at(l.run.to), l.said?.way ? this.way(l) : null, l.said?.slope ? share(l.said.slope.slope) : null]),
+      ...this.steps.map(({ no, of, floor }): (string | number | null)[] => [u('이음의 턱'), no, ...house(floor), this.systemName(tube(of.from).system), '', null, null, null, len(nodes[of.from]!.z + this.shift[2]), len(nodes[of.to]!.z + this.shift[2]), null, len(0 - of.rise), null, null, u('바닥이 올라감'), null, `${this.at(of.from)} → ${this.at(of.to)}`, ...at(of.from), null, null]),
+      ...this.ponds.map(({ no, of, floor }): (string | number | null)[] => [u('고이는 자리'), no, ...house(floor), this.systemName(tube(of.at).system), '', null, null, len(of.long), null, null, null, null, null, null, u('물이 고임'), len(of.depth), [this.names(of.pipes), this.brim(of) ? u('관이 물로 가득 참') : ''].filter(Boolean).join(' · '), ...at(of.at), null, null]),
+      ...(solved?.loose ?? []).map((l): (string | number | null)[] => [u('떨어진 끝'), this.at(l.node), ...house(tube(l.node).floor), this.systemName(tube(l.node).system), tube(l.node).name, null, null, len(l.gap), null, null, null, null, null, null, u('이어지지 않음'), null, `→ ${this.names([l.other])}`, ...at(l.node), null, null]),
+      ...this.lows.map((l): (string | number | null)[] => [u('바닥 위로 드러난 가는 관'), l.no, ...house(l.tube.floor), this.systemName(l.tube.system), l.tube.name, len(2 * l.tube.pipe.outer), l.tube.told ? len(l.tube.size) : null, len(l.long), null, null, len(l.lo), null, null, null, u(LOW_WORDS[l.kind]), null, l.hi - l.lo > LEAST ? this.range(l.lo, l.hi) : '', ...[0, 1, 2].map((k) => len((l.ends[0][k]! + l.ends[1][k]!) / 2 + this.shift[k]!)), null, null]),
     ];
   }
   /** 줄 하나의 관과, 그 관에 바로 이어진 관들과 사이의 이음쇠들 */

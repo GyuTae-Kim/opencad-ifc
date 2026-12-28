@@ -531,11 +531,8 @@ export class IfcApp {
   // ───────────────────────── 시작 화면 ─────────────────────────
 
   private buildStart(): HTMLElement {
+    // 누르면 둘러싼 칸(zone)의 것이 파일을 고르게 한다
     const openBtn = h('button', { type: 'button', class: 'primary' }, icon('open', 18), h('span', {}, '파일 열기'));
-    openBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.chooseFile();
-    });
     const sampleBtn = h('button', { type: 'button', class: 'secondary', hidden: !SAMPLE }, icon('sample', 18), h('span', {}, '예제 열기'));
     sampleBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1135,9 +1132,8 @@ export class IfcApp {
     void start.then((v) => {
       this.viewerStart = null;
       if (v && this.builder?.meshes.length) {
-        this.queue = [];
+        this.queue = [...this.builder.meshes];
         this.sceneSet = false;
-        this.queue.push(...this.builder.meshes);
         this.flush();
       }
       if (v) this.drawGrids();
@@ -1963,17 +1959,18 @@ export class IfcApp {
 
   private wireToolbar(): void {
     const b = this.btn;
-    b.open.addEventListener('click', () => this.chooseFile());
-    b.fit.addEventListener('click', () => this.fitAll());
-    b.views.addEventListener('click', () =>
+    const on = (k: keyof typeof b, run: () => unknown): void => b[k].addEventListener('click', run);
+    on('open', () => this.chooseFile());
+    on('fit', () => this.fitAll());
+    on('views', () =>
       openMenu(
         b.views,
         VIEWS.map(([name, label, key]) => ({ label, key, run: () => this.standardView(name) })),
         '표준 뷰',
       ),
     );
-    b.section.addEventListener('click', () => openMenu(b.section, this.sectionItems(), '단면'));
-    b.measure.addEventListener('click', () =>
+    on('section', () => openMenu(b.section, this.sectionItems(), '단면'));
+    on('measure', () =>
       openMenu(
         b.measure,
         [
@@ -1984,16 +1981,13 @@ export class IfcApp {
         '측정',
       ),
     );
-    b.xray.addEventListener('click', () => this.setXray());
-    b.color.addEventListener('click', () => this.index && colorByDialog((p, watch) => this.colorBy(p, watch)));
-    b.schedule.addEventListener('click', () => void this.openSchedule());
-    b.undo.addEventListener('click', () => void this.undo());
-    b.redo.addEventListener('click', () => void this.redo());
-    b.save.addEventListener('click', () => void this.save());
-    b.left.addEventListener('click', () => this.togglePanel('left'));
-    b.right.addEventListener('click', () => this.togglePanel('right'));
-    b.theme.addEventListener('click', () => this.toggleTheme());
-    b.more.addEventListener('click', () => {
+    on('xray', () => this.setXray());
+    on('color', () => this.index && colorByDialog((p, watch) => this.colorBy(p, watch)));
+    on('schedule', () => void this.openSchedule());
+    for (const k of ['undo', 'redo', 'save'] as const) on(k, () => void this[k]());
+    for (const k of ['left', 'right'] as const) on(k, () => this.togglePanel(k));
+    on('theme', () => this.toggleTheme());
+    on('more', () => {
       const none = !this.index;
       const noCut = [null, 'plan'].includes(sectionKind(this.viewer?.sections ?? []));
       const t = this.hints;
@@ -2036,6 +2030,7 @@ export class IfcApp {
           board('방과 방 사이의 소리(PDF·DXF·CSV·XLSX)', 'sounds'),
           board('물매와 고이는 자리(PDF·DXF·CSV·XLSX)', 'rains'),
           board('배수관의 물매와 고이는 자리(PDF·DXF·CSV·XLSX)', 'drains'),
+          board('설비와 기구 앞에 비워 둘 자리(PDF·DXF·CSV·XLSX)', 'spaces'),
           board('떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)', 'falls'),
           board('바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)', 'wheels'),
           board('방마다의 열손실 저장(PDF·DXF·CSV)', 'losses'),
@@ -2305,7 +2300,8 @@ export class IfcApp {
 
   /** 겹친 파일과 합쳐 IFC로 저장(58차). 내보내기라서 연 문서의 저장 안 한 편집은 그대로 남는다 */
   private async saveMerged(): Promise<void> {
-    const [d, tree, b, name, files] = [this.index, this.tree, this.builder, this.docName, this.overlay?.merging() ?? []];
+    const { index: d, tree, builder: b, docName: name } = this;
+    const files = this.overlay?.merging() ?? [];
     if (!d || !tree || !b || !name || !files.length) return;
     const part = await import('./mergesave').catch(() => null);
     if (!part) return void this.notify('error', '합쳐 저장하는 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
@@ -2333,7 +2329,7 @@ export class IfcApp {
 
   /** 3D 모델로 저장(54차). 무엇을 담는지는 나눠 받는 창(modelsave.ts)에 적는다 */
   private async saveModel(): Promise<void> {
-    const [d, tree, b] = [this.index, this.tree, this.builder];
+    const { index: d, tree, builder: b } = this;
     if (!d || !tree || !b) return;
     const part = await import('./modelsave').catch(() => null);
     if (!part) return void this.notify('error', '3D 모델 저장 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
@@ -2504,10 +2500,9 @@ export class IfcApp {
 
   /** 창호표(80차)와 입면도(85차)와 방 마감표(82차)와 벽 종류표(83차)와 기둥 · 보 일람표(86차)와 바닥 · 지붕 · 천장 종류표(88차)와 전개도(89차)와 넓이의 표(91차)와 계단 상세도(92차)와 물량 내역서(93차)와 설비 물량표(94차)와 나가는 길(96차)과 설계 점검표(97차)와 구멍 도면(100차)과 거푸집 넓이표(101차): 형식과 용지를 고르는 창을 연다(나눠 받는 boards.ts) */
   async saveBoard(which: import('./boards').BoardName): Promise<void> {
-    const [index, tree, builder] = [this.index, this.tree, this.builder];
+    const { index, tree, builder, vis, client } = this;
     if (!index || !tree || !builder || (this.dxfBusy && which.startsWith('joinery'))) return;
     const alive = (): boolean => builder === this.builder;
-    const { vis, client } = this;
     try {
       const [open, shown] = await (await import('./boards')).boardOf(which);
       if (alive()) await open({ index, tree, builder, vis, client, name: this.docName ?? 'model', drafts: this.overlay?.drafts(), alive, notify: (kind, text) => this.notify(kind, text), memo: (this.boards[which] ??= {}), past: this.pastReader(), making: (text, run) => this.making(text, run), turn: this.cutter?.turned ?? 0, narrow: !!vis.isolated && this.storeyOnly === null, route: (r) => this.showRoute(r), show: (ids) => this.isolate(ids, shown, ids), edit: (cmd) => this.edit(cmd), chosen: () => ({ picked: [...this.selected], found: this.search?.ids, odd: this.idsPanel?.odd }), stage: { box: this.viewHost.parentElement!, redraw: () => this.visChanged(), clear: () => (this.clearColors(), this.leavePlan([])), fit: (ids) => this.fitTo(ids), hear: (f) => ((this.heard = f), () => (this.heard = null)), pick: (...ids) => this.select(ids), project: (p) => this.viewer?.project(p), fold: () => this.fold(), extra: (l) => this.lay(null, l), floor: (id, plan) => (plan ? this.planStorey(id) : (this.planned !== null && this.planStorey(null), this.onlyStorey(id))) }, issues: async (l, by) => ((p) => (p ? (this.openIssueTab(), p.addMany(l, by)) : 0))(await this.issues()) });
@@ -2748,7 +2743,7 @@ export class IfcApp {
         const p = (this.clashPanel = new ClashPanel({
           ...this.results(),
           files: () => {
-            const [tree, b] = [this.tree, this.builder];
+            const { tree, builder: b } = this;
             if (!tree || !b || !this.made) return null;
             return [{ k: 0, name: this.docName ?? '', client: this.client, tree, meshes: b.meshes, box: (id) => b.products.get(id)?.bbox, failed: b.failed.length, cut: !this.result, place: () => ({ index: this.index! }) }, ...(this.overlay?.sources() ?? [])];
           },

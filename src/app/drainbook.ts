@@ -11,6 +11,13 @@ import { ratioOf } from './wheelbook';
 import { safeLocalStorage } from './theme';
 
 const KEY = 'opencad-ifc.drainpipes';
+/** 가는 관의 지름 · 바닥에서 관 밑까지 · 벽에 붙었다고 볼 거리(m) */
+export interface LowSet {
+  d: number;
+  h: number;
+  wall: number;
+}
+export const LOW: Readonly<LowSet> = { d: 0.06, h: 0.3, wall: 0.1 };
 /** 나가는 관으로 고른 것을 적어 두는 데 */
 export const OUTFALLS = 'opencad-ifc.outfalls';
 /** 지름 하나까지의 가장 작은 물매. d가 없으면 나머지 모두 */
@@ -26,6 +33,8 @@ export interface DrainSet {
   systems?: Record<string, boolean>;
   /** 이름이나 형식이나 계통에 이 말이 든 관은 뺀다(쉼표로 나눈 것) */
   skip?: string;
+  /** 바닥 위로 드러난 가는 관을 찾을 때의 값(121차). 없으면 처음 값이다 */
+  low?: LowSet;
 }
 /** 물매로 받는 가장 큰 값: 1(45°)부터는 입상관이다 */
 const STEEPEST = 1;
@@ -83,7 +92,8 @@ export function drainSetOf(x: unknown): DrainSet {
   const least = (Array.isArray(f.least) ? f.least : []).flatMap((r: unknown): DrainLeast[] => ((o) => (real(o.slope) && o.slope > 0 && o.slope < STEEPEST && (o.d === undefined || (real(o.d) && o.d > 0)) ? [{ ...(o.d === undefined ? {} : { d: o.d as number }), slope: o.slope }] : []))((r ?? {}) as Record<string, unknown>)).sort((a, b) => (a.d ?? Infinity) - (b.d ?? Infinity));
   const systems = Object.entries(f.systems && typeof f.systems === 'object' ? f.systems : {}).filter((e): e is [string, boolean] => typeof e[1] === 'boolean');
   const skip = typeof f.skip === 'string' ? f.skip.trim() : '';
-  return { ...(least.length ? { least } : {}), ...(real(f.most) && f.most > 0 && f.most < STEEPEST ? { most: f.most } : {}), ...(systems.length ? { systems: Object.fromEntries(systems) } : {}), ...(skip ? { skip } : {}) };
+  const low = ((o) => (['d', 'h', 'wall'] as const).every((k) => real(o[k]) && (o[k] as number) >= 0 && (o[k] as number) < 5) && (['d', 'h', 'wall'] as const).some((k) => o[k] !== LOW[k]) ? { d: o.d as number, h: o.h as number, wall: o.wall as number } : undefined)((f.low ?? {}) as Record<string, unknown>);
+  return { ...(least.length ? { least } : {}), ...(real(f.most) && f.most > 0 && f.most < STEEPEST ? { most: f.most } : {}), ...(systems.length ? { systems: Object.fromEntries(systems) } : {}), ...(skip ? { skip } : {}), ...(low ? { low } : {}) };
 }
 export function readDrains(): DrainSet {
   try {
