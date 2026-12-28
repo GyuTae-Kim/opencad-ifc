@@ -7,6 +7,7 @@ import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import type { Counted } from './cutjobs';
 import { AIR_UNITS, AIR_WORDS, airsIn, AIRS, airText, type DewSet, keepDew, readDew } from './dewbook';
 import type { DewPart, DewsFound, Lack } from './dewjobs';
+import { type PaneKind, paneKey } from './dewpanes';
 import { type Damp, dampIn, DewBoard, LACK_WORDS, neverOnly } from './dewsheet';
 import { data, h } from './dom';
 import { fmtCount, fmtNum, readNumber } from './format';
@@ -14,7 +15,7 @@ import { placeBoard } from './joinerydlg';
 import { LOSS_PEN } from './losssheet';
 import { uiText } from './screen';
 import { Sheet } from './sheet';
-import { FILM_WORDS, ISO_FILMS, keepTherm, plainStuff, readTherm, type ThermSet } from './thermbook';
+import { FILM_WORDS, ISO_FILMS, keepTherm, PART_WORDS, plainStuff, readTherm, type ThermSet } from './thermbook';
 import { paintFaces } from './thermdlg';
 
 const MUTE = '해석 기능이 멈춰 재료를 묻지 못했습니다. 결로를 셈할 수 없습니다.';
@@ -32,6 +33,7 @@ export function dewText(board: DewBoard): string[] {
   const kept = inner.filter((p) => p.solved!.year!.left);
   return [
     ...(kept.length ? [`${uiText('켜 사이에 맺힌 물이 한 해가 지나도 다 마르지 않아 해마다 쌓이는 부위:')} ${kept.map((p) => p.name).join(', ')}`] : inner.length ? ['켜 사이에 맺힌 물은 한 해 안에 모두 마릅니다.'] : []),
+    ...((wet) => (wet.length ? [`${uiText('안쪽 표면에 맺히는 창과 문과 유리벽:')} ${wet.join(', ')}`] : []))([...new Set(board.panes.flatMap((p) => (p.face?.wet.length ? [p.mark] : [])))]),
     ...(has('air') ? ['안과 밖의 온도와 상대습도를 넣어 주세요.'] : []),
     ...(has('film') ? ['표면 열저항을 넣어 주세요. 넣지 않으면 안쪽 표면의 온도를 알 수 없습니다.'] : []),
     ...list('열전도율을 넣어야 하는 재료:', 'lambda'), ...list('습기 저항을 넣어야 하는 재료:', 'damp'), ...list('두께가 없어 sd를 넣어야 하는 켜:', 'thin'), ...list('파일에 습기 저항이 둘 적혀 있어 하나를 골라 넣어야 하는 재료:', 'both'),
@@ -57,13 +59,21 @@ export function dewsMade(found: DewsFound | null, unit: ModelIndexData['lengthUn
 /** 도면 묶음에 넣을 표 */
 export const dewBound = async (counted: Counted, unit: ModelIndexData['lengthUnit'], stopped: () => boolean): Promise<Dews | { why: string }> => dewsMade(await counted.dews(stopped), unit);
 
+/** 이름마다의 값 하나를 고친다. 비면 지운다 */
+function put(at: { [k: string]: Record<string, number> | undefined }, of: string, name: string, v: number | undefined): void {
+  const own = { ...at[of] };
+  if (v === undefined) delete own[name];
+  else own[name] = v;
+  if (Object.keys(own).length) at[of] = own;
+  else delete at[of];
+}
 /** 값을 넣는 칸들. 고칠 때마다 다시 셈한다. outer면 밖의 온도와 습도만 묻는다(방의 것은 따로 넣는다 — roomdewdlg.ts) */
 export class DewDesk {
   readonly el = h('div', {});
   private readonly told = h('p', { class: 'note', role: 'status' });
   private readonly stuffs = h('div', { class: 'mold-list' });
   private readonly films = h('div', { class: 'mold-list' });
-  constructor(private readonly parts: readonly Pick<DewPart, 'layers'>[], private readonly file: Pick<DewsFound['therms']['parts'], 'damp' | 'known'>, private readonly set: DewSet, private readonly therm: ThermSet, private readonly solve: () => void, paint?: () => void, outer = false) {
+  constructor(private readonly parts: readonly Pick<DewPart, 'layers'>[], private readonly file: Pick<DewsFound['therms']['parts'], 'damp' | 'known'>, private readonly set: DewSet, private readonly therm: ThermSet, private readonly solve: () => void, paint?: () => void, outer = false, lights: readonly PaneKind[] = []) {
     const iso = h('button', { type: 'button', class: 'mini' }, 'EN ISO 6946의 값 쓰기');
     iso.addEventListener('click', () => ((therm.film = { ...therm.film, ...ISO_FILMS }), this.drawFilms(), this.keep()));
     const show = h('button', { type: 'button', class: 'mini' }, '맺히는 데를 모형에 칠해 보기');
@@ -79,6 +89,7 @@ export class DewDesk {
       h('details', { class: 'groups', open: '' }, h('summary', {}, outer ? '밖의 온도와 습도' : '안과 밖의 온도와 습도'), h('p', { class: 'hint' }, '수 하나를 넣으면 그 한 때를, 1월부터의 열두 수를 빈칸으로 나눠 넣으면 달마다 셈합니다. 표 계산에서 한 줄을 붙여 넣어도 됩니다. 앱은 지역의 기후를 적지 않습니다.'), ...airs),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '재료의 값'), h('p', { class: 'hint' }, 'μ는 공기의 몇 배로 습기를 막는지이고, 방습지처럼 얇은 것은 켜 하나의 sd(m)를 넣습니다. 둘 다 넣으면 sd가 앞섭니다. 파일에 적힌 값은 흐리게 보입니다. 앱은 재료의 이름으로 값을 짐작하지 않습니다.'), this.stuffs),
       h('details', { class: 'groups', ...(therm.film ? {} : { open: '' }) }, h('summary', {}, '표면과 공기층'), h('p', { class: 'hint' }, iso, ' ', '열전도율과 열저항은 「열관류율 표 저장」의 것과 하나입니다. 공기층은 바람이 지나지 않을 때의 값입니다.'), this.films),
+      ...(lights.length ? [this.panes(lights)] : []),
       this.told,
       ...(paint ? [h('p', { class: 'hint' }, show, ' ', '빨강은 안쪽 표면과 켜 사이, 주황은 안쪽 표면, 파랑은 켜 사이에 맺히는 데이고, 초록은 맺히지 않는 데, 회색은 셈하지 못한 데입니다.')] : []),
     );
@@ -119,15 +130,19 @@ export class DewDesk {
       return put(v);
     }, blank);
   }
+  /** 창과 문과 유리벽의 번호마다: 온 것, 유리나 문짝, 틀의 열관류율 */
+  private panes(lights: readonly PaneKind[]): HTMLElement {
+    const { set, therm } = this;
+    const [least, own] = [1e-9, (of: Record<string, number> | undefined, k: string): number | undefined => (of && Object.hasOwn(of, k) ? of[k] : undefined)];
+    return h('details', { class: 'groups' }, h('summary', {}, '창과 문과 유리벽의 열관류율'),
+      h('p', { class: 'hint' }, '온 창의 열관류율은 「열관류율 표 저장」의 것과 하나이고, 파일에 적힌 값은 흐리게 보입니다. 그 값만으로는 유리와 틀을 고르게 본 어림입니다. 유리와 틀의 값을 따로 넣으면 저마다 봅니다. 값이 없으면 보지 않습니다.'),
+      h('div', { class: 'mold-list' }, ...lights.map((l) => h('fieldset', { class: 'sun-box' }, h('legend', {}, data(l.part === 'glass' ? l.mark : `${l.mark} · ${uiText(PART_WORDS[l.part])}`)),
+        this.real(h('span', {}, '온 창이나 문'), own(therm.given, l.mark), 'W/(m²·K)', (v) => put(therm as never, 'given', l.mark, v), l.told.map((v) => fmtNum(v)).join(' / '), least),
+        this.real(h('span', {}, l.part === 'door' ? '문짝' : '유리'), own(set.pane, paneKey(l)), 'W/(m²·K)', (v) => put(set as never, 'pane', paneKey(l), v)),
+        this.real(h('span', {}, l.part === 'door' ? '문틀' : '창틀'), own(set.rim, paneKey(l)), 'W/(m²·K)', (v) => put(set as never, 'rim', paneKey(l), v))))));
+  }
   private drawStuffs(): void {
     const { set, therm, file } = this;
-    const put = (at: { [k: string]: Record<string, number> | undefined }, of: string, name: string, v: number | undefined): void => {
-      const own = { ...at[of] };
-      if (v === undefined) delete own[name];
-      else own[name] = v;
-      if (Object.keys(own).length) at[of] = own;
-      else delete at[of];
-    };
     const all = new Map<string, number>();
     for (const l of this.parts.flatMap((p) => p.layers ?? [])) if (!l.air && !l.bare) ((n) => all.set(n, Math.max(all.get(n) ?? 0, l.thick)))(plainStuff(l.name));
     const text = (v: number | undefined): string => (v === undefined ? '' : fmtNum(Number(v.toPrecision(4))));
@@ -195,7 +210,7 @@ export function saveDews(app: BoardApp): void {
           close();
           app.show!([...new Set(found!.parts.flatMap((p) => p.ids))]);
           app.route!(route);
-        })).el,
+        }), false, found!.lights).el,
       };
     },
   });

@@ -12,7 +12,8 @@ import { DIM } from './chains';
 import { plaque } from './climbmarks';
 import { AIR_UNITS, AIR_WORDS, AIRS } from './dewbook';
 import { dewPoint } from './dewgauge';
-import { type DewPart, type DewsFound, type DewSolved, type Lack, NEVER, type Place, placesOf } from './dewjobs';
+import { type DewPane, type DewPart, type DewsFound, type DewSolved, type Lack, NEVER, type Place, placesOf } from './dewjobs';
+import { paneWord } from './dewpanes';
 import { fmtCount, fmtNum } from './format';
 import { layCells, widthFor, type Cell, type Room } from './joinerysheet';
 import { kindCell, type KindCell } from './kindcell';
@@ -28,7 +29,7 @@ export const MONTHS = ['1월', '2월', '3월', '4월', '5월', '6월', '7월', '
 /** 셈하지 못한 까닭 */
 export const LACK_WORDS: Readonly<Record<Lack, string>> = {
   layers: '켜를 모름', side: '켜를 쌓는 쪽이 적혀 있지 않아 어느 켜가 밖인지 모름', flow: '바람이 지나는 공기층이 있어 이 방법이 맞지 않음', stud: '샛기둥이 있어 켜가 고르지 않음',
-  lambda: '열전도율 없음', damp: '습기 저항 없음', both: '습기 저항이 마를 때와 습할 때에 다름', thin: '두께가 없는 켜의 sd 없음', gap: '공기층의 열저항이나 sd 없음', film: '표면 열저항 없음', air: '온도나 습도 없음',
+  lambda: '열전도율 없음', damp: '습기 저항 없음', both: '습기 저항이 마를 때와 습할 때에 다름', thin: '두께가 없는 켜의 sd 없음', gap: '공기층의 열저항이나 sd 없음', film: '표면 열저항 없음', air: '온도나 습도 없음', value: '열관류율 없음',
 };
 /** 어디에 맺히는지 */
 export type Damp = 'both' | 'skin' | 'inner' | 'dry' | 'blind';
@@ -54,10 +55,16 @@ export function monthsText(list: readonly number[]): string {
   }).join(' · ');
 }
 export const dampIn = ({ solved: s }: DewPart): Damp => (!s ? 'blind' : s.skinWet.length ? (s.innerWet.length ? 'both' : 'skin') : s.innerWet.length ? 'inner' : 'dry');
+/** 창과 문의 겉의 답: 맺히는 때. 온 창의 값만 알면 맺히지 않는다고 하지 않는다 */
+export const paneText = ({ face, what }: Pick<DewPane, 'face' | 'what'>, monthly: boolean): string => (!face ? uiText('모름') : face.wet.length ? (monthly ? monthsText(face.wet) : uiText('맺힘')) : uiText(what === 'whole' ? '평균으로는 맺히지 않음' : '맺히지 않음'));
+/** 「창 (유리)」 */
+export const paneName = ({ part, what }: Pick<DewPane, 'part' | 'what'>): string => ((w) => `${uiText(PART_WORDS[part])}${w ? ` (${uiText(w)})` : ''}`)(paneWord(part, what));
+/** 창과 문의 겉을 어떻게 셈했는지 */
+export const PANE_NOTE = '창과 문과 유리벽의 겉은 열관류율과 방 쪽 표면 열저항에서 셈했습니다. 온 창의 열관류율은 유리와 틀을 고르게 본 값이라 어림입니다. 평균으로는 맺히지 않아도 유리와 틀 가운데 더 찬 쪽에는 맺힐 수 있습니다. 가운데보다 찬 유리의 가장자리는 보지 않았습니다.';
 export const layerName = (l: Layer): string => (l.air ? uiText('공기층') : l.bare ? uiText('재료 모름') : l.name);
 export const layersText = (l: readonly Layer[]): string => l.map((x) => `${layerName(x)} ${mm(x.thick)}`).join(' | ');
 /** 까닭들의 글 */
-export const lackText = (p: DewPart): string => p.lacks.map(({ why, names }) => `${uiText(LACK_WORDS[why])}${why !== 'film' && names.some(Boolean) ? `: ${names.map((n) => n || uiText('재료 모름')).join(', ')}` : ''}`).join(' · ');
+export const lackText = (p: Pick<DewPart, 'lacks'>): string => p.lacks.map(({ why, names }) => `${uiText(LACK_WORDS[why])}${why !== 'film' && names.some(Boolean) ? `: ${names.map((n) => n || uiText('재료 모름')).join(', ')}` : ''}`).join(' · ');
 
 /** 켜의 단면 하나: 밖(맞은쪽)은 왼쪽, 안(보는 방)은 오른쪽. at은 보일 때, wet은 켜 사이에 물이 있는지, ends는 두 쪽의 이름 */
 export function sectionArt({ layers, solved: s }: { layers: readonly Layer[]; solved: DewSolved }, { id, at, wet, ends = [uiText('밖'), uiText('안')] }: { id: ExpressId; at: number; wet: boolean; ends?: readonly [string, string] }, pen: Lettering): NonNullable<KindCell['art']> {
@@ -114,9 +121,11 @@ export function sectionArt({ layers, solved: s }: { layers: readonly Layer[]; so
 
 export class DewBoard {
   readonly parts: DewPart[];
+  readonly panes: DewPane[];
   readonly counts: Readonly<Record<Damp, number>>;
   constructor(readonly found: DewsFound, private readonly unit: Pick<ModelIndexData['lengthUnit'], 'toMetre'>) {
     this.parts = [...found.parts].sort((a, b) => PARTS.indexOf(a.part) - PARTS.indexOf(b.part) || natural.compare(a.name, b.name) || b.area - a.area);
+    this.panes = [...found.panes].sort((a, b) => natural.compare(a.mark, b.mark) || b.area - a.area);
     this.counts = Object.fromEntries(DAMPS.map((d) => [d, this.parts.filter((p) => dampIn(p) === d).length])) as Record<Damp, number>;
   }
   private get id(): ExpressId {
@@ -143,7 +152,7 @@ export class DewBoard {
     const u = uiText;
     const { found, counts } = this;
     const { left, therms: { parts, found: g } } = found;
-    const skipped = [[left.other, '땅과 난방하지 않는 방에 닿는 면'], [left.open, '창과 문과 유리벽'], [left.edge, '벽의 끝과, 벽면에 드러난 바닥판과 기둥과 보']] as const;
+    const skipped = [[left.other, '땅과 난방하지 않는 방에 닿는 면'], [left.open, '열관류율을 넣지 않은 창과 문과 유리벽'], [left.edge, '벽의 끝과, 벽면에 드러난 바닥판과 기둥과 보']] as const;
     const solved = this.parts.filter((p) => p.solved);
     const names = (l: readonly number[]): string => l.map((i) => parts.floors[i]!.floor.name).join(' · ');
     return [
@@ -153,6 +162,7 @@ export class DewBoard {
       ...(solved.some((p) => p.layers!.some((l) => l.air)) ? [u('공기층은 바람이 지나지 않는 것으로 셈했습니다. 바깥으로 트인 공기층이면 이 셈이 맞지 않습니다.')] : []),
       ...(found.monthly && solved.some((p) => p.solved!.year!.from >= 0) ? [u('쌓이는 양은 마른 채로 맺히기 시작하는 달부터 열두 달을 센 것입니다. 달의 끝에 남은 양을 적었고, 한 해 뒤에 남은 것은 해마다 쌓입니다.')] : []),
       ...(counts.skin || counts.both ? [u('안쪽 표면에 맺히는지는 표면 온도가 안의 이슬점보다 낮은지로 보았고, 그 양은 셈하지 않았습니다.')] : []),
+      ...(found.panes.length ? [u(PANE_NOTE)] : []),
       ...(counts.blind ? [u(`셈하지 못한 부위가 ${fmtCount(counts.blind)}가지 있습니다. 맺히지 않는다는 뜻이 아닙니다.`)] : []),
       ...skipped.flatMap(([v, text]) => (v > 0.05 ? [`${u('넣지 않은 면:')} ${u(text)} ${one(v)} m²`] : [])),
       ...(g.lost.length ? [`${u('외곽선을 찾지 못해 넣지 못한 층:')} ${names(g.lost)}`] : []),
@@ -176,6 +186,10 @@ export class DewBoard {
       ...(s.year ? [!s.innerWet.length ? '' : s.year.left ? grams(s.year.left) : u('다 마름')] : []),
       layers,
     ];
+  }
+  /** 까닭이나, 어림인지와 넓이의 뜻 */
+  private paneRemark(p: DewPane): string {
+    return lackText(p) || uiText(p.what === 'whole' ? '유리와 틀을 고르게 본 어림' : '넓이는 유리와 틀을 더한 것');
   }
   /** 부위 하나의 경계마다: 두 표면과 켜의 경계와, 켜의 속에서 맺히는 자리 */
   private edges(p: DewPart): { name: string; deep: number; t: number; dew: number; sat: number; p: number; wet: number }[] {
@@ -206,6 +220,14 @@ export class DewBoard {
       heads: [u('번호'), u('부위'), `${u('넓이')} (m²)`, `${u('안쪽 표면 온도')} (°C)`, `${u('안의 이슬점')} (°C)`, u('안쪽 표면'), u('켜 사이'), u('맺히는 자리'), rate, ...(monthly ? [u('한 해 뒤에 남는 양 (g/m²)')] : []), `${u('켜 — 밖에서 안으로')} (mm)`],
       rows: this.parts.map((p) => this.row(p)),
     }];
+    if (this.panes.length) out.push({
+      mark: u('창과 문과 유리벽의 겉'), count: u(`모두 ${fmtCount(this.panes.length)}가지`),
+      heads: [u('번호'), u('부위'), `${u('넓이')} (m²)`, `${u('열관류율')} (W/(m²·K))`, `${u('안쪽 표면 온도')} (°C)`, `${u('안의 이슬점')} (°C)`, u('안쪽 표면'), u('비고')],
+      rows: this.panes.map((p) => {
+        const at = p.face && monthly ? ` (${this.when(p.face.worst)})` : '';
+        return [p.mark, paneName(p), one(p.area), p.u === undefined ? '-' : fmtNum(p.u), p.face ? `${one(p.face.t[p.face.worst]!)}${at}` : '-', p.face && Number.isFinite(p.face.dew[p.face.worst]!) ? `${one(p.face.dew[p.face.worst]!)}${at}` : '-', paneText(p, monthly), this.paneRemark(p)];
+      }),
+    });
     for (const p of solved) {
       const at = this.when(this.shown(p.solved!));
       out.push({
@@ -265,7 +287,7 @@ export class DewBoard {
     const others = this.parts.filter((p) => p.part !== 'wall' && p.faces.some((f) => f.level === level));
     return kindCell({
       id: this.id, layer: LAYER, plate: (...at) => plaque(...at), heads: [], lines: [], count: '',
-      mark: `${floors[level]!.floor.name} ${uiText('결로 평면')}`, rows: others.map((p) => `${uiText(PART_WORDS[p.part])} ${p.name}: ${uiText(DAMP_WORDS[dampIn(p)])}`),
+      mark: `${floors[level]!.floor.name} ${uiText('결로 평면')}`, rows: [...others.map((p) => `${uiText(PART_WORDS[p.part])} ${p.name}: ${uiText(DAMP_WORDS[dampIn(p)])}`), ...this.panes.filter((p) => p.levels.includes(level) && p.face?.wet.length).map((p) => `${paneName(p)} ${p.mark}: ${uiText(DAMP_WORDS.skin)}`)],
       art: {
         wide, high: box[3] - box[1] + 2 * pad, below: (1.7 * words.length + 0.2) * t, over: 0,
         draw: (sheet, x, base, room): void => {
@@ -335,6 +357,7 @@ export class DewBoard {
         const sum = this.places(p).reduce((v, x) => v + x.value, 0);
         return [...head('부위', p), real(p.area), s ? this.when(s.worst) : '', this.places(p).map((x) => this.place(p.layers!, x)).join(' · '), null, real(m?.t.at(-1)), real(m?.dew), null, null, s ? (s.skinWet.length ? u('맺힘') : '') : u('모름'), s && !s.year ? g(sum) : null, s?.year ? g(sum) : null, [s ? u(DAMP_WORDS[dampIn(p)]) : lackText(p), s?.year?.left ? `${u('한 해 뒤에 남는 양 (g/m²)')} ${grams(s.year.left)}` : '', p.layers ? layersText(p.layers) : ''].filter(Boolean).join(' — ')];
       }),
+      ...this.panes.map((p): (string | number | null)[] => [u('창과 문'), p.mark, paneName(p), real(p.area), p.face ? this.when(p.face.worst) : '', '', null, real(p.face?.t[p.face.worst]), real(p.face?.dew[p.face.worst]), null, null, p.face ? (p.face.wet.length ? u('맺힘') : p.what === 'whole' ? paneText(p, false) : '') : u('모름'), null, null, [p.u === undefined ? '' : `${u('열관류율')} ${fmtNum(p.u)} W/(m²·K)`, p.face?.wet.length && this.found.monthly ? monthsText(p.face.wet) : '', this.paneRemark(p)].filter(Boolean).join(' — ')]),
       ...(this.found.monthly ? this.parts.flatMap((p) => (p.solved?.year?.months ?? []).map((m, i): (string | number | null)[] => [...head('달', p), null, u(MONTHS[i]!), u('안쪽 표면'), null, real(m.t.at(-1)), real(m.dew), real(m.sat.at(-1), 2), real(m.p.at(-1), 2), m.wet ? u('맺힘') : '', g(m.gain), g(m.held.reduce((a, b) => a + b, 0)), ''])) : []),
       ...this.parts.flatMap((p) => (p.solved ? this.edges(p).map((e): (string | number | null)[] => [...head('경계', p), null, this.when(this.shown(p.solved!)), e.name, real(e.deep * 1000, 3), real(e.t), real(e.dew), real(e.sat, 2), real(e.p, 2), '', this.found.monthly ? null : g(e.wet), this.found.monthly ? g(e.wet) : null, '']) : [])),
     ];

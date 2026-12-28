@@ -6,6 +6,7 @@
  * - 타입: 타입 객체의 이름, 타입 객체가 없거나 이름이 비었으면 ObjectType
  * - 여는 방식: 문은 OperationType(plansymbols.ts와 같은 규칙), 창은 나눈 꼴(PartitioningType — IFC2X3은 IfcWindowStyle의 OperationType)과 창짝마다의 방식(IfcWindowPanelProperties)
  * - 원호는 한 바퀴를 720토막으로 나눠 잰다(81차): 그리는 그물은 12 ~ 64토막이라 꼭대기에 꼭짓점이 없으면 지름 1000인 둥근 창이 1000×998, 폭 2400인 아치 창이 3 mm 낮게 나왔다. 720토막이면 반지름 5 m에서 0.05 mm다
+ * - 비상구로 적힌 창(120차 — 「Pset_WindowCommon」의 FireExit): 문과 같은 속성이다. 나가는 길 점검에서 고를 때만 쓴다
  * - 나가는 문(96차 — 「Pset_DoorCommon」, IFC4.3에서 읽음): FireExit는 불이 났을 때 나가는 데로 쓰는 것인지, IsExternal은 바깥에 쓰는 것인지다. 지나는 폭의 속성은 이 세트에 없다
  * - 유리와 여는 넓이(97차 설계 점검표 — 「Pset_WindowCommon」과 「IfcWindowPanelOperationEnum」, IFC4.3에서 읽음): GlazingAreaFraction은 끼운 것의 온 넓이에 견준 유리의 몫이다(1보다 크면 읽지 않는다 — 백분율로 적은 것인지 알 수 없다).
  *   창짝마다의 방식에서 여는 몫을 준다: 경첩이나 축으로 여는 것과 떼어 내는 것은 그 짝의 온 넓이, FIXEDCASEMENT는 0, 미닫이는 곁의 짝에 겹치는 만큼이다(windowshare.ts — 106차. 전에는 섞인 창과 세 짝 미닫이는 모른다고 했다)
@@ -137,7 +138,7 @@ export function joineryOf(store: EntityStore, geom: GeomOptions, matrixOf: (id: 
       split: leftShare(store, type),
       width: size('OverallWidth'),
       height: size('OverallHeight'),
-      ...(door ? ((exit) => (typeof exit === 'boolean' ? { exit } : {}))(propEntry(store, id, set, 'FireExit')?.bool) : {}),
+      ...((exit) => (typeof exit === 'boolean' ? { exit } : {}))(propEntry(store, id, set, 'FireExit')?.bool),
       ...(typeof outer === 'boolean' ? { outer } : {}),
       ...(typeof glazed === 'number' && glazed >= 0 && glazed <= 1 ? { glazed } : {}),
       ...(opens === undefined ? {} : { opens }),

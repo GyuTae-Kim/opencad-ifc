@@ -5,8 +5,9 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { billRows, costOf, type BillRow, unitsOf } from '../../src/app/bill';
 import { billMade, differsIn } from '../../src/app/billdlg';
-import { railLong, sharesOf, type BillFound } from '../../src/app/billjobs';
+import { handOver, railLong, sharesOf, type BillFound } from '../../src/app/billjobs';
 import { BillBoard } from '../../src/app/billsheet';
+import { soup } from '../../src/app/clashgeom';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { DrawFiles, type Draft } from '../../src/app/drawfiles';
 import { BOARD_PEN } from '../../src/app/joinerysheet';
@@ -178,4 +179,21 @@ it('재질의 밀도를 두 판본의 적는 법과 적힌 단위에서 읽는�
   expect(await ask(more([...gram, ...own(9010, 'Wood', '0.5', '#9003'), ...own(9020, 'Odd', '1.'), ...own(9030, 'Odd', '2.'), ...own(9040, 'Zero', '0.')]))).toEqual({ 강재: 7850, Wood: 500 });
   const old = utf8(base.replace('IFC4', 'IFC2X3').replace(/#\d+=IFCMATERIALPROPERTIES[^\n]*\n/, '').replace(/IFCMATERIAL\((.*),\$,\$\)/, 'IFCMATERIAL($1)').replace('ENDSEC;\nEND-ISO', "#9001=IFCMATERIAL('Steel');\n#9002=IFCGENERALMATERIALPROPERTIES(#9001,$,$,7800.);\nENDSEC;\nEND-ISO"));
   expect(await ask(old)).toEqual({ Steel: 7800 });
+});
+
+it('구조 속에서 벽 둘이 함께 든 자리는 넓이까지 뺀 벽의 것이다: 두께의 일부만 겹친 벽의 것으로 적으면 같은 넓이를 두 번 뺀다(120차)', () => {
+  const box = (id: number, rank: number, [x0, y0, z0, x1, y1, z1]: number[], to?: ReadonlyMap<number, boolean>) => {
+    const c = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i & 1 ? x1! : x0!, i & 2 ? y1! : y0!, i & 4 ? z1! : z0!]);
+    const own = soup(Float64Array.from([[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]].flatMap(([a, b, d, e]) => [a, b, d, a, d, e].flatMap((i) => c[i!]!))));
+    return { id, rank, solids: [own], box: Float64Array.from([x0!, y0!, z0!, x1!, y1!, z1!]), scale: 1, ...(to ? { to } : {}) };
+  };
+  // 벽 1(두께 0.1)의 밑 0.2 m가 바닥판 9에 묻혔고, 나란한 벽 2가 두께의 반을, 직각인 벽 3이 두께를 다 지난다
+  const wall = [0, 0, 0, 4, 0.1, 2];
+  for (const [near, cross] of [[2, 3], [3, 2]] as const) {
+    const list = [box(1, 5, wall, new Map([[near, false], [cross, true]])), box(near, 5, [0, 0.05, -1, 4, 0.15, 0.2]), box(cross, 5, [1, -1, -1, 1.1, 1, 0.2]), box(9, 2, [-1, -1, -0.1, 5, 2, 0.2])];
+    const lost = toEnd(handOver(list)).get(1)!;
+    const by = (id: number): string => lost.filter((l) => l.by === id).reduce((v, l) => v + l.volume, 0).toFixed(6);
+    // 직각인 벽 0.1 × 0.1 × 0.2, 나란한 벽 3.9 × 0.05 × 0.2, 나머지 3.9 × 0.05 × 0.2는 바닥판
+    expect([by(cross), by(near), by(9)]).toEqual(['0.002000', '0.039000', '0.039000']);
+  }
 });

@@ -176,7 +176,7 @@ class RoomDewDesk {
   }
   /** 맺히거나 모르는 면의 목록 */
   show(board: RoomDewBoard): void {
-    const rows = board.sides.filter((s) => faceOfSide(s) !== 'dry' || coreOf(s) !== 'dry');
+    const rows = board.sides.filter((s) => !['dry', 'mean'].includes(faceOfSide(s)) || coreOf(s) !== 'dry');
     this.box.hidden = !rows.length || !board.found.set.rooms?.length;
     // 이름이 같고 두께만 다른 벽은 차례로 가른다
     const names = rows.map((s) => [board.sideName(s), s.name].join(' '));
@@ -190,7 +190,7 @@ class RoomDewDesk {
       if (!s) return void this.place.replaceChildren();
       const go = h('button', { type: 'button', class: 'mini' }, '평면에서 자리 보기');
       go.addEventListener('click', () => this.to.show?.(s));
-      this.place.replaceChildren(s.solved ? layerPicture(board, s) : h('p', { class: 'hint' }, '켜의 값을 모두 알아야 그림을 그릴 수 있습니다.'), ...(this.to.show && s.places.length ? [h('div', { class: 'acts' }, go)] : []));
+      this.place.replaceChildren(s.solved ? layerPicture(board, s) : s.what ? h('p', { class: 'hint' }, data(board.answer(s))) : h('p', { class: 'hint' }, '켜의 값을 모두 알아야 그림을 그릴 수 있습니다.'), ...(this.to.show && s.places.length ? [h('div', { class: 'acts' }, go)] : []));
       if (seen) this.place.scrollIntoView?.({ block: 'nearest' });
     };
     this.list.replaceChildren(...rows.map((s) => {
@@ -243,7 +243,7 @@ export function saveRoomDews(app: BoardApp): void {
               desk.show(board);
             });
           };
-          const desk: RoomDewDesk = new RoomDewDesk(set, new DewDesk(found!.sides, found!.parts.parts, dew, therm, again, undefined, true).el, {
+          const desk: RoomDewDesk = new RoomDewDesk(set, new DewDesk(found!.sides, found!.parts.parts, dew, therm, again, undefined, true, found!.lights).el, {
             solve: again,
             show: app.route && ((s) => {
               const floor = board.floor(s.room);

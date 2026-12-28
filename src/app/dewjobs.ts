@@ -1,7 +1,8 @@
 /**
  * 결로 보기(113차)의 부위마다의 켜를 밖에서 안으로 놓고 셈한다(순수 — DOM 없음). 밖에 닿는 면과 그 뒤에 쌓인 부재는 열관류율 표(thermjobs.ts)가 잰 것이고, 셈은 dewgauge.ts, 넣은 값은 dewbook.ts, 표와 그림은 dewsheet.ts.
  *
- * - 밖의 공기에 닿는 벽 · 지붕 · 바닥만 본다. 땅과 난방하지 않는 방에 닿는 면, 창 · 문 · 유리벽, 벽면에 드러난 바닥판의 옆면과 기둥과 보는 켜를 곧게 지나는 셈이 맞지 않아 넣지 않고 그 넓이를 말한다
+ * - 밖의 공기에 닿는 벽 · 지붕 · 바닥만 본다. 땅과 난방하지 않는 방에 닿는 면, 벽면에 드러난 바닥판의 옆면과 기둥과 보는 켜를 곧게 지나는 셈이 맞지 않아 넣지 않고 그 넓이를 말한다
+ * - 창 · 문 · 유리벽은 열관류율을 아는 것만 안쪽 표면을 따로 본다(120차 — dewpanes.ts). 천장에 난 창은 지붕의 표면 열저항을 쓴다
  * - 켜의 안팎: 벽은 형상에서 본 「첫 켜에서 끝 켜로 가는 방향」을 그 면의 안쪽 방향과, 바닥과 지붕은 어느 켜가 위인지를 부위와 견준다. 같은 종류의 벽이라도 거꾸로 그린 것은 다른 부위다.
  *   벽의 끝(켜와 나란한 면)은 그 벽의 부위에 넣는다. 켜를 쌓는 쪽이 파일에 적혀 있지 않으면 앞뒤로 같은 켜가 아닌 한 셈하지 않는다
  * - 셈하지 않는 부위: 켜를 모르는 것, 바람이 지난다고 적힌 공기층(IsVentilated)이 든 것, 샛기둥(부품으로 든 기둥이나 보나 IfcMember)이 든 것. 값이 하나라도 비면 무엇이 비었는지 말한다
@@ -10,9 +11,10 @@
 import type { ExpressId } from '../contracts';
 import type { CutHost } from './cutjobs';
 import { climates, type Climate, type DewSet } from './dewbook';
+import { type Face, faceOf, isPane, type PaneKind, paneKinds, type PanePart, panesOf, type PaneWhat } from './dewpanes';
 import { momentOf, spotsOf, yearOf, type Moment, type Skin, type Spot, type YearDew } from './dewgauge';
 import { fileOf, ownId } from './plancut';
-import { plainStuff, type Layer, type Part, type ThermSet } from './thermbook';
+import { plainStuff, solve, type Layer, type Part, type ThermSet } from './thermbook';
 import type { ThermFace } from './thermgauge';
 import type { ThermsFound } from './thermjobs';
 import type { TreeModel } from './tree';
@@ -20,7 +22,7 @@ import { uiText } from './screen';
 
 type V3 = [number, number, number];
 /** 셈하지 못한 까닭. 이름이 있으면 그 재료들이다 */
-export type Lack = 'layers' | 'side' | 'flow' | 'stud' | 'lambda' | 'damp' | 'both' | 'thin' | 'gap' | 'film' | 'air';
+export type Lack = 'layers' | 'side' | 'flow' | 'stud' | 'lambda' | 'damp' | 'both' | 'thin' | 'gap' | 'film' | 'air' | 'value';
 /** 이 셈이 맞지 않는 것(값을 넣어도 셈하지 않는다) */
 export const NEVER: readonly Lack[] = ['layers', 'side', 'flow', 'stud'];
 export interface DewPart {
@@ -50,12 +52,24 @@ export interface DewSolved {
   skinWet: number[];
   innerWet: number[];
 }
+/** 밖에 닿는 창과 문과 유리벽의 한 번호에서 볼 것 하나(120차) */
+export interface DewPane extends Pick<PaneKind, 'part' | 'mark'> {
+  what: PaneWhat;
+  u?: number;
+  area: number;
+  ids: ExpressId[];
+  levels: number[];
+  lacks: DewPart['lacks'];
+  face?: Face;
+}
 export interface DewsFound {
   therms: ThermsFound;
   set: DewSet;
   parts: DewPart[];
+  panes: DewPane[];
+  lights: PaneKind[];
   monthly: boolean;
-  /** 넣지 않은 면의 넓이: 땅과 난방하지 않는 방에 닿는 것, 창과 문과 유리벽, 드러난 바닥판과 기둥과 보 */
+  /** 넣지 않은 면의 넓이: 땅과 난방하지 않는 방에 닿는 것, 값을 넣지 않은 창과 문과 유리벽, 드러난 바닥판과 기둥과 보 */
   left: { other: number; open: number; edge: number };
 }
 
@@ -89,9 +103,15 @@ export function studsIn(host: Pick<CutHost, 'tree' | 'over' | 'index'>): (id: Ex
   };
 }
 
+/** 밖에 닿는 창과 문과 유리벽의 한 번호. told는 파일에 적힌 열관류율, flat이면 지붕에 난 것 */
+interface Glazed extends Pick<DewPane, 'part' | 'mark' | 'area' | 'ids' | 'levels'> {
+  part: PanePart;
+  told?: number;
+  flat: boolean;
+}
 /** 부위들을 모은다. 넣은 값은 보지 않는다 */
-export function dewParts(host: Pick<CutHost, 'tree' | 'over' | 'index'>, therms: ThermsFound): Pick<DewsFound, 'parts' | 'left'> {
-  const { pieces } = therms.parts;
+export function dewParts(host: Pick<CutHost, 'tree' | 'over' | 'index'>, therms: ThermsFound): Pick<DewsFound, 'parts' | 'left'> & { glazed: Glazed[] } {
+  const { pieces, holes, glasses, said } = therms.parts;
   const framed = studsIn(host);
   /** 굽은 벽은 방향을 본 자리에서 가장 가까운 바깥 면과 견준 것이 온 벽의 답이다: 1이면 첫 켜가 밖, −1이면 안. 정하지 못하면 0 */
   const bends = new Map<number, number>();
@@ -112,6 +132,7 @@ export function dewParts(host: Pick<CutHost, 'tree' | 'over' | 'index'>, therms:
     return sign;
   };
   const left = { other: 0, open: 0, edge: 0 };
+  const lights = new Map<string, Glazed>();
   const by = new Map<string, DewPart>();
   const put = (own: DewPart, f: ThermFace): void => {
     own.area += f.area;
@@ -123,12 +144,21 @@ export function dewParts(host: Pick<CutHost, 'tree' | 'over' | 'index'>, therms:
   const ends: ThermFace[] = [];
   const known = new Map<number, DewPart>();
   for (const f of therms.found.faces) {
-    if (f.part === 'window' || f.part === 'door' || f.part === 'glass') {
-      left.open += f.area;
-      continue;
-    }
     if (f.cold !== 'air') {
       left.other += f.area;
+      continue;
+    }
+    if (isPane(f.part)) {
+      const h = f.part === 'glass' ? undefined : holes[f.body]!;
+      const [id, flat] = [h ? h.id : glasses[f.body]!.id, !!h && Math.abs(h.dir[2]) > 0.5];
+      const told = said.get(id)?.u;
+      const [part, mark] = h ? [h.door ? ('door' as const) : ('window' as const), h.mark] : ['glass' as const, uiText('유리벽')];
+      const key = [part, mark, told ?? '', flat].join(' ');
+      const own = lights.get(key) ?? { part, mark, flat, ...(told === undefined ? {} : { told }), area: 0, ids: [], levels: [] };
+      lights.set(key, own);
+      own.area += f.area;
+      own.ids.push(id);
+      if (!own.levels.includes(f.level)) own.levels.push(f.level);
       continue;
     }
     if (f.part === 'edge') {
@@ -176,7 +206,7 @@ export function dewParts(host: Pick<CutHost, 'tree' | 'over' | 'index'>, therms:
     nth.set(k, (nth.get(k) ?? 0) + 1);
     if (twins.get(k)! > 1) p.name = `${p.name} (${nth.get(k)})`;
   }
-  return { parts: list, left };
+  return { parts: list, left, glazed: [...lights.values()] };
 }
 
 /** 재료의 μ: 넣은 것, 없으면 파일의 것. 마를 때와 습할 때가 1 % 넘게 다르면 고르게 한다 */
@@ -221,10 +251,19 @@ export function solveDew(skin: Skin, { list, monthly }: NonNullable<ReturnType<t
 
 /** 넣은 값으로 셈한다 */
 export function dewsOf(host: Pick<CutHost, 'tree' | 'over' | 'index'>, therms: ThermsFound, set: DewSet): DewsFound {
-  const { parts, left } = dewParts(host, therms);
+  const { parts, left, glazed } = dewParts(host, therms);
   const air = climates(set);
+  const panes = glazed.flatMap(({ told, flat, ...p }): DewPane[] => {
+    const list = panesOf(set, p, solve(null, { key: p.mark, part: p.part, cold: 'air' }, therms.set, therms.parts.known, told).u);
+    if (!list.length) left.open += p.area;
+    const film = therms.set.film?.[flat ? 'roof' : 'wall'];
+    return list.map(({ what, u }) => {
+      const lacks: DewPart['lacks'] = [...(u === undefined ? [{ why: 'value' as const, names: [] }] : []), ...(film === undefined ? [{ why: 'film' as const, names: [flat ? 'roof' : 'wall'] }] : []), ...(air ? [] : [{ why: 'air' as const, names: [] }])];
+      return { ...p, what, ...(u === undefined ? {} : { u }), lacks, ...(lacks.length ? {} : { face: faceOf(air!.list.map((a) => a.ti - (a.ti - a.te) * film! * u!), air!.list.map((a) => a.ti), air!.list.map((a) => a.hi)) }) };
+    });
+  });
   return {
-    therms, set, left, monthly: air?.monthly ?? false,
+    therms, set, left, panes, lights: paneKinds(glazed), monthly: air?.monthly ?? false,
     parts: parts.map((p) => {
       if (p.lacks.length) return p;
       const { skin, lacks } = skinOf(p, set, therms.set, therms.parts.known, therms.parts.damp);

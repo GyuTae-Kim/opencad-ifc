@@ -9,6 +9,8 @@ import { compareTable } from '../../src/app/revise';
 import type { Revision } from '../../src/app/revision';
 import { airFor, roomDewSetOf, roomRows, type RoomDewSet, rowsText } from '../../src/app/roomdewbook';
 import { roomDewsMade } from '../../src/app/roomdewdlg';
+import { DewBoard } from '../../src/app/dewsheet';
+import { dewSetOf } from '../../src/app/dewbook';
 import { solved } from '../../src/app/roomdewjobs';
 import { coreOf, faceOfSide, type RoomDewBoard } from '../../src/app/roomdewsheet';
 import { formOf } from '../../src/app/setform';
@@ -150,4 +152,35 @@ it('표의 줄을 읽는다: 칸 · 빈칸 · 열두 달 · 셈할 방. 틀린 �
   const word = (number: string, name: string): string | undefined => airFor(rows, { number, name })?.word;
   expect([word('101', '욕실'), word('102', '욕실 앞 복도'), word('103', '안방 욕실'), word('', '지하 창고'), word('104', '거실'), airFor(rows.slice(0, 1), { number: '104', name: '거실' })]).toEqual(['욕실', '욕실 앞 복도', '욕실', '지하', '*', undefined]);
   expect([roomDewSetOf({ rooms: [{ word: 'a', t: [1, 2], h: [5] }, { word: 'b', t: null, h: [50] }], change: -1, earthT: [70] }), solved([[2, -1], [-1, 2]], [0, 3])!.map((v) => Number(v.toFixed(9))), solved([[1, 1], [1, 1]], [1, 2])]).toEqual([{ rooms: [{ word: 'b', t: null, h: [50] }] }, [1, 2], null]);
+});
+
+it('창과 문의 겉은 열관류율과 방 쪽 표면 열저항에서 낸다. 온 창의 값만 알면 맺히지 않는다고 하지 않고, 유리와 틀을 넣으면 저마다 본다(120차)', async () => {
+  // 거실(4000) | 벽돌 100 | 서재(3000). 거실의 창은 열관류율 2.7, 서재의 창(폭 1200)은 적혀 있지 않고, 사이의 문은 2.0
+  const outer = [['콘크리트', 150], ['단열재', 50]] as const;
+  const items: ThermItem[] = [
+    { cls: 'WALL', storey: 0, ring: box(0, 0, 7500, 200), h: 2700, layers: outer, way: ['y', 1], holes: [{ cls: 'WINDOW', ring: box(1000, 0, 1500, 200), z: 900, h: 1200, name: '창', u: 2.7 }, { cls: 'WINDOW', ring: box(5000, 0, 1200, 200), z: 900, h: 1200, name: '모르는 창' }] },
+    { cls: 'WALL', storey: 0, ring: box(0, 3200, 7500, 200), h: 2700, layers: outer, way: ['y', -1] }, { cls: 'WALL', storey: 0, ring: box(0, 200, 200, 3000), h: 2700, layers: outer, way: ['x', 1] }, { cls: 'WALL', storey: 0, ring: box(7300, 200, 200, 3000), h: 2700, layers: outer, way: ['x', -1] },
+    { cls: 'WALL', storey: 0, ring: box(4200, 200, 100, 3000), h: 2700, layers: [['벽돌', 100]], way: ['x', 1], holes: [{ cls: 'DOOR', ring: box(4200, 1000, 100, 900), z: 0, h: 2100, name: '문', u: 2 }] },
+    { cls: 'SPACE', storey: 0, ring: box(200, 200, 4000, 3000), h: 2700, name: '거실' }, { cls: 'SPACE', storey: 0, ring: box(4300, 200, 3000, 3000), h: 2700, name: '서재' },
+  ];
+  const own = await siteOf(items);
+  const set: RoomDewSet = { rooms: roomRows('거실 | 22 | 60\n서재 | 18 | 50') as NonNullable<RoomDewSet['rooms']> };
+  const told = (b: RoomDewBoard): string[] => b.sides.flatMap((s) => (s.what ? [`${b.room(s.room)} ${b.part(s)} ${b.meets(s)} ${s.area.toFixed(2)} ${s.face?.t[0]!.toFixed(3) ?? '-'} ${b.faceText(s)} ${coreOf(s)}`] : [])).sort();
+  const first = await board(own, set);
+  // 22 − 27 × 0.13 × 2.7 = 12.523(이슬점 13.9), 문은 거실 22 − 4 × 0.13 × 2 = 20.96, 서재 18 + 1.04 = 19.04
+  expect(told(first)).toEqual(['거실 문 서재 1.89 20.960 평균으로는 맺히지 않음 dry', '거실 창 밖의 공기 1.80 12.523 맺힘 dry', '서재 문 거실 1.89 19.040 평균으로는 맺히지 않음 dry']);
+  expect([first.found.left.reduce((s, l) => s + l.hole, 0).toFixed(2), first.found.lights.map((l) => `${l.mark} ${l.told.join()}`), first.sides.filter((s) => s.what).map(faceOfSide).sort(), first.sides.find((s) => s.part === 'window')!.places.map((p) => Math.hypot(p.runs[0]![1][0] - p.runs[0]![0][0], p.runs[0]![1][1] - p.runs[0]![0][1]).toFixed(3))]).toEqual(['1.44', ['D1 2', 'W1 2.7', 'W2 '], ['mean', 'mean', 'wet'], ['1.500']]);
+  // 유리 1.1과 틀 4.0: 유리는 18.139로 마르고 틀은 7.960에서 맺힌다. 서재의 창은 유리만 넣었으니 틀은 모른다. 열관류율 표의 온 창의 값은 문에만 넣는다
+  own.counted.dewSet = dewSetOf({ ...own.counted.dewSet, inT: [20], inH: [50], pane: { W1: 1.1, W2: 1.3, W9: -1 }, rim: { W1: 4 } });
+  own.counted.thermSet = { ...own.counted.thermSet, given: { D1: 3 } };
+  const split = await board(own, set);
+  expect(told(split)).toEqual(['거실 문 서재 1.89 20.440 평균으로는 맺히지 않음 dry', '거실 창 (유리) 밖의 공기 1.80 18.139 맺히지 않음 dry', '거실 창 (창틀) 밖의 공기 1.80 7.960 맺힘 dry', '서재 문 거실 1.89 19.560 평균으로는 맺히지 않음 dry', `서재 창 (유리) 밖의 공기 1.44 ${(18 - 23 * 0.13 * 1.3).toFixed(3)} 맺히지 않음 dry`, '서재 창 (창틀) 밖의 공기 1.44 - 모름 dry']);
+  const [page] = toEnd(split.lay(LOSS_PEN, { w: split.width(LOSS_PEN), h: Infinity }))!;
+  const csv = split.csv();
+  expect([page!.fills!.some((f) => f.mat === '방 쪽 겉에 맺힘'), csv.every((r) => r.length === csv[0]!.length), split.remark(split.sides.find((s) => s.what === 'rim' && !s.face)!)]).toEqual([true, true, '열관류율 없음 — 넓이는 유리와 틀을 더한 것']);
+  // 결로 보기: 밖에 닿는 것만, 안 20 °C 50 %(이슬점 9.3)로
+  const walls = new DewBoard((await own.counted.dews(no))!, own.o.index.lengthUnit);
+  expect(walls.panes.map((p) => `${p.mark} ${p.what} ${p.area.toFixed(2)} ${p.face?.t[0]!.toFixed(3) ?? '-'} ${p.face?.wet.length ?? '-'}`)).toEqual(['W1 pane 1.80 16.425 0', 'W1 rim 1.80 7.000 1', 'W2 pane 1.44 15.775 0', 'W2 rim 1.44 - -']);
+  const rows = walls.csv();
+  expect([walls.found.left.open, rows.filter((r) => r[0] === '창과 문').length, rows.every((r) => r.length === rows[0]!.length), walls.tables().some((t) => t.mark === '창과 문과 유리벽의 겉')]).toEqual([0, 4, true, true]);
 });
