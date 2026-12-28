@@ -35,6 +35,8 @@ import type { FallSet } from './fallbook';
 import type { FallsFound, FallSite } from './falljobs';
 import type { RoomDewSet } from './roomdewbook';
 import type { RoomDewFound } from './roomdewjobs';
+import type { SoundSet } from './soundbook';
+import type { SoundFound, SoundSite } from './soundjobs';
 import type { WheelSet } from './wheelbook';
 import type { WheelsFound, WheelSite } from './wheeljobs';
 import type { RainSet } from './rainbook';
@@ -239,6 +241,9 @@ export class Counted {
   private losing: LossParts | null = null;
   /** 방의 면마다 켜와 자리까지 잰 것(117차 — 방마다의 결로) */
   private tracing: LossParts | null = null;
+  private hearing: SoundSite | null = null;
+  /** 틀에 든 방과 방 사이의 소리의 값(118차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  soundSet?: SoundSet | undefined;
   /** 틀에 든 방마다의 결로의 값(117차). 없으면 이 브라우저에 기억해 둔 것이다 */
   roomDewSet?: RoomDewSet | undefined;
   /** 틀에 든 열손실의 값들과 방마다의 온도와 환기 횟수(107차). 없으면 이 브라우저에 기억해 둔 것이다 */
@@ -430,11 +435,21 @@ export class Counted {
     }
     return coursesOf(site, set, stopped);
   }
+  /** 방화구획도에 쓸 것을 모은 것: 방과 방 사이의 소리(118차)도 함께 쓴다 */
+  async fireBase(stopped: () => boolean): Promise<FireSite | null> {
+    return (this.burning ??= await (await import('./firejobs')).fireSite(this.host, stopped, this));
+  }
   /** 방화구획도의 방들과 거기 붙인 구획의 이름(107차) */
   async fireRooms(stopped: () => boolean): Promise<RoomGroups | null> {
-    const { fireGroups, fireSite } = await import('./firejobs');
-    const site = (this.burning ??= await fireSite(this.host, stopped, this));
+    const { fireGroups } = await import('./firejobs');
+    const site = await this.fireBase(stopped);
     return site && fireGroups(this.host, site);
+  }
+  /** 방과 방 사이의 소리(118차). 값만 바뀌면 다시 재지 않는다 */
+  async sounds(stopped: () => boolean): Promise<SoundFound | null> {
+    const [{ soundSite, soundsOf }, { readSound }] = await Promise.all([import('./soundjobs'), import('./soundbook')]);
+    this.hearing ??= await soundSite(this.host, stopped, this);
+    return !this.hearing || stopped() ? null : soundsOf(this.hearing, this.soundSet ?? readSound());
   }
   /** 방화구획과 뚫린 데(106차). 넣은 값이나 방에 붙인 구획의 이름만 바뀌면 다시 모으지 않는다 */
   async fires(stopped: () => boolean, names?: ReadonlyMap<ExpressId, string>): Promise<FireFound | null> {

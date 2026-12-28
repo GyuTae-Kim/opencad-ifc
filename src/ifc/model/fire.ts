@@ -19,7 +19,9 @@ import { typeObjectOf } from './types';
 import { attr, idsOf, isA, isFireSpace, isFireZone, nameOf, ref, refs, textAttr } from './util';
 
 const NAMES = ['FireRating', 'Fire Rating'] as const;
-const WANTED = /^(Fire ?Rating|Compartmentation|ProtectedOpening)$/i;
+/** 소리를 막는 값(118차): 「Pset_WallCommon」 AcousticRating — 나라의 건축 규정에 따른 분류이고 소리를 막는 정도를 지수로 적는다(IfcLabel) */
+const SOUNDS = ['AcousticRating', 'Acoustic Rating'] as const;
+const WANTED = /^(Fire ?Rating|Acoustic ?Rating|Compartmentation|ProtectedOpening)$/i;
 /** 관통부의 채움을 이르는 말들 */
 const STOP = /(방화|내화|차염)\s*(채움|충전|실란트|실링|코킹|폼|시트)|fire\s*-?\s*(stop|seal|barrier\s+pillow)|brandschott|abschottung|brandschutzmanschette|防火\s*(封堵|区画貫通|措置)|耐火\s*(パテ|仕切|充填)/i;
 const DAMPER = /^(FIRE|FIRESMOKE)DAMPER$/;
@@ -30,7 +32,8 @@ export function fireFacts(store: EntityStore, geom: GeomOptions): FireFacts {
   const said: FireFacts['said'] = [];
   const guard = new Map<ExpressId, { rating?: string; guard?: boolean }>();
   for (const id of idsOf(store, 'IfcElement')) {
-    const rating = told ? NAMES.reduce<string>((s, name) => s || (propEntry(store, id, '*', name)?.label ?? '').trim(), '') : '';
+    const said_ = (names: readonly string[]): string => (told ? names.reduce<string>((s, name) => s || (propEntry(store, id, '*', name)?.label ?? '').trim(), '') : '');
+    const [rating, sound] = [said_(NAMES), said_(SOUNDS)];
     if (isA(store, id, 'IfcFeatureElement')) {
       const open = told ? propEntry(store, id, '*', 'ProtectedOpening')?.bool : undefined;
       if (rating || typeof open === 'boolean') guard.set(id, { ...(rating ? { rating } : {}), ...(typeof open === 'boolean' ? { guard: open } : {}) });
@@ -40,7 +43,7 @@ export function fireFacts(store: EntityStore, geom: GeomOptions): FireFacts {
     const type = typeObjectOf(store, id);
     const damper = (isA(store, id, 'IfcDamper') || isA(store, type, 'IfcDamperType')) && DAMPER.test(kindOf(store, id, 'PredefinedType') || enumOf(store, type, 'PredefinedType'));
     const stop = STOP.test([nameOf(store, id), textAttr(store, id, 'ObjectType'), nameOf(store, type)].join(' '));
-    if (rating || typeof line === 'boolean' || damper || stop) said.push({ id, ...(rating ? { rating } : {}), ...(typeof line === 'boolean' ? { line } : {}), ...(damper ? { damper: true as const } : {}), ...(stop ? { stop: true as const } : {}) });
+    if (rating || sound || typeof line === 'boolean' || damper || stop) said.push({ id, ...(rating ? { rating } : {}), ...(sound ? { sound } : {}), ...(typeof line === 'boolean' ? { line } : {}), ...(damper ? { damper: true as const } : {}), ...(stop ? { stop: true as const } : {}) });
   }
   const rels = [...idsOf(store, 'IfcRelVoidsElement')].flatMap((r) => {
     const [host, id] = [ref(attr(store, r, 'RelatingBuildingElement')), ref(attr(store, r, 'RelatedOpeningElement'))];

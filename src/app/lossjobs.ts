@@ -14,6 +14,7 @@ import type { ExpressId } from '../contracts';
 import { RoomGroups } from './areagroups';
 import { namedIn } from './checkbook';
 import type { Counted, CutHost } from './cutjobs';
+import { soup as lump } from './clashgeom';
 import { soup } from './ductgauge';
 import { pacer } from './dxf';
 import { AIR_HEAT, CHANGES_KEY, type LossSet, roomValue, TEMPS_KEY } from './lossbook';
@@ -21,6 +22,7 @@ import { gaugeLoss, type LossShape, type LossSkin } from './lossgauge';
 import { shadowIn, type Segs } from './planarea';
 import { areaOf, clip, type Face, type RoomIn } from './roomgauge';
 import { type Cold, type Layer, type Part, type Seam, SEAMS, solve, type Solved, type ThermSet } from './thermbook';
+import type { ThermBody } from './thermgauge';
 import type { ThermKind, ThermParts, ThermsFound } from './thermjobs';
 import { baseOf } from './walkjobs';
 
@@ -96,8 +98,8 @@ export interface LossFound {
 
 /** 반 넘게 벽 없이 트인 면: 옮길 벽면이 없다. 거기서 잰 거리는 곁의 창턱이나 문설주의 것이다. 트인 자리는 벽의 위로 면보다 높이 적히기도 해 면에 든 만큼만 센다(108차 — 천장까지만 세운 벽의 면이 트인 것이 되어, 벽면에서 들여 그린 방이 그대로 남았다) */
 export const bare = (f: Face): boolean => f.holes.reduce((s, h) => s + (h.open ? Math.abs(areaOf(clip(h.ring, [[-1e6, f.z[0]], [1e6, f.z[0]], [1e6, f.z[1]], [-1e6, f.z[1]]]))) : 0), 0) > f.area / 2;
-/** 모아 잰다. 그만두었거나 해석이 멈췄으면 null */
-export async function lossParts(stopped: () => boolean, counted: Counted, trace?: true): Promise<LossParts | null> {
+/** 모아 잰다. glazed면 유리벽도 사이를 막는 것으로 본다(118차 — bodies의 뒤에 이어 놓은 차례다). 그만두었거나 해석이 멈췄으면 null */
+export async function lossParts(stopped: () => boolean, counted: Counted, trace?: true, glazed?: true): Promise<LossParts | null> {
   const got = await counted.shelled(stopped);
   const therm = got && (await counted.envelope(stopped));
   if (!therm || stopped()) return null;
@@ -115,7 +117,7 @@ export async function lossParts(stopped: () => boolean, counted: Counted, trace?
     rooms: own.map(({ room }) => ({ ...soup(room.shape!), offs: (around.shells.get(room.id)?.faces ?? []).flatMap((f) => (f.wall && !bare(f) ? [{ n: f.n, at: f.at, off: f.off }] : [])) })),
     skins: rows.map((i): LossSkin => ((r) => ({ P: r.P, part: r.kind.part === 'roof' || r.kind.part === 'floor' || r.kind.part === 'glass' ? r.kind.part : 'wall', level: parts.floors[r.level]?.floor.z ?? -Infinity }))(therm.rows[i]!)),
     holes: parts.holes.map((h, i) => ({ at: h.at, dir: h.dir, sides: h.sides!, w: h.w, h: h.h, outer: colds[i] !== undefined })),
-    bodies: parts.bodies,
+    bodies: glazed ? [...parts.bodies, ...parts.glasses.map((g): ThermBody => ({ kind: 'other', rank: 9, solids: g.lumps.map((l) => lump(Float64Array.from(l))) }))] : parts.bodies,
     seams: therm.found.seams,
     ...(trace ? { trace } : {}),
   }));

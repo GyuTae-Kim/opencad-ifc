@@ -71,12 +71,6 @@ export const LARGE_FILE = 300 * 1024 * 1024;
  * 그 모듈은 요소 원문을 품어 커서 쓸 때 나눠 받으므로 값만 여기 둔다. 주소로 받은 원본(메모리의 Blob)이 이보다 크면 열 때 붙잡아 두지 않는다
  */
 export const SHARE_LIMIT = 200 * 1024 * 1024;
-/**
- * 공유용 HTML 한도를 넘었을 때의 알림: 한도의 까닭(site-kit SHARE_HTML_MAX_BYTES 주석 — 받는 쪽 브라우저가 한 번에 풀어야 하고 메일·메신저로 보내기 어려운 크기)과
- * 할 일까지. 6차: 전에는 「만들 수 없습니다」만이라 왜 안 되는지·어떻게 보낼지를 알 수 없었다
- */
-export const SHARE_TOO_LARGE =
-  '200 MB보다 큰 파일은 공유용 HTML로 만들 수 없습니다(받는 사람의 브라우저가 파일 전체를 한 번에 풀어야 하고 메일·메신저로 보내기도 어렵습니다). 원본 파일을 그대로 보내 주세요.';
 /** 3D 보기 없이 층 「평면」을 눌렀을 때(11차 — 전에는 칩이 눌리고 그 층만 격리됐지만 자르는 것은 없었다) */
 export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 없습니다(WebGL2가 필요합니다).';
 /**
@@ -1958,9 +1952,10 @@ export class IfcApp {
     } catch (e) {
       if (model !== this.model) return;
       const code = (e as { name?: string; code?: string } | null)?.name === 'ShareHtmlError' ? (e as { code: string }).code : '';
-      if (code === 'empty') this.notify('error', '빈 파일은 공유용 HTML로 만들 수 없습니다.');
-      else if (code === 'too-large') this.notify('error', SHARE_TOO_LARGE);
-      else this.notify('error', () => saveErrorText(e));
+      if (code === 'empty' || code === 'too-large') {
+        const said = await import('./hints');
+        this.notify('error', code === 'empty' ? said.SHARE_EMPTY : said.SHARE_TOO_LARGE);
+      } else this.notify('error', () => saveErrorText(e));
     }
   }
 
@@ -2037,6 +2032,7 @@ export class IfcApp {
           board('열관류율 표 저장(PDF·DXF·CSV)', 'therm'),
           board('결로 보기(PDF·DXF·CSV·XLSX)', 'dews'),
           board('방마다의 결로 보기(PDF·DXF·CSV·XLSX)', 'roomdews'),
+          board('방과 방 사이의 소리(PDF·DXF·CSV·XLSX)', 'sounds'),
           board('물매와 고이는 자리(PDF·DXF·CSV·XLSX)', 'rains'),
           board('떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)', 'falls'),
           board('바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)', 'wheels'),
@@ -2340,7 +2336,7 @@ export class IfcApp {
     const part = await import('./modelsave').catch(() => null);
     if (!part) return void this.notify('error', '3D 모델 저장 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
     if (b !== this.builder) return;
-    if (this.client.openReq) return void this.notify('warn', '형상을 다 만든 뒤에 3D 모델로 저장할 수 있습니다.');
+    if (this.client.openReq) return void this.notify('warn', part.EARLY);
     part.modelDialog({
       sources: [part.firstSource(this.docName ?? 'model', tree, b, this.vis, this.client), ...(this.overlay?.sheets() ?? [])],
       shift: d.shift,

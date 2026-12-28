@@ -366,8 +366,8 @@ export interface Measuring {
 
 /** 파일에 적힌 방화의 값(106차 — src/ifc/model/fire.ts) */
 export interface FireFacts {
-  /** rating은 적힌 등급의 글, line은 방화구획으로 쓰는 것인지(Compartmentation), damper는 방화 댐퍼, stop은 이름이 관통부의 채움인 것 */
-  said: { id: ExpressId; rating?: string; line?: boolean; damper?: true; stop?: true }[];
+  /** rating은 적힌 등급의 글, sound는 소리를 막는 값의 글(AcousticRating — 118차), line은 방화구획으로 쓰는 것인지(Compartmentation), damper는 방화 댐퍼, stop은 이름이 관통부의 채움인 것 */
+  said: { id: ExpressId; rating?: string; sound?: string; line?: boolean; damper?: true; stop?: true }[];
   /** 벽에 뚫고 아무것도 끼우지 않은 개구부(host는 그 벽)와, 등급이나 보호한 것이라고 적힌 그 밖의 개구부(host가 0). points는 장면 좌표 m */
   holes: { id: ExpressId; host: ExpressId; rating?: string; guard?: boolean; points: number[] }[];
   /** 방화구획이라고 적힌 존(IfcZone — 107차)과 공간 구역(IfcSpatialZone — 108차)의 이름과 거기 든 방들. 방 하나는 한 번만 나온다 */

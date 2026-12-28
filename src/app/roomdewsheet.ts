@@ -8,7 +8,6 @@
  * - 단위는 파일의 단위와 상관없이 m² · °C · g/m²다(결로 보기와 같다)
  */
 import type { ExpressId, ModelIndexData } from '../contracts';
-import { loopArea } from './beyond';
 import { DIM } from './chains';
 import { plaque } from './climbmarks';
 import { airText } from './dewbook';
@@ -17,14 +16,15 @@ import { dewPoint, satOf } from './dewgauge';
 import { layerName, layersText, LACK_WORDS, MONTHS, monthsText, sectionArt } from './dewsheet';
 import { fmtCount, fmtNum } from './format';
 import type { JoineryFloor } from './joinery';
-import { layCells, widthFor, wrapped, type Cell, type Room } from './joinerysheet';
+import { layCells, widthFor, type Cell, type Room } from './joinerysheet';
 import { kindCell, type KindCell } from './kindcell';
 import type { LossPlace } from './lossgauge';
 import { loopsIn } from './planarea';
 import type { Paced, PlanCut, PlanLine } from './plancut';
 import { strokesIn } from './progsheet';
 import type { RoomDewFound, RoomLack, RoomPart, RoomSide, RoomWhy } from './roomdewjobs';
-import { type Lettering, seat } from './roomtext';
+import { roomLabels } from './roomlabels';
+import type { Lettering } from './roomtext';
 import { uiText } from './screen';
 import { boxOf, type Box } from './shelf';
 import { FILM_WORDS, type Film, SEAM_WORDS } from './thermbook';
@@ -237,7 +237,7 @@ export class RoomDewBoard {
     const words = (Object.keys(WORDS) as (keyof typeof WORDS)[]).filter((k) => sides.some((s) => s.part === 'wall' && (k === 'face' ? faceOfSide(s) === 'wet' : k === 'core' ? coreOf(s) === 'wet' : faceOfSide(s) === 'blind' || coreOf(s) === 'blind')));
     const wide = words.reduce((m, k) => Math.max(m, (2.8 + pen.wide(uiText(WORDS[k]))) * t), x1 - x0 + 2 * pad);
     const at = floor?.z ?? 0;
-    const { said, apart } = this.names(own, sides, pen);
+    const { said, apart } = roomLabels(own.map((i) => ({ segs: rooms[i]!.segs, lines: this.lines(i, sides) })), pen);
     return kindCell({
       id, layer: LAYER, plate: (...p) => plaque(...p), heads: [], lines: [], rows: apart, count: uiText(`맺히는 방 ${fmtCount(new Set(sides.filter((s) => faceOfSide(s) === 'wet' || coreOf(s) === 'wet').map((s) => s.room)).size)}개`), mark: `${floor?.name ?? uiText('층 없음')} ${uiText('결로 평면')}`,
       art: {
@@ -284,28 +284,10 @@ export class RoomDewBoard {
       },
     }, pen);
   }
-  /** 평면의 방마다 적을 글과 그 자리. 방 안에 들지 않는 것은 번호이고, 그 글은 그림 밑에 놓는다(apart) */
-  private names(own: readonly number[], sides: readonly RoomSide[], pen: Lettering): { said: { lines: string[]; x: number; y: number; no?: true }[]; apart: string[] } {
-    const t = DIM * pen.size;
-    const apart: string[] = [];
-    const said = own.map((i): { lines: string[]; x: number; y: number; no?: true } => {
-      const { segs } = this.found.parts.rooms[i]!;
-      const [a, b, c, d] = boxOf(segs);
-      const at: [number, number] = [(a + c) / 2, (b + d) / 2];
-      const flat = sides.filter((s) => s.room === i && s.part !== 'wall').flatMap((s) => [...(faceOfSide(s) === 'wet' ? [`${this.part(s)} ${uiText('겉')}`] : []), ...(coreOf(s) === 'wet' ? [`${this.part(s)} ${uiText('켜 속')}`] : [])]);
-      const whole = [this.room(i), ...[...new Set(flat)].map((v) => `${v}: ${uiText('맺힘')}`)];
-      const region = loopsIn(segs).sort((p, q) => Math.abs(loopArea(q)) - Math.abs(loopArea(p)));
-      for (const most of [Infinity, 0.95, 0.75, 0.55]) {
-        const lines = most === Infinity ? whole : whole.flatMap((v) => wrapped(v, ((c - a) * most) / t, pen.wide));
-        const spot = region.length ? seat(region, lines.reduce((m, v) => Math.max(m, pen.wide(v)), 0) * t, lines.length * 1.6 * t, at) : null;
-        if (spot) return { lines, x: spot[0], y: spot[1] };
-      }
-      const no = String(apart.length + 1);
-      apart.push(`${no} — ${whole.join(' · ')}`);
-      const spot = region.length ? seat(region, pen.wide(no) * t, t, at) : null;
-      return { lines: [no], x: spot?.[0] ?? at[0], y: spot?.[1] ?? at[1], no: true };
-    });
-    return { said, apart };
+  /** 평면의 방마다 적을 글: 이름과, 천장 · 바닥 · 이음에 맺히는 것 */
+  private lines(i: number, sides: readonly RoomSide[]): string[] {
+    const flat = sides.filter((s) => s.room === i && s.part !== 'wall').flatMap((s) => [...(faceOfSide(s) === 'wet' ? [`${this.part(s)} ${uiText('겉')}`] : []), ...(coreOf(s) === 'wet' ? [`${this.part(s)} ${uiText('켜 속')}`] : [])]);
+    return [this.room(i), ...[...new Set(flat)].map((v) => `${v}: ${uiText('맺힘')}`)];
   }
   width(pen: Lettering): number {
     return widthFor(this.cells(pen, { w: Infinity, h: Infinity }), pen);
