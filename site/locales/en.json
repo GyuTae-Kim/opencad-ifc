@@ -5211,6 +5211,7 @@
   "도는 자리의 몸 길이": "Body length at a turn",
   "들어가는 문의 밖에 몸을 놓을 자리가 없음": "no place for the body outside the entrance door",
   "방에 몸을 놓을 자리가 없음": "no place for the body in the room",
+  "고른 엘리베이터의 칸에 몸이 다 들지 않음": "the body does not fully fit in the chosen lift car",
   "여기를 지나는 몸의 길이는 적어도": "a body gets through here up to a length of at least",
   "폭만큼의 네모도 지나지 못함": "not even a square of this width gets through",
   "고친 뒤에 몸의 길이로 다시 봐야 함": "check again for the body length once fixed",

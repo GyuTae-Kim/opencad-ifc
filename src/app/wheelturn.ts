@@ -11,7 +11,7 @@
 import { patchesOf } from './areagauge';
 import { hullOf } from './ductgauge';
 import { Print } from './firegauge';
-import { type Cover, loopsIn, Mass, outlineOf, segsOf, type Loops, type Segs } from './planarea';
+import { areaOf, type Cover, loopsIn, Mass, outlineOf, segsOf, type Loops, type Segs } from './planarea';
 import type { Paced } from './plancut';
 import { boxOf, meets, Near, type Box } from './shelf';
 import { all } from './walksolve';
@@ -22,7 +22,7 @@ export type P2 = [number, number];
 const HAIR = 5e-4;
 const BESIDE = 0.2;
 /** 긴 복도를 나눠 보는 토막의 크기(m). 이웃한 토막은 몸의 대각선만큼 겹쳐, 도는 데 하나는 늘 어느 토막에 다 든다 */
-const PART = 6;
+const PART = 9;
 /** 처음에 나누는 각의 조각과 가장 잘게 나눈 것(반 바퀴에서) */
 const FIRST = 12;
 const LEAST = Math.PI / 768;
@@ -445,7 +445,10 @@ function leansOf(paths: readonly (readonly number[])[]): number[] {
   return list.sort((a, b) => b.long - a.long).slice(0, 6).map((x) => x.t);
 }
 
-export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite, wide: number, long: number): Paced<TurnFound | null> {
+/** 좁은 데마다의 답: 모르는 여닫이를 막힌 것으로 보고 다시 셈할 때, 그 문이 곁에 없는 데는 그대로 쓴다(118차) */
+export type TurnMemo = Map<string, Web>;
+
+export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite, wide: number, long: number, memo: TurnMemo = new Map()): Paced<TurnFound | null> {
   const round = Math.hypot(long, wide);
   const rho = (round - wide) / 2 + 0.02;
   const spins: { sheet: number; area: Area; mass: Mass }[] = [];
@@ -455,19 +458,33 @@ export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite,
     const got = yield* outlineOf([a, b], (has) => has(0) && has(1));
     return got && areasIn(got);
   };
-  /** 긴 데를 겹치게 나눈 토막들 */
+  /**
+   * 긴 데를 겹치게 나눈 토막들. 자르는 줄이 가장 짧은 데(복도를 가로지르는 쪽)에서 둘로 나누기를 되풀이한다: 겹친 데는 두 번 셈하므로, 겹친 데가 넓으면 나누지 않는다.
+   * 전에는(117차) 바둑판으로 나눠, 복도를 따라 난 줄에서 긴 복도가 통째로 두 토막에 들었다
+   */
   const pieces = function* (area: Area): Paced<Area[]> {
-    const [x0, y0, x1, y1] = area.print.box;
+    const { box } = area.print;
     const size = Math.max(PART, 2 * round);
-    const [cols, rows] = [x1 - x0, y1 - y0].map((v) => Math.max(1, Math.round(v / size))) as [number, number];
-    if (cols * rows === 1) return [area];
+    const pad = round / 2 + 0.05;
+    const full = areaOf(area.print.segs);
+    let best: { k: 0 | 1; at: number; long: number } | null = null;
+    for (const k of [0, 1] as const) {
+      const [from, to] = [box[k], box[k + 2]!];
+      if (to - from < 1.5 * size) continue;
+      for (let n = 0; n <= 10; n++) {
+        const at = from + (to - from) * 0.5 + ((to - from) / 2 - 0.75 * size) * (n / 10) * (n % 2 ? 1 : -1);
+        const long = [-pad / 2, 0, pad / 2].reduce((m, d) => m + area.print.along(k ? [0, at + d] : [at + d, 0], k ? [1, 0] : [0, 1]).reduce((v, [p, q]) => v + q - p, 0) / 3, 0);
+        if (!best || long < best.long * 0.98) best = { k, at, long };
+      }
+    }
+    if (!best || best.long * 2 * pad > 0.35 * full) return [area];
     const out: Area[] = [];
-    const [w, h, pad] = [(x1 - x0) / cols, (y1 - y0) / rows, round / 2 + 0.05];
-    for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
-      const [a, b, d, e] = [x0 + c * w - pad, y0 + r * h - pad, x0 + (c + 1) * w + pad, y0 + (r + 1) * h + pad];
-      const met = yield* both(area.print.segs, segsOf([a, b, d, b, d, e, a, e]));
+    const [x0, y0, x1, y1] = grown(box, 1);
+    for (const [a, z] of [[-Infinity, best.at + pad], [best.at - pad, Infinity]] as const) {
+      const [b, c, d, e] = best.k ? [x0, Math.max(y0, a), x1, Math.min(y1, z)] : [Math.max(x0, a), y0, Math.min(x1, z), y1];
+      const met = yield* both(area.print.segs, segsOf([b, c, d, c, d, e, b, e]));
       if (!met) return [area];
-      out.push(...met);
+      for (const m of met) out.push(...(yield* pieces(m)));
     }
     return out;
   };
@@ -545,8 +562,12 @@ export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite,
   const webs: Web[] = [];
   const [p, q] = [long / 2 - HAIR, wide / 2 - HAIR];
   for (const z of zones) {
-    const got = yield* new Study(z, p, q).solve();
+    // 끝은 번호가 아니라 갈래와 자리로: 평면이 같은 층은 한 번만 셈한다
+    const key = [z.area.print.segs, ...z.walls, ...z.doors.flatMap((d) => [d.hole, ...d.leaves.flatMap((l) => [[], l])]), z.exact, [z.base, p, q], ...z.ends.flatMap((e) => [[+(e.spin !== undefined), +(e.seam !== undefined), ...(e.line ? [...e.line.from.flat(), ...e.line.u, e.line.long] : [])], ...(e.areas ?? []).map((a) => a.print.segs)])].map((l) => l.join()).join(';');
+    const was = memo.get(key);
+    const got = was ? { web: was } : yield* new Study(z, p, q).solve();
     if (!got) return null;
+    memo.set(key, got.web);
     webs.push(got.web);
   }
 

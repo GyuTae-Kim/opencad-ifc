@@ -26,7 +26,7 @@ import { boxOf, Seats, type Box } from './shelf';
 import { printOf } from './walkjobs';
 import { necksIn, Sight } from './walkmath';
 import { slab } from './walksolve';
-import { gaugeTurns, go, inset, pointIn, type TurnDoor } from './wheelturn';
+import { gaugeTurns, go, inset, pointIn, type TurnDoor, type TurnMemo } from './wheelturn';
 
 export type P2 = [number, number];
 export type P3 = [number, number, number];
@@ -109,7 +109,7 @@ export interface WheelRule {
 
 export type WheelState = 'yes' | 'door' | 'no' | 'unknown';
 /** 모르는 까닭: 바닥이 그려지지 않음 · 형상이 없는 벽이 있음 · 문이 어느 쪽으로 열리는지 모름 · 도형을 셈하지 못함 */
-export type WheelWhy = 'floor' | 'blind' | 'swing' | 'math' | /** 이어진 데가 없음: 다른 층이거나 문이 없음 */ 'apart' | /** 들어가는 문의 밖에 긴 몸을 놓을 자리가 없음 */ 'start' | /** 방에 긴 몸을 놓을 자리가 없음 */ 'fit';
+export type WheelWhy = 'floor' | 'blind' | 'swing' | 'math' | /** 이어진 데가 없음: 다른 층이거나 문이 없음 */ 'apart' | /** 들어가는 문의 밖에 긴 몸을 놓을 자리가 없음 */ 'start' | /** 방에 긴 몸을 놓을 자리가 없음 */ 'fit' | /** 고른 엘리베이터의 칸에 몸이 다 들지 않음(118차) */ 'cabin';
 /** 막는 것: 문의 폭 · 문의 밑틀 · 회전문 · 바닥의 턱 · 좁은 데 · 경사로의 물매 · 경사로의 폭 · 문 옆의 자리 · 긴 몸이 돌지 못하는 모퉁이(has는 지날 수 있는 가장 긴 몸) */
 export type BarKind = 'door' | 'sill' | 'spin' | 'step' | 'neck' | 'slope' | 'ramp' | 'beside' | 'corner';
 export interface WheelBar {
@@ -297,17 +297,18 @@ export function* gaugeWheels(world: WheelWorld, rule: WheelRule, cache: WheelCac
     doors: world.doors.map((d) => ({ ...d, c: [d.c[0] - o[0], d.c[1] - o[1]] as P2 })),
     rooms: world.rooms.map((r) => ({ ...r, segs: off(r.segs) })),
   };
-  let got: (WheelSolved & { doubt: boolean }) | null = yield* solved(local, rule, cache, false);
+  const turns: TurnMemo = new Map();
+  let got: (WheelSolved & { doubt: boolean }) | null = yield* solved(local, rule, cache, false, turns);
   // 어느 쪽으로 열리는지 모르는 문이 답을 가르면: 막힌 것으로 본 답과 견줘, 갈리는 방은 모르는 것이다
   if (got?.doubt) {
-    const hard = yield* solved(local, rule, cache, true);
+    const hard = yield* solved(local, rule, cache, true, turns);
     if (!hard) return null;
     got = { ...got, rooms: got.rooms.map((r, i) => ((h) => (h.state === r.state || r.state === 'no' || r.state === 'unknown' ? r : { room: r.room, state: 'unknown' as const, why: 'swing' as const, bars: [], other: 0 }))(hard.rooms[i]!)) };
   }
   return got && { ...got, bars: got.bars.map((b) => ({ ...b, line: b.line.map(([x, y, z]) => [x + o[0], y + o[1], z]) as [P3, P3] })), floors: got.floors.map((f) => ({ ...f, reach: off(f.reach, 1), solid: off(f.solid, 1) })), leaves: got.leaves.map((l) => ({ ...l, line: l.line.map(([x, y, z]) => [x + o[0], y + o[1], z]) as [P3, P3] })) };
 }
 
-function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리로 */ off(segs: Segs): Segs }, rule: WheelRule, cache: WheelCache, hard: boolean): Paced<(WheelSolved & { doubt: boolean }) | null> {
+function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리로 */ off(segs: Segs): Segs }, rule: WheelRule, cache: WheelCache, hard: boolean, memo: TurnMemo): Paced<(WheelSolved & { doubt: boolean }) | null> {
   const { wide, step } = rule;
   /** 몸의 길이와 대각선. 길이가 없으면 0 */
   const long = rule.long === undefined ? 0 : Math.max(rule.long, wide);
@@ -659,6 +660,8 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
     o: P2;
     u: P2;
     span: P2;
+    /** 타고 건너는 엘리베이터 */
+    lift?: ExpressId;
   }
   const next: Way[][] = spots.map(() => []);
   const link = (a: number, b: number, here: Omit<Way, 'to'>, there: Omit<Way, 'to'>): void => void (next[a]!.push({ to: b, ...here }), next[b]!.push({ to: a, ...there }));
@@ -691,7 +694,7 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
     const stops = own.map((i) => decks[i]!);
     if (core.length) fits.add(id);
     if (stops.filter((l) => l.length).length < 2) small.push(id);
-    stops.flat().forEach((x, i, l) => i && link(l[0]!.s, x.s, ...([l[0]!, x].map(({ q }) => ({ o: q, u: [1, 0] as P2, span: [-0.01, 0.01] as P2 })) as [Omit<Way, 'to'>, Omit<Way, 'to'>])));
+    stops.flat().forEach((x, i, l) => i && link(l[0]!.s, x.s, ...([l[0]!, x].map(({ q }) => ({ o: q, u: [1, 0] as P2, span: [-0.01, 0.01] as P2, lift: id })) as [Omit<Way, 'to'>, Omit<Way, 'to'>])));
   }
 
   /** 도형이 방과 겹친 데의 넓이와 안쪽 점. 높이가 그 방의 바닥이 아니면 없다 */
@@ -934,6 +937,8 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
       join(p, q, [bar({ kind: 'step', line: ends, has: top, need: step, id: faces[faces[s.i]!.at(mid) > faces[s.j]!.at(mid) ? s.i : s.j]!.id }), ...(!g && long < wide - 2 * HAIR ? [bar({ kind: 'neck', line: ends, has: long, need: wide })] : [])]);
     }
   }
+  /** 칸에 원이 들지 않는 엘리베이터마다 서는 조각들 */
+  const cramped: number[][] = [];
   for (const [k, { id }] of world.lifts.entries()) {
     if (!riding.has(id)) continue;
     const own = cabins.flatMap((c) => {
@@ -944,6 +949,7 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
       return sheet < 0 ? [] : ((p) => (p < 0 ? [] : [p]))(pieceAt(sheet, mid));
     });
     if (fits.has(id)) own.forEach((p, i) => i && p !== own[0] && join(own[0]!, p, []));
+    else cramped.push(own);
   }
   // 원이 설 데가 없는 조각의 양쪽이 같은 데면 하나다: 나란한 벽 사이의 두 끝, 문턱의 돌의 오르는 쪽과 내리는 쪽
   const roomy = new Set(spots.map((s) => pieceAt(s.sheet, s.at)));
@@ -1043,6 +1049,16 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
         else queue[d]!.push(to);
       }
     }
+
+  // 칸이 작은 엘리베이터를 탈 수 있다면 닿는 조각들: 거기에만 있는 방은 이어진 데가 없는 것이 아니라 칸이 작은 것이다(118차)
+  const aboard = new Set<number>();
+  for (let more = cramped; more.length; ) {
+    const [now, rest] = [true, false].map((v) => more.filter((l) => l.some((p) => aboard.has(p) || Number.isFinite(dist[p]!)) === v)) as [number[][], number[][]];
+    const line = now.flat().filter((p) => !Number.isFinite(dist[p]!));
+    for (let p = line.pop(); p !== undefined; p = line.pop()) if (!aboard.has(p)) (aboard.add(p), line.push(...ways[p]!.map((w) => w.to)));
+    if (!now.length) break;
+    more = rest;
+  }
 
   /** 이 조각들까지 가려면 고칠 것들. 이어진 데가 없으면 거짓 */
   const blame = (own: WheelSeen, goals: readonly { p: number; area: number }[]): boolean => {
@@ -1164,7 +1180,7 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
         const met = yield* meeting(pieces[p]!.segs, pieces[p]!.sheet, room);
         if (met && met.area > 0.02) goals.push({ p, area: met.area });
       }
-      if (!blame(own, goals)) own.why = 'apart';
+      if (!blame(own, goals)) own.why = goals.some((g) => aboard.has(g.p)) ? 'cabin' : 'apart';
     }
   }
 
@@ -1227,10 +1243,14 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
       sheets: sheets.map((s, k) => ({ whole: s.whole, doors: doors[k]!, core: spots.reduce<Segs>((l, x, i) => (known[i] && x.sheet === k ? (pour(l, [...x.segs.segs]), l) : l), []) })),
       joints: joints.flatMap((s) => (sheetOf[s.i]! < sheetOf[s.j]! ? [{ a: sheetOf[s.i]!, b: sheetOf[s.j]!, at: s.a, u: s.u, n: s.n, long: s.long, far: FARS }] : [])),
       cabins: stops, starts: pits, goals,
-    }, wide, long) : { goals: [], corners: [], shut: [], small: [] };
+    }, wide, long, memo) : { goals: [], corners: [], shut: [], small: [] };
     for (const k of got?.small ?? []) if (!small.includes(world.lifts[k]!.id)) small.push(world.lifts[k]!.id);
     for (const k of got?.shut ?? []) if (!shut.includes(pits[k]!.id)) shut.push(pits[k]!.id);
     const stuck = !!got && got.shut.length === pits.length;
+    // 긴 몸이 들지 않는 엘리베이터를 빼고 가 본 자리들: 거기 없는 방은 칸이 작아 못 가는 것이다(118차)
+    const tight = new Set((got?.small ?? []).map((k) => world.lifts[k]!.id));
+    const still = new Set(firsts.map((f) => f.k));
+    if (tight.size) for (const k of still) for (const w of next[k]!) if (known[w.to] && !(w.lift !== undefined && tight.has(w.lift))) still.add(w.to);
     const turned = (got?.corners ?? []).map(({ sheet, line, has }) => bar({ kind: 'corner', line: line.map((p) => [p[0], p[1], ((z) => z[2])(lift(sheet, [(line[0][0] + line[1][0]) / 2, (line[0][1] + line[1][1]) / 2]))]) as [P3, P3], has, need: long }));
     places.forEach((i, k) => {
       const own = seen[i]!;
@@ -1239,7 +1259,7 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
       else if (!goal.enter || (!goal.turn && own.state !== 'door')) {
         const bars_ = goal.via.map((c) => turned[c]!);
         if (!goal.enter) barredRooms.push(world.rooms[i]!);
-        seen[i] = { room: i, state: goal.enter ? 'door' : 'no', bars: [...new Set(bars_)], other: 0, ...(goal.enter || bars_.length ? {} : { why: stuck ? ('start' as const) : goal.none ? ('fit' as const) : ('apart' as const) }) };
+        seen[i] = { room: i, state: goal.enter ? 'door' : 'no', bars: [...new Set(bars_)], other: 0, ...(goal.enter || bars_.length ? {} : { why: stuck ? 'start' : goal.none ? 'fit' : tight.size && !homes[i]!.some((s) => still.has(s)) ? 'cabin' : 'apart' }) };
       }
     });
   }

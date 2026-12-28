@@ -28,7 +28,7 @@ import type { WheelRoomIn, WheelsFound } from './wheeljobs';
 const LAYER = 'IfcSpace';
 export const BAR_WORDS: Readonly<Record<BarKind, string>> = { door: '문의 폭', sill: '문의 밑틀', spin: '회전문', step: '바닥의 턱', neck: '좁은 자리', slope: '경사로의 물매', ramp: '경사로의 폭', beside: '문 옆의 자리', corner: '도는 자리의 몸 길이' };
 export const STATE_WORDS: Readonly<Record<WheelState, string>> = { yes: '갈 수 있음', door: '문까지만', no: '갈 수 없음', unknown: '모름' };
-export const WHY_WORDS: Readonly<Record<WheelWhy, string>> = { floor: '바닥이 그려지지 않음', blind: '이 층에 형상이 없는 벽이나 기둥이 있음', swing: '문이 어느 쪽으로 열리는지 적히지 않음', math: '도형을 셈하지 못함', apart: '이어진 데가 없음(경사로도 고른 엘리베이터도 문도 없음)', start: '들어가는 문의 밖에 몸을 놓을 자리가 없음', fit: '방에 몸을 놓을 자리가 없음' };
+export const WHY_WORDS: Readonly<Record<WheelWhy, string>> = { floor: '바닥이 그려지지 않음', blind: '이 층에 형상이 없는 벽이나 기둥이 있음', swing: '문이 어느 쪽으로 열리는지 적히지 않음', math: '도형을 셈하지 못함', apart: '이어진 데가 없음(경사로도 고른 엘리베이터도 문도 없음)', start: '들어가는 문의 밖에 몸을 놓을 자리가 없음', fit: '방에 몸을 놓을 자리가 없음', cabin: '고른 엘리베이터의 칸에 몸이 다 들지 않음' };
 const ORDER: readonly WheelState[] = ['no', 'door', 'unknown', 'yes'];
 
 export interface BarLine {
