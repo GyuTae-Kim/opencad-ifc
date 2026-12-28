@@ -544,8 +544,14 @@ export async function coursesOf(site: CourseSite, set: CourseSet, stopped: () =>
             const beds = yield* bedsOf(face, block!);
             const start = yield* seek(beds ? (side) => {
               const { all: [, bottom, , top], from: end, pitch, rise, shift } = coursesIn(face, block!, side);
+              // 시작하는 끝의 귀를 넘겨준 켜는 상대의 면에서 줄눈만큼 떨어진 데가 끝이다
+              const corners = face.zones.filter((z) => z.at === (side ? 'right' : 'left') && typeof z.own === 'number');
               const list: Bed[] = [];
-              for (let k = 0; bottom + k * rise < top - 5e-4; k++) list.push({ segs: beds.beds[k % 2]!, y: bottom + k * rise, shift: shift(k) });
+              for (let k = 0; bottom + k * rise < top - 5e-4; k++) {
+                const y = bottom + k * rise;
+                const lost = corners.find((z) => z.own !== k % 2 && z.lo < y + block!.h && z.hi > y);
+                list.push({ segs: beds.beds[k % 2]!, y, shift: shift(k), ...(lost ? { lead: (side ? end - lost.a : lost.b - end) + block!.joint } : {}) });
+              }
               return { beds: list, grid: { w: block!.w, h: block!.h, pitch, from: end, right: side } };
             } : null);
             const laid = beds && (yield* blocksOn(face, block!, start.right, start.off, beds));

@@ -561,8 +561,8 @@ export function* gaugeFalls(world: FallWorld, rule: FallRule): Paced<FallSolved 
     const holes: { from: number; to: number; d: number; sill?: number }[] = patchesOf(loopsIn(free)).flatMap(({ loops }) => {
       const b = boxOf(loops[0]!);
       const size = Math.min(b[2] - b[0], b[3] - b[1]);
-      // 창이 낸 구멍이면 창이다: 밑벽의 높이를 적는다
-      if (size > CLOSE && glass.length > 0 && filled.has((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)) return [{ from: b[0], to: b[2], d: size, sill: b[1] }];
+      // 창이 낸 구멍이면 창이다: 밑벽의 높이를 적는다. 붙박이 창짝 곁의 좁은 여는 창짝도(119차)
+      if (size > Math.min(CLOSE, ball + 5e-4) && glass.length > 0 && filled.has((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)) return [{ from: b[0], to: b[2], d: size, sill: b[1] }];
       const d = size > ball ? widest(loops) : 0;
       return d > ball + 5e-4 ? [{ from: b[0], to: b[2], d }] : [];
     }).sort((p, q) => p.from - q.from);

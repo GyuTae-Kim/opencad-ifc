@@ -777,6 +777,21 @@ it('나가는 길을 창에서 셈하고, 한계와 나가는 문을 고르면 �
   expect([field('한 길로 보는 폭').value, field('한 길로 보는 폭').placeholder, told().includes('방 1개는 나가는 데가 하나뿐입니다.')]).toEqual(['', '3000', true]);
   await put('거리 최대', '8');
   await until(() => told().includes('방 1개가 넣은 한계를 넘었습니다.') && rows()[0]!.endsWith('한계를 넘음') && !primary().disabled);
+  // 방의 사람 수와 한 사람에 드는 폭(119차): 42.56 m²에 1 m²씩이면 43명이고 25 mm씩이면 1075가 있어야 한다. 넘은 방과 모자란 문을 이슈로 보낸다
+  const people = document.querySelector<HTMLTextAreaElement>('.sheet-dlg textarea')!;
+  const count = (v: string): void => void ((people.value = v), people.dispatchEvent(new Event('change')));
+  const status = (): string => document.querySelector('.sheet-dlg [role="status"].note')!.textContent!;
+  count('거실 | 0');
+  expect([status(), people.getAttribute('aria-invalid')]).toEqual(['읽지 못한 줄 1: 수로 넣어 주세요', 'true']);
+  count('거실 | 1');
+  await put('한 사람에 드는 문의 폭', '25');
+  await until(() => told().includes('나가는 데 1곳은 거기로 나가는 사람 수에 견줘 폭이 모자랍니다.') && !primary().disabled);
+  [...document.querySelectorAll<HTMLButtonElement>('.sheet-dlg button')].find((b) => b.textContent === '이슈로 보내기')!.click();
+  await until(() => status().startsWith('2건을 새 이슈로 적었습니다.'));
+  expect(document.querySelector('.sheet-dlg [role="status"].note')!.closest('details')).toBeNull();
+  count('');
+  await put('한 사람에 드는 문의 폭', '');
+  await until(() => !told().includes('폭이 모자랍니다') && !primary().disabled);
   // 문을 끄면 나갈 데가 없다
   const gate = (): HTMLInputElement => [...document.querySelectorAll('.sheet-dlg .leaf-list label.inline')].find((l) => l.textContent!.startsWith('나감 1 (D1 1층)'))!.querySelector('input')!;
   expect(gate().checked).toBe(true);

@@ -2,7 +2,7 @@
  * 좁은 조각이 남지 않는 시작 자리 찾기(110차 벽 나눔도, 순수 — DOM 없음). 놓는 셈은 coursegauge.ts, 벽을 모으는 것은 coursejobs.ts.
  *
  * - 끝에서 온 장으로 시작했을 때 넣은 폭보다 좁은 조각이 있는 벽만 옮긴다: 온 장으로 시작해 되는 벽은 그대로 두는 것이 놓기 쉽다. 옮겨도 좁은 조각의 수가 줄지 않으면 옮기지 않는다
- * - 두 끝에서 첫 온 장을 한 걸음(1 mm, 피트 파일은 1/16인치)씩 한 장의 길이까지 모두 밀어 보고, 좁은 조각이 가장 적은 것, 그 가운데 자른 장이 가장 적은 것, 그 가운데 가장 적게 민 것, 그 가운데 고른 끝의 것을 쓴다. 끝에 첫 장 없이 줄눈만 남는 자리는 쓰지 않는다
+ * - 두 끝에서 첫 온 장을 한 걸음(1 mm, 피트 파일은 1/16인치)씩 한 장의 길이까지 모두 밀어 보고, 좁은 조각이 가장 적은 것, 그 가운데 자른 장이 가장 적은 것, 그 가운데 가장 적게 민 것, 그 가운데 고른 끝의 것을 쓴다. 끝에 첫 장 없이 줄눈만 남는 자리는 쓰지 않는다. 귀를 상대에게 넘겨준 켜의 끝은 상대의 면에서 줄눈만큼 떨어진 데다(lead, 119차: 거기에 또 줄눈만 남으면 두 줄눈이 이어져 2 cm로 벌어진다)
  * - 자리마다 실제로 자르지 않고 센다: 켜에 걸친 도형을 세로줄로 나눈 띠를 한 번 만들어 두고, 자리마다 장에 든 띠들을 이어 조각의 상자만 본다. 꼴이 같은 켜는 한 번만 센다. 세는 규칙(1 mm보다 좁은 것은 조각이 아니고, 모서리에서 1 mm 안은 모서리다)은 tilegauge.ts trimmed와 같다
  * - 일의 양: 걸음의 수 × 꼴이 다른 켜의 수 × 그 켜에 걸친 장의 수 × 장에 든 띠의 수
  */
@@ -15,6 +15,8 @@ export interface Bed {
   segs: Segs;
   y: number;
   shift: number;
+  /** 귀를 넘겨준 켜면 시작하는 자리에서 이 켜의 끝까지(119차) */
+  lead?: number;
 }
 /** 놓는 법: 한 장의 크기와 걸음, 시작하는 자리와 끝 */
 export interface Grid {
@@ -33,6 +35,7 @@ interface Strip {
 interface Row {
   strips: Strip[];
   shift: number;
+  lead: number;
   times: number;
 }
 
@@ -141,11 +144,11 @@ export function countOff(rows: readonly Row[], { w, h, pitch }: Grid, off: numbe
 /** 꼴이 같은 켜를 모은다. times는 같은 켜들이 거듭되는 수(두 면) */
 export function rowsOf(beds: readonly Bed[], grid: Grid): Row[] {
   const by = new Map<string, Row>();
-  for (const { segs, y, shift } of beds) {
+  for (const { segs, y, shift, lead = 0 } of beds) {
     const strips = stripsIn(segs, y, grid);
-    const key = JSON.stringify([Math.round(shift * 1e6), strips.map((t) => [t.a, t.b, ...t.spans.flat()].map((v) => Math.round(v * 1e6)))]);
+    const key = JSON.stringify([Math.round(shift * 1e6), Math.round(lead * 1e6), strips.map((t) => [t.a, t.b, ...t.spans.flat()].map((v) => Math.round(v * 1e6)))]);
     const was = by.get(key);
-    was ? was.times++ : by.set(key, { strips, shift, times: 1 });
+    was ? was.times++ : by.set(key, { strips, shift, lead, times: 1 });
   }
   return [...by.values()];
 }
@@ -166,8 +169,8 @@ export function* startFor(ends: readonly End[], least: number, step: number): Pa
     for (let i = end ? 0 : 1; i * step < grid.pitch - 1e-9; i++) {
       if (i % 64 === 0) yield;
       const off = i * step;
-      // 첫 장 없이 끝에 줄눈만 남는 자리에서는 시작하지 않는다
-      if (rows.some((r) => ((v) => v > SNAP && v <= joint + SNAP)((off + r.shift) % grid.pitch))) continue;
+      // 첫 장 없이 끝에 줄눈만 남는 자리에서는 시작하지 않는다. 1 mm보다 좁은 것은 조각이 아니므로 거기까지다
+      if (rows.some((r) => ((v) => v > SNAP && v < joint + SLIP + 1e-9)((((off + r.shift - r.lead) % grid.pitch) + grid.pitch) % grid.pitch))) continue;
       const [cut, slim] = countOff(rows, grid, off, least);
       if (slim < base && (!best || slim < best.slim || (slim === best.slim && (cut < best.cut || (cut === best.cut && off < best.off - 1e-9))))) best = { end, off, cut, slim };
     }

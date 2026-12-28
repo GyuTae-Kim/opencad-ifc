@@ -6,7 +6,7 @@
  *   각의 조각 하나에서는 그 사이의 모든 각을 덮는 볼록한 것으로 본다: 그래서 갈 수 있다는 답은 나눈 각의 사이에서도 맞다. 벽과 꼭 나란한 각은 따로 본다(꼭 맞는 문)
  * - 거꾸로 그 사이의 모든 각에 든 것으로도 보아, 두 답이 갈리는 각만 반으로 나눈다. 조각이 0.25°가 되어도 갈리면 지나지 못하는 것으로 본다: 여유가 1 cm도 안 되는 데다
  * - 여닫이가 직각까지만 열리는 것으로 보면, 문 자리에 걸친 몸은 그 문의 선 문짝에 닿지 않아야 한다. 문을 지나지 않는 몸에는 닫힌 문이다
- * - 일의 양: 좁은 데마다 각의 조각 × 그 곁의 벽의 변. 갈리지 않는 데는 처음의 열두 조각에서 끝난다
+ * - 일의 양: 좁은 데마다 각의 조각 × 그 곁의 벽의 변. 갈리지 않는 데는 처음의 열두 조각에서 끝난다. 나눠 보는 자리에는 몸이 닿는 벽과 문만 넣고, 자리만 다르고 꼴이 같은 문은 앞의 답을 옮겨 쓴다(119차)
  */
 import { patchesOf } from './areagauge';
 import { hullOf } from './ductgauge';
@@ -301,26 +301,79 @@ function runsNear(path: readonly number[], [x0, y0, x1, y1]: Box): number[][] {
   return out;
 }
 
+/** 몸의 가운데가 넓이 하나에 있을 때 닿을 수 있는 데(119차): 넓이를 몸만큼 넓힌, 좌표축과 몸의 긴 축과 짧은 축에 나란한 여덟 줄의 속. 이 밖의 벽과 문은 답에 들지 않는다 */
+type Reach = readonly (readonly [nx: number, ny: number, most: number])[];
+function reachOf({ loops }: Pick<Area, 'loops'>, s: readonly P2[], mid: number): Reach {
+  return [0, mid].flatMap((t) => [0, 1, 2, 3].map((k) => {
+    const n: P2 = [Math.cos(t + (k * Math.PI) / 2), Math.sin(t + (k * Math.PI) / 2)];
+    let most = -Infinity;
+    for (const l of loops) for (let i = 0; i < l.length; i += 2) most = Math.max(most, l[i]! * n[0] + l[i + 1]! * n[1]);
+    // 몸은 가운데에서 보아 점대칭이다: 벽에서 가운데 쪽으로 뻗는 것과 같다
+    return [...n, most + s.reduce((m, v) => Math.max(m, dot(v, n)), 0) + 1e-3] as const;
+  }));
+}
+/** 꺾은 선에서 닿는 데에 든 것만: 그 가에서 끊고 이어진 것끼리 */
+function runsIn(path: readonly number[], reach: Reach): number[][] {
+  const out: number[][] = [];
+  let open = false;
+  for (let i = 0; i + 3 < path.length; i += 2) {
+    const [ax, ay, bx, by] = [path[i]!, path[i + 1]!, path[i + 2]!, path[i + 3]!];
+    let [from, to] = [0, 1];
+    for (const [nx, ny, most] of reach) {
+      const [a, b] = [ax * nx + ay * ny - most, bx * nx + by * ny - most];
+      if (a > 0 && b > 0) to = -1;
+      else if (a > 0) from = Math.max(from, a / (a - b));
+      else if (b > 0) to = Math.min(to, a / (a - b));
+    }
+    if (to <= from) {
+      open = false;
+      continue;
+    }
+    const at = (t: number): P2 => (t === 0 ? [ax, ay] : t === 1 ? [bx, by] : [ax + (bx - ax) * t, ay + (by - ay) * t]);
+    if (open && from === 0) out.at(-1)!.push(...at(to));
+    else out.push([...at(from), ...at(to)]);
+    open = to === 1;
+  }
+  return out;
+}
+
+/**
+ * 자리만 다르고 꼴이 같은 데의 답(119차): 같은 문이 되풀이되는 복도에서 한 번만 셈한다. 열쇠는 닿는 데의 벽과 문을 그 자리에서 잰 것(0.001 mm)이고, 값은 거기서 잰 고리들이다.
+ * 반올림의 경계에 걸려 열쇠가 갈리면 한 번 더 셈할 뿐이다
+ */
+type Seen = Map<string, readonly Loops[]>;
 /** 좁은 데 하나를 어느 길이의 몸으로 보는 것 */
 class Study {
   private count = 0;
   private readonly met = new Map<number, boolean>();
-  constructor(private readonly z: Zone, private readonly p: number, private readonly q: number, private readonly least = LEAST) {}
+  constructor(private readonly z: Zone, private readonly p: number, private readonly q: number, private readonly seen: Seen, private readonly least = LEAST) {}
   /** 각 from ~ to에서 가운데가 갈 수 있는 자리들 */
   private *comps(from: number, to: number, safe: boolean, area: Area = this.z.area): Paced<Comp[] | null> {
     const { z } = this;
     const s = (safe ? swept : kept)(this.p, this.q, from, to);
     const band: Segs = [];
-    const [x0, y0, x1, y1] = area.print.box;
-    const [w, h] = [s.reduce((m, v) => Math.max(m, v[0]), 0), s.reduce((m, v) => Math.max(m, v[1]), 0)];
-    const walls = z.walls.flatMap((path) => runsNear(path, [x0 - w, y0 - h, x1 + w, y1 + h]));
+    const reach = reachOf(area, s, (from + to) / 2);
+    const walls = z.walls.flatMap((path) => runsIn(path, reach));
     for (const path of walls) swung(path, s, band);
     const groups = [area.print.segs, band];
-    const gates = z.doors.map((d) => [d.hole, ...d.leaves].map((l) => groups.push(summed(l, s)) - 1));
+    const near = z.doors.filter(({ hole }) => reach.every(([nx, ny, most]) => {
+      for (let i = 0; i < hole.length; i += 2) if (hole[i]! * nx + hole[i + 1]! * ny < most) return true;
+      return false;
+    }));
+    const gates = near.map((d) => [d.hole, ...d.leaves].map((l) => groups.push(summed(l, s)) - 1));
+    const made = (areas: readonly (Area | null)[]): Comp[] => areas.flatMap((a) => (a ? [{ ...a, from, to, no: this.count++, ends: new Set(z.ends.flatMap((e, k) => (e.areas?.some((x) => overlap(a, x)) || e.turns?.some((t) => sameTurn({ from, to }, t) && overlap(a, t)) || (e.line && spansOn(a, e.line).length) ? [k] : []))) }] : []));
+    // 나눠 보는 작은 자리만: 처음의 넓은 자리는 꼴이 같은 일이 드물다
+    const [ox, oy] = area.print.box;
+    const moved = (l: readonly number[], by: 1 | -1): number[] => l.map((v, i) => v + by * (i % 2 ? oy : ox));
+    const key = area === z.area ? '' : [[from, to, +safe, this.p, this.q].map((v) => Math.round(v * 1e9)), ...[area.print.segs, ...walls, ...near.flatMap((d) => [[], d.hole, ...d.leaves])].map((l) => l.map((v, i) => Math.round((v - (i % 2 ? oy : ox)) * 1e6)))].join(';');
+    const was = key && this.seen.get(key);
+    if (was) return made(was.map((loops) => areaIn(loops.map((l) => moved(l, 1)))));
     const got = yield* outlineOf(groups, (has) => has(0) && !has(1) && !gates.some((l) => l.every(has)));
     // 셈의 끝자리만큼 스친 것은 막힌 것이 아니다: 조금 줄여 본다
     const slim = s.map(([x, y]): P2 => [x * 0.99, y * 0.99]);
-    return got && areasIn(got).filter((a) => !blocked(a.at, slim, walls)).map((a): Comp => ({ ...a, from, to, no: this.count++, ends: new Set(z.ends.flatMap((e, k) => (e.areas?.some((x) => overlap(a, x)) || e.turns?.some((t) => sameTurn({ from, to }, t) && overlap(a, t)) || (e.line && spansOn(a, e.line).length) ? [k] : []))) }));
+    const own = got && areasIn(got).filter((a) => !blocked(a.at, slim, walls));
+    if (own && key) this.seen.set(key, own.map((a) => a.loops.map((l) => moved(l, -1))));
+    return own && made(own);
   }
   private *slice(from: number, to: number): Paced<Slice | null> {
     const safe = yield* this.comps(from, to, true);
@@ -446,9 +499,13 @@ function leansOf(paths: readonly (readonly number[])[]): number[] {
 }
 
 /** 좁은 데마다의 답: 모르는 여닫이를 막힌 것으로 보고 다시 셈할 때, 그 문이 곁에 없는 데는 그대로 쓴다(118차) */
-export type TurnMemo = Map<string, Web>;
+export interface TurnMemo {
+  webs: Map<string, Web>;
+  parts: Seen;
+}
+export const turnMemo = (): TurnMemo => ({ webs: new Map(), parts: new Map() });
 
-export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite, wide: number, long: number, memo: TurnMemo = new Map()): Paced<TurnFound | null> {
+export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite, wide: number, long: number, memo: TurnMemo = turnMemo()): Paced<TurnFound | null> {
   const round = Math.hypot(long, wide);
   const rho = (round - wide) / 2 + 0.02;
   const spins: { sheet: number; area: Area; mass: Mass }[] = [];
@@ -564,10 +621,10 @@ export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite,
   for (const z of zones) {
     // 끝은 번호가 아니라 갈래와 자리로: 평면이 같은 층은 한 번만 셈한다
     const key = [z.area.print.segs, ...z.walls, ...z.doors.flatMap((d) => [d.hole, ...d.leaves.flatMap((l) => [[], l])]), z.exact, [z.base, p, q], ...z.ends.flatMap((e) => [[+(e.spin !== undefined), +(e.seam !== undefined), ...(e.line ? [...e.line.from.flat(), ...e.line.u, e.line.long] : [])], ...(e.areas ?? []).map((a) => a.print.segs)])].map((l) => l.join()).join(';');
-    const was = memo.get(key);
-    const got = was ? { web: was } : yield* new Study(z, p, q).solve();
+    const was = memo.webs.get(key);
+    const got = was ? { web: was } : yield* new Study(z, p, q, memo.parts).solve();
     if (!got) return null;
-    memo.set(key, got.web);
+    memo.webs.set(key, got.web);
     webs.push(got.web);
   }
 
@@ -686,7 +743,7 @@ export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite,
         const mineIn = (own: number): End => ({ turns: web.comps.filter((c) => ties.find(node(zone, c)) === own && over(c.print.box, box)), areas: z.ends.flatMap((e) => (e.spin !== undefined && ties.find(e.spin) === own ? e.areas! : [])) });
         const own: Zone = { ...z, area, doors: z.doors.filter((d) => over(grown(boxOf(d.hole), round / 2), area.print.box)), walls: z.walls.flatMap((l) => runsNear(l, box)), ends: [mineIn(a), mineIn(b)] };
         const passes = function* (l: number): Paced<boolean | null> {
-          const got = yield* new Study(own, l / 2 - HAIR, q, ROUGH).solve([[0], [1]]);
+          const got = yield* new Study(own, l / 2 - HAIR, q, memo.parts, ROUGH).solve([[0], [1]]);
           return got && got.ok;
         };
         let top = long;

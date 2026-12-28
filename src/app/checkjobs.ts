@@ -37,7 +37,7 @@ import { partedAt, type P2 } from './walkmath';
 
 export type V3 = [number, number, number];
 /** 값이 구간이거나 없는 까닭 */
-export type CheckWhy = 'bare' | 'side' | 'pane' | 'sash' | 'wall' | 'leaf' | 'top' | 'math' | 'broad' | 'doorless' | 'doors' | 'unwalked' | 'steps' | 'sole' | 'stuck';
+export type CheckWhy = 'bare' | 'side' | 'pane' | 'sash' | 'wall' | 'leaf' | 'top' | 'math' | 'broad' | 'doorless' | 'doors' | 'unwalked' | 'steps' | 'sole' | 'stuck' | 'ghost';
 export interface Measure {
   v?: Range;
   why: CheckWhy[];
@@ -410,12 +410,13 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
     }
     const way = walk?.first;
     const thin = way?.doors.reduce<(typeof way.doors)[number] | null>((m, d) => (!m || d.w < m.w ? d : m), null);
-    values.long = way ? { v: [way.long, way.long], why: [], gates: [way.gate], spots: [way.points.map((p, i): V3 => [...p, way.heights[i]! + 0.08])] } : none('unwalked');
+    const maybe: CheckWhy[] = walk?.maybe ? ['ghost'] : [];
+    values.long = way ? { v: [way.long, way.long], why: maybe, gates: [way.gate], spots: [way.points.map((p, i): V3 => [...p, way.heights[i]! + 0.08])] } : none('unwalked');
     // 두 길과 막다른 데와 밖까지(98차 — walkforks.ts)
     const lines = (points: readonly P2[], h: number): V3[][] => [points.map((p): V3 => [...p, h + 0.08])];
     const exact = (v: number, spots: V3[][], why: CheckWhy[] = [], mark?: string): Measure => ({ v: [v, v], why, spots, ...(mark ? { mark } : {}) });
     if (way && walk) {
-      const sole: CheckWhy[] = walk.ways === 1 ? ['sole'] : [];
+      const sole: CheckWhy[] = [...(walk.ways === 1 ? ['sole' as const] : []), ...maybe];
       const { alone = 0, dead, through = [], out } = walk;
       // 계단실은 이미 나가는 데라 두 길을 점검하지 않는다
       if (walk.ways) {

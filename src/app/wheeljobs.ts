@@ -13,10 +13,10 @@ import { LEAVES, SHIFTS } from './doorswing';
 import { soup } from './ductgauge';
 import { pacer } from './dxf';
 import type { JoineryFloor } from './joinery';
-import { drawnId, fileOf, ownId, planElements, type CutElement, type Paced } from './plancut';
+import { fileOf, ownId, planElements, type CutElement, type Paced } from './plancut';
 import { normalOf, sideOf, topsIn } from './stairtops';
 import type { TreeModel } from './tree';
-import { baseOf, doorOf } from './walkjobs';
+import { baseOf, countBare, CRAWL, doorOf } from './walkjobs';
 import { WHEEL_NEEDS, type WheelSet } from './wheelbook';
 import { gaugeWheels, type WheelBody, type WheelCache, type WheelDoor, type WheelLift, type WheelRoom, type WheelSolved, type WheelTop, type WheelWorld } from './wheelgauge';
 
@@ -160,14 +160,7 @@ export async function wheelSite(host: CutHost, stopped: () => boolean, counted: 
   };
   if (!(await pacer(() => !stopped())(gather()))) return null;
   // 형상이 없는 벽과 기둥: 제 것도 부품의 것도 없다
-  const blind = new Map<string, { floor: JoineryFloor | null; count: number }>();
-  trees.forEach((t, f) => {
-    for (let n = 0; n < t.t.ids.length; n++) {
-      if (!BLIND.test(t.className(n)) || t.subtreeIds(n).some((id) => (scene.products.get(drawnId(f, id))?.meshes.length ?? 0) > 0)) continue;
-      const floor = floorOf(drawnId(f, t.t.ids[n]!));
-      (blind.get(floor?.key ?? '') ?? blind.set(floor?.key ?? '', { floor, count: 0 }).get(floor?.key ?? '')!).count++;
-    }
-  });
+  const blind = countBare(trees, scene.products, BLIND, floorOf);
   const list: WheelRoomIn[] = [];
   const shapes: WheelRoom[] = [];
   let shapeless = 0;
@@ -199,7 +192,7 @@ export async function wheelSite(host: CutHost, stopped: () => boolean, counted: 
     const sill = sillOf(frames.get(id) ?? [], at);
     doors.push({
       id, c: at.c, u: at.u, n: at.n, half: at.half, deep: at.deep, z: at.z,
-      ...(sill === undefined ? {} : { sill }), ...(swing ? { swing } : {}), ...(slide ? { slide: true as const } : {}), ...(spin ? { spin: true as const } : {}),
+      ...(sill === undefined ? {} : { sill }), ...(swing ? { swing } : {}), ...(slide ? { slide: true as const } : {}), ...(spin ? { spin: true as const } : {}), ...((h) => (h > 0.05 && h < CRAWL ? { tall: h } : {}))(at.top - at.z),
       ...(two ? { split: split > 0 && split < 1 ? split : 0.5 } : {}), ...(operation === 'SWING_FIXED_LEFT' ? { only: 0 as const } : operation === 'SWING_FIXED_RIGHT' ? { only: 1 as const } : {}),
     });
     named.push({ id, mark: kind.mark, name: whom(id).name, floor: at.floor, outer: at.outer === true, wide: 2 * at.half });

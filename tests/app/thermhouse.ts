@@ -26,7 +26,7 @@ export interface ThermItem {
   way?: readonly [axis: 'x' | 'y' | 'z', sign: 1 | -1];
   material?: string;
   /** 창과 문: 뚫는 자리와 끼우는 것 */
-  holes?: readonly { /** NONE이면 뚫기만 한다 */ cls: 'WINDOW' | 'DOOR' | 'NONE'; ring: readonly P2[]; z: number; h: number; name?: string; u?: number; outer?: boolean; sound?: string; /** 창짝의 여는 방식(116차) */ pane?: string; /** 문의 여는 방식과, 문틀의 밑틀의 높이 */ op?: string; sill?: number }[];
+  holes?: readonly { /** NONE이면 뚫기만 한다 */ cls: 'WINDOW' | 'DOOR' | 'NONE'; ring: readonly P2[]; z: number; h: number; name?: string; u?: number; outer?: boolean; sound?: string; /** 창짝의 여는 방식(116차) */ pane?: string; /** 창짝마다의 여는 방식과 자리, 나누는 선의 자리(119차 — op는 나눈 꼴) */ panes?: readonly (readonly [way: string, at: string])[]; splits?: Readonly<Record<string, number>>; /** 문의 여는 방식과, 문틀의 밑틀의 높이 */ op?: string; sill?: number }[];
   u?: number;
   outer?: boolean;
   /** 적힌 소리를 막는 값의 글(118차 — AcousticRating) */
@@ -128,6 +128,9 @@ export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = '
       add(`IFCRELFILLSELEMENT(${id()},$,$,$,${hole},${fit})`);
       f.kids.push(fit);
       said(fit, w.cls, w);
+      const set = (name: string, props: readonly string[]): void => void add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${fit}),${add(`IFCPROPERTYSET(${id()},$,'${name}',$,(${props.map((p) => add(p))}))`)})`);
+      for (const [way, at] of w.panes ?? []) set('Pset_WindowPanelProperties', [`IFCPROPERTYENUMERATEDVALUE('OperationType',$,(IFCLABEL('${way}')),$)`, `IFCPROPERTYENUMERATEDVALUE('PanelPosition',$,(IFCLABEL('${at}')),$)`]);
+      if (w.splits) set('Pset_WindowLiningProperties', Object.entries(w.splits).map(([k, v]) => `IFCPROPERTYSINGLEVALUE('${k}',$,IFCREAL(${v.toFixed(4)}),$)`));
       if (w.pane) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${fit}),${add(`IFCPROPERTYSET(${id()},$,'Pset_WindowPanelProperties',$,(${add(`IFCPROPERTYENUMERATEDVALUE('OperationType',$,(IFCLABEL('${w.pane}')),$)`)}))`)})`);
     }
   }

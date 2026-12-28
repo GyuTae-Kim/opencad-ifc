@@ -209,6 +209,10 @@ describe('긴 몸과 문의 옆과 연 문짝(117차)', () => {
     const own = await siteOf(hall(700, 'SLIDING_TO_LEFT'));
     expect(told(boardOf(own, await solve(own)))).toEqual(['R 갈 수 없음 문의 폭 650', 'S 갈 수 없음 문의 폭 650']);
   });
+  it('높이가 1.5 m보다 낮은 문은 지나지 않고, 문의 높이를 막는 것으로 적는다(119차)', async () => {
+    const low = async (h: number): Promise<string[]> => ((own) => solve(own).then((f) => told(boardOf(own, f))))(await siteOf(hall(1000, 'SLIDING_TO_LEFT').map((i) => (i.holes ? { ...i, holes: i.holes.map((o) => (o.name === 'E' ? o : { ...o, h })) } : i))));
+    expect([await low(1400), await low(1600)]).toEqual([['R 갈 수 없음 문의 높이 1400', 'S 갈 수 없음 문의 높이 1400'], ['R 갈 수 있음', 'S 갈 수 있음']]);
+  });
 });
 
 it('문을 연 폭은 넓은 한 짝에서 뺄 값을 뺀 것이고, 붙박이 짝은 열리지 않는다. 물매는 1/12로도 읽는다', () => {

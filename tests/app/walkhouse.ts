@@ -39,6 +39,8 @@ export interface Thing {
   h?: number;
   holes?: readonly Hole[];
   pt?: string;
+  /** 형상을 적지 않는다(119차) */
+  ghost?: true;
 }
 export interface Level {
   name: string;
@@ -91,7 +93,7 @@ export function walkIfc(levels: readonly Level[], { unit = 'mm', turn = 0, at = 
     for (const b of s.things ?? []) {
       const cls = b.cls ?? 'WALL';
       const tail = cls === 'WINDOW' ? '$,$,$,$,$,$' : cls.startsWith('FURNISHING') ? '$' : `$,${b.pt ? `.${b.pt}.` : '$'}`;
-      const own_ = add(`IFC${cls}(${id()},$,$,$,$,${here()},${bodyOf(b, 2800)},${tail})`);
+      const own_ = add(`IFC${cls}(${id()},$,$,$,$,${here()},${b.ghost ? '$' : bodyOf(b, 2800)},${tail})`);
       kids.push(own_);
       for (const o of b.holes ?? []) {
         const r = ((o.turn ?? 0) * Math.PI) / 180;
