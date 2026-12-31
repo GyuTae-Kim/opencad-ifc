@@ -63,7 +63,8 @@ it('설비와 값과 나갈 문을 차례로 묻고, 모자란 여유와 떼면 
   const pick = [...dialog().querySelectorAll<HTMLElement>('label.inline')].find((l) => l.textContent!.includes('현관'))!;
   expect(pick.textContent).toContain('바깥 문 · 폭 900 mm');
   pick.querySelector('input')!.click();
-  await until(() => rows().length === 1);
+  // 줄은 셈하는 대로 먼저 나오고 요약은 다 셈한 뒤에 나온다
+  await until(() => rows().length === 1 && told().includes('여유 없이만 나가는 설비가 1개'));
   expect([rows()[0], told().includes('여유 없이만 나가는 설비가 1개')]).toEqual([expect.stringMatching(/^M1 · 1층 · 보일러 \| 여유가 모자람 \| 나가는 데 .*현관 · .*사방의 여유 20 mm · P1 문의 폭 840 mm · 드는 값 900 mm · 모자람 60 mm .*현관$/), true]);
   [...dialog().querySelectorAll<HTMLElement>('label.inline')].find((l) => l.textContent!.includes('문짝과 문틀을 떼어도 됨'))!.querySelector('input')!.click();
   await until(() => rows()[0]?.includes('하나만 떼면 됨:') === true);
