@@ -144,7 +144,7 @@ export async function spaceSite(host: CutHost, stopped: () => boolean, counted: 
   const files = [host.client as Asked, ...(over?.piercing(host.index.shift) ?? []).map((f) => f.client as unknown as Asked)];
   const lists = await Promise.all(files.map((c) => c.query<StandFact[]>({ q: 'stands' }).catch(() => null)));
   if (!lists[0] || stopped()) return null;
-  const facts = new Map(lists.flatMap((l, f) => (l ?? []).map((x) => [drawnId(f, x.id), { ...x, id: drawnId(f, x.id), ...(x.hosts ? { hosts: x.hosts.map((h) => drawnId(f, h)) } : {}) }] as const)));
+  const facts = new Map(lists.flatMap((l, f) => (l ?? []).map((x) => [drawnId(f, x.id), { ...x, id: drawnId(f, x.id), ...(x.hosts ? { hosts: x.hosts.map((h) => drawnId(f, h)) } : {}), ...(x.joins ? { joins: x.joins.map((h) => drawnId(f, h)) } : {}) }] as const)));
   const doors = [...joinery.survey.of].flatMap(([id, { kind, one }]): SpaceDoor[] => {
     const at = kind.door ? doorOf(id, kind.mark, one) : null;
     if (!at) return [];

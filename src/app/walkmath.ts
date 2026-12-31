@@ -118,13 +118,18 @@ export class Sight {
   }
   /** 속이거나 가장자리(1.5배까지)에 있는지 */
   has(x: number, y: number, by = SAME * 1.5): boolean {
-    if (this.cover.has(x, y)) return true;
+    return this.cover.has(x, y) || this.beside(x, y, by) >= 0;
+  }
+  /** by 안에 있는 변(없으면 -1) */
+  private beside(x: number, y: number, by: number): number {
     const e = this.edges;
-    return this.each(x - by, y - by, x + by, y + by, (i) => {
+    let own = -1;
+    this.each(x - by, y - by, x + by, y + by, (i) => {
       const [dx, dy] = [e[i + 2]! - e[i]!, e[i + 3]! - e[i + 1]!];
       const t = Math.max(0, Math.min(1, ((x - e[i]!) * dx + (y - e[i + 1]!) * dy) / (dx * dx + dy * dy || 1)));
-      return Math.hypot(x - e[i]! - dx * t, y - e[i + 1]! - dy * t) <= by;
+      return Math.hypot(x - e[i]! - dx * t, y - e[i + 1]! - dy * t) <= by && ((own = i), true);
     });
+    return own;
   }
   /** 마지막으로 물은 길을 막은 변(막히지 않았으면 -1) */
   wall = -1;
@@ -160,11 +165,25 @@ export class Sight {
     const stops: number[] = [0, l];
     if (this.each(px, py, q[0], q[1], (i) => this.blocks(i, p, q, l, stops) && ((this.wall = i), true))) return false;
     stops.sort((a, b) => a - b);
-    for (let i = 1; i < stops.length; i++) {
-      if (stops[i]! - stops[i - 1]! <= SAME * 4) continue;
-      const m = (stops[i]! + stops[i - 1]!) / 2;
-      if (!this.has(px + ux * m, py + uy * m)) return false;
-    }
+    const e = this.edges;
+    /**
+     * from ~ to 사이가 바닥인지. 가운데가 바닥 밖이어도 변에 닿을 만큼 가까우면 그 변을 따라가는 것이다: 그 변의 두 끝 사이까지만이고, 그 너머는 따로 본다.
+     * 전에는(98차) 거기까지 다 바닥으로 보아, 벽면과 1 mm 안에서 나란한 줄이 그 벽 끝의 튀어나온 벽을 뚫고 보인다고 했다(123차)
+     */
+    const clear = (from: number, to: number): boolean => {
+      if (to - from <= SAME * 4) return true;
+      const m = (from + to) / 2;
+      const [x, y] = [px + ux * m, py + uy * m];
+      if (this.cover.has(x, y)) return true;
+      const i = this.beside(x, y, SAME * 1.5);
+      if (i < 0) return false;
+      const [s, t] = [0, 2].map((k) => (e[i + k]! - px) * ux + (e[i + k + 1]! - py) * uy) as [number, number];
+      const [a, b] = [Math.max(from, Math.min(s, t)), Math.min(to, Math.max(s, t))];
+      // 줄에 거의 곧게 선 변의 끝을 스친 것: 그 양쪽을 따로 본다
+      if (b - a <= SAME * 4) return clear(from, Math.min(a, m) - SAME * 2) && clear(Math.max(b, m) + SAME * 2, to);
+      return [a, b].every((v) => this.has(px + ux * v, py + uy * v, SAME * 4)) && clear(from, a) && clear(b, to);
+    };
+    for (let i = 1; i < stops.length; i++) if (!clear(stops[i - 1]!, stops[i]!)) return false;
     return true;
   }
   private islands: Shelf<P2> | null = null;

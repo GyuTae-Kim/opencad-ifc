@@ -375,7 +375,8 @@ function* ownOf(f: Face, z: number, spans: readonly Span[], section: (z: number)
   const h = heightIn(f, z);
   const all = coverOf(f, h, yield* section(z), spans);
   const holes = f.holes.flatMap((o) => (o.mid === undefined ? [] : spansAt([o.ring], h).map((span) => ({ span, d: o.mid! }))));
-  const solid = (c: Cover): boolean => !c.glass && /^IfcWall/.test(c.from.layer);
+  // 방의 건너편에 선 벽은 이 면의 앞벽이 아니다: 벽에서 0.6 m 안에 선 기둥의 옆면에서, 건너편 벽의 바깥 면이 기둥의 제 벽을 가린 것으로 보았다(123차)
+  const solid = (c: Cover): boolean => !c.glass && c.d > 0 - APART && /^IfcWall/.test(c.from.layer);
   const top = f.z[1] - SHORT;
   if (top > z && all.some((c) => solid(c) && all.some((n) => solid(n) && c.d > n.d + APART))) {
     // 같은 벽이 이 높이에도 남아 있을 때만(문설주): 천장에 붙인 상자는 그 뒤의 벽을 가리지 않는다

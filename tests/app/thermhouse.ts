@@ -9,7 +9,7 @@ export interface Stuff {
   wet?: number;
 }
 export interface ThermItem {
-  cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL' | /** 천장에 다는 것들(108차 천장도) */ 'LIGHTFIXTURE' | 'AIRTERMINAL' | 'FIRESUPPRESSIONTERMINAL' | 'SENSOR' | 'BUILDINGELEMENTPROXY' | /** 바닥의 배수구(114차) */ 'WASTETERMINAL' | /** 지나가는 것들(109차) */ 'DUCTSEGMENT' | 'PIPESEGMENT' | 'CABLECARRIERSEGMENT' | /** 막는 것들과 가구와 승강기(115차 떨어질 수 있는 가장자리) */ 'RAILING' | 'PLATE' | 'MEMBER' | 'FURNITURE' | 'TRANSPORTELEMENT' | /** 바퀴로 갈 수 있는 길(116차) */ 'RAMP' | 'STAIR' | 'SANITARYTERMINAL';
+  cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL' | /** 천장에 다는 것들(108차 천장도) */ 'LIGHTFIXTURE' | 'AIRTERMINAL' | 'FIRESUPPRESSIONTERMINAL' | 'SENSOR' | 'BUILDINGELEMENTPROXY' | /** 바닥의 배수구(114차) */ 'WASTETERMINAL' | /** 지나가는 것들(109차) */ 'DUCTSEGMENT' | 'PIPESEGMENT' | 'CABLECARRIERSEGMENT' | /** 막는 것들과 가구와 승강기(115차 떨어질 수 있는 가장자리) */ 'RAILING' | 'PLATE' | 'MEMBER' | 'FURNITURE' | 'TRANSPORTELEMENT' | /** 바퀴로 갈 수 있는 길(116차) */ 'RAMP' | 'STAIR' | 'SANITARYTERMINAL' | /** 꺼낼 설비(123차) */ 'BOILER';
   storey: number;
   /** 위에서 본 고리를 층의 바닥에서 z만큼 위에 h만큼 세운 것 */
   ring: readonly P2[];
@@ -37,6 +37,9 @@ export interface ThermItem {
   pt?: string;
   /** 이것이 덮은 것(보온)의 이름(109차) */
   of?: string;
+  /** 엘리베이터의 칸의 안 치수(폭 · 깊이 · 높이)와, 포트로 이어진 것의 이름(123차) */
+  cabin?: readonly [number, number, number];
+  joins?: string;
 }
 export interface ThermHouse {
   storeys: readonly { name: string; z: number }[];
@@ -100,6 +103,11 @@ export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = '
     (b.cls === 'SPACE' ? f.rooms : f.kids).push(own);
     said(own, b.cls, b);
     if (b.name) named.set(b.name, own);
+    if (b.cabin) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'Pset_TransportElementElevator',$,(${b.cabin.map((v, k) => add(`IFCPROPERTYSINGLEVALUE('${['ClearWidth', 'ClearDepth', 'ClearHeight'][k]}',$,IFCPOSITIVELENGTHMEASURE(${L(v)}),$)`))}))`)})`);
+    if (b.joins) {
+      const ports = [own, named.get(b.joins)!].map((x) => ((port) => (add(`IFCRELNESTS(${id()},$,$,$,${x},(${port}))`), port))(add(`IFCDISTRIBUTIONPORT(${id()},$,$,$,$,$,$,$,$,$)`)));
+      add(`IFCRELCONNECTSPORTS(${id()},$,$,$,${ports[0]},${ports[1]},$)`);
+    }
     if (b.of) add(`IFCRELCOVERSBLDGELEMENTS(${id()},$,$,$,${named.get(b.of)},(${own}))`);
     if (b.layers) {
       const key = JSON.stringify([b.layers, b.type]);

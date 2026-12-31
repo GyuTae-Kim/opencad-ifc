@@ -187,3 +187,13 @@ it('좁은 틈(450)을 두고 마주 선 두 벽의 창은 저마다 제 벽의 
   o.c.dispose();
   expect(found.rooms[0]!.views.flatMap((v) => (v.holes.length ? [v.holes.map((h) => Math.round((h.box[2]! - h.box[0]!) * 1e3))] : []))).toEqual([[1400], [950]]);
 });
+
+it('벽에서 0.45 m 떨어진 기둥의 옆면을 건너편 벽의 것으로 보지 않는다: 15 mm 들여 그린 방도 벽면 사이로 잰다(123차)', async () => {
+  // 전에는 기둥의 왼쪽 면을 왼쪽 벽의 바깥 면(−100)으로 옮기려다 귀가 뒤집혀, 온 방이 파일의 윤곽(3370 × 5420) 그대로 남았다
+  const walls: ThermItem[] = [box(-100, -100, 3600, 100), box(3400, 0, 100, 5450), box(-100, 5450, 3600, 100), box(-100, 0, 100, 5450), box(450, 5300, 400, 150)].map((ring) => ({ cls: 'WALL', storey: 0, ring, h: 2700 }));
+  const ring: [number, number][] = [[15, 15], [3385, 15], [3385, 5435], [865, 5435], [865, 5285], [435, 5285], [435, 5435], [15, 5435]];
+  const o = await opened(thermIfc({ storeys: [{ name: '1층', z: 0 }], items: [...walls, { cls: 'SPACE', storey: 0, name: '101', ring, h: 2400 }] }));
+  const found = (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).interiors(() => false))!;
+  o.c.dispose();
+  expect(found.rooms[0]!.views.map((v) => Math.round(v.w * 1e3))).toEqual([3400, 5450, 3400, 5450]);
+});
