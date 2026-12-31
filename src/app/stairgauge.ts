@@ -459,6 +459,12 @@ function* overhead(run: StairRun, nodes: readonly Node[], lids: readonly Segs[],
       }
     }
     const free = yield* outlineOf([bare, side, solid], (has) => has(0) && !has(1) && !has(2));
+    const put = (at: P2, clear: number, tread: number, z: number, id: ExpressId): void => {
+      if (!t.head || clear < t.head.clear - 1e-6) t.head = { clear, tread: Math.min(tread, t.head?.tread ?? Infinity), at, s: 0, z, id };
+      else t.head.tread = Math.min(t.head.tread, tread);
+    };
+    // 걸린 것이 선보다 밑에 묻힌 것인지는 그것 하나를 통째로 보고 정한다: 조각마다 정하면 앞 끝에 걸친 보의 가장 낮은 조각이 빠진다(123차)
+    const [low, seen] = [new Map<ExpressId, (() => void)[]>(), new Set<ExpressId>()];
     for (const { loops } of patchesOf(loopsIn(free ?? bare))) {
       const flat = loops.flat();
       const holes = loops.slice(1).reduce<number[]>((l, _, k) => [...l, (l.at(-1) ?? 0) + loops[k]!.length / 2], []);
@@ -472,18 +478,20 @@ function* overhead(run: StairRun, nodes: readonly Node[], lids: readonly Segs[],
           const high = met.map((p) => lid.at(p) - line(p));
           const [lo, hi] = span(high)!;
           // 밑에 있거나, 낮게 걸린 것이 아니다
-          if (hi <= LOW || (lo < OWN_LOW && !lid.hung) || Math.abs(met.reduce((s, p, k) => s + cross(p, met[(k + 1) % met.length]!), 0)) < 1e-6) return false;
+          if ((!lid.hung && (hi <= LOW || lo < OWN_LOW)) || Math.abs(met.reduce((s, p, k) => s + cross(p, met[(k + 1) % met.length]!), 0)) < 1e-6) return false;
           const clear = Math.max(0, lo);
           // 같은 높이인 귀가 여럿이면(뚫린 데의 곧은 변) 그 가운데
           const least = met.filter((_, i) => high[i]! - lo < 1e-5);
           const spot: P2 = [0, 1].map((k) => least.reduce((s, p) => s + p[k]!, 0) / least.length) as P2;
           const tread = Math.max(0, met.reduce((m, p) => Math.min(m, lid.at(p) - z(p)), Infinity));
-          if (!t.head || clear < t.head.clear - 1e-6) t.head = { clear, tread: Math.min(tread, t.head?.tread ?? Infinity), at: spot, s: 0, z: lid.at(spot) - clear, id: lid.id };
-          else t.head.tread = Math.min(t.head.tread, tread);
+          const add = (): void => put(spot, clear, tread, lid.at(spot) - clear, lid.id);
+          if (hi > LOW) (seen.add(lid.id), add());
+          else (low.get(lid.id) ?? low.set(lid.id, []).get(lid.id)!).push(add);
           return false;
         });
       }
     }
+    for (const [id, list] of low) if (seen.has(id)) for (const add of list) add();
     if (t.head) {
       const [d0, d1] = [Math.max(0, 0 - dot(sub(t.head.at, a.m), a.n)), Math.max(0, dot(sub(t.head.at, b.m), b.n))];
       const long = stations[i + 1]! - stations[i]!;

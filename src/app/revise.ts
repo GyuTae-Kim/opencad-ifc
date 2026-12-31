@@ -38,6 +38,8 @@ import { readSpaces } from './spacebook';
 import { SpaceBoard } from './spacesheet';
 import { readReaches } from './reachbook';
 import { ReachBoard } from './reachsheet';
+import { readMoves } from './movebook';
+import { MoveBoard } from './movesheet';
 import { readSound } from './soundbook';
 import { SoundBoard } from './soundsheet';
 import { readWheels } from './wheelbook';
@@ -82,7 +84,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'spaces' | 'reaches' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'spaces' | 'reaches' | 'moves' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -201,6 +203,12 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const set = counted.soundSet ?? readSound();
     const got = await both((c) => ((c.soundSet = set), c.sounds(stopped)));
     return got && totalsDiff('방과 방 사이의 소리', ...(got.map((f) => new SoundBoard(f, unit)) as [SoundBoard, SoundBoard]));
+  }
+  if (which === 'moves') {
+    // 두 판에 같은 값을 쓴다. 나갈 문과 고른 설비는 파일의 것이라 판마다 제 것이다
+    const set = counted.moveSet ?? readMoves();
+    const got = await both((c) => ((c.moveSet = set), c.moves(stopped)));
+    return got?.every((f) => f.rows) ? totalsDiff('설비를 꺼내 갈 길', ...(got.map((f) => new MoveBoard(f, unit)) as [MoveBoard, MoveBoard])) : null;
   }
   if (which === 'reaches') {
     // 두 판에 같은 규칙을 쓴다

@@ -4,7 +4,7 @@
  * - 몸은 위에서 본 네모(길이 × 폭)다. 앞뒤와 옆으로 가고 제자리에서 도는 것을 섞어 갈 수 있으면 지나는 것으로 본다: 몇 번 앞뒤로 움직여 돌리는 것까지다. 그러니 지나지 못한다는 답은 어떻게 몰아도 그렇다
  * - 몸의 대각선만큼 비어 어느 쪽으로도 도는 데는 하나로 보고, 그 사이의 좁은 데마다 몸의 가운데가 갈 수 있는 자리를 각을 나눠 셈한다.
  *   각의 조각 하나에서는 그 사이의 모든 각을 덮는 볼록한 것으로 본다: 그래서 갈 수 있다는 답은 나눈 각의 사이에서도 맞다. 벽과 꼭 나란한 각은 따로 본다(꼭 맞는 문)
- * - 거꾸로 그 사이의 모든 각에 든 것으로도 보아, 두 답이 갈리는 각만 반으로 나눈다. 조각이 0.25°가 되어도 갈리면 지나지 못하는 것으로 본다: 여유가 1 cm도 안 되는 데다
+ * - 거꾸로 그 사이의 모든 각에 든 것으로도 보아, 두 답이 갈리는 각만 반으로 나눈다. 조각이 0.06°가 되어도 갈리면 지나지 못하는 것으로 본다: 여유가 몇 mm뿐인 데다(123차 — 0.25°에서는 긴 몸이 도는 가는 틈을 1 cm 남기고도 놓쳤다)
  * - 여닫이가 직각까지만 열리는 것으로 보면, 문 자리에 걸친 몸은 그 문의 선 문짝에 닿지 않아야 한다. 문을 지나지 않는 몸에는 닫힌 문이다
  * - 일의 양: 좁은 데마다 각의 조각 × 그 곁의 벽의 변. 갈리지 않는 데는 처음의 열두 조각에서 끝난다. 나눠 보는 자리에는 몸이 닿는 벽과 문만 넣고, 자리만 다르고 꼴이 같은 문은 앞의 답을 옮겨 쓴다(119차)
  */
@@ -15,6 +15,7 @@ import { areaOf, type Cover, loopsIn, Mass, outlineOf, segsOf, type Loops, type 
 import type { Paced } from './plancut';
 import { boxOf, meets, Near, type Box } from './shelf';
 import { all } from './walksolve';
+import { type PathCell, pathFrom } from './movepath';
 
 export type P2 = [number, number];
 
@@ -25,7 +26,7 @@ const BESIDE = 0.2;
 const PART = 9;
 /** 처음에 나누는 각의 조각과 가장 잘게 나눈 것(반 바퀴에서) */
 const FIRST = 12;
-const LEAST = Math.PI / 768;
+const LEAST = Math.PI / 3072;
 /** 지날 수 있는 가장 긴 몸을 찾는 걸음(m)과 그때 가장 잘게 나눈 각: 답은 적어도 그만큼은 지나는 길이다(참값보다 5 cm까지 짧다) */
 const STEP = 0.02;
 const ROUGH = Math.PI / 192;
@@ -100,10 +101,12 @@ export interface TurnSite {
   joints: readonly TurnJoint[];
   /** 엘리베이터의 칸: 서는 층마다. 같은 lift끼리 오간다 */
   cabins: readonly { lift: number; sheet: number; ring: readonly P2[] }[];
-  /** 들어가는 문의 밖에서 몸을 놓는 자리와, 아직 걸치지 않아야 하는 문 자리 */
-  starts: readonly { sheet: number; zone: Segs; hole: Segs }[];
+  /** 들어가는 문의 밖에서 몸을 놓는 자리와, 아직 걸치지 않아야 하는 문 자리들. turn이면 그 각으로 놓은 것만 */
+  starts: readonly { sheet: number; zone: Segs; holes: readonly Segs[]; turn?: number; /** 문의 바로 앞: 길을 적을 때 곁으로 비켜 나오는 것보다 먼저 고른다(123차) */ ahead?: Segs }[];
   /** 방: 판마다 그 방에 드는 데와, 돌 자리의 가운데들 */
-  goals: readonly { rooms: readonly { sheet: number; segs: Segs }[]; turns: readonly { sheet: number; segs: Segs }[] }[];
+  goals: readonly { rooms: readonly { sheet: number; segs: Segs }[]; turns: readonly { sheet: number; segs: Segs }[]; /** 옮길 설비의 가운데와 놓인 각(123차): 이 각으로 선 몸만 */ pose?: { at: P2; turn?: number } }[];
+  /** 들어간 방마다 길을 함께(123차 — 들어가는 문에서가 아니라 방에서 문으로). ask면 갈 수 있는지만, way면 길까지만: 걸리는 모퉁이는 찾지 않는다 */
+  trace?: 'route' | 'way' | 'ask';
 }
 export interface TurnCorner {
   sheet: number;
@@ -114,15 +117,20 @@ export interface TurnCorner {
 }
 export interface TurnFound {
   /** 방마다(goals의 차례): 몸의 가운데가 들어갔는지, 돌 자리에 닿았는지, 거기까지 고쳐야 하는 모퉁이들(corners의 차례) */
-  goals: { enter: boolean; turn: boolean; via: number[]; /** 몸을 놓을 자리가 그 방에 없음 */ none: boolean }[];
+  goals: { enter: boolean; turn: boolean; via: number[]; /** 몸을 놓을 자리가 그 방에 없음 */ none: boolean; /** 몸의 가운데와 각이 차례로 있는 자리들과, 닿은 자리(starts의 차례) */ route?: { poses: TurnPose[]; start: number } }[];
   corners: TurnCorner[];
   /** 몸을 놓을 자리가 하나도 없는 들어가는 문들(starts의 차례)과, 몸이 다 들지 않는 엘리베이터 */
   shut: number[];
   small: number[];
 }
+export interface TurnPose {
+  sheet: number;
+  at: P2;
+  turn: number;
+}
 
 /** 덩어리 하나 */
-interface Area {
+export interface Area {
   print: Print;
   loops: Loops;
   at: P2;
@@ -133,7 +141,7 @@ const over = (a: Box, b: Box): boolean => a[0] < b[2] && a[2] > b[0] && a[1] < b
 const grown = ([x0, y0, x1, y1]: Box, by: number): Box => [x0 - by, y0 - by, x1 + by, y1 + by];
 const NEAR = Array.from({ length: 16 }, (_, k): P2 => [1e-4 * Math.cos((k * Math.PI) / 8 + 0.1), 1e-4 * Math.sin((k * Math.PI) / 8 + 0.1)]);
 /** 두 덩어리의 속이 겹치는지. 겹친 데의 꼭짓점은 어느 한쪽의 꼭짓점이거나 변과 변이 만나는 데다 */
-function overlap(a: Area, b: Area): boolean {
+export function overlap(a: Area, b: Area): boolean {
   if (!over(a.print.box, b.print.box)) return false;
   if (b.print.cover.has(...a.at) || a.print.cover.has(...b.at)) return true;
   for (const [p, q] of [[a, b], [b, a]] as const) {
@@ -159,7 +167,7 @@ function clipped(ring: readonly P2[], n: Readonly<P2>, c: number): P2[] {
 }
 const FAR: readonly P2[] = [[-1e4, -1e4], [1e4, -1e4], [1e4, 1e4], [-1e4, 1e4]];
 /** 반 길이가 p와 q인 네모를 a에서 b까지 돌린 것을 모두 덮는 볼록한 것 */
-function swept(p: number, q: number, a: number, b: number): P2[] {
+export function swept(p: number, q: number, a: number, b: number): P2[] {
   const [d, m, r, c] = [(b - a) / 2, (a + b) / 2, Math.hypot(p, q), Math.atan2(q, p)];
   const at = (t: number, l: number): P2 => [Math.cos(t) * l, Math.sin(t) * l];
   return hullOf([c, Math.PI - c, Math.PI + c, 0 - c].flatMap((k) => (d > 1e-9 ? [at(m + k - d, r), at(m + k, r / Math.cos(d)), at(m + k + d, r)] : [at(m + k, r)])), 0);
@@ -220,6 +228,12 @@ function blocked(at: Readonly<P2>, s: readonly P2[], walls: readonly (readonly n
     return false;
   });
 }
+/** 볼록한 고리의 변에서 몸만큼 들어온 데 */
+const insideOf = (ring: readonly P2[], s: readonly P2[]): P2[] => ring.reduce<P2[]>((l, a, i) => {
+  const b = ring[(i + 1) % ring.length]!;
+  const n: P2 = ((d) => [(b[1] - a[1]) / d, (a[0] - b[0]) / d])(Math.hypot(b[0] - a[0], b[1] - a[1]) || 1);
+  return clipped(l, n, dot(a, n) - s.reduce((m, v) => Math.max(m, dot(v, n)), -Infinity));
+}, [...FAR]);
 /** 볼록한 둘을 더한 것 */
 const summed = (hole: Segs, s: readonly P2[]): Segs => segsOf(hullOf(Array.from({ length: hole.length / 4 }, (_, i) => i * 4).flatMap((i) => s.map(([x, y]): P2 => [hole[i]! + x, hole[i + 1]! + y])), 0).flat());
 
@@ -238,6 +252,8 @@ interface End {
   cabin?: number;
   start?: number;
   room?: number;
+  /** 이 각에서만 */
+  pose?: number;
 }
 interface Zone {
   sheet: number;
@@ -284,7 +300,7 @@ class Ties {
  * 꼭 같을 때만 이으면 돌린 피트 파일에서 긴 몸이 경사로를 건너지 못한다고 했다
  */
 const SAME = 2e-4;
-const sameTurn = (a: { from: number; to: number }, b: { from: number; to: number }): boolean => [-1, 0, 1].some((k) => a.from <= b.to + k * Math.PI + SAME && b.from + k * Math.PI <= a.to + SAME);
+export const sameTurn = (a: { from: number; to: number }, b: { from: number; to: number }): boolean => [-1, 0, 1].some((k) => a.from <= b.to + k * Math.PI + SAME && b.from + k * Math.PI <= a.to + SAME);
 const spansOn = ({ print }: Area, { from, u, long }: NonNullable<End['line']>): P2[] => from.flatMap((o) => print.along(o, u).flatMap(([p, q]): P2[] => ((x, y) => (y - x > 1e-4 ? [[x, y]] : []))(Math.max(0, p), Math.min(long, q))));
 
 /** 꺾은 선에서 상자에 걸친 변들만: 이어진 것끼리 */
@@ -361,7 +377,7 @@ class Study {
       return false;
     }));
     const gates = near.map((d) => [d.hole, ...d.leaves].map((l) => groups.push(summed(l, s)) - 1));
-    const made = (areas: readonly (Area | null)[]): Comp[] => areas.flatMap((a) => (a ? [{ ...a, from, to, no: this.count++, ends: new Set(z.ends.flatMap((e, k) => (e.areas?.some((x) => overlap(a, x)) || e.turns?.some((t) => sameTurn({ from, to }, t) && overlap(a, t)) || (e.line && spansOn(a, e.line).length) ? [k] : []))) }] : []));
+    const made = (areas: readonly (Area | null)[]): Comp[] => areas.flatMap((a) => (a ? [{ ...a, from, to, no: this.count++, ends: new Set(z.ends.flatMap((e, k) => (((e.pose === undefined || sameTurn({ from, to }, { from: e.pose, to: e.pose })) && e.areas?.some((x) => overlap(a, x))) || e.turns?.some((t) => sameTurn({ from, to }, t) && overlap(a, t)) || (e.line && spansOn(a, e.line).length) ? [k] : []))) }] : []));
     // 나눠 보는 작은 자리만: 처음의 넓은 자리는 꼴이 같은 일이 드물다
     const [ox, oy] = area.print.box;
     const moved = (l: readonly number[], by: 1 | -1): number[] => l.map((v, i) => v + by * (i % 2 ? oy : ox));
@@ -505,7 +521,7 @@ export interface TurnMemo {
 }
 export const turnMemo = (): TurnMemo => ({ webs: new Map(), parts: new Map() });
 
-export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite, wide: number, long: number, memo: TurnMemo = turnMemo()): Paced<TurnFound | null> {
+export function* gaugeTurns({ sheets, joints, cabins, starts, goals, trace }: TurnSite, wide: number, long: number, memo: TurnMemo = turnMemo()): Paced<TurnFound | null> {
   const round = Math.hypot(long, wide);
   const rho = (round - wide) / 2 + 0.02;
   const spins: { sheet: number; area: Area; mass: Mass }[] = [];
@@ -563,8 +579,16 @@ export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite,
       return out;
     };
     const fats = own.map((a) => fat(a.print.segs, rho));
-    const tight = fats.length ? yield* outlineOf([core, ...fats], (has) => {
+    // 가야 할 데(옮길 설비가 놓인 자리, 벽 없이 나뉜 얕은 방)는 도는 데의 바로 곁이어도 꼭 셈한다: 그 자리가 어디에도 들지 않아 몸을 놓지 못한다고 했다(123차)
+    const posed: Segs = [];
+    for (const g of places) for (const r of g.rooms) {
+      if (r.sheet !== sheet) continue;
+      yield;
+      if (!areasIn(r.segs).some((a) => own.some((x) => over(a.print.box, x.print.box) && overlap(a, x)))) for (const v of r.segs) posed.push(v);
+    }
+    const tight = fats.length ? yield* outlineOf([core, ...fats, posed], (has) => {
       if (!has(0)) return false;
+      if (has(fats.length + 1)) return true;
       let n = 0;
       for (let k = 1; k <= fats.length && n < 2; k++) if (has(k)) n++;
       return n !== 1;
@@ -592,19 +616,23 @@ export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite,
         if (!met) return null;
         if (met.length) ends.push({ spin: k, areas: met });
       }
+      /** 놓인 각들: 벽과 나란하지 않아도 꼭 그 각에서 본다 */
+      const poses: number[] = [];
       for (const [g, { rooms }] of places.entries()) for (const r of rooms) {
         const met = r.sheet === sheet && over(r.box, area.print.box) ? yield* both(area.print.segs, r.segs) : [];
         if (!met) return null;
-        if (met.length) ends.push({ room: g, areas: met });
+        const pose = goals[g]!.pose?.turn;
+        if (met.length) ends.push({ room: g, areas: met, ...(pose === undefined ? {} : { pose }) });
+        if (met.length && pose !== undefined) poses.push(pose);
       }
       joints.forEach((j, joint) => {
         for (const from of [...(j.a === sheet ? [[go(j.at, j.n, -1.5e-3)]] : []), ...(j.b === sheet ? [j.far.map((d) => go(j.at, j.n, d))] : [])])
           if (over(grown(boxOf([...j.at, ...go(j.at, j.u, j.long)]), 0.05), area.print.box)) ends.push({ joint, line: { from, u: j.u, long: j.long } });
       });
       rings.forEach((c, cabin) => c.sheet === sheet && c.areas.some((a) => overlap(a, area)) && ends.push({ cabin, areas: c.areas }));
-      pits.forEach((s, start) => s.sheet === sheet && s.areas.some((a) => overlap(a, area)) && ends.push({ start, areas: s.areas }));
+      pits.forEach((s, start) => s.sheet === sheet && s.areas.some((a) => overlap(a, area)) && (ends.push({ start, areas: s.areas, ...(s.turn === undefined ? {} : { pose: s.turn }) }), s.turn !== undefined && poses.push(s.turn)));
       const boxes = doors.filter((d) => over(grown(boxOf(d.hole), round / 2), area.print.box));
-      zones.push({ sheet, area, core: part, walls: by, doors: boxes, base, exact: leans.flatMap((t) => [t, t + Math.PI / 2]).map((t) => base + ((((t - base) % Math.PI) + Math.PI) % Math.PI)), ends });
+      zones.push({ sheet, area, core: part, walls: by, doors: boxes, base, exact: [...leans.flatMap((t) => [t, t + Math.PI / 2]), ...poses.filter((t) => !leans.some((l) => ((d) => Math.min(d, Math.PI / 2 - d) < 1e-9)(Math.abs(t - l) % (Math.PI / 2))))].map((t) => base + ((((t - base) % Math.PI) + Math.PI) % Math.PI)), ends });
       }
       // 겹친 토막끼리
       for (let a = first_; a < zones.length; a++) for (let b = a + 1; b < zones.length; b++) {
@@ -620,7 +648,7 @@ export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite,
   const [p, q] = [long / 2 - HAIR, wide / 2 - HAIR];
   for (const z of zones) {
     // 끝은 번호가 아니라 갈래와 자리로: 평면이 같은 층은 한 번만 셈한다
-    const key = [z.area.print.segs, ...z.walls, ...z.doors.flatMap((d) => [d.hole, ...d.leaves.flatMap((l) => [[], l])]), z.exact, [z.base, p, q], ...z.ends.flatMap((e) => [[+(e.spin !== undefined), +(e.seam !== undefined), ...(e.line ? [...e.line.from.flat(), ...e.line.u, e.line.long] : [])], ...(e.areas ?? []).map((a) => a.print.segs)])].map((l) => l.join()).join(';');
+    const key = [z.area.print.segs, ...z.walls, ...z.doors.flatMap((d) => [d.hole, ...d.leaves.flatMap((l) => [[], l])]), z.exact, [z.base, p, q], ...z.ends.flatMap((e) => [[+(e.spin !== undefined), +(e.seam !== undefined), ...(e.pose === undefined ? [] : [e.pose, 9]), ...(e.line ? [...e.line.from.flat(), ...e.line.u, e.line.long] : [])], ...(e.areas ?? []).map((a) => a.print.segs)])].map((l) => l.join()).join(';');
     const was = memo.webs.get(key);
     const got = was ? { web: was } : yield* new Study(z, p, q, memo.parts).solve();
     if (!got) return null;
@@ -654,12 +682,6 @@ export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite,
   const small: number[] = [];
   for (const lift of new Set(cabins.map((c) => c.lift))) {
     const stops = rings.flatMap((c, i) => (c.lift === lift ? [{ ...c, i }] : []));
-    /** 칸의 변에서 몸만큼 들어온 데 */
-    const inside = (ring: readonly P2[], s: readonly P2[]): P2[] => ring.reduce<P2[]>((l, a, i) => {
-      const b = ring[(i + 1) % ring.length]!;
-      const n: P2 = ((d) => [(b[1] - a[1]) / d, (a[0] - b[0]) / d])(Math.hypot(b[0] - a[0], b[1] - a[1]) || 1);
-      return clipped(l, n, dot(a, n) - s.reduce((m, v) => Math.max(m, dot(v, n)), -Infinity));
-    }, [...FAR]);
     const found: { node: number; from: number; to: number; area: Area }[][] = [];
     let fits = false;
     for (const c of stops) {
@@ -668,7 +690,7 @@ export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite,
       const straight = leansOf([[...c.ring, c.ring[0]!].flat()]).flatMap((t) => [t, t + Math.PI / 2]);
       const turns = [...straight.map((t): P2 => [t, t]), ...Array.from({ length: FIRST }, (_, i): P2 => [(i * Math.PI) / FIRST, ((i + 1) * Math.PI) / FIRST])];
       const put = function* (n: number, segs: Segs | Mass, from: number, to: number): Paced<boolean> {
-        const room = inside(c.ring, swept(p, q, from, to));
+        const room = insideOf(c.ring, swept(p, q, from, to));
         if (room.length < 3) return true;
         fits = true;
         const met = yield* both(segsOf(room.flat()), segs);
@@ -677,7 +699,7 @@ export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite,
       };
       for (const [n, s] of spins.entries()) if (s.sheet === c.sheet && c.areas.some((a) => over(a.print.box, s.area.print.box))) for (const [from, to] of turns) if (!(yield* put(n, s.mass, from, to))) return null;
       for (const { node: n, comp } of each((e) => e.cabin === c.i)) if (!(yield* put(n, comp.print.segs, comp.from, comp.to))) return null;
-      if (!own.length && straight.some((t) => inside(c.ring, swept(p, q, t, t)).length > 2)) fits = true;
+      if (!own.length && straight.some((t) => insideOf(c.ring, swept(p, q, t, t)).length > 2)) fits = true;
     }
     if (!fits) small.push(lift);
     found.forEach((a, i) => found.slice(i + 1).forEach((b) => a.forEach((x) => b.forEach((y) => ties.find(x.node) !== ties.find(y.node) && sameTurn(x, y) && overlap(x.area, y.area) && ties.join(x.node, y.node)))));
@@ -686,12 +708,39 @@ export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite,
   // ───────── 몸을 놓고 간다 ─────────
   const roots = new Set<number>();
   const shut: number[] = [];
+  /** 길이 끝나는 자리들(123차) */
+  const ends_: { start: number; comp?: Comp; spin?: number; turn?: number; areas: readonly Area[]; late?: true }[] = [];
+  const finish = function* (e: (typeof ends_)[number], ahead: Segs | undefined): Paced<void> {
+    const front = ahead && trace !== 'ask' ? yield* both(e.areas.flatMap((a) => a.print.segs), ahead) : null;
+    if (front?.length) ends_.push({ ...e, areas: front }, { ...e, late: true });
+    else ends_.push(e);
+  };
   for (const [k, s] of pits.entries()) {
-    const own = spins.flatMap((x, n) => (x.sheet === s.sheet && s.areas.some((a) => overlap(a, x.area)) ? [n] : []));
+    const own = trace ? [] : spins.flatMap((x, n) => (x.sheet === s.sheet && s.areas.some((a) => overlap(a, x.area)) ? [n] : []));
+    // 문 자리에 걸치지 않고 다 나온 몸만: 어느 쪽으로도 도는 데에서도 각을 정해 본다(123차)
+    if (trace) for (const [n, x] of spins.entries()) {
+      if (x.sheet !== s.sheet || !s.areas.some((a) => overlap(a, x.area))) continue;
+      const ways = s.turn !== undefined ? [s.turn] : [...new Set(s.holes.flatMap((l) => ((t) => [t, t + Math.PI / 2])(Math.atan2(l[3]! - l[1]!, l[2]! - l[0]!)))), ...(s.holes.length ? [] : [0])];
+      for (const turn of ways) {
+        const body = swept(p, q, turn, turn);
+        const met = yield* outlineOf([x.mass, s.zone, ...s.holes.map((l) => summed(l, body))], (has) => has(0) && has(1) && !s.holes.some((_, i) => has(i + 2)));
+        if (!met) return null;
+        const areas = areasIn(met);
+        if (areas.length) {
+          own.push(n);
+          yield* finish({ start: k, spin: n, turn, areas }, s.ahead);
+        }
+      }
+    }
     for (const { node: n, comp } of each((e) => e.start === k)) {
-      const met = yield* outlineOf([comp.print.segs, s.zone, summed(s.hole, swept(p, q, comp.from, comp.to))], (has) => has(0) && has(1) && !has(2));
+      const body = swept(p, q, comp.from, comp.to);
+      const met = yield* outlineOf([comp.print.segs, s.zone, ...s.holes.map((l) => summed(l, body))], (has) => has(0) && has(1) && !s.holes.some((_, i) => has(i + 2)));
       if (!met) return null;
-      if (areasIn(met).length) own.push(n);
+      const areas = areasIn(met);
+      if (areas.length) {
+        own.push(n);
+        if (trace) yield* finish({ start: k, comp, areas }, s.ahead);
+      }
     }
     if (!own.length) shut.push(k);
     for (const n of own) roots.add(ties.find(n));
@@ -779,12 +828,26 @@ export function* gaugeTurns({ sheets, joints, cabins, starts, goals }: TurnSite,
     const own = { enter, turn, via: [] as number[], none: !halls.size };
     out.push(own);
     const target = [...(enter ? wheels : halls)].reduce<number | null>((m, r) => (dist.has(r) && (m === null || dist.get(r)! < dist.get(m)!) ? r : m), null);
-    if (turn || target === null) continue;
+    if (turn || target === null || trace === 'ask' || trace === 'way') continue;
     for (let r = target, was = from.get(r) ?? null; was !== null; r = was, was = from.get(r) ?? null) {
       const c = yield* cornerAt(was, r);
       if (c === null) return null;
       own.via.unshift(c);
     }
+  }
+  if (!trace || trace === 'ask') return { goals: out, corners, shut, small };
+  // 들어간 방마다의 길: 서로 겹친 자리들을 이어 간다
+  const cells: PathCell[] = [...spins.map(({ sheet, area }): PathCell => ({ sheet, area })), ...zones.flatMap((z, i) => webs[i]!.comps.map((c): PathCell => ({ sheet: z.sheet, area: c, from: c.from, to: c.to, zone: i, spins: z.ends.flatMap((e, k) => (e.spin !== undefined && c.ends.has(k) ? [e.spin] : [])), seams: z.ends.flatMap((e, k) => (e.seam !== undefined && c.ends.has(k) ? [e.seam] : [])) })))];
+  const at = new Map<Comp, number>(cells.flatMap((c, i) => (c.from === undefined ? [] : [[c.area as Comp, i] as const])));
+  const links = joints.map((j) => ({ a: j.a, b: j.b, from: go(j.at, j.n, -1.5e-3), to: j.far.map((d) => go(j.at, j.n, d)), u: j.u, long: j.long }));
+  const rides = rings.map((c) => ({ lift: c.lift, sheet: c.sheet, ring: c.ring }));
+  for (const [g, { rooms }] of places.entries()) {
+    if (!out[g]!.enter) continue;
+    const { pose } = goals[g]!;
+    const areas = rooms.flatMap((r) => areasIn(r.segs).map((area) => ({ sheet: r.sheet, area })));
+    const from = cells.flatMap((c, i) => (areas.some((a) => a.sheet === c.sheet && (pose?.turn === undefined || c.from === undefined || sameTurn({ from: c.from, to: c.to! }, { from: pose.turn, to: pose.turn })) && overlap(a.area, c.area)) ? [i] : []));
+    const route = yield* pathFrom({ cells, from, areas, pose, links, rides, inside: (ring, t) => insideOf(ring, swept(p, q, t, t)), ends: ends_.map((e) => ({ start: e.start, cell: e.spin ?? at.get(e.comp!)!, areas: e.areas, ...(e.turn === undefined ? {} : { turn: e.turn }), ...(e.late ? { late: true as const } : {}) })), sheets, body: [p, q] });
+    if (route) out[g]!.route = route;
   }
   return { goals: out, corners, shut, small };
 }

@@ -77,6 +77,19 @@ it('넣은 한계를 벗어난 것만 가장 벗어난 값과 자리와 함께 �
   ]);
 });
 
+it('한 단의 앞 끝에 걸쳐 일부만 단보다 낮은 보는, 낮은 쪽을 묻힌 것으로 빼지 않고 막힌 것으로 본다(123차)', async () => {
+  // 넷째 단(높이 800, 900 ~ 1200)에서 앞 끝을 이은 선은 800에서 1000까지 오른다. 밑이 970인 폭 20의 보는 앞쪽(1000)에서 선보다 103 높고 뒤쪽(1190)에서 23 낮다.
+  // 디딤판을 대각선으로 나눈 한쪽 조각은 선에서 20 mm 안이나 그 밑에만 든다. 어느 대각선인지 모르므로 보를 두 자리에 하나씩 놓아 본다
+  const clear: number[] = [];
+  for (const y of [230, 750]) {
+    const o = await opened(stairIfc({ storeys: [{ name: '1', z: 0 }, { name: '2', z: 1600 }], stairs: [{ cls: 'STAIR', solids: Array.from({ length: 8 }, (_, i) => ({ ring: box(i * 300, 0, 300, 1000), z: 0, h: (i + 1) * 200 })) }], blocks: [slab(box(-2000, -2000, 7000, 5000), 0), { cls: 'BEAM', solids: [{ ring: box(1000, y, 190, 20), z: 970, h: 200 }] }] }));
+    const { stairs } = (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).stairs(() => false))!;
+    o.c.dispose();
+    clear.push(stairs[0]!.gauge.runs[0]!.head!.clear);
+  }
+  expect(clear).toEqual([0, 0]);
+});
+
 it('나선의 좁은 끝에서도 옆 끝 3 cm 안은 머리 위로 보지 않는다(97차)', async () => {
   // 안쪽 반지름 200, 폭 1000, 30°씩 여덟 단(높이 195). 보는 y ≥ -Y에만 걸려, 끝 단의 안쪽 끝 가까이가 가장 낮다
   const at = (r: number, deg: number): P2 => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)];

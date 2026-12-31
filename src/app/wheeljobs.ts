@@ -2,6 +2,7 @@
  * 바퀴로 갈 수 있는 길(116차)에 쓸 것을 모은다(순수 — DOM 없음): 바닥의 윗면, 막는 것, 문과 여는 방식, 엘리베이터, 방, 땅. 셈은 wheelgauge.ts, 표와 그림은 wheelsheet.ts, 넣은 값은 wheelbook.ts.
  *
  * - 바닥의 윗면은 떨어질 수 있는 가장자리(115차 — falljobs.ts)의 것과 같다: 바닥판과 지붕과 깐 마감과 경사로에서 위에 덮이지 않은 데. 높이가 1 mm 넘게 다르면 다른 면이고, 서기에는 좁은 것(문턱의 돌)까지 쓴다. 계단(IfcStair)의 디딤판과 참은 바퀴가 가는 바닥이 아니라 막는 것이다
+ * - 바닥판 위에 얹은 경사로는 그 밑의 바닥판을 덮는다(123차): 경사로의 처음에서 오르고, 0.5 m까지 솟은 옆구리는 턱이다
  * - 막는 것은 방과 문과 개구부와 땅을 뺀 모든 요소다: 벽 · 창 · 기둥 · 난간 · 위생기구 · 관 · 갈래를 정하지 않은 것. 가구(IfcFurniture)를 볼지는 고른다. 보이는 겹친 파일의 것도 함께 본다. 숨기거나 격리한 것과 상관없다
  * - 문은 나가는 길(96차 — walkjobs.ts doorOf)과 같은 자리다. 여는 방식은 적힌 것이고, 문틀의 밑틀은 문의 형상에서 폭의 6할 넘게 걸친 위를 보는 면(바닥에서 0.3 m 안)으로 안다
  * - 형상이 없는 벽과 기둥은 어디를 막는지 모른다: 그 층의 방은 갈 수 있다고 하지 않고 모른다고 한다
@@ -13,12 +14,14 @@ import { LEAVES, SHIFTS } from './doorswing';
 import { soup } from './ductgauge';
 import { pacer } from './dxf';
 import type { JoineryFloor } from './joinery';
-import { fileOf, ownId, planElements, type CutElement, type Paced } from './plancut';
+import { outlineOf, segsOf, type Segs } from './planarea';
+import { drawnId, fileOf, ownId, planElements, type CutElement, type Paced } from './plancut';
+import { boxOf } from './shelf';
 import { normalOf, sideOf, topsIn } from './stairtops';
 import type { TreeModel } from './tree';
 import { baseOf, countBare, CRAWL, doorOf } from './walkjobs';
 import { WHEEL_NEEDS, type WheelSet } from './wheelbook';
-import { gaugeWheels, type WheelBody, type WheelCache, type WheelDoor, type WheelLift, type WheelRoom, type WheelSolved, type WheelTop, type WheelWorld } from './wheelgauge';
+import { gaugeWheels, type P2, type WheelBody, type WheelCache, type WheelDoor, type WheelLift, type WheelRoom, type WheelSolved, type WheelTop, type WheelWorld } from './wheelgauge';
 
 export interface WheelRoomIn {
   id: ExpressId;
@@ -76,6 +79,8 @@ const OTHER = /ROLL|LIFT|SLID|FOLD|SWING_UP|OVERHEAD/;
 /** 밑틀로 보는 걸친 폭의 몫과 가장 높은 데 */
 const SPAN = 0.6;
 const LIP = 0.3;
+/** 위에 얹힌 경사로에 덮인 것으로 보는 높이(m): 막는 것으로 보는 바닥 요소의 높이(wheelgauge.ts)와 같다 */
+const OVER = 0.5;
 /** 한 면으로 묶는 높이 차: 턱을 재는 것이라 다른 셈(5 mm)보다 좁다 */
 const LEVEL = 1e-3;
 
@@ -111,6 +116,25 @@ export function sillOf(parts: readonly CutElement[], { c, u, half, z }: { c: rea
   return best;
 }
 
+/** 바닥의 윗면에서, 바로 위(OVER까지)에 경사로의 윗면이 놓인 데를 뺀 것. 뺄 것이 없으면 null */
+function* uncovered(t: WheelTop, r: WheelTop): Paced<Segs | null> {
+  const [a, b] = [boxOf(t.bare), boxOf(r.bare)];
+  if (a[0] >= b[2] || a[2] <= b[0] || a[1] >= b[3] || a[3] <= b[1]) return null;
+  const mid: P2 = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  const over = (x: number, y: number): number => r.at([x, y]) - t.at([x, y]);
+  const z = over(...mid);
+  const lean: P2 = [over(mid[0] + 1, mid[1]) - z, over(mid[0], mid[1] + 1) - z];
+  const slope = Math.hypot(...lean);
+  // 높이의 차가 -1 mm ~ OVER인 띠: 경사로의 윗면이 고른 면이라 곧은 두 줄 사이다
+  const far = Math.hypot(b[2] - b[0], b[3] - b[1]) + 1;
+  const up: P2 = slope > 1e-6 ? [lean[0] / slope, lean[1] / slope] : [1, 0];
+  const [s0, s1] = slope > 1e-6 ? [Math.max(-far, (-1e-3 - z) / slope), Math.min(far, (OVER - z) / slope)] : z >= -1e-3 && z <= OVER ? [-far, far] : [0, 0];
+  if (s1 - s0 < 1e-3) return null;
+  const corner = (s: number, w: number): P2 => [mid[0] + up[0] * s - up[1] * w, mid[1] + up[1] * s + up[0] * w];
+  const band = segsOf([...corner(s0, -far), ...corner(s1, -far), ...corner(s1, far), ...corner(s0, far)]);
+  return yield* outlineOf([t.bare, r.bare, band], (has) => has(0) && !(has(1) && has(2)));
+}
+
 /** 모은다. 그만두었거나 처음 연 파일의 해석이 멈췄으면 null */
 export async function wheelSite(host: CutHost, stopped: () => boolean, counted: Counted): Promise<WheelSite | null> {
   const { index, tree, builder } = host;
@@ -122,6 +146,7 @@ export async function wheelSite(host: CutHost, stopped: () => boolean, counted: 
   const trees: TreeModel[] = [tree, ...(over?.piercing(index.shift) ?? []).map((f) => f.tree as TreeModel)];
   const nodeOf = (id: ExpressId): [TreeModel, number] => ((t) => [t, t.nodeOf(ownId(id))])(trees[fileOf(id)]!);
   const className = (id: ExpressId): string => ((t, n) => (n >= 0 ? t.className(n) : ''))(...nodeOf(id));
+  const partOf = (id: ExpressId): { whole?: ExpressId } => ((t, n) => ((p) => (p >= 0 ? { whole: drawnId(fileOf(id), t.t.ids[p]!) } : {}))(n >= 0 ? t.t.parent[n]! : -1))(...nodeOf(id));
   const scene = over ? over.scene(builder) : builder;
   const { floorOf, whom } = fall;
   const spaces = new Set(rooms.rooms.map((r) => r.id));
@@ -134,6 +159,12 @@ export async function wheelSite(host: CutHost, stopped: () => boolean, counted: 
       if (id !== undefined && whom(id).cls.startsWith('IfcStair')) continue;
       for (const top of yield* topsIn(list, true, undefined, LEVEL)) tops.push({ id: [...top.ids][0]!, at: top.at, bare: top.bare, ...(id === undefined ? {} : { ramp: true as const }) });
       if (id !== undefined) for (const el of list) laid.add(el.id);
+    }
+    // 바닥판 위에 얹은 경사로: 그 밑의 바닥판은 드러난 바닥이 아니다. 빼지 않으면 경사로의 처음에 이음이 없어 오르지 못하고, 옆구리는 뚫고 지난다(123차)
+    for (const r of tops) if (r.ramp) for (const t of tops) if (!t.ramp && t.bare.length) {
+      yield;
+      const left = yield* uncovered(t, r);
+      if (left) t.bare = left;
     }
     return true;
   };
@@ -154,7 +185,7 @@ export async function wheelSite(host: CutHost, stopped: () => boolean, counted: 
       yield;
       if (/^IfcTransportElement/.test(layer)) lifts.push({ id, el });
       const floor = laid.has(id) || FLOOR.test(layer);
-      bodies.push({ id, el, soft: FURNITURE.test(layer), ...(floor ? { floor: true as const } : WALL.test(layer) ? { wall: true as const } : {}) });
+      bodies.push({ id, el, soft: FURNITURE.test(layer), ...(floor ? { floor: true as const } : WALL.test(layer) ? { wall: true as const } : {}), ...(/^IfcBuildingElementPart/.test(layer) ? partOf(id) : {}) });
     }
     return true;
   };
@@ -192,7 +223,7 @@ export async function wheelSite(host: CutHost, stopped: () => boolean, counted: 
     const sill = sillOf(frames.get(id) ?? [], at);
     doors.push({
       id, c: at.c, u: at.u, n: at.n, half: at.half, deep: at.deep, z: at.z,
-      ...(sill === undefined ? {} : { sill }), ...(swing ? { swing } : {}), ...(slide ? { slide: true as const } : {}), ...(spin ? { spin: true as const } : {}), ...((h) => (h > 0.05 && h < CRAWL ? { tall: h } : {}))(at.top - at.z),
+      ...(sill === undefined ? {} : { sill }), ...(swing ? { swing } : {}), ...(slide ? { slide: true as const } : {}), ...(spin ? { spin: true as const } : {}), rise: at.top - at.z, ...((h) => (h > 0.05 && h < CRAWL ? { tall: h } : {}))(at.top - at.z),
       ...(two ? { split: split > 0 && split < 1 ? split : 0.5 } : {}), ...(operation === 'SWING_FIXED_LEFT' ? { only: 0 as const } : operation === 'SWING_FIXED_RIGHT' ? { only: 1 as const } : {}),
     });
     named.push({ id, mark: kind.mark, name: whom(id).name, floor: at.floor, outer: at.outer === true, wide: 2 * at.half });

@@ -548,6 +548,9 @@ export interface StandFact {
   /** 설비(IfcDistributionElement)면 참. 비워 둘 입체를 적었으면 own, 형식에만 적었으면 type(122차) */
   mep?: true;
   clear?: 'own' | 'type';
+  /** 포트로 바로 이어진 요소들과, 엘리베이터에 적힌 칸의 안 치수(폭 · 깊이 · 높이 m — 123차) */
+  joins?: ExpressId[];
+  cabin?: { wide?: number; deep?: number; high?: number };
 }
 /** 요소에 적힌 비워 둘 입체(122차 — 표현 이름이 Clearance): 삼각형마다 아홉 수. origin을 더하면 장면의 m. 만들지 못했으면 parts가 비었다 */
 export interface ClearShape {

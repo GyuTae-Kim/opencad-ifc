@@ -39,6 +39,8 @@ import type { SoundSet } from './soundbook';
 import type { SoundFound, SoundSite } from './soundjobs';
 import type { WheelSet } from './wheelbook';
 import type { WheelsFound, WheelSite } from './wheeljobs';
+import type { MoveSet } from './movebook';
+import type { MovesFound, MoveSite } from './movejobs';
 import type { RainSet } from './rainbook';
 import type { RainsFound } from './rainjobs';
 import type { CeilingSet } from './ceilingbook';
@@ -285,6 +287,12 @@ export class Counted {
   /** 틀에 든 바퀴로 갈 수 있는 길의 값(116차)과, 창에서 고른 문과 엘리베이터. 없으면 이 브라우저에 기억해 둔 것이다 */
   wheelSet?: WheelSet | undefined;
   wheelPicks?: ReadonlyMap<ExpressId, boolean> | undefined;
+  private moving: { key: string; found: MovesFound } | null = null;
+  private movein: MoveSite | null = null;
+  /** 틀에 든 설비를 꺼내 갈 길의 값(123차)과, 창에서 고른 나갈 문과 엘리베이터와 설비. 없으면 이 브라우저에 기억해 둔 것이다 */
+  moveSet?: MoveSet | undefined;
+  movePicks?: ReadonlyMap<ExpressId, boolean> | undefined;
+  moveItems?: ReadonlySet<ExpressId> | undefined;
   /** 틀에 든 떨어질 수 있는 가장자리의 값(115차). 없으면 이 브라우저에 기억해 둔 것이다 */
   fallSet?: FallSet | undefined;
   private lifting: CeilingSite | null = null;
@@ -479,6 +487,26 @@ export class Counted {
     if (this.wheeling?.key === key) return this.wheeling.found;
     const found = await wheelsOf(site, set, picked, stopped);
     return found && !stopped() ? (this.wheeling = { key, found }).found : null;
+  }
+  /** 설비를 꺼내 갈 길(123차)에 쓸 바닥과 문과 막는 것과 설비. 값이 바뀌어도 다시 읽지 않는다 */
+  async movable(stopped: () => boolean): Promise<MoveSite | null> {
+    return (this.movein ??= await (await import('./movejobs')).moveSite(this.host, stopped, this));
+  }
+  async moves(stopped: () => boolean): Promise<MovesFound | null> {
+    const site = await this.movable(stopped);
+    if (!site || stopped()) return null;
+    const [{ movesOf }, { readMoves, MOVE_DOORS, MOVE_PICKS }, { ExitBook }] = await Promise.all([import('./movejobs'), import('./movebook'), import('./walkbook')]);
+    const set = this.moveSet ?? readMoves();
+    const { lifts } = site.wheel;
+    const doors = [...site.wheel.doors, ...site.holes];
+    const on = (l: readonly { id: ExpressId }[], picked: ReadonlyMap<ExpressId, boolean>): ReadonlySet<ExpressId> => new Set(l.flatMap(({ id }) => (picked.get(id) ? [id] : [])));
+    const picked = this.movePicks ?? (await ExitBook.open(this.host, [...doors, ...lifts].map((x) => x.id), MOVE_DOORS)).picked;
+    if (set.rules?.some((r) => !r.what)) this.moveItems ??= new Set([...(await ExitBook.open(this.host, [...site.space.facts.keys()], MOVE_PICKS)).picked].flatMap(([id, yes]) => (yes ? [id] : [])));
+    const items = this.moveItems ?? new Set<ExpressId>();
+    const key = JSON.stringify([set, [...picked], [...items]]);
+    if (this.moving?.key === key) return this.moving.found;
+    const found = await movesOf(site, set, { doors: on(doors, picked), lifts: on(lifts, picked), items }, stopped);
+    return found && !stopped() ? (this.moving = { key, found }).found : null;
   }
   /** 난방하지 않는 방을 가르지 않은 바깥쪽 면들(107차 — 열손실). 고른 방이 없으면 열관류율 표의 것이다 */
   async envelope(stopped: () => boolean): Promise<ThermsFound | null> {

@@ -94,6 +94,8 @@ export const SPACES_HINT = '분전반 · 보일러 · 세면기처럼 앞에 사
 export const REACHES_HINT = '감지기 · 스프링클러 · 소화기 · 무선 중계기가 방마다 비는 데 없이 닿는지를, 넣은 반지름이나 걷는 거리로 층마다의 평면과 표로 냅니다. 벽과 칸막이와 기둥 뒤는 덮지 않는 것으로 보고, 서로의 간격과 벽까지의 거리와 하나가 맡는 넓이도 견줍니다. 모형에서 보고 이슈(BCF)로 보낼 수 있습니다';
 /** 「떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)」의 것(115차) */
 export const FALLS_HINT = '바닥과 지붕과 발코니와 개구부와 계단의 옆에서 넣은 높이보다 많이 떨어지는데 벽이나 난간이 없거나 낮거나 구멍이 큰 가장자리를 층마다의 평면과 표로 냅니다. 모형에서 보고 이슈(BCF)로 보낼 수 있습니다';
+/** 「설비를 꺼내 갈 길(PDF·DXF·CSV·XLSX)」의 것(123차) */
+export const MOVES_HINT = '보일러 · 공조기 · 변압기를 통째로 갈 때 놓인 자리에서 고른 문까지 끌어낼 길이 있는지를, 옮길 크기와 여유와 끄는 높이로 층마다의 평면과 표로 냅니다. 문의 폭과 높이와 모퉁이와 보 밑에서 얼마가 남는지 적고, 못 나가면 무엇 하나를 떼면 나가는지 봅니다. 모형에서 보고 이슈(BCF)로 보낼 수 있습니다';
 /** 「바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)」의 것(116차) */
 export const WHEELS_HINT = '휠체어나 유모차나 카트로 어느 방까지 갈 수 있는지를 문의 폭과 턱과 좁은 데와 경사로와 돌 자리에서 셈해, 막는 것과 모자란 값을 층마다의 평면과 표로 냅니다. 들어가는 문과 엘리베이터를 고릅니다. 몸의 길이를 넣으면 긴 것이 모퉁이를 도는지도 봅니다.';
 /**
@@ -133,6 +135,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   reaches: REACHES_HINT,
   falls: FALLS_HINT,
   wheels: WHEELS_HINT,
+  moves: MOVES_HINT,
   losses: LOSSES_HINT,
   fires: FIRES_HINT,
   ceilings: CEILINGS_HINT,
