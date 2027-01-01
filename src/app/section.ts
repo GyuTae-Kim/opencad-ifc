@@ -52,7 +52,7 @@ export function sectionKind(all: readonly { id?: string; axis?: 'x' | 'y' | 'z' 
   if (all.length !== 1) return null;
   const s = all[0]!;
   if (s.id === PLAN_ID) return 'plan';
-  return s.id === undefined ? (s.axis ?? null) : (TILTED[s.id as keyof typeof TILTED] ?? null);
+  return (s.id === undefined ? s.axis : TILTED[s.id as keyof typeof TILTED]) ?? null;
 }
 
 /** 상자 크기에 맞춘 여유(가장 긴 변의 2%, 최소 5 cm) */

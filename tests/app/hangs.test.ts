@@ -115,6 +115,44 @@ describe('파일에서', () => {
   });
 });
 
+it('고른 관을 한 달대에 묶는다: 모두 함께 지나는 데에만, 가장 좁은 간격으로, 달대는 두 바깥에 하나씩. 묶지 못한 것은 까닭을 말한다(127차)', async () => {
+  const o = await opened(plantIfc([
+    ...at(0, [P('급수', [0, 0, Z], [10000, 0, Z]), P('환수', [10000, 300, Z], [0, 300, Z]), P('급탕', [2000, 500, Z - 25], [10000, 500, Z - 25], 50), slab('판1')]),
+    ...at(1, [P('먼가', [0, 0, Z], [6000, 0, Z]), P('먼나', [0, 1000, Z], [6000, 1000, Z]), slab('판2')]),
+    ...at(2, [P('짧가', [0, 0, Z], [3000, 0, Z]), P('짧나', [2700, 200, Z], [6000, 200, Z]), slab('판3')]),
+    ...at(3, [0, 1, 2].map((k) => P(`층${k}`, [0, k * 200, Z + 8 * k], [3000, k * 200, Z + 8 * k])).concat(slab('판4'))),
+    // 둘의 사이를 지나는 다른 관이 가로대의 자리에 걸린다
+    ...at(4, [P('걸가', [0, 0, Z], [3000, 0, Z]), P('걸나', [0, 400, Z], [3000, 400, Z]), P('밑의 관', [560, -1000, 2390], [560, 1000, 2390]), slab('판5')]),
+  ]));
+  const counted = new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c });
+  const ties = ['급수, 환수, 급탕', '환수, 급탕', '먼가, 먼나', '짧가, 짧나', '층', '없는 것', '걸가, 걸나'];
+  counted.hangSet = hangSetOf({ rows: [{ what: '배관', to: 0.06, gap: 2 }, { what: '배관', gap: 3 }], tip: 0.9, ties, beside: 0.31, level: 0.01 });
+  const made = hangsMade(await counted.hangs(no), o.index);
+  counted.hangSet = { ...counted.hangSet, level: undefined as never };
+  const blank = (await counted.hangs(no))!;
+  o.c.dispose();
+  if ('why' in made) throw new Error(made.why);
+  const { board } = made;
+  const { found } = board;
+  // 급탕이 시작하는 2000부터 8 m: 끝에서 900, 사이는 급탕의 2 m. 몫은 8 ÷ 9.8. 달대는 −50 − 20과 525 + 20이라 사이 615, 밑면 2450에서 550
+  const near = (v: number): unknown => expect.closeTo(v, 1);
+  expect(found.ties.map((t) => [t.arms.length, Math.round((t.to - t.from) * 1e3), mm(t.bar), t.gap, t.at.map((a) => a.rods!.map((r) => mm(r.high - r.low)))])).toEqual([[3, 8000, 615, 2, Array(5).fill([550, 550])], [2, 3000, 540, 3, Array(2).fill([550, 550])]]);
+  const of = (name: string): unknown[] => ((r) => r.at.map((a) => [mm(a.t), a.tie ?? '']))(found.results.find((r) => found.site.runs[found.site.lines[r.line]!.pieces[0]!.run]!.name === name)!);
+  const shared = [734.7, 2367.3, 4000, 5632.7, 7265.3];
+  // 급수는 앞의 2 m에 하나를 더 단다: 900 × 2734.7 ÷ 3900. 환수는 거꾸로 적혔다
+  expect([of('급수'), of('급탕'), of('환수').at(-1)]).toEqual([[[near(631.1), ''], ...shared.map((t) => [near(t + 2000), 0])], shared.map((t) => [near(t), 0]), [near(9368.9), '']]);
+  // 밑의 관(Ø100, 가운데 2390)이 가로대의 밑 40(2410부터)에 든다: 반폭 √(50² − 20²) = 45.8에서 20 비켜, 900 × 3 ÷ 4.8 = 562.5에서 625.8로
+  expect(found.ties[1]!.at.map((a) => [mm(a.t), mm(a.moved?.by ?? 0)])).toEqual([[expect.closeTo(625.8, 0), expect.closeTo(63.3, 0)], [near(2437.5), 0]]);
+  expect(found.untied.map((m) => [m.row, m.why, m.lines.length])).toEqual([['환수, 급탕', 'taken', 2], ['먼가, 먼나', 'apart', 2], ['짧가, 짧나', 'short', 2], ['층', 'high', 3], ['없는 것', 'few', 0]]);
+  // 묶은 행거는 한 번만 센다
+  expect([board.posts.filter((p) => p.tie).length, board.counts.fresh, blank.ties.length]).toEqual([7, 7 + found.results.reduce((n, r) => n + r.at.filter((a) => a.tie === undefined).length, 0), 0]);
+  const tables = board.tables();
+  expect([tables.every((t) => t.rows.every((r) => r.length === t.heads.length)), tables[1]!.rows[0]!.slice(3), board.csv().every((r, _, l) => r.length === l[0]!.length), hangTell(board).filter((x) => x.includes('묶'))]).toEqual([true, ['8000', '2000', '5', '615', '0', '급수 · 환수 · 급탕'], true, expect.arrayContaining(['한 달대에 묶은 것은 2곳이고 행거 7개입니다.', expect.stringMatching(/^묶지 못한 것: 짧가, 짧나 \(함께 지나는 데가 짧음 · L\d+, L\d+\)$/)])]);
+  const texts = toEnd(board.lay(LOSS_PEN, { w: 150, h: 120 }))!.flatMap((p) => p.signs!.flatMap((s) => s.texts.map((t) => t.text)));
+  const wires = board.wires([found.results.find((r) => r.line === found.ties[0]!.arms[2]!.line)!])!;
+  expect([texts.includes('한 달대에 묶은 것'), wires.positions.length]).toEqual([true, 5 * 3 * 6]);
+});
+
 it('돌린 피트 파일에서도 엘보 둘 사이의 짧고 넓은 덕트는 두 이음에 다 든다: 꺾인 점에서 간격의 절반 안', async () => {
   const R = { w: 600, h: 300 };
   const D = (name: string, p: P3, q: P3): Item => ({ cls: 'DUCTSEGMENT', name, path: [p, q], sec: R });

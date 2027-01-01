@@ -416,6 +416,15 @@ export function subtractRegion(m: TriMesh, region: CutRegion, eps0: number, surf
   // 넓이가 0인 조각의 두 쪽이 한 면이면, 그 면의 고리에서 넓이가 없어 버리는 자리를 그 조각이 메우고 있었다: 함께 버린다(108차)
   const thin = patches.filter((p) => p.thin);
   if (thin.length || still.length) {
+    // 먼 좌표에서는 한 줄에 놓인 고리의 넓이가 반올림만큼 남아 버려지지 않는다. 그 고리가 반올림으로 거꾸로 돌면 조각과 같은 쪽을 보아 겉이 열린다: 조각과 변을 모두 거꾸로 맞댄 것은 함께 버린다(127차)
+    const zero = [...still.map((t) => outTris.slice(t, t + 3)), ...thin.flatMap((p) => p.pieces!)];
+    const lean = patches.flatMap((p) => (p.n && p.pieces ? p.rings.filter((r) => slim(r, p.n!, pos, eps)) : []));
+    const shut = lean.length ? closedGroups([...zero, ...lean]) : null;
+    if (shut?.size) {
+      still.forEach((t, i) => shut.has(i) && outTris.fill(outTris[t]!, t, t + 3));
+      const out = new Set([...shut].map((i) => [...zero, ...lean][i]));
+      for (const p of patches) [p.rings, p.pieces] = [p.rings.filter((r) => !out.has(r)), p.thin ? p.pieces!.filter((x) => !out.has(x)) : p.pieces];
+    }
     const slits: number[][] = [];
     for (const p of patches) if (p.n && p.pieces) idRegions(p.rings, p.n, pos, eps, slits);
     const list = [...still.map((t) => outTris.slice(t, t + 3)), ...thin.flatMap((p) => p.pieces!)];
@@ -532,6 +541,37 @@ export function idle(thin: readonly number[][], slits: number[][]): Set<number> 
         else if (!seen.has(next)) seen.add(next), group.push(next);
       });
     if (whole) for (const i of group) out.add(i);
+  }
+  return out;
+}
+
+/** 폭이 허용 거리도 안 되는 고리인지: 넓이 ≤ eps × 둘레 */
+function slim(ring: readonly number[], n: V3, pos: readonly number[], eps: number): boolean {
+  const o = ring[0]! * 3;
+  let [x, y, z, round] = [0, 0, 0, 0];
+  for (let k = 0; k < ring.length; k++) {
+    const [a, b] = [ring[k]! * 3, ring[(k + 1) % ring.length]! * 3];
+    const [ux, uy, uz, vx, vy, vz] = [pos[a]! - pos[o]!, pos[a + 1]! - pos[o + 1]!, pos[a + 2]! - pos[o + 2]!, pos[b]! - pos[o]!, pos[b + 1]! - pos[o + 1]!, pos[b + 2]! - pos[o + 2]!];
+    x += uy * vz - uz * vy;
+    y += uz * vx - ux * vz;
+    z += ux * vy - uy * vx;
+    round += Math.hypot(ux - vx, uy - vy, uz - vz);
+  }
+  return Math.abs(x * n[0] + y * n[1] + z * n[2]) / 2 <= eps * round;
+}
+/** 변을 맞댄 다각형끼리 묶어, 저희끼리 모든 변이 거꾸로인 짝을 가진 묶음에 든 것의 번호(127차): 통째로 빼도 나머지의 이음은 그대로다 */
+export function closedGroups(list: readonly number[][]): Set<number> {
+  const out = new Set<number>();
+  const at = new Map<number, number[]>();
+  list.forEach((p, i) => p.forEach((a, k) => ((key) => at.get(key)?.push(i) ?? at.set(key, [i]))(a * K + p[(k + 1) % p.length]!)));
+  const seen = new Set<number>();
+  for (const first of list.keys()) {
+    if (seen.has(first)) continue;
+    const group = [first];
+    seen.add(first);
+    for (const i of group) list[i]!.forEach((a, k) => at.get(list[i]![(k + 1) % list[i]!.length]! * K + a)?.forEach((j) => !seen.has(j) && (seen.add(j), group.push(j))));
+    const cnt = edgesOf(group.map((i) => list[i]!));
+    if (group.length > 1 && [...cnt].every(([key, c]) => cnt.get((key % K) * K + Math.floor(key / K)) === c)) for (const i of group) out.add(i);
   }
   return out;
 }

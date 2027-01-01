@@ -3,7 +3,7 @@
  * 엑셀이 한글을 깨뜨리지 않게 UTF-8 BOM을 붙이고, 파일 글이 수식으로 실행되지 않게 막는다.
  */
 function num(v: number): string {
-  return Number.isFinite(v) ? String(Number(v.toPrecision(12))) : '';
+  return isFinite(v) ? String(Number(v.toPrecision(12))) : '';
 }
 
 /** 표 프로그램이 수식으로 읽는 첫 글자 */
@@ -22,7 +22,7 @@ const NUMBERS = new RegExp(`^${NUM}${UNIT}(?:(?: |, | ~ )${NUM}${UNIT})*(?: ~)?$
  * 엑셀 등이 수식으로 실행하지 않게 앞에 '를 붙인다(수로 된 글은 그대로 — NUMBERS). null·undefined는 빈 칸
  */
 export function csvCell(v: string | number | null | undefined): string {
-  if (v === null || v === undefined) return '';
+  if (v == null) return '';
   let s = typeof v === 'number' ? num(v) : v;
   if (typeof v === 'string' && FORMULA_START.test(s) && !NUMBERS.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;

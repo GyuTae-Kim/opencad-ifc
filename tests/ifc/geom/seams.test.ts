@@ -56,8 +56,8 @@ it('이웃 면이 쓰지 않는 곧은 변 가운데의 점은 다시 나눌 때
   expect([wrong(slab(L, HOLE, null, false, true), AREA * 0.4).filter((w) => w.startsWith('부피')), wrong(slab(box(0, 0, 4, 4), box(1, 1, 1, 1), null, false), 15 * 0.4)]).toEqual([[], []]);
 });
 
-/** 면으로 두른 기운 판(mm — 윗면의 높이가 dip, 세로 두께 h)에서 높이 low ~ high의 개구부들을 차례로 뺀 결과. at만큼 옮기고 turn만큼 돌려 적고, 읽을 때 at을 되돌린다 */
-function tilted(ring: P2[], voids: P2[][], dip: (p: P2) => number, h: number, cuts: P2[][], [low, high]: P2, turn = 0, at = [0, 0, 0]): [boolean[], string[], number] {
+/** 면으로 두른 기운 판(mm — 윗면의 높이가 dip, 세로 두께 h)에서 높이 low ~ high(개구부마다 다르면 그 줄)의 개구부들을 차례로 뺀 결과. at만큼 옮기고 turn만큼 돌려 적고, 읽을 때 at을 되돌린다 */
+function tilted(ring: P2[], voids: P2[][], dip: (p: P2) => number, h: number, cuts: P2[][], range: P2 | readonly P2[], turn = 0, at = [0, 0, 0]): [boolean[], string[], number] {
   const lines: string[] = [];
   let id = 1000;
   const add = (t: string): string => (lines.push(`#${id}=${t};`), `#${id++}`);
@@ -77,6 +77,7 @@ function tilted(ring: P2[], voids: P2[][], dip: (p: P2) => number, h: number, cu
   const main = add(`IFCFACETEDBREP(${add(`IFCCLOSEDSHELL((${faces}))`)})`);
   const opens = cuts.map((r, i) => {
     const n = 500 + 20 * i;
+    const [low, high] = (Array.isArray(range[0]) ? range[i] : range) as P2;
     const profile = add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${add(`IFCPOLYLINE((${[...r, r[0]!].map((p) => add(`IFCCARTESIANPOINT((${on(p).map(R)}))`))}))`)})`);
     const solid = add(`IFCEXTRUDEDAREASOLID(${profile},${add(`IFCAXIS2PLACEMENT3D(${add(`IFCCARTESIANPOINT((0.,0.,${R(at[2]! + low)}))`)},$,$)`)},#2,${R(high - low)})`);
     return `${product('', solid, { cls: 'IFCOPENINGELEMENT', id: n })}\n#${n + 5}=IFCRELVOIDSELEMENT('v${n}',$,$,$,#100,#${n});`;
@@ -118,4 +119,19 @@ it('측량 좌표의 기운 판에서 빼는 차례에 따라 끝자리가 얽�
   // 판 − 트인 데 − 구멍 − 세모 − 두 상자 + 두 상자가 겹친 데
   const area = 4070 * 4070 - 2036 * 1017 - 305 * 305 - (1400 * 1122) / 2 - 678 * 823 - 1017 * 3456 + 678 * 209;
   expect([shut, said, Math.abs(volume - area * h * 1e-9) < 1e-5]).toEqual([[true], [], true]);
+});
+
+it('먼 좌표에서 한 줄에 놓인 고리의 넓이가 반올림만큼 남아도, 그것을 메우던 넓이 0인 조각과 함께 버려 닫혀 있다(127차)', () => {
+  // ㄴ자의 두 귀를 잇는 대각선이 꺾인 꼭짓점을 지난다. 판에 닿기만 하는 세모와 상자, 밑에서 100을 판 홈이 그 넓이 0인 삼각형을 가른다
+  const [r, x0, y0] = [4232, 6049, 29447];
+  const area = 4 * r * r - r * r;
+  const want = (area * 200 - 855 * 1858 * 100) * 1e-9;
+  const bad = Array.from({ length: 12 }, (_, k) => {
+    const [x, y] = [x0 + 731 * k, y0 - 517 * k];
+    const ring: P2[] = [[x - r, y - r], [x + r, y - r], [x + r, y], [x, y], [x, y + r], [x - r, y + r]];
+    const cuts: P2[][] = [[[x - r, y + r], [x - r + 2489, y + r], [x - r, y + r + 3431]], box(x + r - 855, y - 1858, 1710, 3716), box(x + r, y - r, 2229, 272)];
+    const [shut, said, volume] = tilted(ring, [], () => 0, 200, cuts, [[-150, 500], [-700, -100], [-150, -50]], 1.1, [2e8, 5e8, 40000]);
+    return shut[0] && !said.length && Math.abs(volume - want) < 1e-4 * want ? '' : `${k}: ${shut} ${said} ${volume} ≠ ${want}`;
+  }).filter(Boolean);
+  expect(bad).toEqual([]);
 });

@@ -689,12 +689,14 @@ function* roundsOf(list: readonly Piece[], near: readonly Body[], others: (box: 
   const bare: [Shore, Shore] = [{ points: ends[0], kin: [] }, { points: ends[1], kin: [] }];
   const found = yield* passages(list, near, slits, band, rest.flat(), bare);
   if (!found || side.every((k) => k < 0) || !slits.some((s) => s.by.every((w) => amid.has(w)))) return found;
-  const wide = yield* passages(list, near, slits, band, rest.flatMap((l, i) => (side[i]! < 0 ? l : [])), [0, 1].map((k): Shore => ({ points: ends[k]!, kin: rest.filter((_, i) => side[i] === k) })) as [Shore, Shore]);
-  return wide && [...found, ...wide.filter((s) => s.by.every((w) => amid.has(w)) && !found.some((x) => Math.hypot(x.spot[0] - s.spot[0], x.spot[1] - s.spot[1]) < 1e-3))];
+  // 이미 찾은 틈은 막아 놓고, 이 벽의 겹 사이부터 막아 본다: 속이 틈보다 넓으면 좁은 것부터로는 다른 겹의 틈이 골라져 속으로 도는 길이 빠졌다(127차)
+  const own = (s: Slit): boolean => s.by.every((w) => amid.has(w));
+  const wide = yield* passages(list, near, slits, band, rest.flatMap((l, i) => (side[i]! < 0 ? l : [])), [0, 1].map((k): Shore => ({ points: ends[k]!, kin: rest.filter((_, i) => side[i] === k) })) as [Shore, Shore], { known: found.flatMap((s) => plugOf(s.line)), first: own });
+  return wide && [...found, ...wide.filter((s) => own(s) && !found.some((x) => Math.hypot(x.spot[0] - s.spot[0], x.spot[1] - s.spot[1]) < 1e-3))];
 }
-/** 띠에서 벽들과 옆방(rest)을 빼고 남은 덩어리 가운데 두 쪽에 다 닿은 것들의 가장 좁은 데들 */
-function* passages(list: readonly Piece[], near: readonly Body[], slits: readonly Slit[], band: Segs, rest: Segs, shores: readonly [Shore, Shore]): Paced<Slit[] | null> {
-  const walls = near.flatMap((w) => w.print.segs);
+/** 띠에서 벽들과 옆방(rest)을 빼고 남은 덩어리 가운데 두 쪽에 다 닿은 것들의 가장 좁은 데들. known은 미리 막아 둔 데, first는 먼저 막아 볼 것 */
+function* passages(list: readonly Piece[], near: readonly Body[], slits: readonly Slit[], band: Segs, rest: Segs, shores: readonly [Shore, Shore], { known = [], first }: { known?: Segs; first?: (s: Slit) => boolean } = {}): Paced<Slit[] | null> {
+  const walls = [...near.flatMap((w) => w.print.segs), ...known];
   /** 벽들과 막은 데(plugs)를 뺀 띠의 덩어리들 가운데 두 쪽에 다 닿은 것들 */
   const joined = function* (plugs: Segs, by: readonly [Shore, Shore]): Paced<{ holds: (p: P2) => boolean; by: [Shore, Shore] }[] | null> {
     const free = yield* outlineOf([band, [...walls, ...plugs], rest], (has) => has(0) && !has(1) && !has(2));
@@ -722,11 +724,12 @@ function* passages(list: readonly Piece[], near: readonly Body[], slits: readonl
     return out;
   };
   const out: Slit[] = [];
-  const all = yield* joined([], shores);
-  if (!all) return null;
-  for (const { holds, by: mine } of all) {
+  const lumps = yield* joined([], shores);
+  if (!lumps) return null;
+  for (const { holds, by: mine } of lumps) {
     // 방을 벽의 가운데 선까지 그렸으면 틈의 가운데가 꼭 방들의 귀일 수 있다: 바로 곁이 이 덩어리면 여기의 틈이다(110차 검토)
-    const own = byWidth(slits.filter(({ spot: [x, y], gap }) => holds([x, y]) || AROUND.some(([i, j]) => ((k) => holds([x + i * k, y + j * k]))(Math.min(1e-3, gap / 4)))));
+    const all = byWidth(slits.filter(({ spot: [x, y], gap }) => holds([x, y]) || AROUND.some(([i, j]) => ((k) => holds([x + i * k, y + j * k]))(Math.min(1e-3, gap / 4)))));
+    const own = first ? [...all.filter(first), ...all.filter((s) => !first(s))] : all;
     const open = list.filter((x) => x.is === 'open' && holds([(x.from[0] + x.to[0]) / 2, (x.from[1] + x.to[1]) / 2]));
     const cut = yield* cutting(own, function* (plugs) {
       const left = yield* joined(plugs, mine);
@@ -738,6 +741,14 @@ function* passages(list: readonly Piece[], near: readonly Body[], slits: readonl
   return out;
 }
 
+/** 속의 어귀에 닿은 방: 그 방이 덮은 데와 그 안의 깊은 점들 */
+interface Met {
+  i: number;
+  part: number;
+  size: number;
+  own: Segs;
+  deep?: P2[];
+}
 /** 두 벽의 마주 선 옆면 사이의 띠. more는 양 끝에서, by는 옆으로 넓히는 폭 */
 interface Strip {
   o: P2;
@@ -751,6 +762,22 @@ function pointIn(cover: Cover, loops: readonly (readonly number[])[]): P2 | null
   for (const by of [1e-3, 2e-4]) for (const l of loops) for (let i = 0; i < l.length; i += 2) for (const [x, y] of AROUND) if (cover.has(l[i]! + x * by, l[i + 1]! + y * by)) return [l[i]! + x * by, l[i + 1]! + y * by];
   return null;
 }
+/** 도형의 덩어리마다 벽(solid)에서 가장 먼 귀의 바로 안쪽 점: 벽과 벽의 사이를 막아도 방의 쪽에 남는다 */
+const deepIn = (segs: Segs, solid: Segs): P2[] =>
+  patchesOf(loopsIn(segs)).flatMap(({ loops }): P2[] => {
+    const cover = new Cover(loops.flatMap((l) => segsOf(l)));
+    let [far, best]: [number, P2 | null] = [-1, null];
+    for (const l of loops) {
+      const o = pointIn(cover, [l]);
+      for (let i = 0; i < l.length; i += 2) {
+        const p = pointIn(cover, [[l[i]!, l[i + 1]!]]) ?? o;
+        if (!p) continue;
+        const d = between([...p, ...p], solid).d;
+        if (d > far) [far, best] = [d, p];
+      }
+    }
+    return best ? [best] : [];
+  });
 /**
  * 두 겹 벽의 속마다 거기로 트인 방들을 보아, 구획이 다른 두 방이 속을 지나 이어진 데(116차). told는 두 구획의 사이로 이미 말한 틈들이다: 막아 놓고 본다. 셈하지 못했으면 null.
  * 속은 나란히 마주 선 두 옆면의 0.3 m가 안 되는 사이다. 속과 그 곁 0.45 m에서 벽들을 빼고 남은 덩어리마다, 속을 뺀 조각이 속의 어귀다. 가로와 세로가 다 0.3 m가 안 되는 조각은 어귀가 아니라 네 벽이 만나는 데에서 속과 속을 잇는 자리다.
@@ -803,7 +830,7 @@ function* hollowsOf(near: readonly Body[], rooms: readonly { i: number; part: nu
     const free = yield* outlineOf([zone, solid], (has) => has(0) && !has(1));
     const rim = yield* outlineOf([zone, solid, core], (has) => has(0) && !has(1) && !has(2));
     if (!free || !rim) return null;
-    const lumps = patchesOf(loopsIn(free)).map(({ loops }) => ({ cover: new Cover(loops.flatMap((l) => segsOf(l))), mouths: [] as { segs: Segs; rooms: { i: number; part: number; size: number }[] }[] }));
+    const lumps = patchesOf(loopsIn(free)).map(({ loops }) => ({ cover: new Cover(loops.flatMap((l) => segsOf(l))), mouths: [] as { segs: Segs; rooms: Met[] }[] }));
     for (const { loops } of patchesOf(loopsIn(rim))) {
       const [x0, y0, x1, y1] = boxOf(loops[0]!);
       if (Math.max(x1 - x0, y1 - y0) < HOLLOW) continue;
@@ -811,12 +838,12 @@ function* hollowsOf(near: readonly Body[], rooms: readonly { i: number; part: nu
       const p = pointIn(new Cover(segs), loops);
       const lump = p && lumps.find((l) => l.cover.has(...p));
       if (!lump) continue;
-      const met: { i: number; part: number; size: number }[] = [];
+      const met: Met[] = [];
       for (const k of seatsOf.at(boxOf(segs))) {
         const both = yield* outlineOf([segs, rooms[k]!.print.segs], (has) => has(0) && has(1));
         if (!both) return null;
         const size = Math.abs(areaOf(both));
-        if (size > 1e-4) met.push({ i: rooms[k]!.i, part: rooms[k]!.part, size });
+        if (size > 1e-4) met.push({ i: rooms[k]!.i, part: rooms[k]!.part, size, own: both });
       }
       // 벽의 가운데 선까지 그린 옆방은 겹의 틈 속을 조금 덮는다: 어귀의 방이 아니다
       const wide = most(met.map((m) => m.size));
@@ -833,6 +860,8 @@ function* hollowsOf(near: readonly Body[], rooms: readonly { i: number; part: nu
       for (const [k, [p, a]] of list.entries())
         for (const [q, b] of list.slice(k + 1)) {
           const side = (part: number): Segs[] => mouths.flatMap((m) => (m.rooms.some((r) => r.part === part) ? [m.segs] : []));
+          // 두 겹의 틈이 마주하면 한 어귀에 두 구획의 방이 다 있다: 그 구획의 방이 덮은 데에서 본다. 어귀의 아무 점이나 쓰면 다른 구획 쪽 겹의 틈을 이 구획의 것으로 짚었다(127차)
+          const ends = [p, q].map((part) => mouths.flatMap((m) => m.rooms.flatMap((r) => (r.part === part ? (r.deep ??= deepIn(r.own, solid)) : []))));
           const [from, to] = [side(p), side(q)];
           // 한 어귀에서 이미 트인 두 구획은 거기서 말한다
           if (from.some((s) => to.includes(s))) continue;
@@ -840,7 +869,6 @@ function* hollowsOf(near: readonly Body[], rooms: readonly { i: number; part: nu
           const linked = function* (plugs: Segs): Paced<boolean | null> {
             const left = yield* outlineOf([zone, [...solid, ...plugs], rest], (has) => has(0) && !has(1) && !has(2));
             if (!left) return null;
-            const ends = [from, to].map((l) => l.flatMap((s) => patchesOf(loopsIn(s)).flatMap(({ loops }) => ((o) => (o ? [o] : []))(pointIn(new Cover(loops.flatMap((x) => segsOf(x))), loops)))));
             return patchesOf(loopsIn(left)).some(({ loops }) => ((c) => ends.every((l) => l.some((o) => c.has(...o))))(new Cover(loops.flatMap((l) => segsOf(l)))));
           };
           slits ??= byWidth(slitsOf(by, { a: a.i, b: b.i }, HOLLOW).filter((s) => holds(s.spot)));

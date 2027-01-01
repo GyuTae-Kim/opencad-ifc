@@ -10,6 +10,7 @@
  * - 45°보다 가파른 것은 세운 관이다: 세운 관의 간격으로 자리와 수만 준다. 무엇에 잡는지와 달대는 보지 않는다
  * - 보온은 덮은 관과 함께 잰다. 관계로 적히지 않은 보온은 관을 고르게 둘러싼 덮개(IfcCovering)를 찾는다
  * - 그려진 행거: 이름이나 형식에 넣은 말이 든 요소가 관의 겉에서 20 mm 안에 닿고 축을 가로지르면 그 관의 것이다: 나란히 지나는 곁의 관을 받친 것은 아니다. 어느 관의 것이면 막는 것으로 보지 않는다
+ * - 한 달대에 묶은 것(127차 — hangtie.ts): 모두 함께 지나는 데에는 가로대의 행거만 두고, 묶인 줄마다 그것을 이미 선 행거로 보아 앞뒤를 채운다. 그래서 줄마다 제 간격을 넘지 않는지는 묶지 않은 것과 같은 셈이 본다
  * - 결정(2027-01-01): 1° · 10 mm · 20 mm · 45°, 1 mm보다 좁은 틈은 달 데로 보지 않는 것은 스스로 정했다
  * - 일의 양: 설비를 읽는 일과, 관마다 그 위에 걸친 것의 세모의 수
  */
@@ -22,6 +23,7 @@ import { pacer } from './dxf';
 import { DRAWN, type HangKind, type HangRow, type HangSet, ROOM, rowFor } from './hangbook';
 import { type HangPart, type HangVoid, placeHangs, type Stretch } from './hanggauge';
 import { type HangAsk, type HangBody, type HangRod, HangTop, type HangWhy, type V3 } from './hangtop';
+import { barred, both, clip, moved, tieParts, type TieMiss, type TieSeed, tiesOf, toLine, toTie } from './hangtie';
 import type { JoineryFloor } from './joinery';
 import { Cover, type Segs } from './planarea';
 import { drawnId, type Paced } from './plancut';
@@ -108,6 +110,18 @@ export interface HangOne {
   moved?: { by: number; why: HangWhy; id: ExpressId };
   /** 달대가 넣은 길이보다 길다 */
   far?: true;
+  /** 여러 줄을 함께 받친 행거의 묶음(127차 — found.ties의 차례). 수는 묶음에서 한 번만 센다 */
+  tie?: number;
+}
+/** 한 달대에 묶은 줄들(127차) */
+export interface HangTied extends TieSeed {
+  /** 자리는 기준 줄을 따라 잰 것. 달대는 두 바깥에 하나씩이다 */
+  at: HangOne[];
+  /** 두 달대의 사이 */
+  bar: number;
+  /** 든 줄의 간격 가운데 가장 좁은 것 */
+  gap: number;
+  least: number;
 }
 export interface HangGap extends HangVoid {
   by: { why: HangWhy; id: ExpressId }[];
@@ -133,6 +147,9 @@ export interface HangsFound {
   stray: number;
   /** 쓰이지 않은 줄 */
   idle: HangRow[];
+  /** 한 달대에 묶은 것들과, 적었으나 묶지 못한 것 */
+  ties: HangTied[];
+  untied: TieMiss[];
 }
 const STRAIGHT = 0.9998;
 const ASIDE = 0.01;
@@ -360,7 +377,6 @@ function leadsOf({ lines, joints }: HangSite, gapOf: readonly (number | undefine
   return (line, end) => lead.get(`${line} ${end}`) ?? Infinity;
 }
 const cut = (l: readonly Stretch[], a: number, b: number): Stretch[] => l.flatMap(([x, y]): Stretch[] => (b <= x || a >= y ? [[x, y]] : [...(a > x ? [[x, a] as const] : []), ...(b < y ? [[b, y] as const] : [])]));
-const clip = (l: readonly Stretch[], a: number, b: number): Stretch[] => l.flatMap(([x, y]): Stretch[] => ((p, q) => (q >= p ? [[p, q]] : []))(Math.max(a, x), Math.min(b, y)));
 
 /** 그려진 행거들: 부품까지의 요소들 */
 function drawnIn({ around, facts }: HangSite, words: string): Map<ExpressId, Thing[]> {
@@ -397,7 +413,7 @@ function touches({ body: { long, flat, left, up }, steep, ends }: HangRun, P: Fl
 /** 넣은 값으로 셈한다. 끝에서 첫 행거까지의 거리가 비었으면 아무것도 셈하지 않는다 */
 export function* hangsOf(site: HangSite, set: HangSet): Paced<HangsFound> {
   const { runs, lines, around, facts } = site;
-  const out: HangsFound = { site, set, results: [], blank: [], left: 0, stray: 0, idle: [] };
+  const out: HangsFound = { site, set, results: [], blank: [], left: 0, stray: 0, idle: [], ties: [], untied: [] };
   const used = new Set<HangRow>();
   const off = lines.map((l) => l.pieces.some((p) => namedIn(set.leave, runs[p.run]!.words)));
   const gaps = lines.map((l, i) => l.pieces.map((p) => ((r) => (r && !off[i] && used.add(r), l.steep ? r?.rise : r?.gap))(rowFor(set.rows, runs[p.run]!))));
@@ -451,6 +467,67 @@ export function* hangsOf(site: HangSite, set: HangSet): Paced<HangsFound> {
   const mains = new Set(site.joints.flatMap((j) => j.mains));
   const brief = new Set(lines.flatMap((l, i) => (set.short !== undefined && ready[i] && !fixed[i]!.length && !mains.has(i) && l.long < set.short - 1e-6 ? [i] : [])));
   const lead = leadsOf(site, gapOf, brief);
+  const partsOf = (i: number): HangPart[] => lines[i]!.pieces.map((p, k): HangPart => ({ from: p.from, to: p.to, gap: gaps[i]![k]! }));
+  /** 이음쇠와 가지를 비켜 달 수 있는 데 */
+  const openOf = (i: number): Stretch[] => lines[i]!.taps.reduce<Stretch[]>((l, { t, half }) => cut(l, t - half - near, t + half + near), lines[i]!.pieces.flatMap((p): Stretch[] => ((a, b) => (b >= a ? [[a, b]] : []))(p.from + (p.bare[0] ? 0 : near), p.to - (p.bare[1] ? 0 : near))));
+  const endsOf = (i: number): [number, number] => ([0, 1] as const).map((e) => (lines[i]!.ends[e].joint < 0 ? tip : Math.min(bend, lead(i, e)))) as [number, number];
+  const posed = (run: HangRun, s: number): V3 => along(run.ends[0], unit(sub(run.ends[1], run.ends[0])), s);
+  /** 줄의 자리 t에 있는 관과, 그 관의 축을 따라 잰 자리 */
+  const runAt = ({ pieces }: HangLine, t: number): { run: number; s: number } => ((p) => ({ run: p.run, s: Math.max(0, Math.min(runs[p.run]!.long, p.flip ? p.to - t : t - p.from)) }))(pieces.find((p) => t <= p.to + 1e-6) ?? pieces.at(-1)!);
+
+  // ───────── 한 달대에 묶은 것 ─────────
+  const { seeds, misses } = tiesOf(runs, lines, (i) => ready[i]! && !brief.has(i), set);
+  out.untied = misses;
+  /** 묶음에 든 줄마다: 함께 지나는 데, 거기 놓인 행거의 자리, 막힌 까닭 */
+  const tied = new Map<number, { from: number; to: number; at: { t: number; tie: number; id?: ExpressId }[]; shut: Shut[] }>();
+  for (const seed of seeds) {
+    yield;
+    const { arms, from, to, body } = seed;
+    const long = to - from;
+    const inside = new Set(arms.flatMap((a) => lines[a.line]!.pieces.flatMap((p) => [runs[p.run]!.id, ...runs[p.run]!.covers])).flatMap((id) => [...around.partsOf(id)]));
+    const skip = (t: Thing): boolean => inside.has(t.id) || spare(t);
+    const top = new HangTop(around, body, { room, slab: !set.noSlab, beam: !set.noBeam, ...(set.side === undefined ? {} : { side: set.side }), skip, girder });
+    const k = long / body.long;
+    const seen = top.split(0, body.long);
+    const under = barred(around, body, room, skip);
+    const shut: Shut[] = [...seen.shut.map((x) => ({ ...x, from: x.from * k, to: x.to * k })), ...under.map((x): Shut => ({ why: 'body', id: x.id, from: Math.max(0, x.from * k), to: Math.min(long, x.to * k) })).filter((x) => x.to > x.from)];
+    const open = arms.reduce<Stretch[]>((l, a) => both(l, moved((t) => toTie(a, t) - from, openOf(a.line))), [[0, long]]);
+    const free = under.reduce<Stretch[]>((l, x) => cut(l, x.from * k, x.to * k), both(open, seen.free.map(([a, b]): Stretch => [a * k, b * k]))).filter(([a, b]) => b - a >= SLIM);
+    // 모든 줄에 닿은 그려진 행거는 묶음의 것이다
+    const held = fixed[arms[0]!.line]!.flatMap((f) => ((t) => (t >= 0 && t <= long && arms.every((a) => fixed[a.line]!.some((x) => x.id === f.id)) ? [{ t, id: f.id }] : []))(toTie(arms[0]!, f.t) - from));
+    /** 끝에서 첫 행거까지: 함께 지나는 데보다 먼저 시작한 줄은 그 앞에 제 행거를 달 수 있으면 그것에 맡긴다 */
+    const first = (e: 0 | 1): number => arms.reduce((m, a) => {
+      const end = a.c > 0 === !e ? 0 : 1;
+      const before = Math.max(0, e ? toTie(a, end ? lines[a.line]!.long : 0) - to : from - toTie(a, end ? lines[a.line]!.long : 0));
+      const v = endsOf(a.line)[end] - before;
+      return before < near + SLIM || v >= Math.max(near, endsOf(a.line)[end] / 2) ? Math.min(m, Math.max(0, v)) : m;
+    }, Infinity);
+    const parts = tieParts(seed, partsOf);
+    // 저마다 앞에서 이어 온 줄은 첫 자리를 묶지 않는다: 그래도 간격 안에는 와야 한다
+    const gap = parts.reduce((m, p) => Math.min(m, p.gap), Infinity);
+    const ask = { long, parts, lead: [Math.min(gap, first(0)), Math.min(gap, first(1))] as const, fixed: held.map((h) => h.t) };
+    const plan = placeHangs({ ...ask, free });
+    const bare = placeHangs({ ...ask, free: open });
+    const n = out.ties.length;
+    const at = plan.at.map(({ t, fixed: own }, i): HangOne => {
+      const spot = runAt(lines[arms.find((a) => !a.x0 && a.c === 1)!.line]!, t + from);
+      const one: HangOne = { t: t + from, ...spot, at: along(body.at, [body.way[0] * body.flat, body.way[1] * body.flat, body.rise], t / k), tie: n };
+      if (own) return { ...one, drawn: held.find((h) => Math.abs(h.t - t) < 1e-9)!.id };
+      const { rods = [] } = top.at(t / k);
+      const was = plan.at.length === bare.at.length ? bare.at[i]! : undefined;
+      const by = was && Math.abs(was.t - t) > 1e-3 ? shut.find((x) => was.t >= x.from - 1e-5 && was.t <= x.to + 1e-5) : undefined;
+      return { ...one, rods, ...(by ? { moved: { by: t - was!.t, why: by.why, id: by.id } } : {}), ...(set.most !== undefined && rods.some((r) => r.high - r.low > set.most! + 1e-4) ? { far: true as const } : {}) };
+    });
+    out.ties.push({ ...seed, at, bar: body.left + body.right + 2 * room, gap, least: bare.at.length });
+    for (const a of arms) {
+      const [lo, hi] = moved((t) => toLine(a, t + from), [[0, long]])[0]!;
+      tied.set(a.line, {
+        from: Math.max(0, lo), to: Math.min(lines[a.line]!.long, hi), at: at.map((o) => ({ t: Math.max(0, Math.min(lines[a.line]!.long, toLine(a, o.t))), tie: n, ...(o.drawn ? { id: o.drawn } : {}) })),
+        shut: shut.map((x) => ((s) => ({ ...x, from: s[0], to: s[1] }))(moved((t) => toLine(a, t + from), [[x.from, x.to]])[0]!)),
+      });
+    }
+  }
+
   for (const [i, line] of lines.entries()) {
     if (!ready[i]) continue;
     if (brief.has(i)) {
@@ -458,13 +535,13 @@ export function* hangsOf(site: HangSite, set: HangSet): Paced<HangsFound> {
       continue;
     }
     yield;
-    const parts = line.pieces.map((p, k): HangPart => ({ from: p.from, to: p.to, gap: gaps[i]![k]! }));
-    let open: Stretch[] = line.pieces.flatMap((p): Stretch[] => ((a, b) => (b >= a ? [[a, b]] : []))(p.from + (p.bare[0] ? 0 : near), p.to - (p.bare[1] ? 0 : near)));
-    for (const { t, half } of line.taps) open = cut(open, t - half - near, t + half + near);
+    const tie = tied.get(i);
+    let open = openOf(i);
     const shut: Shut[] = [];
     let free = open;
     if (!line.steep) {
       free = line.pieces.flatMap((p): Stretch[] => {
+        if (tie && p.from >= tie.from - 1e-6 && p.to <= tie.to + 1e-6) return [];
         const own = topOf(line, p.run);
         const turn = ([a, b]: Stretch): Stretch => (p.flip ? [p.to - b, p.to - a] : [p.from + a, p.from + b]);
         for (const x of own.shut) ((s) => shut.push({ ...x, from: s[0], to: s[1] }))(turn([x.from, x.to]));
@@ -473,23 +550,25 @@ export function* hangsOf(site: HangSite, set: HangSet): Paced<HangsFound> {
       // 맞댄 토막의 이음매를 넘어 이어진 데는 하나로
       free = free.reduce<[number, number][]>((l, [a, b]) => ((w) => (w && a - w[1] <= 1e-5 ? ((w[1] = b), l) : (l.push([a, b]), l)))(l.at(-1)), []);
     }
+    if (tie) {
+      // 함께 지나는 데에는 묶음의 행거만 둔다
+      [open, free] = [open, free].map((l) => cut(l, tie.from, tie.to)) as [Stretch[], Stretch[]];
+      shut.splice(0, shut.length, ...shut.flatMap((x) => cut([[x.from, x.to]], tie.from, tie.to).map(([a, b]) => ({ ...x, from: a, to: b }))), ...tie.shut);
+    }
     free = free.filter(([a, b]) => b - a >= SLIM);
-    const ends = ([0, 1] as const).map((e) => (line.ends[e].joint < 0 ? tip : Math.min(bend, lead(i, e)))) as [number, number];
-    const ask = { long: line.long, parts, lead: ends, fixed: fixed[i]!.map((f) => f.t) };
+    const solo = fixed[i]!.filter((f) => !tie?.at.some((x) => x.id === f.id));
+    const ask = { long: line.long, parts: partsOf(i), lead: endsOf(i), fixed: [...solo.map((f) => f.t), ...(tie?.at ?? []).map((x) => x.t)] };
     const plan = placeHangs({ ...ask, free });
     const bare = placeHangs({ ...ask, free: open });
     const at = plan.at.map(({ t, fixed: drawn_ }, n): HangOne => {
-      const k = ((x) => (x < 0 ? line.pieces.length - 1 : x))(line.pieces.findIndex((p) => t <= p.to + 1e-6));
-      const p = line.pieces[k]!;
-      const run = runs[p.run]!;
-      const s = Math.max(0, Math.min(run.long, p.flip ? p.to - t : t - p.from));
-      const one: HangOne = { t, run: p.run, s, at: along(run.ends[0], unit(sub(run.ends[1], run.ends[0])), s) };
-      if (drawn_) return { ...one, drawn: fixed[i]!.find((f) => Math.abs(f.t - t) < 1e-9)!.id };
+      const { run: r, s } = runAt(line, t);
+      const one: HangOne = { t, run: r, s, at: posed(runs[r]!, s) };
+      if (drawn_) return ((x, f) => (x && !(f && Math.abs(f.t - t) < Math.abs(x.t - t)) ? { ...one, tie: x.tie, ...(x.id ? { drawn: x.id } : {}) } : { ...one, drawn: f!.id }))(tie?.at.find((x) => Math.abs(x.t - t) < 1.1e-3), solo.find((x) => Math.abs(x.t - t) < 1.1e-3));
       if (line.steep) return one;
-      const { rods = [] } = topOf(line, p.run).top.at(s);
+      const { rods = [] } = topOf(line, r).top.at(s);
       const was = plan.at.length === bare.at.length ? bare.at[n]! : undefined;
       const by = was && Math.abs(was.t - t) > 1e-3 ? shut.find((x) => was.t >= x.from - 1e-5 && was.t <= x.to + 1e-5) : undefined;
-      return { ...one, rods, ...(by ? { moved: { by: t - was!.t, why: by.why, id: by.id } } : {}), ...(set.most !== undefined && rods.some((r) => r.high - r.low > set.most! + 1e-4) ? { far: true as const } : {}) };
+      return { ...one, rods, ...(by ? { moved: { by: t - was!.t, why: by.why, id: by.id } } : {}), ...(set.most !== undefined && rods.some((r_) => r_.high - r_.low > set.most! + 1e-4) ? { far: true as const } : {}) };
     });
     out.results.push({
       line: i, at, least: bare.at.length,

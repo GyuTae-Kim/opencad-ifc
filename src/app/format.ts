@@ -16,7 +16,7 @@ export function fmtCount(n: number): string {
  * 6차: 전에는 toPrecision(6)이라 속성 칸·일람표 미리 보기가 1234567을 1234570으로, 25억을 2.500e+9로 보였다(범례·CSV는 1234567)
  */
 export function fmtNum(v: number): string {
-  if (!Number.isFinite(v)) return String(v);
+  if (!isFinite(v)) return String(v);
   if (v === 0) return '0';
   const dec = Math.min(12, Math.max(0, 6 - (Math.floor(Math.log10(Math.abs(v))) + 1)));
   const s = String(Number(v.toFixed(dec)));
@@ -53,7 +53,7 @@ export function readNumber(text: string, unit = ''): NumberText {
   const decimalComma = (1.5).toLocaleString(screenLanguage()).includes(',');
   if (PLAIN_NUMBER.test(s)) {
     const v = Number(s);
-    if (!Number.isFinite(v)) return { note: '수를 넣어 주세요' };
+    if (!isFinite(v)) return { note: '수를 넣어 주세요' };
     return decimalComma && /^[-+]?[1-9]\d{0,2}\.\d{3}$/.test(s) ? { v, note: `마침표를 소수점으로 읽음: ${v}` } : { v };
   }
   if (decimalComma) {
