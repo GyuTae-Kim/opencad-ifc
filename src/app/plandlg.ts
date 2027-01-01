@@ -17,7 +17,7 @@ import { COLUMN_WORDS, COLUMNS, guessColumns, tasksIn, type Column, type Columns
 import { dayName, hasRest, restDays, restIn, restOf, spanText, type NamedRest, type Rest } from './plancal';
 import { dayOf, dayText, type Day, type DayOrder } from './plandays';
 import { askRules, linkPlan, pickedIn, planSite, type Asked, type PlanFound, type PlanSite } from './planjobs';
-import { JOB_WORDS, PlanBoard } from './plansheet';
+import { JOB_WORDS, PlanBoard, type PourDay } from './plansheet';
 import { fileOf, ownId } from './plancut';
 import { tasksToWrite } from './plantasks';
 import { placeRooms } from './roomdlg';
@@ -64,10 +64,26 @@ export async function planBound(host: CutHost, counted: Counted, unit: ModelInde
   if (!site.elements.length) return { why: EMPTY };
   const { first } = await firstPlan(host, site);
   counted.planning = first;
-  const made = planMade(await linked(host, { site, plan: first }), unit, host.over, book);
+  const made = planMade(await linked(host, { site, plan: first }), unit, host.over, book, await poursOn(counted, stopped));
   return made.empty ? { why: '날짜가 있는 일이 없어 공정표를 넣지 못했습니다. 「공정표 저장」에서 먼저 일정을 넣으세요.' } : made;
 }
 
+/** 콘크리트를 치는 구획에 날짜를 넣어 두었으면(130차) 날마다의 구획과 양 */
+async function poursOn(counted: Counted, stopped: () => boolean): Promise<PourDay[]> {
+  const { readPours } = await import('./pourbook');
+  if (!(counted.pourSet ?? readPours()).days?.length) return [];
+  const found = await counted.pours(stopped);
+  const by = new Map<string, PourDay>();
+  for (const p of found?.pours ?? []) {
+    if (!p.day) continue;
+    const own = by.get(p.day) ?? { day: p.day, names: [], volume: 0 };
+    by.set(p.day, own);
+    own.names.push(p.name);
+    own.volume += p.volume;
+    if (p.trucks !== undefined) own.trucks = (own.trucks ?? 0) + p.trucks;
+  }
+  return [...by.values()].sort((a, b) => (a.day < b.day ? -1 : 1));
+}
 /** 잇고 나서 할 말들 */
 export function planText(board: PlanBoard): string[] {
   const { found, units, left } = board;
@@ -87,9 +103,9 @@ export function planText(board: PlanBoard): string[] {
   ];
 }
 type Planned = BoardMade & { board: PlanBoard };
-export function planMade(found: PlanFound, unit: ModelIndexData['lengthUnit'], over?: CutHost['over'], book: PriceBook = readPrices()): Planned {
+export function planMade(found: PlanFound, unit: ModelIndexData['lengthUnit'], over?: CutHost['over'], book: PriceBook = readPrices(), pours: readonly PourDay[] = []): Planned {
   const files = (over?.names ?? []).filter((_, i) => found.site.elements.some((e) => fileOf(e.id) === i + 1));
-  const board = new PlanBoard(found, unit, book, files);
+  const board = new PlanBoard(found, unit, book, files, pours);
   const { tasks } = found.plan;
   return {
     board,
@@ -533,7 +549,8 @@ export function savePlan(app: BoardApp): void {
       const { project, first } = await firstPlan(host, site);
       const known = { asked: new Map() as Asked, guids: new Map<string, ExpressId>() };
       counted.planning = first;
-      let made = planMade(await linked(host, { site, plan: first }, known), unit, host.over, book);
+      const pours = await poursOn(counted, stopped);
+      let made = planMade(await linked(host, { site, plan: first }, known), unit, host.over, book, pours);
       let turn = 0;
       return {
         ...made,
@@ -544,7 +561,7 @@ export function savePlan(app: BoardApp): void {
               counted.planning = plan;
               const found = await linked(host, { site, plan }, known);
               if (mine !== turn || stopped()) return null;
-              made = planMade(found, unit, host.over, book);
+              made = planMade(found, unit, host.over, book, pours);
               redo(made);
               return found;
             },

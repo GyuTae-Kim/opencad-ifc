@@ -3,7 +3,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
-import { hangRows, type HangSet, hangSetOf, hangText, rowFor } from '../../src/app/hangbook';
+import { hangRows, type HangSet, hangSetOf, hangText, heftUnit, loadRows, loadText, perMetre, rowFor } from '../../src/app/hangbook';
 import { hangIssues, hangRowsOf, hangsMade, hangTell } from '../../src/app/hangdlg';
 import { placeHangs, reachFrom } from '../../src/app/hanggauge';
 import type { HangsFound } from '../../src/app/hangjobs';
@@ -73,7 +73,7 @@ describe('파일에서', () => {
       라: '831.4(450 floor) · 3602.9(450 floor)', 마: '694.3(450 floor) · 2237.1(450 floor)', 세움: '475.5 · 2324.5',
       바: '500[그려짐] · 3400[그려짐] · 6169.2(450 floor)', 사: '514.3(450 floor) · 2228.6(450 floor)', 짧: '100(450 floor)', 아: '771.4(400 floor) · 2485.7(400 floor)',
     });
-    expect([board.counts, board.found.stray, board.found.left]).toEqual([{ lines: 10, fresh: 22, drawn: 2, far: 0, moved: 1, more: 1, brief: 0 }, 1, 1]);
+    expect([board.counts, board.found.stray, board.found.left]).toEqual([{ lines: 10, fresh: 22, drawn: 2, far: 0, moved: 1, more: 1, brief: 0, over: 0, open: 0 }, 1, 1]);
     expect(hangTell(board)).toEqual(['달 데가 없어 간격을 넘긴 데가 1곳 있습니다.', '막혀서 자리를 옮긴 행거가 1개 있습니다.', '이미 그려진 행거 2개를 세고 모자란 데만 더했습니다.', '형상이 없거나 굽었거나 단면을 재지 못해 셈하지 않은 것이 1개 있습니다.']);
   });
   it('짧은 토막을 건너뛰면 양쪽이 그만큼 가까워지고, 바닥판에 달지 않으면 보와 그 옆에만 달고, 비운 간격은 셈하지 않고 말한다', async () => {
@@ -198,6 +198,51 @@ it('위로 민 낮은 상자는 누운 덕트일 수 있어 세지 않고, 엘�
   // 꺾인 점에서 800이라 끝에서 400 안. 2 ÷ (0.9 + 1.6 + 0.4)에서 둘: 620.7과 1724.1
   // 선 토막도 그 이음에서는 좁은 쪽 간격을 따른다: 450 × 400 ÷ (400 + 900)
   expect([found.site.mute.length, told(found)]).toEqual([1, { 누움: '620.7(1150 floor, 1150 floor) · 1724.1(1150 floor, 1150 floor)', '짧게 섬': '138.5' }]);
+});
+it('행거가 받는 무게(130차): 이웃한 행거까지의 절반씩이고, 밸브는 가까운 쪽이 더, 꺾인 데는 편 길이로, 가지의 첫 사이의 절반은 본관이 받는다', async () => {
+  const o = await opened(plantIfc([
+    // 밸브 12 kg이 1.5 m에. 행거는 3/7, 3, 39/7 m
+    ...at(0, [P('곧1', [0, 0, Z], [1400, 0, Z]), { cls: 'VALVE', pre: 'ISOLATING', name: '게이트', pieces: [[[1400, 0, Z], [1600, 0, Z], { d: 120 }]] }, P('곧2', [1600, 0, Z], [6000, 0, Z]), slab('판곧')]),
+    // 본관의 2 m에 바로 붙은 가지 2 m: 본관의 행거도 3/7, 3, 39/7
+    ...at(1, [P('본', [0, 0, Z], [6000, 0, Z]), P('가지', [2000, 50, Z], [2000, 2050, Z]), slab('판본')]),
+    // 짧아서 달지 않은 토막뿐이면 받칠 행거가 없다
+    ...at(2, [P('외톨', [0, 0, Z], [600, 0, Z]), slab('판외')]),
+    ...at(3, [P('모름', [0, 0, Z], [900, 0, Z], 60), slab('판모')]),
+  ]));
+  const counted = new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c });
+  const set: HangSet = { rows: [{ what: '배관', gap: 3 }], tip: 0.5, short: 0.7, loads: [{ what: '배관', from: 0.1, to: 0.1, kgm: 10, most: 29 }], hefts: [{ what: '게이트, 체크', kg: 12 }], bear: 5 };
+  const solve = async (more: Partial<HangSet> = {}): Promise<HangBoard> => ((counted.hangSet = { ...set, ...more }), (hangsMade(await counted.hangs(no), o.index) as { board: HangBoard }).board);
+  const board = await solve();
+  const { runs, lines } = board.found.site;
+  const got = (b: HangBoard): unknown => Object.fromEntries(b.found.results.map((r) => [runs[lines[r.line]!.pieces[0]!.run]!.name, r.at.map((a) => a.load?.kg)]));
+  const near = (...l: number[]): unknown[] => l.map((v) => expect.closeTo(v, 2));
+  // 곧: 관 58 kg과 밸브 12 kg. 밸브의 몫은 1.5 ÷ (18/7) = 7/12와 5/12
+  // 가지: 본관의 축까지 50 mm는 본관의 속이라 무게가 없고 거리만 더한다. 첫 행거까지의 무게에서 그 행거가 받지 않은 것이 본관의 2 m에 얹혀 7/18과 11/18로 나뉜다
+  const own = board.found.results.find((r) => runs[lines[r.line]!.pieces[0]!.run]!.name === '가지')!.at.map((a) => a.t);
+  const first = own[0]! * 10;
+  const held = (first * (own[0]! / 2 + 0.05)) / (own[0]! + 0.05);
+  const span = (own[1]! - own[0]!) * 5;
+  expect(got(board)).toEqual({ 곧1: near(22.976, 29.881, 17.143), 본: near(17.143 + ((first - held) * 7) / 18, 25.714 + ((first - held) * 11) / 18, 17.143), 가지: near(held + span, span + (2 - own[1]!) * 10), 외톨: [], 모름: [undefined] });
+  expect([board.counts.over, board.found.loads!.lost, board.found.loads!.bare, hangRowsOf(board).map((r) => [r.what, r.sub])]).toEqual([1, expect.closeTo(6, 6), 1, [['무거운 행거', expect.stringMatching(/^받는 무게 29\.9 kg · 받아도 되는 무게 29 kg · H\d+$/)]]]);
+  expect(hangTell(board)).toEqual(expect.arrayContaining(['받아도 되는 무게를 넘은 행거가 1개 있습니다.', '무게를 모르는 관이 1개 있어 거기 걸친 행거는 무게를 셈하지 않았습니다.']));
+  const tables = board.tables();
+  expect([tables.every((t) => t.rows.every((r) => r.length === t.heads.length)), board.csv().every((r, _, l) => r.length === l[0]!.length), board.notes().filter((x) => x.includes('무게')).length]).toEqual([true, true, 4]);
+  // 밸브의 무게를 넣지 않으면 그 길이만큼 관이다. 가지를 빼 두면 본관의 행거에 빠졌다고 적는다
+  const bare = await solve({ hefts: [], leave: '가지' });
+  expect([(got(bare) as Record<string, unknown>)['곧1'], bare.found.loads!.plain, bare.posts.filter((p) => p.one.load?.open).length, bare.counts.open]).toEqual([near(17.143, 25.714, 17.143), 1, 2, 2]);
+  o.c.dispose();
+});
+it('무게의 줄: 1 m의 무게나 두께에서, 피트 파일은 lb로', () => {
+  const [kg, lb] = [heftUnit(false), heftUnit(true)];
+  const rows = loadRows('배관 | 165.2 | 5 x 7850 + 1000 | 200\n덕트 | * | 0.6×7850\n트레이 | -300 | 12.5', 1e-3, kg) as never[];
+  expect([rows, loadText(rows, 1e-3, kg)]).toEqual([[{ what: '배관', from: expect.closeTo(0.1652, 9), to: expect.closeTo(0.1652, 9), wall: 0.005, stuff: 7850, fill: 1000, most: 200 }, { what: '덕트', wall: expect.closeTo(0.0006, 12), stuff: 7850 }, { what: '트레이', to: 0.3, kgm: 12.5 }], '배관 | 165.2 | 5 x 7850 + 1000 | 200\n덕트 | * | 0.6 x 7850\n트레이 | -300 | 12.5']);
+  // π/4 × (165.2² − 155.2²) × 7850과 속의 물, 네모 덕트는 둘레 × 두께, 트레이는 두께로 내지 않는다
+  const ring = (Math.PI / 4) * (0.1652 ** 2 - 0.1552 ** 2) * 7850 + (Math.PI / 4) * 0.1552 ** 2 * 1000;
+  expect([perMetre(rows[0]!, { kind: 'pipe', round: true, w: 0.1652, h: 0.1652 }), perMetre(rows[1]!, { kind: 'duct', round: false, w: 0.6, h: 0.3 }), perMetre(rows[1]!, { kind: 'tray', round: false, w: 0.6, h: 0.3 })]).toEqual([expect.closeTo(ring, 6), expect.closeTo((0.6 * 0.3 - 0.5988 * 0.2988) * 7850, 6), undefined]);
+  expect((loadRows('pipe | 4 | 16.3 | 500', 0.0254, lb) as { kgm: number; most: number }[]).map((r) => [r.kgm, r.most])).toEqual([[expect.closeTo((16.3 * 0.45359237) / 0.3048, 6), expect.closeTo(226.796185, 6)]]);
+  expect(['배관 | *', '배관 | * | 무거움', '배관 | * | 5 x', '배관 | * | 5 x 7850 + ', '배관 | * | 1 | 0', '배관 | 큰 | 1', '배관 | * | 1\n배관 | | 2'].map((t) => ((r) => (Array.isArray(r) ? r.length : [r.line, r.why]))(loadRows(t, 1e-3, kg)))).toEqual([[1, 'cells'], [1, 'load'], [1, 'load'], [1, 'load'], [1, 'most'], [1, 'size'], [2, 'twice']]);
+  const set: HangSet = { loads: rows, hefts: [{ what: '밸브', kg: 18 }], bear: 100, bearTie: 300 };
+  expect(hangSetOf(JSON.parse(JSON.stringify({ ...set, loads: [...rows, { what: '배관' }, { what: '', kgm: 3 }, { what: '관', wall: 0.005 }], hefts: [...set.hefts!, { what: '티', kg: -1 }] })))).toEqual(set);
 });
 it('놓는 셈: 간격이 다른 데를 걸치면 좁은 쪽, 막힌 데가 길면 두 가, 달 데가 없으면 온 길이', () => {
   const parts = [{ from: 0, to: 4, gap: 3 }, { from: 4.1, to: 7, gap: 1.5 }];

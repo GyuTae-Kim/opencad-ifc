@@ -5,6 +5,7 @@
  * - 자리는 줄의 처음 끝에서 관을 따라 잰 것이다. 평면에서 처음 끝에 동그라미를 둔다
  * - 달대의 길이: 하나면 관의 윗면에서, 둘이면 밑면에서 다는 데의 밑까지다. 보의 옆이면 보의 밑까지다
  * - 한 달대에 묶은 것(127차)은 B1이고 행거는 한 번만 센다. 크기 칸에는 가로대(두 달대의 사이)를 적는다
+ * - 무게를 넣으면(130차 — hangload.ts) 행거마다 받는 무게를 적고, 넣은 허용과 견준다. 적는 수는 0.1까지 올림이다
  * - 무게를 견디는지, 지진에 괜찮은지, 어느 규정에 맞는지는 말하지 않는다
  */
 import type { LineSet3d } from 'opencad-viewer3d';
@@ -15,8 +16,8 @@ import { DIM } from './chains';
 import { plaque } from './climbmarks';
 import { coordDecimals } from './dxf';
 import { isFoot, sayer, type Say } from './footinch';
-import { fmtCount } from './format';
-import { KIND_WORDS, ROOM, spanText } from './hangbook';
+import { fmtCount, fmtNum } from './format';
+import { heavyText, heftUnit, KIND_WORDS, ROOM, spanText } from './hangbook';
 import { type HangGap, type HangOne, type HangResult, type HangRun, type HangsFound, type HangTied, roomAt } from './hangjobs';
 import type { TieWhy } from './hangtie';
 import type { HangBody, HangHost, HangWhy, V3 } from './hangtop';
@@ -76,8 +77,9 @@ export class HangBoard {
   readonly sums: HangSum[] = [];
   /** 줄마다의 번호(found.results의 차례) */
   readonly names = new Map<HangResult, string>();
-  readonly counts: { lines: number; fresh: number; drawn: number; far: number; moved: number; more: number; brief: number };
+  readonly counts: { lines: number; fresh: number; drawn: number; far: number; moved: number; more: number; brief: number; over: number; open: number };
   readonly say: Say;
+  private readonly heft: ReturnType<typeof heftUnit>;
   /** 장면 좌표에 더하면 파일의 좌표(m)가 되는 것 */
   shift: readonly [number, number, number] = [0, 0, 0];
   private readonly unit: { name: string; toMetre: number };
@@ -85,6 +87,7 @@ export class HangBoard {
   constructor(readonly found: HangsFound, unit: ModelIndexData['lengthUnit']) {
     const k = unit.toMetre > 0 && Number.isFinite(unit.toMetre) ? unit.toMetre : 1;
     this.unit = { name: unit.name, toMetre: k };
+    this.heft = heftUnit(isFoot(k) || Math.abs(k - 0.0254) < 1e-9);
     const words = sayer(k, Math.max(0, coordDecimals(k) - 1));
     this.say = (row, total) => words(row.map((v) => v / k), total === undefined ? total : total / k);
     const { site, results } = found;
@@ -108,7 +111,7 @@ export class HangBoard {
     for (const p of this.posts) if (!p.tie) this.sumOf(p.run).posts.push(p);
     this.sums.sort((a, b) => (a.run.floor?.z ?? Infinity) - (b.run.floor?.z ?? Infinity) || a.run.system.localeCompare(b.run.system, 'en', { numeric: true }) || (a.run.kind ?? '').localeCompare(b.run.kind ?? '') || apart(a.run.size, b.run.size) || apart(a.run.h, b.run.h) || Number(a.run.steep) - Number(b.run.steep));
     const fresh = this.posts.filter((p) => !p.one.drawn);
-    this.counts = { lines: results.length, fresh: fresh.length, drawn: this.posts.length - fresh.length, far: fresh.filter((p) => p.one.far).length, moved: fresh.filter((p) => p.one.moved).length, more: [...results, ...this.ties].reduce((n, r) => n + Math.max(0, r.at.length - r.least), 0), brief: results.filter((r) => r.brief).length };
+    this.counts = { lines: results.length, fresh: fresh.length, drawn: this.posts.length - fresh.length, far: fresh.filter((p) => p.one.far).length, moved: fresh.filter((p) => p.one.moved).length, more: [...results, ...this.ties].reduce((n, r) => n + Math.max(0, r.at.length - r.least), 0), brief: results.filter((r) => r.brief).length, over: this.posts.filter((p) => p.one.load?.over).length, open: this.posts.filter((p) => p.one.load?.open).length };
     this.beams = [...new Set(this.posts.flatMap((p) => (p.one.rods ?? []).flatMap((x) => (x.by === 'floor' ? [] : [x.id]))))];
   }
   private readonly beams: readonly ExpressId[];
@@ -132,6 +135,17 @@ export class HangBoard {
   }
   private get measure(): string {
     return isFoot(this.unit.toMetre) ? 'ft-in' : this.unit.name;
+  }
+  /** 무게: 모자라게 적지 않게 0.1까지 올린다 */
+  kg(v: number | undefined): string {
+    return v === undefined ? '' : fmtNum(Math.ceil((v / this.heft.kg) * 10 - 1e-6) / 10);
+  }
+  /** 받는 무게의 가장 작은 것과 큰 것 */
+  private weights(posts: readonly HangPost[]): string {
+    const l = posts.flatMap((p) => p.one.load?.kg ?? []);
+    if (!l.length) return '';
+    const [a, b] = [this.kg(l.reduce((x, y) => Math.min(x, y))), this.kg(l.reduce((x, y) => Math.max(x, y)))];
+    return a === b ? a : `${a} ~ ${b}`;
   }
   size({ round, w, h }: Pick<HangRun, 'round' | 'w' | 'h'>): string {
     return round ? `Ø${this.one(w)}` : `${this.one(w)}×${this.one(h)}`;
@@ -185,6 +199,9 @@ export class HangBoard {
       ...(tie ? [`${u('한 달대에 묶음')} B${this.ties.indexOf(tie) + 1}`] : []),
       ...(one.drawn ? [`${u('그려진 행거')}: ${this.who(one.drawn)}`] : []),
       ...(one.far ? [u('달대가 넣은 길이보다 긺')] : []),
+      ...(one.load?.over ? [u('받아도 되는 무게를 넘음')] : []),
+      ...(one.load?.open ? [u('행거를 놓지 않은 줄의 무게가 빠짐')] : []),
+      ...(one.load && one.load.kg === undefined ? [u('무게를 모르는 관이 걸침')] : []),
       ...(one.moved ? [`${u('옮긴 거리')} ${this.long(Math.abs(one.moved.by))} (${this.why([one.moved])})`] : []),
     ].join(' · ');
   }
@@ -226,7 +243,26 @@ export class HangBoard {
       ...site.bare.map((b) => u(`${b.floor?.name ?? '-'}: 형상이 없는 바닥판이나 보 ${n(b.count)}개가 어디에 있는지 모릅니다.`)),
       ...(idle.length ? [`${u('쓰이지 않은 줄(맞는 것이 없거나 앞의 줄에 먼저 맞음):')} ${idle.map((r) => `${r.what} ${spanText(r, this.unit.toMetre)}`).join(' · ')}`] : []),
       ...(site.files.length ? [`${u('해석 기능이 멈춰 넣지 못한 겹친 파일:')} ${site.files.join(' · ')}`] : []),
+      ...this.heftNotes(),
       u('행거와 바닥판이 무게를 견디는지, 지진에 괜찮은지, 어느 규정에 맞는지는 말하지 않습니다.'),
+    ];
+  }
+  private heftNotes(): string[] {
+    const u = uiText;
+    const { found: { loads, set, site, results }, heft: { heavy } } = this;
+    if (!loads) return [];
+    const n = fmtCount;
+    const thick = (set.loads ?? []).some((r) => r.wall !== undefined) && results.some((r) => site.lines[r.line]!.pieces.some((p) => site.runs[p.run]!.covers.length));
+    return [
+      u('행거가 받는 무게는 이웃한 행거까지의 절반씩입니다. 끝은 마지막 행거가 모두 받고, 밸브처럼 따로 무거운 것은 가까운 쪽이 더 받고, 가지의 첫 행거까지의 절반은 본관이 받는 것으로 보았습니다.'),
+      u('관이 여러 행거를 이어 지나며 한 행거에 더 쏠리는 것은 보지 않았습니다. 실제로는 이보다 클 수 있습니다.'),
+      ...(thick ? [u('두께로 낸 무게에는 보온의 무게가 들어 있지 않습니다.')] : []),
+      ...(loads.bare ? [u(`무게를 모르는 관 ${n(loads.bare)}개가 걸친 행거는 무게를 셈하지 않았습니다.`)] : []),
+      ...(loads.plain ? [u(`무게를 넣지 않은 이음쇠와 밸브 ${n(loads.plain)}개는 그 길이만큼 관이 이어진 것으로 보았습니다.`)] : []),
+      ...(this.counts.open ? [u(`행거를 놓지 않은 줄이 이어진 행거 ${n(this.counts.open)}개에는 그 줄의 무게가 빠져 있습니다.`)] : []),
+      ...(loads.lost > 0.05 ? [`${u('받치는 행거가 없는 무게:')} ${this.kg(loads.lost)} ${heavy}`] : []),
+      ...(loads.idle.length ? [`${u('쓰이지 않은 무게의 줄:')} ${loads.idle.join(' · ')}`] : []),
+      ...(this.posts.every((p) => p.one.load?.most === undefined) ? [u('받아도 되는 무게를 넣지 않아 견주지 않았습니다.')] : []),
     ];
   }
   /** 적었으나 묶지 못한 것 */
@@ -235,7 +271,10 @@ export class HangBoard {
   }
   /** 두 판을 견줄 때: 층 · 계통 · 크기마다 */
   totals(): { key: string; name: string; text: string }[] {
-    return this.sums.map((s) => ((name) => ({ key: name, name, text: [uiText(`행거 ${fmtCount(s.posts.length)}개`), ...((l) => (l ? [`${uiText('달대의 길이')} ${l}`] : []))(this.span(s.posts))].join(', ') }))([s.run.floor?.name ?? '', this.system(s.run.system), this.kind(s.run), this.size(s.run)].filter(Boolean).join(' · '))).concat(this.ties.map((t) => ((own, name) => ({ key: name, name, text: [uiText(`행거 ${fmtCount(own.length)}개`), this.bar(t), ...((l) => (l ? [`${uiText('달대의 길이')} ${l}`] : []))(this.span(own))].join(', ') }))(this.postsOf(t), [this.floorOf(t)?.name ?? '', uiText('한 달대에 묶음'), t.row].filter(Boolean).join(' · '))));
+    return this.sums.map((s) => ((name) => ({ key: name, name, text: [uiText(`행거 ${fmtCount(s.posts.length)}개`), ...((l) => (l ? [`${uiText('달대의 길이')} ${l}`] : []))(this.span(s.posts)), ...this.held(s.posts)].join(', ') }))([s.run.floor?.name ?? '', this.system(s.run.system), this.kind(s.run), this.size(s.run)].filter(Boolean).join(' · '))).concat(this.ties.map((t) => ((own, name) => ({ key: name, name, text: [uiText(`행거 ${fmtCount(own.length)}개`), this.bar(t), ...((l) => (l ? [`${uiText('달대의 길이')} ${l}`] : []))(this.span(own)), ...this.held(own)].join(', ') }))(this.postsOf(t), [this.floorOf(t)?.name ?? '', uiText('한 달대에 묶음'), t.row].filter(Boolean).join(' · '))));
+  }
+  private held(posts: readonly HangPost[]): string[] {
+    return ((l) => (l ? [`${uiText('받는 무게')} ${l} ${this.heft.heavy}`] : []))(this.weights(posts));
   }
   private floorOf(tie: HangTied): JoineryFloor | null {
     const { runs, lines } = this.found.site;
@@ -258,16 +297,17 @@ export class HangBoard {
 
   tables(): Table[] {
     const u = uiText;
-    const { found: { set }, posts, holes, sums } = this;
+    const { found: { set, loads }, posts, holes, sums, heft } = this;
     const m = ` (${this.measure})`;
+    const kg = ` (${heft.heavy})`;
     const count = (n: number): string => u(`모두 ${fmtCount(n)}개`);
     const t = (v: number | undefined): string => (v === undefined ? u('보지 않음') : this.long(v));
     const blanks = this.blanks();
     return [
       {
         mark: u('층과 계통과 크기마다의 행거'), count: count(posts.length),
-        heads: [u('층'), u('계통'), u('종류'), u('크기') + m, u('관의 길이') + m, u('더할 행거'), u('그려진 행거'), u('달대의 수'), u('달대의 길이') + m, u('달대 길이의 합') + m],
-        rows: sums.map(({ run, long, posts: own }) => ((rods) => [run.floor?.name ?? '', this.system(run.system), this.kind(run), this.size(run), this.one(long), fmtCount(own.filter((p) => !p.one.drawn).length), ((n) => (n ? fmtCount(n) : ''))(own.filter((p) => p.one.drawn).length), rods.length ? fmtCount(rods.length) : '', this.span(own), rods.length ? this.one(rods.reduce((s, v) => s + v, 0)) : ''])(own.flatMap((p) => (p.one.rods ?? []).map((r) => r.high - r.low)))).concat(this.ties.map((t) => ((own, rods) => [this.floorOf(t)?.name ?? '', this.tied(t), u('한 달대에 묶음'), this.bar(t), this.one(t.to - t.from), fmtCount(own.filter((p) => !p.one.drawn).length), ((n) => (n ? fmtCount(n) : ''))(own.filter((p) => p.one.drawn).length), rods.length ? fmtCount(rods.length) : '', this.span(own), rods.length ? this.one(rods.reduce((s, v) => s + v, 0)) : ''])(this.postsOf(t), this.postsOf(t).flatMap((p) => (p.one.rods ?? []).map((r) => r.high - r.low))))),
+        heads: [u('층'), u('계통'), u('종류'), u('크기') + m, u('관의 길이') + m, u('더할 행거'), u('그려진 행거'), u('달대의 수'), u('달대의 길이') + m, u('달대 길이의 합') + m, ...(loads ? [u('행거가 받는 무게') + kg] : [])],
+        rows: sums.map(({ run, long, posts: own }) => ((rods) => [run.floor?.name ?? '', this.system(run.system), this.kind(run), this.size(run), this.one(long), fmtCount(own.filter((p) => !p.one.drawn).length), ((n) => (n ? fmtCount(n) : ''))(own.filter((p) => p.one.drawn).length), rods.length ? fmtCount(rods.length) : '', this.span(own), rods.length ? this.one(rods.reduce((s, v) => s + v, 0)) : '', ...(loads ? [this.weights(own)] : [])])(own.flatMap((p) => (p.one.rods ?? []).map((r) => r.high - r.low)))).concat(this.ties.map((t) => ((own, rods) => [this.floorOf(t)?.name ?? '', this.tied(t), u('한 달대에 묶음'), this.bar(t), this.one(t.to - t.from), fmtCount(own.filter((p) => !p.one.drawn).length), ((n) => (n ? fmtCount(n) : ''))(own.filter((p) => p.one.drawn).length), rods.length ? fmtCount(rods.length) : '', this.span(own), rods.length ? this.one(rods.reduce((s, v) => s + v, 0)) : '', ...(loads ? [this.weights(own)] : [])])(this.postsOf(t), this.postsOf(t).flatMap((p) => (p.one.rods ?? []).map((r) => r.high - r.low))))),
       },
       ...(this.ties.length ? [{
         mark: u('한 달대에 묶은 것'), count: count(this.ties.length),
@@ -281,8 +321,8 @@ export class HangBoard {
       }] : []),
       ...(posts.length ? [{
         mark: u('행거마다의 자리'), count: count(posts.length),
-        heads: [u('번호'), u('줄'), u('층'), u('방'), u('관'), u('크기') + m, u('처음 끝에서') + m, u('앞 행거와의 사이') + m, u('달대의 길이') + m, u('다는 데'), u('비고')],
-        rows: posts.map((p) => [p.no, p.tie ? this.tied(p.tie) : this.names.get(p.result)!, p.run.floor?.name ?? '', p.room, p.tie ? `B${this.ties.indexOf(p.tie) + 1}` : this.runName(p.run), p.tie ? this.bar(p.tie) : this.size(p.run), this.one(p.one.t), p.gap === undefined ? '' : this.one(p.gap), this.rods(p.one), this.host(p.one), this.note(p)]),
+        heads: [u('번호'), u('줄'), u('층'), u('방'), u('관'), u('크기') + m, u('처음 끝에서') + m, u('앞 행거와의 사이') + m, u('달대의 길이') + m, u('다는 데'), ...(loads ? [u('받는 무게') + kg, u('받아도 되는 무게') + kg] : []), u('비고')],
+        rows: posts.map((p) => [p.no, p.tie ? this.tied(p.tie) : this.names.get(p.result)!, p.run.floor?.name ?? '', p.room, p.tie ? `B${this.ties.indexOf(p.tie) + 1}` : this.runName(p.run), p.tie ? this.bar(p.tie) : this.size(p.run), this.one(p.one.t), p.gap === undefined ? '' : this.one(p.gap), this.rods(p.one), this.host(p.one), ...(loads ? [this.kg(p.one.load?.kg) || u('모름'), this.kg(p.one.load?.most)] : []), this.note(p)]),
       }] : []),
       ...(blanks.length ? [{
         mark: u('간격이 비어 셈하지 않은 것'), count: '', heads: [u('종류'), u('크기') + m, u('줄의 수')],
@@ -294,6 +334,8 @@ export class HangBoard {
           ...(set.rows ?? []).map((r) => [`${u('간격')}: ${r.what === '*' ? u('모두') : r.what}${r.from === undefined && r.to === undefined ? '' : ` ${spanText(r, this.unit.toMetre)}`}`, [...(r.gap === undefined ? [] : [`${u('눕힌 관')} ${this.long(r.gap)}`]), ...(r.rise === undefined ? [] : [`${u('세운 관')} ${this.long(r.rise)}`])].join(' · ')]),
           [u('끝과 기기에서 첫 행거까지'), t(set.tip)], [u('꺾이거나 갈라지는 이음쇠에서 첫 행거까지'), set.bend === undefined ? u('간격의 절반') : t(set.bend)], [u('이음쇠와 끝에서 띄우는 거리'), t(set.near)], [u('달지 않는 짧은 토막'), t(set.short)], [u('달대의 가장 긴 길이'), t(set.most)],
           ...(set.ties?.length ? [[u('한 달대에 묶을 것'), set.ties.join(' / ')], [u('묶을 관의 옆면의 사이'), t(set.beside)], [u('묶을 관의 밑면의 높이 차'), t(set.level)]] : []),
+          ...(set.loads ?? []).map((r) => [`${u('1 m의 무게')}: ${r.what === '*' ? u('모두') : r.what}${r.from === undefined && r.to === undefined ? '' : ` ${spanText(r, this.unit.toMetre)}`}`, [r.kgm === undefined ? `${heavyText(r, this.unit.toMetre, heft)} (${this.unit.name}, ${heft.dense})` : `${heavyText(r, this.unit.toMetre, heft)} ${heft.per}`, ...(r.most === undefined ? [] : [`${u('받아도 되는 무게')} ${this.kg(r.most)} ${heft.heavy}`])].join(' · ')]),
+          ...(loads ? [...(set.hefts ?? []).map((r) => [`${u('따로 무거운 것')}: ${r.what}`, `${this.kg(r.kg)} ${heft.heavy}`]), ...(['bear', 'bearTie'] as const).flatMap((k) => (set[k] === undefined ? [] : [[u(k === 'bear' ? '행거 하나가 받아도 되는 무게' : '가로대 하나가 받아도 되는 무게'), `${this.kg(set[k])} ${heft.heavy}`]]))] : [[u('행거가 받는 무게'), u('보지 않음')]]),
           [u('다는 데'), [...(set.noSlab ? [] : [u('바닥판 밑')]), ...(set.noBeam ? [] : [u('보 밑')]), ...(set.side === undefined ? [] : [`${u('보 옆')} ${this.long(set.side)}`])].join(' · ') || '-'],
         ],
       },
@@ -404,16 +446,19 @@ export class HangBoard {
   csv(): (string | number | null)[][] {
     const u = uiText;
     const { toMetre: k } = this.unit;
+    const { heft, found: { loads } } = this;
+    const heavy = (v: number | undefined): number | null => (v === undefined ? null : Math.ceil((v / heft.kg) * 10 - 1e-6) / 10);
+    const more = loads ? [null, null] : [];
     const unit = ` (${isFoot(k) ? 'ft' : this.unit.name})`;
     const len = (v: number | undefined): number | null => (v === undefined ? null : Number((v / k).toFixed(Math.max(0, coordDecimals(k)))));
     const house = (f: JoineryFloor | null): [string, string] => [f?.house ?? '', !f ? '' : f.house && f.name.startsWith(`${f.house} · `) ? f.name.slice(f.house.length + 3) : f.name];
     const at = (p: Readonly<V3>): (number | null)[] => [0, 1, 2].map((i) => len(p[i]! + this.shift[i]!));
     const head = (r: HangRun): (string | number | null)[] => [...house(r.floor), this.system(r.system), this.kind(r), this.runName(r), len(r.w), r.round ? null : len(r.h)];
     return [
-      [u('구분'), u('번호'), u('줄'), u('건물'), u('층'), u('계통'), u('종류'), u('관'), u('폭이나 지름') + unit, u('높이') + unit, u('방'), u('처음 끝에서') + unit, u('앞 행거와의 사이') + unit, u('달대의 수'), u('달대의 길이') + unit, u('둘째 달대의 길이') + unit, u('가로대의 길이') + unit, u('다는 데'), u('넘지 말 거리') + unit, u('수'), u('비고'), `X${unit}`, `Y${unit}`, `Z${unit}`],
-      ...this.posts.map((p): (string | number | null)[] => ((rods) => [u(p.one.drawn ? '그려진 행거' : '더할 행거'), p.no, p.tie ? this.tied(p.tie) : this.names.get(p.result)!, ...(p.tie ? [...head(p.run).slice(0, 2), '', u('한 달대에 묶음'), p.tie.row, null, null] : head(p.run)), p.room, len(p.one.t), len(p.gap), rods.length || null, len(rods[0]), len(rods[1]), len(p.tie?.bar), this.host(p.one), null, null, this.note(p), ...at(p.one.at)])((p.one.rods ?? []).map((r) => r.high - r.low))),
-      ...this.holes.map((h): (string | number | null)[] => [u('간격을 넘긴 데'), h.no, this.names.get(h.result)!, ...head(h.run), '', len(h.gap.from), len(h.gap.to - h.gap.from), null, null, null, null, '', h.gap.end === 'both' ? null : len(h.gap.most), null, this.told(h), ...at(h.line[0])]),
-      ...this.blanks().map(({ run, count }): (string | number | null)[] => [u('간격이 비어 셈하지 않은 것'), '', '', '', '', '', this.kind(run), '', len(run.w), run.round ? null : len(run.h), '', null, null, null, null, null, null, '', null, count, '', null, null, null]),
+      [u('구분'), u('번호'), u('줄'), u('건물'), u('층'), u('계통'), u('종류'), u('관'), u('폭이나 지름') + unit, u('높이') + unit, u('방'), u('처음 끝에서') + unit, u('앞 행거와의 사이') + unit, u('달대의 수'), u('달대의 길이') + unit, u('둘째 달대의 길이') + unit, u('가로대의 길이') + unit, u('다는 데'), u('넘지 말 거리') + unit, u('수'), u('비고'), `X${unit}`, `Y${unit}`, `Z${unit}`, ...(loads ? [`${u('받는 무게')} (${heft.heavy})`, `${u('받아도 되는 무게')} (${heft.heavy})`] : [])],
+      ...this.posts.map((p): (string | number | null)[] => ((rods) => [u(p.one.drawn ? '그려진 행거' : '더할 행거'), p.no, p.tie ? this.tied(p.tie) : this.names.get(p.result)!, ...(p.tie ? [...head(p.run).slice(0, 2), '', u('한 달대에 묶음'), p.tie.row, null, null] : head(p.run)), p.room, len(p.one.t), len(p.gap), rods.length || null, len(rods[0]), len(rods[1]), len(p.tie?.bar), this.host(p.one), null, null, this.note(p), ...at(p.one.at), ...(loads ? [heavy(p.one.load?.kg), heavy(p.one.load?.most)] : [])])((p.one.rods ?? []).map((r) => r.high - r.low))),
+      ...this.holes.map((h): (string | number | null)[] => [u('간격을 넘긴 데'), h.no, this.names.get(h.result)!, ...head(h.run), '', len(h.gap.from), len(h.gap.to - h.gap.from), null, null, null, null, '', h.gap.end === 'both' ? null : len(h.gap.most), null, this.told(h), ...at(h.line[0]), ...more]),
+      ...this.blanks().map(({ run, count }): (string | number | null)[] => [u('간격이 비어 셈하지 않은 것'), '', '', '', '', '', this.kind(run), '', len(run.w), run.round ? null : len(run.h), '', null, null, null, null, null, null, '', null, count, '', null, null, null, ...more]),
     ];
   }
 
@@ -462,9 +507,20 @@ export class HangBoard {
   owner = (r: HangResult): ExpressId => this.found.site.lines[r.line]!.pieces.map((p) => this.found.site.runs[p.run]!.id).find((id) => !fileOf(id)) ?? 0;
   /** 달대가 넣은 길이보다 긴 것들을 줄마다 */
   longs(): { result: HangResult; posts: HangPost[] }[] {
+    return this.byLine((p) => !!p.one.far);
+  }
+  /** 받아도 되는 무게를 넘은 것들을 줄마다 */
+  heavies(): { result: HangResult; posts: HangPost[] }[] {
+    return this.byLine((p) => !!p.one.load?.over);
+  }
+  private byLine(keep: (p: HangPost) => boolean): { result: HangResult; posts: HangPost[] }[] {
     const by = new Map<HangResult | HangTied, HangPost[]>();
-    for (const p of this.posts) if (p.one.far) ((key) => (by.get(key) ?? by.set(key, []).get(key)!).push(p))(p.tie ?? p.result);
+    for (const p of this.posts) if (keep(p)) ((key) => (by.get(key) ?? by.set(key, []).get(key)!).push(p))(p.tie ?? p.result);
     return [...by.values()].map((posts) => ({ result: posts[0]!.result, posts }));
+  }
+  tellHeavy(posts: readonly HangPost[]): string {
+    const worst = posts.reduce((a, b) => (b.one.load!.kg! / b.one.load!.most! > a.one.load!.kg! / a.one.load!.most! ? b : a));
+    return `${uiText('받는 무게')} ${this.weights(posts)} ${this.heft.heavy} · ${uiText('받아도 되는 무게')} ${this.kg(worst.one.load!.most)} ${this.heft.heavy} · ${posts.slice(0, 6).map((p) => p.no).join(', ')}${posts.length > 6 ? ` +${fmtCount(posts.length - 6)}` : ''}`;
   }
   tellLong(posts: readonly HangPost[]): string {
     return `${uiText('달대의 길이')} ${this.span(posts)} · ${uiText('넣은 길이')} ${this.long(this.found.set.most!)} · ${posts.slice(0, 6).map((p) => p.no).join(', ')}${posts.length > 6 ? ` +${fmtCount(posts.length - 6)}` : ''}`;

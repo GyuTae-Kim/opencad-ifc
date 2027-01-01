@@ -1602,7 +1602,7 @@ export class IfcApp {
    */
   private leavePlan(ids: Iterable<ExpressId>): void {
     const t = this.tree;
-    if (!t || this.planned === null) return;
+    if (!t || !this.planned) return;
     const n = t.nodeOf(this.planned);
     const own = new Set(n >= 0 ? t.subtreeIds(n) : [this.planned]);
     for (const id of ids) if (own.has(id)) return;
@@ -1989,7 +1989,8 @@ export class IfcApp {
       const noCut = [null, 'plan'].includes(sectionKind(this.viewer?.sections ?? []));
       const t = this.hints;
       const board = (label: string, which: import('./boards').BoardName) => ({ label, title: t?.BOARD_HINTS[which], run: () => void this.saveBoard(which), disabled: none });
-      const flip = (label: string, key: 'dxfLayers' | 'dxfDims' | 'dxfInside' | 'dxfMarks' | 'dxfWalls' | 'dxfFrames' | 'dxfDecks' | 'dxfStairs' | 'dxfInteriors' | 'dxfWays') => ({ label, title: t?.FLIP_HINTS[key], toggle: () => this[key], run: () => void (this[key] = !this[key]) });
+      // 크기와 높이는 천장 설비에 적는 것이라, 켜면 설비도 켜고 설비를 끄면 함께 꺼진다
+      const flip = (label: string, key: keyof typeof import('./hints').FLIP_HINTS) => ({ label, title: t?.FLIP_HINTS[key], toggle: () => this[key], run: () => ((this[key] = !this[key]), key === 'dxfTags' ? (this.dxfCeiling ||= this.dxfTags) : (this.dxfTags &&= this.dxfCeiling)) });
       openMenu(
         b.more,
         [
@@ -2002,7 +2003,7 @@ export class IfcApp {
           ...(this.docName ? [{ label: '공유용 HTML로 저장', title: t?.SHARE_HINT, run: () => void this.saveShareHtml() }] : []),
           { label: '3D 모델로 저장(GLB·STL)', run: () => void this.saveModel(), disabled: !this.viewer },
           // DXF는 층 평면 보기가 켜졌을 때만(17차). PDF는 켜지 않아도 층을 골라 만든다(76차)
-          { label: '층 평면 DXF로 저장', title: t?.PLAN_DXF_HINT, run: () => void this.savePlanDxf(), disabled: this.planned === null },
+          { label: '층 평면 DXF로 저장', title: t?.PLAN_DXF_HINT, run: () => void this.savePlanDxf(), disabled: !this.planned },
           { label: '층 평면 PDF로 저장', title: t?.SHEET_HINT, run: () => void this.savePlanDxf(true), disabled: !this.index?.storeys.some((s) => isFinite(s.elevation)) },
           // 축 단면·섹션 박스가 켜졌을 때만(18차)
           { label: '단면 DXF로 저장', title: t?.SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: noCut },
@@ -2022,6 +2023,7 @@ export class IfcApp {
           board('물량 내역서 저장(PDF·DXF·CSV)', 'bill'),
           board('설비 물량표 저장(PDF·DXF·CSV)', 'services'),
           board('거푸집 넓이표 저장(PDF·DXF·CSV)', 'molds'),
+          board('콘크리트를 치는 구획(PDF·DXF·CSV·XLSX)', 'pours'),
           board('열관류율 표 저장(PDF·DXF·CSV)', 'therm'),
           board('결로 보기(PDF·DXF·CSV·XLSX)', 'dews'),
           board('방마다의 결로 보기(PDF·DXF·CSV·XLSX)', 'roomdews'),
@@ -2052,8 +2054,8 @@ export class IfcApp {
           flip('DXF에 켜 나눠 그리기', 'dxfLayers'),
           flip('DXF에 치수 넣기', 'dxfDims'),
           flip('DXF에 방 안 치수 넣기', 'dxfInside'),
-          { label: 'DXF에 천장 설비 그리기', title: t?.CEILING_HINT, toggle: () => this.dxfCeiling, run: () => ((this.dxfCeiling = !this.dxfCeiling), (this.dxfTags &&= this.dxfCeiling)) },
-          { label: 'DXF에 덕트·배관 크기와 높이 넣기', title: t?.TAGS_HINT, toggle: () => this.dxfTags, run: () => ((this.dxfTags = !this.dxfTags), (this.dxfCeiling ||= this.dxfTags)) },
+          flip('DXF에 천장 설비 그리기', 'dxfCeiling'),
+          flip('DXF에 덕트·배관 크기와 높이 넣기', 'dxfTags'),
           flip('DXF에 창호 번호 넣기', 'dxfMarks'),
           flip('DXF에 벽 번호 넣기', 'dxfWalls'),
           flip('DXF에 기둥·보 번호 넣기', 'dxfFrames'),
@@ -2415,7 +2417,7 @@ export class IfcApp {
       const over = cuts.filesOf(d, this.overlay?.drafts());
       const host = { index: d, tree: t, builder: b, vis: this.vis, client: this.client, over };
       if (part) {
-        const narrow = !!this.vis.isolated && this.storeyOnly === null;
+        const narrow = !!this.vis.isolated && !this.storeyOnly;
         const name = this.docName ?? 'model';
         const counted = new cuts.Counted(host);
         const [binder, desks] = pdf === 'set' ? await (await import('./boards')).binding() : [];
@@ -2485,7 +2487,7 @@ export class IfcApp {
   private pastReader(): PastReader<CutHost> {
     return {
       file: this.comparePanel?.past ?? null,
-      read: async (host, file, tell, stopped) => (await import('./revision')).readPast({ ...host, client: this.client }, !!this.vis.isolated && this.storeyOnly === null, { name: file.name, bytes: () => readBytes(file), client: this.opts.otherClient ?? (() => new ModelClient({ createModelWorker })) }, tell, stopped),
+      read: async (host, file, tell, stopped) => (await import('./revision')).readPast({ ...host, client: this.client }, !!this.vis.isolated && !this.storeyOnly, { name: file.name, bytes: () => readBytes(file), client: this.opts.otherClient ?? (() => new ModelClient({ createModelWorker })) }, tell, stopped),
     };
   }
 
