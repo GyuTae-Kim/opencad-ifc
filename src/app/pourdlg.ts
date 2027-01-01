@@ -10,8 +10,9 @@ import { fmtCount } from './format';
 import { placeBoard } from './joinerydlg';
 import { LOSS_PEN } from './losssheet';
 import { widen } from './planbar';
-import { dayRows, dayText, groupRows, groupText, keepPours, lineRows, lineText, type Misread, type PourBad, type PourSet, type PourUnit, pourUnit, readPours, type REALS, turnRows, turnText } from './pourbook';
+import { dayRows, dayText, groupRows, groupText, keepPours, kitRows, kitText, lineRows, lineText, type Misread, type PourBad, type PourSet, type PourUnit, pourUnit, readPours, type REALS, turnRows, turnText } from './pourbook';
 import { pourBar } from './pourbar';
+import { formSum } from './pourforms';
 import type { Pour, PourSite, PoursFound } from './pourjobs';
 import { PourPad } from './pourpad';
 import { PourBoard } from './poursheet';
@@ -38,6 +39,9 @@ export function pourTell(board: PourBoard): string[] {
     ...(found.groups.some((g) => g.broken) ? ['둘레를 내지 못해 나누지 못한 묶음이 있습니다.'] : []),
     ...(found.free.length ? [`어느 묶음에도 들지 않은 콘크리트가 ${n(found.free.length)}개, ${board.cube(sums.free)} ${unit.cube} 있습니다.`] : []),
     ...(found.site.blind.length ? [`형상을 재지 못해 넣지 못한 콘크리트 부재가 ${n(found.site.blind.length)}개 있습니다.`] : []),
+    ...(sums.form > 1e-4 ? [`구획마다의 거푸집을 모두 더하면 ${board.area(sums.form)} ${unit.long}²입니다.`] : []),
+    ...found.kits.map((k) => `돌려 쓰는 한 벌(${k.name})은 ${board.area(formSum(k.need))} ${unit.long}²이고 ${fmtCount(k.pours.length)}번 씁니다.`),
+    ...found.kits.flatMap((k) => (k.early.length ? [`${uiText('앞의 구획보다 늦게 치지 않아 거푸집을 옮겨 쓸 수 없는 구획:')} ${k.early.map((i) => found.pours[i]!.name).join(', ')}`] : [])),
     ...(found.seams.length ? [`이음은 ${n(found.seams.length)}곳이고 막음판은 ${board.area(sums.stops)} ${unit.long}²입니다.`] : []),
     ...(found.idle.length ? [`${uiText('맞는 것이 없는 줄:')} ${found.idle.join(' / ')}`] : []),
     ...(found.site.mute.length ? [`${uiText('해석 기능이 멈춰 넣지 못한 겹친 파일:')} ${found.site.mute.join(' · ')}`] : []),
@@ -150,6 +154,7 @@ class PourDesk {
     const lines = area(`${u('나누는 선')} (${m})`, 3, lineText(set.lines, unit, axis), feet ? `* | ${axis} | C | 5\n2F ${low} | 60 | -3 | 60 | 80` : `* | ${axis} | C | 1.5\n2F ${low} | 18 | -1 | 18 | 24`, 'pour-lines', (s) => lineRows(s, unit), (l) => void (l.length ? (set.lines = l) : delete set.lines));
     const turns = area(u('치는 차례'), 2, turnText(set.turns), `2F ${low} | 1, 3, 2`, 'pour-turns', turnRows, (l) => void (l.length ? (set.turns = l) : delete set.turns));
     const days = area(u('치는 날'), 2, dayText(set.days), `2F ${low}-1 | 2027-01-08`, 'pour-days', dayRows, (l) => void (l.length ? (set.days = l) : delete set.days));
+    const kits = area(u('돌려 쓰는 거푸집'), 2, kitText(set.kits), `${u('바닥 거푸집')} | 2F ${low}-1, 2F ${low}-2, 3F ${low}-1`, 'pour-kits', kitRows, (l) => void (l.length ? (set.kits = l) : delete set.kits));
     /** 줄을 더하고 읽힌다 */
     const more = (box: HTMLTextAreaElement, rows: string): void => {
       box.value = [box.value.trimEnd(), rows].filter(Boolean).join('\n');
@@ -178,6 +183,8 @@ class PourDesk {
       h('details', { class: 'groups', ...(set.turns || set.days ? { open: '' } : {}) }, h('summary', {}, '치는 차례와 날'),
         h('p', { class: 'hint', id: 'pour-turns' }, '「묶음 | 구획의 번호들」입니다. 비우면 번호의 차례로 칩니다. 막음판은 먼저 치는 구획에 댑니다.'), turns.el,
         h('p', { class: 'hint', id: 'pour-days' }, '「구획의 이름 | 날짜」입니다. 날짜마다의 양과 차의 수를 함께 적고, 공정표에도 적습니다.'), days.el),
+      h('details', { class: 'groups', ...(set.kits ? { open: '' } : {}) }, h('summary', {}, '돌려 쓰는 거푸집'),
+        h('p', { class: 'hint', id: 'pour-kits' }, '「벌의 이름 | 구획, 구획 …」을 쓰는 차례로 넣으세요. 한 벌에 드는 넓이는 그 구획들 가운데 면마다 가장 많이 드는 것입니다. 비우면 돌려 쓰지 않는 것으로 보고, 앱이 짐작하지 않습니다.'), kits.el),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '한 번에 칠 양과 차'),
         h('p', { class: 'hint' }, '넣은 것만 셈합니다. 한 번에 칠 수 있는 양은 양으로 넣거나, 시간당 양과 시간으로 넣으세요. 둘 다 넣으면 작은 쪽입니다.'),
         real(`${u('한 번에 칠 수 있는 양')} (${q})`, 'most', unit.m3, 1e5), real(`${u('시간당 칠 수 있는 양')} (${q}/h)`, 'rate', unit.m3, 1e5), real(`${u('한 번에 치는 시간')} (h)`, 'hours', 1, 1000), real(`${u('차 한 대의 양')} (${q})`, 'truck', unit.m3, 1e5), real(`${u('버리는 몫')} (%)`, 'waste', 0.01, 1)),
@@ -232,7 +239,7 @@ export function savePours(app: BoardApp): void {
     table: '콘크리트를 치는 구획',
     which: 'pours',
     tail: 'pours',
-    hint: '함께 칠 부재를 넣은 선으로 나눠 구획마다의 콘크리트의 양과 차의 수, 이어 치는 면의 길이와 넓이와 막음판을 냅니다. 겹쳐 그린 보와 바닥판은 한 번만 세고, 구획을 더하면 나누기 전과 같습니다. 한 번에 칠 양과 차 한 대의 양과 버리는 몫은 넣은 것만 쓰고, 이음을 어디에 두어야 하는지와 온도와 양생과 펌프는 말하지 않습니다. 숨기거나 격리한 것과 상관없습니다.',
+    hint: '함께 칠 부재를 넣은 선으로 나눠 구획마다의 콘크리트의 양과 차의 수와 거푸집, 이어 치는 면의 길이와 넓이와 막음판을 냅니다. 겹쳐 그린 보와 바닥판은 한 번만 세고, 구획을 더하면 나누기 전과 같습니다. 한 번에 칠 양과 차 한 대의 양과 버리는 몫은 넣은 것만 쓰고, 이음을 어디에 두어야 하는지와 온도와 양생과 펌프는 말하지 않습니다. 숨기거나 격리한 것과 상관없습니다.',
     early: '형상을 다 만든 뒤에 구획을 나눌 수 있습니다.',
     busy: '콘크리트 부재를 모으는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '콘크리트를 치는 구획 CSV를 저장했습니다.', dxf: '콘크리트를 치는 구획 DXF를 저장했습니다.', pdf: '콘크리트를 치는 구획 PDF를 저장했습니다.' },

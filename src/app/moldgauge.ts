@@ -59,6 +59,8 @@ export interface MoldGauge {
   tilted: number;
   /** 닿아서 뺀 데: 다른 부재마다(부재의 차례). 제 다른 입체에 닿은 데는 inner */
   touch: Map<number, number>;
+  /** touch 가운데 선 면(옆면과 개구부의 옆면)이 닿은 것(131차). 그 면의 자리를 앞선 부재가 가지면 세지 않는다: 파고든 데는 앞선 쪽의 면에서만 센다 */
+  beside: Map<number, number>;
   inner: number;
   /** 다른 부재와 한자리에 겹쳐 그려져 그쪽이 세는 데 */
   shared: number;
@@ -305,7 +307,7 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
   const tree = yield* BoxTree.grow(all.length, boxes) as Generator<undefined, BoxTree>;
   const tops = new Map<number, number[]>();
   const work: Work = { n: 0 };
-  const out: (MoldGauge | null)[] = bodies.map((b) => (b.own ? { skin: 0, faces: [], top: 0, tilted: 0, touch: new Map(), inner: 0, shared: 0, holes: { count: 0, filled: 0, skipped: 0 }, joints: { count: 0, area: 0 }, bare: 0 } : null));
+  const out: (MoldGauge | null)[] = bodies.map((b) => (b.own ? { skin: 0, faces: [], top: 0, tilted: 0, touch: new Map(), beside: new Map(), inner: 0, shared: 0, holes: { count: 0, filled: 0, skipped: 0 }, joints: { count: 0, area: 0 }, bare: 0 } : null));
 
   /** 입체마다의 평면과, 구멍의 옆면인 삼각형(메울 만큼 작은지)과, 평면마다 메울 삼각형. plugs는 메운 윗면의 높이와 그 마개 */
   const cuts: { planes: Plane[]; small: Map<number, boolean>; fills: number[][]; count: number; plugs: { c: number; s: Soup }[] }[] = [];
@@ -345,6 +347,8 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
   const kept = new Set<string>();
   const spotOf = (me: number, i: number, to: string): string => `${me} ${cuts[me]!.planes[i]!.band} ${to.split(':', 2).join(':')}`;
   const draws: (() => Paced<void>)[] = [];
+  /** covered가 마지막으로 잰 면에서, 닿았지만 그 자리를 앞선 부재가 갖는 넓이 */
+  const veiled = new Map<string, number>();
   const solidsOf = bodies.map((): number[] => []);
   all.forEach(({ body }, j) => solidsOf[body]!.push(j));
 
@@ -411,7 +415,8 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
             else if (Number.parseInt(to.slice(1), 10) === body) g.inner += a;
             else {
               const o = Number.parseInt(to.slice(1), 10);
-              const cut = (): void => void g.touch.set(o, (g.touch.get(o) ?? 0) + a);
+              const real = face === 'side' || face === 'hole' ? a - (veiled.get(to) ?? 0) * grow : 0;
+              const cut = (): void => void (g.touch.set(o, (g.touch.get(o) ?? 0) + a), real > 1e-9 && g.beside.set(o, (g.beside.get(o) ?? 0) + real));
               if (rule.joint === undefined) cut();
               else {
                 const key = spotOf(me, i, to);
@@ -529,10 +534,13 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
   function* covered(me: number, P: readonly number[], n: V3, z: number | null): Paced<Map<string, number>> {
     const { others, about, says } = yield* around(me, P, n, z);
     const sum = new Map<string, number>();
+    veiled.clear();
     if (others.length)
       yield* faces(Float64Array.from(P), others, about, new Map(), null, work, (area, cover, N, _, k) => {
         const to = verdict(cover, says, me);
-        sum.set(to, (sum.get(to) ?? 0) + (area * Math.hypot(...N)) / Math.abs(N[k]!));
+        const size = (area * Math.hypot(...N)) / Math.abs(N[k]!);
+        sum.set(to, (sum.get(to) ?? 0) + size);
+        if (to.startsWith('t') && cover.some((c) => says(c).how === 'in')) veiled.set(to, (veiled.get(to) ?? 0) + size);
       }) as Generator<undefined, void>;
     return sum;
   }

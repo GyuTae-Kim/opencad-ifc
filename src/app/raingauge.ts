@@ -354,7 +354,9 @@ export function* gaugeRain({ faces: given, drains, indoors, gap }: RainSite): Pa
           const last = Math.abs(s(v) - s1) < 1e-6;
           // 귀에서 길이가 없는 띠는 거기서 흘러가는 것이 아니다: 수평인 골의 귀에서 그 골로 되돌아올 뿐이다(114차 검토 — 그 귀를 나가는 데로 세어, 메운 틈에서 드레인까지의 거리를 0부터 다시 쟀다)
           const run = last ? strip.t[3] - strip.t[1] : strip.t[2] - strip.t[0];
-          if (even(run * steep(faces[f]!.plane), run)) continue;
+          const fall = run * steep(faces[f]!.plane);
+          // 1 mm 안에서 어긋난 두 판을 메운 좁은 면도 이어진 것이다: 가파르다고 나가는 데로 세면 골의 거리를 드레인이 아니라 이음에서 잰다(131차)
+          if (even(fall, run) || (faces[f]!.joint && Math.abs(fall) <= STEP)) continue;
           if (last || Math.abs(s(v) - s0) < 1e-6) ((n) => starts.get(n)?.push({ strip, last }) ?? starts.set(n, [{ strip, last }]))(nodeOf[corner(f, v)]!);
         }
       }

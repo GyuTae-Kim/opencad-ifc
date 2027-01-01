@@ -50,6 +50,8 @@ import { readLifts } from './liftbook';
 import { LiftBoard } from './liftsheet';
 import { readPours } from './pourbook';
 import { PourBoard } from './poursheet';
+import { readScafs } from './scafbook';
+import { ScafBoard } from './scafsheet';
 import { readSound } from './soundbook';
 import { SoundBoard } from './soundsheet';
 import { readWheels } from './wheelbook';
@@ -94,7 +96,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'spaces' | 'reaches' | 'moves' | 'flows' | 'lights' | 'hangs' | 'lifts' | 'pours' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'spaces' | 'reaches' | 'moves' | 'flows' | 'lights' | 'hangs' | 'lifts' | 'pours' | 'scaffolds' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -219,6 +221,12 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const set = counted.liftSet ?? readLifts();
     const got = await both((c) => ((c.liftSet = set), c.lifts(stopped)));
     return got?.every((f) => !f.lacks.length) ? totalsDiff('양중 검토', ...(got.map((f) => new LiftBoard(f, unit)) as [LiftBoard, LiftBoard])) : null;
+  }
+  if (which === 'scaffolds') {
+    // 두 판을 같은 값으로 셈한다
+    const set = counted.scafSet ?? readScafs();
+    const got = await both((c) => ((c.scafSet = set), c.scaffolds(stopped)));
+    return got?.every((f) => f.faces.length) ? totalsDiff('비계의 물량과 자리', ...(got.map((f) => new ScafBoard(f, unit)) as [ScafBoard, ScafBoard])) : null;
   }
   if (which === 'pours') {
     // 두 판을 같은 선으로 나눈다. 콘크리트로 볼 재료도 이번 것이다

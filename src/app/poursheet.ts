@@ -1,5 +1,5 @@
 /**
- * 콘크리트를 치는 구획의 표와 그림(130차, 순수 — DOM 없음): 구획마다의 부피와 차의 수, 이음과 막음판, 날짜마다의 양, 여러 구획에 걸친 부재, 묶음에 들지 않은 것, 묶음마다의 평면, 모형에 얹을 선과 면. 모으고 나누는 것은 pourjobs.ts, 넣은 값은 pourbook.ts, 칸은 kindcell.ts와 thermsheet.ts tableCells.
+ * 콘크리트를 치는 구획의 표와 그림(130차, 순수 — DOM 없음): 구획마다의 부피와 차의 수와 거푸집(131차), 이음과 막음판, 돌려 쓰는 거푸집, 날짜마다의 양, 여러 구획에 걸친 부재, 묶음에 들지 않은 것, 묶음마다의 평면, 모형에 얹을 선과 면. 모으고 나누는 것은 pourjobs.ts, 넣은 값은 pourbook.ts, 칸은 kindcell.ts와 thermsheet.ts tableCells.
  *
  * - 구획은 색만으로 가르지 않는다: 이웃한 구획마다 빗금의 쪽과 사이가 다르고, 이름과 치는 차례를 속에 적는다. 이음은 굵은 선이고 번호가 J1부터다
  * - 콘크리트의 양은 소수 둘째 자리까지 올려 적는다: 적은 수대로 불러도 모자라지 않게. 차의 수는 올리기 전의 양에서 낸다
@@ -19,6 +19,7 @@ import { KIND_WORDS } from './planbook';
 import { fileOf, type Paced, type PlanCut } from './plancut';
 import { clipped, PlanTags } from './plantags';
 import { capOf, pourUnit, type PourUnit } from './pourbook';
+import { formSum, type PourForm } from './pourforms';
 import { spotIn } from './pourplan';
 import type { Pour, PourGroup, PourPart, PourSeam, PourSlip, PoursFound } from './pourjobs';
 import { strokesIn } from './progsheet';
@@ -38,7 +39,7 @@ export class PourBoard {
   /** 장면 좌표에 더하면 파일의 좌표(m)가 되는 것 */
   shift: readonly [number, number, number] = [0, 0, 0];
   readonly unit: PourUnit;
-  readonly sums: { volume: number; order: number; trucks?: number; over: number; stops: number; free: number };
+  readonly sums: { volume: number; order: number; trucks?: number; over: number; stops: number; free: number; form: number };
   /** 치는 차례로: 묶음의 차례, 그 안의 차례 */
   readonly pours: Pour[];
   private readonly looks = new Map<Pour, number>();
@@ -48,7 +49,7 @@ export class PourBoard {
     this.unit = pourUnit(this.toMetre);
     this.pours = [...found.pours].sort((a, b) => a.group - b.group || a.turn - b.turn);
     const add = (f: (p: Pour) => number): number => found.pours.reduce((s, p) => s + f(p), 0);
-    this.sums = { volume: add((p) => p.volume), order: add((p) => p.order), ...(found.set.truck === undefined ? {} : { trucks: add((p) => p.trucks ?? 0) }), over: found.pours.filter((p) => p.over !== undefined).length, stops: add((p) => p.stops), free: found.free.reduce((s, p) => s + p.volume, 0) };
+    this.sums = { volume: add((p) => p.volume), order: add((p) => p.order), ...(found.set.truck === undefined ? {} : { trucks: add((p) => p.trucks ?? 0) }), over: found.pours.filter((p) => p.over !== undefined).length, stops: add((p) => p.stops), form: add((p) => formSum(p.form)), free: found.free.reduce((s, p) => s + p.volume, 0) };
     // 맞닿은 구획끼리 무늬가 다르게
     for (const p of found.pours) {
       const near = new Set(found.seams.flatMap((s) => (found.pours[s.between[0]] === p ? [this.looks.get(found.pours[s.between[1]]!)] : found.pours[s.between[1]] === p ? [this.looks.get(found.pours[s.between[0]]!)] : [])));
@@ -69,6 +70,10 @@ export class PourBoard {
   area(v: number): string {
     return String(Number((v / this.unit.m ** 2).toFixed(2)));
   }
+  /** 옆면 · 밑면 · 그 밖 · 합 */
+  private forms(f: PourForm): string[] {
+    return [f.side, f.soffit, f.rest, formSum(f)].map((v) => this.area(v));
+  }
   trucks(n: number | undefined): string {
     return n === undefined ? '' : uiText(`차 ${fmtCount(n)}대`);
   }
@@ -84,7 +89,7 @@ export class PourBoard {
   /** 구획 하나를 한 줄로 */
   told(p: Pour): string {
     const { cube } = this.unit;
-    return [`${this.cube(p.volume)} ${cube}`, ...(p.order > p.volume * (1 + 1e-9) ? [`${uiText('부르는 양')} ${this.cube(p.order)} ${cube}`] : []), ...(p.trucks === undefined ? [] : [this.trucks(p.trucks)]), ...(p.over === undefined ? [] : [`${uiText('한 번에 칠 양을 넘음')} ${this.cube(p.over)} ${cube}`]), ...(p.stops > 1e-4 ? [`${uiText('막음판')} ${this.area(p.stops)} ${this.unit.long}²`] : []), ...(p.day ? [p.day] : [])].join(' · ');
+    return [`${this.cube(p.volume)} ${cube}`, ...(p.order > p.volume * (1 + 1e-9) ? [`${uiText('부르는 양')} ${this.cube(p.order)} ${cube}`] : []), ...(p.trucks === undefined ? [] : [this.trucks(p.trucks)]), ...(p.over === undefined ? [] : [`${uiText('한 번에 칠 양을 넘음')} ${this.cube(p.over)} ${cube}`]), ...(formSum(p.form) > 1e-4 ? [`${uiText('거푸집')} ${this.area(formSum(p.form))} ${this.unit.long}²`] : []), ...(p.stops > 1e-4 ? [`${uiText('막음판')} ${this.area(p.stops)} ${this.unit.long}²`] : []), ...(p.day ? [p.day] : [])].join(' · ');
   }
   /** 선 하나의 글: 축이나 첫 점과 끝 점 */
   lineName(line: number): string {
@@ -114,14 +119,20 @@ export class PourBoard {
   notes(): string[] {
     const u = uiText;
     const n = fmtCount;
-    const { found: { set, site, free, idle, lostAxes, groups, slips, pours, seams }, unit } = this;
+    const { found: { set, site, free, idle, lostAxes, groups, slips, pours, seams, kits, spare, beside }, unit, sums } = this;
+    const square = (v: number): string => `${this.area(v)} ${unit.long}²`;
+    const off = sums.form + formSum(spare) - site.forms.whole;
     const gap = pours.reduce((s, p) => s + p.volume, 0) + free.reduce((s, p) => s + p.volume, 0) - site.whole;
     const stuffs = site.molds.stuffs.filter((x) => x.use === 'form').map((x) => x.name || u('재료 모름'));
     const ordered = new Set((set.turns ?? []).flatMap((t) => (t.group === '*' ? groups.map((g) => g.name) : [t.group])));
     return [
       u('부피는 겹쳐 그린 데를 한 번만 셌습니다. 기둥과 벽의 머리가 바닥판이나 보와 겹친 데는 바닥과 함께 치는 것으로 보았습니다. 구획을 모두 더하면 나누기 전과 같습니다.'),
       u('이음은 선을 세운 면에서 양쪽에 콘크리트가 있는 데이고, 개구부와 건물의 밖은 길이에 넣지 않았습니다. 막음판은 이음마다 한 번, 먼저 치는 구획의 것입니다.'),
-      u('거푸집의 넓이는 나누지 않았습니다. 거푸집 넓이표의 것은 구획을 나누기 전의 것이고, 막음판은 거기 들어 있지 않습니다.'),
+      u('거푸집은 거푸집 넓이표가 세는 면을 구획으로 나눈 것이고, 다른 콘크리트에 닿은 면에는 대지 않습니다. 구획을 모두 더하면 나누기 전의 거푸집이고, 먼저 치는 쪽에 대는 막음판은 거기 들어 있지 않아 따로 적습니다.'),
+      ...(beside > 0.005 ? [`${u('다른 묶음의 콘크리트와 옆으로 맞닿은 데(적어도):')} ${square(beside)}. ${u('먼저 치는 쪽에 막음판이 더 들지만, 어느 묶음이 먼저인지 알 수 없어 구획에 넣지 않았습니다.')}`] : []),
+      ...(Math.abs(off) > 1e-3 * site.forms.whole + 1e-3 ? [`${u('보와 기둥이 겹친 면을 보의 것으로 보아 거푸집 넓이표와 다른 넓이:')} ${square(off)}`] : []),
+      ...(formSum(spare) > 1e-4 ? [`${u('어느 묶음에도 들지 않은 콘크리트의 거푸집:')} ${square(formSum(spare))}`] : []),
+      ...(kits.length ? [u('돌려 쓰는 한 벌은 넣은 구획들 가운데 옆면과 밑면과 그 밖마다 가장 많이 드는 넓이를 더한 것입니다. 모양이 달라 잘라 쓰는 몫과 막음판은 들어 있지 않습니다.')] : []),
       ...(seams.length && groups.some((g) => !ordered.has(g.name)) ? [u('치는 차례를 넣지 않은 묶음은 구획의 번호의 차례로 친다고 보았습니다.')] : []),
       ...(set.waste === undefined ? [u('버리는 몫을 넣지 않아 부르는 양은 형상의 양 그대로입니다.')] : []),
       ...(set.truck === undefined ? [u('차 한 대의 양을 넣지 않아 차의 수는 셈하지 않았습니다.')] : []),
@@ -145,7 +156,8 @@ export class PourBoard {
   tables(): Table[] {
     const u = uiText;
     const n = fmtCount;
-    const { found: { set, groups, seams, free }, unit, pours, sums } = this;
+    const { found, unit, pours, sums } = this;
+    const { set, groups, seams, free, kits } = found;
     const [q, m, a] = [` (${unit.cube})`, ` (${unit.long})`, ` (${unit.long}²)`];
     const all = (k: number): string => u(`모두 ${n(k)}개`);
     const days = this.days();
@@ -162,6 +174,19 @@ export class PourBoard {
           [u('합계'), '', '', '', this.area(pours.reduce((s, p) => s + p.cell.area, 0)), this.cube(sums.volume), this.cube(sums.order), sums.trucks === undefined ? '' : n(sums.trucks), '', sums.stops > 1e-4 ? this.area(sums.stops) : '', ''],
         ],
       },
+      ...(sums.form > 1e-4 ? [{
+        mark: u('구획마다의 거푸집'), count: `${this.area(sums.form)} ${unit.long}²`,
+        heads: [u('구획'), u('옆면 거푸집') + a, u('밑면 거푸집') + a, u('개구부 옆면과 그 밖의 거푸집') + a, u('거푸집') + a, u('막음판') + a, u('거푸집과 막음판') + a, u('돌려 쓰는 벌')],
+        rows: [
+          ...pours.map((p) => [p.name, ...this.forms(p.form), this.area(p.stops), this.area(formSum(p.form) + p.stops), kits.filter((k) => k.pours.includes(found.pours.indexOf(p))).map((k) => k.name).join(' · ')]),
+          [u('합계'), ...this.forms(pours.reduce<PourForm>((f, p) => ({ side: f.side + p.form.side, soffit: f.soffit + p.form.soffit, rest: f.rest + p.form.rest }), { side: 0, soffit: 0, rest: 0 })), this.area(sums.stops), this.area(sums.form + sums.stops), ''],
+        ],
+      }] : []),
+      ...(kits.length ? [{
+        mark: u('돌려 쓰는 거푸집'), count: all(kits.length),
+        heads: [u('벌'), u('쓰는 차례'), u('쓰는 수'), u('옆면 거푸집') + a, u('밑면 거푸집') + a, u('개구부 옆면과 그 밖의 거푸집') + a, u('한 벌의 넓이') + a, u('모두 댄 넓이') + a, u('비고')],
+        rows: kits.map((k) => [k.name, k.pours.map((i) => found.pours[i]!.name).join(' → '), n(k.pours.length), ...this.forms(k.need), this.area(formSum(k.laid)), k.early.length ? `${u('앞의 구획보다 먼저이거나 같은 때에 침')}: ${k.early.map((i) => found.pours[i]!.name).join(', ')}` : '']),
+      }] : []),
       ...(seams.length ? [{
         mark: u('이음마다'), count: all(seams.length),
         heads: [u('번호'), u('먼저 치는 구획 → 나중 구획'), u('길이') + m, u('이음과 막음판의 넓이') + a, u('가장 깊은 데') + m, u('가로지르는 보'), u('가장 가까운 기둥의 면까지'), u('가장 가까운 보의 면까지')],
@@ -185,6 +210,7 @@ export class PourBoard {
           ...(set.groups ?? []).map((r) => [`${u('함께 칠 것')}: ${r.name}`, [r.floor === '*' ? u('모든 층') : r.floor, r.what === '*' ? u('모두') : r.what].join(' · ')]),
           ...(set.lines ?? []).map((l, i) => [`${u('나누는 선')}: ${l.group === '*' ? u('모두') : l.group}`, this.lineName(i)]),
           ...(set.turns ?? []).map((t) => [`${u('치는 차례')}: ${t.group}`, t.order.join(' → ')]),
+          ...(set.kits ?? []).map((k) => [`${u('돌려 쓰는 거푸집')}: ${k.name}`, k.pours.join(' → ')]),
           [u('한 번에 칠 수 있는 양'), cap === undefined ? u('보지 않음') : `${this.cube(cap)} ${unit.cube}${set.rate !== undefined && set.hours !== undefined ? ` (${this.cube(set.rate)} ${unit.cube}/h × ${fmtNum(set.hours)} h)` : ''}`],
           [u('차 한 대의 양'), set.truck === undefined ? u('보지 않음') : `${this.cube(set.truck)} ${unit.cube}`],
           [u('버리는 몫'), set.waste === undefined ? u('보지 않음') : `${fmtNum(Number((set.waste * 100).toFixed(2)))} %`],
@@ -282,11 +308,12 @@ export class PourBoard {
     const [m, a, c] = [` (${unit.long})`, ` (${unit.long}²)`, ` (${unit.cube})`];
     const none = (k: number): null[] => new Array<null>(k).fill(null);
     return [
-      [u('구분'), u('묶음'), u('구획'), u('치는 차례'), u('날짜'), u('부재'), u('번호'), u('층'), u('콘크리트') + c, u('부르는 양') + c, u('차의 수'), u('넘은 양') + c, u('넓이') + a, u('막음판') + a, u('이음의 길이') + m, u('가장 깊은 데') + m, u('기둥의 면까지') + m, u('보의 면까지') + m, u('가로지르는 보'), `X${m}`, `Y${m}`, `Z${m}`],
-      ...this.pours.map((p): (string | number | null)[] => [u('구획'), this.group(p).name, p.name, p.turn, p.day ?? '', null, null, null, q(p.volume), q(p.order), p.trucks ?? null, p.over === undefined ? null : q(p.over), sq(p.cell.area), sq(p.stops), ...none(5), ...at(p.cell.spot, p.high)]),
-      ...found.seams.map((s): (string | number | null)[] => [u('이어 치는 면'), found.groups[s.group]!.name, this.between(s), null, null, null, s.no, null, ...none(4), sq(s.area), null, len(s.long), len(s.deep), len(s.post?.far), len(s.beam?.far), s.crossed.length, ...at(s.bits[0]!.a, s.bits[0]!.high)]),
-      ...this.pours.flatMap((p) => p.parts.map((x): (string | number | null)[] => [u('부재의 몫'), this.group(p).name, p.name, null, null, this.nameOf(x.part), x.part.mark, x.part.floor?.name ?? '', q(x.volume), ...none(13)])),
-      ...found.free.map((x): (string | number | null)[] => [u('어느 묶음에도 들지 않은 것'), '', '', null, null, this.nameOf(x), x.mark, x.floor?.name ?? '', q(x.volume), ...none(13)]),
+      [u('구분'), u('묶음'), u('구획'), u('치는 차례'), u('날짜'), u('부재'), u('번호'), u('층'), u('콘크리트') + c, u('부르는 양') + c, u('차의 수'), u('넘은 양') + c, u('넓이') + a, u('거푸집') + a, u('막음판') + a, u('이음의 길이') + m, u('가장 깊은 데') + m, u('기둥의 면까지') + m, u('보의 면까지') + m, u('가로지르는 보'), `X${m}`, `Y${m}`, `Z${m}`],
+      ...this.pours.map((p): (string | number | null)[] => [u('구획'), this.group(p).name, p.name, p.turn, p.day ?? '', null, null, null, q(p.volume), q(p.order), p.trucks ?? null, p.over === undefined ? null : q(p.over), sq(p.cell.area), sq(formSum(p.form)), sq(p.stops), ...none(5), ...at(p.cell.spot, p.high)]),
+      ...found.seams.map((s): (string | number | null)[] => [u('이어 치는 면'), found.groups[s.group]!.name, this.between(s), null, null, null, s.no, null, ...none(4), sq(s.area), null, null, len(s.long), len(s.deep), len(s.post?.far), len(s.beam?.far), s.crossed.length, ...at(s.bits[0]!.a, s.bits[0]!.high)]),
+      ...this.pours.flatMap((p) => p.parts.map((x): (string | number | null)[] => [u('부재의 몫'), this.group(p).name, p.name, null, null, this.nameOf(x.part), x.part.mark, x.part.floor?.name ?? '', q(x.volume), ...none(14)])),
+      ...found.free.map((x): (string | number | null)[] => [u('어느 묶음에도 들지 않은 것'), '', '', null, null, this.nameOf(x), x.mark, x.floor?.name ?? '', q(x.volume), ...none(14)]),
+      ...found.kits.map((k): (string | number | null)[] => [u('돌려 쓰는 거푸집'), k.name, k.pours.map((i) => found.pours[i]!.name).join(' → '), ...none(10), sq(formSum(k.need)), ...none(9)]),
     ];
   }
   /** 모형에 얹을 면: 구획의 윗면과 이음의 면 */

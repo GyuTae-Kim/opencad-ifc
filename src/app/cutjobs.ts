@@ -64,6 +64,8 @@ import type { LiftSet } from './liftbook';
 import type { LiftSite, LiftsFound } from './liftjobs';
 import type { PourSet } from './pourbook';
 import type { PourSite, PoursFound } from './pourjobs';
+import type { ScafSet } from './scafbook';
+import type { ScafSite, ScafsFound } from './scafjobs';
 import type { ReachSet } from './reachbook';
 import type { ReachesFound, ReachSite } from './reachjobs';
 import type { Surround } from './surround';
@@ -317,6 +319,8 @@ export class Counted {
   liftSet?: LiftSet | undefined;
   private casting: PourSite | null = null;
   pourSet?: PourSet | undefined;
+  private scaffolding: ScafSite | null = null;
+  scafSet?: ScafSet | undefined;
   private glazing: LightSite | null = null;
   /** 틀에 든 방마다 창의 넓이의 값(125차). 없으면 이 브라우저에 기억해 둔 것이다 */
   lightSet?: LightSet | undefined;
@@ -581,6 +585,16 @@ export class Counted {
     if (!site || stopped()) return null;
     const [{ poursOf }, { readPours }] = await Promise.all([import('./pourjobs'), import('./pourbook')]);
     return stopped() ? null : poursOf(site, this.pourSet ?? readPours(), this.host.index.shift, stopped);
+  }
+  /** 비계의 물량과 자리(131차). 둘레와 설 데는 한 번 모으고, 값만 바뀌면 다시 셈하기만 한다 */
+  async staging(stopped: () => boolean): Promise<ScafSite | null> {
+    return (this.scaffolding ??= await (await import('./scafjobs')).scafSite(this.host, stopped, this));
+  }
+  async scaffolds(stopped: () => boolean): Promise<ScafsFound | null> {
+    const site = await this.staging(stopped);
+    if (!site || stopped()) return null;
+    const [{ scafsOf }, { readScafs }] = await Promise.all([import('./scafjobs'), import('./scafbook')]);
+    return stopped() ? null : scafsOf(site, this.scafSet ?? readScafs(), stopped, this.host.index.shift);
   }
   async flows(stopped: () => boolean): Promise<FlowsFound | null> {
     const site = await this.airway(stopped);

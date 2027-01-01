@@ -9,7 +9,7 @@ export interface Stuff {
   wet?: number;
 }
 export interface ThermItem {
-  cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL' | /** 천장에 다는 것들(108차 천장도) */ 'LIGHTFIXTURE' | 'AIRTERMINAL' | 'FIRESUPPRESSIONTERMINAL' | 'SENSOR' | 'BUILDINGELEMENTPROXY' | /** 바닥의 배수구(114차) */ 'WASTETERMINAL' | /** 지나가는 것들(109차) */ 'DUCTSEGMENT' | 'PIPESEGMENT' | 'CABLECARRIERSEGMENT' | /** 막는 것들과 가구와 승강기(115차 떨어질 수 있는 가장자리) */ 'RAILING' | 'PLATE' | 'MEMBER' | 'FURNITURE' | 'TRANSPORTELEMENT' | /** 바퀴로 갈 수 있는 길(116차) */ 'RAMP' | 'STAIR' | 'SANITARYTERMINAL' | /** 꺼낼 설비(123차) */ 'BOILER';
+  cls: 'WALL' | 'SLAB' | 'ROOF' | 'COLUMN' | 'BEAM' | 'SPACE' | 'COVERING' | 'CURTAINWALL' | /** 천장에 다는 것들(108차 천장도) */ 'LIGHTFIXTURE' | 'AIRTERMINAL' | 'FIRESUPPRESSIONTERMINAL' | 'SENSOR' | 'BUILDINGELEMENTPROXY' | /** 바닥의 배수구(114차) */ 'WASTETERMINAL' | /** 지나가는 것들(109차) */ 'DUCTSEGMENT' | 'PIPESEGMENT' | 'CABLECARRIERSEGMENT' | /** 막는 것들과 가구와 승강기(115차 떨어질 수 있는 가장자리) */ 'RAILING' | 'PLATE' | 'MEMBER' | 'FURNITURE' | 'TRANSPORTELEMENT' | /** 바퀴로 갈 수 있는 길(116차) */ 'RAMP' | 'STAIR' | 'SANITARYTERMINAL' | /** 꺼낼 설비(123차) */ 'BOILER' | /** 땅(131차 비계): side로 기운 땅 */ 'GEOGRAPHICELEMENT';
   storey: number;
   /** 위에서 본 고리를 층의 바닥에서 z만큼 위에 h만큼 세운 것 */
   ring: readonly P2[];

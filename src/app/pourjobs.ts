@@ -8,6 +8,7 @@
  * - 벽과 기둥은 위층 바닥의 밑까지다: 바닥판이나 보와 겹쳐 그린 머리는 그것들의 것이다. 바닥판에 구멍을 내고 지나게 그린 기둥은 그려진 대로 기둥의 것이다
  * - 구획의 번호는 건물의 긴 쪽을 따라 왼쪽(아래)부터다. 치는 차례를 넣지 않으면 번호의 차례로 본다. 막음판은 먼저 치는 구획의 것이다
  * - 이음에서 기둥과 보의 면까지의 거리는 위에서 본 그림자 사이의 가장 가까운 거리다. 가로지르는 보는 그 수를 준다. 이음을 어디에 두어야 하는지는 말하지 않는다
+ * - 거푸집(131차)은 거푸집 넓이표가 세는 면을 구획으로 나눈 것이다(pourforms.ts). 돌려 쓰는 한 벌은 사람이 넣은 구획들 가운데 면의 갈래마다 가장 많이 드는 넓이이고, 어느 것을 돌려 쓰는지는 앱이 정하지 않는다
  * - 일의 양: 거푸집 넓이표를 모으는 일과, 부재의 수 × 이음의 토막의 수, 선에 걸친 부재마다 곁의 부재와 구획의 수. 선에 닿지 않는 부재는 모을 때 잰 부피 그대로다
  */
 import type { ExpressId } from '../contracts';
@@ -24,6 +25,7 @@ import { loopArea } from './beyond';
 import { Cover, loopsIn, outlineOf, segsOf, type Segs, shadowIn } from './planarea';
 import { fileOf, ownId, type Paced } from './plancut';
 import { capOf, orderOf, type PourLineRow, type PourSet, trucksOf } from './pourbook';
+import { addForm, besides, formOf, type FormSite, formSite, noForm, type PourForm, splitForms } from './pourforms';
 import { gaugeJoints, gaugePours, type PourBody } from './pourgauge';
 import { type P2, type PourCell, type PourPlan, planPours, spotIn } from './pourplan';
 import { boxOf } from './shelf';
@@ -59,6 +61,8 @@ export interface PourSite {
   /** 겹친 자리를 갖는 차례로 */
   masses: Mass[];
   molds: MoldsFound;
+  /** 치는 차례로 잰 거푸집 */
+  forms: FormSite;
   floors: readonly JoineryFloor[];
   grids: { tag: string; points: number[] }[];
   /** 형상을 재지 못한 콘크리트 부재 */
@@ -83,6 +87,8 @@ export interface Pour {
   trucks?: number;
   /** 한 번에 칠 양을 넘은 만큼(m³) */
   over?: number;
+  /** 거푸집. 막음판은 들어 있지 않다 */
+  form: PourForm;
   /** 먼저 쳐서 막음판을 대는 이음과 그 넓이 */
   stops: number;
   low: number;
@@ -124,6 +130,18 @@ export interface PourSlip {
   long: number;
   at?: P2;
 }
+/** 구획들에 돌려 쓰는 거푸집 한 벌 */
+export interface PourKit {
+  name: string;
+  /** 쓰는 차례로(found.pours의 차례) */
+  pours: number[];
+  /** 한 벌의 넓이: 면의 갈래마다 가장 많이 드는 구획의 것 */
+  need: PourForm;
+  /** 돌려 쓰며 댄 것을 모두 더한 것 */
+  laid: PourForm;
+  /** 앞의 구획보다 늦게 치지 않는 것: 떼어 옮길 수 없다 */
+  early: number[];
+}
 export interface PoursFound {
   site: PourSite;
   set: PourSet;
@@ -137,6 +155,10 @@ export interface PoursFound {
   idle: string[];
   lostAxes: string[];
   cap?: number;
+  kits: PourKit[];
+  /** 묶음에 들지 않은 것의 거푸집과, 다른 묶음의 콘크리트와 옆으로 맞닿은 넓이(적어도) */
+  spare: PourForm;
+  beside: number;
   /** 평면에 함께 그릴 그림자: 그 묶음의 높이에 걸친 기둥이나, 그 묶음에 든 보 */
   shades(group: number, kind: 'column' | 'beam'): Segs[];
 }
@@ -209,8 +231,10 @@ export async function pourSite(host: CutHost, stopped: () => boolean, counted: C
   const shares = await pacer(() => !stopped())(gaugePours(masses.map((m) => ({ solids: m.solids, own: m.part >= 0 })), []));
   if (!shares) return null;
   masses.forEach((m, i) => m.part >= 0 && (list[m.part]!.volume = shares.whole[i]! * m.scale));
+  const forms = await formSite(molds, stopped);
+  if (!forms || stopped()) return null;
   return {
-    parts: list, masses, molds, floors: bill.floors, grids: (host.index.grids ?? []).flatMap((g) => g.axes.map((a) => ({ tag: a.tag, points: a.points }))),
+    parts: list, masses, molds, forms, floors: bill.floors, grids: (host.index.grids ?? []).flatMap((g) => g.axes.map((a) => ({ tag: a.tag, points: a.points }))),
     blind: list.flatMap((p) => (drawn.has(p.id) ? [] : [p.id])), whole, mute: molds.mute,
   };
 }
@@ -277,8 +301,11 @@ function* solved(site: PourSite, set: PourSet, shift: ArrayLike<number>): Paced<
   const names = [...new Map(rows.map((r) => [plain(r.name), r.name])).values()];
   const used = new Set<object>();
   const groupOf = parts.map((p) => ((r) => (r ? (used.add(r), names.findIndex((n) => plain(n) === plain(r.name))) : -1))(rows.find((r) => onFloor(r.floor, p) && fits(r.what, p))));
-  const found: PoursFound = { site, set, groups: [], pours: [], seams: [], slips: [], free: [], idle: [], lostAxes: [], shades: (g, kind) => ((l) => l.map(shadeOf))(reach[g] ? masses.filter((m) => m.kind === kind && (kind === 'column' || groupOf[m.part] === g) && m.box[5] > reach[g]![0] - 0.1 && m.box[2] < reach[g]![1] + 0.1) : []), ...((c) => (c === undefined ? {} : { cap: c }))(capOf(set)) };
+  const found: PoursFound = { site, set, groups: [], pours: [], seams: [], slips: [], free: [], idle: [], lostAxes: [], kits: [], spare: noForm(), beside: 0, shades: (g, kind) => ((l) => l.map(shadeOf))(reach[g] ? masses.filter((m) => m.kind === kind && (kind === 'column' || groupOf[m.part] === g) && m.box[5] > reach[g]![0] - 0.1 && m.box[2] < reach[g]![1] + 0.1) : []), ...((c) => (c === undefined ? {} : { cap: c }))(capOf(set)) };
   found.free = parts.filter((_, i) => groupOf[i]! < 0);
+  for (const p of found.free) addForm(found.spare, formOf(site.forms, p.id));
+  const seat = new Map(parts.map((p, i) => [p.id, i]));
+  found.beside = besides(site.forms, ((ids) => (body) => groupOf[seat.get(ids[body]!) ?? -1] ?? -1)(site.molds.site.ids));
   found.idle.push(...rows.filter((r) => !used.has(r)).map((r) => [r.name, r.floor, r.what].join(' | ')));
   const known = (name: string): boolean => name === '*' || names.some((n) => plain(n) === plain(name));
   found.idle.push(...(set.lines ?? []).filter((l) => !known(l.group)).map((l) => l.group), ...(set.turns ?? []).filter((t) => !known(t.group)).map((t) => t.group));
@@ -333,6 +360,7 @@ function* solved(site: PourSite, set: PourSet, shift: ArrayLike<number>): Paced<
     const beside = near.filter((m, i) => rest.has(m) || torn.some((t) => i < rest.get(t)! && m.box.every((v, k) => (k < 3 ? v < t.box[k + 3]! : v > t.box[k - 3]!))));
     const shares = torn.length ? yield* gaugePours(beside.map((m) => ({ solids: m.solids, own: inside.has(m.part) })), plan.cells) : null;
     const held = new Map(torn.map((m) => [m, shares!.parts[beside.indexOf(m)]!]));
+    const forms = yield* splitForms(site.forms, new Set(torn.map((m) => m.id)), plan.bits, rooms);
     /** 구획 c에 든 부재의 몫(m³) */
     const share = (m: Mass, i: number, c: number): number => (whole[i] === null ? held.get(m)![c]! * m.scale : whole[i] === c ? parts[m.part]!.volume : 0);
     const first = found.pours.length;
@@ -343,13 +371,14 @@ function* solved(site: PourSite, set: PourSet, shift: ArrayLike<number>): Paced<
       const seats = own.flatMap((m, i) => ((volume) => (volume > 1e-7 ? [{ m, volume }] : []))(share(m, i, c)));
       const list = seats.map((x) => ({ part: parts[x.m.part]!, volume: x.volume }));
       const volume = list.reduce((s, x) => s + x.volume, 0);
+      const form = own.reduce((f, m, i) => addForm(f, whole[i] === c ? formOf(site.forms, m.id) : (whole[i] === null ? forms.get(m.id)?.[c] : undefined) ?? noForm()), noForm());
       const title = plan.cells.length > 1 ? `${name}-${no}` : name;
       const day = (days.get(plain(title)) ?? days.get(plain(`${name}-${no}`)))?.day;
       const trucks = trucksOf(volume, set);
       const bulk = orderOf(volume, set);
       found.pours.push({
         name: title, group: g, no, cell: plan.cells[c]!, turn: turns.indexOf(no) + 1, ...(day ? { day } : {}), parts: list, volume, order: bulk, ...(trucks === undefined ? {} : { trucks }),
-        ...(found.cap !== undefined && bulk > found.cap * (1 + 1e-9) ? { over: bulk - found.cap } : {}), stops: 0, low: seats.reduce((m, x) => Math.min(m, x.m.box[2]), Infinity), high: seats.reduce((m, x) => Math.max(m, x.m.box[5]), -Infinity),
+        ...(found.cap !== undefined && bulk > found.cap * (1 + 1e-9) ? { over: bulk - found.cap } : {}), form, stops: 0, low: seats.reduce((m, x) => Math.min(m, x.m.box[2]), Infinity), high: seats.reduce((m, x) => Math.max(m, x.m.box[5]), -Infinity),
       });
     }
     // ───────── 이음 ─────────
@@ -385,5 +414,16 @@ function* solved(site: PourSite, set: PourSet, shift: ArrayLike<number>): Paced<
   found.lostAxes = [...lost];
   const titles = new Set(found.pours.flatMap((p) => [plain(p.name), plain(`${names[p.group]}-${p.no}`)]));
   found.idle.push(...(set.days ?? []).filter((d) => !titles.has(plain(d.pour))).map((d) => d.pour));
+  for (const k of set.kits ?? []) {
+    const own = k.pours.flatMap((name) => ((i) => (i < 0 ? (found.idle.push(name), []) : [i]))(found.pours.findIndex((p) => plain(p.name) === plain(name) || plain(`${names[p.group]}-${p.no}`) === plain(name))));
+    const kit: PourKit = { name: k.name, pours: own, need: noForm(), laid: noForm(), early: [] };
+    own.forEach((i, at) => {
+      const [p, was] = [found.pours[i]!, found.pours[own[at - 1] ?? -1]];
+      addForm(kit.laid, p.form);
+      for (const key of ['side', 'soffit', 'rest'] as const) kit.need[key] = Math.max(kit.need[key], p.form[key]);
+      if (was && (was.day && p.day ? p.day <= was.day : was.group === p.group && p.turn <= was.turn)) kit.early.push(i);
+    });
+    found.kits.push(kit);
+  }
   return found;
 }
