@@ -9,7 +9,7 @@
  * - 일의 양: 넘는 덕트마다 표의 크기(높이도 키우면 크기의 제곱)와, 그물을 한 번 더 푸는 일
  */
 import type { FlowSet } from './flowbook';
-import { type Air, type AirSize, areaIn, blowIn, type FlowNet, type FlowPiece, type FlowsSolved, gaugeFlows, rimIn } from './flowgauge';
+import { type Air, type AirSize, areaIn, blowIn, type FlowNet, type FlowPiece, type FlowPlace, type FlowsSolved, gaugeFlows, rimIn } from './flowgauge';
 
 /** 바꿔 볼 덕트: run은 flowjobs.ts parts의 차례. now가 없으면 표에 드는 크기가 없다 */
 export interface Grow {
@@ -28,9 +28,11 @@ export interface Grown {
   hand?: FlowsSolved;
 }
 
+/** 넘지 말 빠르기. 주덕트인지 가지인지 가를 수 없으면 둘 가운데 작은 것 */
+export const limitAt = (set: FlowSet, place: FlowPlace): number | undefined => (place !== 'either' ? set[place] : set.main === undefined || set.leg === undefined ? (set.main ?? set.leg) : Math.min(set.main, set.leg));
 /** 넣은 한계를 넘었는지: 빠르기와 1 m의 마찰. 마찰을 모르면 견주지 않는다 */
 export const overBy = (set: FlowSet, { place, speed, rate }: Pick<FlowPiece, 'place' | 'speed' | 'rate'>): { speed: boolean; rate: boolean } => ({
-  speed: set[place] !== undefined && speed !== undefined && speed > set[place] * (1 + 1e-6), rate: set.rate !== undefined && rate !== undefined && rate > set.rate * (1 + 1e-6),
+  speed: ((top) => top !== undefined && speed !== undefined && speed > top * (1 + 1e-6))(limitAt(set, place)), rate: set.rate !== undefined && rate !== undefined && rate > set.rate * (1 + 1e-6),
 });
 /** 지금보다 큰 크기들을 넓이가 작은 것부터. 넓이가 같으면 높이가 그대로인 것, 그다음 둘레가 짧은 것 */
 export function largerIn(was: AirSize, { round = [], rect = [], both }: Pick<FlowSet, 'round' | 'rect' | 'both'>): AirSize[] {

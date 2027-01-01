@@ -13,6 +13,7 @@ import { placeBoard } from './joinerydlg';
 import { LOSS_PEN } from './losssheet';
 import { widen } from './planbar';
 import { cellsOf as csvCells, textOf } from './pricelist';
+import { withRules } from './ruledesk';
 import { saveBlob } from './save';
 import { screenLanguage, uiText } from './screen';
 import { Sheet } from './sheet';
@@ -289,12 +290,13 @@ export function saveSpaces(app: BoardApp): void {
           redo(made());
           desk.show(board);
         };
-        const desk: SpaceDesk = new SpaceDesk(set, index.lengthUnit, {
+        const solve = (next: SpaceSet): void => {
+          counted.spaceSet = next;
+          void again();
+        };
+        const build = (): SpaceDesk => new SpaceDesk(set, index.lengthUnit, {
           file: app.name,
-          solve: (next) => {
-            counted.spaceSet = next;
-            void again();
-          },
+          solve,
           front: (id, side) => {
             const kept = counted.spaceFronts?.set(id, side) ?? false;
             void again();
@@ -332,8 +334,10 @@ export function saveSpaces(app: BoardApp): void {
             return n ? `${fmtCount(n)}건을 새 이슈로 적었습니다. 「이슈」 탭에서 BCF 파일로 저장하세요.` : '모두 이미 이슈로 적혀 있습니다.';
           }),
         });
+        let desk = build();
+        const fresh = (): HTMLElement => ((desk = build()).show(board), desk.el);
         desk.show(board);
-        return desk.el;
+        return withRules(desk.el, { kind: 'space', set, toMetre: index.lengthUnit.toMetre, counted, fresh, solve });
       };
       return { ...first, panel };
     },

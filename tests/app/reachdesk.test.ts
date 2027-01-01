@@ -7,6 +7,7 @@ import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
 import { asViewer, client, Seen3d } from './house';
 import { box, thermIfc } from './thermhouse';
+import { takeRules } from './rulebench';
 
 let app: IfcApp;
 const view = new Seen3d();
@@ -59,6 +60,10 @@ it('메뉴에서 열어 규칙을 넣고 칸막이의 높이를 바꾼다. 줄�
   await until(() => told().includes('1줄이 넣은 값에서 벗어나지 않았습니다.'));
   expect([rows(), kept()]).toEqual([[], expect.objectContaining({ low: 2.1 })]);
   enter(low, '1800');
+  await until(() => rows().length === 1);
+  // 규칙 파일의 것으로 바꾸면 이 창의 칸을 새로 만든다(129차)
+  await takeRules('reach', { rules: [{ what: '감지기', rooms: '', way: 'round', reach: 4.9, block: 'wall' }] });
+  expect([dlg().querySelector('textarea')!.value, kept()]).toEqual(['감지기 | * | 반지름 | 4900 |  |  |  | 벽', expect.objectContaining({ rules: [{ what: '감지기', rooms: '', way: 'round', reach: 4.9, block: 'wall' }] })]);
   await until(() => rows().length === 1);
   dlg().querySelector<HTMLButtonElement>('button.walk-row')!.click();
   await until(() => !document.querySelector('.sheet-dlg') && document.body.textContent!.includes('닿는 범위:'));

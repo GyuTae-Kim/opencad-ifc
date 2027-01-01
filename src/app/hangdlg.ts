@@ -15,6 +15,7 @@ import type { V3 } from './hangtop';
 import { placeBoard } from './joinerydlg';
 import { LOSS_PEN } from './losssheet';
 import { widen } from './planbar';
+import { withRules } from './ruledesk';
 import { uiText } from './screen';
 import { Sheet } from './sheet';
 
@@ -242,17 +243,18 @@ export function saveHangs(app: BoardApp): void {
       })(hangsMade(now, index));
       const first = made();
       const panel: BoardMade['panel'] = (redo, close) => {
-        const desk: HangDesk = new HangDesk(set, index.lengthUnit, {
-          solve: (next) => {
-            counted.hangSet = next;
-            const mine = ++turn;
-            void counted.hangs(() => stopped() || mine !== turn).then((found) => {
-              if (!found || mine !== turn || stopped()) return;
-              now = found;
-              redo(made());
-              desk.show(board);
-            });
-          },
+        const solve = (next: HangSet): void => {
+          counted.hangSet = next;
+          const mine = ++turn;
+          void counted.hangs(() => stopped() || mine !== turn).then((found) => {
+            if (!found || mine !== turn || stopped()) return;
+            now = found;
+            redo(made());
+            desk.show(board);
+          });
+        };
+        const build = (): HangDesk => new HangDesk(set, index.lengthUnit, {
+          solve,
           show: app.show && app.route && ((rows) => {
             const results = rows ? rows.flatMap((r) => r.results) : board!.found.results;
             const wires = board!.wires(results);
@@ -274,8 +276,10 @@ export function saveHangs(app: BoardApp): void {
             return n ? `${fmtCount(n)}건을 새 이슈로 적었습니다. 「이슈」 탭에서 BCF 파일로 저장하세요.` : '모두 이미 이슈로 적혀 있습니다.';
           }),
         });
+        let desk = build();
+        const fresh = (): HTMLElement => ((desk = build()).show(board), desk.el);
         desk.show(board);
-        return desk.el;
+        return withRules(desk.el, { kind: 'hang', set, toMetre: index.lengthUnit.toMetre, counted, fresh, solve });
       };
       return { ...first, panel };
     },

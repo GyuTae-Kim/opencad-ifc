@@ -15,7 +15,7 @@ import { plaque } from './climbmarks';
 import { coordDecimals } from './dxf';
 import { ATM } from './flowbook';
 import { type AirSize, equalOf, type FlowEnd, type FlowMiss, type FlowPiece, type FlowTree, type Lack, type V3 } from './flowgauge';
-import { type Grow, justFits, overBy } from './flowgrow';
+import { type Grow, justFits, limitAt, overBy } from './flowgrow';
 import type { FlowPart, FlowsFound } from './flowjobs';
 import { isFoot, sayer, type Say } from './footinch';
 import { fmtCount, fmtNum } from './format';
@@ -31,7 +31,7 @@ import { type Box, boxOf } from './shelf';
 import { tableCells, type Table } from './thermsheet';
 
 const LAYER = 'IfcDuctSegment';
-export const PLACE_WORDS = { main: '주덕트', leg: '가지', tail: '끝 덕트' } as const;
+export const PLACE_WORDS = { main: '주덕트', leg: '가지', tail: '끝 덕트', either: '주덕트나 가지' } as const;
 const WAY_WORDS = { out: '내보냄', in: '빨아들임' } as const;
 export const LACK_WORDS: Readonly<Record<Lack, string>> = { coef: '손실 계수가 없음', side: '티의 꺾이는 쪽 계수가 없음', drop: '기기의 압력이나 계수가 없음', size: '이음의 단면을 모름', rough: '거칠기가 없음', flow: '지나는 풍량을 모름' };
 const DARK_WORDS = { end: '너머에 풍량을 모르는 끝이 있음', loop: '고리로 이어짐', root: '너머에 다른 송풍기가 있음', air: '공기의 온도를 넣지 않음' } as const;
@@ -176,7 +176,7 @@ export class FlowBoard {
     }
     const nth = this.lines.map((l, i) => ({ l, i })).sort((a, b) => a.l.net - b.l.net || a.i - b.i);
     this.lines = nth.map(({ l }, i) => {
-      const limit = set[l.place];
+      const limit = limitAt(set, l.place);
       const past = overBy(set, l);
       const over = past.speed || past.rate;
       // 한 구간의 거칠기가 갈리면(플렉시블) 마찰이 가장 큰 덕트의 것으로

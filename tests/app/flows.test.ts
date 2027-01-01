@@ -6,8 +6,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { fits, flowRows, flowSaid, type FlowSet, flowSetOf, flowText, girthsSaid, girthText, kindSaid } from '../../src/app/flowbook';
 import { flowFaces, flowIssues, flowsMade } from '../../src/app/flowdlg';
-import { airOf, equalOf, frictionOf, wetOf } from '../../src/app/flowgauge';
-import { largerIn } from '../../src/app/flowgrow';
+import { airOf, equalOf, type FlowNet, frictionOf, gaugeFlows, wetOf } from '../../src/app/flowgauge';
+import { largerIn, limitAt } from '../../src/app/flowgrow';
 import { flowsOf, flowSite, type FlowSite } from '../../src/app/flowjobs';
 import type { FlowBoard } from '../../src/app/flowsheet';
 import { LOSS_PEN } from '../../src/app/losssheet';
@@ -203,4 +203,19 @@ it('마찰 계수와 지름: 층류는 64/Re, 사이는 큰 쪽, 네모의 등�
   expect(1 / Math.sqrt(f) + 2 * Math.log10(1e-3 / 3.7 + 2.51 / (1e5 * Math.sqrt(f)))).toBeCloseTo(0, 9);
   expect([wetOf({ form: 'rect', w: 0.4, h: 0.2 }), equalOf({ form: 'rect', w: 0.4, h: 0.2 })].map((v) => Number(v!.toFixed(4)))).toEqual([0.2667, 0.3047]);
   expect([airOf(20, 101325).rho, airOf(20, 101325).mu * 1e5].map((v) => Number(v.toFixed(3)))).toEqual([1.204, 1.821]);
+});
+it('주덕트인지 가지인지: 꼭 절반은 더한 차례에 흔들리지 않는 가지이고, 모르는 풍량에 따라 갈리면 작은 한계로 견준다(129차)', () => {
+  /** 송풍기 0 — 1에서 2와 3으로 갈리고, 2에 끝 셋(4 · 5 · 6), 3에 끝 둘(7 · 8)이 붙은 나무 */
+  const places = (...flows: (number | null)[]): string[] => {
+    const ends = new Map(flows.map((q, i) => [i + 4, q]));
+    const edges = [[0, 1], [1, 2], [1, 3], [2, 4], [2, 5], [2, 6], [3, 7], [3, 8]].map(([a, b], run) => ({ a: a!, b: b!, long: 1, run, size: { form: 'round' as const, w: 0.3, h: 0.3 } }));
+    const net: FlowNet = { roots: [0], edges, nodes: Array.from({ length: 9 }, (_, i) => ({ part: i ? ('duct' as const) : ('root' as const), at: [i, 0, 0], of: i, ...(ends.has(i) ? { flow: ends.get(i)! } : {}) })) };
+    return gaugeFlows(net, null, undefined).pieces.filter((p) => p.edge < 3).sort((a, b) => a.edge - b.edge).map((p) => p.place);
+  };
+  // 0.1 + 0.2와 0.3은 마지막 자리가 다르다: 어느 차례로 더해도 꼭 절반이다
+  expect([places(0.1, 0.2, 0, 0.15, 0.15), places(0.3, 0, 0, 0.1, 0.2), places(0.2, 0.1, 0.001, 0.1, 0.2)]).toEqual([['main', 'leg', 'leg'], ['main', 'tail', 'leg'], ['main', 'main', 'leg']]);
+  // 모르는 끝이 2의 너머에 있다: 2가 아는 것만으로 절반이면 주덕트, 모자라면 모른다. 3은 절반까지면 가지, 넘으면 모른다
+  expect([places(0.1, 0.2, null, 0.1, 0.2), places(0.1, 0.1, null, 0.1, 0.2), places(null, 0.1, 0.1, 0.1, 0.1)]).toEqual([['main', 'main', 'leg'], ['main', 'either', 'either'], ['main', 'main', 'leg']]);
+  expect(places(0.2, 0.2, null, 0.1, null)).toEqual(['main', 'either', 'either']);
+  expect([limitAt({ main: 8, leg: 5, tail: 3 }, 'either'), limitAt({ main: 8 }, 'either'), limitAt({ leg: 5 }, 'either'), limitAt({}, 'either'), limitAt({ main: 8, leg: 5 }, 'main')]).toEqual([5, 8, 5, undefined, 8]);
 });

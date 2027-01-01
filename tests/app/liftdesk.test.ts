@@ -7,6 +7,7 @@ import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
 import { asViewer, client, Seen3d } from './house';
 import { box2, liftIfc } from './lifthouse';
+import { openRules, pressRule, ruleDesk, ruleSaid } from './rulebench';
 
 let app: IfcApp;
 const view = new Seen3d();
@@ -113,4 +114,58 @@ it('붐의 치수와 차례를 넣으면 막힌 길을, 놓을 수 있는 데를
   await until(() => JSON.parse(localStorage.getItem('opencad-ifc.lifts')!).cranes.length === 2);
   button('찾은 자리를 크레인의 줄로 더하기').click();
   expect(note()).toBe('더할 자리가 없거나 이미 더했습니다.');
+});
+
+it('한 대로 모자라면 여러 대로 나누고, 나눈 크레인의 줄에서 맡은 것을 보고, 크레인의 줄로 더한 뒤 맡길 것을 고친다(129차)', async () => {
+  closeDialog();
+  // 보는 (14, 0.2), 기둥은 (3.2, 0.2)에 있다. 반경 9 m면 한 자리에서 함께 든다: 6 m까지면 두 대다
+  localStorage.setItem('opencad-ifc.lifts', JSON.stringify({ what: '보, 기둥', stuffs: [{ what: '콘크리트', kg: 2400 }], hook: 0, gear: 0, use: 1, noYard: true, charts: [{ name: '붐', near: 1, rows: [{ r: 5.3, kg: 9000 }] }], cranes: [{ name: 'A', x: 0, y: -50, z: 0, charts: ['붐'] }], bodies: [{ name: 'A', long: 3, wide: 2 }], zones: [{ name: '앞', z: 0, ring: [[-4, -4], [20, -4], [20, -1], [-4, -1]] }] }));
+  open();
+  await until(() => rows().length === 2);
+  button('나눈 크레인을 줄로 더하기').click();
+  expect(note()).toBe('먼저 놓을 수 있는 데를 넣고 여러 대로 나누기를 켜세요.');
+  [...dialog().querySelectorAll('label.inline')].find((l) => l.textContent === '한 대로 모자라면 여러 대로 나누기')!.querySelector('input')!.click();
+  await until(() => told().includes('크레인 2대로 나누면 들 것 2개를 모두 듭니다.'));
+  expect([told().includes('이 크레인들로는 2대보다 적게 되지 않습니다.'), rows().slice(0, 2).map((r) => r.replace(/\(.*?\)/, '()'))]).toEqual([true, ['1. A-1 | 맡은 것 1 | 앞 () · P1', '2. A-2 | 맡은 것 1 | 앞 () · P2']]);
+  button('나눈 크레인을 줄로 더하기').click();
+  expect([field('크레인 (m)').value.split('\n').map((l) => l.split(' | ')[0]), field('차지하는 크기 (m)').value]).toEqual([['A', 'A-1', 'A-2'], 'A | 3 | 2\nA-1 | 3 | 2\nA-2 | 3 | 2']);
+  await until(() => told().includes('들 수 있는 것은 2개입니다.'));
+  button('나눈 크레인을 줄로 더하기').click();
+  expect(note()).toBe('더할 자리가 없거나 이미 더했습니다.');
+  enter('크레인마다 맡길 것', 'A-2 | 기둥, 보');
+  await until(() => told().includes('들 수 있는 것은 1개입니다.'));
+  const how = [...dialog().querySelectorAll<HTMLSelectElement>('select')].find((x) => [...x.options].some((o) => o.value === 'turns'))!;
+  how.value = 'together';
+  how.dispatchEvent(new Event('change'));
+  await vi.waitFor(() => expect(JSON.parse(localStorage.getItem('opencad-ifc.lifts')!)).toMatchObject({ stand: 'together', hands: [{ crane: 'A-2', what: '기둥, 보' }], share: true }));
+  // 나눈 크레인의 줄을 누르면 모형에서 맡은 것을 본다
+  await until(() => [...dialog().querySelectorAll('.walk-row')].some((r) => r.textContent!.startsWith('1. A-1')));
+  [...dialog().querySelectorAll<HTMLButtonElement>('.walk-row')].find((r) => r.textContent!.startsWith('1. A-1'))!.click();
+  await until(() => !document.querySelector('.sheet-dlg') && document.body.textContent!.includes('A-1 · 들 것 1개'));
+});
+
+it('규칙 파일: 저장하고, 열면 다른 것을 보인 뒤 고른 갈래만 바꾸고, 이 창의 칸을 새로 만든다(129차)', async () => {
+  localStorage.setItem('opencad-ifc.reaches', JSON.stringify({ low: 1.5 }));
+  open();
+  await until(() => rows().length > 0);
+  const kept = (): Record<string, unknown> => JSON.parse(localStorage.getItem('opencad-ifc.lifts')!);
+  const before = kept();
+  await openRules({ lift: { use: 0.7, hook: 100, charts: [{ name: '붐', rows: [{ r: 5, kg: 100 }, { r: 3, kg: 'x' }] }] }, reach: { low: 2 }, space: { rules: [{ what: '분전반', side: 'front', deep: 1 }] } });
+  expect(ruleSaid()).toBe('아직 아무것도 바꾸지 않았습니다. 갈래마다 고른 뒤 「고른 대로 바꾸기」를 누르세요.꼴이 아니어서 읽지 않은 줄과 값이 1개 있습니다.');
+  const sets = (): HTMLElement[] => [...ruleDesk().querySelectorAll('fieldset')];
+  const radios = (): boolean[] => [...ruleDesk().querySelectorAll<HTMLInputElement>('input[type="radio"]')].map((r) => r.checked);
+  // 내 것이 빈 갈래만 파일의 것이 골라져 있다
+  expect([sets().map((f) => f.querySelector('legend')!.textContent), radios(), kept()]).toEqual([['비워 둘 자리', '닿는 범위', '양중 검토'], [false, true, true, false, true, false], before]);
+  expect([...sets()[2]!.querySelectorAll('li')].map((l) => l.textContent)).toEqual(expect.arrayContaining(['정격에서 쓸 몫내 것: 100%파일: 70%', '후크의 무게 (t)내 것: 0파일: 0.1']));
+  pressRule('취소');
+  expect([ruleSaid(), sets().length, kept()]).toEqual(['아무것도 바꾸지 않았습니다.', 0, before]);
+  await openRules({ lift: { use: 0.7, hook: 100 }, reach: { low: 2 } });
+  ruleDesk().querySelectorAll<HTMLInputElement>('input[name="rule-lift"]')[1]!.click();
+  pressRule('고른 대로 바꾸기');
+  // 현장의 것(크레인의 자리)은 남고, 고르지 않은 닿는 범위는 그대로다
+  expect([ruleSaid(), kept().use, kept().cranes, kept().charts, JSON.parse(localStorage.getItem('opencad-ifc.reaches')!)]).toEqual(['파일의 것으로 바꿨습니다: 양중 검토', 0.7, before.cranes, undefined, { low: 1.5 }]);
+  expect([field('정격에서 쓸 몫 (%)').value, field('후크의 무게 (t)').value, document.activeElement?.textContent]).toEqual(['70', '0.1', '규칙 파일 열기']);
+  await until(() => dialog().textContent!.includes('비어 있어 셈하지 않았습니다:') && dialog().textContent!.includes('정격 표'));
+  await openRules({ lift: { use: 0.7, hook: 100 } });
+  expect(ruleSaid()).toBe('파일의 규칙이 내 것과 같습니다. 바꿀 것이 없습니다.');
 });

@@ -6,12 +6,14 @@
  * - 원은 크레인마다 가장 많이 쓴 정격 표의 줄마다이고, 그 반경까지 드는 무게를 적는다
  * - 바닥이 버티는지, 바람, 줄의 각, 어느 규정에 맞는지는 말하지 않는다
  * - 붐의 치수와 여유와 차례를 넣으면(128차) 도는 쪽과 반경과 가장 좁은 여유의 표, 옆에서 본 그림(크레인과 닿는 것마다 가장 못한 것 하나, 막히지 않은 것은 크레인마다 가장 빠듯한 것 하나 — liftview.ts)을 더한다. 놓을 수 있는 데를 넣으면 평면에 그 둘레와 찾은 자리의 크기를 그린다
+ * - 여러 대로 나눈 것(129차)의 표와 평면과 CSV의 칸은 crewsheet.ts
  */
 import type { LineSet3d } from 'opencad-viewer3d';
 import type { ExpressId, ModelIndexData } from '../contracts';
 import { shadowOf } from './areajobs';
 import { DIM } from './chains';
 import { plaque } from './climbmarks';
+import { bodyLines, crewCells, crewHeads, crewNotes, crewPlan, crewTables, crewTotal, missText, pairTable } from './crewsheet';
 import { fmtCount, fmtNum } from './format';
 import type { JoineryFloor } from './joinery';
 import { layCells, widthFor, type Cell, type Room } from './joinerysheet';
@@ -19,7 +21,7 @@ import { kindCell, type KindCell } from './kindcell';
 import { type LiftUnit, METRIC, type RateChart, unitFor } from './liftbook';
 import { plain } from './checkbook';
 import type { LiftState, LiftTry, V3 } from './liftgauge';
-import type { BlankWhy, LiftPiece, LiftPlace, LiftResult, LiftsFound } from './liftjobs';
+import type { BlankWhy, LiftCrew, LiftPiece, LiftPlace, LiftResult, LiftsFound } from './liftjobs';
 import type { Path } from './liftpath';
 import type { Seated } from './liftplace';
 import { pathLines, sideArt } from './liftview';
@@ -39,7 +41,7 @@ const BLANK_WORDS: Readonly<Record<BlankWhy, string>> = { shape: '형상이 없�
 export const fails = (s: LiftResult['state']): boolean => s === 'no' || s === 'out' || s === 'low' || s === 'hit';
 const WAY_WORDS: Readonly<Record<string, string>> = { '1': '시계 반대 방향', '-1': '시계 방향', '0': '내려놓는 데만' };
 export const SWING_LACKS: Readonly<Record<LiftsFound['swingLacks'][number], string>> = { booms: '붐의 치수', room: '붐에서 둘 여유', order: '서는 차례' };
-const SEAT_WORDS: Readonly<Record<NonNullable<Seated['why']>, string>> = { out: '놓을 데의 밖', house: '건물에 걸림', yard: '쌓아 두는 곳에 걸림' };
+const SEAT_WORDS: Readonly<Record<NonNullable<Seated['why']>, string>> = { out: '놓을 데의 밖', house: '건물에 걸림', yard: '쌓아 두는 곳에 걸림', crane: '다른 크레인과 겹침' };
 type State = LiftResult['state'];
 type P2 = readonly [number, number];
 
@@ -93,8 +95,11 @@ export class LiftBoard {
     return state === 'tight' ? `${u('쓸 몫을 넘은 무게')} ${this.heavy(this.load(piece) - best.rated! * this.found.set.use!)} ${heavy}` : '';
   }
   /** 길이 막힌 까닭 */
-  private stuck({ look }: LiftTry): string {
+  stuck(t: LiftTry): string {
     const u = uiText;
+    const { look } = t;
+    // 길이 아니라 무게나 반경이나 높이가 모자란 것
+    if (t.state !== 'hit') return uiText(STATE_WORDS[t.state]);
     if (look?.block) return `${u(look.block.why === 'above' ? '놓을 자리의 위에 이미 선 것' : '들어 올리는 데에 이미 선 것')}: ${this.who(look.block.who)}`;
     return look ? this.barred(look.path) : '';
   }
@@ -109,7 +114,7 @@ export class LiftBoard {
   /** 놓인 데가 걸리는지 */
   seat(s: Seated | undefined): string {
     const u = uiText;
-    return !s ? '' : s.why ? `${u(SEAT_WORDS[s.why])}${s.who === undefined ? '' : `: ${this.who(s.who)}`}` : u('걸리지 않음');
+    return !s ? '' : s.why ? `${u(SEAT_WORDS[s.why])}${s.crane ? `: ${s.crane}` : s.who === undefined ? '' : `: ${this.who(s.who)}`}` : u('걸리지 않음');
   }
   /** 찾은 자리를 한 줄로 */
   placed(p: LiftPlace): string {
@@ -149,13 +154,20 @@ export class LiftBoard {
       ...((t) => (t ? [`${u('이것도 됨')}: ${t}`] : []))(this.others(r)),
     ].join(' · ');
   }
-  place({ piece: p }: LiftResult): string {
+  place({ piece: p }: Pick<LiftResult, 'piece'>): string {
     return [p.floor?.name ?? '', p.no, this.name(p)].filter(Boolean).join(' · ');
+  }
+  /** 나누었을 때 어느 크레인이 드는지. 들 크레인이 없으면 그 까닭(129차) */
+  shared(p: LiftPiece): string {
+    const { crew } = this.found;
+    const miss = crew?.missed.find((m) => m.piece === p);
+    const mate = crew?.mates.find((m) => m.own.some((o) => o.piece === p));
+    return miss ? `${uiText('나누어도 들 크레인이 없음')}: ${missText(miss, this)}` : mate ? `${uiText('나누면 드는 크레인')}: ${mate.name}` : '';
   }
   /** 한 줄로: 무게와 크레인과 까닭 */
   told(r: LiftResult): string {
     const { heavy, long } = this.unit;
-    return [`${uiText('무게')} ${this.heavy(r.piece.kg ?? r.piece.least)} ${heavy}${r.piece.kg === undefined ? ` (${uiText('적어도')})` : ''}`, ...(r.best ? [`${r.best.crane} ${r.best.chart}`, `${uiText('반경')} ${this.long(Math.max(r.best.put, r.best.pick ?? 0))} ${long}`, ...(r.best.rated === undefined ? [] : [`${uiText('정격')} ${this.heavy(r.best.rated)} ${heavy}`])] : []), this.why(r), ...((m) => (m ? [`${uiText('옮기면 되는 자리')}: ${m}`] : []))(this.moved(r))].filter(Boolean).join(' · ');
+    return [`${uiText('무게')} ${this.heavy(r.piece.kg ?? r.piece.least)} ${heavy}${r.piece.kg === undefined ? ` (${uiText('적어도')})` : ''}`, ...(r.best ? [`${r.best.crane} ${r.best.chart}`, `${uiText('반경')} ${this.long(Math.max(r.best.put, r.best.pick ?? 0))} ${long}`, ...(r.best.rated === undefined ? [] : [`${uiText('정격')} ${this.heavy(r.best.rated)} ${heavy}`])] : []), this.why(r), ...((m) => (m ? [`${uiText('옮기면 되는 자리')}: ${m}`] : []))(this.moved(r)), this.shared(r.piece)].filter(Boolean).join(' · ');
   }
 
   /** 놓을 자리에서 겹쳐 그렸거나 맞물린 것이 있어 그것과는 견주지 않은 것의 수 */
@@ -165,7 +177,7 @@ export class LiftBoard {
   }
   notes(): string[] {
     const u = uiText;
-    const { found: { set, site, twins, idle, lostTasks, bare, cranes, results, desk, swingLacks, lostYards, idleStores, places }, unit, counts } = this;
+    const { found: { set, site, twins, idle, lostTasks, bare, cranes, results, desk, swingLacks, lostYards, idleStores, lostHands, idleHands, places, crew }, unit, counts } = this;
     const n = fmtCount;
     const loose = desk ? results.filter((r) => desk.loose(r.piece)).length : 0;
     const blind = desk ? this.used().filter((c) => !desk.booms.has(plain(c.name))) : [];
@@ -176,6 +188,8 @@ export class LiftBoard {
       ...(!set.noYard && this.found.yards.length > 1 ? [u(set.stores?.length ? '쌓는 것을 나눠 넣은 부재는 그 야적장에서만, 나머지는 어느 한 곳에서 들 수 있으면 되는 것으로 보았습니다. 두 곳에 맞는 부재는 모든 곳에서 들 수 있어야 합니다.' : '쌓아 두는 곳이 여럿이면 그 가운데 어느 한 곳에서 들 수 있으면 되는 것으로 보았습니다.')] : []),
       ...(lostYards.length ? [`${u('쌓아 두는 곳에 없는 이름(그 부재는 모든 곳에서 들 수 있어야 되는 것으로 봄):')} ${lostYards.join(', ')}`] : []),
       ...(idleStores.length ? [`${u('맞는 부재가 없는 쌓는 것의 줄:')} ${idleStores.join(' · ')}`] : []),
+      ...(lostHands.length ? [`${u('맡긴 크레인 가운데 정격 표가 있는 줄에 없는 이름(가장 넉넉한 크레인으로 봄):')} ${lostHands.join(', ')}`] : []),
+      ...(idleHands.length ? [`${u('맞는 부재가 없는 맡길 것의 줄:')} ${idleHands.join(' · ')}`] : []),
       ...(set.yards?.some((y) => y.x1 !== undefined) && !set.noYard ? [u('네모로 넣은 쌓아 두는 곳은 가장 먼 귀에서 재었습니다.')] : []),
       `${u('견준 무게는 부재에 후크와 매다는 도구를 더한 것입니다:')} ${this.heavy(set.hook!)} + ${this.heavy(set.gear!)} ${unit.heavy}`,
       u('부재의 무게는 형상의 부피에 넣은 단위 무게를 곱한 것이고, 파일에 적힌 무게가 더 무거우면 그것입니다. 다른 부재와 겹쳐 그린 자리를 빼지 않았습니다.'),
@@ -202,7 +216,9 @@ export class LiftBoard {
       ]),
       ...((l) => (l.length && (set.bodies || set.zones || desk) ? [`${u('차지하는 크기를 넣지 않아 걸리는지 보지 않은 크레인:')} ${l.join(', ')}`] : []))(cranes.filter((c) => c.post.charts.length && !set.bodies?.some((b) => plain(b.name) === plain(c.row.name))).map((c) => c.row.name)),
       ...((l) => (l.length ? [`${u('뒤로 도는 반지름을 넣지 않아 몸이 도는 데를 보지 않은 크레인:')} ${l.join(', ')}`] : []))((set.bodies ?? []).filter((b) => b.tail === undefined).map((b) => b.name)),
-      ...(places ? [`${u('놓을 자리는 넣은 데를 나눠 보며 찾은 것입니다. 찾지 못했다고 없는 것은 아닙니다. 나눈 칸:')} ${this.long(places.reduce((m, p) => Math.max(m, p.step), 0))} ${unit.long}`, u('놓을 자리의 크기는 다 지은 건물과 쌓아 두는 곳에 걸리지 않게 보았습니다. 바닥이 버티는지와 들어오고 나갈 길은 보지 않았습니다.')] : []),
+      ...crewNotes(this.found, this),
+      ...(places ? [`${u('놓을 자리는 넣은 데를 나눠 보며 찾은 것입니다. 찾지 못했다고 없는 것은 아닙니다. 나눈 칸:')} ${this.long(places.reduce((m, p) => Math.max(m, p.step), 0))} ${unit.long}`] : []),
+      ...(places || crew ? [u('놓을 자리의 크기는 다 지은 건물과 쌓아 두는 곳에 걸리지 않게 보았습니다. 바닥이 버티는지와 들어오고 나갈 길은 보지 않았습니다.')] : []),
       u('바닥이 크레인을 버티는지, 바람, 줄의 각, 붐과 부재의 휨과 흔들림, 어느 규정에 맞는지는 보지 않았습니다.'),
     ];
   }
@@ -211,7 +227,8 @@ export class LiftBoard {
     const by = new Map<string, LiftResult[]>();
     for (const r of this.found.results) ((k) => (by.get(k) ?? by.set(k, []).get(k)!).push(r))([r.piece.floor?.name ?? '', this.name(r.piece)].filter(Boolean).join(' · '));
     const places = (this.found.places ?? []).map((p) => ((name) => ({ key: `place ${p.crane}`, name, text: p.best ? `${p.best.zone.name} ${fmtCount(p.best.lifted)} / ${fmtCount(p.total)}` : uiText('놓을 수 있는 자리가 없음') }))(`${uiText('놓을 자리')} · ${p.crane}`));
-    return [...[...by].map(([name, l]) => ({ key: name, name, text: l.map((r) => `${this.heavy(r.piece.kg ?? r.piece.least)} ${this.unit.heavy} ${uiText(STATE_WORDS[r.state])}${r.best ? ` (${r.best.crane})` : ''}`).sort().join(', ') })), ...places];
+    const { crew } = this.found;
+    return [...[...by].map(([name, l]) => ({ key: name, name, text: l.map((r) => `${this.heavy(r.piece.kg ?? r.piece.least)} ${this.unit.heavy} ${uiText(STATE_WORDS[r.state])}${r.best ? ` (${r.best.crane})` : ''}`).sort().join(', ') })), ...places, ...(crew ? [crewTotal(crew)] : [])];
   }
 
   tables(): Table[] {
@@ -226,12 +243,14 @@ export class LiftBoard {
     return [
       {
         mark: u('크레인마다'), count: u(`들 것 ${fmtCount(results.length)}개`),
-        heads: [u('크레인'), 'X' + m, 'Y' + m, u('놓인 높이') + m, u('정격 표'), ...(['ok', 'tight', 'hit', 'low', 'no', 'out'] as const).map((s) => u(STATE_WORDS[s])), u('들 수 있는 것 가운데 가장 무거운 것') + t, u('들 수 있는 것 가운데 가장 먼 반경') + m, u('차지하는 크기')],
+        heads: [u('크레인'), 'X' + m, 'Y' + m, u('놓인 높이') + m, u('정격 표'), ...(['ok', 'tight', 'hit', 'low', 'no', 'out'] as const).map((s) => u(STATE_WORDS[s])), u('들 수 있는 것 가운데 가장 무거운 것') + t, u('들 수 있는 것 가운데 가장 먼 반경') + m, u('맡은 것'), u('차지하는 크기')],
         rows: cranes.map(({ row, post }, i) => {
           const own = results.flatMap((r) => r.tries.flatMap((x) => (x.crane === row.name && x.state === 'ok' && r.piece.kg !== undefined ? [{ r, x }] : [])));
-          return [row.name, this.long(row.x), this.long(row.y), this.long(row.z), post.charts.map((c) => c.name).join(', ') || u('옮겨 볼 자리'), ...(post.charts.length ? [fmtCount(own.length), many(row.name, 'tight'), many(row.name, 'hit'), many(row.name, 'low'), many(row.name, 'no'), many(row.name, 'out')] : ['', '', '', '', '', '']), this.heavy(most(own.map(({ r }) => this.load(r.piece)))), this.long(most(own.map(({ x }) => Math.max(x.put, x.pick ?? 0)))), this.seat(seats[i])];
+          return [row.name, this.long(row.x), this.long(row.y), this.long(row.z), post.charts.map((c) => c.name).join(', ') || u('옮겨 볼 자리'), ...(post.charts.length ? [fmtCount(own.length), many(row.name, 'tight'), many(row.name, 'hit'), many(row.name, 'low'), many(row.name, 'no'), many(row.name, 'out')] : ['', '', '', '', '', '']), this.heavy(most(own.map(({ r }) => this.load(r.piece)))), this.long(most(own.map(({ x }) => Math.max(x.put, x.pick ?? 0)))), post.charts.length ? fmtCount(results.filter((r) => r.state === 'ok' && r.best?.crane === row.name).length) : '', this.seat(seats[i])];
         }),
       },
+      ...pairTable(this.found.pairs ?? [], u('함께 서 있는 크레인끼리'), this),
+      ...crewTables(this.found, this),
       ...(places?.length ? [{
         mark: u('놓을 자리'), count: u(`크레인 ${fmtCount(places.length)}대`),
         heads: [u('크레인'), u('놓을 데'), 'X' + m, 'Y' + m, u('놓인 높이') + m, u('긴 쪽의 각 (°)'), u('들 수 있는 것'), u('표의 반경까지 가장 적게 남는 것') + m, u('들지 못하는 것')],
@@ -264,6 +283,8 @@ export class LiftBoard {
           [u('후크와 매다는 도구'), `${this.heavy(set.hook!)} + ${this.heavy(set.gear!)} ${unit.heavy}`], [u('정격에서 쓸 몫'), `${fmtNum(Number((set.use! * 100).toFixed(1)))} %`],
           [u('매다는 길이 · 비울 높이'), [set.sling, set.clear].map((v) => (v === undefined ? u('넣지 않음') : `${this.long(v)} ${unit.long}`)).join(' · ')], ...(set.over === undefined ? [] : [[u('넘어가야 할 높이'), `${this.long(set.over)} ${unit.long}`]]),
           ...(set.stores?.length && !set.noYard ? [[u('야적장마다 쌓는 것'), set.stores.map((r) => `${r.yard}: ${r.what}`).join(' · ')]] : []),
+          ...(set.hands?.length ? [[u('크레인마다 맡길 것'), set.hands.map((r) => `${r.crane}: ${r.what}`).join(' · ')]] : []),
+          ...(set.stand ? [[u('여러 대를 쓰는 법'), u(set.stand === 'turns' ? '차례로 씀' : '함께 서 있음')]] : []),
           ...(set.room === undefined ? [] : [[u('붐과 매단 부재에서 둘 여유'), `${this.long(set.room)} ${unit.long}`]]),
           ...(set.order?.length ? [[u('서는 차례'), set.order.map((r, i) => `${i + 1}. ${r.floor}${r.what === '*' ? '' : ` ${r.what}`}`).join(' · ')]] : set.byPlan ? [[u('서는 차례'), u('공정표의 날짜')]] : []),
           ...(set.booms ?? []).map((b) => [`${u('붐')}: ${b.name}`, `${u('길이')} ${this.long(b.long)} · ${u('밑 점의 높이')} ${this.long(b.foot)} · ${u('앞으로 나간 거리')} ${this.long(b.ahead)} · ${u('두께')} ${this.long(b.thick)} ${unit.long}${b.flat ? ` · ${u('수평')}` : ''}`]),
@@ -287,11 +308,13 @@ export class LiftBoard {
     const [first, ...rest] = this.tables().map((x) => tableCells([x], { id, layer: LAYER }, pen, room));
     const floors = [...new Map(results.map((r) => [r.piece.floor?.key ?? '', r.piece.floor])).values()];
     const plans = floors.map((f) => ((own) => kindCell({ id, layer: LAYER, plate: (...at) => plaque(...at), heads: [], lines: [], rows: [], mark: `${f?.name ?? uiText('층 없음')} ${uiText('양중 평면')}`, count: uiText(`들 것 ${fmtCount(own.length)}개`), art: this.plan(f, own, pen) }, pen))(results.filter((r) => (r.piece.floor?.key ?? '') === (f?.key ?? ''))));
+    const { crew } = this.found;
+    const shares = !crew?.mates.length ? [] : floors.map((f) => ((own) => kindCell({ id, layer: LAYER, plate: (...at) => plaque(...at), heads: [], lines: [], rows: [], mark: `${f?.name ?? uiText('층 없음')} ${uiText('크레인 나누기')}`, count: uiText(`들 것 ${fmtCount(own.length)}개`), art: crewPlan({ id, layer: LAYER, crew, pieces: own.map((r) => ({ piece: r.piece, segs: this.outline(r) })), walls: this.walls(f, own), zones: this.grounds() }, pen) }, pen))(results.filter((r) => (r.piece.floor?.key ?? '') === (f?.key ?? ''))));
     const sides = this.sides().map(({ r, b, path }) => kindCell({
       id, layer: LAYER, plate: (...at) => plaque(...at), heads: [], lines: [], mark: `${r.piece.no} ${uiText('옆에서 본 붐')}`, count: `${b.crane} · ${b.chart}`, rows: [path.why ? this.barred(path) : `${uiText('붐의 가장 좁은 여유')} ${this.long(path.clear)} ${this.unit.long}`],
       art: sideArt({ id, layer: LAYER, desk: this.found.desk!, piece: r.piece, post: this.found.cranes.find((c) => c.row.name === b.crane)!.post, chart: b.chart, path, words: { who: path.who === undefined ? '' : this.who(path.who), gap: path.clear > 0 ? `${this.long(path.clear)} ${this.unit.long}` : uiText('닿음'), aside: uiText('(자른 면의 옆)'), radius: `${uiText('반경')} ${this.long(path.boom.r)} ${this.unit.long}`, piece: r.piece.no } }, pen),
     }, pen));
-    return [...[...first!].map((c) => ({ ...c, alone: true as const })), ...plans, ...sides, ...rest.flat().map((c) => ({ ...c, alone: true as const }))];
+    return [...[...first!].map((c) => ({ ...c, alone: true as const })), ...plans, ...shares, ...sides, ...rest.flat().map((c) => ({ ...c, alone: true as const }))];
   }
   /** 옆에서 본 그림을 그릴 것: 막힌 것은 크레인과 표와 닿는 것마다 가장 못한 것, 나머지는 크레인마다 가장 빠듯한 것 */
   private sides(): { r: LiftResult; b: LiftTry; path: Path & { boom: { th: number; r: number } } }[] {
@@ -313,24 +336,37 @@ export class LiftBoard {
   private byId(): Map<ExpressId, LiftsFound['site']['elements'][number]> {
     return (this.index ??= new Map(this.found.site.elements.map((e) => [e.id, e])));
   }
+  private units: Map<ExpressId, ExpressId[]> | null = null;
+  /** 들 것 하나를 위에서 본 윤곽 */
+  private outline(r: LiftResult): Segs {
+    const { site, set } = this.found;
+    return ((this.units ??= new Map((set.apart ? site.units.apart : site.units.whole).map((x) => [x.id, x.leaves]))).get(r.piece.id) ?? []).flatMap((x) => this.shade(x));
+  }
+  /** 그 층의 벽들(들 것은 뺀다) */
+  private walls(floor: JoineryFloor | null, own: readonly LiftResult[]): Segs[] {
+    const { site } = this.found;
+    return site.elements.filter((e) => /^IfcWall/.test(e.layer) && !!floor && !own.some((r) => r.piece.id === e.id) && site.floorOf(e.id)?.key === floor.key).map((e) => this.shade(e.id)).filter((s) => s.length);
+  }
+  private grounds(): { name: string; ring: P2[] }[] {
+    return (this.found.set.zones ?? []).map((v) => ({ name: v.name, ring: v.ring.map(([x, y]): P2 => [x - this.shift[0], y - this.shift[1]]) }));
+  }
   /** 한 층의 평면. 들 것에서 멀리 떨어진 크레인과 쌓아 두는 곳은 그리지 않는다: 자리를 잘못 넣은 것이면 종이가 커진다 */
   private plan(floor: JoineryFloor | null, own: readonly LiftResult[], pen: Lettering): KindCell['art'] {
-    const { id, found: { cranes, yards, site, set }, unit } = this;
+    const { id, found: { cranes, yards, set }, unit } = this;
     const t = DIM * pen.size;
-    const units = new Map((set.apart ? site.units.apart : site.units.whole).map((x) => [x.id, x.leaves]));
-    const outlines = own.map((r) => ({ r, segs: (units.get(r.piece.id) ?? []).flatMap((x) => this.shade(x)) }));
+    const outlines = own.map((r) => ({ r, segs: this.outline(r) }));
     const core = boxOf([...outlines.flatMap(({ segs }) => segs), ...own.flatMap((r) => [r.piece.cg[0], r.piece.cg[1]])]);
     const size = Math.max(core[2] - core[0], core[3] - core[1]);
     const reach = (c: LiftsFound['cranes'][number]): number => c.post.charts.reduce((m, x) => Math.max(m, x.rows.at(-1)!.r), 0);
     const nearBy = ([x, y]: P2, far: number): boolean => Math.hypot(Math.max(core[0] - x, x - core[2], 0), Math.max(core[1] - y, y - core[3], 0)) <= far;
     const posts = cranes.filter((c) => nearBy(c.post.at, reach(c) + size + 20));
     const stacks = yards.filter((y) => !set.noYard && nearBy([y.box[0], y.box[1]], 2 * size + 200));
-    const grounds = (set.zones ?? []).map((v) => ({ name: v.name, ring: v.ring.map(([x, y]): P2 => [x - this.shift[0], y - this.shift[1]]) })).filter((v) => v.ring.some(([x, y]) => nearBy([x, y], size + 60)));
+    const grounds = this.grounds().filter((v) => v.ring.some(([x, y]) => nearBy([x, y], size + 60)));
     const bodyOf = (crane: string) => set.bodies?.find((b) => plain(b.name) === plain(crane));
     const seated = [...posts.flatMap((c) => ((s) => (s && !s.why ? [{ at: c.post.at, angle: s.angle, body: bodyOf(c.row.name), name: '' }] : []))(this.found.seats[cranes.indexOf(c)])), ...(this.found.places ?? []).flatMap((p) => (p.best ? [{ at: p.best.at, angle: p.best.angle, body: bodyOf(p.crane), name: `${p.crane} ${uiText('찾은 자리')}` }] : []))];
     const [x0, y0, x1, y1] = boxOf([...core, ...posts.flatMap((c) => [...c.post.at]), ...stacks.flatMap((y) => [...y.box]), ...grounds.flatMap((v) => v.ring.flat()), ...seated.flatMap((v) => [v.at[0] - (v.body?.long ?? 0) / 2, v.at[1] - (v.body?.long ?? 0) / 2, v.at[0] + (v.body?.long ?? 0) / 2, v.at[1] + (v.body?.long ?? 0) / 2])]);
     const pad = 6 * t;
-    const walls = site.elements.filter((e) => /^IfcWall/.test(e.layer) && !!floor && !own.some((r) => r.piece.id === e.id) && site.floorOf(e.id)?.key === floor.key).map((e) => this.shade(e.id)).filter((s) => s.length);
+    const walls = this.walls(floor, own);
     const used = [...new Set(own.map((r) => r.state))];
     const legend = (['ok', 'tight', 'hit', 'low', 'no', 'out', 'blind'] as const).filter((s) => used.includes(s)).map((s) => ({ s, text: uiText(STATE_WORDS[s]) }));
     const barred = own.flatMap((r) => ((p) => (r.state === 'hit' && p?.why === 'boom' && p.boom ? [{ r, p, ends: this.found.desk!.ends(cranes.find((c) => c.row.name === r.best!.crane)!.post, r.best!.chart, p.boom)! }] : []))(r.best?.look?.block ? undefined : r.best?.look?.path));
@@ -429,14 +465,14 @@ export class LiftBoard {
   /** CSV: 드는 것마다 한 줄. 좌표는 무게 중심이고 파일의 좌표다 */
   csv(): (string | number | null)[][] {
     const u = uiText;
-    const { unit, found: { set } } = this;
+    const { unit, found: { set, crew } } = this;
     const [m, t] = [` (${unit.long})`, ` (${unit.heavy})`];
     const len = (v: number | undefined): number | null => (v === undefined ? null : Number((v / unit.m).toFixed(3)));
     const kg = (v: number | undefined): number | null => (v === undefined ? null : Number((v / unit.kg).toFixed(unit === METRIC ? 3 : 1)));
     const house = (f: JoineryFloor | null): [string, string] => [f?.house ?? '', !f ? '' : f.house && f.name.startsWith(`${f.house} · `) ? f.name.slice(f.house.length + 3) : f.name];
     return [
-      [u('번호'), u('건물'), u('층'), u('이름'), u('형식'), u('종류'), u('품은 것의 수'), u('형상에서 낸 무게') + t, u('파일에 적힌 무게') + t, u('넣은 무게') + t, u('쓴 무게') + t, u('매다는 것까지') + t, u('답'), u('크레인'), u('정격 표'), u('들어 올리는 데'), u('들어 올리는 데의 반경') + m, u('내려놓는 데의 반경') + m, u('정격') + t, u('쓸 수 있는 무게') + t, u('남는 몫') + t, u('후크가 올라갈 높이') + m, u('표의 후크 높이') + m, u('되는 크레인'), u('옮기면 되는 자리'), u('까닭'), u('비고'), `X${m}`, `Y${m}`, `Z${m}`, u('밑의 높이') + m, u('부재의 높이') + m, u('도는 쪽'), u('도는 반경') + m, u('붐의 가장 좁은 여유') + m, u('가장 가까운 것'), u('넘어갈 때 후크의 높이') + m, u('될 수 있는 높이') + m, u('반대쪽')],
-      ...this.found.results.map((r): (string | number | null)[] => ((p, b: Partial<LiftTry>) => [p.no, ...house(p.floor), this.name(p), p.type, p.cls, p.count, kg(p.drawn), kg(p.told), kg(p.given), kg(p.kg), p.kg === undefined ? null : kg(this.load(p)), u(STATE_WORDS[r.state]), b.crane ?? '', b.chart ?? '', b.yard ?? '', len(b.pick), len(b.put), kg(b.rated), b.rated === undefined ? null : kg(b.rated * set.use!), kg(this.left(r)), len(b.need), len(b.have), r.piece.kg === undefined ? '' : r.tries.filter((x) => x.state === 'ok').map((x) => x.crane).join(', '), this.moved(r), this.why(r), this.note(r), ...[0, 1, 2].map((k) => len(p.cg[k]! + this.shift[k]!)), len(p.low + this.shift[2]), len(p.top - p.low), ...((l) => (l ? [u(WAY_WORDS[l.path.way]!), len(l.path.at), Number.isFinite(l.path.clear) ? len(Math.max(0, l.path.clear)) : null, l.path.who === undefined ? '' : this.who(l.path.who), len(l.path.need), len(l.path.have), l.other ? (l.other.why ? this.barred(l.other) : u('걸리지 않음')) : ''] : ['', null, null, '', null, null, '']))(b.look)])(r.piece, r.best ?? {})),
+      [u('번호'), u('건물'), u('층'), u('이름'), u('형식'), u('종류'), u('품은 것의 수'), u('형상에서 낸 무게') + t, u('파일에 적힌 무게') + t, u('넣은 무게') + t, u('쓴 무게') + t, u('매다는 것까지') + t, u('답'), u('크레인'), u('정격 표'), u('들어 올리는 데'), u('들어 올리는 데의 반경') + m, u('내려놓는 데의 반경') + m, u('정격') + t, u('쓸 수 있는 무게') + t, u('남는 몫') + t, u('후크가 올라갈 높이') + m, u('표의 후크 높이') + m, u('되는 크레인'), u('옮기면 되는 자리'), u('까닭'), u('비고'), `X${m}`, `Y${m}`, `Z${m}`, u('밑의 높이') + m, u('부재의 높이') + m, u('도는 쪽'), u('도는 반경') + m, u('붐의 가장 좁은 여유') + m, u('가장 가까운 것'), u('넘어갈 때 후크의 높이') + m, u('될 수 있는 높이') + m, u('반대쪽'), ...(crew ? crewHeads(this) : [])],
+      ...this.found.results.map((r): (string | number | null)[] => ((p, b: Partial<LiftTry>) => [p.no, ...house(p.floor), this.name(p), p.type, p.cls, p.count, kg(p.drawn), kg(p.told), kg(p.given), kg(p.kg), p.kg === undefined ? null : kg(this.load(p)), u(STATE_WORDS[r.state]), b.crane ?? '', b.chart ?? '', b.yard ?? '', len(b.pick), len(b.put), kg(b.rated), b.rated === undefined ? null : kg(b.rated * set.use!), kg(this.left(r)), len(b.need), len(b.have), r.piece.kg === undefined ? '' : r.tries.filter((x) => x.state === 'ok').map((x) => x.crane).join(', '), this.moved(r), this.why(r), this.note(r), ...[0, 1, 2].map((k) => len(p.cg[k]! + this.shift[k]!)), len(p.low + this.shift[2]), len(p.top - p.low), ...((l) => (l ? [u(WAY_WORDS[l.path.way]!), len(l.path.at), Number.isFinite(l.path.clear) ? len(Math.max(0, l.path.clear)) : null, l.path.who === undefined ? '' : this.who(l.path.who), len(l.path.need), len(l.path.have), l.other ? (l.other.why ? this.barred(l.other) : u('걸리지 않음')) : ''] : ['', null, null, '', null, null, '']))(b.look), ...(crew ? crewCells(crew, p, len, kg, this) : [])])(r.piece, r.best ?? {})),
     ];
   }
 
@@ -446,7 +482,7 @@ export class LiftBoard {
     return [...new Set(results.flatMap((r) => [r.piece.id, ...(r.state === 'hit' && r.best?.look ? [r.best.look.block?.who ?? (r.best.look.path.why === 'high' ? r.best.look.path.over : r.best.look.path.who)] : [])]).flatMap((id) => (id === undefined ? [] : [id])))];
   }
   /** 크레인에서 부재까지. 붐의 길을 보았으면 붐과 도는 호와 가장 가까운 데(128차 — liftview.ts), 아니면 놓인 데에서 후크의 높이까지 올라가 무게 중심 위로 가서 내려온다 */
-  wires(results: readonly LiftResult[]): Pick<LineSet3d, 'origin' | 'positions'> | null {
+  wires(results: readonly Pick<LiftResult, 'piece' | 'best'>[]): Pick<LineSet3d, 'origin' | 'positions'> | null {
     const all: V3[] = [];
     const posts = new Map(this.found.cranes.map((c) => [c.row.name, c.post]));
     for (const { piece: p, best } of results) {
@@ -460,9 +496,16 @@ export class LiftBoard {
       const line: V3[] = [[post.at[0], post.at[1], post.z], [post.at[0], post.at[1], z], [p.cg[0], p.cg[1], z], p.cg];
       for (let i = 1; i < line.length; i++) all.push(line[i - 1]!, line[i]!);
     }
+    return LiftBoard.lineSet(all);
+  }
+  /** 나눈 크레인 하나(129차): 차지하는 크기와, 맡은 부재마다 선 하나. 붐의 길을 모두 그리면 겹쳐 알아볼 수 없다 */
+  teamWires(c: LiftCrew['mates'][number]): Pick<LineSet3d, 'origin' | 'positions'> | null {
+    return LiftBoard.lineSet([...bodyLines(c), ...c.own.flatMap(({ piece }): V3[] => [[c.post.at[0], c.post.at[1], c.post.z], piece.cg])]);
+  }
+  private static lineSet(all: readonly V3[]): Pick<LineSet3d, 'origin' | 'positions'> | null {
     const [origin] = all;
     return origin ? { origin, positions: Float32Array.from(all.flatMap((p) => p.map((v, i) => v - origin[i]!))) } : null;
   }
   /** 이슈에 붙일 부재: 처음 연 파일의 것 */
-  owner = ({ piece }: LiftResult): ExpressId => (fileOf(piece.id) ? 0 : piece.id);
+  owner = ({ piece }: Pick<LiftResult, 'piece'>): ExpressId => (fileOf(piece.id) ? 0 : piece.id);
 }

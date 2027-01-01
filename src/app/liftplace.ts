@@ -27,17 +27,40 @@ export interface Zone {
   z: number;
   ring: readonly P2[];
 }
-/** 걸린 까닭: 놓을 데의 밖 · 건물 · 쌓아 두는 곳 */
-export type SeatWhy = 'out' | 'house' | 'yard';
+/** 걸린 까닭: 놓을 데의 밖 · 건물 · 쌓아 두는 곳 · 함께 선 다른 크레인(129차) */
+export type SeatWhy = 'out' | 'house' | 'yard' | 'crane';
 export interface Seated {
   /** 긴 쪽이 향한 각(라디안) */
   angle?: number;
   why?: SeatWhy;
   who?: number;
+  /** 겹친 크레인의 이름 */
+  crane?: string;
+}
+/** 이미 세운 크레인 */
+export interface Stand {
+  name: string;
+  at: P2;
+  angle: number;
+  body: BodyRow;
 }
 const TINY = 1e-6;
-const away = (x: number, y: number, a: number, b: number, c: number, d: number): number => ((l) => ((k) => Math.hypot(x - a - (c - a) * k, y - b - (d - b) * k))(l > 0 ? Math.min(1, Math.max(0, ((x - a) * (c - a) + (y - b) * (d - b)) / l)) : 0))((c - a) ** 2 + (d - b) ** 2);
-const within = (ring: readonly P2[], x: number, y: number): boolean => {
+/** 두 크레인의 아우트리거의 네모와 뒤로 도는 원이 서로 겹치는지 */
+export function clash(a: Omit<Stand, 'name'>, b: Omit<Stand, 'name'>): boolean {
+  const [dx, dy] = [b.at[0] - a.at[0], b.at[1] - a.at[1]];
+  const [p, q] = [a.body.tail ?? 0, b.body.tail ?? 0];
+  if (p && q && Math.hypot(dx, dy) < p + q - TINY) return true;
+  /** 가운데에서 (x, y)만큼 떨어진 점에서 네모까지 */
+  const off = (x: number, y: number, { angle, body }: Omit<Stand, 'name'>): number => Math.hypot(Math.max(0, Math.abs(x * Math.cos(angle) + y * Math.sin(angle)) - body.long / 2), Math.max(0, Math.abs(y * Math.cos(angle) - x * Math.sin(angle)) - body.wide / 2));
+  if ((p && off(0 - dx, 0 - dy, b) < p - TINY) || (q && off(dx, dy, a) < q - TINY)) return true;
+  // 네모끼리: 네 방향 가운데 하나에서라도 떨어지면 겹치지 않는다
+  return [a.angle, a.angle + Math.PI / 2, b.angle, b.angle + Math.PI / 2].every((w) => {
+    const half = ({ angle, body }: Omit<Stand, 'name'>): number => (body.long * Math.abs(Math.cos(angle - w)) + body.wide * Math.abs(Math.sin(angle - w))) / 2;
+    return Math.abs(dx * Math.cos(w) + dy * Math.sin(w)) < half(a) + half(b) - TINY;
+  });
+}
+export const away = (x: number, y: number, a: number, b: number, c: number, d: number): number => ((l) => ((k) => Math.hypot(x - a - (c - a) * k, y - b - (d - b) * k))(l > 0 ? Math.min(1, Math.max(0, ((x - a) * (c - a) + (y - b) * (d - b)) / l)) : 0))((c - a) ** 2 + (d - b) ** 2);
+export const within = (ring: readonly P2[], x: number, y: number): boolean => {
   let odd = false;
   ring.forEach(([ax, ay], i) => {
     const [bx, by] = ring[(i + 1) % ring.length]!;
@@ -57,8 +80,8 @@ export class Ground {
   private covered(b: Block, x: number, y: number): boolean {
     return (this.covers.get(b.id) ?? this.covers.set(b.id, new Cover(b.segs())).get(b.id)!).has(x, y);
   }
-  /** 그 자리에 어느 쪽으로든 놓을 수 있는지. zones가 없으면 놓을 데의 밖인지는 보지 않는다 */
-  seat([x, y]: P2, body: BodyRow | undefined, zones: readonly Zone[] | null, angles: readonly number[]): Seated {
+  /** 그 자리에 어느 쪽으로든 놓을 수 있는지. zones가 없으면 놓을 데의 밖인지는 보지 않는다. others는 함께 서 있는 크레인들 */
+  seat([x, y]: P2, body: BodyRow | undefined, zones: readonly Zone[] | null, angles: readonly number[], others: readonly Stand[] = []): Seated {
     const home = zones?.filter((v) => within(v.ring, x, y));
     if (home && !home.length) return { why: 'out' };
     const [long, wide, tail] = [body?.long ?? 0, body?.wide ?? 0, body?.tail ?? 0];
@@ -78,8 +101,9 @@ export class Ground {
       const hit = (a: number, b: number, p: number, q: number): boolean => inRect((a - x) * c + (b - y) * s, (b - y) * c - (a - x) * s, (p - x) * c + (q - y) * s, (q - y) * c - (p - x) * s, long / 2 - TINY, wide / 2 - TINY);
       if (rings && rings.every((segs) => crosses(segs, hit))) continue;
       const bad = all.find((e) => crosses(e.segs, hit));
-      if (!bad) return { angle };
-      last = { why: bad.why, ...(bad.who === undefined ? {} : { who: bad.who }) };
+      const met = bad ? undefined : others.find((o) => clash({ at: [x, y], angle, body }, o));
+      if (!bad && !met) return { angle };
+      last = bad ? { why: bad.why, ...(bad.who === undefined ? {} : { who: bad.who }) } : { why: 'crane', crane: met!.name };
     }
     return last;
   }
@@ -123,17 +147,17 @@ export function anglesOf(rings: readonly (readonly P2[])[], blocks: readonly Blo
   return out;
 }
 
-const closeTo = ({ ring, z }: Zone, blocks: readonly Block[]): Block[] => {
+export const closeTo = ({ ring, z }: Zone, blocks: readonly Block[]): Block[] => {
   const [x0, y0, x1, y1] = ring.reduce((b, [x, y]) => [Math.min(b[0]!, x), Math.min(b[1]!, y), Math.max(b[2]!, x), Math.max(b[3]!, y)], [Infinity, Infinity, -Infinity, -Infinity]) as [number, number, number, number];
   return blocks.filter((b) => b.top > z + FLOOR && b.box[0] < x1 && b.box[2] > x0 && b.box[1] < y1 && b.box[3] > y0);
 };
 /** 넣어 둔 크레인의 자리가 걸리는지. 놓을 데마다 자리를 찾을 때와 같은 각으로 돌려 본다 */
-export function seatIn(blocks: readonly Block[], yards: readonly LiftYard[], zones: readonly Zone[], at: P2, z: number, body: BodyRow | undefined): Seated {
+export function seatIn(blocks: readonly Block[], yards: readonly LiftYard[], zones: readonly Zone[], at: P2, z: number, body: BodyRow | undefined, others: readonly Stand[] = []): Seated {
   const ground = new Ground(blocks, z, yards);
-  if (!zones.length) return ground.seat(at, body, null, anglesOf([], blocks.filter(({ top, box: b }) => top > z + FLOOR && Math.max(b[0] - at[0], at[0] - b[2], b[1] - at[1], at[1] - b[3]) < 20)));
+  if (!zones.length) return ground.seat(at, body, null, anglesOf([], blocks.filter(({ top, box: b }) => top > z + FLOOR && Math.max(b[0] - at[0], at[0] - b[2], b[1] - at[1], at[1] - b[3]) < 20)), others);
   let last: Seated = { why: 'out' };
   for (const zone of zones) {
-    const got = ground.seat(at, body, [zone], anglesOf([zone.ring], closeTo(zone, blocks)));
+    const got = ground.seat(at, body, [zone], anglesOf([zone.ring], closeTo(zone, blocks)), others);
     if (!got.why) return got;
     if (got.why !== 'out') last = got;
   }
@@ -146,29 +170,83 @@ export interface PlaceLoad {
   yards: readonly LiftYard[] | null;
   every: boolean;
 }
-/** 표마다 그 무게로 갈 수 있는 반경의 처음과 끝. 가까운 줄부터 이어서 되는 데까지 */
-function spans({ load: { kg, more, low, top } }: PlaceLoad, charts: readonly RateChart[], z: number, { use, sling, clear, over }: LiftRule): (readonly [number, number])[] {
-  const up = sling === undefined || clear === undefined ? undefined : Math.max(top, z + top - low, over === undefined ? -Infinity : over + top - low) + clear + sling - z;
+/** 표 하나로 갈 수 있는 반경: 가장 짧은 것과, 내려놓는 데와 들어 올리는 데에서 가장 먼 것 */
+export interface Span {
+  near: number;
+  put: number;
+  pick: number;
+}
+/** 내려놓는 데와 들어 올리는 데에서 후크가 올라가야 하는 높이(크레인이 놓인 데에서). 셈하지 않으면 없다 */
+export function risesOf({ load: { low, top } }: PlaceLoad, z: number, { sling, clear, over }: LiftRule): readonly [put: number, pick: number] | undefined {
+  if (sling === undefined || clear === undefined) return undefined;
+  const pass = over === undefined ? -Infinity : over + top - low;
+  return [Math.max(top, pass) + clear + sling - z, Math.max(z + top - low, pass) + clear + sling - z];
+}
+/** 표마다 그 무게로 갈 수 있는 반경. 가까운 줄부터 이어서 되는 데까지. loose면 되는 줄 가운데 가장 먼 것까지(이보다 멀면 어떻게 해도 안 된다) */
+export function spans(load: PlaceLoad, charts: readonly RateChart[], z: number, rule: LiftRule, loose = false): Span[] {
+  const need = load.load.kg + load.load.more;
+  const up = risesOf(load, z, rule);
   return charts.flatMap((c) => {
-    const bad = c.rows.findIndex((r) => r.kg * use * (1 + 1e-9) < kg + more || (up !== undefined && r.high !== undefined && r.high < up));
-    const last = (bad < 0 ? c.rows : c.rows.slice(0, bad)).at(-1);
-    return last ? [[c.near ?? c.rows[0]!.r, last.r] as const] : [];
+    const far = (high: number | undefined): number | undefined => {
+      const good = c.rows.map((r) => r.kg * rule.use * (1 + 1e-9) >= need && (high === undefined || r.high === undefined || r.high >= high - (loose ? 1e-5 : 0)));
+      const bad = good.indexOf(false);
+      return (loose ? c.rows[good.lastIndexOf(true)] : bad < 0 ? c.rows.at(-1) : c.rows[bad - 1])?.r;
+    };
+    const [put, pick] = [far(up?.[0]), load.yards ? far(up?.[1]) : Infinity];
+    return put === undefined || pick === undefined ? [] : [{ near: c.near ?? c.rows[0]!.r, put, pick }];
   });
 }
-/** 반경이 몇 m 남는지(모자라면 음수): 표와 쌓아 두는 곳 가운데 나은 것 */
-function spare({ load: { at, slack }, yards, every }: PlaceLoad, own: readonly (readonly [number, number])[], [x, y]: P2): number {
+/** 반경이 몇 m 남는지(모자라면 음수): 표와 쌓아 두는 곳 가운데 나은 것. 자리가 1 m 움직이면 많아야 1 m 바뀐다 */
+export function spare({ load: { at, slack }, yards, every }: PlaceLoad, own: readonly Span[], [x, y]: P2): number {
   const put = Math.hypot(at[0] - x, at[1] - y);
-  let best = -Infinity;
-  for (const [near, far] of own) {
-    const here = Math.min(far - put - slack, put - slack - near);
-    let pick = yards ? (every ? Infinity : -Infinity) : Infinity;
-    for (const { box: [a, b, c, d] } of yards ?? []) {
-      const s = Math.min(far - Math.hypot(Math.max(x - a, c - x), Math.max(y - b, d - y)), Math.hypot(Math.max(a - x, x - c, 0), Math.max(b - y, y - d, 0)) - near);
-      pick = every ? Math.min(pick, s) : Math.max(pick, s);
-    }
-    best = Math.max(best, Math.min(here, pick));
+  // 어느 야적장에서든 되는 것은 표마다, 모두에서 되어야 하는 것은 야적장마다 다른 표를 쓸 수 있다
+  const here = (o: Span): number => Math.min(o.put - put - slack, put - slack - o.near);
+  if (!yards) return own.reduce((m, o) => Math.max(m, here(o)), -Infinity);
+  const from = (o: Span, { box: [a, b, c, d] }: LiftYard): number => Math.min(here(o), o.pick - Math.hypot(Math.max(x - a, c - x), Math.max(y - b, d - y)), Math.hypot(Math.max(a - x, x - c, 0), Math.max(b - y, y - d, 0)) - o.near);
+  const best = (yard: LiftYard): number => own.reduce((m, o) => Math.max(m, from(o, yard)), -Infinity);
+  return every ? yards.reduce((m, v) => Math.min(m, best(v)), Infinity) : yards.reduce((m, v) => Math.max(m, best(v)), -Infinity);
+}
+/** 들 것마다의 반경의 원: 내려놓는 데와 야적장의 네 귀에서 */
+export const ringsOf = (loads: readonly PlaceLoad[], own: readonly (readonly Span[])[]): (readonly [number, number, number])[] => [...new Map(loads.flatMap(({ load: { at }, yards }, i) => own[i]!.flatMap(({ put, pick }) => [[...at, put] as const, ...(yards ?? []).flatMap(({ box: [a, b, c, d] }) => [[a, b, pick], [c, b, pick], [c, d, pick], [a, d, pick]] as const)])).map((c) => [c.join(' '), c] as const)).values()];
+/** 놓을 데를 나누는 칸. 들 것이 적으면 더 잘게 본다 */
+export const stepFor = ({ ring }: Zone, work: number): number => (([x0, y0, x1, y1]) => Math.max(0.3, Math.sqrt(((x1 - x0) * (y1 - y0)) / Math.min(12_000, Math.max(1500, 200_000 / Math.max(1, work))))))(frameOf(ring));
+export const frameOf = (ring: readonly P2[]): readonly [number, number, number, number] => ring.reduce<[number, number, number, number]>((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
+/** 볼 자리들: 칸마다, 둘레를 따라 붙인 데, 반경의 원끼리 만나는 데 */
+export function* pointsIn({ ring }: Zone, step: number, body: BodyRow | undefined, rings: readonly (readonly [number, number, number])[]): Paced<P2[]> {
+  const out: P2[] = [];
+  const put = (x: number, y: number): void => void (within(ring, x, y) && out.push([x, y]));
+  const [x0, y0, x1, y1] = frameOf(ring);
+  for (let y = y0 + Math.min(step, y1 - y0) / 2; y < y1; y += step) {
+    yield;
+    for (let x = x0 + Math.min(step, x1 - x0) / 2; x < x1; x += step) put(x, y);
   }
-  return best;
+  // 맞추면서 7 mm까지 밀리므로 1 cm 들인다
+  const insets = (body ? [body.wide / 2, body.long / 2, body.tail ?? 0] : [0.01]).map((v) => (v > 0 ? v + 0.01 : 0));
+  for (const [i, p] of ring.entries()) {
+    yield;
+    const q = ring[(i + 1) % ring.length]!;
+    const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (!(l > 0)) continue;
+    const [ux, uy] = [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
+    const n = Math.max(1, Math.ceil(l / step));
+    const deep = [...new Set([insets.reduce((m, v) => Math.max(m, v)), ...insets])].filter((v) => v > 0);
+    // 귀에 붙인 것까지: 두 끝에서 그만큼 들어간 데
+    const along = [...Array.from({ length: n }, (_, k) => ((k + 0.5) * l) / n), ...deep.flatMap((v) => [v, l - v])].filter((v) => v > 0 && v < l);
+    for (const d of deep) for (const s of along) for (const w of [1, -1]) put(p[0] + ux * s - uy * w * d, p[1] + uy * s + ux * w * d);
+  }
+  // 가장 많이 드는 데의 귀는 허락된 반경의 원끼리 만나는 데다. 두 원의 안으로 2 cm 들인다
+  if (rings.length <= 80) for (const [i, [ax, ay, ar]] of rings.entries()) {
+    yield;
+    for (const [bx, by, br] of rings.slice(i + 1)) {
+      const d = Math.hypot(bx - ax, by - ay);
+      if (!(d > 1e-6) || d > ar + br || d < Math.abs(ar - br)) continue;
+      const k = (d * d + ar * ar - br * br) / (2 * d);
+      const h = Math.sqrt(Math.max(0, ar * ar - k * k));
+      const [ux, uy] = [(bx - ax) / d, (by - ay) / d];
+      for (const w of [1, -1]) put(ax + ux * k - uy * w * Math.max(0, h - 0.02), ay + uy * k + ux * w * Math.max(0, h - 0.02));
+    }
+  }
+  return out;
 }
 /** 찾은 자리. all이 아니면 가장 많이 드는 자리다 */
 export interface Place {
@@ -224,43 +302,13 @@ export function* placeIn({ zones, blocks, yards, body, charts, loads, rule, snap
       return { at, ok, left: ok === loads.length ? worst : sum, worst };
     };
     // ───────── 볼 자리 ─────────
-    const [x0, y0, x1, y1] = zone.ring.reduce((b, [x, y]) => [Math.min(b[0]!, x), Math.min(b[1]!, y), Math.max(b[2]!, x), Math.max(b[3]!, y)], [Infinity, Infinity, -Infinity, -Infinity]) as [number, number, number, number];
     const angles = anglesOf([zone.ring], closeTo(zone, blocks));
-    // 들 것이 적으면 더 잘게 본다
-    const step = Math.max(0.3, Math.sqrt(((x1 - x0) * (y1 - y0)) / Math.min(12_000, Math.max(1500, 200_000 / Math.max(1, loads.length * charts.length)))));
+    const step = stepFor(zone, loads.length * charts.length);
     widest = Math.max(widest, step);
     const spots: Spot[] = [];
-    const put = (x: number, y: number): void => void (within(zone.ring, x, y) && spots.push(score([x, y])));
-    for (let y = y0 + Math.min(step, y1 - y0) / 2; y < y1; y += step) {
-      yield;
-      for (let x = x0 + Math.min(step, x1 - x0) / 2; x < x1; x += step) put(x, y);
-    }
-    // 맞추면서 7 mm까지 밀리므로 1 cm 들인다
-    const insets = (body ? [body.wide / 2, body.long / 2, body.tail ?? 0] : [0.01]).map((v) => (v > 0 ? v + 0.01 : 0));
-    for (const [i, p] of zone.ring.entries()) {
-      yield;
-      const q = zone.ring[(i + 1) % zone.ring.length]!;
-      const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
-      if (!(l > 0)) continue;
-      const [ux, uy] = [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
-      const n = Math.max(1, Math.ceil(l / step));
-      const deep = [...new Set([insets.reduce((m, v) => Math.max(m, v)), ...insets])].filter((v) => v > 0);
-      // 귀에 붙인 것까지: 두 끝에서 그만큼 들어간 데
-      const along = [...Array.from({ length: n }, (_, k) => ((k + 0.5) * l) / n), ...deep.flatMap((v) => [v, l - v])].filter((v) => v > 0 && v < l);
-      for (const d of deep) for (const s of along) for (const w of [1, -1]) put(p[0] + ux * s - uy * w * d, p[1] + uy * s + ux * w * d);
-    }
-    // 가장 많이 드는 데의 귀는 허락된 반경의 원끼리 만나는 데다. 두 원의 안으로 2 cm 들인다
-    const rings = [...new Map(loads.flatMap(({ load: { at }, yards: ys }, i) => own[i]!.flatMap(([, far]) => [[...at, far] as const, ...(ys ?? []).flatMap(({ box: [a, b, c, d] }) => [[a, b, far], [c, b, far], [c, d, far], [a, d, far]] as const)])).map((c) => [c.join(' '), c] as const)).values()];
-    if (rings.length <= 80) for (const [i, [ax, ay, ar]] of rings.entries()) {
-      yield;
-      for (const [bx, by, br] of rings.slice(i + 1)) {
-        const d = Math.hypot(bx - ax, by - ay);
-        if (!(d > 1e-6) || d > ar + br || d < Math.abs(ar - br)) continue;
-        const k = (d * d + ar * ar - br * br) / (2 * d);
-        const h = Math.sqrt(Math.max(0, ar * ar - k * k));
-        const [ux, uy] = [(bx - ax) / d, (by - ay) / d];
-        for (const w of [1, -1]) put(ax + ux * k - uy * w * Math.max(0, h - 0.02), ay + uy * k + ux * w * Math.max(0, h - 0.02));
-      }
+    for (const [i, p] of (yield* pointsIn(zone, step, body, ringsOf(loads, own))).entries()) {
+      if (i % 64 === 0) yield;
+      spots.push(score(p));
     }
     // ───────── 좋은 것부터 놓아 보고, 잘게 옮겨 본다 ─────────
     spots.sort(finer);

@@ -16,6 +16,7 @@ import { cellsOf as csvCells, textOf } from './pricelist';
 import { cellsOf, foldCells, keepReaches, LOW, type ReachLack, type ReachRule, reachRules, type ReachSet, readReaches, rulesIn, rulesText } from './reachbook';
 import type { ReachesFound } from './reachjobs';
 import { ReachBoard, type ReachLine } from './reachsheet';
+import { withRules } from './ruledesk';
 import { saveBlob } from './save';
 import { screenLanguage, uiText } from './screen';
 import { Sheet } from './sheet';
@@ -238,18 +239,19 @@ export function saveReaches(app: BoardApp): void {
       })(reachesMade(now, index));
       const first = made();
       const panel: BoardMade['panel'] = (redo, close) => {
-        const desk: ReachDesk = new ReachDesk(set, index.lengthUnit, {
+        const solve = (next: ReachSet): void => {
+          counted.reachSet = next;
+          const mine = ++turn;
+          void counted.reaches(() => stopped() || mine !== turn).then((found) => {
+            if (!found || mine !== turn || stopped()) return;
+            now = found;
+            redo(made());
+            desk.show(board);
+          });
+        };
+        const build = (): ReachDesk => new ReachDesk(set, index.lengthUnit, {
           file: app.name,
-          solve: (next) => {
-            counted.reachSet = next;
-            const mine = ++turn;
-            void counted.reaches(() => stopped() || mine !== turn).then((found) => {
-              if (!found || mine !== turn || stopped()) return;
-              now = found;
-              redo(made());
-              desk.show(board);
-            });
-          },
+          solve,
           show: app.show && app.route && ((lines) => {
             const wires = board!.wires(lines);
             const [l] = lines;
@@ -273,8 +275,10 @@ export function saveReaches(app: BoardApp): void {
             return n ? `${fmtCount(n)}건을 새 이슈로 적었습니다. 「이슈」 탭에서 BCF 파일로 저장하세요.` : '모두 이미 이슈로 적혀 있습니다.';
           }),
         });
+        let desk = build();
+        const fresh = (): HTMLElement => ((desk = build()).show(board), desk.el);
         desk.show(board);
-        return desk.el;
+        return withRules(desk.el, { kind: 'reach', set, toMetre: index.lengthUnit.toMetre, counted, fresh, solve });
       };
       return { ...first, panel };
     },

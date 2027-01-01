@@ -6,6 +6,7 @@
  * - 정격 표는 「[표의 이름 | 가장 짧은 반경]」 줄 밑에 「반경 | 드는 무게 | 후크가 오르는 높이」를 적는다. 가장 짧은 반경을 비우면 첫 줄의 반경이다. 후크의 높이는 비워도 되고, 크레인이 놓인 바닥에서 잰다
  * - 길이는 미터(피트 파일은 피트), 무게는 톤(파운드), 단위 무게는 kg/m³(lb/ft³)다. 간직하는 것은 m와 kg다
  * - 128차: 야적장마다 쌓는 것, 정격 표마다의 붐의 치수, 붐과 매단 부재에서 둘 여유, 이미 선 것을 아는 차례(넣은 것이나 공정표), 크레인이 차지하는 크기, 크레인을 놓을 수 있는 데. 비었으면 그것을 보지 않고 그렇다고 말한다(swingLacks)
+ * - 129차: 여러 대로 나누기, 여러 대를 함께 세우는지 차례로 쓰는지, 크레인마다 맡길 것
  * - 값은 이 브라우저에 하나이고 도면 묶음의 틀에도 담긴다
  */
 import { plain, wordsOf } from './checkbook';
@@ -66,6 +67,12 @@ export interface OrderRow {
   floor: string;
   what: string;
 }
+/** 이 말에 맞는 것은 이 크레인이 든다(129차) */
+export interface HandRow {
+  crane: string;
+  what: string;
+}
+export type StandWay = 'together' | 'turns';
 /** 크레인이 차지하는 크기(m): 아우트리거를 편 길이와 폭, 뒤로 도는 반지름 */
 export interface BodyRow {
   name: string;
@@ -117,6 +124,10 @@ export interface LiftSet {
   bodies?: BodyRow[];
   zones?: ZoneRow[];
   seek?: true;
+  /** 여러 대로 나누기(129차): 놓을 수 있는 데 안에서 나눈다 · 여러 대가 함께 서 있는지 차례로 쓰는지 · 크레인마다 맡길 것 */
+  share?: true;
+  stand?: StandWay;
+  hands?: HandRow[];
 }
 /** 길이와 무게와 단위 무게의 단위 */
 export interface LiftUnit {
@@ -234,6 +245,11 @@ export function storeRows(text: string): StoreRow[] | Misread {
   }
   return out;
 }
+/** 「크레인 | 들 것의 말」의 줄들. 앞의 줄부터 맞춰 본다 */
+export function handRows(text: string): HandRow[] | Misread {
+  const got = storeRows(text);
+  return Array.isArray(got) ? got.map(({ yard, what }) => ({ crane: yard, what })) : got;
+}
 /** 수평 붐이라는 말(다섯 언어) */
 const FLAT = /^(수평|flat|horizontal|waage?recht|水平)$/i;
 /** 「표의 이름 | 붐의 길이 | 밑 점의 높이 | 밑 점이 앞으로 나간 거리 | 붐의 두께 | 수평」의 줄들 */
@@ -308,6 +324,7 @@ export const craneText = (rows: readonly CraneRow[] | undefined, { m }: LiftUnit
 export const yardText = (rows: readonly YardRow[] | undefined, { m }: LiftUnit): string => (rows ?? []).map((r) => [r.name, said(r.x, m), said(r.y, m), ...(r.x1 === undefined || r.y1 === undefined ? [] : [said(r.x1, m), said(r.y1, m)])].join(' | ')).join('\n');
 export const chartText = (list: readonly RateChart[] | undefined, { m, kg }: LiftUnit): string => (list ?? []).flatMap((c) => [`[${[c.name, ...(c.near === undefined ? [] : [said(c.near, m)])].join(' | ')}]`, ...c.rows.map((r) => [said(r.r, m), said(r.kg, kg), ...(r.high === undefined ? [] : [said(r.high, m)])].join(' | '))]).join('\n');
 export const storeText = (rows: readonly StoreRow[] | undefined): string => (rows ?? []).map((r) => `${r.yard} | ${r.what}`).join('\n');
+export const handText = (rows: readonly HandRow[] | undefined): string => (rows ?? []).map((r) => `${r.crane} | ${r.what}`).join('\n');
 /** flat은 수평 붐이라는 말(화면의 언어) */
 export const boomText = (rows: readonly BoomRow[] | undefined, { m }: LiftUnit, flat: string): string => (rows ?? []).map((r) => [r.name, ...[r.long, r.foot, r.ahead, r.thick].map((v) => said(v, m)), ...(r.flat ? [flat] : [])].join(' | ')).join('\n');
 export const orderText = (rows: readonly OrderRow[] | undefined): string => (rows ?? []).map((r) => (r.what === '*' ? r.floor : `${r.floor} | ${r.what}`)).join('\n');
@@ -348,16 +365,17 @@ export function liftSetOf(x: unknown): LiftSet {
   const [stuffs, each] = [rows(f.stuffs, DENSE), rows(f.each, HEAVY)];
   const stores = list(f.stores).flatMap((r): StoreRow[] => (text(r.yard) && text(r.what) ? [{ yard: r.yard.trim(), what: r.what.trim() }] : []));
   const booms = list(f.booms).flatMap((r): BoomRow[] => (text(r.name) && within(r.long, 1e-3, FAR) && within(r.foot, -FAR, FAR) && within(r.ahead, -FAR, FAR) && Math.abs(r.ahead) < r.long && within(r.thick, 0, r.long) ? [{ name: r.name.trim(), long: r.long, foot: r.foot, ahead: r.ahead, thick: r.thick, ...(r.flat === true ? { flat: true as const } : {}) }] : []));
+  const hands = list(f.hands).flatMap((r): HandRow[] => (text(r.crane) && text(r.what) ? [{ crane: r.crane.trim(), what: r.what.trim() }] : []));
   const order = list(f.order).flatMap((r): OrderRow[] => (text(r.floor) && text(r.what) ? [{ floor: r.floor.trim(), what: r.what.trim() }] : []));
   const bodies = list(f.bodies).flatMap((r): BodyRow[] => (text(r.name) && within(r.long, 1e-3, 200) && within(r.wide, 1e-3, 200) ? [{ name: r.name.trim(), long: r.long, wide: r.wide, ...(within(r.tail, 1e-3, 200) ? { tail: r.tail } : {}) }] : []));
   const zones = list(f.zones).flatMap((r): ZoneRow[] => ((ring) => (text(r.name) && within(r.z, -COORD, COORD) && ring.length > 2 && simple(ring) ? [{ name: r.name.trim(), z: r.z, ring }] : []))(Array.isArray(r.ring) && r.ring.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => within(v, -COORD, COORD))) ? (r.ring as [number, number][]) : []));
   return {
     ...Object.fromEntries((['what', 'floors', 'task', 'leave'] as const).flatMap((k) => (text(f[k]) ? [[k, (f[k] as string).trim()]] : []))),
-    ...Object.fromEntries((['apart', 'noYard', 'byPlan', 'seek'] as const).flatMap((k) => (f[k] === true ? [[k, true]] : []))),
+    ...Object.fromEntries((['apart', 'noYard', 'byPlan', 'seek', 'share'] as const).flatMap((k) => (f[k] === true ? [[k, true]] : []))),
     ...(stuffs.length ? { stuffs } : {}), ...(each.length ? { each } : {}), ...(cranes.length ? { cranes } : {}), ...(charts.length ? { charts } : {}), ...(yards.length ? { yards } : {}),
     ...(within(f.hook, 0, HEAVY) ? { hook: f.hook } : {}), ...(within(f.gear, 0, HEAVY) ? { gear: f.gear } : {}), ...(within(f.use, 1e-3, 1) ? { use: f.use } : {}),
     ...(within(f.sling, 0, FAR) ? { sling: f.sling } : {}), ...(within(f.clear, 0, FAR) ? { clear: f.clear } : {}), ...(within(f.over, -COORD, COORD) ? { over: f.over } : {}), ...(within(f.room, 0, FAR) ? { room: f.room } : {}),
-    ...(stores.length ? { stores } : {}), ...(booms.length ? { booms } : {}), ...(order.length ? { order } : {}), ...(bodies.length ? { bodies } : {}), ...(zones.length ? { zones } : {}),
+    ...(stores.length ? { stores } : {}), ...(booms.length ? { booms } : {}), ...(order.length ? { order } : {}), ...(bodies.length ? { bodies } : {}), ...(zones.length ? { zones } : {}), ...(hands.length ? { hands } : {}), ...(f.stand === 'together' || f.stand === 'turns' ? { stand: f.stand } : {}),
   };
 }
 export function readLifts(): LiftSet {

@@ -7,6 +7,7 @@ import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
 import { asViewer, client, Seen3d } from './house';
 import { plantIfc } from './plant';
+import { takeRules } from './rulebench';
 
 let app: IfcApp;
 const view = new Seen3d();
@@ -62,6 +63,10 @@ it('간격과 끝의 거리를 넣으면 수와 막힌 데를 말하고, 이슈�
   expect(JSON.parse(localStorage.getItem('opencad-ifc.hangers')!)).toEqual({ rows: [{ what: '배관', from: 0.05, gap: 3 }], tip: 0.5, most: 0.4 });
   button('이슈로 보내기').click();
   await until(() => note().startsWith('2건을 새 이슈로 적었습니다.'));
+  // 규칙 파일의 것으로 바꾸면 이 창의 칸을 새로 만들고 다시 셈한다(129차)
+  await takeRules('hang', { rows: [{ what: '배관', from: 0.05, gap: 3 }], tip: 0.5, most: 0.39 });
+  expect(field('달대의 가장 긴 길이 (mm)').value).toBe('390');
+  await until(() => rows()[1]?.includes('넣은 길이 390 mm') === true);
   document.querySelector<HTMLButtonElement>('.sheet-dlg button.walk-row')!.click();
   await until(() => !document.querySelector('.sheet-dlg') && document.body.textContent!.includes('행거:'));
 });
