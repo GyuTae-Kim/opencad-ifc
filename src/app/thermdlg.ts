@@ -12,7 +12,7 @@ import { fileOf } from './plancut';
 import { placeRooms } from './roomdlg';
 import { uiText } from './screen';
 import { Sheet } from './sheet';
-import { FILM_WORDS, FILMS, ISO_FILMS, keepTherm, PART_WORDS, PARTS, type Part, plainStuff, readTherm, SEAM_WORDS, SEAMS, type ThermSet } from './thermbook';
+import { FILM_WORDS, FILMS, ISO_FILMS, keepTherm, PART_WORDS, PARTS, type Part, plainStuff, readTherm, SEAM_WORDS, SEAMS, stackText, type ThermSet } from './thermbook';
 import type { ThermsFound } from './thermjobs';
 import { ThermBoard } from './thermsheet';
 import type { Route } from './walkdlg';
@@ -32,8 +32,8 @@ export function thermText(board: ThermBoard): string[] {
     ...(lacks.length ? [`열전도율을 몰라 열관류율을 내지 못한 재료 ${n(lacks.length)}가지: ${lacks.map((l) => l || uiText('재료 모름')).join(', ')}`] : []),
     ...(found.kinds.some((k) => k.solved.u === undefined && k.solved.gap) ? ['공기층의 열저항을 넣어 주세요.'] : []),
     ...(sums.blind > 0.005 ? [`열관류율을 모르는 면이 ${fmtNum(Number(sums.blind.toFixed(1)))} m² 있습니다.`] : []),
-    ...(over.length ? [`넣은 한계를 넘은 부위가 ${n(over.length)}가지 있습니다: ${over.map((k) => k.name).join(', ')}`] : []),
-    ...(differs.length ? [`켜에서 낸 값이 파일에 적힌 값과 다른 부위가 ${n(differs.length)}가지 있습니다: ${differs.map((k) => k.name).join(', ')}`] : []),
+    ...(over.length ? [`넣은 한계를 넘은 부위가 ${n(over.length)}가지 있습니다: ${over.map((k) => stackText(k.name)).join(', ')}`] : []),
+    ...(differs.length ? [`켜에서 낸 값이 파일에 적힌 값과 다른 부위가 ${n(differs.length)}가지 있습니다: ${differs.map((k) => stackText(k.name)).join(', ')}`] : []),
     ...(found.split.length ? [`밖에 쓰는 것인지가 속성과 형상에서 다른 부재가 ${n(found.split.length)}개 있습니다.`] : []),
     ...(found.found.lost.length ? [`외곽선을 찾지 못해 넣지 못한 층이 ${n(found.found.lost.length)}개 있습니다.`] : []),
     ...(found.set.film ? [] : ['표면 열저항을 넣지 않아 켜만으로 셈했습니다.']),
@@ -132,7 +132,7 @@ class ThermDesk {
     fill(this.stuffs, stuffs.join('\n'), () => stuffs.map((s) => this.field(h('span', {}, data(s)), () => this.set.lambda?.[s], (v) => this.put('lambda', s, v), { blank: ((k) => (k === undefined ? '' : fmtNum(k)))(found.parts.known.get(s)) })));
     fill(this.films, JSON.stringify(this.set.film ?? {}), () => [...FILMS.map((f) => this.field(h('span', {}, FILM_WORDS[f]), () => this.set.film?.[f], (v) => this.put('film', f, v), { least: 0 })), this.field(h('span', {}, '공기층'), () => this.set.gap, (v) => (v === undefined ? delete this.set.gap : (this.set.gap = v)), { least: 0 })]);
     const own = new Map(found.kinds.map((k) => [k.key, k]));
-    fill(this.parts, [...own.keys()].join('\n'), () => [...own.values()].sort((a, b) => Number(!!a.layers) - Number(!!b.layers) || PARTS.indexOf(a.part) - PARTS.indexOf(b.part)).map((k) => this.field(h('span', {}, data(k.name), ' ', h('span', { class: 'sub' }, PART_WORDS[k.part])), () => this.set.given?.[k.key], (v) => this.put('given', k.key, v), { blank: ((v) => (v === undefined ? '' : fmtNum(Number(v.toFixed(3)))))(k.solved.made ?? (k.told.length === 1 ? k.told[0] : undefined)) })));
+    fill(this.parts, [...own.keys()].join('\n'), () => [...own.values()].sort((a, b) => Number(!!a.layers) - Number(!!b.layers) || PARTS.indexOf(a.part) - PARTS.indexOf(b.part)).map((k) => this.field(h('span', {}, data(stackText(k.name)), ' ', h('span', { class: 'sub' }, PART_WORDS[k.part])), () => this.set.given?.[k.key], (v) => this.put('given', k.key, v), { blank: ((v) => (v === undefined ? '' : fmtNum(Number(v.toFixed(3)))))(k.solved.made ?? (k.told.length === 1 ? k.told[0] : undefined)) })));
   }
 }
 

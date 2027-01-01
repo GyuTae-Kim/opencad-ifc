@@ -4,9 +4,10 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
-import { fits, flowRows, flowSaid, type FlowSet, flowSetOf, flowText, kindSaid } from '../../src/app/flowbook';
+import { fits, flowRows, flowSaid, type FlowSet, flowSetOf, flowText, girthsSaid, girthText, kindSaid } from '../../src/app/flowbook';
 import { flowFaces, flowIssues, flowsMade } from '../../src/app/flowdlg';
 import { airOf, equalOf, frictionOf, wetOf } from '../../src/app/flowgauge';
+import { largerIn } from '../../src/app/flowgrow';
 import { flowsOf, flowSite, type FlowSite } from '../../src/app/flowjobs';
 import type { FlowBoard } from '../../src/app/flowsheet';
 import { LOSS_PEN } from '../../src/app/losssheet';
@@ -98,6 +99,22 @@ describe('열십자와 옆구리의 가지', () => {
     const cold = solve(own, {});
     expect([cold.tails.every((t) => t.end.pa === null), cold.lines[0]!.speed, cold.pressure(cold.heads[0]!)]).toEqual([true, expect.closeTo(900 / 3600 / 0.08, 4), '알 수 없음']);
   });
+  it('넘은 덕트마다 표에서 한계에 드는 가장 작은 크기를 고르고, 모두 바꾼 뒤의 압력과 불리한 끝을 처음부터 다시 더한다(125차)', () => {
+    const grow = solve(own, { ...SET, round: [0.14, 0.16, 0.18, 0.2], rect: [0.2, 0.6, 0.65, 0.7] });
+    // 900 m³/h는 폭 600이면 2.08, 650이면 1.92 m/s다. 옆구리의 가지 뒤(750)는 600이면 되지만 같은 덕트라 650이다
+    expect(grow.grows.map((g) => [g.line.part.name, grow.size(g.grow.now), g.along])).toEqual([['D1', '650×200', false], ['D1', '650×200', false], ['D3', 'Ø180', false], ['D5', 'Ø140', false]]);
+    const [d1, d1b, d2, d3, d4, d5] = [rate(900, 0.13, 1.7), rate(750, 0.13, 1.7), rate(300, 0.08, 1.2), rate(250, ...round(0.18)), rate(200, ...round(0.2)), rate(150, ...round(0.14))];
+    const head = 1.5 * d1[1]!;
+    const trunk = head + 0.1 * d1b[2] + 1.5 * d1b[1];
+    const pa = Object.fromEntries(grow.found.grown!.solved.ends.map((e) => [own.site.parts[own.site.spots[e.node]!.part]!.name, e.pa]));
+    expect(pa).toEqual({ A: expect.closeTo(trunk + 0.1 * d2[2] + 4 * d2[1] + 20, 4), B: expect.closeTo(trunk + 0.7 * d3[2] + 2 * d3[1] + 20, 4), C: expect.closeTo(trunk + 0.7 * d4[2] + 2 * d4[1] + 20, 4), E: expect.closeTo(head + 0.7 * d5[2] + 1.4 * d5[1] + 20, 4) });
+    // 가장 불리한 끝이 E에서 B로 바뀐다
+    expect([grow.saved()[0], grow.tables().map((t) => t.rows.length)]).toEqual([expect.stringMatching(/^N1 38\.9 → 25 Pa \(가장 불리한 끝 E4 → E3\)$/), [1, 6, 4, 1, 4]]);
+    expect([grow.csv().every((r, _, l) => r.length === l[0]!.length), grow.csv().filter((r) => r[0] === '바꿔 볼 덕트').map((r) => [r[7], r[8]])]).toEqual([true, [[650, 200], [650, 200], [180, null], [140, null]]]);
+    // 표에 드는 것이 없거나 그 꼴의 표가 없으면 그대로 두고 말한다. 마찰만 넘어도 바꾼다
+    const none = solve(own, { ...SET, main: 9, rate: 0.45, round: [0.1, 0.17] });
+    expect([none.grows.map((g) => [g.line.part.name, g.grow.why]), none.lines.filter((l) => l.over).map((l) => [l.part.name, none.why(l).split(' (')[0]])]).toEqual([[['D1', 'rect'], ['D1', 'rect'], ['D3', 'table'], ['D5', undefined]], expect.arrayContaining([['D3', '빠르기와 1 m의 마찰이 한계를 넘음']])]);
+  });
   it('돌린 피트 파일을 먼 자리에 놓아도 같고, 앞 판과 견주면 달라진 끝과 송풍기를 적는다', async () => {
     const far = await siteOf(plant([], 260), { unit: 'ft', turn: 27, at: [410_000, -230_000, 12_000] });
     const speeds = (b: FlowBoard, name: string): number[] => b.lines.filter((l) => l.part.name === name).map((l) => Number(l.speed!.toFixed(3)));
@@ -152,6 +169,20 @@ describe('모르는 것은 모른다고 한다', () => {
   });
 });
 
+it('크기의 표를 읽고, 네모는 높이를 그대로 두거나 넓이가 가장 작은 것부터 고른다(125차)', () => {
+  expect([girthsSaid('200, 100,100\n12"  0.3m 15cm'), girthsSaid('1,000'), girthsSaid('100, 큰 것'), girthsSaid(''), girthText([0.1, 0.3048])]).toEqual([[0.1, 0.15, 0.2, 0.3, expect.closeTo(0.3048, 9)], { bad: '1' }, { bad: '큰' }, [], '100, 304.8']);
+  const sizes = (both: boolean): string[] => largerIn({ form: 'rect', w: 0.4, h: 0.2 }, { rect: [0.2, 0.25, 0.4, 0.5], ...(both ? { both: true } : {}) }).map((s) => `${Math.round(s.w * 1000)}×${Math.round(s.h * 1000)}`);
+  expect([sizes(false), sizes(true), largerIn({ form: 'oval', w: 0.4, h: 0.2 }, { rect: [1], round: [1] })]).toEqual([['500×200'], ['500×200', '400×250', '500×250', '400×400', '500×400', '400×500', '500×500'], []]);
+  const set = { rate: 1, round: [0.1, 0.2], rect: [0.3], both: true as const };
+  expect(flowSetOf(JSON.parse(JSON.stringify({ ...set, round: [0.2, 0.1, 0.2, -1, 'x'] })))).toEqual(set);
+});
+it('이음쇠끼리 맞댄 입구는 곁의 같은 크기의 덕트를 모두 키울 때만 함께 커진다(125차)', async () => {
+  const tee = (name: string, x: number): Item => ({ cls: 'DUCTFITTING', pre: 'JUNCTION', name, pieces: [[[x, 0, z], [x + 400, 0, z], BIG], [[x + 200, 0, z], [x + 200, 300, z], { d: 200 }]] });
+  const site = await siteOf([fan, D('D1', [0, 0, z], [3000, 0, z], BIG), tee('T1', 3000), tee('T2', 3400), D('D2', [3800, 0, z], [7000, 0, z], BIG), end('A', 7000, -75, 600), D('G1', [3200, 300, z], [3200, 2300, z], { d: 200 }), end('B', 3125, 2300, 100), D('G2', [3600, 300, z], [3600, 2300, z], { d: 200 }), end('C', 3525, 2300, 100)]);
+  const loss = (set: FlowSet): number => ((f) => f.grown!.solved.losses.find((l) => l.kind === 'straight' && f.site.parts[f.site.spots[l.node]!.part]!.name === 'T1')!.pa)(solve(site, { ...SET, ...set, rect: [0.6, 0.8] }).found);
+  // 둘 다 800 × 200이 되면 입구도 그렇고, 뒤의 덕트가 그대로면 입구도 400 × 200이다
+  expect([loss({ main: 1.5, tail: 1.5 }), loss({ main: 1.5, tail: 9 })]).toEqual([expect.closeTo(0.1 * rate(700, 0.12, 1.6)[2], 4), expect.closeTo(0.1 * rate(700, 0.08, 1.2)[2], 4)]);
+});
 it('줄을 읽는다: 단위가 붙은 풍량, 티의 두 계수, 거칠기의 mm. 갈래의 말은 다섯 언어의 본보기에서도 통한다', () => {
   expect([flowSaid('360'), flowSaid('100 L/s'), flowSaid('0.1m³/s'), flowSaid('1,000'), flowSaid('12 kg'), flowSaid('-3')].map((v) => (v === undefined ? v : Number(v.toFixed(6))))).toEqual([0.1, 0.1, 0.1, undefined, undefined, -0.000833]);
   const rows = flowRows('coef', '티 | 0.1 | 0.8\n\nVD-1 | 0,5');

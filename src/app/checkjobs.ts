@@ -3,7 +3,7 @@
  * 건물의 외곽선(넓이의 표 — areajobs.ts). 새로 셈하는 것은 반자까지의 높이와 방에서 가장 좁은 데다(checkmath.ts). 한계는 checkbook.ts, 표는 checksheet.ts.
  *
  * - 값은 구간이다(checkbook.ts): 파일이 말하지 않아 모르는 만큼을 가장 작을 때와 클 때로 적고 까닭을 준다
- * - 창의 넓이: 개구부의 온 넓이에서 그 방의 벽면(지붕창이면 천장면)에 든 만큼이다. 두 방에 걸친 창은 방마다 제 몫만 든다. 유리는 거기에 파일에 적힌 유리의 몫(GlazingAreaFraction)을, 열리는 넓이는 창짝의 여는 방식에서 안 몫(src/ifc/model/joinery.ts)을 곱한다.
+ * - 창의 넓이: 개구부의 온 넓이에서 그 방의 벽면(지붕창이면 천장면)에 든 만큼이다(outlooks.ts). 두 방에 걸친 창은 방마다 제 몫만 들고, 안팎으로 겹친 창은 한 번만 든다(125차). 유리는 거기에 파일에 적힌 유리의 몫(GlazingAreaFraction)을, 열리는 넓이는 창짝의 여는 방식에서 안 몫(src/ifc/model/joinery.ts)을 곱한다.
  *   적혀 있지 않은 창은 0에서 창 전체까지로 본다
  *   방의 형상이 윗바닥보다 낮은데 창이 그 위까지 올라갔으면, 방의 형상에 든 만큼에서 윗바닥까지 든 만큼으로 본다
  * - 어디로 난 창인지: 건너편에 다른 방이 있으면 밖이 아니다. 다만 그 방이 밖의 공간이라고 적혔거나(EXTERNAL), 사용자가 밖으로 볼 방(through — 발코니)으로 골랐거나, 창에 바깥 것이라고 적혔으면(IsExternal) 밖이다. 방이 없으면 창 너머의 자리가 층의 외곽선 밖이거나 안마당일 때 밖이다.
@@ -25,9 +25,10 @@ import type { Counted } from './cutjobs';
 import { soup } from './ductgauge';
 import { pacer } from './dxf';
 import type { Gauged, JoineryFloor } from './joinery';
+import { layered, outlook, seenIn, solidsAt, spans, spotOf, type V3 } from './outlooks';
 import { areaOf as sizeOf, Cover, Mass, outlineOf, segsOf, type Segs } from './planarea';
 import type { CutElement, Paced } from './plancut';
-import { areaOf, clip, type Face, type RoomGauge, type RoomIn, type Shell } from './roomgauge';
+import { areaOf, clip, type RoomGauge, type RoomIn, type Shell } from './roomgauge';
 import { boxOf, Shelf, type Box } from './shelf';
 import type { StairIn } from './stairjobs';
 import { valuesOf } from './stairlimits';
@@ -35,9 +36,8 @@ import { normalOf, sideOf } from './stairtops';
 import { LANE, walkOut, type Funnel, type Gate, type WalkRoom, type WalkSite, type WalksFound } from './walkjobs';
 import { partedAt, type P2 } from './walkmath';
 
-export type V3 = [number, number, number];
 /** 값이 구간이거나 없는 까닭 */
-export type CheckWhy = 'bare' | 'side' | 'pane' | 'sash' | 'wall' | 'leaf' | 'top' | 'math' | 'broad' | 'doorless' | 'doors' | 'unwalked' | 'steps' | 'sole' | 'stuck' | 'ghost';
+export type CheckWhy = 'bare' | 'side' | 'pane' | 'sash' | 'half' | 'wall' | 'leaf' | 'top' | 'math' | 'broad' | 'doorless' | 'doors' | 'unwalked' | 'steps' | 'sole' | 'stuck' | 'ghost';
 export interface Measure {
   v?: Range;
   why: CheckWhy[];
@@ -78,13 +78,10 @@ export interface ChecksFound {
   mute: readonly string[];
 }
 
-/** 바닥에 놓인 것으로 보는 높이, 방의 면에서 창 너머의 자리를 찾는 거리, 벽을 벗어나 더 나가는 거리(m) */
+/** 바닥에 놓인 것으로 보는 높이(m) */
 const LAID = 0.3;
-const PAST = 1.5;
-const CLEAR = 0.3;
 /** 반자 높이가 다르다고 보는 차이(m) */
 const APART = 1e-3;
-const LOW = 0.1;
 const WALL = /^Ifc(Wall|Column|CurtainWall)/;
 
 interface Tri {
@@ -188,42 +185,10 @@ function* tallOf(shape: CutElement, over: Shelf<Tri>, walls: ((o: P2) => Segs) |
   return { low, mean, top: peak, ...(beam ? { beam: beam.h, under: post(beam) } : {}), why: low[1] - low[0] > APART || mean[1] - mean[0] > APART ? ['top'] : [], spots: spot ? post(spot) : [], bared };
 }
 
-/** 창이나 문 하나가 방의 면에 든 것 */
-interface Seen {
-  id: ExpressId;
-  one: Gauged;
-  door: boolean;
-  mark: string;
-  face: Face;
-  ring: P2[];
-  area: number;
-  row: CheckRow;
-}
-/** 건너편: 밖, 다른 방, 모름, 건물 안인데 방이 없는 데 */
-type Side = 'out' | 'room' | 'blind' | 'inside';
-
 /** 재는 셈. walks는 나가는 길 */
 function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<ExpressId, RoomGauge>; shells: ReadonlyMap<ExpressId, Shell> }, of: ReadonlyMap<ExpressId, { kind: { door: boolean; mark: string }; one: Gauged }>, over: Shelf<Tri>, site: WalkSite, walks: ReadonlyMap<ExpressId, WalkRoom>, through: string): Paced<{ rows: CheckRow[]; seen: Set<ExpressId> }> {
-  // 벽과 기둥이 차지한 자리(나가는 길이 바닥의 높이마다 재어 둔 것)
-  const hard = new Set(site.solids.flatMap(({ el, soft }) => (soft ? [] : [el.id])));
-  const decks = new Map<number, Shelf<Mass>>();
-  for (const [key, segs] of site.prints) {
-    const [id, from] = key.split(' ').map(Number) as [number, number];
-    if (!hard.has(id) || !segs.length) continue;
-    const own = decks.get(from) ?? decks.set(from, new Shelf()).get(from)!;
-    own.add(boxOf(segs), new Mass(segs));
-  }
-  const deckAt = (z: number) => [...decks].reduce<{ d: number; own: Shelf<Mass> | null }>((m, [from, own]) => ((d) => (d < m.d ? { d, own } : m))(Math.abs(from - LOW - z)), { d: 0.3, own: null }).own;
-  /** 상자에 걸친 막는 것들(원점을 옮겨서) */
-  const solidIn = (z: number, box: Box, o: P2 = [0, 0]): Segs => {
-    const out: Segs = [];
-    const seen = new Set<Mass>();
-    deckAt(z)?.some(box, (segs) => {
-      if (!seen.has(segs)) seen.add(segs), nearby(segs, box, out, o);
-      return false;
-    });
-    return out;
-  };
+  /** 상자에 걸친 벽과 기둥(원점을 옮겨서) */
+  const solidIn = solidsAt(site);
   /** 위에서 본 벽과 기둥: 문과 창의 위아래까지 온전하다 */
   const walls = new Shelf<{ el: CutElement; segs?: Mass }>();
   for (const { el } of site.solids) if (WALL.test(el.layer)) ((b) => walls.add([b[0]!, b[1]!, b[3]!, b[4]!], { el }))(el.bbox!);
@@ -252,26 +217,19 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
 
   const rows: CheckRow[] = [];
   const outer = (r: RoomIn): boolean => !!r.fact.outside || namedIn(through, titleOf(r));
-  const places = new Shelf<{ r: RoomIn; z: number; cover: Cover }>();
-  const wins: Seen[] = [];
+  const rowOf = new Map<ExpressId, CheckRow>();
   for (const r of found.rooms) {
     yield;
     const row: CheckRow = { id: r.id, room: r, floor: r.floor, title: titleOf(r), values: {}, ...((w) => (w ? { walk: w } : {}))(walks.get(r.id)) };
+    rowOf.set(r.id, row);
     if (!r.fact.outside) rows.push(row);
-    const shell = found.shells.get(r.id);
-    if (!shell) continue;
-    const floor: Segs = [];
-    for (const t of shell.ground) for (const v of ((s) => (sizeOf(s) > 0 ? s : segsOf([...t].reverse().flat())))(segsOf(t.flat()))) floor.push(v);
-    if (floor.length) places.add(boxOf(floor), { r, z: r.shape!.bbox![2]!, cover: new Cover(floor) });
-    for (const face of shell.faces)
-      for (const { ring, id, kind } of face.holes) {
-        const known = id === undefined || !kind ? undefined : of.get(id);
-        if (!known) continue;
-        const area = face.tris.reduce((s, t) => s + Math.abs(areaOf(clip(ring, t))), 0);
-        if (area > 1e-4) wins.push({ id: id!, one: known.one, door: known.kind.door, mark: known.kind.mark, face, ring, area, row });
-      }
   }
-  const doorBook = new Map<ExpressId, [ExpressId, Seen][]>();
+  const wins = ((l) => l.map((w) => ({ ...w, id: w.id!, one: w.one!, row: rowOf.get(w.room.id)! })))(yield* seenIn(found.rooms, found.shells, of));
+  type Win = (typeof wins)[number];
+  const twice = layered(wins);
+  const backs = new Map<Win, Win[]>();
+  for (const w of wins) ((l) => l?.same && l.over.id !== w.id && (backs.get(l.over as Win) ?? backs.set(l.over as Win, []).get(l.over as Win)!).push(w))(twice.get(w));
+  const doorBook = new Map<ExpressId, [ExpressId, Win][]>();
   for (const w of wins) if (w.door) (doorBook.get(w.row.id) ?? doorBook.set(w.row.id, []).get(w.row.id)!).push([w.id, w]);
   // 위의 면까지의 높이
   const talls = new Map<CheckRow, Tall>();
@@ -284,7 +242,7 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
     if (tall) talls.set(row, tall);
   }
   /** 방의 형상이 윗바닥보다 낮아 창이 그 위까지 올라갔으면, 윗바닥까지 본 넓이 */
-  const tallest = ({ face: f, ring, area, row }: Seen): number => {
+  const tallest = ({ face: f, ring, area, row }: Win): number => {
     const tall = talls.get(row);
     if (!tall?.why.length || Math.abs(f.n[2]) > 0.01) return area;
     const u = f.tris.reduce<[number, number]>((m, t) => t.reduce((n, p) => [Math.min(n[0], p[0]), Math.max(n[1], p[0])], m), [Infinity, -Infinity]);
@@ -292,46 +250,23 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
     return Math.max(area, Math.abs(areaOf(clip(ring, [[u[0], lo], [u[1], lo], [u[1], hi], [u[0], hi]]))));
   };
   // 어디로 났는지
-  const facing = new Map<ExpressId, Seen[]>();
-  for (const w of wins) facing.get(w.id)?.push(w) ?? facing.set(w.id, [w]);
-  const spotOf = ({ face: { u, v, n, at: d } }: Seen, [x, y]: P2): V3 => [0, 1, 2].map((k) => u[k]! * x + v[k]! * y + n[k]! * d) as V3;
-  /** 층의 외곽선과 안마당 */
-  const outlines = new Map<WalkSite['rims'][number], [Cover[], Cover[]]>();
-  const rimsOf = (rim: WalkSite['rims'][number]): [Cover[], Cover[]] => {
-    const cover = (p: readonly number[]): Cover => new Cover(((s) => (sizeOf(s) > 0 ? s : segsOf(p.map((_, i) => p[p.length - 2 - (i - (i % 2)) + (i % 2)]!))))(segsOf(p)));
-    return outlines.get(rim) ?? outlines.set(rim, [rim.outer.map(cover), rim.yards.map(cover)]).get(rim)!;
-  };
-  const sideAt = (w: Seen): Side => {
-    const { n } = w.face;
-    const back = facing.get(w.id)!.filter((o) => o.face.n[0] * n[0] + o.face.n[1] * n[1] + o.face.n[2] * n[2] < 0);
+  const look = outlook(found.rooms, found.shells, wins, site, solidIn);
+  /** 건너편: 밖, 다른 방, 모름, 건물 안인데 방이 없는 데 */
+  const sideAt = (w: Win): 'out' | 'room' | 'blind' | 'inside' => {
+    const { rooms, side } = look(w);
     const told = w.one.said.outer === true;
-    if (back.length) return told || back.every((o) => outer(o.row.room!)) ? 'out' : 'room';
-    const flat = Math.hypot(n[0], n[1]);
-    // 지붕창: 위에 방이 없다
-    if (flat < 0.7) return 'out';
-    const mid = spotOf(w, [0, 1].map((k) => w.ring.reduce((s, p) => s + p[k]!, 0) / w.ring.length) as P2);
-    const z = w.row.room!.shape!.bbox![2]!;
-    const solid = new Cover(solidIn(z, [mid[0] - PAST, mid[1] - PAST, mid[0] + PAST, mid[1] + PAST]));
-    let t = 0.05;
-    while (t < PAST && solid.has(mid[0] + (n[0] / flat) * t, mid[1] + (n[1] / flat) * t)) t += 0.05;
-    const [x, y] = [mid[0] + (n[0] / flat) * (t + CLEAR), mid[1] + (n[1] / flat) * (t + CLEAR)];
-    let there: RoomIn | null = null;
-    places.some([x, y, x, y], (p) => Math.abs(p.z - z) < 1.5 && p.r !== w.row.room && p.cover.has(x, y) && ((there = p.r), true));
-    if (there) return told || outer(there) ? 'out' : 'room';
-    if (told) return 'out';
-    const house = w.row.floor?.house ?? '';
-    const rim = site.rims.filter((r) => !r.floor.house || r.floor.house === house).sort((a, b) => Math.abs(a.floor.z - z) - Math.abs(b.floor.z - z))[0];
-    if (!rim || Math.abs(rim.floor.z - z) >= 1) return 'blind';
-    const [outside, yards] = rimsOf(rim);
-    return yards.some((c) => c.has(x, y)) || !outside.some((c) => c.has(x, y)) ? 'out' : 'inside';
+    return rooms.length ? (told || rooms.every(outer) ? 'out' : 'room') : told ? 'out' : side;
   };
   const lit = new Map<CheckRow, { lo: Record<'light' | 'glass' | 'air', number>; hi: Record<'light' | 'glass' | 'air', number>; why: Set<CheckWhy>[]; spots: V3[][] }>();
   const KEYS = ['light', 'glass', 'air'] as const;
   for (const w of wins) {
+    // 안팎으로 겹친 창은 한 번만 센다(125차)
+    const layer = twice.get(w);
+    if (layer?.same) continue;
     const own = lit.get(w.row) ?? { lo: { light: 0, glass: 0, air: 0 }, hi: { light: 0, glass: 0, air: 0 }, why: KEYS.map(() => new Set<CheckWhy>()), spots: [] };
     lit.set(w.row, own);
     const side = sideAt(w);
-    const { glazed, opens } = w.one.said;
+    const { glazed } = w.one.said;
     if (side === 'room') {
       if (!w.door) w.row.inner = (w.row.inner ?? 0) + w.area;
       continue;
@@ -346,15 +281,24 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
       continue;
     }
     const sure = side === 'out';
-    const most = tallest(w);
-    const share: Record<(typeof KEYS)[number], readonly [number, number]> = { light: [1, 1], glass: glazed === undefined ? [0, 1] : [glazed, glazed], air: opens ?? [0, 1] };
+    const most = Math.max(0, tallest(w) - (layer?.area ?? 0));
+    const area = Math.max(0, w.area - (layer?.area ?? 0));
+    // 안팎으로 겹친 것이면 덜 열리고 유리가 적은 쪽이다
+    const pairs = [w, ...(backs.get(w) ?? [])].map(({ one: { said } }) => said);
+    const least = (of: (said: Gauged['said']) => readonly [number, number] | undefined): readonly [number, number] => pairs.map((said) => of(said) ?? ([0, 1] as const)).reduce(([a, b], [c, d]) => [Math.min(a, c), Math.min(b, d)] as const);
+    const alike = pairs.every(({ ways }) => !ways || (ways.length === 1 && ways[0] !== 'slide'));
+    const share: Record<(typeof KEYS)[number], readonly [number, number]> = { light: [1, 1], glass: least(({ glazed: g }) => (g === undefined ? undefined : [g, g])), air: least((said) => said.opens) };
     for (const [k, key] of KEYS.entries()) {
-      const [least, full] = share[key];
-      if (sure) own.lo[key] += w.area * least;
-      own.hi[key] += most * full;
-      if (most > w.area + 1e-4) own.why[k]!.add('top');
+      const [few, full] = share[key];
+      // 두 방에 걸친 창에 붙박이와 여는 짝이 섞였으면 여는 짝이 모두 저쪽일 때에서 모두 이쪽일 때까지다(125차 — 전에는 고르게 나눠, 붙박이만 든 방도 열린다고 했다)
+      const all = key === 'air' && !alike && spans(w) ? Math.abs(areaOf(w.ring)) : 0;
+      const split = all > w.area * 1.01;
+      if (sure) own.lo[key] += split ? Math.max(0, few * all - (all - area)) : area * few;
+      own.hi[key] += split ? Math.min(full * all, most) : most * full;
+      if (split && full > 1e-9) own.why[k]!.add('half');
+      if (most > area + 1e-4) own.why[k]!.add('top');
       if (!sure) own.why[k]!.add('side');
-      if (full - least > 1e-9) own.why[k]!.add(key === 'glass' ? 'pane' : 'sash');
+      if (full - few > 1e-9) own.why[k]!.add(key === 'glass' ? 'pane' : 'sash');
     }
     own.spots.push([...w.ring, w.ring[0]!].map((p) => spotOf(w, p)));
   }

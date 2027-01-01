@@ -20,8 +20,7 @@ import { AIR_HEAT } from './lossbook';
 import type { LossPlace } from './lossgauge';
 import type { LossParts } from './lossjobs';
 import { airFor, type RoomAir, type RoomDewSet } from './roomdewbook';
-import { type Film, plainStuff, type Layer, type Seam, SEAMS, solve, type ThermSet } from './thermbook';
-import { uiText } from './screen';
+import { type Film, gapName, plainStuff, type Layer, type Seam, SEAMS, solve, stackText, type ThermSet } from './thermbook';
 
 /** 모르는 까닭: 결로 보기의 것에, 방의 조건 · 밖의 조건 · 땅의 온도 · 땅의 습도 · 셈하지 못한 방의 온도 · 창과 문의 열관류율을 더한 것 */
 export type RoomLack = Lack | 'room' | 'out' | 'earth' | 'soil' | 'calc' | 'value';
@@ -176,7 +175,7 @@ export function roomSides(host: Pick<CutHost, 'tree' | 'over' | 'index'>, parts:
         return d < 0 ? [...own].reverse() : own;
       }).reverse();
       const bodies = f.stack.filter((x) => x >= 0);
-      const name = [...f.stack].reverse().map((x) => (x < 0 ? `${uiText('공기층')} ${Math.round(-x * 1000)}` : pieces[x]!.mark)).join(' + ');
+      const name = [...f.stack].reverse().map((x) => (x < 0 ? gapName(-x) : pieces[x]!.mark)).join(' + ');
       const told = bodies.length === 1 ? said.get(pieces[bodies[0]!]!.id)?.u : undefined;
       const to = f.to === 'room' ? 'room' : kind!.cold === 'ground' ? 'ground' : 'air';
       const key = JSON.stringify([part, to, f.to === 'room' ? f.room : -1, name, told ?? null, [...odd].sort(), odd.has('layers') ? null : layers.map((l) => [l.air ? 'air' : l.bare ? 'bare' : plainStuff(l.name)])]);
@@ -215,7 +214,7 @@ export function roomDewsOf(host: Pick<CutHost, 'tree' | 'over' | 'index'>, parts
     const warm = [...never, ...lacks.filter((l) => l.why === 'lambda' || (l.why === 'gap' && therm.gap === undefined))];
     const deep = [...never, ...(s.odd.has('side') ? [{ why: 'side' as const, names: [] }] : []), ...lacks];
     const u = solve(s.layers, { key: s.name, part: s.part === 'wall' ? 'wall' : s.part === 'ceil' ? 'roof' : 'floor', cold: s.to === 'room' ? 'cool' : s.to }, therm, known, s.told);
-    const back = s.to === 'room' ? therm.given?.[s.name.split(' + ').reverse().join(' + ')] : undefined;
+    const back = s.to === 'room' ? ((k) => therm.given?.[k] ?? therm.given?.[stackText(k)])(s.name.split(' + ').reverse().join(' + ')) : undefined;
     const own = u.by === 'given' ? u.u : back !== undefined ? back : warm.length && u.by === 'file' ? u.u : undefined;
     if (own !== undefined && !s.odd.has('flow') && !s.odd.has('stud')) return { u: own, lacks: [], deep, sheets: skin.sheets };
     return { ...(warm.length ? {} : { r: skin.sheets.reduce((v, l) => v + l.r, 0) }), lacks: warm, deep, sheets: skin.sheets };

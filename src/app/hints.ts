@@ -98,6 +98,8 @@ export const FALLS_HINT = '바닥과 지붕과 발코니와 개구부와 계단�
 export const MOVES_HINT = '보일러 · 공조기 · 변압기를 통째로 갈 때 놓인 자리에서 고른 문까지 끌어낼 길이 있는지를, 옮길 크기와 여유와 끄는 높이로 층마다의 평면과 표로 냅니다. 문의 폭과 높이와 모퉁이와 보 밑에서 얼마가 남는지 적고, 못 나가면 무엇 하나를 떼면 나가는지 봅니다. 모형에서 보고 이슈(BCF)로 보낼 수 있습니다';
 /** 「덕트의 바람 빠르기와 압력(PDF·DXF·CSV·XLSX)」의 것(124차) */
 export const FLOWS_HINT = '디퓨저와 그릴마다의 풍량을 송풍기 쪽으로 더해 덕트마다의 빠르기를 내고, 넣은 빠르기를 넘은 데와 가장 불리한 끝과 송풍기가 내야 할 압력을 표와 층마다의 평면으로 냅니다. 이음이 끊긴 데와 풍량을 모르는 끝을 짚어 줍니다. 모형을 빠르기로 칠해 보고 이슈(BCF)로 보낼 수 있습니다';
+/** 「방마다 창의 넓이(PDF·DXF·CSV·XLSX)」의 것(125차) */
+export const LIGHTS_HINT = '방마다 밖으로 난 창이 바닥의 몇 %인지와 그 가운데 정말 열리는 넓이를 셈해, 바라는 몫에 모자란 방과 넓이를 표와 층마다의 평면으로 냅니다. 붙박이창과 옆방으로 난 창은 세지 않고, 두 방에 걸친 창은 나눠 셉니다. 여는 법마다의 몫은 직접 넣습니다. 이슈(BCF)로 보낼 수 있습니다';
 /** 「바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)」의 것(116차) */
 export const WHEELS_HINT = '휠체어나 유모차나 카트로 어느 방까지 갈 수 있는지를 문의 폭과 턱과 좁은 데와 경사로와 돌 자리에서 셈해, 막는 것과 모자란 값을 층마다의 평면과 표로 냅니다. 들어가는 문과 엘리베이터를 고릅니다. 몸의 길이를 넣으면 긴 것이 모퉁이를 도는지도 봅니다.';
 /**
@@ -139,6 +141,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   wheels: WHEELS_HINT,
   moves: MOVES_HINT,
   flows: FLOWS_HINT,
+  lights: LIGHTS_HINT,
   losses: LOSSES_HINT,
   fires: FIRES_HINT,
   ceilings: CEILINGS_HINT,

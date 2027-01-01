@@ -18,6 +18,7 @@ import { soup } from './ductgauge';
 import { pacer } from './dxf';
 import { type FlowKind, type FlowRow, type FlowSet, ATM, rowFor } from './flowbook';
 import { type AirSize, airOf, areaIn, type FlowEdge, type FlowNet, type FlowNode, type FlowsSolved, gaugeFlows, type V3 } from './flowgauge';
+import { growFlows, type Grown } from './flowgrow';
 import type { JoineryFloor } from './joinery';
 import { mouthsOf, type Mouth } from './mouthgauge';
 import { shadowOf } from './areajobs';
@@ -103,6 +104,8 @@ export interface FlowsFound {
   skipped: number;
   /** 넣은 줄 가운데 아무 데도 맞지 않은 것 */
   idle: { table: 'ends' | 'coef' | 'drop' | 'rough'; what: string }[];
+  /** 한계를 넘는 덕트를 표의 크기로 모두 바꿔 푼 것(125차). 크기의 표가 없거나 넘는 것이 없으면 null */
+  grown: Grown | null;
 }
 
 const far = (a: Readonly<V3>, b: Readonly<V3>): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -426,12 +429,12 @@ function* fitted({ list, shapes, gone, mute: files }: ServicesRead, host: CutHos
     // 이음쇠끼리 맞댄 데의 단면: 지나갈 덕트가 바로 곁에 없을 때만 쓴다. 두 입구 가운데 작은 것이다(공조기의 넓은 면에 붙은 티). 입구를 잰 것은 겉이라, 이음쇠를 따라 여섯 걸음 안에 같은 겉 크기의 덕트가 있으면 그 덕트의 안쪽이다
     const face = parts[t.a]!.run || parts[t.b]!.run ? undefined : [t.a, t.b].flatMap((i) => mouthsAt(i).filter((m) => far(m.at, t.at) < TOUCH + JOIN)).map((m) => m.size).filter((m) => m.form === 'round' || m.form === 'rect' || m.form === 'oval').sort((p, q) => p.w * p.h - q.w * q.h)[0];
     const near = face ? around(t.a, t.b).filter((i) => parts[i]!.run!.ends) : [];
-    const twin = face && near.find((i) => ((o, s) => !!parts[i]!.run!.size && s?.form === face.form && [[o.w, o.h], [o.h, o.w]].some(([w, h]) => Math.abs(w! - face.w) <= SPOT && Math.abs(h! - face.h) <= SPOT))(outer[i]!, own[i]!.shape));
+    const twins = !face ? [] : near.filter((i) => ((o, s) => !!parts[i]!.run!.size && s?.form === face.form && [[o.w, o.h], [o.h, o.w]].some(([w, h]) => Math.abs(w! - face.w) <= SPOT && Math.abs(h! - face.h) <= SPOT))(outer[i]!, own[i]!.shape));
     // 그런 덕트가 없으면, 가까운 덕트들의 살이 모두 같을 때 그 살을 뺀다
     const skins = near.map((i) => own[i]!.shape?.wall ?? 0);
     const skin = skins.every((v) => Math.abs(v - skins[0]!) <= SPOT / 2) ? 2 * (skins[0] ?? 0) : 0;
-    const size = !face ? null : twin !== undefined ? parts[twin]!.run!.size : { form: face.form as AirSize['form'], w: face.w - (skin < Math.min(face.w, face.h) ? skin : 0), h: face.h - (skin < Math.min(face.w, face.h) ? skin : 0) };
-    const e: FlowEdge = { a, b, long: 0, run: -1, size, ways: [wa, wb], ...(sideways(t.a, a) || sideways(t.b, b) ? { side: true as const } : {}) };
+    const size = !face ? null : twins.length ? parts[twins[0]!]!.run!.size : { form: face.form as AirSize['form'], w: face.w - (skin < Math.min(face.w, face.h) ? skin : 0), h: face.h - (skin < Math.min(face.w, face.h) ? skin : 0) };
+    const e: FlowEdge = { a, b, long: 0, run: -1, size, ...(twins.length ? { like: twins } : {}), ways: [wa, wb], ...(sideways(t.a, a) || sideways(t.b, b) ? { side: true as const } : {}) };
     // 두 덕트를 바로 맞댔는데 꺾이거나 크기가 다르다
     const [p, q] = [parts[t.a]!.run, parts[t.b]!.run];
     if (p?.ends && q?.ends && !e.side && wa && wb) {
@@ -566,5 +569,8 @@ export function flowsOf(site: FlowSite, set: FlowSet, picked: ReadonlyMap<Expres
     const mine = stray.filter((i) => !system || !parts[i]!.system || parts[i]!.system === system).length;
     if (mine) Object.assign(t, { stray: mine, sure: false });
   }
-  return { site, set, picked, net, solved, from, air, skipped: out.filter(Boolean).length, idle: (['ends', 'coef', 'drop', 'rough'] as const).flatMap((table) => (set[table] ?? []).filter((r) => !hits.has(r)).map((r) => ({ table, what: r.what }))) };
+  const grown = growFlows(net, solved, set, air);
+  // 갈래의 차례는 같다: 이어지지 않은 끝도 그대로 있다
+  grown?.solved.nets.forEach((t, i) => solved.nets[i]!.stray && Object.assign(t, { stray: solved.nets[i]!.stray, sure: false }));
+  return { site, set, picked, net, solved, grown, from, air, skipped: out.filter(Boolean).length, idle: (['ends', 'coef', 'drop', 'rough'] as const).flatMap((table) => (set[table] ?? []).filter((r) => !hits.has(r)).map((r) => ({ table, what: r.what }))) };
 }

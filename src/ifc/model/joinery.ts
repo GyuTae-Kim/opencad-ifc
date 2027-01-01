@@ -22,7 +22,7 @@ import { parsedSet, propEntry, psetIndex, typeSetIds, type ParsedSet } from './p
 import { wholeOf } from './spatial';
 import { typeObjectOf } from './types';
 import { attr, idsOf, isA, nameOf, numOf, ref, refs, textAttr } from './util';
-import { openShare, sashesOf, SPLITS, type Pane } from './windowshare';
+import { openShare, sashesOf, sashWays, SPLITS, type Pane } from './windowshare';
 
 /** 원 한 바퀴의 토막(맨 위 주석) */
 const ROUND = 720;
@@ -143,6 +143,7 @@ export function joineryOf(store: EntityStore, geom: GeomOptions, matrixOf: (id: 
       ...(typeof glazed === 'number' && glazed >= 0 && glazed <= 1 ? { glazed } : {}),
       ...(opens === undefined ? {} : { opens }),
       ...(sashes ? { sashes } : {}),
+      ...(door ? {} : sashWays(operation, panes, splits)),
       ...(m ? { axes: [0, 1, 2, 4, 5, 6, 8, 9, 10].map((i) => m[i]!) } : {}),
     }];
   });

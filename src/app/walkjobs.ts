@@ -145,7 +145,7 @@ const touching = (a: Box, b: Box, by = 0): boolean => a[0] <= b[2] + by && a[2] 
 const inBox4 = (b: Box, x: number, y: number): boolean => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
 const flatBox = (b: ArrayLike<number>): Box => [b[0]!, b[1]!, b[3]!, b[4]!];
 /** 보는 높이(바닥에서), 한 바닥으로 보는 높이의 차이, 방 사이의 벽의 가장 큰 두께(m) */
-const [LOW, HIGH] = [0.1, 1.8];
+export const [LOW, HIGH] = [0.1, 1.8];
 const STEP = 0.25;
 /** 이보다 낮은 문과, 이보다 높이 뜬 문은 걸어서 지나지 않는다(m) */
 export const CRAWL = 1.5;

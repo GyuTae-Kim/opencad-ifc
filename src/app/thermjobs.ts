@@ -20,10 +20,9 @@ import { pacer } from './dxf';
 import type { JoineryFloor } from './joinery';
 import { fileOf } from './plancut';
 import type { Segs } from './planarea';
-import { plainStuff, solve, type Cold, type Layer, type Part, type Seam, type Solved, type ThermSet } from './thermbook';
+import { gapName, plainStuff, solve, type Cold, type Layer, type Part, type Seam, type Solved, type ThermSet } from './thermbook';
 import { gaugeTherm, type ThermBody, type ThermFound, type ThermHole, type ThermSite } from './thermgauge';
 import { northOf } from './sheetdlg';
-import { uiText } from './screen';
 
 /** 부재 하나에서 쓰는 것 */
 interface Piece {
@@ -204,12 +203,12 @@ export async function thermsOf(parts: ThermParts, set: ThermSet, stopped: () => 
   for (const f of found.faces) {
     const [part, name, ids, layers] = ((): [Part, string, ExpressId[], Layer[] | null] => {
       if (f.part === 'window') return ((h) => [h.door ? 'door' : 'window', h.mark, [h.id], null] as [Part, string, ExpressId[], null])(holes[f.body]!);
-      if (f.part === 'glass') return ((g) => ['glass', uiText('유리벽'), [g.id], null] as [Part, string, ExpressId[], null])(glasses[f.body]!);
+      if (f.part === 'glass') return ((g) => ['glass', '유리벽', [g.id], null] as [Part, string, ExpressId[], null])(glasses[f.body]!);
       const stack = f.stack ?? [f.body];
       const own = stack.filter((x) => x >= 0).map((x) => pieces[x]!);
       const parted = stack.map((x) => (x < 0 ? [{ name: '', thick: 0 - x, air: true as const }] : pieces[x]!.layers));
       const flat = f.stack && parted.every((l) => l) ? parted.flatMap((l) => l!) : null;
-      return [f.part, stack.map((x) => (x < 0 ? `${uiText('공기층')} ${Math.round(-x * 1000)}` : pieces[x]!.mark)).join(' + '), own.map((p) => p.id), flat && flat.every((l) => Number.isFinite(l.thick)) ? flat : null];
+      return [f.part, stack.map((x) => (x < 0 ? gapName(-x) : pieces[x]!.mark)).join(' + '), own.map((p) => p.id), flat && flat.every((l) => Number.isFinite(l.thick)) ? flat : null];
     })();
     for (const id of ids) if (f.cold !== 'cool') outer.add(id);
     const key = `${name}`;

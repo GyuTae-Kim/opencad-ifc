@@ -42,6 +42,12 @@ export class PlanTags {
   block(box: Box): void {
     this.taken.add(box, true);
   }
+  /** 그 자리에 글을 놓을 수 있는지(125차 — 두 줄을 함께 놓을 때) */
+  free(text: string, [cx, cy]: P2): boolean {
+    const [w, h, [x0, y0, x1, y1]] = [this.pen.wide(text) * this.t, 1.2 * this.t, this.frame];
+    const b: Box = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
+    return b[0] > x0 && b[2] < x1 && b[1] > y0 && b[3] < y1 && !this.taken.some(b, () => true);
+  }
   /** 빈 자리에 글을 놓는다. 가리키는 데(from)에서 멀면 지시선을 긋는다. 글끼리 겹치지 않는 데가 없으면 적지 않는다: 표에 있다 */
   put(text: string, from: P2, spots: readonly P2[], must: boolean): boolean {
     const { t, to, frame: [x0, y0, x1, y1] } = this;

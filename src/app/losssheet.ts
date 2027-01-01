@@ -21,7 +21,7 @@ import { clipSegments, type Paced, type PlanCut, type PlanLine } from './plancut
 import { seat, widthOf, type Lettering } from './roomtext';
 import { uiText } from './screen';
 import { boxOf, type Box } from './shelf';
-import { COLD_WORDS, FILMS, PART_WORDS, SEAM_WORDS, SEAMS } from './thermbook';
+import { COLD_WORDS, FILMS, PART_WORDS, SEAM_WORDS, SEAMS, stackText } from './thermbook';
 import { tableCells, uText, type Table } from './thermsheet';
 
 /** DXF에 적는 글자: 1:100에서 2 mm */
@@ -95,7 +95,7 @@ export class LossBoard {
     if (l.watts !== undefined) return '';
     if (l.to === 'blank' || l.to === 'open') return uiText(MEET_WORDS[l.to]);
     if (l.dt === undefined) return uiText(l.to === 'ground' ? '땅의 온도 없음' : l.to === 'cool' ? '난방하지 않는 방의 온도 없음' : '온도 없음');
-    return `${uiText('열관류율 모름')}${l.name ? ` ${l.name}` : ''}`;
+    return `${uiText('열관류율 모름')}${l.name ? ` ${stackText(l.name)}` : ''}`;
   }
   /** 그 방에서 모르는 것들과 넓이 */
   private remark(r: LossRow): string {
@@ -172,7 +172,7 @@ export class LossBoard {
       {
         mark: u('방의 면마다의 열손실'), count: '',
         heads: [u('방'), u('부위'), u('닿는 데'), `${u('넓이')} (m²)`, `${u('열관류율')} (W/(m²·K))`, `${u('온도 차')} (K)`, `${u('손실')} (W)`, u('번호')],
-        rows: this.rows.flatMap((r) => this.lines(r).map((l) => [this.room(r.at), this.part(l) || '-', this.meets(l), two(l.area), l.u === undefined ? '-' : uText(l.u), l.dt === undefined ? '-' : degrees(l.dt), watt(l.watts), l.name])),
+        rows: this.rows.flatMap((r) => this.lines(r).map((l) => [this.room(r.at), this.part(l) || '-', this.meets(l), two(l.area), l.u === undefined ? '-' : uText(l.u), l.dt === undefined ? '-' : degrees(l.dt), watt(l.watts), stackText(l.name)])),
       },
       ...(this.joints().length ? [{
         mark: u('방마다의 이음'), count: '',
@@ -278,7 +278,7 @@ export class LossBoard {
     const rows: (string | number | null)[][] = [
       [u('구분'), u('건물'), u('층'), u('방'), u('부위'), u('닿는 데'), u('옆방'), u('번호'), `${u('온도')} (°C)`, `${u('온도 차')} (K)`, `${u('넓이')} (m²)`, `${u('부피')} (m³)`, `${u('열관류율')} (W/(m²·K))`, `${u('환기 횟수')} (1/h)`, `${u('전도')} (W)`, `${u('환기')} (W)`, `${u('이음')} (W)`, `${u('합계')} (W)`, 'W/m²', u('비고')],
       ...this.rows.map((r): (string | number | null)[] => ((s) => [u('방'), ...house(this.floor(r.at)), this.room(r.at), '', '', '', '', r.temp ?? null, null, real(s.floor), real(s.volume), null, r.change ?? null, real(r.conduct, 1), real(r.air, 1), real(r.seams, 1), real(r.total, 1), real(this.per(r), 2), [r.vague ? u('모름') : r.least ? u('적어도') : '', this.remark(r)].filter(Boolean).join(' · ')])(this.shape(r.at))),
-      ...this.rows.flatMap((r) => this.lines(r).map((l): (string | number | null)[] => [u('면'), ...house(this.floor(r.at)), this.room(r.at), this.part(l), u(MEET_WORDS[l.to]), l.other === undefined ? '' : this.room(l.other), l.name, r.temp ?? null, real(l.dt), real(l.area), null, real(l.u, 6), null, real(l.watts, 1), null, null, null, null, this.lack(l)])),
+      ...this.rows.flatMap((r) => this.lines(r).map((l): (string | number | null)[] => [u('면'), ...house(this.floor(r.at)), this.room(r.at), this.part(l), u(MEET_WORDS[l.to]), l.other === undefined ? '' : this.room(l.other), stackText(l.name), r.temp ?? null, real(l.dt), real(l.area), null, real(l.u, 6), null, real(l.watts, 1), null, null, null, null, this.lack(l)])),
       ...this.joints().map(({ r, j, dt }): (string | number | null)[] => [u('이음'), ...house(this.floor(r.at)), this.room(r.at), u(SEAM_WORDS[j.seam]), '', '', '', r.temp ?? null, real(dt), null, null, null, null, null, null, real(j.watts, 1), null, null, '']),
       ...floors.map((f) => sum(u('층의 합계'), f.floor, this.sum(f.rows, f.loose))),
       sum(u('모든 층'), null, this.all),

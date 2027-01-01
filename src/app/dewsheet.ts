@@ -21,7 +21,7 @@ import type { Paced, PlanCut, PlanLine } from './plancut';
 import { strokesIn } from './progsheet';
 import type { Lettering } from './roomtext';
 import { uiText } from './screen';
-import { FILM_WORDS, PART_WORDS, PARTS, plainStuff, type Layer } from './thermbook';
+import { FILM_WORDS, PART_WORDS, PARTS, plainStuff, stackText, type Layer } from './thermbook';
 import { tableCells, type Table } from './thermsheet';
 
 const LAYER = 'IfcThermal';
@@ -172,7 +172,7 @@ export class DewBoard {
 
   private row(p: DewPart): string[] {
     const u = uiText;
-    const head = [p.name, u(PART_WORDS[p.part]), one(p.area)];
+    const head = [stackText(p.name), u(PART_WORDS[p.part]), one(p.area)];
     const layers = p.layers ? layersText(p.layers) : '';
     if (!p.solved) return [...head, '-', '-', u('모름'), u('모름'), '', '', ...(this.found.monthly ? [''] : []), [lackText(p), layers].filter(Boolean).join(' — ')];
     const s = p.solved;
@@ -225,13 +225,13 @@ export class DewBoard {
       heads: [u('번호'), u('부위'), `${u('넓이')} (m²)`, `${u('열관류율')} (W/(m²·K))`, `${u('안쪽 표면 온도')} (°C)`, `${u('안의 이슬점')} (°C)`, u('안쪽 표면'), u('비고')],
       rows: this.panes.map((p) => {
         const at = p.face && monthly ? ` (${this.when(p.face.worst)})` : '';
-        return [p.mark, paneName(p), one(p.area), p.u === undefined ? '-' : fmtNum(p.u), p.face ? `${one(p.face.t[p.face.worst]!)}${at}` : '-', p.face && Number.isFinite(p.face.dew[p.face.worst]!) ? `${one(p.face.dew[p.face.worst]!)}${at}` : '-', paneText(p, monthly), this.paneRemark(p)];
+        return [stackText(p.mark), paneName(p), one(p.area), p.u === undefined ? '-' : fmtNum(p.u), p.face ? `${one(p.face.t[p.face.worst]!)}${at}` : '-', p.face && Number.isFinite(p.face.dew[p.face.worst]!) ? `${one(p.face.dew[p.face.worst]!)}${at}` : '-', paneText(p, monthly), this.paneRemark(p)];
       }),
     });
     for (const p of solved) {
       const at = this.when(this.shown(p.solved!));
       out.push({
-        mark: `${p.name}: ${u('켜의 경계마다')}`, count: at,
+        mark: `${stackText(p.name)}: ${u('켜의 경계마다')}`, count: at,
         heads: [u('경계'), `${u('밖에서')} (mm)`, `${u('온도')} (°C)`, `${u('이슬점')} (°C)`, `${u('포화 수증기압')} (Pa)`, `${u('수증기압')} (Pa)`, monthly ? u('그 달의 끝에 있는 물 (g/m²)') : rate],
         rows: this.edges(p).map((e) => [e.name, mm(e.deep), one(e.t), Number.isFinite(e.dew) ? one(e.dew) : '-', fmtNum(Math.round(e.sat)), fmtNum(Math.round(e.p)), e.wet > 1e-9 ? grams(e.wet) : '']),
       });
@@ -240,7 +240,7 @@ export class DewBoard {
       const y = p.solved!.year;
       if (!y || !(p.solved!.innerWet.length || p.solved!.skinWet.length)) continue;
       out.push({
-        mark: `${p.name}: ${u('달마다')}`, count: '',
+        mark: `${stackText(p.name)}: ${u('달마다')}`, count: '',
         heads: [u('달'), `${u('안쪽 표면 온도')} (°C)`, `${u('안의 이슬점')} (°C)`, u('안쪽 표면'), u('켜 사이에 맺힌 양 (g/m²)'), u('달의 끝에 남은 양 (g/m²)')],
         rows: y.months.map((m, i) => [u(MONTHS[i]!), one(m.t.at(-1)!), one(m.dew), m.wet ? u('맺힘') : '', m.gain > 1e-6 ? grams(m.gain) : '', ((v) => (v > 1e-6 ? grams(v) : ''))(m.held.reduce((a, b) => a + b, 0))]),
       });
@@ -281,13 +281,13 @@ export class DewBoard {
     const deep = (p: DewPart): number => Math.max(0.15, Math.min(0.6, (p.layers ?? []).reduce((v, l) => v + l.thick, 0) || 0.2));
     const all = [...outer.flat(), ...bands.flatMap((b) => b.runs.flatMap((r) => [...r.a, ...r.b]))];
     const box = all.reduce<[number, number, number, number]>((m, v, i) => (i % 2 ? [m[0], Math.min(m[1], v), m[2], Math.max(m[3], v)] : [Math.min(m[0], v), m[1], Math.max(m[2], v), m[3]]), [Infinity, Infinity, -Infinity, -Infinity]);
-    const pad = 1.5 * t + bands.reduce((m, b) => Math.max(m, pen.wide(b.p.name) * t), 0);
+    const pad = 1.5 * t + bands.reduce((m, b) => Math.max(m, pen.wide(stackText(b.p.name)) * t), 0);
     const words = DAMPS.filter((d) => bands.some((b) => b.state === d)).map((d) => ({ d, text: uiText(DAMP_WORDS[d]) }));
     const wide = words.reduce((m, w) => Math.max(m, (2.8 + pen.wide(w.text)) * t), box[2] - box[0] + 2 * pad);
     const others = this.parts.filter((p) => p.part !== 'wall' && p.faces.some((f) => f.level === level));
     return kindCell({
       id: this.id, layer: LAYER, plate: (...at) => plaque(...at), heads: [], lines: [], count: '',
-      mark: `${floors[level]!.floor.name} ${uiText('결로 평면')}`, rows: [...others.map((p) => `${uiText(PART_WORDS[p.part])} ${p.name}: ${uiText(DAMP_WORDS[dampIn(p)])}`), ...this.panes.filter((p) => p.levels.includes(level) && p.face?.wet.length).map((p) => `${paneName(p)} ${p.mark}: ${uiText(DAMP_WORDS.skin)}`)],
+      mark: `${floors[level]!.floor.name} ${uiText('결로 평면')}`, rows: [...others.map((p) => `${uiText(PART_WORDS[p.part])} ${stackText(p.name)}: ${uiText(DAMP_WORDS[dampIn(p)])}`), ...this.panes.filter((p) => p.levels.includes(level) && p.face?.wet.length).map((p) => `${paneName(p)} ${stackText(p.mark)}: ${uiText(DAMP_WORDS.skin)}`)],
       art: {
         wide, high: box[3] - box[1] + 2 * pad, below: (1.7 * words.length + 0.2) * t, over: 0,
         draw: (sheet, x, base, room): void => {
@@ -307,10 +307,10 @@ export class DewBoard {
               wall.lines.push({ points: ring, closed: true });
             }
             const long = runs.reduce((m, r) => (Math.hypot(r.b[0] - r.a[0], r.b[1] - r.a[1]) > Math.hypot(m.b[0] - m.a[0], m.b[1] - m.a[1]) + 1e-6 ? r : m));
-            const size = pen.wide(p.name) * t;
+            const size = pen.wide(stackText(p.name)) * t;
             const off = (Math.abs(long.n[0]) * size + Math.abs(long.n[1]) * t) / 2 + 0.6 * t;
             const [cx, cy] = go([(long.a[0] + long.b[0]) / 2 + long.n[0] * off, (long.a[1] + long.b[1]) / 2 + long.n[1] * off]);
-            sign.texts.push({ text: p.name, x: cx!, y: cy!, height: t, width: size });
+            sign.texts.push({ text: stackText(p.name), x: cx!, y: cy!, height: t, width: size });
           }
           words.forEach(({ d, text }, k) => {
             const v = base - (0.7 + 1.7 * k) * t;
@@ -328,7 +328,7 @@ export class DewBoard {
   private cells(pen: Lettering, room: Room): Cell[] {
     const [first, ...rest] = this.tables().map((x) => tableCells([x], { id: this.id, layer: LAYER }, pen, room));
     const sections = this.parts.filter((p) => p.solved).map((p) => kindCell({
-      id: this.id, layer: LAYER, plate: (...at) => plaque(...at), heads: [], lines: [], mark: p.name, count: [uiText(PART_WORDS[p.part]), this.when(this.shown(p.solved!))].filter(Boolean).join(' · '),
+      id: this.id, layer: LAYER, plate: (...at) => plaque(...at), heads: [], lines: [], mark: stackText(p.name), count: [uiText(PART_WORDS[p.part]), this.when(this.shown(p.solved!))].filter(Boolean).join(' · '),
       rows: [p.layers!.filter((l) => !l.air || l.thick > 0).map((l, i) => `${i + 1} ${layerName(l)} ${mm(l.thick)}`).join(' · '), `${uiText('굵은 선은 온도, 끊은 선은 이슬점(°C)이고, 까만 점에서 맺힙니다. 켜의 너비는 두께의 비와 다를 수 있습니다.')}`, uiText(DAMP_WORDS[dampIn(p)])],
       art: ((s, at) => sectionArt({ layers: p.layers!, solved: s }, { id: this.id, at, wet: this.places(p).length > 0 && (!s.year || s.year.months[at]!.gain > 1e-6 || s.year.months[at]!.held.some((v) => v > 1e-6)) }, pen))(p.solved!, this.shown(p.solved!)),
     }, pen));
@@ -348,7 +348,7 @@ export class DewBoard {
     const u = uiText;
     const real = (v: number | undefined, d = 4): number | null => (v === undefined || !Number.isFinite(v) ? null : Number(v.toFixed(d)));
     const g = (kg: number): number | null => (kg > 0 ? real(kg * 1000) : null);
-    const head = (kind: string, p: DewPart): string[] => [u(kind), p.name, u(PART_WORDS[p.part])];
+    const head = (kind: string, p: DewPart): string[] => [u(kind), stackText(p.name), u(PART_WORDS[p.part])];
     return [
       [u('구분'), u('번호'), u('부위'), `${u('넓이')} (m²)`, u('달'), u('경계'), `${u('밖에서')} (mm)`, `${u('온도')} (°C)`, `${u('이슬점')} (°C)`, `${u('포화 수증기압')} (Pa)`, `${u('수증기압')} (Pa)`, u('안쪽 표면'), this.found.monthly ? u('켜 사이에 맺힌 양 (g/m²)') : u('맺히는 빠르기 (g/(m²·일))'), u('달의 끝에 남은 양 (g/m²)'), u('비고')],
       ...this.parts.map((p): (string | number | null)[] => {
@@ -357,7 +357,7 @@ export class DewBoard {
         const sum = this.places(p).reduce((v, x) => v + x.value, 0);
         return [...head('부위', p), real(p.area), s ? this.when(s.worst) : '', this.places(p).map((x) => this.place(p.layers!, x)).join(' · '), null, real(m?.t.at(-1)), real(m?.dew), null, null, s ? (s.skinWet.length ? u('맺힘') : '') : u('모름'), s && !s.year ? g(sum) : null, s?.year ? g(sum) : null, [s ? u(DAMP_WORDS[dampIn(p)]) : lackText(p), s?.year?.left ? `${u('한 해 뒤에 남는 양 (g/m²)')} ${grams(s.year.left)}` : '', p.layers ? layersText(p.layers) : ''].filter(Boolean).join(' — ')];
       }),
-      ...this.panes.map((p): (string | number | null)[] => [u('창과 문'), p.mark, paneName(p), real(p.area), p.face ? this.when(p.face.worst) : '', '', null, real(p.face?.t[p.face.worst]), real(p.face?.dew[p.face.worst]), null, null, p.face ? (p.face.wet.length ? u('맺힘') : p.what === 'whole' ? paneText(p, false) : '') : u('모름'), null, null, [p.u === undefined ? '' : `${u('열관류율')} ${fmtNum(p.u)} W/(m²·K)`, p.face?.wet.length && this.found.monthly ? monthsText(p.face.wet) : '', this.paneRemark(p)].filter(Boolean).join(' — ')]),
+      ...this.panes.map((p): (string | number | null)[] => [u('창과 문'), stackText(p.mark), paneName(p), real(p.area), p.face ? this.when(p.face.worst) : '', '', null, real(p.face?.t[p.face.worst]), real(p.face?.dew[p.face.worst]), null, null, p.face ? (p.face.wet.length ? u('맺힘') : p.what === 'whole' ? paneText(p, false) : '') : u('모름'), null, null, [p.u === undefined ? '' : `${u('열관류율')} ${fmtNum(p.u)} W/(m²·K)`, p.face?.wet.length && this.found.monthly ? monthsText(p.face.wet) : '', this.paneRemark(p)].filter(Boolean).join(' — ')]),
       ...(this.found.monthly ? this.parts.flatMap((p) => (p.solved?.year?.months ?? []).map((m, i): (string | number | null)[] => [...head('달', p), null, u(MONTHS[i]!), u('안쪽 표면'), null, real(m.t.at(-1)), real(m.dew), real(m.sat.at(-1), 2), real(m.p.at(-1), 2), m.wet ? u('맺힘') : '', g(m.gain), g(m.held.reduce((a, b) => a + b, 0)), ''])) : []),
       ...this.parts.flatMap((p) => (p.solved ? this.edges(p).map((e): (string | number | null)[] => [...head('경계', p), null, this.when(this.shown(p.solved!)), e.name, real(e.deep * 1000, 3), real(e.t), real(e.dew), real(e.sat, 2), real(e.p, 2), '', this.found.monthly ? null : g(e.wet), this.found.monthly ? g(e.wet) : null, '']) : [])),
     ];

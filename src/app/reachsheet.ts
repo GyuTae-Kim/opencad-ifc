@@ -414,7 +414,7 @@ export class ReachBoard {
   }
 }
 /** 글(반폭 w, 반높이 h)이 도형의 속에 온전히 드는 자리들. 상자의 가운데에 가까운 것부터 */
-function roomy(loops: readonly (readonly number[])[], w: number, h: number): P2[] {
+export function roomy(loops: readonly (readonly number[])[], w: number, h: number): P2[] {
   const cover = new Cover(loops.flatMap((l) => segsOf(l)));
   const [x0, y0, x1, y1] = boxOf(loops.flat());
   const [cx, cy] = [(x0 + x1) / 2, (y0 + y1) / 2];
@@ -426,7 +426,7 @@ function roomy(loops: readonly (readonly number[])[], w: number, h: number): P2[
   return out.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy)).slice(0, 24);
 }
 /** 고리들(바깥과 구멍)을 z에 깐 면 */
-function laid(loops: readonly (readonly number[])[], z: number, id: string, color: Mesh3d['color']): Mesh3d[] {
+export function laid(loops: readonly (readonly number[])[], z: number, id: string, color: Mesh3d['color']): Mesh3d[] {
   const [first, ...holes] = loops;
   if (!first) return [];
   const flat = loops.flat();

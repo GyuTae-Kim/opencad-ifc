@@ -15,7 +15,7 @@ import { placeBoard } from './joinerydlg';
 import { LOSS_PEN } from './losssheet';
 import { uiText } from './screen';
 import { Sheet } from './sheet';
-import { FILM_WORDS, ISO_FILMS, keepTherm, PART_WORDS, plainStuff, readTherm, type ThermSet } from './thermbook';
+import { FILM_WORDS, ISO_FILMS, keepTherm, PART_WORDS, plainStuff, readTherm, stackText, type ThermSet } from './thermbook';
 import { paintFaces } from './thermdlg';
 
 const MUTE = '해석 기능이 멈춰 재료를 묻지 못했습니다. 결로를 셈할 수 없습니다.';
@@ -32,13 +32,13 @@ export function dewText(board: DewBoard): string[] {
   const inner = board.parts.filter((p) => p.solved?.year && p.solved.innerWet.length);
   const kept = inner.filter((p) => p.solved!.year!.left);
   return [
-    ...(kept.length ? [`${uiText('켜 사이에 맺힌 물이 한 해가 지나도 다 마르지 않아 해마다 쌓이는 부위:')} ${kept.map((p) => p.name).join(', ')}`] : inner.length ? ['켜 사이에 맺힌 물은 한 해 안에 모두 마릅니다.'] : []),
-    ...((wet) => (wet.length ? [`${uiText('안쪽 표면에 맺히는 창과 문과 유리벽:')} ${wet.join(', ')}`] : []))([...new Set(board.panes.flatMap((p) => (p.face?.wet.length ? [p.mark] : [])))]),
+    ...(kept.length ? [`${uiText('켜 사이에 맺힌 물이 한 해가 지나도 다 마르지 않아 해마다 쌓이는 부위:')} ${kept.map((p) => stackText(p.name)).join(', ')}`] : inner.length ? ['켜 사이에 맺힌 물은 한 해 안에 모두 마릅니다.'] : []),
+    ...((wet) => (wet.length ? [`${uiText('안쪽 표면에 맺히는 창과 문과 유리벽:')} ${wet.join(', ')}`] : []))([...new Set(board.panes.flatMap((p) => (p.face?.wet.length ? [stackText(p.mark)] : [])))]),
     ...(has('air') ? ['안과 밖의 온도와 상대습도를 넣어 주세요.'] : []),
     ...(has('film') ? ['표면 열저항을 넣어 주세요. 넣지 않으면 안쪽 표면의 온도를 알 수 없습니다.'] : []),
     ...list('열전도율을 넣어야 하는 재료:', 'lambda'), ...list('습기 저항을 넣어야 하는 재료:', 'damp'), ...list('두께가 없어 sd를 넣어야 하는 켜:', 'thin'), ...list('파일에 습기 저항이 둘 적혀 있어 하나를 골라 넣어야 하는 재료:', 'both'),
     ...(has('gap') ? ['공기층의 열저항과 sd를 넣어 주세요.'] : []),
-    ...never.map((p) => `${p.name}: ${p.lacks.map((l) => uiText(LACK_WORDS[l.why])).join(' · ')}`),
+    ...never.map((p) => `${stackText(p.name)}: ${p.lacks.map((l) => uiText(LACK_WORDS[l.why])).join(' · ')}`),
   ];
 }
 type Dews = BoardMade & { board: DewBoard };
@@ -136,7 +136,7 @@ export class DewDesk {
     const [least, own] = [1e-9, (of: Record<string, number> | undefined, k: string): number | undefined => (of && Object.hasOwn(of, k) ? of[k] : undefined)];
     return h('details', { class: 'groups' }, h('summary', {}, '창과 문과 유리벽의 열관류율'),
       h('p', { class: 'hint' }, '온 창의 열관류율은 「열관류율 표 저장」의 것과 하나이고, 파일에 적힌 값은 흐리게 보입니다. 그 값만으로는 유리와 틀을 고르게 본 어림입니다. 유리와 틀의 값을 따로 넣으면 저마다 봅니다. 값이 없으면 보지 않습니다.'),
-      h('div', { class: 'mold-list' }, ...lights.map((l) => h('fieldset', { class: 'sun-box' }, h('legend', {}, data(l.part === 'glass' ? l.mark : `${l.mark} · ${uiText(PART_WORDS[l.part])}`)),
+      h('div', { class: 'mold-list' }, ...lights.map((l) => h('fieldset', { class: 'sun-box' }, h('legend', {}, data(l.part === 'glass' ? stackText(l.mark) : `${l.mark} · ${uiText(PART_WORDS[l.part])}`)),
         this.real(h('span', {}, '온 창이나 문'), own(therm.given, l.mark), 'W/(m²·K)', (v) => put(therm as never, 'given', l.mark, v), l.told.map((v) => fmtNum(v)).join(' / '), least),
         this.real(h('span', {}, l.part === 'door' ? '문짝' : '유리'), own(set.pane, paneKey(l)), 'W/(m²·K)', (v) => put(set as never, 'pane', paneKey(l), v)),
         this.real(h('span', {}, l.part === 'door' ? '문틀' : '창틀'), own(set.rim, paneKey(l)), 'W/(m²·K)', (v) => put(set as never, 'rim', paneKey(l), v))))));

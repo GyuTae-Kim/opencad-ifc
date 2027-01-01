@@ -29,7 +29,7 @@ import { roomLabels } from './roomlabels';
 import type { Lettering } from './roomtext';
 import { uiText } from './screen';
 import { boxOf, type Box } from './shelf';
-import { FILM_WORDS, type Film, PART_WORDS, SEAM_WORDS } from './thermbook';
+import { FILM_WORDS, type Film, PART_WORDS, SEAM_WORDS, stackText } from './thermbook';
 import { tableCells, type Table } from './thermsheet';
 
 const LAYER = 'IfcSpace';
@@ -136,7 +136,7 @@ export class RoomDewBoard {
   totals(): { key: string; name: string; text: string }[] {
     const used = new Map<string, number>();
     return this.sides.map((s) => {
-      const name = [this.floor(s.room)?.name ?? '', this.room(s.room), this.part(s), this.meets(s), s.name].filter(Boolean).join(' · ');
+      const name = [this.floor(s.room)?.name ?? '', this.room(s.room), this.part(s), this.meets(s), stackText(s.name)].filter(Boolean).join(' · ');
       const nth = (used.get(name) ?? 0) + 1;
       used.set(name, nth);
       return { key: `${name} ${nth}`, name, text: this.answer(s) };
@@ -169,7 +169,7 @@ export class RoomDewBoard {
           const year = s.solved?.year;
           return [
             this.room(s.room), this.part(s), this.meets(s), s.name || s.layers ? two(s.area) : `${two(s.area)} m`, s.face ? `${one(s.face.t[s.face.worst]!)}${at}` : '-', s.face && Number.isFinite(s.face.dew[s.face.worst]!) ? `${one(s.face.dew[s.face.worst]!)}${at}` : '-',
-            this.faceText(s), this.coreText(s), total > 1e-9 ? grams(total) : '', ...(found.monthly ? [!year || !s.solved!.innerWet.length ? '' : year.left ? grams(year.left) : u('다 마름')] : []), s.name, this.remark(s),
+            this.faceText(s), this.coreText(s), total > 1e-9 ? grams(total) : '', ...(found.monthly ? [!year || !s.solved!.innerWet.length ? '' : year.left ? grams(year.left) : u('다 마름')] : []), stackText(s.name), this.remark(s),
           ];
         }),
       },
@@ -187,7 +187,7 @@ export class RoomDewBoard {
   /** 온도를 셈하지 못한 까닭 하나 */
   floatText({ text, area }: { text: string; area: number }): string {
     const u = uiText;
-    const own = text === 'blank' ? u('방으로 적히지 않은 데') : text === 'open' ? u('벽 없이 트인 옆방') : text === 'change' ? u('환기 횟수 없음') : text === 'out' ? u('밖의 온도나 습도 없음') : text === 'earth' ? u('땅의 온도 없음') : text.startsWith('room ') ? `${u('조건을 넣지 않은 방')}: ${text.slice(5)}` : text.startsWith('calc ') ? `${u('온도를 셈하지 못한 방')}: ${text.slice(5)}` : `${u('열관류율 모름')}: ${text.split(' — ')[0]}`;
+    const own = text === 'blank' ? u('방으로 적히지 않은 데') : text === 'open' ? u('벽 없이 트인 옆방') : text === 'change' ? u('환기 횟수 없음') : text === 'out' ? u('밖의 온도나 습도 없음') : text === 'earth' ? u('땅의 온도 없음') : text.startsWith('room ') ? `${u('조건을 넣지 않은 방')}: ${text.slice(5)}` : text.startsWith('calc ') ? `${u('온도를 셈하지 못한 방')}: ${text.slice(5)}` : `${u('열관류율 모름')}: ${stackText(text.split(' — ')[0]!)}`;
     return area > 0 ? `${own} ${two(area)} m²` : own;
   }
 
@@ -311,7 +311,7 @@ export class RoomDewBoard {
     const house = (f: JoineryFloor | null): [string, string] => [f?.house ?? '', !f ? '' : f.house && f.name.startsWith(`${f.house} · `) ? f.name.slice(f.house.length + 3) : f.name];
     const g = (kg: number): number | null => (kg > 1e-9 ? real(kg * 1000) : null);
     const answer = (w: Wet): string => u({ wet: '맺힘', dry: '맺히지 않음', blind: '모름', mean: '평균으로는 맺히지 않음' }[w]);
-    const head = (kind: string, s: RoomSide): (string | number | null)[] => [u(kind), ...house(this.floor(s.room)), this.room(s.room), this.part(s), this.meets(s), s.name];
+    const head = (kind: string, s: RoomSide): (string | number | null)[] => [u(kind), ...house(this.floor(s.room)), this.room(s.room), this.part(s), this.meets(s), stackText(s.name)];
     return [
       [u('구분'), u('건물'), u('층'), u('방'), u('면'), u('닿는 데'), u('번호'), `${u('넓이')} (m²)`, `${u('길이')} (m)`, u('달'), `${u('방의 온도')} (°C)`, `${u('방의 상대습도')} (%)`, `${u('겉의 온도')} (°C)`, `${u('이슬점')} (°C)`, u('겉'), u('켜 속'), u('맺히는 빠르기 (g/(m²·일))'), u('가장 많이 쌓인 양 (g/m²)'), u('한 해 뒤에 남는 양 (g/m²)'), u('켜 사이에 맺힌 양 (g/m²)'), u('달의 끝에 남은 양 (g/m²)'), u('비고')],
       ...this.sides.map((s) => {
