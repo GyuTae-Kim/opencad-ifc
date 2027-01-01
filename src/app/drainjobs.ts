@@ -14,13 +14,13 @@ import { floorsBy, type CutHost } from './cutjobs';
 import { type DrainLeast, type DrainSet, type DrainWhy, leastFor, whyDrain } from './drainbook';
 import { type DrainEnd, type DrainJoint, type DrainPipe, type DrainsSolved, gaugeDrains, JOIN, type V3 } from './draingauge';
 import { type LowsFound } from './drainlow';
-import { soup } from './ductgauge';
 import { pacer } from './dxf';
 import type { JoineryFloor } from './joinery';
 import type { Segs } from './planarea';
 import { shadowOf } from './areajobs';
+import { jointsIn, type RunEnd, type RunJoint } from './runjoints';
 import { drawnId, fileOf, ownId, planElements, type Paced } from './plancut';
-import { type One, type ServicesRead, servicesRead, touching, within } from './servicejobs';
+import { type One, type ServicesRead, servicesRead } from './servicejobs';
 import type { TreeModel } from './tree';
 
 /** 볼 수 있는 관 하나 */
@@ -53,8 +53,8 @@ export interface DrainFit {
   tubes: DrainTube[];
   systems: DrainSystem[];
   /** ids는 그 이음을 이루는 이음쇠들 */
-  joints: readonly { ends: readonly { id: ExpressId; end: 0 | 1; gap: number }[]; by: 'port' | 'fitting'; ids: readonly ExpressId[] }[];
-  fixed: readonly { id: ExpressId; end: 0 | 1 }[];
+  joints: readonly RunJoint[];
+  fixed: readonly RunEnd[];
   /** 두 끝을 재지 못한 관과 굽은 관(계통마다) */
   mute: readonly { id: ExpressId; system: string; uses: readonly string[]; words: string; bent: boolean }[];
   floors: readonly JoineryFloor[];
@@ -82,24 +82,7 @@ export interface DrainsFound {
   lows?: LowsFound | null;
 }
 const JOINS = /^Ifc(FlowController|FlowTreatmentDevice|Valve|FlowMeter|Filter|Interceptor|DistributionChamberElement)$/;
-/** 끝에서 상자까지 */
-const boxFar = (b: ArrayLike<number>, p: Readonly<V3>): number => Math.hypot(...[0, 1, 2].map((k) => Math.max(0, b[k]! - p[k]!, p[k]! - b[k + 3]!)));
 const apart = (a: Readonly<V3>, b: Readonly<V3>): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-const nearer = ({ ends }: Pick<DrainPipe, 'ends'>, far: (p: Readonly<V3>) => number): 0 | 1 => (far(ends[1]) < far(ends[0]) ? 1 : 0);
-
-/** 끝의 앞에서 이음쇠의 면이 시작하는 데까지. 관의 굵기 안에 든 점이 없으면 상자까지 */
-function gapTo(P: Float64Array, box: ArrayLike<number>, ends: DrainPipe['ends'], end: 0 | 1, reach: number): number {
-  const [at, o] = [ends[end], ends[1 - end as 0 | 1]];
-  const long = Math.hypot(at[0] - o[0], at[1] - o[1], at[2] - o[2]) || 1;
-  const way = [0, 1, 2].map((k) => (at[k]! - o[k]!) / long);
-  let best = Infinity;
-  for (let i = 0; i < P.length; i += 3) {
-    const d = [P[i]! - at[0], P[i + 1]! - at[1], P[i + 2]! - at[2]];
-    const ahead = d[0]! * way[0]! + d[1]! * way[1]! + d[2]! * way[2]!;
-    if (Math.sqrt(Math.max(0, d[0]! ** 2 + d[1]! ** 2 + d[2]! ** 2 - ahead * ahead)) <= 1.5 * reach) best = Math.min(best, ahead);
-  }
-  return best < Infinity ? Math.max(0, best) : boxFar(box, at);
-}
 
 /** 모은다. 처음 연 파일과 보이는 겹친 파일의 것이고 숨기기 · 격리와 상관없다. 그만두었거나 해석이 멈췄으면 null */
 export async function drainSite(host: CutHost, stopped: () => boolean): Promise<DrainFit | null> {
@@ -128,81 +111,14 @@ function* fitted({ list, shapes, gone, mute: files }: ServicesRead, host: CutHos
   const by = new Map(tubes.map((t) => [t.id, t]));
   yield;
 
-  // ───────── 이음쇠에 닿은 끝들 ─────────
-  const met = yield* touching(list, shapes, gone, { slack: JOIN, joins: isJoint });
-  const joints = list.filter(isJoint);
-  const seat = new Map(joints.map((o, i) => [o.id, i]));
-  const up = joints.map((_, i) => i);
-  const root = (i: number): number => {
-    while (up[i] !== i) i = up[i] = up[up[i]!]!;
-    return i;
-  };
-  const join = (a: number, b: number): void => void (up[root(a)] = root(b));
-  // 서로 맞댄 이음쇠: 포트로, 없으면 한쪽의 점이 다른 쪽의 면에 닿은 것
-  const mates = new Map(joints.map((o) => [o.id, (o.fact.mates ?? []).map((m) => drawnId(o.file, m)).map((m) => gone.get(m) ?? m)]));
-  joints.forEach((o, i) => mates.get(o.id)!.forEach((m) => seat.has(m) && join(i, seat.get(m)!)));
-  const boxed = joints.flatMap((o, i) => ((e) => (e?.bbox ? [{ i, box: e.bbox, id: o.id }] : []))(shapes.get(o.id))).sort((a, b) => a.box[0]! - b.box[0]!);
-  const mesh = new Map<ExpressId, ReturnType<typeof soup>>();
-  const soupOf = (id: ExpressId): ReturnType<typeof soup> => mesh.get(id) ?? mesh.set(id, soup(shapes.get(id)!)).get(id)!;
-  const TOUCH = 5e-3;
-  for (const [k, a] of boxed.entries()) {
-    yield;
-    for (let j = k + 1; j < boxed.length && boxed[j]!.box[0]! <= a.box[3]! + TOUCH; j++) {
-      const b = boxed[j]!;
-      if (root(a.i) === root(b.i) || [1, 2].some((c) => b.box[c]! > a.box[c + 3]! + TOUCH || a.box[c]! > b.box[c + 3]! + TOUCH)) continue;
-      const hit = (p: typeof a, q: typeof a): boolean => {
-        const { P } = soupOf(p.id);
-        for (let n = 0; n < P.length; n += 3) {
-          const at: V3 = [P[n]!, P[n + 1]!, P[n + 2]!];
-          if (boxFar(q.box, at) <= TOUCH && within(soupOf(q.id), at, TOUCH)) return true;
-        }
-        return false;
-      };
-      if (hit(a, b) || hit(b, a)) join(a.i, b.i);
-    }
-  }
-  const groups = new Map<number, { id: ExpressId; end: 0 | 1; gap: number }[]>();
-  const taken = new Set<string>();
-  joints.forEach((o, i) => {
-    const el = shapes.get(o.id);
-    for (const id of met.get(o.id) ?? []) {
-      const t = by.get(id);
-      if (!t) continue;
-      const end = el?.bbox ? nearer(t.pipe, (p) => boxFar(el.bbox!, p)) : 0;
-      if (taken.has(`${id} ${end}`)) continue;
-      taken.add(`${id} ${end}`);
-      const own = groups.get(root(i)) ?? groups.set(root(i), []).get(root(i))!;
-      own.push({ id, end, gap: el?.bbox ? gapTo(soupOf(o.id).P, el.bbox, t.pipe.ends, end, t.pipe.reach) : 0 });
-    }
-  });
-  // 관과 관을 바로 이은 포트
-  const direct: DrainFit['joints'][number][] = [];
-  const fixed: { id: ExpressId; end: 0 | 1 }[] = [];
-  for (const o of list) {
-    const t = by.get(o.id);
-    if (!t) continue;
-    for (const m of (o.fact.mates ?? []).map((x) => drawnId(o.file, x)).map((x) => gone.get(x) ?? x)) {
-      const q = by.get(m);
-      if (q) {
-        if (m < o.id) continue;
-        const pairs = ([[0, 0], [0, 1], [1, 0], [1, 1]] as const).map(([a, b]) => ({ a, b, d: Math.hypot(...[0, 1, 2].map((k) => t.pipe.ends[a][k]! - q.pipe.ends[b][k]!)) })).filter((x) => !taken.has(`${o.id} ${x.a}`) && !taken.has(`${m} ${x.b}`));
-        if (!pairs.length) continue;
-        const { a, b, d } = pairs.reduce((s, x) => (x.d < s.d ? x : s));
-        taken.add(`${o.id} ${a}`).add(`${m} ${b}`);
-        // 바닥을 맞춘 두 관의 가운데는 지름의 차의 반만큼 비킨다: 그만큼은 벌어진 것이 아니다
-        const gap = Math.max(0, d - Math.max(t.pipe.reach, q.pipe.reach));
-        direct.push({ by: 'port', ids: [], ends: [{ id: o.id, end: a, gap }, { id: m, end: b, gap }] });
-      } else if (!seat.has(m)) {
-        const box = shapes.get(m)?.bbox;
-        const end = box ? nearer(t.pipe, (p) => boxFar(box, p)) : undefined;
-        if (end !== undefined && !taken.has(`${o.id} ${end}`)) fixed.push({ id: o.id, end });
-      }
-    }
-  }
+  const { joints, fixed } = yield* jointsIn({ list, shapes, gone }, new Map(tubes.map((t) => [t.id, t.pipe])), isJoint);
   // 포트에 적힌 흐르는 쪽을 관의 끝으로
   const endOf = new Map<string, 0 | 1>();
-  joints.forEach((o, i) => groups.get(root(i))?.forEach((e) => endOf.set(`${e.id} ${o.id}`, e.end)));
-  for (const { ends: [a, b] } of direct) endOf.set(`${a!.id} ${b!.id}`, a!.end), endOf.set(`${b!.id} ${a!.id}`, b!.end);
+  for (const { ends, ids, by: how } of joints) {
+    const [a, b] = ends;
+    if (how === 'port') endOf.set(`${a!.id} ${b!.id}`, a!.end), endOf.set(`${b!.id} ${a!.id}`, b!.end);
+    else for (const o of ids) for (const e of ends) endOf.set(`${e.id} ${o}`, e.end);
+  }
   for (const o of list) {
     const t = by.get(o.id);
     const { flows = [], said: { slope, invert } } = o.fact;
@@ -245,7 +161,7 @@ function* fitted({ list, shapes, gone, mute: files }: ServicesRead, host: CutHos
   return {
     tubes,
     systems: [...systems.values()].map(({ uses, ...s }) => ((why) => ({ ...s, ...(why ? { why } : {}) }))(whyDrain(s.name, [...uses]))).sort((a, b) => Number(!!b.why) - Number(!!a.why) || (a.name === '' ? 1 : b.name === '' ? -1 : a.name.localeCompare(b.name, 'en', { numeric: true }))),
-    joints: [...[...groups].map(([i, ends]) => ({ ends, by: 'fitting' as const, ids: joints.flatMap((o, k) => (root(k) === i ? [o.id] : [])) })), ...direct],
+    joints,
     fixed,
     mute: list.filter((o) => isTube(o) && !measured(o)).map((o) => ({ ...about(o), bent: !!o.shape?.bent })),
     floors: [...floors.values()].sort((a, b) => (a.house ?? '').localeCompare(b.house ?? '') || a.z - b.z),

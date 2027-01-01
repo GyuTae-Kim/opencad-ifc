@@ -104,7 +104,7 @@ export interface FlowsFound {
   skipped: number;
   /** 넣은 줄 가운데 아무 데도 맞지 않은 것 */
   idle: { table: 'ends' | 'coef' | 'drop' | 'rough'; what: string }[];
-  /** 한계를 넘는 덕트를 표의 크기로 모두 바꿔 푼 것(125차). 크기의 표가 없거나 넘는 것이 없으면 null */
+  /** 한계를 넘는 덕트를 표의 크기로, 직접 바꾼 덕트(126차)를 넣은 크기로 바꿔 푼 것(125차). 바꿀 것이 없으면 null */
   grown: Grown | null;
 }
 
@@ -515,7 +515,7 @@ function* fitted({ list, shapes, gone, mute: files }: ServicesRead, host: CutHos
 export const rootsOn = (site: FlowSite, picked: ReadonlyMap<ExpressId, boolean>): FlowSite['roots'][number][] => site.roots.filter((r) => picked.get(site.parts[r.part]!.id) ?? r.on);
 
 /** 넣은 값으로 셈한다 */
-export function flowsOf(site: FlowSite, set: FlowSet, picked: ReadonlyMap<ExpressId, boolean>): FlowsFound {
+export function flowsOf(site: FlowSite, set: FlowSet, picked: ReadonlyMap<ExpressId, boolean>, sizes: ReadonlyMap<ExpressId, AirSize> = new Map()): FlowsFound {
   const { parts, spots } = site;
   const out = parts.map((p) => namedIn(set.skip, p.words));
   const roots = rootsOn(site, picked).filter((r) => !out[r.part]);
@@ -569,8 +569,8 @@ export function flowsOf(site: FlowSite, set: FlowSet, picked: ReadonlyMap<Expres
     const mine = stray.filter((i) => !system || !parts[i]!.system || parts[i]!.system === system).length;
     if (mine) Object.assign(t, { stray: mine, sure: false });
   }
-  const grown = growFlows(net, solved, set, air);
+  const grown = growFlows(net, solved, set, air, new Map(parts.flatMap((p, i) => ((s) => (s && p.run ? [[i, s] as const] : []))(sizes.get(p.id)))));
   // 갈래의 차례는 같다: 이어지지 않은 끝도 그대로 있다
-  grown?.solved.nets.forEach((t, i) => solved.nets[i]!.stray && Object.assign(t, { stray: solved.nets[i]!.stray, sure: false }));
+  for (const s of [grown?.solved, grown?.hand]) s?.nets.forEach((t, i) => solved.nets[i]!.stray && Object.assign(t, { stray: solved.nets[i]!.stray, sure: false }));
   return { site, set, picked, net, solved, grown, from, air, skipped: out.filter(Boolean).length, idle: (['ends', 'coef', 'drop', 'rough'] as const).flatMap((table) => (set[table] ?? []).filter((r) => !hits.has(r)).map((r) => ({ table, what: r.what }))) };
 }

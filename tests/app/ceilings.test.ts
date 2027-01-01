@@ -179,6 +179,27 @@ describe('파일에서', () => {
     expect([page.signs!.filter((s) => s.bold).map((s) => s.lines.length).sort(), page.fills ?? [], page.signs!.some((s) => s.texts.some((t) => t.text === '등 3')), board.notes().some((n) => n.startsWith('기구의 기호')), ceilingSetOf({ rims: true })]).toEqual([[1, 1, 1, 1, 2, 3], [], false, false, { rims: true }]);
   });
 
+  it('돌린 건물에서 낮은 천장 곁에 묻은 긴 등도 묻힘이다: 둘러싼 천장은 등의 바로 밖에서 본다(126차)', async () => {
+    const long: ThermItem = { cls: 'LIGHTFIXTURE', storey: 0, ring: box(2650, 800, 300, 1200), z: 2400, h: 60, type: '긴 등' };
+    const { found, o } = await siteOf([slab(0, 6000, 3000), { cls: 'SPACE', storey: 0, name: '101', ring: box(0, 0, 6000, 3000), h: 2400 }, ceil(box(2500, 0, 550, 3000), 2400, '텍스', { voids: [box(2650, 800, 300, 1200)] }), ceil(box(0, 0, 2500, 3000), 2100, '텍스'), ceil(box(3050, 0, 2950, 3000), 2100, '텍스'), long], {}, { turn: 30 });
+    expect([found.site.fixtures.map((f) => `${f.name} ${f.fixed}`), told(found).filter((t) => t.includes('slab')), o.index.storeys.length]).toEqual([['긴 등 in'], [], 2]);
+  });
+  it('행거를 함께 그리면 그 층의 자리와 번호를 적고, 간격을 넣지 않았으면 그렇다고 한다(126차)', async () => {
+    const marks = (hangs: CeilingFound['hangs']): [string[], string[], number] => {
+      const board = boardOf({ o: own.o, found: { ...own.found, ...(hangs ? { hangs } : {}) } });
+      const pages = toEnd(board.lay(CEILING_PEN, { w: board.width(CEILING_PEN), h: Infinity }))!;
+      const signs = pages.flatMap((p) => p.signs!);
+      return [signs.flatMap((s) => s.texts.map((t) => t.text)).filter((t) => /^H\d$/.test(t)), board.notes().filter((n) => n.includes('행거')), signs.filter((s) => s.layer === 'IfcDiscreteAccessory').flatMap((s) => s.lines).length];
+    };
+    const [x, y] = own.found.site.fixtures.find((f) => f.name === '펜던트')!.at;
+    const floor = own.found.site.floors[0]!.floor!.key;
+    const hang = { at: [x, y - 1], way: [1, 0], half: 0.05, drawn: false } as const;
+    expect([marks(undefined), marks([{ ...hang, no: 'H1', floor }, { ...hang, no: 'H2', floor: '다른 층' }])]).toEqual([[[], [], 0], [['H1'], ['행거 2개의 번호는 「덕트·배관 행거」의 것입니다.'], 1]]);
+    own.counted.ceilingSet = ceilingSetOf({ hangs: true, rims: 1 });
+    own.counted.hangSet = {};
+    expect(marks((await own.counted.ceilings(no))!.hangs)).toEqual([[], ['「덕트·배관 행거」에 간격을 넣지 않아 행거를 그리지 못했습니다.'], 0]);
+  });
+
   it('CSV의 자리는 파일의 좌표이고, 엑셀에는 갈래마다 시트 하나에 수를 수로 적는다', async () => {
     const board = boardOf(own);
     const csv = board.csv();

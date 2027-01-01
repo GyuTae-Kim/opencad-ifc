@@ -44,6 +44,8 @@ import { readFlows } from './flowbook';
 import { FlowBoard } from './flowsheet';
 import { readLights } from './lightbook';
 import { LightBoard } from './lightsheet';
+import { readHangs } from './hangbook';
+import { HangBoard } from './hangsheet';
 import { readSound } from './soundbook';
 import { SoundBoard } from './soundsheet';
 import { readWheels } from './wheelbook';
@@ -88,7 +90,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'spaces' | 'reaches' | 'moves' | 'flows' | 'lights' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'spaces' | 'reaches' | 'moves' | 'flows' | 'lights' | 'hangs' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -208,6 +210,11 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const got = await both((c) => ((c.soundSet = set), c.sounds(stopped)));
     return got && totalsDiff('방과 방 사이의 소리', ...(got.map((f) => new SoundBoard(f, unit)) as [SoundBoard, SoundBoard]));
   }
+  if (which === 'hangs') {
+    const set = counted.hangSet ?? readHangs();
+    const got = await both((c) => ((c.hangSet = set), c.hangs(stopped)));
+    return got && totalsDiff('덕트·배관 행거', ...(got.map((f) => new HangBoard(f, unit)) as [HangBoard, HangBoard]));
+  }
   if (which === 'lights') {
     const set = counted.lightSet ?? readLights();
     const got = await both((c) => ((c.lightSet = set), c.lights(stopped)));
@@ -267,8 +274,8 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     return got ? lossDiff(got.map((f) => new LossBoard(f, unit)) as [LossBoard, LossBoard]) : null;
   }
   if (which === 'ceilings') {
-    // 두 판에 같은 판의 크기를 쓴다
-    const set = counted.ceilingSet ?? readCeiling();
+    // 두 판에 같은 판의 크기를 쓴다. 행거는 제 표에서 견준다
+    const { hangs: _, ...set } = counted.ceilingSet ?? readCeiling();
     const got = await both((c) => ((c.ceilingSet = set), c.ceilings(stopped)));
     return got && ceilingDiff(got.map((f) => new CeilingBoard(f, unit)) as [CeilingBoard, CeilingBoard]);
   }

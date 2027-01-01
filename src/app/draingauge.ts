@@ -163,14 +163,14 @@ class Union {
 
 /** 자리 하나: 관의 번호와 축의 몫 */
 type Spot = readonly [pipe: number, s: number];
-interface Contact {
+export interface Contact {
   a: Spot;
   b: Spot;
   by: 'port' | 'fitting' | 'touch';
   gap: number;
 }
 /** 이음쇠나 포트로 이어지지 않은 끝들이 형상에서 닿은 데 */
-function contactsOf({ pipes, joints }: DrainSite, seats: Seats): Contact[] {
+export function contactsOf({ pipes, joints }: DrainSite, seats: Seats): Contact[] {
   const held = new Set(joints.flatMap((j) => (j.ends.length > 1 ? j.ends.map((e) => e.pipe * 2 + e.end) : [])));
   const out: Contact[] = [];
   const seen = new Set<string>();

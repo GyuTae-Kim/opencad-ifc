@@ -18,7 +18,7 @@ import { fmtCount, fmtNum } from './format';
 import type { JoineryFloor } from './joinery';
 import { layCells, widthFor, type Cell, type Room } from './joinerysheet';
 import { kindCell, type KindCell } from './kindcell';
-import { SHARE_NAMES, SHARES, shareText, WAY_NAMES } from './lightbook';
+import { DOORS, doorShare, SHARE_NAMES, SHARES, shareText, WAY_NAMES } from './lightbook';
 import { type Lack, type LightGroup, type LightLine, type LightPane, type LightsFound, type LightState, type LightSum, type LightWhy, type Span } from './lightjobs';
 import { type P2, spotOf, type V3 } from './outlooks';
 import { loopsIn, outlineOf } from './planarea';
@@ -162,7 +162,7 @@ export class LightBoard {
   }
   ways(l: LightLine): string {
     const { one, door } = this.pane(l).seen;
-    return !one ? uiText('유리벽') : door ? uiText('밖으로 난 문') : (one.said.ways ?? ['none' as const]).map((w) => uiText(WAY_NAMES[w])).join(' + ');
+    return !one ? uiText('유리벽') : door ? uiText(((w) => (w ? SHARE_NAMES[w] : '밖으로 난 문'))(doorShare(one.said.operation))) : (one.said.ways ?? ['none' as const]).map((w) => uiText(WAY_NAMES[w])).join(' + ');
   }
   /** 창의 비고 */
   about(l: LightLine): string {
@@ -232,7 +232,7 @@ export class LightBoard {
         rows: [
           [u('잴 넓이'), u(BASIS_WORDS[set.basis ?? 'hole'])],
           ...(set.rows ?? []).map((r) => [`${u('바라는 몫')}: ${r.rooms === '*' ? u('모든 방') : r.rooms}`, `${u('빛 드는 창')} ${r.light === undefined ? '-' : `${shareText(r.light)} %`} · ${u('열리는 창')} ${r.open === undefined ? '-' : `${shareText(r.open)} %`}`]),
-          ...SHARES.filter((k) => k !== 'door' || set.doors).map((k) => [`${u(k === 'wall' ? '유리로 셀 몫' : '열린 것으로 셀 몫')}: ${u(SHARE_NAMES[k])}`, set.shares?.[k] === undefined ? u('몫이 비었음') : `${shareText(set.shares[k])} %`]),
+          ...SHARES.filter((k) => set.doors || !(DOORS as readonly string[]).includes(k)).map((k) => [`${u(k === 'wall' ? '유리로 셀 몫' : '열린 것으로 셀 몫')}: ${u(SHARE_NAMES[k])}`, set.shares?.[k] === undefined ? u('몫이 비었음') : `${shareText(set.shares[k])} %`]),
           [`${u('열린 것으로 셀 몫')}: ${u('붙박이')}`, '0 %'],
           ...(set.given ?? []).map((g) => [`${u('따로 적은 창')}: ${g.what}`, [...(g.open === undefined ? [] : [`${u('열리는 몫')} ${shareText(g.open)} %`]), ...(g.glass === undefined ? [] : [`${u('유리')} ${shareText(g.glass)} %`])].join(' · ')]),
           [u('밖으로 난 문'), u(set.doors ? '유리와 열리는 넓이를 셈' : '세지 않음')],

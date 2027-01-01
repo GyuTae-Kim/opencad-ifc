@@ -33,7 +33,7 @@ afterAll(() => {
 });
 const dialog = (): HTMLElement => document.querySelector<HTMLElement>('.sheet-dlg')!;
 const told = (): string => dialog()?.querySelector('.told')?.textContent ?? '';
-const rows = (): string[] => [...document.querySelectorAll('.sheet-dlg .walk-row')].map((r) => [...r.childNodes].map((n) => n.textContent).join(' | '));
+const rows = (): string[] => [...document.querySelectorAll('.sheet-dlg .walk-row')].filter((r) => !r.textContent!.includes('바꾼 것 지우기')).map((r) => [...r.childNodes].map((n) => n.textContent).join(' | '));
 const note = (): string => dialog().querySelector('[role="status"].note')!.textContent!;
 const field = <T extends HTMLInputElement | HTMLTextAreaElement>(label: string): T => [...dialog().querySelectorAll<HTMLElement>('label.field')].find((l) => l.querySelector('span')!.textContent === label)!.querySelector<T>('input, textarea')!;
 const enter = (label: string, v: string): void => ((el) => ((el.value = v), void el.dispatchEvent(new Event('change'))))(field(label));
@@ -68,6 +68,19 @@ it('모르는 끝을 짚고, 넣은 풍량과 한계와 계수로 다시 셈하�
   expect([field('둥근 덕트의 안지름').getAttribute('aria-invalid'), note()]).toEqual(['true', '읽지 못한 크기: 큰']);
   enter('둥근 덕트의 안지름', '160, 180, 200');
   await until(() => /넘은 덕트를 모두 표의 크기로 바꾸면 N1 2\d\.\d → 2\d\.\d Pa/.test(told()));
+  // 직접 바꾸기: 넣은 것을 표에서 고른 것과 나눠 말하고, 지우면 처음으로 돌아간다(126차)
+  const before = told();
+  const which = [...dialog().querySelectorAll<HTMLElement>('label.field')].find((l) => l.querySelector('span')!.textContent === '바꿀 덕트')!.querySelector('select')!;
+  which.value = [...which.options].find((x) => x.textContent!.startsWith('D2 '))!.value;
+  enter('바꿀 크기(mm)', '크게');
+  expect([field('바꿀 크기(mm)').getAttribute('aria-invalid'), note()]).toEqual(['true', '크기는 둥근 덕트면 250, 네모 덕트면 400x200 꼴로 넣어 주세요.']);
+  enter('바꿀 크기(mm)', '200x150');
+  await until(() => told().includes('직접 바꾼 덕트만 바꾸면 N1') && told().includes('표에서 고른 것까지 모두 바꾸면 N1'));
+  const undo = [...dialog().querySelectorAll<HTMLButtonElement>('.walk-row')].find((b) => b.textContent!.includes('바꾼 것 지우기'))!;
+  expect([undo.textContent, field('바꿀 크기(mm)').value, localStorage.getItem('opencad-ifc.airsizes')]).toEqual(['D2 · 400×200 → 200×150바꾼 것 지우기', '', expect.stringContaining('200x150')]);
+  undo.click();
+  await until(() => told() === before);
+  expect(localStorage.getItem('opencad-ifc.airsizes')).toBe('[]');
   button('이슈로 보내기').click();
   await until(() => note().startsWith('1건을 새 이슈로 적었습니다.'));
   const fan = [...dialog().querySelectorAll<HTMLElement>('label.inline')].find((l) => l.textContent!.startsWith('팬'))!.querySelector('input')!;

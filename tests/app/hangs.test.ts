@@ -1,0 +1,181 @@
+/**
+ * 덕트·배관 행거(126차 — hangbook.ts · hanggauge.ts · hangtop.ts · hangjobs.ts · hangsheet.ts): 표(mm)에서 지은 설비 파일을 진짜 모델 워커로 읽고, 행거의 수와 자리와 달대의 길이와 막힌 까닭이 손으로 낸 답과 같은지. 무작위 견줌은 저장소에 넣지 않았다. 창은 hangdesk.test.ts
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Counted, type CutHost } from '../../src/app/cutjobs';
+import { hangRows, type HangSet, hangSetOf, hangText, rowFor } from '../../src/app/hangbook';
+import { hangIssues, hangRowsOf, hangsMade, hangTell } from '../../src/app/hangdlg';
+import { placeHangs, reachFrom } from '../../src/app/hanggauge';
+import type { HangsFound } from '../../src/app/hangjobs';
+import type { HangBoard } from '../../src/app/hangsheet';
+import { LOSS_PEN } from '../../src/app/losssheet';
+import { toEnd } from '../../src/app/plancut';
+import { compareTable } from '../../src/app/revise';
+import type { Revision } from '../../src/app/revision';
+import { formOf } from '../../src/app/setform';
+import { Visibility } from '../../src/app/visibility';
+import { opened, type Opened } from './modelcheck';
+import { plantIfc, type Item, type P3 } from './plant';
+
+const no = (): boolean => false;
+const Z = 2500;
+/** 저마다 20 m 떨어진 데: y만 옮긴다 */
+const at = (n: number, items: Item[]): Item[] => ((d) => items.map((i) => ((m: (p: P3) => P3) => ({ ...i, ...(i.path ? { path: i.path.map(m) } : {}), ...(i.pieces ? { pieces: i.pieces.map(([p, q, s]) => [m(p), m(q), s] as const) } : {}), ...(i.box ? { box: [m(i.box[0]), i.box[1]] as const } : {}), ...(i.voids ? { voids: i.voids.map(([x, y, w, h]) => [x, y + d, w, h] as const) } : {}) }))((p) => [p[0], p[1] + d, p[2]])))(n * 20_000);
+const P = (name: string, p: P3, q: P3, d = 100, more: Partial<Item> = {}): Item => ({ name, path: [p, q], sec: { d }, ...more });
+const slab = (name: string, z = 3000, more: Partial<Item> = {}): Item => ({ cls: 'SLAB', name, box: [[-2000, -3000, z], [16000, 6000, 200]], ...more });
+const bend = (name: string, c: P3, a: P3, b: P3): Item => ({ cls: 'PIPEFITTING', pre: 'BEND', name, pieces: [[a, c, { d: 100 }], [c, b, { d: 100 }]] });
+const ITEMS: Item[] = [
+  // 위를 지나는 덕트에 막혀 옮긴다. 급기는 달지 않는다
+  ...at(0, [P('가', [0, 0, Z], [10000, 0, Z]), { cls: 'DUCTSEGMENT', name: '위 덕트', path: [[3500, -2000, 2850], [3500, 2000, 2850]], sec: { w: 600, h: 300 }, systems: ['급기'] }, slab('판가')]),
+  // 네모 덕트는 달대 둘. 보 밑은 짧다
+  ...at(1, [{ cls: 'DUCTSEGMENT', name: '나', path: [[0, 0, Z], [4000, 0, Z]], sec: { w: 600, h: 300 } }, { cls: 'BEAM', name: '보나', box: [[600, -2000, 2700], [400, 4000, 300]] }, slab('판나')]),
+  // 바닥판의 구멍 밑에서 위층 천장까지 올라가지 않는다
+  ...at(2, [P('다', [0, 0, Z], [7000, 0, Z]), slab('판다', 3000, { voids: [[1000, -500, 4000, 1000]] }), slab('위판', 6000)]),
+  // 엘보를 지나 이어 세고, 세운 관은 따로, 옆구리의 가지
+  ...at(3, [P('라', [0, 0, Z], [4850, 0, Z]), bend('엘보', [5000, 0, Z], [4850, 0, Z], [5000, 150, Z]), P('마', [5000, 150, Z], [5000, 2850, Z]), P('세움', [-500, 0, 100], [-500, 0, 2900]), slab('판라')]),
+  // 그려진 행거 둘
+  ...at(4, [P('바', [0, 0, Z], [7000, 0, Z]), { cls: 'DISCRETEACCESSORY', name: '행거 1', box: [[490, -60, 2440], [20, 120, 560]] }, { cls: 'DISCRETEACCESSORY', name: '행거 2', box: [[3390, -60, 2440], [20, 120, 560]] }, { cls: 'DISCRETEACCESSORY', name: '행거 3', box: [[6490, 300, 2440], [20, 120, 560]] }, slab('판바')]),
+  // 짧은 토막을 사이에 둔 비킴과, 보온, 굽은 관
+  ...at(5, [P('사', [0, 0, Z], [3000, 0, Z]), bend('엘보1', [3150, 0, Z], [3000, 0, Z], [3150, 150, Z]), P('짧', [3150, 150, Z], [3150, 350, Z]), bend('엘보2', [3150, 500, Z], [3150, 350, Z], [3300, 500, Z]), P('아', [3300, 500, Z], [6300, 500, Z]), { cls: 'COVERING', pre: 'INSULATION', name: '보온', path: [[3300, 500, Z], [6300, 500, Z]], sec: { d: 200, t: 50 } }, { name: '굽', path: [[9000, 0, Z], [10000, 0, Z]], sec: { d: 100 }, bend: [500, 90] }, slab('판사')]),
+];
+const SET: HangSet = { rows: [{ what: '배관, 덕트', gap: 3, rise: 3.5 }], tip: 0.9, leave: '급기' };
+const mm = (v: number): number => Math.round(v * 1e4) / 10;
+/** 줄마다: 자리(달대의 길이 · 무엇에) */
+const told = ({ results, site: { runs, lines, around } }: HangsFound): Record<string, string> => Object.fromEntries(results.map((r) => [lines[r.line]!.pieces.map((p) => runs[p.run]!.name).join('+'), r.brief ? '짧음' : [...r.at.map((a) => `${mm(a.t)}${a.drawn ? '[그려짐]' : ''}${a.rods ? `(${a.rods.map((x) => `${mm(x.high - x.low)} ${x.by}`).join(', ')})` : ''}`), ...r.gaps.map((g) => `${mm(g.from)}~${mm(g.to)} ${g.by.map((b) => `${b.why} ${around.whom(b.id).name}`).join()}`)].join(' · ')]));
+
+describe('파일에서', () => {
+  let o: Opened;
+  let host: CutHost;
+  let counted: Counted;
+  const solve = async (set: HangSet): Promise<HangBoard> => {
+    counted.hangSet = set;
+    const made = hangsMade(await counted.hangs(no), o.index);
+    if ('why' in made) throw new Error(made.why);
+    return made.board;
+  };
+  beforeAll(async () => {
+    o = await opened(plantIfc(ITEMS));
+    host = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
+    counted = new Counted(host);
+  });
+  afterAll(() => o.c.dispose());
+
+  it('간격 안의 가장 적은 수를 고르게 나누고, 막히면 간격 안에서 옮기고, 처음 닿는 것까지를 달대의 길이로 한다', async () => {
+    const board = await solve(SET);
+    // 가: 0.9 + 3 × 3 + 0.9에 10 m라 몫이 10 ÷ 10.8. 둘째는 덕트의 가(3800)에서 20 비킨 데
+    // 나: 밑면 2350에서 보 밑 2700과 바닥판 3000까지. 몫은 4 ÷ 4.8
+    // 라와 마: 꺾인 점에서 1500 안이라 1350. 몫은 4.85 ÷ 5.25와 2.7 ÷ 5.25
+    // 다: 구멍의 두 가에서 20 비킨 데에 하나씩 두고 그 사이를 넘긴 것으로 적는다
+    expect(told(board.found)).toEqual({
+      가: '833.3(450 floor) · 3820(450 floor) · 6388.9(450 floor) · 9166.7(450 floor)',
+      나: '750(350 beam, 350 beam) · 3250(650 floor, 650 floor)',
+      다: '226.2(450 floor) · 980(450 floor) · 5020(450 floor) · 6543.1(450 floor) · 980~5020 hole 위판,edge 판다',
+      라: '831.4(450 floor) · 3602.9(450 floor)', 마: '694.3(450 floor) · 2237.1(450 floor)', 세움: '475.5 · 2324.5',
+      바: '500[그려짐] · 3400[그려짐] · 6169.2(450 floor)', 사: '514.3(450 floor) · 2228.6(450 floor)', 짧: '100(450 floor)', 아: '771.4(400 floor) · 2485.7(400 floor)',
+    });
+    expect([board.counts, board.found.stray, board.found.left]).toEqual([{ lines: 10, fresh: 22, drawn: 2, far: 0, moved: 1, more: 1, brief: 0 }, 1, 1]);
+    expect(hangTell(board)).toEqual(['달 데가 없어 간격을 넘긴 데가 1곳 있습니다.', '막혀서 자리를 옮긴 행거가 1개 있습니다.', '이미 그려진 행거 2개를 세고 모자란 데만 더했습니다.', '형상이 없거나 굽었거나 단면을 재지 못해 셈하지 않은 것이 1개 있습니다.']);
+  });
+  it('짧은 토막을 건너뛰면 양쪽이 그만큼 가까워지고, 바닥판에 달지 않으면 보와 그 옆에만 달고, 비운 간격은 셈하지 않고 말한다', async () => {
+    // 두 꺾인 점의 사이가 500: 저마다 (3000 − 500) ÷ 2 − 150 = 1100 안
+    const short = told((await solve({ ...SET, short: 0.3 })).found);
+    expect([short['사'], short['짧'], short['아']]).toEqual(['540(450 floor) · 2340(450 floor)', '짧음', '660(400 floor) · 2460(400 floor)']);
+    const beam = await solve({ ...SET, noSlab: true, side: 0.15, most: 0.3 });
+    expect([told(beam.found)['나'], told(beam.found)['가'], beam.counts.far]).toEqual(['450(350 side, 350 side) · 1150(350 side, 350 side) · 1150~4000 barred 판나', '0~10000 barred 판가,body 위 덕트', 2]);
+    const blank = await solve({ rows: [{ what: '배관', to: 0.06, gap: 1 }, { what: '덕트', gap: 3 }], tip: 0.5, leave: '급기' });
+    expect([blank.found.results.length, blank.blanks().map((b) => [b.run.name, b.count]), blank.found.idle.map((r) => r.what), hangTell(blank).at(-2)]).toEqual([1, [['가', 8], ['세움', 1]], ['배관'], '간격이 비어 셈하지 않은 줄이 9개 있습니다.']);
+    counted.hangSet = { rows: SET.rows! };
+    const lacks = [await counted.hangs(no), { ...blank.found, set: { tip: 1 } }, { ...blank.found, results: [] }, null].map((f) => ((m) => ('why' in m ? m.why : ''))(hangsMade(f as HangsFound, o.index)));
+    expect(lacks.map((w) => w.slice(0, 12))).toEqual(['끝과 기기에서 첫 행거', '가장 먼 간격을 넣지 않아', '간격의 줄에 맞는 관이 ', '해석 기능이 멈춰 덕트와'].map((w) => w.slice(0, 12)));
+  });
+  it('표와 CSV와 평면과 이슈와 모형의 선과 앞 판과의 견줌이 같은 것을 말한다', async () => {
+    const board = await solve({ ...SET, near: 0.05, bend: 1.2, room: 0.03, skip: '없는 것', pierce: true, most: 0.5 });
+    const tables = board.tables();
+    expect(tables.every((t) => t.rows.every((r) => r.length === t.heads.length))).toBe(true);
+    // 덕트 하나는 한 줄, 배관 Ø100은 눕힌 것과 세운 것이 따로다. 그려진 것 둘을 빼고 18개
+    expect(tables[0]!.rows.map((r) => [r[2], r[3], r[5], r[6], r[7], r[8]])).toEqual([['덕트', '600×300', '2', '', '4', '350 ~ 650'], ['배관', 'Ø100', '18', '2', '18', '400 ~ 450'], ['배관 · 세운 것', 'Ø100', '2', '', '', '']]);
+    expect([tables[1]!.rows[0]!.slice(0, 2), tables[1]!.rows[0]!.at(-1)]).toEqual([['X1', expect.stringMatching(/^L\d+$/)], expect.stringContaining('바닥판의 구멍이나 샤프트 밑')]);
+    const csv = board.csv();
+    expect([csv.every((r) => r.length === csv[0]!.length), csv.filter((r) => r[0] === '더할 행거').length, csv.filter((r) => r[0] === '그려진 행거').length, csv.filter((r) => r[0] === '간격을 넘긴 데').length]).toEqual([true, board.counts.fresh, 2, 1]);
+    const pages = toEnd(board.lay(LOSS_PEN, { w: 150, h: 120 }))!;
+    const texts = pages.flatMap((p) => p.signs!.flatMap((s) => s.texts.map((t) => t.text)));
+    expect([texts.some((t) => /^H\d+$/.test(t)), texts.includes('X1'), texts.includes('줄의 처음 끝'), board.notes().length > 8]).toEqual([true, true, true, true]);
+    const rows = hangRowsOf(board);
+    expect([rows.length, hangIssues(board, new Map(), [0, 0, 0]).map((i) => i.title)]).toEqual([2, [expect.stringMatching(/^행거 · 간격을 넘긴 데 · X1 · 1층/), expect.stringMatching(/^행거 · 긴 달대 · 1층/)]]);
+    const wires = board.wires(rows[1]!.results)!;
+    // 나의 두 행거: 달대 둘과 가로대 하나씩
+    expect([wires.positions.length, board.near(rows[1]!.results).length]).toEqual([2 * 3 * 6, 2]);
+    // 앞 판에는 나의 보가 없다
+    const was = await opened(plantIfc(ITEMS.filter((i) => i.name !== '보나'), { unit: 'ft', turn: 27, at: [410_000, -230_000, 12_000] }));
+    const past: CutHost = { index: was.index, tree: was.tree, builder: was.b, vis: new Visibility(was.tree), client: was.c };
+    const old = (await new Counted(past).hangs(no))!;
+    const got = (await compareTable('hangs', host, counted, { counted: Object.assign(new Counted(past), {}), host: past, pairs: new Map(), changed: { any: { now: new Set() } } } as unknown as Revision, o.index.lengthUnit, no))!;
+    was.c.dispose();
+    expect([old.site.runs.length, got.changes.map((c) => c.how)]).toEqual([board.found.site.runs.length, ['1층 · 계통 없음 · 덕트 · 600×300: 행거 2개, 달대의 길이 650 → 행거 2개, 달대의 길이 350 ~ 650']]);
+  });
+});
+
+it('돌린 피트 파일에서도 엘보 둘 사이의 짧고 넓은 덕트는 두 이음에 다 든다: 꺾인 점에서 간격의 절반 안', async () => {
+  const R = { w: 600, h: 300 };
+  const D = (name: string, p: P3, q: P3): Item => ({ cls: 'DUCTSEGMENT', name, path: [p, q], sec: R });
+  const E = (name: string, a: P3, c: P3, b: P3): Item => ({ cls: 'DUCTFITTING', pre: 'BEND', name, pieces: [[a, c, R], [c, b, R]] });
+  const o = await opened(plantIfc([D('자', [0, 0, Z], [980, 0, Z]), E('엘보3', [980, 0, Z], [1380, 0, Z], [1380, 400, Z]), D('차', [1380, 400, Z], [1380, 550, Z]), E('엘보4', [1380, 550, Z], [1380, 950, Z], [1780, 950, Z]), D('카', [5780, 950, Z], [1780, 950, Z]), slab('판자')], { unit: 'ft', turn: 27, at: [410_000, -230_000, 12_000] }));
+  const counted = new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c });
+  counted.hangSet = SET;
+  const found = (await counted.hangs(no))!;
+  o.c.dispose();
+  // 저마다 1500 − 400 = 1100과 끝의 900: 0.98 ÷ 2.0과 4 ÷ 5
+  expect([found.site.joints.length, told(found)]).toEqual([2, { 자: '441(650 floor, 650 floor)', 차: '75(650 floor, 650 floor)', 카: '720(650 floor, 650 floor) · 3120(650 floor, 650 floor)' }]);
+});
+it('구멍의 귀가 달대의 둘레에 조금만 들어도, 곁의 더 낮은 보의 옆면에 닿아도 달 수 없고, 나란한 덕트를 받친 행거는 제 것이 아니다', async () => {
+  const D = (name: string, y: number): Item => ({ cls: 'DUCTSEGMENT', name, path: [[0, y, Z], [800, y, Z]], sec: { w: 600, h: 300 } });
+  const beam = (name: string, x: number, y: number, z: number): Item => ({ cls: 'BEAM', name, box: [[x, y, z], [3000, 200, 3000 - z]] });
+  const o = await opened(plantIfc([
+    // 1.7 m에 하나: 800 ~ 900 안. 구멍의 귀 (865, 15)에서 x로 20 비킨 845
+    ...at(0, [P('귀', [0, 0, Z], [1700, 0, Z]), slab('판귀', 3000, { voids: [[865, 15, 400, 400]] })]),
+    // 밑이 2700인 보에 달고, 10 옆에서 시작하는 밑이 2650인 보의 끝(840)에서 20 비킨 820
+    ...at(1, [P('낮', [0, 0, Z], [1700, 0, Z]), beam('보위', -1000, -100, 2700), beam('보밑', 840, 10, 2650), slab('판낮')]),
+    // 20 떨어져 나란한 두 덕트: 사이로는 달대가 지나지 못하고, 받친 행거는 앞의 것뿐이다
+    ...at(2, [D('앞', 0), { cls: 'DISCRETEACCESSORY', name: '행거 1', box: [[390, -310, 2330], [20, 620, 20]] }, D('뒤', 620), slab('판뒤')]),
+  ]));
+  const counted = new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c });
+  counted.hangSet = { ...SET, room: 0.02 };
+  const found = (await counted.hangs(no))!;
+  o.c.dispose();
+  expect(told(found)).toEqual({ 귀: '845(450 floor)', 낮: '820(150 beam)', 앞: '400[그려짐]', 뒤: '0~800 body 앞' });
+});
+it('위로 민 낮은 상자는 누운 덕트일 수 있어 세지 않고, 엘보에 선 짧은 토막은 세운 관이라 그 앞의 첫 행거가 간격의 절반 안이다', async () => {
+  const R = { w: 600, h: 300 };
+  const o = await opened(plantIfc([
+    { cls: 'DUCTSEGMENT', name: '낮은 상자', box: [[0, -2300, 2350], [4000, 600, 300]] },
+    { cls: 'DUCTSEGMENT', name: '누움', path: [[0, 0, Z], [2000, 0, Z]], sec: R },
+    { cls: 'DUCTFITTING', pre: 'BEND', name: '엘보', pieces: [[[2000, 0, Z], [2400, 0, Z], R], [[2400, 0, Z], [2400, 0, 2900], R]] },
+    { cls: 'DUCTSEGMENT', name: '짧게 섬', path: [[2400, 0, 2900], [2400, 0, 3350]], sec: R },
+    slab('판', 3500),
+  ]));
+  const counted = new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c });
+  counted.hangSet = { rows: [{ what: '*', gap: 1.6, rise: 2 }], tip: 0.9 };
+  const found = (await counted.hangs(no))!;
+  o.c.dispose();
+  // 꺾인 점에서 800이라 끝에서 400 안. 2 ÷ (0.9 + 1.6 + 0.4)에서 둘: 620.7과 1724.1
+  // 선 토막도 그 이음에서는 좁은 쪽 간격을 따른다: 450 × 400 ÷ (400 + 900)
+  expect([found.site.mute.length, told(found)]).toEqual([1, { 누움: '620.7(1150 floor, 1150 floor) · 1724.1(1150 floor, 1150 floor)', '짧게 섬': '138.5' }]);
+});
+it('놓는 셈: 간격이 다른 데를 걸치면 좁은 쪽, 막힌 데가 길면 두 가, 달 데가 없으면 온 길이', () => {
+  const parts = [{ from: 0, to: 4, gap: 3 }, { from: 4.1, to: 7, gap: 1.5 }];
+  expect([0.5, 2, 3.5, 6].map((t) => reachFrom(parts, t))).toEqual([3.5, 4.1, 5, 7.5]);
+  const near = (v: number): unknown => expect.closeTo(v, 6);
+  expect(placeHangs({ long: 10, parts: [{ from: 0, to: 10, gap: 3 }], lead: [0.5, 0.5], free: [[0, 10]] }).at.map((a) => a.t)).toEqual([0.5, 3.5, 6.5, 9.5].map(near));
+  expect(placeHangs({ long: 10, parts: [{ from: 0, to: 10, gap: 3 }], lead: [0.5, 0.5], free: [[0, 2], [6, 9]] })).toEqual({ at: [2 / 7, 2, 6, 9].map((t) => ({ t: near(t) })), voids: [{ from: 2, to: 6, most: 3 }, { from: 9, to: 10, most: 0.5, end: 1 }] });
+  expect(placeHangs({ long: 4, parts: [{ from: 0, to: 4, gap: 3 }], lead: [0.5, 0.5], free: [] })).toEqual({ at: [], voids: [{ from: 0, to: 4, most: 0.5, end: 'both' }] });
+  expect(placeHangs({ long: 4, parts: [{ from: 0, to: 4, gap: 3 }], lead: [0.5, 0.5], free: [[1, 3.8]] })).toEqual({ at: [{ t: 1 }, { t: near(3.571428571) }], voids: [{ from: 0, to: 1, most: 0.5, end: 0 }] });
+});
+it('넣는 글: 앞의 줄부터, 갈래의 말은 갈래만, 크기의 두 끝을 품는다', () => {
+  const rows = hangRows('배관 | -50 | 2000 | 3000\nPipes | 50- | 3000\n덕트, 급기 | * | 2400\n트레이 | 300 | - | 1500', 1e-3);
+  expect([rows, hangText(rows as never, 1e-3)]).toEqual([[{ what: '배관', to: 0.05, gap: 2, rise: 3 }, { what: 'Pipes', from: 0.05, gap: 3 }, { what: '덕트, 급기', gap: 2.4 }, { what: '트레이', from: 0.3, to: 0.3, rise: 1.5 }], '배관 | -50 | 2000 | 3000\nPipes | 50- | 3000\n덕트, 급기 | * | 2400\n트레이 | 300 |  | 1500']);
+  expect(['배관', '| 50 | 1000', '배관 | 큰 것 | 1000', '배관 | 50 | 1,000', '배관 | 50 | 0', '배관 | 50 |', '배관 | | 1\n배관 | * | 2', 'a | b | 1 | 2 | 3'].map((t) => ((r) => (Array.isArray(r) ? r.length : [r.line, r.why]))(hangRows(t, 1e-3)))).toEqual([[1, 'blank'], [1, 'cells'], [1, 'size'], [1, 'gap'], [1, 'gap'], [1, 'blank'], [2, 'twice'], [1, 'cells']]);
+  const pick = (kind: 'pipe' | 'duct' | 'conduit' | 'tray' | undefined, size: number, words = ''): number => (rows as never[]).indexOf(rowFor(rows as never, { kind, size, words }) as never);
+  expect([pick('pipe', 0.05), pick('pipe', 0.0603), pick('conduit', 0.05, '전선관'), pick(undefined, 0.2, '급기 1'), pick('tray', 0.3004), pick('tray', 0.31)]).toEqual([0, 1, -1, 2, 3, -1]);
+  const set: HangSet = { rows: [{ what: '*', gap: 3 }], tip: 0.5, near: 0.1, side: 0.15, noBeam: true, pierce: true, skip: '조명', drawn: '걸이' };
+  expect([hangSetOf(JSON.parse(JSON.stringify({ ...set, most: -1, room: '넓게', noSlab: 1, rows: [...set.rows!, { what: '' }, { what: '배관' }, 3] }))), formOf({ name: 'x', plans: [], sides: false, cuts: false, tables: ['hangs'], ticks: [], sheet: null, hang: set })?.hang]).toEqual([set, set]);
+});

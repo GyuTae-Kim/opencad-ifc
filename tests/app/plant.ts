@@ -33,8 +33,9 @@ export interface Item {
   skew?: P2;
   /** 토막마다 [처음, 끝, 단면]인 물건(이음쇠). 속이 찼거나, by가 sheet면 옆면만 */
   pieces?: readonly (readonly [P3, P3, Section])[];
-  /** 네모난 물건: 가장 작은 귀와 크기 */
+  /** 네모난 물건: 가장 작은 귀와 크기. voids는 위아래로 뚫린 네모들(x · y · 폭 · 깊이 — 126차의 바닥판) */
   box?: readonly [P3, P3];
+  voids?: readonly (readonly [number, number, number, number])[];
   type?: string;
   /** 타입의 클래스(IFC2X3 꼴 — 없으면 cls + TYPE) */
   typed?: string;
@@ -157,7 +158,8 @@ export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, 
     // 관의 자리는 건물의 좌표다: 층의 높이를 뺀다
     const low = (p: P3): P3 => [p[0], p[1], p[2] - z0];
     let [where, shape] = [local(f.p, place([0, 0, 0])), '$'];
-    if (box) shape = t.shape(t.prism([[[box[0][0], box[0][1]], [box[0][0] + box[1][0], box[0][1]], [box[0][0] + box[1][0], box[0][1] + box[1][1]], [box[0][0], box[0][1] + box[1][1]]]], box[0][2] - z0, box[1][2]));
+    const four = (x: number, y: number, w: number, d: number): P2[] => [[x, y], [x + w, y], [x + w, y + d], [x, y + d]];
+    if (box) shape = t.shape(t.prism([four(box[0][0], box[0][1], box[1][0], box[1][1]), ...(item.voids ?? []).map((v) => four(...v))], box[0][2] - z0, box[1][2]));
     else if (path && sec && by === 'disk') shape = body('AdvancedSweptSolid', add(`IFCSWEPTDISKSOLID(${add(`IFCPOLYLINE((${path.map((p) => point(low(p)))}))`)},${L(sec.d! / 2)},${sec.t ? L(sec.d! / 2 - sec.t) : '$'},$,$)`));
     else if (item.pieces) shape = body('Tessellation', item.pieces.map(([p, q, sec]) => faces({ path: [low(p), low(q)], sec, sides: item.sides ?? 24, ...(by ? { by } : {}) })).join());
     else if (path && sec && by) shape = body('Tessellation', faces({ ...item, path: path.map(low) }));

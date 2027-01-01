@@ -47,7 +47,7 @@ export interface One {
   shape: ServiceShape | undefined;
 }
 /** 닿은 관의 크기를 함께 적는 것(이음쇠 · 밸브 · 댐퍼 · 필터) */
-const SIZED = /^Ifc(FlowController|FlowTreatmentDevice|Valve|Damper|AirTerminalBox|FlowMeter|DuctSilencer|Filter|Interceptor)$/;
+export const SIZED = /^Ifc(FlowController|FlowTreatmentDevice|Valve|Damper|AirTerminalBox|FlowMeter|DuctSilencer|Filter|Interceptor)$/;
 /** 종류마다의 입구의 수 */
 const MOUTHS: Readonly<Record<string, number>> = { BEND: 2, TRANSITION: 2, JUNCTION: 3 };
 /** 같은 자리로 보는 거리(m)와, 끝이 닿았다고 보는 거리 */

@@ -10,7 +10,7 @@
  * - 밖: 너머에 방이 없고 외곽선 밖이면 바로 밖이다. 너머가 밖의 공간이라고 적힌 방이거나 사용자가 밖으로 볼 방이면 그 너머로 센 것이라 따로 준다. 그 밖의 방으로 난 창은 세지 않는다. 바깥 창이라고 적혔지만(IsExternal) 너머가 그런 방이거나 건물 안이면 어느 쪽이 맞는지 몰라 0에서 전체까지다
  * - 막힌 창: 창 너머 1 m 안을 벽이나 기둥이나 바닥판이 다섯 점에서 모두 막으면 0에서 전체까지다. 처마와 옆 건물의 그늘은 해와 그늘(112차)의 것이다
  * - 안팎으로 겹친 창(outlooks.ts layered)과 창과 겹친 문은 한 번만 세고, 저마다 낸 값 가운데 작은 쪽이다
- * - 문: 고르면 바깥 문의 유리를 빛으로, 넣은 몫을 열리는 것으로 센다. 여닫는 짝과 붙박이 짝이 섞인 문은 가장 작을 때 0이다. 유리벽은 넣은 유리의 몫만큼이고, 거기 든 창과 문이 차지한 자리는 뺀 것이다
+ * - 문: 고르면 바깥 문의 유리를 빛으로, 그 문을 여는 법(OperationType)에 넣은 몫을 열리는 것으로 센다(126차 — 여닫이 · 미닫이 · 그 밖). 여는 법이 적히지 않은 문은 창처럼 0에서 전체까지다. 여닫는 짝과 붙박이 짝이 섞인 문은 가장 작을 때 0이다. 유리벽은 넣은 유리의 몫만큼이고, 거기 든 창과 문이 차지한 자리는 뺀 것이다
  * - 이어진 방: 적은 두 방이 문이나 트인 데로 정말 이어졌을 때만 묶어 바닥과 창을 더하고, 바라는 몫은 큰 쪽이다. 이어지지 않았으면 그 줄을 준다
  * - 일의 양: 방마다 면과 창의 수, 창마다 그 곁의 벽의 삼각형의 수와, 창틀이나 유리를 재면 그 창의 삼각형의 수
  */
@@ -20,7 +20,7 @@ import type { CutHost, Counted } from './cutjobs';
 import { soup } from './ductgauge';
 import { pacer } from './dxf';
 import type { Gauged, JoineryFloor } from './joinery';
-import { givenFor, type LightRow, type LightSet, rowFor, type ShareOf } from './lightbook';
+import { doorShare, givenFor, type LightRow, type LightSet, rowFor, type ShareOf } from './lightbook';
 import { areaOn, floorOf, layered, type Look, outlook, type P2, printsAt, type Seen, seenIn, solidsAt, spans, spotOf, type V3, within } from './outlooks';
 import { areaOf as sizeOf, outlineOf, segsOf, shadowIn, type Segs } from './planarea';
 import { type CutElement, type CutMesh, cutMesh, type Paced } from './plancut';
@@ -401,8 +401,10 @@ export function* lightsOf(site: LightSite, set: LightSet): Paced<LightsFound> {
     const field: Span = basis && one ? (full === undefined ? [0, hole] : [full, full]) : [hole, hole];
     if (basis && one && full === undefined && !lacks.some((l) => l.why === 'shape')) lacks.push({ why: 'shape' });
     const mixed = door && /FIXED/.test(one!.said.operation);
+    const hand = door ? doorShare(one!.said.operation) : undefined;
+    const given_ = hand && shares[hand];
     const swing = !one ? { v: [0, 0] as Span, lacks: [], even: true } : row?.open !== undefined ? { v: [row.open, row.open] as Span, lacks: [], even: false }
-      : door ? (shares.door === undefined ? { v: [0, 1] as Span, lacks: [{ why: 'share' as const, way: 'door' as const }], even: true } : { v: [mixed ? 0 : shares.door, shares.door] as Span, lacks: mixed && shares.door ? [{ why: 'leaf' as const }] : [], even: true }) : opensIn(one.said, shares);
+      : door ? (given_ === undefined ? { v: [0, 1] as Span, lacks: [hand ? { why: 'share' as const, way: hand } : { why: 'way' as const }], even: true } : { v: [mixed ? 0 : given_, given_] as Span, lacks: mixed && given_ ? [{ why: 'leaf' as const }] : [], even: true }) : opensIn(one.said, shares);
     base.share = swing.v;
     lacks.push(...swing.lacks);
     // 방의 형상보다 위로 올라간 만큼은 들 수도 있다

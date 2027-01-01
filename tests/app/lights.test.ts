@@ -3,7 +3,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
-import { givenFor, givenIn, joinedIn, type LightSet, lightSetOf, rowFor, shareSaid, wantsIn, wantsText } from '../../src/app/lightbook';
+import { doorShare, givenFor, givenIn, joinedIn, type LightSet, lightSetOf, rowFor, shareSaid, wantsIn, wantsText } from '../../src/app/lightbook';
 import { lightIssues, lightsMade, lightText } from '../../src/app/lightdlg';
 import { areaAbove, opensIn } from '../../src/app/lightjobs';
 import type { LightBoard, LightRowOf } from '../../src/app/lightsheet';
@@ -25,7 +25,7 @@ const SLIDE = ['SLIDINGHORIZONTAL', 'SLIDINGHORIZONTAL'];
 const win = (x: number, y: number, w: number, h: number, name: string, panels?: readonly string[], more: Partial<Hole> = {}): Hole => ({ at: [x + w / 2, y + 3100], w, h, z: 900, name, ...more, win: { ...(panels ? { panels } : {}), ...more.win } });
 /** 안쪽이 w × 3000인 네 벽. 남쪽에는 유리 없는 바깥 문 */
 const shell = (y: number, w: number, north: Hole[], more: Thing[] = []): Thing[] => [
-  { ring: wall([-200, y - 100], [w + 200, y - 100]), holes: [{ at: [500, y - 100], w: 900, outer: true, glazed: 0.5 }] }, { ring: wall([-200, y + 3100], [w + 200, y + 3100]), holes: north }, { ring: wall([-100, y], [-100, y + 3000]) }, { ring: wall([w + 100, y], [w + 100, y + 3000]) },
+  { ring: wall([-200, y - 100], [w + 200, y - 100]), holes: [{ at: [500, y - 100], w: 900, outer: true, glazed: 0.5, op: w === 8000 ? 'DOUBLE_DOOR_SLIDING' : 'SINGLE_SWING_LEFT' }] }, { ring: wall([-200, y + 3100], [w + 200, y + 3100]), holes: north }, { ring: wall([-100, y], [-100, y + 3000]) }, { ring: wall([w + 100, y], [w + 100, y + 3000]) },
   { cls: 'SLAB', ring: box(-200, y - 200, w + 400, 3400), z: -200, h: 200 }, ...more,
 ];
 /** 저마다 20 m 떨어진 집들: 방 번호의 앞 글자가 집이다 */
@@ -120,12 +120,17 @@ describe('집에서', () => {
     expect([lines.R1!.open, lines.K1!.open, lines.B1!.open, b.about(lines.B1!)]).toEqual([[near(1.2), near(1.2)], [near(0.4), near(0.4)], [0, near(1.2)], '창 너머를 벽이 막음']);
   });
   it('문을 넣으면 바깥 문의 유리와 열리는 몫을 세고, 표와 CSV와 평면과 이슈와 앞 판과의 견줌이 같은 것을 말한다', async () => {
-    const set: LightSet = { rows: [{ rooms: '*', light: 0.3, open: 0.1 }], doors: true, shares: { side: 1, hung: 1, slide: 1, pivot: 1, door: 0.9 } };
+    const set: LightSet = { rows: [{ rooms: '*', light: 0.3, open: 0.1 }], doors: true, shares: { side: 1, hung: 1, slide: 1, pivot: 1, door: 0.9, glide: 0.45 } };
     const b = await solve(set);
     // 남쪽의 문 0.9 × 2.1: 유리 절반, 열림 90 %
     expect(spans(row(b, 'A1'))).toEqual([[near(3 + 0.945), near(3 + 0.945)], [near(0.6 + 1.701), near(1.2 + 1.701)]]);
+    // 거실의 바깥 문은 미닫이라 절반이 안 되게 열린다(126차). 몫을 넣지 않으면 여닫이의 몫을 쓰지 않는다
+    const slid = (x: LightBoard): number[] => [...(row(x, 'D1').lines.find((l) => x.pane(l).seen.door)?.open ?? [])];
+    expect([slid(b), slid(await solve({ ...set, shares: { door: 0.9 } }))]).toEqual([[near(0.9 * 2.1 * 0.45), near(0.9 * 2.1 * 0.45)], [0, near(1.89)]]);
+    expect(['DOUBLE_DOOR_SINGLE_SWING_OPPOSITE_LEFT', 'SWING_FIXED_RIGHT', 'SLIDING_TO_LEFT', 'DOUBLE_DOOR_FOLDING', 'ROLLINGUP', 'LIFTING_HORIZONTAL', 'NOTDEFINED', 'USERDEFINED', ''].map(doorShare)).toEqual(['door', 'door', 'glide', 'fold', 'fold', 'fold', undefined, undefined, undefined]);
+    await solve(set);
     const [rooms, panes, terms] = b.tables();
-    expect([rooms!.rows.length, rooms!.rows[0]![11], panes!.rows.every((r) => r.length === panes!.heads.length), terms!.rows.some((r) => r.join() === '열린 것으로 셀 몫: 밖으로 난 문,90 %')]).toEqual([b.rows.length, '넓이가 모자람', true, true]);
+    expect([rooms!.rows.length, rooms!.rows[0]![11], panes!.rows.every((r) => r.length === panes!.heads.length), terms!.rows.some((r) => r.join() === '열린 것으로 셀 몫: 밖으로 난 여닫이문,90 %')]).toEqual([b.rows.length, '넓이가 모자람', true, true]);
     const csv = b.csv();
     expect([csv.every((r) => r.length === csv[0]!.length), csv.filter((r) => r[0] === '방').length, csv.filter((r) => r[0] === '창').length]).toEqual([true, b.rows.length, b.rows.reduce((n, r) => n + r.lines.length, 0)]);
     const pages = toEnd(b.lay(LOSS_PEN, { w: 150, h: 120 }))!;

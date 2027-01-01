@@ -9,7 +9,7 @@ import type { Counted } from './cutjobs';
 import { data, h } from './dom';
 import { fmtCount } from './format';
 import { placeBoard } from './joinerydlg';
-import { givenIn, givenText, joinedIn, joinedText, keepLights, type LightLack, type LightSet, readLights, SHARE_NAMES, SHARES, type ShareOf, shareSaid, shareText, wantsIn, wantsText } from './lightbook';
+import { DOORS, givenIn, givenText, joinedIn, joinedText, keepLights, type LightLack, type LightSet, readLights, SHARE_NAMES, SHARES, type ShareOf, shareSaid, shareText, wantsIn, wantsText } from './lightbook';
 import type { LightsFound } from './lightjobs';
 import { LightBoard, type LightRowOf } from './lightsheet';
 import { LOSS_PEN } from './losssheet';
@@ -33,7 +33,7 @@ export function lightText(board: LightBoard): string[] {
     ...(k.unsure ? [`모자란지 알 수 없는 방이 ${n(k.unsure)}개 있습니다.`] : []),
     ...(found.set.rows?.length ? [] : ['바라는 몫을 넣지 않아 넓이와 몫만 냈습니다.']),
     ...(blank.size ? [`${uiText('몫을 넣지 않아 열리거나 유리인 넓이를 모르는 것:')} ${SHARES.filter((s) => blank.has(s)).map((s) => uiText(SHARE_NAMES[s])).join(', ')}`] : []),
-    ...(bare ? ['여는 법이 파일에 적히지 않은 창이 있습니다. 「따로 적는 창」에 창호표의 번호나 타입의 이름과 열리는 몫을 넣으면 셈합니다.'] : []),
+    ...(bare ? ['여는 법이 파일에 적히지 않은 창이나 문이 있습니다. 「따로 적는 창」에 창호표의 번호나 타입의 이름과 열리는 몫을 넣으면 셈합니다.'] : []),
     ...(idle ? [`바라는 몫의 줄에 걸리지 않아 보지 않은 방이 ${n(idle)}개 있습니다.`] : []),
     ...board.lost(),
     ...(found.site.mute.length ? [`${uiText('해석 기능이 멈춰 넣지 못한 겹친 파일:')} ${found.site.mute.join(' · ')}`] : []),
@@ -126,12 +126,12 @@ class LightDesk {
         this.area('바라는 몫', wantsText(set.rows), `${u('거실')}, ${u('침실')} | 1/10 | 1/20`, 'light-wants', wantsIn, (got) => (got.length ? (set.rows = got) : delete set.rows))),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '열린 것으로 셀 몫'),
         h('p', { class: 'hint' }, '여는 법마다 그 창짝의 넓이에서 몇 %를 열린 것으로 셀지 넣으세요. 비운 것은 모르는 것으로 둡니다. 붙박이는 늘 0입니다. 미닫이는 100을 넣어도 곁의 짝에 겹쳐 빌 수 있는 만큼까지만 셉니다.'),
-        ...SHARES.filter((s) => s !== 'door' && s !== 'wall').map(share),
+        ...SHARES.filter((s) => s !== 'wall' && !(DOORS as readonly string[]).includes(s)).map(share),
         h('p', { class: 'hint', id: 'light-given' }, '여는 법이 파일에 없거나 덜 열리는 창은 한 줄에 「창 | 열리는 몫 | 유리의 몫」으로 따로 넣으세요. 창은 창호표의 번호나 태그나 타입의 이름에 든 말이고, 몫은 온 창에 견준 %입니다. 파일에 적힌 것보다 먼저 씁니다.'),
         this.area('따로 적는 창', givenText(set.given), 'W3 | 45 | 70', 'light-given', givenIn, (got) => (got.length ? (set.given = got) : delete set.given))),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '무엇을 셀지'),
         h('label', { class: 'field' }, h('span', {}, '잴 넓이'), basis), h('p', { class: 'hint' }, '열리는 넓이는 유리만 고르더라도 창틀의 바깥에서 셉니다.'),
-        h('label', { class: 'inline' }, doors, h('span', {}, '밖으로 난 문의 유리와 열리는 넓이도 세기')), share('door'), share('wall'),
+        h('label', { class: 'inline' }, doors, h('span', {}, '밖으로 난 문의 유리와 열리는 넓이도 세기')), ...DOORS.map(share), h('p', { class: 'hint' }, '문을 여는 법은 파일에 적힌 것(OperationType)입니다. 적히지 않은 문은 「따로 적는 창」에 번호나 타입의 이름으로 넣으세요.'), share('wall'),
         real('천창에 곱할 몫', 'roof', 1, 10, 1, '곱할 몫은 0에서 10까지의 수로 넣거나 비워 주세요.'), real(u(`바닥에서 이 높이까지의 유리는 빼기 (${name})`), 'low', k, 10, 0, '높이는 0보다 크고 10 m보다 작은 수로 넣거나 비워 주세요.'),
         this.text('밖으로 볼 방(발코니)의 이름에 든 말', set.through ?? '', (v) => void (v ? (set.through = v) : delete set.through)),
         h('p', { class: 'hint', id: 'light-joined' }, '미닫이로 트인 두 방을 하나로 보려면 한 줄에 「거실 + 주방」을 넣으세요. 문이나 트인 데로 정말 이어진 방만 묶고, 바닥과 창을 더합니다. 바라는 몫은 큰 쪽을 씁니다.'),

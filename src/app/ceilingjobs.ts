@@ -21,7 +21,7 @@ import { keptIn, RoomGroups } from './areagroups';
 import { type CeilingSet, tileOf, TILES_KEY, tileText } from './ceilingbook';
 import { lowest, type Plane, sheetsOf } from './checkmath';
 import type { Counted, CutHost } from './cutjobs';
-import { soup } from './ductgauge';
+import { hullOf, soup } from './ductgauge';
 import { pacer } from './dxf';
 import type { DeckKind } from './decktypes';
 import type { JoineryFloor } from './joinery';
@@ -131,6 +131,17 @@ export interface CeilingFound {
   tiles: TiledCeiling[];
   /** 나누지 못한 천장의 수 */
   untiled: number;
+  /** 함께 그릴 행거(126차 — hangsheet.ts marks). 넣지 않기로 했으면 없다 */
+  hangs?: readonly HangMark[];
+}
+/** 평면에 적을 행거 하나: 번호와 자리, 관을 가로지르는 쪽과 관의 반폭, 층의 열쇠 */
+export interface HangMark {
+  no: string;
+  at: readonly [number, number];
+  way: readonly [number, number];
+  half: number;
+  floor: string;
+  drawn: boolean;
 }
 
 const HEAD = 1.2;
@@ -273,7 +284,11 @@ function placed(fact: FixtureFact, el: CutElement, at: readonly [CeilingRoom, nu
   const covers = coversOf.get(room) ?? room.patches.map((p) => ({ p, cover: new Cover(p.segs) }));
   coversOf.set(room, covers);
   const e = 0.05;
-  const spots: P2[] = [[x, y], [x0 - e, y], [x1 + e, y], [x, y0 - e], [x, y1 + e], [x0 - e, y0 - e], [x1 + e, y0 - e], [x1 + e, y1 + e], [x0 - e, y1 + e]];
+  // 기구를 위에서 본 둘레의 바로 밖: 돌린 건물에서는 놓인 상자의 귀가 긴 등에서 멀리 벗어나 곁의 낮은 천장을 본다(126차)
+  const { P } = soup(el);
+  const rim = hullOf(Array.from({ length: P.length / 3 }, (_, k): P2 => [P[k * 3]!, P[k * 3 + 1]!]), 1e-3);
+  const out = ([u, v]: Readonly<P2>): P2 => ((l) => [u + ((u - x) * e) / l, v + ((v - y) * e) / l])(Math.hypot(u - x, v - y) || 1);
+  const spots: P2[] = [[x, y], ...rim.flatMap((p, k): P2[] => ((q) => [out(p), out([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2])])(rim[(k + 1) % rim.length]!))];
   const hits = spots.map((s) => covers.find(({ cover }) => cover.has(...s))?.p);
   // 등이 뚫은 자리로 그 위의 것이 보이면, 등을 두른 천장이 이 등의 천장이다: 둘레의 6할 넘게 같은 높이이고 등이 거기까지 올라갔을 때
   const round = hits.slice(1).flatMap((p) => (p ? [{ p, z: heightOf(p.plane, x, y) }] : []));
