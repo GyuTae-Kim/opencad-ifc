@@ -31,7 +31,7 @@ export interface Draft {
   client: Pick<ModelClient, 'planSymbols' | 'layers' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'stairs' | 'services' | 'densities' | 'weights' | 'measure' | 'solids' | 'query'>;
   index: Pick<ModelIndexData, 'storeys' | 'grids'>;
   /** 파일에 적힌 자리의 그물과 상자(실까지)와, 거기서 지금 자리로 */
-  raw: { meshes: readonly Mesh3d[]; boxes: ReadonlyMap<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }> };
+  raw: { meshes: readonly Mesh3d[]; boxes: ReadonlyMap<ExpressId, { meshes: readonly string[]; box: ArrayLike<number> }>; rough?: ReadonlySet<ExpressId> };
   at: Frame;
   /** 보기에서 올린 높이(m) */
   rise: number;
@@ -76,6 +76,10 @@ export class DrawFiles {
   }
   get far(): readonly string[] {
     return this.now.far;
+  }
+  /** 겹친 파일에서 형상을 끝까지 만들지 못한 요소들(131차) */
+  get rough(): ExpressId[] {
+    return this.now.files.flatMap((f, i) => [...(f.raw.rough ?? [])].map((id) => drawnId(i + 1, id)));
   }
   /** 만드는 동안 목록에서 뺀 파일이 있는지 */
   get gone(): boolean {

@@ -7,7 +7,7 @@
  * - 그 시간에도 못 만든 것은 덜 만든 채 두고 전처럼 진단에 남긴다. 다시 해 보지 않는다
  * - 두 판을 견주는 쪽(revision.ts)은 settled로 다 바꾸기를 기다린다: 한쪽만 구멍이 뚫리면 바뀌지 않은 벽에 구름을 두른다
  */
-import type { GeometryBatch } from '../contracts';
+import type { ExpressId, GeometryBatch } from '../contracts';
 import type { Mesh3d } from 'opencad-viewer3d';
 import type { ModelClient } from './client';
 import { fmtCount } from './format';
@@ -49,6 +49,9 @@ export function mend(client: Pick<ModelClient, 'query' | 'busy'>, b: SceneBuilde
     return n;
   }
 }
+
+/** 구멍이 덜 뚫리거나 덜 잘린 채인 요소: 아직 마저 만들지 않은 것과, 마저 만드는 시간에도 못 만든 것(131차) */
+export const unfinished = (b: Pick<SceneBuilder, 'late' | 'warnings'>): Set<ExpressId> => new Set([...b.late, ...b.warnings.flatMap((w) => (w.code === 'time-budget' ? [w.id] : []))]);
 
 /** 마저 만들기 전에 도면과 표를 저장할 때의 알림 */
 export const lateText = (b: SceneBuilder): string => `구멍이 덜 뚫린 요소 ${fmtCount(b.late.size)}개를 마저 만드는 중입니다. 지금 저장하면 그 요소는 덜 뚫린 모양으로 나옵니다.`;

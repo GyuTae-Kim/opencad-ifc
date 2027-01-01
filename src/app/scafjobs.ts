@@ -26,6 +26,7 @@ import { Front, REACH } from './scafront';
 import { cornerOf, EVEN, evened, frameAt, grown, hidden, loopsOf, on, type P2, ROUGH, type Run, runsIn, type Side, sidesOf, sliceOf, stretches, wallOf } from './scafgauge';
 import { type Box, boxOf, Shelf } from './shelf';
 import { type Top, topsIn } from './stairtops';
+import { unfinished } from './mend';
 import { patchesOf, regionSegs } from './areagauge';
 import { bodyAt, shadowOf } from './areajobs';
 import type { Surround, Thing } from './surround';
@@ -39,6 +40,8 @@ export interface ScafSite {
   /** 층의 높이의 기준에서 장면으로 */
   zero: number;
   mute: readonly string[];
+  /** 형상을 끝까지 만들지 못해 구멍이 덜 뚫리거나 덜 잘린 요소들 */
+  rough: ReadonlySet<ExpressId>;
 }
 /** 딛고 서는 데 하나 */
 export interface ScafLevel {
@@ -78,6 +81,16 @@ export interface ScafTie {
   d?: number;
   by?: ExpressId;
 }
+/** 묶이지 않고 넣은 간격보다 크게 빈 데: 마지막 묶음(없으면 밑)에서 맨 위 단까지 · 위아래의 두 묶음 사이(밑에서 첫 묶음까지도) · 옆의 두 묶음 사이(면의 끝에서 첫 묶음까지도) */
+export interface ScafBare {
+  way: 'top' | 'rise' | 'side';
+  /** 기둥의 차례. 옆으로 빈 것은 to까지다 */
+  frame: number;
+  to: number;
+  low: number;
+  high: number;
+  long: number;
+}
 export interface ScafRun {
   run: Run;
   level: number;
@@ -86,6 +99,9 @@ export interface ScafRun {
   bays: ScafBay[];
   frames: { inner: P2; outer: P2; k0: number; k1: number; at: number }[];
   ties: ScafTie[];
+  bare: ScafBare[];
+  /** 맨 위 단까지 묶이지 않고 남는 가장 큰 높이. 묶음을 세지 않았으면 없다 */
+  left?: number;
   sum: ScafSum;
 }
 export interface ScafSum {
@@ -175,10 +191,13 @@ export interface ScafsFound {
   tight: boolean;
   guessed: number;
   broken: boolean;
+  /** 형상을 끝까지 만들지 못한 것의 수 */
+  rough: number;
 }
 
 const HULL = /^Ifc(Wall|Slab|Roof|Column|Beam|Stair|Ramp|Railing|CurtainWall|Member|Plate|Door|Window|Covering|BuildingElementPart|ShadingDevice|Chimney)/;
 const LAND = /^Ifc(Site|Geographic|Earthworks)/;
+const SLIGHT = /^Ifc(Railing|ShadingDevice)/;
 const LAID = /^Ifc(Slab|Roof|Pavement|Course)/;
 /** 건물을 두르는 것 */
 const ROUND = /^Ifc(Wall|CurtainWall|Plate|Member)/;
@@ -233,7 +252,7 @@ export async function scafSite(host: CutHost, stopped: () => boolean, counted: C
   const tops = await pacer(() => !stopped())(topsIn(laid.map((t) => t.el), true));
   if (!tops) return null;
   return {
-    around, floors: around.floorOf.all, tops, land: low < Infinity ? { at, low, high } : null, zero: 0 - (host.index.shift[2] ?? 0), mute: around.mute,
+    around, floors: around.floorOf.all, tops, land: low < Infinity ? { at, low, high } : null, zero: 0 - (host.index.shift[2] ?? 0), mute: around.mute, rough: new Set([...unfinished(host.builder), ...(host.over?.rough ?? [])]),
   };
 }
 
@@ -266,7 +285,7 @@ export async function scafsOf(site: ScafSite, set: ScafSet, stopped: () => boole
 }
 function* solved(site: ScafSite, set: ScafSet, shift: ArrayLike<number>): Paced<ScafsFound> {
   const { around, land, zero } = site;
-  const found: ScafsFound = { site, set, missing: [...SCAF_MUST.filter((k) => set[k] === undefined), ...(land || set.ground !== undefined ? [] : ['ground' as const])], levels: [], runs: [], faces: [], gaps: [], aways: [], lost: [], sum: noSum(), lone: 0, short: 0, skipped: 0, across: [], under: [], tight: false, guessed: 0, broken: false };
+  const found: ScafsFound = { site, set, missing: [...SCAF_MUST.filter((k) => set[k] === undefined), ...(land || set.ground !== undefined ? [] : ['ground' as const])], levels: [], runs: [], faces: [], gaps: [], aways: [], lost: [], sum: noSum(), lone: 0, short: 0, skipped: 0, across: [], under: [], tight: false, guessed: 0, broken: false, rough: 0 };
   if (found.missing.length || !filled(set)) return found;
   const rule: ScafRule = set;
   const { gap, deep, bay, lift } = rule;
@@ -282,6 +301,8 @@ function* solved(site: ScafSite, set: ScafSet, shift: ArrayLike<number>): Paced<
   const things = solid.filter((t) => !ignored(t));
   found.skipped = solid.length - things.length;
   const hull = new Set(things);
+  const rough = new Set(things.filter((t) => site.rough.has(t.id)));
+  found.rough = rough.size;
   const whole = new Map<Thing, Segs>();
   const shade = (t: Thing): Segs => whole.get(t) ?? whole.set(t, shadowOf(t.el)).get(t)!;
 
@@ -343,8 +364,8 @@ function* solved(site: ScafSite, set: ScafSet, shift: ArrayLike<number>): Paced<
     const rings: Segs = [];
     for (const under of UNDER) {
       const cut = things.filter((t) => t.box[2]! < z - under && t.box[5]! > z - under && (t.role === 'door' || t.role === 'window' || ROUND.test(t.cls)));
-      const one = yield* outlineOf([cut.flatMap((t) => bodyAt(t.el, z - under).regions.flatMap((r) => regionSegs(r)))], (has) => has(0));
-      // 벽과 벽의 실틈을 잇는다
+      const one = yield* outlineOf([cut.flatMap((t) => (/^IfcWall/.test(t.cls) ? [...shade(t)] : bodyAt(t.el, z - under).regions.flatMap((r) => regionSegs(r))))], (has) => has(0));
+      // 벽은 그 그림자로 본다: 그 높이에 창이 있으면 자른 자리는 유리뿐이라, 지붕의 끝이 창이 들어간 만큼 밖이 된다. 벽과 벽의 실틈은 잇는다
       const joined = one && (yield* grown(sidesOf(loopsOf(one), bay), SEAM));
       if (!joined) return null;
       for (const r of loopsOf(joined)) if (r.reduce((m, p, i) => ((q) => m + p[0] * q[1] - p[1] * q[0])(r[(i + 1) % r.length]!), 0) > 0) segsOf(r.flat(), rings);
@@ -426,7 +447,7 @@ function* solved(site: ScafSite, set: ScafSet, shift: ArrayLike<number>): Paced<
 
   // ───────── 높이 ─────────
   const fronts = new Map<string, Front>();
-  const front = (d: number, side: number): Front => ((key) => fronts.get(key) ?? fronts.set(key, new Front(drafts[d]!.level.sides[side]!, wide, around, hull, drafts[d]!.level.z + OVER)).get(key)!)(`${d} ${side}`);
+  const front = (d: number, side: number): Front => ((key) => fronts.get(key) ?? fronts.set(key, new Front(drafts[d]!.level.sides[side]!, wide, around, hull, drafts[d]!.level.z + OVER, rough)).get(key)!)(`${d} ${side}`);
   /** 밑의 비계가 대신 올라갈 벽들: 제 면의 축의 범위와, 그 벽의 면(d · side)과 축의 차이와 거기까지의 거리 */
   const raised = new Map<string, { from: number; to: number; d: number; side: number; shift: number; far: number }[]>();
   /** 면의 범위에서 가장 높이 솟은 데와, 그것이 대신 맡은 벽이면 거기까지의 거리 */
@@ -580,7 +601,7 @@ function* solved(site: ScafSite, set: ScafSet, shift: ArrayLike<number>): Paced<
         const sidesBy = [own[i - 1] ?? (r.round ? own.at(-1) : undefined), own[i]].filter((x) => !!x);
         return { ...((f) => ({ inner: f.inner, outer: f.outer }))(frameAt(sides, r, v, deep)), at: v, k0: Math.min(...sidesBy.map((x) => x.k0)), k1: Math.max(...sidesBy.map((x) => x.k1)) };
       });
-      made.push({ run: r, level: at, face, datum, bays: own, frames, ties: [], sum: noSum() });
+      made.push({ run: r, level: at, face, datum, bays: own, frames, ties: [], bare: [], sum: noSum() });
     }
     // 줄기의 차례를 온 것의 차례로
     const seat = new Map<number, number>();
@@ -669,20 +690,58 @@ function* solved(site: ScafSite, set: ScafSet, shift: ArrayLike<number>): Paced<
         if (!q || !p) found.tight = true;
         const [step, rise] = [Math.max(1, q), Math.max(1, p)];
         const cols = frames.flatMap((_, i) => (i % step === 0 || (!run.round && i === frames.length - 1) ? [i] : []));
-        for (const i of cols) {
+        const laid = cols.map((i) => {
           const f = frames[i]!;
           const top = Math.min(...[bays[i - 1] ?? (run.round ? bays.at(-1) : undefined), bays[i]].flatMap((x) => (x ? [x.top] : [])));
           const spot = frameAt(sides, run, f.at, deep);
           // 벽의 꼭대기보다 높은 단은 그 밑의 단으로. 낮은 비계도 한 번은 묶는다
-          const most = Math.max(f.k0 + 1, Math.min(f.k1, Math.floor((top - LEVEL - datum) / lift)));
-          const levels = [...new Set(Array.from({ length: Math.max(1, Math.floor((f.k1 - f.k0) / rise)) }, (_, k) => Math.min(most, f.k0 + (k + 1) * rise)))];
-          for (const k of levels) {
-            const z = datum + k * lift;
+          const tie = (k: number, up = 0): { k: number } & ScafTie => {
+            const z = datum + k * lift + up;
             const hit = front(d, spot.side).hit(inWall(spot.side, spot.s), z);
-            const near = hit && hit.t >= 0 - jog - LEVEL;
-            const pane = hit && (hit.thing.role === 'window' || hit.thing.role === 'door' || /^Ifc(CurtainWall|Plate)/.test(hit.thing.cls) || (/^IfcMember/.test(hit.thing.cls) && /^IfcCurtainWall/.test(around.whom(around.wholeOf(hit.thing.id)).cls)));
-            r.ties.push({ frame: i, at: [...f.inner, z], kind: !near ? 'none' : pane ? 'pane' : 'wall', ...(hit ? { d: gap - hit.t, by: hit.thing.of } : {}) });
+            const whole = hit ? around.whom(around.wholeOf(hit.thing.id)).cls : '';
+            // 난간과 차양에는 묶지 못한다
+            const near = hit && hit.t >= 0 - jog - LEVEL && !SLIGHT.test(hit.thing.cls) && !SLIGHT.test(whole);
+            const pane = hit && (hit.thing.role === 'window' || hit.thing.role === 'door' || /^Ifc(CurtainWall|Plate)/.test(hit.thing.cls) || (/^IfcMember/.test(hit.thing.cls) && /^IfcCurtainWall/.test(whole)));
+            return { k, frame: i, at: [...f.inner, z], kind: !near ? 'none' : pane ? 'pane' : 'wall', ...(hit ? { d: gap - hit.t, by: hit.thing.of } : {}) };
+          };
+          const solid = (k: number): boolean => tie(k).kind === 'wall' && tie(k, LEVEL).kind === 'wall';
+          let most = Math.max(f.k0 + 1, Math.min(f.k1, Math.floor((top - LEVEL - datum) / lift)));
+          // 벽의 높이가 바뀌는 자리에 꼭 선 기둥은 높은 쪽에 묶는다
+          for (let k = f.k1; k > most; k--) if (solid(k)) most = k;
+          const ties = [...new Set(Array.from({ length: Math.max(1, Math.floor((f.k1 - f.k0) / rise)) }, (_, k) => Math.min(most, f.k0 + (k + 1) * rise)))].map((k) => tie(k));
+          // 맨 위의 묶음이 창에 걸렸거나 벽이 없으면, 밑의 묶음과 맨 위 단까지 둘 다 넣은 간격을 지키는 가장 높은 벽으로 옮긴다. 없으면 그대로 두고 말한다
+          const from = ties.reduce((m, x) => (x.kind === 'wall' ? x.k : m), f.k0);
+          if (ties.at(-1)!.kind !== 'wall') for (let k = Math.min(f.k1, from + rise); k > from && f.k1 - k <= rise; k--) if (solid(k)) {
+            ties[ties.length - 1] = tie(k);
+            break;
           }
+          for (const { k: _, ...x } of ties) r.ties.push(x);
+          // 위아래로 빈 데
+          const [foot, high] = [Math.max(datum + f.k0 * lift, Math.min(...[bays[i - 1] ?? (run.round ? bays.at(-1) : undefined), bays[i]].flatMap((x) => (x ? [x.low] : [])))), datum + f.k1 * lift];
+          const marks = [foot, ...ties.flatMap((x) => (x.kind === 'wall' ? [x.at[2]] : [])), high];
+          r.left = Math.max(r.left ?? 0, high - marks.at(-2)!);
+          marks.slice(1).forEach((z, n) => ((long) => long > Math.max(set.tieY!, lift) + EVEN && r.bare.push({ way: n === marks.length - 2 ? 'top' : 'rise', frame: i, to: i, low: marks[n]!, high: z, long }))(z - marks[n]!));
+          return { i, at: f.at, ties };
+        });
+        // 옆으로 빈 데: 세로 간격만큼의 띠마다, 그 띠에 묶음을 둔 기둥들이 이어진 데에서 벽에 닿은 것끼리
+        const bands = new Set(laid.flatMap((c) => c.ties.map((x) => Math.ceil(x.k / rise))));
+        for (const band of [...bands].sort((a, b) => a - b)) {
+          const row = laid.map((c) => ({ i: c.i, at: c.at, ties: c.ties.filter((x) => Math.ceil(x.k / rise) === band) })).map((c) => ({ ...c, held: c.ties.some((x) => x.kind === 'wall') }));
+          const next = <T extends { at: number }>(c: T): T => ({ ...c, at: c.at + run.long });
+          const hole = run.round ? row.findIndex((c) => !c.ties.length) : -1;
+          const start = Math.max(0, hole >= 0 ? hole : run.round ? row.findIndex((c) => c.held) : 0);
+          // 한 바퀴를 도는 면은 처음으로 돌아온 데까지 잇는다
+          const line = [...row.slice(start), ...row.slice(0, start).map(next), ...(run.round ? [next(row[start]!)] : [])];
+          let last: { i: number; at: number } | null = null;
+          line.forEach((c, n) => {
+            if (!c.ties.length) return void (last = null);
+            last ??= c;
+            if (!c.held && line[n + 1]?.ties.length) return;
+            const long = c.at - last.at;
+            const z = c.ties[0]!.at[2];
+            if (long > Math.max(set.tieX!, size) + EVEN) r.bare.push({ way: 'side', frame: last.i, to: c.i, low: z, high: z, long });
+            last = c;
+          });
         }
       }
       // 비울 데: 밑의 문과 트인 데
@@ -710,7 +769,8 @@ function* solved(site: ScafSite, set: ScafSet, shift: ArrayLike<number>): Paced<
           if (mid < lo || mid > hi) continue;
           const base = lowAt(mid);
           if (z0 > base + lift || z1 < base + 0.5 || front(d, p.side).hit(mid, (Math.max(z0, base) + z1) / 2)?.thing.of !== id) continue;
-          put('door', Math.max(a, lo), Math.min(b, hi), z0, id);
+          // 비울 폭은 이 면에 걸친 만큼이 아니라 문의 폭이다
+          put('door', a, b, z0, id);
         }
         // 바닥이 땅보다 높으면 그 바닥에서 본다: 그리지 않은 기초의 자리는 드나드는 데가 아니다
         const under = lowAt((lo + hi) / 2);

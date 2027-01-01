@@ -1,9 +1,10 @@
 /**
  * 비계의 물량과 자리(131차 — scafbook.ts · scafgauge.ts · scafront.ts · scafjobs.ts · scafsheet.ts · scafdlg.ts): 손으로 답을 아는 둘레와 건물에서 두 줄의 길이와 칸과 높이와 수가 같은지. 무작위 견줌은 저장소에 넣지 않았다. 창은 scafdesk.test.ts
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { LOSS_PEN } from '../../src/app/losssheet';
+import { mend } from '../../src/app/mend';
 import { toEnd } from '../../src/app/plancut';
 import { compareTable } from '../../src/app/revise';
 import type { Revision } from '../../src/app/revision';
@@ -68,8 +69,13 @@ const slab = (storey: number, x0: number, y0: number, x1: number, y1: number): T
 const walls = (storey: number, x0: number, y0: number, x1: number, y1: number, h = 2800): ThermItem[] => [box(x0, y0, x1 - x0, 200), box(x0, y1 - 200, x1 - x0, 200), box(x0, y0 + 200, 200, y1 - y0 - 400), box(x1 - 200, y0 + 200, 200, y1 - y0 - 400)].map((ring): ThermItem => ({ cls: 'WALL', storey, ring, h }));
 const house = (w = 10_000): ThermItem[] => [slab(0, 0, 0, w, 8000), ...walls(0, 0, 0, w, 8000), slab(1, 0, 0, w, 8000), ...walls(1, 0, 0, w, 8000), slab(2, 0, 0, w, 8000)];
 type Solve = (set?: ScafSet) => Promise<{ f: ScafsFound; board: ScafBoard }>;
-async function house3d(items: ThermItem[], opts: ThermOpts = {}): Promise<{ solve: Solve; host: CutHost; counted: Counted; done: () => void }> {
+/** 형상을 마저 만든 뒤에 잰다: 기계가 느려도 같다. rough면 시간의 한도에 걸린 채로 둔다 */
+async function house3d(items: ThermItem[], opts: ThermOpts = {}, rough = false): Promise<{ solve: Solve; host: CutHost; counted: Counted; done: () => void }> {
+  let t = 0;
+  const slow = rough ? vi.spyOn(performance, 'now').mockImplementation(() => (t += 40)) : null;
   const o = await opened(thermIfc({ storeys: STOREYS, items }, opts));
+  slow?.mockRestore();
+  if (!rough) await mend(o.c, o.b, { stopped: no });
   const host: CutHost = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
   const counted = new Counted(host);
   const solve: Solve = async (set = SET) => {
@@ -124,6 +130,70 @@ describe('파일에서', () => {
     slim.done();
     expect([b.faces.length, r3(b.sum.outer), topsOf(b), b.aways.map((x) => [x.floor.name, r3(x.far!)])]).toEqual([4, 45.6, [9], Array.from({ length: 4 }, () => ['지붕', 1.3])]);
   });
+  it('맨 위에 묶을 벽이 없어 넣은 세로 간격보다 크게 남으면 두 값과 함께 말하고, 넘지 않으면 표에만 적는다', async () => {
+    const { solve, done } = await house3d(house());
+    const ask = async (more: Partial<ScafSet>): Promise<unknown[]> => {
+      const { f, board } = await solve({ ...SET, ...more });
+      const table = board.tables()[0]!;
+      return [f.runs.map((r) => r3(r.left!)), table.rows[0]!.at(-2), table.rows[0]!.at(-1), scafTell(board), scafIssues(board, new Map()).map((i) => i.title), board.tables().find((x) => x.mark === '넣은 간격보다 크게 빈 데')?.rows.length];
+    };
+    // 높이 6 m. 맨 위 8.0에 마지막 묶음 4.0(6.0은 벽의 꼭대기다), 맨 위 7.5에 4.5
+    const four = (s: string): string[] => [1, 2, 3, 4].map((n) => `비계 · ${s} · 면 ${n}`);
+    expect(await ask({ above: 1.5, lift: 2, tieY: 2 })).toEqual([[4, 4, 4, 4], '4', '맨 위 4 m에 묶음 없음(넣은 세로 간격 2 m)', ['맨 위에 묶을 벽이 없어 넣은 세로 간격 2 m를 넘게 남는 면이 4개 있습니다. 가장 크게 남는 높이는 4 m입니다.'], four('맨 위를 묶지 못함'), 4]);
+    expect(await ask({ above: 1.5, lift: 1.5, tieY: 1.5 })).toEqual([[3, 3, 3, 3], '3', '맨 위 3 m에 묶음 없음(넣은 세로 간격 1.5 m)', ['맨 위에 묶을 벽이 없어 넣은 세로 간격 1.5 m를 넘게 남는 면이 4개 있습니다. 가장 크게 남는 높이는 3 m입니다.'], four('맨 위를 묶지 못함'), 4]);
+    // 7.6에 5.7. 3.8 안이다
+    expect(await ask({})).toEqual([[1.9, 1.9, 1.9, 1.9], '1.9', '', [], [], undefined]);
+    // 입면에는 꺾은선과 그 말이, CSV에는 빈 데마다 한 줄이 든다
+    const { board } = await solve({ ...SET, above: 1.5, lift: 2, tieY: 2 });
+    const page = toEnd(board.lay(LOSS_PEN, { w: 200, h: 160 }))!;
+    expect(page.flatMap((p) => p.signs!.flatMap((s) => s.texts.map((t) => t.text))).filter((t) => t === '꺾은선: 넣은 간격보다 크게 빈 데').length).toBe(4);
+    const rows = board.csv();
+    expect([rows.every((r) => r.length === rows[0]!.length), rows.filter((r) => r[0] === '넣은 간격보다 크게 빈 데').length, rows.find((r) => r[0] === '넣은 간격보다 크게 빈 데')!.slice(4, 6)]).toEqual([true, 16, [4, 8]]);
+    done();
+  });
+  it('창에 걸린 자리 때문에 가운데가 넣은 간격보다 크게 비면 위아래와 옆으로 얼마나 비는지 말하고, 이슈는 면마다 하나다', async () => {
+    const items = house();
+    // 앞면의 기둥 줄은 x = −0.3, 3.233, 6.767, 10.3. 둘째 줄이 1.9 m에서 창에 걸린다
+    items[1] = { ...items[1]!, holes: [{ cls: 'WINDOW', ring: box(2600, 0, 1400, 200), z: 1000, h: 1500 }] };
+    const { solve, done } = await house3d(items);
+    const { f, board } = await solve({ ...SET, tieY: 1.9 });
+    done();
+    expect(f.runs.flatMap((r) => r.bare.map((b) => [b.way, b.frame, b.to, r3(b.low), r3(b.high), r3(b.long)]))).toEqual([['rise', 2, 2, 0, 3.8, 3.8], ['side', 0, 4, 1.9, 1.9, 7.067]]);
+    expect(scafTell(board)).toEqual(['위아래 묶음의 사이가 넣은 세로 간격 1.9 m를 넘는 면이 1개 있습니다. 가장 크게 빈 높이는 3.8 m입니다.', '옆 묶음과의 사이가 넣은 가로 간격 3.6 m를 넘는 면이 1개 있습니다. 가장 크게 빈 길이는 7.07 m입니다.', '묶을 수 없는 자리가 1곳 있습니다: 창이나 문이나 유리벽에 걸린 것 1곳, 닿는 벽이 없는 것 0곳.']);
+    expect(scafIssues(board, new Map()).map((i) => [i.title, i.description])).toEqual([['비계 · 묶지 못하는 자리 · 면 1', '창 · 문 · 유리벽에 걸린 묶음 1\n위아래 묶음의 사이 3.8 m(넣은 세로 간격 1.9 m)\n옆 묶음과의 사이 7.07 m(넣은 가로 간격 3.6 m)']]);
+  });
+  it('맨 위의 묶음이 창이나 난간에 걸리면 넣은 간격을 지킬 수 있는 가장 높은 벽으로 옮기고, 난간에는 묶지 않는다', async () => {
+    const ties = (f: ScafsFound, frame: number): unknown[] => f.runs[0]!.ties.filter((t) => t.frame === frame).map((t) => [r3(t.at[2]), t.kind]);
+    // 세 층(9 m)에 맨 위 9.5: 3.8과 7.6에 묶는데 7.6이 창이다. 5.7이면 밑으로 1.9, 위로 3.8이다
+    const tall = [...house(), ...walls(2, 0, 0, 10_000, 8000), slab(3, 0, 0, 10_000, 8000)];
+    const at = tall.findIndex((x) => x.cls === 'WALL' && x.storey === 2);
+    tall[at] = { ...tall[at]!, holes: [{ cls: 'WINDOW', ring: box(2600, 0, 1400, 200), z: 1200, h: 900 }] };
+    const a = await house3d(tall);
+    const one = (await a.solve({ ...SET, above: 0.2 })).f;
+    a.done();
+    expect([ties(one, 0), ties(one, 2), one.runs.flatMap((r) => r.bare)]).toEqual([[[3.8, 'wall'], [7.6, 'wall']], [[3.8, 'wall'], [5.7, 'wall']], []]);
+    // 지붕 끝의 난간 1.1 m: 6.6이 난간이라 4.95로
+    const rail = await house3d([...house(), { cls: 'RAILING', storey: 2, ring: box(0, 0, 10_000, 50), z: 0, h: 1100 }]);
+    const two = (await rail.solve({ ...SET, lift: 1.65, tieY: 3.3 })).f;
+    rail.done();
+    expect([ties(two, 0), two.runs[0]!.bare]).toEqual([[[3.3, 'wall'], [4.95, 'wall']], []]);
+  });
+  it('형상을 끝까지 만들지 못한 벽에서도 문과 창은 빠지지 않고, 달라질 수 있는 것이 있다고 말한다', async () => {
+    const with2 = (...holes: NonNullable<ThermItem['holes']>): ThermItem[] => ((l) => ((l[1] = { ...l[1]!, holes }), l))(house());
+    const window2 = { cls: 'WINDOW' as const, ring: box(2600, 0, 1400, 200), z: 1000, h: 1500 };
+    const ask = async (items: ThermItem[], rough: boolean): Promise<unknown[]> => {
+      const { solve, done } = await house3d(items, {}, rough);
+      const { f, board } = await solve({ ...SET, tieY: 1.9 });
+      done();
+      const line = scafTell(board).find((s) => s.startsWith('형상을 끝까지'));
+      return [f.gaps.map((g) => [g.kind, r3(g.wide), g.frames]), f.runs.flatMap((r) => r.ties.filter((t) => t.kind !== 'wall').map((t) => t.kind)), line, board.notes().includes(line ?? '')];
+    };
+    const line = '형상을 끝까지 만들지 못한 요소 1개는 구멍이 덜 뚫리거나 덜 잘린 모양입니다. 거기의 문과 창은 문과 창의 자리로 보았고, 문이 없는 트인 데와 그 앞의 묶음과 높이는 다를 수 있습니다.';
+    const doored = with2({ cls: 'DOOR', ring: box(1000, 0, 1200, 200), z: 0, h: 2100 }, window2);
+    expect([await ask(doored, false), await ask(doored, true)]).toEqual([[[['door', 1.2, 1]], ['pane'], undefined, false], [[['door', 1.2, 1]], ['pane'], line, true]]);
+    const open = with2({ cls: 'NONE', ring: box(6000, 0, 2500, 200), z: 0, h: 2400 }, window2);
+    expect([await ask(open, false), (await ask(open, true)).slice(2)]).toEqual([[[['open', 2.5, 1]], ['pane', 'none'], undefined, false], [line, true]]);
+  });
   it('두 동의 좁은 사이에서 잘린 줄이 건물의 모서리를 지나도 그 허공을 드나드는 데라고 하지 않고, 정말로 밑이 트인 데는 말한다', async () => {
     const at = async (items: ThermItem[]): Promise<ScafsFound> => {
       const { solve, done } = await house3d(items);
@@ -148,6 +218,13 @@ describe('파일에서', () => {
     const [near, far] = [await at(1500), await at(2600)];
     expect([r3(near.sum.outer), near.lost, topsOf(near), [...new Set(near.runs.flatMap((r) => r.bays.map((b) => r3(b.far ?? 0))))].sort()]).toEqual([48.6, [], [6], [0, 1.5]]);
     expect([far.lost.map((l) => [l.why, r3(l.long), r3(l.top)]), topsOf(far)]).toEqual([[['footing', 4, 6]], [3, 6]]);
+    // 발코니를 비켜 가느라 꺾이는 데에 걸친 문도 비울 폭은 문의 폭이다(면에 걸친 0.8이 아니다)
+    const items = [...house(), slab(1, 3000, -1500, 7000, 0)];
+    items[1] = { ...items[1]!, holes: [{ cls: 'DOOR', ring: box(1000, 0, 1200, 200), z: 0, h: 2100 }] };
+    const { solve, done } = await house3d(items);
+    const { f } = await solve();
+    done();
+    expect(f.gaps.map((g) => [g.kind, r3(g.wide)])).toEqual([['door', 1.2]]);
   });
   it('기운 땅에서는 가장 낮은 땅에서 재고, 두께 있는 대지의 밑면은 땅이 아니고, 땅속의 지하층은 보지 않고, 돌린 피트 파일에서도 같다', async () => {
     const land: ThermItem = { cls: 'GEOGRAPHICELEMENT', storey: 0, ring: [], side: { ring: [[-20_000, -9000], [30_000, -9000], [30_000, 0], [-20_000, -5000]], from: -20_000, to: 30_000 } };

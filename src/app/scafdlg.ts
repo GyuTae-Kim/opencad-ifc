@@ -32,7 +32,15 @@ export function scafTell(board: ScafBoard): string[] {
   const [pane, none] = (['pane', 'none'] as const).map((k) => ties.filter((t) => t.kind === k).length) as [number, number];
   const posts = found.gaps.filter((g) => g.frames && !found.faces[g.face]!.off).length;
   const tiny = board.faces.filter((f) => f.sum.outer < found.set.bay!).length;
+  /** 넣은 간격보다 크게 비는 면들 가운데 가장 큰 것 */
+  const bare = (way: 'top' | 'rise' | 'side'): [number, string, string] => ((l) => [l.length, board.at(board.limit(way)), board.long(l.reduce((m, v) => Math.max(m, v), 0))])(board.faces.map((f) => board.widest(f, way)).filter(Boolean)) as [number, string, string];
+  const [top, rise, side] = [bare('top'), bare('rise'), bare('side')];
+  const { long } = board.unit;
   return [
+    ...(top[0] ? [`맨 위에 묶을 벽이 없어 넣은 세로 간격 ${top[1]} ${long}를 넘게 남는 면이 ${n(top[0])}개 있습니다. 가장 크게 남는 높이는 ${top[2]} ${long}입니다.`] : []),
+    ...(rise[0] ? [`위아래 묶음의 사이가 넣은 세로 간격 ${rise[1]} ${long}를 넘는 면이 ${n(rise[0])}개 있습니다. 가장 크게 빈 높이는 ${rise[2]} ${long}입니다.`] : []),
+    ...(side[0] ? [`옆 묶음과의 사이가 넣은 가로 간격 ${side[1]} ${long}를 넘는 면이 ${n(side[0])}개 있습니다. 가장 크게 빈 길이는 ${side[2]} ${long}입니다.`] : []),
+    ...(found.tight ? ['묶음의 간격이 기둥의 간격이나 단의 높이보다 좁아, 기둥과 단마다 묶는 것으로 세었습니다. 넣은 간격보다 성깁니다.'] : []),
     ...(found.lost.length ? [`비계가 앞에 서지 못하는 면이 ${n(found.lost.length)}곳 있습니다. 물량에 넣지 않았습니다.`] : []),
     ...(found.aways.length ? [`발코니나 처마나 물러난 층 때문에 비계가 벽에서 멀어진 데가 ${n(found.aways.length)}곳 있습니다.`] : []),
     ...(pane || none ? [`묶을 수 없는 자리가 ${n(pane + none)}곳 있습니다: 창이나 문이나 유리벽에 걸린 것 ${n(pane)}곳, 닿는 벽이 없는 것 ${n(none)}곳.`] : []),
@@ -41,6 +49,7 @@ export function scafTell(board: ScafBoard): string[] {
     ...(found.across.length ? [`비계 자리에 걸치는 설비나 갈래를 모르는 것이 ${n(found.across.length)}개 있습니다.`] : []),
     ...(found.guessed ? [`대지의 형상이 없는 데가 있어 곁의 땅의 높이를 쓴 칸이 ${n(found.guessed)}개 있습니다.`] : []),
     ...(found.broken ? ['둘레를 셈하지 못한 데가 있어 비계가 빠졌을 수 있습니다.'] : []),
+    ...(found.rough ? [`형상을 끝까지 만들지 못한 요소 ${n(found.rough)}개는 구멍이 덜 뚫리거나 덜 잘린 모양입니다. 거기의 문과 창은 문과 창의 자리로 보았고, 문이 없는 트인 데와 그 앞의 묶음과 높이는 다를 수 있습니다.`] : []),
     ...(found.site.mute.length ? [`${uiText('해석 기능이 멈춰 넣지 못한 겹친 파일:')} ${found.site.mute.join(' · ')}`] : []),
   ];
 }
@@ -62,7 +71,7 @@ export function scafsMade(found: ScafsFound | null, index: Pick<ModelIndexData, 
 /** 도면 묶음에 넣을 표 */
 export const scafBound = async (counted: Counted, index: Pick<ModelIndexData, 'lengthUnit' | 'shift'>, stopped: () => boolean): Promise<Scafs | { why: string }> => scafsMade(await counted.scaffolds(stopped), index);
 
-/** 세우지 못하는 면과, 기둥이 앞에 서는 문과, 면마다의 묶지 못하는 자리 */
+/** 세우지 못하는 면과, 기둥이 앞에 서는 문과, 면마다의 묶지 못하는 자리와 넣은 간격보다 크게 빈 데 */
 export function scafIssues(board: ScafBoard, guids: ReadonlyMap<ExpressId, string>): NewIssue[] {
   const { shift, found, unit } = board;
   const u = uiText;
@@ -71,7 +80,16 @@ export function scafIssues(board: ScafBoard, guids: ReadonlyMap<ExpressId, strin
   return [
     ...found.lost.map((l) => issue(u('세우지 못하는 면'), board.lostName(l), [board.lostTold(l)], box(l.ends, l.z, l.top))),
     ...found.gaps.filter((g) => g.frames && !found.faces[g.face]!.off).map((g) => issue(g.kind === 'door' ? u('문의 앞에 기둥이 섬') : u('트인 데의 앞에 기둥이 섬'), board.nameOf(found.faces[g.face]!), [`${u('비울 폭')} ${board.long(g.wide)} ${unit.long}`, u(`그 앞에 선 기둥의 짝 ${fmtCount(g.frames)}개`)], box(g.ends, g.z, g.z + 2), g.id)),
-    ...board.faces.flatMap((f) => ((l) => (l.length ? [issue(u('묶지 못하는 자리'), board.nameOf(f), board.remarks(f), box(l.map((t) => t.at), l.reduce((m, t) => Math.min(m, t.at[2]), Infinity), l.reduce((m, t) => Math.max(m, t.at[2]), -Infinity)), l.find((t) => t.by !== undefined && !fileOf(t.by))?.by)] : []))(f.runs.flatMap((i) => found.runs[i]!.ties).filter((t) => t.kind !== 'wall'))),
+    // 면마다 하나로: 묶지 못하는 자리의 수와, 그래서 얼마나 비는지를 함께 적는다
+    ...board.faces.flatMap((f) => {
+      const runs = f.runs.map((i) => found.runs[i]!);
+      const ties = runs.flatMap((r) => r.ties).filter((t) => t.kind !== 'wall');
+      const bare = runs.flatMap((r) => r.bare.map((b) => ({ r, b })));
+      if (!ties.length && !bare.length) return [];
+      const at = [...ties.map((t) => t.at), ...bare.flatMap(({ r, b }) => [b.frame, b.to].map((k) => r.frames[k]!.inner))];
+      const zs = [...ties.map((t) => t.at[2]), ...bare.flatMap(({ b }) => [b.low, b.high])];
+      return [issue(ties.length ? u('묶지 못하는 자리') : u('맨 위를 묶지 못함'), board.nameOf(f), board.remarks(f), box(at, zs.reduce((m, z) => Math.min(m, z), Infinity), zs.reduce((m, z) => Math.max(m, z), -Infinity)), ties.find((t) => t.by !== undefined && !fileOf(t.by))?.by)];
+    }),
   ];
 }
 
@@ -134,7 +152,7 @@ class ScafDesk {
     this.el.append(
       h('details', { class: 'groups', open: '' }, h('summary', {}, '비계의 치수'), h('p', { class: 'hint' }, '앱은 이 값들을 정하지 않습니다. 앞의 다섯과 땅의 높이가 비었으면 셈하지 않습니다. 땅의 높이는 모형에 대지의 형상이 있으면 거기서 재고, 층의 높이와 같은 기준으로 넣습니다.'), h('div', { class: 'mold-list' },
         ...SCAF_MUST.map((key) => this.field(key, k)), this.field('ground', k))),
-      h('details', { class: 'groups', open: '' }, h('summary', {}, '묶음과 발판'), h('p', { class: 'hint' }, '비우면 그것만 세지 않습니다. 묶음은 기둥과 띠장이 만나는 데에서 넣은 간격을 넘지 않게 고릅니다.'), h('div', { class: 'mold-list' }, this.field('tieX', k), this.field('tieY', k), plank)),
+      h('details', { class: 'groups', open: '' }, h('summary', {}, '묶음과 발판'), h('p', { class: 'hint' }, '비우면 그것만 세지 않습니다. 묶음은 기둥과 띠장이 만나는 데에서 넣은 간격을 넘지 않게 고르고, 벽이 없거나 창에 걸려 넘는 데는 얼마나 비는지 말합니다.'), h('div', { class: 'mold-list' }, this.field('tieX', k), this.field('tieY', k), plank)),
       h('details', { class: 'groups', ...(set.jog !== undefined || set.skip ? { open: '' } : {}) }, h('summary', {}, '지나칠 것'), h('p', { class: 'hint' }, '벽에 붙은 기둥처럼 얕게 들쭉날쭉한 데를 곧게 지나가려면 그 깊이를 넣으세요. 10 cm까지는 넣지 않아도 곧게 지나갑니다. 담장이나 간판처럼 비키지 않을 것은 이름이나 클래스에 든 말을 쉼표로 넣으세요.'), h('div', { class: 'mold-list' }, this.field('jog', k), skip)),
       this.told,
       this.list,

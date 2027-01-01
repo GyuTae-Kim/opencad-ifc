@@ -19,7 +19,7 @@ import { pourUnit, type PourUnit } from './pourbook';
 import type { Lettering } from './roomtext';
 import type { P2 } from './scafgauge';
 import { SCAF_MAY, SCAF_MUST, type ScafLength } from './scafbook';
-import type { ScafAway, ScafFace, ScafGap, ScafLevel, ScafLost, ScafRun, ScafsFound, ScafSum, ScafTie } from './scafjobs';
+import type { ScafAway, ScafBare, ScafFace, ScafGap, ScafLevel, ScafLost, ScafRun, ScafsFound, ScafSum, ScafTie } from './scafjobs';
 import { uiText } from './screen';
 import { type Box, boxOf } from './shelf';
 import { tableCells, type Table } from './thermsheet';
@@ -29,6 +29,12 @@ export const SCAF_WORDS: Readonly<Record<ScafLength | 'ground' | 'plank', string
   gap: '벽에서 떨어지는 거리', deep: '비계의 폭', bay: '기둥의 간격', lift: '단의 높이', above: '맨 위가 더 올라가는 높이', tieX: '묶음의 가로 간격', tieY: '묶음의 세로 간격', jog: '곧게 지나갈 들쭉날쭉', ground: '땅의 높이', plank: '발판을 까는 단',
 };
 type Sign = NonNullable<PlanCut['signs']>[number];
+/** 두 점을 잇는 꺾은선 */
+const zigzag = ([ax, ay]: P2, [bx, by]: P2, r: number): number[] => {
+  const l = Math.hypot(bx - ax, by - ay);
+  const n = Math.max(2, 2 * Math.round(l / (3 * r)));
+  return Array.from({ length: n + 1 }, (_, i) => ((k, o) => [ax + ((bx - ax) * i) / n - ((by - ay) / (l || 1)) * k * o, ay + ((by - ay) * i) / n + ((bx - ax) / (l || 1)) * k * o])(i && i < n ? r : 0, i % 2 ? 1 : -1)).flat();
+};
 
 export class ScafBoard {
   /** 장면 좌표에 더하면 파일의 좌표(m)가 되는 것 */
@@ -78,6 +84,24 @@ export class ScafBoard {
     const { sum } = f;
     return [`${this.long(sum.outer)} ${long}`, `${this.area(sum.area)} ${long}²`, uiText(`단 ${this.lifts(f)}`), uiText(`기둥 ${fmtCount(sum.posts)}개`), ...(sum.ties ? [uiText(`묶음 ${fmtCount(sum.ties)}곳`)] : [])].join(' · ');
   }
+  /** 넣은 묶음의 간격 */
+  limit(way: ScafBare['way']): number {
+    return (way === 'side' ? this.found.set.tieX : this.found.set.tieY) ?? 0;
+  }
+  /** 그 쪽으로 가장 크게 빈 길이. 넣은 간격 안이면 0 */
+  widest(f: ScafFace, way: ScafBare['way']): number {
+    return this.runs(f).reduce((m, r) => r.bare.reduce((k, x) => (x.way === way ? Math.max(k, x.long) : k), m), 0);
+  }
+  /** 넣은 간격보다 크게 빈 데를 두 값과 함께 */
+  private bareTold(f: ScafFace): string[] {
+    const { long } = this.unit;
+    const [top, rise, side] = (['top', 'rise', 'side'] as const).map((way) => [this.long(this.widest(f, way)), this.at(this.limit(way))] as const) as [[string, string], [string, string], [string, string]];
+    return [
+      ...(this.widest(f, 'top') ? [uiText(`맨 위 ${top[0]} ${long}에 묶음 없음(넣은 세로 간격 ${top[1]} ${long})`)] : []),
+      ...(this.widest(f, 'rise') ? [uiText(`위아래 묶음의 사이 ${rise[0]} ${long}(넣은 세로 간격 ${rise[1]} ${long})`)] : []),
+      ...(this.widest(f, 'side') ? [uiText(`옆 묶음과의 사이 ${side[0]} ${long}(넣은 가로 간격 ${side[1]} ${long})`)] : []),
+    ];
+  }
   /** 면의 곁에 적을 말: 살펴볼 것 */
   remarks(f: ScafFace): string[] {
     const u = uiText;
@@ -90,6 +114,7 @@ export class ScafBoard {
       ...(level.slope ? [`${u('기운 지붕 위')} (${fmtNum(Number((level.slope * 100).toFixed(1)))} %)`] : []),
       ...(pane ? [`${u('창 · 문 · 유리벽에 걸린 묶음')} ${fmtCount(pane)}`] : []),
       ...(none ? [`${u('닿는 벽이 없는 묶음')} ${fmtCount(none)}`] : []),
+      ...this.bareTold(f),
     ];
   }
   lostName(l: ScafLost): string {
@@ -113,7 +138,7 @@ export class ScafBoard {
     const u = uiText;
     const n = fmtCount;
     const { found, unit } = this;
-    const { set, site, lost, lone, short, skipped, across, under, guessed, broken, tight, levels } = found;
+    const { set, site, lost, lone, short, skipped, across, under, guessed, broken, tight, levels, rough } = found;
     const names = (l: readonly ExpressId[]): string => [...new Set(l.map((id) => this.who(id)))].slice(0, 6).join(' · ');
     return [
       u('길이는 벽이 아니라 비계의 바깥 줄에서 쟀습니다. 나온 귀에서는 벽보다 길고 들어간 귀에서는 짧습니다. 수와 길이는 넣은 간격으로 센 것입니다.'),
@@ -121,7 +146,7 @@ export class ScafBoard {
       u('높이는 칸마다 가장 낮은 땅에서 가장 높이 솟은 데까지에 더 올라가는 높이를 더한 것이고, 단의 수는 올렸습니다. 기둥의 길이는 단의 수에 단의 높이를 곱한 것이라 기운 땅에서는 실제보다 깁니다.'),
       u('띠장은 단마다 안팎 두 줄이고 맨 밑의 것은 세지 않았습니다. 난간대 · 가새 · 이음쇠 · 받침 · 오르내리는 계단 · 안쪽 비계는 세지 않았습니다.'),
       ...(site.land ? [u('땅의 높이는 모형의 대지에서 쟀습니다. 대지의 형상이 없는 데는 넣은 땅의 높이를 썼습니다.')] : [`${u('땅의 높이로 넣은 것:')} ${this.at(set.ground ?? 0)} ${unit.long}`]),
-      ...(set.tieX === undefined || set.tieY === undefined ? [u('묶음의 간격을 넣지 않아 묶음은 세지 않았습니다.')] : [u('묶음은 기둥과 띠장이 만나는 데에서 넣은 간격을 넘지 않게 골랐고, 면의 두 끝에도 두었습니다. 창이나 문에 걸린 자리는 옮기지 않고 말합니다.')]),
+      ...(set.tieX === undefined || set.tieY === undefined ? [u('묶음의 간격을 넣지 않아 묶음은 세지 않았습니다.')] : [u('묶음은 기둥과 띠장이 만나는 데에서 넣은 간격을 넘지 않게 골랐고, 면의 두 끝에도 두었습니다. 맨 위의 묶음이 창에 걸리거나 닿는 벽이 없으면 넣은 간격을 지킬 수 있는 가장 높은 벽으로 옮깁니다. 그래도 넣은 간격보다 크게 비는 데는 따로 적습니다.')]),
       ...(set.plank === undefined ? [u('발판을 까는 단을 넣지 않아 발판은 세지 않았습니다.')] : []),
       ...(tight ? [u('묶음의 간격이 기둥의 간격이나 단의 높이보다 좁아, 기둥과 단마다 묶는 것으로 세었습니다. 넣은 간격보다 성깁니다.')] : []),
       ...(lost.length ? [u(`비계가 앞에 서지 못하는 면 ${n(lost.length)}곳은 물량에 들어 있지 않습니다.`)] : []),
@@ -133,6 +158,7 @@ export class ScafBoard {
       ...(under.length ? [`${u('비계의 밑에 깔린 낮은 것:')} ${n(under.length)} (${names(under)})`] : []),
       ...(skipped ? [u(`없는 것으로 본 것 ${n(skipped)}개`)] : []),
       ...(broken ? [u('둘레를 셈하지 못한 데가 있어 비계가 빠졌을 수 있습니다.')] : []),
+      ...(rough ? [u(`형상을 끝까지 만들지 못한 요소 ${n(rough)}개는 구멍이 덜 뚫리거나 덜 잘린 모양입니다. 거기의 문과 창은 문과 창의 자리로 보았고, 문이 없는 트인 데와 그 앞의 묶음과 높이는 다를 수 있습니다.`)] : []),
       ...(site.around.blind.length ? [u('형상이 없는 벽이 있는 층이 있습니다. 그 벽은 비키지 않았습니다.')] : []),
       ...(site.mute.length ? [`${u('해석 기능이 멈춰 넣지 못한 겹친 파일:')} ${site.mute.join(' · ')}`] : []),
       u('비계가 버티는지, 바람, 받침과 깔목, 어느 규정에 맞는지는 말하지 않습니다.'),
@@ -154,24 +180,29 @@ export class ScafBoard {
     const { set, sum, lost, levels } = found;
     const [m, a] = [` (${unit.long})`, ` (${unit.long}²)`];
     const all = (k: number): string => u(`모두 ${n(k)}개`);
-    const row = (s: ScafSum): string[] => [this.long(s.outer), this.area(s.area), n(s.posts), this.long(s.postLong), this.long(s.ledgerLong), set.plank === undefined ? '' : this.area(s.plankArea), s.ties ? n(s.ties) : ''];
+    const row = (s: ScafSum, left?: number): string[] => [this.long(s.outer), this.area(s.area), n(s.posts), this.long(s.postLong), this.long(s.ledgerLong), set.plank === undefined ? '' : this.area(s.plankArea), s.ties ? n(s.ties) : '', left === undefined ? '' : this.long(left)];
     const gaps = this.live(found.gaps);
     const aways = this.live(found.aways);
     const off = found.faces.filter((f) => f.off);
+    const bares = this.bares();
     const shown = (k: ScafLength | 'ground' | 'plank'): string => ((v) => (v === undefined ? u('보지 않음') : k === 'plank' ? (v === 1 ? u('모든 단') : u(`맨 위부터 ${n(v)}단마다`)) : `${this.at(v)} ${unit.long}`))(set[k]);
     return [
       {
         mark: u('면마다의 비계'), count: all(faces.length),
-        heads: [u('면'), u('딛는 데'), u('가장 낮은 밑') + m, u('꼭대기') + m, u('단의 수'), u('바깥 줄의 길이') + m, u('비계의 넓이') + a, u('기둥의 수'), u('기둥의 길이') + m, u('띠장의 길이') + m, u('발판의 넓이') + a, u('묶음의 수'), u('비고')],
-        rows: [...faces.map((f) => [this.nameOf(f), this.base(levels[f.level]!), this.high(f.low), this.high(f.top), this.lifts(f), ...row(f.sum), this.remarks(f).join(' · ')]), [u('합계'), '', '', '', '', ...row(sum), '']],
+        heads: [u('면'), u('딛는 데'), u('가장 낮은 밑') + m, u('꼭대기') + m, u('비계의 단 수'), u('바깥 줄의 길이') + m, u('비계의 넓이') + a, u('기둥의 수'), u('기둥의 길이') + m, u('띠장의 길이') + m, u('발판의 넓이') + a, u('묶음의 수'), u('맨 위에 묶이지 않고 남는 높이') + m, u('비고')],
+        rows: [...faces.map((f) => [this.nameOf(f), this.base(levels[f.level]!), this.high(f.low), this.high(f.top), this.lifts(f), ...row(f.sum, this.leftOf(f)), this.remarks(f).join(' · ')]), [u('합계'), '', '', '', '', ...row(sum), '']],
       },
       {
-        mark: u('모두 더한 것'), count: '', heads: [u('무엇'), u('수'), u('길이') + m, u('넓이') + a],
+        mark: u('모두 더한 것'), count: '', heads: [u('무엇'), u('개수'), u('길이') + m, u('넓이') + a],
         rows: [
-          [u('비계의 넓이(바깥 줄의 길이 × 높이)'), '', this.long(sum.outer), this.area(sum.area)], [u('기둥'), n(sum.posts), this.long(sum.postLong), ''], [u('띠장(단마다 안팎 두 줄)'), n(sum.ledgers), this.long(sum.ledgerLong), ''],
+          [u('비계의 넓이(바깥 줄의 길이 × 높이)'), '', this.long(sum.outer), this.area(sum.area)], [u('비계의 기둥'), n(sum.posts), this.long(sum.postLong), ''], [u('띠장(단마다 안팎 두 줄)'), n(sum.ledgers), this.long(sum.ledgerLong), ''],
           [u('장선(기둥의 짝마다 단마다)'), n(sum.transoms), this.long(sum.transoms * set.deep!), ''], ...(set.plank === undefined ? [] : [[u('발판을 까는 칸'), n(sum.planks), '', this.area(sum.plankArea)]]), ...(sum.ties ? [[u('벽에 묶는 자리'), n(sum.ties), '', '']] : []),
         ],
       },
+      ...(bares.length ? [{
+        mark: u('넣은 간격보다 크게 빈 데'), count: all(bares.length), heads: [u('면'), u('무엇'), u('빈 길이') + m, u('넣은 간격') + m, u('밑') + m, u('꼭대기') + m, u('자리의 수')],
+        rows: bares.map(({ f, x, low, high, count }) => [this.nameOf(f), this.bareName(x.way), this.long(x.long), this.at(this.limit(x.way)), this.high(low), this.high(high), n(count)]),
+      }] : []),
       ...(lost.length ? [{
         mark: u('세우지 못하는 면'), count: all(lost.length), heads: [u('까닭'), u('길이') + m, u('꼭대기') + m, u('딛는 데') + m, u('맞은편까지') + m, u('자리')],
         rows: lost.map((l) => [this.lostName(l), this.long(l.long), this.high(l.top), this.high(l.z), l.room === undefined ? '' : this.at(l.room), l.ends.map((p) => this.spot(p)).join(' – ')]),
@@ -193,6 +224,23 @@ export class ScafBoard {
         ],
       },
     ];
+  }
+  private bareName(way: ScafBare['way']): string {
+    return way === 'top' ? uiText('맨 위 단까지') : way === 'rise' ? uiText('위아래 묶음의 사이') : uiText('옆 묶음과의 사이');
+  }
+  private leftOf(f: ScafFace): number | undefined {
+    return this.runs(f).reduce<number | undefined>((m, r) => (r.left === undefined ? m : Math.max(m ?? 0, r.left)), undefined);
+  }
+  /** 넣은 간격보다 크게 빈 데: 면마다 같은 높이와 길이로 빈 기둥들을 한 줄로, 옆으로 빈 것은 높이를 잇는다 */
+  private bares(): { f: ScafFace; x: ScafBare; low: number; high: number; count: number }[] {
+    const out = new Map<string, { f: ScafFace; x: ScafBare; low: number; high: number; count: number }>();
+    for (const f of this.faces) for (const [i, r] of this.runs(f).entries()) for (const x of r.bare) {
+      const key = [f.no, x.way, this.long(x.long), ...(x.way === 'side' ? [i, x.frame, x.to] : [this.high(x.low), this.high(x.high)])].join();
+      const was = out.get(key);
+      if (was) (was.count++, (was.low = Math.min(was.low, x.low)), (was.high = Math.max(was.high, x.high)));
+      else out.set(key, { f, x, low: x.low, high: x.high, count: 1 });
+    }
+    return [...out.values()];
   }
   private farOf(x: ScafAway): string {
     return x.far === undefined ? uiText(`${this.at(3)} ${this.unit.long} 안에 벽이 없음`) : this.at(x.far);
@@ -220,7 +268,7 @@ export class ScafBoard {
     const lost = found.lost.filter((x) => Math.abs(x.z - l.z) < 0.05);
     const [x0, y0, x1, y1] = boxOf([...l.rings.flat(2), ...runs.flatMap((r) => r.frames.flatMap((f) => [...f.inner, ...f.outer]))]);
     const pad = 4 * t;
-    const legend = [uiText('기둥'), ...(runs.some((r) => r.ties.length) ? [uiText('묶음')] : []), ...(lost.length ? [uiText('세우지 못하는 면')] : [])];
+    const legend = [uiText('비계의 기둥'), ...(runs.some((r) => r.ties.length) ? [uiText('벽에 묶는 자리')] : []), ...(lost.length ? [uiText('세우지 못하는 면')] : [])];
     return {
       wide: Math.max(x1 - x0 + 2 * pad, (3.4 + legend.reduce((m, s) => Math.max(m, pen.wide(s)), 0)) * t), high: y1 - y0 + 2 * pad, below: (1.7 * legend.length + 0.4) * t, over: 0,
       draw: (sheet, x, base, room): void => {
@@ -262,8 +310,8 @@ export class ScafBoard {
         }
         legend.forEach((text, i) => {
           const y = base - (1.1 + 1.7 * i) * t;
-          if (text === uiText('기둥')) rows.lines.push(square([x + 1.1 * t, y], 0.12 * t));
-          else if (text === uiText('묶음')) rows.lines.push({ points: [x + 0.4 * t, y, x + 1.8 * t, y], closed: false });
+          if (text === uiText('비계의 기둥')) rows.lines.push(square([x + 1.1 * t, y], 0.12 * t));
+          else if (text === uiText('벽에 묶는 자리')) rows.lines.push({ points: [x + 0.4 * t, y, x + 1.8 * t, y], closed: false });
           else bold.lines.push(...[0.16 * t, -0.16 * t].map((o) => ({ points: [x, y + o, x + 2.2 * t, y + o], closed: false })));
           rows.texts.push({ text, x: x + 3 * t + (pen.wide(text) * t) / 2, y, height: t, width: pen.wide(text) * t, left: true });
         });
@@ -283,8 +331,10 @@ export class ScafBoard {
     const top = runs.reduce((m, r) => Math.max(m, ...r.bays.map((b) => r.datum + b.k1 * lift)), -Infinity);
     const gaps = found.gaps.filter((g) => found.faces[g.face] === f);
     const side = 5 * t;
+    const bare = runs.some((r) => r.bare.length);
+    const words = uiText('꺾은선: 넣은 간격보다 크게 빈 데');
     return {
-      wide: wide + 2 * side, high: top - low + 1.6 * t, below: 2.4 * t, over: 0,
+      wide: Math.max(wide + 2 * side, bare ? (pen.wide(words) + 3.4) * t : 0), high: top - low + 1.6 * t, below: (bare ? 4.1 : 2.4) * t, over: 0,
       draw: (sheet, x, base, room): void => {
         const thin: Sign = { id, layer: 'IfcBuildingElementProxy', lines: [], texts: [] };
         const wall: Sign = { id, layer: LAYER, lines: [], texts: [] };
@@ -308,6 +358,11 @@ export class ScafBoard {
             if (next && Math.abs(next.top - b.top) > 1e-3) line(wall, b.to, b.top, b.to, next.top);
           });
           for (const q of r.ties) this.mark(thin, q, left + r.frames[q.frame]!.at, y(q.at[2]), 0.28 * t);
+          // 넣은 간격보다 크게 빈 데는 꺾은선으로: 색이 아니라 꼴로 갈린다
+          for (const b of r.bare) {
+            const [p, q] = [r.frames[b.frame]!.at, r.frames[b.to]!.at].map((v, i) => left + (i && b.way === 'side' && v <= r.frames[b.frame]!.at ? r.run.long : v)) as [number, number];
+            bold.lines.push({ points: zigzag([p, y(b.low)], [b.way === 'side' ? q : p, y(b.high)], 0.24 * t), closed: false });
+          }
           for (const g of gaps.filter((v) => found.runs[v.run] === r)) {
             const ends = g.ends.map((p) => this.along(r, p)).sort((a, b) => a - b) as [number, number];
             const up = g.z + 2.1;
@@ -315,6 +370,11 @@ export class ScafBoard {
           }
           text(thin, `${this.long(r.run.long)} ${this.unit.long} (${fmtCount(r.bays.length)} × ${this.at(r.run.long / r.bays.length)})`, left + r.run.long / 2, base - 1 * t);
           left += r.run.long + SPACE;
+        }
+        if (bare) {
+          const [cx, cy] = [x + room / 2 - (pen.wide(words) * t) / 2, base - 2.7 * t];
+          bold.lines.push({ points: zigzag([cx - 1.4 * t, cy], [cx + 0.6 * t, cy], 0.24 * t), closed: false });
+          text(thin, words, x + room / 2 + 1.2 * t, cy);
         }
         const from = x + (room - wide) / 2;
         for (const v of [low, runs.reduce((m, r) => Math.max(m, ...r.bays.map((b) => b.top)), -Infinity), top]) ((s) => thin.texts.some((q) => Math.abs(q.y - y(v)) < 1.1 * t && q.x < from) || thin.texts.push({ text: s, x: from - 0.6 * t - (pen.wide(s) * t) / 2, y: y(v), height: t, width: pen.wide(s) * t }))(this.high(v));
@@ -355,14 +415,15 @@ export class ScafBoard {
     const none = (k: number): null[] => new Array<null>(k).fill(null);
     const sums = (s: ScafSum): (number | null)[] => [len(s.outer), len(s.inner), sq(s.area), s.posts, len(s.postLong), s.ledgers, len(s.ledgerLong), s.transoms, s.planks, sq(s.plankArea), s.ties];
     return [
-      [u('구분'), u('면'), u('칸'), u('딛는 데'), u('밑') + m, u('꼭대기') + m, u('올라갈 높이') + m, u('단의 수'), u('바깥 줄의 길이') + m, u('안쪽 줄의 길이') + m, u('비계의 넓이') + a, u('기둥의 수'), u('기둥의 길이') + m, u('띠장의 수'), u('띠장의 길이') + m, u('장선의 수'), u('발판을 까는 칸'), u('발판의 넓이') + a, u('묶음의 수'), u('비고'), `X${m}`, `Y${m}`, `Z${m}`],
-      ...this.faces.map((f): (string | number | null)[] => [u('면'), f.no, null, this.base(found.levels[f.level]!), z(f.low), z(f.top), null, this.lifts(f), ...sums(f.sum), this.remarks(f).join(' · '), ...at(f.at, f.low)]),
-      [u('합계'), ...none(7), ...sums(found.sum), ...none(4)],
-      ...this.faces.flatMap((f) => this.runs(f).flatMap((r) => r.bays.map((b, i): (string | number | null)[] => [u('칸'), f.no, i + 1, null, z(b.low), z(b.top), z(b.need), b.k1 - b.k0, len(b.outer), len(b.inner), sq(b.outer * (b.need - b.low)), ...none(8), null, ...at(r.frames[i]!.outer, b.low)]))),
-      ...this.faces.flatMap((f) => this.runs(f).flatMap((r) => r.ties.map((q): (string | number | null)[] => [u('묶음'), f.no, q.frame + 1, ...none(16), q.kind === 'wall' ? u('벽') : q.kind === 'pane' ? u('창 · 문 · 유리벽에 걸림') : u('닿는 벽이 없음'), ...at([q.at[0], q.at[1]], q.at[2])]))),
-      ...found.lost.map((l): (string | number | null)[] => [u('세우지 못하는 면'), ...none(3), z(l.z), z(l.top), null, null, len(l.long), ...none(10), this.lostName(l), ...at(l.ends[0], l.z)]),
-      ...this.live(found.gaps).map((g): (string | number | null)[] => [u('비울 데'), found.faces[g.face]!.no, null, null, z(g.z), null, null, null, len(g.wide), ...none(10), this.gapName(g), ...at(g.ends[0], g.z)]),
-      ...this.live(found.aways).map((x): (string | number | null)[] => [u('벽에서 멀어진 데'), found.faces[x.face]!.no, null, x.floor.name, null, null, null, null, len(x.long), ...none(10), [this.farOf(x), x.by === undefined ? '' : this.who(x.by)].filter(Boolean).join(' · '), ...none(3)]),
+      [u('구분'), u('면'), u('칸'), u('딛는 데'), u('밑') + m, u('꼭대기') + m, u('올라갈 높이') + m, u('비계의 단 수'), u('바깥 줄의 길이') + m, u('안쪽 줄의 길이') + m, u('비계의 넓이') + a, u('기둥의 수'), u('기둥의 길이') + m, u('띠장의 수'), u('띠장의 길이') + m, u('장선의 수'), u('발판을 까는 칸'), u('발판의 넓이') + a, u('묶음의 수'), u('맨 위에 묶이지 않고 남는 높이') + m, u('비고'), `X${m}`, `Y${m}`, `Z${m}`],
+      ...this.faces.map((f): (string | number | null)[] => [u('면'), f.no, null, this.base(found.levels[f.level]!), z(f.low), z(f.top), null, this.lifts(f), ...sums(f.sum), len(this.leftOf(f)), this.remarks(f).join(' · '), ...at(f.at, f.low)]),
+      [u('합계'), ...none(7), ...sums(found.sum), ...none(5)],
+      ...this.faces.flatMap((f) => this.runs(f).flatMap((r) => r.bays.map((b, i): (string | number | null)[] => [u('칸'), f.no, i + 1, null, z(b.low), z(b.top), z(b.need), b.k1 - b.k0, len(b.outer), len(b.inner), sq(b.outer * (b.need - b.low)), ...none(9), null, ...at(r.frames[i]!.outer, b.low)]))),
+      ...this.faces.flatMap((f) => this.runs(f).flatMap((r) => r.ties.map((q): (string | number | null)[] => [u('벽에 묶는 자리'), f.no, q.frame + 1, ...none(17), q.kind === 'wall' ? u('벽') : q.kind === 'pane' ? u('창 · 문 · 유리벽에 걸림') : u('닿는 벽이 없음'), ...at([q.at[0], q.at[1]], q.at[2])]))),
+      ...this.faces.flatMap((f) => this.runs(f).flatMap((r) => r.bare.map((b): (string | number | null)[] => [u('넣은 간격보다 크게 빈 데'), f.no, b.frame + 1, null, z(b.low), z(b.high), ...none(13), b.way === 'top' ? len(b.long) : null, `${this.bareName(b.way)} ${this.long(b.long)} ${unit.long} · ${u('넣은 간격')} ${this.at(this.limit(b.way))} ${unit.long}`, ...at(r.frames[b.frame]!.inner, b.low)]))),
+      ...found.lost.map((l): (string | number | null)[] => [u('세우지 못하는 면'), ...none(3), z(l.z), z(l.top), null, null, len(l.long), ...none(11), this.lostName(l), ...at(l.ends[0], l.z)]),
+      ...this.live(found.gaps).map((g): (string | number | null)[] => [u('비울 데'), found.faces[g.face]!.no, null, null, z(g.z), null, null, null, len(g.wide), ...none(11), this.gapName(g), ...at(g.ends[0], g.z)]),
+      ...this.live(found.aways).map((x): (string | number | null)[] => [u('벽에서 멀어진 데'), found.faces[x.face]!.no, null, x.floor.name, null, null, null, null, len(x.long), ...none(11), [this.farOf(x), x.by === undefined ? '' : this.who(x.by)].filter(Boolean).join(' · '), ...none(3)]),
     ];
   }
   /** 기둥이 땅에 닿는 높이: 밑의 단이 땅에 묻힌 데는 땅까지만 그린다 */
