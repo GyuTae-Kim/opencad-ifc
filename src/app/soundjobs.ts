@@ -186,6 +186,9 @@ export async function soundSite(host: CutHost, stopped: () => boolean, counted: 
   const solids = site.solids.map((s): FireSolid => (s.kind === 'wall' ? { ...s, line: true, text: '60', min: 60 } : s));
   const slits = await pacer(() => !stopped())(gaugeFire({ rooms: known.map(({ room, ...r }) => ({ id: room.id, ...r, name: `${room.id}` })), solids, holes: [] }));
   if (!slits || stopped()) return null;
+  /** 세로 틈이 트인 높이의 처음과 끝 */
+  const spans = new Map<SoundGap, P2>();
+  const slit = (to: SoundGap[], gap: SoundGap, z: P2): void => void (to.push(gap), spans.set(gap, z));
   for (const x of slits.breaches) {
     if (x.kind !== 'gap' && x.kind !== 'open') continue;
     const [i, j] = [x.a, x.b].map((k) => at.get(known[k]!.room.id)!) as [number, number];
@@ -194,7 +197,8 @@ export async function soundSite(host: CutHost, stopped: () => boolean, counted: 
     const [p, q] = [known[x.a]!, known[x.b]!];
     const h = Math.max(0, Math.min(p.hi, q.hi) - Math.max(p.lo, q.lo));
     const w = x.gap ?? 0;
-    own.gaps.push({ kind: x.kind === 'open' ? 'open' : x.hollow ? 'hollow' : 'slit', at: x.at, line: x.line, w, h, area: w * h, ids: [] });
+    const low = Math.max(p.lo, q.lo);
+    slit(own.gaps, { kind: x.kind === 'open' ? 'open' : x.hollow ? 'hollow' : 'slit', at: x.at, line: x.line, w, h, area: w * h, ids: [] }, [low, low + h]);
   }
 
   // ───────── 천장보다 높은 데와 관 ─────────
@@ -218,7 +222,7 @@ export async function soundSite(host: CutHost, stopped: () => boolean, counted: 
     const strips = way === 'side' ? stripsOf(places) : [];
     /** 구멍들: 두른 네모와 거기 든 관 */
     const thin = (v: LossVoid): boolean => way === 'side' && v.w < NARROW && v.h > 1;
-    for (const v of voids) if (thin(v)) own.gaps.push({ kind: 'slit', at: v.at, line: v.line, w: v.w, h: v.h, area: v.area, ids: [] });
+    for (const v of voids) if (thin(v)) slit(own.gaps, { kind: 'slit', at: v.at, line: v.line, w: v.w, h: v.h, area: v.area, ids: [] }, [v.at[2] - v.h / 2, v.at[2] + v.h / 2]);
     const holes = voids.filter((v) => !thin(v)).map((v) => ({ ...v, z: [v.at[2] - v.h / 2, v.at[2] + v.h / 2] as P2, pipes: [] as typeof passes }));
     let roof = hi;
     if (strips.length) {
@@ -230,9 +234,9 @@ export async function soundSite(host: CutHost, stopped: () => boolean, counted: 
       for (const g of up.gaps) {
         const w = Math.hypot(g.line[1][0] - g.line[0][0], g.line[1][1] - g.line[0][1]);
         const mid: V3 = [(g.line[0][0] + g.line[1][0]) / 2, (g.line[0][1] + g.line[1][1]) / 2, (g.z[0] + g.z[1]) / 2];
-        // 벽 끝의 좁은 틈은 천장 속으로 이어진 것이다. 벽이 아예 없는 데의 위는 따로 말하지 않는다
-        const slit = w < NARROW ? own.gaps.find((x) => x.kind === 'slit' && away(mid, x.line) < 0.3) : undefined;
-        if (slit) (slit.area! += g.area), (slit.h! += g.high);
+        // 벽 끝의 좁은 틈은 천장 속으로 이어진 것이다. 벽이 아예 없는 데의 위는 따로 말하지 않는다. 사이에 벽이 막고 있으면 다른 틈이다(128차)
+        const below = w < NARROW ? own.gaps.find((x) => x.kind === 'slit' && away(mid, x.line) < 0.3 && ((z) => !!z && z[1] > g.z[0] - 0.05 && z[0] < g.z[1] + 0.05)(spans.get(x))) : undefined;
+        if (below) (below.area! += g.area), (below.h! += g.high), spans.set(below, ((z) => [Math.min(z[0], g.z[0]), Math.max(z[1], g.z[1])] as P2)(spans.get(below)!));
         else if (g.top && voids.some((v) => v.w > WIDE && v.h > TALL && away(mid, v.line) < 0.15 && w < v.w + 0.02)) continue;
         else if (g.top) own.gaps.push({ kind: w < NARROW && strips.every((x) => Math.hypot(x.to[0] - x.from[0], x.to[1] - x.from[1]) > w + 0.05) ? 'slit' : 'short', at: mid, line: g.line, w, h: g.high, area: g.area, ids: [] });
         else holes.push({ at: mid, w, h: g.z[1] - g.z[0], area: g.area, line: g.line, z: g.z, pipes: [] });

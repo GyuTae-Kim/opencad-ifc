@@ -32,6 +32,7 @@ const rows = (): string[] => [...document.querySelectorAll('.sheet-dlg .walk-row
 const note = (): string => dialog().querySelector('[role="status"].note')!.textContent!;
 const field = (label: string): HTMLInputElement | HTMLTextAreaElement => [...dialog().querySelectorAll<HTMLElement>('label.field')].find((l) => l.querySelector('span')!.textContent === label)!.querySelector<HTMLInputElement | HTMLTextAreaElement>('input, textarea')!;
 const enter = (label: string, v: string): void => ((el) => ((el.value = v), void el.dispatchEvent(new Event('change'))))(field(label));
+const closeDialog = (): void => dialog()?.querySelector<HTMLButtonElement>('.dlg-x')!.click();
 const button = (label: string): HTMLButtonElement => [...dialog().querySelectorAll('button')].find((b) => b.textContent === label)!;
 const open = (): void => {
   closeMenu();
@@ -77,4 +78,39 @@ it('값을 넣으면 들 수 있는 수와 못 드는 것을 말하고, 이슈�
   await until(() => rows().length === 1);
   button('고른 것의 자리를 줄로 더하기').click();
   expect(field('크레인 (m)').value.split('\n').at(-1)).toMatch(/^크레인 3 \| (14 \| 0\.2 \| 2\.4|3\.2 \| 0\.2 \| 0) \| 붐 30$/);
+});
+
+it('붐의 치수와 차례를 넣으면 막힌 길을, 놓을 수 있는 데를 넣으면 찾은 자리를 말하고 크레인의 줄로 더한다', async () => {
+  closeDialog();
+  (app as unknown as { select(ids: number[]): void }).select([]);
+  open();
+  await until(() => rows().length === 1);
+  enter('크레인 (m)', 'A | 0 | 0 | 0 | 붐 30');
+  enter('붐의 치수 (m)', '붐 30 | 24 | 2 | 0');
+  expect(note()).toBe('붐의 치수 (m) · 읽지 못한 줄 1: 칸의 수가 맞지 않습니다');
+  enter('붐의 치수 (m)', '붐 30 | 24 | 2 | 0 | 1');
+  await until(() => told().includes('붐이 이미 선 것에 닿는지는 보지 않았습니다. 비어 있는 것: 붐에서 둘 여유, 서는 차례'));
+  enter('붐과 매단 부재에서 둘 여유 (m)', '30');
+  enter('서는 차례', '* | 기둥\n* | 보');
+  // 30 m는 어디에서도 비지 않는다: 보를 들 때 이미 선 기둥에 모자란다(기둥은 먼저라 아무것도 없다)
+  enter('정격 표 (m, t)', '[붐 30 | 2]\n5 | 20\n20 | 9');
+  await until(() => told().includes('그 가운데 1개는 무게는 되지만 도는 길이 막혔습니다.'));
+  expect(rows()).toEqual([expect.stringMatching(/긴 보 \| ▽ 길이 막힘 \| .*붐에서 여유가 모자란 것: 기둥 · /)]);
+  enter('붐과 매단 부재에서 둘 여유 (m)', '0.5');
+  await until(() => told().includes('들 수 있는 것은 2개입니다.'));
+  button('찾은 자리를 크레인의 줄로 더하기').click();
+  expect(note()).toBe('먼저 놓을 수 있는 데를 넣고 자리 찾기를 켜세요.');
+  button('고른 것의 둘레를 줄로 더하기').click();
+  expect(note()).toBe('모형에서 대지나 포장처럼 넓은 것 하나를 고른 뒤 이 창을 여세요.');
+  enter('차지하는 크기 (m)', 'A | 7 | 6 | 4');
+  enter('놓을 수 있는 데 (m)', '앞 | 0 | -4 | -20 | 20 | -4');
+  const seek = [...dialog().querySelectorAll('label.inline')].find((l) => l.textContent === '넣은 데에서 모두 들 수 있는 자리 찾기')!.querySelector('input')!;
+  seek.click();
+  await until(() => told().includes('들 것 2개를 모두 들 수 있는 자리입니다.'));
+  expect(told()).toContain('A: 놓을 데의 밖');
+  button('찾은 자리를 크레인의 줄로 더하기').click();
+  expect([field('크레인 (m)').value.split('\n')[1], field('차지하는 크기 (m)').value.split('\n')[1]]).toEqual([expect.stringMatching(/^A 찾은 자리 \| -?[\d.]+ \| -[\d.]+ \| 0 \| 붐 30$/), 'A 찾은 자리 | 7 | 6 | 4']);
+  await until(() => JSON.parse(localStorage.getItem('opencad-ifc.lifts')!).cranes.length === 2);
+  button('찾은 자리를 크레인의 줄로 더하기').click();
+  expect(note()).toBe('더할 자리가 없거나 이미 더했습니다.');
 });
