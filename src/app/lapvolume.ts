@@ -302,7 +302,8 @@ export function* lapVolumes(n: number, boxes: Float64Array, body: (i: number) =>
     for (const r of homes) if (r > -2) inRow(r, 0, 1);
     if (homes.has(-2)) across.pairs++;
   }
-  if (taken) for (const [key, to] of given) for (const [by, r] of to) if (!thinRoom(r)) taken({ m: Math.floor(key / WIDE), s: key % WIDE, by, volume: r.vol });
+  // 똑같은 자리의 면들을 요소마다 밀어 생긴 얇은 막만 뺀다. 평균 두께로 맞닿음을 가르면(thinRoom) 넓게 맞닿은 데의 겉넓이 때문에 다른 데에서 정말 겹친 자리까지 버린다(130차: 바닥판의 구멍 속에서 두 벽에 걸친 몰탈)
+  if (taken) for (const [key, to] of given) for (const [by, r] of to) if (r.vol > 2 * NUDGE * r.skin) taken({ m: Math.floor(key / WIDE), s: key % WIDE, by, volume: r.vol });
   across.volume = volume[0] + volume[1] + volume[2] - loose.volume;
   for (const x of rows.values()) across.volume -= x.volume;
   return { volume: volume.map((v) => Math.max(0, v)) as V3, pairs: count, count: total, rows, across, loose };

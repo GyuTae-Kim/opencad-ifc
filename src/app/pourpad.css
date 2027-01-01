@@ -1,0 +1,43 @@
+/* 구획을 나눌 선을 긋는 평면(130차 — pourpad.ts) */
+.sheet-dlg .pour-plan {
+  display: block;
+  width: 100%;
+  max-height: 52vh;
+  margin: 6px 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--text);
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+.sheet-dlg .pour-plan path {
+  fill: none;
+  stroke: currentColor;
+}
+.sheet-dlg .pour-plan .rim {
+  fill: currentColor;
+  fill-opacity: 0.06;
+  fill-rule: evenodd;
+}
+.sheet-dlg .pour-plan .post {
+  fill: currentColor;
+  fill-opacity: 0.55;
+  stroke: none;
+}
+.sheet-dlg .pour-plan .seam {
+  stroke-dasharray: 2 1.2;
+}
+.sheet-dlg .pour-plan .new,
+.sheet-dlg .pour-plan .mark {
+  stroke: var(--danger);
+}
+.sheet-dlg .pour-plan circle.new {
+  fill: var(--danger);
+  stroke: none;
+}
+.sheet-dlg .pour-plan text {
+  fill: currentColor;
+  dominant-baseline: middle;
+  pointer-events: none;
+}

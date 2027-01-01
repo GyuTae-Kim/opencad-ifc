@@ -11,6 +11,7 @@
  * - 보온은 덮은 관과 함께 잰다. 관계로 적히지 않은 보온은 관을 고르게 둘러싼 덮개(IfcCovering)를 찾는다
  * - 그려진 행거: 이름이나 형식에 넣은 말이 든 요소가 관의 겉에서 20 mm 안에 닿고 축을 가로지르면 그 관의 것이다: 나란히 지나는 곁의 관을 받친 것은 아니다. 어느 관의 것이면 막는 것으로 보지 않는다
  * - 한 달대에 묶은 것(127차 — hangtie.ts): 모두 함께 지나는 데에는 가로대의 행거만 두고, 묶인 줄마다 그것을 이미 선 행거로 보아 앞뒤를 채운다. 그래서 줄마다 제 간격을 넘지 않는지는 묶지 않은 것과 같은 셈이 본다
+ * - 무게(130차 — hangload.ts): 이음쇠와 밸브가 든 자리를 이음과 줄에 함께 적어 둔다
  * - 결정(2027-01-01): 1° · 10 mm · 20 mm · 45°, 1 mm보다 좁은 틈은 달 데로 보지 않는 것은 스스로 정했다
  * - 일의 양: 설비를 읽는 일과, 관마다 그 위에 걸친 것의 세모의 수
  */
@@ -22,6 +23,7 @@ import { contactsOf, JOIN, steepOf } from './draingauge';
 import { pacer } from './dxf';
 import { DRAWN, type HangKind, type HangRow, type HangSet, ROOM, rowFor } from './hangbook';
 import { type HangPart, type HangVoid, placeHangs, type Stretch } from './hanggauge';
+import { type HangLoad, loadsOn, type LoadsOn } from './hangload';
 import { type HangAsk, type HangBody, type HangRod, HangTop, type HangWhy, type V3 } from './hangtop';
 import { barred, both, clip, moved, tieParts, type TieMiss, type TieSeed, tiesOf, toLine, toTie } from './hangtie';
 import type { JoineryFloor } from './joinery';
@@ -76,11 +78,25 @@ export interface HangJoint {
   arms: { line: number; end: 0 | 1 }[];
   /** 곧게 지나는 줄 */
   mains: number[];
+  /** mains마다 이 이음이 든 자리 */
+  spots: number[];
+  /** 옆구리에 바로 붙은 가지다: 이음쇠가 없다 */
+  tap?: true;
+}
+/** 줄이나 이음에 든 이음쇠와 밸브(130차). gap이면 앞뒤 토막 사이, 아니면 줄의 끝이나 이음이다 */
+export interface HangExtra {
+  id: ExpressId;
+  words: string;
+  line?: number;
+  t?: number;
+  gap?: readonly [number, number];
+  joint?: number;
 }
 export interface HangSite {
   runs: HangRun[];
   lines: HangLine[];
   joints: HangJoint[];
+  extras: HangExtra[];
   around: Surround;
   facts: ReadonlyMap<ExpressId, StandFact>;
   rooms: readonly RoomIn[];
@@ -112,6 +128,8 @@ export interface HangOne {
   far?: true;
   /** 여러 줄을 함께 받친 행거의 묶음(127차 — found.ties의 차례). 수는 묶음에서 한 번만 센다 */
   tie?: number;
+  /** 받는 무게(130차 — 무게를 넣었을 때). 묶은 것은 묶음의 행거에만 있다 */
+  load?: HangLoad;
 }
 /** 한 달대에 묶은 줄들(127차) */
 export interface HangTied extends TieSeed {
@@ -150,6 +168,8 @@ export interface HangsFound {
   /** 한 달대에 묶은 것들과, 적었으나 묶지 못한 것 */
   ties: HangTied[];
   untied: TieMiss[];
+  /** 무게를 넣었을 때(130차) */
+  loads?: LoadsOn;
 }
 const STRAIGHT = 0.9998;
 const ASIDE = 0.01;
@@ -255,14 +275,16 @@ function* fitted(read: ServicesRead, around: Surround, facts: ReadonlyMap<Expres
     const ahead = dot(d, u);
     return dot(u, v) < 0 - STRAIGHT && ahead >= 0 - JOIN && Math.hypot(...sub(d, along([0, 0, 0], u, ahead))) <= ASIDE ? dot(u, v) : 1;
   };
-  const hubs: { ends: number[]; bare: boolean }[] = [
-    ...known.map((j) => ({ ends: j.ends.map((e) => seat.get(e.id)! * 2 + e.end), bare: !j.ids.length })),
+  const hubs: { ends: number[]; bare: boolean; ids?: readonly ExpressId[] }[] = [
+    ...known.map((j) => ({ ends: j.ends.map((e) => seat.get(e.id)! * 2 + e.end), bare: !j.ids.length, ids: j.ids })),
     ...contacts.filter((c) => c.b[1] === 0 || c.b[1] === 1).map(({ a, b }) => ({ ends: [a[0] * 2 + a[1], b[0] * 2 + b[1]], bare: true })),
   ];
   const mate = new Map<number, { to: number; bare: boolean }>();
   const taken = new Set<number>();
-  const loose: { ends: number[]; through: number[] }[] = [];
-  for (const { ends, bare: no } of hubs) {
+  const loose: { ends: number[]; through: number[]; ids: readonly ExpressId[] }[] = [];
+  /** 이음쇠와 밸브: 곧게 지나는 관의 끝(through)이나, 이어진 것이 하나뿐인 끝(lone) */
+  const inlay: { ids: readonly ExpressId[]; through?: number; lone?: number }[] = [];
+  for (const { ends, bare: no, ids = [] } of hubs) {
     const mine = ends.filter((k) => !taken.has(k));
     for (const k of mine) taken.add(k);
     const pairs = mine.flatMap((a, i) => mine.slice(i + 1).flatMap((b) => ((v) => (v < 0 && a >> 1 !== b >> 1 ? [{ a, b, v }] : []))(inLine(a, b)))).sort((x, y) => x.v - y.v);
@@ -276,7 +298,9 @@ function* fitted(read: ServicesRead, around: Surround, facts: ReadonlyMap<Expres
       through.push(a);
     }
     const rest = mine.filter((k) => !used.has(k));
-    if (rest.length && rest.length + through.length > 1) loose.push({ ends: rest, through });
+    if (ids.length && through.length) inlay.push({ ids, through: through[0]! });
+    else if (ids.length && rest.length === 1) inlay.push({ ids, lone: rest[0]! });
+    if (rest.length && rest.length + through.length > 1) loose.push({ ends: rest, through, ids: through.length ? [] : ids });
   }
   // ───────── 줄 ─────────
   const lines: HangLine[] = [];
@@ -299,8 +323,9 @@ function* fitted(read: ServicesRead, around: Surround, facts: ReadonlyMap<Expres
   }
   const joints: HangJoint[] = [];
   /** 끝들이 만나는 가운데: 본관이 있으면 그 축에서, 없으면 축들에 가장 가까운 점 */
-  const join = (ends: readonly number[], through: readonly { run: number; line: number }[]): void => {
-    const n = joints.push({ arms: [], mains: [...new Set(through.map((x) => x.line))] }) - 1;
+  const join = (ends: readonly number[], through: readonly { run: number; line: number; t: number }[], tap = false): number => {
+    const own = through.filter((x, i) => through.findIndex((y) => y.line === x.line) === i);
+    const n = joints.push({ arms: [], mains: own.map((x) => x.line), spots: own.map((x) => x.t), ...(tap ? { tap: true as const } : {}) }) - 1;
     const pts = ends.map(endAt);
     const mid = pts.reduce<V3>((s, p) => [s[0] + p[0] / pts.length, s[1] + p[1] / pts.length, s[2] + p[2] / pts.length], [0, 0, 0]);
     for (const k of ends) {
@@ -320,8 +345,20 @@ function* fitted(read: ServicesRead, around: Surround, facts: ReadonlyMap<Expres
       joints[n]!.arms.push({ line, end });
       lines[line]!.ends[end] = { joint: n, arm };
     }
+    return n;
   };
-  for (const { ends, through } of loose) join(ends, through.map((k) => ({ run: k >> 1, line: spot.get(k >> 1)!.line })));
+  /** 관의 끝 k가 줄의 어디인지 */
+  const along1 = (k: number): number => ((p) => ((k & 1) === 1 !== p.flip ? p.to : p.from))(((s) => lines[s.line]!.pieces[s.piece]!)(spot.get(k >> 1)!));
+  const gapAt = (k: number): readonly [number, number] => ((a, b) => (a <= b ? [a, b] as const : [b, a] as const))(along1(k), along1(mate.get(k)!.to));
+  const extras: HangExtra[] = [];
+  const ones = new Map(list.map((o) => [o.id, o]));
+  const wordsOf = (id: ExpressId): string => ((o) => [around.whom(id).name, ...(o ? [o.fact.type, o.fact.pre, o.fact.cls, ...o.fact.materials] : [])].join(' '))(ones.get(id));
+  for (const { ends, through, ids } of loose) ((joint) => ids.forEach((id) => extras.push({ id, words: wordsOf(id), joint })))(join(ends, through.map((k) => ({ run: k >> 1, line: spot.get(k >> 1)!.line, t: ((g) => (g[0] + g[1]) / 2)(gapAt(k)) }))));
+  for (const { ids, through, lone } of inlay) {
+    const k = (through ?? lone)!;
+    const at = through === undefined ? { t: along1(k) } : ((gap) => ({ t: (gap[0] + gap[1]) / 2, gap }))(gapAt(k));
+    for (const id of ids) extras.push({ id, words: wordsOf(id), line: spot.get(k >> 1)!.line, ...at });
+  }
   for (const { a, b } of contacts) {
     if (b[1] === 0 || b[1] === 1) continue;
     const [k, run] = [a[0] * 2 + a[1], b[0]];
@@ -331,10 +368,10 @@ function* fitted(read: ServicesRead, around: Surround, facts: ReadonlyMap<Expres
     lines[line]!.taps.push({ t: p.flip ? p.to - s : p.from + s, half: runs[a[0]]!.size / 2 });
     if (taken.has(k)) continue;
     taken.add(k);
-    join([k], [{ run, line }]);
+    join([k], [{ run, line, t: p.flip ? p.to - s : p.from + s }], true);
   }
   return {
-    runs, lines, joints, around, facts, rooms, bare, files, seen: { key: '', tops: new Map() }, plans: new Map(),
+    runs, lines, joints, extras, around, facts, rooms, bare, files, seen: { key: '', tops: new Map() }, plans: new Map(),
     mute: list.filter((o) => isRun(o) && !seat.has(o.id)).map((o) => ({ id: o.id, floor: around.floorOf(o.id), bent: !!o.shape?.bent })),
   };
 }
@@ -575,6 +612,7 @@ export function* hangsOf(site: HangSite, set: HangSet): Paced<HangsFound> {
       gaps: plan.voids.map((v): HangGap => ({ ...v, by: [...new Map(shut.filter((x) => x.to > v.from && x.from < v.to).sort((a, b) => b.to - b.from - a.to + a.from).map((x) => [`${x.why} ${x.id}`, { why: x.why, id: x.id }])).values()] })),
     });
   }
+  if (set.loads?.length) out.loads = loadsOn(out);
   return out;
 }
 

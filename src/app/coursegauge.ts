@@ -228,32 +228,41 @@ export function framesOn(segs: Segs, { holes, zones }: Pick<Face, 'holes' | 'zon
   const runs = runsOf(segs);
   if (!runs.length) return { studs, runner: 0 };
   /** 자리 하나를 높이마다. 가에서 기울면 긴 쪽까지 */
-  const stand = (at: number, kind: StudKind): void => {
+  const stand = (at: number, kind: StudKind, last = false): void => {
     // 간격의 것이 개구부의 옆선에 걸치면 개구부 쪽으로 붙인다: 그 위와 아래의 짧은 것이 빠지면 간격보다 벌어진다
     const edge = kind === 'field' ? holes.find((o) => o[0] < at + w - 1e-6 && o[2] > at + 1e-6 && (o[0] > at + 1e-6 || o[2] < at + w - 1e-6) && o[2] - o[0] >= w) : undefined;
     const a = !edge ? at : edge[0] > at ? edge[0] : edge[2] - w;
     const b = a + w;
     if (studs.some((o) => o.a < b - 1e-6 && o.b > a + 1e-6)) return;
-    // 개구부의 옆선에 걸친 자리에는 설 수 없다(이웃한 개구부와의 사이가 좁아 옆의 것이 하나만 선 데)
-    if (holes.some((o) => o[0] < b - 1e-6 && o[2] > a + 1e-6 && (o[0] > a + 1e-6 || o[2] < b - 1e-6))) return;
+    // 개구부의 옆선에 걸친 자리에는 온 길이로 설 수 없다(개구부와 벽의 끝이나 이웃한 개구부의 사이가 스터드보다 좁은 데). 그 개구부의 위와 아래에는 선다(130차: 그것까지 빠뜨려 벽의 끝에 스터드가 없었다)
+    const across = holes.filter((o) => o[0] < b - 1e-6 && o[2] > a + 1e-6 && (o[0] > a + 1e-6 || o[2] < b - 1e-6));
+    // 온 길이로 서는 것들이 먼저다
+    if (across.length && !last) return void tight.push([at, kind]);
     const run = runs.find(([p, q]) => a >= p - 1e-6 && b <= q + 1e-6);
     if (!run) return;
     const [mid, ...sides] = [(a + b) / 2, a + 1e-6, b - 1e-6].map((s) => uprights(segs, s)) as [[number, number][], [number, number][], [number, number][]];
-    for (const [lo, hi] of mid) {
+    const spans = across.reduce<[number, number][]>((l, o) => l.flatMap(([p, q]): [number, number][] => [[p, Math.min(q, o[1])], [Math.max(p, o[3]), q]]).filter(([p, q]) => q - p > SNAP), mid);
+    for (const [lo, hi] of spans) {
       const near = sides.flatMap((l) => l.filter(([p, q]) => p < hi && q > lo));
-      const [bottom, top] = [low([lo, ...near.map((s) => s[0]).filter((v) => lo - v < 2 * w)]), high([hi, ...near.map((s) => s[1]).filter((v) => v - hi < 2 * w)])];
+      const [floor, ceil] = [across.some((o) => Math.abs(o[3] - lo) < 1e-6), across.some((o) => Math.abs(o[1] - hi) < 1e-6)];
+      const [bottom, top] = [floor ? lo : low([lo, ...near.map((s) => s[0]).filter((v) => lo - v < 2 * w)]), ceil ? hi : high([hi, ...near.map((s) => s[1]).filter((v) => v - hi < 2 * w)])];
       // 개구부의 위나 아래에만 선 것은 짧은 것이다
-      const cut = kind === 'field' && holes.some((o) => o[0] < a + 1e-6 && o[2] > b - 1e-6 && (Math.abs(o[3] - lo) < 0.01 || Math.abs(o[1] - hi) < 0.01));
+      const cut = across.length > 0 || (kind === 'field' && holes.some((o) => o[0] < a + 1e-6 && o[2] > b - 1e-6 && (Math.abs(o[3] - lo) < 0.01 || Math.abs(o[1] - hi) < 0.01)));
       if (top - bottom - 2 * plate > 1e-3) studs.push({ a, b, lo: bottom + plate, hi: top - plate, kind: cut ? 'short' : kind });
     }
   };
+  /** 개구부의 옆선에 걸친 자리들: 온 길이로 서는 것들 다음에 그 위와 아래만 */
+  const tight: [at: number, kind: StudKind][] = [];
+  const rest = (): void => tight.splice(0).forEach(([at, kind]) => stand(at, kind, true));
   for (const [p, q] of runs) stand(p, 'end'), stand(q - w, 'end');
   for (const o of holes) stand(o[0] - w, 'jamb'), stand(o[2], 'jamb');
   for (const z of zones) if (z.own === 'all') stand(z.at === 'left' ? z.b : z.at === 'right' ? z.a - w : (z.a + z.b - w) / 2, 'meet');
+  rest();
   const [x0, x1] = [runs[0]![0], runs.at(-1)![1]];
   const lead = off % gap < SNAP || gap - (off % gap) < SNAP ? 0 : off % gap;
   const grid = Array.from({ length: Math.max(0, Math.ceil((x1 - x0 - lead) / gap) - (lead ? 0 : 1)) }, (_, k) => ((at) => (right ? x1 - at : x0 + at))(lead + (lead ? k : k + 1) * gap));
   for (const c of grid) stand(c - w / 2, 'field');
+  rest();
   // 양쪽에서 다 겹쳐 빠지면 사이가 스터드 하나의 폭보다 더 벌어진다: 겹친 것의 곁에 붙여 세운다
   const mid = (s: Stud): number => (s.a + s.b) / 2;
   for (const c of grid) {
@@ -261,7 +270,7 @@ export function framesOn(segs: Segs, { holes, zones }: Pick<Face, 'holes' | 'zon
     const hit = own.find((s) => s.a < c + w / 2 - 1e-6 && s.b > c - w / 2 + 1e-6);
     if (!hit || Math.abs(mid(hit) - c) < 1e-6) continue;
     const [left, next] = [high(own.map(mid).filter((v) => v <= c)), low(own.map(mid).filter((v) => v > c))];
-    if (next - left > gap + w + 1e-6) stand(c < mid(hit) ? hit.a - w : hit.b, 'field');
+    if (next - left > gap + w + 1e-6) stand(c < mid(hit) ? hit.a - w : hit.b, 'field', true);
   }
   let runner = 0;
   for (let i = 0; i + 3 < segs.length; i += 4) ((dx, dz) => Math.abs(dz) <= 2 * Math.abs(dx) && (runner += Math.hypot(dx, dz)))(segs[i + 2]! - segs[i]!, segs[i + 3]! - segs[i + 1]!);

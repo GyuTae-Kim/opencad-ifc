@@ -50,6 +50,13 @@ export interface WeekRow {
   ids: ExpressId[];
 }
 
+/** 콘크리트를 치는 날 하나(130차 — pourjobs.ts): 구획의 이름들과 부피(m³) */
+export interface PourDay {
+  day: string;
+  names: string[];
+  volume: number;
+  trucks?: number;
+}
 export class PlanBoard {
   readonly units: Units;
   readonly weeks: WeekRow[];
@@ -62,7 +69,7 @@ export class PlanBoard {
   private readonly k: number;
   /** 일마다의 달력(104차) */
   private readonly calOf: (t: Task) => Calendar | undefined;
-  constructor(readonly found: PlanFound, private readonly unit: { name: string; toMetre: number }, private readonly ledger: Ledger = {}, private readonly files: readonly string[] = []) {
+  constructor(readonly found: PlanFound, private readonly unit: { name: string; toMetre: number }, private readonly ledger: Ledger = {}, private readonly files: readonly string[] = [], readonly pours: readonly PourDay[] = []) {
     const k = (this.k = this.unit.toMetre > 0 && Number.isFinite(this.unit.toMetre) ? this.unit.toMetre : 1);
     this.units = unitsOf(found.site.bill, k);
     this.calOf = calendarsOf(found.plan);
@@ -175,6 +182,7 @@ export class PlanBoard {
       const line = (name: string, r: Pick<WeekRow, 'built' | 'removed' | 'concrete' | 'mold' | 'cost' | 'sum'>, last: string): string[] => [name, fmtCount(r.built), fmtNum(r.concrete), fmtNum(r.mold), ...(total.removed ? [fmtCount(r.removed)] : []), ...(priced ? [money(r.cost ?? 0, this.cash), r.sum === undefined ? '' : money(r.sum, this.cash)] : []), last];
       table(uiText('주마다의 물량'), uiText(`모두 ${fmtCount(this.weeks.length)}주`), this.weekHeads(), [...this.weeks.map((w) => line(this.weekName(w.day), w, w.tasks)), line(uiText('합계'), total, '')]);
     }
+    if (this.pours.length) table(uiText('콘크리트를 치는 날'), uiText(`모두 ${fmtCount(this.pours.length)}일`), [uiText('날짜'), `${uiText('콘크리트')} (${this.units.volume.symbol})`, uiText('차의 수'), uiText('구획')], this.pours.map((p) => [p.day, fmtNum(this.volume(p.volume)), p.trucks === undefined ? '' : fmtCount(p.trucks), p.names.join(' · ')]));
     for (const x of this.troubles) table(x.title, x.count, x.heads, x.rows.map((r) => r.cells));
     return out;
   }
@@ -299,6 +307,7 @@ export class PlanBoard {
         const sum = (key: 'concrete' | 'mold'): number => ids.reduce((s, id) => s + (found.site.at.get(id)?.[key] ?? 0), 0);
         return [u('일'), t.name, '', day(t.start), day(t.end), u(JOB_WORDS[t.job]), ids.length, t.job === 'build' ? this.volume(sum('concrete')) : null, t.job === 'build' ? this.area(sum('mold')) : null, null, null, null, t.before.map((b) => `${names.get(b.id) ?? b.id} ${PlanBoard.tie(b.tie, b.lag)}`).join(' · '), ...(found.rested ? [flawed.has(t) || t.point ? null : (this.calOf(t)?.works(t.start!, t.end!) ?? null)] : []), ...(named ? [t.cal ?? ''] : [])];
       }),
+      ...this.pours.map((p) => [u('콘크리트를 치는 날'), p.names.join(' · '), '', p.day, p.day, '', p.names.length, this.volume(p.volume), null, null, null, null, p.trucks === undefined ? '' : u(`차 ${fmtCount(p.trucks)}대`)]),
       ...this.troubles.flatMap((x) => x.rows.map((r) => [x.title, r.task?.name ?? r.cells[0]!, r.floor ?? '', day(r.start), day(r.end), '', r.count ?? null, null, null, null, null, null, r.cells.slice(1).join(' · ')])),
     ];
   }

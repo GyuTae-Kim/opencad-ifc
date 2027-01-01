@@ -8,7 +8,8 @@ import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import type { Counted } from './cutjobs';
 import { data, h } from './dom';
 import { fmtCount } from './format';
-import { DRAWN, type HangLack, hangRows, type HangSet, hangText, keepHangs, type LONGS, readHangs, ROOM } from './hangbook';
+import { DRAWN, heftUnit, type HangLack, hangRows, type HangSet, hangText, keepHangs, loadRows, loadText, type LONGS, readHangs, ROOM } from './hangbook';
+import { type LiftBad, weightRows, weightText } from './liftbook';
 import type { HangResult, HangsFound } from './hangjobs';
 import { HangBoard } from './hangsheet';
 import type { V3 } from './hangtop';
@@ -24,7 +25,10 @@ const NONE = '길이와 단면을 잴 수 있는 덕트나 배관이나 전선�
 const GAPS = '가장 먼 간격을 넣지 않아 셈하지 않았습니다. 종류와 크기마다의 간격을 넣어 주세요.';
 const TIPS = '끝과 기기에서 첫 행거까지의 거리를 넣지 않아 셈하지 않았습니다.';
 const MISS = '간격의 줄에 맞는 관이 없어 셈하지 않았습니다. 종류나 이름과 크기를 확인해 주세요.';
-const LACKS: Readonly<Record<HangLack, string>> = { cells: '무엇 | 크기 | 눕힌 관의 간격 | 세운 관의 간격 꼴로 넣어 주세요', size: '크기는 -50이나 50-100이나 100- 꼴로 넣거나 *로 적어 주세요', gap: '간격은 0보다 크고 200 m보다 작은 수로 넣어 주세요', blank: '간격을 하나는 넣어 주세요', twice: '같은 것이 앞에 있습니다' };
+const LACKS: Readonly<Record<HangLack, string>> = { cells: '무엇 | 크기 | 눕힌 관의 간격 | 세운 관의 간격 꼴로 넣어 주세요', size: '크기는 -50이나 50-100이나 100- 꼴로 넣거나 *로 적어 주세요', gap: '간격은 0보다 크고 200 m보다 작은 수로 넣어 주세요', blank: '간격을 하나는 넣어 주세요', twice: '같은 것이 앞에 있습니다', load: '무게는 「12.5」나 「두께 x 재료의 단위 무게 + 속의 단위 무게」 꼴의 수로 넣어 주세요', most: '받아도 되는 무게는 0보다 큰 수로 넣어 주세요' };
+
+/** 따로 무거운 것의 줄을 읽지 못한 까닭 */
+const HEFT_LACKS: Readonly<Partial<Record<LiftBad, string>>> = { cells: '「이름에 든 말 | 무게」 꼴로 넣어 주세요', name: '이름에 든 말을 넣어 주세요', number: '무게는 0보다 큰 수로 넣어 주세요', twice: '같은 것이 앞에 있습니다' };
 
 /** 셈한 뒤에 할 말들 */
 export function hangTell(board: HangBoard): string[] {
@@ -36,6 +40,9 @@ export function hangTell(board: HangBoard): string[] {
     ...(holes.length - bare ? [`달 데가 없어 간격을 넘긴 데가 ${n(holes.length - bare)}곳 있습니다.`] : []),
     ...(bare ? [`하나도 달 수 없는 줄이 ${n(bare)}개 있습니다.`] : []),
     ...(c.far ? [`달대가 넣은 길이보다 긴 행거가 ${n(c.far)}개 있습니다.`] : []),
+    ...(c.over ? [`받아도 되는 무게를 넘은 행거가 ${n(c.over)}개 있습니다.`] : []),
+    ...(c.open ? [`행거를 놓지 않은 줄이 이어져 그 무게가 빠진 행거가 ${n(c.open)}개 있습니다.`] : []),
+    ...(found.loads?.bare ? [`무게를 모르는 관이 ${n(found.loads.bare)}개 있어 거기 걸친 행거는 무게를 셈하지 않았습니다.`] : []),
     ...(c.moved ? [`막혀서 자리를 옮긴 행거가 ${n(c.moved)}개 있습니다.`] : []),
     ...(c.drawn ? [`이미 그려진 행거 ${n(c.drawn)}개를 세고 모자란 데만 더했습니다.`] : []),
     ...(board.ties.length ? [`한 달대에 묶은 것은 ${n(board.ties.length)}곳이고 행거 ${n(board.posts.filter((p) => p.tie).length)}개입니다.`] : []),
@@ -66,7 +73,7 @@ export function hangsMade(found: HangsFound | null, index: Pick<ModelIndexData, 
 /** 도면 묶음에 넣을 표 */
 export const hangBound = async (counted: Counted, index: Pick<ModelIndexData, 'lengthUnit' | 'shift'>, stopped: () => boolean): Promise<Hangs | { why: string }> => hangsMade(await counted.hangs(stopped), index);
 
-/** 살펴볼 것마다의 줄: 넘긴 데, 긴 달대 */
+/** 살펴볼 것마다의 줄: 넘긴 데, 받아도 되는 무게를 넘은 것, 긴 달대 */
 interface Row {
   text: string;
   what: string;
@@ -77,6 +84,7 @@ interface Row {
 export function hangRowsOf(board: HangBoard): Row[] {
   return [
     ...board.holes.map((x): Row => ({ text: `${x.no} · ${board.place(x)}`, what: uiText(x.gap.end === 'both' ? '하나도 달 수 없음' : '간격을 넘긴 데'), sub: board.told(x), results: [x.result], spots: x.line })),
+    ...board.heavies().map(({ result, posts }): Row => ({ text: board.place(posts[0]!), what: uiText('무거운 행거'), sub: board.tellHeavy(posts), results: [result], spots: posts.map((p) => p.one.at) })),
     ...board.longs().map(({ result, posts }): Row => ({ text: board.place(posts[0]!), what: uiText('긴 달대'), sub: board.tellLong(posts), results: [result], spots: posts.map((p) => p.one.at) })),
   ];
 }
@@ -156,7 +164,39 @@ class HangDesk {
       else delete set.ties;
       this.keep();
     });
-    this.list = h('details', { class: 'groups', open: '' }, h('summary', {}, '달 데가 없는 것과 긴 달대'), ...(to.show ? [h('p', { class: 'hint' }, '줄을 누르면 이 창을 닫고 모형에서 그 줄의 관과 달대를 보입니다.')] : []), this.lines,
+    const w = heftUnit(inches);
+    /** 줄을 여럿 넣는 칸 */
+    const area = <T>(label: string, rows_: number, first: string, hint: string, by: string, read: (s: string) => T[] | { line: number; why: string }, put: (l: T[]) => void): HTMLElement => {
+      const el = h('textarea', { rows: rows_, spellcheck: 'false', autocomplete: 'off', class: 'dew-rooms', placeholder: hint, 'aria-describedby': by });
+      el.value = first;
+      let old = first;
+      el.addEventListener('change', () => {
+        if (el.value === old) return;
+        const got = read(el.value);
+        const bad = !Array.isArray(got);
+        bad ? el.setAttribute('aria-invalid', 'true') : el.removeAttribute('aria-invalid');
+        if (bad) return void this.told.replaceChildren(data(`${u('읽지 못한 줄')} ${fmtCount(got.line)}: ${u(got.why)}`));
+        old = el.value;
+        put(got);
+        this.keep();
+      });
+      return h('label', { class: 'field tall' }, h('span', {}, label), el);
+    };
+    const why = <T>(got: T[] | { line: number; why: string }, words_: Readonly<Record<string, string>>): T[] | { line: number; why: string } => (Array.isArray(got) ? got : { line: got.line, why: words_[got.why]! });
+    const weigh = (label: string, key: 'bear' | 'bearTie'): HTMLElement => this.text(`${u(label)} (${w.heavy})`, set[key] === undefined ? '' : String(Number((set[key]! / w.kg).toFixed(3))), (v) => {
+      const got = v ? (/^\d{1,6}([.,]\d{1,6})?$/.test(v) && !/^\d{1,3},\d{3}$/.test(v) ? Number(v.replace(',', '.')) * w.kg : NaN) : undefined;
+      if (got !== undefined && !(got > 0 && got <= 1e5)) return u(LACKS.most);
+      if (got === undefined) delete set[key];
+      else set[key] = got;
+      return undefined;
+    });
+    const heavy = h('details', { class: 'groups', ...(set.loads ? { open: '' } : {}) }, h('summary', {}, '행거가 받는 무게'),
+      h('p', { class: 'hint', id: 'hang-loads' }, `한 줄에 「무엇 | 크기 | 1 m의 무게 | 행거 하나가 받아도 되는 무게」를 넣으세요(${w.per}, ${w.heavy}). 1 m의 무게 대신 「두께 x 재료의 단위 무게 + 속의 단위 무게」를 넣으면 그려진 바깥 크기에서 냅니다(${name}, ${w.dense}). 보온과 속에 찬 것의 무게도 넣은 만큼만 셈합니다. 비우면 무게는 보지 않습니다.`),
+      area(u('관마다의 무게'), 3, loadText(set.loads, k, w), inches ? `${u('배관')} | 4 | 16.3 | 500\n${u('배관')} | 6 | 0.28 x 490 + 62.4` : `${u('배관')} | 114.3 | 20.5 | 200\n${u('배관')} | 165.2 | 5 x 7850 + 1000`, 'hang-loads', (s) => why(loadRows(s, k, w), LACKS), (l) => void (l.length ? (set.loads = l) : delete set.loads)),
+      area(`${u('따로 무거운 것')} (${w.heavy})`, 2, weightText(set.hefts, w.kg), `${u('밸브')} | ${inches ? 40 : 18}`, 'hang-hefts', (s) => why(weightRows(s, w.kg, 1e5), HEFT_LACKS), (l) => void (l.length ? (set.hefts = l) : delete set.hefts)),
+      h('p', { class: 'hint', id: 'hang-hefts' }, '따로 무거운 것은 한 줄에 「이음쇠나 밸브의 이름이나 종류에 든 말 | 하나의 무게」입니다. 넣지 않은 이음쇠와 밸브는 그 길이만큼 관이 이어진 것으로 봅니다.'),
+      weigh('행거 하나가 받아도 되는 무게', 'bear'), weigh('가로대 하나가 받아도 되는 무게', 'bearTie'));
+    this.list = h('details', { class: 'groups', open: '' }, h('summary', {}, '달 데가 없는 것과 무겁거나 긴 것'), ...(to.show ? [h('p', { class: 'hint' }, '줄을 누르면 이 창을 닫고 모형에서 그 줄의 관과 달대를 보입니다.')] : []), this.lines,
       h('div', { class: 'acts' }, ...(to.show ? [button('모든 행거를 모형에서 보기', () => to.show!(null))] : []), ...(to.issue ? [send] : [])));
     this.el.append(
       h('details', { class: 'groups', open: '' }, h('summary', {}, '가장 먼 간격'),
@@ -168,6 +208,7 @@ class HangDesk {
         h('p', { class: 'hint', id: 'hang-ties' }, '한 줄에 한 묶음씩, 함께 받칠 관의 이름이나 계통에 든 말을 쉼표로 나눠 넣으세요. 그 말이 든 줄 가운데 아래의 두 거리 안에서 나란한 것만 묶습니다. 무엇을 묶을지 앱이 정하지 않습니다.'),
         h('label', { class: 'field tall' }, h('span', {}, '한 달대에 묶을 것'), ties),
         real('묶을 관의 옆면의 사이', 'beside'), real('묶을 관의 밑면의 높이 차', 'level')),
+      heavy,
       h('details', { class: 'groups', open: '' }, h('summary', {}, '다는 데와 달대'),
         tick('바닥판과 지붕의 밑에 달기', !set.noSlab, (on) => (on ? delete set.noSlab : (set.noSlab = true))), tick('보의 밑에 달기', !set.noBeam, (on) => (on ? delete set.noBeam : (set.noBeam = true))),
         real('보의 옆면에서 이만큼 안이면 옆에 달기', 'side'), real('달대의 가장 긴 길이', 'most'), real('달대가 다른 것에서 떨어질 거리', 'room', ROOM),

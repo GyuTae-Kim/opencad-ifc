@@ -8,7 +8,7 @@
  */
 import { chartRows, chartText, bodyRows, bodyText, boomRows, boomText, liftSetOf, type LiftSet, type LiftUnit, METRIC, stuffRows, unitFor, weightRows, weightText } from './liftbook';
 import { plain } from './checkbook';
-import { DRAWN, hangRows, hangSetOf, type HangSet, hangText, ROOM } from './hangbook';
+import { DRAWN, hangRows, hangSetOf, type HangSet, hangText, heftUnit, type HeftUnit, loadRows, loadText, ROOM } from './hangbook';
 import { LOW, reachSetOf, type ReachSet, rulesIn as reachIn, rulesText as reachText } from './reachbook';
 import { Sheet } from './sheet';
 import { rulesIn as spaceIn, rulesText as spaceText, spaceSetOf, type SpaceSet } from './spacebook';
@@ -32,8 +32,9 @@ interface Units {
   name: string;
   k: number;
   lift: LiftUnit;
+  heft: HeftUnit;
 }
-export const unitsOf = (toMetre: number): Units => (Sheet.feet(toMetre) ? { name: 'in', k: 0.0254, lift: unitFor(toMetre) } : { name: 'mm', k: 1e-3, lift: unitFor(toMetre) });
+export const unitsOf = (toMetre: number): Units => (Sheet.feet(toMetre) ? { name: 'in', k: 0.0254, lift: unitFor(toMetre), heft: heftUnit(true) } : { name: 'mm', k: 1e-3, lift: unitFor(toMetre), heft: heftUnit(false) });
 type Say = (ko: string) => string;
 type Row = Record<string, unknown> | string;
 /** 줄을 여럿 넣는 칸 */
@@ -65,9 +66,10 @@ const tick = (key: string, ko: string, off = false): OneField => ({ ...named(key
 const list = <T>(key: string, label: ListField['label'], text: (rows: T[], u: Units, say: Say) => string, back: (text: string) => unknown, twin: (row: T) => string): ListField => ({
   key, label, text: (row, u, say) => text([row as T], u, say).split('\n'), back: (row) => back(text([row as T], SI, (s) => s)), twin: (row) => twin(row as T),
 });
-const SI: Units = { name: 'm', k: 1, lift: METRIC };
+const SI: Units = { name: 'm', k: 1, lift: METRIC, heft: heftUnit(false) };
 const own = (ko: string): ListField['label'] => (_, say) => say(ko);
 const heavy = (key: 'hook' | 'gear', ko: string): OneField => ({ key, label: ({ lift }, say) => `${say(ko)} (${lift.heavy})`, text: (v, { lift }) => shown(v, lift.kg) });
+const bears = (key: string, ko: string): OneField => ({ key, label: ({ heft }, say) => `${say(ko)} (${heft.heavy})`, text: (v, { heft }) => shown(v, heft.kg) });
 const long = (key: string, ko: string): OneField => ({ key, label: ({ lift }, say) => `${say(ko)} (${lift.long})`, text: (v, { lift }) => shown(v, lift.m) });
 /** 적는 법이 저만의 것인 값 */
 const single = (f: OneField): OneField => f;
@@ -101,6 +103,9 @@ export const BOOK: Readonly<Record<RuleKind, Kind>> = {
       list('rows', own('종류와 크기마다의 간격'), (rows: NonNullable<HangSet['rows']>, { k }) => hangText(rows, k), (t) => hangRows(t, 1), (r) => [plain(r.what), r.from, r.to].join('|')),
       short('tip', '끝과 기기에서 첫 행거까지'), short('bend', '꺾이거나 갈라지는 이음쇠에서 첫 행거까지'), short('near', '이음쇠와 끝에서 띄울 거리'), short('short', '이보다 짧은 토막에는 달지 않기'),
       list('ties', own('한 달대에 묶을 것'), (rows: string[]) => rows.join('\n'), (t) => t.split(/\r?\n/), (r) => r), short('beside', '묶을 관의 옆면의 사이'), short('level', '묶을 관의 밑면의 높이 차'),
+      list('loads', ({ heft }, say) => `${say('관마다의 무게')} (${heft.per}, ${heft.heavy})`, (rows: NonNullable<HangSet['loads']>, { k, heft }) => loadText(rows, k, heft), (t) => loadRows(t, 1, SI.heft), (r) => [plain(r.what), r.from, r.to].join('|')),
+      list('hefts', ({ heft }, say) => `${say('따로 무거운 것')} (${heft.heavy})`, (rows: NonNullable<HangSet['hefts']>, { heft }) => weightText(rows, heft.kg), (t) => weightRows(t, 1, 1e5), byWhat),
+      bears('bear', '행거 하나가 받아도 되는 무게'), bears('bearTie', '가로대 하나가 받아도 되는 무게'),
       tick('noSlab', '바닥판과 지붕의 밑에 달기', true), tick('noBeam', '보의 밑에 달기', true), short('side', '보의 옆면에서 이만큼 안이면 옆에 달기'), short('most', '달대의 가장 긴 길이'), short('room', '달대가 다른 것에서 떨어질 거리', ROOM),
       tick('pierce', '천장판은 뚫고 올라가기'), words('skip', '막는 것으로 보지 않을 것의 이름에 든 말'), words('leave', '행거를 달지 않을 관의 이름이나 계통에 든 말'), words('drawn', '그려진 행거의 이름에 든 말', DRAWN),
     ],

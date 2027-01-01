@@ -63,6 +63,16 @@ it('간격과 끝의 거리를 넣으면 수와 막힌 데를 말하고, 이슈�
   expect(JSON.parse(localStorage.getItem('opencad-ifc.hangers')!)).toEqual({ rows: [{ what: '배관', from: 0.05, gap: 3 }], tip: 0.5, most: 0.4 });
   button('이슈로 보내기').click();
   await until(() => note().startsWith('2건을 새 이슈로 적었습니다.'));
+  // 무게를 넣으면 넣은 허용을 넘은 것을 말한다(130차)
+  enter('관마다의 무게', '배관 | 100 | 무거움');
+  expect(note()).toBe('읽지 못한 줄 1: 무게는 「12.5」나 「두께 x 재료의 단위 무게 + 속의 단위 무게」 꼴의 수로 넣어 주세요');
+  enter('관마다의 무게', '배관 | 100 | 10');
+  enter('따로 무거운 것 (kg)', '밸브 | 0');
+  expect(note()).toBe('읽지 못한 줄 1: 무게는 0보다 큰 수로 넣어 주세요');
+  enter('행거 하나가 받아도 되는 무게 (kg)', '30');
+  await until(() => rows().some((r) => r.includes('| 무거운 행거 | 받는 무게 ')));
+  enter('관마다의 무게', '');
+  await until(() => rows().length === 2);
   // 규칙 파일의 것으로 바꾸면 이 창의 칸을 새로 만들고 다시 셈한다(129차)
   await takeRules('hang', { rows: [{ what: '배관', from: 0.05, gap: 3 }], tip: 0.5, most: 0.39 });
   expect(field('달대의 가장 긴 길이 (mm)').value).toBe('390');

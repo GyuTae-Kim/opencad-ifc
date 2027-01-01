@@ -62,6 +62,8 @@ import type { HangSet } from './hangbook';
 import type { HangSite, HangsFound } from './hangjobs';
 import type { LiftSet } from './liftbook';
 import type { LiftSite, LiftsFound } from './liftjobs';
+import type { PourSet } from './pourbook';
+import type { PourSite, PoursFound } from './pourjobs';
 import type { ReachSet } from './reachbook';
 import type { ReachesFound, ReachSite } from './reachjobs';
 import type { Surround } from './surround';
@@ -313,6 +315,8 @@ export class Counted {
   private hoisting: LiftSite | null = null;
   /** 틀에 든 양중의 값(127차). 없으면 이 브라우저에 기억해 둔 것이다 */
   liftSet?: LiftSet | undefined;
+  private casting: PourSite | null = null;
+  pourSet?: PourSet | undefined;
   private glazing: LightSite | null = null;
   /** 틀에 든 방마다 창의 넓이의 값(125차). 없으면 이 브라우저에 기억해 둔 것이다 */
   lightSet?: LightSet | undefined;
@@ -564,6 +568,19 @@ export class Counted {
     if (!site || stopped()) return null;
     const [{ liftsOf }, { readLifts }] = await Promise.all([import('./liftjobs'), import('./liftbook')]);
     return stopped() ? null : liftsOf(this.host, site, this.liftSet ?? readLifts(), stopped, this);
+  }
+  /** 콘크리트를 치는 구획(130차). 부재는 한 번 모으고, 선과 양만 바뀌면 다시 나누기만 한다 */
+  async pourable(stopped: () => boolean): Promise<PourSite | null> {
+    // 콘크리트로 볼 재료를 거푸집 넓이표에서 바꾸면 다시 모은다
+    const molds = await this.molds(stopped);
+    if (this.casting && molds?.site !== this.casting.molds.site) this.casting = null;
+    return (this.casting ??= await (await import('./pourjobs')).pourSite(this.host, stopped, this));
+  }
+  async pours(stopped: () => boolean): Promise<PoursFound | null> {
+    const site = await this.pourable(stopped);
+    if (!site || stopped()) return null;
+    const [{ poursOf }, { readPours }] = await Promise.all([import('./pourjobs'), import('./pourbook')]);
+    return stopped() ? null : poursOf(site, this.pourSet ?? readPours(), this.host.index.shift, stopped);
   }
   async flows(stopped: () => boolean): Promise<FlowsFound | null> {
     const site = await this.airway(stopped);

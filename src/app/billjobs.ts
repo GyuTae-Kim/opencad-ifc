@@ -442,7 +442,8 @@ export async function billIn(host: CutHost, stopped: () => boolean, counted: Cou
     parts,
     // 거푸집 넓이표(moldgauge.ts)는 차례가 같은 부재끼리 이 목록의 앞선 것이 겹친 면을 갖는다: 다시 내보내도 같게 놓는다(103차)
     solids: list.map(({ id, rank, solids }) => ({ id, kind: kinds.get(id)!, lean: rank === RANK.lean, solids })).sort((a, b) => turn(a.id, b.id)),
-    given: [...given.values()],
+    // 맞닿은 면의 좌표가 끝자리에서 어긋난 것도 빼지만(10 cm³까지) 겹쳤다고 적지는 않는다
+    given: [...given.values()].filter((g) => g.volume > 1e-5),
     floors: [...floors.values()].sort((a, b) => (a.house ?? '').localeCompare(b.house ?? '') || a.z - b.z),
     density,
     made: new Set([hefts, ...others].flatMap((w) => w?.made ?? [])),

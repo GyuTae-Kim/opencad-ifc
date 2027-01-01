@@ -99,6 +99,10 @@ describe('골조 하나', () => {
     expect(even.weeks.map((w) => [said(w.day), w.built, w.concrete])).toEqual([['03-02', 0, 0], ['03-09', 2, Number((0.896 + (0.69 * 6) / 11).toPrecision(5))], ['03-16', 1, Number(((0.69 * 5) / 11).toPrecision(5))], ['12-28', 1, 2.16]]);
     const rows = b.csv();
     expect([rows.filter((r) => r[0] === '주').length, rows.find((r) => r[0] === '합계')!.slice(6, 9), rows.find((r) => r[0] === '일' && r[1] === '보')!.slice(3, 8), rows.filter((r) => r[0] === '날짜를 쓸 수 없는 일').map((r) => r[12])]).toEqual([4, [4, 3.746, b.total.mold], ['2026-03-10', '2026-03-20', '세움', 1, 0.69], ['끝나는 날이 시작하는 날보다 앞섬 · 1', '끝나는 날이 없음 · 1']]);
+    // 콘크리트를 치는 구획에 날짜를 넣어 두었으면 그 날들도 적는다(130차)
+    const cast = planMade(f, o.index.lengthUnit, undefined, undefined, [{ day: '2026-03-11', names: ['2층 바닥-2', '1층 기둥'], volume: 11.5, trucks: 3 }]).board;
+    const shown = toEnd(cast.lay({ size: 2, wide: (s) => s.length }, { w: 40, h: Infinity }))!.flatMap((p) => p.signs!.flatMap((s) => s.texts.map((t) => t.text)));
+    expect([cast.csv().filter((r) => r[0] === '콘크리트를 치는 날').map((r) => [r[1], r[3], r[7], r[12]]), ['콘크리트를 치는 날', '2026-03-11', '2층 바닥-2 · 1층 기둥'].filter((w) => !shown.includes(w))]).toEqual([[['2층 바닥-2 · 1층 기둥', '2026-03-11', 11.5, '차 3대']], []]);
     // 종이에도 놓인다: 막대 그림과 표들
     const pages = toEnd(b.lay({ size: 2, wide: (s) => s.length }, { w: 40, h: Infinity }))!;
     const words = pages.flatMap((p) => p.signs!.flatMap((s) => s.texts.map((t) => t.text)));

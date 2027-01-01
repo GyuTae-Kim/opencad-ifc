@@ -181,12 +181,20 @@ it('재질의 밀도를 두 판본의 적는 법과 적힌 단위에서 읽는�
   expect(await ask(old)).toEqual({ Steel: 7800 });
 });
 
+const box = (id: number, rank: number, [x0, y0, z0, x1, y1, z1]: number[], to?: ReadonlyMap<number, boolean>) => {
+  const c = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i & 1 ? x1! : x0!, i & 2 ? y1! : y0!, i & 4 ? z1! : z0!]);
+  const own = soup(Float64Array.from([[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]].flatMap(([a, b, d, e]) => [a, b, d, a, d, e].flatMap((i) => c[i!]!))));
+  return { id, rank, solids: [own], box: Float64Array.from([x0!, y0!, z0!, x1!, y1!, z1!]), scale: 1, ...(to ? { to } : {}) };
+};
+it('넓게 맞닿은 요소가 다른 데에서 조금 겹쳐도 그 자리를 넘겨준다: 평균 두께가 얇다고 버리면 몰탈이 많이 나온다(130차)', () => {
+  // 두께 15 mm인 몰탈이 윗면을 맞춘 바닥판 둘 속에 있고, 그 사이 0.7 m에서만 두 벽(20 mm 어긋남)에 걸친다. 윗면은 모두 한 높이다
+  const all = [box(1, 8, [0, 0, -0.015, 10, 4, 0]), box(2, 2, [-1, -1, -0.2, 5, 5, 0]), box(3, 2, [5.7, -1, -0.2, 11, 5, 0]), box(4, 5, [0, 1, -3, 10, 1.4, 0]), box(5, 5, [0, 0.98, -0.2, 10, 1.38, 0])];
+  const turns = [[0, 1, 2, 3, 4], [4, 3, 2, 1, 0], [2, 4, 0, 3, 1], [1, 0, 4, 2, 3], [3, 1, 4, 0, 2]].map((way) => toEnd(handOver(way.map((i) => all[i]!))).get(1)!);
+  // 바닥판에 9.3 × 4, 벽에 0.7 × 0.42
+  expect(turns.map((l) => [[2, 3], [4, 5]].map((who) => l.filter((x) => who.includes(x.by)).reduce((v, x) => v + x.volume, 0).toFixed(6)))).toEqual(turns.map(() => ['0.558000', '0.004410']));
+});
+
 it('구조 속에서 벽 둘이 함께 든 자리는 넓이까지 뺀 벽의 것이다: 두께의 일부만 겹친 벽의 것으로 적으면 같은 넓이를 두 번 뺀다(120차)', () => {
-  const box = (id: number, rank: number, [x0, y0, z0, x1, y1, z1]: number[], to?: ReadonlyMap<number, boolean>) => {
-    const c = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [i & 1 ? x1! : x0!, i & 2 ? y1! : y0!, i & 4 ? z1! : z0!]);
-    const own = soup(Float64Array.from([[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]].flatMap(([a, b, d, e]) => [a, b, d, a, d, e].flatMap((i) => c[i!]!))));
-    return { id, rank, solids: [own], box: Float64Array.from([x0!, y0!, z0!, x1!, y1!, z1!]), scale: 1, ...(to ? { to } : {}) };
-  };
   // 벽 1(두께 0.1)의 밑 0.2 m가 바닥판 9에 묻혔고, 나란한 벽 2가 두께의 반을, 직각인 벽 3이 두께를 다 지난다
   const wall = [0, 0, 0, 4, 0.1, 2];
   for (const [near, cross] of [[2, 3], [3, 2]] as const) {
