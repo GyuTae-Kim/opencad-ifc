@@ -25,7 +25,7 @@ import type { Draft, Drafts } from './drawfiles';
 import { fmtCount } from './format';
 import { GridLayer } from './gridlayer';
 import { fmtMeasureLength } from './measure';
-import { mend } from './mend';
+import { mend, unfinished } from './mend';
 import type { MergeMemo } from './mergememo';
 import type { MergePicks } from './mergepick';
 import type { MergeFile } from './mergesave';
@@ -166,6 +166,8 @@ interface Raw {
   rooms: ReadonlySet<ExpressId>;
   /** 형상을 만들지 못한 요소(감추는 것은 뺀다) */
   lost: readonly ExpressId[];
+  /** 형상을 끝까지 만들지 못한 요소(131차) */
+  rough: ReadonlySet<ExpressId>;
 }
 
 /** 그물의 요소 id(묶음 이름이 `o<차례>:<요소 id>`) */
@@ -409,7 +411,7 @@ export class Overlays {
       boxes.set(id, { meshes: p.meshes.map((m) => `o${m}`), box: p.bbox });
     }
     const meshes = b.meshes.map((m) => ({ ...m, id: `o${m.id}`, group: `o${m.group}` })).filter((m) => boxes.has(elementOf(m)));
-    l.raw = { index, meshes, boxes, own: solidBox(b, tree), all: b.bounds(), rooms, lost: b.failed.filter((id) => !hidden.has(tree.clsOf(id))) };
+    l.raw = { index, meshes, boxes, own: solidBox(b, tree), all: b.bounds(), rooms, lost: b.failed.filter((id) => !hidden.has(tree.clsOf(id))), rough: unfinished(b) };
     l.text = `요소 ${fmtCount(tree.elementCount())}개`;
   }
 

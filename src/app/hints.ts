@@ -103,7 +103,9 @@ export const HANGS_HINT = '곧은 덕트와 배관과 전선관마다 넣은 간
 /** 「양중 검토(PDF·DXF·CSV·XLSX)」의 것(127차) */
 export const LIFTS_HINT = '부재마다의 무게와 무게 중심을 형상과 넣은 단위 무게에서 내고, 크레인을 둔 자리에서 들어 올리는 데와 내려놓는 데까지의 반경을 넣은 정격 표와 견줍니다. 못 드는 것과 얼마나 넘는지, 어느 크레인이나 어느 자리면 되는지, 후크가 올라갈 높이를 표와 층마다의 평면으로 냅니다. 무게를 모르는 것은 드는 것으로 세지 않습니다. 이슈(BCF)로 보낼 수 있습니다';
 /** 「콘크리트를 치는 구획(PDF·DXF·CSV·XLSX)」의 것(130차) */
-export const POURS_HINT = '바닥과 벽과 기둥을 한 번에 다 칠 수 없을 때, 함께 칠 부재를 축열이나 그은 선으로 나눠 구획마다의 콘크리트의 양과 차의 수를 냅니다. 이어 치는 면의 길이와 넓이와 막음판, 기둥과 보의 면까지의 거리, 한 번에 칠 양을 넘는 구획과 부재를 다 가르지 못한 선을 표와 평면으로 냅니다. 모형에서 치는 차례대로 켜 보고 이슈(BCF)로 보낼 수 있습니다';
+export const POURS_HINT = '바닥과 벽과 기둥을 한 번에 다 칠 수 없을 때, 함께 칠 부재를 축열이나 그은 선으로 나눠 구획마다의 콘크리트의 양과 차의 수와 거푸집을 냅니다. 이어 치는 면의 길이와 넓이와 막음판, 기둥과 보의 면까지의 거리, 한 번에 칠 양을 넘는 구획과 부재를 다 가르지 못한 선을 표와 평면으로 냅니다. 모형에서 치는 차례대로 켜 보고 이슈(BCF)로 보낼 수 있습니다';
+/** 「비계의 물량과 자리(PDF·DXF·CSV·XLSX)」의 것(131차) */
+export const SCAFFOLDS_HINT = '외벽의 면마다 비계의 길이와 높이와 넓이, 기둥과 띠장과 발판과 벽에 묶는 자리의 수를 넣은 간격으로 냅니다. 나온 귀에서는 벽보다 길고, 발코니와 처마는 비켜 가고, 물러난 층은 아래 지붕에 세우거나 앞의 비계를 올립니다. 세우지 못하는 면과 문 앞에 서는 기둥과 창에 걸린 묶음을 말하고, 평면과 펼친 입면을 그리고, 모형에 얹어 보고 이슈(BCF)로 보낼 수 있습니다';
 /** 「방마다 창의 넓이(PDF·DXF·CSV·XLSX)」의 것(125차) */
 export const LIGHTS_HINT = '방마다 밖으로 난 창이 바닥의 몇 %인지와 그 가운데 정말 열리는 넓이를 셈해, 바라는 몫에 모자란 방과 넓이를 표와 층마다의 평면으로 냅니다. 붙박이창과 옆방으로 난 창은 세지 않고, 두 방에 걸친 창은 나눠 셉니다. 여는 법마다의 몫은 직접 넣습니다. 이슈(BCF)로 보낼 수 있습니다';
 /** 「바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)」의 것(116차) */
@@ -118,6 +120,10 @@ export const SHARE_TOO_LARGE =
 export const SHARE_EMPTY = '빈 파일은 공유용 HTML로 만들 수 없습니다.';
 /** 공유용 HTML을 저장한 뒤의 말(117차에 app.ts에서 옮김 — 첫 화면에 두지 않는다) */
 export const SHARED = '공유용 HTML로 저장했습니다. 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
+/** 3D 보기 없이 층 「평면」을 눌렀을 때(11차 — 전에는 칩이 눌리고 그 층만 격리됐지만 자르는 것은 없었다). 131차에 app.ts에서 옮김 */
+export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 없습니다(WebGL2가 필요합니다).';
+/** 3D 보기 없이 다른 파일을 겹치려 할 때의 말(131차에 app.ts에서 옮김 — 첫 화면에 두지 않는다) */
+export const OVER_NO_VIEWER = '3D 보기가 없어 다른 파일을 겹쳐 볼 수 없습니다(WebGL2가 필요합니다).';
 export const ASSETS_HINT = '문과 창, 위생기구, 기계, 전기, 소방 기기를 방과 형식마다 묶어 제조사와 일련번호와 보증을 적고 빠진 칸을 셉니다. 앞으로 열두 달에 점검할 날과 보증이 끝나는 날을 달력으로 냅니다.';
 /** 표와 도면마다의 창의 안내(107차 — app.ts가 이름을 하나씩 적지 않게) */
 export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
@@ -151,6 +157,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   hangs: HANGS_HINT,
   lifts: LIFTS_HINT,
   pours: POURS_HINT,
+  scaffolds: SCAFFOLDS_HINT,
   losses: LOSSES_HINT,
   fires: FIRES_HINT,
   ceilings: CEILINGS_HINT,

@@ -1,4 +1,4 @@
-/* 구획을 나눌 선을 긋는 평면(130차 — pourpad.ts) */
+/* 구획을 나눌 선을 긋는 평면(130차 — pourpad.ts)과 비계를 세울 면을 고르는 평면(131차 — scafdlg.ts) */
 .sheet-dlg .pour-plan {
   display: block;
   width: 100%;
@@ -25,6 +25,9 @@
   fill-opacity: 0.55;
   stroke: none;
 }
+.sheet-dlg .pour-plan .scaf {
+  stroke: var(--accent);
+}
 .sheet-dlg .pour-plan .seam {
   stroke-dasharray: 2 1.2;
 }
@@ -35,6 +38,18 @@
 .sheet-dlg .pour-plan circle.new {
   fill: var(--danger);
   stroke: none;
+}
+.sheet-dlg .scaf-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.sheet-dlg .scaf-row .walk-row {
+  flex: 1;
+  min-width: 0;
+}
+.sheet-dlg .scaf-row .mini {
+  flex: none;
 }
 .sheet-dlg .pour-plan text {
   fill: currentColor;

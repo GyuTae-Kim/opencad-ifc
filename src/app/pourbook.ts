@@ -27,6 +27,8 @@ export interface PourSet {
   turns?: { group: string; order: number[] }[];
   /** 구획(묶음의 이름-번호)마다의 날짜(YYYY-MM-DD) */
   days?: { pour: string; day: string }[];
+  /** 돌려 쓰는 거푸집 한 벌과, 그것을 쓰는 구획들(쓰는 차례로 — 131차) */
+  kits?: { name: string; pours: string[] }[];
   /** 한 번에 칠 수 있는 양(m³), 시간당 양(m³/h)과 한 번의 시간(h) */
   most?: number;
   rate?: number;
@@ -119,11 +121,26 @@ export function dayRows(text: string): NonNullable<PourSet['days']> | Misread {
   }
   return out;
 }
+/** 「벌의 이름 | 구획, 구획 …」의 줄들. 한 구획은 한 벌에만 든다 */
+export function kitRows(text: string): NonNullable<PourSet['kits']> | Misread {
+  const out: NonNullable<PourSet['kits']> = [];
+  for (const { raw, line } of linesOf(text)) {
+    const [name = '', list = '', ...rest] = cellsOf(raw);
+    if (rest.some(Boolean) || !list) return { line, why: 'cells' };
+    if (!name) return { line, why: 'name' };
+    const pours = list.split(/[,;\u3001\u2192]/).map((s) => s.trim()).filter(Boolean);
+    const all = [...out.flatMap((k) => k.pours), ...pours].map(plain);
+    if (out.some((k) => plain(k.name) === plain(name)) || new Set(all).size < all.length) return { line, why: 'twice' };
+    out.push({ name, pours });
+  }
+  return out;
+}
 const said = (v: number, unit: number): string => String(Number((v / unit).toFixed(4)));
 export const groupText = (rows: PourSet['groups']): string => (rows ?? []).map((r) => [r.name, r.floor, ...(r.what === '*' ? [] : [r.what])].join(' | ')).join('\n');
 export const lineText = (rows: PourSet['lines'], { m }: PourUnit, axis: string): string => (rows ?? []).map((r) => ('axis' in r ? [r.group, axis, r.axis, ...(r.off ? [said(r.off, m)] : [])] : [r.group, ...r.points.flatMap((p) => p.map((v) => said(v, m)))]).join(' | ')).join('\n');
 export const turnText = (rows: PourSet['turns']): string => (rows ?? []).map((r) => `${r.group} | ${r.order.join(', ')}`).join('\n');
 export const dayText = (rows: PourSet['days']): string => (rows ?? []).map((r) => `${r.pour} | ${r.day}`).join('\n');
+export const kitText = (rows: PourSet['kits']): string => (rows ?? []).map((r) => `${r.name} | ${r.pours.join(', ')}`).join('\n');
 
 export const REALS = ['most', 'rate', 'hours', 'truck', 'waste'] as const;
 /** 한 번에 칠 수 있는 양: 양으로 넣은 것과, 시간당 양 × 시간 가운데 작은 것. 아무것도 넣지 않았으면 없다 */
@@ -149,8 +166,9 @@ export function pourSetOf(x: unknown): PourSet {
   });
   const turns = list(f.turns).flatMap((r) => (text(r.group) && Array.isArray(r.order) && r.order.length && r.order.every((n) => Number.isInteger(n) && (n as number) > 0) ? [{ group: r.group.trim(), order: r.order as number[] }] : []));
   const days = list(f.days).flatMap((r) => (text(r.pour) && typeof r.day === 'string' && isDay(r.day) ? [{ pour: r.pour.trim(), day: r.day }] : []));
+  const kits = list(f.kits).flatMap((r) => (text(r.name) && Array.isArray(r.pours) && r.pours.length && r.pours.every(text) ? [{ name: r.name.trim(), pours: r.pours as string[] }] : []));
   return {
-    ...(groups.length ? { groups } : {}), ...(lines.length ? { lines } : {}), ...(turns.length ? { turns } : {}), ...(days.length ? { days } : {}),
+    ...(groups.length ? { groups } : {}), ...(lines.length ? { lines } : {}), ...(turns.length ? { turns } : {}), ...(days.length ? { days } : {}), ...(kits.length ? { kits } : {}),
     ...Object.fromEntries(REALS.flatMap((k) => (typeof f[k] === 'number' && f[k] > 0 && f[k] <= (k === 'waste' ? 1 : BULK) ? [[k, f[k]]] : []))),
   };
 }

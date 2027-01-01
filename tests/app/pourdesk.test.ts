@@ -68,8 +68,11 @@ it('묶음을 채우고 평면에 선을 그으면 구획과 차의 수를 말�
   enter('차 한 대의 양 (m³)', '6');
   enter('한 번에 칠 수 있는 양 (m³)', '9');
   await wait(() => expect([told().includes('차는 모두 5대입니다.'), rows().filter((r) => r.includes('한 번에 칠 양을 넘음')).length]).toEqual([true, 2]));
-  expect(rows()[1]).toBe('2층 바닥-1 | 한 번에 칠 양을 넘음 | 9.6 m³ · 차 2대 · 한 번에 칠 양을 넘음 0.6 m³ · 막음판 1.6 m²');
-  expect(JSON.parse(localStorage.getItem('opencad-ifc.pours')!)).toMatchObject({ most: 9, truck: 6, lines: [{ group: '2층 바닥' }] });
+  expect(rows()[1]).toBe('2층 바닥-1 | 한 번에 칠 양을 넘음 | 9.6 m³ · 차 2대 · 한 번에 칠 양을 넘음 0.6 m³ · 거푸집 51.84 m² · 막음판 1.6 m²');
+  // 돌려 쓰는 거푸집 한 벌
+  enter('돌려 쓰는 거푸집', '바닥 | 2층 바닥-1, 2층 바닥-2');
+  await wait(() => expect(told()).toContain('돌려 쓰는 한 벌(바닥)은 52 m²이고 2번 씁니다.'));
+  expect(JSON.parse(localStorage.getItem('opencad-ifc.pours')!)).toMatchObject({ most: 9, truck: 6, lines: [{ group: '2층 바닥' }], kits: [{ name: '바닥', pours: ['2층 바닥-1', '2층 바닥-2'] }] });
   // 모형에서 차례대로
   dialog().querySelectorAll<HTMLButtonElement>('button.walk-row')[1]!.click();
   const bar = await vi.waitFor(() => document.querySelector<HTMLElement>('.plan-bar') ?? Promise.reject(new Error('막대 없음')), { timeout: 10_000 });

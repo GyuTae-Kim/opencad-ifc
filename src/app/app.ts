@@ -71,8 +71,6 @@ export const LARGE_FILE = 300 * 1024 * 1024;
  * 그 모듈은 요소 원문을 품어 커서 쓸 때 나눠 받으므로 값만 여기 둔다. 주소로 받은 원본(메모리의 Blob)이 이보다 크면 열 때 붙잡아 두지 않는다
  */
 export const SHARE_LIMIT = 200 * 1024 * 1024;
-/** 3D 보기 없이 층 「평면」을 눌렀을 때(11차 — 전에는 칩이 눌리고 그 층만 격리됐지만 자르는 것은 없었다) */
-export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 없습니다(WebGL2가 필요합니다).';
 /**
  * 3D 보기 없이 단면 메뉴(축 단면·섹션 박스)나 측정을 골랐을 때 — 단면·측정이 함께 쓰는 글(12차). 전에는 단면 메뉴가 아무 일 없이 닫혔고,
  * 측정은 단추가 눌리고 상태 막대에 「두 점을 누르세요」가 떴지만 누를 3D 보기가 없었다.
@@ -1148,7 +1146,7 @@ export class IfcApp {
         if (!this.sceneSet) this.cutter?.plan();
       } else {
         this.planned = null;
-        this.notify('warn', PLAN_NO_VIEWER);
+        this.notify('warn', this.hints?.PLAN_NO_VIEWER ?? TOOLS_NO_VIEWER);
         if (!this.leftBody.storeys.contains(document.activeElement)) this.renderLeftTab('storeys');
       }
     });
@@ -1631,7 +1629,7 @@ export class IfcApp {
     }
     const s = d.storeys.find((x) => x.id === id);
     if (!s) return;
-    if (!v && !this.viewerStart) return void this.notify('warn', PLAN_NO_VIEWER);
+    if (!v && !this.viewerStart) return void this.notify('warn', this.hints?.PLAN_NO_VIEWER ?? TOOLS_NO_VIEWER);
     if (!isFinite(planCutZ(s, d.shift))) return void this.notify('warn', '이 층의 바닥 높이를 알 수 없어 층 평면으로 자를 수 없습니다.');
     this.planned = id;
     this.storeyOnly = id;
@@ -2024,6 +2022,7 @@ export class IfcApp {
           board('설비 물량표 저장(PDF·DXF·CSV)', 'services'),
           board('거푸집 넓이표 저장(PDF·DXF·CSV)', 'molds'),
           board('콘크리트를 치는 구획(PDF·DXF·CSV·XLSX)', 'pours'),
+          board('비계의 물량과 자리(PDF·DXF·CSV·XLSX)', 'scaffolds'),
           board('열관류율 표 저장(PDF·DXF·CSV)', 'therm'),
           board('결로 보기(PDF·DXF·CSV·XLSX)', 'dews'),
           board('방마다의 결로 보기(PDF·DXF·CSV·XLSX)', 'roomdews'),
@@ -2612,7 +2611,7 @@ export class IfcApp {
     const [v, layers] = await Promise.all([this.ensureViewer(), this.layers()]);
     if (model !== this.model || !this.index || !layers) return 0;
     if (!v) {
-      this.notify('warn', '3D 보기가 없어 다른 파일을 겹쳐 볼 수 없습니다(WebGL2가 필요합니다).');
+      this.notify('warn', this.hints?.OVER_NO_VIEWER ?? TOOLS_NO_VIEWER);
       return 0;
     }
     return layers.add(ifc);

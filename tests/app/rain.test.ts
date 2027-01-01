@@ -190,6 +190,15 @@ it('메운 틈의 양쪽에 드레인이 있는 수평인 골: 돌린 피트 파
   expect(roof!.catches.map((c) => `${typeof c.to === 'number' ? Math.round(roof!.drains[c.to]!.at[1]) > 5 : c.to} ${c.area.toFixed(2)}`).sort()).toEqual([`edge ${(1.55 * 10.2).toFixed(2)}`, `false ${(4.84 * 10.2 - 0.04).toFixed(2)}`, `true ${(4 * 10.2 - 0.04).toFixed(2)}`]);
 });
 
+it('0.6 mm 벌어지고 0.5 mm 어긋난 두 판의 골도 이어진 것이라, 갈리는 데를 이음에서 재지 않는다(131차)', async () => {
+  // 골은 x = 2000, 둘째 판은 y 13300.6부터 0.5 mm 높다. 메운 면이 83 %로 가팔라, 전에는 거기를 나가는 데로 보고 8700과 이음의 가운데인 11000에서 갈랐다
+  const z = (x: number): number => 3050 + 0.01 * Math.abs(x - 2000);
+  const half = (from: number, to: number, up: number): ThermItem[] => [{ cls: 'SLAB', storey: 0, ring: box(-200, from, 11_100, to - from), z: 2800, h: 200 + up }, { cls: 'COVERING', storey: 0, ring: [], side: { ring: [[-200, 3000 + up], [10_900, 3000 + up], [10_900, z(10_900) + up], [2000, 3050 + up], [-200, z(-200) + up]], from, to }, pt: 'ROOFING' }];
+  const { found } = await siteOf([...half(-200, 13_300, 0), ...half(13_300.6, 20_200, 0.5), drain(2000, 8600, { storey: 0, z: 2990 }), drain(2000, 14_000, { storey: 0, z: 2990 })], { gap: 0.035 }, { turn: 33, unit: 'ft', at: [350_000, 120_000, 0] });
+  // 가장자리 -200과 20200, 드레인의 둘레 8500 ~ 8700과 13900 ~ 14100: 4150 · 11300 · 17150에서 갈린다. 폭 11.1에서 드레인을 뺀 것
+  expect(found.roofs[0]!.catches.map((c) => `${typeof c.to === 'number' ? 'D' : c.to} ${c.area.toFixed(1)}`).sort()).toEqual([`D ${(5.85 * 11.1 - 0.05).toFixed(1)}`, `D ${(7.15 * 11.1 - 0.04).toFixed(1)}`, `edge ${((4.35 + 3.05) * 11.1).toFixed(1)}`]);
+});
+
 it('가파르거나 폭이 좁아 높이가 큰 지붕의 켜도 지붕이고, 벽의 단열재는 아니다(114차 검토)', async () => {
   // 물매 50 %인 두께 100의 켜(10 × 6 m, 높이 5.1 m). 켜를 버리면 평평한 구조판만 남아 물매가 0이다. 전에는 단열과 방수로 적은 것과 갈래를 적지 않은 것이 버려졌다
   const steep = (pt: string): ThermItem => ({ cls: 'COVERING', storey: 0, ring: [], side: { ring: [[0, 3000], [10000, 8000], [10000, 8100], [0, 3100]], from: 0, to: 6000 }, pt });
