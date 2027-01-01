@@ -14,7 +14,7 @@ import { kindCell } from './kindcell';
 import type { Paced, PlanCut } from './plancut';
 import type { Lettering } from './roomtext';
 import { uiText } from './screen';
-import { COLD_WORDS, COLDS, FILM_WORDS, FILMS, PART_WORDS, PARTS, SEAM_WORDS, SEAMS, type Part } from './thermbook';
+import { COLD_WORDS, COLDS, FILM_WORDS, FILMS, PART_WORDS, PARTS, SEAM_WORDS, SEAMS, stackText, type Part } from './thermbook';
 import type { ThermKind, ThermRow, ThermsFound } from './thermjobs';
 
 const LAYER = 'IfcThermal';
@@ -154,7 +154,7 @@ export class ThermBoard {
     out.push({
       mark: u('부위마다의 열관류율'), count: u(`모두 ${fmtCount(kinds.length)}가지`),
       heads: [u('번호'), u('부위'), u('닿는 데'), `${u('넓이')} (m²)`, `${u('열관류율')} (${UNIT})`, u('어디서'), u('파일에 적힌 값'), u('한계'), `${u('켜')} (mm)`],
-      rows: kinds.map((k) => [k.name, u(PART_WORDS[k.part]), u(COLD_WORDS[k.cold]), area(k.area), k.solved.u === undefined ? '-' : uText(k.solved.u), this.why(k), k.told.map(uText).join(', ') + (this.differs.includes(k) ? ` ${u('켜와 다름')}` : ''), this.limitText(k), this.layersText(k)]),
+      rows: kinds.map((k) => [stackText(k.name), u(PART_WORDS[k.part]), u(COLD_WORDS[k.cold]), area(k.area), k.solved.u === undefined ? '-' : uText(k.solved.u), this.why(k), k.told.map(uText).join(', ') + (this.differs.includes(k) ? ` ${u('켜와 다름')}` : ''), this.limitText(k), this.layersText(k)]),
     });
     // 층과 방위마다: 밖의 공기에 닿아 선 것만
     const upright = found.rows.filter((r) => r.kind.cold === 'air' && UPRIGHT.includes(r.kind.part) && r.way >= 0);
@@ -218,7 +218,7 @@ export class ThermBoard {
     const rows = [...found.rows].sort((a, b) => a.level - b.level || PARTS.indexOf(a.kind.part) - PARTS.indexOf(b.kind.part) || a.way - b.way || (a.kind.name < b.kind.name ? -1 : 1));
     return [
       [u('구분'), u('층'), u('부위'), u('닿는 데'), u('방위'), u('번호'), `${u('넓이')} (m²)`, `${u('길이')} (m)`, `${u('열관류율')} (${UNIT})`, 'ψ (W/(m·K))', u('어디서'), 'W/K', u('파일에 적힌 값'), u('한계'), `${u('켜')} (mm)`],
-      ...rows.map((r) => ((k) => [u('면'), this.levelName(r.level), u(PART_WORDS[k.part]), u(COLD_WORDS[k.cold]), this.wayName(r.way), k.name, real(r.area, 4), null, k.solved.u === undefined ? null : real(k.solved.u), null, this.why(k, true), k.solved.u === undefined ? null : real(k.solved.u * r.area, 4), k.told.map((t) => real(t)).join(' · '), k.cold === 'air' ? (found.set.limit?.[k.part] ?? null) : null, this.layersText(k)])(r.kind)),
+      ...rows.map((r) => ((k) => [u('면'), this.levelName(r.level), u(PART_WORDS[k.part]), u(COLD_WORDS[k.cold]), this.wayName(r.way), stackText(k.name), real(r.area, 4), null, k.solved.u === undefined ? null : real(k.solved.u), null, this.why(k, true), k.solved.u === undefined ? null : real(k.solved.u * r.area, 4), k.told.map((t) => real(t)).join(' · '), k.cold === 'air' ? (found.set.limit?.[k.part] ?? null) : null, this.layersText(k)])(r.kind)),
       ...found.seams.map((s) => ((psi) => [u('이음'), this.levelName(s.level), u(SEAM_WORDS[s.seam]), '', '', '', null, real(s.long, 4), null, psi ?? null, psi === undefined ? '' : u('넣은 값'), psi === undefined ? null : real(psi * s.long, 4), '', null, ''])(found.set.psi?.[s.seam])),
     ];
   }

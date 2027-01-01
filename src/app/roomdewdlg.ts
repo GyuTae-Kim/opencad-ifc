@@ -20,7 +20,7 @@ import { uiText } from './screen';
 import { Sheet } from './sheet';
 import { layerName } from './dewsheet';
 import { dewPoint } from './dewgauge';
-import { readTherm, SEAM_WORDS, SEAMS, type ThermSet } from './thermbook';
+import { readTherm, SEAM_WORDS, SEAMS, stackText, type ThermSet } from './thermbook';
 
 const MUTE = '해석 기능이 멈춰 방과 재료를 묻지 못했습니다. 결로를 셈할 수 없습니다.';
 const EMPTY = '방(IfcSpace)이 없어 방마다의 결로를 볼 수 없습니다.';
@@ -179,7 +179,7 @@ class RoomDewDesk {
     const rows = board.sides.filter((s) => !['dry', 'mean'].includes(faceOfSide(s)) || coreOf(s) !== 'dry');
     this.box.hidden = !rows.length || !board.found.set.rooms?.length;
     // 이름이 같고 두께만 다른 벽은 차례로 가른다
-    const names = rows.map((s) => [board.sideName(s), s.name].join(' '));
+    const names = rows.map((s) => [board.sideName(s), stackText(s.name)].join(' '));
     const keys = new Map(rows.map((s, i) => [s, `${names[i]!} ${names.slice(0, i).filter((n) => n === names[i]).length}`]));
     const keyOf = (s: RoomSide): string => keys.get(s)!;
     const buttons = new Map<string, HTMLElement>();
@@ -195,7 +195,7 @@ class RoomDewDesk {
     };
     this.list.replaceChildren(...rows.map((s) => {
       const wet = [...(faceOfSide(s) === 'wet' ? [uiText('겉에 맺힘')] : []), ...(coreOf(s) === 'wet' ? [uiText('속에 맺힘')] : [])].join(' · ') || uiText(faceOfSide(s) === 'blind' ? '모름' : '속을 모름');
-      const row = h('button', { type: 'button', class: 'walk-row', 'aria-expanded': 'false', 'aria-controls': 'dew-place' }, data(board.sideName(s)), h('span', {}, wet), h('span', { class: 'sub', translate: 'no' }, [s.name, s.face ? `${uiText('겉의 온도')} ${fmtNum(Number(s.face.t[s.face.worst]!.toFixed(1)))} °C · ${uiText('이슬점')} ${Number.isFinite(s.face.dew[s.face.worst]!) ? `${fmtNum(Number(s.face.dew[s.face.worst]!.toFixed(1)))} °C` : '-'}` : '', board.remark(s)].filter(Boolean).join(' · ')));
+      const row = h('button', { type: 'button', class: 'walk-row', 'aria-expanded': 'false', 'aria-controls': 'dew-place' }, data(board.sideName(s)), h('span', {}, wet), h('span', { class: 'sub', translate: 'no' }, [stackText(s.name), s.face ? `${uiText('겉의 온도')} ${fmtNum(Number(s.face.t[s.face.worst]!.toFixed(1)))} °C · ${uiText('이슬점')} ${Number.isFinite(s.face.dew[s.face.worst]!) ? `${fmtNum(Number(s.face.dew[s.face.worst]!.toFixed(1)))} °C` : '-'}` : '', board.remark(s)].filter(Boolean).join(' · ')));
       buttons.set(keyOf(s), row);
       row.addEventListener('click', () => open(this.opened === keyOf(s) ? undefined : s, true));
       return row;

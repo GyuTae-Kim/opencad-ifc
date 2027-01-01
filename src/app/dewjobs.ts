@@ -14,11 +14,10 @@ import { climates, type Climate, type DewSet } from './dewbook';
 import { type Face, faceOf, isPane, type PaneKind, paneKinds, type PanePart, panesOf, type PaneWhat } from './dewpanes';
 import { momentOf, spotsOf, yearOf, type Moment, type Skin, type Spot, type YearDew } from './dewgauge';
 import { fileOf, ownId } from './plancut';
-import { plainStuff, solve, type Layer, type Part, type ThermSet } from './thermbook';
+import { gapName, plainStuff, solve, type Layer, type Part, type ThermSet } from './thermbook';
 import type { ThermFace } from './thermgauge';
 import type { ThermsFound } from './thermjobs';
 import type { TreeModel } from './tree';
-import { uiText } from './screen';
 
 type V3 = [number, number, number];
 /** 셈하지 못한 까닭. 이름이 있으면 그 재료들이다 */
@@ -152,7 +151,7 @@ export function dewParts(host: Pick<CutHost, 'tree' | 'over' | 'index'>, therms:
       const h = f.part === 'glass' ? undefined : holes[f.body]!;
       const [id, flat] = [h ? h.id : glasses[f.body]!.id, !!h && Math.abs(h.dir[2]) > 0.5];
       const told = said.get(id)?.u;
-      const [part, mark] = h ? [h.door ? ('door' as const) : ('window' as const), h.mark] : ['glass' as const, uiText('유리벽')];
+      const [part, mark] = h ? [h.door ? ('door' as const) : ('window' as const), h.mark] : ['glass' as const, '유리벽'];
       const key = [part, mark, told ?? '', flat].join(' ');
       const own = lights.get(key) ?? { part, mark, flat, ...(told === undefined ? {} : { told }), area: 0, ids: [], levels: [] };
       lights.set(key, own);
@@ -188,7 +187,7 @@ export function dewParts(host: Pick<CutHost, 'tree' | 'over' | 'index'>, therms:
       ends.push(f);
       continue;
     }
-    const name = stack.map((x) => (x < 0 ? `${uiText('공기층')} ${Math.round(-x * 1000)}` : pieces[x]!.mark)).join(' + ');
+    const name = stack.map((x) => (x < 0 ? gapName(-x) : pieces[x]!.mark)).join(' + ');
     const key = JSON.stringify([f.part, name, [...lacks].sort(), lacks.has('layers') ? null : layers.map((l) => [l.air ? 'air' : l.bare ? 'bare' : plainStuff(l.name), Math.round(l.thick * 1e5)])]);
     let own = by.get(key);
     if (!own) by.set(key, (own = { key, name, part: f.part, layers: lacks.has('layers') ? null : layers, area: 0, ids: [], faces: [], lacks: [...lacks].map((why) => ({ why, names: [] })) }));

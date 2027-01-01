@@ -7,7 +7,7 @@
  * - 미닫이(결정 2026-12-26): 미는 쪽으로 나란한 짝에 겹쳐야 열린다. 둘이면 좁은 짝만큼, 셋이면 레일의 수를 몰라 가장 덜 열릴 때(한 짝이 곁의 짝에 겹침)에서 가장 많이 열릴 때(가장 넓은 짝만 남고 겹침)까지다. 곁에 나란한 짝이 없으면(벽 속으로 드는 것일 수 있다) 0에서 온 넓이까지다
  * - 나누는 선의 자리가 적히지 않았으면 모든 짝이 같은 쪽일 때(다 붙박이, 다 여닫이, 두 짝이 다 미닫이)만 안다. 붙박이와 미닫이 한 짝씩이면 절반을 넘지 않는다는 것까지만 안다. 짝의 자리가 적히지 않았으면 자리를 바꿔 놓은 것들의 가장 작은 것과 큰 것이다
  */
-import type { Sash } from '../../contracts';
+import type { Sash, SashParts, SashWay } from '../../contracts';
 
 type Kind = Sash['kind'];
 /** 나누는 선의 속성들: 세로 틀 둘, 가로 틀 둘 */
@@ -55,8 +55,8 @@ function rowsOf(shape: string, [m1, m2, t1, t2]: readonly (number | undefined)[]
   }
 }
 
-/** 한 줄이 열리는 몫 */
-function rowOpens({ panes, slide }: Row, wayAt: ReadonlyMap<string, string>): Span {
+/** 한 줄이 열리는 몫. slides면 미닫이가 겹쳐 비는 몫만 */
+function rowOpens({ panes, slide }: Row, wayAt: ReadonlyMap<string, string>, slides = false): Span {
   let [lo, hi] = [0, 0];
   /** 서로 겹쳐 밀 수 있게 이어진 미닫이와 붙박이 */
   let run: { w: number; moves: boolean }[] = [];
@@ -78,6 +78,7 @@ function rowOpens({ panes, slide }: Row, wayAt: ReadonlyMap<string, string>): Sp
       continue;
     }
     close();
+    if (slides && kind !== 'slide') continue;
     if (kind === 'turn') lo += w;
     hi += w;
   }
@@ -160,4 +161,31 @@ export function openShare(partition: string, panes: readonly Pane[], splits: rea
     out = out ? [Math.min(out[0], lo), Math.max(out[1], hi)] : [lo, hi];
   }
   return out && out[1] - out[0] < 1 - 1e-9 ? out : undefined;
+}
+
+const wayOf = (way: string): SashWay => (way === 'FIXEDCASEMENT' ? 'fixed' : /^(SIDEHUNG|TILTANDTURN)/.test(way) ? 'side' : /^(TOPHUNG|BOTTOMHUNG)/.test(way) ? 'hung' : way.startsWith('PIVOT') ? 'pivot' : way.startsWith('SLIDING') ? 'slide' : way.startsWith('REMOVABLE') ? 'off' : 'none');
+/**
+ * 여는 갈래마다 온 창에서 차지하는 몫(125차 — 방마다 창의 넓이에서 사람이 갈래마다 열린 것으로 셀 몫을 넣는다). 나누는 선을 몰라 몫을 모르면 갈래만 준다. 짝의 수가 나눈 꼴과 다르면 모르는 짝이 더 있는 것이다
+ */
+export function sashWays(partition: string, panes: readonly Pane[], splits: readonly (number | undefined)[] = []): { ways: SashWay[]; parts?: SashParts[] } | undefined {
+  if (!panes.length) return undefined;
+  const many = ({ SINGLE: 1, DOUBLE: 2, TRIPLE: 3 } as Partial<Record<string, number>>)[partition.split('_')[0]!];
+  const odd = many !== undefined && many !== panes.length;
+  const ways = [...new Set([...panes.map((p) => wayOf(p.way)), ...(odd ? ['none' as const] : [])])];
+  if (odd) return { ways };
+  const rows = rowsOf(partition, splits);
+  if (!rows) {
+    if (ways.length > 1) return { ways };
+    const slides: Span = ways[0] !== 'slide' ? [0, 0] : panes.length === 2 ? [0.5, 0.5] : [0, 1];
+    return { ways, parts: [{ share: { [ways[0]!]: 1 }, slides }] };
+  }
+  const seats = rows.flatMap((r) => r.panes.map((p) => p.at));
+  const told = new Set(panes.map((p) => p.at)).size === seats.length && panes.every((p) => seats.includes(p.at));
+  const parts = (told ? [panes] : orders(panes)).map((list): SashParts => {
+    const wayAt = new Map(told ? list.map((p) => [p.at, p.way]) : seats.map((at, i) => [at, list[i]!.way]));
+    const share: SashParts['share'] = {};
+    for (const r of rows) for (const p of r.panes) ((w) => (share[w] = (share[w] ?? 0) + p.w * r.by))(wayOf(wayAt.get(p.at)!));
+    return { share, slides: rows.reduce<Span>((s, r) => (([a, b]) => [s[0] + a * r.by, s[1] + b * r.by] as Span)(rowOpens(r, wayAt, true)), [0, 0]) };
+  });
+  return { ways, parts: [...new Map(parts.map((p) => [JSON.stringify(p), p])).values()] };
 }

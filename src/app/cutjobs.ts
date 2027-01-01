@@ -43,6 +43,8 @@ import type { MoveSet } from './movebook';
 import type { MovesFound, MoveSite } from './movejobs';
 import type { FlowSet } from './flowbook';
 import type { FlowsFound, FlowSite } from './flowjobs';
+import type { LightSet } from './lightbook';
+import type { LightSite, LightsFound } from './lightjobs';
 import type { RainSet } from './rainbook';
 import type { RainsFound } from './rainjobs';
 import type { CeilingSet } from './ceilingbook';
@@ -299,6 +301,9 @@ export class Counted {
   /** 틀에 든 덕트의 바람의 값(124차)과, 창에서 켜고 끈 송풍기. 없으면 이 브라우저에 기억해 둔 것이다 */
   flowSet?: FlowSet | undefined;
   flowPicks?: ReadonlyMap<ExpressId, boolean> | undefined;
+  private glazing: LightSite | null = null;
+  /** 틀에 든 방마다 창의 넓이의 값(125차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  lightSet?: LightSet | undefined;
   /** 틀에 든 떨어질 수 있는 가장자리의 값(115차). 없으면 이 브라우저에 기억해 둔 것이다 */
   fallSet?: FallSet | undefined;
   private lifting: CeilingSite | null = null;
@@ -517,6 +522,16 @@ export class Counted {
   /** 덕트의 바람(124차)에 쓸 덕트와 이음과 끝. 값이 바뀌어도 다시 읽지 않는다 */
   async airway(stopped: () => boolean): Promise<FlowSite | null> {
     return (this.airing ??= await (await import('./flowjobs')).flowSite(this.host, stopped));
+  }
+  /** 방마다 창의 넓이(125차)에 쓸 방과 창. 값이 바뀌어도 다시 모으지 않는다 */
+  async glazed(stopped: () => boolean): Promise<LightSite | null> {
+    return (this.glazing ??= await (await import('./lightjobs')).lightSite(stopped, this));
+  }
+  async lights(stopped: () => boolean): Promise<LightsFound | null> {
+    const site = await this.glazed(stopped);
+    if (!site || stopped()) return null;
+    const [{ lightsOf }, { readLights }] = await Promise.all([import('./lightjobs'), import('./lightbook')]);
+    return stopped() ? null : pacer(() => !stopped())(lightsOf(site, this.lightSet ?? readLights()));
   }
   async flows(stopped: () => boolean): Promise<FlowsFound | null> {
     const site = await this.airway(stopped);

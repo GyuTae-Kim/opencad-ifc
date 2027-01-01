@@ -5,6 +5,7 @@
  * - 줄은 「무엇 | 값」이고 앞의 줄부터 맞춰 본다. 「무엇」은 엘보 · 티 · 리듀서 · 댐퍼 · 디퓨저 같은 갈래의 말(다섯 언어)이거나, 이름 · 형식 · 계통에 든 말이다. *는 모두다
  * - 티의 줄은 계수가 둘이다: 곧게 지나는 쪽 | 꺾어 나가는 쪽
  * - 풍량은 단위를 적지 않으면 시간당 m³(m³/h)다. m³/s · L/s · m³/min · cfm도 적을 수 있다. 파일에 적힌 풍량이 있으면 그것이 먼저다
+ * - 한 치수 크게 해 보기(125차)의 크기의 표는 안쪽 치수다: 둥근 덕트의 지름들과 네모 덕트의 변들. 단위를 적지 않으면 mm이고 cm · m · in(")도 적을 수 있다
  * - 값은 이 브라우저에 하나이고 도면 묶음의 틀에도 담긴다. 송풍기로 고른 것은 파일마다다(walkbook.ts ExitBook)
  */
 import { plain, wordsOf } from './checkbook';
@@ -36,6 +37,12 @@ export interface FlowSet {
   main?: number;
   leg?: number;
   tail?: number;
+  /** 넘지 말 1 m의 마찰(Pa/m) */
+  rate?: number;
+  /** 바꿔 볼 크기의 표(m, 작은 것부터): 둥근 덕트의 지름과 네모 덕트의 변. both면 네모 덕트의 높이도 키운다 */
+  round?: number[];
+  rect?: number[];
+  both?: true;
   /** 이름이나 형식이나 계통에 이 말이 든 것은 뺀다 */
   skip?: string;
 }
@@ -44,6 +51,9 @@ export const TEMPS = [-20, 400] as const;
 /** 표준 대기압(Pa) */
 export const ATM = 101325;
 export const LIMITS = ['main', 'leg', 'tail'] as const;
+/** 크기의 표에 넣을 수 있는 치수(m)와 1 m의 마찰(Pa/m) */
+export const GIRTHS = [0.01, 20] as const;
+export const RATES = [0.001, 1000] as const;
 export const ROWS = ['ends', 'coef', 'drop', 'rough'] as const;
 export type FlowTable = (typeof ROWS)[number];
 /** 줄마다의 값의 가장 작은 것과 큰 것(SI) */
@@ -84,6 +94,19 @@ export function flowSaid(text: string): number | undefined {
   const by = m && FLOWS.find(([r]) => r.test(m[2] ?? ''))?.[1];
   return by && Number.isFinite(v) ? v * by : undefined;
 }
+/** 크기의 표를 읽는다: 빈칸이나 쉼표나 줄바꿈으로 나눈 치수들(쉼표는 늘 나누는 것이다: 「1,000」은 받지 않는다). 읽지 못한 것이 있으면 그 글 */
+export function girthsSaid(text: string): number[] | { bad: string } {
+  const out: number[] = [];
+  for (const word of text.replace(/[\u2033\u201d]/g, '"').normalize('NFKC').split(/[\s,;\u3001]+/).filter(Boolean)) {
+    const m = /^([\d.]{1,12})(mm|cm|m|in|")?$/i.exec(word);
+    const v = m ? num(m[1]!) * ({ cm: 0.01, m: 1, in: 0.0254, '"': 0.0254 }[(m[2] ?? '').toLowerCase()] ?? 1e-3) : NaN;
+    if (!(v >= GIRTHS[0] && v <= GIRTHS[1])) return { bad: word };
+    out.push(v);
+  }
+  return sorted(out);
+}
+const sorted = (l: readonly number[]): number[] => [...l].sort((a, b) => a - b).filter((v, i, all) => !i || v - all[i - 1]! > 1e-6);
+export const girthText = (l: readonly number[] | undefined): string => (l ?? []).map((v) => Number((v * 1000).toFixed(2))).join(', ');
 /** 줄의 값: 풍량은 단위까지, 거칠기는 mm, 압력은 Pa */
 const valueOf = (table: FlowTable, text: string): number | undefined => {
   const v = table === 'ends' ? flowSaid(text) : ((n) => (Number.isFinite(n) ? n * (table === 'rough' ? 1e-3 : 1) : undefined))(num(text.normalize('NFKC').replace(/\s/g, '').replace(table === 'rough' ? /mm$/i : table === 'drop' ? /pa$/i : /$^/, '')));
@@ -125,6 +148,9 @@ export function flowSetOf(x: unknown): FlowSet {
     ...(real(f.temp, ...TEMPS) ? { temp: f.temp } : {}), ...(real(f.press, 3e4, 2e5) && f.press !== ATM ? { press: f.press } : {}),
     ...(f.side === 'fan' ? { side: 'fan' as const } : {}),
     ...Object.fromEntries(LIMITS.flatMap((k) => (real(f[k], 0.01, 100) ? [[k, f[k]]] : []))),
+    ...(real(f.rate, ...RATES) ? { rate: f.rate } : {}),
+    ...Object.fromEntries((['round', 'rect'] as const).flatMap((k) => ((l) => (l.length ? [[k, l]] : []))(sorted((Array.isArray(f[k]) ? (f[k] as unknown[]) : []).filter((v): v is number => real(v, ...GIRTHS)))))),
+    ...(f.both === true ? { both: true as const } : {}),
     ...(skip ? { skip } : {}),
   };
 }

@@ -64,6 +64,10 @@ it('모르는 끝을 짚고, 넣은 풍량과 한계와 계수로 다시 셈하�
   await until(() => /내야 할 압력 2\d(\.\d)? Pa/.test(told()) && rows().length === 1);
   expect(rows()).toEqual([expect.stringMatching(/^D3 · 1층 · 계통 없음 \| 빠르기가 넘침 \| 끝 덕트 · Ø160 · 풍량 250 m³\/h · 빠르기 3\.45 m\/s · 한계 3 m\/s · 한계에 드는 크기 Ø172$/)]);
   expect(JSON.parse(localStorage.getItem('opencad-ifc.airflow')!)).toEqual({ ends: [{ what: 'RG', v: 250 / 3600 }], temp: 20, tail: 3, coef: [{ what: '티', v: 0.1, side: 0.8 }], drop: [{ what: '디퓨저', v: 20 }], rough: [{ what: '*', v: 1.5e-4 }] });
+  enter('둥근 덕트의 안지름', '200, 큰 것');
+  expect([field('둥근 덕트의 안지름').getAttribute('aria-invalid'), note()]).toEqual(['true', '읽지 못한 크기: 큰']);
+  enter('둥근 덕트의 안지름', '160, 180, 200');
+  await until(() => /넘은 덕트를 모두 표의 크기로 바꾸면 N1 2\d\.\d → 2\d\.\d Pa/.test(told()));
   button('이슈로 보내기').click();
   await until(() => note().startsWith('1건을 새 이슈로 적었습니다.'));
   const fan = [...dialog().querySelectorAll<HTMLElement>('label.inline')].find((l) => l.textContent!.startsWith('팬'))!.querySelector('input')!;

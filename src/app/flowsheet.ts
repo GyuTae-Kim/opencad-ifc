@@ -5,7 +5,8 @@
  * - 구간: 풍량과 단면이 같은 채로 이어진 덕트들이다. 갈라지거나 단면이 바뀌는 데에서 나뉜다. 구간의 이음의 손실은 그 구간으로 들어오는 이음과 속의 이음의 것이다
  * - 풍량은 m³/h, 빠르기는 m/s, 압력은 Pa로 적는다. 크기와 길이만 파일의 단위다
  * - 평면: 덕트를 빠르기의 띠로 칠하고, 구간의 번호와 빠르기, 가장 불리한 끝까지의 길, 한계를 넘은 구간, 열린 끝을 적는다. 곧게 선 덕트는 단면으로 그린다
- * - 한계에 드는 크기: 그 풍량이 넣은 한계의 빠르기로 지나는 가장 작은 지름이나, 높이를 그대로 둔 가장 작은 폭이다. 파는 치수가 아니다
+ * - 한계에 드는 크기: 그 풍량이 넣은 빠르기와 1 m의 마찰 안에서 지나는 가장 작은 지름이나, 높이를 그대로 둔 가장 작은 폭이다. 파는 치수가 아니다
+ * - 한 치수 크게 해 보기(125차 — flowgrow.ts): 넣은 크기의 표에서 고른 것과, 모두 바꿨을 때의 압력이다
  * - 어느 기준에 맞는지와 소음은 말하지 않는다
  */
 import type { ExpressId, ModelIndexData } from '../contracts';
@@ -14,6 +15,7 @@ import { plaque } from './climbmarks';
 import { coordDecimals } from './dxf';
 import { ATM } from './flowbook';
 import { type AirSize, equalOf, type FlowEnd, type FlowMiss, type FlowPiece, type FlowTree, type Lack, type V3 } from './flowgauge';
+import { type Grow, justFits, overBy } from './flowgrow';
 import type { FlowPart, FlowsFound } from './flowjobs';
 import { isFoot, sayer, type Say } from './footinch';
 import { fmtCount, fmtNum } from './format';
@@ -38,6 +40,8 @@ const FROM_WORDS = { file: '파일', port: '파일의 포트', given: '넣은 �
 export type GapKind = Lack | 'end' | 'bare' | 'open' | 'loop' | 'root' | 'adrift' | 'blank' | 'loose';
 export const GAP_WORDS: Readonly<Record<GapKind, string>> = { ...LACK_WORDS, end: '끝의 풍량을 모름', bare: '적힌 풍량에 단위가 없음', open: '열린 끝(막은 것인지 끊긴 것인지 모름)', loop: '고리로 이어져 풍량이 나뉘는 몫을 모름', root: '한 갈래에 송풍기가 둘 이상', adrift: '어느 송풍기에도 이어지지 않은 끝', blank: '덕트의 단면을 재지 못함', loose: '가까이 있지만 떨어진 이음' };
 
+const GROW_WORDS: Readonly<Record<NonNullable<Grow['why']>, string>> = { table: '넣은 표에 한계에 드는 크기가 없음', round: '둥근 덕트의 지름을 넣지 않음', rect: '네모 덕트의 변을 넣지 않음', oval: '타원 덕트는 바꿔 보지 않음' };
+
 /** 풍량과 단면이 같은 채로 이어진 덕트들 */
 export interface FlowLine {
   no: string;
@@ -59,8 +63,20 @@ export interface FlowLine {
   between: boolean;
   limit?: number;
   over: boolean;
+  /** 1 m의 마찰이 넣은 한계를 넘었다(125차) */
+  rough?: true;
   /** 한계에 드는 크기 */
   need?: AirSize;
+}
+/** 바꿔 볼 덕트의 한 줄: 한 구간에서 같은 크기로 바꿀 것들 */
+export interface FlowGrow {
+  line: FlowLine;
+  grow: Grow;
+  long: number;
+  speed?: number;
+  rate?: number;
+  /** 그 구간은 넘지 않지만 같은 덕트의 다른 구간이 넘어 함께 바뀐다 */
+  along: boolean;
 }
 export interface FlowTail {
   no: string;
@@ -99,7 +115,10 @@ export class FlowBoard {
   readonly tails: FlowTail[];
   readonly heads: FlowHead[];
   readonly gaps: FlowGap[];
-  readonly counts: { parts: number; over: number; fastest: number; between: number; apart: number };
+  /** 한 치수 크게 해 볼 덕트들과, 모두 바꿨을 때의 갈래들(heads의 차례) */
+  readonly grows: FlowGrow[];
+  readonly grown: FlowTree[] | null;
+  readonly counts: { parts: number; over: number; fast: number; rough: number; fastest: number; between: number; apart: number };
   /** 빠르기의 띠(m/s): 띠 하나의 너비와 수 */
   readonly band: { step: number; count: number };
   readonly say: Say;
@@ -154,9 +173,29 @@ export class FlowBoard {
     const nth = this.lines.map((l, i) => ({ l, i })).sort((a, b) => a.l.net - b.l.net || a.i - b.i);
     this.lines = nth.map(({ l }, i) => {
       const limit = set[l.place];
-      const over = limit !== undefined && l.speed !== undefined && l.speed > limit * (1 + 1e-6);
-      const need = over && l.size && l.flow ? ((a) => (l.size!.form === 'round' ? { form: 'round' as const, w: Math.sqrt((4 * a) / Math.PI), h: Math.sqrt((4 * a) / Math.PI) } : l.size!.form === 'rect' ? { form: 'rect' as const, w: a / l.size!.h, h: l.size!.h } : undefined))(l.flow / limit) : undefined;
-      return Object.assign(l, { no: `D${i + 1}`, ...(limit === undefined ? {} : { limit }), over, ...(need ? { need } : {}) });
+      const past = overBy(set, l);
+      const over = past.speed || past.rate;
+      // 한 구간의 거칠기가 갈리면(플렉시블) 마찰이 가장 큰 덕트의 것으로
+      const need = over && l.size && l.flow ? justFits(set, l.pieces[0]!, l.size, found.air, l.pieces.reduce<number | undefined>((m, p) => ((r) => (r === undefined ? m : Math.max(m ?? 0, r)))(net.edges[p.edge]!.rough), undefined)) : undefined;
+      return Object.assign(l, { no: `D${i + 1}`, ...(limit === undefined ? {} : { limit }), over, ...(past.rate ? { rough: true as const } : {}), ...(need ? { need } : {}) });
+    });
+    // ───────── 한 치수 크게 해 보기 ─────────
+    const { grown } = found;
+    this.grown = grown?.solved.nets ?? null;
+    const after = new Map(grown?.solved.pieces.map((p) => [p.edge, p]));
+    this.grows = !grown ? [] : this.lines.flatMap((line) => {
+      const by: FlowGrow[] = [];
+      for (const p of line.pieces) {
+        const grow = grown.grows.get(net.edges[p.edge]!.run);
+        if (!grow) continue;
+        const own = by.find((g) => g.grow.why === grow.why && same(g.grow.now ?? null, grow.now ?? null)) ?? ((g) => (by.push(g), g))({ line, grow, long: 0, along: true } as FlowGrow);
+        const [o, q] = [overBy(set, p), after.get(p.edge)!];
+        own.long += net.edges[p.edge]!.long;
+        own.along &&= !o.speed && !o.rate;
+        if (q.speed !== undefined) own.speed = Math.max(own.speed ?? 0, q.speed);
+        if (q.rate !== undefined) own.rate = Math.max(own.rate ?? 0, q.rate);
+      }
+      return by;
     });
     // ───────── 끝과 송풍기 ─────────
     this.tails = ends.map((end, i): FlowTail => {
@@ -214,7 +253,11 @@ export class FlowBoard {
     const fastest = this.lines.reduce((m, l) => Math.max(m, l.speed ?? 0), 0);
     const step = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 100].find((v) => v * 5 >= fastest - 1e-9) ?? Math.ceil(fastest / 5);
     this.band = { step, count: Math.max(1, Math.ceil((fastest - 1e-9) / step)) };
-    this.counts = { parts: site.parts.filter((p) => p.run).length, over: this.lines.filter((l) => l.over).length, fastest, between: this.lines.filter((l) => l.between).length, apart: site.parts.filter((p) => p.run?.apart).length };
+    this.counts = { parts: site.parts.filter((p) => p.run).length, over: this.lines.filter((l) => l.over).length, fast: this.lines.filter((l) => this.fast(l)).length, rough: this.lines.filter((l) => l.rough).length, fastest, between: this.lines.filter((l) => l.between).length, apart: site.parts.filter((p) => p.run?.apart).length };
+  }
+  /** 빠르기가 넣은 한계를 넘었는지 */
+  fast(l: FlowLine): boolean {
+    return l.limit !== undefined && l.speed !== undefined && l.speed > l.limit * (1 + 1e-6);
   }
   one(v: number): string {
     return this.say([v])[0]!;
@@ -262,7 +305,7 @@ export class FlowBoard {
     const u = uiText;
     return [
       ...(l.why ? [u(DARK_WORDS[l.why])] : []),
-      ...(l.over ? [`${u('한계를 넘음')}${l.need ? ` (${u('한계에 드는 크기')} ${this.size(this.up(l.need))})` : ''}`] : []),
+      ...(l.over ? [`${u(!l.rough ? '한계를 넘음' : this.fast(l) ? '빠르기와 1 m의 마찰이 한계를 넘음' : '1 m의 마찰이 한계를 넘음')}${l.need ? ` (${u('한계에 드는 크기')} ${this.size(this.up(l.need))})` : ''}`] : []),
       // 풍량을 모르는 까닭은 앞에 적었다
       ...((own) => (own.length ? [this.lacks(own)] : []))(l.lacks.filter((x) => x !== 'flow')),
       ...(l.between ? [u('층류와 난류의 사이라 큰 쪽으로 셈함')] : []),
@@ -276,7 +319,7 @@ export class FlowBoard {
   }
   /** 구간 하나를 한 줄로 */
   told(l: FlowLine): string {
-    return [`${this.size(l.size)}`, `${uiText('풍량')} ${this.flowOf(l)} m³/h`, ...(l.speed === undefined ? [] : [`${uiText('빠르기')} ${this.speed(l.speed)} m/s`]), ...(l.limit === undefined ? [] : [`${uiText('한계')} ${fmtNum(l.limit)} m/s`]), ...(l.need ? [`${uiText('한계에 드는 크기')} ${this.size(this.up(l.need))}`] : [])].join(' · ');
+    return [`${this.size(l.size)}`, `${uiText('풍량')} ${this.flowOf(l)} m³/h`, ...(l.speed === undefined ? [] : [`${uiText('빠르기')} ${this.speed(l.speed)} m/s`]), ...(l.limit === undefined ? [] : [`${uiText('한계')} ${fmtNum(l.limit)} m/s`]), ...(l.rough ? [`${round(l.rate!, 2)} Pa/m`, `${uiText('한계')} ${fmtNum(this.found.set.rate!)} Pa/m`] : []), ...(l.need ? [`${uiText('한계에 드는 크기')} ${this.size(this.up(l.need))}`] : [])].join(' · ');
   }
   /** 끝의 비고 */
   tell(t: FlowTail): string {
@@ -296,7 +339,7 @@ export class FlowBoard {
     return tree.stray ? this.flow(null, tree.rivals.length ? 0 : tree.least) : this.flow(tree.flow, tree.rivals.length ? 0 : tree.least);
   }
   /** 송풍기가 낼 압력: 빠짐이 있으면 ≥ */
-  pressure({ tree }: FlowHead, unit = ''): string {
+  pressure({ tree }: Pick<FlowHead, 'tree'>, unit = ''): string {
     return tree.worst < 0 ? uiText('알 수 없음') : `${tree.sure ? '' : '≥ '}${this.pa(tree.pa)}${unit}`;
   }
   tail(h: FlowHead): FlowTail | undefined {
@@ -329,6 +372,12 @@ export class FlowBoard {
         u('압력은 모두 전압(정압 + 동압)입니다. 정압으로 적힌 기기의 값은 동압을 더해 넣어야 맞습니다.'),
       ] : [u('공기의 온도를 넣지 않아 압력은 셈하지 않았습니다.')]),
       ...row('끝의 풍량(넣은 값):', ' m³/h', set.ends, (v) => v * 3600), ...row('손실 계수:', '', set.coef, (v) => v), ...row('기기의 압력:', ' Pa', set.drop, (v) => v), ...row('거칠기:', ' mm', set.rough, (v) => v * 1000),
+      ...(set.rate === undefined ? [] : [`${u('넘지 말 1 m의 마찰:')} ${fmtNum(set.rate)} Pa/m${this.lines.some((l) => l.speed && l.rate === undefined) ? ` · ${u('공기의 온도와 안벽의 거칠기를 모르는 구간은 견주지 않았습니다.')}` : ''}`]),
+      ...(this.grown ? [
+        u('한 치수 크게 해 보기: 한계를 넘은 덕트마다 넣은 크기의 표에서 한계에 드는 가장 작은 크기를 골라 모두 바꾸고 압력을 처음부터 다시 더했습니다. 풍량은 그대로 두었습니다.'),
+        u('바꾼 덕트의 이음쇠도 바꾼 크기로 보았습니다. 크기가 달라지는 데에 새로 들 리듀서의 손실은 넣지 않았으니, 실제로 드는 압력은 그만큼 더 큽니다.'),
+        ...((['round', 'rect'] as const).flatMap((k) => (set[k] ? [`${u(k === 'round' ? '바꿔 볼 둥근 덕트의 안지름:' : '바꿔 볼 네모 덕트의 안쪽 변:')} ${set[k].map((v) => this.one(v)).join(' · ')}`] : []))),
+      ] : []),
       ...(this.gaps.some((g) => g.kind in LACK_WORDS) ? [u('「빠짐」이 있는 길의 압력은 아는 것만 더한 값입니다. 송풍기가 내야 할 압력은 그보다 큽니다.')] : []),
       u('너머에 끝이 하나뿐인 구간을 「끝 덕트」, 그 송풍기의 풍량의 절반이 넘게 지나는 구간을 「주덕트」, 나머지를 「가지」로 보았습니다.'),
       ...this.sums().map((s) => `${this.partName(s.part)}: ${u('빨아들이는 쪽과 내보내는 쪽을 더한 압력')} ${s.sure ? '' : '≥ '}${this.pa(s.pa)} Pa`),
@@ -365,6 +414,18 @@ export class FlowBoard {
         heads: [u('번호'), u('송풍기의 갈래'), u('층'), u('크기') + m, u('등가 지름') + m, u('길이') + m, `${u('풍량')} (m³/h)`, `${u('빠르기')} (m/s)`, `${u('한계')} (m/s)`, 'Pa/m', `${u('마찰')} (Pa)`, `${u('이음의 손실')} (Pa)`, u('덕트의 자리'), u('비고')],
         rows: this.lines.map((l) => [l.no, this.heads[l.net]!.no, l.part.floor?.name ?? '', this.size(l.size), ((d) => (l.size && l.size.form === 'rect' && d !== undefined ? `Ø${this.one(d)}` : ''))(l.size ? equalOf(l.size) : undefined), this.one(l.long), this.flowOf(l), this.speed(l.speed), l.limit === undefined ? '' : fmtNum(l.limit), l.rate === undefined ? '' : round(l.rate, 2), this.pa(l.pa), l.loss ? this.pa(l.loss) : '', u(PLACE_WORDS[l.place]), this.why(l)]),
       },
+      ...(this.grown ? [
+        {
+          mark: u('한 치수 크게 해 볼 덕트'), count: count(this.grows.length),
+          heads: [u('번호'), u('층'), u('지금 크기') + m, u('바꿀 크기') + m, u('길이') + m, `${u('빠르기')} (m/s)`, 'Pa/m', u('비고')],
+          rows: this.grows.map((g) => [g.line.no, g.line.part.floor?.name ?? '', this.size(g.grow.was), g.grow.now ? this.size(g.grow.now) : '-', this.one(g.long), this.turned(this.speed(g.line.speed), g.grow.now && this.speed(g.speed)), g.line.rate === undefined ? '' : this.turned(round(g.line.rate, 2), g.grow.now && g.rate !== undefined ? round(g.rate, 2) : undefined), this.growWhy(g)]),
+        },
+        ...(this.found.air ? [{
+          mark: u('모두 바꿨을 때의 압력'), count: '',
+          heads: [u('번호'), u('송풍기나 뿌리'), u('가장 불리한 끝'), `${u('지금 내야 할 압력')} (Pa)`, `${u('바꾼 뒤')} (Pa)`, `${u('줄어드는 압력')} (Pa)`],
+          rows: this.heads.map((h, i) => ((t) => [h.no, this.partName(h.part), this.turned(this.endName(h.tree), this.endName(t)), this.pressure(h), this.pressure({ tree: t }), h.tree.worst < 0 || t.worst < 0 ? '' : this.pa(h.tree.pa - t.pa)])(this.grown![i]!)),
+        }] : []),
+      ] : []),
       {
         mark: u('끝마다의 압력'), count: count(this.tails.length),
         heads: [u('번호'), u('송풍기의 갈래'), u('층'), u('덕트의 끝'), `${u('풍량')} (m³/h)`, u('풍량이 온 데'), u('송풍기까지의 길이') + m, `${u('드는 압력')} (Pa)`, `${u('댐퍼로 줄일 몫')} (Pa)`, u('비고')],
@@ -375,6 +436,20 @@ export class FlowBoard {
         rows: this.gaps.map((g) => [g.no, g.what, fmtCount(g.count), g.floors.join(', '), g.far === undefined ? '' : this.one(g.far), u(GAP_WORDS[g.kind])]),
       }] : []),
     ];
+  }
+  /** 「앞 → 뒤」. 뒤가 없거나 같으면 앞만 */
+  private turned(was: string, now: string | undefined): string {
+    return now === undefined || now === was ? was : `${was} → ${now}`;
+  }
+  private endName({ worst }: FlowTree): string {
+    return worst < 0 ? '' : `${this.tails[worst]!.no} ${this.partName(this.tails[worst]!.part)}`;
+  }
+  private growWhy({ grow, along }: FlowGrow): string {
+    return grow.why ? uiText(GROW_WORDS[grow.why]) : along ? uiText('한계 안이지만 같은 덕트의 다른 구간이 넘어 함께 바뀜') : '';
+  }
+  /** 모두 바꿨을 때 송풍기마다 「120 → 85 Pa」. 갈래가 없거나 압력을 모르면 빈 배열 */
+  saved(): string[] {
+    return !this.grown || !this.found.air ? [] : this.heads.flatMap((h, i) => ((t) => (h.tree.worst < 0 || t.worst < 0 ? [] : [`${h.no} ${this.pressure(h)} → ${this.pressure({ tree: t }, ' Pa')}${t.worst !== h.tree.worst ? ` (${uiText('가장 불리한 끝')} ${this.turned(this.tails[h.tree.worst]!.no, this.tails[t.worst]!.no)})` : ''}`]))(this.grown![i]!));
   }
   private headWhy(h: FlowHead): string {
     const u = uiText;
@@ -512,6 +587,8 @@ export class FlowBoard {
       [u('구분'), u('번호'), u('송풍기의 갈래'), u('건물'), u('층'), u('계통'), u('이름'), u('폭이나 지름') + unit, u('높이') + unit, u('등가 지름') + unit, u('길이') + unit, `${u('풍량')} (m³/h)`, `${u('아는 끝만 더한 풍량')} (m³/h)`, `${u('빠르기')} (m/s)`, `${u('한계')} (m/s)`, 'Pa/m', `${u('마찰')} (Pa)`, `${u('이음의 손실')} (Pa)`, `${u('압력')} (Pa)`, u('빠짐없이 셈함'), `${u('댐퍼로 줄일 몫')} (Pa)`, u('수'), u('비고'), `X${unit}`, `Y${unit}`, `Z${unit}`],
       ...this.heads.map((h): (string | number | null)[] => [u('송풍기'), h.no, h.no, ...house(h.part.floor), this.systemName(h.system), this.partName(h.part), null, null, null, null, h.tree.stray ? null : hour(h.tree.flow), h.tree.rivals.length ? null : hour(h.tree.least), null, null, null, null, null, h.tree.worst < 0 ? null : real(h.tree.pa), u(h.tree.sure ? '예' : '아니요'), null, h.tree.ends.length, [h.way ? u(WAY_WORDS[h.way]) : '', ((t) => (t ? `${u('가장 불리한 끝')} ${t.no}` : ''))(this.tail(h)), this.headWhy(h)].filter(Boolean).join(' · '), ...at(nodes[h.tree.root]!.at)]),
       ...this.lines.map((l): (string | number | null)[] => [u('덕트 구간'), l.no, this.heads[l.net]!.no, ...house(l.part.floor), this.systemName(l.part.system), [...new Set(l.pieces.map((p) => this.partName(this.found.site.parts[this.found.net.edges[p.edge]!.run]!)))].join(', '), len(l.size?.w), l.size?.form === 'round' ? null : len(l.size?.h), len(l.size ? equalOf(l.size) : undefined), len(l.long), hour(l.flow), l.flow === null && l.why !== 'end' ? null : hour(l.least), real(l.speed), l.limit ?? null, real(l.rate), real(l.pa), real(l.loss), null, null, null, null, [u(PLACE_WORDS[l.place]), this.why(l)].filter(Boolean).join(' · '), ...at(nodes[l.pieces[0]!.from]!.at)]),
+      ...this.grows.map((g): (string | number | null)[] => [u('바꿔 볼 덕트'), g.line.no, this.heads[g.line.net]!.no, ...house(g.line.part.floor), this.systemName(g.line.part.system), '', len(g.grow.now?.w), g.grow.now?.form === 'round' ? null : len(g.grow.now?.h), null, len(g.long), hour(g.line.flow), null, g.grow.now ? real(g.speed) : null, g.line.limit ?? null, g.grow.now ? real(g.rate) : null, null, null, null, null, null, null, [`${u('지금 크기')} ${this.size(g.grow.was)}`, this.growWhy(g)].filter(Boolean).join(' · '), null, null, null]),
+      ...(this.grown && this.found.air ? this.heads.map((h, i): (string | number | null)[] => ((t) => [u('모두 바꾼 갈래'), h.no, h.no, ...house(h.part.floor), this.systemName(h.system), this.partName(h.part), null, null, null, null, null, null, null, null, null, null, null, t.worst < 0 ? null : real(t.pa), u(t.sure ? '예' : '아니요'), null, null, `${u('가장 불리한 끝')} ${this.turned(this.endName(h.tree), this.endName(t))}`, null, null, null])(this.grown![i]!)) : []),
       ...this.tails.map((t): (string | number | null)[] => [u('덕트의 끝'), t.no, this.heads[t.end.net]!.no, ...house(t.part.floor), this.systemName(t.part.system), this.partName(t.part), null, null, null, len(t.end.long), hour(t.end.flow), null, null, null, null, null, null, real(t.end.pa), t.end.pa === null ? null : u(t.end.miss.length ? '아니요' : '예'), t.worst ? null : real(t.spare), null, [u(FROM_WORDS[this.found.from.get(t.end.node) ?? 'none']), this.tell(t)].filter(Boolean).join(' · '), ...at(nodes[t.end.node]!.at)]),
       ...this.gaps.map((g): (string | number | null)[] => [u('빠지거나 끊긴 것'), g.no, '', '', g.floors.join(', '), '', g.what, null, null, null, len(g.far), null, null, null, null, null, null, null, null, null, null, g.count, u(GAP_WORDS[g.kind]), ...at(g.at[0])]),
     ];

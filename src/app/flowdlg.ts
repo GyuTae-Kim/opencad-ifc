@@ -9,7 +9,7 @@ import { lineAt } from './checkdlg';
 import type { Counted, CutHost } from './cutjobs';
 import { data, h } from './dom';
 import { soup } from './ductgauge';
-import { ATM, FANS, TEMPS, type FlowLack, flowRows, type FlowSet, type FlowTable, flowText, keepFlows, LIMITS, readFlows } from './flowbook';
+import { ATM, FANS, RATES, TEMPS, type FlowLack, flowRows, type FlowSet, type FlowTable, flowText, girthsSaid, girthText, keepFlows, LIMITS, readFlows } from './flowbook';
 import type { V3 } from './flowgauge';
 import type { FlowSite, FlowsFound } from './flowjobs';
 import { FlowBoard, GAP_WORDS, PLACE_WORDS, type GapKind } from './flowsheet';
@@ -41,7 +41,9 @@ export function flowTell(board: FlowBoard): string[] {
   return [
     ...(heads.length ? heads.map((x) => [`${x.no} ${board.partName(x.part)}`, `${uiText('풍량')} ${board.flowAt(x)} m³/h`, ...(found.air ? [`${uiText('내야 할 압력')} ${board.pressure(x, ' Pa')}`] : [])].join(' · ')) : [PICK]),
     ...(c.fastest ? [`${uiText('가장 빠른 데')} ${board.speed(c.fastest)} m/s`] : []),
-    ...(c.over ? [`넣은 빠르기를 넘은 구간이 ${n(c.over)}개 있습니다.`] : []),
+    ...((fast) => [...(fast ? [`넣은 빠르기를 넘은 구간이 ${n(fast)}개 있습니다.`] : []), ...(c.rough ? [`넣은 1 m의 마찰을 넘은 구간이 ${n(c.rough)}개 있습니다.`] : [])])(c.fast),
+    ...((l) => (l.length ? [`${uiText('넘은 덕트를 모두 표의 크기로 바꾸면')} ${l.join(' · ')}`] : []))(board.saved()),
+    ...((none) => (none ? [`표에서 한계에 드는 크기를 찾지 못한 덕트가 ${n(none)}개 있습니다.`] : []))(new Set(board.grows.flatMap((g) => (g.grow.why ? [g.grow.run] : []))).size),
     ...(of('end', 'bare') ? [`풍량을 모르는 끝이 ${n(of('end', 'bare'))}개 있습니다. 그 끝으로 가는 구간의 풍량은 모르는 것으로 둡니다.`] : []),
     ...(of('open') ? [`이어지지 않고 열린 끝이 ${n(of('open'))}곳 있습니다. 막은 것이면 「끝의 풍량」에 「열린 끝 | 0」을 넣어 주세요.`] : []),
     ...(of('loose') ? [`가까이 있지만 떨어진 이음이 ${n(of('loose'))}곳 있습니다.`] : []),
@@ -83,7 +85,7 @@ interface Row {
 }
 export function flowRowsOf(board: FlowBoard): Row[] {
   return [
-    ...board.lines.filter((l) => l.over).map((l): Row => ({ text: [l.no, l.part.floor?.name ?? '', board.systemName(l.part.system)].filter(Boolean).join(' · '), what: uiText('빠르기가 넘침'), sub: [uiText(PLACE_WORDS[l.place]), board.told(l)].join(' · '), ids: board.idsOf(l), spots: board.spots(l), send: true })),
+    ...board.lines.filter((l) => l.over).map((l): Row => ({ text: [l.no, l.part.floor?.name ?? '', board.systemName(l.part.system)].filter(Boolean).join(' · '), what: uiText(board.fast(l) ? '빠르기가 넘침' : '1 m의 마찰이 넘침'), sub: [uiText(PLACE_WORDS[l.place]), board.told(l)].join(' · '), ids: board.idsOf(l), spots: board.spots(l), send: true })),
     ...board.gaps.filter((g) => g.kind !== 'flow').map((g): Row => ({ text: [g.no, g.floors.join(', ')].filter(Boolean).join(' · '), what: uiText(GAP_WORDS[g.kind]), sub: [`${g.what}${g.count > 1 ? ` × ${fmtCount(g.count)}` : ''}`, ...(g.far === undefined ? [] : [`${uiText('벌어진 거리')} ${board.long(g.far)}`])].join(' · '), ids: [...new Set(g.ids)], spots: g.at.slice(0, 200), send: SENT.includes(g.kind) })),
   ];
 }
@@ -140,13 +142,23 @@ class FlowDesk {
       return h('label', { class: 'inline' }, box, data(name(r.part)));
     });
     const [fans, opens] = [roots(false), roots(true)];
-    const num = (label: string, key: 'temp' | 'press' | (typeof LIMITS)[number], blank: string, [lo, hi]: readonly [number, number], by = 1): HTMLElement => this.text(label, set[key] === undefined ? '' : String(Number((set[key]! / by).toFixed(4))), blank, (v) => {
+    const num = (label: string, key: 'temp' | 'press' | 'rate' | (typeof LIMITS)[number], blank: string, [lo, hi]: readonly [number, number], by = 1): HTMLElement => this.text(label, set[key] === undefined ? '' : String(Number((set[key]! / by).toFixed(4))), blank, (v) => {
       const got = v ? Number(v.normalize('NFKC').replace(/\s/g, '').replace(/^[\u2212\u2013]/, '-').replace(',', '.')) * by : undefined;
       if (got !== undefined && !(got >= lo && got <= hi)) return uiText('이 칸에 넣을 수 있는 크기를 벗어났습니다');
       if (got === undefined || (key === 'press' && got === ATM)) delete set[key];
       else set[key] = got;
       return undefined;
     });
+    const girths = (label: string, key: 'round' | 'rect', blank: string): HTMLElement => this.text(label, girthText(set[key]), blank, (v) => {
+      const got = girthsSaid(v);
+      if (!Array.isArray(got)) return `${uiText('읽지 못한 크기:')} ${got.bad}`;
+      if (got.length) set[key] = got;
+      else delete set[key];
+      return undefined;
+    }, 'flow-girths');
+    const both = h('input', { type: 'checkbox' });
+    both.checked = !!set.both;
+    both.addEventListener('change', () => (both.checked ? (set.both = true) : delete set.both, this.keep()));
     const side = h('select', {}, h('option', { value: '' }, '이음의 끝 쪽(갈래)'), h('option', { value: 'fan' }, '이음의 송풍기 쪽(모인 쪽)'));
     side.value = set.side ?? '';
     side.addEventListener('change', () => (side.value ? (set.side = 'fan') : delete set.side, this.keep()));
@@ -166,7 +178,8 @@ class FlowDesk {
         ...(fans.length ? [h('div', { class: 'leaf-list walk-list' }, ...fans)] : [h('p', { class: 'hint' }, '덕트에 이어진 송풍기나 공조기가 없습니다.')]),
         ...(opens.length ? [h('details', { class: 'groups' }, h('summary', {}, '열린 끝이 있는 덕트'), h('div', { class: 'leaf-list walk-list' }, ...opens))] : [])),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '끝의 풍량'), h('p', { class: 'hint', id: 'flow-ends' }, '파일에 적힌 풍량이 있으면 그것을 씁니다. 없는 끝은 한 줄에 「이름이나 형식에 든 말 | 시간당 m³」로 넣으세요. 한 줄이 그 말이 든 끝 모두에 들어갑니다. 단위를 붙여 L/s나 cfm으로도 적을 수 있습니다. 막은 끝은 「열린 끝 | 0」입니다.'), this.blanks, this.area('ends', '끝마다의 풍량', `${uiText('디퓨저')} | 250\n${uiText('열린 끝')} | 0`, 'flow-ends')),
-      h('details', { class: 'groups', open: '' }, h('summary', {}, '넘지 말 빠르기'), h('p', { class: 'hint' }, '넣은 것만 견줍니다(m/s). 너머에 끝이 하나뿐인 구간이 끝 덕트, 송풍기의 풍량의 절반이 넘게 지나는 구간이 주덕트, 나머지가 가지입니다.'), num('주덕트', 'main', '', [0.01, 100]), num('가지', 'leg', '', [0.01, 100]), num('끝 덕트', 'tail', '', [0.01, 100])),
+      h('details', { class: 'groups', open: '' }, h('summary', {}, '넘지 말 빠르기'), h('p', { class: 'hint' }, '넣은 것만 견줍니다(m/s). 너머에 끝이 하나뿐인 구간이 끝 덕트, 송풍기의 풍량의 절반이 넘게 지나는 구간이 주덕트, 나머지가 가지입니다.'), num('주덕트', 'main', '', [0.01, 100]), num('가지', 'leg', '', [0.01, 100]), num('끝 덕트', 'tail', '', [0.01, 100]), num('1 m의 마찰(Pa/m)', 'rate', '', RATES)),
+      h('details', { class: 'groups', open: '' }, h('summary', {}, '한 치수 크게 해 보기'), h('p', { class: 'hint', id: 'flow-girths' }, '쓰는 덕트의 안쪽 치수를 쉼표로 나눠 넣으세요(mm). 한계를 넘은 덕트마다 한계에 드는 가장 작은 크기를 고르고, 모두 바꿨을 때 송풍기가 내야 할 압력을 다시 셈합니다.'), girths('둥근 덕트의 안지름', 'round', '100, 125, 150, 200, 250, 300'), girths('네모 덕트의 안쪽 변', 'rect', '200, 250, 300, 400, 500, 600'), h('label', { class: 'inline' }, both, h('span', {}, '네모 덕트의 높이도 키우기'))),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '압력을 셈할 값'), h('p', { class: 'hint' }, '공기의 온도를 넣으면 압력을 셈합니다. 비운 값은 0으로 세지 않고 빠진 것으로 적습니다.'), num('공기의 온도(°C)', 'temp', '20', TEMPS), num('기압(kPa)', 'press', '101.325', [3e4, 2e5], 1000),
         h('p', { class: 'hint', id: 'flow-coef' }, '이음의 손실 계수는 「무엇 | 계수」이고, 티는 「티 | 곧게 지나는 쪽 | 꺾어 나가는 쪽」입니다. 앞의 줄부터 맞춰 보니, 이름으로 적는 줄을 위에 두세요.'), this.area('coef', '이음의 손실 계수', `${uiText('엘보')} | 0.25\n${uiText('티')} | 0.1 | 0.8\n${uiText('리듀서')} | 0.05\n${uiText('댐퍼')} | 0.2`, 'flow-coef'), h('label', { class: 'field' }, h('span', {}, '계수를 곱할 동압'), side),
         h('p', { class: 'hint', id: 'flow-drop' }, '필터, 코일, 소음기, 디퓨저, 공조기 속의 압력 손실을 「무엇 | Pa」로 넣으세요. 모두 전압입니다.'), this.area('drop', '기기의 압력', `${uiText('디퓨저')} | 20\n${uiText('필터')} | 120`, 'flow-drop'),
@@ -200,8 +213,8 @@ class FlowDesk {
     return h('label', { class: 'field tall' }, h('span', {}, label), el);
   }
   /** 글 칸 하나. put이 글을 주면 넣지 않은 까닭이다. Enter는 창의 저장이 아니라 이 칸을 마치는 것이다 */
-  private text(label: string, value: string, blank: string, put: (v: string) => string | undefined | void): HTMLElement {
-    const el = h('input', { type: 'text', autocomplete: 'off', value, placeholder: blank });
+  private text(label: string, value: string, blank: string, put: (v: string) => string | undefined | void, by?: string): HTMLElement {
+    const el = h('input', { type: 'text', autocomplete: 'off', value, placeholder: blank, ...(by ? { 'aria-describedby': by } : {}) });
     let was = value;
     el.addEventListener('change', () => {
       const v = el.value.trim();

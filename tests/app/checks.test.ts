@@ -47,6 +47,10 @@ const PLOTS: Record<string, (y: number) => Plot> = {
   발코니: (y) => ({ rooms: [{ ring: box(0, y, 4000, 2000), name: '거실', want: { light: 0 } }, { ring: box(0, y + 2200, 4000, 800), name: '발코니', want: { light: 56.25 } }], things: [...shell(y, 4000, 3000, [out(y)], [win(2000, y + 3100)]), { ring: wall([0, y + 2100], [4000, y + 2100]), holes: [win(2000, y + 2100)] }] }),
   // 두 방에 걸친 창, 붙박이장처럼 딸린 방의 좁은 문
   걸침: (y) => ({ rooms: [{ ring: box(0, y, 1950, 3000), name: '침실', want: { light: (1.45 * 1.2 / 5.85) * 100, door: 900, wide: 1950 } }, { ring: box(2050, y, 1950, 3000), name: '붙박이장', want: { light: (1.45 * 1.2 / 5.85) * 100, door: 600 } }], things: [...shell(y, 4000, 3000, [out(y)], [win(2000, y + 3100, { w: 3000 })]), { ring: wall([2000, y], [2000, y + 3000], 100), holes: [{ at: [2000, y + 600], turn: 90, w: 600 }] }] }),
+  // 안팎에 창을 따로 적은 겹창: 한 번만 세고, 안쪽이 붙박이면 열리지 않는다(125차)
+  겹창: (y) => ({ rooms: [{ ring: box(0, y, 4000, 3000), name: '창고', want: { light: 15, air: [0, 15.75] } }], things: [...shell(y, 4000, 3000, [out(y)], [win(2000, y + 3100)]), { cls: 'WINDOW', ring: box(1250, y + 3020, 1500, 50), z: 900, h: 1200, name: '속창', win: { panels: ['FIXEDCASEMENT'] } }] }),
+  // 두 방에 걸친 창의 왼쪽은 붙박이, 오른쪽은 여닫이: 열리는 짝이 어느 방 쪽인지 모른다(125차)
+  반쪽걸침: (y) => ({ rooms: [{ ring: box(0, y, 1950, 3000), name: '서재', want: { light: (1.74 / 5.85) * 100 } }, { ring: box(2050, y, 1950, 3000), name: '창고', want: { light: (1.74 / 5.85) * 100, air: [0, (1.74 / 5.85) * 100] } }], things: [...shell(y, 4000, 3000, [out(y)], [win(2000, y + 3100, { w: 3000, win: { panels: ['FIXEDCASEMENT', 'SIDEHUNGLEFTHAND'], seats: ['LEFT', 'RIGHT'], parts: 'DOUBLE_PANEL_VERTICAL', split: [0.5, null, null] } })]), { ring: wall([2000, y], [2000, y + 3000], 100) }] }),
   // 벽에서 나온 기둥과 가운데 선 기둥, 문이 들어간 자리
   복도: (y) => ({ rooms: [{ ring: box(0, y, 8000, 2400), name: '복도', want: { wide: 1000 } }], things: [...shell(y, 8000, 2400, [out(y)]), { cls: 'COLUMN', ring: box(4000, y + 1000, 400, 400) }] }),
   // 나란히 선 두 기둥(틈 1200 · 500 · 600)과, 길이 쪽으로 늘어선 기둥(틈 900, 옆 2000)

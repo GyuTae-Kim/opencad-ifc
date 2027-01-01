@@ -2021,6 +2021,7 @@ export class IfcApp {
           board('기둥·보 일람표 저장(PDF·DXF·CSV)', 'frames'),
           board('바닥·지붕·천장 종류표 저장(PDF·DXF·CSV)', 'decks'),
           board('넓이 표 저장(PDF·DXF·CSV)', 'areas'),
+          board('방마다 창의 넓이(PDF·DXF·CSV·XLSX)', 'lights'),
           board('물량 내역서 저장(PDF·DXF·CSV)', 'bill'),
           board('설비 물량표 저장(PDF·DXF·CSV)', 'services'),
           board('거푸집 넓이표 저장(PDF·DXF·CSV)', 'molds'),

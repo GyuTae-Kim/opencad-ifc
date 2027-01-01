@@ -116,8 +116,8 @@ export interface Face {
   /** 세로로 선 면인지(아니면 천장) */
   wall: boolean;
   z: Span;
-  /** 비춘 개구부들. open은 벽이 없는 데. id와 kind는 거기 끼워진 문이나 창, key는 여러 면에 비춘 것이 같은 개구부인지(89차 전개도), mid는 면에서 개구부의 가운데까지(바깥이 +, 105차), past는 벽면에서 본 통로가 면의 끝을 넘어 어디까지 트였는지(106차 — 방이 벽면에 못 미치게 그려졌으면 면의 끝이 벽의 끝이 아니다) */
-  holes: { ring: P2[]; pass: boolean; glass?: true; open?: true; id?: ExpressId; kind?: JoineryKind; key?: number; mid?: number; past?: Span }[];
+  /** 비춘 개구부들. open은 벽이 없는 데. id와 kind는 거기 끼워진 문이나 창, key는 여러 면에 비춘 것이 같은 개구부인지(89차 전개도), mid는 면에서 개구부의 가운데까지(바깥이 +, 105차), past는 벽면에서 본 통로가 면의 끝을 넘어 어디까지 트였는지(106차 — 방이 벽면에 못 미치게 그려졌으면 면의 끝이 벽의 끝이 아니다), net은 유리벽에서 다른 개구부를 뺀 넓이(125차) */
+  holes: { ring: P2[]; pass: boolean; glass?: true; open?: true; id?: ExpressId; kind?: JoineryKind; key?: number; mid?: number; past?: Span; net?: number }[];
   /** 벽면이 이 면에서 떨어진 거리(바깥이 +)와, 이 면을 이루는 벽들(89차 — 1.2 m 높이에서 본 것) */
   off: number;
   walls: ExpressId[];
@@ -583,8 +583,10 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
           const own = panes.filter(({ span: [p, q] }) => q > a && p < b).map((c) => c.from.bbox!);
           const [lo, hi] = [own.reduce((m, x) => Math.min(m, x[2]!), Infinity), own.reduce((m, x) => Math.max(m, x[5]!), -Infinity)].map((v) => heightIn(f, v)) as Span;
           const before = union(f);
-          f.holes.push({ ring: [[a, lo], [b, lo], [b, hi], [a, hi]], pass: false, glass: true });
-          gauge.glass += union(f) - before;
+          const hole: Face['holes'][number] = { ring: [[a, lo], [b, lo], [b, hi], [a, hi]], pass: false, glass: true };
+          f.holes.push(hole);
+          hole.net = union(f) - before;
+          gauge.glass += hole.net;
         }
       }
       if (shells) f.off = yield* offOf(f, views, section);

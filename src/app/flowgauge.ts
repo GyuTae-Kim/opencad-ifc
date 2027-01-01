@@ -50,6 +50,17 @@ export function frictionOf(re: number, rel: number): { f: number; zone: Zone } {
   return re < 4000 ? { f: Math.max(f, lam), zone: 'between' } : { f, zone: 'rough' };
 }
 
+/** 그 단면으로 그 풍량이 지날 때의 빠르기와, 공기를 알면 레이놀즈 수, 거칠기까지 알면 1 m의 마찰(Pa/m) */
+export function blowIn(flow: number, size: AirSize, air: Air | null, rough: number | undefined): { speed: number; re?: number; zone?: Zone; rate?: number } {
+  const speed = flow / areaIn(size);
+  if (!air) return { speed };
+  if (!speed) return { speed, re: 0, rate: 0 };
+  const d = wetOf(size);
+  const re = (air.rho * speed * d) / air.mu;
+  if (rough === undefined) return { speed, re };
+  const { f, zone } = frictionOf(re, rough / d);
+  return { speed, re, zone, rate: (f / d) * ((air.rho * speed * speed) / 2) };
+}
 /** 토막 하나: 덕트의 두 자리 사이(run), 또는 이음만(long 0, run -1) */
 export interface FlowEdge {
   a: number;
@@ -63,6 +74,8 @@ export interface FlowEdge {
   ways?: readonly [V3 | null, V3 | null];
   /** 덕트의 옆구리에 붙은 이음 */
   side?: true;
+  /** 이음쇠끼리 맞댄 입구의 곁에 있는 같은 크기의 덕트들(125차): 모두 키우면 입구도 커진다 */
+  like?: readonly number[];
   /** 바로 맞댄 두 덕트가 꺾이거나 크기가 달라진 데: 이음쇠가 없어도 손실이 있다 */
   turn?: { row?: FlowRow; kind: 'bend' | 'trans' };
 }
@@ -288,19 +301,8 @@ export function gaugeFlows({ nodes, edges, roots }: FlowNet, air: Air | null, si
       const total = nets[net]!.least;
       const piece: FlowPiece = { edge: e, net, from, to, flow: info.flow, least: sum, ends: n, place: n <= 1 ? 'tail' : sum > total / 2 ? 'main' : 'leg', ...(info.why ? { why: info.why } : {}) };
       if (info.flow !== null && size) {
-        const speed = speedIn(info.flow, size);
-        piece.speed = speed;
-        if (air && !speed) Object.assign(piece, { re: 0, rate: 0, pa: 0 });
-        else if (air) {
-          const d = wetOf(size);
-          const re = (air.rho * speed * d) / air.mu;
-          piece.re = re;
-          if (rough !== undefined) {
-            const { f, zone } = frictionOf(re, rough / d);
-            const rate = (f / d) * ((air.rho * speed * speed) / 2);
-            Object.assign(piece, { zone, rate, pa: rate * long });
-          }
-        }
+        const ran = blowIn(info.flow, size, air, rough);
+        Object.assign(piece, ran, ran.rate === undefined ? {} : { pa: ran.rate * long });
       }
       mine.set(e, piece);
       pieces.push(piece);

@@ -221,12 +221,22 @@ export interface Joinery {
   opens?: [number, number];
   /** 창짝마다의 자리와 다 열었을 때 비는 크기(119차). 알 수 없으면 없다 */
   sashes?: Sash[];
+  /** 창짝의 여는 갈래들과(125차 — 방마다 창의 넓이), 갈래마다 온 창에서 차지하는 몫. 짝의 자리를 모르면 놓을 수 있는 꼴마다 하나씩이고, 나누는 선을 몰라 몫을 모르면 갈래만 있다 */
+  ways?: SashWay[];
+  parts?: SashParts[];
 }
 /** 창짝 하나(119차): 앞에서 본 네모(왼쪽 · 밑 · 오른쪽 · 위 — 온 창에 견준 몫. 나누는 세로 틀의 자리를 모르면 왼쪽과 오른쪽이 null), 여는 갈래(none은 모름), 다 열었을 때 비는 폭과 높이의 몫(모르면 null) */
 export interface Sash {
   at: [x0: number | null, y0: number, x1: number | null, y1: number];
   kind: 'fixed' | 'turn' | 'slide' | 'none';
   clear: [w: number | null, h: number | null];
+}
+/** 창짝을 여는 갈래: 여닫이(젖혀 여는 것까지) · 위나 아래로 젖히는 들창 · 축으로 도는 창 · 미닫이와 오르내리창 · 떼어 내는 창 · 붙박이 · 모름 */
+export type SashWay = 'side' | 'hung' | 'pivot' | 'slide' | 'off' | 'fixed' | 'none';
+/** 갈래마다의 몫과, 미닫이가 곁의 짝에 겹쳐 빌 수 있는 몫(가장 작을 때와 클 때) */
+export interface SashParts {
+  share: Partial<Record<SashWay, number>>;
+  slides: [lo: number, hi: number];
 }
 export interface JoineryList {
   items: Joinery[];

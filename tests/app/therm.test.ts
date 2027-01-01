@@ -1,10 +1,12 @@
 /** 열관류율 표(104차 — thermbook.ts · thermgauge.ts · thermjobs.ts · thermsheet.ts): 표(mm)에서 지은 집에서 밖에 닿는 넓이와 방위와 부위와 이음의 길이를 손으로 낸 답과 견준다. 형상은 진짜 모델 워커가 만든다. 무작위로 견준 것은 README에 있다 */
 import { expect, it } from 'vitest';
+import { registerCatalog } from '../../site/i18n-core.mjs';
 import type { ThermalFacts } from '../../src/contracts';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { toEnd } from '../../src/app/plancut';
 import { compareTable } from '../../src/app/revise';
 import type { Revision } from '../../src/app/revision';
+import { setScreenLanguage } from '../../src/app/screen';
 import { ISO_FILMS, solve, thermSetOf, type Layer, type ThermSet } from '../../src/app/thermbook';
 import { painted, thermsMade } from '../../src/app/thermdlg';
 import { layersOf, type ThermsFound } from '../../src/app/thermjobs';
@@ -132,6 +134,21 @@ it('외장벽과 구조벽을 따로 그려도 한 부위이고 사이는 공기
   expect([sum('wall', 'cool'), sum('wall', 'air'), sum('roof', 'air'), sum('floor', 'ground'), cool.cooled]).toEqual([15.96, Number(((2 * 4.66 + 6) * 3).toFixed(2)), 27.96, 27.96, ['차고']]);
   // 차고의 바깥벽도 밖에 있는 벽이다: 속성이 밖이라고 해도 갈린 것이 아니다
   expect(cool.split).toEqual([]);
+  // 화면 언어를 바꿔도 부위의 이름과 넣은 값의 열쇠는 같고, 보일 때만 옮긴다(125차). 앞 판들이 그 언어로 담은 열쇠도 읽는다
+  registerCatalog('de', { 공기층: 'Luftschicht' });
+  setScreenLanguage('de');
+  try {
+    const said = outer.name.replace('공기층', 'Luftschicht');
+    const us = [];
+    for (const key of [outer.key, said]) {
+      counted.thermSet = { given: { [key]: 0.3 } };
+      const now = (await counted.therms(no))!;
+      us.push(now.kinds.find((k) => k.name === outer.name)?.solved.u, new ThermBoard(now, o.index.lengthUnit.toMetre).tables()[0]!.rows.some((r) => r[0] === said));
+    }
+    expect(us).toEqual([0.3, true, 0.3, true]);
+  } finally {
+    setScreenLanguage('ko');
+  }
   o.c.dispose();
 });
 

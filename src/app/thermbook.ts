@@ -9,6 +9,7 @@
  * - 한계와 선형 열관류율(ψ)도 사용자가 넣는다: 법의 값은 나라와 해마다 다르다
  * - 값은 이 브라우저에 하나이고 도면 묶음의 틀에도 담긴다. 파일에는 적지 않는다
  */
+import { uiText } from './screen';
 import { safeLocalStorage } from './theme';
 
 const KEY = 'opencad-ifc.thermal';
@@ -16,6 +17,16 @@ const KEY = 'opencad-ifc.thermal';
 export const PARTS = ['wall', 'roof', 'floor', 'window', 'door', 'glass', 'edge'] as const;
 export type Part = (typeof PARTS)[number];
 export const PART_WORDS: Readonly<Record<Part, string>> = { wall: '벽', roof: '지붕', floor: '바닥', window: '창', door: '문', glass: '유리벽', edge: '드러난 바닥판과 기둥과 보' };
+/** 부위의 이름에 적는 켜 사이의 공기층: 「공기층 50」(mm) */
+const AIR = '공기층';
+export const gapName = (thick: number): string => `${AIR} ${Math.round(thick * 1000)}`;
+/**
+ * 부위의 이름을 화면의 말로(125차). 이름에 든 앱의 말(「공기층 50」 · 「유리벽」)은 한국어로 담고 보일 때 옮긴다: 전에는 셈할 때의 화면 언어로 굳어, 언어를 바꾸면 넣은 열관류율의 열쇠가 맞지 않았고 맞춤 축척(joinerydlg.ts inKorean)이 언어마다 달랐다
+ */
+export function stackText(name: string): string {
+  const air = uiText(AIR);
+  return air === AIR ? name : name === '유리벽' ? uiText(name) : name.split(' + ').map((s) => (s.startsWith(`${AIR} `) ? air + s.slice(AIR.length) : s)).join(' + ');
+}
 /** 찬 쪽: 밖의 공기 · 땅 · 난방하지 않는 방 */
 export const COLDS = ['air', 'ground', 'cool'] as const;
 export type Cold = (typeof COLDS)[number];
@@ -88,7 +99,8 @@ export function solve(layers: readonly Layer[] | null, of: { key: string; part: 
     else r += l.thick / k;
   }
   const made = layers?.length && !lacks.size && !gap && r > 0 ? 1 / r : undefined;
-  const given = own(set.given, of.key);
+  // 앞 판들은 화면 언어로 적은 이름을 열쇠로 담았다
+  const given = own(set.given, of.key) ?? own(set.given, stackText(of.key));
   const [u, by] = given !== undefined ? ([given, 'given'] as const) : made !== undefined ? ([made, 'layers'] as const) : said !== undefined ? ([said, 'file'] as const) : [];
   return { ...(u === undefined ? {} : { u, by: by! }), ...(made === undefined ? {} : { made }), lacks: [...lacks], ...(gap ? { gap: true as const } : {}) };
 }

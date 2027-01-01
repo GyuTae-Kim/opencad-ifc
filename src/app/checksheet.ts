@@ -29,6 +29,7 @@ export const CHECK_WHY: Readonly<Record<Exclude<CheckWhy, 'unwalked'>, string>> 
   side: '밖으로 났는지 알 수 없는 창',
   pane: '유리의 비율이 적히지 않은 창',
   sash: '여는 법을 알 수 없는 창',
+  half: '두 방에 걸쳐 열리는 짝이 어느 방 쪽인지 모르는 창',
   wall: '유리벽',
   leaf: '밖으로 난 문',
   top: '방의 형상과 윗바닥의 높이가 다름',

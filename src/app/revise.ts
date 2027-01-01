@@ -42,6 +42,8 @@ import { readMoves } from './movebook';
 import { MoveBoard } from './movesheet';
 import { readFlows } from './flowbook';
 import { FlowBoard } from './flowsheet';
+import { readLights } from './lightbook';
+import { LightBoard } from './lightsheet';
 import { readSound } from './soundbook';
 import { SoundBoard } from './soundsheet';
 import { readWheels } from './wheelbook';
@@ -72,7 +74,7 @@ import { uiText } from './screen';
 import type { Box } from './shelf';
 import { Sheet, type Paper } from './sheet';
 import { stairsMade } from './stairdlg';
-import { COLD_WORDS, PART_WORDS, readTherm } from './thermbook';
+import { COLD_WORDS, PART_WORDS, readTherm, stackText } from './thermbook';
 import type { ThermsFound } from './thermjobs';
 import { uText } from './thermsheet';
 import type { Cash } from './money';
@@ -86,7 +88,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'spaces' | 'reaches' | 'moves' | 'flows' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'spaces' | 'reaches' | 'moves' | 'flows' | 'lights' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -205,6 +207,11 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const set = counted.soundSet ?? readSound();
     const got = await both((c) => ((c.soundSet = set), c.sounds(stopped)));
     return got && totalsDiff('방과 방 사이의 소리', ...(got.map((f) => new SoundBoard(f, unit)) as [SoundBoard, SoundBoard]));
+  }
+  if (which === 'lights') {
+    const set = counted.lightSet ?? readLights();
+    const got = await both((c) => ((c.lightSet = set), c.lights(stopped)));
+    return got && totalsDiff('방마다 창의 넓이', ...(got.map((f) => new LightBoard(f, unit)) as [LightBoard, LightBoard]));
   }
   if (which === 'flows') {
     // 두 판에 같은 값을 쓴다. 켜고 끈 송풍기는 파일의 것이라 판마다 제 것이다
@@ -394,7 +401,7 @@ function courseDiff([now, was]: readonly [CourseBoard, CourseBoard], pairs: Read
 function thermDiff(now: ThermsFound, was: ThermsFound): Compared {
   const keyOf = (k: ThermsFound['kinds'][number]): string => `${k.key} ${k.part} ${k.cold}`;
   const old = new Map(was.kinds.map((k) => [keyOf(k), k]));
-  const nameOf = (k: ThermsFound['kinds'][number]): string => `${k.name} ${uiText(PART_WORDS[k.part])}(${uiText(COLD_WORDS[k.cold])})`;
+  const nameOf = (k: ThermsFound['kinds'][number]): string => `${stackText(k.name)} ${uiText(PART_WORDS[k.part])}(${uiText(COLD_WORDS[k.cold])})`;
   const m2 = (v: number): string => `${fmtNum(Number(v.toFixed(2)))} m²`;
   const u = (v: number | undefined): string => (v === undefined ? '-' : uText(v));
   const list = now.kinds.flatMap((k) => {
@@ -430,7 +437,7 @@ function dewDiff(now: DewBoard, was: DewBoard): Compared {
     const sum = b.places(p).reduce((v, x) => v + x.value, 0) * 1000;
     return [uiText(DAMP_WORDS[dampIn(p)]), ...(s ? [`${fmtNum(Number(s.moments[s.worst]!.t.at(-1)!.toFixed(1)))} °C`] : []), ...(sum > 0.005 ? [`${fmtNum(Number(sum.toFixed(2)))} ${s?.year ? 'g/m²' : 'g/(m²·d)'}`] : [])].join(', ');
   };
-  const nameOf = (p: DewPart): string => `${uiText(PART_WORDS[p.part])} ${p.name}`;
+  const nameOf = (p: DewPart): string => `${uiText(PART_WORDS[p.part])} ${stackText(p.name)}`;
   const list = now.parts.flatMap((p) => {
     const o = old.get(p.key);
     old.delete(p.key);
@@ -442,7 +449,7 @@ function dewDiff(now: DewBoard, was: DewBoard): Compared {
   const panes = (b: DewBoard): Map<string, string> => {
     const out = new Map<string, string>();
     for (const p of b.panes) {
-      const name = `${paneName(p)} ${p.mark}`;
+      const name = `${paneName(p)} ${stackText(p.mark)}`;
       const text = [paneText(p, b.found.monthly), ...(p.face ? [`${fmtNum(Number(p.face.t[p.face.worst]!.toFixed(1)))} °C`] : [])].join(', ');
       out.set(name, out.has(name) ? `${out.get(name)!} / ${text}` : text);
     }
