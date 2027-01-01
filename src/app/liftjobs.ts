@@ -8,6 +8,7 @@
  * - 재료가 여럿인데 자리를 모르면 그 가운데 가장 무거운 것으로, 굽은 켜는 무게 중심이 두께의 반만큼 어긋날 수 있는 것으로 본다. 형상이 닫히지 않았는데 무게가 적힌 것은 상자의 어디든일 수 있다
  * - 무게만 적힌 설비의 무게 중심은 속이 고르다고 보아 형상의 한가운데다. 그렇다고 적는다(even)
  * - 128차: 야적장마다 쌓는 것을 나눠 넣으면 그 부재는 그곳에서만 잰다. 두 곳에 맞거나 이름이 틀린 야적장이면 어디에 있는지 모르므로 모든 곳에서 들 수 있어야 한다. 붐의 치수와 여유와 차례를 넣으면 길까지 보고(liftstage.ts), 놓을 수 있는 데를 넣으면 자리를 찾는다(liftplace.ts)
+ * - 129차: 부재는 가장 넉넉히 드는 크레인의 것이고, 맡길 것을 넣으면 그 크레인으로만 답한다. 여러 대로 나누기를 켜면 놓을 수 있는 데에서 자리들을 고르고(liftcrew.ts), 그 자리마다 모든 부재를 처음부터 다시 재어 나눈다. 함께 서 있다고 한 크레인은 서로 겹치는지와 붐이 닿을 수 있는지를 본다
  * - 결정(2027-01-01): 무거운 쪽으로 견주는 것, 지붕과 계단을 풀어 드는 것은 스스로 정했다
  * - 일의 양: 드는 것들의 형상 한 번, 부재 × 크레인 × 표
  */
@@ -17,9 +18,11 @@ import { type Counted, type CutHost, floorsBy } from './cutjobs';
 import { pacer } from './dxf';
 import type { JoineryFloor } from './joinery';
 import { shadowOf } from './areajobs';
-import { type CraneRow, chartsFor, type LiftLack, type LiftSet, lacksOf, type SwingLack, swingLacks, unitFor, type WeightRow } from './liftbook';
+import { type BodyRow, type CraneRow, chartsFor, type LiftLack, type LiftSet, lacksOf, type SwingLack, swingLacks, unitFor, type WeightRow } from './liftbook';
 import { type Bulk, bulkBelow, bulkOf, type LiftLoad, type LiftPost, type LiftState, type LiftTry, type LiftYard, better, type Looker, type P2, sumBulk, tryPost, type V3 } from './liftgauge';
-import { type Block, type Place, placeIn, type Seated, seatIn, type Zone } from './liftplace';
+import { crewOf, type CrewKind, type MissWhy, pairsOf, type Sweeper, type SweepPair } from './liftcrew';
+import { halfOf } from './liftpath';
+import { type Block, type Place, placeIn, type Seated, seatIn, type SeatWhy, type Stand, type Zone } from './liftplace';
 import { stagesOf, SwingDesk } from './liftstage';
 import { areaOf, loopsIn, outlineOf, type Segs, segsOf } from './planarea';
 import { type CutElement, drawnId, fileOf, ownId, planElements, toEnd } from './plancut';
@@ -159,6 +162,49 @@ export interface LiftsFound {
   seats: (Seated | undefined)[];
   /** 크레인마다 찾은 자리. 찾지 않았으면 없다 */
   places?: LiftPlace[];
+  /** 여러 대로 나눈 것(129차). 나누지 않았으면 없다 */
+  crew?: LiftCrew;
+  /** 함께 서 있다고 넣은 크레인끼리. 그렇게 넣지 않았으면 없다 */
+  pairs?: SweepPair[];
+  /** 없는 크레인에 맡긴 줄의 이름과, 맞는 부재가 없는 맡길 것의 줄(129차) */
+  lostHands: string[];
+  idleHands: string[];
+}
+/** 나눈 크레인 하나 */
+export interface LiftMate {
+  name: string;
+  /** 같은 정격 표와 크기를 쓰는 크레인의 줄 */
+  crane: string;
+  post: LiftPost;
+  zone: Zone;
+  angle?: number;
+  body?: BodyRow;
+  /** 맡은 것들: 드는 차례가 아니라 번호의 차례 */
+  own: { piece: LiftPiece; try: LiftTry }[];
+  /** 이 대만 들 수 있는 것의 수 */
+  only: number;
+}
+export interface LiftMissed {
+  piece: LiftPiece;
+  why: MissWhy;
+  need?: number;
+  have?: number;
+  seat?: SeatWhy;
+  /** 길이 막힌 것 */
+  try?: LiftTry;
+}
+export interface LiftCrew {
+  mates: LiftMate[];
+  missed: LiftMissed[];
+  /** 무게를 아는 들 것의 수와, 무게를 몰라 넣지 않은 것의 수 */
+  total: number;
+  blind: number;
+  least: number;
+  apart: LiftPiece[];
+  step: number;
+  looked: boolean;
+  /** 차례로 쓰는 것으로 보았으면 견주지 않는다 */
+  pairs: SweepPair[] | null;
 }
 export interface LiftPlace {
   crane: string;
@@ -340,7 +386,7 @@ export async function liftsOf(host: CutHost, site: LiftSite, set: LiftSet, stopp
   const [dx, dy, dz] = [host.index.shift[0]!, host.index.shift[1]!, host.index.shift[2] ?? 0];
   const cranes = (set.cranes ?? []).map((row) => ((c) => ({ row, post: { name: row.name, at: [row.x - dx, row.y - dy] as const, z: row.z - dz, charts: c.list }, lost: c.lost }))(chartsFor(set, row)));
   const yards = (set.yards ?? []).map((y): LiftYard => ({ name: y.name, box: [y.x - dx, y.y - dy, (y.x1 ?? y.x) - dx, (y.y1 ?? y.y) - dy] }));
-  const out: LiftsFound = { site, set, lacks, results: [], cranes, yards, stuffs: [], dense: new Map(), twins: 0, idle: [], lostTasks: [], bare: site.bare.size, lostYards: [], idleStores: [], swingLacks: swingLacks(set), seats: [] };
+  const out: LiftsFound = { site, set, lacks, results: [], cranes, yards, stuffs: [], dense: new Map(), twins: 0, idle: [], lostTasks: [], bare: site.bare.size, lostYards: [], idleStores: [], lostHands: [], idleHands: [], swingLacks: swingLacks(set), seats: [] };
   // 무게를 낼 것이 하나도 없으면 그것도 빈 것이다
   if (!set.stuffs && !set.each && !site.density.size && !site.told.size) lacks.push('weight');
   if (lacks.length) return out;
@@ -460,6 +506,11 @@ export async function liftsOf(host: CutHost, site: LiftSite, set: LiftSet, stopp
     return [p, { yards: set.noYard ? null : own.length ? at : yards, every: own.length > 0 }] as const;
   }));
   out.idleStores = stores.filter((r) => !r.used).map((r) => `${r.row.yard} | ${r.row.what}`);
+  // 크레인마다 맡길 것: 앞의 줄부터
+  const hands = (set.hands ?? []).map((row) => ({ row, words: row.what.trim() === '*' ? ['*'] : wordsOf(row.what), crane: ready.find((c) => plain(c.row.name) === plain(row.crane))?.row.name, used: false }));
+  out.lostHands = [...new Set(hands.filter((r) => !r.crane).map((r) => r.row.crane))];
+  const held = new Map(pieces.map((p) => ((u) => [p, ((r) => (r ? ((r.used = true), r.crane) : undefined))(hands.find((r) => fits(r.words, plain(u.words), u.cls)))] as const)(unitOf.get(p.id)!)));
+  out.idleHands = hands.filter((r) => !r.used).map((r) => `${r.row.crane} | ${r.row.what}`);
   // 이미 선 것
   if (!out.swingLacks.length) {
     const stages = await stagesOf(host, site, set, fits, stopped, counted);
@@ -480,7 +531,9 @@ export async function liftsOf(host: CutHost, site: LiftSite, set: LiftSet, stopp
     for (const piece of pieces) {
       yield;
       const tries = ready.flatMap((c) => lift(piece, c.post) ?? []);
-      const best = [...tries].sort(better)[0];
+      // 맡긴 크레인이 있으면 그것의 답이다
+      const own = held.get(piece);
+      const best = (own ? tries.filter((t) => t.crane === own) : [...tries]).sort(better)[0];
       // 아는 것만으로 이미 넘거나, 어디서도 닿지 않거나, 길이 막혔으면 무게를 몰라도 못 드는 것이다
       const state = !best ? 'blind' : piece.kg !== undefined || best.state === 'no' || best.state === 'out' || best.state === 'hit' ? best.state : 'blind';
       const moves: LiftResult['moves'] = [];
@@ -503,22 +556,86 @@ export async function liftsOf(host: CutHost, site: LiftSite, set: LiftSet, stopp
   const blocks = [...site.boxes].map(([id, b]): Block => ({ id, top: b[5]!, box: [b[0]!, b[1]!, b[3]!, b[4]!], segs: () => site.shades.get(id) ?? site.shades.set(id, shadowOf(shapes.get(id)!)).get(id)! }));
   const bodyOf = (crane: string) => set.bodies?.find((b) => plain(b.name) === plain(crane));
   const stacks = set.noYard ? [] : yards;
-  out.seats = cranes.map(({ row, post }) => ((body) => (body || (zones.length && row.charts.length) ? seatIn(blocks, stacks, zones, post.at, post.z, body) : undefined))(bodyOf(row.name)));
+  const together = set.stand === 'together';
+  const seatOf = (i: number, others: readonly Stand[]): Seated | undefined => (({ row, post }, body) => (body || (zones.length && row.charts.length) ? seatIn(blocks, stacks, zones, post.at, post.z, body, others) : undefined))(cranes[i]!, bodyOf(cranes[i]!.row.name));
+  const stood = (but: readonly number[]): Stand[] => cranes.flatMap(({ row, post }, k) => ((body, angle) => (!together || !row.charts.length || !body || angle === undefined || but.includes(k) ? [] : [{ name: row.name, at: post.at, angle, body }]))(bodyOf(row.name), out.seats[k]?.angle));
+  cranes.forEach(({ row, post }, i) => {
+    const seat = seatOf(i, row.charts.length ? stood([i]) : []);
+    out.seats.push(seat);
+    if (seat?.why !== 'crane') return;
+    // 먼저 놓은 것을 다른 쪽으로 돌리면 둘 다 설 수 있는지
+    const j = cranes.findIndex((c) => c.row.name === seat.crane);
+    const alone = seatOf(i, stood([i, j]));
+    const turned = alone?.angle === undefined ? undefined : seatOf(j, [...stood([i, j]), { name: row.name, at: post.at, angle: alone.angle, body: bodyOf(row.name)! }]);
+    if (turned?.angle !== undefined) [out.seats[i], out.seats[j]] = [alone, turned];
+  });
+  /** 이 크레인이 이것을 드는 동안 붐과 매단 것이 가장 멀리 나가는 데까지(가운데에서) */
+  const boxOf = new Map(pieces.map((p) => [p, unitOf.get(p.id)!.leaves.map((id) => site.boxes.get(id)!)]));
+  const sweptBy = (p: LiftPiece, t: LiftTry): number => {
+    const wide = boxOf.get(p)!.reduce((m, b) => Math.max(m, Math.hypot(Math.max(p.cg[0] - b[0]!, b[3]! - p.cg[0]), Math.max(p.cg[1] - b[1]!, b[4]! - p.cg[1]))), 0);
+    const boom = set.booms?.find((b) => plain(b.name) === plain(t.chart));
+    return Math.max(t.put, t.pick ?? 0, t.look?.path.at ?? 0) + Math.max(wide, boom ? halfOf(boom) : 0);
+  };
+  const sweeper = (name: string, at: P2, charts: readonly { name: string }[], body: BodyRow | undefined, own: readonly { piece: LiftPiece; try: LiftTry }[]): Sweeper => {
+    // 수평인 붐은 쉬고 있어도 다 뻗어 있다
+    const level = (set.booms ?? []).filter((b) => b.flat && charts.some((c) => plain(c.name) === plain(b.name))).map((b) => Math.max(b.long, 0 - b.ahead) + halfOf(b));
+    return { name, at, idle: [...level, ...(body ? [Math.hypot(body.long, body.wide) / 2, body.tail ?? 0] : [])].reduce((m, v) => Math.max(m, v), 0), works: own.map((o) => ({ no: o.piece.no, r: sweptBy(o.piece, o.try) })) };
+  };
+  if (together && ready.length > 1) out.pairs = pairsOf(ready.map((c) => sweeper(c.row.name, c.post.at, c.post.charts, bodyOf(c.row.name), results.flatMap((r) => (r.best?.crane === c.row.name && (r.state === 'ok' || r.state === 'tight') ? [{ piece: r.piece, try: r.best }] : [])))), set.room ?? 0);
+  const able = pieces.filter((p) => p.kg !== undefined);
+  const loads = able.map((p) => ({ load: loadOf(p), ...from.get(p)! }));
+  // 창과 표가 적는 수로 맞춘다: 1 cm나 0.01 ft
+  const grain = unitFor(host.index.lengthUnit.toMetre).m / 100;
+  const snap = ([x, y]: P2): P2 => [Math.round((x + dx) / grain) * grain - dx, Math.round((y + dy) / grain) * grain - dy];
+  /** 정격 표와 차지하는 크기가 같은 줄은 한 종류다 */
+  const kindOf = ({ row, post }: { row: CraneRow; post: LiftPost }): string => ((b) => JSON.stringify([post.charts.map((c) => c.name).sort(), b?.long, b?.wide, b?.tail]))(bodyOf(row.name));
+  const lookedAt = (post: LiftPost): boolean => !!desk && post.charts.some((c) => desk.booms.has(plain(c.name)));
   if (set.seek && zones.length) {
-    const able = pieces.filter((p) => p.kg !== undefined);
-    const loads = able.map((p) => ({ load: loadOf(p), ...from.get(p)! }));
     out.places = [];
-    // 창과 표가 적는 수로 맞춘다: 1 cm나 0.01 ft
-    const grain = unitFor(host.index.lengthUnit.toMetre).m / 100;
-    const snap = ([x, y]: P2): P2 => [Math.round((x + dx) / grain) * grain - dx, Math.round((y + dy) / grain) * grain - dy];
     for (const { row, post } of ready) {
-      // 앞에서 찾은 자리를 줄로 더한 크레인: 같은 것을 또 찾지 않는다
-      if (out.places.some(({ crane, best }) => best && Math.hypot(best.at[0] - post.at[0], best.at[1] - post.at[1]) < 0.02 && ready.find((c) => c.row.name === crane)!.row.charts.join() === row.charts.join())) continue;
+      // 정격 표와 크기가 같으면 답도 같다(찾은 자리를 줄로 더한 크레인도 그렇다): 또 찾지 않는다
+      if (out.places.some(({ crane }) => kindOf(ready.find((c) => c.row.name === crane)!) === kindOf({ row, post }))) continue;
       const got = await pacer(() => !stopped())(placeIn({ zones, blocks, yards: stacks, body: bodyOf(row.name), charts: post.charts, loads, rule, snap, lifts: (i, at: P2, z) => lift(able[i]!, { ...post, at, z })?.state === 'ok' }));
       if (!got) return null;
-      const looked = !!desk && post.charts.some((c) => desk.booms.has(plain(c.name)));
-      out.places.push({ crane: row.name, best: got.best, missed: (got.best?.missed ?? []).map((i) => able[i]!), total: able.length, blind: pieces.length - able.length, step: got.step, seats: got.seats, looked });
+      out.places.push({ crane: row.name, best: got.best, missed: (got.best?.missed ?? []).map((i) => able[i]!), total: able.length, blind: pieces.length - able.length, step: got.step, seats: got.seats, looked: lookedAt(post) });
     }
+  }
+  // ───────── 여러 대로 나누기(129차) ─────────
+  if (set.share && zones.length && able.length) {
+    // 정격 표와 크기가 같은 줄은 한 종류다: 찾은 자리를 줄로 더해도 종류가 늘지 않는다
+    const kinds: (CrewKind & { post: LiftPost; key: string })[] = [];
+    for (const { row, post } of ready) {
+      const key = kindOf({ row, post });
+      if (!kinds.some((k) => k.key === key)) kinds.push({ name: row.name, charts: post.charts, body: bodyOf(row.name), post, key });
+    }
+    const turns = set.stand === 'turns';
+    const got = await pacer(() => !stopped())(crewOf({ kinds, zones, blocks, yards: stacks, loads, rule, snap, turns, lifts: (k, i, at, z) => lift(able[i]!, { ...kinds[k]!.post, at, z })?.state === 'ok' }));
+    if (!got) return null;
+    const names = new Set(cranes.map((c) => plain(c.row.name)));
+    const nth = new Map<string, number>();
+    // 이미 그 자리에 줄로 더한 것이면 그 이름이다
+    const fresh = (crane: string, { kind, at }: { kind: number; at: P2 }): string => {
+      const was = ready.find(({ post }) => Math.hypot(post.at[0] - at[0], post.at[1] - at[1]) < 0.01 && post.charts.length === kinds[kind]!.charts.length && post.charts.every((c) => kinds[kind]!.charts.includes(c)));
+      if (was) return was.row.name;
+      for (let n = (nth.get(crane) ?? 0) + 1; ; n++) if (!names.has(plain(`${crane}-${n}`))) return (nth.set(crane, n), `${crane}-${n}`);
+    };
+    const mates = got.mates.sort((a, b) => a.kind - b.kind || a.at[0] - b.at[0] || a.at[1] - b.at[1]).map((m): LiftMate => ((k) => ((name) => ({ name, crane: k.name, post: { ...k.post, name, at: m.at, z: m.zone.z }, zone: m.zone, ...(m.angle === undefined ? {} : { angle: m.angle }), ...(k.body ? { body: k.body } : {}), own: [], only: 0 }))(fresh(k.name, m)))(kinds[m.kind]!));
+    const missed: LiftMissed[] = got.missed.map(({ i, from: spot, ...rest }) => ((t) => ({ piece: able[i]!, ...rest, ...(t ? { try: t } : {}) }))(spot && lift(able[i]!, { ...kinds[spot.kind]!.post, at: spot.at, z: spot.zone.z })));
+    // 고른 자리에 놓고 처음부터 다시 잰다: 저마다 가장 넉넉한 크레인이 맡는다
+    for (const piece of able) {
+      if (missed.some((m) => m.piece === piece)) continue;
+      const tries = mates.flatMap((mate) => ((t) => (t ? [{ mate, t }] : []))(lift(piece, mate.post))).sort((a, b) => better(a.t, b.t));
+      const good = tries.filter((x) => x.t.state === 'ok');
+      if (good[0]) (good[0].mate.own.push({ piece, try: good[0].t }), good.length === 1 && good[0].mate.only++);
+      else missed.push({ piece, why: 'path', ...(tries[0] ? { try: tries[0].t } : {}) });
+    }
+    missed.sort((a, b) => able.indexOf(a.piece) - able.indexOf(b.piece));
+    // 다시 재니 나머지가 모두 더 넉넉히 드는 대는 부르지 않는다
+    const needed = mates.filter((m) => m.own.length);
+    out.crew = {
+      mates: needed, missed, total: able.length, blind: pieces.length - able.length, least: got.least, apart: got.apart.map((i) => able[i]!), step: got.step, looked: kinds.every((k) => lookedAt(k.post)),
+      pairs: turns ? null : pairsOf(needed.map((m) => sweeper(m.name, m.post.at, m.post.charts, m.body, m.own)), set.room ?? 0),
+    };
   }
   return out;
 }

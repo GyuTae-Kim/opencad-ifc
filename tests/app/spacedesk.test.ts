@@ -7,6 +7,7 @@ import { closeMenu } from '../../src/app/menu';
 import { until } from './fakes';
 import { asViewer, client, Seen3d } from './house';
 import { roomIfc } from './spaceroom';
+import { takeRules } from './rulebench';
 
 let app: IfcApp;
 const view = new Seen3d();
@@ -61,6 +62,10 @@ it('메뉴에서 열어 규칙을 넣고 앞을 고른다. 줄을 누르면 그 
   side('도면의 위쪽');
   await until(() => told().includes('무엇이 들어와 있는 자리가 1곳 있습니다.'));
   expect([localStorage.getItem('opencad-ifc.fronts.3')!.includes('true'), rows()[0]!.includes('남은 깊이 400 mm · 상자')]).toEqual([false, true]);
+  // 규칙 파일의 것으로 바꾸면 이 창의 칸을 새로 만들고 다시 본다(129차)
+  await takeRules('space', { rules: [{ what: '보일러', side: 'front', deep: 1.2 }] });
+  expect([dlg().querySelector('textarea')!.value, kept()]).toEqual(['보일러 | 앞 | 1200', { rules: [{ what: '보일러', side: 'front', deep: 1.2 }] }]);
+  await until(() => rows()[0]?.includes('1200') === true);
   dlg().querySelector<HTMLButtonElement>('button.walk-row')!.click();
   await until(() => !document.querySelector('.sheet-dlg') && document.body.textContent!.includes('비워 둘 자리:'));
 });

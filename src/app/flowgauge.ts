@@ -127,8 +127,10 @@ export interface FlowPiece {
   rate?: number;
   pa?: number;
   ends: number;
-  place: 'main' | 'leg' | 'tail';
+  place: FlowPlace;
 }
+/** 너머에 끝이 하나뿐이면 tail, 송풍기의 풍량의 절반이 넘게 지나면 main, 나머지는 leg. 모르는 풍량이 얼마이냐에 따라 갈리면 either */
+export type FlowPlace = 'main' | 'leg' | 'tail' | 'either';
 /** 이은 자리에서의 손실(뿌리 쪽에서 to의 토막으로) */
 export interface FlowLoss {
   node: number;
@@ -178,6 +180,19 @@ export interface FlowsSolved {
   /** 어느 뿌리에서도 닿지 않은 자리들 */
   adrift: Uint8Array;
 }
+/**
+ * 아는 몫 sum을 아는 전체 total과 견준다. 풍량을 모르는 끝 hidden 가운데 inside가 이 토막 너머에 있다(막은 끝은 모르는 것이 아니니 모르는 것은 0보다 크다).
+ * 똑같이 둘로 갈린 가지는 꼭 절반이라 더한 차례의 마지막 자리가 이름을 정하지 않게 한다.
+ */
+const placeIn = (sum: number, total: number, inside: number, hidden: number): 'main' | 'leg' | 'either' => {
+  const past = sum - total / 2;
+  const edge = total * 1e-9;
+  if (!hidden) return past > edge ? 'main' : 'leg';
+  if (hidden === Infinity) return 'either';
+  // 모르는 것이 모두 이 너머면 더할수록 절반에서 커지고, 모두 밖이면 작아진다
+  if (inside === hidden) return past >= -edge ? 'main' : 'either';
+  return !inside && past <= edge ? 'leg' : 'either';
+};
 const STRAIGHT = Math.cos((25 * Math.PI) / 180);
 const dot = (a: Readonly<V3>, b: Readonly<V3>): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
@@ -253,6 +268,8 @@ export function gaugeFlows({ nodes, edges, roots }: FlowNet, air: Air | null, si
     const least = new Map<number, number>();
     const count = new Map<number, number>();
     const blind = new Map<number, 'end' | 'root'>();
+    /** 너머에 있는, 풍량을 모르는 끝의 수. 다른 송풍기 너머는 어느 쪽으로 얼마인지도 모른다 */
+    const hidden = new Map<number, number>();
     for (let i = order.length - 1; i > 0; i--) {
       const m = order[i]!;
       const { flow } = nodes[m]!;
@@ -267,6 +284,8 @@ export function gaugeFlows({ nodes, edges, roots }: FlowNet, air: Air | null, si
       least.set(p, (least.get(p) ?? 0) + own);
       count.set(p, (count.get(p) ?? 0) + n);
       if (dark) blind.set(p, blind.get(p) ?? dark);
+      const unseen = (hidden.get(m) ?? 0) + (rival ? Infinity : flow === null ? 1 : 0);
+      if (unseen) (hidden.set(m, unseen), hidden.set(p, (hidden.get(p) ?? 0) + unseen));
     }
     // 고리의 토막: 끊어도 이어지는 것과, 되돌아가는 것
     const looped = new Set<number>();
@@ -298,8 +317,10 @@ export function gaugeFlows({ nodes, edges, roots }: FlowNet, air: Air | null, si
     const pieceOf = (e: number, from: number, to: number, net: number, n: number, sum: number, info: { flow: number | null; why?: 'end' | 'loop' | 'root' }): void => {
       const { size, long, rough, run } = edges[e]!;
       if (run < 0) return;
-      const total = nets[net]!.least;
-      const piece: FlowPiece = { edge: e, net, from, to, flow: info.flow, least: sum, ends: n, place: n <= 1 ? 'tail' : sum > total / 2 ? 'main' : 'leg', ...(info.why ? { why: info.why } : {}) };
+      const top = nets[net]!;
+      // 송풍기에 붙은 토막은 그 풍량이 모두 지난다
+      const place = n <= 1 ? 'tail' : info.why === 'loop' ? 'either' : from === root ? 'main' : placeIn(sum, top.least, hidden.get(to) ?? 0, hidden.get(other(top.edge, root)) ?? 0);
+      const piece: FlowPiece = { edge: e, net, from, to, flow: info.flow, least: sum, ends: n, place, ...(info.why ? { why: info.why } : {}) };
       if (info.flow !== null && size) {
         const ran = blowIn(info.flow, size, air, rough);
         Object.assign(piece, ran, ran.rate === undefined ? {} : { pa: ran.rate * long });

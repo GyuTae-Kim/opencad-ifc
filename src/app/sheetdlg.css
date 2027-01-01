@@ -374,3 +374,34 @@
 .sheet-dlg .sun-acts {
   margin: 8px 0;
 }
+/* 규칙을 한 파일로(129차 — ruledesk.ts): 갈래마다 고르고, 다른 것을 밑에 늘어놓는다. 긴 줄은 꺾는다 */
+.sheet-dlg .rule-gaps {
+  display: grid;
+  gap: 8px;
+}
+.sheet-dlg .rule-gaps fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 6px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.sheet-dlg .rule-gaps ul {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sheet-dlg .rule-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.sheet-dlg .rule-name {
+  font-weight: 600;
+}
+.sheet-dlg .rule-line {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
