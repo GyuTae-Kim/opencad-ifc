@@ -1206,7 +1206,7 @@ export class IfcApp {
   private scheduleFlush(): void {
     if (!this.viewer) return;
     if (!this.sceneSet) return this.flush();
-    if (this.flushTimer !== undefined) return;
+    if (this.flushTimer) return;
     // 다시 장면을 세우는 값이 커지면 간격도 늘린다(최소 0.4초)
     const wait = Math.max(400, this.flushCost * 4 - (performance.now() - this.lastFlush));
     this.flushTimer = setTimeout(() => {
@@ -1432,7 +1432,7 @@ export class IfcApp {
   private showRoute({ label, words, storey, line, faces = [] }: Route): void {
     const v = this.viewer;
     if (!v) return void this.notify('info', label);
-    if (storey !== undefined && this.planned !== storey) this.planStorey(storey);
+    if (storey && this.planned !== storey) this.planStorey(storey);
     this.lay(line, faces);
     // 층 평면이면 위에서 그 층 전체를, 아니면 길만
     if (this.planned !== null) this.cutter?.plan();
@@ -2038,6 +2038,7 @@ export class IfcApp {
           board('설비를 꺼내 갈 길(PDF·DXF·CSV·XLSX)', 'moves'),
           board('덕트의 바람 빠르기와 압력(PDF·DXF·CSV·XLSX)', 'flows'),
           board('덕트·배관 행거(PDF·DXF·CSV·XLSX)', 'hangs'),
+          board('양중 검토(PDF·DXF·CSV·XLSX)', 'lifts'),
           board('방마다의 열손실 저장(PDF·DXF·CSV)', 'losses'),
           board('방화구획도 저장(PDF·DXF·CSV)', 'fires'),
           board('천장도 저장(PDF·DXF·CSV·XLSX)', 'ceilings'),

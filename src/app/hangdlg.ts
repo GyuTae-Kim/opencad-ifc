@@ -37,6 +37,9 @@ export function hangTell(board: HangBoard): string[] {
     ...(c.far ? [`달대가 넣은 길이보다 긴 행거가 ${n(c.far)}개 있습니다.`] : []),
     ...(c.moved ? [`막혀서 자리를 옮긴 행거가 ${n(c.moved)}개 있습니다.`] : []),
     ...(c.drawn ? [`이미 그려진 행거 ${n(c.drawn)}개를 세고 모자란 데만 더했습니다.`] : []),
+    ...(board.ties.length ? [`한 달대에 묶은 것은 ${n(board.ties.length)}곳이고 행거 ${n(board.posts.filter((p) => p.tie).length)}개입니다.`] : []),
+    ...(found.set.ties?.length && (found.set.beside === undefined || found.set.level === undefined) ? ['묶을 관의 옆면의 사이나 높이 차가 비어 묶지 않았습니다.'] : []),
+    ...board.untied(),
     ...(blank ? [`간격이 비어 셈하지 않은 줄이 ${n(blank)}개 있습니다.`] : []),
     ...(found.site.mute.length ? [`형상이 없거나 굽었거나 단면을 재지 못해 셈하지 않은 것이 ${n(found.site.mute.length)}개 있습니다.`] : []),
     ...(found.site.files.length ? [`${uiText('해석 기능이 멈춰 넣지 못한 겹친 파일:')} ${found.site.files.join(' · ')}`] : []),
@@ -73,7 +76,7 @@ interface Row {
 export function hangRowsOf(board: HangBoard): Row[] {
   return [
     ...board.holes.map((x): Row => ({ text: `${x.no} · ${board.place(x)}`, what: uiText(x.gap.end === 'both' ? '하나도 달 수 없음' : '간격을 넘긴 데'), sub: board.told(x), results: [x.result], spots: x.line })),
-    ...board.longs().map(({ result, posts }): Row => ({ text: board.place({ run: posts[0]!.run, result }), what: uiText('긴 달대'), sub: board.tellLong(posts), results: [result], spots: posts.map((p) => p.one.at) })),
+    ...board.longs().map(({ result, posts }): Row => ({ text: board.place(posts[0]!), what: uiText('긴 달대'), sub: board.tellLong(posts), results: [result], spots: posts.map((p) => p.one.at) })),
   ];
 }
 /** 줄마다의 이슈. 붙일 부재는 처음 연 파일의 것이다 */
@@ -143,6 +146,15 @@ class HangDesk {
       else delete set.rows;
       this.keep();
     });
+    const ties = h('textarea', { rows: 3, spellcheck: 'false', autocomplete: 'off', class: 'dew-rooms', placeholder: `${u('급수 주관')}, ${u('환수 주관')}`, 'aria-describedby': 'hang-ties' });
+    ties.value = (set.ties ?? []).join('\n');
+    ties.addEventListener('change', () => {
+      const got = ties.value.split(/\r?\n/).flatMap((v) => (v.trim() ? [v.trim()] : []));
+      if (got.join('\n') === (set.ties ?? []).join('\n')) return;
+      if (got.length) set.ties = got;
+      else delete set.ties;
+      this.keep();
+    });
     this.list = h('details', { class: 'groups', open: '' }, h('summary', {}, '달 데가 없는 것과 긴 달대'), ...(to.show ? [h('p', { class: 'hint' }, '줄을 누르면 이 창을 닫고 모형에서 그 줄의 관과 달대를 보입니다.')] : []), this.lines,
       h('div', { class: 'acts' }, ...(to.show ? [button('모든 행거를 모형에서 보기', () => to.show!(null))] : []), ...(to.issue ? [send] : [])));
     this.el.append(
@@ -151,6 +163,10 @@ class HangDesk {
         h('label', { class: 'field tall' }, h('span', {}, '종류와 크기마다의 간격'), rows),
         real('끝과 기기에서 첫 행거까지', 'tip'), real('꺾이거나 갈라지는 이음쇠에서 첫 행거까지', 'bend'), real('이음쇠와 끝에서 띄울 거리', 'near'), real('이보다 짧은 토막에는 달지 않기', 'short'),
         h('p', { class: 'hint' }, '첫 행거까지의 두 칸은 가장 멀어도 되는 거리입니다. 이음쇠의 칸을 비우면 이음쇠의 가운데에서 간격의 절반까지로 봅니다.')),
+      h('details', { class: 'groups', ...(set.ties ? { open: '' } : {}) }, h('summary', {}, '나란한 관을 한 달대에 묶기'),
+        h('p', { class: 'hint', id: 'hang-ties' }, '한 줄에 한 묶음씩, 함께 받칠 관의 이름이나 계통에 든 말을 쉼표로 나눠 넣으세요. 그 말이 든 줄 가운데 아래의 두 거리 안에서 나란한 것만 묶습니다. 무엇을 묶을지 앱이 정하지 않습니다.'),
+        h('label', { class: 'field tall' }, h('span', {}, '한 달대에 묶을 것'), ties),
+        real('묶을 관의 옆면의 사이', 'beside'), real('묶을 관의 밑면의 높이 차', 'level')),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '다는 데와 달대'),
         tick('바닥판과 지붕의 밑에 달기', !set.noSlab, (on) => (on ? delete set.noSlab : (set.noSlab = true))), tick('보의 밑에 달기', !set.noBeam, (on) => (on ? delete set.noBeam : (set.noBeam = true))),
         real('보의 옆면에서 이만큼 안이면 옆에 달기', 'side'), real('달대의 가장 긴 길이', 'most'), real('달대가 다른 것에서 떨어질 거리', 'room', ROOM),

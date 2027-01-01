@@ -100,6 +100,8 @@ export const MOVES_HINT = '보일러 · 공조기 · 변압기를 통째로 갈 
 export const FLOWS_HINT = '디퓨저와 그릴마다의 풍량을 송풍기 쪽으로 더해 덕트마다의 빠르기를 내고, 넣은 빠르기를 넘은 데와 가장 불리한 끝과 송풍기가 내야 할 압력을 표와 층마다의 평면으로 냅니다. 이음이 끊긴 데와 풍량을 모르는 끝을 짚어 줍니다. 모형을 빠르기로 칠해 보고 이슈(BCF)로 보낼 수 있습니다';
 /** 「덕트·배관 행거(PDF·DXF·CSV·XLSX)」의 것(126차) */
 export const HANGS_HINT = '곧은 덕트와 배관과 전선관마다 넣은 간격을 넘지 않는 가장 적은 행거를 고르게 나누고, 위로 처음 닿는 바닥판이나 보까지 달대의 길이를 표와 층마다의 평면으로 냅니다. 다른 설비나 바닥판의 구멍에 막히면 간격 안에서 옮기고, 달 데가 없으면 어디가 무엇에 막히는지 적습니다. 이미 그려진 행거는 세고 모자란 데만 더합니다. 이슈(BCF)로 보낼 수 있습니다';
+/** 「양중 검토(PDF·DXF·CSV·XLSX)」의 것(127차) */
+export const LIFTS_HINT = '부재마다의 무게와 무게 중심을 형상과 넣은 단위 무게에서 내고, 크레인을 둔 자리에서 들어 올리는 데와 내려놓는 데까지의 반경을 넣은 정격 표와 견줍니다. 못 드는 것과 얼마나 넘는지, 어느 크레인이나 어느 자리면 되는지, 후크가 올라갈 높이를 표와 층마다의 평면으로 냅니다. 무게를 모르는 것은 드는 것으로 세지 않습니다. 이슈(BCF)로 보낼 수 있습니다';
 /** 「방마다 창의 넓이(PDF·DXF·CSV·XLSX)」의 것(125차) */
 export const LIGHTS_HINT = '방마다 밖으로 난 창이 바닥의 몇 %인지와 그 가운데 정말 열리는 넓이를 셈해, 바라는 몫에 모자란 방과 넓이를 표와 층마다의 평면으로 냅니다. 붙박이창과 옆방으로 난 창은 세지 않고, 두 방에 걸친 창은 나눠 셉니다. 여는 법마다의 몫은 직접 넣습니다. 이슈(BCF)로 보낼 수 있습니다';
 /** 「바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)」의 것(116차) */
@@ -145,6 +147,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   flows: FLOWS_HINT,
   lights: LIGHTS_HINT,
   hangs: HANGS_HINT,
+  lifts: LIFTS_HINT,
   losses: LOSSES_HINT,
   fires: FIRES_HINT,
   ceilings: CEILINGS_HINT,

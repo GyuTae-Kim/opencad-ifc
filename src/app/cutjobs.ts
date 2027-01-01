@@ -60,6 +60,8 @@ import type { SpaceSite, SpacesFound } from './spacejobs';
 import type { FrontBook } from './spacepicks';
 import type { HangSet } from './hangbook';
 import type { HangSite, HangsFound } from './hangjobs';
+import type { LiftSet } from './liftbook';
+import type { LiftSite, LiftsFound } from './liftjobs';
 import type { ReachSet } from './reachbook';
 import type { ReachesFound, ReachSite } from './reachjobs';
 import type { Surround } from './surround';
@@ -308,6 +310,9 @@ export class Counted {
   private hanging: HangSite | null = null;
   /** 틀에 든 행거의 값(126차). 없으면 이 브라우저에 기억해 둔 것이다 */
   hangSet?: HangSet | undefined;
+  private hoisting: LiftSite | null = null;
+  /** 틀에 든 양중의 값(127차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  liftSet?: LiftSet | undefined;
   private glazing: LightSite | null = null;
   /** 틀에 든 방마다 창의 넓이의 값(125차). 없으면 이 브라우저에 기억해 둔 것이다 */
   lightSet?: LightSet | undefined;
@@ -549,6 +554,16 @@ export class Counted {
     if (!site || stopped()) return null;
     const [{ hangsOf }, { readHangs }] = await Promise.all([import('./hangjobs'), import('./hangbook')]);
     return stopped() ? null : pacer(() => !stopped())(hangsOf(site, this.hangSet ?? readHangs()));
+  }
+  /** 들 것들과 적힌 무게(127차 양중). 한 번 모으고 한 번 잰 것은 값을 바꿔도 다시 재지 않는다 */
+  async liftable(stopped: () => boolean): Promise<LiftSite | null> {
+    return (this.hoisting ??= await (await import('./liftjobs')).liftSite(this.host, stopped));
+  }
+  async lifts(stopped: () => boolean): Promise<LiftsFound | null> {
+    const site = await this.liftable(stopped);
+    if (!site || stopped()) return null;
+    const [{ liftsOf }, { readLifts }] = await Promise.all([import('./liftjobs'), import('./liftbook')]);
+    return stopped() ? null : liftsOf(this.host, site, this.liftSet ?? readLifts(), stopped, this);
   }
   async flows(stopped: () => boolean): Promise<FlowsFound | null> {
     const site = await this.airway(stopped);

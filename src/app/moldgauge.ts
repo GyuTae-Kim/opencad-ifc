@@ -313,7 +313,8 @@ export function* gaugeMolds(bodies: readonly MoldBody[], rule: MoldRule, paint?:
     yield;
     const own: (typeof cuts)[number] = { planes: [], small: new Map(), fills: [], count: 0, plugs: [] };
     cuts.push(own);
-    if (!bodies[body]!.own && !whole[body]!.own && rule.joint === undefined) continue;
+    // 공장에서 만든 바닥판의 작은 구멍도 그 위의 밑면에서는 메운 바닥이다: 접합부의 규칙을 함께 넣었을 때만 메워, 같은 구멍의 위가 높은 곳으로 갈렸다(127차)
+    if (!bodies[body]!.own && !whole[body]!.own && rule.joint === undefined && (rule.hole === undefined || rule.high === undefined)) continue;
     const { planes, edges } = yield* planesOf(s);
     own.planes = planes;
     own.fills = planes.map((): number[] => []);

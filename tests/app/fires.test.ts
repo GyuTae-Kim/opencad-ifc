@@ -290,6 +290,23 @@ it('두 겹 벽의 속으로 도는 길: 겹이 나란히 끝나도, 옆의 구�
   expect([told(await solve(two, {}, { 11: 'A', 21: 'B' })).filter((l) => l.startsWith('well')), told(await solve(two)).filter((l) => l.startsWith('구획'))]).toEqual([['well 11|21 1.50'], ['구획 11+21 156.2']]);
 });
 
+it('속이 틈만큼 넓은 두 겹 벽에서도 등급이 있는 겹의 틈을 막고 남은 속의 길을 말한다. 마주 난 두 틈은 구획마다 제 겹의 것을 짚는다(127차)', async () => {
+  const W = (x: number, y: number, w: number, d: number, rate?: string): FireThing => ({ cls: 'WALL', storey: 0, name: 'W', ring: box(x, y, w, d), h: 2800, ...(rate ? { rate } : {}) });
+  const R = (name: string, x: number, y: number): FireThing => ({ cls: 'SPACE', storey: 0, name, ring: box(x, y, 2000, 2000), h: 2700 });
+  /** 두 겹(속 slot)이 왼쪽 끝에서 50 모자라고 오른쪽 끝에서는 옆 칸으로 트였다. low와 high는 옆 칸이 아래 · 위와 한 구획이 아닌지 */
+  const gaps = async (slot: number, low: boolean, high: boolean): Promise<string[]> => {
+    const k = (200 - slot) / 2;
+    const f = await solve(await siteOf([{ name: '1층', z: 0 }], [W(-200, -200, 4600, 200), W(-200, 4200, 4600, 200), W(-200, 0, 200, 4200), W(4200, 0, 200, 4200), W(50, 2000, 2050, k, 'EI 60'), W(50, 2000 + k + slot, 2050, k), W(2000, 0, 200, 2000, low ? 'EI 60' : undefined), W(2000, 2200, 200, 2000, high ? 'EI 60' : undefined), R('11', 0, 0), R('12', 2200, 0), R('21', 0, 2200), R('22', 2200, 2200), { cls: 'SLAB', storey: 0, name: '판', ring: box(-200, -200, 4600, 4600), z: 2800, h: 200 }]));
+    return f.solved.breaches.flatMap((b) => (b.kind === 'gap' ? [`${[b.a, b.b].map((i) => f.site.rooms[i]!.room.fact.number).sort().join('|')} ${Math.round(b.gap! * 1e3)} y${Math.round(((b.line[0][1] + b.line[1][1]) / 2) * 1e3)}`] : [])).sort();
+  };
+  // 옆 칸이 등급이 있는 아래쪽과 한 구획: 위쪽 방에서 등급이 없는 겹의 틈 → 속 → 옆 칸으로 돈다. 전에는 속이 60이면 50만 말했다
+  expect([await gaps(20, false, true), await gaps(60, false, true)]).toEqual([['11|21 20 y2100', '11|21 50 y2045'], ['11|21 50 y2035', '11|21 60 y2100']]);
+  // 위쪽과 한 구획이면 등급이 있는 겹만 막아도 끊긴다
+  expect(await gaps(60, true, false)).toEqual(['11|21 50 y2035']);
+  // 셋 다 다른 구획: 21과 옆 칸의 사이는 위 겹의 틈(2180)이다. 전에는 아래 겹의 것을 짚었다
+  expect((await gaps(120, true, true)).map((x) => x.replace(/(?<=\d\d\|)[12]2|[12]2(?=\|)/, '옆')).sort()).toEqual(['11|21 50 y2020', '11|옆 50 y2020', '21|옆 50 y2180'].map((x) => (x.startsWith('21|옆') ? expect.stringMatching(/^(21\|옆|옆\|21) 50 y2180$/) : x)));
+});
+
 it('두 겹 벽의 속이 양쪽이 아닌 셋째와 넷째 구획을 이으면 그 틈과 폭을 적는다(116차)', async () => {
   const W = (x: number, y: number, w: number, d: number, rate = 'EI 60'): FireThing => ({ cls: 'WALL', storey: 0, name: 'W', ring: box(x, y, w, d), ...(rate ? { rate } : {}) });
   const R = (name: string, x: number, y: number, w: number, d: number): FireThing => ({ cls: 'SPACE', storey: 0, name, ring: box(x, y, w, d), h: 2700 });

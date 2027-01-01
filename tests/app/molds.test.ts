@@ -196,6 +196,32 @@ it('공장이나 현장 밖에서 만든다고 적힌 부재는 닿은 데만 �
   expect('why' in made ? [] : made.notes).toContain('공장이나 현장 밖에서 만든다고 파일에 적힌 부재 2개는 닿은 데만 뺐습니다.');
 });
 
+it('공장에서 만든 바닥판의 작은 구멍 위도 그 판에서 높이를 잰다: 접합부의 규칙을 넣었는지에 따라 갈리지 않는다(127차)', () => {
+  type V = [number, number, number];
+  /** 0.6 × 0.3 구멍이 뚫린 4 × 4 바닥판 */
+  const plate = (z: number, hole: boolean): Float64Array => {
+    const P: number[] = [];
+    const quad = (a: V, b: V, c: V, d: V): void => void P.push(...a, ...b, ...c, ...a, ...c, ...d);
+    const four = ([x, y, w, d]: readonly number[], at: number): V[] => [[x!, y!, at], [x! + w!, y!, at], [x! + w!, y! + d!, at], [x!, y! + d!, at]];
+    const [lo, hi] = [z, z + 0.2];
+    const [out, cut] = [[0, 0, 4, 4], [1, 1, 0.6, 0.3]];
+    const at = (i: number): number => (i + 1) % 4;
+    for (let i = 0; i < 4; i++) {
+      quad(four(out, lo)[i]!, four(out, lo)[at(i)]!, four(out, hi)[at(i)]!, four(out, hi)[i]!);
+      if (!hole) continue;
+      quad(four(cut, hi)[i]!, four(cut, hi)[at(i)]!, four(cut, lo)[at(i)]!, four(cut, lo)[i]!);
+      quad(four(out, hi)[i]!, four(out, hi)[at(i)]!, four(cut, hi)[at(i)]!, four(cut, hi)[i]!);
+      quad(four(cut, lo)[i]!, four(cut, lo)[at(i)]!, four(out, lo)[at(i)]!, four(out, lo)[i]!);
+    }
+    if (!hole) quad(...(four(out, hi) as [V, V, V, V])), quad(...(four(out, lo).reverse() as [V, V, V, V]));
+    return Float64Array.from(P);
+  };
+  const solids = (z: number, hole: boolean): ReturnType<typeof lumpOf>[] => [lumpOf(plate(z, hole))];
+  const high = (joint?: number): number[] => ((g) => [true, false].map((h) => r3(g.faces.filter((f) => f.face === 'soffit' && f.high === h).reduce((s, f) => s + f.area, 0))))(toEnd(gaugeMolds([{ solids: solids(2.8, true), rank: 1, own: false }, { solids: solids(5.8, false), rank: 1, own: true }], { ground: 0, floor: 0, hole: 0.25, high: 2.9, ...(joint ? { joint } : {}) }))[1]!);
+  // 위 판의 밑면 5.8에서 아래 판의 윗면 3.0까지 2.8
+  expect([high(), high(0.1)]).toEqual([[0, 16], [0, 16]]);
+});
+
 it('콘크리트로 보이는 재료가 없으면 표를 놓지 않고 그렇다고 말한다. 재료를 고르면 놓는다', async () => {
   const { o, counted } = await load([box(1, 'IFCWALL', [0, 0, 0], [3000, 200, 2500], { material: '석고보드' })]);
   const made = async (set: MoldSet): Promise<string | undefined> => ((m) => ('why' in m ? m.why : m.empty))(moldsMade(await by(counted, set), o.index.lengthUnit));

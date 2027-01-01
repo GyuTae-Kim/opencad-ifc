@@ -49,12 +49,16 @@ export interface HangSet {
   skip?: string;
   leave?: string;
   drawn?: string;
+  /** 한 달대에 묶을 것(127차): 한 줄에 한 묶음, 관의 이름이나 계통에 든 말들. 옆면의 사이와 밑면의 높이 차가 이 안인 것만 */
+  ties?: string[];
+  beside?: number;
+  level?: number;
 }
 /** 달대의 둘레에 비울 거리의 처음 값(m): 스스로 정했다 */
 export const ROOM = 0.02;
 /** 그려진 행거를 알아보는 말의 처음 값(다섯 언어를 함께 — 화면의 글이 아니라 옮기지 않는다) */
 export const DRAWN = /행거, 달대, 지지대, hanger, pipe support, duct support, abhängung, aufhängung, rohrschelle, ハンガー, 吊り金具, 支持金物, 吊架, 支架/.source;
-export const LONGS = ['tip', 'bend', 'near', 'short', 'side', 'most', 'room'] as const;
+export const LONGS = ['tip', 'bend', 'near', 'short', 'side', 'most', 'room', 'beside', 'level'] as const;
 /** 가장 긴 값(m): 단위를 잘못 넣은 것을 알아챈다 */
 const FAR = 200;
 const ALIKE = 5e-4;
@@ -107,6 +111,7 @@ export function hangSetOf(x: unknown): HangSet {
   return {
     ...(rows.length ? { rows } : {}), ...Object.fromEntries(LONGS.flatMap((k) => (real(f[k]) ? [[k, f[k]]] : []))),
     ...Object.fromEntries((['noSlab', 'noBeam', 'pierce'] as const).flatMap((k) => (f[k] === true ? [[k, true]] : []))), ...text('skip'), ...text('leave'), ...text('drawn'),
+    ...((l) => (l.length ? { ties: l } : {}))((Array.isArray(f.ties) ? f.ties : []).flatMap((v: unknown) => (typeof v === 'string' && v.trim() ? [v.trim()] : []))),
   };
 }
 export function readHangs(): HangSet {
