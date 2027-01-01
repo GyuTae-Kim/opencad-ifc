@@ -21,7 +21,7 @@ import { PdfBook, type Page } from './pdf';
 import { Type } from './pdftext';
 import { fileOf, ownId, type PlanCut } from './plancut';
 import { saveBlob } from './save';
-import { uiText } from './screen';
+import { screenLanguage, setScreenLanguage, uiText } from './screen';
 import { PAPERS, papersOf, scaleList, scales, scaleText, Sheet, type Among, type Leafed, type Paper, type SheetAsk, type SheetInfo, type Steps } from './sheet';
 import { today } from './sheetdlg';
 import { drive } from './sheetset';
@@ -175,20 +175,47 @@ function* layAt(board: Pick<JoineryBoard, 'lay'>, type: Type, ask: Ask, at: numb
   }
   return best;
 }
-/** 고른 대로. 맞춤이면 한 장에 드는 가장 큰 축척, 없으면 1:50(피트 파일은 1:48)부터 들어갈 때까지. range는 맞춤에서 볼 가장 큰 축척 · 가장 작은 축척 · 여러 장일 때의 축척(벽 종류표는 더 크다 — 83차) */
-export function* placeBoard(board: Pick<JoineryBoard, 'lay'>, type: Type, ask: Ask, feet: boolean, [least, most, usual]: readonly [number, number, number] = feet ? [24, 96, 48] : [20, 100, 50]): Steps<Placed | null> {
-  if (ask.scale) return yield* layAt(board, type, ask, ask.scale);
+/** 앱의 본디 글(한국어)로 셈한다(124차): 걸음마다 켜고 끄므로, 셈이 쉬는 동안 화면이 그리는 글은 화면 언어 그대로다 */
+export function* inKorean<T, R>(steps: Generator<T, R>): Generator<T, R> {
+  for (;;) {
+    const was = screenLanguage();
+    let step: IteratorResult<T, R>;
+    setScreenLanguage('ko');
+    try {
+      step = steps.next();
+    } finally {
+      setScreenLanguage(was);
+    }
+    if (step.done) return step.value;
+    yield step.value;
+  }
+}
+/** 맞춤: 한 장에 드는 가장 큰 축척, 없으면 usual부터 들어갈 때까지 */
+function* fitBoard(board: Pick<JoineryBoard, 'lay'>, type: Type, ask: Ask, feet: boolean, [least, most, usual]: readonly [number, number, number]): Steps<Placed | null> {
   for (const n of scales(feet)) {
     if (n > most) break;
     const got = n >= least ? yield* layAt(board, type, ask, n) : null;
     if (got?.pages.length === 1) return got;
   }
+  return yield* layFrom(board, type, ask, feet, usual);
+}
+/** 축척 least부터 줄여 가며 처음 들어가는 것 */
+function* layFrom(board: Pick<JoineryBoard, 'lay'>, type: Type, ask: Ask, feet: boolean, least: number): Steps<Placed | null> {
   for (const n of scales(feet)) {
     if (n > 7200) break;
-    const got = n >= usual ? yield* layAt(board, type, ask, n) : null;
+    const got = n >= least ? yield* layAt(board, type, ask, n) : null;
     if (got) return got;
   }
   return null;
+}
+/**
+ * 고른 대로. 맞춤이면 한 장에 드는 가장 큰 축척, 없으면 1:50(피트 파일은 1:48)부터 들어갈 때까지. range는 맞춤에서 볼 가장 큰 축척 · 가장 작은 축척 · 여러 장일 때의 축척(벽 종류표는 더 크다 — 83차).
+ * 맞춤 축척은 화면 언어와 상관없이 한국어로 놓아 본 것이다(124차): 같은 모형인데 영어 표가 넓다고 평면을 1:60에서 1:200으로 줄이지 않는다. 표가 한 장에 들지 않으면 다음 쪽으로 넘긴다
+ */
+export function* placeBoard(board: Pick<JoineryBoard, 'lay'>, type: Type, ask: Ask, feet: boolean, range: readonly [number, number, number] = feet ? [24, 96, 48] : [20, 100, 50]): Steps<Placed | null> {
+  if (ask.scale) return yield* layAt(board, type, ask, ask.scale);
+  const korean = screenLanguage() === 'ko' ? null : yield* inKorean(fitBoard(board, type.spare, ask, feet, range));
+  return (korean && (yield* layFrom(board, type, ask, feet, korean.scale))) ?? (yield* fitBoard(board, type, ask, feet, range));
 }
 /** 표의 쪽에서 종이의 가운데에 놓이는 자리: 왼쪽 위에 맞춘다 */
 export function boardMiddle({ paper, scale }: Pick<Placed, 'paper' | 'scale'>, toMetre: number): [number, number] {

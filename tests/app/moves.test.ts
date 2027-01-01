@@ -8,12 +8,14 @@ import { moveSetOf, type MoveSet, rulesIn, rulesText } from '../../src/app/moveb
 import { moveIssues, movesMade } from '../../src/app/movedlg';
 import { boxAround, moveSite, movesOf, ringAt, type MovesFound, type MoveSite } from '../../src/app/movejobs';
 import type { MoveBoard } from '../../src/app/movesheet';
+import { segsOf } from '../../src/app/planarea';
 import { toEnd } from '../../src/app/plancut';
 import { compareTable } from '../../src/app/revise';
 import type { Revision } from '../../src/app/revision';
 import { formOf } from '../../src/app/setform';
 import { Visibility } from '../../src/app/visibility';
 import { wheelsOf } from '../../src/app/wheeljobs';
+import { gaugeTurns, inset } from '../../src/app/wheelturn';
 import { opened, type Opened } from './modelcheck';
 import { box, thermIfc, type ThermItem, type ThermOpts } from './thermhouse';
 
@@ -209,4 +211,13 @@ it('넣는 표를 읽고 적으며, 두른 가장 작은 네모는 돌아 놓인
   expect(moveSetOf({ rules: [{ what: 'a', long: 99 }, 3], gap: -1, lift: 0, off: '' })).toEqual({ rules: [{ what: 'a' }], lift: 0 });
   const got = boxAround([...ringAt([5, 3], 0.4, 0.7, 0.4), [5, 3], [5.1, 3]])!;
   expect([got.at.map((v) => v.toFixed(6)), got.long.toFixed(6), got.wide.toFixed(6), (((got.turn - 0.4) % Math.PI) + Math.PI) % Math.PI < 1e-9 || Math.abs((((got.turn - 0.4) % Math.PI) + Math.PI) % Math.PI - Math.PI) < 1e-9]).toEqual([['5.000000', '3.000000'], '1.400000', '0.800000', true]);
+});
+
+it('모퉁이를 도는 답은 밖의 바닥이 어떻게 잘렸는지에 따라 달라지지 않는다(124차 — 같은 복도를 놓은 각에 따라 되는 여유가 22와 38 mm였다)', () => {
+  const box_ = (x: number, y: number, w: number, h: number): number[] => segsOf([x, y, x + w, y, x + w, y + h, x, y + h]);
+  // 폭 1.2의 복도 둘이 직각으로 만나고, 북쪽 끝의 문 밖은 길의 둘레로 자른 바닥이다
+  const whole = segsOf([3.4, -5.2, -3.924, -5.2, -3.66, -5.837, -2.223, -6.432, 2.06, -6.2, 3.497, -5.604, 3.689, -5.458, 3.89, -5.066, 4.486, -3.629, 4.574, -2.934, 4.51, 3.137, 3.915, 4.574, 2.478, 5.169, 1.763, 5.253, 1.629, 5.248, 1.501, 5.209, 0.063, 4.614, -0.532, 3.176, -0.776, 2.205, -0.18, 0.768, 0.474, 0.497, 0.503, -2.33, -2.223, -2.368, -3.66, -2.963, -3.924, -3.6, 1.8, -3.6, 1.8, 2.2, 2.05, 2.2, 2.05, 2, 2, 2, 2, -3.8, -5, -3.8, -5, -5, 3.2, -5, 3.2, 2, 3.15, 2, 3.15, 2.2, 3.4, 2.2]);
+  const goes = (long: number, wide: number): boolean => toEnd(gaugeTurns({ sheets: [{ whole, core: toEnd(inset(whole, wide / 2 - 5e-4))!, doors: [] }], joints: [], cabins: [], starts: [{ sheet: 0, zone: box_(1.5, 3.3, 2.2, 1), holes: [] }], goals: [{ rooms: [{ sheet: 0, segs: box_(-3.25, -4.43, 0.06, 0.06) }], turns: [], pose: { at: [-3.22, -4.4], turn: 0 } }], trace: 'ask' }, wide, long))!.goals[0]!.enter;
+  // 한계는 길이 = 2 × (1.2√2 − 폭): 0.67에서 2.054, 0.7에서 1.994
+  expect([goes(2.024, 0.67), goes(2.054, 0.7)]).toEqual([true, false]);
 });

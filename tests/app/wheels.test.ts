@@ -221,3 +221,14 @@ it('문을 연 폭은 넓은 한 짝에서 뺄 값을 뺀 것이고, 붙박이 �
   expect([width({ half: 0.45 }, one), width({ half: 0.75, split: 0.6 }, one), width({ half: 0.75, split: 0.6 }, both), width({ half: 0.75, split: 0.4, only: 0 }, both)]).toEqual([850, 850, 1450, 550]);
   expect([ratioOf('1/12'), ratioOf(' 1 : 10 '), ratioOf('8.33'), ratioOf('1/0'), wheelSetOf({ wide: 0.8, step: 0, slope: 2, less: -1, swing: true, base: 1 })]).toEqual([1 / 12, 0.1, undefined, undefined, { wide: 0.8, step: 0, swing: true }]);
 });
+
+it('두 짝 문의 닫힌 짝과 그 곁의 다른 문의 모서리 사이를 좁은 데로 하나 더 세지 않는다(124차)', async () => {
+  const T_ = (cls: ThermItem['cls'], ring: ThermItem['ring'], z: number, h: number, more: Partial<ThermItem> = {}): ThermItem => ({ cls, storey: 0, ring, z, h, name: cls, ...more });
+  const two = (name: string, ring: ThermItem['ring']): NonNullable<ThermItem['holes']>[number] => ({ cls: 'DOOR', ring, z: 0, h: 2100, name, op: 'DOUBLE_DOOR_SINGLE_SWING' });
+  const own = await siteOf([
+    T_('SLAB', box(0, 0, 5050, 1300), -200, 200), T_('SLAB', box(0, 1500, 5050, 3850), -260, 200), T_('WALL', box(0, -200, 5250, 200), -100, 3200), T_('WALL', box(0, 5350, 5050, 200), -160, 3200), T_('WALL', box(-200, 1500, 200, 3850), -160, 3200), T_('WALL', box(5050, 0, 200, 5550), -160, 3200),
+    T_('WALL', box(0, 1300, 5050, 200), -160, 3200, { holes: [two('D', box(550, 1300, 1500, 200))] }), T_('WALL', box(-200, -200, 200, 1700), -100, 3200, { holes: [two('E', box(-200, 100, 200, 1100))] }), T_('SPACE', box(0, 1500, 5050, 3850), -60, 2700, { name: '100' }),
+  ]);
+  // 문 E의 한 짝은 510, 문 D의 한 짝은 710이고 바닥이 60 낮다. 앞에서는 「좁은 데 888」이 더 있었다
+  expect(told(boardOf(own, await solve(own, { wide: 0.9, turn: 1.8, step: 0, slope: 0.1, less: 0.04 })))).toEqual([expect.stringMatching(/^100 (?!.*888)(?=.*510)(?=.*710)(?=.*60)/)]);
+});

@@ -475,19 +475,29 @@ class Study {
           for (const o of next.maybe!) if (this.touch(m, o)) ((theirs) => own.length && theirs.length && !theirs.some((c) => kinds.has(web.root(c))) && (put(i, m), put((i + 1) % ring.length, o)))(inside.get(o) ?? []);
         }
       });
-      const fine = [...split.keys()].filter((i) => ring[i]!.to - ring[i]!.from > this.least * 1.5).sort((a, b) => b - a);
+      const wideAt = (i: number): number => ring[i]!.to - ring[i]!.from;
+      const thick = (i: number): boolean => wideAt(i) > this.least * 1.5;
+      /** 조각은 다 나눴어도 자리는 넓은 각에서 물려받은 것일 수 있다: 갈리지 않는다고 두었는데 곁이 나뉜 뒤에야 갈린 것이다. 그 자리는 이 조각의 각에서 다시 셈한다(124차 — 놓인 각에 따라 되는 여유가 두 배로 달랐다) */
+      const rough = (i: number, m: Comp): boolean => thick(i) || m.to - m.from > wideAt(i) * 1.5;
+      const finer = (): number[] => [...split].filter(([i, bad]) => [...bad].some((m) => rough(i, m))).map(([i]) => i).sort((a, b) => b - a);
+      let fine = finer();
+      // 더 나눌 것이 없으면, 갈린 자리에 닿은 옆의 각의 자리도 제 각에서 본다: 한쪽에서만 갈린 것은 옆이 거칠어서일 수 있다
+      if (!fine.length) {
+        for (const [i, bad] of [...split]) for (const by of [1, ring.length - 1]) ((k) => ring[k]!.maybe!.forEach((o) => rough(k, o) && [...bad].some((m) => this.touch(m, o)) && put(k, o)))((i + by) % ring.length);
+        fine = finer();
+      }
       if (!fine.length) return { web, ok: !ask };
       for (const i of fine) {
         const { from, to, maybe } = ring[i]!;
         const bad = split.get(i)!;
         const still = maybe!.filter((m) => !bad.has(m));
-        const [a, b] = [[from, (from + to) / 2], [(from + to) / 2, to]].map(([p, q]): Required<Slice> => ({ from: p!, to: q!, safe: still.flatMap((m) => inside.get(m) ?? []), maybe: [...still] })) as [Required<Slice>, Required<Slice>];
-        for (const half of [a, b]) for (const m of bad) for (const safe of [true, false]) {
+        const halves = (thick(i) ? [[from, (from + to) / 2], [(from + to) / 2, to]] : [[from, to]]).map(([p, q]): Required<Slice> => ({ from: p!, to: q!, safe: still.flatMap((m) => inside.get(m) ?? []), maybe: [...still] }));
+        for (const half of halves) for (const m of bad) for (const safe of [true, false]) {
           const own = yield* this.comps(half.from, half.to, safe, m);
           if (!own) return null;
           half[safe ? 'safe' : 'maybe'].push(...own);
         }
-        ring.splice(i, 1, a, b);
+        ring.splice(i, 1, ...halves);
       }
     }
   }

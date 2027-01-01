@@ -2035,6 +2035,7 @@ export class IfcApp {
           board('떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)', 'falls'),
           board('바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)', 'wheels'),
           board('설비를 꺼내 갈 길(PDF·DXF·CSV·XLSX)', 'moves'),
+          board('덕트의 바람 빠르기와 압력(PDF·DXF·CSV·XLSX)', 'flows'),
           board('방마다의 열손실 저장(PDF·DXF·CSV)', 'losses'),
           board('방화구획도 저장(PDF·DXF·CSV)', 'fires'),
           board('천장도 저장(PDF·DXF·CSV·XLSX)', 'ceilings'),

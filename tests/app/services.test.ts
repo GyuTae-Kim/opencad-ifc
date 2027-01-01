@@ -193,6 +193,17 @@ it('두 번 적어 세지 않는 관을 감싼 보온과, 그 관에 포트로 �
   expect([got.twins, say(boardOf(got, twice)).map((s) => s.replace(/ (겉넓이|\|).*/, ''))]).toEqual([1, ['강관 · Ø114.3 길이 3', '유리솜 · 두께 25 · Ø114.3 길이 3', '배관 · 엘보 · Ø114.3 개수 1']]);
 });
 
+it('두 번 적은 납작한 덕트에서 하나만 포트로 길이를 알아도 한 번만 세고, 상자만 같은 X자의 둘은 저마다 센다(124차)', async () => {
+  // 1000 × 125에 길이 210: 포트가 없으면 긴 쪽인 1000을 길이로 짐작한다
+  const flat = (path: P3[], more: Partial<Item> = {}): Item => ({ cls: DUCT, path, sec: { w: 1000, h: 125 }, by: 'faces', stuff: '강판', ...more });
+  const line: P3[] = [[0, 0, 2500], [210, 0, 2500]];
+  // 가운데가 같고 45°와 −45°로 놓인 둘은 놓인 상자가 같다
+  const slant = (k: number): P3[] => [[-75, 9000 - 75 * k, 2500], [75, 9000 + 75 * k, 2500]];
+  const o2 = await open([flat(line), flat(line, { ports: ['', ''] }), flat(slant(1), { ports: ['', ''] }), flat(slant(-1))]);
+  const got = (await new Counted(hostOf(o2)).services(() => false))!;
+  expect([got.twins, got.parts.map((p) => Math.round(p.amounts.length! * 1e3)).sort((a, b) => a - b)]).toEqual([1, [210, 212, 1000]]);
+});
+
 it('배치의 축에서 조금 비켜 놓인 가는 전선도 끝을 비스듬히 자른 만큼 길게 적지 않는다(100차)', async () => {
   // 1350 mm에 20 mm 비켜 놓인 Ø10. 두 끝을 기울기 0.5와 0.7로 잘라 가장 먼 데까지는 1356이다
   const one = await open([{ cls: 'CABLESEGMENT', path: [[0, 0, 2500], [1350, 20, 2500]], sec: { d: 10 }, by: 'sheet', sides: 12, skew: [0.5, 0.7], stuff: '동' }]);

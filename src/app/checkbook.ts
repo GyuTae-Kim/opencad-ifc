@@ -77,7 +77,7 @@ export function keepChecks(set: CheckSet): boolean {
   }
 }
 
-const plain = (s: string): string => s.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+export const plain = (s: string): string => s.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
 /** 적은 글을 낱말로: 쉼표 · 가운뎃점 · 빗금 · 줄바꿈에서 나눈다 */
 export const wordsOf = (names: string): string[] => names.normalize('NFKC').split(/[,;/\n\u00b7\u3001\u30fb]/).map(plain).filter(Boolean);
 /** 이름에 그 글이 들었는지. 글이 비었으면 아니다 */

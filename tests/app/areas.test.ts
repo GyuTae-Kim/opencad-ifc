@@ -215,3 +215,12 @@ it('거의 겹친 줄이 많아 여느 허용 폭에서 고리가 이어지지 �
   const hall = toEnd(outlineOf(shapes, (has) => !has(0) && has(1) && !has(2) && !has(3)))!;
   expect(Math.max(...loopsIn(hall).map((l) => Math.abs(areaOf(segsOf(l)))))).toBeCloseTo(9.13 * 1.54, 2);
 });
+
+it('원점에서 485 m 떨어진 층에서도, 벽의 귀가 방의 기운 변에서 1.35 mm 떨어졌다고 그리로 끌려가지 않는다(124차)', () => {
+  const at = (...l: [number, number][]): number[] => segsOf(l.flatMap(([x, y]) => [Math.fround(x + 250), Math.fround(y + 480)]));
+  const room = at([4.35, 0], [9.9, 0], [9.9, 4.1], [4.35, 4.15]);
+  const walls = [...at([4.35, 4.15], [4.5, 4.15], [4.5, 4.55], [4.35, 4.55]), ...at([9.9, 4.1], [9.901351, 4.24999], [4.351351, 4.29999], [4.35, 4.15]), ...at([9.9, 0], [10.05, 0], [10.05, 4.1], [9.9, 4.1]), ...at([4.35, -0.15], [9.9, -0.15], [9.9, 0], [4.35, 0]), ...at([4.35, 4.15], [4.351351, 4.3], [4.5, 4.3], [4.5, 4.15])];
+  const floor = toEnd(outlineOf([[...room, ...at([0, 0], [4.35, 0], [4.35, 4.55], [0, 4.55])], walls], (has) => has(0) && !has(1)))!;
+  // 5.55 × (4.1 + 4.15) ÷ 2. 앞에서는 22.8974였다
+  expect(Math.abs(areaOf(toEnd(outlineOf([room, floor], (has) => has(0) && has(1)))!) - 22.89375)).toBeLessThan(2e-4);
+});

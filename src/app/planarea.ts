@@ -331,7 +331,8 @@ export function* outlineOf(all: readonly (Segs | Mass)[], inside: Inside): Paced
     groups = all.map((g) => (g instanceof Mass ? g.in([box[0] - MEND, box[1] - MEND, box[2] + MEND, box[3] + MEND]) : g));
   }
   // 1 mm 어긋난 테두리처럼 거의 겹친 줄이 많으면 어느 폭에서는 고리가 이어지지 않는다. 앞의 넷이 모두 안 되는 도형이 있어 더 좁은 것과 넓은 것까지 본다(102차 검토)
-  for (const by of [1, 2.7, 0.6, 5, 0.3, 17, 40]) {
+  // 좁은 것부터 본다(124차): 넓히면 그만큼 떨어진 귀가 변에 붙어 넓이가 달라진다(원점에서 500 m면 2.7배에 2.5 mm). 0.3배도 그물의 반올림보다 네 배 넓다
+  for (const by of [1, 0.6, 0.3, 2.7, 5, 17, 40]) {
     const got = yield* outlined(groups, covers, inside, Math.max(TOL, far * 2 ** -20) * by);
     if (got) return got;
   }

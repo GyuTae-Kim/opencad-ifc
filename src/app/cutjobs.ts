@@ -41,6 +41,8 @@ import type { WheelSet } from './wheelbook';
 import type { WheelsFound, WheelSite } from './wheeljobs';
 import type { MoveSet } from './movebook';
 import type { MovesFound, MoveSite } from './movejobs';
+import type { FlowSet } from './flowbook';
+import type { FlowsFound, FlowSite } from './flowjobs';
 import type { RainSet } from './rainbook';
 import type { RainsFound } from './rainjobs';
 import type { CeilingSet } from './ceilingbook';
@@ -293,6 +295,10 @@ export class Counted {
   moveSet?: MoveSet | undefined;
   movePicks?: ReadonlyMap<ExpressId, boolean> | undefined;
   moveItems?: ReadonlySet<ExpressId> | undefined;
+  private airing: FlowSite | null = null;
+  /** 틀에 든 덕트의 바람의 값(124차)과, 창에서 켜고 끈 송풍기. 없으면 이 브라우저에 기억해 둔 것이다 */
+  flowSet?: FlowSet | undefined;
+  flowPicks?: ReadonlyMap<ExpressId, boolean> | undefined;
   /** 틀에 든 떨어질 수 있는 가장자리의 값(115차). 없으면 이 브라우저에 기억해 둔 것이다 */
   fallSet?: FallSet | undefined;
   private lifting: CeilingSite | null = null;
@@ -507,6 +513,17 @@ export class Counted {
     if (this.moving?.key === key) return this.moving.found;
     const found = await movesOf(site, set, { doors: on(doors, picked), lifts: on(lifts, picked), items }, stopped);
     return found && !stopped() ? (this.moving = { key, found }).found : null;
+  }
+  /** 덕트의 바람(124차)에 쓸 덕트와 이음과 끝. 값이 바뀌어도 다시 읽지 않는다 */
+  async airway(stopped: () => boolean): Promise<FlowSite | null> {
+    return (this.airing ??= await (await import('./flowjobs')).flowSite(this.host, stopped));
+  }
+  async flows(stopped: () => boolean): Promise<FlowsFound | null> {
+    const site = await this.airway(stopped);
+    if (!site || stopped()) return null;
+    const [{ flowsOf }, { FANS, readFlows }, { ExitBook }] = await Promise.all([import('./flowjobs'), import('./flowbook'), import('./walkbook')]);
+    const picked = this.flowPicks ?? (await ExitBook.open(this.host, site.roots.map((r) => site.parts[r.part]!.id), FANS)).picked;
+    return stopped() ? null : flowsOf(site, this.flowSet ?? readFlows(), picked);
   }
   /** 난방하지 않는 방을 가르지 않은 바깥쪽 면들(107차 — 열손실). 고른 방이 없으면 열관류율 표의 것이다 */
   async envelope(stopped: () => boolean): Promise<ThermsFound | null> {

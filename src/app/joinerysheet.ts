@@ -340,10 +340,15 @@ export function layCells(cells: readonly Cell[], head: { id: Sign['id']; layer: 
     let [j, wide] = [i, 0];
     while (j < cells.length && wide + cells[j]!.w <= room.w + 1e-9 && !(j > i && (cells[j]!.alone || cells[i]!.alone))) wide += cells[j++]!.w;
     if (j === i) return null;
-    const row = cells.slice(i, j);
-    const [drop, foot] = (['drop', 'foot'] as const).map((k) => row.reduce((m, c) => Math.max(m, c[k]), 0)) as [number, number];
-    const { head: top } = row[0]!;
-    const high = top + drop + row.reduce((m, c) => Math.max(m, c.tall - c.drop), 0) + foot;
+    const { head: top } = cells[i]!;
+    const measure = (row: readonly Cell[]): { row: readonly Cell[]; drop: number; foot: number; high: number } => {
+      const [drop, foot] = (['drop', 'foot'] as const).map((k) => row.reduce((m, c) => Math.max(m, c[k]), 0)) as [number, number];
+      return { row, drop, foot, high: top + drop + row.reduce((m, c) => Math.max(m, c.tall - c.drop), 0) + foot };
+    };
+    let fit = measure(cells.slice(i, j));
+    // 높은 그림과 긴 표를 한 줄에 놓으면 용지보다 높을 수 있다: 저마다 들어가면 다음 줄로 넘긴다(124차 — 전에는 그 축척에 들어가지 않는다고 했다)
+    while (fit.high > room.h && j - i > 1) fit = measure(cells.slice(i, --j));
+    const { row, drop, foot, high } = fit;
     if (high > room.h) return null;
     if (-y + high > room.h) sheet = page();
     let x = 0;
