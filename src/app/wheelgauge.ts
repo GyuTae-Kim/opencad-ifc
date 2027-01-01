@@ -920,8 +920,8 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
       if (Math.abs(faces[s.faces[0]!]!.at(l.a) - z) >= TALL) return false;
       const [p, q] = [l.a, l.b].map((x) => [dot([x[0] - c[0], x[1] - c[1]], u), dot([x[0] - c[0], x[1] - c[1]], n)] as P2) as [P2, P2];
       const [e, f] = [p, q].map(([v, w]) => Math.abs(v) < half + 0.02 && w > t[0] - 0.02 && w < t[1] + 0.02) as [boolean, boolean];
-      // 폭이 모자란 문이면 연 폭의 끝에서 문 밖까지도: 문을 넓히면 그 끝도 물러난다
-      const tip = ([v, w]: P2): boolean => Math.abs(w - (t[0] + t[1]) / 2) < 0.013 && open.some((o) => Math.abs(v - o) < 5e-3);
+      // 폭이 모자란 문이면 연 폭의 끝에서 문 밖까지도: 문을 넓히면 그 끝도 물러난다. 끝은 1 cm 뾰족하게 그렸으니 그 어깨까지 본다(124차)
+      const tip = ([v, w]: P2): boolean => Math.abs(w - (t[0] + t[1]) / 2) < 0.013 && open.some((o) => Math.abs(v - o) < 0.013);
       return (e && f) || (barred(g) && ((e && tip(p)) || (f && tip(q))));
     });
     /** 어귀를 자른 변(그 너머도 이웃한 판의 바닥이다)에 닿는 것 */

@@ -112,12 +112,20 @@ function* settled(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElemen
   }
 }
 
+/** 긴 쪽을 길이로 짐작한 상자 g가 길이를 아는 관 s와 같은 몸인지(124차): 세 치수가 같고, 짐작한 쪽이 s의 길이면 나란하고 폭이나 높이면 직각이다. X자로 엇갈린 둘은 놓인 상자가 같아도 여기서 갈린다 */
+function sameBody(g: ServiceShape, s: ServiceShape): boolean {
+  const [a, b] = [g, s].map((o) => [o.w ?? 0, o.h ?? 0, o.long ?? 0].sort((x, y) => x - y)) as [number[], number[]];
+  if (!g.ends || !s.ends || a.some((v, k) => Math.abs(v - b[k]!) > NEAR)) return false;
+  const cos = Math.abs([0, 1, 2].reduce((m, k) => m + (g.ends![1][k]! - g.ends![0][k]!) * (s.ends![1][k]! - s.ends![0][k]!), 0)) / (apart(...g.ends) * apart(...s.ends) || 1);
+  return cos > 0.9998 ? Math.abs(g.long! - s.long!) <= NEAR : cos < 0.02 && [s.w!, s.h!].some((v) => Math.abs(v - g.long!) <= NEAR);
+}
 /** 같은 자리에 두 번 적어 세지 않는 것 → 대신 세는 것. 빠진 것을 가리키는 보온과 포트는 대신 세는 것을 본다 */
 function twinsIn(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement>): Map<ExpressId, ExpressId> {
   const gone = new Map<ExpressId, ExpressId>();
   const spots = new Spots(NEAR);
   const kept: { one: One; box: ArrayLike<number> | undefined }[] = [];
-  for (const one of list) {
+  // 길이를 아는 것부터: 짐작한 것과 겹치면 아는 것을 센다
+  for (const one of [...list].sort((a, b) => Number(!!a.shape?.guess) - Number(!!b.shape?.guess))) {
     const { shape, fact } = one;
     const box = shapes.get(one.id)?.bbox ?? undefined;
     // 상자의 가운데와 두 끝의 가운데 어느 쪽으로든 찾는다: 같은 관을 끝만 다르게 자른 것도, 어느 쪽이 길이인지 모르는 것도 만난다
@@ -126,10 +134,12 @@ function twinsIn(list: readonly One[], shapes: ReadonlyMap<ExpressId, CutElement
       const { one: o, box: was } = kept[n]!;
       if (o.fact.kind !== fact.kind || o.fact.cls !== fact.cls) return false;
       const [a, b] = [o.shape, shape];
+      const level = !!was && !!box && [0, 1, 2, 3, 4, 5].every((k) => Math.abs(was[k]! - box[k]!) <= NEAR);
+      if (a && b?.guess && !a.guess && level && sameBody(b, a)) return true;
       // 한쪽이라도 어느 쪽이 길이인지 모르면 상자로 본다
       if (a?.w !== undefined && b?.w !== undefined && (Math.abs(a.w - b.w) > NEAR || Math.abs(a.h! - b.h!) > NEAR)) return false;
       if (a?.ends && b?.ends) return [[0, 1], [1, 0]].some(([i, j]) => apart(a.ends![0], b.ends![i!]!) <= 2 * NEAR && apart(a.ends![1], b.ends![j!]!) <= 2 * NEAR);
-      return !!was && !!box && [0, 1, 2, 3, 4, 5].every((k) => Math.abs(was[k]! - box[k]!) <= NEAR);
+      return level;
     });
     if (same !== undefined) gone.set(one.id, kept[same]!.one.id);
     else for (const p of at) spots.add(p), kept.push({ one, box });

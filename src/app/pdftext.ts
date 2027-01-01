@@ -46,6 +46,10 @@ export class Type {
   coded = false;
   /** pen이 null이면 브라우저 글꼴로 그릴 수 없다 */
   constructor(private readonly pen: Inker | null) {}
+  /** 너비만 재 볼 것(124차): 잰 글자가 저장할 파일에 담기지 않는다 */
+  get spare(): Type {
+    return new Type(this.pen);
+  }
 
   /** 글마다의 토막들(같은 글의 너비를 축척마다 다시 묻는다) */
   private readonly rows = new Map<string, Unit[]>();

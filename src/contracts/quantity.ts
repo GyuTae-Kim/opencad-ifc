@@ -324,8 +324,10 @@ export interface ServiceFact {
   uses?: string[];
   /** 길이 · 바깥 겉넓이 · 바깥 지름 · 호칭 크기(지름, 또는 폭과 높이) */
   said: { long?: number; area?: number; outer?: number; nominal?: number[]; /** 물매(121차 — Gradient, 비) */ slope?: number; /** 적힌 관저의 높이(122차 — InvertElevation, m) */ invert?: number };
-  /** 관의 포트에 적힌 흐르는 쪽(121차): in은 그 포트로 관에 들어온다(SINK), out은 나간다(SOURCE). 둘 다거나 적히지 않은 포트는 없다. at은 포트가 놓인 자리(장면 m — 배치가 없거나 다른 포트와 한 자리면 없다), to는 그 포트와 이어진 요소들 */
+  /** 관(124차부터 송풍기와 공조기도)의 포트에 적힌 흐르는 쪽(121차): in은 그 포트로 관에 들어온다(SINK), out은 나간다(SOURCE). 둘 다거나 적히지 않은 포트는 없다. at은 포트가 놓인 자리(장면 m — 배치가 없거나 다른 포트와 한 자리면 없다), to는 그 포트와 이어진 요소들 */
   flows?: { way: 'in' | 'out'; port: ExpressId; at?: [number, number, number]; to: ExpressId[] }[];
+  /** 끝 기기의 풍량과 쪽(124차): flow는 m³/s, by는 끝에 적힌 것(set)인지 포트에 적힌 것인지, bare는 단위가 적히지 않아 쓰지 않는 값, way는 내보내는지(supply) 빨아들이는지(back) */
+  air?: { flow?: number; by?: 'set' | 'port'; bare?: number; way?: 'supply' | 'back' };
   /** 포트의 수와, 그 가운데 다른 포트와 이어진 수. 포트가 적혀 있지 않으면 없다 */
   ports?: [all: number, joined: number];
   /** 포트로 이어진 요소들과, 이것이 덮은 것 */

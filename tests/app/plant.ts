@@ -58,6 +58,10 @@ export interface Item {
   slope?: number;
   /** 적힌 관저의 높이(122차 — InvertElevation, mm) */
   invert?: number;
+  /** 끝의 풍량(124차 — 파일의 풍량 단위로 적은 수)과 쪽, 첫 포트에 적은 풍량 */
+  flow?: number;
+  airway?: 'SUPPLYAIR' | 'RETURNAIR' | 'EXHAUSTAIR';
+  portFlow?: number;
   props?: Readonly<Record<string, number>>;
   quantities?: Readonly<Record<string, number>>;
 }
@@ -69,6 +73,8 @@ export interface PlantOpts {
   old?: boolean;
   /** 계통의 갈래(120차): 계통의 이름마다 PredefinedType */
   uses?: Readonly<Record<string, string>>;
+  /** 풍량의 단위(124차 — 없으면 적지 않음) */
+  flowUnit?: 'm3/h' | 'm3/s' | 'L/s';
 }
 const sub = (a: P3, b: P3): P3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const cross = (a: P3, b: P3): P3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -89,15 +95,19 @@ export const outline = ({ d, w = d!, h = d!, oval, tray, t = 2 }: Section, sides
   });
 };
 
-export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, at = [0, 0, 0], storeys = [{ name: '1층', z: 0 }], old, uses = {} }: PlantOpts = {}): string {
+export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, at = [0, 0, 0], storeys = [{ name: '1층', z: 0 }], old, uses = {}, flowUnit }: PlantOpts = {}): string {
   const k = { mm: 1, m: 1e-3, ft: 1 / 304.8 }[name];
   const t = new CutTool(k);
   const { add, id, text, local, place, point, way, L, R } = t;
   const tail = (n: number): string => (old ? '' : ',$'.repeat(n));
   const metre = add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)');
   const length = name === 'm' ? metre : name === 'mm' ? add('IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)') : add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)')},.LENGTHUNIT.,'ft',${add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),${metre})`)})`);
+  const second = 'IFCSIUNIT(*,.TIMEUNIT.,$,.SECOND.)';
+  const power = (u: string, n: number): string => add(`IFCDERIVEDUNITELEMENT(${u},${n})`);
+  const volume = (prefix: string): string => add(prefix ? `IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(3,0,0,0,0,0,0)')},.VOLUMEUNIT.,'LITRE',${add(`IFCMEASUREWITHUNIT(IFCVOLUMEMEASURE(0.001),${add('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)')})`)})` : 'IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)');
+  const rate = !flowUnit ? '' : `,${add(`IFCDERIVEDUNIT((${power(volume(flowUnit === 'L/s' ? 'L' : ''), 1)},${power(flowUnit === 'm3/h' ? add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(0,0,1,0,0,0,0)')},.TIMEUNIT.,'HOUR',${add(`IFCMEASUREWITHUNIT(IFCTIMEMEASURE(3600.),${add(second)})`)})`) : add(second), -1)}),.VOLUMETRICFLOWRATEUNIT.,$)`)}`;
   t.ctx = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,${place([0, 0, 0])},$)`);
-  const project = add(`IFCPROJECT(${id()},$,'P',$,$,$,$,(${t.ctx}),${add(`IFCUNITASSIGNMENT((${length},${add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)')},${add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')}))`)})`);
+  const project = add(`IFCPROJECT(${id()},$,'P',$,$,$,$,(${t.ctx}),${add(`IFCUNITASSIGNMENT((${length},${add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)')},${add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)')}${rate}))`)})`);
   const a = (turn * Math.PI) / 180;
   const home = local('$', place(at, [Math.cos(a), Math.sin(a), 0]));
   const hall = add(`IFCBUILDING(${id()},$,'A',$,$,${home},$,$,.ELEMENT.,$,$,$)`);
@@ -175,6 +185,7 @@ export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, 
       add(`IFCRELCONNECTSPORTTOELEMENT(${id()},$,$,$,${port},${own})`);
       if (key) joints.get(key)?.push(port) ?? joints.set(key, [port]);
       if (item.portSystem) assign(item.portSystem, port);
+      if (item.portFlow !== undefined && !i) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${port}),${add(`IFCPROPERTYSET(${id()},$,'Pset_DistributionPortTypeDuct',$,(${add(`IFCPROPERTYBOUNDEDVALUE('VolumetricFlowRate',$,IFCVOLUMETRICFLOWRATEMEASURE(${R(item.portFlow)}),IFCVOLUMETRICFLOWRATEMEASURE(${R(item.portFlow)}),$,$)`)}))`)})`);
     }
     const set = (kind: string, list: Readonly<Record<string, number>> | undefined): void => {
       if (!list) return;
@@ -186,6 +197,8 @@ export function plantIfc(items: readonly Item[], { unit: name = 'mm', turn = 0, 
     if (item.invert !== undefined) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'Pset_PipeSegmentOccurrence',$,(${add(`IFCPROPERTYSINGLEVALUE('InvertElevation',$,IFCLENGTHMEASURE(${L(item.invert)}),$)`)}))`)})`);
     if (item.slope !== undefined) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'Pset_PipeSegmentOccurrence',$,(${add(`IFCPROPERTYSINGLEVALUE('Gradient',$,IFCPOSITIVERATIOMEASURE(${R(item.slope)}),$)`)}))`)})`);
     set('Q', item.quantities);
+    const airs = [...(item.flow === undefined ? [] : [add(`IFCPROPERTYSINGLEVALUE('AirFlowRate',$,IFCVOLUMETRICFLOWRATEMEASURE(${R(item.flow)}),$)`)]), ...(item.airway ? [add(`IFCPROPERTYENUMERATEDVALUE('AirFlowType',$,(IFCLABEL('${item.airway}')),$)`)] : [])];
+    if (airs.length) add(`IFCRELDEFINESBYPROPERTIES(${id()},$,$,$,(${own}),${add(`IFCPROPERTYSET(${id()},$,'Pset_AirTerminalOccurrence',$,(${airs}))`)})`);
   }
   for (const f of floors) if (f.kids.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${id()},$,$,$,(${f.kids}),${f.own})`);
   for (const [i, l] of parts) add(`IFCRELAGGREGATES(${id()},$,$,$,${made[i]},(${l}))`);
