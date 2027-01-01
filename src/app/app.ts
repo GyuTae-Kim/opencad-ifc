@@ -462,7 +462,7 @@ export class IfcApp {
       if (!e.dataTransfer?.types.includes('Files')) return;
       e.preventDefault();
       this.root.classList.add('dragging');
-      void loadViewerCore().catch(() => undefined);
+      void loadViewerCore().catch(() => {});
     });
     this.root.addEventListener('dragleave', (e) => {
       if (e.target === this.root || !this.root.contains(e.relatedTarget as Node | null)) this.root.classList.remove('dragging');
@@ -644,7 +644,7 @@ export class IfcApp {
   }
 
   chooseFile(): void {
-    void loadViewerCore().catch(() => undefined);
+    void loadViewerCore().catch(() => {});
     this.client.warm();
     this.fileInput.multiple = false;
     this.fileInput.click();
@@ -657,7 +657,7 @@ export class IfcApp {
 
   /** 「주소로 열기」 대화 상자(직접 넣은 주소라 다른 사이트여도 확인 창 없이 받는다) */
   chooseAddress(): HTMLDialogElement {
-    if (!this.opts.noViewer) void loadViewerCore().catch(() => undefined);
+    if (!this.opts.noViewer) void loadViewerCore().catch(() => {});
     this.client.warm();
     return addressDialog(document.baseURI, (raw) => void this.openUrl(raw));
   }
@@ -769,7 +769,7 @@ export class IfcApp {
     this.setBusy(true, '파일 읽는 중', 0);
     if (file.size > LARGE_FILE) this.notify('warn', `큰 파일입니다(${fmtBytes(file.size)}). 브라우저 메모리가 모자라면 열기가 멈출 수 있습니다.`);
     void this.ensureViewer();
-    if (!this.hints) void import('./hints').then((m) => (this.hints = m), () => undefined);
+    if (!this.hints) void import('./hints').then((m) => (this.hints = m), () => {});
     let bytes: ArrayBuffer;
     try {
       bytes = await readBytes(file);
@@ -916,7 +916,7 @@ export class IfcApp {
     s.progress.hidden = true;
     s.cancel.hidden = true;
     s.geom.textContent = geomText(r);
-    if (this.builder?.late.size) void this.finishLate(this.builder, r).catch(() => undefined);
+    if (this.builder?.late.size) void this.finishLate(this.builder, r).catch(() => {});
     this.renderDiagnostics();
     this.drawGrids();
     this.made = true;
@@ -1209,10 +1209,7 @@ export class IfcApp {
     if (this.flushTimer) return;
     // 다시 장면을 세우는 값이 커지면 간격도 늘린다(최소 0.4초)
     const wait = Math.max(400, this.flushCost * 4 - (performance.now() - this.lastFlush));
-    this.flushTimer = setTimeout(() => {
-      this.flushTimer = undefined;
-      this.flush();
-    }, wait);
+    this.flushTimer = setTimeout(() => this.flush(), wait);
   }
 
   /** 모인 그물을 뷰어에 넣는다: 처음은 장면으로, 적게 늘면 setMesh, 많이 늘면 장면을 다시(보기는 그대로) */
@@ -1723,7 +1720,7 @@ export class IfcApp {
           (view.querySelector('.relations') ?? view.lastElementChild)!.before(el);
         };
         if (kit) shape(kit);
-        else void loadViewerCore().then(shape, () => undefined);
+        else void loadViewerCore().then(shape, () => {});
         this.markIssues = () => this.issuePanel?.mark(info.guid, view);
         this.markIssues();
         replaceProps(box, view);
@@ -2383,7 +2380,7 @@ export class IfcApp {
   async saveSectionDxf(face?: number, pdf = false): Promise<void> {
     const v = this.viewer;
     if (!v || !this.index) return;
-    if (face === undefined && sectionKind(v.sections) === 'box') {
+    if (face == null && sectionKind(v.sections) === 'box') {
       const model = this.model;
       try {
         const dxf = await import('./dxf');

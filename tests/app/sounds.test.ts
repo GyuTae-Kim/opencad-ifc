@@ -49,6 +49,16 @@ const WANT: SoundSet = { wants: [{ a: '거실', b: '침실', db: 45 }] };
 const mix = (...l: [area: number, db: number][]): number => -10 * Math.log10(l.reduce((s, [a, d]) => s + a * 10 ** (-d / 10), 0) / l.reduce((s, [a]) => s + a, 0));
 
 describe('두 방', () => {
+  it('좁게 마주 본 띠에서 개구부의 조각과 벽의 위는 사이에 벽이 있으면 저마다의 틈이다(128차)', async () => {
+    // 두 방이 100 mm만 마주 보고, 그 가운데 50 mm가 높이 2.1 m의 빈 개구부다. 벽은 2.7 m라 천장(2.4 m) 속에서 위로 0.3 m가 트였다
+    const own = await siteOf([
+      T('SLAB', box(-200, -200, 8600, 6400), -200, 200), T('SLAB', box(-200, -200, 8600, 6400), 3000, 200),
+      T('SPACE', box(0, 0, 4000, 3000), 0, 2400, { name: '침실' }), T('SPACE', box(4200, 2900, 4000, 3000), 0, 2400, { name: '거실' }),
+      T('WALL', box(4000, 0, 200, 6000), 0, 2700, { type: '칸막이', material: 'P', sound: 'Rw 50 dB', holes: [hole('NONE', 2950, 800, 0, 2100)] }),
+    ]);
+    const { gaps } = (await board(own, WANT)).lines[0]!.pair.joint;
+    expect(gaps.map((g) => [g.kind, ...[g.w!, g.h!, g.area!].map((v) => Number(v.toFixed(3)))]).sort()).toEqual([['short', 0.1, 0.3, 0.03], ['slit', 0.05, 2.1, 0.105]]);
+  });
   it('벽만 있으면 벽의 값이고, 문이 끼면 넓이로 합친다. 약한 것 하나가 몇 dB여야 하는지는 거꾸로 셈한 것이다', async () => {
     const own = await siteOf(house({ holes: [hole('DOOR', 1000, 900, 0, 2100, '27')] }));
     const b = await board(own, WANT);

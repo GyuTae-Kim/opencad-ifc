@@ -38,8 +38,8 @@ export interface LiftFile {
   spin?: number;
   /** 재질에 적힌 밀도(kg/m³) */
   density?: Readonly<Record<string, number>>;
-  /** 일정: 일의 이름과 거기 든 것들(items의 차례) */
-  tasks?: readonly (readonly [name: string, items: readonly number[]])[];
+  /** 일정: 일의 이름과 거기 든 것들(items의 차례), 시작과 끝(없으면 2027-02-01에서 02-05) */
+  tasks?: readonly (readonly [name: string, items: readonly number[], from?: string, to?: string])[];
   storeys?: readonly (readonly [name: string, z: number])[];
 }
 const PER = { mm: 1, m: 1000, ft: 304.8 };
@@ -97,8 +97,8 @@ export function liftIfc(items: readonly LiftItem[], { unit = 'mm', move = [0, 0,
   items.forEach((_, k) => ((own) => own.length && add(`IFCRELAGGREGATES('${guid()}',$,$,$,${ids[k]},(${own}))`))(items.flatMap((i, j) => (i.within === k ? [ids[j]!] : []))));
   floors.forEach((f) => ((own) => own.length && add(`IFCRELCONTAINEDINSPATIALSTRUCTURE('${guid()}',$,$,$,(${own}),${f.id})`))(items.flatMap((i, j) => (i.within === undefined && (i.storey ?? 0) === f.i ? [ids[j]!] : []))));
   for (const [name, v] of Object.entries(density)) add(`IFCMATERIALPROPERTIES('Pset_MaterialCommon',$,(${add(`IFCPROPERTYSINGLEVALUE('MassDensity',$,IFCMASSDENSITYMEASURE(${real(v)}),$)`)}),${stuffOf(name)})`);
-  tasks.forEach(([name, own]) => {
-    const task = add(`IFCTASK('${guid()}',$,'${name}',$,$,'${name}',$,$,$,.F.,$,${add("IFCTASKTIME($,$,$,$,$,'2027-02-01T08:00:00','2027-02-05T17:00:00',$,$,$,$,$,$,$,$,$,$,$,$,$)")},.CONSTRUCTION.)`);
+  tasks.forEach(([name, own, from = '2027-02-01', to = '2027-02-05']) => {
+    const task = add(`IFCTASK('${guid()}',$,'${name}',$,$,'${name}',$,$,$,.F.,$,${add(`IFCTASKTIME($,$,$,$,$,'${from}T08:00:00','${to}T17:00:00',$,$,$,$,$,$,$,$,$,$,$,$,$)`)},.CONSTRUCTION.)`);
     add(`IFCRELASSIGNSTOPROCESS('${guid()}',$,$,$,(${own.map((k) => ids[k]!)}),$,${task},$)`);
   });
   return `ISO-10303-21;\nHEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('IFC4'));ENDSEC;\nDATA;\n${lines.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`;

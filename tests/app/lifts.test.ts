@@ -82,7 +82,7 @@ describe('파일에서', () => {
     expect([of('보').moves.map((m) => [m.crane, m.to, r1(m.try.put)]), [of('적힌 보').piece.drawn, of('적힌 보').piece.told].map(r1), of('모듈').piece.blank.map((b) => b.why), r1(of('모듈').piece.least), of('열린 판').piece.blank[0]!.why, found.twins, found.bare]).toEqual([[['A', '빈 자리', 6], ['B', '빈 자리', 6]], [288, 400], ['bare'], 1035.5, 'shape', 1, 1]);
     // 후크: 판의 윗면 3.2 + 비울 1 + 매다는 3에서 B가 놓인 −2를 뺀 9.2. 표는 10 m의 줄 26
     expect([r1(of('판').best!.need), of('판').best!.have]).toEqual([9.2, 26]);
-    expect([board.counts, found.stuffs]).toEqual([{ ok: 3, tight: 1, low: 0, no: 1, out: 0, blind: 3 }, [{ stuff: '모르는 재료', count: 1 }]]);
+    expect([board.counts, found.stuffs]).toEqual([{ ok: 3, tight: 1, hit: 0, low: 0, no: 1, out: 0, blind: 3 }, [{ stuff: '모르는 재료', count: 1 }]]);
     expect(liftTell(board)).toEqual(['못 드는 것이 1개 있습니다.', '정격 안이지만 쓸 몫을 넘은 것이 1개 있습니다.', '무게를 몰라 답하지 못한 것이 3개 있습니다.', '단위 무게를 모르는 재료: 모르는 재료 (1)', '정격 표에 없는 이름: 없는 표', '형상이 없어 표에 없는 부재가 1개 있습니다.']);
   });
   it('이름과 종류와 층과 공정표의 일로 고르고, 모듈을 풀고, 하나의 무게를 넣는다. 빈 것은 셈하지 않고 말한다', async () => {

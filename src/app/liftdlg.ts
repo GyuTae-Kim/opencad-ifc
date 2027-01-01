@@ -1,18 +1,17 @@
 /**
  * 「양중 검토(PDF·DXF·CSV·XLSX)」의 창(127차). 누를 때 나눠 받는다. 창은 boarddlg.ts, 모으고 셈하는 것은 liftjobs.ts, 표와 그림은 liftsheet.ts, 넣은 값은 liftbook.ts.
- * 들 것과 단위 무게와 크레인의 자리와 정격 표를 이 창에서 넣는다. 줄을 누르면 모형에서 그 부재와 크레인에서 가는 길을 보고, 못 드는 것을 이슈(BCF)로 보낼 수 있다. 값이 바뀌어도 이미 잰 부재는 다시 재지 않는다
+ * 들 것과 단위 무게와 크레인의 자리와 정격 표를 이 창에서 넣는다. 줄을 누르면 모형에서 그 부재와 크레인에서 가는 길을 보고, 못 드는 것을 이슈(BCF)로 보낼 수 있다. 붐의 치수와 서는 차례를 넣으면 도는 길을, 놓을 수 있는 데를 넣으면 놓을 자리를 본다(128차). 값이 바뀌어도 이미 잰 부재는 다시 재지 않는다
  */
 import type { ExpressId, ModelIndexData } from '../contracts';
 import type { NewIssue } from './bcfview';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import type { Counted } from './cutjobs';
 import { data, h } from './dom';
-import { isFoot } from './footinch';
 import { fmtCount } from './format';
 import { placeBoard } from './joinerydlg';
-import { chartRows, chartText, craneRows, craneText, FEET, keepLifts, type LiftBad, type LiftLack, type LiftSet, type LiftUnit, METRIC, type Misread, readLifts, stuffRows, weightRows, weightText, yardRows, yardText } from './liftbook';
-import type { LiftResult, LiftsFound } from './liftjobs';
-import { fails, LiftBoard } from './liftsheet';
+import { bodyRows, bodyText, boomRows, boomText, chartRows, chartText, craneRows, craneText, FEET, keepLifts, type LiftBad, type LiftLack, type LiftSet, type LiftUnit, type Misread, orderRows, orderText, readLifts, storeRows, storeText, stuffRows, unitFor, weightRows, weightText, yardRows, yardText, zoneRows, zoneText } from './liftbook';
+import { type LiftResult, type LiftsFound, rimOf } from './liftjobs';
+import { fails, LiftBoard, SWING_LACKS } from './liftsheet';
 import { LOSS_PEN } from './losssheet';
 import { widen } from './planbar';
 import { num } from './reachbook';
@@ -23,15 +22,22 @@ const MUTE = '해석 기능이 멈춰 부재를 묻지 못했습니다. 양중�
 const NONE = '형상이 있는 부재가 없어 양중을 검토할 수 없습니다.';
 const MISS = '넣은 말에 맞는 것이 없어 셈하지 않았습니다. 들 것의 말과 층을 확인해 주세요.';
 const LACK_WORDS: Readonly<Record<LiftLack, string>> = { what: '들 것', weight: '단위 무게', hook: '후크의 무게', gear: '매다는 도구의 무게', use: '정격에서 쓸 몫', charts: '정격 표', cranes: '크레인의 자리와 그 정격 표', yards: '쌓아 두는 곳' };
-const BAD_WORDS: Readonly<Record<LiftBad, string>> = { cells: '칸의 수가 맞지 않습니다', name: '이름이 비었습니다', number: '수를 읽지 못했거나 너무 큽니다', chart: '정격의 줄 앞에 표의 이름을 [ ]로 적어 주세요', twice: '같은 것이 앞에 있습니다', rows: '정격의 줄이 없는 표입니다' };
+const BAD_WORDS: Readonly<Record<LiftBad, string>> = { cells: '칸의 수가 맞지 않습니다', name: '이름이 비었습니다', number: '수를 읽지 못했거나 너무 큽니다', chart: '정격의 줄 앞에 표의 이름을 [ ]로 적어 주세요', twice: '같은 것이 앞에 있습니다', rows: '정격의 줄이 없는 표입니다', ring: '둘레가 저와 만나거나 넓이가 없습니다' };
 
 /** 셈한 뒤에 할 말들 */
 export function liftTell(board: LiftBoard): string[] {
   const { counts: c, found } = board;
   const n = fmtCount;
-  const bad = c.no + c.out + c.low;
+  const bad = c.no + c.out + c.low + c.hit;
+  const { set, desk, places } = found;
   return [
     ...(bad ? [`못 드는 것이 ${n(bad)}개 있습니다.`] : []),
+    ...(c.hit ? [`그 가운데 ${n(c.hit)}개는 무게는 되지만 도는 길이 막혔습니다.`] : []),
+    ...(board.joined ? [`놓을 자리에서 겹쳐 그렸거나 맞물린 것이 있어 그것과는 견주지 않은 부재가 ${n(board.joined)}개 있습니다.`] : []),
+    ...(places ?? []).map((p) => board.placed(p)),
+    ...found.cranes.flatMap(({ row }, i) => ((s) => (s?.why ? [`${row.name}: ${board.seat(s)}`] : []))(found.seats[i])),
+    ...(!desk && (set.booms || set.order || set.byPlan || set.room !== undefined) ? [`${uiText('붐이 이미 선 것에 닿는지는 보지 않았습니다. 비어 있는 것:')} ${found.swingLacks.map((l) => uiText(SWING_LACKS[l])).join(', ')}`] : []),
+    ...(found.lostYards.length ? [`${uiText('쌓아 두는 곳에 없는 이름(그 부재는 모든 곳에서 들 수 있어야 되는 것으로 봄):')} ${found.lostYards.join(', ')}`] : []),
     ...(c.tight ? [`정격 안이지만 쓸 몫을 넘은 것이 ${n(c.tight)}개 있습니다.`] : []),
     ...(c.blind ? [`무게를 몰라 답하지 못한 것이 ${n(c.blind)}개 있습니다.`] : []),
     ...(found.stuffs.length ? [`${uiText('단위 무게를 모르는 재료:')} ${found.stuffs.slice(0, 6).map((s) => `${s.stuff || uiText('재료 모름')} (${n(s.count)})`).join(', ')}${found.stuffs.length > 6 ? ` +${n(found.stuffs.length - 6)}` : ''}`] : []),
@@ -77,6 +83,8 @@ interface Tools {
   issue?: (() => Promise<string>) | undefined;
   /** 화면에서 고른 것의 한가운데(파일의 좌표 m)와 밑의 높이 */
   spot?: (() => readonly [number, number, number] | null) | undefined;
+  /** 화면에서 고른 것의 둘레(파일의 좌표 m)와 윗면의 높이(128차) */
+  rim?: (() => { z: number; ring: (readonly [number, number])[] } | null) | undefined;
 }
 /** 값을 넣는 칸들과, 들지 못하거나 빠듯한 것의 목록 */
 class LiftDesk {
@@ -89,7 +97,7 @@ class LiftDesk {
     const feet = unit === FEET;
     const say = (v: number | undefined, k: number): string => (v === undefined ? '' : String(Number((v / k).toFixed(4))));
     /** 수 하나. 0도 넣을 수 있다 */
-    const real = (label: string, key: 'hook' | 'gear' | 'use' | 'sling' | 'clear' | 'over', k: number, most: number, signed = false): HTMLElement => this.text(label, say(set[key], k), (v) => {
+    const real = (label: string, key: 'hook' | 'gear' | 'use' | 'sling' | 'clear' | 'over' | 'room', k: number, most: number, signed = false): HTMLElement => this.text(label, say(set[key], k), (v) => {
       const minus = signed && /^[-\u2212]/.test(v);
       const got = v ? num(minus ? v.slice(1) : v) * k * (minus ? -1 : 1) : undefined;
       if (got !== undefined && !(Math.abs(got) <= most && (key !== 'use' || got > 0))) return u(key === 'use' ? '몫은 0보다 크고 100까지의 수로 넣거나 비워 주세요.' : '0이거나 그보다 큰 수로 넣거나 비워 주세요.');
@@ -140,6 +148,32 @@ class LiftDesk {
       to.value = `${to.value.trimEnd()}${to.value.trim() ? '\n' : ''}${[`${name} ${no}`, ...at.slice(0, tall ? 3 : 2).map((v) => say(Number(v.toFixed(3)), unit.m)), ...(tall && set.charts?.[0] ? [set.charts[0].name] : [])].join(' | ')}`;
       to.dispatchEvent(new Event('change'));
     })] : []);
+    const stores = area(u('야적장마다 쌓는 것'), 2, storeText(set.stores), `${u('야적장')} | ${u('기둥')}, ${u('보')}`, storeRows, (l) => (l.length ? (set.stores = l) : delete set.stores), 'lift-store');
+    // ───────── 붐과 이미 선 것, 놓을 자리(128차) ─────────
+    const booms = area(`${u('붐의 치수')} (${m})`, 2, boomText(set.booms, unit, u('수평')), feet ? `${u('붐')} 100 | 100 | 7 | -5 | 3` : `${u('붐')} 30 | 30 | 2.2 | -1.5 | 0.9`, (s) => boomRows(s, unit), (l) => (l.length ? (set.booms = l) : delete set.booms), 'lift-boom');
+    const order = area(u('서는 차례'), 4, orderText(set.order), `1F | ${u('기둥')}, ${u('벽')}\n1F | ${u('보')}\n1F | ${u('바닥판')}\n2F`, orderRows, (l) => (l.length ? (set.order = l) : delete set.order), 'lift-order');
+    const zones = area(`${u('놓을 수 있는 데')} (${m})`, 2, zoneText(set.zones, unit), feet ? `${u('앞마당')} | 0 | -60 | -70 | 90 | -20` : `${u('앞마당')} | 0 | -20 | -22 | 28 | -6`, (s) => zoneRows(s, unit), (l) => (l.length ? (set.zones = l) : delete set.zones), 'lift-zone');
+    const bodies = area(`${u('차지하는 크기')} (${m})`, 2, bodyText(set.bodies, unit), feet ? 'A | 26 | 24 | 14' : 'A | 7.9 | 7.2 | 4.2', (s) => bodyRows(s, unit), (l) => (l.length ? (set.bodies = l) : delete set.bodies), 'lift-body');
+    const rim = to.rim && button('고른 것의 둘레를 줄로 더하기', () => {
+      const got = to.rim!();
+      if (!got) return void (this.told.textContent = u('모형에서 대지나 포장처럼 넓은 것 하나를 고른 뒤 이 창을 여세요.'));
+      const box = zones.box;
+      const no = box.value.split('\n').filter((l) => l.trim()).length + 1;
+      box.value = `${box.value.trimEnd()}${box.value.trim() ? '\n' : ''}${zoneText([{ name: `${u('놓을 데')} ${no}`, z: got.z, ring: got.ring.map(([x, y]) => [x, y]) }], unit)}`;
+      box.dispatchEvent(new Event('change'));
+    });
+    /** 찾은 자리를 크레인의 줄로 */
+    const take = button('찾은 자리를 크레인의 줄로 더하기', () => {
+      const found = this.board?.found.places ?? [];
+      const rows = found.flatMap((p) => (p.best ? [[`${p.crane} ${u('찾은 자리')}`, ...[p.best.at[0], p.best.at[1], p.best.zone.z].map((v, k) => say(Number((v + this.board!.shift[k]!).toFixed(3)), unit.m)), (set.cranes?.find((c) => c.name === p.crane)?.charts ?? []).join(', ')].join(' | ')] : [])).filter((l) => !cranes.box.value.split('\n').some((x) => x.split('|')[0]!.trim() === l.split('|')[0]!.trim()));
+      if (!rows.length) return void (this.told.textContent = u(found.length ? '더할 자리가 없거나 이미 더했습니다.' : '먼저 놓을 수 있는 데를 넣고 자리 찾기를 켜세요.'));
+      // 차지하는 크기도 그 크레인의 것이다
+      const more = found.flatMap((p) => ((b) => (p.best && b ? [{ ...b, name: `${p.crane} ${u('찾은 자리')}` }] : []))(set.bodies?.find((b) => b.name === p.crane))).filter((b) => !set.bodies!.some((x) => x.name === b.name));
+      if (more.length) ((set.bodies = [...set.bodies!, ...more]), (bodies.box.value = bodyText(set.bodies, unit)));
+      cranes.box.value = [cranes.box.value.trimEnd(), ...rows].filter(Boolean).join('\n');
+      cranes.box.dispatchEvent(new Event('change'));
+    });
+    const live = (on: boolean): { open?: string } => (on ? { open: '' } : {});
     const send = button('이슈로 보내기', () => {
       send.disabled = true;
       void to.issue!().catch(() => '이슈로 보내지 못했습니다.').then((s) => {
@@ -161,7 +195,22 @@ class LiftDesk {
         cranes.el, ...add(cranes.box, u('크레인'), true),
         h('p', { class: 'hint', id: 'lift-yard' }, '쌓아 두는 곳은 「이름 | X | Y」나 네모의 두 귀 「이름 | X1 | Y1 | X2 | Y2」입니다. 네모는 가장 먼 귀에서 셈합니다.'),
         yards.el, ...add(yards.box, u('야적장'), false),
+        h('p', { class: 'hint', id: 'lift-store' }, '야적장마다 쌓는 것을 나누려면 한 줄에 「야적장의 이름 | 쌓는 것의 이름이나 종류」를 넣으세요. 넣은 부재는 그곳에서만 재고, 넣지 않은 것은 어느 야적장에서 들어도 되는 것으로 봅니다. 두 곳에 맞는 부재는 모든 곳에서 들 수 있어야 합니다.'),
+        stores.el,
         tick('들어 올리는 데는 보지 않기', !!set.noYard, (on) => (on ? (set.noYard = true) : delete set.noYard))),
+      h('details', { class: 'groups', ...live(!!set.booms) }, h('summary', {}, '붐이 이미 선 것에 닿는지'),
+        h('p', { class: 'hint', id: 'lift-boom' }, `붐의 치수는 한 줄에 「정격 표의 이름 | 붐의 길이 | 밑 점의 높이 | 밑 점이 앞으로 나간 거리 | 붐의 두께」입니다(${m}). 밑 점은 붐이 눕고 서는 축이고, 높이는 크레인이 놓인 바닥에서, 앞으로 나간 거리는 도는 가운데에서 잽니다(뒤에 있으면 음수). 타워크레인처럼 수평인 붐은 줄의 끝에 「| 수평」을 붙이고 뒤로 뻗은 팔의 길이를 음수로 넣으세요.`),
+        booms.el,
+        real(`${u('붐과 매단 부재에서 둘 여유')} (${m})`, 'room', unit.m, 1000),
+        h('p', { class: 'hint', id: 'lift-order' }, '무엇이 이미 섰는지는 먼저 서는 것부터 한 줄에 「층의 말 | 이름이나 종류나 구역의 말」로 넣으세요. 비우거나 *를 넣은 칸은 모두입니다. 같은 줄의 것은 이미 선 것으로 보고, 어느 줄에도 없는 것은 처음부터 선 것으로 봅니다.'),
+        order.el,
+        tick('서는 차례를 비웠으면 공정표의 날짜로 알기', !!set.byPlan, (on) => (on ? (set.byPlan = true) : delete set.byPlan))),
+      h('details', { class: 'groups', ...live(!!set.zones) }, h('summary', {}, '크레인을 놓을 자리'),
+        h('p', { class: 'hint', id: 'lift-zone' }, '놓을 수 있는 데는 한 줄에 「이름 | 놓인 높이 | X | Y | X | Y …」이고 파일의 좌표입니다. 두 점이면 네모의 두 귀입니다.'),
+        zones.el, ...(rim ? [rim] : []),
+        h('p', { class: 'hint', id: 'lift-body' }, '크레인이 차지하는 크기는 한 줄에 「크레인의 이름 | 아우트리거를 편 길이 | 폭 | 뒤로 도는 반지름」입니다. 넣지 않은 것은 걸리는지 보지 않습니다.'),
+        bodies.el,
+        tick('넣은 데에서 모두 들 수 있는 자리 찾기', !!set.seek, (on) => (on ? (set.seek = true) : delete set.seek)), h('div', { class: 'acts' }, take)),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '여유와 후크의 높이'),
         h('p', { class: 'hint' }, '후크와 매다는 도구는 없으면 0을 넣으세요. 정격에서 쓸 몫까지만 드는 것으로 보고, 정격 안이지만 그 몫을 넘은 것은 따로 말합니다.'),
         real(`${u('후크의 무게')} (${t})`, 'hook', unit.kg, 2e7), real(`${u('매다는 도구의 무게')} (${t})`, 'gear', unit.kg, 2e7), real(`${u('정격에서 쓸 몫')} (%)`, 'use', 0.01, 1),
@@ -171,6 +220,7 @@ class LiftDesk {
     );
     this.show(null);
   }
+  private board: LiftBoard | null = null;
   private keep(): void {
     this.told.textContent = keepLifts(this.set) ? '' : uiText('값을 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.');
     this.to.solve(structuredClone(this.set));
@@ -199,6 +249,7 @@ class LiftDesk {
   /** 셈한 표를 보인다 */
   show(board: LiftBoard | null): void {
     this.list.hidden = !board;
+    this.board = board;
     const rows = board ? board.found.results.filter((r) => r.state !== 'ok') : [];
     this.lines.replaceChildren(...(rows.length ? rows.map((r) => {
       const el = h('button', { type: 'button', class: 'walk-row', ...(this.to.show ? {} : { disabled: true }) }, data(board!.place(r)), h('span', { translate: 'no' }, board!.state(r.state)), h('span', { class: 'sub', translate: 'no' }, board!.told(r)));
@@ -216,7 +267,7 @@ export function saveLifts(app: BoardApp): void {
     table: '양중 검토',
     which: 'lifts',
     tail: 'lifting',
-    hint: '부재마다의 무게와 무게 중심을 내고, 크레인을 둔 자리에서의 반경을 넣은 정격 표와 견주어 못 드는 것과 남는 몫을 냅니다. 정격과 여유와 단위 무게는 넣은 것만 쓰고, 무게를 모르는 것은 드는 것으로 세지 않습니다. 바닥이 버티는지와 바람과 어느 규정에 맞는지는 말하지 않습니다. 숨기거나 격리한 것과 상관없습니다.',
+    hint: '부재마다의 무게와 무게 중심을 내고, 크레인을 둔 자리에서의 반경을 넣은 정격 표와 견주어 못 드는 것과 남는 몫을 냅니다. 정격과 여유와 단위 무게는 넣은 것만 쓰고, 무게를 모르는 것은 드는 것으로 세지 않습니다. 붐의 치수와 서는 차례를 넣으면 붐이 이미 선 것에 닿는지를, 놓을 수 있는 데를 넣으면 모두 들 수 있는 자리를 봅니다. 바닥이 버티는지와 바람과 어느 규정에 맞는지는 말하지 않습니다. 숨기거나 격리한 것과 상관없습니다.',
     early: '형상을 다 만든 뒤에 양중을 검토할 수 있습니다.',
     busy: '들 부재의 무게를 재는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '양중 검토 CSV를 저장했습니다.', dxf: '양중 검토 DXF를 저장했습니다.', pdf: '양중 검토 PDF를 저장했습니다.' },
@@ -235,9 +286,8 @@ export function saveLifts(app: BoardApp): void {
         return 'why' in m ? { count: '', notes: [], empty: m.why, place: () => null as never, board: { width: () => 1, lay: function* () { yield; return null; }, csv: () => [] } } : m;
       })(liftsMade(now, index));
       const first = made();
-      const metric = !isFoot(index.lengthUnit.toMetre) && Math.abs(index.lengthUnit.toMetre - 0.0254) > 1e-9;
       const panel: BoardMade['panel'] = (redo, close) => {
-        const desk: LiftDesk = new LiftDesk(set, metric ? METRIC : FEET, {
+        const desk: LiftDesk = new LiftDesk(set, unitFor(index.lengthUnit.toMetre), {
           solve: (next) => {
             counted.liftSet = next;
             const mine = ++turn;
@@ -254,6 +304,7 @@ export function saveLifts(app: BoardApp): void {
             const b = boxes.reduce<number[]>((m, x) => m.map((v, k) => (k < 3 ? Math.min : Math.max)(v, x[k]!)), [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
             return [(b[0]! + b[3]!) / 2 + index.shift[0]!, (b[1]! + b[4]!) / 2 + index.shift[1]!, b[2]! + (index.shift[2] ?? 0)];
           }),
+          rim: app.chosen && (() => ((r) => r && { z: r.z + (index.shift[2] ?? 0), ring: r.ring.map(([x, y]) => [x + index.shift[0]!, y + index.shift[1]!] as const) })(rimOf(site, app.chosen!().picked))),
           show: app.show && app.route && ((rows) => {
             const results = rows ?? board!.found.results.filter((r) => r.state !== 'ok');
             const list = results.length ? results : board!.found.results;

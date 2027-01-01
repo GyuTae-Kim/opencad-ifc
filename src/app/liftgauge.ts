@@ -5,9 +5,12 @@
  * - 한 번 들 때 붐은 그대로다: 들어 올리는 데와 내려놓는 데를 같은 표로 보고, 드는 무게는 둘 가운데 작은 것이다
  * - 반경은 크레인의 도는 가운데에서 부재의 무게 중심까지의 수평 거리다. 무게 중심이 어긋날 수 있는 만큼(slack)은 먼 쪽과 가까운 쪽으로 다 본다. 네모로 넣은 쌓아 두는 곳은 가장 먼 귀와 가장 가까운 데로 본다
  * - 후크의 높이: 내려놓는 데에서는 부재의 윗면(넘어가야 할 높이를 넣었으면 그 위에 올린 부재의 윗면)에 비울 높이와 매다는 길이를 더한 것이다. 표에 높이가 없으면 견주지 않는다
+ * - 쌓는 것을 나눠 넣은 부재가 두 곳에 맞으면 어느 쪽에 있는지 모르므로 모든 곳에서 들 수 있어야 한다(128차)
+ * - 붐이 이미 선 것에 닿는지까지 보면(liftstage.ts) 들 수 있다고 한 것 가운데 길이 막힌 것을 가린다
  * - 일의 양: 부재 × 크레인 × 표 × 쌓아 두는 곳 × 표의 줄의 수
  */
 import type { RateChart } from './liftbook';
+import type { Look } from './liftstage';
 
 export type V3 = [number, number, number];
 export type P2 = readonly [number, number];
@@ -103,9 +106,9 @@ export interface LiftRule {
   clear?: number | undefined;
   over?: number | undefined;
 }
-/** 든다 · 정격 안이지만 쓸 몫을 넘는다 · 무게는 되나 후크가 모자란다 · 정격을 넘는다 · 반경이 표 밖이다 */
-export type LiftState = 'ok' | 'tight' | 'low' | 'no' | 'out';
-export const STATES: readonly LiftState[] = ['ok', 'tight', 'low', 'no', 'out'];
+/** 든다 · 정격 안이지만 쓸 몫을 넘는다 · 도는 길이 막혔다(128차) · 무게는 되나 후크가 모자란다 · 정격을 넘는다 · 반경이 표 밖이다 */
+export type LiftState = 'ok' | 'tight' | 'hit' | 'low' | 'no' | 'out';
+export const STATES: readonly LiftState[] = ['ok', 'tight', 'hit', 'low', 'no', 'out'];
 /** 크레인 하나와 표 하나와 쌓아 두는 곳 하나로 본 것 */
 export interface LiftTry {
   state: LiftState;
@@ -123,6 +126,8 @@ export interface LiftTry {
   /** 크레인이 놓인 바닥에서 잰, 후크가 올라가야 하는 높이와 표의 높이 */
   need?: number;
   have?: number;
+  /** 집어 돌리고 내려놓는 길(128차). 붐의 치수를 넣은 표만 */
+  look?: Look;
 }
 const farFrom = ([x, y]: P2, [x0, y0, x1, y1]: LiftYard['box']): readonly [number, number] => [Math.hypot(Math.max(x0 - x, x - x1, 0), Math.max(y0 - y, y - y1, 0)), Math.hypot(Math.max(Math.abs(x - x0), Math.abs(x - x1)), Math.max(Math.abs(y - y0), Math.abs(y - y1)))];
 
@@ -148,11 +153,23 @@ function tryOne({ kg, more, at, slack, low, top }: LiftLoad, post: LiftPost, cha
   const state: LiftState = load > rated * (1 + 1e-9) ? 'no' : short ? 'low' : load > rated * use * (1 + 1e-9) ? 'tight' : 'ok';
   return { ...base, ...tall, state, rated, share: load / (rated * use) };
 }
-/** 나은 것이 앞: 되는 차례로, 같으면 남는 몫이 큰 것. 표 밖이면 덜 먼 것 */
-export const better = (a: LiftTry, b: LiftTry): number => STATES.indexOf(a.state) - STATES.indexOf(b.state) || (a.share ?? 0) - (b.share ?? 0) || Math.max(a.put, a.pick ?? 0) - Math.max(b.put, b.pick ?? 0);
-/** 크레인 하나로 가장 나은 것. 쌓아 두는 곳이 여럿이면 그 가운데 어디서 들어도 된다 */
-export function tryPost(load: LiftLoad, post: LiftPost, yards: readonly LiftYard[] | null, rule: LiftRule): LiftTry | null {
-  let best: LiftTry | null = null;
-  for (const chart of post.charts) for (const yard of yards ?? [null]) ((t) => void ((!best || better(t, best) < 0) && (best = t)))(tryOne(load, post, chart, yard, rule));
-  return best;
+/** 나은 것이 앞: 되는 차례로, 길까지 본 것이 앞, 같으면 남는 몫이 큰 것. 표 밖이면 덜 먼 것 */
+export const better = (a: LiftTry, b: LiftTry): number => STATES.indexOf(a.state) - STATES.indexOf(b.state) || Number(!a.look) - Number(!b.look) || (a.share ?? 0) - (b.share ?? 0) || Math.max(a.put, a.pick ?? 0) - Math.max(b.put, b.pick ?? 0);
+/** 길까지 본다: 들 수 있다고 한 것을 받아 막혔으면 hit으로 */
+export type Looker = (was: LiftTry, chart: RateChart, yard: LiftYard | null) => LiftTry;
+/** 크레인 하나로 가장 나은 것. 쌓아 두는 곳이 여럿이면 그 가운데 어디서 들어도 된다. every면 모두에서 들 수 있어야 하므로 그 가운데 가장 못한 것이다 */
+export function tryPost(load: LiftLoad, post: LiftPost, yards: readonly LiftYard[] | null, rule: LiftRule, look?: Looker, every = false): LiftTry | null {
+  const best = (list: readonly (LiftYard | null)[]): LiftTry | null => {
+    const all = post.charts.flatMap((chart) => list.map((yard) => ({ chart, yard, t: tryOne(load, post, chart, yard, rule) }))).sort((a, b) => better(a.t, b.t));
+    let top: LiftTry | null = null;
+    for (const { chart, yard, t } of all) {
+      // 길이 막히지 않은 것이 나오면 뒤의 것은 더 나을 수 없다. 길을 보지 않는 표는 길까지 본 것에 밀린다
+      const got = look && (t.state === 'ok' || t.state === 'tight') ? look(t, chart, yard) : t;
+      if (!top || better(got, top) < 0) top = got;
+      if (got.state === t.state && (got.look || !look)) break;
+    }
+    return top;
+  };
+  if (!every || !yards) return best(yards ?? [null]);
+  return yards.reduce<LiftTry | null>((m, y) => ((t) => (t && (!m || better(t, m) > 0) ? t : m))(best([y])), null);
 }
