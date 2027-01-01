@@ -6,14 +6,17 @@
  * - 티의 줄은 계수가 둘이다: 곧게 지나는 쪽 | 꺾어 나가는 쪽
  * - 풍량은 단위를 적지 않으면 시간당 m³(m³/h)다. m³/s · L/s · m³/min · cfm도 적을 수 있다. 파일에 적힌 풍량이 있으면 그것이 먼저다
  * - 한 치수 크게 해 보기(125차)의 크기의 표는 안쪽 치수다: 둥근 덕트의 지름들과 네모 덕트의 변들. 단위를 적지 않으면 mm이고 cm · m · in(")도 적을 수 있다
- * - 값은 이 브라우저에 하나이고 도면 묶음의 틀에도 담긴다. 송풍기로 고른 것은 파일마다다(walkbook.ts ExitBook)
+ * - 값은 이 브라우저에 하나이고 도면 묶음의 틀에도 담긴다. 송풍기로 고른 것과 덕트마다 직접 바꿔 볼 크기(126차)는 파일마다다(walkbook.ts ExitBook)
  */
 import { plain, wordsOf } from './checkbook';
+import type { AirSize } from './flowgauge';
 import { safeLocalStorage } from './theme';
 
 const KEY = 'opencad-ifc.airflow';
 /** 송풍기나 갈래의 뿌리로 고른 것을 적어 두는 데 */
 export const FANS = 'opencad-ifc.airroots';
+/** 덕트마다 직접 바꿔 볼 크기를 적어 두는 데(126차) */
+export const SIZES = 'opencad-ifc.airsizes';
 /** 갈래의 말 */
 export type FlowKind = 'bend' | 'tee' | 'trans' | 'damper' | 'link' | 'flex' | 'end' | 'open' | 'filter' | 'coil' | 'silencer' | 'box' | 'unit' | 'fan';
 /** 한 줄: 무엇과 값들(SI — m³/s · Pa · m · 계수) */
@@ -105,6 +108,17 @@ export function girthsSaid(text: string): number[] | { bad: string } {
   }
   return sorted(out);
 }
+/** 직접 바꿔 볼 크기(126차): 「250」과 「Ø250」은 둥근 덕트의 안지름, 「400x200」은 네모 덕트의 안쪽 폭과 높이. 읽지 못하면 undefined */
+export function sizeSaid(text: string): AirSize | undefined {
+  const s = text.normalize('NFKC').trim();
+  const bare = s.replace(/^[\u00d8\u00f8\u03a6\u03c6\u2300]/, '');
+  const sides = bare.split(/[x\u00d7*]/i).map((c) => ((l) => (Array.isArray(l) && l.length === 1 ? l[0]! : NaN))(girthsSaid(c)));
+  const [w, h] = sides;
+  if (sides.some((v) => Number.isNaN(v)) || sides.length > 2 || (h !== undefined && bare !== s)) return undefined;
+  return h === undefined ? { form: 'round', w: w!, h: w! } : { form: 'rect', w: w!, h };
+}
+/** 적어 두는 글(mm) */
+export const sizeKept = ({ form, w, h }: AirSize): string => (form === 'round' ? [w] : [w, h]).map((v) => String(Number((v * 1000).toFixed(3)))).join('x');
 const sorted = (l: readonly number[]): number[] => [...l].sort((a, b) => a - b).filter((v, i, all) => !i || v - all[i - 1]! > 1e-6);
 export const girthText = (l: readonly number[] | undefined): string => (l ?? []).map((v) => Number((v * 1000).toFixed(2))).join(', ');
 /** 줄의 값: 풍량은 단위까지, 거칠기는 mm, 압력은 Pa */

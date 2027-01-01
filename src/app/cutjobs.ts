@@ -58,6 +58,8 @@ import type { LowsFound } from './drainlow';
 import type { SpaceSet } from './spacebook';
 import type { SpaceSite, SpacesFound } from './spacejobs';
 import type { FrontBook } from './spacepicks';
+import type { HangSet } from './hangbook';
+import type { HangSite, HangsFound } from './hangjobs';
 import type { ReachSet } from './reachbook';
 import type { ReachesFound, ReachSite } from './reachjobs';
 import type { Surround } from './surround';
@@ -301,6 +303,11 @@ export class Counted {
   /** 틀에 든 덕트의 바람의 값(124차)과, 창에서 켜고 끈 송풍기. 없으면 이 브라우저에 기억해 둔 것이다 */
   flowSet?: FlowSet | undefined;
   flowPicks?: ReadonlyMap<ExpressId, boolean> | undefined;
+  /** 덕트마다 직접 바꿔 볼 크기(126차 — flowbook.ts sizeKept의 글) */
+  flowSizes?: ReadonlyMap<ExpressId, string> | undefined;
+  private hanging: HangSite | null = null;
+  /** 틀에 든 행거의 값(126차). 없으면 이 브라우저에 기억해 둔 것이다 */
+  hangSet?: HangSet | undefined;
   private glazing: LightSite | null = null;
   /** 틀에 든 방마다 창의 넓이의 값(125차). 없으면 이 브라우저에 기억해 둔 것이다 */
   lightSet?: LightSet | undefined;
@@ -533,12 +540,23 @@ export class Counted {
     const [{ lightsOf }, { readLights }] = await Promise.all([import('./lightjobs'), import('./lightbook')]);
     return stopped() ? null : pacer(() => !stopped())(lightsOf(site, this.lightSet ?? readLights()));
   }
+  /** 행거를 달 덕트와 배관과 그 이음과 둘레(126차). 한 번 모으면 값을 바꿔도 다시 모으지 않는다 */
+  async hangable(stopped: () => boolean): Promise<HangSite | null> {
+    return (this.hanging ??= await (await import('./hangjobs')).hangSite(this.host, stopped, this));
+  }
+  async hangs(stopped: () => boolean): Promise<HangsFound | null> {
+    const site = await this.hangable(stopped);
+    if (!site || stopped()) return null;
+    const [{ hangsOf }, { readHangs }] = await Promise.all([import('./hangjobs'), import('./hangbook')]);
+    return stopped() ? null : pacer(() => !stopped())(hangsOf(site, this.hangSet ?? readHangs()));
+  }
   async flows(stopped: () => boolean): Promise<FlowsFound | null> {
     const site = await this.airway(stopped);
     if (!site || stopped()) return null;
-    const [{ flowsOf }, { FANS, readFlows }, { ExitBook }] = await Promise.all([import('./flowjobs'), import('./flowbook'), import('./walkbook')]);
+    const [{ flowsOf }, { FANS, readFlows, sizeSaid, SIZES }, { ExitBook }] = await Promise.all([import('./flowjobs'), import('./flowbook'), import('./walkbook')]);
     const picked = this.flowPicks ?? (await ExitBook.open(this.host, site.roots.map((r) => site.parts[r.part]!.id), FANS)).picked;
-    return stopped() ? null : flowsOf(site, this.flowSet ?? readFlows(), picked);
+    const sizes = this.flowSizes ?? (await ExitBook.open<string>(this.host, site.parts.flatMap((p) => (p.run ? [p.id] : [])), SIZES, 'string')).picked;
+    return stopped() ? null : flowsOf(site, this.flowSet ?? readFlows(), picked, new Map([...sizes].flatMap(([id, s]) => ((z) => (z ? [[id, z] as const] : []))(sizeSaid(s)))));
   }
   /** 난방하지 않는 방을 가르지 않은 바깥쪽 면들(107차 — 열손실). 고른 방이 없으면 열관류율 표의 것이다 */
   async envelope(stopped: () => boolean): Promise<ThermsFound | null> {
@@ -567,7 +585,11 @@ export class Counted {
   async ceilings(stopped: () => boolean, rooms?: ReadonlyMap<ExpressId, string>): Promise<CeilingFound | null> {
     const [{ ceilingOf, tileRooms, tilesFrom }, { readCeiling }] = await Promise.all([import('./ceilingjobs'), import('./ceilingbook')]);
     const site = await this.lifted(stopped);
-    return site && ceilingOf(site, this.ceilingSet ?? readCeiling(), stopped, tilesFrom(rooms ?? (await tileRooms(this.host, site, this.ceilingRooms)).of, this.host.index.lengthUnit));
+    const set = this.ceilingSet ?? readCeiling();
+    const hung = site && set.hangs ? await this.hangs(stopped) : null;
+    const marks = hung && new (await import('./hangsheet')).HangBoard(hung, this.host.index.lengthUnit).marks();
+    const found = site && (await ceilingOf(site, set, stopped, tilesFrom(rooms ?? (await tileRooms(this.host, site, this.ceilingRooms)).of, this.host.index.lengthUnit)));
+    return found && { ...found, ...(set.hangs ? { hangs: marks ?? [] } : {}) };
   }
   /** 벽 나눔도(109차). 크기와 놓는 법만 바뀌면 벽을 다시 모으지 않는다 */
   async courses(stopped: () => boolean): Promise<CoursesFound | null> {

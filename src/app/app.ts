@@ -1635,7 +1635,7 @@ export class IfcApp {
     const s = d.storeys.find((x) => x.id === id);
     if (!s) return;
     if (!v && !this.viewerStart) return void this.notify('warn', PLAN_NO_VIEWER);
-    if (!Number.isFinite(planCutZ(s, d.shift))) return void this.notify('warn', '이 층의 바닥 높이를 알 수 없어 층 평면으로 자를 수 없습니다.');
+    if (!isFinite(planCutZ(s, d.shift))) return void this.notify('warn', '이 층의 바닥 높이를 알 수 없어 층 평면으로 자를 수 없습니다.');
     this.planned = id;
     this.storeyOnly = id;
     const n = t.nodeOf(id);
@@ -2006,7 +2006,7 @@ export class IfcApp {
           { label: '3D 모델로 저장(GLB·STL)', run: () => void this.saveModel(), disabled: !this.viewer },
           // DXF는 층 평면 보기가 켜졌을 때만(17차). PDF는 켜지 않아도 층을 골라 만든다(76차)
           { label: '층 평면 DXF로 저장', title: t?.PLAN_DXF_HINT, run: () => void this.savePlanDxf(), disabled: this.planned === null },
-          { label: '층 평면 PDF로 저장', title: t?.SHEET_HINT, run: () => void this.savePlanDxf(true), disabled: !this.index?.storeys.some((s) => Number.isFinite(s.elevation)) },
+          { label: '층 평면 PDF로 저장', title: t?.SHEET_HINT, run: () => void this.savePlanDxf(true), disabled: !this.index?.storeys.some((s) => isFinite(s.elevation)) },
           // 축 단면·섹션 박스가 켜졌을 때만(18차)
           { label: '단면 DXF로 저장', title: t?.SECTION_DXF_HINT, run: () => void this.saveSectionDxf(), disabled: noCut },
           { label: '단면 PDF로 저장', title: t?.SHEET_HINT, run: () => void this.saveSectionDxf(undefined, true), disabled: noCut },
@@ -2037,6 +2037,7 @@ export class IfcApp {
           board('바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)', 'wheels'),
           board('설비를 꺼내 갈 길(PDF·DXF·CSV·XLSX)', 'moves'),
           board('덕트의 바람 빠르기와 압력(PDF·DXF·CSV·XLSX)', 'flows'),
+          board('덕트·배관 행거(PDF·DXF·CSV·XLSX)', 'hangs'),
           board('방마다의 열손실 저장(PDF·DXF·CSV)', 'losses'),
           board('방화구획도 저장(PDF·DXF·CSV)', 'fires'),
           board('천장도 저장(PDF·DXF·CSV·XLSX)', 'ceilings'),
@@ -2284,7 +2285,7 @@ export class IfcApp {
   /** 3D 보기의 그림(PNG — 화면에 보이는 격자 축 이름까지). maxSide를 주면 긴 변을 그 화소 안으로 줄인다 */
   private async viewImage(maxSide = Infinity): Promise<Blob> {
     const v = this.viewer!;
-    const size = Number.isFinite(maxSide) ? v.snapshotSize({ scale: 1 }) : null;
+    const size = isFinite(maxSide) ? v.snapshotSize({ scale: 1 }) : null;
     const scale = size ? maxSide / Math.max(size.width, size.height) : 1;
     const blob = await v.toBlob(scale < 1 ? { type: 'image/png', scale } : 'image/png');
     const own = (await this.gridLayer?.stamp(blob)) ?? blob;
@@ -2308,7 +2309,7 @@ export class IfcApp {
     const files = this.overlay?.merging() ?? [];
     if (!d || !tree || !b || !name || !files.length) return;
     const part = await import('./mergesave').catch(() => null);
-    if (!part) return void this.notify('error', '합쳐 저장하는 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
+    if (!part) return void this.notify('error', '저장 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
     if (b !== this.builder) return;
     const zip = /\.ifczip$/i.test(name);
     const as = exportName(name, 'merged', zip ? 'ifczip' : 'ifc');
@@ -2323,9 +2324,9 @@ export class IfcApp {
       zip,
       alive: () => b === this.builder,
       save: async (blob) => {
-        const out = await saveBlob(blob, as, undefined, zip);
-        if (out.via !== 'cancelled') trackExport('ifc');
-        return out.via !== 'cancelled';
+        const done = (await saveBlob(blob, as, undefined, zip)).via !== 'cancelled';
+        if (done) trackExport('ifc');
+        return done;
       },
       open: (blob) => void this.openFile(blob, as),
     });
@@ -2336,7 +2337,7 @@ export class IfcApp {
     const { index: d, tree, builder: b } = this;
     if (!d || !tree || !b) return;
     const part = await import('./modelsave').catch(() => null);
-    if (!part) return void this.notify('error', '3D 모델 저장 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
+    if (!part) return void this.notify('error', '저장 기능을 받지 못했습니다. 인터넷 연결을 확인하고 다시 눌러 주세요.');
     if (b !== this.builder) return;
     if (this.client.openReq) return void this.notify('warn', part.EARLY);
     part.modelDialog({
@@ -2345,10 +2346,10 @@ export class IfcApp {
       planes: this.viewer?.sections ?? [],
       alive: () => b === this.builder,
       save: async (blob, ext, cut) => {
-        const out = await saveBlob(blob, exportName(this.docName ?? 'model', cut ? 'cut' : '', ext));
+        const done = (await saveBlob(blob, exportName(this.docName ?? 'model', cut ? 'cut' : '', ext))).via !== 'cancelled';
         // 방문 통계의 형식 목록에 GLB는 없다
-        if (out.via !== 'cancelled' && ext === 'stl') trackExport('stl');
-        return out.via !== 'cancelled';
+        if (done && ext === 'stl') trackExport(ext);
+        return done;
       },
       select: (ids) => this.select(ids),
     });

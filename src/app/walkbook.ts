@@ -90,37 +90,38 @@ function keep(key: string, value: unknown): boolean {
 export const readWalk = (): WalkSet => walkSetOf(parsed(KEY));
 export const keepWalk = (of: WalkSet): boolean => keep(KEY, of);
 
-type Store = [project: string, exits: [guid: string, on: boolean][]][];
-const stored = (at: string): Store => ((x) => (Array.isArray(x) ? x.filter((e): e is Store[number] => Array.isArray(e) && typeof e[0] === 'string' && Array.isArray(e[1]) && e[1].every((k: unknown) => Array.isArray(k) && typeof k[0] === 'string' && typeof k[1] === 'boolean')) : []))(parsed(at));
+type Store<V> = [project: string, exits: [guid: string, on: V][]][];
+const stored = <V>(at: string, as: 'boolean' | 'string'): Store<V> => ((x) => (Array.isArray(x) ? x.filter((e): e is Store<V>[number] => Array.isArray(e) && typeof e[0] === 'string' && Array.isArray(e[1]) && e[1].every((k: unknown) => Array.isArray(k) && typeof k[0] === 'string' && typeof k[1] === as)) : []))(parsed(at));
 
-/** 이 파일에서 켜고 끈 문과 계단 */
-export class ExitBook {
-  readonly picked = new Map<ExpressId, boolean>();
+/** 이 파일에서 켜고 끈 문과 계단. 글을 적어 두는 것도 된다(126차 — 덕트마다 바꿔 볼 크기) */
+export class ExitBook<V extends boolean | string = boolean> {
+  readonly picked = new Map<ExpressId, V>();
   private constructor(
     private readonly project: string,
     private readonly guids: ReadonlyMap<ExpressId, string>,
     private readonly at: string,
+    private readonly as: 'boolean' | 'string',
   ) {
-    const kept = new Map(stored(at).find(([p]) => p === project && p)?.[1] ?? []);
+    const kept = new Map(stored<V>(at, as).find(([p]) => p === project && p)?.[1] ?? []);
     for (const [id, g] of guids) if (g && kept.has(g)) this.picked.set(id, kept.get(g)!);
   }
   /** ids는 켜고 끌 수 있는 문과 계단들. at은 적어 두는 데(116차 — 바퀴로 들어가는 문과 엘리베이터는 따로다) */
-  static async open({ client, index }: Pick<CutHost, 'client' | 'index'>, ids: readonly ExpressId[], at = EXITS): Promise<ExitBook> {
+  static async open<V extends boolean | string = boolean>({ client, index }: Pick<CutHost, 'client' | 'index'>, ids: readonly ExpressId[], at = EXITS, as: 'boolean' | 'string' = 'boolean'): Promise<ExitBook<V>> {
     const { guids } = client as Partial<Pick<ModelClient, 'guids'>>;
     const own = ids.filter((id) => !fileOf(id));
-    if (!guids) return new ExitBook('', new Map(), at);
+    if (!guids) return new ExitBook<V>('', new Map(), at, as);
     const ask = (list: Uint32Array): Promise<string[]> => guids.call(client, list);
     const [project, got] = await Promise.all([projectOf(index, ask), ask(Uint32Array.from(own, ownId)).catch(() => [])]);
-    return new ExitBook(project, new Map(own.map((id, i) => [id, got[i] ?? ''])), at);
+    return new ExitBook<V>(project, new Map(own.map((id, i) => [id, got[i] ?? ''])), at, as);
   }
   /** 켜거나 끄고, undefined면 파일에서 안 대로 되돌린다. 간직하지 못했으면 false */
-  set(id: ExpressId, on: boolean | undefined): boolean {
+  set(id: ExpressId, on: V | undefined): boolean {
     on === undefined ? this.picked.delete(id) : this.picked.set(id, on);
     const guid = this.guids.get(id);
     if (!this.project || !guid) return false;
-    const mine = [...this.guids].flatMap(([k, g]): [string, boolean][] => ((v) => (g && v !== undefined ? [[g, v]] : []))(this.picked.get(k)));
+    const mine = [...this.guids].flatMap(([k, g]): [string, V][] => ((v) => (g && v !== undefined ? [[g, v]] : []))(this.picked.get(k)));
     const known = new Set(this.guids.values());
-    const all = stored(this.at);
+    const all = stored<V>(this.at, this.as);
     // 지금 파일에 없는 문(다른 판의 것)에 적어 둔 것은 그대로 둔다
     const old = (all.find(([p]) => p === this.project)?.[1] ?? []).filter(([g]) => !known.has(g));
     return keep(this.at, [...all.filter(([p]) => p !== this.project), ...(mine.length || old.length ? [[this.project, [...old, ...mine]]] : [])].slice(-MOST));

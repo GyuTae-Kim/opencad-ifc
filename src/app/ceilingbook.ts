@@ -17,7 +17,7 @@ export const TILES_KEY = 'opencad-ifc.roomtiles';
 export const TILE_LEAST = 0.05;
 export const TILE_MOST = 100;
 
-export type CeilingSet = Partial<Omit<TileAsk, 'start'>> & { start?: 'corner'; /** 기구를 기호 대신 위에서 본 둘레로(114차) */ rims?: true };
+export type CeilingSet = Partial<Omit<TileAsk, 'start'>> & { start?: 'corner'; /** 기구를 기호 대신 위에서 본 둘레로(114차) */ rims?: true; /** 행거의 자리와 번호를 함께(126차) */ hangs?: true };
 export const FIXTURE_WORDS: Readonly<Record<FixtureKind, string>> = { light: '등', air: '디퓨저와 그릴', sprinkler: '스프링클러', detector: '감지기', hatch: '점검구', etc: '그 밖의 기구' };
 export const FIXTURE_MARKS: Readonly<Record<FixtureKind, string>> = { light: 'L', air: 'D', sprinkler: 'SP', detector: 'S', hatch: 'AP', etc: 'E' };
 export const RUN_WORDS: Readonly<Record<RunKind, string>> = { duct: '덕트', pipe: '배관', cable: '케이블과 받침', run: '그 밖의 설비' };
@@ -51,6 +51,7 @@ export function ceilingSetOf(x: unknown): CeilingSet {
     ...(f.start === 'corner' ? { start: 'corner' as const } : {}),
     ...(f.across === true ? { across: true } : {}),
     ...(f.rims === true ? { rims: true as const } : {}),
+    ...(f.hangs === true ? { hangs: true as const } : {}),
   };
 }
 export function readCeiling(): CeilingSet {

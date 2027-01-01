@@ -60,11 +60,11 @@ const [FAR, WIDE] = [200, 10_000];
 const plain = (s: string): string => s.normalize('NFKC').trim();
 const known = <K extends string>(says: Readonly<Record<K, readonly string[]>>, text: string): K | undefined => ((t) => (Object.keys(says) as K[]).find((k) => says[k].includes(t)))(plain(text).toLowerCase().replace(/\s+/g, ' '));
 /** 「1,000」은 천인지 1인지 알 수 없어 받지 않는다 */
-const num = (s: string): number => (/^\d{1,3}(,\d{3})+$/.test(s) ? NaN : ((t) => (/^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN))(s.replace(',', '.')));
+export const num = (s: string): number => (/^\d{1,3}(,\d{3})+$/.test(s) ? NaN : ((t) => (/^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN))(s.replace(',', '.')));
 const blank = (s: string): boolean => !s || s === '*' || s === '-';
 
 /** 「1800-4600」을 두 값으로. 비었으면 없고, 꼴이 아니면 null */
-function spanOf(text: string, unit: number): Span | undefined | null {
+export function spanOf(text: string, unit: number): Span | undefined | null {
   if (blank(text)) return undefined;
   const m = /^([\d.,]*)\s*[-~\u2013]\s*([\d.,]*)$/.exec(text);
   if (!m) return null;

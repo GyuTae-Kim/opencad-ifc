@@ -60,6 +60,8 @@ export const BOARDS = {
   flows: async () => (await import('./flowdlg')).saveFlows,
   /** 방마다 창의 넓이와 열리는 넓이(125차) */
   lights: async () => (await import('./lightdlg')).saveLights,
+  /** 덕트·배관 행거(126차) */
+  hangs: async () => (await import('./hangdlg')).saveHangs,
   walks: async () => (await import('./walkdlg')).saveWalks,
   checks: async () => (await import('./checkdlg')).saveChecks,
   holes: async () => (await import('./holedlg')).saveHoles,
@@ -71,6 +73,6 @@ export const BOARDS = {
 export const binding = () => Promise.all([import('./drawset'), import('./setdesk')]);
 export type BoardName = keyof typeof BOARDS;
 /** 「모형에서 보기」로 남긴 것의 이름(사전 열쇠) */
-const SHOWN: Partial<Record<BoardName, string>> = { services: '설비 물량표', molds: '거푸집 넓이표', therm: '열관류율 표', dews: '결로 보기', roomdews: '방마다의 결로', sounds: '방과 방 사이의 소리', rains: '물매와 고이는 자리', drains: '배수관의 물매', spaces: '비워 둘 자리', reaches: '닿는 범위', falls: '떨어질 수 있는 가장자리', wheels: '바퀴로 갈 수 있는 길', moves: '설비를 꺼내 갈 길', flows: '덕트의 바람 빠르기와 압력', lights: '방마다 창의 넓이', plan: '공정표', progress: '진도와 기성', inspect: '현장 점검', assets: '준공 인수인계 장부' };
+const SHOWN: Partial<Record<BoardName, string>> = { services: '설비 물량표', molds: '거푸집 넓이표', therm: '열관류율 표', dews: '결로 보기', roomdews: '방마다의 결로', sounds: '방과 방 사이의 소리', rains: '물매와 고이는 자리', drains: '배수관의 물매', spaces: '비워 둘 자리', reaches: '닿는 범위', falls: '떨어질 수 있는 가장자리', wheels: '바퀴로 갈 수 있는 길', moves: '설비를 꺼내 갈 길', flows: '덕트의 바람 빠르기와 압력', lights: '방마다 창의 넓이', hangs: '덕트·배관 행거', plan: '공정표', progress: '진도와 기성', inspect: '현장 점검', assets: '준공 인수인계 장부' };
 /** 창을 여는 것과 그 이름 */
 export const boardOf = async (which: BoardName) => [await BOARDS[which](), SHOWN[which] ?? '물량 내역서'] as const;

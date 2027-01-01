@@ -149,6 +149,7 @@ export class CeilingBoard {
       ...(tiles.length ? [`${set.w && set.h ? `${u('판')} ${this.size({ w: set.w, h: set.h })} · ` : ''}${u(set.start === 'corner' ? '방의 귀에서 시작' : '가운데 맞춤')}. ${u('자른 판은 조각마다 하나로 셌고, 묻힌 기구의 자리는 뺐습니다.')} ${u('속에 난 구멍만 있는 판은 온 판으로 셌습니다.')}`] : []),
       ...(apart.length ? [`${u('판의 크기를 따로 정한 방:')} ${apart.join(' · ')}`] : []),
       ...(site.exposed.length ? [u('천장이 없는 데와 천장 밑을 지나는 덕트와 배관은 그 둘레와 밑의 높이를 적었습니다. 보온이 있으면 보온의 밑입니다. 바닥까지 내려오는 관은 넣지 않았습니다.')] : []),
+      ...((hangs) => (!hangs ? [] : hangs.length ? [u(`행거 ${n(hangs.length)}개의 번호는 「덕트·배관 행거」의 것입니다.`)] : [u('「덕트·배관 행거」에 간격을 넣지 않아 행거를 그리지 못했습니다.')]))(this.found.hangs),
       ...(untiled ? [u(`판을 놓지 못한 천장 ${n(untiled)}개`)] : []),
       ...(site.hidden ? [u(`천장 위에 숨어 밑에서 보이지 않는 기구 ${n(site.hidden)}개는 넣지 않았습니다.`)] : []),
       ...(site.walled ? [u(`벽에 단 기구 ${n(site.walled)}개는 넣지 않았습니다.`)] : []),
@@ -310,6 +311,21 @@ export class CeilingBoard {
             put(mark, ...spot);
             taken.text(quad([spot[0] - w / 2, spot[1] - h / 2, spot[0] + w / 2, spot[1] + h / 2]));
           }
+        // 행거의 자리와 번호(126차): 번호는 「덕트·배관 행거」의 것이다
+        const hangs = (this.found.hangs ?? []).filter((h) => h.floor === (f.floor?.key ?? ''));
+        const bars = hangs.map(({ at: [hx, hy], way: [ux, uy], half }) => ((o) => [hx - ux * o, hy - uy * o, hx + ux * o, hy + uy * o] as const)(half + 0.5 * t));
+        for (const [a, b, c, d] of bars) taken.line([a, b], [c, d]);
+        if (hangs.length) sheet.signs!.push({ id: this.id, layer: 'IfcDiscreteAccessory', lines: bars.map((b) => line(...b)), texts: [], bold: true });
+        for (const { no, at: [hx, hy], way: [ux, uy], half } of hangs) {
+          const w = pen.wide(no) * t;
+          const around = [1, 2.2, 3.4].flatMap((d) => [1, -1].map((s) => ((o) => [hx + ux * o, hy + uy * o] as const)(s * (half + d * t + (Math.abs(ux) * w + Math.abs(uy) * t) / 2))));
+          const boxAt = ([cx, cy]: readonly [number, number]): Box => [cx - w / 2, cy - t / 2, cx + w / 2, cy + t / 2];
+          const free = around.filter((p) => !taken.said(quad(boxAt(p))));
+          const spot = free.find((p) => !taken.drawn(quad(boxAt(p)), (l) => crosses(l, quad(boxAt(p))))) ?? free[0];
+          if (!spot) continue;
+          put(no, ...spot);
+          taken.text(quad(boxAt(spot)));
+        }
         legend.put(x, base, (at, look, word, text) => {
           stamp(this.id, look, word, (p) => [...p]);
           if (text) said.texts.push({ text, x: at[0] + (pen.wide(text) * t) / 2, y: at[1], height: t, width: pen.wide(text) * t, left: true });

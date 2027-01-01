@@ -2,6 +2,7 @@
  * 방마다 창의 넓이와 열리는 넓이(125차)에 사용자가 넣는 값(순수 — DOM 없음): 방마다 바라는 몫, 여는 법마다 열린 것으로 셀 몫, 잴 넓이, 문과 천창과 낮은 유리, 밖으로 볼 방, 이어진 방, 따로 적는 창. 셈은 lightjobs.ts, 표와 그림은 lightsheet.ts, 넣는 칸은 lightdlg.ts.
  *
  * - 앱은 바라는 몫도 여는 법마다의 몫도 정하지 않는다. 붙박이만 0이다. 넣지 않은 것은 셈하지 않고 무엇이 비었는지 말한다
+ * - 바깥 문의 몫은 여닫이 · 미닫이 · 그 밖(접이 · 셔터 · 회전)마다 따로다(126차): 발코니의 미닫이문은 반만 열린다. 125차의 틀에 담긴 문의 몫은 여닫이의 것으로 읽는다
  * - 바라는 몫의 줄은 「어느 방 | 빛 드는 창 ÷ 바닥 | 열리는 창 ÷ 바닥」이고 앞의 줄부터 맞춰 본다. 몫은 %(10)나 분수(1/10)다. 어느 방은 방의 이름이나 번호에 든 말이고 쉼표로 여럿, *는 모든 방이다. 둘 다 비운 줄의 방은 견주지 않는다
  * - 따로 적는 창은 「창 | 열리는 몫 | 유리의 몫」이다. 창은 창호표의 번호나 태그나 타입의 이름에 든 말이고, 몫은 그 창 전체에 견준 %다. 파일에 적힌 것보다 먼저다
  * - 이어진 것으로 볼 방은 한 줄에 「거실 + 주방」이다. 두 방이 문이나 트인 데로 정말 이어졌을 때만 묶는다(lightjobs.ts)
@@ -23,8 +24,9 @@ export interface LightGiven {
   open?: number;
   glass?: number;
 }
-/** 몫을 넣는 것: 여는 법들과 바깥 문과 유리벽의 유리 */
-export const SHARES = ['side', 'hung', 'pivot', 'slide', 'off', 'door', 'wall'] as const;
+/** 몫을 넣는 것: 여는 법들과 바깥 문(126차부터 여닫이 · 미닫이 · 그 밖)과 유리벽의 유리 */
+export const SHARES = ['side', 'hung', 'pivot', 'slide', 'off', 'door', 'glide', 'fold', 'wall'] as const;
+export const DOORS = ['door', 'glide', 'fold'] as const satisfies readonly (typeof SHARES)[number][];
 export type ShareOf = (typeof SHARES)[number];
 export interface LightSet {
   rows?: LightRow[];
@@ -44,7 +46,9 @@ export interface LightSet {
   given?: LightGiven[];
 }
 export const WAY_NAMES: Readonly<Record<SashWay, string>> = { side: '여닫이', hung: '들창', pivot: '축으로 도는 창', slide: '미닫이', off: '떼어 내는 창', fixed: '붙박이', none: '알 수 없음' };
-export const SHARE_NAMES: Readonly<Record<ShareOf, string>> = { side: '여닫이', hung: '들창(위나 아래로 젖힘)', pivot: '축으로 도는 창', slide: '미닫이와 오르내리창', off: '떼어 내는 창', door: '밖으로 난 문', wall: '유리벽의 유리' };
+export const SHARE_NAMES: Readonly<Record<ShareOf, string>> = { side: '여닫이', hung: '들창(위나 아래로 젖힘)', pivot: '축으로 도는 창', slide: '미닫이와 오르내리창', off: '떼어 내는 창', door: '밖으로 난 여닫이문', glide: '밖으로 난 미닫이문', fold: '밖으로 난 접이문 · 셔터 · 회전문', wall: '유리벽의 유리' };
+/** 문을 여는 법(126차 — IfcDoorTypeOperationEnum의 이름). 적히지 않았거나 명세에 없는 이름이면 undefined: 짐작하지 않는다 */
+export const doorShare = (operation: string): (typeof DOORS)[number] | undefined => (/^(DOUBLE_DOOR_)?SLIDING/.test(operation) ? 'glide' : /^(SWING_FIXED|(DOUBLE_DOOR_)?(SINGLE|DOUBLE)_SWING)/.test(operation) ? 'door' : /^((DOUBLE_DOOR_)?FOLDING|REVOLVING|ROLLINGUP|LIFTING)/.test(operation) ? 'fold' : undefined);
 /** 바라는 몫과 곱할 몫과 뺄 높이의 가장 큰 것 */
 const MOST = { want: 10, roof: 10, low: 10 } as const;
 

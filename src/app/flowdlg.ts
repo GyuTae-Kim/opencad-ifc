@@ -1,6 +1,6 @@
 /**
  * 「덕트의 바람 빠르기와 압력(PDF·DXF·CSV·XLSX)」의 창(124차). 누를 때 나눠 받는다. 창은 boarddlg.ts, 모으는 것은 flowjobs.ts, 셈은 flowgauge.ts, 표와 그림은 flowsheet.ts, 넣은 값은 flowbook.ts.
- * 송풍기와 끝의 풍량과 계수와 한계를 이 창에서 넣는다. 줄을 누르면 모형에서 그 구간만 보고, 빠르기로 칠해 볼 수 있고, 한계를 넘은 구간과 끊긴 데를 이슈(BCF)로 보낼 수 있다. 값이 바뀌어도 설비를 다시 읽지 않는다
+ * 송풍기와 끝의 풍량과 계수와 한계를 이 창에서 넣고, 덕트를 하나씩 골라 크기를 바꿔 본다(126차). 줄을 누르면 모형에서 그 구간만 보고, 빠르기로 칠해 볼 수 있고, 한계를 넘은 구간과 끊긴 데를 이슈(BCF)로 보낼 수 있다. 값이 바뀌어도 설비를 다시 읽지 않는다
  */
 import type { ExpressId, ModelIndexData, Rgba } from '../contracts';
 import type { NewIssue } from './bcfview';
@@ -9,8 +9,8 @@ import { lineAt } from './checkdlg';
 import type { Counted, CutHost } from './cutjobs';
 import { data, h } from './dom';
 import { soup } from './ductgauge';
-import { ATM, FANS, RATES, TEMPS, type FlowLack, flowRows, type FlowSet, type FlowTable, flowText, girthsSaid, girthText, keepFlows, LIMITS, readFlows } from './flowbook';
-import type { V3 } from './flowgauge';
+import { ATM, FANS, RATES, SIZES, sizeKept, sizeSaid, TEMPS, type FlowLack, flowRows, type FlowSet, type FlowTable, flowText, girthsSaid, girthText, keepFlows, LIMITS, readFlows } from './flowbook';
+import type { AirSize, V3 } from './flowgauge';
 import type { FlowSite, FlowsFound } from './flowjobs';
 import { FlowBoard, GAP_WORDS, PLACE_WORDS, type GapKind } from './flowsheet';
 import { fmtCount, fmtNum } from './format';
@@ -37,12 +37,13 @@ const SENT: readonly GapKind[] = ['loop', 'loose', 'adrift', 'open', 'root'];
 export function flowTell(board: FlowBoard): string[] {
   const { counts: c, heads, gaps, found } = board;
   const n = fmtCount;
+  const byHand = board.grows.some((g) => g.grow.hand);
   const of = (...kinds: GapKind[]): number => gaps.filter((g) => kinds.includes(g.kind)).reduce((s, g) => s + g.count, 0);
   return [
     ...(heads.length ? heads.map((x) => [`${x.no} ${board.partName(x.part)}`, `${uiText('풍량')} ${board.flowAt(x)} m³/h`, ...(found.air ? [`${uiText('내야 할 압력')} ${board.pressure(x, ' Pa')}`] : [])].join(' · ')) : [PICK]),
     ...(c.fastest ? [`${uiText('가장 빠른 데')} ${board.speed(c.fastest)} m/s`] : []),
     ...((fast) => [...(fast ? [`넣은 빠르기를 넘은 구간이 ${n(fast)}개 있습니다.`] : []), ...(c.rough ? [`넣은 1 m의 마찰을 넘은 구간이 ${n(c.rough)}개 있습니다.`] : [])])(c.fast),
-    ...((l) => (l.length ? [`${uiText('넘은 덕트를 모두 표의 크기로 바꾸면')} ${l.join(' · ')}`] : []))(board.saved()),
+    ...((own, all) => [...(own.length ? [`${uiText('직접 바꾼 덕트만 바꾸면')} ${own.join(' · ')}`] : []), ...(all.length ? [`${uiText(own.length ? '표에서 고른 것까지 모두 바꾸면' : '넘은 덕트를 모두 표의 크기로 바꾸면')} ${all.join(' · ')}`] : [])])(board.saved(board.handed ?? (byHand ? board.grown : null)), byHand && !board.handed ? [] : board.saved()),
     ...((none) => (none ? [`표에서 한계에 드는 크기를 찾지 못한 덕트가 ${n(none)}개 있습니다.`] : []))(new Set(board.grows.flatMap((g) => (g.grow.why ? [g.grow.run] : []))).size),
     ...(of('end', 'bare') ? [`풍량을 모르는 끝이 ${n(of('end', 'bare'))}개 있습니다. 그 끝으로 가는 구간의 풍량은 모르는 것으로 둡니다.`] : []),
     ...(of('open') ? [`이어지지 않고 열린 끝이 ${n(of('open'))}곳 있습니다. 막은 것이면 「끝의 풍량」에 「열린 끝 | 0」을 넣어 주세요.`] : []),
@@ -118,6 +119,8 @@ export const flowPaint = (board: FlowBoard, host: CutHost): Route | null => pain
 interface Tools {
   solve(set: FlowSet): void;
   pick(id: ExpressId, on: boolean): boolean;
+  /** 덕트들을 직접 바꾼다. null이면 지운다. 간직하지 못했으면 false */
+  size(ids: readonly ExpressId[], to: AirSize | null): boolean;
   paint?: (() => void) | undefined;
   show?: ((r: Row) => void) | undefined;
   issue?: (() => Promise<string>) | undefined;
@@ -129,6 +132,10 @@ class FlowDesk {
   private readonly lines = h('div', { class: 'leaf-list walk-list' });
   private readonly blanks = h('p', { class: 'hint' });
   private readonly list: HTMLElement;
+  /** 직접 바꿀 덕트를 고르는 칸과, 바꾼 것의 목록(126차) */
+  private readonly which = h('select', {});
+  private readonly changed = h('div', { class: 'leaf-list walk-list' });
+  private board: FlowBoard | null = null;
   constructor(private readonly set: FlowSet, site: FlowSite, picked: ReadonlyMap<ExpressId, boolean>, private readonly to: Tools) {
     const name = (i: number): string => ((p) => [p.name || p.type || p.cls, p.floor?.name ?? '', p.system].filter(Boolean).join(' · '))(site.parts[i]!);
     const roots = (run: boolean): HTMLElement[] => site.roots.filter((r) => !!site.parts[r.part]!.run === run).map((r) => {
@@ -159,6 +166,15 @@ class FlowDesk {
     const both = h('input', { type: 'checkbox' });
     both.checked = !!set.both;
     both.addEventListener('change', () => (both.checked ? (set.both = true) : delete set.both, this.keep()));
+    const one = this.text('바꿀 크기(mm)', '', '400x200', (v) => {
+      const size = v ? sizeSaid(v) : undefined;
+      if (!v) return undefined;
+      if (!size) return '크기는 둥근 덕트면 250, 네모 덕트면 400x200 꼴로 넣어 주세요.';
+      const line = this.board?.lines[Number(this.which.value)];
+      if (!line) return '바꿀 덕트를 골라 주세요.';
+      this.resize(this.runsOf(line), size);
+      return undefined;
+    }, 'flow-one', true);
     const side = h('select', {}, h('option', { value: '' }, '이음의 끝 쪽(갈래)'), h('option', { value: 'fan' }, '이음의 송풍기 쪽(모인 쪽)'));
     side.value = set.side ?? '';
     side.addEventListener('change', () => (side.value ? (set.side = 'fan') : delete set.side, this.keep()));
@@ -179,7 +195,8 @@ class FlowDesk {
         ...(opens.length ? [h('details', { class: 'groups' }, h('summary', {}, '열린 끝이 있는 덕트'), h('div', { class: 'leaf-list walk-list' }, ...opens))] : [])),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '끝의 풍량'), h('p', { class: 'hint', id: 'flow-ends' }, '파일에 적힌 풍량이 있으면 그것을 씁니다. 없는 끝은 한 줄에 「이름이나 형식에 든 말 | 시간당 m³」로 넣으세요. 한 줄이 그 말이 든 끝 모두에 들어갑니다. 단위를 붙여 L/s나 cfm으로도 적을 수 있습니다. 막은 끝은 「열린 끝 | 0」입니다.'), this.blanks, this.area('ends', '끝마다의 풍량', `${uiText('디퓨저')} | 250\n${uiText('열린 끝')} | 0`, 'flow-ends')),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '넘지 말 빠르기'), h('p', { class: 'hint' }, '넣은 것만 견줍니다(m/s). 너머에 끝이 하나뿐인 구간이 끝 덕트, 송풍기의 풍량의 절반이 넘게 지나는 구간이 주덕트, 나머지가 가지입니다.'), num('주덕트', 'main', '', [0.01, 100]), num('가지', 'leg', '', [0.01, 100]), num('끝 덕트', 'tail', '', [0.01, 100]), num('1 m의 마찰(Pa/m)', 'rate', '', RATES)),
-      h('details', { class: 'groups', open: '' }, h('summary', {}, '한 치수 크게 해 보기'), h('p', { class: 'hint', id: 'flow-girths' }, '쓰는 덕트의 안쪽 치수를 쉼표로 나눠 넣으세요(mm). 한계를 넘은 덕트마다 한계에 드는 가장 작은 크기를 고르고, 모두 바꿨을 때 송풍기가 내야 할 압력을 다시 셈합니다.'), girths('둥근 덕트의 안지름', 'round', '100, 125, 150, 200, 250, 300'), girths('네모 덕트의 안쪽 변', 'rect', '200, 250, 300, 400, 500, 600'), h('label', { class: 'inline' }, both, h('span', {}, '네모 덕트의 높이도 키우기'))),
+      h('details', { class: 'groups', open: '' }, h('summary', {}, '한 치수 크게 해 보기'), h('p', { class: 'hint', id: 'flow-girths' }, '쓰는 덕트의 안쪽 치수를 쉼표로 나눠 넣으세요(mm). 한계를 넘은 덕트마다 한계에 드는 가장 작은 크기를 고르고, 모두 바꿨을 때 송풍기가 내야 할 압력을 다시 셈합니다.'), girths('둥근 덕트의 안지름', 'round', '100, 125, 150, 200, 250, 300'), girths('네모 덕트의 안쪽 변', 'rect', '200, 250, 300, 400, 500, 600'), h('label', { class: 'inline' }, both, h('span', {}, '네모 덕트의 높이도 키우기')),
+        h('p', { class: 'hint', id: 'flow-one' }, '덕트를 하나씩 골라 바꿔 볼 수도 있습니다. 고르고 안쪽 치수를 넣으세요: 둥근 덕트는 250, 네모 덕트는 400x200(폭x높이). 표에서 고른 것보다 먼저 쓰고, 지우면 처음으로 돌아갑니다.'), h('label', { class: 'field' }, h('span', {}, '바꿀 덕트'), this.which), one, this.changed),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '압력을 셈할 값'), h('p', { class: 'hint' }, '공기의 온도를 넣으면 압력을 셈합니다. 비운 값은 0으로 세지 않고 빠진 것으로 적습니다.'), num('공기의 온도(°C)', 'temp', '20', TEMPS), num('기압(kPa)', 'press', '101.325', [3e4, 2e5], 1000),
         h('p', { class: 'hint', id: 'flow-coef' }, '이음의 손실 계수는 「무엇 | 계수」이고, 티는 「티 | 곧게 지나는 쪽 | 꺾어 나가는 쪽」입니다. 앞의 줄부터 맞춰 보니, 이름으로 적는 줄을 위에 두세요.'), this.area('coef', '이음의 손실 계수', `${uiText('엘보')} | 0.25\n${uiText('티')} | 0.1 | 0.8\n${uiText('리듀서')} | 0.05\n${uiText('댐퍼')} | 0.2`, 'flow-coef'), h('label', { class: 'field' }, h('span', {}, '계수를 곱할 동압'), side),
         h('p', { class: 'hint', id: 'flow-drop' }, '필터, 코일, 소음기, 디퓨저, 공조기 속의 압력 손실을 「무엇 | Pa」로 넣으세요. 모두 전압입니다.'), this.area('drop', '기기의 압력', `${uiText('디퓨저')} | 20\n${uiText('필터')} | 120`, 'flow-drop'),
@@ -189,6 +206,13 @@ class FlowDesk {
       this.list,
     );
     this.show(null);
+  }
+  private runsOf(line: FlowBoard['lines'][number]): ExpressId[] {
+    const { site, net } = this.board!.found;
+    return [...new Set(line.pieces.map((p) => site.parts[net.edges[p.edge]!.run]!.id))];
+  }
+  private resize(ids: readonly ExpressId[], to: AirSize | null): void {
+    this.told.textContent = this.to.size(ids, to) ? '' : uiText('바꾼 크기를 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.');
   }
   private keep(): void {
     this.told.textContent = keepFlows(this.set) ? '' : uiText('값을 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.');
@@ -212,17 +236,18 @@ class FlowDesk {
     });
     return h('label', { class: 'field tall' }, h('span', {}, label), el);
   }
-  /** 글 칸 하나. put이 글을 주면 넣지 않은 까닭이다. Enter는 창의 저장이 아니라 이 칸을 마치는 것이다 */
-  private text(label: string, value: string, blank: string, put: (v: string) => string | undefined | void, by?: string): HTMLElement {
+  /** 글 칸 하나. put이 글을 주면 넣지 않은 까닭이다. Enter는 창의 저장이 아니라 이 칸을 마치는 것이다. once면 적어 두는 값이 아니라 한 번 쓰고 비우는 칸이다 */
+  private text(label: string, value: string, blank: string, put: (v: string) => string | undefined | void, by?: string, once = false): HTMLElement {
     const el = h('input', { type: 'text', autocomplete: 'off', value, placeholder: blank, ...(by ? { 'aria-describedby': by } : {}) });
     let was = value;
     el.addEventListener('change', () => {
       const v = el.value.trim();
       if (v === was) return;
       const bad = put(v) ?? '';
-      this.told.textContent = uiText(bad);
+      if (bad || !once) this.told.textContent = uiText(bad);
       bad ? el.setAttribute('aria-invalid', 'true') : el.removeAttribute('aria-invalid');
       if (bad) return;
+      if (once) return void (el.value = '');
       was = v;
       this.keep();
     });
@@ -235,6 +260,17 @@ class FlowDesk {
   }
   /** 셈한 표를 보인다 */
   show(board: FlowBoard | null): void {
+    this.board = board;
+    const picked = this.which.value;
+    const named = (l: FlowBoard['lines'][number]): string => [l.no, l.part.floor?.name ?? '', board!.size(l.size), ...(l.speed === undefined ? [] : [`${board!.speed(l.speed)} m/s`])].filter(Boolean).join(' · ');
+    this.which.replaceChildren(...(board?.lines ?? []).flatMap((l, i) => (l.size ? [h('option', { value: String(i), translate: 'no' }, named(l))] : [])));
+    if ([...this.which.options].some((o) => o.value === picked)) this.which.value = picked;
+    this.changed.replaceChildren(...(board?.grows ?? []).filter((g) => g.grow.hand).map((g) => {
+      const drop = h('button', { type: 'button', class: 'walk-row' }, data(`${g.line.no} · ${board!.size(g.grow.was)} → ${board!.size(g.grow.now)}`), h('span', {}, '바꾼 것 지우기'));
+      drop.addEventListener('click', () => (this.resize(this.runsOf(g.line), null), this.which.focus({ preventScroll: true })));
+      return drop;
+    }));
+    this.changed.hidden = !this.changed.childElementCount;
     this.list.hidden = !board;
     const rows = board ? flowRowsOf(board) : [];
     this.lines.replaceChildren(...(rows.length ? rows.map((r) => {
@@ -268,6 +304,8 @@ export function saveFlows(app: BoardApp): void {
       const book = await ExitBook.open(host, site.roots.map((r) => site.parts[r.part]!.id), FANS);
       const set = structuredClone(counted.flowSet ?? readFlows());
       counted.flowPicks = book.picked;
+      const sizes = await ExitBook.open<string>(host, site.parts.flatMap((p) => (p.run ? [p.id] : [])), SIZES, 'string');
+      counted.flowSizes = sizes.picked;
       let now = await counted.flows(stopped);
       let turn = 0;
       let board: FlowBoard | null = null;
@@ -294,6 +332,12 @@ export function saveFlows(app: BoardApp): void {
             const own = site.roots.find((r) => site.parts[r.part]!.id === id)!.on;
             const kept = book.set(id, on === own ? undefined : on);
             counted.flowPicks = new Map(book.picked);
+            again(structuredClone(set));
+            return kept;
+          },
+          size: (ids, to) => {
+            const kept = ids.map((id) => sizes.set(id, to ? sizeKept(to) : undefined)).every(Boolean);
+            counted.flowSizes = new Map(sizes.picked);
             again(structuredClone(set));
             return kept;
           },
