@@ -598,9 +598,16 @@ function* moved({ wheel, space }: MoveSite, set: MoveSet, picks: MovePicks, room
     const top = high;
     while (!most && high - low > FINE + 1e-9) ((yield* test((low + high) / 2)) ? (low = (low + high) / 2) : (high = (low + high) / 2));
     if (!most && high < top) stop = yield* run(near_(high));
-    const last = !most && stop ? stop.seen.bars.map((b) => stop!.solved.bars[b]!) : [];
+    let last = !most && stop ? stop.seen.bars.map((b) => stop!.solved.bars[b]!) : [];
     // 걸린 것이 여럿이면 가장 좁은 것이 정한다
-    const exact = slack(last);
+    let exact = slack(last);
+    // 그 폭까지 되는지 본 것이 아니면 그 바로 앞에서 본다(133차): 꺾인 데에서 먼저 걸리는데 문의 폭만큼 남는다고 했다
+    if (exact !== null && Math.min(high, exact) > low + 1e-6 && !(yield* test(Math.min(high, exact) - 1e-3))) {
+      stop = yield* run(near_(Math.min(high, exact) - 1e-3));
+      last = stop ? stop.seen.bars.map((b) => stop!.solved.bars[b]!) : [];
+      exact = slack(last);
+      if (exact !== null && exact > low) exact = null;
+    }
     const bar = exact === null ? last[0] : last.reduce((m, b) => (b.has < m.has ? b : m));
     if (exact !== null) low = Math.max(low, Math.min(high, exact));
     if (!most && bar) spots.push({ kind: 'tight', line: bar.line, has: low, need: gap, bar, ...(bar.id === undefined ? {} : { id: bar.id }) });

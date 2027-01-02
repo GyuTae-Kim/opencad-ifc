@@ -67,6 +67,8 @@ export interface Crew {
 const LIFTS = 30_000;
 /** 한 대를 고르는 동안 걸리는지 새로 볼 자리의 수 */
 const SEATS = 20_000;
+/** 겹쳐 남은 것마다 더 넣어 볼 묶음의 수 */
+const TWINS = 24;
 type Bits = Uint32Array;
 const has = (b: Bits, i: number): boolean => ((b[i >>> 5]! >>> (i & 31)) & 1) === 1;
 const put = (b: Bits, i: number): void => void (b[i >>> 5]! |= 1 << (i & 31));
@@ -282,6 +284,8 @@ export function* crewOf({ kinds, zones, blocks, yards, loads, rule, snap, lifts,
 
   // ───────── 한 대 적게 되는지 ─────────
   const failed: Cand[] = [];
+  /** 혼자면 들 수 있는데 먼저 고른 크레인과 겹쳐 남은 것들 */
+  const alone = none();
   const farFromFailed = (c: Cand): number => failed.reduce((m, f) => (f.from === c.from ? Math.min(m, Math.hypot(f.at[0] - c.at[0], f.at[1] - c.at[1])) : m), 1e9);
   function* fewer(most: number): Paced<Mate[] | null> {
     for (let round = 0; round < 12 && spent < LIFTS; round++) {
@@ -298,8 +302,8 @@ export function* crewOf({ kinds, zones, blocks, yards, loads, rule, snap, lifts,
       const pool: { set: Bits; n: number; all: Cand[] }[] = [];
       const sorted = [...groups.values()].sort((a, b) => b.n - a.n);
       /** 세울 수 있는 자리가 있으면 묶음을 넣는다 */
-      const enter = function* (g: (typeof pool)[number]): Paced<boolean> {
-        if (pool.some((p) => inside(g.set, p.set))) return false;
+      const enter = function* (g: (typeof pool)[number], twin = false): Paced<boolean> {
+        if (pool.some((p) => (twin ? p.set === g.set : inside(g.set, p.set)))) return false;
         yield;
         // 세울 수 있는 자리 몇. 막힌 것을 본 데에서 먼 쪽이 앞
         const far = failed.length ? [...g.all].sort((a, b) => farFromFailed(b) - farFromFailed(a)) : g.all;
@@ -324,6 +328,15 @@ export function* crewOf({ kinds, zones, blocks, yards, loads, rule, snap, lifts,
         for (const g of sorted) {
           if (own >= 6) break;
           if (has(g.set, i) && (yield* enter(g))) own++;
+        }
+      }
+      // 먼저 놓은 것과 겹쳐 남았던 것은, 더 많이 드는 묶음이 있어도 덜 드는 자리에서만 겹치지 않고 설 수 있다(133차)
+      // 나머지를 맡을 것도 그렇다: 저만 드는 데가 남의 자리에서 가장 멀다
+      if (!turns && count(alone)) for (const [l, most_, of] of [[list(alone), TWINS, sorted], [list(goal), 6, [...sorted].reverse()]] as const) for (const i of l) {
+        let own = 0;
+        for (const g of of) {
+          if (own >= most_) break;
+          if (has(g.set, i) && (yield* enter(g, true))) own++;
         }
       }
       let nodes = 0;
@@ -366,7 +379,6 @@ export function* crewOf({ kinds, zones, blocks, yards, loads, rule, snap, lifts,
     return null;
   }
   // 혼자면 들 수 있는데 먼저 고른 크레인과 겹쳐 남은 것: 가장 들기 어려운 것부터 다시 짠다
-  const alone = none();
   for (const i of list(left)) {
     const tried: Cand[] = [];
     for (const c of cands) {
@@ -461,6 +473,8 @@ export interface Sweeper {
   arena?: Arena | undefined;
   /** 넣지 않은 것: 차지하는 크기(가운데만 봄), 뒤로 도는 반지름 */
   bare?: 'body' | 'tail';
+  /** 꼭대기 높이를 넣지 않았다(133차): 기둥을 끝없이 높은 것으로 보고, 붐 위로 솟은 것과 줄은 보지 않는다 */
+  headless?: true;
 }
 /** 두 크레인: 사이의 거리와, 서로 닿지 않는 데 모자란 만큼(0보다 크면 함께 돌 때 닿을 수 있다). 그때의 맡은 것들 */
 export interface SweepPair {
@@ -478,6 +492,8 @@ export interface SweepPair {
   flips?: { crane: string; no: string }[];
   /** 굵기를 넣지 않아 가운데만 본 크레인과, 뒤로 도는 데를 보지 않은 크레인 */
   bare?: Partial<Record<'body' | 'tail', string[]>>;
+  /** 꼭대기 높이를 넣지 않은 크레인 */
+  headless?: string[];
 }
 /** 두 대씩 반경으로만. 떨어져 있다고 한 것만 정말이고, 나머지는 liftmeet.ts가 높이와 도는 쪽으로 다시 본다 */
 export function pairsOf(all: readonly Sweeper[], room: number): SweepPair[] {
@@ -486,7 +502,7 @@ export function pairsOf(all: readonly Sweeper[], room: number): SweepPair[] {
     const far = Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]);
     const by = (own: Sweeper, other: Sweeper): string[] => own.works.filter((w) => w.r + most(other) + room > far).map((w) => w.no);
     const bare = (['body', 'tail'] as const).flatMap((k) => ((l) => (l.length ? [[k, l] as const] : []))([a, b].filter((s) => s.bare === k).map((s) => s.name)));
-    return { one: a.name, two: b.name, far, over: most(a) + most(b) + room - far, ones: by(a, b), twos: by(b, a), ...(bare.length ? { bare: Object.fromEntries(bare) } : {}) };
+    return { one: a.name, two: b.name, far, over: most(a) + most(b) + room - far, ones: by(a, b), twos: by(b, a), ...(bare.length ? { bare: Object.fromEntries(bare) } : {}), ...((l) => (l.length ? { headless: l } : {}))([a, b].filter((s) => s.headless).map((s) => s.name)) };
   }));
 }
 

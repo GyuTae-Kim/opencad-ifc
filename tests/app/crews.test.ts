@@ -6,7 +6,7 @@ import { crewTell } from '../../src/app/crewsheet';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { handRows, type LiftSet, liftSetOf } from '../../src/app/liftbook';
 import { crewOf, type CrewAsk, type CrewKind, pairsOf, type Sweeper, type SweepPair } from '../../src/app/liftcrew';
-import { arenaFrom, meetsOf } from '../../src/app/liftmeet';
+import { arenaFrom, meetsOf, tiePart } from '../../src/app/liftmeet';
 import { type BoomSize, halfOf, spotAround, spotOf, swingOf } from '../../src/app/liftpath';
 import { crowdOf } from '../../src/app/liftswing';
 import { liftIssues, liftsMade } from '../../src/app/liftdlg';
@@ -71,6 +71,13 @@ it('함께 서 있으면 차지하는 크기와 뒤로 도는 데가 겹치지 �
   const [both, turns] = [ask(loads, small), ask(loads, { ...small, turns: true })];
   expect([both.mates.length, both.missed.map((m) => [m.why, m.seat]), turns.mates.length, turns.missed]).toEqual([1, [['seat', 'crane']], 2, []]);
 });
+it('가장 많이 드는 자리끼리 겹치면, 덜 드는 자리로 비켜 세운다: 함께 서도 되는 것을 겹쳐 남았다고 하지 않는다(133차)', () => {
+  // 땅의 줄(y = −3)에서 2 t까지의 반경은 옆으로 √(20² − 7²) = 18.73. 첫째는 x ≤ 4.2에서, 둘째는 x ≤ 8에서, 셋째와 넷째는 x ≥ 5에서만 든다. 셋을 드는 5 ~ 8에 먼저 세우면 첫째가 남는다
+  const s = Math.sqrt(20 ** 2 - 7 ** 2);
+  const got = ask([load(4.2 - s, 4, 2000), load(8 - s, 4, 2000), load(5 + s, 4, 2000), load(5 + s, 4.01, 2000)], { zones: [strip(0, 60, -8, 0)] });
+  const [one, two] = got.mates.map((m) => m.at[0]).sort((a, b) => a - b) as [number, number];
+  expect([got.missed, got.mates.length, one <= 4.21, two - one > 5]).toEqual([[], 2, true, true]);
+});
 it('두 대의 붐: 맡은 것의 반경의 합과 여유보다 멀면 닿지 않고, 가까우면 그때 드는 것을 말한다', () => {
   const pairs = pairsOf([{ name: 'A', at: [0, 0], idle: 4, works: [{ no: 'P1', r: 10 }, { no: 'P2', r: 20 }] }, { name: 'B', at: [30, 0], idle: 4, works: [{ no: 'P3', r: 9 }] }, { name: 'C', at: [0, 100], idle: 4, works: [{ no: 'P4', r: 9 }] }], 0.5);
   // 20 + 9 + 0.5 < 30, 20 + 9 + 0.5 < 100
@@ -115,6 +122,15 @@ it('반경으로 못 가른 두 대를 높이와 도는 쪽으로 다시 본다:
   const west = crane('A', 0, crawler, [{ pick: [0, 20], put: [0.1, -20] }]);
   const post = (x: number): Sweeper => crane('T', x, { long: 10, foot: 45, ahead: -4, thick: 1, flat: true }, []);
   expect([-18, 18, 24].map((x) => told(meet(west, post(x)))[0])).toEqual([['AT', 'turn', ['A1'], [], ['A1']], ['AT', 'path', [], []], ['AT', 'high', [], []]]);
+  // 꼭대기 높이를 넣으면 기둥은 거기까지다(133차): 높이 45의 붐 30 m가 25 m 떨어진 낮은 타워(붐 15 m, 높이 30)의 가운데 위를 지난다
+  const mast = (x: number, boom: BoomSize, top?: number): Sweeper => ({ name: `T${x}`, at: [x, 0], idle: boom.long + halfOf(boom), works: [], arena: arenaFrom(0, 1, [boom], [], top) });
+  const over = (x: number, top?: number, more: Partial<BoomSize> = {}): unknown => meet(mast(0, tower(45), 60), mast(x, { ...tower(30), long: 15, ...more }, top))[0]!.state;
+  expect([over(25), over(25, 40), over(25, 44), over(25, 20)]).toEqual(['touch', 'high', 'touch', 'high']);
+  // 34 m 떨어지면 높은 붐은 낮은 타워의 가운데에 4 m 못 미친다. 거기서 줄의 높이는 30 + (꼭대기 − 30) × 11 ÷ 15: 꼭대기가 50이면 44.7이라 붐에 닿고, 44면 40.3이다. 뒤로 뻗은 팔의 줄도 같다
+  expect([over(34, 50), over(34, 44), over(34, 50, { long: 3, ahead: -3 }), over(34, 50, { long: 3, ahead: -15 })]).toEqual(['touch', 'high', 'high', 'touch']);
+  // 눕는 붐: 밑 점 2 m에서 30 m의 붐이 반경 20 m이면 끝이 24.4 m다. 꼭대기 12 m에서 거기까지의 줄은 10 m에서 18.2 m라, 그 위 16 m를 지나는 짧은 팔에 닿는다
+  const lean = (top: number): number[] => tiePart(crawler, 0, top, 0, 1, [20, 20]).flatMap((p) => [p.r0, p.r1, p.low(10, 10), p.high(10, 10)]).map((v) => Number(v.toFixed(2)));
+  expect([lean(12), lean(1)]).toEqual([[0, 20, Number((2 + (10 * Math.sqrt(500)) / 20).toFixed(2)), Number(((12 + 2 + Math.sqrt(500)) / 2).toFixed(2))], []]);
   // 길을 보지 않은 것이 들었으면 반경의 답 그대로다
   expect(told(meet({ ...crane('A', 0, tower(45), [{ pick: [0, -6], put: [5, 0] }]), arena: undefined }, low))).toEqual([['AB', 'touch', [], ['B1']]]);
 });

@@ -4,6 +4,7 @@
  * - 앱은 무엇을 함께 치는지도, 어디서 나누는지도, 한 번에 얼마를 치는지도 정하지 않는다. 묶음이 비었으면 셈하지 않고 말한다
  * - 묶음의 줄은 「이름 | 층 | 무엇」이다. 이름이 같은 줄은 한 묶음이고, 부재는 앞의 줄부터 맞춰 하나에만 든다. 무엇은 갈래의 말(바닥판 · 지붕 · 보 · 기둥 · 벽 · 기초 · 계단 · 말뚝 — 다섯 언어)이거나 이름 · 형식 · 번호 · 재료에 든 말이고, 비우거나 *면 모두다
  * - 선의 줄은 「묶음 | X | Y | X | Y …」(파일의 좌표)나 「묶음 | 축 | 축의 이름 | 옮길 거리」다. 묶음이 *면 모든 묶음을 나눈다. 축은 양쪽으로 끝없이 이어 본다
+ * - 높이의 줄은 「묶음 | 높이, 높이 …」다(133차). 그 묶음의 가장 낮은 데부터 끊고 마지막 높이를 꼭대기까지 되풀이한다. 비우면 한 번에 다 치는 것으로 본다
  * - 길이는 m(피트 파일은 ft), 콘크리트의 양은 m³(피트 파일은 yd³)다. 간직하는 것은 m와 m³다
  * - 값은 이 브라우저에 하나이고 도면 묶음의 틀에도 담긴다
  */
@@ -27,6 +28,8 @@ export interface PourSet {
   turns?: { group: string; order: number[] }[];
   /** 구획(묶음의 이름-번호)마다의 날짜(YYYY-MM-DD) */
   days?: { pour: string; day: string }[];
+  /** 묶음마다 한 번에 칠 높이(m): 가장 낮은 데부터의 차례로, 마지막 것을 꼭대기까지 되풀이한다(133차) */
+  lifts?: { group: string; highs: number[] }[];
   /** 돌려 쓰는 거푸집 한 벌과, 그것을 쓰는 구획들(쓰는 차례로 — 131차) */
   kits?: { name: string; pours: string[] }[];
   /** 한 번에 칠 수 있는 양(m³), 시간당 양(m³/h)과 한 번의 시간(h) */
@@ -106,6 +109,32 @@ export function turnRows(text: string): NonNullable<PourSet['turns']> | Misread 
   }
   return out;
 }
+/** 단의 가장 작은 높이(m) */
+const LEAST = 0.1;
+/** 「묶음 | 높이, 높이 …」의 줄들. 피트-인치가 아니라 이 단위의 수다 */
+export function liftRows(text: string, { m }: PourUnit): NonNullable<PourSet['lifts']> | Misread {
+  const out: NonNullable<PourSet['lifts']> = [];
+  for (const { raw, line } of linesOf(text)) {
+    const [group = '', list = '', ...rest] = cellsOf(raw);
+    if (rest.some(Boolean) || !list) return { line, why: 'cells' };
+    if (!group) return { line, why: 'name' };
+    const highs = list.split(/[,;\s\u3001]+/).filter(Boolean).map((s) => real(s) * m);
+    if (highs.some((v) => !(v >= LEAST && v <= 1000))) return { line, why: 'number' };
+    if (out.some((r) => plain(r.group) === plain(group))) return { line, why: 'twice' };
+    out.push({ group, highs });
+  }
+  return out;
+}
+/** 밑에서 위까지를 나누는 높이들 */
+export function cutsFor(highs: readonly number[], lo: number, hi: number): number[] {
+  const out: number[] = [];
+  for (let z = lo, i = 0; ; i++) {
+    z += highs[Math.min(i, highs.length - 1)]!;
+    // 꼭대기에서 1 cm 안은 마저 친다
+    if (!(z < hi - 0.01)) return out;
+    out.push(z);
+  }
+}
 const isDay = (s: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(s) && ((d) => !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s)(new Date(`${s}T00:00:00Z`));
 /** 「구획 | 2027-01-08」의 줄들 */
 export function dayRows(text: string): NonNullable<PourSet['days']> | Misread {
@@ -139,6 +168,7 @@ const said = (v: number, unit: number): string => String(Number((v / unit).toFix
 export const groupText = (rows: PourSet['groups']): string => (rows ?? []).map((r) => [r.name, r.floor, ...(r.what === '*' ? [] : [r.what])].join(' | ')).join('\n');
 export const lineText = (rows: PourSet['lines'], { m }: PourUnit, axis: string): string => (rows ?? []).map((r) => ('axis' in r ? [r.group, axis, r.axis, ...(r.off ? [said(r.off, m)] : [])] : [r.group, ...r.points.flatMap((p) => p.map((v) => said(v, m)))]).join(' | ')).join('\n');
 export const turnText = (rows: PourSet['turns']): string => (rows ?? []).map((r) => `${r.group} | ${r.order.join(', ')}`).join('\n');
+export const liftText = (rows: PourSet['lifts'], { m }: PourUnit): string => (rows ?? []).map((r) => `${r.group} | ${r.highs.map((v) => said(v, m)).join(', ')}`).join('\n');
 export const dayText = (rows: PourSet['days']): string => (rows ?? []).map((r) => `${r.pour} | ${r.day}`).join('\n');
 export const kitText = (rows: PourSet['kits']): string => (rows ?? []).map((r) => `${r.name} | ${r.pours.join(', ')}`).join('\n');
 
@@ -165,10 +195,11 @@ export function pourSetOf(x: unknown): PourSet {
     return points.length > 1 && points.length === (r.points as unknown[]).length ? [{ group, points }] : [];
   });
   const turns = list(f.turns).flatMap((r) => (text(r.group) && Array.isArray(r.order) && r.order.length && r.order.every((n) => Number.isInteger(n) && (n as number) > 0) ? [{ group: r.group.trim(), order: r.order as number[] }] : []));
+  const lifts = list(f.lifts).flatMap((r) => (text(r.group) && Array.isArray(r.highs) && r.highs.length && r.highs.every((v) => typeof v === 'number' && v >= LEAST && v <= 1000) ? [{ group: r.group.trim(), highs: r.highs as number[] }] : []));
   const days = list(f.days).flatMap((r) => (text(r.pour) && typeof r.day === 'string' && isDay(r.day) ? [{ pour: r.pour.trim(), day: r.day }] : []));
   const kits = list(f.kits).flatMap((r) => (text(r.name) && Array.isArray(r.pours) && r.pours.length && r.pours.every(text) ? [{ name: r.name.trim(), pours: r.pours as string[] }] : []));
   return {
-    ...(groups.length ? { groups } : {}), ...(lines.length ? { lines } : {}), ...(turns.length ? { turns } : {}), ...(days.length ? { days } : {}), ...(kits.length ? { kits } : {}),
+    ...(groups.length ? { groups } : {}), ...(lines.length ? { lines } : {}), ...(turns.length ? { turns } : {}), ...(days.length ? { days } : {}), ...(lifts.length ? { lifts } : {}), ...(kits.length ? { kits } : {}),
     ...Object.fromEntries(REALS.flatMap((k) => (typeof f[k] === 'number' && f[k] > 0 && f[k] <= (k === 'waste' ? 1 : BULK) ? [[k, f[k]]] : []))),
   };
 }

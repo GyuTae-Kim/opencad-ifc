@@ -213,6 +213,20 @@ it('넣는 표를 읽고 적으며, 두른 가장 작은 네모는 돌아 놓인
   expect([got.at.map((v) => v.toFixed(6)), got.long.toFixed(6), got.wide.toFixed(6), (((got.turn - 0.4) % Math.PI) + Math.PI) % Math.PI < 1e-9 || Math.abs((((got.turn - 0.4) % Math.PI) + Math.PI) % Math.PI - Math.PI) < 1e-9]).toEqual([['5.000000', '3.000000'], '1.400000', '0.800000', true]);
 });
 
+it('모퉁이를 도는 데에서 먼저 걸리는데 문의 폭만큼 남는다고 하지 않는다(133차)', async () => {
+  // 1180과 1100 폭의 복도가 직각으로 만나고 끝의 문은 1000이다. 1083 × 850을 돌리며 지날 때 되는 여유는 min_θ (a cosθ + b sinθ − w) ÷ (sinθ cosθ)에서 72.9이고 문에서는 75다
+  const [a, b, l, w] = [1180, 1100, 1083, 850];
+  const most = (v: number): number => Array.from({ length: 899 }, (_, i) => ((i + 1) / 900) * (Math.PI / 2)).reduce((m, t) => Math.min(m, (a * Math.cos(t) + b * Math.sin(t) - v) / (Math.sin(t) * Math.cos(t))), Infinity);
+  const free = Array.from({ length: 1000 }, (_, i) => i / 10).filter((g) => l + 2 * g <= most(w + 2 * g)).at(-1)!;
+  const site = await siteOf([
+    T('SLAB', box(-3000, -3000, 14000, 16000), -200, 200), T('WALL', box(-200, -200, 6400 + b, 200), 0, 3000), T('WALL', box(-200, 0, 200, a + 200), 0, 3000), T('WALL', box(0, a, 6000, 200), 0, 3000), T('WALL', box(5800, a + 200, 200, 6800 - a), 0, 3000), T('WALL', box(6000 + b, 0, 200, 7000), 0, 3000),
+    T('WALL', box(5800, 7000, b + 400, 200), 0, 3000, { holes: [door('E', box(6050, 7000, b - 100, 200), { outer: true })] }), T('SPACE', box(0, 0, 6000, a), 0, 2800, { name: '복도' }), T('BOILER', box(4500, (a - w) / 2, l, w), 0, 1500, { name: '보일러' }),
+  ]);
+  const [row] = (await solve(site, { ...SET, less: 0, drop: 0 })).rows!;
+  const gap = row!.gap! * 1e3;
+  expect([row!.state, Math.round(free), gap <= free + 0.5, gap >= free - 5.2]).toEqual(['out', 73, true, true]);
+});
+
 it('모퉁이를 도는 답은 밖의 바닥이 어떻게 잘렸는지에 따라 달라지지 않는다(124차 — 같은 복도를 놓은 각에 따라 되는 여유가 22와 38 mm였다)', () => {
   const box_ = (x: number, y: number, w: number, h: number): number[] => segsOf([x, y, x + w, y, x + w, y + h, x, y + h]);
   // 폭 1.2의 복도 둘이 직각으로 만나고, 북쪽 끝의 문 밖은 길의 둘레로 자른 바닥이다

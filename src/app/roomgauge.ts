@@ -87,6 +87,8 @@ const DOUBT = 0.45;
 /** 개구부의 가운데에서 이보다 먼 벽면은 그 너머의 것이고(m), 개구부 요소가 없으면 앞의 벽면에서 이만큼 더 멀어야 한다(벽의 두께 — m) */
 const BEHIND = 0.02;
 const APART = 0.3;
+/** 겹벽의 안쪽 겹에 낸 개구부가 창보다 이만큼까지는 클 수 있다(m — 133차) */
+const REVEAL = 0.15;
 /** 벽면을 찾는 거리, 벽이 없다고 보는 가장 짧은 길이(m), 벽면과 다르다고 보는 차이 */
 const NEAR = 0.6;
 const GAP = 0.5;
@@ -530,11 +532,18 @@ export function* gaugeRooms(rooms: readonly RoomIn[], of: ReadonlyMap<ExpressId,
   };
   for (const { near, far, key: own, z, less } of doubts) {
     const at = yield* section(z + ASIDE);
-    /** 개구부의 자리를 벽이 다 막고 있는지. 그 벽의 다른 문이나 창이 뚫은 데는 이 개구부가 뚫은 것이 아니다(115차 — 좁은 틈을 두고 마주 선 두 벽의 창) */
+    /** 이 면의 벽에 난 다른 개구부인지: 개구부의 가운데가 이 개구부보다 면에 가깝다. 문도 창도 끼워지지 않은 것은 겹벽의 안쪽 겹에 낸 이 창의 자리일 수 있다: 두 가운데가 가깝고 창보다 얼마 크지 않은 것이다 */
+    const other = (o: Face['holes'][number], mine: Face['holes'][number]): boolean => {
+      if (o.key === undefined || o.key === own || Math.abs(o.mid!) > Math.abs(mine.mid!) - BEHIND) return false;
+      const [a, b] = [boxOf(o.ring.flat()), boxOf(mine.ring.flat())];
+      return !!o.kind || Math.abs(mine.mid! - o.mid!) > NEAR || a.some((v, i) => (i < 2 ? b[i]! - v : v - b[i]!) > REVEAL);
+    };
+    /** 개구부의 자리를 벽이 다 막고 있는지. 그 벽의 다른 문이나 창이나 통로(133차)가 뚫은 데는 이 개구부가 뚫은 것이 아니다(115차 — 좁은 틈을 두고 마주 선 두 벽의 창) */
     const shut = (f: Face): boolean => {
+      const mine = f.holes.find((o) => o.key === own);
       const all = spansAt(f.holes.filter((o) => o.key === own).map((o) => o.ring), heightIn(f, z));
       const spans = minus(all, minus(all, spansAt(f.tris, heightIn(f, z))));
-      const rest = minus(spans, spansAt(f.holes.filter((o) => o.key !== own && o.kind).map((o) => o.ring), heightIn(f, z)));
+      const rest = minus(spans, mine ? spansAt(f.holes.filter((o) => other(o, mine)).map((o) => o.ring), heightIn(f, z)) : []);
       return spans.length > 0 && lengthOf(minus(rest, coverOf(f, heightIn(f, z), at, rest).filter((c) => /^IfcWall/.test(c.from.layer) && Math.abs(c.d) < NEAR / 2).map((c) => c.span))) < 0.1 * lengthOf(spans);
     };
     if (near.every(shut) || !far.every(shut)) continue;

@@ -19,7 +19,7 @@ import type { ShareLanguage } from 'opencad-site-kit/share-html';
 import type { WeChatLanguage } from 'opencad-site-kit/wechat';
 import { TREE_SPATIAL, type ChangeSummary, type EditCommand, type ElementInfo, type ExpressId, type Filter, type GeometryBatch, type GridLines, type ModelIndexData, type PropPath, type Rgba, type TypeCode } from '../contracts';
 import { Cancelled, editErrorText, ModelClient, ModelError, openErrorText, propsErrorText, saveErrorText, skippedText, type OpenResult, type Stage, type Watch } from './client';
-import { colorByDialog, colorGroups, legendView, type ColorGroup } from './colorby';
+import { colorGroups, legendView, type ColorGroup } from './colorby';
 import { loadViewerCore } from './core';
 import { exportName } from './csv';
 import { data, h, icon, iconButton, isTextTarget, keepFocus, setPressed, toast, type ToastAction, type ToastKind } from './dom';
@@ -1977,7 +1977,7 @@ export class IfcApp {
       ),
     );
     on('xray', () => this.setXray());
-    on('color', () => this.index && colorByDialog((p, watch) => this.colorBy(p, watch)));
+    on('color', () => this.index && void import('./colordlg').then((m) => this.index && m.colorByDialog((p, watch) => this.colorBy(p, watch)), (e: unknown) => this.notify('error', () => saveErrorText(e))));
     on('schedule', () => void this.openSchedule());
     for (const k of ['undo', 'redo', 'save'] as const) on(k, () => void this[k]());
     for (const k of ['left', 'right'] as const) on(k, () => this.togglePanel(k));
@@ -2023,6 +2023,7 @@ export class IfcApp {
           board('거푸집 넓이표 저장(PDF·DXF·CSV)', 'molds'),
           board('콘크리트를 치는 구획(PDF·DXF·CSV·XLSX)', 'pours'),
           board('비계의 물량과 자리(PDF·DXF·CSV·XLSX)', 'scaffolds'),
+          board('터파기와 되메우기(PDF·DXF·CSV·XLSX)', 'digs'),
           board('열관류율 표 저장(PDF·DXF·CSV)', 'therm'),
           board('결로 보기(PDF·DXF·CSV·XLSX)', 'dews'),
           board('방마다의 결로 보기(PDF·DXF·CSV·XLSX)', 'roomdews'),

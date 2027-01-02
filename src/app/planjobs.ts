@@ -52,7 +52,7 @@ const CLASSES: readonly (readonly [RegExp, PartKind])[] = [[/^IfcFooting/, 'foot
 export async function planSite(host: CutHost, stopped: () => boolean, counted: Counted): Promise<PlanSite | null> {
   const bill = await counted.bill(stopped);
   const molds = bill && (await counted.molds(stopped));
-  const priced = molds && (await counted.billed(stopped));
+  const priced = molds && (await counted.billed(stopped, false));
   if (!bill || !molds || !priced || stopped()) return null;
   const said = await host.client.query<TaskPlan>({ q: 'tasks' }).catch(() => null);
   if (!said || stopped()) return null;

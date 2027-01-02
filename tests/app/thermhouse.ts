@@ -54,6 +54,8 @@ export interface ThermOpts {
   north?: P2;
   /** 각의 단위가 도인 파일 */
   deg?: true;
+  /** 대지(133차): 위에서 본 고리와 밑의 높이와 두께 */
+  site?: { ring: readonly P2[]; z: number; h: number };
 }
 /** 켜를 쌓기 시작하는 면(요소의 축에서 mm) */
 function startOf({ ring, z = 0, h = 2800 }: ThermItem, [axis, sign]: NonNullable<ThermItem['way']>): number {
@@ -62,7 +64,7 @@ function startOf({ ring, z = 0, h = 2800 }: ThermItem, [axis, sign]: NonNullable
 }
 const SETS: Readonly<Record<string, string>> = { WALL: 'Pset_WallCommon', SLAB: 'Pset_SlabCommon', ROOF: 'Pset_RoofCommon', WINDOW: 'Pset_WindowCommon', DOOR: 'Pset_DoorCommon', CURTAINWALL: 'Pset_CurtainWallCommon' };
 
-export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = 'mm', turn = 0, at = [0, 0, 0], north, deg }: ThermOpts = {}): string {
+export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = 'mm', turn = 0, at = [0, 0, 0], north, deg, site }: ThermOpts = {}): string {
   const t = new CutTool({ mm: 1, m: 1e-3, ft: 1 / 304.8 }[unit]);
   const { add, id, text, local, place, L, R, way, point } = t;
   const metre = add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)');
@@ -72,7 +74,9 @@ export function thermIfc({ storeys, items, stuffs = [] }: ThermHouse, { unit = '
   const a = (turn * Math.PI) / 180;
   const home = local('$', place(at, [Math.cos(a), Math.sin(a), 0]));
   const hall = add(`IFCBUILDING(${id()},$,'A',$,$,${home},$,$,.ELEMENT.,$,$,$)`);
-  add(`IFCRELAGGREGATES(${id()},$,$,$,${project},(${hall}))`);
+  const plot = site && add(`IFCSITE(${id()},$,'대지',$,$,${home},${t.shape(t.prism([site.ring], site.z, site.h))},$,.ELEMENT.,$,$,$,$,$)`);
+  if (plot) add(`IFCRELAGGREGATES(${id()},$,$,$,${project},(${plot}))`);
+  add(`IFCRELAGGREGATES(${id()},$,$,$,${plot ?? project},(${hall}))`);
   const floors = storeys.map((s) => ((p) => ({ p, own: add(`IFCBUILDINGSTOREY(${id()},$,${text(s.name)},$,$,${p},$,$,.ELEMENT.,${L(s.z)})`), kids: [] as string[], rooms: [] as string[] }))(local(home, place([0, 0, s.z]))));
   add(`IFCRELAGGREGATES(${id()},$,$,$,${hall},(${floors.map((f) => f.own)}))`);
   const stuff = new Map<string, string>();

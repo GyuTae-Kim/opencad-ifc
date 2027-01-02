@@ -66,6 +66,8 @@ import type { PourSet } from './pourbook';
 import type { PourSite, PoursFound } from './pourjobs';
 import type { ScafSet } from './scafbook';
 import type { ScafSite, ScafsFound } from './scafjobs';
+import type { DigSet } from './digbook';
+import type { DigsFound, DigSite } from './digjobs';
 import type { ReachSet } from './reachbook';
 import type { ReachesFound, ReachSite } from './reachjobs';
 import type { Surround } from './surround';
@@ -322,7 +324,9 @@ export class Counted {
   private casting: PourSite | null = null;
   pourSet?: PourSet | undefined;
   private scaffolding: ScafSite | null = null;
+  private digging: DigSite | null = null;
   scafSet?: ScafSet | undefined;
+  digSet?: DigSet | undefined;
   private glazing: LightSite | null = null;
   /** 틀에 든 방마다 창의 넓이의 값(125차). 없으면 이 브라우저에 기억해 둔 것이다 */
   lightSet?: LightSet | undefined;
@@ -599,6 +603,16 @@ export class Counted {
     const found = stopped() ? null : await scafsOf(site, this.scafSet ?? readScafs(), stopped, this.host.index.shift);
     return found && (await (await import('./scafdays')).staged(this.host, this, found, stopped)) ? found : null;
   }
+  /** 터파기와 되메우기(133차). 묻히는 것과 둘레는 한 번 모으고, 값만 바뀌면 다시 셈하기만 한다 */
+  async soil(stopped: () => boolean): Promise<DigSite | null> {
+    return (this.digging ??= await (await import('./digjobs')).digSite(this.host, stopped, this));
+  }
+  async digs(stopped: () => boolean): Promise<DigsFound | null> {
+    const site = await this.soil(stopped);
+    if (!site || stopped()) return null;
+    const [{ digsOf }, { readDigs }] = await Promise.all([import('./digjobs'), import('./digbook')]);
+    return stopped() ? null : digsOf(site, this.digSet ?? readDigs(), stopped);
+  }
   async flows(stopped: () => boolean): Promise<FlowsFound | null> {
     const site = await this.airway(stopped);
     if (!site || stopped()) return null;
@@ -694,11 +708,26 @@ export class Counted {
     return found;
   }
   /** 물량 내역서에 적을 것: 거푸집의 줄도 적기로 했으면 그것까지(101차) */
-  async billed(stopped: () => boolean): Promise<BillFound | null> {
+  async billed(stopped: () => boolean, soil = true): Promise<BillFound | null> {
     const own = await this.bill(stopped);
-    if (!own || !(this.moldSet ?? (await import('./moldbook')).readMolds()).bill) return own;
-    const molds = await this.molds(stopped);
-    return molds && { ...own, parts: [...own.parts, ...molds.parts] };
+    if (!own) return own;
+    const parts = [...own.parts];
+    if ((this.moldSet ?? (await import('./moldbook')).readMolds()).bill) {
+      const molds = await this.molds(stopped);
+      if (!molds) return null;
+      parts.push(...molds.parts);
+    }
+    // 흙(133차)은 부재의 것이 아니라, 부재마다 나누는 공정표와 기성에는 넣지 않는다
+    if (soil && (this.digSet ?? (await import('./digbook')).readDigs()).bill) {
+      const digs = await this.digs(stopped);
+      if (!digs) return null;
+      const { soilParts, groundText } = await import('./soilname');
+      parts.push(...soilParts(digs));
+      // 켜 두었는데 셈하지 못했으면 말없이 빠뜨리지 않는다
+      if (digs.missing.length || digs.broken || digs.short !== undefined) return { ...own, parts, dry: true };
+      if (digs.pit) return { ...own, parts, groundAt: groundText(digs, this.host.index.lengthUnit.toMetre) };
+    }
+    return parts.length > own.parts.length ? { ...own, parts } : own;
   }
   /** 배관과 덕트와 기구의 물량(94차) */
   async services(stopped: () => boolean): Promise<ServicesFound | null> {

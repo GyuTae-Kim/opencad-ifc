@@ -68,12 +68,11 @@ const areaOf = (p: readonly V3[]): number => {
   }
   return Math.hypot(...s) / 2;
 };
-/** 삼각형 하나를 이음의 선들에서 자른 조각마다 */
-function pieces(tri: readonly V3[], bits: readonly PourBit[]): V3[][] {
+/** 삼각형 하나를 이음의 선들과 단의 높이들에서 자른 조각마다 */
+function pieces(tri: readonly V3[], bits: readonly PourBit[], cuts: readonly number[]): V3[][] {
   let out: V3[][] = [[...tri]];
-  for (const { a, b } of bits) {
-    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const side = (p: V3): number => ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / l;
+  const sides = [...bits.map(({ a, b }) => ((l) => (p: V3): number => ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) / l)(Math.hypot(b[0] - a[0], b[1] - a[1]))), ...cuts.map((z) => (p: V3): number => p[2] - z)];
+  for (const side of sides) {
     out = out.flatMap((p) => {
       const s = p.map(side);
       if (!s.some((v) => v > TIE) || !s.some((v) => v < 0 - TIE)) return [p];
@@ -95,18 +94,19 @@ function pieces(tri: readonly V3[], bits: readonly PourBit[]): V3[][] {
   return out;
 }
 
-/** 선에 걸친 부재(torn)마다, 구획(rooms)마다의 거푸집 */
-export function* splitForms(site: FormSite, torn: ReadonlySet<ExpressId>, bits: readonly PourBit[], rooms: readonly Cover[]): Paced<Map<ExpressId, PourForm[]>> {
+/** 선에 걸친 부재(torn)마다, 구획(rooms)마다의 거푸집. cuts(낮은 것부터)를 주면 단마다 구획의 차례다: 단 × 구획의 수 + 구획 */
+export function* splitForms(site: FormSite, torn: ReadonlySet<ExpressId>, bits: readonly PourBit[], rooms: readonly Cover[], cuts: readonly number[] = []): Paced<Map<ExpressId, PourForm[]>> {
   const out = new Map<ExpressId, PourForm[]>();
   const about = new Map([...torn].flatMap((id) => ((i) => (i === undefined ? [] : [[i, id] as const]))(site.seat.get(id))));
   if (!about.size) return out;
+  const slots = rooms.length * (cuts.length + 1);
   /** 부재와 갈래마다: 구획마다 칠한 넓이 */
   const seen = new Map<string, Float64Array>();
   const keyOf = (i: number, f: Omit<MoldFace, 'area'>): string => `${i} ${f.face} ${f.bend} ${f.high}`;
   const paint = (body: number, of: Omit<MoldFace, 'area'>, P: number[]): void => {
     if (!about.has(body) || !counts(site, of)) return;
     const key = keyOf(body, of);
-    const own = seen.get(key) ?? seen.set(key, new Float64Array(rooms.length)).get(key)!;
+    const own = seen.get(key) ?? seen.set(key, new Float64Array(slots)).get(key)!;
     for (let o = 0; o + 8 < P.length; o += 9) {
       const tri = [0, 3, 6].map((e): V3 => [P[o + e]!, P[o + e + 1]!, P[o + e + 2]!]);
       const [u, v] = [1, 2].map((k) => tri[k]!.map((x, d) => x - tri[0]![d]!)) as [V3, V3];
@@ -119,7 +119,10 @@ export function* splitForms(site: FormSite, torn: ReadonlySet<ExpressId>, bits: 
       const [x0, y0, x1, y1] = [Math.min, Math.max].flatMap((f) => [0, 1].map((k) => f(tri[0]![k]!, tri[1]![k]!, tri[2]![k]!))) as [number, number, number, number];
       // 이음은 둘레에서 끝나므로 옆면에는 끝만 닿는다
       const near = bits.filter(({ a, b }) => Math.min(a[0], b[0]) <= x1 + 2 * INTO && Math.max(a[0], b[0]) >= x0 - 2 * INTO && Math.min(a[1], b[1]) <= y1 + 2 * INTO && Math.max(a[1], b[1]) >= y0 - 2 * INTO);
-      for (const p of pieces(tri, near)) {
+      // 밑면과 윗면은 단의 높이에 꼭 놓일 수 있다: 부재의 속으로 들어선 높이에서 본다
+      const deep = (0 - n[2] / l) * INTO;
+      const [z0, z1] = [Math.min(tri[0]![2], tri[1]![2], tri[2]![2]), Math.max(tri[0]![2], tri[1]![2], tri[2]![2])];
+      for (const p of pieces(tri, near, cuts.filter((z) => z > z0 && z < z1))) {
         const [cx, cy] = [0, 1].map((k) => p.reduce((s, q) => s + q[k]!, 0) / p.length) as [number, number];
         // 비스듬히 스치는 선을 넘어서지 않게: 들어서는 길에 선이 있으면 그 앞까지만. 면을 따라가는 선(0.1 mm 안)은 넘어서야 한다
         const k = near.reduce((m, { a, b }) => {
@@ -129,16 +132,18 @@ export function* splitForms(site: FormSite, torn: ReadonlySet<ExpressId>, bits: 
           return Math.abs(s) > SAME && s > 0 !== t > 0 ? Math.min(m, Math.abs(s) / (Math.abs(s) + Math.abs(t)) / 2) : m;
         }, 1);
         const cell = rooms.findIndex((r) => r.has(cx + dx * k, cy + dy * k));
-        if (cell >= 0) own[cell]! += areaOf(p);
+        if (cell < 0) continue;
+        const high = p.reduce((s, q) => s + q[2], 0) / p.length + deep;
+        own[cell + rooms.length * cuts.filter((z) => z <= high).length]! += areaOf(p);
       }
     }
   };
   const some = yield* gaugeMolds(site.bodies.map((b, i) => (about.has(i) ? b : { ...b, own: false })), site.rule, paint, site.bodies);
   void some;
   for (const [i, id] of about) {
-    const cells = rooms.map(noForm);
+    const cells = Array.from({ length: slots }, noForm);
     out.set(id, cells);
-    const all = [...seen].flatMap(([k, v]) => (k.startsWith(`${i} `) ? [v] : [])).reduce((m, v) => m.map((x, c) => x + v[c]!), new Float64Array(rooms.length));
+    const all = [...seen].flatMap(([k, v]) => (k.startsWith(`${i} `) ? [v] : [])).reduce((m, v) => m.map((x, c) => x + v[c]!), new Float64Array(slots));
     for (const f of site.gauges[i]!.faces) {
       if (!counts(site, f)) continue;
       const got = seen.get(keyOf(i, f));

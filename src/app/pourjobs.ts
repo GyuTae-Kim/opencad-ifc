@@ -8,6 +8,7 @@
  * - 벽과 기둥은 위층 바닥의 밑까지다: 바닥판이나 보와 겹쳐 그린 머리는 그것들의 것이다. 바닥판에 구멍을 내고 지나게 그린 기둥은 그려진 대로 기둥의 것이다
  * - 구획의 번호는 건물의 긴 쪽을 따라 왼쪽(아래)부터다. 치는 차례를 넣지 않으면 번호의 차례로 본다. 막음판은 먼저 치는 구획의 것이다
  * - 이음에서 기둥과 보의 면까지의 거리는 위에서 본 그림자 사이의 가장 가까운 거리다. 가로지르는 보는 그 수를 준다. 이음을 어디에 두어야 하는지는 말하지 않는다
+ * - 높이로 나누기(133차): 묶음에 한 번에 칠 높이를 넣으면 그 묶음의 가장 낮은 데부터 수평으로 끊어 구획마다 단을 낸다. 단을 모두 더하면 그 구획이다. 차는 단마다 따로 부르는 것으로 세고, 한 번에 칠 양은 단마다 견준다. 굳기 전의 콘크리트가 거푸집을 미는 힘(측압)은 말하지 않는다
  * - 거푸집(131차)은 거푸집 넓이표가 세는 면을 구획으로 나눈 것이다(pourforms.ts). 돌려 쓰는 한 벌은 사람이 넣은 구획들 가운데 면의 갈래마다 가장 많이 드는 넓이이고, 어느 것을 돌려 쓰는지는 앱이 정하지 않는다
  * - 일의 양: 거푸집 넓이표를 모으는 일과, 부재의 수 × 이음의 토막의 수, 선에 걸친 부재마다 곁의 부재와 구획의 수. 선에 닿지 않는 부재는 모을 때 잰 부피 그대로다
  */
@@ -24,9 +25,9 @@ import { useOf } from './moldbook';
 import { loopArea } from './beyond';
 import { Cover, loopsIn, outlineOf, segsOf, type Segs, shadowIn } from './planarea';
 import { fileOf, ownId, type Paced } from './plancut';
-import { capOf, orderOf, type PourLineRow, type PourSet, trucksOf } from './pourbook';
-import { addForm, besides, formOf, type FormSite, formSite, noForm, type PourForm, splitForms } from './pourforms';
-import { gaugeJoints, gaugePours, type PourBody } from './pourgauge';
+import { capOf, cutsFor, orderOf, type PourLineRow, type PourSet, trucksOf } from './pourbook';
+import { addForm, besides, formOf, formSum, type FormSite, formSite, noForm, type PourForm, splitForms } from './pourforms';
+import { gaugeDecks, gaugeJoints, gaugePours, type PourBody } from './pourgauge';
 import { type P2, type PourCell, type PourPlan, planPours, spotIn } from './pourplan';
 import { boxOf } from './shelf';
 import type { TreeModel } from './tree';
@@ -93,6 +94,21 @@ export interface Pour {
   stops: number;
   low: number;
   high: number;
+  /** 높이로 나눠 치는 단들(133차). 밑의 것부터이고, 콘크리트가 없는 단은 없다 */
+  lifts?: PourLift[];
+}
+export interface PourLift {
+  /** 단의 차례(1부터)와 밑과 위(장면의 높이) */
+  no: number;
+  low: number;
+  high: number;
+  volume: number;
+  order: number;
+  trucks?: number;
+  over?: number;
+  form: PourForm;
+  /** 밑의 단의 윗면에 이어 치는 넓이(m²) */
+  joint: number;
 }
 /** 이음 하나: 한 선에서 같은 두 구획의 사이 */
 export interface PourSeam {
@@ -308,7 +324,7 @@ function* solved(site: PourSite, set: PourSet, shift: ArrayLike<number>): Paced<
   found.beside = besides(site.forms, ((ids) => (body) => groupOf[seat.get(ids[body]!) ?? -1] ?? -1)(site.molds.site.ids));
   found.idle.push(...rows.filter((r) => !used.has(r)).map((r) => [r.name, r.floor, r.what].join(' | ')));
   const known = (name: string): boolean => name === '*' || names.some((n) => plain(n) === plain(name));
-  found.idle.push(...(set.lines ?? []).filter((l) => !known(l.group)).map((l) => l.group), ...(set.turns ?? []).filter((t) => !known(t.group)).map((t) => t.group));
+  found.idle.push(...(set.lines ?? []).filter((l) => !known(l.group)).map((l) => l.group), ...(set.turns ?? []).filter((t) => !known(t.group)).map((t) => t.group), ...(set.lifts ?? []).filter((t) => !known(t.group)).map((t) => t.group));
   const lost = new Set<string>();
   const days = new Map((set.days ?? []).map((d) => [plain(d.pour), d]));
   for (const [g, name] of names.entries()) {
@@ -354,15 +370,23 @@ function* solved(site: PourSite, set: PourSet, shift: ArrayLike<number>): Paced<
       const cell = rooms.findIndex((r) => r.has(...at));
       if (cell >= 0) whole[i] = cell;
     }
+    const highs = (set.lifts?.find((t) => plain(t.group) === plain(name)) ?? set.lifts?.find((t) => t.group === '*'))?.highs;
+    const cuts = highs ? cutsFor(highs, lo[2]!, lo[5]!) : [];
+    // 높이로 나누면 모두 나눠 잰다
+    if (cuts.length) whole.fill(null);
+    const levels = [lo[2]!, ...cuts, lo[5]!];
     const torn = own.filter((_, i) => whole[i] === null);
     // 겹친 자리는 앞선 것이 가지므로, 걸친 부재의 몫을 바꾸는 것은 그보다 앞선 것뿐이다
     const rest = new Map(torn.map((m) => [m, near.indexOf(m)]));
     const beside = near.filter((m, i) => rest.has(m) || torn.some((t) => i < rest.get(t)! && m.box.every((v, k) => (k < 3 ? v < t.box[k + 3]! : v > t.box[k - 3]!))));
-    const shares = torn.length ? yield* gaugePours(beside.map((m) => ({ solids: m.solids, own: inside.has(m.part) })), plan.cells) : null;
+    const shares = torn.length ? yield* gaugePours(beside.map((m) => ({ solids: m.solids, own: inside.has(m.part) })), plan.cells, cuts) : null;
     const held = new Map(torn.map((m) => [m, shares!.parts[beside.indexOf(m)]!]));
-    const forms = yield* splitForms(site.forms, new Set(torn.map((m) => m.id)), plan.bits, rooms);
+    const forms = yield* splitForms(site.forms, new Set(torn.map((m) => m.id)), plan.bits, rooms, cuts);
+    const decks = cuts.length ? yield* gaugeDecks(bodies, plan.cells, cuts) : [];
+    /** 구획 c의 몫을 단마다 더한 것 */
+    const stacked = (l: ArrayLike<number>, c: number): number => levels.slice(1).reduce((s, _, k) => s + l[c + k * plan.cells.length]!, 0);
     /** 구획 c에 든 부재의 몫(m³) */
-    const share = (m: Mass, i: number, c: number): number => (whole[i] === null ? held.get(m)![c]! * m.scale : whole[i] === c ? parts[m.part]!.volume : 0);
+    const share = (m: Mass, i: number, c: number): number => (whole[i] === null ? stacked(held.get(m)!, c) * m.scale : whole[i] === c ? parts[m.part]!.volume : 0);
     const first = found.pours.length;
     const said = set.turns?.find((t) => plain(t.group) === plain(name))?.order.filter((n) => n <= plan.cells.length) ?? [];
     const turns = [...said, ...order.map((_, i) => i + 1).filter((n) => !said.includes(n))];
@@ -371,14 +395,23 @@ function* solved(site: PourSite, set: PourSet, shift: ArrayLike<number>): Paced<
       const seats = own.flatMap((m, i) => ((volume) => (volume > 1e-7 ? [{ m, volume }] : []))(share(m, i, c)));
       const list = seats.map((x) => ({ part: parts[x.m.part]!, volume: x.volume }));
       const volume = list.reduce((s, x) => s + x.volume, 0);
-      const form = own.reduce((f, m, i) => addForm(f, whole[i] === c ? formOf(site.forms, m.id) : (whole[i] === null ? forms.get(m.id)?.[c] : undefined) ?? noForm()), noForm());
+      const form = own.reduce((f, m, i) => addForm(f, whole[i] === c ? formOf(site.forms, m.id) : whole[i] === null ? levels.slice(1).reduce((t, _, k) => addForm(t, forms.get(m.id)?.[c + k * plan.cells.length] ?? noForm()), noForm()) : noForm()), noForm());
+      const lifts = !cuts.length ? undefined : levels.slice(1).flatMap((to, k): PourLift[] => {
+        const at = c + k * plan.cells.length;
+        const volume = own.reduce((s, m) => s + held.get(m)![at]! * m.scale, 0);
+        const form = own.reduce((f, m) => addForm(f, forms.get(m.id)?.[at] ?? noForm()), noForm());
+        const [trucks, bulk] = [trucksOf(volume, set), orderOf(volume, set)];
+        return volume > 1e-7 || formSum(form) > 1e-4 ? [{ no: k + 1, low: levels[k]!, high: to, volume, order: bulk, ...(trucks === undefined ? {} : { trucks }), ...(found.cap !== undefined && bulk > found.cap * (1 + 1e-9) ? { over: bulk - found.cap } : {}), form, joint: k ? decks[k - 1]![c]! : 0 }] : [];
+      });
       const title = plan.cells.length > 1 ? `${name}-${no}` : name;
       const day = (days.get(plain(title)) ?? days.get(plain(`${name}-${no}`)))?.day;
-      const trucks = trucksOf(volume, set);
+      const trucks = lifts && set.truck !== undefined ? lifts.reduce((s, l) => s + l.trucks!, 0) : trucksOf(volume, set);
       const bulk = orderOf(volume, set);
+      // 단마다 따로 치면 한 번에 칠 양도 단마다 견준다
+      const over = lifts ? lifts.reduce((m, l) => Math.max(m, l.over ?? 0), 0) : found.cap !== undefined && bulk > found.cap * (1 + 1e-9) ? bulk - found.cap : 0;
       found.pours.push({
         name: title, group: g, no, cell: plan.cells[c]!, turn: turns.indexOf(no) + 1, ...(day ? { day } : {}), parts: list, volume, order: bulk, ...(trucks === undefined ? {} : { trucks }),
-        ...(found.cap !== undefined && bulk > found.cap * (1 + 1e-9) ? { over: bulk - found.cap } : {}), form, stops: 0, low: seats.reduce((m, x) => Math.min(m, x.m.box[2]), Infinity), high: seats.reduce((m, x) => Math.max(m, x.m.box[5]), -Infinity),
+        ...(over > 0 ? { over } : {}), form, stops: 0, ...(lifts ? { lifts } : {}), low: seats.reduce((m, x) => Math.min(m, x.m.box[2]), Infinity), high: seats.reduce((m, x) => Math.max(m, x.m.box[5]), -Infinity),
       });
     }
     // ───────── 이음 ─────────

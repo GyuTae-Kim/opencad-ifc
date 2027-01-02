@@ -15,8 +15,8 @@ import { amountOf, sumOf, wasted, type Cash } from './money';
 
 export const MEASURES = ['volume', 'area', 'length', 'weight', 'count'] as const;
 export type Measure = (typeof MEASURES)[number];
-/** mold는 거푸집(101차 — moldjobs.ts): stuff가 갈래의 글(moldname.ts)이다 */
-export type Group = 'stuff' | 'mold' | 'finish' | 'joinery' | ServiceKind;
+/** mold는 거푸집(101차 — moldjobs.ts): stuff가 갈래의 글(moldname.ts)이다. soil은 흙(133차 — soilname.ts) */
+export type Group = 'stuff' | 'mold' | 'soil' | 'finish' | 'joinery' | ServiceKind;
 /** 단면 하나의 꼴과 크기(m) */
 export interface RunSize {
   form: RunForm;
@@ -152,7 +152,7 @@ export const unitsOf = ({ area, volume }: Pick<BillFound, 'area' | 'volume'>, to
   weight: { symbol: 'kg', toSI: 1 },
   count: { symbol: '', toSI: 1 },
 });
-const GROUPS: readonly Group[] = ['stuff', 'mold', 'finish', 'joinery', 'pipe', 'duct', 'carrier', 'cable', 'flow', 'cover', 'fitting', 'device'];
+const GROUPS: readonly Group[] = ['stuff', 'mold', 'soil', 'finish', 'joinery', 'pipe', 'duct', 'carrier', 'cable', 'flow', 'cover', 'fitting', 'device'];
 /** 설비는 길이를 먼저 적는다 */
 const RUNS: readonly Measure[] = ['length', 'area', 'count'];
 const natural = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
