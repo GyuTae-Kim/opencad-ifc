@@ -455,6 +455,13 @@ function* moved({ wheel, space }: MoveSite, set: MoveSet, picks: MovePicks, room
       break;
     }
   }
+  // 한계의 바로 곁에서는 먼 좌표의 반올림으로 나가는 줄은 알아도 길을 적지 못해 여유가 비었다(134차): 조금 덜 두고 그 길을 찾는다. 된다는 것은 이미 보았다
+  if (best && state === 'out' && !best.got.seen.route) for (const less of [1e-3, 5e-3, 1e-2]) {
+    const got = less < gap ? yield* led({ ...best.ask, by: gap - less, ask: 'way' }) : null;
+    if (got?.seen.state !== 'yes' || !got.seen.route) continue;
+    best = { ask: best.ask, got };
+    break;
+  }
   if (best?.got.seen.route) {
     const { ask: { size, laid }, got: { seen } } = best;
     const own: MoveRow = { ...blank, size, ...(laid ? { laid } : {}), state, floors: best.got.solved.floors, ...(yield* along(seen.route!, size, laid)) };

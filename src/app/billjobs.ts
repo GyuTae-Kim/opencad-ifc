@@ -58,6 +58,10 @@ export interface BillFound {
   dry?: true;
   /** 흙의 줄을 셈한 지금 땅의 높이(글): 넣은 값은 다른 파일에서도 남아 있다 */
   groundAt?: string;
+  /** 지금 땅이 점이나 지형이다(134차) */
+  landed?: true;
+  /** 땅고르기의 줄을 넣지 않은 까닭(134차) */
+  soilSaid?: string;
   /** 처음 연 파일의 화폐(IfcMonetaryUnit — 99차). 고르는 칸에서 권하기만 한다 */
   currency?: string;
   area: { symbol: string; toSI: number };

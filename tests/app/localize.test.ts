@@ -305,7 +305,7 @@ describe('path names typed in the screen language (16차)', () => {
     dispose = await installLocalization(root);
     await expect(app.openFile(new Blob([layeredIfc()]), 'l.ifc')).resolves.toBe(true);
     (root.querySelector('[aria-label="Colour by property"]') as HTMLButtonElement).click();
-    await tick();
+    await until(() => document.querySelector('dialog'));
     const dlg = document.querySelector('dialog')!;
     const sel = dlg.querySelector('select')!;
     sel.value = 'custom';

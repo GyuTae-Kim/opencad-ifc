@@ -3,14 +3,18 @@
  *
  * - 넣지 않은 값이 있으면 구덩이를 셈하지 않고 무엇이 비었는지 말한다. 켜가 구덩이의 바닥까지 닿지 않아도 셈하지 않는다
  * - 구덩이의 평면을 창에 그려 넣은 값이 어떻게 보이는지 바로 본다. 누르는 것은 없다
+ * - 지금 땅은 높이 하나나 점들이나 모형의 지형이고, 계획 땅을 넣으면 땅고르기도 낸다(134차). 구덩이와 땅고르기는 한쪽만 셈할 수 있어도 그것을 보이고, 다른 쪽이 왜 없는지 말한다
  */
 import type { ExpressId, ModelIndexData } from '../contracts';
 import type { NewIssue } from './bcfview';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import type { Counted } from './cutjobs';
-import { cutRows, cutText, DIG_MUST, DIG_RANGE, type DigBad, type DigNumber, type DigSet, keepDigs, type Misread, readDigs, soilRows, soilText } from './digbook';
+import { cutRows, cutText, DIG_MUST, DIG_RANGE, type DigBad, type DigNumber, type DigSet, GRADE_MUST, grading, keepDigs, type Misread, plotRows, plotText, readDigs, slopeIn, soilRows, soilText, spotRows, spotText, zoneRows, zoneText } from './digbook';
 import type { DigClash, DigsFound } from './digjobs';
 import { DIG_WORDS, DigBoard } from './digsheet';
+import type { GradeFound } from './gradejobs';
+import { gradeIn, signed } from './gradesheet';
+import type { LandBad } from './landjobs';
 import { data, h } from './dom';
 import { fmtCount, fmtNum, readNumber } from './format';
 import { placeBoard } from './joinerydlg';
@@ -27,19 +31,44 @@ import './pourpad.css';
 const MUTE = '해석 기능이 멈춰 땅에 묻히는 것을 묻지 못했습니다. 토량을 셈할 수 없습니다.';
 const NONE = '넣은 땅의 높이보다 밑에 있는 기초나 벽이나 바닥이 없습니다. 땅의 높이를 확인해 주세요.';
 const BROKEN = '도형을 셈하지 못해 토량을 내지 못했습니다. 작업 폭이나 켜의 두께를 조금 바꿔 다시 해 보세요.';
-const BAD_WORDS: Readonly<Record<DigBad, string>> = { cells: '칸의 수가 맞지 않습니다', name: '흙의 이름을 넣어 주세요', number: '수를 확인해 주세요', deep: '두께는 맨 밑의 켜만 비울 수 있습니다' };
+/** 지금 땅을 얻지 못한 까닭 */
+const LOST_WORDS: Readonly<Record<LandBad, string>> = { line: '넣은 점들이 모두 한 줄에 놓여 땅의 면을 만들 수 없습니다.', twice: '같은 자리에 높이가 다른 점이 있어 땅의 높이를 알 수 없습니다.', none: '「지형으로 볼 것」에 맞는 것이 모형에 없습니다.', steep: '지형으로 고른 것에 위에서 보이는 면이 없어 땅으로 볼 수 없습니다.' };
+const SWAPPED = '넣은 점들이 건물에서 떨어져 있습니다. X와 Y를 서로 바꾸면 건물을 덮습니다. 측량의 좌표는 X가 북쪽이라 파일의 Y에 넣어야 합니다.';
+const BAD_WORDS: Readonly<Record<DigBad, string>> = { cells: '칸의 수가 맞지 않습니다', name: '흙의 이름을 넣어 주세요', number: '수를 확인해 주세요', deep: '두께는 맨 밑의 켜만 비울 수 있습니다', twice: '앞의 줄과 겹칩니다', few: '점이 셋보다 적습니다', cross: '둘레가 저를 가로지릅니다' };
 
+/** 땅고르기에서 할 말들 */
+function gradeTell(board: DigBoard, g: GradeFound): string[] {
+  const { unit, found } = board;
+  const u = uiText;
+  const at = (s: GradeFound['deepest'], sign: 1 | -1): string => (s ? signed(sign * s.by, unit.m) : '0');
+  const partly = g.blind.area > 0 || g.blind.long > 0;
+  return [
+    ...(g.blind.area ? [`${u('땅의 높이를 모르는 데가 있어 그 몫은 세지 않았습니다. 적은 값은 온 것이 아닙니다:')} ${board.area(g.blind.area)} ${unit.long}²`] : []),
+    ...(g.blind.long ? [`${u('비탈이 땅의 높이를 아는 데의 끝에 닿아 그 밖은 세지 않았습니다. 적은 값은 온 것이 아닙니다. 닿은 길이:')} ${board.long(g.blind.long)} ${unit.long}`] : []),
+    ...(g.over?.over ? [`${u('땅고르기의 비탈이 대지의 경계를 넘습니다:')} ${board.clashTold(g.over)}`] : []),
+    `${u('땅고르기')}: ${u('깎는 흙')} ${board.cube(g.cut)} · ${u('돋우는 흙')} ${board.cube(g.fill)} · ${u('걷어 내는 겉흙')} ${board.cube(g.strip)} ${unit.cube}. ${u('깎기와 돋우기를 서로 지우지 않은 것입니다.')}`,
+    `${u('계획 땅과 지금 땅의 높이 차')}: ${at(g.deepest, -1)} ~ ${at(g.highest, 1)} ${unit.long}`,
+    ...(partly ? [] : g.spare === undefined ? ['다짐을 넣지 않아 땅고르기에서 남는 흙은 셈하지 않았습니다.'] : [`${u(g.spare < 0 ? '땅고르기에 모자라서 들여올 흙' : '땅고르기에서 내갈 흙')} ${board.cube(g.haul ?? Math.abs(g.spare))} ${unit.cube}${g.haul === undefined ? ` (${u('제자리의 부피')})` : ''}${g.trucks === undefined ? '' : ` · ${u(`덤프트럭 ${fmtCount(g.trucks)}대`)}`}. ${u('걷은 겉흙은 넣지 않았습니다.')}`]),
+    ...(found.pit ? [g.pit > 0.05 ? `${u('땅고르기와 구덩이는 저마다 지금 땅에서 셌습니다. 겹친 데의 흙은 두 쪽에 다 들어 있으니 그대로 더하지 마세요. 먼저 고르고 파는지 파고 고르는지의 차례는 아직 넣지 못합니다. 겹친 넓이:')} ${board.area(g.pit)} ${unit.long}²` : u('땅고르기와 구덩이는 저마다 지금 땅에서 셌고, 서로 겹치지 않습니다.')] : []),
+    '계획 땅은 구역마다 높이 하나입니다. 기운 계획 땅은 아직 셈하지 않습니다.',
+  ];
+}
 /** 셈한 뒤에 할 말들 */
 export function digTell(board: DigBoard): string[] {
-  const { found, unit } = board;
+  const { found, unit, grade } = board;
   const n = fmtCount;
   const over = found.clashes.filter((c) => c.over);
+  const land = [...(found.earth?.swapped ? [SWAPPED] : []), ...board.earthNotes(true)];
+  const own = grade ? gradeTell(board, grade) : [];
+  if (!found.pit) return [...own, ...land];
   return [
     ...over.filter((c) => c.kind === 'plot').map((c) => `${uiText('구덩이의 윗가가 대지의 경계를 넘습니다:')} ${board.clashTold(c)}`),
     ...((l) => (l.length ? [`${uiText('건드리지 않을 것에 구덩이가 걸립니다:')} ${l.slice(0, 4).map((c) => `${board.clashName(c)} ${board.clashTold(c)}`).join(' · ')}${l.length > 4 ? ` · ${uiText(`그 밖에 ${n(l.length - 4)}개`)}` : ''}`] : []))(over.filter((c) => c.kind === 'near')),
     `${uiText('되메울 부피')} ${board.cube(found.fill)} ${unit.cube}${found.spare === undefined ? '' : ` · ${board.haulTold()}`}`,
     ...(found.need === undefined ? ['다짐을 넣지 않아 내갈 흙은 셈하지 않았습니다.'] : found.haul === undefined ? ['부풀음을 넣지 않아 차로 나를 양은 셈하지 않았습니다.'] : found.trucks === undefined ? ['덤프트럭 한 대의 양을 넣지 않아 트럭의 수는 셈하지 않았습니다.'] : []),
-    '땅의 높이는 하나로 보았습니다. 비탈진 땅은 아직 셈하지 않습니다.',
+    ...own, ...land,
+    ...(found.float.area > 0.05 ? [`${uiText('밑이 지금 땅보다 높이 떠 있어 돋우어야 하는 데:')} ${board.area(found.float.area)} ${unit.long}² · ${uiText('가장 많이 뜬 높이')} ${board.long(found.float.most)} ${unit.long}`] : []),
+    ...(found.outside ? [`땅의 높이를 모르는 데에만 서 있어 세지 않은 것이 ${n(found.outside)}개 있습니다.`] : []),
     ...(found.bare > 0.05 ? [`${uiText('벽이 두르지만 밑에 바닥이 그려지지 않아 흙을 되메우는 것으로 본 데:')} ${board.area(found.bare)} ${unit.long}²`] : []),
     ...(found.open > 0.05 ? [`${uiText('벽으로 둘러싸이지 않아 위에 흙을 덮는 것으로 본 바닥판:')} ${board.area(found.open)} ${unit.long}². ${uiText('경사로나 선큰처럼 비워 둘 데면 「위를 메우지 않을 바닥」에 넣으세요.')}`] : []),
     ...(found.beds ? [`이름이 버림이나 잡석으로 보이는 것이 모형에 ${n(found.beds)}개 있습니다. 두 번 세지 않는지 확인해 주세요.`] : []),
@@ -55,16 +84,38 @@ type Digs = BoardMade & { board: DigBoard };
 export function digsMade(found: DigsFound | null, index: Pick<ModelIndexData, 'lengthUnit' | 'shift'>): Digs | { why: string } {
   if (!found) return { why: MUTE };
   const unit = pourUnit(index.lengthUnit.toMetre);
-  if (found.missing.length) return { why: `${uiText('넣지 않은 값이 있어 셈하지 않았습니다:')} ${found.missing.map((k) => uiText(DIG_WORDS[k])).join(' · ')}` };
-  if (found.broken) return { why: BROKEN };
-  if (found.short !== undefined) return { why: `${uiText('흙의 켜가 구덩이의 바닥까지 닿지 않아 셈하지 않았습니다. 모자란 깊이:')} ${fmtNum(Math.ceil((found.short / unit.m) * 100 - 0.01) / 100)} ${unit.long}` };
+  if (found.lost) return { why: LOST_WORDS[found.lost] };
+  const u = uiText;
+  const cm = (v: number): string => `${fmtNum(Math.ceil((v / unit.m) * 100 - 0.01) / 100)} ${unit.long}`;
+  const sq = (v: number): string => `${fmtNum(Number((v / unit.m ** 2).toFixed(2)))} ${unit.long}²`;
+  const lack = (head: string, keys: DigsFound['missing']): string => `${u(head)} ${keys.map((k) => u(DIG_WORDS[k])).join(' · ')}`;
   const board = new DigBoard(found, index.lengthUnit);
-  if (!found.pit) return { why: [uiText(NONE), ...(found.lowest === undefined ? [] : [`${uiText('모형에서 가장 낮은 밑의 높이:')} ${board.high(found.lowest)} ${unit.long}`])].join(' ') };
   board.shift = [index.shift[0]!, index.shift[1]!, index.shift[2] ?? 0];
+  const { blind, outside } = found;
+  /** 구덩이를 셈하지 못한 까닭 */
+  const shut = found.pit ? null
+    : found.missing.length ? lack(found.grade ? '구덩이는 넣지 않은 값이 있어 셈하지 않았습니다:' : '넣지 않은 값이 있어 셈하지 않았습니다:', found.missing)
+    : found.broken ? u(BROKEN)
+    : found.short !== undefined ? `${u('흙의 켜가 구덩이의 바닥까지 닿지 않아 셈하지 않았습니다. 모자란 깊이:')} ${cm(found.short)}`
+    : blind?.area ? `${u('기초의 밑에 땅의 높이를 모르는 데가 있어 구덩이를 셈하지 않았습니다. 점을 더 넣거나 지형의 구멍을 메워 주세요. 모르는 넓이:')} ${sq(blind.area)}`
+    : blind ? `${u('구덩이가 땅의 높이를 아는 데의 끝에 닿아 셈하지 않았습니다. 둘레에 점을 더 넣거나 더 넓은 지형을 고르세요. 닿은 길이:')} ${cm(blind.long)}`
+    : [u(NONE), ...(found.lowest === undefined ? [] : [`${u('모형에서 가장 낮은 밑의 높이:')} ${board.high(found.lowest)} ${unit.long}`]), ...(outside ? [u(`땅의 높이를 모르는 데에만 서 있어 세지 않은 것이 ${fmtCount(outside)}개 있습니다.`)] : []), ...(found.float.area > 0.05 ? [`${u('밑이 지금 땅보다 높이 떠 있어 돋우어야 하는 데:')} ${sq(found.float.area)} · ${u('가장 많이 뜬 높이')} ${cm(found.float.most)}`] : [])].join(' ');
+  const { grade: g } = found;
+  const graded = gradeIn(g);
+  /** 구역이 땅을 아는 데에 하나도 들지 않으면 셈한 것이 없다 */
+  const lost = !!graded && graded.blind.area > 0.999 * graded.zones.reduce((s, z) => s + z.area, 0);
+  const flat = !g || (graded && !lost) ? null
+    : lost ? u('계획 땅의 구역이 땅의 높이를 아는 데에 들지 않아 땅고르기를 셈하지 않았습니다. 구역의 좌표를 확인해 주세요.')
+    : g.missing.length ? lack('땅고르기는 넣지 않은 값이 있어 셈하지 않았습니다:', g.missing)
+    : g.lap ? `${u('계획 땅의 구역이 서로 겹쳐 땅고르기를 셈하지 않았습니다:')} ${g.lap.names.join(' · ')} ${sq(g.lap.area)}`
+    : g.none !== undefined ? `${u('둘레를 적지 않은 구역에 남는 데가 없어 땅고르기를 셈하지 않았습니다:')} ${g.none}`
+    : u('도형을 셈하지 못해 땅고르기를 내지 못했습니다. 구역의 점을 조금 옮겨 다시 해 보세요.');
+  const swap = found.earth?.swapped ? [u(SWAPPED)] : [];
+  if (shut && (flat || !graded)) return { why: [...swap, shut, ...(flat ? [flat] : [])].join(' ') };
   const feet = Sheet.feet(index.lengthUnit.toMetre);
   return {
-    board, pen: LOSS_PEN, count: `파내는 흙은 ${board.cube(found.dig)} ${unit.cube}이고, 가장 깊은 바닥은 땅에서 ${board.long(found.ground - found.deepest)} ${unit.long} 밑입니다.`,
-    notes: digTell(board), place: (type, ask) => placeBoard(board, type, ask, feet, feet ? [96, 384, 192] : [100, 500, 200]),
+    board, pen: LOSS_PEN, count: shut ? `깎는 흙은 ${board.cube(graded!.cut)} ${unit.cube}이고, 돋우는 흙은 ${board.cube(graded!.fill)} ${unit.cube}입니다.` : `파내는 흙은 ${board.cube(found.dig)} ${unit.cube}이고, 가장 깊은 바닥은 땅에서 ${board.long(found.deep ?? found.ground - found.deepest)} ${unit.long} 밑입니다.`,
+    notes: [...(shut ? [shut] : []), ...(flat ? [flat] : []), ...digTell(board)], place: (type, ask) => placeBoard(board, type, ask, feet, feet ? [96, 384, 192] : [100, 500, 200]),
   };
 }
 /** 도면 묶음에 넣을 표 */
@@ -74,10 +125,11 @@ export const digBound = async (counted: Counted, index: Pick<ModelIndexData, 'le
 export function digIssues(board: DigBoard, guids: ReadonlyMap<ExpressId, string>): NewIssue[] {
   const { shift, found } = board;
   const u = uiText;
-  return found.clashes.filter((c) => c.over && c.spot.length).map((c: DigClash): NewIssue => {
+  const grade = board.grade?.over;
+  return [...found.clashes, ...(grade ? [grade] : [])].filter((c) => c.over && c.spot.length).map((c: DigClash): NewIssue => {
     const guid = c.id === undefined ? '' : (guids.get(c.id) ?? '');
     const [x0, y0, x1, y1] = boxOf(c.spot);
-    return { title: [u('터파기'), u(c.kind === 'plot' ? '대지의 경계를 넘음' : '이웃한 것에 걸림'), c.kind === 'plot' ? '' : c.name].filter(Boolean).join(' · '), description: [board.clashTold(c), `${u('걸린 넓이')} ${board.area(c.area)} ${board.unit.long}²`, guid ? `GlobalId ${guid}` : ''].filter(Boolean).join('\n'), guid, box: [x0, y0, found.deepest, x1, y1, found.ground + 0.5].map((v, k) => v + shift[k % 3]!), image: null };
+    return { title: [u(c === grade ? '땅고르기' : '터파기'), u(c.kind === 'plot' ? '대지의 경계를 넘음' : '이웃한 것에 걸림'), c.kind === 'plot' ? '' : c.name].filter(Boolean).join(' · '), description: [board.clashTold(c), `${u('걸린 넓이')} ${board.area(c.area)} ${board.unit.long}²`, guid ? `GlobalId ${guid}` : ''].filter(Boolean).join('\n'), guid, box: [x0, y0, found.deepest, x1, y1, found.ground + 0.5].map((v, k) => v + shift[k % 3]!), image: null };
   });
 }
 
@@ -86,6 +138,12 @@ const svg = (tag: string, attrs: Record<string, string | number>): SVGElement =>
   const el = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
   return el;
+};
+/** 빗금의 무늬: 색을 가르지 못해도 빗금의 쪽과 촘촘함으로 안다 */
+const hatched = (id: string, size: number, turn: number, width: number): SVGElement => {
+  const p = svg('pattern', { id: `${id}-hatch`, width: size.toFixed(3), height: size.toFixed(3), patternUnits: 'userSpaceOnUse', patternTransform: `rotate(${turn})` });
+  p.append(svg('path', { d: `M0 0V${size.toFixed(3)}`, class: `${id}-line`, 'stroke-width': width.toFixed(3) }));
+  return p;
 };
 interface Tools {
   solve(set: DigSet): void;
@@ -134,13 +192,16 @@ class DigDesk {
       });
       return h('label', { class: 'field tall' }, h('span', { translate: 'no' }, label), box);
     };
-    const word = (label: string, key: 'skip' | 'keep' | 'clear', hint: string): HTMLElement => this.text(label, set[key] ?? '', (v) => {
+    const word = (label: string, key: 'terrain' | 'skip' | 'keep' | 'clear', hint: string): HTMLElement => this.text(label, set[key] ?? '', (v) => {
       if (v) set[key] = v;
       else delete set[key];
       return '';
     }, u(hint));
     const soils = area(`${u('흙의 켜')} (${long})`, 'dig-soils', 3, soilText(set.soils, m), feet ? `${u('매립토')} | 5 | 1:1\n${u('점토')} | 10 | 1:0.5\n${u('풍화암')} | - | 1:0.3` : `${u('매립토')} | 1.5 | 1:1\n${u('점토')} | 3 | 1:0.5\n${u('풍화암')} | - | 1:0.3`, (s) => soilRows(s, m), (l) => void (l.length ? (set.soils = l) : delete set.soils));
     const cuts = area(`${u('단면을 자를 선')} (${long})`, 'dig-cuts', 2, cutText(set.cuts, m), feet ? '0 | 15 | 80 | 15' : '0 | 4.5 | 24 | 4.5', (s) => cutRows(s, m), (l) => void (l.length ? (set.cuts = l) : delete set.cuts));
+    const spots = area(`${u('지금 땅의 점')} (${long})`, 'dig-spots', 3, spotText(set.spots, m), feet ? '0 | 0 | 100.5\n80 | 0 | 102\n80 | 60 | 103.5' : '0 | 0 | 30.5\n24 | 0 | 31\n24 | 18 | 31.6', (s) => spotRows(s, m), (l) => void (l.length ? (set.spots = l) : delete set.spots));
+    const zones = area(`${u('계획 땅의 구역')} (${long})`, 'dig-zones', 3, zoneText(set.zones, m), feet ? `${u('마당')} | 101\n${u('주차장')} | 100 | 0 | 0 | 40 | 0 | 40 | 30 | 0 | 30` : `${u('마당')} | 31\n${u('주차장')} | 30.5 | 0 | 0 | 12 | 0 | 12 | 9 | 0 | 9`, (s) => zoneRows(s, m), (l) => void (l.length ? (set.zones = l) : delete set.zones));
+    const plot = area(`${u('대지의 둘레')} (${long})`, 'dig-plot', 3, plotText(set.plot, m), feet ? '0 | 0\n80 | 0\n80 | 60\n0 | 60' : '0 | 0\n24 | 0\n24 | 18\n0 | 18', (s) => plotRows(s, m), (l) => void (l.length ? (set.plot = l) : delete set.plot));
     const bill = h('input', { type: 'checkbox' });
     bill.checked = !!set.bill;
     bill.addEventListener('change', () => {
@@ -148,18 +209,26 @@ class DigDesk {
       else delete set.bill;
       this.keep();
     });
-    this.view.setAttribute('aria-label', u('구덩이의 평면'));
+    this.view.setAttribute('aria-label', u('구덩이와 땅고르기의 평면'));
     this.view.style.cursor = 'auto';
-    this.list = h('details', { class: 'groups', open: '' }, h('summary', {}, '구덩이의 평면'), h('p', { class: 'hint' }, '굵은 선은 지금 땅에서의 윗가, 가는 선은 바닥가, 점선은 대지의 경계입니다. 붉은 굵은 선으로 두른 데는 경계를 넘거나 이웃한 것에 걸리는 데입니다.'), this.view,
+    this.list = h('details', { class: 'groups', open: '' }, h('summary', {}, '구덩이와 땅고르기의 평면'), h('p', { class: 'hint' }, '굵은 선은 지금 땅에서의 윗가, 가는 선은 바닥가, 점선은 대지의 경계입니다. 붉은 굵은 선으로 두른 데는 경계를 넘거나 이웃한 것에 걸리는 데입니다. 땅고르기에서 빗금이 진한 데는 깎는 데, 옅은 데는 돋우는 데입니다.'), this.view,
       h('div', { class: 'acts' }, ...(to.show ? [button('모형에서 보기', () => to.show!())] : []), ...(to.issue ? [send] : [])));
     const live = (on: unknown): { open?: string } => (on ? { open: '' } : {});
     this.el.append(
-      h('details', { class: 'groups', open: '' }, h('summary', {}, '땅과 구덩이'),
-        h('p', { class: 'hint' }, '앱은 이 값들을 정하지 않습니다. 비어 있으면 셈하지 않습니다. 땅의 높이는 층의 높이와 같은 기준이고 하나만 넣습니다(모형에 그려진 지형은 아직 쓰지 않습니다). 버림이나 잡석이 없으면 0을 넣으세요.'),
-        h('div', { class: 'mold-list' }, ...DIG_MUST.map((k) => this.field(k)), this.field('ext'))),
+      h('details', { class: 'groups', open: '' }, h('summary', {}, '지금 땅'),
+        h('p', { class: 'hint', id: 'dig-spots' }, '높이 하나나, 모형의 지형이나, 점들로 넣습니다. 점이 있으면 점을, 없고 지형으로 볼 것을 적었으면 지형을 씁니다. 높이는 모두 층의 높이와 같은 기준입니다. 점은 한 줄에 「X | Y | 높이」(파일의 좌표)이고, 측량한 목록을 그대로 붙여도 됩니다. 점들은 세모로 이어 그 면을 땅으로 보고, 점들 밖은 셈하지 않습니다.'),
+        h('div', { class: 'mold-list' }, this.field('ground'), word('지형으로 볼 것(모형의 이름이나 클래스)', 'terrain', '지형, IfcSite')), spots),
+      h('details', { class: 'groups', open: '' }, h('summary', {}, '구덩이'),
+        h('p', { class: 'hint' }, '앱은 이 값들을 정하지 않습니다. 비어 있으면 셈하지 않습니다. 버림이나 잡석이 없으면 0을 넣으세요.'),
+        h('div', { class: 'mold-list' }, ...DIG_MUST.filter((k) => k !== 'ground').map((k) => this.field(k)), this.field('ext'))),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '흙의 켜와 비탈'),
-        h('p', { class: 'hint', id: 'dig-soils' }, '지금 땅에서부터 한 줄에 「흙의 이름 | 두께 | 비탈」을 넣으세요. 비탈은 세로 1에 가로로 벌어지는 만큼입니다(1:0.5). 곧게 파는 켜는 0을 넣으세요. 맨 밑의 켜만 두께를 -로 비울 수 있습니다. 그 비탈로 무너지지 않는지는 앱이 말하지 않습니다.'), soils,
+        h('p', { class: 'hint', id: 'dig-soils' }, '지금 땅에서부터 한 줄에 「흙의 이름 | 두께 | 비탈」을 넣으세요. 기운 땅이면 어디서나 그 자리의 땅에서부터 잰 두께입니다. 비탈은 세로 1에 가로로 벌어지는 만큼입니다(1:0.5). 곧게 파는 켜는 0을 넣으세요. 맨 밑의 켜만 두께를 -로 비울 수 있습니다. 그 비탈로 무너지지 않는지는 앱이 말하지 않습니다.'), soils,
         h('div', { class: 'mold-list' }, this.field('neck'))),
+      h('details', { class: 'groups', ...live(grading(set)) }, h('summary', {}, '땅고르기'),
+        h('p', { class: 'hint', id: 'dig-zones' }, '다 고른 뒤의 땅을 한 줄에 구역 하나씩 「구역의 이름 | 높이 | X | Y | X | Y | X | Y …」(파일의 좌표)로 넣으세요. 구역마다 높이 하나입니다. 점을 적지 않은 구역은 대지의 둘레에서 다른 구역을 뺀 나머지입니다.'), zones,
+        h('p', { class: 'hint', id: 'dig-plot' }, '대지의 둘레는 한 줄에 점 하나씩 「X | Y」로 도는 차례대로 넣습니다. 비우면 모형의 대지(IfcSite)의 바깥 가를 봅니다.'), plot,
+        h('p', { class: 'hint' }, '비탈은 세로 1에 가로로 벌어지는 만큼입니다(1:1.5). 옹벽처럼 곧게 세우면 0, 겉흙을 걷지 않으면 0을 넣으세요. 비어 있으면 땅고르기를 셈하지 않습니다. 깎기와 돋우기는 서로 지우지 않고 따로 냅니다.'),
+        h('div', { class: 'mold-list' }, ...GRADE_MUST.map((k) => this.field(k)), this.field('grid'))),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '내갈 흙과 차'),
         h('p', { class: 'hint' }, '비우면 그것이 드는 값만 내지 않습니다. 부풀음은 1보다 큰 수(1.25), 다짐은 대개 1보다 작은 수(0.9)입니다. 부풀음은 차에 실어 나르는 흙에만 곱합니다.'),
         h('div', { class: 'mold-list' }, this.field('swell'), this.field('pack'), this.field('truck')), h('label', { class: 'inline' }, bill, h('span', {}, '물량 내역서에도 적기'))),
@@ -208,10 +277,12 @@ class DigDesk {
   /** 수 하나 */
   private field(key: DigNumber): HTMLElement {
     const { set, unit } = this;
-    const [k, tail] = key === 'truck' ? [unit.m3, unit.cube] : key === 'swell' || key === 'pack' ? [1, ''] : [unit.m, unit.long];
-    const must = key === 'ext' || (DIG_MUST as readonly string[]).includes(key);
+    const lean = key === 'shave' || key === 'bank';
+    const [k, tail] = key === 'truck' ? [unit.m3, unit.cube] : key === 'swell' || key === 'pack' || lean ? [1, ''] : [unit.m, unit.long];
+    const must = key === 'ext' || ([...DIG_MUST, ...GRADE_MUST] as readonly string[]).includes(key);
     return this.text(key === 'ground' ? '지금 땅의 높이(층의 높이와 같은 기준)' : DIG_WORDS[key], set[key] === undefined ? '' : String(Number((set[key]! / k).toFixed(4))), (v) => {
-      const { v: got, note } = v ? readNumber(v, tail) : { v: undefined, note: '' };
+      // 비탈은 「1:1.5」로도 적는다
+      const { v: got, note } = v ? (lean && /[:\uff1a]/.test(v) ? ((s) => (Number.isNaN(s) ? { v: undefined, note: undefined } : { v: s, note: '' }))(slopeIn(v)) : readNumber(v, tail)) : { v: undefined, note: '' };
       if (v && got === undefined) return uiText(note ?? '수로 넣어 주세요');
       const [lo, hi] = DIG_RANGE[key];
       if (got !== undefined && !(got * k >= lo - 1e-9 && got * k <= hi + 1e-9)) return uiText(`${fmtNum(Number((lo / k).toPrecision(4)))} 이상이고 ${fmtNum(Number((hi / k).toPrecision(4)))} 이하여야 합니다`);
@@ -223,19 +294,26 @@ class DigDesk {
   show(board: DigBoard | null): void {
     this.list.hidden = !board;
     if (!board) return;
-    const { found } = board;
-    const own = boxOf([...found.top, ...found.clashes.filter((c) => c.over).flatMap((c) => c.spot)]);
+    const { found, grade: g } = board;
+    const hits = [...found.clashes, ...(g?.over ? [g.over] : [])].filter((c) => c.over);
+    const own = boxOf([...found.top, ...(g ? [...g.edge, ...g.zones.flatMap((z) => z.rim)] : []), ...hits.flatMap((c) => c.spot)]);
     const pad = 0.08 * Math.max(own[2] - own[0], own[3] - own[1], 1);
     const [x0, y1, w, high] = [own[0] - pad, own[3] + pad, own[2] - own[0] + 2 * pad, own[3] - own[1] + 2 * pad];
     const t = Math.max(w, high) / 100;
     const path = (segs: Segs): string => loopsIn(segs).map((l) => `M${Array.from({ length: l.length / 2 }, (_, i) => `${(l[i * 2]! - x0).toFixed(3)} ${(y1 - l[i * 2 + 1]!).toFixed(3)}`).join('L')}Z`).join('');
     this.view.setAttribute('viewBox', `0 0 ${w.toFixed(3)} ${high.toFixed(3)}`);
     this.view.style.aspectRatio = `${Math.max(0.6, Math.min(2.4, w / high)).toFixed(3)}`;
+    const mesh = board.meshLines();
+    const { plot } = found;
+    const names = (g?.zones ?? []).map((z) => ((b) => ((t) => ((t.textContent = `${z.name} ${board.high(z.z)}`), t))(svg('text', { x: ((b[0] + b[2]) / 2 - x0).toFixed(3), y: (y1 - (b[1] + b[3]) / 2).toFixed(3), 'font-size': (3.4 * t).toFixed(3), 'text-anchor': 'middle', translate: 'no' })))(boxOf(z.rim)));
     this.view.replaceChildren(
+      ...(g ? [hatched('dig-cut', 1.6 * t, 45, 0.5 * t), hatched('dig-fill', 2.6 * t, -45, 0.22 * t), svg('path', { d: path(g.cutIn), class: 'dig-cut' }), svg('path', { d: path(g.fillIn), class: 'dig-fill' })] : []),
+      ...(mesh.length ? [svg('path', { d: Array.from({ length: mesh.length / 4 }, (_, i) => `M${(mesh[i * 4]! - x0).toFixed(3)} ${(y1 - mesh[i * 4 + 1]!).toFixed(3)}L${(mesh[i * 4 + 2]! - x0).toFixed(3)} ${(y1 - mesh[i * 4 + 3]!).toFixed(3)}`).join(''), class: 'dig-mesh', 'stroke-width': 0.15 * t })] : []),
+      ...(g ? [...g.zones.map((z) => svg('path', { d: path(z.rim), class: 'dig-zone', 'stroke-width': 0.5 * t })), svg('path', { d: path(g.edge), class: 'dig-edge', 'stroke-width': 0.3 * t })] : []),
       ...found.floors.map((f) => svg('path', { d: path(f.rim), class: 'rim', 'stroke-width': 0.25 * t })),
-      ...(found.site.plot.length ? [svg('path', { d: path(found.site.plot), class: 'seam', 'stroke-width': 0.5 * t })] : []),
-      ...found.clashes.filter((c) => c.over).map((c) => svg('path', { d: path(c.spot), class: 'new', 'stroke-width': 0.9 * t })),
-      svg('path', { d: path(found.top), class: 'scaf', 'stroke-width': 0.7 * t }),
+      ...(plot.length ? [svg('path', { d: path(plot), class: 'seam', 'stroke-width': 0.5 * t })] : []),
+      ...hits.map((c) => svg('path', { d: path(c.spot), class: 'new', 'stroke-width': 0.9 * t })),
+      svg('path', { d: path(found.top), class: 'scaf', 'stroke-width': 0.7 * t }), ...names,
     );
   }
 }
@@ -250,7 +328,7 @@ export function saveDigs(app: BoardApp): void {
     table: '터파기와 되메우기',
     which: 'digs',
     tail: 'earthwork',
-    hint: '땅에 묻히는 기초와 지하층을 지을 구덩이에서 켜마다 파내는 흙과 되메울 부피와 내갈 흙과 차의 수를 냅니다. 이웃한 구덩이가 겹친 데는 한 번만 세고, 지하층의 속과 버림과 잡석은 되메우지 않습니다. 넣은 폭과 비탈과 두께와 계수로 센 것이고, 비탈이 무너지지 않는지와 흙막이와 물은 말하지 않습니다. 숨기거나 격리한 것과 상관없습니다.',
+    hint: '지금 땅은 높이 하나나 점들이나 모형의 지형으로 넣고, 계획 땅을 넣으면 깎는 흙과 돋우는 흙도 따로 냅니다. 땅에 묻히는 기초와 지하층을 지을 구덩이에서 켜마다 파내는 흙과 되메울 부피와 내갈 흙과 차의 수를 냅니다. 이웃한 구덩이가 겹친 데는 한 번만 세고, 지하층의 속과 버림과 잡석은 되메우지 않습니다. 넣은 폭과 비탈과 두께와 계수로 센 것이고, 비탈이 무너지지 않는지와 흙막이와 물은 말하지 않습니다. 숨기거나 격리한 것과 상관없습니다.',
     early: '형상을 다 만든 뒤에 토량을 셈할 수 있습니다.',
     busy: '땅에 묻히는 것을 모으는 중입니다. 큰 모형은 시간이 걸립니다.',
     saved: { csv: '터파기와 되메우기 CSV를 저장했습니다.', dxf: '터파기와 되메우기 DXF를 저장했습니다.', pdf: '터파기와 되메우기 PDF를 저장했습니다.' },
@@ -289,7 +367,7 @@ export function saveDigs(app: BoardApp): void {
             if (!own || !wires) return;
             close();
             if (app.stage) widen(app.stage);
-            app.route!({ label: `${own.cube(own.found.dig)} ${own.unit.cube}`, words: ['구덩이:', '구덩이 지우기'], line: { id: 'way', positions: wires.positions, origin: wires.origin!, color: [0.85, 0.35, 0.05, 1], fit: false } });
+            app.route!({ label: own.found.pit ? `${own.cube(own.found.dig)} ${own.unit.cube}` : `${own.cube(own.grade!.cut)} · ${own.cube(own.grade!.fill)} ${own.unit.cube}`, words: own.found.pit ? ['구덩이:', '구덩이 지우기'] : ['깎기와 돋우기:', '땅고르기 지우기'], line: { id: 'way', positions: wires.positions, origin: wires.origin!, color: [0.85, 0.35, 0.05, 1], fit: false } });
           }),
           issue: app.issues && (async () => {
             if (!board) return '';

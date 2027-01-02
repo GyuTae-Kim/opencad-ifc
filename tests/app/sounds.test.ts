@@ -13,7 +13,7 @@ import { soundIssues, soundsMade } from '../../src/app/sounddlg';
 import type { SoundBoard } from '../../src/app/soundsheet';
 import { Visibility } from '../../src/app/visibility';
 import { opened, type Opened } from './modelcheck';
-import { box, thermIfc, type ThermItem } from './thermhouse';
+import { box, thermIfc, type ThermItem, type ThermOpts } from './thermhouse';
 
 const no = (): boolean => false;
 const all: Opened[] = [];
@@ -32,8 +32,8 @@ interface Site {
   host: CutHost;
   counted: Counted;
 }
-async function siteOf(items: ThermItem[]): Promise<Site> {
-  const o = await opened(thermIfc({ storeys: [{ name: '1층', z: 0 }], items }));
+async function siteOf(items: ThermItem[], opts: ThermOpts = {}): Promise<Site> {
+  const o = await opened(thermIfc({ storeys: [{ name: '1층', z: 0 }], items }, opts));
   all.push(o);
   const host: CutHost = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
   return { o, host, counted: new Counted(host) };
@@ -93,6 +93,14 @@ describe('두 방', () => {
     // 0.2 m 구멍에 0.1 m 네모난 관, 천장 속의 빈 구멍 0.5 × 0.4
     expect(await told(house({ holes: [hole('NONE', 500, 200, 1000, 200), hole('NONE', 1500, 500, 2500, 400)] }, [pipe(550, 1050)]))).toEqual(['gap', '< 50', ['hole 0.200', 'pass 0.030']]);
     expect(await told(house({ holes: [hole('NONE', 1000, 900, 0, 2100)] }))).toEqual(['open', '', ['open 1.890']]);
+  });
+  it('꼭 0.5 m인 구멍은 건물을 돌리거나 피트로 적어도 트인 데가 아니다(134차)', async () => {
+    const kinds: string[] = [];
+    for (const opts of [{}, ...([17, 45, 123.4] as const).map((turn) => ({ turn, unit: 'ft' as const })), ...([8, 61.7, 200] as const).map((turn) => ({ turn, at: [231_456_789, 451_234_567, 0] as [number, number, number] }))]) for (const [w, h] of [[500, 2100], [900, 1500]] as const) {
+      const own = await siteOf(house({ holes: [hole('NONE', 1000, w, 0, h)] }), opts);
+      kinds.push(...(await board(own, WANT)).lines[0]!.pair.joint.gaps.map((g) => g.kind));
+    }
+    expect(kinds).toEqual(Array<string>(14).fill('hole'));
   });
 });
 

@@ -228,7 +228,10 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     // 두 판을 같은 값으로 셈한다
     const set = counted.digSet ?? readDigs();
     const got = await both((c) => ((c.digSet = set), c.digs(stopped)));
-    return got?.every((f) => f.pit) ? totalsDiff('터파기와 되메우기', ...(got.map((f) => new DigBoard(f, unit)) as [DigBoard, DigBoard])) : null;
+    const boards = got?.map((f) => new DigBoard(f, unit)) as [DigBoard, DigBoard] | undefined;
+    // 구덩이와 땅고르기 가운데 두 판에서 다 셈한 것만 견준다
+    const [was, now] = (boards ?? []).map((b) => `${+!!b.found.pit}${+!!b.grade}`);
+    return boards && was === now && was !== '00' ? totalsDiff('터파기와 되메우기', ...boards) : null;
   }
   if (which === 'scaffolds') {
     // 두 판을 같은 값으로 셈한다

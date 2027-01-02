@@ -1343,7 +1343,7 @@ export class IfcApp {
       if (!additive) {
         this.select([], false, over ? p!.id : '');
         if (over) this.pressed = face;
-      } else if (over) this.notify('info', '겹친 파일의 요소는 다른 것과 함께 고를 수 없습니다.');
+      } else if (over) this.notify('info', this.overlay!.alone);
       if (over && e.clicks === 2) void this.viewer?.fitItems(this.overlay!.highlighted());
       return;
     }
