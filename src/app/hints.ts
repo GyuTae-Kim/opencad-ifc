@@ -2,6 +2,7 @@
  * 문서 메뉴의 항목마다 곁에 뜨는 안내(툴팁)들. 문서를 열 때 받는다(105차): 첫 화면에서는 쓰지 않는데, 항목이 늘 때마다 첫 화면의 묶음이 커졌다
  */
 import type { BoardName } from './boards';
+import type { MeasureKind } from './measure';
 
 /** 「다른 IFC 겹쳐 보기」 곁 안내(툴팁, 42차) */
 export const OVERLAY_HINT = '연 모형 위에 다른 IFC 파일을 보기만으로 얹습니다. 여러 개를 고를 수 있고, 파일에 적힌 모형 좌표 그대로 겹칩니다.';
@@ -126,6 +127,10 @@ export const DIGS_HINT = '땅에 묻히는 기초와 지하층을 지을 구덩�
 export const DRIVES_HINT = '넣은 크기의 차가 넣은 점들을 따라갈 때 쓸고 가는 자리를 그리고, 기둥과 벽과 난간과 문까지 남는 거리와 보와 배관과 문의 밑까지의 높이를 냅니다. 뒷바퀴가 안쪽으로 드는 것까지 봅니다. 길을 스스로 찾지는 않습니다.';
 /** 3D 보기 없이 층 「평면」을 눌렀을 때(11차 — 전에는 칩이 눌리고 그 층만 격리됐지만 자르는 것은 없었다). 131차에 app.ts에서 옮김 */
 export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 없습니다(WebGL2가 필요합니다).';
+/** 재기 시작할 때의 말. 136차에 app.ts에서 옮김(거리의 것은 거기에 남겼다. 받으면 바꿔 적는다) */
+export const MEASURE_HOW: Readonly<Partial<Record<MeasureKind, string>>> = { angle: '세 점을 누르세요(가운데 점이 꼭짓점)', area: '잴 면을 누르세요(Shift를 누른 채 누르면 면을 더함, 터치는 누를 때마다 더함)' };
+/** 「주차 칸마다 댈 수 있는지(PDF·DXF·CSV·XLSX)」의 것(136차) */
+export const BAYS_HINT = '주차 칸마다, 넣은 크기의 차가 차로에서 앞뒤로 몇 번 움직여 댈 수 있는지를 찾습니다. 가장 가까운 기둥까지 남는 거리와 선 자리에서 문을 열 폭을 함께 냅니다. 찾지 못했다는 것은 댈 수 없다는 뜻이 아닙니다.';
 /** 바닥의 높이를 모르는 층의 「평면」을 눌렀을 때. 135차에 app.ts에서 옮김 */
 export const PLAN_NO_Z = '이 층의 바닥 높이를 알 수 없어 층 평면으로 자를 수 없습니다.';
 /** 3D 보기 없이 다른 파일을 겹치려 할 때의 말(131차에 app.ts에서 옮김 — 첫 화면에 두지 않는다) */
@@ -166,6 +171,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   scaffolds: SCAFFOLDS_HINT,
   digs: DIGS_HINT,
   drives: DRIVES_HINT,
+  bays: BAYS_HINT,
   losses: LOSSES_HINT,
   fires: FIRES_HINT,
   ceilings: CEILINGS_HINT,

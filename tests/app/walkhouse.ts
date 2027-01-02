@@ -49,7 +49,7 @@ export interface Level {
   name: string;
   z: number;
   entrance?: boolean;
-  rooms?: readonly { ring?: readonly P2[]; slope?: Slope; outside?: boolean; voids?: readonly (readonly P2[])[]; no: string; name?: string; z?: number; h?: number }[];
+  rooms?: readonly { ring?: readonly P2[]; slope?: Slope; outside?: boolean; /** 정해진 형이 PARKING(136차) */ parking?: boolean; voids?: readonly (readonly P2[])[]; no: string; name?: string; z?: number; h?: number }[];
   things?: readonly Thing[];
   /** 첫 단의 앞에서 dir(도) 쪽으로 오르는 곧은 계단: 오른쪽 귀, 단의 수(위 바닥까지), 단 높이와 너비, 폭 */
   stairs?: readonly { at: P2; dir: number; n: number; rise: number; going: number; wide: number; z?: number; exit?: boolean }[];
@@ -158,7 +158,7 @@ export function walkIfc(levels: readonly Level[], { unit = 'mm', turn = 0, at = 
       props(own_, 'Pset_StairCommon', { FireExit: c.exit });
       kids.push(own_);
     }
-    const rooms = (s.rooms ?? []).map((r) => add(`IFCSPACE(${id()},$,${text(r.no)},$,$,${here()},${bodyOf(r, 2600)},${text(r.name ?? '')},.ELEMENT.,${r.outside ? '.EXTERNAL.' : '$'},$)`));
+    const rooms = (s.rooms ?? []).map((r) => add(`IFCSPACE(${id()},$,${text(r.no)},$,$,${here()},${bodyOf(r, 2600)},${text(r.name ?? '')},.ELEMENT.,${r.outside ? '.EXTERNAL.' : r.parking ? '.PARKING.' : '$'},$)`));
     if (kids.length) add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${id()},$,$,$,(${kids}),${own})`);
     if (rooms.length) add(`IFCRELAGGREGATES(${id()},$,$,$,${own},(${rooms}))`);
     return own;

@@ -262,3 +262,22 @@ it('넣는 글: 앞의 줄부터, 갈래의 말은 갈래만, 크기의 두 끝�
   const set: HangSet = { rows: [{ what: '*', gap: 3 }], tip: 0.5, near: 0.1, side: 0.15, noBeam: true, pierce: true, skip: '조명', drawn: '걸이' };
   expect([hangSetOf(JSON.parse(JSON.stringify({ ...set, most: -1, room: '넓게', noSlab: 1, rows: [...set.rows!, { what: '' }, { what: '배관' }, 3] }))), formOf({ name: 'x', plans: [], sides: false, cuts: false, tables: ['hangs'], ticks: [], sheet: null, hang: set })?.hang]).toEqual([set, set]);
 });
+
+it('막힌 데의 꼭 끝으로 옮긴 행거에도 달대의 길이를 적는다(136차)', async () => {
+  const main = { w: 600, h: 300 };
+  const arm = { w: 400, h: 200 };
+  const duct = (name: string, p: P3, q: P3, sec: Item['sec'] = main): Item => ({ cls: 'DUCTSEGMENT', name, path: [p, q], sec });
+  const tee = (name: string, x: number): Item => ({ cls: 'DUCTFITTING', pre: 'JUNCTION', name, pieces: [[[x - 150, 0, Z], [x + 150, 0, Z], main], [[x, 0, Z], [x, 380, Z], arm]] });
+  const o = await opened(plantIfc([
+    duct('앞', [0, 0, Z], [4950, 0, Z]), tee('티1', 5100), duct('가운데', [5250, 0, Z], [7340, 0, Z]), tee('티2', 7490), duct('뒤', [7640, 0, Z], [11780, 0, Z]), duct('가지', [7490, 380, Z], [7490, 2470, Z], arm),
+    { cls: 'BEAM', name: '보', box: [[7570, -8800, 2800], [300, 17600, 400]] }, slab('판', 6400),
+  ], { turn: 27, at: [410_000, -230_000, 12_000] }));
+  const counted = new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c });
+  counted.hangSet = hangSetOf({ rows: [{ what: '덕트', gap: 1.8 }], tip: 0.8, room: 0.05, most: 0.3 });
+  const found = (await counted.hangs(no))!;
+  o.c.dispose();
+  const long = found.results.find((r) => r.at.length > 4)!;
+  // 가지의 옆 7690에서 50 비킨 7740. 돌린 건물과 측량 좌표에서는 반올림만큼 막힌 쪽으로 들어 달대가 비고 긴 달대라는 말도 빠졌다. 보의 밑 2800에서 덕트의 밑 2350까지라 가장 긴 달대 300을 넘는다
+  const own = long.at.filter((a) => a.moved);
+  expect(own.map((a) => [mm(a.t), a.rods!.map((r) => mm(r.high - r.low)), a.far])).toEqual([[7740, [450, 450], true]]);
+});

@@ -104,3 +104,115 @@
   fill: currentColor;
   fill-opacity: 0.18;
 }
+/* 크게 보고 미는 평면(136차 — planview.ts): 선은 크게 보아도 같은 굵기다. 크게 본 동안에는 손가락이 창이 아니라 그림을 민다 */
+.sheet-dlg .plan-view {
+  touch-action: pan-x pan-y;
+  outline-offset: 2px;
+}
+.sheet-dlg .plan-view.near {
+  touch-action: none;
+}
+.sheet-dlg .plan-view .thin {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.4px;
+}
+.sheet-dlg .plan-view .rim.thin,
+.sheet-dlg .plan-view .drive-wall.thin {
+  stroke-width: 0.8px;
+}
+.sheet-dlg .plan-view .drive-way.thin,
+.sheet-dlg .plan-view .drive-hit.thin {
+  stroke-width: 2.4px;
+}
+.sheet-dlg .plan-view .dash {
+  stroke-dasharray: 5 4;
+}
+.sheet-dlg .plan-view .grip {
+  fill: transparent;
+  stroke: none;
+  touch-action: none;
+  cursor: grab;
+}
+.sheet-dlg .plan-view .knob {
+  pointer-events: none;
+}
+.sheet-dlg .plan-view .knob.on {
+  fill: var(--card);
+  stroke: var(--danger);
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+}
+/* 주차 칸(136차 — baydlg.ts): 결과마다 빛깔과 빗금의 쪽과 사이가 함께 다르다 */
+.sheet-dlg .pour-plan .bay {
+  stroke: var(--text-dim);
+  fill: transparent;
+  cursor: pointer;
+}
+.sheet-dlg .pour-plan .bay-ok {
+  fill: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.sheet-dlg .pour-plan .bay-tight {
+  fill: url('#bay-tight-hatch');
+}
+.sheet-dlg .pour-plan .bay-door {
+  fill: url('#bay-door-hatch');
+}
+.sheet-dlg .pour-plan .bay-none {
+  fill: url('#bay-none-hatch');
+}
+.sheet-dlg .pour-plan .bay-small {
+  fill: color-mix(in srgb, var(--danger) 55%, transparent);
+}
+.sheet-dlg .pour-plan .bay-unknown {
+  fill: url('#bay-unknown-hatch');
+}
+.sheet-dlg .pour-plan .bay.on {
+  stroke: var(--text);
+  stroke-width: 3px;
+}
+.sheet-dlg .pour-plan .hatch {
+  stroke: var(--text-dim);
+  stroke-width: 0.1;
+}
+.sheet-dlg .pour-plan .bay-none-lines .hatch,
+.sheet-dlg .pour-plan .bay-door-lines .hatch {
+  stroke: var(--danger);
+}
+.sheet-dlg .pour-plan .bay-sweep {
+  stroke: var(--text-dim);
+  stroke-opacity: 0.35;
+}
+.sheet-dlg .pour-plan .bay-back.thin {
+  stroke: var(--danger);
+  stroke-width: 2.4px;
+}
+.sheet-dlg .pour-plan .bay-end.thin {
+  stroke: var(--text);
+  stroke-width: 2.4px;
+}
+.sheet-dlg .pour-plan .step {
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-width: 0.25em;
+}
+.sheet-dlg .bay-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+.sheet-dlg .bay-legend li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.sheet-dlg .pour-plan.bay-chip {
+  flex: none;
+  width: 24px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}

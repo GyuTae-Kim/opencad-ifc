@@ -3,7 +3,7 @@
  * 9차 섹션 박스 손잡이: 순수 셈(면 차례·가운데·옮기기·끌기 거리·크기 글)과 앱(가짜 뷰어·가짜 워커)에서 손잡이 놓기·끌기·Esc·처음 크기로·끄기.
  * 가짜 뷰어는 정면(+y를 보는) 평행 투영(화면 x = 100 + 50·x, 화면 y = 300 − 50·z, 깊이 = 10 + y)과 단면 평면 목록만 흉내 낸다.
  */
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CameraState, Pick3d, PickEvent, ProjectedPoint, SectionState, Viewer3d, ViewName } from 'opencad-viewer3d';
 import { VIEW_DIRS } from 'opencad-viewer3d/camera';
 import { IfcApp } from '../../src/app/app';
@@ -1080,5 +1080,9 @@ describe('section menu and measuring tell why without a 3D view (12차)', () => 
     expect.soft(measureButton(root).classList.contains('on'), '측정 단추').toBe(true);
     expect.soft(measureStatus(root).textContent, '측정 안내').toBe('두 점을 누르세요');
     expect.soft(toasts(root), '알림').not.toContain(NO_VIEW);
+  });
+  it('shows the long area hint once its chunk arrives, even when the area tool was picked first (136차)', async () => {
+    const { root } = await opened({ whileStarting: () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true })) });
+    await vi.waitFor(() => expect(measureStatus(root).textContent).toBe('잴 면을 누르세요(Shift를 누른 채 누르면 면을 더함, 터치는 누를 때마다 더함)'), { timeout: 4000 });
   });
 });

@@ -86,11 +86,11 @@ const STAGE_TEXT: Record<Stage, string> = {
   save: '저장하는 중',
 };
 
-/** 측정 종류의 이름·단축키·첫 안내(상태 막대). 7차: 거리만 있던 측정에 각도·면적을 더했다 */
-const MEASURES: [MeasureKind, string, string, string][] = [
-  ['distance', '거리 측정', 'M', '두 점을 누르세요'],
-  ['angle', '각도 측정', 'A', '세 점을 누르세요(가운데 점이 꼭짓점)'],
-  ['area', '면적 측정', 'R', '잴 면을 누르세요(Shift를 누른 채 누르면 면을 더함, 터치는 누를 때마다 더함)'],
+/** 측정 종류의 이름·단축키. 첫 안내(상태 막대)는 hints.ts(136차). 7차: 거리만 있던 측정에 각도·면적을 더했다 */
+const MEASURES: [MeasureKind, string, string][] = [
+  ['distance', '거리 측정', 'M'],
+  ['angle', '각도 측정', 'A'],
+  ['area', '면적 측정', 'R'],
 ];
 
 const VIEWS: [ViewName, string, string][] = [
@@ -767,7 +767,7 @@ export class IfcApp {
     this.setBusy(true, '파일 읽는 중', 0);
     if (file.size > LARGE_FILE) this.notify('warn', `큰 파일입니다(${fmtBytes(file.size)}). 브라우저 메모리가 모자라면 열기가 멈출 수 있습니다.`);
     void this.ensureViewer();
-    if (!this.hints) void import('./hints').then((m) => (this.hints = m), () => {});
+    if (!this.hints) void import('./hints').then((m) => ((this.hints = m), this.measured || this.measureStatus(null)), () => {});
     let bytes: ArrayBuffer;
     try {
       bytes = await readBytes(file);
@@ -2036,6 +2036,7 @@ export class IfcApp {
           board('바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)', 'wheels'),
           board('설비를 꺼내 갈 길(PDF·DXF·CSV·XLSX)', 'moves'),
           board('차가 들어가 도는 길(PDF·DXF·CSV·XLSX)', 'drives'),
+          board('주차 칸마다 댈 수 있는지(PDF·DXF·CSV·XLSX)', 'bays'),
           board('덕트의 바람 빠르기와 압력(PDF·DXF·CSV·XLSX)', 'flows'),
           board('덕트·배관 행거(PDF·DXF·CSV·XLSX)', 'hangs'),
           board('양중 검토(PDF·DXF·CSV·XLSX)', 'lifts'),
@@ -2199,7 +2200,7 @@ export class IfcApp {
   private measureStatus(text: string | null): void {
     const kind = this.measureKind;
     this.status.measure.hidden = !kind;
-    if (kind) this.say(this.status.measure, text ?? MEASURES.find((m) => m[0] === kind)![3]);
+    if (kind) this.say(this.status.measure, text ?? this.hints?.MEASURE_HOW[kind] ?? (kind === 'distance' ? '두 점을 누르세요' : '측정'));
   }
 
   /** 섹션 박스 크기 글(한국어 원문 — null이면 감춘다) */

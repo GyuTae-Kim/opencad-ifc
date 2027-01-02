@@ -13,13 +13,14 @@ import type { ExpressId } from '../contracts';
 import { namedIn } from './checkbook';
 import type { Counted, CutHost } from './cutjobs';
 import { type DriveLack, type DriveLine, type DriveOdd, type DriveSet, drivesLack, oddIn } from './drivebook';
-import { Deck, type DriveSpot, type DriveSwept, type DriveThing, sweepOf } from './drivegauge';
+import { bentFloor, Deck, type DriveSpot, type DriveSwept, type DriveThing, sweepOf } from './drivegauge';
 import { type Bend, type Car, Drive, least, mostOf, type Pose, trackOf } from './drivepath';
 import { pacer } from './dxf';
 import type { JoineryFloor } from './joinery';
 import { unfinished } from './mend';
 import type { Paced } from './plancut';
 import { prismOf } from './pourgauge';
+import type { Box } from './shelf';
 import type { Surround, Thing } from './surround';
 import type { WheelSite } from './wheeljobs';
 
@@ -80,25 +81,28 @@ export async function drivesOf(site: DriveSite, set: DriveSet, stopped: () => bo
 }
 const plain = (s: string): string => s.normalize('NFKC').trim().toLowerCase();
 /** 층의 이름이나 높이에서 시작하는 바닥의 높이(장면)와 층 */
-function startOf({ floors, shift }: DriveSite, { floor, z }: DriveLine): { z: number; floor: JoineryFloor | null } | null {
+function startOf({ floors, shift }: DriveSite, { floor, z }: Pick<DriveLine, 'floor' | 'z'>): { z: number; floor: JoineryFloor | null } | null {
   const own = floors.find((f) => plain(f.name) === plain(floor)) ?? (z === undefined ? ((l) => (l.length === 1 ? l[0] : undefined))(floors.filter((f) => plain(f.name).includes(plain(floor)))) : undefined);
   if (own) return { z: own.z, floor: own };
   return z === undefined ? null : { z: z - shift[2], floor: null };
 }
+/** 그 길이 시작하는 층. 높이로 적었으면 그 높이의 층 */
+export const floorOfLine = (site: DriveSite, l: Pick<DriveLine, 'floor' | 'z'>): JoineryFloor | null => ((s) => s && (s.floor ?? floorAt(site.floors, s.z)))(startOf(site, l));
+const floorAt = (floors: readonly JoineryFloor[], z: number): JoineryFloor | null => floors.filter((f) => f.z <= z + 0.5).reduce<JoineryFloor | null>((m, f) => (!m || f.z > m.z ? f : m), null);
 const isDeck = (t: Thing): boolean => t.role === 'floor' && !/^IfcStair/.test(t.cls);
 
-function* solved(site: DriveSite, set: DriveSet): Paced<DrivesFound> {
-  const { around, wheel, shift } = site;
-  const found: DrivesFound = { site, set, missing: drivesLack(set), odd: oddIn(set), car: null, radius: 0, rows: null, skipped: 0 };
-  if (found.missing.length || found.odd) return found;
-  const { long, wide, mirror, high, base, front, side, over } = set as Required<Pick<DriveSet, 'long' | 'wide' | 'mirror' | 'high' | 'base' | 'front' | 'side' | 'over'>>;
-  const most = mostOf({ base, steer: set.steer, round: set.round, track: set.track })!;
-  const car: Car = { long, wide, mirror, high, base, front, most, ...(set.track === undefined ? {} : { track: set.track }), ...(set.belly === undefined ? {} : { belly: set.belly }) };
-  found.car = car;
-  found.radius = Math.max(set.arc ?? 0, least(car));
+/** 차가 만나는 것들(136차에 길의 셈에서 떼어 냄 — 주차 칸의 셈이 함께 쓴다): 없는 것으로 볼 것을 빼고, 문은 연 것으로 보아 옆기둥과 머리만 남긴다 */
+export interface Ground {
+  skipped: number;
+  /** 상자에 걸친 것들. near에는 그 요소의 번호를 담는다 */
+  at(b: readonly [number, number, number, number, number, number], near?: Set<ExpressId>): DriveThing[];
+  /** 네모에 걸친 밟는 면의 삼각형들 */
+  tops(box: Readonly<Box>): Paced<Float64Array>;
+}
+export function groundOf(site: DriveSite, set: Pick<DriveSet, 'skip' | 'jamb' | 'lintel'>): Ground {
+  const { around, wheel } = site;
   const wordsOf = (t: Thing): string => [around.whom(t.id).name, ...(t.of === t.id ? [] : [around.whom(t.of).name]), t.cls, around.floorOf(t.id)?.name ?? ''].join(' ');
   const gone = new Set(set.skip ? around.things.filter((t) => namedIn(set.skip!, wordsOf(t))) : []);
-  found.skipped = gone.size;
   const doors = new Map(wheel.world.doors.map((d) => [d.id, d]));
   const known = new Map<Thing, DriveThing>();
   const thingOf = (t: Thing): DriveThing => known.get(t) ?? known.set(t, { id: t.id, box: t.box, P: around.soup(t), ground: isDeck(t) }).get(t)!;
@@ -119,7 +123,39 @@ function* solved(site: DriveSite, set: DriveSet): Paced<DrivesFound> {
       ...(jamb === undefined || lintel === undefined ? thing(put(0 - half, half, z, top), 'gate') : []),
     ];
   });
-  const floorAt = (z: number): JoineryFloor | null => site.floors.filter((f) => f.z <= z + 0.5).reduce<JoineryFloor | null>((m, f) => (!m || f.z > m.z ? f : m), null);
+  return {
+    skipped: gone.size,
+    at: (b, near) => [
+      ...around.at(b).flatMap((t) => (gone.has(t) || (t.role === 'door' && doors.has(t.of)) ? [] : (near?.add(t.id), [thingOf(t)]))),
+      ...frames.filter(({ box: o }) => o[0]! <= b[3] && o[3]! >= b[0] && o[1]! <= b[4] && o[4]! >= b[1] && o[2]! <= b[5] && o[5]! >= b[2]),
+    ],
+    *tops([x0, y0, x1, y1]) {
+      const tops: number[] = [];
+      for (const t of around.at([x0, y0, -Infinity, x1, y1, Infinity])) {
+        if (!isDeck(t) || gone.has(t)) continue;
+        yield;
+        const P = around.local(t, [x0, y0, x1, y1]);
+        for (let o = 0; o + 8 < P.length; o += 9) {
+          const up = (P[o + 3]! - P[o]!) * (P[o + 7]! - P[o + 1]!) - (P[o + 4]! - P[o + 1]!) * (P[o + 6]! - P[o]!);
+          const [a, b] = [(P[o + 4]! - P[o + 1]!) * (P[o + 8]! - P[o + 2]!) - (P[o + 5]! - P[o + 2]!) * (P[o + 7]! - P[o + 1]!), (P[o + 5]! - P[o + 2]!) * (P[o + 6]! - P[o]!) - (P[o + 3]! - P[o]!) * (P[o + 8]! - P[o + 2]!)];
+          if (up > 0.5 * Math.hypot(a, b, up)) for (let k = 0; k < 9; k++) tops.push(P[o + k]!);
+        }
+      }
+      return Float64Array.from(tops);
+    },
+  };
+}
+function* solved(site: DriveSite, set: DriveSet): Paced<DrivesFound> {
+  const { around, shift } = site;
+  const found: DrivesFound = { site, set, missing: drivesLack(set), odd: oddIn(set), car: null, radius: 0, rows: null, skipped: 0 };
+  if (found.missing.length || found.odd) return found;
+  const { long, wide, mirror, high, base, front, side, over } = set as Required<Pick<DriveSet, 'long' | 'wide' | 'mirror' | 'high' | 'base' | 'front' | 'side' | 'over'>>;
+  const most = mostOf({ base, steer: set.steer, round: set.round, track: set.track })!;
+  const car: Car = { long, wide, mirror, high, base, front, most, ...(set.track === undefined ? {} : { track: set.track }), ...(set.belly === undefined ? {} : { belly: set.belly }) };
+  found.car = car;
+  found.radius = Math.max(set.arc ?? 0, least(car));
+  const ground = groundOf(site, set);
+  found.skipped = ground.skipped;
   const blind = new Set(around.blind.map((b) => b.floor?.key ?? ''));
   const rows: DriveRow[] = [];
   for (const line of set.routes!) {
@@ -142,18 +178,7 @@ function* solved(site: DriveSite, set: DriveSet): Paced<DrivesFound> {
     // ───────── 밟는 면 ─────────
     const pad = long + 2;
     const [x0, y0, x1, y1] = [points.reduce((m, p) => Math.min(m, p[0]), Infinity) - pad, points.reduce((m, p) => Math.min(m, p[1]), Infinity) - pad, points.reduce((m, p) => Math.max(m, p[0]), -Infinity) + pad, points.reduce((m, p) => Math.max(m, p[1]), -Infinity) + pad];
-    const tops: number[] = [];
-    for (const t of around.at([x0, y0, -Infinity, x1, y1, Infinity])) {
-      if (!isDeck(t) || gone.has(t)) continue;
-      yield;
-      const P = around.local(t, [x0, y0, x1, y1]);
-      for (let o = 0; o + 8 < P.length; o += 9) {
-        const up = (P[o + 3]! - P[o]!) * (P[o + 7]! - P[o + 1]!) - (P[o + 4]! - P[o + 1]!) * (P[o + 6]! - P[o]!);
-        const [a, b] = [(P[o + 4]! - P[o + 1]!) * (P[o + 8]! - P[o + 2]!) - (P[o + 5]! - P[o + 2]!) * (P[o + 7]! - P[o + 1]!), (P[o + 5]! - P[o + 2]!) * (P[o + 6]! - P[o]!) - (P[o + 3]! - P[o]!) * (P[o + 8]! - P[o + 2]!)];
-        if (up > 0.5 * Math.hypot(a, b, up)) for (let k = 0; k < 9; k++) tops.push(P[o + k]!);
-      }
-    }
-    const deck = new Deck(Float64Array.from(tops));
+    const deck = new Deck(yield* ground.tops([x0, y0, x1, y1]));
     const first = drive.pose(0);
     const z0 = [deck.on(...first.front, from.z, 0.5, 1), deck.on(...first.rear, from.z, 0.5, 1)].find((z) => !Number.isNaN(z));
     if (z0 === undefined) {
@@ -161,17 +186,13 @@ function* solved(site: DriveSite, set: DriveSet): Paced<DrivesFound> {
       continue;
     }
     const near = new Set<ExpressId>();
-    const at = (b: readonly [number, number, number, number, number, number]): DriveThing[] => [
-      ...around.at(b).flatMap((t) => (gone.has(t) || (t.role === 'door' && doors.has(t.of)) ? [] : (near.add(t.id), [thingOf(t)]))),
-      ...frames.filter(({ box: o }) => o[0]! <= b[3] && o[3]! >= b[0] && o[1]! <= b[4] && o[4]! >= b[1] && o[2]! <= b[5] && o[5]! >= b[2]),
-    ];
-    const swept = (row.swept = yield* sweepOf(drive, car, deck, z0, at, side, over));
+    const swept = (row.swept = yield* sweepOf(drive, car, deck, z0, (b) => ground.at(b, near), side, over));
     swept.spots = swept.spots.filter((s) => s.kind === 'low' || s.gap < 0 || (s.kind !== 'belly' && s.gap < (s.kind === 'side' ? side : over) - 1e-3));
     row.short = track.bends.filter((b) => b.has < b.want - 1e-3);
     row.far = drive.tooFar(most);
     row.widest = drive.widest();
     row.askew = drive.pose(drive.long).steer;
-    for (const { z } of swept.line) ((f) => f && !row.floors.includes(f) && row.floors.push(f))(floorAt(z));
+    for (const { z } of swept.line) ((f) => f && !row.floors.includes(f) && row.floors.push(f))(floorAt(site.floors, z));
     // ───────── 까닭과 결과 ─────────
     const { why } = row;
     if (drive.long < track.long - 1e-6) why.push('stuck');
@@ -180,7 +201,7 @@ function* solved(site: DriveSite, set: DriveSet): Paced<DrivesFound> {
     if ([...(row.floors.length ? row.floors : [null])].some((f) => blind.has(f?.key ?? ''))) why.push('blind');
     if ([...near].some((id) => site.rough.has(id))) why.push('rough');
     if (swept.steps.length || swept.spots.some((s) => s.kind === 'low')) why.push('low');
-    if (car.belly === undefined && bentFloor(drive, swept, base)) why.push('belly');
+    if (car.belly === undefined && bentFloor(drive, deck, swept, car)) why.push('belly');
     const { spots } = swept;
     row.state = spots.some((s) => (s.kind === 'side' ? s.body! < 0 : s.kind !== 'low' && s.gap < 0)) ? 'hit'
       : spots.some((s) => s.kind === 'side' && s.gap < 0) ? 'mirror'
@@ -216,12 +237,6 @@ function thickAt(around: Surround, c: readonly [number, number], u: readonly [nu
     if (beside[0] && beside[1] && low <= least + 0.05 && high >= 0 - least - 0.05) deep = Math.max(deep, 0 - low, high);
   }
   return deep;
-}
-/** 지나는 바닥의 기울기가 바뀌는지: 앞뒤 바퀴를 이은 기울기의 가장 큰 것과 작은 것 */
-function bentFloor(drive: Drive, { seat }: DriveSwept, base: number): boolean {
-  let [lo, hi] = [Infinity, -Infinity];
-  for (let s = 0; s <= drive.long + 1e-9; s += 0.25) ((z) => ((g) => ([lo, hi] = [Math.min(lo, g), Math.max(hi, g)]))((z.front - z.rear) / base))(seat(s));
-  return hi - lo > 0.01;
 }
 export type { Pose };
 /** 줄 하나에서 가장 급한 데: 들어간 것, 아니면 가장 가까운 것 */

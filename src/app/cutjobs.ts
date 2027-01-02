@@ -70,6 +70,8 @@ import type { DigSet } from './digbook';
 import type { DigsFound, DigSite } from './digjobs';
 import type { DriveSet } from './drivebook';
 import type { DrivesFound, DriveSite } from './drivejobs';
+import type { BaySet } from './baybook';
+import type { BaysFound, BaySite } from './bayjobs';
 import type { ReachSet } from './reachbook';
 import type { ReachesFound, ReachSite } from './reachjobs';
 import type { Surround } from './surround';
@@ -331,6 +333,8 @@ export class Counted {
   scafSet?: ScafSet | undefined;
   digSet?: DigSet | undefined;
   driveSet?: DriveSet | undefined;
+  private baying: BaySite | null = null;
+  baySet?: BaySet | undefined;
   private glazing: LightSite | null = null;
   /** 틀에 든 방마다 창의 넓이의 값(125차). 없으면 이 브라우저에 기억해 둔 것이다 */
   lightSet?: LightSet | undefined;
@@ -626,6 +630,16 @@ export class Counted {
     if (!site || stopped()) return null;
     const [{ drivesOf }, { readDrives }] = await Promise.all([import('./drivejobs'), import('./drivebook')]);
     return stopped() ? null : drivesOf(site, this.driveSet ?? readDrives(), stopped);
+  }
+  /** 주차 칸(136차)에 쓸 둘레의 것과 방. 값이 바뀌어도 다시 모으지 않는다 */
+  async bayable(stopped: () => boolean): Promise<BaySite | null> {
+    return (this.baying ??= await (await import('./bayjobs')).baySite(stopped, this));
+  }
+  async bays(stopped: () => boolean, told?: (done: number, all: number) => void): Promise<BaysFound | null> {
+    const site = await this.bayable(stopped);
+    if (!site || stopped()) return null;
+    const [{ baysOf }, { readBays }, { readDrives }] = await Promise.all([import('./bayjobs'), import('./baybook'), import('./drivebook')]);
+    return stopped() ? null : baysOf(site, this.baySet ?? readBays(), this.driveSet ?? readDrives(), stopped, told);
   }
   async flows(stopped: () => boolean): Promise<FlowsFound | null> {
     const site = await this.airway(stopped);

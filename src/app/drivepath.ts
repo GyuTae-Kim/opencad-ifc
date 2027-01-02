@@ -98,7 +98,18 @@ export interface Pose {
   turn: number;
   steer: number;
 }
-export class Drive {
+/** 따라가며 둘레를 잴 수 있는 길(drivegauge.ts): 앞으로 가는 길(아래 Drive)과, 앞뒤로 움직여 칸에 드는 길(136차 — baypath.ts) */
+export interface Ride {
+  readonly long: number;
+  pose(at: number): Pose;
+  /** a에서 b까지 가는 동안, 뒷바퀴 축의 가운데에서 far 안에 있는 차의 점이 두 끝의 자리를 이은 줄에서 벗어나는 가장 먼 거리 */
+  bulge(a: number, b: number, far: number, own: readonly Pose[]): number;
+  /** 서서 핸들을 돌려 차의 도는 빠르기가 뛰는 데들: 둘레를 재는 사이가 여기를 넘지 않는다 */
+  readonly stops?: readonly number[];
+  /** 바퀴가 long보다 빨리 가는 만큼(없으면 1). 바닥을 재는 사이를 그만큼 좁힌다 */
+  readonly rush?: number;
+}
+export class Drive implements Ride {
   /** 걸음마다의 앞바퀴를 꺾은 각 */
   private readonly steers: Float64Array;
   /** 셈한 데까지의 길이: 앞바퀴를 직각 가까이 꺾어야 하면 거기서 그친다 */
@@ -154,6 +165,11 @@ export class Drive {
     const steer = this.step(this.steers[i]!, i * STEP, s);
     const turn = way - steer;
     return { s, front, rear: [front[0] - Math.cos(turn) * this.base, front[1] - Math.sin(turn) * this.base], turn, steer };
+  }
+  bulge(a: number, b: number, far: number, own: readonly Pose[]): number {
+    const bend = this.track.pieces.reduce((m, p) => (p.from < b && p.from + p.long > a ? Math.max(m, Math.abs(p.bend)) : m), 0);
+    const w = Math.sin(Math.min(Math.PI / 2, own.reduce((m, p) => Math.max(m, Math.abs(p.steer)), 0) + bend * (b - a))) / this.base;
+    return ((bend + far * ((bend + w) / this.base + w * w)) * (b - a) ** 2) / 8;
   }
   /** 앞바퀴를 most보다 더 꺾어야 하는 데들: 시작과 끝, 가장 크게 꺾는 데와 그 각 */
   tooFar(most: number): { from: number; to: number; at: number; steer: number }[] {

@@ -86,6 +86,8 @@ import type { DigSet } from './digbook';
 import { digBound } from './digdlg';
 import type { DriveSet } from './drivebook';
 import { driveBound } from './drivedlg';
+import type { BaySet } from './baybook';
+import { bayBound } from './baydlg';
 import type { SoundSet } from './soundbook';
 import { drainBound } from './draindlg';
 import { soundBound } from './sounddlg';
@@ -151,6 +153,7 @@ export const TABLES: readonly { which: Which; no: string; name: string; scaled: 
   { which: 'scaffolds', no: 'A-637', name: '비계의 물량과 자리', scaled: true, off: true },
   { which: 'digs', no: 'A-638', name: '터파기와 되메우기', scaled: true, off: true },
   { which: 'drives', no: 'A-639', name: '차가 들어가 도는 길', scaled: true, off: true },
+  { which: 'bays', no: 'A-640', name: '주차 칸마다 댈 수 있는지', scaled: true, off: true },
 ];
 const INDEX = 'A-001';
 /** 바뀐 곳의 목록(90차) */
@@ -235,6 +238,7 @@ export interface SetValues {
   scaffold?: ScafSet;
   dig?: DigSet;
   drive?: DriveSet;
+  bay?: BaySet;
   /** 방화구획도에 넣은 값(106차) */
   fire?: FireSet;
   /** 방의 [층 · 번호 · 이름]과 묶음 */
@@ -363,6 +367,7 @@ export class DrawSet {
     this.counted.scafSet = values.scaffold;
     this.counted.digSet = values.dig;
     this.counted.driveSet = values.drive;
+    this.counted.baySet = values.bay;
     this.counted.fireSet = values.fire;
     this.counted.fireNames = values.compartments;
     this.counted.lossSet = values.loss;
@@ -372,7 +377,7 @@ export class DrawSet {
     this.counted.lossRooms = values.temps || values.airs ? { temps: values.temps ?? [], changes: values.airs ?? [] } : undefined;
     this.counted.prices = values.prices;
     this.compared.clear();
-    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks', 'holes', 'molds', 'plan', 'therm', 'fires', 'losses', 'ceilings', 'courses', 'progress', 'assets', 'sun', 'dews', 'rains', 'falls', 'wheels', 'roomdews', 'sounds', 'drains', 'spaces', 'reaches', 'moves', 'flows', 'lights', 'hangs', 'lifts', 'pours', 'scaffolds', 'digs', 'drives'] as const) {
+    for (const which of ['bill', 'services', 'stairs', 'areas', 'walks', 'checks', 'holes', 'molds', 'plan', 'therm', 'fires', 'losses', 'ceilings', 'courses', 'progress', 'assets', 'sun', 'dews', 'rains', 'falls', 'wheels', 'roomdews', 'sounds', 'drains', 'spaces', 'reaches', 'moves', 'flows', 'lights', 'hangs', 'lifts', 'pours', 'scaffolds', 'digs', 'drives', 'bays'] as const) {
       this.made.delete(which);
       for (const key of [...this.laid.keys()]) if (key.startsWith(`${which} `)) this.laid.delete(key);
     }
@@ -413,7 +418,7 @@ export class DrawSet {
     if (known) return known;
     const told = roughNote(which, host, counted);
     const made =
-      which === 'drives' ? await driveBound(counted, host.index, stopped) : which === 'digs' ? await digBound(counted, host.index, stopped) : which === 'scaffolds' ? await scafBound(counted, host.index, stopped) : which === 'pours' ? await pourBound(counted, host.index, stopped) : which === 'lifts' ? await liftBound(counted, host.index, stopped) : which === 'hangs' ? await hangBound(counted, host.index, stopped) : which === 'lights' ? await lightBound(counted, host.index, stopped) : which === 'flows' ? await flowBound(counted, host.index, stopped) : which === 'moves' ? await moveBound(counted, host.index, stopped) : which === 'reaches' ? await reachBound(counted, host.index, stopped) : which === 'spaces' ? await spaceBound(counted, host.index, stopped) : which === 'drains' ? await drainBound(counted, host.index, stopped) : which === 'sounds' ? await soundBound(counted, host.index, stopped) : which === 'roomdews' ? await roomDewBound(counted, unit, stopped) : which === 'wheels' ? await wheelBound(counted, host.index, stopped) : which === 'falls' ? await fallBound(counted, host.index, stopped) : which === 'rains' ? await rainBound(counted, host.index, stopped) : which === 'courses' ? await coursesBound(counted, unit, stopped) : which === 'ceilings' ? await ceilingsBound(counted, host.index, stopped) : which === 'losses' ? await lossBound(counted, unit, stopped) : which === 'fires' ? await firesBound(counted, unit, host.over, stopped) : which === 'holes' ? await holesBound(counted, unit, host.over, stopped) : which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.billed(stopped), unit, host.over, values.prices) : which === 'plan' ? await planBound(host, counted, unit, stopped, values.prices) : which === 'therm' ? await thermBound(counted, unit, stopped) : which === 'progress' ? await progressBound(host, counted, stopped, values.prices) : which === 'assets' ? await assetsBound(host, counted, stopped) : which === 'sun' ? await sunBound(host, counted, stopped) : which === 'dews' ? await dewBound(counted, unit, stopped) : which === 'inspect' ? await inspectBound(host, counted, this.file, stopped) : which === 'molds' ? moldsMade(await counted.molds(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
+      which === 'bays' ? await bayBound(counted, host.index, stopped) : which === 'drives' ? await driveBound(counted, host.index, stopped) : which === 'digs' ? await digBound(counted, host.index, stopped) : which === 'scaffolds' ? await scafBound(counted, host.index, stopped) : which === 'pours' ? await pourBound(counted, host.index, stopped) : which === 'lifts' ? await liftBound(counted, host.index, stopped) : which === 'hangs' ? await hangBound(counted, host.index, stopped) : which === 'lights' ? await lightBound(counted, host.index, stopped) : which === 'flows' ? await flowBound(counted, host.index, stopped) : which === 'moves' ? await moveBound(counted, host.index, stopped) : which === 'reaches' ? await reachBound(counted, host.index, stopped) : which === 'spaces' ? await spaceBound(counted, host.index, stopped) : which === 'drains' ? await drainBound(counted, host.index, stopped) : which === 'sounds' ? await soundBound(counted, host.index, stopped) : which === 'roomdews' ? await roomDewBound(counted, unit, stopped) : which === 'wheels' ? await wheelBound(counted, host.index, stopped) : which === 'falls' ? await fallBound(counted, host.index, stopped) : which === 'rains' ? await rainBound(counted, host.index, stopped) : which === 'courses' ? await coursesBound(counted, unit, stopped) : which === 'ceilings' ? await ceilingsBound(counted, host.index, stopped) : which === 'losses' ? await lossBound(counted, unit, stopped) : which === 'fires' ? await firesBound(counted, unit, host.over, stopped) : which === 'holes' ? await holesBound(counted, unit, host.over, stopped) : which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.billed(stopped), unit, host.over, values.prices) : which === 'plan' ? await planBound(host, counted, unit, stopped, values.prices) : which === 'therm' ? await thermBound(counted, unit, stopped) : which === 'progress' ? await progressBound(host, counted, stopped, values.prices) : which === 'assets' ? await assetsBound(host, counted, stopped) : which === 'sun' ? await sunBound(host, counted, stopped) : which === 'dews' ? await dewBound(counted, unit, stopped) : which === 'inspect' ? await inspectBound(host, counted, this.file, stopped) : which === 'molds' ? moldsMade(await counted.molds(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
     // 그만둔 것은 기억하지 않는다
     if (stopped()) return null;
     if (made && !('why' in made) && made.empty) return { why: made.empty };
