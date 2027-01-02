@@ -84,7 +84,8 @@ export class Ground {
   }
   /** 그 자리에 어느 쪽으로든 놓을 수 있는지. zones가 없으면 놓을 데의 밖인지는 보지 않는다. others는 함께 서 있는 크레인들 */
   seat([x, y]: P2, body: BodyRow | undefined, zones: readonly Zone[] | null, angles: readonly number[], others: readonly Stand[] = []): Seated {
-    const home = zones?.filter((v) => within(v.ring, x, y));
+    // 크기를 넣지 않은 크레인은 놓을 데의 가에 꼭 설 수 있다: 찾아 준 자리를 적힌 대로 다시 넣으면 좌표의 반올림만큼 밖으로 읽혀 놓을 데의 밖이라고 했다(135차)
+    const home = zones?.filter((v) => within(v.ring, x, y) || crosses(flat(v.ring), (...s) => away(x, y, ...s) < TINY));
     if (home && !home.length) return { why: 'out' };
     const [long, wide, tail] = [body?.long ?? 0, body?.wide ?? 0, body?.tail ?? 0];
     const far = Math.max(Math.hypot(long, wide) / 2, tail);

@@ -13,7 +13,7 @@ import { cutRows, cutText, DIG_MUST, DIG_RANGE, type DigBad, type DigNumber, typ
 import type { DigClash, DigsFound } from './digjobs';
 import { DIG_WORDS, DigBoard } from './digsheet';
 import type { GradeFound } from './gradejobs';
-import { gradeIn, signed } from './gradesheet';
+import { gradeIn, orderTold, signed } from './gradesheet';
 import type { LandBad } from './landjobs';
 import { data, h } from './dom';
 import { fmtCount, fmtNum, readNumber } from './format';
@@ -38,7 +38,7 @@ const BAD_WORDS: Readonly<Record<DigBad, string>> = { cells: '칸의 수가 맞�
 
 /** 땅고르기에서 할 말들 */
 function gradeTell(board: DigBoard, g: GradeFound): string[] {
-  const { unit, found } = board;
+  const { unit } = board;
   const u = uiText;
   const at = (s: GradeFound['deepest'], sign: 1 | -1): string => (s ? signed(sign * s.by, unit.m) : '0');
   const partly = g.blind.area > 0 || g.blind.long > 0;
@@ -49,7 +49,7 @@ function gradeTell(board: DigBoard, g: GradeFound): string[] {
     `${u('땅고르기')}: ${u('깎는 흙')} ${board.cube(g.cut)} · ${u('돋우는 흙')} ${board.cube(g.fill)} · ${u('걷어 내는 겉흙')} ${board.cube(g.strip)} ${unit.cube}. ${u('깎기와 돋우기를 서로 지우지 않은 것입니다.')}`,
     `${u('계획 땅과 지금 땅의 높이 차')}: ${at(g.deepest, -1)} ~ ${at(g.highest, 1)} ${unit.long}`,
     ...(partly ? [] : g.spare === undefined ? ['다짐을 넣지 않아 땅고르기에서 남는 흙은 셈하지 않았습니다.'] : [`${u(g.spare < 0 ? '땅고르기에 모자라서 들여올 흙' : '땅고르기에서 내갈 흙')} ${board.cube(g.haul ?? Math.abs(g.spare))} ${unit.cube}${g.haul === undefined ? ` (${u('제자리의 부피')})` : ''}${g.trucks === undefined ? '' : ` · ${u(`덤프트럭 ${fmtCount(g.trucks)}대`)}`}. ${u('걷은 겉흙은 넣지 않았습니다.')}`]),
-    ...(found.pit ? [g.pit > 0.05 ? `${u('땅고르기와 구덩이는 저마다 지금 땅에서 셌습니다. 겹친 데의 흙은 두 쪽에 다 들어 있으니 그대로 더하지 마세요. 먼저 고르고 파는지 파고 고르는지의 차례는 아직 넣지 못합니다. 겹친 넓이:')} ${board.area(g.pit)} ${unit.long}²` : u('땅고르기와 구덩이는 저마다 지금 땅에서 셌고, 서로 겹치지 않습니다.')] : []),
+    ...orderTold(board, g),
     '계획 땅은 구역마다 높이 하나입니다. 기운 계획 땅은 아직 셈하지 않습니다.',
   ];
 }
@@ -192,6 +192,13 @@ class DigDesk {
       });
       return h('label', { class: 'field tall' }, h('span', { translate: 'no' }, label), box);
     };
+    const first = h('select', {}, h('option', { value: '' }, '저마다 지금 땅에서'), h('option', { value: 'grade' }, '먼저 고르고 파기'), h('option', { value: 'pit' }, '먼저 파고 고르기'));
+    first.value = set.first ?? '';
+    first.addEventListener('change', () => {
+      if (first.value === 'grade' || first.value === 'pit') set.first = first.value;
+      else delete set.first;
+      this.keep();
+    });
     const word = (label: string, key: 'terrain' | 'skip' | 'keep' | 'clear', hint: string): HTMLElement => this.text(label, set[key] ?? '', (v) => {
       if (v) set[key] = v;
       else delete set[key];
@@ -228,7 +235,9 @@ class DigDesk {
         h('p', { class: 'hint', id: 'dig-zones' }, '다 고른 뒤의 땅을 한 줄에 구역 하나씩 「구역의 이름 | 높이 | X | Y | X | Y | X | Y …」(파일의 좌표)로 넣으세요. 구역마다 높이 하나입니다. 점을 적지 않은 구역은 대지의 둘레에서 다른 구역을 뺀 나머지입니다.'), zones,
         h('p', { class: 'hint', id: 'dig-plot' }, '대지의 둘레는 한 줄에 점 하나씩 「X | Y」로 도는 차례대로 넣습니다. 비우면 모형의 대지(IfcSite)의 바깥 가를 봅니다.'), plot,
         h('p', { class: 'hint' }, '비탈은 세로 1에 가로로 벌어지는 만큼입니다(1:1.5). 옹벽처럼 곧게 세우면 0, 겉흙을 걷지 않으면 0을 넣으세요. 비어 있으면 땅고르기를 셈하지 않습니다. 깎기와 돋우기는 서로 지우지 않고 따로 냅니다.'),
-        h('div', { class: 'mold-list' }, ...GRADE_MUST.map((k) => this.field(k)), this.field('grid'))),
+        h('div', { class: 'mold-list' }, ...GRADE_MUST.map((k) => this.field(k)), this.field('grid')),
+        h('p', { class: 'hint' }, '구덩이와 겹친 데의 흙을 한 번만 세려면 어느 것을 먼저 하는지 고르세요. 온 구덩이의 윗가가 한 구역 안에 들 때만 그 차례로 셈합니다.'),
+        h('label', { class: 'field' }, h('span', {}, '땅고르기와 구덩이의 차례'), first)),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '내갈 흙과 차'),
         h('p', { class: 'hint' }, '비우면 그것이 드는 값만 내지 않습니다. 부풀음은 1보다 큰 수(1.25), 다짐은 대개 1보다 작은 수(0.9)입니다. 부풀음은 차에 실어 나르는 흙에만 곱합니다.'),
         h('div', { class: 'mold-list' }, this.field('swell'), this.field('pack'), this.field('truck')), h('label', { class: 'inline' }, bill, h('span', {}, '물량 내역서에도 적기'))),

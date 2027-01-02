@@ -247,6 +247,39 @@ describe('땅고르기', () => {
     expect(await billed({ ...GRADE, spots, zones })).toEqual([['땅 깎기', '땅 돋우기', '땅고르기에 모자라는 흙 들여오기'], [false, false, false]]);
     expect(await billed({ ...both, zones: [{ name: '밖', z: 0, ring: ring(25, 0, 10, 10) }] })).toEqual([['남는 흙 내가기', '되메우기', '터파기: 흙'], [false, true, false]]);
   });
+  it('땅고르기와 구덩이의 차례를 정하면 겹친 데의 흙을 한 번만 세고, 내역서에 두 쪽을 다 적는다. 정할 수 없는 꼴이면 까닭을 말하고 앞의 답 그대로다(135차)', async () => {
+    // 2 × 2 m 기초(밑 −1.5, 두께 0.5), 작업 폭 0.5, 비탈 1:1. 20 × 20 m 구역을 0.5 m 깎고 겉흙 0.2 m를 걷는다
+    const h = await house([T('FOOTING', 2000, 2000, 2000, 2000, -1500, 500)]);
+    const set: DigSet = { ...SET, ...GRADE, ground: 0, soils: [{ name: '흙', slope: 1 }], strip: 0.2, zones: [{ name: '마당', z: -0.5, ring: ring(-5, -5, 20, 20) }] };
+    const of = async (more: Partial<DigSet>): Promise<[DigsFound, (number | undefined)[]]> => ((f) => [f, [f.dig, f.fill, f.grade!.cut, f.grade!.strip, f.grade!.pit].map(r3)] as [DigsFound, (number | undefined)[]])(await solve(h, { ...set, ...more }));
+    const [deep, low, mid] = [frustum(3, 3, 1.5, 1), frustum(3, 3, 1, 1), frustum(3, 3, 1.3, 1)];
+    expect((await of({}))[1]).toEqual([deep, deep - 2, 400 * 0.3, 400 * 0.2, 36].map(r3));
+    const [flat, first] = await of({ first: 'grade' });
+    expect([first, flat.order, r3(flat.cuts[0]!.land![0]![0]![1]), flat.set.ground]).toEqual([[low, low - 2, 120, 80, 0].map(r3), { by: 'grade', zone: '마당' }, 0, 0]);
+    const [dug, last] = await of({ first: 'pit' });
+    expect([last, r3(dug.order!.cut), r3(dug.order!.strip)]).toEqual([[deep, low - 2, 120 - (mid - low), 80 - (deep - mid), 0].map(r3), r3(mid - low), r3(deep - mid)]);
+    // 어느 차례로든 나오는 흙과 되메우는 흙은 같다
+    expect(r3(dug.dig + dug.grade!.cut + dug.grade!.strip)).toBe(r3(flat.dig + flat.grade!.cut + flat.grade!.strip));
+    // 켜가 둘이면 깎인 만큼 첫 켜가 얇아지고, 돋우면 돋운 흙이 한 켜 더 있다
+    const two: DigSet['soils'] = [{ name: '위', thick: 0.8, slope: 1 }, { name: '밑', slope: 0 }];
+    const [cut] = await of({ first: 'grade', soils: two });
+    expect(cut.soils.map((s) => [s.name, r3(s.top - s.bottom), r3(s.volume)])[0]).toEqual(['위', 0.3, r3(frustum(3, 3, 0.3, 1))]);
+    const [raised] = await of({ first: 'grade', zones: [{ name: '마당', z: 0.4, ring: ring(-5, -5, 20, 20) }] });
+    expect(raised.soils.map((s) => [s.name, r3(s.top - s.bottom)])[0]).toEqual(['돋운 흙', 0.6]);
+    const told = async (more: Partial<DigSet>): Promise<string> => digTell(await boardOf(h, { ...set, ...more })).join(' ');
+    expect([(await told({ first: 'grade' })).includes('구덩이가 든 구역: 마당'), (await told({ first: 'pit' })).includes('뺀 흙: 깎는 흙'), (await told({})).includes('차례를 정하면 한 번만 셉니다')]).toEqual([true, true, true]);
+    const sloped = { ground: undefined as never, spots: four(-30, -30, 40, 40, (x) => 0.02 * x) };
+    for (const [more, why] of [[{ first: 'grade', zones: [{ name: '마당', z: -0.5, ring: ring(1, 1, 20, 20) }] }, '구덩이의 윗가가 계획 땅의 한 구역 안에 들지 않음'], [{ first: 'pit', ...sloped }, '지금 땅이 기울었을 때는 먼저 고르는 차례만 셈함'], [{ first: 'grade', ...sloped, soils: two }, '지금 땅이 기울었는데 흙의 켜가 둘 이상임']] as [Partial<DigSet>, string][]) {
+      const { first: _, ...rest } = more;
+      expect([(await told(more)).includes(`정한 차례로는 셈하지 못했습니다: ${why}`), (await of(more))[1]]).toEqual([true, (await of(rest))[1]]);
+    }
+    const board = await boardOf(h, { ...set, first: 'pit' });
+    expect(board.tables().flatMap((t) => t.rows).find((r) => r[0] === '구덩이까지 더해 남는 흙')?.[1]).toBe(board.cube(dug.spare! + dug.grade!.spare!));
+    h.counted.digSet = { ...set, first: 'pit', bill: true };
+    h.counted.moldSet = {};
+    const bill = billMade(await h.counted.billed(no), h.o.index.lengthUnit);
+    expect('why' in bill ? bill.why : bill.board.rows.filter((r) => r.group === 'soil').map((r) => bill.board.nameOf(r)).sort()).toEqual(['겉흙 걷기', '남는 흙 내가기', '되메우기', '땅 깎기', '땅고르기에서 남는 흙 내가기', '터파기: 흙']);
+  });
   it('구덩이를 셈하지 않아도 땅고르기를 앞 판과 견준다: 지형만 달라진 두 판', async () => {
     const mesh = (lift: number): LandMesh => ({ points: four(-20, -20, 30, 30, (x) => 0.1 * x + lift).map((p) => p.map((v) => v * 1000) as [number, number, number]), tris: QUAD });
     const [now, past] = [await house([foot], {}, mesh(0)), await house([foot], {}, mesh(-0.5))];

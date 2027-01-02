@@ -68,6 +68,8 @@ import type { ScafSet } from './scafbook';
 import type { ScafSite, ScafsFound } from './scafjobs';
 import type { DigSet } from './digbook';
 import type { DigsFound, DigSite } from './digjobs';
+import type { DriveSet } from './drivebook';
+import type { DrivesFound, DriveSite } from './drivejobs';
 import type { ReachSet } from './reachbook';
 import type { ReachesFound, ReachSite } from './reachjobs';
 import type { Surround } from './surround';
@@ -325,8 +327,10 @@ export class Counted {
   pourSet?: PourSet | undefined;
   private scaffolding: ScafSite | null = null;
   private digging: DigSite | null = null;
+  private driving: DriveSite | null = null;
   scafSet?: ScafSet | undefined;
   digSet?: DigSet | undefined;
+  driveSet?: DriveSet | undefined;
   private glazing: LightSite | null = null;
   /** 틀에 든 방마다 창의 넓이의 값(125차). 없으면 이 브라우저에 기억해 둔 것이다 */
   lightSet?: LightSet | undefined;
@@ -612,6 +616,16 @@ export class Counted {
     if (!site || stopped()) return null;
     const [{ digsOf }, { readDigs }] = await Promise.all([import('./digjobs'), import('./digbook')]);
     return stopped() ? null : digsOf(site, this.digSet ?? readDigs(), stopped);
+  }
+  /** 차가 들어가 도는 길(135차)에 쓸 둘레의 것과 문. 값이 바뀌어도 다시 모으지 않는다 */
+  async drivable(stopped: () => boolean): Promise<DriveSite | null> {
+    return (this.driving ??= await (await import('./drivejobs')).driveSite(this.host, stopped, this));
+  }
+  async drives(stopped: () => boolean): Promise<DrivesFound | null> {
+    const site = await this.drivable(stopped);
+    if (!site || stopped()) return null;
+    const [{ drivesOf }, { readDrives }] = await Promise.all([import('./drivejobs'), import('./drivebook')]);
+    return stopped() ? null : drivesOf(site, this.driveSet ?? readDrives(), stopped);
   }
   async flows(stopped: () => boolean): Promise<FlowsFound | null> {
     const site = await this.airway(stopped);

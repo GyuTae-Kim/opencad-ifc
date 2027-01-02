@@ -39,6 +39,8 @@ export type DigSet = Partial<Record<DigNumber, number>> & {
   /** 계획 땅과 대지의 둘레 */
   zones?: ZoneRow[];
   plot?: [number, number][];
+  /** 땅고르기와 구덩이 가운데 먼저 하는 것(135차). 없으면 저마다 지금 땅에서 센다 */
+  first?: 'grade' | 'pit';
   /** 없는 것으로 볼 것과, 건드리지 않을 것(이웃한 건물)의 말: 클래스 · 이름 · 형식 · 층 */
   skip?: string;
   keep?: string;
@@ -56,9 +58,9 @@ const COORD = 1e8;
 
 export type DigBad = 'cells' | 'name' | 'number' | 'deep' | 'twice' | 'few' | 'cross';
 export type Misread = { line: number; why: DigBad };
-const cellsOf = (raw: string): string[] => raw.split(/[|\t]/).map((c) => c.normalize('NFKC').trim());
-const linesOf = (text: string): { raw: string; line: number }[] => text.split(/\r?\n/).flatMap((raw, i) => (raw.trim() ? [{ raw, line: i + 1 }] : []));
-const real = (s: string): number => ((t) => (/^[-\u2212]/.test(t) ? 0 - num(t.slice(1)) : num(t)))(s.replace(/^\+/, ''));
+export const cellsOf = (raw: string): string[] => raw.split(/[|\t]/).map((c) => c.normalize('NFKC').trim());
+export const linesOf = (text: string): { raw: string; line: number }[] => text.split(/\r?\n/).flatMap((raw, i) => (raw.trim() ? [{ raw, line: i + 1 }] : []));
+export const real = (s: string): number => ((t) => (/^[-\u2212]/.test(t) ? 0 - num(t.slice(1)) : num(t)))(s.replace(/^\+/, ''));
 /** 비탈 하나: 「0.5」나 「1:0.5」. 세로가 1이 아니어도 나눈다 */
 export function slopeIn(s: string): number {
   const [up, out, ...rest] = s.split(/[:\uff1a]/).map((v) => num(v.trim()));
@@ -208,7 +210,7 @@ export function digSetOf(x: unknown): DigSet {
   const cuts = (Array.isArray(f.cuts) ? f.cuts : []).filter((l): l is [number, number][] => Array.isArray(l) && l.length === 2 && l.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => within(v, -COORD, COORD))));
   return {
     ...Object.fromEntries([...DIG_MUST, ...DIG_MAY].flatMap((k) => (within(f[k], ...DIG_RANGE[k]) ? [[k, f[k]]] : []))), ...(soils.length ? { soils } : {}), ...(spots.length > 2 ? { spots } : {}), ...(zones.length && zones.every((z) => z) ? { zones: zones as ZoneRow[] } : {}), ...((r) => (r ? { plot: r } : {}))(ring(f.plot)),
-    ...Object.fromEntries((['terrain', 'skip', 'keep', 'clear'] as const).flatMap((k) => (typeof f[k] === 'string' && f[k].trim() ? [[k, f[k].trim()]] : []))), ...(cuts.length ? { cuts } : {}), ...(f.bill === true ? { bill: true as const } : {}),
+    ...Object.fromEntries((['terrain', 'skip', 'keep', 'clear'] as const).flatMap((k) => (typeof f[k] === 'string' && f[k].trim() ? [[k, f[k].trim()]] : []))), ...(cuts.length ? { cuts } : {}), ...(f.first === 'grade' || f.first === 'pit' ? { first: f.first } : {}), ...(f.bill === true ? { bill: true as const } : {}),
   };
 }
 export function readDigs(): DigSet {

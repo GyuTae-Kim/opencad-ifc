@@ -11,7 +11,7 @@ import { type BoomSize, halfOf, spotAround, spotOf, swingOf } from '../../src/ap
 import { crowdOf } from '../../src/app/liftswing';
 import { liftIssues, liftsMade } from '../../src/app/liftdlg';
 import type { LiftBoard } from '../../src/app/liftsheet';
-import { clash, type PlaceLoad, type Zone } from '../../src/app/liftplace';
+import { clash, type PlaceLoad, seatIn, type Zone } from '../../src/app/liftplace';
 import { LOSS_PEN } from '../../src/app/losssheet';
 import { toEnd } from '../../src/app/plancut';
 import { Visibility } from '../../src/app/visibility';
@@ -59,6 +59,14 @@ it('크기를 넣지 않은 크레인도 가운데에는 서 있다: 크기를 �
   const both = (turns: boolean): unknown[] => ((c) => [c.mates.length, c.missed.map((m) => [m.why, m.seat])])(ask([load(3, 8, 2000), load(3, 9, 2000)], { kinds, turns, zones: [strip(0, 6.2, -6.2, 0)], lifts: (k, i, [x, y]) => k === i && (k === 0 || Math.hypot(x - 3.1, y + 3.1) < 2) }));
   expect([both(false), both(true)]).toEqual([[1, [['seat', 'crane']]], [2, []]]);
 });
+it('놓을 데의 기운 가에 꼭 놓인 자리(크기를 넣지 않음)는 측량 좌표의 반올림으로 밖이 되지 않고, 1 mm 밖은 밖이다(135차)', () => {
+  const zone = { name: '땅', z: 0, ring: [[22, -15], [37, -10], [34, 10], [21, 5]] } as Zone;
+  const at = (x: number, y: number): string | undefined => seatIn([], [], [zone], [200001 + x - 200001, 450012 + y - 450012], 0, undefined).why;
+  // 왼쪽 변: y가 20 m 내려가는 동안 x가 1 m 커진다
+  expect([4.6, 4.5, 4, 3.9, 0].map((y) => at(21 + (5 - y) / 20, y))).toEqual(Array(5).fill(undefined));
+  expect(at(21.019, 4.6)).toBe('out');
+});
+
 it('함께 서 있으면 차지하는 크기와 뒤로 도는 데가 겹치지 않고, 차례로 쓰면 겹쳐도 된다', () => {
   const at = (x: number, y: number, angle = 0, tail = 0): Parameters<typeof clash>[0] => ({ at: [x, y], angle, body: { name: '', long: 6, wide: 4, ...(tail ? { tail } : {}) } });
   // 맞닿은 것은 겹친 것이 아니다. 45° 돌리면 귀가 (6 + 4) ÷ 2√2 = 3.54까지 나온다

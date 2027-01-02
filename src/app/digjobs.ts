@@ -23,6 +23,7 @@ import { type DigLack, type DigSet, grading, lacksIn } from './digbook';
 import { beyond, type DigBed, type DigLayer, hangOn, intrusion, OFF, Pit, roomFor, stacked, type Stratum, widened } from './diggauge';
 import { hullOf } from './ductgauge';
 import { pacer } from './dxf';
+import { type DigOrder, ordered } from './digorder';
 import { acrossZones, type GradeFound, gradeOf, plotIn, traced } from './gradejobs';
 import type { Land } from './landgauge';
 import { type Ground, groundIn, type LandBad, terrainIn } from './landjobs';
@@ -122,6 +123,8 @@ export interface DigsFound {
   plot: Segs;
   /** 땅고르기. 계획 땅을 넣지 않았으면 없다 */
   grade?: GradeFound;
+  /** 땅고르기와 구덩이의 차례를 정했을 때(135차). 고른 뒤의 땅에서 팠으면 ground와 켜는 그 땅의 것이다 */
+  order?: DigOrder;
   soils: DigSoil[];
   floors: DigFloor[];
   /** 윗가의 둘레와, 켜의 경계에서의 둘레 */
@@ -264,12 +267,16 @@ export async function digsOf(site: DigSite, set: DigSet, stopped: () => boolean)
 function* both(site: DigSite, set: DigSet): Paced<DigsFound> {
   const earth = groundIn(site.around, set, (t) => wordsOf(site, t), site.shift, site.zero);
   const bad = typeof earth === 'string' ? earth : undefined;
-  const found = yield* solved(site, set, bad ? null : (earth as Ground | null), bad);
+  let found = yield* solved(site, set, bad ? null : (earth as Ground | null), bad);
   // 뜬 데가 겹친 것(줄기초의 귀)은 한 번만
   const { segs } = found.float;
   if (segs.length) found.float.area = areaOf((yield* outlineOf([segs], (has) => has(0))) ?? segs);
   if (!grading(set)) return found;
   const grade = (found.grade = yield* gradeOf(site, set, found.earth, found.top, bad));
+  if (set.first) {
+    const again = yield* ordered(found, grade, set, found.earth?.land, (set.ground ?? 0) + site.zero, site.zero, FILLED, (own, brim) => solved(site, own, null, undefined, brim));
+    if (again !== found) found = Object.assign(again, { grade });
+  }
   if (!grade.edge.length) return found;
   // 단면에 계획 땅의 줄을 더한다. 구덩이가 없으면 단면을 새로 낸다
   const told = toldIn(site, set);
@@ -316,7 +323,10 @@ interface Draft {
   own: { id: ExpressId; tilt: boolean }[];
 }
 
-function* solved(site: DigSite, set: DigSet, earth: Ground | null, lost?: LandBad): Paced<DigsFound> {
+/** 먼저 고르고 팔 때 지금 땅 위에 더해진 켜의 이름 */
+export const FILLED = '돋운 흙';
+/** brim은 되메우는 높이(장면 — 평평한 땅에서만). 없으면 땅까지다 */
+function* solved(site: DigSite, set: DigSet, earth: Ground | null, lost?: LandBad, brim?: number): Paced<DigsFound> {
   const { around, zero } = site;
   const land = earth?.land;
   let ground = land ? land.high : (set.ground ?? 0) + zero;
@@ -584,10 +594,11 @@ function* solved(site: DigSite, set: DigSet, earth: Ground | null, lost?: LandBa
     }
   }
   // ───────── 높이의 경계마다 쌓는다 ─────────
-  const marks = [ground, ...(land ? [] : soils.map((s) => s.bottom)), ...feet.flatMap((f) => [f.floor, f.z, f.z - lean]), ...[...things, ...spaces].flatMap((t) => [t.box[2]!, t.box[5]!]), ...steps, ...site.holes.flatMap((h) => [h.low, h.high]), ...panes.flatMap(({ t }) => [t.box[2]!, t.box[5]!])]
-    .filter((z) => z >= found.deepest - 1e-9 && z <= ground + 1e-9).sort((a, b) => a - b);
+  const upto = brim === undefined ? ground : Math.max(found.deepest, Math.min(ground, brim));
+  const marks = [upto, ...(land ? [] : soils.map((s) => s.bottom)), ...feet.flatMap((f) => [f.floor, f.z, f.z - lean]), ...[...things, ...spaces].flatMap((t) => [t.box[2]!, t.box[5]!]), ...steps, ...site.holes.flatMap((h) => [h.low, h.high]), ...panes.flatMap(({ t }) => [t.box[2]!, t.box[5]!])]
+    .filter((z) => z >= found.deepest - 1e-9 && z <= upto + 1e-9).sort((a, b) => a - b);
   const levels = marks.filter((z, i) => !i || z - marks[i - 1]! > 1e-7).reduce<number[]>((l, z) => (l.length && z - l.at(-1)! < 1e-5 ? l : [...l, z]), []);
-  if (ground - levels.at(-1)! > 1e-9) levels.push(ground);
+  if (upto - levels.at(-1)! > 1e-9) levels.push(upto);
   /** 둘레가 모두 높이 z의 구덩이 속인지: 귀와 변의 가운데를 본다 */
   const within = (segs: Segs, z: number): boolean => {
     for (let i = 0; i + 3 < segs.length; i += 4) for (const k of land ? [0, 0.25, 0.5, 0.75] : [0, 0.5]) {
@@ -661,7 +672,9 @@ function* solved(site: DigSite, set: DigSet, earth: Ground | null, lost?: LandBa
     sections.clear();
   }
   found.bare = bare;
-  found.fill = Math.max(0, land ? found.dig - found.buried - bedded : found.dig - found.buried - found.lean - found.gravel);
+  const room = upto < ground ? yield* pit.volume(found.deepest, upto) : found.dig;
+  if (room === null) return broken();
+  found.fill = Math.max(0, land ? room - found.buried - bedded : room - found.buried - found.lean - found.gravel);
   found.hollow = Math.max(0, found.hollow);
   found.pit = pit;
   if (set.pack !== undefined) {

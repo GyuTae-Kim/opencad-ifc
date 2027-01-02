@@ -84,3 +84,23 @@
 .sheet-dlg .groups [aria-invalid='true'] {
   border-color: var(--danger);
 }
+/* 차가 들어가 도는 길(135차) */
+.sheet-dlg .pour-plan .drive-area {
+  fill: color-mix(in srgb, var(--accent) 14%, transparent);
+  stroke: var(--accent);
+}
+.sheet-dlg .pour-plan .drive-way {
+  stroke: var(--text);
+}
+.sheet-dlg .pour-plan .drive-rear,
+.sheet-dlg .pour-plan .drive-car,
+.sheet-dlg .pour-plan .drive-near {
+  stroke: var(--text-dim);
+}
+.sheet-dlg .pour-plan .drive-hit {
+  stroke: var(--danger);
+}
+.sheet-dlg .pour-plan .drive-wall {
+  fill: currentColor;
+  fill-opacity: 0.18;
+}
