@@ -288,7 +288,7 @@ export class LiftBoard {
           ...(set.room === undefined ? [] : [[u('붐과 매단 부재에서 둘 여유'), `${this.long(set.room)} ${unit.long}`]]),
           ...(set.order?.length ? [[u('서는 차례'), set.order.map((r, i) => `${i + 1}. ${r.floor}${r.what === '*' ? '' : ` ${r.what}`}`).join(' · ')]] : set.byPlan ? [[u('서는 차례'), u('공정표의 날짜')]] : []),
           ...(set.booms ?? []).map((b) => [`${u('붐')}: ${b.name}`, `${u('길이')} ${this.long(b.long)} · ${u('밑 점의 높이')} ${this.long(b.foot)} · ${u('앞으로 나간 거리')} ${this.long(b.ahead)} · ${u('두께')} ${this.long(b.thick)} ${unit.long}${b.flat ? ` · ${u('수평')}` : ''}`]),
-          ...(set.bodies ?? []).map((b) => [`${u('차지하는 크기')}: ${b.name}`, `${this.long(b.long)} × ${this.long(b.wide)} ${unit.long}${b.tail === undefined ? '' : ` · ${u('뒤로 도는 반지름')} ${this.long(b.tail)}`}`]),
+          ...(set.bodies ?? []).map((b) => [`${u('차지하는 크기')}: ${b.name}`, `${this.long(b.long)} × ${this.long(b.wide)} ${unit.long}${b.tail === undefined ? '' : ` · ${u('뒤로 도는 반지름')} ${this.long(b.tail)}`}${b.top === undefined ? '' : ` · ${u('꼭대기 높이')} ${this.long(b.top)}`}`]),
           ...[...dense].map(([stuff, d]) => [`${u('단위 무게')}: ${stuff || u('재료 모름')}`, `${fmtNum(Number((d.kg / unit.kgm3).toFixed(1)))} ${unit.dense}${d.file ? ` (${u('파일에 적힘')})` : ''}`]),
           ...this.used().map((c) => [`${u('정격 표')}: ${c.name}`, [`${u('가장 짧은 반경')} ${this.long(c.near ?? c.rows[0]!.r)}`, ...c.rows.map((x) => `${this.long(x.r)} ${unit.long}: ${this.heavy(x.kg)} ${unit.heavy}${x.high === undefined ? '' : ` (${u('후크')} ${this.long(x.high)})`}`)].join(' · ')]),
         ],

@@ -76,7 +76,7 @@ const [LOW, HIGH] = [0.5, 1.5];
 
 /** 부재와 양을 모은다. 그만두었거나 해석이 멈췄으면 null */
 export async function progressSite(host: CutHost, stopped: () => boolean, counted: Counted, book: PriceBook): Promise<ProgSite | null> {
-  const built = await counted.billed(stopped);
+  const built = await counted.billed(stopped, false);
   const seen = built && (await inspectSite(host, stopped, counted));
   const piped = seen && (await counted.services(stopped));
   if (!piped || stopped()) return null;

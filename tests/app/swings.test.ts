@@ -11,6 +11,7 @@ import { leanOf, spotOf, swingOf, tipOf } from '../../src/app/liftpath';
 import { Ground, type Place, placeIn, type PlaceLoad } from '../../src/app/liftplace';
 import type { LiftBoard } from '../../src/app/liftsheet';
 import { Bar, crowdOf, Fan, highestIn, nearestTo, type Stood } from '../../src/app/liftswing';
+import { sideArt, type SideAsk } from '../../src/app/liftview';
 import { LOSS_PEN } from '../../src/app/losssheet';
 import { toEnd } from '../../src/app/plancut';
 import { Visibility } from '../../src/app/visibility';
@@ -174,7 +175,7 @@ describe('파일에서', () => {
   it('함께 선 크레인끼리는 붐의 치수가 있으면 높이까지 보고, 표와 말과 머리의 글이 같은 답이다(132차)', async () => {
     // 40 m 떨어진 타워의 수평 붐(30 m)이 A의 붐의 끝(2 + √(30² − 20²) = 24.4)보다 높은 40 m와, 그 높이 안인 18 m
     const [high, low] = [await pair(40), await pair(18)];
-    expect([row(high), row(low)]).toEqual([['높이가 달라 닿지 않음', '기둥과 차체의 굵기(가운데만 봄): A, 타워 · 붐 위의 머리와 줄', '', ''], ['서로 닿을 수 있음', '', 'A: P1', '']]);
+    expect([row(high), row(low)]).toEqual([['높이가 달라 닿지 않음', '기둥과 차체의 굵기(가운데만 봄): A, 타워 · 붐 위의 머리와 줄: A, 타워', '', ''], ['서로 닿을 수 있음', '', 'A: P1', '']]);
     const says = (b: LiftBoard): boolean[] => [liftTell(b).some((t) => t.includes('붐이 서로 닿을 수 있는 두 대가 1쌍')), b.notes().some((t) => t.startsWith('닿지 않는다고 한 것은'))];
     expect([says(high), says(low)]).toEqual([[false, true], [true, false]]);
   });
@@ -186,8 +187,13 @@ describe('파일에서', () => {
     expect([await at({}), await at(sized)]).toEqual([0, 1].map(() => spots.map(() => '서로 닿을 수 있음 · 쉬고 있을 때도')));
     // 어느 쪽의 무엇이 비었는지: 뒤로 뻗은 팔을 넣은 수평 붐은 뒤로 도는 반지름을 묻지 않는다
     expect([row(await pair(40, [40, 0], sized))[1], row(await pair(40, [40, 0], { bodies: [...sized.bodies!, { name: 'A', long: 6, wide: 5 }] }))[1], row(await pair(40, [120, 0], sized)).slice(0, 2)]).toEqual([
-      '기둥과 차체의 굵기(가운데만 봄): A · 붐 위의 머리와 줄', '뒤로 도는 데: A · 붐 위의 머리와 줄', ['멀어서 닿지 않음', '기둥과 차체의 굵기(가운데만 봄): A'],
+      '기둥과 차체의 굵기(가운데만 봄): A · 붐 위의 머리와 줄: A, 타워', '뒤로 도는 데: A · 붐 위의 머리와 줄: A, 타워', ['멀어서 닿지 않음', '기둥과 차체의 굵기(가운데만 봄): A'],
     ]);
+    // 꼭대기 높이를 넣으면(133차) 높은 타워의 붐이 낮은 크레인의 위를 지나는 것을 가른다. 넣지 않은 쪽만 보지 않은 것으로 적는다
+    const tall = async (a?: number, t?: number): Promise<LiftBoard> => pair(40, [32, 0], { bodies: [{ name: 'A', long: 6, wide: 5, tail: 3, ...(a ? { top: a } : {}) }, { name: '타워', long: 2, wide: 2, ...(t ? { top: t } : {}) }] });
+    const [blank, one, both] = [await tall(), await tall(5), await tall(5, 52)];
+    expect([blank, one, both].map((b) => row(b).slice(0, 2))).toEqual([['서로 닿을 수 있음 · 쉬고 있을 때도', ''], ['높이가 달라 닿지 않음', '붐 위의 머리와 줄: 타워'], ['높이가 달라 닿지 않음', '']]);
+    expect([blank, both].map((b) => ['꼭대기 높이를 넣지 않은', '꼭대기 높이를 넣은'].map((t) => b.notes().filter((n) => n.startsWith(t)).length))).toEqual([[1, 0], [0, 1]]);
     // 크기를 넣은 A의 아우트리거 안에 크기가 빈 크레인이 서 있으면 겹친 것이다(129차의 답도)
     const over = await pair(40, [2, 0], { bodies: [{ name: 'A', long: 6, wide: 5, tail: 3 }] });
     expect(over.found.seats.map((s) => s?.crane)).toEqual(['타워', undefined]);
@@ -284,6 +290,19 @@ describe('놓을 자리', () => {
   });
 });
 
+it('옆에서 본 붐의 그림은 가장 가까운 것이 붐에서 멀어도 그것까지 담는다(133차)', () => {
+  // 수평 붐(높이 30, 길이 40)에서 가장 가까운 것이 12 m 밑의 지하에 있다: 전에는 가위표와 붐까지의 선이 칸 밖으로 나갔다
+  const desk = { booms: new Map([['가', { name: '가', long: 40, foot: 30, ahead: 0, thick: 1, flat: true }]]), ends: () => [[0, 0, 30], [40, 0, 30]], hold: () => ({ girth: { wide: 1 } }), standing: () => [] };
+  const art = (spot: [number, number, number]) => sideArt({ id: 1, layer: 'L', desk, piece: { low: 0, top: 1 }, post: { at: [0, 0], z: 0 }, chart: '가', path: { boom: { th: 0, r: 20 }, spot, high: { z: 5 }, clear: 1 }, words: { who: '벽', gap: '42', aside: '', radius: '반경 20', piece: '들 것' } } as unknown as SideAsk, LOSS_PEN)!;
+  const out = [[10, 0, -12], [52, 0, 10], [20, 0, 29]].map((spot) => {
+    const a = art(spot as [number, number, number]);
+    const signs: { lines: { points: readonly number[] }[] }[] = [];
+    a.draw({ signs } as never, 100, 50, a.wide);
+    return signs.flatMap((g) => g.lines.flatMap((l) => l.points)).filter((v, i) => v < (i % 2 ? 50 : 100) - 1e-6 || v > (i % 2 ? 50 + a.high : 100 + a.wide) + 1e-6).length;
+  });
+  expect(out).toEqual([0, 0, 0]);
+});
+
 it('길까지 본 표가 앞이고, 막힌 것은 들 수 없는 것이다', () => {
   const load = { kg: 1000, more: 0, at: [10, 0] as const, slack: 0, low: 0, top: 1 };
   const post: LiftPost = { name: 'A', at: [0, 0], z: 0, charts: [{ name: '가', rows: [{ r: 10, kg: 9000 }] }, { name: '나', rows: [{ r: 10, kg: 5000 }] }] };
@@ -294,12 +313,12 @@ it('길까지 본 표가 앞이고, 막힌 것은 들 수 없는 것이다', () 
 it('새 칸들을 읽고 다시 적는다. 틀린 줄은 까닭을 말하고, 꼴이 아닌 값은 버린다', () => {
   const booms = boomRows('붐 30 | 30 | 2,2 | -1.5 | 0.9\n탑 | 50 | 40 | -12 | 1.2 | 수평', METRIC) as never;
   const zones = zoneRows('앞 | -0.5 | 5 | 1 | -3 | 4\n뒤 | 0 | 0 | 0 | 4 | 0 | 4 | 3', METRIC) as never;
-  expect([booms, boomText(booms, METRIC, 'horizontal'), zoneText(zones, METRIC), orderText(orderRows('1층 | 기둥, 벽\n2층\n | 보') as never), storeText(storeRows('북 | 보\n북 | 벽') as never), bodyText(bodyRows('A | 26 | 24 | 14\nB | 20 | 18', FEET) as never, FEET)]).toEqual([
-    [{ name: '붐 30', long: 30, foot: 2.2, ahead: -1.5, thick: 0.9 }, { name: '탑', long: 50, foot: 40, ahead: -12, thick: 1.2, flat: true }], '붐 30 | 30 | 2.2 | -1.5 | 0.9\n탑 | 50 | 40 | -12 | 1.2 | horizontal', '앞 | -0.5 | 5 | 1 | -3 | 1 | -3 | 4 | 5 | 4\n뒤 | 0 | 0 | 0 | 4 | 0 | 4 | 3', '1층 | 기둥, 벽\n2층\n* | 보', '북 | 보\n북 | 벽', 'A | 26 | 24 | 14\nB | 20 | 18',
+  expect([booms, boomText(booms, METRIC, 'horizontal'), zoneText(zones, METRIC), orderText(orderRows('1층 | 기둥, 벽\n2층\n | 보') as never), storeText(storeRows('북 | 보\n북 | 벽') as never), bodyText(bodyRows('A | 26 | 24 | 14 | 90\nB | 20 | 18\nC | 20 | 18 | | 60', FEET) as never, FEET)]).toEqual([
+    [{ name: '붐 30', long: 30, foot: 2.2, ahead: -1.5, thick: 0.9 }, { name: '탑', long: 50, foot: 40, ahead: -12, thick: 1.2, flat: true }], '붐 30 | 30 | 2.2 | -1.5 | 0.9\n탑 | 50 | 40 | -12 | 1.2 | horizontal', '앞 | -0.5 | 5 | 1 | -3 | 1 | -3 | 4 | 5 | 4\n뒤 | 0 | 0 | 0 | 4 | 0 | 4 | 3', '1층 | 기둥, 벽\n2층\n* | 보', '북 | 보\n북 | 벽', 'A | 26 | 24 | 14 | 90\nB | 20 | 18\nC | 20 | 18 |  | 60',
   ]);
   expect(['Horizontal', 'waagrecht', '水平'].map((w) => (boomRows(`a | 9 | 1 | 0 | 0 | ${w}`, METRIC) as { flat?: true }[])[0]?.flat)).toEqual([true, true, true]);
-  const bad = [boomRows('가 | 30 | 2 | 0', METRIC), boomRows('가 | 30 | 2 | 31 | 1', METRIC), boomRows('가 | 30 | 2 | 0 | 1 | 세움', METRIC), zoneRows('가 | 0 | 1 | 2', METRIC), zoneRows('가 | 0 | 0 | 0 | 4 | 4 | 4 | 0 | 0 | 4', METRIC), zoneRows('가 | 0 | 0 | 0 | 0 | 5', METRIC), bodyRows('A | 7', METRIC), bodyRows('A | 7 | 6\nA | 7 | 6', METRIC), storeRows('북', ), orderRows('1층 | 보 | 기둥')];
-  expect(bad.map((b) => (Array.isArray(b) ? 'ok' : `${b.line} ${b.why}`))).toEqual(['1 cells', '1 number', '1 cells', '1 cells', '1 ring', '1 ring', '1 cells', '2 twice', '1 cells', '1 cells']);
-  const set: LiftSet = { ...SET, byPlan: true, seek: true, stores: [{ yard: '북', what: '보' }], bodies: [{ name: 'A', long: 7, wide: 6 }], zones };
+  const bad = [boomRows('가 | 30 | 2 | 0', METRIC), boomRows('가 | 30 | 2 | 31 | 1', METRIC), boomRows('가 | 30 | 2 | 0 | 1 | 세움', METRIC), zoneRows('가 | 0 | 1 | 2', METRIC), zoneRows('가 | 0 | 0 | 0 | 4 | 4 | 4 | 0 | 0 | 4', METRIC), zoneRows('가 | 0 | 0 | 0 | 0 | 5', METRIC), bodyRows('A | 7', METRIC), bodyRows('A | 7 | 6\nA | 7 | 6', METRIC), bodyRows('A | 7 | 6 | | 0', METRIC), storeRows('북', ), orderRows('1층 | 보 | 기둥')];
+  expect(bad.map((b) => (Array.isArray(b) ? 'ok' : `${b.line} ${b.why}`))).toEqual(['1 cells', '1 number', '1 cells', '1 cells', '1 ring', '1 ring', '1 cells', '2 twice', '1 number', '1 cells', '1 cells']);
+  const set: LiftSet = { ...SET, byPlan: true, seek: true, stores: [{ yard: '북', what: '보' }], bodies: [{ name: 'A', long: 7, wide: 6, top: 90 }], zones };
   expect([liftSetOf(JSON.parse(JSON.stringify({ ...set, booms: [...set.booms!, { name: '긴 것', long: 5, foot: 1, ahead: 9, thick: 1 }], zones: [...set.zones!, { name: '점', z: 0, ring: [[0, 0], [1, 1]] }], order: [...set.order!, { floor: 3 }] }))), liftSetOf({ room: -1, seek: 1 })]).toEqual([set, {}]);
 });

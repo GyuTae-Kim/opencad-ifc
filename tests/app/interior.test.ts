@@ -188,6 +188,25 @@ it('좁은 틈(450)을 두고 마주 선 두 벽의 창은 저마다 제 벽의 
   expect(found.rooms[0]!.views.flatMap((v) => (v.holes.length ? [v.holes.map((h) => Math.round((h.box[2]! - h.box[0]!) * 1e3))] : []))).toEqual([[1400], [950]]);
 });
 
+it('좁은 틈 너머의 벽에 난 창을, 앞벽의 문 없는 통로로 보인다고 앞벽의 창으로 그리지 않는다. 겹벽의 안쪽 겹에 낸 자리로 보이는 창은 그린다(133차)', async () => {
+  // 방은 벽의 가운데 선으로 그렸다
+  const ring: [number, number][] = [[-75, -75], [4075, -75], [4075, 3775], [2325, 3775], [2325, 1475], [1475, 1475], [1475, 3775], [-75, 3775]];
+  const hole = (cls: 'WINDOW' | 'NONE', x: number, y: number, d: number, z: number, h: number) => ({ cls, ring: box(x, y, 150, d), z, h, name: cls === 'NONE' ? undefined : '창' });
+  const wall = (r: ReturnType<typeof box>, holes: ThermItem['holes'] = []): ThermItem => ({ cls: 'WALL', storey: 0, ring: r, h: 3200, holes });
+  const items: ThermItem[] = [
+    // ㄷ자 방: 왼쪽 팔의 창(1400 ~ 1550)과 700 너머의 벽(2250 ~ 2400)에 그보다 큰 통로
+    wall(box(1400, 1400, 150, 2300), [hole('WINDOW', 1400, 2200, 550, 800, 950)]), wall(box(2250, 1400, 150, 2300), [hole('NONE', 2250, 2000, 900, 0, 2100)]),
+    ...[box(-150, -150, 4300, 150), box(4000, 0, 150, 3700), box(1550, 1400, 700, 150), box(2250, 3700, 1900, 150), box(-150, 3700, 1700, 150), box(-150, 0, 150, 3700)].map((r) => wall(r)), { cls: 'SPACE', storey: 0, name: '101', ring, h: 3000 },
+    // 네모난 방: 바깥 겹(150)의 창과 안쪽 겹(150)에 낸 같은 자리. 겹 사이가 250이라 창의 가운데에서 방까지 475
+    wall(box(10_000, -550, 3000, 150), [{ cls: 'WINDOW', ring: box(11_000, -550, 900, 150), z: 800, h: 1200, name: '겹벽의 창' }]), wall(box(10_000, -150, 3000, 150), [{ cls: 'NONE', ring: box(10_950, -150, 1000, 150), z: 750, h: 1300 }]),
+    ...[box(13_000, -550, 150, 3550), box(9850, -550, 150, 3550), box(9850, 3000, 3300, 150)].map((r) => wall(r)), { cls: 'SPACE', storey: 0, name: '102', ring: box(10_000, 0, 3000, 3000), h: 3000 },
+  ];
+  const o = await opened(thermIfc({ storeys: [{ name: '1층', z: 0 }], items }));
+  const found = (await new Counted({ index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c }).interiors(() => false))!;
+  o.c.dispose();
+  expect(found.rooms.map((r) => r.views.flatMap((v) => v.holes.map((h) => `${v.letter} ${Math.round((h.box[2]! - h.box[0]!) * 1e3)}${h.kind ? ' 창' : ''}`)).sort())).toEqual([[expect.stringMatching(/ 550 창$/), expect.stringMatching(/ 900$/)], [expect.stringMatching(/ 900 창$/)]]);
+});
+
 it('벽에서 0.45 m 떨어진 기둥의 옆면을 건너편 벽의 것으로 보지 않는다: 15 mm 들여 그린 방도 벽면 사이로 잰다(123차)', async () => {
   // 전에는 기둥의 왼쪽 면을 왼쪽 벽의 바깥 면(−100)으로 옮기려다 귀가 뒤집혀, 온 방이 파일의 윤곽(3370 × 5420) 그대로 남았다
   const walls: ThermItem[] = [box(-100, -100, 3600, 100), box(3400, 0, 100, 5450), box(-100, 5450, 3600, 100), box(-100, 0, 100, 5450), box(450, 5300, 400, 150)].map((ring) => ({ cls: 'WALL', storey: 0, ring, h: 2700 }));

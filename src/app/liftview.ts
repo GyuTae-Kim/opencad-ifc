@@ -48,7 +48,9 @@ export function sideArt({ id, layer, desk, piece, post, chart, path, words }: Si
   const side = path.spot ? Math.abs((path.spot[1] - post.at[1]) * Math.cos(th) - (path.spot[0] - post.at[0]) * Math.sin(th)) > 0.05 : false;
   const cuts = sliceAt(desk.standing(piece), post.at, th).map((v, i) => (i % 2 ? v - post.z : v));
   const ground = cuts.reduce((m, v, i) => (i % 2 ? Math.min(m, v) : m), 0);
-  const box: Box = [Math.min(foot[0], 0) - 1.5, Math.max(ground, -6) - 0.5, Math.max(tip[0], foot[0], load?.[2] ?? 0, r) + 2, Math.max(tip[1], foot[1], load?.[3] ?? 0) + 1.5];
+  const near: Box = [Math.min(foot[0], 0) - 1.5, Math.max(ground, -6) - 0.5, Math.max(tip[0], foot[0], load?.[2] ?? 0, r) + 2, Math.max(tip[1], foot[1], load?.[3] ?? 0) + 1.5];
+  // 가장 가까운 것이 붐에서 멀면 그것까지 담는다(133차 — 가위표와 붐까지의 선이 칸 밖으로 나갔다)
+  const box: Box = spot ? [Math.min(near[0], spot[0] - 1), Math.min(near[1], spot[1] - 1), Math.max(near[2], spot[0] + 1), Math.max(near[3], spot[1] + 1)] : near;
   const pad = 3 * t;
   const [wide, high] = [box[2] - box[0] + 2 * pad, box[3] - box[1] + 2 * pad];
   return {

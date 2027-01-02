@@ -327,3 +327,26 @@ describe('지나갈 수 없는 문과 형상이 없는 벽, 방의 사람 수(11
     expect([issues.length, issues.filter((i) => i.guid).map((i) => i.title), issues.at(-1)!.title.startsWith('나가는 길 · 사람 수에 견줘 폭이 모자람 · 나감'), issues.at(-1)!.description, issues.every((i) => i.box.length === 6 && i.box.every(Number.isFinite) && i.box[5]! - i.box[2]! < 4)]).toEqual([8, ['나가는 길 · 한계를 넘음: 함께 가는 거리 · 301 · 1층'], true, '사람 수 250 · 폭 1000 · 있어야 하는 폭 1250 · 모자라는 폭 250', true]);
   });
 });
+
+it('문으로 가는 길과 형상이 없는 벽의 자리로 가는 길의 길이가 꼭 같은 데가 가장 멀어도, 벽이 막고 있으면 얼마나 먼지 말한다(133차)', async () => {
+  // 가운데 벽에 형상이 없다: 나가는 문이 오른쪽 방에만 있는 집과, 두 방에 다 있는 집과 그것을 뒤집은 집
+  const plots = [plot(0, { mid: [] }), plot(1, { mid: [], holes: [OUT({ at: [600, 0], w: 800 }), OUT({ at: [7000, 0] })] }), plot(2, { mid: [], holes: [OUT({ at: [3000, 0] }), OUT({ at: [9400, 0], w: 800 })] })];
+  for (const p of plots) p.things = p.things!.map((t, i) => (i === 4 ? { ...t, ghost: true as const } : t));
+  const o = await opened(walkIfc([{ name: '1층', z: 0, rooms: plots.flatMap((p) => p.rooms!), things: plots.flatMap((p) => p.things!) }], { turn: 25, unit: 'm' }));
+  const host: CutHost = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
+  const site = (await new Counted(host).walks(() => false))!;
+  o.c.dispose();
+  const found = toEnd(walkOut(site, none));
+  const by = (no: string, f = found): WalkRoom => f.rooms.find((r) => r.room.fact.number === no)!;
+  // 꼭 같은 데: 두 문의 가운데의 위쪽 벽면. 막히면 가운데 벽 곁의 위쪽 귀에서 제 방의 문까지
+  const [tie, shut] = [H(3200, 5800) + 100, H(4300, 5800) + 100].map((v) => v / 1e3) as [number, number];
+  const off = ['101', '202'].filter((no) => Math.abs(by(no).first!.long - tie) > 1e-3 || Math.abs((by(no).maybe?.long ?? 0) - shut) > 1e-3);
+  expect([off, by('101').ways, by('101').maybe!.ways]).toEqual([[], 2, 1]);
+  // 막혀도 먼 거리가 같은 방은 나가는 데가 하나로 주는 것만 말한다. 제 문이 없는 방은 나갈 길이 없다. 저만 쓰는 문이 있는 방은 그대로다
+  expect([by('102').maybe!.long === by('102').first!.long, by('102').maybe!.ways, by('001').maybe, by('002').maybe]).toEqual([true, 1, {}, undefined]);
+  const note = (no: string, long?: number): unknown => ((made) => ('why' in made ? made.why : made.board.csv().find((r) => r[2] === no)!.filter((v) => String(v).includes('벽이')).join()))(walksMade(found, o.index.lengthUnit, long ? { long } : {}));
+  const then = '형상이 없는 벽이 문이 아닌 데를 막고 있으면';
+  expect([note('001'), note('101', 7)]).toEqual([`나가는 데가 하나뿐 · ${then} 나갈 길이 없음`, `${then} 거리 7.33 m (한계를 넘음), 함께 가는 거리 7.33 m, 나가는 데가 하나뿐`]);
+  // 벽에서 띄워도 말한다
+  expect(by('101', toEnd(walkOut(site, { ...none, off: 0.3 }))).maybe!.ways).toBe(1);
+});

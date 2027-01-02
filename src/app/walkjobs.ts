@@ -13,7 +13,7 @@
  * - 짐작하지 않는다: 드나드는 층이 아닌 층의 바깥 문(발코니일 수 있다), 안마당으로 난 문, 방도 밖도 아닌 데로 난 문은 쓰지 않고 그렇다고 한다. 나가는 문이 아니라고 적힌 것도 쓰지 않는다. 사용자가 문과 계단마다 켜고 끈다
  * - 지나지 않는 문(119차): 머리가 바닥에서 1.5 m보다 낮거나 밑이 0.25 m보다 높이 뜬 문은 점검구나 배식구로 보고 벽과 같다. 밖으로 난 것은 비상구로 적혔거나 사용자가 켜면 나가는 데다. 말아 올리는 문(셔터)은 밖으로 났어도 나가는 데로 짐작하지 않고, 안에서 지나면 그렇다고 적는다
  * - 비상구로 적힌 창(120차 — Pset_WindowCommon의 FireExit)은 문과 계단의 목록에 두고 처음에는 끈다: 창은 넘어가야 하는 데라 나가는 문으로 저절로 세지 않는다. 켜면 그 층의 나가는 데가 되고, 창턱의 높이를 함께 적는다
- * - 형상이 없는 벽(119차): 그 층에서 문이 아닌 데로 방의 테두리를 건너는 길은, 거기 벽이 서 있을 수 있다고 적는다
+ * - 형상이 없는 벽(119차): 그 층에서 문이 아닌 데로 방의 테두리를 건너는 길은, 거기 벽이 서 있을 수 있다고 적는다. 133차부터는 문이 아닌 데를 모두 막고 한 번 더 셈해, 막혔으면 얼마나 먼지를 함께 준다: 고른 길이 문으로 가도 가장 먼 자리가 달라져 더 멀어질 수 있다
  * - 벽에서 띄우는 거리는 사용자가 넣는다(없으면 0 — 벽을 스친다). 그만큼 띄우면 지나갈 수 없는 방은 띄우는 거리를 반씩 줄여 보고, 얼마로 줄였는지 말한다
  * - 결정(2026-12-26): 0.1 · 1.8 · 0.4 · 0.25 · 1.2 · 0.5 m는 스스로 정했다. 1.5 m와 뜬 문의 0.25 m도(2026-12-28)
  * - 일의 양: 바닥마다 거기 걸친 요소의 변의 수, 문으로 나뉜 데마다 귀의 수의 제곱. 방과 문마다 층의 모든 것을 다시 보지 않는다(98차): 막는 것과 바닥은 한 번 나눠 담고(planarea.ts Mass) 곁의 것만 꺼낸다
@@ -97,8 +97,8 @@ export interface WalkRoom {
   lost?: number;
   /** 길이 방으로 적히지 않은 바닥을 지남 */
   loose?: true;
-  /** 형상이 없는 벽이 있는 층에서 문이 아닌 데로 방을 나감(119차): 벽이 거기 서 있을 수 있다 */
-  maybe?: true;
+  /** 형상이 없는 벽이 있는 층에서, 문이 아닌 데를 벽이 막고 있으면 나빠지는 방(119차): 막혔을 때의 답(133차). long이 없으면 나갈 길이 없다 */
+  maybe?: { long?: number; ways?: 1 | 2; alone?: number };
   /** 서로 다른 나가는 데로 겹치지 않고 가는 길의 수(둘까지 센다. 계단실이면 적지 않는다)와, 처음부터 길이 하나뿐인 길이(m — 하나면 온 길이. 98차 walkforks.ts) */
   ways?: 1 | 2;
   alone?: number;
@@ -162,6 +162,9 @@ const REACH = 1.5;
 const STOUT = 0.6;
 /** 띄우는 거리의 꼭 두 배인 데를 지나가 보려고 덜 띄우는 만큼(m). 원점에서 멀면 도형을 더하고 빼는 셈이 점을 하나로 보는 거리(planarea.ts)의 네 배까지 */
 const HAIR = 3e-4;
+/** 방의 테두리를 막아 볼 때 바깥쪽에서 떼는 두께와, 두 길이가 같다고 보는 차이(m — 133차) */
+const HEM = 2e-3;
+const SAME = 1e-3;
 /** 층의 바닥판을 믿는 비, 뚫린 데로 보는 폭(m) */
 const LAID = 0.7;
 const WIDE = 0.3;
@@ -466,9 +469,11 @@ export interface DeckDoors {
   doors: { door: Door; mouths: [Mouth, Mouth] }[];
   /** 걸어서 지나지 않는 문들: 벽과 같다 */
   low: { door: Door; mouths: [Mouth, Mouth] }[];
+  /** 문이 아닌 데로는 방의 테두리를 건너지 못하게 막은 바닥(133차). 그렇게 막을 데가 없으면 없다 */
+  shut?: Segs;
 }
-/** 바닥 하나를 짓는다. blocks는 문의 자리들 */
-export function* deckFloor(site: WalkSite, d: Pick<Deck, 'z' | 'house' | 'rooms' | 'box'>, ask: Pick<WalkAsk, 'furniture' | 'picked'>): Paced<DeckDoors | null> {
+/** 바닥 하나를 짓는다. blocks는 문의 자리들. ghost면 문이 아닌 데를 막은 바닥도 짓는다 */
+export function* deckFloor(site: WalkSite, d: Pick<Deck, 'z' | 'house' | 'rooms' | 'box'>, ask: Pick<WalkAsk, 'furniture' | 'picked'>, ghost = false): Paced<DeckDoors | null> {
   const [lo, hi] = [d.z + LOW, d.z + HIGH];
   const print = (el: CutElement, from: number, to: number): Segs => {
     const key = `${el.id} ${from} ${to}`;
@@ -575,10 +580,30 @@ export function* deckFloor(site: WalkSite, d: Pick<Deck, 'z' | 'house' | 'rooms'
   const first = yield* outlineOf([rooms, extra, joints, solids, blocks, voids], (has) => (has(0) || has(1) || has(2)) && !has(3) && !has(4) && !has(5));
   if (!first) return null;
   // 사람이 지나지 못하는 틈을 막는다
-  const cracks: Segs = [];
-  for (const p of patchesOf(loopsIn(first))) for (const n of yield* necksIn(new Sight(p.loops), SLIM - 1e-4, 0.02)) slab(n.a, n.b, 1e-3, cracks);
-  const floor = cracks.length ? yield* outlineOf([first, cracks], (has) => has(0) && !has(1)) : first;
-  return floor && { deck: { ...d, solid, floor, extra: extra.length ? new Cover(extra) : null, laid }, doors, low };
+  const sealed = function* (open: Segs): Paced<Segs | null> {
+    const cracks: Segs = [];
+    for (const p of patchesOf(loopsIn(open))) for (const n of yield* necksIn(new Sight(p.loops), SLIM - 1e-4, 0.02)) slab(n.a, n.b, 1e-3, cracks);
+    return cracks.length ? yield* outlineOf([open, cracks], (has) => has(0) && !has(1)) : open;
+  };
+  const floor = yield* sealed(first);
+  if (!floor) return null;
+  const made: DeckDoors = { deck: { ...d, solid, floor, extra: extra.length ? new Cover(extra) : null, laid }, doors, low };
+  if (!ghost) return made;
+  // 방의 테두리마다 바깥쪽을 얇게 뗀다: 벽이 선 데에서는 이미 벽이라 방이 좁아지지 않고, 맞닿은 방이나 복도와는 떨어진다
+  const hems: Segs = [];
+  for (const r of d.rooms)
+    for (let i = 0; i < r.segs.length; i += 4) {
+      const [ax, ay, bx, by] = [r.segs[i]!, r.segs[i + 1]!, r.segs[i + 2]!, r.segs[i + 3]!];
+      const l = Math.hypot(bx - ax, by - ay);
+      if (!l) continue;
+      const [nx, ny] = [((by - ay) / l) * HEM, ((ax - bx) / l) * HEM];
+      segsOf([ax, ay, ax + nx, ay + ny, bx + nx, by + ny, bx, by], hems);
+    }
+  const apart = yield* outlineOf([rooms, extra, hems, solids, blocks, voids], (has) => (has(0) || has(1)) && !has(2) && !has(3) && !has(4) && !has(5));
+  if (!apart) return null;
+  if (Math.abs(areaOf(first) - areaOf(apart)) < 1e-6) return made;
+  const shut = yield* sealed(apart);
+  return shut && { ...made, shut };
 }
 
 export interface Goal {
@@ -606,8 +631,9 @@ export interface Climb {
 export function* walkOut(site: WalkSite, ask: WalkAsk): Paced<WalksFound> {
   const failed: string[] = [];
   const floors: DeckDoors[] = [];
+  const haunted = (key: string | undefined): boolean => site.ghosts.has(key ?? '');
   for (const d of decksOf(site)) {
-    const got = yield* deckFloor(site, d, ask);
+    const got = yield* deckFloor(site, d, ask, d.rooms.some((r) => haunted(r.room.floor?.key)));
     if (got) floors.push(got);
     else for (const name of new Set(d.rooms.map((r) => r.room.floor?.name ?? ''))) failed.push(name);
   }
@@ -633,8 +659,8 @@ export function* walkOut(site: WalkSite, ask: WalkAsk): Paced<WalksFound> {
     }
     return sole ? { ...own, sole } : own;
   };
-  const solve = function* (off: number, only: ReadonlySet<ExpressId>): Paced<typeof best> {
-    return (yield* solveAt(floors, ways, off, lane, only)).rooms;
+  const solve = function* (off: number, only: ReadonlySet<ExpressId>, on: readonly DeckDoors[] = floors): Paced<typeof best> {
+    return (yield* solveAt(on, ways, off, lane, only)).rooms;
   };
   // 띄우면 닿지 못하거나 일부에만 닿는 방: 띄우지 않으면 나아지는지 보고, 나아지면 꼭 두 배인 사이부터 반씩 줄여 본다
   if (ask.off > 0) {
@@ -665,9 +691,24 @@ export function* walkOut(site: WalkSite, ask: WalkAsk): Paced<WalksFound> {
   // 다른 방들이 지나는 방만 막다른 거리를 적는다: 방 하나의 막다른 구석은 함께 가는 길로 안다
   const corridors = new Set([...best.values()].flatMap((r) => r.through ?? []));
   for (const r of rooms) if (r.dead && !corridors.has(r.room.id)) delete r.dead;
-  if (site.ghosts.size) {
+  if (floors.some((f) => f.shut)) {
+    // 문이 아닌 데를 모두 막고 다시: 가장 먼 자리에서 가는 길이 문으로 나 있어도, 다른 자리가 더 멀어질 수 있다(133차)
+    const walled = floors.map((f) => (f.shut ? { ...f, deck: { ...f.deck, floor: f.shut } } : f));
     const cross = crossing(site, floors);
-    for (const r of rooms) if (r.first && site.ghosts.has(r.floor?.key ?? '') && cross(r.room.id, r.first)) r.maybe = true;
+    const asked = rooms.filter((r) => r.first && haunted(r.floor?.key));
+    for (const off of new Set(asked.map((r) => r.tight ?? ask.off))) {
+      const own = asked.filter((r) => (r.tight ?? ask.off) === off);
+      const got = yield* solve(off, new Set(own.map((r) => r.room.id)), walled);
+      // 띄워서만 지나지 못하는 방을 나갈 수 없다고 하지 않는다
+      const lost = own.filter((r) => !got.get(r.room.id)?.first).map((r) => r.room.id);
+      const bare = off && lost.length ? yield* solve(0, new Set(lost), walled) : null;
+      for (const r of own) {
+        const now = ((g) => (g?.first ? g : bare?.get(r.room.id)))(got.get(r.room.id));
+        const first = now?.first;
+        if (first && first.long <= r.first!.long + SAME && (now.ways ?? 2) >= (r.ways ?? 1) && (now.alone ?? 0) <= (r.alone ?? 0) + SAME && !cross(r.room.id, first)) continue;
+        r.maybe = { ...(first ? { long: Math.max(first.long, r.first!.long) } : {}), ...(r.ways && first ? { ways: Math.min(r.ways, now.ways ?? r.ways) as 1 | 2, alone: Math.max(r.alone ?? 0, now.alone ?? 0) } : {}) };
+      }
+    }
   }
   const byFloor = new Map<string, { floor: JoineryFloor; solid: Loops; rooms: WalkRoom[]; apart?: Apart; gates: { gate: Gate; at: P2 }[] }>();
   for (const r of rooms) {
@@ -694,7 +735,7 @@ export function* walkOut(site: WalkSite, ask: WalkAsk): Paced<WalksFound> {
   }
   return { rooms, gates, lane, blind, mute: site.mute, low, ghosts: [...site.ghosts.values()].map(({ floor, count }) => ({ floor: floor?.name ?? '-', count })), floors: [...byFloor.values()], failed };
 }
-/** 길이 문이 아닌 데로 방의 테두리를 건너는지(119차). 길을 2 cm마다 짚는다: 벽을 스치는 길이라 방에서 5 mm까지는 그 방이다 */
+/** 길이 문이 아닌 데로 방의 테두리를 건너는지(119차. 133차부터는 문이 아닌 데를 막은 바닥의 길에서 본다: 낮은 계단으로 건너는 것이 남는다). 길을 2 cm마다 짚는다: 벽을 스치는 길이라 방에서 5 mm까지는 그 방이다 */
 function crossing(site: WalkSite, floors: readonly DeckDoors[]): (from: ExpressId, way: Way) => boolean {
   const own = site.rooms.map((r) => ({ id: r.room.id, z: r.z, box: boxOf(r.segs), cover: new Cover(r.segs) }));
   const gates = new Map<ExpressId, { door: Door; mouths: [Mouth, Mouth] }[]>();

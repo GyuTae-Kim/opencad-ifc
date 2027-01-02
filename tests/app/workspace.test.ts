@@ -461,6 +461,7 @@ describe('after an edit or a choice (24차, sample house with the real model wor
   it('paints and lists the new values once a coloured property is edited, leaving the other colours as they were', async () => {
     const { app, root, all, chosen, type } = await house();
     root.querySelector<HTMLButtonElement>('button[aria-label="속성별 색칠"]')!.click();
+    await until(() => document.querySelector('dialog'));
     const dlg = document.querySelector('dialog')!;
     dlg.querySelector('select')!.value = '4'; // Name
     [...dlg.querySelectorAll('button')].find((b) => b.textContent === '색칠하기')!.click();

@@ -37,7 +37,7 @@ import { LANE, walkOut, type Funnel, type Gate, type WalkRoom, type WalkSite, ty
 import { partedAt, type P2 } from './walkmath';
 
 /** 값이 구간이거나 없는 까닭 */
-export type CheckWhy = 'bare' | 'side' | 'pane' | 'sash' | 'half' | 'wall' | 'leaf' | 'top' | 'math' | 'broad' | 'doorless' | 'doors' | 'unwalked' | 'steps' | 'sole' | 'stuck' | 'ghost';
+export type CheckWhy = 'bare' | 'side' | 'pane' | 'sash' | 'half' | 'wall' | 'leaf' | 'top' | 'math' | 'broad' | 'doorless' | 'doors' | 'unwalked' | 'steps' | 'sole' | 'stuck' | 'ghost' | 'walled';
 export interface Measure {
   v?: Range;
   why: CheckWhy[];
@@ -354,8 +354,11 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
     }
     const way = walk?.first;
     const thin = way?.doors.reduce<(typeof way.doors)[number] | null>((m, d) => (!m || d.w < m.w ? d : m), null);
-    const maybe: CheckWhy[] = walk?.maybe ? ['ghost'] : [];
-    values.long = way ? { v: [way.long, way.long], why: maybe, gates: [way.gate], spots: [way.points.map((p, i): V3 => [...p, way.heights[i]! + 0.08])] } : none('unwalked');
+    // 형상이 없는 벽이 막고 있으면 나빠지는 값(133차): 그때의 값까지 적고, 한계를 넘는지도 그 둘로 가린다
+    const ghost = walk?.maybe;
+    const maybe: CheckWhy[] = !ghost ? [] : [ghost.long === undefined ? 'walled' : 'ghost'];
+    const upto = (v: number, worst: number | undefined): Partial<Pick<Measure, 'v'>> => (!ghost ? { v: [v, v] } : ghost.long === undefined ? {} : { v: [Math.min(v, worst ?? v), Math.max(v, worst ?? v)] });
+    values.long = way ? { ...upto(way.long, ghost?.long), why: maybe, gates: [way.gate], spots: [way.points.map((p, i): V3 => [...p, way.heights[i]! + 0.08])] } : none('unwalked');
     // 두 길과 막다른 데와 밖까지(98차 — walkforks.ts)
     const lines = (points: readonly P2[], h: number): V3[][] => [points.map((p): V3 => [...p, h + 0.08])];
     const exact = (v: number, spots: V3[][], why: CheckWhy[] = [], mark?: string): Measure => ({ v: [v, v], why, spots, ...(mark ? { mark } : {}) });
@@ -364,8 +367,8 @@ function* measured(found: { rooms: readonly RoomIn[]; gauges: ReadonlyMap<Expres
       const { alone = 0, dead, through = [], out } = walk;
       // 계단실은 이미 나가는 데라 두 길을 점검하지 않는다
       if (walk.ways) {
-        values.ways = { ...exact(walk.ways, values.long.spots, sole), ...(walk.via ? { via: walk.via } : {}) };
-        values.alone = exact(alone, lines(partedAt(way.points, alone)[0], way.heights[0]!), sole);
+        values.ways = { ...upto(walk.ways, ghost?.ways), why: sole, spots: values.long.spots, ...(walk.via ? { via: walk.via } : {}) };
+        values.alone = { ...upto(alone, ghost?.alone), why: sole, spots: lines(partedAt(way.points, alone)[0], way.heights[0]!) };
       }
       values.pass = exact(through.length, values.long.spots);
       if (dead) values.dead = exact(dead.long, lines(dead.points, dead.z));

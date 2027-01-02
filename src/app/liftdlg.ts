@@ -166,7 +166,7 @@ class LiftDesk {
     const booms = area(`${u('붐의 치수')} (${m})`, 2, boomText(set.booms, unit, u('수평')), feet ? `${u('붐')} 100 | 100 | 7 | -5 | 3` : `${u('붐')} 30 | 30 | 2.2 | -1.5 | 0.9`, (s) => boomRows(s, unit), (l) => (l.length ? (set.booms = l) : delete set.booms), 'lift-boom');
     const order = area(u('서는 차례'), 4, orderText(set.order), `1F | ${u('기둥')}, ${u('벽')}\n1F | ${u('보')}\n1F | ${u('바닥판')}\n2F`, orderRows, (l) => (l.length ? (set.order = l) : delete set.order), 'lift-order');
     const zones = area(`${u('놓을 수 있는 데')} (${m})`, 2, zoneText(set.zones, unit), feet ? `${u('앞마당')} | 0 | -60 | -70 | 90 | -20` : `${u('앞마당')} | 0 | -20 | -22 | 28 | -6`, (s) => zoneRows(s, unit), (l) => (l.length ? (set.zones = l) : delete set.zones), 'lift-zone');
-    const bodies = area(`${u('차지하는 크기')} (${m})`, 2, bodyText(set.bodies, unit), feet ? 'A | 26 | 24 | 14' : 'A | 7.9 | 7.2 | 4.2', (s) => bodyRows(s, unit), (l) => (l.length ? (set.bodies = l) : delete set.bodies), 'lift-body');
+    const bodies = area(`${u('차지하는 크기')} (${m})`, 2, bodyText(set.bodies, unit), feet ? 'A | 26 | 24 | 14 | 40' : 'A | 7.9 | 7.2 | 4.2 | 12', (s) => bodyRows(s, unit), (l) => (l.length ? (set.bodies = l) : delete set.bodies), 'lift-body');
     const rim = to.rim && button('고른 것의 둘레를 줄로 더하기', () => {
       const got = to.rim!();
       if (!got) return void (this.told.textContent = u('모형에서 대지나 포장처럼 넓은 것 하나를 고른 뒤 이 창을 여세요.'));
@@ -239,7 +239,7 @@ class LiftDesk {
         h('label', { class: 'field' }, h('span', {}, '크레인 여러 대를 쓰는 법'), stand),
         tick('들어 올리는 데는 보지 않기', !!set.noYard, (on) => (on ? (set.noYard = true) : delete set.noYard))),
       h('details', { class: 'groups', ...live(!!set.booms) }, h('summary', {}, '붐이 이미 선 것에 닿는지'),
-        h('p', { class: 'hint', id: 'lift-boom' }, `붐의 치수는 한 줄에 「정격 표의 이름 | 붐의 길이 | 밑 점의 높이 | 밑 점이 앞으로 나간 거리 | 붐의 두께」입니다(${m}). 밑 점은 붐이 눕고 서는 축이고, 높이는 크레인이 놓인 바닥에서, 앞으로 나간 거리는 도는 가운데에서 잽니다(뒤에 있으면 음수). 타워크레인처럼 수평인 붐은 줄의 끝에 「| 수평」을 붙이고 뒤로 뻗은 팔의 길이를 음수로 넣으세요. 붐 위로 솟은 머리와 붐을 매단 줄은 넣는 칸이 없어 보지 않습니다.`),
+        h('p', { class: 'hint', id: 'lift-boom' }, `붐의 치수는 한 줄에 「정격 표의 이름 | 붐의 길이 | 밑 점의 높이 | 밑 점이 앞으로 나간 거리 | 붐의 두께」입니다(${m}). 밑 점은 붐이 눕고 서는 축이고, 높이는 크레인이 놓인 바닥에서, 앞으로 나간 거리는 도는 가운데에서 잽니다(뒤에 있으면 음수). 타워크레인처럼 수평인 붐은 줄의 끝에 「| 수평」을 붙이고 뒤로 뻗은 팔의 길이를 음수로 넣으세요. 붐 위로 솟은 머리와 붐을 매단 줄은 이미 선 것과는 견주지 않습니다. 다른 크레인과는 차지하는 크기에 꼭대기 높이를 넣으면 견줍니다.`),
         booms.el,
         real(`${u('붐과 매단 부재에서 둘 여유')} (${m})`, 'room', unit.m, 1000),
         h('p', { class: 'hint', id: 'lift-order' }, '무엇이 이미 섰는지는 먼저 서는 것부터 한 줄에 「층의 말 | 이름이나 종류나 구역의 말」로 넣으세요. 비우거나 *를 넣은 칸은 모두입니다. 같은 줄의 것은 이미 선 것으로 보고, 어느 줄에도 없는 것은 처음부터 선 것으로 봅니다.'),
@@ -248,7 +248,7 @@ class LiftDesk {
       h('details', { class: 'groups', ...live(!!set.zones) }, h('summary', {}, '크레인을 놓을 자리'),
         h('p', { class: 'hint', id: 'lift-zone' }, '놓을 수 있는 데는 한 줄에 「이름 | 놓인 높이 | X | Y | X | Y …」이고 파일의 좌표입니다. 두 점이면 네모의 두 귀입니다.'),
         zones.el, ...(rim ? [rim] : []),
-        h('p', { class: 'hint', id: 'lift-body' }, '크레인이 차지하는 크기는 한 줄에 「크레인의 이름 | 아우트리거를 편 길이 | 폭 | 뒤로 도는 반지름」입니다. 넣지 않은 것은 걸리는지 보지 않고, 다른 크레인과는 도는 가운데의 기둥만 견줍니다.'),
+        h('p', { class: 'hint', id: 'lift-body' }, '크레인이 차지하는 크기는 한 줄에 「크레인의 이름 | 아우트리거를 편 길이 | 폭 | 뒤로 도는 반지름 | 꼭대기 높이」입니다. 넣지 않은 것은 걸리는지 보지 않고, 다른 크레인과는 도는 가운데의 기둥만 견줍니다. 꼭대기 높이는 놓인 데에서 기둥의 머리 끝까지입니다. 비우면 기둥을 끝없이 높은 것으로 봅니다.'),
         bodies.el,
         tick('넣은 데에서 모두 들 수 있는 자리 찾기', !!set.seek, (on) => (on ? (set.seek = true) : delete set.seek)), h('div', { class: 'acts' }, take),
         tick('한 대로 모자라면 여러 대로 나누기', !!set.share, (on) => (on ? (set.share = true) : delete set.share)),

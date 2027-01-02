@@ -7,12 +7,12 @@ import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { LOSS_PEN } from '../../src/app/losssheet';
 import { Cover, segsOf } from '../../src/app/planarea';
 import { toEnd } from '../../src/app/plancut';
-import { capOf, dayRows, dayText, groupRows, groupText, kitRows, kitText, lineRows, lineText, type PourSet, pourSetOf, pourUnit, trucksOf, turnRows, turnText } from '../../src/app/pourbook';
+import { capOf, dayRows, dayText, groupRows, groupText, kitRows, kitText, liftRows, liftText, lineRows, lineText, type PourSet, pourSetOf, pourUnit, trucksOf, turnRows, turnText } from '../../src/app/pourbook';
 import { floorRows, pourIssues, poursMade, pourTell } from '../../src/app/pourdlg';
 import { gaugeMolds } from '../../src/app/moldgauge';
 import { besides, formSum, splitForms } from '../../src/app/pourforms';
 import { gaugeJoints, gaugePours, type PourBody, prismOf } from '../../src/app/pourgauge';
-import { lineOf } from '../../src/app/pourjobs';
+import { lineOf, type Pour } from '../../src/app/pourjobs';
 import { planPours } from '../../src/app/pourplan';
 import type { PourBoard } from '../../src/app/poursheet';
 import { compareTable } from '../../src/app/revise';
@@ -180,6 +180,16 @@ describe('파일에서', () => {
     const [first] = board.pours;
     expect([board.faces(first!, [1, 0, 0, 1], [0, 0, 0, 1]).length, board.wires([first!])!.positions.length % 6, board.ids(first!).length]).toEqual([2, 0, 2]);
   });
+  it('한 번에 칠 높이를 넣으면 그 묶음만 밑에서부터 끊어 단마다의 콘크리트와 차와 이어 치는 넓이와 거푸집을 내고, 더하면 그 구획이다(133차)', async () => {
+    const board = await solve({ ...SET, most: 0.7, lifts: [{ group: '1층 기둥', highs: [1, 1.5] }, { group: '없는 묶음', highs: [1] }] });
+    const [floor, , post] = board.found.pours as [Pour, Pour, Pour];
+    // 기둥 넷(0.4 × 0.4): 보의 밑 2.4 m까지 둘, 바닥판의 밑 2.8 m까지 둘. 1 m, 2.5 m에서 끊는다
+    expect(post.lifts!.map((l) => [l.no, l.low + board.shift[2], l.high + board.shift[2], l.volume, l.joint, l.form.side, l.over ?? 0].map((v) => r4(v)))).toEqual([[1, 0, 1, 0.64, 0, 6.4, 0], [2, 1, 2.5, 0.928, 0.64, 9.28, 0.2744], [3, 2.5, 3, 0.096, 0.32, 0.96, 0]]);
+    // 차는 단마다 한 대씩이고, 넘은 양은 가장 많이 넘은 단의 것이다. 넣지 않은 묶음은 나누지 않는다
+    expect([post.trucks, r4(post.over), floor.lifts, board.found.idle, board.told(post).includes('3단으로 나눠 침')]).toEqual([3, 0.2744, undefined, ['없는 묶음'], true]);
+    const table = board.tables().find((t) => t.mark === '높이로 나눈 단')!;
+    expect([table.rows.every((r) => r.length === table.heads.length), table.rows[1], board.csv().filter((r) => r[0] === '높이로 나눈 단').length, board.notes().some((t) => t.startsWith('굳기 전의 콘크리트가'))]).toEqual([true, ['1층 기둥', '2', '1', '2.5', '0.93', '0.98', '1', '0.28', '0.64', '9.28', '0', '0', '9.28'], 3, true]);
+  });
   it('앞 판과 구획마다 견준다', async () => {
     const past = await opened(billIfc({ ...HOUSE, items: HOUSE.items.map((i) => (i.cls === 'BEAM' ? { ...i, boxes: [[0, 0, -500, 12_000, 400, 500]] } : i)) }));
     const old: CutHost = { index: past.index, tree: past.tree, builder: past.b, vis: new Visibility(past.tree), client: past.c };
@@ -208,8 +218,10 @@ it('넣는 글: 묶음 · 선 · 차례 · 날짜, 피트 파일은 ft와 yd³, 
   expect([groups[2], groupText(groups)]).toEqual([{ name: '벽', floor: '*', what: '*' }, '2층 바닥 | 2층 | 바닥판\n2층 바닥 | 1층 | 보\n벽 | *']);
   expect([turnText(turnRows('바닥 | 2, 1 3') as never), dayText(dayRows('바닥-1 | 2027.1.8') as never)]).toEqual(['바닥 | 2, 1, 3', '바닥-1 | 2027-01-08']);
   expect([kitText(kitRows('바닥 | 2층 바닥-1, 2층 바닥-2 → 3층 바닥-1') as never), pourSetOf({ kits: [{ name: 'A', pours: ['x'] }, { name: 'B', pours: [] }, 3] })]).toEqual(['바닥 | 2층 바닥-1, 2층 바닥-2, 3층 바닥-1', { kits: [{ name: 'A', pours: ['x'] }] }]);
+  // 높이(133차): 피트 파일이면 피트다
+  expect([liftRows('벽 | 3, 2.4', m), liftText(liftRows('벽 | 10 8', ft) as never, ft), pourSetOf({ lifts: [{ group: '벽', highs: [3] }, { group: '벽', highs: [0] }, { highs: [1] }] })]).toEqual([[{ group: '벽', highs: [3, 2.4] }], '벽 | 10, 8', { lifts: [{ group: '벽', highs: [3] }] }]);
   const bad = (r: unknown): unknown => (Array.isArray(r) ? 'ok' : [(r as { line: number }).line, (r as { why: string }).why]);
-  expect([groupRows('* | 2층'), groupRows('A | 1 | 2 | 3'), groupRows('A | 1\nA | 1'), lineRows('A | 1 | 2 | 3', m), lineRows('A | 1 | x | 3 | 4', m), lineRows('A | 축', m), turnRows('A | 1, 1'), turnRows('A'), dayRows('A | 2027-02-30'), dayRows('| 2027-01-01'), kitRows('A'), kitRows('A | x\nB | y, x')].map(bad)).toEqual([[1, 'name'], [1, 'cells'], [2, 'twice'], [1, 'cells'], [1, 'number'], [1, 'cells'], [1, 'number'], [1, 'cells'], [1, 'day'], [1, 'name'], [1, 'cells'], [2, 'twice']]);
+  expect([groupRows('* | 2층'), groupRows('A | 1 | 2 | 3'), groupRows('A | 1\nA | 1'), lineRows('A | 1 | 2 | 3', m), lineRows('A | 1 | x | 3 | 4', m), lineRows('A | 축', m), turnRows('A | 1, 1'), turnRows('A'), dayRows('A | 2027-02-30'), dayRows('| 2027-01-01'), kitRows('A'), kitRows('A | x\nB | y, x'), liftRows('벽 | 0', m), liftRows('벽', m), liftRows('벽 | 1\n벽 | 2', m)].map(bad)).toEqual([[1, 'name'], [1, 'cells'], [2, 'twice'], [1, 'cells'], [1, 'number'], [1, 'cells'], [1, 'number'], [1, 'cells'], [1, 'day'], [1, 'name'], [1, 'cells'], [2, 'twice'], [1, 'number'], [1, 'cells'], [2, 'twice']]);
   // 세로 축을 아래로 그렸어도 더한 거리는 오른쪽이고, 가로 축은 위쪽이다
   const at = (points: number[], off: number): unknown => lineOf({ group: '*', axis: 'c', off }, [{ tag: 'C', points }], [0, 0, 0], [0, 0, 10, 8])!.map((p) => p.map((v) => Number(v.toFixed(3))));
   expect([at([5, 8, 0, 5, 0, 0], 1), at([0, 4, 0, 10, 4, 0], 1)].map((l) => (l as number[][]).map((p) => p[0] === 6 || p[1] === 5))).toEqual([[true, true], [true, true]]);

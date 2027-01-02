@@ -30,6 +30,7 @@ import { hangSetOf, type HangSet } from './hangbook';
 import { liftSetOf, type LiftSet } from './liftbook';
 import { pourSetOf, type PourSet } from './pourbook';
 import { scafSetOf, type ScafSet } from './scafbook';
+import { digSetOf, type DigSet } from './digbook';
 import { fallSetOf, type FallSet } from './fallbook';
 import { roomDewSetOf, type RoomDewSet } from './roomdewbook';
 import { soundSetOf, type SoundSet } from './soundbook';
@@ -42,7 +43,7 @@ import { walkSetOf, type WalkSet } from './walkbook';
 const KEY = 'opencad-ifc.sets';
 const VERSION = 1;
 const KIND = 'drawing-sets';
-export const WHICH: readonly Which[] = ['interiors', 'holes', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services', 'walks', 'checks', 'molds', 'plan', 'inspect', 'therm', 'fires', 'losses', 'ceilings', 'courses', 'progress', 'assets', 'sun', 'dews', 'rains', 'falls', 'wheels', 'roomdews', 'sounds', 'drains', 'spaces', 'reaches', 'moves', 'flows', 'lights', 'hangs', 'lifts', 'pours', 'scaffolds'];
+export const WHICH: readonly Which[] = ['interiors', 'holes', 'stairs', 'joinery', 'rooms', 'walls', 'frames', 'decks', 'areas', 'bill', 'services', 'walks', 'checks', 'molds', 'plan', 'inspect', 'therm', 'fires', 'losses', 'ceilings', 'courses', 'progress', 'assets', 'sun', 'dews', 'rains', 'falls', 'wheels', 'roomdews', 'sounds', 'drains', 'spaces', 'reaches', 'moves', 'flows', 'lights', 'hangs', 'lifts', 'pours', 'scaffolds', 'digs'];
 /** 켜고 끄는 것들과 화면의 이름 */
 export const TICKS = { sized: '치수', inside: '방 안 치수', layered: '켜 나눠 그리기', ceiling: '천장 설비', tags: '덕트·배관 크기와 높이', marks: '창호 번호', walls: '벽의 번호', frames: '기둥·보 번호', decks: '바닥·지붕·천장 번호', interiors: '전개도 표시', stairs: '계단 번호', ways: '나가는 길' } as const;
 export type Tick = keyof typeof TICKS;
@@ -118,6 +119,7 @@ export interface SetForm {
   hang?: HangSet;
   pour?: PourSet;
   scaffold?: ScafSet;
+  dig?: DigSet;
   /** 양중 검토의 값(127차) */
   lift?: LiftSet;
   /** 방화구획도에 넣은 값(106차) */
@@ -200,6 +202,7 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
   const lift = liftSetOf(f.lift);
   const pour = pourSetOf(f.pour);
   const scaffold = scafSetOf(f.scaffold);
+  const dig = digSetOf(f.dig);
   const ceiling = ceilingSetOf(f.ceiling);
   const courses = courseSetOf(f.courses);
   const drop = items(f.drop, (d): d is [Which, string[]] => Array.isArray(d) && WHICH.includes(d[0] as Which) && Array.isArray(d[1]) && d[1].every(text));
@@ -242,6 +245,7 @@ export function formOf(x: unknown, strange: Set<string> = new Set()): SetForm | 
     ...(Object.keys(lift).length ? { lift } : {}),
     ...(Object.keys(pour).length ? { pour } : {}),
     ...(Object.keys(scaffold).length ? { scaffold } : {}),
+    ...(Object.keys(dig).length ? { dig } : {}),
     ...(Object.keys(ceiling).length ? { ceiling } : {}),
     ...(tiles.length ? { tiles } : {}),
     ...(Object.keys(courses).length ? { courses } : {}),

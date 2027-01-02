@@ -185,13 +185,29 @@ export class WalkBoard {
       ...(isStuck(r) ? [uiText('계단이 밖까지 이어지지 않음')] : []),
       ...(r.via ? [funnelText(r.via)] : []),
       ...(bare.length ? [`${uiText('방화구획의 문인데 등급이 없거나 낮음:')} ${bare.map((d) => d.mark).join(', ')}`] : []),
-      ...(r.maybe ? [uiText('문이 아닌 데로 방을 나감. 이 층에 형상이 없는 벽이 있어 막혔을 수 있음')] : []),
+      ...this.walled(r),
       ...((l) => (l.length ? [`${uiText('띄운 거리의 두 배보다 좁은 문:')} ${l.map((d) => d.mark).join(', ')}`] : []))(this.thin(r)),
       ...((l) => (l.length ? [`${uiText('1.8 m보다 낮은 문:')} ${l.map((d) => `${d.mark} (${this.say(d.low!)})`).join(', ')}`] : []))((r.first?.doors ?? []).filter((d) => d.low !== undefined)),
       ...((l) => (l.length ? [`${uiText('말아 올리는 문(셔터)을 지남:')} ${l.map((d) => d.mark).join(', ')}`] : []))((r.first?.doors ?? []).filter((d) => d.roll)),
       ...(r.loose ? [uiText('방으로 적히지 않은 바닥을 지남')] : []),
       ...(r.lost ? [uiText(`닿지 못한 데 ${fmtNum(Number(r.lost.toFixed(1)))} m²`)] : []),
     ].join(' · ');
+  }
+  /** 형상이 없는 벽이 문이 아닌 데를 막고 있으면 나빠지는 것들(133차) */
+  private walled(r: WalkRoom): string[] {
+    const { maybe, first, alone, ways } = r;
+    if (!maybe || !first) return [];
+    const lead = uiText('형상이 없는 벽이 문이 아닌 데를 막고 있으면');
+    if (maybe.long === undefined) return [`${lead} ${uiText('나갈 길이 없음')}`];
+    const then = overOf({ ...r, first: { ...first, long: maybe.long }, ...(maybe.alone === undefined ? {} : { alone: maybe.alone }) }, this.set).filter((k) => !overOf(r, this.set).includes(k));
+    const over = (k: WalkLimit): string => (then.includes(k) ? ` (${uiText('한계를 넘음')})` : '');
+    return [
+      `${lead} ${[
+        `${uiText('거리')} ${this.far(maybe.long)}${over('long')}`,
+        ...(maybe.alone !== undefined && maybe.alone > (alone ?? 0) + 5e-4 ? [`${uiText('함께 가는 거리')} ${this.far(maybe.alone)}${over('alone')}`] : []),
+        ...(maybe.ways === 1 && ways === 2 ? [uiText('나가는 데가 하나뿐')] : []),
+      ].join(', ')}`,
+    ];
   }
   /** 방 하나를 한 줄로(이슈) */
   told(r: WalkRoom): string {

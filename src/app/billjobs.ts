@@ -54,6 +54,10 @@ export interface BillFound {
   density: ReadonlyMap<string, number>;
   /** 공장이나 현장 밖에서 만든다고 적힌 요소(102차 거푸집) */
   made?: ReadonlySet<ExpressId>;
+  /** 흙의 줄을 넣으라고 했지만 터파기를 셈하지 못했다(133차) */
+  dry?: true;
+  /** 흙의 줄을 셈한 지금 땅의 높이(글): 넣은 값은 다른 파일에서도 남아 있다 */
+  groundAt?: string;
   /** 처음 연 파일의 화폐(IfcMonetaryUnit — 99차). 고르는 칸에서 권하기만 한다 */
   currency?: string;
   area: { symbol: string; toSI: number };

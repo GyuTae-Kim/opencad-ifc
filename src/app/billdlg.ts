@@ -32,6 +32,8 @@ export function billText(c: BillCounts, found: BillFound, differs: number, far: 
   const n = fmtCount;
   return [
     ...(c.molds ? [`거푸집의 갈래 ${n(c.molds)}가지를 함께 적습니다. 무엇을 넣고 뺄지는 「거푸집 넓이표 저장」의 창에서 고른 것입니다.`] : []),
+    ...(c.soils ? [`흙의 줄 ${n(c.soils)}개를 함께 적습니다. 지금 땅의 높이를 ${found.groundAt ?? ''}로 본 것입니다. 이 파일에 맞지 않으면 「터파기와 되메우기」의 창에서 고치세요.`] : []),
+    ...(found.dry ? ['「물량 내역서에도 적기」를 켰지만 터파기를 셈하지 못해 흙의 줄을 넣지 못했습니다. 「터파기와 되메우기」의 창에서 빈 값을 넣어 주세요.'] : []),
     ...costText(c, cash),
     ...(c.skips.price ? [`단가를 넣지 않은 재료 ${n(c.skips.price)}가지는 합계에 넣지 않았습니다.`] : []),
     ...(c.heavy ? [`재료 ${n(c.heavy)}가지는 파일에 적힌 무게가 부피 × 밀도와 다릅니다. 비고에 두 값을 적었습니다.`] : []),

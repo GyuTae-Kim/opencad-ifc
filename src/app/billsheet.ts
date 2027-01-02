@@ -15,6 +15,7 @@ import { sayer } from './footinch';
 import { coordDecimals } from './dxf';
 import { fmtCount, fmtNum } from './format';
 import { moldName } from './moldname';
+import { soilName } from './soilname';
 import { inUnits, wrapped, type Room } from './joinerysheet';
 import { money, priceText, sumOf, withTax, type Cash } from './money';
 import type { Paced, PlanCut } from './plancut';
@@ -51,6 +52,7 @@ export interface BillCounts {
   stuffs: number;
   /** 거푸집의 줄(101차) */
   molds: number;
+  soils: number;
   joinery: number;
   /** 단가를 넣은 줄과 넣지 않은 재료의 수, 금액의 합 */
   priced: number;
@@ -106,7 +108,7 @@ export abstract class ListBoard<F extends ListFound = ListFound> {
     this.rows = this.trades ? [...rows].sort((a, b) => Number(!a.trade) - Number(!b.trade) || order.compare(a.trade ?? '', b.trade ?? '')) : rows;
     const cost = { ...costOf(this.rows), ...withTax(costOf(this.rows).sum, cash) };
     const skipped = (k: Skip): number => (cost.priced ? this.rows.filter((r) => skipsOf(r).includes(k)).length : 0);
-    this.counts = { stuffs: this.rows.filter((r) => r.group !== 'joinery' && r.group !== 'mold').length, molds: this.rows.filter((r) => r.group === 'mold').length, joinery: this.rows.filter((r) => r.group === 'joinery').length, ...cost, missed: this.rows.filter((r) => r.miss.length).length, skips: { price: skipped('price'), measure: skipped('measure'), density: skipped('density'), currency: skipped('currency') }, short: this.rows.filter((r) => r.short).length, heavy: this.rows.filter(heftOff).length };
+    this.counts = { stuffs: this.rows.filter((r) => r.group !== 'joinery' && r.group !== 'mold' && r.group !== 'soil').length, soils: this.rows.filter((r) => r.group === 'soil').length, molds: this.rows.filter((r) => r.group === 'mold').length, joinery: this.rows.filter((r) => r.group === 'joinery').length, ...cost, missed: this.rows.filter((r) => r.miss.length).length, skips: { price: skipped('price'), measure: skipped('measure'), density: skipped('density'), currency: skipped('currency') }, short: this.rows.filter((r) => r.short).length, heavy: this.rows.filter(heftOff).length };
     if (cost.priced) this.gather();
     let group: string | undefined;
     const close = (): void => {
@@ -235,6 +237,7 @@ export abstract class ListBoard<F extends ListFound = ListFound> {
   /** 재료의 이름. 문과 창은 갈래와 타입과 크기 */
   nameOf({ group, stuff, word, size }: BillRow): string {
     if (group === 'mold') return moldName(stuff);
+    if (group === 'soil') return soilName(stuff);
     if (!size) return word ? uiText(stuff) : stuff;
     const own = [stuff, `${this.say(size.w)} × ${this.say(size.h)}`].filter(Boolean).join(' ');
     return size.door ? uiText(`문: ${own}`) : uiText(`창: ${own}`);
@@ -435,10 +438,10 @@ export abstract class ListBoard<F extends ListFound = ListFound> {
 /** 물량 내역서 */
 export class BillBoard extends ListBoard<BillFound> {
   protected headOf(group: Group): string {
-    return uiText({ stuff: '요소의 재료', mold: '거푸집을 대는 넓이', finish: '방에 적힌 마감', joinery: '문과 창' }[group as 'stuff']);
+    return uiText({ stuff: '요소의 재료', mold: '거푸집을 대는 넓이', soil: '터파기와 되메우기', finish: '방에 적힌 마감', joinery: '문과 창' }[group as 'stuff']);
   }
   protected wordOf(group: Group): string {
-    return uiText({ stuff: '재료', mold: '거푸집', finish: '방에 적힌 마감', joinery: '문과 창' }[group as 'stuff']);
+    return uiText({ stuff: '재료', mold: '거푸집', soil: '흙', finish: '방에 적힌 마감', joinery: '문과 창' }[group as 'stuff']);
   }
   protected notes(): string[] {
     const { found, units } = this;
@@ -454,6 +457,8 @@ export class BillBoard extends ListBoard<BillFound> {
       ...(this.rows.some((r) => r.lines.some((l) => l.measure === 'weight')) ? [...this.weightNotes()] : []),
       ...(this.counts.molds ? [uiText('거푸집을 대는 넓이는 거푸집 넓이표와 같은 값입니다. 무엇을 넣고 뺐는지는 그 표에 있습니다.')] : []),
       this.counts.molds ? uiText('철근, 이음, 못처럼 형상에 없는 것은 세지 않았습니다. 양에는 할증이 들어 있지 않습니다.') : uiText('거푸집, 철근, 이음, 못처럼 형상에 없는 것은 세지 않았습니다. 양에는 할증이 들어 있지 않습니다.'),
+      ...(found.dry ? [uiText('「물량 내역서에도 적기」를 켰지만 터파기를 셈하지 못해 흙의 줄을 넣지 못했습니다. 「터파기와 되메우기」의 창에서 빈 값을 넣어 주세요.')] : []),
+      ...(this.counts.soils ? [`${uiText('흙의 줄은 터파기와 되메우기의 표에서 셈한 것입니다. 파내는 흙은 제자리의 부피, 되메우기는 다진 뒤의 부피이고, 내가거나 들여올 흙은 부풀음을 넣었으면 부풀음까지입니다.')} ${uiText('지금 땅의 높이')}: ${found.groundAt ?? ''}`] : []),
       ...(found.bars ? [uiText('모형에 그린 철근과 볼트의 부피는 콘크리트에서 빼지 않았습니다.')] : []),
       ...this.costNotes(),
       ...(this.files.length ? [`${uiText('함께 센 겹친 파일:')} ${this.files.join(' · ')}`] : []),

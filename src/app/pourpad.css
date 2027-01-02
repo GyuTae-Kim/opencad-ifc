@@ -56,3 +56,7 @@
   dominant-baseline: middle;
   pointer-events: none;
 }
+/* 틀려서 쓰지 않은 칸 */
+.sheet-dlg .groups [aria-invalid='true'] {
+  border-color: var(--danger);
+}

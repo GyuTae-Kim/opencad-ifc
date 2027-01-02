@@ -5,6 +5,7 @@
  * - 두 대가 언제 무엇을 드는지는 모르므로, 저마다 지나는 데의 어느 두 자리도 함께 있을 수 있는 것으로 본다. 가장 가까운 데가 둘 여유보다 가까우면 닿을 수 있는 것이다
  * - 답은 넷이다: 한 바퀴를 다 돌아도 높이가 달라 닿지 않음 · 저마다의 길로는 닿지 않음 · 어느 것을 반대쪽으로 돌리면 닿지 않음 · 닿을 수 있음. 가르지 못하면 닿을 수 있다고 한다
  * - 빈 후크는 온 길로 되돌아오고, 다음 것을 집으러 갈 때는 들어 올리는 데들을 모두 지나는 좁은 쪽으로 도는 것으로 본다. 수평 붐은 쉬고 있어도 한 바퀴를 다 돌 수 있다. 차지하는 크기의 안은 높이를 몰라 어디서든 닿는 것으로 본다. 크기를 넣지 않았어도 가운데에는 기둥이 있으므로 굵기가 없는 선 하나로 본다: 상대의 붐이 그 위나 밑을 지나기만 해도 닿지 않는다고 하지 않는다
+ * - 꼭대기 높이를 넣었으면(133차) 기둥과 차체는 그 높이까지다. 붐을 매단 줄은 꼭대기에서 붐의 끝(수평 붐이면 뒤로 뻗은 끝도)까지의 곧은 선이고, 그 선과 붐의 사이를 모두 찬 것으로 본다: 붐의 가운데에 맨 줄은 그 선의 밑이다
  * - 재는 법: 두 토막을 각과 반경으로 반씩 나눠, 그보다 가까울 수 없는 거리가 여유보다 먼 짝을 버린다. 두 자리를 실제로 재어 여유보다 가까우면 닿는 것이고, 2 mm까지 나눠도 갈리지 않으면 닿는 것으로 본다
  * - 도는 쪽은 둘뿐이라, 둘씩 어긋나는 짝이 없게 고르는 일이다(차례로 정하며 따라 정해지는 것을 모두 정한다). 모든 짝을 함께 보므로 한 쌍을 위해 돌린 것이 다른 쌍을 닿게 하지 않는다
  * - 일의 양: 맡은 것의 수 × 다른 크레인의 토막의 수, 어긋난 것끼리만 짝마다. 짝의 수가 TRIES를 넘으면 도는 쪽은 바꿔 보지 않는다
@@ -50,24 +51,49 @@ export function boomPart(b: BoomSize, z: number, from: number, to: number, [r0, 
     high: (p, q) => h + Math.min(Math.max(0, q - b.ahead) * t1, Math.sqrt(Math.max(0, b.long ** 2 - Math.max(0, p - b.ahead) ** 2))),
   };
 }
+/** 붐을 매단 줄과 그 밑: 도는 가운데의 꼭대기(top — 놓인 데에서)에서 붐의 끝까지의 곧은 선과 붐의 사이. 꼭대기가 밑 점보다 높지 않으면 없다 */
+export function tiePart(b: BoomSize, z: number, top: number, from: number, to: number, [r0, r1]: readonly [number, number]): Part[] {
+  const rise = top - b.foot;
+  if (!(rise > 0)) return [];
+  const flat = z + b.foot;
+  if (b.flat) {
+    const back = Math.min(0, b.ahead);
+    const tent = (r: number): number => flat + rise * Math.max(0, r >= 0 ? 1 - r / b.long : 1 - r / back);
+    return [{ from, to, r0: back, r1: b.long, wide: 0, half: 0, low: () => flat, high: (p, q) => tent(Math.min(Math.max(0, p), q)) }];
+  }
+  const boom = boomPart(b, z, from, to, [r0, r1]);
+  const [a0, a1] = [leanOf(b, r1) ?? 0, leanOf(b, r0) ?? Math.PI / 2];
+  const tipAt = (a: number): readonly [number, number] => [b.ahead + b.long * Math.cos(a), flat + b.long * Math.sin(a)];
+  const [[x0, h0], [x1, h1]] = [tipAt(a0), tipAt(a1)];
+  /** 그 각으로 세웠을 때 r에서의 줄의 높이 */
+  const rope = (x: number, h: number, r: number): number => z + top + ((h - z - top) * r) / (x || 1e-9);
+  // 세울수록 줄이 높아지는 것은 붐이 꼭대기의 높이와 밑 점의 어긋남보다 길 때다. 아니면 가장 높은 데까지 찬 것으로 본다
+  const plain = b.long > Math.abs(b.ahead) + rise;
+  const most = (r: number): number => (r <= x1 ? rope(x1, h1, Math.max(0, r)) : flat + Math.sqrt(Math.max(0, b.long ** 2 - (r - b.ahead) ** 2)));
+  return [{
+    from, to, r0: 0, r1: x0, wide: 0, half: 0,
+    low: (p, q) => Math.min(boom.low(p, q), rope(x0, h0, p), rope(x0, h0, q)),
+    high: (p, q) => (plain ? Math.max(most(p), most(q), x1 > p && x1 < q ? h1 : -Infinity) : Math.max(z + top, h0, h1, boom.high(p, q))),
+  }];
+}
 /** 붐의 끝에 매단 것: 그 반경에서 붐의 끝의 높이까지 */
 const hung = (b: BoomSize, z: number, from: number, to: number, [r0, r1]: readonly [number, number], z0: number, wide: number): Part => ({
   ...column(from, to, r0, r1, z0, 0, wide), high: (r) => z + (leanOf(b, r) === null && r < r1 ? b.foot + b.long : tipOf(b, r)),
 });
 /** 길 하나를 지나는 동안의 토막들. round면 도는 토막을 한 바퀴로 넓힌다 */
-export function partsOf(b: BoomSize, z: number, { pick, put, wide, low }: Ends, path: Path, round = false): Part[] {
+export function partsOf(b: BoomSize, z: number, { pick, put, wide, low }: Ends, path: Path, round = false, top = 0): Part[] {
   const spot = (s: Spot, z0: number): Part => hung(b, z, s.mid - s.half, s.mid + s.half, s.r, z0, wide);
   const moves = path.moves ?? [];
   return [
     ...moves.flatMap((m) => {
       const [from, to] = round && m.round ? [0, TAU] : [m.from, m.to];
-      return [boomPart(b, z, from, to, m.r), hung(b, z, from, to, m.r, m.low, wide)];
+      return [boomPart(b, z, from, to, m.r), ...tiePart(b, z, top, from, to, m.r), hung(b, z, from, to, m.r, m.low, wide)];
     }),
     ...(pick ? [spot(pick, -Infinity)] : []), spot(put, Math.min(low, moves.at(-1)?.low ?? low)),
   ];
 }
 /** 들어 올리는 데들을 모두 지나는 좁은 쪽. 한 군데뿐이면 null */
-export function hopOf(list: readonly { boom: BoomSize; z: number; ends: Ends; path: Path }[]): Part[] {
+export function hopOf(list: readonly { boom: BoomSize; z: number; ends: Ends; path: Path }[], top = 0): Part[] {
   const spots = list.flatMap(({ ends }) => ends.pick ?? []);
   const keys = new Set(spots.map((s) => JSON.stringify(s)));
   if (keys.size < 2) return [];
@@ -83,7 +109,7 @@ export function hopOf(list: readonly { boom: BoomSize; z: number; ends: Ends; pa
   const low = list.reduce((m, { path }) => (path.moves ?? []).reduce((n, v) => Math.min(n, v.low), m), Infinity);
   const wide = list.reduce((m, { ends }) => Math.max(m, ends.wide), 0);
   const booms = [...new Map(list.map((x) => [JSON.stringify(x.boom), x])).values()];
-  return booms.flatMap(({ boom, z }) => [boomPart(boom, z, from, to, r), hung(boom, z, from, to, r, low, wide)]);
+  return booms.flatMap(({ boom, z }) => [boomPart(boom, z, from, to, r), ...tiePart(boom, z, top, from, to, r), hung(boom, z, from, to, r, low, wide)]);
 }
 
 /** 나눈 조각: 평면에서 이를 두르는 원과 높이의 범위 */
@@ -150,11 +176,13 @@ export interface Arena {
   rest: Part[];
   works: (Turns | null)[];
 }
-/** 그 데를 짓는다. body는 차지하는 데의 반지름(넣지 않았으면 0: 가운데의 선), flats는 수평 붐, works는 맡은 것마다의 길(보지 않았으면 null) */
-export function arenaFrom(z: number, body: number, flats: readonly BoomSize[], works: readonly ({ boom: BoomSize; ends: Ends; path: Path; other?: Path | undefined } | null)[]): Arena {
+/** 그 데를 짓는다. body는 차지하는 데의 반지름(넣지 않았으면 0: 가운데의 선), flats는 수평 붐, works는 맡은 것마다의 길(보지 않았으면 null), top은 놓인 데에서 꼭대기까지(넣지 않았으면 끝없이 높은 것) */
+export function arenaFrom(z: number, body: number, flats: readonly BoomSize[], works: readonly ({ boom: BoomSize; ends: Ends; path: Path; other?: Path | undefined } | null)[], top?: number): Arena {
+  // 붐의 밑 점까지는 기둥이 있다
+  const post = top === undefined ? Infinity : z + [...flats, ...works.flatMap((w) => (w ? [w.boom] : []))].reduce((m, b) => Math.max(m, b.foot), top);
   return {
-    rest: [column(0, TAU, 0, body, -Infinity, Infinity, 0), ...flats.map((b) => boomPart(b, z, 0, TAU, [0, b.long])), ...hopOf(works.flatMap((w) => (w ? [{ ...w, z }] : [])))],
-    works: works.map((w) => w && { ways: [w.path, ...(w.other && !w.other.why ? [w.other] : [])].map((path) => partsOf(w.boom, z, w.ends, path)), round: partsOf(w.boom, z, w.ends, w.path, true) }),
+    rest: [column(0, TAU, 0, body, -Infinity, post, 0), ...flats.flatMap((b) => [boomPart(b, z, 0, TAU, [0, b.long]), ...tiePart(b, z, top ?? 0, 0, TAU, [0, b.long])]), ...hopOf(works.flatMap((w) => (w ? [{ ...w, z }] : [])), top)],
+    works: works.map((w) => w && { ways: [w.path, ...(w.other && !w.other.why ? [w.other] : [])].map((path) => partsOf(w.boom, z, w.ends, path, false, top)), round: partsOf(w.boom, z, w.ends, w.path, true, top) }),
   };
 }
 export type PairState = 'far' | 'high' | 'path' | 'turn' | 'touch';

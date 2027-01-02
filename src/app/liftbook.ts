@@ -73,12 +73,13 @@ export interface HandRow {
   what: string;
 }
 export type StandWay = 'together' | 'turns';
-/** 크레인이 차지하는 크기(m): 아우트리거를 편 길이와 폭, 뒤로 도는 반지름 */
+/** 크레인이 차지하는 크기(m): 아우트리거를 편 길이와 폭, 뒤로 도는 반지름, 놓인 데에서 꼭대기까지의 높이(133차 — 기둥과 붐 위로 솟은 머리) */
 export interface BodyRow {
   name: string;
   long: number;
   wide: number;
   tail?: number;
+  top?: number;
 }
 /** 크레인을 놓을 수 있는 데: 놓인 높이와 둘레(파일의 좌표 m) */
 export interface ZoneRow {
@@ -277,17 +278,19 @@ export function orderRows(text: string): OrderRow[] | Misread {
   }
   return out;
 }
-/** 「크레인의 이름 | 길이 | 폭 | 뒤로 도는 반지름」의 줄들 */
+/** 가장 높은 꼭대기(m) */
+const TALL = 1000;
+/** 「크레인의 이름 | 길이 | 폭 | 뒤로 도는 반지름 | 꼭대기 높이」의 줄들 */
 export function bodyRows(text: string, u: LiftUnit): BodyRow[] | Misread {
   const out: BodyRow[] = [];
   for (const { raw, line } of linesOf(text)) {
-    const [name = '', long = '', wide = '', tail = '', ...rest] = cellsOf(raw);
+    const [name = '', long = '', wide = '', tail = '', top = '', ...rest] = cellsOf(raw);
     if (rest.some(Boolean) || !wide) return { line, why: 'cells' };
     if (!name) return { line, why: 'name' };
-    const [l, w, t] = [num(long) * u.m, num(wide) * u.m, empty(tail) ? undefined : num(tail) * u.m];
-    if ([l, w, t ?? 1].some((v) => !(v > 0 && v <= 200))) return { line, why: 'number' };
+    const [l, w, t, h] = [num(long) * u.m, num(wide) * u.m, ...[tail, top].map((v) => (empty(v) ? undefined : num(v) * u.m))];
+    if ([l, w, t ?? 1].some((v) => !(v! > 0 && v! <= 200)) || (h !== undefined && !(h > 0 && h <= TALL))) return { line, why: 'number' };
     if (out.some((r) => plain(r.name) === plain(name))) return { line, why: 'twice' };
-    out.push({ name, long: l, wide: w, ...(t === undefined ? {} : { tail: t }) });
+    out.push({ name, long: l!, wide: w!, ...(t === undefined ? {} : { tail: t }), ...(h === undefined ? {} : { top: h }) });
   }
   return out;
 }
@@ -328,7 +331,7 @@ export const handText = (rows: readonly HandRow[] | undefined): string => (rows 
 /** flat은 수평 붐이라는 말(화면의 언어) */
 export const boomText = (rows: readonly BoomRow[] | undefined, { m }: LiftUnit, flat: string): string => (rows ?? []).map((r) => [r.name, ...[r.long, r.foot, r.ahead, r.thick].map((v) => said(v, m)), ...(r.flat ? [flat] : [])].join(' | ')).join('\n');
 export const orderText = (rows: readonly OrderRow[] | undefined): string => (rows ?? []).map((r) => (r.what === '*' ? r.floor : `${r.floor} | ${r.what}`)).join('\n');
-export const bodyText = (rows: readonly BodyRow[] | undefined, { m }: LiftUnit): string => (rows ?? []).map((r) => [r.name, said(r.long, m), said(r.wide, m), ...(r.tail === undefined ? [] : [said(r.tail, m)])].join(' | ')).join('\n');
+export const bodyText = (rows: readonly BodyRow[] | undefined, { m }: LiftUnit): string => (rows ?? []).map((r) => [r.name, said(r.long, m), said(r.wide, m), ...(r.tail === undefined ? (r.top === undefined ? [] : ['']) : [said(r.tail, m)]), ...(r.top === undefined ? [] : [said(r.top, m)])].join(' | ')).join('\n');
 export const zoneText = (rows: readonly ZoneRow[] | undefined, { m }: LiftUnit): string => (rows ?? []).map((r) => [r.name, said(r.z, m), ...r.ring.flatMap((p) => p.map((v) => said(v, m)))].join(' | ')).join('\n');
 
 /** 크레인이 쓸 표들. 이름이 없는 것은 lost에 */
@@ -367,7 +370,7 @@ export function liftSetOf(x: unknown): LiftSet {
   const booms = list(f.booms).flatMap((r): BoomRow[] => (text(r.name) && within(r.long, 1e-3, FAR) && within(r.foot, -FAR, FAR) && within(r.ahead, -FAR, FAR) && Math.abs(r.ahead) < r.long && within(r.thick, 0, r.long) ? [{ name: r.name.trim(), long: r.long, foot: r.foot, ahead: r.ahead, thick: r.thick, ...(r.flat === true ? { flat: true as const } : {}) }] : []));
   const hands = list(f.hands).flatMap((r): HandRow[] => (text(r.crane) && text(r.what) ? [{ crane: r.crane.trim(), what: r.what.trim() }] : []));
   const order = list(f.order).flatMap((r): OrderRow[] => (text(r.floor) && text(r.what) ? [{ floor: r.floor.trim(), what: r.what.trim() }] : []));
-  const bodies = list(f.bodies).flatMap((r): BodyRow[] => (text(r.name) && within(r.long, 1e-3, 200) && within(r.wide, 1e-3, 200) ? [{ name: r.name.trim(), long: r.long, wide: r.wide, ...(within(r.tail, 1e-3, 200) ? { tail: r.tail } : {}) }] : []));
+  const bodies = list(f.bodies).flatMap((r): BodyRow[] => (text(r.name) && within(r.long, 1e-3, 200) && within(r.wide, 1e-3, 200) ? [{ name: r.name.trim(), long: r.long, wide: r.wide, ...(within(r.tail, 1e-3, 200) ? { tail: r.tail } : {}), ...(within(r.top, 1e-3, TALL) ? { top: r.top } : {}) }] : []));
   const zones = list(f.zones).flatMap((r): ZoneRow[] => ((ring) => (text(r.name) && within(r.z, -COORD, COORD) && ring.length > 2 && simple(ring) ? [{ name: r.name.trim(), z: r.z, ring }] : []))(Array.isArray(r.ring) && r.ring.every((p) => Array.isArray(p) && p.length === 2 && p.every((v) => within(v, -COORD, COORD))) ? (r.ring as [number, number][]) : []));
   return {
     ...Object.fromEntries((['what', 'floors', 'task', 'leave'] as const).flatMap((k) => (text(f[k]) ? [[k, (f[k] as string).trim()]] : []))),

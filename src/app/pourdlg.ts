@@ -10,7 +10,7 @@ import { fmtCount } from './format';
 import { placeBoard } from './joinerydlg';
 import { LOSS_PEN } from './losssheet';
 import { widen } from './planbar';
-import { dayRows, dayText, groupRows, groupText, keepPours, kitRows, kitText, lineRows, lineText, type Misread, type PourBad, type PourSet, type PourUnit, pourUnit, readPours, type REALS, turnRows, turnText } from './pourbook';
+import { dayRows, dayText, groupRows, groupText, keepPours, kitRows, kitText, liftRows, liftText, lineRows, lineText, type Misread, type PourBad, type PourSet, type PourUnit, pourUnit, readPours, type REALS, turnRows, turnText } from './pourbook';
 import { pourBar } from './pourbar';
 import { formSum } from './pourforms';
 import type { Pour, PourSite, PoursFound } from './pourjobs';
@@ -153,6 +153,7 @@ class PourDesk {
     const axis = u('축');
     const lines = area(`${u('나누는 선')} (${m})`, 3, lineText(set.lines, unit, axis), feet ? `* | ${axis} | C | 5\n2F ${low} | 60 | -3 | 60 | 80` : `* | ${axis} | C | 1.5\n2F ${low} | 18 | -1 | 18 | 24`, 'pour-lines', (s) => lineRows(s, unit), (l) => void (l.length ? (set.lines = l) : delete set.lines));
     const turns = area(u('치는 차례'), 2, turnText(set.turns), `2F ${low} | 1, 3, 2`, 'pour-turns', turnRows, (l) => void (l.length ? (set.turns = l) : delete set.turns));
+    const lifts = area(`${u('한 번에 칠 높이')} (${m})`, 2, liftText(set.lifts, unit), feet ? `1F ${upper} | 10` : `1F ${upper} | 3`, 'pour-lifts', (s) => liftRows(s, unit), (l) => void (l.length ? (set.lifts = l) : delete set.lifts));
     const days = area(u('치는 날'), 2, dayText(set.days), `2F ${low}-1 | 2027-01-08`, 'pour-days', dayRows, (l) => void (l.length ? (set.days = l) : delete set.days));
     const kits = area(u('돌려 쓰는 거푸집'), 2, kitText(set.kits), `${u('바닥 거푸집')} | 2F ${low}-1, 2F ${low}-2, 3F ${low}-1`, 'pour-kits', kitRows, (l) => void (l.length ? (set.kits = l) : delete set.kits));
     /** 줄을 더하고 읽힌다 */
@@ -180,6 +181,8 @@ class PourDesk {
       h('details', { class: 'groups', open: '' }, h('summary', {}, '나누는 선'),
         h('p', { class: 'hint', id: 'pour-lines' }, `한 줄에 「묶음 | X | Y | X | Y …」(파일의 좌표, ${m})나 「묶음 | 축 | 축의 이름 | 옮길 거리」를 넣거나, 아래 평면을 눌러 그으세요. 묶음이 *면 모든 묶음을 나눕니다. 이음을 어디에 둘지는 앱이 정하지 않고, 기둥과 보의 면까지의 거리만 잽니다.`),
         lines.el, this.pad.el),
+      h('details', { class: 'groups', ...(set.lifts ? { open: '' } : {}) }, h('summary', {}, '높이로 나눠 치기'),
+        h('p', { class: 'hint', id: 'pour-lifts' }, '「묶음 | 높이, 높이 …」를 밑에서부터 넣으세요. 마지막 높이를 꼭대기까지 되풀이합니다. 그 묶음의 가장 낮은 데부터 수평으로 끊고, 단마다의 콘크리트와 차와 거푸집과 이어 치는 면의 넓이를 냅니다. 벽만 나누려면 벽을 따로 묶으세요. 비우면 한 번에 다 치는 것으로 봅니다. 거푸집을 미는 힘은 보지 않습니다.'), lifts.el),
       h('details', { class: 'groups', ...(set.turns || set.days ? { open: '' } : {}) }, h('summary', {}, '치는 차례와 날'),
         h('p', { class: 'hint', id: 'pour-turns' }, '「묶음 | 구획의 번호들」입니다. 비우면 번호의 차례로 칩니다. 막음판은 먼저 치는 구획에 댑니다.'), turns.el,
         h('p', { class: 'hint', id: 'pour-days' }, '「구획의 이름 | 날짜」입니다. 날짜마다의 양과 차의 수를 함께 적고, 공정표에도 적습니다.'), days.el),

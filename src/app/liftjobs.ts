@@ -584,12 +584,12 @@ export async function liftsOf(host: CutHost, site: LiftSite, set: LiftSet, stopp
     if (!desk || !set.booms?.length) return undefined;
     const seen = own.map(({ piece, try: t }) => ((boom, { yards: list, every }) => (boom && t.look?.ok && t.look.ends?.pick && !(every && list!.length > 1) ? { boom, ends: t.look.ends, path: t.look.path, other: t.look.other } : null))(boomOf(t.chart), from.get(piece)!));
     const flats = charts.flatMap((c) => ((b) => (b?.flat ? [b] : []))(boomOf(c.name)));
-    return arenaFrom(z, body ? Math.max(Math.hypot(body.long, body.wide) / 2, body.tail ?? 0) : 0, flats, seen);
+    return arenaFrom(z, body ? Math.max(Math.hypot(body.long, body.wide) / 2, body.tail ?? 0) : 0, flats, seen, body?.top);
   };
   const sweeper = (name: string, { at, z, charts }: LiftPost, body: BodyRow | undefined, own: readonly { piece: LiftPiece; try: LiftTry }[]): Sweeper => {
     // 수평인 붐은 쉬고 있어도 다 뻗어 있다
     const level = (set.booms ?? []).filter((b) => b.flat && charts.some((c) => plain(c.name) === plain(b.name))).map((b) => Math.max(b.long, 0 - b.ahead) + halfOf(b));
-    return { name, at, idle: [...level, ...(body ? [Math.hypot(body.long, body.wide) / 2, body.tail ?? 0] : [])].reduce((m, v) => Math.max(m, v), 0), works: own.map((o) => ({ no: o.piece.no, r: sweptBy(o.piece, o.try) })), arena: arenaOf(z, charts, body, own), ...(!body ? { bare: 'body' as const } : body.tail === undefined && !charts.some((c) => ((b) => b?.flat && b.ahead < 0)(boomOf(c.name))) ? { bare: 'tail' as const } : {}) };
+    return { name, at, idle: [...level, ...(body ? [Math.hypot(body.long, body.wide) / 2, body.tail ?? 0] : [])].reduce((m, v) => Math.max(m, v), 0), works: own.map((o) => ({ no: o.piece.no, r: sweptBy(o.piece, o.try) })), arena: arenaOf(z, charts, body, own), ...(!body ? { bare: 'body' as const } : body.tail === undefined && !charts.some((c) => ((b) => b?.flat && b.ahead < 0)(boomOf(c.name))) ? { bare: 'tail' as const } : {}), ...(body?.top === undefined ? { headless: true as const } : {}) };
   };
   const meet = (all: readonly Sweeper[]): Promise<SweepPair[] | null> => pacer(() => !stopped())(meetsOf(all, pairsOf(all, set.room ?? 0), set.room ?? 0));
   if (together && ready.length > 1) {
@@ -603,7 +603,7 @@ export async function liftsOf(host: CutHost, site: LiftSite, set: LiftSet, stopp
   const grain = unitFor(host.index.lengthUnit.toMetre).m / 100;
   const snap = ([x, y]: P2): P2 => [Math.round((x + dx) / grain) * grain - dx, Math.round((y + dy) / grain) * grain - dy];
   /** 정격 표와 차지하는 크기가 같은 줄은 한 종류다 */
-  const kindOf = ({ row, post }: { row: CraneRow; post: LiftPost }): string => ((b) => JSON.stringify([post.charts.map((c) => c.name).sort(), b?.long, b?.wide, b?.tail]))(bodyOf(row.name));
+  const kindOf = ({ row, post }: { row: CraneRow; post: LiftPost }): string => ((b) => JSON.stringify([post.charts.map((c) => c.name).sort(), b?.long, b?.wide, b?.tail, b?.top]))(bodyOf(row.name));
   const lookedAt = (post: LiftPost): boolean => !!desk && post.charts.some((c) => desk.booms.has(plain(c.name)));
   if (set.seek && zones.length) {
     out.places = [];
