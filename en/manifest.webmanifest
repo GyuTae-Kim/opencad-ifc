@@ -1,0 +1,51 @@
+{
+  "name": "OpenCAD IFC Viewer",
+  "short_name": "IFC Viewer",
+  "description": "A free viewer that opens IFC (BIM) files without installing anything. Explore the spatial structure, properties and quantities, export schedules to CSV, and edit and save properties. Files stay in your browser and are never uploaded to a server.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "../",
+  "display": "standalone",
+  "background_color": "#1d2229",
+  "theme_color": "#1d2229",
+  "icons": [
+    {
+      "src": "../icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "../icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "../icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/x-step": [
+          ".ifc"
+        ],
+        "application/zip": [
+          ".ifczip"
+        ]
+      }
+    }
+  ],
+  "launch_handler": {
+    "client_mode": [
+      "focus-existing",
+      "auto"
+    ]
+  }
+}

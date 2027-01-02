@@ -1,0 +1,51 @@
+{
+  "name": "OpenCAD IFC ビューアー",
+  "short_name": "IFC ビューアー",
+  "description": "インストール不要で IFC（BIM）ファイルを開ける無料ビューアーです。空間構造、プロパティ、数量を確認し、集計表を CSV に書き出し、プロパティを編集して保存できます。ファイルはサーバーにアップロードせず、ブラウザー内で処理します。",
+  "lang": "ja",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "../",
+  "display": "standalone",
+  "background_color": "#1d2229",
+  "theme_color": "#1d2229",
+  "icons": [
+    {
+      "src": "../icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "../icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "../icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/x-step": [
+          ".ifc"
+        ],
+        "application/zip": [
+          ".ifczip"
+        ]
+      }
+    }
+  ],
+  "launch_handler": {
+    "client_mode": [
+      "focus-existing",
+      "auto"
+    ]
+  }
+}
