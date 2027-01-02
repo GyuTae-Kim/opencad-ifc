@@ -232,3 +232,14 @@ it('두 짝 문의 닫힌 짝과 그 곁의 다른 문의 모서리 사이를 �
   // 문 E의 한 짝은 510, 문 D의 한 짝은 710이고 바닥이 60 낮다. 앞에서는 「좁은 데 888」이 더 있었다
   expect(told(boardOf(own, await solve(own, { wide: 0.9, turn: 1.8, step: 0, slope: 0.1, less: 0.04 })))).toEqual([expect.stringMatching(/^100 (?!.*888)(?=.*510)(?=.*710)(?=.*60)/)]);
 });
+
+it('돌린 건물에서 내려가는 경사로 곁의 문의 턱을 둘로 나눠, 다른 데를 고쳐도 된다고 하지 않는다(136차)', async () => {
+  // 경사로는 0.5 m 밑까지 3.5 m: 그 줄이 문(x 800 ~ 2600)의 가운데를 지나며 바닥의 가를 나눴다
+  const own = await siteOf([
+    T('SLAB', box(0, 0, 4950, 2200), -200, 200), T('SLAB', box(0, 2400, 4950, 3800), -260, 200), T('WALL', box(0, 2200, 4950, 200), -160, 3200, { holes: [door('D', box(800, 2200, 1800, 200), { op: 'DOUBLE_DOOR_SLIDING' })] }), T('WALL', box(-200, -200, 5150, 200), -100, 3200), T('WALL', box(0, 6200, 4950, 200), -160, 3200),
+    T('WALL', box(-100, 2400, 100, 3800), -160, 3200), T('WALL', box(4950, 2400, 100, 3800), -160, 3200), T('WALL', box(-200, -200, 200, 2600), -100, 3200, { holes: [door('E', box(-200, 510, 200, 1180))] }), T('SPACE', box(0, 2400, 4950, 3800), -60, 2700, { name: '101' }),
+    { cls: 'RAMP', storey: 0, ring: [], side: { ring: [[4950, 0], [8100, -450], [8100, -650], [4950, -200]], from: 0, to: 2200 }, name: '경사로' },
+  ], { turn: 27 });
+  const { solved } = await solve(own, { wide: 0.8, turn: 1.8, step: 0.02, slope: 0.125, less: 0.08 });
+  expect([solved!.bars.map((b) => [b.kind, Math.round(Math.hypot(b.line[1][0] - b.line[0][0], b.line[1][1] - b.line[0][1]) * 1e3)]), solved!.rooms.map((r) => [r.state, r.other])]).toEqual([[['step', 1800]], [['no', 0]]]);
+});

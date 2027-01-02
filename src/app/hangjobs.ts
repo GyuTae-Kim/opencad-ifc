@@ -176,6 +176,14 @@ const ASIDE = 0.01;
 const TOUCH = 0.02;
 /** 이보다 좁은 틈은 달 데로 보지 않는다 */
 const SLIM = 1e-3;
+/** 놓은 자리의 달대들. 막힌 데의 꼭 끝에 놓인 것은 반올림만큼 막힌 쪽으로 들 수 있어, 바로 곁에서도 묻는다(136차) */
+const rodsAt = (top: HangTop, s: number): HangRod[] => {
+  for (const by of [0, 1e-5, -1e-5]) {
+    const got = top.at(s + by);
+    if (!('why' in got) && got.rods) return got.rods;
+  }
+  return [];
+};
 /** 행거일 수 없는 것 */
 const NEVER = /^Ifc(Wall|Slab|Roof|Beam$|Column|Door|Window|Space|Covering|Stair|Ramp|Site|Building|Project|Pipe|Duct|Cable|Flow(Segment|Fitting))/;
 /** 부재(IfcMember) 가운데 보로 볼 종류: 샛기둥과 멀리언과 난간에는 달지 않는다 */
@@ -550,7 +558,7 @@ export function* hangsOf(site: HangSite, set: HangSet): Paced<HangsFound> {
       const spot = runAt(lines[arms.find((a) => !a.x0 && a.c === 1)!.line]!, t + from);
       const one: HangOne = { t: t + from, ...spot, at: along(body.at, [body.way[0] * body.flat, body.way[1] * body.flat, body.rise], t / k), tie: n };
       if (own) return { ...one, drawn: held.find((h) => Math.abs(h.t - t) < 1e-9)!.id };
-      const { rods = [] } = top.at(t / k);
+      const rods = rodsAt(top, t / k);
       const was = plan.at.length === bare.at.length ? bare.at[i]! : undefined;
       const by = was && Math.abs(was.t - t) > 1e-3 ? shut.find((x) => was.t >= x.from - 1e-5 && was.t <= x.to + 1e-5) : undefined;
       return { ...one, rods, ...(by ? { moved: { by: t - was!.t, why: by.why, id: by.id } } : {}), ...(set.most !== undefined && rods.some((r) => r.high - r.low > set.most! + 1e-4) ? { far: true as const } : {}) };
@@ -602,7 +610,7 @@ export function* hangsOf(site: HangSite, set: HangSet): Paced<HangsFound> {
       const one: HangOne = { t, run: r, s, at: posed(runs[r]!, s) };
       if (drawn_) return ((x, f) => (x && !(f && Math.abs(f.t - t) < Math.abs(x.t - t)) ? { ...one, tie: x.tie, ...(x.id ? { drawn: x.id } : {}) } : { ...one, drawn: f!.id }))(tie?.at.find((x) => Math.abs(x.t - t) < 1.1e-3), solo.find((x) => Math.abs(x.t - t) < 1.1e-3));
       if (line.steep) return one;
-      const { rods = [] } = topOf(line, r).top.at(s);
+      const rods = rodsAt(topOf(line, r).top, s);
       const was = plan.at.length === bare.at.length ? bare.at[n]! : undefined;
       const by = was && Math.abs(was.t - t) > 1e-3 ? shut.find((x) => was.t >= x.from - 1e-5 && was.t <= x.to + 1e-5) : undefined;
       return { ...one, rods, ...(by ? { moved: { by: t - was!.t, why: by.why, id: by.id } } : {}), ...(set.most !== undefined && rods.some((r_) => r_.high - r_.low > set.most! + 1e-4) ? { far: true as const } : {}) };

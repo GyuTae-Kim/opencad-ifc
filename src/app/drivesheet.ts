@@ -180,7 +180,8 @@ export class DriveBoard {
   totals(): { key: string; name: string; text: string }[] {
     return this.lines.map((l) => ({ key: l.line.name, name: l.line.name, text: [uiText(STATE_WORDS[l.state]), ...l.marks.filter((m) => m.bad || (m.need !== undefined && m.has < m.need - 1e-3)).map((m) => `${uiText(KINDS[m.kind])} ${this.name(m.id)} ${this.left(m)}`.replace(/ {2,}/g, ' '))].join(' · ') }));
   }
-  private given(): Table {
+  /** 넣은 차의 값들. 칸의 셈(136차)도 이 표를 쓴다 */
+  given(): Table {
     const u = uiText;
     const { set } = this.found;
     return {

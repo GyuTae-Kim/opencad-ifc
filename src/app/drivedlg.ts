@@ -7,16 +7,21 @@
 import type { ExpressId, ModelIndexData } from '../contracts';
 import type { NewIssue } from './bcfview';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
+import { CarDesk } from './cardesk';
 import type { Counted } from './cutjobs';
 import { data, h } from './dom';
-import { DRIVE_MUST, DRIVE_RANGE, type DriveBad, type DriveMiss, type DriveNumber, type DriveSet, keepDrives, readDrives, routeRows, routeText } from './drivebook';
+import { type DriveBad, type DriveLine, type DriveSet, keepDrives, readDrives, routeRows, routeText } from './drivebook';
 import type { DrivesFound } from './drivejobs';
-import { DRIVE_WORDS, DriveBoard, type DriveLineOut, LACK_WORDS, ODD_WORDS, STATE_WORDS } from './drivesheet';
-import { fmtCount, fmtNum, readNumber } from './format';
+import { floorPlan } from './floorplan';
+import type { JoineryFloor } from './joinery';
+import { DriveBoard, type DriveLineOut, LACK_WORDS, ODD_WORDS, STATE_WORDS } from './drivesheet';
+import { fmtCount } from './format';
 import { placeBoard } from './joinerydlg';
 import { LOSS_PEN } from './losssheet';
+import { type DrivePadHost, DrivePad } from './drivepad';
 import { loopsIn } from './planarea';
 import { widen } from './planbar';
+import { type PlanView, svg } from './planview';
 import { fileOf } from './plancut';
 import { type PourUnit, pourUnit } from './pourbook';
 import { uiText } from './screen';
@@ -68,123 +73,53 @@ export const driveIssues = (board: DriveBoard, guids: ReadonlyMap<ExpressId, str
     };
   });
 
-const svg = (tag: string, attrs: Readonly<Record<string, string | number>>): SVGElement => {
-  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-  return el;
-};
-interface Tools {
+interface Tools extends Omit<DrivePadHost, 'put' | 'follow'> {
   solve(set: DriveSet): void;
+  /** 이 길 하나만 셈해 평면에 그린다(옮기는 동안) */
+  follow(l: DriveLine): void;
   show?: ((l: DriveLineOut) => void) | undefined;
   issue?: (() => Promise<string>) | undefined;
 }
 /** 값을 넣는 칸들과 길의 평면과 길마다의 결과 */
-class DriveDesk {
-  readonly el = h('div', {});
-  private readonly told = h('p', { class: 'note', role: 'status' });
-  /** 틀려서 쓰지 않은 칸과 그 까닭: 다른 칸을 고쳐도 남는다 */
-  private readonly wrong = new Map<string, string>();
-  private readonly view = svg('svg', { class: 'pour-plan', role: 'img' }) as SVGSVGElement;
+class DriveDesk extends CarDesk {
+  private readonly pad: DrivePad;
   private readonly lines = h('div', { class: 'leaf-list walk-list' });
   private readonly list: HTMLElement;
-  private readonly small: { name: string; m: number };
   constructor(private readonly set: DriveSet, unit: PourUnit, private readonly to: Tools) {
+    super(set, unit);
     const u = uiText;
-    const feet = unit.m !== 1;
-    this.small = feet ? { name: 'in', m: 0.0254 } : { name: 'mm', m: 1e-3 };
-    const send = h('button', { type: 'button', class: 'mini' }, '이슈로 보내기');
-    send.addEventListener('click', () => {
-      send.disabled = true;
-      void to.issue!().catch(() => '이슈로 보내지 못했습니다.').then((s) => {
-        this.told.replaceChildren(h('span', {}, s));
-        send.disabled = false;
-      });
-    });
-    const routes = h('textarea', { rows: 3, spellcheck: 'false', autocomplete: 'off', class: 'dew-rooms', 'aria-describedby': 'drive-routes', placeholder: feet ? `${u('들어오는 길')} | B1 | 0 | 0 | 40 | 0 | 40 | 30` : `${u('들어오는 길')} | B1 | 0 | 0 | 12 | 0 | 12 | 9` });
-    const label = `${u('지나갈 점들')} (${unit.long})`;
-    let was = (routes.value = routeText(set.routes, unit.m));
-    routes.addEventListener('change', () => {
-      if (routes.value === was) return;
-      const got = routeRows(routes.value, unit.m);
-      const bad = !Array.isArray(got);
-      bad ? routes.setAttribute('aria-invalid', 'true') : routes.removeAttribute('aria-invalid');
-      if (bad) return this.refuse(label, `${u('읽지 못한 줄')} ${fmtCount((got as DriveMiss).line)}: ${u(BAD_WORDS[(got as DriveMiss).why])}`);
-      this.wrong.delete(label);
-      was = routes.value;
-      if (got.length) set.routes = got;
+    const put = (list: DriveLine[]): void => {
+      if (list.length) set.routes = list;
       else delete set.routes;
-      this.keep();
+    };
+    const routes = this.rows<DriveLine>({
+      label: `${u('지나갈 점들')} (${unit.long})`, rows: 3, help: 'drive-routes', hint: `${u('들어오는 길')} | B1 | ${unit.m !== 1 ? '0 | 0 | 40 | 0 | 40 | 30' : '0 | 0 | 12 | 0 | 12 | 9'}`, value: routeText(set.routes, unit.m),
+      read: (text) => ((got) => (Array.isArray(got) ? got : { line: got.line, why: BAD_WORDS[got.why] }))(routeRows(text, unit.m)),
+      put: (got) => {
+        put(got);
+        this.pad.show(got);
+      },
     });
-    const fields = (...keys: DriveNumber[]): HTMLElement => h('div', { class: 'mold-list' }, ...keys.map((k) => this.field(k)));
-    this.view.setAttribute('aria-label', u('넣은 점들을 잇는 길과 차가 쓸고 가는 자리'));
-    this.list = h('details', { class: 'groups', open: '' }, h('summary', {}, '길마다의 결과'), ...(to.show ? [h('p', { class: 'hint' }, '줄을 누르면 이 창을 닫고 차가 쓸고 가는 자리와 걸리는 데를 모형에 얹어 봅니다.')] : []), this.lines, this.view, ...(to.issue ? [h('div', { class: 'acts' }, send)] : []));
+    this.pad = new DrivePad(unit, { ...to, put: (list) => {
+      put(list);
+      routes.write(routeText(set.routes, unit.m));
+      this.keep();
+    } });
+    this.pad.show(set.routes ?? []);
+    this.list = this.group('길마다의 결과', to.show ? '줄을 누르면 이 창을 닫고 차가 쓸고 가는 자리와 걸리는 데를 모형에 얹어 봅니다.' : '', true, this.lines, ...(to.issue ? [h('div', { class: 'acts' }, this.sender(to.issue))] : []));
     this.el.append(
-      h('details', { class: 'groups', open: '' }, h('summary', {}, '차의 크기'),
-        h('p', { class: 'hint' }, '차의 제원표를 보고 넣으세요. 앱은 이 값들을 정하지 않습니다. 값은 이 브라우저에만 저장하고, 다른 파일에서도 씁니다.'),
-        fields('long', 'wide', 'mirror', 'high', 'base', 'front')),
-      h('details', { class: 'groups', open: '' }, h('summary', {}, '도는 정도'),
-        h('p', { class: 'hint' }, '꺾이는 각이나, 회전 반지름과 좌우 바퀴 사이 가운데 하나를 넣으세요. 둘 다 넣으면 덜 꺾는 쪽으로 봅니다. 꺾는 데를 도는 반지름은 앞바퀴 축의 가운데에서 잰 것이고, 비우면 이 차가 돌 수 있는 가장 작은 것입니다.'),
-        fields('steer', 'round', 'track', 'arc')),
-      h('details', { class: 'groups', open: '' }, h('summary', {}, '둘 틈과 낮은 것'),
-        h('p', { class: 'hint' }, '문에서 뺄 값은 문틀과 연 문이 차지하는 만큼이고, 길이 문을 지날 때만 듭니다. 차의 바닥의 높이를 비우면 경사로의 꺾이는 데에서 배가 닿는지 보지 않습니다. 없으면 0을 넣으세요.'),
-        fields('side', 'over', 'jamb', 'lintel', 'belly')),
+      ...this.measures(true),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '지나갈 점'),
-        h('p', { class: 'hint', id: 'drive-routes' }, '한 줄에 길 하나씩 「이름 | 층 | X | Y | X | Y …」로 넣으세요. X와 Y는 파일의 좌표이고, 층에는 층의 이름이나 시작하는 바닥의 높이를 적습니다. 앞바퀴 축의 가운데가 이 점들을 잇는 길을 따라갑니다. 마지막 점은 앞바퀴가 서는 데입니다. 뒤로 대는 길은 아직 셈하지 않습니다.'),
-        h('label', { class: 'field tall' }, h('span', { translate: 'no' }, label), routes),
-        this.text('없는 것으로 볼 것의 이름에 든 말', set.skip ?? '', (v) => {
-          if (v) set.skip = v;
-          else delete set.skip;
-          return '';
-        }, u('주차한 차, 바퀴막이'))),
+        h('p', { class: 'hint', id: 'drive-routes' }, '한 줄에 길 하나씩 「이름 | 층 | X | Y | X | Y …」로 넣으세요. X와 Y는 파일의 좌표이고, 층에는 층의 이름이나 시작하는 바닥의 높이를 적습니다. 앞바퀴 축의 가운데가 이 점들을 잇는 길을 따라갑니다. 마지막 점은 앞바퀴가 서는 데입니다. 아래 평면을 눌러 놓아도 됩니다. 뒤로 대는 것은 「주차 칸마다 댈 수 있는지」에서 봅니다.'),
+        routes.el, this.pad.el, this.skip(u('주차한 차, 바퀴막이'))),
       this.told, this.list,
     );
     this.show(null);
   }
-  /** 쓰지 않은 칸을 말한다 */
-  private refuse(label: string, why: string): void {
-    this.wrong.set(label, why);
-    this.told.replaceChildren(data([...this.wrong].reverse().map(([k, v]) => `${k} · ${v}`).join(' / ')));
-  }
-  private keep(): void {
-    if (!keepDrives(this.set)) this.told.textContent = uiText('값을 이 브라우저에 저장하지 못했습니다. 이 창을 닫으면 사라집니다.');
-    else if (this.wrong.size) this.refuse(...[...this.wrong].at(-1)!);
-    else this.told.textContent = '';
+  protected save(): boolean {
+    const kept = keepDrives(this.set);
     this.to.solve(structuredClone(this.set));
-  }
-  /** 글 칸 하나. put이 글을 주면 넣지 않은 까닭이다. Enter는 창의 저장이 아니라 이 칸을 마치는 것이다 */
-  private text(label: string, value: string, put: (v: string) => string, hint = '', tail = ''): HTMLElement {
-    const el = h('input', { type: 'text', autocomplete: 'off', placeholder: hint, value });
-    let was = value;
-    el.addEventListener('change', () => {
-      const v = el.value.normalize('NFKC').trim();
-      if (v === was) return;
-      const bad = put(v);
-      bad ? el.setAttribute('aria-invalid', 'true') : el.removeAttribute('aria-invalid');
-      if (bad) return this.refuse(uiText(label), bad);
-      this.wrong.delete(uiText(label));
-      was = v;
-      this.keep();
-    });
-    el.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' || e.isComposing) return;
-      e.preventDefault();
-      el.dispatchEvent(new Event('change'));
-    });
-    return h('label', { class: 'field' }, h('span', {}, label), tail ? h('span', { class: 'limit' }, el, data(tail)) : el);
-  }
-  private field(key: DriveNumber): HTMLElement {
-    const { set, small } = this;
-    const [k, tail] = key === 'steer' ? [1, '°'] : [small.m, small.name];
-    const must = (DRIVE_MUST as readonly string[]).includes(key) || key === 'steer' || key === 'round' || key === 'track';
-    return this.text(DRIVE_WORDS[key], set[key] === undefined ? '' : String(Number((set[key]! / k).toFixed(3))), (v) => {
-      const { v: got, note } = v ? readNumber(v, tail) : { v: undefined, note: '' };
-      if (v && got === undefined) return uiText(note ?? '수로 넣어 주세요');
-      const [lo, hi] = DRIVE_RANGE[key];
-      if (got !== undefined && !(got * k >= lo - 1e-9 && got * k <= hi + 1e-9)) return uiText(`${fmtNum(Number((lo / k).toPrecision(4)))} 이상이고 ${fmtNum(Number((hi / k).toPrecision(4)))} 이하여야 합니다`);
-      if (got === undefined) delete set[key];
-      else set[key] = Number((got * k).toPrecision(12));
-      return '';
-    }, must ? '' : uiText(key === 'arc' ? '가장 작게' : '비워 둠'), tail);
+    return kept;
   }
   show(board: DriveBoard | null): void {
     this.list.hidden = !board;
@@ -193,29 +128,29 @@ class DriveDesk {
       el.addEventListener('click', () => this.to.show?.(l));
       return el;
     }));
-    const drawn = (board?.lines ?? []).filter((l) => l.swept && l.drive);
-    this.view.toggleAttribute('hidden', !drawn.length);
-    if (!drawn.length || !board) return;
-    const own = boxOf(drawn.flatMap((l) => [...l.swept!.area, ...l.marks.flatMap((m) => [m.at[0], m.at[1]])]));
-    const pad = 0.06 * Math.max(own[2] - own[0], own[3] - own[1], 1);
-    const [x0, y0, x1, y1] = [own[0] - pad, own[1] - pad, own[2] + pad, own[3] + pad];
-    const t = Math.max(x1 - x0, y1 - y0) / 100;
-    this.view.setAttribute('viewBox', `0 0 ${(x1 - x0).toFixed(3)} ${(y1 - y0).toFixed(3)}`);
-    const path = (p: readonly number[], close: boolean): string => p.reduce((s, _, i) => (i % 2 ? s : `${s}${i ? 'L' : 'M'}${(p[i]! - x0).toFixed(3)} ${(y1 - p[i + 1]!).toFixed(3)}`), '') + (close ? 'Z' : '');
-    const walls = new Map(drawn.flatMap((l) => board.near(l, [x0, y0, x1, y1]).map((w) => [w.id, w.segs] as const)));
-    this.view.replaceChildren(...Array.from(walls.values(), (segs) => svg('path', { d: loopsIn(segs).map((p) => path(p, true)).join(''), class: 'drive-wall', 'stroke-width': 0.3 * t, 'fill-rule': 'evenodd' })), ...drawn.flatMap((l) => {
-      const drive = l.drive!;
-      const count = Math.max(1, Math.ceil(drive.long / 0.2));
-      const at = (of: 'front' | 'rear'): number[] => Array.from({ length: count + 1 }, (_, i) => drive.pose((drive.long * i) / count)[of]).flat();
-      return [
-        svg('path', { d: loopsIn(l.swept!.area).map((p) => path(p, true)).join(''), class: 'drive-area', 'stroke-width': 0.3 * t, 'fill-rule': 'evenodd' }),
-        svg('path', { d: path(at('front'), false), class: 'drive-way', 'stroke-width': 0.7 * t }),
-        svg('path', { d: path(at('rear'), false), class: 'drive-rear', 'stroke-width': 0.4 * t, 'stroke-dasharray': `${(1.2 * t).toFixed(3)} ${t.toFixed(3)}` }),
-        ...[0, drive.long].map((s) => svg('path', { d: path(board.corners(drive.pose(s)).flat(), true), class: 'drive-car', 'stroke-width': 0.4 * t })),
-        ...l.marks.filter((m) => m.bad || m.need !== undefined).map((m) => ((x, y) => svg('path', { d: `M${(x - t).toFixed(3)} ${(y - t).toFixed(3)}L${(x + t).toFixed(3)} ${(y + t).toFixed(3)}M${(x - t).toFixed(3)} ${(y + t).toFixed(3)}L${(x + t).toFixed(3)} ${(y - t).toFixed(3)}`, class: m.bad ? 'drive-hit' : 'drive-near', 'stroke-width': 0.6 * t }))(m.at[0] - x0, y1 - m.at[1])),
-      ];
-    }));
+    this.trace(board);
   }
+  /** 쓸고 가는 자리와 걸리는 데를 점을 놓는 평면에. 옮기는 동안에는 그 길 하나만이다 */
+  trace(board: DriveBoard | null, all = true): void {
+    this.pad.paint((view) => (board?.lines ?? []).flatMap((l) => (l.swept && l.drive ? traced(board!, l, view, all) : [])));
+  }
+}
+/** 길 하나의 그림 */
+function traced(board: DriveBoard, l: DriveLineOut, view: PlanView, all: boolean): SVGElement[] {
+  const [drive, swept] = [l.drive!, l.swept!];
+  const count = Math.max(1, Math.ceil(drive.long / 0.2));
+  const way = (of: 'front' | 'rear'): string => view.path(Array.from({ length: count + 1 }, (_, i) => drive.pose((drive.long * i) / count)[of]).flat());
+  const u = view.px;
+  const line = (d: string, cls: string): SVGElement => svg('path', { d, class: `${cls} thin`, 'fill-rule': 'evenodd' });
+  // 다른 층까지 이어지는 길은 그 층의 것도 둘레만
+  const own = boxOf(swept.area);
+  const walls = all && l.floors.length > 1 ? board.near(l, [own[0] - 2, own[1] - 2, own[2] + 2, own[3] + 2]) : [];
+  return [
+    ...walls.map((w) => line(loopsIn(w.segs).map((p) => view.path(p, true)).join(''), 'drive-wall')),
+    line(loopsIn(swept.area).map((p) => view.path(p, true)).join(''), 'drive-area'), line(way('front'), 'drive-way'), line(way('rear'), 'drive-rear dash'),
+    ...[0, drive.long].map((s) => line(view.path(board.corners(drive.pose(s)).flat(), true), 'drive-car')),
+    ...l.marks.filter((m) => m.bad || m.need !== undefined).map((m) => (([x, y]) => line(`M${(x - 6 * u).toFixed(3)} ${(y - 6 * u).toFixed(3)}L${(x + 6 * u).toFixed(3)} ${(y + 6 * u).toFixed(3)}M${(x - 6 * u).toFixed(3)} ${(y + 6 * u).toFixed(3)}L${(x + 6 * u).toFixed(3)} ${(y - 6 * u).toFixed(3)}`, m.bad ? 'drive-hit' : 'drive-near'))(view.put([m.at[0], m.at[1]]))),
+  ];
 }
 
 /** 표가 없을 때: 그 까닭만 */
@@ -246,6 +181,21 @@ export function saveDrives(app: BoardApp): void {
       })(drivesMade(now, index));
       const first = made();
       const storeys = new Set(index.storeys.map((s) => s.id));
+      const site = (await counted.drivable(stopped))!;
+      const { drivesOf, floorOfLine } = await import('./drivejobs');
+      const ground = { floors: site.floors, shift: site.shift, plan: (f: JoineryFloor) => floorPlan(site, f.z, stopped), floorOf: (l: DriveLine) => floorOfLine(site, l) };
+      /** 옮기는 동안의 셈: 하나가 끝나면 그때의 마지막 자리로 다시 */
+      let [last, tracing]: [DriveLine | null, boolean] = [null, false];
+      const trace = async (desk: DriveDesk): Promise<void> => {
+        tracing = true;
+        while (last) {
+          const [one, mine] = [structuredClone(last), turn];
+          last = null;
+          const found = await drivesOf(site, { ...set, routes: [one] }, () => stopped() || mine !== turn);
+          if (found?.rows && mine === turn && !stopped()) desk.trace(new DriveBoard(found, index.lengthUnit), false);
+        }
+        tracing = false;
+      };
       const panel: BoardMade['panel'] = (redo, close) => {
         const desk = new DriveDesk(set, pourUnit(index.lengthUnit.toMetre), {
           solve: (next) => {
@@ -258,6 +208,10 @@ export function saveDrives(app: BoardApp): void {
               redo(made());
               desk.show(board);
             });
+          },
+          ...ground, follow: (l) => {
+            last = l;
+            if (!tracing) void trace(desk);
           },
           show: app.route && ((l) => {
             const wires = board!.wires(l);

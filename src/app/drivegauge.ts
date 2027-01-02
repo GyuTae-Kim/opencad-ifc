@@ -13,12 +13,12 @@
  * - 일의 양: 길의 길이 ÷ 0.25 m마다 곁의 것들의 삼각형의 수와, 가까운 것을 좁히는 몇십 번
  */
 import type { ExpressId } from '../contracts';
-import { type Car, cornersOf, type Drive, type P2, type Pose } from './drivepath';
+import { type Car, cornersOf, type P2, type Pose, type Ride } from './drivepath';
 import { hullOf } from './ductgauge';
 import { outlineOf, segsOf, type Segs } from './planarea';
 import type { Paced } from './plancut';
 import { type Box, Seats } from './shelf';
-import { insideAt } from './surround';
+import { insideAt } from './inside';
 
 export type P3 = [number, number, number];
 /** 이보다 낮게 솟은 것은 밟고 지나는 것이다(m) */
@@ -33,7 +33,7 @@ const ROUGH = 2e-3;
 const PACE = 0.25;
 const NODE = 0.05;
 /** 밟는 면으로 보는 기울기(법선의 z), 바닥의 옆면을 나눠 보는 폭(m), 바닥이 기우는 가장 큰 정도(걸음 사이의 높이) */
-const FLAT = 0.5;
+export const FLAT = 0.5;
 const STRIP = 0.1;
 /** 옆면의 양쪽에 이만큼 안에서 밟는 면이 덮고 있으면 드러난 데가 아니다(m) */
 const THICK = 1;
@@ -54,6 +54,8 @@ export interface DriveThing {
   door?: true;
   /** 걸리는 것이 아니라, 지나는지만 볼 문의 자리 */
   gate?: true;
+  /** 칸에 선 차의 뒤에 있는 것(136차 — bayfind.ts) */
+  rear?: true;
 }
 export type DrivePart = 'fl' | 'fr' | 'bl' | 'br' | 'left' | 'right' | 'front' | 'back';
 /** 걸리거나 가까운 데: 옆 · 지붕 · 배 · 밟거나 넘어야 하는 낮은 것 */
@@ -69,9 +71,12 @@ export interface DriveSpot {
   at: P3;
   part?: DrivePart;
   door?: true;
+  rear?: true;
 }
 export interface DriveSwept {
   spots: DriveSpot[];
+  /** 것마다 옆으로 가장 가까운 데(1.5 m까지) */
+  sides: DriveSpot[];
   /** 가장 가까운 것(옆)과 가장 낮은 것(위): 넣은 틈보다 멀어도 하나씩 */
   near?: DriveSpot;
   low?: DriveSpot;
@@ -100,7 +105,7 @@ class Bin {
     else for (let o = 0; o + 8 < P.length; o += 9) if (Math.min(P[o]!, P[o + 3]!, P[o + 6]!) <= b[2] && Math.max(P[o]!, P[o + 3]!, P[o + 6]!) >= b[0] && Math.min(P[o + 1]!, P[o + 4]!, P[o + 7]!) <= b[3] && Math.max(P[o + 1]!, P[o + 4]!, P[o + 7]!) >= b[1]) yield o;
   }
 }
-const normal = (P: ArrayLike<number>, o: number): P3 => {
+export const normal = (P: ArrayLike<number>, o: number): P3 => {
   const [ax, ay, az, bx, by, bz] = [P[o + 3]! - P[o]!, P[o + 4]! - P[o + 1]!, P[o + 5]! - P[o + 2]!, P[o + 6]! - P[o]!, P[o + 7]! - P[o + 1]!, P[o + 8]! - P[o + 2]!];
   const n: P3 = [ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx];
   const l = Math.hypot(...n) || 1;
@@ -135,7 +140,7 @@ export class Deck {
 /** 차의 좌표에서 본 것: 뒷바퀴 축의 가운데가 원점, u는 차의 긴 쪽(비탈을 따라 잰 것), v는 왼쪽, h는 차가 놓인 면에서 위로 잰 높이 */
 type Poly = number[];
 /** k째 수가 at보다 큰(way 1) 쪽이나 작은(−1) 쪽만. 점은 u v h 셋씩 */
-function half(p: Poly, k: number, at: number, way: 1 | -1): Poly {
+export function half(p: Poly, k: number, at: number, way: 1 | -1): Poly {
   const out: Poly = [];
   const n = p.length;
   for (let i = 0, j = n - 3; i < n; j = i, i += 3) {
@@ -258,7 +263,7 @@ interface Look {
 }
 
 /** 길을 따라 둘레를 잰다. at은 상자에 걸친 것들, side와 over는 넣은 틈 */
-export function* sweepOf(drive: Drive, car: Car, deck: Deck, z0: number, at: (b: readonly [number, number, number, number, number, number]) => readonly DriveThing[], side: number, over: number): Paced<DriveSwept> {
+export function* sweepOf(drive: Ride, car: Car, deck: Deck, z0: number, at: (b: readonly [number, number, number, number, number, number]) => readonly DriveThing[], side: number, over: number, /** 그림에 쓸 것(쓸고 간 자리와 길을 따라 본 줄)은 셈하지 않는다 */ brief = false): Paced<DriveSwept> {
   const { base, high } = car;
   const long = drive.long;
   const rearOut = car.long - base - car.front;
@@ -266,7 +271,7 @@ export function* sweepOf(drive: Drive, car: Car, deck: Deck, z0: number, at: (b:
   const body: Foot = { ...foot, side: car.wide / 2 };
   const floorAt = car.belly === undefined ? LIP : Math.max(LIP, car.belly);
   // ───────── 바퀴 밑의 바닥 ─────────
-  const count = Math.max(1, Math.ceil(long / NODE));
+  const count = Math.max(1, Math.ceil((long * (drive.rush ?? 1)) / NODE));
   const front = new Float64Array(count + 1);
   const rear = new Float64Array(count + 1);
   const steps: DriveSwept['steps'] = [];
@@ -283,7 +288,8 @@ export function* sweepOf(drive: Drive, car: Car, deck: Deck, z0: number, at: (b:
     const half_ = (car.track ?? car.wide) / 2 - 1e-3;
     const [sx, sy] = [0 - Math.sin(p.turn) * half_, Math.cos(p.turn) * half_];
     const bare = Number.isNaN(a) || Number.isNaN(b) || [1, -1].some((k) => Number.isNaN(deck.on(p.front[0] + sx * k, p.front[1] + sy * k, a)) || Number.isNaN(deck.on(p.rear[0] + sx * k, p.rear[1] + sy * k, b)));
-    if (bare) lost += i ? long / count : 0;
+    // 처음 선 자리도 센다(136차): 바퀴가 피트의 가에 걸친 채 떠나는 것을 놓쳤다
+    if (bare) lost += long / count;
     if (i && !Number.isNaN(a) && Math.abs(a - zf) > LIP + (TILT * long) / count) steps.push({ s: p.s, by: a - zf, at: [...p.front, a] });
     if (!Number.isNaN(a)) zf = a;
     if (!Number.isNaN(b)) zr = b;
@@ -332,12 +338,7 @@ export function* sweepOf(drive: Drive, car: Car, deck: Deck, z0: number, at: (b:
     // 사이에서 바닥이 꺾이면 두 끝을 이은 것보다 높거나 낮을 수 있다
     const bow = sets.length > 1 ? Math.max(...(['f', 'r'] as const).flatMap((k) => [0, 1].map((i) => Math.abs(mid[k][i]! - (sets[0]![k][i]! + sets[2]![k][i]!) / 2)))) : 0;
     const rise = bow > 1e-7 ? Math.min(2 * bow, (TILT * (b - a)) / 2) : 0;
-    let by = 0;
-    if (b > a) {
-      const bend = drive.track.pieces.reduce((m, p) => (p.from < b && p.from + p.long > a ? Math.max(m, Math.abs(p.bend)) : m), 0);
-      const w = Math.sin(Math.min(Math.PI / 2, own.reduce((m, p) => Math.max(m, Math.abs(p.steer)), 0) + bend * (b - a))) / base;
-      by = ((bend + far * ((bend + w) / base + w * w)) * (b - a) ** 2) / 8;
-    }
+    const by = b > a ? drive.bulge(a, b, far, own) : 0;
     return { a, b, pose, plane, low: low - rise, high: top + rise, foot: foot_, body: shapeOf(ring(body.side)), by, cos, sin, lean: Math.max(Math.abs(down), Math.abs(up)) };
   };
   /** rest는 걸리는 면, top은 밟는 윗면, flat은 바닥의 윗면과 밑면: 기운 차의 면이 바닥 밑으로 지나는 데에서 밟고 있는 바닥을 걸리는 것으로 보지 않게, 차의 면에서 OVER보다 높은 데만 본다 */
@@ -444,8 +445,11 @@ export function* sweepOf(drive: Drive, car: Car, deck: Deck, z0: number, at: (b:
     return best;
   };
   // ───────── 처음 보는 사이마다 곁의 것들 ─────────
-  const halves = Math.max(1, Math.ceil(long / PACE));
-  const spans = Array.from({ length: halves }, (_, i): [number, number] => [(long * i) / halves, (long * (i + 1)) / halves]);
+  const spans = [...(drive.stops ?? []), long].flatMap((to, i, l): [number, number][] => {
+    const from = l[i - 1] ?? 0;
+    const halves = Math.max(1, Math.ceil((to - from) / PACE));
+    return to - from > 1e-9 || l.length === 1 ? Array.from({ length: halves }, (_, k): [number, number] => [from + ((to - from) * k) / halves, from + ((to - from) * (k + 1)) / halves]) : [];
+  });
   const looks: Look[] = [];
   const by = new Map<DriveThing, number[]>();
   for (const [i, [a, b]] of spans.entries()) {
@@ -503,9 +507,10 @@ export function* sweepOf(drive: Drive, car: Car, deck: Deck, z0: number, at: (b:
     const [cs, sn] = [Math.cos(turn), Math.sin(turn)];
     const tall = kind === 'head' ? Math.min(meet.h, roofOf(look)) : kind === 'belly' ? car.belly! / look.cos : meet.h;
     const u = (meet.u - tall * look.sin) * look.cos;
-    return { kind, id: t.id, gap: meet.gap, s, at: [c[0] + u * cs - meet.v * sn, c[1] + u * sn + meet.v * cs, meet.h + look.plane[0] + look.plane[1] * u], ...(kind === 'side' ? { part: partOf(meet, f) } : {}), ...(t.door ? { door: true as const } : {}) };
+    return { kind, id: t.id, gap: meet.gap, s, at: [c[0] + u * cs - meet.v * sn, c[1] + u * sn + meet.v * cs, meet.h + look.plane[0] + look.plane[1] * u], ...(kind === 'side' ? { part: partOf(meet, f) } : {}), ...(t.door ? { door: true as const } : {}), ...(t.rear ? { rear: true as const } : {}) };
   };
   const spots: DriveSpot[] = [];
+  const sides: DriveSpot[] = [];
   const gates: ExpressId[] = [];
   let [near, low]: [DriveSpot | undefined, DriveSpot | undefined] = [undefined, undefined];
   const start = lookAt(0, 0);
@@ -522,12 +527,14 @@ export function* sweepOf(drive: Drive, car: Car, deck: Deck, z0: number, at: (b:
     if (!(wide && wide.meet.gap < 0) && !t.ground && !t.door && insideAt(t.P, cx, cy, start.plane[0] + high / 2)) {
       const sunk: DriveSpot = { kind: 'side', id: t.id, gap: 0 - foot.side, body: 0 - body.side, s: 0, at: [cx, cy, start.plane[0]], part: 'left' };
       spots.push(sunk);
+      sides.push(sunk);
       if (!near || sunk.gap < near.gap) near = sunk;
       continue;
     }
     const head = up && !(wide && wide.meet.gap < 0 && up.meet.gap < wide.meet.gap) ? spotOf(t, 'head', up, foot) : undefined;
     const flank = wide && !(head && head.gap < 0 && wide.meet.gap < 0) ? spotOf(t, 'side', wide, foot) : undefined;
     if (flank) {
+      sides.push(flank);
       if (flank.gap < side) {
         const own = yield* seek(list, side + (car.mirror - car.wide) / 2 + 2 * FINE, (look, least) => sideAt(t, look, 'body', least), true);
         spots.push({ ...flank, body: own?.meet.gap ?? flank.gap });
@@ -548,6 +555,10 @@ export function* sweepOf(drive: Drive, car: Car, deck: Deck, z0: number, at: (b:
       if (best) ((b: { h: number; look: Look }) => spots.push({ kind: 'low', id: t.id, gap: b.h, s: b.look.pose.s, at: [...b.look.pose.front, b.look.plane[0] + b.h] }))(best);
     }
   }
+  const order = (x: DriveSpot): number => (x.kind === 'low' ? 1e3 : x.gap);
+  spots.sort((a, b) => order(a) - order(b) || a.s - b.s);
+  const own = { spots, sides, ...(near ? { near } : {}), ...(low ? { low } : {}), lost, steps, gates, seat };
+  if (brief) return { ...own, area: [], line: [] };
   // ───────── 쓸고 간 자리 ─────────
   // 도는 동안 안쪽 옆은 뒷바퀴 축의 곁에서 엇갈린다: 축의 앞과 뒤로 나눠 이어 두르면 그 데가 메워지지 않는다
   const parts: Segs = [];
@@ -576,9 +587,23 @@ export function* sweepOf(drive: Drive, car: Car, deck: Deck, z0: number, at: (b:
     }
     line.push({ s: look.pose.s, z, sky: sky < Infinity ? z + sky : NaN });
   }
-  const order = (x: DriveSpot): number => (x.kind === 'low' ? 1e3 : x.gap);
-  spots.sort((a, b) => order(a) - order(b) || a.s - b.s);
-  return { spots, ...(near ? { near } : {}), ...(low ? { low } : {}), lost, steps, gates, area, line, seat };
+  return { ...own, area, line };
+}
+/** 차의 밑에서 바닥의 기울기가 1%p 넘게 바뀌는지: 두 축을 이은 기울기와, 두 축의 가운데 · 앞 끝 · 뒤 끝까지의 기울기를 견준다(136차 — 전에는 앞뒤 축의 높이 차만 보아, 고르게 기운 바닥에서 돌기만 해도 바뀐다고 했다) */
+export function bentFloor(drive: Ride, deck: Deck, { seat }: Pick<DriveSwept, 'seat'>, { base, front, long }: Pick<Car, 'base' | 'front' | 'long'>): boolean {
+  const spots = [base / 2, base + front, base + front - long];
+  for (let s = 0; ; s = Math.min(drive.long, s + 0.25)) {
+    const { front: zf, rear: zr } = seat(s);
+    const { rear: [x, y], turn } = drive.pose(s);
+    const lean = (zf - zr) / base;
+    for (const u of spots) {
+      const h = deck.on(x + Math.cos(turn) * u, y + Math.sin(turn) * u, zr + lean * u, RISE, DROP);
+      // 기울기가 1%p 바뀐 데에서 잴 데까지: 축의 가운데는 축간의 반, 끝은 축에서 나온 만큼
+      const arm = u > base ? u - base : u < 0 ? 0 - u : base / 2;
+      if (!Number.isNaN(h) && Math.abs(h - zr - lean * u) > Math.max(2e-3, (0.01 * arm) / (u > 0 && u < base ? 2 : 1))) return true;
+    }
+    if (s >= drive.long) return false;
+  }
 }
 /** 바닥의 옆면을 좁게 나눠, 옆의 바닥보다 2 cm 넘게 드러난 데만 담는다 */
 function shown(P: Float64Array, o: number, n: P3, deck: Deck, within: Box, out: number[]): void {

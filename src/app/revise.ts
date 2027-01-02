@@ -55,6 +55,8 @@ import { ScafBoard } from './scafsheet';
 import { readDigs } from './digbook';
 import { readDrives } from './drivebook';
 import { DriveBoard } from './drivesheet';
+import { readBays } from './baybook';
+import { BayBoard } from './baysheet';
 import { DigBoard } from './digsheet';
 import { readSound } from './soundbook';
 import { SoundBoard } from './soundsheet';
@@ -100,7 +102,7 @@ import { wallsMade } from './walldlg';
 import { walkOut, type Gate, type WalkRoom } from './walkjobs';
 import { gateText, roomName, WALK_WHY, WalkBoard } from './walksheet';
 
-export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'spaces' | 'reaches' | 'moves' | 'flows' | 'lights' | 'hangs' | 'lifts' | 'pours' | 'scaffolds' | 'digs' | 'drives' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
+export type Which = 'interiors' | 'joinery' | 'rooms' | 'walls' | 'frames' | 'decks' | 'areas' | 'stairs' | 'bill' | 'services' | 'walks' | 'checks' | 'holes' | 'molds' | 'plan' | 'progress' | 'assets' | 'sun' | 'dews' | 'roomdews' | 'sounds' | 'rains' | 'drains' | 'spaces' | 'reaches' | 'moves' | 'flows' | 'lights' | 'hangs' | 'lifts' | 'pours' | 'scaffolds' | 'digs' | 'drives' | 'bays' | 'falls' | 'wheels' | 'inspect' | 'therm' | 'fires' | 'losses' | 'ceilings' | 'courses';
 /** 견준 표 하나: 줄들, 또는 전개도의 그림마다 달라진 토막들 */
 export type Compared = TableDiff & { /** 줄로 적은 표(마감표 · 물량 내역서 · 설비 물량표)인지 */ aside?: true; views?: Map<string, { view: WallView; traces: Parameters<typeof blobsOf>[0]; lost: PlanLine[] }> };
 
@@ -225,6 +227,12 @@ export async function compareTable(which: Which, host: CutHost, counted: Counted
     const set = counted.liftSet ?? readLifts();
     const got = await both((c) => ((c.liftSet = set), c.lifts(stopped)));
     return got?.every((f) => !f.lacks.length) ? totalsDiff('양중 검토', ...(got.map((f) => new LiftBoard(f, unit)) as [LiftBoard, LiftBoard])) : null;
+  }
+  if (which === 'bays') {
+    // 두 판에 같은 차와 같은 값을 쓴다. 손으로 놓은 줄도 그대로다
+    const [set, car] = [counted.baySet ?? readBays(), counted.driveSet ?? readDrives()];
+    const got = await both((c) => (([c.baySet, c.driveSet] = [set, car]), c.bays(stopped)));
+    return got?.every((f) => f.car) ? totalsDiff('주차 칸마다 댈 수 있는지', ...(got.map((f) => new BayBoard(f, unit)) as [BayBoard, BayBoard])) : null;
   }
   if (which === 'drives') {
     // 두 판에 같은 차와 같은 길을 쓴다

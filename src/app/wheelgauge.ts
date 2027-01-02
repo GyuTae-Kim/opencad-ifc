@@ -992,9 +992,24 @@ function* solved(world: WheelWorld & { /** 장면의 도형을 셈하는 자리�
     for (let p = first[k]!; p < first[k + 1]!; p++) for (const [a0, a1] of pieces[p]!.print.along(o, s.u))
       for (let q = first[m]!; q < first[m + 1]!; q++) for (const [b0, b1] of pieces[q]!.print.along(o, s.u)) if (Math.min(a1, b1, s.long) - Math.max(a0, b0, 0) > 2e-3 && !tied.has(`${p} ${q}`)) (tied.add(`${p} ${q}`), join(p, q, []));
   }
-  // 턱
+  // 턱. 면의 가에 놓인 점에서 나뉘었을 뿐인 것은 이어서 하나로 본다(136차): 나뉜 채로 두면 한 턱을 「다른 데를 고쳐도 됨」이라고 하고, 짧은 토막은 좁은 데라고도 한다
+  const ledges = new Map<string, Seam[]>();
   for (const s of seams) {
     if (s.i > s.j || s.pass) continue;
+    const own = ledges.get(`${s.i} ${s.j}`) ?? ledges.set(`${s.i} ${s.j}`, []).get(`${s.i} ${s.j}`)!;
+    const level = ({ dz }: Seam): boolean => Math.abs(dz[0] - s.dz[0]) < 1e-3 && Math.abs(dz[1] - s.dz[1]) < 1e-3 && Math.abs(dz[0] - dz[1]) < 1e-3;
+    const met = (p: P2, q: P2): boolean => Math.hypot(p[0] - q[0], p[1] - q[1]) < 2e-3;
+    let now = s;
+    for (;;) {
+      const at = own.findIndex((o) => level(o) && dot(o.u, now.u) > 1 - 1e-8 && (met(o.b, now.a) || met(now.b, o.a)));
+      if (at < 0) break;
+      const [o] = own.splice(at, 1) as [Seam];
+      const [a, b] = met(o.b, now.a) ? [o.a, now.b] : [now.a, o.b];
+      now = { ...now, a, b, long: Math.hypot(b[0] - a[0], b[1] - a[1]) };
+    }
+    own.push(now);
+  }
+  for (const s of [...ledges.values()].flat()) {
     const [k, m] = [sheetOf[s.i]!, sheetOf[s.j]!];
     const at = (by: number): P2 => go(s.a, s.n, by);
     const met = new Map<string, { p: number; q: number; span: P2 }>();

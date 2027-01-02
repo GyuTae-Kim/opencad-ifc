@@ -259,6 +259,8 @@ export interface RoomFact {
   drawn?: (keyof RoomCover)[];
   /** 건물 밖의 공간이라고 적힌 것(97차 — 발코니 · 마당. PredefinedType이나 InteriorOrExteriorSpace가 EXTERNAL) */
   outside?: true;
+  /** 정해진 형이 PARKING(136차). 칸 하나일 수도 차로까지 든 것일 수도 있다 */
+  parking?: true;
 }
 export interface RoomList {
   rooms: RoomFact[];
