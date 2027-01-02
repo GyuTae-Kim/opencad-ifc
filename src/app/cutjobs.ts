@@ -721,11 +721,15 @@ export class Counted {
     if (soil && (this.digSet ?? (await import('./digbook')).readDigs()).bill) {
       const digs = await this.digs(stopped);
       if (!digs) return null;
-      const { soilParts, groundText } = await import('./soilname');
-      parts.push(...soilParts(digs));
-      // 켜 두었는데 셈하지 못했으면 말없이 빠뜨리지 않는다
-      if (digs.missing.length || digs.broken || digs.short !== undefined) return { ...own, parts, dry: true };
-      if (digs.pit) return { ...own, parts, groundAt: groundText(digs, this.host.index.lengthUnit.toMetre) };
+      const { soilParts, groundText, gradeSaid } = await import('./soilname');
+      const soils = soilParts(digs);
+      parts.push(...soils);
+      const said = gradeSaid(digs);
+      // 켜 두었는데 셈하지 못했으면 말없이 빠뜨리지 않는다. 구덩이의 값을 하나도 넣지 않고 땅고르기만 하는 것은 빠뜨린 것이 아니다
+      const { work, lean, gravel, soils: layers } = digs.set;
+      const asked = !digs.grade || [work, lean, gravel, layers].some((v) => v !== undefined);
+      const dry = asked && (digs.missing.length > 0 || digs.broken || digs.short !== undefined || !!digs.blind || !!digs.lost);
+      if (dry || said || digs.pit || soils.length) return { ...own, parts, ...(dry ? { dry: true as const } : {}), ...(said ? { soilSaid: said } : {}), ...(digs.pit || soils.length ? { groundAt: groundText(digs, this.host.index.lengthUnit.toMetre), ...(digs.earth ? { landed: true as const } : {}) } : {}) };
     }
     return parts.length > own.parts.length ? { ...own, parts } : own;
   }

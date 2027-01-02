@@ -11,9 +11,9 @@ import { capOf, dayRows, dayText, groupRows, groupText, kitRows, kitText, liftRo
 import { floorRows, pourIssues, poursMade, pourTell } from '../../src/app/pourdlg';
 import { gaugeMolds } from '../../src/app/moldgauge';
 import { besides, formSum, splitForms } from '../../src/app/pourforms';
-import { gaugeJoints, gaugePours, type PourBody, prismOf } from '../../src/app/pourgauge';
+import { gaugeDecks, gaugeJoints, gaugePours, type PourBody, prismOf } from '../../src/app/pourgauge';
 import { lineOf, type Pour } from '../../src/app/pourjobs';
-import { planPours } from '../../src/app/pourplan';
+import { planPours, type PourCell } from '../../src/app/pourplan';
 import type { PourBoard } from '../../src/app/poursheet';
 import { compareTable } from '../../src/app/revise';
 import type { Revision } from '../../src/app/revision';
@@ -231,4 +231,14 @@ it('차의 수는 올리되 꼭 떨어지는 것에 한 대를 더하지 않고,
   expect([capOf({ most: 60, rate: 20, hours: 2.5 }), capOf({ rate: 20 }), capOf({ most: 30 })]).toEqual([50, undefined, 30]);
   const set: PourSet = { ...SET, turns: [{ group: '*', order: [2, 1] }], days: [{ pour: 'A-1', day: '2027-01-08' }] };
   expect([pourSetOf(JSON.parse(JSON.stringify({ ...set, truck: 6, rate: -1, groups: [...set.groups!, { floor: '2층' }, 3], lines: [...set.lines!, { group: 'A', points: [[1, 2]] }, { group: 'A', points: [[1, 2], [3, 'x']] }], days: [...set.days!, { pour: 'B', day: '어제' }] }))), formOf({ name: 'x', plans: [], sides: false, cuts: false, tables: ['pours'], ticks: [], sheet: null, pour: set })?.pour]).toEqual([set, set]);
+});
+
+it('단 사이에 이어 치는 넓이는 구획의 가가 반올림만큼(1e-15 m) 기울어도 빠지지 않는다(134차 — 90° 돌린 건물에서 1.3%를 빠뜨렸다)', () => {
+  // 표의 자리(x, y)를 90° 돌린 바닥판 둘과 보 셋과 벽 둘. 높이 2.75는 바닥판의 밑면과 같고, 나누는 선은 x = 4.775다
+  const body = (x: number, y: number, w: number, d: number, lo: number, hi: number): PourBody => ({ solids: [prismOf([[0 - y - d, x, 0 - y, x, 0 - y, x + w, 0 - y - d, x + w].map(Math.fround)], Math.fround(lo), hi)], own: true });
+  const bodies = [body(5.25, 0, 5.25, 6, 2.75, 3), body(0, 0, 5.25, 6, 2.75, 3), body(0.2, 2.6, 10.3, 0.3, 2.3, 3), body(0.2, 0.35, 10.1, 0.3, 2.55, 3), body(0, 4.95, 10.1, 0.3, 2.3, 3), body(9.1, 0.5, 0.2, 3.45, 0, 3), body(0.95, 4.85, 6, 0.15, 0, 3)];
+  const cell = (a: number, b: number): PourCell => ({ parts: [[[0, a, 0, 5.25, 0, 10.5, -2.5999999940395355, 10.5, -2.899999998509884, 10.5, -6, 10.5, -6, 5.25, -6, b]]], area: 34.35, spot: [-3, 8] });
+  // 보 셋 5.725 × 0.3 + 5.525 × 0.3 + 5.325 × 0.3, 벽에서 보와 겹치지 않은 몫 0.2 × 3 + 2.175 × 0.1
+  const hair = 4.775 + 8.881784197001252e-16;
+  expect([cell(4.775, 4.775), cell(4.775, hair), cell(hair, 4.775)].map((c) => Number(toEnd(gaugeDecks(bodies, [c], [2.75]))![0]![0]!.toFixed(4)))).toEqual([5.79, 5.79, 5.79]);
 });

@@ -227,6 +227,19 @@ it('모퉁이를 도는 데에서 먼저 걸리는데 문의 폭만큼 남는다
   expect([row!.state, Math.round(free), gap <= free + 0.5, gap >= free - 5.2]).toEqual(['out', 73, true, true]);
 });
 
+it('모퉁이를 겨우 도는 설비도 먼 자리에 놓이면 여유를 비우지 않는다. 길을 적지 못하면 조금 덜 두고 찾는다(134차)', async () => {
+  // 폭 1460과 1220의 복도가 꺾인 데를 2310 × 570이 돈다: 식에서 되는 여유는 55.1 mm이고 넣은 것은 50 mm다
+  const [a, b] = [1460, 1220];
+  const items = [
+    T('SLAB', box(-3000, -3000, 14000, 16000), -200, 200),
+    ...[box(-200, -200, 6400 + b, 200), box(-200, 0, 200, a + 200), box(0, a, 6000, 200), box(5800, a + 200, 200, 6800 - a), box(6000 + b, 0, 200, 7000)].map((r) => T('WALL', r, 0, 3000)),
+    T('WALL', box(5800, 7000, b + 400, 200), 0, 3000, { holes: [door('E', box(6050, 7000, b - 100, 200), { outer: true })] }),
+    T('SPACE', box(0, 0, 6000, a), 0, 2800), T('BOILER', box(800, 445, 2310, 570), 0, 1500, { name: '보일러' }),
+  ];
+  const own = await siteOf(items, { turn: 240.2, unit: 'ft', at: [410_000, -230_000, 12_000] });
+  const row = (await solve(own, { ...SET, less: 0, drop: 0 })).rows![0]!;
+  expect([row.state, !!row.route, row.gap! > 0.05 && row.gap! < 0.0556]).toEqual(['out', true, true]);
+});
 it('모퉁이를 도는 답은 밖의 바닥이 어떻게 잘렸는지에 따라 달라지지 않는다(124차 — 같은 복도를 놓은 각에 따라 되는 여유가 22와 38 mm였다)', () => {
   const box_ = (x: number, y: number, w: number, h: number): number[] => segsOf([x, y, x + w, y, x + w, y + h, x, y + h]);
   // 폭 1.2의 복도 둘이 직각으로 만나고, 북쪽 끝의 문 밖은 길의 둘레로 자른 바닥이다

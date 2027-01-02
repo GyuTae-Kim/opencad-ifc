@@ -104,6 +104,8 @@ export interface SoundFound {
 
 const WIDE = 0.5;
 const TALL = 1.5;
+/** 그물의 반올림으로 넘은 것은 넘은 것이 아니다(m, 134차): 꼭 0.5 m인 구멍이 돌린 건물과 피트 파일에서만 트인 데가 되었다 */
+const EVEN = 5e-4;
 const RIM = 1e-4;
 /** 이보다 좁고 위까지 트인 것은 벽 끝의 틈 */
 const NARROW = 0.1;
@@ -237,7 +239,7 @@ export async function soundSite(host: CutHost, stopped: () => boolean, counted: 
         // 벽 끝의 좁은 틈은 천장 속으로 이어진 것이다. 벽이 아예 없는 데의 위는 따로 말하지 않는다. 사이에 벽이 막고 있으면 다른 틈이다(128차)
         const below = w < NARROW ? own.gaps.find((x) => x.kind === 'slit' && away(mid, x.line) < 0.3 && ((z) => !!z && z[1] > g.z[0] - 0.05 && z[0] < g.z[1] + 0.05)(spans.get(x))) : undefined;
         if (below) (below.area! += g.area), (below.h! += g.high), spans.set(below, ((z) => [Math.min(z[0], g.z[0]), Math.max(z[1], g.z[1])] as P2)(spans.get(below)!));
-        else if (g.top && voids.some((v) => v.w > WIDE && v.h > TALL && away(mid, v.line) < 0.15 && w < v.w + 0.02)) continue;
+        else if (g.top && voids.some((v) => v.w > WIDE + EVEN && v.h > TALL + EVEN && away(mid, v.line) < 0.15 && w < v.w + 0.02)) continue;
         else if (g.top) own.gaps.push({ kind: w < NARROW && strips.every((x) => Math.hypot(x.to[0] - x.from[0], x.to[1] - x.from[1]) > w + 0.05) ? 'slit' : 'short', at: mid, line: g.line, w, h: g.high, area: g.area, ids: [] });
         else holes.push({ at: mid, w, h: g.z[1] - g.z[0], area: g.area, line: g.line, z: g.z, pipes: [] });
       }
@@ -278,7 +280,7 @@ export async function soundSite(host: CutHost, stopped: () => boolean, counted: 
         return m + size * within(dx * u[0] + dy * u[1], x.w, h.w) * within(way === 'stack' ? dy * u[0] - dx * u[1] : dz, x.h, h.h);
       }, 0);
       if (h.pipes.length && area < RIM) continue;
-      own.gaps.push({ kind: h.pipes.length ? 'pass' : h.w > WIDE && h.h > (way === 'side' ? TALL : WIDE) ? 'open' : 'hole', at: h.at, line: h.line, w: h.w, h: h.h, area, ids: h.pipes.map((p) => p.id) });
+      own.gaps.push({ kind: h.pipes.length ? 'pass' : h.w > WIDE + EVEN && h.h > (way === 'side' ? TALL : WIDE) + EVEN ? 'open' : 'hole', at: h.at, line: h.line, w: h.w, h: h.h, area, ids: h.pipes.map((p) => p.id) });
     }
     const lines = strips.map((s): [P2, P2] => [s.from, s.to].map((p) => [p[0] + (s.n[0] * s.deep) / 2, p[1] + (s.n[1] * s.deep) / 2]) as [P2, P2]);
     const long = lines.reduce<[P2, P2] | null>((m, l) => (!m || Math.hypot(l[1][0] - l[0][0], l[1][1] - l[0][1]) > Math.hypot(m[1][0] - m[0][0], m[1][1] - m[0][1]) ? l : m), null);

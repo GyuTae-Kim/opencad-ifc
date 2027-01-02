@@ -139,6 +139,22 @@ it('사이에 남는 흙이 넣은 폭보다 좁은 높이에서는 함께 파�
   // 1 m 떨어지면 바닥부터 겹친다: 온 길이 6 × 3에서 벌어진다
   expect(r3((await solve(await house(two(1000)), set)).dig)).toBe(r3(frustum(6, 3, 1)));
 });
+it('기초가 여럿이어도 좁은 흙을 함께 파는 셈이 온 둘레를 높이마다 다시 더하지 않는다. 답은 높이마다의 둘레를 쌓은 것이다', () => {
+  // 5 m마다 놓인 크기와 깊이가 다른 기초 16개: 사이는 저마다 다른 높이에서 0.8 m보다 좁아진다
+  const beds = Array.from({ length: 16 }, (_, n) => ((x, y, s) => ({ loops: [[x, y, x + s, y, x + s, y + s, x, y + s]], floor: -1.5 - ((n * 3) % 4) * 0.2 }))((n % 4) * 5, Math.floor(n / 4) * 5, 1.6 + ((n * 7) % 5) * 0.1)).sort((a, b) => a.floor - b.floor);
+  const made = (neck: number): { steps: number; volume: number; pit: Pit } => {
+    const pit = new Pit(beds, [{ top: 0, bottom: -9, slope: 0.6 }], 0.4, neck);
+    const it = pit.volume(-2.1, 0);
+    for (let steps = 0; ; steps++) {
+      const s = it.next();
+      if (s.done) return { steps, volume: s.value!, pit };
+    }
+  };
+  const [plain, both] = [made(0), made(0.8)];
+  const slices = (pit: Pit): number => Array.from({ length: 300 }, (_, i) => areaOf(toEnd(pit.at(-2.1 + (i + 0.5) * 0.007))!) * 0.007).reduce((a, b) => a + b, 0);
+  // 133차에는 7,970걸음이었다
+  expect([both.steps < 600, both.volume > plain.volume + 20, Math.abs(both.volume - plain.volume - (slices(both.pit) - slices(plain.pit))) < 0.1]).toEqual([true, true, true]);
+});
 it('내려가는 경사로는 바닥 하나로 묶어 어디에서 어디까지인지 적고, 비워 둘 바닥으로 고르면 그 위를 메우지 않는다. 탱크의 속도 메우지 않고, 이름이 지형인 덩이만 묻히는 것에서 뺀다', async () => {
   // 8 m에 2.4 m 내려가는 폭 3 m의 경사로(두께 0.3)와 양옆의 옹벽, 4 × 2 m의 탱크(벽 0.2), 지반층 바닥판
   const ramp: ThermItem = { cls: 'RAMP' as never, storey: 0, ring: [], name: '경사로', side: { ring: [[0, -300], [8000, -2700], [8000, -2400], [0, 0]], from: 0, to: 3000 } };

@@ -222,6 +222,8 @@ interface Layer {
 const WORN = { off: 1, faint: 2, lit: 4 };
 
 export class Overlays {
+  /** 겹친 파일의 요소에 더하기 글쇠를 누르면(134차에 첫 화면의 조각에서 옮김) */
+  readonly alone = '겹친 파일의 요소는 다른 것과 함께 고를 수 없습니다.';
   readonly el = h('div', { class: 'legend-box' });
   private layers: Layer[] = [];
   private seq = 0;

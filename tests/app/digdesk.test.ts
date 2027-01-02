@@ -47,7 +47,7 @@ it('값을 넣으면 토량과 경계를 넘는 거리를 말하고, 틀린 값�
   enter('', '점토 | - | 1:1', soils);
   // 밑 3 × 3, 깊이 1.5, 윗가 6 × 6: 1.5 ÷ 3 × (9 + 36 + 18)
   await wait(() => expect(told()).toContain('파내는 흙은 31.5 m³이고, 가장 깊은 바닥은 땅에서 1.5 m 밑입니다.'));
-  expect(['구덩이의 윗가가 대지의 경계를 넘습니다: 넘는 거리 1', '되메울 부피 29.5 m³', '다짐을 넣지 않아 내갈 흙은 셈하지 않았습니다.', '땅의 높이는 하나로 보았습니다.'].filter((t) => !told().includes(t))).toEqual([]);
+  expect(['구덩이의 윗가가 대지의 경계를 넘습니다: 넘는 거리 1', '되메울 부피 29.5 m³', '다짐을 넣지 않아 내갈 흙은 셈하지 않았습니다.', '지금 땅은 넣은 높이 하나로 보았습니다.'].filter((t) => !told().includes(t))).toEqual([]);
   enter('기초 옆의 작업 폭', '-1');
   expect([field('기초 옆의 작업 폭').getAttribute('aria-invalid'), note()]).toEqual(['true', '기초 옆의 작업 폭 · 0 이상이고 10 이하여야 합니다']);
   // 다른 칸을 고쳐도 쓰지 않은 칸은 계속 말한다
@@ -65,4 +65,28 @@ it('값을 넣으면 토량과 경계를 넘는 거리를 말하고, 틀린 값�
   expect([JSON.parse(localStorage.getItem('opencad-ifc.digs')!), dialog().querySelectorAll('.pour-plan path').length]).toEqual([{ ground: 0, work: 0.5, lean: 0, gravel: 0, soils: [{ name: '점토', slope: 1 }], pack: 1, swell: 1.5, truck: 2, bill: true }, 4]);
   [...dialog().querySelectorAll('button')].find((b) => b.textContent === '모형에서 보기')!.click();
   await wait(() => expect([document.querySelector('.sheet-dlg'), document.body.textContent!.includes('구덩이 지우기')]).toEqual([null, true]));
+});
+
+it('점을 붙여 넣고 계획 땅의 구역을 넣으면 깎는 흙과 돋우는 흙을 따로 말하고 평면에 나눠 칠한다. 틀린 줄과 비운 값의 까닭을 듣는다', async () => {
+  document.querySelector<HTMLButtonElement>('button[aria-label="문서 메뉴"]')!.click();
+  [...document.querySelectorAll<HTMLButtonElement>('.menu .menu-item')].find((b) => b.querySelector('.menu-label')!.textContent === '터파기와 되메우기(PDF·DXF·CSV·XLSX)')!.click();
+  await wait(() => expect(told()).toContain('파내는 흙은 31.5 m³이고'));
+  const area = (label: string): HTMLTextAreaElement => row(label).querySelector('textarea')!;
+  enter('', '0, 0, 1\n0, 0, 2\n5, 5, 1', area('지금 땅의 점 (m)'));
+  expect(note()).toBe('지금 땅의 점 (m) · 읽지 못한 줄 2: 앞의 줄과 겹칩니다');
+  // 동쪽으로 10 m에 1 m 오르는 땅
+  enter('', '-20, -20, -2\n20, -20, 2\n20, 20, 2\n-20, 20, -2', area('지금 땅의 점 (m)'));
+  await wait(() => expect(told()).toContain('지금 땅은 넣은 점 4개를 세모로 이은 면으로 보았습니다.'));
+  enter('', '마당 | 0.5 | 0 | 5 | 10 | 5 | 10 | 15 | 0 | 15', area('계획 땅의 구역 (m)'));
+  await wait(() => expect(told()).toContain('땅고르기는 넣지 않은 값이 있어 셈하지 않았습니다: 깎은 비탈(세로 1에 가로) · 돋운 비탈(세로 1에 가로) · 걷어 낼 겉흙의 두께'));
+  enter('깎은 비탈(세로 1에 가로)', '1:x');
+  expect(note()).toBe('깎은 비탈(세로 1에 가로) · 수로 넣어 주세요');
+  for (const [k, v] of [['깎은 비탈(세로 1에 가로)', '1:0'], ['돋운 비탈(세로 1에 가로)', '0'], ['걷어 낼 겉흙의 두께', '0'], ['높이 차를 적을 칸 간격', '2']] as const) enter(k, v);
+  await wait(() => expect(told()).toContain('땅고르기: 깎는 흙 12.5 · 돋우는 흙 12.5 · 걷어 내는 겉흙 0 m³. 깎기와 돋우기를 서로 지우지 않은 것입니다.'));
+  expect(['계획 땅과 지금 땅의 높이 차: -0.5 ~ +0.5 m', '땅고르기와 구덩이는 저마다 지금 땅에서 셌고, 서로 겹치지 않습니다.', '계획 땅은 구역마다 높이 하나입니다. 기운 계획 땅은 아직 셈하지 않습니다.'].filter((t) => !told().includes(t))).toEqual([]);
+  expect([dialog().querySelectorAll('.pour-plan .dig-cut, .pour-plan .dig-fill').length, dialog().querySelector('.pour-plan text')!.textContent, (JSON.parse(localStorage.getItem('opencad-ifc.digs')!) as { zones: unknown[]; spots: unknown[] }).spots.length]).toEqual([2, '마당 +0.5', 4]);
+  // 지형으로 고르려고 점을 비우면 모형의 대지의 윗면이 땅이다
+  enter('', '', area('지금 땅의 점 (m)'));
+  enter('지형으로 볼 것(모형의 이름이나 클래스)', 'IfcSite');
+  await wait(() => expect(told()).toContain('지금 땅은 모형의 지형 1개에서 위에서 보이는 면으로 보았습니다.'));
 });

@@ -40,6 +40,9 @@ const SLIVER = 1e-5;
 
 const boxOf = (l: readonly Soup[]): Float64Array => l.reduce((m, s) => m.map((v, k) => (k < 3 ? Math.min : Math.max)(v, s.box[k]!)), new Float64Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]));
 
+/** 이어 치는 면을 훑을 때 자리를 맞추는 눈금: 1 m에 2³⁰(1 nm). 90° 돌린 건물에서 선이 1e-15 m 기울면 거의 누운 변을 훑다 넓이를 1%쯤 빠뜨렸다(134차) */
+const FINE = 2 ** 30;
+
 /** 바깥 고리와 구멍들을 세운 기둥 */
 export function prismOf(loops: readonly (readonly number[])[], lo: number, hi: number): Soup {
   const rings = loops.map((p) => Array.from({ length: p.length / 2 }, (_, i): [number, number] => [p[i * 2]!, p[i * 2 + 1]!]));
@@ -138,7 +141,7 @@ export function* gaugeDecks(bodies: readonly PourBody[], cells: readonly PourCel
       // 세운 기둥의 윗면의 삼각형만
       const P = prismOf(loops, z - 1, z).P;
       const flat: number[] = [];
-      for (let i = 0; i + 8 < P.length; i += 9) if (P[i + 2] === z && P[i + 5] === z && P[i + 8] === z) for (let k = 0; k < 9; k++) flat.push(P[i + k]!);
+      for (let i = 0; i + 8 < P.length; i += 9) if (P[i + 2] === z && P[i + 5] === z && P[i + 8] === z) for (let k = 0; k < 9; k++) flat.push(k % 3 < 2 ? Math.round(P[i + k]! * FINE) / FINE : z);
       if (near.length) yield* facing(Float64Array.from(flat), [0, 0, 1], bodies, crowd, near, (area) => void (own[c]! += area));
     }
   }

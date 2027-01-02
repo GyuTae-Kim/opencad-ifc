@@ -56,6 +56,30 @@
   dominant-baseline: middle;
   pointer-events: none;
 }
+/* 땅고르기의 평면(134차 — digdlg.ts): 깎는 데와 돋우는 데는 색과 빗금의 쪽이 함께 다르다 */
+.sheet-dlg .pour-plan .dig-cut {
+  fill: url('#dig-cut-hatch');
+  stroke: none;
+  fill-rule: evenodd;
+}
+.sheet-dlg .pour-plan .dig-fill {
+  fill: url('#dig-fill-hatch');
+  stroke: none;
+  fill-rule: evenodd;
+}
+.sheet-dlg .pour-plan .dig-cut-line {
+  stroke: var(--danger);
+  stroke-opacity: 0.75;
+}
+.sheet-dlg .pour-plan .dig-fill-line {
+  stroke: var(--accent);
+}
+.sheet-dlg .pour-plan .dig-mesh {
+  stroke-opacity: 0.35;
+}
+.sheet-dlg .pour-plan .dig-edge {
+  stroke-dasharray: 0.6 0.4;
+}
 /* 틀려서 쓰지 않은 칸 */
 .sheet-dlg .groups [aria-invalid='true'] {
   border-color: var(--danger);
