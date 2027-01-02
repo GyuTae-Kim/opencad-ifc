@@ -67,6 +67,10 @@ export function crewNotes({ crew, set, cranes, pairs }: LiftsFound, pen: CrewPen
   const turns = '크레인을 차례로 쓰는 것으로 보아 서로 겹치는지와 닿는지는 보지 않았습니다.';
   const close = '함께 서 있는 크레인끼리는 차지하는 크기와 뒤로 도는 데가 겹치는지를 보고, 붐과 매단 것은 맡은 것을 드는 동안의 반경으로 견주었습니다. 붐의 치수와 이미 선 것과 들어 올리는 데를 넣으면 높이와 도는 쪽까지 봅니다. 닿을 수 있다고 한 두 대는 함께 돌리지 않아야 합니다.';
   const turned = '닿지 않는다고 한 것은 표에 적힌 쪽으로 돌고, 온 길로 되돌아오고, 다음 것을 집으러 갈 때는 좁은 쪽으로 돌 때입니다. 수평 붐은 쉬고 있어도 한 바퀴를 도는 것으로 보았습니다.';
+  const above = '붐 위로 솟은 머리와 붐을 매단 줄은 넣는 칸이 없어 보지 않았습니다. 높은 크레인이 낮은 크레인의 위로 지나가면 낮은 쪽의 머리와 줄의 높이만큼 더 떨어져 있어야 합니다.';
+  const post = '크레인의 기둥과 차체는 높이를 몰라, 차지하는 크기의 안(넣지 않았으면 도는 가운데)에 다른 크레인의 붐이나 매단 것이 위로든 밑으로든 이르면 닿을 수 있는 것으로 보았습니다.';
+  const all = [...(pairs ?? []), ...(crew?.pairs ?? [])];
+  const split = all.some((p) => p.state === 'path' || p.state === 'turn' || p.state === 'high');
   return [
     ...(crew ? [
       `${u('크레인 나누기는 놓을 수 있는 데를 나눠 보며 고른 것이고, 고른 자리에 놓고 처음부터 다시 재었습니다. 같은 크레인을 몇 대든 쓸 수 있는 것으로 보았고, 가장 적은 수라고는 할 수 없습니다. 나눈 칸:')} ${pen.long(crew.step)} ${pen.unit.long}`,
@@ -74,12 +78,22 @@ export function crewNotes({ crew, set, cranes, pairs }: LiftsFound, pen: CrewPen
       ...(crew.looked ? [] : [u('나눈 크레인의 붐이 이미 선 것에 닿는지는 보지 않았습니다.')]),
     ] : []),
     ...(crew || many ? [u(set.stand === 'turns' ? turns : crew || set.stand === 'together' ? close : '넣은 크레인끼리 차지하는 데가 겹치는지와 붐이 서로 닿는지는 보지 않았습니다.')] : []),
-    ...([...(pairs ?? []), ...(crew?.pairs ?? [])].some((p) => p.state === 'path' || p.state === 'turn' || p.state === 'high') ? [u(turned)] : []),
+    ...(split ? [u(turned), u(above)] : []),
+    ...(split || all.some((p) => p.rest) ? [u(post)] : []),
     ...(crew && many && !set.stand ? [u('넣은 크레인끼리 차지하는 데가 겹치는지와 붐이 서로 닿는지는 보지 않았습니다.')] : []),
   ];
 }
 /** 두 대의 붐과 매단 것이 닿는지(132차 — liftmeet.ts) */
 export const PAIR_WORDS: Readonly<Record<PairState, string>> = { far: '멀어서 닿지 않음', high: '높이가 달라 닿지 않음', path: '적힌 쪽으로 돌면 닿지 않음', turn: '도는 쪽을 바꾸면 닿지 않음', touch: '서로 닿을 수 있음' };
+/** 닿지 않는다고 한 쌍에서 보지 않은 것 */
+function unseenIn({ state, over, bare }: SweepPair): string {
+  const is = state ?? (over > 0 ? 'touch' : 'far');
+  if (is === 'touch') return '';
+  return [
+    ...(bare?.body ? [`${uiText('기둥과 차체의 굵기(가운데만 봄):')} ${bare.body.join(', ')}`] : []), ...(bare?.tail ? [`${uiText('뒤로 도는 데:')} ${bare.tail.join(', ')}`] : []),
+    ...(is === 'far' ? [] : [uiText('붐 위의 머리와 줄')]),
+  ].join(' · ');
+}
 /** 그런 쌍의 수 */
 export const pairsIn = (pairs: readonly SweepPair[] | null | undefined, state: PairState): number => pairs?.filter((p) => p.state === state).length ?? 0;
 export const TURN = (n: number): string => `도는 쪽을 바꾸면 붐이 서로 닿지 않는 두 대가 ${fmtCount(n)}쌍 있습니다. 바꿀 것을 표에 적었습니다.`;
@@ -89,8 +103,8 @@ export function pairTable(pairs: readonly SweepPair[], mark: string, pen: CrewPe
   const m = ` (${pen.unit.long})`;
   return pairs.length ? [{
     mark, count: u(`모두 ${fmtCount(pairs.length)}쌍`),
-    heads: [u('크레인'), u('다른 크레인'), u('사이의 거리') + m, u('반경의 합이 넘는 만큼') + m, u('답'), u('닿을 수 있는 동안 드는 것'), u('반대쪽으로 돌릴 것')],
-    rows: [...pairs].sort((a, b) => b.over - a.over).map((p) => [p.one, p.two, pen.long(p.far), p.over > 0 ? pen.long(p.over) : '', `${u(PAIR_WORDS[p.state ?? (p.over > 0 ? 'touch' : 'far')])}${p.rest ? ` · ${u('쉬고 있을 때도')}` : ''}`, p.ones.length || p.twos.length ? [[p.one, p.ones], [p.two, p.twos]].flatMap(([c, l]) => (l!.length ? [`${c as string}: ${numbers(l as string[])}`] : [])).join(' · ') : '', [...new Set((p.flips ?? []).map((f) => f.crane))].map((c) => `${c}: ${numbers(p.flips!.flatMap((f) => (f.crane === c ? [f.no] : [])))}`).join(' · ')]),
+    heads: [u('크레인'), u('다른 크레인'), u('사이의 거리') + m, u('반경의 합이 넘는 만큼') + m, u('답'), u('보지 않은 것'), u('닿을 수 있는 동안 드는 것'), u('반대쪽으로 돌릴 것')],
+    rows: [...pairs].sort((a, b) => b.over - a.over).map((p) => [p.one, p.two, pen.long(p.far), p.over > 0 ? pen.long(p.over) : '', `${u(PAIR_WORDS[p.state ?? (p.over > 0 ? 'touch' : 'far')])}${p.rest ? ` · ${u('쉬고 있을 때도')}` : ''}`, unseenIn(p), p.ones.length || p.twos.length ? [[p.one, p.ones], [p.two, p.twos]].flatMap(([c, l]) => (l!.length ? [`${c as string}: ${numbers(l as string[])}`] : [])).join(' · ') : '', [...new Set((p.flips ?? []).map((f) => f.crane))].map((c) => `${c}: ${numbers(p.flips!.flatMap((f) => (f.crane === c ? [f.no] : [])))}`).join(' · ')]),
   }] : [];
 }
 export function crewTables({ crew, set }: LiftsFound, pen: CrewPen): Table[] {

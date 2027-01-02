@@ -4,7 +4,7 @@
  * - 맡은 것마다 그 길에서 지나는 데를 토막으로 본다: 붐은 도는 각과 세운 각의 범위 안의 모든 자리, 매단 것은 그 반경에서 붐의 끝까지 이르는 둥근 통이다. 통의 밑은 나르는 높이이고, 들어 올리는 데에서는 끝없이 밑까지, 내려놓는 데에서는 놓일 자리까지다
  * - 두 대가 언제 무엇을 드는지는 모르므로, 저마다 지나는 데의 어느 두 자리도 함께 있을 수 있는 것으로 본다. 가장 가까운 데가 둘 여유보다 가까우면 닿을 수 있는 것이다
  * - 답은 넷이다: 한 바퀴를 다 돌아도 높이가 달라 닿지 않음 · 저마다의 길로는 닿지 않음 · 어느 것을 반대쪽으로 돌리면 닿지 않음 · 닿을 수 있음. 가르지 못하면 닿을 수 있다고 한다
- * - 빈 후크는 온 길로 되돌아오고, 다음 것을 집으러 갈 때는 들어 올리는 데들을 모두 지나는 좁은 쪽으로 도는 것으로 본다. 수평 붐은 쉬고 있어도 한 바퀴를 다 돌 수 있다. 차지하는 크기 안은 높이를 몰라 어디서든 닿는 것으로 본다
+ * - 빈 후크는 온 길로 되돌아오고, 다음 것을 집으러 갈 때는 들어 올리는 데들을 모두 지나는 좁은 쪽으로 도는 것으로 본다. 수평 붐은 쉬고 있어도 한 바퀴를 다 돌 수 있다. 차지하는 크기의 안은 높이를 몰라 어디서든 닿는 것으로 본다. 크기를 넣지 않았어도 가운데에는 기둥이 있으므로 굵기가 없는 선 하나로 본다: 상대의 붐이 그 위나 밑을 지나기만 해도 닿지 않는다고 하지 않는다
  * - 재는 법: 두 토막을 각과 반경으로 반씩 나눠, 그보다 가까울 수 없는 거리가 여유보다 먼 짝을 버린다. 두 자리를 실제로 재어 여유보다 가까우면 닿는 것이고, 2 mm까지 나눠도 갈리지 않으면 닿는 것으로 본다
  * - 도는 쪽은 둘뿐이라, 둘씩 어긋나는 짝이 없게 고르는 일이다(차례로 정하며 따라 정해지는 것을 모두 정한다). 모든 짝을 함께 보므로 한 쌍을 위해 돌린 것이 다른 쌍을 닿게 하지 않는다
  * - 일의 양: 맡은 것의 수 × 다른 크레인의 토막의 수, 어긋난 것끼리만 짝마다. 짝의 수가 TRIES를 넘으면 도는 쪽은 바꿔 보지 않는다
@@ -149,6 +149,13 @@ export interface Turns {
 export interface Arena {
   rest: Part[];
   works: (Turns | null)[];
+}
+/** 그 데를 짓는다. body는 차지하는 데의 반지름(넣지 않았으면 0: 가운데의 선), flats는 수평 붐, works는 맡은 것마다의 길(보지 않았으면 null) */
+export function arenaFrom(z: number, body: number, flats: readonly BoomSize[], works: readonly ({ boom: BoomSize; ends: Ends; path: Path; other?: Path | undefined } | null)[]): Arena {
+  return {
+    rest: [column(0, TAU, 0, body, -Infinity, Infinity, 0), ...flats.map((b) => boomPart(b, z, 0, TAU, [0, b.long])), ...hopOf(works.flatMap((w) => (w ? [{ ...w, z }] : [])))],
+    works: works.map((w) => w && { ways: [w.path, ...(w.other && !w.other.why ? [w.other] : [])].map((path) => partsOf(w.boom, z, w.ends, path)), round: partsOf(w.boom, z, w.ends, w.path, true) }),
+  };
 }
 export type PairState = 'far' | 'high' | 'path' | 'turn' | 'touch';
 

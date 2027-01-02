@@ -21,9 +21,9 @@ import { shadowOf } from './areajobs';
 import { type BodyRow, type BoomRow, type CraneRow, chartsFor, type LiftLack, type LiftSet, lacksOf, type SwingLack, swingLacks, unitFor, type WeightRow } from './liftbook';
 import { type Bulk, bulkBelow, bulkOf, type LiftLoad, type LiftPost, type LiftState, type LiftTry, type LiftYard, better, type Looker, type P2, sumBulk, tryPost, type V3 } from './liftgauge';
 import { crewOf, type CrewKind, type MissWhy, pairsOf, type Sweeper, type SweepPair } from './liftcrew';
-import { type Arena, boomPart, column, hopOf, meetsOf, partsOf } from './liftmeet';
+import { type Arena, arenaFrom, meetsOf } from './liftmeet';
 import { halfOf } from './liftpath';
-import { type Block, type Place, placeIn, type Seated, seatIn, type SeatWhy, type Stand, type Zone } from './liftplace';
+import { type Block, type Place, placeIn, POINT, type Seated, seatIn, type SeatWhy, type Stand, type Zone } from './liftplace';
 import { stagesOf, SwingDesk } from './liftstage';
 import { areaOf, loopsIn, outlineOf, type Segs, segsOf } from './planarea';
 import { type CutElement, drawnId, fileOf, ownId, planElements, toEnd } from './plancut';
@@ -559,7 +559,8 @@ export async function liftsOf(host: CutHost, site: LiftSite, set: LiftSet, stopp
   const stacks = set.noYard ? [] : yards;
   const together = set.stand === 'together';
   const seatOf = (i: number, others: readonly Stand[]): Seated | undefined => (({ row, post }, body) => (body || (zones.length && row.charts.length) ? seatIn(blocks, stacks, zones, post.at, post.z, body, others) : undefined))(cranes[i]!, bodyOf(cranes[i]!.row.name));
-  const stood = (but: readonly number[]): Stand[] => cranes.flatMap(({ row, post }, k) => ((body, angle) => (!together || !row.charts.length || !body || angle === undefined || but.includes(k) ? [] : [{ name: row.name, at: post.at, angle, body }]))(bodyOf(row.name), out.seats[k]?.angle));
+  // 크기를 넣지 않은 것도 가운데에는 서 있다(132차): 다른 크레인이 그 점을 덮으면 겹친 것이다
+  const stood = (but: readonly number[]): Stand[] => cranes.flatMap(({ row, post }, k) => ((body, angle) => (!together || !row.charts.length || angle === undefined || but.includes(k) ? [] : [{ name: row.name, at: post.at, angle, body }]))(bodyOf(row.name) ?? POINT, bodyOf(row.name) ? out.seats[k]?.angle : 0));
   cranes.forEach(({ row, post }, i) => {
     const seat = seatOf(i, row.charts.length ? stood([i]) : []);
     out.seats.push(seat);
@@ -581,17 +582,14 @@ export async function liftsOf(host: CutHost, site: LiftSite, set: LiftSet, stopp
   /** 높이와 도는 쪽까지 보는 데 쓸 것(132차). 들어 올리는 데를 모르거나, 여러 야적장에서 들 수도 있는 것은 길을 모르는 것이다 */
   const arenaOf = (z: number, charts: readonly { name: string }[], body: BodyRow | undefined, own: readonly { piece: LiftPiece; try: LiftTry }[]): Arena | undefined => {
     if (!desk || !set.booms?.length) return undefined;
-    const seen = own.map(({ piece, try: t }) => ((boom, { yards: list, every }) => (boom && t.look?.ok && t.look.ends?.pick && !(every && list!.length > 1) ? { boom, z, ends: t.look.ends, path: t.look.path, other: t.look.other } : null))(boomOf(t.chart), from.get(piece)!));
+    const seen = own.map(({ piece, try: t }) => ((boom, { yards: list, every }) => (boom && t.look?.ok && t.look.ends?.pick && !(every && list!.length > 1) ? { boom, ends: t.look.ends, path: t.look.path, other: t.look.other } : null))(boomOf(t.chart), from.get(piece)!));
     const flats = charts.flatMap((c) => ((b) => (b?.flat ? [b] : []))(boomOf(c.name)));
-    return {
-      rest: [...(body ? [column(0, 2 * Math.PI, 0, Math.max(Math.hypot(body.long, body.wide) / 2, body.tail ?? 0), -Infinity, Infinity, 0)] : []), ...flats.map((b) => boomPart(b, z, 0, 2 * Math.PI, [0, b.long])), ...hopOf(seen.flatMap((x) => x ?? []))],
-      works: seen.map((x) => x && { ways: [x.path, ...(x.other && !x.other.why ? [x.other] : [])].map((path) => partsOf(x.boom, z, x.ends, path)), round: partsOf(x.boom, z, x.ends, x.path, true) }),
-    };
+    return arenaFrom(z, body ? Math.max(Math.hypot(body.long, body.wide) / 2, body.tail ?? 0) : 0, flats, seen);
   };
   const sweeper = (name: string, { at, z, charts }: LiftPost, body: BodyRow | undefined, own: readonly { piece: LiftPiece; try: LiftTry }[]): Sweeper => {
     // 수평인 붐은 쉬고 있어도 다 뻗어 있다
     const level = (set.booms ?? []).filter((b) => b.flat && charts.some((c) => plain(c.name) === plain(b.name))).map((b) => Math.max(b.long, 0 - b.ahead) + halfOf(b));
-    return { name, at, idle: [...level, ...(body ? [Math.hypot(body.long, body.wide) / 2, body.tail ?? 0] : [])].reduce((m, v) => Math.max(m, v), 0), works: own.map((o) => ({ no: o.piece.no, r: sweptBy(o.piece, o.try) })), arena: arenaOf(z, charts, body, own) };
+    return { name, at, idle: [...level, ...(body ? [Math.hypot(body.long, body.wide) / 2, body.tail ?? 0] : [])].reduce((m, v) => Math.max(m, v), 0), works: own.map((o) => ({ no: o.piece.no, r: sweptBy(o.piece, o.try) })), arena: arenaOf(z, charts, body, own), ...(!body ? { bare: 'body' as const } : body.tail === undefined && !charts.some((c) => ((b) => b?.flat && b.ahead < 0)(boomOf(c.name))) ? { bare: 'tail' as const } : {}) };
   };
   const meet = (all: readonly Sweeper[]): Promise<SweepPair[] | null> => pacer(() => !stopped())(meetsOf(all, pairsOf(all, set.room ?? 0), set.room ?? 0));
   if (together && ready.length > 1) {
