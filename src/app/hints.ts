@@ -122,8 +122,12 @@ export const SHARE_EMPTY = '빈 파일은 공유용 HTML로 만들 수 없습니
 export const SHARED = '공유용 HTML로 저장했습니다. 받는 사람이 원본 파일도 꺼낼 수 있습니다.';
 /** 「터파기와 되메우기(PDF·DXF·CSV·XLSX)」의 것(133차) */
 export const DIGS_HINT = '땅에 묻히는 기초와 지하층을 지을 구덩이를 넣은 작업 폭과 흙의 켜마다의 비탈로 세워, 켜마다 파내는 흙과 되메울 부피와 내갈 흙과 차의 수를 냅니다. 지금 땅은 높이 하나나 점들이나 모형의 지형으로 넣고, 계획 땅을 넣으면 땅고르기의 깎는 흙과 돋우는 흙도 따로 냅니다. 이웃한 구덩이가 겹친 데는 한 번만 세고, 지하층의 속과 버림과 잡석을 되메울 부피에서 뺍니다. 대지의 경계와 이웃한 건물에 비탈이 걸리는 데와 거리를 말하고, 평면과 단면을 그리고, 모형에 얹어 보고 이슈(BCF)로 보낼 수 있습니다';
+/** 「차가 들어가 도는 길(PDF·DXF·CSV·XLSX)」의 것(135차) */
+export const DRIVES_HINT = '넣은 크기의 차가 넣은 점들을 따라갈 때 쓸고 가는 자리를 그리고, 기둥과 벽과 난간과 문까지 남는 거리와 보와 배관과 문의 밑까지의 높이를 냅니다. 뒷바퀴가 안쪽으로 드는 것까지 봅니다. 길을 스스로 찾지는 않습니다.';
 /** 3D 보기 없이 층 「평면」을 눌렀을 때(11차 — 전에는 칩이 눌리고 그 층만 격리됐지만 자르는 것은 없었다). 131차에 app.ts에서 옮김 */
 export const PLAN_NO_VIEWER = '3D 보기가 없어 층 평면으로 자를 수 없습니다(WebGL2가 필요합니다).';
+/** 바닥의 높이를 모르는 층의 「평면」을 눌렀을 때. 135차에 app.ts에서 옮김 */
+export const PLAN_NO_Z = '이 층의 바닥 높이를 알 수 없어 층 평면으로 자를 수 없습니다.';
 /** 3D 보기 없이 다른 파일을 겹치려 할 때의 말(131차에 app.ts에서 옮김 — 첫 화면에 두지 않는다) */
 export const OVER_NO_VIEWER = '3D 보기가 없어 다른 파일을 겹쳐 볼 수 없습니다(WebGL2가 필요합니다).';
 export const ASSETS_HINT = '문과 창, 위생기구, 기계, 전기, 소방 기기를 방과 형식마다 묶어 제조사와 일련번호와 보증을 적고 빠진 칸을 셉니다. 앞으로 열두 달에 점검할 날과 보증이 끝나는 날을 달력으로 냅니다.';
@@ -161,6 +165,7 @@ export const BOARD_HINTS: Readonly<Record<BoardName, string>> = {
   pours: POURS_HINT,
   scaffolds: SCAFFOLDS_HINT,
   digs: DIGS_HINT,
+  drives: DRIVES_HINT,
   losses: LOSSES_HINT,
   fires: FIRES_HINT,
   ceilings: CEILINGS_HINT,

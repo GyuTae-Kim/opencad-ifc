@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest';
 import type { Mesh3d } from 'opencad-viewer3d';
 import { finish, shapeOf, soup } from '../../src/app/clashgeom';
 import { lapVolumes, type LapPair, type Laps } from '../../src/app/lapvolume';
+import { gaugeMolds } from '../../src/app/moldgauge';
 import { toEnd } from '../../src/app/plancut';
+import { prismOf } from '../../src/app/pourgauge';
 import { laps as twins, type Lapping } from '../../src/app/twins';
 import { random } from '../worker/layercases';
 import { between, cluster, truth } from './lapcases';
@@ -46,6 +48,21 @@ it('이웃을 고르는 상자가 형상과 마지막 자리에서 어긋나도,
     seen++;
   }
   expect(seen).toBe(81);
+});
+
+it('돌린 바닥판의 가가 반올림만큼(1e-15 m) 기울어도, 보가 많이 지나는 밑면의 거푸집과 겹친 부피를 빠뜨리지 않는다(135차 — 180°에서 거푸집이 5% 많고 겹친 부피가 0.5% 적었다)', () => {
+  // 12 × 9.3 m 바닥판과 그 밑의 폭 0.3 m 보 12개(바닥판보다 0.5 m씩 더 나간다)
+  const got = [0, 90, 180, 270].map((deg) => {
+    const [c, s] = [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+    const post = (x: number, y: number, w: number, d: number, lo: number, hi: number) => prismOf([[[x, y], [x + w, y], [x + w, y + d], [x, y + d]].flatMap(([p, q]) => [p! * c - q! * s, p! * s + q! * c])], lo, hi);
+    const slab = post(0, 0, 12, 9.3, 2.8, 3);
+    const beams = (top: number) => Array.from({ length: 12 }, (_, i) => post(i + 0.35, -0.5, 0.3, 10.3, 2.3, top));
+    const [form] = toEnd(gaugeMolds([slab, ...beams(2.8)].map((x, i) => ({ solids: [x], rank: i ? 0 : 1, own: true })), { ground: 0, floor: 0 }));
+    const all = [slab, ...beams(2.9)];
+    const lapped = toEnd(lapVolumes(all.length, Float64Array.from(all.flatMap((b) => [...b.box])), function* (i) { return { shape: { solids: [all[i]!], box: all[i]!.box }, at: [0, 0, 0] as const }; }, { kin: () => 0 }) as Generator<undefined, Laps>);
+    return [form!.faces.filter((f) => f.face === 'soffit').reduce((m, f) => m + f.area, 0), lapped.volume[0]].map((v) => Number(v.toFixed(3)));
+  });
+  expect(got).toEqual(Array(4).fill([12 * 9.3 - 12 * 0.3 * 9.3, 12 * 0.3 * 9.3 * 0.1].map((v) => Number(v.toFixed(3)))));
 });
 
 describe('같은 자리에 두 번 적은 것(93차)', () => {

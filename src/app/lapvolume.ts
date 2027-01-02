@@ -788,6 +788,8 @@ function* sweep(T: readonly P2[], [u0, u1]: P2, stops: number[], lines: Line[], 
   const along = (p: P2, q: P2, y: number): number => (q[1] === p[1] ? p[0] : p[0] + ((q[0] - p[0]) * (y - p[1])) / (q[1] - p[1]));
   const clamp = (x: number): number => Math.min(Math.max(x, u0), u1);
   const [low, high] = [Math.min(...stops), Math.max(...stops)];
+  // 창 밖에 있는 가운데 꼭짓점의 높이에서도 쉰다: 반올림만큼(1e-15 m) 누운 변은 창의 가장자리를 밑의 꼭짓점과 같은 높이로 지나는 것이 되어, 쉬지 않으면 그 높이 위의 넓이까지 누운 변을 따라 줄었다(135차)
+  if (b[1] > low && b[1] < high) stops.push(b[1]);
   for (const l of lines) for (const y of [l.lo, l.hi]) if (y > low && y < high) stops.push(y);
   const ys = Float64Array.from(stops).sort();
   lines.sort((p, q) => p.lo - q.lo);

@@ -85,6 +85,15 @@ it('점을 붙여 넣고 계획 땅의 구역을 넣으면 깎는 흙과 돋우�
   await wait(() => expect(told()).toContain('땅고르기: 깎는 흙 12.5 · 돋우는 흙 12.5 · 걷어 내는 겉흙 0 m³. 깎기와 돋우기를 서로 지우지 않은 것입니다.'));
   expect(['계획 땅과 지금 땅의 높이 차: -0.5 ~ +0.5 m', '땅고르기와 구덩이는 저마다 지금 땅에서 셌고, 서로 겹치지 않습니다.', '계획 땅은 구역마다 높이 하나입니다. 기운 계획 땅은 아직 셈하지 않습니다.'].filter((t) => !told().includes(t))).toEqual([]);
   expect([dialog().querySelectorAll('.pour-plan .dig-cut, .pour-plan .dig-fill').length, dialog().querySelector('.pour-plan text')!.textContent, (JSON.parse(localStorage.getItem('opencad-ifc.digs')!) as { zones: unknown[]; spots: unknown[] }).spots.length]).toEqual([2, '마당 +0.5', 4]);
+  // 차례를 정하면 그대로 기억하고, 셈할 수 없는 꼴이면 까닭을 말한다(135차): 기초가 그 구역 밖이다
+  const first = row('땅고르기와 구덩이의 차례').querySelector('select')!;
+  first.value = 'grade';
+  first.dispatchEvent(new Event('change'));
+  await wait(() => expect(told()).toContain('정한 차례로는 셈하지 못했습니다: 구덩이의 윗가가 계획 땅의 한 구역 안에 들지 않음'));
+  expect((JSON.parse(localStorage.getItem('opencad-ifc.digs')!) as { first?: string }).first).toBe('grade');
+  first.value = '';
+  first.dispatchEvent(new Event('change'));
+  await wait(() => expect(told()).not.toContain('정한 차례로는'));
   // 지형으로 고르려고 점을 비우면 모형의 대지의 윗면이 땅이다
   enter('', '', area('지금 땅의 점 (m)'));
   enter('지형으로 볼 것(모형의 이름이나 클래스)', 'IfcSite');

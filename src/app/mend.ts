@@ -65,7 +65,7 @@ export const leftText = (b: SceneBuilder): string | null => (b.late.size ? lateT
  * 화면에 만들어 둔 그물로 셈하거나 그리는 표들(132차): 구멍이 덜 뚫린 벽이나 바닥판이 있으면 답이나 그림이 달라진다. 집 하나의 구멍을 모두 막은 것과 견줘 가렸다.
  * 나머지 표는 워커가 수량을 셀 때의 시간으로 다시 만든 형상이나 파일에 적힌 것으로 셈한다. 비계는 문과 창의 자리로 메우고 제 말이 따로 있다(131차)
  */
-export const BY_MESH: ReadonlySet<Which> = new Set<Which>(['holes', 'stairs', 'areas', 'walks', 'checks', 'fires', 'ceilings', 'sun', 'dews', 'rains', 'falls', 'wheels', 'drains', 'spaces', 'reaches', 'moves', 'flows', 'lights', 'hangs', 'lifts', 'inspect', 'progress']);
+export const BY_MESH: ReadonlySet<Which> = new Set<Which>(['holes', 'stairs', 'areas', 'walks', 'checks', 'fires', 'ceilings', 'sun', 'dews', 'rains', 'falls', 'wheels', 'drains', 'spaces', 'reaches', 'moves', 'drives', 'flows', 'lights', 'hangs', 'lifts', 'inspect', 'progress']);
 /** 그 표를 재기 바로 앞에 부른다: 그때 덜 만든 것이 있으면 표와 종이에 적을 말(사전 열쇠). 앞의 표가 잰 것을 나눠 쓰므로 그 사이 다 만들었어도 남는다 */
 export function roughNote(which: Which, { builder, over }: CutHost, { rough }: Counted): string[] {
   if (!BY_MESH.has(which)) return [];

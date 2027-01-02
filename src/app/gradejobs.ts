@@ -7,7 +7,7 @@
  * - 겉흙은 손대는 데(구역과 비탈) 모두에서 넣은 두께로 걷고, 깎기와 돋우기는 걷은 뒤의 땅에서 센다. 걷은 겉흙은 돋우는 데 쓰지 않는 것으로 보고 따로 적는다
  * - 부피는 세모마다 식으로 낸다. 구역 밖의 비탈은 구덩이처럼 높이로 쌓는다. 돋우는 쪽은 땅을 뒤집어 파는 것처럼 셈한다
  * - 땅을 모르는 데는 세지 않고 그 넓이를 말한다. 그때는 남는 흙과 차의 수를 내지 않는다
- * - 구덩이와 겹친 데의 흙은 두 쪽에 다 들어 있다: 어느 것을 먼저 하는지는 아직 넣지 못하므로 더하지 않고 겹친 넓이를 말한다
+ * - 구덩이와 겹친 데의 흙은 두 쪽에 다 들어 있다: 어느 것을 먼저 하는지를 넣으면 한 번만 세고(digorder.ts — 135차), 넣지 않았거나 그 차례로 셈하지 못하면 더하지 않고 겹친 넓이를 말한다
  * - 일의 양: 구역의 변의 수와 거기 걸친 땅의 세모의 수에 그 로그를 곱한 것 + 비탈을 재는 높이 몇
  */
 import { type DigLack, type DigSet, gradeLacks } from './digbook';
@@ -183,20 +183,7 @@ export function* gradeOf(site: DigSite, set: DigSet, earth: Ground | undefined, 
     }
     return now;
   };
-  // ───────── 남는 흙과 차 ─────────
-  const whole = !found.blind.area && !found.blind.long;
-  if (whole && set.pack !== undefined) {
-    found.need = found.fill / set.pack;
-    found.spare = found.cut - found.need;
-    if (set.swell !== undefined) {
-      found.haul = Math.abs(found.spare) * set.swell;
-      if (set.truck !== undefined) found.trucks = Math.ceil(found.haul / set.truck - 1e-6);
-    }
-  }
-  if (whole && set.swell !== undefined && found.strip > 0) {
-    found.stripHaul = found.strip * set.swell;
-    if (set.truck !== undefined) found.stripTrucks = Math.ceil(found.stripHaul / set.truck - 1e-6);
-  }
+  settle(found, set);
   if (found.plot.length) {
     const over = yield* beyond(edge, found.plot);
     const spot = yield* outlineOf([edge, found.plot], (has) => has(0) && !has(1));
@@ -205,6 +192,22 @@ export function* gradeOf(site: DigSite, set: DigSet, earth: Ground | undefined, 
   }
   if (top.length) ((got) => got && (found.pit = areaOf(got)))(yield* outlineOf([edge, top], both));
   return found;
+}
+/** 남는 흙과 차. 땅을 모르는 데가 있으면 내지 않는다 */
+export function settle(found: GradeFound, set: DigSet): void {
+  if (found.blind.area || found.blind.long) return;
+  if (set.pack !== undefined) {
+    found.need = found.fill / set.pack;
+    found.spare = found.cut - found.need;
+    if (set.swell !== undefined) {
+      found.haul = Math.abs(found.spare) * set.swell;
+      if (set.truck !== undefined) found.trucks = Math.ceil(found.haul / set.truck - 1e-6);
+    }
+  }
+  if (set.swell !== undefined && found.strip > 0) {
+    found.stripHaul = found.strip * set.swell;
+    if (set.truck !== undefined) found.stripTrucks = Math.ceil(found.stripHaul / set.truck - 1e-6);
+  }
 }
 /** 고리들의 바깥으로 나가는 쪽들: 다른 도형(others)에 맞닿은 가는 빼되, 그 끝의 귀를 도는 쪽은 남긴다 */
 function outward(loops: readonly number[][], others: Segs): Side[] {

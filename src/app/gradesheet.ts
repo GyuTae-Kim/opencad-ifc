@@ -6,6 +6,7 @@
  */
 import { DIM } from './chains';
 import { strokesIn } from './progsheet';
+import type { OrderWhy } from './digorder';
 import type { DigBoard } from './digsheet';
 import { fmtCount, fmtNum } from './format';
 import type { GradeFound } from './gradejobs';
@@ -35,6 +36,9 @@ export function gradeTables(b: DigBoard, g: GradeFound): Table[] {
   const { set, site: { shift } } = b.found;
   const [q, m, a] = [` (${unit.cube})`, ` (${unit.long})`, ` (${unit.long}²)`];
   const sides = g.cutSide || g.fillSide || set.shave || set.bank;
+  // 차례를 정해 한 번만 셌을 때만 두 쪽을 더한다
+  const { order, spare } = b.found;
+  const both = order && !order.why && spare !== undefined && g.spare !== undefined ? spare + g.spare : undefined;
   const sum = (name: string, v: number | undefined, note = ''): string[][] => (v === undefined ? [] : [[name, b.cube(v), note]]);
   const spot = (name: string, at: GradeFound['deepest']): string[][] => (at ? [[name, `${b.long(at.by)} ${unit.long}`, `X ${b.long(at.at[0] + shift[0])} · Y ${b.long(at.at[1] + shift[1])}`]] : []);
   return [
@@ -49,6 +53,7 @@ export function gradeTables(b: DigBoard, g: GradeFound): Table[] {
         ...sum(u('깎는 흙'), g.cut, u('제자리의 부피')), ...sum(u('돋우는 흙'), g.fill, u('다진 뒤의 부피')), ...sum(u('돋우는 데 드는 흙'), g.need, set.pack === undefined ? '' : `${u('제자리의 부피')} · ÷ ${fmtNum(set.pack)}`),
         ...(g.spare === undefined ? [] : [[u(g.spare < 0 ? '모자라는 흙' : '남는 흙'), b.cube(Math.abs(g.spare)), u('제자리의 부피')]]),
         ...(g.haul === undefined ? [] : [[u(g.spare! < 0 ? '모자라서 들여올 흙' : '내갈 흙'), b.cube(g.haul), [`${u('부풀음까지')} · × ${fmtNum(set.swell!)}`, ...(g.trucks === undefined ? [] : [u(`덤프트럭 ${fmtCount(g.trucks)}대`)])].join(' · ')]]),
+        ...(both === undefined ? [] : [[u(both < 0 ? '구덩이까지 더해 모자라는 흙' : '구덩이까지 더해 남는 흙'), b.cube(Math.abs(both)), u('제자리의 부피')]]),
       ],
     },
     ...((rows) => (rows.length ? [{ mark: u('땅고르기: 높이 차와 경계'), count: '', heads: [u('무엇'), u('답'), u('비고')], rows }] : []))([
@@ -57,6 +62,22 @@ export function gradeTables(b: DigBoard, g: GradeFound): Table[] {
       ...(g.pit > 0.05 ? [[u('구덩이와 겹친 넓이'), `${b.area(g.pit)} ${unit.long}²`, u('두 쪽에 다 센 흙이 있음')]] : []),
     ]),
   ];
+}
+const ORDER_WHY: Readonly<Record<OrderWhy, string>> = { lack: '구덩이나 땅고르기를 다 셈하지 못함', edge: '구덩이의 윗가가 계획 땅의 한 구역 안에 들지 않음', soils: '지금 땅이 기울었는데 흙의 켜가 둘 이상임', slope: '지금 땅이 기울었을 때는 먼저 고르는 차례만 셈함' };
+/** 땅고르기와 구덩이를 어느 차례로 셌는지(135차) */
+export function orderTold(b: DigBoard, g: GradeFound): string[] {
+  const u = uiText;
+  const { order, pit } = b.found;
+  if (!pit) return [];
+  const no = order?.why ? [`${u('정한 차례로는 셈하지 못했습니다:')} ${u(ORDER_WHY[order.why])}`] : [];
+  if (order && !order.why) {
+    if (order.by === 'grade') return [`${u('먼저 고르고 그 땅에서 파는 것으로 셌습니다. 겹친 데의 흙은 한 번만 들어 있어 두 쪽을 그대로 더할 수 있습니다. 구덩이의 깊이와 켜와 되메우는 높이는 고른 뒤의 땅에서 잰 것입니다. 구덩이가 든 구역:')} ${order.zone!}`];
+    return [
+      `${u('먼저 파서 되메운 뒤 고르는 것으로 셌습니다. 겹친 데의 흙은 한 번만 들어 있어 두 쪽을 그대로 더할 수 있습니다. 구덩이를 팔 때 이미 나온 흙은 깎는 흙과 겉흙에서 뺐습니다. 뺀 흙:')} ${u('깎는 흙')} ${b.cube(order.cut!)} · ${u('걷어 내는 겉흙')} ${b.cube(order.strip!)} ${b.unit.cube}`,
+      u('되메우는 것은 고른 뒤의 땅과 겉흙을 걷은 땅 가운데 낮은 데까지입니다. 돋우는 흙에서는 이미 선 기초와 벽의 부피를 빼지 않았습니다.'),
+    ];
+  }
+  return [g.pit > 0.05 ? `${u('땅고르기와 구덩이는 저마다 지금 땅에서 셌습니다. 겹친 데의 흙은 두 쪽에 다 들어 있으니 그대로 더하지 마세요. 땅고르기와 구덩이의 차례를 정하면 한 번만 셉니다. 겹친 넓이:')} ${b.area(g.pit)} ${b.unit.long}²` : u('땅고르기와 구덩이는 저마다 지금 땅에서 셌고, 서로 겹치지 않습니다.'), ...no];
 }
 /** 표의 머리에 적는 글 */
 export function gradeNotes(b: DigBoard, g: GradeFound): string[] {
@@ -69,7 +90,7 @@ export function gradeNotes(b: DigBoard, g: GradeFound): string[] {
     ...(g.drawn && g.plot.length && (set.zones ?? []).some((z) => !z.ring) ? [u('대지의 둘레를 넣지 않아 모형의 대지(IfcSite)의 바깥 가를 둘레로 보았습니다.')] : []),
     ...(g.blind.area ? [`${u('땅의 높이를 모르는 데가 있어 그 몫은 세지 않았습니다. 적은 값은 온 것이 아닙니다:')} ${square(g.blind.area)}`] : []),
     ...(g.blind.long ? [`${u('비탈이 땅의 높이를 아는 데의 끝에 닿아 그 밖은 세지 않았습니다. 적은 값은 온 것이 아닙니다. 닿은 길이:')} ${b.long(g.blind.long)} ${unit.long}`] : []),
-    ...(b.found.pit ? [g.pit > 0.05 ? `${u('땅고르기와 구덩이는 저마다 지금 땅에서 셌습니다. 겹친 데의 흙은 두 쪽에 다 들어 있으니 그대로 더하지 마세요. 먼저 고르고 파는지 파고 고르는지의 차례는 아직 넣지 못합니다. 겹친 넓이:')} ${square(g.pit)}` : u('땅고르기와 구덩이는 저마다 지금 땅에서 셌고, 서로 겹치지 않습니다.')] : []),
+    ...orderTold(b, g),
     u('비탈이 무너지지 않는지, 옹벽이 드는지, 물이 어디로 흐르는지는 보지 않았습니다.'),
   ];
 }

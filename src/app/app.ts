@@ -1630,7 +1630,7 @@ export class IfcApp {
     const s = d.storeys.find((x) => x.id === id);
     if (!s) return;
     if (!v && !this.viewerStart) return void this.notify('warn', this.hints?.PLAN_NO_VIEWER ?? TOOLS_NO_VIEWER);
-    if (!isFinite(planCutZ(s, d.shift))) return void this.notify('warn', '이 층의 바닥 높이를 알 수 없어 층 평면으로 자를 수 없습니다.');
+    if (!isFinite(planCutZ(s, d.shift))) return void this.notify('warn', this.hints?.PLAN_NO_Z ?? s.name);
     this.planned = id;
     this.storeyOnly = id;
     const n = t.nodeOf(id);
@@ -2035,6 +2035,7 @@ export class IfcApp {
           board('떨어질 수 있는 가장자리(PDF·DXF·CSV·XLSX)', 'falls'),
           board('바퀴로 갈 수 있는 길(PDF·DXF·CSV·XLSX)', 'wheels'),
           board('설비를 꺼내 갈 길(PDF·DXF·CSV·XLSX)', 'moves'),
+          board('차가 들어가 도는 길(PDF·DXF·CSV·XLSX)', 'drives'),
           board('덕트의 바람 빠르기와 압력(PDF·DXF·CSV·XLSX)', 'flows'),
           board('덕트·배관 행거(PDF·DXF·CSV·XLSX)', 'hangs'),
           board('양중 검토(PDF·DXF·CSV·XLSX)', 'lifts'),
