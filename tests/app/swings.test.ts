@@ -166,19 +166,49 @@ describe('파일에서', () => {
     const made = liftsMade(await counted.lifts(no), o.index);
     expect('why' in made ? [] : [made.board.found.results[0]!.best!.look, liftTell(made.board), made.board.notes().some((n) => n.startsWith('붐이 이미 선 것에 닿는지는 보지 않았습니다.'))]).toEqual([undefined, ['붐이 이미 선 것에 닿는지는 보지 않았습니다. 비어 있는 것: 붐의 치수, 서는 차례'], true]);
   });
+  const pair = async (foot: number, [x, y] = [40, 0], more: LiftSet = {}): Promise<LiftBoard> => solve({
+    ...more, stand: 'together', hands: [{ crane: 'A', what: '*' }], cranes: [...SET.cranes!, { name: '타워', x: x!, y: y!, z: 0, charts: ['지브'] }], charts: [...SET.charts!, { name: '지브', near: 3, rows: [{ r: 30, kg: 1000 }] }],
+    booms: [...SET.booms!, { name: '지브', long: 30, foot, ahead: -8, thick: 1, flat: true }],
+  });
+  const row = (b: LiftBoard): string[] => b.tables().find((t) => t.mark === '함께 서 있는 크레인끼리')!.rows[0]!.slice(4);
+  it('함께 선 크레인끼리는 붐의 치수가 있으면 높이까지 보고, 표와 말과 머리의 글이 같은 답이다(132차)', async () => {
+    // 40 m 떨어진 타워의 수평 붐(30 m)이 A의 붐의 끝(2 + √(30² − 20²) = 24.4)보다 높은 40 m와, 그 높이 안인 18 m
+    const [high, low] = [await pair(40), await pair(18)];
+    expect([row(high), row(low)]).toEqual([['높이가 달라 닿지 않음', '기둥과 차체의 굵기(가운데만 봄): A, 타워 · 붐 위의 머리와 줄', '', ''], ['서로 닿을 수 있음', '', 'A: P1', '']]);
+    const says = (b: LiftBoard): boolean[] => [liftTell(b).some((t) => t.includes('붐이 서로 닿을 수 있는 두 대가 1쌍')), b.notes().some((t) => t.startsWith('닿지 않는다고 한 것은'))];
+    expect([says(high), says(low)]).toEqual([[false, true], [true, false]]);
+  });
+  it('차지하는 크기가 비어도 크레인의 가운데에는 기둥이 있어, 붐이 거기 이르면 높이가 다르다고 하지 않는다(132차)', async () => {
+    // 크기를 넣지 않아도 타워의 기둥은 거기 있다: A의 붐이 (0, 20)에서 들어 (18, 0)으로 도는 데나 그 밑에 선 타워는 높이로 갈리지 않는다
+    const spots = [[-12, -12], [12, -12], [-3, 20], [0, 12]] as const;
+    const sized: LiftSet = { bodies: [{ name: '타워', long: 2, wide: 2 }] };
+    const at = async (more: LiftSet): Promise<string[]> => { const out: string[] = []; for (const s of spots) out.push(row(await pair(40, [...s], more))[0]!); return out; };
+    expect([await at({}), await at(sized)]).toEqual([0, 1].map(() => spots.map(() => '서로 닿을 수 있음 · 쉬고 있을 때도')));
+    // 어느 쪽의 무엇이 비었는지: 뒤로 뻗은 팔을 넣은 수평 붐은 뒤로 도는 반지름을 묻지 않는다
+    expect([row(await pair(40, [40, 0], sized))[1], row(await pair(40, [40, 0], { bodies: [...sized.bodies!, { name: 'A', long: 6, wide: 5 }] }))[1], row(await pair(40, [120, 0], sized)).slice(0, 2)]).toEqual([
+      '기둥과 차체의 굵기(가운데만 봄): A · 붐 위의 머리와 줄', '뒤로 도는 데: A · 붐 위의 머리와 줄', ['멀어서 닿지 않음', '기둥과 차체의 굵기(가운데만 봄): A'],
+    ]);
+    // 크기를 넣은 A의 아우트리거 안에 크기가 빈 크레인이 서 있으면 겹친 것이다(129차의 답도)
+    const over = await pair(40, [2, 0], { bodies: [{ name: 'A', long: 6, wide: 5, tail: 3 }] });
+    expect(over.found.seats.map((s) => s?.crane)).toEqual(['타워', undefined]);
+  });
   it('쌓는 것을 나눠 넣은 부재는 그곳에서만, 두 곳이거나 이름이 틀리면 모든 곳에서 들 수 있어야 한다', async () => {
     const yards = [{ name: '북', x: 0, y: 20 }, { name: '남', x: 0, y: -40 }];
     const state = async (stores?: string): Promise<unknown[]> => ((b) => [b.found.results[0]!.state, b.found.results[0]!.best!.yard, b.found.lostYards, b.found.idleStores])(await solve({ yards, ...(stores ? { stores: storeRows(stores) as never } : {}) }));
     expect([await state(), await state('북 | 보'), await state('남 | 새 보'), await state('북 | 보\n남 | 보'), await state('서 | 보'), await state('남 | 기둥')]).toEqual([['ok', '북', [], []], ['ok', '북', [], []], ['out', '남', [], []], ['out', '남', [], []], ['out', '남', ['서'], []], ['ok', '북', [], ['남 | 기둥']]]);
   });
-  it('표와 그림과 이슈와 모형의 선이 막힌 까닭과 찾은 자리를 말한다', async () => {
-    const zones = [{ name: '서쪽', z: 0, ring: box2(18, 18, -12, -12) }, { name: '좁은 데', z: 0, ring: box2(5, 40, -40, 0) }];
-    const bodies = [{ name: 'A', long: 7, wide: 6, tail: 4 }];
+  const zones = [{ name: '서쪽', z: 0, ring: box2(18, 18, -12, -12) }, { name: '좁은 데', z: 0, ring: box2(5, 40, -40, 0) }];
+  const bodies = [{ name: 'A', long: 7, wide: 6, tail: 4 }];
+  it('이슈와 모형의 선이 막힌 까닭을 말한다', async () => {
     const board = await solve({ order: orderRows('* | 위 판\n* | 보\n*') as never, zones, bodies, seek: true });
     // 어디서도 내려놓을 수 없다
     expect([board.counts.hit, board.found.places![0]!.best!.lifted, board.found.places![0]!.missed.length, liftTell(board).slice(0, 2)]).toEqual([1, 0, 1, ['못 드는 것이 1개 있습니다.', '그 가운데 1개는 무게는 되지만 도는 길이 막혔습니다.']]);
     const [issue] = liftIssues(board, new Map(), [0, 0, 0]);
     expect([issue!.title, issue!.description.includes('놓을 자리의 위에 이미 선 것: 위 판')]).toEqual([expect.stringMatching(/^양중 · 길이 막힘 · 1층 · P1 · 새 보$/), true]);
+    // 막힌 것은 닿는 것과 함께 보인다
+    expect(board.near(board.found.results).map(name)).toEqual(['새 보', '위 판']);
+  });
+  it('표와 그림과 모형의 선이 찾은 자리를 말한다', async () => {
     const good = await solve({ zones, bodies, seek: true });
     const place = good.found.places![0]!.best!;
     const far = Math.hypot(place.at[0] - 20, place.at[1]);
@@ -194,8 +224,6 @@ describe('파일에서', () => {
     expect(['서쪽', 'A 찾은 자리', 'P1 옆에서 본 붐', '탑', '9.29 m (자른 면의 옆)'].filter((t) => !texts.includes(t))).toEqual([]);
     // 붐 셋(들 때 · 놓을 때 · 가장 가까울 때)과 줄과 호와 가위표
     expect(good.wires(good.found.results)!.positions.length / 6).toBeGreaterThan(60);
-    // 막힌 것은 닿는 것과 함께 보인다
-    expect(board.near(board.found.results).map(name)).toEqual(['새 보', '위 판']);
   });
   it('고른 것의 둘레와 윗면을 놓을 수 있는 데로 준다', async () => {
     const site = (await counted.liftable(no))!;

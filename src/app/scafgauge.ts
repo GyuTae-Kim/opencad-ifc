@@ -49,6 +49,12 @@ const cross = (a: Readonly<P2>, b: Readonly<P2>): number => a[0] * b[1] - a[1] *
 export const on = (o: Readonly<P2>, u: Readonly<P2>, s: number, n?: Readonly<P2>, t = 0): P2 => [o[0] + u[0] * s + (n ? n[0] * t : 0), o[1] + u[1] * s + (n ? n[1] * t : 0)];
 const wayOf = (a: Readonly<P2>, b: Readonly<P2>): { u: P2; l: number } => ((d, l) => ({ u: [d[0] / (l || 1), d[1] / (l || 1)] as P2, l }))(sub(b, a), Math.hypot(b[0] - a[0], b[1] - a[1]));
 
+/** 점이 고리의 안인지 */
+export function inRing(ring: readonly Readonly<P2>[], [x, y]: Readonly<P2>): boolean {
+  let odd = false;
+  ring.forEach((a, i) => ((b) => a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0] && (odd = !odd))(ring[(i + 1) % ring.length]!));
+  return odd;
+}
 /** 고리 하나의 들쭉날쭉을 바깥으로 편다 */
 export function evened(ring: readonly P2[], jog: number): P2[] {
   type Edge = { a: P2; b: P2; /** 바깥으로 잰 것들의 가장 안쪽(제 축에서) */ low: number; u: P2 };

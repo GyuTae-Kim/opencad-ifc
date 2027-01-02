@@ -230,6 +230,8 @@ export async function joineryIn(host: CutHost, stopped: () => boolean): Promise<
 
 /** 한 번 세어 나눠 쓰는 문과 창과 벽(84차), 기둥과 보(86차), 바닥과 지붕과 천장(88차): 한 파일에 넣는 층들과 표들의 번호가 같은 셈에서 나온다. 그만둔 것은 기억하지 않는다 */
 export class Counted {
+  /** 표를 잴 때 구멍이 덜 뚫려 있던 요소들(132차 — mend.ts) */
+  readonly rough = new Set<ExpressId>();
   private found: JoineryFound | null = null;
   private walling: WallsFound | null = null;
   private framing: FramesFound | null = null;
@@ -594,7 +596,8 @@ export class Counted {
     const site = await this.staging(stopped);
     if (!site || stopped()) return null;
     const [{ scafsOf }, { readScafs }] = await Promise.all([import('./scafjobs'), import('./scafbook')]);
-    return stopped() ? null : scafsOf(site, this.scafSet ?? readScafs(), stopped, this.host.index.shift);
+    const found = stopped() ? null : await scafsOf(site, this.scafSet ?? readScafs(), stopped, this.host.index.shift);
+    return found && (await (await import('./scafdays')).staged(this.host, this, found, stopped)) ? found : null;
   }
   async flows(stopped: () => boolean): Promise<FlowsFound | null> {
     const site = await this.airway(stopped);

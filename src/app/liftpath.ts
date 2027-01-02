@@ -65,10 +65,20 @@ export interface Path {
   why?: PathWhy;
   /** 긴 쪽이 붐을 향하면 닿는다 */
   turn?: true;
+  /** 지나는 토막들과 나르는 것의 밑(높이를 모르면 −Infinity). 함께 선 크레인끼리 볼 때 쓴다(132차) */
+  moves?: readonly (Move & { low: number })[];
+}
+/** 들어 올리는 데와 내려놓는 데, 매단 것의 반지름과 놓일 자리의 밑 */
+export interface Ends {
+  pick: Spot | null;
+  put: Spot;
+  wide: number;
+  low: number;
 }
 export interface Swing {
   ok: boolean;
   path: Path;
+  ends?: Ends;
   /** 반대쪽으로 돌 때 */
   other?: Path;
 }
@@ -97,6 +107,8 @@ interface Move {
   from: number;
   to: number;
   r: Range;
+  /** 도는 토막 */
+  round?: true;
 }
 const hull = (a: Range, b: Range): Range => [Math.min(a[0], b[0]), Math.max(a[1], b[1])];
 /** 길 하나를 토막으로 */
@@ -108,7 +120,7 @@ function movesOf(pick: Spot | null, put: Spot, at: Range, way: 1 | -1 | 0): Move
   const same = (a: Range, b: Range): boolean => a[0] === b[0] && a[1] === b[1];
   return [
     ...(same(at, pick.r) ? [] : [end(pick, hull(pick.r, at))]),
-    { from: Math.min(pick.mid - pick.half, turn - put.half), to: Math.max(pick.mid + pick.half, turn + put.half), r: at },
+    { from: Math.min(pick.mid - pick.half, turn - put.half), to: Math.max(pick.mid + pick.half, turn + put.half), r: at, round: true },
     ...(same(at, put.r) ? [] : [end(put, hull(at, put.r))]),
   ];
 }
@@ -170,6 +182,7 @@ function gauge(ask: PathAsk, way: Path['way'], at: Range): Path {
     const lean = Math.min(leans[k]![1]!, Math.max(leans[k]![0]!, Math.atan2(got.at[2] - z - boom.foot, Math.max(1e-9, Math.hypot(x, y) - boom.ahead))));
     Object.assign(path, { clear: got.d - SURE - halfOf(boom), who: got.id, spot: got.at, boom: { th, r: boom.flat ? moves[k]!.r[1] : boom.ahead + boom.long * Math.cos(lean) } });
   }
+  const lows = moves.map(() => -Infinity);
   const lacks: { by: number; why: PathWhy }[] = [];
   if (path.clear < rule.room) lacks.push({ by: rule.room - path.clear, why: 'boom' });
   if (rule.sling !== undefined) {
@@ -180,6 +193,7 @@ function gauge(ask: PathAsk, way: Path['way'], at: Range): Path {
       const top = highestIn(crowd, { from, to, r0: r[0], r1: r[1] }, load.wide + rule.room, skip);
       // 지나는 데에 아무것도 없으면 놓인 데에서 그만큼만 든다. 끝 토막에서는 놓일 자리의 위로도 그만큼
       const low = Math.max(top.z, z, i === moves.length - 1 ? load.low : -Infinity) + lift;
+      lows[i] = low;
       const need = low + load.tall + rule.sling! - z;
       const have = Math.min(tipOf(boom, r[1]), highAt(r[0], r[1]) ?? 0);
       if (have - need < worst) {
@@ -198,6 +212,7 @@ function gauge(ask: PathAsk, way: Path['way'], at: Range): Path {
     const end = ownGap(boom, load.low + lift + load.tall - z - boom.foot, load.inward, [leanOf(boom, put.r[1])!, leanOf(boom, put.r[0])!]) - halfOf(boom);
     if (end < rule.room) lacks.push({ by: rule.room - end, why: 'self' });
   }
+  path.moves = moves.map((m, i) => ({ ...m, low: lows[i]! }));
   const main = lacks.sort((a, b) => b.by - a.by)[0];
   return main ? { ...path, why: main.why } : path;
 }
@@ -219,8 +234,9 @@ export function swingOf(ask: PathAsk): Swing {
     }
     return kept ?? { way, at: put.r[1], clear: -Infinity, why: 'rate' };
   };
-  if (!pick) return ((path) => ({ ok: !path.why, path }))(best(0));
+  const ends: Ends = { pick, put, wide: ask.load.wide, low: ask.load.low };
+  if (!pick) return ((path) => ({ ok: !path.why, path, ends }))(best(0));
   const [a, b] = [best(1), best(-1)];
   const [path, other] = (a.why && b.why ? short(a, rule.room) <= short(b, rule.room) : !a.why && (!!b.why || a.clear >= b.clear)) ? [a, b] : [b, a];
-  return { ok: !path.why, path, other };
+  return { ok: !path.why, path, other, ends };
 }

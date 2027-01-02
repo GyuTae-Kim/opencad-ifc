@@ -2407,12 +2407,13 @@ export class IfcApp {
     if (!d || !t || !b) return;
     const model = this.model;
     try {
-      const [dxf, cuts, part] = await Promise.all([import('./dxf'), import('./cutjobs'), pdf ? import('./sheetdlg') : null]);
+      const [dxf, cuts, { leftText }, part] = await Promise.all([import('./dxf'), import('./cutjobs'), import('./mend'), pdf ? import('./sheetdlg') : null]);
       if (model !== this.model) return;
       if (this.client.openReq) return void this.notify('warn', part?.PLAN_PDF_LOADING ?? dxf.PLAN_DXF_LOADING);
       const j = job(dxf, d);
       if (this.dxfBusy || (sure && !j)) return;
-      if (b.late.size) this.notify('info', (await import('./mend')).lateText(b));
+      const left = leftText(b);
+      if (left) this.notify('info', left);
       const over = cuts.filesOf(d, this.overlay?.drafts());
       const host = { index: d, tree: t, builder: b, vis: this.vis, client: this.client, over };
       if (part) {
@@ -2749,7 +2750,7 @@ export class IfcApp {
           files: () => {
             const { tree, builder: b } = this;
             if (!tree || !b || !this.made) return null;
-            return [{ k: 0, name: this.docName ?? '', client: this.client, tree, meshes: b.meshes, box: (id) => b.products.get(id)?.bbox, failed: b.failed.length, cut: !this.result, place: () => ({ index: this.index! }) }, ...(this.overlay?.sources() ?? [])];
+            return [{ k: 0, name: this.docName ?? '', client: this.client, tree, meshes: b.meshes, box: (id) => b.products.get(id)?.bbox, failed: b.failed.length, late: b, cut: !this.result, place: () => ({ index: this.index! }) }, ...(this.overlay?.sources() ?? [])];
           },
           meshesOf: (k, id) => (k ? (this.overlay?.meshesOf(k, id) ?? []) : (this.builder?.meshesOf(id) ?? [])),
           spot: (colors, legend) => this.setSpot(colors, legend),

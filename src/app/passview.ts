@@ -177,6 +177,7 @@ export class PassList {
         : []),
       ...(r.failed.size ? [note(`메모리가 모자라 견주지 못한 요소 ${fmtCount(r.failed.size)}개`)] : []),
       ...(r.unmade ? [note(`형상을 만들지 못해 견주지 못한 요소 ${fmtCount(r.unmade)}개`)] : []),
+      ...(r.half ? [note(`형상을 끝까지 만들지 못한 요소 ${fmtCount(r.half)}개는 구멍이 덜 뚫리거나 덜 잘린 모양입니다. 이미 난 구멍을 지나는 배관과 덕트도 겹친 것으로 나올 수 있습니다.`)] : []),
       ...(r.cut ? [note('형상 만들기를 도중에 그만둔 모형이라, 만든 형상만 견줬습니다.')] : []),
       ...r.blind.map((name) => note(data(name), ' ', h('span', {}, '해석 기능이 멈춘 파일이라 어느 요소가 설비나 부재인지 읽지 못해 견주지 못했습니다.'))),
       ...(r.asked || this.turned?.find === 'ask' ? this.withAsks(passes) : passes),

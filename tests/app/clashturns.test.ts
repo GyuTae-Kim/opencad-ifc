@@ -56,6 +56,7 @@ function resultOf(files: Src[], pairs: Pair[], gap: number | null, least = 3): C
     slim: new Uint8Array(laps.length / 2),
     blind: [],
     unmade: 0,
+    half: 0,
     cut: false,
     // 고치기 전 소스로도 돌려 본다
     ...({ side: new Uint8Array(total).fill(3) } as object),

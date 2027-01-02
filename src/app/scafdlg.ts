@@ -8,13 +8,15 @@ import type { ExpressId, ModelIndexData } from '../contracts';
 import type { NewIssue } from './bcfview';
 import { boardDialog, type BoardApp, type BoardMade } from './boarddlg';
 import type { Counted } from './cutjobs';
+import { saveErrorText } from './client';
 import { data, h } from './dom';
 import { fmtCount, fmtNum, readNumber } from './format';
 import { placeBoard } from './joinerydlg';
 import { LOSS_PEN } from './losssheet';
 import { widen } from './planbar';
 import { fileOf } from './plancut';
-import { canZero, keepScafs, PLANKS, readScafs, SCAF_MOST, SCAF_MUST, type ScafLength, type ScafSet } from './scafbook';
+import { canZero, HIGH, keepScafs, type Misread, PLANKS, readScafs, SCAF_MOST, SCAF_MUST, type ScafBad, scafDayRows, scafDayText, type ScafLength, scafRoomRows, scafRoomText, type ScafSet } from './scafbook';
+import { dayTell } from './scafdaysheet';
 import type { ScafFace, ScafLost, ScafsFound } from './scafjobs';
 import { SCAF_WORDS, ScafBoard } from './scafsheet';
 import { uiText } from './screen';
@@ -48,17 +50,20 @@ export function scafTell(board: ScafBoard): string[] {
     ...(tiny && found.set.jog === undefined ? [`기둥의 간격보다 짧은 면이 ${n(tiny)}개 있습니다. 들쭉날쭉한 데를 곧게 지나가려면 그 깊이를 넣으세요.`] : []),
     ...(found.across.length ? [`비계 자리에 걸치는 설비나 갈래를 모르는 것이 ${n(found.across.length)}개 있습니다.`] : []),
     ...(found.guessed ? [`대지의 형상이 없는 데가 있어 곁의 땅의 높이를 쓴 칸이 ${n(found.guessed)}개 있습니다.`] : []),
+    ...dayTell(found.days, found.rooms, board),
     ...(found.broken ? ['둘레를 셈하지 못한 데가 있어 비계가 빠졌을 수 있습니다.'] : []),
     ...(found.rough ? [`형상을 끝까지 만들지 못한 요소 ${n(found.rough)}개는 구멍이 덜 뚫리거나 덜 잘린 모양입니다. 거기의 문과 창은 문과 창의 자리로 보았고, 문이 없는 트인 데와 그 앞의 묶음과 높이는 다를 수 있습니다.`] : []),
     ...(found.site.mute.length ? [`${uiText('해석 기능이 멈춰 넣지 못한 겹친 파일:')} ${found.site.mute.join(' · ')}`] : []),
   ];
 }
+const BAD_WORDS: Readonly<Record<ScafBad, string>> = { cells: '칸이 더 많음', name: '첫 칸이 비었음', way: '꼴은 「가득」이나 「벽」', day: '날짜는 2027-03-02처럼', order: '허는 날이 세우는 날보다 이름' };
+const ROOM_LENGTHS = { work: '천장에서 발판까지 비울 높이', tall: '이보다 높은 방에만' } as const;
 type Scafs = BoardMade & { board: ScafBoard };
 /** 셈한 것에서 표를. 만들 것이 없으면 그 까닭 */
 export function scafsMade(found: ScafsFound | null, index: Pick<ModelIndexData, 'lengthUnit' | 'shift'>): Scafs | { why: string } {
   if (!found) return { why: MUTE };
   if (found.missing.length) return { why: `${uiText('넣지 않은 값이 있어 셈하지 않았습니다:')} ${found.missing.map((k) => uiText(SCAF_WORDS[k])).join(' · ')}` };
-  if (!found.faces.length) return { why: NONE };
+  if (!found.faces.length && !found.rooms?.rooms.length) return { why: NONE };
   const board = new ScafBoard(found, index.lengthUnit);
   board.shift = [index.shift[0]!, index.shift[1]!, index.shift[2] ?? 0];
   const feet = Sheet.feet(index.lengthUnit.toMetre);
@@ -103,6 +108,9 @@ const svg = (tag: string, attrs: Record<string, string | number>, text = ''): SV
 interface Tools {
   solve(set: ScafSet): void;
   show?: ((faces: readonly ScafFace[], lost: readonly ScafLost[]) => void) | undefined;
+  /** 날짜 막대로 켜 본다(132차) */
+  play?: (() => void) | undefined;
+  floors(): string[];
   issue?: (() => Promise<string>) | undefined;
   shift: readonly [number, number, number];
 }
@@ -115,6 +123,7 @@ class ScafDesk {
   private readonly levelRow: HTMLElement;
   private readonly view = svg('svg', { class: 'pour-plan', role: 'img' }) as SVGSVGElement;
   private readonly list: HTMLElement;
+  private readonly play: HTMLButtonElement;
   private board: ScafBoard | null = null;
   constructor(private readonly set: ScafSet, private readonly unit: ModelIndexData['lengthUnit'], private readonly to: Tools) {
     const u = uiText;
@@ -135,6 +144,7 @@ class ScafDesk {
     this.view.style.cursor = 'pointer';
     this.level.addEventListener('change', () => this.draw());
     this.levelRow = h('label', { class: 'field' }, h('span', {}, '비계가 딛는 데'), this.level);
+    this.play = button('모형에서 날짜별로 보기', () => to.play?.());
     const plank = this.text('발판을 까는 단(맨 위부터 몇 단마다)', set.plank === undefined ? '' : String(set.plank), (v) => {
       const n = v ? Number(v) : undefined;
       if (n !== undefined && !(Number.isInteger(n) && n > 0 && n <= PLANKS)) return u('1 이상의 정수로 넣거나 비워 주세요.');
@@ -147,13 +157,50 @@ class ScafDesk {
       else delete set.skip;
       return '';
     }, u('담장, IfcRailing'));
+    const area = <T>(label: string, by: string, value: string, hint: string, read: (text: string) => T[] | Misread, put: (got: T[]) => void): { el: HTMLElement; box: HTMLTextAreaElement } => {
+      const box = h('textarea', { rows: 3, spellcheck: 'false', autocomplete: 'off', class: 'dew-rooms', placeholder: hint, 'aria-describedby': by });
+      box.value = value;
+      let was = value;
+      box.addEventListener('change', () => {
+        if (box.value === was) return;
+        const got = read(box.value);
+        const bad = !Array.isArray(got);
+        bad ? box.setAttribute('aria-invalid', 'true') : box.removeAttribute('aria-invalid');
+        if (bad) return void this.told.replaceChildren(data(`${u(label)} · ${u('읽지 못한 줄')} ${fmtCount(got.line)}: ${u(BAD_WORDS[got.why])}`));
+        was = box.value;
+        put(got);
+        this.keep();
+      });
+      return { el: h('label', { class: 'field tall' }, h('span', {}, label), box), box };
+    };
+    const ways = { full: u('가득'), wall: u('벽') };
+    const days = area('층마다 세우고 헐 날', 'scaf-days', scafDayText(set.days), '1F | 2027-03-02 | 2027-06-30\n2F | 2027-03-20 | 2027-06-30', scafDayRows, (l) => void (l.length ? (set.days = l) : delete set.days));
+    const rooms = area('안쪽 비계를 세울 방', 'scaf-rooms', scafRoomText(set.rooms, ways), `101 | ${ways.full} | 2027-07-01 | 2027-07-20\n102 | ${ways.wall}`, scafRoomRows, (l) => void (l.length ? (set.rooms = l) : delete set.rooms));
+    const task = (label: string, key: 'upTask' | 'downTask', hint: string): HTMLElement => this.text(label, set[key] ?? '', (v) => {
+      if (v) set[key] = v;
+      else delete set[key];
+      return '';
+    }, u(hint));
     this.list = h('details', { class: 'groups', open: '' }, h('summary', {}, '면마다의 비계'), h('p', { class: 'hint' }, '평면의 면을 누르거나 목록의 단추로 세우지 않을 면을 고르세요. 점선은 세우지 않는 면이고, 굵은 선은 비계가 앞에 서지 못하는 면입니다.'), this.levelRow, this.view, this.lines,
-      h('div', { class: 'acts' }, ...(to.show ? [button('모형에서 보기', () => this.board && to.show!(this.board.faces, this.board.found.lost))] : []), ...(to.issue ? [send] : [])));
+      h('div', { class: 'acts' }, ...(to.play ? [this.play] : []), ...(to.show ? [button('모형에서 보기', () => this.board && to.show!(this.board.faces, this.board.found.lost))] : []), ...(to.issue ? [send] : [])));
     this.el.append(
       h('details', { class: 'groups', open: '' }, h('summary', {}, '비계의 치수'), h('p', { class: 'hint' }, '앱은 이 값들을 정하지 않습니다. 앞의 다섯과 땅의 높이가 비었으면 셈하지 않습니다. 땅의 높이는 모형에 대지의 형상이 있으면 거기서 재고, 층의 높이와 같은 기준으로 넣습니다.'), h('div', { class: 'mold-list' },
         ...SCAF_MUST.map((key) => this.field(key, k)), this.field('ground', k))),
       h('details', { class: 'groups', open: '' }, h('summary', {}, '묶음과 발판'), h('p', { class: 'hint' }, '비우면 그것만 세지 않습니다. 묶음은 기둥과 띠장이 만나는 데에서 넣은 간격을 넘지 않게 고르고, 벽이 없거나 창에 걸려 넘는 데는 얼마나 비는지 말합니다.'), h('div', { class: 'mold-list' }, this.field('tieX', k), this.field('tieY', k), plank)),
       h('details', { class: 'groups', ...(set.jog !== undefined || set.skip ? { open: '' } : {}) }, h('summary', {}, '지나칠 것'), h('p', { class: 'hint' }, '벽에 붙은 기둥처럼 얕게 들쭉날쭉한 데를 곧게 지나가려면 그 깊이를 넣으세요. 10 cm까지는 넣지 않아도 곧게 지나갑니다. 담장이나 간판처럼 비키지 않을 것은 이름이나 클래스에 든 말을 쉼표로 넣으세요.'), h('div', { class: 'mold-list' }, this.field('jog', k), skip)),
+      h('details', { class: 'groups', ...(set.days || set.upTask || set.downTask ? { open: '' } : {}) }, h('summary', {}, '층이 올라가는 차례'),
+        h('p', { class: 'hint', id: 'scaf-days' }, '한 줄에 「층 | 세우는 날 | 허는 날 | 동」을 넣으면 날마다 서 있는 비계와 가장 많이 드는 때와 넓이 × 날수를 냅니다. 허는 날도 서 있는 날로 셉니다. 모르는 날은 - 로 두세요. 층이 *면 모든 층이고, 동(A, B …)은 둘 이상일 때 표에 적힌 이름입니다. 비우면 모든 동입니다.'),
+        days.el, h('div', { class: 'acts' }, button('층마다 한 줄씩 채우기', () => {
+          const rows = to.floors().filter((name) => !set.days?.some((r) => r.floor === name));
+          if (!rows.length) return void (this.told.textContent = u('더할 줄이 없습니다.'));
+          days.box.value = [days.box.value.trimEnd(), ...rows.map((name) => `${name} | - | -`)].filter(Boolean).join('\n');
+          days.box.dispatchEvent(new Event('change'));
+        })),
+        h('p', { class: 'hint' }, '「공정표」에 넣은 일정에서 가져오려면 일의 이름에 든 말을 넣으세요. 그 층에서 그 일이 처음 시작하는 날에 세우고, 마지막으로 끝나는 날에 헙니다. 위에 줄로 넣은 층은 그 줄의 날입니다.'),
+        h('div', { class: 'mold-list' }, task('세우는 때로 볼 일', 'upTask', '골조, 거푸집'), task('허는 때로 볼 일', 'downTask', '외장, 도장'))),
+      h('details', { class: 'groups', ...(set.rooms ? { open: '' } : {}) }, h('summary', {}, '안쪽 비계'),
+        h('p', { class: 'hint', id: 'scaf-rooms' }, '천장이 높은 방을 고르세요. 한 줄에 「방의 번호나 이름이나 층에 든 말 | 가득 또는 벽 | 세우는 날 | 허는 날」입니다. 「가득」은 방을 채우는 부피, 「벽」은 벽을 따라 두 줄로 세우는 길이와 넓이입니다. 날은 비워도 됩니다. *면 모든 방입니다.'),
+        rooms.el, h('div', { class: 'mold-list' }, this.field('work', k), this.field('tall', k))),
       this.told,
       this.list,
     );
@@ -185,18 +232,20 @@ class ScafDesk {
     return h('label', { class: 'field' }, h('span', {}, label), tail ? h('span', { class: 'limit' }, el, data(tail)) : el);
   }
   /** 길이 칸 */
-  private field(key: ScafLength | 'ground', k: number): HTMLElement {
+  private field(key: ScafLength | 'ground' | 'work' | 'tall', k: number): HTMLElement {
     const { set, unit } = this;
+    const room = key === 'work' || key === 'tall';
+    const [limit, zero] = room ? [HIGH, true] : key === 'ground' ? [Infinity, true] : [SCAF_MOST[key], canZero(key)];
     const must = key === 'ground' || (SCAF_MUST as readonly string[]).includes(key);
-    return this.text(key === 'ground' ? '땅의 높이(층의 높이와 같은 기준)' : SCAF_WORDS[key], set[key] === undefined ? '' : String(Number((set[key]! / k).toFixed(4))), (v) => {
+    return this.text(room ? ROOM_LENGTHS[key] : key === 'ground' ? '땅의 높이(층의 높이와 같은 기준)' : SCAF_WORDS[key], set[key] === undefined ? '' : String(Number((set[key]! / k).toFixed(4))), (v) => {
       const { v: got, note } = v ? readNumber(v, unit.name) : { v: undefined, note: '' };
       if (v && got === undefined) return uiText(note ?? '수로 넣어 주세요');
       const m = got === undefined ? undefined : got * k;
-      if (m !== undefined && key !== 'ground' && !(m <= SCAF_MOST[key] && (m > 0 || (m === 0 && canZero(key))))) return ((most) => uiText(canZero(key) ? `0 이상이고 ${most} ${unit.name} 안이어야 합니다` : `0보다 크고 ${most} ${unit.name} 안이어야 합니다`))(fmtNum(Number((SCAF_MOST[key] / k).toPrecision(4))));
+      if (m !== undefined && key !== 'ground' && !(m <= limit && (m > 0 || (m === 0 && zero)))) return ((most) => uiText(zero ? `0 이상이고 ${most} ${unit.name} 안이어야 합니다` : `0보다 크고 ${most} ${unit.name} 안이어야 합니다`))(fmtNum(Number((limit / k).toPrecision(4))));
       if (m === undefined) delete set[key];
       else set[key] = m;
       return '';
-    }, must ? '' : uiText('보지 않음'), unit.name);
+    }, must || key === 'work' ? '' : uiText('보지 않음'), unit.name);
   }
   /** 면을 세우거나 세우지 않는다 */
   private flip(f: ScafFace): void {
@@ -216,6 +265,7 @@ class ScafDesk {
   show(board: ScafBoard | null): void {
     this.board = board;
     this.list.hidden = !board;
+    this.play.hidden = !board?.found.days?.spells.length;
     if (!board) return;
     const { found } = board;
     const was = this.level.value;
@@ -301,9 +351,18 @@ export function saveScafs(app: BoardApp): void {
               desk.show(board);
             });
           },
+          floors: () => [...new Set([...(now?.site.floors ?? [])].sort((a, b) => a.z - b.z).map((f) => f.name))],
+          play: app.stage && (() => {
+            const own = board;
+            if (!own?.found.days) return;
+            const stage = app.stage!;
+            close();
+            widen(stage);
+            void import('./scafbar').then((m) => m.scafBar(own, own.found.days!, stage, app.alive), (e: unknown) => app.notify('error', saveErrorText(e)));
+          }),
           show: app.route && ((faces, lost) => {
             const own = board!;
-            const wires = own.wires(faces, lost);
+            const wires = own.wires(faces, lost, undefined, faces.length === own.faces.length ? own.found.rooms?.rooms : undefined);
             close();
             if (app.stage) widen(app.stage);
             if (wires) app.route!({ label: faces.length === 1 ? `${own.nameOf(faces[0]!)} · ${own.told(faces[0]!)}` : uiText(`면 ${fmtCount(faces.length)}개`), words: ['비계:', '비계 지우기'], line: { id: 'way', positions: wires.positions, origin: wires.origin!, color: [0.85, 0.35, 0.05, 1], fit: false } });

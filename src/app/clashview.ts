@@ -700,6 +700,7 @@ export class ClashPanel {
       ...(r.open.length ? [note(w.open(fmtCount(r.open.length)), ' ', this.pickOpen(r))] : []),
       ...(failed ? [note(`메모리가 모자라 견주지 못한 요소 ${fmtCount(failed)}개`)] : []),
       ...(r.unmade ? [note(`형상을 만들지 못해 견주지 못한 요소 ${fmtCount(r.unmade)}개`)] : []),
+      ...(r.half ? [note(`형상을 끝까지 만들지 못한 요소 ${fmtCount(r.half)}개는 구멍이 덜 뚫리거나 덜 잘린 모양입니다. 이미 난 구멍을 지나는 배관과 덕트도 겹친 것으로 나올 수 있습니다.`)] : []),
       ...(r.cut ? [note('형상 만들기를 도중에 그만둔 모형이라, 만든 형상만 견줬습니다.')] : []),
       ...(r.rough ? [note(`형상이 복잡해 깊이를 어림한 짝 ${fmtCount(r.rough)}개`)] : []),
       ...r.blind.map((name) => note(data(name), ' ', h('span', {}, w.blind))),

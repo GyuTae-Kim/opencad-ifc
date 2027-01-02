@@ -15,6 +15,7 @@ import { finish, measure, trianglesOf } from './clashgeom';
 import { floorsBy, type Counted, type CutHost } from './cutjobs';
 import { homeOf, isBare, verdictOf, type Face, type Mark, type Marks, type Sig } from './inspectbook';
 import type { JoineryFloor } from './joinery';
+import { unfinished } from './mend';
 import { nearAxes } from './pass';
 import type { PartKind } from './planbook';
 import type { PlanFound } from './planjobs';
@@ -98,10 +99,18 @@ export async function inspectSite(host: CutHost, stopped: () => boolean, counted
   const times = new Map<string, number>();
   for (const g of guids) times.set(g, (times.get(g) ?? 0) + 1);
   const meshes = new Map(builder.meshes.map((m) => [m.id, m]));
+  const late = unfinished(builder);
   const known = new Map<InspectElement, Sig | undefined>();
   const sig = (e: InspectElement): Sig | undefined => {
-    if (!known.has(e)) known.set(e, sigIn(e, drawn(e.id).flatMap((p) => builder.products.get(p)?.meshes ?? []).flatMap((m) => meshes.get(m) ?? []), index.shift));
-    return known.get(e);
+    if (known.has(e)) return known.get(e);
+    const parts = drawn(e.id);
+    const ids = new Set(parts.flatMap((p) => builder.products.get(p)?.meshes ?? []));
+    const was = parts.some((p) => late.has(p));
+    // 덜 만든 것은 그 사이 바뀌었을 수 있어 지금의 그물에서 찾고, 아직 덜 만들었으면 기억하지 않는다
+    const rough = was && ((now) => parts.some((p) => now.has(p)))(unfinished(builder));
+    const out = sigIn(e, was ? builder.meshes.filter((m) => ids.has(m.id)) : [...ids].flatMap((m) => meshes.get(m) ?? []), index.shift, rough);
+    if (!rough) known.set(e, out);
+    return out;
   };
   const byKey = new Map<string, InspectElement>();
   let shared = 0;
@@ -131,8 +140,8 @@ export async function inspectSite(host: CutHost, stopped: () => boolean, counted
 }
 export const faceOf = (e: InspectElement): Face => ({ mark: e.mark, name: e.name, kind: e.kind, floor: e.floor?.name ?? '' });
 
-/** 화면의 형상에서 잰 꼴(모형 좌표). 형상이 없으면 undefined */
-function sigIn({ type, stuff }: InspectElement, meshes: Parameters<typeof trianglesOf>[0][], shift: ModelIndexData['shift']): Sig | undefined {
+/** 화면의 형상에서 잰 꼴(모형 좌표). 형상이 없으면 undefined. 구멍이 덜 뚫린 것(rough)은 넓이와 부피를 0으로 적는다: 다 만든 뒤의 것과 견주면 점검한 뒤 모양이 바뀌었다고 한다(132차) */
+function sigIn({ type, stuff }: InspectElement, meshes: Parameters<typeof trianglesOf>[0][], shift: ModelIndexData['shift'], rough = false): Sig | undefined {
   const b = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
   let [area, volume] = [0, 0];
   for (const m of meshes) {
@@ -144,7 +153,7 @@ function sigIn({ type, stuff }: InspectElement, meshes: Parameters<typeof triang
     volume += Math.abs(got.vol);
   }
   const round = (v: number, n: number): number => Number(v.toFixed(n));
-  return Number.isFinite(b[0]) ? { box: b.map((v, k) => round(v + shift[k % 3]!, 4)), area: round(area, 5), volume: round(volume, 6), type, stuff } : undefined;
+  return Number.isFinite(b[0]) ? { box: b.map((v, k) => round(v + shift[k % 3]!, 4)), area: rough ? 0 : round(area, 5), volume: rough ? 0 : round(volume, 6), type, stuff } : undefined;
 }
 
 export type Change = { what: 'moved'; by: number } | { what: 'size' | 'shape' | 'type' | 'stuff' };
@@ -157,12 +166,15 @@ const sameSize = (a: Sig, b: Sig): boolean => ((p, q) => p.every((v, k) => Math.
 /** 적을 때와 달라진 것들. whole은 모형 전체가 옮겨진 만큼 */
 export function changesIn(was: Sig, now: Sig, whole: Readonly<V3> = [0, 0, 0]): Change[] {
   const out: Change[] = [];
-  if (!sameSize(was, now)) out.push({ what: 'size' });
-  else {
-    const [a, b] = [mid(was), mid(now)];
-    const by = Math.hypot(...([0, 1, 2].map((k) => b[k]! - a[k]! - whole[k]!) as V3));
-    if (by > PLACE) out.push({ what: 'moved', by });
-    if (Math.abs(was.area - now.area) > 2e-3 + 1e-4 * was.area || Math.abs(was.volume - now.volume) > 2e-4 + 1e-4 * was.volume) out.push({ what: 'shape' });
+  // 한쪽이라도 덜 만든 것이면(넓이가 0) 꼴과 자리는 견주지 않는다
+  if (was.area && now.area) {
+    if (!sameSize(was, now)) out.push({ what: 'size' });
+    else {
+      const [a, b] = [mid(was), mid(now)];
+      const by = Math.hypot(...([0, 1, 2].map((k) => b[k]! - a[k]! - whole[k]!) as V3));
+      if (by > PLACE) out.push({ what: 'moved', by });
+      if (Math.abs(was.area - now.area) > 2e-3 + 1e-4 * was.area || Math.abs(was.volume - now.volume) > 2e-4 + 1e-4 * was.volume) out.push({ what: 'shape' });
+    }
   }
   if (was.type !== now.type) out.push({ what: 'type' });
   // 재료를 알 수 없던 것과는 견주지 않는다

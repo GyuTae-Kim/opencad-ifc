@@ -5,7 +5,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { crewTell } from '../../src/app/crewsheet';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { handRows, type LiftSet, liftSetOf } from '../../src/app/liftbook';
-import { crewOf, type CrewAsk, type CrewKind, pairsOf } from '../../src/app/liftcrew';
+import { crewOf, type CrewAsk, type CrewKind, pairsOf, type Sweeper, type SweepPair } from '../../src/app/liftcrew';
+import { arenaFrom, meetsOf } from '../../src/app/liftmeet';
+import { type BoomSize, halfOf, spotAround, spotOf, swingOf } from '../../src/app/liftpath';
+import { crowdOf } from '../../src/app/liftswing';
 import { liftIssues, liftsMade } from '../../src/app/liftdlg';
 import type { LiftBoard } from '../../src/app/liftsheet';
 import { clash, type PlaceLoad, type Zone } from '../../src/app/liftplace';
@@ -50,6 +53,12 @@ it('가까운 데에서는 길이 막히면 막히지 않는 자리를 찾고, �
   expect([got.missed, got.mates.every((m) => m.at[0] >= 0)]).toEqual([[], true]);
   expect([got.mates.some((m) => m.at[0] > 45 && Math.hypot(m.at[0] - 38, m.at[1] - 4) <= 20), got.least]).toEqual([true, 1]);
 });
+it('크기를 넣지 않은 크레인도 가운데에는 서 있다: 크기를 넣은 크레인의 아우트리거 안에 함께 세우지 않는다(132차)', () => {
+  // 6.2 m 땅에 6 × 5 m인 A는 가운데에만 서고, 크기가 빈 B는 그 가운데에서 2 m 안에서만 제 것을 든다
+  const kinds: CrewKind[] = [KIND, { name: 'B', charts: KIND.charts }];
+  const both = (turns: boolean): unknown[] => ((c) => [c.mates.length, c.missed.map((m) => [m.why, m.seat])])(ask([load(3, 8, 2000), load(3, 9, 2000)], { kinds, turns, zones: [strip(0, 6.2, -6.2, 0)], lifts: (k, i, [x, y]) => k === i && (k === 0 || Math.hypot(x - 3.1, y + 3.1) < 2) }));
+  expect([both(false), both(true)]).toEqual([[1, [['seat', 'crane']]], [2, []]]);
+});
 it('함께 서 있으면 차지하는 크기와 뒤로 도는 데가 겹치지 않고, 차례로 쓰면 겹쳐도 된다', () => {
   const at = (x: number, y: number, angle = 0, tail = 0): Parameters<typeof clash>[0] => ({ at: [x, y], angle, body: { name: '', long: 6, wide: 4, ...(tail ? { tail } : {}) } });
   // 맞닿은 것은 겹친 것이 아니다. 45° 돌리면 귀가 (6 + 4) ÷ 2√2 = 3.54까지 나온다
@@ -70,6 +79,45 @@ it('두 대의 붐: 맡은 것의 반경의 합과 여유보다 멀면 닿지 �
   expect(near).toEqual({ one: 'A', two: 'B', far: 28, over: 1.5, ones: ['P2'], twos: ['P3'] });
 });
 
+it('반경으로 못 가른 두 대를 높이와 도는 쪽으로 다시 본다: 높은 수평 붐 밑, 서로 등진 길, 한쪽만 돌리면 되는 것, 셋째 크레인까지(132차)', () => {
+  type V = [number, number];
+  const room = 1;
+  /** 들어 올리는 데와 놓는 데마다. 쪽은 swingOf가 고르고, 선 것이 없으면 두 쪽이 다 된다 */
+  const crane = (name: string, x: number, boom: BoomSize, works: { pick: V; put: V; low?: number }[], z = 0): Sweeper => {
+    const at: V = [x, 0];
+    const all = works.map(({ pick, put, low = 0 }) => ((swing) => ({ boom, z, ends: swing.ends!, path: swing.path, other: swing.other! }))(swingOf({
+      boom, z, pick: spotOf(at, [...pick, ...pick]), put: spotAround(at, put, 0), load: { wide: 1, slim: 0.2, inward: 0.2, tall: 1, low }, rule: { room, clear: 1, sling: 2 }, crowd: crowdOf([], at), skip: new Set(), stops: [], highAt: () => Infinity,
+    })));
+    return {
+      name, at, idle: boom.flat ? boom.long + halfOf(boom) : 0, works: works.map(({ pick, put }, i) => ({ no: `${name}${i + 1}`, r: Math.max(...[pick, put].map((p) => Math.hypot(p[0] - x, p[1]))) + 1 })),
+      arena: arenaFrom(z, 0, boom.flat ? [boom] : [], all),
+    };
+  };
+  const meet = (...all: Sweeper[]): SweepPair[] => toEnd(meetsOf(all, pairsOf(all, room), room))!;
+  const told = (l: SweepPair[]): unknown[] => l.map((p) => [p.one + p.two, p.state, p.ones, p.twos, ...(p.rest ? ['쉴 때도'] : []), ...(p.flips ? [p.flips.map((f) => f.no)] : [])]);
+  const tower = (foot: number): BoomSize => ({ long: 30, foot, ahead: -10, thick: 1, flat: true });
+  const crawler: BoomSize = { long: 30, foot: 2, ahead: 0, thick: 1 };
+  // 40 m 떨어진 타워 둘: 붐의 높이가 15 m 다르고 높은 쪽의 줄은 낮은 쪽의 붐이 오는 데(10 m)까지 나가지 않는다
+  const low = crane('B', 40, tower(30), [{ pick: [40, 12], put: [55, 0] }]);
+  expect([meet(crane('A', 0, tower(45), [{ pick: [0, -6], put: [5, 0] }]), low), meet(crane('A', 0, tower(45), [{ pick: [0, -6], put: [15, 0] }]), low), meet(crane('A', 0, tower(30), []), low)].map(told)).toEqual([
+    [['AB', 'high', [], []]], [['AB', 'touch', ['A1'], ['B1']]], [['AB', 'touch', [], ['B1'], '쉴 때도']],
+  ]);
+  // 땅의 크레인 둘(사이 36 m): A는 북쪽에서 서쪽으로 가고 B는 늘 동쪽에 있다
+  const east = crane('B', 36, crawler, [{ pick: [36, 20], put: [56, 0] }]);
+  expect(told(meet(crane('A', 0, crawler, [{ pick: [0, 20], put: [-20, 0] }]), east))).toEqual([['AB', 'path', [], []]]);
+  // 선 것이 없으면 시계 반대 방향이다: 남쪽에서 북쪽으로 가는 A는 동쪽을, 북쪽에서 남쪽으로 가는 B와 C는 서쪽을 지난다. 사이 24 m에 저마다 20 m다
+  const south = { pick: [0, -20] as V, put: [0.1, 20] as V };
+  const [b, c] = [24, 48].map((x, i) => crane('BC'[i]!, x, crawler, [{ pick: [x, 20], put: [x + 0.1, -20] }])) as [Sweeper, Sweeper];
+  expect(told(meet(crane('A', 0, crawler, [south]), b, c))).toEqual([['AB', 'turn', ['A1'], ['B1'], ['A1']], ['AC', 'far', [], []], ['BC', 'path', [], []]]);
+  // A에 늘 동쪽에만 있는 것이 더 있으면 B를 돌려야 하고, 그러면 C도 돌려야 한다
+  expect(told(meet(crane('A', 0, crawler, [south, { pick: [20, 1], put: [18, 8] }]), b, c)).map((p) => [(p as unknown[])[1], (p as unknown[]).at(-1)])).toEqual([['turn', ['B1']], ['far', []], ['turn', ['B1', 'C1']]]);
+  // 높은 타워의 짧은 붐(10 m)은 A의 가운데까지 오지 않지만, 그 기둥은 땅에서부터 서 있다: 서쪽으로 도는 A는 서쪽 기둥이 있으면 동쪽으로 돌려야 하고, 동쪽 기둥에는 닿지 않는다
+  const west = crane('A', 0, crawler, [{ pick: [0, 20], put: [0.1, -20] }]);
+  const post = (x: number): Sweeper => crane('T', x, { long: 10, foot: 45, ahead: -4, thick: 1, flat: true }, []);
+  expect([-18, 18, 24].map((x) => told(meet(west, post(x)))[0])).toEqual([['AT', 'turn', ['A1'], [], ['A1']], ['AT', 'path', [], []], ['AT', 'high', [], []]]);
+  // 길을 보지 않은 것이 들었으면 반경의 답 그대로다
+  expect(told(meet({ ...crane('A', 0, tower(45), [{ pick: [0, -6], put: [5, 0] }]), arena: undefined }, low))).toEqual([['AB', 'touch', [], ['B1']]]);
+});
 describe('파일에서', () => {
   let o: Opened;
   let counted: Counted;

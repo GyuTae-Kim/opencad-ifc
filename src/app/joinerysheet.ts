@@ -331,7 +331,7 @@ export function layCells(cells: readonly Cell[], head: { id: Sign['id']; layer: 
   };
   let sheet = page();
   if (head) {
-    const notes = head.notes.flatMap((r) => wrapped(r, room.w / t, pen.wide));
+    const notes = [...head.notes, ...(pen.told ?? []).map(uiText)].flatMap((r) => wrapped(r, room.w / t, pen.wide));
     sheet.signs!.push({ id: head.id, layer: head.layer, lines: [], texts: notes.map((text, i): TextLine => ({ text, x: (pen.wide(text) * t) / 2, y: -(0.5 + 1.6 * i) * t, height: t, width: pen.wide(text) * t, left: true })) });
     y = -(notes.length * 1.6 + 0.6) * t;
     if (-y > room.h) return null;

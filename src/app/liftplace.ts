@@ -45,6 +45,8 @@ export interface Stand {
   body: BodyRow;
 }
 const TINY = 1e-6;
+/** 차지하는 크기를 넣지 않은 크레인: 가운데의 점 */
+export const POINT: BodyRow = { name: '', long: 0, wide: 0 };
 /** 두 크레인의 아우트리거의 네모와 뒤로 도는 원이 서로 겹치는지 */
 export function clash(a: Omit<Stand, 'name'>, b: Omit<Stand, 'name'>): boolean {
   const [dx, dy] = [b.at[0] - a.at[0], b.at[1] - a.at[1]];

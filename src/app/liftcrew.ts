@@ -11,7 +11,8 @@
  */
 import type { BodyRow, RateChart } from './liftbook';
 import type { LiftRule, LiftYard, P2 } from './liftgauge';
-import { anglesOf, away, type Block, clash, closeTo, frameOf, Ground, type PlaceLoad, pointsIn, ringsOf, risesOf, type Seated, type SeatWhy, type Span, spans, spare, stepFor, within, type Zone } from './liftplace';
+import type { Arena, PairState } from './liftmeet';
+import { anglesOf, away, type Block, clash, closeTo, frameOf, Ground, type PlaceLoad, POINT, pointsIn, ringsOf, risesOf, type Seated, type SeatWhy, type Span, spans, spare, stepFor, within, type Zone } from './liftplace';
 import type { Paced } from './plancut';
 
 /** 쓸 수 있는 크레인의 종류. 같은 것을 몇 대든 세울 수 있는 것으로 본다 */
@@ -173,9 +174,14 @@ export function* crewOf({ kinds, zones, blocks, yards, loads, rule, snap, lifts,
     c.seat ??= ground.seat(c.at, body, [zone], angles);
     if (c.seat.why) return null;
     const { angle: first } = c.seat;
-    if (turns || !body || first === undefined) return { cand: c, ...(first === undefined ? {} : { angle: first }) };
-    const others = mates.flatMap(({ cand, angle }) => ((b) => (b && angle !== undefined ? [{ at: cand.at, angle, body: b }] : []))(bodyOf(cand)));
-    const clear = (angle: number): boolean => !others.some((o) => clash({ at: c.at, angle, body }, o));
+    // 크기를 넣지 않은 종류도 가운데에는 서 있다(132차)
+    const others = turns ? [] : mates.map(({ cand, angle = 0 }) => ({ at: cand.at, angle, body: bodyOf(cand) ?? POINT }));
+    const clear = (angle: number): boolean => !others.some((o) => clash({ at: c.at, angle, body: body ?? POINT }, o));
+    if (!body || first === undefined) {
+      if (clear(first ?? 0)) return { cand: c, ...(first === undefined ? {} : { angle: first }) };
+      crowded = true;
+      return null;
+    }
     const angle = clear(first) ? first : (c.ways ??= angles.filter((a) => a !== first && !ground.seat(c.at, body, [zone], [a]).why)).find(clear);
     if (angle === undefined) crowded = true;
     return angle === undefined ? null : { cand: c, angle };
@@ -451,6 +457,10 @@ export interface Sweeper {
   at: P2;
   idle: number;
   works: readonly { no: string; r: number }[];
+  /** 맡은 것마다 지나는 데(132차 — liftmeet.ts). 붐의 치수를 넣지 않았으면 없다 */
+  arena?: Arena | undefined;
+  /** 넣지 않은 것: 차지하는 크기(가운데만 봄), 뒤로 도는 반지름 */
+  bare?: 'body' | 'tail';
 }
 /** 두 크레인: 사이의 거리와, 서로 닿지 않는 데 모자란 만큼(0보다 크면 함께 돌 때 닿을 수 있다). 그때의 맡은 것들 */
 export interface SweepPair {
@@ -460,14 +470,23 @@ export interface SweepPair {
   over: number;
   ones: string[];
   twos: string[];
+  /** 높이와 도는 쪽까지 본 답(132차) */
+  state?: PairState;
+  /** 아무것도 들지 않을 때도 닿을 수 있다 */
+  rest?: true;
+  /** 반대쪽으로 돌리면 닿지 않는 것들 */
+  flips?: { crane: string; no: string }[];
+  /** 굵기를 넣지 않아 가운데만 본 크레인과, 뒤로 도는 데를 보지 않은 크레인 */
+  bare?: Partial<Record<'body' | 'tail', string[]>>;
 }
-/** 두 대씩. 높이와 도는 쪽은 보지 않으므로 떨어져 있다고 한 것만 정말이다 */
+/** 두 대씩 반경으로만. 떨어져 있다고 한 것만 정말이고, 나머지는 liftmeet.ts가 높이와 도는 쪽으로 다시 본다 */
 export function pairsOf(all: readonly Sweeper[], room: number): SweepPair[] {
   const most = ({ idle, works }: Sweeper): number => works.reduce((m, w) => Math.max(m, w.r), idle);
   return all.flatMap((a, i) => all.slice(i + 1).map((b): SweepPair => {
     const far = Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]);
     const by = (own: Sweeper, other: Sweeper): string[] => own.works.filter((w) => w.r + most(other) + room > far).map((w) => w.no);
-    return { one: a.name, two: b.name, far, over: most(a) + most(b) + room - far, ones: by(a, b), twos: by(b, a) };
+    const bare = (['body', 'tail'] as const).flatMap((k) => ((l) => (l.length ? [[k, l] as const] : []))([a, b].filter((s) => s.bare === k).map((s) => s.name)));
+    return { one: a.name, two: b.name, far, over: most(a) + most(b) + room - far, ones: by(a, b), twos: by(b, a), ...(bare.length ? { bare: Object.fromEntries(bare) } : {}) };
   }));
 }
 

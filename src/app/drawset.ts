@@ -93,6 +93,7 @@ import { progressBound } from './progdlg';
 import type { LossSet } from './lossbook';
 import { lossBound } from './lossdlg';
 import { roomValues } from './lossjobs';
+import { roughNote, telling } from './mend';
 import { moldName } from './moldname';
 import { interiorsMade } from './interiordlg';
 import { entryKey } from './bill';
@@ -398,6 +399,7 @@ export class DrawSet {
     const { host, unit, counted, values } = this;
     const known = this.made.get(which);
     if (known) return known;
+    const told = roughNote(which, host, counted);
     const made =
       which === 'scaffolds' ? await scafBound(counted, host.index, stopped) : which === 'pours' ? await pourBound(counted, host.index, stopped) : which === 'lifts' ? await liftBound(counted, host.index, stopped) : which === 'hangs' ? await hangBound(counted, host.index, stopped) : which === 'lights' ? await lightBound(counted, host.index, stopped) : which === 'flows' ? await flowBound(counted, host.index, stopped) : which === 'moves' ? await moveBound(counted, host.index, stopped) : which === 'reaches' ? await reachBound(counted, host.index, stopped) : which === 'spaces' ? await spaceBound(counted, host.index, stopped) : which === 'drains' ? await drainBound(counted, host.index, stopped) : which === 'sounds' ? await soundBound(counted, host.index, stopped) : which === 'roomdews' ? await roomDewBound(counted, unit, stopped) : which === 'wheels' ? await wheelBound(counted, host.index, stopped) : which === 'falls' ? await fallBound(counted, host.index, stopped) : which === 'rains' ? await rainBound(counted, host.index, stopped) : which === 'courses' ? await coursesBound(counted, unit, stopped) : which === 'ceilings' ? await ceilingsBound(counted, host.index, stopped) : which === 'losses' ? await lossBound(counted, unit, stopped) : which === 'fires' ? await firesBound(counted, unit, host.over, stopped) : which === 'holes' ? await holesBound(counted, unit, host.over, stopped) : which === 'joinery' ? joineryMade(await counted.joinery(stopped), unit, host.over) : which === 'walls' ? wallsMade(await counted.walls(stopped), unit, host.over) : which === 'frames' ? framesMade(await counted.frames(stopped), unit, host.over) : which === 'decks' ? decksMade(await counted.decks(stopped), unit, host.over) : which === 'areas' ? await areasBound(await counted.areas(stopped), host, unit, (rooms) => this.grouped(rooms)) : which === 'stairs' ? stairsMade(await counted.stairs(stopped), unit, host, values.limits) : which === 'bill' ? billMade(await counted.billed(stopped), unit, host.over, values.prices) : which === 'plan' ? await planBound(host, counted, unit, stopped, values.prices) : which === 'therm' ? await thermBound(counted, unit, stopped) : which === 'progress' ? await progressBound(host, counted, stopped, values.prices) : which === 'assets' ? await assetsBound(host, counted, stopped) : which === 'sun' ? await sunBound(host, counted, stopped) : which === 'dews' ? await dewBound(counted, unit, stopped) : which === 'inspect' ? await inspectBound(host, counted, this.file, stopped) : which === 'molds' ? moldsMade(await counted.molds(stopped), unit, host.over, values.prices) : which === 'walks' ? await walksBound(counted, unit, host, stopped) : which === 'checks' ? await checksBound(counted, unit, host.over, stopped) : which === 'services' ? servicesMade(await counted.services(stopped), unit, host.over, values.prices) : which === 'interiors' ? interiorsMade(await counted.interiors(stopped), unit, host.over) : roomsMade(await roomsIn(host, stopped, (_, s) => counted.joinery(s)), unit, host.over);
     // 그만둔 것은 기억하지 않는다
@@ -415,8 +417,10 @@ export class DrawSet {
       const lost = own ? [keptIn(own.temps.rooms, counted.lossRooms.temps), keptIn(own.changes.rooms, counted.lossRooms.changes)] : [];
       this.unused.set('losses', { prices: [], rooms: [...new Set(lost.flatMap((l) => l.lost))], twice: [...new Set(lost.flatMap((l) => l.twice))] });
     }
-    if (!('why' in made)) this.made.set(which, made);
-    return made;
+    if ('why' in made) return made;
+    const out = telling(made, told);
+    this.made.set(which, out);
+    return out;
   }
 
   /** 표를 재어 놓고 목록까지 짓는다. 표가 용지에 들어가지 않으면 그 이름을, 목록이 들어가지 않으면 빈 이름을 준다 */

@@ -10,7 +10,7 @@ import { data, h } from './dom';
 import { fmtCount } from './format';
 import { placeBoard } from './joinerydlg';
 import { bodyRows, bodyText, boomRows, boomText, chartRows, chartText, craneRows, craneText, FEET, handRows, handText, keepLifts, type LiftBad, type LiftLack, type LiftSet, type LiftUnit, type Misread, orderRows, orderText, readLifts, type StandWay, storeRows, storeText, stuffRows, unitFor, weightRows, weightText, yardRows, yardText, zoneRows, zoneText } from './liftbook';
-import { crewTell } from './crewsheet';
+import { crewTell, pairsIn, TURN } from './crewsheet';
 import { type LiftMate, type LiftResult, type LiftsFound, rimOf } from './liftjobs';
 import { fails, LiftBoard, SWING_LACKS } from './liftsheet';
 import { LOSS_PEN } from './losssheet';
@@ -38,7 +38,8 @@ export function liftTell(board: LiftBoard): string[] {
     ...(board.joined ? [`놓을 자리에서 겹쳐 그렸거나 맞물린 것이 있어 그것과는 견주지 않은 부재가 ${n(board.joined)}개 있습니다.`] : []),
     ...(places ?? []).map((p) => board.placed(p)),
     ...(found.crew ? crewTell(found.crew) : set.share && !set.zones ? ['놓을 수 있는 데가 비어 여러 대로 나누지 않았습니다.'] : []),
-    ...((k) => (k ? [`함께 서 있다고 넣은 크레인 가운데 붐이 서로 닿을 수 있는 두 대가 ${n(k)}쌍 있습니다.`] : []))(found.pairs?.filter((p) => p.over > 0).length ?? 0),
+    ...((k) => (k ? [`함께 서 있다고 넣은 크레인 가운데 붐이 서로 닿을 수 있는 두 대가 ${n(k)}쌍 있습니다.`] : []))(pairsIn(found.pairs, 'touch')),
+    ...((k) => (k ? [TURN(k)] : []))(pairsIn(found.pairs, 'turn')),
     ...(found.lostHands.length ? [`${uiText('맡긴 크레인 가운데 정격 표가 있는 줄에 없는 이름(가장 넉넉한 크레인으로 봄):')} ${found.lostHands.join(', ')}`] : []),
     ...found.cranes.flatMap(({ row }, i) => ((s) => (s?.why ? [`${row.name}: ${board.seat(s)}`] : []))(found.seats[i])),
     ...(!desk && (set.booms || set.order || set.byPlan || set.room !== undefined) ? [`${uiText('붐이 이미 선 것에 닿는지는 보지 않았습니다. 비어 있는 것:')} ${found.swingLacks.map((l) => uiText(SWING_LACKS[l])).join(', ')}`] : []),
@@ -238,7 +239,7 @@ class LiftDesk {
         h('label', { class: 'field' }, h('span', {}, '크레인 여러 대를 쓰는 법'), stand),
         tick('들어 올리는 데는 보지 않기', !!set.noYard, (on) => (on ? (set.noYard = true) : delete set.noYard))),
       h('details', { class: 'groups', ...live(!!set.booms) }, h('summary', {}, '붐이 이미 선 것에 닿는지'),
-        h('p', { class: 'hint', id: 'lift-boom' }, `붐의 치수는 한 줄에 「정격 표의 이름 | 붐의 길이 | 밑 점의 높이 | 밑 점이 앞으로 나간 거리 | 붐의 두께」입니다(${m}). 밑 점은 붐이 눕고 서는 축이고, 높이는 크레인이 놓인 바닥에서, 앞으로 나간 거리는 도는 가운데에서 잽니다(뒤에 있으면 음수). 타워크레인처럼 수평인 붐은 줄의 끝에 「| 수평」을 붙이고 뒤로 뻗은 팔의 길이를 음수로 넣으세요.`),
+        h('p', { class: 'hint', id: 'lift-boom' }, `붐의 치수는 한 줄에 「정격 표의 이름 | 붐의 길이 | 밑 점의 높이 | 밑 점이 앞으로 나간 거리 | 붐의 두께」입니다(${m}). 밑 점은 붐이 눕고 서는 축이고, 높이는 크레인이 놓인 바닥에서, 앞으로 나간 거리는 도는 가운데에서 잽니다(뒤에 있으면 음수). 타워크레인처럼 수평인 붐은 줄의 끝에 「| 수평」을 붙이고 뒤로 뻗은 팔의 길이를 음수로 넣으세요. 붐 위로 솟은 머리와 붐을 매단 줄은 넣는 칸이 없어 보지 않습니다.`),
         booms.el,
         real(`${u('붐과 매단 부재에서 둘 여유')} (${m})`, 'room', unit.m, 1000),
         h('p', { class: 'hint', id: 'lift-order' }, '무엇이 이미 섰는지는 먼저 서는 것부터 한 줄에 「층의 말 | 이름이나 종류나 구역의 말」로 넣으세요. 비우거나 *를 넣은 칸은 모두입니다. 같은 줄의 것은 이미 선 것으로 보고, 어느 줄에도 없는 것은 처음부터 선 것으로 봅니다.'),
@@ -247,7 +248,7 @@ class LiftDesk {
       h('details', { class: 'groups', ...live(!!set.zones) }, h('summary', {}, '크레인을 놓을 자리'),
         h('p', { class: 'hint', id: 'lift-zone' }, '놓을 수 있는 데는 한 줄에 「이름 | 놓인 높이 | X | Y | X | Y …」이고 파일의 좌표입니다. 두 점이면 네모의 두 귀입니다.'),
         zones.el, ...(rim ? [rim] : []),
-        h('p', { class: 'hint', id: 'lift-body' }, '크레인이 차지하는 크기는 한 줄에 「크레인의 이름 | 아우트리거를 편 길이 | 폭 | 뒤로 도는 반지름」입니다. 넣지 않은 것은 걸리는지 보지 않습니다.'),
+        h('p', { class: 'hint', id: 'lift-body' }, '크레인이 차지하는 크기는 한 줄에 「크레인의 이름 | 아우트리거를 편 길이 | 폭 | 뒤로 도는 반지름」입니다. 넣지 않은 것은 걸리는지 보지 않고, 다른 크레인과는 도는 가운데의 기둥만 견줍니다.'),
         bodies.el,
         tick('넣은 데에서 모두 들 수 있는 자리 찾기', !!set.seek, (on) => (on ? (set.seek = true) : delete set.seek)), h('div', { class: 'acts' }, take),
         tick('한 대로 모자라면 여러 대로 나누기', !!set.share, (on) => (on ? (set.share = true) : delete set.share)),

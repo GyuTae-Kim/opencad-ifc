@@ -18,11 +18,12 @@ import { type Counted, type CutHost, floorsBy } from './cutjobs';
 import { pacer } from './dxf';
 import type { JoineryFloor } from './joinery';
 import { shadowOf } from './areajobs';
-import { type BodyRow, type CraneRow, chartsFor, type LiftLack, type LiftSet, lacksOf, type SwingLack, swingLacks, unitFor, type WeightRow } from './liftbook';
+import { type BodyRow, type BoomRow, type CraneRow, chartsFor, type LiftLack, type LiftSet, lacksOf, type SwingLack, swingLacks, unitFor, type WeightRow } from './liftbook';
 import { type Bulk, bulkBelow, bulkOf, type LiftLoad, type LiftPost, type LiftState, type LiftTry, type LiftYard, better, type Looker, type P2, sumBulk, tryPost, type V3 } from './liftgauge';
 import { crewOf, type CrewKind, type MissWhy, pairsOf, type Sweeper, type SweepPair } from './liftcrew';
+import { type Arena, arenaFrom, meetsOf } from './liftmeet';
 import { halfOf } from './liftpath';
-import { type Block, type Place, placeIn, type Seated, seatIn, type SeatWhy, type Stand, type Zone } from './liftplace';
+import { type Block, type Place, placeIn, POINT, type Seated, seatIn, type SeatWhy, type Stand, type Zone } from './liftplace';
 import { stagesOf, SwingDesk } from './liftstage';
 import { areaOf, loopsIn, outlineOf, type Segs, segsOf } from './planarea';
 import { type CutElement, drawnId, fileOf, ownId, planElements, toEnd } from './plancut';
@@ -558,7 +559,8 @@ export async function liftsOf(host: CutHost, site: LiftSite, set: LiftSet, stopp
   const stacks = set.noYard ? [] : yards;
   const together = set.stand === 'together';
   const seatOf = (i: number, others: readonly Stand[]): Seated | undefined => (({ row, post }, body) => (body || (zones.length && row.charts.length) ? seatIn(blocks, stacks, zones, post.at, post.z, body, others) : undefined))(cranes[i]!, bodyOf(cranes[i]!.row.name));
-  const stood = (but: readonly number[]): Stand[] => cranes.flatMap(({ row, post }, k) => ((body, angle) => (!together || !row.charts.length || !body || angle === undefined || but.includes(k) ? [] : [{ name: row.name, at: post.at, angle, body }]))(bodyOf(row.name), out.seats[k]?.angle));
+  // 크기를 넣지 않은 것도 가운데에는 서 있다(132차): 다른 크레인이 그 점을 덮으면 겹친 것이다
+  const stood = (but: readonly number[]): Stand[] => cranes.flatMap(({ row, post }, k) => ((body, angle) => (!together || !row.charts.length || angle === undefined || but.includes(k) ? [] : [{ name: row.name, at: post.at, angle, body }]))(bodyOf(row.name) ?? POINT, bodyOf(row.name) ? out.seats[k]?.angle : 0));
   cranes.forEach(({ row, post }, i) => {
     const seat = seatOf(i, row.charts.length ? stood([i]) : []);
     out.seats.push(seat);
@@ -576,12 +578,25 @@ export async function liftsOf(host: CutHost, site: LiftSite, set: LiftSet, stopp
     const boom = set.booms?.find((b) => plain(b.name) === plain(t.chart));
     return Math.max(t.put, t.pick ?? 0, t.look?.path.at ?? 0) + Math.max(wide, boom ? halfOf(boom) : 0);
   };
-  const sweeper = (name: string, at: P2, charts: readonly { name: string }[], body: BodyRow | undefined, own: readonly { piece: LiftPiece; try: LiftTry }[]): Sweeper => {
+  const boomOf = (chart: string): BoomRow | undefined => set.booms?.find((b) => plain(b.name) === plain(chart));
+  /** 높이와 도는 쪽까지 보는 데 쓸 것(132차). 들어 올리는 데를 모르거나, 여러 야적장에서 들 수도 있는 것은 길을 모르는 것이다 */
+  const arenaOf = (z: number, charts: readonly { name: string }[], body: BodyRow | undefined, own: readonly { piece: LiftPiece; try: LiftTry }[]): Arena | undefined => {
+    if (!desk || !set.booms?.length) return undefined;
+    const seen = own.map(({ piece, try: t }) => ((boom, { yards: list, every }) => (boom && t.look?.ok && t.look.ends?.pick && !(every && list!.length > 1) ? { boom, ends: t.look.ends, path: t.look.path, other: t.look.other } : null))(boomOf(t.chart), from.get(piece)!));
+    const flats = charts.flatMap((c) => ((b) => (b?.flat ? [b] : []))(boomOf(c.name)));
+    return arenaFrom(z, body ? Math.max(Math.hypot(body.long, body.wide) / 2, body.tail ?? 0) : 0, flats, seen);
+  };
+  const sweeper = (name: string, { at, z, charts }: LiftPost, body: BodyRow | undefined, own: readonly { piece: LiftPiece; try: LiftTry }[]): Sweeper => {
     // 수평인 붐은 쉬고 있어도 다 뻗어 있다
     const level = (set.booms ?? []).filter((b) => b.flat && charts.some((c) => plain(c.name) === plain(b.name))).map((b) => Math.max(b.long, 0 - b.ahead) + halfOf(b));
-    return { name, at, idle: [...level, ...(body ? [Math.hypot(body.long, body.wide) / 2, body.tail ?? 0] : [])].reduce((m, v) => Math.max(m, v), 0), works: own.map((o) => ({ no: o.piece.no, r: sweptBy(o.piece, o.try) })) };
+    return { name, at, idle: [...level, ...(body ? [Math.hypot(body.long, body.wide) / 2, body.tail ?? 0] : [])].reduce((m, v) => Math.max(m, v), 0), works: own.map((o) => ({ no: o.piece.no, r: sweptBy(o.piece, o.try) })), arena: arenaOf(z, charts, body, own), ...(!body ? { bare: 'body' as const } : body.tail === undefined && !charts.some((c) => ((b) => b?.flat && b.ahead < 0)(boomOf(c.name))) ? { bare: 'tail' as const } : {}) };
   };
-  if (together && ready.length > 1) out.pairs = pairsOf(ready.map((c) => sweeper(c.row.name, c.post.at, c.post.charts, bodyOf(c.row.name), results.flatMap((r) => (r.best?.crane === c.row.name && (r.state === 'ok' || r.state === 'tight') ? [{ piece: r.piece, try: r.best }] : [])))), set.room ?? 0);
+  const meet = (all: readonly Sweeper[]): Promise<SweepPair[] | null> => pacer(() => !stopped())(meetsOf(all, pairsOf(all, set.room ?? 0), set.room ?? 0));
+  if (together && ready.length > 1) {
+    const pairs = await meet(ready.map((c) => sweeper(c.row.name, c.post, bodyOf(c.row.name), results.flatMap((r) => (r.best?.crane === c.row.name && (r.state === 'ok' || r.state === 'tight') ? [{ piece: r.piece, try: r.best }] : [])))));
+    if (!pairs) return null;
+    out.pairs = pairs;
+  }
   const able = pieces.filter((p) => p.kg !== undefined);
   const loads = able.map((p) => ({ load: loadOf(p), ...from.get(p)! }));
   // 창과 표가 적는 수로 맞춘다: 1 cm나 0.01 ft
@@ -632,9 +647,11 @@ export async function liftsOf(host: CutHost, site: LiftSite, set: LiftSet, stopp
     missed.sort((a, b) => able.indexOf(a.piece) - able.indexOf(b.piece));
     // 다시 재니 나머지가 모두 더 넉넉히 드는 대는 부르지 않는다
     const needed = mates.filter((m) => m.own.length);
+    const pairs = turns ? null : await meet(needed.map((m) => sweeper(m.name, m.post, m.body, m.own)));
+    if (!turns && !pairs) return null;
     out.crew = {
       mates: needed, missed, total: able.length, blind: pieces.length - able.length, least: got.least, apart: got.apart.map((i) => able[i]!), step: got.step, looked: kinds.every((k) => lookedAt(k.post)),
-      pairs: turns ? null : pairsOf(needed.map((m) => sweeper(m.name, m.post.at, m.post.charts, m.body, m.own)), set.room ?? 0),
+      pairs,
     };
   }
   return out;
