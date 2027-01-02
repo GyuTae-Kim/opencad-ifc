@@ -19,7 +19,7 @@ import { boardPdf, changedText, type Ask, type Made, type Placed } from './joine
 import { BOARD_PEN, type Room } from './joinerysheet';
 import { Type } from './pdftext';
 import type { Paced, PlanCut } from './plancut';
-import { lateText } from './mend';
+import { lateText, roughNote } from './mend';
 import { marked, PastPick, type Marked, type PastReader } from './pastpick';
 import type { Which } from './revise';
 import type { Lettering } from './roomtext';
@@ -146,6 +146,7 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
   let made: BoardMade | null = null;
   let ready: { form: Form; placed: Placed | null; changes: Marked | null } | null = null;
   let turn = 0;
+  const penOf = (sheet: BoardMade): Lettering => ({ ...(sheet.pen ?? BOARD_PEN), told: type.told });
   const choice = (): FormAsk => ({ form: form.value as Form, paper: paper.value, way: way.value as Ask['way'], scale: Number(scale.value) });
   const failed = (stopped: () => boolean, e: unknown): void => {
     finding = undefined;
@@ -164,6 +165,7 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
     say(['note', plan.busy]);
     try {
       if (!made) {
+        if (!finding) type.told = roughNote(plan.which, host, counted);
         const found = await (finding ??= plan.find(host, () => !open || !live(), counted));
         if (stopped()) return failed(stopped, null);
         if ('why' in found) return say(['form-error', found.why]);
@@ -187,7 +189,7 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
         }
       }
       const { count } = made;
-      const notes = made.notes.map((t): [string, string] => ['note', t]);
+      const notes = [...made.notes, ...type.told].map((t): [string, string] => ['note', t]);
       if (made.empty) return say(['form-error', made.empty], ...notes);
       const old = picker?.on && !made.fixed && ask.form !== 'csv' && ask.form !== 'xlsx' ? await picker.diff(async (rev) => (await import('./revise')).compareTable(plan.which, host, counted, rev, unit, stopped), say, stopped) : undefined;
       if (stopped()) return failed(stopped, null);
@@ -198,7 +200,7 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
       if (ask.form === 'pdf' && !placed) return say(['form-error', '표가 이 용지보다 넓습니다.'], ['note', '더 큰 용지를 고르세요.'], ...notes);
       let changes: Marked | null = null;
       if (old) {
-        const pen = made.pen ?? BOARD_PEN;
+        const pen = penOf(made);
         const loose = async (): Promise<Placed> => ({ paper: papersOf({ paper: ask.paper, way: 'wide' })[0]!, scale: 1, pages: (await drive(made!.board.lay(pen, { w: made!.board.width(pen) + (made!.board.aside ?? 0) * DIM * pen.size, h: Infinity }), stopped))! });
         changes = await marked(placed ?? (await loose()), old, type, unit.toMetre, placed ? undefined : pen);
         if (stopped()) return;
@@ -230,7 +232,7 @@ export function boardDialog({ name, drafts, alive, notify, memo, show: _, route:
       if (at.form === 'changes') return csvBlob(toCsv((await import('./changesheet')).changesCsv(at.changes!.items, [])));
       if (at.placed) return drive(boardPdf(at.placed, type, { name, unit }, today(), sheet.table ?? uiText(plan.table), !plan.scaled, at.changes?.list), stopped);
       if (at.changes) return new Blob([planDxf(at.changes.placed.pages[0]!, unit.toMetre)], { type: 'image/vnd.dxf' });
-      const pen = sheet.pen ?? BOARD_PEN;
+      const pen = penOf(sheet);
       const pages = await drive(sheet.board.lay(pen, { w: sheet.board.width(pen), h: Infinity }), stopped);
       return new Blob([planDxf(pages![0]!, unit.toMetre)], { type: 'image/vnd.dxf' });
     };

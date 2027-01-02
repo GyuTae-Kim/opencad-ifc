@@ -19,6 +19,7 @@ import { ODDS, oddOf, SHAPES, type Odd, type Said } from './asksize';
 import type { Joined } from './passjoin';
 import { fits, guidsOf, inTurns, LEAST, named, partsOf, picked, Shapes, type ClashFile, type ClassPick, type FilePick, type Members, type Part } from './clash';
 import { BoxTree, clashOf, type Shape } from './clashgeom';
+import { unfinished } from './mend';
 import { boxFree, boxThrough, fitOf, passesOf, plotsOf, sizeAlone, sunk, WIDEST, type Cut, type Doubt, type End, type Fit, type Miss, type P2, type Pass, type Plot, type PlotState, type State } from './passgeom';
 
 export interface PassAsk {
@@ -83,6 +84,8 @@ export interface PassResult extends Members {
   failed: ReadonlySet<number>;
   blind: string[];
   unmade: number;
+  /** 견준 파일들에서 구멍이 덜 뚫렸거나 덜 잘린 요소의 수(132차) */
+  half: number;
   cut: boolean;
   /** 앞 결과와 견줄 때(passpast.ts): 요소의 갈래(TIE), 켜마다 따로 본 것들, 파일 f의 요소가 형상이 있는지 */
   kind: Uint32Array;
@@ -131,6 +134,7 @@ export const sideOf = (classes: PassAsk['classes'], kind: number, cls: string, o
 
 export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][], tied: readonly (TieData | null)[], kinds: readonly ReadonlyMap<ExpressId, number>[], ask: PassAsk, progress: (f: number) => void): Generator<void, PassResult> {
   const wanted = (f: number): boolean => typeof ask.files === 'string' || ask.files.includes(files[f]!.k);
+  const half = files.reduce((s, f, i) => s + (f.late && wanted(i) ? unfinished(f.late).size : 0), 0);
   const items: Item[] = [];
   const places = files.map(siteOf);
   const drawn = files.map(() => new Set<ExpressId>());
@@ -333,6 +337,7 @@ export function* findPasses(files: readonly ClashFile[], parts: readonly Part[][
     failed: shapes.failed,
     blind: files.filter((_, i) => wanted(i) && !tied[i]).map((f) => f.name),
     unmade: files.reduce((s, f, i) => s + (wanted(i) ? f.failed : 0), 0),
+    half,
     cut: files.some((f, i) => wanted(i) && !!f.cut),
     kind: Uint32Array.from(items, (x) => kinds[x.f]!.get(x.id) ?? 0),
     layers: new Set(all.filter((e) => items[e]!.layer)),

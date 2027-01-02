@@ -774,7 +774,7 @@ export class Overlays {
         const f = frameOf(l.pose, this.seat(l, this.host.first()!));
         return { index: raw!.index, into: (p) => into(f, p) };
       };
-      return [{ k: l.k, name: l.name, client: l.client, tree: l.tree, meshes: l.rooms ? l.meshes.filter((m) => !raw!.rooms.has(elementOf(m))) : l.meshes, box: (id: ExpressId) => parts.get(id)?.box, failed: l.failed, place, ...(l.pose ? { moved: poseText(l.pose, unit) } : {}) }];
+      return [{ k: l.k, name: l.name, client: l.client, tree: l.tree, meshes: l.rooms ? l.meshes.filter((m) => !raw!.rooms.has(elementOf(m))) : l.meshes, box: (id: ExpressId) => parts.get(id)?.box, failed: l.failed, late: { late: raw!.rough, warnings: [] }, place, ...(l.pose ? { moved: poseText(l.pose, unit) } : {}) }];
     });
   }
 

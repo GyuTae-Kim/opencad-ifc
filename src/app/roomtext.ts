@@ -65,6 +65,8 @@ export interface Lettering {
   size: number;
   wide: (s: string) => number;
   least?: number;
+  /** 표의 머리에 더 적을 말(132차) */
+  told?: readonly string[];
 }
 export const PLAIN: Lettering = { size: 1, wide: widthOf };
 

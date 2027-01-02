@@ -79,18 +79,18 @@ export interface ChecksFound {
 }
 
 /** 바닥에 놓인 것으로 보는 높이(m) */
-const LAID = 0.3;
+export const LAID = 0.3;
 /** 반자 높이가 다르다고 보는 차이(m) */
 const APART = 1e-3;
 const WALL = /^Ifc(Wall|Column|CurtainWall)/;
 
-interface Tri {
+export interface Tri {
   tag: string;
   p: number[];
   top: number;
 }
 /** 요소의 아래를 보는 세모들(닫히지 않은 것은 모든 눕힌 세모) */
-function undersides(el: CutElement, tag: string, out: Shelf<Tri>): void {
+export function undersides(el: CutElement, tag: string, out: Shelf<Tri>): void {
   const { P, T } = soup(el);
   const side = sideOf(P, T, el.meshes.every((m) => m.closed));
   for (let t = 0; t + 2 < T.length; t += 3) {
@@ -101,7 +101,7 @@ function undersides(el: CutElement, tag: string, out: Shelf<Tri>): void {
   }
 }
 /** 방의 형상에서 바닥과 윗면 */
-function shapeOf(shape: CutElement, [ox, oy]: P2): { floors: Sheet[]; tops: Sheet[] } {
+export function shapeOf(shape: CutElement, [ox, oy]: P2): { floors: Sheet[]; tops: Sheet[] } {
   const { P, T } = soup(shape);
   const side = sideOf(P, T, true) || 1;
   const list: { tag: string; p: number[] }[] = [];
@@ -383,7 +383,7 @@ function floorRow({ floor, rooms, apart }: WalksFound['floors'][number]): CheckR
   const { a, b, long, span, points } = apart;
   return [{ id: rooms[0]!.room.id, floor, title: floor.name, values: { apart: b && span > 0 ? { v: [long / span, long / span], why: [], gates: [a, b], ...(apart.via ? { via: apart.via } : {}), spots: [points.map((p): V3 => [...p, floor.z + 0.1])] } : { why: ['sole'], gates: [a], spots: [] } } }];
 }
-const titleOf = ({ fact: { number, name } }: RoomIn): string => [number, name === number ? '' : name].filter(Boolean).join(' ');
+export const titleOf = ({ fact: { number, name } }: RoomIn): string => [number, name === number ? '' : name].filter(Boolean).join(' ');
 
 /** 계단의 값들: 오르는 길 가운데 가장 나쁜 데 */
 function stairRow(s: StairIn): CheckRow {

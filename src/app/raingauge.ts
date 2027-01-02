@@ -241,24 +241,31 @@ export function* gaugeRain({ faces: given, drains, indoors, gap }: RainSite): Pa
   // ───────── 면을 나눈다 ─────────
   const seats = new Seats(drains.map((d) => boxOf(d)));
   const [inner, edge] = [new Mass(indoors), indoors.length ? boxOf(indoors) : null];
-  const faces: RainFace[] = [];
+  let faces: RainFace[] = [];
   for (const f of given) {
     yield;
-    // 곁의 드레인만: 면마다 모든 드레인을 빼면 일이 면의 수 × 드레인의 수가 된다
     const box = boxOf(f.segs);
-    const holes = seats.at(box).flatMap((k) => drains[k]!);
     const near = !!edge && edge[0] < box[2] && edge[2] > box[0] && edge[1] < box[3] && edge[3] > box[1];
-    const segs: Segs | null = holes.length || near ? yield* outlineOf(near ? [f.segs, holes, inner] : [f.segs, holes], (has) => has(0) && !has(1) && !(near && has(2))) : f.segs;
+    const segs: Segs | null = near ? yield* outlineOf([f.segs, inner], (has) => has(0) && !has(1)) : f.segs;
     if (!segs) return null;
     if (segs.length) faces.push({ ...f, segs });
   }
-  let mesh = yield* meshOf(faces);
+  // 실 같은 띠는 드레인을 빼기 앞에서 본다: 드레인 곁에 남은 작은 조각은 켜의 얇은 끝이 아니다. 뺀 뒤에 보면 그 조각이 곁의 면을 따라가, 비킨 드레인의 넘는 자리가 1 mm 안에서 낮아졌다(132차)
   if (threads(faces)) {
-    const next = faces.flatMap((f) => parted(f));
-    settled(next, yield* meshOf(next));
-    faces.splice(0, faces.length, ...next);
-    mesh = yield* meshOf(faces);
+    faces = faces.flatMap((f) => parted(f));
+    settled(faces, yield* meshOf(faces));
   }
+  for (const [i, f] of faces.entries()) {
+    // 곁의 드레인만: 면마다 모든 드레인을 빼면 일이 면의 수 × 드레인의 수가 된다
+    const holes = seats.at(boxOf(f.segs)).flatMap((k) => drains[k]!);
+    if (!holes.length) continue;
+    yield;
+    const segs: Segs | null = yield* outlineOf([f.segs, holes], (has) => has(0) && !has(1));
+    if (!segs) return null;
+    faces[i] = { ...f, segs };
+  }
+  faces = faces.filter((f) => f.segs.length);
+  let mesh = yield* meshOf(faces);
   const inside = new Cover(indoors);
   const wells = drains.map((d) => new Cover(d));
   const middle = (m: Mesh, e: number, by: number): P2 => {

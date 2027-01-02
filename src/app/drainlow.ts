@@ -39,6 +39,7 @@ const LEAST = 0.1;
 const HEAD = 1.5;
 const DEEP = 5;
 const SKIN = 5e-3;
+const RIM = 1e-3;
 type State = { kind: LowKind | 'high' | 'in' | 'none'; low: number };
 
 export function* lowsOf(tubes: readonly DrainTube[], around: Surround, set: LowSet, covers: ReadonlySet<ExpressId>): Paced<LowsFound> {
@@ -106,9 +107,10 @@ export function* lowsOf(tubes: readonly DrainTube[], around: Surround, set: LowS
       }
       return { kind: far - reach <= set.wall + 1e-6 ? 'wall' : 'open', low: up };
     };
-    // 두 끝도 본다: 끝에서 나눈 자리의 반보다 짧은 토막을 놓치지 않게
+    // 두 끝도 본다: 끝에서 나눈 자리의 반보다 짧은 토막을 놓치지 않게. 끝과 갈래의 경계에서는 1 mm 안쪽을 본다: 벽의 겉과 마감의 가장자리가 한 줄이면 그 줄의 위에서는 마감을 놓쳐 바닥을 더 낮게 잰다(132차)
     const cuts = Math.max(2, Math.ceil(long / STEP));
-    const list = [1e-6, ...Array.from({ length: cuts }, (_, i) => (i + 0.5) / cuts), 1 - 1e-6].map((s) => ({ s, ...stateAt(s) }));
+    const rim = Math.min(RIM / long, 0.25 / cuts);
+    const list = [rim, ...Array.from({ length: cuts }, (_, i) => (i + 0.5) / cuts), 1 - rim].map((s) => ({ s, ...stateAt(s) }));
     const n = list.length;
     if (list.every((x) => x.kind === 'none')) {
       lost++;
@@ -120,13 +122,22 @@ export function* lowsOf(tubes: readonly DrainTube[], around: Surround, set: LowS
       for (let k = 0; k < 12; k++) ((m) => (stateAt(m).kind === list[i]!.kind ? (a = m) : (b = m)))((a + b) / 2);
       return [a, b];
     };
+    /** 갈래가 그대로인 채 바닥의 높이가 바뀌는 데(이중 바닥 · 마감의 가장자리)의 두 쪽. 50 mm마다 보는 것만으로는 그 사이의 물매만큼 높이를 덜 말한다(132차) */
+    const brink = (i: number): number[] => {
+      const [a, b] = [list[i]!, list[i + 1]!];
+      const on = (from: typeof a, s: number): number => from.low + (q[2] - p[2]) * (s - from.s);
+      if (Math.abs(b.low - on(a, b.s)) < RIM) return [];
+      let [u, v] = [a.s, b.s];
+      for (let k = 0; k < 12; k++) ((m) => ((low) => (Math.abs(low - on(a, m)) < Math.abs(low - on(b, m)) ? (u = m) : (v = m)))(stateAt(m).low))((u + v) / 2);
+      return [on(a, u), on(b, v)];
+    };
     for (let i = 0, from = 0; i < n; ) {
       let j = i;
       while (j + 1 < n && list[j + 1]!.kind === list[i]!.kind) j++;
       const [to, next] = j + 1 < n ? edge(j) : [1, 1];
       const { kind } = list[i]!;
       if ((kind === 'open' || kind === 'wall' || kind === 'under') && (to - from) * long >= LEAST) {
-        const own = [...list.slice(i, j + 1), ...[Math.max(from, 1e-6), Math.min(to, 1 - 1e-6)].map(stateAt)].map((x) => x.low);
+        const own = [...[...list.slice(i, j + 1), ...[from + rim, to - rim].map(stateAt)].map((x) => x.low), ...list.slice(i, j).flatMap((_, k) => brink(i + k))];
         spans.push({ tube, kind, ends: [at(from), at(to)], long: (to - from) * long, lo: own.reduce((a, b) => Math.min(a, b)), hi: own.reduce((a, b) => Math.max(a, b)) });
       }
       from = next;

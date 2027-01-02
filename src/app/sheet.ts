@@ -217,7 +217,7 @@ export class Sheet {
   }
   /** 이 축척에서 종이의 mm로 같은 글자 */
   static pen(type: Type, scale: number): Lettering {
-    return { size: (scale / 100) * (TEXT / 2), wide: (s) => type.wide(s), least: LEAST };
+    return { size: (scale / 100) * (TEXT / 2), wide: (s) => type.wide(s), least: LEAST, told: type.told };
   }
   private readonly feet: boolean;
   private readonly type: Type;

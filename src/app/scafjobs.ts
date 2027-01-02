@@ -30,6 +30,8 @@ import { unfinished } from './mend';
 import { patchesOf, regionSegs } from './areagauge';
 import { bodyAt, shadowOf } from './areajobs';
 import type { Surround, Thing } from './surround';
+import type { ScafDays } from './scafdays';
+import type { ScafRooms } from './scafrooms';
 
 export interface ScafSite {
   around: Surround;
@@ -193,6 +195,9 @@ export interface ScafsFound {
   broken: boolean;
   /** 형상을 끝까지 만들지 못한 것의 수 */
   rough: number;
+  /** 고른 방의 안쪽 비계와, 날마다 서 있는 것(132차). 넣은 것이 있을 때만 */
+  rooms?: ScafRooms;
+  days?: ScafDays;
 }
 
 const HULL = /^Ifc(Wall|Slab|Roof|Column|Beam|Stair|Ramp|Railing|CurtainWall|Member|Plate|Door|Window|Covering|BuildingElementPart|ShadingDevice|Chimney)/;
@@ -277,6 +282,68 @@ function aloft(around: Surround, t: Thing, cut: (x: number, y: number) => number
     for (let i = 1; i + 1 < poly.length; i++) out.push(...poly[0]!, ...poly[i]!, ...poly[i + 1]!);
   }
   return shadowIn(out, Array.from({ length: out.length / 3 }, (_, i) => i * 3));
+}
+
+/** 높이 cut까지만 세웠을 때의 칸(132차): 밑이 그보다 높으면 단이 하나도 없다 */
+const bayTo = (b: ScafBay, datum: number, lift: number, cut: number): ScafBay => {
+  if (cut >= b.need - EVEN) return b;
+  if (cut <= b.low + EVEN) return { ...b, need: b.low, k1: b.k0 };
+  return { ...b, need: cut, k1: Math.min(b.k1, Math.max(b.k0 + 1, Math.ceil((cut - datum - EVEN) / lift))) };
+};
+export const baysTo = ({ set }: ScafsFound, r: ScafRun, cut = Infinity): ScafBay[] => r.bays.map((b) => bayTo(b, r.datum, set.lift!, cut));
+/** 기둥마다의 맨 위 단. 곁의 칸이 아직 없으면 없다 */
+export const framesTo = (r: ScafRun, bays: readonly ScafBay[]): { k0: number; k1: number }[] => r.frames.map((_, i) => {
+  const own = [bays[i - 1] ?? (r.run.round ? bays.at(-1) : undefined), bays[i]].filter((x): x is ScafBay => !!x && x.k1 > x.k0);
+  return own.length ? { k0: own.reduce((m, x) => Math.min(m, x.k0), Infinity), k1: own.reduce((m, x) => Math.max(m, x.k1), -Infinity) } : { k0: 0, k1: 0 };
+});
+/** 줄기 하나의 수. 귀의 네모는 두 줄기가 반씩. cut이 있으면 그 높이까지만 세웠을 때의 것이다(132차) */
+export function sumAt(found: ScafsFound, r: ScafRun, cut = Infinity): ScafSum {
+  const { set, levels, runs, faces } = found;
+  const { run, level, datum, ties } = r;
+  const [deep, lift] = [set.deep!, set.lift!];
+  const { sides, stubs } = levels[level]!;
+  const s = noSum();
+  const every = set.plank;
+  const bays = baysTo(found, r, cut);
+  const layers = (x: ScafBay): number => (every ? Math.ceil((x.k1 - x.k0) / every) : 0);
+  for (const x of bays) {
+    const lifts = x.k1 - x.k0;
+    if (!lifts) continue;
+    s.outer += x.outer;
+    s.inner += x.inner;
+    s.area += x.outer * (x.need - x.low);
+    s.ledgers += 2 * lifts;
+    s.ledgerLong += (x.outer + x.inner) * lifts;
+    s.planks += layers(x);
+    s.plankArea += (layers(x) * (x.outer + x.inner) * deep) / 2;
+  }
+  for (const f of framesTo(r, bays)) if (f.k1 > f.k0) (s.posts += 2), (s.postLong += 2 * (f.k1 - f.k0) * lift), (s.transoms += f.k1 - f.k0);
+  if (!run.round) for (const e of [0, 1] as const) {
+    const p = run.parts.at(e ? -1 : 0)!;
+    const x = bays.at(e ? -1 : 0)!;
+    const lifts = x.k1 - x.k0;
+    if (!p.ends[e] || !lifts) continue;
+    const own = sides[p.side]!;
+    const next = e ? own.after : own.before;
+    const turn = e ? sides[next]!.turn : own.turn;
+    // 이어지는 면이 없거나 세우지 않으면 귀의 네모도 없다
+    const on2 = run.joins[e] >= 0 ? !faces[runs[run.joins[e]]!.face]!.off : stubs.includes(next);
+    if (!on2) continue;
+    const long = cornerOf(turn, deep);
+    // 귀와 귀 사이가 아주 짧아 줄기가 없는 변들은 앞 줄기가 지난다
+    let stub = 0;
+    if (e) for (let i = next; stubs.includes(i) && i !== p.side; i = sides[i]!.after) stub += sides[i]!.l;
+    s[turn > 0 ? 'outer' : 'inner'] += long;
+    s.outer += stub;
+    s.area += ((turn > 0 ? long : 0) + stub) * (x.need - x.low);
+    s.ledgers += lifts;
+    s.ledgerLong += (long + stub) * lifts;
+    s.plankArea += (layers(x) * deep * long) / 2;
+  }
+  // 묶음은 그것이 놓인 단까지 세웠을 때
+  const frames = cut === Infinity ? null : framesTo(r, bays);
+  s.ties = frames ? ties.filter((t) => t.at[2] <= datum + frames[t.frame]!.k1 * lift + EVEN).length : ties.length;
+  return s;
 }
 
 /** 넣은 값으로 셈한다. 그만두었으면 null */
@@ -617,7 +684,7 @@ function* solved(site: ScafSite, set: ScafSet, shift: ArrayLike<number>): Paced<
   found.faces.forEach((f, i) => (f.no = i + 1));
   for (const r of found.runs) {
     if (found.faces[r.face]!.off) continue;
-    r.sum = sumOf(r);
+    r.sum = sumAt(found, r);
   }
   for (const f of found.faces) {
     for (const i of f.runs) {
@@ -630,49 +697,6 @@ function* solved(site: ScafSite, set: ScafSet, shift: ArrayLike<number>): Paced<
   found.lone = lone.length;
   for (const k of ['across', 'under'] as const) found[k] = [...new Set(found[k])];
   return found;
-
-  /** 줄기 하나의 수. 귀의 네모는 두 줄기가 반씩 */
-  function sumOf({ run, level, bays, frames, ties }: ScafRun): ScafSum {
-    const { sides, stubs } = found.levels[level]!;
-    const s = noSum();
-    const every = set.plank;
-    const layers = (x: ScafBay): number => (every ? Math.ceil((x.k1 - x.k0) / every) : 0);
-    for (const x of bays) {
-      const lifts = x.k1 - x.k0;
-      s.outer += x.outer;
-      s.inner += x.inner;
-      s.area += x.outer * (x.need - x.low);
-      s.ledgers += 2 * lifts;
-      s.ledgerLong += (x.outer + x.inner) * lifts;
-      s.planks += layers(x);
-      s.plankArea += (layers(x) * (x.outer + x.inner) * deep) / 2;
-    }
-    for (const f of frames) (s.posts += 2), (s.postLong += 2 * (f.k1 - f.k0) * lift), (s.transoms += f.k1 - f.k0);
-    if (!run.round) for (const e of [0, 1] as const) {
-      const p = run.parts.at(e ? -1 : 0)!;
-      if (!p.ends[e]) continue;
-      const own = sides[p.side]!;
-      const next = e ? own.after : own.before;
-      const x = bays.at(e ? -1 : 0)!;
-      const turn = e ? sides[next]!.turn : own.turn;
-      // 이어지는 면이 없거나 세우지 않으면 귀의 네모도 없다
-      const on2 = run.joins[e] >= 0 ? !found.faces[found.runs[run.joins[e]]!.face]!.off : stubs.includes(next);
-      if (!on2) continue;
-      const long = cornerOf(turn, deep);
-      const lifts = x.k1 - x.k0;
-      // 귀와 귀 사이가 아주 짧아 줄기가 없는 변들은 앞 줄기가 지난다
-      let stub = 0;
-      if (e) for (let i = next; stubs.includes(i) && i !== p.side; i = sides[i]!.after) stub += sides[i]!.l;
-      s[turn > 0 ? 'outer' : 'inner'] += long;
-      s.outer += stub;
-      s.area += ((turn > 0 ? long : 0) + stub) * (x.need - x.low);
-      s.ledgers += lifts;
-      s.ledgerLong += (long + stub) * lifts;
-      s.plankArea += (layers(x) * deep * long) / 2;
-    }
-    s.ties = ties.length;
-    return s;
-  }
 
   /** 줄기마다의 묶음, 비울 데, 벽에서 멀어진 데, 걸치는 것 */
   function* about(at: number, d: number): Paced<void> {

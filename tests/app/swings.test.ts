@@ -166,6 +166,18 @@ describe('파일에서', () => {
     const made = liftsMade(await counted.lifts(no), o.index);
     expect('why' in made ? [] : [made.board.found.results[0]!.best!.look, liftTell(made.board), made.board.notes().some((n) => n.startsWith('붐이 이미 선 것에 닿는지는 보지 않았습니다.'))]).toEqual([undefined, ['붐이 이미 선 것에 닿는지는 보지 않았습니다. 비어 있는 것: 붐의 치수, 서는 차례'], true]);
   });
+  it('함께 선 크레인끼리는 붐의 치수가 있으면 높이까지 보고, 표와 말과 머리의 글이 같은 답이다(132차)', async () => {
+    // 40 m 떨어진 타워의 수평 붐(30 m)이 A의 붐의 끝(2 + √(30² − 20²) = 24.4)보다 높은 40 m와, 그 높이 안인 18 m
+    const pair = async (foot: number): Promise<LiftBoard> => solve({
+      stand: 'together', hands: [{ crane: 'A', what: '*' }], cranes: [...SET.cranes!, { name: '타워', x: 40, y: 0, z: 0, charts: ['지브'] }], charts: [...SET.charts!, { name: '지브', near: 3, rows: [{ r: 30, kg: 1000 }] }],
+      booms: [...SET.booms!, { name: '지브', long: 30, foot, ahead: -8, thick: 1, flat: true }],
+    });
+    const [high, low] = [await pair(40), await pair(18)];
+    const row = (b: LiftBoard): string[] => b.tables().find((t) => t.mark === '함께 서 있는 크레인끼리')!.rows[0]!.slice(4);
+    expect([row(high), row(low)]).toEqual([['높이가 달라 닿지 않음', '', ''], ['서로 닿을 수 있음', 'A: P1', '']]);
+    const says = (b: LiftBoard): boolean[] => [liftTell(b).some((t) => t.includes('붐이 서로 닿을 수 있는 두 대가 1쌍')), b.notes().some((t) => t.startsWith('닿지 않는다고 한 것은'))];
+    expect([says(high), says(low)]).toEqual([[false, true], [true, false]]);
+  });
   it('쌓는 것을 나눠 넣은 부재는 그곳에서만, 두 곳이거나 이름이 틀리면 모든 곳에서 들 수 있어야 한다', async () => {
     const yards = [{ name: '북', x: 0, y: 20 }, { name: '남', x: 0, y: -40 }];
     const state = async (stores?: string): Promise<unknown[]> => ((b) => [b.found.results[0]!.state, b.found.results[0]!.best!.yard, b.found.lostYards, b.found.idleStores])(await solve({ yards, ...(stores ? { stores: storeRows(stores) as never } : {}) }));

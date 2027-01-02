@@ -109,9 +109,11 @@ describe('파일 사이', () => {
   it('해석 기능이 멈춘 파일도 견주되 관계를 모른다고 알린다', async () => {
     const f = await sources(file([beam(20, 'A', [0, 0, 0], [1000, 200, 200])]), file([beam(20, 'B', [900, 0, 0], [1000, 200, 200])]));
     f[1]!.client.dispose();
+    // 구멍이 덜 뚫린 요소의 수는 견준 파일들에서 센다(132차)
+    f[0]!.late = { late: new Set([20]), warnings: [] };
     const r = await find(f);
     expect(said(r)).toEqual(['A↔B 100 mm 파고듦']);
-    expect(r.blind).toEqual(['f1.ifc']);
+    expect([r.blind, r.half]).toEqual([['f1.ifc'], 1]);
   });
   it('멈추면 결과를 주지 않는다', async () => {
     const f = await sources(file([beam(20, 'A', [0, 0, 0], [1000, 200, 200])]));

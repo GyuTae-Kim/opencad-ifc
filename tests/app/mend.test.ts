@@ -6,8 +6,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IfcApp } from '../../src/app/app';
 import { ModelClient } from '../../src/app/client';
-import { lateText, mend, settled } from '../../src/app/mend';
+import { Counted, type CutHost } from '../../src/app/cutjobs';
+import { DrawSet } from '../../src/app/drawset';
+import { changesIn, inspectSite } from '../../src/app/inspectjobs';
+import type { Made, Placed } from '../../src/app/joinerydlg';
+import { lateText, leftText, mend, roughNote, settled } from '../../src/app/mend';
+import { Type } from '../../src/app/pdftext';
+import { toEnd, type Paced } from '../../src/app/plancut';
+import type { Which } from '../../src/app/revise';
 import { SceneBuilder } from '../../src/app/scene';
+import { Visibility } from '../../src/app/visibility';
 import { meshVolume } from '../../src/kernel/analysis';
 import { ifc } from '../ifc/geom/fakeStore';
 import { BASE, product, run } from '../ifc/geom/helpers';
@@ -16,6 +24,7 @@ import { until } from './fakes';
 import { asViewer, client as worked, Seen3d } from './house';
 import { LocalWorker } from './localworker';
 import { opened } from './modelcheck';
+import { box, thermIfc } from './thermhouse';
 
 /** 시계를 볼 때마다 step ms가 간다 */
 const clock = (step: number): void => {
@@ -58,6 +67,41 @@ describe('시간 한도에 걸린 요소를 마저 만들기', () => {
     expect(await mend(c, other, { stopped: () => false })).toBe(1);
     expect([other.late.size, other.warnings.map((w) => w.code), other.products.get(100)!.status]).toEqual([0, ['time-budget'], 'partial']);
     c.dispose();
+  });
+
+  it('구멍이 덜 뚫린 벽이 있으면 그물로 셈하는 표는 창과 종이에 그렇다고 적고, 점검한 꼴로는 견주지 않는다(132차)', async () => {
+    const o = await opened(thermIfc({ storeys: [{ name: '1층', z: 0 }], items: [
+      { cls: 'SLAB', storey: 0, ring: box(0, 0, 5000, 4000), z: -200, h: 200 }, { cls: 'SPACE', storey: 0, ring: box(0, 200, 5000, 3800), h: 2800, name: '방' },
+      { cls: 'WALL', storey: 0, ring: box(0, 0, 5000, 200), h: 2800, name: '벽', holes: [{ cls: 'WINDOW', ring: box(1000, 0, 2000, 200), z: 900, h: 1200 }] },
+    ] }));
+    const host: CutHost = { index: o.index, tree: o.tree, builder: o.b, vis: new Visibility(o.tree), client: o.c };
+    const no = (): boolean => false;
+    const made = async (which: Which): Promise<Made> => {
+      const set = new DrawSet(host, new Counted(host), 'a', o.index.lengthUnit);
+      set.use({ light: { rows: [{ rooms: '*', light: 0.1, open: 0.1 }] } });
+      return (await (set as unknown as { make(w: Which, stopped: () => boolean): Promise<Made> }).make(which, no))!;
+    };
+    const type = new Type(null);
+    const paper = (m: Made): string => toEnd(m.place(type, { paper: 'A1', way: 'wide', scale: 0 }) as Paced<Placed>)!.pages.flatMap((p) => p.signs!.flatMap((s) => s.texts.map((t) => t.text))).join(' ');
+    const TOLD = '형상을 끝까지 만들지 못한 요소 1개는 구멍이 덜 뚫리거나 덜 잘린 모양입니다. 거기의 문과 창과 뚫린 데에 기댄 답은 빠지거나 다를 수 있습니다.';
+    const says = (m: Made): boolean[] => [m.notes.includes(TOLD), paper(m).includes(TOLD)];
+    const wall = o.b.meshes.map((m) => Number(m.group!.split(':')[1])).find((id) => o.tree.className(o.tree.nodeOf(id)) === 'IfcWall')!;
+    expect([says(await made('lights')), leftText(o.b)]).toEqual([[false, false], null]);
+    o.b.late.add(wall);
+    const sig = async () => ((s) => s.sig(s.elements.find((e) => e.id === wall)!)!)((await inspectSite(host, no, new Counted(host)))!);
+    // 기성 내역서의 층 그림도 벽의 자리를 그 그물로 그린다. 공정표와 기둥·보 일람표는 그물을 쓰지 않는다
+    expect((['progress', 'plan', 'frames'] as const).map((w) => roughNote(w, host, new Counted(host)))).toEqual([[TOLD], [], []]);
+    const [lights, bill, was] = [await made('lights'), await made('walls'), await sig()];
+    // 벽 종류표는 워커가 다시 만든 형상으로 셈하므로 말하지 않는다. 종이에 적은 말이 다음 표에 남지 않는다
+    expect([says(lights), says(bill), type.told, was.area]).toEqual([[true, true], [false, false], [], 0]);
+    // 그 시간에도 못 만든 것은 도면을 저장할 때 따로 알린다
+    o.b.late.clear();
+    o.b.warnings.push({ code: 'time-budget', id: wall } as never);
+    expect([leftText(o.b), says(await made('lights'))[0]]).toEqual(['형상을 끝까지 만들지 못한 요소 1개는 구멍이 덜 뚫리거나 덜 잘린 모양으로 나옵니다.', true]);
+    o.b.warnings.length = 0;
+    const now = await sig();
+    expect([now.area > 0, changesIn(was, now), changesIn({ ...now, area: now.area + 1 }, now)]).toEqual([true, [], [{ what: 'shape' }]]);
+    o.c.dispose();
   });
 
   it('덜 만든 형식을 말없이 함께 쓴 요소도 찾고, 바꾼 요소는 제자리에 놓인다', () => {

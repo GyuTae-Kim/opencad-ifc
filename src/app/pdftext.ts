@@ -44,11 +44,13 @@ export class Type {
   private readonly glyphs: { s: string; w: number; lines: readonly (readonly (readonly [number, number])[])[] }[] = [];
   /** 그리지 못해 유니코드 번호로 적은 글자가 있다 */
   coded = false;
+  /** 놓는 표의 머리에 더 적을 말(132차 — mend.ts). 사전 열쇠다 */
+  told: readonly string[] = [];
   /** pen이 null이면 브라우저 글꼴로 그릴 수 없다 */
   constructor(private readonly pen: Inker | null) {}
   /** 너비만 재 볼 것(124차): 잰 글자가 저장할 파일에 담기지 않는다 */
   get spare(): Type {
-    return new Type(this.pen);
+    return Object.assign(new Type(this.pen), { told: this.told });
   }
 
   /** 글마다의 토막들(같은 글의 너비를 축척마다 다시 묻는다) */

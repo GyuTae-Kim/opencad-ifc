@@ -27,6 +27,7 @@ import { BoxTree, boxGap2, clashOf, shapeOf, type Clash, type Kind, type Shape }
 import type { ModelClient } from './client';
 import { toCsv } from './csv';
 import { gapOf, reaches, type Gap } from './gapgeom';
+import { unfinished } from './mend';
 import { fullOf, shellThrough, sunk, thin } from './passgeom';
 import type { TreeModel } from './tree';
 
@@ -44,6 +45,8 @@ export interface ClashFile {
   box(id: ExpressId): ArrayLike<number> | undefined;
   /** 형상을 만들지 못한 요소 수 */
   failed: number;
+  /** 구멍이 덜 뚫렸거나 덜 잘린 요소들(132차 — mend.ts). 없으면 모른다 */
+  late?: Parameters<typeof unfinished>[0] | undefined;
   /** 형상 만들기를 도중에 그만두어 만든 것만 있다 */
   cut?: boolean;
   /** 보기에서만 옮긴 파일이면 얼마나 옮겼는지(한국어 원문 — 44차) */
@@ -176,6 +179,8 @@ export interface ClashResult {
   blind: string[];
   /** 견준 파일들에서 형상을 만들지 못한 요소 수와, 형상 만들기를 도중에 그만둔 파일이 있는지 */
   unmade: number;
+  /** 견준 파일들에서 구멍이 덜 뚫렸거나 덜 잘린 요소의 수(132차) */
+  half: number;
   cut: boolean;
 }
 
@@ -294,6 +299,7 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
   let n = 0;
   let elements = 0;
   const wanted = (f: number): boolean => typeof ask.files === 'string' || ask.files.includes(files[f]!.k);
+  const half = files.reduce((s, f, i) => s + (f.late && wanted(i) ? unfinished(f.late).size : 0), 0);
   for (const [f, src] of files.entries()) {
     if (!wanted(f)) continue;
     for (const [i, p] of parts[f]!.entries()) {
@@ -458,6 +464,7 @@ export function* findClashes(files: readonly ClashFile[], parts: readonly Part[]
     slim: Uint8Array.from(slim),
     blind: files.filter((_, i) => wanted(i) && !tied[i]).map((f) => f.name),
     unmade: files.reduce((s, f, i) => s + (wanted(i) ? f.failed : 0), 0),
+    half,
     cut: files.some((f, i) => wanted(i) && !!f.cut),
   };
 }

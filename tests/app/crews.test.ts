@@ -5,7 +5,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { crewTell } from '../../src/app/crewsheet';
 import { Counted, type CutHost } from '../../src/app/cutjobs';
 import { handRows, type LiftSet, liftSetOf } from '../../src/app/liftbook';
-import { crewOf, type CrewAsk, type CrewKind, pairsOf } from '../../src/app/liftcrew';
+import { crewOf, type CrewAsk, type CrewKind, pairsOf, type Sweeper, type SweepPair } from '../../src/app/liftcrew';
+import { boomPart, hopOf, meetsOf, partsOf } from '../../src/app/liftmeet';
+import { type BoomSize, halfOf, spotAround, spotOf, swingOf } from '../../src/app/liftpath';
+import { crowdOf } from '../../src/app/liftswing';
 import { liftIssues, liftsMade } from '../../src/app/liftdlg';
 import type { LiftBoard } from '../../src/app/liftsheet';
 import { clash, type PlaceLoad, type Zone } from '../../src/app/liftplace';
@@ -70,6 +73,41 @@ it('두 대의 붐: 맡은 것의 반경의 합과 여유보다 멀면 닿지 �
   expect(near).toEqual({ one: 'A', two: 'B', far: 28, over: 1.5, ones: ['P2'], twos: ['P3'] });
 });
 
+it('반경으로 못 가른 두 대를 높이와 도는 쪽으로 다시 본다: 높은 수평 붐 밑, 서로 등진 길, 한쪽만 돌리면 되는 것, 셋째 크레인까지(132차)', () => {
+  type V = [number, number];
+  const room = 1;
+  /** 들어 올리는 데와 놓는 데마다. 쪽은 swingOf가 고르고, 선 것이 없으면 두 쪽이 다 된다 */
+  const crane = (name: string, x: number, boom: BoomSize, works: { pick: V; put: V; low?: number }[], z = 0): Sweeper => {
+    const at: V = [x, 0];
+    const all = works.map(({ pick, put, low = 0 }) => ((swing) => ({ boom, z, ends: swing.ends!, path: swing.path, other: swing.other! }))(swingOf({
+      boom, z, pick: spotOf(at, [...pick, ...pick]), put: spotAround(at, put, 0), load: { wide: 1, slim: 0.2, inward: 0.2, tall: 1, low }, rule: { room, clear: 1, sling: 2 }, crowd: crowdOf([], at), skip: new Set(), stops: [], highAt: () => Infinity,
+    })));
+    return {
+      name, at, idle: boom.flat ? boom.long + halfOf(boom) : 0, works: works.map(({ pick, put }, i) => ({ no: `${name}${i + 1}`, r: Math.max(...[pick, put].map((p) => Math.hypot(p[0] - x, p[1]))) + 1 })),
+      arena: { rest: [...(boom.flat ? [boomPart(boom, z, 0, 2 * Math.PI, [0, boom.long])] : []), ...hopOf(all)], works: all.map((w) => ({ ways: [w.path, w.other].map((p) => partsOf(boom, z, w.ends, p)), round: partsOf(boom, z, w.ends, w.path, true) })) },
+    };
+  };
+  const meet = (...all: Sweeper[]): SweepPair[] => toEnd(meetsOf(all, pairsOf(all, room), room))!;
+  const told = (l: SweepPair[]): unknown[] => l.map((p) => [p.one + p.two, p.state, p.ones, p.twos, ...(p.rest ? ['쉴 때도'] : []), ...(p.flips ? [p.flips.map((f) => f.no)] : [])]);
+  const tower = (foot: number): BoomSize => ({ long: 30, foot, ahead: -10, thick: 1, flat: true });
+  const crawler: BoomSize = { long: 30, foot: 2, ahead: 0, thick: 1 };
+  // 40 m 떨어진 타워 둘: 붐의 높이가 15 m 다르고 높은 쪽의 줄은 낮은 쪽의 붐이 오는 데(10 m)까지 나가지 않는다
+  const low = crane('B', 40, tower(30), [{ pick: [40, 12], put: [55, 0] }]);
+  expect([meet(crane('A', 0, tower(45), [{ pick: [0, -6], put: [5, 0] }]), low), meet(crane('A', 0, tower(45), [{ pick: [0, -6], put: [15, 0] }]), low), meet(crane('A', 0, tower(30), []), low)].map(told)).toEqual([
+    [['AB', 'high', [], []]], [['AB', 'touch', ['A1'], ['B1']]], [['AB', 'touch', [], ['B1'], '쉴 때도']],
+  ]);
+  // 땅의 크레인 둘(사이 36 m): A는 북쪽에서 서쪽으로 가고 B는 늘 동쪽에 있다
+  const east = crane('B', 36, crawler, [{ pick: [36, 20], put: [56, 0] }]);
+  expect(told(meet(crane('A', 0, crawler, [{ pick: [0, 20], put: [-20, 0] }]), east))).toEqual([['AB', 'path', [], []]]);
+  // 선 것이 없으면 시계 반대 방향이다: 남쪽에서 북쪽으로 가는 A는 동쪽을, 북쪽에서 남쪽으로 가는 B와 C는 서쪽을 지난다. 사이 24 m에 저마다 20 m다
+  const south = { pick: [0, -20] as V, put: [0.1, 20] as V };
+  const [b, c] = [24, 48].map((x, i) => crane('BC'[i]!, x, crawler, [{ pick: [x, 20], put: [x + 0.1, -20] }])) as [Sweeper, Sweeper];
+  expect(told(meet(crane('A', 0, crawler, [south]), b, c))).toEqual([['AB', 'turn', ['A1'], ['B1'], ['A1']], ['AC', 'far', [], []], ['BC', 'path', [], []]]);
+  // A에 늘 동쪽에만 있는 것이 더 있으면 B를 돌려야 하고, 그러면 C도 돌려야 한다
+  expect(told(meet(crane('A', 0, crawler, [south, { pick: [20, 1], put: [18, 8] }]), b, c)).map((p) => [(p as unknown[])[1], (p as unknown[]).at(-1)])).toEqual([['turn', ['B1']], ['far', []], ['turn', ['B1', 'C1']]]);
+  // 길을 보지 않은 것이 들었으면 반경의 답 그대로다
+  expect(told(meet({ ...crane('A', 0, tower(45), [{ pick: [0, -6], put: [5, 0] }]), arena: undefined }, low))).toEqual([['AB', 'touch', [], ['B1']]]);
+});
 describe('파일에서', () => {
   let o: Opened;
   let counted: Counted;

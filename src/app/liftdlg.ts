@@ -10,7 +10,7 @@ import { data, h } from './dom';
 import { fmtCount } from './format';
 import { placeBoard } from './joinerydlg';
 import { bodyRows, bodyText, boomRows, boomText, chartRows, chartText, craneRows, craneText, FEET, handRows, handText, keepLifts, type LiftBad, type LiftLack, type LiftSet, type LiftUnit, type Misread, orderRows, orderText, readLifts, type StandWay, storeRows, storeText, stuffRows, unitFor, weightRows, weightText, yardRows, yardText, zoneRows, zoneText } from './liftbook';
-import { crewTell } from './crewsheet';
+import { crewTell, pairsIn, TURN } from './crewsheet';
 import { type LiftMate, type LiftResult, type LiftsFound, rimOf } from './liftjobs';
 import { fails, LiftBoard, SWING_LACKS } from './liftsheet';
 import { LOSS_PEN } from './losssheet';
@@ -38,7 +38,8 @@ export function liftTell(board: LiftBoard): string[] {
     ...(board.joined ? [`놓을 자리에서 겹쳐 그렸거나 맞물린 것이 있어 그것과는 견주지 않은 부재가 ${n(board.joined)}개 있습니다.`] : []),
     ...(places ?? []).map((p) => board.placed(p)),
     ...(found.crew ? crewTell(found.crew) : set.share && !set.zones ? ['놓을 수 있는 데가 비어 여러 대로 나누지 않았습니다.'] : []),
-    ...((k) => (k ? [`함께 서 있다고 넣은 크레인 가운데 붐이 서로 닿을 수 있는 두 대가 ${n(k)}쌍 있습니다.`] : []))(found.pairs?.filter((p) => p.over > 0).length ?? 0),
+    ...((k) => (k ? [`함께 서 있다고 넣은 크레인 가운데 붐이 서로 닿을 수 있는 두 대가 ${n(k)}쌍 있습니다.`] : []))(pairsIn(found.pairs, 'touch')),
+    ...((k) => (k ? [TURN(k)] : []))(pairsIn(found.pairs, 'turn')),
     ...(found.lostHands.length ? [`${uiText('맡긴 크레인 가운데 정격 표가 있는 줄에 없는 이름(가장 넉넉한 크레인으로 봄):')} ${found.lostHands.join(', ')}`] : []),
     ...found.cranes.flatMap(({ row }, i) => ((s) => (s?.why ? [`${row.name}: ${board.seat(s)}`] : []))(found.seats[i])),
     ...(!desk && (set.booms || set.order || set.byPlan || set.room !== undefined) ? [`${uiText('붐이 이미 선 것에 닿는지는 보지 않았습니다. 비어 있는 것:')} ${found.swingLacks.map((l) => uiText(SWING_LACKS[l])).join(', ')}`] : []),
